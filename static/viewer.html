@@ -19,6 +19,7 @@
 <script defer src="/static/textitle.js"></script>
 <script defer src="/static/visuals.js"></script>
 <script src="/static/commands.js"></script>
+<script defer src="/static/mathcopy.js"></script>
 <style>
 :root{
   --ground:#EEEFEB; --sheet:#F7F7F4; --ink:#15181B; --ink-2:#61676C; --rule:#D5D7D1;
@@ -269,6 +270,16 @@ a.cite{color:var(--machine)}
 ::-webkit-scrollbar{width:10px;height:10px} ::-webkit-scrollbar-track{background:transparent}
 ::-webkit-scrollbar-thumb{background:var(--rule);border-radius:5px;border:2px solid transparent;background-clip:padding-box}
 @media (max-width:860px){ :root{--side-w:280px} #bar .hide-sm{display:none} }
+/* ---------- Copy an equation (static/mathcopy.js): the bar over a hovered equation */
+.mc-bar { position: fixed; z-index: 2000; display: inline-flex; gap: 2px; padding: 2px; border-radius: 7px; background: var(--sheet, #F7F7F4);
+  border: 1px solid var(--rule, #D5D7D1); box-shadow: 0 2px 8px rgba(0,0,0,.12); font: 11.5px/1 var(--sans, sans-serif); }
+.mc-bar[hidden] { display: none; }
+.mc-bar button { all: unset; cursor: pointer; padding: 5px 8px; border-radius: 5px; color: var(--ink-2, #61676C); }
+.mc-bar button:hover { background: color-mix(in srgb, var(--ink, #15181B) 7%, transparent); color: var(--ink, #15181B); }
+.mc-bar button:focus-visible { outline: 2px solid var(--machine, #4A6487); outline-offset: 1px; }
+.mc-toast { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); z-index: 2001; padding: 8px 14px; border-radius: 8px;
+  background: #15181B; color: #F7F7F4; font: 13px/1.3 sans-serif; opacity: 0; pointer-events: none; transition: opacity .15s; }
+.mc-toast.on { opacity: 1; }
 </style>
 </head>
 <body>

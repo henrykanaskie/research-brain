@@ -6081,13 +6081,17 @@
   document.addEventListener('contextmenu', (e) => {
     if (e.defaultPrevented || graphEl.contains(e.target)) return;
     const f = e.target.closest && e.target.closest('textarea, input');
-    const text = f && typeof f.selectionStart === 'number' ? f.value.slice(f.selectionStart, f.selectionEnd) : String(window.getSelection() || '');
-    if (!text.trim()) return;
+    const MC = window.__rbMathCopy;  // static/mathcopy.js: equations as their LaTeX
+    const withTex = !f && MC ? MC.selectionWithTex() : null;
+    const text = f && typeof f.selectionStart === 'number' ? f.value.slice(f.selectionStart, f.selectionEnd) : withTex ? withTex.text : String(window.getSelection() || '');
+    const eq = MC && !f ? MC.eqOf(e.target) : null;
+    const eqItems = eq && MC.texOf(eq) ? [menuItem('Copy equation as LaTeX', null, () => MC.copyTex(eq)), menuItem('Copy equation for Word', null, () => MC.copyWord(eq))] : [];
+    if (!text.trim() && !eqItems.length) return;
     e.preventDefault();
     closeNodeMenu();
-    const nov = window.__rbNovelty && !e.target.closest('#chat-input');  // static/novelty.js: into Ask, Novelty mode
-    showMenu('', [menuItem('Copy', null, () => { copyText(text).then((ok) => toast(ok ? 'Copied' : 'Could not copy: press Cmd+C (Ctrl+C) instead', ok ? 'ok' : 'info')); }),
-      nov ? menuItem('Check novelty', null, () => window.__rbNovelty.compose(text)) : null], e);
+    const nov = window.__rbNovelty && text.trim() && !e.target.closest('#chat-input');  // static/novelty.js: into Ask, Novelty mode
+    showMenu('', [text.trim() ? menuItem('Copy', null, () => { copyText(text).then((ok) => toast(ok ? 'Copied' : 'Could not copy: press Cmd+C (Ctrl+C) instead', ok ? 'ok' : 'info')); }) : null,
+      ...eqItems, nov ? menuItem('Check novelty', null, () => window.__rbNovelty.compose(text)) : null], e);
   });
 
   // "Link to…": the next dot you click is linked to this one
@@ -7370,7 +7374,7 @@
   // chat) doesn't count, nor does the top bar (its menus and search work alongside the chat), nor the dialogs,
   // menus and messages the chat itself opens.
   {
-    const KEEP = '#chat, #panel, #explain, .reopen-tab, #topbar, #btn-chat, #modal, .modal, [role="dialog"], [role="menu"], .menu, .node-menu, .toast, #toasts, .mm, .rbk-ov, .rbk-sheet, .fp-sheet';
+    const KEEP = '#chat, #panel, #explain, .reopen-tab, #topbar, #btn-chat, #modal, .modal, [role="dialog"], [role="menu"], .menu, .node-menu, .toast, #toasts, .mm, .rbk-ov, .rbk-sheet, .fp-sheet, .mc-bar';  // .mc-bar: copying an equation (static/mathcopy.js)
     let down = null;
     document.addEventListener('pointerdown', (e) => {
       down = $('#chat').hidden || e.button !== 0 || (e.target.closest && e.target.closest(KEEP)) ? null : { x: e.clientX, y: e.clientY };
