@@ -79,8 +79,10 @@ def test_fresh_library_empty_state_registry_chord_and_palette(ctx, server):
       };
     }""")
     assert out["full"] == 4 and out["code"]
+    # unfinished math is held back until it closes (raw TeX that then collapsed into an equation made answers jump)
     for k in ("openParen", "openBracket", "openDollar"):
-        assert "stream-tail" in out[k] and "katex" not in out[k], k
+        assert "katex" not in out[k] and "\\" not in out[k] and "$" not in out[k], k
+    assert "So" in out["openParen"] and "Then" in out["openBracket"] and "Price" in out["openDollar"]
     assert "katex" in out["dollarInParen"] and "stream-tail" not in out["dollarInParen"]
 
     # the G N chord: a new note

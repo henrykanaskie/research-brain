@@ -142,11 +142,13 @@
     S.chatBusy = true;
     rb.renderChat();
     const log = $('#chat-log');
+    // revealed at a steady pace (static/app.js streamRenderer); msg.live is what is shown so far
     const live = rb.streamRenderer((text) => {
+      msg.live = text || ' ';
       const el = log && log.querySelector('.rs-live:last-of-type');
       if (!el) { rb.renderChat(); return; }
       rb.paintLive(el, rb.partialMD(text));  // only what changed; scrolled up to read: what you read stays put
-    });
+    }, { reveal: true });
     let text = '';
     try {
       const r = await stream({ question, history, fast: f === undefined ? R.fast : !!f }, (ev, d) => {
@@ -157,13 +159,13 @@
         } else if (ev === 'delta') {
           const first = !text;
           text += d.text;
-          msg.live = text;
-          if (first) rb.renderChat(); else live.push(text);
+          if (first) { msg.live = ' '; rb.renderChat(); }
+          live.push(text);
         } else if (ev === 'reset') {
           text = ''; msg.live = ''; live.cancel(); rb.renderChat();
         }
       });
-      live.flush();
+      await live.drain();
       Object.assign(msg, { pending: false, live: '', content: r.answer || text, sources: r.sources || [], passages: r.passages || [],
         steps: r.steps || msg.steps, timing: r.timing || {}, ended: r.ended, elapsed: Date.now() - msg.start });
     } catch (e) {

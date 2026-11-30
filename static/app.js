@@ -415,22 +415,84 @@
       if (ch === '\n' && open !== -1 && openLen === 1 && s[i + 1] === '\n') open = -1; // inline math can't span paragraphs
       i++;
     }
-    if (open === -1) return renderMD(s);
-    return renderMD(s.slice(0, open)) + `<p class="stream-tail">${esc(s.slice(open))}</p>`;
+    // unfinished math is held back until it closes (shown as raw TeX it wrapped over lines, then collapsed into
+    // the typeset equation: the answer jumped), and so is the rest of the markdown that changes shape once
+    // complete (holdTail)
+    return renderMD(holdTail(open === -1 ? s : s.slice(0, open)));
   }
-  /** Re-render a streaming answer at most every ~80 ms. Returns {push(text), flush()}. */
-  function streamRenderer(paint) {
+  /** The end of a streaming answer without what would draw differently a moment later: a last line that is
+   *  only a marker ("-", "1.", "#", "---" turns the paragraph above into a heading for a moment), a table
+   *  before its |---| line and its unfinished last row, and an unpaired ** or ` (shown as stars, then bold). */
+  function holdTail(s) {
+    const lines = s.split('\n');
+    // inside an unclosed code fence everything is code already: nothing changes shape
+    if ((s.match(/^\s*(```|~~~)/gm) || []).length % 2) return s;
+    const last = lines[lines.length - 1];
+    if (/^\s*([-=*_+]+|\d+[.)]?|#{1,6}|>|\|)\s*$/.test(last)) lines.pop();
+    // a table at the end: shown once its header and a finished |---| line are there, then whole rows only (a row
+    // is finished when its line is: "| a | b |" may still become "| a | b | c |")
+    const open = lines[lines.length - 1] !== '';  // the last line is still being written
+    let end = open ? lines.length : lines.length - 1, start = end;
+    while (start > 0 && /^\s*\|/.test(lines[start - 1])) start--;
+    if (start < end) {
+      const done = end - start - (open ? 1 : 0);  // finished table lines
+      if (done < 2 || !/^\s*\|?\s*:?-{2,}/.test(lines[start + 1])) lines.length = start;
+      else if (open) lines.pop();
+    }
+    let out = lines.join('\n');
+    const para = out.slice(out.lastIndexOf('\n\n') + 1);
+    const cut = (mark) => { const i = out.lastIndexOf(mark); if (i >= 0) out = out.slice(0, i) + out.slice(i + mark.length); };
+    if ((para.match(/\*\*/g) || []).length % 2) cut('**');
+    if ((para.replace(/``+/g, '').match(/`/g) || []).length % 2) cut('`');
+    return out;
+  }
+  /** Re-render a streaming answer at most every ~80 ms. Returns {push(text), flush(), drain(), cancel()}.
+   *  With {reveal: true} the text is shown at a steady pace, a few characters a frame, speeding up when it falls
+   *  behind (agents send text in uneven bursts: shown as they came, the answer lurched a few lines at a time);
+   *  drain() lets it finish revealing (quickly) and resolves when everything is shown. */
+  function streamRenderer(paint, opts = {}) {
     let last = 0, t = null, latest = '';
-    const run = () => { t = null; last = performance.now(); paint(latest); };
+    if (!opts.reveal || !window.requestAnimationFrame) {
+      const run = () => { t = null; last = performance.now(); paint(latest); };
+      return {
+        push(text) {
+          latest = text;
+          if (t) return;
+          const wait = Math.max(0, 80 - (performance.now() - last));
+          t = setTimeout(run, wait);
+        },
+        flush() { if (t) { clearTimeout(t); run(); } },
+        drain() { this.flush(); return Promise.resolve(); },
+        cancel() { if (t) clearTimeout(t); t = null; },
+      };
+    }
+    let shown = 0, raf = 0, prev = 0, hurry = false, done = null, painted = -1;
+    const frame = (now) => {
+      raf = 0;
+      const dt = Math.min(64, prev ? now - prev : 16); prev = now;
+      const behind = latest.length - shown;
+      if (behind > 0) {
+        // about 45 characters a second at least, and the backlog gone within ~0.4 s (0.12 s when finishing)
+        const rate = Math.max(0.045 * dt, behind * dt / (hurry ? 120 : 400));
+        shown = Math.min(latest.length, shown + Math.max(1, Math.round(rate)));
+        // never stop inside a word: words appear whole
+        const sp = latest.slice(shown).search(/[\s]/);
+        if (shown < latest.length && sp > 0 && sp < 24) shown += sp;
+      }
+      if (shown !== painted && now - last >= 30) { last = now; painted = shown; paint(latest.slice(0, shown)); }
+      if (shown < latest.length || painted !== shown) raf = requestAnimationFrame(frame);
+      else if (done) { const d = done; done = null; d(); }
+    };
+    const kick = () => { if (!raf) { prev = 0; raf = requestAnimationFrame(frame); } };
     return {
-      push(text) {
-        latest = text;
-        if (t) return;
-        const wait = Math.max(0, 80 - (performance.now() - last));
-        t = setTimeout(run, wait);
+      push(text) { if (text.length < shown) shown = 0; latest = text; kick(); },
+      flush() { if (raf) cancelAnimationFrame(raf); raf = 0; shown = painted = latest.length; paint(latest); if (done) { const d = done; done = null; d(); } },
+      drain() {
+        if (shown >= latest.length && painted === shown) return Promise.resolve();
+        hurry = true;
+        return new Promise((r) => { done = r; kick(); setTimeout(() => this.flush(), 1500); });
       },
-      flush() { if (t) { clearTimeout(t); run(); } },
-      cancel() { if (t) clearTimeout(t); t = null; },
+      cancel() { if (raf) cancelAnimationFrame(raf); raf = 0; shown = painted = 0; latest = ''; if (done) { const d = done; done = null; d(); } },
     };
   }
   /** multipart upload with progress (XHR) */
@@ -6344,7 +6406,7 @@
   chatJump.title = 'Jump to the latest (and follow the answer as it is written)';
   chatJump.setAttribute('aria-label', 'Jump to the latest');
   chatJump.innerHTML = '<svg width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 4.5v11"/><path d="M5.5 11 10 15.5 14.5 11"/></svg>';
-  chatJump.addEventListener('click', () => { chatFollow = true; chatSettle = null; chatScroll(chatLog.scrollHeight); chatTop = chatLog.scrollTop; chatJumpShow(); });
+  chatJump.addEventListener('click', () => { chatFollow = true; chatSettle = null; chatGlide(); });
   chatLog.insertAdjacentElement('afterend', chatJump);
   function chatJumpShow() {
     const gap = chatLog.scrollHeight - chatLog.scrollTop - chatLog.clientHeight;
@@ -6356,7 +6418,7 @@
   // math and diagrams draw afterwards. Kept as the paragraph you're reading: the message's place in the
   // conversation (data-mi, so a banner or a queued message added above doesn't shift it onto your question), the
   // paragraph's place in the answer, and its distance from the log's top.
-  let chatSettle = null;
+  let chatSettle = null, chatInstant = true;  // the first drawing of a conversation (opening it) goes straight to the end
   const BLOCKS = ':scope .msg-body > *, :scope .rs-live > *';
   function chatAnchor() {
     const top = chatLog.getBoundingClientRect().top;
@@ -6416,11 +6478,29 @@
     el.append(...fresh);
     return fresh;
   }
+  /** Following the answer: glide to the bottom over a few frames instead of jumping there, so each new line
+   *  slides into view (each line used to snap the log up by its height: 20-60 px a step). A shorter log is
+   *  followed at once (nothing to glide). */
+  let glideRAF = 0;
+  function chatGlide() {
+    if (glideRAF || !chatFollow) return;
+    const step = () => {
+      glideRAF = 0;
+      if (!chatFollow) return;
+      const cur = chatLog.scrollTop, d = chatLog.scrollHeight - chatLog.clientHeight - cur;
+      if (d < -0.5) { chatScroll(chatLog.scrollHeight); return; }
+      if (d <= 0.5) return;
+      chatScroll(cur + Math.min(d, Math.max(1, d * (d > 400 ? 0.3 : 0.22))));  // a long way (Jump to latest) a bit faster
+      chatJumpShow();
+      glideRAF = requestAnimationFrame(step);
+    };
+    glideRAF = requestAnimationFrame(step);
+  }
   /** Change the log with fn(), then follow the bottom, or keep what you're reading where it was. */
   function chatKeep(fn) {
     const a = chatFollow ? null : chatAnchor();
     fn();
-    if (chatFollow) chatScroll(chatLog.scrollHeight);
+    if (chatFollow) chatGlide();
     else if (a) chatToAnchor(a);
     chatJumpShow();
   }
@@ -6429,7 +6509,7 @@
     const a = chatFollow ? null : chatAnchor();
     const fresh = patchLive(el, html);
     if (fresh.length) drawLater(el);
-    if (chatFollow) chatScroll(chatLog.scrollHeight);
+    if (chatFollow) chatGlide();
     else if (a) chatToAnchor(a);
     chatJumpShow();
   }
@@ -6438,6 +6518,7 @@
     document.body.classList.add('chat-open');
     restoreChat(chatKey());
     renderChatScope();  // the scope switch shows where you are as soon as it opens
+    chatInstant = true;
     renderChat();
     setTimeout(() => $('#chat-input').focus(), 0);
   }
@@ -6803,7 +6884,7 @@
     for (const lv of $$('.chat-live', chatLog)) drawLater(lv);
     linkMentions(chatLog);
     fitWide(chatLog);
-    if (chatFollow) chatScroll(chatLog.scrollHeight);
+    if (chatFollow) { if (chatInstant) { chatInstant = false; chatScroll(chatLog.scrollHeight); } else { chatScroll(keepTop); chatGlide(); } }
     else { chatScroll(keepTop); chatTop = keepTop; chatHold(anchor); }  // scrolled up to read: stay there
     chatJumpShow();
     applyClaude($('#chat'));
@@ -6888,12 +6969,13 @@
     chatFollow = true;  // a new question: follow its answer (scroll up at any time to stay where you are)
     renderChat();
     // paint only the live bubble while streaming, and keep the log pinned to the bottom unless scrolled up
+    // (pending.live is what is shown so far: a redraw of the whole log mid-answer draws no more than that)
     const live = streamRenderer((text) => {
-      pending.live = text;
+      pending.live = text || ' ';
       const el = $$('.chat-live', chatLog).pop();
       if (!el) { renderChat(); return; }
       paintLive(el, partialMD(noRegionBlock(noMemoryTag(text))));
-    });
+    }, { reveal: true });
     try {
       let r;
       try {
@@ -6905,11 +6987,11 @@
         if (images.length) body.images = images.map((im) => ({ media_type: im.media_type, data: im.data }));
         r = await apiStream(url, body, (t) => {
           soFar = t;
-          if (!pending.live) { pending.live = t; renderChat(); }
+          if (!pending.live) { pending.live = ' '; renderChat(); }
           live.push(t);
           if (S.voiceHook) S.voiceHook.live(t);  // t is the answer so far
         }, ctl && ctl.signal);
-        live.flush();
+        await live.drain();  // the rest is revealed (quickly) before the answer is drawn complete
       } catch (e) {
         live.cancel();
         if (ctl && ctl.signal.aborted) r = { answer: noMemoryTag(soFar).trim(), cut: true };
