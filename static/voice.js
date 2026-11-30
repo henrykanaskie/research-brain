@@ -738,7 +738,7 @@
             { method: 'POST', headers: { 'Content-Type': 'audio/wav' }, body: wav });
           if (!r.ok) throw new Error((await r.json().catch(() => ({}))).detail || 'Couldn’t make out what was said');
           const text = ((await r.json()).text || '').trim();
-          if (text && cb.onText && !cb.dropped) cb.onText(text);
+          if (text && cb.onText) cb.onText(text);
         } catch (e) { if (cb.onError) cb.onError(e); }
         finally {
           this.pending--;
@@ -756,14 +756,6 @@
       if (tail) this.phrase(tail);
       else if (!this.pending && this.cb.onState) this.cb.onState('done');
       return this.chain;
-    },
-    /** Stop listening and drop the phrases not yet written in (the question was sent without them). */
-    cancel() {
-      if (this.cb) this.cb.dropped = true;
-      this.on = false;
-      mic.close();
-      mic.onStart = mic.onUtter = mic.onNothing = null;
-      if (this.cb && this.cb.onState) this.cb.onState('done');
     },
     /** Set up accurate dictation (Whisper small.en, on this computer); onDone(status) when it has finished. */
     async install(onDone) {

@@ -7359,12 +7359,23 @@
       mic.addEventListener('click', () => (on ? stop() : start()));
       ta.addEventListener('blur', () => { if (native() && on && !whisper) stopT = setTimeout(() => setOn(false), 300); });
       ta.addEventListener('keydown', (e) => { if (e.key === 'Escape' && on) { e.preventDefault(); e.stopPropagation(); stop(); } });
-      $('#chat-form') && $('#chat-form').addEventListener('submit', () => {
-        if (!on) return;
-        // sent as you see it: a phrase still being written out doesn't land in the emptied box afterwards
-        if (whisper && wv() && wv().cancel) { wv().cancel(); whisper = false; mic.classList.remove('rec', 'writing'); mic.style.removeProperty('--lvl'); delete mic.dataset.state; setOn(false); return; }
-        stop();
-      });
+      // Sending while dictating with Whisper: what you were still saying (and any phrase still being written
+      // out) is written in first, then the question goes with it. Caught before the chat's own submit handler
+      // (document, capture), which would otherwise send the box as it is and leave the last words behind.
+      let finishing = false;
+      document.addEventListener('submit', (e) => {
+        if (e.target !== $('#chat-form')) return;
+        if (finishing) { e.preventDefault(); e.stopImmediatePropagation(); return; }  // already on its way
+        if (!on || !whisper) return;
+        e.preventDefault(); e.stopImmediatePropagation();
+        finishing = true;
+        const giveUp = new Promise((r) => setTimeout(r, 15000));  // never hold your question for long
+        Promise.race([stopWhisper(), giveUp]).finally(() => {
+          finishing = false;
+          if (ta.value.trim()) $('#chat-form').requestSubmit();
+        });
+      }, true);
+      $('#chat-form') && $('#chat-form').addEventListener('submit', () => { if (on) stop(); });
     }
   }
   $('#btn-chat-close').addEventListener('click', closeChat);

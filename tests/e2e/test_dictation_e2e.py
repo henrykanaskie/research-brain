@@ -69,3 +69,31 @@ def test_without_whisper_the_mic_offers_to_set_it_up(ctx, server):
     offer.click()
     page.wait_for_function("window.__installed === true")
     assert page.evaluate("window.__rbVoice.dictate.started") == 0  # no Whisper yet: nothing recorded by it
+
+
+def test_sending_while_dictating_keeps_what_you_were_still_saying(ctx, server):
+    """Enter while Whisper is still writing out your last words: they go with the question, not into the
+    emptied box afterwards (nor dropped)."""
+    import json
+    import urllib.request
+    req = urllib.request.Request(server["base"] + "/api/notes", method="POST", headers={"Content-Type": "application/json"},
+                                 data=json.dumps({"type": "note", "title": "Hall thrusters", "body": "Breathing mode."}).encode())
+    urllib.request.urlopen(req, timeout=30).close()  # the chat answers from the library
+    page = _open(ctx, server)
+    page.evaluate("localStorage.setItem('rb.chatMode', JSON.stringify('quick'))")
+    page.evaluate("window.__fakeDictate('accurate')")
+    # the last phrase takes a moment to be written out, as Whisper does
+    page.evaluate("""() => { const d = window.__rbVoice.dictate;
+      d.stop = async function () { this.stopped++; await new Promise((r) => setTimeout(r, 400)); this.say('at 20 kHz?'); }; }""")
+    ta = page.locator("#chat-input")
+    page.locator("#btn-chat-mic").click()
+    page.wait_for_function("window.__rbVoice.dictate.started === 1")
+    page.evaluate("window.__rbVoice.dictate.say('Why does the breathing mode oscillate')")
+    ta.press("Enter")
+    page.wait_for_function("window.__rb.S.chat.some((m) => m.role === 'user')", timeout=5000)
+    asked = page.evaluate("window.__rb.S.chat.filter((m) => m.role === 'user').map((m) => m.content)")
+    assert asked == ["Why does the breathing mode oscillate at 20 kHz?"]
+    page.wait_for_function("() => !window.__rb.S.chatBusy", timeout=20000)
+    expect(ta).to_have_value("")  # nothing lands in the box afterwards
+    assert page.evaluate("window.__rbVoice.dictate.stopped") == 1
+    expect(page.locator("#btn-chat-mic")).to_have_attribute("aria-pressed", "false")
