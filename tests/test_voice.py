@@ -1,0 +1,151 @@
+"""Dictation with Whisper on this computer (app/voice.py, app/voice_worker.py, POST /api/voice/stt?purpose=dictate):
+its prompt (library words, then the text it continues), setting it up without the voice, which model it uses,
+the worker's request, and the endpoint. Nothing here downloads a model or starts the worker.
+"""
+from __future__ import annotations
+
+import io
+import json
+import struct
+import sys
+import wave
+
+import pytest
+
+from rb_app import load_server
+
+
+@pytest.fixture()
+def voice(tmp_path, monkeypatch):
+    monkeypatch.setenv("RB_VOICE_DIR", str(tmp_path / "voice"))
+    from app import voice as v
+    v._state.update(state="", progress=0.0, error="", step="")
+    v._dstate.update(state="", progress=0.0, error="", step="")
+    return v
+
+
+def _env(v, *markers, kokoro=False):
+    """A fake voice folder: the environment's python, these marker files, the whisper folder."""
+    py = v._python()
+    py.parent.mkdir(parents=True, exist_ok=True)
+    py.write_text("")
+    (v.root() / "whisper").mkdir(exist_ok=True)
+    for m in markers:
+        (v.root() / m).write_text("x")
+    if kokoro:
+        for name, (_, size) in v.FILES.items():
+            with open(v.root() / name, "wb") as f:
+                f.truncate(size)
+
+
+def test_the_prompt_puts_library_words_first_and_the_text_it_continues_last(voice):
+    p = voice.dictation_prompt("We measured the breathing mode near", ["Hall thrusters", "hall thrusters", "Bohm diffusion"])
+    assert p == "Terms: Hall thrusters; Bohm diffusion. We measured the breathing mode near"
+    assert voice.dictation_prompt("", []) == ""
+    assert voice.dictation_prompt("  just   this ", []) == "just this"
+    # capped: the library's part and the text before it
+    long = voice.dictation_prompt("word " * 200, [f"Title number {i} about plasma" for i in range(200)])
+    head, _, tail = long.partition(". ")
+    assert len(head) <= voice.PROMPT_VOCAB_CHARS + 10 and len(tail) <= voice.PROMPT_BEFORE_CHARS
+    assert not tail.startswith("ord")  # cut at a word, not inside one
+
+
+def test_dictation_sets_up_without_the_voice_and_picks_its_model(voice):
+    assert voice.dictate_model() == "" and voice.dictation_status()["state"] == "missing"
+    assert voice.status()["dictation"]["size_mb"] == voice.DICTATE_SIZE_MB  # nothing yet: the environment too
+    _env(voice, ".ok-whisper")
+    assert voice.whisper_software() and not voice.dictate_ready() and not voice.ready()
+    assert voice.dictation_status()["size_mb"] == 480  # only the model left to fetch
+    (voice.root() / ".ok-dictate").write_text("x")
+    assert voice.dictate_ready() and voice.dictate_model() == "small.en"
+    assert voice.dictation_status().items() >= {"state": "ready", "model": "small.en"}.items()
+    assert not voice.hear_ready()  # voice mode still needs the voice and its own hearing
+
+
+def test_without_accurate_dictation_it_uses_voice_modes_model(voice):
+    _env(voice, ".ok", ".ok-hear", kokoro=True)
+    assert voice.ready() and voice.hear_ready() and not voice.dictate_ready()
+    assert voice.whisper_software()  # an older setup (".ok-hear" only) counts as having Whisper's software
+    assert voice.dictate_model() == "base.en"
+
+
+def test_install_dictation_runs_only_the_listening_steps(voice, monkeypatch):
+    calls = []
+    monkeypatch.setattr(voice, "_make_env", lambda step: (calls.append("env"), _env(voice)))
+    monkeypatch.setattr(voice, "_pip", lambda pk, step, label, p: calls.append(("pip", tuple(pk))))
+    monkeypatch.setattr(voice, "_fetch_whisper", lambda model: calls.append(("fetch", model)))
+    voice._install_dictation()
+    assert calls[0] == "env" and calls[2] == ("fetch", "small.en")
+    assert any(p.startswith("faster-whisper") for p in calls[1][1]) and not any("kokoro" in p for p in calls[1][1])
+    assert voice.dictate_ready() and voice._dstate["state"] == "ready"
+    assert not (voice.root() / ".ok").exists()  # the voice isn't set up by it
+    calls.clear()
+    voice._install_dictation()  # again: the software is there, only the model is checked
+    assert calls == [("fetch", "small.en")]
+
+
+def test_the_worker_request_is_fast_for_voice_mode_and_careful_for_dictation(voice):
+    fast = voice.stt_request("1", "/tmp/a.wav")
+    assert fast["model"] == "base.en" and "beam" not in fast and "prompt" not in fast
+    slow = voice.stt_request("2", "/tmp/a.wav", "small.en", "Terms: Hall thrusters. the", accurate=True)
+    assert slow.items() >= {"model": "small.en", "beam": 5, "vad": True, "condition": True, "prompt": "Terms: Hall thrusters. the"}.items()
+    assert json.loads(json.dumps(slow)) == slow
+
+
+def test_hear_routes_dictation_to_its_model(voice, monkeypatch):
+    seen = []
+    monkeypatch.setattr(voice.worker, "hear", lambda wav, model="base.en", prompt="", accurate=False: seen.append((model, prompt, accurate)) or "hi")
+    with pytest.raises(RuntimeError, match="isn't set up"):
+        voice.hear(b"x" * 2000, "dictate")
+    _env(voice, ".ok-whisper", ".ok-dictate")
+    assert voice.hear(b"x" * 2000, "dictate", "Terms: x.") == "hi"
+    assert seen == [("small.en", "Terms: x.", True)]
+    assert voice.hear(b"x" * 10, "dictate") == ""  # too short to be speech
+    with pytest.raises(RuntimeError):  # voice mode still needs its own setup
+        voice.hear(b"x" * 2000)
+
+
+def _wav() -> bytes:
+    buf = io.BytesIO()
+    with wave.open(buf, "wb") as w:
+        w.setnchannels(1); w.setsampwidth(2); w.setframerate(16000)
+        w.writeframes(struct.pack("<h", 0) * 16000)
+    return buf.getvalue()
+
+
+def test_the_endpoint_prompts_with_the_library_and_the_box(tmp_path, monkeypatch):
+    server = load_server(monkeypatch, tmp_path)
+    from fastapi.testclient import TestClient
+    c = TestClient(server.app)
+    assert c.post("/api/notes", json={"type": "paper", "title": "Breathing mode in Hall thrusters"}).status_code in (200, 201)
+    from app import voice as v
+    got = {}
+    monkeypatch.setattr(v, "hear", lambda wav, purpose="voice", prompt="": got.update(purpose=purpose, prompt=prompt, n=len(wav)) or "the Bohm criterion")
+    r = c.post("/api/voice/stt?purpose=dictate&before=" + "we%20derived", content=_wav(), headers={"Content-Type": "audio/wav"})
+    assert r.status_code == 200 and r.json() == {"text": "the Bohm criterion"}
+    assert got["purpose"] == "dictate" and "Breathing mode in Hall thrusters" in got["prompt"] and got["prompt"].endswith("we derived")
+    r = c.post("/api/voice/stt", content=_wav(), headers={"Content-Type": "audio/wav"})
+    assert r.status_code == 200 and got["purpose"] == "voice" and got["prompt"] == ""
+    monkeypatch.setattr(v, "hear", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("Dictation isn't set up yet")))
+    assert c.post("/api/voice/stt?purpose=dictate", content=_wav(), headers={"Content-Type": "audio/wav"}).status_code == 409
+    assert c.post("/api/voice/install?part=nonsense").status_code == 400
+    st = c.get("/api/voice").json()["neural"]["dictation"]
+    assert st["state"] in ("missing", "ready") and "size_mb" in st
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="runs the worker script with this Python")
+def test_the_worker_starts_without_the_voice_installed(tmp_path):
+    """A dictation-only setup has no kokoro_onnx: the worker must still start and answer."""
+    import subprocess
+    from pathlib import Path
+    script = Path(__file__).resolve().parents[1] / "app" / "voice_worker.py"
+    try:
+        import soundfile  # noqa: F401
+    except ImportError:
+        pytest.skip("soundfile is not installed here")
+    p = subprocess.run([sys.executable, str(script), str(tmp_path / "none.onnx"), str(tmp_path / "none.bin")],
+                       input=json.dumps({"id": "1", "op": "stt", "wav": str(tmp_path / "missing.wav"), "whisper": str(tmp_path)}) + "\n",
+                       capture_output=True, text=True, timeout=60)
+    lines = [json.loads(x) for x in p.stdout.splitlines()]
+    assert lines[0] == {"ready": True}
+    assert lines[1]["id"] == "1" and lines[1]["ok"] is False  # no model here: an error answer, not a crash

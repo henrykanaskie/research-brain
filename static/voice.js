@@ -686,7 +686,7 @@
     const row = $('.chat-row', form), send = $('#btn-chat-send');
     const vbtn = h('button', { id: 'btn-chat-voice', type: 'button', class: 'btn btn-icon chat-voice', title: 'Voice mode (beta, in development): talk, and hear the answer', 'aria-label': 'Voice mode (beta)' },
       h('span', { html: '<svg width="18" height="16" viewBox="0 0 18 16" aria-hidden="true"><path d="M2 6.5v3M5 4v8M8 1.5v13M11 4v8M14 6v4M16.5 7.2v1.6" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" fill="none"/></svg>' }));
-    vbtn.addEventListener('click', () => (active ? stopVoice() : startVoice()));
+    vbtn.addEventListener('click', async () => { if (active) return stopVoice(); if (dictate.on) await dictate.stop(); startVoice(); });
     if (row && send) row.insertBefore(vbtn, send);
     const ta = $('#chat-input');
     ta.addEventListener('input', () => listen.typed());
@@ -696,6 +696,91 @@
   }
   if (synth && synth.getVoices().length === 0 && synth.addEventListener) synth.addEventListener('voiceschanged', () => rb.renderChat());
 
-  window.__rbVoice = { start: startVoice, stop: stopVoice, readAloud, installVoice, get neural() { return neural; }, isReading: (m) => reading === m, canSpeak: () => canSpeak() || !!synth,
+  // ====================================================================== dictation (the chat's mic, static/app.js)
+  // The same microphone and pause detection as voice mode, but nothing is sent to the AI: each phrase (ended by a
+  // pause of about 0.8 s) goes to Whisper on this computer (POST /api/voice/stt?purpose=dictate: small.en once set
+  // up, else base.en, with beam search and a prompt of your library's words and the text it continues) and its
+  // words are handed to onText in order, as you speak. stop() hands over what you were still saying.
+  const dictate = {
+    on: false, chain: Promise.resolve(), pending: 0, cb: null,
+    /** whisper: accurate (small.en) | basic (base.en, voice mode's) | '' (not set up) */
+    get level() { const d = neural.dictation || {}; return d.state === 'ready' ? 'accurate' : canHear() ? 'basic' : ''; },
+    get setup() { return neural.dictation || { state: 'missing' }; },
+    refresh: refreshVoice,
+    async start(cb) {
+      if (this.on || active) return active ? 'busy' : null;
+      this.cb = cb || {};
+      const err = await Promise.race([mic.open(), new Promise((r) => setTimeout(() => r('timeout'), 12000))]);
+      if (err) { mic.close(); return err; }
+      this.on = true;
+      mic.onStart = () => this.cb.onState && this.cb.onState('hearing');
+      mic.onNothing = () => this.cb.onState && this.cb.onState(this.pending ? 'writing' : 'listening');
+      mic.onUtter = (wav) => this.phrase(wav);
+      mic.mode = 'listen';
+      const tick = () => {
+        if (!this.on) return;
+        if (this.cb.onLevel) this.cb.onLevel(Math.min(1, mic.level * 14));
+        requestAnimationFrame(tick);
+      };
+      requestAnimationFrame(tick);
+      if (this.cb.onState) this.cb.onState('listening');
+      return null;
+    },
+    phrase(wav) {
+      this.pending++;
+      if (this.cb.onState) this.cb.onState('writing');
+      const cb = this.cb;
+      // in order: each phrase is prompted with the box as it is once the phrase before it has been written in
+      this.chain = this.chain.then(async () => {
+        try {
+          const before = cb.before ? cb.before() : '';
+          const r = await fetch(`/api/voice/stt?purpose=dictate&before=${encodeURIComponent(before.slice(-200))}`,
+            { method: 'POST', headers: { 'Content-Type': 'audio/wav' }, body: wav });
+          if (!r.ok) throw new Error((await r.json().catch(() => ({}))).detail || 'Couldn’t make out what was said');
+          const text = ((await r.json()).text || '').trim();
+          if (text && cb.onText && !cb.dropped) cb.onText(text);
+        } catch (e) { if (cb.onError) cb.onError(e); }
+        finally {
+          this.pending--;
+          if (cb.onState) cb.onState(this.pending ? 'writing' : this.on ? 'listening' : 'done');
+        }
+      });
+    },
+    /** Stop listening; what you were saying is still written in. Resolves once every phrase is in. */
+    async stop() {
+      if (!this.on) return this.chain;
+      this.on = false;
+      const tail = mic.inUtt && mic.total - mic.silent > 250 ? toWav16k(mic.rec, mic.rate) : null;
+      mic.close();
+      mic.onStart = mic.onUtter = mic.onNothing = null;
+      if (tail) this.phrase(tail);
+      else if (!this.pending && this.cb.onState) this.cb.onState('done');
+      return this.chain;
+    },
+    /** Stop listening and drop the phrases not yet written in (the question was sent without them). */
+    cancel() {
+      if (this.cb) this.cb.dropped = true;
+      this.on = false;
+      mic.close();
+      mic.onStart = mic.onUtter = mic.onNothing = null;
+      if (this.cb && this.cb.onState) this.cb.onState('done');
+    },
+    /** Set up accurate dictation (Whisper small.en, on this computer); onDone(status) when it has finished. */
+    async install(onDone) {
+      try { neural = await api('POST', '/api/voice/install?part=dictation', {}); } catch (e) { toast(e.message || 'Couldn’t start the setup', 'error'); return; }
+      toast('Setting up accurate dictation on this computer (about ' + ((neural.dictation || {}).size_mb || 600) + ' MB). You can keep working.', 'info', { ms: 6000 });
+      const t = setInterval(async () => {
+        await refreshVoice();
+        const d = neural.dictation || {};
+        if (d.state === 'installing') return;
+        clearInterval(t);
+        if (d.state === 'ready') toast('Accurate dictation is ready: click the mic and talk.', 'ok');
+        else toast(`Dictation didn’t set up: ${d.error || 'something went wrong'}`, 'error', { ms: 10000 });
+        if (onDone) onDone(d);
+      }, 1500);
+    },
+  };
+
+  window.__rbVoice = { start: startVoice, stop: stopVoice, readAloud, installVoice, dictate, get neural() { return neural; }, isReading: (m) => reading === m, canSpeak: () => canSpeak() || !!synth,
     speakable, get state() { return active ? state : 'off'; }, _speech: speech, _feed: sentenceFeeder, _mic: mic, _out: out };
 })();

@@ -6306,49 +6306,85 @@
     }).observe(chatLog);
   }
   // Follow the answer as it's written only while you're at the bottom: scroll up and the log stays where you
-  // put it (no pull back down with each new line, nor when the answer finishes); scroll back to the bottom to
-  // follow again
-  // Only your own scrolling (wheel, touch, keys, the scrollbar) changes that: the log growing or shrinking as an
-  // answer is redrawn moves scrollTop too, and once counted as "back at the bottom", so the next redraw pulled you down.
-  let chatFollow = true, chatTop = 0, chatUserAt = -1e9;
+  // put it (no pull back down with each new line, nor when the answer finishes); scroll back to the bottom, or
+  // click "Jump to latest", to follow again.
+  // Only your own scrolling (wheel, touch, keys, dragging the scrollbar) changes that: the log growing or
+  // shrinking as an answer is redrawn moves scrollTop too, and once counted as "back at the bottom", so the next
+  // redraw pulled you down. A scrollbar drag counts for as long as the button is held (it used to count for
+  // only 0.8 s after the press, so a slow drag up was undone by the next line of the answer).
+  let chatFollow = true, chatTop = 0, chatUserAt = -1e9, chatDrag = false;
   const chatUser = () => { chatUserAt = performance.now(); chatSettle = null; };
-  chatLog.addEventListener('wheel', (e) => { chatUser(); if (e.deltaY < 0) chatFollow = false; }, { passive: true });
-  for (const ev of ['touchmove', 'pointerdown', 'keydown']) chatLog.addEventListener(ev, chatUser, { passive: true });
+  chatLog.addEventListener('wheel', (e) => { chatUser(); if (e.deltaY < 0) { chatFollow = false; chatJumpShow(); } }, { passive: true });
+  for (const ev of ['touchmove', 'keydown']) chatLog.addEventListener(ev, chatUser, { passive: true });
+  chatLog.addEventListener('pointerdown', () => { chatUser(); chatDrag = true; }, { passive: true });
+  for (const ev of ['pointerup', 'pointercancel', 'blur']) window.addEventListener(ev, () => { if (chatDrag) { chatDrag = false; chatUser(); } }, { passive: true });
+  // the log's own moves (following the bottom, keeping what you read in place) are told apart from yours
+  let chatProg = NaN;
+  function chatScroll(v) { chatLog.scrollTop = v; chatProg = chatLog.scrollTop; }
   chatLog.addEventListener('scroll', () => {
     const top = chatLog.scrollTop;
-    if (performance.now() - chatUserAt < 800) {
-      const gap = chatLog.scrollHeight - top - chatLog.clientHeight;
+    const gap = chatLog.scrollHeight - top - chatLog.clientHeight;
+    if (chatDrag || performance.now() - chatUserAt < 800) {
+      if (chatDrag) chatUser();
       if (gap < 24 && top >= chatTop) chatFollow = true;
       else if (top < chatTop - 1) chatFollow = false;
+    } else if (top < chatTop - 1 && gap > 24 && Math.abs(top - chatProg) >= 2) {
+      // it moved up, the log didn't move it, and it isn't the log getting shorter at the bottom: that was you
+      // (a way of scrolling that sends no wheel or key event, e.g. momentum or the scrollbar's arrows)
+      chatFollow = false; chatSettle = null;
     }
     chatTop = top;
+    chatJumpShow();
   }, { passive: true });
+  // "Jump to latest": shown whenever you're not following and there is more below; one click follows again
+  const chatJump = document.createElement('button');
+  chatJump.type = 'button';
+  chatJump.className = 'chat-jump';
+  chatJump.hidden = true;
+  chatJump.title = 'Jump to the latest (and follow the answer as it is written)';
+  chatJump.setAttribute('aria-label', 'Jump to the latest');
+  chatJump.innerHTML = '<svg width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 4.5v11"/><path d="M5.5 11 10 15.5 14.5 11"/></svg>';
+  chatJump.addEventListener('click', () => { chatFollow = true; chatSettle = null; chatScroll(chatLog.scrollHeight); chatTop = chatLog.scrollTop; chatJumpShow(); });
+  chatLog.insertAdjacentElement('afterend', chatJump);
+  function chatJumpShow() {
+    const gap = chatLog.scrollHeight - chatLog.scrollTop - chatLog.clientHeight;
+    const show = !chatFollow && gap > 80;
+    if (chatJump.hidden === show) chatJump.hidden = !show;
+    chatJump.classList.toggle('busy', show && !!S.chatBusy);
+  }
   // Scrolled up to read: what you're reading stays put when the log is redrawn (an answer finishing) and while its
-  // math and diagrams draw afterwards. Kept as a message and a block in it, with its distance from the log's top.
+  // math and diagrams draw afterwards. Kept as the paragraph you're reading: the message's place in the
+  // conversation (data-mi, so a banner or a queued message added above doesn't shift it onto your question), the
+  // paragraph's place in the answer, and its distance from the log's top.
   let chatSettle = null;
+  const BLOCKS = ':scope .msg-body > *, :scope .rs-live > *';
   function chatAnchor() {
     const top = chatLog.getBoundingClientRect().top;
-    const msgs = [...chatLog.children];
-    for (let i = 0; i < msgs.length; i++) {
-      const r = msgs[i].getBoundingClientRect();
+    for (const m of chatLog.children) {
+      const r = m.getBoundingClientRect();
       if (r.bottom <= top) continue;
-      const body = msgs[i].querySelector('.msg-body, .machine') || msgs[i];
-      const blocks = [...body.children];
+      const mi = m.dataset.mi;
+      if (mi === undefined) return { el: m, off: r.top - top };  // not a message (a banner): as it is
+      const blocks = [...m.querySelectorAll(BLOCKS)];
       for (let j = 0; j < blocks.length; j++) {
         const b = blocks[j].getBoundingClientRect();
-        if (b.bottom > top) return { i, j, off: b.top - top };
+        if (b.bottom > top) return { mi, j, off: b.top - top };
       }
-      return { i, j: -1, off: r.top - top };
+      return { mi, j: -1, off: r.top - top };
     }
     return null;
   }
   function chatToAnchor(a) {
-    const m = chatLog.children[a.i];
-    if (!m) return;
-    const body = m.querySelector('.msg-body, .machine') || m;
-    const el = (a.j >= 0 && body.children[Math.min(a.j, body.children.length - 1)]) || m;
+    let el = a.el && a.el.isConnected ? a.el : null;
+    if (!el && a.mi !== undefined) {
+      const m = chatLog.querySelector(`:scope > [data-mi="${a.mi}"]`);
+      if (!m) return;
+      const blocks = a.j >= 0 ? m.querySelectorAll(BLOCKS) : [];
+      el = (a.j >= 0 && blocks[Math.min(a.j, blocks.length - 1)]) || m;
+    }
+    if (!el) return;
     const d = el.getBoundingClientRect().top - chatLog.getBoundingClientRect().top - a.off;
-    if (Math.abs(d) >= 1) { chatLog.scrollTop += d; chatTop = chatLog.scrollTop; }
+    if (Math.abs(d) >= 1) { chatScroll(chatLog.scrollTop + d); chatTop = chatLog.scrollTop; }
   }
   function chatHold(a) {
     if (!a || chatFollow) return;
@@ -6361,6 +6397,41 @@
       requestAnimationFrame(tick);
     };
     requestAnimationFrame(tick);
+  }
+  /** Paint the answer so far into its bubble without rebuilding what is already there: only the paragraphs
+   *  that changed (usually just the last one) are replaced, so the math, tables and text above stay the same
+   *  nodes and don't jump while you read them (each repaint used to re-render the whole answer, and the
+   *  paragraphs above you moved as their math was laid out again). Returns the new nodes. */
+  function patchLive(el, html) {
+    const tpl = document.createElement('template');
+    tpl.innerHTML = html;
+    const next = [...tpl.content.childNodes];
+    const cur = [...el.childNodes];
+    const src = (n) => (n.nodeType === 1 ? n.outerHTML : n.textContent);
+    let k = 0;
+    while (k < cur.length && k < next.length && cur[k].__rbSrc !== undefined && cur[k].__rbSrc === src(next[k])) k++;
+    for (let j = cur.length - 1; j >= k; j--) cur[j].remove();
+    const fresh = next.slice(k);
+    for (const n of fresh) n.__rbSrc = src(n);
+    el.append(...fresh);
+    return fresh;
+  }
+  /** Change the log with fn(), then follow the bottom, or keep what you're reading where it was. */
+  function chatKeep(fn) {
+    const a = chatFollow ? null : chatAnchor();
+    fn();
+    if (chatFollow) chatScroll(chatLog.scrollHeight);
+    else if (a) chatToAnchor(a);
+    chatJumpShow();
+  }
+  /** One live repaint: patch, draw what's new, then follow the bottom or hold what you're reading. */
+  function paintLive(el, html) {
+    const a = chatFollow ? null : chatAnchor();
+    const fresh = patchLive(el, html);
+    if (fresh.length) drawLater(el);
+    if (chatFollow) chatScroll(chatLog.scrollHeight);
+    else if (a) chatToAnchor(a);
+    chatJumpShow();
   }
   function openChat() {
     $('#chat').hidden = false;
@@ -6385,7 +6456,8 @@
   function savePaperThread(id, thread) {
     S.chatThreads[id] = thread;
     const keep = thread.filter((m, i, a) => !m.pending && !m.error && !m.failed && !(a[i + 1] && a[i + 1].error)).slice(-PAPER_THREAD_MAX)
-      .map((m) => ({ role: m.role, content: m.content, ...(m.sel ? { sel: m.sel } : {}), ...(m.sources ? { sources: m.sources } : {}) }));
+      .map((m) => ({ role: m.role, content: m.content, ...(m.sel ? { sel: m.sel } : {}), ...(m.sources ? { sources: m.sources } : {}),
+        ...((m.images || []).length || m.imagesDropped ? { imagesDropped: (m.images || []).length || m.imagesDropped } : {}) }));  // images: only how many
     try { keep.length ? localStorage.setItem(`rb.paperChat.${id}`, JSON.stringify(keep)) : localStorage.removeItem(`rb.paperChat.${id}`); } catch { /* storage unavailable */ }
   }
   window.addEventListener('storage', (e) => {
@@ -6408,7 +6480,10 @@
   // a novelty check (static/novelty.js) is kept once it has started: its run id brings the report back
   const keepable = (thread) => thread.filter((m, i, a) => !m.pending && !m.error && !m.failed && !(a[i + 1] && a[i + 1].error) && m.mode !== 'research'
       && !(m.mode === 'novelty' && !m.novelty) && !(m.role === 'user' && a[i + 1] && a[i + 1].mode === 'novelty' && !a[i + 1].novelty))
-    .map((m) => ({ role: m.role, content: m.content, ...(m.sel ? { sel: m.sel } : {}), ...(m.sources ? { sources: m.sources } : {}), ...(m.novelty ? { novelty: m.novelty } : {}) }));
+    .map((m) => ({ role: m.role, content: m.content, ...(m.sel ? { sel: m.sel } : {}), ...(m.sources ? { sources: m.sources } : {}), ...(m.novelty ? { novelty: m.novelty } : {}),
+      ...((m.images || []).length || m.imagesDropped ? { imagesDropped: (m.images || []).length || m.imagesDropped } : {}) }));
+  // images aren't kept with a saved conversation (only how many there were): "[2 images attached]"
+  function imagesNote(n) { return `${n} image${n === 1 ? '' : 's'} attached`; }
   /** Save the conversation with the library (older turns are condensed there, see app/chats.py). */
   function persistChat(key = chatKey(), thread = S.chat, title = chatTitle()) {
     S.chatThreads[key] = thread;
@@ -6665,6 +6740,7 @@
         examples.map((x) => h('button', { type: 'button', class: 'ex', text: x, onclick: () => { const ta = $('#chat-input'); ta.value = x; ta.dispatchEvent(new Event('input')); ta.focus(); } }))));
     }
     for (const m of S.chat) rememberSections(m.passages);
+    const firstMsg = kids.length;  // one element per message from here: each is tagged with its place (data-mi)
     S.chat.forEach((m, i) => {
       const ext = m.mode === 'research' && window.__rbResearch ? window.__rbResearch.renderMsg(m, i) // static/research.js
         : (m.mode === 'novelty' || m.novelty) && window.__rbNovelty ? window.__rbNovelty.renderMsg(m, i) : null; // static/novelty.js
@@ -6672,6 +6748,8 @@
       if (m.role === 'user') {
         kids.push(h('div', { class: 'msg user' }, h('div', { class: 'msg-role', text: m.sel ? `You · selection on p. ${m.sel.page}` : 'You' }),
           m.sel ? h('div', { class: 'msg-sel', text: m.sel.text }) : null,
+          (m.images || []).length ? h('div', { class: 'msg-images' }, m.images.map((src, k) => h('img', { src, alt: `Image ${k + 1} you attached`, loading: 'lazy' }))) : null,
+          (m.imagesDropped && !(m.images || []).length) ? h('div', { class: 'msg-images-note', text: imagesNote(m.imagesDropped) }) : null,
           h('div', { class: 'msg-body md', html: renderMD(m.content) })));
       } else if (m.pending && m.live) { // streaming: the answer so far (re-rendered by sendChat)
         kids.push(h('div', { class: 'msg assistant' }, h('div', { class: 'machine streaming', 'aria-live': 'polite' },
@@ -6709,6 +6787,7 @@
             h('button', { class: 'btn btn-text btn-sm', type: 'button', text: 'Memory', onclick: () => { const mm = window.__rbMemory; if (mm && mm.open) mm.open(); } })) : null)));
       }
     });
+    for (let i = 0; i < S.chat.length; i++) if (kids[firstMsg + i]) kids[firstMsg + i].dataset.mi = String(i);
     S.chatQueue.forEach((q, i) => kids.push(h('div', { class: 'msg user queued' },
       h('div', { class: 'msg-queued' }, h('span', { class: 'lbl', text: i ? `Queued (${i + 1})` : `Queued: sends when ${ai()} finishes` }),
         h('button', { class: 'btn btn-text btn-sm', type: 'button', text: 'Edit', title: 'Take it back into the box to change it',
@@ -6718,12 +6797,15 @@
     const keepTop = chatLog.scrollTop;
     const anchor = chatFollow ? null : chatAnchor();
     chatLog.replaceChildren(...kids);
+    // the live answer as drawn here is what the next repaint compares with (patchLive): only what changed is redrawn
+    for (const el of $$('.chat-live, .rs-live', chatLog)) for (const n of el.childNodes) n.__rbSrc = n.nodeType === 1 ? n.outerHTML : n.textContent;
     drawVisuals(chatLog);
     for (const lv of $$('.chat-live', chatLog)) drawLater(lv);
     linkMentions(chatLog);
     fitWide(chatLog);
-    if (chatFollow) chatLog.scrollTop = chatLog.scrollHeight;
-    else { chatLog.scrollTop = keepTop; chatTop = keepTop; chatHold(anchor); }  // scrolled up to read: stay there
+    if (chatFollow) chatScroll(chatLog.scrollHeight);
+    else { chatScroll(keepTop); chatTop = keepTop; chatHold(anchor); }  // scrolled up to read: stay there
+    chatJumpShow();
     applyClaude($('#chat'));
     const send = $('#btn-chat-send');
     send.classList.toggle('busy', S.chatBusy);
@@ -6774,10 +6856,14 @@
     question = question.trim();
     if (!question) return;
     emit('asked', { voice: !!opts.voice });
+    // images you pasted, dropped or attached (static/chatimg.js) go with a Quick answer, whatever the mode
+    const images = opts.images || [];
+    const otherMode = (window.__rbNovelty && window.__rbNovelty.wants(opts)) || (!S.chatGeneral && !S.chatPaper && !S.chatTopics && window.__rbResearch && window.__rbResearch.wants(opts));
+    if (images.length && !opts.voice && otherMode) toast('Images go with Quick answers, so this one is answered in Quick mode.', 'info');
     // Novelty mode: what you typed is an idea to check against the literature (static/novelty.js), in any scope
-    if (!opts.voice && window.__rbNovelty && window.__rbNovelty.wants(opts)) return window.__rbNovelty.send(question);
+    if (!images.length && !opts.voice && window.__rbNovelty && window.__rbNovelty.wants(opts)) return window.__rbNovelty.send(question);
     // Research mode searches the whole library; a chat about one paper always answers from that paper
-    if (!opts.voice && !S.chatGeneral && !S.chatPaper && !S.chatTopics && window.__rbResearch && window.__rbResearch.wants(opts)) return window.__rbResearch.send(question);
+    if (!images.length && !opts.voice && !S.chatGeneral && !S.chatPaper && !S.chatTopics && window.__rbResearch && window.__rbResearch.wants(opts)) return window.__rbResearch.send(question);
     const scope = S.chatPaper ? { paper: S.chatPaper.id, include_related: !!S.chatRelated }
       : S.chatTopics ? { topics: S.chatTopics.map((t) => t.slug) } : {};
     scope.thread = chatKey();
@@ -6785,7 +6871,13 @@
     const history = S.chat.filter((m) => !m.pending && !m.error && !m.failed)
       .map((m) => ({ role: m.role, content: m.sel ? `[about the passage on p. ${m.sel.page}: "${String(m.sel.text).slice(0, 300)}"]\n${m.content}`
         : m.cut ? `${m.content} [the user interrupted here]` : m.content }));
-    const userMsg = { role: 'user', content: question };
+    // earlier images aren't sent again: the agent is told they were there
+    S.chat.filter((m) => !m.pending && !m.error && !m.failed).forEach((m, i) => {
+      const n = (m.images || []).length || m.imagesDropped || 0;
+      if (n && history[i]) history[i].content += `\n[${imagesNote(n)} earlier]`;
+    });
+    // shown in the log as small copies; what goes to the agent is the full image (sent once, not kept)
+    const userMsg = { role: 'user', content: question, ...(images.length ? { images: images.map((im) => im.thumb) } : {}) };
     const pending = { role: 'assistant', pending: true, start: Date.now(), web: !!(S.chatGeneral && S.chatWeb && S.webAllowed) };
     S.chat.push(userMsg, pending);
     S.chatBusy = true;
@@ -6800,9 +6892,7 @@
       pending.live = text;
       const el = $$('.chat-live', chatLog).pop();
       if (!el) { renderChat(); return; }
-      el.innerHTML = partialMD(noRegionBlock(noMemoryTag(text)));
-      drawLater(el);
-      if (chatFollow) chatLog.scrollTop = chatLog.scrollHeight;
+      paintLive(el, partialMD(noRegionBlock(noMemoryTag(text))));
     });
     try {
       let r;
@@ -6812,6 +6902,7 @@
           attach: S.chatAttach.filter((a) => a.kind !== 'topic').map((a) => a.key),
           topics: S.chatAttach.filter((a) => a.kind === 'topic').map((a) => a.key) } : { question, history, ...scope };
         if (opts.voice) body.voice = true;  // asked out loud (static/voice.js): answered as spoken conversation
+        if (images.length) body.images = images.map((im) => ({ media_type: im.media_type, data: im.data }));
         r = await apiStream(url, body, (t) => {
           soFar = t;
           if (!pending.live) { pending.live = t; renderChat(); }
@@ -6827,7 +6918,7 @@
           console.warn('chat streaming failed, retrying without streaming:', e);
           pending.live = '';
           renderChat();
-          r = await api('POST', '/api/chat', { question, history, ...scope });
+          r = await api('POST', '/api/chat', { question, history, ...scope, ...(images.length ? { images: images.map((im) => ({ media_type: im.media_type, data: im.data })) } : {}) });
         }
       }
       delete pending.live;
@@ -6854,7 +6945,7 @@
       }
       userMsg.failed = true;
       delete pending.live;
-      Object.assign(pending, { pending: false, error: true, content: e.message, question });
+      Object.assign(pending, { pending: false, error: true, content: e.message, question, ...(images.length ? { sendImages: images } : {}) });
       toastErr(e, `${AI()} couldn't answer`);
     } finally {
       S.chatBusy = false; S.chatStop = null;
@@ -6868,6 +6959,7 @@
   /** An answer has finished (here or in static/research.js): send the next queued message. If the answer
    *  failed or was cut off, nothing more goes out on its own: the queue goes back into the box to look at. */
   function chatDone() {
+    emit('ai-done');  // AI usage (static/usage.js) refreshes its numbers
     if (!S.chatQueue.length) return;
     const last = S.chat[S.chat.length - 1];
     if (last && (last.error || last.cut)) { unqueueChat(); renderChat(); return; }
@@ -6889,17 +6981,22 @@
   function retryChat(i) {
     const m = S.chat[i];
     if (!m || !m.error || S.chatBusy) return;
-    const q = m.question;
+    const q = m.question, images = m.sendImages;
     S.chat.splice(i - 1, 2); // drop failed user+error pair
-    sendChat(q);
+    sendChat(q, images ? { images } : {});
   }
 
   $('#chat-form').addEventListener('submit', (e) => {
     e.preventDefault();
     const ta = $('#chat-input');
-    if (!ta.value.trim()) return;
+    const CI = window.__rbChatImages;  // pasted, dropped or attached images (static/chatimg.js)
+    const hasImages = !!(CI && CI.count());
+    if (!ta.value.trim() && !hasImages) return;
     if (!S.claudeOK) { claudeBlocked(); return; }
-    const q = ta.value; ta.value = ''; ta.style.height = '';
+    if (hasImages && S.chatBusy) { toast(`Images go with the next question once ${ai()} has finished this answer.`, 'info'); return; }
+    if (hasImages && CI.busy()) { toast('Still preparing your image…', 'info'); return; }
+    const images = hasImages ? CI.take() : [];
+    const q = ta.value.trim() ? ta.value : 'Look at the image' + (images.length === 1 ? '' : 's') + ' I attached.'; ta.value = ''; ta.style.height = '';
     $('#chat-preview').innerHTML = '';
     if (S.chatBusy) {  // still answering: queue it, sent once the answer finishes (chatDone)
       S.chatQueue.push(q.trim());
@@ -6907,7 +7004,7 @@
       renderChat();
       return;
     }
-    sendChat(q);
+    sendChat(q, images.length ? { images } : {});
   });
   // LaTeX helper first, so its autocomplete gets Enter before "send" does
   const chatLE = latex($('#chat-input'), $('#chat-preview'));
@@ -7065,6 +7162,9 @@
   // (on this Mac or Apple's servers, per System Settings), research brain never records anything. In the Windows
   // app: Windows voice typing (Win+H, pressed by app/winwindow.py), typed into the question the same way. In a
   // browser with speech recognition (Chrome, Edge, Safari): the browser's, with your words appearing as you speak.
+  // Better than all of these, once set up: Whisper on this computer (static/voice.js dictate, app/voice.py), which
+  // writes each phrase in as you pause, prompted with your library's words so technical terms come out right.
+  // Without it the mic offers to set it up (once a session) and uses the window's or browser's dictation meanwhile.
   {
     const mic = $('#btn-chat-mic'), ta = $('#chat-input');
     const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
@@ -7074,11 +7174,67 @@
     // the Windows window (WebView2) has SpeechRecognition but no service behind it: Windows voice typing instead
     const isWin = () => { const l = live(); if (l) return l.app === 'win'; try { return sessionStorage.getItem('rb.appWindow') === 'win' || new URLSearchParams(location.search).get('app') === 'win'; } catch { return false; } };
     const native = () => isMac() || isWin();  // the window's own dictation, typing into the focused field
-    let on = false, rec = null, base = '', stopT = 0;
-    const setOn = (v) => { on = v; mic.classList.toggle('on', v); mic.setAttribute('aria-pressed', String(v)); mic.title = v ? 'Stop dictating' : 'Dictate your question'; };
+    let on = false, rec = null, base = '', stopT = 0, whisper = false;
+    const wv = () => (window.__rbVoice && window.__rbVoice.dictate) || null;
+    const idleTitle = () => (wv() && wv().level ? `Dictate your question (Whisper ${wv().level === 'accurate' ? 'small' : 'base'}, on this computer)` : 'Dictate your question');
+    const setOn = (v) => { on = v; mic.classList.toggle('on', v); mic.setAttribute('aria-pressed', String(v)); mic.title = v ? 'Stop dictating (Esc)' : idleTitle(); };
     const fit = () => ta.dispatchEvent(new Event('input'));
-    function start() {
+    // ---- Whisper: each phrase is written in at the cursor as you pause
+    let lastEnd = -1;  // where the last phrase written in ended, while it is still the end of what you dictated
+    function insert(text) {
+      const v = ta.value;
+      let at = document.activeElement === ta || lastEnd < 0 ? ta.selectionEnd : lastEnd;
+      if (at == null || at > v.length) at = v.length;
+      let head = v.slice(0, at);
+      const tail = v.slice(at);
+      // Whisper closes every phrase with a full stop; a phrase that carries on the sentence (it starts in lower
+      // case) takes back the one it put after the phrase before
+      if (lastEnd === at && /^[a-z]/.test(text) && /[.]$/.test(head)) head = head.slice(0, -1);
+      const sep = head && !/\s$/.test(head) ? ' ' : '';
+      const after = tail && !/^\s/.test(tail) ? ' ' : '';
+      ta.value = head + sep + text + after + tail;
+      lastEnd = (head + sep + text).length;
+      ta.setSelectionRange(lastEnd, lastEnd);
+      fit();
+    }
+    async function startWhisper() {
+      whisper = true; lastEnd = -1;
+      setOn(true);
+      mic.classList.add('rec');
+      const err = await wv().start({
+        before: () => ta.value.slice(0, lastEnd >= 0 ? lastEnd : ta.selectionEnd ?? ta.value.length),
+        onText: insert,
+        onLevel: (l) => mic.style.setProperty('--lvl', l.toFixed(3)),
+        onState: (st) => { mic.dataset.state = st; },
+        onError: (e) => toast(`Dictation: ${e.message}`, 'error'),
+      });
+      if (!err) return true;
+      whisper = false; mic.classList.remove('rec'); setOn(false);
+      if (err === 'denied') toast('Dictation needs the microphone: allow it for research brain (System Settings › Privacy & Security › Microphone, or your browser’s site settings).', 'error', { ms: 9000 });
+      else if (err === 'busy') toast('Voice mode is on: end it to dictate.', 'info');
+      return err === 'denied' || err === 'busy';  // other failures: the window's or browser's dictation instead
+    }
+    async function stopWhisper() {
+      setOn(false);
+      mic.classList.remove('rec'); mic.classList.add('writing'); mic.style.removeProperty('--lvl');
+      await wv().stop();  // what you were still saying is written in first
+      mic.classList.remove('writing'); delete mic.dataset.state;
+      whisper = false;
       ta.focus();
+    }
+    function offerAccurate() {
+      const d = wv();
+      if (!d || d.level === 'accurate' || d.setup.state === 'installing') return;
+      try { if (sessionStorage.getItem('rb.dictateOffer') === '1') return; sessionStorage.setItem('rb.dictateOffer', '1'); } catch { /* ok */ }
+      toast(d.level ? 'Dictation makes fewer mistakes with the larger Whisper model, run on this computer.'
+        : 'For accurate dictation (Whisper, run on this computer: nothing you say leaves it), set it up once.', 'info',
+      { ms: 12000, action: { label: `Set up accurate dictation (${d.setup.size_mb || 600} MB)`, fn: () => d.install(() => { mic.title = idleTitle(); }) } });
+    }
+    async function start() {
+      ta.focus();
+      if (wv() && wv().level) {
+        if (await startWhisper()) return;
+      } else offerAccurate();
       if (native()) {
         if (!live() || !live().native({ dictate: true })) return;
         setOn(true);
@@ -7088,7 +7244,7 @@
         clearTimeout(stopT);
         return;
       }
-      if (!SR) return;
+      if (!SR) { if (!wv()) toast('Dictation isn’t available in this browser.', 'info'); return; }
       rec = new SR();
       rec.continuous = true; rec.interimResults = true; rec.lang = navigator.language || 'en-US';
       base = ta.value && !/\s$/.test(ta.value) ? ta.value + ' ' : ta.value;
@@ -7102,20 +7258,27 @@
       try { rec.start(); setOn(true); } catch { setOn(false); }
     }
     function stop() {
+      if (whisper) { stopWhisper(); return; }
       // Windows voice typing (Win+H) is a toggle that also stops on its own: only the Mac is told to stop, so a
       // stop can never switch Windows' back on
       if (native()) { if (live() && isMac()) live().native({ dictate: false }); setOn(false); ta.focus(); return; }
       if (rec) rec.stop();
       setOn(false);
     }
-    if (native() || SR) {
+    if (native() || SR || (navigator.mediaDevices && navigator.mediaDevices.getUserMedia)) {
       mic.hidden = false;
-      if (!native()) mic.title = 'Dictate your question (your browser’s speech recognition; in Chrome, Google’s service hears it)';
+      if (!native() && SR) mic.title = 'Dictate your question (your browser’s speech recognition; in Chrome, Google’s service hears it)';
+      mic.addEventListener('mouseenter', () => { if (!on && wv() && wv().level) mic.title = idleTitle(); });
       mic.addEventListener('mousedown', (e) => e.preventDefault());  // keep the question focused
       mic.addEventListener('click', () => (on ? stop() : start()));
-      ta.addEventListener('blur', () => { if (native() && on) stopT = setTimeout(() => setOn(false), 300); });
+      ta.addEventListener('blur', () => { if (native() && on && !whisper) stopT = setTimeout(() => setOn(false), 300); });
       ta.addEventListener('keydown', (e) => { if (e.key === 'Escape' && on) { e.preventDefault(); e.stopPropagation(); stop(); } });
-      $('#chat-form') && $('#chat-form').addEventListener('submit', () => { if (on) stop(); });
+      $('#chat-form') && $('#chat-form').addEventListener('submit', () => {
+        if (!on) return;
+        // sent as you see it: a phrase still being written out doesn't land in the emptied box afterwards
+        if (whisper && wv() && wv().cancel) { wv().cancel(); whisper = false; mic.classList.remove('rec', 'writing'); mic.style.removeProperty('--lvl'); delete mic.dataset.state; setOn(false); return; }
+        stop();
+      });
     }
   }
   $('#btn-chat-close').addEventListener('click', closeChat);
@@ -7888,7 +8051,7 @@
     h, api, toast, toastErr, latex, mdEl, ago, fmtDate, truncate, kick, closeMenus, flushSave, reloadCur, nodeRadius, applyClaude, loadStatus,
     setNodeFilter(fn) { S.nodeFilter = typeof fn === 'function' ? fn : null; kick(400); },
     setHidden(set) { S.hidden = set && set.size ? set : null; S.focusCache = null; configureLinkForce(); kick(400); },
-    chooseSection, intoSection, renderChat, chatFollowing: () => chatFollow, partialMD, streamRenderer, chatPassages, apiStream, openChat, sendChat, chatDone, chatAboutPaper, chatAboutTopics, chatGeneral, setChatScope, nodeType, working, claudeBlocked, confirmDialog, saveNow, unsaved, askBeforeClose, errText,
+    chooseSection, intoSection, renderChat, chatFollowing: () => chatFollow, paintLive, chatKeep, partialMD, streamRenderer, chatPassages, apiStream, openChat, sendChat, chatDone, chatAboutPaper, chatAboutTopics, chatGeneral, setChatScope, nodeType, working, claudeBlocked, confirmDialog, saveNow, unsaved, askBeforeClose, errText,
     rerenderCritique() { const s = S.cur && $('#summary-sec', pbody); if (s && s.__refresh) s.__refresh(); },
     // static/topics.js: run fn(note, panelBody) after every panel render; queueSave patches the open note
     onPanelRender(fn) { (S.panelHooks || (S.panelHooks = [])).push(fn); if (S.cur && !panel.hidden) fn(S.cur, pbody); },

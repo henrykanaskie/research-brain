@@ -54,6 +54,9 @@ Audit log
     log_send(agent, purpose, item_ids, n_chars)   one JSON line per send in vault/state/ai_log.jsonl: time,
         agent id/name/kind, model, purpose, the library ids in the prompt, and its size. Never any content.
         Rotated at 5 MB (ai_log.1.jsonl keeps the previous file). GET /api/privacy/log reads it.
+    log_reply(agent, n_chars)   one JSON line per answer in vault/state/ai_replies.jsonl: time, agent id,
+        the purpose of that agent's latest send (its request), and the answer's size. Never any content.
+        Rotated like the audit log. AI usage (app/budget.py) counts what came back from it.
 
 Nothing here imports numpy or the web stack.
 """
@@ -69,6 +72,7 @@ from pathlib import Path
 
 SETTINGS_FILE = "privacy.json"
 LOG_FILE = "ai_log.jsonl"
+REPLY_FILE = "ai_replies.jsonl"
 LOG_MAX_BYTES = int(os.environ.get("RB_AI_LOG_MAX_BYTES", str(5 * 1024 * 1024)))
 DEFAULT_PRIVATE = ("fragment", "note", "question")
 OLD_DEFAULT_PRIVATE = ["note", "question"]  # before "defaults": 2: attached notes and highlights were shareable
@@ -646,6 +650,7 @@ def log_send(agent, purpose: str, item_ids, n_chars: int) -> dict | None:
     except Exception:
         model = ""
     ids = list(dict.fromkeys(str(i) for i in (item_ids or []) if i))[:200]
+    _last_purpose[str(getattr(agent, "id", "") or "")] = str(purpose or "other")[:40]
     entry = {"at": dt.datetime.now().astimezone().isoformat(timespec="seconds"),
              "agent": str(getattr(agent, "id", "") or ""), "agent_name": str(getattr(agent, "name", "") or ""),
              "kind": str(getattr(agent, "kind", "") or ""), "model": model, "purpose": str(purpose or "other")[:40],
@@ -665,6 +670,64 @@ def log_send(agent, purpose: str, item_ids, n_chars: int) -> dict | None:
         print(f"[research_brain] couldn't write the AI log: {e!r}")
         return None
     return entry
+
+
+_last_purpose: dict[str, str] = {}  # agent id -> the purpose of its latest send (what its next answer is for)
+
+
+def _append(p: Path, entry: dict) -> bool:
+    line = json.dumps(entry, ensure_ascii=False) + "\n"
+    try:
+        with _log_lock:
+            try:
+                if p.stat().st_size + len(line) > LOG_MAX_BYTES:
+                    os.replace(p, p.with_name(p.stem + ".1.jsonl"))
+            except FileNotFoundError:
+                pass
+            fd = os.open(p, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
+            with os.fdopen(fd, "a", encoding="utf-8", newline="\n") as f:
+                f.write(line)
+    except OSError as e:
+        print(f"[research_brain] couldn't write {p.name}: {e!r}")
+        return False
+    return True
+
+
+def log_reply(agent, n_chars: int, purpose: str | None = None) -> dict | None:
+    """Append one line to vault/state/ai_replies.jsonl: how much an agent wrote back (no content). Never raises.
+    The purpose is the one given, else that of the agent's latest send (an answer follows its request)."""
+    d = _state_dir()
+    if d is None or not n_chars:
+        return None
+    aid = str(getattr(agent, "id", "") or "")
+    entry = {"at": dt.datetime.now().astimezone().isoformat(timespec="seconds"), "agent": aid,
+             "purpose": str(purpose or _last_purpose.get(aid) or "other")[:40], "chars": int(n_chars)}
+    return entry if _append(d / REPLY_FILE, entry) else None
+
+
+def _read_jsonl(p: Path, limit: int) -> list[dict]:
+    """The newest `limit` entries of p and its rotated copy, newest first."""
+    out: list[dict] = []
+    for f in (p, p.with_name(p.stem + ".1.jsonl")):
+        try:
+            lines = f.read_text(encoding="utf-8").splitlines()
+        except OSError:
+            continue
+        for line in reversed(lines):
+            try:
+                e = json.loads(line)
+            except ValueError:
+                continue
+            if isinstance(e, dict):
+                out.append(e)
+                if len(out) >= limit:
+                    return out
+    return out
+
+
+def read_replies(limit: int = 5000) -> list[dict]:
+    d = _state_dir()
+    return [] if d is None else _read_jsonl(d / REPLY_FILE, max(1, min(int(limit or 5000), 20000)))
 
 
 def read_log(limit: int = 200) -> list[dict]:

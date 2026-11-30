@@ -57,8 +57,14 @@
   .ls-msg { font: 12.5px/1.5 var(--sans); color: var(--ink-2); margin-top: 8px; }
   .ls-usage { display: grid; grid-template-columns: repeat(7, 1fr); gap: 6px; align-items: end; height: 76px; margin: 10px 0 4px; }
   .ls-usage .b { display: flex; flex-direction: column; justify-content: flex-end; align-items: stretch; height: 100%; gap: 3px; }
-  .ls-usage .bar { background: var(--ink); min-height: 1px; border-radius: 1px 1px 0 0; }
-  .ls-usage .bar.zero { background: var(--rule); }
+  .ls-usage .stack { display: flex; flex-direction: column; min-height: 1px; border-radius: 1px 1px 0 0; overflow: hidden; }
+  .ls-usage .stack.zero { background: var(--rule); }
+  .ls-usage .bar { background: var(--ink); min-height: 1px; }
+  .ls-usage .bar.rcv { background: var(--machine); }
+  .ls-usage-key { font: 11.5px/1.4 var(--sans); color: var(--ink-2); margin: 2px 0 4px; }
+  .ls-usage-key .k { display: inline-block; width: 9px; height: 9px; border-radius: 2px; background: var(--ink); vertical-align: -1px; margin-left: 6px; }
+  .ls-usage-key .k:first-child { margin-left: 0; }
+  .ls-usage-key .k.rcv { background: var(--machine); }
   .ls-usage .d { font: 10.5px/1 var(--sans); color: var(--ink-3); text-align: center; font-variant-numeric: tabular-nums; }
   .ls-usage-sum { font: 12.5px/1.5 var(--sans); color: var(--ink); font-variant-numeric: tabular-nums; }
   .ls-usage-sum .m { color: var(--ink-2); }
@@ -311,7 +317,7 @@
     const agentList = el('ul', { class: 'ls-agents' });
     agentSec.append(agentList, el('p', { class: 'ls-p', text: 'Whatever you pick gets no tools: it can’t run commands, open files or browse. It only reads the text research_brain sends it and writes an answer.' }));
     renderAgents(agentList, say);
-    renderUsage(agentSec, say);
+    const usageHead = renderUsage(agentSec, say);
 
     // Citations (static/cite.js): default style, copy format, your .csl styles, auto-updating .bib files
     const citeSec = window.__rbCite ? window.__rbCite.settingsSection(say) : null;
@@ -344,8 +350,8 @@
       { id: 'help', name: 'Tutorials', secs: [tutSec] },
       { id: 'about', name: 'About', secs: [aboutSec] },
     ].map((t) => ({ ...t, secs: t.secs.filter(Boolean) })).filter((t) => t.secs.length);
-    const FOCUS_TAB = { tutorials: 'help', devices: 'devices', about: 'about', profiles: 'library', papers: 'library', agent: 'ai', privacy: 'ai', lookup: 'papers', library: 'papers', citations: 'citations' };
-    const FOCUS_SEC = { tutorials: tutSec, devices: pairSec, about: aboutSec, profiles: profSec, papers: papSec, agent: agentSec, privacy: privSec, lookup: keySec, library: libSecAccess, citations: citeSec };
+    const FOCUS_TAB = { tutorials: 'help', devices: 'devices', about: 'about', profiles: 'library', papers: 'library', agent: 'ai', usage: 'ai', privacy: 'ai', lookup: 'papers', library: 'papers', citations: 'citations' };
+    const FOCUS_SEC = { tutorials: tutSec, devices: pairSec, about: aboutSec, profiles: profSec, papers: papSec, agent: agentSec, usage: usageHead, privacy: privSec, lookup: keySec, library: libSecAccess, citations: citeSec };
     let cur = FOCUS_TAB[focus] || (() => { try { return localStorage.getItem('rb.settings-tab'); } catch { return null; } })();
     if (!TABS.some((t) => t.id === cur)) cur = TABS[0].id;
     const tabBtns = TABS.map((t) => el('button', { type: 'button', class: 'ls-tab', role: 'tab', 'data-tab': t.id,
@@ -692,7 +698,8 @@
     explain: 'Link explanations', 'review check': 'Review checks', 'card-extraction': 'Idea cards', 'question summary': 'Question summaries' };
   function renderUsage(sec, say) {
     const box = el('div', {});
-    sec.append(el('div', { class: 'ls-h', text: 'AI usage', style: 'margin-top:14px' }),
+    const head = el('div', { class: 'ls-h', id: 'ls-ai-usage', text: 'AI usage', style: 'margin-top:14px' });
+    sec.append(head,
       el('p', { class: 'ls-p', text: 'Every request uses your AI plan’s limits. Choose how much research brain may send each time. The AI only runs when you ask for something.' }), box);
     let cur = null;
     async function save(patch, msg) {
@@ -716,22 +723,26 @@
         el('span', { text: 'Use a lighter model for small jobs: explaining a link, checking a review answer, suggesting idea cards (Claude: Haiku, Gemini: Flash).' })));
       const u = cur.usage || {};
       const days = u.by_day || [];
-      const max = Math.max(1, ...days.map((d) => d.tokens));
-      const bars = el('div', { class: 'ls-usage', role: 'img', 'aria-label': `About ${fmtTok(u.tokens || 0)} tokens sent in the last 7 days` });
+      const max = Math.max(1, ...days.map((d) => (d.tokens || 0) + (d.received || 0)));
+      const bars = el('div', { class: 'ls-usage', role: 'img', 'aria-label': `About ${fmtTok(u.tokens || 0)} tokens sent and ${fmtTok(u.received || 0)} received in the last 7 days` });
       for (const d of days) {
-        const pct = Math.round((d.tokens / max) * 100);
+        const sent = d.tokens || 0, got = d.received || 0, all = sent + got;
+        const pct = Math.max(4, Math.round((all / max) * 100));
         const wd = new Date(d.day + 'T12:00:00').toLocaleDateString(undefined, { weekday: 'short' });
-        bars.append(el('div', { class: 'b', title: `${d.day}: about ${fmtTok(d.tokens)} tokens` },
-          el('div', { class: 'bar' + (d.tokens ? '' : ' zero'), style: `height:${d.tokens ? `calc((100% - 16px) * ${Math.max(4, pct) / 100})` : '1px'}` }),
-          el('div', { class: 'd', text: wd })));
+        const stack = el('div', { class: 'stack' + (all ? '' : ' zero'), style: `height:${all ? `calc((100% - 16px) * ${pct / 100})` : '1px'}` },
+          got ? el('div', { class: 'bar rcv', style: `flex:${got}` }) : null,
+          sent ? el('div', { class: 'bar', style: `flex:${sent}` }) : null);
+        bars.append(el('div', { class: 'b', title: `${d.day}: about ${fmtTok(sent)} sent, ${fmtTok(got)} received` }, stack, el('div', { class: 'd', text: wd })));
       }
-      const top = (u.by_purpose || []).slice(0, 3).map((p) => `${PURPOSE[p.purpose] || p.purpose} ${fmtTok(p.tokens)}`).join(' · ');
-      box.append(el('div', { class: 'ls-h', text: 'Last 7 days', style: 'margin-top:12px' }), bars,
-        el('div', { class: 'ls-usage-sum' }, document.createTextNode(`About ${fmtTok(u.tokens || 0)} tokens in ${u.requests || 0} request${u.requests === 1 ? '' : 's'}`),
+      const top = (u.by_purpose || []).slice(0, 3).map((p) => `${PURPOSE[p.purpose] || p.purpose} ${fmtTok((p.tokens || 0) + (p.received || 0))}`).join(' · ');
+      const key = el('div', { class: 'ls-usage-key' }, el('span', { class: 'k' }), document.createTextNode(' Sent '), el('span', { class: 'k rcv' }), document.createTextNode(' Received'));
+      box.append(el('div', { class: 'ls-h', text: 'Last 7 days', style: 'margin-top:12px' }), bars, key,
+        el('div', { class: 'ls-usage-sum' }, document.createTextNode(`About ${fmtTok(u.tokens || 0)} sent and ${fmtTok(u.received || 0)} received in ${u.requests || 0} request${u.requests === 1 ? '' : 's'}`),
           top ? el('span', { class: 'm', text: ` · ${top}` }) : null),
-        el('p', { class: 'ls-p', text: 'An estimate of what research brain sent (characters ÷ 4). Your agent’s replies and its own overhead are not included.' }));
+        el('p', { class: 'ls-p', text: 'An estimate in tokens (characters ÷ 4) of what research brain sent and what your agent wrote back. Its own instructions, thinking and tool use, and images, aren’t included.' }));
     }
     api('/api/ai-usage').then((d) => { cur = d; paint(); }).catch((e) => box.replaceChildren(el('p', { class: 'ls-p', text: `Couldn’t load AI usage: ${e.message}` })));
+    return head;
   }
 
   // ---------------------------------------------------------------- AI agent choice

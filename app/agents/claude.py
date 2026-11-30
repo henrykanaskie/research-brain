@@ -77,6 +77,13 @@ class ClaudeBackend(Backend):
         except claude_cli.ClaudeError as e:
             raise _convert(e)
 
+    def stream_images(self, prompt: str, images: list[tuple[str, str]], *, system: str = "",
+                      heartbeat: float | None = None) -> Iterator[str]:
+        try:
+            yield from claude_cli.ask_images_stream(prompt, images, system, model=self._model(), heartbeat=heartbeat)
+        except claude_cli.ClaudeError as e:
+            raise _convert(e)
+
     def ask(self, prompt: str, *, system: str = "", timeout: float = 180) -> str:
         return self.ask_parts("Follow the request on stdin.", prompt, system)
 

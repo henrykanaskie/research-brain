@@ -1,0 +1,71 @@
+"""The chat's mic with Whisper dictation (static/app.js, static/voice.js dictate): each phrase is written in at the
+cursor as it arrives, a phrase that carries on the sentence takes back the full stop Whisper put before it, Esc
+stops and what was still being said is written in; without Whisper set up it offers to set it up.
+The microphone and Whisper are replaced by a stand-in, so this checks the page's side only.
+
+Run:  python -m pytest -q tests/e2e/test_dictation_e2e.py
+"""
+from __future__ import annotations
+
+import pytest
+
+pytest.importorskip("playwright.sync_api")
+from playwright.sync_api import expect  # noqa: E402
+
+FAKE = """
+window.__fakeDictate = (level) => {
+  const d = window.__rbVoice.dictate;
+  const fake = { level, setup: { state: level === 'accurate' ? 'ready' : 'missing', size_mb: 600 }, started: 0, stopped: 0, cb: null, befores: [],
+    async start(cb) { this.cb = cb; this.started++; cb.onState('listening'); return null; },
+    say(t) { this.befores.push(this.cb.before()); this.cb.onText(t); },
+    async stop() { this.stopped++; this.say('That is all.'); },
+    install() { window.__installed = true; } };
+  Object.defineProperty(window.__rbVoice, 'dictate', { value: fake, configurable: true });
+  return d;
+};
+"""
+
+
+def _open(ctx, server):
+    page = ctx.new_page()
+    page.goto(server["base"] + "/")
+    page.wait_for_function("window.__rb && window.__rb.S && window.__rbVoice")
+    page.evaluate(FAKE)
+    page.locator("#btn-chat").click()
+    expect(page.locator("#chat")).to_be_visible()
+    return page
+
+
+def test_whisper_dictation_writes_each_phrase_in_and_esc_stops(ctx, server):
+    page = _open(ctx, server)
+    page.evaluate("window.__fakeDictate('accurate')")
+    ta = page.locator("#chat-input")
+    ta.fill("Question:")
+    mic = page.locator("#btn-chat-mic")
+    expect(mic).to_be_visible()
+    mic.click()
+    page.wait_for_function("window.__rbVoice.dictate.started === 1")
+    expect(mic).to_have_attribute("aria-pressed", "true")
+    assert "rec" in mic.get_attribute("class")
+    page.evaluate("window.__rbVoice.dictate.say('We measured the breathing mode.')")
+    page.evaluate("window.__rbVoice.dictate.say('near 20 kHz.')")
+    expect(ta).to_have_value("Question: We measured the breathing mode near 20 kHz.")
+    # each phrase is prompted with the box up to where it goes
+    assert page.evaluate("window.__rbVoice.dictate.befores") == ["Question:", "Question: We measured the breathing mode."]
+    ta.press("Escape")
+    page.wait_for_function("window.__rbVoice.dictate.stopped === 1")
+    expect(ta).to_have_value("Question: We measured the breathing mode near 20 kHz. That is all.")
+    expect(mic).to_have_attribute("aria-pressed", "false")
+    assert "rec" not in mic.get_attribute("class")
+    expect(page.locator("#chat")).to_be_visible()  # Esc stopped dictation, it didn't close the chat
+
+
+def test_without_whisper_the_mic_offers_to_set_it_up(ctx, server):
+    page = _open(ctx, server)
+    page.evaluate("sessionStorage.removeItem('rb.dictateOffer'); window.__fakeDictate('')")
+    page.locator("#btn-chat-mic").click()
+    offer = page.get_by_role("button", name="Set up accurate dictation (600 MB)")
+    expect(offer).to_be_visible()
+    offer.click()
+    page.wait_for_function("window.__installed === true")
+    assert page.evaluate("window.__rbVoice.dictate.started") == 0  # no Whisper yet: nothing recorded by it

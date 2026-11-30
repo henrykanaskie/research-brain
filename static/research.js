@@ -145,8 +145,7 @@
     const live = rb.streamRenderer((text) => {
       const el = log && log.querySelector('.rs-live:last-of-type');
       if (!el) { rb.renderChat(); return; }
-      el.innerHTML = rb.partialMD(text);
-      if (rb.chatFollowing()) log.scrollTop = log.scrollHeight;  // scrolled up to read: left alone
+      rb.paintLive(el, rb.partialMD(text));  // only what changed; scrolled up to read: what you read stays put
     });
     let text = '';
     try {
@@ -205,9 +204,7 @@
     const els = document.querySelectorAll('#chat-log .rs-trail');
     const el = els[els.length - 1];
     if (!el || !m.pending) { rb.renderChat(); return; }
-    el.querySelector('.rs-steps').replaceChildren(...m.steps.map(stepRow));
-    const log = $('#chat-log');
-    if (rb.chatFollowing()) log.scrollTop = log.scrollHeight;
+    rb.chatKeep(() => el.querySelector('.rs-steps').replaceChildren(...m.steps.map(stepRow)));
   }
   setInterval(() => {
     for (const t of document.querySelectorAll('.rs-time[data-start]')) t.textContent = `${Math.round((Date.now() - Number(t.dataset.start)) / 1000)} s`;

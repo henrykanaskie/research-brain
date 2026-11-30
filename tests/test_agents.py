@@ -634,7 +634,15 @@ def test_budget_levels_history_trim_light_model_and_usage(data_dir):
            {"at": (now - dt.timedelta(days=30)).isoformat(), "purpose": "chat", "chars": 999999}]
     u = budget.usage(log, days=7)
     assert u["tokens"] == 11000 and u["requests"] == 2 and len(u["by_day"]) == 7
-    assert u["by_purpose"][0] == {"purpose": "critique", "tokens": 10000, "requests": 1}
+    assert u["by_purpose"][0] == {"purpose": "critique", "tokens": 10000, "received": 0, "requests": 1}
+    # what the agent wrote back counts too, beside what was sent
+    replies = [{"at": now.isoformat(), "purpose": "chat", "chars": 8000},
+               {"at": (now - dt.timedelta(days=30)).isoformat(), "purpose": "chat", "chars": 999999}]
+    u = budget.usage(log, days=7, replies=replies)
+    assert u["tokens"] == 11000 and u["received"] == 2000 and u["total"] == 13000
+    assert u["today"] == {"tokens": 11000, "received": 2000, "total": 13000, "requests": 2}
+    assert u["by_day"][-1] == {"day": now.date().isoformat(), "tokens": 11000, "received": 2000}
+    assert {"purpose": "chat", "tokens": 1000, "received": 2000, "requests": 1} in u["by_purpose"]
 
 
 PARA = ("Electron cross-field transport in the near plume exceeds the classical value by an order of magnitude, "

@@ -9,6 +9,14 @@ Then one worker process (app/voice_worker.py, run with that environment's Python
 turns each sentence into a WAV file; POST /api/voice/tts hands it to the page, which plays it.
 Nothing leaves the computer except the one-time downloads (PyPI and the model files on GitHub); the text of
 your answers never does.
+
+Dictation (the chat's mic button) has its own, larger listening model: Whisper small.en (about 480 MB), set up on
+its own with install("dictation"): the environment and Whisper only, without the voice. It is slower than
+base.en but makes clearly fewer mistakes, which matters more for dictation (you read and send the text) than for
+voice mode (a quick turn in a conversation). Each phrase is decoded with beam search and Whisper's built-in voice
+activity filter, and with a prompt (dictation_prompt): words from your library (region names, paper titles) so
+technical terms come out spelled the way you spell them, then the text already in the box so a phrase continues
+it. That prompt is built here and goes only to the local model.
 """
 from __future__ import annotations
 
@@ -35,6 +43,10 @@ PACKAGES = ["kokoro-onnx==0.6.1", "soundfile==0.14.0"]
 # hearing you (Voice mode): Whisper, an open speech-recognition model, run on this computer
 HEAR_PACKAGES = ["faster-whisper==1.1.1", "requests==2.32.3"]
 WHISPER_MODEL = "base.en"  # about 140 MB; transcribes a few seconds of speech in under half a second
+DICTATE_MODEL = "small.en"  # about 480 MB; a few times slower than base.en on a CPU, clearly more accurate
+DICTATE_SIZE_MB = 600       # its download plus the environment, when the voice isn't set up
+PROMPT_BEFORE_CHARS = 200   # the text already in the box that a phrase continues
+PROMPT_VOCAB_CHARS = 600    # words from the library (Whisper reads at most about 224 tokens of prompt)
 DEFAULT_VOICE = "af_heart"
 VOICES = {  # the English voices offered, with a plain name
     "af_heart": "Heart (US, warm)", "af_bella": "Bella (US)", "af_nicole": "Nicole (US, soft)", "af_sarah": "Sarah (US)",
@@ -44,6 +56,7 @@ VOICES = {  # the English voices offered, with a plain name
 
 _lock = threading.Lock()
 _state = {"state": "", "progress": 0.0, "error": "", "step": ""}
+_dstate = {"state": "", "progress": 0.0, "error": "", "step": ""}  # dictation's own setup
 
 
 def root() -> Path:
@@ -70,6 +83,34 @@ def hear_ready() -> bool:
     return ready() and (root() / ".ok-hear").exists() and (root() / "whisper").is_dir()
 
 
+def whisper_software() -> bool:
+    """The environment has Whisper's software (with or without the voice)."""
+    return _python().exists() and ((root() / ".ok-whisper").exists() or (root() / ".ok-hear").exists())
+
+
+def dictate_ready() -> bool:
+    """Accurate dictation is set up: the environment, Whisper and its small.en model."""
+    return whisper_software() and (root() / ".ok-dictate").exists() and (root() / "whisper").is_dir()
+
+
+def dictate_model() -> str:
+    """The model dictation uses now: small.en once it's set up, else voice mode's base.en, else "" (none)."""
+    if dictate_ready():
+        return DICTATE_MODEL
+    if hear_ready():
+        return WHISPER_MODEL
+    return ""
+
+
+def dictation_status() -> dict:
+    st = dict(_dstate)
+    if not st["state"]:
+        st["state"] = "ready" if dictate_ready() else "missing"
+    st["model"] = dictate_model()
+    st["size_mb"] = DICTATE_SIZE_MB if not whisper_software() else 480
+    return st
+
+
 def status() -> dict:
     st = dict(_state)
     if not st["state"]:
@@ -81,7 +122,30 @@ def status() -> dict:
     st["male"] = [k for k in VOICES if gender(k) == "male"]
     st["system_voices"] = SYSTEM_VOICES
     st["size_mb"] = 700  # on disk: the voice (350 MB), the listening model (140 MB) and their Python environment
+    st["dictation"] = dictation_status()
     return st
+
+
+def dictation_prompt(before: str = "", vocab=()) -> str:
+    """The prompt Whisper starts a dictated phrase from: library words first (spellings to prefer), then the
+    end of what's already in the box (what the phrase continues, nearest the audio). Plain text, short."""
+    words, room, seen = [], PROMPT_VOCAB_CHARS, set()
+    for v in vocab or ():
+        v = " ".join(str(v or "").split()).strip(" .")
+        if not v or v.lower() in seen:
+            continue
+        if len(v) > 120:
+            v = v[:120].rsplit(" ", 1)[0]
+        if len(v) + 2 > room:
+            break
+        seen.add(v.lower())
+        words.append(v)
+        room -= len(v) + 2
+    tail = " ".join(str(before or "").split())
+    if len(tail) > PROMPT_BEFORE_CHARS:
+        tail = tail[-PROMPT_BEFORE_CHARS:].split(" ", 1)[-1]
+    head = ("Terms: " + "; ".join(words) + ".") if words else ""
+    return (head + (" " if head and tail else "") + tail).strip()
 
 
 # without the download: the computer's own voices (the browser's speech synthesis), female or male
@@ -107,15 +171,24 @@ def set_voice(v: str) -> str:
 def remove() -> None:
     """Delete the natural voice (its environment, model and voices); the built-in voices are used again."""
     worker.stop()
-    if _state.get("state") == "installing":
+    if _state.get("state") == "installing" or _dstate.get("state") == "installing":
         raise RuntimeError("It's still being set up; try again when that's done")
     shutil.rmtree(root(), ignore_errors=True)
     _state.update(state="", progress=0.0, error="", step="")
+    _dstate.update(state="", progress=0.0, error="", step="")
 
 
 # ---------------------------------------------------------------- setting it up
-def install() -> dict:
-    """Start setting the voice up in the background (no-op while it runs or once it's ready)."""
+def install(part: str = "voice") -> dict:
+    """Start setting the voice up in the background (no-op while it runs or once it's ready). part="dictation"
+    sets up accurate dictation instead: the environment, Whisper and small.en, without the voice."""
+    if part == "dictation":
+        with _lock:
+            if _dstate["state"] == "installing" or dictate_ready():
+                return status()
+            _dstate.update(state="installing", progress=0.0, error="", step="Preparing")
+        threading.Thread(target=_install_dictation, daemon=True, name="rb-dictation-install").start()
+        return status()
     with _lock:
         if _state["state"] == "installing" or (ready() and hear_ready()):
             return status()
@@ -128,25 +201,66 @@ def _step(step: str, progress: float) -> None:
     _state.update(step=step, progress=round(max(0.0, min(1.0, progress)), 3))
 
 
+def _uv() -> str:
+    return shutil.which("uv") or str(Path.home() / ".local/bin/uv")
+
+
+def _make_env(step) -> None:
+    """The voice's own Python environment (empty), made with uv when there is one."""
+    env = root() / "env"
+    step("Setting up the environment", 0.02)
+    from . import updates
+    if Path(_uv()).exists():
+        subprocess.run([_uv(), "venv", "-q", "-p", updates.uv_python(), str(env)], check=True, capture_output=True, timeout=600)
+    else:
+        subprocess.run([sys.executable, "-m", "venv", str(env)], check=True, capture_output=True, timeout=600)
+
+
+def _pip(packages, step, label: str, progress: float) -> None:
+    step(label, progress)
+    cmd = ([_uv(), "pip", "install", "-q", "--python", str(_python()), *packages] if Path(_uv()).exists()
+           else [str(_python()), "-m", "pip", "install", "-q", *packages])
+    subprocess.run(cmd, check=True, capture_output=True, timeout=1200)
+
+
+def _fetch_whisper(model: str) -> None:
+    """Download a Whisper model into voice/whisper (faster-whisper's own download, from Hugging Face)."""
+    code = ("import sys; from faster_whisper import WhisperModel; "
+            "WhisperModel(sys.argv[2], device='cpu', compute_type='int8', download_root=sys.argv[1])")
+    subprocess.run([str(_python()), "-c", code, str(root() / "whisper"), model], check=True, capture_output=True,
+                   timeout=3600)
+
+
+def _install_dictation() -> None:
+    def step(s, p):
+        _dstate.update(step=s, progress=round(max(0.0, min(1.0, p)), 3))
+    try:
+        root().mkdir(parents=True, exist_ok=True)
+        if not _python().exists():
+            _make_env(step)
+        if not whisper_software():
+            _pip(HEAR_PACKAGES + ["soundfile==0.14.0"], step, "Installing the listening software", 0.15)
+            (root() / ".ok-whisper").write_text(time.strftime("%Y-%m-%d"), encoding="utf-8")
+        step("Downloading the dictation model (about 480 MB)", 0.35)
+        _fetch_whisper(DICTATE_MODEL)
+        (root() / ".ok-dictate").write_text(time.strftime("%Y-%m-%d"), encoding="utf-8")
+        worker.stop()  # the next phrase starts a worker that knows the new model
+        _dstate.update(state="ready", progress=1.0, step="", error="")
+    except subprocess.CalledProcessError as e:
+        msg = (e.stderr or b"").decode("utf-8", "replace").strip().splitlines()[-1:] or [str(e)]
+        _dstate.update(state="error", error="Couldn't set up dictation: " + msg[0][:200], step="")
+    except Exception as e:
+        _dstate.update(state="error", error=str(e)[:300] or e.__class__.__name__, step="")
+
+
 def _install() -> None:
     try:
         d = root()
         d.mkdir(parents=True, exist_ok=True)
         if not _python().exists():
-            _step("Setting up the voice’s environment", 0.02)
-            uv = shutil.which("uv") or str(Path.home() / ".local/bin/uv")
-            env = d / "env"
-            from . import updates
-            if Path(uv).exists():
-                subprocess.run([uv, "venv", "-q", "-p", updates.uv_python(), str(env)], check=True, capture_output=True, timeout=600)
-                _step("Installing the voice’s software", 0.06)
-                subprocess.run([uv, "pip", "install", "-q", "--python", str(_python()), *PACKAGES], check=True,
-                               capture_output=True, timeout=1200)
-            else:
-                subprocess.run([sys.executable, "-m", "venv", str(env)], check=True, capture_output=True, timeout=600)
-                _step("Installing the voice’s software", 0.06)
-                subprocess.run([str(_python()), "-m", "pip", "install", "-q", *PACKAGES], check=True,
-                               capture_output=True, timeout=1200)
+            _make_env(_step)
+        if not (d / ".ok").exists():  # the voice's software (an environment made for dictation alone lacks it)
+            _pip(PACKAGES, _step, "Installing the voice’s software", 0.06)
         # hearing (an older setup could only speak): Whisper's software, added to the same environment
         if not (d / ".ok-hear").exists():
             _step("Installing the listening software", 0.08)
@@ -154,6 +268,7 @@ def _install() -> None:
             cmd = ([uv, "pip", "install", "-q", "--python", str(_python()), *HEAR_PACKAGES] if Path(uv).exists()
                    else [str(_python()), "-m", "pip", "install", "-q", *HEAR_PACKAGES])
             subprocess.run(cmd, check=True, capture_output=True, timeout=1200)
+            (d / ".ok-whisper").write_text(time.strftime("%Y-%m-%d"), encoding="utf-8")
         total = sum(s for _, s in FILES.values())
         done = 0
         for name, (sha, size) in FILES.items():
@@ -237,7 +352,7 @@ class _Worker:
             finally:
                 out.unlink(missing_ok=True)
 
-    def hear(self, wav: bytes) -> str:
+    def hear(self, wav: bytes, model: str = WHISPER_MODEL, prompt: str = "", accurate: bool = False) -> str:
         with self.lock:
             if self.proc is None or self.proc.poll() is not None:
                 self._start()
@@ -245,8 +360,7 @@ class _Worker:
             src = Path(tempfile.gettempdir()) / f"rb-hear-{os.getpid()}-{self.n}.wav"
             src.write_bytes(wav)
             try:
-                self.proc.stdin.write(json.dumps({"id": str(self.n), "op": "stt", "wav": str(src),
-                                                  "whisper": str(root() / "whisper"), "model": WHISPER_MODEL}) + "\n")
+                self.proc.stdin.write(json.dumps(stt_request(str(self.n), str(src), model, prompt, accurate)) + "\n")
                 self.proc.stdin.flush()
                 line = self.proc.stdout.readline()
             except (BrokenPipeError, OSError):
@@ -271,8 +385,25 @@ class _Worker:
 worker = _Worker()
 
 
-def hear(wav: bytes) -> str:
-    """What was said in a short recording (WAV, 16 kHz mono from the page), transcribed on this computer."""
+def stt_request(rid: str, wav_path: str, model: str = WHISPER_MODEL, prompt: str = "", accurate: bool = False) -> dict:
+    """One transcription request for the worker. Voice mode: fast (greedy, no prompt). Dictation (accurate):
+    beam search, Whisper's voice activity filter, and the prompt (library words, then the text it continues)."""
+    req = {"id": rid, "op": "stt", "wav": wav_path, "whisper": str(root() / "whisper"), "model": model}
+    if accurate:
+        req.update(beam=5, vad=True, condition=True, prompt=str(prompt or "")[:1000])
+    return req
+
+
+def hear(wav: bytes, purpose: str = "voice", prompt: str = "") -> str:
+    """What was said in a short recording (WAV, 16 kHz mono from the page), transcribed on this computer.
+    purpose="dictate": with dictation's model (small.en once set up, else base.en) and its careful decoding."""
+    if purpose == "dictate":
+        model = dictate_model()
+        if not model:
+            raise RuntimeError("Dictation isn't set up yet")
+        if not wav or len(wav) < 1000:
+            return ""
+        return worker.hear(wav, model, prompt, accurate=True)
     if not hear_ready():
         raise RuntimeError("Listening isn't set up yet")
     if not wav or len(wav) < 1000:
@@ -303,6 +434,9 @@ def warm() -> None:
             with worker.lock:
                 if worker.proc is None or worker.proc.poll() is not None:
                     worker._start()
+                worker.proc.stdin.write(json.dumps({"id": "warm", "op": "load"}) + "\n")  # the voice loads now,
+                worker.proc.stdin.flush()                                               # not at the first sentence
+                worker.proc.stdout.readline()
         except Exception as e:
             print(f"[research_brain] voice warm-up: {e!r}")
     threading.Thread(target=go, daemon=True, name="rb-voice-warm").start()

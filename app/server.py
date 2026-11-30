@@ -513,11 +513,15 @@ class AIUsageIn(BaseModel):
     light_model_small_jobs: bool | None = None
 
 
+def _usage(days: int = 7) -> dict:
+    return budget.usage(privacy.read_log(5000), days=days, replies=privacy.read_replies(5000))
+
+
 @app.get("/api/ai-usage")
-def api_ai_usage():
-    """The AI usage level, its limits, and an estimate of what was sent in the last 7 days (from the AI log,
-    which holds sizes, never content)."""
-    return {**budget.settings_out(), "usage": budget.usage(privacy.read_log(5000), days=7)}
+def api_ai_usage(days: int = 7):
+    """The AI usage level, its limits, and an estimate of what was sent to the agent and what it wrote back over
+    the last `days` (1-30; from the AI log and the replies log, which hold sizes, never content)."""
+    return {**budget.settings_out(), "usage": _usage(max(1, min(int(days or 7), 30)))}
 
 
 @app.put("/api/ai-usage")
@@ -526,7 +530,7 @@ def api_ai_usage_set(body: AIUsageIn):
         out = budget.save(body.level, body.light_model_small_jobs)
     except ValueError as e:
         raise HTTPException(400, str(e))
-    return {**out, "usage": budget.usage(privacy.read_log(5000), days=7)}
+    return {**out, "usage": _usage(7)}
 
 
 class PickFolderIn(BaseModel):
@@ -634,6 +638,87 @@ class ChatIn(BaseModel):
     topics: list[str] | None = None   # talk about the papers in these topics (slugs), not the whole library
     thread: str | None = None         # the remembered conversation (app/chats.py): its summary goes along
     voice: bool = False               # asked out loud in voice mode: answer as spoken conversation
+    images: list[dict] = []           # pasted or attached images: [{media_type, data (base64)}], see _chat_images
+
+
+# ---------------------------------------------------------------- images in a chat (pasted, dropped or attached)
+IMAGE_TYPES = ("image/png", "image/jpeg", "image/gif", "image/webp")
+IMAGE_MAX = 5
+IMAGE_MAX_BYTES = 5 * 1024 * 1024
+IMAGE_NOTE = ("\n\nThe user attached {n} image{s} to this QUESTION (shown with it). Look at {them} closely and use "
+              "what {they} show{v} in your answer; say so if something in {them} is unreadable.")
+
+
+def _chat_images(images) -> list[tuple[str, str]]:
+    """[(media type, base64)] from a request's images, checked: at most 5, PNG, JPEG, GIF or WebP, each at most
+    5 MB once decoded, and really that format (its first bytes). Raises 400 otherwise."""
+    import base64
+    import binascii
+    if not images:
+        return []
+    if len(images) > IMAGE_MAX:
+        raise HTTPException(400, f"Attach at most {IMAGE_MAX} images to one question")
+    magic = {"image/png": (b"\x89PNG",), "image/jpeg": (b"\xff\xd8\xff",), "image/gif": (b"GIF8",),
+             "image/webp": (b"RIFF",)}
+    out = []
+    for im in images:
+        if not isinstance(im, dict):
+            raise HTTPException(400, "That image couldn't be read")
+        mt = str(im.get("media_type") or "").lower().strip()
+        data = str(im.get("data") or "")
+        if data.startswith("data:"):  # a data: URL is fine too
+            head, _, data = data.partition(",")
+            mt = mt or head[5:].split(";")[0]
+        if mt == "image/jpg":
+            mt = "image/jpeg"
+        if mt not in IMAGE_TYPES:
+            raise HTTPException(400, "Images can be PNG, JPEG, GIF or WebP")
+        if len(data) > IMAGE_MAX_BYTES * 4 // 3 + 8:
+            raise HTTPException(400, "An image is too large (at most 5 MB)")
+        try:
+            raw = base64.b64decode(data, validate=True)
+        except (binascii.Error, ValueError):
+            raise HTTPException(400, "That image couldn't be read")
+        if not raw or len(raw) > IMAGE_MAX_BYTES:
+            raise HTTPException(400, "An image is too large (at most 5 MB)")
+        if not raw.startswith(magic[mt]) or (mt == "image/webp" and raw[8:12] != b"WEBP"):
+            raise HTTPException(400, "That image isn't the kind of file it says it is")
+        out.append((mt, base64.b64encode(raw).decode("ascii")))
+    return out
+
+
+def _image_note(n: int) -> str:
+    one = n == 1
+    return IMAGE_NOTE.format(n=n, s="" if one else "s", them="it" if one else "them", they="it" if one else "they",
+                             v="s" if one else "")
+
+
+def _images_ok() -> None:
+    """400 before the stream starts when the agent can't read images."""
+    b = agents.active()
+    if not getattr(b, "reads_images", False):
+        raise HTTPException(400, f"Your AI agent ({b.name}) can't read images; switch to Claude, or a local vision model.")
+
+
+def _images_sse(instruction: str, context: str, images, finish, purpose: str, sources=None):
+    """Like _claude_sse, but the question carries images (agents.stream_images)."""
+    parts: list[str] = []
+    try:
+        for piece in agents.stream_images(instruction, context, images, SYSTEM, heartbeat=STREAM_HEARTBEAT,
+                                          purpose=purpose, sources=sources):
+            if piece:
+                parts.append(piece)
+                yield live.sse("delta", {"text": piece})
+            else:
+                yield ": keep-alive\n\n"
+        yield live.sse("done", finish("".join(parts).strip()))
+    except AI_ERRORS as e:
+        yield live.sse("error", {"detail": str(e)})
+    except HTTPException as e:
+        yield live.sse("error", {"detail": str(e.detail)})
+    except Exception as e:  # never leave the page waiting on a silent stream
+        print(f"[research_brain] streaming with images failed: {e!r}")
+        yield live.sse("error", {"detail": f"Streaming failed: {e}"})
 
 
 class S2In(BaseModel):
@@ -3003,7 +3088,16 @@ def _chat_out(text: str, extra: dict) -> dict:
 
 @app.post("/api/chat")
 def api_chat(body: ChatIn):
+    images = _chat_images(body.images)
     instruction, context, extra = _chat_prompt(body)
+    if images:
+        _images_ok()
+        try:
+            answer = "".join(agents.stream_images(instruction + _extras(body) + _image_note(len(images)),
+                                                  _memory_block() + context, images, SYSTEM, purpose="chat")).strip()
+        except AI_ERRORS as e:
+            raise HTTPException(502, str(e))
+        return _chat_out(answer, extra)
     answer = _ask(instruction + _extras(body), _memory_block() + context, "chat")
     return _chat_out(answer, extra)
 
@@ -3970,6 +4064,7 @@ class GeneralIn(BaseModel):
     attach: list[str] = []   # note ids you attached (papers, notes, questions)
     topics: list[str] = []   # topic slugs you attached (every paper in them)
     voice: bool = False      # asked out loud in voice mode: answer as spoken conversation
+    images: list[dict] = []  # pasted or attached images (see _chat_images)
 
 
 def _general_attached(idx: dict, ids: list[str], slugs: list[str], public_only: bool = False) -> tuple[set, str, bool]:
@@ -4019,6 +4114,11 @@ def api_general_stream(body: GeneralIn):
     q = body.question.strip()
     if not q:
         raise HTTPException(400, "Ask a question")
+    images = _chat_images(body.images)
+    if images and body.web:
+        raise HTTPException(400, "Images can't go along with web search yet. Untick “Search the web” to ask about them.")
+    if images:
+        _images_ok()
     if body.web and not privacy.settings().get("web_search"):
         raise HTTPException(403, "Web search is off. Turn it on in Settings › Library settings › AI and privacy.")
     summary = chats_mod.summary_for(store, "general")
@@ -4049,6 +4149,10 @@ def api_general_stream(body: GeneralIn):
     context = _memory_block() + context
     if not body.web:
         instruction, context = _with_regions(q, GENERAL_INSTRUCTION + note, context)  # asked to sort your regions
+        if images:
+            return StreamingResponse(_images_sse(instruction + _image_note(len(images)), context, images,
+                                                 lambda text: _chat_out(text, {"web": False, **extra}), "general"),
+                                     media_type="text/event-stream", headers=SSE_HEADERS)
         return StreamingResponse(_claude_sse(instruction, context,
                                              lambda text: _chat_out(text, {"web": False, **extra}), "general"),
                                  media_type="text/event-stream", headers=SSE_HEADERS)
@@ -4073,6 +4177,7 @@ def api_general_stream(body: GeneralIn):
                     yield live.sse("delta", {"text": piece})
                 else:
                     yield ": keep-alive\n\n"
+            privacy.log_reply(agent, sum(len(p) for p in parts), "general-web")  # AI usage: what came back
             answer, saved = _take_memory("".join(parts).strip())
             if saved:
                 extra["remembered"] = saved
@@ -4093,7 +4198,15 @@ def api_general_stream(body: GeneralIn):
 
 @app.post("/api/chat/stream")
 def api_chat_stream(body: ChatIn):
+    images = _chat_images(body.images)
+    if images:
+        _images_ok()
     instruction, context, extra = _chat_prompt(body)
+    if images:
+        return StreamingResponse(_images_sse(instruction + _extras(body) + _image_note(len(images)),
+                                             _memory_block() + context, images, lambda text: _chat_out(text, extra),
+                                             "chat", extra.get("paper") and [extra["paper"]]),
+                                 media_type="text/event-stream", headers=SSE_HEADERS)
     return StreamingResponse(_claude_sse(instruction + _extras(body), _memory_block() + context,
                                          lambda text: _chat_out(text, extra), "chat"),
                              media_type="text/event-stream", headers=SSE_HEADERS)
@@ -5150,6 +5263,8 @@ def _research_sse(body: ResearchIn):
             s["status"] = "done"
             yield live.sse("step", s)
             answer = "".join(parts).strip()
+        if native and not fake:  # Claude Code's own loop isn't one of the agents layer's counted calls
+            privacy.log_reply(backend, len(answer), "research")
         timing["total_ms"] = agent_mod.now_ms(t0)
         timing["tool_calls"] = sum(1 for s in steps if s["tool"] not in ("seed", "finish", "init"))
         cited = {m.group(1) for m in WIKILINK_RE.finditer(answer)}
@@ -5248,10 +5363,13 @@ def api_voice():
 
 
 @app.post("/api/voice/install", status_code=202)
-def api_voice_install():
-    """Set up the natural voice (app/voice.py): one-time, about 330 MB, in the background."""
+def api_voice_install(part: str = "voice"):
+    """Set up the natural voice (app/voice.py): one-time, about 330 MB, in the background. part=dictation sets up
+    accurate dictation instead (Whisper small.en, about 480 MB, without the voice)."""
     from . import voice as voice_mod
-    return voice_mod.install()
+    if part not in ("voice", "dictation"):
+        raise HTTPException(400, "part is voice or dictation")
+    return voice_mod.install(part)
 
 
 @app.delete("/api/voice")
@@ -5292,16 +5410,47 @@ class TtsIn(BaseModel):
     speed: float = 1.0
 
 
+_vocab_cache: dict = {"key": None, "words": []}
+
+
+def _dictation_vocab() -> list[str]:
+    """Words dictation should spell your way: region names, then paper titles (newest first). Used only in the
+    prompt of the Whisper model on this computer (app/voice.py dictation_prompt); never sent anywhere."""
+    try:
+        idx = index()
+    except Exception:
+        return []
+    key = id(idx)
+    if _vocab_cache["key"] == key:
+        return _vocab_cache["words"]
+    words: list[str] = []
+    try:
+        words += [t.get("name", "") for t in (topics_mod.list_topics(store) or [])][:30]
+    except Exception:
+        pass
+    papers = [n for n in idx["by_id"].values() if n.get("type") == "paper" and n.get("title")]
+    papers.sort(key=lambda n: str(n.get("updated") or n.get("created") or ""), reverse=True)
+    words += [n["title"] for n in papers[:40]]
+    _vocab_cache.update(key=key, words=words)
+    return words
+
+
 @app.post("/api/voice/stt")
-async def api_voice_stt(request: Request):
-    """What you said: a short WAV recording from the page (Voice mode), transcribed on this computer."""
+async def api_voice_stt(request: Request, purpose: str = "voice", before: str = ""):
+    """What you said: a short WAV recording from the page, transcribed on this computer. purpose=dictate (the
+    chat's mic): dictation's model and careful decoding, prompted with your library's words and `before`, the
+    text already in the box that this phrase continues."""
     from . import voice as voice_mod
     from starlette.concurrency import run_in_threadpool
     wav = await request.body()
     if len(wav) > 12_000_000:
         raise HTTPException(413, "That recording is too long")
     try:
-        text = await run_in_threadpool(voice_mod.hear, wav)
+        if purpose == "dictate":
+            prompt = voice_mod.dictation_prompt(before, await run_in_threadpool(_dictation_vocab))
+            text = await run_in_threadpool(voice_mod.hear, wav, "dictate", prompt)
+        else:
+            text = await run_in_threadpool(voice_mod.hear, wav)
     except RuntimeError as e:
         raise HTTPException(409 if "isn't set up" in str(e) else 500, str(e))
     return {"text": text}

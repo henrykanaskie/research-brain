@@ -1488,3 +1488,82 @@ html.win-inactive .win-caption button:not(:hover) { opacity: .45; }
 .dup-box .linklike:hover { text-decoration-color: var(--ink-2); }
 .dup-where { color: var(--ink-2); }
 .dup-acts { display: flex; gap: 8px; margin-top: 8px; }
+
+/* ---------- Chat: "Jump to latest" (static/app.js chatJump): shown when you've scrolled up from the answer.
+   A flex item between the log and the composer, pulled up over the log's bottom (it takes no room itself). */
+.chat-jump { position: relative; z-index: 2; align-self: center; flex: none; width: 34px; height: 34px; margin: -46px 0 12px; padding: 0;
+  display: inline-flex; align-items: center; justify-content: center; border-radius: 50%; background: var(--sheet); color: var(--ink);
+  border: 1px solid var(--rule); box-shadow: 0 2px 8px rgba(0,0,0,.14); cursor: pointer; }
+.chat-jump:hover { border-color: color-mix(in srgb, var(--ink) 35%, var(--rule)); }
+.chat-jump:focus-visible { outline: 2px solid var(--machine); outline-offset: 2px; }
+.chat-jump.busy { color: var(--machine); }
+.chat-jump[hidden] { display: none; }
+
+/* ---------- AI usage in the top bar (static/usage.js) */
+.tb-usage { width: 34px; height: 34px; border-radius: 50%; color: var(--ink-2); }
+.tb-usage:hover, .tb-usage[aria-expanded="true"] { color: var(--ink); background: var(--ground); }
+.usage-pop { position: fixed; z-index: 60; box-sizing: border-box; max-width: calc(100vw - 32px); max-height: calc(100vh - var(--topbar-h) - 24px); overflow-y: auto;
+  overscroll-behavior: contain; background: var(--sheet); border: 1px solid var(--rule); border-radius: 8px; padding: 10px 14px 12px;
+  box-shadow: 0 12px 32px -12px color-mix(in srgb, var(--ink) 30%, transparent); font: 13px/1.4 var(--sans); color: var(--ink); }
+.usage-pop[hidden] { display: none; }
+.usage-pop:focus { outline: none; }
+.usage-pop .up-head { display: flex; align-items: center; justify-content: space-between; }
+.usage-pop .up-title { font: italic 500 16px var(--display); }
+.usage-pop .up-x { width: 28px; height: 28px; font-size: 18px; }
+.usage-pop .up-sec { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 10px 0 6px; font-size: 11px; letter-spacing: .04em; text-transform: uppercase; color: var(--ink-3); }
+.usage-pop .up-stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
+.usage-pop .up-stat { display: flex; flex-direction: column; padding: 6px 8px; border-radius: 6px; background: color-mix(in srgb, var(--ink) 5%, transparent); min-width: 0; }
+.usage-pop .up-n { font-size: 16px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.usage-pop .up-stat.rcv .up-n { color: var(--machine); }
+.usage-pop .up-l { font-size: 11px; color: var(--ink-2); }
+.usage-pop .up-key { text-transform: none; letter-spacing: 0; font-size: 11.5px; color: var(--ink-2); display: inline-flex; align-items: center; gap: 4px; }
+.usage-pop .up-key .k { width: 9px; height: 9px; border-radius: 2px; background: var(--ink); margin-left: 6px; }
+.usage-pop .up-key .k.rcv { background: var(--machine); }
+.usage-pop .up-chart { display: grid; grid-template-columns: repeat(7, 1fr); gap: 6px; height: 84px; }
+.usage-pop .up-col { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.usage-pop .up-track { flex: 1; display: flex; align-items: flex-end; }
+.usage-pop .up-stack { width: 100%; display: flex; flex-direction: column; border-radius: 2px 2px 0 0; overflow: hidden; }
+.usage-pop .up-stack.zero { background: var(--rule); }
+.usage-pop .up-bar { background: var(--ink); min-height: 1px; }
+.usage-pop .up-bar.rcv { background: var(--machine); }
+.usage-pop .up-d { text-align: center; font-size: 10.5px; color: var(--ink-3); }
+.usage-pop .up-sum { margin-top: 6px; font-variant-numeric: tabular-nums; }
+.usage-pop .up-list { list-style: none; margin: 0; padding: 0; }
+.usage-pop .up-list li { display: flex; justify-content: space-between; gap: 10px; padding: 3px 0; border-top: 1px solid var(--rule); }
+.usage-pop .up-list li:first-child { border-top: 0; }
+.usage-pop .up-list .v { color: var(--ink-2); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.usage-pop .up-level { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 10px; padding-top: 8px; border-top: 1px solid var(--rule); }
+.usage-pop .up-p { margin: 6px 0 0; font-size: 11.5px; color: var(--ink-3); }
+@media (max-width: 420px) { .usage-pop .up-stats { grid-template-columns: repeat(2, 1fr); } }
+
+/* ---------- Chat: images with a question (static/chatimg.js): the tray above the question, and in the log */
+.chat-v2 .composer .cmp-images { display: flex; flex-wrap: wrap; gap: 8px; padding: 2px 0 8px; }
+.cmp-images .cmp-img { position: relative; width: 56px; height: 56px; border-radius: 8px; border: 1px solid var(--rule); background: var(--ground);
+  overflow: visible; display: flex; align-items: center; justify-content: center; color: var(--ink-3); font: 13px/1 var(--sans); }
+.cmp-images .cmp-img img { width: 100%; height: 100%; object-fit: cover; border-radius: 7px; display: block; }
+.cmp-images .cmp-img.pending { animation: cmpPulse 1s ease-in-out infinite alternate; }
+@keyframes cmpPulse { from { opacity: .55; } to { opacity: 1; } }
+.cmp-images .cmp-img-x { position: absolute; top: -6px; right: -6px; width: 18px; height: 18px; padding: 0; border-radius: 50%; border: 1px solid var(--rule);
+  background: var(--sheet); color: var(--ink); font: 13px/1 var(--sans); cursor: pointer; display: flex; align-items: center; justify-content: center; }
+.cmp-images .cmp-img-x:hover { border-color: var(--ink-2); }
+.chat-v2 .cmp-left .cmp-clip { width: 32px; height: 32px; border-radius: 8px; flex: none; color: var(--ink-2); }
+.chat-v2 .cmp-left .cmp-clip:hover { background: color-mix(in srgb, var(--ink) 7%, transparent); color: var(--ink); }
+.chat-v2 .composer.drop { border-color: var(--machine); box-shadow: 0 0 0 3px color-mix(in srgb, var(--machine) 22%, transparent); }
+.chat .msg-images { display: flex; flex-wrap: wrap; gap: 6px; margin: 4px 0 6px; }
+.chat .msg-images img { max-width: 120px; max-height: 120px; border-radius: 6px; border: 1px solid var(--rule); object-fit: cover; display: block; }
+.chat .msg-images-note { color: var(--ink-3); font: 12px/1.4 var(--sans); margin: 2px 0 4px; }
+
+/* ---------- Dictation with Whisper (static/app.js, static/voice.js dictate): a ring that follows your voice while
+   it records, and a slow pulse while the last phrase is still being written in */
+.chat-mic { position: relative; }
+.chat-mic.rec { color: var(--red); }
+.chat-mic.rec svg { animation: none; }
+.chat-mic.rec::before { content: ""; position: absolute; inset: 3px; border-radius: 50%; pointer-events: none;
+  background: var(--red-wash); transform: scale(calc(.75 + var(--lvl, 0) * .6)); transition: transform 80ms linear; }
+.chat-mic.rec[data-state="writing"]::after, .chat-mic.writing::after { content: ""; position: absolute; right: 3px; top: 3px; width: 6px; height: 6px;
+  border-radius: 50%; background: var(--machine); animation: micPulse 1s ease-in-out infinite; }
+.chat-mic.writing { color: var(--machine); }
+@media (prefers-reduced-motion: reduce) { .chat-mic.rec::before { transition: none; } .chat-mic.writing::after, .chat-mic.rec[data-state="writing"]::after { animation: none; } }
+.chat-v2 .cmp-left { overflow: hidden; }  /* with the paperclip, a narrow chat cuts "Symbols" short rather than run under the mic */
+.chat-v2 .cmp-left .le-tools { min-width: 0; overflow: hidden; }
+.chat-v2 .cmp-left .le-sym-btn { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }

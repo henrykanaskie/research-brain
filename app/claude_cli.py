@@ -373,6 +373,52 @@ def ask_images(instruction: str, images: list[tuple[str, str]], system: str = ""
     raise _error(state.get("error") or state.get("stderr") or f"exit code {state.get('code')}")
 
 
+def ask_images_stream(instruction: str, images: list[tuple[str, str]], system: str = "", model: str | None = None,
+                      heartbeat: float | None = None):
+    """ask_images(), streamed: yields the answer's text as it arrives ("" every `heartbeat` seconds of silence).
+    The same lockdown and init-event guard; images ([(media type, base64)]) and the text go as one user message
+    on stdin (stream-json). Used by the chat when you attach images. Raises ClaudeError."""
+    if os.environ.get("RB_FAKE_CLAUDE"):
+        n = len(images)
+        text = (f"**(fake Claude)** saw {n} image{'s' if n != 1 else ''}"
+                f" ({', '.join(mt for mt, _ in images)}). Prompt was {len(instruction)} characters.")
+        step = max(1, len(text) // 4)
+        for i in range(0, len(text), step):
+            time.sleep(float(os.environ.get("RB_FAKE_STREAM_DELAY", "0.02")))
+            yield text[i:i + step]
+        return
+    path = find_claude()
+    if not path:
+        raise ClaudeError(status()["detail"])
+    cmd = [path, "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
+           "--include-partial-messages",
+           "--tools", "", "--disallowedTools", "mcp__*", *DYNAMIC_DENY, "--strict-mcp-config", *NO_DYNAMIC,
+           "--permission-mode", "dontAsk", "--no-session-persistence", "--disable-slash-commands",
+           "--setting-sources", ""]
+    if model or MODEL:
+        cmd += ["--model", model or MODEL]
+    if system:
+        cmd += ["--system-prompt", system]
+    content = [{"type": "image", "source": {"type": "base64", "media_type": mt, "data": data}} for mt, data in images]
+    content.append({"type": "text", "text": instruction})
+    stdin = json.dumps({"type": "user", "message": {"role": "user", "content": content}}) + "\n"
+    state: dict = {}
+    got_text = False
+    with _sema:
+        for piece in _run_stream(cmd, stdin, _env(), state, heartbeat):
+            if piece:
+                got_text = True
+            yield piece
+    if state.get("ok") and not state.get("error"):
+        if not got_text and not state.get("emitted"):
+            out = (state.get("result") or "").strip()
+            if not out:
+                raise ClaudeError("Claude CLI error: the answer was empty")
+            yield out
+        return
+    raise _error(state.get("error") or state.get("stderr") or f"exit code {state.get('code')}")
+
+
 def _run_stream(cmd: list[str], stdin: str, env: dict, state: dict, heartbeat: float | None):
     """Run one stream-json CLI process, yielding text deltas. Sets state ok/code/stderr/error."""
     from . import procs

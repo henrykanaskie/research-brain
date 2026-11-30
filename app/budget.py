@@ -147,32 +147,55 @@ def save(level_: str | None = None, light_model: bool | None = None) -> dict:
     return settings_out()
 
 
-def usage(entries: list[dict], days: int = 7) -> dict:
-    """Estimated tokens sent per day and per feature over the last `days`, from the AI log (no content)."""
+def usage(entries: list[dict], days: int = 7, replies: list[dict] | None = None) -> dict:
+    """Estimated tokens per day and per feature over the last `days`: what was sent (the AI log, app/privacy.py)
+    and what the agent wrote back (the replies log), both sizes only, never content. `tokens` stays what was
+    sent (as before); `received` is what came back, and `total` the two together. `today` is the same for
+    today alone."""
     now = dt.datetime.now().astimezone()
     since = now - dt.timedelta(days=days)
-    by_day: dict[str, int] = {}
+    today = now.date().isoformat()
+    by_day: dict[str, dict] = {}
     by_purpose: dict[str, dict] = {}
-    total = requests = 0
-    for e in entries:
+    tot = {"sent": 0, "received": 0, "requests": 0}
+    day0 = {"sent": 0, "received": 0, "requests": 0}
+
+    def when(e):
         try:
             at = dt.datetime.fromisoformat(str(e.get("at")))
         except ValueError:
-            continue
-        if at.tzinfo is None:
-            at = at.astimezone()
-        if at < since:
-            continue
-        t = tokens(e.get("chars", 0))
-        total += t
-        requests += 1
-        day = at.date().isoformat()
-        by_day[day] = by_day.get(day, 0) + t
-        p = by_purpose.setdefault(str(e.get("purpose") or "other"), {"tokens": 0, "requests": 0})
-        p["tokens"] += t
-        p["requests"] += 1
+            return None
+        return at.astimezone() if at.tzinfo is None else at
+
+    for kind, rows in (("sent", entries or []), ("received", replies or [])):
+        for e in rows:
+            at = when(e)
+            if at is None or at < since:
+                continue
+            t = tokens(e.get("chars", 0))
+            day = at.date().isoformat()
+            d = by_day.setdefault(day, {"sent": 0, "received": 0})
+            d[kind] += t
+            p = by_purpose.setdefault(str(e.get("purpose") or "other"), {"tokens": 0, "received": 0, "requests": 0})
+            tot[kind] += t
+            if kind == "sent":
+                p["tokens"] += t
+                p["requests"] += 1
+                tot["requests"] += 1
+            else:
+                p["received"] += t
+            if day == today:
+                day0[kind] += t
+                if kind == "sent":
+                    day0["requests"] += 1
     days_list = [(now - dt.timedelta(days=i)).date().isoformat() for i in range(days - 1, -1, -1)]
-    return {"days": days, "tokens": total, "requests": requests,
-            "by_day": [{"day": d, "tokens": by_day.get(d, 0)} for d in days_list],
-            "by_purpose": sorted(({"purpose": k, **v} for k, v in by_purpose.items()), key=lambda x: -x["tokens"]),
-            "note": "Estimated as characters ÷ 4. Your agent's own instructions and its replies are not counted."}
+    return {"days": days, "tokens": tot["sent"], "received": tot["received"], "total": tot["sent"] + tot["received"],
+            "requests": tot["requests"],
+            "today": {"tokens": day0["sent"], "received": day0["received"], "total": day0["sent"] + day0["received"],
+                      "requests": day0["requests"]},
+            "by_day": [{"day": d, "tokens": by_day.get(d, {}).get("sent", 0), "received": by_day.get(d, {}).get("received", 0)}
+                       for d in days_list],
+            "by_purpose": sorted(({"purpose": k, **v} for k, v in by_purpose.items()),
+                                 key=lambda x: -(x["tokens"] + x["received"])),
+            "note": "Estimated as characters ÷ 4. Your agent's own instructions, its thinking and tool use, "
+                    "and images aren't counted."}
