@@ -63,7 +63,7 @@ def test_slides_preview_edit_and_download(ctx, server, tmp_path):
     # the template menu names each template once: the uploaded default, then the built-in one
     expect(box.locator(".sl-bar select option").first).to_have_text("Lab (default)")  # the list comes from the server: wait for it
     opts = box.locator(".sl-bar select option").all_inner_texts()
-    assert opts[0] == "Lab (default)" and "Built-in (plain)" in opts and not any(o.startswith("Default template") for o in opts), opts
+    assert opts[0] == "Lab (default)" and "Built-in: Conference" in opts and not any(o.startswith("Default template") for o in opts), opts
     # every thumbnail is whole (a grid, not a strip cut off at the edge), and its number sits under it, not on the title
     whole = page.evaluate("""() => { const s = document.querySelector('.md-visual-slides .sl-strip').getBoundingClientRect();
       return [...document.querySelectorAll('.md-visual-slides .sl-th')].every((t) => { const r = t.getBoundingClientRect(); return r.left >= s.left - 1 && r.right <= s.right + 1; }); }""")
@@ -130,3 +130,4 @@ def test_a_broken_outline_is_fixed_by_the_ai_and_kept(ctx, server):
     expect(box.locator(".sl-th").first).to_contain_text("Fixed by the AI")
     assert asked and asked[0]["lang"] == "slides" and "valid JSON" in asked[0]["error"]
     page.wait_for_function("() => window.__rb.S.chat[1].content.includes('Fixed by the AI')", timeout=5000)
+

@@ -292,20 +292,24 @@ class LiveSession(_Base):
             raise SessionError("the live session stopped")
         state: dict = {"init": True} if self.init_ok else {}
         got = False
-        deadline = time.monotonic() + claude_cli.TIMEOUT
+        # stopped only after a silence of claude_cli.TIMEOUT, or past MAX_TIME in all (a long page takes minutes)
+        started = time.monotonic()
+        deadline = started + claude_cli.TIMEOUT
         finished = False
         try:
             with claude_cli._sema:
                 while True:
-                    left = deadline - time.monotonic()
+                    left = min(deadline, started + claude_cli.MAX_TIME) - time.monotonic()
                     if left <= 0:
-                        raise claude_cli.ClaudeError(f"Claude took longer than {claude_cli.TIMEOUT}s. Try again.")
+                        raise claude_cli.ClaudeError(f"Claude took longer than {claude_cli.TIMEOUT}s without answering "
+                                                     f"(or past {claude_cli.MAX_TIME}s in all). Try again.")
                     try:
                         raw = self.lines.get(timeout=min(left, heartbeat) if heartbeat else left)
                     except queue.Empty:
                         if heartbeat:
                             yield ""
                         continue
+                    deadline = time.monotonic() + claude_cli.TIMEOUT  # it's still talking: the silence clock starts again
                     if raw is None:  # the process ended
                         self.dead = True
                         if got:

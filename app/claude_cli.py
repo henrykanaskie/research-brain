@@ -26,7 +26,10 @@ import threading
 import time
 from pathlib import Path
 
-TIMEOUT = int(os.environ.get("RB_CLAUDE_TIMEOUT", "240"))
+TIMEOUT = int(os.environ.get("RB_CLAUDE_TIMEOUT", "240"))  # stopped after this long with NO output at all
+# ...and after this long in all, however much it is still writing (a rich page or a long answer takes minutes:
+# a 240 s cap on the whole answer cut off exactly the best ones)
+MAX_TIME = max(TIMEOUT, int(os.environ.get("RB_CLAUDE_MAX", "900")))
 MODEL = os.environ.get("RB_CLAUDE_MODEL", "").strip()
 MAX_PARALLEL = int(os.environ.get("RB_CLAUDE_PARALLEL", "2"))
 
@@ -480,8 +483,19 @@ def _run_stream(cmd: list[str], stdin: str, env: dict, state: dict, heartbeat: f
     state["proc"] = proc
     for w in workers:
         w.start()
-    timer = threading.Timer(TIMEOUT, kill)
-    timer.daemon = True
+    # a watchdog, not a timer: silent for TIMEOUT, or past MAX_TIME in all, and the process is stopped
+    activity = [time.monotonic()]
+    started = activity[0]
+    stop_watch = threading.Event()
+
+    def watch():
+        while not stop_watch.wait(1.0):
+            now = time.monotonic()
+            if now - activity[0] > TIMEOUT or now - started > MAX_TIME:
+                kill()
+                return
+    timer = threading.Thread(target=watch, daemon=True)
+    timer.cancel = stop_watch.set
     timer.start()
     try:
         while True:
@@ -492,6 +506,7 @@ def _run_stream(cmd: list[str], stdin: str, env: dict, state: dict, heartbeat: f
                 continue
             if line is None:
                 break
+            activity[0] = time.monotonic()
             piece = parse_stream_line(line, state)
             if "init" in state and not state.get("guarded"):
                 state["guarded"] = True
@@ -510,7 +525,8 @@ def _run_stream(cmd: list[str], stdin: str, env: dict, state: dict, heartbeat: f
         for w in workers[1:]:
             w.join(timeout=5)
         if timed_out.is_set():
-            raise ClaudeError(f"Claude took longer than {TIMEOUT}s. Try again, or set RB_CLAUDE_TIMEOUT higher.")
+            raise ClaudeError(f"Claude took longer than {TIMEOUT}s without answering (or past {MAX_TIME}s in all). "
+                              "Try again, or set RB_CLAUDE_TIMEOUT / RB_CLAUDE_MAX higher.")
         state["code"] = proc.returncode
         state["stderr"] = "".join(err_buf).strip()
         state["ok"] = proc.returncode == 0

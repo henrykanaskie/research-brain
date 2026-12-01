@@ -159,13 +159,17 @@ def test_export_fills_the_templates_layouts(data_dir):
 
 
 def test_export_without_a_template_and_with_a_missing_figure(data_dir):
+    """Without a template the Lab theme is used, on a 16:9 slide; a deck without a title slide gets one; a figure
+    that can't be read (not PNG or JPEG) leaves a plain slide with its points, not an empty frame."""
     from app import slides as S
     o, _ = S.normalize({"title": "No template", "slides": [{"layout": "figure", "title": "F", "figure": 2},
                                                             {"layout": "bullets", "title": "B", "bullets": ["x"]}]})
     raw, _ = S.export(o, "", {"1": _png(), "2": "data:image/gif;base64,R0lGOD"})  # not PNG or JPEG: left out
     prs = Presentation(io.BytesIO(raw))
-    assert abs(prs.slide_width / prs.slide_height - 16 / 9) < 0.01  # the built-in one is 16:9
-    assert len(prs.slides) == 2 and _pictures(prs.slides[0]) == 0 and _texts(prs.slides[1]) == ["B", "x"]
+    assert abs(prs.slide_width / prs.slide_height - 16 / 9) < 0.01
+    assert len(prs.slides) == 3 and _texts(prs.slides[0])[0] == "No template"  # the title slide the app added
+    assert _pictures(prs.slides[1]) == 0 and "F" in _texts(prs.slides[1]) and not any("Figure" in t for t in _texts(prs.slides[1]))
+    assert "B" in _texts(prs.slides[2]) and "x" in _texts(prs.slides[2])
 
 
 def test_templates_are_kept_and_one_is_the_default(data_dir):
@@ -216,7 +220,8 @@ def test_endpoints_preview_export_templates(server):
     assert c.get(r.json()["url"]).status_code == 404  # a one-time link
     assert c.put("/api/slides/templates/default", json={"id": "nope"}).status_code == 404
     assert c.delete(f"/api/slides/templates/{tid}").status_code == 200
-    assert c.get("/api/slides/templates").json() == {"templates": [], "default": ""}
+    left = c.get("/api/slides/templates").json()
+    assert left["templates"] == [] and left["default"] == "" and [t["id"] for t in left["themes"]] == ["@lab", "@conference", "@minimal", "@paper"]
 
 
 def test_revise_and_repair_with_any_agent(server, registry):
@@ -242,26 +247,187 @@ def test_revise_and_repair_with_any_agent(server, registry):
 
 
 def test_preview_uses_the_masters_own_title_style_and_figure_slides_without_a_figure_are_plain(data_dir):
-    """What the click-through found: with the built-in template the preview showed navy bold titles while the
-    file has black plain ones (the master's title style), and a figure slide with no figure came out as an
-    empty picture box."""
+    """What the click-through found: a template's preview showed navy bold titles while the file has black plain
+    ones (the master's title style), and a figure slide with no figure came out as an empty picture box."""
     from app import slides as S
-    th = S.theme("")
-    assert th["title_style"].get("color") == "#000000" and not th["title_style"].get("bold")
-    assert th["title_style"].get("font") == th["fonts"]["major"]
-    assert th["body_style"].get("color") == "#000000"
-    assert th["name"] == "Built-in (plain)"
-    # an uploaded default: asking for the built-in look is "__none__", not filed under the default
     tid = S.add_template("Lab.pptx", _template())["id"]
-    assert S.default_id() == tid and S.theme("")["template"] == tid and S.theme("__none__")["template"] == "__none__"
+    th = S.theme(tid)
+    assert th["title_style"].get("font") == th["fonts"]["major"]
+    # an uploaded default is what "" means; a built-in theme is asked for by its id; "__none__" (the built-in look
+    # from before the themes) is the Lab theme
     o, _ = S.normalize({"title": "T", "slides": [
         {"layout": "figure", "title": "No picture here", "figure": 4, "caption": "What it would show", "bullets": ["a point"]},
         {"layout": "figure", "title": "With one", "figure": 1}]})
-    raw, _ = S.export(o, "__none__", {"1": _png()})
+    assert S.default_id() == tid and S.preview(o, "")["theme"]["template"] == tid and S.preview(o, "")["theme"]["mode"] == "template"
+    assert S.preview(o, "@paper")["theme"]["name"] == "Paper" and S.preview(o, "__none__")["theme"]["name"] == "Lab"
+    for which in ("__none__", tid):  # the Lab theme, and the uploaded template's own layouts
+        raw, _ = S.export(o, which, {"1": _png()})
+        prs = Presentation(io.BytesIO(raw))
+        slides = list(prs.slides)
+        first = next(s for s in slides if "No picture here" in _texts(s))
+        second = next(s for s in slides if "With one" in _texts(s))
+        from pptx.enum.shapes import PP_PLACEHOLDER as P
+        assert P.PICTURE not in {ph.placeholder_format.type for ph in first.placeholders} and _pictures(first) == 0
+        assert any("a point" in t and "What it would show" in t for t in _texts(first)) or \
+            {"a point", "What it would show"} <= {x for t in _texts(first) for x in t.split("\n")}
+        assert _pictures(second) == 1
+
+
+# ---------------------------------------------------------------- designed decks (app/slides_design.py)
+@pytest.fixture(autouse=True)
+def _raw_citations(monkeypatch):
+    """The server installs its citation labeller into app/slides.py (labels from the library); these tests read the
+    raw citations, whatever ran before."""
+    from app import slides as S
+    monkeypatch.setattr(S.ctx, "cite_label", None)
+
+
+RICH = {"title": "Flow pulsing", "slides": [
+    {"layout": "title", "title": "Flow pulsing tames the breathing mode", "subtitle": "Group meeting"},
+    {"layout": "section", "title": "Method"},
+    {"layout": "bullets", "title": "Method pipeline", "bullets": ["Pulse the anode flow", "Measure the current", "Fit the model"]},
+    {"layout": "bullets", "title": "The headline", "bullets": ["4x smaller oscillation at 18% duty"], "cite": "[[p1]] p. 4"},
+    {"layout": "bullets", "title": "Baseline versus pulsed", "bullets": ["Baseline", ["42% amplitude", "51.2% efficiency"],
+                                                                         "Pulsed", ["11% amplitude", "54.8% efficiency"]]},
+    {"layout": "bullets", "title": "By duty", "bullets": ["Duty | Amplitude", "0% | 42", "18% | 11"]},
+    {"layout": "section", "title": "Results"},
+    {"layout": "bullets", "title": "Many points", "bullets": [f"Point number {i} with a few words" for i in range(14)], "cite": "[[p2]] p. 1"},
+    {"layout": "stat", "title": "Efficiency", "stat": "+3.6 pts", "label": "anode efficiency, 51.2% to 54.8%"},
+    {"layout": "table", "title": "Runs", "columns": ["Run", "Hours"], "rows": [["A", "2"], ["B", "2"]]},
+    {"layout": "process", "title": "Plan", "steps": [{"title": "Spring", "text": "pulsing tests"}, "Summer: erosion study", "Defend"]},
+    {"layout": "figure", "title": "A paper figure", "figure": "Fig. 3 in [[p1]]", "caption": "The spectrum"},
+]}
+
+
+def test_the_deck_is_planned_from_its_content(data_dir):
+    """A bullets slide whose content says what it is becomes that (steps under a process title, one key number, two
+    lists, rows of cells); a long list goes over two slides; the deck gets an agenda (two sections), references
+    (two sources) and a closing slide; slides without notes get notes."""
+    from app import slides as S, slides_design as D
+    o, w = S.normalize(RICH)
+    assert w == []
+    assert [s["layout"] for s in o["slides"]][8:11] == ["stat", "table", "process"]
+    assert o["slides"][10]["steps"][1] == {"title": "Summer", "text": "erosion study"}
+    assert o["slides"][11]["figure"] == 0 and o["slides"][11]["figure_ref"] == "Fig. 3 in [[p1]]"
+    p = D.plan(o)
+    kinds = [s["layout"] for s in p]
+    assert kinds[:2] == ["title", "agenda"] and p[1]["bullets"] == ["Method", "Results"] and p[1]["src"] is None
+    assert kinds[3:7] == ["process", "stat", "two-column", "table"]
+    stat = p[4]
+    assert stat["stat"] == "4x" and stat["label"].startswith("smaller oscillation")
+    assert p[5]["left_title"] == "Baseline" and p[5]["right"] == ["11% amplitude", "54.8% efficiency"]
+    assert p[6]["columns"] == ["Duty", "Amplitude"] and p[6]["rows"] == [["0%", "42"], ["18%", "11"]]
+    many = [s for s in p if s.get("src") == 7]
+    assert len(many) >= 2 and many[1]["title"].endswith("(continued)")
+    assert sum(len(s["bullets"]) for s in many) == 14
+    assert kinds[-2:] == ["references", "closing"] and p[-2]["bullets"] == ["[[p1]]", "[[p2]]"]
+    assert all(s.get("notes") for s in p)
+    # the outline itself is left as the AI wrote it
+    assert o["slides"][2]["layout"] == "bullets"
+
+
+def test_every_theme_makes_a_real_pptx_and_the_preview_has_its_drawing(data_dir):
+    from pptx.util import Pt
+    from app import slides as S, slides_design as D
+    o, _ = S.normalize(RICH)
+    for key in D.THEMES:
+        raw, name = S.export(o, "@" + key)
+        prs = Presentation(io.BytesIO(raw))
+        pv = S.preview(o, "@" + key)
+        assert len(prs.slides) == len(pv["planned"]) == len(pv["prims"])
+        theme = D.THEMES[key]
+        fonts, colors, sizes = set(), set(), []
+        for slide in prs.slides:
+            assert not list(slide.placeholders)  # drawn by the app: nothing says "Click to add text"
+            for sh in slide.shapes:
+                if sh.has_text_frame:
+                    for para in sh.text_frame.paragraphs:
+                        for r in para.runs:
+                            fonts.add(r.font.name)
+                            sizes.append(r.font.size)
+                            if r.font.color and r.font.color.type is not None:
+                                colors.add(str(r.font.color.rgb))
+        assert fonts <= {theme["head"][0], theme["body"][0]}
+        assert theme["accent"].lstrip("#").upper() in colors  # the accent colour is used in text (numbers, headings)
+        assert min(sizes) >= Pt(9) and max(sizes) >= Pt(40)  # a real type scale: big titles, nothing unreadable
+        # slide numbers on every slide but the title slide
+        nums = [any(sh.has_text_frame and sh.text_frame.text.strip() == str(i + 1) for sh in s.shapes) for i, s in enumerate(prs.slides)]
+        assert not nums[0] and all(nums[1:])
+        # the table is a real table, the process real circles
+        assert any(sh.has_table for s in prs.slides for sh in s.shapes)
+        def oval(sh):
+            try:
+                return "OVAL" in str(sh.auto_shape_type)
+            except (ValueError, AttributeError):  # a picture or a line has no shape type
+                return False
+        assert sum(1 for s in prs.slides for sh in s.shapes if oval(sh)) == 6  # two processes of 3 steps
+        # a paper's figure keeps a placeholder saying what to insert
+        assert any("Insert: Fig. 3 in" in t for s in prs.slides for t in _texts(s))
+        # citations under the slide and in the notes
+        notes = [s.notes_slide.notes_text_frame.text for s in prs.slides if s.has_notes_slide]
+        assert any("Sources: [[p1]] p. 4" in n for n in notes)
+
+
+def test_text_is_fitted_then_split_never_tiny(data_dir):
+    from app import slides_design as D
+    t = D.THEMES["lab"]
+    short = D._bullet_paras(["One short point"], 28, t)
+    assert D.text_height(short, D.W * 0.8) < D.H * 0.2
+    size, paras = D.fit(lambda z: D._bullet_paras([f"Point {i} with several words in it" for i in range(6)], z, t), D.W * 0.8, D.H * 0.6, 28, 16)
+    assert size is not None and 16 <= size <= 28
+    tiny, _ = D.fit(lambda z: D._bullet_paras(["word " * 80] * 8, z, t), D.W * 0.8, D.H * 0.6, 28, 16)
+    assert tiny is None  # too much for the box even at the smallest size: the planner splits such lists
+    p = D.plan({"title": "T", "slides": [{"layout": "title", "title": "T"},
+                                          {"layout": "bullets", "title": "L", "bullets": ["a long point " * 6] * 9}]}, auto_structure=False)
+    assert len(p) == 3 and p[2]["title"] == "L (continued)"
+
+
+def test_new_kinds_on_an_uploaded_template(data_dir):
+    """On your own template the new kinds keep the template's title layout and the app draws the rest in the
+    template's colours."""
+    from app import slides as S
+    tid = S.add_template("Lab.pptx", _template())["id"]
+    o, _ = S.normalize({"title": "T", "slides": [
+        {"layout": "title", "title": "T"},
+        {"layout": "stat", "title": "Big", "stat": "42%", "label": "of the mean current"},
+        {"layout": "table", "title": "Tab", "columns": ["a", "b"], "rows": [["1", "2"]]},
+        {"layout": "process", "title": "Steps", "steps": ["one", "two", "three"]},
+        {"layout": "agenda", "title": "Agenda", "bullets": ["x", "y"]}]})
+    raw, _ = S.export(o, tid)
     prs = Presentation(io.BytesIO(raw))
-    first, second = prs.slides[0], prs.slides[1]
-    ph_types = {ph.placeholder_format.type for ph in first.placeholders}
-    from pptx.enum.shapes import PP_PLACEHOLDER as P
-    assert P.PICTURE not in ph_types and _pictures(first) == 0
-    assert _texts(first) == ["No picture here", "a point\nWhat it would show"]
-    assert _pictures(second) == 1
+    slides = list(prs.slides)
+    titles = [s.shapes.title.text if s.shapes.title is not None else "" for s in slides]
+    assert titles[:5] == ["T", "Big", "Tab", "Steps", "Agenda"]
+    assert any("42%" in t for t in _texts(slides[1]))
+    assert any(sh.has_table for sh in slides[2].shapes)
+    assert _texts(slides[4])[-1] == "x\ny"  # the agenda as the template's own list
+    pv = S.preview(o, tid)
+    assert [x is not None for x in pv["prims"][:5]] == [False, True, True, True, False]
+
+
+def test_a_small_models_outline_is_dressed_up(data_dir):
+    """What a small local model tends to write (bullets everywhere, no title or closing, a numbered process) still
+    becomes a designed deck."""
+    from app import slides as S, slides_design as D
+    o, _ = S.normalize({"title": "Thesis progress", "slides": [
+        {"layout": "bullets", "title": "Key progress", "bullets": ["40 operating points measured", "1 paper published"]},
+        {"layout": "bullets", "title": "Method", "bullets": ["1.5 kW xenon thruster at 300 V", "Piezo valve"]},
+        {"layout": "bullets", "title": "Plan and timeline", "bullets": ["Spring: flow pulsing", "Summer: erosion study", "May 2027: defend"]},
+        {"layout": "closing", "title": "Risks", "bullets": ["Facility downtime", "Cathode supply"]},
+        {"layout": "bullets", "title": "Thanks", "bullets": ["Questions?"]}]})
+    assert o["slides"][2]["layout"] == "bullets"  # a closing slide holding points is a content slide
+    p = D.plan(o)
+    kinds = [s["layout"] for s in p]
+    assert kinds[0] == "title" and p[0]["title"] == "Thesis progress"
+    assert kinds[1] == "stat" and p[1]["stat"] == "40"
+    assert kinds[2] == "bullets"  # a specification on a Method slide is not a result
+    assert kinds[3] == "process" and [s["title"] for s in p[3]["steps"]] == ["Spring: flow pulsing", "Summer: erosion study", "May 2027: defend"]
+    assert kinds[-1] == "closing"
+
+
+def test_a_result_hidden_in_a_sentence_becomes_the_big_number(data_dir):
+    from app import slides_design as D
+    s = D.upgrade({"layout": "bullets", "title": "Main results",
+                   "bullets": ["Oscillation amplitude reduced by 75% at 18% duty", "Efficiency up from 51.2% to 54.8%"]})
+    assert s["layout"] == "stat" and s["stat"] == "75%" and s["bullets"] == ["Efficiency up from 51.2% to 54.8%"]
+    assert D.upgrade({"layout": "bullets", "title": "Setup", "bullets": ["Pressure 5% above nominal", "x"]})["layout"] == "bullets"

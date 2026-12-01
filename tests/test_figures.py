@@ -14,13 +14,19 @@ FIXED = '{"data": {"values": [{"a": 1}]}, "mark": "bar", "encoding": {"x": {"fie
 
 
 def test_formats_prompt_names_chart_and_diagram():
+    """Every agent is told about charts and diagrams; capable models get the full brief (the simple spec the app
+    designs from, and full Vega-Lite when the kinds don't fit), small local models a short version."""
     from app import formats
-    text = formats.prompt()
-    assert "```chart" in text and "```diagram" in text and "Vega-Lite" in text
-    assert '"values"' in text and "never a URL" in text
-    assert "—" not in text and "–" not in text  # no em or en dashes in what the AI is told
-    # short enough to go out with chat requests (each format a few lines)
-    assert len(formats.get("chart")["how"]) < 300 and len(formats.get("diagram")["how"]) < 400
+    rich, lite = formats.prompt("rich"), formats.prompt("lite")
+    for text in (rich, lite):
+        assert "```chart" in text and "```diagram" in text and '"kind"' in text
+        assert "—" not in text and "–" not in text  # no em or en dashes in what the AI is told
+    assert "Vega-Lite" in rich and "annotations" in rich and '"sub"' in rich and "cycle" in rich
+    assert "never a URL" in lite
+    # the short versions stay short: they go out with every chat request to a small model
+    chart, diagram = formats.get("chart"), formats.get("diagram")
+    assert len(chart["tiers"]["lite"]["how"]) < 500 and len(diagram["tiers"]["lite"]["how"]) < 400
+    assert len(chart["how"]) < 300 and len(diagram["how"]) < 400
     r = formats.repair_instruction("chart")
     assert "ONLY the corrected block" in r and "```chart" in r
 

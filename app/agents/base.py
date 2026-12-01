@@ -45,6 +45,9 @@ from pathlib import Path
 from typing import Iterable, Iterator
 
 
+MAX_STREAM = float(os.environ.get("RB_AGENT_MAX", "900"))  # the longest any one answer may take, in seconds
+
+
 @dataclass
 class Detection:
     available: bool          # installed and runnable
@@ -288,16 +291,20 @@ class StreamProcess:
         self._threads = [threading.Thread(target=f, daemon=True) for f in (feed, pump, drain)]
         for t in self._threads:
             t.start()
-        self._deadline = time.monotonic() + self.timeout
+        self._started = time.monotonic()
+        self._deadline = self._started + self.timeout
         return self
 
     def lines(self, heartbeat: float | None = None) -> Iterator[str]:
+        """Its output, line by line. Stopped after `timeout` seconds with no output at all, or past MAX_STREAM in all:
+        an agent still writing a long answer (a rich page takes minutes) isn't cut off."""
         while True:
-            left = self._deadline - time.monotonic()
+            left = min(self._deadline, self._started + max(self.timeout, MAX_STREAM)) - time.monotonic()
             if left <= 0:
                 self.timed_out = True
                 self.kill()
-                raise AgentError(f"{self.label} took longer than {int(self.timeout)}s and was stopped. Try again.")
+                raise AgentError(f"{self.label} took longer than {int(self.timeout)}s without answering (or past "
+                                 f"{int(max(self.timeout, MAX_STREAM))}s in all) and was stopped. Try again.")
             wait = min(left, heartbeat) if heartbeat else min(left, 1.0)
             try:
                 line = self._q.get(timeout=wait)
@@ -307,6 +314,7 @@ class StreamProcess:
                 continue
             if line is None:
                 break
+            self._deadline = time.monotonic() + self.timeout  # still talking: the silence clock starts again
             yield line.rstrip("\r\n")
         self._finish()
 

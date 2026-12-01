@@ -20,7 +20,15 @@
 .md-visual-fig svg,.md-visual-fig img{max-width:100%;height:auto;display:block}
 .md-visual-svg .md-visual-fig img{background:#fff;border-radius:2px}
 .md-visual-tools{display:flex;justify-content:flex-end;gap:2px;margin-top:4px}
-.md-visual-tools button{font:12px/1.4 var(--sans,system-ui,sans-serif);color:var(--ink-2,#61676C);background:none;border:0;height:auto;min-height:0;padding:2px 6px;cursor:pointer;border-radius:3px}
+.md-visual-tools button,.md-visual-tools .btn.btn-sm{font:500 12px/1.4 var(--sans,system-ui,sans-serif)!important;color:var(--ink-2,#61676C);background:none;border:0;height:auto!important;min-height:0!important;padding:3px 7px!important;cursor:pointer;border-radius:6px;letter-spacing:0}
+.md-visual-tools button:hover{background:color-mix(in srgb,var(--ink,#15181B) 6%,transparent)}
+.md-visual{position:relative}
+.rb-figtip{position:fixed;z-index:3000;pointer-events:none;background:var(--sheet,#F7F7F4);color:var(--ink,#15181B);border:1px solid var(--rule,#D5D7D1);border-radius:8px;padding:6px 9px;box-shadow:0 4px 14px rgba(0,0,0,.14);font:12px/1.45 Helvetica Neue,Helvetica,Arial,sans-serif;max-width:280px}
+.rb-figtip[hidden]{display:none}
+.rb-figtip div{display:flex;gap:10px;justify-content:space-between}
+.rb-figtip .k{color:var(--ink-2,#61676C)}
+.rb-figtip .v{font-weight:600;font-variant-numeric:tabular-nums}
+.rb-chart svg{display:block;margin:0 auto}
 .md-visual-tools button:hover{color:var(--ink,#15181B)}
 .md-visual-tools button[hidden]{display:none}
 .md-visual-code{margin:4px 0 6px;font-size:12px;max-height:240px;overflow:auto;white-space:pre}
@@ -81,16 +89,19 @@
     const font = 'Helvetica, Arial, sans-serif';
     mm.initialize({ startOnLoad: false, securityLevel: 'strict', theme: 'base', fontFamily: font,
       themeVariables: { fontFamily: font, fontSize: '14px', darkMode: dark, background: sheet,
-        primaryColor: ground, primaryTextColor: ink, primaryBorderColor: machine, lineColor: ink2, secondaryColor: sheet,
-        tertiaryColor: sheet, textColor: ink, mainBkg: ground, nodeBorder: machine, clusterBkg: sheet, clusterBorder: rule,
+        // the same palette and tints as the app's own charts and diagrams (static/figures.js), so they look like one family
+        primaryColor: dark ? '#203247' : '#EAF0F7', primaryTextColor: ink, primaryBorderColor: dark ? '#82A9D9' : '#3E6FA8', lineColor: ink2,
+        secondaryColor: dark ? '#3A2A1E' : '#FBEEE4', tertiaryColor: dark ? '#1F3329' : '#E8F3EE', textColor: ink,
+        mainBkg: dark ? '#203247' : '#EAF0F7', nodeBorder: dark ? '#82A9D9' : '#3E6FA8', clusterBkg: dark ? '#1B232C' : '#F4F7FA', clusterBorder: dark ? '#2E445C' : '#C9D7E6',
         titleColor: ink, edgeLabelBackground: sheet, noteBkgColor: sheet, noteTextColor: ink, noteBorderColor: rule,
         actorBkg: ground, actorBorder: machine, actorTextColor: ink, signalColor: ink2, signalTextColor: ink,
-        pie1: machine, pie2: red, pie3: ochre, pie4: moss, pie5: violet, pie6: ink2, pieStrokeColor: sheet,
+        pie1: dark ? '#82A9D9' : '#3E6FA8', pie2: dark ? '#F09C63' : '#D8763A', pie3: dark ? '#6DC39E' : '#3D9673', pie4: dark ? '#E07D8C' : '#C24D5E',
+        pie5: dark ? '#AA95DB' : '#7D63B3', pie6: dark ? '#E0C163' : '#BF9A2D', pie7: dark ? '#62C0D3' : '#2E8EA6', pieStrokeColor: sheet,
         pieTitleTextColor: ink, pieSectionTextColor: sheet, pieLegendTextColor: ink,
         xyChart: { backgroundColor: sheet, titleColor: ink, xAxisLabelColor: ink2, yAxisLabelColor: ink2, xAxisTitleColor: ink2,
           yAxisTitleColor: ink2, xAxisLineColor: rule, yAxisLineColor: rule, xAxisTickColor: rule, yAxisTickColor: rule,
-          plotColorPalette: [machine, red, ochre, moss, violet].join(',') } },
-      flowchart: { useMaxWidth: true, htmlLabels: false, padding: 12 }, sequence: { useMaxWidth: true }, gantt: { useMaxWidth: true },
+          plotColorPalette: (dark ? ['#82A9D9', '#F09C63', '#6DC39E', '#E07D8C', '#AA95DB'] : ['#3E6FA8', '#D8763A', '#3D9673', '#C24D5E', '#7D63B3']).join(',') } },
+      flowchart: { useMaxWidth: true, htmlLabels: false, padding: 14, curve: 'basis', nodeSpacing: 34, rankSpacing: 48 }, sequence: { useMaxWidth: true }, gantt: { useMaxWidth: true },
       xyChart: { useMaxWidth: true, height: 320 } });
     theme = t;
   }
@@ -266,8 +277,8 @@
   }
   /** A registered block drawn in the usual box; when it can't be drawn, the AI is asked once for a corrected
    *  block (static/blocks.js repair) and that is drawn instead, else the error and the code show. */
-  function drawRegistered(pre, spec, src) {
-    pre.replaceWith(visualBox(spec.lang, src, (fig, t) => {
+  function drawRegistered(pre, spec, src, opts = {}) {
+    const box = visualBox(spec.lang, src, (fig, t) => {
       for (const s of spec.save || []) {
         t.save.parentElement.insertBefore(el('button', { class: 'btn btn-text btn-sm', type: 'button', text: s.label,
           onclick: () => s.run(t.src || src, fig) }), t.save);
@@ -282,12 +293,16 @@
         t.code.hidden = false; t.show.textContent = 'Hide code'; t.save.hidden = true;
       };
       attempt(src).then((node) => show(node, src), async (e) => {
+        // read from a Mermaid block (static/figures.js fromMermaid) and it didn't work out: Mermaid draws the original
+        if (opts.fallback) { opts.fallback(box); return; }
         const fixed = B() ? await B().repair(spec.lang, src, (e && e.message) || String(e)) : '';
         if (!fixed) { fail(e); return; }
         fig.replaceChildren(el('div', { class: 'md-visual-wait', text: `Fixing the ${spec.label}` }));
         attempt(fixed).then((node) => { show(node, fixed); B().repaired(spec.lang, src, fixed); }, () => fail(e));
       });
-    }));
+    });
+    if (opts.cls) box.classList.add(opts.cls);
+    pre.replaceWith(box);
   }
 
   /** Draws every ```mermaid and ```svg block, and every registered block, inside `containers` (a selector) under root. */
@@ -300,6 +315,18 @@
       if (!src || !pre.parentElement) continue;
       const spec = B() && B().get(langOf(code));
       if (spec && !/^(mermaid|svg)$/.test(spec.lang)) { drawRegistered(pre, spec, src); continue; }
+      // a Mermaid flowchart, xychart or timeline is drawn by the app's own renderers (static/figures.js): one family
+      // of figures, laid out properly, and a sloppy block still reads; anything else stays Mermaid's
+      const conv = code.classList.contains('language-mermaid') && window.RBFigures && window.RBFigures.fromMermaid(src);
+      const cspec = conv && B() && B().get(conv.lang);
+      if (cspec) {
+        drawRegistered(pre, cspec, conv.src, { cls: 'md-visual-mermaid', fallback: (box) => {
+          const p2 = el('pre', {}, el('code', { class: 'language-mermaid', text: src }));
+          box.replaceWith(p2);
+          drawMermaid(p2, src);
+        } });
+        continue;
+      }
       if (code.classList.contains('language-svg')) {
         if (!/^(<\?xml[^>]*>\s*)?<svg[\s>]/i.test(src)) continue;
         pre.replaceWith(visualBox('svg', src, (fig) => {

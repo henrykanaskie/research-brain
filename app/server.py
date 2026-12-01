@@ -3185,13 +3185,11 @@ def api_chat_thread_delete(key: str):
 # example of each drawing (labels quoted: unquoted brackets are the usual reason a diagram doesn't draw), and
 # the memory to a short list, so neither inflates what each question sends.
 CHAT_EXTRAS = (
-    "\n\nDIAGRAMS AND CHARTS: if one would make the answer clearer, or the user asks for one, write a ```mermaid "
-    "block; the app draws it in the answer. Use flowchart TD, sequenceDiagram, timeline, mindmap, pie, or "
-    "xychart-beta for bar and line charts. Put every label in double quotes and keep it short and plain (no "
-    "Markdown or math inside). For example:\n```mermaid\nflowchart TD\n  A[\"Data (n=40)\"] -->|\"fit\"| B[\"Model\"]\n```\n"
-    "```mermaid\nxychart-beta\n  title \"Accuracy\"\n  x-axis [\"A\", \"B\"]\n  y-axis \"Percent\" 0 --> 100\n  bar [72, 85]\n```\n"
-    "For a custom figure Mermaid can't draw, use a ```svg block (self-contained, viewBox set, no scripts or "
-    "links). Code in other languages (Python, Vega, Chart.js) is shown as code, not drawn.\n\n"
+    "\n\nFIGURES: if one would make the answer clearer, or the user asks for one, draw it. For numbers use a "
+    "```chart block and for flowcharts, pipelines, mechanisms and architectures a ```diagram block (both below): "
+    "the app designs them properly. Use ```mermaid only for a sequenceDiagram, mindmap or pie (labels in double "
+    "quotes, short and plain). For a custom illustration use a ```svg block (self-contained, viewBox set, no scripts "
+    "or links). Code in other languages (Python, Vega, Chart.js) is shown as code, not drawn.\n\n"
     "If the user tells you something lasting about themselves or their "
     "research that will help in later chats (their field, project, level, preferences), end the answer with "
     "<remember>one short sentence</remember>: rarely, at most one, never personal or sensitive details and "
@@ -3216,7 +3214,30 @@ def _extras(body) -> str:
     if getattr(body, "voice", False):
         return VOICE_EXTRAS
     from . import formats
-    return CHAT_EXTRAS + formats.prompt()
+    try:  # small models on this computer get the short guidance (and page specs); hosted ones the full brief
+        tier = formats.tier_for(_ai_agent())
+    except Exception:
+        tier = "rich"
+    return CHAT_EXTRAS + formats.prompt(tier)
+
+
+def _routed(question: str, context: str, extra: dict) -> str:
+    """The question's context with this turn's format hint after the question (app/intent.py): when the user
+    clearly asks for a chart, a diagram, a page, slides or code, the model is told which block, with a template for
+    small local models. It goes with the question (the last part of the context), so a live session sends it with
+    the question and the cached beginning of the conversation stays the same. extra["intent"] tells _chat_out."""
+    from . import formats, intent
+    if os.environ.get("RB_NO_INTENT"):  # benchmarks: the same answers without the hint
+        return context
+    try:
+        found = intent.detect(question)
+        if not found:
+            return context
+        extra["intent"] = found["kind"]
+        return context + intent.hint(question, formats.tier_for(_ai_agent()), found)
+    except Exception as e:  # a hint is never worth a failed answer
+        print(f"[research_brain] intent hint: {e!r}")
+        return context
 
 
 # ---------------------------------------------------------------- blocks the app draws (static/blocks.js)
@@ -3224,6 +3245,79 @@ class BlockRepairIn(BaseModel):
     lang: str
     src: str
     error: str = ""
+
+
+class BlockPolishIn(BaseModel):
+    lang: str
+    src: str
+    image: str            # a PNG of the block as the page drew it, base64 (a data: URL is fine)
+
+
+POLISH_LANGS = {"chart", "diagram", "mermaid"}
+
+
+def _polish_setting() -> dict:
+    """Whether figures are polished on their own after an answer (Settings: "Polish figures automatically"). Off by
+    default: measured with Claude, one polish pass lifted figures only a little on average (about +0.25 of 10, two of
+    eight got busier), for an extra request per figure and a figure that changes after you've seen it. The Polish
+    button is always there. Never for an agent that can't see images."""
+    agent = _ai_agent()
+    sees = bool(agent is not None and getattr(agent, "reads_images", False))
+    saved = _paths.load_settings().get("auto_polish")
+    default = False
+    return {"auto": bool(default if saved is None else saved) and sees, "saved": saved, "default": default,
+            "available": sees, "agent": getattr(agent, "name", "") if agent is not None else ""}
+
+
+class PolishSettingIn(BaseModel):
+    auto: bool | None = None
+
+
+@app.get("/api/blocks/polish")
+def api_block_polish_get():
+    return _polish_setting()
+
+
+@app.put("/api/blocks/polish")
+def api_block_polish_set(body: PolishSettingIn):
+    _paths.save_settings({"auto_polish": body.auto})
+    return _polish_setting()
+
+
+@app.post("/api/blocks/polish")
+def api_block_polish(body: BlockPolishIn):
+    """Polish a figure: the AI agent sees a picture of how the app drew its block, with the block, and answers with an
+    improved one (a design review of its own work, which the model otherwise never sees). Only for agents that can
+    read images. The block goes through the privacy check and the send log like any request. {src: "" when the
+    reply had no block of that kind}."""
+    import base64
+    import binascii
+    from . import formats
+    lang = re.sub(r"[^a-z0-9_+-]", "", (body.lang or "").lower())[:32]
+    src = (body.src or "")[:60000]
+    if lang not in POLISH_LANGS or not src.strip():
+        raise HTTPException(400, "That can't be polished")
+    agent = _ai_agent()
+    if agent is None or not getattr(agent, "reads_images", False):
+        raise HTTPException(409, f"Your AI agent ({getattr(agent, 'name', 'none')}) can't see images, so it can't polish a figure.")
+    data = body.image.split(",", 1)[1] if body.image.startswith("data:") else body.image
+    try:
+        raw = base64.b64decode(data, validate=True)
+    except (binascii.Error, ValueError):
+        raise HTTPException(400, "The picture isn't valid")
+    if not raw.startswith(b"\x89PNG") or len(raw) > 6_000_000:
+        raise HTTPException(400, "The picture must be a PNG under 6 MB")
+    context = f"BLOCK:\n```{lang}\n{src}\n```"
+    try:
+        text = "".join(agents.stream_images(formats.polish_instruction(lang, formats.tier_for(agent)), context,
+                                            [("image/png", data)], SYSTEM, purpose="polish")).strip()
+    except privacy.PrivacyError as e:
+        raise HTTPException(403, str(e))
+    except AI_ERRORS as e:
+        raise HTTPException(502, str(e))
+    want = "diagram" if lang == "mermaid" and "```diagram" in text else lang
+    m = re.search(r"```[ \t]*" + re.escape(want) + r"[^\n]*\n(.*?)\n?```", text, re.S | re.I)
+    return {"src": (m.group(1).strip() if m else ""), "lang": want}
 
 
 @app.post("/api/blocks/repair")
@@ -3239,7 +3333,7 @@ def api_block_repair(body: BlockRepairIn):
     context = f"BLOCK:\n```{lang}\n{src}\n```\n\nERROR (from the app that draws it):\n{(body.error or 'it could not be drawn')[:2000]}"
     try:
         with budget.small_job():
-            text = agents.ask_parts(formats.repair_instruction(lang), context, SYSTEM, purpose="block repair")
+            text = agents.ask_parts(formats.repair_instruction(lang, formats.tier_for(_ai_agent())), context, SYSTEM, purpose="block repair")
     except privacy.PrivacyError as e:
         raise HTTPException(403, str(e))
     except AI_ERRORS as e:
@@ -3280,7 +3374,9 @@ def _take_memory(text: str) -> tuple[str, list[str]]:
 
 
 def _chat_out(text: str, extra: dict) -> dict:
+    from . import formats
     clean, saved = _take_memory(text)
+    clean = formats.promote_blocks(clean, extra.get("intent"))  # a ```json chart spec is drawn as the chart it is
     return {"answer": clean, **extra, **({"remembered": saved} if saved else {})}
 
 
@@ -3288,6 +3384,7 @@ def _chat_out(text: str, extra: dict) -> dict:
 def api_chat(body: ChatIn):
     images = _chat_images(body.images)
     instruction, context, extra = _chat_prompt(body)
+    context = _routed(body.question, context, extra)
     if images:
         _images_ok()
         try:
@@ -4345,7 +4442,7 @@ def api_general_stream(body: GeneralIn):
         context = (f"EARLIER CONVERSATION:\n{hist}\n\n---\n" if hist else "") + f"QUESTION: {q}"
     note = GENERAL_ATTACH_NOTE.format(web=" and from the web (link web sources)" if body.web else "") if attached else ""
     note += _extras(body)
-    context = _memory_block() + context
+    context = _routed(q, _memory_block() + context, extra)
     conv = _conv_status("general", body.history, note + context, q)
     if conv["over_hard"] and body.history and not body.long_ok:  # app/compaction.py: never silently past what the AI holds
         return _compact_required(conv)
@@ -4413,6 +4510,7 @@ def api_chat_stream(body: ChatIn):
             instruction, context, extra = _chat_prompt(body)
     else:
         instruction, context, extra = _chat_prompt(body)
+    context = _routed(body.question, context, extra)
     conv = _conv_status(body.thread, body.history, instruction + context, body.question)
     if conv["over_hard"] and body.history and not body.long_ok:  # earlier conversation would be left out: ask
         return _compact_required(conv)

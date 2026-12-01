@@ -769,6 +769,17 @@
         lm.checked ? 'Small jobs use the lighter model.' : 'Small jobs use your chosen model.'));
       box.append(el('label', { class: 'ls-check', for: 'ls-light-model' }, lm,
         el('span', { text: 'Use a lighter model for small jobs: explaining a link, checking a review answer, suggesting idea cards (Claude: Haiku, Gemini: Flash).' })));
+      // static/harness.js: the AI looks at a picture of each figure it made and improves it (POST /api/blocks/polish)
+      const pol = el('input', { type: 'checkbox', id: 'ls-auto-polish', disabled: true });
+      const polNote = el('span', { text: 'Polish figures automatically: after an answer, your AI looks at a picture of each chart or diagram it made and improves it. One extra request per figure.' });
+      box.append(el('label', { class: 'ls-check', for: 'ls-auto-polish' }, pol, polNote));
+      api('/api/blocks/polish').then((p) => {
+        pol.checked = !!p.auto; pol.disabled = !p.available;
+        if (!p.available) polNote.textContent += ` (${p.agent || 'Your AI'} can't see images, so this is off.)`;
+        pol.addEventListener('change', () => api('/api/blocks/polish', json('PUT', { auto: pol.checked }))
+          .then(() => { say(pol.checked ? 'New figures will be polished automatically.' : 'Figures are polished only when you press Polish.'); if (window.RBHarness) window.RBHarness.loadSetting(); })
+          .catch((e) => say(e.message, true)));
+      }).catch(() => {});
       const u = cur.usage || {};
       const days = u.by_day || [];
       const max = Math.max(1, ...days.map((d) => (d.tokens || 0) + (d.received || 0)));

@@ -57,10 +57,14 @@ def test_every_agent_is_told_about_pages(server):
     srv, _c = server
     from app import formats
     f = formats.get("page")
-    assert f and "inline" in f["how"] and "offline" in f["how"]
+    assert f and "inline" in f["how"] and "network" in f["how"]
     p = formats.prompt()
     assert "```page" in p and "<script>" in p
-    assert len(f["when"]) + len(f["how"]) + len(f["example"]) < 600  # short: it goes out with chat requests
+    # capable models get the full brief (the page kit, a design brief, an example); small local models a shorter,
+    # spec-first version, so a modest model still produces a polished page
+    rich, lite = formats.prompt("rich"), formats.prompt("lite")
+    assert "rb-slider" in rich and "MAKE IT EXCEPTIONAL" in rich and "JSON page spec" in rich
+    assert "JSON page spec" in lite and "MAKE IT EXCEPTIONAL" not in lite and len(lite) < len(rich)
     # the chat's instructions carry it for every backend (not only Claude)
     from types import SimpleNamespace
     assert "```page" in srv._extras(SimpleNamespace(voice=False))
@@ -83,16 +87,41 @@ def test_a_broken_page_is_fixed_by_any_agent(server):
         assert r.status_code == 200 and r.json()["src"] == fixed
         prompt, _system = fb.prompts[-1]
         assert "undefinedFn is not defined" in prompt and broken in prompt
-        assert "```page" in prompt and "offline" in prompt  # the rules for a page went with it
+        assert "```page" in prompt and "network" in prompt  # the rules for a page went with it
         # nothing to fix is refused; an unknown language is still answered (the agent fixes what it can)
         assert c.post("/api/blocks/repair", json={"lang": "page", "src": "  "}).status_code == 400
     finally:
         agents.unregister("local-fake")
 
 
-def test_the_page_format_asks_for_sub_and_sup_not_latex():
-    """Math in a page isn't typeset (no KaTeX in the sealed frame): T_e came out flat."""
+def test_maths_in_a_page_is_typeset_and_the_guidance_says_so():
+    """KaTeX comes with the page kit now (static/pages.js hands it to the frame), so $...$ in a page is typeset."""
     from app import formats
-    how = formats.get("page")["how"]
-    assert "<sub>" in how and "LaTeX" in how
-    assert "—" not in how and "–" not in how
+    for tier in ("rich", "lite"):
+        how = formats.get("page")["tiers"][tier]["how"]
+        assert "$" in how and "—" not in how and "–" not in how
+    assert "typeset" in formats.get("page")["tiers"]["rich"]["how"]
+
+
+def test_small_local_models_get_the_short_spec_first_guidance(server):
+    """app/server.py _extras picks the guidance from the connected agent: a model on this computer (local-server)
+    gets "lite" (page specs, short), a hosted one the full brief; the repair request follows the same tier."""
+    srv, _c = server
+    from types import SimpleNamespace
+    from app import formats
+    assert formats.tier_for(SimpleNamespace(kind="local-server")) == "lite"
+    assert formats.tier_for(SimpleNamespace(kind="cli")) == "rich" and formats.tier_for(None) == "rich"
+    srv._ai_agent = lambda: SimpleNamespace(kind="local-server", id="ollama")
+    lite = srv._extras(SimpleNamespace(voice=False))
+    srv._ai_agent = lambda: SimpleNamespace(kind="cli", id="claude")
+    rich = srv._extras(SimpleNamespace(voice=False))
+    assert "MAKE IT EXCEPTIONAL" in rich and "MAKE IT EXCEPTIONAL" not in lite and "JSON page spec" in lite
+    assert "JSON page spec" in formats.repair_instruction("page", "lite")
+
+
+def test_katex_reaches_the_sealed_frame_with_its_fonts_inside(server):
+    """The frame loads no fonts (font-src data: only), so the stylesheet handed to it has them inline."""
+    _srv, c = server
+    r = c.get("/api/pagekit/katex.css")
+    assert r.status_code == 200 and r.headers["content-type"].startswith("text/css")
+    assert "url(fonts/" not in r.text and r.text.count("data:font/woff2;base64,") == 20

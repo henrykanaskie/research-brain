@@ -7059,16 +7059,29 @@
   // a block the AI fixed after it couldn't be drawn (static/blocks.js repair): the answer keeps the fixed version,
   // so it draws straight away next time and the corrected block is what's copied and saved
   window.addEventListener('rb:block-repaired', (e) => {
-    const { lang, before, after } = (e && e.detail) || {};
+    const { lang, before, after, to } = (e && e.detail) || {};
     if (!lang || !before || !after) return;
     const fence = new RegExp('(```[ \\t]*' + lang.replace(/[^a-z0-9_+-]/g, '') + '[^\\n]*\\n)' + before.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '(\\n?```)');
+    // a polished block may come back as another kind (a mermaid flowchart redone as a ```diagram, static/harness.js)
+    const head = to && to !== lang ? '```' + to.replace(/[^a-z0-9_+-]/g, '') + '\n' : null;
     let changed = false;
     for (const m of S.chat) {
       if (m.role !== 'assistant' || typeof m.content !== 'string' || !m.content.includes(before)) continue;
-      const next = m.content.replace(fence, (_, a, b) => a + after + b);
+      const next = m.content.replace(fence, (_, a, b) => (head || a) + after + b);
       if (next !== m.content) { m.content = next; changed = true; }
     }
     if (changed) { if (S.chatPaper) savePaperThread(S.chatPaper.id, S.chat); persistChat(); }
+  });
+  // a figure the app made from what the answer already holds (static/harness.js: a table as a chart, steps as a
+  // diagram): added to the answer, so it's kept, copied and saved with it
+  window.addEventListener('rb:answer-append', (e) => {
+    const { mi, text } = (e && e.detail) || {};
+    const m = S.chat[mi];
+    if (!m || m.role !== 'assistant' || m.pending || typeof text !== 'string' || !text.trim()) return;
+    m.content = String(m.content || '') + text;
+    if (S.chatPaper) savePaperThread(S.chatPaper.id, S.chat);
+    persistChat();
+    renderChat();
   });
   /** The passages chat retrieved: page + one-line excerpt; a paper page opens the PDF viewer there. */
   function chatPassages(m) {

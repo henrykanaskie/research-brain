@@ -158,7 +158,8 @@ def test_main_chat_draws_diagram_and_chart(page_in, srv):
     expect(answer.locator(".md-visual-err")).to_have_count(0)
     text = answer.locator(".md-visual-mermaid").first.inner_text()
     assert "Raw spectra (n=40)" in text and "CRM model" in text
-    assert answer.locator(".md-visual-mermaid").nth(1).locator("svg rect").count() >= 2  # the chart's bars
+    # the chart's bars (an xychart is drawn by the app's own chart renderer, static/figures.js: bars are paths there)
+    assert answer.locator(".md-visual-mermaid").nth(1).locator("svg rect, svg .layer_0_marks path").count() >= 2
     assert p.evaluate("window.__sawPending") is True        # a placeholder while it was being written
     assert p.evaluate("window.__sawErrWhileLive") is False  # never an error for half a diagram
     _no_stray(p)

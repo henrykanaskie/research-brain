@@ -1,0 +1,141 @@
+"""The harness helping weaker models (app/intent.py, app/formats.py promote_blocks, POST /api/blocks/polish):
+the question says what to make and the turn's hint names the block (a template for small local models); blocks in
+the wrong fence are relabelled by their shape; a figure is polished by an agent that can see a picture of it, through
+the privacy check and the send log, and never by one that can't."""
+from __future__ import annotations
+
+import base64
+
+import pytest
+
+from test_agents import FakeBackend, data_dir, server  # noqa: F401  (fixtures)
+
+# a 1x1 PNG
+PNG = base64.b64encode(bytes.fromhex(
+    "89504e470d0a1a0a0000000d4948445200000001000000010806000000"
+    "1f15c4890000000d49444154789c6360000002000154a24f5d0000000049454e44ae426082")).decode()
+
+CASES = [
+    ("Plot specific impulse against discharge voltage for these points: 200 V 1450 s, 300 V 1780 s.", "chart"),
+    ("Can you visualize how ion current density compares across Xe (4.1), Kr (3.2) and Ar (2.1)?", "chart"),
+    ("Give me a histogram of these temperatures: 3.1, 3.4, 2.9, 3.8.", "chart"),
+    ("Make a timeline of electric propulsion milestones: 1964 SERT-1, 1971 Meteor.", "chart"),
+    ("Sketch the steps of my data reduction: raw spectra, dark subtraction, calibration.", "diagram"),
+    ("Lay out the architecture of a digital twin: sensors, model, operator dashboard.", "diagram"),
+    ("Map out a decision tree for choosing a propellant.", "diagram"),
+    ("Build me a little tool where I can drag the electron temperature and watch the Debye length change.", "page"),
+    ("Make an interactive explainer of the Debye sheath.", "page"),
+    ("Turn the breathing mode results into a 5 slide deck for group meeting.", "slides"),
+    ("Write Python to compute the Debye length for densities from 1e14 to 1e20 and plot it.", "python"),
+    ("What is the Bohm criterion and why does it matter?", None),
+    ("How does the breathing mode depend on the magnetic field?", None),
+    ("Summarize the main limitations of PIC simulations.", None),
+    ("Explain the architecture of a Hall thruster", None),
+    ("How does it compare with Kr?", None),
+    ("Answer in prose, don't make a chart: how big is the effect?", None),
+]
+
+
+@pytest.mark.parametrize("q,kind", CASES)
+def test_the_question_says_what_to_make(q, kind):
+    from app import intent
+    d = intent.detect(q)
+    assert (d and d["kind"]) == kind, (q, d)
+
+
+def test_the_hint_names_the_block_and_gives_small_models_a_template():
+    from app import intent
+    q = "Make a chart of thrust by propellant: Xe 10, Kr 8"
+    rich, lite = intent.hint(q, "rich"), intent.hint(q, "lite")
+    assert "```chart" in rich and "template" not in rich.lower() and len(rich) < 400
+    assert "FORMAT FOR THIS ANSWER" in lite and '"kind": "bar"' in lite and "Not a table" in lite
+    assert intent.hint("What is a sheath?", "lite") == ""
+    for t in (rich, lite):
+        assert "—" not in t and "–" not in t
+
+
+def test_blocks_in_the_wrong_fence_are_relabelled_by_their_shape():
+    from app import formats as F
+    chart = '```json\n{"kind": "bar", "data": [{"a": 1}], "x": "a", "y": "a"}\n```'
+    vega = '```vega-lite\n{"mark": "bar", "encoding": {}}\n```'
+    diagram = '```mermaid\n{"nodes": [{"id": "a"}], "edges": []}\n```'
+    slides = '```json\n{"title": "T", "slides": [{"title": "x"}]}\n```'
+    config = '```json\n{"name": "config", "debug": true}\n```'
+    html = '```html\n<html><body><script>x()</script></body></html>\n```'
+    out = F.promote_blocks("\n".join([chart, vega, diagram, slides, config, html]))
+    assert out.count("```chart") == 2 and "```diagram" in out and "```slides" in out
+    assert '```json\n{"name": "config"' in out  # other JSON stays code
+    assert "```html" in out  # a whole HTML document is a page only when a page was asked for
+    assert "```page" in F.promote_blocks(html, "page")
+    # a fence glued to bold markers (small models write "**```chart") is a fence again
+    glued = 'Here:\n\n**```chart\n{"kind": "bar", "data": [{"a": 1}]}\n```**\n\nDone.'
+    assert F.promote_blocks(glued) == 'Here:\n\n```chart\n{"kind": "bar", "data": [{"a": 1}]}\n```\n\nDone.'
+    # the old case still holds: a small model's page spec in ```json
+    assert "```page" in F.promote_blocks('```json\n{"title": "T", "params": [], "outputs": []}\n```')
+
+
+def test_the_chat_sends_the_hint_with_the_question(server):
+    srv, c = server
+    from app import agents
+    fb = FakeBackend("fake-small", script=["```chart\n{\"kind\": \"bar\"}\n```"] * 3)
+    fb.kind = "local-server"  # a model on this computer: the template
+    agents.register(fb)
+    try:
+        c.put("/api/agents/active", json={"id": "fake-small"})
+        c.post("/api/notes", json={"type": "paper", "title": "Breathing mode", "abstract": "Oscillations near 20 kHz."})
+        r = c.post("/api/chat", json={"question": "Make a chart of the oscillation frequency by thruster: SPT 20, BHT 18",
+                                      "history": []})
+        assert r.status_code == 200 and r.json().get("intent") == "chart"
+        prompt = fb.prompts[-1][0]
+        q_at, hint_at = prompt.find("QUESTION: Make a chart"), prompt.find("FORMAT FOR THIS ANSWER")
+        assert 0 <= q_at < hint_at  # right after the question
+        c.post("/api/chat", json={"question": "Why does it oscillate?", "history": []})
+        assert "FORMAT FOR THIS ANSWER" not in fb.prompts[-1][0]
+    finally:
+        agents.unregister("fake-small")
+
+
+class SeeingBackend(FakeBackend):
+    reads_images = True
+
+    def ask_images(self, prompt, images, *, system="", timeout=300):
+        self.prompts.append((prompt, system))
+        self.images = images
+        return self.script.pop(0)
+
+
+POLISHED = '{"kind": "bar", "title": "Ion current by propellant", "data": [{"g": "Xe", "j": 4.1}], "x": "g", "y": "j"}'
+
+
+def test_polish_shows_the_agent_its_figure_and_goes_through_the_privacy_log(server):
+    srv, c = server
+    from app import agents
+    see = SeeingBackend("fake-eyes", script=[f"Better:\n```chart\n{POLISHED}\n```"])
+    blind = FakeBackend("fake-blind")
+    agents.register(see); agents.register(blind)
+    try:
+        c.put("/api/agents/active", json={"id": "fake-eyes"})
+        st = c.get("/api/blocks/polish").json()
+        assert st["available"] and st["auto"] is False  # off until you turn it on (the button is always there)
+        assert c.put("/api/blocks/polish", json={"auto": True}).json()["auto"] is True
+        r = c.post("/api/blocks/polish", json={"lang": "chart", "src": '{"kind": "bar"}', "image": "data:image/png;base64," + PNG})
+        assert r.status_code == 200 and r.json()["src"] == POLISHED
+        prompt = see.prompts[-1][0]
+        assert '{"kind": "bar"}' in prompt and "picture" in prompt and "never invent data" in prompt
+        assert see.images[0][0] == "image/png"
+        log = c.get("/api/privacy/log?limit=5").json()["entries"]
+        assert log[0]["purpose"] == "polish" and log[0]["agent"] == "fake-eyes"
+        # the setting sticks
+        assert c.put("/api/blocks/polish", json={"auto": False}).json()["auto"] is False
+        # not a PNG, or nothing to polish: refused before anything is sent
+        n = len(see.prompts)
+        assert c.post("/api/blocks/polish", json={"lang": "chart", "src": "{}", "image": "aGVsbG8="}).status_code == 400
+        assert c.post("/api/blocks/polish", json={"lang": "page", "src": "<p>", "image": PNG}).status_code == 400
+        assert len(see.prompts) == n
+        # an agent that can't see images: never asked, and the setting says so
+        c.put("/api/agents/active", json={"id": "fake-blind"})
+        assert c.get("/api/blocks/polish").json()["available"] is False
+        assert c.post("/api/blocks/polish", json={"lang": "chart", "src": "{}", "image": PNG}).status_code == 409
+        assert not blind.prompts
+    finally:
+        agents.unregister("fake-eyes"); agents.unregister("fake-blind")

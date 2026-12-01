@@ -210,3 +210,118 @@ def test_a_page_being_written_says_how_far_it_has_got(page):
     expect(ph).to_have_count(1)
     expect(ph).to_contain_text("Writing an interactive page")
     expect(ph).to_contain_text("lines so far")
+
+
+# ---------------------------------------------------------------- the page kit (static/pagekit/, static/pages.js)
+KIT_PAGE = """<!doctype html><html><head><title>Kit test</title></head><body><main class="page">
+<header class="hero"><div class="kicker">Test</div><h1 id="h">Kit</h1><p class="lede">Energy $E = mc^2$</p></header>
+<rb-slider name="x" label="X" min="0" max="10" value="2" unit="m"></rb-slider><rb-stat id="s" label="Twice" unit="m"></rb-stat>
+<div id="d3out"></div>
+<script>rb.on(p => rb.set('s', p.x * 2)); d3.select('#d3out').text('d3 ok');</script></main></body></html>"""
+
+SPEC = """{"title": "Spring", "kicker": "Mechanics", "intro": "A mass on a spring, $\\\\omega = \\\\sqrt{k/m}$.",
+ "params": [{"id": "k", "label": "Stiffness", "min": 1, "max": 100, "value": 4, "unit": "N/m"},
+            {"id": "m", "label": "Mass", "min": 0.1, "max": 10, "value": 1, "unit": "kg"}],
+ "outputs": [{"id": "w", "label": "Angular frequency", "expr": "sqrt(k/m)", "unit": "rad/s"}],
+ "equations": [{"label": "Frequency", "tex": "\\\\omega = \\\\sqrt{k/m}"}],
+ "charts": [{"title": "Period vs mass", "x": {"id": "mm", "from": 0.1, "to": 10, "label": "m (kg)"},
+             "series": [{"label": "T", "expr": "2*pi*sqrt(mm/k)"}], "y": {"label": "T (s)"}, "marker": "m"}],
+ "simulate": {"init": {"x": "1", "v": "0"}, "deriv": {"x": "v", "v": "-w^2*x"}, "t": {"to": 10}, "plot": ["x"]},
+ "takeaways": ["Stiffer springs ring faster."]}"""
+
+
+def _page_frame(page):
+    page.wait_for_function("() => [...document.querySelectorAll('#chat-log iframe.pg-frame')].length > 0")
+    for _ in range(100):
+        fr = [f for f in page.frames if f.url.endswith("/pageframe")]
+        if fr:
+            return fr[-1]
+        page.wait_for_timeout(100)
+    raise AssertionError("no page frame")
+
+
+def test_the_kit_styles_plain_html_and_its_components_work(page):
+    """The kit arrives with the page: components (slider, stat), helpers (rb.on, rb.set), maths typeset, and only the
+    libraries the page uses (d3 here, not THREE), all inside the sealed frame and with no network."""
+    _answer(page, "```page\n" + KIT_PAGE + "\n```")
+    f = _frame(page)
+    expect(f.locator("#d3out")).to_have_text("d3 ok")
+    expect(f.locator("rb-slider .val")).to_have_text("2 m")
+    expect(f.locator("rb-stat .value")).to_contain_text("4")
+    f.locator("rb-slider input").evaluate("e => { e.value = 5; e.dispatchEvent(new Event('input', {bubbles: true})); }")
+    expect(f.locator("rb-stat .value")).to_contain_text("10")
+    expect(f.locator(".lede .katex")).to_have_count(1)
+    fr = _page_frame(page)
+    assert fr.evaluate("typeof d3") == "object" and fr.evaluate("typeof THREE") == "undefined"
+    assert fr.evaluate("getComputedStyle(document.querySelector('.hero')).borderRadius") != "0px"  # kit.css applied
+    assert not page.evaluate("window.__csp")
+
+
+def test_a_page_spec_becomes_a_whole_interactive_page(page):
+    """A small model can write a JSON spec: the app builds the page (hero, sliders, live results, equations, a chart
+    with a marker, a simulation, takeaways), and the results follow the sliders."""
+    _answer(page, "```page\n" + SPEC + "\n```")
+    f = _frame(page)
+    expect(f.locator("h1")).to_have_text("Spring")
+    expect(f.locator("rb-stat .value")).to_contain_text("2")  # sqrt(4/1)
+    f.locator("rb-slider[name=k] input").evaluate("e => { e.value = 16; e.dispatchEvent(new Event('input', {bubbles: true})); }")
+    expect(f.locator("rb-stat .value")).to_contain_text("4")
+    expect(f.locator(".chart canvas")).to_have_count(2)  # the curve and the simulation
+    expect(f.locator("rb-eq .katex")).to_have_count(1)
+    expect(f.locator(".callout")).to_contain_text("ring faster")
+    assert not page.errors
+
+
+def test_a_spec_with_a_broken_piece_still_shows_and_the_ai_is_asked_to_fix_it(page):
+    """A small model's slip costs a line, not the page: the spec builds without the broken piece, says on the page
+    what it left out, and the exact problem goes to the AI to fix (POST /api/blocks/repair) in the background. The
+    usual slips are fixed with no AI at all: an id with spaces, k_B for kB, a log scale from 0, \\lambda in JSON."""
+    asked = []
+    page.route("**/api/blocks/repair", lambda r: (asked.append(r.request.post_data_json),
+                                                   r.fulfill(json={"src": ""})))
+    _answer(page, '```page\n{"title": "Sheath", "params": [{"id": "electron temp", "label": "Te", "min": 0, "max": 50, "value": 5, '
+                  '"unit": "eV", "log": true}], "outputs": [{"id": "v", "label": "Floating potential", "expr": "-k_B*electron temp/e*1.6e-19"},'
+                  ' {"id": "w", "label": "Broken", "expr": "v*zz"}], "equations": [{"tex": "\\lambda_D"}]}\n```')
+    f = _frame(page)
+    expect(f.locator("h1")).to_have_text("Sheath")
+    expect(f.locator("rb-stat")).to_have_count(1)  # the good result, not the broken one
+    expect(f.locator(".callout.warn")).to_contain_text('"zz"')
+    expect(f.locator("rb-eq .katex")).to_have_count(1)
+    page.wait_for_function("() => true")
+    for _ in range(50):
+        if asked:
+            break
+        page.wait_for_timeout(100)
+    assert asked and asked[0]["lang"] == "page" and "zz" in asked[0]["error"]
+
+
+def test_react_with_jsx_is_turned_away_with_how_to_do_it_here(page):
+    _answer(page, '```page\n<!doctype html><html><body><div id="r"></div><script type="text/babel">'
+                  'ReactDOM.render(<App/>, r)</script></body></html>\n```')
+    expect(page.locator(".md-visual-err").first).to_contain_text("preact with htm")
+
+
+def test_an_equation_filled_in_after_it_is_made_is_still_typeset(page):
+    """Pages often create <rb-eq> and set its TeX afterwards (it showed raw TeX); seconds read 2,140 s, never 2.14 ks."""
+    _answer(page, "```page\n<!doctype html><html><body><div id=box></div><p id=isp></p><script>"
+                  "const q = document.createElement('rb-eq'); box.append(q); q.textContent = '\\\\omega = \\\\sqrt{k/m}';"
+                  "isp.textContent = rb.fmt(2140, 's');</script></body></html>\n```")
+    f = _frame(page)
+    expect(f.locator("rb-eq .katex")).to_have_count(1)
+    expect(f.locator("#isp")).to_have_text("2,140 s")
+
+
+def test_a_chart_against_a_slider_sweeps_it(page):
+    """A small model plots an output against one of the sliders: the chart sweeps that slider and recomputes the
+    output at each point (it drew a flat line before), on the slider's log scale."""
+    spec = ('{"title": "Sweep", "params": [{"id": "ne", "label": "Density", "min": 1e14, "max": 1e20, "value": 1e17, "log": true}],'
+            ' "outputs": [{"id": "ld", "label": "Debye length", "expr": "sqrt(eps0*5/(ne*e))", "unit": "m"}],'
+            ' "charts": [{"title": "Debye length vs density", "x": {"id": "ne", "from": 1e14, "to": 1e20}, "series": [{"label": "ld", "expr": "ld"}]}]}')
+    _answer(page, "```page\n" + spec + "\n```")
+    f = _frame(page)
+    expect(f.locator(".chart canvas")).to_have_count(1)
+    fr = _page_frame(page)
+    fr.wait_for_function("() => { const c = Chart.getChart(document.querySelector('.chart canvas')); return c && c.data.datasets[0].data.length > 50; }")
+    ys = fr.evaluate("() => Chart.getChart(document.querySelector('.chart canvas')).data.datasets[0].data.map((p) => p.y)")
+    assert ys[0] > ys[-1] * 100  # falls as 1/sqrt(n) over six decades: three decades of Debye length
+    assert fr.evaluate("() => Chart.getChart(document.querySelector('.chart canvas')).options.scales.x.type") == "logarithmic"

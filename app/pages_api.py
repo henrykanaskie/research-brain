@@ -18,7 +18,10 @@ page's policy, and the app's policy (rightly) allows no inline scripts, so a pag
 This route gives the page a policy of its own instead of loosening the app's.
 
 The shell accepts exactly one message, from its parent, then replaces itself with the page (document.write keeps
-the same document, so the policy stays). The page reports its height, and any error, back to the parent with
+the same document, so the policy stays). The message also carries the page kit (static/pagekit/: a design system,
+components and helpers, and only the libraries the page uses: D3, Three.js, Chart.js, KaTeX, preact with htm),
+as inline code: so a page gets all of that while this frame still loads nothing from anywhere.
+GET /api/pagekit/katex.css is KaTeX's stylesheet with its fonts inside it, for that kit. The page reports its height, and any error, back to the parent with
 the token the parent gave it; the parent checks both the frame and the token (static/pages.js).
 """
 from __future__ import annotations
@@ -66,8 +69,11 @@ SHELL = """<!doctype html>
     if (done || e.source !== window.parent || !e.data || e.data.type !== 'rb-page-load') return;
     var d = e.data;
     if (typeof d.html !== 'string' || typeof d.token !== 'string' || d.html.length > 2000000) return;
+    if (d.kit != null && (typeof d.kit !== 'string' || d.kit.length > 8000000)) return;
     done = true;
-    var head = REPORTER.replace('%TOKEN%', JSON.stringify(d.token)) + (typeof d.theme === 'string' ? d.theme : '');
+    // the page kit (design system, components, the libraries this page uses: static/pages.js) goes in after the theme
+    // and before the page's own code; it arrives inline, so this frame's policy still allows no network at all
+    var head = REPORTER.replace('%TOKEN%', JSON.stringify(d.token)) + (typeof d.theme === 'string' ? d.theme : '') + (d.kit || '');
     var html = d.html, m = /<head[^>]*>/i.exec(html);
     // the reporter and the theme go first, so they're there before any of the page's own scripts run
     html = m ? html.slice(0, m.index + m[0].length) + head + html.slice(m.index + m[0].length)
@@ -84,6 +90,30 @@ def shell_html() -> str:
     import json
     # "</" escaped: the reporter's own </script> would otherwise end the shell's script early
     return SHELL.replace("%REPORTER%", json.dumps(REPORTER).replace("</", "<\\/"))
+
+
+_katex_css: list = []
+
+
+@router.get("/api/pagekit/katex.css")
+def pagekit_katex_css():
+    """KaTeX's stylesheet with its fonts inside it (data: URLs), for pages that show maths: the sealed frame can't
+    load font files (font-src data: only), so static/pages.js hands it this, inline, with the page kit."""
+    import base64
+    import re
+    from fastapi.responses import Response
+    from . import paths
+    if not _katex_css:
+        d = paths.static_dir() / "vendor" / "katex"
+        css = (d / "katex.min.css").read_text(encoding="utf-8")
+
+        def font(m):
+            f = d / m.group(1)
+            if not f.is_file() or f.suffix != ".woff2" or d not in f.resolve().parents:
+                return "url(data:,)"
+            return "url(data:font/woff2;base64," + base64.b64encode(f.read_bytes()).decode("ascii") + ")"
+        _katex_css.append(re.sub(r"url\((fonts/[A-Za-z0-9_.-]+)\)", font, css))
+    return Response(_katex_css[0], media_type="text/css", headers={"Cache-Control": "max-age=86400"})
 
 
 @router.get("/pageframe")

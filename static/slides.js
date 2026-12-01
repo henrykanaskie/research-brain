@@ -1,14 +1,14 @@
-/* research_brain: slides from your own PowerPoint template (```slides blocks; app/slides.py makes the file).
+/* research_brain: slides (```slides blocks; app/slides.py and app/slides_design.py make them).
  *
- * The AI (any agent) writes a short JSON outline; this draws it as a strip of slides in the template's look
- * (its colours, fonts, background, logos and where each kind of slide puts its title and text, read on the
- * server), lets you edit it here (click a slide: title, bullets, notes, layout; move, add, delete), asks the AI
- * to revise it ("Revise with AI"), and downloads a .pptx made from the template's own layouts (figures drawn
- * earlier in the answer go in as pictures). Edits are kept in the answer (rb:block-repaired, static/app.js).
+ * The AI (any agent) writes a short JSON outline; the server plans the deck (a key number becomes a big-number
+ * slide, steps a process, rows a table, a long list two slides; a title, agenda, references and closing slide are
+ * added when missing) and draws every slide as primitives in the chosen theme. This page draws the same
+ * primitives, so the preview is the file: Lab, Conference, Minimal and Paper themes, or your own PowerPoint
+ * template (then the template's own kinds of slide are drawn from its layouts, here and in the file).
  *
- * The preview is an approximation: positions and colours come from the template, but fonts the computer
- * doesn't have are replaced, text is not shrunk to fit as PowerPoint does, and only the master's and layouts'
- * pictures and backgrounds are shown (not shapes or effects). The downloaded file is the real thing.
+ * Click a slide to edit the outline slide it came from (title, points, layout, notes); slides the app added say so
+ * and follow the deck. Edits are kept in the answer (rb:block-repaired, static/app.js). "Revise with AI" asks the
+ * user's AI agent; "Download .pptx" saves a real PowerPoint file with the answer's figures in it.
  */
 (() => {
   'use strict';
@@ -16,8 +16,10 @@
   if (!B()) return;
 
   const KINDS = [['title', 'Title'], ['section', 'Section'], ['bullets', 'Bullets'], ['two-column', 'Two columns'],
-    ['figure', 'Figure'], ['quote', 'Quote'], ['closing', 'Closing']];
-  const PPTX = 'application/vnd.openxmlformats-officedocument.presentationml.presentation';
+    ['figure', 'Figure'], ['stat', 'Big number'], ['table', 'Table'], ['process', 'Process / timeline'],
+    ['image', 'Full-slide picture'], ['quote', 'Quote'], ['agenda', 'Agenda'], ['references', 'References'], ['closing', 'Closing']];
+  const AUTO = { title: 'a title slide', agenda: 'an agenda', references: 'the references', closing: 'a closing slide' };
+  const PT = 100 / 960;  // a 16:9 slide is 960 pt wide: 1 pt in container width units
 
   const CSS = `
 .sl-box{font:13px/1.4 var(--sans,system-ui,sans-serif);color:var(--ink,#15181B);width:100%}
@@ -29,11 +31,13 @@
 .sl-btn:hover{background:color-mix(in srgb,var(--ink,#15181B) 6%,transparent)}
 .sl-btn[disabled]{opacity:.5;cursor:default}
 .sl-btn.sl-main{background:var(--ink,#15181B);color:var(--sheet,#F7F7F4);border-color:var(--ink,#15181B)}
-.sl-strip{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:10px 8px;padding:2px 2px 8px;max-height:260px;overflow-y:auto;overscroll-behavior:contain}
+.sl-strip{display:grid;grid-template-columns:repeat(auto-fill,minmax(168px,1fr));gap:12px 10px;padding:2px 2px 8px;max-height:300px;overflow-y:auto;overscroll-behavior:contain}
 .sl-th{min-width:0;cursor:pointer;position:relative;border-radius:4px;outline-offset:2px}
 .sl-th.on{outline:2px solid var(--machine,#4A6487)}
+.sl-th.sub{outline:1px dashed var(--machine,#4A6487)}
 .sl-th .sl-num{display:block;margin-top:3px;font:11px var(--sans,system-ui,sans-serif);color:var(--ink-2,#61676C);font-variant-numeric:tabular-nums}
-.sl-slide{position:relative;width:100%;overflow:hidden;container-type:inline-size;border:1px solid var(--rule,#D5D7D1);border-radius:3px;background:#fff;box-sizing:border-box}
+.sl-th .sl-num i{font-style:normal;opacity:.75}
+.sl-slide{position:relative;width:100%;overflow:hidden;container-type:inline-size;border:1px solid var(--rule,#D5D7D1);border-radius:3px;background:#fff;box-sizing:border-box;box-shadow:0 1px 2px rgba(0,0,0,.06)}
 .sl-slide .sl-bg{position:absolute;inset:0;background-size:cover;background-position:center}
 .sl-slide .sl-pic{position:absolute;object-fit:contain}
 .sl-slide .sl-t,.sl-slide .sl-b{position:absolute;overflow:hidden;box-sizing:border-box;z-index:2}
@@ -51,17 +55,29 @@
 .sl-slide .sl-fig img{max-width:100%;max-height:100%;object-fit:contain}
 .sl-slide .sl-cap{position:absolute;font-size:1.9cqw;font-style:italic;text-align:center;z-index:2}
 .sl-slide .sl-cite{position:absolute;left:7%;right:7%;bottom:2%;font-size:1.5cqw;opacity:.7;z-index:2;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.sl-big{margin:4px 0 8px;max-width:640px}
-.sl-ed{display:grid;grid-template-columns:110px 1fr;gap:6px 10px;align-items:start;max-width:640px;margin:0 0 6px}
+.sl-slide .sp{position:absolute;box-sizing:border-box;z-index:1}
+.sl-slide .sp-t{display:flex;flex-direction:column;overflow:hidden;z-index:1}
+.sl-slide .sp-t.m{justify-content:center}.sl-slide .sp-t.b{justify-content:flex-end}
+.sl-slide .sp-p{margin:0;white-space:pre-wrap;overflow-wrap:anywhere;font-kerning:normal}
+.sl-slide .sp-p.bul{display:grid;grid-template-columns:var(--hang) 1fr}
+.sl-slide .sp-p.bul>span:first-child{white-space:nowrap}
+.sl-slide .sp-line{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;overflow:visible;z-index:1}
+.sl-slide .sp-pic{display:flex;align-items:center;justify-content:center;z-index:1}
+.sl-slide .sp-pic img{max-width:100%;max-height:100%;object-fit:contain}
+.sl-slide table.sp-tab{position:absolute;border-collapse:collapse;table-layout:fixed;z-index:1}
+.sl-slide table.sp-tab td,.sl-slide table.sp-tab th{padding:.35em .7em;text-align:left;vertical-align:middle;overflow:hidden;overflow-wrap:anywhere}
+.sl-big{margin:4px 0 8px;max-width:720px}
+.sl-auto{font-size:12px;color:var(--ink-2,#61676C);margin:0 0 8px}
+.sl-ed{display:grid;grid-template-columns:110px 1fr;gap:6px 10px;align-items:start;max-width:720px;margin:0 0 6px}
 .sl-ed label{color:var(--ink-2,#61676C);padding-top:5px}
 .sl-ed textarea{min-height:64px;resize:vertical;width:100%}
 .sl-ed input{width:100%}
 .sl-acts{display:flex;flex-wrap:wrap;gap:6px;margin:6px 0 4px}
-.sl-rev{display:flex;gap:6px;margin:6px 0;max-width:640px}
+.sl-rev{display:flex;gap:6px;margin:6px 0;max-width:720px}
 .sl-rev input{flex:1}
 .sl-msg{color:var(--ink-2,#61676C);font-size:12px;margin:4px 0}
 .sl-msg.err{color:var(--red,#BD3A2C)}
-@media (max-width:520px){.sl-ed{grid-template-columns:1fr}.sl-ed label{padding-top:0}.sl-strip{grid-template-columns:repeat(auto-fill,minmax(120px,1fr))}}
+@media (max-width:520px){.sl-ed{grid-template-columns:1fr}.sl-ed label{padding-top:0}.sl-strip{grid-template-columns:repeat(auto-fill,minmax(130px,1fr))}}
 `;
   let cssDone = false;
   function injectCSS() {
@@ -83,6 +99,7 @@
     for (const k of kids.flat()) if (k != null && k !== false) e.append(k.nodeType ? k : document.createTextNode(String(k)));
     return e;
   }
+  const SVGNS = 'http://www.w3.org/2000/svg';
   async function api(method, url, body) {
     const opt = { method, headers: {} };
     if (body instanceof FormData) opt.body = body;
@@ -121,6 +138,18 @@
     }
     return out;
   }
+  const rowsToText = (cols, rows) => [cols || [], ...(rows || [])].map((r) => r.join(' | ')).join('\n');
+  function textToRows(text) {
+    const lines = String(text || '').split('\n').filter((l) => l.trim()).map((l) => l.trim().replace(/^\||\|$/g, '').split('|').map((c) => c.trim()));
+    return { columns: lines[0] || [], rows: lines.slice(1) };
+  }
+  const stepsToText = (steps) => (steps || []).map((s) => (s.text ? `${s.title}: ${s.text}` : s.title)).join('\n');
+  function textToSteps(text) {
+    return String(text || '').split('\n').map((l) => l.trim()).filter(Boolean).map((l) => {
+      const i = l.indexOf(': ');
+      return i > 0 && i <= 40 ? { title: l.slice(0, i), text: l.slice(i + 2) } : { title: l, text: '' };
+    });
+  }
 
   // ---------------------------------------------------------------- figures from the same answer
   /** The figures drawn in the same answer (charts, diagrams, figures), in order: figure 1 is the first. */
@@ -132,7 +161,7 @@
   function svgDataUrl(svg) {
     const c = svg.cloneNode(true);
     const r = svg.getBoundingClientRect();
-    if (!c.getAttribute('xmlns')) c.setAttribute('xmlns', 'http://www.w3.org/2000/svg');
+    if (!c.getAttribute('xmlns')) c.setAttribute('xmlns', SVGNS);
     if (!c.getAttribute('width') && r.width) c.setAttribute('width', String(Math.round(r.width)));
     if (!c.getAttribute('height') && r.height) c.setAttribute('height', String(Math.round(r.height)));
     return 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(new XMLSerializer().serializeToString(c));
@@ -145,8 +174,7 @@
     const svg = v.querySelector('.md-visual-fig svg');
     return svg ? svgDataUrl(svg) : '';
   }
-  /** The same as PNG (what goes into the .pptx): drawn at twice its size, on white. '' when it can't be
-   *  (a figure whose labels are HTML can't be turned into a picture in some browsers). */
+  /** The same as PNG (what goes into the .pptx): sharp enough for a projector, on white. '' when it can't be. */
   function figurePng(v) {
     const url = figureUrl(v);
     if (!url) return Promise.resolve('');
@@ -155,7 +183,7 @@
       im.onload = () => {
         try {
           const w = im.naturalWidth || 800, h = im.naturalHeight || 600;
-          const k = Math.min(2, 2400 / Math.max(w, h));
+          const k = Math.min(3, 3000 / Math.max(w, h));
           const cv = document.createElement('canvas');
           cv.width = Math.max(1, Math.round(w * k)); cv.height = Math.max(1, Math.round(h * k));
           const g = cv.getContext('2d');
@@ -169,12 +197,101 @@
     });
   }
 
-  // ---------------------------------------------------------------- one slide, in the template's look
+  // ---------------------------------------------------------------- drawing primitives (app/slides_design.py)
+  const pc = (f) => `${(f * 100).toFixed(3)}%`;
+  function box(node, p) { Object.assign(node.style, { left: pc(p.x), top: pc(p.y), width: pc(p.w), height: pc(p.h) }); return node; }
+  const fs = (pt) => `${(pt * PT).toFixed(3)}cqw`;
+  function para(p) {
+    const n = el('p', { class: 'sp-p' });
+    n.style.fontSize = fs(p.size);
+    n.style.fontFamily = p.css || 'system-ui, sans-serif';
+    n.style.color = p.color || '#111';
+    n.style.fontWeight = p.bold ? '700' : '400';
+    n.style.fontStyle = p.italic ? 'italic' : 'normal';
+    n.style.textAlign = p.align === 'c' ? 'center' : p.align === 'r' ? 'right' : 'left';
+    n.style.lineHeight = String(p.line || 1.15);
+    if (p.after) n.style.marginBottom = fs(p.after);
+    if (p.level) n.style.marginLeft = fs(18 * p.level);
+    if (p.bullet) {
+      n.classList.add('bul');
+      n.style.setProperty('--hang', fs(p.size * 1.05));
+      const mark = el('span', { text: p.bullet });
+      if (!/^\d+\.$/.test(p.bullet)) mark.style.color = p.level ? 'inherit' : 'currentColor';
+      n.append(mark, el('span', { text: p.text }));
+    } else n.textContent = p.text;
+    return n;
+  }
+  function drawPrims(slide, prims, figs) {
+    let svg = null;
+    const lines = () => {
+      if (!svg) {
+        svg = document.createElementNS(SVGNS, 'svg');
+        svg.setAttribute('class', 'sp-line');
+        svg.setAttribute('viewBox', '0 0 960 540');
+        svg.setAttribute('preserveAspectRatio', 'none');
+      }
+      return svg;
+    };
+    for (const p of prims || []) {
+      if (p.type === 'rect' || p.type === 'oval') {
+        const n = box(el('div', { class: 'sp' }), p);
+        n.style.background = p.fill || 'transparent';
+        if (p.line) n.style.border = `${Math.max(0.5, (p.lw || 0.75)) * PT}cqw solid ${p.line}`;
+        if (p.type === 'oval') n.style.borderRadius = '50%';
+        else if (p.radius) n.style.borderRadius = `${Math.min(p.w, p.h * 9 / 16) * p.radius * 100}cqw`;
+        slide.append(n);
+      } else if (p.type === 'line') {
+        // each line in its own layer keeps the drawing order (a line under the text drawn after it)
+        const s = document.createElementNS(SVGNS, 'svg');
+        s.setAttribute('class', 'sp-line'); s.setAttribute('viewBox', '0 0 960 540'); s.setAttribute('preserveAspectRatio', 'none');
+        const l = document.createElementNS(SVGNS, 'line');
+        l.setAttribute('x1', p.x1 * 960); l.setAttribute('y1', p.y1 * 540); l.setAttribute('x2', p.x2 * 960); l.setAttribute('y2', p.y2 * 540);
+        l.setAttribute('stroke', p.color); l.setAttribute('stroke-width', p.lw || 1);
+        if (p.dash) l.setAttribute('stroke-dasharray', '6 4');
+        s.append(l);
+        slide.append(s);
+      } else if (p.type === 'text') {
+        const n = box(el('div', { class: 'sp sp-t' + (p.valign === 'm' ? ' m' : p.valign === 'b' ? ' b' : '') }), p);
+        for (const q of p.paras || []) n.append(para(q));
+        slide.append(n);
+      } else if (p.type === 'pic') {
+        const n = box(el('div', { class: 'sp sp-pic' }), p);
+        const url = figureUrl((figs || [])[p.figure - 1]);
+        if (url) n.append(el('img', { src: url, alt: `Figure ${p.figure}` }));
+        slide.append(n);
+      } else if (p.type === 'table') {
+        const t = box(el('table', { class: 'sp-tab' }), p);
+        t.style.fontFamily = p.css || 'system-ui, sans-serif';
+        t.style.fontSize = fs(p.size);
+        const rows = [p.columns || [], ...(p.rows || [])];
+        rows.forEach((r, i) => {
+          const tr = el('tr');
+          for (const c of r) {
+            const td = el(i ? 'td' : 'th', { text: c });
+            td.style.background = i === 0 ? p.head_fill : (i % 2 === 0 ? p.stripe : '#FFFFFF');
+            td.style.color = i === 0 ? p.head_color : p.ink;
+            td.style.fontWeight = i === 0 ? '700' : '400';
+            td.style.borderBottom = `${0.75 * PT}cqw solid ${p.rule}`;
+            tr.append(td);
+          }
+          t.append(tr);
+        });
+        slide.append(t);
+      }
+    }
+    void lines;
+    return slide;
+  }
+
+  // ---------------------------------------------------------------- an uploaded template's own kinds of slide
   const pct = (b) => ({ left: `${b.x * 100}%`, top: `${b.y * 100}%`, width: `${b.w * 100}%`, height: `${b.h * 100}%` });
   const place = (node, b) => { Object.assign(node.style, pct(b)); return node; };
   function fontStack(name, fallback) { return name ? `"${String(name).replace(/["\\]/g, '')}", ${fallback}` : fallback; }
 
-  function drawSlide(s, th, figs) {
+  function drawTemplateSlide(s, th, figs, prims) {
+    const drawn = !!prims;
+    if (drawn) s = { ...s, layout: 'bullets', bullets: [] };  // the template's title layout; the app draws the rest
+    if (s.layout === 'agenda' || s.layout === 'references') s = { ...s, layout: 'bullets' };
     // a figure slide with no figure in this answer is saved as a plain slide (app/slides.py export): shown the same
     if (s.layout === 'figure' && (!s.figure || !(figs || [])[s.figure - 1])) {
       s = { ...s, layout: 'bullets', bullets: [...(s.bullets || []), ...(s.caption ? [s.caption] : [])] };
@@ -183,7 +300,6 @@
     const colors = th.colors || {};
     const bg = (k.background && (k.background.color || k.background.image)) ? k.background : (th.background || {});
     const dark = !!k.dark;
-    // the master's own text styles (app/slides.py _text_style): the colour, weight and font the file will show
     const ts = th.title_style || {}, bs = th.body_style || {};
     const ink = dark ? (colors.lt1 || '#ffffff') : (bs.color || colors.dk1 || '#111111');
     const titleInk = dark ? (colors.lt1 || '#ffffff') : (ts.color || colors.dk1 || '#111111');
@@ -202,7 +318,6 @@
     const content = { x: 0.07, y: ((k.title || defT).y + (k.title || defT).h) + 0.03, w: 0.86, h: 0 };
     content.h = Math.max(0.2, 0.9 - content.y);
     const tBox = k.title || defT;
-
     const title = (text, center) => {
       if (!text) return;
       const t = place(el('div', { class: 'sl-t' + (center ? ' center' : ''), text }), tBox);
@@ -211,8 +326,8 @@
       t.style.fontFamily = fontStack(ts.font || (th.fonts && th.fonts.major), 'system-ui, sans-serif');
       slide.append(t);
     };
-    const list = (items, box, head) => {
-      const b = place(el('div', { class: 'sl-b' }), box);
+    const list = (items, bx, head) => {
+      const b = place(el('div', { class: 'sl-b' }), bx);
       if (head) b.append(el('div', { class: 'sl-colh', text: head }));
       const ul = el('ul');
       let last = null;
@@ -227,7 +342,6 @@
       slide.append(b);
     };
     const bodyBox = (i) => (k.body && k.body[i]) || null;
-
     if (s.layout === 'title' || s.layout === 'closing' || s.layout === 'section') {
       title(s.title, s.layout !== 'section' || !!k.center);
       if (s.subtitle) {
@@ -263,28 +377,37 @@
       slide.append(q);
     } else {
       title(s.title);
-      list(s.bullets, bodyBox(0) || content);
+      if (!drawn) list(s.bullets, bodyBox(0) || content);
     }
+    if (drawn) drawPrims(slide, prims, figs);
     if (s.cite && s.cite.length) slide.append(el('div', { class: 'sl-cite', text: s.cite.join('; ') }));
     return slide;
   }
 
+  /** One planned slide as the page shows it: the theme's primitives, or an uploaded template's look. */
+  function drawSlide(s, view, i, figs) {
+    if (view.theme && view.theme.mode === 'theme') {
+      const slide = el('div', { class: 'sl-slide', role: 'img', 'aria-label': s.title || s.layout });
+      slide.style.aspectRatio = String(16 / 9);
+      return drawPrims(slide, (view.prims || [])[i] || [], figs);
+    }
+    return drawTemplateSlide(s, view.theme || {}, figs, (view.prims || [])[i] || null);
+  }
+
   // ---------------------------------------------------------------- the block: strip, editor, export, revise
-  const themes = new Map();  // template id -> theme (from /api/slides/preview)
   let templatesP = null;
-  const templates = (fresh) => { if (fresh || !templatesP) templatesP = api('GET', '/api/slides/templates').catch(() => ({ templates: [], default: '' })); return templatesP; };
+  const templates = (fresh) => { if (fresh || !templatesP) templatesP = api('GET', '/api/slides/templates').catch(() => ({ templates: [], default: '', themes: [] })); return templatesP; };
 
   async function draw(src) {
     injectCSS();
     let d;
     try { d = await api('POST', '/api/slides/preview', { src }); }
     catch (e) { throw new Error(e.message.replace(/^These slides can.t be read: /, '')); }  // shown, and sent to the AI to fix
-    themes.set(d.theme.template || '', d.theme);
-    return build(d.outline, d.theme, d.warnings || [], src);
+    return build(d, src);
   }
 
   // the slide being edited, by the block's text: an edit is saved into the answer, and when the chat draws that
-  // answer again the new box opens the same slide (the editor used to close in the middle of editing)
+  // answer again the new box opens the same slide
   const selMemo = new Map();
   const remember = (text, i) => {
     const k = String(text || '').trim();
@@ -292,20 +415,21 @@
     if (i >= 0) selMemo.set(k, i);
     while (selMemo.size > 40) selMemo.delete(selMemo.keys().next().value);
   };
-  function build(outline, theme, warnings, src) {
+  function build(first, src) {
+    const outline = first.outline;
+    let view = { theme: first.theme, planned: first.planned || [], prims: first.prims || [] };
     let cur = src;              // the block's text as the answer has it (what an edit replaces)
-    let th = theme;
     const was = selMemo.get(String(src || '').trim());
     let sel = Number.isInteger(was) && was < outline.slides.length ? was : -1;
-    const box = el('div', { class: 'sl-box' });
+    const bx = el('div', { class: 'sl-box' });
     const msg = el('div', { class: 'sl-msg' });
     const strip = el('div', { class: 'sl-strip', role: 'list', 'aria-label': 'Slides' });
     const big = el('div', { class: 'sl-big' });
     const editor = el('div');
     const count = el('span', { class: 'sl-n' });
-    const tpl = el('select', { 'aria-label': 'Template', title: 'Which PowerPoint template these slides use' });
+    const tpl = el('select', { 'aria-label': 'Theme or template', title: 'The look of these slides: a built-in theme or your own PowerPoint template' });
     const file = el('input', { type: 'file', accept: '.pptx,application/vnd.openxmlformats-officedocument.presentationml.presentation', hidden: true });
-    const dl = el('button', { class: 'sl-btn sl-main', type: 'button', text: 'Download .pptx', title: 'A PowerPoint file made from your template (opens in PowerPoint, Keynote and Google Slides)' });
+    const dl = el('button', { class: 'sl-btn sl-main', type: 'button', text: 'Download .pptx', title: 'A PowerPoint file (opens in PowerPoint, Keynote and Google Slides)' });
     const revBtn = el('button', { class: 'sl-btn', type: 'button', text: 'Revise with AI', 'aria-expanded': 'false' });
     const rev = el('div', { class: 'sl-rev', hidden: true });
     const revIn = el('input', { type: 'text', placeholder: 'How should they change? e.g. “shorter, and add a slide on methods”', 'aria-label': 'How to revise the slides' });
@@ -323,37 +447,67 @@
         B().repaired('slides', cur, next);
         cur = next;
         remember(cur, sel);
-        const vis = box.closest('.md-visual');
+        const vis = bx.closest('.md-visual');
         const code = vis && vis.querySelector('.md-visual-code code');
         if (code) code.textContent = next;
       };
       if (now) go(); else saveT = setTimeout(go, 450);
     }
 
-    function figs() { return answerFigures(box); }
+    function figs() { return answerFigures(bx); }
+    // the deck as planned by the server for the outline as it is now (after an edit: asked again, shortly)
+    let seq = 0, refT = 0;
+    async function refresh(delay) {
+      clearTimeout(refT);
+      const run = async () => {
+        const mine = ++seq;
+        try {
+          const d = await api('POST', '/api/slides/preview', { outline, template: outline.template || '', figures: figs().length });
+          if (mine !== seq) return;
+          view = { theme: d.theme, planned: d.planned || [], prims: d.prims || [] };
+          paintStrip(); paintBig();
+        } catch (e) { if (mine === seq) say(e.message, true); }
+      };
+      if (delay) refT = setTimeout(run, delay); else await run();
+    }
+    function numLabel(p, j) {
+      const n = el('span', { class: 'sl-num', text: String(j + 1) });
+      if (p.src == null && AUTO[p.layout]) n.append(el('i', { text: ` · added: ${AUTO[p.layout]}` }));
+      else if (p.auto && p.src != null) n.append(el('i', { text: p.auto === 'two-column' ? ' · as two columns' : p.auto === 'stat' ? ' · as a big number' : p.auto === 'process' ? ' · as a process' : p.auto === 'table' ? ' · as a table' : '' }));
+      return n;
+    }
     function paintStrip() {
       const f = figs();
-      strip.replaceChildren(...outline.slides.map((s, i) => {
-        const t = el('div', { class: 'sl-th' + (i === sel ? ' on' : ''), role: 'listitem', tabindex: '0',
-          title: `Slide ${i + 1}: ${s.title || s.layout}. Click to edit`,
-          onclick: () => select(i === sel ? -1 : i),
-          onkeydown: (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); select(i === sel ? -1 : i); } } },
-        drawSlide(s, th, f), el('span', { class: 'sl-num', text: String(i + 1) }));
+      strip.replaceChildren(...view.planned.map((p, j) => {
+        const on = p.src != null && p.src === sel;
+        const t = el('div', { class: 'sl-th' + (on ? ' on' : ''), role: 'listitem', tabindex: '0',
+          title: p.src == null ? `Slide ${j + 1}: added by the app (it follows the deck)` : `Slide ${j + 1}: ${p.title || p.layout}. Click to edit`,
+          onclick: () => pick(p, j),
+          onkeydown: (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); pick(p, j); } } },
+        drawSlide(p, view, j, f), numLabel(p, j));
         return t;
       }));
-      count.textContent = `${outline.slides.length} slide${outline.slides.length === 1 ? '' : 's'}`;
+      count.textContent = `${view.planned.length} slide${view.planned.length === 1 ? '' : 's'}`;
+    }
+    let bigAt = -1;  // which planned slide the large view shows
+    function shown() { return bigAt >= 0 ? bigAt : (sel >= 0 ? view.planned.findIndex((q) => q.src === sel) : -1); }
+    /** A click on slide j shows it large and opens the outline slide it came from (clicking it again closes it). A
+     *  long list split over two slides comes from one outline slide: either half opens it. */
+    function pick(p, j) {
+      if (shown() === j) { bigAt = -1; select(-1); return; }
+      bigAt = j;
+      select(p.src == null ? -1 : p.src, true);
     }
     function paintBig() {
-      if (sel < 0 || !outline.slides[sel]) { big.replaceChildren(); return; }
-      big.replaceChildren(drawSlide(outline.slides[sel], th, figs()));
+      const j = shown();
+      if (j < 0 || !view.planned[j]) { big.replaceChildren(); return; }
+      const p = view.planned[j];
+      const note = p.src == null && AUTO[p.layout] ? el('div', { class: 'sl-auto', text: `Added by the app: ${AUTO[p.layout]}. It follows the deck as you edit it.` }) : null;
+      big.replaceChildren(...[drawSlide(p, view, j, figs()), note].filter(Boolean));
     }
     function changed(structural) {
-      if (structural) paintStrip(); else {
-        const t = strip.children[sel];
-        if (t) t.replaceChildren(drawSlide(outline.slides[sel], th, figs()), el('span', { class: 'sl-num', text: String(sel + 1) }));
-      }
-      paintBig();
       persist(structural);
+      refresh(structural ? 0 : 280);
     }
 
     function field(label, node) { return [el('label', { text: label, for: node.id }), node]; }
@@ -377,18 +531,33 @@
       const kind = el('select', { id: id() });
       for (const [v, l] of KINDS) { const o = el('option', { value: v, text: l }); if (v === s.layout) o.selected = true; kind.append(o); }
       kind.addEventListener('change', () => {
+        const pts = [...(s.bullets || []), ...(s.left || []), ...(s.right || [])];
         s.layout = kind.value;
         if (['title', 'section', 'closing'].includes(s.layout) && s.subtitle == null) s.subtitle = '';
-        if (s.layout === 'bullets' && !s.bullets) s.bullets = [...(s.left || []), ...(s.right || [])];
+        if (['bullets', 'agenda', 'references'].includes(s.layout) && !s.bullets) s.bullets = pts;
         if (s.layout === 'two-column' && !s.left && !s.right) { const b = s.bullets || []; const h = Math.ceil(b.length / 2); s.left = b.slice(0, h); s.right = b.slice(h); }
-        if (s.layout === 'figure' && !s.figure) s.figure = 1;
+        if ((s.layout === 'figure' || s.layout === 'image') && !s.figure) s.figure = 1;
+        if (s.layout === 'stat' && !s.stat) { s.stat = ''; s.label = s.label || ''; }
+        if (s.layout === 'table' && !s.rows) { s.columns = ['', '']; s.rows = (s.bullets || []).filter((x) => typeof x === 'string').map((x) => [x, '']); }
+        if (s.layout === 'process' && !s.steps) s.steps = (s.bullets || []).filter((x) => typeof x === 'string').map((x) => ({ title: x, text: '' }));
         changed(true); paintEditor();
       });
       const rows = [...field('Layout', kind), ...field('Title', input(s.title, (v) => { s.title = v; }))];
       if (['title', 'section', 'closing'].includes(s.layout)) rows.push(...field('Subtitle', input(s.subtitle, (v) => { s.subtitle = v; })));
-      if (s.layout === 'bullets' || (s.layout === 'figure')) {
-        rows.push(...field(s.layout === 'figure' ? 'Points beside it' : 'Bullets',
+      if (['bullets', 'figure', 'stat', 'agenda', 'references'].includes(s.layout)) {
+        rows.push(...field(s.layout === 'figure' ? 'Points beside it' : s.layout === 'stat' ? 'Context' : s.layout === 'references' ? 'References' : s.layout === 'agenda' ? 'Items' : 'Bullets',
           area(itemsToText(s.bullets), (v) => { s.bullets = textToItems(v); }, { title: 'One per line. Indent a line with two spaces for a sub-point.' })));
+      }
+      if (s.layout === 'stat') {
+        rows.push(...field('Number', input(s.stat, (v) => { s.stat = v; }, { placeholder: 'e.g. 4×, 27 %, 3 ms' })),
+          ...field('What it means', input(s.label, (v) => { s.label = v; })));
+      }
+      if (s.layout === 'table') {
+        rows.push(...field('Rows', area(rowsToText(s.columns, s.rows), (v) => { const r = textToRows(v); s.columns = r.columns; s.rows = r.rows; },
+          { title: 'The first line is the header. Separate cells with |.' })), ...field('Caption', input(s.caption, (v) => { s.caption = v; })));
+      }
+      if (s.layout === 'process') {
+        rows.push(...field('Steps', area(stepsToText(s.steps), (v) => { s.steps = textToSteps(v); }, { title: 'One step per line: “Name: a few words”.' })));
       }
       if (s.layout === 'two-column') {
         rows.push(...field('Left heading', input(s.left_title, (v) => { s.left_title = v; })),
@@ -396,7 +565,7 @@
           ...field('Right heading', input(s.right_title, (v) => { s.right_title = v; })),
           ...field('Right', area(itemsToText(s.right), (v) => { s.right = textToItems(v); })));
       }
-      if (s.layout === 'figure') {
+      if (s.layout === 'figure' || s.layout === 'image') {
         const n = figs().length;
         rows.push(...field('Figure', input(s.figure ? String(s.figure) : '', (v) => { const x = parseInt(v, 10); s.figure = x > 0 ? x : 0; },
           { inputmode: 'numeric', title: n ? `1 to ${n}: the charts and diagrams earlier in this answer, in order` : 'There are no charts or diagrams in this answer' })),
@@ -428,41 +597,36 @@
         el('button', { class: 'sl-btn', type: 'button', text: 'Done', onclick: () => select(-1) }));
       editor.replaceChildren(el('div', { class: 'sl-ed' }, rows), acts);
     }
-    function select(i) {
+    function select(i, keepBig) {
       sel = i;
+      if (!keepBig) bigAt = -1;
       remember(cur, sel);
-      for (const [j, t] of [...strip.children].entries()) t.classList.toggle('on', j === sel);
+      for (const [j, t] of [...strip.children].entries()) {
+        const p = view.planned[j];
+        t.classList.toggle('on', !!p && p.src != null && p.src === sel);
+      }
       paintBig(); paintEditor();
     }
 
-    // template: pick one, upload one, make it the default
+    // theme or template: a built-in theme, one of your templates, or add one
     async function fillTemplates(fresh) {
       const d = await templates(fresh);
-      const want = outline.template || th.template || '';
-      // one entry per template, named once: "" is the default (your template when you've set one, else the
-      // built-in one), "__none__" the built-in one when it isn't the default ("Default template" and
-      // "lab-template (default)" used to be listed as if they were two)
+      const want = outline.template || '';
       const def = d.default ? d.templates.find((t) => t.id === d.default) : null;
-      tpl.replaceChildren(
-        el('option', { value: '', text: def ? `${def.name} (default)` : 'Built-in (plain)' }),
-        ...d.templates.filter((t) => t.id !== d.default).map((t) => el('option', { value: t.id, text: t.name })),
-        ...(def ? [el('option', { value: '__none__', text: 'Built-in (plain)' })] : []),
-        el('option', { value: '__upload', text: 'Add a PowerPoint template…' }));
-      tpl.value = want === '__none__' && def ? '__none__'
-        : d.templates.some((t) => t.id === want) && want !== d.default ? want : '';
+      const themes = d.themes || [];
+      const opts = [el('option', { value: '', text: def ? `${def.name} (default)` : `${(themes[0] || { name: 'Lab' }).name} theme (default)` })];
+      for (const t of d.templates.filter((x) => x.id !== d.default)) opts.push(el('option', { value: t.id, text: t.name }));
+      for (const t of themes) if (def || t !== themes[0]) opts.push(el('option', { value: t.id, text: `Built-in: ${t.name}`, title: t.about }));
+      opts.push(el('option', { value: '__upload', text: 'Add a PowerPoint template…' }));
+      tpl.replaceChildren(...opts);
+      const known = [...tpl.options].some((o) => o.value === want);
+      tpl.value = known ? want : '';
     }
     async function useTemplate(tid) {
-      say('Loading the template…');
-      try {
-        let t = themes.get(tid);
-        if (!t) {
-          const d = await api('POST', '/api/slides/preview', { src: JSON.stringify({ ...outline, template: tid || undefined }), template: tid || '' });
-          t = d.theme; themes.set(tid, t);
-        }
-        th = t;
-        if (tid) outline.template = tid; else delete outline.template;
-        paintStrip(); paintBig(); persist(true); say('');
-      } catch (e) { say(`Couldn’t use that template: ${e.message}`, true); }
+      if (tid) outline.template = tid; else delete outline.template;
+      say('');
+      await refresh(0);
+      persist(true);
     }
     tpl.addEventListener('change', () => {
       if (tpl.value === '__upload') { tpl.value = outline.template || ''; file.click(); return; }
@@ -477,7 +641,6 @@
         const fd = new FormData(); fd.append('file', f, f.name);
         const t = await api('POST', '/api/slides/templates', fd);
         await fillTemplates(true);
-        themes.delete(t.id); themes.delete('');
         const d2 = await templates();
         const tid = t.id === d2.default ? '' : t.id;  // the default is the first entry, not listed again
         tpl.value = tid;
@@ -491,8 +654,8 @@
       try {
         const f = figs(), figures = {};
         const missing = [];
-        for (const s of outline.slides) {
-          if (s.layout !== 'figure' || !s.figure || figures[s.figure]) continue;
+        for (const s of view.planned) {
+          if (!['figure', 'image'].includes(s.layout) || !s.figure || figures[s.figure] || !f[s.figure - 1]) continue;
           const png = await figurePng(f[s.figure - 1]);
           if (png) figures[s.figure] = png; else missing.push(s.figure);
         }
@@ -515,7 +678,7 @@
       try {
         const r = await api('POST', '/api/slides/revise', { outline, instruction: how });
         outline.slides = r.outline.slides; outline.title = r.outline.title;
-        sel = -1; paintStrip(); paintBig(); paintEditor(); persist(true);
+        sel = -1; bigAt = -1; paintEditor(); persist(true); await refresh(0);
         revIn.value = ''; rev.hidden = true; revBtn.setAttribute('aria-expanded', 'false');
         say((r.warnings && r.warnings.length) ? `Revised. ${r.warnings[0]}` : 'Revised.');
       } catch (e) { say(e.message, true); }
@@ -524,27 +687,26 @@
     revGo.addEventListener('click', revise);
     revIn.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); revise(); } if (e.key === 'Escape') { e.stopPropagation(); rev.hidden = true; } });
 
-    box.append(el('div', { class: 'sl-bar' }, count, tpl, file, el('span', { class: 'sl-sp' }), revBtn, dl), rev, strip, big, editor, msg);
+    bx.append(el('div', { class: 'sl-bar' }, count, tpl, file, el('span', { class: 'sl-sp' }), revBtn, dl), rev, strip, big, editor, msg);
     paintStrip();
     if (sel >= 0) { paintBig(); paintEditor(); }
     fillTemplates(false);
-    if (warnings.length) say(warnings.slice(0, 2).join('. ') + '.');
-    // figures earlier in the answer finish drawing after this: show them in the slides once they have
-    if (outline.slides.some((s) => s.layout === 'figure' && s.figure)) {
-      // repainted only when a figure has appeared (repainting every time made the thumbnails flicker and move
-      // under the mouse while the figures drew)
+    if ((first.warnings || []).length) say(first.warnings.slice(0, 2).join('. ') + '.');
+    // figures earlier in the answer finish drawing after this: plan again once they have (a figure slide shows it)
+    if (outline.slides.some((s) => (s.layout === 'figure' || s.layout === 'image') && s.figure)) {
       let n = 0, seen = '';
       const sig = () => figs().map((v) => (figureUrl(v) ? 1 : 0)).join('');
       seen = sig();
+      if (figs().length) refresh(0);
       const t = setInterval(() => {
-        if (!box.isConnected || ++n > 20) { clearInterval(t); return; }
+        if (!bx.isConnected || ++n > 20) { clearInterval(t); return; }
         const now = sig();
-        if (now !== seen) { seen = now; paintStrip(); paintBig(); }
+        if (now !== seen) { seen = now; refresh(0); }
       }, 600);
     }
-    return box;
+    return bx;
   }
 
   B().register('slides', { label: 'set of slides', draw });
-  window.RBSlides = { drawSlide, textToItems, itemsToText };
+  window.RBSlides = { drawSlide, drawPrims, textToItems, itemsToText };
 })();

@@ -58,16 +58,74 @@
 
   // ---------- checking what the AI wrote: a mistake it can fix gets a clear message (and is sent back to it)
   const REMOTE = /<(script|link|img|iframe|audio|video|source)\b[^>]*\b(src|href)\s*=\s*["']?\s*(https?:)?\/\//i;
-  function check(src) {
+  const isSpec = (s) => /^\s*\{/.test(String(s || ''));
+  function check(src, lenient) {
     const s = String(src || '').trim();
     if (!s) throw new Error('the page is empty');
-    if (!/<[a-z!]/i.test(s)) throw new Error('it is not HTML: write one complete HTML document');
+    if (isSpec(s)) {  // a page spec (static/pagekit/spec.js): checked here, so a mistake goes back to the AI
+      if (!window.RBSpec) throw new Error('page specs can\'t be read here');
+      window.RBSpec.parse(s, lenient ? { lenient: true } : undefined);
+      return s;
+    }
+    if (!/<[a-z!]/i.test(s)) throw new Error('it is not HTML: write one complete HTML document, or a JSON page spec');
     const m = REMOTE.exec(s);
-    if (m) throw new Error(`it loads a file from the internet (a <${m[1].toLowerCase()}> with an external ${m[2]}), and pages run offline: put all the code and styles inline`);
+    if (m) throw new Error(`it loads a file from the internet (a <${m[1].toLowerCase()}> with an external ${m[2]}), and pages run offline: put all the code and styles inline (D3, THREE, Chart, KaTeX and preact are already there, just use them)`);
+    if (/<script[^>]*type=["']text\/(babel|jsx)["']/i.test(s) || /\bimport\s+React\b|from\s+['"]react['"]/.test(s))
+      throw new Error('it uses React with JSX or imports, which don\'t run here: use preact with htm instead (const { html, render, useState } = preact; render(html`<${App}/>`, document.body)), no imports');
+    if (/^\s*import\s.+from\s+['"]/m.test(s))
+      throw new Error('it uses import statements, which don\'t run here: the libraries are globals already (d3, THREE, Chart, katex, preact), so drop the imports');
     if (s.length > 1500000) throw new Error('the page is too large');
     return s;
   }
-  const titleOf = (src) => { const m = /<title[^>]*>([^<]{1,120})<\/title>/i.exec(src); return m ? m[1].trim() : ''; };
+  const specTitle = (s) => { try { return JSON.parse(s).title || ''; } catch { return ''; } };
+  const titleOf = (src) => { if (isSpec(src)) return specTitle(src); const m = /<title[^>]*>([^<]{1,120})<\/title>/i.exec(src); return m ? m[1].trim() : ''; };
+
+  // ---------- the page kit: design system, components and the libraries a page uses (static/pagekit/kit.js),
+  // handed to the sealed frame inline with the page, so the frame still loads nothing from anywhere
+  const KIT = {
+    css: '/static/pagekit/kit.css', kit: '/static/pagekit/kit.js', spec: '/static/pagekit/spec.js',
+    preact: '/static/vendor/pagekit/preact-htm.js', d3: '/static/vendor/pagekit/d3.min.js', three: '/static/vendor/pagekit/three.min.js',
+    chart: '/static/vendor/pagekit/chart.umd.js', katex: '/static/vendor/katex/katex.min.js', katexAuto: '/static/vendor/katex/contrib/auto-render.min.js',
+    katexCss: '/api/pagekit/katex.css',
+  };
+  const texts = new Map();
+  const text = (url) => {
+    if (!texts.has(url)) texts.set(url, fetch(url).then((r) => { if (!r.ok) throw new Error(`couldn't load ${url}`); return r.text(); }));
+    return texts.get(url);
+  };
+  /** The libraries a page uses: named in <!-- uses: d3, katex --> or seen in its code. */
+  function libsOf(html, spec) {
+    const out = new Set();
+    const named = /<!--\s*uses\s*:([^>]*)-->/i.exec(html) || /<meta[^>]+name=["']rb-uses["'][^>]+content=["']([^"']*)/i.exec(html);
+    if (named) for (const w of named[1].split(/[\s,]+/)) { const k = w.toLowerCase().replace(/[^a-z0-9]/g, ''); if (k === 'threejs') out.add('three'); else if (k === 'chartjs') out.add('chart'); else if (['d3', 'three', 'chart', 'katex', 'preact', 'react'].includes(k)) out.add(k === 'react' ? 'preact' : k); }
+    if (/\bd3\./.test(html)) out.add('d3');
+    if (/\bTHREE\.|rb\.stage\(/.test(html)) out.add('three');
+    if (/new\s+Chart\s*\(|rb\.chart\(/.test(html)) out.add('chart');
+    if (/\bpreact\b|\bhtm\b|html`/.test(html)) out.add('preact');
+    if (/rb-eq|rb\.label|katex|\$\$|\\\(|\\\[|\$[^$\n<>]{1,200}\$/.test(html)) out.add('katex');
+    if (spec) { out.add('chart'); out.add('katex'); }
+    return out;
+  }
+  const inlineScript = (code) => `<script>${String(code).replace(/<\/(script)/gi, '<\\/$1')}</script>`;
+  const inlineStyle = (code) => `<style>${String(code).replace(/<\/(style)/gi, '<\\/$1')}</style>`;
+  /** {html, kit}: the document to run and the kit to put before its own code. A spec becomes a whole page. */
+  async function prepare(src) {
+    const spec = isSpec(src);
+    const html = spec
+      ? `<!doctype html><html><head><meta charset="utf-8"><title>${specTitle(src).replace(/[<&]/g, '')}</title></head><body>`
+        + `<script type="application/json" id="rb-spec">${String(src).replace(/</g, '\\u003c')}</script>`
+        + '<script>RBSpec.render(RBSpec.parse(document.getElementById("rb-spec").textContent, {lenient: true}), document.body)</script></body></html>'
+      : src;
+    const libs = libsOf(html, spec);
+    const parts = [text(KIT.css).then(inlineStyle)];
+    if (libs.has('katex')) parts.push(text(KIT.katexCss).then(inlineStyle), text(KIT.katex).then(inlineScript), text(KIT.katexAuto).then(inlineScript));
+    if (libs.has('preact')) parts.push(text(KIT.preact).then((c) => inlineScript(c) + inlineScript('window.preact = window.htmPreact;')));
+    for (const k of ['d3', 'three', 'chart']) if (libs.has(k)) parts.push(text(KIT[k]).then(inlineScript));
+    parts.push(text(KIT.kit).then(inlineScript));
+    if (spec) parts.push(text(KIT.spec).then(inlineScript));
+    const kit = (await Promise.all(parts)).join('');
+    return { html, kit };
+  }
 
   // ---------- the theme, so a page can match the app (light or dark): CSS variables plus quiet defaults
   function themeCSS() {
@@ -104,7 +162,12 @@
       for (const [t, f] of frames) {
         if (f.iframe.contentWindow !== e.source || f.sent) continue;
         f.sent = true;
-        e.source.postMessage({ type: 'rb-page-load', html: f.src, token: t, theme: themeCSS() }, '*');
+        const src = e.source;
+        prepare(f.src).then((p) => {
+          // the frame may have been redrawn while the kit was being put together: send only to one still there
+          const win = f.iframe.isConnected ? (f.iframe.contentWindow || src) : null;
+          if (win) win.postMessage({ type: 'rb-page-load', html: p.html, kit: p.kit, token: t, theme: themeCSS() }, '*');
+        }, (err) => f.onError && f.onError(String(err && err.message || err)));
       }
       return;
     }
@@ -129,9 +192,10 @@
 
   // ---------- saving: an .html file that keeps running offline (the policy goes with it)
   const SAVED_CSP = "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; media-src data: blob:; font-src data:";
-  function saveHtml(src) {
-    let html = String(src);
-    const meta = `<meta http-equiv="Content-Security-Policy" content="${SAVED_CSP}">`;
+  async function saveHtml(src) {
+    const p = await prepare(src);
+    let html = p.html;
+    const meta = `<meta http-equiv="Content-Security-Policy" content="${SAVED_CSP}">` + themeCSS() + p.kit;
     const m = /<head[^>]*>/i.exec(html);
     html = m ? html.slice(0, m.index + m[0].length) + meta + html.slice(m.index + m[0].length)
       : /<html[^>]*>/i.test(html) ? html.replace(/<html[^>]*>/i, (x) => `${x}<head>${meta}</head>`)
@@ -175,7 +239,11 @@
   const STARTUP_MS = 2500;  // an error this soon after it loads is the page's own mistake: fixed without asking
   function draw(src0) {
     injectCSS();
-    const original = check(src0);
+    // a spec with one broken piece still shows (what couldn't be built is listed on it), and the AI is asked to fix
+    // the rest in the background: a small model's slip costs a line, not the whole page
+    let later = '';
+    if (isSpec(src0)) { try { check(src0); } catch (e) { check(src0, true); later = e.message; } }
+    const original = later ? String(src0).trim() : check(src0);
     const wrap = el('div', { class: 'pg-wrap' });
     const err = el('div', { class: 'pg-err', hidden: true, role: 'status' });
     const st = { src: original, tried: new Set(), loadedAt: 0 };
@@ -189,7 +257,7 @@
       err.hidden = false; err.replaceChildren(el('span', { text: 'Fixing the page…' }));
       const fixed = await B.repair('page', st.src, message);
       let ok = '';
-      try { ok = fixed ? check(fixed) : ''; } catch { ok = ''; }
+      try { ok = fixed ? check(fixed) : ''; } catch { try { ok = fixed && isSpec(fixed) ? check(fixed, true) : ''; } catch { ok = ''; } }
       if (!ok) { showError(message, false); return false; }
       const before = st.src;
       st.src = ok;
@@ -227,6 +295,7 @@
     wrap.__rbReload = () => { st.loadedAt = 0; load(); };
     load();
     wrap.append(err);
+    if (later) setTimeout(() => fix(later), 0);
     return wrap;
   }
   const stateOf = (fig) => { const w = fig && fig.querySelector('.pg-wrap'); return w && w.__rbPage; };

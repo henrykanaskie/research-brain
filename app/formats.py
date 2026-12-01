@@ -9,17 +9,34 @@ what POST /api/blocks/repair sends with a block that didn't draw, so the agent c
 """
 from __future__ import annotations
 
+import re
+
 FORMATS: list[dict] = []
 
 
-def register(lang: str, when: str, how: str, example: str = "") -> None:
-    """lang: the fence name (```lang); when: when to use it; how: the rules that make it draw; example: tiny."""
+TIERS = ("rich", "lite")  # rich: capable hosted models get a full brief; lite: small local models get the short version
+
+
+def register(lang: str, when: str, how: str, example: str = "", tiers: dict | None = None) -> None:
+    """lang: the fence name (```lang); when: when to use it; how: the rules that make it draw; example: tiny.
+    tiers: optional {"rich": {"how", "example"}, "lite": {...}} replacing how/example for that tier (app/server.py
+    _extras picks the tier from the AI agent: small local models get "lite")."""
     lang = lang.strip().lower()
+    entry = {"lang": lang, "when": when, "how": how, "example": example, "tiers": tiers or {}}
     for i, f in enumerate(FORMATS):
         if f["lang"] == lang:
-            FORMATS[i] = {"lang": lang, "when": when, "how": how, "example": example}
+            FORMATS[i] = entry
             return
-    FORMATS.append({"lang": lang, "when": when, "how": how, "example": example})
+    FORMATS.append(entry)
+
+
+def tier_for(agent) -> str:
+    """Which guidance an AI agent gets: "lite" for models running on this computer (small, short context), "rich"
+    for the rest. Unknown: rich."""
+    try:
+        return "lite" if getattr(agent, "kind", "") == "local-server" else "rich"
+    except Exception:
+        return "rich"
 
 
 def get(lang: str) -> dict | None:
@@ -27,23 +44,78 @@ def get(lang: str) -> dict | None:
     return next((f for f in FORMATS if f["lang"] == lang), None)
 
 
-def prompt() -> str:
-    """The formats, as instructions for the chat ('' when none are registered)."""
+def prompt(tier: str = "rich") -> str:
+    """The formats, as instructions for the chat ('' when none are registered), in the guidance for `tier`."""
     if not FORMATS:
         return ""
     rows = []
     for f in FORMATS:
-        row = f"- ```{f['lang']}: {f['when']} {f['how']}"
-        if f.get("example"):
-            row += f"\n```{f['lang']}\n{f['example'].strip()}\n```"
+        t = (f.get("tiers") or {}).get(tier) or {}
+        how, example = t.get("how", f["how"]), t.get("example", f["example"])
+        row = f"- ```{f['lang']}: {f['when']} {how}"
+        if example:
+            row += f"\n```{f['lang']}\n{example.strip()}\n```"
         rows.append(row)
     return ("\n\nMORE THINGS THE APP CAN MAKE FROM A BLOCK YOU WRITE (it draws and checks them; use one only when it "
             "clearly helps or the user asks):\n" + "\n".join(rows))
 
 
-def repair_instruction(lang: str) -> str:
+_FENCE = re.compile(r"```[ \t]*([\w.+-]*)[^\n]*\n(.*?)\n```", re.S)
+VEGA = {"vega-lite", "vegalite", "vega", "vl", "vega_lite"}
+
+
+def _kind_of_json(body: str) -> str | None:
+    """Which block a JSON object is, by its shape: a chart spec, a diagram, slides or a page spec."""
+    head = body.lstrip()
+    if not head.startswith("{"):
+        return None
+    if re.search(r'"\$schema"\s*:\s*"[^"]*vega', body) or (re.search(r'"mark"\s*:', body) and '"encoding"' in body):
+        return "chart"
+    if '"nodes"' in body and '"edges"' in body:
+        return "diagram"
+    if re.search(r'"slides"\s*:\s*\[', body):
+        return "slides"
+    if re.search(r'"kind"\s*:', body) and re.search(r'"(data|events)"\s*:', body):
+        return "chart"
+    if '"title"' in body and re.search(r'"(params|outputs|results|charts|simulate)"\s*:', body):
+        return "page"
+    return None
+
+
+def promote_blocks(text: str, intent: str | None = None) -> str:
+    """Blocks a model labelled with the wrong fence name, relabelled so the app draws them. Small models write a
+    chart spec, a diagram or a page spec as ```json, a Vega-Lite spec as ```vega-lite, a JSON diagram as ```mermaid,
+    or (asked for an interactive page) a whole HTML document as ```html. Only blocks whose content has the right
+    shape are relabelled; anything else stays as it was (code the user may want as code). `intent` is what the
+    question asked for (app/intent.py), which decides the one ambiguous case: a complete HTML document."""
+    def fix(m):
+        lang, body = (m.group(1) or "").lower(), m.group(2)
+        to = None
+        if lang in ("json", "javascript", "js", "json5", ""):
+            to = _kind_of_json(body)
+            if lang == "" and to is None:
+                return m.group(0)
+        elif lang in VEGA:
+            to = "chart"
+        elif lang == "mermaid" and body.lstrip().startswith("{"):
+            to = _kind_of_json(body)
+        elif lang in ("html", "htm") and intent == "page" and re.search(r"<(html|body)\b", body, re.I) \
+                and re.search(r"<script\b", body, re.I):
+            to = "page"
+        if not to or to == lang:
+            return m.group(0)
+        return "```" + to + "\n" + body + "\n```"
+    # a fence glued to Markdown markers ("**```chart", "```**") isn't a fence: small models write it, and everything
+    # after it in the answer is then mis-paired
+    text = re.sub(r"^([ \t]*)(?:\*\*|__|\*|_)+[ \t]*(```)", r"\1\2", text or "", flags=re.M)
+    text = re.sub(r"^([ \t]*```)[ \t]*(?:\*\*|__|\*|_)+[ \t]*$", r"\1", text, flags=re.M)
+    return _FENCE.sub(fix, text)
+
+
+def repair_instruction(lang: str, tier: str = "rich") -> str:
     f = get(lang)
-    rules = f"{f['when']} {f['how']}" if f else ""
+    t = ((f or {}).get("tiers") or {}).get(tier) or {}
+    rules = f"{f['when']} {t.get('how', f['how'])}" if f else ""
     if lang == "mermaid":
         rules = ("A Mermaid diagram (flowchart, sequenceDiagram, timeline, mindmap, pie, xychart-beta). Every label "
                  "in double quotes, short and plain.")
@@ -52,48 +124,224 @@ def repair_instruction(lang: str) -> str:
             "meaning and content; fix only what makes it fail." + (f"\nWhat this block is: {rules}" if rules else ""))
 
 
+POLISH_CHECK = {
+    "chart": "Is the chart the right kind for the data? Are axes titled with units, numbers formatted sensibly (years "
+             "without commas, sensible precision), the key point marked with an annotation, labels readable and not "
+             "colliding, error bars shown when there are uncertainties, the title saying the finding rather than only "
+             "the variables? Is anything clipped, crowded or empty?",
+    "diagram": "Does it show the real structure (branches, feedback loops, what flows along each edge) rather than a list "
+               "in boxes? Are labels short with details moved to a node's \"sub\" line, related steps grouped with "
+               "titled groups, the key step emphasised, decisions as questions, icons that fit? Is it balanced, not too "
+               "wide, nothing overlapping?",
+    "mermaid": "Is it the clearest diagram type for this, labels short and quoted, nothing overlapping, the flow easy to "
+               "follow? If it is a flowchart or pipeline, would a ```diagram block show it better (then reply with that).",
+}
+
+
+def polish_instruction(lang: str, tier: str = "rich") -> str:
+    """For POST /api/blocks/polish: the model sees a picture of how its block was drawn and improves it."""
+    f = get(lang)
+    t = ((f or {}).get("tiers") or {}).get(tier) or {}
+    rules = f"{f['when']} {t.get('how', f['how'])}" if f else ""
+    check = POLISH_CHECK.get(lang, "Is it clear, correct, well proportioned and readable, with nothing clipped or "
+                                   "overlapping?")
+    return ("The picture shows how the app drew a ```" + lang + " block you wrote (BLOCK, below). Look at the picture "
+            "the way a demanding designer and a careful scientist would, and make it excellent. " + check + " Keep every "
+            "number, name and fact that is in the block (never invent data); improve the form, structure, labels and "
+            "emphasis. Reply with ONLY the improved block, one fenced ```" + lang + " block, nothing before or after it."
+            + (f"\nWhat this block is: {rules}" if rules else ""))
+
+
 # ---------------------------------------------------------------- formats (each feature's own section)
 # --- figures (static/figures.js) ---
+# The app designs the figure (theme, palette, labels, annotations, layout), so the model only says what to show:
+# a simple chart spec any model can write, full Vega-Lite for capable models when the simple kinds don't fit.
+CHART_LITE = (
+    'Asked for a figure or plot, ALWAYS write a ```chart block (not just a table). JSON: {"kind": '
+    '"bar|line|scatter|heatmap|histogram|box|timeline", "title", "data": [{"gas": "Xe", "j": 4.1, "err": 0.3}], '
+    '"x": "gas", "y": {"field": "j", "unit": "mA/cm^2"}}. Optional "error", "series", "fit": "linear", '
+    '"annotations": [{"x": "2023-03", "label": "..."}]. Numbers inline, never a URL.')
+CHART_RICH = (
+    "Prefer the SIMPLE SPEC: the app designs a publication-quality figure from it (palette, typography, value labels, "
+    "direct labels on lines, error bars, hover values, zoom). Keys: \"kind\" bar | hbar | grouped | stacked | line | "
+    "area | scatter | heatmap | histogram | box | dot | timeline; \"title\", \"subtitle\"; \"data\": list of rows "
+    "(numbers as numbers, dates as \"2023-03\" or years as numbers, an uncertainty as its own field or \"4.1 ± 0.3\"); "
+    "\"x\", \"y\": a field name or {\"field\", \"title\", \"unit\", \"log\": true}; \"series\" (a field: grouped bars "
+    "or one line per series); \"error\" (± field) or \"lo\"/\"hi\" fields; \"fit\": \"linear\"|\"quadratic\"|\"exp\" "
+    "for a scatter; \"value\" for a heatmap's cell number; \"annotations\": [{\"x\": v, \"label\"}, {\"y\": v, "
+    "\"label\"}, {\"x\": [a, b], \"label\"} for a shaded span, {\"x\", \"y\", \"label\"} to circle a point]; "
+    "\"size\": \"single\"|\"double\" (paper column width when saved). A timeline is {\"kind\": \"timeline\", "
+    "\"events\": [{\"date\": \"1971\", \"label\", \"detail\", \"highlight\": true}]}. Give every axis a title with "
+    "units, and mark what matters (the event, the threshold, the best point) with an annotation. For a chart the "
+    "kinds can't express, write a full Vega-Lite spec instead (data inline), and it gets the same styling.")
+CHART_EXAMPLE = (
+    '{"kind": "line", "title": "Anomalous transport coefficient", "subtitle": "Monthly mean",\n'
+    ' "data": [{"month": "2023-01", "k": 0.101}, {"month": "2023-02", "k": 0.097}, {"month": "2023-04", "k": 0.071}],\n'
+    ' "x": "month", "y": {"field": "k", "title": "Coefficient"},\n'
+    ' "annotations": [{"x": "2023-03", "label": "Cathode replaced"}]}')
 register(
     "chart",
-    "For a chart of numbers (bar, line, scatter, error bars, histogram, box plot).",
-    "Write a Vega-Lite JSON spec with the data inline in \"data\": {\"values\": [...]} (never a URL); give axes "
-    "titles with units. Use this instead of a mermaid xychart.",
-    '{"title": "Thrust vs power", "data": {"values": [{"P": 1, "T": 52}, {"P": 2, "T": 98}]},\n'
-    ' "mark": {"type": "line", "point": true},\n'
-    ' "encoding": {"x": {"field": "P", "type": "quantitative", "title": "Power (kW)"},\n'
-    '              "y": {"field": "T", "type": "quantitative", "title": "Thrust (mN)"}}}')
+    "For any chart of numbers (bars, lines, scatter with a fit, error bars, heatmaps, histograms, box plots, timelines).",
+    "Write a simple chart spec: JSON with \"kind\", \"title\", \"data\" (a list of rows, inline), \"x\" and \"y\" "
+    "(field names, or {\"field\", \"title\", \"unit\"}). Use this, not a mermaid xychart.",
+    CHART_EXAMPLE,
+    tiers={"rich": {"how": CHART_RICH, "example": CHART_EXAMPLE},
+           "lite": {"how": CHART_LITE,
+                    "example": '{"kind": "bar", "title": "Ion current", "data": [{"gas": "Xe", "j": 4.1, "err": 0.3}, '
+                               '{"gas": "Kr", "j": 3.2, "err": 0.4}], "x": "gas", "y": {"field": "j", "unit": "mA/cm^2"}, '
+                               '"error": "err"}'}})
+DIAGRAM_LITE = (
+    'JSON: {"nodes": [{"id": "a", "label": "Raw data"}], "edges": [{"from": "a", "to": "b", "label": "fit"}], '
+    '"groups": [{"id": "g", "label": "Stage 1"}] (optional; a node joins one with "group": "g"). A question label '
+    'ending in "?" becomes a decision. The app lays it out, draws icons and colours.')
+DIAGRAM_RICH = (
+    "Write JSON; the app lays it out (layered, rounded edges, titled group panels), picks icons and colours from the "
+    "labels, and draws a cycle as a ring. Nodes: {\"id\", \"label\" (short, 2 to 5 words), optional \"sub\" (a second, "
+    "smaller line: a value, a rate, a detail), \"shape\": box|round|diamond|database|data|note|circle|pill|hexagon, "
+    "\"icon\": database|gear|chart|doc|person|sensor|model|cpu|flask|sliders|target|atom|wave|bolt|clock|filter|code, "
+    "\"group\", \"emphasis\": true for the one key step}. Edges: {\"from\", \"to\", \"label\", \"style\": "
+    "dashed|dotted|emphasis}. Optional \"groups\" [{\"id\", \"label\"}] (stages, subsystems, phases), \"direction\": "
+    "down|right, \"layout\": \"cycle\" for a repeating mechanism, \"center\" (the cycle's name), \"legend\" "
+    "[{\"label\", \"group\" or \"style\"}]. Simple math in labels: T_e, n_i, \\alpha, cm^-3. Draw the real structure "
+    "(feedback loops, branches, what flows along each edge), not a list in boxes.")
+DIAGRAM_EXAMPLE = (
+    '{"nodes": [{"id": "d", "label": "Langmuir probe traces", "icon": "sensor"},\n'
+    ' {"id": "f", "label": "I-V curve fit", "sub": "T_e, n_e"}, {"id": "ok", "label": "Residual small?"},\n'
+    ' {"id": "out", "label": "Compare with PIC", "emphasis": true}],\n'
+    ' "edges": [{"from": "d", "to": "f"}, {"from": "f", "to": "ok"}, {"from": "ok", "to": "out", "label": "yes"},\n'
+    ' {"from": "ok", "to": "d", "label": "no: refilter", "style": "dashed"}]}')
 register(
     "diagram",
-    "For a flowchart, pipeline or block diagram that needs a clean layout (steps, decisions, groups).",
-    "Write JSON: \"nodes\" [{\"id\", \"label\", optional \"shape\": box|round|diamond|circle|data|note, "
-    "optional \"group\"}], \"edges\" [{\"from\", \"to\", optional \"label\", optional \"style\": \"dashed\"}], "
-    "optional \"groups\" [{\"id\", \"label\"}], optional \"direction\": down|right. The app lays it out.",
-    '{"direction": "right", "nodes": [{"id": "d", "label": "Raw data", "shape": "data"},\n'
-    ' {"id": "f", "label": "Fit model"}, {"id": "ok", "label": "Good fit?", "shape": "diamond"}],\n'
-    ' "edges": [{"from": "d", "to": "f"}, {"from": "f", "to": "ok"}, {"from": "ok", "to": "f", "label": "no"}]}')
+    "For a flowchart, pipeline, method, mechanism, cycle or architecture (steps, decisions, groups, loops).",
+    "Write JSON: \"nodes\" [{\"id\", \"label\", optional \"sub\", \"group\"}], \"edges\" [{\"from\", \"to\", optional "
+    "\"label\", \"style\": \"dashed\"}], optional \"groups\" [{\"id\", \"label\"}]. The app lays it out and styles it. "
+    "Use this, not a mermaid flowchart.",
+    DIAGRAM_EXAMPLE,
+    tiers={"rich": {"how": DIAGRAM_RICH, "example": DIAGRAM_EXAMPLE},
+           "lite": {"how": DIAGRAM_LITE,
+                    "example": '{"nodes": [{"id": "a", "label": "Raw data"}, {"id": "b", "label": "Fit model"}, '
+                               '{"id": "c", "label": "Good fit?"}], "edges": [{"from": "a", "to": "b"}, {"from": "b", '
+                               '"to": "c"}, {"from": "c", "to": "b", "label": "no"}]}'}})
 
-# --- interactive pages (static/pages.js) ---
+# --- interactive pages (static/pages.js, static/pagekit/) ---
+PAGE_KIT = (
+    "THE PAGE KIT is already in the page (no imports, nothing to load): a design system that makes plain HTML look "
+    "crafted, in the app's colours, light and dark. Layout classes: main.page, header.hero (with .kicker, h1, .lede), "
+    ".split (controls left, results right), .grid-2, .grid-3, .card, .chart (a card for a chart, with .title), .stage "
+    "(a box for a canvas or 3D), .callout, .badge, .seg (a segmented switch of buttons, aria-pressed), .eq. Components: "
+    '<rb-slider name="Te" label="Electron temperature" min="1" max="50" value="5" unit="eV" [log] [hint="..."]>, '
+    '<rb-stat id="ld" label="Debye length" unit="m">, <rb-toggle name="on" label="...">, <rb-tabs> with '
+    '<section data-tab="Name"> children, <rb-eq>TeX</rb-eq>, <rb-legend items="a,b">. Helpers: rb.on(p => ...) runs '
+    "now and whenever any control changes, with every control's value by name; rb.set('ld', number) shows a value "
+    "with an SI prefix; rb.fmt(x, unit); rb.chart(canvas, chartjsConfig) is Chart.js styled to match; "
+    "rb.stage(div, {camera:[x,y,z]}) is a lit Three.js scene with orbit controls ({scene, start(fn(dt, t)), add}); "
+    "rb.line3(points, color), rb.arrow3(dir, origin, len, color); rb.loop(fn(dt, t)) animates; rb.canvas(el) gives a "
+    "crisp 2D canvas {ctx, w, h}; rb.color(i) the palette; rb.const has SI constants (kB, e, me, mp, eps0, mu0, c, h). "
+    "Also there when used: d3, THREE, Chart, katex, and preact (const {html, render, useState} = preact; htm, no JSX). "
+    "Maths: write $...$ and $$...$$ in the HTML, it is typeset.")
+PAGE_RICH = (
+    "Write one complete HTML document (inline <style> and <script>, no imports, no files or network) or, for a "
+    "calculator or a sweep of formulas, a JSON page spec (below). " + PAGE_KIT + " MAKE IT EXCEPTIONAL, like a "
+    "beautifully designed interactive figure from a great textbook or Distill article: a hero that says what it shows, "
+    "controls with real units and sensible ranges, results that update live and smoothly, at least one rich visual "
+    "(an animation, a Chart.js or D3 plot, a 3D scene) with a marker for where you are now, the governing equations "
+    "typeset, and a short insight for each control (what changes and why). Get the physics and numbers right (SI units, "
+    "check magnitudes). Keep the code clean and robust: no errors in the console, handle edge values. Use the kit "
+    "instead of hand-styling basics; add your own CSS only for what is distinctive.")
+PAGE_SPEC = (
+    'A JSON page spec (the app builds a polished page from it): {"title", "kicker", "intro" (Markdown with $math$), '
+    '"constants": {"name": number}, "params": [{"id", "label", "min", "max", "value", "unit", "log": bool}], '
+    '"outputs": [{"id", "label", "expr", "unit"}], "equations": [{"label", "tex"}], "charts": [{"title", "x": {"id", '
+    '"from", "to", "label", "log"}, "series": [{"label", "expr"}], "y": {"label", "log"}, "marker": "param id"} or '
+    '{"title", "labels": [...], "series": [{"label", "values": [...]}]} or {"title", "columns": [data column names]}], '
+    '"simulate": {"title", "init": {"x": "1"}, "deriv": {"x": "v", "v": "-w^2*x"}, "t": {"to": 10}, "plot": ["x"]}, '
+    '"data": {"columns": [...], "rows": [[...]]}, "sections": [{"heading", "text"}], "takeaways": ["..."]}. '
+    "Expressions use + - * / ^, sqrt, exp, log, sin, ..., the params, constants and earlier outputs, and pi, kB, e "
+    "(electron charge), me, mp, eps0, mu0, c, h.")
+PAGE_EXAMPLE_RICH = (
+    '<!doctype html><html><head><title>Debye shielding</title></head><body><main class="page">\n'
+    '<header class="hero"><div class="kicker">Plasma physics</div><h1>Debye shielding</h1>\n'
+    '<p class="lede">A charge in a plasma is screened within a few Debye lengths, $\\lambda_D = '
+    '\\sqrt{\\varepsilon_0 k_B T_e / n_e e^2}$.</p></header>\n<div class="split"><aside class="card">\n'
+    '<rb-slider name="Te" label="Electron temperature" min="0.5" max="100" value="5" unit="eV" log></rb-slider>\n'
+    '<rb-slider name="ne" label="Density" min="1e14" max="1e20" value="1e17" unit="m⁻³" log></rb-slider></aside>\n'
+    '<div class="stack"><div class="grid-3"><rb-stat id="ld" label="Debye length" unit="m"></rb-stat></div>\n'
+    '<div class="chart"><div class="title">Potential around a test charge</div><canvas id="c"></canvas></div></div></div>\n'
+    '<script>const {eps0, e} = rb.const; let ch;\n'
+    'rb.on(({Te, ne}) => { const ld = Math.sqrt(eps0 * Te / (ne * e)); rb.set("ld", ld, "m");\n'
+    '  const xs = Array.from({length: 120}, (_, i) => (i + 1) * ld / 20);\n'
+    '  const data = {datasets: [{label: "screened", data: xs.map(x => ({x: x * 1e6, y: Math.exp(-x / ld) / x}))}]};\n'
+    '  if (!ch) ch = rb.chart(c, {type: "line", data, options: {parsing: true, scales: {x: {type: "linear", '
+    'title: {text: "r (µm)"}}, y: {type: "logarithmic", title: {text: "φ (a.u.)"}}}}});\n'
+    '  else { ch.data = data; ch.update("none"); } });</script></main></body></html>')
+PAGE_EXAMPLE_LITE = (
+    '{"title": "Debye length", "kicker": "Plasma physics", "intro": "How far a charge is screened in a plasma.",\n'
+    ' "params": [{"id": "Te", "label": "Electron temperature", "min": 0.5, "max": 100, "value": 5, "unit": "eV", "log": true},\n'
+    '            {"id": "ne", "label": "Density", "min": 1e14, "max": 1e20, "value": 1e17, "unit": "m^-3", "log": true}],\n'
+    ' "outputs": [{"id": "ld", "label": "Debye length", "expr": "sqrt(eps0*Te/(ne*e))", "unit": "m"}],\n'
+    ' "equations": [{"label": "Debye length", "tex": "\\\\lambda_D = \\\\sqrt{\\\\varepsilon_0 k_B T_e / n_e e^2}"}],\n'
+    ' "charts": [{"title": "Screened potential", "x": {"id": "r", "from": "ld/10", "to": "6*ld", "label": "r (m)"},\n'
+    '             "series": [{"label": "phi", "expr": "exp(-r/ld)/r"}], "y": {"label": "potential (a.u.)", "log": true}}],\n'
+    ' "takeaways": ["Hotter plasmas screen over longer distances; denser plasmas over shorter ones."]}')
 register("page",
-         "For an interactive explainer, simulation, calculator or small tool the user can click or adjust.",
-         "Write one complete HTML document with inline <style> and <script>. It runs offline in a sealed frame: "
-         "no external files, links or network requests. CSS variables --rb-bg, --rb-fg and --rb-accent match the app. "
-         "No LaTeX inside it (it isn't typeset there): write T<sub>e</sub>, x<sup>2</sup>, Greek letters as characters.",
-         '<!doctype html><html><body><button id="b">Count: 0</button>'
-         "<script>let n=0;b.onclick=()=>b.textContent='Count: '+(++n)</script></body></html>")
+         "For an interactive explainer, simulation, calculator, dashboard or small tool the user can click or adjust "
+         "(when the user asks for something interactive, a visual explanation or a tool).",
+         PAGE_RICH + " " + PAGE_SPEC,
+         PAGE_EXAMPLE_RICH,
+         tiers={
+             "rich": {"how": PAGE_RICH + " " + PAGE_SPEC, "example": PAGE_EXAMPLE_RICH},
+             "lite": {"how": "Write a JSON page spec (preferred: the app turns it into a polished interactive page) or a "
+                             "short HTML page using the kit's <rb-slider>, <rb-stat> and rb.on. " + PAGE_SPEC + " Rules: "
+                             "ids are single words (Te, ne, B); \"expr\" is only a formula of ids and numbers (never text, "
+                             "LaTeX or if/then); to compare things (a dashboard), put the numbers in \"data\" and chart its "
+                             "\"columns\"; for a curve, \"x\" is a new variable the series formulas use.",
+                      "example": PAGE_EXAMPLE_LITE},
+         })
 
-# --- slides (app/slides.py, static/slides.js) ---
+# --- slides (app/slides.py, app/slides_design.py, static/slides.js) ---
+# The app designs the deck (themes, layout, type sizes, agenda, references, closing, speaker notes when missing);
+# the AI supplies the content. Capable models get the craft of a good talk; small local models only an outline.
+SLIDES_RICH = (
+    'Write a JSON outline: {"title": "...", "slides": [...]}; the app designs every slide in a polished theme or the '
+    "user's own PowerPoint template, so never describe colours, fonts or positions. Craft: one idea per slide; "
+    "titles are assertions that state the takeaway (\"Pulsing cuts oscillation 4x\", not \"Results\"); 3 to 5 "
+    "bullets of under 10 words; a story arc (question, approach, evidence, meaning, next steps); put details in "
+    '"notes" (what to say, 2 to 4 sentences). Layouts: "title" (title, subtitle: names, venue, date); "section" '
+    '(title); "bullets" (bullets; an inner list is sub-points); "two-column" (left_title, left, right_title, right) '
+    'to compare; "stat" (stat: the number with its unit, label: what it means, bullets: up to 3 context points) for '
+    'one key number; "table" (columns, rows) for small comparisons; "process" (steps: [{"title", "text"}]) for '
+    'methods, pipelines and timelines; "figure" (figure: 1 for the first ```chart, ```diagram or ```mermaid block '
+    'earlier in your answer, or "Fig. 3 in [[note-id]]" for a paper\'s figure; caption; up to 3 bullets); "image" '
+    '(a figure across the whole slide); "quote" (quote, by); "closing" (title, subtitle). Cite sources with "cite": '
+    '"[[note-id]] p. 3". Draw the charts or diagrams the talk needs before the slides block and refer to them by '
+    "number. The app adds an agenda, references and a closing slide when a deck needs them.")
+SLIDES_EXAMPLE_RICH = (
+    '{"title": "Breathing-mode suppression by flow pulsing", "slides": ['
+    '{"layout": "title", "title": "Pulsing the anode flow tames the breathing mode", "subtitle": "Group meeting, '
+    'December 2026"},'
+    ' {"layout": "stat", "title": "Oscillation drops fourfold", "stat": "4x", "label": "smaller oscillation: 42% to '
+    '11% of the mean current", "notes": "The headline result at 18% duty.", "cite": "[[note-id]] p. 4"},'
+    ' {"layout": "process", "title": "How they tested it", "steps": [{"title": "Pulse flow", "text": "2 kHz piezo '
+    'valve"}, {"title": "Measure", "text": "current, thrust"}, {"title": "Model", "text": "0D predator-prey"}]},'
+    ' {"layout": "figure", "title": "An optimum near 18% duty", "figure": 1, "caption": "Amplitude versus duty", '
+    '"bullets": ["Rises again at 24%"]}]}')
+SLIDES_LITE = (
+    'Write a JSON outline: {"title": "...", "slides": [{"layout": "title|bullets|figure|closing", "title": "...", '
+    '"bullets": ["short point"], "notes": "what to say"}]}. Rules: 4 to 8 slides; titles say the main point; 3 to 5 '
+    'bullets each, under 10 words; a key number can start a bullet ("4x smaller oscillation"); steps of a method '
+    'can be bullets under a title with the word "process" or "steps"; figure uses "figure": 1 for the first ```chart '
+    "block earlier in your answer. Only JSON in the block. The app designs the slides and adds what a deck needs.")
+SLIDES_EXAMPLE_LITE = (
+    '{"title": "Flow pulsing", "slides": [{"layout": "title", "title": "Flow pulsing tames the breathing mode"}, '
+    '{"layout": "bullets", "title": "Oscillation drops fourfold", "bullets": ["4x smaller oscillation at 18% duty", '
+    '"Efficiency up from 51.2% to 54.8%", "Thrust unchanged at 82 mN"], "notes": "The main result."}]}')
 register(
     "slides",
     "When the user asks for slides, a talk or a presentation.",
-    'JSON: {"title": "...", "slides": [{"layout": "title|section|bullets|two-column|figure|quote|closing", '
-    '"title": "...", "bullets": ["short point"], "notes": "what to say", "cite": "[[note-id]] p. 3"}]}. '
-    'two-column uses "left" and "right" lists; figure uses "figure": 1 for the first ```chart, ```diagram or '
-    '```mermaid block earlier in your answer, and "caption"; quote uses "quote" and "by". 3 to 5 bullets of '
-    'under 12 words each. The app fills in the user\'s own PowerPoint template.',
-    '{"title": "Breathing mode", "slides": [{"layout": "title", "title": "Breathing mode", "subtitle": "Group '
-    'meeting"}, {"layout": "bullets", "title": "Key result", "bullets": ["Oscillates at 10 to 30 kHz"], '
-    '"notes": "Start with the spectrum.", "cite": "[[note-id]] p. 3"}]}',
+    SLIDES_RICH,
+    SLIDES_EXAMPLE_RICH,
+    tiers={"rich": {"how": SLIDES_RICH, "example": SLIDES_EXAMPLE_RICH},
+           "lite": {"how": SLIDES_LITE, "example": SLIDES_EXAMPLE_LITE}},
 )
 
 # --- runnable code (static/runcode.js) ---

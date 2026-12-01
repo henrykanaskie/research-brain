@@ -1,19 +1,25 @@
 /* research_brain: figures any AI agent can make (registered with static/blocks.js, drawn by static/visuals.js).
  *
- *   ```chart     a data chart as a Vega-Lite spec (JSON): bar, grouped or stacked bar, line, scatter, error bars,
- *                histogram, box plot, heatmap, log axes, facets. Drawn by Vega (static/vendor/vega) with its
- *                expression interpreter, so nothing is evaluated as code (the app's CSP allows no eval).
- *                Save SVG, Save PNG (3x, for papers and slides), Copy data (CSV).
- *   ```diagram   a flowchart or block diagram as a small JSON graph (nodes, edges, optional groups), laid out
- *                by ELK (static/vendor/elk), the layout engine used for real diagrams: layered, with
- *                right-angled edges routed around boxes and groups drawn as boxes around their members.
- *                Save SVG, Save PNG.
+ *   ```chart     a data chart. Either a SIMPLE spec the app designs ({"kind": "bar", "data": [...], "x", "y",
+ *                "error", "series", "annotations", ...}: what a small model can write reliably, expanded here into
+ *                a polished Vega-Lite figure), or a full Vega-Lite spec (capable models), which gets the same theme
+ *                and the same fixes. Drawn live by Vega (static/vendor/vega) with its expression interpreter, so
+ *                nothing is evaluated as code (the app's CSP allows no eval): hover for values, drag to zoom a line
+ *                or scatter (double-click resets), click a legend entry to pick out a series.
+ *                A timeline ({"kind": "timeline", "events": [...]}) is drawn by the app itself.
+ *                Save SVG, Save PNG (3x, paper white, column widths), Copy data (CSV).
+ *   ```diagram   a flowchart, pipeline, mechanism or architecture as a small JSON graph (nodes, edges, groups),
+ *                laid out by ELK (static/vendor/elk): layered, rounded right-angle edges, titled group panels,
+ *                icons and node kinds inferred from the labels, simple math in labels (T_e, n_i, \alpha), and a
+ *                ring layout for a cycle (a mechanism that repeats). Save SVG, Save PNG.
+ *   fromMermaid  a Mermaid flowchart, xychart or timeline (what a small model reaches for first) is read and drawn
+ *                by the renderers above instead (static/visuals.js asks), so every figure looks like one family and
+ *                a sloppy Mermaid block still becomes a good figure.
  *
- * The libraries load the first time a chart or diagram shows. Colours come from the app's theme (light or
- * dark); saved files use plain colours and fonts so they look the same wherever they're opened. A block that
- * can't be drawn throws a readable message, which static/visuals.js sends back to the AI once to fix
- * (static/blocks.js repair): that is how a small local model's mistakes get corrected.
- * Saving goes through RBBlocks.saveFile, which works in the Mac and Windows windows and in browsers.
+ * The libraries load the first time a figure shows. Colours come from the app's theme (light or dark); saved
+ * files use paper white and plain fonts so they look the same wherever they're opened. A block that can't be
+ * drawn throws a readable message, which static/visuals.js sends back to the AI once to fix (static/blocks.js
+ * repair). Saving goes through RBBlocks.saveFile, which works in the Mac and Windows windows and in browsers.
  */
 (() => {
   'use strict';
@@ -44,36 +50,433 @@
   async function loadElk() { if (!window.ELK) await script(V + 'elk/elk.bundled.js'); }
 
   // ---------------------------------------------------------------- theme
+  // Palettes chosen for print and for colour-blind readers (blue, orange, green, rose, violet, gold, teal), tuned
+  // to sit with the app's quiet colours; dark mode gets lighter versions of the same hues.
+  const PAL = {
+    light: {
+      cat: ['#3E6FA8', '#D8763A', '#3D9673', '#C24D5E', '#7D63B3', '#BF9A2D', '#2E8EA6', '#85857C'],
+      seq: ['#F2F5F9', '#D6E2EF', '#AFC7E0', '#7FA4CB', '#5482B4', '#33639A', '#1E4675', '#122E50'],
+      div: ['#A8423A', '#D98468', '#F1C9B7', '#F4F3EF', '#C2D5E9', '#7DA6CF', '#3E6FA8'],
+    },
+    dark: {
+      cat: ['#82A9D9', '#F09C63', '#6DC39E', '#E07D8C', '#AA95DB', '#E0C163', '#62C0D3', '#B5B5AC'],
+      seq: ['#1A222B', '#203247', '#294766', '#355F86', '#4878A5', '#6595C3', '#8EB6DE', '#C5DBF1'],
+      div: ['#E3806F', '#A85848', '#4F3632', '#2A2E33', '#33506F', '#5C88B9', '#8FB8E6'],
+    },
+  };
+  const FONT = 'Helvetica Neue, Helvetica, Arial, sans-serif';
   function theme(dark) {
     const cs = getComputedStyle(document.documentElement);
     const v = (name, light, darkv) => (cs.getPropertyValue(name).trim() || (dark ? darkv : light));
+    const p = dark ? PAL.dark : PAL.light;
     return {
       dark,
-      ink: v('--ink', '#15181B', '#E5E6E1'), ink2: v('--ink-2', '#61676C', '#969CA0'), rule: v('--rule', '#D5D7D1', '#2A2F34'),
-      sheet: v('--sheet', '#F7F7F4', '#171B1F'),
-      // categorical colours, readable on both backgrounds and for common colour blindness
-      cat: dark ? ['#8DA3C4', '#EC6A58', '#86B48A', '#D9A54B', '#A795CF', '#5FB7B2', '#C98FB0', '#A8A8A0']
-        : ['#4A6487', '#BD3A2C', '#4F7A55', '#A9761F', '#6B5A93', '#2E8580', '#A3577D', '#7A7A72'],
-      font: 'Helvetica Neue, Helvetica, Arial, sans-serif',
+      ink: v('--ink', '#15181B', '#E5E6E1'), ink2: v('--ink-2', '#5B6166', '#A2A8AC'), ink3: dark ? '#6E757A' : '#9AA0A4',
+      rule: v('--rule', '#D5D7D1', '#2A2F34'), grid: dark ? '#262C32' : '#E9EAE5',
+      sheet: v('--sheet', '#F7F7F4', '#171B1F'), card: dark ? '#1E2429' : '#FFFFFF',
+      cat: p.cat, seq: p.seq, div: p.div, font: FONT,
     };
   }
   /** The light theme for saved files: they go into papers and slides, which are white. */
-  const paper = () => ({ ...theme(false), ink: '#15181B', ink2: '#4A4F53', rule: '#D5D7D1', sheet: '#FFFFFF',
-    cat: ['#4A6487', '#BD3A2C', '#4F7A55', '#A9761F', '#6B5A93', '#2E8580', '#A3577D', '#7A7A72'] });
+  const paper = () => ({ ...theme(false), ink: '#15181B', ink2: '#4A5055', ink3: '#8C9296', rule: '#C9CCC5',
+    grid: '#E6E7E2', sheet: '#FFFFFF', card: '#FFFFFF', cat: PAL.light.cat, seq: PAL.light.seq, div: PAL.light.div });
 
-  // ---------------------------------------------------------------- ```chart (Vega-Lite)
   function parseJSON(src, what) {
-    const s = String(src || '').trim();
+    let s = String(src || '').trim();
+    // a fenced block inside the block, or text around the JSON (a small model's habit): keep the outermost object
+    if (!s.startsWith('{') && !s.startsWith('[')) { const a = s.indexOf('{'), b = s.lastIndexOf('}'); if (a >= 0 && b > a) s = s.slice(a, b + 1); }
     try { return JSON.parse(s); } catch (e) {
-      // a common small-model slip: trailing commas
-      try { return JSON.parse(s.replace(/,\s*([}\]])/g, '$1')); } catch { /* below */ }
+      // common slips: trailing commas, comments, single quotes, smart quotes
+      // and "..." standing in for more rows, a small model's habit ({"x": 1}, ..., {"x": 9})
+      const fixed = s.replace(/\/\/[^\n"]*$/gm, '').replace(/^\s*(\.\.\.|…)\s*,?\s*$/gm, '').replace(/,\s*(\.\.\.|…)\s*(?=[,\]}])/g, '')
+        .replace(/([}\]],)[ \t]*[^\s{\["\]}\n][^\n]*$/gm, '$1')  // a note after a row: {...}, *Cathode replaced*
+        .replace(/,\s*([}\]])/g, '$1').replace(/[“”]/g, '"').replace(/[‘’]/g, "'");
+      try { return JSON.parse(fixed); } catch { /* below */ }
+      try { return JSON.parse(fixed.replace(/'([^'\\]*)'/g, '"$1"')); } catch { /* below */ }
       throw new Error(`the ${what} is not valid JSON (${e.message})`);
     }
   }
+
+  // ---------------------------------------------------------------- reading numbers the way people write them
+  const PM = /^\s*([-+]?\d[\d,]*\.?\d*(?:e[-+]?\d+)?)\s*(?:±|\+\/-|\+-|\+\/−)\s*(\d[\d,]*\.?\d*(?:e[-+]?\d+)?)\s*([%a-zA-Zµμ/^\d]*)\s*$/i;
+  function num(v) {
+    if (typeof v === 'number') return Number.isFinite(v) ? v : null;
+    if (typeof v !== 'string') return null;
+    const s = v.trim().replace(/[\u2212\u2013]/g, '-');
+    if (!s) return null;
+    const m = /^([-+]?)\$?\s*(\d[\d,]*\.?\d*|\.\d+)(?:e([-+]?\d+))?\s*(%|[a-zA-Zµμ/]{0,6})?$/i.exec(s);
+    if (!m || (m[2].includes(',') && !/^\d{1,3}(,\d{3})+(\.\d*)?$/.test(m[2]))) return null;
+    const x = Number(m[1] + m[2].replace(/,/g, '') + (m[3] ? 'e' + m[3] : ''));
+    return Number.isFinite(x) ? x : null;
+  }
+  const MONTHS = { jan: 1, feb: 2, mar: 3, apr: 4, may: 5, jun: 6, jul: 7, aug: 8, sep: 9, sept: 9, oct: 10, nov: 11, dec: 12 };
+  /** An ISO date (YYYY-MM-DD) from what people write ("2022-03", "Mar 2023", "March 2023", "2023/03/14"), or null. */
+  function isoDate(v) {
+    if (typeof v !== 'string') return null;
+    const s = v.trim();
+    let m = /^(\d{4})[-/](\d{1,2})(?:[-/](\d{1,2}))?(?:[T ].*)?$/.exec(s);
+    if (m) return `${m[1]}-${m[2].padStart(2, '0')}-${(m[3] || '1').padStart(2, '0')}`;
+    m = /^([A-Za-z]{3,9})\.?\s+(\d{1,2},?\s+)?(\d{4})$/.exec(s);
+    if (m && MONTHS[m[1].slice(0, 4).toLowerCase()] !== undefined || (m && MONTHS[m[1].slice(0, 3).toLowerCase()])) {
+      const mo = MONTHS[m[1].slice(0, 4).toLowerCase()] || MONTHS[m[1].slice(0, 3).toLowerCase()];
+      return `${m[3]}-${String(mo).padStart(2, '0')}-${(m[2] ? parseInt(m[2], 10) : 1).toString().padStart(2, '0')}`;
+    }
+    return null;
+  }
+  const isYear = (x) => Number.isInteger(x) && x >= 1000 && x <= 2999;
+  /** relative luminance of a #rrggbb colour (0 black, 1 white) */
+  function lum(hex) {
+    const h = String(hex).replace('#', '');
+    const c = [0, 2, 4].map((i) => parseInt(h.slice(i, i + 2), 16) / 255).map((v) => (v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4));
+    return 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
+  }
+  /** where on a colour ramp (0 to 1) the background turns dark enough that white text reads better than black */
+  function darkFrom(ramp) {
+    const n = ramp.length - 1;
+    const dark = ramp.map((c) => lum(c) < 0.2);  // below about 0.2, white text has the better contrast
+    if (dark[0] && !dark[n]) { const i = dark.indexOf(false); return { at: (i - 0.5) / n, darkBelow: true }; }
+    const i = dark.indexOf(true);
+    return { at: i < 0 ? 2 : (i - 0.5) / n, darkBelow: false };
+  }
+  /** What a column holds: 'year', 'date', 'num' or 'cat'. */
+  function kindOf(rows, f) {
+    const vals = rows.map((r) => r && r[f]).filter((x) => x !== undefined && x !== null && x !== '');
+    if (!vals.length) return 'cat';
+    if (vals.every((x) => typeof x === 'number')) return vals.every(isYear) ? 'year' : 'num';
+    if (vals.every((x) => typeof x === 'string' && isoDate(x))) return 'date';
+    return 'cat';
+  }
+  /** Rows cleaned: numbers written as text become numbers, "4.1 ± 0.3" splits into the value and <field>__err,
+   *  dates become ISO dates. The fields that had an uncertainty are returned too. */
+  function cleanRows(rows) {
+    const errFields = new Set();
+    const out = rows.filter((r) => r && typeof r === 'object' && !Array.isArray(r)).map((r) => {
+      const o = {};
+      for (const [k, v] of Object.entries(r)) {
+        if (typeof v === 'string') {
+          const pm = PM.exec(v);
+          if (pm) { o[k] = Number(pm[1].replace(/,/g, '')); o[k + '__err'] = Number(pm[2].replace(/,/g, '')); errFields.add(k); continue; }
+          const n = num(v);
+          if (n !== null && !/^\d{4}[-/]\d/.test(v.trim())) { o[k] = n; continue; }
+          const d = isoDate(v);
+          o[k] = d || v;
+        } else o[k] = v;
+      }
+      return o;
+    });
+    // a column that is mostly numbers with a stray text cell keeps the text as-is; one that is all numbers is numeric
+    return { rows: out, errFields };
+  }
+  const human = (f) => String(f).replace(/__err$/, '').replace(/[_]+/g, ' ').replace(/\s+/g, ' ').trim().replace(/^./, (c) => c.toUpperCase());
+  const asField = (v) => (typeof v === 'string' ? { field: v } : v && typeof v === 'object' && v.field ? { ...v } : null);
+  const titleOf = (fs, fallback) => {
+    if (!fs) return fallback;
+    const base = fs.title != null ? String(fs.title) : human(fs.field);
+    return fs.unit && !base.includes('(') ? `${base} (${fs.unit})` : base;
+  };
+  const KINDS = {
+    bar: 'bar', bars: 'bar', column: 'bar', columns: 'bar', 'bar chart': 'bar', 'bar-chart': 'bar', vbar: 'bar',
+    hbar: 'hbar', 'horizontal bar': 'hbar', 'horizontal-bar': 'hbar', barh: 'hbar',
+    grouped: 'grouped', 'grouped bar': 'grouped', 'grouped-bar': 'grouped', clustered: 'grouped',
+    stacked: 'stacked', 'stacked bar': 'stacked', 'stacked-bar': 'stacked',
+    line: 'line', lines: 'line', 'line chart': 'line', 'time series': 'line', timeseries: 'line', 'time-series': 'line',
+    area: 'area', scatter: 'scatter', 'scatter plot': 'scatter', points: 'scatter', point: 'scatter', xy: 'scatter',
+    heatmap: 'heatmap', 'heat map': 'heatmap', matrix: 'heatmap', histogram: 'histogram', hist: 'histogram',
+    box: 'box', boxplot: 'box', 'box plot': 'box', dot: 'dot', lollipop: 'dot', timeline: 'timeline',
+    contour: 'heatmap', contourf: 'heatmap', surface: 'heatmap', '3d': 'heatmap', mesh: 'heatmap', 'color map': 'heatmap', colormap: 'heatmap', density: 'heatmap', grid: 'heatmap', imshow: 'heatmap', pcolormesh: 'heatmap',
+    'line plot': 'line', plot: 'auto', chart: 'auto', 'scatterplot': 'scatter', bubble: 'scatter', column_chart: 'bar',
+    errorbar: 'bar', 'error bar': 'bar', 'error bars': 'bar', violin: 'box', 'step': 'line', spline: 'line', curve: 'line',
+    events: 'timeline', chronology: 'timeline', 'bar-chart-horizontal': 'hbar', horizontal: 'hbar', auto: 'auto',
+  };
+  const isSimple = (s) => !!(s && typeof s === 'object' && !Array.isArray(s) && s.mark === undefined && !s.layer && !s.hconcat
+    && !s.vconcat && !s.concat && !s.facet && !s.repeat && !s.spec && (s.kind || s.chart || Array.isArray(s.data) || Array.isArray(s.events)
+      || (s.data && Array.isArray(s.data.values))));
+
+  /** A simple spec checked for the repair loop (readable messages a small model can act on). */
+  function checkSimple(s) {
+    const raw = String(s.kind || s.chart || '').toLowerCase().trim();
+    // an unknown kind (a small model's "contourf", "radar"): the app chooses one from the data instead of failing
+    const kind = KINDS[raw] || KINDS[raw.replace(/[ _-]?(chart|plot|graph)$/, '')] || 'auto';
+    if (kind === 'timeline') {
+      const ev = s.events || s.data;
+      if (!Array.isArray(ev) || !ev.length) throw new Error('a timeline needs "events": [{"date": "2003", "label": "..."}, ...]');
+      return kind;
+    }
+    const rows = Array.isArray(s.data) ? s.data : s.data && Array.isArray(s.data.values) ? s.data.values : null;
+    if (!rows || !rows.length) throw new Error('the chart has no data: add "data": [{"x": ..., "y": ...}, ...] with the numbers inline');
+    if (!rows.some((r) => r && typeof r === 'object' && !Array.isArray(r))) throw new Error('"data" must be a list of objects like {"group": "A", "value": 3}');
+    return kind;
+  }
+
+  // ---------------------------------------------------------------- the simple spec, expanded into Vega-Lite
+  /** {vl} for a Vega-Lite spec, or {timeline} for a timeline. `width` is the room the chart has. */
+  function expandSimple(s0, t, width) {
+    const s = { ...s0 };
+    let kind = checkSimple(s);
+    if (kind === 'timeline') return { timeline: s };
+    const raw = Array.isArray(s.data) ? s.data : s.data.values;
+    const { rows, errFields } = cleanRows(raw);
+    const cols = [...new Set(rows.flatMap((r) => Object.keys(r)))].filter((c) => !c.endsWith('__err'));
+    const kinds = Object.fromEntries(cols.map((c) => [c, kindOf(rows, c)]));
+    const numeric = cols.filter((c) => kinds[c] === 'num' || kinds[c] === 'year');
+    let x = asField(s.x), y = asField(s.y);
+    const series = asField(s.series || s.color || s.group || s.groupBy);
+    const value = asField(s.value || s.z || (kind === 'heatmap' ? s.color : null));
+    if (kind === 'heatmap' && value && series && value.field === series.field) series.field = null;
+    const used = new Set([x, y, series, value].filter(Boolean).map((f) => f.field));
+    if (!x) { const c = cols.find((c) => !used.has(c) && kinds[c] !== 'num') || cols.find((c) => !used.has(c)); if (c) { x = { field: c }; used.add(c); } }
+    if (!y && kind !== 'histogram') { const c = numeric.find((c) => !used.has(c)); if (c) { y = { field: c }; used.add(c); } }
+    if (!x) throw new Error('the chart needs an "x" field (a column of the data)');
+    if (kind !== 'histogram' && !y) throw new Error('the chart needs a numeric "y" field (a column of numbers in the data)');
+    for (const f of [x, y, series, value]) if (f && f.field && !cols.includes(f.field)) throw new Error(`"${f.field}" is not a column of the data (the columns are ${cols.join(', ')})`);
+    const xk = kinds[x.field], yk = y ? kinds[y.field] : 'num';
+    if (kind === 'auto') {
+      // a value per (x, y) cell, or the data a full x by y grid with another number: that is a heatmap
+      const third = numeric.find((c) => c !== x.field && c !== (y && y.field));
+      const grid = y && third && new Set(rows.map((r) => r[x.field])).size * new Set(rows.map((r) => r[y.field])).size === rows.length && rows.length >= 4;
+      kind = value || grid ? 'heatmap' : xk === 'num' && yk === 'num' ? 'scatter' : xk === 'date' || xk === 'year' ? 'line' : series ? 'grouped' : 'bar';
+    }
+    if ((kind === 'bar' || kind === 'dot') && series) kind = 'grouped';
+    // the uncertainty: a field named in "error", "<y>__err" from "4.1 ± 0.3", or a column named like one
+    let err = typeof s.error === 'string' ? s.error : s.error && s.error.field;
+    if (!err && y && errFields.has(y.field)) err = y.field + '__err';
+    if (!err && y) err = cols.find((c) => c !== y.field && /^(err(or)?|sd|std|stdev|sem|se|uncertainty|ci|sigma|±)$/i.test(c.replace(/[ _-]?(err(or)?|sd|std)$/i, (m) => m) ) && kinds[c] === 'num') || null;
+    const lo = asField(s.lo || s.low || s.lower), hi = asField(s.hi || s.high || s.upper);
+
+    const T = { tooltipFields: [] };
+    const xTitle = titleOf(x, human(x.field)), yTitle = y ? titleOf(y, human(y.field)) : 'Count';
+    const fmtY = y && y.format ? y.format : undefined;
+    const sortCats = s.sort === 'desc' || s.sort === 'descending' ? '-y' : s.sort === 'asc' || s.sort === 'ascending' ? 'y' : null;
+    const cats = [...new Set(rows.map((r) => r[x.field]))];
+    let data = rows, note = '';
+    // too many categories to read: the largest ones, sorted, and a note saying so
+    if ((kind === 'bar' || kind === 'hbar' || kind === 'dot') && cats.length > 24) {
+      data = [...rows].sort((a, b) => (b[y.field] || 0) - (a[y.field] || 0)).slice(0, 20);
+      note = `the 20 largest of ${cats.length}`;
+    }
+    const longLabels = cats.some((c) => String(c).length > 14);
+    if (kind === 'bar' && (cats.length > 10 || (longLabels && cats.length > 3))) kind = 'hbar';  // long names read across
+    const ord = { field: x.field, type: 'nominal', sort: sortCats || null, title: xTitle, axis: { labelLimit: 200 } };
+    const quant = (f, title) => ({ field: f.field, type: 'quantitative', title, ...(f.log ? { scale: { type: 'log' } } : {}),
+      axis: { ...(isYear(Number((data[0] || {})[f.field])) && kinds[f.field] === 'year' ? { format: 'd' } : {}), ...(f.format ? { format: f.format } : {}) } });
+    const xEnc = () => (xk === 'date' ? { field: x.field, type: 'temporal', title: xTitle } : xk === 'num' || xk === 'year'
+      ? { ...quant(x, xTitle), scale: { zero: false, ...(x.log ? { type: 'log' } : {}) } } : { ...ord, type: 'ordinal' });
+    const tip = (fields) => fields.filter(Boolean).map((f) => ({ field: f.field, type: f.type || 'nominal', title: f.title || human(f.field), ...(f.format ? { format: f.format } : {}) }));
+    const yTip = y ? { field: y.field, type: 'quantitative', title: yTitle, format: fmtY || ',.4~g' } : null;
+    const layers = [];
+    let enc, legend = true, params = [];
+    const nSeries = series ? new Set(data.map((r) => r[series.field])).size : 1;
+    const colorEnc = series ? { field: series.field, type: 'nominal', title: titleOf(series, human(series.field)), sort: null, legend: { orient: 'top', title: null } } : undefined;
+    const pick = series && nSeries <= 10 ? { name: 'pick', select: { type: 'point', fields: [series.field] }, bind: 'legend' } : null;
+    const fade = pick ? { opacity: { condition: { param: 'pick', value: 1, empty: true }, value: 0.18 } } : {};
+
+    if (kind === 'bar' || kind === 'hbar' || kind === 'grouped' || kind === 'stacked' || kind === 'dot') {
+      const horiz = kind === 'hbar' || (kind === 'dot');
+      const catEnc = { ...ord, axis: { labelLimit: 220, ...(horiz ? {} : { labelAngle: longLabels ? -30 : 0 }) } };
+      const valEnc = { ...quant(y, yTitle), ...(kind === 'stacked' ? { stack: 'zero' } : {}) };
+      enc = horiz ? { y: catEnc, x: valEnc } : { x: catEnc, y: valEnc };
+      if (series) { enc.color = colorEnc; if (kind !== 'stacked') enc[horiz ? 'yOffset' : 'xOffset'] = { field: series.field, sort: null }; }
+      enc.tooltip = tip([{ ...x, type: 'nominal', title: xTitle }, series && { ...series, title: titleOf(series, human(series.field)) }, yTip && { ...yTip, field: y.field, type: 'quantitative' }, err && { field: err, type: 'quantitative', title: '±' }]);
+      if (kind === 'dot') {
+        layers.push({ mark: { type: 'rule', color: t.rule, strokeWidth: 1.5 }, encoding: { y: catEnc, x: { field: y.field, type: 'quantitative' }, x2: { datum: 0 } } });
+        layers.push({ mark: { type: 'point', filled: true, size: 90, color: t.cat[0] }, encoding: { ...enc, ...fade }, ...(pick ? { params: [pick] } : {}) });
+      } else {
+        layers.push({ mark: { type: 'bar', ...(horiz ? { cornerRadiusEnd: 2 } : { cornerRadiusTopLeft: 2, cornerRadiusTopRight: 2 }), ...(series ? {} : { color: t.cat[0] }) },
+          encoding: { ...enc, ...fade }, ...(pick ? { params: [pick] } : {}) });
+      }
+      if (err) {
+        const eEnc = horiz ? { y: catEnc, x: { field: y.field, type: 'quantitative' }, xError: { field: err } }
+          : { x: catEnc, y: { field: y.field, type: 'quantitative' }, yError: { field: err } };
+        if (series && kind !== 'stacked') eEnc[horiz ? 'yOffset' : 'xOffset'] = { field: series.field, sort: null };
+        layers.push({ mark: { type: 'errorbar', ticks: { size: 7 }, thickness: 1.4, color: t.dark ? '#C9CCC8' : '#30363B' }, encoding: eEnc });
+      } else if (lo && hi) {
+        const eEnc = horiz ? { y: catEnc, x: { field: lo.field, type: 'quantitative' }, x2: { field: hi.field } }
+          : { x: catEnc, y: { field: lo.field, type: 'quantitative' }, y2: { field: hi.field } };
+        layers.push({ mark: { type: 'errorbar', ticks: { size: 7 }, thickness: 1.4, color: t.dark ? '#C9CCC8' : '#30363B' }, encoding: eEnc });
+      }
+      // the value on each bar, when there are few enough to read and nothing else is drawn there
+      if (!series && !err && !(lo && hi) && data.length <= 14 && kind !== 'dot') {
+        const fmt = fmtY || (data.every((r) => Number.isInteger(r[y.field])) ? ',d' : ',.3~g');
+        layers.push({ mark: { type: 'text', fontSize: 11, fontWeight: 600, color: t.ink2, ...(horiz ? { align: 'left', dx: 5 } : { baseline: 'bottom', dy: -4 }) },
+          encoding: { ...(horiz ? { y: catEnc, x: { field: y.field, type: 'quantitative' } } : { x: catEnc, y: { field: y.field, type: 'quantitative' } }), text: { field: y.field, format: fmt } } });
+      }
+      legend = !!series;
+    } else if (kind === 'line' || kind === 'area') {
+      enc = { x: xEnc(), y: { ...quant(y, yTitle), scale: { zero: false, ...(y.log ? { type: 'log' } : {}) } } };
+      if (series) enc.color = { ...colorEnc, legend: null };
+      const perSeries = series ? data.length / Math.max(1, nSeries) : data.length;
+      enc.tooltip = tip([{ ...x, type: xk === 'date' ? 'temporal' : xk === 'cat' ? 'nominal' : 'quantitative', title: xTitle, ...(xk === 'year' ? { format: 'd' } : xk === 'date' ? { format: '%b %Y' } : {}) }, series && { ...series, title: titleOf(series, human(series.field)) }, yTip, err && { field: err, type: 'quantitative', title: '±' }]);
+      if (err) {
+        layers.push({ transform: [{ calculate: `datum[${JSON.stringify(y.field)}] - datum[${JSON.stringify(err)}]`, as: '_lo' }, { calculate: `datum[${JSON.stringify(y.field)}] + datum[${JSON.stringify(err)}]`, as: '_hi' }],
+          mark: { type: 'area', opacity: t.dark ? 0.22 : 0.16, ...(series ? {} : { color: t.cat[0] }) }, encoding: { x: enc.x, y: { field: '_lo', type: 'quantitative' }, y2: { field: '_hi' }, ...(series ? { color: { field: series.field, legend: null, sort: null } } : {}) } });
+      } else if (lo && hi) {
+        layers.push({ mark: { type: 'area', opacity: t.dark ? 0.22 : 0.16, ...(series ? {} : { color: t.cat[0] }) }, encoding: { x: enc.x, y: { field: lo.field, type: 'quantitative' }, y2: { field: hi.field }, ...(series ? { color: { field: series.field, legend: null, sort: null } } : {}) } });
+      }
+      if (kind === 'area') layers.push({ mark: { type: 'area', opacity: t.dark ? 0.3 : 0.2, line: false, ...(series ? {} : { color: t.cat[0] }) }, encoding: { x: enc.x, y: { ...enc.y, scale: { zero: true } }, ...(series ? { color: enc.color } : {}) } });
+      params = [{ name: 'zoom', select: { type: 'interval', encodings: ['x'] }, bind: 'scales' }];
+      layers.push({ mark: { type: 'line', strokeWidth: 2.2, interpolate: s.smooth ? 'monotone' : 'linear', point: perSeries <= 30 ? { filled: true, size: 34, stroke: t.card, strokeWidth: 1 } : false, ...(series ? {} : { color: t.cat[0] }) },
+        encoding: enc, params });
+      // series named at their ends instead of a legend (the eye doesn't travel)
+      if (series && nSeries <= 8) {
+        layers.push({ transform: [{ window: [{ op: 'row_number', as: '_r' }], sort: [{ field: x.field, order: 'descending' }], groupby: [series.field] }, { filter: 'datum._r == 1' }],
+          mark: { type: 'text', align: 'left', dx: 7, fontSize: 11.5, fontWeight: 600 }, encoding: { x: enc.x, y: { field: y.field, type: 'quantitative' }, color: { field: series.field, legend: null, sort: null }, text: { field: series.field } } });
+      }
+      legend = false;
+    } else if (kind === 'scatter') {
+      if (xk !== 'num' && xk !== 'year') throw new Error(`a scatter needs a numeric "x" ("${x.field}" isn't numbers)`);
+      enc = { x: { ...quant(x, xTitle), scale: { zero: false, ...(x.log ? { type: 'log' } : {}) } }, y: { ...quant(y, yTitle), scale: { zero: false, ...(y.log ? { type: 'log' } : {}) } } };
+      if (series) enc.color = colorEnc;
+      // "size" sizes the points only when it names a column ("size": "single" is the paper column width)
+      const size = (() => { const f = asField(s.pointSize || s.size); return f && cols.includes(f.field) ? f : null; })();
+      if (size) enc.size = { field: size.field, type: 'quantitative', title: titleOf(size, human(size.field)), legend: { orient: 'right' } };
+      const label = (() => { const f = asField(s.label || s.labels); return f && cols.includes(f.field) ? f : null; })();
+      enc.tooltip = tip([label && { ...label }, series && { ...series }, { ...x, type: 'quantitative', title: xTitle }, yTip, size && { ...size, type: 'quantitative' }]);
+      params = [{ name: 'zoom', select: 'interval', bind: 'scales' }, ...(pick ? [pick] : [])];
+      if (err) layers.push({ mark: { type: 'errorbar', ticks: { size: 5 }, color: t.ink3 }, encoding: { x: enc.x, y: { field: y.field, type: 'quantitative' }, yError: { field: err } } });
+      const fit = s.fit || s.trend || s.regression;
+      if (fit) {
+        const method = { linear: 'linear', line: 'linear', true: 'linear', quadratic: 'quad', quad: 'quad', poly: 'poly', exp: 'exp', exponential: 'exp', log: 'log', pow: 'pow', power: 'pow' }[String(fit === true ? 'linear' : fit).toLowerCase()] || 'linear';
+        layers.push({ transform: [{ regression: y.field, on: x.field, method, ...(series ? { groupby: [series.field] } : {}) }],
+          mark: { type: 'line', strokeWidth: 2, strokeDash: [6, 4], ...(series ? {} : { color: t.cat[1] }) }, encoding: { x: { field: x.field, type: 'quantitative' }, y: { field: y.field, type: 'quantitative' }, ...(series ? { color: { field: series.field, legend: null, sort: null } } : {}) } });
+        if (!series) {
+          layers.push({ transform: [{ regression: y.field, on: x.field, method, params: true }, { calculate: `'fit: R² = ' + format(datum.rSquared, '.3f')`, as: '_t' }],
+            _halo: true, mark: { type: 'text', align: 'right', baseline: 'top', x: 'width', y: 4, dx: -4, fontSize: 11, color: t.cat[1], fontWeight: 600 }, encoding: { text: { field: '_t' } } });
+        }
+      }
+      layers.push({ mark: { type: 'point', filled: true, size: 64, opacity: 0.9, stroke: t.card, strokeWidth: 0.8, ...(series ? {} : { color: t.cat[0] }) }, encoding: { ...enc, ...fade }, params });
+      if (label && data.length <= 20) layers.push({ mark: { type: 'text', align: 'left', dx: 7, dy: -6, fontSize: 10.5, color: t.ink2 }, encoding: { x: enc.x, y: enc.y, text: { field: label.field } } });
+      legend = !!series;
+    } else if (kind === 'heatmap') {
+      const v = value || (() => { const c = numeric.find((c) => c !== x.field && c !== y.field) || (y && numeric.find((c) => c !== x.field)); if (!c) throw new Error('a heatmap needs a "value" field: the number in each cell'); return { field: c }; })();
+      if (v.field === y.field) { const c = cols.find((c) => c !== x.field && c !== v.field); if (!c) throw new Error('a heatmap needs "x", "y" and "value" fields'); y = { field: c }; }
+      const vals = data.map((r) => Number(r[v.field])).filter(Number.isFinite);
+      const mid = (Math.min(...vals) + Math.max(...vals)) / 2;
+      const div = s.diverging || (Math.min(...vals) < 0 && Math.max(...vals) > 0);
+      const axisOf = (f) => ({ field: f.field, type: 'ordinal', title: titleOf(f, human(f.field)), sort: kinds[f.field] === 'cat' ? null : 'ascending', axis: { labelAngle: 0, ticks: false, domain: false } });
+      enc = { x: axisOf(x), y: { ...axisOf(y), sort: kinds[y.field] === 'cat' ? null : 'descending' } };
+      const vt = titleOf(v, human(v.field));
+      const fmtV = v.format || ',.3~g';
+      layers.push({ mark: { type: 'rect', cornerRadius: 3, stroke: t.card, strokeWidth: 2 }, encoding: { ...enc,
+        color: { field: v.field, type: 'quantitative', title: vt, scale: div ? { range: t.div, domainMid: 0 } : { range: t.seq }, legend: { orient: 'right', gradientLength: 160, titleOrient: 'top' } },
+        tooltip: tip([{ ...x, type: 'nominal', title: titleOf(x, human(x.field)) }, { ...y, type: 'nominal', title: titleOf(y, human(y.field)) }, { field: v.field, type: 'quantitative', title: vt, format: fmtV }]) } });
+      const cells = new Set(data.map((r) => r[x.field])).size * new Set(data.map((r) => r[y.field])).size;
+      if (cells <= 80) {
+        // each number in black or white by its own cell's brightness (where the ramp turns dark), in either theme
+        const lo = Math.min(...vals), hi = Math.max(...vals), F_ = `datum[${JSON.stringify(v.field)}]`;
+        let test;
+        if (div) {
+          const m = Math.max(...vals.map(Math.abs)) || 1;
+          test = `abs(${F_}) > ${(m * 0.62).toFixed(6)}`;  // the diverging ramp's ends are dark in both themes
+        } else {
+          const d0 = darkFrom(t.seq), cut = lo + d0.at * (hi - lo);
+          test = d0.at > 1 ? 'false' : d0.darkBelow ? `${F_} < ${cut.toFixed(6)}` : `${F_} > ${cut.toFixed(6)}`;
+        }
+        layers.push({ mark: { type: 'text', fontSize: cells > 40 ? 10 : 11.5, fontWeight: 600 }, encoding: { ...enc, text: { field: v.field, format: fmtV },
+          color: { condition: { test, value: '#FFFFFF' }, value: '#15181B' } } });
+      }
+      legend = true;
+    } else if (kind === 'histogram') {
+      if (xk !== 'num' && xk !== 'year') throw new Error(`a histogram needs a numeric "x" ("${x.field}" isn't numbers)`);
+      enc = { x: { field: x.field, type: 'quantitative', bin: { maxbins: s.bins || 24 }, title: xTitle }, y: { aggregate: 'count', type: 'quantitative', title: 'Count' } };
+      if (series) { enc.color = colorEnc; enc.y.stack = null; }
+      layers.push({ mark: { type: 'bar', ...(series ? { opacity: 0.6 } : { color: t.cat[0] }), cornerRadiusTopLeft: 1, cornerRadiusTopRight: 1, binSpacing: 1 }, encoding: { ...enc, tooltip: [{ field: x.field, bin: true, title: xTitle }, { aggregate: 'count', title: 'Count' }] } });
+      legend = !!series;
+    } else if (kind === 'box') {
+      enc = { x: { ...ord }, y: { ...quant(y, yTitle), scale: { zero: false } } };
+      layers.push({ mark: { type: 'boxplot', extent: 1.5, size: 28, median: { color: t.card, strokeWidth: 2 }, rule: { color: t.ink2 }, outliers: { size: 18, color: t.ink2 }, ticks: false },
+        encoding: { ...enc, color: { field: (series || x).field, type: 'nominal', legend: series ? { orient: 'top', title: null } : null, sort: null } } });
+      legend = !!series;
+    }
+
+    // ---- annotations: reference lines and bands, highlighted points, all labelled
+    const anns = [].concat(s.annotations || s.annotation || s.annotate || s.marks || []);
+    // where a value sits across the x axis (0 left, 1 right): a label in the right part reads leftwards from its line
+    const xNum = (v) => (xk === 'date' ? Date.parse(isoDate(String(v)) || String(v)) : Number(num(v) ?? v));
+    const xVals = enc && enc.x && (enc.x.type === 'quantitative' || enc.x.type === 'temporal') ? data.map((r) => xNum(r[x.field])).filter(Number.isFinite) : [];
+    const xMin = Math.min(...xVals), xMax = Math.max(...xVals);
+    const frac = (v) => (xVals.length && xMax > xMin ? (xNum(v) - xMin) / (xMax - xMin) : 0);
+    const notes = [];  // annotations on a heatmap's cells: named in the subtitle, the cells outlined
+    const plotW = Math.max(160, width - 80);
+    const lines = (text, px) => {
+      const max = Math.max(10, Math.floor(px / 6.6)), out = [];
+      let cur = '';
+      for (const w of String(text).split(/\s+/)) { const n = cur ? cur + ' ' + w : w; if (cur && n.length > max) { out.push(cur); cur = w; } else cur = n; }
+      if (cur) out.push(cur);
+      return out.length > 1 ? out : out[0] || '';
+    };
+    let labY = 5;  // labels of lines and spans at the top of the plot: each one below the last (by its own lines)
+    const nextY = (txt) => { const y0 = labY; labY += (Array.isArray(txt) ? txt.length : 1) * 13 + 5; return y0; };
+    const quantX = enc && enc.x && (enc.x.type === 'quantitative' || enc.x.type === 'temporal');
+    const xAnn = (val) => (xk === 'date' ? isoDate(String(val)) || val : num(val) ?? val);
+    anns.forEach((a, i) => {
+      if (!a || typeof a !== 'object') return;
+      const lab = a.label || a.text || a.note || '';
+      const col = a.color && /^#[0-9a-f]{3,8}$/i.test(a.color) ? a.color : t.cat[(i + 1) % t.cat.length] === t.cat[0] ? t.cat[1] : t.cat[3];
+      const xv = a.x !== undefined ? a.x : a.at !== undefined && !Array.isArray(a.at) ? a.at : undefined;
+      const range = Array.isArray(a.x) ? a.x : Array.isArray(a.at) ? a.at : a.from !== undefined && a.to !== undefined ? [a.from, a.to] : null;
+      const xEncA = (f) => ({ field: f, type: enc.x.type === 'temporal' ? 'temporal' : enc.x.type === 'quantitative' ? 'quantitative' : enc.x.type });
+      if (kind === 'heatmap' && a.x !== undefined && a.y !== undefined) {
+        const like = (v, f) => { const ex = data.find((r) => String(r[f]) === String(v) || Number(r[f]) === Number(v)); return ex ? ex[f] : v; };
+        layers.push({ data: { values: [{ a: like(a.x, x.field), b: like(a.y, y.field) }] }, mark: { type: 'rect', filled: false, stroke: t.dark ? '#FFFFFF' : '#15181B', strokeWidth: 2.5, cornerRadius: 3 },
+          encoding: { x: { ...enc.x, field: 'a' }, y: { ...enc.y, field: 'b' } } });  // the heatmap's own axes, sorted the same
+        if (lab) notes.push(lab);
+        return;
+      }
+      if (range && quantX) {
+        layers.push({ data: { values: [{ a: xAnn(range[0]), b: xAnn(range[1]), l: lab }] }, mark: { type: 'rect', color: col, opacity: t.dark ? 0.14 : 0.09 }, encoding: { x: xEncA('a'), x2: { field: 'b' } } });
+        // the span's label inside it, from whichever end has the room
+        const right = frac(range[0]) > 0.5;
+        const spanPx = Math.max(90, Math.abs(frac(range[1]) - frac(range[0])) * plotW - 10);
+        const ll = lines(lab, spanPx);
+        if (lab) layers.push({ data: { values: [{ a: xAnn(right ? range[1] : range[0]), l: ll }] }, _halo: true, mark: { type: 'text', align: right ? 'right' : 'left', baseline: 'top', dx: right ? -5 : 5, y: nextY(ll), fontSize: 11, fontWeight: 600, color: col, lineHeight: 13 }, encoding: { x: xEncA('a'), text: { field: 'l' } } });
+      } else if (xv !== undefined && a.y !== undefined && quantX) {
+        layers.push({ data: { values: [{ a: xAnn(xv), b: num(a.y) ?? a.y, l: lab }] }, mark: { type: 'point', shape: 'circle', size: 220, filled: false, strokeWidth: 2, color: col }, encoding: { x: xEncA('a'), y: { field: 'b', type: 'quantitative' } } });
+        const right = frac(xv) > 0.55;
+        // a point near the top of the plot has its label below it, so it never climbs into the title
+        const ys = y ? data.map((r) => Number(r[y.field])).filter(Number.isFinite) : [];
+        const yv = Number(num(a.y) ?? a.y), high = ys.length && Math.max(...ys) > Math.min(...ys) && (yv - Math.min(...ys)) / (Math.max(...ys) - Math.min(...ys)) > 0.75;
+        if (lab) layers.push({ data: { values: [{ a: xAnn(xv), b: num(a.y) ?? a.y, l: lab }] }, _halo: true, mark: { type: 'text', align: right ? 'right' : 'left', dx: right ? -12 : 12, dy: high ? 16 : -12, fontSize: 11, fontWeight: 600, color: col, limit: Math.round(width * 0.5) }, encoding: { x: xEncA('a'), y: { field: 'b', type: 'quantitative' }, text: { field: 'l' } } });
+      } else if (xv !== undefined) {
+        layers.push({ data: { values: [{ a: xAnn(xv), l: lab }] }, mark: { type: 'rule', color: col, strokeWidth: 1.6, strokeDash: [5, 4] }, encoding: { x: xEncA('a') } });
+        const right = frac(xv) > 0.55;
+        const roomPx = (right ? frac(xv) : 1 - frac(xv)) * plotW - 10;
+        const ll = lines(lab, Math.max(80, Math.min(plotW * 0.45, roomPx)));
+        if (lab) layers.push({ data: { values: [{ a: xAnn(xv), l: ll }] }, _halo: true, mark: { type: 'text', align: right ? 'right' : 'left', baseline: 'top', dx: right ? -5 : 5, y: nextY(ll), fontSize: 11, fontWeight: 600, color: col, lineHeight: 13 }, encoding: { x: xEncA('a'), text: { field: 'l' } } });
+      } else if (a.y !== undefined) {
+        const yv = num(a.y) ?? a.y;
+        layers.push({ data: { values: [{ b: yv, l: lab }] }, mark: { type: 'rule', color: col, strokeWidth: 1.6, strokeDash: [5, 4] }, encoding: { y: { field: 'b', type: 'quantitative' } } });
+        if (lab) layers.push({ data: { values: [{ b: yv, l: lab }] }, _halo: true, mark: { type: 'text', align: 'right', baseline: 'bottom', x: 'width', dx: -2, dy: -3, fontSize: 11, fontWeight: 600, color: col }, encoding: { y: { field: 'b', type: 'quantitative' }, text: { field: 'l' } } });
+      }
+    });
+
+    // annotation labels get a halo in the background colour: legible where they cross a line, a band or a point
+    for (let i = layers.length - 1; i >= 0; i--) {
+      const l = layers[i];
+      if (!l._halo) continue;
+      delete l._halo;
+      layers.splice(i, 0, { ...l, mark: { ...l.mark, stroke: t.card, strokeWidth: 4, strokeJoin: 'round', strokeOpacity: 0.92, color: t.card } });
+    }
+    const sub = [s.subtitle, note && `(${note})`, notes.length && `Outlined: ${notes.join('; ')}`].filter(Boolean).join(' ');
+    const title = s.title ? { text: String(s.title), ...(sub ? { subtitle: sub } : {}) } : undefined;
+    const nCats = kind === 'hbar' || kind === 'dot' ? new Set(data.map((r) => r[x.field])).size : 0;
+    const vl = {
+      $schema: 'https://vega.github.io/schema/vega-lite/v6.json',
+      ...(title ? { title } : {}),
+      data: { values: data },
+      width: width,
+      height: kind === 'hbar' || kind === 'dot' ? Math.max(120, nCats * (series ? 16 * nSeries + 8 : 26)) : kind === 'heatmap' ? Math.min(360, Math.max(160, new Set(data.map((r) => r[y.field])).size * 42)) : Math.round(Math.min(340, Math.max(220, width * 0.58))),
+      layer: layers,
+      ...(legend ? {} : { config: { legend: { disable: false } } }),
+      autosize: { type: 'fit-x', contains: 'padding' },
+    };
+    return { vl };
+  }
+
+  // ---------------------------------------------------------------- full Vega-Lite specs: checked and fixed
   const MARKS = new Set(['bar', 'line', 'point', 'circle', 'square', 'area', 'rule', 'tick', 'text', 'rect', 'boxplot',
     'errorbar', 'errorband', 'arc', 'trail', 'geoshape', 'image']);
-  function checkChart(spec) {
-    if (!spec || typeof spec !== 'object' || Array.isArray(spec)) throw new Error('a chart must be one JSON object (a Vega-Lite spec)');
+  const MARK_FIX = { scatter: 'point', column: 'bar', columns: 'bar', lines: 'line', heatmap: 'rect', dots: 'point', dot: 'point', pie: 'arc', box: 'boxplot' };
+  const viewsOf = (spec) => {
     const views = [];
     const walk = (s) => {
       if (!s || typeof s !== 'object') return;
@@ -82,7 +485,41 @@
       if (s.mark !== undefined) views.push(s);
     };
     walk(spec);
-    if (!views.length) throw new Error('the chart has no "mark" (bar, line, point, area, boxplot, errorbar, …)');
+    return views;
+  };
+  /** The mistakes models make in Vega-Lite, fixed before it's checked: data given as a bare list, a mark name
+   *  from another library ("scatter", "column", "heatmap"), numbers written as text, a field's type missing. */
+  function fixVegaLite(spec) {
+    const s = spec;
+    if (Array.isArray(s.data)) s.data = { values: s.data };
+    if (!s.data && Array.isArray(s.values)) { s.data = { values: s.values }; delete s.values; }
+    for (const v of viewsOf(s)) {
+      if (Array.isArray(v.data)) v.data = { values: v.data };
+      const m = typeof v.mark === 'string' ? v.mark : v.mark && v.mark.type;
+      if (MARK_FIX[m]) { if (typeof v.mark === 'string') v.mark = MARK_FIX[m]; else v.mark.type = MARK_FIX[m]; }
+      if (m === 'histogram') { v.mark = 'bar'; const e = v.encoding || {}; if (e.x && !e.x.bin) e.x.bin = true; if (!e.y) e.y = { aggregate: 'count', type: 'quantitative' }; }
+      const rows = (v.data && Array.isArray(v.data.values) ? v.data.values : s.data && Array.isArray(s.data.values) ? s.data.values : null);
+      if (rows && v.encoding) {
+        for (const ch of ['x', 'y', 'x2', 'y2', 'color', 'size', 'theta']) {
+          const e = v.encoding[ch];
+          if (!e || typeof e !== 'object' || !e.field) continue;
+          const vals = rows.map((r) => r && r[e.field]).filter((x) => x !== undefined && x !== null && x !== '');
+          const allNum = vals.length && vals.every((x) => num(x) !== null);
+          if (allNum && (e.type === 'quantitative' || !e.type) && vals.some((x) => typeof x === 'string')) {
+            for (const r of rows) if (r && typeof r[e.field] === 'string' && num(r[e.field]) !== null) r[e.field] = num(r[e.field]);
+          }
+          if (!e.type && !e.aggregate && !e.bin && !e.timeUnit) e.type = allNum ? 'quantitative' : vals.every((x) => isoDate(String(x))) ? 'temporal' : 'nominal';
+        }
+      }
+    }
+    return s;
+  }
+  function checkChart(spec) {
+    if (!spec || typeof spec !== 'object' || Array.isArray(spec)) throw new Error('a chart must be one JSON object (a simple chart spec or a Vega-Lite spec)');
+    if (isSimple(spec)) { checkSimple(spec); return; }
+    fixVegaLite(spec);
+    const views = viewsOf(spec);
+    if (!views.length) throw new Error('the chart has no "mark" (bar, line, point, area, boxplot, errorbar, …); or write a simple spec with "kind" and "data"');
     for (const s of views) {
       const m = typeof s.mark === 'string' ? s.mark : s.mark && s.mark.type;
       if (!MARKS.has(m)) throw new Error(`"${m}" is not a mark Vega-Lite knows (use bar, line, point, area, boxplot, errorbar, rect, …)`);
@@ -94,45 +531,59 @@
     if (urls.length) throw new Error('the chart loads its data from a URL: put the numbers inline in "data": {"values": [...]}');
     if (!hasData(spec) && !views.every(hasData)) throw new Error('the chart has no data: add "data": {"values": [{...}, ...]}');
   }
+
   function chartConfig(t) {
     return {
-      background: null, padding: 6,
+      background: null, padding: { left: 4, right: 14, top: 6, bottom: 4 },
       font: t.font,
       view: { stroke: null },
-      axis: { domainColor: t.rule, tickColor: t.rule, gridColor: t.rule, gridOpacity: 0.6, labelColor: t.ink2, titleColor: t.ink,
-        labelFontSize: 11, titleFontSize: 12, titleFontWeight: 600 },
-      legend: { labelColor: t.ink2, titleColor: t.ink, labelFontSize: 11, titleFontSize: 12 },
-      title: { color: t.ink, fontSize: 14, fontWeight: 600, anchor: 'start' },
-      header: { labelColor: t.ink2, titleColor: t.ink },
+      title: { color: t.ink, fontSize: 15, fontWeight: 650, anchor: 'start', offset: 12, subtitleColor: t.ink2, subtitleFontSize: 12,
+        subtitleFontWeight: 400, subtitlePadding: 4, frame: 'bounds' },  // from the figure's left edge (wrapped to its width)
+      axis: { domainColor: t.rule, tickColor: t.rule, gridColor: t.grid, labelColor: t.ink2, titleColor: t.ink2, labelFontSize: 11,
+        titleFontSize: 11.5, titleFontWeight: 600, titlePadding: 9, labelPadding: 5, tickSize: 4, domainWidth: 1, gridWidth: 1,
+        labelOverlap: 'greedy', labelSeparation: 6, labelFlush: false },
+      axisY: { domain: false, ticks: false, gridDash: [], labelPadding: 7 },
+      axisX: { grid: false },
+      axisBand: { grid: false, ticks: false },
       axisXDiscrete: { labelAngle: 0 },  // categories read across (a spec can still set its own angle)
-      range: { category: t.cat },
+      legend: { labelColor: t.ink2, titleColor: t.ink, labelFontSize: 11, titleFontSize: 11.5, titleFontWeight: 600, symbolType: 'circle',
+        symbolSize: 80, symbolStrokeWidth: 0, rowPadding: 6, columnPadding: 14, labelLimit: 220 },
+      header: { labelColor: t.ink2, titleColor: t.ink, labelFontSize: 12, labelFontWeight: 600 },
+      range: { category: t.cat, ramp: t.seq, heatmap: t.seq, diverging: t.div, ordinal: t.seq },
       mark: { color: t.cat[0] },
-      text: { color: t.ink },
+      bar: { color: t.cat[0], continuousBandSize: 16, discreteBandSize: { band: 0.68 } },
+      line: { strokeWidth: 2.2, strokeCap: 'round', strokeJoin: 'round' },
+      point: { filled: true, size: 52 },
+      area: { opacity: 0.85 },
+      rule: { color: t.ink2 },
+      text: { color: t.ink, fontSize: 11 },
+      errorbar: { color: t.dark ? '#C9CCC8' : '#30363B', thickness: 1.4 },
+      errorband: { band: { opacity: 0.18 } },
+      boxplot: { size: 26 },
+      scale: { bandPaddingInner: 0.28, bandPaddingOuter: 0.18, bandWithNestedOffsetPaddingInner: 0.18 },
     };
   }
-  const MAX_H = 600, MAX_W = 1200;
+  const MAX_H = 640, MAX_W = 1200;
   /** A chart that stays a chart whatever the spec says: every mark is clipped to its plot (a bar chart with an
    *  axis that doesn't start at zero, e.g. years 2005-2013, drew its bars far below the axis and made the
-   *  figure 39,000 px tall), the size is capped, and year-like numbers read 2013, not 2,013. */
+   *  figure 39,000 px tall), the size is capped, year-like numbers read 2013, not 2,013, and every mark gets a
+   *  tooltip unless the spec says otherwise. */
   function tame(s) {
-    const views = [];
-    const walk = (v) => {
-      if (!v || typeof v !== 'object') return;
-      for (const k of ['layer', 'hconcat', 'vconcat', 'concat']) if (Array.isArray(v[k])) v[k].forEach(walk);
-      if (v.spec) walk(v.spec);
-      if (v.mark !== undefined) views.push(v);
-    };
-    walk(s);
+    const views = viewsOf(s);
     const rowsOf = (v) => (v.data && Array.isArray(v.data.values) ? v.data.values : s.data && Array.isArray(s.data.values) ? s.data.values : []);
     for (const v of views) {
       if (typeof v.mark === 'string') v.mark = { type: v.mark };
       if (v.mark && typeof v.mark === 'object' && v.mark.clip === undefined) v.mark.clip = true;
+      if (v.mark && v.mark.tooltip === undefined && !(v.encoding && v.encoding.tooltip) && !['text', 'rule'].includes(v.mark.type)) v.mark.tooltip = { content: 'encoding' };
       const rows = rowsOf(v);
       for (const ch of ['x', 'y', 'x2', 'y2', 'color', 'size']) {
         const e = v.encoding && v.encoding[ch];
-        if (!e || typeof e !== 'object' || !e.field || (e.type && e.type !== 'quantitative')) continue;
-        const vals = rows.map((r) => r && r[e.field]).filter((x) => x !== undefined && x !== null && x !== '');
-        if (!vals.length || !vals.every((x) => Number.isInteger(Number(x)) && Number(x) >= 1000 && Number(x) <= 2999)) continue;
+        if (!e || typeof e !== 'object' || (e.type && e.type !== 'quantitative')) continue;
+        const vals = e.field ? rows.map((r) => r && r[e.field]).filter((x) => x !== undefined && x !== null && x !== '') : [];
+        // years by their values, or by the axis's own range ("domain": [2005, 2013] on any axis, a count axis too)
+        const dom = e.scale && Array.isArray(e.scale.domain) ? e.scale.domain : null;
+        const yearly = (xs) => xs.length && xs.every((x) => Number.isInteger(Number(x)) && Number(x) >= 1000 && Number(x) <= 2999);
+        if (!yearly(vals) && !(dom && yearly(dom))) continue;
         if (ch === 'color' || ch === 'size') { if (e.legend !== null) e.legend = { format: 'd', ...(e.legend || {}) }; }
         else if (e.axis !== null) e.axis = { format: 'd', ...(e.axis || {}) };
       }
@@ -141,31 +592,894 @@
     if (typeof s.width === 'number' && s.width > MAX_W) s.width = MAX_W;
     return s;
   }
-  async function vegaView(spec, t, renderer) {
+  /** The room a figure has where it's drawn: the chat's width (or the PDF viewer's answer column). */
+  function roomWidth() {
+    const host = document.querySelector('#chat:not([hidden]) #chat-log') || document.querySelector('.am-list, .am-log, #ask-log');
+    const w = host ? host.clientWidth - 64 : Math.min(720, window.innerWidth - 80);
+    return Math.max(300, Math.min(760, Math.round(w)));
+  }
+  const PRINT = { single: 340, column: 340, one: 340, double: 700, full: 700, two: 700, wide: 860, slide: 860 };
+  /** A title or subtitle too long for the width, as lines (Vega draws a list as lines; a long one was cut off). */
+  function wrapTitle(vl, width) {
+    // measured in the title's own type (a fixed width per letter let a bold title run past the edge)
+    const lines = (text, size, weight) => {
+      const words = String(text).split(/\s+/), out = [];
+      let cur = '';
+      for (const w of words) { const next = cur ? cur + ' ' + w : w; if (cur && measure(next, size, weight) > width - 24) { out.push(cur); cur = w; } else cur = next; }
+      if (cur) out.push(cur);
+      return out.length > 1 ? out : out[0] || '';
+    };
+    if (typeof vl.title === 'string') vl.title = { text: vl.title };
+    if (vl.title && typeof vl.title === 'object') {
+      if (typeof vl.title.text === 'string') vl.title.text = lines(vl.title.text, 15, 650);
+      if (typeof vl.title.subtitle === 'string') vl.title.subtitle = lines(vl.title.subtitle, 12, 400);
+    }
+    return vl;
+  }
+  /** The Vega-Lite spec to draw (simple specs expanded), at `width`. */
+  function vlFor(spec, t, width) {
+    if (isSimple(spec)) {
+      const e = expandSimple(spec, t, width);
+      if (e.timeline) return { timeline: e.timeline };
+      return { vl: wrapTitle(e.vl, width) };
+    }
+    const s = tame(fixVegaLite(JSON.parse(JSON.stringify(spec))));
+    const single = !s.facet && !s.hconcat && !s.vconcat && !s.concat && !s.repeat;
+    if (single && (s.width === undefined || s.width === 'container' || (typeof s.width === 'number' && s.width > width))) {
+      const was = typeof s.width === 'number' ? s.width : null;
+      s.width = width; s.autosize = { type: 'fit-x', contains: 'padding' };
+      // a height the spec set for its own (wider) width shrinks with it, so the proportions stay
+      if (was && typeof s.height === 'number') s.height = Math.max(180, Math.round(s.height * Math.max(0.7, width / was)));
+    }
+    if (single && s.height === undefined) s.height = Math.round(Math.min(340, Math.max(220, width * 0.56)));
+    return { vl: wrapTitle(s, typeof s.width === 'number' ? s.width : width) };
+  }
+  async function vegaView(spec, t, renderer, width, container) {
     await loadVega();
-    const s = tame(JSON.parse(JSON.stringify(spec)));
-    if (s.width === undefined && !s.facet && !s.hconcat && !s.concat && !s.repeat) s.width = 480;
-    if (s.height === undefined && !s.facet && !s.vconcat && !s.concat && !s.repeat) s.height = 260;
+    const v = vlFor(typeof spec === 'string' ? parseJSON(spec, 'chart') : spec, t, width || 520);
+    if (v.timeline) throw new Error('a timeline is not a Vega chart');
     let vg;
     try {
-      vg = window.vegaLite.compile(s, { config: chartConfig(t) }).spec;
+      vg = window.vegaLite.compile(v.vl, { config: chartConfig(t) }).spec;
     } catch (e) { throw new Error(`Vega-Lite can't read the chart: ${e.message}`); }
     const runtime = window.vega.parse(vg, null, { ast: true });
-    const view = new window.vega.View(runtime, { expr: window.vegaInterpreter.expressionInterpreter, renderer: renderer || 'none' });
+    const view = new window.vega.View(runtime, { expr: window.vegaInterpreter.expressionInterpreter, renderer: renderer || 'none',
+      ...(container ? { container, hover: true } : {}) });
     view.logLevel(window.vega.Error);
+    if (container) view.tooltip(tooltipHandler);
     await view.runAsync();
     return view;
   }
-  function inlineValues(spec) {
-    const out = [];
-    const take = (s) => { if (s && s.data && Array.isArray(s.data.values)) out.push(s.data.values); (s && s.layer || []).forEach(take); };
-    take(spec);
-    return out[0] || null;
+
+  // ---------------------------------------------------------------- hover tooltips (one for the page)
+  let tipEl = null;
+  function tooltipHandler(handler, event, item, value) {
+    if (!tipEl) {
+      tipEl = document.createElement('div');
+      tipEl.className = 'rb-figtip';
+      tipEl.setAttribute('role', 'tooltip');
+      document.body.appendChild(tipEl);
+    }
+    if (value == null || value === '' || !event) { tipEl.hidden = true; return; }
+    const rows = typeof value === 'object' ? Object.entries(value) : [['', value]];
+    tipEl.replaceChildren(...rows.filter(([k]) => !String(k).startsWith('_')).slice(0, 8).map(([k, v]) => {
+      const r = document.createElement('div');
+      if (k) { const b = document.createElement('span'); b.className = 'k'; b.textContent = k; r.append(b); }
+      const val = document.createElement('span'); val.className = 'v';
+      val.textContent = typeof v === 'number' ? (Math.abs(v) >= 1e4 || (Math.abs(v) > 0 && Math.abs(v) < 1e-3) ? v.toPrecision(4) : String(+v.toPrecision(6))) : String(v);
+      r.append(val);
+      return r;
+    }));
+    tipEl.hidden = false;
+    const pad = 14, w = tipEl.offsetWidth, h = tipEl.offsetHeight;
+    let x = event.clientX + pad, y = event.clientY + pad;
+    if (x + w > window.innerWidth - 8) x = event.clientX - w - pad;
+    if (y + h > window.innerHeight - 8) y = event.clientY - h - pad;
+    tipEl.style.left = `${Math.max(4, x)}px`; tipEl.style.top = `${Math.max(4, y)}px`;
   }
+  document.addEventListener('scroll', () => { if (tipEl) tipEl.hidden = true; }, { passive: true, capture: true });
+
+  // ---------------------------------------------------------------- simple maths in labels (T_e, n_i, \alpha)
+  const GREEK = { alpha: 'α', beta: 'β', gamma: 'γ', delta: 'δ', epsilon: 'ε', varepsilon: 'ε', zeta: 'ζ', eta: 'η', theta: 'θ',
+    iota: 'ι', kappa: 'κ', lambda: 'λ', mu: 'μ', nu: 'ν', xi: 'ξ', pi: 'π', rho: 'ρ', sigma: 'σ', tau: 'τ', phi: 'φ', varphi: 'φ',
+    chi: 'χ', psi: 'ψ', omega: 'ω', Gamma: 'Γ', Delta: 'Δ', Theta: 'Θ', Lambda: 'Λ', Xi: 'Ξ', Pi: 'Π', Sigma: 'Σ', Phi: 'Φ',
+    Psi: 'Ψ', Omega: 'Ω', cdot: '·', times: '×', pm: '±', approx: '≈', sim: '~', le: '≤', leq: '≤', ge: '≥', geq: '≥', ne: '≠',
+    neq: '≠', to: '→', rightarrow: '→', leftarrow: '←', infty: '∞', partial: '∂', nabla: '∇', propto: '∝', degree: '°', circ: '°',
+    langle: '⟨', rangle: '⟩', hbar: 'ħ', ell: 'ℓ', sum: 'Σ', int: '∫', sqrt: '√' };
+  const SUB = '\u0001', SUP = '\u0002', END = '\u0003';
+  /** A label with simple TeX turned into text (Greek letters, symbols) and marked sub/superscripts. */
+  function texLite(s) {
+    let t = String(s == null ? '' : s);
+    const math = (m) => m
+      .replace(/\\(?:mathrm|text|mathbf|mathit|operatorname)\{([^}]*)\}/g, '$1')
+      .replace(/\\frac\{([^}]*)\}\{([^}]*)\}/g, '$1/$2')
+      .replace(/\\sqrt\{([^}]*)\}/g, '√($1)')
+      .replace(/\\([A-Za-z]+)/g, (x, w) => (GREEK[w] !== undefined ? GREEK[w] : w))
+      .replace(/_\{([^}]*)\}|_([A-Za-z0-9])/g, (x, a, b) => SUB + (a || b) + END)
+      .replace(/\^\{([^}]*)\}|\^([A-Za-z0-9+\-−])/g, (x, a, b) => SUP + (a || b) + END)
+      .replace(/[{}]/g, '');
+    t = t.replace(/\$\$?([^$]+)\$\$?/g, (x, m) => math(m));
+    t = t.replace(/\\([A-Za-z]+)/g, (x, w) => (GREEK[w] !== undefined ? GREEK[w] : x));
+    // outside $...$: only the unmistakable kind (one letter, then _ or ^ and a short index): T_e, n_i, x^2, cm^-3
+    // (a Greek letter counts as a letter, and a bracket can carry one too: ν_iz, <σv>_iz)
+    t = t.replace(/(?<![A-Za-z0-9α-ωΑ-Ω])([A-Za-zα-ωΑ-Ω])_(\{[^}]{1,6}\}|[A-Za-z0-9]{1,3})(?![A-Za-z0-9_])/g, (x, a, b) => a + SUB + b.replace(/[{}]/g, '') + END);
+    t = t.replace(/([)\]>])_(\{[^}]{1,6}\}|[A-Za-z0-9]{1,3})(?![A-Za-z0-9_])/g, (x, a, b) => a + SUB + b.replace(/[{}]/g, '') + END);
+    t = t.replace(/([A-Za-z0-9)])\^(\{[^}]{1,6}\}|[-−+]?[0-9]{1,2}|[A-Za-z])(?![A-Za-z0-9])/g, (x, a, b) => a + SUP + b.replace(/[{}]/g, '') + END);
+    return t;
+  }
+  const plainOf = (s) => String(s).replace(/[\u0001\u0002\u0003]/g, '');
+
+  // ---------------------------------------------------------------- ```diagram (a JSON graph, laid out by ELK)
+  const SHAPES = new Set(['box', 'round', 'diamond', 'circle', 'note', 'data', 'database', 'start', 'end', 'pill', 'hexagon']);
+  const SHAPE_FIX = { rect: 'box', rectangle: 'box', process: 'box', rounded: 'round', stadium: 'pill', decision: 'diamond',
+    rhombus: 'diamond', cylinder: 'database', db: 'database', storage: 'database', parallelogram: 'data', input: 'data',
+    output: 'data', ellipse: 'circle', oval: 'round', terminal: 'pill', document: 'note', doc: 'note', hex: 'hexagon' };
+  function normalizeDiagram(d) {
+    if (Array.isArray(d)) d = { nodes: d };
+    if (!d.nodes && Array.isArray(d.steps)) d.nodes = d.steps;
+    if (!d.edges && Array.isArray(d.links)) d.edges = d.links;
+    if (!d.edges && Array.isArray(d.connections)) d.edges = d.connections;
+    if (Array.isArray(d.nodes)) {
+      d.nodes = d.nodes.map((n, i) => (typeof n === 'string' ? { id: n, label: n } : n && n.id === undefined && (n.label || n.name) ? { ...n, id: n.name || n.label || `n${i}` } : n));
+      for (const n of d.nodes) {
+        if (n && n.label === undefined && n.name !== undefined) n.label = n.name;
+        if (n && n.shape && !SHAPES.has(n.shape) && SHAPE_FIX[String(n.shape).toLowerCase()]) n.shape = SHAPE_FIX[String(n.shape).toLowerCase()];
+        if (n && n.sublabel !== undefined && n.sub === undefined) n.sub = n.sublabel;
+        if (n && n.subtitle !== undefined && n.sub === undefined) n.sub = n.subtitle;
+        if (n && n.description !== undefined && n.sub === undefined && String(n.description).length < 60) n.sub = n.description;
+      }
+    }
+    if (Array.isArray(d.edges)) {
+      d.edges = d.edges.map((e) => (Array.isArray(e) ? { from: e[0], to: e[1], label: e[2] } : e && e.from === undefined && e.source !== undefined ? { ...e, from: e.source, to: e.target } : e));
+    }
+    // a group with the same id as a node (a small model names the "Data" group and a "Data" node alike): the group
+    // gets its own id, and nodes that belong to it follow
+    if (Array.isArray(d.groups) && Array.isArray(d.nodes)) {
+      const nodeIds = new Set(d.nodes.filter(Boolean).map((n) => String(n.id)));
+      for (const g of d.groups) {
+        if (!g || !nodeIds.has(String(g.id))) continue;
+        const old = String(g.id), nu = old + ' (group)';
+        g.id = nu;
+        for (const n of d.nodes) if (n && n.group !== undefined && String(n.group) === old && String(n.id) !== old) n.group = nu;
+      }
+    }
+    // nodes listed inside a group ({"groups": [{"id", "label", "nodes": [...]}]}) as well as the other way round
+    if (Array.isArray(d.groups)) {
+      for (const g of d.groups) {
+        const ms = g && (g.nodes || g.members || g.children);
+        if (Array.isArray(ms)) for (const m of ms) { const n = d.nodes && d.nodes.find((x) => x && String(x.id) === String(typeof m === 'object' ? m.id : m)); if (n && n.group === undefined) n.group = g.id; }
+      }
+    }
+    return d;
+  }
+  function checkDiagram(d) {
+    if (!d || typeof d !== 'object' || Array.isArray(d)) throw new Error('a diagram must be one JSON object with "nodes" and "edges"');
+    if (!Array.isArray(d.nodes) || !d.nodes.length) throw new Error('the diagram has no "nodes": add "nodes": [{"id": "a", "label": "..."}]');
+    const ids = new Set();
+    const groups = new Set((Array.isArray(d.groups) ? d.groups : []).map((g) => g && String(g.id)));
+    for (const n of d.nodes) {
+      if (!n || n.id === undefined || n.id === null || n.id === '') throw new Error('every node needs an "id"');
+      const id = String(n.id);
+      if (ids.has(id) || groups.has(id)) throw new Error(`the id "${id}" is used twice`);
+      ids.add(id);
+      if (n.shape && !SHAPES.has(n.shape)) throw new Error(`"${n.shape}" is not a shape (use ${[...SHAPES].join(', ')})`);
+      if (n.group !== undefined && n.group !== null && !groups.has(String(n.group))) throw new Error(`node "${id}" is in group "${n.group}", which isn't in "groups"`);
+    }
+    if (d.edges !== undefined && !Array.isArray(d.edges)) throw new Error('"edges" must be a list');
+    for (const e of Array.isArray(d.edges) ? d.edges : []) {
+      if (!e || !ids.has(String(e.from)) || !ids.has(String(e.to))) {
+        throw new Error(`an edge goes from "${e && e.from}" to "${e && e.to}", but ${!ids.has(String(e && e.from)) ? `"${e && e.from}"` : `"${e && e.to}"`} is not a node id`);
+      }
+    }
+  }
+
+  // icons, 20x20, drawn with strokes in the node's colour (made for this app)
+  const ICONS = {
+    database: 'M4 5c0-1.4 2.7-2.5 6-2.5s6 1.1 6 2.5-2.7 2.5-6 2.5S4 6.4 4 5zm0 0v10c0 1.4 2.7 2.5 6 2.5s6-1.1 6-2.5V5M4 10c0 1.4 2.7 2.5 6 2.5s6-1.1 6-2.5',
+    gear: 'M10 7a3 3 0 1 0 0 6 3 3 0 0 0 0-6zm0-4.5v2.2m0 10.6v2.2M2.5 10h2.2m10.6 0h2.2M4.7 4.7l1.6 1.6m7.4 7.4 1.6 1.6m0-10.6-1.6 1.6m-7.4 7.4-1.6 1.6',
+    chart: 'M3 16.5h14M5.5 14V9.5m4 4.5V5.5m4 8.5v-6',
+    doc: 'M5.5 2.5h6l3.5 3.5v11.5h-9.5zM11.5 2.5V6H15M8 10h5M8 13h5',
+    person: 'M10 9.5a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM4 17c.8-3.2 3.2-5 6-5s5.2 1.8 6 5',
+    sensor: 'M10 11.5a1.5 1.5 0 1 0 0-3 1.5 1.5 0 0 0 0 3zM6.5 6.5a5 5 0 0 0 0 7m7-7a5 5 0 0 1 0 7M4 4a8.5 8.5 0 0 0 0 12m12-12a8.5 8.5 0 0 1 0 12',
+    model: 'M4.5 6a1.5 1.5 0 1 0 0-.1M4.5 14a1.5 1.5 0 1 0 0-.1M10 3.5a1.5 1.5 0 1 0 0-.1M10 10a1.5 1.5 0 1 0 0-.1M10 16.5a1.5 1.5 0 1 0 0-.1M15.5 10a1.5 1.5 0 1 0 0-.1M6 6l2.6-1.6M6 6.6l2.7 2.6M6 13.4l2.7-2.6M6 14l2.6 1.6M11.5 4.6l2.8 4.3M11.5 10h2.5M11.5 15.4l2.8-4.3',
+    cpu: 'M6 6h8v8H6zM8.5 8.5h3v3h-3zM8 3v3m4-3v3M8 14v3m4-3v3M3 8h3m-3 4h3m8-4h3m-3 4h3',
+    flask: 'M8 2.5h4M8.5 2.5v5L4 15.5c-.5 1 .2 2 1.3 2h9.4c1.1 0 1.8-1 1.3-2l-4.5-8v-5M6 12h8',
+    sliders: 'M4 5h12M4 10h12M4 15h12M7 3.5v3m6 2v3M9 13.5v3',
+    target: 'M10 17.5a7.5 7.5 0 1 0 0-15 7.5 7.5 0 0 0 0 15zm0-4a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7zm0-3.4v-.2',
+    cloud: 'M6 15.5h8.5a3.5 3.5 0 0 0 .4-7A5 5 0 0 0 5.2 9 3.3 3.3 0 0 0 6 15.5z',
+    check: 'M4 10.5l4 4 8-9',
+    alert: 'M10 3l8 14H2zM10 8.5v4m0 2.2v.1',
+    bolt: 'M11 2.5 4.5 11h5l-1 6.5L15.5 9h-5z',
+    clock: 'M10 17.5a7.5 7.5 0 1 0 0-15 7.5 7.5 0 0 0 0 15zM10 6v4l2.5 2',
+    atom: 'M10 11a1 1 0 1 0 0-2 1 1 0 0 0 0 2zM10 17.5c1.9 0 3.5-3.4 3.5-7.5S11.9 2.5 10 2.5 6.5 5.9 6.5 10s1.6 7.5 3.5 7.5zM3.5 6.3c1-1.6 4.7-1.3 8.2.7s5.8 5.2 4.8 6.8-4.7 1.3-8.2-.7S2.5 7.9 3.5 6.3z',
+    wave: 'M2.5 10c1.2-3 2.5-3 3.7 0s2.5 3 3.8 0 2.5-3 3.7 0 2.5 3 3.8 0',
+    code: 'M7 6 3 10l4 4m6-8 4 4-4 4m-2-10-2 12',
+    folder: 'M2.5 5.5h5l1.5 2h8.5v9h-15z',
+    filter: 'M3 4h14l-5.5 6.5V16l-3 1.5v-7z',
+  };
+  const ICON_WORDS = [
+    [/\b(data ?base|dataset|data set|database|archive|records|repository|library|store|storage|catalog)/i, 'database'],
+    [/\b(simulat|pic\b|cfd|solver|monte carlo|numerical|kinetic code|code run)/i, 'cpu'],
+    [/\b(neural|network|deep|machine learning|\bml\b|surrogate|regress|classif|transformer|train)/i, 'model'],
+    [/\b(sensor|probe|measur|diagnos|camera|detector|spectrom|oscilloscope|acquisition|instrument)/i, 'sensor'],
+    [/\b(filter|denois|smooth)/i, 'filter'],
+    [/\b(fit|fitting|process|transform|extract|clean|comput|calculat|analy|estimat|feature|preprocess|pipeline|integrat)/i, 'gear'],
+    [/\b(compar|plot|chart|visuali|result|evaluat|metric|valid|benchmark|score)/i, 'chart'],
+    [/\b(paper|report|document|publish|manuscript|write|notes?\b|reference)/i, 'doc'],
+    [/\b(user|person|operator|student|team|researcher|people|reviewer|human)/i, 'person'],
+    [/\b(optimi|design|tune|tuning|target|objective|goal)/i, 'target'],
+    [/\b(control|real-time|realtime|controller|feedback|actuat|setting)/i, 'sliders'],
+    [/\b(uncertain|risk|error|warning|fail|instab)/i, 'alert'],
+    [/\b(experiment|lab\b|laboratory|test|chamber|sample)/i, 'flask'],
+    [/\b(ion|electron|neutral|plasma|atom|particle|molecul|collision|ioniz)/i, 'atom'],
+    [/\b(oscillat|wave|frequency|mode|spectrum|signal|vibrat)/i, 'wave'],
+    [/\b(power|energy|voltage|current|discharge|field|accelerat|thrust)/i, 'bolt'],
+    [/\b(time|delay|period|schedule|cycle)/i, 'clock'],
+    [/\b(cloud|server|deploy|api|service)/i, 'cloud'],
+    [/\b(code|script|software|program|implement)/i, 'code'],
+    [/\b(done|success|accept|pass|ok\b|output|final)/i, 'check'],
+  ];
+  function iconFor(n) {
+    if (n.icon === false || n.icon === 'none') return null;
+    if (n.icon && ICONS[n.icon]) return n.icon;
+    const text = `${n.label || ''} ${n.sub || ''}`;
+    for (const [re, ic] of ICON_WORDS) if (re.test(text)) return ic;
+    return null;
+  }
+
+  let measureCtx = null;
+  const NF = 13, NL = 17, SF = 11.5, SL = 15;  // label and subtitle font sizes and line heights
+  function measure(text, size, weight) {
+    measureCtx = measureCtx || document.createElement('canvas').getContext('2d');
+    measureCtx.font = `${weight || 400} ${size}px ${FONT}`;
+    // a sub/superscript is drawn smaller
+    let w = 0;
+    let small = false;
+    for (const part of String(text).split(/([\u0001\u0002\u0003])/)) {
+      if (part === SUB || part === SUP) { small = true; continue; }
+      if (part === END) { small = false; continue; }
+      w += measureCtx.measureText(part).width * (small ? 0.75 : 1);
+    }
+    return w;
+  }
+  function wrap(text, max, size = NF, weight = 600, lh = NL) {
+    const lines = [];
+    for (const para of String(text == null ? '' : text).split(/\n|<br\s*\/?>/i)) {
+      let cur = '';
+      for (const w of para.split(/\s+/).filter(Boolean)) {
+        const next = cur ? cur + ' ' + w : w;
+        if (cur && measure(next, size, weight) > max) { lines.push(cur); cur = w; } else cur = next;
+      }
+      lines.push(cur);
+    }
+    const width = Math.max(0, ...lines.map((l) => measure(l, size, weight)));
+    return { lines, width, height: lines.length * lh, size, weight, lh };
+  }
+  const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+  /** One line of a label as SVG tspans, its sub and superscripts lowered and raised. */
+  function spans(line, size) {
+    let out = '', shift = 0;
+    for (const part of String(line).split(/([\u0001\u0002\u0003])/)) {
+      if (part === SUB) { out += `<tspan dy="${(size * 0.28).toFixed(1)}" font-size="${(size * 0.75).toFixed(1)}">`; shift = size * 0.28; continue; }
+      if (part === SUP) { out += `<tspan dy="${(-size * 0.4).toFixed(1)}" font-size="${(size * 0.75).toFixed(1)}">`; shift = -size * 0.4; continue; }
+      if (part === END) { out += `</tspan><tspan dy="${(-shift).toFixed(1)}">\u200B</tspan>`; shift = 0; continue; }
+      out += esc(part);
+    }
+    return out;
+  }
+  function textBlock(x, y, tl, color, t, anchor = 'middle') {
+    return tl.lines.map((l, i) => `<text x="${x.toFixed(1)}" y="${(y + i * tl.lh).toFixed(1)}" text-anchor="${anchor}" font-family="${t.font}" font-size="${tl.size}" font-weight="${tl.weight}" fill="${color}">${spans(l, tl.size)}</text>`).join('');
+  }
+  /** a colour mixed with the background: tints for fills */
+  function mix(hex, bg, a) {
+    const p = (h) => { h = h.replace('#', ''); if (h.length === 3) h = h.split('').map((c) => c + c).join(''); return [0, 2, 4].map((i) => parseInt(h.slice(i, i + 2), 16)); };
+    const c = p(hex), b = p(bg);
+    return '#' + c.map((v, i) => Math.round(v * a + b[i] * (1 - a)).toString(16).padStart(2, '0')).join('');
+  }
+
+  /** Roles, shapes and colours the model didn't give, inferred from the graph: a question is a decision, a node
+   *  nothing leads into starts the flow, one that leads nowhere ends it. */
+  function enrich(d) {
+    const ins = new Map(), outs = new Map();
+    for (const e of d.edges || []) { outs.set(String(e.from), (outs.get(String(e.from)) || 0) + 1); ins.set(String(e.to), (ins.get(String(e.to)) || 0) + 1); }
+    const nodes = d.nodes.map((n) => {
+      const m = { ...n, _label: texLite(n.label != null ? n.label : n.id), _sub: n.sub != null && n.sub !== '' ? texLite(n.sub) : '' };
+      if (!m.shape) {
+        const lab = String(n.label || '');
+        if (/\?\s*$/.test(lab) || /^(is|are|does|do|can|should|if|whether)\b/i.test(lab)) m.shape = 'diamond';
+        else if (/\b(data ?base|dataset|archive|repository|storage)\b/i.test(lab)) m.shape = 'database';
+      }
+      m._icon = m.shape === 'diamond' ? null : iconFor(n);
+      m._role = !ins.get(String(n.id)) && outs.get(String(n.id)) ? 'start' : !outs.get(String(n.id)) && ins.get(String(n.id)) ? 'end' : 'mid';
+      return m;
+    });
+    return { ...d, nodes };
+  }
+
+  /** A cycle (every node has one way in and one way out, all in one loop): drawn as a ring, which is what it is. */
+  function isCycle(d) {
+    if (d.layout === 'cycle' || d.layout === 'ring' || d.layout === 'circle') return true;
+    if (d.layout || !d.edges || d.nodes.length < 3 || d.nodes.length > 9 || d.edges.length !== d.nodes.length) return false;
+    const next = new Map();
+    for (const e of d.edges) { if (next.has(String(e.from))) return false; next.set(String(e.from), String(e.to)); }
+    let cur = String(d.nodes[0].id), seen = 0;
+    const visited = new Set();
+    while (!visited.has(cur)) { visited.add(cur); cur = next.get(cur); seen++; if (cur === undefined) return false; }
+    return seen === d.nodes.length && cur === String(d.nodes[0].id);
+  }
+  /** The ring order: following the edges from the first node. */
+  function ringOrder(d) {
+    const next = new Map(d.edges.map((e) => [String(e.from), String(e.to)]));
+    const byId = new Map(d.nodes.map((n) => [String(n.id), n]));
+    const out = [], seen = new Set();
+    let cur = String(d.nodes[0].id);
+    while (cur !== undefined && !seen.has(cur) && byId.has(cur)) { out.push(byId.get(cur)); seen.add(cur); cur = next.get(cur); }
+    for (const n of d.nodes) if (!seen.has(String(n.id))) out.push(n);
+    return out;
+  }
+
+  function nodeBox(n, narrow) {
+    const shape = n.shape || 'box';
+    const iconW = n._icon ? 26 : 0;
+    const max = shape === 'diamond' ? 130 : narrow ? 128 : 176;
+    const tl = wrap(n._label, max, NF, 600, NL);
+    const sl = n._sub ? wrap(n._sub, Math.max(max, tl.width), SF, 400, SL) : null;
+    const textW = Math.max(tl.width, sl ? sl.width : 0), textH = tl.height + (sl ? sl.height + 3 : 0);
+    let w = Math.max(118, textW + 32 + iconW), h = Math.max(44, textH + 22);
+    if (shape === 'diamond') { w = Math.max(120, textW * 1.55 + 34); h = Math.max(70, textH * 1.75 + 26); }
+    if (shape === 'circle') { const s = Math.max(w * 0.86, h, 64); w = s; h = s; }
+    if (shape === 'database') h += 12;
+    return { w, h, tl, sl, iconW };
+  }
+
+  async function layoutDiagram(d) {
+    await loadElk();
+    const dir = { right: 'RIGHT', left: 'LEFT', down: 'DOWN', up: 'UP', lr: 'RIGHT', td: 'DOWN', tb: 'DOWN' }[String(d.direction || 'down').toLowerCase()] || 'DOWN';
+    const mk = (n) => {
+      const b = nodeBox(n);
+      return { id: String(n.id), width: b.w, height: b.h, _n: n, _b: b };
+    };
+    const groups = (Array.isArray(d.groups) ? d.groups : []).map((g) => ({ id: String(g.id), _g: g, children: [],
+      layoutOptions: { 'elk.padding': '[top=40,left=18,bottom=18,right=18]' } }));
+    const byGroup = new Map(groups.map((g) => [g.id, g]));
+    const top = [];
+    for (const n of d.nodes) {
+      const node = mk(n);
+      if (n.group === undefined || n.group === null || !byGroup.has(String(n.group))) { top.push(node); continue; }
+      const g = byGroup.get(String(n.group));
+      if (!top.includes(g)) top.push(g);
+      g.children.push(node);
+    }
+    // a group with nothing in it says nothing: left out (a small model declares groups it never fills)
+    const edges = (d.edges || []).map((e, i) => {
+      const edge = { id: 'e' + i, sources: [String(e.from)], targets: [String(e.to)], _e: e };
+      if (e.label) { const t = wrap(texLite(e.label), 150, 11, 500, 14); edge.labels = [{ text: String(e.label), width: t.width + 14, height: t.height + 6, _t: t }]; }
+      return edge;
+    });
+    const graph = { id: 'root', children: top, edges, layoutOptions: {
+      'elk.algorithm': 'layered', 'elk.direction': dir, 'elk.edgeRouting': 'ORTHOGONAL',
+      'elk.hierarchyHandling': 'INCLUDE_CHILDREN', 'elk.layered.spacing.nodeNodeBetweenLayers': '52',
+      'elk.spacing.nodeNode': '34', 'elk.spacing.edgeLabel': '6', 'elk.layered.nodePlacement.strategy': 'BRANDES_KOEPF',
+      'elk.edgeLabels.inline': 'false', 'elk.spacing.edgeNode': '22', 'elk.spacing.edgeEdge': '14',
+      'elk.layered.spacing.edgeNodeBetweenLayers': '22', 'elk.spacing.componentComponent': '40',
+      // a loop back ("no, try again") is drawn as the loop, not as the first step: the order the nodes and
+      // edges were written in is the order of the flow
+      'elk.layered.cycleBreaking.strategy': 'MODEL_ORDER', 'elk.layered.considerModelOrder.strategy': 'NODES_AND_EDGES',
+      // every edge's points (and its labels) in the diagram's own coordinates, wherever ELK keeps the edge
+      'elk.json.edgeCoords': 'ROOT' } };
+    const elk = new window.ELK();
+    try { return await elk.layout(graph); } catch (e) { throw new Error(`the diagram couldn't be laid out: ${e.message || e}`); }
+  }
+
+  /** an orthogonal route with its corners rounded */
+  function roundedPath(pts, r = 9) {
+    if (pts.length < 2) return '';
+    let d = `M${pts[0].x.toFixed(1)},${pts[0].y.toFixed(1)}`;
+    for (let i = 1; i < pts.length - 1; i++) {
+      const p = pts[i - 1], c = pts[i], n = pts[i + 1];
+      const d1 = Math.hypot(c.x - p.x, c.y - p.y), d2 = Math.hypot(n.x - c.x, n.y - c.y);
+      const k = Math.min(r, d1 / 2, d2 / 2);
+      const a = { x: c.x - ((c.x - p.x) / (d1 || 1)) * k, y: c.y - ((c.y - p.y) / (d1 || 1)) * k };
+      const b = { x: c.x + ((n.x - c.x) / (d2 || 1)) * k, y: c.y + ((n.y - c.y) / (d2 || 1)) * k };
+      d += ` L${a.x.toFixed(1)},${a.y.toFixed(1)} Q${c.x.toFixed(1)},${c.y.toFixed(1)} ${b.x.toFixed(1)},${b.y.toFixed(1)}`;
+    }
+    const last = pts[pts.length - 1];
+    return d + ` L${last.x.toFixed(1)},${last.y.toFixed(1)}`;
+  }
+
+  function colorsFor(d, t) {
+    const groupColor = new Map();
+    (Array.isArray(d.groups) ? d.groups : []).forEach((g, i) => {
+      const c = g.color && /^#[0-9a-f]{3,8}$/i.test(g.color) ? g.color : t.cat[i % (t.cat.length - 1)];
+      groupColor.set(String(g.id), c);
+    });
+    return (n) => {
+      if (n.color && /^#[0-9a-f]{3,8}$/i.test(n.color)) return n.color;
+      if (n.group !== undefined && groupColor.has(String(n.group))) return groupColor.get(String(n.group));
+      if (n.shape === 'diamond') return t.cat[5];
+      if (n.shape === 'note') return t.ink3;
+      return t.cat[0];
+    };
+  }
+
+  /** One node, drawn at (x, y) with its box size. */
+  function drawNode(n, x, y, w, h, b, col, t, out) {
+    const bg = t.card;
+    const fill = n.emphasis || n.style === 'emphasis' ? col : mix(col, bg, t.dark ? 0.2 : 0.09);
+    const stroke = mix(col, bg, t.dark ? 0.75 : 0.62);
+    const textCol = n.emphasis || n.style === 'emphasis' ? (t.dark ? '#10151A' : '#FFFFFF') : t.ink;
+    const subCol = n.emphasis || n.style === 'emphasis' ? textCol : t.ink2;
+    const cx = x + w / 2, cy = y + h / 2;
+    const shape = n.shape || 'box';
+    const common = `data-node="${esc(String(n.id))}" fill="${fill}" stroke="${stroke}" stroke-width="1.3"${t.dark ? '' : ' filter="url(#rb-shadow)"'}`;
+    if (shape === 'diamond') out.push(`<polygon points="${cx},${y} ${x + w},${cy} ${cx},${y + h} ${x},${cy}" ${common} stroke-linejoin="round"/>`);
+    else if (shape === 'circle') out.push(`<circle cx="${cx}" cy="${cy}" r="${w / 2}" ${common}/>`);
+    else if (shape === 'round' || shape === 'pill' || shape === 'start' || shape === 'end') out.push(`<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="${h / 2}" ${common}/>`);
+    else if (shape === 'data') out.push(`<polygon points="${x + 12},${y} ${x + w},${y} ${x + w - 12},${y + h} ${x},${y + h}" ${common} stroke-linejoin="round"/>`);
+    else if (shape === 'hexagon') out.push(`<polygon points="${x + 14},${y} ${x + w - 14},${y} ${x + w},${cy} ${x + w - 14},${y + h} ${x + 14},${y + h} ${x},${cy}" ${common} stroke-linejoin="round"/>`);
+    else if (shape === 'database') {
+      const ry = 7;
+      out.push(`<path d="M${x},${y + ry} A${w / 2},${ry} 0 0 1 ${x + w},${y + ry} V${y + h - ry} A${w / 2},${ry} 0 0 1 ${x},${y + h - ry} Z" ${common}/>`);
+      out.push(`<path d="M${x},${y + ry} A${w / 2},${ry} 0 0 0 ${x + w},${y + ry}" fill="none" stroke="${stroke}" stroke-width="1.3"/>`);
+    } else if (shape === 'note') out.push(`<path d="M${x},${y} H${x + w - 14} L${x + w},${y + 14} V${y + h} H${x} Z" ${common.replace(fill, mix(t.cat[5], bg, t.dark ? 0.14 : 0.08))}/><path d="M${x + w - 14},${y} V${y + 14} H${x + w}" fill="none" stroke="${stroke}" stroke-width="1.1"/>`);
+    else out.push(`<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="9" ${common}/>`);
+    // contents: icon on the left, label (and a smaller second line) beside it
+    const textH = b.tl.height + (b.sl ? b.sl.height + 3 : 0);
+    const iconX = x + 14, textCx = b.iconW ? cx + b.iconW / 2 - 4 : cx;
+    if (n._icon) {
+      const ic = n.emphasis || n.style === 'emphasis' ? textCol : col;
+      out.push(`<g transform="translate(${(iconX).toFixed(1)},${(cy - 9).toFixed(1)}) scale(0.9)"><path d="${ICONS[n._icon]}" fill="none" stroke="${ic}" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></g>`);
+    }
+    let ty = cy - textH / 2 + NF - 2 + (shape === 'database' ? 5 : 0);
+    out.push(textBlock(textCx, ty, b.tl, textCol, t));
+    if (b.sl) out.push(textBlock(textCx, ty + b.tl.height + 3, b.sl, subCol, t));
+  }
+
+  function svgFrame(W, H, t, inner, title) {
+    const shadow = `<filter id="rb-shadow" x="-10%" y="-10%" width="120%" height="130%"><feDropShadow dx="0" dy="1" stdDeviation="1.2" flood-color="#000" flood-opacity="0.08"/></filter>`;
+    const arrow = (id, c) => `<marker id="${id}" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7.5" markerHeight="7.5" orient="auto-start-reverse"><path d="M1,1.2 L9,5 L1,8.8 Q2.6,5 1,1.2 z" fill="${c}"/></marker>`;
+    return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" role="img">${title ? `<title>${esc(title)}</title>` : ''}`
+      + `<defs>${shadow}${arrow('rb-arrow', t.ink2)}${arrow('rb-arrow-em', t.cat[1])}</defs>${inner}</svg>`;
+  }
+  function edgeAttrs(src, t) {
+    const em = src.style === 'emphasis' || src.style === 'bold' || src.emphasis;
+    const col = em ? t.cat[1] : t.ink2;
+    const dash = src.style === 'dashed' ? ' stroke-dasharray="6 5"' : src.style === 'dotted' ? ' stroke-dasharray="1.5 4" stroke-linecap="round"' : '';
+    return { col, attrs: `fill="none" stroke="${col}" stroke-width="${em ? 2.4 : 1.5}"${dash}${src.arrow === false ? '' : ` marker-end="url(#${em ? 'rb-arrow-em' : 'rb-arrow'})"`}` };
+  }
+  function labelPill(cx, cy, l, t, out) {
+    const w = l.width, h = l.height;
+    out.push(`<rect x="${(cx - w / 2).toFixed(1)}" y="${(cy - h / 2).toFixed(1)}" width="${w.toFixed(1)}" height="${h.toFixed(1)}" rx="${(h / 2).toFixed(1)}" fill="${t.card}" stroke="${t.rule}" stroke-width="1"/>`);
+    out.push(textBlock(cx, cy - h / 2 + 3 + 11, l._t, t.ink2, t));
+  }
+  function legendRows(d, t, color) {
+    const items = Array.isArray(d.legend) ? d.legend : [];
+    return items.map((it, i) => {
+      if (typeof it === 'string') return { label: it, color: t.cat[i % t.cat.length] };
+      const g = it.group !== undefined && (d.groups || []).find((x) => String(x.id) === String(it.group));
+      return { label: it.label || (g && g.label) || '', color: it.color && /^#[0-9a-f]{3,8}$/i.test(it.color) ? it.color : g ? color({ group: g.id }) : t.cat[i % t.cat.length], style: it.style };
+    }).filter((x) => x.label);
+  }
+  function drawLegend(rows, x, y, t, out) {
+    let cx = x;
+    for (const r of rows) {
+      const tl = wrap(texLite(r.label), 200, 11.5, 500, 15);
+      if (r.style) out.push(`<line x1="${cx}" y1="${y}" x2="${cx + 22}" y2="${y}" ${edgeAttrs({ style: r.style }, t).attrs.replace(/marker-end="[^"]*"/, '')}/>`);
+      else out.push(`<rect x="${cx}" y="${y - 6}" width="14" height="12" rx="3" fill="${mix(r.color, t.card, t.dark ? 0.3 : 0.16)}" stroke="${r.color}" stroke-width="1.2"/>`);
+      out.push(textBlock(cx + (r.style ? 28 : 20), y + 4, tl, t.ink2, t, 'start'));
+      cx += (r.style ? 28 : 20) + tl.width + 22;
+    }
+    return cx - x;
+  }
+
+  function diagramSvg(laid, d, t) {
+    const color = colorsFor(d, t);
+    const groupsOut = [], edgesOut = [], nodesOut = [], labelsOut = [], titles = [];
+    const pad = 10;
+    for (const c of laid.children || []) {
+      if (!c._g) continue;
+      const col = color({ group: c.id });
+      groupsOut.push(`<rect x="${c.x}" y="${c.y}" width="${c.width}" height="${c.height}" rx="14" fill="${mix(col, t.card, t.dark ? 0.1 : 0.05)}" stroke="${mix(col, t.card, t.dark ? 0.45 : 0.35)}" stroke-width="1.1"/>`);
+      const gl = wrap(texLite(c._g.label != null ? c._g.label : c.id), Math.max(80, c.width - 30), 11.5, 700, 15);
+      titles.push(`<rect x="${(c.x + 10).toFixed(1)}" y="${(c.y + 9).toFixed(1)}" width="${(gl.width + 14).toFixed(1)}" height="${gl.height + 6}" rx="${(gl.height + 6) / 2}" fill="${mix(col, t.card, t.dark ? 0.24 : 0.13)}"/>`
+        + textBlock(c.x + 17, c.y + 9 + 3 + 11.5, gl, mix(col, t.dark ? '#FFFFFF' : '#000000', t.dark ? 0.85 : 0.82), t, 'start').replace(/<text /g, '<text letter-spacing="0.2" '));
+    }
+    const edgeList = [...(laid.edges || [])];
+    for (const c of laid.children || []) if (c._g && c.edges) edgeList.push(...c.edges);
+    for (const e of edgeList) {
+      const src = e._e || {};
+      const { attrs } = edgeAttrs(src, t);
+      for (const s of e.sections || []) {
+        const pts = [s.startPoint, ...(s.bendPoints || []), s.endPoint];
+        edgesOut.push(`<path data-edge="${esc(String(src.from))}>${esc(String(src.to))}" data-points="${pts.map((p) => `${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(' ')}" d="${roundedPath(pts)}" ${attrs}/>`);
+      }
+      for (const l of e.labels || []) labelPill(l.x + l.width / 2, l.y + l.height / 2, l, t, labelsOut);
+    }
+    const place = (k, ox, oy) => drawNode(k._n, ox + k.x, oy + k.y, k.width, k.height, k._b, color(k._n), t, nodesOut);
+    for (const c of laid.children || []) {
+      if (c._g) for (const k of c.children || []) place(k, c.x, c.y);
+      else place(c, 0, 0);
+    }
+    let W = Math.ceil(laid.width) + pad * 2, H = Math.ceil(laid.height) + pad * 2;
+    const legend = legendRows(d, t, color);
+    const legendOut = [];
+    if (legend.length) { const lw = drawLegend(legend, pad, H + 6, t, legendOut); W = Math.max(W, lw + pad * 2); H += 28; }
+    const inner = `<g transform="translate(${pad},${pad})">${groupsOut.join('')}${edgesOut.join('')}${titles.join('')}${nodesOut.join('')}${labelsOut.join('')}</g>${legendOut.join('')}`;
+    return { svg: svgFrame(W, H, t, inner, d.title), w: W, h: H };
+  }
+
+  /** A cycle drawn as a ring: the steps around a circle, curved arrows between them, the cycle's name inside. */
+  function ringSvg(d, t) {
+    const color = colorsFor(d, t);
+    const order = ringOrder(d);
+    const boxes = order.map((n) => ({ n, b: nodeBox(n, true) }));
+    const k = boxes.length;
+    const maxW = Math.max(...boxes.map((x) => x.b.w)), maxH = Math.max(...boxes.map((x) => x.b.h));
+    // the radius that keeps neighbours apart
+    const R = Math.max(130, (Math.max(maxW, maxH) + 46) / (2 * Math.sin(Math.PI / k)) * 0.82, k <= 4 ? 120 : 0);
+    const cx = R + maxW / 2 + 14, cy = R + maxH / 2 + 14;
+    const pos = boxes.map((x, i) => { const a = -Math.PI / 2 + (2 * Math.PI * i) / k; return { ...x, a, x: cx + R * Math.cos(a), y: cy + R * Math.sin(a) }; });
+    const out = [], arrows = [], labels = [];
+    // where the ring meets a box: walk along the circle from the centre angle until outside the box
+    const exitAngle = (p, dir) => {
+      const hw = p.b.w / 2 + 6, hh = p.b.h / 2 + 6;
+      for (let s = 0.02; s < Math.PI; s += 0.01) {
+        const a = p.a + dir * s, x = cx + R * Math.cos(a), y = cy + R * Math.sin(a);
+        if (Math.abs(x - p.x) > hw || Math.abs(y - p.y) > hh) return a;
+      }
+      return p.a + dir * 0.3;
+    };
+    const byId = new Map(pos.map((p) => [String(p.n.id), p]));
+    for (const e of d.edges) {
+      const a = byId.get(String(e.from)), b = byId.get(String(e.to));
+      if (!a || !b) continue;
+      let a0 = exitAngle(a, 1), a1 = exitAngle(b, -1);
+      while (a1 < a0) a1 += 2 * Math.PI;
+      const p0 = { x: cx + R * Math.cos(a0), y: cy + R * Math.sin(a0) }, p1 = { x: cx + R * Math.cos(a1), y: cy + R * Math.sin(a1) };
+      const large = a1 - a0 > Math.PI ? 1 : 0;
+      const { attrs } = edgeAttrs(e, t);
+      arrows.push(`<path data-edge="${esc(String(e.from))}>${esc(String(e.to))}" data-points="${p0.x.toFixed(1)},${p0.y.toFixed(1)} ${p1.x.toFixed(1)},${p1.y.toFixed(1)}" d="M${p0.x.toFixed(1)},${p0.y.toFixed(1)} A${R.toFixed(1)},${R.toFixed(1)} 0 ${large} 1 ${p1.x.toFixed(1)},${p1.y.toFixed(1)}" ${attrs}/>`);
+      if (e.label) {
+        const am = (a0 + a1) / 2, rl = R + 2;
+        const lt = wrap(texLite(e.label), 120, 11, 500, 14);
+        labelPill(cx + rl * Math.cos(am), cy + rl * Math.sin(am), { width: lt.width + 14, height: lt.height + 6, _t: lt }, t, labels);
+      }
+    }
+    for (const p of pos) drawNode(p.n, p.x - p.b.w / 2, p.y - p.b.h / 2, p.b.w, p.b.h, p.b, color(p.n), t, out);
+    // the cycle's name in the middle, with a faint circular arrow behind it
+    const center = d.center || d.title;
+    const mid = [];
+    if (center) {
+      const tl = wrap(texLite(center), Math.min(200, R * 1.1), 14, 700, 18);
+      mid.push(`<circle cx="${cx}" cy="${cy}" r="${Math.min(R * 0.55, Math.max(54, tl.width / 2 + 22))}" fill="${mix(t.cat[0], t.card, t.dark ? 0.12 : 0.05)}" stroke="${mix(t.cat[0], t.card, 0.3)}" stroke-width="1" stroke-dasharray="3 4"/>`);
+      mid.push(textBlock(cx, cy - tl.height / 2 + 13, tl, t.ink, t));
+    }
+    let W = Math.ceil(cx * 2), H = Math.ceil(cy * 2);
+    const legend = legendRows(d, t, color), legendOut = [];
+    if (legend.length) { const lw = drawLegend(legend, 12, H + 4, t, legendOut); W = Math.max(W, lw + 24); H += 26; }
+    const ring = `<circle cx="${cx}" cy="${cy}" r="${R}" fill="none" stroke="${t.rule}" stroke-width="1" stroke-dasharray="2 5" opacity="0.6"/>`;
+    return { svg: svgFrame(W, H, t, ring + mid.join('') + arrows.join('') + out.join('') + labels.join('') + legendOut.join(''), d.title), w: W, h: H };
+  }
+
+  /** A cycle in a narrow room: the steps down one column and back up the other, joined by U-turns, so even an
+   *  eight-step mechanism fits the chat at full size. */
+  function loopSvg(d, t) {
+    const color = colorsFor(d, t);
+    const order = ringOrder(d);
+    const boxes = order.map((n) => ({ n, b: nodeBox(n, true) }));
+    const k = boxes.length, half = Math.ceil(k / 2);
+    const colW = Math.max(...boxes.map((x) => x.b.w)), gapX = 46, gapY = 34;
+    const left = boxes.slice(0, half), right = boxes.slice(half).reverse();
+    const out = [], arrows = [], labels = [];
+    const x0 = 14, x1 = x0 + colW + gapX;
+    let titleH = 0;
+    const center = d.center || d.title;
+    if (center) {
+      const tl = wrap(texLite(center), x1 + colW - x0, 14, 700, 18);
+      out.push(textBlock((x0 + x1 + colW) / 2, 14 + 13, tl, t.ink, t));
+      titleH = tl.height + 16;
+    }
+    // the U-turn back to the first step crosses above the columns, with its label: room for both under the title
+    const topTurn = d.edges.some((e) => { const i = order.findIndex((n) => String(n.id) === String(e.from)), j = order.findIndex((n) => String(n.id) === String(e.to)); return i >= half && j < half; });
+    const turnLabel = d.edges.find((e) => { const i = order.findIndex((n) => String(n.id) === String(e.from)), j = order.findIndex((n) => String(n.id) === String(e.to)); return i >= half && j < half && e.label; });
+    const top = 16 + titleH + (topTurn ? 30 + (turnLabel ? 16 : 0) : 14);
+    const rowH = Math.max(...boxes.map((x) => x.b.h));
+    const pos = new Map();
+    left.forEach((x, i) => pos.set(String(x.n.id), { ...x, x: x0, y: top + i * (rowH + gapY) + (rowH - x.b.h) / 2, col: 0 }));
+    const rOff = (half - right.length) * (rowH + gapY);  // an odd count: the right column starts lower
+    right.forEach((x, i) => pos.set(String(x.n.id), { ...x, x: x1 + (colW - x.b.w) / 2, y: top + rOff + i * (rowH + gapY) + (rowH - x.b.h) / 2, col: 1 }));
+    for (const p of pos.values()) if (p.col === 0) p.x = x0 + (colW - p.b.w) / 2;
+    for (const e of d.edges) {
+      const a = pos.get(String(e.from)), b = pos.get(String(e.to));
+      if (!a || !b) continue;
+      const { attrs } = edgeAttrs(e, t);
+      const ax = a.x + a.b.w / 2, bx = b.x + b.b.w / 2;
+      let path, pts, lx, ly;
+      if (a.col === b.col) {  // down the left, up the right
+        const down = b.y > a.y;
+        const p0 = { x: ax, y: down ? a.y + a.b.h : a.y }, p1 = { x: bx, y: down ? b.y - 2 : b.y + b.b.h + 2 };
+        path = `M${p0.x},${p0.y} L${p1.x},${p1.y}`; pts = [p0, p1]; lx = ax; ly = (p0.y + p1.y) / 2;
+      } else {  // a U-turn across the bottom (left to right) or the top (right to left)
+        const bottom = a.col === 0;
+        const ya = bottom ? a.y + a.b.h : a.y, yb = bottom ? b.y + b.b.h : b.y;
+        const yy = bottom ? Math.max(ya, yb) + 26 : Math.min(ya, yb) - 26;
+        const p0 = { x: ax, y: ya }, p1 = { x: bx, y: yb + (bottom ? 2 : -2) };
+        path = `M${p0.x},${p0.y} C${p0.x},${yy} ${p1.x},${yy} ${p1.x},${p1.y}`; pts = [p0, p1];
+        lx = (ax + bx) / 2; ly = yy + (bottom ? -3 : 3);
+      }
+      arrows.push(`<path data-edge="${esc(String(e.from))}>${esc(String(e.to))}" data-points="${pts.map((p) => `${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(' ')}" d="${path}" ${attrs}/>`);
+      if (e.label) {
+        const lt = wrap(texLite(e.label), 130, 11, 500, 14);
+        labelPill(lx, ly, { width: lt.width + 14, height: lt.height + 6, _t: lt }, t, labels);
+      }
+    }
+    for (const p of pos.values()) drawNode(p.n, p.x, p.y, p.b.w, p.b.h, p.b, color(p.n), t, out);
+    let W = x1 + colW + 14, H = top + half * (rowH + gapY) + 12;
+    const legend = legendRows(d, t, color), legendOut = [];
+    if (legend.length) { const lw = drawLegend(legend, 12, H + 2, t, legendOut); W = Math.max(W, lw + 24); H += 26; }
+    return { svg: svgFrame(W, H, t, arrows.join('') + out.join('') + labels.join('') + legendOut.join(''), d.title), w: W, h: H };
+  }
+
+  async function diagramText(src, t, room) {
+    const d0 = normalizeDiagram(typeof src === 'string' ? parseJSON(src, 'diagram') : JSON.parse(JSON.stringify(src)));
+    checkDiagram(d0);
+    const d = enrich(d0);
+    room = room || 760;
+    if (isCycle(d)) {
+      if (d.groups && d.groups.length && !d.legend) d.legend = d.groups.filter((g) => d.nodes.some((n) => String(n.group) === String(g.id))).map((g) => ({ group: g.id }));
+      const ring = ringSvg(d, t);
+      // a ring where it fits; in a narrow room the loop, which keeps every step at full size
+      if (ring.w <= room * 1.08 || d.layout === 'ring' || d.layout === 'circle') return { ...ring, d };
+      return { ...loopSvg(d, t), d };
+    }
+    let laid = await layoutDiagram(d), r = diagramSvg(laid, d, t);
+    // flowing sideways and far wider than the room: laid out top to bottom instead (the chat is narrow)
+    const dir = String(d.direction || 'down').toLowerCase();
+    if (r.w > room * 1.3 && /^(right|left|lr|rl)$/.test(dir)) {
+      const d2 = { ...d, direction: 'down' };
+      const laid2 = await layoutDiagram(d2), r2 = diagramSvg(laid2, d2, t);
+      const fit = (x) => Math.min(1, room / x.w);
+      if (fit(r2) > fit(r) * 1.15) { laid = laid2; r = r2; }
+    }
+    return { ...r, d };
+  }
+
+  // ---------------------------------------------------------------- timelines (drawn by the app itself)
+  /** {when, sort, label, detail} for each event, sorted, from what people write ("1960s", "2003", "Mar 2019"). */
+  function timelineEvents(s) {
+    const raw = s.events || s.data || [];
+    const evs = raw.map((e) => {
+      if (typeof e === 'string') { const m = /^\s*([^:]+?)\s*:\s*(.+)$/.exec(e); return m ? { when: m[1], label: m[2] } : { when: '', label: e }; }
+      const when = e.date ?? e.year ?? e.when ?? e.time ?? e.period ?? e.x ?? '';
+      return { when: String(when), label: String(e.label ?? e.event ?? e.title ?? e.name ?? e.text ?? ''), detail: e.detail ?? e.description ?? e.note ?? '', highlight: !!(e.highlight || e.emphasis), group: e.group };
+    }).filter((e) => e.label || e.when);
+    for (const e of evs) {
+      const iso = isoDate(e.when);
+      const y = /(-?\d{3,4})/.exec(e.when);
+      e.sort = iso ? Date.parse(iso) / 3.15576e10 + 1970 : y ? Number(y[1]) + (/s\b/.test(e.when) ? 4.5 : 0) : NaN;
+    }
+    if (evs.every((e) => Number.isFinite(e.sort))) evs.sort((a, b) => a.sort - b.sort);
+    return evs;
+  }
+  function timelineSvg(s, t, width) {
+    const evs = timelineEvents(s);
+    if (!evs.length) throw new Error('a timeline needs "events": [{"date": "2003", "label": "..."}, ...]');
+    const W = Math.max(360, Math.min(820, width));
+    const dateW = 86, lineX = 24 + dateW, cardX = lineX + 22, cardW = W - cardX - 10;
+    const out = [];
+    let y = 14;
+    const title = s.title ? wrap(texLite(s.title), W - 20, 15, 650, 19) : null;
+    if (title) { out.push(textBlock(10, y + 14, title, t.ink, t, 'start')); y += title.height + 10; }
+    if (s.subtitle) { const st = wrap(texLite(s.subtitle), W - 20, 12, 400, 16); out.push(textBlock(10, y + 10, st, t.ink2, t, 'start')); y += st.height + 10; }
+    y += 8;
+    const top = y;
+    // spacing follows time where the gaps differ a lot, never closer than a card needs
+    const spans = evs.map((e, i) => (i && Number.isFinite(e.sort) && Number.isFinite(evs[i - 1].sort) ? e.sort - evs[i - 1].sort : 1));
+    const med = [...spans.slice(1)].sort((a, b) => a - b)[Math.floor((spans.length - 1) / 2)] || 1;
+    const rows = [];
+    evs.forEach((e, i) => {
+      const lab = wrap(texLite(e.label), cardW - 24, 13, 600, 17);
+      const det = e.detail ? wrap(texLite(e.detail), cardW - 24, 11.5, 400, 15) : null;
+      const h = lab.height + (det ? det.height + 4 : 0) + 18;
+      const gap = i ? Math.min(48, Math.max(12, 12 + 10 * Math.log2(Math.max(0.25, spans[i] / med)))) : 0;
+      y += gap;
+      rows.push({ e, lab, det, y, h, i });
+      y += h;
+    });
+    const bottom = y;
+    out.push(`<line x1="${lineX}" y1="${top - 6}" x2="${lineX}" y2="${bottom + 6}" stroke="${t.rule}" stroke-width="2" stroke-linecap="round"/>`);
+    for (const r of rows) {
+      const col = r.e.highlight ? t.cat[1] : t.cat[(r.e.group !== undefined ? Number(r.e.group) || 0 : 0) % t.cat.length];
+      const cy = r.y + Math.min(r.h / 2, 18);
+      const dl = wrap(r.e.when, dateW - 6, 12.5, 700, 16);
+      out.push(textBlock(lineX - 14, cy + 4 - (dl.height - 16) / 2, dl, col, t, 'end'));
+      out.push(`<circle cx="${lineX}" cy="${cy}" r="${r.e.highlight ? 7 : 5.5}" fill="${t.card}" stroke="${col}" stroke-width="2.4"/>`);
+      out.push(`<rect data-event="${r.i}" x="${cardX}" y="${r.y}" width="${cardW}" height="${r.h}" rx="10" fill="${mix(col, t.card, t.dark ? 0.16 : 0.07)}" stroke="${mix(col, t.card, t.dark ? 0.5 : 0.35)}" stroke-width="1"/>`);
+      out.push(`<path d="M${cardX},${cy - 6} L${cardX - 7},${cy} L${cardX},${cy + 6}" fill="${mix(col, t.card, t.dark ? 0.16 : 0.07)}" stroke="${mix(col, t.card, t.dark ? 0.5 : 0.35)}" stroke-width="1"/>`);
+      out.push(`<rect x="${cardX + 0.6}" y="${cy - 5}" width="2" height="10" fill="${mix(col, t.card, t.dark ? 0.16 : 0.07)}"/>`);
+      out.push(textBlock(cardX + 12, r.y + 9 + 13, r.lab, t.ink, t, 'start'));
+      if (r.det) out.push(textBlock(cardX + 12, r.y + 9 + r.lab.height + 4 + 11, r.det, t.ink2, t, 'start'));
+    }
+    const H = Math.ceil(bottom + 18);
+    return { svg: svgFrame(W, H, t, out.join(''), s.title), w: W, h: H };
+  }
+
+  // ---------------------------------------------------------------- Mermaid, read into the app's own renderers
+  const mmLabel = (s) => String(s).trim().replace(/^["'`]+|["'`]+$/g, '').replace(/<br\s*\/?>/gi, '\n')
+    .replace(/<sub>([^<]{1,8})<\/sub>/gi, '_{$1}').replace(/<sup>([^<]{1,8})<\/sup>/gi, '^{$1}').replace(/<\/?[a-z][^>]*>/gi, '')
+    .replace(/&quot;/g, '"').replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/\*\*|__/g, '').trim();  // a label is text: "# done?" keeps its #, "1. Fit" its number
+  const NODE_RE = /^([A-Za-z0-9_][\w.\-]*)\s*(\[\[([\s\S]*?)\]\]|\[\(([\s\S]*?)\)\]|\(\(\(([\s\S]*?)\)\)\)|\(\(([\s\S]*?)\)\)|\(\[([\s\S]*?)\]\)|\[\/([\s\S]*?)[/\\]\]|\[\\([\s\S]*?)[/\\]\]|\{\{([\s\S]*?)\}\}|\[([\s\S]*?)\]|\(([\s\S]*?)\)|\{([\s\S]*?)\}|>([\s\S]*?)\])?\s*(?::::\w+)?\s*$/;
+  function mmNode(tok) {
+    const s = tok.trim();
+    const m = NODE_RE.exec(s);
+    if (!m) {
+      const w = /^([A-Za-z][\w .\-/]*?)\s*(?:\[\s*\d*\s*\])?$/.exec(s);
+      if (!w || !w[1].trim()) return null;
+      const name = w[1].trim();
+      return { id: name.replace(/\W+/g, '_'), label: name };
+    }
+    const g = m.slice(3);
+    const shapes = ['box', 'database', 'circle', 'circle', 'pill', 'data', 'data', 'hexagon', 'box', 'round', 'diamond', 'box'];
+    const i = g.findIndex((x) => x !== undefined);
+    return { id: m[1], label: i >= 0 ? mmLabel(g[i]) : undefined, shape: i >= 0 ? shapes[i] : undefined };
+  }
+  const EDGE_RE = /\s*(?:(<?)(--|==|-\.)\s*(?:"([^"]*)"|([^-=.>|][^>|]*?))\s*(-->|==>|-\.->|---|===|-\.-)|(<?)(-{2,}>|={2,}>|-\.+->|-{3,}|={3,}|-\.+-|--[ox]|~~~|--\|[^|]*\|>|->))\s*(?:\|\s*"?([^|"]*)"?\s*\|)?\s*/g;
+  function fromMermaidFlowchart(src) {
+    const lines = src.split('\n').map((l) => l.replace(/%%.*$/, '').trim()).filter(Boolean);
+    const head = /^(flowchart|graph)\b\s*(TD|TB|BT|LR|RL)?/i.exec(lines[0] || '');
+    if (!head) return null;
+    const dir = { TD: 'down', TB: 'down', BT: 'up', LR: 'right', RL: 'left' }[(head[2] || 'TD').toUpperCase()];
+    const nodes = new Map(), edges = [], groups = [], stack = [];
+    const touch = (n) => {
+      if (!n) return null;
+      const g = stack.length ? stack[stack.length - 1] : undefined;
+      if (!nodes.has(n.id)) nodes.set(n.id, { id: n.id, label: n.label !== undefined ? n.label : n.id, ...(n.shape && n.shape !== 'box' ? { shape: n.shape } : {}), ...(g ? { group: g } : {}) });
+      else {
+        const o = nodes.get(n.id);
+        if (n.label !== undefined) o.label = n.label;
+        if (n.shape && n.shape !== 'box') o.shape = n.shape;
+        if (g && o.group === undefined) o.group = g;
+      }
+      return n.id;
+    };
+    let ok = 0;
+    const statements = [];
+    for (const line of lines.slice(1)) {
+      let depth = 0, q = false, cur = '';
+      for (const ch of line) {
+        if (ch === '"') q = !q;
+        if (!q && '[({'.includes(ch)) depth++;
+        if (!q && '])}'.includes(ch)) depth = Math.max(0, depth - 1);
+        if (!q && depth === 0 && (ch === ';' || ch === ',')) { if (cur.trim()) statements.push(cur.trim()); cur = ''; continue; }
+        cur += ch;
+      }
+      if (cur.trim()) statements.push(cur.trim());
+    }
+    for (const line of statements) {
+      if (/^(classDef|class|style|linkStyle|click|direction|accTitle|accDescr)\b/i.test(line)) continue;
+      const sg = /^subgraph\s+(?:([\w.\-]+)\s*\[\s*"?([^\]"]*)"?\s*\]|"([^"]+)"|(.+))\s*$/i.exec(line);
+      if (sg) {
+        const id = (sg[1] || sg[3] || sg[4] || `g${groups.length}`).trim();
+        const gid = 'g_' + id.replace(/\W+/g, '_');
+        groups.push({ id: gid, label: mmLabel(sg[2] || sg[3] || sg[4] || id) });
+        stack.push(gid);
+        continue;
+      }
+      if (/^end\b/i.test(line)) { stack.pop(); continue; }
+      // split a chain into node tokens and the edges between them
+      const parts = [], ops = [];
+      EDGE_RE.lastIndex = 0;
+      let last = 0, m;
+      const body = line.replace(/;\s*$/, '');
+      while ((m = EDGE_RE.exec(body))) {
+        if (m.index === EDGE_RE.lastIndex) EDGE_RE.lastIndex++;
+        parts.push(body.slice(last, m.index));
+        const op = m[5] || m[7] || '';
+        const inl = /^--\|([^|]*)\|>$/.exec(op);  // "--|label|>"
+        ops.push({ label: m[3] || m[4] || m[8] || (inl ? inl[1] : ''), style: /\./.test(op) ? 'dashed' : /=/.test(op) ? 'emphasis' : undefined, arrow: !/^(---|===|-\.-|~~~)$/.test(op) && !/-{3,}$|={3,}$/.test(op) });
+        last = EDGE_RE.lastIndex;
+      }
+      parts.push(body.slice(last));
+      const groupsOf = parts.map((p) => p.split(/\s*&\s*/).map((x) => touch(mmNode(x))).filter(Boolean));
+      if (groupsOf.some((g) => !g.length) && ops.length) return null;  // something it couldn't read: let Mermaid have it
+      if (!ops.length && groupsOf[0] && groupsOf[0].length) { ok++; continue; }
+      ops.forEach((op, i) => {
+        for (const a of groupsOf[i]) for (const b of groupsOf[i + 1]) {
+          edges.push({ from: a, to: b, ...(op.label ? { label: mmLabel(op.label) } : {}), ...(op.style ? { style: op.style } : {}), ...(op.arrow ? {} : { arrow: false }) });
+        }
+      });
+      ok++;
+    }
+    if (nodes.size < 2 || !ok) return null;
+    const usedGroups = new Set([...nodes.values()].map((n) => n.group).filter(Boolean));
+    return { direction: dir, nodes: [...nodes.values()], edges, ...(usedGroups.size ? { groups: groups.filter((g) => usedGroups.has(g.id)) } : {}) };
+  }
+  const listOf = (s) => {
+    const inner = /\[([\s\S]*)\]/.exec(s);
+    if (!inner) return null;
+    const out = [];
+    const re = /\s*(?:"([^"]*)"|'([^']*)'|([^,]+))\s*,?/g;
+    let m;
+    while ((m = re.exec(inner[1]))) { const v = (m[1] ?? m[2] ?? m[3] ?? '').trim(); if (v !== '') out.push(v); }
+    return out;
+  };
+  function fromMermaidXY(src) {
+    const lines = [];
+    for (const l of src.split('\n').map((x) => x.replace(/%%.*$/, '').trim()).filter(Boolean)) {
+      const prev = lines[lines.length - 1];
+      if (prev && (prev.match(/\[/g) || []).length > (prev.match(/\]/g) || []).length) lines[lines.length - 1] = prev + ' ' + l; else lines.push(l);
+    }
+    if (!/^xychart(-beta)?\b/i.test(lines[0] || '')) return null;
+    let title = '', xs = null, xTitle = '', yTitle = '';
+    const series = [];
+    for (const l of lines.slice(1)) {
+      let m;
+      if ((m = /^title\s+"?([^"]*)"?/i.exec(l))) title = m[1];
+      else if ((m = /^x-axis\s*(?:"([^"]*)"|([^[\d"-][^[]*?))?\s*(\[.*\])?/i.exec(l))) { xTitle = (m[1] || m[2] || '').trim(); if (m[3]) xs = listOf(m[3]); }
+      else if ((m = /^y-axis\s*(?:"([^"]*)"|([^\d"-][^-]*?))?\s*/i.exec(l))) yTitle = (m[1] || m[2] || '').trim();
+      else if ((m = /^(bar|line)\s*(?:"([^"]*)")?\s*(\[.*\])/i.exec(l))) series.push({ type: m[1].toLowerCase(), name: m[2] || '', vals: listOf(m[3]) });
+    }
+    // a series of words, not numbers (a small model's filler), is no series
+    for (let i = series.length - 1; i >= 0; i--) if (!series[i].vals || !series[i].vals.some((v) => num(String(v)) !== null || PM.test(String(v)))) series.splice(i, 1);
+    if (!series.length) return null;
+    let n = Math.max(...series.map((s) => s.vals.length));
+    if (xs && xs.length >= 2 && xs.length < n && xs.length >= n * 0.8) { n = xs.length; for (const s of series) s.vals = s.vals.slice(0, n); }
+    xs = xs && xs.length >= n ? xs : Array.from({ length: n }, (_, i) => String(i + 1));
+    const rows = [];
+    for (const s of series) s.vals.forEach((v, i) => {
+      const pm = PM.exec(String(v));
+      const y = pm ? Number(pm[1]) : num(String(v));
+      if (y === null || y === undefined) return;
+      rows.push({ x: xs[i], y, ...(pm ? { err: Number(pm[2]) } : {}), ...(series.length > 1 ? { series: s.name || (s.type === 'bar' ? 'Bars' : 'Line') } : {}) });
+    });
+    if (!rows.length) return null;
+    const allYears = xs.every((x) => /^\d{4}$/.test(x));
+    const kinds = new Set(series.map((s) => s.type));
+    const isLine = kinds.size === 1 && kinds.has('line');
+    return { kind: isLine ? 'line' : series.length > 1 ? 'grouped' : 'bar', title, data: allYears ? rows.map((r) => ({ ...r, x: Number(r.x) })) : rows,
+      x: { field: 'x', title: xTitle || '' }, y: { field: 'y', title: yTitle || '' }, ...(rows.some((r) => r.err !== undefined) ? { error: 'err' } : {}), ...(series.length > 1 ? { series: 'series' } : {}) };
+  }
+  function fromMermaidTimeline(src) {
+    const lines = src.split('\n').map((l) => l.replace(/%%.*$/, '').trim()).filter(Boolean);
+    if (!/^timeline\b/i.test(lines[0] || '')) return null;
+    let title = '';
+    const events = [];
+    let group = -1, prev = null;
+    for (const l of lines.slice(1)) {
+      let m;
+      if ((m = /^title\s+(.+)$/i.exec(l))) { title = mmLabel(m[1]); continue; }
+      if (/^section\s+/i.test(l)) { group++; continue; }
+      const parts = l.split(/\s*:\s*/);
+      if (parts[0] === '' && prev) { prev.detail = [prev.detail, ...parts.slice(1).map(mmLabel)].filter(Boolean).join('; '); continue; }
+      if (parts.length >= 2) { prev = { date: mmLabel(parts[0]), label: mmLabel(parts[1]), detail: parts.slice(2).map(mmLabel).join('; '), ...(group >= 0 ? { group } : {}) }; events.push(prev); }
+    }
+    return events.length ? { kind: 'timeline', title, events } : null;
+  }
+  /** {lang, src} for a Mermaid block the app draws better itself (flowcharts, xycharts, timelines), or null. */
+  function fromMermaid(src) {
+    try {
+      const s = String(src || '').trim().replace(/^---[\s\S]*?---\s*/, '').replace(/^%%\{[\s\S]*?\}%%\s*/, '');
+      const head = (s.split('\n')[0] || '').trim();
+      let out = null;
+      if (/^(flowchart|graph)\b/i.test(head)) { const d = fromMermaidFlowchart(s); if (d) { checkDiagram(normalizeDiagram(d)); out = { lang: 'diagram', src: JSON.stringify(d, null, 1) }; } }
+      else if (/^xychart/i.test(head)) { const c = fromMermaidXY(s); if (c) { checkSimple(c); out = { lang: 'chart', src: JSON.stringify(c, null, 1) }; } }
+      else if (/^timeline\b/i.test(head)) { const c = fromMermaidTimeline(s); if (c) out = { lang: 'chart', src: JSON.stringify(c, null, 1) }; }
+      return out;
+    } catch { return null; }
+  }
+
+  // ---------------------------------------------------------------- saving
   function toCSV(rows) {
     const keys = [...new Set(rows.flatMap((r) => (r && typeof r === 'object' ? Object.keys(r) : [])))];
     const cell = (v) => { const s = v == null ? '' : typeof v === 'object' ? JSON.stringify(v) : String(v); return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
     return [keys.join(','), ...rows.map((r) => keys.map((k) => cell(r[k])).join(','))].join('\n') + '\n';
+  }
+  function inlineValues(spec) {
+    if (isSimple(spec)) return Array.isArray(spec.data) ? spec.data : spec.data && spec.data.values ? spec.data.values : spec.events || null;
+    const out = [];
+    const take = (s) => { if (s && s.data && Array.isArray(s.data.values)) out.push(s.data.values); (s && s.layer || []).forEach(take); };
+    take(spec);
+    return out[0] || null;
   }
   const slug = (spec, fallback) => {
     const t = spec && (typeof spec.title === 'string' ? spec.title : spec.title && spec.title.text);
@@ -184,42 +1498,60 @@
     return new Promise((res) => c.toBlob(res, 'image/png'));
   }
   const say = (msg, kind = 'ok') => { const rb = window.__rb; if (rb && rb.toast) rb.toast(msg, kind); };
+  /** a saved chart's width: a paper's column ("size": "single" or "double"), else a comfortable figure width */
+  const printWidth = (spec) => PRINT[String((spec && spec.size) || '').toLowerCase()] || 640;
+  async function pngBlob(make) {
+    for (const scale of [3, 2, 1]) { const b = await make(scale); if (b) return b; }
+    return null;
+  }
 
   B.register('chart', {
     label: 'chart',
     async draw(src, ctx) {
       const spec = parseJSON(src, 'chart');
       checkChart(spec);
-      const view = await vegaView(spec, theme(!!(ctx && ctx.dark)), 'svg');
+      const t = theme(!!(ctx && ctx.dark));
+      const width = roomWidth();
+      if (isSimple(spec) && checkSimple(spec) === 'timeline') {
+        const r = timelineSvg(spec, t, width);
+        const box = document.createElement('div');
+        box.className = 'rb-chart rb-timeline';
+        box.innerHTML = r.svg;
+        const svg = box.querySelector('svg');
+        if (svg) { svg.style.maxWidth = '100%'; svg.style.height = 'auto'; }
+        return box;
+      }
       const box = document.createElement('div');
       box.className = 'rb-chart';
-      box.innerHTML = await view.toSVG();
-      view.finalize();
+      const view = await vegaView(spec, t, 'svg', width, box);
+      box._rbView = view;
       const svg = box.querySelector('svg');
-      if (svg) { svg.removeAttribute('height'); svg.style.maxWidth = '100%'; svg.style.height = 'auto'; svg.setAttribute('role', 'img');
+      if (svg) { svg.style.maxWidth = '100%'; svg.style.height = 'auto'; svg.setAttribute('role', 'img');
         svg.setAttribute('aria-label', slug(spec, 'chart').replace(/-/g, ' ')); }
       return box;
     },
     save: [
       { label: 'Save SVG', async run(src) {
         const spec = parseJSON(src, 'chart');
-        const view = await vegaView(spec, paper());
+        if (isSimple(spec) && checkSimple(spec) === 'timeline') { B.saveFile(slug(spec, 'timeline') + '.svg', 'image/svg+xml', timelineSvg(spec, paper(), 640).svg); return; }
+        const view = await vegaView(spec, paper(), 'none', printWidth(spec));
         const svg = await view.toSVG(); view.finalize();
         B.saveFile(slug(spec, 'chart') + '.svg', 'image/svg+xml', svg);
       } },
       { label: 'Save PNG', async run(src) {
         const spec = parseJSON(src, 'chart');
-        const view = await vegaView(spec, paper());
-        view.background('#FFFFFF');
-        // 3x for papers and slides; a canvas too big to encode gives no image (toBlob hands back null, and the
-        // download went to the address "null"), so it steps down to 2x and 1x before giving up
-        let blob = null;
-        for (const scale of [3, 2, 1]) {
-          const canvas = await view.toCanvas(scale);
-          blob = await new Promise((res) => canvas.toBlob(res, 'image/png'));
-          if (blob) break;
+        let blob;
+        if (isSimple(spec) && checkSimple(spec) === 'timeline') {
+          const r = timelineSvg(spec, paper(), 640);
+          blob = await pngBlob((scale) => pngOfSvg(r.svg, r.w, r.h, scale));
+        } else {
+          const view = await vegaView(spec, paper(), 'none', printWidth(spec));
+          view.background('#FFFFFF');
+          // 3x for papers and slides; a canvas too big to encode gives no image (toBlob hands back null, and the
+          // download went to the address "null"), so it steps down to 2x and 1x before giving up
+          blob = await pngBlob(async (scale) => { const canvas = await view.toCanvas(scale); return new Promise((res) => canvas.toBlob(res, 'image/png')); });
+          view.finalize();
         }
-        view.finalize();
         if (!blob) { say('This chart is too large to save as a picture. Try Save SVG.', 'error'); return; }
         B.saveFile(slug(spec, 'chart') + '.png', 'image/png', blob);
       } },
@@ -233,174 +1565,10 @@
     ],
   });
 
-  // ---------------------------------------------------------------- ```diagram (a JSON graph, laid out by ELK)
-  const SHAPES = new Set(['box', 'round', 'diamond', 'circle', 'note', 'data', 'start', 'end']);
-  function checkDiagram(d) {
-    if (!d || typeof d !== 'object' || Array.isArray(d)) throw new Error('a diagram must be one JSON object with "nodes" and "edges"');
-    if (!Array.isArray(d.nodes) || !d.nodes.length) throw new Error('the diagram has no "nodes": add "nodes": [{"id": "a", "label": "..."}]');
-    const ids = new Set();
-    const groups = new Set((Array.isArray(d.groups) ? d.groups : []).map((g) => g && String(g.id)));
-    for (const n of d.nodes) {
-      if (!n || n.id === undefined || n.id === null || n.id === '') throw new Error('every node needs an "id"');
-      const id = String(n.id);
-      if (ids.has(id) || groups.has(id)) throw new Error(`the id "${id}" is used twice`);
-      ids.add(id);
-      if (n.shape && !SHAPES.has(n.shape)) throw new Error(`"${n.shape}" is not a shape (use ${[...SHAPES].join(', ')})`);
-      if (n.group !== undefined && !groups.has(String(n.group))) throw new Error(`node "${id}" is in group "${n.group}", which isn't in "groups"`);
-    }
-    for (const e of Array.isArray(d.edges) ? d.edges : []) {
-      if (!e || !ids.has(String(e.from)) || !ids.has(String(e.to))) {
-        throw new Error(`an edge goes from "${e && e.from}" to "${e && e.to}", but ${!ids.has(String(e && e.from)) ? `"${e && e.from}"` : `"${e && e.to}"`} is not a node id`);
-      }
-    }
-    if (d.edges !== undefined && !Array.isArray(d.edges)) throw new Error('"edges" must be a list');
-  }
-  let measureCtx = null;
-  const FONT = 13, LINE = 17;
-  function wrap(text, max) {
-    measureCtx = measureCtx || document.createElement('canvas').getContext('2d');
-    measureCtx.font = `${FONT}px Helvetica Neue, Helvetica, Arial, sans-serif`;
-    const lines = [];
-    for (const para of String(text == null ? '' : text).split(/\n/)) {
-      let cur = '';
-      for (const w of para.split(/\s+/).filter(Boolean)) {
-        const next = cur ? cur + ' ' + w : w;
-        if (cur && measureCtx.measureText(next).width > max) { lines.push(cur); cur = w; } else cur = next;
-      }
-      lines.push(cur);
-    }
-    const width = Math.max(0, ...lines.map((l) => measureCtx.measureText(l).width));
-    return { lines, width, height: lines.length * LINE };
-  }
-  const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
-
-  async function layoutDiagram(d) {
-    await loadElk();
-    const dir = { right: 'RIGHT', left: 'LEFT', down: 'DOWN', up: 'UP' }[String(d.direction || 'down').toLowerCase()] || 'DOWN';
-    const nodeOf = new Map();
-    const mk = (n) => {
-      const shape = n.shape || 'box';
-      const t = wrap(n.label != null ? n.label : n.id, shape === 'diamond' ? 130 : 170);
-      let w = Math.max(70, t.width + 28), h = Math.max(36, t.height + 18);
-      if (shape === 'diamond') { w = Math.max(90, t.width * 1.5 + 30); h = Math.max(60, t.height * 1.6 + 24); }
-      if (shape === 'circle' || shape === 'start' || shape === 'end') { const s = Math.max(w, h, 54); w = s; h = s; }
-      const node = { id: String(n.id), width: w, height: h, _n: n, _t: t };
-      nodeOf.set(node.id, node);
-      return node;
-    };
-    const groups = (Array.isArray(d.groups) ? d.groups : []).map((g) => ({ id: String(g.id), _g: g, children: [],
-      layoutOptions: { 'elk.padding': '[top=30,left=14,bottom=14,right=14]' } }));
-    const byGroup = new Map(groups.map((g) => [g.id, g]));
-    // the order things were written in is the order of the flow (ELK keeps it): a group goes where its first
-    // member is, not after every loose node
-    const top = [];
-    for (const n of d.nodes) {
-      const node = mk(n);
-      if (n.group === undefined) { top.push(node); continue; }
-      const g = byGroup.get(String(n.group));
-      if (!top.includes(g)) top.push(g);
-      g.children.push(node);
-    }
-    for (const g of groups) if (!top.includes(g)) top.push(g);  // an empty group still shows
-    const edges = (d.edges || []).map((e, i) => {
-      const edge = { id: 'e' + i, sources: [String(e.from)], targets: [String(e.to)], _e: e };
-      if (e.label) { const t = wrap(e.label, 140); edge.labels = [{ text: String(e.label), width: t.width + 8, height: t.height + 2, _t: t }]; }
-      return edge;
-    });
-    const graph = { id: 'root', children: top, edges, layoutOptions: {
-      'elk.algorithm': 'layered', 'elk.direction': dir, 'elk.edgeRouting': 'ORTHOGONAL',
-      'elk.hierarchyHandling': 'INCLUDE_CHILDREN', 'elk.layered.spacing.nodeNodeBetweenLayers': '46',
-      'elk.spacing.nodeNode': '30', 'elk.spacing.edgeLabel': '4', 'elk.layered.nodePlacement.strategy': 'BRANDES_KOEPF',
-      'elk.edgeLabels.inline': 'false', 'elk.spacing.edgeNode': '18',
-      // a loop back ("no, try again") is drawn as the loop, not as the first step: the order the nodes and
-      // edges were written in is the order of the flow
-      'elk.layered.cycleBreaking.strategy': 'MODEL_ORDER', 'elk.layered.considerModelOrder.strategy': 'NODES_AND_EDGES',
-      // every edge's points (and its labels) in the diagram's own coordinates, wherever ELK keeps the edge: edges
-      // inside a group used to be drawn offset by the group's position (stubs under a box, arrows to nowhere,
-      // none at all inside a group)
-      'elk.json.edgeCoords': 'ROOT' } };
-    const elk = new window.ELK();
-    try { return await elk.layout(graph); } catch (e) { throw new Error(`the diagram couldn't be laid out: ${e.message || e}`); }
-  }
-  function diagramSvg(laid, d, t) {
-    const parts = [];
-    const W = Math.ceil(laid.width + 8), H = Math.ceil(laid.height + 8);
-    const fill = t.dark ? '#20262C' : '#FFFFFF';
-    const text = (x, y, tl, color, anchor = 'middle', weight = 400) => tl.lines.map((l, i) =>
-      `<text x="${x.toFixed(1)}" y="${(y + i * LINE).toFixed(1)}" text-anchor="${anchor}" font-family="${t.font}" font-size="${FONT}" font-weight="${weight}" fill="${color}">${esc(l)}</text>`).join('');
-    const accent = (n, i) => (n.color && /^#[0-9a-f]{3,8}$/i.test(n.color) ? n.color : t.cat[i % t.cat.length]);
-    const groupIdx = new Map();
-    // groups first (behind), then edges, then nodes
-    const drawNode = (node, ox, oy) => {
-      const n = node._n, x = ox + node.x, y = oy + node.y, w = node.width, h = node.height, cx = x + w / 2, cy = y + h / 2;
-      const gi = n.group !== undefined ? groupIdx.get(String(n.group)) : undefined;
-      const stroke = n.color ? accent(n, 0) : gi !== undefined ? t.cat[gi % t.cat.length] : t.ink2;
-      const shape = n.shape || 'box';
-      const common = `data-node="${esc(node.id)}" fill="${fill}" stroke="${stroke}" stroke-width="1.4"`;
-      if (shape === 'diamond') parts.push(`<polygon points="${cx},${y} ${x + w},${cy} ${cx},${y + h} ${x},${cy}" ${common}/>`);
-      else if (shape === 'circle' || shape === 'start' || shape === 'end') parts.push(`<circle cx="${cx}" cy="${cy}" r="${w / 2}" ${common}${shape === 'end' ? ' stroke-width="2.6"' : ''}/>`);
-      else if (shape === 'round') parts.push(`<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="${Math.min(18, h / 2)}" ${common}/>`);
-      else if (shape === 'data') parts.push(`<polygon points="${x + 12},${y} ${x + w},${y} ${x + w - 12},${y + h} ${x},${y + h}" ${common}/>`);
-      else if (shape === 'note') parts.push(`<path data-node="${esc(node.id)}" d="M${x},${y} H${x + w - 12} L${x + w},${y + 12} V${y + h} H${x} Z" fill="${t.dark ? '#2A2618' : '#FBF6E6'}" stroke="${t.ink2}" stroke-width="1.2"/>`);
-      else parts.push(`<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="4" ${common}/>`);
-      const tl = node._t;
-      parts.push(text(cx, cy - tl.height / 2 + FONT - 1, tl, t.ink));
-    };
-    const edgeLayer = [], labelLayer = [];
-    const drawEdges = (edges, ox, oy) => {
-      for (const e of edges || []) {
-        const src = e._e || {};
-        for (const s of e.sections || []) {
-          const pts = [s.startPoint, ...(s.bendPoints || []), s.endPoint].map((p) => `${(ox + p.x).toFixed(1)},${(oy + p.y).toFixed(1)}`);
-          edgeLayer.push(`<polyline data-edge="${esc(String(src.from))}>${esc(String(src.to))}" points="${pts.join(' ')}" fill="none" stroke="${t.ink2}" stroke-width="1.3"${src.style === 'dashed' ? ' stroke-dasharray="5 4"' : ''}${src.arrow === false ? '' : ' marker-end="url(#rb-arrow)"'}/>`);
-        }
-        for (const l of e.labels || []) {
-          const x = ox + l.x, y = oy + l.y;
-          labelLayer.push(`<rect x="${x}" y="${y}" width="${l.width}" height="${l.height}" fill="${t.dark ? '#171B1F' : '#FFFFFF'}" opacity="0.9"/>`);
-          labelLayer.push(text(x + l.width / 2, y + FONT, l._t, t.ink2));
-        }
-      }
-    };
-    (laid.children || []).forEach((c, i) => { if (c._g) groupIdx.set(c.id, i); });
-    const groupLabels = [];
-    let gi = 0;
-    for (const c of laid.children || []) {
-      if (!c._g) continue;
-      const col = t.cat[gi++ % t.cat.length];
-      parts.push(`<rect x="${c.x}" y="${c.y}" width="${c.width}" height="${c.height}" rx="6" fill="${col}" fill-opacity="${t.dark ? 0.12 : 0.07}" stroke="${col}" stroke-opacity="0.55" stroke-dasharray="4 3"/>`);
-      // the group's title goes on top of the edges, on a backing in the group's own tint: an edge entering the
-      // group used to run straight through its words
-      const gl = wrap(c._g.label != null ? c._g.label : c.id, Math.max(60, c.width - 20));
-      groupLabels.push(`<rect x="${(c.x + 6).toFixed(1)}" y="${(c.y + 4).toFixed(1)}" width="${(gl.width + 8).toFixed(1)}" height="${gl.height + 4}" rx="3" fill="${fill}"/>`
-        + `<rect x="${(c.x + 6).toFixed(1)}" y="${(c.y + 4).toFixed(1)}" width="${(gl.width + 8).toFixed(1)}" height="${gl.height + 4}" rx="3" fill="${col}" fill-opacity="${t.dark ? 0.12 : 0.07}"/>`
-        + text(c.x + 10, c.y + 18, gl, col, 'start', 600));
-      groupIdx.set(c.id, gi - 1);
-    }
-    drawEdges(laid.edges, 0, 0);
-    for (const c of laid.children || []) if (c._g) drawEdges(c.edges, 0, 0);  // absolute too (elk.json.edgeCoords ROOT)
-    const nodeParts = [];
-    const swap = parts.splice(0);
-    for (const c of laid.children || []) {
-      if (c._g) for (const k of c.children || []) drawNode(k, c.x, c.y);
-      else drawNode(c, 0, 0);
-    }
-    nodeParts.push(...parts.splice(0));
-    const title = d.title ? `<title>${esc(d.title)}</title>` : '';
-    return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="-4 -4 ${W} ${H}" width="${W}" height="${H}" role="img">${title}`
-      + `<defs><marker id="rb-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="${t.ink2}"/></marker></defs>`
-      + swap.join('') + edgeLayer.join('') + groupLabels.join('') + nodeParts.join('') + labelLayer.join('') + '</svg>';
-  }
-  async function diagramText(src, t) {
-    const d = parseJSON(src, 'diagram');
-    checkDiagram(d);
-    const laid = await layoutDiagram(d);
-    return { svg: diagramSvg(laid, d, t), w: laid.width + 8, h: laid.height + 8, d };
-  }
-
   B.register('diagram', {
     label: 'diagram',
     async draw(src, ctx) {
-      const r = await diagramText(src, theme(!!(ctx && ctx.dark)));
+      const r = await diagramText(src, theme(!!(ctx && ctx.dark)), roomWidth());
       const box = document.createElement('div');
       box.className = 'rb-diagram';
       // centred when it fits (auto margins); wider, it starts at the left and scrolls: the figure box centres
@@ -410,24 +1578,24 @@
       requestAnimationFrame(() => { if (box.parentElement) box.parentElement.style.justifyContent = 'flex-start'; });
       box.innerHTML = r.svg;
       const svg = box.querySelector('svg');
-      // fits the width it's in, but never shrinks below 70% (its words stay readable): wider ones scroll sideways
-      if (svg) { svg.style.maxWidth = '100%'; svg.style.height = 'auto'; svg.style.minWidth = Math.round(r.w * 0.7) + 'px'; }
+      // fits the width it's in, but never shrinks below 72% (its words stay readable): wider ones scroll sideways
+      if (svg) { svg.style.maxWidth = '100%'; svg.style.height = 'auto'; svg.style.minWidth = Math.round(r.w * 0.72) + 'px'; }
       return box;
     },
     save: [
       { label: 'Save SVG', async run(src) {
-        const r = await diagramText(src, paper());
+        const r = await diagramText(src, paper(), 900);
         B.saveFile(slug(r.d, 'diagram') + '.svg', 'image/svg+xml', r.svg);
       } },
       { label: 'Save PNG', async run(src) {
-        const r = await diagramText(src, paper());
-        let blob = null;
-        for (const scale of [3, 2, 1]) { blob = await pngOfSvg(r.svg, r.w, r.h, scale); if (blob) break; }
+        const r = await diagramText(src, paper(), 900);
+        const blob = await pngBlob((scale) => pngOfSvg(r.svg, r.w, r.h, scale));
         if (!blob) { say('This diagram is too large to save as a picture. Try Save SVG.', 'error'); return; }
         B.saveFile(slug(r.d, 'diagram') + '.png', 'image/png', blob);
       } },
     ],
   });
 
-  window.RBFigures = { checkChart, checkDiagram, diagramText, vegaView, toCSV };
+  window.RBFigures = { checkChart, checkDiagram, checkSimple, expandSimple, isSimple, fixVegaLite, diagramText, vegaView,
+    timelineSvg, texLite, fromMermaid, toCSV, cleanRows, theme, paper };
 })();

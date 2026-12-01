@@ -1697,3 +1697,12 @@ html.win-inactive .win-caption button:not(:hover) { opacity: .45; }
 /* a region the map only suggests (static/app.js focusRegion): said so in its bar, with Keep as region */
 .region-focus .rf-sugg { font: 11.5px var(--sans); color: var(--ink-3); border: 1px dashed var(--rule); border-radius: 10px; padding: 1px 8px; }
 .region-focus .rf-sugg[hidden], .region-focus #rf-keep[hidden] { display: none; }
+
+/* ---------- The harness (static/harness.js): a figure made from a table or a list of steps, Polish */
+.hx-chips { display: flex; gap: 6px; margin: -4px 0 12px; }
+.hx-chip { font: 12px/1.2 var(--sans); color: var(--machine); background: color-mix(in srgb, var(--machine) 9%, transparent);
+  border: 1px solid color-mix(in srgb, var(--machine) 28%, transparent); border-radius: 999px; padding: 4px 10px; cursor: pointer; }
+.hx-chip:hover { background: color-mix(in srgb, var(--machine) 16%, transparent); }
+.hx-chip:disabled { opacity: .5; cursor: default; }
+.md-visual-tools .hx-polish { color: var(--machine); }
+.md-visual-tools { flex-wrap: wrap; row-gap: 2px; }  /* Polish and Show original join the row: it wraps, never runs off the box */
