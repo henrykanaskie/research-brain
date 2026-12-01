@@ -565,3 +565,19 @@ def test_naming_or_keeping_a_suggested_region_makes_it_one_of_yours(server):
         c.post("/api/regions/name", json={"region": sug[0]["id"], "name": "disruptions"})
         on_map, drawer = _regions_seen(c)
         assert on_map == drawer and len(drawer) == 1
+
+
+def test_section_or_group_words_alone_dont_bring_in_region_editing():
+    """The region-edit instructions go only with a region word or a change to papers, notes or the library: a page
+    where you "switch sections on and off", "group the data by site" or "which sections of the paper ..." isn't a
+    request to change regions (a small model wrote a stray "Region changes" section for one)."""
+    from app import region_edit
+    for q in ["Move the krypton papers into Cross sections", "Rename Downloads to Probe diagnostics",
+              "split this into subsections", "sort my notes into groups", "put these papers in the main region",
+              "reorganize my library"]:
+        assert region_edit.wants_regions(q), q
+    for q in ["Exam scores for four sections. Make me something where I can switch sections on and off.",
+              "group the data by site and plot it", "put the results in a table", "how do I sort a list in python",
+              "move the slider to change the frequency", "which sections of the paper discuss the method?",
+              "Summarise the method section of this paper"]:
+        assert not region_edit.wants_regions(q), q

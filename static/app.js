@@ -6666,7 +6666,7 @@
   // a novelty check (static/novelty.js) is kept once it has started: its run id brings the report back
   const keepable = (thread) => thread.filter((m, i, a) => !m.pending && !m.error && !m.failed && !(a[i + 1] && a[i + 1].error) && m.mode !== 'research'
       && !(m.mode === 'novelty' && !m.novelty) && !(m.role === 'user' && a[i + 1] && a[i + 1].mode === 'novelty' && !a[i + 1].novelty))
-    .map((m) => ({ role: m.role, content: m.content, ...(m.sel ? { sel: m.sel } : {}), ...(m.sources ? { sources: m.sources } : {}), ...(m.novelty ? { novelty: m.novelty } : {}),
+    .map((m) => ({ role: m.role, content: m.content, ...(m.sel ? { sel: m.sel } : {}), ...(m.sources ? { sources: m.sources } : {}), ...(m.novelty ? { novelty: m.novelty } : {}), ...(m.intent ? { intent: m.intent } : {}),
       ...((m.images || []).length || m.imagesDropped ? { imagesDropped: (m.images || []).length || m.imagesDropped } : {}) }));
   // images aren't kept with a saved conversation (only how many there were): "[2 images attached]"
   function imagesNote(n) { return `${n} image${n === 1 ? '' : 's'} attached`; }
@@ -6996,7 +6996,7 @@
           html: reading ? '<svg width="16" height="16" viewBox="0 0 20 20" aria-hidden="true"><rect x="5.5" y="5.5" width="9" height="9" rx="1.5" fill="currentColor"/></svg>'
             : '<svg width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.5 8v4h3l4 3.5v-11l-4 3.5z"/><path d="M13.5 7.5a3.5 3.5 0 0 1 0 5M15.5 5a7 7 0 0 1 0 10"/></svg>',
           onclick: () => V.readAloud(m) }) : null;
-        kids.push(h('div', { class: 'msg assistant' }, h('div', { class: 'machine' },
+        kids.push(h('div', { class: 'msg assistant', 'data-intent': m.intent || null }, h('div', { class: 'machine' },
           h('div', { class: 'machine-head' }, h('span', { text: ai() }), readBtn, copyBtn),
           h('div', { class: 'msg-body md', html: renderMD(noRegionBlock(noMemoryTag(m.content))) }),
           window.__rbRegionEdit ? window.__rbRegionEdit.card(m) : null, src, chatPassages(m), chatPapers(m),
@@ -7191,7 +7191,8 @@
       delete pending.live;
       Object.assign(pending, { pending: false, content: r.answer || '', sources: r.sources || [], passages: r.passages || [],
         ...((r.remembered || []).length ? { remembered: r.remembered } : {}), ...(r.cut ? { cut: true } : {}),
-        ...(r.papers && (r.papers.items || []).length ? { papers: r.papers.items } : {}) });
+        ...(r.papers && (r.papers.items || []).length ? { papers: r.papers.items } : {}),
+        ...(r.intent ? { intent: r.intent } : {}) });  // what was asked for (app/intent.py): static/harness.js offers it if missing
       if (r.papers && r.papers.search && window.__rbFinder) window.__rbFinder.refresh();  // they're On deck too
     } catch (e) {
       if (usageHeld(e)) {  // you chose Stop at the plan warning (or the limit is reached): nothing failed, it wasn't sent

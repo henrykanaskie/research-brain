@@ -25,7 +25,7 @@ const spec = JSON.parse(require('fs').readFileSync(0, 'utf8'));
 let strict = '';
 try { window.RBSpec.parse(JSON.stringify(spec)); } catch (e) { strict = e.message; }
 const s = window.RBSpec.parse(JSON.stringify(spec), { lenient: true });
-const vals = {}; s.params.forEach((p) => { vals[p.id] = p.value; }); Object.assign(vals, s.constants);
+const vals = {}; s.params.forEach((p) => { vals[p.id] = p.value; }); Object.assign(vals, s.constants, s.tables || {});
 const outs = {}; s.outputs.forEach((o) => { outs[o.id] = o.fn(vals); vals[o.id] = outs[o.id]; });
 let sim = null;
 if (s.simulate) {
@@ -93,3 +93,33 @@ def test_a_working_simulation_is_left_alone():
                "simulate": {"init": {"S": 0.99, "I": 0.01, "R": 0}, "deriv": {"S": "-beta*S*I", "I": "beta*S*I-gamma*I", "R": "gamma*I"},
                             "t": {"to": 100}}})
     assert r["notes"] == [] and r["issues"] == [] and r["strict"] == ""
+
+
+def test_formulas_read_the_data_table_by_position():
+    """A page over a data table (twelve months of river discharge) whose results index it the way small models
+    write it: data.Elbe[x-1], Oder[x-1], a column by its own name; positions are rounded and kept in range."""
+    r = build({"title": "Flood warning level", "params": [{"id": "x", "label": "Month", "min": 1, "max": 12, "value": 5}],
+               "outputs": [{"id": "elbe", "label": "Elbe", "expr": "data.Elbe[x-1]", "unit": "m3/s"},
+                           {"id": "over", "label": "Oder over the level", "expr": "Oder[x-1] - 450"},
+                           {"id": "last", "label": "Last month", "expr": "data.elbe[99]"}],
+               "data": {"columns": ["Elbe", "Oder"], "rows": [[120, 90], [135, 95], [210, 160], [380, 290], [520, 410],
+                                                            [470, 460]]}})
+    assert r["strict"] == "" and r["issues"] in ([], None), r
+    assert r["outs"] == {"elbe": 520, "over": -40, "last": 470}
+
+
+def test_a_predator_prey_page_whose_equations_dont_hold_gets_lotka_volterra():
+    """Wolves and moose with a broken simulation: the standard predator-prey equations, from the page's own
+    sliders, and the balance the cycles go round."""
+    r = build({"title": "Wolves and moose playground", "params": [
+        {"id": "alpha", "label": "Moose birth rate", "min": 0, "max": 2, "value": 1},
+        {"id": "beta", "label": "Predation rate", "min": 0, "max": 0.5, "value": 0.1},
+        {"id": "delta", "label": "Wolf growth", "min": 0, "max": 0.5, "value": 0.075},
+        {"id": "gamma", "label": "Wolf death rate", "min": 0, "max": 3, "value": 1.5}],
+        "simulate": {"vars": ["moose", "wolves"], "init": {"moose": 10, "wolves": 5},
+                     "deriv": {"moose": "alpha*moose", "wolves": "-gamma"}}})
+    assert any("predator-prey" in n for n in r["notes"]), r["notes"]
+    assert r["sim"]["vars"] == ["moose", "wolves"]
+    assert r["outs"]["prey_eq"] == pytest.approx(20) and r["outs"]["pred_eq"] == pytest.approx(10)
+    # it cycles: both populations stay positive and the wolves rise above where they started
+    assert min(r["sim"]["end"]) > 0 and r["sim"]["peak"] > 5

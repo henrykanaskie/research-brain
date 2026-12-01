@@ -485,3 +485,36 @@ def test_a_short_outline_gets_the_structure_its_asked_length_has():
     assert "takeaways" not in [p.get("auto") for p in D.plan(o)]
     assert D.theme_reason({"title": "Journal club: magnetic nozzles"}) == "a journal club"
     assert D.theme_reason({"title": "Untitled"}) == ""
+
+
+def test_template_placeholders_never_reach_a_slide():
+    """"Your Name, Conference name, Date" or "[Authors], [Affiliation]" left by a model are dropped; a real subtitle
+    (with a name, a meeting, a date) stays as written."""
+    from app import slides as S
+    o, _ = S.normalize({"title": "Sensors", "slides": [
+        {"layout": "title", "title": "Low-cost sensors", "subtitle": "Your Name, Conference name, Date"},
+        {"layout": "title", "title": "Again", "subtitle": "[Authors], [Affiliation], [Conference, Date]"},
+        {"layout": "title", "title": "Kept", "subtitle": "H. Kanaskie, APS DPP 2026, Denver"},
+        {"layout": "bullets", "title": "Results", "bullets": ["RMSE fell from 9.1 to 3.4", "[Authors]", "Group meeting, 2 December"]}]})
+    assert o["slides"][0]["subtitle"] == "" and o["slides"][1]["subtitle"] == ""
+    assert o["slides"][2]["subtitle"] == "H. Kanaskie, APS DPP 2026, Denver"
+    assert o["slides"][3]["bullets"] == ["RMSE fell from 9.1 to 3.4", "Group meeting, 2 December"]
+
+
+def test_the_question_gives_the_deck_its_length_and_purpose():
+    """"Give me 8 slides" and "a conference talk" in the question reach the outline (the AI's own values win), so a
+    small model's deck gets the talk's look and is filled out to the length asked, wherever it is drawn."""
+    from app import slides as S, slides_design as D
+    o, _ = S.normalize({"title": "Air quality", "slides": [{"layout": "title", "title": "Air quality"}]})
+    q = "I have a 12-minute conference talk on low-cost air sensors. Give me 8 slides."
+    o2 = S.from_question(o, q)
+    assert o2["asked"] == 8 and o2["kind"] == "conference talk"
+    assert D.theme_for(S.normalize(o2)[0]) == "conference"
+    assert S.from_question({**o, "asked": 5, "kind": "group meeting"}, q) == {**o, "asked": 5, "kind": "group meeting"}
+    ans = "Here it is:\n```slides\n{\"title\": \"X\", \"slides\": [{\"layout\": \"title\", \"title\": \"X\"}]}\n```\nDone."
+    out = S.annotate_answer(ans, "Prepare six slides for a journal club on this paper")
+    block = out.split("```slides")[1].split("```")[0]
+    import json as _j
+    data = _j.loads(block)
+    assert data["asked"] == 6 and data["kind"] == "journal club" and out.endswith("Done.")
+    assert S.annotate_answer(ans, "What does the paper say?") == ans  # nothing to add: unchanged

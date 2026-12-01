@@ -67,13 +67,21 @@ INSTRUCTION = (
     "(move, add, remove, main) works on regions marked kept; subsections work on every region. "
     "Use region names exactly as REGIONS lists them (a new name makes a new region) and note ids exactly as listed; never invent ids. Nothing changes until the student clicks "
     "Apply, so don't say it's done. Never output this block when they didn't ask for a change.")
-ASKS_RE = re.compile(r"\b(regions?|sections?|sub-?sections?|groups?|move|moving|put|sort|re-?organi[sz]e|rename|regroup|categori[sz]e|"
-                     r"file (?:it|them|these)|main region)\b", re.I)
+# Words that are about the map's regions on their own ...
+ASKS_RE = re.compile(r"\b(regions?|sub-?sections?|main region|regroup|re-?organi[sz]e|categori[sz]e|file (?:it|them|these)|"
+                     r"rename\b.{1,80}\bto\b)", re.I)
+# ... and words that are only when they're about papers or notes in the library ("move the krypton papers into
+# Cross sections", "sort my notes into groups"): "switch sections on and off" in a request for an interactive page,
+# or "group the data by site", is not asking to change regions
+WEAK_RE = re.compile(r"\b(move|moving|put|sort|organi[sz]e|group|split|merge|file)\b", re.I)  # a change, not "which sections ..."
+LIBRARY_RE = re.compile(r"\b(papers?|notes?|library|map|pdfs?|articles?|readings?|clusters?)\b", re.I)
 
 
 def wants_regions(question: str) -> bool:
-    """Whether the question may be asking to change regions (then the chat gets REGIONS and the instruction)."""
-    return bool(ASKS_RE.search(question or ""))
+    """Whether the question may be asking to change regions (then the chat gets REGIONS and the instruction): a
+    region word, or a change (move, sort, group, split, ...) to papers, notes or the library."""
+    q = question or ""
+    return bool(ASKS_RE.search(q) or (WEAK_RE.search(q) and LIBRARY_RE.search(q)))
 
 
 # the regions on the map, as app/server.py finds them: [{name, kept, members, subs: [{id, name, members}]}]

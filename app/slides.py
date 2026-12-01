@@ -102,6 +102,31 @@ def _loads(text: str):
             raise OutlineError(f"the outline isn't valid JSON ({e.msg} at line {e.lineno}, column {e.colno})")
 
 
+# Template placeholders a model leaves in ("[Authors]", "Your Name, Conference name, Date", "Presenter"): a deck never
+# shows them. Bracketed ones are dropped wherever they are; the generic words only when they make up the whole line or
+# a comma-separated part of it (a real subtitle that mentions a date keeps it).
+_PH_WORDS = (r"your name|presenter(?: name)?|author(?:s|\(s\))?(?: names?)?|name|affiliation|institution|university|"
+             r"department|lab(?:oratory)? name|conference(?: name)?|venue|event|date|location|email|title|subtitle|"
+             r"speaker|group name|organi[sz]ation|year|month")
+_PH_BRACKET = re.compile(r"[\[<{]\s*(?:" + _PH_WORDS + r")(?:\s*[,/&]\s*(?:" + _PH_WORDS + r"))*\s*[\]>}]", re.I)
+_PH_PART = re.compile(r"^\s*(?:" + _PH_WORDS + r")\s*$", re.I)
+
+
+def _no_placeholders(t: str) -> str:
+    """t without template placeholders ("" when that is all it was)."""
+    if not t:
+        return t
+    t = _PH_BRACKET.sub("", t)
+    lines = []
+    for line in str(t).split("\n"):
+        parts = [x for x in re.split(r"\s*[,|\u00b7\u2022]\s*", line) if x.strip()]
+        keep = [x for x in parts if not _PH_PART.match(x)]
+        if parts and not keep:
+            continue
+        lines.append(line if len(keep) == len(parts) else ", ".join(keep))
+    return re.sub(r"[ \t]{2,}", " ", "\n".join(lines)).strip(" ,;\n")
+
+
 def _text(v, cap: int = MAX_TEXT) -> str:
     if v is None:
         return ""
@@ -231,7 +256,7 @@ def normalize(src) -> tuple[dict, list[str]]:
             sub = s.get("subtitle") or s.get("sub") or s.get("text")
             if not sub and kind != "section" and s.get("bullets"):
                 sub = "\n".join(x for x in _items(s.get("bullets")) if isinstance(x, str))
-            slide["subtitle"] = _text(sub, 300)
+            slide["subtitle"] = _no_placeholders(_text(sub, 300))
         if kind == "bullets":
             slide["bullets"] = _items(s.get("bullets") if s.get("bullets") is not None else (s.get("points") or s.get("text")))
         if kind == "two-column":
@@ -316,7 +341,15 @@ def normalize(src) -> tuple[dict, list[str]]:
             else:
                 warnings.append(f"slide {i + 1} has no title")
         out.append(slide)
+    for slide in out:  # "[Authors]" left in a point or a title, or a point that is only a placeholder
+        if isinstance(slide.get("bullets"), list):
+            slide["bullets"] = [b for b in (_no_placeholders(x) if isinstance(x, str) else x for x in slide["bullets"]) if b]
+        if slide.get("title"):
+            slide["title"] = _no_placeholders(slide["title"]) or slide["title"]
     outline = {"title": _text(data.get("title") or (out[0]["title"] if out else ""), 200), "slides": out}
+    kind = data.get("kind") or data.get("for") or data.get("occasion")
+    if isinstance(kind, str) and kind.strip():  # what the deck is for ("journal club"): it picks the look
+        outline["kind"] = _text(kind, 60)
     t = data.get("template")
     if isinstance(t, str) and re.fullmatch(r"@?[A-Za-z0-9_-]{1,64}", t):  # "@lab": a built-in theme
         outline["template"] = t
@@ -330,6 +363,56 @@ def normalize(src) -> tuple[dict, list[str]]:
     if data.get("expanded") is True:
         outline["expanded"] = True
     return outline, warnings
+
+
+_ASKED_RE = re.compile(r"\b(\d{1,2}|five|six|seven|eight|nine|ten|eleven|twelve|fifteen|twenty)[\s-]*(?:slides?|slide deck|-slide)\b",
+                       re.I)
+_NUM_WORDS = {"five": 5, "six": 6, "seven": 7, "eight": 8, "nine": 9, "ten": 10, "eleven": 11, "twelve": 12, "fifteen": 15,
+              "twenty": 20}
+_KIND_RE = re.compile(r"journal club|reading group|conference(?: talk)?|symposium|seminar|colloquium|invited talk|keynote|"
+                      r"workshop|thesis|dissertation|committee|defen[cs]e|qualif\w*|group meeting|lab meeting|"
+                      r"weekly update|progress update|\btalk\b", re.I)
+
+
+def from_question(outline: dict, question: str) -> dict:
+    """The outline with what the question says about the deck that the outline doesn't: how many slides were asked
+    for ("Give me 8 slides": the app fills a shorter deck out) and what it is for ("a journal club": it picks the
+    look). The AI's own values win."""
+    q = question or ""
+    out = dict(outline)
+    if not out.get("asked"):
+        m = _ASKED_RE.search(q)
+        n = (_NUM_WORDS.get(m.group(1).lower()) or int(m.group(1))) if m and (m.group(1).isdigit() or m.group(1).lower() in _NUM_WORDS) else 0
+        if 3 <= n <= 60:
+            out["asked"] = n
+    if not out.get("kind") and not out.get("template"):
+        m = _KIND_RE.search(q)
+        if m:
+            out["kind"] = m.group(0).lower()
+    return out
+
+
+def annotate_answer(text: str, question: str) -> str:
+    """An answer's ```slides blocks with from_question applied (unchanged when the block can't be read or nothing
+    is added), so the deck knows its length and purpose wherever it is drawn or exported."""
+    if "```slides" not in (text or "") or not question:
+        return text
+
+    def fix(m):
+        body = m.group(2)
+        try:
+            data = _loads(body)
+        except Exception:
+            return m.group(0)
+        if isinstance(data, list):
+            data = {"slides": data}
+        if not isinstance(data, dict):
+            return m.group(0)
+        new = from_question(data, question)
+        if new == data:
+            return m.group(0)
+        return m.group(1) + json.dumps(new, ensure_ascii=False, indent=2) + m.group(3)
+    return re.sub(r"(```slides[^\n]*\n)([\s\S]*?)(\n?```)", fix, text)
 
 
 def dumps(outline: dict) -> str:

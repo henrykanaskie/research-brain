@@ -26,12 +26,13 @@ KINDS = ("slides", "page", "python", "diagram", "chart")  # also the order that 
 # (kind, weight, pattern). Weights: 5 an explicit request for that format, 3 a strong sign, 2 a usual sign, 1 a hint.
 SIGNS: list[tuple[str, int, str]] = [
     # slides
-    ("slides", 5, r"\b(slides?|slide ?deck|deck|presentation|powerpoint|pptx|keynote)\b"),
-    ("slides", 3, r"\b(a|short|quick|\d+[- ]minute) talk\b|\btalk (for|at|on)\b|\b(qualifying|defen[cs]e|viva) (exam )?slides\b"),
+    ("slides", 5, r"\b(slides|slide ?deck|deck|presentation|powerpoint|pptx|keynote)\b|\b(?:a|one|single|title|each|per|"
+                  r"first|last|next) slide\b|\b\d+[- ]slides?\b"),
+    ("slides", 3, r"\b(a|short|quick|(?:\d+|one|two|three|five|ten|fifteen|twenty|thirty)[- ]minutes?) talk\b|\btalk (for|at|on)\b|\b(qualifying|defen[cs]e|viva) (exam )?slides\b"),
     # pages: something to play with
     ("page", 5, r"\b(interactive|explorable|explorer|explainer|playground|simulator|widget|calculator|sliders?|"
                 r"toggles?|dashboard)\b"),
-    ("page", 4, r"\b(play with|something i can|where i can|so (?:that )?i can|that lets me|let me (?:explore|vary|change|"
+    ("page", 4, r"\b(play with|something i can|where i can|so (?:that )?i can (?:change|vary|adjust|set|drag|toggle|play|try|explore|tweak|switch|pick|enter|type)|that lets me|let me (?:explore|vary|change|"
                 r"adjust|try|play|tweak|set|switch|see what happens)|as i (?:vary|change|adjust|move|drag|increase|"
                 r"decrease)|i can (?:change|vary|adjust|set|drag|toggle|enter|move|switch|tweak|type)|switch between|"
                 r"inputs? for)\b"),
@@ -40,6 +41,13 @@ SIGNS: list[tuple[str, int, str]] = [
                 r"(?:and|then) it (?:tells|shows|gives|computes|updates?)|convert(?:s|er)? between|converter|tweak|watch (?:it|the|how)|"
                 r"click through|step through|see (?:it|the \w+(?: \w+)?) (?:update|change|"
                 r"move|respond))\b"),
+    ("page", 5, r"\b(?:something|a thing|a little \w+|a (?:small |quick |simple )?(?:tool|app|page|playground|toy)|an app)"
+                r" (?:where|that|in which|so) (?:i|we|you|they|students?|users?|people|one|someone|my \w+)\b|"
+                r"\b(?:something|a thing|a page|a tool) (?:my|our|the) \w+ can\b|\b(?:mess|fiddle|tinker|play) (?:around )?with\b|"
+                r"\b(?:switch|turn|toggle) .{1,40} on and off\b|\bon and off\b"),
+    ("page", 3, r"\b(?:slide|nudge|drag|dial) (?:the|a|its|their) \w+|\btypes? (?:in|a|an|the)\b.{1,60}\b(?:and|to) "
+                r"(?:get|see)s?\b|\b(?:pick|choose|select)s? .{1,40}\b(?:and|then) (?:it|they|that) "
+                r"(?:tells?|shows?|gives?|updates?)\b|\bupdates? live\b|\blets? (?:the )?(?:user|users|you|them) \w+"),
     ("page", 2, r"\b(app|tool|demo|animat(?:e|ion|ed))\b"),
     ("page", 1, r"\b(simulat(?:e|ion|ing))\b"),
     # python: compute something
@@ -57,6 +65,12 @@ SIGNS: list[tuple[str, int, str]] = [
                    r"decision tree|as a flow|org chart)\b"),
     ("diagram", 3, r"\b(architecture|pipeline|workflow|protocol|procedure|life ?-?cycle|lay (?:it )?out|layout of|map (?:out|the)|"
                    r"feedback loops?|signall?ing|cascade|pathway|mechanism)\b"),
+    ("diagram", 4, r"\b(?:is|are|gets?) (?:wired|connected|hooked up|plugged|set up|put together|laid out|organi[sz]ed|"
+                   r"structured|built)\b|\b(?:hangs?|fits?) together\b|\bchain of (?:command|events|custody)\b|"
+                   r"\bwho (?:calls|contacts|reports to|informs|tells|hands off to) (?:whom|who)\b|"
+                   r"\b(?:moves?|flows?|travels?|goes|passes) through\b|\b(?:the )?order in which\b|"
+                   r"\b(?:what|how) .{1,60} (?:sequence|wiring|setup|set-up|layout) looks like\b|\bas a picture\b|"
+                   r"\bfeeds? into\b"),
     ("diagram", 2, r"\b(process(?:es)?|steps?|stages?|phases?|cycle|life ?-?cycle|components|structure of|"
                    r"hand (?:off|over|data)|(?:moves?|goes|travels?|passes|gets|flows?|escalates?|progresses?|develops?|turns?|"
                    r"changes?|evolves?|leads?) from \w+(?: \w+){0,4} to|order of (?:operations|steps|events)|"
@@ -75,17 +89,23 @@ SIGNS: list[tuple[str, int, str]] = [
     ("chart", 1, r"\b(visual(?:ly)?|visuali[sz]e|picture|show (?:me )?(?:how|what))\b"),
 ]
 
+# with data in the request (three numbers or more), a wish to see it is a chart
+SEE_DATA = re.compile(r"\b(see|look at|looks? like|plotted|picture|visual(?:ly|i[sz]e)?|side by side|breakdown|"
+                      r"together|compar(?:e|ing|ison)|where it (?:peaks|drops|rises)|diverge|jumps? out|spot)\b", re.I)
+
 # a request, not a question: one of these at the start of a sentence, or a polite request anywhere
 ASK_START = (r"(?:please\s+)?(make|create|draw|plot|graph|chart|show|visuali[sz]e|generate|build|sketch|design|"
              r"produce|render|give|turn|convert|put|lay|map|illustrate|animate|simulate|prepare|write|code|compute|"
              r"calculate|fit|run|do|estimate|test|outline|walk me through|let me|help me|compare|i want|i need|"
              r"i'?d like|we need|a |an |the )\b")
-ASK_ANY = re.compile(r"\b(can you|could you|would you|will you|please|i want|i need|i'?d like|let me|help me|"
-                     r"give me|show me|make me|build me|for me)\b", re.I)
+ASK_ANY = re.compile(r"\b(can you|could you|would you|will you|please|i want|i need|i'?d like|i'?d love|let me|help me|"
+                     r"give me|show me|make me|build me|for me|can i see|can we see|could we have|can we have|"
+                     r"would (?:be great|help|save)|look like plotted)\b", re.I)
 NEG = re.compile(r"\b(don'?t|do not|no need to|without|instead of|not)\b(?:\s+\w+){0,3}?\s+(charts?|plots?|graphs?|"
                  r"diagrams?|figures?|slides?|code|page|anything|drawings?|visuals?)\b", re.I)
 # questions about a thing ("what is a pipeline?") rather than requests for one
-EXPLAIN = re.compile(r"^\s*(what|why|how|when|where|who|which|whose|is|are|was|were|does|do|did|should|would|could|"
+EXPLAIN = re.compile(r"^\s*(what|why|how|when|where|who|which|whose|is|are|was|were|does|do(?= (?:you|i|we|they|"
+                     r"these|those|it|the \w+ \w*\s*(?:differ|work|matter|agree|change)))|did|should|would|could|"
                      r"explain|define|tell me about|summari[sz]e|describe|discuss|review|list)\b", re.I)
 
 
@@ -132,6 +152,10 @@ def scores(question: str) -> dict[str, int]:
     if _numbers(low) >= 3:  # data to show or to compute with
         out["chart"] += 1
         out["python"] += 1
+        if SEE_DATA.search(low) and out["page"] < 4:  # "I want to see it", "lay these side by side", "the breakdown"
+            out["chart"] += 3  # (not when it also asks for something to play with: then both are named)
+    elif re.search(r"\bdraw (?:it|this|that|them|how|out)\b|\bdraw .{0,40}\bfor me\b", low):  # no data: a drawing
+        out["diagram"] += 3
     return out
 
 

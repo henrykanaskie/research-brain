@@ -538,11 +538,78 @@
     return new T.ArrowHelper(new T.Vector3().fromArray(dir).normalize(), new T.Vector3().fromArray(origin || [0, 0, 0]), length || 1, color || rb.color(1), (length || 1) * 0.2, (length || 1) * 0.1);
   };
 
-  // ---------- on load: maths typeset, sliders filled
+  // ---------- narrow frames: the page reflows instead of being cut off on the right
+  // A page is often written for a wide window (a 320 px sidebar beside the content, four stat cards in a row, a wide
+  // table), then shown in the chat column, about 360 px wide, where its right side was clipped. When the page is
+  // wider than its frame, whatever makes it wider is reflowed, by measuring, so the page's own CSS (which outranks
+  // the kit's) can't keep it wide: grids with several columns become one, rows of boxes wrap, fixed widths and
+  // minimum widths give way, wide tables and code scroll inside their box, and media fit their column. A frame
+  // wide enough for the page (Open larger) is left as the page drew it.
+  var NARROW = 680;
+  // past the frame's right edge and not inside something that scrolls sideways (a page that hides its overflow is
+  // as cut off as one that scrolls, so the scroll width alone doesn't tell)
+  function scrolls(el) { var o = getComputedStyle(el).overflowX; return o === 'auto' || o === 'scroll'; }
+  function clipped(el, W) {
+    var r = el.getBoundingClientRect();
+    if (!r.width || r.right <= W + 2) return false;
+    for (var a = el.parentElement; a && a !== document.body; a = a.parentElement) if (scrolls(a)) return false;
+    var cs = getComputedStyle(el);
+    return cs.position !== 'fixed' && cs.visibility !== 'hidden';
+  }
+  function wide() {
+    var W = document.documentElement.clientWidth;
+    if (document.documentElement.scrollWidth > W + 1) return true;
+    var all = document.body ? document.body.querySelectorAll('*') : [];
+    for (var i = 0; i < all.length; i++) if (clipped(all[i], W)) return true;
+    return false;
+  }
+  function px(v) { var n = parseFloat(v); return isFinite(n) ? n : 0; }
+  function setI(el, prop, val) { el.style.setProperty(prop, val, 'important'); }
+  rb.fitWidth = function () {
+    var root = document.documentElement, W = root.clientWidth;
+    if (!document.body || W > NARROW || !wide()) return false;
+    for (var pass = 0; pass < 4 && wide(); pass++) {
+      var all = document.body.querySelectorAll('*');
+      for (var i = 0; i < all.length; i++) {
+        var el = all[i];
+        if (el.closest('svg') && el.tagName.toLowerCase() !== 'svg') continue;
+        if (!clipped(el, W) && el.scrollWidth <= el.clientWidth + 1) continue;
+        var cs = getComputedStyle(el), tag = el.tagName.toLowerCase();
+        if (cs.position === 'fixed' || cs.position === 'absolute') continue;
+        var ncols = /grid/.test(cs.display) ? cs.gridTemplateColumns.split(' ').filter(Boolean).length : 0;
+        if (ncols >= 5) {  // a row of data (twelve months, a heat row): it keeps its columns and scrolls in its box
+          setI(el, 'overflow-x', 'auto'); setI(el, 'max-width', '100%');
+          continue;
+        }
+        if (ncols > 1) {  // a layout (a sidebar beside the content, cards side by side): one column
+          setI(el, 'grid-template-columns', 'minmax(0, 1fr)');
+          if (cs.gridTemplateAreas && cs.gridTemplateAreas !== 'none') setI(el, 'grid-template-areas', 'none');
+          for (var c = el.firstElementChild; c; c = c.nextElementSibling) { setI(c, 'grid-column', 'auto'); setI(c, 'grid-row', 'auto'); }
+        } else if (/flex/.test(cs.display) && /^row/.test(cs.flexDirection) && cs.flexWrap === 'nowrap') {
+          setI(el, 'flex-wrap', 'wrap');
+          for (var k = el.firstElementChild; k; k = k.nextElementSibling) if (px(getComputedStyle(k).minWidth) > W * 0.5) setI(k, 'min-width', '0');
+        }
+        if (tag === 'table') { setI(el, 'display', 'block'); setI(el, 'overflow-x', 'auto'); setI(el, 'max-width', '100%'); continue; }
+        if (tag === 'pre' || tag === 'code') { setI(el, 'overflow-x', 'auto'); setI(el, 'max-width', '100%'); continue; }
+        if (/^(canvas|svg|img|video|iframe)$/.test(tag)) { setI(el, 'max-width', '100%'); if (tag !== 'canvas') setI(el, 'height', 'auto'); continue; }
+        if (px(cs.width) > W || px(cs.minWidth) > W * 0.6) { setI(el, 'max-width', '100%'); setI(el, 'min-width', '0'); }
+        if (px(cs.width) > W && !/(inline|table)/.test(cs.display)) setI(el, 'width', 'auto');
+      }
+    }
+    if (wide()) setI(root, 'overflow-x', 'auto');  // still wider: it scrolls sideways rather than being cut off
+    return true;
+  };
+  var fitT = 0;
+  function fitSoon() { clearTimeout(fitT); fitT = setTimeout(function () { rb.fitWidth(); }, 60); }
+
+  // ---------- on load: maths typeset, sliders filled, the page fitted to its frame
   function ready() {
     rb.math(document.body);
-    requestAnimationFrame(function () { rb.fitMath(document); });
+    requestAnimationFrame(function () { rb.fitMath(document); rb.fitWidth(); });
     document.querySelectorAll('input[type="range"]').forEach(fill);
+    // charts, 3D stages and late content change the width after load
+    [300, 1200, 2500].forEach(function (ms) { setTimeout(function () { rb.fitWidth(); }, ms); });
+    if (window.ResizeObserver) new ResizeObserver(fitSoon).observe(document.body);
   }
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', ready); else ready();
 })();

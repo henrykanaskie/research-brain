@@ -7,7 +7,8 @@
  *               {type:'image', id, png}      a matplotlib figure, base64 PNG
  *               {type:'table', id, table}    a pandas table: {columns, index, rows, shape} (all strings)
  *               {type:'value', id, text}     the repr of the last expression
- *               {type:'done', id, ok, error} error: the traceback, trimmed to the user's own code
+ *               {type:'done', id, ok, error, detail} error: the traceback, trimmed to the user's own code (and the
+ *               library line it failed in); detail: the full traceback, shown on request
  *
  * Each run gets fresh globals. The packages a run imports (numpy, pandas, scipy, matplotlib…) are loaded
  * the first time; the server fetches and checks them once and keeps them. There is no network here: this
@@ -93,7 +94,21 @@ def _rb_trim(exc):
         tb = tb.tb_next
     if tb is None:  # raised before any line of the user's code ran
         return "".join(traceback.format_exception_only(type(exc), exc))
-    return "".join(traceback.format_exception(type(exc), exc, tb))
+    # your own lines, then only the library line where it went wrong: a call into SciPy listed every frame inside it
+    frames = traceback.extract_tb(tb)
+    mine = [f for f in frames if f.filename == "<code>"]
+    lib = [f for f in frames if f.filename != "<code>"]
+    keep = mine + (lib[-1:] if lib else [])
+    out = ["Traceback (your code first):\\n"] + traceback.format_list(keep)
+    if len(lib) > 1:
+        out.insert(len(mine) + 1, f"  ... {len(lib) - 1} more lines inside the libraries (Show full traceback)\\n")
+    return "".join(out + traceback.format_exception_only(type(exc), exc))
+
+def _rb_full(exc):
+    tb = exc.__traceback__
+    while tb is not None and tb.tb_frame.f_code.co_filename != "<code>":
+        tb = tb.tb_next
+    return "".join(traceback.format_exception(type(exc), exc, tb or exc.__traceback__))
 
 def _rb_warnings(caught):
     # warnings from the libraries (deprecations and the like), told apart from the output: shown on request
@@ -120,7 +135,9 @@ async def _rb_run(code):
         except BaseException as exc:
             _rb_flush_figures()
             _rb_warnings(caught)
-            return json.dumps({"ok": False, "error": _rb_trim(exc)})
+            short = _rb_trim(exc)
+            full = "" if isinstance(exc, SyntaxError) else _rb_full(exc)
+            return json.dumps({"ok": False, "error": short, "detail": full if full and full != short else ""})
         _rb_flush_figures()
     _rb_warnings(caught)
     table = _rb_table(value)
@@ -155,7 +172,7 @@ self.onmessage = async (e) => {
     send({ type: 'status', text: 'Running' });
     const res = JSON.parse(await pyodide.globals.get('_rb_run')(d.code));
     if (res.value != null) send({ type: 'value', text: res.value });
-    send({ type: 'done', ok: !!res.ok, error: res.error || '' });
+    send({ type: 'done', ok: !!res.ok, error: res.error || '', detail: res.detail || '' });
   } catch (err) {
     send({ type: 'done', ok: false, error: String((err && err.message) || err) });
   }

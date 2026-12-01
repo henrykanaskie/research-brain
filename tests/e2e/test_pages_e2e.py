@@ -346,3 +346,81 @@ def test_a_3d_stage_frames_its_subject_and_inline_maths_stays_whole(page):
     k = fr.locator("#para .katex").first
     assert k.evaluate("e => getComputedStyle(e).whiteSpace") == "nowrap"
     fr.wait_for_function("() => document.getElementById('r').classList.contains('kit-pulse')", timeout=5000)
+
+
+def test_a_spec_built_in_part_shows_no_red_banner_when_its_fix_fails(page):
+    """The quiet folded note inside the page is the only sign: no red "This page has an error" banner beside it,
+    whether or not the background fix works (round 5: both showed at once)."""
+    page.route("**/api/blocks/repair", lambda r: r.fulfill(json={"src": ""}))
+    _answer(page, '```page\n{"title": "Rivers", "params": [{"id": "x", "label": "Month", "min": 1, "max": 6, "value": 5}],'
+                  ' "outputs": [{"id": "elbe", "label": "Elbe", "expr": "data.Elbe[x-1]", "unit": "m3/s"},'
+                  ' {"id": "w", "label": "Broken", "expr": "elbe*zz"}],'
+                  ' "data": {"columns": ["Elbe", "Oder"], "rows": [[120, 90], [135, 95], [210, 160], [380, 290], [520, 410], [470, 460]]}}\n```')
+    f = _frame(page)
+    expect(f.locator("rb-stat").first).to_contain_text("520")  # data.Elbe[x-1] read the table
+    expect(f.locator("details.quiet-note")).to_have_count(1)
+    page.wait_for_timeout(1500)  # the background fix has come back empty
+    assert page.locator("#chat-log .pg-err:not([hidden])").count() == 0
+
+
+WIDE = """<!doctype html><html><head><style>
+.layout { display: grid; grid-template-columns: 320px 1fr; gap: 20px; }
+.stats { display: flex; gap: 12px; } .stats > div { min-width: 180px; padding: 10px; border: 1px solid #ccc; }
+.months { display: grid; grid-template-columns: 80px repeat(12, 48px); }
+html, body { overflow-x: hidden; }
+</style></head><body>
+<div class="layout"><aside id="side">Controls</aside><main id="main"><p>Results</p>
+<div class="stats"><div>A</div><div>B</div><div>C</div><div>D</div></div></main></div>
+<div class="months" id="months"><b>Elbe</b><span>1</span><span>2</span><span>3</span><span>4</span><span>5</span><span>6</span>
+<span>7</span><span>8</span><span>9</span><span>10</span><span>11</span><span>12</span></div>
+<table id="tbl"><tr><td>a very wide table cell with a long sentence in it that goes on</td><td>second</td><td>third column</td><td>fourth</td></tr></table>
+</body></html>"""
+
+
+def test_a_page_written_for_a_wide_window_fits_the_chat_column(page):
+    """A page written for a wide window (a 320 px sidebar beside the content, four boxes in a row, a twelve-month
+    row, a wide table, its own overflow hidden) was cut off on the right in the chat column: the layout now reflows to
+    one column, the boxes wrap, the data row keeps its columns and scrolls in its box, and nothing is cut off. (A frame
+    wider than 680 px, as Open larger is, is left as the page drew it: static/pagekit/kit.js fitWidth.)"""
+    page.set_viewport_size({"width": 1400, "height": 900})
+    _answer(page, "```page\n" + WIDE + "\n```")
+    f = _frame(page)
+    expect(f.locator("#months")).to_be_attached()
+    page.wait_for_timeout(1500)
+    frame = next(x for x in page.frames if "pageframe" in (x.url or ""))
+    m = frame.evaluate("""() => { const W = document.documentElement.clientWidth;
+      const sc = (el) => { for (let a = el.parentElement; a && a !== document.body; a = a.parentElement) { const o = getComputedStyle(a).overflowX; if (o === 'auto' || o === 'scroll') return true; } return false; };
+      const cut = [...document.body.querySelectorAll('*')].filter((e) => { const r = e.getBoundingClientRect(); return r.width && r.right > W + 2 && !sc(e) && !['auto', 'scroll'].includes(getComputedStyle(e).overflowX); }).map((e) => e.tagName + '#' + e.id);
+      const lay = document.querySelector('.layout'), mo = document.getElementById('months');
+      return { W, cut, layoutCols: getComputedStyle(lay).gridTemplateColumns.split(' ').length,
+               monthCols: getComputedStyle(mo).gridTemplateColumns.split(' ').length, monthsScroll: getComputedStyle(mo).overflowX }; }""")
+    assert m["W"] < 500 and m["cut"] == [], m
+    assert m["layoutCols"] == 1 and m["monthCols"] == 13 and m["monthsScroll"] == "auto", m
+
+
+def test_opened_larger_a_wide_page_keeps_its_own_layout(page):
+    """The reflow is for narrow frames only: in the larger view the sidebar layout keeps its two columns."""
+    page.set_viewport_size({"width": 1400, "height": 900})
+    _answer(page, "```page\n" + WIDE + "\n```")
+    expect(_frame(page).locator("#months")).to_be_attached()
+    page.locator("#chat-log .md-visual-page").get_by_role("button", name="Open larger").click()
+    bf = page.frame_locator(".pg-big iframe.pg-frame")
+    expect(bf.locator("#months")).to_be_attached()
+    page.wait_for_timeout(1500)
+    big = [x for x in page.frames if "pageframe" in (x.url or "")][-1]
+    cols = big.evaluate("getComputedStyle(document.querySelector('.layout')).gridTemplateColumns.split(' ').length")
+    assert big.evaluate("document.documentElement.clientWidth") > 680 and cols == 2
+
+
+def test_a_long_page_is_as_tall_as_it_is_and_never_scrolls_inside_the_chat(page):
+    """A 5000 px page (typical of a full explorer) used to stop at 2400 px and scroll inside its own frame, with a
+    thick scrollbar on Windows; its frame now grows to the page's height and the chat scrolls instead."""
+    _answer(page, '```page\n<!doctype html><html><body><div id="top">top</div><div style="height:5000px"></div>'
+                  '<p id="end">end</p></body></html>\n```')
+    expect(_frame(page).locator("#end")).to_be_attached()
+    ifr = page.locator("#chat-log iframe.pg-frame").first
+    page.wait_for_function("() => { const f = document.querySelector('#chat-log iframe.pg-frame'); return f && f.getBoundingClientRect().height > 5000; }")
+    frame = next(x for x in page.frames if "pageframe" in (x.url or ""))
+    inner = frame.evaluate("() => document.documentElement.scrollHeight - document.documentElement.clientHeight")
+    assert inner <= 2, inner  # nothing left to scroll inside the frame
+    assert ifr.bounding_box()["height"] > 5000

@@ -3230,6 +3230,7 @@ def _routed(question: str, context: str, extra: dict) -> str:
     small local models. It goes with the question (the last part of the context), so a live session sends it with
     the question and the cached beginning of the conversation stays the same. extra["intent"] tells _chat_out."""
     from . import formats, intent
+    extra["_question"] = question  # _chat_out: slides learn their length and purpose from it
     if os.environ.get("RB_NO_INTENT"):  # benchmarks: the same answers without the hint
         return context
     try:
@@ -3416,6 +3417,13 @@ def _chat_out(text: str, extra: dict) -> dict:
     extra = dict(extra)
     clean, saved = _take_memory(text, extra.pop("_thread", None))
     clean = formats.promote_blocks(clean, extra.get("intent"))  # a ```json chart spec is drawn as the chart it is
+    question = extra.pop("_question", "")
+    if question:
+        try:  # "Give me 8 slides for a journal club": the deck keeps that, whichever model wrote it
+            from . import slides as slides_mod
+            clean = slides_mod.annotate_answer(clean, question)
+        except Exception as e:
+            print(f"[research_brain] slides from the question: {e!r}")
     return {"answer": clean, **extra, **({"remembered": saved} if saved else {})}
 
 

@@ -1711,3 +1711,7 @@ html.win-inactive .win-caption button:not(:hover) { opacity: .45; }
 .rc-warnings { margin: 4px 0 2px; }
 .rc-warn-btn { font-size: 12px; color: var(--ink-3, #9A9EA0); }
 .rc-err.rc-warn { color: var(--ink-2, #61676C); }
+/* the conversion to what the question asked for (static/harness.js wanted): stands out from the other offers */
+.hx-chip.hx-want, .hx-wanted .hx-chip { color: var(--sheet); background: var(--machine); font-weight: 600; }
+.hx-chip.hx-want:hover, .hx-wanted .hx-chip:hover { background: color-mix(in srgb, var(--machine) 85%, var(--ink)); }
+.hx-wanted { margin-top: 8px; }

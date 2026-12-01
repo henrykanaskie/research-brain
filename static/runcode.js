@@ -125,10 +125,10 @@
     else if (d.type === 'table' && d.table && Array.isArray(d.table.rows)) run.out.append(table(d.table));
     else if (d.type === 'value') run.out.append(h('pre', { class: 'rc-value', text: d.text }));
     else if (d.type === 'warnings' && Array.isArray(d.list) && d.list.length) run.out.append(warningsNote(d.list));
-    else if (d.type === 'done') finish(run, d.ok, d.error, true);
+    else if (d.type === 'done') finish(run, d.ok, d.error, true, typeof d.detail === 'string' ? d.detail : '');
     else if (d.type === 'fatal') { killSandbox(); finish(run, false, d.text); }
   }
-  function finish(run, ok, error, fromCode = false) {
+  function finish(run, ok, error, fromCode = false, detail = '') {
     if (run.finished) return;
     run.finished = true;
     clearTimeout(run.timer);
@@ -137,7 +137,9 @@
     setButton(run.block, false);
     if (!ok && error) {
       run.out.append(h('pre', { class: 'rc-error', text: error }));
-      const fix = fromCode ? fixButton(run.code, error, run.block) : null;
+      // the whole traceback, library frames and all, folded away under the short one
+      if (detail) run.out.append(h('details', { class: 'rc-full' }, h('summary', { text: 'Show full traceback' }), h('pre', { class: 'rc-error rc-error-full', text: detail })));
+      const fix = fromCode ? fixButton(run.code, detail || error, run.block) : null;
       if (fix) run.out.append(h('div', { class: 'rc-actions' }, fix));
     } else if (ok && !run.out.childElementCount) {
       run.out.append(h('div', { class: 'rc-note', text: 'Ran without output.' }));

@@ -166,3 +166,74 @@ def test_numbered_headings_and_an_inline_series_become_figures(ctx, server):
     c = json.loads(re.search(r"```chart\n(.*?)\n```", _content(page), re.S).group(1))
     assert c["kind"] == "line" and [r["x"] for r in c["data"]] == [2010, 2013, 2016, 2019]
     assert c["title"] == "Efficiency over time" and c["y"]["unit"] == "%" and c["y"]["title"] == "Efficiency"
+
+
+def _open_intent(ctx, server, answer, intent):
+    page = ctx.new_page()
+    page.add_init_script(STUB)
+    page.goto(server["base"] + "/")
+    page.wait_for_function("window.__rb && window.__rb.S && window.RBHarness && window.RBFigures")
+    page.evaluate("document.querySelector('#btn-chat').click()")
+    page.evaluate("([a, i]) => { const rb = window.__rb; rb.S.chat = [{ role: 'user', content: 'q' }, { role: 'assistant', content: a, intent: i }]; rb.renderChat(); }",
+                  [answer, intent])
+    return page
+
+
+def test_asked_for_a_chart_and_given_a_table_the_conversion_is_marked(ctx, server):
+    """The question asked for a chart (app/intent.py) and the answer is a table: its Make a chart stands out as what
+    you asked for."""
+    page = _open_intent(ctx, server, TABLE, "chart")
+    chip = page.locator("#chat-log .msg.assistant").last.locator(".hx-chip.hx-want")
+    expect(chip).to_have_count(1)
+    expect(chip).to_contain_text("Make a chart")
+
+
+def test_asked_for_a_page_and_given_prose_one_click_asks_for_it(ctx, server):
+    """Nothing in the answer converts to what was asked for: "Show as interactive page" asks the AI for exactly that,
+    as a follow-up; an answer that already has it gets no such offer."""
+    page = _open_intent(ctx, server, "The damping ratio sets how fast the oscillation dies away; resonance peaks near the natural frequency.", "page")
+    page.evaluate("() => { window.__asked = []; window.__rb.sendChat = (q) => { window.__asked.push(String(q)); }; }")
+    chip = page.locator("#chat-log .msg.assistant").last.locator(".hx-wanted .hx-chip")
+    expect(chip).to_have_text("Show as interactive page")
+    chip.click()
+    assert page.evaluate("window.__asked") == ["Show that as an interactive page."]
+    page2 = _open_intent(ctx, server, "Here it is:\n\n```chart\n" + CHART + "\n```", "chart")
+    expect(page2.locator("#chat-log .md-visual-chart")).to_have_count(1)
+    page2.wait_for_timeout(300)
+    assert page2.locator(".hx-wanted").count() == 0
+
+
+def test_hyphenated_words_stay_whole_in_a_made_diagram(ctx, server):
+    """Make a diagram splits "Label: detail" and "Label - detail", never a word with a hyphen in it ("96-well")."""
+    page = _open(ctx, server, "The assay:\n\n1. Seed cells in a 96-well plate\n2. Treat: drug for 24 h\n3. Wash - three times in PBS\n"
+                              "4. Read the cross-linked signal\n")
+    log = page.locator("#chat-log .msg.assistant").last
+    log.locator(".hx-chip", has_text="Make a diagram").click()
+    expect(log.locator(".md-visual-diagram")).to_have_count(1)
+    d = json.loads(re.search(r"```diagram\n(.*?)\n```", _content(page), re.S).group(1))
+    assert [n["label"] for n in d["nodes"]] == ["Seed cells in a 96-well plate", "Treat", "Wash", "Read the cross-linked signal"]
+    assert [n.get("sub") for n in d["nodes"]] == [None, "drug for 24 h", "three times in PBS", None]
+
+
+DOSES = """Here are the results:
+
+| Dose (µM) | Viability (%) |
+|---|---|
+| 0.1 | 98 |
+| 1 | 91 |
+| 10 | 62 |
+| 100 | 18 |
+| 1000 | 4 |
+"""
+
+
+def test_a_dose_table_charts_on_a_log_axis_named_by_its_columns(ctx, server):
+    """Doses over four decades get a log x axis; "Here are the results" introduces the table but doesn't name it, so
+    the title comes from the columns."""
+    page = _open(ctx, server, DOSES)
+    log = page.locator("#chat-log .msg.assistant").last
+    log.locator(".hx-chip", has_text="Make a chart").click()
+    expect(log.locator(".md-visual-chart")).to_have_count(1)
+    spec = json.loads(re.search(r"```chart\n(.*?)\n```", _content(page), re.S).group(1))
+    assert spec["x"]["log"] is True and spec["x"]["unit"] == "µM"
+    assert spec["title"] == "Viability by dose"

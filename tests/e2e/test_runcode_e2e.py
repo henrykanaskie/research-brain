@@ -236,3 +236,31 @@ def test_library_warnings_are_folded_away_and_syntax_errors_point_at_the_line(ch
     err = _out(page, 1).inner_text()
     assert "SyntaxError" in err and 'File "<code>"' in err and "^" in err, err
     assert "_pyodide" not in err and "eval_code" not in err, err
+
+
+LIB_ERROR = """import numpy as np
+from scipy.optimize import curve_fit
+def model(t, a, tau):
+    return a * np.exp(-t / tau)
+t = np.linspace(0, 5, 4)
+curve_fit(model, t, np.ones(4) * np.nan)"""
+
+
+@needs_pyodide
+def test_an_error_inside_a_library_shows_your_lines_first_and_folds_the_rest(chat):
+    """A failure deep inside SciPy listed every library frame; now your own lines come first with only the library
+    line it failed in, and the whole traceback is one click away (and is what goes to the AI to fix)."""
+    page = chat
+    _answer(page, LIB_ERROR)
+    page.locator("#chat-log .code-run").nth(0).click()
+    _wait_done(page, 1)
+    out = _out(page, 0)
+    short = out.locator("pre.rc-error").first.inner_text()
+    assert "Traceback (your code first)" in short and 'File "<code>", line 6' in short, short
+    assert short.count('File "') <= 3, short  # your line and the library line it failed in, not the whole stack
+    assert "more lines inside the libraries" in short, short
+    assert "ValueError" in short or "Error" in short.splitlines()[-1], short
+    full = out.locator("details.rc-full")
+    expect(full.locator("summary")).to_have_text("Show full traceback")
+    full.locator("summary").click()
+    assert full.locator("pre").inner_text().count('File "') > short.count('File "')

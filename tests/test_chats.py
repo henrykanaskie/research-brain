@@ -314,3 +314,11 @@ def test_continue_on_phone_writes_one_prompt_without_private_notes_and_condenses
     d = client.post("/api/chats/general/handoff", json={"messages": msgs}).json()
     assert len(d["text"]) <= chats.HANDOFF_CHARS + 500 and d["condensed"] > 0
     assert "Answer 39." in d["text"] and "Earlier in the conversation" in d["text"]
+
+
+def test_what_was_asked_for_is_kept_with_the_answer(tmp_path):
+    """The format a question asked for (app/intent.py) is saved with its answer, so "Show as chart" is still offered
+    after a restart; anything else in that field is dropped."""
+    from app import chats
+    assert chats._clean({"role": "assistant", "content": "x", "intent": "chart"})["intent"] == "chart"
+    assert "intent" not in chats._clean({"role": "assistant", "content": "x", "intent": "<script>"})

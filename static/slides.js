@@ -482,10 +482,15 @@
     // how many slides the question asked for ("a 10-slide defense outline", "make 7 slides"): a shorter outline gets
     // its structure filled in by the app (app/slides_design.py _fill_to), and a small model is asked once for the rest
     function askedFromQuestion() {
-      if (outline.asked || !bx.isConnected) return;
+      if ((outline.asked && (outline.kind || outline.template)) || !bx.isConnected) return;
       const msg = bx.closest('.msg');
       let q = msg && msg.previousElementSibling;
       while (q && !q.classList.contains('user')) q = q.previousElementSibling;
+      // what the deck is for, when the outline doesn't say ("a journal club", "a conference talk"): it picks the look
+      // (the server writes it into new answers; this covers earlier ones)
+      const kind = !outline.kind && !outline.template && q && /journal club|reading group|conference(?: talk)?|symposium|seminar|colloquium|invited talk|keynote|workshop|thesis|dissertation|committee|defen[cs]e|qualif\w*|group meeting|lab meeting|weekly update|progress update|\btalk\b/i.exec(q.textContent || '');
+      if (kind) outline.kind = kind[0].toLowerCase();
+      if (outline.asked) return;
       const words = { five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10, eleven: 11, twelve: 12, fifteen: 15, twenty: 20 };
       const m = q && /\b(\d{1,2}|five|six|seven|eight|nine|ten|eleven|twelve|fifteen|twenty)[\s-]*(?:slides?|slide deck|-slide)\b/i.exec(q.textContent || '');
       const n = m ? (words[m[1].toLowerCase()] || parseInt(m[1], 10)) : 0;
@@ -494,9 +499,9 @@
     // once the box is on the page: the asked length, and a redraw when it changes what the app adds
     (function whenAttached(tries) {
       if (!bx.isConnected) { if (tries < 40) setTimeout(() => whenAttached(tries + 1), 50); return; }
-      const had = outline.asked;
+      const had = outline.asked, hadKind = outline.kind;
       askedFromQuestion();
-      if (outline.asked && outline.asked !== had) refresh(0);
+      if ((outline.asked && outline.asked !== had) || outline.kind !== hadKind) refresh(0);
     })(0);
     let expanded = !!outline.expanded;
     async function expandOnce(d) {
@@ -685,7 +690,11 @@
       const autoName = th && th.auto && th.name ? `${th.name}${th.why ? `, chosen for ${th.why}` : ' (default)'}` : '';
       const opts = [el('option', { value: '', text: def ? `${def.name} (default)` : autoName || `${(themes[0] || { name: 'Lab' }).name} theme (default)` })];
       for (const t of d.templates.filter((x) => x.id !== d.default)) opts.push(el('option', { value: t.id, text: t.name }));
-      for (const t of themes) if (def || t !== themes[0]) opts.push(el('option', { value: t.id, text: `Built-in: ${t.name}`, title: t.about }));
+      // every theme once: the one the first entry already stands for (the theme the app chose, or Lab as the plain
+      // default) isn't repeated, and every other one can be picked (the menu used to skip the first theme, Lab, even
+      // when the app had chosen another one, so Lab couldn't be picked and the chosen one showed twice)
+      const shown = def ? null : autoName ? (themes.find((t) => t.name === th.name) || null) : themes[0];
+      for (const t of themes) if (t !== shown) opts.push(el('option', { value: t.id, text: `Built-in: ${t.name}`, title: t.about }));
       opts.push(el('option', { value: '__upload', text: 'Add a PowerPoint template…' }));
       tpl.replaceChildren(...opts);
       const known = [...tpl.options].some((o) => o.value === want);

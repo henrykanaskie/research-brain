@@ -69,6 +69,8 @@ def _clean(m: dict) -> dict | None:
         out["novelty"] = m["novelty"]
     if isinstance(m.get("imagesDropped"), int) and 0 < m["imagesDropped"] <= 20:  # images it had (not kept, only how many)
         out["imagesDropped"] = m["imagesDropped"]
+    if m.get("intent") in ("chart", "diagram", "page", "slides", "python"):  # what was asked for (app/intent.py)
+        out["intent"] = m["intent"]
     if m.get("cut") is True:  # voice mode: you talked over it, so the answer stops there
         out["cut"] = True
     if isinstance(m.get("remembered"), list):  # what the answer saved to Memory › About you

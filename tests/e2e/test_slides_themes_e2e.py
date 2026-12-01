@@ -122,4 +122,11 @@ def test_the_menu_names_the_theme_the_app_chose_and_a_short_deck_is_filled_out(e
     expect(titles).to_have_count(7)  # title, outline, the three, key takeaways, closing
     expect(box).to_contain_text("Key takeaways")  # retried: the deck may still be redrawing
     expect(box).to_contain_text("Outline")
+    # every theme can be picked, once each: the chosen one (Minimal) is the first entry, not repeated, and Lab is
+    # there (it was dropped, on the assumption the first entry was always Lab)
+    opts = box.locator(".sl-bar select option").all_text_contents()
+    built = [o.replace("Built-in: ", "") for o in opts if o.startswith("Built-in: ")]
+    assert "Lab" in built and "Minimal" not in built, opts
+    from app import slides_design as D
+    assert sorted(built + ["Minimal"]) == sorted(v["name"] for v in D.THEMES.values()), opts
     ctx.close()

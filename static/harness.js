@@ -174,6 +174,10 @@
     const years = xNum && cols[0].every((c) => c && Number.isInteger(c.v) && c.v >= 1000 && c.v <= 2999);
     const key = (h) => bare(h).replace(/[^\w]+/g, '_').replace(/^_|_$/g, '').toLowerCase() || 'v';
     const xKey = key(head[0]);
+    // numbers on x that span two decades or more (doses 0.1 to 100, concentrations): a log axis, or most points
+    // crowd at the left
+    const xs = xNum ? cols[0].map((c) => c.v) : [];
+    const xLog = xNum && !years && xs.every((v) => v > 0) && Math.max(...xs) / Math.min(...xs) >= 100;
     const spec = { title: title || `${bare(head[ys[0]])} by ${bare(head[0]).toLowerCase()}` };
     if (ys.length === 1) {
       const j = ys[0], yKey = key(head[j]);
@@ -184,7 +188,7 @@
         const c = cols[j][i]; if (c) { o[yKey] = c.v; if (hasErr && c.e != null) o.err = c.e; }
         return o;
       }).filter((o) => o[yKey] != null);
-      spec.x = xNum ? { field: xKey, title: bare(head[0]), ...(unitOf(head[0]) ? { unit: unitOf(head[0]) } : {}) } : xKey;
+      spec.x = xNum ? { field: xKey, title: bare(head[0]), ...(unitOf(head[0]) ? { unit: unitOf(head[0]) } : {}), ...(xLog ? { log: true } : {}) } : xKey;
       spec.y = { field: yKey, title: bare(head[j]), ...(unitOf(head[j]) ? { unit: unitOf(head[j]) } : {}) };
       if (hasErr) spec.error = 'err';
       return spec;
@@ -198,7 +202,7 @@
         if (c) spec.data.push({ [xKey]: xNum ? cols[0][i].v : String(r[0]).replace(/\*\*/g, '').trim(), series: bare(head[j]), value: c.v });
       }
     });
-    spec.x = xNum ? { field: xKey, title: bare(head[0]) } : xKey;
+    spec.x = xNum ? { field: xKey, title: bare(head[0]), ...(xLog ? { log: true } : {}) } : xKey;
     const units = [...new Set(ys.map((j) => unitOf(head[j])))];
     spec.y = { field: 'value', title: units.length === 1 && units[0] ? 'Value' : 'Value', ...(units.length === 1 && units[0] ? { unit: units[0] } : {}) };
     spec.series = 'series';
@@ -211,7 +215,9 @@
     let prev = null, n = 0;
     const node = (text, group) => {
       const t = clean(text);
-      const m = /^([^:–—-]{2,48})[:–—-]\s*(.+)$/.exec(t);  // "Label: detail" keeps the detail as the second line
+      // "Label: detail" or "Label - detail" keeps the detail as the second line; a hyphen inside a word ("96-well
+      // plate", "cross-link") is part of the label, so only a colon or a dash with a space before it splits
+      const m = /^(.{2,48}?)(?::|\s[–—-])\s*(.+)$/.exec(t);
       const id = 'n' + (++n);
       nodes.push({ id, label: (m ? m[1] : t).slice(0, 48).trim(), ...(m ? { sub: m[2].slice(0, 60).trim() } : {}), ...(group ? { group } : {}),
         ...(/\?\s*$/.test(t) ? { shape: 'diamond' } : {}) });
@@ -262,7 +268,7 @@
       return { kind: 'timeline', items: hs.map((h, i) => years[i] && { date: years[i][1], label: (years[i][2] || years[i][1]).slice(0, 60), detail: first(h) }).filter(Boolean) };
     const steps = hs.map((h) => /^\s*(?:step\s*)?\d+\s*[.):]\s*(.+)$/i.exec(h.textContent.trim()));
     if (steps.filter(Boolean).length >= 3)
-      return { kind: 'diagram', items: hs.map((h, i) => steps[i] && { label: steps[i][1].replace(/\s*[:–—-].*$/, '').slice(0, 48), detail: first(h) }).filter(Boolean) };
+      return { kind: 'diagram', items: hs.map((h, i) => steps[i] && { label: steps[i][1].replace(/(?::|\s[–—-]).*$/, '').trim().slice(0, 48), detail: first(h) }).filter(Boolean) };
     return null;
   }
   /** A series written inline: "48% (2010), 52% (2013), 55% (2016)" or "Xe: 4.1, Kr: 3.2, Ar: 2.1" (3 or more). */
@@ -312,6 +318,7 @@
     let p = elm.previousElementSibling;
     while (p && !/^(P|H[1-6])$/.test(p.tagName)) p = p.previousElementSibling;
     const t = p ? p.textContent.replace(/[:.]\s*$/, '').trim() : '';
+    if (/^(here(?:'s| is| are)|below|the (?:results|data|values|numbers|table)|these are|this (?:is|table)|results?|data|summary|as follows|i (?:got|have|measured|found)|we (?:got|have|measured|found))\b[^,;]{0,40}$/i.test(t)) return '';
     return t && t.length <= 90 ? t : '';
   }
   function chip(label, title, onclick) {
@@ -386,6 +393,30 @@
       const block = code.closest('.code-block') || code.closest('pre');
       block.after(el('div', { class: 'hx-chips' }, chip('Show as chart', 'Draw this plot here as a chart, without running the code', () => append(msg, 'chart', spec, key))));
     }
+    wanted(msg, body);
+  }
+
+  // ---- asked for one format, answered in another ("Show as ...")
+  // The question asked for a chart, a diagram, a page, slides or code (app/intent.py: the answer carries it as
+  // data-intent) but the answer has none: a conversion made here comes first (offered above, now marked as what you
+  // asked for), else one click asks the AI for exactly that, as a follow-up.
+  const NAMES = { chart: 'chart', diagram: 'diagram', page: 'interactive page', slides: 'slides', python: 'runnable Python' };
+  const ARTICLE = { chart: 'a chart', diagram: 'a diagram', page: 'an interactive page', slides: 'slides', python: 'runnable Python' };
+  const LANGS = { chart: ['chart', 'vega-lite'], diagram: ['diagram', 'mermaid'], page: ['page'], slides: ['slides'], python: ['python', 'py'] };
+  function hasKind(body, kind) {
+    return (LANGS[kind] || []).some((l) => body.querySelector(`.md-visual-${l}, code.language-${l}`));
+  }
+  function wanted(msg, body) {
+    const kind = msg.dataset.intent;
+    if (!kind || !NAMES[kind] || msg.dataset.hxw || hasKind(body, kind)) return;
+    msg.dataset.hxw = '1';
+    const made = $$('.hx-chip', body).find((b) => (kind === 'chart' && /chart|timeline/i.test(b.textContent)) || (kind === 'diagram' && /diagram/i.test(b.textContent)));
+    if (made) { made.classList.add('hx-want'); made.title += ' (what you asked for)'; return; }
+    const rb = window.__rb;
+    if (!rb || !rb.sendChat) return;
+    const ask = `Show that as ${ARTICLE[kind]}.`;
+    body.append(el('div', { class: 'hx-chips hx-wanted' }, chip(`Show as ${NAMES[kind]}`, `You asked for ${ARTICLE[kind]}: ask the AI for it (sends "${ask}")`,
+      () => { if (!rb.S || !rb.S.chatBusy) rb.sendChat(ask); })));
   }
 
   // ====================================================================== watch the answers
@@ -400,5 +431,5 @@
   window.addEventListener('rb:status', loadSetting);
   loadSetting();
 
-  window.RBHarness = { tableToChart, listToDiagram, pythonToChart, headingRun, inlineSeries, polish, pictureOf, loadSetting };
+  window.RBHarness = { tableToChart, listToDiagram, pythonToChart, headingRun, inlineSeries, polish, pictureOf, loadSetting, hasKind };
 })();

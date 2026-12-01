@@ -254,7 +254,9 @@
     const original = later ? String(src0).trim() : check(src0);
     const wrap = el('div', { class: 'pg-wrap' });
     const err = el('div', { class: 'pg-err', hidden: true, role: 'status' });
-    const st = { src: original, tried: new Set(), loadedAt: 0 };
+    // a spec built in part already says so on the page (one quiet folded note): its background fix stays quiet too,
+    // with no red banner beside it, whether the AI's fix works or not
+    const st = { src: original, tried: new Set(), loadedAt: 0, quiet: !!later };
     wrap.__rbPage = st;
 
     const codeEl = () => { const box = wrap.closest('.md-visual'); return box && box.querySelector('.md-visual-code code'); };
@@ -262,11 +264,11 @@
       const B = window.RBBlocks;
       if (!B || st.tried.has(st.src)) return false;
       st.tried.add(st.src);
-      err.hidden = false; err.replaceChildren(el('span', { text: 'Fixing the page…' }));
+      if (!st.quiet) { err.hidden = false; err.replaceChildren(el('span', { text: 'Fixing the page…' })); }
       const fixed = await B.repair('page', st.src, message);
       let ok = '';
       try { ok = fixed ? check(fixed) : ''; } catch { try { ok = fixed && isSpec(fixed) ? check(fixed, true) : ''; } catch { ok = ''; } }
-      if (!ok) { showError(message, false); return false; }
+      if (!ok) { if (st.quiet) err.hidden = true; else showError(message, false); return false; }
       const before = st.src;
       st.src = ok;
       const c = codeEl(); if (c) c.textContent = ok;
@@ -283,7 +285,9 @@
     }
     function load() {
       const ifr = frame(st.src, {
-        onHeight: (h) => { ifr.style.height = `${Math.min(h, 2400)}px`; },
+        // as tall as the page, so it never scrolls inside itself (with a thick scrollbar on Windows): long pages
+        // (5000 px) were stopped at 2400 and scrolled in their own frame; the chat scrolls instead
+        onHeight: (h) => { ifr.style.height = `${Math.min(h, 20000)}px`; },
         onReady: () => { st.loadedAt = performance.now(); },
         onError: (raw) => {
           // WebKit (the Mac window) hides the details of a sealed frame's errors ("Script error."): say so, so the

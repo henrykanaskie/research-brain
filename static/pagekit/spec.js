@@ -67,7 +67,7 @@
   // ---------- expressions: tokens, then a precedence-climbing parser into closures
   function tokenize(s) {
     var out = [], i = 0, m;
-    var re = /\s*(?:(\d+\.?\d*(?:[eE][+-]?\d+)?|\.\d+(?:[eE][+-]?\d+)?)|([A-Za-z_][A-Za-z_0-9]*)|(\*\*|<=|>=|==|!=|&&|\|\||[-+*/^%(),?:<>!]))/y;
+    var re = /\s*(?:(\d+\.?\d*(?:[eE][+-]?\d+)?|\.\d+(?:[eE][+-]?\d+)?)|([A-Za-z_][A-Za-z_0-9]*)|(\*\*|<=|>=|==|!=|&&|\|\||[-+*/^%(),?:<>!\[\].]))/y;
     while (i < s.length) {
       if (/^\s*$/.test(s.slice(i))) break;
       re.lastIndex = i;
@@ -126,9 +126,41 @@
         }
         used[name] = true;
         if (!(names && name in names) && name in CONSTS) { var k = CONSTS[name]; return function () { return k; }; }
-        return function (v) { var x = v[name]; return typeof x === 'boolean' ? (x ? 1 : 0) : x; };
+        return postfix(function (v) { var x = v[name]; return typeof x === 'boolean' ? (x ? 1 : 0) : x; });
       }
       throw new Error('unexpected "' + t.v + '" in "' + s + '"');
+    }
+    /** data.Elbe[x-1], Elbe[i], series[k].value: a column or list read by position (rounded, kept in range) or a
+     *  field read by name. Small models index the page's data table this way. */
+    function postfix(f) {
+      while (peek() && (peek().v === '[' || peek().v === '.')) {
+        if (take().v === '.') {
+          var mem = take();
+          if (mem.t !== 'id') throw new Error('expected a name after "." in "' + s + '"');
+          f = (function (g, m) {
+            return function (v) {
+              var o = g(v);
+              if (o == null) return NaN;
+              if (m in o) return o[m];
+              var want = m.toLowerCase().replace(/_/g, '');  // data.elbe, data.Elbe_River
+              for (var key in o) if (key.toLowerCase().replace(/[^a-z0-9]/g, '') === want) return o[key];
+              return NaN;
+            };
+          })(f, mem.v);
+        } else {
+          var idx = ternary();
+          take(']');
+          f = (function (g, ix) {
+            return function (v) {
+              var o = g(v), i = Math.round(ix(v));
+              if (o == null || !isFinite(i)) return NaN;
+              if (Array.isArray(o)) { if (!o.length) return NaN; i = Math.max(0, Math.min(o.length - 1, i)); var x = o[i]; return typeof x === 'string' && x.trim() !== '' && !isNaN(+x) ? +x : x; }
+              return o[i];
+            };
+          })(f, idx);
+        }
+      }
+      return f;
     }
     function unary() {
       var t = peek();
@@ -303,6 +335,29 @@
         deriv: { x: V, v: '-2*(' + zeta + ')*(' + w + ')*' + V + '-(' + w + ')^2*' + X }, names: { x: X, v: V },
         tEnd: 40, note: 'the simulation uses the standard damped oscillator (the equations in the answer didn\'t hold together)' };
     }
+    // predator and prey (Lotka-Volterra): two populations, one eating the other
+    if (states.length === 2 && /\b(predat\w*|prey|lotka|volterra|wol(?:f|ves)|moose|fox(?:es)?|rabbits?|hares?|lynx|sharks?|fish|owls?|mice|deer|elk|cats?|birds?)\b/.test(text)) {
+      var PREY_RE = /prey|moose|rabbit|hare|deer|elk|mice|mouse|fish|sheep|x|n1|h/i;
+      var preyK = states.filter(function (k) { return PREY_RE.test(k); })[0] || states[0];
+      var predK = states.filter(function (k) { return k !== preyK; })[0];
+      if (!(wrong(preyK, [preyK, predK]) || wrong(predK, [preyK, predK]))) return null;
+      var al = pick('alpha', 'prey_birth', 'birth', 'birth_rate', 'a', 'r') || '1';
+      var be = pick('beta', 'predation', 'predation_rate', 'attack', 'b') || '0.1';
+      var de = pick('delta', 'efficiency', 'conversion', 'growth', 'predator_growth', 'c') || '0.075';
+      var ga = pick('gamma', 'death', 'death_rate', 'predator_death', 'mortality', 'd', 'm') || '1.5';
+      var init = {};
+      init[preyK] = pick(preyK + '0', preyK + '_0', 'prey0', 'x0') || '10';
+      init[predK] = pick(predK + '0', predK + '_0', 'predator0', 'y0') || '5';
+      var der2 = {};
+      der2[preyK] = '(' + al + ')*' + preyK + '-(' + be + ')*' + preyK + '*' + predK;
+      der2[predK] = '(' + de + ')*' + preyK + '*' + predK + '-(' + ga + ')*' + predK;
+      var nm = {}; nm[preyK] = preyK; nm[predK] = predK;
+      return { vars: [preyK, predK], init: init, deriv: der2, names: nm,
+        // where the two populations would stay put: the centre the cycles go round
+        extra: [{ id: 'prey_eq', label: 'Prey at balance', expr: '(' + ga + ')/(' + de + ')' },
+                { id: 'pred_eq', label: 'Predators at balance', expr: '(' + al + ')/(' + be + ')' }],
+        tEnd: 40, note: 'the simulation uses the standard predator-prey (Lotka-Volterra) equations (the ones in the answer didn\'t hold together)' };
+    }
     if (states.length === 1 && /logistic|carrying capacity/.test(text)) {
       var P = states[0];
       if (!wrong(P, [P])) return null;
@@ -332,7 +387,7 @@
     }
     tidyIds(spec);
     var names = {}, out = { title: spec.title, kicker: spec.kicker || '', intro: untexProse(spec.intro || spec.subtitle || ''), constants: {}, params: [], toggles: [],
-      outputs: [], equations: [], charts: [], simulate: null, data: null, sections: [], takeaways: arr(spec.takeaways).map(untexProse) };
+      outputs: [], equations: [], charts: [], simulate: null, data: null, tables: {}, sections: [], takeaways: arr(spec.takeaways).map(untexProse) };
     out.notes = [];
     // the simulation's numbers (N, beta, gamma, a starting value called "init") are the page's constants too: a small
     // model used them in its results and lost them
@@ -364,6 +419,21 @@
       out.params.push({ id: id, label: q.label || id, min: min, max: max, value: Math.min(max, Math.max(min, v)), step: q.step, unit: q.unit || '', log: log, hint: q.hint || '' });
       names[id] = true;
     }); });
+    var data = spec.data;
+    if (data) attempt('the data table', function () {
+      var cols = arr(data.columns), rows = arr(data.rows);
+      if (!cols.length || !rows.length) throw new Error('"data" needs "columns" (names) and "rows" (lists of values)');
+      rows.forEach(function (r, i) { if (!Array.isArray(r) || r.length !== cols.length) throw new Error('data row ' + (i + 1) + ' has ' + (Array.isArray(r) ? r.length : 0) + ' values, but there are ' + cols.length + ' columns'); });
+      out.data = { columns: cols.map(String), rows: rows, caption: data.caption || '' };
+      var tab = {};
+      cols.forEach(function (c, j) {
+        var col = rows.map(function (r) { var x = r[j]; return typeof x === 'string' && x.trim() !== '' && !isNaN(+x) ? +x : x; });
+        tab[String(c)] = col;
+        var id = ident(c);
+        if (id && !names[id]) { out.tables[id] = col; names[id] = true; }
+      });
+      out.tables.data = tab; names.data = true;
+    });
     var km = knownModel(spec, function (n) { return !!names[n]; });
     if (km && !spec.simulate) spec.simulate = {};
     arr(spec.outputs || spec.results).forEach(function (o, i) { attempt('result "' + ((o && (o.label || o.id)) || i + 1) + '"', function () {
@@ -390,13 +460,6 @@
     arr(spec.equations).forEach(function (q) {
       if (!q) return;
       out.equations.push(typeof q === 'string' ? { tex: untex(q), label: '' } : { tex: untex(q.tex || q.equation || ''), label: q.label || '' });
-    });
-    var data = spec.data;
-    if (data) attempt('the data table', function () {
-      var cols = arr(data.columns), rows = arr(data.rows);
-      if (!cols.length || !rows.length) throw new Error('"data" needs "columns" (names) and "rows" (lists of values)');
-      rows.forEach(function (r, i) { if (!Array.isArray(r) || r.length !== cols.length) throw new Error('data row ' + (i + 1) + ' has ' + (Array.isArray(r) ? r.length : 0) + ' values, but there are ' + cols.length + ' columns'); });
-      out.data = { columns: cols.map(String), rows: rows, caption: data.caption || '' };
     });
     var simVars = km ? km.vars : spec.simulate ? simStates(spec.simulate) : [];
     arr(spec.charts).forEach(function (c, i) { attempt('chart "' + ((c && c.title) || i + 1) + '"', function () {
@@ -511,6 +574,7 @@
 
     var vals = {};
     Object.keys(spec.constants).forEach(function (k) { vals[k] = spec.constants[k]; });
+    Object.keys(spec.tables || {}).forEach(function (k) { vals[k] = spec.tables[k]; });  // data.Elbe[x-1] in a formula
     var controls = null, outBox = h('div', 'stack');
     if (spec.params.length || spec.toggles.length) {
       controls = h('aside', 'card');
