@@ -165,6 +165,51 @@
     return s; // relative: /path, #frag, ./x, x.html
   }
 
+  // ---- code blocks: a header with the language and a Copy button (static/codeblocks.js copies the code exactly),
+  // and the code coloured by highlight.js (static/vendor/highlight). The same text always draws the same HTML, so a
+  // streaming answer's finished blocks are left as they are (static/app.js patchLive compares them).
+  // Diagram blocks (mermaid, svg: static/visuals.js) and region changes (rb-regions: static/regionedit.js) are
+  // left as plain <pre><code class="language-…"> for the scripts that turn them into something else.
+  const VISUAL_LANGS = /^(mermaid|svg|rb-regions)$/i;
+  const LANG_NAMES = { py: 'Python', python: 'Python', js: 'JavaScript', javascript: 'JavaScript', ts: 'TypeScript', typescript: 'TypeScript',
+    sh: 'Shell', bash: 'Bash', zsh: 'Shell', shell: 'Shell', console: 'Terminal', json: 'JSON', tex: 'LaTeX', latex: 'LaTeX',
+    cpp: 'C++', 'c++': 'C++', c: 'C', h: 'C', jl: 'Julia', julia: 'Julia', matlab: 'MATLAB', m: 'MATLAB', r: 'R', rs: 'Rust', rust: 'Rust',
+    go: 'Go', java: 'Java', sql: 'SQL', html: 'HTML', xml: 'XML', css: 'CSS', yaml: 'YAML', yml: 'YAML', md: 'Markdown', markdown: 'Markdown',
+    text: 'Text', txt: 'Text', plaintext: 'Text', output: 'Output' };
+  const AUTO_LANGS = ['python', 'javascript', 'typescript', 'bash', 'json', 'cpp', 'c', 'java', 'rust', 'go', 'sql', 'latex', 'julia', 'matlab', 'r', 'xml', 'css', 'yaml'];
+  function highlighted(text, lang) {
+    const hl = window.hljs;
+    if (!hl) return { html: esc(text), lang };
+    try {
+      if (lang && /^(text|txt|plaintext|output|plain)$/i.test(lang)) return { html: esc(text), lang };
+      if (lang && hl.getLanguage(lang)) return { html: hl.highlight(text, { language: lang, ignoreIllegals: true }).value, lang };
+      // no language given (or one it doesn't know): guess among the common ones, for short code only
+      if (text.length <= 6000) {
+        const g = hl.highlightAuto(text, AUTO_LANGS.filter((l) => hl.getLanguage(l)));
+        if (g.language && g.relevance >= 5) return { html: g.value, lang: lang || g.language, guessed: !lang };
+      }
+    } catch (e) { /* plain below */ }
+    return { html: esc(text), lang };
+  }
+  function langName(lang) {
+    if (!lang) return 'Code';
+    const k = String(lang).toLowerCase();
+    if (LANG_NAMES[k]) return LANG_NAMES[k];
+    const l = window.hljs && window.hljs.getLanguage(k);
+    return (l && l.name) || lang;
+  }
+  function codeBlock(text, info) {
+    text = String(text == null ? '' : text);
+    const lang = String(info || '').trim().split(/\s+/)[0].replace(/[^\w+#.-]/g, '');
+    if (VISUAL_LANGS.test(lang) || (window.RBBlocks && window.RBBlocks.get(lang))) return `<pre><code class="language-${esc(lang)}">${esc(text)}</code></pre>\n`;
+    const h = highlighted(text, lang);
+    const cls = 'hljs' + (h.lang ? ` language-${esc(h.lang)}` : '');
+    return `<div class="code-block"><div class="code-head"><span class="code-lang">${esc(h.guessed ? langName(h.lang) : langName(lang))}</span>`
+      + '<button type="button" class="code-copy" title="Copy the code" aria-label="Copy the code">'
+      + '<span>Copy</span></button></div>'
+      + `<pre><code class="${cls}">${h.html}</code></pre></div>\n`;
+  }
+
   let md = null;
   function getMarked() {
     if (md || !window.marked || !window.marked.Marked) return md;
@@ -181,6 +226,7 @@
     }] });
     md.use({
       renderer: {
+        code(text, lang) { if (text && typeof text === 'object') { lang = text.lang; text = text.text; } return codeBlock(text, lang); },
         html(t) { return esc(typeof t === 'string' ? t : (t && (t.raw || t.text)) || ''); },
         link(href, title, text) {
           if (href && typeof href === 'object') { title = href.title; text = href.text; href = href.href; }
@@ -214,7 +260,14 @@
     const codes = [];
     const hide = (m) => `LECODE${codes.push(m) - 1}XL`;
     let s = src.replace(/\r\n?/g, '\n');
-    s = s.replace(/(^|\n)([ \t]*)(`{3,}|~{3,})[^\n]*\n[\s\S]*?(?:\n[ \t]*\3[ \t]*(?=\n|$)|$)/g, (m, pre) => pre + hide(m.slice(pre.length)));
+    // fenced code is drawn here, from the text exactly as written (marked would turn its tabs into spaces, and
+    // copied code must be what was written); an unclosed fence (an answer still being written) runs to the end
+    s = s.replace(/(^|\n)([ \t]*)(`{3,}|~{3,})([^\n]*)\n([\s\S]*?)(?:\n[ \t]*\3[ \t]*(?=\n|$)|$)/g,
+      (m, pre, indent, fence, info, body) => {
+        const cut = indent.replace(/\t/g, '    ').length;
+        const text = cut ? body.split('\n').map((l) => l.replace(new RegExp(`^ {0,${cut}}`), '')).join('\n') : body;
+        return `${pre}\n${indent}${put(codeBlock(text, info))}\n`;
+      });
     s = s.replace(/(`+)(?!`)([\s\S]*?[^`])\1(?!`)/g, (m) => hide(m));
     s = s.replace(/\$\$([\s\S]+?)\$\$/g, (m, t) => put(tex(t.trim(), true)));
     s = s.replace(/\\\[([\s\S]+?)\\\]/g, (m, t) => put(tex(t.trim(), true)));

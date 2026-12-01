@@ -1617,3 +1617,6 @@ html.win-inactive .win-caption button:not(:hover) { opacity: .45; }
 .hljs-params, .hljs-variable, .hljs-operator { color: var(--ink); }
 .hljs-deletion { color: var(--red); }
 .hljs-emphasis { font-style: italic; } .hljs-strong { font-weight: 700; }
+/* the code block's Copy icon, drawn here: the Markdown renderer emits no SVG (tests/test_security.py) */
+.code-copy::before { content: ""; display: inline-block; width: 8px; height: 8px; margin-right: 7px; border: 1.5px solid currentColor;
+  border-radius: 2px; box-shadow: -3px -3px 0 -1.5px var(--sheet), -3px -3px 0 0 currentColor; vertical-align: -1px; }

@@ -206,7 +206,6 @@
     const cls = 'hljs' + (h.lang ? ` language-${esc(h.lang)}` : '');
     return `<div class="code-block"><div class="code-head"><span class="code-lang">${esc(h.guessed ? langName(h.lang) : langName(lang))}</span>`
       + '<button type="button" class="code-copy" title="Copy the code" aria-label="Copy the code">'
-      + '<svg width="14" height="14" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" aria-hidden="true"><rect x="6.5" y="6.5" width="10" height="10" rx="2"/><path d="M13.5 6.5V5a1.5 1.5 0 0 0-1.5-1.5H5A1.5 1.5 0 0 0 3.5 5v7A1.5 1.5 0 0 0 5 13.5h1.5"/></svg>'
       + '<span>Copy</span></button></div>'
       + `<pre><code class="${cls}">${h.html}</code></pre></div>\n`;
   }
