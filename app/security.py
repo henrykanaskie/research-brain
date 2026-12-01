@@ -41,7 +41,7 @@ ROOT = Path(__file__).resolve().parent.parent
 LOOPBACK = ("127.0.0.1", "localhost", "::1")
 SAFE_METHODS = ("GET", "HEAD", "OPTIONS")
 PYODIDE_FILES = re.compile(r"^/api/pyodide/files/[A-Za-z0-9._+-]+$")  # public Python runtime files (app/pyrun.py)
-UPLOAD_PATHS = re.compile(r"^/api/(import/pdf|notes/[^/]+/pdf|import/notes|import/handwritten|slides/templates)$")  # slides: a .pptx template (app/slides.py)
+UPLOAD_PATHS = re.compile(r"^/api/(import/pdf|notes/[^/]+/pdf|import/notes|import/handwritten|slides/templates|slides/style/logo)$")  # slides: a .pptx template, your logo (app/slides.py)
 # Raw-body endpoints (app/storage_api.py): the body type is fixed per path, and neither type can be sent
 # cross-origin without a CORS preflight. path -> (allowed content types, size limit env, default MB)
 RAW_BODY_PATHS = {

@@ -60,10 +60,15 @@ def test_slides_preview_edit_and_download(ctx, server, tmp_path):
     assert bg == "rgb(18, 43, 74)", bg
     # the figure slide shows the figure drawn earlier in the answer
     expect(thumbs.nth(2).locator(".sl-fig img")).to_have_count(1)
-    # the template menu names each template once: the uploaded default, then the built-in one
-    expect(box.locator(".sl-bar select option").first).to_have_text("Lab (default)")  # the list comes from the server: wait for it
-    opts = box.locator(".sl-bar select option").all_inner_texts()
-    assert opts[0] == "Lab (default)" and "Built-in: Conference" in opts and not any(o.startswith("Default template") for o in opts), opts
+    # the look: the uploaded default template ("Lab"), shown in the gallery once, marked as your default, next to the
+    # built-in themes (static/slides.js gallery)
+    box.locator(".sl-look").click()
+    gal = box.locator(".sl-gal")
+    expect(gal.locator(".sl-gc[aria-checked=true]")).to_contain_text("Lab")
+    expect(gal.locator(".sl-gc[aria-checked=true]")).to_contain_text("Your default")
+    names = gal.locator(".sl-gc[role=radio] .gn").all_inner_texts()
+    assert names.count("Lab") == 2 and "Conference" in names and not any(n.startswith("Default template") for n in names), names
+    page.keyboard.press("Escape")
     # every thumbnail is whole (a grid, not a strip cut off at the edge), and its number sits under it, not on the title
     whole = page.evaluate("""() => { const s = document.querySelector('.md-visual-slides .sl-strip').getBoundingClientRect();
       return [...document.querySelectorAll('.md-visual-slides .sl-th')].every((t) => { const r = t.getBoundingClientRect(); return r.left >= s.left - 1 && r.right <= s.right + 1; }); }""")

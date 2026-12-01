@@ -80,7 +80,8 @@ def test_built_in_themes_preview_is_the_file(engine, server, tmp_path):
     expect(thumbs.nth(4).locator("table.sp-tab th").first).to_have_text("Duty")
     first_bg = lambda: thumbs.nth(0).locator(".sp").first.evaluate("e => getComputedStyle(e).backgroundImage")
     assert "rgb(31, 95, 173)" in first_bg() and "rgb(20, 63, 120)" in first_bg()  # Lab's title: a blue field, deepening
-    box.locator(".sl-bar select").select_option("@conference")
+    box.locator(".sl-look").click()
+    box.locator(".sl-gal .sl-gc[data-id='@conference']").click()
     page.wait_for_function("() => { const t = document.querySelector('.md-visual-slides .sl-th .sp'); return t && getComputedStyle(t).backgroundImage.includes('rgb(14, 23, 38)'); }")
     page.wait_for_function("() => window.__rb.S.chat[1].content.includes('@conference')")  # kept in the answer
     with page.expect_download() as dl:
@@ -114,7 +115,7 @@ def test_the_menu_names_the_theme_the_app_chose_and_a_short_deck_is_filled_out(e
       rb.S.chat = [{ role: 'user', content: 'Make a 10-slide thesis progress review' }, { role: 'assistant', content: a, sources: [], passages: [] }];
       rb.renderChat(); }""", answer)
     box = page.locator("#chat-log .msg.assistant .md-visual-slides")
-    first = box.locator(".sl-bar select option").first
+    first = box.locator(".sl-look")
     if page.evaluate("() => { const d = window.__rbSlidesDefault; return !!d; }"):
         pytest.skip("this server holds a default template")
     expect(first).to_contain_text("chosen for a thesis or committee review")
@@ -122,13 +123,15 @@ def test_the_menu_names_the_theme_the_app_chose_and_a_short_deck_is_filled_out(e
     expect(titles).to_have_count(7)  # title, outline, the three, key takeaways, closing
     expect(box).to_contain_text("Key takeaways")  # retried: the deck may still be redrawing
     expect(box).to_contain_text("Outline")
-    # every theme can be picked, once each: the chosen one (Minimal) is the first entry, not repeated, and Lab is
-    # there (it was dropped, on the assumption the first entry was always Lab)
-    opts = box.locator(".sl-bar select option").all_text_contents()
-    built = [o.replace("Built-in: ", "") for o in opts if o.startswith("Built-in: ")]
-    assert "Lab" in built and "Minimal" not in built, opts
+    # every theme can be picked, once each, in the gallery: the chosen one (Minimal) marked with why, and Lab there
+    # (it was once dropped, on the assumption the first entry was always Lab)
+    first.click()
+    gal = box.locator(".sl-gal")
+    names = gal.locator(".sl-gc[role=radio] .gn").all_inner_texts()
     from app import slides_design as D
-    assert sorted(built + ["Minimal"]) == sorted(v["name"] for v in D.THEMES.values()), opts
+    assert sorted(names) == sorted(v["name"] for v in D.THEMES.values()), names
+    expect(gal.locator(".sl-gc[aria-checked=true]")).to_contain_text("Minimal")
+    expect(gal.locator(".sl-gc[aria-checked=true]")).to_contain_text("Chosen for a thesis or committee review")
     ctx.close()
 
 
@@ -158,4 +161,74 @@ def test_a_long_deck_grows_the_strip_instead_of_scrolling_inside_it(engine, serv
     expect(more).to_have_text("Show fewer slides")
     more.click()
     assert box.locator(".sl-th").count() < n
+    ctx.close()
+
+
+# ---------------------------------------------------------------- the newer themes: drawn the same here and in the file
+CHART = {"title": "Amplitude versus duty", "data": {"values": [{"duty": d, "amp": a} for d, a in
+                                                                  ((0, 42), (6, 31), (12, 19), (18, 11), (24, 14))]},
+         "mark": {"type": "line", "point": True},
+         "encoding": {"x": {"field": "duty", "type": "quantitative", "title": "Duty (%)"},
+                      "y": {"field": "amp", "type": "quantitative", "title": "Amplitude (%)"}}}
+NEWER = {"title": "Flow pulsing", "slides": [
+    {"layout": "title", "title": "Flow pulsing tames the breathing mode", "subtitle": "Group meeting"},
+    {"layout": "section", "title": "Results"},
+    {"layout": "figure", "title": "An optimum near 18% duty", "figure": 1, "bullets": ["Falls 4x", "Rises again at 24%", "The model agrees"]},
+    {"layout": "bullets", "title": "Key takeaways", "bullets": ["Pulsing tames the mode", "18% duty is the optimum"]},
+    {"layout": "two-column", "title": "Results and limitations", "left_title": "Results", "left": ["4x smaller"],
+     "right_title": "Limitations", "right": ["One operating point"]},
+    {"layout": "table", "title": "By duty", "columns": ["Duty", "Amplitude"], "rows": [["0%", "42"], ["18%", "11"], ["24%", "14"]]},
+]}
+
+
+@pytest.mark.parametrize("key", ["blueprint", "nature", "gradient", "chalk"])
+def test_newer_themes_draw_the_same_in_the_preview_and_the_file(engine, server, tmp_path, key):
+    """Blueprint, Nature, Gradient and Chalk: the preview draws every icon and hand-drawn stroke the file has (as many
+    SVG shapes as freeform shapes, slide by slide), the chart is drawn again in the theme's colours with no background
+    of its own (it sits on the slide, Chalk's board too), and the table's header keeps the slide's type size."""
+    from app import slides_design as D
+    t = D.THEMES[key]
+    ctx = engine.new_context(viewport={"width": 1400, "height": 1000}, accept_downloads=True, service_workers="block")
+    page = ctx.new_page()
+    errors = []
+    page.on("pageerror", lambda e: errors.append(str(e)))
+    page.goto(server["base"] + "/")
+    page.wait_for_function("window.__rb && window.__rb.S && window.RBBlocks && window.RBBlocks.get('slides')")
+    o = dict(NEWER, template="@" + key)
+    answer = f"The chart:\n\n```chart\n{json.dumps(CHART)}\n```\n\n```slides\n{json.dumps(o, indent=1)}\n```\n"
+    page.evaluate("document.querySelector('#btn-chat').click()")
+    page.evaluate("""(a) => { const rb = window.__rb;
+      rb.S.chat = [{ role: 'user', content: 'Slides please' }, { role: 'assistant', content: a, sources: [], passages: [] }];
+      rb.renderChat(); }""", answer)
+    box = page.locator("#chat-log .msg.assistant .md-visual-slides")
+    thumbs = box.locator(".sl-th")
+    expect(thumbs).to_have_count(7)  # and the closing slide
+    # the chart on the figure slide: drawn again in the theme (its accent colour in the SVG), on the slide's colour
+    img = thumbs.nth(2).locator(".sp-pic img")
+    accent = t["accent"].lower()
+    page.wait_for_function("""([sel, accent]) => { const i = document.querySelectorAll('.md-visual-slides .sl-th')[2];
+      const im = i && i.querySelector('.sp-pic img');
+      return im && decodeURIComponent(im.src).toLowerCase().includes(accent); }""", arg=["x", accent], timeout=20000)
+    bg = img.evaluate("e => getComputedStyle(e).backgroundColor")
+    assert bg == "rgba(0, 0, 0, 0)", bg
+    assert img.evaluate("e => getComputedStyle(e).borderTopWidth") == "0px"
+    # the table header: the slide's size, not the chat's 12.5px
+    th = thumbs.nth(5).locator("table.sp-tab th").first
+    td = thumbs.nth(5).locator("table.sp-tab td").first
+    assert th.evaluate("e => getComputedStyle(e).fontSize") == td.evaluate("e => getComputedStyle(e).fontSize")
+    polys = [thumbs.nth(i).locator("svg.sp-line polygon, svg.sp-line polyline").count() for i in range(7)]
+    assert sum(polys) > 0
+    with page.expect_download() as dl:
+        box.get_by_role("button", name="Download .pptx").click()
+    path = tmp_path / f"{key}.pptx"
+    dl.value.save_as(path)
+    prs = Presentation(io.BytesIO(path.read_bytes()))
+    assert len(prs.slides) == 7
+    free = [sum(1 for sh in s.shapes if "<a:custGeom>" in sh._element.xml) for s in prs.slides]
+    assert free == polys, (free, polys)
+    pic = next(sh for sh in prs.slides[2].shapes if sh.__class__.__name__ == "Picture")
+    from PIL import Image
+    im = Image.open(io.BytesIO(pic.image.blob)).convert("RGBA")
+    assert im.getpixel((2, 2))[3] == 0  # the file's chart: on the slide itself too, as in the preview
+    assert not errors, errors
     ctx.close()

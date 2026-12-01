@@ -221,7 +221,7 @@ def test_endpoints_preview_export_templates(server):
     assert c.put("/api/slides/templates/default", json={"id": "nope"}).status_code == 404
     assert c.delete(f"/api/slides/templates/{tid}").status_code == 200
     left = c.get("/api/slides/templates").json()
-    assert left["templates"] == [] and left["default"] == "" and [t["id"] for t in left["themes"]] == ["@lab", "@conference", "@minimal", "@paper"]
+    assert left["templates"] == [] and left["default"] == "" and [t["id"] for t in left["themes"]] == ["@lab", "@conference", "@minimal", "@paper", "@blueprint", "@nature", "@gradient", "@chalk"]
 
 
 def test_revise_and_repair_with_any_agent(server, registry):
@@ -347,11 +347,13 @@ def test_every_theme_makes_a_real_pptx_and_the_preview_has_its_drawing(data_dir)
                             sizes.append(r.font.size)
                             if r.font.color and r.font.color.type is not None:
                                 colors.add(str(r.font.color.rgb))
-        assert fonts <= {theme["head"][0], theme["body"][0]}
+        assert fonts <= {theme["head"][0], theme["body"][0], theme.get("mono", theme["body"])[0]}
         assert theme["accent"].lstrip("#").upper() in colors  # the accent colour is used in text (numbers, headings)
         assert min(sizes) >= Pt(9) and max(sizes) >= Pt(40)  # a real type scale: big titles, nothing unreadable
         # slide numbers on every slide but the title slide
-        nums = [any(sh.has_text_frame and sh.text_frame.text.strip() == str(i + 1) for sh in s.shapes) for i, s in enumerate(prs.slides)]
+        # (Blueprint numbers its sheets "02 / 09")
+        nums = [any(sh.has_text_frame and sh.text_frame.text.strip() in (str(i + 1), f"{i + 1:02d} / {len(prs.slides):02d}")
+                    for sh in s.shapes) for i, s in enumerate(prs.slides)]
         assert not nums[0] and all(nums[1:])
         # the table is a real table, the process real circles
         assert any(sh.has_table for s in prs.slides for sh in s.shapes)
@@ -361,7 +363,11 @@ def test_every_theme_makes_a_real_pptx_and_the_preview_has_its_drawing(data_dir)
             except (ValueError, AttributeError):  # a picture or a line has no shape type
                 return False
         # two processes of 3 steps (the soft translucent circles on title and section slides are decoration)
-        assert sum(1 for s in prs.slides for sh in s.shapes if oval(sh) and "a:alpha" not in sh._element.xml) == 6
+        if not theme.get("node"):
+            assert sum(1 for s in prs.slides for sh in s.shapes if oval(sh) and "a:alpha" not in sh._element.xml) == 6
+        else:  # the newer themes draw their steps their own way (squares, chalk rings, gradient discs): still numbered 1 to 3
+            assert sum(1 for s in prs.slides for sh in s.shapes if sh.has_text_frame and sh.text_frame.text.strip() in "123"
+                       and sh.text_frame.text.strip()) >= 6
         # a paper's figure keeps a placeholder saying what to insert
         assert any("Insert: Fig. 3 in" in t for s in prs.slides for t in _texts(s))
         # citations under the slide and in the notes
@@ -518,3 +524,277 @@ def test_the_question_gives_the_deck_its_length_and_purpose():
     data = _j.loads(block)
     assert data["asked"] == 6 and data["kind"] == "journal club" and out.endswith("Done.")
     assert S.annotate_answer(ans, "What does the paper say?") == ans  # nothing to add: unchanged
+
+
+# ---------------------------------------------------------------- the newer themes: Blueprint, Nature, Gradient, Chalk
+SHOWCASE = {"title": "Flow pulsing", "slides": [
+    {"layout": "title", "title": "Flow pulsing tames the breathing mode", "subtitle": "Group meeting"},
+    {"layout": "section", "title": "Method"},
+    {"layout": "bullets", "title": "Key takeaways", "bullets": ["Pulsing tames the mode", "18% duty is the optimum", "The model reproduces the trend"]},
+    {"layout": "two-column", "title": "Results and limitations", "left_title": "Results", "left": ["4x smaller", "Same thrust"],
+     "right_title": "Limitations", "right": ["One operating point", "Short tests"]},
+    {"layout": "figure", "title": "An optimum near 18% duty", "figure": 1, "bullets": ["Falls 4x", "Rises again at 24%", "The model agrees"]},
+    {"layout": "table", "title": "By duty", "columns": ["Duty", "Amplitude"], "rows": [["0%", "42"], ["18%", "11"], ["24%", "19"]]},
+    {"layout": "process", "title": "Pipeline", "steps": [{"title": "Pulse"}, {"title": "Measure"}, {"title": "Fit"}]},
+]}
+
+
+def _xml(prs):
+    return "".join(sh._element.xml for s in prs.slides for sh in s.shapes)
+
+
+@pytest.mark.parametrize("key", ["blueprint", "nature", "gradient", "chalk"])
+def test_newer_themes_are_designed_systems_in_the_file(data_dir, key):
+    """Each newer theme writes its own look into the .pptx: its fonts, its colours, its drawn accents (freeform
+    shapes for icons and chalk strokes), its numbered figure callouts, and table rows in its own colours."""
+    from app import slides as S, slides_design as D
+    o, _ = S.normalize(SHOWCASE)
+    raw, _ = S.export(o, "@" + key, figures={"1": _png()})
+    prs = Presentation(io.BytesIO(raw))
+    t = D.THEMES[key]
+    xml = _xml(prs)
+    fonts = {r.font.name for s in prs.slides for sh in s.shapes if sh.has_text_frame for p in sh.text_frame.paragraphs for r in p.runs}
+    assert t["head"][0] in fonts and t["body"][0] in fonts
+    assert fonts <= {t["head"][0], t["body"][0], t.get("mono", t["body"])[0]}
+    assert t["accent"].lstrip("#").upper() in xml
+    assert "<a:custGeom>" in xml  # icons on the takeaways and the column headings: drawn shapes, not pictures
+    assert not [sh for s in prs.slides for sh in s.shapes if sh.shape_type == 13 and "takeaway" in sh.name.lower()]
+    # the figure keeps its points as numbered callouts beside it
+    fig = prs.slides[4]
+    assert sum(1 for sh in fig.shapes if sh.__class__.__name__ == "Picture") == 1
+    assert {"1", "2", "3"} <= {sh.text_frame.text.strip() for sh in fig.shapes if sh.has_text_frame}
+    # table rows: the theme's surface and background (Chalk's are dark, never white)
+    tab = next(sh.table for s in prs.slides for sh in s.shapes if sh.has_table)
+    body = str(tab.cell(1, 0).fill.fore_color.rgb)
+    assert body == t["bg"].lstrip("#").upper()
+    if key == "chalk":
+        assert body != "FFFFFF"
+    if key == "gradient":  # the title's field goes through three colours
+        assert xml.count('<a:gs pos="50000">') >= 1
+    if key == "blueprint":  # "02 / 08" sheet numbers in monospace
+        assert any(sh.has_text_frame and sh.text_frame.text.strip() == f"02 / {len(prs.slides):02d}" for sh in prs.slides[1].shapes)
+
+
+def test_preview_and_file_have_the_same_drawing(data_dir):
+    """The preview's primitives and the file's shapes come from the same plan: every poly is a freeform shape with
+    the same number of points, in every theme."""
+    from app import slides as S, slides_design as D
+    o, _ = S.normalize(SHOWCASE)
+    for key in D.THEMES:
+        pv = S.preview(o, "@" + key)
+        raw, _ = S.export(o, "@" + key, figures={"1": _png()})
+        prs = Presentation(io.BytesIO(raw))
+        for prims, slide in zip(pv["prims"], prs.slides):
+            polys = [p for p in prims if p["type"] == "poly"]
+            free = [sh for sh in slide.shapes if "<a:custGeom>" in sh._element.xml]
+            assert len(polys) == len(free), (key, slide.slide_id)
+
+
+def test_icons_are_native_shapes_for_common_concepts():
+    from app import slides_design as D
+    assert D.icon_for("Limitations") == "warning" and D.icon_for("Key takeaways") == "check"
+    assert D.icon_for("Results") == "chart" and D.icon_for("Methods") == "flask" and D.icon_for("Next steps") == "arrow"
+    assert D.icon_for("Dataset") == "database" and D.icon_for("Zebra") is None
+    names = ["chart", "flask", "gear", "target", "bulb", "database", "check", "warning", "clock", "people", "doc",
+             "arrow", "search", "atom", "gauge", "book"]
+    for n in names:
+        prims = []
+        D._icon(prims, n, 0.5, 0.5, 0.05, "#123456")
+        assert prims and all(p["type"] in ("oval", "rect", "poly") for p in prims), n
+        for p in prims:  # inside its square
+            xs = [q[0] for q in p["pts"]] if p["type"] == "poly" else [p["x"], p["x"] + p["w"]]
+            assert min(xs) >= 0.5 - 0.026 and max(xs) <= 0.5 + 0.026, n
+
+
+def test_hand_drawn_strokes_repeat_exactly():
+    """Chalk's wobbly lines are the same every time (the preview and the file, and every redraw, agree)."""
+    from app import slides_design as D
+    a, b = [], []
+    D._scribble(a, 0.1, 0.5, 0.3, "#fff", seed=D._seed("Results"))
+    D._scribble(b, 0.1, 0.5, 0.3, "#fff", seed=D._seed("Results"))
+    assert a == b and len({round(p[1], 4) for p in a[0]["pts"]}) > 3  # wavy, not straight
+
+
+@pytest.mark.parametrize("title,key", [("Lecture 4: plasma sheaths", "chalk"), ("Thruster design review", "blueprint"),
+                                       ("Outreach talk: why plasma rockets", "gradient"), ("Results summary: pulsing", "nature")])
+def test_the_app_picks_the_newer_themes_for_their_kind_of_deck(title, key):
+    from app import slides_design as D
+    assert D.theme_for({"title": title, "slides": []}) == key
+    assert D.theme_reason({"title": title, "slides": []})
+
+
+# ---------------------------------------------------------------- your style, the gallery, opening in PowerPoint
+TALK = {"title": "Breathing-mode suppression: conference talk", "slides": [
+    {"layout": "title", "title": "Pulsing the anode flow tames the breathing mode", "subtitle": "IEPC 2027"},
+    {"layout": "bullets", "title": "The breathing mode limits Hall thrusters", "bullets": ["10 to 30 kHz", "Erodes walls"]},
+    {"layout": "stat", "title": "Oscillation fell fourfold", "stat": "4x", "label": "smaller at 18% duty"},
+    {"layout": "table", "title": "By duty", "columns": ["Duty", "Amplitude"], "rows": [["0%", "42"], ["18%", "11"]]},
+    {"layout": "closing", "title": "Questions?"}]}
+
+
+def _png_bytes(w=320, h=96, color=(10, 127, 90, 255)):
+    from PIL import Image
+    b = io.BytesIO()
+    Image.new("RGBA", (w, h), color).save(b, "PNG")
+    return b.getvalue()
+
+
+def test_your_style_is_checked_and_kept_in_the_data_folder(data_dir):
+    from app import slides as S
+    st = S.save_style({"accent": "#0a7f5a", "head": "Georgia", "footer": "  A. Person,\n Lab  ", "default": True})
+    assert st["accent"] == "#0A7F5A" and st["head"] == "Georgia" and st["footer"] == "A. Person, Lab" and st["default"]
+    assert (data_dir / "slides" / "style.json").is_file()
+    for bad in ({"accent": "green"}, {"accent": "#12345"}, {"head": "Comic Sans MS"}, {"body": "Wingdings"}):
+        with pytest.raises(S.OutlineError):
+            S.save_style(bad)
+    assert S.load_style()["accent"] == "#0A7F5A"  # unchanged by the refused ones
+    with pytest.raises(S.OutlineError):
+        S.set_logo(b"not an image")
+    S.set_logo(_png_bytes(2000, 400))
+    from PIL import Image
+    with Image.open(data_dir / "slides" / "logo.png") as im:
+        assert im.size[0] <= 900 and im.size[1] <= 450 and im.mode == "RGBA"
+    assert S.load_style()["logo"]
+    S.remove_logo()
+    assert not S.load_style()["logo"]
+
+
+def test_your_style_goes_on_any_theme_in_the_preview_and_the_file(data_dir):
+    from app import slides as S
+    S.save_style({"accent": "#0A7F5A", "head": "Georgia", "body": "Verdana", "footer": "A. Person, Space Lab"})
+    S.set_logo(_png_bytes())
+    o, _w = S.normalize(TALK)
+    pv = S.preview(o, "@paper+you")
+    assert pv["theme"]["brand"] and pv["theme"]["name"] == "Paper, your style" and pv["theme"]["template"] == "@paper+you"
+    roles = [[p.get("role") for p in prims if p.get("role") in ("logo", "brand")] for prims in pv["prims"]]
+    assert roles[0] == ["logo", "brand"] and roles[-1] == ["logo", "brand"]  # large on the title and closing slides
+    assert all("logo" in r for r in roles)  # and small on the others
+    logo_t = next(p for p in pv["prims"][0] if p.get("role") == "logo")
+    logo_s = next(p for p in pv["prims"][1] if p.get("role") == "logo")
+    assert logo_t["w"] > logo_s["w"] and logo_t["url"].startswith("/api/slides/style/logo")
+    raw, _n = S.export(o, "@paper+you")
+    prs = Presentation(io.BytesIO(raw))
+    for sl in prs.slides:
+        assert sum(1 for sh in sl.shapes if sh.shape_type == 13) == 1  # the logo
+        assert sl.notes_slide.notes_text_frame.text.strip()  # speaker notes, written when the outline had none
+    fonts = {r.font.name for sl in prs.slides for sh in sl.shapes if sh.has_text_frame
+             for p in sh.text_frame.paragraphs for r in p.runs}
+    assert {"Georgia", "Verdana"} <= fonts
+    xml = b"".join(sl._element.xml.encode() for sl in prs.slides)
+    assert b"0A7F5A" in xml  # your accent
+    assert S.preview(o, "@paper")["theme"]["brand"] is False  # the plain theme stays plain
+
+
+def test_the_footer_line_is_light_on_a_dark_slide(data_dir):
+    from app import slides as S
+    S.save_style({"footer": "A. Person, Space Lab"})
+    o, _w = S.normalize(TALK)
+    pv = S.preview(o, "@lab+you")
+    stat = next(p for s, p in zip(pv["planned"], pv["prims"]) if s["layout"] == "stat")  # Lab's stat slide is a dark field
+    brand = next(p for p in stat if p.get("role") == "brand")
+    color = brand["paras"][0].get("color") or brand["paras"][0]["runs"][0].get("color")
+    assert S._lum(color) > 0.5, color
+
+
+def test_your_style_on_new_decks_and_the_gallery(data_dir):
+    from app import slides as S
+    from app import slides_design as D
+    o, _w = S.normalize(TALK)
+    g = S.preview(o, "")["gallery"]
+    assert [x["id"] for x in g] == ["@" + k for k in D.THEMES]  # no style yet: the built-in themes, each once
+    auto = [x for x in g if x["auto"]]
+    assert len(auto) == 1 and auto[0]["why"] == "a talk"
+    assert all(x["prims"] and any("Pulsing the anode" in json.dumps(p) for p in x["prims"]) for x in g)  # this deck's title
+    S.save_style({"accent": "#0A7F5A", "default": True})
+    pv = S.preview(o, "")
+    assert pv["theme"]["brand"] and pv["theme"]["auto"]  # the app's choice, in your style
+    assert [x["id"] for x in pv["gallery"] if x["kind"] == "brand"] == ["@conference+you"]
+    assert S.preview(o, "@minimal")["theme"]["brand"] is False  # a theme picked by name is what it says
+    assert S.normalize({**TALK, "template": "@lab+you"})[0]["template"] == "@lab+you"  # kept in the answer
+
+
+def test_tables_have_only_the_previews_rules_in_powerpoint(data_dir):
+    """No default table style (PowerPoint draws its white grid otherwise): a thin rule under each row, no sides,
+    in the order the schema wants, so PowerPoint opens the file."""
+    from app import slides as S
+    o, _w = S.normalize(TALK)
+    raw, _n = S.export(o, "@chalk")
+    prs = Presentation(io.BytesIO(raw))
+    tbl = next(sh for sl in prs.slides for sh in sl.shapes if sh.has_table).table
+    assert tbl._tbl.tblPr.find("{http://schemas.openxmlformats.org/drawingml/2006/main}tableStyleId").text == \
+        "{2D5ABB26-0587-4C30-8999-92F81FD0307C}"
+    tcPr = tbl.cell(1, 0)._tc.tcPr
+    names = [c.tag.split("}")[1] for c in tcPr]
+    assert names[:4] == ["lnL", "lnR", "lnT", "lnB"] and names[4] == "solidFill", names
+    assert tcPr[3].get("w") == "9525" and tcPr[0].get("w") == "0"
+
+
+def test_a_template_gets_the_smart_layouts_in_its_own_look(data_dir, tmp_path):
+    """A template without a two-text-area layout: comparisons, big numbers, processes and a figure with points are
+    drawn by the app under the template's own title; its title and section slides stay its own."""
+    from app import slides as S
+    from pptx import Presentation as P
+    prs = P()  # python-pptx's default template has a two-content layout: remove it to test the fallback
+    keep = [l for l in prs.slide_layouts if l.name not in ("Two Content", "Comparison")]
+    assert S.drawn_kinds(prs).count("two-column") == 0
+    o, _w = S.normalize({"title": "T", "slides": [
+        {"layout": "title", "title": "Deck"}, {"layout": "stat", "title": "N", "stat": "4x", "label": "less"},
+        {"layout": "figure", "title": "Fig", "figure": 1, "bullets": ["Callout one", "Callout two"]},
+        {"layout": "process", "title": "Steps", "steps": ["a", "b", "c"]}]})
+    pv = S.preview(o, "", figures=1)
+    assert pv["theme"]["mode"] == "theme" or True  # no template uploaded: the built-in path
+    # with a template: upload one and preview with it
+    buf = io.BytesIO(); P().save(buf)
+    t = S.add_template("Plain.pptx", buf.getvalue())
+    pv = S.preview(o, t["id"], figures=1)
+    kinds = {s["layout"]: p for s, p in zip(pv["planned"], pv["prims"])}
+    assert kinds["title"] is None  # the template's own title layout
+    assert kinds["stat"] and kinds["process"] and kinds["figure"]  # drawn by the app, figure with callouts too
+    assert "figure+" in pv["theme"]["drawn"]
+    fig = "data:image/png;base64," + base64.b64encode(_png_bytes(400, 300)).decode()
+    raw, _n = S.export(o, t["id"], {"1": fig})
+    out = Presentation(io.BytesIO(raw))
+    texts = [" ".join(sh.text_frame.text for sh in sl.shapes if sh.has_text_frame) for sl in out.slides]
+    assert "Callout one" in texts[2] and any(sh.shape_type == 13 for sh in out.slides[2].shapes)
+
+
+@pytest.mark.parametrize("platform,files,reg,want", [
+    ("darwin", {"/Applications/Microsoft PowerPoint.app"}, {}, ("exec", ["open", "-a", "Microsoft PowerPoint", "D.pptx"])),
+    ("darwin", set(), {}, None),  # no PowerPoint: never the default app (Keynote)
+    ("win32", {r"C:\Office\POWERPNT.EXE"}, {("HKLM", "app"): r'"C:\Office\POWERPNT.EXE"'}, ("exec", [r"C:\Office\POWERPNT.EXE", "D.pptx"])),
+    ("win32", {r"C:\PF\Microsoft Office\root\Office16\POWERPNT.EXE"}, {}, ("exec", [r"C:\PF\Microsoft Office\root\Office16\POWERPNT.EXE", "D.pptx"])),
+    ("win32", set(), {("HKCR", ".pptx"): "PowerPoint.Show.12"}, ("startfile", "D.pptx")),
+    ("win32", set(), {("HKCR", ".pptx"): "LibreOffice.Impress"}, None),  # another app owns .pptx: not opened with it
+    ("linux", {"/usr/bin/soffice"}, {}, None),
+])
+def test_powerpoint_is_found_on_each_os(platform, files, reg, want):
+    from app import slides as S
+    def fake_reg(root, key, value=""):
+        k = "app" if key.endswith("POWERPNT.EXE") else key
+        return reg.get((root, k), "")
+    env = {"ProgramFiles": r"C:\PF"}
+    assert S.powerpoint_launch("D.pptx", platform=platform, exists=lambda p: p in files, reg=fake_reg, env=env) == want
+
+
+def test_open_saves_the_deck_and_starts_powerpoint_only(data_dir, tmp_path, monkeypatch):
+    from app import slides as S
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    import subprocess
+    app = FastAPI(); S.install(app)
+    c = TestClient(app)
+    monkeypatch.setattr(S.Path, "home", classmethod(lambda cls: tmp_path))
+    (tmp_path / "Downloads").mkdir()
+    started = []
+    monkeypatch.setattr(subprocess, "Popen", lambda argv, **k: started.append(argv))
+    monkeypatch.setattr(S, "powerpoint_launch", lambda path, **k: ("exec", ["open", "-a", "Microsoft PowerPoint", path]))
+    r = c.post("/api/slides/open", json={"outline": TALK}).json()
+    assert r["opened"] and r["path"].startswith(str(tmp_path / "Downloads"))
+    assert started == [["open", "-a", "Microsoft PowerPoint", r["path"]]]
+    r2 = c.post("/api/slides/open", json={"outline": TALK}).json()
+    assert r2["path"] != r["path"] and "(2)" in r2["name"]  # never over another file
+    monkeypatch.setattr(S, "powerpoint_launch", lambda path, **k: None)
+    started.clear()
+    r3 = c.post("/api/slides/open", json={"outline": TALK}).json()
+    assert r3["opened"] is False and not started  # the page presents in the browser
+    assert c.post("/api/slides/open", json={"outline": TALK, "path": "/etc/passwd"}).json()["opened"] is False

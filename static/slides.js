@@ -66,7 +66,7 @@
 .sl-slide .sp-p.bul>span:first-child{white-space:nowrap}
 .sl-slide .sp-line{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;overflow:visible;z-index:1}
 .sl-slide .sp-pic{display:flex;align-items:center;justify-content:center;z-index:1}
-.sl-slide .sp-pic img{max-width:100%;max-height:100%;object-fit:contain}
+.sl-slide .sp-pic img{max-width:100%;max-height:100%;object-fit:contain;margin:0;border:0;border-radius:0}
 .sl-slide table.sp-tab{position:absolute;border-collapse:collapse;table-layout:fixed;z-index:1}
 .sl-slide table.sp-tab td,.sl-slide table.sp-tab th{padding:.35em .7em;text-align:left;vertical-align:middle;overflow:hidden;overflow-wrap:anywhere}
 .sl-big{margin:4px 0 8px;max-width:720px}
@@ -80,6 +80,33 @@
 .sl-rev input{flex:1}
 .sl-msg{color:var(--ink-2,#61676C);font-size:12px;margin:4px 0}
 .sl-msg.err{color:var(--red,#BD3A2C)}
+.sl-present{position:fixed;inset:0;z-index:2147483000;background:#0B0C0E;display:flex;flex-direction:column;align-items:center;justify-content:center;outline:none}
+.sl-present .sl-stage{position:relative;box-shadow:0 10px 40px rgba(0,0,0,.5)}
+.sl-present .sl-stage .sl-slide{width:100%;border:0;border-radius:0;cursor:pointer}
+.sl-present .sl-pbar{position:absolute;left:0;right:0;bottom:0;display:flex;align-items:center;justify-content:center;gap:8px;padding:10px;color:#C9CDD2;font:13px system-ui,sans-serif;opacity:.35;transition:opacity .2s}
+.sl-present .sl-pbar:hover,.sl-present .sl-pbar:focus-within{opacity:1}
+.sl-present .sl-pbar button{all:unset;cursor:pointer;padding:6px 10px;border-radius:6px;background:rgba(255,255,255,.08);color:#E8EAED}
+.sl-present .sl-pbar button:focus-visible{outline:2px solid #8FB3E0}
+.sl-look{max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.sl-look::after{content:' \\25BE';opacity:.6}
+.sl-gal{border:1px solid var(--rule,#D5D7D1);border-radius:8px;padding:10px;margin:0 0 10px;background:var(--sheet,#F7F7F4)}
+.sl-gal-h{display:flex;align-items:center;gap:8px;margin:0 0 8px;font-weight:600}
+.sl-gal-h .sl-sp{flex:1}
+.sl-gal-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(104px,1fr));gap:10px 8px}
+.sl-gc{all:unset;box-sizing:border-box;display:flex;flex-direction:column;gap:4px;cursor:pointer;border-radius:6px;padding:4px;min-width:0}
+.sl-gc:hover{background:color-mix(in srgb,var(--ink,#15181B) 5%,transparent)}
+.sl-gc:focus-visible{outline:2px solid var(--machine,#4A6487);outline-offset:1px}
+.sl-gc[aria-checked="true"] .sl-slide{outline:2px solid var(--machine,#4A6487);outline-offset:1px}
+.sl-gc .gn{font-size:12.5px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.sl-gc .gw{font-size:11.5px;color:var(--ink-2,#61676C);line-height:1.3;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.sl-gc .gw b{color:var(--machine,#4A6487);font-weight:600}
+.sl-gc .sl-plus{aspect-ratio:16/9;border:1px dashed var(--rule,#D5D7D1);border-radius:3px;display:flex;align-items:center;justify-content:center;font-size:22px;color:var(--ink-2,#61676C)}
+.sl-style{border:1px solid var(--rule,#D5D7D1);border-radius:8px;padding:10px;margin:0 0 10px}
+.sl-style .sl-ed{margin:0}
+.sl-style .sl-logo{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.sl-style .sl-logo img{max-height:36px;max-width:140px;object-fit:contain;background:#fff;border:1px solid var(--rule,#D5D7D1);border-radius:4px;padding:2px}
+.sl-style input[type=color]{width:44px;height:28px;padding:1px}
+.sl-style .sl-chk{display:flex;align-items:center;gap:6px;grid-column:1/-1}
 @media (max-width:520px){.sl-ed{grid-template-columns:1fr}.sl-ed label{padding-top:0}.sl-strip{grid-template-columns:repeat(auto-fill,minmax(130px,1fr))}}
 `;
   let cssDone = false;
@@ -189,9 +216,73 @@
     }).catch(() => {});
     return null;
   }
+  // ---------------------------------------------------------------- figures in the slides' own theme
+  // A chart or a diagram from the answer is drawn again in the theme's colours and type for the slides (Blueprint's
+  // cyan and amber, Chalk's chalk on its dark board, Nature's serif), here and in the file. Cached per figure and theme;
+  // the slides are drawn again once it is there. Other figures (SVG, Mermaid, pictures) keep their own look.
+  const themed = new WeakMap();  // figure box -> Map(theme key -> {url, bg} | Promise)
+  let slideLook = null;          // the built-in theme the slides are being drawn in (view.theme.theme), or null
+  const darkHex = (h) => {
+    const m = /^#?([0-9a-f]{6})$/i.exec(h || '');
+    if (!m) return false;
+    const n = parseInt(m[1], 16);
+    return 0.2126 * (n >> 16) / 255 + 0.7152 * ((n >> 8) & 255) / 255 + 0.0722 * (n & 255) / 255 < 0.45;
+  };
+  function figTheme(look) {
+    const F = window.RBFigures;
+    if (!F || !F.paper || !look || !look.colors) return null;
+    const c = look.colors, bg = c.bg || '#FFFFFF', base = F.paper();
+    const cat = [c.accent, c.accent2, ...base.cat].filter((x, i, a) => x && a.indexOf(x) === i);
+    return { ...base, dark: darkHex(bg), ink: c.ink || base.ink, ink2: c.muted || base.ink2, ink3: c.muted || base.ink3,
+      rule: c.rule || base.rule, grid: c.surface || base.grid, sheet: bg, card: bg, cat,
+      font: (look.fonts && look.fonts.body_css) || base.font };
+  }
+  /** The figure in the current slide theme: {url, bg} once drawn, else null (and it starts drawing; onReady after). */
+  function themedFigure(v, onReady) {
+    const before = v && slideLook && themed.get(v) && themed.get(v).get(slideLook.key);
+    const p = themedPromise(v);
+    // onReady only when it is drawn now, not when it already was (the caller plans again: no loop)
+    if (p && onReady && (before === undefined || before instanceof Promise)) p.then((r) => { if (r) onReady(); });
+    const got = v && slideLook && themed.get(v) && themed.get(v).get(slideLook.key);
+    return got && !(got instanceof Promise) ? got : null;
+  }
+  function themedPromise(v) {
+    if (!v || !slideLook || !slideLook.key) return null;
+    const kind = v.classList.contains('md-visual-chart') ? 'chart' : v.classList.contains('md-visual-diagram') ? 'diagram' : '';
+    const code = v.querySelector('.md-visual-code code');
+    if (!kind || !code) return null;
+    let per = themed.get(v);
+    if (!per) themed.set(v, per = new Map());
+    const key = slideLook.key;
+    if (per.has(key)) { const x = per.get(key); return x instanceof Promise ? x : Promise.resolve(x); }
+    const F = window.RBFigures, th = figTheme(slideLook);
+    if (!F || !th) return null;
+    const src = code.textContent;
+    // drawn at a slide's width (a chart in the chat is drawn at the chat's, often tall): its own proportions go to the plan
+    const make = kind === 'diagram'
+      ? Promise.resolve().then(() => F.diagramText(src, th, 960)).then((o) => o && o.svg)
+      : F.vegaView(src, th, 'none', 760).then(async (view) => { const svg = await view.toSVG(); view.finalize(); return svg; });
+    const pr = make.then((svg) => {
+      if (!svg) { per.set(key, null); return null; }
+      const full = svg.includes('xmlns') ? svg : svg.replace('<svg', `<svg xmlns="${SVGNS}"`);
+      const head = /<svg[^>]*>/.exec(full)[0];
+      const num = (a) => { const m = new RegExp(`\\b${a}="([\\d.]+)`).exec(head); return m ? +m[1] : 0; };
+      const vb = /viewBox="[\d.\-]+[ ,]+[\d.\-]+[ ,]+([\d.]+)[ ,]+([\d.]+)"/.exec(head);
+      const w = num('width') || (vb ? +vb[1] : 0), h = num('height') || (vb ? +vb[2] : 0);
+      // no background of its own: the chart sits on the slide (its chalk dust, its grid), here and in the file's PNG
+      const r = { url: 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(full), bg: 'transparent',
+        aspect: w > 0 && h > 0 ? +(w / h).toFixed(3) : null };
+      per.set(key, r);
+      return r;
+    }).catch(() => { per.set(key, null); return null; });
+    per.set(key, pr);
+    return pr;
+  }
   /** A figure's picture as a URL the preview can show (SVG as it is; a tall diagram in its slide layout). */
   function figureUrl(v) {
     if (!v) return '';
+    const tf = slideLook && themed.get(v) && themed.get(v).get(slideLook.key);
+    if (tf && !(tf instanceof Promise)) return tf.url;
     const wide = wideCache.get(v);
     if (wide) return wide.url;
     const img = v.querySelector('.md-visual-fig img');
@@ -200,6 +291,10 @@
     return svg ? svgDataUrl(svg) : '';
   }
   /** The same as PNG (what goes into the .pptx): sharp enough for a projector, on white. '' when it can't be. */
+  function figureBg(v) {
+    const tf = v && slideLook && themed.get(v) && themed.get(v).get(slideLook.key);
+    return (tf && !(tf instanceof Promise) && tf.bg) || '#fff';  // a figure as it came: on white, as in the chat
+  }
   function figurePng(v) {
     const url = figureUrl(v);
     if (!url) return Promise.resolve('');
@@ -212,7 +307,8 @@
           const cv = document.createElement('canvas');
           cv.width = Math.max(1, Math.round(w * k)); cv.height = Math.max(1, Math.round(h * k));
           const g = cv.getContext('2d');
-          g.fillStyle = '#fff'; g.fillRect(0, 0, cv.width, cv.height);
+          const fill = figureBg(v);
+          if (fill !== 'transparent') { g.fillStyle = fill; g.fillRect(0, 0, cv.width, cv.height); }
           g.drawImage(im, 0, 0, cv.width, cv.height);
           resolve(cv.toDataURL('image/png'));
         } catch { resolve(''); }
@@ -261,12 +357,28 @@
       if (p.type === 'rect' || p.type === 'oval') {
         const n = box(el('div', { class: 'sp' }), p);
         // a gradient as PowerPoint draws it: its angle is measured clockwise from left-to-right (CSS: from bottom-to-top)
-        n.style.background = p.grad ? `linear-gradient(${90 + (+p.grad.angle || 0)}deg, ${p.fill}, ${p.grad.to})` : (p.fill || 'transparent');
+        const stops = p.grad && Array.isArray(p.grad.stops) && p.grad.stops.length > 2 ? p.grad.stops.join(', ') : `${p.fill}, ${p.grad && p.grad.to}`;
+        n.style.background = p.grad ? `linear-gradient(${90 + (+p.grad.angle || 0)}deg, ${stops})` : (p.fill || 'transparent');
         if (p.line) n.style.border = `${Math.max(0.5, (p.lw || 0.75)) * PT}cqw solid ${p.line}`;
         if (p.alpha != null) n.style.opacity = String(p.alpha);  // as the file's <a:alpha>
         if (p.type === 'oval') n.style.borderRadius = '50%';
         else if (p.radius) n.style.borderRadius = `${Math.min(p.w, p.h * 9 / 16) * p.radius * 100}cqw`;
         slide.append(n);
+      } else if (p.type === 'poly') {
+        // icons and hand-drawn strokes: the same points as the file's freeform shape, round ends like its stroke
+        const s = document.createElementNS(SVGNS, 'svg');
+        s.setAttribute('class', 'sp-line'); s.setAttribute('viewBox', '0 0 960 540'); s.setAttribute('preserveAspectRatio', 'none');
+        const pts = (p.pts || []).map(([x, y]) => `${(x * 960).toFixed(2)},${(y * 540).toFixed(2)}`).join(' ');
+        const g = document.createElementNS(SVGNS, p.closed ? 'polygon' : 'polyline');
+        g.setAttribute('points', pts);
+        g.setAttribute('fill', p.fill || 'none');
+        if (p.line) {
+          g.setAttribute('stroke', p.line); g.setAttribute('stroke-width', p.lw || 1);
+          g.setAttribute('stroke-linecap', 'round'); g.setAttribute('stroke-linejoin', 'round');
+        }
+        if (p.alpha != null) g.setAttribute('opacity', String(p.alpha));
+        s.append(g);
+        slide.append(s);
       } else if (p.type === 'line') {
         // each line in its own layer keeps the drawing order (a line under the text drawn after it)
         const s = document.createElementNS(SVGNS, 'svg');
@@ -283,8 +395,13 @@
         slide.append(n);
       } else if (p.type === 'pic') {
         const n = box(el('div', { class: 'sp sp-pic' }), p);
-        const url = figureUrl((figs || [])[p.figure - 1]);
-        if (url) n.append(el('img', { src: url, alt: `Figure ${p.figure}` }));
+        const url = p.url || figureUrl((figs || [])[p.figure - 1]);  // p.url: your logo (app/slides.py, Your style)
+        if (url) {
+          const im = el('img', { src: url, alt: p.url ? 'Logo' : `Figure ${p.figure}` });
+          // the figure on what the file puts under it: the slide's own colour for one drawn in the theme, white otherwise
+          if (!p.url) im.style.background = figureBg((figs || [])[p.figure - 1]);
+          n.append(im);
+        }
         slide.append(n);
       } else if (p.type === 'table') {
         const t = box(el('table', { class: 'sp-tab' }), p);
@@ -295,7 +412,8 @@
           const tr = el('tr');
           for (const c of r) {
             const td = el(i ? 'td' : 'th', { text: c });
-            td.style.background = i === 0 ? p.head_fill : (i % 2 === 0 ? p.stripe : '#FFFFFF');
+            td.style.font = 'inherit';  // the chat's own table header style (.md th: 12.5px) must not reach the slide
+            td.style.background = i === 0 ? p.head_fill : (i % 2 === 0 ? p.stripe : (p.base || '#FFFFFF'));
             td.style.color = i === 0 ? p.head_color : p.ink;
             td.style.fontWeight = i === 0 ? '700' : '400';
             td.style.borderBottom = `${0.75 * PT}cqw solid ${p.rule}`;
@@ -414,10 +532,12 @@
   /** One planned slide as the page shows it: the theme's primitives, or an uploaded template's look. */
   function drawSlide(s, view, i, figs) {
     if (view.theme && view.theme.mode === 'theme') {
+      slideLook = view.theme.theme || null;  // figures are drawn in this theme (themedFigure)
       const slide = el('div', { class: 'sl-slide', role: 'img', 'aria-label': s.title || s.layout });
       slide.style.aspectRatio = String(16 / 9);
       return drawPrims(slide, (view.prims || [])[i] || [], figs);
     }
+    slideLook = null;
     return drawTemplateSlide(s, view.theme || {}, figs, (view.prims || [])[i] || null);
   }
 
@@ -454,8 +574,17 @@
     const big = el('div', { class: 'sl-big' });
     const editor = el('div');
     const count = el('span', { class: 'sl-n' });
-    const tpl = el('select', { 'aria-label': 'Theme or template', title: 'The look of these slides: a built-in theme or your own PowerPoint template' });
+    // the look: a button showing what these slides use, opening a gallery of every look's title slide for this deck
+    const look = el('button', { class: 'sl-btn sl-look', type: 'button', 'aria-expanded': 'false', 'aria-haspopup': 'true',
+      title: 'The look of these slides: a built-in theme, your style, or your own PowerPoint template' });
+    const gal = el('div', { class: 'sl-gal', hidden: true });
+    const styleBox = el('div', { class: 'sl-style', hidden: true });
+    let gallery = first.gallery || [];
     const file = el('input', { type: 'file', accept: '.pptx,application/vnd.openxmlformats-officedocument.presentationml.presentation', hidden: true });
+    // open: in PowerPoint itself when this computer has it (never the default app, often Keynote), else presented
+    // here in the browser, slide by slide, drawn the same way as the file
+    const openBtn = el('button', { class: 'sl-btn', type: 'button', text: first.powerpoint === false ? 'Present' : 'Open in PowerPoint',
+      title: first.powerpoint === false ? 'Present these slides here, full window (PowerPoint isn\u2019t on this computer)' : 'Save to your Downloads and open in PowerPoint' });
     const dl = el('button', { class: 'sl-btn sl-main', type: 'button', text: 'Download .pptx', title: 'A PowerPoint file (opens in PowerPoint, Keynote and Google Slides)' });
     const revBtn = el('button', { class: 'sl-btn', type: 'button', text: 'Revise with AI', 'aria-expanded': 'false' });
     const rev = el('div', { class: 'sl-rev', hidden: true });
@@ -528,18 +657,25 @@
         try {
           // each figure's proportions as drawn: a tall one gets a full-height column (the file measures its PNG the same way)
           askedFromQuestion();  // attached by now: the question above the answer can be read
+          slideLook = view && view.theme && view.theme.mode === 'theme' ? (view.theme.theme || slideLook) : slideLook;
           const aspects = figs().map((v) => {
+            const tf = themedFigure(v, () => refresh(0));  // drawn again for the slides: its own shape
+            if (tf && tf.aspect) return tf.aspect;
             const wide = wideDiagram(v, () => refresh(0));  // a tall diagram: laid out for the slide, then asked again
             if (wide) return wide.aspect;
             const g = v.querySelector('.md-visual-fig svg, .md-visual-fig img'); const r = g && g.getBoundingClientRect();
             return r && r.height > 0 ? +(r.width / r.height).toFixed(3) : null; });
           const d = await api('POST', '/api/slides/preview', { outline, template: outline.template || '', figures: figs().length, aspects });
           if (mine !== seq) return;
-          const was = view && view.theme ? `${view.theme.name}|${view.theme.why}` : '';
           view = { theme: d.theme, planned: d.planned || [], prims: d.prims || [] };
+          slideLook = view.theme && view.theme.mode === 'theme' ? (view.theme.theme || null) : null;
+          for (const v of figs()) themedFigure(v, () => { if (mine === seq) refresh(0); });  // planned again with its shape
+          gallery = d.gallery || gallery;
+          if (d.powerpoint === false && openBtn.textContent !== 'Present') { openBtn.textContent = 'Present'; openBtn.title = 'Present these slides here, full window (PowerPoint isn\u2019t on this computer)'; }
           expandOnce(d);
           paintStrip(); paintBig();
-          if (d.theme && `${d.theme.name}|${d.theme.why}` !== was && !outline.template) fillTemplates(false);  // the menu names it
+          fillTemplates(false);  // the button names the look (and why the app chose it)
+          if (!gal.hidden) paintGallery(false);
         } catch (e) { if (mine === seq) say(e.message, true); }
       };
       if (delay) refT = setTimeout(run, delay); else await run();
@@ -692,26 +828,157 @@
       paintBig(); paintEditor();
     }
 
-    // theme or template: a built-in theme, one of your templates, or add one
-    async function fillTemplates(fresh) {
-      const d = await templates(fresh);
-      const want = outline.template || '';
-      const def = d.default ? d.templates.find((t) => t.id === d.default) : null;
-      const themes = d.themes || [];
-      // the first entry is what these slides use when you haven't picked: say which theme the app chose, and why
+    // the look these slides use, said on the button: "Conference, chosen for a talk", "Lab, your style", "Lab template"
+    function currentId() {
       const th = view && view.theme;
-      const autoName = th && th.auto && th.name ? `${th.name}${th.why ? `, chosen for ${th.why}` : ' (default)'}` : '';
-      const opts = [el('option', { value: '', text: def ? `${def.name} (default)` : autoName || `${(themes[0] || { name: 'Lab' }).name} theme (default)` })];
-      for (const t of d.templates.filter((x) => x.id !== d.default)) opts.push(el('option', { value: t.id, text: t.name }));
-      // every theme once: the one the first entry already stands for (the theme the app chose, or Lab as the plain
-      // default) isn't repeated, and every other one can be picked (the menu used to skip the first theme, Lab, even
-      // when the app had chosen another one, so Lab couldn't be picked and the chosen one showed twice)
-      const shown = def ? null : autoName ? (themes.find((t) => t.name === th.name) || null) : themes[0];
-      for (const t of themes) if (t !== shown) opts.push(el('option', { value: t.id, text: `Built-in: ${t.name}`, title: t.about }));
-      opts.push(el('option', { value: '__upload', text: 'Add a PowerPoint template…' }));
-      tpl.replaceChildren(...opts);
-      const known = [...tpl.options].some((o) => o.value === want);
-      tpl.value = known ? want : '';
+      if (!th) return '';
+      if (th.mode === 'theme') return th.brand ? `@${th.key || ''}+you` : (th.auto && !outline.template ? '' : `@${th.key || ''}`);
+      return th.template || outline.template || '';
+    }
+    async function fillTemplates() {
+      const th = (view && view.theme) || {};
+      const name = th.name || 'Lab';
+      const label = th.auto && !outline.template ? `${name}${th.why ? `, chosen for ${th.why}` : ''}` : name;
+      look.textContent = `Look: ${label}`;
+      look.setAttribute('aria-label', `Look of these slides: ${label}. Choose another`);
+    }
+    function lookCard(g, cur) {
+      const on = g.id === cur || (cur === '' && g.auto);
+      const card = el('button', { class: 'sl-gc', type: 'button', role: 'radio', 'aria-checked': String(on), 'data-id': g.id,
+        title: g.about || g.name });
+      card.tabIndex = on ? 0 : -1;
+      let slide;
+      if (g.kind === 'template' && g.template) {
+        slide = drawTemplateSlide(g.slide || view.planned[0] || { layout: 'title', title: outline.title || '' }, g.template, figs(), null);
+      } else {
+        slide = el('div', { class: 'sl-slide', role: 'img', 'aria-label': `${g.name} title slide` });
+        slide.style.aspectRatio = String(16 / 9);
+        drawPrims(slide, g.prims || [], figs());
+      }
+      const why = g.auto && g.why ? el('span', { class: 'gw' }, el('b', { text: 'Chosen for ' + g.why })) :
+        g.auto && g.kind === 'template' ? el('span', { class: 'gw' }, el('b', { text: 'Your default' })) : el('span', { class: 'gw', text: g.about || '' });
+      card.append(slide, el('span', { class: 'gn', text: g.name }), why);
+      card.addEventListener('click', () => { closeGallery(); useTemplate(g.auto && !outline.template ? '' : g.id); });
+      return card;
+    }
+    function extraCard(sym, name, note, fn) {
+      const card = el('button', { class: 'sl-gc', type: 'button', title: note }, el('span', { class: 'sl-plus', text: sym }),
+        el('span', { class: 'gn', text: name }), el('span', { class: 'gw', text: note }));
+      card.tabIndex = -1;
+      card.addEventListener('click', fn);
+      return card;
+    }
+    function paintGallery(focus) {
+      const cur = currentId();
+      const grid = el('div', { class: 'sl-gal-grid', role: 'radiogroup', 'aria-label': 'Look of these slides' });
+      for (const g of gallery) grid.append(lookCard(g, cur));
+      if (!gallery.some((g) => g.kind === 'brand')) {
+        grid.append(extraCard('✎', 'Your style…', 'Your colours, fonts, logo and a footer line, on any theme', () => { closeGallery(); openStyle(); }));
+      } else grid.append(extraCard('✎', 'Edit your style…', 'Colours, fonts, logo, footer line', () => { closeGallery(); openStyle(); }));
+      grid.append(extraCard('+', 'Add a template…', 'Your own PowerPoint file (.pptx)', () => { closeGallery(); file.click(); }));
+      const close = el('button', { class: 'sl-btn', type: 'button', text: 'Close' });
+      close.addEventListener('click', () => closeGallery(true));
+      const auto = outline.template ? el('button', { class: 'sl-btn', type: 'button', text: 'Let the app choose',
+        title: 'The theme that suits this kind of deck (and your style, if you use it on new decks)' }) : null;
+      if (auto) auto.addEventListener('click', () => { closeGallery(); useTemplate(''); });
+      gal.replaceChildren(el('div', { class: 'sl-gal-h' }, el('span', { text: 'Look' }), el('span', { class: 'sl-sp' }), auto, close), grid);
+      // arrow keys move between the looks; Enter or Space picks one; Esc closes
+      const cards = [...grid.querySelectorAll('.sl-gc')];
+      grid.addEventListener('keydown', (e) => {
+        const i = cards.indexOf(document.activeElement);
+        if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); closeGallery(true); return; }
+        if (i < 0) return;
+        const step = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[e.key];
+        if (!step && e.key !== 'Home' && e.key !== 'End') return;
+        e.preventDefault();
+        const j = e.key === 'Home' ? 0 : e.key === 'End' ? cards.length - 1 : (i + step + cards.length) % cards.length;
+        cards.forEach((c, k) => { c.tabIndex = k === j ? 0 : -1; });
+        cards[j].focus();
+      });
+      if (focus) (cards.find((c) => c.getAttribute('aria-checked') === 'true') || cards[0]).focus({ preventScroll: true });
+    }
+    function openGallery() {
+      styleBox.hidden = true;
+      gal.hidden = false; look.setAttribute('aria-expanded', 'true');
+      paintGallery(true);
+    }
+    function closeGallery(refocus) {
+      gal.hidden = true; look.setAttribute('aria-expanded', 'false');
+      if (refocus) look.focus({ preventScroll: true });
+    }
+    look.addEventListener('click', () => (gal.hidden ? openGallery() : closeGallery(true)));
+
+    // your style: colours, fonts, logo, a footer line; on any built-in theme as "… your style"
+    async function openStyle() {
+      gal.hidden = true; look.setAttribute('aria-expanded', 'false');
+      let d;
+      try { d = await api('GET', '/api/slides/style'); } catch (e) { say(e.message, true); return; }
+      const st = d.style || {};
+      const uid = 'sls' + Math.random().toString(36).slice(2, 8);
+      const color = (v, name) => {
+        const pick = el('input', { type: 'color', value: v || '#1F5FAD', id: `${uid}-${name}`, 'aria-label': name });
+        const use = el('input', { type: 'checkbox', 'aria-label': `Use my ${name}` }); use.checked = !!v;
+        pick.addEventListener('input', () => { use.checked = true; });
+        return { pick, use, node: el('span', { class: 'sl-logo' }, use, pick, el('span', { class: 'gw', text: 'off: the theme’s own' })) };
+      };
+      const acc = color(st.accent, 'accent colour'), acc2 = color(st.accent2, 'second colour');
+      const fontSel = (v, name) => {
+        const sel = el('select', { id: `${uid}-${name}`, 'aria-label': name }, el('option', { value: '', text: 'The theme’s own' }),
+          ...(d.fonts || []).map((f) => el('option', { value: f, text: f })));
+        sel.value = v || '';
+        return sel;
+      };
+      const head = fontSel(st.head, 'title font'), body = fontSel(st.body, 'body font');
+      const foot = el('input', { type: 'text', id: `${uid}-foot`, maxlength: 140, value: st.footer || '', placeholder: 'e.g. Your Name, Your Lab, University' });
+      const logoImg = el('img', { alt: 'Your logo', hidden: !d.logo });
+      if (d.logo) logoImg.src = d.logo.url;
+      const logoIn = el('input', { type: 'file', accept: 'image/png,image/jpeg', hidden: true });
+      const logoPick = el('button', { class: 'sl-btn', type: 'button', text: d.logo ? 'Change logo…' : 'Add a logo…' });
+      const logoDel = el('button', { class: 'sl-btn', type: 'button', text: 'Remove', hidden: !d.logo });
+      let newLogo = null, dropLogo = false;
+      logoPick.addEventListener('click', () => logoIn.click());
+      logoIn.addEventListener('change', () => {
+        const f = logoIn.files && logoIn.files[0];
+        if (!f) return;
+        newLogo = f; dropLogo = false;
+        logoImg.src = URL.createObjectURL(f); logoImg.hidden = false; logoDel.hidden = false;
+      });
+      logoDel.addEventListener('click', () => { newLogo = null; dropLogo = true; logoImg.hidden = true; logoDel.hidden = true; });
+      const dflt = el('input', { type: 'checkbox', id: `${uid}-def` }); dflt.checked = !!st.default;
+      const thisDeck = el('input', { type: 'checkbox', id: `${uid}-now` }); thisDeck.checked = true;
+      const save = el('button', { class: 'sl-btn sl-main', type: 'button', text: 'Save' });
+      const cancel = el('button', { class: 'sl-btn', type: 'button', text: 'Cancel' });
+      const lab = (t, id) => el('label', { text: t, for: id });
+      styleBox.replaceChildren(
+        el('div', { class: 'sl-gal-h' }, el('span', { text: 'Your style' })),
+        el('div', { class: 'sl-ed' },
+          lab('Accent', `${uid}-accent colour`), acc.node, lab('Second colour', `${uid}-second colour`), acc2.node,
+          lab('Title font', `${uid}-title font`), head, lab('Body font', `${uid}-body font`), body,
+          lab('Footer line', `${uid}-foot`), foot,
+          el('label', { text: 'Logo' }), el('span', { class: 'sl-logo' }, logoImg, logoPick, logoDel, logoIn),
+          el('label', { class: 'sl-chk', for: `${uid}-now` }, thisDeck, document.createTextNode('Use it on these slides')),
+          el('label', { class: 'sl-chk', for: `${uid}-def` }, dflt, document.createTextNode('Use it on new decks'))),
+        el('div', { class: 'sl-acts' }, save, cancel));
+      styleBox.hidden = false;
+      head.focus({ preventScroll: true });
+      cancel.addEventListener('click', () => { styleBox.hidden = true; look.focus({ preventScroll: true }); });
+      styleBox.onkeydown = (e) => { if (e.key === 'Escape') { e.stopPropagation(); styleBox.hidden = true; look.focus({ preventScroll: true }); } };
+      save.addEventListener('click', async () => {
+        save.disabled = true; say('Saving your style…');
+        try {
+          await api('PUT', '/api/slides/style', { accent: acc.use.checked ? acc.pick.value : '', accent2: acc2.use.checked ? acc2.pick.value : '',
+            head: head.value, body: body.value, footer: foot.value, default: dflt.checked });
+          if (newLogo) { const fd = new FormData(); fd.append('file', newLogo, newLogo.name || 'logo.png'); await api('POST', '/api/slides/style/logo', fd); }
+          else if (dropLogo) await api('DELETE', '/api/slides/style/logo');
+          styleBox.hidden = true;
+          const th = (view && view.theme) || {};
+          const key = th.mode === 'theme' ? (th.key || 'lab') : 'lab';
+          if (thisDeck.checked && !(dflt.checked && !outline.template)) await useTemplate('@' + key + '+you');
+          else await refresh(0);
+          say('Saved your style.');
+        } catch (e) { say(e.message, true); }
+        finally { save.disabled = false; }
+      });
     }
     async function useTemplate(tid) {
       if (tid) outline.template = tid; else delete outline.template;
@@ -719,10 +986,6 @@
       await refresh(0);
       persist(true);
     }
-    tpl.addEventListener('change', () => {
-      if (tpl.value === '__upload') { tpl.value = outline.template || ''; file.click(); return; }
-      useTemplate(tpl.value);
-    });
     file.addEventListener('change', async () => {
       const f = file.files && file.files[0];
       file.value = '';
@@ -731,25 +994,103 @@
       try {
         const fd = new FormData(); fd.append('file', f, f.name);
         const t = await api('POST', '/api/slides/templates', fd);
-        await fillTemplates(true);
-        const d2 = await templates();
-        const tid = t.id === d2.default ? '' : t.id;  // the default is the first entry, not listed again
-        tpl.value = tid;
+        const d2 = await templates(true);
+        const tid = t.id === d2.default ? '' : t.id;  // your default template is what "let the app choose" uses
         await useTemplate(tid);
-        toast(`Added the template “${t.name}”. New slides use your default template (change it in this list).`, 'ok');
+        toast(`Added the template “${t.name}”. New slides use your default template (change it under Look).`, 'ok');
       } catch (e) { say(e.message, true); }
+    });
+
+    // the answer's figures as PNG pictures for the file, in the theme, as the preview shows them
+    async function fileFigures() {
+      const f = figs(), figures = {};
+      const missing = [];
+      slideLook = view.theme && view.theme.mode === 'theme' ? (view.theme.theme || null) : null;
+      for (const s of view.planned) {
+        if (!['figure', 'image'].includes(s.layout) || !s.figure || figures[s.figure] || !f[s.figure - 1]) continue;
+        await themedPromise(f[s.figure - 1]);
+        const png = await figurePng(f[s.figure - 1]);
+        if (png) figures[s.figure] = png; else missing.push(s.figure);
+      }
+      return { figures, missing };
+    }
+    // the slides full window: arrow keys, Space, Page Up/Down, Home/End, F for full screen, Esc to leave
+    function present(start, opener) {
+      // where the focus goes back to: the button that opened it (Safari doesn't focus a clicked button)
+      const back = opener || (document.activeElement !== document.body ? document.activeElement : null);
+      const ov = el('div', { class: 'sl-present', role: 'dialog', 'aria-modal': 'true', 'aria-label': `Presenting: ${outline.title || 'slides'}`, tabindex: '-1' });
+      const stage = el('div', { class: 'sl-stage' });
+      const count = el('span', { 'aria-live': 'polite' });
+      const prev = el('button', { type: 'button', text: '\u2039 Back', 'aria-label': 'Previous slide' });
+      const next = el('button', { type: 'button', text: 'Next \u203A', 'aria-label': 'Next slide' });
+      const full = el('button', { type: 'button', text: 'Full screen' });
+      const close = el('button', { type: 'button', text: 'Close (Esc)' });
+      const canFull = !!(ov.requestFullscreen || ov.webkitRequestFullscreen);
+      if (!canFull) full.hidden = true;
+      ov.append(stage, el('div', { class: 'sl-pbar' }, prev, count, next, full, close));
+      let i = Math.max(0, Math.min(start || 0, view.planned.length - 1));
+      const fit = () => {
+        const W = window.innerWidth, H = window.innerHeight - 8;
+        const w = Math.min(W, H * 16 / 9);
+        stage.style.width = `${Math.floor(w)}px`;
+      };
+      const show = () => {
+        const node = drawSlide(view.planned[i], view, i, figs());
+        node.addEventListener('click', () => go(1));
+        stage.replaceChildren(node);
+        count.textContent = `${i + 1} / ${view.planned.length}`;
+        prev.disabled = i === 0; next.disabled = i === view.planned.length - 1;
+      };
+      const go = (d) => { const j = Math.max(0, Math.min(view.planned.length - 1, i + d)); if (j !== i) { i = j; show(); } };
+      const fsEl = () => document.fullscreenElement || document.webkitFullscreenElement;
+      const toggleFull = () => {
+        if (fsEl()) (document.exitFullscreen || document.webkitExitFullscreen).call(document);
+        else (ov.requestFullscreen || ov.webkitRequestFullscreen).call(ov);
+      };
+      const leave = () => {
+        if (fsEl()) try { (document.exitFullscreen || document.webkitExitFullscreen).call(document); } catch (e) { /* not full screen */ }
+        window.removeEventListener('resize', fit);
+        ov.remove();
+        if (back && back.focus) back.focus({ preventScroll: true });
+      };
+      ov.addEventListener('keydown', (e) => {
+        const k = e.key;
+        if (['ArrowRight', 'ArrowDown', 'PageDown', ' ', 'Enter'].includes(k) && !(k === 'Enter' && e.target.tagName === 'BUTTON')) { e.preventDefault(); go(1); }
+        else if (['ArrowLeft', 'ArrowUp', 'PageUp', 'Backspace'].includes(k)) { e.preventDefault(); go(-1); }
+        else if (k === 'Home') { e.preventDefault(); i = 0; show(); }
+        else if (k === 'End') { e.preventDefault(); i = view.planned.length - 1; show(); }
+        else if ((k === 'f' || k === 'F') && canFull) { e.preventDefault(); toggleFull(); }
+        else if (k === 'Escape') { e.preventDefault(); e.stopPropagation(); leave(); }
+        else if (k === 'Tab') {  // the focus stays in the presentation
+          const b = [...ov.querySelectorAll('button')].filter((x) => !x.hidden && !x.disabled);
+          if (!b.length) return;
+          const at = b.indexOf(document.activeElement);
+          if (e.shiftKey && at <= 0) { e.preventDefault(); b[b.length - 1].focus(); } else if (!e.shiftKey && at === b.length - 1) { e.preventDefault(); b[0].focus(); }
+        }
+      });
+      prev.addEventListener('click', () => go(-1)); next.addEventListener('click', () => go(1));
+      full.addEventListener('click', toggleFull); close.addEventListener('click', leave);
+      window.addEventListener('resize', fit);
+      document.body.append(ov);
+      fit(); show();
+      ov.focus({ preventScroll: true });
+    }
+    openBtn.addEventListener('click', async () => {
+      if (openBtn.textContent === 'Present') { present(Math.max(0, shown()), openBtn); return; }
+      openBtn.disabled = true; say('Opening in PowerPoint…');
+      try {
+        const { figures, missing } = await fileFigures();
+        const r = await api('POST', '/api/slides/open', { outline, template: outline.template || '', figures });
+        if (r.opened) say(`Opened in PowerPoint (saved as ${r.name} in your Downloads).${missing.length ? ` Figure ${missing.join(', ')} couldn’t be added: add it in PowerPoint.` : ''}`, !!missing.length);
+        else { say(r.reason || 'Presenting in the browser.'); openBtn.textContent = 'Present'; present(Math.max(0, shown()), openBtn); }
+      } catch (e) { say(`Couldn’t open the slides: ${e.message}`, true); }
+      finally { openBtn.disabled = false; }
     });
 
     dl.addEventListener('click', async () => {
       dl.disabled = true; say('Making the PowerPoint file…');
       try {
-        const f = figs(), figures = {};
-        const missing = [];
-        for (const s of view.planned) {
-          if (!['figure', 'image'].includes(s.layout) || !s.figure || figures[s.figure] || !f[s.figure - 1]) continue;
-          const png = await figurePng(f[s.figure - 1]);
-          if (png) figures[s.figure] = png; else missing.push(s.figure);
-        }
+        const { figures, missing } = await fileFigures();
         const r = await api('POST', '/api/slides/export', { outline, template: outline.template || '', figures });
         const a = el('a', { href: r.url, download: r.name, rel: 'noopener' });
         a.style.display = 'none'; document.body.append(a); a.click(); a.remove();
@@ -778,7 +1119,7 @@
     revGo.addEventListener('click', revise);
     revIn.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); revise(); } if (e.key === 'Escape') { e.stopPropagation(); rev.hidden = true; } });
 
-    bx.append(el('div', { class: 'sl-bar' }, count, tpl, file, el('span', { class: 'sl-sp' }), revBtn, dl), rev, strip, big, editor, msg);
+    bx.append(el('div', { class: 'sl-bar' }, count, look, file, el('span', { class: 'sl-sp' }), revBtn, openBtn, dl), gal, styleBox, rev, strip, big, editor, msg);
     paintStrip();
     if (sel >= 0) { paintBig(); paintEditor(); }
     fillTemplates(false);
@@ -799,5 +1140,7 @@
   }
 
   B().register('slides', { label: 'set of slides', draw });
-  window.RBSlides = { drawSlide, drawPrims, textToItems, itemsToText };
+  // drawn from elsewhere (the PDF viewer, the presentation view): the slides' styles come with them
+  window.RBSlides = { drawSlide: (...a) => { injectCSS(); return drawSlide(...a); },
+    drawPrims: (...a) => { injectCSS(); return drawPrims(...a); }, textToItems, itemsToText };
 })();

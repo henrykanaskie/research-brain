@@ -24,6 +24,19 @@ Endpoints (installed by app/server.py):
   POST   /api/slides/preview                 {src, template?} -> {outline, theme, warnings} (400 with what's wrong)
   POST   /api/slides/export                  {outline | src, template?, figures?: {n: data URL}} -> {url, name}
   POST   /api/slides/revise                  {outline | src, instruction} -> {src}: the AI agent revises them
+  GET    /api/slides/style                   your style: {style, fonts, logo}
+  PUT    /api/slides/style                   {accent?, accent2?, head?, body?, footer?, default?}
+  POST   /api/slides/style/logo              multipart image (PNG or JPEG) -> the style; DELETE removes it
+  GET    /api/slides/style/logo              the logo (PNG)
+  POST   /api/slides/open                    {outline | src, template?, figures?} -> the deck saved to your Downloads
+                                             and opened in PowerPoint itself (never the default app, often Keynote
+                                             on a Mac); {opened: false} without PowerPoint: the page presents the
+                                             slides in the browser instead, drawn the same way as the file
+
+The look of a deck: a built-in theme ("@lab", "@conference", "@minimal", "@paper"), the same theme in your style
+("@lab+you": your accent colours, fonts, logo and footer line on top of it), or one of your templates. With none
+picked the app chooses (slides_design.theme_for), in your style when you asked for it on new decks. The preview
+returns a gallery: every look's title slide for this deck, drawn the same way as the slides.
 Nothing here sends anything to an AI except /revise, which goes through the usual privacy check.
 """
 from __future__ import annotations
@@ -351,7 +364,7 @@ def normalize(src) -> tuple[dict, list[str]]:
     if isinstance(kind, str) and kind.strip():  # what the deck is for ("journal club"): it picks the look
         outline["kind"] = _text(kind, 60)
     t = data.get("template")
-    if isinstance(t, str) and re.fullmatch(r"@?[A-Za-z0-9_-]{1,64}", t):  # "@lab": a built-in theme
+    if isinstance(t, str) and re.fullmatch(r"@?[A-Za-z0-9_-]{1,64}(\+you)?", t):  # "@lab": a built-in theme; "+you": in your style
         outline["template"] = t
     try:  # how many slides the question asked for (the page reads it from the question), and whether the AI was
         # already asked once for the missing ones (app/slides_design.py _fill_to, static/slides.js expandOnce)
@@ -507,6 +520,197 @@ def set_default(tid: str) -> None:
 
 
 # ---------------------------------------------------------------- python-pptx helpers
+# ---------------------------------------------------------------- your style (on top of a built-in theme)
+# Fonts on both Macs and Windows (Calibri comes with Office and Keynote substitutes it), with the stack the
+# preview uses when a font isn't installed where the page runs.
+STYLE_FONTS = {
+    "Calibri": "Calibri, Carlito, 'Segoe UI', 'Helvetica Neue', Helvetica, Arial, sans-serif",
+    "Arial": "Arial, 'Helvetica Neue', Helvetica, 'Liberation Sans', sans-serif",
+    "Helvetica": "'Helvetica Neue', Helvetica, Arial, 'Liberation Sans', sans-serif",
+    "Verdana": "Verdana, Geneva, 'DejaVu Sans', sans-serif",
+    "Trebuchet MS": "'Trebuchet MS', 'Lucida Grande', 'Lucida Sans Unicode', sans-serif",
+    "Tahoma": "Tahoma, Geneva, 'DejaVu Sans', sans-serif",
+    "Georgia": "Georgia, 'Times New Roman', Times, serif",
+    "Times New Roman": "'Times New Roman', Times, 'Liberation Serif', serif",
+    "Courier New": "'Courier New', Courier, 'Liberation Mono', monospace",
+}
+STYLE_KEYS = ("accent", "accent2", "head", "body", "footer", "default")
+MAX_LOGO = 5 * 1024 * 1024
+BRAND = "+you"  # "@lab+you": the Lab theme in your style
+
+
+def style_dir() -> Path:
+    d = paths.user_data_dir() / "slides"
+    d.mkdir(parents=True, exist_ok=True)
+    return d
+
+
+def _logo_path() -> Path:
+    return style_dir() / "logo.png"
+
+
+def load_style() -> dict:
+    """Your style: accent colours, title and body fonts, a footer line, whether new decks use it, and the logo."""
+    try:
+        d = json.loads((style_dir() / "style.json").read_text(encoding="utf-8"))
+        d = d if isinstance(d, dict) else {}
+    except (OSError, ValueError):
+        d = {}
+    hexok = lambda v: v if isinstance(v, str) and re.fullmatch(r"#[0-9a-fA-F]{6}", v) else ""
+    out = {"accent": hexok(d.get("accent")), "accent2": hexok(d.get("accent2")),
+           "head": d.get("head") if d.get("head") in STYLE_FONTS else "",
+           "body": d.get("body") if d.get("body") in STYLE_FONTS else "",
+           "footer": str(d.get("footer") or "")[:140], "default": bool(d.get("default")),
+           "v": int(d.get("v") or 0) if str(d.get("v") or "0").isdigit() else 0}
+    out["logo"] = _logo_path().is_file()
+    out["set"] = bool(out["accent"] or out["accent2"] or out["head"] or out["body"] or out["footer"] or out["logo"])
+    return out
+
+
+def save_style(patch: dict) -> dict:
+    """Change some of your style; a colour must be #RRGGBB (or "" for the theme's own), a font one of STYLE_FONTS."""
+    cur = load_style()
+    for k in STYLE_KEYS:
+        if k not in patch or patch[k] is None:
+            continue
+        v = patch[k]
+        if k in ("accent", "accent2"):
+            v = str(v or "").strip()
+            if v and not re.fullmatch(r"#[0-9a-fA-F]{6}", v):
+                raise OutlineError(f"{v!r} isn't a colour like #1F5FAD")
+            cur[k] = v.upper() if v else ""
+        elif k in ("head", "body"):
+            v = str(v or "").strip()
+            if v and v not in STYLE_FONTS:
+                raise OutlineError(f"Choose one of these fonts: {', '.join(STYLE_FONTS)}")
+            cur[k] = v
+        elif k == "footer":
+            cur[k] = re.sub(r"\s+", " ", str(v or "")).strip()[:140]
+        elif k == "default":
+            cur[k] = bool(v)
+    cur["v"] = int(cur.get("v") or 0) + 1
+    paths.write_json_atomic(style_dir() / "style.json", {k: cur[k] for k in (*STYLE_KEYS, "v")})
+    return load_style()
+
+
+def set_logo(raw: bytes) -> dict:
+    """Keep a logo (PNG or JPEG), as a PNG at most 900 x 450 px with its transparency."""
+    from PIL import Image
+    if len(raw) > MAX_LOGO:
+        raise OutlineError("That image is too large (5 MB at most)")
+    try:
+        im = Image.open(io.BytesIO(raw))
+        im.load()
+    except Exception:
+        raise OutlineError("That isn't an image this app can read: use a PNG or JPEG")
+    if (im.format or "").upper() not in ("PNG", "JPEG"):
+        raise OutlineError("Use a PNG or JPEG for the logo")
+    im = im.convert("RGBA")
+    im.thumbnail((900, 450))
+    buf = io.BytesIO()
+    im.save(buf, "PNG", optimize=True)
+    tmp = _logo_path().with_suffix(".tmp")
+    tmp.write_bytes(buf.getvalue())
+    tmp.replace(_logo_path())
+    return save_style({})  # bumps the version, so pages fetch the new picture
+
+
+def remove_logo() -> dict:
+    try:
+        _logo_path().unlink()
+    except FileNotFoundError:
+        pass
+    return save_style({})
+
+
+def _logo_data_url() -> str:
+    try:
+        return "data:image/png;base64," + base64.b64encode(_logo_path().read_bytes()).decode()
+    except OSError:
+        return ""
+
+
+def _logo_aspect() -> float:
+    try:
+        from PIL import Image
+        with Image.open(_logo_path()) as im:
+            w, h = im.size
+        return w / h if h else 1.0
+    except Exception:
+        return 1.0
+
+
+def split_brand(tid: str) -> tuple[str, bool]:
+    """("@lab", True) for "@lab+you"; (tid, False) otherwise."""
+    if isinstance(tid, str) and tid.endswith(BRAND):
+        return tid[: -len(BRAND)], True
+    return tid or "", False
+
+
+def _mix(a: str, b: str, f: float) -> str:
+    """Colour a moved fraction f of the way towards b."""
+    x, y = a.lstrip("#"), b.lstrip("#")
+    return "#" + "".join(f"{round(int(x[i:i + 2], 16) * (1 - f) + int(y[i:i + 2], 16) * f):02X}" for i in (0, 2, 4))
+
+
+def branded_theme(key: str, style: dict | None = None) -> dict:
+    """A built-in theme with your accent colours and fonts on it (app/slides_design.py draws it like any theme)."""
+    from . import slides_design as D
+    st = style if style is not None else load_style()
+    t = dict(D.THEMES.get(key) or D.THEMES[D.DEFAULT_THEME])
+    acc, acc2 = st.get("accent"), st.get("accent2")
+    if acc:
+        t["accent"] = acc
+        t["deep"] = _mix(acc, "#000000", 0.38)  # the field's deeper shade (Lab's title gradient)
+        t["on_accent"] = "#FFFFFF" if _lum(acc) < 0.6 else "#141414"
+        if key == "minimal":  # Minimal's numerals and rules are its accent: keep them dark enough to read
+            t["accent"] = acc if _lum(acc) < 0.6 else _mix(acc, "#000000", 0.5)
+    if acc2:
+        t["accent2"] = acc2
+    for k in ("head", "body"):
+        if st.get(k):
+            t[k] = (st[k], STYLE_FONTS[st[k]])
+    t["name"] = f"{t['name']}, your style"
+    return t
+
+
+def _brand_prims(planned: list[dict], decks: list, t: dict, style: dict, logo: dict | None) -> None:
+    """Your logo and footer line on each slide: the logo large on title and closing slides and small at the bottom
+    of the others, the footer line (name, affiliation) at the bottom left where no citation needs the room."""
+    from . import slides_design as D
+    M = D.M
+    for s, prims in zip(planned, decks):
+        if prims is None:
+            continue
+        # the topmost rectangle covering the whole slide is its background (a stat slide lays a field over white)
+        bg = next((p for p in reversed(prims) if p.get("type") == "rect" and p.get("x", 1) <= 0.001 and p.get("y", 1) <= 0.001
+                   and p.get("w", 0) >= 0.999 and p.get("h", 0) >= 0.999 and not p.get("alpha")), None)
+        dark = bool(bg and bg.get("fill") and _lum(bg["fill"]) < 0.45)
+        muted = t.get("on_dark_muted", "#C8CED8") if dark else t["muted"]
+        big = s.get("layout") in ("title", "closing")
+        has_cite = any(p.get("role") == "cite" for p in prims)
+        if logo:
+            a = logo["aspect"] or 1.0
+            if big:
+                h = 0.12
+                w = min(0.22, h * a * 9 / 16)
+                h = w / a * 16 / 9
+                prims.append({"type": "pic", "figure": "logo", "url": logo["url"], "x": 1 - M - w, "y": 0.07, "w": w,
+                              "h": h, "role": "logo"})
+            else:
+                h = 0.05
+                w = min(0.12, h * a * 9 / 16)
+                h = w / a * 16 / 9
+                # left of the slide number (which sits at the bottom right)
+                prims.append({"type": "pic", "figure": "logo", "url": logo["url"], "x": 1 - M - 0.09 - w,
+                              "y": 0.975 - h, "w": w, "h": h, "role": "logo"})
+        if style.get("footer") and not has_cite:
+            size = 12 if big else 9.5
+            y = 0.89 if big else 0.925
+            prims.append(D._text(M, y, 0.62, 0.05, [D._para(style["footer"], size, t, color=muted, line=1.05)],
+                                 valign="b", role="brand"))
+
+
 def _open(src=None):
     from pptx import Presentation
     return Presentation(src)
@@ -626,6 +830,26 @@ def choose_layouts(prs) -> dict:
     for kind in KINDS:
         chosen.setdefault(kind, fallback)
     return chosen
+
+
+def drawn_kinds(prs) -> tuple:
+    """The kinds of slide the app draws itself on this template (under the template's own title, in its colours and
+    fonts): always the new kinds (big number, table, process, full picture), plus a comparison when the template has
+    no layout with two text areas, and a figure with points beside it (a figure with callouts), since template
+    picture layouts hold a caption at most."""
+    from . import slides_design as D
+    out = list(D.NEW_DRAWN)
+    infos = [_layout_info(l) for l in prs.slide_layouts]
+    if not any(len(i["body"]) >= 2 for i in infos):
+        out.append("two-column")
+    out.append("figure+")  # a figure slide with points: drawn by the app (see export and preview)
+    return tuple(out)
+
+
+def _drawn(kind: str, s: dict, drawn: tuple, has_fig) -> bool:
+    if kind in drawn:
+        return True
+    return kind == "figure" and "figure+" in drawn and bool(s.get("bullets")) and bool(s.get("figure")) and has_fig(s.get("figure"))
 
 
 # ---------------------------------------------------------------- the template's look, for the preview
@@ -897,6 +1121,16 @@ def resolve(tid: str = "", outline: dict | None = None) -> tuple[str, str]:
     return "theme", D.DEFAULT_THEME
 
 
+def _brand_for(want: str) -> tuple[str, bool]:
+    """(the look without your style, whether your style is on): "@lab+you" is Lab in your style; with nothing
+    picked, your style is on when you asked for it on new decks (and it has something in it)."""
+    base, brand = split_brand(want)
+    if not want and not default_id():
+        st = load_style()
+        brand = bool(st.get("default") and st.get("set"))
+    return base, brand
+
+
 def _rgb(hexc: str):
     from pptx.dml.color import RGBColor
     return RGBColor.from_string(hexc.lstrip("#").upper())
@@ -920,6 +1154,31 @@ def _bullet_xml(p, char: str | None, numbered: bool, level: int, size: float) ->
         pPr.append(pPr.makeelement(qn("a:buAutoNum"), {"type": "arabicPeriod"}))
     else:
         pPr.append(pPr.makeelement(qn("a:buChar"), {"char": char}))
+
+
+def _more_stops(sp, colours: list[str]) -> None:
+    """Extra gradient stops between the first and the last, evenly spaced (python-pptx makes only two)."""
+    from pptx.oxml.ns import qn
+    gs_lst = sp._element.spPr.find(qn("a:gradFill")).find(qn("a:gsLst"))
+    stops = gs_lst.findall(qn("a:gs"))
+    last = stops[-1]
+    n = len(colours) + 1
+    for i, c in enumerate(colours, start=1):
+        gs = gs_lst.makeelement(qn("a:gs"), {"pos": str(int(round(i / n * 100000)))})
+        clr = gs.makeelement(qn("a:srgbClr"), {"val": c.lstrip("#").upper()})
+        gs.append(clr)
+        last.addprevious(gs)
+
+
+def _round_caps(sp) -> None:
+    """Round ends and joins on a drawn stroke (icons and chalk lines look drawn, not cut)."""
+    from pptx.oxml.ns import qn
+    ln = sp._element.spPr.find(qn("a:ln"))
+    if ln is None:
+        return
+    ln.set("cap", "rnd")
+    if ln.find(qn("a:round")) is None:
+        ln.append(ln.makeelement(qn("a:round"), {}))
 
 
 def _draw(slide, prims: list[dict], sw: int, sh: int, figs: dict) -> None:
@@ -948,6 +1207,9 @@ def _draw(slide, prims: list[dict], sw: int, sh: int, figs: dict) -> None:
                 stops = sp.fill.gradient_stops
                 stops[0].color.rgb, stops[0].position = _rgb(pr["fill"]), 0.0
                 stops[1].color.rgb, stops[1].position = _rgb(pr["grad"]["to"]), 1.0
+                more = [c for c in (pr["grad"].get("stops") or [])][1:-1]
+                if more:  # three or more colours, evenly spaced (Gradient's violet, blue, teal)
+                    _more_stops(sp, more)
             elif pr.get("fill"):
                 sp.fill.solid()
                 sp.fill.fore_color.rgb = _rgb(pr["fill"])
@@ -965,6 +1227,29 @@ def _draw(slide, prims: list[dict], sw: int, sh: int, figs: dict) -> None:
             sp.shadow.inherit = False
             if sp.has_text_frame:
                 sp.text_frame.text = ""
+        elif t == "poly":  # icons and hand-drawn strokes (app/slides_design.py _poly): a freeform shape
+            pts = pr.get("pts") or []
+            if len(pts) < 2:
+                continue
+            fb = slide.shapes.build_freeform(X(pts[0][0]), Y(pts[0][1]), scale=1.0)
+            fb.add_line_segments([(X(px), Y(py)) for px, py in pts[1:]], close=bool(pr.get("closed")))
+            sp = fb.convert_to_shape()
+            if pr.get("fill"):
+                sp.fill.solid()
+                sp.fill.fore_color.rgb = _rgb(pr["fill"])
+                if pr.get("alpha") is not None:
+                    from pptx.oxml.ns import qn
+                    clr = sp._element.spPr.find(qn("a:solidFill")).find(qn("a:srgbClr"))
+                    clr.append(clr.makeelement(qn("a:alpha"), {"val": str(int(round(float(pr["alpha"]) * 100000)))}))
+            else:
+                sp.fill.background()
+            if pr.get("line"):
+                sp.line.color.rgb = _rgb(pr["line"])
+                sp.line.width = Pt(pr.get("lw") or 1)
+                _round_caps(sp)
+            else:
+                sp.line.fill.background()
+            sp.shadow.inherit = False
         elif t == "line":
             ln = slide.shapes.add_connector(MSO_CONNECTOR.STRAIGHT, X(pr["x1"]), Y(pr["y1"]), X(pr["x2"]), Y(pr["y2"]))
             ln.line.color.rgb = _rgb(pr["color"])
@@ -999,7 +1284,7 @@ def _draw(slide, prims: list[dict], sw: int, sh: int, figs: dict) -> None:
                 except Exception:
                     pass
         elif t == "pic":
-            blob = _decode_figure(figs.get(str(pr.get("figure")), ""))
+            blob = _decode_figure(figs.get(str(pr.get("figure")), ""))  # "logo": your style's logo
             if blob is not None:
                 _fit_picture(slide, blob, (X(pr["x"]), Y(pr["y"]), X(pr["w"]), Y(pr["h"])))
         elif t == "table":
@@ -1009,6 +1294,14 @@ def _draw(slide, prims: list[dict], sw: int, sh: int, figs: dict) -> None:
             tbl = gf.table
             tbl.first_row = True
             tbl.horz_banding = False
+            # "No Style, No Grid": without it PowerPoint (and Keynote) draw the default style's white grid lines,
+            # which the preview doesn't have; the borders below are the only lines
+            from pptx.oxml.ns import qn
+            _tsid = tbl._tbl.tblPr.find(qn("a:tableStyleId"))
+            if _tsid is None:
+                _tsid = tbl._tbl.tblPr.makeelement(qn("a:tableStyleId"), {})
+                tbl._tbl.tblPr.append(_tsid)
+            _tsid.text = "{2D5ABB26-0587-4C30-8999-92F81FD0307C}"
             for r_i, row in enumerate([cols] + rows):
                 for c_i in range(n):
                     cell = tbl.cell(r_i, c_i)
@@ -1017,7 +1310,8 @@ def _draw(slide, prims: list[dict], sw: int, sh: int, figs: dict) -> None:
                     cell.margin_top = cell.margin_bottom = Pt(4)
                     cell.vertical_anchor = MSO_ANCHOR.MIDDLE
                     cell.fill.solid()
-                    cell.fill.fore_color.rgb = _rgb(pr["head_fill"] if r_i == 0 else (pr["stripe"] if r_i % 2 == 0 else "#FFFFFF"))
+                    cell.fill.fore_color.rgb = _rgb(pr["head_fill"] if r_i == 0 else (pr["stripe"] if r_i % 2 == 0 else pr.get("base") or "#FFFFFF"))
+                    _cell_rules(cell, pr.get("rule"))
                     for p in cell.text_frame.paragraphs:
                         for run in p.runs:
                             run.font.size = Pt(pr["size"])
@@ -1026,8 +1320,33 @@ def _draw(slide, prims: list[dict], sw: int, sh: int, figs: dict) -> None:
                             run.font.color.rgb = _rgb(pr["head_color"] if r_i == 0 else pr["ink"])
 
 
-def _theme_deck(outline: dict, key: str, figs: dict, label) -> "object":
-    """A deck in a built-in theme: every slide drawn by app/slides_design.py on a blank 16:9 slide."""
+def _cell_rules(cell, rule) -> None:
+    """A table cell's borders as the preview draws them: a thin rule below (0.75 pt), none at the sides or top.
+    Written in the order the schema wants (lnL, lnR, lnT, lnB before the fill), so PowerPoint opens the file."""
+    from lxml import etree
+    from pptx.oxml.ns import qn
+    tcPr = cell._tc.get_or_add_tcPr()
+    for tag in ("a:lnL", "a:lnR", "a:lnT", "a:lnB"):
+        for old in tcPr.findall(qn(tag)):
+            tcPr.remove(old)
+    lines = []
+    for tag in ("a:lnL", "a:lnR", "a:lnT", "a:lnB"):
+        if tag == "a:lnB" and rule:
+            ln = etree.SubElement(tcPr, qn(tag), w="9525")
+            fill = etree.SubElement(ln, qn("a:solidFill"))
+            etree.SubElement(fill, qn("a:srgbClr"), val=str(rule).lstrip("#").upper()[:6])
+        else:
+            ln = etree.SubElement(tcPr, qn(tag), w="0")
+            etree.SubElement(ln, qn("a:noFill"))
+        lines.append(ln)
+    for i, ln in enumerate(lines):  # first in tcPr, before the cell's fill
+        tcPr.remove(ln)
+        tcPr.insert(i, ln)
+
+
+def _theme_deck(outline: dict, key: str, figs: dict, label, brand: bool = False) -> "object":
+    """A deck in a built-in theme (in your style when brand): every slide drawn by app/slides_design.py on a blank
+    16:9 slide."""
     from pptx.util import Emu
     from . import slides_design as D
     prs = _open()
@@ -1042,7 +1361,14 @@ def _theme_deck(outline: dict, key: str, figs: dict, label) -> "object":
         from PIL import Image
         w, h = Image.open(io.BytesIO(blob)).size
         return w / h if h else None
-    decks = D.render_deck(planned, key, label, have, fig_aspect=aspect)
+    style = load_style() if brand else {}
+    tdict = branded_theme(key, style) if brand else None
+    decks = D.render_deck(planned, key, label, have, fig_aspect=aspect, theme=tdict)
+    if brand:
+        logo = {"url": "", "aspect": _logo_aspect()} if style.get("logo") else None
+        if logo:
+            figs = {**figs, "logo": _logo_data_url()}
+        _brand_prims(planned, decks, tdict, style, logo)
     sw, sh = int(prs.slide_width), int(prs.slide_height)
     for s, prims in zip(planned, decks):
         slide = prs.slides.add_slide(blank)
@@ -1068,9 +1394,10 @@ def export(outline: dict, tid: str = "", figures: dict | None = None, cite_label
     from . import slides_design as D
     figs = {str(k): v for k, v in (figures or {}).items()}
     label = cite_label or ctx.cite_label or (lambda c: c)  # the same labels as the preview (references, footers)
-    mode, which = resolve(tid or outline.get("template", ""), outline)
+    base, brand = _brand_for(tid or outline.get("template", ""))
+    mode, which = resolve(base, outline)
     if mode == "theme":
-        prs = _theme_deck(outline, which, figs, label)
+        prs = _theme_deck(outline, which, figs, label, brand)
         buf = io.BytesIO()
         prs.save(buf)
         from .savefile_api import tidy_name
@@ -1079,10 +1406,12 @@ def export(outline: dict, tid: str = "", figures: dict | None = None, cite_label
     prs, _used = _load(which)
     _clear_slides(prs)
     layouts = choose_layouts(prs)
+    drawn = drawn_kinds(prs)
     sw, sh = int(prs.slide_width), int(prs.slide_height)
     colors, fonts = _scheme(prs)
     tdesign = D.from_template(colors, fonts)
     planned = D.plan(outline, label)
+    has_fig = lambda n: _decode_figure(figs.get(str(n), "")) is not None
 
     for s in planned:
         kind = s["layout"]
@@ -1095,7 +1424,10 @@ def export(outline: dict, tid: str = "", figures: dict | None = None, cite_label
             s = {**s, "layout": "bullets",
                  "bullets": list(s.get("bullets") or []) + ([s["caption"]] if s.get("caption") else [])}
             kind = "bullets"
-        layout = layouts.get(kind) or layouts.get("bullets") or prs.slide_layouts[0]
+        app_draws = _drawn(kind, s, drawn, has_fig)
+        # a slide the app draws goes on the template's plain title-and-content layout: its title in the template's
+        # own title box, the rest drawn below it
+        layout = (layouts.get("bullets") if app_draws else layouts.get(kind)) or layouts.get("bullets") or prs.slide_layouts[0]
         slide = prs.slides.add_slide(layout)
         K = _ph_kinds()
         title_ph, sub_ph, bodies, pic_ph = None, None, [], None
@@ -1131,10 +1463,9 @@ def export(outline: dict, tid: str = "", figures: dict | None = None, cite_label
         content = (margin, title_bottom + int(sh * 0.03), sw - 2 * margin, int(sh * 0.92) - title_bottom - int(sh * 0.03))
 
         put_title(s.get("title", "") if kind != "quote" or s.get("title") else "")
-        if kind in D.NEW_DRAWN:
+        if app_draws:
             top = title_bottom / sh + 0.03
-            prims = D.render(s, "", {"theme": tdesign, "content_top": top,
-                                     "has_figure": lambda n: _decode_figure(figs.get(str(n), "")) is not None})
+            prims = D.render(s, "", {"theme": tdesign, "content_top": top, "has_figure": has_fig})
             _draw(slide, prims, sw, sh, figs)
         elif kind in ("title", "section", "closing"):
             if s.get("subtitle"):
@@ -1378,21 +1709,34 @@ def preview(outline: dict, tid: str = "", figures: int = 0, aspects: list | None
     from . import slides_design as D
     label = ctx.cite_label or (lambda c: c)
     want = tid or outline.get("template", "")
-    mode, which = resolve(want, outline)
+    base, brand = _brand_for(want)
+    mode, which = resolve(base, outline)
     planned = D.plan(outline, label)
     have = lambda n: 0 < int(n or 0) <= int(figures or 0)
+    style = load_style()
     if mode == "theme":
         info = D.theme_info(which)
-        key = want if D.theme_key(want) else ""
-        th = {"mode": "theme", "template": key, "name": info["name"], "aspect": 16 / 9, "theme": info,
+        key = base if D.theme_key(base) else ""
+        tdict = branded_theme(which, style) if brand else None
+        th = {"mode": "theme", "template": (key + BRAND if brand and key else key), "key": which,
+              "name": tdict["name"] if tdict else info["name"], "aspect": 16 / 9, "theme": info, "brand": brand,
               # chosen by the app (no theme picked, no default template): the menu says which and why
-              "auto": not want and not default_id(), "why": D.theme_reason(outline) if not want else ""}
-        prims = D.render_deck(planned, which, label, have, fig_aspect=_aspect_from(aspects or []))
+              "auto": not base and not default_id(), "why": D.theme_reason(outline) if not base else ""}
+        prims = D.render_deck(planned, which, label, have, fig_aspect=_aspect_from(aspects or []), theme=tdict)
+        if brand:
+            _brand_prims(planned, prims, tdict, style, _logo_ref(style))
     else:
-        th = {**theme(which), "mode": "template"}
+        th = {**theme_cached(which), "mode": "template"}
         tb = (th.get("kinds", {}).get("bullets") or {}).get("title") or {"y": 0.06, "h": 0.16}
+        drawn = th.get("drawn") or D.NEW_DRAWN
+        only = [k for k in drawn if k != "figure+"]
+        if "figure+" in drawn:
+            only.append("figure")
         prims = D.render_deck(planned, "", label, have, theme=D.from_template(th.get("colors") or {}, th.get("fonts") or {}),
-                              content_top=tb["y"] + tb["h"] + 0.03, only=D.NEW_DRAWN)
+                              content_top=tb["y"] + tb["h"] + 0.03, only=only)
+        if "figure+" in drawn:  # a figure slide without points (or without its figure) keeps the template's layout
+            prims = [None if (p is not None and s.get("layout") == "figure" and not _drawn("figure", s, drawn, have)) else p
+                     for s, p in zip(planned, prims)]
     for p in planned:
         p.pop("notes_auto", None)
     try:  # a model running on this computer: the page asks it once for the slides a short outline is missing
@@ -1400,7 +1744,123 @@ def preview(outline: dict, tid: str = "", figures: int = 0, aspects: list | None
         lite = _formats.tier_for(_agents.active()) == "lite"
     except Exception:
         lite = False
-    return {"theme": th, "planned": planned, "prims": prims, "themes": theme_choices(), "lite": lite}
+    return {"theme": th, "planned": planned, "prims": prims, "themes": theme_choices(), "lite": lite,
+            "gallery": gallery(outline, planned, which if mode == "theme" else "", label), "style": style,
+            "powerpoint": has_powerpoint()}
+
+
+def _logo_ref(style: dict) -> dict | None:
+    return {"url": f"/api/slides/style/logo?v={style.get('v', 0)}", "aspect": _logo_aspect()} if style.get("logo") else None
+
+
+_theme_cache: dict[str, tuple[float, dict]] = {}
+
+
+def theme_cached(tid: str) -> dict:
+    """theme(tid), kept while the template file is unchanged (the gallery shows every template's look), with the
+    kinds the app draws on it."""
+    p = _path(tid) if tid else None
+    stamp = p.stat().st_mtime if p else 0.0
+    key = tid or ""
+    hit = _theme_cache.get(key)
+    if hit and hit[0] == stamp and stamp:
+        return hit[1]
+    th = theme(tid)
+    try:
+        prs, _u = _load(tid)
+        th["drawn"] = list(drawn_kinds(prs))
+    except Exception:
+        th["drawn"] = []
+    if stamp:
+        _theme_cache[key] = (stamp, th)
+    return th
+
+
+def gallery(outline: dict, planned: list[dict], current_key: str, label) -> list[dict]:
+    """Every look for this deck, each with its own title slide as the page draws it: the built-in themes (the one
+    the app would choose says why), each in your style once you have one, and your templates."""
+    from . import slides_design as D
+    title = next((p for p in planned if p.get("layout") == "title"), None) or \
+        {"layout": "title", "title": outline.get("title") or "Slides", "subtitle": ""}
+    title = {**title, "notes": ""}
+    auto_key = D.theme_for(outline)
+    why = D.theme_reason(outline)
+    style = load_style()
+    logo = _logo_ref(style)
+    out = []
+    for k, v in D.THEMES.items():
+        prims = D.render_deck([title], k, label, None)[0]
+        out.append({"id": "@" + k, "kind": "theme", "name": v["name"], "about": v["about"], "prims": prims,
+                    "auto": k == auto_key and not default_id(), "why": why if k == auto_key else ""})
+    if style.get("set"):
+        k = current_key or auto_key
+        t = branded_theme(k, style)
+        prims = D.render_deck([title], k, label, None, theme=t)
+        _brand_prims([title], prims, t, style, logo)
+        out.append({"id": "@" + k + BRAND, "kind": "brand", "name": "Your style", "about": f"{D.THEMES[k]['name']} with your colours, fonts and logo",
+                    "prims": prims[0], "auto": False, "why": ""})
+    names = _names()
+    for t in list_templates()["templates"]:
+        try:
+            look = theme_cached(t["id"])
+        except Exception:
+            continue
+        out.append({"id": t["id"], "kind": "template", "name": names.get(t["id"]) or t["name"],
+                    "about": "Your PowerPoint template" + (" (your default)" if t["id"] == default_id() else ""),
+                    "template": look, "slide": title, "auto": t["id"] == default_id(), "why": ""})
+    return out
+
+
+class StyleIn(BaseModel):
+    accent: str | None = None
+    accent2: str | None = None
+    head: str | None = None
+    body: str | None = None
+    footer: str | None = None
+    default: bool | None = None
+
+
+def _style_out() -> dict:
+    st = load_style()
+    return {"style": st, "fonts": list(STYLE_FONTS), "logo": _logo_ref(st)}
+
+
+@router.get("/api/slides/style")
+def api_style():
+    return _style_out()
+
+
+@router.put("/api/slides/style")
+def api_style_set(body: StyleIn):
+    try:
+        save_style(body.model_dump(exclude_none=True))
+    except OutlineError as e:
+        raise HTTPException(400, str(e))
+    return _style_out()
+
+
+@router.post("/api/slides/style/logo")
+async def api_style_logo(file: UploadFile = File(...)):
+    raw = await file.read(MAX_LOGO + 1)
+    try:
+        set_logo(raw)
+    except OutlineError as e:
+        raise HTTPException(400, str(e))
+    return _style_out()
+
+
+@router.delete("/api/slides/style/logo")
+def api_style_logo_remove():
+    remove_logo()
+    return _style_out()
+
+
+@router.get("/api/slides/style/logo")
+def api_style_logo_get():
+    p = _logo_path()
+    if not p.is_file():
+        raise HTTPException(404, "No logo")
+    return Response(p.read_bytes(), media_type="image/png", headers={"Cache-Control": "no-cache"})
 
 
 @router.post("/api/slides/preview")
@@ -1412,6 +1872,106 @@ def api_preview(body: PreviewIn):
         out = preview(outline, "@lab", body.figures)
         warnings.append(f"the template couldn't be read ({type(e).__name__}); showing the Lab theme")
     return {"outline": outline, "warnings": warnings, **out}
+
+
+# ---------------------------------------------------------------- opening a deck in PowerPoint
+MAC_PPT = ("/Applications/Microsoft PowerPoint.app", "~/Applications/Microsoft PowerPoint.app")
+WIN_PPT = (r"Microsoft Office\root\Office16\POWERPNT.EXE", r"Microsoft Office\root\Office15\POWERPNT.EXE",
+           r"Microsoft Office\Office16\POWERPNT.EXE", r"Microsoft Office\Office15\POWERPNT.EXE")
+
+
+def _win_reg(root: str, key: str, value: str = "") -> str:
+    try:
+        import winreg
+        hive = {"HKLM": winreg.HKEY_LOCAL_MACHINE, "HKCU": winreg.HKEY_CURRENT_USER, "HKCR": winreg.HKEY_CLASSES_ROOT}[root]
+        with winreg.OpenKey(hive, key) as k:
+            return str(winreg.QueryValueEx(k, value)[0] or "")
+    except Exception:  # noqa: BLE001 (not Windows, or no such key)
+        return ""
+
+
+def powerpoint_launch(path: str, platform: str | None = None, exists=None, reg=None, env=None):
+    """How to open path in PowerPoint on this computer: ("exec", argv), ("startfile", path) when Windows opens
+    .pptx files with PowerPoint anyway, or None (no PowerPoint: Linux, or not installed). Never the system's
+    default app for .pptx, which on a Mac is often Keynote. platform, exists, reg and env are for the tests."""
+    import os
+    import sys
+    if platform is None and os.environ.get("RB_POWERPOINT") == "0":  # tests and servers: never start PowerPoint
+        return None
+    platform = platform or sys.platform
+    exists = exists or os.path.exists
+    reg = reg or _win_reg
+    env = os.environ if env is None else env
+    if platform == "darwin":
+        if any(exists(os.path.expanduser(a)) for a in MAC_PPT):
+            return ("exec", ["open", "-a", "Microsoft PowerPoint", path])
+        return None
+    if platform.startswith("win"):
+        for root in ("HKLM", "HKCU"):  # where Office registers it ("App Paths"), any version or install type
+            exe = reg(root, r"SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\POWERPNT.EXE")
+            if exe and exists(exe.strip('"')):
+                return ("exec", [exe.strip('"'), path])
+        for base in (env.get("ProgramFiles"), env.get("ProgramFiles(x86)"), env.get("ProgramW6432")):
+            for rel in WIN_PPT:
+                if base and exists(f"{base}\\{rel}"):
+                    return ("exec", [f"{base}\\{rel}", path])
+        prog = reg("HKCR", ".pptx")  # opened by double-click with PowerPoint: then the default app is fine
+        if prog.lower().startswith("powerpoint."):
+            return ("startfile", path)
+        return None
+    return None  # Linux and others: no PowerPoint
+
+
+_ppt_cache: dict = {}
+
+
+def has_powerpoint() -> bool:
+    if "v" not in _ppt_cache:
+        _ppt_cache["v"] = powerpoint_launch("x.pptx") is not None
+    return _ppt_cache["v"]
+
+
+def _save_for_opening(raw: bytes, name: str) -> Path:
+    """The deck in your Downloads folder (or the app's own folder when there is none), never over another file."""
+    folder = Path.home() / "Downloads"
+    if not folder.is_dir():
+        folder = paths.user_data_dir() / "slides" / "opened"
+        folder.mkdir(parents=True, exist_ok=True)
+    stem, ext = Path(name).stem or "Slides", ".pptx"
+    p, n = folder / f"{stem}{ext}", 2
+    while p.exists():
+        p, n = folder / f"{stem} ({n}){ext}", n + 1
+    p.write_bytes(raw)
+    return p
+
+
+@router.post("/api/slides/open")
+def api_open(body: ExportIn):
+    """Make the deck and open it in PowerPoint. Only a file the app has just made is opened: the page sends the
+    outline, never a path."""
+    how = powerpoint_launch("")
+    if how is None:
+        return {"opened": False, "reason": "PowerPoint isn't installed on this computer: presenting in the browser"}
+    outline, _w = _outline(body.src, body.outline)
+    figures = {k: v for k, v in list((body.figures or {}).items())[:30] if isinstance(v, str)}
+    try:
+        raw, name = export(outline, body.template or outline.get("template", ""), figures, ctx.cite_label)
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(500, f"The slides couldn't be made: {type(e).__name__}: {e}")
+    p = _save_for_opening(raw, name)
+    kind, arg = powerpoint_launch(str(p))
+    try:
+        if kind == "exec":
+            import subprocess
+            subprocess.Popen(arg, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL)
+        else:
+            import os
+            os.startfile(arg)  # noqa: S606 (a .pptx the app just made, opened by PowerPoint)
+    except OSError as e:
+        return {"opened": False, "path": str(p), "reason": f"PowerPoint didn't start ({e}): presenting in the browser"}
+    return {"opened": True, "app": "PowerPoint", "path": str(p), "name": p.name}
 
 
 @router.post("/api/slides/export")
