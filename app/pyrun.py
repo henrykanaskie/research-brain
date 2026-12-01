@@ -88,7 +88,10 @@ def _fetch(url: str, dest: Path, sha256: str, size: int | None = None, on_bytes=
             h = hashlib.sha256()
             n = 0
             req = urllib.request.Request(url, headers={"User-Agent": "research_brain pyodide setup"})
-            with urllib.request.urlopen(req, timeout=60) as r, open(part, "wb") as f:
+            # certifi's certificates (app/urlfetch.py): a new Windows PC's own store lacks some roots, and the
+            # download failed with CERTIFICATE_VERIFY_FAILED there
+            from .urlfetch import _tls_context
+            with urllib.request.urlopen(req, timeout=60, context=_tls_context()) as r, open(part, "wb") as f:
                 while True:
                     chunk = r.read(1 << 20)
                     if not chunk:

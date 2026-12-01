@@ -2139,7 +2139,7 @@
       : null;
     const edit = h('span', { class: 'rf-edit' }, input,
       save, reset, cancel);
-    const others = [...bar.querySelectorAll(':scope > .btn')];
+    const others = [...bar.querySelectorAll(':scope > .btn')].filter((b) => !b.hidden);  // only these come back: "Keep as region" stays hidden on a saved region
     nameEl.hidden = true; others.forEach((b) => { b.hidden = true; });
     nameEl.after(edit);
     input.focus(); input.select();
@@ -2152,6 +2152,8 @@
         const now = (S.clusters || []).find((c) => c.id === cid);
         nameEl.textContent = regionName(now ? now.label : (body.name || ''));
         close();
+        // naming a suggested group makes it one of your regions: "suggested" and "Keep as region" go
+        if (now && now.topic) for (const id of ['#rf-sugg', '#rf-keep']) { const b = $(id, bar); if (b) b.hidden = true; }
         window.dispatchEvent(new CustomEvent('rb:topics-changed'));
         emit('region-renamed', { region: cid });
       } catch (e) { save.disabled = false; toastErr(e, 'Could not rename the region'); }
@@ -6813,8 +6815,11 @@
       h('div', { class: 'menu-label', text: 'Ask about the papers in…' }), boxes.length > 1 ? allRow : null,
       h('div', { class: 'tp-list' }, boxes), h('div', { class: 'tp-acts' }, cancel, go));
     sync();
-    const close = () => { sheet.remove(); document.removeEventListener('pointerdown', off, true); };
+    // Esc closes this sheet only (first, before the chat's own Esc would close the whole chat)
+    const esc = (e) => { if (e.key === 'Escape') { e.preventDefault(); e.stopImmediatePropagation(); close(); } };
+    const close = () => { sheet.remove(); document.removeEventListener('pointerdown', off, true); window.removeEventListener('keydown', esc, true); };
     const off = (e) => { if (!sheet.contains(e.target)) close(); };
+    window.addEventListener('keydown', esc, true);
     cancel.onclick = close;
     go.onclick = () => {
       const picked = boxes.map((b) => b.querySelector('input')).filter((i) => i.checked).map((i) => list.find((t) => t.slug === i.value));

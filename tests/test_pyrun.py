@@ -21,9 +21,10 @@ class FakeNet:
     def __init__(self, files: dict[str, bytes], fail_first: int = 0):
         self.files, self.fail_first, self.calls = files, fail_first, []
 
-    def __call__(self, req, timeout=None):
+    def __call__(self, req, timeout=None, context=None):
         url = req.full_url if hasattr(req, "full_url") else str(req)
         self.calls.append(url)
+        self.contexts = getattr(self, "contexts", []) + [context]  # certifi's certificates, as on a new Windows PC
         if self.fail_first > 0:
             self.fail_first -= 1
             raise OSError("network down")

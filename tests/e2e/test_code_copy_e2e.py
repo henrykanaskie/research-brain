@@ -18,6 +18,12 @@ ANSWER = (f"Here is the model.\n\n```python\n{PY}\n```\n\nAnd a loop:\n\n```bash
           "```mermaid\ngraph LR\n  A --> B\n```\n\nDone.")
 
 
+
+def _clip(page):
+    """The clipboard's text. Windows keeps line breaks as CRLF on its clipboard (what a Windows editor pastes),
+    so it reads back with them; the text itself must be exact."""
+    return page.evaluate("navigator.clipboard.readText()").replace("\r\n", "\n")
+
 def _ask(ctx, server):
     """The chat with a finished answer holding ANSWER, drawn the way every finished answer is (renderChat).
     The answer is put in the conversation directly: what's tested is how it's drawn and copied, whichever way
@@ -50,10 +56,10 @@ def test_code_blocks_are_coloured_labelled_and_copied_exactly(ctx, server):
     assert py.locator(".hljs-keyword").first.evaluate("e => getComputedStyle(e).color") != py.evaluate("e => getComputedStyle(e).color")
     # copied exactly: tabs, the blank line, quotes, no colouring
     blocks.nth(0).locator(".code-copy").click()
-    assert page.evaluate("navigator.clipboard.readText()") == PY
+    assert _clip(page) == PY
     expect(blocks.nth(0).locator(".code-copy")).to_contain_text("Copied")
     blocks.nth(1).locator(".code-copy").click()
-    assert page.evaluate("navigator.clipboard.readText()") == SH
+    assert _clip(page) == SH
     # long lines scroll sideways instead of wrapping (indentation stays readable)
     assert py.evaluate("e => getComputedStyle(e).whiteSpace") == "pre"
     expect(page.locator("#chat")).to_be_visible()  # copying didn't close the chat
@@ -68,6 +74,6 @@ def test_the_answer_copy_button_is_plain_to_see_and_copies_the_markdown(ctx, ser
     page.mouse.move(2, 2)  # visible without hovering the answer
     assert btn.evaluate("e => getComputedStyle(e).opacity") == "1"
     btn.click()
-    got = page.evaluate("navigator.clipboard.readText()")
+    got = _clip(page)
     assert got == ANSWER.strip()
     expect(btn).to_contain_text("Copied")
