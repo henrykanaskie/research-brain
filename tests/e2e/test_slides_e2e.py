@@ -61,6 +61,7 @@ def test_slides_preview_edit_and_download(ctx, server, tmp_path):
     # the figure slide shows the figure drawn earlier in the answer
     expect(thumbs.nth(2).locator(".sl-fig img")).to_have_count(1)
     # the template menu names each template once: the uploaded default, then the built-in one
+    expect(box.locator(".sl-bar select option").first).to_have_text("Lab (default)")  # the list comes from the server: wait for it
     opts = box.locator(".sl-bar select option").all_inner_texts()
     assert opts[0] == "Lab (default)" and "Built-in (plain)" in opts and not any(o.startswith("Default template") for o in opts), opts
     # every thumbnail is whole (a grid, not a strip cut off at the edge), and its number sits under it, not on the title

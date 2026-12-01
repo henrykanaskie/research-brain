@@ -8,6 +8,7 @@ Run:  python -m pytest -q tests/e2e/test_chat_scroll_e2e.py
 from __future__ import annotations
 
 import json
+import os
 import urllib.request
 
 import pytest
@@ -235,7 +236,10 @@ def test_enter_sends_at_once_in_a_long_conversation(ctx, server):
     page.keyboard.press("Enter")
     page.wait_for_function("window.__t.shown && window.__t.req", timeout=10000)
     t = page.evaluate("window.__t")
-    assert t["shown"] - t["down"] < 100, f"your message took {t['shown'] - t['down']:.0f} ms to show"
-    assert t["req"] - t["down"] < 100, f"the request left after {t['req'] - t['down']:.0f} ms"
+    # 8-12 ms on a Mac; GitHub's runners are several times slower and uneven (206 ms once). Drawing the 80 messages
+    # again, the bug this guards against, took ~350 ms on a Mac (~1 s on a runner), so either limit still catches it.
+    limit = 400 if os.environ.get("CI") else 100
+    assert t["shown"] - t["down"] < limit, f"your message took {t['shown'] - t['down']:.0f} ms to show"
+    assert t["req"] - t["down"] < limit, f"the request left after {t['req'] - t['down']:.0f} ms"
     # the earlier answers were kept, not drawn again
     assert page.evaluate("document.querySelectorAll('#chat-log > [data-mi]').length") == 82
