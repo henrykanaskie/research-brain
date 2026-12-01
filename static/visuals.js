@@ -244,18 +244,58 @@
         cache.set(key, v);
         v.then((r) => cache.set(key, r));
       }
-      v.then((r) => (r.err ? fail(r.err) : ok(r.svg)));
+      v.then(async (r) => {
+        if (!r.err) { ok(r.svg); return; }
+        const fixed = B() ? await B().repair('mermaid', src, (r.err && r.err.message) || String(r.err)) : '';
+        if (!fixed) { fail(r.err); return; }
+        mermaidSvg(fixed).then((svg) => { ok(svg); t.code.firstChild.textContent = fixed; B().repaired('mermaid', src, fixed); }, () => fail(r.err));
+      });
     }));
   }
 
-  const CODE_SEL = 'pre > code.language-mermaid, pre > code.language-svg';
-  /** Draws every ```mermaid and ```svg block inside `containers` (a selector) under root. */
+  // ---------- blocks other features registered (static/blocks.js: charts, pages, slides, …) ----------
+  const langOf = (code) => { const m = /(?:^|\s)language-(\S+)/.exec(code.className); return m ? m[1].toLowerCase() : ''; };
+  const B = () => window.RBBlocks || null;
+  function codeSel() {
+    const extra = B() ? B().langs().map((l) => `pre > code.language-${CSS.escape(l)}`) : [];
+    return ['pre > code.language-mermaid', 'pre > code.language-svg', ...extra].join(', ');
+  }
+  /** A registered block drawn in the usual box; when it can't be drawn, the AI is asked once for a corrected
+   *  block (static/blocks.js repair) and that is drawn instead, else the error and the code show. */
+  function drawRegistered(pre, spec, src) {
+    pre.replaceWith(visualBox(spec.lang, src, (fig, t) => {
+      for (const s of spec.save || []) {
+        t.save.parentElement.insertBefore(el('button', { class: 'btn btn-text btn-sm', type: 'button', text: s.label,
+          onclick: () => s.run(t.src || src, fig) }), t.save);
+      }
+      t.save.hidden = !spec.saveSvg;
+      fig.appendChild(el('div', { class: 'md-visual-wait', text: `Drawing the ${spec.label}` }));
+      const attempt = (s) => Promise.resolve().then(() => spec.draw(s, { dark: darkTheme(), lang: spec.lang }));
+      const show = (node, s) => { t.src = s; fig.replaceChildren(node); t.code.firstChild.textContent = s; };
+      const fail = (e) => {
+        fig.replaceChildren(el('div', { class: 'md-visual-err', title: (e && e.message) || '',
+          text: `Couldn’t draw this ${spec.label}: ${(e && e.message) || 'its description has a mistake'}. Here is its code instead.` }));
+        t.code.hidden = false; t.show.textContent = 'Hide code'; t.save.hidden = true;
+      };
+      attempt(src).then((node) => show(node, src), async (e) => {
+        const fixed = B() ? await B().repair(spec.lang, src, (e && e.message) || String(e)) : '';
+        if (!fixed) { fail(e); return; }
+        fig.replaceChildren(el('div', { class: 'md-visual-wait', text: `Fixing the ${spec.label}` }));
+        attempt(fixed).then((node) => { show(node, fixed); B().repaired(spec.lang, src, fixed); }, () => fail(e));
+      });
+    }));
+  }
+
+  /** Draws every ```mermaid and ```svg block, and every registered block, inside `containers` (a selector) under root. */
   function draw(root, containers) {
     if (!root) return;
+    const CODE_SEL = codeSel();
     const sel = String(containers || '*').split(',').map((c) => CODE_SEL.split(', ').map((x) => c.trim() + ' ' + x).join(', ')).join(', ');
     for (const code of root.querySelectorAll(sel)) {
       const pre = code.parentElement, src = code.textContent.trim();
       if (!src || !pre.parentElement) continue;
+      const spec = B() && B().get(langOf(code));
+      if (spec && !/^(mermaid|svg)$/.test(spec.lang)) { drawRegistered(pre, spec, src); continue; }
       if (code.classList.contains('language-svg')) {
         if (!/^(<\?xml[^>]*>\s*)?<svg[\s>]/i.test(src)) continue;
         pre.replaceWith(visualBox('svg', src, (fig) => {
@@ -270,8 +310,9 @@
   function pending(root) {
     if (!root) return;
     injectCSS();
-    for (const code of root.querySelectorAll(CODE_SEL)) {
-      const kind = code.classList.contains('language-svg') ? 'figure' : 'diagram';
+    for (const code of root.querySelectorAll(codeSel())) {
+      const spec = B() && B().get(langOf(code));
+      const kind = spec && !/^(mermaid|svg)$/.test(spec.lang) ? spec.label : code.classList.contains('language-svg') ? 'figure' : 'diagram';
       code.parentElement.replaceWith(el('div', { class: 'md-visual-pending', text: `A ${kind}, drawn when the answer is finished` }));
     }
   }

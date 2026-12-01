@@ -138,10 +138,11 @@ BURSTY = r"""
 """
 
 
-def test_following_the_answer_glides_and_never_jumps_back(ctx, server):
-    """Following an answer: the log moves a few pixels a frame (each new line used to snap it up 20-60 px), never
-    up, and the answer never gets shorter on the way (half-written tables and math used to show, then collapse),
-    including when it finishes."""
+USER_TOP = """() => { const L = document.querySelector('#chat-log'); const u = [...L.querySelectorAll(':scope > .msg.user')].pop();
+  return u.getBoundingClientRect().top - L.getBoundingClientRect().top - parseFloat(getComputedStyle(L).paddingTop); }"""
+
+
+def _bursty_chat(ctx, server):
     req = urllib.request.Request(server["base"] + "/api/notes", method="POST", headers={"Content-Type": "application/json"},
                                  data=json.dumps({"type": "note", "title": "Hall thrusters", "body": "Breathing mode."}).encode())
     urllib.request.urlopen(req, timeout=30).close()
@@ -151,21 +152,88 @@ def test_following_the_answer_glides_and_never_jumps_back(ctx, server):
     page.wait_for_function("window.__rb && window.__rb.S")
     page.evaluate("localStorage.setItem('rb.chatMode', JSON.stringify('quick'))")
     page.locator("#btn-chat").click()
+    return page
+
+
+def test_sending_puts_your_message_at_the_top_and_the_answer_writes_below_it_still(ctx, server):
+    """As in Claude: sending glides your message to the top of the chat, and the answer is then written below it
+    with the view standing still (no following, no jumps, nothing getting shorter), also when it finishes. The
+    answer runs past the bottom: Jump to latest shows, and from there it follows."""
+    page = _bursty_chat(ctx, server)
+    page.locator("#chat-input").fill("Explain the breathing mode")  # an earlier exchange, so there is history above
+    page.keyboard.press("Enter")
+    page.wait_for_function("() => !window.__rb.S.chatBusy", timeout=60000)
     page.evaluate("""() => { const L = document.querySelector('#chat-log'); window.__f = [];
       const tick = () => { window.__f.push([L.scrollTop, L.scrollHeight]); if (!window.__stop) requestAnimationFrame(tick); };
       requestAnimationFrame(tick); }""")
-    page.locator("#chat-input").fill("Explain the breathing mode")
+    page.locator("#chat-input").fill("And how does the magnetic field change it?")
     page.keyboard.press("Enter")
-    page.wait_for_function("document.querySelectorAll('#chat-log .chat-live p').length > 0", timeout=20000)
-    start = page.evaluate("window.__f.length")
+    # it glides there (a few frames), then your message sits at the top
+    page.wait_for_function(f"Math.abs(({USER_TOP})()) < 0.6", timeout=3000)  # arrived: the glide has settled
+    begin = page.evaluate("window.__f.length")
+    glide = page.evaluate("window.__f")[:begin]
+    assert len({round(x[0]) for x in glide}) > 3, "it jumped to your message instead of gliding there"
+    assert page.evaluate("window.__rb.chatFollowing()") is False
     page.wait_for_function("() => !window.__rb.S.chatBusy", timeout=60000)
-    page.wait_for_timeout(1000)
-    page.evaluate("window.__stop = true")
-    f = page.evaluate("window.__f")[start:]
-    moves = [b[0] - a[0] for a, b in zip(f, f[1:])]
+    page.wait_for_timeout(1200)  # the answer finishing, and its drawing settling
+    f = page.evaluate("window.__f")[begin:]
+    tops = {round(x[0]) for x in f}
     shrinks = [(a[1], b[1]) for a, b in zip(f, f[1:]) if b[1] < a[1] - 1]
-    assert sum(1 for m in moves if m > 0.5) > 50  # it did follow, a little at a time
-    assert max(moves) <= 30, f"the log jumped {max(moves):.0f} px in one frame"
-    assert min(moves) >= -0.5, "the log moved up while following"
+    assert len(tops) == 1, f"the view moved while the answer was written: {sorted(tops)[:8]}"
     assert not shrinks, f"the answer got shorter while being written: {shrinks[:5]}"
+    assert abs(page.evaluate(USER_TOP)) < 3  # your message is still at the top once it has finished
+    # the answer ran past the bottom: Jump to latest, and from there it follows
+    jump = page.locator(".chat-jump")
+    expect(jump).to_be_visible()
+    jump.click()
+    page.wait_for_function("(L => L.scrollHeight - L.scrollTop - L.clientHeight < 4)(document.querySelector('#chat-log'))", timeout=3000)
     assert page.evaluate("window.__rb.chatFollowing()") is True
+    page.evaluate("window.__stop = true")
+
+
+def test_a_short_answer_still_leaves_your_message_at_the_top(ctx, server):
+    """With a short answer there is room below it (the rest of the view), so your message can still reach the
+    top; the room stays once the answer is finished, so nothing moves then either."""
+    page = _bursty_chat(ctx, server)
+    page.evaluate("""() => { const real = window.fetch; window.fetch = async (url, opts) => {
+      if (!String(url).includes('/api/chat/stream')) return real(url, opts);
+      const enc = new TextEncoder(), full = 'A short answer.';
+      return new Response(new ReadableStream({ start(c) { c.enqueue(enc.encode('event: delta\\ndata: ' + JSON.stringify({ text: full }) + '\\n\\n'));
+        c.enqueue(enc.encode('event: done\\ndata: ' + JSON.stringify({ answer: full }) + '\\n\\n')); c.close(); } }),
+        { status: 200, headers: { 'content-type': 'text/event-stream' } }); }; }""")
+    for q in ("First question", "Second question"):
+        page.locator("#chat-input").fill(q)
+        page.keyboard.press("Enter")
+        page.wait_for_function("() => !window.__rb.S.chatBusy", timeout=20000)
+    page.wait_for_function(f"Math.abs(({USER_TOP})()) < 0.6", timeout=3000)  # arrived: the glide has settled
+    top = page.evaluate("document.querySelector('#chat-log').scrollTop")
+    page.wait_for_timeout(600)
+    assert abs(page.evaluate("document.querySelector('#chat-log').scrollTop") - top) < 1
+    assert page.evaluate(USER_TOP) < 3
+    expect(page.locator(".chat-jump")).to_be_hidden()  # nothing below to jump to
+
+
+def test_enter_sends_at_once_in_a_long_conversation(ctx, server):
+    """Enter puts your message on screen and the request on its way at once, however long the conversation:
+    the messages already there are kept, not drawn and typeset again (that took up to a second)."""
+    page = _bursty_chat(ctx, server)
+    long = ("## Breathing mode\n\nIt oscillates at $10$ to $30$ kHz.\n\n$$f \\approx \\frac{\\sqrt{v_i v_n}}{2\\pi L}$$\n\n"
+            "| A | B |\n|---|---|\n| 1 | 2 |\n\n") * 6
+    msgs = []
+    for k in range(40):
+        msgs += [{"role": "user", "content": f"Question {k}?"}, {"role": "assistant", "content": long}]
+    page.evaluate("(m) => { window.__rb.S.chat = m; window.__rb.renderChat(); }", msgs)
+    page.wait_for_timeout(800)
+    page.evaluate("""() => { window.__t = {}; const real = window.fetch;
+      window.fetch = (url, opts) => { if (String(url).includes('/api/chat/stream') && !window.__t.req) window.__t.req = performance.now(); return real(url, opts); };
+      window.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !window.__t.down) window.__t.down = performance.now(); }, true);
+      new MutationObserver(() => { if (window.__t.down && !window.__t.shown && [...document.querySelectorAll('#chat-log .msg.user .msg-body')].some((b) => b.textContent.includes('MEASURE')))
+        window.__t.shown = performance.now(); }).observe(document.querySelector('#chat-log'), { childList: true, subtree: true }); }""")
+    page.locator("#chat-input").fill("MEASURE this")
+    page.keyboard.press("Enter")
+    page.wait_for_function("window.__t.shown && window.__t.req", timeout=10000)
+    t = page.evaluate("window.__t")
+    assert t["shown"] - t["down"] < 100, f"your message took {t['shown'] - t['down']:.0f} ms to show"
+    assert t["req"] - t["down"] < 100, f"the request left after {t['req'] - t['down']:.0f} ms"
+    # the earlier answers were kept, not drawn again
+    assert page.evaluate("document.querySelectorAll('#chat-log > [data-mi]').length") == 82

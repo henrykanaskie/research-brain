@@ -2997,6 +2997,9 @@ def api_chat_thread(key: str):
 
 @app.put("/api/chats/{key}")
 def api_chat_thread_save(key: str, body: ChatThreadIn):
+    if not body.messages:  # New chat: the next question starts a new live session (app/chat_session.py)
+        from . import chat_session
+        chat_session.drop(key)
     return _chat_call(chats_mod.save, store, key, body.messages, body.title)
 
 
@@ -3013,6 +3016,8 @@ def api_chat_handoff(key: str, body: ChatHandoffIn):
 
 @app.delete("/api/chats/{key}")
 def api_chat_thread_delete(key: str):
+    from . import chat_session
+    chat_session.drop(key)
     _chat_call(lambda k: chats_mod.delete(store, chats_mod.valid_key(k)), key)
     return {"ok": True}
 
@@ -3048,7 +3053,42 @@ VOICE_EXTRAS = (
 
 
 def _extras(body) -> str:
-    return VOICE_EXTRAS if getattr(body, "voice", False) else CHAT_EXTRAS
+    """The chat's extra instructions: what it may draw and make (CHAT_EXTRAS, plus every format registered in
+    app/formats.py, the same for every AI agent), or, asked out loud, how to talk (VOICE_EXTRAS)."""
+    if getattr(body, "voice", False):
+        return VOICE_EXTRAS
+    from . import formats
+    return CHAT_EXTRAS + formats.prompt()
+
+
+# ---------------------------------------------------------------- blocks the app draws (static/blocks.js)
+class BlockRepairIn(BaseModel):
+    lang: str
+    src: str
+    error: str = ""
+
+
+@app.post("/api/blocks/repair")
+def api_block_repair(body: BlockRepairIn):
+    """A block in an answer the app couldn't draw (a chart, a diagram, slides, …): the AI agent is asked once
+    for a corrected block, with the app's error, so a weaker model's mistake is fixed instead of shown.
+    {src: the corrected block's source, or "" when there's none}. Nothing is sent without an agent."""
+    from . import formats
+    lang = re.sub(r"[^a-z0-9_+-]", "", (body.lang or "").lower())[:32]
+    src = (body.src or "")[:60000]
+    if not lang or not src.strip():
+        raise HTTPException(400, "Nothing to fix")
+    context = f"BLOCK:\n```{lang}\n{src}\n```\n\nERROR (from the app that draws it):\n{(body.error or 'it could not be drawn')[:2000]}"
+    try:
+        with budget.small_job():
+            text = agents.ask_parts(formats.repair_instruction(lang), context, SYSTEM, purpose="block repair")
+    except privacy.PrivacyError as e:
+        raise HTTPException(403, str(e))
+    except AI_ERRORS as e:
+        return {"src": "", "error": str(e)}
+    m = re.search(r"```[ \t]*" + re.escape(lang) + r"[^\n]*\n(.*?)\n?```", text or "", re.S | re.I) or \
+        re.search(r"```[^\n]*\n(.*?)\n?```", text or "", re.S)
+    return {"src": (m.group(1) if m else (text or "")).strip()}
 
 
 _REMEMBER_RE = re.compile(r"\s*<remember>(.*?)</remember>\s*", re.S | re.I)
@@ -4207,9 +4247,98 @@ def api_chat_stream(body: ChatIn):
                                              _memory_block() + context, images, lambda text: _chat_out(text, extra),
                                              "chat", extra.get("paper") and [extra["paper"]]),
                                  media_type="text/event-stream", headers=SSE_HEADERS)
-    return StreamingResponse(_claude_sse(instruction + _extras(body), _memory_block() + context,
-                                         lambda text: _chat_out(text, extra), "chat"),
+    finish = lambda text: _chat_out(text, extra)  # noqa: E731
+    if _live_chat_ok(body):
+        return StreamingResponse(_live_sse(body, instruction + _extras(body), _memory_block() + context, finish),
+                                 media_type="text/event-stream", headers=SSE_HEADERS)
+    return StreamingResponse(_claude_sse(instruction + _extras(body), _memory_block() + context, finish, "chat"),
                              media_type="text/event-stream", headers=SSE_HEADERS)
+
+
+# ---------------------------------------------------------------- live chat sessions (app/chat_session.py)
+# With Claude, a chat thread keeps one Claude Code conversation open: a follow-up sends only the question and
+# any library material the conversation hasn't had yet, instead of the whole context and the conversation so
+# far again. Anything that fails before the answer starts falls back to the stateless call (_claude_sse).
+_SEL_PREFIX = re.compile(r"^\[about the passage on p\. [^\n]*\]\n", re.S)
+
+
+def _live_chat_ok(body) -> bool:
+    from . import chat_session
+    return chat_session.enabled() and bool(body.thread) and _ai_agent() is not None
+
+
+LOCAL_CONTEXT_CHARS = int(os.environ.get("RB_LOCAL_CONTEXT_CHARS", "24000"))  # local models: small context windows
+
+
+def _session_limit(agent) -> int:
+    """How much conversation a session may hold before the next question starts a fresh one (the summary and
+    the recent messages, as today): the AI usage level's history allowance plus room for library material,
+    and never more than the agent's context (local models have far less than the hosted agents)."""
+    cap = LOCAL_CONTEXT_CHARS if getattr(agent, "kind", "") == "local-server" else CLAUDE_CONTEXT_CHARS
+    return min(cap, budget.get("history_chars") + 60000)
+
+
+def _history_questions(history: list[dict]) -> list[str]:
+    return [_SEL_PREFIX.sub("", str(h.get("content", ""))) for h in history or [] if h.get("role") == "user"]
+
+
+def _live_sse(body, instruction: str, context: str, finish):
+    """SSE like _claude_sse, through the thread's live session. Starts with a `meta` event saying whether this
+    turn sends library material (the page says "thinking" rather than "reading your library" when it doesn't)."""
+    from . import chat_session
+    agent = _ai_agent()
+    key = str(body.thread)
+    try:
+        sess = chat_session.session_for(key, agent, agents.model_for(agent.id) + "@" + agents.url_for(agent.id), SYSTEM,
+                                        _history_questions(body.history), _session_limit(agent))
+    except chat_session.SessionError as e:
+        print(f"[research_brain] live chat unavailable, answering the usual way: {e}")
+        yield from _claude_sse(instruction, context, finish, "chat")
+        return
+    if not sess.lock.acquire(blocking=False):  # the same thread asked twice at once (another window)
+        yield from _claude_sse(instruction, context, finish, "chat")
+        return
+    parts: list[str] = []
+    try:
+        message, library = chat_session.plan(sess, instruction, context, body.question)
+        yield live.sse("meta", {"library": library, "live": True, "turn": sess.turns + 1})
+
+        def guard(text: str) -> str:  # scrub, private-text check, the send log (raises PrivacyError)
+            return agents.guard_send(agent, "chat", text)[0]
+        chat_session.commit(sess, body.question)
+        try:
+            for piece in sess.turn(message, guard, heartbeat=STREAM_HEARTBEAT):
+                if piece:
+                    parts.append(piece)
+                    yield live.sse("delta", {"text": piece})
+                else:
+                    yield ": keep-alive\n\n"
+        except chat_session.SessionError as e:  # nothing of the answer yet: the usual way, with everything
+            print(f"[research_brain] live chat session failed, answering the usual way: {e}")
+            chat_session.drop(key)
+            yield from _claude_sse(instruction, context, finish, "chat")
+            return
+        text = "".join(parts).strip()
+        if sess.counts_reply:  # Claude's session isn't one of the agents layer's counted calls
+            privacy.log_reply(agent, len(text), "chat")  # AI usage: what came back (counted once)
+        yield live.sse("done", finish(text))
+    except AI_ERRORS as e:
+        chat_session.drop(key)
+        yield live.sse("error", {"detail": str(e)})
+    except HTTPException as e:
+        yield live.sse("error", {"detail": str(e.detail)})
+    except Exception as e:  # never leave the page waiting on a silent stream
+        chat_session.drop(key)
+        print(f"[research_brain] live chat failed: {e!r}")
+        yield live.sse("error", {"detail": f"Streaming failed: {e}"})
+    finally:
+        sess.lock.release()
+
+
+@app.on_event("shutdown")
+def _close_chat_sessions():
+    from . import chat_session
+    chat_session.close_all()
 
 
 # ---------------------------------------------------------------- engagement (how often you open a note)

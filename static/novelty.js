@@ -146,6 +146,7 @@
     if (!text) return;
     const msg = { role: 'assistant', mode: 'novelty', stage: 'plan', text, start: Date.now(), content: '' };
     S.chat.push({ role: 'user', content: text }, msg);
+    if (rb.chatSent) rb.chatSent();  // your message glides to the top (static/app.js)
     rb.renderChat();
     try {
       msg.plan = await api('POST', '/api/novelty/plan', { text });

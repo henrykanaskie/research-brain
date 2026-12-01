@@ -1586,3 +1586,34 @@ html.win-inactive .win-caption button:not(:hover) { opacity: .45; }
 .mc-toast { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); z-index: 2001; padding: 8px 14px; border-radius: 8px;
   background: #15181B; color: #F7F7F4; font: 13px/1.3 sans-serif; opacity: 0; pointer-events: none; transition: opacity .15s; }
 .mc-toast.on { opacity: 1; }
+
+/* ---------- Code blocks (static/latex-editor.js codeBlock, static/codeblocks.js): a header with the language and
+   Copy, then the code coloured by highlight.js in the app's own palette (so it follows light and dark). Code keeps
+   its lines: long ones scroll sideways rather than wrap (wrapped code hides its indentation). */
+.md .code-block { margin: .5em 0 .9em; border: 1px solid var(--rule); border-radius: 8px; overflow: hidden; background: var(--ground); max-width: 100%; }
+.md .code-block .code-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 3px 4px 3px 12px;
+  border-bottom: 1px solid var(--rule); background: color-mix(in srgb, var(--ink) 4%, var(--ground)); font: 11.5px/1 var(--sans); color: var(--ink-2); }
+.md .code-block .code-lang { letter-spacing: .02em; }
+.md .code-block pre { margin: 0; border-radius: 0; background: none; padding: 10px 12px; overflow-x: auto; }
+.md .code-block pre code, .chat .md .code-block pre, .chat .md .code-block pre code { white-space: pre; overflow-wrap: normal; word-break: normal; }
+.md .code-block pre code { display: block; font: 12.5px/1.55 var(--mono); tab-size: 4; color: var(--ink); }
+.code-copy, .rb-copy { all: unset; box-sizing: border-box; display: inline-flex; align-items: center; gap: 5px; cursor: pointer; border-radius: 6px;
+  font: 12px/1 var(--sans); color: var(--ink-2); padding: 5px 8px; }
+.code-copy:hover, .rb-copy:hover { color: var(--ink); background: color-mix(in srgb, var(--ink) 8%, transparent); }
+.code-copy:focus-visible, .rb-copy:focus-visible { outline: 2px solid var(--machine); outline-offset: 1px; }
+.code-copy.done, .rb-copy.done { color: var(--moss); }
+/* the answer's Copy: a labelled button under every finished answer, plain to see (it was a faint icon) */
+.chat-v2 .msg-act.rb-copy { width: auto; height: 28px; padding: 0 9px 0 7px; color: var(--ink-2); }
+.chat-v2 .msg-act.rb-copy.done { color: var(--moss); }
+/* highlight.js tokens */
+.hljs-comment, .hljs-quote { color: var(--ink-3); font-style: italic; }
+.hljs-keyword, .hljs-selector-tag, .hljs-doctag, .hljs-meta .hljs-keyword { color: var(--violet); }
+.hljs-string, .hljs-regexp, .hljs-addition, .hljs-meta .hljs-string, .hljs-char.escape_ { color: var(--moss); }
+.hljs-number, .hljs-literal, .hljs-symbol, .hljs-bullet, .hljs-variable.constant_ { color: var(--ochre); }
+.hljs-title.function_, .hljs-title, .hljs-section, .hljs-built_in, .hljs-name { color: var(--machine); }
+.hljs-title.class_, .hljs-type, .hljs-title.class_.inherited__ { color: color-mix(in srgb, var(--red) 80%, var(--ink)); }
+.hljs-attr, .hljs-attribute, .hljs-property, .hljs-selector-attr, .hljs-selector-class, .hljs-selector-id, .hljs-template-variable { color: var(--machine); }
+.hljs-meta, .hljs-tag, .hljs-punctuation, .hljs-subst { color: var(--ink-2); }
+.hljs-params, .hljs-variable, .hljs-operator { color: var(--ink); }
+.hljs-deletion { color: var(--red); }
+.hljs-emphasis { font-style: italic; } .hljs-strong { font-weight: 700; }

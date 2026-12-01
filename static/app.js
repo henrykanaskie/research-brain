@@ -202,6 +202,7 @@
       let d;
       try { d = JSON.parse(data.join('\n')); } catch { return; }
       if (ev === 'delta' && d.text) { text += d.text; onDelta(text); }
+      else if (ev === 'meta') window.dispatchEvent(new CustomEvent('rb:stream-meta', { detail: d }));  // app/chat_session.py
       else if (ev === 'done') done = d;
       else if (ev === 'error') { const e = new Error(d.detail || `${AI()} failed`); e.claude = true; throw e; }
     };
@@ -490,7 +491,13 @@
       drain() {
         if (shown >= latest.length && painted === shown) return Promise.resolve();
         hurry = true;
-        return new Promise((r) => { done = r; kick(); setTimeout(() => this.flush(), 1500); });
+        // a backstop if frames stop (a hidden window): shows the rest at once, but only while this answer is
+        // still being revealed (left running, it once painted a finished answer into the next one's bubble)
+        return new Promise((r) => {
+          const backstop = setTimeout(() => { if (done) this.flush(); }, 1500);
+          done = () => { clearTimeout(backstop); r(); };
+          kick();
+        });
       },
       cancel() { if (raf) cancelAnimationFrame(raf); raf = 0; shown = painted = 0; latest = ''; if (done) { const d = done; done = null; d(); } },
     };
@@ -6379,7 +6386,7 @@
   // redraw pulled you down. A scrollbar drag counts for as long as the button is held (it used to count for
   // only 0.8 s after the press, so a slow drag up was undone by the next line of the answer).
   let chatFollow = true, chatTop = 0, chatUserAt = -1e9, chatDrag = false;
-  const chatUser = () => { chatUserAt = performance.now(); chatSettle = null; };
+  const chatUser = () => { chatUserAt = performance.now(); chatSettle = null; chatPinning = false; };  // you scroll: it stops gliding to your message
   chatLog.addEventListener('wheel', (e) => { chatUser(); if (e.deltaY < 0) { chatFollow = false; chatJumpShow(); } }, { passive: true });
   for (const ev of ['touchmove', 'keydown']) chatLog.addEventListener(ev, chatUser, { passive: true });
   chatLog.addEventListener('pointerdown', () => { chatUser(); chatDrag = true; }, { passive: true });
@@ -6500,9 +6507,51 @@
     };
     glideRAF = requestAnimationFrame(step);
   }
+  // ---- Sending a message, as in Claude: the log glides until your message is at its top, and the answer is
+  // then written below it with the view standing still (nothing follows it down; if it runs past the bottom,
+  // "Jump to latest" appears, and from there it follows). The answer gets room to fill the rest of the view
+  // (chatSpace, a min-height), so your message can reach the top even when the answer is short; the room stays
+  // after it finishes (taking it away would shorten the log and move it) and goes with the next message.
+  let chatPinning = false, pinRAF = 0, chatPinNext = false, chatSpace = null;
+  /** Call before drawing a message you just sent (sendChat, static/research.js, static/novelty.js). */
+  function chatSent() { chatFollow = false; chatSettle = null; chatPinNext = true; }
+  function applySpace() {
+    for (const el of $$(':scope > [data-space]', chatLog)) { if (!chatSpace || el.dataset.mi !== chatSpace.mi) { el.style.minHeight = ''; delete el.dataset.space; } }
+    if (!chatSpace || chatSpace.thread !== S.chat) return;
+    const el = chatLog.querySelector(`:scope > [data-mi="${chatSpace.mi}"]`);
+    if (el) { el.style.minHeight = `${chatSpace.px}px`; el.dataset.space = '1'; }
+  }
+  function chatStartPin() {
+    let ui = S.chat.length - 1;
+    while (ui >= 0 && S.chat[ui].role !== 'user') ui--;
+    const uEl = ui >= 0 && chatLog.querySelector(`:scope > [data-mi="${ui}"]`);
+    if (!uEl) return;
+    const cs = getComputedStyle(chatLog);
+    const padT = parseFloat(cs.paddingTop) || 0, padB = parseFloat(cs.paddingBottom) || 0, gap = parseFloat(cs.rowGap) || 0;
+    const last = S.chat.length - 1;
+    chatSpace = last > ui ? { mi: String(last), thread: S.chat, px: Math.max(0, Math.round(chatLog.clientHeight - padT - padB - uEl.offsetHeight - gap)) } : null;
+    applySpace();
+    cancelAnimationFrame(pinRAF);
+    chatPinning = true;
+    const step = () => {
+      pinRAF = 0;
+      if (!chatPinning) return;
+      const el = chatLog.querySelector(`:scope > [data-mi="${ui}"]`);
+      if (!el) { chatPinning = false; return; }
+      const want = Math.min(chatLog.scrollHeight - chatLog.clientHeight,
+        chatLog.scrollTop + el.getBoundingClientRect().top - chatLog.getBoundingClientRect().top - padT);
+      const d = want - chatLog.scrollTop;
+      if (Math.abs(d) <= 0.5) { chatPinning = false; chatTop = chatLog.scrollTop; chatJumpShow(); return; }
+      chatScroll(chatLog.scrollTop + Math.sign(d) * Math.min(Math.abs(d), Math.max(1, Math.abs(d) * 0.22)));
+      chatTop = chatLog.scrollTop;
+      chatJumpShow();
+      pinRAF = requestAnimationFrame(step);
+    };
+    pinRAF = requestAnimationFrame(step);
+  }
   /** Change the log with fn(), then follow the bottom, or keep what you're reading where it was. */
   function chatKeep(fn) {
-    const a = chatFollow ? null : chatAnchor();
+    const a = chatFollow || chatPinning ? null : chatAnchor();  // gliding to your message: it is moving the log itself
     fn();
     if (chatFollow) chatGlide();
     else if (a) chatToAnchor(a);
@@ -6510,7 +6559,7 @@
   }
   /** One live repaint: patch, draw what's new, then follow the bottom or hold what you're reading. */
   function paintLive(el, html) {
-    const a = chatFollow ? null : chatAnchor();
+    const a = chatFollow || chatPinning ? null : chatAnchor();  // gliding to your message: it is moving the log itself
     const fresh = patchLive(el, html);
     if (fresh.length) drawLater(el);
     if (chatFollow) chatGlide();
@@ -6522,7 +6571,7 @@
     document.body.classList.add('chat-open');
     restoreChat(chatKey());
     renderChatScope();  // the scope switch shows where you are as soon as it opens
-    chatInstant = true;
+    chatInstant = true; chatFollow = true; chatPinning = false;
     renderChat();
     setTimeout(() => $('#chat-input').focus(), 0);
   }
@@ -6782,6 +6831,33 @@
     if (ta) ta.placeholder = 'Ask anything about this paper';
   }
 
+  // a follow-up that sends no new library material (a live session, app/chat_session.py) is "thinking", not reading
+  window.addEventListener('rb:stream-meta', (e) => {
+    const m = S.chat[S.chat.length - 1];
+    if (m && m.pending && !m.live && e.detail && e.detail.library === false) { m.thinking = true; renderChat(); }
+  });
+  // Messages already drawn are kept (chatCache) and reused while they and what they show are unchanged: a
+  // finished message is never rebuilt or typeset again. A message still being answered, a novelty check (its
+  // report lives in static/novelty.js) and anything chatEpoch says changed (papers On deck) are drawn afresh.
+  const chatCache = new WeakMap();
+  let chatEpoch = 0;
+  function chatSig(m, i) {
+    if (m.pending || m.mode === 'novelty' || m.novelty) return '';
+    const V = window.__rbVoice;
+    let body;
+    try { body = JSON.stringify(m); } catch { return ''; }
+    return [chatEpoch, i, ai(), S.nodes.size, V && V.isReading(m) ? 1 : 0, V && V.canSpeak && V.canSpeak() ? 1 : 0,
+      window.__rbRegionEdit ? 1 : 0, window.RBCopy ? 1 : 0, S.chatGeneral ? 1 : 0, S.chatPaper ? S.chatPaper.id : '', body].join('\u0001');
+  }
+  /** Make parent's children exactly `kids`, moving or adding only what differs (kept nodes stay put). */
+  function reconcileKids(parent, kids) {
+    let cur = parent.firstChild;
+    for (const k of kids) {
+      if (k === cur) { cur = cur.nextSibling; continue; }
+      parent.insertBefore(k, cur);
+    }
+    while (cur) { const nx = cur.nextSibling; cur.remove(); cur = nx; }
+  }
   function renderChat() {
     const kids = [];
     if (S.chatSummarised && S.chat.length) kids.push(h('div', { class: 'chat-earlier', text: 'Earlier messages in this conversation are kept as a short summary, which goes along with your questions.' }));
@@ -6826,7 +6902,8 @@
     }
     for (const m of S.chat) rememberSections(m.passages);
     const firstMsg = kids.length;  // one element per message from here: each is tagged with its place (data-mi)
-    S.chat.forEach((m, i) => {
+    const fresh = [];  // the messages drawn now (the rest are kept from before, already typeset)
+    const build = (m, i) => {
       const ext = m.mode === 'research' && window.__rbResearch ? window.__rbResearch.renderMsg(m, i) // static/research.js
         : (m.mode === 'novelty' || m.novelty) && window.__rbNovelty ? window.__rbNovelty.renderMsg(m, i) : null; // static/novelty.js
       if (ext) { kids.push(ext); return; }
@@ -6841,7 +6918,7 @@
           h('div', { class: 'machine-head' }, h('span', { text: `${AI()}, writing…` })),
           h('div', { class: 'msg-body md chat-live', html: partialMD(noRegionBlock(noMemoryTag(m.live))) }))));
       } else if (m.pending) {
-        kids.push(h('div', { class: 'msg assistant' }, h('div', { class: 'machine' }, working(S.chatGeneral ? (m.web ? `${AI()} is searching the web` : `${AI()} is thinking`) : S.chatPaper ? `${AI()} is reading the paper` : S.chatTopics ? `${AI()} is reading the papers in your regions` : `${AI()} is reading your library`, m.start))));
+        kids.push(h('div', { class: 'msg assistant' }, h('div', { class: 'machine' }, working(S.chatGeneral ? (m.web ? `${AI()} is searching the web` : `${AI()} is thinking`) : m.thinking ? `${AI()} is thinking` : S.chatPaper ? `${AI()} is reading the paper` : S.chatTopics ? `${AI()} is reading the papers in your regions` : `${AI()} is reading your library`, m.start))));
       } else if (m.error) {
         kids.push(h('div', { class: 'msg error' }, h('div', { class: 'msg-role', text: `${AI()} couldn't answer` }), h('div', { class: 'msg-body', text: m.content }),
           h('div', { class: 'actions' }, h('button', { class: 'btn btn-sm needs-claude', type: 'button', text: 'Retry', onclick: () => retryChat(i) }))));
@@ -6852,11 +6929,13 @@
             s.score != null ? h('span', { class: 's', text: Number(s.score).toFixed(2) }) : null))) : null;
         const ICO_COPY = '<svg width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" aria-hidden="true"><rect x="6.5" y="6.5" width="10" height="10" rx="2"/><path d="M13.5 6.5V5a1.5 1.5 0 0 0-1.5-1.5H5A1.5 1.5 0 0 0 3.5 5v7A1.5 1.5 0 0 0 5 13.5h1.5"/></svg>';
         const ICO_OK = '<svg width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.5 10.5l3.5 3.5 7.5-8"/></svg>';
-        const copyBtn = h('button', { class: 'btn btn-icon msg-act msg-copy', type: 'button', html: ICO_COPY, title: 'Copy this answer (as Markdown)', 'aria-label': 'Copy',
-          onclick: () => copyText(noRegionBlock(m.content || '').trim()).then((ok) => {
-            copyBtn.innerHTML = ok ? ICO_OK : ICO_COPY; copyBtn.title = ok ? 'Copied' : 'Could not copy'; copyBtn.classList.toggle('done', ok);
-            setTimeout(() => { copyBtn.innerHTML = ICO_COPY; copyBtn.title = 'Copy this answer (as Markdown)'; copyBtn.classList.remove('done'); }, 1600);
-          }) });
+        // the whole answer in one click, labelled so it's plain to see (static/codeblocks.js; it used to be a faint icon)
+        const copyBtn = window.RBCopy ? window.RBCopy.button(() => noRegionBlock(noMemoryTag(m.content || '')).trim(), { cls: 'msg-act msg-copy' })
+          : h('button', { class: 'btn btn-icon msg-act msg-copy', type: 'button', html: ICO_COPY, title: 'Copy this answer (as Markdown)', 'aria-label': 'Copy',
+            onclick: () => copyText(noRegionBlock(m.content || '').trim()).then((ok) => {
+              copyBtn.innerHTML = ok ? ICO_OK : ICO_COPY; copyBtn.title = ok ? 'Copied' : 'Could not copy'; copyBtn.classList.toggle('done', ok);
+              setTimeout(() => { copyBtn.innerHTML = ICO_COPY; copyBtn.title = 'Copy this answer (as Markdown)'; copyBtn.classList.remove('done'); }, 1600);
+            }) });
         const V = window.__rbVoice;
         const reading = V && V.isReading(m);
         const readBtn = V && V.canSpeak() ? h('button', { class: 'btn btn-icon msg-act msg-read' + (reading ? ' on' : ''), type: 'button', title: reading ? 'Stop reading' : 'Read aloud (beta)', 'aria-label': reading ? 'Stop reading' : 'Read aloud (beta)',
@@ -6871,6 +6950,14 @@
             h('span', { class: 'lbl', text: 'Remembered' }), ' ', m.remembered.join(' '), ' ',
             h('button', { class: 'btn btn-text btn-sm', type: 'button', text: 'Memory', onclick: () => { const mm = window.__rbMemory; if (mm && mm.open) mm.open(); } })) : null)));
       }
+    };
+    S.chat.forEach((m, i) => {
+      const sig = chatSig(m, i);
+      const hit = sig && chatCache.get(m);
+      if (hit && hit.sig === sig) { kids.push(hit.el); return; }
+      const at = kids.length;
+      build(m, i);
+      if (kids[at]) { fresh.push(kids[at]); if (sig) chatCache.set(m, { sig, el: kids[at] }); }
     });
     for (let i = 0; i < S.chat.length; i++) if (kids[firstMsg + i]) kids[firstMsg + i].dataset.mi = String(i);
     S.chatQueue.forEach((q, i) => kids.push(h('div', { class: 'msg user queued' },
@@ -6881,14 +6968,17 @@
       h('div', { class: 'msg-body md', html: renderMD(q) }))));
     const keepTop = chatLog.scrollTop;
     const anchor = chatFollow ? null : chatAnchor();
-    chatLog.replaceChildren(...kids);
+    reconcileKids(chatLog, kids);
+    applySpace();
     // the live answer as drawn here is what the next repaint compares with (patchLive): only what changed is redrawn
     for (const el of $$('.chat-live, .rs-live', chatLog)) for (const n of el.childNodes) n.__rbSrc = n.nodeType === 1 ? n.outerHTML : n.textContent;
-    drawVisuals(chatLog);
+    // typeset, diagrams, paper links and fitting: only for what was drawn now (each pass over the whole log cost
+    // a few ms per earlier message, so sending in a long chat took up to a second before the request went out)
+    for (const el of fresh) { drawVisuals(el); linkMentions(el); fitWide(el); }
     for (const lv of $$('.chat-live', chatLog)) drawLater(lv);
-    linkMentions(chatLog);
-    fitWide(chatLog);
-    if (chatFollow) { if (chatInstant) { chatInstant = false; chatScroll(chatLog.scrollHeight); } else { chatScroll(keepTop); chatGlide(); } }
+    if (chatPinNext) { chatPinNext = false; chatScroll(keepTop); chatStartPin(); }
+    else if (chatFollow) { if (chatInstant) { chatInstant = false; chatScroll(chatLog.scrollHeight); } else { chatScroll(keepTop); chatGlide(); } }
+    else if (chatPinning) chatScroll(keepTop);  // gliding to your message: it carries on from where it is
     else { chatScroll(keepTop); chatTop = keepTop; chatHold(anchor); }  // scrolled up to read: stay there
     chatJumpShow();
     applyClaude($('#chat'));
@@ -6910,7 +7000,21 @@
       h('span', { class: 'lbl', text: `Papers in this answer (${items.length})` }), rows,
       h('div', { class: 'cp-note', text: 'They’re also On deck in Find papers, to review later.' }));
   }
-  window.addEventListener('rb:finder-changed', () => { if (S.chat.some((m) => m.papers)) renderChat(); });
+  window.addEventListener('rb:finder-changed', () => { if (S.chat.some((m) => m.papers)) { chatEpoch++; renderChat(); } });
+  // a block the AI fixed after it couldn't be drawn (static/blocks.js repair): the answer keeps the fixed version,
+  // so it draws straight away next time and the corrected block is what's copied and saved
+  window.addEventListener('rb:block-repaired', (e) => {
+    const { lang, before, after } = (e && e.detail) || {};
+    if (!lang || !before || !after) return;
+    const fence = new RegExp('(```[ \\t]*' + lang.replace(/[^a-z0-9_+-]/g, '') + '[^\\n]*\\n)' + before.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '(\\n?```)');
+    let changed = false;
+    for (const m of S.chat) {
+      if (m.role !== 'assistant' || typeof m.content !== 'string' || !m.content.includes(before)) continue;
+      const next = m.content.replace(fence, (_, a, b) => a + after + b);
+      if (next !== m.content) { m.content = next; changed = true; }
+    }
+    if (changed) { if (S.chatPaper) savePaperThread(S.chatPaper.id, S.chat); persistChat(); }
+  });
   /** The passages chat retrieved: page + one-line excerpt; a paper page opens the PDF viewer there. */
   function chatPassages(m) {
     const ps = m.passages || [];
@@ -6970,7 +7074,7 @@
     const ctl = window.AbortController ? new AbortController() : null;
     let soFar = '';
     S.chatStop = () => { if (ctl) ctl.abort(); };
-    chatFollow = true;  // a new question: follow its answer (scroll up at any time to stay where you are)
+    chatSent();  // your message glides to the top, and the answer is written below it (chatStartPin)
     renderChat();
     // paint only the live bubble while streaming, and keep the log pinned to the bottom unless scrolled up
     // (pending.live is what is shown so far: a redraw of the whole log mid-answer draws no more than that)
@@ -7086,8 +7190,7 @@
     $('#chat-preview').innerHTML = '';
     if (S.chatBusy) {  // still answering: queue it, sent once the answer finishes (chatDone)
       S.chatQueue.push(q.trim());
-      chatFollow = true;
-      renderChat();
+      renderChat();  // under the answer; the view stays with the answer being written (Jump to latest shows it)
       return;
     }
     sendChat(q, images.length ? { images } : {});
@@ -8148,7 +8251,7 @@
     h, api, toast, toastErr, latex, mdEl, ago, fmtDate, truncate, kick, closeMenus, flushSave, reloadCur, nodeRadius, applyClaude, loadStatus,
     setNodeFilter(fn) { S.nodeFilter = typeof fn === 'function' ? fn : null; kick(400); },
     setHidden(set) { S.hidden = set && set.size ? set : null; S.focusCache = null; configureLinkForce(); kick(400); },
-    chooseSection, intoSection, renderChat, chatFollowing: () => chatFollow, paintLive, chatKeep, partialMD, streamRenderer, chatPassages, apiStream, openChat, sendChat, chatDone, chatAboutPaper, chatAboutTopics, chatGeneral, setChatScope, nodeType, working, claudeBlocked, confirmDialog, saveNow, unsaved, askBeforeClose, errText,
+    chooseSection, intoSection, renderChat, chatFollowing: () => chatFollow, paintLive, chatKeep, chatSent, partialMD, streamRenderer, chatPassages, apiStream, openChat, sendChat, chatDone, chatAboutPaper, chatAboutTopics, chatGeneral, setChatScope, nodeType, working, claudeBlocked, confirmDialog, saveNow, unsaved, askBeforeClose, errText,
     rerenderCritique() { const s = S.cur && $('#summary-sec', pbody); if (s && s.__refresh) s.__refresh(); },
     // static/topics.js: run fn(note, panelBody) after every panel render; queueSave patches the open note
     onPanelRender(fn) { (S.panelHooks || (S.panelHooks = [])).push(fn); if (S.cur && !panel.hidden) fn(S.cur, pbody); },

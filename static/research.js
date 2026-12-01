@@ -140,6 +140,7 @@
     const msg = { role: 'assistant', mode: 'research', pending: true, start: Date.now(), steps: [], live: '', question };
     S.chat.push(userMsg, msg);
     S.chatBusy = true;
+    if (rb.chatSent) rb.chatSent();  // your message glides to the top; the answer is written below it
     rb.renderChat();
     const log = $('#chat-log');
     // revealed at a steady pace (static/app.js streamRenderer); msg.live is what is shown so far
@@ -229,8 +230,10 @@
       m.sources.map((s) => h('button', { type: 'button', class: 'src', title: s.title, onclick: () => rb.openNote(s.id, { center: true }) },
         h('span', { class: 'tdot ' + rb.nodeType(s.id) }), h('span', { class: 't', text: s.title || s.id }),
         s.cited ? h('span', { class: 's', text: 'cited' }) : null))) : null;
+    const hd = head(`${RB.AIName()}, researched`);
+    if (window.RBCopy) hd.append(window.RBCopy.button(() => (window.__rbRegionEdit ? window.__rbRegionEdit.strip(m.content || '') : (m.content || '')).trim(), { cls: 'msg-act msg-copy' }));  // static/codeblocks.js
     return h('div', { class: 'msg assistant' }, h('div', { class: 'machine' },
-      head(`${RB.AIName()}, researched`), trail(m),
+      hd, trail(m),
       // region changes it proposes: a card with Apply (static/regionedit.js), not the JSON
       h('div', { class: 'msg-body md', html: renderMD(window.__rbRegionEdit ? window.__rbRegionEdit.strip(m.content) : m.content) }),
       window.__rbRegionEdit ? window.__rbRegionEdit.card(m) : null, src, rb.chatPassages(m)));
