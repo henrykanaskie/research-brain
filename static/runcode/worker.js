@@ -128,6 +128,9 @@ async def _rb_run(code):
     import warnings
     ns = {"__name__": "__main__"}
     _rb_prepare(code)
+    # the code as a "file" Python can quote: a traceback shows the line itself under "line 9", not the number alone
+    import linecache
+    linecache.cache["<code>"] = (len(code), None, code.splitlines(True), "<code>")
     with warnings.catch_warnings(record=True) as caught:
         warnings.simplefilter("always")
         try:

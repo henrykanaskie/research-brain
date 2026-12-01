@@ -218,3 +218,26 @@ def test_value_labels_on_grouped_bars_never_collide(page):
       return { labels: ts.length, overlaps: hits }; }""")
     page.set_viewport_size({"width": 1300, "height": 900})
     assert res["overlaps"] == 0, res
+
+
+BIRDS = {"kind": "line", "title": "Bird species richness rose at all 8 restored wetland sites",
+         "subtitle": "Species counted before vs after restoration; one line per site, dashed mean",
+         "data": [r for i, (b, a) in enumerate([(12, 18), (9, 13), (15, 17), (7, 12), (11, 16), (14, 19), (8, 11), (10, 15)], 1)
+                  for r in ({"phase": "Before", "site": f"Site {i}", "species": b}, {"phase": "After", "site": f"Site {i}", "species": a})],
+         "x": {"field": "phase", "title": "Survey period"}, "y": {"field": "species", "title": "Species richness", "unit": "species"},
+         "series": "site", "annotations": [{"x": "After", "y": 17, "label": "Site 3: smallest gain (+2)"}], "size": "single"}
+
+
+def test_a_point_label_on_the_last_category_stays_whole_at_chat_width(page):
+    """Claude's real bird counts (Round 5): a highlighted point on "After", the right-most category. Its label was
+    left-aligned from the right edge and cut off ("Site 3: smalle"); it now reads leftwards (or wraps) and every word
+    is inside the chart, with no text overlapping other text."""
+    _draw(page, BIRDS)
+    got = page.evaluate("""() => { const svg = document.querySelector('#chat-log .rb-chart svg'), sb = svg.getBoundingClientRect();
+      const ts = [...svg.querySelectorAll('text')].filter((t) => t.getBoundingClientRect().width > 0);
+      const lab = ts.filter((t) => /Site 3|smallest|gain/.test(t.textContent));
+      const boxes = lab.map((t) => { const r = t.getBoundingClientRect(); return [r.left - sb.left, r.right - sb.left, sb.width]; });
+      return { text: lab.map((t) => t.textContent).join(' '), boxes, w: sb.width }; }""")
+    assert "smallestgain(+2)" in got["text"].replace(" ", ""), got  # wrapped lines join without a space
+    for left, right, width in got["boxes"]:
+        assert left >= -1 and right <= width + 1, got

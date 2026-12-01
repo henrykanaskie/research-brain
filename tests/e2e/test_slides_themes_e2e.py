@@ -130,3 +130,32 @@ def test_the_menu_names_the_theme_the_app_chose_and_a_short_deck_is_filled_out(e
     from app import slides_design as D
     assert sorted(built + ["Minimal"]) == sorted(v["name"] for v in D.THEMES.values()), opts
     ctx.close()
+
+
+def test_a_long_deck_grows_the_strip_instead_of_scrolling_inside_it(engine, server):
+    """A 12-slide deck: the strip shows the first slides and "Show all 12 slides", never a scrollbar of its own (a
+    thick one on Windows); showing all lists every slide, and "Show fewer slides" folds it again."""
+    ctx = engine.new_context(viewport={"width": 1400, "height": 1000}, service_workers="block")
+    page = ctx.new_page()
+    page.goto(server["base"] + "/")
+    page.wait_for_function("window.__rb && window.__rb.S && window.RBBlocks && window.RBBlocks.get('slides')")
+    o = {"title": "Group meeting", "theme": "lab", "slides": [{"layout": "title", "title": "Group meeting"}]
+         + [{"layout": "bullets", "title": f"Point {i}", "bullets": [f"Finding {i}"]} for i in range(1, 12)]}
+    page.evaluate("document.querySelector('#btn-chat').click()")
+    page.evaluate("""(a) => { const rb = window.__rb;
+      rb.S.chat = [{ role: 'user', content: 'Slides' }, { role: 'assistant', content: a, sources: [], passages: [] }];
+      rb.renderChat(); }""", f"```slides\n{json.dumps(o)}\n```\n")
+    box = page.locator("#chat-log .msg.assistant .md-visual-slides")
+    more = box.locator(".sl-more")
+    expect(more).to_contain_text("Show all")
+    n = int(more.text_content().split()[2])
+    assert box.locator(".sl-th").count() < n
+    strip = box.locator(".sl-strip")
+    assert strip.evaluate("e => e.scrollHeight <= e.clientHeight + 1 && getComputedStyle(e).overflowY !== 'auto'")
+    more.click()
+    expect(box.locator(".sl-th")).to_have_count(n)
+    assert strip.evaluate("e => e.scrollHeight <= e.clientHeight + 1")  # all of it, still no inner scroll
+    expect(more).to_have_text("Show fewer slides")
+    more.click()
+    assert box.locator(".sl-th").count() < n
+    ctx.close()

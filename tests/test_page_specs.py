@@ -123,3 +123,51 @@ def test_a_predator_prey_page_whose_equations_dont_hold_gets_lotka_volterra():
     assert r["outs"]["prey_eq"] == pytest.approx(20) and r["outs"]["pred_eq"] == pytest.approx(10)
     # it cycles: both populations stay positive and the wolves rise above where they started
     assert min(r["sim"]["end"]) > 0 and r["sim"]["peak"] > 5
+
+
+# llama3.1:8b's real answer to "wolves and moose, drag the rates and watch both populations" (Round 5 judge P2): the
+# populations are results that refer to their own previous value, charted as W(t) and M(t), with no simulation
+WOLVES = {"title": "Predator-Prey Cycle", "intro": "An interactive model of the wolves and moose populations over time.",
+          "params": [{"id": "birthW", "label": "Wolves' birth rate", "min": 0, "max": 10, "value": 2, "unit": "yr^-1"},
+                     {"id": "deathW", "label": "Wolves' death rate", "min": 0, "max": 10, "value": 3, "unit": "yr^-1"},
+                     {"id": "predW", "label": "Wolves' predation rate", "min": 0, "max": 10, "value": 1.5, "unit": "yr^-1"},
+                     {"id": "birthM", "label": "Moose birth rate", "min": 0, "max": 10, "value": 1.5, "unit": "yr^-1"},
+                     {"id": "deathM", "label": "Moose death rate", "min": 0, "max": 10, "value": 2, "unit": "yr^-1"}],
+          "outputs": [{"id": "W", "label": "Wolves population", "expr": "W(t-1) + birthW - deathW - predW*W(t-1)/M(t-1)", "unit": ""},
+                      {"id": "M", "label": "Moose population", "expr": "M(t-1) + birthM - deathM - predW*W(t-1)/M(t-1)", "unit": ""}],
+          "equations": [{"label": "Wolves population", "tex": "W(t) = W(t-1) + b_W - d_W - p_W*W(t-1)/M(t-1)"}],
+          "charts": [{"title": "Populations over time", "x": {"id": "t", "from": "0", "to": "20", "label": "Time (yrs)"},
+                      "series": [{"label": "Wolves", "expr": "W(t)"}, {"label": "Moose", "expr": "M(t)"},
+                                 {"label": "Predation", "expr": "p_W*W(t-1)/M(t-1)"}], "y": {"label": "Population", "log": True}},
+                     {"title": "Wolves-vs-Moose plane", "x": {"id": "W", "from": "0", "to": "100", "label": "Wolves"},
+                      "y": {"id": "M", "from": "0", "to": "100", "label": "Moose"}, "series": [{"label": "Predation", "expr": "p_W*W/M"}]}]}
+
+
+def test_populations_written_as_recurrences_become_the_predator_prey_simulation():
+    """W(t) = W(t-1) + ... for wolves and moose, charted against time and one against the other: the populations
+    become the simulation (moose the prey, wolves the predator, told apart by their labels), the broken step is
+    replaced by Lotka-Volterra driven by the page's own sliders, the balance values show, and the chart of one
+    population against the other is its phase portrait. Nothing is left out."""
+    out = subprocess.run([NODE, "-e", RUN.replace("charts: s.charts.length", "charts: s.charts.length, phase: s.simulate && s.simulate.phase, labels: s.simulate && s.simulate.labels"),
+                          str(ROOT / "static/pagekit/spec.js")], input=json.dumps(WOLVES), capture_output=True, text=True, timeout=30)
+    assert out.returncode == 0, out.stderr
+    r = json.loads(out.stdout)
+    assert r["issues"] == [], r["issues"]
+    assert any("predator-prey" in n for n in r["notes"]), r["notes"]
+    assert sorted(r["sim"]["vars"]) == ["M", "W"]
+    assert r["phase"] == ["W", "M"] and r["labels"]["W"].startswith("Wolves")
+    # the balance values, from the sliders: moose at gamma/delta, wolves at alpha/beta (moose birth over predation)
+    assert r["outs"]["pred_eq"] == pytest.approx(1.5 / 1.5) and r["outs"]["prey_eq"] > 0
+    assert min(r["sim"]["end"]) > 0, r["sim"]  # both populations stay alive
+
+
+def test_a_recurrence_that_makes_sense_is_kept():
+    """A sensible recurrence (logistic growth written as N(t) = N(t-1) + r*N(t-1)*(1-N(t-1)/K)) is simulated as
+    written, not replaced."""
+    r = build({"title": "Bacteria in a flask", "params": [{"id": "r", "min": 0, "max": 1, "value": 0.3},
+                                                         {"id": "K", "min": 100, "max": 2000, "value": 1000}],
+               "outputs": [{"id": "N", "label": "Bacteria", "expr": "N(t-1) + r*N(t-1)*(1 - N(t-1)/K)"}],
+               "charts": [{"title": "Growth", "x": {"id": "t", "from": 0, "to": 50}, "series": [{"label": "N", "expr": "N(t)"}]}]})
+    assert r["issues"] == [] and r["sim"]["vars"] == ["N"]
+    assert not any("standard" in n for n in r["notes"]), r["notes"]
+    assert 900 < r["sim"]["end"][0] <= 1000.5  # grows to the carrying capacity

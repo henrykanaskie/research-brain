@@ -43,9 +43,21 @@ class SaveIn(BaseModel):
     text: str | None = None
 
 
+def tidy_name(name: str, fallback: str = "file", limit: int = 120) -> str:
+    """A file name suggested from a title: characters a file system refuses become a space, then runs of spaces (or
+    hyphens) left where punctuation was are one ("sheaths: making" was "sheaths  making"), and dashes between words
+    ("Dose\u2013response") are hyphens. The extension is the caller's."""
+    n = re.sub(r"[\u2010-\u2015\u2212]", "-", name or "")
+    n = re.sub(r'[\x00-\x1f\\/:*?"<>|]+', " ", n)
+    n = re.sub(r"\s+", " ", n)
+    n = re.sub(r"-{2,}", "-", n)
+    n = re.sub(r"\s*-\s*(?=\s|$)|(?<=\s)-\s*", " ", n)  # a hyphen left alone between spaces goes
+    n = re.sub(r"\s+", " ", n).strip().strip(".").strip()
+    return (n or fallback)[:limit].strip()
+
+
 def _safe_name(name: str) -> str:
-    n = re.sub(r'[\x00-\x1f\\/:*?"<>|]+', " ", name or "").strip().strip(".")
-    return (n or "file")[:120]
+    return tidy_name(name, "file", 120)
 
 
 def _prune(now: float) -> None:

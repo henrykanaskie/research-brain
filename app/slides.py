@@ -1073,7 +1073,8 @@ def export(outline: dict, tid: str = "", figures: dict | None = None, cite_label
         prs = _theme_deck(outline, which, figs, label)
         buf = io.BytesIO()
         prs.save(buf)
-        name = re.sub(r'[\x00-\x1f\\/:*?"<>|]+', " ", outline.get("title") or "Slides").strip()[:80] or "Slides"
+        from .savefile_api import tidy_name
+        name = tidy_name(outline.get("title") or "Slides", "Slides", 80)
         return buf.getvalue(), f"{name}.pptx"
     prs, _used = _load(which)
     _clear_slides(prs)
@@ -1240,7 +1241,8 @@ def export(outline: dict, tid: str = "", figures: dict | None = None, cite_label
 
     buf = io.BytesIO()
     prs.save(buf)
-    name = re.sub(r'[\x00-\x1f\\/:*?"<>|]+', " ", outline.get("title") or "Slides").strip()[:80] or "Slides"
+    from .savefile_api import tidy_name
+    name = tidy_name(outline.get("title") or "Slides", "Slides", 80)
     return buf.getvalue(), f"{name}.pptx"
 
 

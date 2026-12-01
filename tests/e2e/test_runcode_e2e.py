@@ -257,6 +257,8 @@ def test_an_error_inside_a_library_shows_your_lines_first_and_folds_the_rest(cha
     out = _out(page, 0)
     short = out.locator("pre.rc-error").first.inner_text()
     assert "Traceback (your code first)" in short and 'File "<code>", line 6' in short, short
+    # the line itself, not only its number
+    assert "curve_fit(model, t, np.ones(4) * np.nan)" in short, short
     assert short.count('File "') <= 3, short  # your line and the library line it failed in, not the whole stack
     assert "more lines inside the libraries" in short, short
     assert "ValueError" in short or "Error" in short.splitlines()[-1], short

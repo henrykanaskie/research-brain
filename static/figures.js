@@ -576,7 +576,10 @@
     const xNum = (v) => (xk === 'date' ? Date.parse(isoDate(String(v)) || String(v)) : Number(num(v) ?? v));
     const xVals = enc && enc.x && (enc.x.type === 'quantitative' || enc.x.type === 'temporal') ? data.map((r) => xNum(r[x.field])).filter(Number.isFinite) : [];
     const xMin = Math.min(...xVals), xMax = Math.max(...xVals);
-    const frac = (v) => (xVals.length && xMax > xMin ? (xNum(v) - xMin) / (xMax - xMin) : 0);
+    // categories (Before, After) sit across the axis in its own order: the last one is at the right edge
+    const xCats = !xVals.length && enc && enc.x && x ? (Array.isArray(enc.x.sort) ? enc.x.sort.map(String) : [...new Set(data.map((r) => String(r[x.field])))]) : [];
+    const frac = (v) => (xVals.length && xMax > xMin ? (xNum(v) - xMin) / (xMax - xMin)
+      : xCats.length > 1 && xCats.indexOf(String(v)) >= 0 ? xCats.indexOf(String(v)) / (xCats.length - 1) : 0);
     const notes = [];  // annotations on a heatmap's cells: named in the subtitle, the cells outlined
     const plotW = Math.max(160, width - 80);
     const lines = (text, px) => {
@@ -615,13 +618,16 @@
         const spanPx = Math.max(90, Math.abs(frac(range[1]) - frac(range[0])) * plotW - 10);
         const ll = lines(lab, spanPx);
         if (lab) layers.push({ data: { values: [{ a: xAnn(right ? range[1] : range[0]), l: ll }] }, _halo: true, mark: { type: 'text', align: right ? 'right' : 'left', baseline: 'top', dx: right ? -5 : 5, y: nextY(ll), fontSize: 11, fontWeight: 600, color: col, lineHeight: 13 }, encoding: { x: xEncA('a'), text: { field: 'l' } } });
-      } else if (xv !== undefined && a.y !== undefined && quantX) {
+      } else if (xv !== undefined && a.y !== undefined) {  // a highlighted point, on a numeric or a category axis
         layers.push({ data: { values: [{ a: xAnn(xv), b: num(a.y) ?? a.y, l: lab }] }, mark: { type: 'point', shape: 'circle', size: 220, filled: false, strokeWidth: 2, color: col }, encoding: { x: xEncA('a'), y: { field: 'b', type: 'quantitative' } } });
         const right = frac(xv) > 0.55;
+        // its label wraps to the room on its side of the plot (a long one on the last category ran off the edge:
+        // "Site 3: smalle")
+        const ll = lines(lab, Math.min(plotW * 0.6, Math.max(80, (right ? frac(xv) : 1 - frac(xv)) * plotW - 16)));
         // a point near the top of the plot has its label below it, so it never climbs into the title
         const ys = y ? data.map((r) => Number(r[y.field])).filter(Number.isFinite) : [];
         const yv = Number(num(a.y) ?? a.y), high = ys.length && Math.max(...ys) > Math.min(...ys) && (yv - Math.min(...ys)) / (Math.max(...ys) - Math.min(...ys)) > 0.75;
-        if (lab) layers.push({ data: { values: [{ a: xAnn(xv), b: num(a.y) ?? a.y, l: lab }] }, _halo: true, mark: { type: 'text', ...(quantX ? side('a', 12) : { align: right ? 'right' : 'left', dx: right ? -12 : 12 }), dy: high ? 16 : -12, fontSize: 11, fontWeight: 600, color: col, limit: Math.round(width * 0.5), clip: true }, encoding: { x: xEncA('a'), y: { field: 'b', type: 'quantitative' }, text: { field: 'l' } } });
+        if (lab) layers.push({ data: { values: [{ a: xAnn(xv), b: num(a.y) ?? a.y, l: ll }] }, _halo: true, mark: { type: 'text', ...(quantX ? side('a', 12) : { align: right ? 'right' : 'left', dx: right ? -12 : 12 }), dy: high ? 16 : -12, baseline: high ? 'top' : 'bottom', fontSize: 11, fontWeight: 600, color: col, lineHeight: 13, clip: true }, encoding: { x: xEncA('a'), y: { field: 'b', type: 'quantitative' }, text: { field: 'l' } } });
       } else if (xv !== undefined) {
         layers.push({ data: { values: [{ a: xAnn(xv), l: lab }] }, mark: { type: 'rule', color: col, strokeWidth: 1.6, strokeDash: [5, 4] }, encoding: { x: xEncA('a') } });
         const right = frac(xv) > 0.55;

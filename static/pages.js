@@ -200,7 +200,9 @@
     html = m ? html.slice(0, m.index + m[0].length) + meta + html.slice(m.index + m[0].length)
       : /<html[^>]*>/i.test(html) ? html.replace(/<html[^>]*>/i, (x) => `${x}<head>${meta}</head>`)
         : `<!doctype html><html><head><meta charset="utf-8">${meta}</head><body>${html}</body></html>`;
-    const name = (titleOf(src).replace(/[^\w\s-]/g, '').trim().replace(/\s+/g, '-').slice(0, 60) || 'page') + '.html';
+    // dashes between words stay hyphens ("Dose-response", not "Doseresponse"), and no doubled hyphens where punctuation was
+    const name = (titleOf(src).replace(/[\u2010-\u2015\u2212]/g, '-').replace(/[^\w\s-]/g, ' ').trim().replace(/\s+/g, '-')
+      .replace(/-{2,}/g, '-').replace(/^-|-$/g, '').slice(0, 60) || 'page') + '.html';
     // the same way the app saves images (static/visuals.js): the Mac and Windows windows ask where to save it
     const url = URL.createObjectURL(new Blob([html], { type: 'text/html' }));
     const a = el('a', { href: url, download: name });

@@ -31,7 +31,10 @@
 .sl-btn:hover{background:color-mix(in srgb,var(--ink,#15181B) 6%,transparent)}
 .sl-btn[disabled]{opacity:.5;cursor:default}
 .sl-btn.sl-main{background:var(--ink,#15181B);color:var(--sheet,#F7F7F4);border-color:var(--ink,#15181B)}
-.sl-strip{display:grid;grid-template-columns:repeat(auto-fill,minmax(168px,1fr));gap:12px 10px;padding:2px 2px 8px;max-height:300px;overflow-y:auto;overscroll-behavior:contain}
+.sl-strip{display:grid;grid-template-columns:repeat(auto-fill,minmax(168px,1fr));gap:12px 10px;padding:2px 2px 8px}
+.sl-more{grid-column:1/-1;justify-self:start;font:12.5px/1.4 var(--sans,system-ui,sans-serif);color:var(--machine,#4A6487);background:none;border:0;padding:4px 2px;cursor:pointer;border-radius:4px}
+.sl-more:hover{text-decoration:underline}
+.sl-more:focus-visible{outline:2px solid var(--machine,#4A6487);outline-offset:2px}
 .sl-th{min-width:0;cursor:pointer;position:relative;border-radius:4px;outline-offset:2px}
 .sl-th.on{outline:2px solid var(--machine,#4A6487)}
 .sl-th.sub{outline:1px dashed var(--machine,#4A6487)}
@@ -547,9 +550,19 @@
       else if (p.auto && p.src != null) n.append(el('i', { text: p.auto === 'two-column' ? ' · as two columns' : p.auto === 'stat' ? ' · as a big number' : p.auto === 'process' ? ' · as a process' : p.auto === 'table' ? ' · as a table' : '' }));
       return n;
     }
+    // the strip grows with the deck instead of scrolling inside itself (a thick inner scrollbar on Windows): the first
+    // FEW slides, then "Show all N slides", which stays open, and opens by itself when the slide being edited is further down
+    const FEW = 6;
+    let allSlides = false;
     function paintStrip() {
       const f = figs();
-      strip.replaceChildren(...view.planned.map((p, j) => {
+      const n = view.planned.length, at = sel >= 0 ? view.planned.findIndex((q) => q.src === sel) : -1;
+      if (at >= FEW || bigAt >= FEW) allSlides = true;
+      const upto = allSlides || n <= FEW + 1 ? n : FEW;
+      const more = n > upto || (allSlides && n > FEW + 1) ? el('button', { type: 'button', class: 'sl-more',
+        text: n > upto ? `Show all ${n} slides` : 'Show fewer slides',
+        onclick: () => { allSlides = n > upto; paintStrip(); } }) : null;
+      strip.replaceChildren(...view.planned.slice(0, upto).map((p, j) => {
         const on = p.src != null && p.src === sel;
         const t = el('div', { class: 'sl-th' + (on ? ' on' : ''), role: 'listitem', tabindex: '0',
           title: p.src == null ? `Slide ${j + 1}: added by the app (it follows the deck)` : `Slide ${j + 1}: ${p.title || p.layout}. Click to edit`,
@@ -557,7 +570,7 @@
           onkeydown: (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); pick(p, j); } } },
         drawSlide(p, view, j, f), numLabel(p, j));
         return t;
-      }));
+      }), ...(more ? [more] : []));
       count.textContent = `${view.planned.length} slide${view.planned.length === 1 ? '' : 's'}`;
     }
     let bigAt = -1;  // which planned slide the large view shows

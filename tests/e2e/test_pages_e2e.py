@@ -424,3 +424,20 @@ def test_a_long_page_is_as_tall_as_it_is_and_never_scrolls_inside_the_chat(page)
     inner = frame.evaluate("() => document.documentElement.scrollHeight - document.documentElement.clientHeight")
     assert inner <= 2, inner  # nothing left to scroll inside the frame
     assert ifr.bounding_box()["height"] > 5000
+
+
+def test_populations_written_as_recurrences_draw_as_a_predator_prey_page(page):
+    """llama3.1:8b's real wolves and moose answer: both populations written as W(t-1) recurrences and charted as W(t),
+    with no simulation. The page builds whole: the balance values, the simulation over time, the phase portrait of
+    wolves against moose, and the sliders drive it; no red banner."""
+    from tests.test_page_specs import WOLVES  # noqa: E402  (the same real answer as the unit test)
+    _answer(page, "Here it is.\n\n```page\n" + json.dumps(WOLVES) + "\n```")
+    f = _frame(page)
+    expect(f.locator("h1")).to_have_text("Predator-Prey Cycle")
+    expect(f.locator("rb-stat")).to_have_count(2)  # prey and predators at balance
+    expect(f.locator("rb-stat .label").first).to_contain_text("balance")
+    expect(f.locator(".chart canvas")).to_have_count(2)  # the simulation over time and its phase portrait
+    expect(f.locator(".chart", has_text="Phase portrait")).to_have_count(1)
+    expect(f.locator("rb-slider")).to_have_count(5)
+    assert page.locator("#chat-log .md-visual-err, #chat-log .pg-error").count() == 0
+    assert not page.errors

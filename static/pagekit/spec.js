@@ -286,6 +286,91 @@
       ['init', 'deriv', 'derivatives', 'rates', 'state'].forEach(function (k) { if (sm[k]) Object.keys(sm[k]).forEach(function (v) { sm[k][v] = fix(sm[k][v]); }); });
     }
   }
+  // ---------- populations written as recurrences: W(t) = W(t-1) + ...
+  // A small model often writes a population as a result that refers to its own previous value (W(t-1), M[t-1],
+  // W_prev) and charts W(t) against time, with no simulation. Those results are the simulation's variables: each
+  // becomes a state whose rate is the step it describes (new value minus old), its start value comes from the spec
+  // when given, the time charts are drawn by the simulation and a chart of one population against the other becomes
+  // its phase portrait. Whether the equations make sense is checked afterwards (knownModel), like a simulation the
+  // model declared itself.
+  function prevRe(id) {
+    var q = id.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    return new RegExp('(^|[^A-Za-z0-9_])(?:' + q + '\\s*[([]\\s*(?:t|n|k|i|step)\\s*-\\s*1\\s*[)\\]]|' + q + '_(?:prev|old|last)|(?:prev|old|last)_' + q + ')(?![A-Za-z0-9_])', 'g');
+  }
+  function nowRe(id) {
+    var q = id.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    return new RegExp('(^|[^A-Za-z0-9_])' + q + '\\s*[([]\\s*(?:t|n|k|i|step)\\s*[)\\]]', 'g');
+  }
+  function recurrencesToSim(spec) {
+    if (spec.simulate && simStates(spec.simulate).length) return;
+    var outs = arr(spec.outputs || spec.results).filter(function (o) { return o && (o.id || o.name) && typeof o.expr === 'string'; });
+    var ids = outs.map(function (o) { return String(o.id || o.name); });
+    var rec = outs.filter(function (o) { var id = String(o.id || o.name); prevRe(id).lastIndex = 0; return prevRe(id).test(o.expr); });
+    if (!rec.length) return;
+    var states = rec.map(function (o) { return String(o.id || o.name); });
+    var plain = function (e) {  // W(t-1), W[t-1], W_prev, W(t) -> W
+      e = String(e == null ? '' : e);
+      ids.forEach(function (id) { e = e.replace(prevRe(id), '$1' + id).replace(nowRe(id), '$1' + id); });
+      return e;
+    };
+    var given = Object.assign({}, spec.initial || {}, spec.init || {}, spec.start || {});
+    var paramIds = arr(spec.params).map(function (q) { return q && (q.id || q.name); }).filter(Boolean);
+    var init = {}, der = {}, labels = {};
+    rec.forEach(function (o) {
+      var id = String(o.id || o.name);
+      var start = given[id] != null ? given[id] : null;
+      if (start == null) paramIds.forEach(function (q) { if (start == null && new RegExp('^(?:' + id + '_?0|' + id + '_?init|init_?' + id + '|initial_?' + id + ')$', 'i').test(q)) start = q; });
+      init[id] = start != null ? String(start) : '10';
+      der[id] = '(' + plain(o.expr) + ')-(' + id + ')';
+      labels[id] = String(o.label || id).replace(/\s*population\s*$/i, '') || id;
+    });
+    spec.outputs = arr(spec.outputs || spec.results).filter(function (o) { return !(o && states.indexOf(String(o.id || o.name)) >= 0); });
+    delete spec.results;
+    var tEnd = 40, title = '', phase = null;
+    spec.charts = arr(spec.charts).filter(function (c) {
+      if (!c) return false;
+      var cx = c.x && (c.x.id || c.x.var), cy = c.y && (c.y.id || c.y.var);
+      if (cx && cy && states.indexOf(String(cx)) >= 0 && states.indexOf(String(cy)) >= 0) { phase = [String(cx), String(cy)]; return false; }
+      if (cx && /^(t|time|days?|years?|yrs?|hours?|s|steps?|generations?|n)$/i.test(String(cx))) {
+        if (isFinite(+(c.x.to != null ? c.x.to : c.x.max))) tEnd = +(c.x.to != null ? c.x.to : c.x.max);
+        if (!title && c.title) title = c.title;
+        // the simulation draws the populations; a series that only rewrites them, or a term of them, goes with it
+        arr(c.series).forEach(function (q) { if (q) q.expr = plain(q.expr); });
+        return !arr(c.series).every(function (q) { return q && states.some(function (k) { return refs(q.expr, k); }); });
+      }
+      return true;
+    });
+    spec.simulate = { title: title || 'Simulation', init: init, deriv: der, t: { to: tEnd }, plot: states, labels: labels,
+      phase: phase, fromRecurrence: true };
+  }
+  /** A simulation the app built from recurrences, run once with the sliders where they start: true when it goes
+   *  nowhere sensible (a population below zero, numbers that blow up or aren't numbers, nothing changing). */
+  function recurrenceBroken(spec, names) {
+    var sim = spec.simulate;
+    if (!sim || !sim.fromRecurrence) return false;
+    try {
+      var env = { t: 0 }, sn = { t: true };
+      Object.keys(names).forEach(function (k) { sn[k] = true; });
+      arr(spec.params).forEach(function (q) { var id = q && (q.id || q.name); if (id) env[id] = q.value != null ? +q.value : (+q.min + +q.max) / 2; });
+      var cs = spec.constants || {};
+      Object.keys(cs).forEach(function (k) { env[k] = typeof cs[k] === 'number' ? cs[k] : +(cs[k] && cs[k].value != null ? cs[k].value : cs[k]); });
+      var vs = Object.keys(sim.init);
+      vs.forEach(function (k) { sn[k] = true; });
+      var der = vs.map(function (k) { return compile(String(sim.deriv[k]), sn); });
+      var y = vs.map(function (k) { return compile(String(sim.init[k]), sn)(env); });
+      var tEnd = +((sim.t && sim.t.to) || 40), n = 400, dt = tEnd / n, y0 = y.slice(), moved = 0;
+      for (var i = 0; i < n; i++) {
+        vs.forEach(function (k, j) { env[k] = y[j]; });
+        env.t = i * dt;
+        var d = der.map(function (f) { return f(env); });
+        y = y.map(function (v, j) { return v + dt * d[j]; });
+        if (y.some(function (v) { return !isFinite(v) || v < -1e-9 || Math.abs(v) > 1e9; })) return true;
+        y.forEach(function (v, j) { moved = Math.max(moved, Math.abs(v - y0[j]) / (Math.abs(y0[j]) + 1e-9)); });
+      }
+      return moved < 1e-3;
+    } catch (e) { return true; }
+  }
+
   // ---------- simulations a small model names but writes wrong: the app knows the standard equations
   function simStates(sim) {
     var der = sim.deriv || sim.derivatives || sim.rates || {}, init = sim.init || sim.state || {};
@@ -295,12 +380,19 @@
   function refs(expr, name) { return new RegExp('(^|[^A-Za-z0-9_])' + name + '([^A-Za-z0-9_]|$)').test(String(expr == null ? '' : expr)); }
   /** {vars, init, deriv, note} with expressions as text, or null when no known model fits. `has(name)`: a slider or
    *  constant of the page. */
-  function knownModel(spec, has) {
+  function knownModel(spec, has, all) {
     var sim = spec.simulate || {}, der = sim.deriv || sim.derivatives || sim.rates || {};
+    var broken = recurrenceBroken(spec, (all || []).reduce(function (m, k) { m[k] = true; return m; }, {}));
     var states = simStates(sim), low = {}, text = [spec.title, spec.intro, sim.title].join(' ').toLowerCase();
     states.forEach(function (k) { low[k.toLowerCase()] = k; });
     var pick = function () { for (var i = 0; i < arguments.length; i++) if (has(arguments[i])) return arguments[i]; return null; };
-    var wrong = function (k, needs) { var e = der[k]; return e == null || !needs.every(function (n) { return refs(e, n); }); };
+    var wrong = function (k, needs) { var e = der[k]; return broken || e == null || !needs.every(function (n) { return refs(e, n); }); };
+    /** A slider named for a role and one population: birthM, prey_birth, deathW. */
+    var named = function (words, key) {
+      var low = (all || []).map(function (n) { return [n, n.toLowerCase()]; });
+      var hit = low.filter(function (p) { return words.some(function (w) { return p[1].indexOf(w) >= 0; }) && key && (p[0].slice(-key.length) === key || p[0].slice(0, key.length) === key); })[0];
+      return hit ? hit[0] : null;
+    };
     var outIds = {};
     arr(spec.outputs || spec.results).forEach(function (o) { if (o && (o.id || o.name)) outIds[String(o.id || o.name).toLowerCase()] = String(o.id || o.name); });
     var epi = /\b(sir|sird|seir|epidemic|outbreak|infect\w*|vaccinat\w*)\b/.test(text);
@@ -337,14 +429,20 @@
     }
     // predator and prey (Lotka-Volterra): two populations, one eating the other
     if (states.length === 2 && /\b(predat\w*|prey|lotka|volterra|wol(?:f|ves)|moose|fox(?:es)?|rabbits?|hares?|lynx|sharks?|fish|owls?|mice|deer|elk|cats?|birds?)\b/.test(text)) {
-      var PREY_RE = /prey|moose|rabbit|hare|deer|elk|mice|mouse|fish|sheep|x|n1|h/i;
-      var preyK = states.filter(function (k) { return PREY_RE.test(k); })[0] || states[0];
+      // told apart by what they are called: "Wolves population" (W) is the predator, "Moose" (M) the prey
+      var PREY_RE = /prey|moose|rabbit|hare|deer|elk|mice|mouse|fish|sheep|caribou|zebra|^x$|^n1$|^h$/i;
+      var PRED_RE = /predat|wol(?:f|ves)|fox|lynx|shark|owl|cats?$|lion|^y$|^p$|^n2$/i;
+      var labelOf = function (k) { return String((sim.labels || {})[k] || k); };
+      var preyK = states.filter(function (k) { return PREY_RE.test(labelOf(k)) || PREY_RE.test(k); })[0]
+        || states.filter(function (k) { return !(PRED_RE.test(labelOf(k)) || PRED_RE.test(k)); })[0] || states[0];
       var predK = states.filter(function (k) { return k !== preyK; })[0];
       if (!(wrong(preyK, [preyK, predK]) || wrong(predK, [preyK, predK]))) return null;
-      var al = pick('alpha', 'prey_birth', 'birth', 'birth_rate', 'a', 'r') || '1';
-      var be = pick('beta', 'predation', 'predation_rate', 'attack', 'b') || '0.1';
-      var de = pick('delta', 'efficiency', 'conversion', 'growth', 'predator_growth', 'c') || '0.075';
-      var ga = pick('gamma', 'death', 'death_rate', 'predator_death', 'mortality', 'd', 'm') || '1.5';
+      var al = pick('alpha', 'prey_birth', 'birth', 'birth_rate', 'a', 'r') || named(['birth', 'growth'], preyK) || '1';
+      var be = pick('beta', 'predation', 'predation_rate', 'attack', 'b') || named(['pred', 'attack', 'kill', 'hunt'], predK) || named(['pred', 'attack'], preyK) || '0.1';
+      var de = pick('delta', 'efficiency', 'conversion', 'growth', 'predator_growth', 'c') || named(['conv', 'effic', 'birth', 'growth'], predK) || '0.075';
+      var ga = pick('gamma', 'death', 'death_rate', 'predator_death', 'mortality', 'd', 'm') || named(['death', 'mort'], predK) || '1.5';
+      // a predator's "birth" slider set as a per-capita rate is far too big for the conversion term: kept in scale
+      if (de !== '0.075' && named(['birth', 'growth'], predK) === de) de = '(' + de + ')/20';
       var init = {};
       init[preyK] = pick(preyK + '0', preyK + '_0', 'prey0', 'x0') || '10';
       init[predK] = pick(predK + '0', predK + '_0', 'predator0', 'y0') || '5';
@@ -386,6 +484,7 @@
       spec.title = 'Interactive page';
     }
     tidyIds(spec);
+    recurrencesToSim(spec);
     var names = {}, out = { title: spec.title, kicker: spec.kicker || '', intro: untexProse(spec.intro || spec.subtitle || ''), constants: {}, params: [], toggles: [],
       outputs: [], equations: [], charts: [], simulate: null, data: null, tables: {}, sections: [], takeaways: arr(spec.takeaways).map(untexProse) };
     out.notes = [];
@@ -434,7 +533,7 @@
       });
       out.tables.data = tab; names.data = true;
     });
-    var km = knownModel(spec, function (n) { return !!names[n]; });
+    var km = knownModel(spec, function (n) { return !!names[n]; }, Object.keys(names));
     if (km && !spec.simulate) spec.simulate = {};
     arr(spec.outputs || spec.results).forEach(function (o, i) { attempt('result "' + ((o && (o.label || o.id)) || i + 1) + '"', function () {
       var id = o && (o.id || o.name);
@@ -516,7 +615,8 @@
         spec.simulate = { title: spec.simulate.title || 'Simulation', init: ini, deriv: der0,
           t: { to: (spec.simulate.t && (spec.simulate.t.to || spec.simulate.t.end)) || km.tEnd },
           plot: oldPlot.filter(function (k) { return k in ini; }).length ? oldPlot : km.vars, labels: spec.simulate.labels,
-          tlabel: spec.simulate.tlabel, ylabel: spec.simulate.ylabel };
+          tlabel: spec.simulate.tlabel, ylabel: spec.simulate.ylabel,
+          phase: (spec.simulate.phase || []).every(function (k) { return k in ini; }) ? spec.simulate.phase : null };
         out.notes.push(km.note);
       }
     }
