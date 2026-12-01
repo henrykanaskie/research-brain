@@ -69,3 +69,41 @@ def ctx(browser, server):
     yield c
     c.close()
     assert not external, f"the app tried to reach the network: {external}"
+
+
+# ---------------------------------------------------------------- WebKit and the app's CSP
+# Playwright's wait_for_function evaluates its string with eval. The app's CSP refuses eval, and bypass_csp only
+# lifts that reliably in Chromium: in WebKit it is sometimes refused anyway (after a reload, say), which made WebKit
+# tests fail at random. When that happens, wait the same way by polling page.evaluate, which the CSP doesn't affect.
+def _patch_wait_for_function():
+    try:
+        from playwright.sync_api import Error as PwError, Page
+    except Exception:  # noqa: BLE001  (no playwright: the browser tests skip anyway)
+        return
+    if getattr(Page.wait_for_function, "_rb_polling", False):
+        return
+    real = Page.wait_for_function
+
+    def wait_for_function(self, expression, *, arg=None, timeout=None, polling=None):
+        try:
+            return real(self, expression, arg=arg, timeout=timeout, polling=polling)
+        except PwError as e:
+            if "unsafe-eval" not in str(e):
+                raise
+        import time
+        expr = expression.strip()
+        fn = expr if expr.startswith(("(", "function", "async")) and "=>" in expr or expr.startswith("function") else f"() => ({expr})"
+        end = time.monotonic() + (timeout if timeout is not None else 30_000) / 1000
+        while True:
+            value = self.evaluate(fn, arg) if arg is not None else self.evaluate(fn)
+            if value:
+                return value
+            if time.monotonic() > end:
+                raise TimeoutError(f"wait_for_function (polled after WebKit refused eval) timed out: {expr[:120]}")
+            self.wait_for_timeout(100)
+
+    wait_for_function._rb_polling = True
+    Page.wait_for_function = wait_for_function
+
+
+_patch_wait_for_function()

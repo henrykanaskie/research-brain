@@ -23,6 +23,17 @@ def browser(request):
         b.close()
 
 
+
+def _wait(page, expr, timeout=15000):
+    """page.wait_for_function by polling page.evaluate: in WebKit, wait_for_function's eval is sometimes refused by the
+    app's CSP even with bypass_csp (evaluate is not affected)."""
+    import time as _t
+    end = _t.monotonic() + timeout / 1000
+    while not page.evaluate(f"() => !!({expr})"):
+        if _t.monotonic() > end:
+            raise AssertionError(f"timed out waiting for: {expr}")
+        page.wait_for_timeout(100)
+
 RECORD = """(main) => { const rb = window.__rb, S = rb.S; window.__grow = [];
   S.probeLink = (l, g) => { const a = l.source.id ?? l.source, b = l.target.id ?? l.target;
     if (a === main || b === main) window.__grow.push([performance.now(), S.frame, l.__g ?? 1, !!rb.S.hover]); }; }"""
@@ -44,8 +55,8 @@ def test_lines_travel_out_and_back(ctx, server):
               "Magnetic nozzle detachment"):
         api(server, "POST", f"/api/notes/{main}/link", {"target": api(server, "POST", "/api/notes", {"type": "paper", "title": t})["id"]})
     page = open_app(ctx, server)
-    page.wait_for_function("window.__rb.S.nodes.size >= 5")
-    page.wait_for_function("() => (window.__rb.S.stops || 0) >= 1", timeout=30000)
+    _wait(page, "window.__rb.S.nodes.size >= 5")
+    _wait(page, "(window.__rb.S.stops || 0) >= 1", 30000)
     page.wait_for_timeout(1500)
     box = page.locator("#graph").bounding_box()
     sx, sy = page.evaluate(f"() => {{ const n = window.__rb.S.nodes.get('{main}'), p = window.__rb.fg.graph2ScreenCoords(n.x, n.y); return [p.x, p.y]; }}")
