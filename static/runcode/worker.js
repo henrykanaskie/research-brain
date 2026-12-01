@@ -54,7 +54,26 @@ def _rb_flush_figures():
         rbPost("image", base64.b64encode(buf.getvalue()).decode("ascii"))
     pyplot.close("all")
 
-def _rb_prepare(code):
+_RB_LOOK_KEYS = {"axes.spines.top", "axes.spines.right", "axes.grid", "legend.frameon", "axes.linewidth", "lines.linewidth",
+                  "font.size", "axes.titlesize", "axes.titleweight", "figure.facecolor", "axes.facecolor", "savefig.facecolor",
+                  "font.family", "image.cmap"}
+
+def _rb_look(look):
+    # the app's style for plots (static/looks.js mplLook): a starting point; the code's own settings win
+    try:
+        import matplotlib
+        from cycler import cycler
+        look = json.loads(look) if look else None
+        if not isinstance(look, dict):
+            return
+        matplotlib.rcParams.update({k: v for k, v in look.items() if k in _RB_LOOK_KEYS})
+        cyc = look.get("cycle")
+        if isinstance(cyc, list) and cyc and all(isinstance(c, str) and c.startswith("#") and len(c) <= 9 for c in cyc):
+            matplotlib.rcParams["axes.prop_cycle"] = cycler(color=cyc)
+    except Exception:
+        pass
+
+def _rb_prepare(code, look=None):
     # matplotlib draws to images here (no window), and plt.show() shows the figures so far, in order
     if "matplotlib" in sys.modules or "matplotlib" in code:
         import os
@@ -64,6 +83,8 @@ def _rb_prepare(code):
             matplotlib.use("Agg")
             import matplotlib.pyplot as _plt
             _plt.show = lambda *a, **k: _rb_flush_figures()
+            matplotlib.rcdefaults()  # each run starts from the style chosen now (an earlier run's look is gone)
+            _rb_look(look)
         except Exception:
             pass
 
@@ -123,11 +144,11 @@ def _rb_warnings(caught):
         from js import rbPost
         rbPost("warnings", json.dumps(out[:30]))
 
-async def _rb_run(code):
+async def _rb_run(code, look=None):
     from pyodide.code import eval_code_async
     import warnings
     ns = {"__name__": "__main__"}
-    _rb_prepare(code)
+    _rb_prepare(code, look)
     # the code as a "file" Python can quote: a traceback shows the line itself under "line 9", not the number alone
     import linecache
     linecache.cache["<code>"] = (len(code), None, code.splitlines(True), "<code>")
@@ -173,7 +194,7 @@ self.onmessage = async (e) => {
       errorCallback: (m) => out('stderr', m + '\n'),
     });
     send({ type: 'status', text: 'Running' });
-    const res = JSON.parse(await pyodide.globals.get('_rb_run')(d.code));
+    const res = JSON.parse(await pyodide.globals.get('_rb_run')(d.code, d.look ? JSON.stringify(d.look) : null));
     if (res.value != null) send({ type: 'value', text: res.value });
     send({ type: 'done', ok: !!res.ok, error: res.error || '', detail: res.detail || '' });
   } catch (err) {

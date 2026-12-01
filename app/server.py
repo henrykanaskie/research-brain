@@ -705,6 +705,7 @@ class ChatIn(BaseModel):
     voice: bool = False               # asked out loud in voice mode: answer as spoken conversation
     images: list[dict] = []           # pasted or attached images: [{media_type, data (base64)}], see _chat_images
     long_ok: bool = False             # past the hard limit you chose "send anyway" (app/compaction.py)
+    make: str = ""                    # the format picked in the composer (static/makepicker.js; app/intent.py make_kind)
 
 
 # ---------------------------------------------------------------- images in a chat (pasted, dropped or attached)
@@ -3224,17 +3225,23 @@ def _extras(body) -> str:
     return CHAT_EXTRAS + (REMEMBER_RULE if _remember_allowed(tier) else "") + formats.prompt(tier)
 
 
-def _routed(question: str, context: str, extra: dict) -> str:
+def _routed(question: str, context: str, extra: dict, make: str = "") -> str:
     """The question's context with this turn's format hint after the question (app/intent.py): when the user
     clearly asks for a chart, a diagram, a page, slides or code, the model is told which block, with a template for
     small local models. It goes with the question (the last part of the context), so a live session sends it with
     the question and the cached beginning of the conversation stays the same. extra["intent"] tells _chat_out."""
     from . import formats, intent
     extra["_question"] = question  # _chat_out: slides learn their length and purpose from it
-    if os.environ.get("RB_NO_INTENT"):  # benchmarks: the same answers without the hint
+    chosen = intent.forced(question, make)  # picked in the composer (static/makepicker.js): it wins over the guess
+    if os.environ.get("RB_NO_INTENT") and not chosen:  # benchmarks: the same answers without the hint
         return context
     try:
-        found = intent.detect(question)
+        found = chosen or intent.detect(question)
+        if found and found["kind"] == "slides" and not chosen:
+            # A deck costs a lot of the user's AI usage: only when they pick Slides (Make menu, or /slides). Asked
+            # in words, the answer is ordinary and says how to get the deck.
+            extra["suggest"] = "slides"
+            return context + intent.SLIDES_NOT_PICKED
         if not found:
             return context
         extra["intent"] = found["kind"]
@@ -3432,7 +3439,7 @@ def api_chat(body: ChatIn):
     images = _chat_images(body.images)
     instruction, context, extra = _chat_prompt(body)
     extra["_thread"] = _memory_conversation(body.thread or "library", body.history)
-    context = _routed(body.question, context, extra)
+    context = _routed(body.question, context, extra, body.make)
     if images:
         _images_ok()
         try:
@@ -4409,6 +4416,7 @@ class GeneralIn(BaseModel):
     voice: bool = False      # asked out loud in voice mode: answer as spoken conversation
     long_ok: bool = False    # past the hard limit you chose "send anyway" (app/compaction.py)
     images: list[dict] = []  # pasted or attached images (see _chat_images)
+    make: str = ""           # the format picked in the composer (static/makepicker.js; app/intent.py make_kind)
 
 
 def _general_attached(idx: dict, ids: list[str], slugs: list[str], public_only: bool = False) -> tuple[set, str, bool]:
@@ -4490,7 +4498,7 @@ def api_general_stream(body: GeneralIn):
         context = (f"EARLIER CONVERSATION:\n{hist}\n\n---\n" if hist else "") + f"QUESTION: {q}"
     note = GENERAL_ATTACH_NOTE.format(web=" and from the web (link web sources)" if body.web else "") if attached else ""
     note += _extras(body)
-    context = _routed(q, _memory_block() + context, extra)
+    context = _routed(q, _memory_block() + context, extra, body.make)
     extra["_thread"] = _memory_conversation("general", body.history)
     conv = _conv_status("general", body.history, note + context, q)
     if conv["over_hard"] and body.history and not body.long_ok:  # app/compaction.py: never silently past what the AI holds
@@ -4560,7 +4568,7 @@ def api_chat_stream(body: ChatIn):
     else:
         instruction, context, extra = _chat_prompt(body)
     extra["_thread"] = _memory_conversation(body.thread or "library", body.history)
-    context = _routed(body.question, context, extra)
+    context = _routed(body.question, context, extra, body.make)
     conv = _conv_status(body.thread, body.history, instruction + context, body.question)
     if conv["over_hard"] and body.history and not body.long_ok:  # earlier conversation would be left out: ask
         return _compact_required(conv)
@@ -4713,9 +4721,21 @@ def api_compact_locate(key: str, body: CompactDraftIn):
     comp = chats_mod.compaction(store, key)
     upto = compaction_mod.locate(hist, comp)
     pins = {p.get("fp") for p in (comp or {}).get("pinned") or [] if isinstance(p, dict)}
+    # how full the conversation is (the chat's size indicator) and whether anything can be compacted now (the
+    # chat's Compact button): what the AI is sent is the summary, the kept messages and what follows the divider
+    msgs = [h for h in hist if h.get("role") in ("user", "assistant")]
+    if upto and comp:
+        sent = "\n".join([compaction_mod.summary_block(comp),
+                          *(str(p.get("content", "")) for p in comp.get("pinned") or [] if isinstance(p, dict)),
+                          *(str(h.get("content", "")) for h in hist[upto:])])
+    else:
+        sent = "\n".join(str(h.get("content", "")) for h in hist)
+    n = compaction_mod.split_for_draft(msgs) if msgs else 0
     return {"compacted": upto, "summary": (comp or {}).get("summary", "") if upto else "",
             "pinned": [i for i, h in enumerate(hist[:upto]) if compaction_mod.fp(str(h.get("role", "")), str(h.get("content", ""))) in pins],
-            "can_undo": bool(comp and upto and "prev" in comp and not comp.get("used"))}
+            "can_undo": bool(comp and upto and "prev" in comp and not comp.get("used")),
+            "can_compact": n > compaction_mod.locate(msgs, comp), "keep": compaction_mod.KEEP_EXCHANGES,
+            "status": _conv_status(key, hist, sent)}
 
 
 @app.get("/api/compact-settings")

@@ -339,6 +339,9 @@
       el('div', { class: 'ls-row' }, tourBtn('Get me started', () => T.start(0, 'quick')), tourBtn('Get me up to speed', () => T.start(0, 'deep'), true),
         window.__rb.openGuide ? tourBtn('Open the guide', () => window.__rb.openGuide()) : null)) : null;
 
+    // Creations (static/looks.js): the style of charts, diagrams, pages, slides and plots
+    const crSec = window.RBLooks ? window.RBLooks.settingsSection(say) : null;
+
     const done = el('button', { class: 'btn btn-primary', type: 'button', text: 'Done', onclick: close });
     // Tabs keep each kind of setting together; the search box looks through all of them at once.
     const TABS = [
@@ -346,11 +349,12 @@
       { id: 'papers', name: 'Adding papers', secs: [keySec, modeSec, oaSec, libSecAccess] },
       { id: 'ai', name: 'AI and privacy', secs: [agentSec, privSec, qSec] },
       { id: 'citations', name: 'Citations', secs: [citeSec] },
+      { id: 'creations', name: 'Creations', secs: [crSec] },
       { id: 'devices', name: 'Devices', secs: [pairSec] },
       { id: 'help', name: 'Tutorials', secs: [tutSec] },
       { id: 'about', name: 'About', secs: [aboutSec] },
     ].map((t) => ({ ...t, secs: t.secs.filter(Boolean) })).filter((t) => t.secs.length);
-    const FOCUS_TAB = { tutorials: 'help', devices: 'devices', about: 'about', profiles: 'library', papers: 'library', agent: 'ai', usage: 'ai', privacy: 'ai', lookup: 'papers', library: 'papers', citations: 'citations' };
+    const FOCUS_TAB = { creations: 'creations', style: 'creations', tutorials: 'help', devices: 'devices', about: 'about', profiles: 'library', papers: 'library', agent: 'ai', usage: 'ai', privacy: 'ai', lookup: 'papers', library: 'papers', citations: 'citations' };
     const FOCUS_SEC = { tutorials: tutSec, devices: pairSec, about: aboutSec, profiles: profSec, papers: papSec, agent: agentSec, usage: usageHead, privacy: privSec, lookup: keySec, library: libSecAccess, citations: citeSec };
     let cur = FOCUS_TAB[focus] || (() => { try { return localStorage.getItem('rb.settings-tab'); } catch { return null; } })();
     if (!TABS.some((t) => t.id === cur)) cur = TABS[0].id;

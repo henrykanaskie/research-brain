@@ -80,6 +80,15 @@
     const svg = box.querySelector('.md-visual-fig svg');
     if (!svg) throw new Error('nothing drawn yet');
     const r = svg.getBoundingClientRect();
+    // a Mermaid or SVG figure in paper colours, every label as text (static/figexport.js): what a reader would see
+    const X = window.RBFigExport;
+    if (X) {
+      try {
+        const file = await X.figureSvg(lang === 'mermaid' ? 'mermaid' : lang === 'svg' ? 'svg' : 'live', src, box.querySelector('.md-visual-fig'));
+        const head = /<svg[^>]*>/.exec(file)[0], dim = (a) => +((new RegExp(`\\b${a}="([\\d.]+)`).exec(head) || [])[1] || 0);
+        return await svgPng(file, dim('width') || r.width || 600, dim('height') || r.height || 400, 2);
+      } catch { /* the drawing as it is, below */ }
+    }
     const c = svg.cloneNode(true);
     c.setAttribute('xmlns', 'http://www.w3.org/2000/svg');
     if (!c.getAttribute('width')) c.setAttribute('width', String(Math.round(r.width)));
@@ -102,7 +111,9 @@
       const r = await fetch('/api/blocks/polish', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ lang, src, image }) });
       const d = await r.json().catch(() => ({}));
       if (!r.ok) throw new Error(d.detail || 'Could not polish it');
-      const out = String(d.src || '').trim();
+      let out = String(d.src || '').trim();
+      // the look you gave it (Edit figure, static/figedit.js) stays on the polished figure
+      if (out && window.RBFigEdit) out = window.RBFigEdit.carry(lang, d.lang || lang, src, out);
       if (!out || out === src) { if (!auto) say('It looked fine as it was: nothing to change.', 'info'); return false; }
       if (window.RBBlocks && window.RBBlocks.get(d.lang || lang) && window.RBBlocks.get(d.lang || lang).draw) {
         try { await window.RBBlocks.get(d.lang || lang).draw(out, { dark: false, lang: d.lang || lang }); } catch (e) { throw new Error('the polished version did not draw (' + (e.message || e) + '), so the original stays'); }
@@ -416,15 +427,16 @@
     if (!rb || !rb.sendChat) return;
     const ask = `Show that as ${ARTICLE[kind]}.`;
     body.append(el('div', { class: 'hx-chips hx-wanted' }, chip(`Show as ${NAMES[kind]}`, `You asked for ${ARTICLE[kind]}: ask the AI for it (sends "${ask}")`,
-      () => { if (!rb.S || !rb.S.chatBusy) rb.sendChat(ask); })));
+      () => { if (!rb.S || !rb.S.chatBusy) rb.sendChat(ask, { make: kind }); })));
   }
 
   // ====================================================================== watch the answers
   let pending = false;
   function scan() {
     pending = false;
-    for (const box of $$('.md-visual')) dress(box);
-    for (const msg of $$('#chat-log .msg.assistant')) rescue(msg);
+    // only what hasn't been looked at yet: this runs once a frame while an answer streams
+    for (const box of $$('.md-visual:not([data-hx])')) dress(box);
+    for (const msg of $$('#chat-log .msg.assistant:not([data-hxr])')) rescue(msg);
   }
   new MutationObserver(() => { if (!pending) { pending = true; requestAnimationFrame(scan); } })
     .observe(document.documentElement, { childList: true, subtree: true });

@@ -150,7 +150,7 @@
       msg.live = text || ' ';
       const el = log && log.querySelector('.rs-live:last-of-type');
       if (!el) { rb.renderChat(); return; }
-      rb.paintLive(el, rb.partialMD(text));  // only what changed; scrolled up to read: what you read stays put
+      rb.paintLiveMD(el, text);  // only the block being written; scrolled up to read: what you read stays put
     }, { reveal: true });
     let text = '';
     try {

@@ -189,6 +189,10 @@
       && !v.classList.contains('md-visual-page'));
   }
   function svgDataUrl(svg) {
+    // as a file (static/figexport.js): its styles on its elements and HTML labels as text, so the picture in the
+    // .pptx has every word; the drawing as it is if that fails
+    const X = window.RBFigExport;
+    if (X) { try { return 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(X.standalone(svg)); } catch { /* below */ } }
     const c = svg.cloneNode(true);
     const r = svg.getBoundingClientRect();
     if (!c.getAttribute('xmlns')) c.setAttribute('xmlns', SVGNS);
@@ -285,6 +289,8 @@
     if (tf && !(tf instanceof Promise)) return tf.url;
     const wide = wideCache.get(v);
     if (wide) return wide.url;
+    if (paperMermaidUrl.has(v)) return paperMermaidUrl.get(v);
+    lightMermaid(v);  // starts the paper drawing for next time (and for the file)
     const img = v.querySelector('.md-visual-fig img');
     if (img && img.src) return img.src;
     const svg = v.querySelector('.md-visual-fig svg');
@@ -295,8 +301,21 @@
     const tf = v && slideLook && themed.get(v) && themed.get(v).get(slideLook.key);
     return (tf && !(tf instanceof Promise) && tf.bg) || '#fff';  // a figure as it came: on white, as in the chat
   }
-  function figurePng(v) {
-    const url = figureUrl(v);
+  /** A Mermaid drawing in paper colours (the chat may show it dark: dark boxes and white words on a white slide),
+   *  cached per figure box. */
+  const paperMermaid = new WeakMap(), paperMermaidUrl = new WeakMap();
+  function lightMermaid(v) {
+    const X = window.RBFigExport, code = v && v.querySelector('.md-visual-code code');
+    if (!X || !code || !v.classList.contains('md-visual-mermaid') || v.classList.contains('md-visual-diagram') || v.classList.contains('md-visual-chart')) return null;
+    if (!paperMermaid.has(v)) {
+      paperMermaid.set(v, X.figureSvg('mermaid', code.textContent.trim(), v.querySelector('.md-visual-fig'))
+        .then((svg) => { const u = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg); paperMermaidUrl.set(v, u); return u; }).catch(() => ''));
+    }
+    return paperMermaid.get(v);
+  }
+  async function figurePng(v) {
+    const light = lightMermaid(v);
+    const url = (light && await light) || figureUrl(v);
     if (!url) return Promise.resolve('');
     return new Promise((resolve) => {
       const im = new Image();

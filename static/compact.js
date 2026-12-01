@@ -41,22 +41,68 @@
 
   // ---------------------------------------------------------------- where the summary starts (the divider)
   // state for the open conversation: how many leading messages (of what the agent is sent) are summarised
-  let st = { key: '', len: -1, upto: 0, pinned: [], canUndo: false }, locating = null;
+  let st = { key: '', len: -1, upto: 0, pinned: [], canUndo: false, canCompact: false }, locating = null;
   function locate(force) {
     const key = rb.chatKey(), history = rb.chatHistory();
     if (!force && st.key === key && st.len === history.length) return;
     st = { ...st, key, len: history.length };
-    if (history.length < 8) { if (st.upto) { st.upto = 0; rb.renderChat(); } return; }  // too short to have been compacted
+    if (!history.length) { st.canCompact = false; meter(null); if (st.upto) { st.upto = 0; rb.renderChat(); } return; }
+    if (history.length < 8 && st.upto) { st.upto = 0; rb.renderChat(); }  // too short to have been compacted
     const want = key;
     locating = api('POST', `/api/chats/${encodeURIComponent(key)}/compact/locate`, { history })
       .then((d) => {
         if (rb.chatKey() !== want) return;
-        const changed = d.compacted !== st.upto || d.can_undo !== st.canUndo;
-        st = { ...st, upto: d.compacted || 0, pinned: d.pinned || [], canUndo: !!d.can_undo };
+        const upto = history.length < 8 ? 0 : d.compacted || 0;
+        const changed = upto !== st.upto || d.can_undo !== st.canUndo;
+        st = { ...st, upto, pinned: d.pinned || [], canUndo: !!d.can_undo, canCompact: !!d.can_compact, keep: d.keep || 3 };
+        meter(d.status || null);
         if (changed) { rb.renderChat(); showUndo(); }
       })
       .catch(() => {});
   }
+
+  // ---------------------------------------------------------------- Compact, any time (the chat header)
+  // One icon button in the header row: compacting is always within reach, not only near the limit. A thin bar along
+  // its bottom edge shows how much of what the AI can hold the conversation uses; its tooltip says the numbers.
+  const ICON = '<svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'
+    + '<path d="M4 4.5h12M4 15.5h12"/><path d="M10 6.5v3M8 8l2 2 2-2"/><path d="M10 13.5v-3M8 12l2-2 2 2"/></svg>';
+  let btn = null, fill = null, size = null;
+  function button() {
+    if (btn && btn.isConnected) return btn;
+    const tools = $('#chat .ch-tools') || $('#chat .chat-head');
+    if (!tools) return null;
+    btn = el('button', { type: 'button', id: 'btn-chat-compact', class: 'btn btn-icon ch-icon cmp-btn', 'aria-label': 'Compact this conversation' });
+    btn.innerHTML = ICON;
+    fill = el('span', { class: 'cmp-fill', 'aria-hidden': 'true' });
+    btn.append(el('span', { class: 'cmp-meter', 'aria-hidden': 'true' }, fill));
+    btn.addEventListener('click', () => {
+      if (!st.canCompact) { toast(why(), 'info'); return; }
+      review({});
+    });
+    const before = $('#btn-memory', tools) || $('#btn-chat-handoff', tools) || $('#btn-chat-close', tools);
+    if (before && before.parentElement === tools) tools.insertBefore(btn, before); else tools.append(btn);
+    paintButton();
+    return btn;
+  }
+  function why() {
+    const keep = st.keep || 3;
+    return `Nothing to compact yet: the last ${keep} exchanges always stay in full, so there is something to compact after about ${keep + 1}.`;
+  }
+  function paintButton() {
+    if (!button()) return;
+    btn.classList.toggle('off', !st.canCompact);
+    btn.setAttribute('aria-disabled', String(!st.canCompact));
+    const s = size;
+    const pct = s && s.window ? Math.min(100, Math.round((100 * s.tokens) / s.window)) : 0;
+    fill.style.width = `${pct}%`;
+    btn.classList.toggle('warm', !!(s && s.over_soft));
+    const used = s && s.window ? `${pct}% of what ${AI()} can hold (about ${kTok(s.tokens)} of ${kTok(s.window)} tokens).` : '';
+    btn.title = st.canCompact
+      ? `Compact this conversation${used ? `: it uses ${used}` : '.'} Older messages become a summary you review first; every message stays here.`
+      : `${used ? `This conversation uses ${used} ` : ''}${why()}`;
+  }
+  /** The conversation's size against the AI's context (from locate, or the stream's `conversation` event). */
+  function meter(s) { size = s; paintButton(); }
   /** The index in S.chat before which the divider goes (-1: none). */
   function dividerAt() {
     setTimeout(() => locate(false), 0);
@@ -135,6 +181,7 @@
     // a message went out: from now on the compaction can't be undone; the divider follows what the server used
     if (st.canUndo && !d.can_undo) { st.canUndo = false; showUndo(); }
     if (typeof d.compacted === 'number' && d.compacted !== st.upto) { st.upto = d.compacted; st.key = rb.chatKey(); }
+    if (d.window) meter(d);
     showNotice(d);
   });
 
@@ -231,6 +278,7 @@
         LS.set(snoozeKey(key), null);
         rb.renderChat();
         showUndo();
+        locate(true);  // the header's size bar and button follow
         if (question) rb.sendChat(question, opts);
         else toast('Compacted. Every message stays here; the AI is sent the summary from now on.', 'ok');
       } catch (e) { go.disabled = false; status.textContent = e.message; }
@@ -252,9 +300,18 @@
     });
     return el('div', { class: 'ls-row cmp-setting' },
       el('label', { class: 'ls-p', for: 'ls-compact-level' }, el('b', { text: 'Long conversations ' }),
-        'Long chats stay fast; near what the AI can hold, suggest compacting older messages (you review it first; at 90% it always asks).'),
+        'Long chats stay fast. You can compact one any time with the Compact button in the chat\u2019s header (its thin bar shows how much of what the AI can hold the chat uses). Near the limit, suggest it here (you review it first; at 90% it always asks).'),
       sel);
   }
 
-  window.__rbCompact = { dividerAt, divider, review, required, settingsRow, locate: () => locate(true), get state() { return { ...st }; }, get last() { return last; } };
+  // the header button, and Compact in the command palette
+  button();
+  const CMD = window.RB && window.RB.commands;
+  if (CMD) CMD.register({ id: 'chat.compact', title: 'Compact this conversation…', group: 'Research',
+    when: () => !!(st.canCompact && $('#chat') && !$('#chat').hidden),
+    aliases: ['compact', 'compress', 'summarise conversation', 'summarize chat', 'shorten chat', 'context', 'long chat'],
+    description: 'Older messages become a summary you review (keep any word for word); the AI is sent that instead. Every message stays on screen, and you can undo it until the next message.',
+    run: () => review({}) });
+
+  window.__rbCompact = { dividerAt, divider, review, required, settingsRow, locate: () => locate(true), button, get size() { return size; }, get state() { return { ...st }; }, get last() { return last; } };
 })();

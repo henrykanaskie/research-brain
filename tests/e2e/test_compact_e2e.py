@@ -167,3 +167,57 @@ def test_at_the_hard_limit_the_question_waits_for_your_choice(page, srv):
     expect(card).to_be_visible()
     card.get_by_role("button", name="Cancel").click()
     expect(page.locator("#chat-input")).to_have_value("Another one")
+
+
+def test_compact_any_time_from_the_header_with_its_size_bar(page, srv):
+    """Compacting doesn't wait for the limit: the chat header's Compact button is there in any conversation. It
+    explains itself while there's nothing to compact, opens the review once there is (the AI's draft, edit, keep
+    word for word), and its thin bar shows how much of what the AI can hold the conversation uses."""
+    btn = page.locator("#chat .ch-tools #btn-chat-compact")
+    expect(btn).to_be_visible()
+    page.wait_for_timeout(1000)  # the chat panel slides in
+    _conversation(page, 2)  # too short: the last 3 exchanges always stay in full
+    expect(btn).to_have_class(__import__("re").compile(r"\boff\b"))
+    expect(btn).to_have_attribute("title", __import__("re").compile("Nothing to compact yet"))
+    btn.click(force=True)  # aria-disabled (unavailable, for screen readers too); a click still says why
+    expect(page.locator(".toast", has_text="Nothing to compact yet")).to_be_visible()
+    expect(page.locator(".cmp-card")).to_have_count(0)
+
+    _conversation(page, 6)
+    expect(btn).not_to_have_class(__import__("re").compile(r"\boff\b"))
+    # the size bar: from the server's report for this conversation, then from each stream's report
+    expect(btn).to_have_attribute("title", __import__("re").compile(r"% of what .* can hold"))
+    _size(page, 100000)
+    assert page.evaluate("document.querySelector('#btn-chat-compact .cmp-fill').style.width") == "50%"
+    # the bar is drawn on the button, not along the bottom of the whole chat panel
+    assert page.evaluate("""() => { const b = document.querySelector('#btn-chat-compact').getBoundingClientRect(),
+      m = document.querySelector('#btn-chat-compact .cmp-meter').getBoundingClientRect();
+      return m.width > 0 && m.left >= b.left && m.right <= b.right && m.top >= b.top && m.bottom <= b.bottom; }""")
+    assert "50% of what" in btn.get_attribute("title")
+    _size(page, 160000)
+    expect(btn).to_have_class(__import__("re").compile(r"\bwarm\b"))  # past the suggestion point: the warning colour
+
+    btn.click()
+    card = page.locator(".cmp-card")
+    expect(card).to_be_visible()
+    summary = card.locator("textarea.cmp-summary")
+    expect(summary).not_to_have_value("")  # the AI's draft (the fake AI here)
+    summary.fill("- HEADER-SUMMARY: the ratio rises with voltage.")
+    card.locator(".cmp-msg input").first.check()  # keep the first message word for word
+    card.get_by_role("button", name="Compact", exact=True).click()
+    expect(card).to_have_count(0)
+    expect(page.locator("#chat-log .cmp-divider")).to_have_count(1)
+    expect(page.locator("#chat-log .msg")).to_have_count(12)  # every message stays on screen
+    expect(btn).to_have_class(__import__("re").compile(r"\boff\b"))  # nothing more to compact now
+    page.locator(".cmp-notice").get_by_role("button", name="Undo").click()
+    expect(page.locator("#chat-log .cmp-divider")).to_have_count(0)
+    expect(btn).not_to_have_class(__import__("re").compile(r"\boff\b"))
+    assert not page.errors
+
+
+def test_compact_is_in_the_command_palette(page, srv):
+    _conversation(page, 6)
+    page.wait_for_function("window.__rbCompact.state.canCompact")
+    assert page.evaluate("!!window.RB.commands.get('chat.compact')")
+    page.evaluate("window.RB.commands.run('chat.compact')")
+    expect(page.locator(".cmp-card")).to_be_visible()

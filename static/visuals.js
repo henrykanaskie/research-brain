@@ -74,14 +74,16 @@
   }
 
   let seq = 0, theme = '';
-  function setTheme(mm) {
-    const t = darkTheme() ? 'dark' : 'light';
+  function setTheme(mm, paper) {
+    // paper: the light colours whatever the app's theme, for a saved file (static/figexport.js): the dark drawing
+    // saved as it was shown had white words on a transparent file, invisible on a page or a slide
+    const t = paper ? 'paper' : darkTheme() ? 'dark' : 'light';
     if (t === theme) return;
     // the page's own colours; a plain system font, which mermaid measures and draws the same (a web font it
     // measured before it loaded cut labels short)
     const cs = getComputedStyle(document.documentElement);
     const dark = t === 'dark';
-    const v = (n, light, darkv) => cs.getPropertyValue(n).trim() || (dark ? darkv : light);
+    const v = (n, light, darkv) => (paper ? (n === '--sheet' ? '#FFFFFF' : light) : cs.getPropertyValue(n).trim() || (dark ? darkv : light));
     const ink = v('--ink', '#15181B', '#E5E6E1'), ink2 = v('--ink-2', '#61676C', '#969CA0'), sheet = v('--sheet', '#F7F7F4', '#171B1F');
     const ground = v('--ground', '#EEEFEB', '#121518'), rule = v('--rule', '#D5D7D1', '#2A2F34'), machine = v('--machine', '#4A6487', '#8DA3C4');
     const red = v('--red', '#BD3A2C', '#EC6A58'), ochre = v('--ochre', '#A8761E', '#D2A24C'), moss = v('--moss', '#5E7A3A', '#94B36B'),
@@ -123,9 +125,21 @@
 
   /** Draws mermaid source to SVG markup. Tries the source as written (with list-like labels made safe), then
    *  with common mistakes fixed; throws an Error whose message is mermaid's first line if neither parses. */
-  async function mermaidSvg(src) {
+  async function mermaidSvg(src, opts = {}) {
     const mm = await loadMermaid();
+    if (opts.light) {
+      // drawn in paper colours for a file, then the app's own theme is put back for the chat's drawings
+      setTheme(mm, true);
+      try { return await mermaidSvgIn(mm, src); } finally { setTheme(mm); }
+    }
     setTheme(mm);
+    return mermaidSvgIn(mm, src);
+  }
+  async function mermaidSvgIn(mm, src) {
+    // the style kept in the block (static/figedit.js, a %% rbStyle line): its fonts, colours and spacing go to mermaid
+    // as an init directive, its background and text edits onto the drawing
+    const FE = window.RBFigEdit, st = FE ? (FE.drawStyle ? FE.drawStyle(src, 'mermaid') : FE.styleIn(src, 'mermaid')) : null;
+    if (st) src = FE.bare(src, 'mermaid');
     let code = mermaidSafe(src, false);
     if (!(await valid(mm, code))) {
       const fixed = mermaidSafe(fixMermaid(src), false);
@@ -139,9 +153,10 @@
     // mermaid reads each label as Markdown and can't show a list or heading there: a label that starts like
     // "1. Fit", "- check" or "# Step" came out as "Unsupported markdown: list". Those starts are escaped
     // (mermaidSafe); if that error still shows in the drawing, draw it again with the markers left out.
+    if (st) code = FE.mermaidSource(code, st);
     let svg = await render(mm, code);
     if (/Unsupported markdown/i.test(svg)) svg = await render(mm, mermaidSafe(code, true));
-    return svg;
+    return st ? FE.finishSvg(svg, st) : svg;
   }
   function mermaidSafe(src, strip) {
     const START = String.raw`(^|[\[("'|{]|\n|<br\s*/?>)([ \t]*)`;
@@ -225,8 +240,11 @@
     const code = el('pre', { class: 'md-visual-code', hidden: true }, el('code', { text: src }));
     const show = el('button', { class: 'btn btn-text btn-sm', type: 'button', text: 'Show code',
       onclick: () => { code.hidden = !code.hidden; show.textContent = code.hidden ? 'Show code' : 'Hide code'; } });
-    const save = el('button', { class: 'btn btn-text btn-sm', type: 'button', text: 'Save image', onclick: () => {
-      const svg = fig.querySelector('svg') ? fig.querySelector('svg').outerHTML : kind === 'svg' ? src : '';
+    const save = el('button', { class: 'btn btn-text btn-sm', type: 'button', text: 'Save image', onclick: async () => {
+      // a file that looks the same anywhere, in paper colours (static/figexport.js); the drawing as shown if that fails
+      let svg = '';
+      try { if (window.RBFigExport) svg = await window.RBFigExport.figureSvg(kind, code.textContent.trim() || src, fig); } catch { /* below */ }
+      if (!svg) svg = fig.querySelector('svg') ? fig.querySelector('svg').outerHTML : kind === 'svg' ? (window.RBFigEdit ? window.RBFigEdit.svgSource(src) : src) : '';
       if (!svg) return;
       const name = kind === 'svg' ? 'figure.svg' : 'diagram.svg';
       // through the server (static/blocks.js saveFile): the Mac window doesn't save blob: links
@@ -237,14 +255,38 @@
     } });
     const box = el('div', { class: 'md-visual md-visual-' + kind }, fig, el('div', { class: 'md-visual-tools' }, show, save), code);
     makeFigure(fig, { code, show, save });
+    // Edit figure (static/figedit.js): its look, text and size, for charts, diagrams, mermaid and SVG figures
+    if (window.RBFigEdit) window.RBFigEdit.attach(box, kind);
+    // Style (static/looks.js): Presentation, Paper, Minimal or Expressive for this one, or for everything
+    if (window.RBLooks) window.RBLooks.attach(box, kind);
     return box;
+  }
+
+  /** mermaid fits its drawing to the chat's width however wide it is: a sequence of five actors came out with 4 px
+   *  words. Shrunk no further than its smallest words stay readable (10 px); past that it keeps that size and the
+   *  figure scrolls sideways, from its left edge. */
+  function readableMermaid(fig) {
+    const svg = fig.querySelector('svg');
+    const vb = svg && svg.viewBox && svg.viewBox.baseVal;
+    if (!vb || !vb.width || !fig.clientWidth) return;
+    let small = 14;
+    for (const t of svg.querySelectorAll('text')) {
+      const f = parseFloat(getComputedStyle(t).fontSize);
+      if (f && t.textContent.trim()) small = Math.min(small, f);
+    }
+    const scale = fig.clientWidth / vb.width, min = 10 / Math.max(small, 8);
+    if (scale >= min || min >= 1) return;
+    svg.style.maxWidth = 'none';
+    svg.style.width = Math.ceil(vb.width * min) + 'px';
+    svg.style.flex = '0 0 auto';
+    fig.style.justifyContent = 'flex-start';
   }
 
   const cache = new Map();  // theme + source -> {svg} | {err} | Promise
   function drawMermaid(pre, src) {
-    const key = (darkTheme() ? 'd' : 'l') + src;
+    const key = (darkTheme() ? 'd' : 'l') + (window.RBLooks ? window.RBLooks.current() : '') + '\u0000' + src;  // the default look changes the drawing
     pre.replaceWith(visualBox('mermaid', src, (fig, t) => {
-      const ok = (svg) => { fig.innerHTML = svg; };
+      const ok = (svg) => { fig.innerHTML = svg; requestAnimationFrame(() => readableMermaid(fig)); };
       const fail = (e) => {
         fig.replaceChildren(el('div', { class: 'md-visual-err', title: (e && e.message) || '',
           text: 'Couldn’t draw this diagram: its code has a mistake. Here is the code instead.' }));
@@ -285,7 +327,9 @@
       }
       t.save.hidden = !spec.saveSvg;
       fig.appendChild(el('div', { class: 'md-visual-wait', text: `Drawing the ${spec.label}` }));
-      const attempt = (s) => Promise.resolve().then(() => spec.draw(s, { dark: darkTheme(), lang: spec.lang }));
+      // each figure is drawn in a task of its own (not a microtask of the redraw that placed it): an answer that
+      // finished with a chart and a diagram drew both, and the whole answer, in one long frame
+      const attempt = (s) => new Promise((r) => setTimeout(r, 0)).then(() => spec.draw(s, { dark: darkTheme(), lang: spec.lang }));
       const show = (node, s) => { t.src = s; fig.replaceChildren(node); t.code.firstChild.textContent = s; };
       const fail = (e) => {
         fig.replaceChildren(el('div', { class: 'md-visual-err', title: (e && e.message) || '',
@@ -302,6 +346,7 @@
       });
     });
     if (opts.cls) box.classList.add(opts.cls);
+    if (opts.orig) box._rbOrig = opts.orig;  // drawn from another block (a mermaid flowchart): edits are kept in that
     pre.replaceWith(box);
   }
 
@@ -318,9 +363,10 @@
       // a Mermaid flowchart, xychart or timeline is drawn by the app's own renderers (static/figures.js): one family
       // of figures, laid out properly, and a sloppy block still reads; anything else stays Mermaid's
       const conv = code.classList.contains('language-mermaid') && window.RBFigures && window.RBFigures.fromMermaid(src);
+      if (conv && window.RBFigEdit) conv.src = window.RBFigEdit.carry('mermaid', conv.lang, src, conv.src);
       const cspec = conv && B() && B().get(conv.lang);
       if (cspec) {
-        drawRegistered(pre, cspec, conv.src, { cls: 'md-visual-mermaid', fallback: (box) => {
+        drawRegistered(pre, cspec, conv.src, { cls: 'md-visual-mermaid', orig: { lang: 'mermaid', src }, fallback: (box) => {
           const p2 = el('pre', {}, el('code', { class: 'language-mermaid', text: src }));
           box.replaceWith(p2);
           drawMermaid(p2, src);
@@ -330,7 +376,8 @@
       if (code.classList.contains('language-svg')) {
         if (!/^(<\?xml[^>]*>\s*)?<svg[\s>]/i.test(src)) continue;
         pre.replaceWith(visualBox('svg', src, (fig) => {
-          fig.appendChild(el('img', { src: 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(src), alt: 'Figure' }));
+          const shown = window.RBFigEdit ? window.RBFigEdit.svgSource(src) : src;
+          fig.appendChild(el('img', { src: 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(shown), alt: 'Figure' }));
         }));
         continue;
       }

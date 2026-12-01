@@ -1,0 +1,368 @@
+/* research_brain: the look of everything the app makes from an AI's blocks (window.RBLooks).
+ *
+ * One app-owned style for charts, diagrams, mermaid, interactive pages, slides and Python plots, the same whichever
+ * AI wrote them (app/looks.py has the list and the chat phrases):
+ *
+ *   Presentation  clean and professional: restrained colour, flat shapes, no glows, gradients or decorative icons
+ *                 (the default)
+ *   Paper         journal-like: white, thin rules, colour-blind-safe colours, serif text in pages
+ *   Minimal       greyscale and one accent colour
+ *   Expressive    the earlier, livelier look: tinted cards, shadows, icons, gradient washes
+ *
+ * Where it is set:
+ *   Settings > Creations       the default for everything (PUT /api/settings {look})
+ *   Style, under a creation    that one only, kept in its block: "rbStyle": {"look"} in a chart or diagram (with
+ *                              the Edit figure style, static/figedit.js), a "%% rbStyle" line in mermaid, a comment
+ *                              in a page, "look" in a slides outline. "Use for everything" makes it the default.
+ *   Saying so in the chat      "make it look more professional", "paper style from now on": POST /api/looks/detect
+ *                              (no AI), and the last answer's creations (or the default) restyle in place.
+ *
+ * What each look does: figures get a base style the Edit figure style builds on (drawStyle: a figure's own edits
+ * win over it), pages get CSS after the page kit (pageCSS), Python plots get matplotlib settings (mplLook), slides a
+ * theme within the look (the server: app/slides_design.py theme_for).
+ */
+(() => {
+  'use strict';
+  const IDS = ['presentation', 'paper', 'minimal', 'expressive'];
+  const DEFAULT = 'presentation';
+  const LOOKS = {
+    presentation: { name: 'Presentation', about: 'Clean and professional: restrained colour, flat shapes, no decoration',
+      fig: { flat: true, icons: false, radius: 6, emph: 'quiet' } },
+    paper: { name: 'Paper', about: 'Journal-like: white, thin rules, colour-blind-safe colours, serif text',
+      fig: { flat: true, icons: false, radius: 2, emph: 'quiet', palette: 'print', grid: 'none', frame: 'L', fillMode: 'outline' } },
+    minimal: { name: 'Minimal', about: 'Greyscale with one accent colour',
+      fig: { flat: true, icons: false, radius: 2, emph: 'quiet', palette: 'accent', ramp: 'greys', grid: 'none', frame: 'L', fillMode: 'outline' } },
+    expressive: { name: 'Expressive', about: 'Livelier: tinted cards, soft shadows, icons and gradient washes', fig: {} },
+  };
+  const valid = (x) => (IDS.includes(x) ? x : null);
+  const say = (msg, kind = 'ok') => { const rb = window.__rb; if (rb && rb.toast) rb.toast(msg, kind); };
+
+  // ------------------------------------------------------------------ the default look (Settings > Creations)
+  let cur = (() => { try { return valid(JSON.parse(localStorage.getItem('rb.look') || 'null')); } catch { return null; } })() || DEFAULT;
+  const changed = () => { try { window.dispatchEvent(new CustomEvent('rb:look-changed', { detail: { look: cur } })); } catch { /* old browser */ } };
+  function remember(l) { try { localStorage.setItem('rb.look', JSON.stringify(l)); } catch { /* private window */ } }
+  // the saved choice (another window or device may have changed it): a redraw only if it differs from the cached one
+  fetch('/api/settings').then((r) => (r.ok ? r.json() : null)).then((d) => {
+    const l = d && valid(d.look);
+    if (l && l !== cur) { cur = l; remember(l); changed(); }
+  }).catch(() => {});
+  const current = () => cur;
+  async function setDefault(l) {
+    l = valid(l);
+    if (!l) return false;
+    try {
+      const r = await fetch('/api/settings', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ look: l }) });
+      if (!r.ok) throw new Error('not saved');
+    } catch { say('The style could not be saved.', 'error'); return false; }
+    cur = l; remember(l); changed();
+    return true;
+  }
+
+  // ------------------------------------------------------------------ a creation's own look, kept in its block
+  const FE = () => window.RBFigEdit || null;
+  const FIGS = new Set(['chart', 'diagram', 'mermaid']);
+  const PAGE_NOTE = /<!--\s*rbStyle\s+(\{[\s\S]*?\})\s*-->/;
+  const parse = (s) => { try { return JSON.parse(s); } catch { return null; } };
+  const isObj = (x) => x && typeof x === 'object' && !Array.isArray(x);
+  const jsonOf = (src) => { const P = window.RBFigures; try { return P ? P.parseJSON(src, 'block') : JSON.parse(src); } catch { return null; } };
+  /** The look kept in a block, or null (it follows the default). */
+  function ownLook(lang, src) {
+    src = String(src || '');
+    if (FIGS.has(lang)) { const st = FE() ? FE().styleIn(lang === 'mermaid' ? src : src, lang === 'mermaid' ? 'mermaid' : undefined) : null; return st ? valid(st.look) : null; }
+    if (lang === 'page') {
+      const m = PAGE_NOTE.exec(src);
+      if (m) { const o = parse(m[1]); return o ? valid(o.look) : null; }
+      if (/^\s*\{/.test(src) && src.includes('rbStyle')) { const o = jsonOf(src); return isObj(o) && isObj(o.rbStyle) ? valid(o.rbStyle.look) : null; }
+      return null;
+    }
+    if (lang === 'slides') {
+      if (!/"(look|rbStyle)"/.test(src)) return null;
+      const o = jsonOf(src);
+      return isObj(o) ? valid(o.look) || (isObj(o.rbStyle) ? valid(o.rbStyle.look) : null) : null;
+    }
+    return null;
+  }
+  const lookOf = (lang, src) => ownLook(lang, src) || cur;
+  /** The block's text with this look kept in it (null: it follows the default again). */
+  function withLook(lang, src, look) {
+    src = String(src || '');
+    look = valid(look);
+    if (FIGS.has(lang)) {
+      const F = FE();
+      if (!F) return src;
+      const ml = lang === 'mermaid' ? 'mermaid' : undefined;
+      const st = { ...(F.styleIn(src, ml) || {}) };
+      delete st.look;
+      if (look) st.look = look;
+      return F.withStyle(lang, src, Object.keys(st).length ? st : null);
+    }
+    if (lang === 'page') {
+      if (/^\s*\{/.test(src)) {  // a page spec (JSON)
+        const o = jsonOf(src);
+        if (!isObj(o)) return src;
+        const rs = { ...(isObj(o.rbStyle) ? o.rbStyle : {}) };
+        delete rs.look;
+        if (look) rs.look = look;
+        delete o.rbStyle;
+        if (Object.keys(rs).length) o.rbStyle = rs;
+        return JSON.stringify(o, null, src.includes('\n') ? 2 : 0);
+      }
+      const bare = src.replace(/\s*<!--\s*rbStyle\s+\{[\s\S]*?\}\s*-->/, '');
+      if (!look) return bare;
+      const note = `<!-- rbStyle ${JSON.stringify({ look })} -->`;
+      const i = bare.search(/<\/html\s*>/i);
+      return i < 0 ? bare + '\n' + note : bare.slice(0, i) + note + '\n' + bare.slice(i);
+    }
+    if (lang === 'slides') {
+      const o = jsonOf(src);
+      if (!isObj(o)) return src;
+      delete o.look;
+      if (isObj(o.rbStyle)) { delete o.rbStyle.look; if (!Object.keys(o.rbStyle).length) delete o.rbStyle; }
+      if (look) o.look = look;
+      return JSON.stringify(o, null, src.includes('\n') ? 2 : 0);
+    }
+    return src;
+  }
+
+  // ------------------------------------------------------------------ what each look does
+  /** A figure's style for drawing: its look's base, then its own edits (Edit figure) over it; null when neither
+   *  changes anything (Expressive with no edits draws as before). */
+  function drawStyle(own) {
+    const l = (own && valid(own.look)) || cur;
+    const base = LOOKS[l].fig;
+    if (!own && !Object.keys(base).length) return null;
+    const st = { ...base, ...(own || {}) };
+    if (base.palette && own && own.palette === undefined && own.colors) st.palette = base.palette;
+    st.look = l;
+    return st;
+  }
+  /** CSS put after the page kit in a page's sealed frame (static/pages.js): the look's tokens and restraint. */
+  function pageCSS(l) {
+    l = valid(l) || cur;
+    if (l === 'expressive') return '';
+    const plain = ':root{--kit-shadow:none;--kit-shadow-lg:0 1px 2px rgba(15,20,25,.10);--kit-ease:ease}'
+      // the hero is a plain heading block, the kicker a quiet label (no gradient wash, no tracked capitals)
+      + '.hero{background:none!important;background-image:none!important;border:0;border-bottom:1px solid var(--kit-rule);border-radius:0!important;padding:0 0 var(--s4)!important;box-shadow:none!important}'
+      + '.kicker,.eyebrow{text-transform:none!important;letter-spacing:0!important;font-weight:500!important;font-size:13px!important;color:var(--kit-muted)!important}'
+      + 'h1{font-weight:650;letter-spacing:-.01em}'
+      + '.card,.stat,rb-stat,.figure,.chart{box-shadow:none!important;animation:none!important}'
+      + '.card:hover,.stat:hover,rb-stat:hover{transform:none!important;box-shadow:none!important}'
+      + '*,*::before,*::after{text-shadow:none!important}'
+      + 'body{background-image:none!important}'
+      + '[class*="glow"],[class*="neon"]{box-shadow:none!important;filter:none!important}'
+      + 'button,.btn{border-radius:6px}';
+    const tok = {
+      presentation: ':root{--kit-r:8px;--kit-r-sm:6px;--kit-r-lg:10px}',
+      paper: ':root{--kit-r:2px;--kit-r-sm:2px;--kit-r-lg:2px;--kit-bg:#FFFFFF;--kit-fg:#111111;--kit-card:#FFFFFF;--kit-surface:#F7F7F7;--kit-surface-2:#EFEFEF;'
+        + '--kit-tint:#F4F4F4;--kit-accent:#1F4E79;--kit-font:"Iowan Old Style","Palatino Linotype",Palatino,"Book Antiqua",Georgia,serif;'
+        + '--c1:#0072B2;--c2:#D55E00;--c3:#009E73;--c4:#CC79A7;--c5:#E69F00;--c6:#56B4E9;--c7:#000000;--c8:#7F7F7F}'
+        + ':root[data-kit-dark],:root:where(.dark){--kit-bg:#FFFFFF;--kit-fg:#111111;--kit-card:#FFFFFF}'
+        + 'html,body{background:#FFFFFF!important;color:#111111}'
+        + '.card,.stat,rb-stat,.figure,.chart,.panel{border-radius:2px!important;background:#FFFFFF!important}'
+        + 'h1,h2,h3{font-family:var(--kit-font)}',
+      minimal: ':root{--kit-r:3px;--kit-r-sm:3px;--kit-r-lg:3px;--kit-accent:#1F4E79;'
+        + '--c1:#1F4E79;--c2:#4D4D4D;--c3:#8C8C8C;--c4:#BDBDBD;--c5:#262626;--c6:#A6A6A6;--c7:#595959;--c8:#D0D0D0}'
+        + ':root[data-kit-dark],:root:where(.dark){--c1:#8DB3DA;--c2:#C8C8C8;--c3:#8C8C8C;--c4:#5E5E5E;--c5:#E6E6E6;--c6:#707070;--c7:#B0B0B0;--c8:#404040}'
+        + '.card,.stat,rb-stat,.figure,.chart,.panel{border-radius:3px!important}',
+    };
+    return plain + tok[l];
+  }
+  /** matplotlib settings for Python plots (static/runcode/worker.js), or null for matplotlib's own. */
+  function mplLook(l) {
+    l = valid(l) || cur;
+    const quiet = { 'axes.spines.top': false, 'axes.spines.right': false, 'axes.grid': false, 'legend.frameon': false,
+      'axes.linewidth': 0.8, 'lines.linewidth': 1.6, 'font.size': 10, 'axes.titlesize': 11, 'axes.titleweight': 'normal',
+      'figure.facecolor': 'white', 'axes.facecolor': 'white', 'savefig.facecolor': 'white' };
+    if (l === 'presentation') return { ...quiet, cycle: ['#3E6FA8', '#D8763A', '#3D9673', '#C24D5E', '#7D63B3', '#BF9A2D', '#2E8EA6', '#85857C'] };
+    if (l === 'paper') return { ...quiet, 'font.size': 9, 'axes.titlesize': 9, 'lines.linewidth': 1.2, 'font.family': 'serif',
+      cycle: ['#0072B2', '#D55E00', '#009E73', '#CC79A7', '#E69F00', '#56B4E9', '#000000'] };
+    if (l === 'minimal') return { ...quiet, cycle: ['#1F4E79', '#4D4D4D', '#8C8C8C', '#BDBDBD', '#262626'], 'image.cmap': 'Greys' };
+    return null;
+  }
+
+  // ------------------------------------------------------------------ redrawing in place
+  const RESTYLABLE = new Set(['chart', 'diagram', 'mermaid', 'page', 'slides']);
+  /** Keep a creation's new text in the answer (static/app.js on rb:block-repaired) and draw it again in place. */
+  function replaceBlock(box, lang, src, next) {
+    if (next === src) return;
+    if (window.RBBlocks) window.RBBlocks.repaired(lang, src, next);
+    const pre = document.createElement('pre'), c = document.createElement('code');
+    c.className = 'language-' + lang; c.textContent = next; pre.append(c);
+    const parent = box.parentElement;
+    box.replaceWith(pre);
+    if (window.RBVisuals && parent) window.RBVisuals.draw(parent);
+  }
+  /** The block a box shows: {lang, src} (a mermaid flowchart the app drew as a diagram: the mermaid it came from). */
+  function blockOf(box, kind) {
+    const orig = box._rbOrig;
+    if (orig) return { lang: orig.lang, src: orig.src };
+    const code = box.querySelector('.md-visual-code code');
+    return { lang: kind, src: code ? code.textContent.trim() : '' };
+  }
+
+  // ------------------------------------------------------------------ Style, under each creation
+  let menu = null;
+  function closeMenu() { if (menu) { menu.remove(); menu = null; document.removeEventListener('mousedown', outside, true); document.removeEventListener('keydown', onKey, true); } }
+  function outside(e) { if (menu && !menu.contains(e.target) && !(e.target.closest && e.target.closest('.lk-btn'))) closeMenu(); }
+  function onKey(e) {
+    if (!menu) return;
+    const items = [...menu.querySelectorAll('[role="menuitemradio"],[role="menuitem"]')];
+    const i = items.indexOf(document.activeElement);
+    if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); const b = menu._btn; closeMenu(); if (b) b.focus(); }
+    else if (e.key === 'ArrowDown') { e.preventDefault(); items[(i + 1) % items.length].focus(); }
+    else if (e.key === 'ArrowUp') { e.preventDefault(); items[(i - 1 + items.length) % items.length].focus(); }
+  }
+  function el(tag, attrs, ...kids) {
+    const n = document.createElement(tag);
+    for (const [k, v] of Object.entries(attrs || {})) {
+      if (v == null || v === false) continue;
+      if (k === 'text') n.textContent = v;
+      else if (k.startsWith('on') && typeof v === 'function') n.addEventListener(k.slice(2), v);
+      else n.setAttribute(k, v === true ? '' : v);
+    }
+    for (const c of kids) if (c != null) n.append(c);
+    return n;
+  }
+  function openMenu(btn, box, kind) {
+    if (menu && menu._btn === btn) { closeMenu(); return; }
+    closeMenu();
+    injectCSS();
+    const { lang, src } = blockOf(box, kind);
+    const own = ownLook(lang, src);
+    const pick = (l) => { closeMenu(); replaceBlock(box, lang, src, withLook(lang, src, l)); say(l ? `This one is in the ${LOOKS[l].name} style` : `This one follows your default style (${LOOKS[cur].name})`); };
+    const item = (l) => el('button', { type: 'button', role: 'menuitemradio', class: 'lk-item', 'aria-checked': String((own || null) === l), 'data-look': l || 'default',
+      onclick: () => pick(l) },
+    el('span', { class: 'lk-check', 'aria-hidden': 'true', text: (own || null) === l ? '✓' : '' }),
+    el('span', { class: 'lk-txt' }, el('b', { text: l ? LOOKS[l].name : `Default (${LOOKS[cur].name})` }), el('small', { text: l ? LOOKS[l].about : 'Follows Settings › Creations' })));
+    menu = el('div', { class: 'lk-menu', role: 'menu', 'aria-label': 'Style of this creation' },
+      item(null), ...IDS.map(item),
+      el('div', { class: 'lk-sep', role: 'separator' }),
+      el('button', { type: 'button', role: 'menuitem', class: 'lk-item lk-all', onclick: async () => {
+        const l = own || cur;
+        closeMenu();
+        if (await setDefault(l)) say(`${LOOKS[l].name} is now the style for everything the app makes`);
+      } }, el('span', { class: 'lk-check', 'aria-hidden': 'true' }), el('span', { class: 'lk-txt' }, el('b', { text: 'Use this style for everything' }),
+        el('small', { text: 'Makes it the default in Settings › Creations' }))));
+    menu._btn = btn;
+    document.body.append(menu);
+    const r = btn.getBoundingClientRect(), mw = Math.min(300, window.innerWidth - 16);
+    menu.style.width = mw + 'px';
+    menu.style.left = Math.max(8, Math.min(window.innerWidth - mw - 8, r.right - mw)) + 'px';
+    const h = menu.offsetHeight;
+    menu.style.top = (r.bottom + 4 + h > window.innerHeight - 8 ? Math.max(8, r.top - 4 - h) : r.bottom + 4) + 'px';
+    document.addEventListener('mousedown', outside, true);
+    document.addEventListener('keydown', onKey, true);
+    const first = menu.querySelector('[aria-checked="true"]') || menu.querySelector('.lk-item');
+    if (first) first.focus();
+  }
+  /** A Style button for a creation's box (static/visuals.js visualBox). */
+  function attach(box, kind) {
+    if (!RESTYLABLE.has(kind) || !box || box.querySelector('.lk-btn')) return;
+    const tools = box.querySelector('.md-visual-tools');
+    if (!tools) return;
+    const btn = el('button', { type: 'button', class: 'btn btn-text btn-sm lk-btn', text: 'Style', 'aria-haspopup': 'menu',
+      title: 'The look of this creation: Presentation, Paper, Minimal or Expressive (or set the default for everything)' });
+    btn.addEventListener('click', () => openMenu(btn, box, kind));
+    tools.insertBefore(btn, tools.firstChild);
+  }
+
+  // ------------------------------------------------------------------ saying so in the chat
+  // a cheap check first, so an ordinary question never waits for the server
+  const MAYBE = /\b(professional|subtle|subtler|flashy|futuristic|journal|paper|publication|print|presentation|talk|minimal|monochrome|black|gr[ae]yscale|colou?rful|colou?rs?|vibrant|expressive|playful|style|look|plain|clean|cleaner|sober|restrained|understated|tone|neon|glow|gradients?|ai|fancy|busy|elegant|polished|corporate|thesis|manuscript|camera)\b/i;
+  const FENCE = /```[ \t]*([\w.+-]+)[^\n]*\n([\s\S]*?)\n```/g;
+  function lastCreations() {
+    const S = window.__rb && window.__rb.S;
+    const chat = (S && S.chat) || [];
+    for (let i = chat.length - 1; i >= 0; i--) {
+      const m = chat[i];
+      if (m.role !== 'assistant' || typeof m.content !== 'string' || m.pending) continue;
+      const blocks = [];
+      for (const x of m.content.matchAll(FENCE)) if (RESTYLABLE.has(x[1].toLowerCase())) blocks.push({ lang: x[1].toLowerCase(), src: x[2] });
+      if (blocks.length) return blocks;
+    }
+    return [];
+  }
+  /** "make it look more professional": true when the message only asked for a look and it was applied here (no
+   *  AI). The creations in the last answer that has some take it, or everything ("from now on"). */
+  async function fromChat(text) {
+    if (!MAYBE.test(text || '')) return false;
+    let ask = null;
+    try {
+      const r = await fetch('/api/looks/detect', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text: String(text).slice(0, 400) }) });
+      ask = r.ok ? await r.json() : null;
+    } catch { return false; }
+    const l = ask && valid(ask.look);
+    if (!l) return false;
+    if (ask.scope === 'all') {
+      if (!(await setDefault(l))) return false;
+      say(`Done: everything the app makes now uses the ${LOOKS[l].name} style (no AI needed). Change it in Settings › Creations.`);
+      return true;
+    }
+    const blocks = lastCreations();
+    if (!blocks.length) return false;  // nothing made yet: the AI hears it (and the style line it is given)
+    for (const b of blocks) {
+      const next = withLook(b.lang, b.src, l);
+      if (next !== b.src && window.RBBlocks) window.RBBlocks.repaired(b.lang, b.src, next);
+    }
+    changed();  // the chat draws the answer again with the blocks' new text
+    const what = blocks.length === 1 ? 'it' : `the ${blocks.length} things in the last answer`;
+    say(`Restyled ${what} in the ${LOOKS[l].name} style (no AI needed). Use Style under a creation to change one, or say “from now on” to make it the default.`);
+    return true;
+  }
+
+  // ------------------------------------------------------------------ Settings › Creations
+  function settingsSection(sayIt) {
+    injectCSS();
+    const sec = el('section', { class: 'ls-sec', id: 'ls-creations' },
+      el('div', { class: 'ls-h', text: 'Style of what the app makes' }),
+      el('p', { class: 'ls-p', text: 'Charts, diagrams, interactive pages, slides and Python plots use this style, whichever AI made them. Style under any of them changes that one; you can also just say “make it look more professional” or “paper style from now on” in the chat.' }));
+    const list = el('div', { class: 'lk-cards', role: 'radiogroup', 'aria-label': 'Style of what the app makes' });
+    const paint = () => { for (const b of list.children) b.setAttribute('aria-checked', String(b.dataset.look === cur)); };
+    for (const l of IDS) {
+      list.append(el('button', { type: 'button', role: 'radio', class: 'lk-card', 'data-look': l, 'aria-checked': String(l === cur),
+        onclick: async () => { if (await setDefault(l)) { paint(); if (sayIt) sayIt(`Saved: ${LOOKS[l].name}`); } } },
+      swatch(l), el('b', { text: LOOKS[l].name + (l === DEFAULT ? ' (recommended)' : '') }), el('small', { text: LOOKS[l].about })));
+    }
+    sec.append(list);
+    window.addEventListener('rb:look-changed', paint);
+    return sec;
+  }
+  /** A tiny picture of the look: three bars and a line in its colours and corners. */
+  function swatch(l) {
+    const c = { presentation: ['#3E6FA8', '#D8763A', '#3D9673'], paper: ['#0072B2', '#D55E00', '#009E73'], minimal: ['#1F4E79', '#8C8C8C', '#BDBDBD'], expressive: ['#3E6FA8', '#D8763A', '#C24D5E'] }[l];
+    const r = { presentation: 2, paper: 0, minimal: 0, expressive: 4 }[l];
+    const bg = l === 'expressive' ? 'url(#lkg)' : '#FFFFFF';
+    const svg = `<svg viewBox="0 0 96 48" width="96" height="48" aria-hidden="true"><defs><linearGradient id="lkg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#EEF2FB"/><stop offset="1" stop-color="#FBEFE6"/></linearGradient></defs>`
+      + `<rect x=".5" y=".5" width="95" height="47" rx="${l === 'expressive' ? 8 : 2}" fill="${bg}" stroke="#D5D7D1"/>`
+      + c.map((col, i) => `<rect x="${14 + i * 24}" y="${36 - (i + 1) * 8}" width="16" height="${(i + 1) * 8}" rx="${r}" fill="${col}"/>`).join('')
+      + `<path d="M10 14 L36 20 L60 10 L86 16" fill="none" stroke="${l === 'minimal' ? '#262626' : c[0]}" stroke-width="1.4"/></svg>`;
+    const s = el('span', { class: 'lk-sw' });
+    s.innerHTML = svg;
+    return s;
+  }
+
+  let cssDone = false;
+  function injectCSS() {
+    if (cssDone) return;
+    cssDone = true;
+    const s = document.createElement('style');
+    s.textContent = `
+.lk-menu{position:fixed;z-index:3200;background:var(--sheet,#F7F7F4);color:var(--ink,#15181B);border:1px solid var(--rule,#D5D7D1);border-radius:8px;box-shadow:0 8px 28px rgba(0,0,0,.16);padding:4px;font:13px/1.35 var(--sans,system-ui,sans-serif)}
+.lk-item{all:unset;box-sizing:border-box;display:flex;gap:8px;align-items:flex-start;width:100%;padding:7px 8px;border-radius:5px;cursor:pointer}
+.lk-item:hover,.lk-item:focus-visible{background:color-mix(in srgb,var(--ink,#15181B) 7%,transparent)}
+.lk-check{width:14px;flex:none;color:var(--ink-2,#61676C)}
+.lk-txt{display:flex;flex-direction:column;min-width:0}
+.lk-txt small{color:var(--ink-2,#61676C);font-size:12px}
+.lk-sep{height:1px;background:var(--rule,#D5D7D1);margin:4px 2px}
+.lk-cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:8px;margin-top:8px}
+.lk-card{all:unset;box-sizing:border-box;display:flex;flex-direction:column;gap:4px;padding:10px;border:1px solid var(--rule,#D5D7D1);border-radius:6px;cursor:pointer;font:13px/1.35 var(--sans,system-ui,sans-serif);color:var(--ink,#15181B)}
+.lk-card small{color:var(--ink-2,#61676C);font-size:12px}
+.lk-card[aria-checked="true"]{border-color:var(--ink,#15181B);box-shadow:inset 0 0 0 1px var(--ink,#15181B)}
+.lk-card:focus-visible{outline:2px solid color-mix(in srgb,var(--ink,#15181B) 40%,transparent);outline-offset:2px}
+.lk-sw svg{display:block}`;
+    document.head.appendChild(s);
+  }
+
+  window.RBLooks = { IDS, LOOKS, DEFAULT, current, setDefault, ownLook, lookOf, withLook, drawStyle, pageCSS, mplLook,
+    attach, fromChat, settingsSection, lastCreations };
+})();

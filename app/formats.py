@@ -57,7 +57,23 @@ def prompt(tier: str = "rich") -> str:
             row += f"\n```{f['lang']}\n{example.strip()}\n```"
         rows.append(row)
     return ("\n\nMORE THINGS THE APP CAN MAKE FROM A BLOCK YOU WRITE (it draws and checks them; use one only when it "
-            "clearly helps or the user asks):\n" + "\n".join(rows))
+            "clearly helps or the user asks):\n" + "\n".join(rows) + STYLE_RULE + _look_line())
+
+
+def _look_line() -> str:
+    """The user's style for creations (app/looks.py), so pages, slides and colours the AI picks fit it."""
+    try:
+        from . import looks
+        return looks.prompt()
+    except Exception:  # a style line is never worth a failed answer
+        return ""
+
+
+# The user styles figures in the app's figure editor; the style lives in the block itself. A follow-up that
+# rewrites the figure must carry it over, or the user's journal size, fonts and colours are silently lost.
+STYLE_RULE = ("\nWhen you rewrite a figure from earlier in the chat, copy its \"rbStyle\" object (or a mermaid "
+              "block's last line starting \"%% rbStyle\", or an SVG's rbStyle comment) unchanged into the new block, "
+              "unless the user asks to change that style.")
 
 
 _FENCE = re.compile(r"```[ \t]*([\w.+-]*)[^\n]*\n(.*?)\n```", re.S)
@@ -342,7 +358,8 @@ SLIDES_EXAMPLE_LITE = (
     '"Efficiency up from 51.2% to 54.8%", "Thrust unchanged at 82 mN"], "notes": "The main result."}]}')
 register(
     "slides",
-    "When the user asks for slides, a talk or a presentation.",
+    "ONLY when the note after the question says the user picked Slides in the app's Make menu (a deck costs a lot "
+    "of their AI usage). Never otherwise, even when they mention slides, a talk or a presentation.",
     SLIDES_RICH,
     SLIDES_EXAMPLE_RICH,
     tiers={"rich": {"how": SLIDES_RICH, "example": SLIDES_EXAMPLE_RICH},

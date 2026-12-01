@@ -123,6 +123,9 @@
     for (const k of ['d3', 'three', 'chart']) if (libs.has(k)) parts.push(text(KIT[k]).then(inlineScript));
     parts.push(text(KIT.kit).then(inlineScript));
     if (spec) parts.push(text(KIT.spec).then(inlineScript));
+    // the page's style (static/looks.js: its own, else the default): after the kit, so its tokens win
+    const LK = window.RBLooks, lookCss = LK ? LK.pageCSS(LK.lookOf('page', src)) : '';
+    if (lookCss) parts.push(Promise.resolve(inlineStyle(lookCss)));
     const kit = (await Promise.all(parts)).join('');
     return { html, kit };
   }

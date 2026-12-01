@@ -192,7 +192,9 @@
       if (run.stopped) return;
       run.t0 = performance.now();
       run.timer = setTimeout(() => stop(`Stopped: it ran longer than ${RUN_LIMIT_MS / 1000} s.`), RUN_LIMIT_MS);
-      f.contentWindow.postMessage({ type: 'run', id: run.id, code }, '*');
+      // the default style of what the app makes (static/looks.js): matplotlib settings for this run's plots
+      const look = window.RBLooks ? window.RBLooks.mplLook() : null;
+      f.contentWindow.postMessage({ type: 'run', id: run.id, code, ...(look ? { look } : {}) }, '*');
     } catch (e) {
       if (!run.stopped) finish(run, false, (e && e.message) || String(e));
     }

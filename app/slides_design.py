@@ -129,8 +129,14 @@ _DECK_KINDS = (  # the first that matches wins: the more specific kinds come fir
 
 
 def theme_for(outline: dict | None) -> str:
-    """The built-in theme for this kind of deck (see _DECK_KINDS); Lab when nothing says."""
+    """The built-in theme for this kind of deck (see _DECK_KINDS; Lab when nothing says), within the deck's look
+    (its own, else Settings > Creations: app/looks.py): Paper and Minimal decks are never Gradient or Chalk."""
+    from . import looks
     o = outline or {}
+    return looks.slide_theme(o.get("look") or looks.current(), _theme_for_kind(o))
+
+
+def _theme_for_kind(o: dict) -> str:
     slides = o.get("slides") or []
     text = " ".join(str(x) for x in [o.get("title"), o.get("subtitle"), o.get("kind"), o.get("for")] if x)
     if slides and isinstance(slides[0], dict):
@@ -142,8 +148,11 @@ def theme_for(outline: dict | None) -> str:
 
 
 def theme_reason(outline: dict | None) -> str:
-    """What kind of deck theme_for saw ("a talk"), '' when nothing said and Lab is just the default."""
+    """What kind of deck theme_for saw ("a talk"), '' when nothing said and Lab is just the default; "your Paper
+    style" when the look (app/looks.py) chose instead."""
     o = outline or {}
+    if theme_for(o) != _theme_for_kind(o):
+        return "your style"  # the look of creations (app/looks.py) chose it: "Nature, chosen for your style"
     slides = o.get("slides") or []
     text = " ".join(str(x) for x in [o.get("title"), o.get("subtitle"), o.get("kind"), o.get("for")] if x)
     if slides and isinstance(slides[0], dict):

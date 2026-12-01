@@ -2,8 +2,9 @@
  * added their controls (app.js, research.js, voice.js, latex-editor.js):
  *   header    the title, then one row of matching icon buttons: Past chats, New chat, Memory, Continue on
  *             your phone, Close (each keeps its id, title and what it does)
- *   composer  one rounded box: the question on top; under it Quick/Research and Symbols on the left, and the
- *             mic, voice mode and a round send button on the right
+ *   composer  one rounded box: the question on top; under it attach, Symbols and Make on the left (a narrow chat
+ *             folds attach and Symbols behind "+"), and the answer mode (one button with a menu: Quick,
+ *             Research, Novelty), mic, voice mode and a round send button on the right
  * Only moves and dresses existing elements; their handlers stay where they were written. Styles: style.css,
  * "Chat makeover".
  */
@@ -58,11 +59,15 @@
     const right = document.createElement('div'); right.className = 'cmp-right';
     const mode = $('.rs-mode', form);
     const seg = mode && $('.rs-seg', mode);
-    if (seg) left.appendChild(seg);
-    const symbols = $('.le-tools', row); if (symbols) left.appendChild(symbols);
+    // attach and Symbols sit together; a narrow chat folds them behind one "+" (fitBar below)
+    const plus = document.createElement('span'); plus.className = 'cmp-plus';
+    left.appendChild(plus);
+    const symbols = $('.le-tools', row); if (symbols) plus.appendChild(symbols);
     // Symbols as an icon (it was squeezed to "S…" once the paperclip joined the bar); its name stays for screen readers
     const symBtn = symbols && $('.le-sym-btn', symbols);
     if (symBtn) { symBtn.classList.add('cmp-sym'); symBtn.setAttribute('aria-label', 'Symbols'); if (!symBtn.title) symBtn.title = 'Symbols: Greek letters, operators and math'; }
+    const modeWrap = seg && document.createElement('span');
+    if (seg) { modeWrap.className = 'cmp-mode-wrap'; right.appendChild(modeWrap); }
     for (const id of ['#btn-chat-mic', '#btn-chat-voice', '#btn-chat-send']) { const b = $(id, form); if (b) right.appendChild(b); }
     const send = $('#btn-chat-send', right);
     if (send) {
@@ -72,6 +77,9 @@
       send.innerHTML = ICON.send;
     }
     bar.append(left, right);
+    if (seg) dressMode(seg, modeWrap);
+    dressPlus(plus, symBtn);
+    fitBar(bar, left, right);
     const preview = $('#chat-preview', form);
     box.append(ta, bar);
     row.replaceWith(box);
@@ -83,4 +91,124 @@
     box.addEventListener('mousedown', (e) => { if (e.target === box || e.target === bar || e.target === left || e.target === right) { e.preventDefault(); ta.focus(); } });
   }
   chat.classList.add('chat-v2');
+
+  // ---- small menus that open above the bar (the mode and the "+"), with arrow keys, Esc and click-away
+  function popMenu(btn, menu, items) {
+    btn.setAttribute('aria-haspopup', 'true');
+    btn.setAttribute('aria-expanded', 'false');
+    menu.hidden = true;
+    const open = () => !menu.hidden;
+    const close = (refocus) => {
+      if (menu.hidden) return;
+      menu.hidden = true; btn.setAttribute('aria-expanded', 'false');
+      if (refocus) btn.focus();
+    };
+    const show = () => {
+      for (const m of document.querySelectorAll('.cmp-pop')) if (m !== menu && !m.hidden) m.__close();
+      menu.hidden = false; btn.setAttribute('aria-expanded', 'true');
+      const list = items();
+      const on = list.find((b) => b.getAttribute('aria-pressed') === 'true') || list[0];
+      if (on) on.focus({ preventScroll: true });
+    };
+    menu.__close = close;
+    btn.addEventListener('mousedown', (e) => e.preventDefault());  // keep the question focused
+    btn.addEventListener('click', () => (open() ? close() : show()));
+    btn.addEventListener('keydown', (e) => { if (e.key === 'ArrowUp' || e.key === 'ArrowDown') { e.preventDefault(); show(); } });
+    menu.addEventListener('keydown', (e) => {
+      const list = items(), i = list.indexOf(document.activeElement), n = list.length;
+      if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+        e.preventDefault();
+        list[i < 0 ? 0 : (i + (e.key === 'ArrowDown' ? 1 : n - 1)) % n].focus();
+      } else if (e.key === 'Home' || e.key === 'End') { e.preventDefault(); list[e.key === 'Home' ? 0 : n - 1].focus(); }
+      else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); close(true); }
+      else if (e.key === 'Tab') close();
+    });
+    document.addEventListener('pointerdown', (e) => { if (open() && !menu.contains(e.target) && !btn.contains(e.target)) close(); }, true);
+    const C = window.RB && window.RB.commands;
+    if (C && C.layer) C.layer({ id: `composer-${menu.dataset.menu}`, order: 91, isOpen: open, close: () => close(true) });
+    return { close };
+  }
+
+  // the answer mode (Quick / Research / Novelty, static/research.js) as one button showing the current mode; its
+  // menu is the original row of buttons (same handlers, aria-pressed), each with a line about what it does
+  function dressMode(seg, wrap) {
+    const btn = document.createElement('button');
+    btn.type = 'button'; btn.className = 'cmp-mode'; btn.id = 'btn-chat-mode';
+    btn.innerHTML = '<span class="cmp-mode-lbl"></span><svg class="cmp-chev" width="10" height="10" viewBox="0 0 10 10" aria-hidden="true"><path d="M2.5 6.2 5 3.7l2.5 2.5" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+    const menu = document.createElement('div');
+    menu.className = 'cmp-pop cmp-mode-menu'; menu.dataset.menu = 'mode';
+    const head = document.createElement('div'); head.className = 'cmp-pop-h'; head.textContent = 'Answer mode';
+    menu.append(head, seg);
+    wrap.append(btn, menu);
+    const ABOUT = { Quick: 'One answer from the most relevant passages', Research: 'Searches your library, opens pages, follows citations', Novelty: 'Checks an idea against published work' };
+    for (const b of seg.querySelectorAll('button')) {
+      const name = b.textContent.trim();
+      b.classList.add('cmp-mode-item');
+      if (ABOUT[name]) { const a = document.createElement('span'); a.className = 'cmp-mode-about'; a.setAttribute('aria-hidden', 'true'); a.textContent = ABOUT[name]; b.appendChild(a); }
+    }
+    const items = () => [...seg.querySelectorAll('button')];
+    const { close } = popMenu(btn, menu, items);
+    seg.addEventListener('click', (e) => { if (e.target.closest('button')) close(true); });
+    const paint = () => {
+      const on = items().find((b) => b.getAttribute('aria-pressed') === 'true') || items()[0];
+      const name = on ? on.firstChild.textContent.trim() : 'Quick';
+      btn.querySelector('.cmp-mode-lbl').textContent = name;
+      btn.setAttribute('aria-label', `Answer mode: ${name}`);
+      btn.title = on && on.title ? `${name}: ${on.title}` : 'Answer mode';
+      btn.classList.toggle('alt', name !== 'Quick');
+    };
+    new MutationObserver(paint).observe(seg, { attributes: true, subtree: true, attributeFilter: ['aria-pressed'] });
+    paint();
+  }
+
+  // "+": a narrow chat's attach and Symbols, as a two-item menu (the real buttons stay in place, invisible, so
+  // the Symbols palette still opens beside them)
+  function dressPlus(plus, symBtn) {
+    const btn = document.createElement('button');
+    btn.type = 'button'; btn.className = 'btn btn-icon cmp-plus-btn'; btn.id = 'btn-chat-plus';
+    btn.setAttribute('aria-label', 'Add images or symbols'); btn.title = 'Add images or symbols';
+    btn.innerHTML = svg('<path d="M10 4.5v11M4.5 10h11"/>', 17);
+    const menu = document.createElement('div');
+    menu.className = 'cmp-pop cmp-plus-menu'; menu.dataset.menu = 'plus'; menu.setAttribute('role', 'menu');
+    const item = (label, icon, run) => {
+      const it = document.createElement('button');
+      it.type = 'button'; it.className = 'cmp-pop-item'; it.setAttribute('role', 'menuitem');
+      it.innerHTML = `${icon}<span></span>`; it.lastChild.textContent = label;
+      it.addEventListener('mousedown', (e) => e.preventDefault());
+      it.addEventListener('click', () => { close(); run(); });
+      menu.appendChild(it);
+    };
+    item('Add images', '<svg width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15.5 9.6 9.9 15.2a3.6 3.6 0 0 1-5.1-5.1l6.4-6.4a2.4 2.4 0 0 1 3.4 3.4L8.2 13.5a1.2 1.2 0 0 1-1.7-1.7l5.6-5.6"/></svg>',
+      () => { const c = document.getElementById('btn-chat-image'); if (c) c.click(); });
+    if (symBtn) item('Symbols', '<span class="cmp-pop-sig" aria-hidden="true">Σ</span>', () => symBtn.click());
+    plus.append(btn, menu);
+    const { close } = popMenu(btn, menu, () => [...menu.querySelectorAll('.cmp-pop-item')]);
+  }
+
+  // fit the bar to the chat's width without cutting anything short: Make's label too when there is room; then without it;
+  // then attach and Symbols fold behind "+"; then the buttons tighten. Tried in that order after each width change.
+  function fitBar(bar, left, right) {
+    const LEVELS = ['cmp-roomy', '', 'cmp-fold', 'cmp-fold cmp-tight'];
+    let level = -1, raf = 0, lastW = -1;
+    const fits = () => {
+      const gap = parseFloat(getComputedStyle(bar).columnGap) || 0;
+      return left.scrollWidth + right.scrollWidth + gap <= bar.clientWidth + 0.5;
+    };
+    const set = (k) => { if (k === level) return; level = k; bar.classList.remove('cmp-roomy', 'cmp-fold', 'cmp-tight'); if (LEVELS[k]) bar.classList.add(...LEVELS[k].split(' ')); };
+    const fit = () => {
+      raf = 0;
+      if (!bar.isConnected || !bar.clientWidth) return;
+      const before = level;
+      let k = 0;
+      for (; k < LEVELS.length - 1; k++) { set(k); if (fits()) break; }
+      set(k);
+      bar.dataset.fit = String(k);
+      if (k !== before) for (const m of bar.querySelectorAll('.cmp-pop')) if (!m.hidden) m.__close();
+    };
+    const later = () => { if (!raf) raf = requestAnimationFrame(fit); };
+    // the bar's width changed, or a control's text did (Make's label, the mode's name)
+    new ResizeObserver((ents) => { const w = Math.round(ents[ents.length - 1].contentRect.width); if (w !== lastW) { lastW = w; later(); } }).observe(bar);
+    new MutationObserver(later).observe(bar, { childList: true, subtree: true, characterData: true });
+    later();
+  }
 })();

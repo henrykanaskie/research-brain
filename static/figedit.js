@@ -1,0 +1,1440 @@
+/* research_brain: Edit figure (window.RBFigEdit).
+ *
+ * Every figure an AI writes (```chart, ```diagram, ```mermaid, ```svg) gets an "Edit figure" button. It opens a
+ * panel with the figure on paper at the size it will print, and everything a paper or a talk needs changed:
+ *
+ *   Size     journal column widths (Nature/Science 89 and 183 mm, IEEE 3.5 and 7.16 in, APS 8.6 and 17.8 cm), a 16:9
+ *            slide, or your own size; the shape (aspect ratio); the smallest text at that size, in points
+ *   Text     font, sizes in points, colour, hide the title, and every word in the figure editable (titles, axis
+ *            titles, legend entries, labels, notes)
+ *   Colours  background (the app's, white, none or any colour, with its opacity), palettes made for papers
+ *            (Okabe-Ito and Tol for colour blindness, Viridis, greys), each series' own colour, a greyscale check
+ *   Marks    line width, markers and their size and shape, fill opacity, dashes and shapes per series (so a
+ *            figure reads in black and white), grid, axis frame, legend place
+ *   Layout   for diagrams: direction, spacing, edge routing, line weight, node fill, shadows
+ *   Export   SVG at its physical size, PNG at 150 to 1200 DPI (the DPI written into the file, so Word and LaTeX
+ *            place it at its size), PDF, and Copy as image
+ *
+ * Undo, Redo and Reset (back to what the AI wrote). Save keeps the style in the block itself, so it is saved
+ * with the answer, copied with it and works with any AI and on any computer:
+ *
+ *   ```chart / ```diagram   a "rbStyle" key in the JSON
+ *   ```mermaid              a last line "%% rbStyle {...}" (a mermaid comment)
+ *   ```svg                  a comment "<!-- rbStyle {...} -->" before </svg>
+ *
+ * The drawing code (static/figures.js, static/visuals.js) reads it there through the functions at the end of this
+ * file; a figure redone by Polish (static/harness.js) keeps it (carry).
+ */
+(() => {
+  'use strict';
+  const KEY = 'rbStyle';
+  const EDITABLE = new Set(['chart', 'diagram', 'mermaid', 'svg']);
+  const F = () => window.RBFigures || null;
+  const say = (msg, kind = 'ok') => { const rb = window.__rb; if (rb && rb.toast) rb.toast(msg, kind); };
+
+  // ------------------------------------------------------------------ choices
+  const UNIT_PX = { mm: 96 / 25.4, cm: 96 / 2.54, in: 96, px: 1 };
+  const SIZES = [
+    { id: 'auto', label: 'Natural size' },
+    { id: 'nat1', label: 'Nature, Science: 1 column (89 mm)', w: 89, unit: 'mm', kind: 'journal' },
+    { id: 'nat15', label: 'Nature: 1.5 columns (120 mm)', w: 120, unit: 'mm', kind: 'journal' },
+    { id: 'nat2', label: 'Nature, Science: 2 columns (183 mm)', w: 183, unit: 'mm', kind: 'journal' },
+    { id: 'ieee1', label: 'IEEE: 1 column (3.5 in)', w: 3.5, unit: 'in', kind: 'journal' },
+    { id: 'ieee2', label: 'IEEE: 2 columns (7.16 in)', w: 7.16, unit: 'in', kind: 'journal' },
+    { id: 'aps1', label: 'APS (Phys. Rev.): 1 column (8.6 cm)', w: 8.6, unit: 'cm', kind: 'journal' },
+    { id: 'aps2', label: 'APS (Phys. Rev.): 2 columns (17.8 cm)', w: 17.8, unit: 'cm', kind: 'journal' },
+    { id: 'thesis', label: 'Thesis or report page (15 cm)', w: 15, unit: 'cm', kind: 'journal' },
+    { id: 'slide', label: 'Slide, 16:9, full (33.9 × 19.1 cm)', w: 33.867, h: 19.05, unit: 'cm', kind: 'slide' },
+    { id: 'slidehalf', label: 'Slide, half (16 × 12 cm)', w: 16, h: 12, unit: 'cm', kind: 'slide' },
+    { id: 'custom', label: 'Custom size' },
+  ];
+  const ASPECTS = [['', 'As drawn'], ['1.618', 'Golden (1.62 : 1)'], ['1.5', '3 : 2'], ['1.333', '4 : 3'], ['1.778', '16 : 9'], ['1', 'Square'], ['0.75', 'Tall (3 : 4)']];
+  // text sizes that suit each kind of size, in points (journals ask for 5 to 7 pt at the least, at print size)
+  const TEXT_FOR = { journal: { labelPt: 7, titlePt: 8, headPt: 9 }, slide: { labelPt: 16, titlePt: 18, headPt: 24 } };
+  const FONTS = {
+    helvetica: { label: 'Helvetica (app default)', css: 'Helvetica Neue, Helvetica, Arial, sans-serif' },
+    arial: { label: 'Arial', css: 'Arial, Helvetica, sans-serif' },
+    times: { label: 'Times New Roman', css: '\'Times New Roman\', Times, serif' },
+    cmu: { label: 'Computer Modern (LaTeX, if installed)', css: '\'CMU Serif\', \'Latin Modern Roman\', \'Computer Modern\', \'Times New Roman\', serif' },
+    palatino: { label: 'Palatino', css: 'Palatino, \'Palatino Linotype\', \'Book Antiqua\', serif' },
+    georgia: { label: 'Georgia', css: 'Georgia, serif' },
+    system: { label: 'System sans', css: 'system-ui, -apple-system, \'Segoe UI\', Roboto, sans-serif' },
+    mono: { label: 'Monospace', css: 'Menlo, Consolas, \'DejaVu Sans Mono\', monospace' },
+  };
+  const PALETTES = {
+    app: { label: 'App colours', c: null },
+    okabe: { label: 'Okabe-Ito (colour-blind safe)', c: ['#0072B2', '#E69F00', '#009E73', '#D55E00', '#56B4E9', '#CC79A7', '#F0E442', '#000000'] },
+    tolb: { label: 'Tol bright (colour-blind safe)', c: ['#4477AA', '#EE6677', '#228833', '#CCBB44', '#66CCEE', '#AA3377', '#BBBBBB'] },
+    tolm: { label: 'Tol muted (colour-blind safe)', c: ['#332288', '#88CCEE', '#44AA99', '#117733', '#999933', '#DDCC77', '#CC6677', '#882255', '#AA4499'] },
+    tableau: { label: 'Tableau 10', c: ['#4E79A7', '#F28E2B', '#E15759', '#76B7B2', '#59A14F', '#EDC948', '#B07AA1', '#FF9DA7', '#9C755F', '#BAB0AC'] },
+    viridis: { label: 'Viridis (reads in greyscale)', c: ['#440154', '#3B528B', '#21918C', '#5EC962', '#FDE725', '#482878', '#2C728E', '#9FDA3A'] },
+    greys: { label: 'Greys (black and white print)', c: ['#111111', '#7A7A7A', '#BDBDBD', '#454545', '#A0A0A0', '#D9D9D9'] },
+    mono: { label: 'One colour (blue)', c: ['#2F5D8C'] },
+    print: { label: 'Okabe-Ito for print (no yellow; Paper style)', c: ['#0072B2', '#D55E00', '#009E73', '#CC79A7', '#E69F00', '#56B4E9', '#000000', '#7F7F7F'] },
+    accent: { label: 'Greys and one accent (Minimal style)', c: ['#1F4E79', '#4D4D4D', '#8C8C8C', '#BDBDBD', '#262626', '#A6A6A6'] },
+  };
+  const RAMPS = {
+    app: { label: 'App blues', c: null },
+    viridis: { label: 'Viridis', c: ['#440154', '#482878', '#3E4A89', '#31688E', '#26828E', '#1F9E89', '#35B779', '#6DCD59', '#B4DE2C', '#FDE725'] },
+    cividis: { label: 'Cividis', c: ['#00224E', '#123570', '#3B496C', '#575D6D', '#707173', '#8A8779', '#A69D75', '#C4B56C', '#E4CF5B', '#FEE838'] },
+    magma: { label: 'Magma', c: ['#000004', '#1C1044', '#4F127B', '#812581', '#B5367A', '#E55064', '#FB8761', '#FEC287', '#FCFDBF'] },
+    blues: { label: 'Blues', c: ['#F7FBFF', '#DEEBF7', '#C6DBEF', '#9ECAE1', '#6BAED6', '#4292C6', '#2171B5', '#08519C', '#08306B'] },
+    greys: { label: 'Greys', c: ['#FFFFFF', '#F0F0F0', '#D9D9D9', '#BDBDBD', '#969696', '#737373', '#525252', '#252525', '#000000'] },
+  };
+  const SHAPES = ['circle', 'square', 'triangle-up', 'diamond', 'cross'];
+  const DPIS = [150, 300, 600, 1200];
+
+  // ------------------------------------------------------------------ the style object
+  const num = (v, lo, hi) => (typeof v === 'number' && Number.isFinite(v) ? Math.min(hi, Math.max(lo, v)) : undefined);
+  const hex = (v) => (typeof v === 'string' && /^#[0-9a-f]{3}([0-9a-f]{3})?$/i.test(v.trim()) ? v.trim() : undefined);
+  const oneOf = (v, list) => (list.includes(v) ? v : undefined);
+  // a name looked up in a table of choices: its own entries only ("constructor" or "__proto__" written by an AI
+  // found the object's inherited ones, and the figure failed to draw)
+  const own = (table, k) => typeof k === 'string' && Object.prototype.hasOwnProperty.call(table, k);
+  // sizes a figure can sensibly have, per unit: 5 mm to 1 m (a poster), so an AI can't ask for a 480,000 px chart
+  const SIZE_LIMIT = { mm: [5, 1000], cm: [0.5, 100], in: [0.2, 40], px: [20, 3780] };
+  /** A style as written in a block (perhaps by an AI, perhaps hand-edited), kept to what is known and sensible. */
+  function sane(x) {
+    if (!x || typeof x !== 'object' || Array.isArray(x)) return null;
+    const o = {};
+    const put = (k, v) => { if (v !== undefined) o[k] = v; };
+    put('font', own(FONTS, x.font) ? x.font : undefined);
+    put('labelPt', num(x.labelPt, 4, 48)); put('titlePt', num(x.titlePt, 4, 60)); put('headPt', num(x.headPt, 4, 72));
+    put('fk', num(x.fk, 0.5, 2.5));
+    put('ink', hex(x.ink));
+    put('bg', x.bg === 'transparent' ? 'transparent' : hex(x.bg));
+    put('bgAlpha', num(x.bgAlpha, 0, 1));
+    put('palette', own(PALETTES, x.palette) && x.palette !== 'app' ? x.palette : undefined);
+    put('ramp', own(RAMPS, x.ramp) && x.ramp !== 'app' ? x.ramp : undefined);
+    if (x.colors && typeof x.colors === 'object') {
+      const c = {};
+      for (const [k, v] of Object.entries(x.colors).slice(0, 60)) if (hex(v)) c[String(k).slice(0, 200)] = hex(v);
+      if (Object.keys(c).length) o.colors = c;
+    }
+    put('lineW', num(x.lineW, 0.25, 8));
+    put('markers', typeof x.markers === 'boolean' ? x.markers : undefined);
+    put('markerSize', num(x.markerSize, 4, 600));
+    put('markerShape', oneOf(x.markerShape, SHAPES));
+    put('opacity', num(x.opacity, 0.05, 1));
+    put('dashes', x.dashes === true ? true : undefined);
+    put('shapes', x.shapes === true ? true : undefined);
+    put('grid', oneOf(x.grid, ['none', 'x', 'y', 'both']));
+    put('frame', oneOf(x.frame, ['open', 'L', 'box', 'none']));
+    put('legend', oneOf(x.legend, ['top', 'right', 'bottom', 'left', 'inside', 'none']));
+    put('hideTitle', x.hideTitle === true ? true : undefined);
+    if (x.size && typeof x.size === 'object') {
+      const u = oneOf(x.size.unit, ['mm', 'cm', 'in', 'px']);
+      const [lo, hi] = SIZE_LIMIT[u] || [0, 0];
+      const w = u && x.size.w > 0 ? num(x.size.w, lo, hi) : undefined;
+      const hh = u && x.size.h > 0 ? num(x.size.h, lo, hi) : undefined;
+      if (u && w) o.size = { preset: typeof x.size.preset === 'string' ? x.size.preset.slice(0, 20) : 'custom', w, unit: u, ...(hh ? { h: hh } : {}) };
+    }
+    put('aspect', num(x.aspect, 0.2, 5));
+    put('dpi', DPIS.includes(x.dpi) ? x.dpi : undefined);
+    if (x.text && typeof x.text === 'object') {
+      const t = {};
+      for (const [k, v] of Object.entries(x.text).slice(0, 200)) if (typeof v === 'string' && k !== v) t[String(k)] = v.slice(0, 400);
+      if (Object.keys(t).length) o.text = t;
+    }
+    put('direction', oneOf(x.direction, ['down', 'right', 'up', 'left']));
+    put('space', num(x.space, 0.4, 3));
+    put('route', oneOf(x.route, ['rounded', 'sharp', 'straight']));
+    put('lineK', num(x.lineK, 0.3, 4));
+    put('fillMode', oneOf(x.fillMode, ['tint', 'outline', 'solid']));
+    put('flat', x.flat === true ? true : undefined);
+    // the look it was given (Style under it, static/looks.js) and what a look sets that the panel doesn't
+    put('look', oneOf(x.look, ['presentation', 'paper', 'minimal', 'expressive']));
+    put('icons', x.icons === false ? false : undefined);
+    put('radius', num(x.radius, 0, 16));
+    put('emph', oneOf(x.emph, ['quiet']));
+    return Object.keys(o).length ? o : null;
+  }
+  const isObj = (x) => x && typeof x === 'object' && !Array.isArray(x);
+  // in a comment the text "--" isn't allowed (SVG) and a line ends a mermaid comment: written as JSON escapes
+  const oneLine = (st) => JSON.stringify(st).replace(/--/g, '-\\u002d');
+  const MM_LINE = /^[ \t]*%%[ \t]*rbStyle[ \t]+(\{.*\})[ \t]*$/m;
+  const SVG_NOTE = /<!--\s*rbStyle\s+(\{[\s\S]*?\})\s*-->/;
+  function parseLoose(s) { try { return JSON.parse(s); } catch { return null; } }
+  function parseBlock(src) {
+    const P = F();
+    try { return P ? P.parseJSON(src, 'figure') : JSON.parse(src); } catch { return null; }
+  }
+  /** The style kept in a block (its parsed JSON, or the text of a mermaid or SVG block), or null. */
+  function styleIn(x, lang) {
+    if (isObj(x)) return sane(x[KEY]);
+    const s = String(x == null ? '' : x);
+    if (lang === 'mermaid') { const m = MM_LINE.exec(s); return m ? sane(parseLoose(m[1])) : null; }
+    if (lang === 'svg' || /^\s*(<\?xml[^>]*>\s*)?<svg[\s>]/i.test(s)) { const m = SVG_NOTE.exec(s); return m ? sane(parseLoose(m[1])) : null; }
+    if (!s.includes(KEY)) return null;
+    const o = parseBlock(s);
+    return isObj(o) ? sane(o[KEY]) : null;
+  }
+  /** The block without its style. */
+  function bare(x, lang) {
+    if (isObj(x)) { if (!(KEY in x)) return x; const o = { ...x }; delete o[KEY]; return o; }
+    const s = String(x == null ? '' : x);
+    if (lang === 'mermaid') return s.replace(/\n?^[ \t]*%%[ \t]*rbStyle[ \t]+\{.*\}[ \t]*$/m, '');
+    return s.replace(/\s*<!--\s*rbStyle\s+\{[\s\S]*?\}\s*-->/, '');
+  }
+  /** The block's text with this style kept in it (none: the style taken out). */
+  function withStyle(lang, src, style) {
+    const st = sane(style);
+    src = String(src);
+    if (lang === 'mermaid') {
+      const b = bare(src, 'mermaid').replace(/\s+$/, '');
+      return st ? `${b}\n%% ${KEY} ${oneLine(st)}` : b;
+    }
+    if (lang === 'svg') {
+      const b = bare(src, 'svg');
+      if (!st) return b;
+      const i = b.toLowerCase().lastIndexOf('</svg>');
+      const note = `<!-- ${KEY} ${oneLine(st)} -->`;
+      return i < 0 ? b + '\n' + note : b.slice(0, i) + note + '\n' + b.slice(i);
+    }
+    const o = parseBlock(src);
+    if (!isObj(o)) return src;
+    // the style spliced into the block's own text: everything the AI wrote stays as written (a 20-digit number,
+    // "1.10", its layout), where reading and writing the JSON again rounded numbers and re-indented it all
+    const spliced = spliceStyle(src, st);
+    if (spliced != null) {
+      const back = parseBlock(spliced);
+      if (isObj(back) && JSON.stringify(bare(back)) === JSON.stringify(bare(o)) && JSON.stringify(sane(back[KEY])) === JSON.stringify(st)) return spliced;
+    }
+    delete o[KEY];
+    if (st) o[KEY] = st;
+    const indent = /\n( {2,4}|\t)"/.exec(src);
+    return JSON.stringify(o, null, indent ? indent[1] : (src.includes('\n') ? 2 : 0));
+  }
+  /** Where the top-level object of a JSON text is, and where its "rbStyle" entry is: {open, close, key, end}
+   *  (indexes into the text), or null when the text isn't one object. Strings are skipped whole. */
+  function topLevel(text) {
+    const start = text.indexOf('{');
+    if (start < 0 || text.slice(0, start).trim()) return null;
+    let depth = 0, i = start, keyAt = -1, keyEnd = -1, expectKey = true, lastKey = null, lastKeyAt = -1;
+    for (; i < text.length; i++) {
+      const c = text[i];
+      if (c === '"') {
+        const a = i;
+        for (i++; i < text.length && text[i] !== '"'; i++) if (text[i] === '\\') i++;
+        if (depth === 1 && expectKey) { lastKey = text.slice(a + 1, i); lastKeyAt = a; expectKey = false; }
+        continue;
+      }
+      if (c === '{' || c === '[') { depth++; continue; }
+      if (c === '}' || c === ']') {
+        depth--;
+        if (depth === 1 && keyAt >= 0 && keyEnd < 0) keyEnd = i + 1;
+        if (depth === 0) break;
+        continue;
+      }
+      if (depth !== 1) continue;
+      if (c === ':' && lastKey === KEY && keyAt < 0) {
+        keyAt = lastKeyAt;
+        // a value that isn't an object or array: ends at the next comma or the closing brace
+        let j = i + 1; while (/\s/.test(text[j] || '')) j++;
+        if (text[j] !== '{' && text[j] !== '[') { let k = j; if (text[k] === '"') { for (k++; k < text.length && text[k] !== '"'; k++) if (text[k] === '\\') k++; k++; } while (k < text.length && !/[,}]/.test(text[k])) k++; keyEnd = k; }
+      }
+      if (c === ',') expectKey = true;
+    }
+    if (depth !== 0 || i >= text.length || text.slice(i + 1).trim()) return null;
+    return { open: start, close: i, key: keyAt, end: keyEnd };
+  }
+  /** The block's text with "rbStyle" replaced, added before the closing brace, or taken out; null if it can't be. */
+  function spliceStyle(src, st) {
+    const t = topLevel(src);
+    if (!t) return null;
+    let text = src, close = t.close;
+    if (t.key >= 0) {
+      if (t.end < 0) return null;
+      let a = t.key, b = t.end;
+      let f = b; while (/\s/.test(text[f] || '')) f++;
+      if (text[f] === ',') { b = f + 1; while (/\s/.test(text[b] || '')) b++; } else {
+        let r = a - 1; while (r > t.open && /\s/.test(text[r])) r--;
+        if (text[r] === ',') a = r;
+      }
+      text = text.slice(0, a) + text.slice(b);
+      close -= b - a;
+    }
+    if (!st) return text;
+    let r = close - 1; while (r > t.open && /\s/.test(text[r])) r--;
+    const multi = text.slice(t.open, close).includes('\n');
+    const ind = (/\n( {1,8}|\t+)"/.exec(text) || [null, '  '])[1];
+    const entry = `"${KEY}": ${JSON.stringify(st)}`;
+    if (r === t.open) return text.slice(0, t.open + 1) + (multi ? `\n${ind}${entry}\n` : entry) + text.slice(close);
+    return text.slice(0, r + 1) + (multi ? `,\n${ind}${entry}` : `, ${entry}`) + text.slice(r + 1);
+  }
+  /** A block made from another (a mermaid flowchart read as a diagram, a figure redone by Polish) keeps the style. */
+  function carry(fromLang, toLang, fromSrc, toSrc) {
+    try {
+      const st = styleIn(fromSrc, fromLang);
+      if (!st || styleIn(toSrc, toLang)) return toSrc;
+      return withStyle(toLang, toSrc, st);
+    } catch { return toSrc; }
+  }
+
+  // ------------------------------------------------------------------ applying a style
+  const fontCss = (st) => (own(FONTS, st.font) ? FONTS[st.font].css : null);
+  const pt2px = (pt) => +(pt * 96 / 72).toFixed(2);
+  function rgb(h) { h = h.replace('#', ''); if (h.length === 3) h = h.split('').map((c) => c + c).join(''); return [0, 2, 4].map((i) => parseInt(h.slice(i, i + 2), 16)); }
+  function luminance(h) {
+    const c = rgb(h).map((v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; });
+    return 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
+  }
+  const lstar = (h) => { const y = luminance(h); return y > 0.008856 ? 116 * Math.cbrt(y) - 16 : 903.3 * y; };
+  function rgba(h, a) { const [r, g, b] = rgb(h); return a == null || a >= 1 ? h : `rgba(${r},${g},${b},${a})`; }
+  function paletteOf(st, t) {
+    let cat = own(PALETTES, st.palette) && PALETTES[st.palette].c ? PALETTES[st.palette].c.slice() : (t.cat || []).slice();
+    if (st.colors && st.colors['*']) cat = [st.colors['*'], ...cat.slice(1)];
+    return cat;
+  }
+  /** The figure theme (static/figures.js theme()) with the style's background, text, palette and lines. */
+  function theme(t0, st) {
+    if (!st) return t0;
+    const P = F();
+    let t = { ...t0 };
+    if (st.bg && st.bg !== 'transparent' && P) {
+      const dark = luminance(st.bg) < 0.18;
+      t = { ...(dark ? P.theme(true) : P.paper()), card: st.bg, sheet: st.bg };
+    }
+    if (st.font) t.font = fontCss(st);
+    if (st.palette || (st.colors && st.colors['*'])) t.cat = paletteOf(st, t);
+    if (own(RAMPS, st.ramp) && RAMPS[st.ramp].c) t.seq = RAMPS[st.ramp].c.slice();
+    if (st.ink) { t.ink = st.ink; t.ink2 = st.ink; }
+    if (st.lineK) t.lineK = st.lineK;
+    if (st.flat) t.flat = true;
+    if (st.fillMode) t.fillMode = st.fillMode;
+    if (st.route) t.route = st.route;
+    if (st.icons === false) t.icons = false;
+    if (st.radius != null) t.radius = st.radius;
+    if (st.emph) t.emph = st.emph;
+    return t;
+  }
+  /** The style a figure is drawn with: its look's base (static/looks.js, the default or the one kept in it) with
+   *  its own edits over it; null when neither changes anything. */
+  function drawStyle(x, lang) {
+    const own = styleIn(x, lang);
+    return window.RBLooks ? window.RBLooks.drawStyle(own) : own;
+  }
+  /** The size the figure is drawn at, in CSS px (96 per inch), or null to fit the room. */
+  function physical(st) {
+    if (!st || !st.size) return null;
+    // not rounded: 89 mm at 600 DPI is 2102 pixels (rounding to whole CSS px first made it 2100)
+    const k = UNIT_PX[st.size.unit] || 1;
+    return { w: st.size.w * k, h: st.size.h ? st.size.h * k : null };
+  }
+  function chartWidth(st, width) { const p = physical(st); return p ? Math.round(p.w) : width; }
+
+  /** Words replaced (style.text: {"as drawn": "as wanted"}) anywhere a word is shown: titles, axis titles, legend
+   *  entries and categories (data values, and the orders and domains made from them), labels and notes. Field
+   *  names, types and expressions are left alone; an encoding titled by its field name gets the new title. */
+  const NOT_TEXT = new Set(['field', 'type', 'mark', 'as', 'param', 'name', 'timeUnit', 'aggregate', 'format', 'formatType', 'orient', 'op',
+    'expr', 'calculate', 'filter', 'test', 'groupby', 'fields', 'scheme', 'interpolate', 'shape', 'align', 'baseline', 'anchor', 'font',
+    'fontWeight', 'color', 'fill', 'stroke', 'url', 'id', 'from', 'to', 'group', 'icon', 'style', 'direction', 'layout', 'kind', 'chart',
+    'x', 'y', 'series', 'value', 'error', 'lo', 'hi', 'sort_by', 'unit', 'scale', 'stack', 'bin', 'resolve', 'cursor', 'strokeCap',
+    'strokeJoin', 'role', 'axis_type']);
+  const DATA_KEYS = new Set(['values', 'data', 'domain', 'sort', 'events']);
+  // never changed: a transform names the data's own fields and values (a fold of "Control" renamed to "Vehicle"
+  // found no "Vehicle" column, and that series' data was lost); an imputation or a parameter likewise
+  const KEEP = new Set(['transform', 'impute', 'params', 'selection']);
+  function remap(node, map, key, inData, hit) {
+    // in the data (rows, categories, events) every value is a word that is shown; elsewhere, not names and types
+    if (typeof node === 'string') {
+      if ((inData || !NOT_TEXT.has(key)) && Object.prototype.hasOwnProperty.call(map, node)) { if (hit) hit.add(node); return map[node]; }
+      return node;
+    }
+    if (Array.isArray(node)) { const d = inData || DATA_KEYS.has(key); return node.map((x) => remap(x, map, d ? '' : key, d, hit)); }
+    if (!isObj(node)) return node;
+    const out = {};
+    for (const [k, v] of Object.entries(node)) out[k] = KEEP.has(k) ? v : remap(v, map, k, inData, hit);
+    // an encoding (or a node) shown by its name: titled anew
+    if (typeof node.field === 'string' && node.title === undefined && Object.prototype.hasOwnProperty.call(map, node.field) && node.type) out.title = map[node.field];
+    return out;
+  }
+  const VIEW_KIDS = ['layer', 'hconcat', 'vconcat', 'concat'];
+  function rowsOf(v, up) { return v && v.data && Array.isArray(v.data.values) ? v.data.values : up; }
+  function walkViews(v, fn, rows) {
+    if (!isObj(v)) return;
+    const r = rowsOf(v, rows);
+    fn(v, r);
+    for (const k of VIEW_KIDS) if (Array.isArray(v[k])) v[k].forEach((c) => walkViews(c, fn, r));
+    if (isObj(v.spec)) walkViews(v.spec, fn, r);
+  }
+  const markOf = (v) => (typeof v.mark === 'string' ? { type: v.mark } : isObj(v.mark) ? { ...v.mark } : null);
+  const COLOR_CH = ['color', 'fill', 'stroke'];
+  /** A Vega-Lite spec as the app made it (static/figures.js vlFor), with the style's marks, axes, legend, size,
+   *  colours and words. */
+  /** The colour chosen for a series, by the name it has in the data (a colour kept when the series is renamed),
+   *  or by the name it is shown with (styles saved before). */
+  function colourFor(st, shown) {
+    if (!st.colors) return undefined;
+    const inv = inverseText(st);
+    const k = Object.prototype.hasOwnProperty.call(inv, shown) ? inv[shown] : shown;
+    return st.colors[k] || st.colors[shown];
+  }
+  function inverseText(st) {
+    const inv = {};
+    for (const [k, v] of Object.entries(st.text || {})) if (!Object.prototype.hasOwnProperty.call(inv, v)) inv[v] = k;
+    return inv;
+  }
+  /** Labels a word map couldn't reach in the spec (categories a transform makes, like a fold's): renamed where they
+   *  are shown, on the axes, legends and headers, by a label expression. */
+  function relabel(vl, map) {
+    const pairs = Object.entries(map);
+    if (!pairs.length) return;
+    const lut = '{' + pairs.map(([k, v]) => `${JSON.stringify(k)}: ${JSON.stringify(v)}`).join(', ') + '}';
+    const expr = `isValid(${lut}[datum.label]) ? ${lut}[datum.label] : datum.label`;
+    const put = (o, k) => { if (o[k] === null) return; o[k] = { ...(isObj(o[k]) ? o[k] : {}) }; if (o[k].labelExpr === undefined) o[k].labelExpr = expr; };
+    walkViews(vl, (v) => {
+      const enc = v.encoding;
+      if (!isObj(enc)) return;
+      for (const [ch, e] of Object.entries(enc)) {
+        if (!isObj(e) || !e.field || e.type === 'quantitative' || e.type === 'temporal') continue;
+        if (ch === 'x' || ch === 'y') put(e, 'axis');
+        else if (ch === 'row' || ch === 'column' || ch === 'facet') put(e, 'header');
+        else if (['color', 'fill', 'stroke', 'shape', 'strokeDash', 'size', 'opacity'].includes(ch)) put(e, 'legend');
+      }
+    });
+    if (isObj(vl.facet)) for (const ch of ['row', 'column']) if (isObj(vl.facet[ch]) && vl.facet[ch].field) put(vl.facet[ch], 'header');
+  }
+  function restyleVL(vl0, st, t) {
+    let vl = JSON.parse(JSON.stringify(vl0));
+    if (st.text) {
+      const hit = new Set();
+      vl = remap(vl, st.text, '', false, hit);
+      // words the spec doesn't hold anywhere: categories made by a transform; renamed as labels. A word that is
+      // also a new name elsewhere is left alone (relabelling it would rename the renamed series again).
+      const targets = new Set(Object.values(st.text));
+      const rest = {};
+      for (const [k, v] of Object.entries(st.text)) if (!hit.has(k) && !targets.has(k)) rest[k] = v;
+      relabel(vl, rest);
+    }
+    if (st.hideTitle) delete vl.title;
+    const labelPx = st.labelPt ? pt2px(st.labelPt) : null;
+    // room kept for names at the lines' ends grows with their type
+    if (labelPx && isObj(vl.padding) && vl.padding.right > 14) vl.padding = { ...vl.padding, right: Math.ceil(vl.padding.right * labelPx / 11) };
+    const cat = t && t.cat ? t.cat : paletteOf(st, {});
+    walkViews(vl, (v, rows) => {
+      const m = markOf(v);
+      if (m) {
+        const ty = m.type;
+        if (ty === 'line' || ty === 'trail') {
+          if (st.lineW) m.strokeWidth = st.lineW;
+          if (st.markers === true) m.point = { filled: true, size: st.markerSize || 30, ...(st.markerShape ? { shape: st.markerShape } : {}) };
+          if (st.markers === false) m.point = false;
+          else if (isObj(m.point) && (st.markerSize || st.markerShape)) m.point = { ...m.point, ...(st.markerSize ? { size: st.markerSize } : {}), ...(st.markerShape ? { shape: st.markerShape } : {}) };
+          // a dashed series' markers stay whole (their outline took the dashes)
+          if (st.dashes && m.point) m.point = { ...(isObj(m.point) ? m.point : { filled: true }), strokeWidth: 0 };
+        }
+        if (ty === 'rule' && st.lineW && m.strokeWidth) m.strokeWidth = Math.max(0.5, st.lineW * 0.6);
+        if (ty === 'point' || ty === 'circle' || ty === 'square') {
+          if (st.markerSize) m.size = st.markerSize;
+          if (st.markerShape && ty === 'point') m.shape = st.markerShape;
+        }
+        if (st.opacity != null && ['bar', 'area', 'rect', 'arc', 'point', 'circle', 'square', 'boxplot'].includes(ty)) m.fillOpacity = st.opacity;
+        if (ty === 'text' && labelPx) m.fontSize = +((m.fontSize || 11) * labelPx / 11).toFixed(1);
+        if (ty === 'text' && st.ink && !m.color) m.color = st.ink;
+        v.mark = m;
+      }
+      const enc = v.encoding;
+      if (!isObj(enc)) return;
+      for (const ch of ['x', 'y']) {
+        const e = enc[ch];
+        if (!isObj(e) || e.axis === null) continue;
+        if (st.grid) e.axis = { ...(e.axis || {}), grid: st.grid === 'both' || st.grid === ch };
+        if (st.frame && st.frame !== 'open') {
+          const on = st.frame !== 'none';
+          e.axis = { ...(e.axis || {}), domain: on, ticks: on, ...(on ? { domainColor: t.ink, tickColor: t.ink } : {}) };
+        }
+      }
+      for (const ch of [...COLOR_CH, 'shape', 'strokeDash', 'size', 'opacity']) {
+        const e = enc[ch];
+        if (!isObj(e) || !e.field) continue;
+        if (st.legend === 'none') e.legend = null;
+        else if (st.legend) e.legend = { ...(isObj(e.legend) ? e.legend : {}), orient: st.legend === 'inside' ? 'top-right' : st.legend };
+      }
+      // each series' own colour: the scale's domain (as written, or the data's categories in Vega's order) and a
+      // range with those colours, the palette's for the rest
+      const named = st.colors ? Object.keys(st.colors).filter((k) => k !== '*') : [];  // keyed by the data's names
+      for (const ch of COLOR_CH) {
+        const e = enc[ch];
+        if (!isObj(e) || !e.field || e.type === 'quantitative' || e.type === 'temporal') continue;
+        if (named.length) {
+          let dom = e.scale && Array.isArray(e.scale.domain) ? e.scale.domain : Array.isArray(e.sort) ? e.sort : null;
+          if (!dom && rows) dom = [...new Set(rows.map((r) => r && r[e.field]).filter((x) => x !== undefined && x !== null))].sort((a, b) => (String(a) < String(b) ? -1 : String(a) > String(b) ? 1 : 0));
+          if (dom && dom.some((d) => colourFor(st, String(d)))) e.scale = { ...(e.scale || {}), domain: dom, range: dom.map((d, i) => colourFor(st, String(d)) || cat[i % cat.length]) };
+        }
+        // a series told apart by more than its colour, for black-and-white print
+        if (st.dashes && m && (m.type === 'line' || m.type === 'trail') && !enc.strokeDash) enc.strokeDash = { field: e.field, type: 'nominal', ...(e.sort ? { sort: e.sort } : {}), ...(e.legend !== undefined ? { legend: e.legend } : {}), ...(e.title !== undefined ? { title: e.title } : {}) };
+        if (st.shapes && m && m.type === 'point' && !enc.shape) enc.shape = { field: e.field, type: 'nominal', ...(e.sort ? { sort: e.sort } : {}), ...(e.legend !== undefined ? { legend: e.legend } : {}), ...(e.title !== undefined ? { title: e.title } : {}) };
+        if (st.shapes && m && (m.type === 'line') && m.point && !enc.shape) enc.shape = { field: e.field, type: 'nominal', ...(e.legend !== undefined ? { legend: e.legend } : {}), ...(e.title !== undefined ? { title: e.title } : {}) };
+        break;
+      }
+    });
+    // the size: the whole figure (axes, legend and title in it) fills the width, and the height when one is set
+    const single = !VIEW_KIDS.slice(1).some((k) => Array.isArray(vl[k])) && !vl.facet && !vl.repeat;
+    const p = physical(st);
+    if (single && p) {
+      vl.width = Math.round(p.w);
+      const h = p.h ? Math.round(p.h) : (st.aspect ? Math.round(p.w / st.aspect) : null);
+      if (h) { vl.height = h; vl.autosize = { type: 'fit', contains: 'padding' }; } else vl.autosize = { type: 'fit-x', contains: 'padding' };
+    } else if (single && st.aspect && typeof vl.width === 'number') {
+      vl.height = Math.round(vl.width / st.aspect);
+      vl.autosize = { type: 'fit', contains: 'padding' };
+    }
+    return vl;
+  }
+  /** Vega's config (static/figures.js chartConfig) with the style's type sizes, background, grid, frame and legend. */
+  function vegaConfig(cfg0, st, t) {
+    const cfg = JSON.parse(JSON.stringify(cfg0));
+    const sub = (k) => (cfg[k] = cfg[k] || {});
+    if (st.labelPt) {
+      const px = pt2px(st.labelPt);
+      sub('axis').labelFontSize = px; sub('legend').labelFontSize = px; sub('header').labelFontSize = px; sub('text').fontSize = px;
+      if (!st.titlePt) { cfg.axis.titleFontSize = +(px * 1.05).toFixed(2); cfg.legend.titleFontSize = +(px * 1.05).toFixed(2); }
+      cfg.legend.symbolSize = Math.round(Math.max(30, px * px * 0.7));
+    }
+    if (st.titlePt) { const px = pt2px(st.titlePt); sub('axis').titleFontSize = px; sub('legend').titleFontSize = px; sub('header').titleFontSize = px; }
+    if (st.headPt) { const px = pt2px(st.headPt); sub('title').fontSize = px; cfg.title.subtitleFontSize = +(px * 0.8).toFixed(2); }
+    if (st.bg) cfg.background = st.bg === 'transparent' ? null : rgba(st.bg, st.bgAlpha);
+    if (st.grid) { sub('axisX').grid = st.grid === 'both' || st.grid === 'x'; sub('axisY').grid = st.grid === 'both' || st.grid === 'y'; }
+    if (st.frame === 'L' || st.frame === 'box') {
+      Object.assign(sub('axis'), { domain: true, ticks: true, domainColor: t.ink, tickColor: t.ink, domainWidth: 1, tickWidth: 1 });
+      Object.assign(sub('axisY'), { domain: true, ticks: true });
+      Object.assign(sub('axisBand'), { ticks: true });
+      if (st.frame === 'box') Object.assign(sub('view'), { stroke: t.ink, strokeWidth: 1 });
+    }
+    if (st.frame === 'none') { Object.assign(sub('axis'), { domain: false, ticks: false }); }
+    if (st.lineW) { sub('line').strokeWidth = st.lineW; }
+    if (st.markerSize) sub('point').size = st.markerSize;
+    if (st.markerShape) sub('point').shape = st.markerShape;
+    if (st.legend && st.legend !== 'none') sub('legend').orient = st.legend === 'inside' ? 'top-right' : st.legend;
+    if (st.ink) {
+      Object.assign(sub('axis'), { labelColor: st.ink, titleColor: st.ink });
+      Object.assign(sub('legend'), { labelColor: st.ink, titleColor: st.ink });
+      Object.assign(sub('title'), { color: st.ink, subtitleColor: st.ink });
+    }
+    return cfg;
+  }
+  /** A ```diagram's JSON with the style's words, direction and group colours. */
+  function restyleDiagram(d0, st) {
+    let d = JSON.parse(JSON.stringify(d0));
+    if (st.text) {
+      const map = st.text;
+      const has = (k) => Object.prototype.hasOwnProperty.call(map, k);
+      // a node or group shown by its id (no label of its own) gets the new words as its label
+      for (const list of [d.nodes, d.groups, d.steps]) if (Array.isArray(list)) for (const n of list) {
+        if (isObj(n) && n.label === undefined && n.name === undefined && has(String(n.id))) n.label = map[String(n.id)];
+      }
+      d = remap(d, map, '');
+    }
+    if (st.direction) d.direction = st.direction;
+    if (st.colors && Array.isArray(d.groups)) for (const g of d.groups) {
+      if (!isObj(g)) continue;
+      const c = colourFor(st, String(g.label != null ? g.label : g.id)) || st.colors[String(g.id)];
+      if (c) g.color = c;
+    }
+    return d;
+  }
+  function diagramOpts(st) {
+    const o = {};
+    if (st.font) o._font = fontCss(st);
+    if (st.fk) o._fk = st.fk;
+    if (st.space) o._space = st.space;
+    if (st.route) o._route = st.route;
+    if (st.direction) o._fixedDir = true;
+    return o;
+  }
+  function restyleTimeline(s0, st) {
+    let s = JSON.parse(JSON.stringify(s0));
+    if (st.text) s = remap(s, st.text, '');
+    if (st.hideTitle) { delete s.title; delete s.subtitle; }
+    return s;
+  }
+  /** A mermaid block with the style as an init directive (fonts, colours, spacing, curves) and its direction. */
+  function mermaidSource(code, st) {
+    const tv = {}, cfg = { theme: 'base', themeVariables: tv, flowchart: {} };
+    const font = fontCss(st);
+    if (font) { tv.fontFamily = font; cfg.fontFamily = font; }
+    if (st.fk) tv.fontSize = Math.round(14 * st.fk) + 'px';
+    const cat = st.palette || (st.colors && st.colors['*']) ? paletteOf(st, { cat: [] }) : null;
+    if (cat && cat.length) {
+      const c = cat[0], [r, g, b] = rgb(c), tint = '#' + [r, g, b].map((v) => Math.round(v * 0.14 + 255 * 0.86).toString(16).padStart(2, '0')).join('');
+      Object.assign(tv, { primaryColor: tint, mainBkg: tint, primaryBorderColor: c, nodeBorder: c });
+      cat.slice(0, 12).forEach((x, i) => { tv['pie' + (i + 1)] = x; });
+    }
+    if (st.ink) Object.assign(tv, { primaryTextColor: st.ink, textColor: st.ink, lineColor: st.ink, titleColor: st.ink });
+    if (st.space) { cfg.flowchart.nodeSpacing = Math.round(34 * st.space); cfg.flowchart.rankSpacing = Math.round(48 * st.space); }
+    if (st.route) cfg.flowchart.curve = { rounded: 'basis', sharp: 'step', straight: 'linear' }[st.route];
+    if (!Object.keys(cfg.flowchart).length) delete cfg.flowchart;
+    let body = String(code);
+    if (st.direction) {
+      const dir = { down: 'TD', up: 'BT', right: 'LR', left: 'RL' }[st.direction];
+      body = body.replace(/^(\s*(?:flowchart|graph)\b)[ \t]*(TD|TB|BT|LR|RL)?/im, (m0, a) => `${a} ${dir}`);
+    }
+    return `%%{init: ${JSON.stringify(cfg)}}%%\n${body}`;
+  }
+
+  /** An SVG (text) with the style's background, font, line weight (mermaid) and words. Inert: parsed, never run. */
+  function finishSvg(svgText, st) {
+    if (!st || !svgText) return svgText;
+    let doc;
+    try { doc = new DOMParser().parseFromString(String(svgText), 'image/svg+xml'); } catch { return svgText; }
+    const svg = doc.documentElement;
+    if (!svg || svg.nodeName.toLowerCase() !== 'svg' || doc.getElementsByTagName('parsererror').length) return svgText;
+    const NS = 'http://www.w3.org/2000/svg';
+    if (st.text) replaceWords(svg, st.text);
+    const css = [];
+    const font = fontCss(st);
+    if (font) css.push(`text,tspan{font-family:${font}!important}`);
+    if (st.lineK && svg.querySelector('.flowchart-link, .edgePath, .node')) {
+      css.push(`.flowchart-link,.edgePath .path,.edge-thickness-normal{stroke-width:${(1.5 * st.lineK).toFixed(2)}px!important}`
+        + `.node rect,.node polygon,.node circle,.node path{stroke-width:${(1 * st.lineK).toFixed(2)}px!important}`);
+    }
+    if (css.length) { const s = doc.createElementNS(NS, 'style'); s.textContent = css.join(''); svg.insertBefore(s, svg.firstChild); }
+    if (st.bg) {
+      if (svg.style) svg.style.removeProperty('background-color');
+      if (st.bg !== 'transparent') {
+        const vb = (svg.getAttribute('viewBox') || '').split(/[\s,]+/).map(Number);
+        const [x, y, w, h] = vb.length === 4 && vb.every(Number.isFinite) ? vb : [0, 0, parseFloat(svg.getAttribute('width')) || 0, parseFloat(svg.getAttribute('height')) || 0];
+        const r = doc.createElementNS(NS, 'rect');
+        r.setAttribute('x', x); r.setAttribute('y', y); r.setAttribute('width', w || '100%'); r.setAttribute('height', h || '100%');
+        r.setAttribute('fill', st.bg); if (st.bgAlpha != null && st.bgAlpha < 1) r.setAttribute('fill-opacity', String(st.bgAlpha));
+        r.setAttribute('data-rb-bg', '1');
+        const after = [...svg.children].find((c) => !/^(style|defs|title|desc)$/i.test(c.nodeName));
+        svg.insertBefore(r, after || null);
+      }
+    }
+    return new XMLSerializer().serializeToString(svg);
+  }
+  /** Words in a drawing replaced where a text (or one of its lines) reads exactly as one of the map's keys. */
+  function replaceWords(root, map) {
+    const has = (k) => Object.prototype.hasOwnProperty.call(map, k);
+    for (const tx of root.querySelectorAll('text')) {
+      const whole = (tx.textContent || '').replace(/​/g, '').trim();
+      if (has(whole)) {
+        const leaves = [...tx.querySelectorAll('tspan')].filter((s) => !s.querySelector('tspan') && s.textContent.replace(/​/g, '').trim());
+        if (!leaves.length) { tx.textContent = map[whole]; continue; }
+        leaves[0].textContent = map[whole];
+        for (const l of leaves.slice(1)) l.textContent = '';
+        continue;
+      }
+      for (const s of tx.querySelectorAll('tspan')) {
+        if (s.querySelector('tspan')) continue;
+        const w = s.textContent.trim();
+        if (has(w)) s.textContent = map[w];
+      }
+    }
+  }
+  /** An ```svg block as it is shown: without its style note, with the style applied. */
+  function svgSource(src) {
+    const st = styleIn(src, 'svg');
+    return st ? finishSvg(bare(src, 'svg'), st) : src;
+  }
+
+  // ------------------------------------------------------------------ drawing a figure for the editor and exports
+  /** The figure as SVG text on paper, as it is saved: {svg, w, h, series: [names], kind}. */
+  async function renderFig(lang, src) {
+    const P = F();
+    if (lang === 'svg') {
+      const svg = svgSource(src);
+      const sz = svgSize(svg);
+      return { svg: withNs(svg), w: sz.w, h: sz.h, series: [], kind: 'svg', inert: true };
+    }
+    if (lang === 'mermaid') {
+      const svg = await window.RBVisuals.mermaidSvg(src);
+      const sz = svgSize(svg);
+      return { svg: withNs(svg), w: sz.w, h: sz.h, series: [], kind: 'mermaid' };
+    }
+    if (lang === 'diagram') {
+      const r = await P.diagramText(src, P.paper(), 900);
+      const groups = Array.isArray(r.d && r.d.groups) ? r.d.groups.map((g) => String(g.label != null ? g.label : g.id)) : [];
+      return { svg: r.svg, w: r.w, h: r.h, series: groups, kind: 'diagram' };
+    }
+    const spec = P.parseJSON(src, 'chart');
+    if (P.isSimple(bare(spec)) && P.checkSimple(bare(spec)) === 'timeline') {
+      const r = P.styledTimeline(spec, P.paper(), 640);
+      return { svg: r.svg, w: r.w, h: r.h, series: [], kind: 'timeline' };
+    }
+    const st = styleIn(spec);
+    const view = await P.vegaView(spec, P.paper(), 'none', P.printWidth(bare(spec)));
+    let series = [], colors = [];
+    for (const name of ['color', 'fill', 'stroke']) {
+      try {
+        const sc = view.scale(name);
+        if (sc && sc.domain && typeof sc.domain === 'function' && sc.type !== 'linear' && sc.type !== 'sequential') {
+          series = sc.domain().map(String); colors = series.map((x) => sc(x)); break;
+        }
+      } catch { /* no such scale */ }
+    }
+    let svg = await view.toSVG();
+    view.finalize();
+    // a word the spec doesn't hold (an axis titled by Vega itself, "Count"): replaced on the drawing
+    if (st && st.text) svg = finishSvg(svg, { text: st.text });
+    const sz = svgSize(svg);
+    return { svg, w: sz.w, h: sz.h, series, colors, kind: 'chart' };
+  }
+  /** An SVG's ids (clip paths, gradients, markers) made its own: placed in the page, a "#clip1" of another figure
+   *  in the chat was the one used, and clipped this one's labels away. */
+  function ownIds(svg, pre) {
+    const ids = new Set([...svg.matchAll(/\sid="([^"]+)"/g)].map((m) => m[1]));
+    if (!ids.size) return svg;
+    return svg.replace(/(\sid=")([^"]+)"/g, (m, a, id) => `${a}${pre}${id}"`)
+      .replace(/url\(#([^)]+)\)/g, (m, id) => (ids.has(id) ? `url(#${pre}${id})` : m))
+      .replace(/(href=")#([^"]+)"/g, (m, a, id) => (ids.has(id) ? `${a}#${pre}${id}"` : m))
+      // and in its stylesheet (mermaid styles its drawing by its root's id)
+      .replace(/(<style[^>]*>)([\s\S]*?)(<\/style>)/g, (m, a, css, z) => a + css.replace(/#([\w-]+)/g, (x, id) => (ids.has(id) ? `#${pre}${id}` : x)) + z);
+  }
+  function withNs(svg) { return /xmlns=/.test(svg.slice(0, 400)) ? svg : svg.replace(/<svg\b/i, '<svg xmlns="http://www.w3.org/2000/svg"'); }
+  function svgSize(svg) {
+    const head = (/<svg\b[^>]*>/i.exec(svg) || [''])[0];
+    const attr = (n) => { const m = new RegExp(`\\s${n}="([\\d.]+)(px)?"`).exec(head); return m ? parseFloat(m[1]) : NaN; };
+    const vb = /viewBox="([^"]+)"/i.exec(head);
+    const v = vb ? vb[1].split(/[\s,]+/).map(Number) : null;
+    let w = attr('width'), h = attr('height');
+    if (!(w > 0) && v) w = v[2];
+    if (!(h > 0) && v) h = v[3];
+    if (v && w > 0 && !(h > 0)) h = (w * v[3]) / v[2];
+    return { w: w > 0 ? w : 600, h: h > 0 ? h : 400 };
+  }
+  /** The SVG with its root sized as given (a viewBox kept, or added, so the drawing scales into it). */
+  function sizedSvg(r, w, h) {
+    const svg = withNs(r.svg);
+    const head = (/<svg\b[^>]*>/i.exec(svg) || [''])[0];
+    let h2 = head.replace(/\s(width|height)="[^"]*"/gi, '').replace(/\sstyle="[^"]*"/i, '');
+    if (!/viewBox=/i.test(h2)) h2 = h2.replace(/<svg\b/i, `<svg viewBox="0 0 ${r.w} ${r.h}"`);
+    h2 = h2.replace(/<svg\b/i, `<svg width="${w}" height="${h}"`);
+    return svg.replace(head, h2);
+  }
+  /** The one way every export gets the figure as a standalone SVG of a given outer size (SVG, PNG, PDF and Copy all
+   *  come through here): a shared exporter (static/figexport.js, window.RBFigExport.standalone, when present) makes
+   *  it self-contained; otherwise the drawing as it is. */
+  function standaloneSvg(r, w, h) {
+    const svg = sizedSvg(r, w, h);
+    const X = window.RBFigExport;
+    if (X && typeof X.standalone === 'function') { try { const out = X.standalone(svg, { width: w, height: h, kind: r.kind }); if (typeof out === 'string' && out) return out; } catch { /* the drawing as it is */ } }
+    return svg;
+  }
+  /** The SVG to save: its size written in the unit it was chosen in (89mm), so it places at that size anywhere. */
+  function physicalSvg(r, st) {
+    const size = st && st.size;
+    if (!size) return standaloneSvg(r, r.w, r.h);
+    const u = UNIT_PX[size.unit] || 1, ps = printSize(r, st);
+    return standaloneSvg(r, +(ps.w / u).toFixed(3) + size.unit, +(ps.h / u).toFixed(3) + size.unit);
+  }
+  /** Its size at print: width and height in CSS px, and the scale from its drawing to print. With a height too (a
+   *  slide), the figure fits inside width × height: a tall diagram at a slide's width was three slides tall. */
+  function printSize(r, st) {
+    const p = physical(st);
+    if (!p) return { w: r.w, h: r.h, k: 1 };
+    const k = p.h ? Math.min(p.w / r.w, p.h / r.h) : p.w / r.w;
+    return { w: r.w * k, h: r.h * k, k };
+  }
+  /** The smallest text in the drawing, in points at print size. */
+  function smallestPt(svgText, k) {
+    let doc;
+    try { doc = new DOMParser().parseFromString(svgText, 'image/svg+xml'); } catch { return null; }
+    const cssSize = (() => {
+      // a mermaid drawing sets its sizes in a stylesheet: its usual size
+      const m = /font-size:\s*([\d.]+)px/.exec(svgText);
+      return m ? parseFloat(m[1]) : 16;
+    })();
+    let min = Infinity;
+    const sizeOf = (e) => {
+      for (let n = e; n && n.getAttribute; n = n.parentNode) {
+        const a = n.getAttribute('font-size') || ((/font-size:\s*([\d.]+)/.exec(n.getAttribute('style') || '') || [])[1]);
+        if (a) return parseFloat(a);
+      }
+      return cssSize;
+    };
+    for (const e of doc.querySelectorAll('text, tspan')) {
+      if (e.nodeName === 'text' && e.querySelector('tspan[font-size]')) { /* its lines are measured */ }
+      const own = [...e.childNodes].filter((c) => c.nodeType === 3).map((c) => c.data).join('').replace(/​/g, '').trim();
+      if (!own) continue;
+      const s = sizeOf(e);
+      if (s > 0) min = Math.min(min, s);
+    }
+    return Number.isFinite(min) ? +(min * k * 0.75).toFixed(1) : null;
+  }
+  /** The words in a drawing that a person might change (not bare numbers like tick labels), in reading order. */
+  function wordsOf(svgText) {
+    let doc;
+    try { doc = new DOMParser().parseFromString(svgText, 'image/svg+xml'); } catch { return []; }
+    const seen = new Set(), out = [];
+    for (const tx of doc.querySelectorAll('text')) {
+      const w = (tx.textContent || '').replace(/​/g, '').trim();
+      if (!w || seen.has(w) || /^[-+−]?[\d.,\s]+(%|k|M|e[-+]?\d+)?$/.test(w)) continue;
+      seen.add(w); out.push(w);
+      if (out.length >= 80) break;
+    }
+    return out;
+  }
+
+  // ------------------------------------------------------------------ pictures: PNG with its DPI, PDF, the clipboard
+  async function rasterize(r, st, dpi) {
+    const ps = printSize(r, st);
+    // pixels for the print size at this DPI (96 CSS px to the inch). A canvas larger than the engine allows is
+    // drawn at the largest DPI that fits, and said so: WebKit stops at 16.7 megapixels; Chromium and Firefox
+    // allow far more (kept to 80 megapixels and 32,767 a side, for memory)
+    let scale = (ps.w / r.w) * (dpi / 96);
+    const ua = navigator.userAgent || '';
+    const webkit = /AppleWebKit/.test(ua) && !/Chrome|Chromium|Edg\//.test(ua);
+    const MAXPX = webkit ? 16_000_000 : 80_000_000, MAXSIDE = webkit ? 16_384 : 32_767;
+    const area = r.w * scale * r.h * scale, asked = scale;
+    if (area > MAXPX) scale *= Math.sqrt(MAXPX / area);
+    if (Math.max(r.w, r.h) * scale > MAXSIDE) scale *= MAXSIDE / (Math.max(r.w, r.h) * scale);
+    const capped = scale < asked * 0.999;
+    const img = new Image();
+    const svg = standaloneSvg(r, r.w, r.h);
+    await new Promise((res, rej) => { img.onload = res; img.onerror = () => rej(new Error('the figure did not draw as a picture')); img.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg); });
+    const c = document.createElement('canvas');
+    c.width = Math.max(1, Math.round(r.w * scale)); c.height = Math.max(1, Math.round(r.h * scale));
+    const g = c.getContext('2d');
+    // what isn't drawn is paper white unless a background was chosen: none, or a colour (with its opacity, which
+    // the drawing paints itself; white under it made a 30% blue opaque)
+    if (!(st && st.bg)) { g.fillStyle = '#FFFFFF'; g.fillRect(0, 0, c.width, c.height); }
+    g.drawImage(img, 0, 0, c.width, c.height);
+    // the resolution written into the file: the one asked for, or when the engine's limit lowered it, the one it
+    // really has (its pixels over its print width in inches), so the stated print size stays right
+    const got = capped ? c.width / (ps.w / 96) : dpi;
+    return { canvas: c, dpi: got };
+  }
+  const CRC = (() => { const t = new Uint32Array(256); for (let n = 0; n < 256; n++) { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xEDB88320 ^ (c >>> 1) : c >>> 1; t[n] = c >>> 0; } return t; })();
+  function crc32(bytes) { let c = 0xFFFFFFFF; for (let i = 0; i < bytes.length; i++) c = CRC[(c ^ bytes[i]) & 0xFF] ^ (c >>> 8); return (c ^ 0xFFFFFFFF) >>> 0; }
+  /** A PNG with its resolution written in it (a pHYs chunk), so it is placed at its print size. */
+  async function pngWithDpi(canvas, dpi) {
+    const blob = await new Promise((res) => canvas.toBlob(res, 'image/png'));
+    if (!blob) return null;
+    const b = new Uint8Array(await blob.arrayBuffer());
+    const ppm = Math.round(dpi / 0.0254);
+    const chunk = new Uint8Array(21);
+    const dv = new DataView(chunk.buffer);
+    dv.setUint32(0, 9);
+    chunk.set([0x70, 0x48, 0x59, 0x73], 4);  // pHYs
+    dv.setUint32(8, ppm); dv.setUint32(12, ppm); chunk[16] = 1;
+    dv.setUint32(17, crc32(chunk.subarray(4, 17)));
+    const at = 8 + 25;  // after the signature and IHDR
+    const out = new Uint8Array(b.length + 21);
+    out.set(b.subarray(0, at)); out.set(chunk, at); out.set(b.subarray(at), at + 21);
+    return new Blob([out], { type: 'image/png' });
+  }
+  async function deflate(bytes) {
+    if (typeof CompressionStream === 'undefined') return null;
+    try {
+      const cs = new CompressionStream('deflate');
+      const out = new Response(new Blob([bytes]).stream().pipeThrough(cs));
+      return new Uint8Array(await out.arrayBuffer());
+    } catch { return null; }
+  }
+  /** A one-page PDF the size of the figure at print, holding it as a picture at the chosen DPI (lossless). */
+  async function pdfOf(canvas, wPt, hPt) {
+    const W = canvas.width, H = canvas.height;
+    const px = canvas.getContext('2d').getImageData(0, 0, W, H).data;
+    const rgbB = new Uint8Array(W * H * 3), a = new Uint8Array(W * H);
+    let alpha = false;
+    for (let i = 0, j = 0; i < W * H; i++, j += 4) {
+      rgbB[i * 3] = px[j]; rgbB[i * 3 + 1] = px[j + 1]; rgbB[i * 3 + 2] = px[j + 2]; a[i] = px[j + 3];
+      if (px[j + 3] !== 255) alpha = true;
+    }
+    let img = await deflate(rgbB), filter = '/FlateDecode', smask = null;
+    if (img && alpha) smask = await deflate(a);
+    if (!img) {
+      // no CompressionStream (an old engine): a JPEG at high quality on white
+      const c2 = document.createElement('canvas'); c2.width = W; c2.height = H;
+      const g = c2.getContext('2d'); g.fillStyle = '#FFFFFF'; g.fillRect(0, 0, W, H); g.drawImage(canvas, 0, 0);
+      const b64 = c2.toDataURL('image/jpeg', 0.96).split(',')[1];
+      img = Uint8Array.from(atob(b64), (c) => c.charCodeAt(0)); filter = '/DCTDecode';
+    }
+    const enc = new TextEncoder();
+    const parts = [], offs = [];
+    let len = 0;
+    const push = (x) => { const b = typeof x === 'string' ? enc.encode(x) : x; parts.push(b); len += b.length; };
+    const obj = (n, head, stream) => {
+      offs[n] = len;
+      push(`${n} 0 obj\n${head}\n`);
+      if (stream) { push('stream\n'); push(stream); push('\nendstream\n'); }
+      push('endobj\n');
+    };
+    const f = (v) => +v.toFixed(3);
+    push('%PDF-1.4\n%\xE2\xE3\xCF\xD3\n');
+    const content = enc.encode(`q ${f(wPt)} 0 0 ${f(hPt)} 0 0 cm /Im0 Do Q`);
+    obj(1, '<< /Type /Catalog /Pages 2 0 R >>');
+    obj(2, '<< /Type /Pages /Kids [3 0 R] /Count 1 >>');
+    obj(3, `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${f(wPt)} ${f(hPt)}] /Resources << /XObject << /Im0 5 0 R >> >> /Contents 4 0 R >>`);
+    obj(4, `<< /Length ${content.length} >>`, content);
+    obj(5, `<< /Type /XObject /Subtype /Image /Width ${W} /Height ${H} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter ${filter} /Length ${img.length}${smask ? ' /SMask 6 0 R' : ''} >>`, img);
+    if (smask) obj(6, `<< /Type /XObject /Subtype /Image /Width ${W} /Height ${H} /ColorSpace /DeviceGray /BitsPerComponent 8 /Filter /FlateDecode /Length ${smask.length} >>`, smask);
+    const n = smask ? 7 : 6;
+    const xref = len;
+    let x = `xref\n0 ${n}\n0000000000 65535 f \n`;
+    for (let i = 1; i < n; i++) x += String(offs[i]).padStart(10, '0') + ' 00000 n \n';
+    push(x);
+    push(`trailer\n<< /Size ${n} /Root 1 0 R /Info << /Producer (research_brain) >> >>\nstartxref\n${xref}\n%%EOF\n`);
+    return new Blob(parts, { type: 'application/pdf' });
+  }
+
+  // ------------------------------------------------------------------ the editor
+  const CSS = `
+.fe-sheet{position:fixed;inset:0;z-index:2100;background:rgba(15,18,20,.55);display:flex;align-items:center;justify-content:center;padding:18px}
+.fe-card{background:var(--sheet,#F7F7F4);color:var(--ink,#15181B);border-radius:10px;box-shadow:0 20px 60px rgba(0,0,0,.35);width:min(1480px,100%);height:min(960px,100%);display:flex;flex-direction:column;overflow:hidden;font:13px/1.4 var(--sans,system-ui,sans-serif)}
+.fe-bar{display:flex;align-items:center;gap:4px;padding:8px 10px 8px 16px;border-bottom:1px solid var(--rule,#D5D7D1);flex:none}
+.fe-bar .t{font-weight:650;margin-right:auto;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.fe-bar button,.fe-panel button{font:500 12.5px var(--sans,system-ui,sans-serif);color:var(--ink,#15181B);background:none;border:1px solid transparent;border-radius:6px;padding:5px 10px;cursor:pointer}
+.fe-bar button:hover,.fe-panel button:hover{background:color-mix(in srgb,var(--ink,#15181B) 7%,transparent)}
+.fe-bar button:disabled{opacity:.4;cursor:default;background:none}
+.fe-bar button.fe-primary{background:var(--ink,#15181B);color:var(--sheet,#F7F7F4)}
+.fe-bar button.fe-primary:hover{opacity:.88}
+.fe-bar button[aria-pressed="true"]{border-color:var(--rule,#D5D7D1);background:color-mix(in srgb,var(--ink,#15181B) 8%,transparent)}
+.fe-main{flex:1;display:flex;min-height:0}
+.fe-stage{flex:1;min-width:0;display:flex;flex-direction:column;background:var(--ground,#EEEFEB)}
+.fe-view{flex:1;min-height:0;overflow:auto;display:flex;align-items:center;justify-content:center;padding:24px}
+.fe-paper{background:#FFFFFF;box-shadow:0 1px 3px rgba(0,0,0,.12),0 8px 30px rgba(0,0,0,.10);flex:none;position:relative;transform-origin:center center}
+.fe-paper.fe-checker{background-color:#FFFFFF;background-image:linear-gradient(45deg,#E4E4E4 25%,transparent 25%),linear-gradient(-45deg,#E4E4E4 25%,transparent 25%),linear-gradient(45deg,transparent 75%,#E4E4E4 75%),linear-gradient(-45deg,transparent 75%,#E4E4E4 75%);background-size:14px 14px;background-position:0 0,0 7px,7px -7px,-7px 0}
+.fe-paper>svg,.fe-paper>img{display:block;width:100%;height:100%}
+.fe-paper.fe-grey{filter:grayscale(1)}
+.fe-info{flex:none;display:flex;flex-wrap:wrap;gap:4px 16px;padding:8px 16px;border-top:1px solid var(--rule,#D5D7D1);color:var(--ink-2,#61676C);font-size:12px;background:var(--sheet,#F7F7F4)}
+.fe-info b{color:var(--ink,#15181B);font-weight:600}
+.fe-info .fe-bad{color:var(--red,#BD3A2C)}
+.fe-info .fe-good{color:var(--moss,#4F7A55)}
+.fe-err{color:var(--red,#BD3A2C);padding:20px;max-width:520px}
+.fe-panel{width:340px;flex:none;overflow-y:auto;border-left:1px solid var(--rule,#D5D7D1);padding:4px 0 24px}
+.fe-panel details{border-bottom:1px solid var(--rule,#D5D7D1)}
+.fe-panel summary{cursor:pointer;padding:10px 16px;font-weight:650;list-style:none;display:flex;align-items:center;gap:6px;user-select:none}
+.fe-panel summary::-webkit-details-marker{display:none}
+.fe-panel summary::before{content:'';width:0;height:0;border:4px solid transparent;border-left:5px solid var(--ink-2,#61676C);transition:transform .12s;margin-right:2px}
+.fe-panel details[open]>summary::before{transform:rotate(90deg) translateX(2px)}
+.fe-sec{padding:0 16px 12px;display:grid;gap:8px}
+.fe-row{display:grid;grid-template-columns:118px 1fr;align-items:center;gap:8px}
+.fe-row>span{color:var(--ink-2,#61676C);font-size:12px}
+.fe-row select,.fe-row input[type=text],.fe-row input[type=number],.fe-words input{font:13px var(--sans,system-ui,sans-serif);color:var(--ink,#15181B);background:var(--ground,#EEEFEB);border:1px solid var(--rule,#D5D7D1);border-radius:6px;padding:4px 7px;min-width:0;width:100%;box-sizing:border-box;user-select:text;-webkit-user-select:text}
+.fe-row input[type=range]{width:100%;accent-color:var(--ink,#15181B)}
+.fe-pair{display:flex;gap:6px;align-items:center}
+.fe-pair input[type=color]{width:34px;height:26px;padding:0;border:1px solid var(--rule,#D5D7D1);border-radius:6px;background:none;flex:none}
+.fe-pair output{font-size:12px;color:var(--ink-2,#61676C);min-width:42px;text-align:right}
+.fe-check{display:flex;gap:8px;align-items:center;font-size:12.5px}
+.fe-words{display:grid;gap:6px}
+.fe-words label{display:grid;gap:2px}
+.fe-words small{color:var(--ink-3,#9A9EA0);font-size:11px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.fe-hint{color:var(--ink-3,#9A9EA0);font-size:11.5px}
+.fe-exp{display:grid;grid-template-columns:1fr 1fr;gap:6px}
+.fe-exp button{border:1px solid var(--rule,#D5D7D1)!important}
+.fe-swatches{display:grid;gap:6px}
+@media (max-width:820px){.fe-main{flex-direction:column}.fe-panel{width:auto;border-left:0;border-top:1px solid var(--rule,#D5D7D1);max-height:50%}}
+`;
+  let cssIn = false;
+  const h = (tag, attrs = {}, ...kids) => {
+    const e = document.createElement(tag);
+    for (const [k, v] of Object.entries(attrs || {})) {
+      if (v == null || v === false) continue;
+      if (k === 'class') e.className = v;
+      else if (k === 'text') e.textContent = v;
+      else if (k.startsWith('on')) e.addEventListener(k.slice(2), v);
+      else e.setAttribute(k, v === true ? '' : v);
+    }
+    for (const k of kids.flat()) if (k != null && k !== false) e.append(k);
+    return e;
+  };
+  const clone = (x) => JSON.parse(JSON.stringify(x || {}));
+  let openNow = null;
+
+  /** Opens the editor for a figure. src: the block's text; onSave(newSrc) keeps it. */
+  async function open(lang, src, { title, onSave } = {}) {
+    if (!EDITABLE.has(lang)) return null;
+    if (openNow) openNow.close(true);
+    if (!cssIn) { document.head.append(h('style', { text: CSS })); cssIn = true; }
+    const base = bare(lang === 'chart' || lang === 'diagram' ? (parseBlock(src) ? withStyle(lang, src, null) : src) : src, lang);
+    const first = styleIn(src, lang) || {};
+    let st = clone(first);
+    const past = [], future = [];
+    let saved = JSON.stringify(sane(st) || {});
+    let last = null, seq = 0, words = null, grey = false, escOnce = false, origSeries = null;
+
+    const bar = h('div', { class: 'fe-bar' });
+    const name = h('span', { class: 't', text: 'Edit figure' + (title ? ': ' + title : '') });
+    const undoB = h('button', { type: 'button', title: 'Undo (⌘Z)', text: 'Undo', onclick: () => undo() });
+    const redoB = h('button', { type: 'button', title: 'Redo (⇧⌘Z)', text: 'Redo', onclick: () => redo() });
+    // Reset rebuilds the controls too (they showed the old size, palette and words)
+    const resetB = h('button', { type: 'button', title: 'Back to the figure as your AI wrote it', text: 'Reset', onclick: () => { change(() => { st = {}; }, true); build(); } });
+    const greyB = h('button', { type: 'button', 'aria-pressed': 'false', title: 'See it as it prints in black and white', text: 'Greyscale', onclick: () => { grey = !grey; greyB.setAttribute('aria-pressed', String(grey)); paper.classList.toggle('fe-grey', grey); } });
+    // Cancel asks first when there are changes, like Esc and a click outside
+    const cancelB = h('button', { type: 'button', text: 'Cancel', onclick: () => { closing = 'esc'; close(); closing = ''; } });
+    const saveB = h('button', { type: 'button', class: 'fe-primary', text: 'Save', title: 'Keep these changes in the answer (⌘S)', onclick: () => save() });
+    bar.append(name, undoB, redoB, resetB, greyB, cancelB, saveB);
+    const paper = h('div', { class: 'fe-paper' });
+    const view = h('div', { class: 'fe-view' }, paper);
+    const info = h('div', { class: 'fe-info', 'aria-live': 'polite' });
+    const stage = h('div', { class: 'fe-stage' }, view, info);
+    const panel = h('div', { class: 'fe-panel' });
+    const card = h('div', { class: 'fe-card' }, bar, h('div', { class: 'fe-main' }, stage, panel));
+    const sheet = h('div', { class: 'fe-sheet', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Edit figure' }, card);
+    // focus goes back where it was when the editor closes (the "Edit figure" button)
+    const opener = document.activeElement;
+    document.body.append(sheet);
+
+    const dirty = () => JSON.stringify(sane(st) || {}) !== saved;
+    function close(force) {
+      if (!force && dirty() && !escOnce && closing === 'esc') { escOnce = true; info.prepend(h('span', { class: 'fe-bad fe-unsaved', text: 'Unsaved changes: press Cancel or Esc again to discard them, or Save.' })); return; }
+      sheet.remove(); window.removeEventListener('keydown', onKey, true); window.removeEventListener('resize', fit);
+      if (openNow === api) openNow = null;
+      if (opener && opener.isConnected && typeof opener.focus === 'function') { try { opener.focus({ preventScroll: true }); } catch { /* gone */ } }
+    }
+    let closing = '';
+    function onKey(e) {
+      const mod = e.metaKey || e.ctrlKey;
+      if (e.key === 'Escape') { e.preventDefault(); e.stopImmediatePropagation(); closing = 'esc'; close(); closing = ''; return; }
+      // Tab stays in the editor (it is a dialog: Tab went on to the page behind it)
+      if (e.key === 'Tab') {
+        const all = [...sheet.querySelectorAll('button, select, input, textarea, summary, [tabindex]:not([tabindex="-1"])')]
+          .filter((x) => !x.disabled && x.getClientRects().length && !x.closest('details:not([open]) > .fe-sec'));
+        // moved here every time: WebKit's own Tab skips buttons, and from the last field it left the editor
+        if (all.length) {
+          const i = all.indexOf(document.activeElement);
+          const to = i < 0 ? all[0] : all[(i + (e.shiftKey ? -1 : 1) + all.length) % all.length];
+          e.preventDefault();
+          to.focus();
+        }
+        return;
+      }
+      // a select keeps no text of its own: Cmd+Z there undoes the last change (it is focused after every choice)
+      const typing = e.target && /^(INPUT|TEXTAREA)$/.test(e.target.tagName) && e.target.type !== 'range' && e.target.type !== 'checkbox' && e.target.type !== 'color';
+      if (mod && (e.key === 's' || e.key === 'S')) {
+        e.preventDefault();
+        // the field being typed in is kept first: its change is only sent when it loses focus
+        const a = document.activeElement;
+        if (a && sheet.contains(a) && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName)) a.blur();
+        save();
+        return;
+      }
+      if (mod && !typing && (e.key === 'z' || e.key === 'Z')) { e.preventDefault(); e.shiftKey ? redo() : undo(); return; }
+      if (mod && !typing && (e.key === 'y' || e.key === 'Y')) { e.preventDefault(); redo(); }
+    }
+    window.addEventListener('keydown', onKey, true);
+    sheet.addEventListener('mousedown', (e) => { if (e.target === sheet) { closing = 'esc'; close(); closing = ''; } });
+
+    // ---- history: each change is one step (a slider's drag is one step, kept when it is let go)
+    let pending = null;
+    function change(fn, step = true) {
+      // a step: kept in the history from where it began (a drag's first move, or now). A slider or colour picker
+      // sends moves (not steps) and then a step when let go: the step is kept from the drag's start (it was lost).
+      const before = pending || JSON.stringify(st);
+      if (!step && !pending) pending = before;
+      fn();
+      st = sane(st) || {};
+      if (step) {
+        pending = null;
+        if (JSON.stringify(st) !== before) { past.push(before); future.length = 0; }
+      }
+      escOnce = false;
+      refreshButtons();
+      draw();
+    }
+    function settle() { if (pending) { past.push(pending); future.length = 0; pending = null; refreshButtons(); } }
+    function undo() { settle(); if (!past.length) return; future.push(JSON.stringify(st)); st = JSON.parse(past.pop()); refreshButtons(); build(); draw(); }
+    function redo() { if (!future.length) return; past.push(JSON.stringify(st)); st = JSON.parse(future.pop()); refreshButtons(); build(); draw(); }
+    function refreshButtons() { undoB.disabled = !past.length && !pending; redoB.disabled = !future.length; resetB.disabled = !Object.keys(st).length; }
+
+    // ---- the preview, drawn again a moment after each change (the latest wins)
+    let timer = 0;
+    function draw() { clearTimeout(timer); timer = setTimeout(drawNow, 90); }
+    async function drawNow() {
+      const my = ++seq;
+      const cur = withStyle(lang, base, st);
+      let r;
+      try { r = await renderFig(lang, cur); } catch (e) {
+        if (my !== seq) return;
+        paper.replaceChildren(h('div', { class: 'fe-err', text: `This style can’t be drawn: ${(e && e.message) || e}. Undo the last change.` }));
+        paper.style.width = ''; paper.style.height = ''; paper.style.transform = '';
+        return;
+      }
+      if (my !== seq) return;
+      last = r;
+      if (r.inert) paper.replaceChildren(h('img', { alt: 'Figure', src: 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(r.svg) }));
+      else paper.innerHTML = ownIds(r.svg, 'fe' + my + '-');
+      const s = paper.firstElementChild;
+      if (s && s.tagName.toLowerCase() === 'svg') { s.removeAttribute('style'); s.setAttribute('preserveAspectRatio', 'xMidYMid meet'); if (!s.getAttribute('viewBox')) s.setAttribute('viewBox', `0 0 ${r.w} ${r.h}`); }
+      paper.classList.toggle('fe-checker', st.bg === 'transparent');
+      fit();
+      report();
+      if (!words) { words = []; buildWords(); }
+      if (r.series && seriesKey !== r.series.join('\u0000')) { seriesKey = r.series.join('\u0000'); buildSeries(); }
+    }
+    function fit() {
+      if (!last) return;
+      const ps = printSize(last, st);
+      const W = view.clientWidth - 48, H = view.clientHeight - 48;
+      const z = Math.min(2.5, W / ps.w, H / ps.h);
+      paper.style.width = ps.w + 'px'; paper.style.height = ps.h + 'px';
+      paper.style.transform = `scale(${z})`;
+      // the scaled paper keeps its layout box: the room around it is set so it centres without scrolling
+      paper.style.margin = `${(ps.h * z - ps.h) / 2}px ${(ps.w * z - ps.w) / 2}px`;
+      paper.dataset.zoom = z.toFixed(3);
+    }
+    window.addEventListener('resize', fit);
+    function report() {
+      const r = last, ps = printSize(r, st), out = [];
+      const u = st.size ? st.size.unit : null;
+      const fmt = (px) => (u ? `${+(px / UNIT_PX[u]).toFixed(u === 'mm' ? 0 : 2)} ${u}` : `${Math.round(px)} px`);
+      out.push(h('span', {}, 'Size ', h('b', { text: `${fmt(ps.w)} × ${fmt(ps.h)}` })));
+      const z = parseFloat(paper.dataset.zoom || '1');
+      out.push(h('span', { text: `shown at ${Math.round(z * 100)}%` }));
+      const pt = smallestPt(r.svg, ps.k);
+      if (pt != null) {
+        const low = pt < (st.size && /^slide/.test(st.size.preset || '') ? 12 : 5.5);
+        out.push(h('span', { class: low ? 'fe-bad' : '' }, 'Smallest text ', h('b', { text: `${pt} pt` }), low ? (st.size && /^slide/.test(st.size.preset || '') ? ': small for a slide, make the text larger' : ': below what journals accept (5 to 7 pt): make the text larger') : ''));
+      }
+      const gw = greyWarning(r);
+      if (gw) out.push(h('span', { class: gw.ok ? 'fe-good' : 'fe-bad', text: gw.text }));
+      // taller than a journal's page (about 247 mm of text block)
+      if (st.size && !/^slide/.test(st.size.preset || '') && ps.h / UNIT_PX.mm > 247) {
+        out.push(h('span', { class: 'fe-bad fe-tall', text: `Taller than a journal page (${Math.round(ps.h / UNIT_PX.mm)} mm, a page holds about 247 mm): choose a wider size, a wider shape, or Left to right` }));
+      }
+      // two series given the same name: drawn as one
+      const merged = sameNames();
+      if (merged) out.push(h('span', { class: 'fe-bad fe-merged', text: `“${merged[0]}” and “${merged[1]}” now have the same name, so their data is drawn as one series` }));
+      for (const m of layoutProblems()) out.push(h('span', { class: 'fe-bad fe-layout', text: m }));
+      info.replaceChildren(...out);
+    }
+    /** Two series (as your AI wrote them) whose new names are the same, or null. */
+    function sameNames() {
+      if (!origSeries || origSeries.length < 2 || !st.text) return null;
+      const by = new Map();
+      for (const n of origSeries) {
+        const to = Object.prototype.hasOwnProperty.call(st.text, n) ? st.text[n] : n;
+        if (by.has(to)) return [by.get(to), n];
+        by.set(to, n);
+      }
+      return null;
+    }
+    /** Text that runs past the figure's edge, or a plot squeezed to nothing (a very long name at a line's end), in
+     *  the drawing as previewed. */
+    function layoutProblems() {
+      const svg = paper.firstElementChild, out = [];
+      if (!svg || svg.tagName.toLowerCase() !== 'svg') return out;
+      const box = paper.getBoundingClientRect(), z = parseFloat(paper.dataset.zoom || '1') || 1, slack = 2 * z;
+      let past = 0;
+      for (const t of svg.querySelectorAll('text')) {
+        if (!(t.textContent || '').trim()) continue;
+        const b = t.getBoundingClientRect();
+        if (!b.width) continue;
+        if (b.left < box.left - slack || b.right > box.right + slack || b.top < box.top - slack || b.bottom > box.bottom + slack) past++;
+      }
+      if (past) out.push(`${past === 1 ? 'Some text runs' : `${past} pieces of text run`} past the figure’s edge: shorten them or make the text smaller`);
+      if (isChart) {
+        // the plot's own area (Vega's frame for each view): a sliver when the labels took the room
+        const frames = [...svg.querySelectorAll('.role-frame > g > .background, .mark-group.role-scope > g > .background, g.mark-group > g > path.background')];
+        const plots = frames.map((f) => f.getBoundingClientRect()).filter((b) => b.width || b.height);
+        if (plots.length && plots.every((b) => b.width < Math.max(24, box.width * 0.08) || b.height < Math.max(24, box.height * 0.08))) out.push('The plot has almost no room left: shorten the long labels or move the legend');
+      }
+      return out;
+    }
+    /** Series that print as the same grey, told by their lightness (CIE L*). */
+    function greyWarning(r) {
+      const cols = (r.colors && r.colors.length ? r.colors : []).filter((c) => typeof c === 'string' && /^#[0-9a-f]{6}$/i.test(c));
+      if (cols.length < 2) return null;
+      if (st.dashes || st.shapes) return { ok: true, text: 'Series told apart by line or marker too: reads in black and white' };
+      const L = cols.map(lstar);
+      let worst = Infinity, pair = null;
+      for (let i = 0; i < L.length; i++) for (let j = i + 1; j < L.length; j++) { const d = Math.abs(L[i] - L[j]); if (d < worst) { worst = d; pair = [i, j]; } }
+      if (worst >= 12) return { ok: true, text: 'Greyscale: every series a different grey' };
+      const nm = (i) => (r.series[i] != null ? `“${r.series[i]}”` : `series ${i + 1}`);
+      return { ok: false, text: `Greyscale: ${nm(pair[0])} and ${nm(pair[1])} print as the same grey (turn on dashes or shapes, or use Viridis or Greys)` };
+    }
+
+    // ---- the controls
+    const isChart = lang === 'chart', isDiag = lang === 'diagram' || lang === 'mermaid';
+    const sec = (titleText, openIt, ...rows) => h('details', openIt ? { open: true } : {}, h('summary', { text: titleText }), h('div', { class: 'fe-sec' }, ...rows));
+    const row = (label, ctl) => {
+      // a label names only the first control in it: the others (a colour's hex code, a size's height and unit)
+      // get their own names
+      if (ctl && ctl.querySelectorAll) {
+        const els = [...(ctl.matches('input, select') ? [ctl] : []), ...ctl.querySelectorAll('input, select')];
+        els.slice(1).forEach((x) => { if (!x.getAttribute('aria-label')) x.setAttribute('aria-label', `${label}: ${x.dataset.name || (x.type === 'text' ? 'colour code' : x.tagName === 'SELECT' ? 'unit' : x.placeholder || x.type)}`); });
+      }
+      return h('label', { class: 'fe-row' }, h('span', { text: label }), ctl);
+    };
+    const select = (opts, val, on) => {
+      const s = h('select', { onchange: () => on(s.value) }, ...opts.map(([v, l]) => h('option', { value: v, text: l })));
+      s.value = val == null ? '' : String(val);
+      return s;
+    };
+    const range = (min, max, step, val, def, on, fmt = (v) => String(v)) => {
+      const r = h('input', { type: 'range', min, max, step });
+      r.value = String(val == null ? def : val);
+      const o = h('output', { text: fmt(+r.value) });
+      r.addEventListener('input', () => { o.textContent = fmt(+r.value); on(+r.value, false); });
+      r.addEventListener('change', () => { on(+r.value, true); settle(); });
+      return h('div', { class: 'fe-pair' }, r, o);
+    };
+    let building = false;
+    const live = (el) => el.isConnected && !building;
+    const numIn = (val, placeholder, on, step = 0.5) => {
+      const i = h('input', { type: 'number', step, min: 0, placeholder });
+      if (val != null) i.value = String(val);
+      // a field the panel was rebuilt without sends its change late (Chrome, when it loses focus by being removed):
+      // ignored, or a width typed in mm came back in the newly chosen unit
+      i.addEventListener('change', () => { if (live(i)) on(i.value === '' ? undefined : +i.value); });
+      return i;
+    };
+    const check = (label, val, on) => {
+      const c = h('input', { type: 'checkbox' }); c.checked = !!val;
+      c.addEventListener('change', () => on(c.checked));
+      return h('label', { class: 'fe-check' }, c, label);
+    };
+    const colour = (val, fallback, on) => {
+      const c = h('input', { type: 'color' }); c.value = val || fallback || '#000000';
+      const t = h('input', { type: 'text', placeholder: fallback || '#RRGGBB', spellcheck: 'false' }); t.value = val || '';
+      c.addEventListener('input', () => { t.value = c.value; on(c.value, false); });
+      c.addEventListener('change', () => { on(c.value, true); settle(); });
+      t.addEventListener('change', () => { if (!live(t)) return; const v = hex(t.value); if (v) { c.value = v.length === 4 ? '#' + v.slice(1).split('').map((x) => x + x).join('') : v; } on(v, true); });
+      return h('div', { class: 'fe-pair' }, c, t);
+    };
+    const set = (k, v, step = true) => change(() => { if (v === undefined || v === null || v === '') delete st[k]; else st[k] = v; }, step);
+
+    let seriesKey = null, seriesBox = h('div', { class: 'fe-swatches' }), wordsBox = h('div', { class: 'fe-words' });
+    function buildSeries() {
+      const names = (last && last.series) || [];
+      const pal = paletteOf(st, { cat: (last && last.colors && last.colors.length ? last.colors : (F() ? F().paper().cat : [])) });
+      const rows = [];
+      if (!names.length) {
+        rows.push(row(isDiag ? 'Main colour' : 'Colour', colour(st.colors && st.colors['*'], pal[0], (v, step) => change(() => { st.colors = { ...(st.colors || {}) }; if (v) st.colors['*'] = v; else delete st.colors['*']; }, step))));
+      } else {
+        // each colour kept under the series' name in the data, so it stays when the series is renamed
+        const inv = inverseText(st), targets = new Set(Object.values(st.text || {}));
+        names.slice(0, 24).forEach((n, i) => {
+          const key = Object.prototype.hasOwnProperty.call(inv, n) ? inv[n] : n;
+          const shown = !targets.has(n) && st.text && Object.prototype.hasOwnProperty.call(st.text, n) ? st.text[n] : n;
+          const fallback = (last.colors && last.colors[i]) || pal[i % pal.length];
+          rows.push(row(shown.length > 18 ? shown.slice(0, 17) + '…' : shown, colour(colourFor(st, n), fallback, (v, step) => change(() => {
+            st.colors = { ...(st.colors || {}) }; delete st.colors[n];
+            if (v) st.colors[key] = v; else delete st.colors[key];
+          }, step))));
+        });
+        if (names.length > 24) rows.push(h('div', { class: 'fe-hint', text: `The other ${names.length - 24} series take the palette’s colours in turn.` }));
+      }
+      seriesBox.replaceChildren(...rows);
+    }
+    function buildWords() {
+      // the words as your AI wrote them, each with what it now reads (from a drawing without the word changes)
+      const orig = (async () => {
+        try { const r = await renderFig(lang, withStyle(lang, base, { ...st, text: undefined })); origSeries = r.series || null; return wordsOf(r.svg); } catch { return wordsOf(last.svg); }
+      })();
+      orig.then((list) => {
+        words = list;
+        for (const k of Object.keys(st.text || {})) if (!words.includes(k)) words.push(k);
+        wordsBox.replaceChildren(...words.map((w) => {
+          const i = h('input', { type: 'text', spellcheck: 'true' });
+          i.value = st.text && st.text[w] != null ? st.text[w] : w;
+          i.addEventListener('change', () => { if (live(i)) change(() => { st.text = { ...(st.text || {}) }; if (i.value === w) delete st.text[w]; else st.text[w] = i.value; }); });
+          return h('label', {}, h('small', { text: w, title: w }), i);
+        }));
+        if (!words.length) wordsBox.replaceChildren(h('div', { class: 'fe-hint', text: 'No words to change in this figure.' }));
+        if (last) report();
+      });
+    }
+    function build() {
+      const sizeSel = select(SIZES.map((s) => [s.id, s.label]), st.size ? (SIZES.some((s) => s.id === st.size.preset) ? st.size.preset : 'custom') : 'auto', (v) => change(() => {
+        const p = SIZES.find((s) => s.id === v);
+        if (v === 'auto') delete st.size;
+        else if (v === 'custom') st.size = { preset: 'custom', w: st.size ? st.size.w : 120, unit: st.size ? st.size.unit : 'mm', ...(st.size && st.size.h ? { h: st.size.h } : {}) };
+        else {
+          st.size = { preset: v, w: p.w, unit: p.unit, ...(p.h ? { h: p.h } : {}) };
+          // type that suits the size, unless you've set your own
+          const rec = TEXT_FOR[p.kind];
+          if (rec && isChart) for (const k of Object.keys(rec)) if (st[k] == null) st[k] = rec[k];
+          if (rec && !isChart && st.fk == null && p.kind === 'slide') st.fk = 1.3;
+        }
+        build();
+      }));
+      // your own size: a width (and a height, or none to keep the shape) within what a figure can be, shown back as
+      // it was taken; a change of unit keeps the size (89 mm becomes 3.5 in, not 89 in)
+      const sizeIn = (k) => {
+        const lim = SIZE_LIMIT[st.size.unit] || [0.1, 1e4];
+        const i = numIn(st.size[k], k === 'w' ? 'width' : 'auto', (v) => {
+          if (v === undefined && k === 'h') { change(() => { delete st.size.h; }); return; }
+          if (!(v > 0)) { i.value = st.size[k] != null ? String(st.size[k]) : ''; say(`A ${k === 'w' ? 'width' : 'height'} must be more than 0.`, 'info'); return; }
+          const c = Math.min(lim[1], Math.max(lim[0], v));
+          if (c !== v) { i.value = String(c); say(`Sizes go from ${lim[0]} to ${lim[1]} ${st.size.unit}: set to ${c} ${st.size.unit}.`, 'info'); }
+          change(() => { st.size[k] = c; });
+        }, 0.1);
+        i.dataset.name = k === 'w' ? 'width' : 'height';
+        i.min = String(lim[0]); i.max = String(lim[1]);
+        return i;
+      };
+      const unitDp = { mm: 1, cm: 2, in: 2, px: 0 };
+      const custom = st.size && st.size.preset === 'custom' ? h('div', { class: 'fe-pair' },
+        sizeIn('w'), '×', sizeIn('h'),
+        select([['mm', 'mm'], ['cm', 'cm'], ['in', 'in'], ['px', 'px']], st.size.unit, (v) => change(() => {
+          const k = UNIT_PX[st.size.unit] / UNIT_PX[v], dp = unitDp[v];
+          const conv = (x) => +(x * k).toFixed(dp);
+          st.size = { ...st.size, unit: v, w: conv(st.size.w), ...(st.size.h ? { h: conv(st.size.h) } : {}) };
+          build();
+        }))) : null;
+      const aspectSel = isChart && !(st.size && st.size.h) ? row('Shape', select(ASPECTS, st.aspect ? String(st.aspect) : '', (v) => set('aspect', v ? +v : undefined))) : null;
+      const fontSel = select(Object.entries(FONTS).map(([k, f]) => [k, f.label]), st.font || 'helvetica', (v) => set('font', v === 'helvetica' ? undefined : v));
+      const bgMode = !st.bg ? 'app' : st.bg === 'transparent' ? 'none' : st.bg.toUpperCase() === '#FFFFFF' || st.bg.toUpperCase() === '#FFF' ? 'white' : 'custom';
+      const bgSel = select([['app', 'Paper (white when saved)'], ['white', 'White'], ['none', 'None (transparent)'], ['custom', 'A colour']], bgMode, (v) => change(() => {
+        if (v === 'app') { delete st.bg; delete st.bgAlpha; } else if (v === 'white') st.bg = '#FFFFFF'; else if (v === 'none') { st.bg = 'transparent'; delete st.bgAlpha; } else st.bg = st.bg && st.bg !== 'transparent' ? st.bg : '#F4F1EA';
+        build();
+      }));
+      const parts = [];
+      parts.push(sec('Size', true,
+        row('Size', sizeSel), custom ? row('Width × height', custom) : null, aspectSel,
+        h('div', { class: 'fe-hint', text: 'The preview is the figure at this size; text sizes are in points at print.' })));
+      const textRows = [row('Font', fontSel)];
+      if (isChart) {
+        textRows.push(row('Labels (pt)', numIn(st.labelPt, '8.3', (v) => set('labelPt', v))));
+        textRows.push(row('Axis titles (pt)', numIn(st.titlePt, '8.6', (v) => set('titlePt', v))));
+        textRows.push(row('Title (pt)', numIn(st.headPt, '11.3', (v) => set('headPt', v))));
+      } else if (lang !== 'svg') {
+        textRows.push(row('Text size', range(0.6, 2, 0.05, st.fk, 1, (v, step) => set('fk', v === 1 ? undefined : v, step), (v) => Math.round(v * 100) + '%')));
+      }
+      if (lang !== 'svg') textRows.push(row('Text colour', colour(st.ink, '#15181B', (v, step) => set('ink', v, step))));
+      if (isChart) textRows.push(check('Hide the title (a paper puts it in the caption)', st.hideTitle, (v) => set('hideTitle', v || undefined)));
+      textRows.push(h('div', { class: 'fe-hint', text: 'Change any word in the figure:' }), wordsBox);
+      parts.push(sec('Text', true, ...textRows));
+      const colRows = [row('Background', bgSel)];
+      if (bgMode === 'custom') colRows.push(row('Colour', colour(st.bg, '#F4F1EA', (v, step) => set('bg', v || '#FFFFFF', step))));
+      if (bgMode === 'custom' || bgMode === 'white') colRows.push(row('Opacity', range(0, 1, 0.05, st.bgAlpha, 1, (v, step) => set('bgAlpha', v === 1 ? undefined : v, step), (v) => Math.round(v * 100) + '%')));
+      if (lang !== 'svg') {
+        colRows.push(row('Palette', select(Object.entries(PALETTES).map(([k, p]) => [k, p.label]), st.palette || 'app', (v) => change(() => { if (v === 'app') delete st.palette; else st.palette = v; if (st.colors) { const keep = {}; if (st.colors['*'] && v === 'app') keep['*'] = st.colors['*']; st.colors = keep; } seriesKey = null; }))));
+        if (isChart) colRows.push(row('Colour scale', select(Object.entries(RAMPS).map(([k, p]) => [k, p.label]), st.ramp || 'app', (v) => set('ramp', v === 'app' ? undefined : v))));
+        colRows.push(h('div', { class: 'fe-hint', text: isChart ? 'Each series:' : 'Colours:' }), seriesBox);
+      }
+      parts.push(sec('Colours', true, ...colRows));
+      if (isChart) {
+        parts.push(sec('Lines and marks', false,
+          row('Line width', range(0.5, 5, 0.25, st.lineW, 2.2, (v, step) => set('lineW', v, step), (v) => v + ' px')),
+          row('Markers on lines', select([['', 'As drawn'], ['on', 'On'], ['off', 'Off']], st.markers === true ? 'on' : st.markers === false ? 'off' : '', (v) => set('markers', v === 'on' ? true : v === 'off' ? false : undefined))),
+          row('Marker size', range(8, 200, 2, st.markerSize, 52, (v, step) => set('markerSize', v, step))),
+          row('Marker shape', select([['', 'As drawn'], ...SHAPES.map((s) => [s, s.replace('-up', '')])], st.markerShape || '', (v) => set('markerShape', v || undefined))),
+          row('Fill opacity', range(0.1, 1, 0.05, st.opacity, 1, (v, step) => set('opacity', v === 1 ? undefined : v, step), (v) => Math.round(v * 100) + '%')),
+          check('Dashes for each series (lines)', st.dashes, (v) => set('dashes', v || undefined)),
+          check('Shapes for each series (points)', st.shapes, (v) => set('shapes', v || undefined))));
+        parts.push(sec('Axes and legend', false,
+          row('Grid', select([['', 'As drawn'], ['none', 'None'], ['y', 'Horizontal lines'], ['x', 'Vertical lines'], ['both', 'Both']], st.grid || '', (v) => set('grid', v || undefined))),
+          row('Axis lines', select([['', 'As drawn'], ['L', 'Left and bottom (classic)'], ['box', 'Box around the plot'], ['none', 'None']], st.frame || '', (v) => set('frame', v || undefined))),
+          row('Legend', select([['', 'As drawn'], ['top', 'Top'], ['right', 'Right'], ['bottom', 'Bottom'], ['left', 'Left'], ['inside', 'Inside, top right'], ['none', 'Hidden']], st.legend || '', (v) => set('legend', v || undefined)))));
+      }
+      if (isDiag) {
+        parts.push(sec('Layout', false,
+          row('Direction', select([['', 'As drawn'], ['down', 'Top to bottom'], ['right', 'Left to right'], ['up', 'Bottom to top'], ['left', 'Right to left']], st.direction || '', (v) => set('direction', v || undefined))),
+          row('Spacing', range(0.5, 2.5, 0.1, st.space, 1, (v, step) => set('space', v === 1 ? undefined : v, step), (v) => Math.round(v * 100) + '%')),
+          row('Edges', select([['', 'Rounded corners'], ['sharp', 'Square corners'], ['straight', 'Straight lines']], st.route === 'rounded' ? '' : st.route || '', (v) => set('route', v || undefined))),
+          row('Line weight', range(0.5, 3, 0.1, st.lineK, 1, (v, step) => set('lineK', v === 1 ? undefined : v, step), (v) => Math.round(v * 100) + '%')),
+          lang === 'diagram' ? row('Boxes', select([['', 'Tinted'], ['outline', 'Outlined'], ['solid', 'Solid colour']], st.fillMode === 'tint' ? '' : st.fillMode || '', (v) => set('fillMode', v || undefined))) : null,
+          lang === 'diagram' ? check('Flat (no shadows)', st.flat, (v) => set('flat', v || undefined)) : null));
+      }
+      const dpiSel = select(DPIS.map((d) => [String(d), `${d} DPI${d === 300 ? ' (journals: photos, colour)' : d === 600 ? ' (journals: line art)' : ''}`]), String(st.dpi || 600), (v) => set('dpi', +v === 600 ? undefined : +v));
+      parts.push(sec('Export', true,
+        row('Resolution', dpiSel),
+        h('div', { class: 'fe-exp' },
+          h('button', { type: 'button', text: 'SVG (vector)', onclick: () => exportAs('svg') }),
+          h('button', { type: 'button', text: 'PNG', onclick: () => exportAs('png') }),
+          h('button', { type: 'button', text: 'PDF', onclick: () => exportAs('pdf') }),
+          h('button', { type: 'button', text: 'Copy as image', onclick: () => exportAs('copy') })),
+        h('div', { class: 'fe-hint', text: 'SVG keeps every line sharp at any size and opens in Illustrator, Inkscape, Word and PowerPoint. PNG and PDF hold the figure at the resolution above, with its size written in.' })));
+      const openState = [...panel.querySelectorAll('details')].map((d) => d.open);
+      // the focused field, removed here, sends its change while it goes (Chrome): ignored (live())
+      building = true;
+      try { panel.replaceChildren(...parts); } finally { building = false; }
+      if (openState.length === parts.length) [...panel.querySelectorAll('details')].forEach((d, i) => { d.open = openState[i]; });
+      buildSeries();
+      if (words) {
+        for (const i of wordsBox.querySelectorAll('input')) {
+          const w = i.parentElement.querySelector('small').textContent;
+          i.value = st.text && st.text[w] != null ? st.text[w] : w;
+        }
+      }
+    }
+    const fileBase = () => {
+      const P = F();
+      try { if ((lang === 'chart' || lang === 'diagram') && P) return P.slug(parseBlock(withStyle(lang, base, st)) || {}, lang); } catch { /* below */ }
+      return lang === 'svg' ? 'figure' : lang;
+    };
+    async function exportAs(kind) {
+      settle();
+      // the figure as it is now (drawn again if a change is still to be drawn)
+      if (timer) { clearTimeout(timer); timer = 0; await drawNow(); }
+      if (!last) { say('The figure isn’t drawn yet.', 'error'); return; }
+      const name = fileBase();
+      const dpi = st.dpi || 600;
+      try {
+        if (kind === 'svg') { await window.RBBlocks.saveFile(name + '.svg', 'image/svg+xml', physicalSvg(last, st)); return; }
+        const { canvas, dpi: got } = await rasterize(last, st, dpi);
+        if (got < dpi - 0.5) say(`Saved at ${Math.round(got)} DPI: the figure is too large for ${dpi} DPI in this window.`, 'info');
+        if (kind === 'png') { const b = await pngWithDpi(canvas, got); if (!b) throw new Error('the picture could not be made'); await window.RBBlocks.saveFile(name + '.png', 'image/png', b); return; }
+        if (kind === 'pdf') {
+          const ps = printSize(last, st);
+          await window.RBBlocks.saveFile(name + '.pdf', 'application/pdf', await pdfOf(canvas, ps.w * 0.75, ps.h * 0.75));
+          return;
+        }
+        if (kind === 'copy') {
+          const b = await new Promise((res) => canvas.toBlob(res, 'image/png'));
+          try {
+            await navigator.clipboard.write([new window.ClipboardItem({ 'image/png': b })]);
+            say('Copied the figure as a picture');
+          } catch {
+            // the window doesn't allow pictures on the clipboard (some do not): saved instead
+            await window.RBBlocks.saveFile(name + '.png', 'image/png', await pngWithDpi(canvas, got));
+            say('This window can’t put a picture on the clipboard, so it was saved as a PNG.', 'info');
+          }
+        }
+      } catch (e) { say(`Couldn’t export it: ${(e && e.message) || e}`, 'error'); }
+    }
+    function save() {
+      settle();
+      const out = withStyle(lang, src, sane(st));
+      saved = JSON.stringify(sane(st) || {});
+      if (out !== src && onSave) onSave(out);
+      close(true);
+    }
+    const api = { close, sheet, state: () => clone(st), set: (o) => change(() => { st = { ...st, ...o }; }, true), undo, redo, save, exportAs, last: () => last, wait: async () => { if (timer) { clearTimeout(timer); timer = 0; await drawNow(); } return last; } };
+    openNow = api;
+    build();
+    refreshButtons();
+    await drawNow();
+    requestAnimationFrame(() => saveB.focus({ preventScroll: true }));
+    return api;
+  }
+
+  /** An "Edit figure" button for a figure box (static/visuals.js visualBox). */
+  function attach(box, kind) {
+    if (!EDITABLE.has(kind) || !box || box.querySelector('.fe-edit')) return;
+    const tools = box.querySelector('.md-visual-tools');
+    if (!tools) return;
+    const btn = h('button', { type: 'button', class: 'btn btn-text btn-sm fe-edit', text: 'Edit figure',
+      title: 'Change its size for a paper or a slide, its fonts, colours, words and lines, and export it',
+      onclick: () => editBox(box, kind) });
+    tools.insertBefore(btn, tools.children[1] || null);
+  }
+  function editBox(box, kind) {
+    if (box.querySelector('.md-visual-err') || !box.querySelector('.md-visual-fig svg, .md-visual-fig img')) { say('This figure isn’t drawn, so it can’t be edited. Show code to see it.', 'info'); return null; }
+    // a mermaid flowchart or chart the app drew itself (as a ```diagram or ```chart): edited as it is shown, and the
+    // style kept in the mermaid block the answer holds
+    const orig = box._rbOrig;
+    const code = box.querySelector('.md-visual-code code');
+    const lang = kind;
+    const src = code ? code.textContent.trim() : '';
+    if (!src) return null;
+    const keepLang = orig ? orig.lang : lang, keepSrc = orig ? orig.src : src;
+    let title = '';
+    try { const o = (lang === 'chart' || lang === 'diagram') && parseBlock(src); const tt = o && (o.title && (o.title.text || o.title)); title = Array.isArray(tt) ? tt.join(' ') : (typeof tt === 'string' ? tt : ''); } catch { /* none */ }
+    return open(lang, src, { title, onSave: (next0) => {
+      const next = orig ? withStyle(keepLang, keepSrc, styleIn(next0, lang)) : next0;
+      // kept in the answer (static/app.js saves the chat on rb:block-repaired), and drawn again in place
+      if (window.RBBlocks) window.RBBlocks.repaired(keepLang, keepSrc, next);
+      const pre = document.createElement('pre'), c = document.createElement('code');
+      c.className = 'language-' + keepLang; c.textContent = next; pre.append(c);
+      const parent = box.parentElement;
+      box.replaceWith(pre);
+      if (window.RBVisuals && parent) window.RBVisuals.draw(parent);
+      say('Figure saved');
+    } });
+  }
+
+  window.RBFigEdit = {
+    attach, open, editBox,
+    styleIn, drawStyle, bare, withStyle, carry, sane,
+    theme, chartWidth, restyleVL, vegaConfig, restyleDiagram, diagramOpts, restyleTimeline, mermaidSource, finishSvg, svgSource,
+    renderFig, physicalSvg, standaloneSvg, smallestPt, wordsOf, pngWithDpi, pdfOf,
+    SIZES, FONTS, PALETTES,
+  };
+})();

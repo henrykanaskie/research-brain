@@ -253,7 +253,8 @@ def test_the_kit_styles_plain_html_and_its_components_work(page):
     expect(f.locator(".lede .katex")).to_have_count(1)
     fr = _page_frame(page)
     assert fr.evaluate("typeof d3") == "object" and fr.evaluate("typeof THREE") == "undefined"
-    assert fr.evaluate("getComputedStyle(document.querySelector('.hero')).borderRadius") != "0px"  # kit.css applied
+    # kit.css applied (its tokens are there in every style; the hero's corners depend on the style: static/looks.js)
+    assert fr.evaluate("getComputedStyle(document.documentElement).getPropertyValue('--kit-r').trim()") not in ("", "0px")
     assert not page.evaluate("window.__csp")
 
 

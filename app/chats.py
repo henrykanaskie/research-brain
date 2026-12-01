@@ -71,6 +71,8 @@ def _clean(m: dict) -> dict | None:
         out["imagesDropped"] = m["imagesDropped"]
     if m.get("intent") in ("chart", "diagram", "page", "slides", "python"):  # what was asked for (app/intent.py)
         out["intent"] = m["intent"]
+    if m.get("make") in ("chart", "diagram", "page", "slides", "python"):  # picked in the composer (static/makepicker.js)
+        out["make"] = m["make"]
     if m.get("cut") is True:  # voice mode: you talked over it, so the answer stops there
         out["cut"] = True
     if isinstance(m.get("remembered"), list):  # what the answer saved to Memory › About you

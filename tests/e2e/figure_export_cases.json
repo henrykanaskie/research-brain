@@ -1,0 +1,80 @@
+[
+ {
+  "id": "mm-seq",
+  "lang": "mermaid",
+  "src": "sequenceDiagram\n    participant U as User\n    participant A as App\n    participant S as Server\n    U->>A: Ask a question\n    A->>S: POST /api/chat\n    Note over A,S: streamed answer\n    S-->>A: tokens\n    A-->>U: rendered answer",
+  "by": "a test"
+ },
+ {
+  "id": "mm-class",
+  "lang": "mermaid",
+  "src": "classDiagram\n    class Thruster {\n      +float thrust\n      +float isp\n      +fire()\n    }\n    class HallThruster\n    Thruster <|-- HallThruster\n    Thruster : +power()",
+  "by": "a test"
+ },
+ {
+  "id": "mm-state",
+  "lang": "mermaid",
+  "src": "stateDiagram-v2\n    [*] --> Idle\n    Idle --> Firing : ignite\n    Firing --> Idle : stop\n    Firing --> Fault : overcurrent\n    Fault --> [*]",
+  "by": "a test"
+ },
+ {
+  "id": "mm-gantt",
+  "lang": "mermaid",
+  "src": "gantt\n    title Thesis plan\n    dateFormat  YYYY-MM-DD\n    section Experiments\n    Build rig      :a1, 2026-01-01, 30d\n    Measure        :after a1, 45d\n    section Writing\n    Draft          :2026-03-01, 40d",
+  "by": "a test"
+ },
+ {
+  "id": "mm-pie",
+  "lang": "mermaid",
+  "src": "pie title Beam time\n    \"Xenon\" : 45\n    \"Krypton\" : 30\n    \"Argon\" : 25",
+  "by": "a test"
+ },
+ {
+  "id": "mm-er",
+  "lang": "mermaid",
+  "src": "erDiagram\n    PAPER ||--o{ NOTE : has\n    PAPER }o--o{ AUTHOR : written_by",
+  "by": "a test"
+ },
+ {
+  "id": "mm-flow",
+  "lang": "mermaid",
+  "src": "flowchart LR\n    A[Neutral gas] -->|ionize| B(Plasma)\n    B --> C{Stable?}\n    C -->|yes| D[Thrust]\n    C -->|no| E[Breathing mode]\n    subgraph Channel\n      B\n      C\n    end",
+  "by": "a test"
+ },
+ {
+  "id": "svg-css",
+  "lang": "svg",
+  "src": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 200 100\"><style>.a{fill:#3E6FA8}.t{font:14px sans-serif;fill:#222}</style><rect class=\"a\" x=\"10\" y=\"10\" width=\"80\" height=\"50\"/><circle cx=\"150\" cy=\"40\" r=\"25\" fill=\"currentColor\"/><text class=\"t\" x=\"10\" y=\"85\">Class-styled text</text></svg>",
+  "by": "a test"
+ },
+ {
+  "id": "ch-simple-line",
+  "lang": "chart",
+  "src": "{\"title\": \"Thrust vs power\", \"kind\": \"line\", \"x\": \"power\", \"y\": \"thrust\", \"series\": \"gas\", \"data\": [{\"power\": 1, \"thrust\": 53, \"gas\": \"Xenon\"}, {\"power\": 2, \"thrust\": 98, \"gas\": \"Xenon\"}, {\"power\": 3, \"thrust\": 143, \"gas\": \"Xenon\"}, {\"power\": 4, \"thrust\": 188, \"gas\": \"Xenon\"}, {\"power\": 1, \"thrust\": 44, \"gas\": \"Krypton\"}, {\"power\": 2, \"thrust\": 80, \"gas\": \"Krypton\"}, {\"power\": 3, \"thrust\": 116, \"gas\": \"Krypton\"}, {\"power\": 4, \"thrust\": 152, \"gas\": \"Krypton\"}], \"annotations\": [{\"x\": 3, \"label\": \"Nominal\"}]}",
+  "by": "a test"
+ },
+ {
+  "id": "ch-timeline",
+  "lang": "chart",
+  "src": "{\"title\": \"Shot timeline\", \"kind\": \"timeline\", \"events\": [{\"date\": \"2026-01-05\", \"label\": \"Rig built\"}, {\"date\": \"2026-02-10\", \"label\": \"First plasma\"}, {\"date\": \"2026-03-20\", \"label\": \"Paper submitted\"}]}",
+  "by": "a test"
+ },
+ {
+  "id": "ch-heat",
+  "lang": "chart",
+  "src": "{\"$schema\": \"https://vega.github.io/schema/vega-lite/v5.json\", \"title\": \"Heatmap of $T_e$ (eV)\", \"data\": {\"values\": [{\"x\": 0, \"y\": 0, \"v\": 0}, {\"x\": 0, \"y\": 1, \"v\": 0}, {\"x\": 0, \"y\": 2, \"v\": 0}, {\"x\": 1, \"y\": 0, \"v\": 0}, {\"x\": 1, \"y\": 1, \"v\": 1}, {\"x\": 1, \"y\": 2, \"v\": 2}, {\"x\": 2, \"y\": 0, \"v\": 0}, {\"x\": 2, \"y\": 1, \"v\": 2}, {\"x\": 2, \"y\": 2, \"v\": 4}, {\"x\": 3, \"y\": 0, \"v\": 0}, {\"x\": 3, \"y\": 1, \"v\": 3}, {\"x\": 3, \"y\": 2, \"v\": 6}]}, \"mark\": \"rect\", \"encoding\": {\"x\": {\"field\": \"x\", \"type\": \"ordinal\"}, \"y\": {\"field\": \"y\", \"type\": \"ordinal\"}, \"color\": {\"field\": \"v\", \"type\": \"quantitative\"}}}",
+  "by": "a test"
+ },
+ {
+  "id": "ch-facet",
+  "lang": "chart",
+  "src": "{\"$schema\": \"https://vega.github.io/schema/vega-lite/v5.json\", \"title\": \"Faceted\", \"data\": {\"values\": [{\"g\": \"A\", \"x\": 0, \"y\": 0}, {\"g\": \"A\", \"x\": 1, \"y\": 1}, {\"g\": \"A\", \"x\": 2, \"y\": 2}, {\"g\": \"A\", \"x\": 3, \"y\": 3}, {\"g\": \"A\", \"x\": 4, \"y\": 4}, {\"g\": \"B\", \"x\": 0, \"y\": 0}, {\"g\": \"B\", \"x\": 1, \"y\": 2}, {\"g\": \"B\", \"x\": 2, \"y\": 4}, {\"g\": \"B\", \"x\": 3, \"y\": 6}, {\"g\": \"B\", \"x\": 4, \"y\": 8}]}, \"facet\": {\"column\": {\"field\": \"g\"}}, \"spec\": {\"mark\": \"line\", \"encoding\": {\"x\": {\"field\": \"x\", \"type\": \"quantitative\"}, \"y\": {\"field\": \"y\", \"type\": \"quantitative\"}}}}",
+  "by": "a test"
+ },
+ {
+  "id": "dg-groups",
+  "lang": "diagram",
+  "src": "{\"title\": \"Pipeline\", \"direction\": \"right\", \"groups\": [{\"id\": \"g1\", \"label\": \"Ingest\"}], \"nodes\": [{\"id\": \"a\", \"label\": \"PDF\", \"icon\": \"file\", \"group\": \"g1\"}, {\"id\": \"b\", \"label\": \"Parse\", \"group\": \"g1\"}, {\"id\": \"c\", \"label\": \"Index $\\\\alpha$\", \"emphasis\": true}], \"edges\": [{\"from\": \"a\", \"to\": \"b\", \"label\": \"text\"}, {\"from\": \"b\", \"to\": \"c\", \"label\": \"chunks\", \"style\": \"dashed\"}]}",
+  "by": "a test"
+ }
+]

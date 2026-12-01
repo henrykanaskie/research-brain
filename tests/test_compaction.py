@@ -159,3 +159,27 @@ def test_the_stream_reports_the_conversation_size_first(live):
     import json
     d = json.loads(first.split("data:", 1)[1])
     assert d["window"] > 0 and d["tokens"] > 0 and d["hard"] == int(d["window"] * 0.9) and d["compacted"] == 0
+
+
+def test_locate_says_how_full_the_conversation_is_and_whether_it_can_be_compacted(live, monkeypatch):
+    """The chat's header shows a Compact button any time, and a thin bar of how much of the AI's context the
+    conversation uses: /compact/locate says both, for any conversation (not only one near the limit)."""
+    srv, c, _ = live
+    from app import agents
+    agent = _agent(srv, monkeypatch)
+    try:
+        short = c.post("/api/chats/library/compact/locate", json={"history": _history(3)}).json()
+        assert short["can_compact"] is False and short["keep"] == 3  # the last 3 exchanges always stay
+        s = short["status"]
+        assert 0 < s["tokens"] < s["window"] and s["over_soft"] is False
+        longer = c.post("/api/chats/library/compact/locate", json={"history": _history(5)}).json()
+        assert longer["can_compact"] is True and longer["status"]["tokens"] > s["tokens"]
+        # once compacted, the size is what the AI is sent now (the summary, not the older messages)
+        hist = _history(5)
+        d = c.post("/api/chats/library/compact/draft", json={"history": hist}).json()
+        c.post("/api/chats/library/compact", json={"history": hist, "summary": "- short", "covers": d["covers"]})
+        after = c.post("/api/chats/library/compact/locate", json={"history": hist}).json()
+        assert after["compacted"] == 4 and after["can_compact"] is False
+        assert after["status"]["tokens"] < longer["status"]["tokens"]
+    finally:
+        agents.unregister(agent.id)

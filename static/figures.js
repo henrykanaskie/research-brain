@@ -445,7 +445,7 @@
     const tip = (fields) => fields.filter(Boolean).map((f) => ({ field: f.field, type: f.type || 'nominal', title: f.title || human(f.field), ...(f.format ? { format: f.format } : {}) }));
     const yTip = y ? { field: y.field, type: 'quantitative', title: yTitle, format: fmtY || ',.4~g' } : null;
     const layers = [];
-    let enc, legend = true, params = [];
+    let enc, legend = true, params = [], endRoom = 0;
     const nSeries = series ? new Set(data.map((r) => r[series.field])).size : 1;
     const seriesOrder = series ? catOrder(data.map((r) => r[series.field])) : null;
     const colorEnc = series ? { field: series.field, type: 'nominal', title: titleOf(series, human(series.field)), sort: seriesOrder, scale: { domain: seriesOrder }, legend: { orient: 'top', title: null } } : undefined;
@@ -500,8 +500,12 @@
         encoding: enc, params });
       // series named at their ends instead of a legend (the eye doesn't travel)
       if (series && nSeries <= 8) {
+        // room on the right for the names, or the longest was cut off at the figure's edge
+        TXT = TXT0;
+        endRoom = Math.ceil(Math.max(0, ...seriesOrder.map((n) => measure(String(n), 11.5, 600)))) + 9;
         layers.push({ transform: [{ window: [{ op: 'row_number', as: '_r' }], sort: [{ field: x.field, order: 'descending' }], groupby: [series.field] }, { filter: 'datum._r == 1' }],
-          mark: { type: 'text', align: 'left', dx: 7, fontSize: 11.5, fontWeight: 600 }, encoding: { x: enc.x, y: { field: y.field, type: 'quantitative' }, color: { field: series.field, legend: null, sort: seriesOrder }, text: { field: series.field } } });
+          // not clipped to the plot (a zoomable chart clips its layers): the names sit just past its right edge
+          mark: { type: 'text', align: 'left', dx: 7, fontSize: 11.5, fontWeight: 600, clip: false }, encoding: { x: enc.x, y: { field: y.field, type: 'quantitative' }, color: { field: series.field, type: 'nominal', legend: null, sort: seriesOrder }, text: { field: series.field } } });
       }
       legend = false;
     } else if (kind === 'scatter') {
@@ -519,7 +523,7 @@
       if (fit) {
         const method = { linear: 'linear', line: 'linear', true: 'linear', quadratic: 'quad', quad: 'quad', poly: 'poly', exp: 'exp', exponential: 'exp', log: 'log', pow: 'pow', power: 'pow' }[String(fit === true ? 'linear' : fit).toLowerCase()] || 'linear';
         layers.push({ transform: [{ regression: y.field, on: x.field, method, ...(series ? { groupby: [series.field] } : {}) }],
-          mark: { type: 'line', strokeWidth: 2, strokeDash: [6, 4], ...(series ? {} : { color: t.cat[1] }) }, encoding: { x: { field: x.field, type: 'quantitative' }, y: { field: y.field, type: 'quantitative' }, ...(series ? { color: { field: series.field, legend: null, sort: seriesOrder } } : {}) } });
+          mark: { type: 'line', strokeWidth: 2, strokeDash: [6, 4], ...(series ? {} : { color: t.cat[1] }) }, encoding: { x: { field: x.field, type: 'quantitative' }, y: { field: y.field, type: 'quantitative' }, ...(series ? { color: { field: series.field, type: 'nominal', sort: seriesOrder } } : {}) } });  // (a legend: null here hid the points' legend)
         if (!series) {
           layers.push({ transform: [{ regression: y.field, on: x.field, method, params: true }, { calculate: `'fit: R² = ' + format(datum.rSquared, '.3f')`, as: '_t' }],
             _halo: true, mark: { type: 'text', align: 'right', baseline: 'top', x: 'width', y: 4, dx: -4, fontSize: 11, color: t.cat[1], fontWeight: 600 }, encoding: { text: { field: '_t' } } });
@@ -597,6 +601,31 @@
     // chart is drawn (dragging to zoom moved a line near the edge and its label ran off it: "IC50 ~ 3. (log-inte")
     const xAt = (f) => (xk === 'date' ? `scale('x', toDate(datum[${JSON.stringify(f)}]))` : `scale('x', datum[${JSON.stringify(f)}])`);
     const side = (f, gap) => ({ align: { expr: `${xAt(f)} > width * 0.55 ? 'right' : 'left'` }, dx: { expr: `${xAt(f)} > width * 0.55 ? ${-gap} : ${gap}` } });
+    // where Vega will draw the data's points, in pixels of the plot (labels are placed off them): its axes run to
+    // "nice" round ends (1.6 to 3.6 for data from 1.87 to 3.41), a tick every 40 px or so
+    const ysAll = y ? data.map((r) => Number(r[y.field])).filter(Number.isFinite) : [];
+    const geom = (() => {
+      if (!quantX || !ysAll.length || xVals.length !== ysAll.length) return null;
+      const plotH = Math.round(Math.min(340, Math.max(220, width * 0.58)));
+      const zeroY = enc.y && enc.y.scale && enc.y.scale.zero;
+      const y0 = Math.min(...ysAll, ...(zeroY ? [0] : [])), y1 = Math.max(...ysAll, ...(zeroY ? [0] : []));
+      const nice = (lo, hi, n) => {
+        if (!(hi > lo)) return [lo - 1, hi + 1];
+        const raw = (hi - lo) / n, mag = 10 ** Math.floor(Math.log10(raw)), st = [1, 2, 5, 10].map((k) => k * mag).find((k) => k >= raw) || 10 * mag;
+        return [Math.floor(lo / st) * st, Math.ceil(hi / st) * st];
+      };
+      const [nx0, nx1] = xk === 'date' ? [xMin, xMax] : nice(xMin, xMax, Math.max(2, plotW / 40));
+      const [ny0, ny1] = nice(y0, y1, Math.max(2, plotH / 40));
+      const X = (v) => (xNum(v) - nx0) / (nx1 - nx0 || 1) * plotW, Y = (v) => (1 - (v - ny0) / (ny1 - ny0 || 1)) * plotH;
+      const pts = data.map((r) => [X(r[x.field]), Y(Number(r[y.field]))]);
+      // the fit's "R² =" note in the top right corner is in the way too
+      const fitBox = (s.fit || s.trend || s.regression) && !series ? [plotW - 4 - 100, 4, plotW - 4, 18] : null;
+      // how many of the data's points (and the fit's note) a label at xa..xa+w, ya..ya+h covers
+      const under = (xa, w, ya, h, skip) => pts.filter(([qx, qy]) => qx > xa - 7 && qx < xa + w + 7 && qy > ya - 7 && qy < ya + h + 7 && !(skip && Math.hypot(qx - skip[0], qy - skip[1]) <= 3)).length
+        + (fitBox && xa < fitBox[2] + 4 && xa + w > fitBox[0] - 4 && ya < fitBox[3] + 3 && ya + h > fitBox[1] - 3 ? 3 : 0);
+      return { plotH, X, Y, under };
+    })();
+    const textBox = (l) => { const arr = Array.isArray(l) ? l : [l]; return { w: Math.max(...arr.map((q) => String(q).length)) * 6.6, h: arr.length * 13, n: arr.length }; };
     anns.forEach((a, i) => {
       if (!a || typeof a !== 'object') return;
       const lab = a.label || a.text || a.note || '';
@@ -620,20 +649,51 @@
         if (lab) layers.push({ data: { values: [{ a: xAnn(right ? range[1] : range[0]), l: ll }] }, _halo: true, mark: { type: 'text', align: right ? 'right' : 'left', baseline: 'top', dx: right ? -5 : 5, y: nextY(ll), fontSize: 11, fontWeight: 600, color: col, lineHeight: 13 }, encoding: { x: xEncA('a'), text: { field: 'l' } } });
       } else if (xv !== undefined && a.y !== undefined) {  // a highlighted point, on a numeric or a category axis
         layers.push({ data: { values: [{ a: xAnn(xv), b: num(a.y) ?? a.y, l: lab }] }, mark: { type: 'point', shape: 'circle', size: 220, filled: false, strokeWidth: 2, color: col }, encoding: { x: xEncA('a'), y: { field: 'b', type: 'quantitative' } } });
-        const right = frac(xv) > 0.55;
+        let right = frac(xv) > 0.55;
         // its label wraps to the room on its side of the plot (a long one on the last category ran off the edge:
         // "Site 3: smalle")
-        const ll = lines(lab, Math.min(plotW * 0.6, Math.max(80, (right ? frac(xv) : 1 - frac(xv)) * plotW - 16)));
+        const wrapFor = (r) => lines(lab, Math.min(plotW * 0.6, Math.max(80, (r ? frac(xv) : 1 - frac(xv)) * plotW - 16)));
+        let ll = wrapFor(right);
         // a point near the top of the plot has its label below it, so it never climbs into the title
-        const ys = y ? data.map((r) => Number(r[y.field])).filter(Number.isFinite) : [];
-        const yv = Number(num(a.y) ?? a.y), high = ys.length && Math.max(...ys) > Math.min(...ys) && (yv - Math.min(...ys)) / (Math.max(...ys) - Math.min(...ys)) > 0.75;
-        if (lab) layers.push({ data: { values: [{ a: xAnn(xv), b: num(a.y) ?? a.y, l: ll }] }, _halo: true, mark: { type: 'text', ...(quantX ? side('a', 12) : { align: right ? 'right' : 'left', dx: right ? -12 : 12 }), dy: high ? 16 : -12, baseline: high ? 'top' : 'bottom', fontSize: 11, fontWeight: 600, color: col, lineHeight: 13, clip: true }, encoding: { x: xEncA('a'), y: { field: 'b', type: 'quantitative' }, text: { field: 'l' } } });
+        const yv = Number(num(a.y) ?? a.y);
+        let high = ysAll.length && Math.max(...ysAll) > Math.min(...ysAll) && (yv - Math.min(...ysAll)) / (Math.max(...ysAll) - Math.min(...ysAll)) > 0.75, extra = 0;
+        // and on whichever side of it (above or below, left or right) covers the fewest of the data's own points:
+        // above and to the right sat on the next points of a rising scatter ("30.2 µm, largest grain")
+        if (lab && geom) {
+          const { plotH } = geom, px = geom.X(xv), py = geom.Y(yv);
+          // each side, at its usual distance or further out; a label wrapped into more lines, moved further out or
+          // turned to the other side costs a little, a data point under it costs more
+          const cost = (r, up, ex) => {
+            const { w, h, n } = textBox(wrapFor(r));
+            const xa = r ? px - 12 - w : px + 12, ya = up ? py - 12 - ex - h : py + 16 + ex;
+            if (xa < -4 || xa + w > plotW + 4 || (up && ya < 0) || (!up && ya + h > plotH)) return 1e6;  // off the plot
+            return geom.under(xa, w, ya, h, [px, py]) + 0.6 * (n - 1) + ex / 40 + (r !== right ? 0.1 : 0) + (up === !!high ? 0.05 : 0);
+          };
+          let best = null, bc = 1e6;
+          for (const ex of [0, 14, 28]) for (const r of [right, !right]) for (const up of [!high, !!high]) {
+            const k = cost(r, up, ex);
+            if (k < bc - 1e-9) { bc = k; best = [r, up, ex]; }
+          }
+          if (best) { right = best[0]; high = !best[1]; extra = best[2]; ll = wrapFor(right); }
+        }
+        // on its usual side, that side is still decided where it is drawn (zoomed to the edge, it turns around)
+        const hside = quantX && right === frac(xv) > 0.55 ? side('a', 12) : { align: right ? 'right' : 'left', dx: right ? -12 : 12 };
+        if (lab) layers.push({ data: { values: [{ a: xAnn(xv), b: num(a.y) ?? a.y, l: ll }] }, _halo: true, mark: { type: 'text', ...hside, dy: high ? 16 + extra : -12 - extra, baseline: high ? 'top' : 'bottom', fontSize: 11, fontWeight: 600, color: col, lineHeight: 13, clip: true }, encoding: { x: xEncA('a'), y: { field: 'b', type: 'quantitative' }, text: { field: 'l' } } });
       } else if (xv !== undefined) {
         layers.push({ data: { values: [{ a: xAnn(xv), l: lab }] }, mark: { type: 'rule', color: col, strokeWidth: 1.6, strokeDash: [5, 4] }, encoding: { x: xEncA('a') } });
         const right = frac(xv) > 0.55;
         const roomPx = (right ? frac(xv) : 1 - frac(xv)) * plotW - 10;
         const ll = lines(lab, Math.max(80, Math.min(plotW * 0.45, roomPx)));
-        if (lab) layers.push({ data: { values: [{ a: xAnn(xv), l: ll }] }, _halo: true, mark: { type: 'text', ...(quantX ? side('a', 5) : { align: right ? 'right' : 'left', dx: right ? -5 : 5 }), baseline: 'top', y: nextY(ll), fontSize: 11, fontWeight: 600, color: col, lineHeight: 13, clip: true }, encoding: { x: xEncA('a'), text: { field: 'l' } } });
+        // at the top of the plot, below the labels before it; when that covers the data's points (a line running
+        // along the top), the height down the line that covers fewest
+        let ty = null;
+        if (lab && geom) {
+          const { w, h } = textBox(ll), px = geom.X(xv), xa = right ? px - 5 - w : px + 5;
+          const at = (yy) => geom.under(xa, w, yy, h) + yy / geom.plotH * 0.5;
+          let bc = at(labY);
+          if (bc >= 1) for (let yy = labY + 10; yy + h <= geom.plotH - 4; yy += 10) { const k = at(yy); if (k < bc - 0.2) { bc = k; ty = yy; } }
+        }
+        if (lab) layers.push({ data: { values: [{ a: xAnn(xv), l: ll }] }, _halo: true, mark: { type: 'text', ...(quantX ? side('a', 5) : { align: right ? 'right' : 'left', dx: right ? -5 : 5 }), baseline: 'top', y: ty !== null ? ty : nextY(ll), fontSize: 11, fontWeight: 600, color: col, lineHeight: 13, clip: true }, encoding: { x: xEncA('a'), text: { field: 'l' } } });
       } else if (a.y !== undefined) {
         const yv = num(a.y) ?? a.y;
         layers.push({ data: { values: [{ b: yv, l: lab }] }, mark: { type: 'rule', color: col, strokeWidth: 1.6, strokeDash: [5, 4] }, encoding: { y: { field: 'b', type: 'quantitative' } } });
@@ -660,6 +720,7 @@
       layer: layers,
       ...(legend ? {} : { config: { legend: { disable: false } } }),
       autosize: { type: 'fit-x', contains: 'padding' },
+      ...(endRoom ? { padding: { left: 4, right: Math.max(14, endRoom), top: 6, bottom: 4 } } : {}),
     };
     shareCategoryOrder(vl);
     return { vl };
@@ -870,6 +931,20 @@
         else if (e.axis !== null) e.axis = { format: 'd', ...(e.axis || {}) };
       }
     }
+    // a note written beside a line or a point ("align": "left") reads away from the nearer edge instead, decided
+    // where it is drawn: a label left-aligned on a line at 60% of the width ran off a narrow chart's right edge
+    // ("Cathode replaced (Mar 2"). Only in one plot (a side-by-side chart names its scales differently)
+    if (!s.hconcat && !s.vconcat && !s.concat && !s.facet && !s.repeat) {
+      for (const v of views) {
+        const m = v.mark, e = v.encoding && v.encoding.x;
+        if (!m || m.type !== 'text' || !['left', 'right'].includes(m.align) || !e || !e.field || e.aggregate || e.bin || e.timeUnit) continue;
+        if (!['quantitative', 'temporal'].includes(e.type) || rowsOf(v).length > 4) continue;
+        const gap = Math.abs(typeof m.dx === 'number' ? m.dx : 5);
+        const at = `scale('x', ${e.type === 'temporal' ? `toDate(datum[${JSON.stringify(e.field)}])` : `datum[${JSON.stringify(e.field)}]`})`;
+        m.align = { expr: `${at} > width * 0.55 ? 'right' : 'left'` };
+        m.dx = { expr: `${at} > width * 0.55 ? ${-gap} : ${gap}` };
+      }
+    }
     if (typeof s.height === 'number' && s.height > MAX_H) s.height = MAX_H;
     if (typeof s.width === 'number' && s.width > MAX_W) s.width = MAX_W;
     return s;
@@ -883,6 +958,7 @@
   const PRINT = { single: 340, column: 340, one: 340, double: 700, full: 700, two: 700, wide: 860, slide: 860 };
   /** A title or subtitle too long for the width, as lines (Vega draws a list as lines; a long one was cut off). */
   function wrapTitle(vl, width) {
+    TXT = TXT0;
     // measured in the title's own type (a fixed width per letter let a bold title run past the edge)
     const lines = (text, size, weight) => {
       const words = String(text).split(/\s+/), out = [];
@@ -926,7 +1002,14 @@
       }
       if (pv.height === undefined) pv.height = Math.round(Math.min(300, Math.max(180, w * 0.62)));
     };
-    const across = Array.isArray(s.hconcat) ? s.hconcat : Array.isArray(s.concat) && !(s.columns > 0 && s.columns < s.concat.length) ? s.concat : null;
+    let across = Array.isArray(s.hconcat) ? s.hconcat : Array.isArray(s.concat) && !(s.columns > 0 && s.columns < s.concat.length) ? s.concat : null;
+    // too narrow for them side by side (the chat): the panels are stacked, each the full width, instead of the whole
+    // figure shrunk until its words were 8 px
+    if (across && (width - 70 * across.length) / across.length < 170 && !s.vconcat) {
+      s.vconcat = across;
+      delete s.hconcat; delete s.concat; delete s.columns;
+      across = null;
+    }
     if (across) {
       const n = across.length, per = Math.max(140, Math.floor((width - 70 * n) / n));
       across.forEach((pv) => fitPanel(pv, per));
@@ -967,17 +1050,47 @@
     };
     walk(spec, null, null, typeof spec.width === 'number' ? spec.width : room);
   }
+  const MOVES = new Set(['mousemove', 'pointermove', 'touchmove']);
+  function gateWindowMoves(container, make) {
+    if (!container) return make();
+    let held = false;
+    for (const ev of ['mousedown', 'pointerdown', 'touchstart']) container.addEventListener(ev, () => { held = true; }, { capture: true, passive: true });
+    const add = window.addEventListener;
+    window.addEventListener = function (type, fn, opts) {
+      if (this === window && MOVES.has(type) && typeof fn === 'function') {
+        const gated = function (e) { if (held) return fn.call(this, e); };
+        return add.call(this, type, gated, opts);
+      }
+      return add.call(this, type, fn, opts);
+    };
+    try { return make(); } finally {
+      window.addEventListener = add;
+      // released after the chart has seen the release (its drag ends on window:mouseup)
+      for (const ev of ['mouseup', 'pointerup', 'pointercancel', 'touchend', 'touchcancel']) {
+        add.call(window, ev, () => { if (held) setTimeout(() => { held = false; }, 0); }, { passive: true });
+      }
+    }
+  }
   async function vegaView(spec, t, renderer, width, container) {
     await loadVega();
-    const v = vlFor(typeof spec === 'string' ? parseJSON(spec, 'chart') : spec, t, width || 520);
+    let sp = typeof spec === 'string' ? parseJSON(spec, 'chart') : spec;
+    const FE = window.RBFigEdit, st = FE ? FE.drawStyle(sp) : null;
+    if (st) { sp = FE.bare(sp); t = FE.theme(t, st); width = FE.chartWidth(st, width || 520); }
+    const v = vlFor(sp, t, width || 520);
     if (v.timeline) throw new Error('a timeline is not a Vega chart');
+    if (st) v.vl = FE.restyleVL(v.vl, st, t);
     let vg;
     try {
-      vg = window.vegaLite.compile(v.vl, { config: chartConfig(t) }).spec;
+      vg = window.vegaLite.compile(v.vl, { config: st ? FE.vegaConfig(chartConfig(t), st, t) : chartConfig(t) }).spec;
     } catch (e) { throw new Error(`Vega-Lite can't read the chart: ${e.message}`); }
     const runtime = window.vega.parse(vg, null, { ast: true });
-    const view = new window.vega.View(runtime, { expr: window.vegaInterpreter.expressionInterpreter, renderer: renderer || 'none',
-      ...(container ? { container, hover: true } : {}) });
+    // A zoomable chart (an interval bound to its scales) listens to window:mousemove for its drag, and Vega
+    // works out where the pointer is on the chart (getScreenCTM, a layout) for every move anywhere in the app
+    // before it filters it out: with a dozen charts in a chat, dragging the chat's edge or just moving the mouse
+    // laid the page out a dozen times a move. Those window moves reach the chart only while a press that
+    // started on it is held (its drag, the only time it uses them). The View adds its listeners as it's made.
+    const view = gateWindowMoves(container, () => new window.vega.View(runtime, { expr: window.vegaInterpreter.expressionInterpreter,
+      renderer: renderer || 'none', ...(container ? { container, hover: true } : {}) }));
     view.logLevel(window.vega.Error);
     if (container) view.tooltip(tooltipHandler);
     await view.runAsync();
@@ -1188,9 +1301,14 @@
   // the smallest text a diagram draws is 11 px (edge labels); fitted to the chat it is scaled down no further than
   // 10 px on screen (D3's pathway came out at 6 px), and past that it is shown as an overview to open larger
   const SMALLEST_TEXT = 11, READ_MIN = 10 / SMALLEST_TEXT;
+  // the type a diagram is measured in: its style's font and text size (static/figedit.js), set at the start of each
+  // part that measures (each runs without a break, so two diagrams drawn at once never mix theirs)
+  const TXT0 = { font: FONT, k: 1 };
+  let TXT = TXT0;
+  const txtOf = (d) => (d && (d._font || d._fk) ? { font: d._font || FONT, k: d._fk || 1 } : TXT0);
   function measure(text, size, weight) {
     measureCtx = measureCtx || document.createElement('canvas').getContext('2d');
-    measureCtx.font = `${weight || 400} ${size}px ${FONT}`;
+    measureCtx.font = `${weight || 400} ${size}px ${TXT.font}`;
     // a sub/superscript is drawn smaller
     let w = 0;
     let small = false;
@@ -1202,6 +1320,7 @@
     return w;
   }
   function wrap(text, max, size = NF, weight = 600, lh = NL) {
+    if (TXT.k !== 1) { size = +(size * TXT.k).toFixed(2); lh = +(lh * TXT.k).toFixed(2); max *= TXT.k; }
     const lines = [];
     for (const para of String(text == null ? '' : text).split(/\n|<br\s*\/?>/i)) {
       let cur = '';
@@ -1280,11 +1399,13 @@
   function nodeBox(n, narrow) {
     const shape = n.shape || 'box';
     const iconW = n._icon ? 26 : 0;
-    const max = shape === 'diamond' ? 130 : narrow ? 128 : 176;
+    // narrow (a ring or a loop) and compact (a layered diagram in the narrow chat) keep each node's text narrower
+    const compact = narrow === 'compact';
+    const max = shape === 'diamond' ? 130 : compact ? 112 : narrow ? 128 : 176;
     const tl = wrap(n._label, max, NF, 600, NL);
     const sl = n._sub ? wrap(n._sub, Math.max(max, tl.width), SF, 400, SL) : null;
     const textW = Math.max(tl.width, sl ? sl.width : 0), textH = tl.height + (sl ? sl.height + 3 : 0);
-    let w = Math.max(118, textW + 32 + iconW), h = Math.max(44, textH + 22);
+    let w = Math.max(compact ? 96 : 118, textW + (compact ? 26 : 32) + iconW), h = Math.max(compact ? 40 : 44, textH + (compact ? 18 : 22));
     if (shape === 'diamond') { w = Math.max(120, textW * 1.55 + 34); h = Math.max(70, textH * 1.75 + 26); }
     if (shape === 'circle') { const s = Math.max(w * 0.86, h, 64); w = s; h = s; }
     if (shape === 'database') h += 12;
@@ -1293,13 +1414,26 @@
 
   async function layoutDiagram(d) {
     await loadElk();
+    TXT = txtOf(d);
+    const sp = (v) => String(Math.round(v * (d._space || 1)));
     const dir = { right: 'RIGHT', left: 'LEFT', down: 'DOWN', up: 'UP', lr: 'RIGHT', td: 'DOWN', tb: 'DOWN' }[String(d.direction || 'down').toLowerCase()] || 'DOWN';
+    // compact (a narrow chat): narrower text in each node and tighter spacing, so the diagram is readable in the room
+    // instead of a shrunken overview
+    const c = !!d._compact, vertical = dir === 'DOWN' || dir === 'UP';
     const mk = (n) => {
-      const b = nodeBox(n);
+      const b = nodeBox(n, c ? 'compact' : false);
       return { id: String(n.id), width: b.w, height: b.h, _n: n, _b: b };
     };
-    const groups = (Array.isArray(d.groups) ? d.groups : []).map((g) => ({ id: String(g.id), _g: g, children: [],
-      layoutOptions: { 'elk.padding': '[top=40,left=18,bottom=18,right=18]' } }));
+    // a group is at least as wide as its title (wrapped past 240), and its top padding is the title's height, so a
+    // long title never wraps onto the nodes below it
+    const groups = (Array.isArray(d.groups) ? d.groups : []).map((g) => {
+      const gl = wrap(texLite(g.label != null ? g.label : g.id), c ? 200 : 240, 11.5, 700, 15);
+      const top = Math.ceil(9 + gl.height + 6 + (c ? 10 : 14)), side = c ? 12 : 18;
+      return { id: String(g.id), _g: g, children: [], layoutOptions: { 'elk.padding': `[top=${top},left=${side},bottom=${side},right=${side}]`,
+        // ELK reads a group's minimum size transposed in a top-down or bottom-up layout (measured: (300,80) came out
+        // 124 wide and 300 tall), so it is given (height,width) there
+        'elk.nodeSize.constraints': 'MINIMUM_SIZE', 'elk.nodeSize.minimum': vertical ? `(${top + 30},${Math.ceil(gl.width + 40)})` : `(${Math.ceil(gl.width + 40)},${top + 30})` } };
+    });
     const byGroup = new Map(groups.map((g) => [g.id, g]));
     const top = [];
     for (const n of d.nodes) {
@@ -1312,15 +1446,15 @@
     // a group with nothing in it says nothing: left out (a small model declares groups it never fills)
     const edges = (d.edges || []).map((e, i) => {
       const edge = { id: 'e' + i, sources: [String(e.from)], targets: [String(e.to)], _e: e };
-      if (e.label) { const t = wrap(texLite(e.label), 150, 11, 500, 14); edge.labels = [{ text: String(e.label), width: t.width + 14, height: t.height + 6, _t: t }]; }
+      if (e.label) { const t = wrap(texLite(e.label), c ? 112 : 150, 11, 500, 14); edge.labels = [{ text: String(e.label), width: t.width + 14, height: t.height + 6, _t: t }]; }
       return edge;
     });
     const graph = { id: 'root', children: top, edges, layoutOptions: {
-      'elk.algorithm': 'layered', 'elk.direction': dir, 'elk.edgeRouting': 'ORTHOGONAL',
-      'elk.hierarchyHandling': 'INCLUDE_CHILDREN', 'elk.layered.spacing.nodeNodeBetweenLayers': '52',
-      'elk.spacing.nodeNode': '34', 'elk.spacing.edgeLabel': '6', 'elk.layered.nodePlacement.strategy': 'BRANDES_KOEPF',
-      'elk.edgeLabels.inline': 'false', 'elk.spacing.edgeNode': '22', 'elk.spacing.edgeEdge': '14',
-      'elk.layered.spacing.edgeNodeBetweenLayers': '22', 'elk.spacing.componentComponent': '40',
+      'elk.algorithm': 'layered', 'elk.direction': dir, 'elk.edgeRouting': d._route === 'straight' ? 'POLYLINE' : 'ORTHOGONAL',
+      'elk.hierarchyHandling': 'INCLUDE_CHILDREN', 'elk.layered.spacing.nodeNodeBetweenLayers': sp(c ? 36 : 52),
+      'elk.spacing.nodeNode': sp(c ? 18 : 34), 'elk.spacing.edgeLabel': '6', 'elk.layered.nodePlacement.strategy': 'BRANDES_KOEPF',
+      'elk.edgeLabels.inline': 'false', 'elk.spacing.edgeNode': sp(c ? 14 : 22), 'elk.spacing.edgeEdge': sp(c ? 10 : 14),
+      'elk.layered.spacing.edgeNodeBetweenLayers': sp(c ? 14 : 22), 'elk.spacing.componentComponent': sp(c ? 24 : 40),
       // a loop back ("no, try again") is drawn as the loop, not as the first step: the order the nodes and
       // edges were written in is the order of the flow
       'elk.layered.cycleBreaking.strategy': 'MODEL_ORDER', 'elk.layered.considerModelOrder.strategy': 'NODES_AND_EDGES',
@@ -1367,13 +1501,16 @@
   /** One node, drawn at (x, y) with its box size. */
   function drawNode(n, x, y, w, h, b, col, t, out) {
     const bg = t.card;
-    const fill = n.emphasis || n.style === 'emphasis' ? col : mix(col, bg, t.dark ? 0.2 : 0.09);
-    const stroke = mix(col, bg, t.dark ? 0.75 : 0.62);
-    const textCol = n.emphasis || n.style === 'emphasis' ? (t.dark ? '#10151A' : '#FFFFFF') : t.ink;
-    const subCol = n.emphasis || n.style === 'emphasis' ? textCol : t.ink2;
+    // a quiet look (static/looks.js) marks an emphasised node with a firmer outline and tint, not a saturated block
+    const quiet = t.emph === 'quiet' && t.fillMode !== 'solid' && (n.emphasis || n.style === 'emphasis');
+    const em = !quiet && (n.emphasis || n.style === 'emphasis' || t.fillMode === 'solid');
+    const fill = em ? col : quiet ? mix(col, bg, t.dark ? 0.3 : 0.16) : t.fillMode === 'outline' ? bg : mix(col, bg, t.dark ? 0.2 : 0.09);
+    const stroke = quiet || t.fillMode === 'outline' ? col : mix(col, bg, t.dark ? 0.75 : 0.62);
+    const textCol = em ? (t.dark ? '#10151A' : '#FFFFFF') : t.ink;
+    const subCol = em ? textCol : t.ink2;
     const cx = x + w / 2, cy = y + h / 2;
     const shape = n.shape || 'box';
-    const common = `data-node="${esc(String(n.id))}" fill="${fill}" stroke="${stroke}" stroke-width="1.3"${t.dark ? '' : ' filter="url(#rb-shadow)"'}`;
+    const common = `data-node="${esc(String(n.id))}" fill="${fill}" stroke="${stroke}" stroke-width="${((quiet ? 2 : 1.3) * (t.lineK || 1)).toFixed(2)}"${t.dark || t.flat ? '' : ' filter="url(#rb-shadow)"'}`;
     if (shape === 'diamond') out.push(`<polygon points="${cx},${y} ${x + w},${cy} ${cx},${y + h} ${x},${cy}" ${common} stroke-linejoin="round"/>`);
     else if (shape === 'circle') out.push(`<circle cx="${cx}" cy="${cy}" r="${w / 2}" ${common}/>`);
     else if (shape === 'round' || shape === 'pill' || shape === 'start' || shape === 'end') out.push(`<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="${h / 2}" ${common}/>`);
@@ -1384,15 +1521,15 @@
       out.push(`<path d="M${x},${y + ry} A${w / 2},${ry} 0 0 1 ${x + w},${y + ry} V${y + h - ry} A${w / 2},${ry} 0 0 1 ${x},${y + h - ry} Z" ${common}/>`);
       out.push(`<path d="M${x},${y + ry} A${w / 2},${ry} 0 0 0 ${x + w},${y + ry}" fill="none" stroke="${stroke}" stroke-width="1.3"/>`);
     } else if (shape === 'note') out.push(`<path d="M${x},${y} H${x + w - 14} L${x + w},${y + 14} V${y + h} H${x} Z" ${common.replace(fill, mix(t.cat[5], bg, t.dark ? 0.14 : 0.08))}/><path d="M${x + w - 14},${y} V${y + 14} H${x + w}" fill="none" stroke="${stroke}" stroke-width="1.1"/>`);
-    else out.push(`<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="9" ${common}/>`);
+    else out.push(`<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="${t.radius != null ? t.radius : 9}" ${common}/>`);
     // contents: icon on the left, label (and a smaller second line) beside it
     const textH = b.tl.height + (b.sl ? b.sl.height + 3 : 0);
     const iconX = x + 14, textCx = b.iconW ? cx + b.iconW / 2 - 4 : cx;
     if (n._icon) {
-      const ic = n.emphasis || n.style === 'emphasis' ? textCol : col;
+      const ic = em ? textCol : col;
       out.push(`<g transform="translate(${(iconX).toFixed(1)},${(cy - 9).toFixed(1)}) scale(0.9)"><path d="${ICONS[n._icon]}" fill="none" stroke="${ic}" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></g>`);
     }
-    let ty = cy - textH / 2 + NF - 2 + (shape === 'database' ? 5 : 0);
+    let ty = cy - textH / 2 + b.tl.size - 2 + (shape === 'database' ? 5 : 0);
     out.push(textBlock(textCx, ty, b.tl, textCol, t));
     if (b.sl) out.push(textBlock(textCx, ty + b.tl.height + 3, b.sl, subCol, t));
   }
@@ -1401,18 +1538,18 @@
     const shadow = `<filter id="rb-shadow" x="-10%" y="-10%" width="120%" height="130%"><feDropShadow dx="0" dy="1" stdDeviation="1.2" flood-color="#000" flood-opacity="0.08"/></filter>`;
     const arrow = (id, c) => `<marker id="${id}" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7.5" markerHeight="7.5" orient="auto-start-reverse"><path d="M1,1.2 L9,5 L1,8.8 Q2.6,5 1,1.2 z" fill="${c}"/></marker>`;
     return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" role="img">${title ? `<title>${esc(title)}</title>` : ''}`
-      + `<defs>${shadow}${arrow('rb-arrow', t.ink2)}${arrow('rb-arrow-em', t.cat[1])}</defs>${inner}</svg>`;
+      + `<defs>${t.flat ? '' : shadow}${arrow('rb-arrow', t.ink2)}${arrow('rb-arrow-em', t.cat[1])}</defs>${inner}</svg>`;
   }
   function edgeAttrs(src, t) {
     const em = src.style === 'emphasis' || src.style === 'bold' || src.emphasis;
     const col = em ? t.cat[1] : t.ink2;
     const dash = src.style === 'dashed' ? ' stroke-dasharray="6 5"' : src.style === 'dotted' ? ' stroke-dasharray="1.5 4" stroke-linecap="round"' : '';
-    return { col, attrs: `fill="none" stroke="${col}" stroke-width="${em ? 2.4 : 1.5}"${dash}${src.arrow === false ? '' : ` marker-end="url(#${em ? 'rb-arrow-em' : 'rb-arrow'})"`}` };
+    return { col, attrs: `fill="none" stroke="${col}" stroke-width="${((em ? 2.4 : 1.5) * (t.lineK || 1)).toFixed(2)}"${dash}${src.arrow === false ? '' : ` marker-end="url(#${em ? 'rb-arrow-em' : 'rb-arrow'})"`}` };
   }
   function labelPill(cx, cy, l, t, out) {
     const w = l.width, h = l.height;
     out.push(`<rect x="${(cx - w / 2).toFixed(1)}" y="${(cy - h / 2).toFixed(1)}" width="${w.toFixed(1)}" height="${h.toFixed(1)}" rx="${(h / 2).toFixed(1)}" fill="${t.card}" stroke="${t.rule}" stroke-width="1"/>`);
-    out.push(textBlock(cx, cy - h / 2 + 3 + 11, l._t, t.ink2, t));
+    out.push(textBlock(cx, cy - h / 2 + 3 + l._t.size, l._t, t.ink2, t));
   }
   function legendRows(d, t, color) {
     const items = Array.isArray(d.legend) ? d.legend : [];
@@ -1435,16 +1572,17 @@
   }
 
   function diagramSvg(laid, d, t) {
+    TXT = txtOf(d);
     const color = colorsFor(d, t);
     const groupsOut = [], edgesOut = [], nodesOut = [], labelsOut = [], titles = [];
     const pad = 10;
     for (const c of laid.children || []) {
       if (!c._g) continue;
       const col = color({ group: c.id });
-      groupsOut.push(`<rect x="${c.x}" y="${c.y}" width="${c.width}" height="${c.height}" rx="14" fill="${mix(col, t.card, t.dark ? 0.1 : 0.05)}" stroke="${mix(col, t.card, t.dark ? 0.45 : 0.35)}" stroke-width="1.1"/>`);
-      const gl = wrap(texLite(c._g.label != null ? c._g.label : c.id), Math.max(80, c.width - 30), 11.5, 700, 15);
+      groupsOut.push(`<rect x="${c.x}" y="${c.y}" width="${c.width}" height="${c.height}" rx="${t.radius != null ? t.radius + 2 : 14}" fill="${mix(col, t.card, t.dark ? 0.1 : 0.05)}" stroke="${mix(col, t.card, t.dark ? 0.45 : 0.35)}" stroke-width="1.1"/>`);
+      const gl = wrap(texLite(c._g.label != null ? c._g.label : c.id), Math.min(Math.max(80, c.width - 30), 240), 11.5, 700, 15);
       titles.push(`<rect x="${(c.x + 10).toFixed(1)}" y="${(c.y + 9).toFixed(1)}" width="${(gl.width + 14).toFixed(1)}" height="${gl.height + 6}" rx="${(gl.height + 6) / 2}" fill="${mix(col, t.card, t.dark ? 0.24 : 0.13)}"/>`
-        + textBlock(c.x + 17, c.y + 9 + 3 + 11.5, gl, mix(col, t.dark ? '#FFFFFF' : '#000000', t.dark ? 0.85 : 0.82), t, 'start').replace(/<text /g, '<text letter-spacing="0.2" '));
+        + textBlock(c.x + 17, c.y + 9 + 3 + gl.size, gl, mix(col, t.dark ? '#FFFFFF' : '#000000', t.dark ? 0.85 : 0.82), t, 'start').replace(/<text /g, '<text letter-spacing="0.2" '));
     }
     const edgeList = [...(laid.edges || [])];
     for (const c of laid.children || []) if (c._g && c.edges) edgeList.push(...c.edges);
@@ -1453,7 +1591,7 @@
       const { attrs } = edgeAttrs(src, t);
       for (const s of e.sections || []) {
         const pts = [s.startPoint, ...(s.bendPoints || []), s.endPoint];
-        edgesOut.push(`<path data-edge="${esc(String(src.from))}>${esc(String(src.to))}" data-points="${pts.map((p) => `${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(' ')}" d="${roundedPath(pts)}" ${attrs}/>`);
+        edgesOut.push(`<path data-edge="${esc(String(src.from))}>${esc(String(src.to))}" data-points="${pts.map((p) => `${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(' ')}" d="${roundedPath(pts, t.route === 'sharp' || d._route === 'straight' ? 0 : 9)}" ${attrs}/>`);
       }
       for (const l of e.labels || []) labelPill(l.x + l.width / 2, l.y + l.height / 2, l, t, labelsOut);
     }
@@ -1472,13 +1610,24 @@
 
   /** A cycle drawn as a ring: the steps around a circle, curved arrows between them, the cycle's name inside. */
   function ringSvg(d, t) {
+    TXT = txtOf(d);
     const color = colorsFor(d, t);
     const order = ringOrder(d);
     const boxes = order.map((n) => ({ n, b: nodeBox(n, true) }));
     const k = boxes.length;
     const maxW = Math.max(...boxes.map((x) => x.b.w)), maxH = Math.max(...boxes.map((x) => x.b.h));
     // the radius that keeps neighbours apart
-    const R = Math.max(130, (Math.max(maxW, maxH) + 46) / (2 * Math.sin(Math.PI / k)) * 0.82, k <= 4 ? 120 : 0);
+    let R = Math.max(130, (Math.max(maxW, maxH) + 46) / (2 * Math.sin(Math.PI / k)) * 0.82, k <= 4 ? 120 : 0);
+    // and far enough out that no step's box reaches the circle with the cycle's name in the middle (a wide box on
+    // the left or right side came over the name)
+    const name = d.center || d.title;
+    if (name) {
+      const nt = wrap(texLite(name), 200, 14, 700, 18), need = Math.max(54, nt.width / 2 + 22) + 12;
+      boxes.forEach((x, i) => {
+        const a = -Math.PI / 2 + (2 * Math.PI * i) / k;
+        R = Math.max(R, Math.abs(Math.cos(a)) * x.b.w / 2 + Math.abs(Math.sin(a)) * x.b.h / 2 + need);
+      });
+    }
     const cx = R + maxW / 2 + 14, cy = R + maxH / 2 + 14;
     const pos = boxes.map((x, i) => { const a = -Math.PI / 2 + (2 * Math.PI * i) / k; return { ...x, a, x: cx + R * Math.cos(a), y: cy + R * Math.sin(a) }; });
     const out = [], arrows = [], labels = [];
@@ -1492,6 +1641,11 @@
       return p.a + dir * 0.3;
     };
     const byId = new Map(pos.map((p) => [String(p.n.id), p]));
+    const placed = [];
+    // the circle in the middle, behind the cycle's name (labels keep off it)
+    const center = d.center || d.title;
+    const ctl = center ? wrap(texLite(center), Math.min(200, R * 1.1), 14, 700, 18) : null;
+    const midR = ctl ? Math.min(R * 0.55, Math.max(54, ctl.width / 2 + 22)) : 0;
     for (const e of d.edges) {
       const a = byId.get(String(e.from)), b = byId.get(String(e.to));
       if (!a || !b) continue;
@@ -1502,18 +1656,34 @@
       const { attrs } = edgeAttrs(e, t);
       arrows.push(`<path data-edge="${esc(String(e.from))}>${esc(String(e.to))}" data-points="${p0.x.toFixed(1)},${p0.y.toFixed(1)} ${p1.x.toFixed(1)},${p1.y.toFixed(1)}" d="M${p0.x.toFixed(1)},${p0.y.toFixed(1)} A${R.toFixed(1)},${R.toFixed(1)} 0 ${large} 1 ${p1.x.toFixed(1)},${p1.y.toFixed(1)}" ${attrs}/>`);
       if (e.label) {
-        const am = (a0 + a1) / 2, rl = R + 2;
+        const am = (a0 + a1) / 2;
         const lt = wrap(texLite(e.label), 120, 11, 500, 14);
-        labelPill(cx + rl * Math.cos(am), cy + rl * Math.sin(am), { width: lt.width + 14, height: lt.height + 6, _t: lt }, t, labels);
+        const lw = lt.width + 14, lh = lt.height + 6;
+        // on the arc's middle, moved in or out along the radius (then along the arc) until it is clear of every
+        // step's box and of the other labels: between two big boxes the middle of a short arc is a box's corner
+        const hits = (x, y) => pos.some((q) => Math.abs(x - q.x) < (q.b.w + lw) / 2 + 5 && Math.abs(y - q.y) < (q.b.h + lh) / 2 + 5)
+          || placed.some((q) => Math.abs(x - q.x) < (q.w + lw) / 2 + 4 && Math.abs(y - q.y) < (q.h + lh) / 2 + 3)
+          || x - lw / 2 < 4 || x + lw / 2 > 2 * cx - 4 || y - lh / 2 < 4 || y + lh / 2 > 2 * cy - 4
+          || Math.hypot(Math.max(0, Math.abs(x - cx) - lw / 2), Math.max(0, Math.abs(y - cy) - lh / 2)) < midR + 4;
+        let best = null;
+        for (const da of [0, 0.06, -0.06, 0.12, -0.12]) {
+          for (const dr of [2, -14, 16, -28, 30, -42, 44, -56]) {
+            const x = cx + (R + dr) * Math.cos(am + da), y = cy + (R + dr) * Math.sin(am + da);
+            if (!hits(x, y)) { best = { x, y }; break; }
+          }
+          if (best) break;
+        }
+        best = best || { x: cx + (R + 2) * Math.cos(am), y: cy + (R + 2) * Math.sin(am) };
+        placed.push({ x: best.x, y: best.y, w: lw, h: lh });
+        labelPill(best.x, best.y, { width: lw, height: lh, _t: lt }, t, labels);
       }
     }
     for (const p of pos) drawNode(p.n, p.x - p.b.w / 2, p.y - p.b.h / 2, p.b.w, p.b.h, p.b, color(p.n), t, out);
     // the cycle's name in the middle, with a faint circular arrow behind it
-    const center = d.center || d.title;
     const mid = [];
     if (center) {
-      const tl = wrap(texLite(center), Math.min(200, R * 1.1), 14, 700, 18);
-      mid.push(`<circle cx="${cx}" cy="${cy}" r="${Math.min(R * 0.55, Math.max(54, tl.width / 2 + 22))}" fill="${mix(t.cat[0], t.card, t.dark ? 0.12 : 0.05)}" stroke="${mix(t.cat[0], t.card, 0.3)}" stroke-width="1" stroke-dasharray="3 4"/>`);
+      const tl = ctl;
+      mid.push(`<circle cx="${cx}" cy="${cy}" r="${midR}" fill="${mix(t.cat[0], t.card, t.dark ? 0.12 : 0.05)}" stroke="${mix(t.cat[0], t.card, 0.3)}" stroke-width="1" stroke-dasharray="3 4"/>`);
       mid.push(textBlock(cx, cy - tl.height / 2 + 13, tl, t.ink, t));
     }
     let W = Math.ceil(cx * 2), H = Math.ceil(cy * 2);
@@ -1526,6 +1696,7 @@
   /** A cycle in a narrow room: the steps down one column and back up the other, joined by U-turns, so even an
    *  eight-step mechanism fits the chat at full size. */
   function loopSvg(d, t) {
+    TXT = txtOf(d);
     const color = colorsFor(d, t);
     const order = ringOrder(d);
     const boxes = order.map((n) => ({ n, b: nodeBox(n, true) }));
@@ -1582,10 +1753,22 @@
     return { svg: svgFrame(W, H, t, arrows.join('') + out.join('') + labels.join('') + legendOut.join(''), d.title), w: W, h: H };
   }
 
+  /** A diagram as SVG text {svg, w, h, d}, with the style kept in the block (static/figedit.js) applied. */
   async function diagramText(src, t, room) {
+    const FE = window.RBFigEdit;
+    let raw = typeof src === 'string' ? parseJSON(src, 'diagram') : JSON.parse(JSON.stringify(src));
+    const st = FE ? FE.drawStyle(raw) : null;  // its look (static/looks.js) and its own edits
+    if (!st) return diagramText0(raw, t, room);
+    raw = FE.restyleDiagram(FE.bare(raw), st);
+    const r = await diagramText0(raw, { ...FE.theme(t, st), _dopts: FE.diagramOpts(st) }, room);
+    return { ...r, svg: FE.finishSvg(r.svg, st) };
+  }
+  async function diagramText0(src, t, room) {
     const d0 = normalizeDiagram(typeof src === 'string' ? parseJSON(src, 'diagram') : JSON.parse(JSON.stringify(src)));
     checkDiagram(d0);
     const d = enrich(d0);
+    if (t._dopts) Object.assign(d, t._dopts);
+    if (t.icons === false) for (const n of d.nodes) n._icon = null;  // no decorative icons (static/looks.js)
     room = room || 760;
     if (isCycle(d)) {
       if (d.groups && d.groups.length && !d.legend) d.legend = d.groups.filter((g) => d.nodes.some((n) => String(n.group) === String(g.id))).map((g) => ({ group: g.id }));
@@ -1600,7 +1783,7 @@
     // wide, like an encoder and a decoder side by side). How well it fits: its scale at the room's width, a little
     // less for a diagram so tall it needs a long scroll.
     const dir = String(d.direction || 'down').toLowerCase();
-    if (r.w > room / READ_MIN) {
+    if (r.w > room / READ_MIN && !d._fixedDir) {
       const other = /^(right|left|lr|rl)$/.test(dir) ? 'down' : 'right';
       const d2 = { ...d, direction: other };
       try {
@@ -1608,6 +1791,18 @@
         const fit = (x) => { const s = Math.min(1, room / x.w); return (s >= READ_MIN ? 2 : 1) * s * Math.min(1, 1400 / (x.h * s)); };  // readable first
         if (fit(r2) > fit(r) * 1.15) { laid = laid2; r = r2; }
       } catch (e) { /* the other direction can't be laid out: as it was */ }
+    }
+    // still too wide to read in this room (the narrow chat): the compact layout, in both directions, kept when it is
+    // clearly more readable (most diagrams then fit the chat at full size instead of showing as an overview)
+    if (r.w > room / READ_MIN && !d._fixedDir) {
+      const fit = (x) => { const s = Math.min(1, room / x.w); return (s >= READ_MIN ? 2 : 1) * s * Math.min(1, 1600 / (x.h * s)); };
+      for (const dd of ['down', /^(right|left|lr|rl)$/.test(dir) ? dir : 'right']) {
+        const d4 = { ...d, direction: dd, _compact: true };
+        try {
+          const laid4 = await layoutDiagram(d4), r4 = diagramSvg(laid4, d4, t);
+          if (fit(r4) > fit(r) * 1.1) { laid = laid4; r = r4; }
+        } catch (e) { /* as it was */ }
+      }
     }
     // far taller than wide, with room to spare beside it (a long pipeline): its chain wraps into bands that use the
     // width, kept only when it fits the room and is clearly less tall (a slide or a page gets a sensible shape too)
@@ -1639,6 +1834,7 @@
     return evs;
   }
   function timelineSvg(s, t, width) {
+    TXT = TXT0;
     const evs = timelineEvents(s);
     if (!evs.length) throw new Error('a timeline needs "events": [{"date": "2003", "label": "..."}, ...]');
     const W = Math.max(360, Math.min(820, width));
@@ -1671,7 +1867,7 @@
       const dl = wrap(r.e.when, dateW - 6, 12.5, 700, 16);
       out.push(textBlock(lineX - 14, cy + 4 - (dl.height - 16) / 2, dl, col, t, 'end'));
       out.push(`<circle cx="${lineX}" cy="${cy}" r="${r.e.highlight ? 7 : 5.5}" fill="${t.card}" stroke="${col}" stroke-width="2.4"/>`);
-      out.push(`<rect data-event="${r.i}" x="${cardX}" y="${r.y}" width="${cardW}" height="${r.h}" rx="10" fill="${mix(col, t.card, t.dark ? 0.16 : 0.07)}" stroke="${mix(col, t.card, t.dark ? 0.5 : 0.35)}" stroke-width="1"/>`);
+      out.push(`<rect data-event="${r.i}" x="${cardX}" y="${r.y}" width="${cardW}" height="${r.h}" rx="${t.radius != null ? t.radius : 10}" fill="${mix(col, t.card, t.dark ? 0.16 : 0.07)}" stroke="${mix(col, t.card, t.dark ? 0.5 : 0.35)}" stroke-width="1"/>`);
       out.push(`<path d="M${cardX},${cy - 6} L${cardX - 7},${cy} L${cardX},${cy + 6}" fill="${mix(col, t.card, t.dark ? 0.16 : 0.07)}" stroke="${mix(col, t.card, t.dark ? 0.5 : 0.35)}" stroke-width="1"/>`);
       out.push(`<rect x="${cardX + 0.6}" y="${cy - 5}" width="2" height="10" fill="${mix(col, t.card, t.dark ? 0.16 : 0.07)}"/>`);
       out.push(textBlock(cardX + 16, r.y + 13 + 13.5, r.lab, t.ink, t, 'start'));
@@ -1964,9 +2160,16 @@
     const title = (spec.title && (spec.title.text || spec.title)) || 'Chart';
     bigSheet(Array.isArray(title) ? title.join(' ') : String(title), body);
     const width = Math.max(560, Math.min(1240, window.innerWidth - 160));
-    if (isSimple(spec) && checkSimple(spec) === 'timeline') { body.innerHTML = timelineSvg(spec, theme(!!dark), width).svg; return; }
+    if (isSimple(spec) && checkSimple(spec) === 'timeline') { body.innerHTML = styledTimeline(spec, theme(!!dark), width).svg; return; }
     const holder = document.createElement('div'); body.append(holder);
     holder._rbView = await vegaView(spec, theme(!!dark), 'svg', width, holder);
+  }
+  /** A timeline with the style kept in its block (static/figedit.js). */
+  function styledTimeline(spec, t, width) {
+    const FE = window.RBFigEdit, st = FE ? FE.drawStyle(spec) : null;
+    if (!st) return timelineSvg(spec, t, width);
+    const r = timelineSvg(FE.restyleTimeline(FE.bare(spec), st), FE.theme(t, st), FE.chartWidth(st, width));
+    return { ...r, svg: FE.finishSvg(r.svg, st) };
   }
   const darkNow = () => (window.RBVisuals && window.RBVisuals.darkTheme ? !!window.RBVisuals.darkTheme() : false);
 
@@ -1978,7 +2181,7 @@
       const t = theme(!!(ctx && ctx.dark));
       const width = roomWidth();
       if (isSimple(spec) && checkSimple(spec) === 'timeline') {
-        const r = timelineSvg(spec, t, width);
+        const r = styledTimeline(spec, t, width);
         const box = document.createElement('div');
         box.className = 'rb-chart rb-timeline';
         box.innerHTML = r.svg;
@@ -1999,16 +2202,14 @@
       { label: 'Open larger', async run(src) { await openChartLarger(src, darkNow()); } },
       { label: 'Save SVG', async run(src) {
         const spec = parseJSON(src, 'chart');
-        if (isSimple(spec) && checkSimple(spec) === 'timeline') { B.saveFile(slug(spec, 'timeline') + '.svg', 'image/svg+xml', timelineSvg(spec, paper(), 640).svg); return; }
-        const view = await vegaView(spec, paper(), 'none', printWidth(spec));
-        const svg = await view.toSVG(); view.finalize();
-        B.saveFile(slug(spec, 'chart') + '.svg', 'image/svg+xml', svg);
+        if (isSimple(spec) && checkSimple(spec) === 'timeline') { B.saveFile(slug(spec, 'timeline') + '.svg', 'image/svg+xml', asFile(styledTimeline(spec, paper(), 640).svg, 'chart')); return; }
+        B.saveFile(slug(spec, 'chart') + '.svg', 'image/svg+xml', asFile(await paperChartSvg(src), 'chart'));
       } },
       { label: 'Save PNG', async run(src) {
         const spec = parseJSON(src, 'chart');
         let blob;
         if (isSimple(spec) && checkSimple(spec) === 'timeline') {
-          const r = timelineSvg(spec, paper(), 640);
+          const r = styledTimeline(spec, paper(), 640);
           blob = await pngBlob((scale) => pngOfSvg(r.svg, r.w, r.h, scale));
         } else {
           const view = await vegaView(spec, paper(), 'none', printWidth(spec));
@@ -2055,6 +2256,7 @@
       }
       const scale = Math.min(1, room / r.w);
       box.dataset.scale = scale.toFixed(2);
+      box.dataset.layoutW = String(room);  // a saved file keeps this arrangement (paperDiagram)
       if (scale < MIN) {
         box.dataset.overview = '1';
         box.style.cursor = 'zoom-in';
@@ -2073,19 +2275,38 @@
     },
     save: [
       { label: 'Open larger', async run(src) { await openDiagramLarger(src, darkNow()); } },
-      { label: 'Save SVG', async run(src) {
-        const r = await diagramText(src, paper(), 900);
-        B.saveFile(slug(r.d, 'diagram') + '.svg', 'image/svg+xml', r.svg);
+      { label: 'Save SVG', async run(src, fig) {
+        const r = await paperDiagram(src, fig);
+        B.saveFile(slug(r.d, 'diagram') + '.svg', 'image/svg+xml', asFile(r.svg, 'diagram'));
       } },
-      { label: 'Save PNG', async run(src) {
-        const r = await diagramText(src, paper(), 900);
-        const blob = await pngBlob((scale) => pngOfSvg(r.svg, r.w, r.h, scale));
+      { label: 'Save PNG', async run(src, fig) {
+        const r = await paperDiagram(src, fig);
+        const file = asFile(r.svg, 'diagram');
+        const blob = await pngBlob((scale) => pngOfSvg(file, r.w, r.h, scale));
         if (!blob) { say('This diagram is too large to save as a picture. Try Save SVG.', 'error'); return; }
         B.saveFile(slug(r.d, 'diagram') + '.png', 'image/png', blob);
       } },
     ],
   });
 
-  window.RBFigures = { checkChart, checkDiagram, checkSimple, expandSimple, isSimple, fixVegaLite, diagramText, vegaView, parseJSON, slug, catOrder, safeArith, vlFor,
-    timelineSvg, texLite, fromMermaid, toCSV, cleanRows, theme, paper };
+  /** A chart as a file: drawn in the paper colours at its print width (static/figexport.js makes it standalone). */
+  async function paperChartSvg(src) {
+    const spec = parseJSON(src, 'chart');
+    if (isSimple(spec) && checkSimple(spec) === 'timeline') return styledTimeline(spec, paper(), 640).svg;
+    const view = await vegaView(spec, paper(), 'none', printWidth(spec));
+    try { return await view.toSVG(); } finally { view.finalize(); }
+  }
+  /** A diagram as a file, in the paper colours and arranged as it is on screen (it was laid out again at 900 px,
+   *  so the saved file didn't look like the one you saw). Only one shown as an overview, too small to read, is
+   *  laid out for a page instead. */
+  async function paperDiagram(src, fig) {
+    const shown = fig && fig.querySelector && fig.querySelector('.rb-diagram');
+    const w = shown && shown.dataset.layoutW && shown.dataset.overview !== '1' ? +shown.dataset.layoutW : 900;
+    return diagramText(src, paper(), w || 900);
+  }
+  /** through the shared exporter (static/figexport.js) when it's there: styles on the elements, ids unique, a size */
+  const asFile = (svg, kind) => { const X = window.RBFigExport; try { return X ? X.standalone(svg, { kind }) : svg; } catch { return svg; } };
+
+  window.RBFigures = { paperChartSvg, paperDiagram, checkChart, checkDiagram, checkSimple, expandSimple, isSimple, fixVegaLite, diagramText, vegaView, parseJSON, slug, catOrder, safeArith, vlFor,
+    timelineSvg, styledTimeline, texLite, fromMermaid, toCSV, cleanRows, theme, paper, chartConfig, roomWidth, printWidth, pngOfSvg };
 })();

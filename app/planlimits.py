@@ -32,7 +32,6 @@ from __future__ import annotations
 
 import json
 import os
-import statistics
 import threading
 import time
 from pathlib import Path
@@ -249,6 +248,12 @@ def observe(ev, provider: str = "claude") -> None:
             _codex_event(ev)
     except Exception as e:  # reading usage must never break an answer
         print(f"[research_brain] plan usage: couldn't read an event: {e!r}")
+
+
+def _upper(samples: list) -> float:
+    """The 90th percentile of the calibration samples (tokens per 1% of a window): see summary()."""
+    xs = sorted(float(x) for x in samples)
+    return xs[min(len(xs) - 1, int(round(0.9 * (len(xs) - 1))))]
 
 
 def _record(provider: str, window: str, used: float, resets_at: float | None, status: str, source: str) -> None:
@@ -477,7 +482,11 @@ def status(provider: str) -> dict:
                    "source": s.get("source") or "reported by the agent"}
             cal = (st["calib"].get(provider) or {}).get(w) or []
             if len(cal) >= 3 and s.get("resets_at"):
-                per_pct = statistics.median(cal)
+                # Each sample is a lower bound: anything else using the same plan between two readings (Claude
+                # Code, claude.ai) adds to the rise, so it makes the tokens per 1% look smaller. The median of
+                # such samples credited research brain with other use (5 to 10 times too much); the top of the
+                # range is the cleanest reading. The 90th percentile, not the maximum: a 1% rise is rounded.
+                per_pct = _upper(cal)
                 if per_pct > 0:
                     mine = _rb_tokens_since(provider, float(s["resets_at"]) - length)
                     row["share"] = round(min(row["used"], mine / per_pct / 100.0), 4)

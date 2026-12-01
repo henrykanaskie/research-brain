@@ -317,6 +317,7 @@ def test_library_chat_quick_answer_phone_handoff_research_mode_and_memory(ctx, s
     sheet.get_by_role("button", name="Copy prompt").click()
     expect(page.locator(".ho-sheet")).to_be_hidden()
     # Research mode
+    page.locator("#btn-chat-mode").click()  # the answer mode's menu
     page.locator(".rs-seg button", has_text="Research").click()
     expect(page.locator(".rs-notice")).to_contain_text("Claude can only read your library here")
     page.locator("#chat-input").fill("What frequency is the breathing mode?")
@@ -338,6 +339,7 @@ def test_library_chat_quick_answer_phone_handoff_research_mode_and_memory(ctx, s
     ids = page.evaluate("window.RB && RB.commands ? RB.commands.list().map(c => c.id) : null")
     if ids is not None:
         assert {"research.toggle", "research.ask", "memory.open"} <= set(ids)
+    page.locator("#btn-chat-mode").click()
     page.locator(".rs-seg button", has_text="Quick").click()
     # Esc from the chat box closes the chat
     page.locator("#chat-input").focus()

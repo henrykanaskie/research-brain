@@ -311,15 +311,36 @@
   // A display equation or table wider than the chat is scaled down to fit (equations to 55%, tables to 75% of
   // their size) and only scrolls past that, so nothing looks cut off at the edge (macOS hides the scrollbar).
   // Measured again whenever the chat is resized.
+  // Each one's natural width is measured once (at full size) and kept, and all the widths are read before any
+  // size is set: resetting and measuring each in turn laid the whole log out once per equation and table, on
+  // every frame of a window or chat resize (seconds of work with a long chat).
   function fitWide(root) {
+    const items = [];
     for (const el of root.querySelectorAll('.msg-body .katex-display, .msg-body .md-table')) {
-      const isTable = el.classList.contains('md-table'), min = isTable ? 0.75 : 0.55;
+      const isTable = el.classList.contains('md-table');
       const inner = isTable ? el.querySelector('table') : el.querySelector('.katex');
-      if (!inner) continue;
-      inner.style.fontSize = '';
-      const avail = el.clientWidth, need = inner.scrollWidth;
-      if (avail > 0 && need > avail + 1) inner.style.fontSize = `${Math.max(min, (avail - 2) / need) * 100}%`;
+      if (inner) items.push({ el, inner, min: isTable ? 0.75 : 0.55 });
     }
+    // natural widths not known yet: back to full size, then measured together (one layout)
+    const fresh = items.filter((it) => it.inner.__natW === undefined);
+    for (const it of fresh) if (it.inner.style.fontSize) it.inner.style.fontSize = '';
+    for (const it of fresh) it.inner.__natW = it.inner.scrollWidth;
+    const avail = items.map((it) => it.el.clientWidth);
+    items.forEach((it, i) => {
+      const a = avail[i], need = it.inner.__natW;
+      if (!(a > 0)) return;
+      const fs = need > a + 1 ? `${Math.max(it.min, (a - 2) / need) * 100}%` : '';
+      if (it.inner.style.fontSize !== fs) it.inner.style.fontSize = fs;
+    });
+  }
+  // the fonts arriving change natural widths: measured again
+  if (document.fonts && document.fonts.addEventListener) {
+    document.fonts.addEventListener('loadingdone', () => {
+      const log = document.getElementById('chat-log');
+      if (!log) return;
+      for (const x of log.querySelectorAll('.katex-display .katex, .md-table table')) delete x.__natW;
+      fitWide(log);
+    });
   }
 
   // ---------- papers named in an answer open in the library ----------
@@ -825,6 +846,12 @@
   // Graph
   // ======================================================================
   const graphEl = $('#graph');
+  // The map's size, kept by a ResizeObserver: read on every map frame, and reading the element's size there
+  // laid the page out each frame while anything else changed size (the chat being resized: seconds a drag).
+  const gSize = { w: 0, h: 0, ok: false };
+  if (window.ResizeObserver) new ResizeObserver(() => { gSize.w = graphEl.clientWidth; gSize.h = graphEl.clientHeight; gSize.ok = true; }).observe(graphEl);
+  const graphW = () => (gSize.ok ? gSize.w : graphEl.clientWidth);
+  const graphH = () => (gSize.ok ? gSize.h : graphEl.clientHeight);
   let fg = null;
 
   const linkKey = (a, b) => (a < b ? a + '\u0001' + b : b + '\u0001' + a);
@@ -1620,7 +1647,7 @@
     const focused = S.focusCluster;
     const hoverNode = (S.lit && S.nodes.get(S.lit)) || (S.hover && S.nodes.get(S.hover));
     const hot = S.dropRegion != null ? S.dropRegion : S.litRegion != null ? S.litRegion : hoverNode ? hoverNode.cluster : S.hoverRegion != null ? S.hoverRegion : null;
-    const sc = titleScale(k), W = graphEl.clientWidth / sc, H = graphEl.clientHeight / sc, px = sc / k;
+    const sc = titleScale(k), W = graphW() / sc, H = graphH() / sc, px = sc / k;
     onScreenPx(ctx, (at0) => {
       const at = (x, y) => { const q = at0(x, y); return [q[0] / sc, q[1] / sc]; };
       ctx.scale(sc, sc);  // everything below is in the names' own pixels
@@ -1957,7 +1984,7 @@
     }
     if (!dots.length) return;
     // the zoom that shows the whole map
-    const W = graphEl.clientWidth || 1200, H = graphEl.clientHeight || 800;
+    const W = graphW() || 1200, H = graphH() || 800;
     const k = Math.max(0.12, Math.min(8, (W - 180) / Math.max(x1 - x0, 1e-6), (H - 180) / Math.max(y1 - y0, 1e-6)));
     for (const d of dots) { d.o = outerPx(d.n, k); d.box = [-d.o, -d.o, d.o, d.o]; d.sx = d.x * k; d.sy = d.y * k; }
     // section names first, the biggest sections before the rest
@@ -3180,7 +3207,7 @@
       .onRenderFramePre((ctx, k) => {
         S.k = k; S.partLayout = new Map(); S.frame = (S.frame || 0) + 1;
         { // what's on screen (map units, with a margin): dots and lines outside it aren't drawn
-          const a = fg.screen2GraphCoords(0, 0), b = fg.screen2GraphCoords(graphEl.clientWidth, graphEl.clientHeight), m = 60 / k;
+          const a = fg.screen2GraphCoords(0, 0), b = fg.screen2GraphCoords(graphW(), graphH()), m = 60 / k;
           S.cull = [Math.min(a.x, b.x) - m, Math.min(a.y, b.y) - m, Math.max(a.x, b.x) + m, Math.max(a.y, b.y) + m];
         }
         S.labelJobs = []; S.labelNext = [];  // where each dot's name is drawn: it's pointed at and clicked like its dot
@@ -3237,7 +3264,7 @@
     // Smoothly: resizing a canvas wipes it, and the graph only redraws on its next frame, so each step of a
     // resize flashed a blank map. The picture is copied before and painted straight back (scaled with the
     // window, which also scales the map so the same part stays in view); the next frame redraws it for real.
-    let lastW = graphEl.clientWidth, lastH = graphEl.clientHeight, refitT = null;
+    let lastW = graphW(), lastH = graphH(), refitT = null;
     // one resize (a window drag, a maximise) is measured from where it started, so shrinking and growing back
     // returns to the same zoom: step-by-step factors ratcheted the map smaller until it almost vanished
     let start = null;
@@ -3329,7 +3356,7 @@
   /** The field is left clear. Fine measuring ticks run along the top and left edges and move
    *  with pan and zoom, so the plate keeps a sense of scale without any pattern behind the graph. */
   function drawDots(ctx, k) {
-    const W = graphEl.clientWidth, H = graphEl.clientHeight;
+    const W = graphW(), H = graphH();
     const tl = fg.screen2GraphCoords(0, 0), br = fg.screen2GraphCoords(W, H);
     let step = 10;
     while (step * k < 7) step *= 2;
@@ -3597,7 +3624,7 @@
     const jobs = S.labelJobs || [];
     if (!jobs.length) return;
     jobs.sort((a, b) => a.must - b.must);
-    const W = graphEl.clientWidth, H = graphEl.clientHeight;
+    const W = graphW(), H = graphH();
     onScreenPx(ctx, (at) => {
       for (const { n, alpha, outer, sel, must } of jobs) {
         const text = mapLabel(n);
@@ -3662,7 +3689,7 @@
     const shown = Math.min(1, (performance.now() - S.hoverLinkT - 230) / 120);  // not while you only sweep across it
     if (shown <= 0) return;
     onScreenPx(ctx, (at) => {
-      const { kind, why } = linkSays(l), W = graphEl.clientWidth, H = graphEl.clientHeight, pad = 10;
+      const { kind, why } = linkSays(l), W = graphW(), H = graphH(), pad = 10;
       const F1 = '500 12px "Archivo", -apple-system, "Segoe UI", sans-serif', F2 = 'italic 500 14.5px "Newsreader", Georgia, serif', F3 = '500 10.5px "Archivo", -apple-system, "Segoe UI", sans-serif';
       ctx.font = F2; const lines = wrapWords(ctx, why, 270, 3); let w = Math.max(...lines.map((t) => ctx.measureText(t).width));
       ctx.font = F1; const [head] = wrapWords(ctx, kind, 290, 1); w = Math.max(w, ctx.measureText(head).width);
@@ -3700,9 +3727,9 @@
     const panelW = open($('#panel')) + open($('#chat'));
     // and not under the legend along the bottom
     const lg = $('#legend'), gr = graphEl.getBoundingClientRect();
-    let bottom = graphEl.clientHeight;
+    let bottom = graphH();
     if (lg && lg.offsetParent && lg.offsetHeight) bottom = Math.max(80, Math.min(bottom, lg.getBoundingClientRect().top - gr.top));
-    const a = fg.screen2GraphCoords(0, 0), b = fg.screen2GraphCoords(Math.max(40, graphEl.clientWidth - panelW), bottom);
+    const a = fg.screen2GraphCoords(0, 0), b = fg.screen2GraphCoords(Math.max(40, graphW() - panelW), bottom);
     return { x0: a.x, y0: a.y, x1: b.x, y1: b.y, k };
   }
   function wrapLines(ctx, text, maxW, maxLines) {
@@ -4579,7 +4606,7 @@
   graphEl.addEventListener('touchmove', (e) => { if (e.touches && e.touches.length > 1) userZoomAt = performance.now(); }, { passive: true, capture: true });
   /** Any dot (shown, not filtered away) inside the view? */
   function dotInView() {
-    const w = graphEl.clientWidth, h = graphEl.clientHeight;
+    const w = graphW(), h = graphH();
     for (const n of S.nodes.values()) {
       if (!Number.isFinite(n.x) || nodeHidden(n.id) || n.type === 'fragment') continue;
       const p = fg.graph2ScreenCoords(n.x, n.y);
@@ -4609,7 +4636,7 @@
   /** Every dot (shown, of the focused region if one is) inside the view? */
   function allInView() {
     if (!fg) return true;
-    const w = graphEl.clientWidth, h = graphEl.clientHeight;
+    const w = graphW(), h = graphH();
     for (const n of S.nodes.values()) {
       if (!Number.isFinite(n.x) || nodeHidden(n.id) || n.type === 'fragment') continue;
       if (!inFocus(n)) continue;
@@ -4641,7 +4668,7 @@
   }
   function smoothFit(ms = 600, pad = 70, filter = null, posOf = null) {
     if (!fg) return;
-    const W = graphEl.clientWidth, H = graphEl.clientHeight;
+    const W = graphW(), H = graphH();
     let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
     for (const n of S.nodes.values()) {
       const p = posOf ? posOf(n) : restingAt(n);  // where the dots are going, not where they are
@@ -6421,13 +6448,76 @@
   // Chat
   // ======================================================================
   const chatLog = $('#chat-log');
-  // wide equations and tables are fitted again when the chat is resized (fitWide)
+  // Wide equations and tables are fitted again when the chat is resized (fitWide): only in the messages on screen
+  // (or near it). Measuring one off screen lays it out, and those are skipped while the chat is laid out (style.css,
+  // content-visibility): a message coming into view is fitted then, if the chat's width changed since.
+  let chatFitW = 0;
+  const chatNear = new Set();
+  const fitMsg = (m) => { if (m.__fitW !== chatFitW) { m.__fitW = chatFitW; fitWide(m); } };
+  const chatIO = window.IntersectionObserver ? new IntersectionObserver((entries) => {
+    for (const e of entries) {
+      if (e.isIntersecting) { chatNear.add(e.target); if (chatFitW) fitMsg(e.target); } else chatNear.delete(e.target);
+    }
+  }, { root: chatLog, rootMargin: '400px 0px' }) : null;
+  function chatWatch() {
+    if (!chatIO) return;
+    for (const m of chatNear) if (!m.isConnected) { chatNear.delete(m); chatIO.unobserve(m); }
+    for (const m of chatLog.children) if (!m.__io) { m.__io = 1; m.__fitW = chatFitW; chatIO.observe(m); }
+  }
+  /** A resize (the window, or the chat's edge dragged) starting or stopping: while it lasts, messages off screen
+   *  aren't laid out (style.css .chat-resizing); when it stops they are, once, and what you were reading stays
+   *  where it was (or the end stays in view if you were there). */
+  let resizingT = 0, resizingHeld = false, resizingAnchor = null;
+  function chatResizing(on, held) {
+    const root = chatLog;  // the class on the log: on the page's root it restyled every element of the page (WebKit)
+    if (held !== undefined) resizingHeld = held;
+    clearTimeout(resizingT);
+    if (on) {
+      if (!root.classList.contains('chat-resizing')) {
+        // each message stands in at the height it has now. The browser's own remembered size isn't reliable (Chrome
+        // can remember 0), and messages skipped at 0 px collapsed the log and lost your place mid-drag. Layout is
+        // current here, so these reads cost nothing; once per resize, not per step.
+        const hs = [];
+        for (const m of root.children) hs.push(m.offsetHeight);
+        let i = 0;
+        for (const m of root.children) { const hh = hs[i++]; if (hh > 0) m.style.containIntrinsicSize = `auto ${hh}px`; }
+        // where you're reading, taken now while everything is laid out (at the end, skipped messages made it drift)
+        resizingAnchor = !$('#chat').hidden && !chatFollow ? chatAnchor() : null;
+        root.classList.add('chat-resizing');
+      }
+      if (!resizingHeld) resizingT = setTimeout(() => chatResizing(false), 250);
+      return;
+    }
+    if (resizingHeld || !root.classList.contains('chat-resizing')) return;
+    const open = !$('#chat').hidden;
+    const a = open && !chatFollow ? (resizingAnchor || chatAnchor()) : null;
+    resizingAnchor = null;
+    root.classList.remove('chat-resizing');
+    if (!open) return;
+    if (chatFollow) chatScroll(chatLog.scrollHeight);
+    else if (a) chatToAnchor(a);
+    chatJumpShow();
+  }
+  // any window resize: the chat is laid out again on each step even when its own width stays the same
+  window.addEventListener('resize', () => { if (!$('#chat').hidden) chatResizing(true); });
+  // A narrow chat (560 px or less) rearranges its header and buttons (style.css .chat-narrow): a class set when
+  // the width crosses that line. It was a container query, and WebKit restyled the whole chat (every equation)
+  // on every pixel of a resize to check it.
   if (window.ResizeObserver) {
-    let fitT = 0, lastW = 0;
+    const chatBox = $('#chat');
+    new ResizeObserver((es) => {
+      const w = es[es.length - 1].contentRect.width;
+      if (w > 0) chatBox.classList.toggle('chat-narrow', w <= 560);
+    }).observe(chatBox);
+  }
+  if (window.ResizeObserver) {
+    let fitT = 0;
     new ResizeObserver(() => {
       const w = chatLog.clientWidth;
-      if (w === lastW) return;
-      lastW = w; cancelAnimationFrame(fitT); fitT = requestAnimationFrame(() => fitWide(chatLog));
+      if (w === chatFitW) return;
+      if (chatFitW) chatResizing(true);  // the chat's width is changing (a window resize that moves it, a drag)
+      chatFitW = w; cancelAnimationFrame(fitT);
+      fitT = requestAnimationFrame(() => { if (chatIO) for (const m of chatNear) fitMsg(m); else fitWide(chatLog); });
     }).observe(chatLog);
   }
   // Follow the answer as it's written only while you're at the bottom: scroll up and the log stays where you
@@ -6471,6 +6561,10 @@
   chatJump.innerHTML = '<svg width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 4.5v11"/><path d="M5.5 11 10 15.5 14.5 11"/></svg>';
   chatJump.addEventListener('click', () => { chatFollow = true; chatSettle = null; chatGlide(); });
   chatLog.insertAdjacentElement('afterend', chatJump);
+  /** chatJumpShow, at most every 200 ms and outside the paint: reading the log's height right after a repaint of a
+   *  streaming answer forced a layout of the whole log on every frame. */
+  let jumpT = 0;
+  function chatJumpSoon() { if (!jumpT) jumpT = setTimeout(() => { jumpT = 0; chatJumpShow(); }, 200); }
   function chatJumpShow() {
     const gap = chatLog.scrollHeight - chatLog.scrollTop - chatLog.clientHeight;
     const show = !chatFollow && gap > 80;
@@ -6609,6 +6703,119 @@
     else if (a) chatToAnchor(a);
     chatJumpShow();
   }
+  // ---- The live answer, block by block. Markdown is cut into its top-level blocks (blank lines outside code
+  // fences and display math; a list keeps its items together). Finished blocks are rendered once (KaTeX and all)
+  // and their nodes kept; only the block still being written is rendered again on each paint. Rendering and
+  // comparing the whole answer on every frame (and measuring the log after each change) made streaming stutter
+  // once answers got long.
+  const mdCacheMap = new Map();
+  function mdCached(src) {
+    let html = mdCacheMap.get(src);
+    if (html === undefined) {
+      html = renderMD(src);
+      mdCacheMap.set(src, html);
+      if (mdCacheMap.size > 600) mdCacheMap.delete(mdCacheMap.keys().next().value);
+    }
+    return html;
+  }
+  const LIST_RE = /^\s{0,3}(?:[-*+]|\d+[.)])\s/;
+  /** Whether a block's text leaves something open that the renderer (static/latex-editor.js render, then marked)
+   *  would carry past the next blank line: an inline code span, $$ or \[ \( math, or an HTML block (<pre>,
+   *  <script>, <style>, <textarea>, a comment) that runs until its closing tag. The same replacements, in the same
+   *  order, as the renderer, so a block that is closed here is closed there. */
+  function mdOpen(prose) {
+    let s = prose.replace(/(`+)(?!`)([\s\S]*?[^`])\1(?!`)/g, '');
+    if (s.includes('`')) return true;
+    s = s.replace(/\$\$([\s\S]+?)\$\$/g, '');
+    if (s.includes('$$')) return true;
+    s = s.replace(/\\\[([\s\S]+?)\\\]/g, '');
+    if (s.includes('\\[')) return true;
+    s = s.replace(/\\\(([\s\S]+?)\\\)/g, '');
+    if (s.includes('\\(')) return true;
+    if (s.lastIndexOf('<!--') > s.lastIndexOf('-->')) return true;
+    for (const tag of ['pre', 'script', 'style', 'textarea']) {
+      const o = (s.match(new RegExp(`<${tag}[\\s>]`, 'gi')) || []).length, c = (s.match(new RegExp(`</${tag}>`, 'gi')) || []).length;
+      if (o > c) return true;
+    }
+    return false;
+  }
+  /** The answer's top-level blocks, each rendering exactly as it does inside the whole answer: cut only at a blank
+   *  line where nothing is open (a code fence, by the renderer's own rule: closed only by a line holding the same
+   *  fence alone; or anything mdOpen finds). Joining two blocks is always safe, so anything in doubt stays joined:
+   *  an indented line, and a list item after a list, carry on the block before them (a loose list stays one list). */
+  function mdBlocks(src) {
+    src = String(src || '');
+    // raw HTML blocks and reference-style link definitions reach across blocks in ways not worth mirroring (and
+    // answers hardly ever hold them): such an answer is one block, rendered whole as before
+    if (/<(?:\/?(?:pre|script|style|textarea|div|table|details)\b|!--)/i.test(src) || /^ {0,3}\[[^\]]+\]:/m.test(src)) return src.trim() ? [src] : [];
+    const lines = src.replace(/\r\n?/g, '\n').split('\n');
+    const out = [];
+    let cur = [], prose = [], gap = [], fence = null, fenceBody = false;
+    const flush = () => { if (cur.length) { out.push({ lines: cur, prose }); cur = []; prose = []; } };
+    for (const line of lines) {
+      if (fence) {
+        cur.push(line);
+        // the renderer's fence pattern needs a line of body first: a close right after the opener doesn't close
+        if (fenceBody && fence.test(line)) fence = null;
+        fenceBody = true;
+        continue;
+      }
+      if (!line.trim()) {
+        if (cur.length && !mdOpen(prose.join('\n'))) { flush(); gap = []; }
+        if (cur.length) cur.push(line); else gap.push(line);
+        continue;
+      }
+      if (!cur.length && out.length && (/^[ \t]/.test(line) || (LIST_RE.test(line) && out[out.length - 1].lines.some((l) => LIST_RE.test(l))))) {
+        const prev = out.pop();
+        cur = prev.lines.concat(gap); prose = prev.prose;
+      }
+      gap = [];
+      cur.push(line);
+      const f = line.match(/^[ \t]*(`{3,}|~{3,})/);
+      if (f) { fence = new RegExp(`^[ \\t]*${f[1]}[ \\t]*$`); fenceBody = false; }
+      else prose.push(line);
+    }
+    flush();
+    return out.map((b) => b.lines.join('\n'));
+  }
+  /** A finished answer, from the blocks already rendered while it streamed (only new ones are rendered now): the
+   *  final redraw of a long answer was one long task. Identical to renderMD (mdBlocks cuts only where that holds). */
+  function renderAnswerMD(src) {
+    return mdBlocks(src).map(mdCached).join('\n');
+  }
+  /** One live repaint from the answer's Markdown: only the blocks that changed (normally the last) are rendered
+   *  and swapped in; the log is measured only when something at or above what you're reading changed. */
+  function paintLiveMD(el, md) {
+    const a = chatFollow || chatPinning ? null : chatAnchor();
+    const blocks = mdBlocks(md);
+    let st = el.__md;
+    if (!st) { el.replaceChildren(); st = el.__md = []; }
+    let k = 0;
+    while (k < st.length && k < blocks.length - 1 && !st[k].tail && st[k].src === blocks[k]) k++;
+    let kept = 0;
+    for (let i = 0; i < k; i++) kept += st[i].els;
+    for (let i = st.length - 1; i >= k; i--) for (const n of st[i].nodes) n.remove();
+    st.length = k;
+    let drawn = false;
+    for (let i = k; i < blocks.length; i++) {
+      const tail = i === blocks.length - 1;
+      const tpl = document.createElement('template');
+      tpl.innerHTML = tail ? partialMD(blocks[i]) : mdCached(blocks[i]);
+      const nodes = [...tpl.content.childNodes];
+      el.append(...nodes);
+      st.push({ src: blocks[i], nodes, tail, els: nodes.filter((n) => n.nodeType === 1).length });
+      if (!drawn && nodes.some((n) => n.nodeType === 1 && (n.tagName === 'PRE' || n.querySelector('pre')))) drawn = true;
+    }
+    if (drawn) drawLater(el);
+    if (chatFollow) chatGlide();
+    else if (a) {
+      // what you're reading moves only if something above it changed: a paragraph of this answer at or after
+      // the first one redrawn, or a banner (not a message)
+      const live = el.closest('[data-mi]');
+      if (a.el || (live && a.mi === live.dataset.mi && a.j >= kept)) chatToAnchor(a);
+    }
+    chatJumpSoon();
+  }
   /** One live repaint: patch, draw what's new, then follow the bottom or hold what you're reading. */
   function paintLive(el, html) {
     const a = chatFollow || chatPinning ? null : chatAnchor();  // gliding to your message: it is moving the log itself
@@ -6666,7 +6873,7 @@
   // a novelty check (static/novelty.js) is kept once it has started: its run id brings the report back
   const keepable = (thread) => thread.filter((m, i, a) => !m.pending && !m.error && !m.failed && !(a[i + 1] && a[i + 1].error) && m.mode !== 'research'
       && !(m.mode === 'novelty' && !m.novelty) && !(m.role === 'user' && a[i + 1] && a[i + 1].mode === 'novelty' && !a[i + 1].novelty))
-    .map((m) => ({ role: m.role, content: m.content, ...(m.sel ? { sel: m.sel } : {}), ...(m.sources ? { sources: m.sources } : {}), ...(m.novelty ? { novelty: m.novelty } : {}), ...(m.intent ? { intent: m.intent } : {}),
+    .map((m) => ({ role: m.role, content: m.content, ...(m.sel ? { sel: m.sel } : {}), ...(m.sources ? { sources: m.sources } : {}), ...(m.novelty ? { novelty: m.novelty } : {}), ...(m.intent ? { intent: m.intent } : {}), ...(m.make ? { make: m.make } : {}),
       ...((m.images || []).length || m.imagesDropped ? { imagesDropped: (m.images || []).length || m.imagesDropped } : {}) }));
   // images aren't kept with a saved conversation (only how many there were): "[2 images attached]"
   function imagesNote(n) { return `${n} image${n === 1 ? '' : 's'} attached`; }
@@ -6966,7 +7173,8 @@
           m.sel ? h('div', { class: 'msg-sel', text: m.sel.text }) : null,
           (m.images || []).length ? h('div', { class: 'msg-images' }, m.images.map((src, k) => h('img', { src, alt: `Image ${k + 1} you attached`, loading: 'lazy' }))) : null,
           (m.imagesDropped && !(m.images || []).length) ? h('div', { class: 'msg-images-note', text: imagesNote(m.imagesDropped) }) : null,
-          h('div', { class: 'msg-body md', html: renderMD(m.content) })));
+          h('div', { class: 'msg-body md', html: renderMD(m.content) }),
+          m.make && window.__rbMake ? h('div', { class: 'msg-make', text: `asked for ${window.__rbMake.article(m.make)}` }) : null));
       } else if (m.pending && m.live) { // streaming: the answer so far (re-rendered by sendChat)
         kids.push(h('div', { class: 'msg assistant' }, h('div', { class: 'machine streaming', 'aria-live': 'polite' },
           h('div', { class: 'machine-head' }, h('span', { text: `${AI()}, writing…` })),
@@ -6998,7 +7206,7 @@
           onclick: () => V.readAloud(m) }) : null;
         kids.push(h('div', { class: 'msg assistant', 'data-intent': m.intent || null }, h('div', { class: 'machine' },
           h('div', { class: 'machine-head' }, h('span', { text: ai() }), readBtn, copyBtn),
-          h('div', { class: 'msg-body md', html: renderMD(noRegionBlock(noMemoryTag(m.content))) }),
+          h('div', { class: 'msg-body md', html: renderAnswerMD(noRegionBlock(noMemoryTag(m.content))) }),
           window.__rbRegionEdit ? window.__rbRegionEdit.card(m) : null, src, chatPassages(m), chatPapers(m),
           (m.remembered || []).length ? h('div', { class: 'msg-remembered', title: 'Saved to Memory › About you, which every chat uses. Edit or delete it there.' },
             h('span', { class: 'lbl', text: 'Remembered' }), ' ', m.remembered.join(' '), ' ',
@@ -7025,11 +7233,11 @@
     const anchor = chatFollow ? null : chatAnchor();
     reconcileKids(chatLog, kids);
     applySpace();
-    // the live answer as drawn here is what the next repaint compares with (patchLive): only what changed is redrawn
-    for (const el of $$('.chat-live, .rs-live', chatLog)) for (const n of el.childNodes) n.__rbSrc = n.nodeType === 1 ? n.outerHTML : n.textContent;
+    // (the live answer drawn here is rebuilt block by block from its Markdown on the next repaint: paintLiveMD)
     // typeset, diagrams, paper links and fitting: only for what was drawn now (each pass over the whole log cost
     // a few ms per earlier message, so sending in a long chat took up to a second before the request went out)
     for (const el of fresh) { drawVisuals(el); linkMentions(el); fitWide(el); }
+    chatWatch();
     for (const lv of $$('.chat-live', chatLog)) drawLater(lv);
     if (chatPinNext) { chatPinNext = false; chatScroll(keepTop); chatStartPin(); }
     else if (chatFollow) { if (chatInstant) { chatInstant = false; chatScroll(chatLog.scrollHeight); } else { chatScroll(keepTop); chatGlide(); } }
@@ -7056,6 +7264,8 @@
       h('div', { class: 'cp-note', text: 'They’re also On deck in Find papers, to review later.' }));
   }
   window.addEventListener('rb:finder-changed', () => { if (S.chat.some((m) => m.papers)) { chatEpoch++; renderChat(); } });
+  // the style of creations changed (static/looks.js: the default, or the last answer's blocks restyled): drawn again
+  window.addEventListener('rb:look-changed', () => { chatEpoch++; renderChat(); });
   // a block the AI fixed after it couldn't be drawn (static/blocks.js repair): the answer keeps the fixed version,
   // so it draws straight away next time and the corrected block is what's copied and saved
   window.addEventListener('rb:block-repaired', (e) => {
@@ -7127,22 +7337,29 @@
     if (claudeBlocked()) return;
     question = question.trim();
     if (!question) return;
+    // "make it look more professional": only a different look for what was made, applied here with no AI
+    // (static/looks.js, app/looks.py). Not with images, a picked format or in voice mode.
+    if (!opts.voice && !(opts.images && opts.images.length) && !opts.make && !(window.__rbMake && window.__rbMake.get())
+      && window.RBLooks && await window.RBLooks.fromChat(question)) return;
     emit('asked', { voice: !!opts.voice });
     // images you pasted, dropped or attached (static/chatimg.js) go with a Quick answer, whatever the mode
     const images = opts.images || [];
+    // the format picked in the composer (static/makepicker.js: Chart, Diagram, Page, Slides, Python), sent as `make`
+    const make = opts.make != null ? opts.make : (!opts.voice && window.__rbMake ? window.__rbMake.take() : '');
     const otherMode = (window.__rbNovelty && window.__rbNovelty.wants(opts)) || (!S.chatGeneral && !S.chatPaper && !S.chatTopics && window.__rbResearch && window.__rbResearch.wants(opts));
     if (images.length && !opts.voice && otherMode) toast('Images go with Quick answers, so this one is answered in Quick mode.', 'info');
+    else if (make && !opts.voice && otherMode) toast(`${window.__rbMake ? window.__rbMake.name(make) : 'That'} is made in a Quick answer (Research and Novelty write reports), so this one is answered in Quick mode.`, 'info');
     // Novelty mode: what you typed is an idea to check against the literature (static/novelty.js), in any scope
-    if (!images.length && !opts.voice && window.__rbNovelty && window.__rbNovelty.wants(opts)) return window.__rbNovelty.send(question);
+    if (!images.length && !make && !opts.voice && window.__rbNovelty && window.__rbNovelty.wants(opts)) return window.__rbNovelty.send(question);
     // Research mode searches the whole library; a chat about one paper always answers from that paper
-    if (!images.length && !opts.voice && !S.chatGeneral && !S.chatPaper && !S.chatTopics && window.__rbResearch && window.__rbResearch.wants(opts)) return window.__rbResearch.send(question);
+    if (!images.length && !make && !opts.voice && !S.chatGeneral && !S.chatPaper && !S.chatTopics && window.__rbResearch && window.__rbResearch.wants(opts)) return window.__rbResearch.send(question);
     const scope = S.chatPaper ? { paper: S.chatPaper.id, include_related: !!S.chatRelated }
       : S.chatTopics ? { topics: S.chatTopics.map((t) => t.slug) } : {};
     scope.thread = chatKey();
     if (S.chatPaper) S.chat = loadPaperThread(S.chatPaper.id); // pick up what was asked in the viewer meanwhile
     const history = chatHistory();
     // shown in the log as small copies; what goes to the agent is the full image (sent once, not kept)
-    const userMsg = { role: 'user', content: question, ...(images.length ? { images: images.map((im) => im.thumb) } : {}) };
+    const userMsg = { role: 'user', content: question, ...(images.length ? { images: images.map((im) => im.thumb) } : {}), ...(make ? { make } : {}) };
     const pending = { role: 'assistant', pending: true, start: Date.now(), web: !!(S.chatGeneral && S.chatWeb && S.webAllowed) };
     S.chat.push(userMsg, pending);
     S.chatBusy = true;
@@ -7158,7 +7375,7 @@
       pending.live = text || ' ';
       const el = $$('.chat-live', chatLog).pop();
       if (!el) { renderChat(); return; }
-      paintLive(el, partialMD(noRegionBlock(noMemoryTag(text))));
+      paintLiveMD(el, noRegionBlock(noMemoryTag(text)));
     }, { reveal: true });
     try {
       let r;
@@ -7168,6 +7385,7 @@
           attach: S.chatAttach.filter((a) => a.kind !== 'topic').map((a) => a.key),
           topics: S.chatAttach.filter((a) => a.kind === 'topic').map((a) => a.key) } : { question, history, ...scope };
         if (opts.voice) body.voice = true;  // asked out loud (static/voice.js): answered as spoken conversation
+        if (make) body.make = make;  // picked in the composer: the server tells the AI that format (app/intent.py)
         if (opts.longOk) body.long_ok = true;  // past what the AI holds, you chose to send anyway (static/compact.js)
         if (images.length) body.images = images.map((im) => ({ media_type: im.media_type, data: im.data }));
         r = await apiStream(url, body, (t) => {
@@ -7185,7 +7403,7 @@
           console.warn('chat streaming failed, retrying without streaming:', e);
           pending.live = '';
           renderChat();
-          r = await api('POST', '/api/chat', { question, history, ...scope, ...(images.length ? { images: images.map((im) => ({ media_type: im.media_type, data: im.data })) } : {}) });
+          r = await api('POST', '/api/chat', { question, history, ...scope, ...(make ? { make } : {}), ...(images.length ? { images: images.map((im) => ({ media_type: im.media_type, data: im.data })) } : {}) });
         }
       }
       delete pending.live;
@@ -8253,10 +8471,26 @@
     const root = document.documentElement;
     const cur = (v) => parseFloat(getComputedStyle(root).getPropertyValue(v)) || 0;
     const other = (v) => (v === '--panel-w' ? (!$('#chat').hidden ? cur('--chat-w') : 0) : (!$('#panel').hidden ? cur('--panel-w') : 0));
-    function setW(v, w) {
+    // While you drag, the new width goes straight onto what uses it (the chat or the panel, and the map's buttons
+    // beside them), not onto the page's root: a variable changed there restyles every element of the page, which
+    // in WebKit (the Mac window) took about 100 ms a step with a long chat. The root gets it when you let go.
+    const USERS = '.graph-tools, .legend, .reopen-tab';
+    function setLive(v, w) {
+      const chat = $('#chat'), panel = $('#panel');
+      if (v === '--chat-w') chat.style.width = w + 'px';
+      else { panel.style.width = w + 'px'; chat.style.right = document.body.classList.contains('panel-open') ? w + 'px' : ''; }
+      for (const el of $$(USERS)) el.style.setProperty(v, w + 'px');
+    }
+    function endLive() {
+      const chat = $('#chat'), panel = $('#panel');
+      chat.style.width = ''; chat.style.right = ''; panel.style.width = '';
+      for (const el of $$(USERS)) { el.style.setProperty('--chat-w', ''); el.style.setProperty('--panel-w', ''); }
+    }
+    function setW(v, w, live) {
       const max = Math.max(MIN, window.innerWidth - MAP_MIN - other(v));
       w = Math.max(MIN, Math.min(max, Math.round(w)));
-      root.style.setProperty(v, w + 'px');
+      if (live) setLive(v, w);
+      else if (root.style.getPropertyValue(v) !== w + 'px') root.style.setProperty(v, w + 'px');
       kick(100);
       return w;
     }
@@ -8266,13 +8500,15 @@
       if (saved && window.innerWidth > 860) setW(v, saved);
       rz.addEventListener('pointerdown', (e) => {
         e.preventDefault(); rz.setPointerCapture(e.pointerId); rz.classList.add('drag');
-        document.body.classList.add('resizing');
+        document.body.classList.add('resizing'); chatResizing(true, true);
         const edge = rz.parentElement.getBoundingClientRect().right;  // the panel's right edge stays put
-        const move = (ev) => setW(v, edge - ev.clientX);
+        const move = (ev) => setW(v, edge - ev.clientX, true);
         const up = (ev) => {
           rz.classList.remove('drag'); document.body.classList.remove('resizing');
           rz.removeEventListener('pointermove', move); rz.removeEventListener('pointerup', up);
           LS.set(key, setW(v, edge - ev.clientX));
+          endLive();
+          chatResizing(false, false);
         };
         rz.addEventListener('pointermove', move); rz.addEventListener('pointerup', up);
       });
@@ -8338,7 +8574,7 @@
     });
   }
   // expose for debugging/tests
-  window.__rb = { S, renderMD, refreshGraph, openNote, linkGeom, relayout, nodeRadius, kick, get fg() { return fg; }, get cards() { return cards.map((c) => ({ id: c.id, p: c.p, box: c.L && [c.L.x0, c.L.y0, c.L.w, c.L.h] })); },
+  window.__rb = { S, renderMD, renderAnswerMD, mdBlocks, refreshGraph, openNote, linkGeom, relayout, nodeRadius, kick, get fg() { return fg; }, get cards() { return cards.map((c) => ({ id: c.id, p: c.p, box: c.L && [c.L.x0, c.L.y0, c.L.w, c.L.h] })); },
     // tests: why the map is drawing (it should stop once nothing moves)
     get motionState() { return { level: litLevel(), fade: hold.fade, holding: holding(), seen: hold.seen, since: hold.since, pulses: pulses.length,
       tween: !!motion.tween, floating: floating(), animUntilIn: Math.round(animUntil - performance.now()) }; } };
@@ -8348,7 +8584,7 @@
     setNodeFilter(fn) { S.nodeFilter = typeof fn === 'function' ? fn : null; kick(400); },
     setHidden(set) { S.hidden = set && set.size ? set : null; S.focusCache = null; configureLinkForce(); kick(400); },
     chatHistory, chatKey, chatBusy: () => !!S.chatBusy,
-    chooseSection, intoSection, renderChat, chatFollowing: () => chatFollow, usageHeld, usageNote, paintLive, chatKeep, chatSent, partialMD, streamRenderer, chatPassages, apiStream, openChat, sendChat, chatDone, chatAboutPaper, chatAboutTopics, chatGeneral, setChatScope, nodeType, working, claudeBlocked, confirmDialog, saveNow, unsaved, askBeforeClose, errText,
+    chooseSection, intoSection, renderChat, chatFollowing: () => chatFollow, usageHeld, usageNote, paintLive, paintLiveMD, chatKeep, chatSent, partialMD, streamRenderer, chatPassages, apiStream, openChat, sendChat, chatDone, chatAboutPaper, chatAboutTopics, chatGeneral, setChatScope, nodeType, working, claudeBlocked, confirmDialog, saveNow, unsaved, askBeforeClose, errText,
     rerenderCritique() { const s = S.cur && $('#summary-sec', pbody); if (s && s.__refresh) s.__refresh(); },
     // static/topics.js: run fn(note, panelBody) after every panel render; queueSave patches the open note
     onPanelRender(fn) { (S.panelHooks || (S.panelHooks = [])).push(fn); if (S.cur && !panel.hidden) fn(S.cur, pbody); },

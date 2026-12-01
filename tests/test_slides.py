@@ -617,10 +617,20 @@ def test_hand_drawn_strokes_repeat_exactly():
 
 @pytest.mark.parametrize("title,key", [("Lecture 4: plasma sheaths", "chalk"), ("Thruster design review", "blueprint"),
                                        ("Outreach talk: why plasma rockets", "gradient"), ("Results summary: pulsing", "nature")])
-def test_the_app_picks_the_newer_themes_for_their_kind_of_deck(title, key):
+def test_the_app_picks_the_newer_themes_for_their_kind_of_deck(title, key, data_dir):
+    """Each kind of deck gets its theme in the Expressive style. Under the default style (Presentation, app/looks.py:
+    clean and professional) the novelty themes (Chalk, Blueprint, Gradient) give way to Lab; a theme you pick
+    yourself is always used."""
+    from app import paths, slides as S
     from app import slides_design as D
-    assert D.theme_for({"title": title, "slides": []}) == key
-    assert D.theme_reason({"title": title, "slides": []})
+    deck = {"title": title, "slides": []}
+    paths.save_settings({"look": "expressive"})
+    assert D.theme_for(deck) == key
+    assert D.theme_reason(deck)
+    paths.save_settings({"look": "presentation"})
+    assert D.theme_for(deck) == (key if key == "nature" else "lab")
+    assert D.theme_reason(deck)
+    assert S.resolve("@" + key, deck) == ("theme", key)  # chosen by you: kept in any style
 
 
 # ---------------------------------------------------------------- your style, the gallery, opening in PowerPoint

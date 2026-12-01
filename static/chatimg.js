@@ -43,7 +43,8 @@
   clip.addEventListener('mousedown', (e) => e.preventDefault());  // keep the question focused
   clip.addEventListener('click', () => pick.click());
   pick.addEventListener('change', () => { add([...pick.files]); pick.value = ''; });
-  if (left) left.insertBefore(clip, left.firstChild); else box.appendChild(clip);
+  const host = $('.cmp-plus', form) || left;  // with Symbols, behind the bar's "+" in a narrow chat (static/chatui.js)
+  if (host) host.insertBefore(clip, host.firstChild); else box.appendChild(clip);
   form.appendChild(pick);
 
   function paint() {

@@ -694,7 +694,8 @@
     // closing the chat ends voice mode
     new MutationObserver(() => { if ($('#chat').hidden && active) stopVoice(false); }).observe($('#chat'), { attributes: true, attributeFilter: ['hidden'] });
   }
-  if (synth && synth.getVoices().length === 0 && synth.addEventListener) synth.addEventListener('voiceschanged', () => rb.renderChat());
+  // No redraw when the voice list loads late: an answer's Read aloud button shows whenever the browser can speak at
+  // all (window.__rbVoice.canSpeak), so a whole re-render of the chat changed nothing and lost the reader's place.
 
   // ====================================================================== dictation (the chat's mic, static/app.js)
   // The same microphone and pause detection as voice mode, but nothing is sent to the AI: each phrase (ended by a

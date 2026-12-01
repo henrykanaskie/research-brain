@@ -375,6 +375,10 @@ def normalize(src) -> tuple[dict, list[str]]:
         pass
     if data.get("expanded") is True:
         outline["expanded"] = True
+    rs = data.get("rbStyle") if isinstance(data.get("rbStyle"), dict) else {}
+    lk = data.get("look") or rs.get("look")  # this deck's style (Style under it, static/looks.js): app/looks.py
+    if isinstance(lk, str) and lk in ("presentation", "paper", "minimal", "expressive"):
+        outline["look"] = lk
     return outline, warnings
 
 

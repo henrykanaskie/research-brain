@@ -134,13 +134,14 @@ def test_novelty_mode_in_ask_and_full_report(server, browser):
     page.wait_for_function("window.__rb && window.__rb.S.nodes.size >= 3 && window.__rbNovelty")
     assert page.evaluate("window.RB.commands.conflicts()") == []
 
-    # the three modes fit in the composer, none clipped, at the chat's usual and narrow widths
+    # the composer's controls (the mode is one button with a menu) fit, none clipped, at the chat's usual and narrow widths
     page.evaluate("window.__rb.openChat()")
     for w in (1400, 1000):
         page.set_viewport_size({"width": w, "height": 900})
         box = page.evaluate("""() => {
           const bar = document.querySelector('#chat .cmp-bar').getBoundingClientRect();
-          return [...document.querySelectorAll('#chat .rs-seg button, #chat .cmp-right button')].map(b => {
+          const shown = (b) => b.getClientRects().length && getComputedStyle(b).visibility !== 'hidden' && !b.closest('.cmp-pop');
+          return [...document.querySelectorAll('#chat .cmp-bar button')].filter(shown).map(b => {
             const r = b.getBoundingClientRect(); return [b.textContent.trim(), r.left >= bar.left - 1 && r.right <= bar.right + 1, b.scrollWidth <= b.clientWidth + 1];
           });
         }""")
@@ -149,11 +150,13 @@ def test_novelty_mode_in_ask_and_full_report(server, browser):
         page.screenshot(path=f"{shots}/novelty-composer-narrow.png")
     page.set_viewport_size({"width": 1400, "height": 900})
 
-    # Novelty sits next to Quick and Research in Ask's composer
+    # Novelty sits next to Quick and Research in the composer's mode menu
     seg = page.locator("#chat .rs-seg")
+    page.locator("#btn-chat-mode").click()
     expect(seg.get_by_role("button", name="Novelty")).to_be_visible()
     seg.get_by_role("button", name="Novelty").click()
-    expect(seg.get_by_role("button", name="Novelty")).to_have_attribute("aria-pressed", "true")
+    expect(seg.get_by_role("button", name="Novelty", include_hidden=True)).to_have_attribute("aria-pressed", "true")  # the menu has closed
+    expect(page.locator("#btn-chat-mode")).to_have_text("Novelty")
     expect(page.locator("#chat-input")).to_have_attribute("placeholder", "Describe your idea: the problem, your approach, the setting")
 
     # type the idea and send it: the preview card, nothing searched yet
@@ -186,6 +189,7 @@ def test_novelty_mode_in_ask_and_full_report(server, browser):
     page.keyboard.press("Escape")
 
     # Quick mode answers normally again
+    page.locator("#btn-chat-mode").click()
     seg.get_by_role("button", name="Quick").click()
     assert page.evaluate("window.__rbNovelty.wants()") is False
 
@@ -204,7 +208,8 @@ def test_novelty_mode_in_ask_and_full_report(server, browser):
     expect(menu.get_by_role("button", name="Copy")).to_be_visible()
     menu.get_by_role("button", name="Check novelty").click()
     expect(page.locator("#chat-input")).to_have_value("Sparse attention")
-    expect(seg.get_by_role("button", name="Novelty")).to_have_attribute("aria-pressed", "true")
+    expect(seg.get_by_role("button", name="Novelty", include_hidden=True)).to_have_attribute("aria-pressed", "true")  # the menu has closed
+    page.locator("#btn-chat-mode").click()
     seg.get_by_role("button", name="Quick").click()
     page.close()
 

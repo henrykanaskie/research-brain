@@ -1,0 +1,253 @@
+"""Saved figures look like the figures on screen, anywhere they're opened (static/figexport.js), in Chromium and WebKit:
+37 charts, diagrams, Mermaid drawings (sequence, class, state, gantt, pie, ER, flowchart) and SVG figures, from AI
+answers (tests/e2e/figure_layout_cases.json) and the cases that broke (tests/e2e/figure_export_cases.json), saved
+from a chat in the dark theme (the case that leaked dark colours into files) and the light one. Each saved SVG:
+
+- stands on its own: no <foreignObject> (Word, PowerPoint, Inkscape and previews draw HTML labels as nothing: a class
+  diagram came out as empty boxes), no CSS variables or currentColor, no stylesheet left to apply, every url(#id) and
+  href found in the file, its ids its own, a viewBox and a width and height in numbers;
+- every word visible: its colour against what is under it, in a page with no app styles (white words from the dark
+  theme on a white page were invisible);
+- drawn the same without a browser when rsvg-convert is installed (what file viewers are closer to);
+- a Mermaid drawing or a diagram looks like the one on screen in the light theme (the diagram was laid out again,
+  wider, and came out arranged differently).
+
+Run:  python -m pytest -q tests/e2e/test_figure_export_e2e.py
+"""
+from __future__ import annotations
+
+import base64
+import io
+import json
+import shutil
+import subprocess
+import tempfile
+import time
+from pathlib import Path
+
+import pytest
+
+pytest.importorskip("playwright.sync_api")
+from playwright.sync_api import sync_playwright  # noqa: E402
+
+from rb_testserver import run_server  # noqa: E402
+
+HERE = Path(__file__).parent
+CASES = json.loads((HERE / "figure_layout_cases.json").read_text()) + json.loads((HERE / "figure_export_cases.json").read_text())
+RSVG = shutil.which("rsvg-convert")
+
+STRUCT = r"""(svgText) => {
+  const out = [];
+  const doc = new DOMParser().parseFromString(svgText, 'image/svg+xml');
+  if (doc.querySelector('parsererror')) return ['not well-formed: ' + doc.querySelector('parsererror').textContent.slice(0, 80)];
+  const svg = doc.documentElement;
+  if (!svg.getAttribute('viewBox')) out.push('no viewBox');
+  for (const a of ['width', 'height']) if (!/^[\d.]+(px|mm|cm|in|pt)?$/.test(svg.getAttribute(a) || '')) out.push(`no ${a} of its own: ${svg.getAttribute(a)}`);
+  if (doc.getElementsByTagName('foreignObject').length) out.push('HTML labels (foreignObject)');
+  if (/var\(--/.test(svgText)) out.push('CSS variables');
+  if (/currentColor/i.test(svgText)) out.push('currentColor');
+  if (doc.getElementsByTagName('style').length) out.push('a stylesheet left to apply');
+  const ids = new Map();
+  for (const e of doc.querySelectorAll('[id]')) ids.set(e.id, (ids.get(e.id) || 0) + 1);
+  if ([...ids.values()].some((n) => n > 1)) out.push('an id used twice');
+  for (const m of svgText.matchAll(/url\(\s*['"]?#([^)'"]+)['"]?\s*\)/g)) if (!ids.has(m[1])) out.push('url(#' + m[1] + ') not in the file');
+  for (const e of doc.querySelectorAll('*')) for (const a of e.attributes) if (a.localName === 'href') {
+    if (a.value.startsWith('#') ? !ids.has(a.value.slice(1)) : !a.value.startsWith('data:')) out.push('href to ' + a.value.slice(0, 40));
+  }
+  return out;
+}"""
+
+# in a page with no styles of the app's: every word's colour against what is painted under it
+VISIBLE = r"""() => {
+  const svg = document.querySelector('svg'), out = [];
+  const rgb = (c) => { const m = /rgba?\(([^)]+)\)/.exec(c || ''); if (!m) return null; const p = m[1].split(',').map(parseFloat); return { r: p[0], g: p[1], b: p[2], a: p.length > 3 ? p[3] : 1 }; };
+  const lum = (c) => { const f = (v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); }; return 0.2126 * f(c.r) + 0.7152 * f(c.g) + 0.0722 * f(c.b); };
+  const contrast = (a, b) => { const x = lum(a), y = lum(b); return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05); };
+  const shown = (e) => { for (let n = e; n && n !== document.body; n = n.parentElement) { const cs = getComputedStyle(n); if (cs.display === 'none' || cs.visibility === 'hidden' || parseFloat(cs.opacity) < 0.05) return false; } return true; };
+  const sr = svg.getBoundingClientRect();
+  let bg = { r: 255, g: 255, b: 255, a: 1 };
+  // labels drawn over a white halo (a copy of the words in a thick stroke): they read against the halo
+  const halos = new Map();
+  for (const t of svg.querySelectorAll('text')) { const cs = getComputedStyle(t); if (parseFloat(cs.strokeWidth) >= 2 && cs.stroke === cs.fill) halos.set(t.textContent.trim() + '@' + Math.round(t.getBoundingClientRect().left), rgb(cs.stroke)); }
+  const over = (fg, base) => (fg.a >= 1 ? fg : { r: fg.r * fg.a + base.r * (1 - fg.a), g: fg.g * fg.a + base.g * (1 - fg.a), b: fg.b * fg.a + base.b * (1 - fg.a), a: 1 });
+  for (const t of svg.querySelectorAll('text')) {
+    const holder = [...t.childNodes].some((c) => c.nodeType === 3 && c.data.trim()) ? t : [...t.querySelectorAll('tspan')].find((s) => s.textContent.trim());
+    if (!holder || !shown(t)) continue;
+    const cs = getComputedStyle(holder);
+    if (parseFloat(cs.strokeWidth) >= 2 && cs.stroke === cs.fill) continue;  // the halo under a label
+    const name = t.textContent.trim().slice(0, 30), f = rgb(cs.fill);
+    if (!f || cs.fill === 'none' || f.a < 0.05) { out.push('no colour: ' + name); continue; }
+    const tb = t.getBoundingClientRect(), cx = tb.left + tb.width / 2, cy = tb.top + tb.height / 2;
+    let under = bg;
+    for (const r of svg.querySelectorAll('rect, path, polygon, circle, ellipse')) {
+      if (!(r.compareDocumentPosition(t) & Node.DOCUMENT_POSITION_FOLLOWING) || r.closest('defs, clipPath, mask, marker, pattern') || !shown(r)) continue;
+      const rc = getComputedStyle(r), c = rgb(rc.fill);
+      if (!c || rc.fill === 'none') continue;
+      c.a *= parseFloat(rc.fillOpacity) * parseFloat(rc.opacity);  // a tinted band under a label
+      if (c.a <= 0.02) continue;
+      const m = r.getScreenCTM(); if (!m) continue;
+      let inside = false; try { inside = r.isPointInFill(new DOMPoint(cx, cy).matrixTransform(m.inverse())); } catch { inside = false; }
+      if (inside) under = over(c, under);
+    }
+    const halo = halos.get(t.textContent.trim() + '@' + Math.round(tb.left));
+    if (halo && halo.a > 0.5) under = halo;
+    const k = contrast(over(f, under), under);
+    if (k < 1.6) out.push(`can't be seen (contrast ${k.toFixed(2)}): ${name}`);
+  }
+  return out;
+}"""
+
+
+@pytest.fixture(scope="module")
+def srv(tmp_path_factory):
+    vault = tmp_path_factory.mktemp("figexport") / "vault"
+    with run_server(vault, env={"RB_WATCH": "0", "RB_CITES_ON_IMPORT": "0"}) as s:
+        yield s
+
+
+def _wait(page, expr, timeout=30_000):
+    """Waits by polling page.evaluate (WebKit can refuse wait_for_function's eval under the app's CSP)."""
+    end = time.monotonic() + timeout / 1000
+    while not page.evaluate(f"() => !!({expr})"):
+        if time.monotonic() > end:
+            raise AssertionError(f"timed out waiting for: {expr}")
+        page.wait_for_timeout(150)
+
+
+@pytest.fixture(scope="module", params=["chromium", "webkit"])
+def pages(request, srv):
+    with sync_playwright() as pw:
+        try:
+            b = getattr(pw, request.param).launch()
+        except Exception as e:  # noqa: BLE001
+            pytest.skip(f"no {request.param} for Playwright: {str(e).splitlines()[0]}")
+        ctx = b.new_context(viewport={"width": 1400, "height": 1000}, service_workers="block", bypass_csp=True)
+        ctx.route("**/api/blocks/repair", lambda r: r.fulfill(json={"src": ""}))
+        ctx.route("**/api/blocks/polish", lambda r: r.fulfill(status=409, json={"detail": "off"}))
+        p = ctx.new_page()
+        p.goto(srv.base + "/")
+        _wait(p, "window.__rb && window.__rb.S && window.RBBlocks && window.RBBlocks.get('chart') && window.RBFigExport")
+        p.locator("#btn-chat").click()
+        # saved files are caught here instead of downloaded
+        p.evaluate("""() => { window.__saved = []; window.RBBlocks.saveFile = async (name, mime, data) => {
+          let v = data; if (data instanceof Blob) v = await new Promise((r) => { const fr = new FileReader(); fr.onload = () => r(fr.result); fr.readAsDataURL(data); });
+          window.__saved.push({ name, mime, data: v }); }; }""")
+        blank = ctx.new_page()
+        blank.goto("about:blank")
+        yield p, blank
+        b.close()
+
+
+def _render(page, cases, theme):
+    page.evaluate("(t) => { document.documentElement.dataset.theme = t; }", theme)
+    md = "\n\n".join(f"Figure {i + 1}\n\n```{c['lang']}\n{c['src']}\n```" for i, c in enumerate(cases)) + "\n\nEnd."
+    page.evaluate("(md) => { const rb = window.__rb; rb.S.chat = [{ role: 'user', content: 'Figures' }, { role: 'assistant', content: md }]; rb.renderChat(); }", md)
+    _wait(page, "!document.querySelector('#chat-log .md-visual-wait')", 60_000)
+    page.wait_for_timeout(400)
+    return page.locator("#chat-log .msg.assistant").last.locator(".md-visual")
+
+
+def _save_svg(page, box):
+    """The SVG the figure's own button saves (Save SVG, or Save image for Mermaid and SVG figures)."""
+    for label in ("Save SVG", "Save image"):
+        btn = box.locator(".md-visual-tools button", has_text=label)
+        if btn.count() and btn.first.is_visible():
+            page.evaluate("window.__saved = []")
+            btn.first.click()
+            _wait(page, "window.__saved.length", 20_000)
+            s = page.evaluate("window.__saved[0]")
+            d = s["data"]
+            return d if not d.startswith("data:") else base64.b64decode(d.split(",", 1)[1]).decode()
+    return None
+
+
+def _png(path_or_bytes):
+    from PIL import Image
+    im = Image.open(io.BytesIO(path_or_bytes) if isinstance(path_or_bytes, bytes) else path_or_bytes).convert("RGBA")
+    bg = Image.new("RGBA", im.size, (255, 255, 255, 255))
+    bg.alpha_composite(im)
+    return bg.convert("L")
+
+
+def _diff(a, b, w=200):
+    import numpy as np
+    h = max(8, round(w * a.height / a.width))
+    a, b = a.resize((w, h)), b.resize((w, h))
+    return float(np.abs(np.asarray(a, dtype=np.int16) - np.asarray(b, dtype=np.int16)).mean())
+
+
+def _ink(im):
+    import numpy as np
+    a = np.asarray(im, dtype=np.int16)
+    return float((np.abs(a - 255) > 40).mean())
+
+
+@pytest.mark.parametrize("theme", ["dark", "light"])
+def test_saved_figures_stand_on_their_own_and_every_word_shows(pages, theme):
+    pytest.importorskip("PIL")
+    page, blank = pages
+    problems, saved = {}, 0
+    for k in range(0, len(CASES), 8):
+        part = CASES[k:k + 8]
+        boxes = _render(page, part, theme)
+        for j, c in enumerate(part):
+            box = boxes.nth(j)
+            if box.locator(".md-visual-err").count():
+                continue  # drawn only after the AI fixes it (turned off here): nothing to save
+            svg = _save_svg(page, box)
+            if svg is None:
+                problems[c["id"]] = ["no Save button"]
+                continue
+            saved += 1
+            out = page.evaluate(STRUCT, svg)
+            blank.set_content(f"<html><body style='margin:0;background:#fff'>{svg}</body></html>")
+            out += blank.evaluate(VISIBLE)
+            if RSVG:
+                shot = _png(blank.locator("svg").first.screenshot())
+                with tempfile.TemporaryDirectory() as td:
+                    f = Path(td) / "f.svg"
+                    f.write_text(svg)
+                    r = subprocess.run([RSVG, "-w", str(shot.width), "-b", "white", str(f)], capture_output=True)
+                if r.returncode:
+                    out.append("a non-browser renderer can't open it: " + r.stderr.decode()[:80])
+                else:
+                    other = _png(r.stdout)
+                    if _ink(other) < _ink(shot) * 0.6:
+                        out.append(f"parts missing without a browser (ink {_ink(other):.3f} vs {_ink(shot):.3f})")
+                    if _diff(shot, other) > 9:
+                        out.append(f"looks different without a browser ({_diff(shot, other):.1f})")
+            if out:
+                problems[f"{c['id']} ({c['lang']})"] = out
+    assert saved >= 30, f"only {saved} figures were saved"
+    assert not problems, json.dumps(problems, indent=1)
+
+
+def test_a_saved_mermaid_drawing_or_diagram_looks_like_the_one_on_screen(pages):
+    """In the light theme, on screen and saved, side by side: the same drawing (not laid out again, not restyled)."""
+    pytest.importorskip("PIL")
+    page, blank = pages
+    cases = [c for c in CASES if c["lang"] in ("mermaid", "diagram")]
+    far = {}
+    for k in range(0, len(cases), 8):
+        part = cases[k:k + 8]
+        boxes = _render(page, part, "light")
+        for j, c in enumerate(part):
+            box = boxes.nth(j)
+            if box.locator(".md-visual-err").count() or box.locator("[data-overview='1']").count():
+                continue  # an overview, too small to read in the chat, is saved laid out for a page
+            if "md-visual-chart" in (box.get_attribute("class") or ""):
+                continue  # a Mermaid timeline or xychart drawn as a chart: charts are saved at a page's width
+            fig = box.locator(".md-visual-fig svg").first
+            if not fig.count():
+                continue
+            fig.scroll_into_view_if_needed()
+            screen = _png(fig.screenshot())
+            svg = _save_svg(page, box)
+            blank.set_content(f"<html><body style='margin:0;background:#fff'>{svg}</body></html>")
+            saved = _png(blank.locator("svg").first.screenshot())
+            ra, rb = screen.width / screen.height, saved.width / saved.height
+            if abs(ra - rb) / ra > 0.12:
+                far[c["id"]] = f"proportions {ra:.2f} on screen, {rb:.2f} saved"
+            elif _diff(screen, saved) > 14:
+                far[c["id"]] = f"looks different (mean difference {_diff(screen, saved):.1f})"
+    assert not far, json.dumps(far, indent=1)

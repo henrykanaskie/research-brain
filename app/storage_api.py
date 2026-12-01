@@ -39,7 +39,7 @@ from pydantic import BaseModel
 from starlette.background import BackgroundTask
 from starlette.requests import ClientDisconnect
 
-from . import __version__, acquire, metadata, migrate, paths, profiles, scholar, vaultzip
+from . import __version__, acquire, looks, metadata, migrate, paths, profiles, scholar, vaultzip
 
 UPLOAD_MAX_MB = int(os.environ.get("RB_UPLOAD_MAX_MB", "150"))
 UI_STATE_MAX = 256 * 1024
@@ -70,7 +70,7 @@ def app_settings() -> dict:
     email = str(s.get("unpaywall_email") or os.environ.get("RB_UNPAYWALL_EMAIL", "")).strip()
     mode = s.get("save_mode") if s.get("save_mode") in SAVE_MODES else "link"
     return {"unpaywall_email": email, "auto_open_access": bool(s.get("auto_open_access", True)), "save_mode": mode,
-            "library_proxy": str(s.get("library_proxy") or "")}
+            "library_proxy": str(s.get("library_proxy") or ""), "look": looks.current()}
 
 
 class SettingsIn(BaseModel):
@@ -78,6 +78,7 @@ class SettingsIn(BaseModel):
     auto_open_access: bool | None = None
     save_mode: str | None = None
     library_proxy: str | None = None  # your library's sign-in link (app/libraryget.py)
+    look: str | None = None  # the style of everything the app makes (app/looks.py): Settings > Creations
 
 
 @router.get("/api/settings")
@@ -105,9 +106,30 @@ def put_settings(body: SettingsIn):
             upd["library_proxy"] = libraryget.clean_proxy(body.library_proxy) or None
         except libraryget.LibraryError as e:
             raise HTTPException(400, str(e))
+    if body.look is not None:
+        if not looks.valid(body.look):
+            raise HTTPException(400, "look must be one of: " + ", ".join(looks.LOOKS))
+        upd["look"] = body.look
     if upd:
         paths.save_settings(upd)
     return app_settings()
+
+
+# ---------------------------------------------------------------- the look of creations (app/looks.py)
+@router.get("/api/looks")
+def get_looks():
+    return {"current": looks.current(), "default": looks.DEFAULT,
+            "looks": [{"id": k, **v} for k, v in looks.LOOKS.items()]}
+
+
+class LookAskIn(BaseModel):
+    text: str = ""
+
+
+@router.post("/api/looks/detect")
+def detect_look(body: LookAskIn):
+    """{"look", "scope"} when a chat message only asks for a different look (no AI needed), else {}."""
+    return looks.request(body.text[:400]) or {}
 
 
 # ---------------------------------------------------------------- UI state (vault/state/ui.json)

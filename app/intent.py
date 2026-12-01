@@ -226,6 +226,33 @@ AVOID = {
 }
 
 
+# ---------------------------------------------------------------- the user's own choice (the composer's Make picker)
+# Names the page may send for a format, including the composer's slash commands ("/page", "/py").
+MAKE_ALIASES = {"chart": "chart", "plot": "chart", "graph": "chart", "diagram": "diagram", "flowchart": "diagram",
+                "flow": "diagram", "page": "page", "interactive": "page", "explainer": "page", "slides": "slides",
+                "deck": "slides", "slide": "slides", "python": "python", "py": "python", "code": "python"}
+
+
+def make_kind(make: str | None) -> str:
+    """The format the user picked ("" for none or an unknown name: a normal answer)."""
+    return MAKE_ALIASES.get(str(make or "").strip().lower().lstrip("/"), "")
+
+
+SLIDES_NOT_PICKED = ("\n\n(Note from the app: the user did not pick Slides in the Make menu, so do not write a ```slides "
+                     "block or a slide-by-slide outline. Answer the question normally, then end with one short line: "
+                     "they can choose Make, then Slides (or start the question with /slides) to have a deck built.)")
+
+
+def forced(question: str, make: str | None) -> dict | None:
+    """What detect() would return when the user picked the format themselves: their choice wins over the guess
+    (no second format offered), whatever the question says."""
+    kind = make_kind(make)
+    if not kind:
+        return None
+    q = " ".join(str(question or "").split())
+    return {"kind": kind, "subject": subject(q) if q else "Figure", "alt": None, "chosen": True}
+
+
 def hint(question: str, tier: str = "rich", found: dict | None = None) -> str:
     """The hint that goes after the question for this turn ("" when the question asks for nothing in particular)."""
     d = found if found is not None else detect(question)
@@ -240,9 +267,23 @@ def hint(question: str, tier: str = "rich", found: dict | None = None) -> str:
                 f"the request and write exactly one block of it, with one sentence before it. If {WHAT[kind]}: "
                 f"{AVOID[kind]} Template:\n{_template(kind, d['subject'])}\nIf {WHAT[alt]}: {AVOID[alt]} "
                 f"Template:\n{_template(alt, d['subject'])}")
+    if d.get("chosen"):  # picked in the app: stated as an instruction, not a guess
+        if tier != "lite":
+            return (f"\n\n(The user chose {WHAT[kind]} for this answer in the app. Answer with one ```{BLOCK[kind]} "
+                    f"block, plus a short caption; no other format. {AVOID[kind]})")
+        return (f"\n\nFORMAT FOR THIS ANSWER (the user chose it): {WHAT[kind]}. Write exactly one ```{BLOCK[kind]} "
+                f"block, with one sentence before it, and nothing in any other format. {AVOID[kind]} Fill this "
+                f"template with the real content (more rows, nodes or slides as needed):\n{_template(kind, d['subject'])}")
     if tier != "lite":
         return (f"\n\n(The user wants {WHAT[kind]}: answer with a ```{BLOCK[kind]} block, plus a short caption. "
                 f"{AVOID[kind]})")
     return (f"\n\nFORMAT FOR THIS ANSWER: the user wants {WHAT[kind]}. Write exactly one ```{BLOCK[kind]} block, with "
             f"one sentence before it. {AVOID[kind]} Fill this template with the real content (more rows, nodes or "
             f"slides as needed):\n{_template(kind, d['subject'])}")
+
+
+def style(question: str) -> dict | None:
+    """{"look", "scope"} when the question only asks for a different look for what was made ("make it look more
+    professional", "paper style from now on"): the page restyles it, no AI (app/looks.py request)."""
+    from . import looks
+    return looks.request(question)

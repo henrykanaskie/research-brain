@@ -1,0 +1,281 @@
+"""Streaming a long answer stays smooth (static/app.js paintLiveMD): finished blocks of the answer are rendered once
+(their equations typeset once), only the block being written is redrawn, and the chat log isn't measured after
+every repaint. Before, every frame re-rendered the whole answer (each equation typeset again), compared every
+paragraph's HTML and forced a layout of the whole log: on a long answer that was 2 to 3 frames per paint in
+Chromium and about every other frame dropped in WebKit (the Mac window's engine).
+
+Structural checks (typesetting count, forced measurements) catch a regression on any machine; the frame budget is
+generous for CI runners.
+
+Run:  python -m pytest -q tests/e2e/test_stream_perf_e2e.py
+"""
+from __future__ import annotations
+
+import json
+import urllib.request
+
+import pytest
+
+pytest.importorskip("playwright.sync_api")
+from playwright.sync_api import sync_playwright  # noqa: E402
+
+from rb_testserver import run_server  # noqa: E402
+
+SECTION = r"""## Part {k}
+
+The **breathing mode** oscillates at $10$ to $30$ kHz, set by the neutral density $n_n$ and the ion density $n_i$, with a rate $v_n / L$ for the neutrals and $\beta n_i$ for ionization. The amplitude depends on the field, the flow and the circuit, and it can exceed $100\%$ of the mean current in some regimes.
+
+- The ionization front moves upstream at about $v_n$.
+- Anomalous transport sets the response, with $\nu \approx \omega_{ce}/16$.
+
+$$f \approx \frac{\sqrt{v_i v_n}}{2\pi L}$$
+
+| Parameter | Value |
+|---|---|
+| Voltage | 300 V |
+
+```python
+print({k} * 2)
+```
+
+"""
+ANSWER = "".join(SECTION.replace("{k}", str(k)) for k in range(1, 7))
+EQUATIONS = ANSWER.count("$") // 2  # inline pairs plus display ($$ counts twice, close enough as a bound)
+
+FAKE = r"""
+(() => {
+  const real = window.fetch.bind(window);
+  window.fetch = async (url, opts) => {
+    if (!String(url).includes('/api/chat/stream')) return real(url, opts);
+    const enc = new TextEncoder(), full = %s;
+    let i = 0, seed = 3;
+    const rnd = () => { seed = (seed * 16807) %% 2147483647; return seed / 2147483647; };
+    const body = new ReadableStream({ async pull(c) {
+      if (i >= full.length) { c.enqueue(enc.encode('event: done\ndata: ' + JSON.stringify({ answer: full }) + '\n\n')); c.close(); return; }
+      await new Promise((r) => setTimeout(r, 12 + rnd() * 20));
+      const n = 12 + Math.floor(rnd() * 30);
+      c.enqueue(enc.encode('event: delta\ndata: ' + JSON.stringify({ text: full.slice(i, i + n) }) + '\n\n')); i += n;
+    } });
+    return new Response(body, { status: 200, headers: { 'content-type': 'text/event-stream' } });
+  };
+})();
+""" % json.dumps(ANSWER)
+
+PROBE = """() => {
+  window.__f = []; let last = performance.now();
+  const tick = (now) => { window.__f.push(now - last); last = now; if (!window.__stop) requestAnimationFrame(tick); };
+  requestAnimationFrame(tick);
+  // typesetting: every equation the page renders while the answer streams
+  window.__tex = 0;
+  const k = window.katex, r = k.renderToString.bind(k);
+  k.renderToString = (...a) => { window.__tex++; return r(...a); };
+  // measuring the log in the same task right after nodes were added to or removed from it (a forced layout of the
+  // log): adding or removing marks the log changed until the task's microtasks run
+  window.__forced = 0; let dirty = false;
+  const log = document.querySelector('#chat-log');
+  const mark = (n) => { if (!dirty && n && n.isConnected && log.contains(n)) { dirty = true; queueMicrotask(() => { dirty = false; }); } };
+  for (const name of ['append', 'prepend', 'replaceChildren', 'remove', 'replaceWith', 'before', 'after']) {
+    const orig = Element.prototype[name];
+    Element.prototype[name] = function (...a) { const p = this.parentNode; const r = orig.apply(this, a); mark(name === 'remove' || name === 'replaceWith' || name === 'before' || name === 'after' ? p : this); return r; };
+  }
+  for (const name of ['appendChild', 'insertBefore', 'removeChild', 'replaceChild']) {
+    const orig = Node.prototype[name];
+    Node.prototype[name] = function (...a) { const r = orig.apply(this, a); mark(this); return r; };
+  }
+  const g = Element.prototype.getBoundingClientRect;
+  Element.prototype.getBoundingClientRect = function () { if (dirty && log.contains(this)) window.__forced++; return g.call(this); };
+}"""
+
+
+@pytest.fixture(scope="module")
+def srv(tmp_path_factory):
+    vault = tmp_path_factory.mktemp("perf") / "vault"
+    with run_server(vault, env={"RB_WATCH": "0", "RB_CITES_ON_IMPORT": "0"}) as s:
+        req = urllib.request.Request(s.base + "/api/notes", method="POST", headers={"Content-Type": "application/json"},
+                                     data=json.dumps({"type": "note", "title": "Hall thrusters", "body": "Breathing mode."}).encode())
+        urllib.request.urlopen(req, timeout=30).close()
+        yield s
+
+
+@pytest.mark.parametrize("engine", ["chromium", "webkit"])
+def test_a_long_answer_streams_without_redoing_the_whole_answer(srv, engine):
+    with sync_playwright() as pw:
+        try:
+            b = getattr(pw, engine).launch()
+        except Exception as e:  # noqa: BLE001
+            pytest.skip(f"no {engine} for Playwright: {str(e).splitlines()[0]}")
+        ctx = b.new_context(viewport={"width": 1300, "height": 900}, bypass_csp=True, service_workers="block")
+        page = ctx.new_page()
+        page.add_init_script(FAKE)
+        page.goto(srv.base + "/")
+        page.wait_for_function("window.__rb && window.__rb.S && window.katex")
+        page.evaluate("localStorage.setItem('rb.chatMode', JSON.stringify('quick'))")
+        page.locator("#btn-chat").click()
+        page.evaluate(PROBE)
+        page.locator("#chat-input").fill("Explain the breathing mode")
+        page.keyboard.press("Enter")
+        page.wait_for_function("() => !window.__rb.S.chatBusy", timeout=120000)
+        page.evaluate("window.__stop = true")
+        tex, forced = page.evaluate("window.__tex"), page.evaluate("window.__forced")
+        f = sorted(page.evaluate("window.__f")[5:])
+        b.close()
+    # each equation is typeset about once while it streams (its block re-renders only while being written), plus
+    # the final drawing; redrawing the whole answer on every paint typeset each of them hundreds of times
+    assert tex < EQUATIONS * 12, f"{tex} typesetting calls for {EQUATIONS} equations"
+    # the log isn't measured right after every repaint (that forced a layout of the whole log per frame)
+    assert forced < 60, f"{forced} measurements of the log right after it changed"
+    # a generous frame budget (CI runners are slow): the stutter was most frames long
+    p95 = f[int(len(f) * 0.95)]
+    assert p95 < (60 if engine == "chromium" else 90), f"95th percentile frame {p95:.0f} ms"
+
+
+CHART_JSON = '{"kind": "bar", "x": "k", "y": "v", "data": [{"k": "a", "v": 1}, {"k": "b", "v": 2}]}'
+CASES = [
+    ANSWER,
+    # lists: loose items, continuation paragraphs, a fence inside an item (with a blank line in the code)
+    "Intro\n\n1. one\n2. two\n\n   more about two\n\n3. three\n\nAfter the list.",
+    "- a\n- b\n\n- c (loose)\n\n* other marker\n\nEnd.",
+    "1. step\n\n   ```bash\n   ls\n\n   pwd\n   ```\n\n2. next\n\n    indented code\n\n    more indented code\n\nDone.",
+    # fences: blank lines inside, tildes, a longer fence holding a shorter one, a stray fence line inside a chart
+    # block (only a line holding the same fence alone closes it), trailing spaces on the close, an unclosed fence
+    "```js\nconst x = 1;\n\nconst y = 2;\n```\n\n~~~\na\n\nb\n~~~\n\nEnd.",
+    "````md\n```python\nx = 1\n\n```\n````\n\nAfter.",
+    "Before\n\n```chart\n" + CHART_JSON + "\n```json\n\n```\n\n```diagram\n{\"nodes\": [{\"id\": \"a\"}], \"edges\": []}\n```\n\nAfter",
+    "```chart\n" + CHART_JSON + "\n```   \n\ntext ```not a fence``` here\n\n```a```\n\nstill code\n```\n\nEnd",
+    "Text\n\n```python\nx = 1\n\ny = 2",
+    "A chart:\n\n```chart\n```\n\nText after an empty fence\n\n```\nx\n```\n\nEnd",
+    "```chart\n" + CHART_JSON + "\n```\n```chart\n" + CHART_JSON + "\n```\n\n```mermaid\nflowchart TD\n  A --> B\n```",
+    # math: $$ across blank lines, an odd $$, \[ \] and \( \) across blank lines, $$ inside inline code
+    "$$\na = b\n\nc = d\n$$\n\nText with $x$ and `code $y$`.\n\n> quote\n> more",
+    "costs $$5 today\n\nmore text\n\n$$x^2$$ and after",
+    "\\[\na\n\nb\n\\]\n\nthen \\(x\n\ny\\) done",
+    "`$$` then $$\n\nx\n\n$$ end",
+    # inline code across blank lines, a stray backtick, HTML blocks that run past blank lines
+    "a `b\n\nc` d\n\ne",
+    "one ` stray\n\ntwo $x$\n\nthree",
+    "<!-- note\n\nstill comment -->\n\nText\n\n<pre>\nraw\n\nraw2\n</pre>\n\nEnd",
+    # tables, headings, rules, setext, CRLF, reference links
+    "| a | b |\n|---|---|\n| 1 | 2 |\n\n## Heading\n\nPara one\nline two\n\n---\n\nTitle\n=====\n\nLast",
+    "Line one\r\n\r\nLine two with $y$\r\n\r\n```py\r\nx\r\n```\r\n",
+    "See [the paper][p].\n\n[p]: https://example.org",
+]
+
+
+def _same(page, texts):
+    """Each text rendered block by block and in one go: the indices of those that differ."""
+    return page.evaluate("""(texts) => {
+      // top-level nodes exactly (elements as their HTML, text trimmed): only the whitespace between blocks may differ
+      const norm = (html) => { const d = document.createElement('div'); d.innerHTML = html;
+        return [...d.childNodes].map((n) => (n.nodeType === 1 ? n.outerHTML : n.textContent.trim())).filter(Boolean).join('\\n'); };
+      const bad = [];
+      texts.forEach((s, i) => { if (norm(window.__rb.renderMD(s)) !== norm(window.__rb.renderAnswerMD(s))) bad.push(i); });
+      return bad;
+    }""", texts)
+
+
+def test_an_answer_drawn_block_by_block_matches_the_whole_answer(srv):
+    """The answer drawn block by block (paintLiveMD while it streams, renderAnswerMD when it's finished) is exactly
+    the answer rendered in one go: the same figures, code and math, for the whole text and for every point it can
+    stop at while being written (each line), on inputs that are easy to cut wrongly."""
+    with sync_playwright() as pw:
+        b = pw.chromium.launch()
+        page = b.new_page()
+        page.goto(srv.base + "/")
+        page.wait_for_function("window.__rb && window.__rb.renderAnswerMD && window.katex")
+        for src in CASES:
+            lines = src.split("\n")
+            prefixes = ["\n".join(lines[:n]) for n in range(1, len(lines) + 1)] if src is not ANSWER else [src]
+            bad = _same(page, prefixes)
+            assert not bad, f"differs at line {bad[0] + 1} of: {src[:80]!r}"
+        b.close()
+
+
+# ---------------------------------------------------------------------------------------------- resizing a long chat
+RSEC = r"""## Part {k}
+
+Inline $n_i$ and $v_n / L$, then a display equation:
+
+$$f_{\mathrm{br}} \approx \frac{\sqrt{v_i v_n}}{2\pi L} + \sum_{j=1}^{N} \alpha_j \int_0^T E_j(t)\,dt$$
+
+| Parameter | Typical value | Effect | Notes on measurement |
+|---|---|---|---|
+| Voltage | 300 V | weak | probe in the plume |
+"""
+RCHART = '```chart\n{"kind": "line", "title": "Amplitude", "x": "duty", "y": "amp", "data": [{"duty": 0, "amp": 4}, {"duty": 6, "amp": 3}, {"duty": 12, "amp": 2}]}\n```\n'
+
+
+def _long_chat():
+    hist = []
+    for k in range(12):
+        body = "\n".join(RSEC.replace("{k}", str(k * 3 + j)) for j in range(3)) + "\n" + RCHART
+        hist += [{"role": "user", "content": f"Question {k}?"}, {"role": "assistant", "content": body}]
+    return hist
+
+
+RPROBE = """() => {
+  window.__f = []; let last = performance.now(); window.__stop = false;
+  const tick = (now) => { window.__f.push(now - last); last = now; if (!window.__stop) requestAnimationFrame(tick); };
+  requestAnimationFrame(tick);
+  // the page's root restyled (a variable set on it): every element of the page was restyled each step
+  window.__rootW = 0;
+  new MutationObserver(() => { window.__rootW++; }).observe(document.documentElement, { attributes: true, attributeFilter: ['style'] });
+  // charts working out where the pointer is (a layout each) for moves that aren't theirs
+  window.__ctm = 0;
+  const g = SVGGraphicsElement.prototype.getScreenCTM;
+  SVGGraphicsElement.prototype.getScreenCTM = function () { window.__ctm++; return g.call(this); };
+  // wide equations and tables measured again (fitWide: an equation's or a table's natural width)
+  window.__sw = 0;
+  const d = Object.getOwnPropertyDescriptor(Element.prototype, 'scrollWidth');
+  const fitted = '#chat-log .katex-display .katex, #chat-log .md-table table';
+  Object.defineProperty(Element.prototype, 'scrollWidth', { configurable: true, get() { if (this.matches(fitted)) window.__sw++; return d.get.call(this); } });
+}"""
+
+
+@pytest.mark.parametrize("engine", ["chromium", "webkit"])
+def test_dragging_the_chat_wider_with_a_long_chat_stays_smooth(srv, engine):
+    with sync_playwright() as pw:
+        try:
+            b = getattr(pw, engine).launch()
+        except Exception as e:  # noqa: BLE001
+            pytest.skip(f"no {engine} for Playwright: {str(e).splitlines()[0]}")
+        page = b.new_context(viewport={"width": 1500, "height": 900}, bypass_csp=True, service_workers="block").new_page()
+        page.goto(srv.base + "/")
+        page.wait_for_function("window.__rb && window.__rb.S && window.katex")
+        page.locator("#btn-chat").click()
+        page.evaluate("(m) => { window.__rb.S.chat = m; window.__rb.renderChat(); }", _long_chat())
+        page.wait_for_function("document.querySelectorAll('#chat-log .rb-chart svg').length >= 12", timeout=30000)
+        page.wait_for_timeout(500)
+        # a narrow chat is marked as one (it was a container query): the default 420 px is narrow
+        assert page.evaluate("document.getElementById('chat').classList.contains('chat-narrow')")
+        # scrolled up to read: the paragraph you're reading stays where it is through the resize
+        anchor = page.evaluate("""() => { const log = document.getElementById('chat-log');
+          const el = log.querySelectorAll(':scope > .msg.assistant')[6].querySelector('.msg-body > p');
+          el.scrollIntoView({ block: 'start' }); log.dispatchEvent(new WheelEvent('wheel', { deltaY: -1 }));
+          el.id = 'rb-anchor-under-test'; return el.getBoundingClientRect().top - log.getBoundingClientRect().top; }""")
+        page.wait_for_timeout(300)
+        page.evaluate(RPROBE)
+        rz = page.locator("#chat-resizer").bounding_box()
+        x, y = rz["x"] + rz["width"] / 2, rz["y"] + rz["height"] / 2
+        page.mouse.move(x, y)
+        page.mouse.down()
+        for dx in range(0, -360, -6):
+            page.mouse.move(x + dx, y)
+        page.mouse.up()
+        page.wait_for_timeout(600)
+        page.evaluate("window.__stop = true")
+        root_w, ctm, sw = page.evaluate("[window.__rootW, window.__ctm, window.__sw]")
+        f = sorted(page.evaluate("window.__f")[3:])
+        after = page.evaluate("""() => { const log = document.getElementById('chat-log');
+          return document.getElementById('rb-anchor-under-test').getBoundingClientRect().top - log.getBoundingClientRect().top; }""")
+        wide = page.evaluate("[parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--chat-w')), document.getElementById('chat').classList.contains('chat-narrow')]")
+        b.close()
+    # the root got the new width once, when the drag ended (not on every step: that restyled the whole page)
+    assert root_w <= 2, f"the page's root was restyled {root_w} times during the drag"
+    # no chart worked out the pointer's place for moves that weren't on it (a layout each, a dozen charts a move)
+    assert ctm < 20, f"{ctm} getScreenCTM calls during the drag"
+    # wide equations and tables aren't measured again on every step (each measurement laid the log out)
+    assert sw < 60, f"{sw} scrollWidth reads during the drag"
+    assert abs(after - anchor) < 4, f"what you were reading moved from {anchor:.0f} to {after:.0f} px"
+    assert wide[0] >= 700 and wide[1] is False, wide  # dragged wider: no longer narrow
+    p95 = f[int(len(f) * 0.95)]
+    assert p95 < (60 if engine == "chromium" else 250), f"95th percentile frame {p95:.0f} ms during the drag"

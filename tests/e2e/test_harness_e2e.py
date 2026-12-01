@@ -97,7 +97,8 @@ def test_a_table_steps_and_a_python_plot_become_figures(ctx, server):
     chart_chip = log.locator(".hx-chip", has_text="Make a chart")
     expect(chart_chip).to_have_count(1)
     chart_chip.click()
-    expect(log.locator(".md-visual-chart")).to_have_count(1)
+    page.wait_for_function("(window.__rb.S.chat[window.__rb.S.chat.length - 1].content.match(/```chart/g) || []).length === 1", timeout=20000)
+    expect(log.locator(".md-visual-chart")).to_have_count(1, timeout=20000)
     spec = json.loads(re.search(r"```chart\n(.*?)\n```", _content(page), re.S).group(1))
     assert spec["kind"] == "bar" and spec["error"] == "err" and spec["y"]["unit"] == "mA/cm^2"
     assert [r["propellant"] for r in spec["data"]] == ["Xe", "Kr", "Ar", "I2"] and spec["data"][0]["err"] == 0.3
@@ -111,7 +112,10 @@ def test_a_table_steps_and_a_python_plot_become_figures(ctx, server):
     assert d["nodes"][0]["sub"] == "from the spectrometer"
     log = page.locator("#chat-log .msg.assistant").last
     log.locator(".hx-chip", has_text="Show as chart").click()
-    expect(log.locator(".md-visual-chart")).to_have_count(2)
+    # the conversion is done when the answer holds its second chart block; drawing it (Vega, async) comes after,
+    # and on a busy WebKit runner that took longer than expect's default 5 s
+    page.wait_for_function("(window.__rb.S.chat[window.__rb.S.chat.length - 1].content.match(/```chart/g) || []).length === 2", timeout=20000)
+    expect(log.locator(".md-visual-chart")).to_have_count(2, timeout=20000)
     charts = re.findall(r"```chart\n(.*?)\n```", _content(page), re.S)
     py = json.loads(charts[-1])
     assert py["kind"] == "line" and py["title"] == "Specific impulse vs voltage" and len(py["data"]) == 5

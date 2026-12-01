@@ -314,7 +314,7 @@ def test_multi_panel_charts_layered_histograms_and_slipped_diagrams_draw(page_in
       return rs.map((r) => Math.round(r.bottom)); }""")
     assert bottoms and max(bottoms) - min(bottoms) <= 1, bottoms  # every bar's foot on the same baseline
     # the diagram: every node, the made-up group, the node an edge named
-    text = answer.locator(".md-visual-diagram").inner_text()
+    text = " ".join(answer.locator(".md-visual-diagram").inner_text().split())  # a label may wrap onto two lines
     for w in ("More water vapour", "Stronger greenhouse", "Water vapour feedback", "Ice retreat", "Albedo", "Warming"):
         assert w in text, w
     # a chart opens larger too, drawn again at the window's width
@@ -487,7 +487,7 @@ def test_what_a_small_model_writes_in_mermaid_becomes_a_good_figure(page_in, srv
     expect(answer.locator(".md-visual-err")).to_have_count(0)
     flow = answer.locator(".md-visual-mermaid").nth(0)
     assert flow.locator("[data-node]").count() == 5 and flow.locator("[data-edge]").count() == 5
-    assert "Residual too high?" in flow.inner_text()
+    assert "Residual too high?" in " ".join(flow.inner_text().split())
     chart = answer.locator(".md-visual-mermaid").nth(1)
     assert chart.locator(".layer_0_marks path").count() == 4 and chart.locator(".mark-rule path, .mark-rule line").count() >= 4
     assert answer.locator(".md-visual-mermaid").nth(2).locator("[data-event]").count() == 3

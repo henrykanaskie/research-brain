@@ -28,6 +28,7 @@
     const d = e.data || {};
     if (d.type !== 'run' || typeof d.code !== 'string' || typeof d.id !== 'string') return;
     const msg = { type: 'run', id: d.id, code: d.code.slice(0, 200000) };
+    if (d.look && typeof d.look === 'object') { try { msg.look = JSON.parse(JSON.stringify(d.look).slice(0, 4000)); } catch { /* none */ } }
     if (worker) worker.postMessage(msg); else queue.push(msg);
   });
 
