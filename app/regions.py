@@ -154,6 +154,7 @@ def apply(store, clusters: list[dict], members: dict[int, list[str]]) -> list[di
         d["topic"] = {"slug": t["slug"], "name": t["name"]} if t else None
         if t:  # the same counts everywhere: the region's papers, wherever a shared one is drawn
             d["count"] = len(t["members"])
+            d["members"] = sorted(t["members"])  # focusing it lights them all up, a shared one drawn elsewhere too
         if t and (c["id"] in linked or not (c["id"] in by_custom and custom[by_custom[c["id"]]].get("own"))):
             d["label"], d["name_source"] = t["name"], "topic"
         elif c["id"] in by_custom:

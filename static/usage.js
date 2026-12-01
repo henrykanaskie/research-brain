@@ -56,7 +56,7 @@
   };
   const resetsIn = (ts) => {
     const s = Math.max(0, ts - Date.now() / 1000);
-    const h = Math.floor(s / 3600), m = Math.round((s % 3600) / 60);
+    const mins = Math.round(s / 60), h = Math.floor(mins / 60), m = mins % 60;  // whole minutes first: never "2 h 60 min"
     if (h >= 48) return `resets ${clock(ts)}`;
     return h ? `resets in ${h} h ${m} min` : `resets in ${m} min`;
   };

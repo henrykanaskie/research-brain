@@ -869,7 +869,7 @@
   function targetAlpha(n) {
     if (S.nodeFilter && !S.nodeFilter(n)) return DIM; // graph view filter (static/views.js)
     if (S.search) return S.matches.has(n.id) ? 1 : DIM;
-    if (S.focusCluster != null && n.cluster !== S.focusCluster && S.selected !== n.id) return DIM;
+    if (!inFocus(n) && S.selected !== n.id) return DIM;
     { // a subsection pointed at or picked (in a focused region): its papers lead, the region's others step back
       const sub = S.hoverSub ?? S.focusSub;
       if (sub != null && S.focusCluster != null && n.sub !== sub && S.selected !== n.id) return DIM;
@@ -1626,9 +1626,9 @@
       ctx.scale(sc, sc);  // everything below is in the names' own pixels
       for (const r of S.regionLabels) {
         r.box = null;
-        const key = r.label + '|' + r.size;
+        const key = r.label + '|' + r.count;  // the region's papers, as the Regions menu counts them, not only those drawn here
         let t = plan.titles.get(r.cid);
-        if (!t || t.key !== key) plan.titles.set(r.cid, t = { ...titleText(r.label, r.size), minK: t ? t.minK : 0, a: t ? t.a : 1 });
+        if (!t || t.key !== key) plan.titles.set(r.cid, t = { ...titleText(r.label, r.count), minK: t ? t.minK : 0, a: t ? t.a : 1 });
         t.shown = k >= t.minK * (t.shown ? 0.97 : 1);
         // focused on one section, the others' names stay, quieter: a click on one goes straight to it
         const isHot = r.cid === hot || r.cid === focused, stepBack = isHot ? 0 : S.selected || S.search || focused != null ? 1 : hot != null || S.lit ? litLevel() : 0;
@@ -2058,12 +2058,18 @@
   }
 
   /** Focus one region: zoom to it and dim everything else, until "Show all" or Esc. */
+  /** In the focused region: drawn there, or one of its papers drawn in another region it shares (a paper is drawn
+   *  once, so focusing a region used to show only the papers drawn in it: 1 of 4, say). */
+  function inFocus(n) {
+    return S.focusCluster == null || n.cluster === S.focusCluster || !!(S.focusMembers && S.focusMembers.has(n.id));
+  }
   function focusRegion(cid, fit = true) {
     if (!fg) return;
     const info = (S.clusters || []).find((c) => c.id === cid);
     if (!info) return;
     unfocusRegion(false);  // straight from another section
     S.focusCluster = cid;
+    S.focusMembers = new Set(info.members || []);
     const bar = $('#region-focus');
     if (bar) {
       $('.rf-name', bar).textContent = regionName(info.label); bar.hidden = false;
@@ -2074,7 +2080,7 @@
     }
     emit('region-focus', { region: cid });
     const to = regroup(cid);  // its subsections, if it has some, open out into columns under their names
-    if (fit) smoothFit(T(700), window.innerWidth < 700 ? 40 : 90, (n) => n.cluster === cid, to && ((n) => to.get(n) || restingAt(n)));
+    if (fit) smoothFit(T(700), window.innerWidth < 700 ? 40 : 90, inFocus, to && ((n) => to.get(n) || restingAt(n)));
     kick(800);
   }
   /** A region with subsections changes arrangement as it's focused or left (columns, or round clusters): its papers
@@ -2166,7 +2172,7 @@
   function unfocusRegion(refit = true) {
     if (S.focusCluster == null) return;
     const was = S.focusCluster;
-    S.focusCluster = null;
+    S.focusCluster = null; S.focusMembers = null;
     S.focusSub = null; S.hoverSub = null;
     const bar = $('#region-focus');
     if (bar) { const ed = $('.rf-edit', bar); if (ed) ed.remove(); $('.rf-name', bar).hidden = false; bar.querySelectorAll(':scope > .btn').forEach((b) => { b.hidden = false; }); bar.hidden = true; }
@@ -4430,7 +4436,7 @@
   function nodeClicked(n, e) {
     if (S.linkFrom && finishLinkMode(n)) return;
     if (S.nodeClickHook && S.nodeClickHook(n, e)) return;
-    if (S.focusCluster != null && n.cluster >= 0 && n.cluster !== S.focusCluster) focusRegion(n.cluster, false);
+    if (!inFocus(n) && n.cluster >= 0) focusRegion(n.cluster, false);  // a shared paper of the focused region keeps it focused
     openNote(n.id, { center: true });
   }
   /** The dot whose name, or whose open card (its title and authors), is under a point on screen. A name is only
@@ -4604,7 +4610,7 @@
     const w = graphEl.clientWidth, h = graphEl.clientHeight;
     for (const n of S.nodes.values()) {
       if (!Number.isFinite(n.x) || nodeHidden(n.id) || n.type === 'fragment') continue;
-      if (S.focusCluster != null && n.cluster !== S.focusCluster) continue;
+      if (!inFocus(n)) continue;
       const [gx, gy] = restingAt(n), p = fg.graph2ScreenCoords(gx, gy);
       if (p.x < 0 || p.y < 0 || p.x > w || p.y > h) return false;
     }
@@ -4686,7 +4692,7 @@
   function refitView() {
     if (!fg || !S.nodes.size) return;
     const pad = window.innerWidth < 700 ? 40 : 80;
-    if (S.focusCluster != null) smoothFit(T(500), pad, (n) => n.cluster === S.focusCluster);
+    if (S.focusCluster != null) smoothFit(T(500), pad, inFocus);
     else smoothFit(T(500), pad);
     kick(600);
   }
