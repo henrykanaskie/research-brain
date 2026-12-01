@@ -239,22 +239,91 @@ def test_viewer_ask_draws_chart_and_diagram(page_in, srv):
     assert b"Residuals small?" in open(dl.value.path(), "rb").read()
 
 
-def test_a_wide_diagram_scrolls_instead_of_shrinking_away(page_in, srv):
-    """Far wider than the chat, a sideways flow is laid out top to bottom so it fits at full size; when it still
-    can't fit, it scrolls rather than shrinking its words away, and its left side is never cut off."""
+def test_a_wide_diagram_fits_the_chat_and_opens_larger(page_in, srv):
+    """Far wider than the chat, a sideways flow is laid out top to bottom so it fits at full size. A diagram that is
+    wide whatever its direction (many branches side by side) is shown whole, fitted to the chat, as an overview: a
+    click (or Open larger) shows it readable in a window-sized view, to drag and zoom; Esc closes only that."""
     _put(srv.base, "/api/chats/library", {"messages": []})
     p = page_in()
     wide = {"direction": "right", "nodes": [{"id": f"n{i}", "label": f"Step {i} of the long pipeline"} for i in range(9)],
             "edges": [{"from": f"n{i}", "to": f"n{i + 1}"} for i in range(8)]}
-    answer = _ask(p, fence("diagram", wide))
-    fig = answer.locator(".md-visual-diagram .md-visual-fig")
-    expect(fig.locator("svg")).to_have_count(1)
-    m = fig.evaluate("""(f) => { const s = f.querySelector('svg'), r = s.getBoundingClientRect(), fr = f.getBoundingClientRect();
-      return { scale: r.width / s.viewBox.baseVal.width, scrolls: f.scrollWidth > f.clientWidth + 1, leftCut: r.left < fr.left - 1 }; }""")
-    assert m["scale"] >= 0.69 and not m["leftCut"], m
-    assert m["scrolls"] or m["scale"] >= 0.99, m  # fits at full size (laid out downwards) or scrolls
-    fig.evaluate("(f) => { f.scrollLeft = f.scrollWidth; }")
-    assert "Step 8 of the long pipeline" in fig.inner_text()
+    fan = {"direction": "down", "nodes": [{"id": "src", "label": "Shared input"}]
+           + [{"id": f"b{i}", "label": f"Branch {i}: a stage with a long descriptive name"} for i in range(12)]
+           + [{"id": "out", "label": "Merged result"}],
+           "edges": [{"from": "src", "to": f"b{i}"} for i in range(12)] + [{"from": f"b{i}", "to": "out"} for i in range(12)]}
+    answer = _ask(p, fence("diagram", wide) + "\n\nAnd the fan:\n\n" + fence("diagram", fan))
+    figs = answer.locator(".md-visual-diagram .md-visual-fig")
+    expect(answer.locator(".md-visual-diagram .md-visual-fig .rb-diagram > svg")).to_have_count(2)
+    measure = """(f) => { const s = f.querySelector('.rb-diagram > svg'), r = s.getBoundingClientRect(), fr = f.getBoundingClientRect();
+      return { scale: r.width / s.viewBox.baseVal.width, scrolls: f.scrollWidth > f.clientWidth + 1, leftCut: r.left < fr.left - 1,
+               fits: r.right <= fr.right + 1, overview: !!f.querySelector('[data-overview]') }; }"""
+    m = figs.nth(0).evaluate(measure)
+    assert m["scale"] >= 0.6 and m["fits"] and not m["leftCut"] and not m["scrolls"] and not m["overview"], m
+    assert "Step 8 of the long pipeline" in figs.nth(0).inner_text()
+    m = figs.nth(1).evaluate(measure)
+    assert m["fits"] and not m["scrolls"] and m["overview"] and m["scale"] < 0.6, m  # whole, as an overview
+    figs.nth(1).locator("[data-overview]").click()
+    big = p.locator(".fg-big")
+    expect(big).to_be_visible()
+    expect(big.get_by_role("button", name="Close")).to_be_focused()  # Esc works at once (WebKit)
+    pan = big.locator(".fg-big-pan")
+    k0 = pan.evaluate("(e) => new DOMMatrix(getComputedStyle(e).transform).a")
+    big.get_by_role("button", name="+").click()
+    k1 = pan.evaluate("(e) => new DOMMatrix(getComputedStyle(e).transform).a")
+    assert k1 > k0 * 1.2, (k0, k1)
+    p.keyboard.press("Escape")
+    expect(big).to_have_count(0)
+    expect(p.locator("#chat")).to_be_visible()  # only the larger view closed
+
+
+def test_multi_panel_charts_layered_histograms_and_slipped_diagrams_draw(page_in, srv):
+    """The independent judge's misses: a two-panel Vega-Lite figure with its data on each panel was refused as
+    "no data"; a histogram drawn as bins (x to x2) with a fit line on top floated its bars and ran the count axis to
+    -2; a diagram whose group had a node's id, or that used a group it never declared, or an edge to a node it
+    never listed, failed to draw. All draw now, with Open larger on each."""
+    _put(srv.base, "/api/chats/library", {"messages": []})
+    p = page_in()
+    panels = {"title": "Accuracy and cost", "hconcat": [
+        {"data": {"values": [{"m": "A", "acc": 81}, {"m": "B", "acc": 77}]}, "encoding": {"x": {"field": "m", "type": "nominal"}, "y": {"field": "acc", "type": "quantitative"}},
+         "layer": [{"mark": "bar"}, {"mark": {"type": "text", "dy": -6}, "encoding": {"text": {"field": "acc"}}}]},
+        {"data": {"values": [{"m": "A", "cost": 120}, {"m": "B", "cost": 45}]}, "mark": "bar",
+         "encoding": {"x": {"field": "m", "type": "nominal"}, "y": {"field": "cost", "type": "quantitative", "title": "GPU hours"}}}]}
+    bins = [{"lo": 3 * i, "hi": 3 * i + 3, "mid": 3 * i + 1.5, "n": n, "fit": n + 0.4} for i, n in enumerate([0, 8, 12, 9, 4, 2, 1])]
+    hist = {"title": "Grain sizes", "data": {"values": bins}, "layer": [
+        {"mark": "bar", "encoding": {"x": {"field": "lo", "type": "quantitative"}, "x2": {"field": "hi"}, "y": {"field": "n", "type": "quantitative", "title": "Count"}}},
+        {"mark": {"type": "line", "point": True}, "encoding": {"x": {"field": "mid", "type": "quantitative"}, "y": {"field": "fit", "type": "quantitative"}}}]}
+    slipped = {"nodes": [{"id": "F", "label": "Forcing"}, {"id": "wv", "label": "More water vapour", "group": "wv"},
+                         {"id": "gh", "label": "Stronger greenhouse", "group": "wv"}, {"id": "ice", "label": "Ice retreat", "group": "albedo"},
+                         {"id": "ice", "label": "Ice retreat (again)"}],
+               "edges": [{"from": "F", "to": "wv"}, {"from": "wv", "to": "gh"}, {"from": "gh", "to": "warming"}, {"from": "F", "to": "ice"}],
+               "groups": [{"id": "wv", "label": "Water vapour feedback"}]}
+    answer = _ask(p, fence("chart", panels) + "\n\n" + fence("chart", hist) + "\n\n" + fence("diagram", slipped))
+    expect(answer.locator(".md-visual-chart .md-visual-fig svg")).to_have_count(2)
+    expect(answer.locator(".md-visual-diagram .md-visual-fig svg")).to_have_count(1)
+    expect(answer.locator(".md-visual-err")).to_have_count(0)
+    # the panels' bars are drawn, not clipped away (clipping every mark hid grouped bars inside layers)
+    bars = answer.locator(".md-visual-chart").nth(0).evaluate("""(f) => [...f.querySelectorAll('.mark-rect path')]
+      .map((e) => ({ w: e.getBoundingClientRect().width, clipped: !!e.closest('[clip-path]') }))""")
+    assert len(bars) >= 4 and all(b["w"] > 3 and not b["clipped"] for b in bars), bars
+    # the histogram: bars stand on zero, the count axis starts at 0
+    h = answer.locator(".md-visual-chart").nth(1)
+    labels = h.evaluate("(f) => [...f.querySelectorAll('.role-axis-label text')].map((t) => t.textContent)")
+    ticks = [float(t.replace(",", "")) for t in labels if t.replace(",", "").replace(".", "").lstrip("-").isdigit()]
+    assert min(ticks) >= 0, ticks
+    bottoms = h.evaluate("""(f) => { const rs = [...f.querySelectorAll('.mark-rect path')].map((e) => e.getBoundingClientRect()).filter((r) => r.height > 0);
+      return rs.map((r) => Math.round(r.bottom)); }""")
+    assert bottoms and max(bottoms) - min(bottoms) <= 1, bottoms  # every bar's foot on the same baseline
+    # the diagram: every node, the made-up group, the node an edge named
+    text = answer.locator(".md-visual-diagram").inner_text()
+    for w in ("More water vapour", "Stronger greenhouse", "Water vapour feedback", "Ice retreat", "Albedo", "Warming"):
+        assert w in text, w
+    # a chart opens larger too, drawn again at the window's width
+    answer.locator(".md-visual-chart").nth(0).get_by_role("button", name="Open larger").click()
+    big = p.locator(".fg-big")
+    expect(big.locator("svg")).to_have_count(1)
+    assert big.locator("svg").evaluate("(s) => s.getBoundingClientRect().width") > 500
+    p.keyboard.press("Escape")
+    expect(big).to_have_count(0)
 
 
 # What the click-through found in Chrome: an axis that doesn't start at zero (years) drew the bars far below the

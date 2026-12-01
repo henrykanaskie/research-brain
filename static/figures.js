@@ -507,18 +507,36 @@
     walk(spec);
     return views;
   };
+  /** Each mark's rows: its own data, else the nearest view's above it (a panel of an hconcat, a layer group, the
+   *  top), the way Vega-Lite itself inherits data. Map of view -> rows (or null). */
+  const rowsByView = (spec) => {
+    const out = new Map();
+    const vals = (x) => (x && x.data && Array.isArray(x.data.values) ? x.data.values : null);
+    const walk = (x, up) => {
+      if (!x || typeof x !== 'object') return;
+      const here = vals(x) || up;
+      for (const k of ['layer', 'hconcat', 'vconcat', 'concat']) if (Array.isArray(x[k])) x[k].forEach((c) => walk(c, here));
+      if (x.spec) walk(x.spec, here);
+      if (x.mark !== undefined) out.set(x, here);
+    };
+    walk(spec, null);
+    return out;
+  };
   /** The mistakes models make in Vega-Lite, fixed before it's checked: data given as a bare list, a mark name
    *  from another library ("scatter", "column", "heatmap"), numbers written as text, a field's type missing. */
   function fixVegaLite(spec) {
     const s = spec;
     if (Array.isArray(s.data)) s.data = { values: s.data };
     if (!s.data && Array.isArray(s.values)) { s.data = { values: s.values }; delete s.values; }
+    const fixList = (x) => { if (!x || typeof x !== 'object') return; if (Array.isArray(x.data)) x.data = { values: x.data };
+      for (const k of ['layer', 'hconcat', 'vconcat', 'concat']) if (Array.isArray(x[k])) x[k].forEach(fixList); if (x.spec) fixList(x.spec); };
+    fixList(s);  // a bare list as data, on any view
+    const near = rowsByView(s);
     for (const v of viewsOf(s)) {
-      if (Array.isArray(v.data)) v.data = { values: v.data };
       const m = typeof v.mark === 'string' ? v.mark : v.mark && v.mark.type;
       if (MARK_FIX[m]) { if (typeof v.mark === 'string') v.mark = MARK_FIX[m]; else v.mark.type = MARK_FIX[m]; }
       if (m === 'histogram') { v.mark = 'bar'; const e = v.encoding || {}; if (e.x && !e.x.bin) e.x.bin = true; if (!e.y) e.y = { aggregate: 'count', type: 'quantitative' }; }
-      const rows = (v.data && Array.isArray(v.data.values) ? v.data.values : s.data && Array.isArray(s.data.values) ? s.data.values : null);
+      const rows = near.get(v);
       if (rows && v.encoding) {
         for (const ch of ['x', 'y', 'x2', 'y2', 'color', 'size', 'theta']) {
           const e = v.encoding[ch];
@@ -544,12 +562,24 @@
       const m = typeof s.mark === 'string' ? s.mark : s.mark && s.mark.type;
       if (!MARKS.has(m)) throw new Error(`"${m}" is not a mark Vega-Lite knows (use bar, line, point, area, boxplot, errorbar, rect, …)`);
     }
-    const hasData = (s) => !!(s && (s.data || (s.layer || []).some(hasData) || (s.spec && hasData(s.spec))));
+    // every mark must reach data: its own, or that of any view it sits in (a panel of an hconcat, a layer, a facet's
+    // spec). Multi-panel figures keep their data on each panel, with the marks in layers inside it: looking only at
+    // the top and at the marks called such a valid figure "no data".
     const urls = [];
     const findUrls = (o) => { if (o && typeof o === 'object') { if (typeof o.url === 'string') urls.push(o.url); Object.values(o).forEach(findUrls); } };
-    findUrls(spec.data); (spec.layer || []).forEach((l) => findUrls(l.data));
+    const starved = [];
+    const walk = (s, inherited) => {
+      if (!s || typeof s !== 'object') return;
+      if (s.data) findUrls(s.data);
+      const has = inherited || !!(s.data && (s.data.values || s.data.name || s.data.sequence || s.data.sphere || s.data.graticule));
+      let kids = 0;
+      for (const k of ['layer', 'hconcat', 'vconcat', 'concat']) if (Array.isArray(s[k])) s[k].forEach((c) => { kids++; walk(c, has); });
+      if (s.spec) { kids++; walk(s.spec, has); }
+      if (!kids && s.mark !== undefined && !has) starved.push(s);
+    };
+    walk(spec, false);
     if (urls.length) throw new Error('the chart loads its data from a URL: put the numbers inline in "data": {"values": [...]}');
-    if (!hasData(spec) && !views.every(hasData)) throw new Error('the chart has no data: add "data": {"values": [{...}, ...]}');
+    if (starved.length) throw new Error('the chart has no data: add "data": {"values": [{...}, ...]}');
   }
 
   function chartConfig(t) {
@@ -590,12 +620,34 @@
    *  tooltip unless the spec says otherwise. */
   function tame(s) {
     const views = viewsOf(s);
-    const rowsOf = (v) => (v.data && Array.isArray(v.data.values) ? v.data.values : s.data && Array.isArray(s.data.values) ? s.data.values : []);
+    const near = rowsByView(s);
+    const rowsOf = (v) => near.get(v) || [];
     for (const v of views) {
       if (typeof v.mark === 'string') v.mark = { type: v.mark };
-      if (v.mark && typeof v.mark === 'object' && v.mark.clip === undefined) v.mark.clip = true;
+      // clipped to its plot where marks could spill out of it: an axis range the spec set itself (years 2005-2013 put
+      // bars far below the axis). Only there: clipping every mark hid grouped bars (xOffset) inside layers.
+      const ranged = (x) => x && typeof x === 'object' && x.scale && (Array.isArray(x.scale.domain) || x.scale.domainMin !== undefined || x.scale.domainMax !== undefined);
+      if (v.mark && typeof v.mark === 'object' && v.mark.clip === undefined && Object.values(v.encoding || {}).some(ranged)) v.mark.clip = true;
       if (v.mark && v.mark.tooltip === undefined && !(v.encoding && v.encoding.tooltip) && !['text', 'rule'].includes(v.mark.type)) v.mark.tooltip = { content: 'encoding' };
       const rows = rowsOf(v);
+      // a bar ranged on one axis (a histogram's bins, x to x2) is a column standing on zero on the other: without its
+      // own baseline Vega-Lite drew it as a box of fixed height centred on the count (floating bars, an axis to -2)
+      const enc = v.encoding || {};
+      const isQ = (e) => e && typeof e === 'object' && (e.type === 'quantitative' || (!e.type && (e.field || e.aggregate)));
+      if (v.mark && ['bar', 'rect'].includes(v.mark.type)) {
+        for (const [a, b] of [['x', 'y'], ['y', 'x']]) {
+          if (enc[a] && enc[a + '2'] && isQ(enc[b]) && !enc[b + '2']) {
+            enc[b + '2'] = { datum: 0 };
+            if (!enc[b].scale || enc[b].scale.zero === undefined) enc[b].scale = { ...(enc[b].scale || {}), zero: true };
+          }
+        }
+        // any bar's value axis starts at zero (a layer drawn on top, a fit line, can't drag it below)
+        const along = enc.x && enc.x.type !== 'quantitative' ? 'y' : enc.y && enc.y.type !== 'quantitative' ? 'x' : null;
+        if (along && isQ(enc[along])) {
+          const sc = enc[along].scale || {};
+          if (sc.zero === undefined && !Array.isArray(sc.domain) && sc.type !== 'log') enc[along].scale = { ...sc, zero: true };
+        }
+      }
       for (const ch of ['x', 'y', 'x2', 'y2', 'color', 'size']) {
         const e = v.encoding && v.encoding[ch];
         if (!e || typeof e !== 'object' || (e.type && e.type !== 'quantitative')) continue;
@@ -652,6 +704,23 @@
       if (was && typeof s.height === 'number') s.height = Math.max(180, Math.round(s.height * Math.max(0.7, width / was)));
     }
     if (single && s.height === undefined) s.height = Math.round(Math.min(340, Math.max(220, width * 0.56)));
+    // panels side by side (or stacked) share the width they're drawn at: each kept Vega-Lite's 200 px default, so a
+    // two-panel figure stayed small in a wide view and overflowed a narrow one
+    const fitPanel = (pv, w) => {
+      if (!pv || typeof pv !== 'object' || pv.facet || pv.repeat) return;
+      if (pv.width === undefined || pv.width === 'container' || (typeof pv.width === 'number' && pv.width > w)) {
+        const was = typeof pv.width === 'number' ? pv.width : null;
+        pv.width = w;
+        if (was && typeof pv.height === 'number') pv.height = Math.max(160, Math.round(pv.height * Math.max(0.7, w / was)));
+      }
+      if (pv.height === undefined) pv.height = Math.round(Math.min(300, Math.max(180, w * 0.62)));
+    };
+    const across = Array.isArray(s.hconcat) ? s.hconcat : Array.isArray(s.concat) && !(s.columns > 0 && s.columns < s.concat.length) ? s.concat : null;
+    if (across) {
+      const n = across.length, per = Math.max(140, Math.floor((width - 70 * n) / n));
+      across.forEach((pv) => fitPanel(pv, per));
+    }
+    if (Array.isArray(s.vconcat)) s.vconcat.forEach((pv) => fitPanel(pv, Math.max(200, width - 80)));
     return { vl: wrapTitle(s, typeof s.width === 'number' ? s.width : width) };
   }
   async function vegaView(spec, t, renderer, width, container) {
@@ -760,7 +829,9 @@
         if (!g || !nodeIds.has(String(g.id))) continue;
         const old = String(g.id), nu = old + ' (group)';
         g.id = nu;
-        for (const n of d.nodes) if (n && n.group !== undefined && String(n.group) === old && String(n.id) !== old) n.group = nu;
+        // every node in it follows, the namesake node too (it was left in a group that no longer existed, and the
+        // diagram failed: "node wv is in group wv, which isn't in groups")
+        for (const n of d.nodes) if (n && n.group !== undefined && String(n.group) === old) n.group = nu;
       }
     }
     // nodes listed inside a group ({"groups": [{"id", "label", "nodes": [...]}]}) as well as the other way round
@@ -772,25 +843,46 @@
     }
     return d;
   }
+  /** A diagram's structure, mended rather than refused: a slip in how the parts refer to each other is the
+   *  commonest mistake (a node in a group that was never declared, an edge to a node never listed, the same id
+   *  twice) and the intent is plain, so the diagram draws as meant. Only a diagram with nothing in it fails. */
+  function healDiagram(d) {
+    const title = (id) => { const s = String(id).replace(/[_-]+/g, ' ').trim(); return s.charAt(0).toUpperCase() + s.slice(1); };
+    const nodes = [], byId = new Map();
+    let k = 0;
+    for (const raw of d.nodes) {
+      if (!raw || typeof raw !== 'object') continue;
+      const n = { ...raw };
+      if (n.id === undefined || n.id === null || n.id === '') n.id = n.label ? String(n.label) : `n${++k}`;
+      n.id = String(n.id);
+      if (n.shape && !SHAPES.has(n.shape)) delete n.shape;  // an unknown shape: the default box
+      const seen = byId.get(n.id);
+      if (seen) { for (const [key, v] of Object.entries(n)) if (seen[key] === undefined) seen[key] = v; continue; }  // the same id twice: one node
+      byId.set(n.id, n); nodes.push(n);
+    }
+    const groups = (Array.isArray(d.groups) ? d.groups : []).filter((g) => g && g.id !== undefined && g.id !== null).map((g) => ({ ...g, id: String(g.id) }));
+    const gids = new Set(groups.map((g) => g.id));
+    for (const n of nodes) {
+      if (n.group === undefined || n.group === null || n.group === '') { delete n.group; continue; }
+      n.group = String(n.group);
+      if (byId.has(n.group) && !gids.has(n.group)) n.group += ' (group)';  // a group named like a node
+      if (!gids.has(n.group)) { groups.push({ id: n.group, label: title(n.group.replace(/ \(group\)$/, '')) }); gids.add(n.group); }  // never declared: made
+    }
+    const edges = [];
+    for (const e of Array.isArray(d.edges) ? d.edges : []) {
+      if (!e || e.from === undefined || e.to === undefined || e.from === null || e.to === null) continue;
+      const ends = [String(e.from), String(e.to)];
+      for (const id of ends) if (!byId.has(id)) { const n = { id, label: title(id) }; byId.set(id, n); nodes.push(n); }  // an edge to a node never listed: the node
+      edges.push({ ...e, from: ends[0], to: ends[1] });
+    }
+    d.nodes = nodes; d.edges = edges;
+    if (groups.length) d.groups = groups; else delete d.groups;
+    return d;
+  }
   function checkDiagram(d) {
     if (!d || typeof d !== 'object' || Array.isArray(d)) throw new Error('a diagram must be one JSON object with "nodes" and "edges"');
-    if (!Array.isArray(d.nodes) || !d.nodes.length) throw new Error('the diagram has no "nodes": add "nodes": [{"id": "a", "label": "..."}]');
-    const ids = new Set();
-    const groups = new Set((Array.isArray(d.groups) ? d.groups : []).map((g) => g && String(g.id)));
-    for (const n of d.nodes) {
-      if (!n || n.id === undefined || n.id === null || n.id === '') throw new Error('every node needs an "id"');
-      const id = String(n.id);
-      if (ids.has(id) || groups.has(id)) throw new Error(`the id "${id}" is used twice`);
-      ids.add(id);
-      if (n.shape && !SHAPES.has(n.shape)) throw new Error(`"${n.shape}" is not a shape (use ${[...SHAPES].join(', ')})`);
-      if (n.group !== undefined && n.group !== null && !groups.has(String(n.group))) throw new Error(`node "${id}" is in group "${n.group}", which isn't in "groups"`);
-    }
-    if (d.edges !== undefined && !Array.isArray(d.edges)) throw new Error('"edges" must be a list');
-    for (const e of Array.isArray(d.edges) ? d.edges : []) {
-      if (!e || !ids.has(String(e.from)) || !ids.has(String(e.to))) {
-        throw new Error(`an edge goes from "${e && e.from}" to "${e && e.to}", but ${!ids.has(String(e && e.from)) ? `"${e && e.from}"` : `"${e && e.to}"`} is not a node id`);
-      }
-    }
+    if (!Array.isArray(d.nodes) || !d.nodes.some((n) => n && typeof n === 'object')) throw new Error('the diagram has no "nodes": add "nodes": [{"id": "a", "label": "..."}]');
+    healDiagram(d);
   }
 
   // icons, 20x20, drawn with strokes in the node's colour (made for this app)
@@ -1256,13 +1348,19 @@
       return { ...loopSvg(d, t), d };
     }
     let laid = await layoutDiagram(d), r = diagramSvg(laid, d, t);
-    // flowing sideways and far wider than the room: laid out top to bottom instead (the chat is narrow)
+    // far wider than the room (the chat is narrow): the other direction is tried too, and kept when it shows the
+    // diagram clearly bigger in this room (sideways to top-down, and top-down to sideways when its rows are what is
+    // wide, like an encoder and a decoder side by side). How well it fits: its scale at the room's width, a little
+    // less for a diagram so tall it needs a long scroll.
     const dir = String(d.direction || 'down').toLowerCase();
-    if (r.w > room * 1.3 && /^(right|left|lr|rl)$/.test(dir)) {
-      const d2 = { ...d, direction: 'down' };
-      const laid2 = await layoutDiagram(d2), r2 = diagramSvg(laid2, d2, t);
-      const fit = (x) => Math.min(1, room / x.w);
-      if (fit(r2) > fit(r) * 1.15) { laid = laid2; r = r2; }
+    if (r.w > room * 1.3) {
+      const other = /^(right|left|lr|rl)$/.test(dir) ? 'down' : 'right';
+      const d2 = { ...d, direction: other };
+      try {
+        const laid2 = await layoutDiagram(d2), r2 = diagramSvg(laid2, d2, t);
+        const fit = (x) => { const s = Math.min(1, room / x.w); return s * Math.min(1, 1400 / (x.h * s)); };
+        if (fit(r2) > fit(r) * 1.15) { laid = laid2; r = r2; }
+      } catch (e) { /* the other direction can't be laid out: as it was */ }
     }
     // far taller than wide, with room to spare beside it (a long pipeline): its chain wraps into bands that use the
     // width, kept only when it fits the room and is clearly less tall (a slide or a page gets a sensible shape too)
@@ -1537,6 +1635,92 @@
     return null;
   }
 
+  // ---------------------------------------------------------------- Open larger (charts and diagrams)
+  // A window-sized view of a figure: a diagram can be dragged and zoomed (wheel or pinch, + and -, Fit), a chart is
+  // drawn again at the window's width. Esc, Close or a click outside closes it; the keyboard starts on Close (in the
+  // Mac window's WebKit the keys otherwise stayed behind the sheet).
+  const BIG_CSS = `
+.fg-big{position:fixed;inset:0;z-index:2000;background:rgba(15,18,20,.55);display:flex;align-items:center;justify-content:center;padding:24px}
+.fg-big-card{background:var(--sheet,#F7F7F4);color:var(--ink,#15181B);border-radius:10px;box-shadow:0 20px 60px rgba(0,0,0,.35);width:min(1400px,100%);height:min(920px,100%);display:flex;flex-direction:column;overflow:hidden}
+.fg-big-bar{display:flex;align-items:center;gap:4px;padding:8px 10px 8px 16px;border-bottom:1px solid var(--rule,#D5D7D1);font:13px var(--sans,system-ui,sans-serif)}
+.fg-big-bar .t{flex:1;min-width:0;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.fg-big-bar button{font:12.5px var(--sans,system-ui,sans-serif);background:none;border:1px solid transparent;color:var(--ink-2,#61676C);padding:4px 9px;border-radius:6px;cursor:pointer}
+.fg-big-bar button:hover{color:var(--ink,#15181B);border-color:var(--rule,#D5D7D1)}
+.fg-big-stage{flex:1;position:relative;overflow:hidden;cursor:grab;touch-action:none;background:var(--sheet,#F7F7F4)}
+.fg-big-stage.dragging{cursor:grabbing}
+.fg-big-stage>.fg-big-pan{position:absolute;left:0;top:0;transform-origin:0 0}
+.fg-big-stage>.fg-big-pan svg{display:block}
+.fg-big-chart{flex:1;overflow:auto;display:flex;align-items:flex-start;justify-content:center;padding:18px}
+.fg-big-chart svg{max-width:100%;height:auto}
+`;
+  let bigCSS = false, bigClose = null;
+  function bigSheet(title, body, extra = []) {
+    if (bigClose) bigClose();
+    if (!bigCSS) { const st = document.createElement('style'); st.textContent = BIG_CSS; document.head.appendChild(st); bigCSS = true; }
+    const btn = (label, fn, tip) => { const b = document.createElement('button'); b.type = 'button'; b.textContent = label; if (tip) b.title = tip; b.onclick = fn; return b; };
+    const sheet = document.createElement('div');
+    sheet.className = 'fg-big'; sheet.setAttribute('role', 'dialog'); sheet.setAttribute('aria-modal', 'true'); sheet.setAttribute('aria-label', title);
+    const card = document.createElement('div'); card.className = 'fg-big-card';
+    const bar = document.createElement('div'); bar.className = 'fg-big-bar';
+    const t = document.createElement('span'); t.className = 't'; t.textContent = title;
+    const close = () => { sheet.remove(); window.removeEventListener('keydown', onKey, true); bigClose = null; };
+    const onKey = (e) => {
+      if (e.key === 'Escape') { e.preventDefault(); e.stopImmediatePropagation(); close(); return; }
+      for (const x of extra) if (x.key && x.key.includes(e.key)) { e.preventDefault(); x.run(); }
+    };
+    const closeBtn = btn('Close', close, 'Close (Esc)');
+    bar.append(t, ...extra.map((x) => btn(x.label, x.run, x.tip)), closeBtn);
+    card.append(bar, body);
+    sheet.append(card);
+    sheet.addEventListener('click', (e) => { if (e.target === sheet) close(); });
+    document.body.appendChild(sheet);
+    window.addEventListener('keydown', onKey, true);
+    bigClose = close;
+    requestAnimationFrame(() => closeBtn.focus({ preventScroll: true }));
+    return sheet;
+  }
+  /** A diagram, larger: dragged to move, zoomed with the wheel, a pinch or the buttons, fitted to start. */
+  async function openDiagramLarger(src, dark) {
+    const r = await diagramText(src, theme(!!dark), Math.max(760, Math.min(1300, window.innerWidth - 120)));
+    const stage = document.createElement('div'); stage.className = 'fg-big-stage';
+    const pan = document.createElement('div'); pan.className = 'fg-big-pan'; pan.innerHTML = r.svg;
+    const svg = pan.querySelector('svg');
+    if (svg) { svg.setAttribute('width', String(r.w)); svg.setAttribute('height', String(r.h)); }
+    stage.append(pan);
+    let k = 1, x = 0, y = 0;
+    const apply = () => { pan.style.transform = `translate(${x}px, ${y}px) scale(${k})`; };
+    const fit = () => { const W = stage.clientWidth, H = stage.clientHeight; k = Math.min(2, Math.max(0.1, Math.min((W - 40) / r.w, (H - 40) / r.h))); x = (W - r.w * k) / 2; y = Math.max(20, (H - r.h * k) / 2); apply(); };
+    const zoomAt = (f, cx = stage.clientWidth / 2, cy = stage.clientHeight / 2) => {
+      const nk = Math.min(6, Math.max(0.1, k * f)); x = cx - (cx - x) * (nk / k); y = cy - (cy - y) * (nk / k); k = nk; apply();
+    };
+    stage.addEventListener('wheel', (e) => { e.preventDefault(); const b = stage.getBoundingClientRect(); zoomAt(Math.exp(-e.deltaY * (e.ctrlKey ? 0.01 : 0.0025)), e.clientX - b.left, e.clientY - b.top); }, { passive: false });
+    let drag = null;
+    stage.addEventListener('pointerdown', (e) => { drag = { px: e.clientX, py: e.clientY, x, y }; stage.setPointerCapture(e.pointerId); stage.classList.add('dragging'); });
+    stage.addEventListener('pointermove', (e) => { if (!drag) return; x = drag.x + e.clientX - drag.px; y = drag.y + e.clientY - drag.py; apply(); });
+    const end = () => { drag = null; stage.classList.remove('dragging'); };
+    stage.addEventListener('pointerup', end); stage.addEventListener('pointercancel', end);
+    stage.addEventListener('dblclick', fit);
+    bigSheet((r.d && r.d.title) || 'Diagram', stage, [
+      { label: '−', tip: 'Zoom out (-)', key: ['-', '_'], run: () => zoomAt(1 / 1.25) },
+      { label: '+', tip: 'Zoom in (+)', key: ['+', '='], run: () => zoomAt(1.25) },
+      { label: 'Fit', tip: 'Fit to the window (0)', key: ['0'], run: fit },
+    ]);
+    requestAnimationFrame(fit);
+    return { stage, fit, zoomAt, state: () => ({ k, x, y }) };
+  }
+  /** A chart, larger: drawn again at the width of the window, with its own hover and zoom. */
+  async function openChartLarger(src, dark) {
+    const spec = parseJSON(src, 'chart');
+    const body = document.createElement('div'); body.className = 'fg-big-chart';
+    const title = (spec.title && (spec.title.text || spec.title)) || 'Chart';
+    bigSheet(Array.isArray(title) ? title.join(' ') : String(title), body);
+    const width = Math.max(560, Math.min(1240, window.innerWidth - 160));
+    if (isSimple(spec) && checkSimple(spec) === 'timeline') { body.innerHTML = timelineSvg(spec, theme(!!dark), width).svg; return; }
+    const holder = document.createElement('div'); body.append(holder);
+    holder._rbView = await vegaView(spec, theme(!!dark), 'svg', width, holder);
+  }
+  const darkNow = () => (window.RBVisuals && window.RBVisuals.darkTheme ? !!window.RBVisuals.darkTheme() : false);
+
   B.register('chart', {
     label: 'chart',
     async draw(src, ctx) {
@@ -1563,6 +1747,7 @@
       return box;
     },
     save: [
+      { label: 'Open larger', async run(src) { await openChartLarger(src, darkNow()); } },
       { label: 'Save SVG', async run(src) {
         const spec = parseJSON(src, 'chart');
         if (isSimple(spec) && checkSimple(spec) === 'timeline') { B.saveFile(slug(spec, 'timeline') + '.svg', 'image/svg+xml', timelineSvg(spec, paper(), 640).svg); return; }
@@ -1610,11 +1795,33 @@
       requestAnimationFrame(() => { if (box.parentElement) box.parentElement.style.justifyContent = 'flex-start'; });
       box.innerHTML = r.svg;
       const svg = box.querySelector('svg');
-      // fits the width it's in, but never shrinks below 72% (its words stay readable): wider ones scroll sideways
-      if (svg) { svg.style.maxWidth = '100%'; svg.style.height = 'auto'; svg.style.minWidth = Math.round(r.w * 0.72) + 'px'; }
+      // fits the chat's width: scaled down as far as its words stay readable (60%). A diagram wider than that is
+      // shown whole, fitted, as an overview of its shape (a sideways scroll showed a slice of it), and a click on it
+      // opens it larger, readable, to drag and zoom.
+      const room = roomWidth(), MIN = 0.6;
+      if (svg) {
+        svg.style.height = 'auto';
+        if (r.w <= room) { svg.style.maxWidth = '100%'; }
+        else { svg.style.width = '100%'; svg.style.maxWidth = room + 'px'; }
+      }
+      const scale = Math.min(1, room / r.w);
+      box.dataset.scale = scale.toFixed(2);
+      if (scale < MIN) {
+        box.dataset.overview = '1';
+        box.style.cursor = 'zoom-in';
+        box.title = 'Click to open larger';
+        box.style.position = 'relative';
+        const tag = document.createElement('div');
+        tag.textContent = 'Click to open larger';
+        tag.style.cssText = 'position:absolute;right:6px;bottom:6px;font:11.5px var(--sans,system-ui,sans-serif);padding:3px 8px;'
+          + 'border-radius:10px;background:var(--sheet,#F7F7F4);color:var(--ink-2,#61676C);border:1px solid var(--rule,#D5D7D1);pointer-events:none';
+        box.append(tag);
+        box.addEventListener('click', () => openDiagramLarger(src, !!(ctx && ctx.dark)));
+      }
       return box;
     },
     save: [
+      { label: 'Open larger', async run(src) { await openDiagramLarger(src, darkNow()); } },
       { label: 'Save SVG', async run(src) {
         const r = await diagramText(src, paper(), 900);
         B.saveFile(slug(r.d, 'diagram') + '.svg', 'image/svg+xml', r.svg);

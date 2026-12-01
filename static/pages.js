@@ -242,7 +242,15 @@
     // a spec with one broken piece still shows (what couldn't be built is listed on it), and the AI is asked to fix
     // the rest in the background: a small model's slip costs a line, not the whole page
     let later = '';
-    if (isSpec(src0)) { try { check(src0); } catch (e) { check(src0, true); later = e.message; } }
+    if (isSpec(src0)) {
+      try { check(src0); } catch (e) {
+        check(src0, true);
+        // every piece that couldn't be built goes back to the AI at once (the strict check stops at the first)
+        let all = [];
+        try { all = (window.RBSpec.parse(String(src0).trim(), { lenient: true }).issues || []); } catch { all = []; }
+        later = all.length > 1 ? `these parts couldn't be built: ${all.join('; ')}` : e.message;
+      }
+    }
     const original = later ? String(src0).trim() : check(src0);
     const wrap = el('div', { class: 'pg-wrap' });
     const err = el('div', { class: 'pg-err', hidden: true, role: 'status' });

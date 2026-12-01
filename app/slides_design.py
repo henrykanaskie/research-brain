@@ -68,6 +68,9 @@ THEME_IDS = tuple("@" + k for k in THEMES)
 
 # What a deck is for, read from its title, subtitle and first slides: the look that suits it (a talk is dark and bold,
 # a journal club warm and academic, a thesis review editorial, a group meeting clean). The user can change it.
+# what the menu says the theme was chosen for ("Minimal, chosen for a thesis review")
+_DECK_KIND_NAMES = {"paper": "a journal club", "minimal": "a thesis or committee review", "conference": "a talk",
+                    "lab": "a group meeting"}
 _DECK_KINDS = (
     ("paper", r"journal club|reading group|paper discussion|literature review"),
     ("minimal", r"thesis|dissertation|committee|qualif|prospectus|progress review|proposal defen[cs]e|defen[cs]e"),
@@ -87,6 +90,19 @@ def theme_for(outline: dict | None) -> str:
         if re.search(pat, text, re.I):
             return key
     return DEFAULT_THEME
+
+
+def theme_reason(outline: dict | None) -> str:
+    """What kind of deck theme_for saw ("a talk"), '' when nothing said and Lab is just the default."""
+    o = outline or {}
+    slides = o.get("slides") or []
+    text = " ".join(str(x) for x in [o.get("title"), o.get("subtitle"), o.get("kind"), o.get("for")] if x)
+    if slides and isinstance(slides[0], dict):
+        text += " " + " ".join(str(slides[0].get(k) or "") for k in ("title", "subtitle"))
+    for key, pat in _DECK_KINDS:
+        if re.search(pat, text, re.I):
+            return _DECK_KIND_NAMES.get(key, "")
+    return ""
 
 
 def theme_key(tid: str | None) -> str | None:
@@ -339,7 +355,39 @@ def plan(outline: dict, cite_label=None, auto_structure: bool = True) -> list[di
     if "references" not in has and len(cites) >= 2:
         out.insert(end_at, {"layout": "references", "title": "References", "bullets": cites, "src": None,
                             "auto": "references", "notes": "The sources cited in the talk."})
+    _fill_to(out, outline)
     return out
+
+
+def _fill_to(out: list[dict], outline: dict) -> None:
+    """Asked for N slides and the outline is shorter (small models stop early): the structure a talk of that length
+    has, built from what is there and never invented: an outline slide after the title, and a "Key takeaways"
+    slide before the end from each content slide's first point."""
+    try:
+        asked = int(outline.get("asked") or 0)
+    except (TypeError, ValueError):
+        return
+    if not (3 <= asked <= 60) or len(out) >= asked:
+        return
+    layouts = {p["layout"] for p in out}
+    content = [p for p in out if p["layout"] not in ("title", "section", "closing", "agenda", "references")]
+    if "agenda" not in layouts and len(content) >= 3 and len(out) < asked:
+        at = 1 if out and out[0]["layout"] == "title" else 0
+        out.insert(at, {"layout": "agenda", "title": "Outline", "bullets": [p.get("title", "") for p in content][:7],
+                        "src": None, "auto": "agenda", "notes": "What the talk covers."})
+    firsts = []
+    for p in content:
+        tops = _tops(p.get("bullets") or [])
+        if tops and tops[0][0]:
+            firsts.append(tops[0][0])
+        elif p.get("big") or p.get("value"):
+            firsts.append(f"{p.get('big') or p.get('value')}: {p.get('title', '')}".strip(": "))
+    if len(out) < asked and len(firsts) >= 3 and not any(p.get("auto") == "takeaways" for p in out):
+        end = len(out)
+        while end and out[end - 1]["layout"] in ("closing", "references"):
+            end -= 1
+        out.insert(end, {"layout": "bullets", "title": "Key takeaways", "bullets": firsts[:5], "src": None,
+                         "auto": "takeaways", "notes": "The points to remember, one per part of the talk."})
 
 
 # ---------------------------------------------------------------- drawing

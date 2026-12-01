@@ -3189,11 +3189,14 @@ CHAT_EXTRAS = (
     "```chart block and for flowcharts, pipelines, mechanisms and architectures a ```diagram block (both below): "
     "the app designs them properly. Use ```mermaid only for a sequenceDiagram, mindmap or pie (labels in double "
     "quotes, short and plain). For a custom illustration use a ```svg block (self-contained, viewBox set, no scripts "
-    "or links). Code in other languages (Python, Vega, Chart.js) is shown as code, not drawn.\n\n"
-    "If the user tells you something lasting about themselves or their "
+    "or links). Code in other languages (Python, Vega, Chart.js) is shown as code, not drawn.")
+# Memory (app/memory.py about.md): what the AI may keep about the user. Sent only when it may (_remember_allowed).
+REMEMBER_RULE = (
+    "\n\nIf the user tells you something lasting about themselves or their "
     "research that will help in later chats (their field, project, level, preferences), end the answer with "
-    "<remember>one short sentence</remember>: rarely, at most one, never personal or sensitive details and "
-    "nothing from private notes.")
+    "<remember>one short sentence</remember> written about the user (\"The user ...\"): rarely, at most one, "
+    "only about the user and never about papers, results or this conversation, never personal or sensitive "
+    "details and nothing from private notes.")
 # Voice mode (static/voice.js): the answer is heard, not read, so it's written as talk. Replaces CHAT_EXTRAS
 # (nothing to draw); keeps the remember rule.
 VOICE_EXTRAS = (
@@ -3218,7 +3221,7 @@ def _extras(body) -> str:
         tier = formats.tier_for(_ai_agent())
     except Exception:
         tier = "rich"
-    return CHAT_EXTRAS + formats.prompt(tier)
+    return CHAT_EXTRAS + (REMEMBER_RULE if _remember_allowed(tier) else "") + formats.prompt(tier)
 
 
 def _routed(question: str, context: str, extra: dict) -> str:
@@ -3356,18 +3359,53 @@ def _memory_block() -> str:
             if t else "")
 
 
-def _take_memory(text: str) -> tuple[str, list[str]]:
-    """(the answer without its <remember> tag, what was saved). Nothing is saved when memory is off or when
-    the chat could include private notes (a local model allowed to read them)."""
+# How many lines one conversation may add to memory (its key -> count, while the app runs): a model that tags
+# every answer can't fill memory from one chat.
+REMEMBER_PER_CONVERSATION = 1
+_remembered_in: dict[str, int] = {}
+
+
+def _memory_conversation(key: str, history) -> str:
+    """The key a chat's remembered lines are counted under: a chat with no history starts a new conversation."""
+    if not history:
+        _remembered_in.pop(key, None)
+    return key
+
+
+def _remember_allowed(tier: str | None = None) -> bool:
+    """Whether this chat may add to memory: memory on, and for a model on this computer (small, the one that filled
+    memory with lines about papers) only when you turned that on (Memory > About you)."""
+    try:
+        if not memory.about()["on"]:
+            return False
+        if tier is None:
+            from . import formats
+            tier = formats.tier_for(_ai_agent())
+        return tier != "lite" or bool(_paths.load_settings().get("memory_local_models"))
+    except Exception:
+        return False
+
+
+def _take_memory(text: str, thread: str | None = None) -> tuple[str, list[str]]:
+    """(the answer without its <remember> tag, what was saved). Nothing is saved when memory is off, when the
+    chat could include private notes (a local model allowed to read them), when the line isn't about the user
+    (app/memory.py about_fact_ok), when it repeats one, when memory is full, or when this conversation already
+    added one (REMEMBER_PER_CONVERSATION)."""
     found = [f.strip() for f in _REMEMBER_RE.findall(text or "") if f.strip()]
     clean = re.sub(r"\s*<remember>[\s\S]*$", "", _REMEMBER_RE.sub("\n\n", text or "")).strip()
     saved: list[str] = []
     if found:
+        key = str(thread or "")
         try:
-            if memory.about()["on"] and not privacy.local_exception(_ai_agent()):
-                saved.append(memory.add_about(found[0])["text"])
-        except memory_mod.MemoryError:
-            pass
+            if (_remember_allowed() and not privacy.local_exception(_ai_agent())
+                    and _remembered_in.get(key, 0) < REMEMBER_PER_CONVERSATION):
+                for f in found[:2]:
+                    try:
+                        saved.append(memory.add_about(f, auto=True)["text"])
+                        _remembered_in[key] = _remembered_in.get(key, 0) + 1
+                        break
+                    except memory_mod.MemoryError:
+                        continue
         except Exception as e:
             print(f"[research_brain] couldn't remember that: {e!r}")
     return clean, saved
@@ -3375,7 +3413,8 @@ def _take_memory(text: str) -> tuple[str, list[str]]:
 
 def _chat_out(text: str, extra: dict) -> dict:
     from . import formats
-    clean, saved = _take_memory(text)
+    extra = dict(extra)
+    clean, saved = _take_memory(text, extra.pop("_thread", None))
     clean = formats.promote_blocks(clean, extra.get("intent"))  # a ```json chart spec is drawn as the chart it is
     return {"answer": clean, **extra, **({"remembered": saved} if saved else {})}
 
@@ -3384,6 +3423,7 @@ def _chat_out(text: str, extra: dict) -> dict:
 def api_chat(body: ChatIn):
     images = _chat_images(body.images)
     instruction, context, extra = _chat_prompt(body)
+    extra["_thread"] = _memory_conversation(body.thread or "library", body.history)
     context = _routed(body.question, context, extra)
     if images:
         _images_ok()
@@ -4443,6 +4483,7 @@ def api_general_stream(body: GeneralIn):
     note = GENERAL_ATTACH_NOTE.format(web=" and from the web (link web sources)" if body.web else "") if attached else ""
     note += _extras(body)
     context = _routed(q, _memory_block() + context, extra)
+    extra["_thread"] = _memory_conversation("general", body.history)
     conv = _conv_status("general", body.history, note + context, q)
     if conv["over_hard"] and body.history and not body.long_ok:  # app/compaction.py: never silently past what the AI holds
         return _compact_required(conv)
@@ -4480,7 +4521,7 @@ def api_general_stream(body: GeneralIn):
                 else:
                     yield ": keep-alive\n\n"
             privacy.log_reply(agent, sum(len(p) for p in parts), "general-web")  # AI usage: what came back
-            answer, saved = _take_memory("".join(parts).strip())
+            answer, saved = _take_memory("".join(parts).strip(), "general")
             if saved:
                 extra["remembered"] = saved
             papers = None
@@ -4510,6 +4551,7 @@ def api_chat_stream(body: ChatIn):
             instruction, context, extra = _chat_prompt(body)
     else:
         instruction, context, extra = _chat_prompt(body)
+    extra["_thread"] = _memory_conversation(body.thread or "library", body.history)
     context = _routed(body.question, context, extra)
     conv = _conv_status(body.thread, body.history, instruction + context, body.question)
     if conv["over_hard"] and body.history and not body.long_ok:  # earlier conversation would be left out: ask
@@ -6120,7 +6162,15 @@ class AboutOn(BaseModel):
 
 @app.get("/api/memory/about")
 def api_memory_about():
-    return memory.about()
+    return {**memory.about(), "local_models": bool(_paths.load_settings().get("memory_local_models"))}
+
+
+@app.put("/api/memory/about-local")
+def api_memory_about_local(body: AboutOn):
+    """Whether models running on this computer may add to memory (off by default: small models remembered facts
+    about papers, not about you)."""
+    _paths.save_settings({"memory_local_models": bool(body.on)})
+    return api_memory_about()
 
 
 @app.post("/api/memory/about", status_code=201)

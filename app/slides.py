@@ -320,6 +320,15 @@ def normalize(src) -> tuple[dict, list[str]]:
     t = data.get("template")
     if isinstance(t, str) and re.fullmatch(r"@?[A-Za-z0-9_-]{1,64}", t):  # "@lab": a built-in theme
         outline["template"] = t
+    try:  # how many slides the question asked for (the page reads it from the question), and whether the AI was
+        # already asked once for the missing ones (app/slides_design.py _fill_to, static/slides.js expandOnce)
+        n = int(data.get("asked") or 0)
+        if 3 <= n <= 60:
+            outline["asked"] = n
+    except (TypeError, ValueError):
+        pass
+    if data.get("expanded") is True:
+        outline["expanded"] = True
     return outline, warnings
 
 
@@ -1290,7 +1299,9 @@ def preview(outline: dict, tid: str = "", figures: int = 0, aspects: list | None
     if mode == "theme":
         info = D.theme_info(which)
         key = want if D.theme_key(want) else ""
-        th = {"mode": "theme", "template": key, "name": info["name"], "aspect": 16 / 9, "theme": info}
+        th = {"mode": "theme", "template": key, "name": info["name"], "aspect": 16 / 9, "theme": info,
+              # chosen by the app (no theme picked, no default template): the menu says which and why
+              "auto": not want and not default_id(), "why": D.theme_reason(outline) if not want else ""}
         prims = D.render_deck(planned, which, label, have, fig_aspect=_aspect_from(aspects or []))
     else:
         th = {**theme(which), "mode": "template"}
@@ -1299,7 +1310,12 @@ def preview(outline: dict, tid: str = "", figures: int = 0, aspects: list | None
                               content_top=tb["y"] + tb["h"] + 0.03, only=D.NEW_DRAWN)
     for p in planned:
         p.pop("notes_auto", None)
-    return {"theme": th, "planned": planned, "prims": prims, "themes": theme_choices()}
+    try:  # a model running on this computer: the page asks it once for the slides a short outline is missing
+        from . import agents as _agents, formats as _formats
+        lite = _formats.tier_for(_agents.active()) == "lite"
+    except Exception:
+        lite = False
+    return {"theme": th, "planned": planned, "prims": prims, "themes": theme_choices(), "lite": lite}
 
 
 @router.post("/api/slides/preview")

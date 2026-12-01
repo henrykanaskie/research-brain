@@ -53,6 +53,8 @@
   .mm-summary li { margin: 3px 0; }
   .btn-danger-text { color: var(--red); }
   .mm-about { margin-top: 32px; max-width: 760px; }
+  .mm-ab-full { font: 13px/1.45 var(--sans); color: var(--ochre, #A9761F); margin: 6px 0; }
+  .mm-ab-local { display: flex; gap: 8px; align-items: center; margin-top: 12px; font: 13px var(--sans); color: var(--ink-2); }
   .mm-ab-head { display: flex; align-items: baseline; gap: 16px; }
   .mm-ab-sw { font-size: 12.5px; color: var(--ink-2); display: inline-flex; gap: 6px; align-items: center; }
   .mm-ab-list { list-style: none; margin: 0 0 10px; padding: 0; }
@@ -102,12 +104,20 @@
       e.preventDefault();
       try { await api('POST', '/api/memory/about', { text: add.value }); add.value = ''; load(); } catch (err) { toastErr(err, "Couldn't add it"); }
     });
+    // models on this computer (small) add to memory only when you allow it: one filled it with lines about papers
+    const loc = h('input', { type: 'checkbox', 'aria-label': 'Let AI models on this computer add to memory' });
+    loc.checked = !!about.local_models;
+    loc.onchange = async () => { try { about = await api('PUT', '/api/memory/about-local', { on: loc.checked }); paint(); } catch (e) { toastErr(e, "Couldn't change that"); } };
+    const max = about.max || 20;
+    const full = about.full ? h('p', { class: 'mm-ab-full', text: `Memory is full (${max} lines), so chats can't add more. Delete a line you no longer need; the oldest are at the bottom.` }) : null;
     return h('section', { class: 'mm-sec mm-about' },
       h('div', { class: 'mm-ab-head' }, h('h2', { text: `About you${items.length ? ` (${items.length})` : ''}` }),
         h('label', { class: 'mm-ab-sw' }, sw, ' Use in chats')),
-      h('p', { class: 'sub', text: `What ${RB.aiName()} remembers about you and your research across conversations. It adds a short line when you tell it something lasting (never private notes or personal details); every chat gets this list, kept to ${20} short lines. Edit, delete or add your own.` }),
+      h('p', { class: 'sub', text: `What ${RB.aiName()} remembers about you and your research across conversations. It adds a short line when you tell it something lasting about yourself (at most one per conversation; never facts about papers, private notes or personal details); every chat gets this list, kept to ${max} short lines. Edit, delete or add your own.` }),
+      full,
       items.length ? h('ul', { class: 'mm-ab-list' }, items.slice().reverse().map(row)) : h('div', { class: 'mm-empty', text: 'Nothing yet.' }),
-      add);
+      add,
+      h('label', { class: 'mm-ab-local' }, loc, ' Let AI models running on this computer (Ollama, LM Studio) add to memory too'));
   }
 
   function open() {

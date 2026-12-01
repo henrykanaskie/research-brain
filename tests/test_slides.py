@@ -466,3 +466,22 @@ def test_the_deck_kind_picks_a_theme_and_the_bold_compositions_reach_the_file(tm
     prs = Presentation(_io.BytesIO(data))
     xml = "".join(sh._element.xml for s in prs.slides for sh in s.shapes)
     assert "a:gradFill" in xml and "a:alpha" in xml
+
+
+def test_a_short_outline_gets_the_structure_its_asked_length_has():
+    """Asked for 10 slides with three (small models stop early): an outline after the title and key takeaways
+    before the end, from the slides' own first points; nothing when the deck already has its length."""
+    from app import slides as S, slides_design as D
+    o, _ = S.normalize({"title": "Breathing mode", "asked": 10, "slides": [
+        {"layout": "bullets", "title": "Background", "bullets": ["Hall thrusters oscillate", "x"]},
+        {"layout": "bullets", "title": "Method", "bullets": ["PIC runs", "y"]},
+        {"layout": "bullets", "title": "Results", "bullets": ["30 percent quieter", "z"]}]})
+    assert o["asked"] == 10
+    kinds = [p.get("auto") or p["layout"] for p in D.plan(o)]
+    assert kinds[:2] == ["title", "agenda"] and "takeaways" in kinds and kinds[-1] == "closing"
+    take = next(p for p in D.plan(o) if p.get("auto") == "takeaways")
+    assert take["bullets"][:2] == ["Hall thrusters oscillate", "PIC runs"]
+    o.pop("asked")
+    assert "takeaways" not in [p.get("auto") for p in D.plan(o)]
+    assert D.theme_reason({"title": "Journal club: magnetic nozzles"}) == "a journal club"
+    assert D.theme_reason({"title": "Untitled"}) == ""

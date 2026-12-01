@@ -29,7 +29,11 @@ function out(kind, text) {
   send({ type: kind, text });
 }
 
-self.rbPost = (kind, data) => { send(kind === 'image' ? { type: 'image', png: String(data) } : { type: kind, table: JSON.parse(String(data)) }); };
+self.rbPost = (kind, data) => {
+  if (kind === 'image') send({ type: 'image', png: String(data) });
+  else if (kind === 'warnings') send({ type: 'warnings', list: JSON.parse(String(data)) });
+  else send({ type: kind, table: JSON.parse(String(data)) });
+};
 
 const HELPERS = `
 import sys, json, base64, io, traceback, ast
@@ -80,22 +84,45 @@ def _rb_table(value):
     })
 
 def _rb_trim(exc):
-    # the traceback from the user's own code only (not the machinery that ran it)
+    # the traceback from the user's own code only (not the machinery that ran it). A syntax error never runs a line
+    # of it: just the line, a caret under the mistake and the message (it used to be a page of Pyodide internals)
+    if isinstance(exc, SyntaxError):
+        return "".join(traceback.format_exception_only(type(exc), exc))
     tb = exc.__traceback__
     while tb is not None and tb.tb_frame.f_code.co_filename != "<code>":
         tb = tb.tb_next
-    return "".join(traceback.format_exception(type(exc), exc, tb or exc.__traceback__))
+    if tb is None:  # raised before any line of the user's code ran
+        return "".join(traceback.format_exception_only(type(exc), exc))
+    return "".join(traceback.format_exception(type(exc), exc, tb))
+
+def _rb_warnings(caught):
+    # warnings from the libraries (deprecations and the like), told apart from the output: shown on request
+    seen, out = set(), []
+    for w in caught:
+        line = f"{w.category.__name__}: {w.message}"
+        if line in seen:
+            continue
+        seen.add(line)
+        out.append(line[:400])
+    if out:
+        from js import rbPost
+        rbPost("warnings", json.dumps(out[:30]))
 
 async def _rb_run(code):
     from pyodide.code import eval_code_async
+    import warnings
     ns = {"__name__": "__main__"}
     _rb_prepare(code)
-    try:
-        value = await eval_code_async(code, ns, filename="<code>")
-    except BaseException as exc:
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        try:
+            value = await eval_code_async(code, ns, filename="<code>")
+        except BaseException as exc:
+            _rb_flush_figures()
+            _rb_warnings(caught)
+            return json.dumps({"ok": False, "error": _rb_trim(exc)})
         _rb_flush_figures()
-        return json.dumps({"ok": False, "error": _rb_trim(exc)})
-    _rb_flush_figures()
+    _rb_warnings(caught)
     table = _rb_table(value)
     if table is not None:
         from js import rbPost

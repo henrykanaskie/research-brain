@@ -205,3 +205,34 @@ def test_a_failing_run_can_be_sent_to_the_ai_to_fix(chat):
     asked = page.evaluate("[...window.__rb.S.chat].reverse().find((m) => m.role === 'user').content")
     assert "return 1 / 0" in asked and "please fix it" in asked.lower()
     page.wait_for_function("() => !window.__rb.S.chatBusy", timeout=30_000)
+
+
+WARNS = """import warnings
+warnings.warn("this API is deprecated", DeprecationWarning)
+warnings.warn("this API is deprecated", DeprecationWarning)
+print("result 42")"""
+SYNTAX = """x = 1
+y = (x +
+print(y"""
+
+
+@needs_pyodide
+def test_library_warnings_are_folded_away_and_syntax_errors_point_at_the_line(chat):
+    """Deprecation warnings don't bury the output (counted, shown on request), and a syntax error is the line with
+    a caret, not a page of Pyodide internals."""
+    page = chat
+    _answer(page, WARNS, SYNTAX)
+    page.locator("#chat-log .code-run").nth(0).click()
+    _wait_done(page, 1)
+    out = _out(page, 0)
+    expect(out).to_contain_text("result 42")
+    btn = out.locator(".rc-warn-btn")
+    expect(btn).to_have_text("Show warnings (1)")  # the same warning twice is one line
+    assert "DeprecationWarning" not in out.locator("pre:visible").all_inner_texts().__str__()
+    btn.click()
+    expect(out.locator(".rc-warn")).to_contain_text("DeprecationWarning: this API is deprecated")
+    page.locator("#chat-log .code-run").nth(1).click()
+    _wait_done(page, 2)
+    err = _out(page, 1).inner_text()
+    assert "SyntaxError" in err and 'File "<code>"' in err and "^" in err, err
+    assert "_pyodide" not in err and "eval_code" not in err, err

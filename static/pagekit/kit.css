@@ -205,3 +205,10 @@
   radial-gradient(90% 120% at 100% 100%, color-mix(in oklab, var(--kit-accent2, var(--kit-accent)) 10%, transparent), transparent 55%); }
 /* sections arrive gently as the page opens */
 :where(.card, .stat, rb-stat, .hero) { animation: kit-rise .5s var(--kit-ease, ease-out) both; }
+
+/* what the app filled in or couldn't build in a page made from a spec: one quiet line, details folded (spec.js) */
+:where(.quiet-note) { margin: var(--s4) 0 0; font-size: 0.85em; color: var(--kit-muted, #6b7280); }
+:where(.quiet-note) summary { cursor: pointer; list-style: none; }
+:where(.quiet-note) summary::-webkit-details-marker { display: none; }
+:where(.quiet-note) summary::before { content: "\24D8"; margin-right: 0.4em; opacity: 0.7; }
+:where(.quiet-note) ul { margin: var(--s2) 0 0; padding-left: 1.2em; }

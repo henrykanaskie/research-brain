@@ -83,8 +83,10 @@ def run_server(vault, *, env: dict | None = None, app: str = "app.server:app", c
     full_env = dict(os.environ)
     if offline:
         full_env.update(OFFLINE_ENV)
+    # its own app data folder (templates, plan usage, voice, Python), named after the vault: test vaults share a
+    # parent folder, so one "rb-data" beside them let a template uploaded in one test module change another's
     full_env.update({"RB_VAULT": str(vault), "RB_FAKE_CLAUDE": "1", "RB_EMBEDDER": "tfidf", "RB_PORT": str(port),
-                     "RB_UI_RESTORE": "0", "RB_DATA_DIR": str(vault.parent / "rb-data")})
+                     "RB_UI_RESTORE": "0", "RB_DATA_DIR": str(vault.parent / f"rb-data-{vault.name}")})
     full_env.update(env or {})
     log = open(log_path, "w", encoding="utf-8")
     if os.name == "nt":  # Windows can't hand a socket to a child: let it bind the (just freed) port itself

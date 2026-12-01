@@ -285,7 +285,9 @@ def test_a_spec_with_a_broken_piece_still_shows_and_the_ai_is_asked_to_fix_it(pa
     f = _frame(page)
     expect(f.locator("h1")).to_have_text("Sheath")
     expect(f.locator("rb-stat")).to_have_count(1)  # the good result, not the broken one
-    expect(f.locator(".callout.warn")).to_contain_text('"zz"')
+    note = f.locator("details.quiet-note")  # one quiet line, the details folded away (not a list of parser errors)
+    expect(note.locator("summary")).to_contain_text("couldn't be built")
+    expect(note).to_contain_text('"zz"')
     expect(f.locator("rb-eq .katex")).to_have_count(1)
     page.wait_for_function("() => true")
     for _ in range(50):

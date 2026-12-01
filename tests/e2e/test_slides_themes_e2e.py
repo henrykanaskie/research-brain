@@ -94,3 +94,32 @@ def test_built_in_themes_preview_is_the_file(engine, server, tmp_path):
     assert sum(1 for sh in prs.slides[3].shapes if sh.__class__.__name__ == "Picture") == 1
     assert not errors, errors
     ctx.close()
+
+
+def test_the_menu_names_the_theme_the_app_chose_and_a_short_deck_is_filled_out(engine, server):
+    """No theme picked: the menu says which theme these slides use and why ("Minimal, chosen for a thesis or
+    committee review"), not a default they don't use; asked for 10 slides with three, the app adds the structure a
+    talk that long has (an outline, key takeaways), from what is there."""
+    ctx = engine.new_context(viewport={"width": 1400, "height": 1000}, service_workers="block")
+    page = ctx.new_page()
+    page.goto(server["base"] + "/")
+    page.wait_for_function("window.__rb && window.__rb.S && window.RBBlocks && window.RBBlocks.get('slides')")
+    o = {"title": "Thesis progress review", "slides": [
+        {"layout": "bullets", "title": "Background", "bullets": ["Hall thrusters oscillate near 20 kHz", "Erosion limits life"]},
+        {"layout": "bullets", "title": "Method", "bullets": ["4,000 PIC runs", "A neural surrogate"]},
+        {"layout": "bullets", "title": "Results", "bullets": ["Oscillation 30 percent lower", "Same thrust"]}]}
+    answer = f"```slides\n{json.dumps(o, indent=2)}\n```\n"
+    page.evaluate("document.querySelector('#btn-chat').click()")
+    page.evaluate("""(a) => { const rb = window.__rb;
+      rb.S.chat = [{ role: 'user', content: 'Make a 10-slide thesis progress review' }, { role: 'assistant', content: a, sources: [], passages: [] }];
+      rb.renderChat(); }""", answer)
+    box = page.locator("#chat-log .msg.assistant .md-visual-slides")
+    first = box.locator(".sl-bar select option").first
+    if page.evaluate("() => { const d = window.__rbSlidesDefault; return !!d; }"):
+        pytest.skip("this server holds a default template")
+    expect(first).to_contain_text("chosen for a thesis or committee review")
+    titles = box.locator(".sl-th")
+    expect(titles).to_have_count(7)  # title, outline, the three, key takeaways, closing
+    expect(box).to_contain_text("Key takeaways")  # retried: the deck may still be redrawing
+    expect(box).to_contain_text("Outline")
+    ctx.close()

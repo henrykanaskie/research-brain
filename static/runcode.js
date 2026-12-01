@@ -94,6 +94,14 @@
     if (last && last.classList.contains('rc-' + kind)) { last.textContent += text; return; }
     run.out.append(h('pre', { class: 'rc-' + kind, text }));
   }
+  /** Warnings from the libraries (deprecations and the like): counted, shown only on request, so the output is
+   *  the user's own. */
+  function warningsNote(list) {
+    const pre = h('pre', { class: 'rc-err rc-warn', hidden: true, text: list.join('\n') });
+    const btn = h('button', { type: 'button', class: 'btn btn-text btn-sm rc-warn-btn', text: `Show warnings (${list.length})`,
+      onclick: () => { pre.hidden = !pre.hidden; btn.textContent = pre.hidden ? `Show warnings (${list.length})` : 'Hide warnings'; } });
+    return h('div', { class: 'rc-warnings' }, btn, pre);
+  }
   function table(t) {
     const head = h('tr', {}, h('th', {}), t.columns.map((c) => h('th', { text: c })));
     const rows = t.rows.map((r, i) => h('tr', {}, h('th', { text: t.index[i] }), r.map((v) => h('td', { text: v }))));
@@ -116,6 +124,7 @@
     else if (d.type === 'image' && /^[A-Za-z0-9+/=]+$/.test(d.png || '')) run.out.append(image(d.png));
     else if (d.type === 'table' && d.table && Array.isArray(d.table.rows)) run.out.append(table(d.table));
     else if (d.type === 'value') run.out.append(h('pre', { class: 'rc-value', text: d.text }));
+    else if (d.type === 'warnings' && Array.isArray(d.list) && d.list.length) run.out.append(warningsNote(d.list));
     else if (d.type === 'done') finish(run, d.ok, d.error, true);
     else if (d.type === 'fatal') { killSandbox(); finish(run, false, d.text); }
   }

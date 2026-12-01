@@ -33,7 +33,35 @@ CASES = [
     ("Explain the architecture of a Hall thruster", None),
     ("How does it compare with Kr?", None),
     ("Answer in prose, don't make a chart: how big is the effect?", None),
+    # the judge's misses (round 3): a protocol laid out visually is a diagram, an explorer with a toggle a page, a
+    # test with a plot is Python (the plot comes with the analysis)
+    ("Can you lay out our qPCR protocol visually: RNA extraction, DNase treatment, a quality check (if RIN is below 7 "
+     "we redo the extraction), cDNA synthesis, qPCR in triplicate, then delta-delta-Ct analysis.", "diagram"),
+    ("Here is monthly CO2 at Mauna Loa for three years: 410.2, 411.1, 412.0, 413.3. Build me a little explorer where I "
+     "can toggle the seasonal cycle on and off and see the long-term trend and the growth rate.", "page"),
+    ("Reaction times in ms, control: 412, 398, 441, 405; treatment: 371, 380, 362, 390. Is the difference "
+     "significant? Run the right test, show me the result and a plot.", "python"),
+    # requests without the usual verbs, and approval that isn't a new request
+    ("Draft slides for my qualifying exam on plasma diagnostics.", "slides"),
+    ("Bootstrap a 95% interval for the median of: 12, 15, 9, 22, 18, 14, 11.", "python"),
+    ("I'd love to be able to drag a point and see the Bezier curve update.", "page"),
+    ("Show the lifecycle of a malaria parasite between mosquito and human.", "diagram"),
+    ("Thanks, that diagram is perfect.", None),
+    ("That flowchart works, thanks.", None),
+    ("Is the protocol in this paper reproducible?", None),
 ]
+
+
+def test_two_formats_that_fit_about_equally_are_both_named():
+    """A request a chart or a page could answer gets a hint naming both, so the model picks rather than being
+    pushed into the wrong one."""
+    from app import intent
+    q = "Visualize how these values change over time and let me adjust the smoothing window: 3, 5, 4, 6, 8, 7."
+    d = intent.detect(q)
+    assert d and d.get("alt") and {d["kind"], d["alt"]} == {"page", "chart"}, d
+    rich, lite = intent.hint(q, "rich", d), intent.hint(q, "lite", d)
+    assert "```page" in rich and "```chart" in rich
+    assert "```page" in lite and "```chart" in lite and "Choose the one" in lite
 
 
 @pytest.mark.parametrize("q,kind", CASES)

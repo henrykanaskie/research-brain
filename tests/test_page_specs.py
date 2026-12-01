@@ -1,0 +1,95 @@
+"""Page specs written by small models still build (static/pagekit/spec.js), run in Node.
+
+Each case is what llama3.1:8b actually wrote for a researcher's request: Greek letters as names (λ, π), hex() and
+rgb() for a colour, sin^2(x), a result called as a function of time (S(t)), a chart over a slider with no range, an
+amplitude it never defined, and an SIR epidemic whose own equations didn't hold together (or with no simulation at
+all). The app fills what it safely can, says so in a quiet note, and uses the standard equations for models it knows.
+"""
+from __future__ import annotations
+
+import json
+import shutil
+import subprocess
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[1]
+NODE = shutil.which("node")
+pytestmark = pytest.mark.skipif(not NODE, reason="node is not installed")
+
+RUN = r"""
+global.window = global; global.self = global;
+require(process.argv[1]);
+const spec = JSON.parse(require('fs').readFileSync(0, 'utf8'));
+let strict = '';
+try { window.RBSpec.parse(JSON.stringify(spec)); } catch (e) { strict = e.message; }
+const s = window.RBSpec.parse(JSON.stringify(spec), { lenient: true });
+const vals = {}; s.params.forEach((p) => { vals[p.id] = p.value; }); Object.assign(vals, s.constants);
+const outs = {}; s.outputs.forEach((o) => { outs[o.id] = o.fn(vals); vals[o.id] = outs[o.id]; });
+let sim = null;
+if (s.simulate) {
+  const m = s.simulate, y0 = m.init.map((f) => f(vals)), T = m.tEnd(vals);
+  let st = Object.assign({}, vals), y = y0.slice(), dt = T / 4000, peak = 0;
+  for (let i = 0; i < 4000; i++) { st.t = i * dt; m.vars.forEach((k, j) => { st[k] = y[j]; });
+    const d = m.deriv.map((g) => g(st)); y = y.map((q, j) => q + dt * d[j]); peak = Math.max(peak, y[1]); }
+  sim = { vars: m.vars, start: y0, end: y, peak };
+}
+process.stdout.write(JSON.stringify({ strict, outs, sim, notes: s.notes, issues: s.issues, charts: s.charts.length }));
+"""
+
+
+def build(spec: dict) -> dict:
+    out = subprocess.run([NODE, "-e", RUN, str(ROOT / "static/pagekit/spec.js")], input=json.dumps(spec),
+                         capture_output=True, text=True, timeout=30)
+    assert out.returncode == 0, out.stderr
+    return json.loads(out.stdout)
+
+
+def test_greek_names_hex_and_an_undefined_amplitude():
+    r = build({"title": "Thin-film interference",
+               "params": [{"id": "n", "min": 1, "max": 2.5, "value": 1.5}, {"id": "d", "min": 0.1, "max": 10, "value": 1},
+                          {"id": "λ", "min": 400, "max": 800, "value": 550}],
+               "outputs": [{"id": "I", "expr": "2*A*cos(2*π*d/λ)"}, {"id": "color", "expr": "hex(255*I)"}],
+               "charts": [{"title": "I", "x": {"id": "λ", "from": 400, "to": 800}, "series": [{"label": "I", "expr": "I"}]}]})
+    assert r["issues"] == [] and r["charts"] == 1
+    assert abs(r["outs"]["I"] - 2 * __import__("math").cos(2 * 3.141592653589793 * 1 / 550)) < 1e-9
+    assert any('"A"' in n and "taken as 1" in n for n in r["notes"])
+
+
+def test_textbook_powers_rgb_and_a_chart_over_a_slider_without_a_range():
+    r = build({"title": "Film", "params": [{"id": "x", "min": 0, "max": 1000, "value": 500}],
+               "outputs": [{"id": "I", "expr": "sin^2(pi*x/1000)"}, {"id": "c", "expr": "rgb(255*I, 0, 0)"}],
+               "charts": [{"title": "I", "x": {"id": "x"}, "series": [{"label": "I", "expr": "sin^2(pi*x/1000)"}]}]})
+    assert r["issues"] == [] and r["charts"] == 1
+    assert abs(r["outs"]["I"] - 1.0) < 1e-9 and r["outs"]["c"] == 255
+
+
+def test_an_sir_page_whose_equations_dont_hold_gets_the_standard_ones():
+    r = build({"title": "SIR Epidemic", "params": [{"id": "R0", "min": 1, "max": 5, "value": 3}, {"id": "v", "min": 0, "max": 1, "value": 0.2}],
+               "outputs": [{"id": "S", "expr": "init*(1-v)"}, {"id": "I", "expr": "init*(1-v)"}],
+               "charts": [{"title": "Population", "x": {"id": "t", "from": 0, "to": 100}, "series": [{"label": "S", "expr": "S(t)"}, {"label": "I", "expr": "I(t)"}]}],
+               "simulate": {"init": {"R0": 3, "v": 0.2, "init": 10000, "N": 1000000, "gamma": 0.1},
+                            "deriv": {"t": "0", "S": "init*(1-v)", "I": "0", "R": "0"}, "t": {"to": 160}}})
+    assert r["issues"] == [] and r["sim"]["vars"] == ["S", "I", "R"]
+    assert any("standard SIR" in n for n in r["notes"])
+    assert abs(r["outs"]["R_eff"] - 2.4) < 1e-9 and abs(r["outs"]["herd"] - 200 / 3) < 1e-6
+    start, peak = r["sim"]["start"], r["sim"]["peak"]
+    assert peak > start[1] * 50  # R_eff 2.4: an outbreak, not the flat line the model's equations gave
+    assert "S" not in r["outs"]  # its made-up S and I results are gone: the simulation shows them
+
+
+def test_sir_written_as_formulas_with_no_simulation_is_simulated_in_fractions():
+    r = build({"title": "SIR Epidemic", "params": [{"id": "R0", "min": 0, "max": 10, "value": 1.5}, {"id": "vacc", "min": 0, "max": 1, "value": 0.5}],
+               "outputs": [{"id": "S", "expr": "N - I - R"}, {"id": "I", "expr": "I0*e^(R0*(t-t0)/N)"}, {"id": "R", "expr": "R0*t"}],
+               "simulate": {"init": {"I0": 10}, "t": {"to": 100}}})
+    assert r["issues"] == [] and r["sim"]["vars"] == ["S", "I", "R"]
+    assert all(0 <= x <= 1 for x in r["sim"]["start"])  # fractions of the population, never a negative S
+    assert r["outs"]["R_eff"] == 0.75
+
+
+def test_a_working_simulation_is_left_alone():
+    r = build({"title": "SIR epidemic", "params": [{"id": "beta", "min": 0, "max": 1, "value": 0.3}, {"id": "gamma", "min": 0, "max": 1, "value": 0.1}],
+               "simulate": {"init": {"S": 0.99, "I": 0.01, "R": 0}, "deriv": {"S": "-beta*S*I", "I": "beta*S*I-gamma*I", "R": "gamma*I"},
+                            "t": {"to": 100}}})
+    assert r["notes"] == [] and r["issues"] == [] and r["strict"] == ""

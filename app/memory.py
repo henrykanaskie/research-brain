@@ -64,6 +64,64 @@ class MemoryError(ValueError):
     """A rejected memory write; the message says why, in plain words."""
 
 
+# ---- what counts as a fact about you (the AI's <remember> lines are checked before they are kept)
+# A small local model once kept eight lines in one chat, most of them about papers and physics ("The breathing mode
+# oscillates at 20 kHz"), and they then came back in every answer. Memory is for the person: their field, project,
+# level, preferences. A line has to be about them, short, and not a statement about the subject matter.
+_ABOUT_SUBJECT_RE = re.compile(
+    r"\b(the user|user|users|you|your|yourself|i|i'm|im|i've|my|me|they|their|them|he|his|she|her|"
+    r"the student|student|the researcher|researcher|phd|postdoc|grad(uate)? student|undergrad(uate)?|professor|"
+    r"postgraduate)\b", re.I)
+# a line without a subject that starts with what you do or like ("Prefers derivations step by step") is about you
+_ABOUT_IMPLICIT_RE = re.compile(r"^(prefers?|likes?|wants?|works? on|is working on|studies|is studying|uses|writes|reads|"
+                                r"is (a|an|in)|has|needs|plans|focuses|researches|teaches)\b", re.I)
+_ABOUT_TOPIC_HINTS_RE = re.compile(
+    r"\b(works? on|working on|studies|studying|researches|researching|research(es)? (on|into)|field|thesis|"
+    r"dissertation|project|lab|group|advisor|supervisor|year|level|background|prefers?|likes?|wants?|"
+    r"interested in|interest in|focus(es|ing)? on|is (a|an)|uses|writes? in|reads?|teaches|course|degree|"
+    r"beginner|expert|familiar|new to|plans? to|deadline|defen[cs]e|qualifying)\b", re.I)
+# about the material, not the person: a paper, a citation, a measured number with units, the chat itself
+_ABOUT_NOT_RE = re.compile(
+    r"(\[\[|\]\]|\bthis (paper|study|answer|conversation|chat|question)\b|\bthe (paper|study|authors?)\b|"
+    r"\b(et al\.?|doi|arxiv)\b|\b\d+(\.\d+)?\s?(k?hz|mhz|ghz|ev|kev|mev|v|kv|w|kw|mw|a|ma|t|mt|k|pa|"
+    r"torr|nm|um|mm|cm|m/s|km/s|kg|g|mg|s|ms|us|ns|%)\b|\b(we|our) (found|show|measured)\b)", re.I)
+
+
+def about_fact_ok(text: str) -> str:
+    """'' when `text` is a fact worth keeping about the user, else why not (plain words)."""
+    t = " ".join(str(text or "").split())
+    if len(t) < 12:
+        return "too short to be useful"
+    if len(t) > ABOUT_TEXT_MAX:
+        return "too long: memory keeps one short line"
+    if t.count(".") > 2 or t.count("\n") or len(re.findall(r"[;:]", t)) > 2:
+        return "more than one fact"
+    if _ABOUT_NOT_RE.search(t):
+        return "about the material, not about you"
+    if not (_ABOUT_SUBJECT_RE.search(t) or _ABOUT_IMPLICIT_RE.match(t)):
+        return "not about you"
+    if not _ABOUT_TOPIC_HINTS_RE.search(t):
+        return "not something lasting about you (your field, project, level or preferences)"
+    return ""
+
+
+def _similar(a: str, b: str) -> bool:
+    """Near duplicates: most of the meaningful words are the same."""
+    stop = {"the", "a", "an", "is", "are", "and", "of", "in", "on", "to", "for", "user", "they", "their", "with",
+            "who", "that", "which", "also", "very"}
+
+    def stem(w: str) -> str:  # "working", "works" and "worked" are one word here
+        for suf in ("ing", "ed", "es", "s"):
+            if len(w) > len(suf) + 2 and w.endswith(suf):
+                return w[: -len(suf)]
+        return w
+    wa = {stem(w) for w in _norm(a).split() if w not in stop}
+    wb = {stem(w) for w in _norm(b).split() if w not in stop}
+    if not wa or not wb:
+        return False
+    return len(wa & wb) / len(wa | wb) >= 0.6
+
+
 # ---------------------------------------------------------------- validation (remember)
 _FENCE_RE = re.compile(r"```|~~~")
 _CODE_LINE_RE = re.compile(
@@ -354,15 +412,21 @@ class Memory:
             m = _ABOUT_LINE_RE.match(line.strip())
             if m:
                 items.append({"id": m.group(1), "date": m.group(2), "text": m.group(3).strip()})
-        return {"on": "<!-- off -->" not in raw, "items": items}
+        return {"on": "<!-- off -->" not in raw, "items": items, "max": ABOUT_MAX, "full": len(items) >= ABOUT_MAX}
 
     def _write_about(self, on: bool, items: list[dict]) -> None:
         body = ABOUT_HEAD + ("" if on else "<!-- off -->\n") + "\n" + "".join(
             f"- [{i['id']}] {i['date']} {i['text']}\n" for i in items)
         self._write("about.md", body)
 
-    def add_about(self, text: str) -> dict:
+    def add_about(self, text: str, auto: bool = False) -> dict:
+        """Remember a line about you. auto=True: an AI's <remember> line, checked first (about_fact_ok), never a
+        near duplicate, and never pushing an older line out: when memory is full it waits for you to prune."""
         clean = " ".join(check_text(text).split())
+        if auto:
+            why = about_fact_ok(clean)
+            if why:
+                raise MemoryError(why)
         if len(clean) > ABOUT_TEXT_MAX:
             clean = clean[:ABOUT_TEXT_MAX].rsplit(" ", 1)[0] + "…"
         try:  # nothing copied from a private note goes into memory, which goes to the AI
@@ -375,8 +439,10 @@ class Memory:
             pass
         with self._locked():
             a = self.about()
-            if any(_norm(i["text"]) == _norm(clean) for i in a["items"]):
+            if any(_norm(i["text"]) == _norm(clean) or (auto and _similar(i["text"], clean)) for i in a["items"]):
                 raise MemoryError("already remembered")
+            if auto and len(a["items"]) >= ABOUT_MAX:
+                raise MemoryError("memory is full: remove a line in Memory to let chats remember more")
             item = {"id": "a-" + secrets.token_hex(5), "date": dt.date.today().isoformat(), "text": clean}
             items = (a["items"] + [item])[-ABOUT_MAX:]
             self._write_about(a["on"], items)

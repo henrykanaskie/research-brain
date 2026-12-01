@@ -17,11 +17,30 @@
     log2: Math.log2, sqrt: Math.sqrt, cbrt: Math.cbrt, abs: Math.abs, min: Math.min, max: Math.max, pow: Math.pow,
     floor: Math.floor, ceil: Math.ceil, round: Math.round, sign: Math.sign, hypot: Math.hypot,
     clamp: function (x, a, b) { return Math.min(b, Math.max(a, x)); },
+    // what small models reach for (a page used hex(255*I) for a colour, and lost its whole result)
+    hex: function (x) { return Math.max(0, Math.min(255, Math.round(x))); },
+    rgb: function (r) { return Math.max(0, Math.min(255, Math.round(r))); },  // a colour as a number: its first channel
+    lerp: function (a, b, t) { return a + (b - a) * t; }, mix: function (a, b, t) { return a + (b - a) * t; },
+    mean: function () { var a = [].slice.call(arguments); return a.length ? a.reduce(function (s, x) { return s + x; }, 0) / a.length : NaN; },
+    avg: function () { var a = [].slice.call(arguments); return a.length ? a.reduce(function (s, x) { return s + x; }, 0) / a.length : NaN; },
+    sum: function () { return [].slice.call(arguments).reduce(function (s, x) { return s + x; }, 0); },
+    sq: function (x) { return x * x; }, cube: function (x) { return x * x * x; },
+    deg: function (r) { return r * 180 / Math.PI; }, rad: function (d) { return d * Math.PI / 180; },
+    degrees: function (r) { return r * 180 / Math.PI; }, radians: function (d) { return d * Math.PI / 180; },
+    mod: function (a, b) { return ((a % b) + b) % b; }, pow10: function (x) { return Math.pow(10, x); },
+    step: function (x) { return x >= 0 ? 1 : 0; }, heaviside: function (x) { return x >= 0 ? 1 : 0; },
+    sigmoid: function (x) { return 1 / (1 + Math.exp(-x)); }, gauss: function (x, mu, s) { s = s || 1; mu = mu || 0; return Math.exp(-0.5 * Math.pow((x - mu) / s, 2)); },
     erf: function (x) { // Abramowitz and Stegun 7.1.26
       var t = 1 / (1 + 0.3275911 * Math.abs(x)), y = 1 - (((((1.061405429 * t - 1.453152027) * t) + 1.421413741) * t - 0.284496736) * t + 0.254829592) * t * Math.exp(-x * x);
       return x >= 0 ? y : -y;
     },
   };
+  // Greek letters as names (models write λ, π, ω): read as lambda, pi, omega everywhere, ids and expressions alike
+  var GREEK = { 'α': 'alpha', 'β': 'beta', 'γ': 'gamma', 'δ': 'delta', 'ε': 'epsilon', 'ζ': 'zeta', 'η': 'eta', 'θ': 'theta',
+    'ι': 'iota', 'κ': 'kappa', 'λ': 'lambda', 'μ': 'mu', 'ν': 'nu', 'ξ': 'xi', 'π': 'pi', 'ρ': 'rho', 'σ': 'sigma', 'τ': 'tau',
+    'υ': 'upsilon', 'φ': 'phi', 'χ': 'chi', 'ψ': 'psi', 'ω': 'omega', 'Γ': 'Gamma', 'Δ': 'Delta', 'Θ': 'Theta', 'Λ': 'Lambda',
+    'Ξ': 'Xi', 'Π': 'Pi', 'Σ': 'Sigma', 'Φ': 'Phi', 'Ψ': 'Psi', 'Ω': 'Omega', 'µ': 'mu' };
+  function degreek(s) { return String(s).replace(/[α-ωΓ-Ωµ]/g, function (c) { return GREEK[c] || c; }); }
   var CONSTS = { pi: Math.PI, PI: Math.PI, tau: 2 * Math.PI, e_num: Math.E, inf: Infinity,
     c: 299792458, e: 1.602176634e-19, qe: 1.602176634e-19, me: 9.1093837015e-31, mp: 1.67262192369e-27,
     amu: 1.66053906660e-27, kB: 1.380649e-23, eps0: 8.8541878128e-12, mu0: 1.25663706212e-6, h: 6.62607015e-34,
@@ -64,7 +83,7 @@
   var BIN = { '||': 1, '&&': 2, '==': 3, '!=': 3, '<': 4, '>': 4, '<=': 4, '>=': 4, '+': 5, '-': 5, '*': 6, '/': 6, '%': 6, '^': 8 };
   /** Compile an expression; `names` is the set of variables it may use. Returns fn(vars), with .vars (used names). */
   function compile(src, names) {
-    var s = String(src == null ? '' : src).replace(/×|·/g, '*').replace(/−/g, '-');
+    var s = degreek(String(src == null ? '' : src)).replace(/×|·/g, '*').replace(/−/g, '-');
     var toks = tokenize(s), p = 0, used = {};
     function peek() { return toks[p]; }
     function take(v) { var t = toks[p]; if (!t || (v && t.v !== v)) throw new Error('expected "' + v + '" in "' + s + '"'); p++; return t; }
@@ -79,13 +98,25 @@
       }
       if (t.t === 'id') {
         var name = t.v;
+        var own = names && !FUNCS[name] && peek() && peek().v === '(' ? resolve(name, names) : null;
+        if (own) {  // S(t), I(t): a result written as a function of time is the result itself
+          p++;
+          var depth = 1;
+          while (p < toks.length && depth) { if (toks[p].v === '(') depth++; else if (toks[p].v === ')') depth--; p++; }
+          used[own] = true;
+          return function (v) { var x = v[own]; return typeof x === 'boolean' ? (x ? 1 : 0) : x; };
+        }
+        var fpow = null;  // sin^2(x), as textbooks write it: (sin(x))^2
+        if ((FUNCS[name] || FUNCS[name.toLowerCase()]) && peek() && peek().v === '^' && toks[p + 1] && toks[p + 1].t === 'n'
+            && toks[p + 2] && toks[p + 2].v === '(') { fpow = toks[p + 1].v; p += 2; }
         if (peek() && peek().v === '(') {
-          var f = FUNCS[name];
+          var f = FUNCS[name] || FUNCS[name.toLowerCase()];
           if (!f) throw new Error('unknown function "' + name + '" in "' + s + '" (use sin, cos, exp, log, sqrt, abs, min, max, pow, ...)');
           p++;
           var args = [];
           if (!(peek() && peek().v === ')')) { args.push(ternary()); while (peek() && peek().v === ',') { p++; args.push(ternary()); } }
           take(')');
+          if (fpow != null) { var pw = fpow; return function (v) { return Math.pow(f.apply(null, args.map(function (g) { return g(v); })), pw); }; }
           return function (v) { return f.apply(null, args.map(function (g) { return g(v); })); };
         }
         if (names) {
@@ -189,7 +220,7 @@
     return validate(spec, opts);
   }
   var arr = function (x) { return x == null ? [] : Array.isArray(x) ? x : [x]; };
-  function ident(x) { var s = String(x == null ? '' : x).trim().replace(/[^A-Za-z0-9_]+/g, '_').replace(/^_+|_+$/g, ''); return /^\d/.test(s) ? '_' + s : s; }
+  function ident(x) { var s = degreek(String(x == null ? '' : x)).trim().replace(/[^A-Za-z0-9_]+/g, '_').replace(/^_+|_+$/g, ''); return /^\d/.test(s) ? '_' + s : s; }
   /** Ids written with spaces or symbols ("drive freq") become identifiers, in the expressions that use them too. */
   function tidyIds(spec) {
     var ren = {};
@@ -223,6 +254,74 @@
       ['init', 'deriv', 'derivatives', 'rates', 'state'].forEach(function (k) { if (sm[k]) Object.keys(sm[k]).forEach(function (v) { sm[k][v] = fix(sm[k][v]); }); });
     }
   }
+  // ---------- simulations a small model names but writes wrong: the app knows the standard equations
+  function simStates(sim) {
+    var der = sim.deriv || sim.derivatives || sim.rates || {}, init = sim.init || sim.state || {};
+    var ks = Object.keys(der).filter(function (k) { return k !== 't'; });
+    return ks.length ? ks : Object.keys(init);
+  }
+  function refs(expr, name) { return new RegExp('(^|[^A-Za-z0-9_])' + name + '([^A-Za-z0-9_]|$)').test(String(expr == null ? '' : expr)); }
+  /** {vars, init, deriv, note} with expressions as text, or null when no known model fits. `has(name)`: a slider or
+   *  constant of the page. */
+  function knownModel(spec, has) {
+    var sim = spec.simulate || {}, der = sim.deriv || sim.derivatives || sim.rates || {};
+    var states = simStates(sim), low = {}, text = [spec.title, spec.intro, sim.title].join(' ').toLowerCase();
+    states.forEach(function (k) { low[k.toLowerCase()] = k; });
+    var pick = function () { for (var i = 0; i < arguments.length; i++) if (has(arguments[i])) return arguments[i]; return null; };
+    var wrong = function (k, needs) { var e = der[k]; return e == null || !needs.every(function (n) { return refs(e, n); }); };
+    var outIds = {};
+    arr(spec.outputs || spec.results).forEach(function (o) { if (o && (o.id || o.name)) outIds[String(o.id || o.name).toLowerCase()] = String(o.id || o.name); });
+    var epi = /\b(sir|sird|seir|epidemic|outbreak|infect\w*|vaccinat\w*)\b/.test(text);
+    if ((low.s && low.i && low.r) || epi && ((low.s && low.i) || (outIds.s && outIds.i))) {
+      // S, I, R written as formulas, with no simulation of them: the app builds it
+      if (!(low.s && low.i)) { low.s = outIds.s; low.i = outIds.i; low.r = outIds.r || 'R'; der = {}; }
+      var S = low.s || 'S', I = low.i || 'I', R = low.r || 'R';
+      if (!(wrong(S, [S, I]) || wrong(I, [S, I]) || (low.r && wrong(R, [I])))) return null;
+      var gammaE = pick('gamma') || (pick('recovery_days', 'T_rec', 'Trec', 'D') ? '1/' + pick('recovery_days', 'T_rec', 'Trec', 'D') : '0.1');
+      var R0 = pick('R0', 'R_0', 'r0');
+      var betaE = R0 ? '(' + R0 + ')*(' + gammaE + ')' : pick('beta') || '(2.5)*(' + gammaE + ')';
+      var NE = pick('N', 'population', 'N0');
+      var vE = pick('v', 'vacc', 'vaccination', 'vaccinated', 'p_vacc', 'coverage') || '0';
+      // no population size: everything in fractions of the population (an I0 of 10 people means nothing then)
+      var I0E = NE ? pick('I0', 'I_0', 'i0') || '(0.001*' + NE + ')' : '0.001';
+      NE = NE || '1';
+      return { vars: [S, I, R], init: { S: '(1-' + vE + ')*(' + NE + '-' + I0E + ')', I: I0E, R: '(' + vE + ')*(' + NE + ')' },
+        deriv: { S: '-(' + betaE + ')*' + S + '*' + I + '/(' + NE + ')', I: '(' + betaE + ')*' + S + '*' + I + '/(' + NE + ')-(' + gammaE + ')*' + I,
+          R: '(' + gammaE + ')*' + I }, names: { S: S, I: I, R: R },
+        // what decides the curve: an outbreak only when the effective R is above 1
+        extra: R0 ? [{ id: 'R_eff', label: 'Effective reproduction number', expr: '(' + R0 + ')*(1-(' + vE + '))',
+                       note: 'Above 1 the infection spreads; at or below 1 it dies out' },
+                     { id: 'herd', label: 'Vaccination needed for herd immunity', expr: 'max(0, 1-1/(' + R0 + '))*100', unit: '%' }] : [],
+        tEnd: 200, note: 'the simulation uses the standard SIR equations (the ones in the answer didn\'t hold together)' };
+    }
+    if (low.x && (low.v || low.xdot || low.p) && /oscillat|spring|pendulum|harmonic|damp/.test(text)) {
+      var X = low.x, V = low.v || low.xdot || low.p;
+      if (!(wrong(X, [V]) || wrong(V, [X]))) return null;
+      var w = pick('omega', 'w0', 'omega0') ? pick('omega', 'w0', 'omega0') : pick('k') && pick('m') ? 'sqrt(k/m)' : '1';
+      var zeta = pick('zeta', 'damping') ? pick('zeta', 'damping') : pick('c', 'b') && pick('m') && pick('k') ? '(' + pick('c', 'b') + ')/(2*sqrt(k*m))' : '0.1';
+      return { vars: [X, V], init: { x: pick('x0', 'A', 'amplitude') || '1', v: pick('v0') || '0' },
+        deriv: { x: V, v: '-2*(' + zeta + ')*(' + w + ')*' + V + '-(' + w + ')^2*' + X }, names: { x: X, v: V },
+        tEnd: 40, note: 'the simulation uses the standard damped oscillator (the equations in the answer didn\'t hold together)' };
+    }
+    if (states.length === 1 && /logistic|carrying capacity/.test(text)) {
+      var P = states[0];
+      if (!wrong(P, [P])) return null;
+      return { vars: [P], init: { p: pick('N0', 'P0', 'n0') || '10' }, deriv: { p: '(' + (pick('r', 'growth') || '0.5') + ')*' + P + '*(1-' + P + '/(' + (pick('K', 'capacity') || '1000') + '))' },
+        names: { p: P }, tEnd: 30, note: 'the simulation uses the logistic growth equation (the one in the answer didn\'t hold together)' };
+    }
+    if (states.length === 1 && /decay|half-?life|radioactiv/.test(text)) {
+      var Q = states[0];
+      if (!wrong(Q, [Q])) return null;
+      var lam = pick('lambda', 'k_decay') || (pick('half_life', 't_half', 'T_half') ? 'log(2)/' + pick('half_life', 't_half', 'T_half') : '0.1');
+      return { vars: [Q], init: { q: pick('N0', 'n0') || '1000' }, deriv: { q: '-(' + lam + ')*' + Q }, names: { q: Q }, tEnd: 50,
+        note: 'the simulation uses the standard decay equation (the one in the answer didn\'t hold together)' };
+    }
+    return null;
+  }
+  /** A name an answer uses but never defines, that is plainly a scale factor (A, A0, I0, amplitude): taken as 1,
+   *  and said so on the page. */
+  var ASSUMABLE = /^(A|A0|A_0|B|C|K|I0|I_0|E0|E_0|amp|amplitude|scale|norm|N0|P0)$/;
+
   function validate(spec, opts) {
     var lenient = !!(opts && opts.lenient), issues = [];
     // in lenient mode a piece that can't be built is left out and noted, instead of stopping the whole page
@@ -234,6 +333,19 @@
     tidyIds(spec);
     var names = {}, out = { title: spec.title, kicker: spec.kicker || '', intro: untexProse(spec.intro || spec.subtitle || ''), constants: {}, params: [], toggles: [],
       outputs: [], equations: [], charts: [], simulate: null, data: null, sections: [], takeaways: arr(spec.takeaways).map(untexProse) };
+    out.notes = [];
+    // the simulation's numbers (N, beta, gamma, a starting value called "init") are the page's constants too: a small
+    // model used them in its results and lost them
+    if (spec.simulate && (spec.simulate.init || spec.simulate.state)) {
+      var sinit = spec.simulate.init || spec.simulate.state, sstates = simStates(spec.simulate);
+      Object.keys(sinit).forEach(function (k) {
+        var v = +sinit[k];
+        if (sstates.indexOf(k) < 0 && /^[A-Za-z_]\w*$/.test(k) && isFinite(v) && !(spec.constants && k in spec.constants)) {
+          spec.constants = spec.constants || {};
+          spec.constants[k] = v;
+        }
+      });
+    }
     var consts = spec.constants || {};
     Object.keys(consts).forEach(function (k) { attempt('constant "' + k + '"', function () {
       if (!/^[A-Za-z_]\w*$/.test(k)) throw new Error('constant name "' + k + '" must be a plain identifier');
@@ -252,13 +364,28 @@
       out.params.push({ id: id, label: q.label || id, min: min, max: max, value: Math.min(max, Math.max(min, v)), step: q.step, unit: q.unit || '', log: log, hint: q.hint || '' });
       names[id] = true;
     }); });
+    var km = knownModel(spec, function (n) { return !!names[n]; });
+    if (km && !spec.simulate) spec.simulate = {};
     arr(spec.outputs || spec.results).forEach(function (o, i) { attempt('result "' + ((o && (o.label || o.id)) || i + 1) + '"', function () {
       var id = o && (o.id || o.name);
+      if (km && km.vars.indexOf(id) >= 0) return;  // a result named like the model's variable, made up: the simulation shows it
       if (!id || !/^[A-Za-z_]\w*$/.test(id)) throw new Error('outputs[' + i + '] needs an "id" that is a plain identifier');
       if (o.expr == null) throw new Error('output "' + id + '" needs an "expr"');
-      var fn = compile(o.expr, names);
+      var fn;
+      for (var tries = 0; ; tries++) {
+        try { fn = compile(o.expr, names); break; } catch (e) {
+          var m = /"([A-Za-z_]\w*)" in "[^"]*" isn't a parameter/.exec(e.message);
+          if (!m || tries > 3 || !ASSUMABLE.test(m[1]) || !lenient) throw e;
+          out.constants[m[1]] = 1; names[m[1]] = true;
+          out.notes.push('"' + m[1] + '" isn\'t given in the answer, so it is taken as 1');
+        }
+      }
       out.outputs.push({ id: id, label: o.label || id, unit: o.unit || '', fn: fn, expr: o.expr, note: o.note || '', tex: o.tex || '', hidden: !!o.hidden });
       names[id] = true;
+    }); });
+    if (km && km.extra) km.extra.forEach(function (o) { attempt('result "' + o.label + '"', function () {
+      out.outputs.push({ id: o.id, label: o.label, unit: o.unit || '', fn: compile(o.expr, names), expr: o.expr, note: o.note || '', tex: '', hidden: false });
+      names[o.id] = true;
     }); });
     arr(spec.equations).forEach(function (q) {
       if (!q) return;
@@ -271,13 +398,26 @@
       rows.forEach(function (r, i) { if (!Array.isArray(r) || r.length !== cols.length) throw new Error('data row ' + (i + 1) + ' has ' + (Array.isArray(r) ? r.length : 0) + ' values, but there are ' + cols.length + ' columns'); });
       out.data = { columns: cols.map(String), rows: rows, caption: data.caption || '' };
     });
+    var simVars = km ? km.vars : spec.simulate ? simStates(spec.simulate) : [];
     arr(spec.charts).forEach(function (c, i) { attempt('chart "' + ((c && c.title) || i + 1) + '"', function () {
       if (!c) return;
+      var cx = c.x && (c.x.id || c.x.var);
+      if (simVars.length && cx && /^(t|time|days?|years?|hours?|s)$/i.test(String(cx))
+          && arr(c.series).length && arr(c.series).every(function (q) { return q && simVars.some(function (k) { return refs(q.expr, k); }); })) {
+        spec.simulate = spec.simulate || {};
+        spec.simulate.plot = arr(spec.simulate.plot).length ? spec.simulate.plot : arr(c.series).map(function (q) {
+          return simVars.filter(function (k) { return refs(q.expr, k); })[0]; });
+        if (!spec.simulate.title && c.title) spec.simulate.title = c.title;
+        return;  // the simulation draws it
+      }
       var type = c.type || (c.x && c.x.id ? 'line' : 'bar');
       var ch = { title: c.title || '', type: type, ylabel: (c.y && c.y.label) || c.ylabel || '', ylog: !!(c.y && c.y.log) || !!c.ylog, note: c.note || '' };
       if (c.x && (c.x.id || c.x.var)) {
         var xid = c.x.id || c.x.var, sc = Object.assign({}, names); sc[xid] = true;
         var from = c.x.from != null ? c.x.from : c.x.min, to = c.x.to != null ? c.x.to : c.x.max;
+        var slider = out.params.filter(function (q) { return q.id === xid; })[0];
+        if (slider && from == null) from = slider.min;  // plotted against a slider: its own range when none is given
+        if (slider && to == null) to = slider.max;
         ch.x = { id: xid, label: c.x.label || xid, log: !!c.x.log, n: Math.min(2000, Math.max(10, +(c.x.n || c.x.steps) || 200)) };
         ch.x.from = typeof from === 'string' ? compile(from, names) : (function (k) { return function () { return k; }; })(+from);
         ch.x.to = typeof to === 'string' ? compile(to, names) : (function (k) { return function () { return k; }; })(+to);
@@ -305,6 +445,18 @@
       } else throw new Error('chart ' + (i + 1) + ' needs either "x" with "series" (a curve), "labels" with "series" (bars), or "columns" from "data"');
       out.charts.push(ch);
     }); });
+    if (spec.simulate) {  // a model the app knows, when the answer's equations don't hold together
+      if (km) {
+        var oldPlot = arr(spec.simulate.plot);
+        var ini = {}, der0 = {};
+        Object.keys(km.names).forEach(function (k) { ini[km.names[k]] = km.init[k]; der0[km.names[k]] = km.deriv[k]; });
+        spec.simulate = { title: spec.simulate.title || 'Simulation', init: ini, deriv: der0,
+          t: { to: (spec.simulate.t && (spec.simulate.t.to || spec.simulate.t.end)) || km.tEnd },
+          plot: oldPlot.filter(function (k) { return k in ini; }).length ? oldPlot : km.vars, labels: spec.simulate.labels,
+          tlabel: spec.simulate.tlabel, ylabel: spec.simulate.ylabel };
+        out.notes.push(km.note);
+      }
+    }
     if (spec.simulate) attempt('the simulation', function () {
       var sim = spec.simulate, init = sim.init || sim.state, der = sim.deriv || sim.derivatives || sim.rates;
       if (!init || !der) throw new Error('"simulate" needs "init" (start values) and "deriv" (d/dt of each variable)');
@@ -486,9 +638,14 @@
       spec.takeaways.forEach(function (t) { tg.append(h('div', 'callout', md(t))); });
       main.append(tg);
     }
-    if (spec.issues && spec.issues.length) {
-      var note = h('div', 'callout warn');
-      note.append(h('strong', '', 'Left out of this page'), h('ul', '', spec.issues.map(function (x) { return '<li>' + esc(x) + '</li>'; }).join('')));
+    // what the app filled in, and what it couldn't build: one quiet line, the details folded away (a list of
+    // parser errors read like a broken page)
+    var said = (spec.notes || []).concat(spec.issues || []);
+    if (said.length) {
+      var note = h('details', 'quiet-note');
+      var lead = spec.issues && spec.issues.length ? (spec.issues.length === 1 ? 'One part of this page couldn\'t be built' : 'Some parts of this page couldn\'t be built')
+        : 'The app filled in a detail';
+      note.append(h('summary', '', lead + ' (details)'), h('ul', '', said.map(function (x) { return '<li>' + esc(x) + '</li>'; }).join('')));
       main.append(note);
     }
     root.append(main);

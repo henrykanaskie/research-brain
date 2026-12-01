@@ -1706,3 +1706,8 @@ html.win-inactive .win-caption button:not(:hover) { opacity: .45; }
 .hx-chip:disabled { opacity: .5; cursor: default; }
 .md-visual-tools .hx-polish { color: var(--machine); }
 .md-visual-tools { flex-wrap: wrap; row-gap: 2px; }  /* Polish and Show original join the row: it wraps, never runs off the box */
+
+/* Python run: library warnings folded away (static/runcode.js warningsNote) */
+.rc-warnings { margin: 4px 0 2px; }
+.rc-warn-btn { font-size: 12px; color: var(--ink-3, #9A9EA0); }
+.rc-err.rc-warn { color: var(--ink-2, #61676C); }

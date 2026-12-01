@@ -166,9 +166,31 @@
     if (!c.getAttribute('height') && r.height) c.setAttribute('height', String(Math.round(r.height)));
     return 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(new XMLSerializer().serializeToString(c));
   }
-  /** A figure's picture as a URL the preview can show (SVG as it is). */
+  /** A diagram drawn for the narrow chat comes out tall (a pipeline one box wide), and on a 16:9 slide even a
+   *  full-height column made it unreadable. For slides it is laid out again for a slide's width (static/figures.js
+   *  diagramText: the chain wraps into bands or turns sideways), kept when that is clearly wider. Cached per
+   *  figure box; onReady redraws the slides once it is there. */
+  const wideCache = new WeakMap();
+  function wideDiagram(v, onReady) {
+    if (!v || !v.classList.contains('md-visual-diagram')) return null;
+    if (wideCache.has(v)) return wideCache.get(v);
+    const F = window.RBFigures, svg = v.querySelector('.md-visual-fig svg'), code = v.querySelector('.md-visual-code code');
+    const r = svg && svg.getBoundingClientRect();
+    if (!F || !F.diagramText || !svg || !code || !r || !r.width || r.height < r.width * 1.25) { wideCache.set(v, null); return null; }
+    wideCache.set(v, null);  // asked once
+    Promise.resolve().then(() => F.diagramText(code.textContent, F.theme(false), 960)).then((out) => {
+      if (!out || !out.svg || !out.w || !out.h || out.w / out.h < (r.width / r.height) * 1.4) return;
+      const url = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(out.svg.includes('xmlns') ? out.svg : out.svg.replace('<svg', `<svg xmlns="${SVGNS}"`));
+      wideCache.set(v, { url, aspect: +(out.w / out.h).toFixed(3) });
+      if (onReady) onReady();
+    }).catch(() => {});
+    return null;
+  }
+  /** A figure's picture as a URL the preview can show (SVG as it is; a tall diagram in its slide layout). */
   function figureUrl(v) {
     if (!v) return '';
+    const wide = wideCache.get(v);
+    if (wide) return wide.url;
     const img = v.querySelector('.md-visual-fig img');
     if (img && img.src) return img.src;
     const svg = v.querySelector('.md-visual-fig svg');
@@ -457,6 +479,38 @@
     }
 
     function figs() { return answerFigures(bx); }
+    // how many slides the question asked for ("a 10-slide defense outline", "make 7 slides"): a shorter outline gets
+    // its structure filled in by the app (app/slides_design.py _fill_to), and a small model is asked once for the rest
+    function askedFromQuestion() {
+      if (outline.asked || !bx.isConnected) return;
+      const msg = bx.closest('.msg');
+      let q = msg && msg.previousElementSibling;
+      while (q && !q.classList.contains('user')) q = q.previousElementSibling;
+      const words = { five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10, eleven: 11, twelve: 12, fifteen: 15, twenty: 20 };
+      const m = q && /\b(\d{1,2}|five|six|seven|eight|nine|ten|eleven|twelve|fifteen|twenty)[\s-]*(?:slides?|slide deck|-slide)\b/i.exec(q.textContent || '');
+      const n = m ? (words[m[1].toLowerCase()] || parseInt(m[1], 10)) : 0;
+      if (n >= 3 && n <= 60) outline.asked = n;
+    }
+    // once the box is on the page: the asked length, and a redraw when it changes what the app adds
+    (function whenAttached(tries) {
+      if (!bx.isConnected) { if (tries < 40) setTimeout(() => whenAttached(tries + 1), 50); return; }
+      const had = outline.asked;
+      askedFromQuestion();
+      if (outline.asked && outline.asked !== had) refresh(0);
+    })(0);
+    let expanded = !!outline.expanded;
+    async function expandOnce(d) {
+      if (expanded || !d || !d.lite || !outline.asked || (d.planned || []).length >= outline.asked) return;
+      expanded = true; outline.expanded = true;
+      const have = (d.planned || []).length;
+      say(`Asking your AI for ${outline.asked - have} more slide${outline.asked - have === 1 ? '' : 's'}…`);
+      try {
+        const r = await api('POST', '/api/slides/revise', { outline, instruction: `The deck has ${have} slides but ${outline.asked} were asked for. Add ${outline.asked - have} slides with real content from the topic (methods, results, discussion, limitations, next steps), each with a clear title and 2 to 4 short points. Keep every existing slide.` });
+        if (r && r.outline && (r.outline.slides || []).length > (outline.slides || []).length) {
+          outline.slides = r.outline.slides; persist(true); await refresh(0); say('');
+        } else say('');
+      } catch (e) { say(''); }
+    }
     // the deck as planned by the server for the outline as it is now (after an edit: asked again, shortly)
     let seq = 0, refT = 0;
     async function refresh(delay) {
@@ -465,12 +519,19 @@
         const mine = ++seq;
         try {
           // each figure's proportions as drawn: a tall one gets a full-height column (the file measures its PNG the same way)
-          const aspects = figs().map((v) => { const g = v.querySelector('.md-visual-fig svg, .md-visual-fig img'); const r = g && g.getBoundingClientRect();
+          askedFromQuestion();  // attached by now: the question above the answer can be read
+          const aspects = figs().map((v) => {
+            const wide = wideDiagram(v, () => refresh(0));  // a tall diagram: laid out for the slide, then asked again
+            if (wide) return wide.aspect;
+            const g = v.querySelector('.md-visual-fig svg, .md-visual-fig img'); const r = g && g.getBoundingClientRect();
             return r && r.height > 0 ? +(r.width / r.height).toFixed(3) : null; });
           const d = await api('POST', '/api/slides/preview', { outline, template: outline.template || '', figures: figs().length, aspects });
           if (mine !== seq) return;
+          const was = view && view.theme ? `${view.theme.name}|${view.theme.why}` : '';
           view = { theme: d.theme, planned: d.planned || [], prims: d.prims || [] };
+          expandOnce(d);
           paintStrip(); paintBig();
+          if (d.theme && `${d.theme.name}|${d.theme.why}` !== was && !outline.template) fillTemplates(false);  // the menu names it
         } catch (e) { if (mine === seq) say(e.message, true); }
       };
       if (delay) refT = setTimeout(run, delay); else await run();
@@ -619,7 +680,10 @@
       const want = outline.template || '';
       const def = d.default ? d.templates.find((t) => t.id === d.default) : null;
       const themes = d.themes || [];
-      const opts = [el('option', { value: '', text: def ? `${def.name} (default)` : `${(themes[0] || { name: 'Lab' }).name} theme (default)` })];
+      // the first entry is what these slides use when you haven't picked: say which theme the app chose, and why
+      const th = view && view.theme;
+      const autoName = th && th.auto && th.name ? `${th.name}${th.why ? `, chosen for ${th.why}` : ' (default)'}` : '';
+      const opts = [el('option', { value: '', text: def ? `${def.name} (default)` : autoName || `${(themes[0] || { name: 'Lab' }).name} theme (default)` })];
       for (const t of d.templates.filter((x) => x.id !== d.default)) opts.push(el('option', { value: t.id, text: t.name }));
       for (const t of themes) if (def || t !== themes[0]) opts.push(el('option', { value: t.id, text: `Built-in: ${t.name}`, title: t.about }));
       opts.push(el('option', { value: '__upload', text: 'Add a PowerPoint template…' }));

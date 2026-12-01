@@ -23,7 +23,7 @@ from rb_testserver import run_server  # noqa: E402
 @pytest.fixture(scope="module")
 def server(tmp_path_factory):
     vault = tmp_path_factory.mktemp("vault")
-    data = vault.parent / "rb-data"  # rb_testserver's RB_DATA_DIR
+    data = vault.parent / f"rb-data-{vault.name}"  # rb_testserver's RB_DATA_DIR
     data.mkdir(parents=True, exist_ok=True)
     now = time.time()
     (data / "plan_usage.json").write_text(json.dumps({"snapshots": {"claude": {

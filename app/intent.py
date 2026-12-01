@@ -6,7 +6,14 @@ weighs the question far more than a long list it read earlier. So when the quest
 thing, a short hint goes right after the question, naming the exact block and a minimal template filled with the
 request's own words. Capable models get a one-line nudge; local models get the template.
 
-detect(question) -> {"kind": "chart|diagram|page|slides|python", "subject": "..."} or None
+How it decides: every format collects points from the words of the request (a "toggle" or "something I can play with"
+is a page; a "protocol", "the stages" or "how they connect" a diagram; "fit", "run the right test" or "regression" is
+Python; "plot", "bars", "over time" with numbers a chart), and the request must actually ask for something (a verb
+like make, show, lay out, run, let me, or a noun phrase on its own), not ask a question about it. The best score wins;
+when a second format scores almost as well, the hint names both and lets the model choose, rather than forcing a
+wrong one.
+
+detect(question) -> {"kind": "chart|diagram|page|slides|python", "subject": "...", "alt": other kind or None} or None
 hint(question, tier) -> text to append after the question ("" when nothing is asked for)
 """
 from __future__ import annotations
@@ -14,55 +21,136 @@ from __future__ import annotations
 import json
 import re
 
-ASK = (r"(make|create|draw|plot|graph|chart|show|visuali[sz]e|generate|build|sketch|design|produce|render|give me|"
-       r"can you|could you|would you|i need|i want|turn|convert|put|lay out|map out|illustrate|animate|simulate|"
-       r"prepare|write|code|compute|calculate)")
+KINDS = ("slides", "page", "python", "diagram", "chart")  # also the order that breaks a tie
 
-# strongest signal first: the first kind whose pattern matches wins. A page needs a strong sign (something to play
-# with); a weak one (a "dashboard", a "tool") only counts when nothing structural (a diagram) is asked for.
-KINDS = [
-    ("slides", r"\b(slides?|slide ?deck|deck|presentation|powerpoint|pptx|keynote)\b"),
-    ("page", r"\b(interactive|explorable|explainer|calculator|sliders?|widget|playground|simulator|simulate|"
-             r"play with|drag|tweak|i can (change|move|drag|adjust|set)|adjust (the|it))\b"),
-    ("python", r"\b(write|give me|show me|make)\b.{0,30}\b(python|code|script|program|function)\b|"
-               r"\bin python\b|\bpython (code|script)\b"),
-    ("diagram", r"\b(diagram|flow ?chart|flow diagram|pipeline|workflow|architecture|schematic|block diagram|"
-                r"mechanism|process map|mind ?map|concept map|state machine|decision tree|cycle|steps? of|stages? of|"
-                r"how .{0,40} (flows|works|connects))\b"),
-    ("page", r"\b(dashboard|tool|app|demo|animat(e|ion|ed))\b"),
-    ("chart", r"\b(chart|plot|graph|figure|histogram|scatter|bar ?chart|line ?chart|heat ?map|box ?plot|"
-              r"time ?series|timeline|trend|over time|versus|vs\.?|against|distribution|error bars?|correlation|"
-              r"compar(e|es|ing|ison))\b"),
+# (kind, weight, pattern). Weights: 5 an explicit request for that format, 3 a strong sign, 2 a usual sign, 1 a hint.
+SIGNS: list[tuple[str, int, str]] = [
+    # slides
+    ("slides", 5, r"\b(slides?|slide ?deck|deck|presentation|powerpoint|pptx|keynote)\b"),
+    ("slides", 3, r"\b(a|short|quick|\d+[- ]minute) talk\b|\btalk (for|at|on)\b|\b(qualifying|defen[cs]e|viva) (exam )?slides\b"),
+    # pages: something to play with
+    ("page", 5, r"\b(interactive|explorable|explorer|explainer|playground|simulator|widget|calculator|sliders?|"
+                r"toggles?|dashboard)\b"),
+    ("page", 4, r"\b(play with|something i can|where i can|so (?:that )?i can|that lets me|let me (?:explore|vary|change|"
+                r"adjust|try|play|tweak|set|switch|see what happens)|as i (?:vary|change|adjust|move|drag|increase|"
+                r"decrease)|i can (?:change|vary|adjust|set|drag|toggle|enter|move|switch|tweak|type)|switch between|"
+                r"inputs? for)\b"),
+    ("page", 3, r"\b(help me (?:see|get a feel|build (?:an |some )?intuition|play)|interface|be able to (?:drag|change|"
+                r"vary|adjust|set|pick|choose|toggle|move|type|enter)|drag (?:a|the|it|points?)|i pick|i choose|i select|"
+                r"(?:and|then) it (?:tells|shows|gives|computes|updates?)|convert(?:s|er)? between|converter|tweak|watch (?:it|the|how)|"
+                r"click through|step through|see (?:it|the \w+(?: \w+)?) (?:update|change|"
+                r"move|respond))\b"),
+    ("page", 2, r"\b(app|tool|demo|animat(?:e|ion|ed))\b"),
+    ("page", 1, r"\b(simulat(?:e|ion|ing))\b"),
+    # python: compute something
+    ("python", 5, r"\b(python|script|program|jupyter|notebook|numpy|pandas|scipy|matplotlib|code (?:it|this|that|to|"
+                  r"which|for)|(?:produce|write|give me|generate) (?:the |some )?code)\b|\bin code\b"),
+    ("python", 2, r"\b(run|compute|calculate|estimate|fit(?:ting)?|regress(?:ion)?|anova|t-?test|chi-?squared?|"
+                  r"wilcoxon|mann-?whitney|significan(?:t|ce)|p-?values?|statistic(?:s|al)?|autocorrelation|"
+                  r"fourier transform|fft|uncertaint(?:y|ies)|confidence intervals?|half-life|bootstrap|monte carlo|"
+                  r"random walks?|residuals?|stats|differ(?:s|ence)? (?:significantly|between|from)|work out|standard deviation|"
+                  r"variances?|test (?:if|whether)|log-?rank|"
+                  r"if (?:they|the \w+(?: \w+)?) differ)\b"),
+    ("python", 2, r"\btest (?:it|this|that|whether|for|properly)\b|\bthe right test\b|\bcorrelat(?:ed|ion) test\b"),
+    # diagram: processes, structures, mechanisms
+    ("diagram", 5, r"\b(diagram|flow ?chart|flow diagram|schematic|block diagram|mind ?map|concept map|state machine|"
+                   r"decision tree|as a flow|org chart)\b"),
+    ("diagram", 3, r"\b(architecture|pipeline|workflow|protocol|procedure|life ?-?cycle|lay (?:it )?out|layout of|map (?:out|the)|"
+                   r"feedback loops?|signall?ing|cascade|pathway|mechanism)\b"),
+    ("diagram", 2, r"\b(process(?:es)?|steps?|stages?|phases?|cycle|life ?-?cycle|components|structure of|"
+                   r"hand (?:off|over|data)|(?:moves?|goes|travels?|passes|gets|flows?|escalates?|progresses?|develops?|turns?|"
+                   r"changes?|evolves?|leads?) from \w+(?: \w+){0,4} to|order of (?:operations|steps|events)|"
+                   r"sequence of|relationship between|hierarchy|from \w+(?: \w+){0,3} to \w+|"
+                   r"hand .{0,20} to each other|how (?:it|they|the \w+|\w+) (?:connect|flow|work|fit|interact|hand)s?)\b"),
+    # chart: show data
+    ("chart", 5, r"\b(charts?|histograms?|scatter(?: ?plot)?|bar ?charts?|line ?charts?|heat ?maps?|box ?plots?|"
+                 r"pie ?charts?|time ?series|timeline)\b"),
+    ("chart", 3, r"\b(plot|graph|bars|as bars|curves?|as a line|a line (?:chart|plot|graph)?|side by side|as a pie|pie|"
+                 r"stacked|grouped bars?|stacked bars?)\b"),
+    ("chart", 2, r"\b(figure|over time|versus|vs\.?|against|distribution|error bars?|trend|correlation|"
+                 r"compar(?:e|es|ing|ison)|changed? (?:from|over)|(?:drops?|rises?|grows?|declines?|increases?|"
+                 r"decreases?|changes?|falls?) (?:as|with|over|when))\b"),
+    # a generic wish to see it
+    ("diagram", 1, r"\b(visual(?:ly)?|visuali[sz]e|picture|draw|sketch|depict|illustrat(?:e|ion)|as a figure|with a figure)\b"),
+    ("chart", 1, r"\b(visual(?:ly)?|visuali[sz]e|picture|show (?:me )?(?:how|what))\b"),
 ]
-NEG = re.compile(r"\b(don'?t|do not|no need to|without|instead of|not)\b(?:\s+\w+){0,3}?\s+(charts?|plots?|graphs?|diagrams?|figures?|slides?|code|page)\b", re.I)
+
+# a request, not a question: one of these at the start of a sentence, or a polite request anywhere
+ASK_START = (r"(?:please\s+)?(make|create|draw|plot|graph|chart|show|visuali[sz]e|generate|build|sketch|design|"
+             r"produce|render|give|turn|convert|put|lay|map|illustrate|animate|simulate|prepare|write|code|compute|"
+             r"calculate|fit|run|do|estimate|test|outline|walk me through|let me|help me|compare|i want|i need|"
+             r"i'?d like|we need|a |an |the )\b")
+ASK_ANY = re.compile(r"\b(can you|could you|would you|will you|please|i want|i need|i'?d like|let me|help me|"
+                     r"give me|show me|make me|build me|for me)\b", re.I)
+NEG = re.compile(r"\b(don'?t|do not|no need to|without|instead of|not)\b(?:\s+\w+){0,3}?\s+(charts?|plots?|graphs?|"
+                 r"diagrams?|figures?|slides?|code|page|anything|drawings?|visuals?)\b", re.I)
 # questions about a thing ("what is a pipeline?") rather than requests for one
-EXPLAIN = re.compile(r"^\s*(what|why|how|when|where|who|which|is|are|does|do|explain|define|tell me about|summari[sz]e|"
-                     r"describe|discuss|review|list|outline the (main|key))\b", re.I)
+EXPLAIN = re.compile(r"^\s*(what|why|how|when|where|who|which|whose|is|are|was|were|does|do|did|should|would|could|"
+                     r"explain|define|tell me about|summari[sz]e|describe|discuss|review|list)\b", re.I)
+
+
+def _numbers(q: str) -> int:
+    return len(re.findall(r"(?<![\w.])-?\d+(?:[.,]\d+)?(?:e-?\d+)?\s*%?", q))
+
+
+THANKS = re.compile(r"^\s*(thanks|thank you|great|perfect|nice|cool|ok(?:ay)?|good|awesome|that'?s|this is|looks)\b",
+                    re.I)
+
+
+# an explicit wish for something made, even inside a question ("explain with a figure how...", "as a diagram")
+MAKE_IT = re.compile(r"\b(as an? (?:diagram|figure|chart|flow|picture|plot|graph|slides?|deck|page|table)|"
+                     r"with an? (?:figure|diagram|chart|flow|picture|plot|graph|sliders?)|in an? (?:figure|diagram|chart|"
+                     r"plot|graph)|visually|draw|sketch|depict|diagram (?:the|it|this|that|how|our|my))\b", re.I)
+
+
+def _asks(q: str) -> bool:
+    """A request to make something, not a question about something: any sentence that isn't phrased as a question
+    counts ("Draft slides...", "Bootstrap a 95% interval...", "I'd love to drag..."), and a question counts when it
+    asks for something to be made ("can you...", "as a diagram", "with a figure"). Thanks or approval for something
+    already made doesn't ("Thanks, that diagram is perfect.")."""
+    approval = THANKS.match(q) or re.search(r"\b(works|worked|is (?:perfect|great|good|right)|looks (?:good|great|"
+                                            r"right)|thanks|thank you)\b[.! ]*$", q, re.I)
+    if approval and not re.search(r"\b(now|next|also|can you|could you|please|make|show|turn|add|change)\b", q, re.I):
+        return False
+    if ASK_ANY.search(q) or MAKE_IT.search(q):
+        return True
+    for sent in re.split(r"(?<=[.!?;:])\s+|\n+", q):
+        s = sent.strip()
+        if s and not s.endswith("?") and not EXPLAIN.match(s):
+            return True
+    return False
+
+
+def scores(question: str) -> dict[str, int]:
+    low = " ".join(str(question or "").split()).lower()
+    out = {k: 0 for k in KINDS}
+    for kind, w, pat in SIGNS:
+        # each different word of a group counts (up to twice): "fit ... uncertainty ... residuals" is a stronger
+        # sign of an analysis than "fit" alone
+        hits = {m.group(0) for m in re.finditer(pat, low)}
+        out[kind] += w * min(len(hits), 2)
+    if _numbers(low) >= 3:  # data to show or to compute with
+        out["chart"] += 1
+        out["python"] += 1
+    return out
 
 
 def detect(question: str) -> dict | None:
     q = " ".join(str(question or "").split())
     if not q or len(q) > 4000:
         return None
-    low = q.lower()
-    if NEG.search(low):
+    if NEG.search(q):
         return None
-    asks = re.search(r"\b" + ASK + r"\b", low) is not None
-    for kind, pat in KINDS:
-        m = re.search(pat, low)
-        if not m:
-            continue
-        if kind == "chart" and m.group(0).startswith(("versus", "vs", "against", "distribution", "correlation", "trend",
-                                                      "over time", "compar")) and not (asks and re.search(r"\d", q)):
-            continue  # "how does X compare with Y?" is a question; "visualize how they compare: 4.1, 3.2" a request
-        if EXPLAIN.match(low) and not asks:
-            return None
-        if not asks and kind not in ("slides", "page"):
-            # a bare noun phrase ("a flowchart of the method") counts; a question mentioning one doesn't
-            if "?" in q:
-                return None
-        return {"kind": kind, "subject": subject(q)}
-    return None
+    sc = scores(q)
+    ranked = sorted(KINDS, key=lambda k: (-sc[k], KINDS.index(k)))
+    top, second = ranked[0], ranked[1]
+    if sc[top] < 3:
+        return None
+    if not _asks(q):  # a question about the thing ("is the protocol reproducible?"), or thanks for it
+        return None
+    # two formats nearly as good: say both, let the model choose (better than forcing the wrong one)
+    alt = second if sc[second] >= max(3, 0.75 * sc[top]) else None
+    return {"kind": top, "subject": subject(q), "alt": alt}
 
 
 def subject(q: str) -> str:
@@ -119,7 +207,15 @@ def hint(question: str, tier: str = "rich", found: dict | None = None) -> str:
     d = found if found is not None else detect(question)
     if not d:
         return ""
-    kind = d["kind"]
+    kind, alt = d["kind"], d.get("alt")
+    if alt:  # two formats fit about equally: name both, the model picks the one that serves the request
+        if tier != "lite":
+            return (f"\n\n(The user wants {WHAT[kind]} or {WHAT[alt]}, whichever serves the request better: answer "
+                    f"with one ```{BLOCK[kind]} or ```{BLOCK[alt]} block, plus a short caption.)")
+        return (f"\n\nFORMAT FOR THIS ANSWER: the user wants {WHAT[kind]} or {WHAT[alt]}. Choose the one that fits "
+                f"the request and write exactly one block of it, with one sentence before it. If {WHAT[kind]}: "
+                f"{AVOID[kind]} Template:\n{_template(kind, d['subject'])}\nIf {WHAT[alt]}: {AVOID[alt]} "
+                f"Template:\n{_template(alt, d['subject'])}")
     if tier != "lite":
         return (f"\n\n(The user wants {WHAT[kind]}: answer with a ```{BLOCK[kind]} block, plus a short caption. "
                 f"{AVOID[kind]})")
