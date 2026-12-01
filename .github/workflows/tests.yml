@@ -29,8 +29,10 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           pip install -r requirements.txt -r requirements-dev.txt
-      - name: Install Chromium for Playwright
-        run: python -m playwright install --with-deps chromium
+      - name: Install Chromium and WebKit for Playwright
+        # WebKit is the engine of the Mac app's window: the tests that run in both engines need it here, or they
+        # are skipped (a Mac with its display asleep can't run them either)
+        run: python -m playwright install --with-deps chromium webkit
       - name: Run tests (API, offline, scripts, export, end-to-end browser)
         env:
           RB_FAKE_CLAUDE: "1"
