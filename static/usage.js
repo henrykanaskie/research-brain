@@ -61,14 +61,17 @@
     return h ? `resets in ${h} h ${m} min` : `resets in ${m} min`;
   };
   const money = (x) => (x >= 10 ? `$${x.toFixed(0)}` : `$${x.toFixed(2)}`);
-  /** The button: a ring filled to the most-used window's share, with its percent inside. */
+  /** The button: a ring filled to the 5-hour session's share, with its percent inside (the number people watch);
+   *  without a session reading, the most-used window. It turns red when ANY window (the week too) is in the buffer. */
   function ring() {
     const a = activePlan();
     const ws = (a && a.windows) || [];
-    const top = ws.reduce((m, w) => (!m || w.used > m.used ? w : m), null);
+    const most = ws.reduce((m, w) => (!m || w.used > m.used ? w : m), null);
+    const top = ws.find((w) => w.window === 'five_hour') || most;
     const buf = (plan && plan.settings && plan.settings.buffer) || 0;
+    const tight = ws.some((w) => w.status === 'rejected' || (buf > 0 && w.used >= 1 - buf));
     btn.classList.toggle('has-ring', !!top);
-    btn.classList.toggle('near', !!top && (top.status === 'rejected' || (buf > 0 && top.used >= 1 - buf)));
+    btn.classList.toggle('near', !!top && tight);
     if (!top) {
       btn.innerHTML = ICON;
       const sp = a && a.spend;
@@ -80,8 +83,11 @@
     btn.innerHTML = `<svg class="up-ring" width="30" height="30" viewBox="0 0 34 34" aria-hidden="true"><circle cx="17" cy="17" r="15" class="tr"/>`
       + `<circle cx="17" cy="17" r="15" class="fl" stroke-dasharray="${(C * p / 100).toFixed(1)} ${C.toFixed(1)}" transform="rotate(-90 17 17)"/>`
       + `<text x="17" y="21" text-anchor="middle">${p}</text></svg>`;
+    // red because of another window (the week): say which, so the ring's number isn't the puzzle
+    const other = ws.find((w) => w !== top && (w.status === 'rejected' || (buf > 0 && w.used >= 1 - buf)));
     btn.title = `AI usage: ${top.kind === 'estimate' ? 'about ' : ''}${p}% of your ${a.name} ${top.label.toLowerCase()} used`
-      + (top.resets_at ? `, ${resetsIn(top.resets_at)}` : '');
+      + (top.resets_at ? `, ${resetsIn(top.resets_at)}` : '')
+      + (other ? `. Your ${other.label.toLowerCase()} is at ${pctOf(other.used)}%` : '');
     btn.setAttribute('aria-label', `AI usage, ${p}% of your ${top.label.toLowerCase()} used`);
   }
   async function setPlan(provider, planId) {

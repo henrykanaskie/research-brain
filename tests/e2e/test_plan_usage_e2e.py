@@ -9,6 +9,7 @@ Run:  python -m pytest -q tests/e2e/test_plan_usage_e2e.py
 from __future__ import annotations
 
 import json
+import re
 import time
 import urllib.request
 
@@ -88,3 +89,33 @@ def test_ring_popover_and_the_keep_going_question(ctx, server):
     _ask(page, "And once more")
     expect(page.locator("#chat-log .msg.assistant").last).to_contain_text("fake Claude", timeout=20000)
     expect(page.locator(".ug-card")).to_have_count(0)
+
+
+def test_the_ring_shows_the_5_hour_session_even_when_the_week_is_higher(ctx, server):
+    """The ring's number is the 5-hour session (the one people watch), not whichever window is fuller; it still
+    turns red when the week is in the buffer, and its tooltip says that is why."""
+    def patch(obj):
+        if isinstance(obj, dict):
+            if obj.get("window") == "five_hour":
+                obj["used"] = 0.40
+            elif obj.get("window") == "seven_day":
+                obj["used"] = 0.97
+            for v in obj.values():
+                patch(v)
+        elif isinstance(obj, list):
+            for v in obj:
+                patch(v)
+        return obj
+
+    page = ctx.new_page()
+
+    def route(r):
+        resp = r.fetch()
+        r.fulfill(response=resp, json=patch(resp.json()))
+    page.route("**/api/plan-usage", route)
+    page.goto(server["base"] + "/")
+    btn = page.locator("#btn-usage")
+    expect(btn.locator(".up-ring text")).to_have_text("40")
+    expect(btn).to_have_class(re.compile(r"\bnear\b"))
+    title = btn.get_attribute("title")
+    assert "40% of your Claude 5-hour session" in title and "is at 97%" in title, title
