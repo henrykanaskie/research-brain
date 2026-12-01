@@ -54,9 +54,50 @@ def repair_instruction(lang: str) -> str:
 
 # ---------------------------------------------------------------- formats (each feature's own section)
 # --- figures (static/figures.js) ---
+register(
+    "chart",
+    "For a chart of numbers (bar, line, scatter, error bars, histogram, box plot).",
+    "Write a Vega-Lite JSON spec with the data inline in \"data\": {\"values\": [...]} (never a URL); give axes "
+    "titles with units. Use this instead of a mermaid xychart.",
+    '{"title": "Thrust vs power", "data": {"values": [{"P": 1, "T": 52}, {"P": 2, "T": 98}]},\n'
+    ' "mark": {"type": "line", "point": true},\n'
+    ' "encoding": {"x": {"field": "P", "type": "quantitative", "title": "Power (kW)"},\n'
+    '              "y": {"field": "T", "type": "quantitative", "title": "Thrust (mN)"}}}')
+register(
+    "diagram",
+    "For a flowchart, pipeline or block diagram that needs a clean layout (steps, decisions, groups).",
+    "Write JSON: \"nodes\" [{\"id\", \"label\", optional \"shape\": box|round|diamond|circle|data|note, "
+    "optional \"group\"}], \"edges\" [{\"from\", \"to\", optional \"label\", optional \"style\": \"dashed\"}], "
+    "optional \"groups\" [{\"id\", \"label\"}], optional \"direction\": down|right. The app lays it out.",
+    '{"direction": "right", "nodes": [{"id": "d", "label": "Raw data", "shape": "data"},\n'
+    ' {"id": "f", "label": "Fit model"}, {"id": "ok", "label": "Good fit?", "shape": "diamond"}],\n'
+    ' "edges": [{"from": "d", "to": "f"}, {"from": "f", "to": "ok"}, {"from": "ok", "to": "f", "label": "no"}]}')
 
 # --- interactive pages (static/pages.js) ---
+register("page",
+         "For an interactive explainer, simulation, calculator or small tool the user can click or adjust.",
+         "Write one complete HTML document with inline <style> and <script>. It runs offline in a sealed frame: "
+         "no external files, links or network requests. CSS variables --rb-bg, --rb-fg and --rb-accent match the app. "
+         "No LaTeX inside it (it isn't typeset there): write T<sub>e</sub>, x<sup>2</sup>, Greek letters as characters.",
+         '<!doctype html><html><body><button id="b">Count: 0</button>'
+         "<script>let n=0;b.onclick=()=>b.textContent='Count: '+(++n)</script></body></html>")
 
 # --- slides (app/slides.py, static/slides.js) ---
+register(
+    "slides",
+    "When the user asks for slides, a talk or a presentation.",
+    'JSON: {"title": "...", "slides": [{"layout": "title|section|bullets|two-column|figure|quote|closing", '
+    '"title": "...", "bullets": ["short point"], "notes": "what to say", "cite": "[[note-id]] p. 3"}]}. '
+    'two-column uses "left" and "right" lists; figure uses "figure": 1 for the first ```chart, ```diagram or '
+    '```mermaid block earlier in your answer, and "caption"; quote uses "quote" and "by". 3 to 5 bullets of '
+    'under 12 words each. The app fills in the user\'s own PowerPoint template.',
+    '{"title": "Breathing mode", "slides": [{"layout": "title", "title": "Breathing mode", "subtitle": "Group '
+    'meeting"}, {"layout": "bullets", "title": "Key result", "bullets": ["Oscillates at 10 to 30 kHz"], '
+    '"notes": "Start with the spectrum.", "cite": "[[note-id]] p. 3"}]}',
+)
 
 # --- runnable code (static/runcode.js) ---
+register("python", "Python code: the user can press Run on it in the app.",
+         "It runs in the browser (Pyodide, Python 3.14) with numpy, pandas, scipy and matplotlib; plt.show() or an "
+         "open figure is displayed, a pandas table on the last line is shown as a table, print() output shows. No "
+         "network, files or other packages; keep it self-contained and quick (under a minute).")

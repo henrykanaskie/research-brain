@@ -381,7 +381,7 @@
     const when = (iso) => { if (!iso) return 'not written yet'; const a = rb() && rb().ago; return 'written ' + (a ? a(iso) : new Date(iso).toLocaleString()); };
     for (const e of ax.exports) {
       list.append(el('li', null, el('span', { class: 'p', text: e.path }),
-        el('span', { class: 'w', text: `${e.scope === 'all' ? 'whole library' : 'topic ' + e.scope.slice(6)} · ${e.flavor === 'bibtex' ? 'BibTeX' : 'BibLaTeX'} · ${when(e.written)}` }),
+        el('span', { class: 'w', text: `${e.scope === 'all' ? 'whole library' : 'region ' + e.scope.slice(6)} · ${e.flavor === 'bibtex' ? 'BibTeX' : 'BibLaTeX'} · ${when(e.written)}` }),
         e.error ? el('span', { class: 'e', text: e.error }) : null,
         el('button', { class: 'btn btn-text btn-sm', type: 'button', text: 'Remove', title: 'Stop updating this file (the file itself stays)', onclick: async () => { try { await api(`/api/cite/auto-exports/${encodeURIComponent(e.id)}`, { method: 'DELETE' }); say('Stopped. The .bib file was left where it is.'); fill(body, say); } catch (er) { say(er.message, true); } } })));
     }

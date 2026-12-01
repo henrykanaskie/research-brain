@@ -95,7 +95,7 @@ def test_asking_about_topics_uses_only_their_papers(client, server):
     instruction, context, extra = server._chat_prompt(server.ChatIn(question="What do these say about the sheath?",
                                                                      topics=[t1, t2]))
     assert "“Sheaths”" in instruction and "“Thruster walls”" in instruction
-    assert "PAPERS IN SCOPE (2 in the topics Sheaths, Thruster walls)" in context
+    assert "PAPERS IN SCOPE (2 in the regions Sheaths, Thruster walls)" in context
     assert f"[[{a}]]" in context and f"[[{b}]]" in context and f"[[{c}]]" not in context
     assert "Ions reach the Bohm speed" in context  # your summary stands for the paper in the overview
     assert {s["id"] for s in extra["sources"]} <= {a, b}

@@ -96,7 +96,8 @@ def schedule(enable: bool = True) -> str:
             raise BackupError(f"Task Scheduler refused: {(r.stderr or r.stdout).strip()}")
         return f"Added the scheduled task “{TASK}”: a snapshot every night at 02:30 (Task Scheduler)."
     if sys.platform == "darwin":
-        script = Path(__file__).resolve().parent.parent / "scripts" / "install_launchd.sh"
+        from . import paths
+        script = paths.app_root() / "scripts" / "install_launchd.sh"  # the checkout's or, installed, the package's copy
         return (f"On macOS run {script}{' --uninstall' if not enable else ''}: it sets up the nightly snapshot "
                 "(and starting at login).")
     units = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "systemd" / "user"

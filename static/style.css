@@ -1499,7 +1499,7 @@ html.win-inactive .win-caption button:not(:hover) { opacity: .45; }
 
 /* ---------- Chat: "Jump to latest" (static/app.js chatJump): shown when you've scrolled up from the answer.
    A flex item between the log and the composer, pulled up over the log's bottom (it takes no room itself). */
-.chat-jump { position: relative; z-index: 2; align-self: center; flex: none; width: 34px; height: 34px; margin: -46px 0 12px; padding: 0;
+.chat-jump { position: relative; z-index: 2; align-self: flex-end; flex: none; width: 34px; height: 34px; margin: -46px 14px 12px 0; padding: 0;  /* at the right edge: lines start at the left, so it rarely covers words */
   display: inline-flex; align-items: center; justify-content: center; border-radius: 50%; background: var(--sheet); color: var(--ink);
   border: 1px solid var(--rule); box-shadow: 0 2px 8px rgba(0,0,0,.14); cursor: pointer; }
 .chat-jump:hover { border-color: color-mix(in srgb, var(--ink) 35%, var(--rule)); }
@@ -1620,3 +1620,80 @@ html.win-inactive .win-caption button:not(:hover) { opacity: .45; }
 /* the code block's Copy icon, drawn here: the Markdown renderer emits no SVG (tests/test_security.py) */
 .code-copy::before { content: ""; display: inline-block; width: 8px; height: 8px; margin-right: 7px; border: 1.5px solid currentColor;
   border-radius: 2px; box-shadow: -3px -3px 0 -1.5px var(--sheet), -3px -3px 0 0 currentColor; vertical-align: -1px; }
+
+/* ---------- Run Python in an answer (static/runcode.js): the button, and what a run shows under the block */
+.code-run { all: unset; cursor: pointer; display: inline-flex; align-items: center; gap: 5px; font: 12px/1 var(--sans); color: var(--ink-2);
+  padding: 4px 8px; border-radius: 5px; margin-right: 2px; }
+.code-run::before { content: ""; width: 0; height: 0; border-left: 7px solid currentColor; border-top: 4.5px solid transparent; border-bottom: 4.5px solid transparent; }
+.code-run.on::before { width: 7px; height: 7px; border: 0; background: currentColor; border-radius: 1px; }
+.code-run:hover { color: var(--ink); background: color-mix(in srgb, var(--ink) 7%, transparent); }
+.code-run.on { color: var(--red); }
+.code-run:focus-visible { outline: 2px solid var(--machine); outline-offset: 1px; }
+.rc-frame { position: absolute; width: 0; height: 0; border: 0; left: -9999px; top: 0; }
+.rc-out { margin: -4px 0 14px; padding: 8px 10px; border: 1px solid var(--rule); border-top: 0; border-radius: 0 0 6px 6px; font: 12.5px/1.45 var(--mono);
+  background: color-mix(in srgb, var(--ink) 2.5%, var(--sheet)); max-height: 520px; overflow: auto; }
+.rc-out:empty { display: none; }
+.rc-out pre { margin: 0 0 6px; white-space: pre-wrap; word-break: break-word; font: inherit; background: none; border: 0; padding: 0; }
+.rc-stderr, .rc-error { color: var(--red); }
+.rc-status { font: 12px var(--sans); color: var(--machine); margin-bottom: 4px; }
+.rc-note { font: 11.5px var(--sans); color: var(--ink-3); }
+.rc-time { margin-top: 2px; }
+.rc-fig { margin: 4px 0 8px; }
+.rc-fig img { display: block; max-width: 100%; height: auto; background: #fff; border-radius: 3px; }
+.rc-table { overflow-x: auto; margin: 2px 0 8px; }
+.rc-table table { border-collapse: collapse; font: 12px var(--mono); }
+.rc-table th, .rc-table td { border: 1px solid var(--rule); padding: 3px 7px; text-align: right; white-space: nowrap; }
+.rc-table thead th, .rc-table tbody th { background: color-mix(in srgb, var(--ink) 5%, transparent); font-weight: 600; }
+.rc-actions { margin: 4px 0 6px; font-family: var(--sans); }
+
+/* ---------- Your plan (static/usage.js, app/planlimits.py): the ring on the usage button and the windows */
+.tb-usage .up-ring .tr { fill: none; stroke: color-mix(in srgb, var(--ink) 14%, transparent); stroke-width: 3; }
+.tb-usage .up-ring .fl { fill: none; stroke: var(--ink-2); stroke-width: 3; stroke-linecap: round; }
+.tb-usage .up-ring text { font: 600 11px var(--sans); fill: var(--ink); font-variant-numeric: tabular-nums; }
+.tb-usage.near .up-ring .fl { stroke: var(--red); }
+.tb-usage.near .up-ring text { fill: var(--red); }
+.usage-pop .up-win { padding: 6px 0; }
+.usage-pop .up-win-top { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
+.usage-pop .up-win-top b { font-variant-numeric: tabular-nums; }
+.usage-pop .up-meter { height: 7px; border-radius: 4px; background: color-mix(in srgb, var(--ink) 9%, transparent); overflow: hidden; margin: 4px 0 3px; }
+.usage-pop .up-meter > span { display: block; height: 100%; background: var(--ink-2); border-radius: 4px; }
+.usage-pop .up-win.near .up-meter > span { background: var(--red); }
+.usage-pop .up-win.near .up-win-top b { color: var(--red); }
+.usage-pop .up-win-meta { font-size: 11.5px; color: var(--ink-3); }
+.usage-pop .up-plan-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 6px; font-size: 12.5px; color: var(--ink-2); }
+.usage-pop .up-plan { max-width: 200px; font: 12.5px var(--sans); }
+.ls-plan-lims input { width: 112px; }
+
+/* ---------- Long conversations (static/compact.js, app/compaction.py) */
+.cmp-notice { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin: 0 0 8px; padding: 8px 10px; border: 1px solid var(--rule);
+  border-radius: 10px; background: color-mix(in srgb, var(--machine) 7%, var(--sheet)); font: 12.5px/1.45 var(--sans); color: var(--ink-2); }
+.cmp-notice[hidden] { display: none; }
+.cmp-notice-t { flex: 1 1 220px; min-width: 0; }
+.cmp-notice-b { display: flex; gap: 6px; flex: none; }
+.cmp-divider { display: flex; align-items: center; gap: 10px; font: 12px/1.4 var(--sans); color: var(--ink-3); margin: 2px 0; }
+.cmp-divider::before, .cmp-divider::after { content: ""; flex: 1; border-top: 1px dashed var(--rule); }
+.cmp-divider span { flex: none; max-width: 60%; text-align: center; }
+.cmp-card { width: min(640px, 100%); }
+.cmp-h { margin: 0 0 8px; font: 600 16px/1.3 var(--sans); color: var(--ink); }
+.cmp-p { margin: 0 0 10px; font: 13px/1.5 var(--sans); color: var(--ink-2); }
+.cmp-status { color: var(--machine); }
+.cmp-summary { width: 100%; box-sizing: border-box; min-height: 180px; font: 13px/1.5 var(--mono); color: var(--ink); background: var(--sheet);
+  border: 1px solid var(--rule); border-radius: 6px; padding: 8px 10px; resize: vertical; margin-bottom: 8px; }
+.cmp-summary-view { white-space: pre-wrap; font: 13px/1.5 var(--mono); max-height: 50vh; overflow: auto; background: var(--ground); padding: 8px 10px; border-radius: 6px; }
+.cmp-list { max-height: 34vh; overflow: auto; border-top: 1px solid var(--rule); padding-top: 6px; }
+.cmp-list-h { font: 12px/1.4 var(--sans); color: var(--ink-3); margin: 2px 0 6px; }
+.cmp-msg { display: grid; grid-template-columns: auto auto 1fr; gap: 8px; align-items: baseline; padding: 5px 2px; font: 12.5px/1.45 var(--sans); cursor: pointer; border-bottom: 1px solid color-mix(in srgb, var(--rule) 60%, transparent); }
+.cmp-role { color: var(--ink-3); font-weight: 600; white-space: nowrap; }
+.cmp-prev { color: var(--ink-2); min-width: 0; overflow-wrap: anywhere; }
+.cmp-actions { display: flex; flex-wrap: wrap; gap: 8px; justify-content: flex-end; margin-top: 12px; }
+.cmp-setting { align-items: center; gap: 10px; margin-top: 10px; }
+
+/* the composer's Symbols toggle as an icon (static/chatui.js cmp-sym): the bar has no room for the word */
+.chat-v2 .cmp-left .le-sym-btn.cmp-sym { font-size: 0; width: 32px; height: 32px; padding: 0; display: inline-flex; align-items: center; justify-content: center; flex: none; max-width: none; text-decoration: none; }
+.chat-v2 .cmp-left .le-sym-btn.cmp-sym::before { content: "\03A3"; font: 16px/1 var(--serif); color: var(--ink-2); }
+.chat-v2 .cmp-left .le-sym-btn.cmp-sym:hover, .chat-v2 .cmp-left .le-sym-btn.cmp-sym.on { background: color-mix(in srgb, var(--ink) 7%, transparent); }
+.chat-v2 .cmp-left .le-sym-btn.cmp-sym:hover::before, .chat-v2 .cmp-left .le-sym-btn.cmp-sym.on::before { color: var(--ink); }
+
+/* a region the map only suggests (static/app.js focusRegion): said so in its bar, with Keep as region */
+.region-focus .rf-sugg { font: 11.5px var(--sans); color: var(--ink-3); border: 1px dashed var(--rule); border-radius: 10px; padding: 1px 8px; }
+.region-focus .rf-sugg[hidden], .region-focus #rf-keep[hidden] { display: none; }

@@ -1,0 +1,135 @@
+/* research_brain: the worker that runs Python (Pyodide), started by static/runcode/sandbox.js.
+ *
+ * Messages in:  {type:'init', base}  where Pyodide's files are (on this computer, app/pyrun.py)
+ *               {type:'run', id, code}
+ * Messages out: {type:'status', id, text}    what it's doing ("Loading numpy")
+ *               {type:'stdout'|'stderr', id, text}
+ *               {type:'image', id, png}      a matplotlib figure, base64 PNG
+ *               {type:'table', id, table}    a pandas table: {columns, index, rows, shape} (all strings)
+ *               {type:'value', id, text}     the repr of the last expression
+ *               {type:'done', id, ok, error} error: the traceback, trimmed to the user's own code
+ *
+ * Each run gets fresh globals. The packages a run imports (numpy, pandas, scipy, matplotlib…) are loaded
+ * the first time; the server fetches and checks them once and keeps them. There is no network here: this
+ * worker inherits the sandbox page's policy, which allows fetches from Pyodide's files only.
+ */
+'use strict';
+let pyodide = null, ready = null, base = '', cur = '';
+const OUT_MAX = 200000;  // characters of printed output per run, past that it's cut
+let outLen = 0, outCut = false;
+
+function send(msg) { postMessage(Object.assign({ id: cur }, msg)); }
+function out(kind, text) {
+  if (outCut) return;
+  if (outLen + text.length > OUT_MAX) {
+    text = text.slice(0, Math.max(0, OUT_MAX - outLen)) + '\n[output cut: more than 200,000 characters]';
+    outCut = true;
+  }
+  outLen += text.length;
+  send({ type: kind, text });
+}
+
+self.rbPost = (kind, data) => { send(kind === 'image' ? { type: 'image', png: String(data) } : { type: kind, table: JSON.parse(String(data)) }); };
+
+const HELPERS = `
+import sys, json, base64, io, traceback, ast
+
+def _rb_flush_figures():
+    pyplot = sys.modules.get("matplotlib.pyplot")
+    if pyplot is None:
+        return
+    from js import rbPost
+    import warnings
+    for num in list(pyplot.get_fignums()):
+        fig = pyplot.figure(num)
+        buf = io.BytesIO()
+        with warnings.catch_warnings():  # drawing to an image here warns about details that don't matter
+            warnings.simplefilter("ignore")
+            fig.savefig(buf, format="png", dpi=144, bbox_inches="tight")
+        rbPost("image", base64.b64encode(buf.getvalue()).decode("ascii"))
+    pyplot.close("all")
+
+def _rb_prepare(code):
+    # matplotlib draws to images here (no window), and plt.show() shows the figures so far, in order
+    if "matplotlib" in sys.modules or "matplotlib" in code:
+        import os
+        os.environ["MPLBACKEND"] = "AGG"
+        try:
+            import matplotlib
+            matplotlib.use("Agg")
+            import matplotlib.pyplot as _plt
+            _plt.show = lambda *a, **k: _rb_flush_figures()
+        except Exception:
+            pass
+
+def _rb_table(value):
+    try:
+        import pandas as pd
+    except Exception:
+        return None
+    if isinstance(value, pd.Series):
+        value = value.to_frame()
+    if not isinstance(value, pd.DataFrame):
+        return None
+    head = value.head(60)
+    return json.dumps({
+        "columns": [str(c) for c in head.columns],
+        "index": [str(i) for i in head.index],
+        "rows": [[str(v) for v in row] for row in head.itertuples(index=False, name=None)],
+        "shape": [int(value.shape[0]), int(value.shape[1])],
+    })
+
+def _rb_trim(exc):
+    # the traceback from the user's own code only (not the machinery that ran it)
+    tb = exc.__traceback__
+    while tb is not None and tb.tb_frame.f_code.co_filename != "<code>":
+        tb = tb.tb_next
+    return "".join(traceback.format_exception(type(exc), exc, tb or exc.__traceback__))
+
+async def _rb_run(code):
+    from pyodide.code import eval_code_async
+    ns = {"__name__": "__main__"}
+    _rb_prepare(code)
+    try:
+        value = await eval_code_async(code, ns, filename="<code>")
+    except BaseException as exc:
+        _rb_flush_figures()
+        return json.dumps({"ok": False, "error": _rb_trim(exc)})
+    _rb_flush_figures()
+    table = _rb_table(value)
+    if table is not None:
+        from js import rbPost
+        rbPost("table", table)
+        return json.dumps({"ok": True})
+    return json.dumps({"ok": True, "value": None if value is None else repr(value)[:20000]})
+`;
+
+async function boot() {
+  importScripts(base + 'pyodide.js');
+  pyodide = await self.loadPyodide({ indexURL: base, stdout: () => {}, stderr: () => {} });
+  pyodide.setStdout({ batched: (s) => out('stdout', s + '\n') });
+  pyodide.setStderr({ batched: (s) => out('stderr', s + '\n') });
+  pyodide.runPython(HELPERS, { filename: '<rb-helpers>' });
+  return pyodide;
+}
+
+self.onmessage = async (e) => {
+  const d = e.data || {};
+  if (d.type === 'init') { base = String(d.base || ''); return; }
+  if (d.type !== 'run') return;
+  cur = d.id; outLen = 0; outCut = false;
+  try {
+    if (!ready) { send({ type: 'status', text: 'Starting Python' }); ready = boot(); }
+    await ready;
+    await pyodide.loadPackagesFromImports(d.code, {
+      messageCallback: (m) => { if (/^Loading /.test(m)) send({ type: 'status', text: m.replace(/, .*$/, '') }); },
+      errorCallback: (m) => out('stderr', m + '\n'),
+    });
+    send({ type: 'status', text: 'Running' });
+    const res = JSON.parse(await pyodide.globals.get('_rb_run')(d.code));
+    if (res.value != null) send({ type: 'value', text: res.value });
+    send({ type: 'done', ok: !!res.ok, error: res.error || '' });
+  } catch (err) {
+    send({ type: 'done', ok: false, error: String((err && err.message) || err) });
+  }
+};

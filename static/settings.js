@@ -699,8 +699,56 @@
   function renderUsage(sec, say) {
     const box = el('div', {});
     const head = el('div', { class: 'ls-h', id: 'ls-ai-usage', text: 'AI usage', style: 'margin-top:14px' });
+    const planBox = el('div', { class: 'ls-plan' });
     sec.append(head,
-      el('p', { class: 'ls-p', text: 'Every request uses your AI plan’s limits. Choose how much research brain may send each time. The AI only runs when you ask for something.' }), box);
+      el('p', { class: 'ls-p', text: 'Every request uses your AI plan’s limits. Choose how much research brain may send each time. The AI only runs when you ask for something.' }), box, planBox);
+    if (window.__rbCompact) sec.append(window.__rbCompact.settingsRow(say));  // long conversations (static/compact.js)
+    // ---- your plan (app/planlimits.py): when to ask before the last of it, which plan, your own limits
+    const BUFFERS = [[0, 'Never ask'], [0.05, 'At 95% used'], [0.1, 'At 90% used (recommended)'], [0.15, 'At 85% used'], [0.2, 'At 80% used'], [0.25, 'At 75% used']];
+    const WIN = [['five_hour', '5-hour session'], ['day', 'Day'], ['seven_day', 'Week'], ['month', 'Month']];
+    async function planSave(patch, msg) {
+      try { paintPlan(await api('/api/plan-usage/settings', json('PUT', patch))); if (msg) say(msg); if (window.__rbUsage) window.__rbUsage.refresh(); }
+      catch (e) { say(e.message, true); }
+    }
+    function paintPlan(d) {
+      planBox.replaceChildren();
+      const s = d.settings || {};
+      const a = (d.agents || []).find((x) => x.provider === d.active) || null;
+      planBox.append(el('div', { class: 'ls-h', text: 'Your plan', style: 'margin-top:14px' }));
+      const sel = el('select', { id: 'ls-plan-buffer' }, ...BUFFERS.map(([v, t]) => el('option', { value: String(v), text: t })));
+      sel.value = String(BUFFERS.reduce((m, [v]) => (Math.abs(v - (s.buffer ?? 0.1)) < Math.abs(m - (s.buffer ?? 0.1)) ? v : m), 0.1));
+      sel.addEventListener('change', () => planSave({ buffer: Number(sel.value) }, Number(sel.value) ? `Research brain asks before the last ${Math.round(Number(sel.value) * 100)}%.` : 'It won’t ask before the last of your plan.'));
+      planBox.append(el('label', { class: 'ls-row', for: 'ls-plan-buffer' }, el('span', { class: 'ls-p', text: 'Ask before using the last of a window: ' }), sel));
+      if (!a) { planBox.append(el('p', { class: 'ls-p', text: 'No AI agent is connected.' })); return; }
+      if (a.local) { planBox.append(el('p', { class: 'ls-p', text: `${a.name}: ${a.note || 'no limit.'}` })); return; }
+      const reported = (a.windows || []).some((w) => w.kind === 'reported');
+      planBox.append(el('p', { class: 'ls-p', text: reported
+        ? `${a.name} reports how much of your plan is used with each request: the meter in the top bar shows it.`
+        : `${a.name} doesn’t report how much of your plan is left. Pick your plan for an estimate from what research brain sends; use of the same plan elsewhere isn’t counted.` }));
+      const ps = el('select', { id: 'ls-plan-pick' }, el('option', { value: '', text: 'Not set' }), ...(a.plans || []).map((p) => el('option', { value: p.id, text: p.name })));
+      ps.value = a.plan || '';
+      ps.addEventListener('change', () => planSave({ provider: a.provider, plan: ps.value }, 'Plan saved.'));
+      planBox.append(el('label', { class: 'ls-row', for: 'ls-plan-pick' }, el('span', { class: 'ls-p', text: `${a.name} plan: ` }), ps));
+      // your own limits, for an estimate (blank: the plan's published one, if it has one)
+      const own = (s.limits || {})[a.provider] || {};
+      const unit = el('select', { id: 'ls-plan-unit' }, el('option', { value: 'tokens', text: 'tokens' }), el('option', { value: 'requests', text: 'requests' }));
+      unit.value = own.unit || 'tokens';
+      const inputs = WIN.map(([w, t]) => {
+        const i = el('input', { type: 'number', min: '1', step: '1', id: `ls-plan-${w}`, placeholder: t, 'aria-label': `${t} limit` });
+        if (own[w]) i.value = String(own[w]);
+        return [w, i];
+      });
+      const saveLim = el('button', { class: 'btn btn-sm', type: 'button', text: 'Save limits', onclick: () => {
+        const lim = { unit: unit.value };
+        for (const [w, i] of inputs) if (i.value.trim()) lim[w] = Number(i.value);
+        planSave({ provider: a.provider, limits: lim }, 'Limits saved.');
+      } });
+      planBox.append(el('details', { class: 'ls-plan-own' }, el('summary', { text: 'Your own limits (for an estimate)' }),
+        el('p', { class: 'ls-p', text: 'If you know your plan’s limit, enter it; leave a window empty to skip it.' }),
+        el('div', { class: 'ls-row' }, el('span', { class: 'ls-p', text: 'Counted in ' }), unit),
+        el('div', { class: 'ls-row ls-plan-lims' }, ...inputs.map(([, i]) => i)), el('div', { class: 'ls-row' }, saveLim)));
+    }
+    api('/api/plan-usage').then(paintPlan).catch(() => {});
     let cur = null;
     async function save(patch, msg) {
       try { cur = await api('/api/ai-usage', json('PUT', patch)); paint(); say(msg); }

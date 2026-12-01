@@ -214,6 +214,16 @@ def _fake_stream(instruction: str, context: str):
         yield text[i:i + step]
 
 
+def _plan_usage(ev: dict) -> None:
+    """How much of the plan is used (rate_limit_event) and what a request cost (result): app/planlimits.py."""
+    if ev.get("type") in ("rate_limit_event", "result"):
+        try:
+            from . import planlimits
+            planlimits.observe(ev, "claude")
+        except Exception:
+            pass
+
+
 def parse_stream_line(line: str, state: dict) -> str:
     """One line of `claude -p --output-format stream-json --verbose --include-partial-messages` output.
     Returns the new text it contributes ("" for none) and updates `state`:
@@ -231,6 +241,7 @@ def parse_stream_line(line: str, state: dict) -> str:
         return ""
     if not isinstance(ev, dict):
         return ""
+    _plan_usage(ev)
     t = ev.get("type")
     emitted = state.setdefault("emitted", "")
     if t == "system" and ev.get("subtype") == "init":
@@ -675,6 +686,7 @@ def _agent_events(proc, context: str, allowed: frozenset, budget: float, grace: 
             continue
         if not isinstance(ev, dict):
             continue
+        _plan_usage(ev)
         t = ev.get("type")
         if t == "system" and ev.get("subtype") == "init":
             try:

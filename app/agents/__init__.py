@@ -41,7 +41,9 @@ def register(backend: Backend) -> Backend:
 # log. Callers that know more (the purpose, e.g. "chat") call guard_send first; the wrapper then sees the
 # same, already approved, text and neither checks nor logs it twice.
 def guard_send(backend: Backend, purpose: str, *parts: str, sources=None, approve=()) -> list[str]:
-    from .. import privacy
+    from .. import planlimits, privacy
+    # the plan's buffer (app/planlimits.py): nearly used up and not yet OK'd -> UsageBufferError (HTTP 409)
+    planlimits.gate(getattr(backend, "id", ""))
     return privacy.check_send(backend, purpose, list(parts), sources=sources, approve=approve)
 
 

@@ -50,9 +50,9 @@ TOOLS: dict[str, dict] = {
         "schema": {"type": "object", "properties": {"id": _ID, "start": {"type": "integer", "minimum": 1},
                                                     "end": {"type": "integer", "minimum": 1}},
                    "required": ["id", "start"]}},
-    "list_topics": {"description": "The user's topics and how many notes each has.",
+    "list_topics": {"description": "The user's regions (groups of papers they made) and how many notes each has.",
                     "schema": {"type": "object", "properties": {}}},
-    "topic_papers": {"description": "Notes in one topic.",
+    "topic_papers": {"description": "Notes in one region.",
                      "schema": {"type": "object", "properties": {"topic": {"type": "string"}}, "required": ["topic"]}},
     "citations": {
         "description": "Library papers this paper cites (direction out), that cite it (in), or both; plus the user's links.",

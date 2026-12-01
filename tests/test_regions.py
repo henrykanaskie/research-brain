@@ -81,10 +81,9 @@ def test_moving_a_paper_to_another_region_moves_it_and_a_main_region_decides_bet
 
 
 def test_a_paper_is_never_drawn_alone_and_a_subsection_stays_in_its_region(server):
-    """Where topics overlap the bigger one decides. A small topic whose other papers are all in a bigger one too was
-    left with one paper at its own home: a paper dropped into it on the map was a region of one, drawn off on its own,
-    and its subsection lost it. It's drawn where its topic's papers are; and a paper in a subsection is drawn in that
-    subsection's region even when its topics would put it elsewhere."""
+    """A small region whose other papers are all in a bigger one too is still a region of its own on the map, and a
+    paper dropped into it is drawn there with another of its papers, never alone; and a paper in a subsection is
+    drawn in that subsection's region even when its regions would put it elsewhere."""
     srv, c = server
     def mk(title, abstract):
         return c.post("/api/notes", json={"type": "paper", "title": title, "abstract": abstract}).json()["id"]
@@ -96,8 +95,13 @@ def test_a_paper_is_never_drawn_alone_and_a_subsection_stays_in_its_region(serve
     c.post("/api/topics", json={"name": "Excitation", "members": big[:3]})
     ex = {t["name"]: t["slug"] for t in c.get("/api/topics").json()}["Excitation"]
     c.post(f"/api/notes/{loner}/region", json={"to": ex, "out_of": []})  # dropped into the small one
-    cl = {n["id"]: n["cluster"] for n in c.get("/api/graph").json()["nodes"]}
-    assert cl[loner] == cl[big[0]] >= 0, cl
+    g = c.get("/api/graph").json()
+    cl = {n["id"]: n["cluster"] for n in g["nodes"]}
+    # the small region is a region of its own on the map (every region you made is), named Excitation, and the paper
+    # is drawn in it with another of its papers, never alone
+    names = {x["id"]: x["label"] for x in g["clusters"]}
+    assert cl[loner] >= 0 and names[cl[loner]] == "Excitation", (cl, names)
+    assert sum(1 for i in big[:3] if cl[i] == cl[loner]) >= 1
     s = c.post("/api/subsections", json={"name": "Odd ones", "ids": [other[0], other[1], big[5]]}).json()
     g = c.get("/api/graph").json()
     nodes = {n["id"]: n for n in g["nodes"]}
@@ -483,3 +487,81 @@ def test_a_paper_moved_into_any_region_is_drawn_in_the_region_named_so(server):
             assert where[p] == b, (p, a, b, where[p], now)
             moved += 1
     assert moved >= 12, shown
+
+
+# ---------------------------------------------------------------- a region IS a topic: one name, one count, everywhere
+def _regions_seen(c):
+    """{name on the map: count} and {name in the Regions drawer: count}."""
+    g = c.get("/api/graph").json()
+    on_map = {x["label"]: x.get("count", x["size"]) for x in g["clusters"] if x.get("topic")}
+    drawer = {t["name"]: t["count"] for t in c.get("/api/topics").json()}
+    return on_map, drawer
+
+
+def test_every_region_is_on_the_map_under_its_own_name_even_where_regions_overlap(server):
+    """Regions overlap (a paper can be in several); the map draws each paper once. Every region you made is still a
+    region on the map, named as in the Regions drawer, with the drawer's count; a paper shared by two is drawn in the
+    one it fits best (or its main region). Before, the biggest region took shared papers and a library with most
+    papers in two regions showed 6 of its 9, two of them under other names."""
+    srv, c = server
+    mk = lambda t, a: c.post("/api/notes", json={"type": "paper", "title": t, "abstract": a}).json()["id"]
+    xs = [mk(f"Electron impact cross sections of argon {i}", "electron impact excitation ionization cross section argon") for i in range(5)]
+    hs = [mk(f"Hall thruster breathing mode {i}", "hall thruster breathing mode discharge oscillation xenon") for i in range(4)]
+    talk = c.post("/api/topics", json={"name": "Long talk", "members": xs + hs}).json()          # an umbrella over both
+    c.post("/api/topics", json={"name": "Cross sections", "members": xs})
+    c.post("/api/topics", json={"name": "Thrusters", "members": hs[:3]})
+    c.post("/api/topics", json={"name": "Tiny", "members": [hs[3]]})                            # one paper, shared
+    for i in xs + hs:  # every paper's main region is the umbrella: the others would vanish but must not
+        assert c.put(f"/api/notes/{i}/main-region", json={"slug": talk["slug"]}).status_code == 200
+    on_map, drawer = _regions_seen(c)
+    assert on_map == drawer, (on_map, drawer)
+    assert set(drawer) == {"Long talk", "Cross sections", "Thrusters", "Tiny"}
+    g = c.get("/api/graph").json()
+    assert all(x.get("topic") for x in g["clusters"])  # nothing on the map pretends to be a region it isn't
+    assert c.get("/api/topics/suggest").json() == []
+
+
+def test_renaming_a_region_from_anywhere_renames_the_one_region(server):
+    """On the map (its focus bar), in the Regions drawer and through the chat's region changes: the same record, so
+    the map and the drawer always show the same name."""
+    srv, c = server
+    mk = lambda t, a: c.post("/api/notes", json={"type": "paper", "title": t, "abstract": a}).json()["id"]
+    ids = [mk(f"Probe diagnostics {i}", "langmuir probe plasma diagnostics electron temperature") for i in range(3)]
+    t = c.post("/api/topics", json={"name": "Probes", "members": ids}).json()
+    cid = lambda: next(x["id"] for x in c.get("/api/graph").json()["clusters"] if (x.get("topic") or {}).get("slug") == t["slug"])
+    # on the map
+    assert c.post("/api/regions/name", json={"region": cid(), "name": "Langmuir probes"}).status_code == 200
+    on_map, drawer = _regions_seen(c)
+    assert on_map == drawer and "Langmuir probes" in drawer
+    # in the drawer
+    c.patch(f"/api/topics/{t['slug']}", json={"name": "Probe diagnostics"})
+    on_map, drawer = _regions_seen(c)
+    assert on_map == drawer and "Probe diagnostics" in drawer
+    # through the chat's region changes
+    r = c.post("/api/regions/changes/apply", json={"changes": [{"op": "rename", "region": "Probe diagnostics", "to": "Electric probes"}]})
+    assert r.status_code == 200, r.text
+    on_map, drawer = _regions_seen(c)
+    assert on_map == drawer and "Electric probes" in drawer and len(drawer) == 1
+
+
+def test_naming_or_keeping_a_suggested_region_makes_it_one_of_yours(server):
+    """A group the map found by similarity (papers in no region) is a suggestion: named or kept, it becomes a region,
+    under that name, in the drawer too. Nothing is kept as a map-only name any more."""
+    srv, c = server
+    mk = lambda t, a: c.post("/api/notes", json={"type": "paper", "title": t, "abstract": a}).json()["id"]
+    ids = [mk(f"Tokamak disruption prediction {i}", "tokamak disruption prediction neural network plasma") for i in range(4)]
+    g = c.get("/api/graph").json()
+    sug = next(x for x in g["clusters"] if not x.get("topic"))
+    assert c.get("/api/topics/suggest").json()
+    r = c.post("/api/regions/name", json={"region": sug["id"], "name": "Disruptions"}).json()
+    assert r["kept"] and r["name"] == "Disruptions"
+    on_map, drawer = _regions_seen(c)
+    assert on_map == drawer == {"Disruptions": 4}
+    # a suggestion named like a region you have already joins it
+    more = [mk(f"Disruption mitigation {i}", "tokamak disruption mitigation shattered pellet injection runaway") for i in range(3)]
+    g = c.get("/api/graph").json()
+    sug = [x for x in g["clusters"] if not x.get("topic")]
+    if sug:
+        c.post("/api/regions/name", json={"region": sug[0]["id"], "name": "disruptions"})
+        on_map, drawer = _regions_seen(c)
+        assert on_map == drawer and len(drawer) == 1

@@ -513,9 +513,9 @@ def step_label(name: str, args: dict, titles: dict) -> tuple[str, list[str]]:
     if name in ("memory_map", "memory_search"):
         return "Checking memory" + (f": {_short(str(args.get('query', '')), 60)}" if args.get("query") else ""), []
     if name == "list_topics":
-        return "Listing topics", []
+        return "Listing regions", []
     if name == "topic_papers":
-        return f"Opening topic {_short(str(args.get('topic', '')), 40)}", []
+        return f"Opening region {_short(str(args.get('topic', '')), 40)}", []
     if name == "remember":
         return "Saving a finding to memory", []
     if name == "cards_search":

@@ -1,0 +1,260 @@
+/* research_brain: compacting a long conversation, only when it nears what the AI can hold, and only after you review
+ * it (app/compaction.py). window.__rbCompact.
+ *
+ * Long chats stay fast on their own (a live session and the prompt cache: app/chat_session.py). What a conversation
+ * does run into is the model's context window:
+ *   Notice    past the soft limit (Settings › AI usage › Long conversations, default 75% of the window) a quiet
+ *             notice above the question offers to compact; Not now waits until the conversation is 25% bigger.
+ *   Required  past the hard limit (90%) the question isn't sent until you choose: review and compact (then it is
+ *             sent), start a new chat (this one is kept in Past chats), or send anyway (the oldest messages are
+ *             then left out of what the AI sees).
+ *   Review    the AI drafts a summary of the older messages (decisions, numbers, equations, citations, open
+ *             questions); you edit it and tick messages to keep word for word; the last 3 exchanges always stay.
+ *   After     a divider marks where the summary for the AI starts. Every message stays on screen. Undo until the
+ *             next message is sent.
+ * Needs window.__rb (static/app.js).
+ */
+(() => {
+  'use strict';
+  const rb = window.__rb;
+  if (!rb) return;
+  const { S, api, toast } = rb;
+  const $ = (sel, root = document) => root.querySelector(sel);
+  const el = (tag, attrs = {}, ...kids) => {
+    const n = document.createElement(tag);
+    for (const [k, v] of Object.entries(attrs || {})) {
+      if (v == null || v === false) continue;
+      if (k === 'text') n.textContent = v;
+      else if (k === 'class') n.className = v;
+      else if (k.startsWith('on') && typeof v === 'function') n.addEventListener(k.slice(2), v);
+      else n.setAttribute(k, v === true ? '' : v);
+    }
+    for (const c of kids.flat()) if (c != null && c !== false) n.append(c.nodeType ? c : document.createTextNode(String(c)));
+    return n;
+  };
+  const kTok = (n) => (n >= 10000 ? `${Math.round(n / 1000)}k` : n >= 1000 ? `${(n / 1000).toFixed(1)}k` : String(n));
+  const LS = {
+    get(k) { try { return JSON.parse(localStorage.getItem(k) || 'null'); } catch { return null; } },
+    set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch { /* private window */ } },
+  };
+  const AI = () => (window.RB && window.RB.AIName ? window.RB.AIName() : 'The AI');
+
+  // ---------------------------------------------------------------- where the summary starts (the divider)
+  // state for the open conversation: how many leading messages (of what the agent is sent) are summarised
+  let st = { key: '', len: -1, upto: 0, pinned: [], canUndo: false }, locating = null;
+  function locate(force) {
+    const key = rb.chatKey(), history = rb.chatHistory();
+    if (!force && st.key === key && st.len === history.length) return;
+    st = { ...st, key, len: history.length };
+    if (history.length < 8) { if (st.upto) { st.upto = 0; rb.renderChat(); } return; }  // too short to have been compacted
+    const want = key;
+    locating = api('POST', `/api/chats/${encodeURIComponent(key)}/compact/locate`, { history })
+      .then((d) => {
+        if (rb.chatKey() !== want) return;
+        const changed = d.compacted !== st.upto || d.can_undo !== st.canUndo;
+        st = { ...st, upto: d.compacted || 0, pinned: d.pinned || [], canUndo: !!d.can_undo };
+        if (changed) { rb.renderChat(); showUndo(); }
+      })
+      .catch(() => {});
+  }
+  /** The index in S.chat before which the divider goes (-1: none). */
+  function dividerAt() {
+    setTimeout(() => locate(false), 0);
+    if (!st.upto || st.key !== rb.chatKey()) return -1;
+    const { msgs } = rb.chatHistory(true);
+    if (st.upto >= msgs.length) return -1;
+    return S.chat.indexOf(msgs[st.upto]);
+  }
+  function divider() {
+    return el('div', { class: 'cmp-divider', role: 'separator' },
+      el('span', { text: `Earlier messages are summarised for ${AI()}. They stay here for you.` }),
+      el('button', { type: 'button', class: 'btn btn-text btn-sm', text: 'See the summary', onclick: showSummary }));
+  }
+  async function showSummary() {
+    try {
+      const d = await api('POST', `/api/chats/${encodeURIComponent(rb.chatKey())}/compact/locate`, { history: rb.chatHistory() });
+      const card = sheet('The summary the AI is sent', [
+        el('p', { class: 'cmp-p', text: 'Instead of the earlier messages, the AI is sent this summary, the messages kept word for word, and everything after the divider.' }),
+        el('pre', { class: 'cmp-summary-view', text: d.summary || '(none)' }),
+        d.pinned && d.pinned.length ? el('p', { class: 'cmp-p', text: `${d.pinned.length} earlier message${d.pinned.length === 1 ? ' is' : 's are'} also kept word for word.` }) : null,
+      ], [el('button', { type: 'button', class: 'btn', text: 'Close', onclick: () => closeSheet() })]);
+      card.querySelector('.btn').focus();
+    } catch (e) { toast(e.message, 'error'); }
+  }
+
+  // ---------------------------------------------------------------- the notice above the question
+  const snoozeKey = (key) => `rb.compactSnooze.${key}`;
+  let last = null;  // the latest conversation report for the open chat
+  function notice() {
+    const form = $('#chat-form');
+    if (!form) return null;
+    let n = $('.cmp-notice', form);
+    if (!n) {
+      n = el('div', { class: 'cmp-notice', role: 'status', hidden: true });
+      const box = $('.composer', form) || $('#chat-input', form);
+      form.insertBefore(n, box && box.parentElement === form ? box : form.firstChild);
+    }
+    return n;
+  }
+  function showNotice(d) {
+    const n = notice();
+    if (!n) return;
+    const key = rb.chatKey();
+    const snooze = LS.get(snoozeKey(key));
+    if (!d || !d.over_soft || d.level === 'off' || (snooze && d.tokens < snooze)) { if (!n.dataset.undo) n.hidden = true; return; }
+    n.dataset.undo = '';
+    n.replaceChildren(
+      el('span', { class: 'cmp-notice-t', text: `This conversation is getting long: about ${kTok(d.tokens)} of the ${kTok(d.window)} tokens the AI can hold. Compact it so it can keep going? You review what's kept first.` }),
+      el('span', { class: 'cmp-notice-b' },
+        el('button', { type: 'button', class: 'btn btn-sm', text: 'Review and compact', onclick: () => review({}) }),
+        el('button', { type: 'button', class: 'btn btn-text btn-sm', text: 'Not now', onclick: () => { LS.set(snoozeKey(key), Math.round(d.tokens * 1.25)); n.hidden = true; } })));
+    n.hidden = false;
+  }
+  function showUndo() {
+    const n = notice();
+    if (!n) return;
+    if (!st.canUndo) { if (n.dataset.undo) { n.dataset.undo = ''; n.hidden = true; } return; }
+    n.dataset.undo = '1';
+    n.replaceChildren(
+      el('span', { class: 'cmp-notice-t', text: 'Earlier messages are now summarised for the AI. They stay here for you.' }),
+      el('span', { class: 'cmp-notice-b' },
+        el('button', { type: 'button', class: 'btn btn-text btn-sm', text: 'Undo', onclick: undo })));
+    n.hidden = false;
+  }
+  async function undo() {
+    try {
+      await api('POST', `/api/chats/${encodeURIComponent(rb.chatKey())}/compact/undo`, {});
+      st.canUndo = false;
+      locate(true);
+      toast('Back as it was: the AI is sent the whole conversation again.', 'ok');
+    } catch (e) { toast(e.message, 'error'); }
+  }
+  window.addEventListener('rb:conversation', (e) => {
+    const d = e.detail || {};
+    last = d;
+    // a message went out: from now on the compaction can't be undone; the divider follows what the server used
+    if (st.canUndo && !d.can_undo) { st.canUndo = false; showUndo(); }
+    if (typeof d.compacted === 'number' && d.compacted !== st.upto) { st.upto = d.compacted; st.key = rb.chatKey(); }
+    showNotice(d);
+  });
+
+  // ---------------------------------------------------------------- the review sheet
+  let open = null;
+  function closeSheet(result) {
+    if (!open) return;
+    const o = open; open = null;
+    o.wrap.remove();
+    document.removeEventListener('keydown', o.onKey, true);
+    if (o.done) o.done(result);
+  }
+  function sheet(title, body, actions, done) {
+    closeSheet();
+    const card = el('div', { class: 'modal-card cmp-card', role: 'dialog', 'aria-modal': 'true', 'aria-label': title },
+      el('h3', { class: 'cmp-h', text: title }), body, el('div', { class: 'cmp-actions' }, actions));
+    const wrap = el('div', { class: 'modal cmp-modal' }, card);
+    wrap.addEventListener('mousedown', (ev) => { if (ev.target === wrap) closeSheet(); });
+    const onKey = (ev) => { if (ev.key === 'Escape') { ev.preventDefault(); ev.stopPropagation(); closeSheet(); } };
+    document.addEventListener('keydown', onKey, true);
+    document.body.appendChild(wrap);
+    open = { wrap, onKey, done };
+    return card;
+  }
+
+  /** Review and compact. With {question, opts}, the question that was held back is sent afterwards. */
+  async function review({ question = '', opts = {}, required = null } = {}) {
+    if (rb.chatBusy()) { toast(`Wait for ${AI()} to finish first.`, 'info'); return; }
+    const key = rb.chatKey(), history = rb.chatHistory();
+    const putBack = () => { if (question) { const ta = $('#chat-input'); if (ta && !ta.value.trim()) { ta.value = question; ta.dispatchEvent(new Event('input')); } } };
+    const status = el('p', { class: 'cmp-p cmp-status', text: `${AI()} is drafting a summary of the older messages…` });
+    const intro = required
+      ? el('p', { class: 'cmp-p', text: `This conversation is about ${kTok(required.tokens)} tokens, close to the ${kTok(required.window)} ${AI()} can hold. Your question isn't sent yet. Compact the conversation first (you review it below), start a new chat, or send anyway.` })
+      : el('p', { class: 'cmp-p', text: `${AI()} will be sent this summary instead of the older messages, plus any you keep word for word, plus the last 3 exchanges. Every message stays on screen.` });
+    const ta = el('textarea', { class: 'cmp-summary', rows: '12', 'aria-label': 'Summary', disabled: true });
+    const list = el('div', { class: 'cmp-list' });
+    const size = el('p', { class: 'cmp-p cmp-size' });
+    const go = el('button', { type: 'button', class: 'btn', text: question ? 'Compact and send' : 'Compact', disabled: true });
+    const extra = required ? [
+      el('button', { type: 'button', class: 'btn btn-text', text: 'Start a new chat', onclick: () => {
+        closeSheet('new');
+        const clear = $('#btn-chat-clear');
+        if (clear) clear.click();
+        setTimeout(() => rb.sendChat(question, opts), 300);
+      } }),
+      el('button', { type: 'button', class: 'btn btn-text', text: 'Send anyway', title: 'The oldest messages are left out of what the AI sees',
+        onclick: () => { closeSheet('anyway'); rb.sendChat(question, { ...opts, longOk: true }); } }),
+    ] : [];
+    sheet(required ? 'This conversation is nearly as long as the AI can hold' : 'Compact this conversation',
+      [intro, status, ta, size, list],
+      [go, ...extra, el('button', { type: 'button', class: 'btn btn-text', text: 'Cancel', onclick: () => closeSheet('cancel') })],
+      (result) => { if (result === 'cancel' || result === undefined) putBack(); });
+    let draft = null;
+    try {
+      draft = await api('POST', `/api/chats/${encodeURIComponent(key)}/compact/draft`, { history });
+    } catch (e) {
+      status.textContent = e.message;
+      if (e.status === 400) return;  // nothing older to compact yet
+      draft = { summary: '', covers: 0 };  // the AI couldn't: you can write it yourself
+    }
+    if (!open) return;
+    ta.disabled = false;
+    ta.value = draft.summary || '';
+    status.textContent = draft.summary ? 'Edit anything below. What isn’t in the summary (or kept word for word) is no longer sent.' : status.textContent;
+    const picks = new Set();
+    const msgs = draft.messages || [];
+    if (msgs.length) {
+      list.append(el('div', { class: 'cmp-list-h', text: `The ${msgs.length} older message${msgs.length === 1 ? '' : 's'} it replaces (tick one to keep it word for word)` }));
+      for (const m of msgs) {
+        const id = `cmp-pin-${m.i}`;
+        const cb = el('input', { type: 'checkbox', id });
+        cb.addEventListener('change', () => { if (cb.checked) picks.add(m.i); else picks.delete(m.i); paintSize(); });
+        list.append(el('label', { class: 'cmp-msg', for: id }, cb,
+          el('span', { class: 'cmp-role', text: m.role === 'user' ? 'You' : AI() }), el('span', { class: 'cmp-prev', text: m.preview })));
+      }
+    }
+    function paintSize() {
+      if (!draft.before_tokens) { size.textContent = ''; return; }
+      const pinned = msgs.filter((m) => picks.has(m.i)).reduce((a, m) => a + Math.round(m.chars / 4), 0);
+      const after = Math.max(0, draft.after_tokens - Math.round((draft.summary || '').length / 4) + Math.round(ta.value.length / 4) + pinned);
+      size.textContent = `About ${kTok(draft.before_tokens)} tokens of conversation becomes about ${kTok(after)}.`;
+    }
+    ta.addEventListener('input', () => { go.disabled = !ta.value.trim() || !draft.covers; paintSize(); });
+    paintSize();
+    go.disabled = !ta.value.trim() || !draft.covers;
+    if (!draft.covers) return;
+    ta.focus();
+    go.addEventListener('click', async () => {
+      go.disabled = true;
+      try {
+        const r = await api('POST', `/api/chats/${encodeURIComponent(key)}/compact`, { history, summary: ta.value, covers: draft.covers, pinned: [...picks] });
+        st = { ...st, key, len: history.length, upto: r.compacted || 0, canUndo: !!r.can_undo };
+        closeSheet('done');
+        LS.set(snoozeKey(key), null);
+        rb.renderChat();
+        showUndo();
+        if (question) rb.sendChat(question, opts);
+        else toast('Compacted. Every message stays here; the AI is sent the summary from now on.', 'ok');
+      } catch (e) { go.disabled = false; status.textContent = e.message; }
+    });
+  }
+
+  /** The server held a question back: the conversation is nearly as long as the AI can hold. */
+  function required(question, opts, data) { review({ question, opts, required: data || {} }); }
+
+  // ---------------------------------------------------------------- Settings › AI usage › Long conversations
+  function settingsRow(say) {
+    const sel = el('select', { id: 'ls-compact-level', class: 'ls-select', 'aria-label': 'Long conversations' },
+      ...[['off', 'Never suggest it'], ['earlier', 'At 60% of what the AI holds'], ['default', 'At 75% (recommended)'], ['later', 'At 85%']]
+        .map(([v, t]) => el('option', { value: v, text: t })));
+    api('GET', '/api/compact-settings').then((d) => { sel.value = d.level; }).catch(() => {});
+    sel.addEventListener('change', async () => {
+      try { await api('PUT', '/api/compact-settings', { level: sel.value }); if (say) say('Saved.'); }
+      catch (e) { if (say) say(e.message, true); }
+    });
+    return el('div', { class: 'ls-row cmp-setting' },
+      el('label', { class: 'ls-p', for: 'ls-compact-level' }, el('b', { text: 'Long conversations ' }),
+        'Long chats stay fast; near what the AI can hold, suggest compacting older messages (you review it first; at 90% it always asks).'),
+      sel);
+  }
+
+  window.__rbCompact = { dividerAt, divider, review, required, settingsRow, locate: () => locate(true), get state() { return { ...st }; }, get last() { return last; } };
+})();

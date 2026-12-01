@@ -1,0 +1,90 @@
+"""Your plan at a glance and the buffer (app/planlimits.py, static/usage.js, static/usagegate.js): with Claude
+reporting 92% of the 5-hour session used, the usage button shows a ring at 92 (in the warning colour), its popover
+shows the session and the week with when each resets; asking the AI then brings up "You've used 92% of your Claude
+5-hour session. Keep going?": Stop puts the question back in the box with a neutral note (nothing failed, it
+just wasn't sent: no error bubble, no error toast), Keep going sends it and doesn't ask again for that session.
+
+Run:  python -m pytest -q tests/e2e/test_plan_usage_e2e.py
+"""
+from __future__ import annotations
+
+import json
+import time
+import urllib.request
+
+import pytest
+
+pytest.importorskip("playwright.sync_api")
+from playwright.sync_api import expect  # noqa: E402
+
+from rb_testserver import run_server  # noqa: E402
+
+
+@pytest.fixture(scope="module")
+def server(tmp_path_factory):
+    vault = tmp_path_factory.mktemp("vault")
+    data = vault.parent / "rb-data"  # rb_testserver's RB_DATA_DIR
+    data.mkdir(parents=True, exist_ok=True)
+    now = time.time()
+    (data / "plan_usage.json").write_text(json.dumps({"snapshots": {"claude": {
+        "five_hour": {"used": 0.92, "resets_at": now + 2 * 3600 + 600, "status": "allowed", "as_of": now, "source": "reported by Claude Code"},
+        "seven_day": {"used": 0.31, "resets_at": now + 3 * 86400, "status": "allowed", "as_of": now, "source": "reported by Claude Code"}}},
+        "acks": {}, "calib": {}, "pending": {}, "spend": []}), encoding="utf-8")
+    with run_server(vault, log_path=vault.parent / "server.log", env={"RB_AGENT": "claude", "RB_FAKE_STREAM_DELAY": "0"}) as srv:
+        req = urllib.request.Request(srv.base + "/api/notes", method="POST", headers={"Content-Type": "application/json"},
+                                     data=json.dumps({"type": "note", "title": "Hall thrusters", "body": "Breathing mode."}).encode())
+        urllib.request.urlopen(req, timeout=30).close()
+        yield {"base": srv.base, "vault": vault}
+
+
+def _ask(page, text):
+    page.locator("#chat-input").fill(text)
+    page.keyboard.press("Enter")
+
+
+def test_ring_popover_and_the_keep_going_question(ctx, server):
+    page = ctx.new_page()
+    page.goto(server["base"] + "/")
+    page.wait_for_function("window.__rb && window.__rb.S && window.__rbUsageGate")
+    page.evaluate("localStorage.setItem('rb.chatMode', JSON.stringify('quick'))")
+    btn = page.locator("#btn-usage")
+    expect(btn.locator(".up-ring text")).to_have_text("92")
+    assert "near" in btn.get_attribute("class")
+    assert "92% of your Claude 5-hour session" in btn.get_attribute("title")
+    btn.click()
+    pop = page.locator("#usage-pop")
+    expect(pop).to_be_visible()
+    expect(pop.locator(".up-win").first).to_contain_text("5-hour session")
+    expect(pop.locator(".up-win").first).to_contain_text("92%")
+    expect(pop.locator(".up-win").first).to_contain_text("resets in 2 h")
+    expect(pop.locator(".up-win").nth(1)).to_contain_text("Weekly")
+    expect(pop).to_contain_text("asks before using the last 10%")
+    page.keyboard.press("Escape")
+
+    page.locator("#btn-chat").click()
+    # Stop: the question isn't sent, and the chat says why
+    _ask(page, "What causes the breathing mode?")
+    dlg = page.locator(".ug-card")
+    expect(dlg).to_be_visible()
+    expect(dlg).to_contain_text("You’ve used 92% of your Claude 5-hour session")
+    expect(dlg).to_contain_text("Keep going?")
+    dlg.get_by_role("button", name="Stop").click()
+    expect(dlg).to_have_count(0)
+    page.wait_for_function("() => !window.__rb.S.chatBusy")
+    expect(page.locator("#chat-input")).to_have_value("What causes the breathing mode?")  # back in the box
+    expect(page.locator("#chat-log .msg.user")).to_have_count(0)  # not shown as sent
+    expect(page.locator("#chat-log .msg.error")).to_have_count(0)  # and not as a failure
+    note = page.locator(".toast").last
+    expect(note).to_contain_text("Not sent")
+    assert "error" not in (note.get_attribute("class") or "")
+    assert "in research brain" not in note.inner_text()
+    # Keep going: answered, and the next question isn't asked about
+    page.locator("#chat-input").fill("")
+    _ask(page, "Ask again please")
+    expect(dlg).to_be_visible()
+    dlg.get_by_role("button", name="Keep going").click()
+    expect(page.locator("#chat-log .msg.assistant").last).to_contain_text("fake Claude", timeout=20000)
+    page.wait_for_function("() => !window.__rb.S.chatBusy")
+    _ask(page, "And once more")
+    expect(page.locator("#chat-log .msg.assistant").last).to_contain_text("fake Claude", timeout=20000)
+    expect(page.locator(".ug-card")).to_have_count(0)

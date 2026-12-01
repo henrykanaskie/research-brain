@@ -60,6 +60,9 @@
     const seg = mode && $('.rs-seg', mode);
     if (seg) left.appendChild(seg);
     const symbols = $('.le-tools', row); if (symbols) left.appendChild(symbols);
+    // Symbols as an icon (it was squeezed to "S…" once the paperclip joined the bar); its name stays for screen readers
+    const symBtn = symbols && $('.le-sym-btn', symbols);
+    if (symBtn) { symBtn.classList.add('cmp-sym'); symBtn.setAttribute('aria-label', 'Symbols'); if (!symBtn.title) symBtn.title = 'Symbols: Greek letters, operators and math'; }
     for (const id of ['#btn-chat-mic', '#btn-chat-voice', '#btn-chat-send']) { const b = $(id, form); if (b) right.appendChild(b); }
     const send = $('#btn-chat-send', right);
     if (send) {

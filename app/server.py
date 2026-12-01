@@ -90,7 +90,10 @@ async def origin_guard(request: Request, call_next):
     """Only this app's own pages and browser extensions may call the API.
     Stops arbitrary websites from poking the local server (e.g. via a hidden form POST)."""
     origin = request.headers.get("origin")
-    if origin and not ALLOWED_ORIGIN_RE.match(origin):
+    # the Python sandbox (opaque origin "null") reads Pyodide's public files, GET or HEAD only (app/security.py)
+    sandbox_file = (origin == "null" and request.method in ("GET", "HEAD")
+                    and security.PYODIDE_FILES.match(request.url.path) is not None)
+    if origin and not sandbox_file and not ALLOWED_ORIGIN_RE.match(origin):
         return JSONResponse({"detail": f"Origin {origin} not allowed"}, status_code=403)
     with one_look():  # the notes folder is looked at once per request (app/meta.py)
         return await call_next(request)
@@ -119,6 +122,31 @@ app.add_middleware(CORSMiddleware, allow_origin_regex=ALLOWED_ORIGIN_RE.pattern,
 async def _frontmatter_error(request: Request, exc: FrontmatterError):
     # a hand-edited note whose YAML doesn't parse: refuse to overwrite it (that would erase its properties)
     return JSONResponse({"detail": str(exc)}, status_code=409)
+
+
+# ---------------------------------------------------------------- how much of the AI plan is left (app/planlimits.py)
+from . import planlimits  # noqa: E402
+
+
+@app.exception_handler(planlimits.UsageBufferError)
+async def _usage_buffer(request: Request, exc: planlimits.UsageBufferError):
+    # an AI request held back: the plan is nearly used up (or used up); the page asks (static/usagegate.js)
+    return JSONResponse({"detail": str(exc), **exc.info}, status_code=409)
+
+
+@app.middleware("http")
+async def _usage_buffer_streams(request: Request, call_next):
+    # A stream's AI request starts after its first bytes have gone out, too late for a 409: the buffer is checked
+    # before any POST …/stream answers (critique, AI summary, chat, General, Research).
+    if request.method == "POST" and request.url.path.startswith("/api/") and request.url.path.endswith("/stream"):
+        try:
+            agent = agents.active()
+        except Exception:
+            agent = None
+        info = planlimits.check(agent.id) if agent is not None and agent.id not in planlimits.LOCAL else None
+        if info:
+            return JSONResponse({"detail": info["message"], **info}, status_code=409)
+    return await call_next(request)
 
 SYSTEM = ("You are a rigorous research mentor helping a graduate student (machine learning, plasma physics, "
           "robotics) understand papers deeply and connect ideas. Be direct, specific and concise; no flattery, "
@@ -524,6 +552,43 @@ def api_ai_usage(days: int = 7):
     return {**budget.settings_out(), "usage": _usage(max(1, min(int(days or 7), 30)))}
 
 
+class PlanUsageIn(BaseModel):
+    buffer: float | None = None   # 0 (off) .. 0.5: ask before using the last of a window
+    provider: str | None = None   # the agent these are for (claude, codex, gemini, copilot, ...)
+    plan: str | None = None       # one of its plans (planlimits.PLANS), "" for none
+    limits: dict | None = None    # your own limits for an estimate: {window: amount, "unit": "tokens" | "requests"}
+
+
+class PlanContinueIn(BaseModel):
+    provider: str
+    window: str
+    resets_at: float | None = None
+
+
+@app.get("/api/plan-usage")
+def api_plan_usage():
+    """How much of each agent's plan is used: reported by the agent, else an estimate from the plan you picked."""
+    return planlimits.overview()
+
+
+@app.put("/api/plan-usage/settings")
+def api_plan_usage_settings(body: PlanUsageIn):
+    try:
+        planlimits.save_settings(body.buffer, body.provider, body.plan, body.limits)
+    except (TypeError, ValueError) as e:
+        raise HTTPException(400, str(e))
+    return planlimits.overview()
+
+
+@app.post("/api/plan-usage/continue")
+def api_plan_usage_continue(body: PlanContinueIn):
+    """Keep going: no more asking about this window until it resets."""
+    if not re.fullmatch(r"[a-z0-9_]{1,40}", body.window or "") or not re.fullmatch(r"[a-z0-9_-]{1,40}", body.provider or ""):
+        raise HTTPException(400, "Unknown window")
+    planlimits.acknowledge(body.provider, body.window, body.resets_at)
+    return {"ok": True}
+
+
 @app.put("/api/ai-usage")
 def api_ai_usage_set(body: AIUsageIn):
     try:
@@ -639,6 +704,7 @@ class ChatIn(BaseModel):
     thread: str | None = None         # the remembered conversation (app/chats.py): its summary goes along
     voice: bool = False               # asked out loud in voice mode: answer as spoken conversation
     images: list[dict] = []           # pasted or attached images: [{media_type, data (base64)}], see _chat_images
+    long_ok: bool = False             # past the hard limit you chose "send anyway" (app/compaction.py)
 
 
 # ---------------------------------------------------------------- images in a chat (pasted, dropped or attached)
@@ -813,51 +879,21 @@ def _clusters(idx: dict, links: list[dict]) -> tuple[dict[str, int], list[dict]]
                 changed = True
         if not changed:
             break
-    # a paper you put in a topic (a section, "Put in section") is IN that section, however similar it is to
-    # papers elsewhere: every member of a topic takes the region most of its members are in. The biggest topic
-    # goes last, so where topics overlap the bigger one decides.
-    # And each topic is a region of its own: two folders whose papers are much alike were one region named after
-    # what they're about. The biggest topic keeps the region most of its members are in; another topic whose members
-    # are mostly there too gets a new one.
-    homes: dict[int, int] = {}  # topic index -> its region
-    taken: set[int] = set()
-    fresh = max(label.values(), default=0) + 1
-    for ti, t in sorted(enumerate(tops_of), key=lambda x: -len(x[1]["members"])):
-        mem = [m for m in t["members"] if m in label]
-        if len(mem) < 2:
-            continue
-        votes: dict[int, int] = {}
-        for m in mem:
-            votes[label[m]] = votes.get(label[m], 0) + 1
-        home = max(sorted(votes), key=lambda k: votes[k])
-        if home in taken:
-            home, fresh = fresh, fresh + 1
-        taken.add(home)
-        homes[ti] = home
-    for ti, t in sorted(enumerate(tops_of), key=lambda x: len(x[1]["members"])):
-        if ti in homes:
-            for m in t["members"]:
-                if m in label:
-                    label[m] = homes[ti]
-    # a paper in several regions that you gave a main one (`main_region`, the right-click menu, or dropped there on
-    # the map) is drawn there: where that region is drawn, most of its papers (its own home can be left nearly empty
-    # by bigger regions sharing its papers, and a paper sent there made a new region of its own with any other)
-    home_of = _drawn(label, tops_of)
-    for i in label:
-        n = by_id.get(i) or {}
-        main = (n.get("_extra") or {}).get("main_region") if isinstance(n.get("_extra"), dict) else None
-        if not main or main not in home_of:
-            continue
-        if any(t["slug"] == main and i in t["members"] for t in tops_of):
-            label[i] = home_of[main]
-    for _ in range(4):  # moving papers changes the groups, and so which group is named after which region
-        if not _follow_names(label, tops_of, by_id):
-            break
-    _no_strays(label, tops_of, by_id, subsections_mod.load(store))
+    # Your regions (topics) ARE the map's regions: every region you have is drawn, under its own name, and each of
+    # its papers is drawn in it or, where regions share a paper, in one of them (_topic_regions). What's left (papers
+    # and notes in no region) groups by similarity as before, as unsaved suggestions.
+    topic_of = _topic_regions(label, adj, tops_of, by_id)
+    subs = subsections_mod.load(store)
+    _no_strays(label, tops_of, by_id, subs)
+    _every_region_drawn(label, adj, tops_of, topic_of, by_id, subs)  # last: nothing above may make one vanish
     groups: dict[int, list[str]] = {}
     for i in tops:
         groups.setdefault(label[i], []).append(i)
-    ordered = sorted((g for g in groups.values() if len(g) >= 2), key=len, reverse=True)
+    # a region you made is drawn even with one paper; a suggestion needs two
+    keep = [(k, g) for k, g in groups.items() if len(g) >= 2 or k in topic_of]
+    keep.sort(key=lambda kg: (-len(kg[1]), kg[0]))
+    ordered = [g for _, g in keep]
+    ordered_topic = [topic_of.get(k) for k, _ in keep]
     cluster_of: dict[str, int] = {i: -1 for i in by_id}
     for cid, members in enumerate(ordered):
         for i in members:
@@ -867,9 +903,126 @@ def _clusters(idx: dict, links: list[dict]) -> tuple[dict[str, int], list[dict]]
             cluster_of[i] = cluster_of[n["parent"]]
     names = _cluster_names([[by_id[i] for i in g] for g in ordered])
     near = _region_affinity(ordered, adj)
-    clusters = [{"id": cid, "label": names[cid], "size": len(g), "near": near.get(cid, [])} for cid, g in enumerate(ordered)]
+    clusters = [{"id": cid, "label": names[cid], "size": len(g), "near": near.get(cid, []),
+                 **({"_topic": tops_of[ordered_topic[cid]]["slug"]} if ordered_topic[cid] is not None else {})}
+                for cid, g in enumerate(ordered)]
     idx["_sub_of"], idx["_sub_named"] = _subclusters(ordered, adj, by_id, subsections_mod.load(store))
     return cluster_of, clusters
+
+
+def _topic_regions(label: dict[str, int], adj: dict, tops_of: list[dict], by_id: dict) -> dict[int, int]:
+    """Make the map's regions your regions (topics), one to one. Changes `label` in place; returns
+    {label: topic index} for the regions that are yours.
+
+    A region's papers are drawn in it. A paper in several regions is drawn once: in its main region (`main_region`,
+    set from the right-click menu or by dropping it there), else in the region it fits best: the one whose other
+    papers it is most like (the ties in `adj`: similarity, your links, citations, shared regions), a smaller,
+    more specific region winning a tie. Every region with papers is drawn with at least two of them (or its only
+    one): where regions overlap, a region could otherwise lose all its papers to the others and vanish from the map
+    (a library where most papers sit in two regions showed 6 of its 9). Notes and papers in no region go with the
+    region most of their group (from label propagation) is in; a group with none of your papers is a suggestion."""
+    from collections import Counter
+    if not tops_of:
+        return {}
+    base = max(label.values(), default=0) + 1
+    members = [sorted(m for m in t["members"] if m in label) for t in tops_of]
+    mset = [set(m) for m in members]
+    of: dict[str, list[int]] = {}
+    for ti, mem in enumerate(members):
+        for m in mem:
+            of.setdefault(m, []).append(ti)
+    if not of:
+        return {}
+
+    def aff(p: str, ti: int) -> float:
+        others = mset[ti] - {p}
+        if not others:
+            return 0.0
+        a = adj.get(p, {})
+        return sum(a.get(q, 0.0) for q in others) / len(others)
+
+    home: dict[str, int] = {}
+    pinned: set[str] = set()
+    for p in sorted(of):
+        n = by_id.get(p) or {}
+        extra = n.get("_extra") if isinstance(n.get("_extra"), dict) else {}
+        main = [ti for ti in of[p] if tops_of[ti]["slug"] == extra.get("main_region")]
+        if main:
+            home[p] = main[0]
+            pinned.add(p)
+        else:
+            home[p] = max(of[p], key=lambda ti: (round(aff(p, ti), 9), -len(mset[ti]), tops_of[ti]["slug"]))
+    count = Counter(home.values())
+    need = {ti: min(2, len(members[ti])) for ti in range(len(tops_of))}
+    for ti in sorted(range(len(tops_of)), key=lambda t: (len(members[t]), tops_of[t]["slug"])):
+        while count[ti] < need[ti]:
+            cands = [p for p in members[ti] if home[p] != ti and p not in pinned and count[home[p]] > need[home[p]]]
+            if not cands:
+                break
+            p = max(cands, key=lambda q: (round(aff(q, ti), 9), q))
+            count[home[p]] -= 1
+            home[p] = ti
+            count[ti] += 1
+    # everything else (notes, papers in no region) goes by its similarity group: each region takes the group most of
+    # its papers come from (the biggest region first, one group each), and that group's other members are drawn
+    # with it; a group no region took stays a suggestion. (A region's one odd paper doesn't drag its whole group in.)
+    taken: dict[int, int] = {}
+    for ti in sorted(range(len(tops_of)), key=lambda t: (-len(members[t]), tops_of[t]["slug"])):
+        votes = Counter(label[p] for p, h in home.items() if h == ti)
+        for k, _ in sorted(votes.items(), key=lambda kv: (-kv[1], kv[0])):
+            if k not in taken:
+                taken[k] = ti
+                break
+    new = {}
+    for i, k in label.items():
+        if i in home:
+            new[i] = base + home[i]
+        elif k in taken:
+            new[i] = base + taken[k]
+    label.update(new)
+    return {base + ti: ti for ti in range(len(tops_of)) if members[ti]}  # every region with papers, drawn or not yet
+
+
+def _every_region_drawn(label: dict[str, int], adj: dict, tops_of: list[dict], topic_of: dict[int, int],
+                        by_id: dict, subs: list[dict]) -> None:
+    """Every region you made is on the map: one left with fewer than two of its papers drawn in it (its only one, if
+    it has one) after the subsections gathered theirs takes back the ones that fit it best, from regions that keep
+    at least two, papers in no subsection and with no main region first. A paper you gave another main region is
+    moved only when a region would otherwise not be on the map at all, and then one paper. Changes `label` in
+    place."""
+    from collections import Counter
+    at = {ti: k for k, ti in topic_of.items()}
+    size = Counter(label.values())
+    in_sub = {m for s in subs for m in (s.get("members") or [])}
+
+    def pinned(p: str) -> bool:
+        n = by_id.get(p) or {}
+        extra = n.get("_extra") if isinstance(n.get("_extra"), dict) else {}
+        return bool(extra.get("main_region")) and any(tops_of[ti]["slug"] == extra.get("main_region") and label.get(p) == k
+                                                     for k, ti in topic_of.items())
+
+    def aff(p: str, ti: int) -> float:
+        others = [q for q in tops_of[ti]["members"] if q != p and q in label]
+        a = adj.get(p, {})
+        return sum(a.get(q, 0.0) for q in others) / max(1, len(others))
+
+    def need(k: int) -> int:
+        ti = topic_of.get(k)
+        return 0 if ti is None else min(2, sum(1 for m in tops_of[ti]["members"] if m in label))
+
+    for ti in sorted(at, key=lambda t: (len(tops_of[t]["members"]), tops_of[t]["slug"])):
+        k = at[ti]
+        while size[k] < need(k):
+            # a paper you gave another main region stays there, unless this region would otherwise not be on the
+            # map at all: then it borrows one (the one that fits it best), so it is never missing
+            cands = [p for p in tops_of[ti]["members"] if p in label and label[p] != k
+                     and (size[k] == 0 or not pinned(p)) and size[label[p]] > max(need(label[p]), 1)]
+            if not cands:
+                break
+            p = max(cands, key=lambda q: (q not in in_sub, round(aff(q, ti), 9), q))
+            size[label[p]] -= 1
+            label[p] = k
+            size[k] += 1
 
 
 def _drawn(label: dict[str, int], tops_of: list[dict]) -> dict[str, int]:
@@ -3000,7 +3153,12 @@ def api_chat_thread_save(key: str, body: ChatThreadIn):
     if not body.messages:  # New chat: the next question starts a new live session (app/chat_session.py)
         from . import chat_session
         chat_session.drop(key)
-    return _chat_call(chats_mod.save, store, key, body.messages, body.title)
+    out = _chat_call(chats_mod.save, store, key, body.messages, body.title)
+    if "~" in key and body.messages and not out.get("compaction"):  # kept in Past chats: its compaction goes too
+        comp = chats_mod.compaction(store, key.split("~", 1)[0])
+        if comp:
+            chats_mod.set_compaction(store, key, {k: v for k, v in comp.items() if k != "prev"} | {"used": True}, keep_prev=False)
+    return out
 
 
 class ChatHandoffIn(BaseModel):
@@ -3152,20 +3310,20 @@ def _chat_prompt(body: ChatIn) -> tuple[str, str, dict]:
     by_id = idx["by_id"]
     if not by_id:
         raise HTTPException(400, "Your library is empty — add a paper or note first")
-    summary = chats_mod.summary_for(store, body.thread)
+    summary, history, upto = _conversation(body.thread, body.history)
     if body.paper:
-        context, sources, passages = _paper_chat_context(idx, body.paper, q, body.history, body.include_related,
+        context, sources, passages = _paper_chat_context(idx, body.paper, q, history, body.include_related,
                                                          page=body.page, selection=body.selection, summary=summary)
         return (*_with_regions(q, PAPER_CHAT_INSTRUCTION, context), {"sources": sources, "passages": passages, "paper": body.paper})
     if body.topics:
         allowed, names, overview = _topic_scope(idx, body.topics)
         if not allowed:
             raise HTTPException(400, "Those regions have no papers yet (or only private ones)")
-        context, sources, passages = _chat_context(idx, q, body.history, summary=summary, allowed=allowed,
+        context, sources, passages = _chat_context(idx, q, history, summary=summary, allowed=allowed,
                                                    overview=overview)
         return (*_with_regions(q, TOPIC_CHAT_INSTRUCTION.format(names=", ".join(f"“{n}”" for n in names)), context),
                 {"sources": sources, "passages": passages, "topics": [t for t in body.topics]})
-    context, sources, passages = _chat_context(idx, q, body.history, summary=summary)
+    context, sources, passages = _chat_context(idx, q, history, summary=summary)
     return (*_with_regions(q, CHAT_INSTRUCTION, context), {"sources": sources, "passages": passages})
 
 
@@ -3216,11 +3374,11 @@ def _topic_scope(idx: dict, slugs: list[str]) -> tuple[set, list[str], str]:
             gist = gist[:600].rsplit(" ", 1)[0] + " …"
         row = head + (f"\n{label}: {gist}" if gist else "")
         if room - len(row) < 0:
-            rows.append(f"(and {len(members) - len(rows)} more papers in these topics)")
+            rows.append(f"(and {len(members) - len(rows)} more papers in these regions)")
             break
         room -= len(row)
         rows.append(row)
-    overview = (f"PAPERS IN SCOPE ({len(members)} in the topic{'s' if len(names) > 1 else ''} "
+    overview = (f"PAPERS IN SCOPE ({len(members)} in the region{'s' if len(names) > 1 else ''} "
                 + ", ".join(names) + "):\n\n" + "\n\n".join(rows)) if rows else ""
     return allowed, names, overview
 
@@ -3229,7 +3387,7 @@ def _topic_scope(idx: dict, slugs: list[str]) -> tuple[set, list[str], str]:
 # app/chunks.py) plus the top whole notes. Shared by any chat endpoint (plain or streaming).
 CHAT_PASSAGES, CHAT_PER_NOTE, CHAT_NOTES = 12, 3, 4
 TOPIC_CHAT_INSTRUCTION = (
-    "The student is asking about the papers in their topic(s) {names}. PAPERS IN SCOPE lists every one of them "
+    "The student is asking about the papers in their region(s) {names}. PAPERS IN SCOPE lists every one of them "
     "(use it for questions about the group as a whole: compare, synthesise, find gaps or disagreements); the "
     "passages below come only from those papers. Answer their QUESTION (at the end of stdin). Cite every claim "
     "inline exactly as its heading shows: [[note-id]] p. N, [[note-id]] §3.2, or [[note-id]]. Use the exact ids "
@@ -4104,6 +4262,7 @@ class GeneralIn(BaseModel):
     attach: list[str] = []   # note ids you attached (papers, notes, questions)
     topics: list[str] = []   # topic slugs you attached (every paper in them)
     voice: bool = False      # asked out loud in voice mode: answer as spoken conversation
+    long_ok: bool = False    # past the hard limit you chose "send anyway" (app/compaction.py)
     images: list[dict] = []  # pasted or attached images (see _chat_images)
 
 
@@ -4161,7 +4320,7 @@ def api_general_stream(body: GeneralIn):
         _images_ok()
     if body.web and not privacy.settings().get("web_search"):
         raise HTTPException(403, "Web search is off. Turn it on in Settings › Library settings › AI and privacy.")
-    summary = chats_mod.summary_for(store, "general")
+    summary, gen_history, gen_upto = _conversation("general", body.history)
     attached = bool(body.attach or body.topics)
     extra: dict = {}
     if attached:
@@ -4178,23 +4337,29 @@ def api_general_stream(body: GeneralIn):
             public_only = not privacy.settings().get("web_with_attachments")
             if public_only:
                 allowed, overview, _ = _general_attached(idx, body.attach, body.topics, public_only=True)
-        context, sources, passages = _chat_context(idx, q, body.history, summary=summary, allowed=allowed,
+        context, sources, passages = _chat_context(idx, q, gen_history, summary=summary, allowed=allowed,
                                                    overview=overview, public_only=public_only)
         extra = {"sources": sources, "passages": passages}
     else:
-        hist = _history_text(body.history, summary)
+        hist = _history_text(gen_history, summary)
         context = (f"EARLIER CONVERSATION:\n{hist}\n\n---\n" if hist else "") + f"QUESTION: {q}"
     note = GENERAL_ATTACH_NOTE.format(web=" and from the web (link web sources)" if body.web else "") if attached else ""
     note += _extras(body)
     context = _memory_block() + context
+    conv = _conv_status("general", body.history, note + context, q)
+    if conv["over_hard"] and body.history and not body.long_ok:  # app/compaction.py: never silently past what the AI holds
+        return _compact_required(conv)
+    if conv["compacted"]:
+        chats_mod.mark_compaction_used(store, "general")
+        conv["can_undo"] = False  # this message uses it
     if not body.web:
         instruction, context = _with_regions(q, GENERAL_INSTRUCTION + note, context)  # asked to sort your regions
         if images:
             return StreamingResponse(_images_sse(instruction + _image_note(len(images)), context, images,
                                                  lambda text: _chat_out(text, {"web": False, **extra}), "general"),
                                      media_type="text/event-stream", headers=SSE_HEADERS)
-        return StreamingResponse(_claude_sse(instruction, context,
-                                             lambda text: _chat_out(text, {"web": False, **extra}), "general"),
+        return StreamingResponse(_with_conversation(conv, _claude_sse(instruction, context,
+                                             lambda text: _chat_out(text, {"web": False, **extra}), "general")),
                                  media_type="text/event-stream", headers=SSE_HEADERS)
     if not privacy.settings().get("web_search"):
         raise HTTPException(403, "Web search is off. Turn it on in Settings › Library settings › AI and privacy.")
@@ -4233,7 +4398,7 @@ def api_general_stream(body: GeneralIn):
         except Exception as e:
             print(f"[research_brain] web answer failed: {e!r}")
             yield live.sse("error", {"detail": f"Streaming failed: {e}"})
-    return StreamingResponse(gen(), media_type="text/event-stream", headers=SSE_HEADERS)
+    return StreamingResponse(_with_conversation(conv, gen()), media_type="text/event-stream", headers=SSE_HEADERS)
 
 
 @app.post("/api/chat/stream")
@@ -4241,17 +4406,29 @@ def api_chat_stream(body: ChatIn):
     images = _chat_images(body.images)
     if images:
         _images_ok()
-    instruction, context, extra = _chat_prompt(body)
+    live_ok = not images and _live_chat_ok(body)
+    if live_ok:  # a session is sent the conversation once, when it starts: as much of it as the model holds
+        agent = _ai_agent()
+        with budget.history_allowance(100_000, int(_session_limit(agent, body.thread) * 0.8 * compaction_mod.CHARS_PER_TOKEN)):
+            instruction, context, extra = _chat_prompt(body)
+    else:
+        instruction, context, extra = _chat_prompt(body)
+    conv = _conv_status(body.thread, body.history, instruction + context, body.question)
+    if conv["over_hard"] and body.history and not body.long_ok:  # earlier conversation would be left out: ask
+        return _compact_required(conv)
+    if conv["compacted"]:
+        chats_mod.mark_compaction_used(store, body.thread)
+        conv["can_undo"] = False  # this message uses it
     if images:
         return StreamingResponse(_images_sse(instruction + _extras(body) + _image_note(len(images)),
                                              _memory_block() + context, images, lambda text: _chat_out(text, extra),
                                              "chat", extra.get("paper") and [extra["paper"]]),
                                  media_type="text/event-stream", headers=SSE_HEADERS)
     finish = lambda text: _chat_out(text, extra)  # noqa: E731
-    if _live_chat_ok(body):
-        return StreamingResponse(_live_sse(body, instruction + _extras(body), _memory_block() + context, finish),
+    if live_ok:
+        return StreamingResponse(_with_conversation(conv, _live_sse(body, instruction + _extras(body), _memory_block() + context, finish)),
                                  media_type="text/event-stream", headers=SSE_HEADERS)
-    return StreamingResponse(_claude_sse(instruction + _extras(body), _memory_block() + context, finish, "chat"),
+    return StreamingResponse(_with_conversation(conv, _claude_sse(instruction + _extras(body), _memory_block() + context, finish, "chat")),
                              media_type="text/event-stream", headers=SSE_HEADERS)
 
 
@@ -4262,6 +4439,150 @@ def api_chat_stream(body: ChatIn):
 _SEL_PREFIX = re.compile(r"^\[about the passage on p\. [^\n]*\]\n", re.S)
 
 
+# ---------------------------------------------------------------- long conversations (app/compaction.py)
+from . import compaction as compaction_mod  # noqa: E402
+
+
+def _conversation(key: str | None, history: list[dict]) -> tuple[str, list[dict], int]:
+    """(the condensed earlier conversation, the messages to send after it, how many leading messages that covers):
+    your reviewed compaction where there is one, else the stored summary of folded messages and all of history."""
+    comp = chats_mod.compaction(store, key) if key else None
+    block, recent, upto = compaction_mod.conversation(list(history or []), comp)
+    if block is None:
+        return chats_mod.summary_for(store, key), list(history or []), 0
+    return block, recent, upto
+
+
+def _conv_status(key: str | None, history: list[dict], sent_text: str, question: str = "") -> dict:
+    """How much conversation the AI holds (or would be sent) against its context window: the live session's
+    reported size when one is open, else an estimate of what this request sends."""
+    from . import chat_session
+    agent = _ai_agent()
+    sess = chat_session.peek(str(key)) if key else None
+    tokens = compaction_mod.estimate(sent_text)
+    if sess is not None:
+        tokens = max(chat_session.held(sess) + compaction_mod.estimate(question), 0) or tokens
+    comp = chats_mod.compaction(store, key) if key else None
+    upto = compaction_mod.locate(list(history or []), comp)
+    return compaction_mod.status(tokens, compaction_mod.window_for(agent, sess), comp, upto)
+
+
+def _compact_required(info: dict):
+    """The hard limit: the question isn't sent until you choose (review and compact, a new chat, or send anyway)."""
+    return JSONResponse({"detail": "This conversation is nearly as long as the AI can hold. Compact it or start a "
+                                   "new chat first, or send anyway (the oldest messages are then left out).",
+                         "code": "compact_required", **info}, status_code=409)
+
+
+def _with_conversation(info: dict, gen):
+    yield live.sse("conversation", info)
+    yield from gen
+
+
+class CompactDraftIn(BaseModel):
+    history: list[dict] = []
+
+
+class CompactIn(BaseModel):
+    history: list[dict] = []
+    summary: str
+    covers: int
+    pinned: list[int] = []
+
+
+class CompactLevelIn(BaseModel):
+    level: str
+
+
+@app.post("/api/chats/{key}/compact/draft")
+def api_compact_draft(key: str, body: CompactDraftIn):
+    """The AI's draft summary of the older part of a conversation, for you to review (nothing is changed yet)."""
+    key = _chat_call(chats_mod.valid_key, key)
+    hist = [h for h in body.history if isinstance(h, dict) and h.get("role") in ("user", "assistant")]
+    comp = chats_mod.compaction(store, key)
+    n, done = compaction_mod.split_for_draft(hist), compaction_mod.locate(hist, comp)
+    if n <= done:
+        raise HTTPException(400, f"Nothing older to compact yet: the last {compaction_mod.KEEP_EXCHANGES} exchanges always stay in full.")
+    agent = _ai_agent()
+    window = compaction_mod.window_for(agent, None)
+    context = compaction_mod.draft_context(hist, comp, n, min(compaction_mod.DRAFT_MAX_CHARS, int(window * 4 * 0.6)))
+    try:
+        text = agents.ask_parts(compaction_mod.INSTRUCTION, context, SYSTEM, purpose="chat compact")
+    except privacy.PrivacyError as e:
+        raise HTTPException(403, str(e))
+    except AI_ERRORS as e:
+        raise HTTPException(502, f"The AI couldn't draft a summary: {e}. You can write one yourself.")
+    summary = (text or "").strip()
+    before = compaction_mod.estimate(*(str(h.get("content", "")) for h in hist))
+    if done and comp:
+        before = compaction_mod.estimate(compaction_mod.summary_block(comp), *(str(h.get("content", "")) for h in hist[done:]))
+    after = compaction_mod.estimate(summary, *(p.get("content", "") for p in (comp or {}).get("pinned") or []),
+                                    *(str(h.get("content", "")) for h in hist[n:]))
+    return {"summary": summary, "covers": n, "done": done, "recent": len(hist) - n,
+            "before_tokens": before, "after_tokens": after, "window": window,
+            "messages": [{"i": i, "role": hist[i].get("role"), "chars": len(str(hist[i].get("content", ""))),
+                          "preview": chats_mod._gist(str(hist[i].get("content", "")), 160)} for i in range(done, n)]}
+
+
+@app.post("/api/chats/{key}/compact")
+def api_compact(key: str, body: CompactIn):
+    """Store the reviewed compaction: the AI is sent the summary, the messages you kept and the recent ones from
+    now on (the live session starts again with them). Every message stays on screen."""
+    from . import chat_session
+    key = _chat_call(chats_mod.valid_key, key)
+    hist = [h for h in body.history if isinstance(h, dict) and h.get("role") in ("user", "assistant")]
+    summary = (body.summary or "").strip()
+    if not summary:
+        raise HTTPException(400, "The summary is empty: write what the AI should keep, or cancel.")
+    if not 0 < body.covers <= len(hist):
+        raise HTTPException(400, "Those messages aren't in this conversation any more. Open the review again.")
+    prev = chats_mod.compaction(store, key)
+    comp = compaction_mod.make(hist, body.covers, summary[:60000], body.pinned, prev)
+    chats_mod.set_compaction(store, key, comp)
+    chat_session.drop(key)
+    return {"ok": True, "compacted": compaction_mod.locate(hist, comp), "can_undo": True}
+
+
+@app.post("/api/chats/{key}/compact/undo")
+def api_compact_undo(key: str):
+    """Put the conversation back as it was before the last compaction (until a message has used it)."""
+    from . import chat_session
+    key = _chat_call(chats_mod.valid_key, key)
+    comp = chats_mod.compaction(store, key)
+    if not comp or comp.get("used") or "prev" not in comp:
+        raise HTTPException(409, "It can't be undone any more: a message has been sent with it.")
+    chats_mod.set_compaction(store, key, comp.get("prev") or None, keep_prev=False)
+    chat_session.drop(key)
+    return {"ok": True}
+
+
+@app.post("/api/chats/{key}/compact/locate")
+def api_compact_locate(key: str, body: CompactDraftIn):
+    """Where the divider goes for this conversation (how many leading messages are summarised), which messages
+    are kept word for word, and whether the last compaction can still be undone."""
+    key = _chat_call(chats_mod.valid_key, key)
+    hist = [h for h in body.history if isinstance(h, dict)]
+    comp = chats_mod.compaction(store, key)
+    upto = compaction_mod.locate(hist, comp)
+    pins = {p.get("fp") for p in (comp or {}).get("pinned") or [] if isinstance(p, dict)}
+    return {"compacted": upto, "summary": (comp or {}).get("summary", "") if upto else "",
+            "pinned": [i for i, h in enumerate(hist[:upto]) if compaction_mod.fp(str(h.get("role", "")), str(h.get("content", ""))) in pins],
+            "can_undo": bool(comp and upto and "prev" in comp and not comp.get("used"))}
+
+
+@app.get("/api/compact-settings")
+def api_compact_settings():
+    return {"level": compaction_mod.level(), "levels": list(compaction_mod.LEVELS), "hard": compaction_mod.HARD}
+
+
+@app.put("/api/compact-settings")
+def api_compact_settings_set(body: CompactLevelIn):
+    try:
+        return {"level": compaction_mod.save_level(body.level), "levels": list(compaction_mod.LEVELS)}
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+
+
 def _live_chat_ok(body) -> bool:
     from . import chat_session
     return chat_session.enabled() and bool(body.thread) and _ai_agent() is not None
@@ -4270,12 +4591,13 @@ def _live_chat_ok(body) -> bool:
 LOCAL_CONTEXT_CHARS = int(os.environ.get("RB_LOCAL_CONTEXT_CHARS", "24000"))  # local models: small context windows
 
 
-def _session_limit(agent) -> int:
-    """How much conversation a session may hold before the next question starts a fresh one (the summary and
-    the recent messages, as today): the AI usage level's history allowance plus room for library material,
-    and never more than the agent's context (local models have far less than the hosted agents)."""
-    cap = LOCAL_CONTEXT_CHARS if getattr(agent, "kind", "") == "local-server" else CLAUDE_CONTEXT_CHARS
-    return min(cap, budget.get("history_chars") + 60000)
+def _session_limit(agent, key: str | None = None) -> int:
+    """Tokens a live session may hold before it has to start again: the hard limit, 90% of the model's context
+    window (reported by Claude, else known for the agent; local models have far less). You are asked before a
+    conversation gets there (app/compaction.py): a session is only replaced over it when you chose to send
+    anyway, and then it starts with as much of the conversation as fits."""
+    from . import chat_session
+    return int(compaction_mod.window_for(agent, chat_session.peek(key) if key else None) * compaction_mod.HARD)
 
 
 def _history_questions(history: list[dict]) -> list[str]:
@@ -4290,7 +4612,7 @@ def _live_sse(body, instruction: str, context: str, finish):
     key = str(body.thread)
     try:
         sess = chat_session.session_for(key, agent, agents.model_for(agent.id) + "@" + agents.url_for(agent.id), SYSTEM,
-                                        _history_questions(body.history), _session_limit(agent))
+                                        _history_questions(body.history), _session_limit(agent, key))
     except chat_session.SessionError as e:
         print(f"[research_brain] live chat unavailable, answering the usual way: {e}")
         yield from _claude_sse(instruction, context, finish, "chat")
@@ -4823,7 +5145,9 @@ def api_topic_suggest():
     for n in g["nodes"]:
         if n["type"] != "fragment" and n["cluster"] >= 0:
             members.setdefault(n["cluster"], []).append(n["id"])
-    regions = [{"id": c["id"], "label": c["label"], "members": members.get(c["id"], [])} for c in g["clusters"]]
+    # the map's regions that aren't yours: the map itself says which are (`topic`), so this list and the map agree
+    regions = [{"id": c["id"], "label": c["label"], "members": members.get(c["id"], [])} for c in g["clusters"]
+               if not c.get("topic")]
     return topics_mod.suggest_from_regions(store, regions)
 
 
@@ -4844,6 +5168,22 @@ def api_region_name(body: RegionNameIn):
         regions_mod.reset(store, members)
         return {"ok": True}
     topic = (c.get("topic") or {}).get("slug")
+    if not topic and body.name:
+        # a region the map found (a suggestion) that you name becomes one of your regions, under that name: one
+        # thing, in the Regions drawer too (a name kept only for the map was the region/topic split). The same name
+        # as a region you have already: its papers join that one.
+        name = " ".join(body.name.split())[:regions_mod.MAX_NAME]
+        papers = list(members)  # (members are already the region's papers and notes, no highlights)
+        try:
+            t = topics_mod.create_topic(store, name, members=papers)
+        except topics_mod.TopicError:
+            same = next((t for t in topics_mod.list_topics(store, {}) if t["name"].casefold() == name.casefold()), None)
+            if same is None:
+                raise HTTPException(400, "Give the region a name")
+            topics_mod.add_notes(store, same["slug"], papers)
+            t = same
+        regions_mod.reset(store, members)
+        return {"name": t["name"], "renamed_topic": True, "slug": t["slug"], "kept": True}
     try:
         return regions_mod.rename(store, members, body.name, topic)
     except regions_mod.RegionError as e:
@@ -4885,8 +5225,8 @@ class RegionMoveIn(BaseModel):
 
 
 def _set_main_region(nid: str, slug: str | None) -> dict:
-    """A paper in more than one region is drawn in its main one (`main_region` in its file); without one, the biggest
-    region it's in decides (app/server.py _clusters)."""
+    """A paper in more than one region is drawn in its main one (`main_region` in its file); without one, in the region
+    it fits best (app/server.py _topic_regions)."""
     with store.lock:
         n = _get(nid)
         extra = dict(n.get("_extra") or {})
@@ -4942,7 +5282,7 @@ class MainRegionIn(BaseModel):
 
 @app.put("/api/notes/{nid}/main-region")
 def api_note_main_region(nid: str, body: MainRegionIn):
-    """Which of its regions a paper in several is drawn in (None: the biggest, as before)."""
+    """Which of its regions a paper in several is drawn in (None: the one it fits best)."""
     slug = (body.slug or "").strip() or None
     if slug and slug not in {t["slug"] for t in topics_mod.topics_for(store, nid)}:
         raise HTTPException(400, "It isn't in that region: put it there first")
@@ -5485,6 +5825,52 @@ def _say_path() -> str:
     return shutil.which("say") or "" if sys.platform == "darwin" else ""
 
 
+# ---------------------------------------------------------------- Python in answers (app/pyrun.py, static/runcode.js)
+#   GET    /api/pyrun                     {state: missing|installing|ready|error, progress, version, size_mb}
+#   POST   /api/pyrun/install             fetch Pyodide's core files once (about 13 MB), checked
+#   DELETE /api/pyrun                     remove them (fetched again the next time code runs)
+#   GET    /api/pyodide/files/<name>      Pyodide's files and the sandbox's, for the sandbox frame only
+@app.get("/api/pyrun")
+def api_pyrun():
+    from . import pyrun
+    return pyrun.status()
+
+
+@app.post("/api/pyrun/install", status_code=202)
+def api_pyrun_install():
+    from . import pyrun
+    return pyrun.install()
+
+
+@app.delete("/api/pyrun")
+def api_pyrun_remove():
+    from . import pyrun
+    try:
+        pyrun.remove()
+    except RuntimeError as e:
+        raise HTTPException(409, str(e))
+    return pyrun.status()
+
+
+@app.api_route("/api/pyodide/files/{name}", methods=["GET", "HEAD"])
+def api_pyodide_file(name: str, request: Request):
+    """One of Pyodide's files (a package is fetched and checked the first time it's asked for) or one of the
+    sandbox's own. Readable from the sandbox's opaque origin: public files, nothing of the user's."""
+    from . import pyrun
+    try:
+        p = pyrun.file_for(name)
+    except RuntimeError as e:
+        raise HTTPException(409 if "isn't set up" in str(e) else 502, str(e))
+    if p is None:
+        raise HTTPException(404, "Not one of Python's files")
+    headers = {"Access-Control-Allow-Origin": "*", "Cross-Origin-Resource-Policy": "cross-origin",
+               "Cache-Control": "no-cache" if name in pyrun.SANDBOX_FILES else "public, max-age=31536000, immutable"}
+    if name == "sandbox.html":
+        host = request.headers.get("host", "127.0.0.1")
+        headers["Content-Security-Policy"] = pyrun.sandbox_csp(f"{request.url.scheme}://{host}")
+    return FileResponse(p, media_type=pyrun.content_type(name), headers=headers)
+
+
 @app.get("/api/voice")
 def api_voice():
     from . import voice as voice_mod
@@ -5888,9 +6274,18 @@ connect_api.install(app, store=store, index=index, ask=lambda i, c, p, src: _ask
                     pool=lambda ids, folder, topics, unsorted: _paper_pool(ids, folder, topics, unsorted))
 
 
+# ---------------------------------------------------------------- slides from your PowerPoint template (app/slides.py)
+from . import slides as slides_mod  # noqa: E402
+slides_mod.install(app, ask=lambda i, c, p, src: _ask(i, c, p, src),
+                   cite_label=slides_mod.cite_labeller(lambda nid: _ai_visible(index()["by_id"]).get(nid)))
+
+
 # ---------------------------------------------------------------- privacy: settings, audit log, lock (app/privacy_api.py)
 from . import privacy_api  # noqa: E402
 privacy_api.install(app, store=store, with_extras=_with_extras, publish=event_bus.publish)
+# saving files the page made (figures, chart data, pages, slides) the same way in every window (app/savefile_api.py)
+from . import savefile_api  # noqa: E402
+savefile_api.install(app)
 
 # ---------------------------------------------------------------- updates: check, install from the app (app/updates_api.py)
 from . import updates_api  # noqa: E402
@@ -6047,6 +6442,10 @@ cards_api.install(app, store=store, embedder=embedder, publish=event_bus.publish
 from . import mobile_api  # noqa: E402
 mobile_api.install(app, store=store, static=STATIC, port=PORT, publish=event_bus.publish)
 
+
+# ---------------------------------------------------------------- interactive pages' sealed frame (app/pages_api.py)
+from . import pages_api  # noqa: E402
+pages_api.install(app)
 
 # ---------------------------------------------------------------- static frontend
 @app.get("/")

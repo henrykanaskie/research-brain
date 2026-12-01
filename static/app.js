@@ -160,7 +160,7 @@
     let data = null;
     const txt = await res.text();
     if (txt) { try { data = JSON.parse(txt); } catch { data = { detail: txt.slice(0, 400) }; } }
-    if (!res.ok) throw new Error(errText(data, res.status));
+    if (!res.ok) { const err = new Error(errText(data, res.status)); err.status = res.status; err.data = data; throw err; }
     return data;
   }
   /**
@@ -182,6 +182,7 @@
       try { data = JSON.parse(txt); } catch { data = { detail: txt.slice(0, 400) }; }
       const err = new Error(errText(data, res.status));
       err.status = res.status;
+      err.data = data;
       // a real 4xx answer (e.g. "write your summary first") is final; 404/405 with no detail means an
       // older server without the /stream route, so the caller falls back to the plain endpoint
       if (res.status >= 400 && res.status < 500 && !((res.status === 404 || res.status === 405) && /^(Not Found|Method Not Allowed)$/.test(err.message))) err.claude = true;
@@ -203,6 +204,7 @@
       try { d = JSON.parse(data.join('\n')); } catch { return; }
       if (ev === 'delta' && d.text) { text += d.text; onDelta(text); }
       else if (ev === 'meta') window.dispatchEvent(new CustomEvent('rb:stream-meta', { detail: d }));  // app/chat_session.py
+      else if (ev === 'conversation') window.dispatchEvent(new CustomEvent('rb:conversation', { detail: d }));  // app/compaction.py
       else if (ev === 'done') done = d;
       else if (ev === 'error') { const e = new Error(d.detail || `${AI()} failed`); e.claude = true; throw e; }
     };
@@ -537,7 +539,17 @@
     setTimeout(kill, opts.ms || (kind === 'error' ? 9000 : 4200));
     return el;
   }
-  const toastErr = (e, prefix) => toast((prefix ? prefix + '. ' : '') + (e && e.message ? e.message : String(e)), 'error');
+  /** An AI request research brain held back because your plan is nearly used (you chose Stop, static/usagegate.js,
+   *  or the limit is reached): not an error, the request simply wasn't sent. */
+  const usageHeld = (e) => !!(e && e.status === 409 && e.data && e.data.code === 'usage_buffer');
+  function usageNote(e) {
+    const d = (e && e.data) || {};
+    const at = d.resets_at ? new Date(d.resets_at * 1000).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : '';
+    return d.reached ? `Not sent: your ${d.name || 'AI'} ${String(d.label || 'plan').toLowerCase()} limit is reached${at ? `. It resets at ${at}` : ''}.`
+      : `Not sent, so the rest of your ${d.name || 'AI'} ${String(d.label || 'plan').toLowerCase()} is kept${at ? ` (it resets at ${at})` : ''}. Send again to go ahead.`;
+  }
+  const toastErr = (e, prefix) => (usageHeld(e) ? toast(usageNote(e), 'info', { ms: 8000 })
+    : toast((prefix ? prefix + '. ' : '') + (e && e.message ? e.message : String(e)), 'error'));
 
   function task(name) {
     const prog = h('i', { style: { width: '0%' } });
@@ -1493,11 +1505,12 @@
       groups.get(n.cluster).push(n);
     }
     for (const [cid, mem] of groups) {
-      if (mem.length < 2) continue;
       const info = S.clusters.find((c) => c.id === cid);
       if (!info || !info.label) continue;
+      if (mem.length < 2 && !info.topic) continue;  // a region you made is named even with one paper drawn
       const b = sectionSpan(mem, rf && rf.regionAt ? rf.regionAt(cid) : null);
-      S.regionLabels.push({ cid, ...b, label: info.label, size: mem.length });
+      // count: the region's papers, as the Regions menu counts them (a paper shared with another region is drawn there)
+      S.regionLabels.push({ cid, ...b, label: info.label, size: mem.length, count: info.count != null ? info.count : mem.length });
     }
     S.regionLabels.sort((a, b) => b.size - a.size);
   }
@@ -1822,7 +1835,14 @@
       try { const all = await api('GET', '/api/subsections'); const me = (all || []).find((y) => y.id === x.id); members = new Set(me ? me.members : []); }
       catch (e) { toastErr(e, 'Could not load the subsection'); return; }
     }
-    const papers = [...S.nodes.values()].filter((n) => n.cluster === cid && n.type !== 'fragment')
+    // the region's papers: one of yours lists all of its papers (a paper it shares with another region is drawn
+    // there, but it is still in this one); a suggestion, the papers drawn in it
+    let ids = null;
+    if (info.topic && info.topic.slug) {
+      try { const t = await api('GET', `/api/topics/${encodeURIComponent(info.topic.slug)}`); ids = new Set(t.members || []); }
+      catch { ids = null; }
+    }
+    const papers = [...S.nodes.values()].filter((n) => n.type !== 'fragment' && (ids ? ids.has(n.id) : n.cluster === cid))
       .map((n) => ({ id: n.id, title: tt(n.title) || n.id, year: n.year || '' }))
       .sort((a, b) => (members.has(b.id) - members.has(a.id)) || a.title.localeCompare(b.title));
     const input = h('input', { type: 'text', class: 'rf-input rf-sub-name', maxlength: 80, value: x ? regionName(x.name) : '',
@@ -2045,7 +2065,13 @@
     unfocusRegion(false);  // straight from another section
     S.focusCluster = cid;
     const bar = $('#region-focus');
-    if (bar) { $('.rf-name', bar).textContent = regionName(info.label); bar.hidden = false; }
+    if (bar) {
+      $('.rf-name', bar).textContent = regionName(info.label); bar.hidden = false;
+      // one of your regions, or one the map only suggests (then: Keep as region, under the same name)
+      const sugg = $('#rf-sugg', bar), keep = $('#rf-keep', bar);
+      if (sugg) sugg.hidden = !!info.topic;
+      if (keep) keep.hidden = !!info.topic;
+    }
     emit('region-focus', { region: cid });
     const to = regroup(cid);  // its subsections, if it has some, open out into columns under their names
     if (fit) smoothFit(T(700), window.innerWidth < 700 ? 40 : 90, (n) => n.cluster === cid, to && ((n) => to.get(n) || restingAt(n)));
@@ -2077,6 +2103,20 @@
     runMotion();
     return to;
   }
+  /** Keep the region the map suggested as one of your regions, under the name it shows. */
+  async function keepRegion(cid = S.focusCluster) {
+    const info = (S.clusters || []).find((c) => c.id === cid);
+    if (!info || info.topic) return;
+    try {
+      const r = await api('POST', '/api/regions/name', { region: cid, name: regionName(info.label) });
+      await refreshGraph();
+      window.dispatchEvent(new CustomEvent('rb:topics-changed'));
+      const now = (S.clusters || []).find((c) => c.topic && c.topic.slug === r.slug);
+      if (now) focusRegion(now.id, false);
+      toast(`Kept “${r.name}” as one of your regions.`, 'ok');
+    } catch (e) { toastErr(e, 'Could not keep the region'); }
+  }
+  { const k = $('#rf-keep'); if (k) k.addEventListener('click', () => keepRegion()); }
   /** Rename the focused region, in place in its bar. It's the same name in the Regions
    *  drawer (a topic file, in the data): there is only one. */
   function renameRegion(cid = S.focusCluster) {
@@ -2141,7 +2181,7 @@
     const list = h('div', { class: 'rf-list', role: 'listbox', 'aria-label': 'Regions' },
       regs.map((r) => h('button', { type: 'button', class: 'rf-item', role: 'option',
         onclick: () => { closeChooser(); focusRegion(r.cid); } },
-        h('span', { class: 'rf-item-name', text: regionName(r.label) }), h('span', { class: 'rf-item-n', text: String(r.size) }))));
+        h('span', { class: 'rf-item-name', text: regionName(r.label) }), h('span', { class: 'rf-item-n', text: String(r.count != null ? r.count : r.size) }))));
     const sheet = h('div', { class: 'rf-chooser' }, h('div', { class: 'rf-head', text: 'Focus a region' }), list);
     const closeChooser = () => { sheet.remove(); S.regionChooserClose = null; };
     S.regionChooserClose = closeChooser;
@@ -5907,7 +5947,7 @@
         const hereSlug = here && here.topic && here.topic.slug;
         // every region you could send it to: the map's (named) regions, then regions with no papers on the map yet
         const targets = (S.clusters || []).filter((c) => c.id !== n.cluster && c.label && !(c.topic && inSet.has(c.topic.slug)))
-          .map((c) => ({ name: c.label, hint: `${c.size} papers`, cluster: c, slug: c.topic && c.topic.slug }));
+          .map((c) => ({ name: c.label, hint: `${c.count != null ? c.count : c.size} papers`, cluster: c, slug: c.topic && c.topic.slug }));
         const seen = new Set(targets.map((t) => t.slug).filter(Boolean));
         for (const t of list || []) if (!seen.has(t.slug) && !inSet.has(t.slug) && t.slug !== hereSlug) targets.push({ name: t.name, hint: String(t.count), slug: t.slug });
         targets.sort((a, b) => a.name.localeCompare(b.name));
@@ -5943,9 +5983,13 @@
     if (n.type !== 'fragment' && n.cluster >= 0) {
       const slot = h('div', { class: 'menu-subs' });
       items.push(slot);
-      api('GET', '/api/subsections').then((all) => {
+      // the subsections of every region it is in (a paper two regions share is drawn in one of them, but a
+      // subsection of the other can hold it too), not only of the region it is drawn in
+      Promise.all([api('GET', '/api/subsections'), api('GET', `/api/notes/${encodeURIComponent(n.id)}/regions`).catch(() => ({ topics: [] }))]).then(([all, mine]) => {
         if (!slot.isConnected) return;
-        const here = new Set((S.subsections || []).filter((x) => x.region === n.cluster).map((x) => x.id));
+        const slugs = new Set(((mine && mine.topics) || []).map((t) => t.slug));
+        const regs = new Set([n.cluster, ...(S.clusters || []).filter((c) => c.topic && slugs.has(c.topic.slug)).map((c) => c.id)]);
+        const here = new Set((S.subsections || []).filter((x) => regs.has(x.region)).map((x) => x.id));
         const subs = (all || []).filter((x) => here.has(x.id)).sort((a, b) => a.name.localeCompare(b.name));
         const ins = subs.filter((x) => x.members.includes(n.id)), outs = subs.filter((x) => !x.members.includes(n.id));
         const after = async (p) => { try { await p; await refreshGraph(); } catch (err) { toastErr(err, 'Could not change the subsection'); } };
@@ -6058,7 +6102,7 @@
       menuItem('Why are they connected?', null, () => openExplain(a, b))], e);
   }
   function showMenu(label, items, e) {
-    nodeMenuEl = h('div', { class: 'menu node-menu', role: 'menu' }, h('div', { class: 'menu-label', text: label }), items);
+    nodeMenuEl = h('div', { class: 'menu node-menu', role: 'menu' }, label ? h('div', { class: 'menu-label', text: label }) : null, items);  // no label: no empty strip at the top
     document.body.appendChild(nodeMenuEl);
     const w = nodeMenuEl.offsetWidth, ht = nodeMenuEl.offsetHeight;
     // a long menu is as tall as the window at most and scrolls inside (style.css), so it never starts above the top
@@ -6529,7 +6573,7 @@
     const cs = getComputedStyle(chatLog);
     const padT = parseFloat(cs.paddingTop) || 0, padB = parseFloat(cs.paddingBottom) || 0, gap = parseFloat(cs.rowGap) || 0;
     const last = S.chat.length - 1;
-    chatSpace = last > ui ? { mi: String(last), thread: S.chat, px: Math.max(0, Math.round(chatLog.clientHeight - padT - padB - uEl.offsetHeight - gap)) } : null;
+    chatSpace = last > ui ? { mi: String(last), thread: S.chat, px: Math.max(0, Math.ceil(chatLog.clientHeight - padT - padB - uEl.getBoundingClientRect().height - gap) + 1) } : null;  // a pixel to spare: the log scrolls in whole pixels and your message can sit a fraction of one lower
     applySpace();
     cancelAnimationFrame(pinRAF);
     chatPinning = true;
@@ -6746,7 +6790,7 @@
     // Select all: ticks or clears every topic; shows a partial tick when only some are chosen
     const all = h('input', { type: 'checkbox', id: 'tp-all' });
     const allRow = h('label', { class: 'tp-row tp-all' }, all, h('span', { class: 'tp-name', text: 'Select all' }),
-      h('span', { class: 'tp-n', text: `${list.length} topic${list.length === 1 ? '' : 's'}` }));
+      h('span', { class: 'tp-n', text: `${list.length} region${list.length === 1 ? '' : 's'}` }));
     const inputs = () => boxes.map((b) => b.querySelector('input'));
     const sync = () => {
       const on = inputs().filter((i) => i.checked);
@@ -6901,7 +6945,6 @@
         examples.map((x) => h('button', { type: 'button', class: 'ex', text: x, onclick: () => { const ta = $('#chat-input'); ta.value = x; ta.dispatchEvent(new Event('input')); ta.focus(); } }))));
     }
     for (const m of S.chat) rememberSections(m.passages);
-    const firstMsg = kids.length;  // one element per message from here: each is tagged with its place (data-mi)
     const fresh = [];  // the messages drawn now (the rest are kept from before, already typeset)
     const build = (m, i) => {
       const ext = m.mode === 'research' && window.__rbResearch ? window.__rbResearch.renderMsg(m, i) // static/research.js
@@ -6951,15 +6994,16 @@
             h('button', { class: 'btn btn-text btn-sm', type: 'button', text: 'Memory', onclick: () => { const mm = window.__rbMemory; if (mm && mm.open) mm.open(); } })) : null)));
       }
     };
+    const compactAt = window.__rbCompact ? window.__rbCompact.dividerAt() : -1;  // static/compact.js
     S.chat.forEach((m, i) => {
+      if (i === compactAt && i > 0) kids.push(window.__rbCompact.divider());
       const sig = chatSig(m, i);
       const hit = sig && chatCache.get(m);
-      if (hit && hit.sig === sig) { kids.push(hit.el); return; }
+      if (hit && hit.sig === sig) { hit.el.dataset.mi = String(i); kids.push(hit.el); return; }
       const at = kids.length;
       build(m, i);
-      if (kids[at]) { fresh.push(kids[at]); if (sig) chatCache.set(m, { sig, el: kids[at] }); }
+      if (kids[at]) { kids[at].dataset.mi = String(i); fresh.push(kids[at]); if (sig) chatCache.set(m, { sig, el: kids[at] }); }
     });
-    for (let i = 0; i < S.chat.length; i++) if (kids[firstMsg + i]) kids[firstMsg + i].dataset.mi = String(i);
     S.chatQueue.forEach((q, i) => kids.push(h('div', { class: 'msg user queued' },
       h('div', { class: 'msg-queued' }, h('span', { class: 'lbl', text: i ? `Queued (${i + 1})` : `Queued: sends when ${ai()} finishes` }),
         h('button', { class: 'btn btn-text btn-sm', type: 'button', text: 'Edit', title: 'Take it back into the box to change it',
@@ -7039,6 +7083,21 @@
     return box;
   }
 
+  /** The conversation as the agent is sent it (each message as it is fingerprinted for compacting,
+   *  app/compaction.py). With refs, also the chat messages they come from, in the same order. */
+  function chatHistory(refs = false) {
+    const msgs = S.chat.filter((m) => !m.pending && !m.error && !m.failed);
+    const history = msgs.map((m) => {
+      let content = m.sel ? `[about the passage on p. ${m.sel.page}: "${String(m.sel.text).slice(0, 300)}"]\n${m.content}`
+        : m.cut ? `${m.content} [the user interrupted here]` : m.content;
+      // earlier images aren't sent again: the agent is told they were there
+      const n = (m.images || []).length || m.imagesDropped || 0;
+      if (n) content += `\n[${imagesNote(n)} earlier]`;
+      return { role: m.role, content };
+    });
+    return refs ? { history, msgs } : history;
+  }
+
   async function sendChat(question, opts = {}) {
     if (S.chatBusy) return;
     if (claudeBlocked()) return;
@@ -7057,14 +7116,7 @@
       : S.chatTopics ? { topics: S.chatTopics.map((t) => t.slug) } : {};
     scope.thread = chatKey();
     if (S.chatPaper) S.chat = loadPaperThread(S.chatPaper.id); // pick up what was asked in the viewer meanwhile
-    const history = S.chat.filter((m) => !m.pending && !m.error && !m.failed)
-      .map((m) => ({ role: m.role, content: m.sel ? `[about the passage on p. ${m.sel.page}: "${String(m.sel.text).slice(0, 300)}"]\n${m.content}`
-        : m.cut ? `${m.content} [the user interrupted here]` : m.content }));
-    // earlier images aren't sent again: the agent is told they were there
-    S.chat.filter((m) => !m.pending && !m.error && !m.failed).forEach((m, i) => {
-      const n = (m.images || []).length || m.imagesDropped || 0;
-      if (n && history[i]) history[i].content += `\n[${imagesNote(n)} earlier]`;
-    });
+    const history = chatHistory();
     // shown in the log as small copies; what goes to the agent is the full image (sent once, not kept)
     const userMsg = { role: 'user', content: question, ...(images.length ? { images: images.map((im) => im.thumb) } : {}) };
     const pending = { role: 'assistant', pending: true, start: Date.now(), web: !!(S.chatGeneral && S.chatWeb && S.webAllowed) };
@@ -7092,6 +7144,7 @@
           attach: S.chatAttach.filter((a) => a.kind !== 'topic').map((a) => a.key),
           topics: S.chatAttach.filter((a) => a.kind === 'topic').map((a) => a.key) } : { question, history, ...scope };
         if (opts.voice) body.voice = true;  // asked out loud (static/voice.js): answered as spoken conversation
+        if (opts.longOk) body.long_ok = true;  // past what the AI holds, you chose to send anyway (static/compact.js)
         if (images.length) body.images = images.map((im) => ({ media_type: im.media_type, data: im.data }));
         r = await apiStream(url, body, (t) => {
           soFar = t;
@@ -7117,6 +7170,24 @@
         ...(r.papers && (r.papers.items || []).length ? { papers: r.papers.items } : {}) });
       if (r.papers && r.papers.search && window.__rbFinder) window.__rbFinder.refresh();  // they're On deck too
     } catch (e) {
+      if (usageHeld(e)) {  // you chose Stop at the plan warning (or the limit is reached): nothing failed, it wasn't sent
+        S.chat.splice(S.chat.indexOf(userMsg), 2);
+        S.chatBusy = false;
+        renderChat();
+        const ta = $('#chat-input');
+        if (ta) { ta.value = ta.value.trim() ? `${question}\n${ta.value}` : question; ta.dispatchEvent(new Event('input')); ta.focus(); }
+        toast(usageNote(e), 'info', { ms: 8000 });
+        unqueueChat();
+        return;
+      }
+      if (e.status === 409 && e.data && e.data.code === 'compact_required') {  // nearly as long as the AI holds: ask first
+        S.chat.splice(S.chat.indexOf(userMsg), 2);
+        S.chatBusy = false;
+        renderChat();
+        if (window.__rbCompact) setTimeout(() => window.__rbCompact.required(question, opts, e.data), 0);
+        else { const ta = $('#chat-input'); if (ta && !ta.value) ta.value = question; }
+        return;
+      }
       if (e.status === 409 && S.chatGeneral) {  // your own writing + web search: confirm once (Settings keep it)
         S.chat.splice(S.chat.indexOf(userMsg), 2);
         S.chatBusy = false;
@@ -7488,7 +7559,7 @@
   // chat) doesn't count, nor does the top bar (its menus and search work alongside the chat), nor the dialogs,
   // menus and messages the chat itself opens.
   {
-    const KEEP = '#chat, #panel, #explain, .reopen-tab, #topbar, #btn-chat, #modal, .modal, [role="dialog"], [role="menu"], .menu, .node-menu, .toast, #toasts, .mm, .rbk-ov, .rbk-sheet, .fp-sheet, .mc-bar';  // .mc-bar: copying an equation (static/mathcopy.js)
+    const KEEP = '#chat, #panel, #explain, .reopen-tab, #topbar, #btn-chat, #modal, .modal, [role="dialog"], [role="menu"], .menu, .node-menu, .toast, #toasts, .mm, .rbk-ov, .rbk-sheet, .fp-sheet, .mc-bar, .ug-ov, .win-caption';  // .mc-bar: copying an equation (static/mathcopy.js); .win-caption: the Windows window's own minimise, maximise and close (static/live.js)
     let down = null;
     document.addEventListener('pointerdown', (e) => {
       down = $('#chat').hidden || e.button !== 0 || (e.target.closest && e.target.closest(KEEP)) ? null : { x: e.clientX, y: e.clientY };
@@ -7694,7 +7765,7 @@
     if (!sel) return;
     const keep = sel.value;
     sel.replaceChildren(h('option', { value: '', text: 'Sort automatically, by similarity' }),
-      ...sectionList().map((c) => h('option', { value: String(c.id), text: `${truncate(c.label, 48)} (${c.size})` })));
+      ...sectionList().map((c) => h('option', { value: String(c.id), text: `${truncate(c.label, 48)} (${c.count != null ? c.count : c.size})` })));
     sel.value = [...sel.options].some((o) => o.value === keep) ? keep : '';
   }
   /** the section picked in the Add menu, or null */
@@ -7715,7 +7786,7 @@
       const pick = (v) => { if (!done) { done = true; resolve(v); } };
       const items = [menuItem('Sort automatically', 'it joins the papers it’s most like', () => pick(null)),
         h('div', { class: 'menu-sep' }), h('div', { class: 'menu-label', text: 'Into a region' }),
-        ...list.map((c) => menuItem(truncate(c.label, 44), `${c.size} papers`, () => pick(c)))];
+        ...list.map((c) => menuItem(truncate(c.label, 44), `${c.count != null ? c.count : c.size} papers`, () => pick(c)))];
       const r = e && e.currentTarget && e.currentTarget.getBoundingClientRect ? e.currentTarget.getBoundingClientRect() : null;
       showMenu('Add to library', items, r ? { clientX: r.left, clientY: r.bottom + 4 } : e);
       const watch = setInterval(() => { if (!nodeMenuEl) { clearInterval(watch); pick(undefined); } }, 200);
@@ -8251,7 +8322,8 @@
     h, api, toast, toastErr, latex, mdEl, ago, fmtDate, truncate, kick, closeMenus, flushSave, reloadCur, nodeRadius, applyClaude, loadStatus,
     setNodeFilter(fn) { S.nodeFilter = typeof fn === 'function' ? fn : null; kick(400); },
     setHidden(set) { S.hidden = set && set.size ? set : null; S.focusCache = null; configureLinkForce(); kick(400); },
-    chooseSection, intoSection, renderChat, chatFollowing: () => chatFollow, paintLive, chatKeep, chatSent, partialMD, streamRenderer, chatPassages, apiStream, openChat, sendChat, chatDone, chatAboutPaper, chatAboutTopics, chatGeneral, setChatScope, nodeType, working, claudeBlocked, confirmDialog, saveNow, unsaved, askBeforeClose, errText,
+    chatHistory, chatKey, chatBusy: () => !!S.chatBusy,
+    chooseSection, intoSection, renderChat, chatFollowing: () => chatFollow, usageHeld, usageNote, paintLive, chatKeep, chatSent, partialMD, streamRenderer, chatPassages, apiStream, openChat, sendChat, chatDone, chatAboutPaper, chatAboutTopics, chatGeneral, setChatScope, nodeType, working, claudeBlocked, confirmDialog, saveNow, unsaved, askBeforeClose, errText,
     rerenderCritique() { const s = S.cur && $('#summary-sec', pbody); if (s && s.__refresh) s.__refresh(); },
     // static/topics.js: run fn(note, panelBody) after every panel render; queueSave patches the open note
     onPanelRender(fn) { (S.panelHooks || (S.panelHooks = [])).push(fn); if (S.cur && !panel.hidden) fn(S.cur, pbody); },

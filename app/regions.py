@@ -4,9 +4,11 @@ Regions (app/server.py `_clusters`) are found again every time the library chang
 stable. A region is recognised by its members instead: the set of papers and notes in it.
 
 A region's name, in order:
-  1. the name of the topic with the same papers (Jaccard overlap >= MATCH). A region you keep IS a topic (a file in
-     Topics/): one thing with one name, on the map and in the Regions drawer. "Topic" is only what it's called in the
-     files and the API;
+  1. a region you made IS a topic (a file in Topics/): one thing with one name, on the map, in the Regions drawer and
+     everywhere else ("topic" is only what it's called in the files and the API). The map draws each of your regions
+     as one of its regions (app/server.py _topic_regions) and says which (`_topic` on the cluster), so its name is
+     always the topic's. A group the map found with no topic behind it (a suggestion) is matched to a topic with
+     the same papers (Jaccard overlap >= MATCH) only for old maps that don't say;
   2. a name you gave a region the map found by similarity (kept in <library>/state/region_names.json, matched by
      members). It follows the region as papers join or leave it: a region holding at least half of the papers you
      named (or half of its papers being them) keeps the name, and the stored members move with it;
@@ -122,9 +124,15 @@ def apply(store, clusters: list[dict], members: dict[int, list[str]]) -> list[di
     """New cluster dicts with their names: label (what to show), auto_label, name_source
     ("custom" | "topic" | "ai" | "auto"), and topic {slug, name} when a topic has the same papers."""
     groups = {c["id"]: set(members.get(c["id"], [])) for c in clusters}
+    topics = _topics(store)
+    slug_at = {t["slug"]: k for k, t in enumerate(topics)}
+    # the map says which of its regions are yours: those are named by their topic, nothing else
+    by_topic = {c["id"]: slug_at[c["_topic"]] for c in clusters if c.get("_topic") in slug_at}
+    linked = set(by_topic)
     with _lock:
         custom = _load(store)
-        by_custom = _best(groups, [set(r["members"]) for r in custom], _held)
+        by_custom = _best({k: v for k, v in groups.items() if k not in linked},
+                          [set(r["members"]) for r in custom], _held)
         # your names follow their regions: the stored members become the region's current ones
         moved = False
         for cid, k in by_custom.items():
@@ -133,18 +141,20 @@ def apply(store, clusters: list[dict], members: dict[int, list[str]]) -> list[di
                 custom[k]["members"], moved = now, True
         if moved:
             _save(store, custom)
-    topics = _topics(store)
-    by_topic = _best(groups, [t["members"] for t in topics])
-    topics = unify(store, groups, custom, by_custom, topics, by_topic)
+    if not linked:  # an older map that doesn't say: the topic with the same papers
+        by_topic = _best(groups, [t["members"] for t in topics])
+        topics = unify(store, groups, custom, by_custom, topics, by_topic)
     ai = _load(store, AI_FILE)
-    by_ai = _best(groups, [set(r["members"]) for r in ai])
+    by_ai = _best({k: v for k, v in groups.items() if k not in linked}, [set(r["members"]) for r in ai])
     out = []
     for c in clusters:
-        d = dict(c)
+        d = {k: v for k, v in c.items() if k != "_topic"}
         d["auto_label"] = c.get("label") or ""
         t = topics[by_topic[c["id"]]] if c["id"] in by_topic else None
         d["topic"] = {"slug": t["slug"], "name": t["name"]} if t else None
-        if t and not (c["id"] in by_custom and custom[by_custom[c["id"]]].get("own")):
+        if t:  # the same counts everywhere: the region's papers, wherever a shared one is drawn
+            d["count"] = len(t["members"])
+        if t and (c["id"] in linked or not (c["id"] in by_custom and custom[by_custom[c["id"]]].get("own"))):
             d["label"], d["name_source"] = t["name"], "topic"
         elif c["id"] in by_custom:
             d["label"], d["name_source"] = custom[by_custom[c["id"]]]["name"], "custom"

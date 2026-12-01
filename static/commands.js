@@ -294,7 +294,7 @@
   .rbk-search svg { color: var(--ink-2); flex: none; }
   .rbk-search input { all: unset; flex: 1; min-width: 0; font: 14px var(--sans); color: var(--ink); }
   .rbk-search input::placeholder { color: var(--ink-2); }
-  .rbk-palette .rbk-search { margin: 0; border: 0; border-bottom: 1px solid var(--rule); border-radius: 0; height: 48px; padding: 0 16px; }
+  .rbk-palette .rbk-search { margin: 0; border: 0; border-bottom: 1px solid var(--rule); border-radius: 0; height: 48px; padding: 0 16px; flex: none; }  /* a long list squeezed it, cutting off its top */
   .rbk-palette .rbk-search input { font-size: 15px; }
   .rbk-body { overflow-y: auto; padding: 8px 20px 20px; }
   .rbk-palette .rbk-body { padding: 6px 6px 8px; }

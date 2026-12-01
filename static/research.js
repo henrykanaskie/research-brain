@@ -95,7 +95,9 @@
     if (!res.ok) {
       let d = null;
       try { d = await res.json(); } catch { /* not json */ }
-      throw new Error((d && typeof d.detail === 'string') ? d.detail : `Research failed (HTTP ${res.status})`);
+      const err = new Error((d && typeof d.detail === 'string') ? d.detail : `Research failed (HTTP ${res.status})`);
+      err.status = res.status; err.data = d;
+      throw err;
     }
     const reader = res.body.getReader();
     const dec = new TextDecoder();
@@ -171,6 +173,13 @@
         steps: r.steps || msg.steps, timing: r.timing || {}, ended: r.ended, elapsed: Date.now() - msg.start });
     } catch (e) {
       live.cancel();
+      if (rb.usageHeld && rb.usageHeld(e)) {  // held back at the plan warning: back in the box, not an error
+        S.chat.splice(S.chat.indexOf(userMsg), 2);
+        const ta = $('#chat-input');
+        if (ta) { ta.value = ta.value.trim() ? `${question}\n${ta.value}` : question; ta.dispatchEvent(new Event('input')); }
+        toast(rb.usageNote(e), 'info', { ms: 8000 });
+        return;
+      }
       userMsg.failed = true;
       Object.assign(msg, { pending: false, error: true, live: '', content: e.message });
       toastErr(e, "Research couldn't finish");

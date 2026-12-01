@@ -12,4 +12,5 @@ citeproc-py>=0.12  # citation styles (CSL) for formatted citations and bibliogra
 defusedxml>=0.7    # safe parsing of user-added .csl style files (no DTDs, entities or network)
 pint>=0.24          # unit normalisation for measured quantities on idea cards (app/units.py)
 send2trash>=1.8
+python-pptx>=1.0    # slides from your PowerPoint template (app/slides.py); pure Python, needs no Office
 pywebview>=5.0; sys_platform == "darwin" or sys_platform == "win32"  # its own window (app/macwindow.py, app/winwindow.py)

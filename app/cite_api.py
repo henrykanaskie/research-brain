@@ -586,7 +586,7 @@ class AutoExporter:
 
 
 def _scope_label(scope: str) -> str:
-    return "whole library" if scope == "all" else f"topic {scope[6:]}"
+    return "whole library" if scope == "all" else f"region {scope[6:]}"
 
 
 @router.get("/api/cite/auto-exports")

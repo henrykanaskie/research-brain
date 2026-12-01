@@ -33,9 +33,97 @@
     + '<path d="M3 16.5h14"/><path d="M5.5 13.5v-3"/><path d="M8.5 13.5v-6"/><path d="M11.5 13.5V9"/><path d="M14.5 13.5V4.5"/></svg>';
   pill.parentElement.insertBefore(btn, pill);
 
+  const ICON = btn.innerHTML;
   const pop = el('div', { id: 'usage-pop', class: 'usage-pop', role: 'dialog', 'aria-label': 'AI usage', hidden: true, tabindex: '-1' });
   document.body.appendChild(pop);
   let data = null, err = '', loading = null;
+
+  // ---------- your plan (app/planlimits.py, GET /api/plan-usage): what's left of the session and the week
+  let plan = null, planLoading = null;
+  function loadPlan() {
+    if (planLoading) return planLoading;
+    planLoading = fetch('/api/plan-usage', { headers: { Accept: 'application/json' } })
+      .then((r) => (r.ok ? r.json() : null)).then((d) => { if (d) plan = d; }).catch(() => {})
+      .finally(() => { planLoading = null; ring(); if (!pop.hidden) paint(); });
+    return planLoading;
+  }
+  const activePlan = () => (plan && (plan.agents || []).find((a) => a.provider === plan.active)) || null;
+  const pctOf = (u) => Math.min(100, Math.round((u || 0) * 100));
+  const clock = (ts) => {
+    const d = new Date(ts * 1000), now = new Date();
+    const t = d.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
+    return d.toDateString() === now.toDateString() ? t : `${d.toLocaleDateString(undefined, { weekday: 'short' })} ${t}`;
+  };
+  const resetsIn = (ts) => {
+    const s = Math.max(0, ts - Date.now() / 1000);
+    const h = Math.floor(s / 3600), m = Math.round((s % 3600) / 60);
+    if (h >= 48) return `resets ${clock(ts)}`;
+    return h ? `resets in ${h} h ${m} min` : `resets in ${m} min`;
+  };
+  const money = (x) => (x >= 10 ? `$${x.toFixed(0)}` : `$${x.toFixed(2)}`);
+  /** The button: a ring filled to the most-used window's share, with its percent inside. */
+  function ring() {
+    const a = activePlan();
+    const ws = (a && a.windows) || [];
+    const top = ws.reduce((m, w) => (!m || w.used > m.used ? w : m), null);
+    const buf = (plan && plan.settings && plan.settings.buffer) || 0;
+    btn.classList.toggle('has-ring', !!top);
+    btn.classList.toggle('near', !!top && (top.status === 'rejected' || (buf > 0 && top.used >= 1 - buf)));
+    if (!top) {
+      btn.innerHTML = ICON;
+      const sp = a && a.spend;
+      btn.title = sp ? `AI usage: ${money(sp.today)} today, ${money(sp.week)} this week${sp.estimate ? ' (estimate)' : ''}` : 'AI usage: what was sent to your agent and what it wrote back';
+      btn.setAttribute('aria-label', 'AI usage');
+      return;
+    }
+    const p = pctOf(top.used), C = 2 * Math.PI * 15;
+    btn.innerHTML = `<svg class="up-ring" width="30" height="30" viewBox="0 0 34 34" aria-hidden="true"><circle cx="17" cy="17" r="15" class="tr"/>`
+      + `<circle cx="17" cy="17" r="15" class="fl" stroke-dasharray="${(C * p / 100).toFixed(1)} ${C.toFixed(1)}" transform="rotate(-90 17 17)"/>`
+      + `<text x="17" y="21" text-anchor="middle">${p}</text></svg>`;
+    btn.title = `AI usage: ${top.kind === 'estimate' ? 'about ' : ''}${p}% of your ${a.name} ${top.label.toLowerCase()} used`
+      + (top.resets_at ? `, ${resetsIn(top.resets_at)}` : '');
+    btn.setAttribute('aria-label', `AI usage, ${p}% of your ${top.label.toLowerCase()} used`);
+  }
+  async function setPlan(provider, planId) {
+    try {
+      const r = await fetch('/api/plan-usage/settings', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ provider, plan: planId }) });
+      if (r.ok) plan = await r.json();
+    } catch { /* shown as it was */ }
+    ring(); if (!pop.hidden) paint();
+  }
+  function planSection() {
+    const a = activePlan();
+    if (!plan) return [el('div', { class: 'up-sec', text: 'Your plan' }), el('p', { class: 'up-p', text: 'Loading…' })];
+    if (!a) return [el('div', { class: 'up-sec', text: 'Your plan' }), el('p', { class: 'up-p', text: 'No AI agent is connected.' })];
+    const out = [el('div', { class: 'up-sec' }, `Your plan · ${a.name}`)];
+    const buf = (plan.settings && plan.settings.buffer) || 0;
+    for (const w of a.windows || []) {
+      const p = pctOf(w.used), near = w.status === 'rejected' || (buf > 0 && w.used >= 1 - buf);
+      const fill = el('span', {}); fill.style.width = `${p}%`;
+      const when = [w.resets_at ? resetsIn(w.resets_at) : 'rolling window',
+        w.kind === 'estimate' ? 'estimate' : (w.stale ? `as of ${clock(w.as_of)}` : 'just now')].join(' · ');
+      out.push(el('div', { class: 'up-win' + (near ? ' near' : '') },
+        el('div', { class: 'up-win-top' }, el('span', { text: w.label }), el('b', { text: `${w.kind === 'estimate' ? '~' : ''}${p}%` })),
+        el('div', { class: 'up-meter', role: 'img', 'aria-label': `${p}% of the ${w.label.toLowerCase()} used` }, fill),
+        el('div', { class: 'up-win-meta', text: when, title: w.source || '' }),
+        w.share != null ? el('div', { class: 'up-win-meta', text: `Research brain: about ${pctOf(w.share)}% of it` }) : null));
+    }
+    if (a.spend) {
+      out.push(el('div', { class: 'up-win' }, el('div', { class: 'up-win-top' }, el('span', { text: 'Spent' }),
+        el('b', { text: `${money(a.spend.today)} today · ${money(a.spend.week)} this week` })),
+        a.spend.estimate ? el('div', { class: 'up-win-meta', text: 'estimate at list prices' }) : null));
+    }
+    if (a.note) out.push(el('p', { class: 'up-p', text: a.note }));
+    if (!a.local && (a.plans || []).length > 1) {
+      const sel = el('select', { class: 'up-plan', 'aria-label': `Your ${a.name} plan` },
+        el('option', { value: '', text: 'Choose your plan…' }), ...(a.plans.map((p) => el('option', { value: p.id, text: p.name }))));
+      sel.value = a.plan || '';
+      sel.addEventListener('change', () => setPlan(a.provider, sel.value));
+      out.push(el('label', { class: 'up-plan-row' }, el('span', { text: 'Plan' }), sel));
+    }
+    out.push(el('p', { class: 'up-p', text: buf > 0 ? `Research brain asks before using the last ${Math.round(buf * 100)}% of a window.` : 'Asking before the last of a window is off.' }));
+    return out;
+  }
 
   async function load() {
     if (loading) return loading;
@@ -53,9 +141,10 @@
     pop.replaceChildren();
     pop.append(el('div', { class: 'up-head' }, el('span', { class: 'up-title', text: 'AI usage' }),
       el('button', { type: 'button', class: 'btn btn-icon up-x', 'aria-label': 'Close', title: 'Close (Esc)', text: '×', onclick: () => close(true) })));
+    pop.append(...planSection());
     if (!data) { pop.append(el('p', { class: 'up-p', text: err ? `Couldn’t load AI usage: ${err}` : 'Loading…' })); return; }
     const u = data.usage || {}, t = u.today || {};
-    pop.append(el('div', { class: 'up-sec', text: 'Today' }),
+    pop.append(el('div', { class: 'up-sec', text: 'What research brain sent today' }),
       el('div', { class: 'up-stats' }, stat('sent', t.tokens), stat('received', t.received, 'rcv'), stat('total', t.total),
         stat(t.requests === 1 ? 'request' : 'requests', t.requests)));
     // the last 7 days, stacked: sent below, received on top
@@ -101,7 +190,7 @@
     pop.hidden = false;
     btn.setAttribute('aria-expanded', 'true');
     pop.focus({ preventScroll: true });
-    load();
+    load(); loadPlan();
   }
   function close(refocus) {
     if (pop.hidden) return;
@@ -113,7 +202,12 @@
   pop.addEventListener('keydown', (e) => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); close(true); } });
   document.addEventListener('pointerdown', (e) => { if (!pop.hidden && !pop.contains(e.target) && !btn.contains(e.target)) close(false); }, true);
   window.addEventListener('resize', () => { if (!pop.hidden) place(); });
-  window.addEventListener('rb:ai-done', () => { if (!pop.hidden) load(); else data = null; });
+  window.addEventListener('rb:ai-done', () => { if (!pop.hidden) load(); else data = null; loadPlan(); });
+  window.addEventListener('rb:plan-usage', () => loadPlan());
+  // the readings come with each request: look again now and then, and when the window comes back to the front
+  loadPlan();
+  setInterval(() => { if (!document.hidden) loadPlan(); }, 120000);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) loadPlan(); });
 
   const C = window.RB && window.RB.commands;
   if (C && C.layer) C.layer({ id: 'usage-pop', order: 90, isOpen: () => !pop.hidden, close: () => close(true) });
@@ -122,5 +216,5 @@
       description: 'What research brain sent to your agent and what it wrote back, today and this week.',
       aliases: ['tokens', 'usage', 'limits', 'plan', 'sent', 'received'], run: () => open() });
   }
-  window.__rbUsage = { open, close, refresh: load };
+  window.__rbUsage = { open, close, refresh: () => { loadPlan(); return load(); } };
 })();

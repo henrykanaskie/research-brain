@@ -179,7 +179,7 @@
       if (eq === cur) return;
       clearTimeout(showT);
       // a moment's pause: not on every pass of the mouse, nor when crossing another equation on the way to the bar
-      showT = setTimeout(() => { cur = eq; place(eq); }, cur ? 180 : 250);
+      showT = setTimeout(() => { if (menuOpen()) return; cur = eq; place(eq); }, cur ? 180 : 250);
       return;
     }
     clearTimeout(showT);
@@ -187,6 +187,9 @@
   }, { passive: true });
   window.addEventListener('scroll', () => { if (cur) hide(); }, { passive: true, capture: true });
   window.addEventListener('keydown', (e) => { if (e.key === 'Escape' && cur) hide(); });
+  // a right-click menu covers the equation: the bar goes, and doesn't come back while a menu is open
+  document.addEventListener('contextmenu', () => { if (cur) hide(); }, true);
+  const menuOpen = () => !!document.querySelector('.node-menu');  // the app's right-click menu (static/app.js showMenu)
 
   window.__rbMathCopy = { texOf, mathmlOf, selectionWithTex, copyTex, copyWord, eqOf };
 })();

@@ -163,8 +163,12 @@ def test_region_to_topic(client, server):
     # one click: create a topic from it (name editable, members pre-filled)
     t = client.post("/api/topics", json={"name": s["name"] + " (mine)", "members": s["members"]}).json()
     assert set(t["members"]) == set(s["members"])
-    # that region is no longer suggested
-    assert all(x["region"] != s["region"] for x in client.get("/api/topics/suggest").json())
+    # that region is no longer suggested: it is one of yours now, on the map under its name (region ids are
+    # positions in the list and can change, so this compares papers)
+    assert all(set(x["members"]) != set(s["members"]) for x in client.get("/api/topics/suggest").json())
+    g = client.get("/api/graph").json()
+    mine = next(c for c in g["clusters"] if (c.get("topic") or {}).get("slug") == t["slug"])
+    assert mine["label"] == s["name"] + " (mine)" and mine["count"] == len(s["members"])
 
 
 def test_topic_members_share_one_section_on_the_map(client, server):

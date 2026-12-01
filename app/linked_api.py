@@ -27,7 +27,7 @@ CHECK_EVERY = 600   # seconds between checks of every folder while the app runs
 HOLD_LIMIT = 500 << 20  # PDFs downloaded to read that couldn't be sent back online: pause past this much
 SUGGEST_INSTRUCTION = (
     "A researcher keeps PDFs of papers in the FOLDERS below; each folder is listed with the file names in it. "
-    "Each folder will become a topic in their library. Give each folder a clear topic name of 1 to 5 plain words, "
+    "Each folder will become a region in their library. Give each folder a clear region name of 1 to 5 plain words, "
     "the way a researcher would label it, based on what the papers are about. Keep a folder's own name when it "
     "already says that well. Two folders about the same thing may get the same name. Reply with JSON only, no "
     'other text: {"names": {"<folder>": "Topic name"}}')

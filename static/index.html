@@ -20,6 +20,7 @@
   <link rel="stylesheet" href="/static/vendor/katex/katex.min.css">
   <link rel="stylesheet" href="/static/style.css">
   <!-- command registry first: other scripts call RB.commands.register as soon as they load -->
+  <script src="/static/usagegate.js"></script>
   <script src="/static/commands.js"></script>
 </head>
 <body>
@@ -139,6 +140,8 @@
     <div id="region-focus" class="region-focus" hidden role="status">
       <span class="rf-label">Region</span> <span class="rf-name"></span>
       <button type="button" class="btn btn-text" id="rf-subs" title="This region's subsections: named groups of its papers, shown while it's focused">Subsections</button>
+      <span class="rf-sugg" id="rf-sugg" hidden title="The map grouped these papers by similarity. It isn't one of your regions yet, so it can change as you add papers">suggested</span>
+      <button type="button" class="btn btn-text" id="rf-keep" hidden title="Make it one of your regions, with this name: its papers stay together and it shows in the Regions drawer">Keep as region</button>
       <button type="button" class="btn btn-text" id="rf-rename" title="Name this region">Rename</button>
       <button type="button" class="btn btn-text" id="rf-show-all" title="Close the region focus and show the whole map (Esc)">Close</button>
     </div>
@@ -293,8 +296,12 @@
   <script src="/static/latex-editor.js"></script>
   <script src="/static/blocks.js"></script>
   <script src="/static/codeblocks.js"></script>
+  <script src="/static/runcode.js"></script>
   <script src="/static/textitle.js"></script>
   <script src="/static/visuals.js"></script>
+  <script src="/static/figures.js"></script>
+  <script src="/static/pages.js"></script>
+  <script src="/static/slides.js"></script>
   <script src="/static/wikilinks.js"></script>
   <script src="/static/notes-editor.js"></script>
   <script src="/static/app.js"></script>
@@ -323,6 +330,7 @@
   <script src="/static/voice.js"></script>
   <script src="/static/chatui.js"></script>
   <script src="/static/chatimg.js"></script>
+  <script src="/static/compact.js"></script>
   <script src="/static/mathcopy.js"></script>
   <script src="/static/cards.js"></script>
   <script src="/static/shortcuts.js"></script>

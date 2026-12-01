@@ -127,8 +127,11 @@ def load(store, key: str) -> dict:
     except (OSError, ValueError):
         return {"key": key, "title": "", "summary": "", "messages": [], "updated": 0}
     msgs = [c for c in (_clean(m) for m in d.get("messages") or []) if c]
-    return {"key": key, "title": str(d.get("title") or ""), "summary": str(d.get("summary") or ""),
-            "messages": msgs, "updated": d.get("updated") or 0}
+    out = {"key": key, "title": str(d.get("title") or ""), "summary": str(d.get("summary") or ""),
+           "messages": msgs, "updated": d.get("updated") or 0}
+    if isinstance(d.get("compaction"), dict):
+        out["compaction"] = d["compaction"]
+    return out
 
 
 def summary_for(store, key: str | None) -> str:
@@ -161,12 +164,62 @@ def save(store, key: str, messages: list, title: str = "") -> dict:
             msgs = msgs[cut:]
         d = {"key": key, "title": (title or cur["title"])[:300], "summary": summary, "messages": msgs,
              "updated": time.time()}
-        p = _path(store, key)
-        tmp = p.with_suffix(".json.tmp")
-        tmp.write_text(json.dumps(d, ensure_ascii=False), encoding="utf-8")
-        fsio.replace(tmp, p)
+        if cur.get("compaction"):  # the summary you reviewed for the AI (app/compaction.py) stays with the chat
+            d["compaction"] = cur["compaction"]
+        _write(store, key, d)
         _prune(store)
         return d
+
+
+def _write(store, key: str, d: dict) -> None:
+    p = _path(store, key)
+    tmp = p.with_suffix(".json.tmp")
+    tmp.write_text(json.dumps(d, ensure_ascii=False), encoding="utf-8")
+    fsio.replace(tmp, p)
+
+
+# ---------------------------------------------------------------- compaction (app/compaction.py)
+def compaction(store, key: str | None) -> dict | None:
+    """The conversation's compaction ({summary, covered: [fingerprints], pinned: [{fp, role, content}], at, used,
+    prev}), or None."""
+    if not key:
+        return None
+    try:
+        c = load(store, key).get("compaction")
+    except ChatError:
+        return None
+    return c if isinstance(c, dict) and c.get("summary") else None
+
+
+def set_compaction(store, key: str, comp: dict | None, keep_prev: bool = True) -> dict:
+    """Store (or with None remove) a conversation's compaction. The one it replaces is kept as `prev`, so the
+    change can be undone until the next message uses it."""
+    key = valid_key(key)
+    with _lock:
+        p = _path(store, key)
+        try:
+            d = json.loads(p.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            d = {"key": key, "title": "", "summary": "", "messages": [], "updated": time.time()}
+        old = d.get("compaction") if isinstance(d.get("compaction"), dict) else None
+        if comp is None:
+            d.pop("compaction", None)
+        else:
+            comp = dict(comp)
+            if keep_prev:
+                comp["prev"] = {k: v for k, v in (old or {}).items() if k != "prev"} or None
+            d["compaction"] = comp
+        d["updated"] = time.time()
+        _write(store, key, d)
+        return d.get("compaction") or {}
+
+
+def mark_compaction_used(store, key: str | None) -> None:
+    """A message went out with the compaction: from now on it can't be undone."""
+    c = compaction(store, key)
+    if c and not c.get("used"):
+        c = {**c, "used": True, "prev": None}
+        set_compaction(store, key, c, keep_prev=False)
 
 
 def delete(store, key: str) -> None:
@@ -279,7 +332,7 @@ def handoff(store, key: str, messages: list, title: str = "") -> dict:
         if shareable(n) and n.get("summary") and clean_text(n["summary"]):
             about += "\n\nMy own summary of it:\n" + clean_text(n["summary"])
     elif base.startswith("topics-"):
-        about = f"The papers in my topics: {title or base[7:].replace('+', ', ')}."
+        about = f"The papers in my regions: {title or base[7:].replace('+', ', ')}."
     else:
         about = "The papers and notes in my research library."
 

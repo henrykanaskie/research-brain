@@ -231,9 +231,10 @@ def test_another_agent_gets_a_stable_prefix_and_a_follow_up_adds_only_the_questi
         agents.unregister(agent.id)
 
 
-def test_a_conversation_past_the_agents_context_starts_fresh(live, monkeypatch):
+def test_a_conversation_past_the_agents_context_asks_then_starts_fresh(live, monkeypatch):
     """Once the conversation would outgrow the agent's context (local models: RB_LOCAL_CONTEXT_CHARS), the next
-    question starts a new one, sent the usual way: the summary and recent messages plus fresh library context."""
+    question isn't sent silently: the server asks first (409 compact_required, app/compaction.py). Sent anyway,
+    it starts a new conversation, the usual way: the summary and recent messages plus fresh library context."""
     srv, c, cs = live
     from app import agents
     agent = _use(srv, monkeypatch, FakeAgent("A long answer. " * 40, id="fakelocal", kind="local-server"))
@@ -244,9 +245,47 @@ def test_a_conversation_past_the_agents_context_starts_fresh(live, monkeypatch):
         _, d1 = _ask(c, q1)
         p1 = agent.prompts[-1]
         hist = [{"role": "user", "content": q1}, {"role": "assistant", "content": d1["answer"]}]
-        meta, _ = _ask(c, "Explain that more simply", hist)
+        r = c.post("/api/chat/stream", json={"question": "Explain that more simply", "history": hist, "thread": "library"})
+        assert r.status_code == 409 and r.json()["code"] == "compact_required" and r.json()["over_hard"]
+        assert agent.prompts[-1] == p1  # nothing was sent
+        meta, _ = _ask(c, "Explain that more simply", hist, long_ok=True)
         p2 = agent.prompts[-1]
         assert meta["turn"] == 1 and not p2.startswith(p1)
         assert "EARLIER CONVERSATION" in p2 and "RELEVANT PASSAGES" in p2
     finally:
         agents.unregister(agent.id)
+
+
+def test_the_claude_session_gets_a_real_model_not_the_session_key(monkeypatch, tmp_path):
+    """The server keys a session by "model@url"; only the model goes to the CLI. Passing the whole key gave the
+    CLI `--model "@"` with the default settings, the CLI refused it, and every turn fell back to resending
+    everything (found clicking through with real Claude)."""
+    from app import chat_session as cs, claude_cli
+    seen = []
+
+    class P:
+        def __init__(self, cmd, *a, **kw):
+            seen.append(list(cmd))
+            self.stdin = self.stdout = self.stderr = None
+
+        def poll(self):
+            return None
+
+    monkeypatch.setattr(claude_cli, "find_claude", lambda: "/bin/claude")
+    monkeypatch.setattr(cs.subprocess, "Popen", P)
+    monkeypatch.setattr(cs.LiveSession, "_pump", lambda self: None, raising=False)
+    monkeypatch.setattr(cs.threading, "Thread", lambda *a, **kw: type("T", (), {"start": lambda self: None})())
+    for key, want in (("@", None), ("@http://127.0.0.1:1234", None), ("sonnet@", "sonnet"), ("haiku@http://x", "haiku")):
+        seen.clear()
+        try:
+            cs.LiveSession("t", "claude", key, "sys")
+        except Exception:
+            pass
+        assert seen, key
+        cmd = seen[0]
+        if want is None:
+            assert "--model" not in cmd, (key, cmd)
+        else:
+            assert cmd[cmd.index("--model") + 1] == want, (key, cmd)
+        assert "@" not in " ".join(c for c in cmd if not c.startswith("mcp__"))
+    assert cs.model_of("@") == "" and cs.model_of("opus@http://a@b") == "opus"

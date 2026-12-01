@@ -217,8 +217,11 @@
     const save = el('button', { class: 'btn btn-text btn-sm', type: 'button', text: 'Save image', onclick: () => {
       const svg = fig.querySelector('svg') ? fig.querySelector('svg').outerHTML : kind === 'svg' ? src : '';
       if (!svg) return;
+      const name = kind === 'svg' ? 'figure.svg' : 'diagram.svg';
+      // through the server (static/blocks.js saveFile): the Mac window doesn't save blob: links
+      if (window.RBBlocks && window.RBBlocks.saveFile) { window.RBBlocks.saveFile(name, 'image/svg+xml', svg); return; }
       const url = URL.createObjectURL(new Blob([svg], { type: 'image/svg+xml' }));
-      const a = el('a', { href: url, download: kind === 'svg' ? 'figure.svg' : 'diagram.svg' });
+      const a = el('a', { href: url, download: name });
       document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 2000);
     } });
     const box = el('div', { class: 'md-visual md-visual-' + kind }, fig, el('div', { class: 'md-visual-tools' }, show, save), code);
@@ -257,7 +260,8 @@
   const langOf = (code) => { const m = /(?:^|\s)language-(\S+)/.exec(code.className); return m ? m[1].toLowerCase() : ''; };
   const B = () => window.RBBlocks || null;
   function codeSel() {
-    const extra = B() ? B().langs().map((l) => `pre > code.language-${CSS.escape(l)}`) : [];
+    // (not CSS.escape: this file's own `CSS` is its stylesheet text; registered names are plain words anyway)
+    const extra = B() ? B().langs().filter((l) => /^[a-z0-9_-]+$/.test(l)).map((l) => `pre > code.language-${l}`) : [];
     return ['pre > code.language-mermaid', 'pre > code.language-svg', ...extra].join(', ');
   }
   /** A registered block drawn in the usual box; when it can't be drawn, the AI is asked once for a corrected
@@ -313,7 +317,11 @@
     for (const code of root.querySelectorAll(codeSel())) {
       const spec = B() && B().get(langOf(code));
       const kind = spec && !/^(mermaid|svg)$/.test(spec.lang) ? spec.label : code.classList.contains('language-svg') ? 'figure' : 'diagram';
-      code.parentElement.replaceWith(el('div', { class: 'md-visual-pending', text: `A ${kind}, drawn when the answer is finished` }));
+      // a long block (an interactive page, slides) takes a while to write: the placeholder says how far it has got,
+      // so the wait isn't a blank box
+      const n = code.textContent.split('\n').filter((l) => l.trim()).length;
+      const so = n > 2 ? ` (${n} lines so far)` : '';
+      code.parentElement.replaceWith(el('div', { class: 'md-visual-pending', text: `Writing ${/^[aeiou]/i.test(kind) ? 'an' : 'a'} ${kind}${so}. It is drawn when the answer is finished.` }));
     }
   }
 

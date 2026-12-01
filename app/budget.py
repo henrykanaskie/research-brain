@@ -102,11 +102,26 @@ def _cut(text: str, cap: int) -> str:
     return text[:head].rsplit(" ", 1)[0] + " […] " + (text[-tail:].split(" ", 1)[-1] if tail else "")
 
 
+_allowance = contextvars.ContextVar("rb_history_allowance", default=None)
+
+
+@contextlib.contextmanager
+def history_allowance(messages: int, chars: int):
+    """Within this block, trim_history keeps up to `messages` messages and `chars` characters. A live chat session
+    (app/chat_session.py) sends the conversation only when it starts, so it starts with all of it that fits the
+    model (not the per-request allowance a stateless call resends every turn)."""
+    tok = _allowance.set((max(1, int(messages)), max(1000, int(chars))))
+    try:
+        yield
+    finally:
+        _allowance.reset(tok)
+
+
 def trim_history(history: list[dict]) -> list[dict]:
     """The conversation the agent sees: the latest exchange in full (it must be able to read the end of its own
     last answer), then earlier messages, newest first, in full while they fit the budget; one that doesn't fit
     keeps its beginning and end, and older ones are left to the conversation's summary (app/chats.py)."""
-    n, total = get("history_messages"), get("history_chars")
+    n, total = _allowance.get() or (get("history_messages"), get("history_chars"))
     msgs = list(history or [])[-n:]
     out: list[dict] = []
     room = total

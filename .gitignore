@@ -8,3 +8,12 @@ __pycache__/
 *.pyc
 .pytest_cache/
 .DS_Store
+
+# release builds made at the repo root, and old ones set aside by hand
+/*.whl
+/*.tar.gz
+/research-brain-*.zip
+/latest.json
+/_to_delete/
+# agent worktrees
+/.claude/worktrees/

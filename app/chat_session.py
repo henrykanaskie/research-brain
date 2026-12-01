@@ -41,7 +41,9 @@ import time
 
 from . import claude_cli
 
-IDLE_SECONDS = float(os.environ.get("RB_LIVE_CHAT_IDLE", "600"))
+# Claude Code writes the conversation to the API's prompt cache for an hour (usage: ephemeral_1h): a session kept
+# that long answers a question after a break from the cache; closed sooner, the next question rebuilt it uncached
+IDLE_SECONDS = float(os.environ.get("RB_LIVE_CHAT_IDLE", "3300"))
 MAX_LIVE = int(os.environ.get("RB_LIVE_CHAT_MAX", "3"))
 SEP = "\n\n---\n"
 # parts sent whenever they change, even on a conversational follow-up: where the reader is and what they mean
@@ -175,6 +177,9 @@ class _Base:
     def __init__(self, key: str, agent_id: str, model: str, system: str):
         self.key, self.agent_id, self.model, self.system, self.system_h = key, agent_id, model, system, _h(system)
         self.size = 0  # characters of conversation the agent is holding (what a turn costs it to read)
+        self.tokens_held = 0  # the same in tokens, when the agent reports it (Claude's result event)
+        self.context_window = 0  # the model's context window in tokens, when reported
+        self.last_usage: dict = {}
         self.sent: set = set()
         self.asked: list[str] = []
         self.turns = 0
@@ -233,8 +238,9 @@ class LiveSession(_Base):
                "--include-partial-messages", "--tools", "", "--disallowedTools", "mcp__*", *claude_cli.DYNAMIC_DENY,
                "--strict-mcp-config", *claude_cli.NO_DYNAMIC, "--permission-mode", "dontAsk",
                "--no-session-persistence", "--disable-slash-commands", "--setting-sources", ""]
-        if model:
-            cmd += ["--model", model]
+        cli_model = model_of(model)
+        if cli_model:
+            cmd += ["--model", cli_model]
         if system:
             cmd += ["--system-prompt", system]
         from . import procs
@@ -329,11 +335,30 @@ class LiveSession(_Base):
                             raise SessionError("the answer was empty")
                         finished = True
                         self.size += len(message) + len(state.get("emitted", ""))
+                        self._note_usage(ev)
                         return
         finally:
             self.used = time.monotonic()
             if not finished:
                 self.close()
+
+    def _note_usage(self, ev: dict) -> None:
+        """What the turn's `result` says the conversation costs: tokens the model read (the whole conversation:
+        new input, cache written, cache read) and its context window. tokens_held is what compaction measures
+        against (app/compaction.py); cache_read shows the earlier conversation came from the prompt cache."""
+        u = ev.get("usage") if isinstance(ev.get("usage"), dict) else {}
+        try:
+            read = int(u.get("cache_read_input_tokens") or 0)
+            wrote = int(u.get("cache_creation_input_tokens") or 0)
+            new = int(u.get("input_tokens") or 0)
+            out = int(u.get("output_tokens") or 0)
+        except (TypeError, ValueError):
+            return
+        self.last_usage = {"cache_read": read, "cache_write": wrote, "input": new, "output": out}
+        self.tokens_held = read + wrote + new + out
+        for mu in (ev.get("modelUsage") or {}).values():
+            if isinstance(mu, dict) and isinstance(mu.get("contextWindow"), int) and mu["contextWindow"] > 0:
+                self.context_window = mu["contextWindow"]
 
     def close(self) -> None:
         self.dead = True
@@ -396,17 +421,37 @@ _lock = threading.Lock()
 _live: dict[str, _Base] = {}
 
 
+def held(s) -> int:
+    """Tokens of conversation a session holds: as the agent reported it, else estimated from its characters."""
+    return int(getattr(s, "tokens_held", 0) or 0) or int(getattr(s, "size", 0) or 0) // 4
+
+
+def peek(key: str):
+    """The thread's session, if one is open (not touched, not checked against the conversation)."""
+    with _lock:
+        s = _live.get(key)
+    return s if s is not None and not s.dead else None
+
+
+def model_of(model: str) -> str:
+    """The model name in a session's model key. The server keys a session by "model@url" (app/server.py
+    _live_sse), so a change of either starts a new one; only the model part goes to an agent's command line
+    (passing the whole key made the CLI refuse "@" as a model, and every turn fell back to the stateless path)."""
+    return str(model or "").split("@", 1)[0].strip()
+
+
 def session_for(key: str, backend, model: str, system: str, history_questions: list[str],
                 limit: int | None = None) -> _Base:
-    """The session for this thread, if it is this conversation and still within `limit` characters; else a new
-    one (the old one closed). A new session is given the conversation so far by the first turn's context (the
+    """The session for this thread, if it is this conversation and still within `limit` tokens (held()); else a
+    new one (the old one closed). The server asks you before a conversation reaches the limit
+    (app/compaction.py), so a session is only replaced over it when you chose to send anyway. A new session is given the conversation so far by the first turn's context (the
     summary and the recent messages, as a stateless call sends them), so it starts knowing those questions."""
     aid = getattr(backend, "id", "")
     with _lock:
         _reap_locked()
         s = _live.get(key)
         if (s is not None and s.matches(aid, model, system, history_questions) and not s.lock.locked()
-                and (limit is None or s.size <= limit)):
+                and (limit is None or held(s) <= limit)):
             s.used = time.monotonic()
             return s
         if s is not None:

@@ -1,0 +1,131 @@
+"""Slides in an answer (static/slides.js, app/slides.py): a ```slides block is drawn as a strip of slides in the
+template's look; clicking one edits it (the edit is kept in the answer); Download .pptx saves a PowerPoint file
+made from the template, with a figure drawn earlier in the answer as a picture; a broken outline is sent back to
+the AI and the fixed one is drawn and kept.
+
+Run:  python -m pytest -q tests/e2e/test_slides_e2e.py
+"""
+from __future__ import annotations
+
+import io
+import json
+
+import pytest
+
+pytest.importorskip("playwright.sync_api")
+pytest.importorskip("pptx")
+from playwright.sync_api import expect  # noqa: E402
+from pptx import Presentation  # noqa: E402
+
+from test_slides import _template  # noqa: E402
+
+SVG = ('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 120" width="200" height="120">'
+       '<rect width="200" height="120" fill="#4a6487"/><circle cx="100" cy="60" r="40" fill="#f7f7f4"/></svg>')
+OUTLINE = {"title": "Breathing mode", "slides": [
+    {"layout": "title", "title": "Breathing mode", "subtitle": "Group meeting"},
+    {"layout": "bullets", "title": "Why it matters", "bullets": ["Oscillates at 10 to 30 kHz", "Limits efficiency"], "notes": "Start here."},
+    {"layout": "figure", "title": "The spectrum", "figure": 1, "caption": "Fig. 1"},
+    {"layout": "closing", "title": "Questions?"},
+]}
+ANSWER = f"A figure first:\n\n```svg\n{SVG}\n```\n\nAnd the slides:\n\n```slides\n{json.dumps(OUTLINE, indent=2)}\n```\n"
+
+
+def _open(ctx, server, answer):
+    page = ctx.new_page()
+    page.goto(server["base"] + "/")
+    page.wait_for_function("window.__rb && window.__rb.S && window.RBBlocks && window.RBBlocks.get('slides')")
+    page.locator("#btn-chat").click()
+    expect(page.locator("#chat")).to_be_visible()
+    page.evaluate("""(a) => { const rb = window.__rb;
+      rb.S.chat = [{ role: 'user', content: 'Slides please' }, { role: 'assistant', content: a, sources: [], passages: [] }];
+      rb.renderChat(); }""", answer)
+    return page
+
+
+def test_slides_preview_edit_and_download(ctx, server, tmp_path):
+    page0 = ctx.new_page()
+    page0.goto(server["base"] + "/")
+    r = page0.request.post(server["base"] + "/api/slides/templates",
+                           multipart={"file": {"name": "Lab.pptx", "mimeType": "application/octet-stream", "buffer": _template()}})
+    assert r.ok, r.text()
+    page0.close()
+    page = _open(ctx, server, ANSWER)
+    box = page.locator("#chat-log .msg.assistant .md-visual-slides")
+    thumbs = box.locator(".sl-th")
+    expect(thumbs).to_have_count(4)
+    expect(box.locator(".sl-n")).to_have_text("4 slides")
+    expect(thumbs.nth(1)).to_contain_text("Why it matters")
+    # in the template's look: its title slide has a dark blue background
+    bg = thumbs.nth(0).locator(".sl-bg").evaluate("e => getComputedStyle(e).backgroundColor")
+    assert bg == "rgb(18, 43, 74)", bg
+    # the figure slide shows the figure drawn earlier in the answer
+    expect(thumbs.nth(2).locator(".sl-fig img")).to_have_count(1)
+    # the template menu names each template once: the uploaded default, then the built-in one
+    opts = box.locator(".sl-bar select option").all_inner_texts()
+    assert opts[0] == "Lab (default)" and "Built-in (plain)" in opts and not any(o.startswith("Default template") for o in opts), opts
+    # every thumbnail is whole (a grid, not a strip cut off at the edge), and its number sits under it, not on the title
+    whole = page.evaluate("""() => { const s = document.querySelector('.md-visual-slides .sl-strip').getBoundingClientRect();
+      return [...document.querySelectorAll('.md-visual-slides .sl-th')].every((t) => { const r = t.getBoundingClientRect(); return r.left >= s.left - 1 && r.right <= s.right + 1; }); }""")
+    assert whole
+    num_below = thumbs.nth(1).evaluate("t => t.querySelector('.sl-num').getBoundingClientRect().top >= t.querySelector('.sl-slide').getBoundingClientRect().bottom - 1")
+    assert num_below
+
+    # edit a slide: its thumbnail follows, and the answer keeps the new outline
+    thumbs.nth(1).click()
+    ed = box.locator(".sl-ed")
+    expect(ed).to_be_visible()
+    ed.locator("input").first.fill("Why the breathing mode matters")
+    expect(thumbs.nth(1)).to_contain_text("Why the breathing mode matters")
+    page.wait_for_function("() => window.__rb.S.chat[1].content.includes('Why the breathing mode matters')", timeout=5000)
+    kept = window_outline(page)
+    assert [s["title"] for s in kept["slides"]][1] == "Why the breathing mode matters"
+    # the chat draws the answer again from its saved text (as it can at any time): the same slide stays open
+    page.evaluate("() => { document.querySelector('.md-visual-slides').__old = 1; const S = window.__rb.S; S.chat[1] = { ...S.chat[1] }; window.__rb.renderChat(); }")
+    assert page.evaluate("!document.querySelector('.md-visual-slides').__old")  # a new box, built from the saved text
+    box = page.locator("#chat-log .msg.assistant .md-visual-slides")
+    thumbs = box.locator(".sl-th")
+    expect(box.locator(".sl-ed")).to_be_visible()
+    expect(thumbs.nth(1)).to_have_class("sl-th on")
+    # add a slide after it, then delete it again
+    box.get_by_role("button", name="Add slide after").click()
+    expect(thumbs).to_have_count(5)
+    box.get_by_role("button", name="Delete slide").click()
+    expect(thumbs).to_have_count(4)
+
+    # download: a real .pptx from the template, with the figure in it
+    with page.expect_download() as dl:
+        box.get_by_role("button", name="Download .pptx").click()
+    path = tmp_path / "out.pptx"
+    dl.value.save_as(path)
+    assert dl.value.suggested_filename == "Breathing mode.pptx"
+    prs = Presentation(io.BytesIO(path.read_bytes()))
+    titles = [s.shapes.title.text if s.shapes.title is not None else "" for s in prs.slides]
+    assert titles == ["Breathing mode", "Why the breathing mode matters", "The spectrum", "Questions?"]
+    pics = [sh for sh in prs.slides[2].shapes if sh.__class__.__name__ in ("Picture", "PlaceholderPicture")]
+    assert len(pics) == 1
+    assert prs.slides[1].notes_slide.notes_text_frame.text == "Start here."
+    expect(box.locator(".sl-msg")).to_contain_text("Downloaded")
+
+
+def window_outline(page):
+    content = page.evaluate("window.__rb.S.chat[1].content")
+    block = content.split("```slides\n", 1)[1].split("\n```", 1)[0]
+    return json.loads(block)
+
+
+def test_a_broken_outline_is_fixed_by_the_ai_and_kept(ctx, server):
+    fixed = {"slides": [{"layout": "title", "title": "Fixed by the AI"}, {"layout": "bullets", "title": "Two", "bullets": ["a"]}]}
+    asked = []
+
+    def repair(route):
+        asked.append(json.loads(route.request.post_data))
+        route.fulfill(status=200, content_type="application/json", body=json.dumps({"src": json.dumps(fixed)}))
+    page = None
+    broken = '{"slides": [{"layout": "title", "title": "Oops"},]'  # unclosed
+    ctx.route("**/api/blocks/repair", repair)
+    page = _open(ctx, server, f"Here:\n\n```slides\n{broken}\n```\n")
+    box = page.locator("#chat-log .msg.assistant .md-visual-slides")
+    expect(box.locator(".sl-th")).to_have_count(2)
+    expect(box.locator(".sl-th").first).to_contain_text("Fixed by the AI")
+    assert asked and asked[0]["lang"] == "slides" and "valid JSON" in asked[0]["error"]
+    page.wait_for_function("() => window.__rb.S.chat[1].content.includes('Fixed by the AI')", timeout=5000)

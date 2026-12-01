@@ -205,6 +205,8 @@ def test_a_short_answer_still_leaves_your_message_at_the_top(ctx, server):
         page.locator("#chat-input").fill(q)
         page.keyboard.press("Enter")
         page.wait_for_function("() => !window.__rb.S.chatBusy", timeout=20000)
+    page.wait_for_timeout(2500)
+    print("DBG", page.evaluate(f"""() => {{ const L = document.querySelector('#chat-log'); return [({USER_TOP})(), L.scrollTop, L.scrollHeight - L.clientHeight, [...L.children].map(c => c.className + ':' + c.getBoundingClientRect().height.toFixed(2) + ':' + (c.style.minHeight||''))]; }}"""))
     page.wait_for_function(f"Math.abs(({USER_TOP})()) < 0.6", timeout=3000)  # arrived: the glide has settled
     top = page.evaluate("document.querySelector('#chat-log').scrollTop")
     page.wait_for_timeout(600)

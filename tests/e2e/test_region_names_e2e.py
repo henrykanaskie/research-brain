@@ -1,0 +1,73 @@
+"""A region is one thing with one name: rename it on the map and the same name is in the Regions drawer, the chat's
+region picker and the citation export list; a region the map only suggests says so and Keep as region keeps it.
+
+Run:  python -m pytest -q tests/e2e/test_region_names_e2e.py
+"""
+from __future__ import annotations
+
+import pytest
+
+pytest.importorskip("playwright.sync_api")
+from playwright.sync_api import expect  # noqa: E402
+
+from test_e2e import api, clear_vault, open_app  # noqa: E402
+
+
+def _papers(server, title, abstract, n):
+    return [api(server, "POST", "/api/notes", {"type": "paper", "title": f"{title} {i}", "abstract": abstract})["id"]
+            for i in range(n)]
+
+
+def _cluster(page, slug):
+    return page.evaluate("(s) => (window.__rb.S.clusters || []).find((c) => c.topic && c.topic.slug === s)", slug)
+
+
+def test_a_region_renamed_on_the_map_has_that_name_everywhere(ctx, server):
+    clear_vault(server)
+    ids = _papers(server, "Langmuir probe sheath", "langmuir probe sheath electron temperature plasma diagnostics", 3)
+    _papers(server, "Stellar spectra of cool dwarfs", "cool dwarf stellar spectra metallicity exoplanet hosts", 3)
+    t = api(server, "POST", "/api/topics", {"name": "Probes", "members": ids})
+    page = open_app(ctx, server)
+    page.wait_for_function("(s) => (window.__rb.S.clusters || []).some((c) => c.topic && c.topic.slug === s)", arg=t["slug"])
+    c = _cluster(page, t["slug"])
+    assert c["label"] == "Probes" and c["count"] == 3
+    page.evaluate("(cid) => window.__rb.focusRegion(cid)", c["id"])
+    bar = page.locator("#region-focus")
+    expect(bar.locator(".rf-name")).to_have_text("Probes")
+    expect(bar.locator("#rf-keep")).to_be_hidden()  # one of yours: nothing to keep
+    bar.locator("#rf-rename").click()
+    bar.locator(".rf-input").fill("Electric probes")
+    bar.get_by_role("button", name="Save").click()
+    expect(bar.locator(".rf-name")).to_have_text("Electric probes")
+    # the Regions drawer
+    page.locator("#btn-topics").click()
+    expect(page.locator(".td-topic .t-name", has_text="Electric probes")).to_be_visible()
+    expect(page.locator(".td-topic .t-name", has_text="Probes").filter(has_not_text="Electric")).to_have_count(0)
+    page.keyboard.press("Escape")
+    # the chat's region picker
+    page.locator("#btn-chat").click()
+    page.locator(".chat-modes button[data-mode='topics']").click()
+    expect(page.locator(".tp-sheet .tp-name", has_text="Electric probes")).to_be_visible()
+    expect(page.locator(".tp-sheet .tp-n").first).to_contain_text("3 paper")
+    page.keyboard.press("Escape")
+    # the citation export list (Library settings > Citations)
+    names = [r["name"] for r in api(server, "GET", "/api/topics")]
+    assert "Electric probes" in names and "Probes" not in names
+
+
+def test_a_suggested_region_says_so_and_keep_makes_it_one_of_yours(ctx, server):
+    clear_vault(server)
+    _papers(server, "Tokamak disruption prediction", "tokamak disruption prediction neural network", 4)
+    page = open_app(ctx, server)
+    page.wait_for_function("(window.__rb.S.clusters || []).some((c) => !c.topic && c.label)")
+    c = page.evaluate("(window.__rb.S.clusters || []).find((c) => !c.topic && c.label)")
+    page.evaluate("(cid) => window.__rb.focusRegion(cid)", c["id"])
+    bar = page.locator("#region-focus")
+    expect(bar.locator("#rf-sugg")).to_be_visible()
+    expect(bar.locator("#rf-keep")).to_be_visible()
+    name = bar.locator(".rf-name").inner_text()
+    bar.locator("#rf-keep").click()
+    page.wait_for_function("(window.__rb.S.clusters || []).some((c) => c.topic)")
+    expect(bar.locator("#rf-keep")).to_be_hidden()
+    expect(bar.locator(".rf-name")).to_have_text(name)
+    assert name in [r["name"] for r in api(server, "GET", "/api/topics")]  # (clear_vault keeps regions from other tests)

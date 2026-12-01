@@ -8,7 +8,7 @@
  * A feature registers its block type in its own file:
  *
  *   RBBlocks.register('chart', {
- *     label: 'chart',                           // "A chart, drawn when the answer is finished"
+ *     label: 'chart',                           // "Writing a chart (12 lines so far). It is drawn when the answer is finished."
  *     draw(src, ctx) -> Element | Promise<Element>   // throws (or rejects) with a readable message when src is wrong
  *     save: [{ label: 'Save SVG', run(src, figEl) }] // optional buttons under it, besides Show code
  *   });
@@ -56,5 +56,39 @@
     try { window.dispatchEvent(new CustomEvent('rb:block-repaired', { detail: { lang: norm(lang), before, after } })); } catch { /* old browser */ }
   }
 
-  window.RBBlocks = { register, get, langs, repair, repaired };
+  /** Save a file the page made (a figure, a chart's data, a page, slides) the same way in every window: the
+   *  bytes go to POST /api/save-file and the returned link is opened, so the Mac window (pywebview), the
+   *  Windows window (WebView2) and browsers all save it as a normal download (asking where, in the windows).
+   *  data: a string (saved as UTF-8 text) or a Blob. Resolves true when the download started. */
+  async function saveFile(name, mime, data) {
+    try {
+      let body;
+      if (typeof data === 'string') body = { name, mime, text: data };
+      else {
+        const buf = new Uint8Array(await data.arrayBuffer());
+        let bin = '';
+        for (let i = 0; i < buf.length; i += 0x8000) bin += String.fromCharCode.apply(null, buf.subarray(i, i + 0x8000));
+        body = { name, mime, data: btoa(bin) };
+      }
+      const r = await fetch('/api/save-file', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+      if (!r.ok) throw new Error((await r.json().catch(() => ({}))).detail || 'Could not save');
+      const { url } = await r.json();
+      const a = document.createElement('a');
+      a.href = url; a.download = name; a.rel = 'noopener'; a.style.display = 'none';
+      document.body.appendChild(a); a.click(); a.remove();
+      return true;
+    } catch (e) {
+      // no server (a page opened as a file): a plain browser download
+      try {
+        const blob = typeof data === 'string' ? new Blob([data], { type: mime }) : data;
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url; a.download = name; document.body.appendChild(a); a.click(); a.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 4000);
+        return true;
+      } catch { return false; }
+    }
+  }
+
+  window.RBBlocks = { register, get, langs, repair, repaired, saveFile };
 })();

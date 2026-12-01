@@ -1,0 +1,582 @@
+"""How much of your AI plan is left: the session and weekly limits your agent reports, an estimate where it
+reports nothing, and the buffer that asks before research brain uses the last of it.
+
+Where the numbers come from, best first (each window is labelled with its source in the app):
+
+  reported   Claude Code (with a Claude subscription) sends a rate_limit_event with every request: how much of
+             the 5-hour session and of the week is used (0..1) and when each resets. observe() reads it from
+             every Claude call (app/claude_cli.py parse_stream_line and run_agent, so also the live chat
+             sessions in app/chat_session.py). Codex's --json output is read the same way when it carries
+             rate limits (primary/secondary used_percent); its shape can't be verified here, so a missing or
+             different shape is simply ignored. These are your whole plan, research brain's share and
+             everything else you use it for.
+  estimate   The agent reports nothing (Gemini, Copilot, other CLIs): you pick your plan in Settings › AI usage
+             and research brain counts what it sent and received against an assumed limit you can edit. It
+             only sees its own requests, so the real figure is higher if you use the same plan elsewhere.
+             With Claude, consecutive real readings calibrate how many tokens are about 1% of a window
+             (median of the samples), which gives research brain's share of the real session.
+  spend      Claude Code with an API key reports no limits but does report what each request cost (USD):
+             today's and this week's spend are shown instead.
+  local      Ollama and other servers on this computer: no limit.
+
+The buffer (Settings › AI usage, 10% by default, or off): before any AI request (app/agents guard_send, and
+POST …/stream in app/server.py before a stream starts), when a window's latest known use is at or past
+100% - buffer and you haven't chosen to keep going for that window until it resets, UsageBufferError is
+raised; the server answers 409 {code: "usage_buffer", …} and the page asks (static/usagegate.js). A window
+the agent reports as reached ("rejected") isn't asked about: it says when it resets.
+
+State lives in plan_usage.json in the app's data folder (app/paths.py): snapshots survive a restart, are shown
+with the time they were read ("as of 2:15 pm"), and are dropped once their window has reset.
+"""
+from __future__ import annotations
+
+import json
+import os
+import statistics
+import threading
+import time
+from pathlib import Path
+
+STATE_FILE = "plan_usage.json"
+DEFAULT_BUFFER = 0.10
+STALE_AFTER = 15 * 60  # seconds: older readings are shown with their time
+
+WINDOWS = {  # id: (label, length in seconds)
+    "five_hour": ("5-hour session", 5 * 3600),
+    "seven_day": ("Weekly", 7 * 86400),
+    "seven_day_opus": ("Weekly (Opus)", 7 * 86400),
+    "seven_day_sonnet": ("Weekly (Sonnet)", 7 * 86400),
+    "day": ("Daily", 86400),
+    "month": ("Monthly", 30 * 86400),
+}
+PROVIDER_NAMES = {"claude": "Claude", "codex": "Codex", "gemini": "Gemini", "copilot": "Copilot",
+                  "opencode": "OpenCode", "qwen": "Qwen", "cursor": "Cursor", "ollama": "Ollama",
+                  "openai-local": "the local model"}
+SOURCES = {"claude": "reported by Claude Code", "codex": "reported by Codex"}
+LOCAL = ("ollama", "openai-local")
+
+# The plans you can pick, per agent, with the limit assumed for an estimate when the agent reports nothing.
+# A limit is {window: (amount, unit)}, unit "requests" or "tokens". Public numbers where they exist (Gemini
+# CLI's free tier: 1,000 requests a day; Copilot's premium requests a month); None where the provider doesn't
+# publish one (Claude and ChatGPT plans): enter your own in Settings, or rely on what the agent reports.
+PLANS: dict[str, list[dict]] = {
+    "claude": [
+        {"id": "pro", "name": "Claude Pro", "limits": None},
+        {"id": "max5", "name": "Claude Max 5x", "limits": None},
+        {"id": "max20", "name": "Claude Max 20x", "limits": None},
+        {"id": "api", "name": "API key (pay per use)", "limits": None, "spend": True},
+    ],
+    "codex": [
+        {"id": "plus", "name": "ChatGPT Plus", "limits": None},
+        {"id": "pro", "name": "ChatGPT Pro", "limits": None},
+        {"id": "business", "name": "ChatGPT Business or Edu", "limits": None},
+        {"id": "api", "name": "API key (pay per use)", "limits": None, "spend": True},
+    ],
+    "gemini": [
+        {"id": "free", "name": "Free (Google account)", "limits": {"day": (1000, "requests")}},
+        {"id": "paid", "name": "Gemini Code Assist (paid)", "limits": None},
+        {"id": "api", "name": "API key (pay per use)", "limits": None, "spend": True},
+    ],
+    "copilot": [
+        {"id": "free", "name": "Copilot Free", "limits": {"month": (50, "requests")}},
+        {"id": "pro", "name": "Copilot Pro", "limits": {"month": (300, "requests")}},
+        {"id": "proplus", "name": "Copilot Pro+", "limits": {"month": (1500, "requests")}},
+    ],
+}
+OTHER_PLAN = {"id": "other", "name": "Other or not sure", "limits": None}
+
+# USD per million tokens (input, output), for an estimate of API-key spend where the agent doesn't report a cost.
+# Update when prices change; a model not listed uses its provider's "default".
+PRICES = {
+    "claude": {"haiku": (1.0, 5.0), "sonnet": (3.0, 15.0), "opus": (15.0, 75.0), "default": (3.0, 15.0)},
+    "codex": {"default": (1.25, 10.0)},
+    "gemini": {"flash": (0.3, 2.5), "default": (1.25, 10.0)},
+}
+
+_lock = threading.RLock()
+_state: dict | None = None
+_seen_rate: dict[str, float] = {}  # session_id -> time a rate_limit_event came with it (subscription, not API key)
+
+
+class UsageBufferError(Exception):
+    """An AI request was held back: a plan window is within the buffer (or reached). .info is the 409 body."""
+
+    def __init__(self, info: dict):
+        self.info = info
+        super().__init__(info.get("message") or "Your AI plan is almost used up")
+
+
+# ---------------------------------------------------------------- state
+def _path() -> Path | None:
+    try:
+        from . import paths
+        d = paths.user_data_dir()
+        d.mkdir(parents=True, exist_ok=True)
+        return d / STATE_FILE
+    except Exception:
+        return None
+
+
+def _load() -> dict:
+    global _state
+    if _state is None:
+        st: dict = {}
+        p = _path()
+        try:
+            if p and p.exists():
+                st = json.loads(p.read_text(encoding="utf-8")) or {}
+        except (OSError, ValueError):
+            st = {}
+        for k in ("snapshots", "acks", "calib", "pending", "spend"):
+            st.setdefault(k, {} if k != "spend" else [])
+        _state = st
+    return _state
+
+
+def _save() -> None:
+    p = _path()
+    if p is None or _state is None:
+        return
+    try:
+        tmp = p.with_suffix(".tmp")
+        tmp.write_text(json.dumps(_state, ensure_ascii=False), encoding="utf-8")
+        os.replace(tmp, p)
+    except OSError as e:
+        print(f"[research_brain] couldn't save plan usage: {e!r}")
+
+
+def reset_for_tests() -> None:
+    global _state
+    with _lock:
+        _state = None
+        _seen_rate.clear()
+
+
+def _settings() -> dict:
+    try:
+        from . import paths
+        return dict(paths.load_settings().get("plan_usage") or {})
+    except Exception:
+        return {}
+
+
+def settings_out() -> dict:
+    s = _settings()
+    b = s.get("buffer", DEFAULT_BUFFER)
+    try:
+        b = max(0.0, min(0.5, float(b)))
+    except (TypeError, ValueError):
+        b = DEFAULT_BUFFER
+    return {"buffer": b, "plans": dict(s.get("plans") or {}), "limits": dict(s.get("limits") or {})}
+
+
+def save_settings(buffer=None, provider: str | None = None, plan: str | None = None, limits: dict | None = None) -> dict:
+    """buffer: 0 (off) .. 0.25 (asked at 75% used at the earliest, as Settings offers); plan for a provider; limits for a provider: {window: amount, "unit": ...}."""
+    from . import paths
+    cur = _settings()
+    if buffer is not None:
+        b = float(buffer)
+        if not 0 <= b <= 0.25:
+            raise ValueError("Ask at 75% used or later (a buffer from 0%, off, to 25%)")
+        cur["buffer"] = round(b, 3)
+    if provider:
+        if plan is not None:
+            ids = {p["id"] for p in plans_for(provider)}
+            if plan and plan not in ids:
+                raise ValueError(f"Not one of the plans for {PROVIDER_NAMES.get(provider, provider)}")
+            cur.setdefault("plans", {})[provider] = plan
+        if limits is not None:
+            clean = {}
+            unit = limits.get("unit") if limits.get("unit") in ("tokens", "requests") else "tokens"
+            for w, v in limits.items():
+                if w in WINDOWS and v not in (None, ""):
+                    n = float(v)
+                    if n <= 0:
+                        raise ValueError("A limit is a positive number")
+                    clean[w] = n
+            cur.setdefault("limits", {})[provider] = {**clean, "unit": unit} if clean else {}
+    paths.save_settings({"plan_usage": cur})
+    return settings_out()
+
+
+def plans_for(provider: str) -> list[dict]:
+    return [*PLANS.get(provider, []), OTHER_PLAN]
+
+
+# ---------------------------------------------------------------- reading what the agents report
+def _num(x) -> float | None:
+    try:
+        v = float(x)
+    except (TypeError, ValueError):
+        return None
+    return v if v == v and v not in (float("inf"), float("-inf")) else None
+
+
+def _frac(u) -> float | None:
+    """A used amount as 0..1 (a percentage over 1.5 is read as percent)."""
+    v = _num(u)
+    if v is None:
+        return None
+    if v > 1.5:
+        v = v / 100.0
+    return max(0.0, min(1.5, v))
+
+
+def _window_for_minutes(m) -> str:
+    m = _num(m) or 0
+    if 240 <= m <= 360:
+        return "five_hour"
+    if 6 * 1440 <= m <= 8 * 1440:
+        return "seven_day"
+    if 1200 <= m <= 1700:
+        return "day"
+    if 25 * 1440 <= m <= 32 * 1440:
+        return "month"
+    return "five_hour" if m and m < 1200 else "seven_day"
+
+
+def observe(ev, provider: str = "claude") -> None:
+    """One event of an agent's JSON output. Never raises; cheap for events it doesn't use."""
+    try:
+        if not isinstance(ev, dict):
+            return
+        t = ev.get("type")
+        if t == "rate_limit_event":
+            _rate_event(ev, provider)
+        elif t == "result":
+            _result_event(ev, provider)
+        elif provider == "codex":
+            _codex_event(ev)
+    except Exception as e:  # reading usage must never break an answer
+        print(f"[research_brain] plan usage: couldn't read an event: {e!r}")
+
+
+def _record(provider: str, window: str, used: float, resets_at: float | None, status: str, source: str) -> None:
+    now = time.time()
+    snaps = _load()["snapshots"].setdefault(provider, {})
+    prev = snaps.get(window)
+    # calibration: tokens research brain used between two readings of the same window, per 1% it rose
+    pend = _load()["pending"].setdefault(provider, {})
+    if prev and resets_at and prev.get("resets_at") == resets_at:
+        rise = used - float(prev.get("used") or 0)
+        if rise > 0.0:
+            toks = float(pend.get(window) or 0)
+            if toks > 0:
+                cal = _load()["calib"].setdefault(provider, {}).setdefault(window, [])
+                cal.append(round(toks / (rise * 100), 1))
+                del cal[:-40]
+            pend[window] = 0
+    else:
+        pend[window] = 0
+    snaps[window] = {"used": round(used, 4), "resets_at": resets_at, "status": status or "allowed",
+                     "as_of": now, "source": source}
+
+
+def _rate_event(ev: dict, provider: str) -> None:
+    info = ev.get("rate_limit_info") or {}
+    if not isinstance(info, dict):
+        return
+    sid = str(ev.get("session_id") or "")
+    if sid:
+        _seen_rate[sid] = time.time()
+        if len(_seen_rate) > 200:
+            for k in sorted(_seen_rate, key=_seen_rate.get)[:100]:
+                _seen_rate.pop(k, None)
+    src = SOURCES.get(provider, "reported by the agent")
+    wins = info.get("unifiedWindows")
+    got = False
+    with _lock:
+        if isinstance(wins, dict):
+            for w, v in wins.items():
+                if not isinstance(v, dict):
+                    continue
+                u = _frac(v.get("utilization"))
+                if u is None:
+                    continue
+                _record(provider, str(w), u, _num(v.get("resetsAt")), str(v.get("status") or ""), src)
+                got = True
+        if not got:  # older shape: one window
+            u = _frac(info.get("utilization"))
+            w = str(info.get("rateLimitType") or "five_hour")
+            if u is not None:
+                _record(provider, w, u, _num(info.get("resetsAt")), str(info.get("status") or ""), src)
+                got = True
+            elif info.get("status") == "rejected":
+                _record(provider, w, 1.0, _num(info.get("resetsAt")), "rejected", src)
+                got = True
+        if got:
+            _save()
+
+
+def _tokens_of(usage: dict) -> float:
+    """What a request costs against a plan, roughly: new input, output, cache writes, and a tenth of cache reads."""
+    g = lambda k: _num(usage.get(k)) or 0.0  # noqa: E731
+    return g("input_tokens") + g("output_tokens") + g("cache_creation_input_tokens") + 0.1 * (
+        g("cache_read_input_tokens") + g("cached_input_tokens"))
+
+
+def _result_event(ev: dict, provider: str) -> None:
+    usage = ev.get("usage") if isinstance(ev.get("usage"), dict) else {}
+    toks = _tokens_of(usage)
+    sid = str(ev.get("session_id") or "")
+    subscription = sid in _seen_rate
+    cost = _num(ev.get("total_cost_usd"))
+    with _lock:
+        st = _load()
+        if toks > 0:
+            pend = st["pending"].setdefault(provider, {})
+            for w in (st["snapshots"].get(provider) or {}):
+                pend[w] = float(pend.get(w) or 0) + toks
+            log = st.setdefault("tokens", {}).setdefault(provider, [])
+            log.append([round(time.time()), round(toks)])
+            cutoff = time.time() - 8 * 86400
+            st["tokens"][provider] = [x for x in log if x[0] >= cutoff][-5000:]
+        if cost and not subscription:  # an API key: the request was paid for
+            st["spend"].append({"at": round(time.time()), "provider": provider, "usd": round(cost, 6)})
+            cutoff = time.time() - 8 * 86400
+            st["spend"] = [x for x in st["spend"] if x.get("at", 0) >= cutoff][-5000:]
+        _save()
+
+
+def _codex_event(ev: dict) -> None:
+    """Codex --json: rate limits wherever an event carries them ({primary, secondary} with used_percent and a
+    window in minutes, resets_at or resets_in_seconds), and token counts from turn.completed."""
+    found = None
+    stack = [ev]
+    for _ in range(40):
+        if not stack:
+            break
+        cur = stack.pop()
+        if isinstance(cur, dict):
+            if isinstance(cur.get("rate_limits"), dict):
+                found = cur["rate_limits"]
+                break
+            stack.extend(v for v in cur.values() if isinstance(v, (dict, list)))
+        elif isinstance(cur, list):
+            stack.extend(v for v in cur[:20] if isinstance(v, (dict, list)))
+    with _lock:
+        if found:
+            got = False
+            for key in ("primary", "secondary"):
+                v = found.get(key)
+                if not isinstance(v, dict):
+                    continue
+                u = _frac(v.get("used_percent") if v.get("used_percent") is not None else v.get("utilization"))
+                if u is None:
+                    continue
+                if v.get("used_percent") is not None and u <= 1.0 and (_num(v.get("used_percent")) or 0) <= 1.5:
+                    u = (_num(v.get("used_percent")) or 0) / 100.0  # used_percent is a percentage
+                resets = _num(v.get("resets_at"))
+                if resets is None and _num(v.get("resets_in_seconds")) is not None:
+                    resets = time.time() + (_num(v.get("resets_in_seconds")) or 0)
+                w = _window_for_minutes(v.get("window_minutes")) if v.get("window_minutes") is not None else (
+                    "five_hour" if key == "primary" else "seven_day")
+                _record("codex", w, u, resets, "rejected" if u >= 1.0 else "allowed", SOURCES["codex"])
+                got = True
+            if got:
+                _save()
+        if ev.get("type") == "turn.completed" and isinstance(ev.get("usage"), dict):
+            toks = _tokens_of(ev["usage"])
+            if toks > 0:
+                st = _load()
+                log = st.setdefault("tokens", {}).setdefault("codex", [])
+                log.append([round(time.time()), round(toks)])
+                pend = st["pending"].setdefault("codex", {})
+                for w in (st["snapshots"].get("codex") or {}):
+                    pend[w] = float(pend.get(w) or 0) + toks
+                _save()
+
+
+# ---------------------------------------------------------------- what to show
+def _agent_rows(provider: str, since: float) -> tuple[float, int]:
+    """(tokens, requests) research brain sent to and got back from `provider` since `since` (the AI logs:
+    sizes only; characters / 4)."""
+    from . import budget, privacy
+    toks, reqs = 0.0, 0
+    for e in privacy.read_log(5000):
+        if e.get("agent") != provider:
+            continue
+        at = _ts(e.get("at"))
+        if at is None or at < since:
+            continue
+        toks += budget.tokens(e.get("chars", 0))
+        reqs += 1
+    for e in privacy.read_replies(5000):
+        if e.get("agent") != provider:
+            continue
+        at = _ts(e.get("at"))
+        if at is not None and at >= since:
+            toks += budget.tokens(e.get("chars", 0))
+    return toks, reqs
+
+
+def _ts(s) -> float | None:
+    import datetime as dt
+    try:
+        d = dt.datetime.fromisoformat(str(s))
+    except ValueError:
+        return None
+    if d.tzinfo is None:
+        d = d.astimezone()
+    return d.timestamp()
+
+
+def _plan(provider: str) -> dict:
+    s = settings_out()
+    pid = s["plans"].get(provider) or ""
+    plan = next((p for p in plans_for(provider) if p["id"] == pid), None)
+    return plan or {}
+
+
+def _limits(provider: str) -> tuple[dict, str]:
+    """({window: amount}, unit) for an estimate: your own numbers first, else the plan's published ones."""
+    own = settings_out()["limits"].get(provider) or {}
+    unit = own.get("unit") or "tokens"
+    lim = {w: float(v) for w, v in own.items() if w in WINDOWS and _num(v)}
+    if lim:
+        return lim, unit
+    plan = _plan(provider)
+    if plan.get("limits"):
+        out, unit = {}, "tokens"
+        for w, (amount, u) in plan["limits"].items():
+            out[w] = float(amount)
+            unit = u
+        return out, unit
+    return {}, "tokens"
+
+
+def _rb_tokens_since(provider: str, since: float) -> float:
+    rows = (_load().get("tokens") or {}).get(provider) or []
+    return float(sum(t for at, t in rows if at >= since))
+
+
+def status(provider: str) -> dict:
+    """What to show for one agent: {provider, name, local, windows: [...], spend, plan, plans, note}."""
+    now = time.time()
+    name = PROVIDER_NAMES.get(provider, provider)
+    out = {"provider": provider, "name": name, "local": provider in LOCAL, "windows": [], "spend": None,
+           "plan": _plan(provider).get("id", ""), "plans": [{"id": p["id"], "name": p["name"]} for p in plans_for(provider)]}
+    if out["local"]:
+        out["note"] = "No limit: it runs on this computer."
+        return out
+    with _lock:
+        st = _load()
+        snaps = st["snapshots"].get(provider) or {}
+        changed = False
+        for w in list(snaps):
+            r = snaps[w].get("resets_at")
+            if r and r <= now:  # that window has reset: the reading no longer says anything
+                snaps.pop(w)
+                changed = True
+        if changed:
+            _save()
+        for w, s in sorted(snaps.items(), key=lambda kv: (list(WINDOWS).index(kv[0]) if kv[0] in WINDOWS else 99)):
+            label, length = WINDOWS.get(w, (w.replace("_", " ").capitalize(), 7 * 86400))
+            row = {"window": w, "label": label, "used": s["used"], "resets_at": s.get("resets_at"), "status": s.get("status"),
+                   "as_of": s.get("as_of"), "stale": now - (s.get("as_of") or now) > STALE_AFTER, "kind": "reported",
+                   "source": s.get("source") or "reported by the agent"}
+            cal = (st["calib"].get(provider) or {}).get(w) or []
+            if len(cal) >= 3 and s.get("resets_at"):
+                per_pct = statistics.median(cal)
+                if per_pct > 0:
+                    mine = _rb_tokens_since(provider, float(s["resets_at"]) - length)
+                    row["share"] = round(min(row["used"], mine / per_pct / 100.0), 4)
+                    row["tokens_per_pct"] = round(per_pct)
+            out["windows"].append(row)
+    if not out["windows"]:  # nothing reported: an estimate from your plan, if it has a limit
+        lim, unit = _limits(provider)
+        for w, amount in lim.items():
+            label, length = WINDOWS.get(w, (w, 86400))
+            toks, reqs = _agent_rows(provider, now - length)
+            used = (reqs if unit == "requests" else toks) / amount if amount else 0
+            out["windows"].append({"window": w, "label": label, "used": round(min(used, 1.5), 4), "resets_at": None,
+                                   "status": "allowed", "as_of": now, "stale": False, "kind": "estimate",
+                                   "source": f"estimate: {round(reqs if unit == 'requests' else toks):,} of about "
+                                             f"{round(amount):,} {unit} in the last {label.lower()} window",
+                                   "unit": unit, "limit": amount})
+        if out["windows"]:
+            out["note"] = ("An estimate from what research brain sent and received. It can't see your use of the "
+                           "same plan elsewhere, so the real figure can be higher.")
+    spend = [x for x in st.get("spend", []) if x.get("provider") == provider]
+    if spend or _plan(provider).get("spend"):
+        day0 = now - 86400
+        week0 = now - 7 * 86400
+        today = sum(x["usd"] for x in spend if x["at"] >= day0)
+        week = sum(x["usd"] for x in spend if x["at"] >= week0)
+        est = False
+        if not spend:  # an API key that reports no cost: tokens at list prices
+            est = True
+            pr = PRICES.get(provider, {}).get("default", (3.0, 15.0))
+            today = _agent_rows(provider, day0)[0] * (pr[0] + pr[1]) / 2 / 1e6
+            week = _agent_rows(provider, week0)[0] * (pr[0] + pr[1]) / 2 / 1e6
+        out["spend"] = {"today": round(today, 4), "week": round(week, 4), "estimate": est}
+    if not out["windows"] and not out["spend"]:
+        out["note"] = (f"{name} doesn't report how much of your plan is left. Pick your plan below for an estimate."
+                       if provider not in SOURCES else
+                       f"Nothing reported yet: {name} reports your plan's use with each request (with a subscription).")
+    return out
+
+
+# ---------------------------------------------------------------- the buffer
+def _ack_key(provider: str, w: str, resets_at) -> str:
+    return f"{provider}|{w}|{int(resets_at) if resets_at else 'rolling'}"
+
+
+def acknowledge(provider: str, window: str, resets_at=None) -> None:
+    """Keep going: don't ask again for this window until it resets (an estimate: for the window's length)."""
+    now = time.time()
+    length = WINDOWS.get(window, ("", 5 * 3600))[1]
+    until = float(resets_at) if resets_at else now + length
+    with _lock:
+        acks = _load()["acks"]
+        for k in [k for k, v in acks.items() if v < now]:
+            acks.pop(k, None)
+        acks[_ack_key(provider, window, resets_at)] = until
+        _save()
+
+
+def check(provider: str) -> dict | None:
+    """The 409 body when a request to `provider` should be held back, else None."""
+    buf = settings_out()["buffer"]
+    st = status(provider)
+    now = time.time()
+    acks = _load()["acks"]
+    for w in st["windows"]:
+        if w.get("status") == "rejected":  # reached: nothing to ask, it says when it resets
+            return {"code": "usage_buffer", "reached": True, "provider": provider, "name": st["name"], "window": w["window"],
+                    "label": w["label"], "used": w["used"], "resets_at": w.get("resets_at"), "source": w["source"],
+                    "kind": w["kind"], "message": f"Your {st['name']} {w['label'].lower()} limit is reached."}
+        if buf <= 0 or w["used"] < 1.0 - buf - 1e-9:
+            continue
+        if (acks.get(_ack_key(provider, w["window"], w.get("resets_at"))) or 0) > now:
+            continue
+        pct = round(w["used"] * 100)
+        return {"code": "usage_buffer", "reached": False, "provider": provider, "name": st["name"], "window": w["window"],
+                "label": w["label"], "used": w["used"], "resets_at": w.get("resets_at"), "source": w["source"],
+                "kind": w["kind"], "buffer": buf,
+                "message": (f"You've used {'about ' if w['kind'] == 'estimate' else ''}{pct}% of your {st['name']} "
+                            f"{w['label'].lower()}, so this request was held back to keep the rest of it.")}
+    return None
+
+
+def gate(provider: str) -> None:
+    """Raise UsageBufferError when a request to `provider` must wait for your answer (see check)."""
+    if not provider or provider in LOCAL:
+        return
+    info = check(provider)
+    if info:
+        raise UsageBufferError(info)
+
+
+def overview() -> dict:
+    """Every agent's status, the active one first, and the settings (GET /api/plan-usage)."""
+    from . import agents
+    try:
+        active = agents.active().id
+    except Exception:
+        active = ""
+    ids = [active] if active else []
+    with _lock:
+        ids += [p for p in _load()["snapshots"] if p not in ids]
+    return {"active": active, "agents": [status(p) for p in ids if p], "settings": settings_out(),
+            "windows": {k: v[0] for k, v in WINDOWS.items()}}

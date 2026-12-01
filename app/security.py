@@ -40,7 +40,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 LOOPBACK = ("127.0.0.1", "localhost", "::1")
 SAFE_METHODS = ("GET", "HEAD", "OPTIONS")
-UPLOAD_PATHS = re.compile(r"^/api/(import/pdf|notes/[^/]+/pdf|import/notes|import/handwritten)$")
+PYODIDE_FILES = re.compile(r"^/api/pyodide/files/[A-Za-z0-9._+-]+$")  # public Python runtime files (app/pyrun.py)
+UPLOAD_PATHS = re.compile(r"^/api/(import/pdf|notes/[^/]+/pdf|import/notes|import/handwritten|slides/templates)$")  # slides: a .pptx template (app/slides.py)
 # Raw-body endpoints (app/storage_api.py): the body type is fixed per path, and neither type can be sent
 # cross-origin without a CORS preflight. path -> (allowed content types, size limit env, default MB)
 RAW_BODY_PATHS = {
@@ -315,6 +316,10 @@ class SecurityMiddleware:
                             "html" if page else "json")
                 if pairing.computer_only(path, method):
                     return 403, "Available on your computer: this changes the computer, not your library."
+        # The Python sandbox (app/pyrun.py, static/runcode/) has an opaque origin ("null") on purpose, so it can't
+        # reach the app's API; it may only read Pyodide's public files, with GET or HEAD, from this one path.
+        if PYODIDE_FILES.match(path) and method in ("GET", "HEAD") and origin in (None, "null"):
+            return None
         if origin is not None:
             if not self.policy.origin_ok(origin, server[1], testclient):
                 return 403, f"Origin {origin[:100]} not allowed"
