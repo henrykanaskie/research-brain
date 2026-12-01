@@ -44,9 +44,17 @@ def answered(ctx, server):
 
 def _point(page, sel, button=None):
     """The mouse onto an equation where it is drawn (KaTeX's nested inline boxes defeat Playwright's own
-    visibility check), or a click there with `button`."""
+    visibility check), or a click there with `button`. The equation is scrolled into the middle of the chat
+    first: with earlier answers above (the tests share a library), the last one can sit under the question box."""
+    page.wait_for_function("() => !window.__rb.S.chatBusy")
+    page.evaluate("(s) => { const k = [...document.querySelectorAll(s)].filter((x) => x.getBoundingClientRect().width > 0).pop();"
+                  " window.__rb.chatFollowing() && document.querySelector('#chat-log').dispatchEvent(new WheelEvent('wheel', { deltaY: -1 }));"
+                  " k.scrollIntoView({ block: 'center' }); }", sel)
+    page.wait_for_timeout(150)
     r = page.evaluate("(s) => { const box = (k) => (k.querySelector('.katex-html .base') || k).getBoundingClientRect();"
                       " const k = [...document.querySelectorAll(s)].filter((x) => box(x).width > 0).pop(); const r = box(k);"
+                      " const at = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);"
+                      " if (!at || !k.contains(at)) throw new Error('the equation is covered at its centre: ' + (at && at.className));"
                       " return [r.left + r.width / 2, r.top + r.height / 2]; }", sel)
     page.mouse.move(*r)
     if button:
