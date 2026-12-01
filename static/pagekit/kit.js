@@ -139,7 +139,13 @@
     var el = typeof id === 'string' ? document.getElementById(id) : id;
     if (!el) return;
     if (el.tagName === 'RB-STAT') { el.value = value; if (unit != null) el.setAttribute('unit', unit); return; }
-    el.textContent = typeof value === 'number' ? rb.fmt(value, unit || el.getAttribute('data-unit') || '') : value;
+    var txt = typeof value === 'number' ? rb.fmt(value, unit || el.getAttribute('data-unit') || '') : value;
+    if (el.textContent !== String(txt)) { el.textContent = txt; rb.pulse(el); }
+  };
+  /** A brief glow on something that just changed (a result under a slider): you see what moved. */
+  rb.pulse = function (el) {
+    if (!el || !el.classList) return;
+    el.classList.remove('kit-pulse'); void el.offsetWidth; el.classList.add('kit-pulse');
   };
 
   // ---------- range inputs show how far along they are (kit.css paints the filled part)
@@ -203,7 +209,7 @@
     connectedCallback() { this._draw(); }
     attributeChangedCallback() { if (this.isConnected) this._draw(); }
     get value() { return this._val; }
-    set value(v) { this._val = v; this._draw(); }
+    set value(v) { var was = this._val; this._val = v; this._draw(); if (was !== undefined && was !== v) rb.pulse(this.querySelector('.value') || this); }
     _draw() {
       if (!this._built) {
         this._built = true;
@@ -452,8 +458,39 @@
     if (window.ResizeObserver) new ResizeObserver(size).observe(el);
     var orbit = rb.orbit(camera, renderer.domElement, target, opts.autoRotate);
     var fns = [];
+    // Frame the subject: once things are in the scene (and again a moment later, when animations have drawn their
+    // first trails), the camera looks at what was made from a distance that fills the view. Helpers (the grid, lights)
+    // and backdrop objects far bigger than the rest (long field lines) don't count. Never after you have moved it.
+    function frame() {
+      // only when the page left the camera to the kit (opts.camera unset) or asked (fit: true): an author's own view stays
+      if (opts.fit === false || (opts.camera && opts.fit !== true) || orbit.touched) return;
+      // the subject: solid things (a particle, a body, arrows) and the lines near them of their own scale (its
+      // trail); long backdrop lines (field lines, axes) and helpers don't count. A scene of lines only: all of them.
+      var solid = new T.Box3(), lines = [], marks = new T.Box3();
+      var inHelper = function (o) { for (var q = o; q; q = q.parent) if (/Helper$/.test(q.type)) return true; return false; };
+      scene.traverse(function (o) {
+        if (o === scene || o.isLight || !o.visible || !o.geometry) return;
+        var b = new T.Box3().setFromObject(o);
+        if (b.isEmpty() || !isFinite(b.min.x)) return;
+        if (inHelper(o) || o.isPoints) { marks.union(b); return; }  // arrows, grids, point clouds: annotation, not subject
+        if (o.isMesh) solid.union(b); else if (o.isLine) lines.push(b);
+      });
+      var box = solid.clone();
+      if (box.isEmpty()) lines.forEach(function (b) { box.union(b); });
+      if (box.isEmpty()) box = marks;
+      else {
+        var near = solid.clone().expandByScalar(solid.getSize(new T.Vector3()).length() * 1.5 + 1e-9), scale = solid.getSize(new T.Vector3()).length();
+        lines.forEach(function (b) { if (b.intersectsBox(near) && b.getSize(new T.Vector3()).length() <= scale * 4) box.union(b); });
+      }
+      if (box.isEmpty()) return;
+      var c = box.getCenter(new T.Vector3()), r = box.getBoundingSphere(new T.Sphere()).radius || 1;
+      var fov = camera.fov * Math.PI / 180, fit = Math.min(fov, 2 * Math.atan(Math.tan(fov / 2) * camera.aspect));
+      // a little room around it: the subject fills about half the view, its surroundings stay readable
+      orbit.frame(c, Math.max(0.05, (r / Math.sin(fit / 2)) * (solid.isEmpty() ? 1.1 : 1.8)));
+    }
+    setTimeout(frame, 60); setTimeout(frame, 900);
     rb.loop(function (dt, t) { fns.forEach(function (f) { f(dt, t); }); orbit.update(dt); renderer.render(scene, camera); });
-    return { scene: scene, camera: camera, renderer: renderer, three: T, orbit: orbit,
+    return { scene: scene, camera: camera, renderer: renderer, three: T, orbit: orbit, frame: frame,
       start: function (fn) { fns.push(fn); }, add: function (o) { scene.add(o); return o; } };
   };
   /** Orbit controls: drag to rotate, scroll or pinch to zoom, right-drag or two fingers to pan. */
@@ -461,7 +498,8 @@
     var T = window.THREE, off = new T.Vector3().subVectors(camera.position, target);
     var sph = new T.Spherical().setFromVector3(off), drag = null, vel = { t: 0, p: 0 };
     dom.style.touchAction = 'none'; dom.style.cursor = 'grab';
-    dom.addEventListener('pointerdown', function (e) { drag = { x: e.clientX, y: e.clientY, pan: e.button === 2 || e.shiftKey }; dom.setPointerCapture(e.pointerId); dom.style.cursor = 'grabbing'; });
+    var api;
+    dom.addEventListener('pointerdown', function (e) { api.touched = true; drag = { x: e.clientX, y: e.clientY, pan: e.button === 2 || e.shiftKey }; dom.setPointerCapture(e.pointerId); dom.style.cursor = 'grabbing'; });
     dom.addEventListener('pointermove', function (e) {
       if (!drag) return;
       var dx = e.clientX - drag.x, dy = e.clientY - drag.y; drag.x = e.clientX; drag.y = e.clientY;
@@ -472,16 +510,23 @@
     });
     dom.addEventListener('pointerup', function () { drag = null; dom.style.cursor = 'grab'; });
     dom.addEventListener('contextmenu', function (e) { e.preventDefault(); });
-    dom.addEventListener('wheel', function (e) { e.preventDefault(); sph.radius *= Math.exp(e.deltaY * 0.0012); }, { passive: false });
-    return {
-      target: target, autoRotate: !!auto,
+    dom.addEventListener('wheel', function (e) { e.preventDefault(); api.touched = true; sph.radius *= Math.exp(e.deltaY * 0.0012); }, { passive: false });
+    var goal = null;  // framing glides there over a few frames
+    api = {
+      target: target, autoRotate: !!auto, touched: false,
+      frame: function (center, radius) { goal = { c: center.clone(), r: radius }; },
       update: function (dt) {
         if (!drag) { sph.theta += vel.t; sph.phi += vel.p; vel.t *= 0.9; vel.p *= 0.9; if (this.autoRotate) sph.theta += dt * 0.25; }
+        if (goal && !drag) {
+          target.lerp(goal.c, 0.18); sph.radius += (goal.r - sph.radius) * 0.18;
+          if (target.distanceTo(goal.c) < 1e-3 * goal.r && Math.abs(goal.r - sph.radius) < 1e-3 * goal.r) goal = null;
+        }
         sph.phi = Math.max(0.05, Math.min(Math.PI - 0.05, sph.phi));
         sph.radius = Math.max(0.2, Math.min(500, sph.radius));
         off.setFromSpherical(sph); camera.position.copy(target).add(off); camera.lookAt(target);
       },
     };
+    return api;
   };
   /** A line through points (THREE.Vector3 or [x, y, z]) in a colour, for paths and trails. */
   rb.line3 = function (points, color, width) {

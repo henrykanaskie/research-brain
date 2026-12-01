@@ -81,7 +81,22 @@
   const paper = () => ({ ...theme(false), ink: '#15181B', ink2: '#4A5055', ink3: '#8C9296', rule: '#C9CCC5',
     grid: '#E6E7E2', sheet: '#FFFFFF', card: '#FFFFFF', cat: PAL.light.cat, seq: PAL.light.seq, div: PAL.light.div });
 
+  // LaTeX in a JSON string that happens to be a valid escape: "\\beta" "\\frac" "\\theta" "\\nu" "\\rho" parse as
+  // backspace, form feed, tab, newline and return and lose their backslash ("eta", "rac"). Put back where a TeX command
+  // was clearly meant (never intended in a chart's text: backspace and form feed; the others only before a command name).
+  const TEX_AFTER = { '\b': 'b', '\f': 'f' };
+  function texSafe(k, v) {
+    if (typeof v !== 'string' || !/[\b\f\t\n\r]/.test(v)) return v;
+    return v.replace(/[\b\f]/g, (c) => '\\' + TEX_AFTER[c])
+      .replace(/\t(?=(au|heta|imes|ilde|ext|frac|op)\b|au|heta|imes|ext)/g, '\\t')
+      .replace(/\n(?=(u|abla|eq|ot|eg|i)\b|u_|u\^|abla|eq|ot)/g, '\\n')
+      .replace(/\r(?=(ho|ightarrow|m)\b|ho|ightarrow|m\{)/g, '\\r');
+  }
   function parseJSON(src, what) {
+    const p = parseJSONRaw(src, what);
+    return JSON.parse(JSON.stringify(p), texSafe);
+  }
+  function parseJSONRaw(src, what) {
     let s = String(src || '').trim();
     // a fenced block inside the block, or text around the JSON (a small model's habit): keep the outermost object
     if (!s.startsWith('{') && !s.startsWith('[')) { const a = s.indexOf('{'), b = s.lastIndexOf('}'); if (a >= 0 && b > a) s = s.slice(a, b + 1); }
@@ -93,6 +108,11 @@
         .replace(/,\s*([}\]])/g, '$1').replace(/[“”]/g, '"').replace(/[‘’]/g, "'");
       try { return JSON.parse(fixed); } catch { /* below */ }
       try { return JSON.parse(fixed.replace(/'([^'\\]*)'/g, '"$1"')); } catch { /* below */ }
+      // a backslash JSON doesn't know (LaTeX in a label, "\alpha", "\(" or a Windows path), the slip llama makes most:
+      // kept as a literal backslash ("Bad escaped character" otherwise)
+      const esc = fixed.replace(/\\(?!["\\/bfnrtu])/g, '\\\\').replace(/\\u(?![0-9a-fA-F]{4})/g, '\\\\u');
+      try { return JSON.parse(esc); } catch { /* below */ }
+      try { return JSON.parse(esc.replace(/'([^'\\]*)'/g, '"$1"')); } catch { /* below */ }
       throw new Error(`the ${what} is not valid JSON (${e.message})`);
     }
   }
@@ -966,7 +986,10 @@
       // edges were written in is the order of the flow
       'elk.layered.cycleBreaking.strategy': 'MODEL_ORDER', 'elk.layered.considerModelOrder.strategy': 'NODES_AND_EDGES',
       // every edge's points (and its labels) in the diagram's own coordinates, wherever ELK keeps the edge
-      'elk.json.edgeCoords': 'ROOT' } };
+      'elk.json.edgeCoords': 'ROOT',
+      // asked to wrap (a long chain in a room too narrow for it): its layers break into side-by-side bands
+      ...(d._wrap ? { 'elk.layered.wrapping.strategy': 'MULTI_EDGE', 'elk.aspectRatio': String(d._wrap),
+        'elk.layered.wrapping.additionalEdgeSpacing': '18', 'elk.layered.wrapping.correctionFactor': '1.2' } : {}) } };
     const elk = new window.ELK();
     try { return await elk.layout(graph); } catch (e) { throw new Error(`the diagram couldn't be laid out: ${e.message || e}`); }
   }
@@ -1241,6 +1264,15 @@
       const fit = (x) => Math.min(1, room / x.w);
       if (fit(r2) > fit(r) * 1.15) { laid = laid2; r = r2; }
     }
+    // far taller than wide, with room to spare beside it (a long pipeline): its chain wraps into bands that use the
+    // width, kept only when it fits the room and is clearly less tall (a slide or a page gets a sensible shape too)
+    if (r.h > r.w * 1.7 && r.w < room * 0.72 && !d.groups?.length) {
+      const d3 = { ...d, _wrap: Math.max(1, (room / (r.h * 0.6))).toFixed(2) };
+      try {
+        const laid3 = await layoutDiagram(d3), r3 = diagramSvg(laid3, d3, t);
+        if (r3.w <= room * 1.02 && r3.h < r.h * 0.75) { laid = laid3; r = r3; }
+      } catch (e) { /* wrapping isn't possible for this graph: as it was */ }
+    }
     return { ...r, d };
   }
 
@@ -1265,7 +1297,7 @@
     const evs = timelineEvents(s);
     if (!evs.length) throw new Error('a timeline needs "events": [{"date": "2003", "label": "..."}, ...]');
     const W = Math.max(360, Math.min(820, width));
-    const dateW = 86, lineX = 24 + dateW, cardX = lineX + 22, cardW = W - cardX - 10;
+    const dateW = 92, lineX = 26 + dateW, cardX = lineX + 24, cardW = W - cardX - 12;
     const out = [];
     let y = 14;
     const title = s.title ? wrap(texLite(s.title), W - 20, 15, 650, 19) : null;
@@ -1278,10 +1310,10 @@
     const med = [...spans.slice(1)].sort((a, b) => a - b)[Math.floor((spans.length - 1) / 2)] || 1;
     const rows = [];
     evs.forEach((e, i) => {
-      const lab = wrap(texLite(e.label), cardW - 24, 13, 600, 17);
-      const det = e.detail ? wrap(texLite(e.detail), cardW - 24, 11.5, 400, 15) : null;
-      const h = lab.height + (det ? det.height + 4 : 0) + 18;
-      const gap = i ? Math.min(48, Math.max(12, 12 + 10 * Math.log2(Math.max(0.25, spans[i] / med)))) : 0;
+      const lab = wrap(texLite(e.label), cardW - 32, 13.5, 600, 18);
+      const det = e.detail ? wrap(texLite(e.detail), cardW - 32, 12, 400, 16.5) : null;
+      const h = lab.height + (det ? det.height + 6 : 0) + 26;
+      const gap = i ? Math.min(56, Math.max(18, 18 + 10 * Math.log2(Math.max(0.25, spans[i] / med)))) : 0;
       y += gap;
       rows.push({ e, lab, det, y, h, i });
       y += h;
@@ -1297,8 +1329,8 @@
       out.push(`<rect data-event="${r.i}" x="${cardX}" y="${r.y}" width="${cardW}" height="${r.h}" rx="10" fill="${mix(col, t.card, t.dark ? 0.16 : 0.07)}" stroke="${mix(col, t.card, t.dark ? 0.5 : 0.35)}" stroke-width="1"/>`);
       out.push(`<path d="M${cardX},${cy - 6} L${cardX - 7},${cy} L${cardX},${cy + 6}" fill="${mix(col, t.card, t.dark ? 0.16 : 0.07)}" stroke="${mix(col, t.card, t.dark ? 0.5 : 0.35)}" stroke-width="1"/>`);
       out.push(`<rect x="${cardX + 0.6}" y="${cy - 5}" width="2" height="10" fill="${mix(col, t.card, t.dark ? 0.16 : 0.07)}"/>`);
-      out.push(textBlock(cardX + 12, r.y + 9 + 13, r.lab, t.ink, t, 'start'));
-      if (r.det) out.push(textBlock(cardX + 12, r.y + 9 + r.lab.height + 4 + 11, r.det, t.ink2, t, 'start'));
+      out.push(textBlock(cardX + 16, r.y + 13 + 13.5, r.lab, t.ink, t, 'start'));
+      if (r.det) out.push(textBlock(cardX + 16, r.y + 13 + r.lab.height + 6 + 12, r.det, t.ink2, t, 'start'));
     }
     const H = Math.ceil(bottom + 18);
     return { svg: svgFrame(W, H, t, out.join(''), s.title), w: W, h: H };
@@ -1596,6 +1628,6 @@
     ],
   });
 
-  window.RBFigures = { checkChart, checkDiagram, checkSimple, expandSimple, isSimple, fixVegaLite, diagramText, vegaView,
+  window.RBFigures = { checkChart, checkDiagram, checkSimple, expandSimple, isSimple, fixVegaLite, diagramText, vegaView, parseJSON,
     timelineSvg, texLite, fromMermaid, toCSV, cleanRows, theme, paper };
 })();

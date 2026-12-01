@@ -788,9 +788,10 @@ def _decode_figure(data: str) -> bytes | None:
 
 
 # ---------------------------------------------------------------- built-in themes (app/slides_design.py)
-def resolve(tid: str = "") -> tuple[str, str]:
+def resolve(tid: str = "", outline: dict | None = None) -> tuple[str, str]:
     """("theme", "lab") for a built-in theme, ("template", id) for an uploaded template. "" is the default (your
-    default template, else the Lab theme); "__none__" (the built-in look, from before the themes) is Lab."""
+    default template, else the theme that suits the deck: slides_design.theme_for, Lab when nothing says);
+    "__none__" (the built-in look, from before the themes) is Lab."""
     from . import slides_design as D
     k = D.theme_key(tid)
     if k:
@@ -799,6 +800,8 @@ def resolve(tid: str = "") -> tuple[str, str]:
         return "template", tid
     if (not tid) and default_id():
         return "template", default_id()
+    if not tid and outline:
+        return "theme", D.theme_for(outline)
     return "theme", D.DEFAULT_THEME
 
 
@@ -847,9 +850,19 @@ def _draw(slide, prims: list[dict], sw: int, sh: int, figs: dict) -> None:
                     sp.adjustments[0] = min(0.5, float(pr["radius"]))
                 except Exception:
                     pass
-            if pr.get("fill"):
+            if pr.get("fill") and pr.get("grad"):  # a gentle two-stop gradient (the preview draws the same)
+                sp.fill.gradient()
+                sp.fill.gradient_angle = float(pr["grad"].get("angle") or 0)
+                stops = sp.fill.gradient_stops
+                stops[0].color.rgb, stops[0].position = _rgb(pr["fill"]), 0.0
+                stops[1].color.rgb, stops[1].position = _rgb(pr["grad"]["to"]), 1.0
+            elif pr.get("fill"):
                 sp.fill.solid()
                 sp.fill.fore_color.rgb = _rgb(pr["fill"])
+                if pr.get("alpha") is not None:  # a translucent shape: <a:alpha> on its colour (the preview's opacity)
+                    from pptx.oxml.ns import qn
+                    clr = sp._element.spPr.find(qn("a:solidFill")).find(qn("a:srgbClr"))
+                    clr.append(clr.makeelement(qn("a:alpha"), {"val": str(int(round(float(pr["alpha"]) * 100000)))}))
             else:
                 sp.fill.background()
             if pr.get("line"):
@@ -930,7 +943,14 @@ def _theme_deck(outline: dict, key: str, figs: dict, label) -> "object":
     blank = next((l for l in prs.slide_layouts if l.name == "Blank"), prs.slide_layouts[6])
     planned = D.plan(outline, label)
     have = lambda n: _decode_figure(figs.get(str(n), "")) is not None
-    decks = D.render_deck(planned, key, label, have)
+    def aspect(n):  # from the picture itself, as the preview measured it on the page
+        blob = _decode_figure(figs.get(str(n), ""))
+        if blob is None:
+            return None
+        from PIL import Image
+        w, h = Image.open(io.BytesIO(blob)).size
+        return w / h if h else None
+    decks = D.render_deck(planned, key, label, have, fig_aspect=aspect)
     sw, sh = int(prs.slide_width), int(prs.slide_height)
     for s, prims in zip(planned, decks):
         slide = prs.slides.add_slide(blank)
@@ -956,7 +976,7 @@ def export(outline: dict, tid: str = "", figures: dict | None = None, cite_label
     from . import slides_design as D
     figs = {str(k): v for k, v in (figures or {}).items()}
     label = cite_label or ctx.cite_label or (lambda c: c)  # the same labels as the preview (references, footers)
-    mode, which = resolve(tid or outline.get("template", ""))
+    mode, which = resolve(tid or outline.get("template", ""), outline)
     if mode == "theme":
         prs = _theme_deck(outline, which, figs, label)
         buf = io.BytesIO()
@@ -1178,6 +1198,7 @@ class PreviewIn(BaseModel):
     outline: dict | None = None
     template: str = ""
     figures: int = 0  # how many figures the answer has drawn (figure n exists when n <= figures)
+    aspects: list = []  # each figure's width / height as drawn (a tall one gets a full-height column)
 
 
 class ExportIn(BaseModel):
@@ -1244,7 +1265,18 @@ def theme_choices() -> list[dict]:
     return [{"id": "@" + k, "name": v["name"], "about": v["about"]} for k, v in D.THEMES.items()]
 
 
-def preview(outline: dict, tid: str = "", figures: int = 0) -> dict:
+def _aspect_from(seq):
+    """Figure n's width / height from a list (index n - 1), None when unknown."""
+    def f(n):
+        try:
+            v = float(seq[int(n) - 1])
+            return v if 0.05 < v < 20 else None
+        except (TypeError, ValueError, IndexError):
+            return None
+    return f
+
+
+def preview(outline: dict, tid: str = "", figures: int = 0, aspects: list | None = None) -> dict:
     """What the page needs to show the deck: the theme (or template look), the planned slides and, for each, the
     drawing primitives (app/slides_design.py), the same the .pptx is made from. On an uploaded template the
     template's own kinds of slide are drawn by the page from its layouts (theme()) and only the kinds the app draws
@@ -1252,14 +1284,14 @@ def preview(outline: dict, tid: str = "", figures: int = 0) -> dict:
     from . import slides_design as D
     label = ctx.cite_label or (lambda c: c)
     want = tid or outline.get("template", "")
-    mode, which = resolve(want)
+    mode, which = resolve(want, outline)
     planned = D.plan(outline, label)
     have = lambda n: 0 < int(n or 0) <= int(figures or 0)
     if mode == "theme":
         info = D.theme_info(which)
         key = want if D.theme_key(want) else ""
         th = {"mode": "theme", "template": key, "name": info["name"], "aspect": 16 / 9, "theme": info}
-        prims = D.render_deck(planned, which, label, have)
+        prims = D.render_deck(planned, which, label, have, fig_aspect=_aspect_from(aspects or []))
     else:
         th = {**theme(which), "mode": "template"}
         tb = (th.get("kinds", {}).get("bullets") or {}).get("title") or {"y": 0.06, "h": 0.16}
@@ -1274,7 +1306,7 @@ def preview(outline: dict, tid: str = "", figures: int = 0) -> dict:
 def api_preview(body: PreviewIn):
     outline, warnings = _outline(body.src, body.outline)
     try:
-        out = preview(outline, body.template, body.figures)
+        out = preview(outline, body.template, body.figures, body.aspects)
     except Exception as e:  # a template that python-pptx can't read: preview in the default theme
         out = preview(outline, "@lab", body.figures)
         warnings.append(f"the template couldn't be read ({type(e).__name__}); showing the Lab theme")

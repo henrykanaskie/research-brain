@@ -235,8 +235,10 @@
     for (const p of prims || []) {
       if (p.type === 'rect' || p.type === 'oval') {
         const n = box(el('div', { class: 'sp' }), p);
-        n.style.background = p.fill || 'transparent';
+        // a gradient as PowerPoint draws it: its angle is measured clockwise from left-to-right (CSS: from bottom-to-top)
+        n.style.background = p.grad ? `linear-gradient(${90 + (+p.grad.angle || 0)}deg, ${p.fill}, ${p.grad.to})` : (p.fill || 'transparent');
         if (p.line) n.style.border = `${Math.max(0.5, (p.lw || 0.75)) * PT}cqw solid ${p.line}`;
+        if (p.alpha != null) n.style.opacity = String(p.alpha);  // as the file's <a:alpha>
         if (p.type === 'oval') n.style.borderRadius = '50%';
         else if (p.radius) n.style.borderRadius = `${Math.min(p.w, p.h * 9 / 16) * p.radius * 100}cqw`;
         slide.append(n);
@@ -462,7 +464,10 @@
       const run = async () => {
         const mine = ++seq;
         try {
-          const d = await api('POST', '/api/slides/preview', { outline, template: outline.template || '', figures: figs().length });
+          // each figure's proportions as drawn: a tall one gets a full-height column (the file measures its PNG the same way)
+          const aspects = figs().map((v) => { const g = v.querySelector('.md-visual-fig svg, .md-visual-fig img'); const r = g && g.getBoundingClientRect();
+            return r && r.height > 0 ? +(r.width / r.height).toFixed(3) : null; });
+          const d = await api('POST', '/api/slides/preview', { outline, template: outline.template || '', figures: figs().length, aspects });
           if (mine !== seq) return;
           view = { theme: d.theme, planned: d.planned || [], prims: d.prims || [] };
           paintStrip(); paintBig();

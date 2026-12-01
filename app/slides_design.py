@@ -31,9 +31,10 @@ THEMES: dict[str, dict] = {
     "lab": {
         "name": "Lab", "about": "Clean and light, with a blue accent",
         "bg": "#FFFFFF", "surface": "#F2F5F9", "ink": "#18212B", "muted": "#5B6777", "accent": "#1F5FAD",
-        "accent2": "#E08A3C", "rule": "#D8DFE8", "on_accent": "#FFFFFF",
+        "accent2": "#E08A3C", "rule": "#D8DFE8", "on_accent": "#FFFFFF", "deep": "#143F78",
         "head": ("Calibri", SANS), "body": ("Calibri", SANS), "head_bold": True,
-        "title_bg": "surface", "section_bg": "accent", "closing_bg": "surface", "header": "bar",
+        "title_bg": "accent", "section_bg": "accent", "closing_bg": "accent", "header": "bar",
+        "field": ("accent", "deep"), "stat_field": True,
     },
     "conference": {
         "name": "Conference", "about": "Bold dark title slides, a dark header band",
@@ -42,13 +43,14 @@ THEMES: dict[str, dict] = {
         "on_dark": "#FFFFFF", "on_dark_muted": "#B9C4D6",
         "head": ("Arial", ARIAL), "body": ("Arial", ARIAL), "head_bold": True,
         "title_bg": "dark", "section_bg": "dark", "closing_bg": "dark", "header": "band",
+        "field": ("dark", "dark2"), "stat_field": True,
     },
     "minimal": {
         "name": "Minimal", "about": "Lots of white space, serif titles",
         "bg": "#FFFFFF", "surface": "#F6F6F4", "ink": "#141414", "muted": "#707070", "accent": "#141414",
         "accent2": "#9A9A9A", "rule": "#DADADA", "on_accent": "#FFFFFF",
         "head": ("Georgia", SERIF), "body": ("Calibri", SANS), "head_bold": False,
-        "title_bg": "bg", "section_bg": "bg", "closing_bg": "bg", "header": "none",
+        "title_bg": "bg", "section_bg": "bg", "closing_bg": "bg", "header": "none", "editorial": True,
     },
     "paper": {
         "name": "Paper", "about": "Academic and figure-forward, warm paper and a burgundy accent",
@@ -56,11 +58,35 @@ THEMES: dict[str, dict] = {
         "accent2": "#2F5D50", "rule": "#D9D1C1", "on_accent": "#FFFFFF",
         "head": ("Georgia", SERIF), "body": ("Calibri", SANS), "head_bold": False,
         "title_bg": "bg", "section_bg": "surface", "closing_bg": "bg", "header": "rule", "figure_forward": True,
+        "strip": True,
     },
 }
 DEFAULT_THEME = "lab"
 NEW_DRAWN = ("stat", "table", "process", "image")  # on an uploaded template these are drawn under its own title
 THEME_IDS = tuple("@" + k for k in THEMES)
+
+
+# What a deck is for, read from its title, subtitle and first slides: the look that suits it (a talk is dark and bold,
+# a journal club warm and academic, a thesis review editorial, a group meeting clean). The user can change it.
+_DECK_KINDS = (
+    ("paper", r"journal club|reading group|paper discussion|literature review"),
+    ("minimal", r"thesis|dissertation|committee|qualif|prospectus|progress review|proposal defen[cs]e|defen[cs]e"),
+    ("conference", r"conference|symposium|workshop|keynote|invited talk|\btalk\b|seminar|colloquium|AIAA|\bAPS\b|IEPC|\bJPC\b|poster"),
+    ("lab", r"group meeting|lab meeting|weekly|update|stand-?up|check-?in"),
+)
+
+
+def theme_for(outline: dict | None) -> str:
+    """The built-in theme for this kind of deck (see _DECK_KINDS); Lab when nothing says."""
+    o = outline or {}
+    slides = o.get("slides") or []
+    text = " ".join(str(x) for x in [o.get("title"), o.get("subtitle"), o.get("kind"), o.get("for")] if x)
+    if slides and isinstance(slides[0], dict):
+        text += " " + " ".join(str(slides[0].get(k) or "") for k in ("title", "subtitle"))
+    for key, pat in _DECK_KINDS:
+        if re.search(pat, text, re.I):
+            return key
+    return DEFAULT_THEME
 
 
 def theme_key(tid: str | None) -> str | None:
@@ -333,8 +359,27 @@ def _text(x, y, w, h, paras, valign="t", **kw):
     return {"type": "text", "x": x, "y": y, "w": w, "h": h, "paras": paras, "valign": valign, **kw}
 
 
-def _rect(x, y, w, h, fill, line=None, radius=0.0, lw=0.75):
-    return {"type": "rect", "x": x, "y": y, "w": w, "h": h, "fill": fill, "line": line, "radius": radius, "lw": lw}
+def _rect(x, y, w, h, fill, line=None, radius=0.0, lw=0.75, grad=None):
+    r = {"type": "rect", "x": x, "y": y, "w": w, "h": h, "fill": fill, "line": line, "radius": radius, "lw": lw}
+    if grad:  # (to colour, angle in degrees): fill fades to it; PowerPoint and the preview draw the same gradient
+        r["grad"] = {"to": grad[0], "angle": grad[1]}
+    return r
+
+
+def _orb(x, y, d, fill, alpha):
+    """A translucent circle, d wide (fraction of the slide's width), centred at (x, y): the soft shapes a field slide
+    carries in its corner. Parts outside the slide are cut off, in the file as in the preview."""
+    dh = d * W / H
+    return {"type": "oval", "x": x - d / 2, "y": y - dh / 2, "w": d, "h": dh, "fill": fill, "line": None, "alpha": alpha}
+
+
+def _orbs(prims, t, dark):
+    """Two overlapping soft circles low on the right of a field slide (title, section, closing)."""
+    if not dark or t.get("_top") is not None:
+        return
+    band = t["header"] == "band"  # Conference: amber light on navy; the others: white light on their colour
+    prims.append(_orb(0.92, 0.95, 0.62, t["accent"] if band else "#FFFFFF", 0.13 if band else 0.08))
+    prims.append(_orb(1.02, 0.62, 0.36, "#FFFFFF", 0.06))
 
 
 def _line(x1, y1, x2, y2, color, lw=1.0, dash=False):
@@ -342,7 +387,7 @@ def _line(x1, y1, x2, y2, color, lw=1.0, dash=False):
 
 
 def _bg(t: dict, which: str) -> str:
-    return t.get(which) if which in ("surface", "dark", "accent", "dark2") and t.get(which) else t["bg"]
+    return t.get(which) if which in ("surface", "dark", "accent", "dark2", "deep") and t.get(which) else t["bg"]
 
 
 def _is_dark(color: str) -> bool:
@@ -426,6 +471,12 @@ def render(s: dict, theme_key_: str, ctx: dict | None = None) -> list[dict]:
     prims: list[dict] = []
     fn = _KINDS.get(k, _bullets)
     dark = fn(prims, s, t, ctx)
+    # soft shapes sit right above the background, under everything else
+    orbs = [p for p in prims if p.get("alpha")]
+    if orbs:
+        rest = [p for p in prims if not p.get("alpha")]
+        nb = 1 + sum(1 for p in rest[1:3] if p.get("type") == "rect" and p.get("x") == 0 and p.get("w") in (1, 0.018))
+        prims[:] = rest[:nb] + orbs + rest[nb:]
     if t.get("_top") is None:
         _footer(prims, s, t, ctx, dark=bool(dark))
     return prims
@@ -451,7 +502,13 @@ def from_template(colors: dict, fonts: dict) -> dict:
 def _fill_bg(prims, t, which):
     col = _bg(t, which)
     if t.get("_top") is None:  # an uploaded template brings its own background
-        prims.insert(0, _rect(0, 0, 1, 1, col))
+        f = t.get("field")
+        if f and which == f[0] and t.get(f[1]):  # a full-bleed field fades gently into its deeper shade
+            prims.insert(0, _rect(0, 0, 1, 1, col, grad=(t[f[1]], 35)))
+        else:
+            prims.insert(0, _rect(0, 0, 1, 1, col))
+        if t.get("strip"):  # Paper: a burgundy strip down the left edge, like a journal's spine
+            prims.insert(1, _rect(0, 0, 0.018, 1, t["accent"]))
     return col
 
 
@@ -461,28 +518,41 @@ def _title(prims, s, t, ctx):
     ink = t.get("on_dark", "#FFFFFF") if dark else t["ink"]
     muted = t.get("on_dark_muted", "#C8CED8") if dark else t["muted"]
     title, sub = s.get("title") or "", s.get("subtitle") or ""
+    if t.get("editorial"):  # Minimal: a large serif title set low and left, a hairline, the byline under it
+        _, tp = fit(lambda z: [_para(title, z, t, font="head", color=ink, line=1.02)], W * 0.78, H * 0.42, 58, 32)
+        th = min(0.44, text_height(tp, W * 0.78) / H + 0.02)
+        prims.append(_text(0.09, 0.66 - th, 0.78, th, tp, valign="b"))
+        prims.append(_line(0.09, 0.7, 0.91, 0.7, t["ink"], 0.75))
+        if sub:
+            _, sp = fit(lambda z: [_para(sub, z, t, color=muted, line=1.2)], W * 0.6, H * 0.14, 18, 12)
+            prims.append(_text(0.09, 0.73, 0.6, 0.14, sp))
+        prims.append(_text(0.71, 0.73, 0.2, 0.06, [_para(ctx.get("deck_note") or "", 11, t, color=muted, align="r")]))
+        return dark
     centered = t["header"] == "none"
     w = 0.74 if not centered else 0.8
     x = (1 - w) / 2 if centered else 0.09
     size, paras = fit(lambda z: [_para(title, z, t, font="head", color=ink, bold=t["head_bold"], line=1.02,
-                                       align="c" if centered else "l")], W * w, H * 0.34, 50, 30)
+                                       align="c" if centered else "l")], W * w, H * 0.34, 54, 30)
     tl = lines_for(title, size or 30, W * w, t["head"][1], t["head_bold"])
     th = (tl * (size or 30) * 1.06) / H + 0.02
-    y = 0.5 - th - 0.02
+    y = (0.56 if dark else 0.5) - th - 0.02
     prims.append(_text(x, y, w, th, paras, valign="b"))
+    base = 0.56 if dark else 0.5
     if t["header"] == "bar":
-        prims.append(_rect(0.09 - 0.022, y + 0.01, 0.007, th - 0.02, t["accent"]))
+        bar = t["accent2"] if dark else t["accent"]
+        prims.append(_rect(0.09 - 0.022, y + 0.01, 0.007, th - 0.02, bar))
     elif t["header"] == "band":
-        prims.append(_rect(x, 0.5 + 0.005, 0.07, 0.012, t["accent"]))
+        prims.append(_rect(x, base + 0.005, 0.07, 0.012, t["accent"]))
     elif t["header"] == "rule":
-        prims.append(_line(x, 0.5 + 0.01, 1 - x, 0.5 + 0.01, t["accent"], 1.25))
+        prims.append(_line(x, base + 0.01, 1 - x, base + 0.01, t["accent"], 1.25))
     else:
         prims.append(_line(0.46, 0.5 + 0.012, 0.54, 0.5 + 0.012, t["ink"], 0.75))
     if sub:
         _, sp = fit(lambda z: [_para(sub, z, t, color=muted, align="c" if centered else "l", line=1.2)], W * w, H * 0.16, 22, 14)
-        prims.append(_text(x, 0.545, w, 0.17, sp))
+        prims.append(_text(x, (0.605 if dark else 0.545), w, 0.17, sp))
     if t["header"] == "band" and ctx.get("deck_note"):
         prims.append(_text(x, 0.86, w, 0.05, [_para(ctx["deck_note"], 11, t, color=muted)]))
+    _orbs(prims, t, dark)
     return dark
 
 
@@ -494,9 +564,10 @@ def _section(prims, s, t, ctx):
     accent = t["accent"] if not (t["section_bg"] == "accent") else t.get("on_accent", "#FFFFFF")
     if t["header"] == "none":
         if num:
-            prims.append(_text(0.1, 0.3, 0.8, 0.1, [_para(f"{num:02d}", 18, t, color=t["muted"], align="c")], valign="b"))
-        _, p = fit(lambda z: [_para(s.get("title", ""), z, t, font="head", color=ink, align="c", line=1.05)], W * 0.8, H * 0.25, 40, 26)
-        prims.append(_text(0.1, 0.42, 0.8, 0.25, p))
+            prims.append(_text(0.09, 0.16, 0.5, 0.26, [_para(f"{num:02d}", 96, t, font="head", color=t["rule"], line=1.0)], valign="b"))
+        prims.append(_line(0.09, 0.46, 0.91, 0.46, t["ink"], 0.75))
+        _, p = fit(lambda z: [_para(s.get("title", ""), z, t, font="head", color=ink, line=1.05)], W * 0.82, H * 0.3, 44, 26)
+        prims.append(_text(0.09, 0.5, 0.82, 0.3, p))
         return dark
     if num:
         prims.append(_text(0.09, 0.2, 0.4, 0.2, [_para(f"{num:02d}", 72, t, font="head", color=accent, bold=True, line=1.0)], valign="b"))
@@ -506,6 +577,7 @@ def _section(prims, s, t, ctx):
     if sub:
         muted = t.get("on_dark_muted", "#D5DCE6") if dark else t["muted"]
         prims.append(_text(0.09, 0.74, 0.82, 0.1, [_para(sub, 18, t, color=muted)]))
+    _orbs(prims, t, dark)
     return dark
 
 
@@ -522,6 +594,7 @@ def _closing(prims, s, t, ctx):
     if sub:
         _, sp = fit(lambda z: [_para(sub, z, t, color=muted, align="c", line=1.2)], W * 0.7, H * 0.18, 20, 13)
         prims.append(_text(0.15, 0.59, 0.7, 0.18, sp))
+    _orbs(prims, t, dark)
     return dark
 
 
@@ -541,11 +614,9 @@ def _bullets(prims, s, t, ctx):
     items = s.get("bullets") or []
     h = 0.9 - y
     n = len(_tops(items))
-    # few short points: larger and centred in the space, so the slide doesn't look empty
-    size, paras = fit(lambda z: _bullet_paras(items, z, t), W * 0.8, H * h, 28 if n <= 4 else 24, 16)
-    th = text_height(paras, W * 0.8) / H
-    yy = y + max(0.0, min(0.1, (h - th) * 0.3)) if n <= 4 else y
-    prims.append(_text(M + 0.01, yy, 1 - 2 * M - 0.02, h - (yy - y), paras, fit=size is None))
+    # few short points: larger and in the middle of the space, so the slide is composed, not empty below
+    size, paras = fit(lambda z: _bullet_paras(items, z, t), W * 0.8, H * h, 34 if n <= 3 else 30 if n <= 4 else 24, 16)
+    prims.append(_text(M + 0.01, y, 1 - 2 * M - 0.02, h, paras, valign="m" if n <= 4 else "t", fit=size is None))
     return False
 
 
@@ -592,8 +663,8 @@ def _two(prims, s, t, ctx):
         z -= 1
     used = max(need(k, z) for _, k in cols) + 0.07 + (0.1 if heads else 0)
     h = min(h, max(0.36, used + 0.04))
-    if used + 0.04 < 0.885 - y - 0.06:  # short columns: a little lower, not stuck under the title
-        y += min(0.05, (0.885 - y - h) * 0.25)
+    if used + 0.04 < 0.885 - y - 0.06:  # short columns: in the middle of the space, not stuck under the title
+        y += (0.885 - y - h) * 0.45
     for i, (ht, key) in enumerate(cols):
         x = M + i * (w + gap)
         prims.append(_rect(x, y, w, h, t["surface"], radius=0.04))
@@ -618,14 +689,26 @@ def _figure(prims, s, t, ctx):
     have = ctx.get("has_figure", lambda n: False)(fig_n) if fig_n else False
     forward = t.get("figure_forward")
     bottom = 0.885
+    cap_h = 0.065 if cap else 0.0
+    asp = ctx.get("fig_aspect", lambda n: None)(fig_n) if have else None
+    if asp and asp < 0.95:  # a tall figure (a pipeline, a vertical diagram): a full-height column, the points beside it
+        fh = bottom - y - cap_h
+        fw_ = min(0.6, fh * H * asp / W)
+        fx = (1 - M - fw_) if pts else 0.5 - fw_ / 2
+        if pts:
+            _list_box(prims, pts, t, M, y + 0.02, fx - M - 0.045, bottom - y - 0.02, hi=24, lo=14)
+        prims.append({"type": "pic", "x": fx, "y": y, "w": fw_, "h": fh, "figure": fig_n})
+        if cap:
+            prims.append(_text(fx - 0.05, y + fh + 0.01, fw_ + 0.1, cap_h - 0.005,
+                               [_para(cap, 12.5, t, color=t["muted"], italic=True, align="c", line=1.15)]))
+        return False
     if pts:
-        fw = 0.62 if forward else 0.56
+        fw = 0.64 if forward else 0.6
         area = (M, y, fw, bottom - y)
         tx = M + fw + 0.035
-        _list_box(prims, pts, t, tx, y + 0.02, 1 - M - tx, bottom - y - 0.02, hi=22, lo=14)
+        _list_box(prims, pts, t, tx, y + 0.02, 1 - M - tx, bottom - y - 0.02, hi=20, lo=13)
     else:
         area = (M + (0.0 if forward else 0.05), y, 1 - 2 * M - (0.0 if forward else 0.1), bottom - y)
-    cap_h = 0.065 if cap else 0.0
     fx, fy, fw_, fh = area[0], area[1], area[2], area[3] - cap_h
     if have:
         prims.append({"type": "pic", "x": fx, "y": fy, "w": fw_, "h": fh, "figure": fig_n})
@@ -675,13 +758,15 @@ def _quote(prims, s, t, ctx):
 
 
 def _stat(prims, s, t, ctx):
-    _content_bg(prims, t)
-    y = _header(prims, s, t)
     stat, lab = s.get("stat") or "", s.get("label") or ""
     rest = [x for x in _flat(s.get("bullets") or []) if x]
     if len(rest) == 1 and len(rest[0]) <= 90:  # one point of context reads as part of the label, not a column of its own
         s = {**s, "label": (s.get("label") or "").rstrip(".") + ". " + rest[0]}
-        rest = []
+        lab, rest = s["label"], []
+    if t.get("stat_field") and t.get("_top") is None:
+        return _stat_field(prims, s, t, ctx, stat, lab, rest)
+    _content_bg(prims, t)
+    y = _header(prims, s, t)
     left_w = 0.5 if rest else 0.86
     _, sp = fit(lambda z: [_para(stat, z, t, font="head", color=t["accent"], bold=True, line=1.0, align="l" if rest else "c")],
                 W * left_w, H * 0.36, 110, 48)
@@ -693,6 +778,36 @@ def _stat(prims, s, t, ctx):
         prims.append(_line(x - 0.025, y + 0.06, x - 0.025, 0.82, t["rule"], 1))
         _list_box(prims, rest, t, x, y + 0.08, 1 - M - x, 0.8 - y, hi=20, lo=14)
     return False
+
+
+def _stat_field(prims, s, t, ctx, stat, lab, rest):
+    """The number on a full-height field of colour (left, or the whole slide when it stands alone), the title above it
+    in the field's ink, the supporting points on the white side: a slide people remember."""
+    f = t["field"]
+    col, deep = t[f[0]], t.get(f[1]) or t[f[0]]
+    fw = 0.5 if rest else 1.0
+    prims.insert(0, _rect(0, 0, 1, 1, t["bg"]))
+    prims.append(_rect(0, 0, fw, 1, col, grad=(deep, 35)))
+    on = t.get("on_dark", "#FFFFFF")
+    soft = t.get("on_dark_muted", "#DCE6F5")
+    num_col = t["accent"] if t["header"] == "band" else on  # Conference: amber on navy; Lab: white on blue
+    left = 0.075 if rest else 0.12
+    tw = fw - left - 0.05
+    _, hp = fit(lambda z: [_para(s.get("title") or "", z, t, font="head", color=soft, bold=t["head_bold"], line=1.1,
+                                 align="l" if rest else "c")], W * tw, H * 0.16, 24, 15)
+    prims.append(_text(left, 0.08, tw, 0.16, hp, valign="t"))
+    _, sp = fit(lambda z: [_para(stat, z, t, font="head", color=num_col, bold=True, line=0.95, align="l" if rest else "c")],
+                W * tw, H * 0.38, 150 if not rest else 120, 54)
+    prims.append(_text(left, 0.25, tw, 0.38, sp, valign="b"))
+    prims.append(_rect(left if rest else 0.47, 0.66, 0.06, 0.008, t["accent2"] if t["header"] != "band" else t["accent"]))
+    _, lp = fit(lambda z: [_para(lab, z, t, color=on, line=1.25, align="l" if rest else "c")], W * tw, H * 0.2, 24, 14)
+    prims.append(_text(left, 0.69, tw, 0.2, lp))
+    if rest:
+        x = fw + 0.06
+        _, rp = fit(lambda z: _bullet_paras(rest, z, t), W * (1 - M - x), H * 0.7, 24, 14)
+        rh = min(0.76, text_height(rp, W * (1 - M - x)) / H + 0.02)
+        prims.append(_text(x, max(0.12, 0.5 - rh / 2), 1 - M - x, rh, rp))
+    return fw == 1.0  # the footer's number on the field (light ink) only when the field fills the slide
 
 
 def _table(prims, s, t, ctx):
@@ -722,23 +837,23 @@ def _process(prims, s, t, ctx):
     x0, x1 = M + 0.02, 1 - M - 0.02
     gap = (x1 - x0) / n
     detail = any(st.get("text") for st in steps)
-    cy = y + (0.12 if detail else max(0.12, (0.86 - y) * 0.36))
-    r = min(0.04, gap * 0.24)  # circle radius in width fractions
+    cy = y + (0.14 if detail else max(0.14, (0.86 - y) * 0.4))
+    r = min(0.05 if n <= 4 else 0.04, gap * 0.26)  # circle radius in width fractions
     rh = r * W / H
     prims.append(_line(x0 + gap / 2, cy, x1 - gap / 2, cy, t["rule"], 2.25))
     for i, st in enumerate(steps):
         cx = x0 + gap * (i + 0.5)
         col = t["accent"] if i % 2 == 0 or t["header"] in ("none",) else t["accent2"]
         prims.append({"type": "oval", "x": cx - r, "y": cy - rh, "w": 2 * r, "h": 2 * rh, "fill": col, "line": None})
-        prims.append(_text(cx - r, cy - rh, 2 * r, 2 * rh, [_para(str(i + 1), 20 if n <= 5 else 15, t, color=t.get("on_accent", "#FFFFFF"),
+        prims.append(_text(cx - r, cy - rh, 2 * r, 2 * rh, [_para(str(i + 1), 24 if n <= 4 else 20 if n <= 5 else 15, t, color=t.get("on_accent", "#FFFFFF"),
                                                                      bold=True, align="c", line=1.0)], valign="m"))
         tw = gap - 0.015
-        hs, hp = fit(lambda z: [_para(st.get("title", ""), z, t, font="head", bold=True, align="c", line=1.1)], W * tw, H * 0.16, 20, 12)
+        hs, hp = fit(lambda z: [_para(st.get("title", ""), z, t, font="head", bold=True, align="c", line=1.1)], W * tw, H * 0.16, 22, 12)
         hh = text_height(hp, W * tw) / H + 0.01  # the step's detail goes right under its name
         prims.append(_text(cx - tw / 2, cy + rh + 0.03, tw, hh, hp))
         if st.get("text"):
             top = cy + rh + 0.03 + hh + 0.012
-            _, bp = fit(lambda z: [_para(st["text"], z, t, color=t["muted"], align="c", line=1.2)], W * tw, H * (0.86 - top), 15, 10)
+            _, bp = fit(lambda z: [_para(st["text"], z, t, color=t["muted"], align="c", line=1.25)], W * tw, H * (0.86 - top), 17, 10)
             prims.append(_text(cx - tw / 2, top, tw, 0.86 - top, bp))
     return False
 
@@ -758,7 +873,7 @@ _KINDS = {"statement": _statement, "title": _title, "section": _section, "closin
 
 
 def render_deck(planned: list[dict], theme_key_: str, cite_label=None, has_figure=None, deck_note: str = "",
-                theme: dict | None = None, content_top: float | None = None, only=None) -> list[list[dict] | None]:
+                theme: dict | None = None, content_top: float | None = None, only=None, fig_aspect=None) -> list[list[dict] | None]:
     """Primitives for every planned slide (slide numbers, section numbers and citation labels filled in)."""
     label = cite_label or (lambda c: c)
     total = len(planned)
@@ -772,6 +887,6 @@ def render_deck(planned: list[dict], theme_key_: str, cite_label=None, has_figur
         ctx = {"n": i + 1, "total": total, "section_no": sec if s.get("layout") == "section" else None,
                "cites": [label(c) for c in (s.get("cite") or [])] if s.get("layout") not in ("references",) else [],
                "has_figure": has_figure or (lambda n: False), "deck_note": deck_note, "theme": theme,
-               "content_top": content_top}
+               "content_top": content_top, "fig_aspect": fig_aspect or (lambda n: None)}
         out.append(render(s, theme_key_, ctx))
     return out

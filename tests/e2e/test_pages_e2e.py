@@ -325,3 +325,22 @@ def test_a_chart_against_a_slider_sweeps_it(page):
     ys = fr.evaluate("() => Chart.getChart(document.querySelector('.chart canvas')).data.datasets[0].data.map((p) => p.y)")
     assert ys[0] > ys[-1] * 100  # falls as 1/sqrt(n) over six decades: three decades of Debye length
     assert fr.evaluate("() => Chart.getChart(document.querySelector('.chart canvas')).options.scales.x.type") == "logarithmic"
+
+
+def test_a_3d_stage_frames_its_subject_and_inline_maths_stays_whole(page):
+    """rb.stage without a camera of its own looks at the solid things in the scene from a distance that fills the view
+    (the grid and long reference arrows don't count); an inline equation never breaks inside itself; a result that
+    changes glows for a moment."""
+    _answer(page, "```page\n<!doctype html><html><body><p id=para style='width:220px'>Debye length "
+                  "$\\\\lambda_D = \\\\sqrt{\\\\varepsilon_0 k_B T_e / n_e e^2}$ sets the scale.</p><div id=st></div><b id=r>1</b>"
+                  "<script>const s = rb.stage(document.getElementById('st'));"
+                  "const m = new THREE.Mesh(new THREE.SphereGeometry(0.5), new THREE.MeshStandardMaterial());"
+                  "m.position.set(30, 4, -20); s.add(m); s.add(new THREE.ArrowHelper(new THREE.Vector3(0,1,0), new THREE.Vector3(), 40));"
+                  "window.__s = s; setTimeout(() => rb.set('r', 2), 1500);</script></body></html>\n```")
+    fr = _page_frame(page)
+    fr.wait_for_function("() => window.__s && window.__s.orbit.target.distanceTo(new THREE.Vector3(30, 4, -20)) < 0.5", timeout=10000)
+    dist = fr.evaluate("() => window.__s.camera.position.distanceTo(window.__s.orbit.target)")
+    assert dist < 10, dist  # close enough that the sphere fills a good part of the view (the default stood 11 away from the origin)
+    k = fr.locator("#para .katex").first
+    assert k.evaluate("e => getComputedStyle(e).whiteSpace") == "nowrap"
+    fr.wait_for_function("() => document.getElementById('r').classList.contains('kit-pulse')", timeout=5000)

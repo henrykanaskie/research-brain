@@ -186,3 +186,22 @@
 /* KaTeX inside pages: the app's own fonts, inlined (static/pages.js) */
 :where(.katex) { font-size: 1.08em; }
 :where(.katex-display) { margin: .4em 0; overflow-x: auto; overflow-y: hidden; padding: 2px 0; }
+
+/* ---------- round 3: craft */
+/* an inline equation never breaks inside itself: it moves to the next line whole (a split root read as a typo) */
+:where(.katex) { white-space: nowrap; }
+:where(.katex-display .katex) { white-space: normal; }
+/* a result that just changed glows for a moment (rb.set, rb-stat) */
+@keyframes kit-pulse { 0% { background-color: color-mix(in oklab, var(--kit-accent) 18%, transparent); } 100% { background-color: transparent; } }
+:where(.kit-pulse) { animation: kit-pulse .9s var(--kit-ease, ease-out); border-radius: 4px; }
+/* cards and stats lift a little under the pointer; controls answer the press */
+:where(.card, .stat, rb-stat) { transition: transform .18s var(--kit-ease, ease-out), box-shadow .18s; }
+:where(.card:hover, .stat:hover, rb-stat:hover) { transform: translateY(-1px); box-shadow: var(--kit-shadow-lg); }
+:where(button:active, .btn:active) { transform: translateY(1px) scale(.99); }
+:where(input[type="range"]:active)::-webkit-slider-thumb { transform: scale(1.18); }
+:where(input[type="range"]:focus-visible)::-webkit-slider-thumb { box-shadow: 0 0 0 4px color-mix(in oklab, var(--kit-accent) 25%, transparent); }
+/* the hero carries a soft wash of the accent, like the app's own panels */
+:where(.hero) { background-image: radial-gradient(120% 140% at 0% 0%, color-mix(in oklab, var(--kit-accent) 12%, transparent), transparent 60%),
+  radial-gradient(90% 120% at 100% 100%, color-mix(in oklab, var(--kit-accent2, var(--kit-accent)) 10%, transparent), transparent 55%); }
+/* sections arrive gently as the page opens */
+:where(.card, .stat, rb-stat, .hero) { animation: kit-rise .5s var(--kit-ease, ease-out) both; }

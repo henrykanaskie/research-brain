@@ -78,10 +78,10 @@ def test_built_in_themes_preview_is_the_file(engine, server, tmp_path):
     expect(thumbs.nth(5).locator(".sl-num")).to_contain_text("added")
     expect(thumbs.nth(3).locator(".sp-pic img")).to_have_count(1)  # the figure drawn earlier in the answer
     expect(thumbs.nth(4).locator("table.sp-tab th").first).to_have_text("Duty")
-    first_bg = lambda: thumbs.nth(0).locator(".sp").first.evaluate("e => getComputedStyle(e).backgroundColor")
-    assert first_bg() == "rgb(242, 245, 249)"  # Lab's title slide
+    first_bg = lambda: thumbs.nth(0).locator(".sp").first.evaluate("e => getComputedStyle(e).backgroundImage")
+    assert "rgb(31, 95, 173)" in first_bg() and "rgb(20, 63, 120)" in first_bg()  # Lab's title: a blue field, deepening
     box.locator(".sl-bar select").select_option("@conference")
-    page.wait_for_function("() => { const t = document.querySelector('.md-visual-slides .sl-th .sp'); return t && getComputedStyle(t).backgroundColor === 'rgb(14, 23, 38)'; }")
+    page.wait_for_function("() => { const t = document.querySelector('.md-visual-slides .sl-th .sp'); return t && getComputedStyle(t).backgroundImage.includes('rgb(14, 23, 38)'); }")
     page.wait_for_function("() => window.__rb.S.chat[1].content.includes('@conference')")  # kept in the answer
     with page.expect_download() as dl:
         box.get_by_role("button", name="Download .pptx").click()

@@ -360,7 +360,8 @@ def test_every_theme_makes_a_real_pptx_and_the_preview_has_its_drawing(data_dir)
                 return "OVAL" in str(sh.auto_shape_type)
             except (ValueError, AttributeError):  # a picture or a line has no shape type
                 return False
-        assert sum(1 for s in prs.slides for sh in s.shapes if oval(sh)) == 6  # two processes of 3 steps
+        # two processes of 3 steps (the soft translucent circles on title and section slides are decoration)
+        assert sum(1 for s in prs.slides for sh in s.shapes if oval(sh) and "a:alpha" not in sh._element.xml) == 6
         # a paper's figure keeps a placeholder saying what to insert
         assert any("Insert: Fig. 3 in" in t for s in prs.slides for t in _texts(s))
         # citations under the slide and in the notes
@@ -431,3 +432,37 @@ def test_a_result_hidden_in_a_sentence_becomes_the_big_number(data_dir):
                    "bullets": ["Oscillation amplitude reduced by 75% at 18% duty", "Efficiency up from 51.2% to 54.8%"]})
     assert s["layout"] == "stat" and s["stat"] == "75%" and s["bullets"] == ["Efficiency up from 51.2% to 54.8%"]
     assert D.upgrade({"layout": "bullets", "title": "Setup", "bullets": ["Pressure 5% above nominal", "x"]})["layout"] == "bullets"
+
+
+def test_the_deck_kind_picks_a_theme_and_the_bold_compositions_reach_the_file(tmp_path):
+    """A talk is dark (Conference), a journal club warm (Paper), a thesis review editorial (Minimal), a group meeting
+    clean (Lab), when the outline names no look; title slides sit on a gradient field with soft translucent circles,
+    one big number gets a field of colour, and a tall figure a full-height column, in the file as in the preview."""
+    from app import slides, slides_design as D
+    assert D.theme_for({"title": "Breathing mode, AIAA Propulsion talk"}) == "conference"
+    assert D.theme_for({"title": "Journal club: Bray et al."}) == "paper"
+    assert D.theme_for({"title": "Year 3 thesis progress review"}) == "minimal"
+    assert D.theme_for({"title": "Group meeting update"}) == "lab"
+    assert D.theme_for({"title": "Something else"}) == D.DEFAULT_THEME
+    assert slides.resolve("", {"title": "Journal club: Bray et al."}) == ("theme", "paper")
+    assert slides.resolve("@lab", {"title": "Journal club"}) == ("theme", "lab")  # a look you chose wins
+    title = D.render({"layout": "title", "title": "A neural surrogate", "subtitle": "Group meeting"}, "lab", {})
+    bg = title[0]
+    assert bg["type"] == "rect" and bg.get("grad") and bg["w"] == 1
+    orbs = [p for p in title if p.get("alpha")]
+    assert len(orbs) == 2 and title.index(orbs[0]) == 1  # right above the background, under the words
+    stat = D.render({"layout": "stat", "title": "Fast", "stat": "3 ms", "label": "per prediction",
+                     "bullets": ["one", "two"]}, "conference", {"n": 3})
+    assert any(p["type"] == "rect" and p.get("grad") and p["w"] == 0.5 and p["h"] == 1 for p in stat)
+    tall = D.render({"layout": "figure", "title": "Pipeline", "figure": 1, "bullets": ["a", "b"]}, "lab",
+                    {"has_figure": lambda n: True, "fig_aspect": lambda n: 0.5})
+    pic = next(p for p in tall if p["type"] == "pic")
+    assert pic["h"] > 0.6 and pic["x"] > 0.5  # full height, on the right, the points beside it
+    o, _ = slides._outline('{"title": "Group meeting", "slides": [{"layout": "title", "title": "T"}, '
+                           '{"layout": "stat", "title": "Fast", "stat": "3 ms", "label": "per run", "bullets": ["a", "b"]}]}', None)
+    data, _name = slides.export(o, "", {})
+    from pptx import Presentation
+    import io as _io
+    prs = Presentation(_io.BytesIO(data))
+    xml = "".join(sh._element.xml for s in prs.slides for sh in s.shapes)
+    assert "a:gradFill" in xml and "a:alpha" in xml

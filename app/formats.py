@@ -124,32 +124,36 @@ def repair_instruction(lang: str, tier: str = "rich") -> str:
             "meaning and content; fix only what makes it fail." + (f"\nWhat this block is: {rules}" if rules else ""))
 
 
+# Polish is an editor's pass, not a decorator's: the first version (round 2) asked for annotations, emphasis and
+# icons and the figures came back busier (mean 7.17 -> 7.42). A good edit usually removes things; this asks for that.
 POLISH_CHECK = {
-    "chart": "Is the chart the right kind for the data? Are axes titled with units, numbers formatted sensibly (years "
-             "without commas, sensible precision), the key point marked with an annotation, labels readable and not "
-             "colliding, error bars shown when there are uncertainties, the title saying the finding rather than only "
-             "the variables? Is anything clipped, crowded or empty?",
-    "diagram": "Does it show the real structure (branches, feedback loops, what flows along each edge) rather than a list "
-               "in boxes? Are labels short with details moved to a node's \"sub\" line, related steps grouped with "
-               "titled groups, the key step emphasised, decisions as questions, icons that fit? Is it balanced, not too "
-               "wide, nothing overlapping?",
-    "mermaid": "Is it the clearest diagram type for this, labels short and quoted, nothing overlapping, the flow easy to "
-               "follow? If it is a flowchart or pipeline, would a ```diagram block show it better (then reply with that).",
+    "chart": "Check, in this order: (1) one message: does the title state the finding in a few words, the subtitle the "
+             "conditions? (2) is it the simplest chart kind that shows it? (3) direct labels instead of a legend where "
+             "there are few series; axis titles with units; years without commas; sensible precision. (4) what can go: "
+             "redundant annotations, mean or reference lines nobody needs, notes that repeat the title, a legend for one "
+             "series, gridlines on bars. At most ONE annotation, on the point the title is about. (5) readable when the "
+             "figure is one journal column wide (about 9 cm): nothing crowded, clipped or overlapping.",
+    "diagram": "Check, in this order: (1) does it show the real structure (branches, loops, what flows on each edge), "
+               "or a list in boxes? (2) are labels short (two to four words), with any detail in a node's \"sub\" "
+               "line? (3) what can go: decorative icons that say nothing, edge labels that repeat the node names, "
+               "groups of one node, emphasis on more than one thing. (4) is the reading order obvious and the shape "
+               "compact (not one long column of many steps, not far wider than tall)?",
+    "mermaid": "Is this the clearest diagram for it, with short quoted labels and nothing overlapping? A flowchart or "
+               "pipeline is usually clearer as a ```diagram block (then reply with that); otherwise simplify it.",
 }
 
 
 def polish_instruction(lang: str, tier: str = "rich") -> str:
-    """For POST /api/blocks/polish: the model sees a picture of how its block was drawn and improves it."""
+    """For POST /api/blocks/polish: the model sees a picture of how its block was drawn and edits it for clarity."""
     f = get(lang)
     t = ((f or {}).get("tiers") or {}).get(tier) or {}
     rules = f"{f['when']} {t.get('how', f['how'])}" if f else ""
-    check = POLISH_CHECK.get(lang, "Is it clear, correct, well proportioned and readable, with nothing clipped or "
-                                   "overlapping?")
-    return ("The picture shows how the app drew a ```" + lang + " block you wrote (BLOCK, below). Look at the picture "
-            "the way a demanding designer and a careful scientist would, and make it excellent. " + check + " Keep every "
-            "number, name and fact that is in the block (never invent data); improve the form, structure, labels and "
-            "emphasis. Reply with ONLY the improved block, one fenced ```" + lang + " block, nothing before or after it."
-            + (f"\nWhat this block is: {rules}" if rules else ""))
+    check = POLISH_CHECK.get(lang, "Is it clear, correct and readable, with nothing clipped, crowded or overlapping?")
+    return ("The picture shows how the app drew a ```" + lang + " block you wrote (BLOCK, below). Edit it the way a "
+            "journal's figure editor would: clarity first, and an improved figure usually has FEWER elements, not more. "
+            + check + " Keep every number, name and fact in the block (never invent or drop data). If it is already "
+            "clear, return it unchanged. Reply with ONLY the block, one fenced ```" + lang + " block, nothing before "
+            "or after it." + (f"\nWhat this block is: {rules}" if rules else ""))
 
 
 # ---------------------------------------------------------------- formats (each feature's own section)
@@ -234,7 +238,8 @@ PAGE_KIT = (
     '<section data-tab="Name"> children, <rb-eq>TeX</rb-eq>, <rb-legend items="a,b">. Helpers: rb.on(p => ...) runs '
     "now and whenever any control changes, with every control's value by name; rb.set('ld', number) shows a value "
     "with an SI prefix; rb.fmt(x, unit); rb.chart(canvas, chartjsConfig) is Chart.js styled to match; "
-    "rb.stage(div, {camera:[x,y,z]}) is a lit Three.js scene with orbit controls ({scene, start(fn(dt, t)), add}); "
+    "rb.stage(div) is a lit Three.js scene with orbit controls ({scene, start(fn(dt, t)), add}) that frames "
+    "your solid objects itself (pass {camera:[x,y,z]} only for a specific view); "
     "rb.line3(points, color), rb.arrow3(dir, origin, len, color); rb.loop(fn(dt, t)) animates; rb.canvas(el) gives a "
     "crisp 2D canvas {ctx, w, h}; rb.color(i) the palette; rb.const has SI constants (kB, e, me, mp, eps0, mu0, c, h). "
     "Also there when used: d3, THREE, Chart, katex, and preact (const {html, render, useState} = preact; htm, no JSX). "

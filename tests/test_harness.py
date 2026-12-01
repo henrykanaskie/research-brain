@@ -121,7 +121,8 @@ def test_polish_shows_the_agent_its_figure_and_goes_through_the_privacy_log(serv
         r = c.post("/api/blocks/polish", json={"lang": "chart", "src": '{"kind": "bar"}', "image": "data:image/png;base64," + PNG})
         assert r.status_code == 200 and r.json()["src"] == POLISHED
         prompt = see.prompts[-1][0]
-        assert '{"kind": "bar"}' in prompt and "picture" in prompt and "never invent data" in prompt
+        assert '{"kind": "bar"}' in prompt and "picture" in prompt and "never invent or drop data" in prompt
+        assert "FEWER elements" in prompt and "unchanged" in prompt  # an editor's pass: clarity, not decoration
         assert see.images[0][0] == "image/png"
         log = c.get("/api/privacy/log?limit=5").json()["entries"]
         assert log[0]["purpose"] == "polish" and log[0]["agent"] == "fake-eyes"

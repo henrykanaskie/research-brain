@@ -520,3 +520,18 @@ def test_diagrams_text_never_collides(page_in, srv):
     answer = _ask(p, "\n\n".join([fence("diagram", CYCLE), fence("diagram", DIAGRAM), fence("chart", SIMPLE_BARS)]) + "\n\nEnd.")
     expect(answer.locator(".md-visual-fig svg")).to_have_count(3)
     assert_text_clear(answer)
+
+
+def test_latex_and_stray_backslashes_in_a_spec_are_read_as_written(page_in, srv):
+    """llama writes LaTeX straight into JSON: "\\alpha" is no JSON escape ("Bad escaped character" before) and
+    "\\beta", "\\frac", "\\theta", "\\nu", "\\rho" are escapes that turned into control characters ("eta", "rac");
+    all keep their backslash now, while a real line break stays a line break."""
+    _put(srv.base, "/api/chats/library", {"messages": []})
+    p = page_in()
+    got = p.evaluate("""() => [
+      RBFigures.parseJSON('{"t": "rate \\\\alpha, \\\\(T_e\\\\) and C:\\\\data"}', 'chart').t,
+      RBFigures.parseJSON('{"t": "\\\\beta \\\\frac{1}{2} \\\\theta \\\\nu \\\\rho"}', 'chart').t,
+      RBFigures.parseJSON('{"t": "two\\\\nlines"}', 'chart').t]""")
+    assert got[0] == "rate \\alpha, \\(T_e\\) and C:\\data", got
+    assert got[1] == "\\beta \\frac{1}{2} \\theta \\nu \\rho", got
+    assert got[2] == "two\nlines", got
