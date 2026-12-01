@@ -28,6 +28,19 @@ def srv(tmp_path_factory):
         yield s
 
 
+
+def _wait(page, expr, timeout=20_000):
+    """page.wait_for_function, by polling page.evaluate: WebKit can stop honouring bypass_csp after a reload, and
+    wait_for_function evaluates its string with eval, which the app's CSP refuses (evaluate is not affected)."""
+    import time as _t
+    end = _t.monotonic() + timeout / 1000
+    while True:
+        if page.evaluate(f"() => !!({expr})"):
+            return
+        if _t.monotonic() > end:
+            raise AssertionError(f"timed out waiting for: {expr}")
+        page.wait_for_timeout(100)
+
 @pytest.fixture(scope="module", params=["chromium", "webkit"])
 def page(request, srv):
     with sync_playwright() as pw:
@@ -38,7 +51,7 @@ def page(request, srv):
         ctx = b.new_context(viewport={"width": 1300, "height": 900}, service_workers="block", bypass_csp=True)  # wait_for_function evaluates strings; CSP is checked in test_csp_e2e.py
         p = ctx.new_page()
         p.goto(srv.base + "/")
-        p.wait_for_function("window.RBFigures && window.__rb && window.__rb.S")
+        _wait(p, "window.RBFigures && window.__rb && window.__rb.S")
         yield p
         b.close()
 
@@ -98,7 +111,7 @@ def test_a_vega_lite_slope_chart_with_an_annotation_draws_before_then_after(page
         page.evaluate("""(spec) => { const S = window.__rb.S; S.chat = [{role: 'user', content: 'q'},
           {role: 'assistant', content: '```chart\\n' + JSON.stringify(spec) + '\\n```'}]; window.__rb.renderChat();
           if (document.querySelector('#chat').hidden) document.querySelector('#btn-chat').click(); }""", s)
-        page.wait_for_function("document.querySelector('#chat-log .rb-chart svg')", timeout=20_000)
+        _wait(page, "document.querySelector('#chat-log .rb-chart svg')", 20_000)
         labels = page.evaluate("""() => [...document.querySelectorAll('#chat-log .rb-chart .role-axis-label text')]
           .map((t) => t.textContent).filter((x) => x === 'Before' || x === 'After')""")
         assert labels[:2] == ["Before", "After"], labels
@@ -150,7 +163,7 @@ def test_a_dense_diagram_is_a_marked_overview_and_text_is_never_tiny(page):
     page.evaluate("""(d) => { const S = window.__rb.S; S.chat = [{role: 'user', content: 'q'},
       {role: 'assistant', content: '```diagram\\n' + JSON.stringify(d) + '\\n```'}]; window.__rb.renderChat();
       if (document.querySelector('#chat').hidden) document.querySelector('#btn-chat').click(); }""", d)
-    page.wait_for_function("document.querySelector('#chat-log .rb-diagram svg')", timeout=20_000)
+    _wait(page, "document.querySelector('#chat-log .rb-diagram svg')", 20_000)
     info = page.evaluate("""() => { const b = document.querySelector('#chat-log .rb-diagram');
       const texts = [...b.querySelectorAll('svg text')].filter((t) => t.getBoundingClientRect().height > 0 && !t.closest('tspan'));
       const sizes = texts.map((t) => parseFloat(getComputedStyle(t).fontSize) * Number(b.dataset.scale));
@@ -174,7 +187,7 @@ def _draw(page, spec):
     page.evaluate("""(spec) => { const S = window.__rb.S; S.chat = [{role: 'user', content: 'q'},
       {role: 'assistant', content: '```chart\\n' + JSON.stringify(spec) + '\\n```'}]; window.__rb.renderChat();
       if (document.querySelector('#chat').hidden) document.querySelector('#btn-chat').click(); }""", spec)
-    page.wait_for_function("document.querySelector('#chat-log .rb-chart svg')", timeout=20_000)
+    _wait(page, "document.querySelector('#chat-log .rb-chart svg')", 20_000)
     page.wait_for_timeout(400)
 
 
