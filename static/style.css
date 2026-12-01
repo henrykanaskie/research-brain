@@ -1241,6 +1241,12 @@ html.win-inactive .win-caption button:not(:hover) { opacity: .45; }
 @media (max-width: 1120px) {  /* room to spare for wider fonts (Linux needed 9px more than a Mac at 940px) */
   html.win-window .tb-group.grow { min-width: 76px; }
 }
+/* narrower still, the AI usage button (static/usage.js) leaves the header to the window buttons: it is in the
+   command palette (AI usage) and Settings › Library settings › AI usage. With it there, Review and Questions
+   showing, the settings button went under minimize at 940px on Linux's wider fonts */
+@media (max-width: 1000px) {
+  html.win-window .tb-usage { display: none; }
+}
 
 /* Ask about topics (app.js chooseChatTopics): a small sheet of checkboxes */
 .tp-sheet { position: fixed; z-index: 80; top: 96px; right: 24px; width: min(340px, calc(100vw - 32px)); padding: 6px 6px 10px; }
