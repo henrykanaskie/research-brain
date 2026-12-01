@@ -15,7 +15,7 @@ jobs:
   # Everything, browser tests included, on Linux.
   pytest:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 35  # the browser tests run in WebKit too (about 16 to 22 minutes in all)
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
