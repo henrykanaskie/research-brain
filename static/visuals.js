@@ -89,7 +89,9 @@
     const red = v('--red', '#BD3A2C', '#EC6A58'), ochre = v('--ochre', '#A8761E', '#D2A24C'), moss = v('--moss', '#5E7A3A', '#94B36B'),
       violet = v('--violet', '#6E5A9A', '#A895D2');
     const font = 'Helvetica, Arial, sans-serif';
-    mm.initialize({ startOnLoad: false, securityLevel: 'strict', theme: 'base', fontFamily: font,
+    // htmlLabels off for every kind (flowchart already had it): an HTML label (in a foreignObject) was measured narrower
+    // than it shows (a class diagram's "+float thrust" cut to "+float thrus"), and files and editors can't draw HTML
+    mm.initialize({ startOnLoad: false, securityLevel: 'strict', theme: 'base', fontFamily: font, htmlLabels: false,
       themeVariables: { fontFamily: font, fontSize: '14px', darkMode: dark, background: sheet,
         // the same palette and tints as the app's own charts and diagrams (static/figures.js), so they look like one family
         primaryColor: dark ? '#203247' : '#EAF0F7', primaryTextColor: ink, primaryBorderColor: dark ? '#82A9D9' : '#3E6FA8', lineColor: ink2,

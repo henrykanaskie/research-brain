@@ -216,6 +216,24 @@
     }
   }
 
+  /** Words split across <tspan>s (mermaid writes "+float" and " thrust" as two) keep the space between them in a
+   *  file: SVG's default whitespace rule drops a space at the start or end of a text piece, and browsers keep it
+   *  anyway but file viewers (rsvg, Inkscape, Word) don't, giving "+floatthrust". Such text is marked to keep its
+   *  spaces, with any run of whitespace in it made one space first (what the default rule would have done). */
+  function keepSpaces(svg) {
+    const XML = 'http://www.w3.org/XML/1998/namespace';
+    for (const t of svg.querySelectorAll('text')) {
+      if (t.getAttributeNS(XML, 'space')) continue;
+      const parts = [...t.querySelectorAll('tspan')].filter((x) => !x.querySelector('tspan'));
+      if (parts.length < 2 || !parts.some((x) => /^\s|\s$/.test(x.textContent))) continue;
+      const walk = document.createTreeWalker(t, NodeFilter.SHOW_TEXT);
+      for (let n = walk.nextNode(); n; n = walk.nextNode()) n.data = n.data.replace(/\s+/g, ' ');
+      // whitespace-only text between pieces (indentation) would now show as a space: dropped
+      for (const n of [...t.childNodes]) if (n.nodeType === 3 && !n.data.trim()) n.remove();
+      t.setAttributeNS(XML, 'xml:space', 'preserve');
+    }
+  }
+
   function standalone(input, opts = {}) {
     const svg = toElement(input);
     const { host, root } = sandbox();
@@ -231,6 +249,7 @@
       labelsToText(svg);
       inlineStyles(svg);
       uniqueIds(svg);
+      keepSpaces(svg);
       for (const a of ['class', 'role', 'aria-roledescription', 'aria-labelledby', 'aria-describedby']) svg.removeAttribute(a);
       svg.setAttribute('xmlns', SVGNS);
       if (svg.querySelector('[*|href]')) svg.setAttribute('xmlns:xlink', XLINK);

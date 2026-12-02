@@ -550,9 +550,27 @@
     if (st.hideTitle) { delete s.title; delete s.subtitle; }
     return s;
   }
+  /** A font stack mermaid keeps in an init directive. Its directive sanitizer blanks a theme value with any character
+   *  outside [0-9A-Za-z "#%(),.;], so "Helvetica, Arial, sans-serif" (the hyphen) or "'Times New Roman'" (the quotes)
+   *  was emptied: the drawing then had no font, mermaid measured its labels in the page's font and they showed in the
+   *  answer's (wider), cut short on screen and unlike the saved file. Quotes dropped (an unquoted name of plain words
+   *  is valid CSS), "sans-serif" spelled out as common sans faces (no generic is left without a hyphen), other names
+   *  with a hyphen left out. */
+  const SANS = ['Helvetica Neue', 'Helvetica', 'Arial', 'Liberation Sans', 'Arimo', 'DejaVu Sans', 'Segoe UI', 'Roboto', 'Noto Sans'];
+  function mmFont(css) {
+    const out = [];
+    for (let f of String(css || '').split(',')) {
+      f = f.trim().replace(/^['"]|['"]$/g, '').trim();
+      if (!f) continue;
+      if (/^sans-serif$/i.test(f)) out.push(...SANS);
+      else if (/^[0-9A-Za-z ]+$/.test(f)) out.push(f);
+    }
+    return [...new Set(out)].join(', ') || SANS.join(', ');
+  }
   /** A mermaid block with the style as an init directive (fonts, colours, spacing, curves) and its direction. */
   function mermaidSource(code, st, opts = {}) {
-    const tv = {}, cfg = { theme: 'base', themeVariables: tv, flowchart: {} };
+    // the app's font unless the style says otherwise: a directive's theme starts from mermaid's own (Trebuchet)
+    const tv = { fontFamily: mmFont('Helvetica Neue, Helvetica, Arial, sans-serif') }, cfg = { theme: 'base', themeVariables: tv, flowchart: {}, htmlLabels: false };
     if (st.anatomy) {
       // the scientific anatomy (static/figures.js SCI): white boxes with one thin dark outline, square corners,
       // straight connectors, plain edge labels, no tints; light or dark as drawn
@@ -560,7 +578,7 @@
       Object.assign(tv, { primaryColor: box, mainBkg: box, secondaryColor: box, tertiaryColor: box, primaryBorderColor: line, nodeBorder: line,
         lineColor: line, clusterBkg: st.anatomy === 'paper' ? box : band, clusterBorder: st.anatomy === 'paper' ? (dk ? '#6B7177' : '#9A9FA4') : band,
         edgeLabelBackground: box, actorBkg: box, actorBorder: line, signalColor: line, noteBkgColor: band, noteBorderColor: line,
-        fontFamily: 'Helvetica Neue, Helvetica, Arial, sans-serif' });
+        fontFamily: mmFont('Helvetica Neue, Helvetica, Arial, sans-serif') });
       cfg.flowchart.curve = 'linear';
       cfg.themeCSS = '.node rect,.node polygon,.node circle,.node path,rect.actor,.note,.cluster rect{stroke-width:1px!important}'
         + '.node rect,.cluster rect,rect.actor,.note{rx:0!important;ry:0!important}'
@@ -569,7 +587,7 @@
         + 'svg *{filter:none!important}';
     }
     const font = fontCss(st);
-    if (font) { tv.fontFamily = font; cfg.fontFamily = font; }
+    if (font) { tv.fontFamily = mmFont(font); cfg.fontFamily = font; }
     if (st.fk) tv.fontSize = Math.round(14 * st.fk) + 'px';
     const cat = st.palette || (st.colors && st.colors['*']) ? paletteOf(st, { cat: [] }) : null;
     if (cat && cat.length) {

@@ -85,7 +85,7 @@ def _node(script: str) -> str:
     node = shutil.which("node")
     if not node:
         pytest.skip("no node to run the page's converter")
-    return subprocess.run([node, "-e", script], capture_output=True, text=True, timeout=60, check=True).stdout
+    return subprocess.run([node, "-e", script], capture_output=True, text=True, encoding="utf-8", timeout=60, check=True).stdout
 
 
 def test_the_page_and_the_server_convert_the_same_way():

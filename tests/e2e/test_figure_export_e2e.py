@@ -222,10 +222,15 @@ def test_saved_figures_stand_on_their_own_and_every_word_shows(pages, theme):
     assert not problems, json.dumps(problems, indent=1)
 
 
-def test_a_saved_mermaid_drawing_or_diagram_looks_like_the_one_on_screen(pages):
-    """In the light theme, on screen and saved, side by side: the same drawing (not laid out again, not restyled)."""
-    pytest.importorskip("PIL")
-    page, blank = pages
+def _paper(im):
+    """The drawing on white: the chat's paper tint behind a transparent drawing (and near-white pixels) made white,
+    so a comparison with the saved file (white) measures the drawing, not the page under it."""
+    bg = im.getpixel((1, 1))
+    return im.point(lambda v: 255 if v >= min(bg, 250) - 3 else v)
+
+
+def _same_drawing(page, blank, font_css=""):
+    """Mermaid drawings and diagrams that look different saved than on screen (light theme): {id: why}."""
     cases = [c for c in CASES if c["lang"] in ("mermaid", "diagram")]
     far = {}
     for k in range(0, len(cases), 8):
@@ -243,11 +248,23 @@ def test_a_saved_mermaid_drawing_or_diagram_looks_like_the_one_on_screen(pages):
             fig.scroll_into_view_if_needed()
             screen = _png(fig.screenshot())
             svg = _save_svg(page, box)
-            blank.set_content(f"<html><body style='margin:0;background:#fff'>{svg}</body></html>")
+            head = f"<style>{font_css}</style>" if font_css else ""
+            blank.set_content(f"<html><head>{head}</head><body style='margin:0;background:#fff'>{svg}</body></html>")
+            if font_css:
+                blank.evaluate("() => document.fonts.ready.then(() => true)")
             saved = _png(blank.locator("svg").first.screenshot())
             ra, rb = screen.width / screen.height, saved.width / saved.height
+            d = _diff(_paper(screen), _paper(saved))
             if abs(ra - rb) / ra > 0.12:
                 far[c["id"]] = f"proportions {ra:.2f} on screen, {rb:.2f} saved"
-            elif _diff(screen, saved) > 14:
-                far[c["id"]] = f"looks different (mean difference {_diff(screen, saved):.1f})"
+            elif d > 12:
+                far[c["id"]] = f"looks different (mean difference {d:.1f})"
+    return far
+
+
+def test_a_saved_mermaid_drawing_or_diagram_looks_like_the_one_on_screen(pages):
+    """In the light theme, on screen and saved, side by side: the same drawing (not laid out again, not restyled)."""
+    pytest.importorskip("PIL")
+    page, blank = pages
+    far = _same_drawing(page, blank)
     assert not far, json.dumps(far, indent=1)
