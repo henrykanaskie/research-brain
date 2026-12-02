@@ -265,8 +265,17 @@
     // fitted in the observer's own callback (after layout, before paint): waiting a frame showed one frame of the old
     // fit at the new width, and on a busy machine longer (labels drawn over icons)
     new ResizeObserver((ents) => { const w = Math.round(ents[ents.length - 1].contentRect.width); if (w !== lastW) { lastW = w; if (raf) { cancelAnimationFrame(raf); raf = 0; } fit(); } }).observe(bar);
-    new MutationObserver((recs) => { if (recs.some((r) => r.type !== 'attributes' || !r.target.closest('.cmp-pop'))) later(); })
+    // a control came or went or changed its text: fit now, in the observer's callback (before the frame is drawn);
+    // waiting a frame drew one frame of the old fit, web search's globe over the mode button when General was picked
+    new MutationObserver((recs) => { if (recs.some((r) => r.type !== 'attributes' || !r.target.closest('.cmp-pop'))) { if (raf) { cancelAnimationFrame(raf); raf = 0; } fit(); } })
       .observe(bar, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ['hidden'] });
     later();
+    // a web font that arrives after the first fit widens the labels without changing the bar's width or its
+    // contents, so nothing above refits: do it when fonts finish loading (a fresh Linux WebKit drew "General",
+    // web search and Make over the mode button at 320 px, fitted with the fallback font)
+    if (document.fonts) {
+      document.fonts.ready.then(later).catch(() => {});
+      if (document.fonts.addEventListener) document.fonts.addEventListener('loadingdone', later);
+    }
   }
 })();

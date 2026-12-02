@@ -232,7 +232,9 @@ def _fitted(page, timeout=10000):
     time: on a busy machine a fixed wait could look before the refit."""
     page.wait_for_function("(() => { const b = document.querySelector('#chat-form .cmp-bar');"
                            " return b && b.dataset.fitW === String(b.clientWidth); })()", timeout=timeout)
-    page.wait_for_timeout(30)
+    # and two frames: a scope switch at the same width shows or hides a control in the next frame (static/chatscope.js
+    # paints in a requestAnimationFrame), and the bar refits then; fitW alone was already right and let a check run early
+    page.evaluate("new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))")
 
 
 # What is actually drawn in the bar: every icon (svg) and every run of text, by its own rendered box (not the
