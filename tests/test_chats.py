@@ -322,3 +322,22 @@ def test_what_was_asked_for_is_kept_with_the_answer(tmp_path):
     from app import chats
     assert chats._clean({"role": "assistant", "content": "x", "intent": "chart"})["intent"] == "chart"
     assert "intent" not in chats._clean({"role": "assistant", "content": "x", "intent": "<script>"})
+
+
+def test_a_dismissed_region_change_stays_dismissed(client, server):
+    """Dismiss (or Apply) on the chat's region changes (static/regionedit.js) is kept with the answer, so after a
+    reload or a restart the card says what you chose instead of proposing the same changes again; anything else in
+    that field is dropped."""
+    from app import chats
+    block = '```rb-regions\n{"changes": [{"op": "move", "ids": ["a"], "to": "Hall thrusters"}]}\n```'
+    msgs = [{"role": "user", "content": "Move it"},
+            {"role": "assistant", "content": "I'd move it.\n\n" + block, "regionEdit": {"state": "dismissed"}}]
+    assert client.put("/api/chats/library", json={"messages": msgs, "title": "Whole library"}).status_code == 200
+    assert client.get("/api/chats/library").json()["messages"][-1]["regionEdit"] == {"state": "dismissed"}
+    applied = {"state": "applied", "token": "20261202-101010-abc123",
+               "rows": [{"op": "move", "to": "Hall thrusters", "papers": [{"id": "a", "title": "A"}]}]}
+    assert chats._clean({"role": "assistant", "content": "x", "regionEdit": applied})["regionEdit"] == applied
+    undone = chats._clean({"role": "assistant", "content": "x", "regionEdit": {"state": "undone", "token": "../x"}})
+    assert undone["regionEdit"] == {"state": "undone"}
+    assert "regionEdit" not in chats._clean({"role": "assistant", "content": "x", "regionEdit": {"state": "<script>"}})
+    assert "regionEdit" not in chats._clean({"role": "assistant", "content": "x", "regionEdit": "dismissed"})

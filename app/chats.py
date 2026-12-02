@@ -78,6 +78,14 @@ def _clean(m: dict) -> dict | None:
         out["intent"] = m["intent"]
     if m.get("make") in ("chart", "diagram", "page", "slides", "python"):  # picked in the composer (static/makepicker.js)
         out["make"] = m["make"]
+    re_ = m.get("regionEdit")  # Apply or Dismiss on its region changes (static/regionedit.js): not proposed again
+    if isinstance(re_, dict) and re_.get("state") in ("applied", "dismissed", "undone"):
+        out["regionEdit"] = {"state": re_["state"]}
+        if isinstance(re_.get("token"), str) and re.fullmatch(r"[0-9-]+-[0-9a-f]{6}", re_["token"]):  # for Undo
+            out["regionEdit"]["token"] = re_["token"]
+        rows = re_.get("rows")  # what was applied, shown as it was
+        if isinstance(rows, list) and all(isinstance(r, dict) for r in rows) and len(json.dumps(rows)) <= 20000:
+            out["regionEdit"]["rows"] = rows[:40]
     if m.get("cut") is True:  # voice mode: you talked over it, so the answer stops there
         out["cut"] = True
     if isinstance(m.get("remembered"), list):  # what the answer saved to Memory › About you

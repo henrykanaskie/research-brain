@@ -71,3 +71,51 @@ def test_the_chat_proposes_region_changes_and_you_apply_and_undo_them(ctx, serve
     # copying the answer copies the words, not the JSON
     assert "rb-regions" not in page.evaluate("window.__rbRegionEdit.strip(window.__rb.S.chat[window.__rb.S.chat.length - 1].content)")
     assert not page.errors
+
+
+def test_dismissed_region_changes_stay_dismissed_after_a_reload(ctx, server):
+    """Dismiss is remembered: after a reload (or a restart) the card says "Not applied." instead of proposing the
+    same changes again, and the next question tells the AI they were turned down, so it doesn't propose them again."""
+    clear_vault(server)
+    kr = [api(server, "POST", "/api/notes", {"type": "paper", "title": f"Krypton collisional radiative model {i}",
+                                             "abstract": "collisional radiative model krypton emission"})["id"] for i in range(3)]
+    api(server, "POST", "/api/topics", {"name": "Krypton spectra", "members": kr})
+    api(server, "DELETE", "/api/chats/library")
+    block = json.dumps({"changes": [{"op": "rename", "region": "Krypton spectra", "to": "Krypton CR spectra"}]})
+
+    page = ctx.new_page()
+    page.errors = []
+    page.on("pageerror", lambda e: page.errors.append(str(e)))
+    page.goto(server["base"] + "/")
+    page.wait_for_function("window.__rb && window.__rb.S.nodes.size >= 3")
+    page.evaluate("localStorage.setItem('rb.chatMode', JSON.stringify('quick'))")
+    page.locator("#btn-chat").click()
+    page.locator("#chat-input").fill(_ask_for(f"I'd rename the region.\n\n```rb-regions\n{block}\n```"))
+    page.keyboard.press("Enter")
+    card = page.locator("#chat-log .msg.assistant").last.locator(".re-card")
+    card.get_by_role("button", name="Dismiss").click(timeout=20_000)
+    expect(card).to_contain_text("Not applied.")
+    # kept with the library: the saved conversation has the choice
+    for _ in range(50):
+        if any((m.get("regionEdit") or {}).get("state") == "dismissed"
+               for m in api(server, "GET", "/api/chats/library")["messages"]):
+            break
+        page.wait_for_timeout(100)
+    else:
+        raise AssertionError("the dismissal wasn't saved with the conversation")
+    page.reload()
+    page.wait_for_function("window.__rb && window.__rb.S.nodes.size >= 3")
+    page.locator("#btn-chat").click()
+    card = page.locator("#chat-log .msg.assistant").last.locator(".re-card")
+    expect(card).to_contain_text("Not applied.", timeout=20_000)
+    expect(card.get_by_role("button", name="Dismiss")).to_have_count(0)
+    names = {t["name"] for t in api(server, "GET", "/api/topics")}
+    assert "Krypton spectra" in names and "Krypton CR spectra" not in names
+    # the AI is told, so a follow-up answer doesn't propose the same changes again
+    with page.expect_request(lambda r: "/api/chat" in r.url and r.method == "POST") as req:
+        page.locator("#chat-input").fill(_ask_for("OK."))
+        page.keyboard.press("Enter")
+    said = [m["content"] for m in req.value.post_data_json["history"] if m["role"] == "assistant"]
+    assert said and "dismissed" in said[0], said
+    expect(page.locator("#chat-log .msg.assistant")).to_have_count(2, timeout=20_000)
+    assert not page.errors
