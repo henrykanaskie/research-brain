@@ -22,6 +22,16 @@ mk 512 1.45 icon-maskable-512.png
 mk 180 1.9 apple-touch-icon.png
 rm -f /tmp/rb-icon.svg
 
+# The browser tab icon's PNG fallback, for browsers that ignore SVG favicons (Safari): the mark in dark ink on a
+# transparent ground. Chrome, Firefox and Edge use static/favicon.svg, which turns white on a dark browser theme.
+cat > /tmp/rb-fav.svg <<SVG
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 -3 40 40" width="32" height="32" fill="none" stroke="#15181B" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+$inner
+</svg>
+SVG
+rsvg-convert -w 32 -h 32 /tmp/rb-fav.svg -o static/icons/favicon-32.png
+rm -f /tmp/rb-fav.svg
+
 # The browser extension's icons (extension/icons/): the same mark on the same ground, in a rounded square
 # like the Mac app icon. Small toolbar sizes get thicker lines (x$4) so the brain still reads at 16 px.
 mkext() {  # size scale file stroke-multiplier

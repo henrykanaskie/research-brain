@@ -232,7 +232,7 @@ def select(paths: list[str], new: set[str], m: dict, base: str = "HEAD") -> tupl
             continue
         if p in new:  # a new file is reached through the files that load or import it
             stem = Path(p).stem
-            users = [f for f in files if f != p and stem in (ROOT / f).read_text(encoding="utf-8", errors="ignore")] \
+            users = [f for f in files if f != p and (ROOT / f).is_file() and stem in (ROOT / f).read_text(encoding="utf-8", errors="ignore")] \
                 if (ROOT / p).suffix in (".js", ".py", ".css") else []
             ts = {t for u in users for t in files[u]} | referencing(p)
             if ts:

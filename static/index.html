@@ -13,7 +13,10 @@
     // apply saved theme before first paint
     try { var t = JSON.parse(localStorage.getItem('rb.theme')); if (t === 'light' || t === 'dark') document.documentElement.dataset.theme = t; } catch (e) {}
   </script>
-  <link rel="icon" type="image/svg+xml" href="/static/brain.svg">
+  <!-- tab icon: the PNG for Safari, the SVG (white on a dark browser theme) for the rest; favicon.js follows the app theme -->
+  <link rel="icon" type="image/png" sizes="32x32" href="/static/icons/favicon-32.png">
+  <link rel="icon" type="image/svg+xml" href="/static/favicon.svg">
+  <script defer src="/static/favicon.js"></script>
   <link rel="manifest" href="/manifest.webmanifest">
   <link rel="apple-touch-icon" href="/static/icons/apple-touch-icon.png">
   <link rel="stylesheet" href="/static/vendor/fonts/fonts.css">
