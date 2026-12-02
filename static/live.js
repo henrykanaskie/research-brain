@@ -50,28 +50,32 @@
   }
 
   function connect() {
-    try { es = new EventSource('/api/events'); } catch { return; }
-    es.addEventListener('hello', () => { retryMs = 2000; });
-    es.addEventListener('server-stopped', () => stopped());
+    // the browser's one live stream, shared by all its research brain tabs (static/rbevents.js); a stream of this
+    // tab's own only where that isn't loaded
+    const shared = window.RBEvents || null;
+    if (!shared) { try { es = new EventSource('/api/events'); } catch { return; } }
+    const on = shared ? shared.on : (type, fn) => es.addEventListener(type, fn);
+    on('hello', () => { retryMs = 2000; });
+    on('server-stopped', () => stopped());
     // a Find papers search finished (app/finder_api.py): static/finder.js tells you to come back
-    es.addEventListener('finder-done', (e) => {
+    on('finder-done', (e) => {
       let data = null;
       try { data = JSON.parse(e.data); } catch { return; }
       window.dispatchEvent(new CustomEvent('rb:finder-done', { detail: data }));
     });
     // a citation clicked in a PDF viewer (app/viewers.py): static/viewerlink.js selects that paper on the map
-    es.addEventListener('viewer-select', (e) => {
+    on('viewer-select', (e) => {
       let data = null;
       try { data = JSON.parse(e.data); } catch { return; }
       window.dispatchEvent(new CustomEvent('rb:viewer-select', { detail: data }));
     });
     // a novelty check finished (app/novelty_api.py): static/novelty.js says so
-    es.addEventListener('novelty-done', (e) => {
+    on('novelty-done', (e) => {
       let data = null;
       try { data = JSON.parse(e.data); } catch { return; }
       window.dispatchEvent(new CustomEvent('rb:novelty-done', { detail: data }));
     });
-    es.addEventListener('notes-changed', (e) => {
+    on('notes-changed', (e) => {
       let data = null;
       try { data = JSON.parse(e.data); } catch { return; }
       (data.ids || []).forEach((i) => pending.add(i));
@@ -81,6 +85,7 @@
       clearTimeout(refreshT);
       refreshT = setTimeout(flush, 150);
     });
+    if (shared) return;
     es.onerror = () => {
       // the browser retries on its own while CONNECTING; if it gave up (CLOSED), reconnect with backoff
       if (es && es.readyState === EventSource.CLOSED) {
@@ -227,6 +232,7 @@
   }
   function stopped() {
     if (es) { es.close(); es = null; }
+    if (window.RBEvents) window.RBEvents.close();  // this tab stops listening; the browser's other tabs carry on
     // stopping to update (static/updates.js): stay open, it says what's happening and reloads when it's back
     if (window.__rbUpdating) return;
     if (appKind === '1') window.close();  // the Mac and Windows windows are closed by app/macwindow.py and app/winwindow.py

@@ -1555,6 +1555,8 @@ class AgentChoiceIn(BaseModel):
 # `research-brain open` starts the server with RB_IDLE_EXIT (seconds). Every request counts as activity and
 # the app's pages ping /api/heartbeat every minute, so once no research brain window has been open for that
 # long (and no agent search is running) the server stops by itself. Without RB_IDLE_EXIT it never does.
+# A PDF viewer open in your browser counts as a window: it says hello every 8 s (app/viewers.py), so the server
+# stays while one is open, even after the app's own window closed, and stops that long after the last one closed.
 IDLE_EXIT = int(os.environ.get("RB_IDLE_EXIT", "0") or 0)
 _last_seen = [time.monotonic()]
 
@@ -1575,7 +1577,7 @@ def _idle_watch():
     from . import questions as _q
     while True:
         time.sleep(min(15, max(1, IDLE_EXIT / 4)))
-        if time.monotonic() - _last_seen[0] < IDLE_EXIT or _q.AGENT_RUNNING:
+        if time.monotonic() - _last_seen[0] < IDLE_EXIT or _q.AGENT_RUNNING or _viewers_open():
             continue
         print(f"[research_brain] no window open for {IDLE_EXIT}s: stopping (start it again from the app icon)")
         try:
@@ -1589,13 +1591,28 @@ if IDLE_EXIT > 0:
     threading.Thread(target=_idle_watch, daemon=True, name="rb-idle-exit").start()
 
 
+def _viewers_open() -> int:
+    """How many PDF viewer tabs are open in a browser now (they said hello in the last 25 s)."""
+    try:
+        return sum(viewers_mod.registry.papers().values())
+    except Exception:
+        return 0
+
+
 @app.post("/api/quit")
 def api_quit(body: dict):
-    """Stop the server (what Quit on the Dock icon does). A JSON body is required, and the security
-    middleware only lets JSON POSTs through from this app's own pages or non-browser clients on this
-    computer, so another website can't stop it."""
+    """Stop the server (what Quit on the Dock icon, the app menu's Quit and Cmd+Q do). A JSON body is required, and
+    the security middleware only lets JSON POSTs through from this app's own pages or non-browser clients on this
+    computer, so another website can't stop it.
+
+    {"window_closed": true}: the app's own window closed (app/macwindow.py, app/winwindow.py). PDF viewers still open
+    in your browser keep using the server, so it stays (and stops by itself a while after the last one closes,
+    _idle_watch); with none open it stops now, as before."""
     import signal as _signal
 
+    if isinstance(body, dict) and body.get("window_closed") and _viewers_open():
+        _last_seen[0] = time.monotonic()
+        return {"ok": True, "stopping": False, "viewers": _viewers_open()}
     STOPPING[0] = True
 
     def _stop():
@@ -2912,8 +2929,11 @@ def get_pdf(nid: str):
         raise HTTPException(404, "This note has no PDF")
     if store.is_linked(nid) and not store.text_path(nid).exists():  # added unread (no room then): read it now
         _read_linked_later(nid)
+    # Range requests (FileResponse answers them), so the viewer's pdf.js reads the pages it shows first instead of
+    # waiting for the whole file; ETag and no-cache: a reopened paper comes from the browser's cache after a quick
+    # check, and a PDF replaced under the same id is never shown stale
     return FileResponse(p, media_type="application/pdf", content_disposition_type="inline",
-                        filename=f"{nid}.pdf")
+                        filename=f"{nid}.pdf", headers={"Cache-Control": "private, no-cache"})
 
 
 @app.get("/pdf/{nid}/annotated")
@@ -7327,9 +7347,54 @@ def index_page():
     return HTMLResponse(html, headers={"Cache-Control": "no-cache"})
 
 
+def _static_token(rel: str) -> str:
+    """A token for the file /static/<rel> as it is on disk now (its size and modification time), or ""."""
+    try:
+        st = (STATIC / rel).stat()
+    except (OSError, ValueError):
+        return ""
+    return f"{st.st_mtime_ns:x}{st.st_size:x}"
+
+
+_viewer_html: dict = {}
+
+
 @app.get("/viewer/{nid}")
 def viewer_page(nid: str):
-    return FileResponse(STATIC / "viewer.html")
+    # The viewer's scripts and stylesheets carry a token of the file they name (?v=, its size and time), and a URL
+    # with the token of the file as it is now is cached for good (_static_cache below): a viewer opened again loads
+    # them from the browser's cache without asking the server about each one (some 40 requests that queued behind the
+    # browser's few connections to the server). A file that changes gets a new token, so nothing stale is run.
+    # (pdf.js's modules keep their plain URLs: the page imports them by those.)
+    path = STATIC / "viewer.html"
+    st = path.stat()
+    key = (st.st_mtime_ns, st.st_size)
+    if _viewer_html.get("key") != key:
+        html = path.read_text(encoding="utf-8")
+        _viewer_html.update(key=key, html=html)
+    html = _viewer_html["html"]
+
+    def tok(m):
+        rel = m.group(2)
+        if rel.endswith(".mjs"):
+            return m.group(0)
+        t = _static_token(rel)
+        return f'{m.group(1)}/static/{rel}?v={t}"' if t else m.group(0)
+    html = re.sub(r'((?:src|href)=")/static/([^"?#]+)"', tok, html)
+    return HTMLResponse(html, headers={"Cache-Control": "no-cache"})
+
+
+@app.middleware("http")
+async def _static_cache(request: Request, call_next):
+    """/static/<file>?v=<token of that file as it is now> (viewer_page): cached for good. Any other /static URL is
+    checked with the server each time, as before."""
+    response = await call_next(request)
+    path = request.url.path
+    v = request.query_params.get("v")
+    if (v and path.startswith("/static/") and response.status_code in (200, 304)
+            and v == _static_token(path[len("/static/"):])):
+        response.headers["Cache-Control"] = "public, max-age=31536000, immutable"
+    return response
 
 
 app.mount("/static", StaticFiles(directory=STATIC), name="static")

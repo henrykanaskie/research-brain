@@ -12,6 +12,11 @@
   // The main app stores it JSON-encoded ("\"dark\"" or "null"); accept that and a bare value.
   try { let t = localStorage.getItem("rb.theme"); try { t = JSON.parse(t); } catch (e) { } if (t === "light" || t === "dark") document.documentElement.dataset.theme = t; } catch (e) { }
 </script>
+<script>
+  // The note (with its highlights) is asked for now, while the page's scripts load: init() below uses the answer.
+  try { const id = decodeURIComponent(location.pathname.replace(/\/+$/, "").split("/").pop() || ""); if (id && id !== "viewer") window.__rbEarlyNote = fetch("/api/notes/" + encodeURIComponent(id)); } catch (e) { }
+</script>
+<link rel="modulepreload" href="/static/vendor/pdfjs/build/pdf.min.mjs">
 <link rel="stylesheet" href="/static/vendor/fonts/fonts.css">
 <link rel="stylesheet" href="/static/vendor/katex/katex.min.css">
 <script src="/static/usagegate.js"></script>
@@ -38,6 +43,7 @@
 <script defer src="/static/slides.js"></script>
 <script defer src="/static/slidetext.js"></script>
 <script src="/static/commands.js"></script>
+<script src="/static/rbevents.js"></script>
 <script src="/static/viewerlink.js"></script>
 <script defer src="/static/mathcopy.js"></script>
 <script defer src="/static/copytext.js"></script>
@@ -112,6 +118,11 @@ body.side-hidden #side{display:none}
   font:12px var(--sans);color:var(--ink-2);opacity:.7;font-variant-numeric:tabular-nums}
 .page canvas{position:absolute;inset:0;width:100%;height:100%;display:block;filter:var(--page-dim)}
 .page .spin{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;font:13px var(--sans);color:#9AA2AB}
+/* While the PDF opens: a blank page in the paper's colour where page 1 will be, not an empty dark screen */
+.page.opening{width:100%;max-width:1100px;aspect-ratio:612/792;filter:var(--page-dim)}
+.page.opening .spin{animation:opening 1.6s ease-in-out infinite}
+@keyframes opening{0%,100%{opacity:.55}50%{opacity:1}}
+@media (prefers-reduced-motion: reduce){.page.opening .spin{animation:none}}
 .page.flash{animation:pflash 1.2s ease-out}
 @keyframes pflash{0%{outline:2px solid var(--red);outline-offset:3px}100%{outline:2px solid transparent;outline-offset:3px}}
 
@@ -411,7 +422,7 @@ a.cite{color:var(--machine)}
 
 <div id="main">
   <div id="viewer" tabindex="-1">
-    <div id="pages"></div>
+    <div id="pages"><div class="page opening" id="opening"><div class="spin" role="status">Opening…</div></div></div>
     <div id="status"><div class="box"></div></div>
   </div>
   <aside id="side">
@@ -509,6 +520,7 @@ function toast(msg, err = false) {
 }
 function showStatus(title, html, isErr = true) {
   const st = $("#status"); st.style.display = "flex";
+  $("#opening")?.remove();
   st.querySelector(".box").className = "box" + (isErr ? " err" : "");
   st.querySelector(".box").innerHTML = `<h3>${esc(title)}</h3>${html}`;
 }
@@ -531,7 +543,9 @@ function math(el) {
   }
 }
 async function api(path, opts = {}) {
-  const r = await netFetch(path, { headers: { "Content-Type": "application/json" }, ...opts });
+  return answer(await netFetch(path, { headers: { "Content-Type": "application/json" }, ...opts }));
+}
+async function answer(r) {
   let data = null; try { data = await r.json(); } catch { }
   if (!r.ok) { const e = new Error((data && data.detail) || `HTTP ${r.status}`); e.status = r.status; throw e; }
   return data;
@@ -542,7 +556,8 @@ async function init() {
   $("#backLink").href = `/#note=${encodeURIComponent(ID)}`;
   if (!ID || ID === "viewer") { showStatus("No note id", "<p>Open the viewer as <code>/viewer/&lt;note-id&gt;</code>.</p>"); return; }
 
-  const notePromise = api(`/api/notes/${encodeURIComponent(ID)}`).catch((e) => e);
+  // the note (started in <head>), pdf.js and the PDF itself load at the same time
+  const notePromise = (window.__rbEarlyNote ? window.__rbEarlyNote.then(answer, () => { throw offlineErr(); }) : api(`/api/notes/${encodeURIComponent(ID)}`)).catch((e) => e);
   let lib;
   try {
     lib = await import(`${PDFJS}/build/pdf.min.mjs`);
@@ -554,8 +569,19 @@ async function init() {
     showStatus("Couldn't load the PDF renderer", `<p>PDF.js ${PDFJS_VER} should load from <code>static/vendor/pdfjs/</code>, but it didn't. Close research brain and open it again, then reload this page (Ctrl+Shift+R, or Cmd+Shift+R on a Mac).</p><p class="why">Browser said: ${why}</p>`);
   }
 
+  let loading = null;
+  if (lib) {
+    loading = lib.getDocument({
+      url: `/pdf/${encodeURIComponent(ID)}`,
+      cMapUrl: `${PDFJS}/cmaps/`, cMapPacked: true,
+      standardFontDataUrl: `${PDFJS}/standard_fonts/`,
+      isEvalSupported: false, // never compile font code with eval (the CSP forbids it too)
+    });
+    loading.promise.catch(() => { });  // looked at below (a note without a PDF never waits for it)
+  }
   const note = await notePromise;
   if (note instanceof Error) {
+    if (loading) loading.destroy();
     $("#title").textContent = ID; $("#pTitle").textContent = ID;
     renderFrags();
     if (note.status === 404) showStatus("Note not found", `<p>No note with id <code>${esc(ID)}</code>.</p><p><a href="/">Back to the graph</a></p>`);
@@ -580,14 +606,9 @@ async function init() {
   sortFrags(); renderFrags();
   if (!lib) return;
 
-  if (note.has_pdf === false) { noPdf(); return; }
+  if (note.has_pdf === false) { loading.destroy(); noPdf(); return; }
   try {
-    S.pdf = await lib.getDocument({
-      url: `/pdf/${encodeURIComponent(ID)}`,
-      cMapUrl: `${PDFJS}/cmaps/`, cMapPacked: true,
-      standardFontDataUrl: `${PDFJS}/standard_fonts/`,
-      isEvalSupported: false, // never compile font code with eval (the CSP forbids it too)
-    }).promise;
+    S.pdf = await loading.promise;
   } catch (e) {
     console.error(e);
     if (e && (e.name === "MissingPDFException" || e.status === 404 || /404|Missing PDF/i.test(e.message))) noPdf();
@@ -609,6 +630,7 @@ async function setupPages() {
   const p1 = await S.pdf.getPage(1);
   const v1 = p1.getViewport({ scale: 1 });
   S.baseW = v1.width;
+  $("#opening")?.remove();
   for (let i = 1; i <= n; i++) {
     const div = document.createElement("div");
     div.className = "page"; div.dataset.page = i; div.dataset.label = String(i);
