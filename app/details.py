@@ -18,10 +18,12 @@ A title the AI finds that continues the one the paper has (it was cut off) repla
 typed yourself are never changed (a title only changes when it looks broken or cut short), and private papers are
 never sent.
 
-Papers are checked after an import, and every paper in the library that looks wrong is checked once a little after
-the app starts (papers added before these checks existed too). What was checked is kept in state/details-checked.json
-by each paper's title and authors, so a paper is asked about again only when they change, or when the AI it needed
-wasn't there.
+Papers are checked after an import you start in the app (the AI step included, logged as "paper details"), and
+every paper in the library that looks wrong is checked once a little after the app starts (papers added before these
+checks existed too). That startup check, and papers a linked folder picks up by itself, use no AI: only the PDF's
+own details and the DOI. Research brain left alone never uses your AI plan; Check details (one paper, or every paper)
+asks the AI for the rest. What was checked is kept in state/details-checked.json by each paper's title and authors,
+so a paper is looked at again only when they change, or when the AI it needed wasn't there.
 
     suspect(note) -> [reasons]          what looks wrong ([] = nothing)
     check(nid) -> {changed, fields, reasons, skipped}
@@ -31,6 +33,7 @@ wasn't there.
 from __future__ import annotations
 
 import json
+import os
 import re
 import threading
 import unicodedata
@@ -350,38 +353,57 @@ def _remember(nid: str) -> None:
         fsio.replace(tmp, p)
 
 
-def check_quietly(nid: str) -> None:
+def check_quietly(nid: str, ai: bool = True) -> None:
     """In the background (after an import, or the check of the whole library after the app starts): a paper whose
-    details look wrong is checked. The PDF's own details and the DOI always; the AI only when one is set up and
-    signed in (never started for this), and never for a private paper. A paper is remembered as checked unless it
-    still needed an AI that wasn't there."""
+    details look wrong is checked. The PDF's own details and the DOI always; the AI only when `ai` (an import you
+    started, or Check details), when one is set up and signed in (never started for this), and never for a private
+    paper. A paper is remembered as checked unless it still needed an AI that wasn't there."""
     try:
         n = ctx.store.get(nid)
         if not suspect(n):
             return
-        ai_ok = ctx.ready is None or ctx.ready()
+        ai_ok = ai and (ctx.ready is None or ctx.ready())
         r = check(nid, use_ai=ai_ok)
-        if ai_ok or not suspect(ctx.store.get(nid)) or r.get("skipped"):
+        # checked without the AI on purpose (the startup check): remembered, so it isn't looked at every start
+        if ai_ok or not ai or not suspect(ctx.store.get(nid)) or r.get("skipped"):
             _remember(nid)
     except Exception as e:  # never in the way of an import
         print(f"[research_brain] details check skipped for {nid}: {e!r}")
 
 
-def check_library(delay: float = 0) -> dict:
+def check_library(delay: float = 0, ai: bool = False) -> dict:
     """Every paper that looks wrong and hasn't been checked as it is now, queued (one at a time)."""
     seen = _checked()
     todo = [n["id"] for n in ctx.store.all() if suspect(n) and seen.get(n["id"]) != _sig(n)]
     for nid in todo:
-        later(nid, delay=delay)
+        later(nid, delay=delay, ai=ai)
     return {"queued": len(todo)}
 
 
 # one paper at a time, in the background: a folder of 200 PDFs doesn't start 200 AI calls at once. A paper waits
 # DELAY seconds first, so the lookup by identifier (app/metadata.py, also in the background) has had its turn.
 DELAY = 25.0
-_queue: list[tuple[float, str]] = []
+_queue: list[tuple[float, str, bool]] = []  # (when, paper id, may the AI read its pages)
 _cv = threading.Condition()
 _worker = None
+_quiet = threading.local()
+
+
+class no_ai:
+    """Imports in this block that you didn't start (a linked folder's background check) queue their papers'
+    details check without the AI step: research brain uses your AI plan only for something you did."""
+
+    def __enter__(self):
+        _quiet.n = getattr(_quiet, "n", 0) + 1
+        return self
+
+    def __exit__(self, *exc):
+        _quiet.n -= 1
+        return False
+
+
+def _ai_allowed_here() -> bool:
+    return getattr(_quiet, "n", 0) == 0
 
 
 def auto() -> bool:
@@ -390,15 +412,20 @@ def auto() -> bool:
     return os.environ.get("RB_DETAILS_AUTO", "1") != "0"
 
 
-def later(nid: str, delay: float | None = None) -> None:
+def later(nid: str, delay: float | None = None, ai: bool | None = None) -> None:
+    """Queue one paper's check. ai: may the AI read its first pages (default: yes, unless inside no_ai())."""
     global _worker
     import time
     if not auto():
         return
+    ai = _ai_allowed_here() if ai is None else bool(ai)
     with _cv:
-        if any(q[1] == nid for q in _queue):
-            return
-        _queue.append((time.monotonic() + (DELAY if delay is None else delay), nid))
+        for i, q in enumerate(_queue):
+            if q[1] == nid:
+                if ai and not q[2]:  # you asked for it now: the AI step too
+                    _queue[i] = (q[0], nid, True)
+                return
+        _queue.append((time.monotonic() + (DELAY if delay is None else delay), nid, ai))
         _cv.notify()
         if _worker is None or not _worker.is_alive():
             _worker = threading.Thread(target=_work, daemon=True, name="rb-details")
@@ -413,23 +440,24 @@ def _work() -> None:
                 if not _cv.wait(timeout=300):
                     return
             _queue.sort()
-            at, nid = _queue[0]
+            at, nid, ai = _queue[0]
             wait = at - time.monotonic()
             if wait > 0:
                 _cv.wait(timeout=wait)
                 continue
             _queue.pop(0)
-        check_quietly(nid)
+        check_quietly(nid, ai=ai)
 
 
 def check_all() -> dict:
     todo = [n["id"] for n in ctx.store.all() if suspect(n)]
     for nid in todo:
-        later(nid, delay=0)
+        later(nid, delay=0, ai=True)  # you pressed it: the AI reads the pages where it's needed
     return {"queued": len(todo)}
 
 
-STARTUP_DELAY = 90.0  # after the app starts: the window, the index and the lookups go first
+# after the app starts: the window, the index and the lookups go first
+STARTUP_DELAY = float(os.environ.get("RB_DETAILS_STARTUP_DELAY", "90"))
 
 
 def install(app, *, store, ask, may_send, refresh, publish=None, ready=None):
@@ -437,7 +465,8 @@ def install(app, *, store, ask, may_send, refresh, publish=None, ready=None):
     if auto():  # the papers already in the library, once each (state/details-checked.json)
         def _start():
             try:
-                print(f"[research_brain] details: {check_library(delay=0)['queued']} papers to check")
+                # no AI: nobody asked for anything yet (the PDF's own details and the DOI only)
+                print(f"[research_brain] details: {check_library(delay=0, ai=False)['queued']} papers to check")
             except Exception as e:
                 print(f"[research_brain] details: library check didn't start: {e!r}")
         t = threading.Timer(STARTUP_DELAY, _start)

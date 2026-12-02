@@ -193,7 +193,9 @@ def _publish(ids: list[str]) -> None:
 
 
 # ---------------------------------------------------------------- the job: add new PDFs, follow moved ones
-def start(fid: str) -> dict:
+def start(fid: str, auto: bool = False) -> dict:
+    """auto: the app's own check (every CHECK_EVERY seconds), not one you started: the papers it adds get no AI
+    (app/details.py no_ai), so research brain left alone never uses your AI plan."""
     with _lock:
         jid = _running.get(fid)
         if jid and _jobs.get(jid, {}).get("state") in ("running", "paused"):
@@ -205,8 +207,14 @@ def start(fid: str) -> dict:
                "read": 0, "failed": [], "current": "", "message": "", "started": time.time(), "paused_s": 0.0}
         _jobs[jid] = job
         _running[fid] = jid
-    threading.Thread(target=_run, args=(job,), daemon=True, name=f"rb-linked-{jid}").start()
+    threading.Thread(target=_run_quiet if auto else _run, args=(job,), daemon=True, name=f"rb-linked-{jid}").start()
     return job
+
+
+def _run_quiet(job: dict) -> None:
+    from . import details
+    with details.no_ai():
+        _run(job)
 
 
 def _run(job: dict) -> None:
@@ -345,7 +353,7 @@ def _keep_up() -> None:
     while True:
         try:
             for f in ctx.store.links.folders():
-                start(f["id"])
+                start(f["id"], auto=True)
         except Exception:
             traceback.print_exc()
         time.sleep(CHECK_EVERY)

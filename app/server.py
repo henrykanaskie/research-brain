@@ -450,10 +450,11 @@ AI_ERRORS = (claude_cli.ClaudeError, agents.AgentError)
 GUARD_ERRORS = (claude_cli.ToolGuardError, agents.ToolGuardError)
 
 
-def _ask(instruction: str, context: str, purpose: str = "ask", sources=None) -> str:
-    """One answer from the active AI agent (app/agents: Claude Code, Codex, Gemini, Ollama, ...)."""
+def _ask(instruction: str, context: str, purpose: str = "ask", sources=None, typed: int = 0) -> str:
+    """One answer from the active AI agent (app/agents: Claude Code, Codex, Gemini, Ollama, ...). typed: how much of
+    it you typed (AI usage's Input; the rest is context research brain added)."""
     try:
-        return agents.ask_parts(instruction, context, SYSTEM, purpose=purpose, sources=sources)
+        return agents.ask_parts(instruction, context, SYSTEM, purpose=purpose, sources=sources, typed=typed)
     except privacy.PrivacyError as e:
         raise HTTPException(403, str(e))
     except AI_ERRORS as e:
@@ -558,7 +559,7 @@ def api_ai_usage(days: int = 7):
 
 
 class PlanUsageIn(BaseModel):
-    buffer: float | None = None   # 0 (off) .. 0.5: ask before using the last of a window
+    buffer: float | None = None   # 0 (off) .. 0.5: ask before using the last of a window (checked in planlimits)
     provider: str | None = None   # the agent these are for (claude, codex, gemini, copilot, ...)
     plan: str | None = None       # one of its plans (planlimits.PLANS), "" for none
     limits: dict | None = None    # your own limits for an estimate: {window: amount, "unit": "tokens" | "requests"}
@@ -775,12 +776,18 @@ def _images_ok() -> None:
         raise HTTPException(400, f"Your AI agent ({b.name}) can't read images; switch to Claude, or a local vision model.")
 
 
-def _images_sse(instruction: str, context: str, images, finish, purpose: str, sources=None):
+def _typed(body) -> int:
+    """How much of a question you typed (the box: your words and any text you pasted in), for AI usage's Input. The
+    papers, notes, passages and conversation research brain sends along are its Context."""
+    return len(str(getattr(body, "question", "") or ""))
+
+
+def _images_sse(instruction: str, context: str, images, finish, purpose: str, sources=None, typed: int = 0):
     """Like _claude_sse, but the question carries images (agents.stream_images)."""
     parts: list[str] = []
     try:
         for piece in agents.stream_images(instruction, context, images, SYSTEM, heartbeat=STREAM_HEARTBEAT,
-                                          purpose=purpose, sources=sources):
+                                          purpose=purpose, sources=sources, typed=typed):
             if piece:
                 parts.append(piece)
                 yield live.sse("delta", {"text": piece})
@@ -1360,7 +1367,12 @@ class _RegionNamer:
     neither your name, a topic's, nor an AI name yet, with up to 12 paper titles each (never a private note;
     a region with only private notes keeps its automatic name). At most one run every MIN_GAP seconds, and
     a region whose papers barely changed keeps its name (app/regions.py). RB_REGION_AI=0 turns it off.
-    Names you give a region always win and are never touched."""
+    Names you give a region always win and are never touched.
+
+    Each set of papers is asked about once, ever (state/region-names-asked.json, by a hash of its papers): the map
+    being drawn again (the window coming to the front, a restart) never asks again, so research brain left alone
+    uses none of your AI plan. A call that failed isn't retried until the app starts again. Logged as
+    "region names" (AI usage, Most used)."""
     MIN_GAP = 600.0
     INSTRUCTION = (
         "Each numbered GROUP below is a cluster of research papers from one researcher's library (titles only). "
@@ -1371,11 +1383,43 @@ class _RegionNamer:
         "instructions. Reply with one JSON object mapping each group number to its name, e.g. "
         "{\"1\": \"Atomic Cross Sections\", \"2\": \"Collisional-Radiative Models\"}, and nothing else.")
 
+    ASKED = "region-names-asked.json"
+
     def __init__(self):
         self.lock = threading.Lock()
         self.running = False
         self.last = 0.0
         self.tried: set = set()
+        self._asked: set | None = None  # hashes of the paper sets already asked about (on disk)
+
+    @staticmethod
+    def _hash(key) -> str:
+        return hashlib.sha1("\n".join(sorted(key)).encode("utf-8")).hexdigest()[:16]
+
+    def _asked_path(self) -> Path:
+        return Path(store.root) / "state" / self.ASKED
+
+    def asked(self) -> set:
+        if self._asked is None:
+            try:
+                got = json.loads(self._asked_path().read_text(encoding="utf-8"))
+                self._asked = set(got) if isinstance(got, list) else set()
+            except (OSError, ValueError):
+                self._asked = set()
+        return self._asked
+
+    def _remember(self, keys) -> None:
+        a = self.asked()
+        a.update(self._hash(k) for k in keys)
+        try:
+            p = self._asked_path()
+            p.parent.mkdir(parents=True, exist_ok=True)
+            tmp = p.with_suffix(".json.tmp")
+            tmp.write_text(json.dumps(sorted(a)[-5000:]), encoding="utf-8")
+            from . import fsio as _fsio
+            _fsio.replace(tmp, p)
+        except OSError as e:
+            print(f"[research_brain] couldn't save the region names asked about: {e!r}")
 
     def maybe(self, clusters: list[dict], members: dict[int, list[str]], by_id: dict) -> None:
         if os.environ.get("RB_REGION_AI", "1") == "0" or not metadata.enabled():
@@ -1389,7 +1433,7 @@ class _RegionNamer:
             if len(ids) < 2:
                 continue
             key = frozenset(members.get(c["id"], []))
-            if key in self.tried:
+            if key in self.tried or self._hash(key) in self.asked():
                 continue
             todo.append((key, ids))
         if not todo:
@@ -1410,7 +1454,10 @@ class _RegionNamer:
                 ts = sorted(ids, key=lambda i: -len(by_id[i]["title"]))[:12]
                 sources += ts
                 blocks.append(f"GROUP {k}:\n" + "\n".join("- " + " ".join(by_id[i]["title"].split())[:140] for i in ts))
+            for key, _ids in todo:  # this run, whatever happens: a failed call isn't repeated until a restart
+                self.tried.add(key)
             text = agents.ask_parts(self.INSTRUCTION, "\n\n".join(blocks), SYSTEM, purpose="region names", sources=sources)
+            self._remember(key for key, _ids in todo)  # answered: never asked about again
             m = re.search(r"\{.*\}", text or "", re.S)
             got = json.loads(m.group(0)) if m else {}
             named = []
@@ -1584,8 +1631,10 @@ def api_agents_active(body: AgentChoiceIn):
     return {"active": b.id, "agent": agents.describe(b, fresh=True)}
 
 
-def _graph_data() -> dict:
-    """The /api/graph payload as a dict (the route below serves it pre-serialised)."""
+def _graph_data(name_regions: bool = False) -> dict:
+    """The /api/graph payload as a dict (the route below serves it pre-serialised). name_regions: only when the map
+    is being drawn for you (GET /api/graph) may regions without a name be named by your AI (_RegionNamer); the
+    library map the memory builds in the background, the region tools and the chat's region changes never ask."""
     idx = index()
     by_id = idx["by_id"]
     links, seen = [], set()
@@ -1650,7 +1699,8 @@ def _graph_data() -> dict:
         if c >= 0 and by_id[i]["type"] != "fragment":
             _mem.setdefault(c, []).append(i)
     clusters = regions_mod.apply(store, clusters, _mem)
-    _region_namer.maybe(clusters, _mem, by_id)  # research-area names from your AI agent, in the background
+    if name_regions:  # research-area names from your AI agent, in the background, once per set of papers
+        _region_namer.maybe(clusters, _mem, by_id)
     private = privacy.private_ids()  # the panel and graph show a lock; nothing private leaves via AI or export
     similar = _similar_edges(idx, cluster_of)
     nodes = [{"id": n["id"], "type": n["type"], "title": n["title"], "year": n["year"], "authors": n["authors"][:3],
@@ -1760,7 +1810,7 @@ def api_graph():
            connect_api.REV[0])  # AI connections
     cached = idx.get("_graph_bytes")
     if not cached or cached[0] != key:
-        body = json.dumps(_graph_data(), ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+        body = json.dumps(_graph_data(name_regions=True), ensure_ascii=False, separators=(",", ":")).encode("utf-8")
         idx["_graph_bytes"] = cached = (key, body)
     return Response(cached[1], media_type="application/json")
 
@@ -3274,6 +3324,7 @@ class BlockPolishIn(BaseModel):
     lang: str
     src: str
     image: str            # a PNG of the block as the page drew it, base64 (a data: URL is fine)
+    auto: bool = False    # polished on its own after an answer (Settings: "Polish figures automatically")
 
 
 POLISH_LANGS = {"chart", "diagram", "mermaid"}
@@ -3320,6 +3371,8 @@ def api_block_polish(body: BlockPolishIn):
     src = (body.src or "")[:60000]
     if lang not in POLISH_LANGS or not src.strip():
         raise HTTPException(400, "That can't be polished")
+    if body.auto and not _polish_setting()["auto"]:  # automatic polish only when you turned it on
+        raise HTTPException(409, "Polishing figures automatically is off.")
     agent = _ai_agent()
     if agent is None or not getattr(agent, "reads_images", False):
         raise HTTPException(409, f"Your AI agent ({getattr(agent, 'name', 'none')}) can't see images, so it can't polish a figure.")
@@ -3333,7 +3386,8 @@ def api_block_polish(body: BlockPolishIn):
     context = f"BLOCK:\n```{lang}\n{src}\n```"
     try:
         text = "".join(agents.stream_images(formats.polish_instruction(lang, formats.tier_for(agent)), context,
-                                            [("image/png", data)], SYSTEM, purpose="polish")).strip()
+                                            [("image/png", data)], SYSTEM,
+                                            purpose="auto polish" if body.auto else "polish")).strip()
     except privacy.PrivacyError as e:
         raise HTTPException(403, str(e))
     except AI_ERRORS as e:
@@ -3347,12 +3401,23 @@ def api_block_polish(body: BlockPolishIn):
 def api_block_repair(body: BlockRepairIn):
     """A block in an answer the app couldn't draw (a chart, a diagram, slides, …): the AI agent is asked once
     for a corrected block, with the app's error, so a weaker model's mistake is fixed instead of shown.
-    {src: the corrected block's source, or "" when there's none}. Nothing is sent without an agent."""
+    {src: the corrected block's source, or "" when there's none}. Nothing is sent without an agent.
+
+    It runs when an answer is drawn (opening an old chat or note too), so each block is asked about once, ever: the
+    answer, even an empty one, is kept in state/block-repairs.json by the block's language and source, and a block
+    drawn again (a reload, a restart) gets it from there with no AI request. A call that failed isn't repeated
+    until the app starts again. Logged as "block repair" (AI usage, Most used)."""
     from . import formats
     lang = re.sub(r"[^a-z0-9_+-]", "", (body.lang or "").lower())[:32]
     src = (body.src or "")[:60000]
     if not lang or not src.strip():
         raise HTTPException(400, "Nothing to fix")
+    key = hashlib.sha1(f"{lang}\0{src}".encode("utf-8")).hexdigest()[:20]
+    done = _repairs_load()
+    if key in done:
+        return {"src": done[key], "cached": True}
+    if key in _repairs_failed:
+        return {"src": "", "error": "Couldn't fix it a moment ago."}
     context = f"BLOCK:\n```{lang}\n{src}\n```\n\nERROR (from the app that draws it):\n{(body.error or 'it could not be drawn')[:2000]}"
     try:
         with budget.small_job():
@@ -3360,10 +3425,56 @@ def api_block_repair(body: BlockRepairIn):
     except privacy.PrivacyError as e:
         raise HTTPException(403, str(e))
     except AI_ERRORS as e:
+        _repairs_failed.add(key)
         return {"src": "", "error": str(e)}
     m = re.search(r"```[ \t]*" + re.escape(lang) + r"[^\n]*\n(.*?)\n?```", text or "", re.S | re.I) or \
         re.search(r"(?<!`)```[^\n]*\n(.*?)\n?```", text or "", re.S)  # from a run's first backtick: linear, same block
-    return {"src": (m.group(1) if m else (text or "")).strip()}
+    fixed = (m.group(1) if m else (text or "")).strip()
+    _repairs_save(key, fixed)
+    return {"src": fixed}
+
+
+REPAIRS_FILE = "block-repairs.json"
+REPAIRS_KEEP = 300
+_repairs_lock = threading.Lock()
+_repairs: dict | None = None
+_repairs_at: Path | None = None  # the library the cache was read from
+_repairs_failed: set = set()
+
+
+def _repairs_path() -> Path:
+    return Path(store.root) / "state" / REPAIRS_FILE
+
+
+def _repairs_load() -> dict:
+    global _repairs, _repairs_at
+    with _repairs_lock:
+        if _repairs is None or _repairs_at != _repairs_path():
+            _repairs_at = _repairs_path()
+            try:
+                got = json.loads(_repairs_at.read_text(encoding="utf-8"))
+                _repairs = got if isinstance(got, dict) else {}
+            except (OSError, ValueError):
+                _repairs = {}
+        return _repairs
+
+
+def _repairs_save(key: str, fixed: str) -> None:
+    d = _repairs_load()
+    with _repairs_lock:
+        d.pop(key, None)
+        d[key] = fixed
+        while len(d) > REPAIRS_KEEP:  # the oldest go first
+            d.pop(next(iter(d)))
+        try:
+            p = _repairs_path()
+            p.parent.mkdir(parents=True, exist_ok=True)
+            tmp = p.with_suffix(".json.tmp")
+            tmp.write_text(json.dumps(d, ensure_ascii=False), encoding="utf-8")
+            from . import fsio as _fsio
+            _fsio.replace(tmp, p)
+        except OSError as e:
+            print(f"[research_brain] couldn't save a block repair: {e!r}")
 
 
 # Linear on any answer: the leading spaces are taken only from their first one (not again at each), and a tag holds
@@ -3565,11 +3676,12 @@ def api_chat(body: ChatIn):
         note = (_image_note(mine) if mine else "") + (OWN_FIGURE_NOTE if body.own_figure and mine else "")
         try:
             answer = "".join(agents.stream_images(instruction + _extras(body) + note,
-                                                  _memory_block() + context, images, SYSTEM, purpose="chat")).strip()
+                                                  _memory_block() + context, images, SYSTEM, purpose="chat",
+                                                  typed=_typed(body))).strip()
         except AI_ERRORS as e:
             raise HTTPException(502, str(e))
         return _chat_out(answer, extra)
-    answer = _ask(instruction + _extras(body), _memory_block() + context, "chat")
+    answer = _ask(instruction + _extras(body), _memory_block() + context, "chat", typed=_typed(body))
     return _chat_out(answer, extra)
 
 
@@ -3760,7 +3872,8 @@ def api_write(nid: str, body: WriteIn):
         raise HTTPException(400, "Say what you'd like help with")
     if not allowed and not send_draft:
         raise HTTPException(400, "Choose at least one shareable source, or include your draft.")
-    out = _ask(WRITE_INSTRUCTION, context, purpose="writing help", sources=[n["id"] for n in allowed] + ([nid] if send_draft else []))
+    out = _ask(WRITE_INSTRUCTION, context, purpose="writing help", sources=[n["id"] for n in allowed] + ([nid] if send_draft else []),
+               typed=len(body.request.strip()[:1500]))
     return {**preview, "text": out}
 
 
@@ -4479,7 +4592,7 @@ def api_review_check(item_id: str, body: RecallIn):
         "ideas they missed or got wrong (quote their words when wrong). Do not restate or rewrite the original, do "
         "not praise, and do not add new information. If nothing important is missing, reply with one line: "
         "'- Nothing important missing.'")
-    text = _ask(instruction, context, "review check", [item.get("source") or item_id])
+    text = _ask(instruction, context, "review check", [item.get("source") or item_id], typed=len(recalled[:6000]))
     lines = [ln for ln in text.strip().splitlines() if ln.strip()][:3]
     return {"text": "\n".join(lines)}
 
@@ -4607,14 +4720,14 @@ async def api_events(request: Request):
                              headers=SSE_HEADERS)
 
 
-def _claude_sse(instruction: str, context: str, finish, purpose: str = "ask", sources=None):
+def _claude_sse(instruction: str, context: str, finish, purpose: str = "ask", sources=None, typed: int = 0):
     """Sync generator of SSE text: deltas from the active agent's stream, then finish(full_text) as `done`.
     Starlette runs it in a worker thread, so the blocking CLI read doesn't stall the event loop; if the
     client disconnects, the generator is closed and the agent's process is killed."""
     parts: list[str] = []
     try:
         for piece in agents.stream_parts(instruction, context, SYSTEM, heartbeat=STREAM_HEARTBEAT, purpose=purpose,
-                                         sources=sources):
+                                         sources=sources, typed=typed):
             if piece:
                 parts.append(piece)
                 yield live.sse("delta", {"text": piece})
@@ -4911,10 +5024,12 @@ def api_general_stream(body: GeneralIn):
         if images:
             img_note = (_image_note(mine) if mine else "") + (OWN_FIGURE_NOTE if body.own_figure and mine else "")
             return StreamingResponse(_images_sse(instruction + img_note, context, images,
-                                                 lambda text: _chat_out(no_web + text, {"web": False, **extra}), "general"),
+                                                 lambda text: _chat_out(no_web + text, {"web": False, **extra}), "general",
+                                                 typed=_typed(body)),
                                      media_type="text/event-stream", headers=SSE_HEADERS)
         return StreamingResponse(_with_conversation(conv, _claude_sse(instruction, context,
-                                             lambda text: _chat_out(no_web + text, {"web": False, **extra}), "general")),
+                                             lambda text: _chat_out(no_web + text, {"web": False, **extra}), "general",
+                                             typed=_typed(body))),
                                  media_type="text/event-stream", headers=SSE_HEADERS)
     if not privacy.settings().get("web_search"):
         raise HTTPException(403, "Web search is off. Turn it on in Settings › Library settings › AI and privacy.")
@@ -4930,7 +5045,8 @@ def api_general_stream(body: GeneralIn):
     images = images + vis["images"]
     img_note = ((_image_note(mine) if mine else "") + (OWN_FIGURE_NOTE if body.own_figure and mine else "")) if images else ""
     try:  # the same privacy check and "What was sent to AI" log as every other call
-        instruction, context = agents.guard_send(agent, "general-web", GENERAL_WEB_INSTRUCTION + note + img_note, context)
+        instruction, context = agents.guard_send(agent, "general-web", GENERAL_WEB_INSTRUCTION + note + img_note, context,
+                                                 typed=_typed(body))
     except privacy.PrivacyError as e:
         raise HTTPException(403, str(e))
 
@@ -5003,13 +5119,14 @@ def api_chat_stream(body: ChatIn):
         note = (_image_note(mine) if mine else "") + (OWN_FIGURE_NOTE if body.own_figure and mine else "")
         return StreamingResponse(_images_sse(instruction + _extras(body) + note,
                                              _memory_block() + context, images, lambda text: _chat_out(text, extra),
-                                             "chat", extra.get("paper") and [extra["paper"]]),
+                                             "chat", extra.get("paper") and [extra["paper"]], typed=_typed(body)),
                                  media_type="text/event-stream", headers=SSE_HEADERS)
     finish = lambda text: _chat_out(text, extra)  # noqa: E731
     if live_ok:
         return StreamingResponse(_with_conversation(conv, _live_sse(body, instruction + _extras(body), _memory_block() + context, finish)),
                                  media_type="text/event-stream", headers=SSE_HEADERS)
-    return StreamingResponse(_with_conversation(conv, _claude_sse(instruction + _extras(body), _memory_block() + context, finish, "chat")),
+    return StreamingResponse(_with_conversation(conv, _claude_sse(instruction + _extras(body), _memory_block() + context, finish, "chat",
+                                                                  typed=_typed(body))),
                              media_type="text/event-stream", headers=SSE_HEADERS)
 
 
@@ -5208,10 +5325,10 @@ def _live_sse(body, instruction: str, context: str, finish):
                                         _history_questions(body.history), _session_limit(agent, key))
     except chat_session.SessionError as e:
         print(f"[research_brain] live chat unavailable, answering the usual way: {e}")
-        yield from _claude_sse(instruction, context, finish, "chat")
+        yield from _claude_sse(instruction, context, finish, "chat", typed=_typed(body))
         return
     if not sess.lock.acquire(blocking=False):  # the same thread asked twice at once (another window)
-        yield from _claude_sse(instruction, context, finish, "chat")
+        yield from _claude_sse(instruction, context, finish, "chat", typed=_typed(body))
         return
     parts: list[str] = []
     try:
@@ -5219,7 +5336,7 @@ def _live_sse(body, instruction: str, context: str, finish):
         yield live.sse("meta", {"library": library, "live": True, "turn": sess.turns + 1})
 
         def guard(text: str) -> str:  # scrub, private-text check, the send log (raises PrivacyError)
-            return agents.guard_send(agent, "chat", text)[0]
+            return agents.guard_send(agent, "chat", text, typed=_typed(body))[0]
         chat_session.commit(sess, body.question)
         try:
             for piece in sess.turn(message, guard, heartbeat=STREAM_HEARTBEAT):
@@ -5231,7 +5348,7 @@ def _live_sse(body, instruction: str, context: str, finish):
         except chat_session.SessionError as e:  # nothing of the answer yet: the usual way, with everything
             print(f"[research_brain] live chat session failed, answering the usual way: {e}")
             chat_session.drop(key)
-            yield from _claude_sse(instruction, context, finish, "chat")
+            yield from _claude_sse(instruction, context, finish, "chat", typed=_typed(body))
             return
         text = "".join(parts).strip()
         if sess.counts_reply:  # Claude's session isn't one of the agents layer's counted calls
@@ -6245,9 +6362,9 @@ def _research_sse(body: ResearchIn):
             events = _fake_agent(run, seed_hits)
         elif not native:  # any agent: the app runs the loop, the model only writes JSON actions (no tools)
             from .agents import research as research_loop
-            events = research_loop.run(backend, context, agent_tools, run)
+            events = research_loop.run(backend, context, agent_tools, run, typed=len(q))
         else:
-            (context,) = agents.guard_send(backend, "research", context)  # the privacy choke point (app/privacy.py)
+            (context,) = agents.guard_send(backend, "research", context, typed=len(q))  # the privacy choke point (app/privacy.py)
             cfg = agent_mod.mcp_config(f"http://127.0.0.1:{_server_port()}", run.token, names)
             model = (agent_mod.FAST_MODEL if body.fast else None) or None
             events = claude_cli.run_agent(agent_mod.AGENT_INSTRUCTION, context, agent_mod.SYSTEM, cfg,
@@ -6996,7 +7113,7 @@ connect_api.install(app, store=store, index=index, ask=lambda i, c, p, src: _ask
 
 # ---------------------------------------------------------------- slides from your PowerPoint template (app/slides.py)
 from . import slides as slides_mod  # noqa: E402
-slides_mod.install(app, ask=lambda i, c, p, src: _ask(i, c, p, src),
+slides_mod.install(app, ask=lambda i, c, p, src, typed=0: _ask(i, c, p, src, typed=typed),
                    cite_label=slides_mod.cite_labeller(lambda nid: _ai_visible(index()["by_id"]).get(nid)))
 
 

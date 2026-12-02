@@ -149,7 +149,7 @@ def test_the_pdfs_own_authors_fill_in_without_an_ai_and_the_library_is_checked_o
     n["authors"], n["title"] = [], "PII: S0010-4655(00)00231-9"
     store.save(n)
     queued = []
-    monkeypatch.setattr(dm, "later", lambda i, delay=None: queued.append(i))
+    monkeypatch.setattr(dm, "later", lambda i, delay=None, ai=None: queued.append(i))
     assert dm.check_library()["queued"] == 1 and queued == [nid]
     monkeypatch.setattr(dm.ctx, "ready", lambda: False)
     monkeypatch.setattr(dm.ctx, "refresh", None)

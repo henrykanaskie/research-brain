@@ -14,6 +14,7 @@ import logging
 import os
 import pkgutil
 import threading
+import time
 
 from .base import AgentError, Backend, Detection, ToolGuardError  # noqa: F401
 
@@ -40,11 +41,14 @@ def register(backend: Backend) -> Backend:
 # copied private text refuses the call (PrivacyError, an AgentError) and the send is written to the audit
 # log. Callers that know more (the purpose, e.g. "chat") call guard_send first; the wrapper then sees the
 # same, already approved, text and neither checks nor logs it twice.
-def guard_send(backend: Backend, purpose: str, *parts: str, sources=None, approve=()) -> list[str]:
+def guard_send(backend: Backend, purpose: str, *parts: str, sources=None, approve=(), typed: int = 0) -> list[str]:
+    """typed: characters of the send that you typed (the question box), for AI usage's Input; 0 otherwise."""
     from .. import planlimits, privacy
+    if purpose and purpose != "other":  # what the answer to this send is for (counted by the backend's wrapper)
+        _purpose.p = (purpose, time.monotonic())
     # the plan's buffer (app/planlimits.py): nearly used up and not yet OK'd -> UsageBufferError (HTTP 409)
     planlimits.gate(getattr(backend, "id", ""))
-    return privacy.check_send(backend, purpose, list(parts), sources=sources, approve=approve)
+    return privacy.check_send(backend, purpose, list(parts), sources=sources, approve=approve, typed=typed)
 
 
 # ---------------------------------------------------------------- what comes back (AI usage, app/budget.py)
@@ -52,6 +56,17 @@ def guard_send(backend: Backend, purpose: str, *parts: str, sources=None, approv
 # own ask_parts(), or whose ask_stream() iterates its own stream_parts(), is one answer, counted by the outermost
 # call on that thread.
 _depth = threading.local()
+_purpose = threading.local()  # (purpose, when) of this thread's latest guard_send: its answer is counted under it
+
+
+def _take_purpose() -> str | None:
+    """The purpose a send on this thread just gave (within a few seconds), once: its answer is logged under that
+    purpose, not under whatever another thread sent last (a background job and your question at the same time)."""
+    got = getattr(_purpose, "p", None)
+    _purpose.p = None
+    if got and time.monotonic() - got[1] < 10.0:
+        return got[0]
+    return None
 
 
 def _nested() -> bool:
@@ -67,26 +82,26 @@ def _inside():
         _depth.n -= 1
 
 
-def _count_reply(b: Backend, n: int) -> None:
+def _count_reply(b: Backend, n: int, purpose: str | None = None) -> None:
     if n <= 0:
         return
     try:
         from .. import privacy
-        privacy.log_reply(b, n)
+        privacy.log_reply(b, n, purpose)
     except Exception:  # counting never breaks an answer
         pass
 
 
-def _counted_call(b: Backend, fn, *a, **kw):
+def _counted_call(b: Backend, fn, *a, purpose: str | None = None, **kw):
     if _nested():
         return fn(*a, **kw)
     with _inside():
         out = fn(*a, **kw)
-    _count_reply(b, len(out) if isinstance(out, str) else 0)
+    _count_reply(b, len(out) if isinstance(out, str) else 0, purpose)
     return out
 
 
-def _counted_stream(b: Backend, gen):
+def _counted_stream(b: Backend, gen, purpose: str | None = None):
     """Re-yield gen's pieces; when it ends (or is closed), count what it yielded unless an outer call counts."""
     outer = not _nested()
     n = 0
@@ -102,7 +117,7 @@ def _counted_stream(b: Backend, gen):
             yield piece
     finally:
         if outer:
-            _count_reply(b, n)
+            _count_reply(b, n, purpose)
         close = getattr(gen, "close", None)
         if close:
             close()
@@ -116,41 +131,45 @@ def _guard_backend(b: Backend) -> None:
     def wrap_plain(fn):
         @functools.wraps(fn)
         def ask(prompt, *a, **kw):
+            p = _take_purpose()
             (prompt,) = guard_send(b, "other", prompt)
-            return _counted_call(b, fn, prompt, *a, **kw)
+            return _counted_call(b, fn, prompt, *a, purpose=p, **kw)
         return ask
 
     def wrap_stream(fn):
         @functools.wraps(fn)
         def ask_stream(prompt, *a, **kw):
+            p = _take_purpose()
             (prompt,) = guard_send(b, "other", prompt)  # before the process starts, not at first read
-            return _counted_stream(b, iter(fn(prompt, *a, **kw)))
+            return _counted_stream(b, iter(fn(prompt, *a, **kw)), p)
         return ask_stream
 
     def wrap_parts(fn):
         @functools.wraps(fn)
         def parts(instruction, context="", system="", *a, **kw):
+            p = _take_purpose()
             instruction, context = guard_send(b, "other", instruction, context)
-            return _counted_call(b, fn, instruction, context, system, *a, **kw)
+            return _counted_call(b, fn, instruction, context, system, *a, purpose=p, **kw)
         return parts
 
     def wrap_stream_parts(fn):
         @functools.wraps(fn)
         def parts(instruction, context="", system="", *a, **kw):
+            p = _take_purpose()
             instruction, context = guard_send(b, "other", instruction, context)
-            return _counted_stream(b, iter(fn(instruction, context, system, *a, **kw)))
+            return _counted_stream(b, iter(fn(instruction, context, system, *a, **kw)), p)
         return parts
 
     def wrap_images(fn):  # not a text send (the privacy check is the caller's), but its answer counts
         @functools.wraps(fn)
         def ask_images(prompt, images, *a, **kw):
-            return _counted_call(b, fn, prompt, images, *a, **kw)
+            return _counted_call(b, fn, prompt, images, *a, purpose=_take_purpose(), **kw)
         return ask_images
 
     def wrap_stream_images(fn):
         @functools.wraps(fn)
         def stream_images(prompt, images, *a, **kw):
-            return _counted_stream(b, iter(fn(prompt, images, *a, **kw)))
+            return _counted_stream(b, iter(fn(prompt, images, *a, **kw)), _take_purpose())
         return stream_images
 
     for name, wrap in (("ask", wrap_plain), ("ask_stream", wrap_stream), ("ask_parts", wrap_parts),
@@ -351,19 +370,20 @@ def join_parts(instruction: str, context: str = "") -> str:
 
 
 def ask_parts(instruction: str, context: str = "", system: str = "", backend: Backend | None = None,
-              purpose: str = "ask", sources=None) -> str:
+              purpose: str = "ask", sources=None, typed: int = 0) -> str:
     from .. import budget
     b = backend or active()
     with (budget.small_job() if purpose in budget.SMALL_JOBS else contextlib.nullcontext()):
         instruction, context = guard_send(b, purpose, instruction, context, sources=sources,
-                                          approve=lambda c: [join_parts(*c)])
+                                          approve=lambda c: [join_parts(*c)], typed=typed)
         if hasattr(b, "ask_parts"):
             return b.ask_parts(instruction, context, system)
         return b.ask(join_parts(instruction, context), system=system, timeout=TIMEOUT).strip()
 
 
 def stream_images(instruction: str, context: str, images: list[tuple[str, str]], system: str = "",
-                  backend: Backend | None = None, heartbeat: float | None = None, purpose: str = "ask", sources=None):
+                  backend: Backend | None = None, heartbeat: float | None = None, purpose: str = "ask", sources=None,
+                  typed: int = 0):
     """Yield an answer about `images` ([(media type, base64)]) and the text, as it arrives. The text goes through
     the privacy check and the send log first (images aren't fingerprinted: they're yours, attached now). A backend
     with stream_images() streams; one that only has ask_images() answers in one piece; one that can't read images
@@ -371,7 +391,7 @@ def stream_images(instruction: str, context: str, images: list[tuple[str, str]],
     b = backend or active()
     if not getattr(b, "reads_images", False):
         raise AgentError(f"Your AI agent ({b.name}) can't read images; switch to Claude, or a local vision model.")
-    instruction, context = guard_send(b, purpose, instruction, context, sources=sources)
+    instruction, context = guard_send(b, purpose, instruction, context, sources=sources, typed=typed)
     prompt = join_parts(instruction, context)
     if hasattr(b, "stream_images"):
         yield from b.stream_images(prompt, images, system=system, heartbeat=heartbeat)
@@ -380,12 +400,12 @@ def stream_images(instruction: str, context: str, images: list[tuple[str, str]],
 
 
 def stream_parts(instruction: str, context: str = "", system: str = "", backend: Backend | None = None,
-                 heartbeat: float | None = None, purpose: str = "ask", sources=None):
+                 heartbeat: float | None = None, purpose: str = "ask", sources=None, typed: int = 0):
     """Yield answer text as it arrives; with `heartbeat`, "" whenever nothing arrived for that long.
     The privacy check runs when this is first iterated, before anything is sent."""
     b = backend or active()
     instruction, context = guard_send(b, purpose, instruction, context, sources=sources,
-                                      approve=lambda c: [join_parts(*c)])
+                                      approve=lambda c: [join_parts(*c)], typed=typed)
     if hasattr(b, "stream_parts"):
         yield from b.stream_parts(instruction, context, system, heartbeat=heartbeat)
         return

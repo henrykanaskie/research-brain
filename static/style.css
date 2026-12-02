@@ -1539,6 +1539,7 @@ html.win-inactive .win-caption button:not(:hover) { opacity: .45; }
 .usage-pop .up-key { text-transform: none; letter-spacing: 0; font-size: 11.5px; color: var(--ink-2); display: inline-flex; align-items: center; gap: 4px; }
 .usage-pop .up-key .k { width: 9px; height: 9px; border-radius: 2px; background: var(--ink); margin-left: 6px; }
 .usage-pop .up-key .k.rcv { background: var(--machine); }
+.usage-pop .up-key .k.ctx { background: color-mix(in srgb, var(--ink) 38%, var(--sheet)); }
 .usage-pop .up-chart { display: grid; grid-template-columns: repeat(7, 1fr); gap: 6px; height: 84px; }
 .usage-pop .up-col { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
 .usage-pop .up-track { flex: 1; display: flex; align-items: flex-end; }
@@ -1546,6 +1547,7 @@ html.win-inactive .win-caption button:not(:hover) { opacity: .45; }
 .usage-pop .up-stack.zero { background: var(--rule); }
 .usage-pop .up-bar { background: var(--ink); min-height: 1px; }
 .usage-pop .up-bar.rcv { background: var(--machine); }
+.usage-pop .up-bar.ctx { background: color-mix(in srgb, var(--ink) 38%, var(--sheet)); }
 .usage-pop .up-d { text-align: center; font-size: 10.5px; color: var(--ink-3); }
 .usage-pop .up-sum { margin-top: 6px; font-variant-numeric: tabular-nums; }
 .usage-pop .up-list { list-style: none; margin: 0; padding: 0; }
@@ -1674,6 +1676,13 @@ html.win-inactive .win-caption button:not(:hover) { opacity: .45; }
 .usage-pop .up-win-meta { font-size: 11.5px; color: var(--ink-3); }
 .usage-pop .up-plan-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 6px; font-size: 12.5px; color: var(--ink-2); }
 .usage-pop .up-plan { max-width: 200px; font: 12.5px var(--sans); }
+.usage-pop .up-buf-field { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
+.usage-pop .up-buf-in { width: 56px; font: 12.5px var(--sans); font-variant-numeric: tabular-nums; }
+.usage-pop .up-buf-in[aria-invalid="true"] { outline: 1px solid var(--red); }
+.usage-pop .up-buf-msg:empty { display: none; }
+.usage-pop .up-last { margin-top: 8px; color: var(--ink-2); }
+.usage-pop .up-last b { font-weight: 600; }
+.ls-plan-buffer-in { width: 64px; }
 .ls-plan-lims input { width: 112px; }
 
 /* ---------- Long conversations (static/compact.js, app/compaction.py) */

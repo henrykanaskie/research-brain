@@ -61,10 +61,12 @@
   .ls-usage .stack.zero { background: var(--rule); }
   .ls-usage .bar { background: var(--ink); min-height: 1px; }
   .ls-usage .bar.rcv { background: var(--machine); }
+  .ls-usage .bar.ctx { background: color-mix(in srgb, var(--ink) 38%, var(--sheet)); }
   .ls-usage-key { font: 11.5px/1.4 var(--sans); color: var(--ink-2); margin: 2px 0 4px; }
   .ls-usage-key .k { display: inline-block; width: 9px; height: 9px; border-radius: 2px; background: var(--ink); vertical-align: -1px; margin-left: 6px; }
   .ls-usage-key .k:first-child { margin-left: 0; }
   .ls-usage-key .k.rcv { background: var(--machine); }
+  .ls-usage-key .k.ctx { background: color-mix(in srgb, var(--ink) 38%, var(--sheet)); }
   .ls-usage .d { font: 10.5px/1 var(--sans); color: var(--ink-3); text-align: center; font-variant-numeric: tabular-nums; }
   .ls-usage-sum { font: 12.5px/1.5 var(--sans); color: var(--ink); font-variant-numeric: tabular-nums; }
   .ls-usage-sum .m { color: var(--ink-2); }
@@ -695,7 +697,8 @@
 
   // ---------------------------------------------------------------- AI usage (app/budget.py)
   // How much each request may send, so research brain doesn't eat your plan's limits. Nothing runs the AI
-  // by itself: every request starts from something you did.
+  // by itself: every request starts from something you did, or a feature you turned on (automatic figure polish,
+  // a question's weekly agent search); left open and idle, research brain sends nothing.
   const USAGE_LEVELS = [
     ['light', 'Light', 'The smallest requests. Answers lean on the best passages, chat remembers less.'],
     ['balanced', 'Balanced', 'Recommended. A paper is sent whole only when it is short.'],
@@ -709,10 +712,9 @@
     const head = el('div', { class: 'ls-h', id: 'ls-ai-usage', text: 'AI usage', style: 'margin-top:14px' });
     const planBox = el('div', { class: 'ls-plan' });
     sec.append(head,
-      el('p', { class: 'ls-p', text: 'Every request uses your AI plan’s limits. Choose how much research brain may send each time. The AI only runs when you ask for something.' }), box, planBox);
+      el('p', { class: 'ls-p', text: 'Every request uses your AI plan’s limits. Choose how much research brain may send each time. The AI only runs for something you do, or a feature you turned on; left open and idle, research brain sends nothing.' }), box, planBox);
     if (window.__rbCompact) sec.append(window.__rbCompact.settingsRow(say));  // long conversations (static/compact.js)
     // ---- your plan (app/planlimits.py): when to ask before the last of it, which plan, your own limits
-    const BUFFERS = [[0, 'Never ask'], [0.05, 'At 95% used'], [0.1, 'At 90% used (recommended)'], [0.15, 'At 85% used'], [0.2, 'At 80% used'], [0.25, 'At 75% used']];
     const WIN = [['five_hour', '5-hour session'], ['day', 'Day'], ['seven_day', 'Week'], ['month', 'Month']];
     async function planSave(patch, msg) {
       try { paintPlan(await api('/api/plan-usage/settings', json('PUT', patch))); if (msg) say(msg); if (window.__rbUsage) window.__rbUsage.refresh(); }
@@ -723,10 +725,19 @@
       const s = d.settings || {};
       const a = (d.agents || []).find((x) => x.provider === d.active) || null;
       planBox.append(el('div', { class: 'ls-h', text: 'Your plan', style: 'margin-top:14px' }));
-      const sel = el('select', { id: 'ls-plan-buffer' }, ...BUFFERS.map(([v, t]) => el('option', { value: String(v), text: t })));
-      sel.value = String(BUFFERS.reduce((m, [v]) => (Math.abs(v - (s.buffer ?? 0.1)) < Math.abs(m - (s.buffer ?? 0.1)) ? v : m), 0.1));
-      sel.addEventListener('change', () => planSave({ buffer: Number(sel.value) }, Number(sel.value) ? `Research brain asks before the last ${Math.round(Number(sel.value) * 100)}%.` : 'It won’t ask before the last of your plan.'));
-      planBox.append(el('label', { class: 'ls-row', for: 'ls-plan-buffer' }, el('span', { class: 'ls-p', text: 'Ask before using the last of a window: ' }), sel));
+      // the buffer: 0 (off) to 50% of a window, the same setting as in the AI usage popover (static/usage.js)
+      const pct = Math.round((s.buffer ?? 0.1) * 100);
+      const inp = el('input', { type: 'number', id: 'ls-plan-buffer', class: 'ls-plan-buffer-in', min: '0', max: '50', step: '1', inputmode: 'numeric',
+        title: '0 turns it off; up to 50' });
+      inp.value = String(pct);
+      inp.addEventListener('change', () => {
+        const t = inp.value.trim(), n = Number(t);
+        if (t === '' || !Number.isFinite(n) || n < 0 || n > 50) { say('Ask before the last 0% (off) to 50% of a window.', true); inp.value = String(pct); return; }
+        const v = Math.round(n);
+        planSave({ buffer: v / 100 }, v ? `Research brain asks before using the last ${v}% of a window.` : 'It won’t ask before the last of your plan.');
+      });
+      planBox.append(el('label', { class: 'ls-row', for: 'ls-plan-buffer' }, el('span', { class: 'ls-p', text: 'Ask before using the last ' }), inp,
+        el('span', { class: 'ls-p', text: '% of a window (0 turns it off)' })));
       if (!a) { planBox.append(el('p', { class: 'ls-p', text: 'No AI agent is connected.' })); return; }
       if (a.local) { planBox.append(el('p', { class: 'ls-p', text: `${a.name}: ${a.note || 'no limit.'}` })); return; }
       const reported = (a.windows || []).some((w) => w.kind === 'reported');
@@ -791,22 +802,28 @@
       const u = cur.usage || {};
       const days = u.by_day || [];
       const max = Math.max(1, ...days.map((d) => (d.tokens || 0) + (d.received || 0)));
-      const bars = el('div', { class: 'ls-usage', role: 'img', 'aria-label': `About ${fmtTok(u.tokens || 0)} input tokens and ${fmtTok(u.received || 0)} output in the last 7 days` });
+      // Input: what you typed; Context: what research brain added; Output: what the AI wrote (app/budget.py usage)
+      const typedOf = (x) => (x && x.typed) || 0;
+      const ctxOf = (x) => (x ? (x.context != null ? x.context : (x.tokens || 0) - typedOf(x)) : 0);
+      const bars = el('div', { class: 'ls-usage', role: 'img', 'aria-label': `About ${fmtTok(typedOf(u))} input you typed, ${fmtTok(ctxOf(u))} context research brain added and ${fmtTok(u.received || 0)} output in the last 7 days` });
       for (const d of days) {
-        const sent = d.tokens || 0, got = d.received || 0, all = sent + got;
+        const typed = typedOf(d), ctxt = ctxOf(d), got = d.received || 0, all = typed + ctxt + got;
         const pct = Math.max(4, Math.round((all / max) * 100));
         const wd = new Date(d.day + 'T12:00:00').toLocaleDateString(undefined, { weekday: 'short' });
         const stack = el('div', { class: 'stack' + (all ? '' : ' zero'), style: `height:${all ? `calc((100% - 16px) * ${pct / 100})` : '1px'}` },
           got ? el('div', { class: 'bar rcv', style: `flex:${got}` }) : null,
-          sent ? el('div', { class: 'bar', style: `flex:${sent}` }) : null);
-        bars.append(el('div', { class: 'b', title: `${d.day}: about ${fmtTok(sent)} input, ${fmtTok(got)} output` }, stack, el('div', { class: 'd', text: wd })));
+          ctxt ? el('div', { class: 'bar ctx', style: `flex:${ctxt}` }) : null,
+          typed ? el('div', { class: 'bar', style: `flex:${typed}` }) : null);
+        bars.append(el('div', { class: 'b', title: `${d.day}: about ${fmtTok(typed)} input, ${fmtTok(ctxt)} context, ${fmtTok(got)} output` }, stack, el('div', { class: 'd', text: wd })));
       }
-      const top = (u.by_purpose || []).slice(0, 3).map((p) => `${PURPOSE[p.purpose] || p.purpose} ${fmtTok((p.tokens || 0) + (p.received || 0))}`).join(' · ');
-      const key = el('div', { class: 'ls-usage-key' }, el('span', { class: 'k' }), document.createTextNode(' Input (what the AI read) '), el('span', { class: 'k rcv' }), document.createTextNode(' Output (what it wrote back)'));
+      const top = (u.by_purpose || []).slice(0, 3).map((p) => `${(window.__rbUsage && window.__rbUsage.purposeName) ? window.__rbUsage.purposeName(p.purpose) : (PURPOSE[p.purpose] || p.purpose)} ${fmtTok((p.tokens || 0) + (p.received || 0))}`).join(' · ');
+      const key = el('div', { class: 'ls-usage-key' }, el('span', { class: 'k' }), document.createTextNode(' Input (what you typed) '),
+        el('span', { class: 'k ctx' }), document.createTextNode(' Context (what research brain added) '),
+        el('span', { class: 'k rcv' }), document.createTextNode(' Output (what the AI wrote)'));
       box.append(el('div', { class: 'ls-h', text: 'Last 7 days', style: 'margin-top:12px' }), bars, key,
-        el('div', { class: 'ls-usage-sum' }, document.createTextNode(`About ${fmtTok(u.tokens || 0)} input and ${fmtTok(u.received || 0)} output in ${u.requests || 0} request${u.requests === 1 ? '' : 's'}`),
+        el('div', { class: 'ls-usage-sum' }, document.createTextNode(`About ${fmtTok(typedOf(u))} input, ${fmtTok(ctxOf(u))} context and ${fmtTok(u.received || 0)} output in ${u.requests || 0} request${u.requests === 1 ? '' : 's'}`),
           top ? el('span', { class: 'm', text: ` · ${top}` }) : null),
-        el('p', { class: 'ls-p', text: 'An estimate in tokens (characters ÷ 4) of your AI’s input (what research brain gave it to read) and output (what it wrote back). Its own instructions, thinking and tool use, and images, aren’t included.' }));
+        el('p', { class: 'ls-p', text: 'An estimate in tokens (characters ÷ 4). Input is what you typed (your questions, follow-ups and text you pasted in); context is what research brain added (papers, notes, passages and the conversation so far); output is what the AI wrote. All three use your plan. Its own instructions, thinking and tool use, and images, aren’t included.' + (u.untyped ? ' Older requests didn’t record what you typed: they count as context.' : '') }));
     }
     api('/api/ai-usage').then((d) => { cur = d; paint(); }).catch((e) => box.replaceChildren(el('p', { class: 'ls-p', text: `Couldn’t load AI usage: ${e.message}` })));
     return head;

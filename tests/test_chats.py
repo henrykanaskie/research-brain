@@ -177,7 +177,7 @@ def test_attachments_in_general_chat(client, server, monkeypatch):
     parts go along, and your own writing needs a confirmation setting first."""
     sent = {}
 
-    def fake_sse(instruction, context, finish, purpose="ask", sources=None):
+    def fake_sse(instruction, context, finish, purpose="ask", sources=None, typed=0):
         sent.update(instruction=instruction, context=context, web=False)
         yield "event: done\ndata: {}\n\n"
 

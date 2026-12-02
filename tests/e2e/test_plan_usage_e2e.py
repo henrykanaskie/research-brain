@@ -119,3 +119,70 @@ def test_the_ring_shows_the_5_hour_session_even_when_the_week_is_higher(ctx, ser
     expect(btn).to_have_class(re.compile(r"\bnear\b"))
     title = btn.get_attribute("title")
     assert "40% of your Claude 5-hour session" in title and "is at 97%" in title, title
+
+
+def _plan(page):
+    return page.evaluate("fetch('/api/plan-usage').then(r => r.json())")
+
+
+def test_the_buffer_is_set_where_it_is_stated_and_the_last_request_is_named(ctx, server):
+    """The sentence "Research brain asks before using the last 10% of a window" has its number right under it: the
+    sentence follows what you type, a number outside 0 to 50 is refused (and not saved), Enter saves it, and 0 turns
+    it off (the ring stops warning at 92%). Settings › AI usage has the same setting. The popover names research
+    brain's last AI request, with when and what for, so a meter that rises while it sat idle is easy to place."""
+    page = ctx.new_page()
+    page.goto(server["base"] + "/")
+    page.wait_for_function("window.__rb && window.__rb.S && window.__rbUsage")
+    btn = page.locator("#btn-usage")
+    expect(btn.locator(".up-ring text")).to_have_text("92")
+    btn.click()
+    pop = page.locator("#usage-pop")
+    say, inp = pop.locator("#up-buffer-say"), pop.locator("#up-buffer")
+    expect(say).to_have_text("Research brain asks before using the last 10% of a window.")
+    expect(inp).to_have_value("10")
+    # the last request: from the AI log, whatever ran before this test
+    last = page.evaluate("fetch('/api/ai-usage').then(r => r.json())")["usage"]["last"]
+    line = pop.locator("#up-last")
+    expect(line).to_contain_text("Last AI request from research brain: ")
+    if last is None:
+        expect(line).to_contain_text("none yet")
+
+    inp.fill("25")
+    expect(say).to_have_text("Research brain asks before using the last 25% of a window.")  # before it's saved
+    inp.press("Enter")
+    page.wait_for_function("fetch('/api/plan-usage').then(r => r.json()).then(d => d.settings.buffer === 0.25)")
+    inp.fill("70")
+    expect(inp).to_have_attribute("aria-invalid", "true")
+    expect(pop.locator(".up-buf-msg")).to_have_text("From 0 (off) to 50.")
+    inp.press("Enter")
+    page.wait_for_timeout(900)  # past the save's pause: still nothing saved
+    assert _plan(page)["settings"]["buffer"] == 0.25
+    inp.fill("0")
+    expect(say).to_have_text("Asking before the last of a window is off.")
+    inp.press("Enter")
+    page.wait_for_function("fetch('/api/plan-usage').then(r => r.json()).then(d => d.settings.buffer === 0)")
+    expect(btn).not_to_have_class(re.compile(r"\bnear\b"))  # 92% used, but asking is off
+    page.keyboard.press("Escape")
+
+    # a request research brain makes by itself when a figure can't be drawn: named in the popover
+    st = page.evaluate("""fetch('/api/blocks/repair', {method: 'POST', headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({lang: 'chart', src: '{"mark": "barr", "e2e": 1}', error: 'barr is not a mark'})}).then(r => r.status)""")
+    assert st == 200
+    btn.click()
+    expect(line).to_contain_text("just now")
+    expect(line).to_contain_text("(Automatic figure fixes)")
+    expect(pop.locator(".up-list")).to_contain_text("Automatic figure fixes")
+    page.keyboard.press("Escape")
+
+    # Settings › AI usage: the same setting, as a number
+    page.evaluate("window.__rbSettings.open('usage')")
+    s = page.locator("#ls-plan-buffer")
+    expect(s).to_have_value("0")
+    s.fill("15")
+    s.press("Enter")
+    page.wait_for_function("fetch('/api/plan-usage').then(r => r.json()).then(d => d.settings.buffer === 0.15)")
+    s.fill("60")
+    s.press("Tab")
+    expect(s).to_have_value("15")  # refused, put back
+    assert _plan(page)["settings"]["buffer"] == 0.15
+    page.evaluate("fetch('/api/plan-usage/settings', {method: 'PUT', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({buffer: 0.1})})")

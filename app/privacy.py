@@ -669,9 +669,12 @@ def _log_path() -> Path | None:
     return None if d is None else d / LOG_FILE
 
 
-def log_send(agent, purpose: str, item_ids, n_chars: int, library_list=None) -> dict | None:
+def log_send(agent, purpose: str, item_ids, n_chars: int, library_list=None, typed_chars: int = 0) -> dict | None:
     """Append one line to vault/state/ai_log.jsonl (no content). Never raises. `library_list`: the papers named
-    only in the library list (titles, app/libctx.py catalog), kept apart from the items whose text was sent."""
+    only in the library list (titles, app/libctx.py catalog), kept apart from the items whose text was sent.
+    `typed_chars`: how much of the send is what you typed (your question, a follow-up, text you pasted into the box);
+    the rest is context research brain added (papers, notes, the conversation so far). 0 for anything automatic.
+    AI usage shows the two apart (app/budget.py usage: input is what you typed, context what was added)."""
     p = _log_path()
     if p is None:
         return None
@@ -686,7 +689,8 @@ def log_send(agent, purpose: str, item_ids, n_chars: int, library_list=None) -> 
     entry = {"at": dt.datetime.now().astimezone().isoformat(timespec="seconds"),
              "agent": str(getattr(agent, "id", "") or ""), "agent_name": str(getattr(agent, "name", "") or ""),
              "kind": str(getattr(agent, "kind", "") or ""), "model": model, "purpose": str(purpose or "other")[:40],
-             "items": ids, "private_items": [i for i in ids if is_private_id(i)], "chars": int(n_chars or 0)}
+             "items": ids, "private_items": [i for i in ids if is_private_id(i)], "chars": int(n_chars or 0),
+             "typed_chars": max(0, min(int(typed_chars or 0), int(n_chars or 0)))}
     lib = list(dict.fromkeys(str(i) for i in (library_list or []) if i and str(i) not in ids))[:2000]
     if library_list is not None:
         entry["library_list"] = lib
@@ -801,14 +805,16 @@ def _akey(agent, text: str) -> tuple:
     return (getattr(agent, "id", None), hash(text), len(text))
 
 
-def check_send(agent, purpose: str, parts, *, sources=None, approve=()) -> list[str]:
+def check_send(agent, purpose: str, parts, *, sources=None, approve=(), typed: int = 0) -> list[str]:
     """What the agents layer calls before anything reaches a model: scrub each of `parts` (the outgoing
     strings), guard them, log the send, and remember the strings it approved, plus `approve` (strings, or a
     function of the scrubbed parts returning the exact strings a nested call will see), so the backend's
     own wrapper doesn't check and log the same send twice. Returns the scrubbed parts. Raises PrivacyError.
 
-    A nested call whose longest part was approved a moment ago is the same send: only its other (short,
-    e.g. a fixed instruction) parts are checked, and it isn't logged again."""
+    A nested call (a backend's own wrapper, purpose "other") whose longest part was approved a moment ago is the
+    same send: only its other (short, e.g. a fixed instruction) parts are checked, and it isn't logged again. A
+    caller that names its purpose is a request of its own and is always logged when anything in it is new (two
+    figures polished one after the other share their long instruction, and both are requests)."""
     parts = [p if isinstance(p, str) else "" for p in parts]
     if not configured() or not any(parts):
         return parts
@@ -823,11 +829,11 @@ def check_send(agent, purpose: str, parts, *, sources=None, approve=()) -> list[
     clean = [p if o else scrub(p, agent) for p, o in zip(parts, ok)]
     todo = "\n".join(c for c, o in zip(clean, ok) if not o)
     guard_prompt(todo, agent, sources=sources)
-    if not ok[longest]:
+    if not ok[longest] or (purpose or "other") != "other":
         joined = "\n".join(clean)
         listed, rest = split_library_list(joined)
         log_send(agent, purpose, list(sources or []) + mentioned_ids(rest), len(joined),
-                 library_list=mentioned_ids(listed, limit=2000) if listed else None)
+                 library_list=mentioned_ids(listed, limit=2000) if listed else None, typed_chars=typed)
     extra = approve(clean) if callable(approve) else approve
     with _lock:
         for s in list(clean) + list(extra or ()):

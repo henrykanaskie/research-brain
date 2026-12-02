@@ -19,7 +19,7 @@ Where the numbers come from, best first (each window is labelled with its source
              today's and this week's spend are shown instead.
   local      Ollama and other servers on this computer: no limit.
 
-The buffer (Settings › AI usage, 10% by default, or off): before any AI request (app/agents guard_send, and
+The buffer (10% by default, 0 to 50%, 0 is off; set in the AI usage popover or Settings › AI usage): before any AI request (app/agents guard_send, and
 POST …/stream in app/server.py before a stream starts), when a window's latest known use is at or past
 100% - buffer and you haven't chosen to keep going for that window until it resets, UsageBufferError is
 raised; the server answers 409 {code: "usage_buffer", …} and the page asks (static/usagegate.js). A window
@@ -38,6 +38,7 @@ from pathlib import Path
 
 STATE_FILE = "plan_usage.json"
 DEFAULT_BUFFER = 0.10
+MAX_BUFFER = 0.50  # ask at half the window used at the earliest
 STALE_AFTER = 15 * 60  # seconds: older readings are shown with their time
 
 WINDOWS = {  # id: (label, length in seconds)
@@ -164,20 +165,22 @@ def settings_out() -> dict:
     s = _settings()
     b = s.get("buffer", DEFAULT_BUFFER)
     try:
-        b = max(0.0, min(0.5, float(b)))
+        b = float(b)
+        b = max(0.0, min(MAX_BUFFER, b)) if b == b else DEFAULT_BUFFER
     except (TypeError, ValueError):
         b = DEFAULT_BUFFER
     return {"buffer": b, "plans": dict(s.get("plans") or {}), "limits": dict(s.get("limits") or {})}
 
 
 def save_settings(buffer=None, provider: str | None = None, plan: str | None = None, limits: dict | None = None) -> dict:
-    """buffer: 0 (off) .. 0.25 (asked at 75% used at the earliest, as Settings offers); plan for a provider; limits for a provider: {window: amount, "unit": ...}."""
+    """buffer: 0 (off) .. 0.5 (asked at half the window used at the earliest), a fraction; plan for a provider;
+    limits for a provider: {window: amount, "unit": ...}."""
     from . import paths
     cur = _settings()
     if buffer is not None:
         b = float(buffer)
-        if not 0 <= b <= 0.25:
-            raise ValueError("Ask at 75% used or later (a buffer from 0%, off, to 25%)")
+        if not 0 <= b <= MAX_BUFFER:  # (NaN fails this too)
+            raise ValueError("The last part of a window to ask about is 0% (off) to 50%")
         cur["buffer"] = round(b, 3)
     if provider:
         if plan is not None:

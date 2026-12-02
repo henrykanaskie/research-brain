@@ -708,9 +708,11 @@ def agent_due(data: dict) -> bool:
     return agent_scout.due(data)
 
 
-def agent_scan(ctx: Context, qid: str, backend=None, sources=None, cites=None) -> dict:
+def agent_scan(ctx: Context, qid: str, backend=None, sources=None, cites=None, scheduled: bool = False) -> dict:
     """One AI agent search for a question whose reach is "agent" (app/agent_scout.py). Adds the agent's
-    proposals as evidence to triage. Returns {added, turns, lookups, chars_sent, note, error}."""
+    proposals as evidence to triage. Returns {added, turns, lookups, chars_sent, note, error}. scheduled: the weekly
+    run you turned on (reach Agent), not a press of Run agent search; the AI log names it "weekly agent search",
+    so AI usage shows it apart from what you asked for."""
     from . import agent_scout, agents, scout
     q = ctx.store.get(qid)
     if not is_question(q):
@@ -727,7 +729,8 @@ def agent_scan(ctx: Context, qid: str, backend=None, sources=None, cites=None) -
     try:
         backend = backend or agents.active()
         r = agent_scout.run(backend, {"title": q.get("title"), "body": q.get("body")}, since=since, avoid=avoid,
-                            sources=sources, cites=cites)
+                            sources=sources, cites=cites,
+                            purpose="weekly agent search" if scheduled else "question agent search")
         err = ""
     except Exception as e:  # no agent, signed out, a privacy refusal: say so on the question, retry tomorrow
         r, err = {"proposals": [], "turns": 0, "lookups": 0, "chars_sent": 0, "note": ""}, str(e)[:300] or e.__class__.__name__
@@ -757,7 +760,7 @@ def agent_scan(ctx: Context, qid: str, backend=None, sources=None, cites=None) -
             "note": r.get("note") or "", "error": err}
 
 
-def start_agent_search(ctx: Context, qid: str) -> bool:
+def start_agent_search(ctx: Context, qid: str, scheduled: bool = False) -> bool:
     """Run agent_scan in its own thread (it takes a minute or two). False when one is already running."""
     with _lock:
         if qid in AGENT_RUNNING:
@@ -766,7 +769,7 @@ def start_agent_search(ctx: Context, qid: str) -> bool:
 
     def work():
         try:
-            agent_scan(ctx, qid)
+            agent_scan(ctx, qid, scheduled=scheduled)
         except Exception as e:
             print(f"[research_brain] agent search failed: {e!r}")
         finally:
@@ -1026,7 +1029,7 @@ class Matcher:
                 except Exception as e:
                     self.last_error = repr(e)
             if scout.reach(q) == "agent" and agent_due(data):
-                start_agent_search(self.ctx, q["id"])
+                start_agent_search(self.ctx, q["id"], scheduled=True)
 
     def rescan(self, qid: str) -> list[dict]:
         """Scan one question now, in the caller's thread (POST /api/questions/{id}/rescan)."""
