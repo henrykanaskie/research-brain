@@ -141,8 +141,8 @@
     return loading;
   }
 
-  function stat(label, n, cls) {
-    return el('div', { class: 'up-stat' + (cls ? ' ' + cls : '') }, el('span', { class: 'up-n', text: fmt(n) }), el('span', { class: 'up-l', text: label }));
+  function stat(label, n, cls, tip) {
+    return el('div', { class: 'up-stat' + (cls ? ' ' + cls : ''), title: tip || '' }, el('span', { class: 'up-n', text: fmt(n) }), el('span', { class: 'up-l', text: label }));
   }
   function paint() {
     pop.replaceChildren();
@@ -151,8 +151,9 @@
     pop.append(...planSection());
     if (!data) { pop.append(el('p', { class: 'up-p', text: err ? `Couldn’t load AI usage: ${err}` : 'Loading…' })); return; }
     const u = data.usage || {}, t = u.today || {};
-    pop.append(el('div', { class: 'up-sec', text: 'What research brain sent today' }),
-      el('div', { class: 'up-stats' }, stat('input', t.tokens), stat('output', t.received, 'rcv'), stat('total', t.total),
+    pop.append(el('div', { class: 'up-sec', text: 'Today, as the AI counts it' }),
+      el('div', { class: 'up-stats' }, stat('input', t.tokens, '', 'Input: what the AI read (your question, papers and notes)'),
+        stat('output', t.received, 'rcv', 'Output: what the AI wrote back'), stat('total', t.total),
         stat(t.requests === 1 ? 'request' : 'requests', t.requests)));
     // the last 7 days, stacked: input below, output on top
     const days = u.by_day || [];
@@ -170,7 +171,7 @@
       chart.append(col);
     }
     pop.append(el('div', { class: 'up-sec' }, 'Last 7 days', el('span', { class: 'up-key' },
-      el('span', { class: 'k' }), 'Input', el('span', { class: 'k rcv' }), 'Output')), chart,
+      el('span', { class: 'k' }), el('span', { text: 'Input', title: 'What the AI read' }), el('span', { class: 'k rcv' }), el('span', { text: 'Output', title: 'What the AI wrote back' }))), chart,
       el('div', { class: 'up-sum', text: `About ${fmt(u.tokens)} input and ${fmt(u.received)} output in ${u.requests || 0} request${u.requests === 1 ? '' : 's'}` }));
     const top = (u.by_purpose || []).filter((p) => (p.tokens || 0) + (p.received || 0) > 0).slice(0, 4);
     if (top.length) {

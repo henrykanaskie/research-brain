@@ -802,11 +802,11 @@
         bars.append(el('div', { class: 'b', title: `${d.day}: about ${fmtTok(sent)} input, ${fmtTok(got)} output` }, stack, el('div', { class: 'd', text: wd })));
       }
       const top = (u.by_purpose || []).slice(0, 3).map((p) => `${PURPOSE[p.purpose] || p.purpose} ${fmtTok((p.tokens || 0) + (p.received || 0))}`).join(' · ');
-      const key = el('div', { class: 'ls-usage-key' }, el('span', { class: 'k' }), document.createTextNode(' Sent '), el('span', { class: 'k rcv' }), document.createTextNode(' Received'));
+      const key = el('div', { class: 'ls-usage-key' }, el('span', { class: 'k' }), document.createTextNode(' Input (what the AI read) '), el('span', { class: 'k rcv' }), document.createTextNode(' Output (what it wrote back)'));
       box.append(el('div', { class: 'ls-h', text: 'Last 7 days', style: 'margin-top:12px' }), bars, key,
         el('div', { class: 'ls-usage-sum' }, document.createTextNode(`About ${fmtTok(u.tokens || 0)} input and ${fmtTok(u.received || 0)} output in ${u.requests || 0} request${u.requests === 1 ? '' : 's'}`),
           top ? el('span', { class: 'm', text: ` · ${top}` }) : null),
-        el('p', { class: 'ls-p', text: 'An estimate in tokens (characters ÷ 4) of research brain’s input (what it sent your agent) and output (what your agent wrote back). Its own instructions, thinking and tool use, and images, aren’t included.' }));
+        el('p', { class: 'ls-p', text: 'An estimate in tokens (characters ÷ 4) of your AI’s input (what research brain gave it to read) and output (what it wrote back). Its own instructions, thinking and tool use, and images, aren’t included.' }));
     }
     api('/api/ai-usage').then((d) => { cur = d; paint(); }).catch((e) => box.replaceChildren(el('p', { class: 'ls-p', text: `Couldn’t load AI usage: ${e.message}` })));
     return head;
