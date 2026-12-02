@@ -66,11 +66,13 @@ def test_no_browser_network_error_words_in_the_interface():
 
 def test_viewer_requests_whose_failure_is_shown_go_through_netfetch():
     """A raw fetch() in the viewer is allowed only where a failure is silent (heartbeat, Focus menu lists, the
-    citation locator). Everything else (the paper, highlights, Ask, Focus) uses netFetch()."""
+    citation locator) or turned into words where it is used (the note, asked for early in <head>: init() turns its
+    failure into offlineErr()). Everything else (the paper, highlights, Ask, Focus) uses netFetch()."""
     src = (ROOT / "static" / "viewer.html").read_text(encoding="utf-8")
     raw = [m.group(0) for m in re.finditer(r"(?<![\w.])fetch\(\s*[^,)]+", src)]
     assert sorted(raw) == sorted(['fetch(url', 'fetch("/api/heartbeat"', 'fetch("/api/questions"',
-                                  'fetch("/api/topics"', 'fetch("/api/locate"']), raw
+                                  'fetch("/api/topics"', 'fetch("/api/locate"', 'fetch("/api/notes/" + encodeURIComponent(id']), raw
+    assert "window.__rbEarlyNote.then(answer, () => { throw offlineErr(); })" in src
     assert 'netFetch("/api/chat/stream"' in src and "netFetch(path," in src
     assert "OFFLINE_MSG" in src and "Can't reach research brain" in src
     # a connection that drops mid-answer is said in words too, not Chrome's "network error"
