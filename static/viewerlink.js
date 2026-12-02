@@ -11,7 +11,9 @@
  *     ready to cite), and the map pans to it if it's off screen. Your typing in the chat isn't interrupted.
  *   - in a viewer, a citation to its own paper jumps in place; a citation to another paper also selects that
  *     paper in the app (`viewer-select`).
- * Viewer pages register themselves: hello on load, every 8 s and on focus; bye when they close.
+ * Viewer pages register themselves once their live stream is connected (so a citation never goes to a tab that
+ * can't hear it yet), then every 8 s and on focus; bye when they close. A tab in the background still moves: the
+ * page at once, the quote's place and highlight when you look at it (static/viewer.html).
  */
 (() => {
   'use strict';
@@ -27,54 +29,85 @@
 
   // ------------------------------------------------------------------ a viewer: register, follow gotos
   if (VIEWER && ME) {
+    // The live stream (GET /api/events) that carries `viewer-goto`. It's opened here, first thing, and
+    // static/viewer.html shares it for highlights (window.RBViewerEvents.on): a browser allows only a few
+    // connections to the server at once. The tab registers with the server only once the stream is connected (its
+    // `hello` event), so a citation is never sent to a tab that can't hear it yet; a stream the browser gave up on
+    // is opened again, and the tab registers again.
+    const handlers = [];  // [type, fn]: added to every stream this tab opens
+    let es = null, live = false, retry = 2000;
+    const connect = () => {
+      if (!window.EventSource) return;
+      try { es = new EventSource('/api/events'); } catch { es = null; return; }
+      window.__rbViewerEvents = es;
+      es.addEventListener('hello', () => { live = true; retry = 2000; hello(document.hasFocus()); });
+      es.addEventListener('viewer-goto', (e) => {
+        let d = {}; try { d = JSON.parse(e.data); } catch { return; }
+        if (d.tab === TAB) go(d.hash, d.n);
+      });
+      for (const [t, fn] of handlers) es.addEventListener(t, fn);
+      es.onerror = () => {
+        live = false;
+        if (es && es.readyState === 2) {  // CLOSED: the browser won't retry on its own
+          es = null;
+          setTimeout(connect, retry);
+          retry = Math.min(retry * 2, 30000);
+        }
+      };
+    };
+    window.RBViewerEvents = {
+      on(type, fn) { handlers.push([type, fn]); if (es) es.addEventListener(type, fn); },
+    };
     const hello = (focused) => {
+      if (window.EventSource && !live) return;  // not listening yet: the stream's hello registers the tab
       post('/api/viewers/hello', { tab: TAB, paper: ME, focused: !!focused });
       if (chan) chan.postMessage({ t: 'here', tab: TAB, paper: ME });
     };
-    hello(document.hasFocus());
-    setInterval(() => { if (!document.hidden) hello(false); else post('/api/viewers/hello', { tab: TAB, paper: ME }); }, 8000);
+    setInterval(() => hello(!document.hidden && document.hasFocus()), 8000);
     window.addEventListener('focus', () => hello(true));
     document.addEventListener('visibilitychange', () => { if (!document.hidden) hello(document.hasFocus()); });
     window.addEventListener('pagehide', () => {
       post('/api/viewers/bye', { tab: TAB }, true);
       if (chan) chan.postMessage({ t: 'gone', tab: TAB, paper: ME });
+      if (es) { es.onerror = null; es.close(); es = null; live = false; }
     });
+    window.addEventListener('pageshow', (e) => { if (e.persisted && !es) connect(); });  // back from the cache
+    let title = '';  // the tab's own title while it shows where a citation moved it
     const seen = new Set();
     const go = (hash, n) => {
       if (n) { if (seen.has(n)) return; seen.add(n); }
       hash = String(hash || '').replace(/^#/, '');
-      if (!hash) return;
-      if (location.hash.slice(1) === hash) window.dispatchEvent(new HashChangeEvent('hashchange'));
-      else location.hash = hash;
+      // the jump itself: static/viewer.html follows the hash (the page now; the quote's place and highlight as
+      // soon as the page is drawn, which a hidden tab waits to do until you look at it)
+      if (hash) {
+        if (location.hash.slice(1) === hash) window.dispatchEvent(new HashChangeEvent('hashchange'));
+        else location.hash = hash;
+      }
       try { window.focus(); } catch { /* not allowed */ }
       // a tab in the background can't bring itself forward: its title says it moved
-      if (document.hidden) {
-        const t = document.title;
+      if (hash && document.hidden) {
+        if (!title) {
+          title = document.title;
+          const back = () => {
+            if (document.hidden) return;
+            if (title) document.title = title;
+            title = '';
+            document.removeEventListener('visibilitychange', back);
+          };
+          document.addEventListener('visibilitychange', back);
+        }
         const pg = new URLSearchParams(hash).get('page');
-        document.title = `▶ ${pg ? 'p. ' + pg + ' · ' : ''}${t}`;
-        const back = () => { document.title = t; document.removeEventListener('visibilitychange', back); };
-        document.addEventListener('visibilitychange', back);
+        document.title = `▶ ${pg ? 'p. ' + pg + ' · ' : ''}${title}`;
       }
       if (n) post('/api/viewers/went', { tab: TAB, n });  // the server waits for this before saying the tab was reused
     };
     if (chan) chan.addEventListener('message', (e) => {
       const m = e.data || {};
-      if (m.t === 'who') chan.postMessage({ t: 'here', tab: TAB, paper: ME });
+      if (m.t === 'who') { if (!window.EventSource || live) chan.postMessage({ t: 'here', tab: TAB, paper: ME }); }
       else if (m.t === 'goto' && (m.tab === TAB || (!m.tab && m.paper === ME))) go(m.hash, m.n);
     });
-    // the live stream (static/viewer.html opens one for highlights; this reuses it rather than opening another:
-    // a browser allows only a few connections to the server at once)
-    const listen = (es) => es.addEventListener('viewer-goto', (e) => {
-      let d = {}; try { d = JSON.parse(e.data); } catch { return; }
-      if (d.tab === TAB) go(d.hash, d.n);
-    });
-    let tries = 0;
-    const attach = () => {
-      if (window.__rbViewerEvents) { listen(window.__rbViewerEvents); return; }
-      if (++tries < 40) { setTimeout(attach, 250); return; }
-      if (window.EventSource) { try { listen(new EventSource('/api/events')); } catch { /* none */ } }
-    };
-    attach();
+    connect();
+    if (!window.EventSource) hello(document.hasFocus());  // no live stream in this browser: same-browser messages only
   }
 
   // ------------------------------------------------------------------ which papers are open in a viewer

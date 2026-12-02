@@ -722,6 +722,28 @@ function whenRendered(p, ms = 5000) {
 }
 
 /* ── navigation ─────────────────────────────────────── */
+/* A jump to a cited passage or a highlight happens in two steps: the page at once, then the passage's place and
+   its highlight once the page is drawn. A hidden tab (a citation clicked in another tab or the app window moved
+   it, static/viewerlink.js) draws nothing until you look at it, so the second step waits for that rather than
+   giving up; a newer jump replaces one still waiting. */
+let jumpN = 0;
+function jumpSeq() { return ++jumpN; }
+function whenShown() {
+  if (!document.hidden) return Promise.resolve();
+  return new Promise((res) => {
+    const f = () => { if (!document.hidden) { document.removeEventListener("visibilitychange", f); res(); } };
+    document.addEventListener("visibilitychange", f);
+  });
+}
+async function whenShownAndRendered(p, my) {
+  if (document.hidden) {
+    await whenShown();
+    if (my !== jumpN) return false;
+    goPage(p.num);  // again: a resize while hidden may have moved it
+  }
+  await whenRendered(p);
+  return my === jumpN;
+}
 function goPage(n, smooth = false) {
   if (!S.pages.length) return;
   n = Math.max(1, Math.min(S.pages.length, n | 0));
@@ -756,15 +778,16 @@ function applyHash(initial) {
   const pg = parseInt(h.get("page"), 10);
   const hl = h.get("hl");
   if (pg && hl) { history.replaceState(null, "", `#page=${pg}`); flashQuote(pg, hl, h.get("near") === "1"); }
-  else if (pg) goPage(pg); else if (initial) setCurrent(1);
+  else if (pg) { jumpSeq(); goPage(pg); } else if (initial) setCurrent(1);
 }
 /* A cited passage: go to its page, scroll it into view and highlight it for a few seconds. Falls back to
    flashing the page when the text layer doesn't contain it (a scanned page, say). */
 async function flashQuote(num, quote, near = false) {
   if (!S.pages.length) return;
   const p = S.pages[Math.max(1, Math.min(S.pages.length, num)) - 1];
+  const my = jumpSeq();
   goPage(p.num);
-  await whenRendered(p);
+  if (!(await whenShownAndRendered(p, my))) return false;
   const sp = quote ? findSpans(p, quote) : null;
   if (sp && sp.length) {
     const r = sp[0].getBoundingClientRect(), vr = viewer.getBoundingClientRect();
@@ -1084,10 +1107,11 @@ async function jumpToFrag(f) {
   document.querySelectorAll(".frag").forEach((el) => el.classList.toggle("active", el.dataset.id === f.id));
   if (!f.page || !S.pages.length) { toast(f.page ? "PDF not loaded" : "This fragment has no page number"); return; }
   const p = S.pages[Math.min(f.page, S.pages.length) - 1];
+  const my = jumpSeq();
   goPage(p.num);
-  await whenRendered(p);
+  if (!(await whenShownAndRendered(p, my))) return;
   S.pages.forEach((q) => q.tl && applyHighlights(q));
-  const sp = [...p.tl.querySelectorAll(`mark.rb-hl[data-frag="${CSS.escape(f.id)}"]`)];
+  const sp = !p.tl ? [] : [...p.tl.querySelectorAll(`mark.rb-hl[data-frag="${CSS.escape(f.id)}"]`)];
   if (sp.length) {
     const r = sp[0].getBoundingClientRect(), vr = viewer.getBoundingClientRect();
     viewer.scrollBy({ top: r.top - vr.top - viewer.clientHeight * 0.3, behavior: "smooth" });
@@ -1178,13 +1202,14 @@ function wireDeleted(list) {
 }
 // Highlights changed in another window (the extension, the app, another viewer): GET /api/events
 function watchFragments() {
-  if (!window.EventSource || watchFragments.on) return;
+  if (watchFragments.on) return;
+  // the tab's one live stream, opened by static/viewerlink.js (it carries citations to this tab too)
+  const on = window.RBViewerEvents ? window.RBViewerEvents.on : null;
+  if (!on && !window.EventSource) return;
   watchFragments.on = true; watchFragments.gen = 0;
   let t = null;
-  const es = new EventSource("/api/events");
-  window.__rbViewerEvents = es;  // static/viewerlink.js listens on it too (one stream per tab)
-  addEventListener("pagehide", () => es.close());
-  es.addEventListener("fragments-changed", (e) => {
+  const listen = on || ((type, fn) => { const es = new EventSource("/api/events"); addEventListener("pagehide", () => es.close()); es.addEventListener(type, fn); });
+  listen("fragments-changed", (e) => {
     let d = {}; try { d = JSON.parse(e.data); } catch { }
     if (d.parent !== ID) return;
     // this window's own changes are already shown

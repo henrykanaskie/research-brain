@@ -135,9 +135,15 @@ def _ok_paper(p: str) -> bool:
 
 
 def _clean_hash(h: str) -> str:
-    """The part of a viewer link after '#': page=N, hl=..., near=1, frag=... (nothing that could run)."""
-    h = (h or "").lstrip("#")[:2000]
-    return h if re.fullmatch(r"[A-Za-z0-9_.~%&=+\-]*", h) else ""
+    """The part of a viewer link after '#': page=N, hl=..., near=1, frag=... (nothing that could run).
+
+    The quote is URI-encoded by the page (encodeURIComponent), which leaves ! ' ( ) * as they are: a quote with
+    "(Fig. 3)" or "it's" in it keeps its place. The viewer only reads the hash as text, it never runs it."""
+    h = (h or "").lstrip("#")[:4000]
+    if re.fullmatch(r"[A-Za-z0-9_.~%&=+\-!'()*,;:@/?]*", h):
+        return h
+    m = re.search(r"(?:^|&)page=(\d{1,6})(?:&|$)", h)  # anything else: still the page
+    return f"page={m.group(1)}" if m else ""
 
 
 @router.get("/api/viewers")
