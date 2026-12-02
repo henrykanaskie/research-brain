@@ -76,7 +76,7 @@ def api_privacy_log(limit: int = 200):
     except Exception:
         by_id = {}
     for e in entries:
-        for i in e.get("items") or []:
+        for i in list(e.get("items") or []) + list(e.get("library_list") or []):
             if i in by_id:
                 titles[i] = by_id[i].get("title") or i
     return {"entries": entries, "titles": titles, "path": "state/ai_log.jsonl"}

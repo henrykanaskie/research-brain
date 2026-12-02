@@ -306,7 +306,7 @@ class Tools:
     def fmt_passage(p: dict, n: int = EXCERPT) -> str:
         where = passage_where(p)
         what = {"text": "paper text", "abstract": "abstract", "summary": "user's summary", "notes": "user's notes",
-                "fragment": "user's fragment"}.get(p.get("src"), p.get("src") or "")
+                "fragment": "user's fragment", "details": "paper details (no PDF text)"}.get(p.get("src"), p.get("src") or "")
         return f"[[{p['id']}]]{where} | {_short(p['title'], 80)} ({what})\n{_short(p['text'], n)}"
 
     # ---- read-only tools

@@ -175,7 +175,7 @@ def test_polish_shows_the_agent_its_figure_and_goes_through_the_privacy_log(serv
     ("Counts per class: a 140, b 22, c 31, d 9. I want to look at the breakdown.", "chart"),
     ("Show how our rig is wired: a laser feeds a fibre, a camera tracks, a DAQ board timestamps it all.", "diagram"),
     ("How is a transformer block put together? Draw it for me.", "diagram"),
-    ("I want to understand the chain of command when a spill happens, who calls whom.", "diagram"),
+    ("I want to understand the chain of command when a spill happens, who calls whom.", None),  # a question: the model decides whether a diagram helps
     ("I'd love something where they add the harmonics one at a time and watch the wave build up.", "page"),
     ("Make me something where I can switch groups on and off and compare them.", "page"),
     ("Give my students a thing where they slide the damping and watch resonance appear.", "page"),
@@ -188,6 +188,9 @@ def test_natural_phrasings_without_format_words(q, kind):
     """Requests typed without naming a format still route (the round-5 judge found 5 of 13 new phrasings missed)."""
     from app import intent
     d = intent.detect(q)
+    if kind is None:  # not forced: the model decides (a diagram only when it really helps)
+        assert d is None or d["kind"] != "diagram", (q, d)
+        return
     assert d and (d["kind"] == kind or d.get("alt") == kind), (q, d)
 
 
@@ -195,3 +198,24 @@ def test_slide_the_verb_is_not_slides():
     from app import intent
     d = intent.detect("Give my students a thing where they slide the damping and watch resonance appear.")
     assert d and d["kind"] != "slides"
+
+
+@pytest.mark.parametrize("q", [
+    "Walk me through the steps of the extraction protocol.",
+    "What is the mechanism behind breathing-mode oscillations?",
+    "How does the analysis pipeline handle missing values?",
+    "Explain the life cycle of the parasite.",
+])
+def test_a_diagram_is_not_forced_on_ordinary_questions(q):
+    """Diagrams only when asked for (or picked in Make): ordinary questions about steps or mechanisms get prose."""
+    from app import intent
+    d = intent.detect(q)
+    assert not d or d["kind"] != "diagram", (q, d)
+
+
+@pytest.mark.parametrize("q", ["Draw the extraction protocol as a flowchart.", "Diagram how the pipeline handles missing values.",
+                               "Lay out the architecture of the rig."])
+def test_a_diagram_asked_for_is_still_made(q):
+    from app import intent
+    d = intent.detect(q)
+    assert d and d["kind"] == "diagram", (q, d)

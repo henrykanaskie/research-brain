@@ -620,6 +620,17 @@ def copies_private(text: str) -> list[str]:
     return find_leaks(text, min_matches=1)
 
 
+def split_library_list(text: str) -> tuple[str, str]:
+    """(the library list block, the text without it): the list names every paper by title (app/libctx.py
+    catalog), which the log shows as one line instead of as items whose text was sent."""
+    at = (text or "").find("THE STUDENT'S LIBRARY (")
+    if at < 0:
+        return "", text or ""
+    end = text.find("\n\n---\n", at)
+    end = len(text) if end < 0 else end
+    return text[at:end], text[:at] + text[end:]
+
+
 def mentioned_ids(text: str, limit: int = 200) -> list[str]:
     """Library ids the text names as [[id]] (for the audit log)."""
     ids = _fresh_index().get("all_ids") or frozenset()
@@ -641,8 +652,9 @@ def _log_path() -> Path | None:
     return None if d is None else d / LOG_FILE
 
 
-def log_send(agent, purpose: str, item_ids, n_chars: int) -> dict | None:
-    """Append one line to vault/state/ai_log.jsonl (no content). Never raises."""
+def log_send(agent, purpose: str, item_ids, n_chars: int, library_list=None) -> dict | None:
+    """Append one line to vault/state/ai_log.jsonl (no content). Never raises. `library_list`: the papers named
+    only in the library list (titles, app/libctx.py catalog), kept apart from the items whose text was sent."""
     p = _log_path()
     if p is None:
         return None
@@ -658,6 +670,10 @@ def log_send(agent, purpose: str, item_ids, n_chars: int) -> dict | None:
              "agent": str(getattr(agent, "id", "") or ""), "agent_name": str(getattr(agent, "name", "") or ""),
              "kind": str(getattr(agent, "kind", "") or ""), "model": model, "purpose": str(purpose or "other")[:40],
              "items": ids, "private_items": [i for i in ids if is_private_id(i)], "chars": int(n_chars or 0)}
+    lib = list(dict.fromkeys(str(i) for i in (library_list or []) if i and str(i) not in ids))[:2000]
+    if library_list is not None:
+        entry["library_list"] = lib
+        entry["private_items"] += [i for i in lib if is_private_id(i)]
     line = json.dumps(entry, ensure_ascii=False) + "\n"
     try:
         with _log_lock:
@@ -790,7 +806,9 @@ def check_send(agent, purpose: str, parts, *, sources=None, approve=()) -> list[
     guard_prompt(todo, agent, sources=sources)
     if not ok[longest]:
         joined = "\n".join(clean)
-        log_send(agent, purpose, list(sources or []) + mentioned_ids(joined), len(joined))
+        listed, rest = split_library_list(joined)
+        log_send(agent, purpose, list(sources or []) + mentioned_ids(rest), len(joined),
+                 library_list=mentioned_ids(listed, limit=2000) if listed else None)
     extra = approve(clean) if callable(approve) else approve
     with _lock:
         for s in list(clean) + list(extra or ()):

@@ -127,6 +127,11 @@ def _fake(instruction: str, context: str) -> str:
             return base64.urlsafe_b64decode(picks[-1] + "=" * (-len(picks[-1]) % 4)).decode("utf-8")
         except (ValueError, UnicodeDecodeError):
             pass
+    if "FAKE-HEADINGS" in (context or ""):  # a test asking what library material reached the AI (app/libctx.py)
+        heads = re.findall(r"^### (\[\[[^\]\n]+\]\][^\n]{0,40})", context or "", re.M)
+        return ("Headings: " + " | ".join(heads[:30]) + "\n\nCatalog: "
+                + ("yes" if "THE STUDENT'S LIBRARY" in (context or "") else "no")
+                + "\n\nRead: " + ("yes" if "WHAT YOU ASKED TO READ" in (context or "") else "no"))
     head = instruction.strip().splitlines()[0][:120]
     return (f"**(fake Claude)** Responding to: _{head}_\n\n"
             f"- Context was {len(context)} characters.\n- Inline math check: $E = mc^2$\n\n"

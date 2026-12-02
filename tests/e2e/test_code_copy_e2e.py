@@ -1,7 +1,7 @@
 """Code in answers and one-click copy (static/latex-editor.js codeBlock, static/codeblocks.js, vendored
 highlight.js): each code block has a header with its language and a Copy button that copies the code exactly as
 written; the code is coloured; a finished answer has a labelled Copy button, visible without hovering, that copies
-the whole answer as Markdown. Diagram blocks are left to static/visuals.js.
+the whole answer as readable text (its menu: as Markdown). Diagram blocks are left to static/visuals.js.
 
 Run:  python -m pytest -q tests/e2e/test_code_copy_e2e.py
 """
@@ -65,7 +65,7 @@ def test_code_blocks_are_coloured_labelled_and_copied_exactly(ctx, server):
     expect(page.locator("#chat")).to_be_visible()  # copying didn't close the chat
 
 
-def test_the_answer_copy_button_is_plain_to_see_and_copies_the_markdown(ctx, server):
+def test_the_answer_copy_button_is_plain_to_see_and_copies_readable_text_or_markdown(ctx, server):
     page = _ask(ctx, server)
     ans = page.locator("#chat-log .msg.assistant").last
     btn = ans.locator(".msg-copy")
@@ -73,7 +73,17 @@ def test_the_answer_copy_button_is_plain_to_see_and_copies_the_markdown(ctx, ser
     expect(btn).to_contain_text("Copy")  # labelled, not only an icon
     page.mouse.move(2, 2)  # visible without hovering the answer
     assert btn.evaluate("e => getComputedStyle(e).opacity") == "1"
+    page.evaluate("navigator.clipboard.writeText('')")
     btn.click()
-    got = _clip(page)
-    assert got == ANSWER.strip()
     expect(btn).to_contain_text("Copied")
+    page.wait_for_function("navigator.clipboard.readText().then((t) => t.length > 0)")
+    got = _clip(page)
+    # readable text (static/copytext.js): the code exactly as written, without the ``` fences; the diagram named
+    assert got.startswith("Here is the model.") and PY in got and SH in got and got.endswith("Done."), got
+    assert "```" not in got and "[Diagram]" in got
+    # the ⌄ beside it: the whole answer as Markdown, exactly
+    page.evaluate("navigator.clipboard.writeText('')")
+    ans.locator(".rb-copy-more").click()
+    page.locator(".rb-copy-menu .rb-copy-item[data-how='markdown']").click()
+    page.wait_for_function("navigator.clipboard.readText().then((t) => t.length > 0)")
+    assert _clip(page) == ANSWER.strip()

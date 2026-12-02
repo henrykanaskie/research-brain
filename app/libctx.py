@@ -1,0 +1,288 @@
+"""The library, for every chat: what the AI knows is there, which papers a question means, and the pages it asks for.
+
+The general chat ("Ask anything") used to send no library at all unless you attached something, so a question like
+"the crossed beams EELS from the differential cross sections paper" reached the AI with only the conversation, and it
+told the student to paste text from a PDF that was in their library all along. Now every chat:
+
+  catalog(papers)        a compact list of the papers in scope ([[id]] first author, year: title), early in the
+                         context and the same every turn (cache friendly), so the AI knows what exists
+  resolve(text, papers)  the papers a question names: an author's surname ("Khakoo", "Chiu's Fig. 1"), surname and
+                         year, or a run of a title's words ("the differential cross sections paper", "the passive
+                         optical diagnostic paper"). Both parts of a series come back together (Khakoo I and II).
+  READ_RE / requests()   the AI asking for text it wasn't given: [[read: <paper> p. 5]], [[read: <paper> methods]],
+                         [[read: <paper>]]. The app reads it from the paper's stored text and asks again, once.
+  read(text, ...)        a page (by the [[page N]] markers in the stored text), a section (by its heading), or the
+                         beginning, capped.
+
+Search itself (which passages are relevant) is the passage index's job (app/chunks.py ChunkIndex.search, called by
+server._chat_context); this module only decides WHICH papers a turn is about and formats what is sent.
+"""
+from __future__ import annotations
+
+import re
+
+CATALOG_CHARS = 9000     # the catalog's size cap (a large library lists the papers most related to the question)
+READ_CHARS = 9000        # characters of one [[read:]] request
+MAX_READS = 2            # [[read:]] requests answered per answer
+MAX_NAMED = 4            # papers a question can pull in by naming them
+
+READ_RE = re.compile(r"\[\[read:\s*((?:\[\[[^\[\]\n]{1,160}\]\]|[^\[\]\n]){1,200}?)\s*(?:(?:,\s*|\s+)(?:(?:p\.?|pp\.?|page)\s*(\d{1,4})(?:\s*[-–]\s*(\d{1,4}))?"
+                     r"|(methods?|methodology|experiment(?:al)?(?:\s+\w+)?|apparatus|results|introduction|discussion|"
+                     r"conclusions?|abstract|captions|figure captions|(?:fig(?:ure)?s?\.?|tables?)\s*\d{1,3}|section\s+[\w.]{1,12})))?\s*\]\]", re.I)
+
+INSTRUCTION = (
+    "\n\nTHE STUDENT'S LIBRARY: the papers in it are listed under THE STUDENT'S LIBRARY, and passages from the ones "
+    "this question is about are included with headings to cite ([[note-id]] p. N). You can read any listed paper: if "
+    "you need text you weren't given (a page, the methods, a figure's caption), end your answer with one line per "
+    "request, like [[read: <paper title or [[id]]> p. 5]] or [[read: <paper> methods]] (at most 2); the app sends it "
+    "and asks you again. Never tell the student to paste text from a paper in their library, and never say you can't "
+    "see their library: read it. If a paper is marked (no text), say exactly that (its PDF has no text layer).")
+
+_STOP = frozenset("""a about above after again against all also an and any are as at be been before being below between
+both but by can could did do does doing down during each few for from further had has have having he her here hers
+how i if in into is it its itself just me more most my no nor not now of off on once only or other our out over own
+paper papers part same she should so some such than that the their them then there these they this those through to
+too under until up very was we were what when where which while who whom why will with would you your study new
+using use based via toward towards""".split())
+
+
+def _words(s) -> list[str]:
+    return [w for w in re.findall(r"[a-z0-9]+", str(s or "").lower()) if w not in _STOP and len(w) > 1]
+
+
+def surname(author) -> str:
+    """"Khakoo, M A" -> khakoo; "M. A. Khakoo" -> khakoo."""
+    a = str(author or "").strip()
+    if "," in a:
+        return a.split(",")[0].strip().lower()
+    parts = re.findall(r"[A-Za-zÀ-ɏ'-]+", a)
+    return parts[-1].lower() if parts else ""
+
+
+def short(p: dict) -> str:
+    """Khakoo et al. 1996"""
+    authors = p.get("authors") or []
+    who = surname(authors[0]).title() if authors else ""
+    if who and len(authors) > 1:
+        who += " et al."
+    year = str(p.get("year") or "")
+    return " ".join(x for x in (who, year) if x)
+
+
+def catalog(papers: list[dict], question: str = "", limit: int = CATALOG_CHARS) -> str:
+    """THE STUDENT'S LIBRARY block: one line per paper, in a stable order (first author, year), so the block is the
+    same from turn to turn. papers: [{"id", "title", "authors", "year", "has_text"}]. Over the cap, the papers most
+    related to the question (by title words) are listed, with how many more there are."""
+    if not papers:
+        return ""
+    rows = sorted(papers, key=lambda p: (surname((p.get("authors") or [""])[0]), str(p.get("year") or ""), p["id"]))
+
+    def line(p: dict) -> str:
+        t = re.sub(r"\s+", " ", str(p.get("title") or "")).strip()
+        if len(t) > 110:
+            t = t[:110].rsplit(" ", 1)[0] + " …"
+        who = short(p)
+        return f"- [[{p['id']}]] {who + ': ' if who else ''}{t}" + ("" if p.get("has_text", True) else " (no text)")
+    lines = [line(p) for p in rows]
+    if sum(len(x) + 1 for x in lines) > limit:  # a big library: the ones the question is about, then the rest
+        qw = set(_words(question))
+        ranked = sorted(rows, key=lambda p: -len(set(_words(p.get("title"))) & qw))
+        keep, room = set(), limit
+        for p in ranked:
+            n = len(line(p)) + 1
+            if room - n < 0:
+                break
+            room -= n
+            keep.add(p["id"])
+        lines = [line(p) for p in rows if p["id"] in keep]
+        lines.append(f"(and {len(rows) - len(keep)} more; ask for one by title or author with [[read: ...]])")
+    return ("THE STUDENT'S LIBRARY (" + str(len(papers)) + " papers; cite as [[id]]; read any with [[read: ...]]):\n"
+            + "\n".join(lines))
+
+
+def _title_hits(tw: list[str], ql: str, qw: set) -> float:
+    """How strongly a question names a title: the longest run of the title's words found together in the question
+    ("differential cross sections" = 3), or most of the title's words."""
+    if len(tw) < 2:
+        return 0.0
+    best = 0
+    for i in range(len(tw)):
+        for j in range(len(tw), i + 1, -1):
+            if j - i <= best:
+                break
+            # the words in order, allowing small words between them ("cross sections for electron impact")
+            if re.search(r"\b" + r"\W+(?:\w+\W+){0,2}?".join(map(re.escape, tw[i:j])) + r"\b", ql):
+                best = j - i
+                break
+    share = len(set(tw) & qw) / len(set(tw))
+    if best >= 3 or share >= 0.6:
+        return 0.6 + min(best, 6) * 0.05 + share * 0.1
+    return 0.0
+
+
+def resolve(text: str, papers: list[dict], limit: int = MAX_NAMED) -> list[str]:
+    """Ids of the papers `text` names, best first. papers: [{"id", "title", "authors", "year"}]. A surname counts
+    when it's distinctive (4+ letters, not an ordinary word) and appears as a word ("Chiu's" counts); with the year
+    it's surer. Papers that share the winning first author and year (parts I and II) come together."""
+    q = str(text or "")[:6000]
+    ql = q.lower()
+    qw = set(_words(q))
+    years = set(re.findall(r"\b(1[89]\d\d|20\d\d)\b", q))
+    scored: dict[str, float] = {}
+    for p in papers:
+        s = _title_hits(_words(p.get("title")), ql, qw)
+        year = str(p.get("year") or "")
+        for k, a in enumerate((p.get("authors") or [])[:8]):
+            sur = surname(a)
+            if len(sur) < 4 or sur in _STOP or not re.search(r"\b" + re.escape(sur) + r"(?:'s|’s)?\b", ql):
+                continue
+            base = 0.85 if k == 0 else 0.7
+            s = max(s, base + (0.1 if year and year in years else 0.0))
+        if s > 0:
+            scored[p["id"]] = s
+    order = sorted(scored, key=lambda i: -scored[i])
+    by = {p["id"]: p for p in papers}
+    out: list[str] = []
+    for i in order:
+        if i in out:
+            continue
+        out.append(i)
+        p = by[i]
+        first = surname((p.get("authors") or [""])[0])
+        for j in order:  # the series: same first author and year (Khakoo 1996 I and II)
+            o = by[j]
+            if j not in out and first and surname((o.get("authors") or [""])[0]) == first and o.get("year") == p.get("year"):
+                out.append(j)
+        if len(out) >= limit:
+            break
+    return out[:limit]
+
+
+def with_series(ids: list[str], papers: list[dict], limit: int = MAX_NAMED) -> list[str]:
+    """ids, each followed by the other parts of its series (same first author and year: Khakoo 1996 I and II)."""
+    by = {p["id"]: p for p in papers}
+    out: list[str] = []
+    for i in ids:
+        if i not in by or i in out:
+            continue
+        out.append(i)
+        p = by[i]
+        first = surname((p.get("authors") or [""])[0])
+        for o in papers:
+            if (o["id"] not in out and first and o.get("year") == p.get("year")
+                    and surname((o.get("authors") or [""])[0]) == first):
+                out.append(o["id"])
+    return out[:limit]
+
+
+def requests(answer: str, papers: list[dict], limit: int = MAX_READS) -> list[dict]:
+    """The [[read: ...]] requests in an answer, resolved to papers: [{"paper", "title", "page", "to", "part"}]."""
+    out = []
+    for m in READ_RE.finditer(answer or ""):
+        ref, page, to, part = m.group(1), m.group(2), m.group(3), m.group(4)
+        idm = re.search(r"\[?\[?([A-Za-z0-9][\w.-]{2,80})\]?\]?", ref.strip())
+        pid = None
+        ids = {p["id"] for p in papers}
+        if idm and idm.group(1) in ids:
+            pid = idm.group(1)
+        if not pid:
+            got = resolve(ref, papers, 1)
+            pid = got[0] if got else None
+        if not pid:
+            continue
+        title = next((p.get("title") or "" for p in papers if p["id"] == pid), "")
+        row = {"paper": pid, "title": title, "page": int(page) if page else None,
+               "to": int(to) if to else None, "part": (part or "").strip().lower() or None}
+        if row not in out:
+            out.append(row)
+        if len(out) >= limit:
+            break
+    return out
+
+
+FIG_REF = re.compile(r"\b(fig(?:ure)?s?\.?|tables?)\s*(\d{1,3})\b", re.I)
+
+
+def figure_refs(text: str, limit: int = 2) -> list[tuple[str, int]]:
+    """("fig" | "table", n) for each figure or table a question names ("Chiu's Fig. 1", "Table 2")."""
+    out = []
+    for m in FIG_REF.finditer(str(text or "")[:4000]):
+        k = ("table" if m.group(1).lower().startswith("tab") else "fig", int(m.group(2)))
+        if k not in out:
+            out.append(k)
+        if len(out) >= limit:
+            break
+    return out
+
+
+# "the EELS paper", "that optical emission study": a paper described rather than named (search finds it)
+DESCRIBED = re.compile(r"\b(?:the|that|this|their|his|her)\s+(?:[\w'’-]+\s+){1,6}?(?:paper|study|article|work|review|"
+                       r"measurements?|experiment|preprint)\b", re.I)
+
+
+def strip(answer: str) -> str:
+    return READ_RE.sub("", answer or "").rstrip()
+
+
+_PAGE_RE = re.compile(r"\[\[page (\d+)\]\]")
+_SECTION_WORDS = {
+    "method": r"(?:methods?|methodology|experiment(?:al)?(?: (?:method|setup|set-up|apparatus|procedure|details))?|"
+              r"apparatus|experimental arrangement|measurements?)",
+    "result": r"results?(?: and discussion)?",
+    "introduction": r"introduction",
+    "discussion": r"discussion",
+    "conclusion": r"conclusions?|summary",
+    "abstract": r"abstract",
+}
+
+
+def pages(text: str) -> dict[int, str]:
+    """The stored text's pages, by its [[page N]] markers ({} when it has none)."""
+    out: dict[int, str] = {}
+    marks = list(_PAGE_RE.finditer(text or ""))
+    for k, m in enumerate(marks):
+        end = marks[k + 1].start() if k + 1 < len(marks) else len(text)
+        out[int(m.group(1))] = text[m.end():end].strip()
+    return out
+
+
+def read(text: str, page: int | None = None, to: int | None = None, part: str | None = None,
+         limit: int = READ_CHARS) -> tuple[str, str]:
+    """(where, text) for a request: pages `page`..`to`, a section by heading (`part`: methods, results, captions...),
+    or the beginning. ("", "") when the paper has no stored text."""
+    if not (text or "").strip():
+        return "", ""
+    try:  # publisher control characters made readable (app/chunks.py), page markers untouched
+        from .chunks import clean_text
+        text = clean_text(text)
+    except Exception:  # noqa: BLE001
+        pass
+    pg = pages(text)
+    if page:
+        last = min(to or page, page + 2)
+        got = [(n, pg[n]) for n in range(page, last + 1) if n in pg]
+        if got:
+            body = "\n\n".join(f"[[page {n}]]\n{t}" for n, t in got)
+            return (f"p. {page}" + (f"-{last}" if last > page else "")), _cap(body, limit)
+    if part:
+        p = part.lower()
+        if "caption" in p:
+            caps = re.findall(r"(?:^|\n)\s*((?:Fig(?:ure)?\.?|FIG\.?|Table|TABLE)\s*\d+[.:][^\n]{0,600}(?:\n(?!\s*\n)[^\n]{0,400}){0,3})", text)
+            if caps:
+                return "figure captions", _cap("\n\n".join(c.strip() for c in caps), limit)
+        key = next((k for k in _SECTION_WORDS if p.startswith(k[:5])), None)
+        pat = _SECTION_WORDS.get(key) if key else (re.escape(p.replace("section", "").strip()) if p.strip() else None)
+        if pat:
+            m = re.search(r"(?:^|\n)\s*(?:\d+(?:\.\d+)*\.?\s+)?(?:" + pat + r")\s*\n", text, re.I)
+            if m:
+                at = m.start()
+                before = text[:at]
+                pm = list(_PAGE_RE.finditer(before))
+                where = f"{part} (from p. {pm[-1].group(1)})" if pm else part
+                return where, _cap(text[at:], limit)
+    return "the beginning", _cap(text, limit)
+
+
+def _cap(s: str, limit: int) -> str:
+    s = s.strip()
+    return s if len(s) <= limit else s[:limit].rsplit(" ", 1)[0] + " …"

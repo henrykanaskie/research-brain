@@ -153,7 +153,7 @@
     // mermaid reads each label as Markdown and can't show a list or heading there: a label that starts like
     // "1. Fit", "- check" or "# Step" came out as "Unsupported markdown: list". Those starts are escaped
     // (mermaidSafe); if that error still shows in the drawing, draw it again with the markers left out.
-    if (st) code = FE.mermaidSource(code, st);
+    if (st) code = FE.mermaidSource(code, st, { dark: theme === 'dark' });
     let svg = await render(mm, code);
     if (/Unsupported markdown/i.test(svg)) svg = await render(mm, mermaidSafe(code, true));
     return st ? FE.finishSvg(svg, st) : svg;

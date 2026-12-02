@@ -1558,8 +1558,9 @@
     return { x: (x0 + x1) / 2, x0, x1, top, bottom };
   }
   function regionName(label) { return label ? label.charAt(0).toUpperCase() + label.slice(1) : ''; }
-  /** Words into at most `max` lines no wider than `w` (the last one cut with an ellipsis if it must be). */
-  function wrapWords(ctx, text, w, max) {
+  /** Words into at most `max` lines no wider than `w` (the last one cut with an ellipsis if it must be, unless `cut`
+   *  is false: then a word longer than the width stays whole). */
+  function wrapWords(ctx, text, w, max, cut = true) {
     const words = String(text).split(/\s+/).filter(Boolean), lines = [];
     let cur = '';
     for (let i = 0; i < words.length; i++) {
@@ -1569,6 +1570,11 @@
       if (lines.length === max - 1) { cur = words.slice(i).join(' '); break; }
     }
     if (cur) lines.push(cur);
+    // never a joining word ("&", "and", "of") alone on a line: it goes with the line before (a hair wider) or after
+    if (!cut) for (let i = lines.length - 1; i >= 0 && lines.length > 1; i--) {
+      if (!/^(&|and|or|of|for|in|on|to|the|a|an|with|via|by|at)$/i.test(lines[i])) continue;
+      if (i > 0) { lines[i - 1] += ' ' + lines[i]; lines.splice(i, 1); } else { lines[1] = lines[0] + ' ' + lines[1]; lines.shift(); }
+    }
     // two lines of about the same length, never one word left over
     if (max === 2 && lines.length === 2) {
       const width = (t) => ctx.measureText(t).width;
@@ -1579,7 +1585,7 @@
       }
     }
     const last = lines.length - 1;
-    if (last >= 0 && ctx.measureText(lines[last]).width > w) {
+    if (cut && last >= 0 && ctx.measureText(lines[last]).width > w) {
       let t = lines[last];
       while (t.length > 1 && ctx.measureText(t + '…').width > w) t = t.slice(0, -1);
       lines[last] = t.trimEnd() + '…';
@@ -1595,27 +1601,54 @@
   const NUM_FONT = '600 10px "Archivo", -apple-system, "Segoe UI", sans-serif', NUM_GAP = 5;
   const RING_R = 2.6, RING_AT = 15;  // the ring at the trace's end, and how far above the top dot's centre it sits
   const measureCtx = document.createElement('canvas').getContext('2d');
-  /** A section's name broken into lines and measured, in screen pixels: the same at every zoom. */
-  function titleText(label, size) {
+  // How a name is set. A region's: as above (two lead lines at most, the head on one). A subsection's: the same two
+  // faces a step smaller, and never cut off: the lead may take three lines and the head two, a long word stays whole.
+  const REGION_TITLE = { lead: LEAD_FONT, head: HEAD_FONT, leadLine: LEAD_LINE, headLine: HEAD_LINE, headPx: HEAD_PX, maxW: TITLE_MAX_W, leadMax: 2, headMax: 1, cut: true };
+  const SUB_LEAD_PX = 11.5, SUB_HEAD_PX = 16.5;
+  const SUB_TITLE = { lead: `400 ${SUB_LEAD_PX}px "Newsreader", Georgia, serif`, head: `italic 500 ${SUB_HEAD_PX}px "Newsreader", Georgia, serif`,
+    leadLine: 13.5, headLine: 19, headPx: SUB_HEAD_PX, maxW: 170, leadMax: 3, headMax: 2, cut: false };
+  /** A section's name broken into lines and measured, in screen pixels: the same at every zoom. `spec`: how it's
+   *  set (REGION_TITLE, or SUB_TITLE for a subsection's name; maxW may be narrowed for the room it has). */
+  function titleText(label, size, spec = REGION_TITLE) {
     // a folder's "(final versions after review)" is a detail the map leaves to the Regions list: its title was "…after Review)"
     const bare = String(label || '').replace(/\s*\([^()]*\)\s*$/, '').trim() || String(label || '');
     const c = measureCtx, words = regionName(bare).split(/\s+/).filter(Boolean);
     if ('fontStretch' in c) c.fontStretch = 'normal';
     // what it's about: the last word, with the one before it when the last is short ("Collision Theory"), but never
     // starting on a joining word ("ML Surrogates for" / "CRMs")
-    const n = words.length, small = /^(a|an|and|as|at|by|for|from|in|of|on|or|the|to|using|via|with)$/i;
+    const n = words.length, small = /^(a|an|and|&|as|at|by|for|from|in|of|on|or|the|to|using|via|with)$/i;
     let cut = Math.max(0, n - 1);
     if (n > 1 && words[n - 1].length <= 6 && !small.test(words[n - 2]) && words[n - 2].length <= 10) cut = n - 2;
     const lines = [];
-    c.font = LEAD_FONT;
-    if (cut > 0) for (const t of wrapWords(c, words.slice(0, cut).join(' '), TITLE_MAX_W, 2)) lines.push({ t, w: c.measureText(t).width, head: false });
-    c.font = HEAD_FONT;
-    const [t] = wrapWords(c, regionName(words.slice(cut).join(' ')), TITLE_MAX_W, 1);
-    lines.push({ t: t || '', w: c.measureText(t || '').width, head: true });
+    c.font = spec.lead;
+    if (cut > 0) for (const t of wrapWords(c, words.slice(0, cut).join(' '), spec.maxW, spec.leadMax, spec.cut)) lines.push({ t, w: c.measureText(t).width, head: false });
+    c.font = spec.head;
+    const heads = wrapWords(c, regionName(words.slice(cut).join(' ')), spec.maxW, spec.headMax, spec.cut);
+    for (const t of heads.length ? heads : ['']) lines.push({ t, w: c.measureText(t).width, head: true });
+    lines[lines.length - 1].num = true;  // the paper count, small, after the last line
     c.font = NUM_FONT;
     const num = String(size), wNum = c.measureText(num).width;
-    const w = Math.max(...lines.map((x) => (x.head ? x.w + NUM_GAP + wNum : x.w)));
-    return { key: label + '|' + size, lines, num, wNum, w, h: (lines.length - 1) * LEAD_LINE + HEAD_LINE };
+    const w = Math.max(...lines.map((x) => (x.num ? x.w + NUM_GAP + wNum : x.w)));
+    const h = lines.reduce((t, x) => t + (x.head ? spec.headLine : spec.leadLine), 0);
+    return { key: label + '|' + size, lines, num, wNum, w, h, spec };
+  }
+  /** One line of a name set by titleText, its top at y: the map's colour round the letters (so no line or name under
+   *  it shows through) at `solid`, the words at `a`, and the red paper count after the last line. Returns the next
+   *  line's top. Region names and subsection names are drawn by the same code. */
+  function titleLine(ctx, t, line, x0, y, solid, a, ink) {
+    const sp = t.spec, lh = line.head ? sp.headLine : sp.leadLine, base = y + lh * 0.78;
+    ctx.font = line.head ? sp.head : sp.lead;
+    if ('fontStretch' in ctx) ctx.fontStretch = 'normal';
+    ctx.globalAlpha = solid;
+    ctx.lineWidth = 4; ctx.strokeStyle = rgba(C.ground, 0.95);
+    ctx.strokeText(line.t, x0, base);
+    ctx.globalAlpha = a;
+    ctx.fillStyle = ink; ctx.fillText(line.t, x0, base);
+    if (line.num) {
+      ctx.font = NUM_FONT;
+      ctx.fillStyle = C.red; ctx.fillText(t.num, x0 + line.w + NUM_GAP, base - sp.headPx * 0.38);
+    }
+    return y + lh;
   }
   /** Draw in screen pixels: type keeps one size and crisp, even spacing whatever the zoom (text scaled along with
    *  the map is re-spaced at every zoom step, and shimmers). draw() gets (x, y) on the map -> [x, y] on screen. */
@@ -1648,6 +1681,7 @@
     const hoverNode = (S.lit && S.nodes.get(S.lit)) || (S.hover && S.nodes.get(S.hover));
     const hot = S.dropRegion != null ? S.dropRegion : S.litRegion != null ? S.litRegion : hoverNode ? hoverNode.cluster : S.hoverRegion != null ? S.hoverRegion : null;
     const sc = titleScale(k), W = graphW() / sc, H = graphH() / sc, px = sc / k;
+    S.titlePx = HEAD_PX * sc;  // a region name's size on screen now (for the tests: a subsection's is smaller)
     onScreenPx(ctx, (at0) => {
       const at = (x, y) => { const q = at0(x, y); return [q[0] / sc, q[1] / sc]; };
       ctx.scale(sc, sc);  // everything below is in the names' own pixels
@@ -1664,7 +1698,7 @@
         if (t.a !== want || t.solid !== (t.shown ? 1 : 0)) kick(60);
         if (t.a < 0.02) continue;
         // focused with its subsections' names showing: it rises over them, so the top row's names stay over their papers
-        const lift = r.cid === focused ? SUB_LIFT * subLift(r.cid) : 0;
+        const lift = r.cid === focused ? Math.max(subTopLift(r.cid, k), subNeed.get(r.cid) || 0) / sc * subLift(r.cid) : 0;
         const [cx, top0] = at(r.x, r.top), top = top0 - lift, y0 = top - TITLE_GAP - t.h, x0 = cx - t.w / 2;
         if (x0 > W || x0 + t.w < 0 || y0 > H || top < 0) continue;  // off screen
         const rTop = r.top - lift * px;
@@ -1676,20 +1710,12 @@
         // the words, left-aligned over the section's middle
         let y = y0;
         for (const line of t.lines) {
-          const base = y + (line.head ? HEAD_LINE * 0.78 : LEAD_LINE * 0.78);
-          y += line.head ? HEAD_LINE : LEAD_LINE;
-          ctx.font = line.head ? HEAD_FONT : LEAD_FONT;
-          if ('fontStretch' in ctx) ctx.fontStretch = 'normal';
           ctx.globalAlpha = t.solid;  // the backing stays solid when the name dims, so a lit line never strikes it out
-          if (farLevel(k) === 1) glowText(ctx, line.t, x0, base, 6);  // (over receded papers, only a halo)
-          ctx.lineWidth = 4; ctx.strokeStyle = rgba(C.ground, 0.95);
-          ctx.strokeText(line.t, x0, base);
-          ctx.globalAlpha = t.a;
-          ctx.fillStyle = line.head ? C.ink : C.ink2; ctx.fillText(line.t, x0, base);
-          if (line.head) {
-            ctx.font = NUM_FONT;
-            ctx.fillStyle = C.red; ctx.fillText(t.num, x0 + line.w + NUM_GAP, base - HEAD_PX * 0.38);
+          if (farLevel(k) === 1) {  // (over receded papers, only a halo)
+            ctx.font = line.head ? t.spec.head : t.spec.lead;
+            glowText(ctx, line.t, x0, y + (line.head ? t.spec.headLine : t.spec.leadLine) * 0.78, 6);
           }
+          y = titleLine(ctx, t, line, x0, y, t.solid, t.a, line.head ? C.ink : C.ink2);
         }
         // the trace: along the name, one 45-degree bend, and the ring over the papers
         const ry = top - RING_AT, ly = y + 4, drop = Math.max(4, ry - ly);
@@ -1719,7 +1745,13 @@
   // ---------- subsections (app/subsections.py) ----------
   // Named groups of papers inside a region. Their papers sit together in the region all the time (as the automatic
   // sub-groups do), but their names show only while that region is focused: the whole-map view looks as it always did.
-  const SUB_FONT = `italic 500 15px "Newsreader", Georgia, serif`, SUB_MAX_W = 210, SUB_GAP = 16, SUB_LIFT = 34;
+  // from a subsection's top paper up to its name (room for that paper's own name above its dot); how far the
+  // region's name rises at least
+  const SUB_GAP = 24, SUB_LIFT = 34;
+  // The zoom (screen px per map unit) the subsections' layout leaves room for their names at; zoomed out further,
+  // the names shrink with the map (as region names do, never below TITLE_MIN), so that room always holds them.
+  const SUB_PX = 2.6;
+  const subScale = (k) => Math.max(TITLE_MIN, Math.min(1, k / SUB_PX));
   const subFade = new Map();
   /** How far a region's subsection names have faded in (0 to 1): its own name rises over them by as much. */
   const subLift = (cid) => Math.max(0, ...subEntries().filter((x) => x.region === cid).map((x) => subFade.get(x.sub) || 0));
@@ -1731,10 +1763,35 @@
     for (const n of S.nodes.values()) if (n.sub >= 0 && n.sub % 1000 === 499 && regions.has(n.cluster)) rest.add(n.cluster);
     return subs.concat([...rest].map((cid) => ({ sub: cid * 1000 + 499, region: cid, name: 'Not in a subsection', rest: true })));
   }
+  /** A subsection's name set by titleText (SUB_TITLE), no wider than the room it has; measured once per size. */
+  const subTitles = new Map();
+  function subTitle(name, n, maxW) {
+    const w = Math.max(80, Math.min(SUB_TITLE.maxW, Math.floor(maxW / 10) * 10)), key = name + '|' + n + '|' + w;
+    let t = subTitles.get(key);
+    if (!t) {
+      if (subTitles.size > 500) subTitles.clear();
+      subTitles.set(key, t = titleText(name, n, { ...SUB_TITLE, maxW: w }));
+    }
+    return t;
+  }
+  const subNeed = new Map();  // region -> how far its name rises over its subsections' names (px), from the last frame
+  /** How far a focused region's name rises so its ring stays over its subsections' names: from their tallest name
+   *  as set at full width (the same before anything is drawn, so framing the region allows for it). */
+  function subTopLift(cid, k) {
+    let h = 0;
+    for (const x of S.subsections || []) if (x.region === cid) h = Math.max(h, subTitle(regionName(x.name), 0, SUB_TITLE.maxW).h);
+    // the name's box ends just under its ring: clear of the top row's names (in screen px)
+    return h ? Math.max(SUB_LIFT, SUB_GAP + (h + 4) * subScale(k)) : SUB_LIFT;
+  }
+  /** Subsection names: set like a region's name (the same two faces, a step smaller, the paper count in red after
+   *  it), centred over the subsection's papers and wrapped to the room between it and its neighbours, so a name is
+   *  never cut off or covered by the next one. Placed biggest first, over its papers or else under them; one that
+   *  can't be clear of the region's name and the names already placed fades out, as a smaller region's name does. */
   function drawSubLabels(ctx, k) {
     const subs = subEntries();
     S.subShown = [];  // the names drawn this frame (for the tests)
     S.subBoxes = [];  // where they are, in screen pixels over the map: pointed at and clicked
+    S.subDrawn = [];  // what was drawn: name, lines, box (for the tests)
     if (!subs.length) return;
     const named = new Map(subs.map((x) => [x.sub, x])), mem = new Map();
     for (const n of S.nodes.values()) {
@@ -1742,44 +1799,69 @@
       if (!mem.has(n.sub)) mem.set(n.sub, []);
       mem.get(n.sub).push(n);
     }
-    onScreenPx(ctx, (at) => {
+    const sc = subScale(k);
+    onScreenPx(ctx, (at0) => {
+      const at = (x, y) => { const q = at0(x, y); return [q[0] / sc, q[1] / sc]; };
+      ctx.scale(sc, sc);  // everything below is in the names' own pixels (the gap over the papers stays in screen px)
+      const gap = SUB_GAP / sc;
+      const items = [];
       for (const [sid, x] of named) {
         const want = x.region === S.focusCluster && mem.has(sid) ? 1 : 0;
-        const a = easeTo(subFade.get(sid) ?? 0, want);
-        subFade.set(sid, a);
-        if (a !== want) kick(60);
-        if (a < 0.02 || !mem.has(sid)) continue;
-        const b = sectionSpan(mem.get(sid), null);
-        const [cx, top] = at(b.x, b.top);
-        ctx.font = SUB_FONT;
-        if ('fontStretch' in ctx) ctx.fontStretch = 'normal';
-        const [t] = wrapWords(ctx, regionName(x.name), SUB_MAX_W, 1);
-        const w = ctx.measureText(t).width;
-        ctx.font = NUM_FONT;
-        const num = String(mem.get(sid).length), wn = ctx.measureText(num).width;
-        const x0 = cx - (w + NUM_GAP + wn) / 2;
-        let y = top - SUB_GAP;
-        // over its papers, unless that's where the region's own name and its trace are: then under them (clear of the
-        // name under the lowest dot)
-        const reg = (S.regionLabels || []).find((r) => r.cid === x.region && r.box);
-        if (reg) {
-          const [bx0, by0] = at(reg.box[0], reg.box[1]), [bx1, by1] = at(reg.box[2], reg.box[3]);
-          if (x0 < bx1 && x0 + w + NUM_GAP + wn > bx0 && y - 15 < by1 + 4 && y + 4 > by0) y = at(b.x, b.bottom)[1] + 34;
+        if (!mem.has(sid) || (!want && (subFade.get(sid) ?? 0) < 0.02)) { subFade.set(sid, 0); continue; }
+        const b = sectionSpan(mem.get(sid), null), [cx, top] = at(b.x, b.top), [, bottom] = at(b.x, b.bottom);
+        items.push({ sid, x, want, cx, top, bottom, n: mem.get(sid).length, i: items.length });
+      }
+      // the room each has: half the way to the nearest name beside it, on either side
+      for (const it of items) {
+        let room = SUB_TITLE.maxW;
+        for (const o of items) if (o !== it && o.x.region === it.x.region && Math.abs(o.top - it.top) < 40) room = Math.min(room, Math.abs(o.cx - it.cx) - 14);
+        it.t = subTitle(regionName(it.x.name), it.n, room);
+      }
+      const regBox = new Map();
+      for (const r of S.regionLabels || []) {
+        if (!r.box) continue;
+        const [x0, y0] = at(r.box[0], r.box[1]), [x1, y1] = at(r.box[2], r.box[3]);
+        regBox.set(r.cid, [x0, y0, x1, y1]);
+      }
+      const hits = (p, q) => p[0] < q[2] && q[0] < p[2] && p[1] < q[3] && q[1] < p[3];
+      items.sort((p, q) => q.n - p.n || p.sid - q.sid);
+      const placed = [], need = new Map();
+      for (const it of items) {
+        const t = it.t, x0 = it.cx - t.w / 2, rb = regBox.get(it.x.region);
+        let spot = null;
+        for (const y0 of [it.top - gap - t.h, it.bottom + 16 / sc]) {
+          const box = [x0 - 4, y0 - 2, x0 + t.w + 4, y0 + t.h + 2];
+          if ((rb && hits(box, rb)) || placed.some((p) => hits(box, p))) continue;
+          spot = { y0, box };
+          break;
         }
-        ctx.textAlign = 'left'; ctx.textBaseline = 'alphabetic'; ctx.lineJoin = 'round';
-        const box = [x0 - 5, y - 15, x0 + w + NUM_GAP + wn + 5, y + 5];
-        const on = (S.hoverSub ?? S.focusSub) === sid, off = (S.hoverSub ?? S.focusSub) != null && !on;
-        // the map's colour behind it, so a paper's name under it never shows through
-        ctx.globalAlpha = a * 0.92; ctx.fillStyle = C.ground;
-        ctx.beginPath(); ctx.roundRect ? ctx.roundRect(box[0], box[1], box[2] - box[0], box[3] - box[1], 3) : ctx.rect(box[0], box[1], box[2] - box[0], box[3] - box[1]); ctx.fill();
-        ctx.globalAlpha = a * (off ? 0.45 : 1);
-        ctx.font = SUB_FONT; ctx.fillStyle = x.rest ? C.ink2 : C.ink; ctx.fillText(t, x0, y);
-        ctx.font = NUM_FONT; ctx.fillStyle = C.red; ctx.fillText(num, x0 + w + NUM_GAP, y - 6);
-        if (on) { ctx.fillStyle = C.red; ctx.fillRect(x0, y + 3, w, 1.2); }  // the region name's red rule, at its size
+        const want = spot ? it.want : 0;
+        const a = easeTo(subFade.get(it.sid) ?? 0, want);
+        subFade.set(it.sid, a);
+        if (a !== want) kick(60);
+        if (!spot || a < 0.02) continue;
+        placed.push(spot.box);
+        // the region's own name rises over the names on its top row
+        if (spot.y0 < it.top) need.set(it.x.region, Math.max(need.get(it.x.region) || 0, SUB_GAP + (t.h + 4) * sc));
+        const on = (S.hoverSub ?? S.focusSub) === it.sid, off = (S.hoverSub ?? S.focusSub) != null && !on;
+        ctx.textAlign = 'left'; ctx.textBaseline = 'alphabetic'; ctx.lineJoin = 'round'; ctx.lineCap = 'butt';
+        let y = spot.y0;
+        for (const line of t.lines) y = titleLine(ctx, t, line, x0, y, a, a * (off ? 0.45 : 1), it.x.rest || !line.head ? C.ink2 : C.ink);
+        const last = t.lines[t.lines.length - 1];
+        if (on) { ctx.globalAlpha = a; ctx.fillStyle = C.red; ctx.fillRect(x0, y - t.spec.headLine * 0.22 + 3, last.w, 1.2); }  // the region name's red rule, at its size
         ctx.globalAlpha = 1;
-        if (a > 0.5) S.subBoxes.push({ sub: sid, box });
-        if (a > 0.5 && !x.rest) S.subShown.push(x.name);
-
+        if (a > 0.5) {
+          const box = spot.box.map((v) => v * sc);  // in screen px
+          S.subBoxes.push({ sub: it.sid, box, i: it.i });
+          S.subDrawn.push({ name: it.x.name, lines: t.lines.map((l) => l.t), box, px: t.spec.headPx * sc, rest: !!it.x.rest, i: it.i });
+        }
+      }
+      // published in the subsections' own order (placed biggest first, but that's only how room is shared out)
+      S.subBoxes.sort((p, q) => p.i - q.i); S.subDrawn.sort((p, q) => p.i - q.i);
+      S.subShown = S.subDrawn.filter((d) => !d.rest).map((d) => d.name);
+      for (const cid of new Set([...subNeed.keys(), ...need.keys()])) {
+        const v = need.get(cid) || 0;
+        if (Math.abs((subNeed.get(cid) || 0) - v) > 0.5) { subNeed.set(cid, v); kick(60); }
       }
     });
   }
@@ -2575,6 +2657,10 @@
      *  the region's middle, mid: sub -> [dx, dy]}. */
     function subsectionBlocks(top) {
       const ROW = 6.5, COLW = 27, MAXR = 7, GAPX = 14, TITLE = 11;
+      // each block's name gets room of its own: its width and height as set (subTitle), in map units at about the
+      // zoom a focused region is shown at (PX per unit); drawn, it wraps to whatever room it then has
+      const PX = SUB_PX;
+      const nameOf = (k) => { const x = (S.subsections || []).find((q) => q.sub === k); return x ? x.name : k % 1000 === 499 ? 'Not in a subsection' : ''; };
       const regions = new Set(top.filter((n) => n.cluster >= 0 && namedSub(n.sub)).map((n) => n.cluster));
       const out = new Map();
       for (const cid of regions) {
@@ -2586,26 +2672,31 @@
         const blocks = [...groups.keys()].sort((a, b) => rank(a) - rank(b)).map((k) => {
           const ms = groups.get(k).sort((p, q) => year(p) - year(q) || String(tt(p.title) || p.id).localeCompare(String(tt(q.title) || q.id)));
           const cols = Math.ceil(ms.length / MAXR), rows = Math.ceil(ms.length / cols);
-          return { k, ms, cols, rows, w: (cols - 1) * COLW, h: (rows - 1) * ROW };
+          const nm = nameOf(k), t = nm ? subTitle(regionName(nm), ms.length, SUB_TITLE.maxW) : null, w = (cols - 1) * COLW;
+          return { k, ms, cols, rows, w, h: (rows - 1) * ROW, slot: Math.max(w + COLW, t ? t.w / PX + 4 : 0),
+            title: Math.max(TITLE, t ? (t.h + 4) / PX + SUB_GAP / (PX * TITLE_MIN) : 0) };
         });
         // rows of blocks about as wide as they are tall altogether (with room for each block's name above it and
         // its papers' names beside it)
-        const area = blocks.reduce((t, b) => t + (b.w + COLW + GAPX) * (b.h + TITLE + ROW), 0);
-        const width = Math.max(...blocks.map((b) => b.w + COLW), Math.sqrt(area) * 1.15);
+        const area = blocks.reduce((t, b) => t + (b.slot + GAPX) * (b.h + b.title + ROW), 0);
+        const width = Math.max(...blocks.map((b) => b.slot), Math.sqrt(area) * 1.15);
         const shelves = [];
         for (const b of blocks) {
           let sh = shelves[shelves.length - 1];
-          if (!sh || (sh.items.length && sh.w + b.w + COLW > width)) { sh = { items: [], w: 0, h: 0 }; shelves.push(sh); }
-          b.x = sh.w; sh.items.push(b); sh.w += b.w + COLW + GAPX; sh.h = Math.max(sh.h, b.h);
+          if (!sh || (sh.items.length && sh.w + b.slot > width)) { sh = { items: [], w: 0, h: 0, title: TITLE }; shelves.push(sh); }
+          b.x = sh.w; sh.items.push(b); sh.w += b.slot + GAPX; sh.h = Math.max(sh.h, b.h); sh.title = Math.max(sh.title, b.title);
         }
+        // under each row, room for the names over the next row
         let y = 0;
-        for (const sh of shelves) { sh.y = y; y += sh.h + TITLE + ROW; sh.w -= COLW + GAPX; }
+        shelves.forEach((sh, i) => { sh.y = y; y += sh.h + (shelves[i + 1] ? shelves[i + 1].title : TITLE) + ROW; sh.w -= GAPX; });
         const H = y - TITLE - ROW, W = Math.max(...shelves.map((sh) => sh.w));
         const at = new Map(), mid = new Map(), blob = new Map();
         for (const sh of shelves) {
-          const x0 = -sh.w / 2 - COLW / 4;  // each row centred (the papers' names reach to the right of the dots)
+          const x0 = -sh.w / 2;  // each row centred
           for (const b of sh.items) {
-            const bx = x0 + b.x, by = sh.y - H / 2 + TITLE / 3, m = [bx + b.w / 2, by + b.h / 2];
+            // the papers in the middle of the block's room (its name may be wider than they are), a little left of
+            // it: their names reach to the right of the dots
+            const bx = x0 + b.x + (b.slot - b.w) / 2 - COLW / 4, by = sh.y - H / 2 + TITLE / 3, m = [bx + b.w / 2, by + b.h / 2];
             b.ms.forEach((n, i) => {
               at.set(n.id, [bx + Math.floor(i / b.rows) * COLW, by + (i % b.rows) * ROW]);
               const t = i * 2.39996 + b.k * 0.9, rr = b.ms.length === 1 ? 0 : 5.5 * Math.sqrt(i + 0.5);
@@ -2614,7 +2705,7 @@
             mid.set(b.k, m);
           }
         }
-        out.set(cid, { w: W + COLW, h: H + TITLE + ROW, at, mid, blob });
+        out.set(cid, { w: W, h: H + shelves[0].title + ROW, at, mid, blob });
       }
       return out;
     }
@@ -4661,8 +4752,8 @@
       if (!info || !info.label || mem.length < 2 || (filter && !mem.every(filter))) continue;
       const b = sectionSpan(mem, rf && rf.regionAt ? rf.regionAt(cid) : null, posOf), t = titleText(info.label, mem.length);
       // framing one region with subsections: its name stands higher, over its subsections' names (drawRegionLabels)
-      const lift = filter && (S.subsections || []).some((x) => x.region === cid) ? SUB_LIFT + 12 : 0;
-      out.push({ x: b.x, top: b.top, w: t.w, h: t.h + lift });
+      const lift = filter && (S.subsections || []).some((x) => x.region === cid) ? (k) => subTopLift(cid, k) + 12 : null;
+      out.push({ x: b.x, top: b.top, w: t.w, h: t.h, lift });
     }
     return out;
   }
@@ -4683,7 +4774,7 @@
       for (const s of names) {
         const f = titleScale(k);
         a = Math.min(a, s.x - (s.w * f / 2 - pad + 14) / k); c = Math.max(c, s.x + (s.w * f / 2 - pad + 14) / k);
-        b = Math.min(b, s.top - ((TITLE_GAP + s.h) * f - pad + 14) / k);
+        b = Math.min(b, s.top - ((TITLE_GAP + s.h) * f + (s.lift ? s.lift(k) : 0) - pad + 14) / k);
       }
       return [a, b, c, d + 24 / k];  // and the legend's row along the bottom
     };
@@ -5362,8 +5453,10 @@
       kids.push(h('div', { class: 'machine' }, working(`${AI()} is reading the paper`, op.start)));
     } else if (rec && rec.text) {
       const note = rec.source === 'abstract' ? 'from the abstract only' : rec.source === 'digest' ? 'from the main parts of a long paper' : '';
-      const copy = h('button', { class: 'btn btn-text msg-copy', type: 'button', text: 'Copy', title: 'Copy the summary as Markdown',
-        onclick: () => { navigator.clipboard.writeText(rec.text).then(() => toast('Copied', 'ok'), () => toast('Couldn’t copy', 'error')); } });
+      // readable text (math as Unicode; static/copytext.js), or Markdown when Settings › Creations › Copying says LaTeX
+      const copy = h('button', { class: 'btn btn-text msg-copy', type: 'button', text: 'Copy', title: 'Copy the summary',
+        onclick: () => { (window.RBCopy ? window.RBCopy.copyAnswer(rec.text, md) : navigator.clipboard.writeText(rec.text).then(() => true))
+          .then((ok) => toast(ok ? 'Copied' : 'Couldn’t copy', ok ? 'ok' : 'error'), () => toast('Couldn’t copy', 'error')); } });
       const md = mdEl(rec.text, 'md ai-sum-body');
       kids.push(h('div', { class: 'machine' },
         h('div', { class: 'machine-head' },
@@ -6171,7 +6264,8 @@
     const withTex = !f && MC ? MC.selectionWithTex() : null;
     const text = f && typeof f.selectionStart === 'number' ? f.value.slice(f.selectionStart, f.selectionEnd) : withTex ? withTex.text : String(window.getSelection() || '');
     const eq = MC && !f ? MC.eqOf(e.target) : null;
-    const eqItems = eq && MC.texOf(eq) ? [menuItem('Copy equation as LaTeX', null, () => MC.copyTex(eq)), menuItem('Copy equation for Word', null, () => MC.copyWord(eq))] : [];
+    const eqItems = eq && MC.texOf(eq) ? [MC.copyText ? menuItem('Copy equation as text', null, () => MC.copyText(eq)) : null,
+      menuItem('Copy equation as LaTeX', null, () => MC.copyTex(eq)), menuItem('Copy equation for Word', null, () => MC.copyWord(eq))].filter(Boolean) : [];
     if (!text.trim() && !eqItems.length) return;
     e.preventDefault();
     closeNodeMenu();
@@ -6912,7 +7006,7 @@
   function savePaperThread(id, thread) {
     S.chatThreads[id] = thread;
     const keep = thread.filter((m, i, a) => !m.pending && !m.error && !m.failed && !(a[i + 1] && a[i + 1].error)).slice(-PAPER_THREAD_MAX)
-      .map((m) => ({ role: m.role, content: m.content, ...(m.sel ? { sel: m.sel } : {}), ...(m.sources ? { sources: m.sources } : {}),
+      .map((m) => ({ role: m.role, content: m.content, ...(m.sel ? { sel: m.sel } : {}), ...(m.sources ? { sources: m.sources } : {}), ...(m.views ? { views: m.views } : {}),
         ...((m.images || []).length || m.imagesDropped ? { imagesDropped: (m.images || []).length || m.imagesDropped } : {}) }));  // images: only how many
     try { keep.length ? localStorage.setItem(`rb.paperChat.${id}`, JSON.stringify(keep)) : localStorage.removeItem(`rb.paperChat.${id}`); } catch { /* storage unavailable */ }
   }
@@ -6936,7 +7030,7 @@
   // a novelty check (static/novelty.js) is kept once it has started: its run id brings the report back
   const keepable = (thread) => thread.filter((m, i, a) => !m.pending && !m.error && !m.failed && !(a[i + 1] && a[i + 1].error) && m.mode !== 'research'
       && !(m.mode === 'novelty' && !m.novelty) && !(m.role === 'user' && a[i + 1] && a[i + 1].mode === 'novelty' && !a[i + 1].novelty))
-    .map((m) => ({ role: m.role, content: m.content, ...(m.sel ? { sel: m.sel } : {}), ...(m.sources ? { sources: m.sources } : {}), ...(m.novelty ? { novelty: m.novelty } : {}), ...(m.intent ? { intent: m.intent } : {}), ...(m.make ? { make: m.make } : {}),
+    .map((m) => ({ role: m.role, content: m.content, ...(m.sel ? { sel: m.sel } : {}), ...(m.sources ? { sources: m.sources } : {}), ...(m.views ? { views: m.views } : {}), ...(m.novelty ? { novelty: m.novelty } : {}), ...(m.intent ? { intent: m.intent } : {}), ...(m.make ? { make: m.make } : {}),
       ...((m.images || []).length || m.imagesDropped ? { imagesDropped: (m.images || []).length || m.imagesDropped } : {}) }));
   // images aren't kept with a saved conversation (only how many there were): "[2 images attached]"
   function imagesNote(n) { return `${n} image${n === 1 ? '' : 's'} attached`; }
@@ -7193,7 +7287,7 @@
         'Help me plan an outline for a literature review chapter.',
       ];
       kids.push(h('div', { class: 'chat-empty' },
-        S.webAllowed ? `Ask ${ai()} anything. Tick “Search the web” and it looks things up and links its sources. Your library isn’t sent.`
+        S.webAllowed ? `Ask ${ai()} anything. Turn on the globe by the question and it searches the web and links its sources. Your library isn’t sent.`
           : `Ask ${ai()} anything. Your library isn’t sent. To let it search the web, turn that on in Settings › Library settings › AI and privacy.`,
         examples.map((x) => h('button', { type: 'button', class: 'ex', text: x, onclick: () => { const ta = $('#chat-input'); ta.value = x; ta.dispatchEvent(new Event('input')); ta.focus(); } }))));
     } else if (!S.chat.length && !S.chatPaper && S.chatTopics && S.chatTopics.length) {
@@ -7270,7 +7364,7 @@
         kids.push(h('div', { class: 'msg assistant', 'data-intent': m.intent || null }, h('div', { class: 'machine' },
           h('div', { class: 'machine-head' }, h('span', { text: ai() }), readBtn, copyBtn),
           h('div', { class: 'msg-body md', html: renderAnswerMD(noRegionBlock(noMemoryTag(m.content))) }),
-          window.__rbRegionEdit ? window.__rbRegionEdit.card(m) : null, src, chatPassages(m), chatPapers(m),
+          window.__rbRegionEdit ? window.__rbRegionEdit.card(m) : null, src, window.__rbVision ? window.__rbVision.footer(m) : null, chatPassages(m), chatPapers(m),
           (m.remembered || []).length ? h('div', { class: 'msg-remembered', title: 'Saved to Memory › About you, which every chat uses. Edit or delete it there.' },
             h('span', { class: 'lbl', text: 'Remembered' }), ' ', m.remembered.join(' '), ' ',
             h('button', { class: 'btn btn-text btn-sm', type: 'button', text: 'Memory', onclick: () => { const mm = window.__rbMemory; if (mm && mm.open) mm.open(); } })) : null)));
@@ -7401,13 +7495,27 @@
     if (claudeBlocked()) return;
     question = question.trim();
     if (!question) return;
+    // "turn this chart into a slide": a figure or table already here, made into a slide with no AI; "titles in Georgia
+    // 36 pt": the newest deck's fonts and sizes (static/slidetext.js). Not with images or in voice mode.
+    if (!opts.voice && !(opts.images && opts.images.length) && window.RBSlideText) {
+      const mk = opts.make != null ? opts.make : (window.__rbMake && window.__rbMake.get ? window.__rbMake.get() : '');
+      if (await window.RBSlideText.convert(question, mk)) return;
+      if (!mk && await window.RBSlideText.fromChat(question)) return;
+    }
     // "make it look more professional": only a different look for what was made, applied here with no AI
     // (static/looks.js, app/looks.py). Not with images, a picked format or in voice mode.
     if (!opts.voice && !(opts.images && opts.images.length) && !opts.make && !(window.__rbMake && window.__rbMake.get())
       && window.RBLooks && await window.RBLooks.fromChat(question)) return;
     emit('asked', { voice: !!opts.voice });
     // images you pasted, dropped or attached (static/chatimg.js) go with a Quick answer, whatever the mode
-    const images = opts.images || [];
+    let images = opts.images || [];
+    // "how well does your chart reproduce Fig. 2?": the figure drawn in the last answer goes along as a picture,
+    // and the paper's figure is attached by the server (static/pdfvision.js, app/pdfvision.py)
+    let ownFig = false;
+    if (!images.length && !opts.voice && !opts.showRound && window.__rbVision) {
+      const o = await window.__rbVision.own(question);
+      if (o.length) { images = o; ownFig = true; }
+    }
     // the format picked in the composer (static/makepicker.js: Chart, Diagram, Page, Slides, Python), sent as `make`
     const make = opts.make != null ? opts.make : (!opts.voice && window.__rbMake ? window.__rbMake.take() : '');
     const otherMode = (window.__rbNovelty && window.__rbNovelty.wants(opts)) || (!S.chatGeneral && !S.chatPaper && !S.chatTopics && window.__rbResearch && window.__rbResearch.wants(opts));
@@ -7452,6 +7560,9 @@
         if (make) body.make = make;  // picked in the composer: the server tells the AI that format (app/intent.py)
         if (opts.longOk) body.long_ok = true;  // past what the AI holds, you chose to send anyway (static/compact.js)
         if (images.length) body.images = images.map((im) => ({ media_type: im.media_type, data: im.data }));
+        if (ownFig) body.own_figure = true;
+        if (opts.views && !pending.web) body.views = opts.views;  // what the AI asked to see ([[show: ...]])
+        if (opts.reads) body.reads = opts.reads;  // what the AI asked to read ([[read: ...]], app/libctx.py)
         r = await apiStream(url, body, (t) => {
           soFar = t;
           if (!pending.live) { pending.live = ' '; renderChat(); }
@@ -7474,7 +7585,11 @@
       Object.assign(pending, { pending: false, content: r.answer || '', sources: r.sources || [], passages: r.passages || [],
         ...((r.remembered || []).length ? { remembered: r.remembered } : {}), ...(r.cut ? { cut: true } : {}),
         ...(r.papers && (r.papers.items || []).length ? { papers: r.papers.items } : {}),
-        ...(r.intent ? { intent: r.intent } : {}) });  // what was asked for (app/intent.py): static/harness.js offers it if missing
+        ...(r.intent ? { intent: r.intent } : {}), ...((r.views || []).length ? { views: r.views } : {}) });  // what was asked for (app/intent.py): static/harness.js offers it if missing
+      // the AI asked to see a page or figure it wasn't shown: asked again once, with it (app/pdfvision.py)
+      if ((r.show || []).length && !opts.showRound && !pending.web) S.chatShowNext = r.show;
+      // the AI asked to read library text it wasn't given: asked again once, with it (app/libctx.py)
+      if ((r.read || []).length && !opts.showRound) S.chatReadNext = r.read;
       if (r.papers && r.papers.search && window.__rbFinder) window.__rbFinder.refresh();  // they're On deck too
     } catch (e) {
       if (usageHeld(e)) {  // you chose Stop at the plan warning (or the limit is reached): nothing failed, it wasn't sent
@@ -7528,6 +7643,17 @@
    *  failed or was cut off, nothing more goes out on its own: the queue goes back into the box to look at. */
   function chatDone() {
     emit('ai-done');  // AI usage (static/usage.js) refreshes its numbers
+    if (S.chatReadNext) {  // the text the AI asked to read goes first (once per question), then the queue
+      const reads = S.chatReadNext; S.chatReadNext = null;  // a page to see as well follows after it
+      const what = reads.map((r) => (r.title || 'the paper').slice(0, 60) + (r.page ? `, p. ${r.page}` : r.part ? `, ${r.part}` : '')).join('; ');
+      setTimeout(() => { if (!S.chatBusy) sendChat(`Here is what you asked to read: ${what}.`, { reads, showRound: true }); }, 0);
+      return;
+    }
+    if (S.chatShowNext) {  // the pages the AI asked to see go first (once per question), then the queue
+      const views = S.chatShowNext; S.chatShowNext = null;
+      setTimeout(() => { if (!S.chatBusy) sendChat('Here is what you asked to see from the paper.', { views, showRound: true }); }, 0);
+      return;
+    }
     if (!S.chatQueue.length) return;
     const last = S.chat[S.chat.length - 1];
     if (last && (last.error || last.cut)) { unqueueChat(); renderChat(); return; }

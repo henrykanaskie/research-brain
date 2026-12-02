@@ -38,6 +38,209 @@ SECTION_NUM_RES = (re.compile(r"^(\d{1,3}(?:\.\d{1,3})*)\.?(?=\s|$)"),          
                    re.compile(r"^([IVX]{1,6})\.\s"))                                   # III. Results (IEEE)
 SENT_RE = re.compile(r"(?<=[.!?])\s+(?=[A-Z0-9(\[$])")
 
+CHUNK_VERSION = "4"  # bump when chunk_note's output changes: cached passages of unchanged notes are re-made
+
+# ---------------------------------------------------------------- cleaning extracted text
+# Some publishers' fonts (AIP, Elsevier math) come out of PDF extraction as control characters: AIP sets "(" and
+# ")" as \x01, so "(Received 23 August 2005)" reads "\x01Received 23 August 2005\x01". Each paper's font maps the
+# others differently (a Greek letter in one, a bracket in the next), so only \x01 is mapped back, by its place; the
+# rest become a space (invisible garbage in what the AI reads, and a word joiner for search).
+_CTRL = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f]")
+_OPEN = re.compile(r"(?:(?<=^)|(?<=[\s(\[{,;:]))\x01(?=[\w$\\])")
+
+
+def clean_text(text: str) -> str:
+    """Extracted text with publisher control characters made readable (see above). Markers are untouched."""
+    if not text or not _CTRL.search(text):
+        return text or ""
+    t = _OPEN.sub("(", text)
+    t = re.sub(r"(?<=[\w.\]\)%'’])\x01", ")", t)
+    return _CTRL.sub(" ", t)
+
+
+# A reference-list passage: several years and several journal abbreviations or "et al." close together. Tables of
+# earlier measurements match too, so it is only used in a paper's last part (see ChunkIndex._build_papers).
+_YEAR = re.compile(r"(?<!\d)(?:1[89]\d\d|20[0-3]\d)(?!\d)")
+_JOURNAL = re.compile(r"\bet al\b|\b(?:Phys|Rev|Lett|Proc|Chem|Astrophys|Sci|Technol|Plasmas?|At|Mol|Opt|Appl|Spectrosc|"
+                      r"Quant|Radiat|Transf|Nucl|Instrum|Methods|Fusion|Res|Commun|Comput|Ser|Soc|Jpn|Eur|Acad|Nat)\.")
+
+
+def _is_references(text: str) -> bool:
+    y, j = len(_YEAR.findall(text)), len(_JOURNAL.findall(text))
+    return y >= 3 and j >= 3 and (y + j) * 1000 / max(1, len(text)) >= 8
+
+
+# ---------------------------------------------------------------- what a question asks for
+# Field abbreviations a researcher types either way: the query gains the other spelling, so "EELS" finds a paper
+# that says "electron energy-loss", and the reverse. (Lower case; matched as whole words.)
+ACRONYMS = {
+    "eels": "electron energy loss spectroscopy",
+    "dcs": "differential cross section",
+    "ics": "integral cross section",
+    "crm": "collisional radiative model",
+    "cr model": "collisional radiative model",
+    "oes": "optical emission spectroscopy",
+    "lif": "laser induced fluorescence",
+    "bsr": "b-spline r-matrix",
+    "ccc": "convergent close coupling",
+    "rmps": "r-matrix with pseudostates",
+    "dw": "distorted wave",
+    "dwba": "distorted wave born approximation",
+    "eedf": "electron energy distribution function",
+    "eepf": "electron energy probability function",
+    "ml": "machine learning",
+    "nn": "neural network",
+    "pinn": "physics informed neural network",
+    "gsa": "global sensitivity analysis",
+    "uq": "uncertainty quantification",
+    "fac": "flexible atomic code",
+    "lxcat": "lxcat database cross sections",
+    "bolsig": "boltzmann solver",
+    "bolsig+": "boltzmann solver",
+}
+_ACRO_RE = re.compile(r"(?<![\w+])(" + "|".join(sorted(map(re.escape, ACRONYMS), key=len, reverse=True)) + r")(?![\w+])", re.I)
+_LONG = {v: k for k, v in ACRONYMS.items()}
+_LONG_RE = re.compile(r"\b(" + "|".join(sorted((re.escape(v).replace(r"\ ", r"[\s-]+").replace(r"\-", r"[\s-]+")
+                                                for v in _LONG), key=len, reverse=True)) + r")\b", re.I)
+# "Fig. 3", "figure 2", "Table 1", "Chiu's Fig. 1"
+FIG_REF_RE = re.compile(r"\b(fig(?:ure)?s?|tab(?:le)?s?)\.?\s*(\d{1,3})\b", re.I)
+
+
+_TITLE_STOP = frozenset("a an and are as at be by for from in into is of on or the to with via its their using toward "
+                        "towards new study paper part i ii iii iv".split())
+
+
+def _title_words(t: str) -> list[str]:
+    return [w for w in re.findall(r"[a-z0-9]+", (t or "").lower()) if w not in _TITLE_STOP and len(w) > 1]
+
+
+def _names(names: dict | None, ql: str, qw: set) -> bool:
+    """Whether a question names this paper: one of its authors' surnames as a word ("Khakoo's", "Chiu 2006"), most
+    of its title's words, or four of them in a row. Sharing a few topic words ("emission cross sections") is not
+    naming it."""
+    if not names:
+        return False
+    for sur in names.get("authors") or []:
+        if re.search(r"(?<![a-z])" + re.escape(sur) + r"(?![a-z])", ql):
+            return True
+    tw = names.get("title") or []
+    if len(tw) >= 2 and len(set(tw) & qw) / len(set(tw)) >= 0.6:
+        return True
+    for i in range(len(tw) - 3):
+        if re.search(r"\b" + r"\W+(?:\w+\W+){0,2}?".join(map(re.escape, tw[i:i + 4])) + r"\b", ql):
+            return True
+    return False
+
+
+def expand_query(query: str) -> str:
+    """The query with the other spelling of any field abbreviation in it (see ACRONYMS)."""
+    q = query or ""
+    extra = []
+    for m in _ACRO_RE.finditer(q):
+        extra.append(ACRONYMS[m.group(1).lower()])
+    for m in _LONG_RE.finditer(q):
+        key = re.sub(r"[\s-]+", " ", m.group(1).lower())
+        for long, short in _LONG.items():
+            if re.sub(r"[\s-]+", " ", long) == key:
+                extra.append(short)
+    extra = [e for e in dict.fromkeys(extra) if e.lower() not in q.lower()]
+    return f"{q} {' '.join(extra)}" if extra else q
+
+
+# How papers actually write a method an abbreviation names (phrase matching in papers_for): Khakoo's EELS paper
+# never says "EELS", it says "energy-loss spectra". Used both ways: a description in any of the forms finds the rest.
+METHOD_FORMS = {
+    "eels": ["eels", "electron energy loss", "energy loss spectra", "energy loss spectrum", "energy loss spectrometer",
+             "energy loss spectroscopy"],
+    "dcs": ["dcs", "differential cross section"],
+    "ics": ["ics", "integral cross section"],
+    "oes": ["oes", "optical emission spectroscopy", "optical emission"],
+    "lif": ["lif", "laser induced fluorescence"],
+    "crm": ["crm", "collisional radiative model", "cr model"],
+    "bsr": ["bsr", "b-spline r-matrix"],
+    "ccc": ["ccc", "convergent close coupling", "close coupling"],
+    "dw": ["distorted wave", "dwba"],
+    "uq": ["uncertainty quantification", "uncertainties"],
+    "swarm": ["swarm", "transport coefficients"],
+    "ml": ["machine learning", "neural network", "deep learning"],
+}
+_FORM_RE = [(k, [re.compile(r"(?<![a-z0-9])" + r"[\s-]+".join(map(re.escape, re.split(r"[\s-]+", f))) + r"(?![a-z0-9])")
+                 for f in forms]) for k, forms in METHOD_FORMS.items()]
+
+
+_DESC_STOP = frozenset("the a an this that one paper papers article study work report measurement measurements "
+                       "of on about for by from with in using our your my his her their which where".split())
+
+
+def _method_phrases(description: str) -> list[str]:
+    """The phrase a description names a paper by ("the EELS paper" -> EELS; "the optical emission paper" -> optical
+    emission) and its other spellings (ACRONYMS and METHOD_FORMS both ways), normalised (_norm) for _count."""
+    words = [w for w in re.findall(r"[a-z0-9+]+(?:-[a-z0-9]+)*", (description or "").lower()) if w not in _DESC_STOP]
+    if not words or len(words) > 6:
+        return []
+    phrase = " ".join(words)
+    forms = {phrase}
+    if len(words) >= 3:  # "deep learning cross section": its two-word parts too
+        forms.update(" ".join(words[i:i + 2]) for i in range(len(words) - 1))
+    for m in _ACRO_RE.finditer(phrase):
+        forms.add(ACRONYMS[m.group(1).lower()])
+    for long, short in _LONG.items():
+        if re.sub(r"[\s-]+", " ", long) in re.sub(r"[\s-]+", " ", phrase):
+            forms.add(short)
+    for _, res in _FORM_RE:  # a known method in any of its spellings: all of them
+        if any(r.search(phrase) for r in res):
+            forms.update(f for k2, fs in METHOD_FORMS.items() if any(r.search(phrase) for r in dict(_FORM_RE)[k2]) for f in fs)
+    out = []
+    for f in forms:
+        f = _norm(f).strip()
+        if len(f) >= 3 and f not in out:
+            out.append(f)
+    return out
+
+
+_NORM_RE = re.compile(r"[^a-z0-9+]+")
+
+
+def _norm(text: str) -> str:
+    """Lower case, every run of punctuation, hyphens and spaces one space, padded: phrases are then counted with
+    str.count(" energy loss spectra "), fast on a whole library."""
+    return " " + _NORM_RE.sub(" ", (text or "").lower()).strip() + " "
+
+
+def _count(doc: str, form: str) -> int:
+    """Occurrences of a normalised phrase in a normalised text, the plural too."""
+    return doc.count(f" {form} ") + doc.count(f" {form}s ") + (doc.count(f" {form}es ") if form[-1] in "sxh" else 0)
+
+
+# "the EELS paper", "that optical emission study", "the differential cross sections paper" inside a question
+_DESCRIBED_RE = re.compile(r"\b(?:the|that|this)\s+((?:[\w+]+(?:-[\w+]+)*\s+){1,5}?)(?:paper|article|study|work|"
+                           r"measurement|experiment|review)s?\b", re.I)
+
+
+def described_refs(query: str) -> list[str]:
+    """The descriptions a question names papers by ("the EELS paper" -> "EELS")."""
+    out = []
+    for m in _DESCRIBED_RE.finditer(query or ""):
+        d = m.group(1).strip()
+        if _method_phrases(d):
+            out.append(d)
+    return list(dict.fromkeys(out))
+
+
+def figure_refs(query: str) -> list[tuple[str, str]]:
+    """[("fig"|"table", "3")] the figures and tables a question names."""
+    out = []
+    for m in FIG_REF_RE.finditer(query or ""):
+        out.append(("table" if m.group(1).lower().startswith("tab") else "fig", m.group(2)))
+    return list(dict.fromkeys(out))
+
+
+def caption_re(kind: str, num: str) -> re.Pattern:
+    """A figure's or table's caption (not a mention in running text): at the start of a line or a passage,
+    "FIG. 3.", "Figure 3:", "Fig. 3 ", "TABLE 3." """
+    word = r"(?:FIG(?:URE)?\.?|Fig(?:ure)?\.?|figure)" if kind == "fig" else r"(?:TABLE|Table|Tab\.)"
+    return re.compile(r"(?:^|\n)\s*" + word + r"\s*" + re.escape(num) + r"(?![\d.]\d)\s*[.:|\-–]?\s")
+
 
 # ---------------------------------------------------------------- splitting
 # a line break and the spaces around it. A match starts where its spaces start ((?<![ \t])), or at the break after
@@ -144,6 +347,23 @@ def strip_markers(text: str) -> str:
     return MARKER_RE.sub("", text or "")
 
 
+def _details(note: dict, title: str) -> dict:
+    """A paper's details row: who wrote it, when, where. Searchable ("Khakoo's paper", "Chiu 2006") but sent as a
+    passage only for a paper with nothing else; otherwise it lifts the paper's own passages (ChunkIndex._lift)."""
+    authors = ", ".join(str(a) for a in (note.get("authors") or [])[:12])
+    bits = [title, authors, str(note.get("year") or ""), note.get("venue") or ""]
+    if re.search(r"\w-\w", title):  # "Krypton-Propelled": search splits words on spaces, not hyphens
+        bits.append(re.sub(r"(?<=\w)-(?=\w)", " ", title))
+    surnames = []
+    for a in (note.get("authors") or [])[:12]:
+        a = str(a).strip()
+        w = a.split(",")[0] if "," in a else (re.findall(r"[A-Za-zÀ-ɏ'’-]+", a) or [""])[-1]
+        if len(w) >= 4:
+            surnames.append(w.lower())
+    return {"page": None, "src": "details", "text": ". ".join(b for b in bits if b),
+            "names": {"title": _title_words(title), "authors": surnames}}
+
+
 def chunk_note(note: dict, fulltext: str = "") -> list[dict]:
     """Passages for one note: [{"page": int|None, "src": "text"|"abstract"|"summary"|"notes"|"fragment",
     "text": str, "section"?: str, "section_title"?: str}]. Paper text chunks never cross a page or section
@@ -161,6 +381,7 @@ def chunk_note(note: dict, fulltext: str = "") -> list[dict]:
         for c in split_text(text):
             out.append({"page": note.get("page"), "src": "fragment", "text": c})
         return out
+    fulltext = clean_text(fulltext)
     for key, src, label in (("abstract", "abstract", "Abstract"), ("summary", "summary", "Student's summary"),
                             ("body", "notes", "Student's notes")):
         val = (note.get(key) or "").strip()
@@ -171,6 +392,8 @@ def chunk_note(note: dict, fulltext: str = "") -> list[dict]:
         for page, ptext in split_pages(fulltext):
             for c in split_text(ptext):
                 out.append({"page": page, "src": "text", "text": c})
+        if note.get("type") == "paper":  # last, so a paper's passages keep their order (see _details)
+            out.append(_details(note, title))
         return out
     for page, sec, ptext in split_sections(fulltext):
         for c in split_text(ptext):
@@ -179,12 +402,15 @@ def chunk_note(note: dict, fulltext: str = "") -> list[dict]:
                 row["section"] = section_label(sec)
                 row["section_title"] = sec[:200]
             out.append(row)
+    if note.get("type") == "paper":
+        out.append(_details(note, title))
     return out
 
 
 def _note_key(note: dict, text_path: Path | None) -> str:
     h = hashlib.sha1()
-    for k in ("type", "title", "abstract", "summary", "body", "quote", "page"):
+    h.update(f"v{CHUNK_VERSION}\x01".encode())
+    for k in ("type", "title", "abstract", "summary", "body", "quote", "page", "authors", "year", "venue"):
         h.update(f"{k}\x00{note.get(k) or ''}\x01".encode())
     if text_path is not None:
         try:
@@ -198,6 +424,10 @@ def _note_key(note: dict, text_path: Path | None) -> str:
 # ---------------------------------------------------------------- index
 RRF_K = 60          # standard reciprocal-rank-fusion constant
 RRF_DEPTH = 100     # how deep each ranking contributes
+DESCRIBED_LEAD = 0.15  # "the X paper": the best paper goes first when this far ahead (papers_for lead)
+PAPERS_FOR_HALF = 6.0  # papers_for: the weighted phrase evidence that scores 0.5
+SOFT_LIFT = 0.5     # how much a paper's details score lifts each of its passages
+NAMED_TOP = 20      # how high a named paper's details row must rank to lift its best passage (see _lift)
 BM25_TOKENS = r"(?u)\\?[A-Za-z0-9][A-Za-z0-9_.\-]*[A-Za-z0-9]|\\?[A-Za-z0-9]"
 
 
@@ -215,6 +445,7 @@ class ChunkIndex:
         self._tfidf = None
         self._sig = None
         self._bm25 = None   # (CountVectorizer, doc×term BM25 weight matrix: textvec.Rows)
+        self._papers = None  # (paper ids, TfidfVectorizer, paper×term matrix): what each paper itself is about
 
     # ---- cache files
     def _files(self, kind: str) -> tuple[Path, Path]:
@@ -300,7 +531,12 @@ class ChunkIndex:
             rows = [(nid, k) for nid in sorted(self._notes) for k in range(len(self._notes[nid]["chunks"]))]
             if kind == "tfidf":
                 texts = [self._notes[nid]["chunks"][k]["text"] for nid, k in rows]
-                self._tfidf, self._m = (self._fit_tfidf(texts) if texts else (None, None))
+                # fitted on the passages alone, the details rows placed in that space after: the absolute cosines
+                # ("sim") stay what thresholds were set for (open-question matching, app/questions.py)
+                fit = [t for (nid, k), t in zip(rows, texts) if self._notes[nid]["chunks"][k]["src"] != "details"]
+                self._tfidf, self._m = (self._fit_tfidf(fit) if fit else (None, None))
+                if self._tfidf is not None and len(fit) != len(texts):
+                    self._m = self._tfidf.transform(texts)
             else:
                 # reuse cached vectors of untouched notes; embed only passages of re-chunked notes
                 vecs: list[np.ndarray | None] = []
@@ -320,6 +556,7 @@ class ChunkIndex:
             self._rows = rows
             self._sig = sig
             self._bm25 = self._build_bm25([self._notes[nid]["chunks"][k]["text"] for nid, k in rows]) if rows else None
+            self._papers = self._build_papers()
             if changed:
                 try:
                     self._save()
@@ -383,40 +620,49 @@ class ChunkIndex:
             print(f"[research_brain] passage embedding failed ({e!r}); falling back to TF-IDF")
             self.embedder.kind = "tfidf"
             self._refresh_safe(universe)
+        # ranked with the other spelling of any abbreviation added (expand_query); the absolute cosine reported as
+        # "sim" (which thresholds use: open-question matching) is the question's as asked
+        raw_query, wide = query, expand_query(query)
         with self.lock:
             if not self._rows or self._m is None:
                 return []
             if self._kind == "tfidf":
                 if self._tfidf is None:
                     return []
-                qv = self._tfidf.transform([query])
-                sims = self._m.dot_row(qv)
+                sims = self._m.dot_row(self._tfidf.transform([raw_query]))
+                rank = sims if wide == raw_query else self._m.dot_row(self._tfidf.transform([wide]))
             else:
-                qv = self._encode([query])[0]
-                sims = self._m @ qv
+                qs = self._encode([raw_query] if wide == raw_query else [raw_query, wide])
+                sims = self._m @ qs[0]
+                rank = sims if len(qs) == 1 else self._m @ qs[1]
             mask = None
             if allowed is not None:
                 mask = np.fromiter((nid in allowed for nid, _ in self._rows), dtype=bool, count=len(self._rows))
                 sims = np.where(mask, sims, 0.0)
-            dense = np.where(sims > 0)[0]
-            dense = dense[np.argsort(-sims[dense])][:RRF_DEPTH]
+                rank = np.where(mask, rank, 0.0)
+            dense = np.where(rank > 0)[0]
+            dense = dense[np.argsort(-rank[dense])][:RRF_DEPTH]
             fused = np.zeros(len(self._rows), dtype=np.float32)
             fused[dense] += 1.0 / (RRF_K + 1 + np.arange(len(dense)))
-            lex = self._bm25_scores(query)
+            lex = self._bm25_scores(wide)
             if lex is not None and mask is not None:
                 lex = np.where(mask, lex, 0.0)
             if lex is not None:
                 hit = np.where(lex > 0)[0]
                 hit = hit[np.argsort(-lex[hit])][:RRF_DEPTH]
                 fused[hit] += 1.0 / (RRF_K + 1 + np.arange(len(hit)))
-            order = np.argsort(-fused)
+            fused = self._lift(fused, raw_query, mask)
+            order = np.argsort(-fused, kind="stable")  # ties: a paper's earlier passages (abstract, page 1) first
             out, per = [], {}
             for r in order:
                 s = float(fused[r])
                 if s <= 0 or len(out) >= k:
                     break
                 nid, ci = self._rows[r]
-                if per.get(nid, 0) >= per_note:
+                chs = self._notes[nid]["chunks"]
+                # a details row is sent only for a paper that has nothing else (no PDF text, no abstract): then it is
+                # how the AI learns the paper is there and what it is
+                if (chs[ci]["src"] == "details" and len(chs) > 1) or per.get(nid, 0) >= per_note:
                     continue
                 per[nid] = per.get(nid, 0) + 1
                 c = self._notes[nid]["chunks"][ci]
@@ -426,6 +672,151 @@ class ChunkIndex:
                     row["section"], row["section_title"] = c["section"], c.get("section_title") or c["section"]
                 out.append(row)
             return out
+
+    def _lift(self, fused: np.ndarray, query: str, mask) -> np.ndarray:
+        """Two corrections to the fused ranks (called under the lock):
+        - a paper's details row (title, authors, year, venue) never comes back itself; its score is added to every
+          passage of its paper, so "Khakoo's paper" or "Chiu 2006" brings that paper's passages up;
+        - a figure or table the question names ("Chiu's Fig. 1") lifts the passage holding its caption to the top of
+          its paper, so the page with the figure is sent, not only pages that mention it."""
+        by_note: dict[str, list[int]] = {}
+        details: dict[str, int] = {}
+        for r, (nid, ci) in enumerate(self._rows):
+            by_note.setdefault(nid, []).append(r)
+            if self._notes[nid]["chunks"][ci]["src"] == "details":
+                details[nid] = r
+        out = fused.copy()
+        top = set(np.argsort(-fused, kind="stable")[:NAMED_TOP].tolist())
+        ql = (query or "").lower()
+        qw = set(_title_words(query))
+        for nid, r in details.items():
+            b = float(fused[r])
+            if b > 0:
+                rows = by_note[nid]
+                out[rows] += b * SOFT_LIFT
+                # named outright (its details among the very best rows: an author, a title): the paper's best passage
+                # (its abstract or first page when nothing else matched) takes the details row's place
+                rest = [x for x in rows if x != r]
+                if rest and r in top and _names(self._notes[nid]["chunks"][self._rows[r][1]].get("names"), ql, qw):
+                    rep = max(rest, key=lambda x: (out[x], -x))
+                    out[rep] = max(out[rep], out[r])
+        # "the EELS paper", "the differential cross sections paper": the paper whose own work that is goes first
+        # when it clearly leads (papers_for), the next ones are lifted a little
+        step = 1.0 / (RRF_K + 1)
+        allowed = None if mask is None else {nid for (nid, _), ok in zip(self._rows, mask) if ok}
+        for desc in described_refs(query):
+            ranked = self._rank_papers(self._papers, desc, allowed, 3)
+            for j, p in enumerate(ranked):
+                rows = by_note.get(p["id"])
+                if not rows:
+                    continue
+                if j == 0 and p["lead"] >= DESCRIBED_LEAD:
+                    rep = max(rows, key=lambda x: (out[x], -x))
+                    out[rep] = float(out.max()) + step
+                else:
+                    out[rows] += step / (j + 1)
+        refs = figure_refs(query)
+        if refs:
+            pats = [caption_re(kind, num) for kind, num in refs]
+            for nid, rows in by_note.items():
+                best = float(out[rows].max())
+                if best <= 0:
+                    continue
+                for r in rows:
+                    ch = self._notes[nid]["chunks"][self._rows[r][1]]
+                    if ch["src"] == "text" and any(p.search(ch["text"]) for p in pats):
+                        out[r] = best + step
+        if mask is not None:
+            out = np.where(mask, out, 0.0)
+        return out
+
+    # ---- what a paper is itself about ("the EELS paper", "the swarm paper")
+    def _build_papers(self):
+        """Each paper's own words for papers_for(): (ids, [(title, abstract, body)]) in lower case, the body without
+        the reference-list passages of its last part (a paper that cites an EELS measurement is not the EELS paper).
+        Called under the lock."""
+        ids, docs = [], []
+        for nid, v in self._notes.items():
+            chs = v["chunks"]
+            det = next((c for c in chs if c["src"] == "details"), None)
+            if det is None:
+                continue  # papers only (notes and fragments have no details row)
+            text = [c for c in chs if c["src"] == "text"]
+            n = len(text)
+            body = "\n".join(c["text"] for i, c in enumerate(text) if not (i >= 0.4 * n and _is_references(c["text"])))
+            title = (det.get("names") or {}).get("title") or []
+            ids.append(nid)
+            docs.append((_norm(" ".join(title)), _norm(" ".join(c["text"] for c in chs if c["src"] == "abstract")),
+                         _norm(body)))
+        return (ids, docs) if docs else None
+
+    def papers_for(self, description: str, notes: list[dict] | None = None, k: int = 5) -> list[dict]:
+        """The papers a description names by what they do ("the EELS paper", "the optical emission paper", "the
+        swarm paper", "the R-matrix paper"): the description's phrase and its other spellings (EELS / electron
+        energy-loss) counted as phrases in each paper's own title (x5), abstract (x3) and body (reference lists left
+        out), saturated BM25-style so a long paper doesn't win by length. [{"id", "score", "lead"}] best first:
+        score in [0, 1) (1 - 1/(1 + weighted count)), lead the share of the best score the next paper lacks
+        ((s1 - s2) / s1, so 0.5 means twice the next one's). `notes` limits it to those notes."""
+        universe = notes
+        try:
+            if notes is not None and {n["id"] for n in notes} <= {n["id"] for n in self.store.all()}:
+                universe = self.store.all()
+        except Exception:
+            pass
+        self._refresh_safe(universe)
+        with self.lock:
+            snap = self._papers
+        return self._rank_papers(snap, description, {n["id"] for n in notes} if notes is not None else None, k)
+
+    @staticmethod
+    def _rank_papers(snap, description: str, allowed: set | None, k: int) -> list[dict]:
+        """papers_for() on a snapshot of the paper documents (no refresh, no lock). A whole question is read for its
+        "the … paper" references first ("…from the differential cross sections paper")."""
+        pats = []
+        for d in described_refs(description) or [description]:
+            pats += [f for f in _method_phrases(d) if f not in pats]
+        if not pats or not snap:
+            return []
+        ids, docs = snap
+        avg = sum(len(d[2]) for d in docs) / max(1, len(docs)) or 1.0
+        n_docs = len(docs)
+        counts = [[(_count(t, f), _count(a, f), _count(b, f)) for t, a, b in docs] for f in pats]
+        scores = [0.0] * n_docs
+        for per_doc in counts:
+            df = sum(1 for c in per_doc if sum(c))
+            if not df:
+                continue
+            # a phrase most papers use ("cross section") names none of them; a rare one ("energy-loss") is decisive
+            idf = np.log((n_docs + 1) / (df + 0.5))
+            if idf <= 0.3:
+                continue
+            for i, (t, a, f) in enumerate(per_doc):
+                if t or a or f:
+                    body = f * 2.2 / (f + 1.2 * (0.25 + 0.75 * len(docs[i][2]) / avg)) if f else 0.0
+                    scores[i] += idf * (2.5 * min(t, 1) + 1.0 * min(a, 3) + 1.5 * body)
+        raw = []
+        for i, w in enumerate(scores):
+            if w > 0 and (allowed is None or ids[i] in allowed):
+                raw.append((w, ids[i]))
+        raw.sort(reverse=True)
+        out = []
+        for j, (w, nid) in enumerate(raw[:k]):
+            nxt = raw[j + 1][0] if j + 1 < len(raw) else 0.0
+            out.append({"id": nid, "score": round(w / (w + PAPERS_FOR_HALF), 4), "lead": round((w - nxt) / w, 4)})
+        return out
+
+    def figure_page(self, nid: str, kind: str, num: str | int) -> int | None:
+        """The page of paper `nid` whose text holds the caption of figure (kind "fig") or table ("table") `num`,
+        from the index (call after a search or refresh); None when no caption is found."""
+        with self.lock:
+            note = self._notes.get(nid)
+        if not note:
+            return None
+        pat = caption_re("table" if str(kind).lower().startswith("tab") else "fig", str(num))
+        for ch in note["chunks"]:
+            if ch["src"] == "text" and ch.get("page") and pat.search(ch["text"]):
+                return ch["page"]
+        return None
 
     def similarity(self, query: str, texts: list[str]) -> list[float]:
         """Cosine similarity of `query` to each of `texts` in the same space as search()'s "sim" (the passage

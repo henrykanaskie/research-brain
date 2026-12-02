@@ -17,7 +17,8 @@
  *   Saying so in the chat      "make it look more professional", "paper style from now on": POST /api/looks/detect
  *                              (no AI), and the last answer's creations (or the default) restyle in place.
  *
- * What each look does: figures get a base style the Edit figure style builds on (drawStyle: a figure's own edits
+ * Diagrams in Presentation, Paper and Minimal also get the scientific anatomy (static/figures.js SCI: journal
+ * practice for schematics); Expressive keeps the earlier one. What each look does: figures get a base style the Edit figure style builds on (drawStyle: a figure's own edits
  * win over it), pages get CSS after the page kit (pageCSS), Python plots get matplotlib settings (mplLook), slides a
  * theme within the look (the server: app/slides_design.py theme_for).
  */
@@ -27,11 +28,11 @@
   const DEFAULT = 'presentation';
   const LOOKS = {
     presentation: { name: 'Presentation', about: 'Clean and professional: restrained colour, flat shapes, no decoration',
-      fig: { flat: true, icons: false, radius: 6, emph: 'quiet' } },
+      fig: { flat: true, icons: false, radius: 2, emph: 'quiet', anatomy: 'presentation' } },
     paper: { name: 'Paper', about: 'Journal-like: white, thin rules, colour-blind-safe colours, serif text',
-      fig: { flat: true, icons: false, radius: 2, emph: 'quiet', palette: 'print', grid: 'none', frame: 'L', fillMode: 'outline' } },
+      fig: { flat: true, icons: false, radius: 0, emph: 'quiet', palette: 'print', grid: 'none', frame: 'L', fillMode: 'outline', anatomy: 'paper' } },
     minimal: { name: 'Minimal', about: 'Greyscale with one accent colour',
-      fig: { flat: true, icons: false, radius: 2, emph: 'quiet', palette: 'accent', ramp: 'greys', grid: 'none', frame: 'L', fillMode: 'outline' } },
+      fig: { flat: true, icons: false, radius: 0, emph: 'quiet', palette: 'accent', ramp: 'greys', grid: 'none', frame: 'L', fillMode: 'outline', anatomy: 'minimal' } },
     expressive: { name: 'Expressive', about: 'Livelier: tinted cards, soft shadows, icons and gradient washes', fig: {} },
   };
   const valid = (x) => (IDS.includes(x) ? x : null);

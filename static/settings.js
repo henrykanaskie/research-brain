@@ -341,6 +341,10 @@
 
     // Creations (static/looks.js): the style of charts, diagrams, pages, slides and plots
     const crSec = window.RBLooks ? window.RBLooks.settingsSection(say) : null;
+    // your PowerPoint templates for decks (static/slides.js)
+    const tplSec = window.RBSlides && window.RBSlides.templatesSection ? window.RBSlides.templatesSection(say) : null;
+    // copying answers: equations as readable text or LaTeX (static/copytext.js)
+    const cpSec = window.RBCopyText ? window.RBCopyText.settingsSection() : null;
 
     const done = el('button', { class: 'btn btn-primary', type: 'button', text: 'Done', onclick: close });
     // Tabs keep each kind of setting together; the search box looks through all of them at once.
@@ -349,7 +353,7 @@
       { id: 'papers', name: 'Adding papers', secs: [keySec, modeSec, oaSec, libSecAccess] },
       { id: 'ai', name: 'AI and privacy', secs: [agentSec, privSec, qSec] },
       { id: 'citations', name: 'Citations', secs: [citeSec] },
-      { id: 'creations', name: 'Creations', secs: [crSec] },
+      { id: 'creations', name: 'Creations', secs: [crSec, tplSec, cpSec] },
       { id: 'devices', name: 'Devices', secs: [pairSec] },
       { id: 'help', name: 'Tutorials', secs: [tutSec] },
       { id: 'about', name: 'About', secs: [aboutSec] },
@@ -787,7 +791,7 @@
       const u = cur.usage || {};
       const days = u.by_day || [];
       const max = Math.max(1, ...days.map((d) => (d.tokens || 0) + (d.received || 0)));
-      const bars = el('div', { class: 'ls-usage', role: 'img', 'aria-label': `About ${fmtTok(u.tokens || 0)} tokens sent and ${fmtTok(u.received || 0)} received in the last 7 days` });
+      const bars = el('div', { class: 'ls-usage', role: 'img', 'aria-label': `About ${fmtTok(u.tokens || 0)} input tokens and ${fmtTok(u.received || 0)} output in the last 7 days` });
       for (const d of days) {
         const sent = d.tokens || 0, got = d.received || 0, all = sent + got;
         const pct = Math.max(4, Math.round((all / max) * 100));
@@ -795,14 +799,14 @@
         const stack = el('div', { class: 'stack' + (all ? '' : ' zero'), style: `height:${all ? `calc((100% - 16px) * ${pct / 100})` : '1px'}` },
           got ? el('div', { class: 'bar rcv', style: `flex:${got}` }) : null,
           sent ? el('div', { class: 'bar', style: `flex:${sent}` }) : null);
-        bars.append(el('div', { class: 'b', title: `${d.day}: about ${fmtTok(sent)} sent, ${fmtTok(got)} received` }, stack, el('div', { class: 'd', text: wd })));
+        bars.append(el('div', { class: 'b', title: `${d.day}: about ${fmtTok(sent)} input, ${fmtTok(got)} output` }, stack, el('div', { class: 'd', text: wd })));
       }
       const top = (u.by_purpose || []).slice(0, 3).map((p) => `${PURPOSE[p.purpose] || p.purpose} ${fmtTok((p.tokens || 0) + (p.received || 0))}`).join(' · ');
       const key = el('div', { class: 'ls-usage-key' }, el('span', { class: 'k' }), document.createTextNode(' Sent '), el('span', { class: 'k rcv' }), document.createTextNode(' Received'));
       box.append(el('div', { class: 'ls-h', text: 'Last 7 days', style: 'margin-top:12px' }), bars, key,
-        el('div', { class: 'ls-usage-sum' }, document.createTextNode(`About ${fmtTok(u.tokens || 0)} sent and ${fmtTok(u.received || 0)} received in ${u.requests || 0} request${u.requests === 1 ? '' : 's'}`),
+        el('div', { class: 'ls-usage-sum' }, document.createTextNode(`About ${fmtTok(u.tokens || 0)} input and ${fmtTok(u.received || 0)} output in ${u.requests || 0} request${u.requests === 1 ? '' : 's'}`),
           top ? el('span', { class: 'm', text: ` · ${top}` }) : null),
-        el('p', { class: 'ls-p', text: 'An estimate in tokens (characters ÷ 4) of what research brain sent and what your agent wrote back. Its own instructions, thinking and tool use, and images, aren’t included.' }));
+        el('p', { class: 'ls-p', text: 'An estimate in tokens (characters ÷ 4) of research brain’s input (what it sent your agent) and output (what your agent wrote back). Its own instructions, thinking and tool use, and images, aren’t included.' }));
     }
     api('/api/ai-usage').then((d) => { cur = d; paint(); }).catch((e) => box.replaceChildren(el('p', { class: 'ls-p', text: `Couldn’t load AI usage: ${e.message}` })));
     return head;

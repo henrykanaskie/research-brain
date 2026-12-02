@@ -145,7 +145,10 @@ def _text(v, cap: int = MAX_TEXT) -> str:
         return ""
     if isinstance(v, (list, tuple)):
         v = " ".join(_text(x, cap) for x in v)
-    s = re.sub(r"\s+", " ", str(v)).strip()
+    # LaTeX math as readable Unicode ("$\sigma_j \approx 10^{-17}$" reads "σⱼ ≈ 10⁻¹⁷"): slide text and speaker
+    # notes are plain text in PowerPoint, where the dollar signs and backslashes would show (app/texplain.py)
+    from .texplain import plain
+    s = re.sub(r"\s+", " ", plain(str(v))).strip()
     return s[:cap]
 
 
@@ -376,6 +379,12 @@ def normalize(src) -> tuple[dict, list[str]]:
     if data.get("expanded") is True:
         outline["expanded"] = True
     rs = data.get("rbStyle") if isinstance(data.get("rbStyle"), dict) else {}
+    from .slidetype import sanitize as _type_ok
+    typ = _type_ok(data.get("type") if isinstance(data.get("type"), dict) else rs.get("type"))
+    if typ:  # the fonts and sizes the user asked for (app/slidetype.py): chat, or the deck's Text panel
+        outline["type"] = typ
+    if data.get("as_is") is True:  # made from a figure or table already in the chat: no title or closing slide added
+        outline["as_is"] = True
     lk = data.get("look") or rs.get("look")  # this deck's style (Style under it, static/looks.js): app/looks.py
     if isinstance(lk, str) and lk in ("presentation", "paper", "minimal", "expressive"):
         outline["look"] = lk
@@ -486,11 +495,37 @@ def list_templates() -> dict:
     return {"templates": out, "default": default_id()}
 
 
+POTX_MAIN = b"application/vnd.openxmlformats-officedocument.presentationml.template.main+xml"
+PPTX_MAIN = b"application/vnd.openxmlformats-officedocument.presentationml.presentation.main+xml"
+
+
+def potx_to_pptx(raw: bytes) -> bytes:
+    """A PowerPoint template (.potx) as a presentation (.pptx): the same parts, only the main part's content type
+    differs (python-pptx opens presentations only). A file that isn't a template comes back unchanged."""
+    import zipfile
+    try:
+        zin = zipfile.ZipFile(io.BytesIO(raw))
+        ct = zin.read("[Content_Types].xml")
+    except (zipfile.BadZipFile, KeyError):
+        return raw
+    if POTX_MAIN not in ct:
+        return raw
+    out = io.BytesIO()
+    with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as zout:
+        for item in zin.infolist():
+            data = zin.read(item.filename)
+            if item.filename == "[Content_Types].xml":
+                data = data.replace(POTX_MAIN, PPTX_MAIN)
+            zout.writestr(item, data)
+    return out.getvalue()
+
+
 def add_template(name: str, raw: bytes) -> dict:
     if len(raw) > MAX_TEMPLATE:
         raise OutlineError("that template is too large (60 MB at most)")
     if not raw.startswith(b"PK"):
-        raise OutlineError("that isn't a PowerPoint file (.pptx)")
+        raise OutlineError("that isn't a PowerPoint file (.pptx or .potx)")
+    raw = potx_to_pptx(raw)
     try:
         prs = _open(io.BytesIO(raw))
     except Exception as e:  # python-pptx raises several kinds for a broken or non-pptx file
@@ -503,6 +538,18 @@ def add_template(name: str, raw: bytes) -> dict:
     if not default_id():
         paths.save_settings({"slides_template": tid})
     return {"id": tid, "name": names[tid], "size": len(raw), "layouts": [l.name for l in prs.slide_layouts]}
+
+
+def rename_template(tid: str, name: str) -> dict:
+    if _path(tid) is None:
+        raise KeyError(tid)
+    name = " ".join(str(name or "").split())[:80]
+    if not name:
+        raise OutlineError("give the template a name")
+    names = _names()
+    names[tid] = name
+    _save_names(names)
+    return {"id": tid, "name": name}
 
 
 def remove_template(tid: str) -> None:
@@ -566,6 +613,8 @@ def load_style() -> dict:
            "body": d.get("body") if d.get("body") in STYLE_FONTS else "",
            "footer": str(d.get("footer") or "")[:140], "default": bool(d.get("default")),
            "v": int(d.get("v") or 0) if str(d.get("v") or "0").isdigit() else 0}
+    from .slidetype import sanitize as _type_ok
+    out["type"] = _type_ok(d.get("type"))  # fonts and sizes for every deck (a deck's own Text settings win)
     out["logo"] = _logo_path().is_file()
     out["set"] = bool(out["accent"] or out["accent2"] or out["head"] or out["body"] or out["footer"] or out["logo"])
     return out
@@ -592,8 +641,11 @@ def save_style(patch: dict) -> dict:
             cur[k] = re.sub(r"\s+", " ", str(v or "")).strip()[:140]
         elif k == "default":
             cur[k] = bool(v)
+    if isinstance(patch.get("type"), dict):
+        from .slidetype import sanitize as _type_ok
+        cur["type"] = _type_ok(patch["type"])
     cur["v"] = int(cur.get("v") or 0) + 1
-    paths.write_json_atomic(style_dir() / "style.json", {k: cur[k] for k in (*STYLE_KEYS, "v")})
+    paths.write_json_atomic(style_dir() / "style.json", {k: cur.get(k) for k in (*STYLE_KEYS, "type", "v")})
     return load_style()
 
 
@@ -1078,6 +1130,59 @@ def _autofit(tf) -> None:
         pass
 
 
+def _type_runs(tf, spec: dict, theme_size: float) -> None:
+    """A text frame in the user's font and size (app/slidetype.py); a size asked for is never shrunk by PowerPoint."""
+    from pptx.util import Pt
+    from pptx.dml.color import RGBColor
+    from pptx.enum.text import MSO_AUTO_SIZE
+    from .slidetype import wanted
+    if tf is None or not spec:
+        return
+    size = wanted({"k": spec}, "k", theme_size)
+    for p in tf.paragraphs:
+        runs = p.runs
+        for r in runs:
+            if spec.get("font"):
+                r.font.name = spec["font"]
+            if size:
+                r.font.size = Pt(size * (0.86 if p.level else 1))
+            if "bold" in spec:
+                r.font.bold = spec["bold"]
+            if spec.get("color"):
+                r.font.color.rgb = RGBColor.from_string(spec["color"].lstrip("#"))
+    if size:
+        try:
+            tf.auto_size = MSO_AUTO_SIZE.NONE
+        except Exception:
+            pass
+
+
+def _type_template_slide(slide, kind: str, title_ph, sub_ph, bodies: list, foot_tf, typ: dict, s: dict) -> None:
+    """The user's type on a template slide's own placeholders: its title, subtitle, text boxes and footer."""
+    from .slidetype import ALL, DEFAULT_PT
+    def spec(k):
+        return {**(typ.get(ALL) or {}), **(typ.get(k) or {})}
+    big = kind in ("title", "section", "closing")
+    if title_ph is not None and title_ph.has_text_frame:
+        k = "title" if big else "heading"
+        _type_runs(title_ph.text_frame, spec(k), DEFAULT_PT[k])
+    if sub_ph is not None and sub_ph.has_text_frame:
+        _type_runs(sub_ph.text_frame, spec("subtitle"), DEFAULT_PT["subtitle"])
+    for b in bodies:
+        if getattr(b, "has_text_frame", False) and b.text_frame.text.strip():
+            cap = (s.get("caption") or "").strip()
+            k = "caption" if cap and b.text_frame.text.strip() == cap else ("subtitle" if big else "body")
+            _type_runs(b.text_frame, spec(k), DEFAULT_PT[k])
+    for sh in slide.shapes:  # boxes the export added itself (a caption, two columns without placeholders)
+        if sh.has_text_frame and sh not in bodies and sh is not title_ph and sh is not sub_ph and sh.text_frame is not foot_tf \
+                and not sh.is_placeholder and sh.text_frame.text.strip():
+            cap = (s.get("caption") or "").strip()
+            if cap and sh.text_frame.text.strip() == cap:
+                _type_runs(sh.text_frame, spec("caption"), DEFAULT_PT["caption"])
+    if foot_tf is not None:
+        _type_runs(foot_tf, spec("footer"), DEFAULT_PT["footer"])
+
+
 def _remove(shape) -> None:
     el = shape._element
     el.getparent().remove(el)
@@ -1116,6 +1221,8 @@ def resolve(tid: str = "", outline: dict | None = None) -> tuple[str, str]:
     k = D.theme_key(tid)
     if k:
         return "theme", k
+    if tid == "@auto":  # the built-in theme the deck and your Style choose, even with a default template (Settings)
+        return "theme", D.theme_for(outline or {})
     if tid and tid != "__none__" and _path(tid):
         return "template", tid
     if (not tid) and default_id():
@@ -1356,7 +1463,7 @@ def _theme_deck(outline: dict, key: str, figs: dict, label, brand: bool = False)
     prs = _open()
     prs.slide_width, prs.slide_height = Emu(int(13.333 * EMU_PER_INCH)), Emu(int(7.5 * EMU_PER_INCH))
     blank = next((l for l in prs.slide_layouts if l.name == "Blank"), prs.slide_layouts[6])
-    planned = D.plan(outline, label)
+    planned = D.plan(outline, label, auto_structure=not outline.get("as_is"))
     have = lambda n: _decode_figure(figs.get(str(n), "")) is not None
     def aspect(n):  # from the picture itself, as the preview measured it on the page
         blob = _decode_figure(figs.get(str(n), ""))
@@ -1367,7 +1474,7 @@ def _theme_deck(outline: dict, key: str, figs: dict, label, brand: bool = False)
         return w / h if h else None
     style = load_style() if brand else {}
     tdict = branded_theme(key, style) if brand else None
-    decks = D.render_deck(planned, key, label, have, fig_aspect=aspect, theme=tdict)
+    decks = D.render_deck(planned, key, label, have, fig_aspect=aspect, theme=tdict, typ=deck_type(outline))
     if brand:
         logo = {"url": "", "aspect": _logo_aspect()} if style.get("logo") else None
         if logo:
@@ -1414,7 +1521,8 @@ def export(outline: dict, tid: str = "", figures: dict | None = None, cite_label
     sw, sh = int(prs.slide_width), int(prs.slide_height)
     colors, fonts = _scheme(prs)
     tdesign = D.from_template(colors, fonts)
-    planned = D.plan(outline, label)
+    typ = deck_type(outline)
+    planned = D.plan(outline, label, auto_structure=not outline.get("as_is"))
     has_fig = lambda n: _decode_figure(figs.get(str(n), "")) is not None
 
     for s in planned:
@@ -1469,7 +1577,7 @@ def export(outline: dict, tid: str = "", figures: dict | None = None, cite_label
         put_title(s.get("title", "") if kind != "quote" or s.get("title") else "")
         if app_draws:
             top = title_bottom / sh + 0.03
-            prims = D.render(s, "", {"theme": tdesign, "content_top": top, "has_figure": has_fig})
+            prims = D.render(s, "", {"theme": tdesign, "content_top": top, "has_figure": has_fig, "type": typ})
             _draw(slide, prims, sw, sh, figs)
         elif kind in ("title", "section", "closing"):
             if s.get("subtitle"):
@@ -1562,6 +1670,7 @@ def export(outline: dict, tid: str = "", figures: dict | None = None, cite_label
             _remove(ph)
 
         cites = [label(c) for c in s.get("cite") or []]
+        foot_tf = None
         if cites:
             tb = slide.shapes.add_textbox(margin, int(sh * 0.93), sw - 2 * margin, int(sh * 0.05))
             tb.text_frame.text = "; ".join(cites)
@@ -1570,6 +1679,9 @@ def export(outline: dict, tid: str = "", figures: dict | None = None, cite_label
                 for r in p.runs:
                     r.font.size = Pt(10)
                     r.font.color.rgb = RGBColor(0x6B, 0x6B, 0x6B)
+            foot_tf = tb.text_frame
+        if typ:  # the user's fonts and sizes on the template's own boxes (they win over the template's)
+            _type_template_slide(slide, kind, title_ph, sub_ph, bodies, foot_tf, typ, s)
         notes = s.get("notes") or ""
         if notes or cites:
             slide.notes_slide.notes_text_frame.text = notes + (("\n\nSources: " + "; ".join(cites)) if cites else "")
@@ -1663,8 +1775,8 @@ def api_templates():
 async def api_add_template(file: UploadFile = File(...)):
     raw = await file.read(MAX_TEMPLATE + 1)
     name = file.filename or "template.pptx"
-    if not name.lower().endswith(".pptx"):
-        raise HTTPException(400, "Choose a PowerPoint file (.pptx). A .potx template can be saved as .pptx first.")
+    if not name.lower().endswith((".pptx", ".potx")):
+        raise HTTPException(400, "Choose a PowerPoint file (.pptx) or template (.potx).")
     try:
         return add_template(name, raw)
     except OutlineError as e:
@@ -1678,6 +1790,20 @@ def api_default(body: DefaultIn):
     except KeyError:
         raise HTTPException(404, "That template isn't here any more")
     return list_templates()
+
+
+class RenameIn(BaseModel):
+    name: str = ""
+
+
+@router.put("/api/slides/templates/{tid}/name")
+def api_rename(tid: str, body: RenameIn):
+    try:
+        return rename_template(tid, body.name)
+    except KeyError:
+        raise HTTPException(404, "That template isn't here any more")
+    except OutlineError as e:
+        raise HTTPException(400, str(e))
 
 
 @router.delete("/api/slides/templates/{tid}")
@@ -1705,6 +1831,28 @@ def _aspect_from(seq):
     return f
 
 
+def _type_fonts(th: dict) -> list[str]:
+    """The fonts the deck's Text panel offers: the template's or theme's own first, then the usual ones."""
+    from .slidetype import FONTS
+    own = []
+    f = th.get("fonts") or {}
+    tf = (th.get("theme") or {}).get("fonts") or {}
+    for v in (f.get("major"), f.get("minor"), tf.get("head"), tf.get("body")):
+        if isinstance(v, str) and v and v not in own:
+            own.append(v)
+    return own + [x for x in FONTS if x not in own]
+
+
+def deck_type(outline: dict) -> dict:
+    """The fonts and sizes a deck is drawn with: your style's (every deck) under the deck's own (app/slidetype.py)."""
+    from .slidetype import merged
+    try:
+        base = load_style().get("type") or {}
+    except Exception:
+        base = {}
+    return merged(base, outline.get("type") or {})
+
+
 def preview(outline: dict, tid: str = "", figures: int = 0, aspects: list | None = None) -> dict:
     """What the page needs to show the deck: the theme (or template look), the planned slides and, for each, the
     drawing primitives (app/slides_design.py), the same the .pptx is made from. On an uploaded template the
@@ -1715,7 +1863,7 @@ def preview(outline: dict, tid: str = "", figures: int = 0, aspects: list | None
     want = tid or outline.get("template", "")
     base, brand = _brand_for(want)
     mode, which = resolve(base, outline)
-    planned = D.plan(outline, label)
+    planned = D.plan(outline, label, auto_structure=not outline.get("as_is"))
     have = lambda n: 0 < int(n or 0) <= int(figures or 0)
     style = load_style()
     if mode == "theme":
@@ -1726,7 +1874,8 @@ def preview(outline: dict, tid: str = "", figures: int = 0, aspects: list | None
               "name": tdict["name"] if tdict else info["name"], "aspect": 16 / 9, "theme": info, "brand": brand,
               # chosen by the app (no theme picked, no default template): the menu says which and why
               "auto": not base and not default_id(), "why": D.theme_reason(outline) if not base else ""}
-        prims = D.render_deck(planned, which, label, have, fig_aspect=_aspect_from(aspects or []), theme=tdict)
+        prims = D.render_deck(planned, which, label, have, fig_aspect=_aspect_from(aspects or []), theme=tdict,
+                              typ=deck_type(outline))
         if brand:
             _brand_prims(planned, prims, tdict, style, _logo_ref(style))
     else:
@@ -1736,7 +1885,7 @@ def preview(outline: dict, tid: str = "", figures: int = 0, aspects: list | None
         only = [k for k in drawn if k != "figure+"]
         if "figure+" in drawn:
             only.append("figure")
-        prims = D.render_deck(planned, "", label, have, theme=D.from_template(th.get("colors") or {}, th.get("fonts") or {}),
+        prims = D.render_deck(planned, "", label, have, theme=D.from_template(th.get("colors") or {}, th.get("fonts") or {}), typ=deck_type(outline),
                               content_top=tb["y"] + tb["h"] + 0.03, only=only)
         if "figure+" in drawn:  # a figure slide without points (or without its figure) keeps the template's layout
             prims = [None if (p is not None and s.get("layout") == "figure" and not _drawn("figure", s, drawn, have)) else p
@@ -1750,6 +1899,7 @@ def preview(outline: dict, tid: str = "", figures: int = 0, aspects: list | None
         lite = False
     return {"theme": th, "planned": planned, "prims": prims, "themes": theme_choices(), "lite": lite,
             "gallery": gallery(outline, planned, which if mode == "theme" else "", label), "style": style,
+            "type": deck_type(outline), "fonts": _type_fonts(th),
             "powerpoint": has_powerpoint()}
 
 
@@ -1790,16 +1940,17 @@ def gallery(outline: dict, planned: list[dict], current_key: str, label) -> list
     auto_key = D.theme_for(outline)
     why = D.theme_reason(outline)
     style = load_style()
+    typ = deck_type(outline)
     logo = _logo_ref(style)
     out = []
     for k, v in D.THEMES.items():
-        prims = D.render_deck([title], k, label, None)[0]
+        prims = D.render_deck([title], k, label, None, typ=typ)[0]
         out.append({"id": "@" + k, "kind": "theme", "name": v["name"], "about": v["about"], "prims": prims,
                     "auto": k == auto_key and not default_id(), "why": why if k == auto_key else ""})
     if style.get("set"):
         k = current_key or auto_key
         t = branded_theme(k, style)
-        prims = D.render_deck([title], k, label, None, theme=t)
+        prims = D.render_deck([title], k, label, None, theme=t, typ=typ)
         _brand_prims([title], prims, t, style, logo)
         out.append({"id": "@" + k + BRAND, "kind": "brand", "name": "Your style", "about": f"{D.THEMES[k]['name']} with your colours, fonts and logo",
                     "prims": prims[0], "auto": False, "why": ""})
@@ -1822,6 +1973,7 @@ class StyleIn(BaseModel):
     body: str | None = None
     footer: str | None = None
     default: bool | None = None
+    type: dict | None = None
 
 
 def _style_out() -> dict:
@@ -1865,6 +2017,34 @@ def api_style_logo_get():
     if not p.is_file():
         raise HTTPException(404, "No logo")
     return Response(p.read_bytes(), media_type="image/png", headers={"Cache-Control": "no-cache"})
+
+
+class ConvertIn(BaseModel):
+    text: str
+    messages: list = []
+    make: str = ""
+
+
+@router.post("/api/slides/convert")
+def api_convert(body: ConvertIn):
+    """"turn this chart into a slide": the answer that shows a figure or table already in the chat as a slide, made
+    here with no AI (app/slides_convert.py); {} when it needs the AI (the chat then asks it, as if Slides was picked)."""
+    from .slides_convert import build
+    msgs = [m for m in (body.messages or [])[-12:] if isinstance(m, (str, dict))]
+    return build(body.text[:400], msgs, body.make or "") or {}
+
+
+class TypeIn(BaseModel):
+    text: str
+    current: dict | None = None
+
+
+@router.post("/api/slides/type")
+def api_type(body: TypeIn):
+    """"titles in Georgia 36 pt": the deck's new fonts and sizes (app/slidetype.py), read with no AI; {} when the
+    message asks for something else."""
+    from .slidetype import request
+    return request(body.text[:400], body.current) or {}
 
 
 @router.post("/api/slides/preview")

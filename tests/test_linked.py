@@ -244,7 +244,7 @@ def test_section_markers_become_passages_with_section_labels_and_article_links()
     assert passage_where(by_sec["Abstract"]) == ' §"Abstract"'
     assert passage_where({"page": 4}) == " p. 4"
     # PDF text keeps pages exactly as before (no section keys)
-    pdf_rows = chunk_note({"type": "paper", "title": "T"}, "[[page 1]]\nFirst page text that is long enough.\n\n[[page 2]]\nSecond page text, also long enough.")
+    pdf_rows = [r for r in chunk_note({"type": "paper", "title": "T"}, "[[page 1]]\nFirst page text that is long enough.\n\n[[page 2]]\nSecond page text, also long enough.") if r["src"] != "details"]
     assert [(r["page"], "section" in r) for r in pdf_rows] == [(1, False), (2, False)]
     # a heading carries over a page break when a text has both
     assert split_sections("[[section 2 Theory]]\nA\n[[page 5]]\nB") == [(None, "2 Theory", "\nA\n"), (5, "2 Theory", "\nB")]

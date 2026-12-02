@@ -2,7 +2,8 @@
  *
  * Every equation KaTeX draws keeps its source (a MathML <annotation encoding="application/x-tex">), so what you
  * copy is the exact LaTeX that was written, not a guess from the drawing:
- *   Selecting text    copying (Cmd/Ctrl+C, or right-click › Copy) puts each equation in the selection as LaTeX:
+ *   Selecting text    copying (Cmd/Ctrl+C, or right-click › Copy) puts each equation in the selection as readable
+ *                     text (σⱼ ≈ 10⁻¹⁷ cm², static/textitle.js) or, set in Settings › Creations › Copying, as LaTeX:
  *                     $…$ inline and $$…$$ on its own line for display math. Selecting part of an equation copies
  *                     all of it. (Before, the drawing's letters came out doubled and jumbled.)
  *   Hovering one      a small bar over the equation: "LaTeX" copies its source alone, without $ signs, ready for
@@ -41,6 +42,10 @@
     return c.outerHTML;
   }
   const wrap = (tex, display) => (display ? `$$${tex}$$` : `$${tex}$`);
+  /** How a selection gives its math (Settings › Creations › Copying, static/copytext.js): readable Unicode by
+   *  default ("σⱼ ≈ 10⁻¹⁷"), or LaTeX in $ signs. */
+  const readable = () => !(window.RBCopyText && window.RBCopyText.mode() === 'latex');
+  const plainOf = (tex) => (window.RBTitle && window.RBTitle.mathText ? window.RBTitle.mathText(tex) : tex);
 
   /** The selection as text, with each equation in it as its LaTeX. Returns null when it holds no equation. */
   function selectionWithTex(sel = window.getSelection()) {
@@ -59,7 +64,8 @@
       if (!tex) continue;
       any = true;
       const disp = k.classList.contains('katex-display');
-      k.replaceWith(document.createTextNode(disp ? `\n\n${wrap(tex, true)}\n\n` : wrap(tex, false)));
+      const shown = readable() ? plainOf(tex) : wrap(tex, disp);
+      k.replaceWith(document.createTextNode(disp ? `\n\n${shown}\n\n` : shown));
     }
     if (!any) return null;
     const box = document.createElement('div');
@@ -132,6 +138,12 @@
     const ok = await copy(tex);
     say(ok ? 'Copied the equation as LaTeX' : 'Couldn’t copy: select it and press Cmd+C (Ctrl+C)', ok);
   }
+  async function copyText(eq) {
+    const tex = texOf(eq);
+    if (!tex) return;
+    const ok = await copy(plainOf(tex));
+    say(ok ? 'Copied the equation as text' : 'Couldn’t copy: select it and press Cmd+C (Ctrl+C)', ok);
+  }
   async function copyWord(eq) {
     const ml = mathmlOf(eq);
     if (!ml) return;
@@ -153,6 +165,7 @@
     return b;
   };
   bar.append(
+    btn('Text', 'Copy this equation as readable text (σⱼ, 10⁻¹⁷): for speaker notes, email or a plain text box', copyText),
     btn('LaTeX', 'Copy this equation as LaTeX (for PowerPoint or Word: Insert › Equation, switch to LaTeX, paste)', copyTex),
     btn('Word', 'Copy this equation as MathML: Word can turn it into an editable equation when you paste it', copyWord));
   let cur = null, showT = 0, hideT = 0;
@@ -191,5 +204,5 @@
   document.addEventListener('contextmenu', () => { if (cur) hide(); }, true);
   const menuOpen = () => !!document.querySelector('.node-menu');  // the app's right-click menu (static/app.js showMenu)
 
-  window.__rbMathCopy = { texOf, mathmlOf, selectionWithTex, copyTex, copyWord, eqOf };
+  window.__rbMathCopy = { texOf, mathmlOf, selectionWithTex, copyTex, copyWord, copyText, eqOf };
 })();

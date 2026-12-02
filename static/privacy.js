@@ -22,6 +22,8 @@
   .pv-log td { border-bottom: 1px solid var(--rule); padding: 4px 6px 4px 0; vertical-align: top; }
   .pv-log a { color: var(--ink); text-decoration: underline; text-decoration-color: var(--rule); cursor: pointer; }
   .pv-log .p { color: var(--red); }
+  .pv-log .pv-liblist summary { cursor: pointer; color: var(--ink-2); }
+  .pv-log .pv-liblist ul { margin: 4px 0 0; padding-left: 16px; max-height: 220px; overflow: auto; }
   .pv-log-wrap { max-height: 240px; overflow: auto; }
   .pv-kinds { display: flex; flex-wrap: wrap; gap: 4px 14px; }
   `;
@@ -150,6 +152,19 @@
           items.append(a);
         });
         if ((e.items || []).length > 8) items.append(` and ${e.items.length - 8} more`);
+        // the library list (titles only, app/libctx.py): one line you can open, not every paper as an item
+        if ((e.library_list || []).length) {
+          const list = el('details', { class: 'pv-liblist' }, el('summary', { text: `Library list (${e.library_list.length} paper${e.library_list.length === 1 ? '' : 's'}, titles only)` }));
+          const ul = el('ul');
+          e.library_list.forEach((id) => {
+            const a = el('a', { text: data.titles[id] || id, title: id, onclick: () => { const r = rb(); if (r && r.openNote) r.openNote(id, { center: true }); } });
+            if ((e.private_items || []).includes(id)) a.classList.add('p');
+            ul.append(el('li', null, a));
+          });
+          list.append(ul);
+          if ((e.items || []).length) items.append(el('br'));
+          items.append(list);
+        }
         const when = new Date(e.at);
         return el('tr', null, el('td', { text: isNaN(when) ? e.at : when.toLocaleString() }),
           el('td', { text: (e.agent_name || e.agent) + (e.model ? ` (${e.model})` : '') }), el('td', { text: e.purpose }), items,

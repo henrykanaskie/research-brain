@@ -1,0 +1,204 @@
+"""The AI seeing a library paper's figures, in the page (app/pdfvision.py, static/pdfvision.js): asking about
+"Figure 1" sends its picture (fake Claude says how many images it saw) and the answer's footer says what was shown;
+asking how well the chart in the last answer reproduces Figure 1 sends that chart too, as image 1, and your
+message shows it.
+
+Run:  python -m pytest -q tests/e2e/test_pdfvision_e2e.py
+"""
+from __future__ import annotations
+
+import json
+import sys
+import urllib.request
+from pathlib import Path
+
+import pytest
+
+pytest.importorskip("playwright.sync_api")
+pytest.importorskip("reportlab")
+from playwright.sync_api import sync_playwright  # noqa: E402
+
+from rb_testserver import run_server  # noqa: E402
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+from pdfvision_fixture import make_paper  # noqa: E402
+
+ENGINES = ["chromium", "webkit"]
+CHART = ('{"kind": "bar", "title": "Thrust by power", "x": "power", "y": "thrust", "data": [{"power": "1 kW", "thrust": 60},'
+         ' {"power": "2 kW", "thrust": 110}, {"power": "3 kW", "thrust": 150}, {"power": "4 kW", "thrust": 190}]}')
+
+
+@pytest.fixture(scope="module")
+def srv(tmp_path_factory):
+    root = tmp_path_factory.mktemp("vision")
+    with run_server(root / "vault", env={"RB_WATCH": "0", "RB_CITES_ON_IMPORT": "0"}) as s:
+        req = urllib.request.Request(s.base + "/api/notes", method="POST", headers={"Content-Type": "application/json"},
+                                     data=json.dumps({"type": "paper", "title": "Flow pulsing in Hall thrusters",
+                                                      "abstract": "Thrust rises with discharge power."}).encode())
+        with urllib.request.urlopen(req, timeout=30) as r:
+            nid = json.loads(r.read())["id"]
+        pdf = make_paper(root / "paper.pdf")
+        import requests
+        r = requests.post(s.base + f"/api/notes/{nid}/pdf", files={"file": ("paper.pdf", pdf.read_bytes(), "application/pdf")}, timeout=60)
+        assert r.ok, r.text
+        s.nid = nid
+        # a scan of it (pictures only, no text layer), as a second paper
+        req = urllib.request.Request(s.base + "/api/notes", method="POST", headers={"Content-Type": "application/json"},
+                                     data=json.dumps({"type": "paper", "title": "Bench notebook scan",
+                                                      "abstract": "Photographed pages."}).encode())
+        with urllib.request.urlopen(req, timeout=30) as r2:
+            s.scan = json.loads(r2.read())["id"]
+        from pdfvision_fixture import make_scan
+        r = requests.post(s.base + f"/api/notes/{s.scan}/pdf",
+                          files={"file": ("scan.pdf", make_scan(root / "scan.pdf").read_bytes(), "application/pdf")}, timeout=60)
+        assert r.ok, r.text
+        yield s
+
+
+def _wait(page, expr, timeout=20000):
+    """Polls (WebKit refuses wait_for_function's eval under the app's CSP)."""
+    for _ in range(timeout // 100):
+        if page.evaluate(expr):
+            return True
+        page.wait_for_timeout(100)
+    return False
+
+
+def _open(pw, engine, srv):
+    try:
+        b = getattr(pw, engine).launch()
+    except Exception as e:  # noqa: BLE001
+        pytest.skip(f"no {engine} for Playwright: {str(e).splitlines()[0]}")
+    page = b.new_context(viewport={"width": 1400, "height": 900}, service_workers="block").new_page()
+    errors = []
+    page.on("pageerror", lambda e: errors.append(str(e)))
+    page.goto(srv.base + "/")
+    assert _wait(page, "!!(window.__rb && window.__rb.S && window.__rbVision && window.RBFigExport)", 30000)
+    page.locator("#btn-chat").click()
+    return b, page, errors
+
+
+def _ask(page, q):
+    n = page.evaluate("window.__rb.S.chat.length")
+    page.locator("#chat-input").fill(q)
+    page.locator("#chat-input").press("Enter")
+    assert _wait(page, f"(() => {{ const m = window.__rb.S.chat; const a = m[m.length - 1]; return m.length >= {n + 2} && a && a.role === 'assistant' && !a.pending; }})()", 30000)
+    return page.evaluate("window.__rb.S.chat[window.__rb.S.chat.length - 1]")
+
+
+@pytest.mark.parametrize("engine", ENGINES)
+def test_asking_about_a_figure_shows_it_to_the_ai(srv, engine):
+    with sync_playwright() as pw:
+        b, page, errors = _open(pw, engine, srv)
+        a = _ask(page, "What does Figure 1 of Flow pulsing in Hall thrusters show?")
+        assert "saw 2 images" in a["content"], a["content"]
+        assert [v["label"] for v in a["views"]] == ["Figure 1", "Figure 1"]
+        foot = page.locator("#chat-log .msg.assistant").last.locator(".vision-views")
+        assert foot.count() == 1
+        txt = foot.inner_text()
+        assert "Shown to the AI" in txt and "Figure 1" in txt and "p. 2" in txt
+        assert foot.locator("a.vision-view").first.get_attribute("href") == f"/viewer/{srv.nid}#page=2"
+        b.close()
+    assert not errors, errors
+
+
+@pytest.mark.parametrize("engine", ENGINES)
+def test_a_comparison_sends_your_chart_and_the_papers_figure(srv, engine):
+    msgs = [{"role": "user", "content": "Plot thrust by power"},
+            {"role": "assistant", "content": "Here it is.\n\n```chart\n" + CHART + "\n```"}]
+    with sync_playwright() as pw:
+        b, page, errors = _open(pw, engine, srv)
+        page.evaluate("(m) => { window.__rb.S.chat = m; window.__rb.renderChat(); }", msgs)
+        assert _wait(page, "document.querySelectorAll('#chat-log .md-visual-chart svg').length >= 1", 30000)
+        a = _ask(page, "How well does your chart reproduce Figure 1 of Flow pulsing in Hall thrusters?")
+        assert "saw 3 images" in a["content"], a["content"]  # your chart, then the paper's figure and its page
+        user = page.evaluate("window.__rb.S.chat[window.__rb.S.chat.length - 2]")
+        assert len(user.get("images") or []) == 1 and user["images"][0].startswith("data:image/png;base64,")
+        b.close()
+    assert not errors, errors
+
+
+@pytest.mark.parametrize("engine", ENGINES)
+def test_the_ai_asking_to_see_a_page_gets_it_once(srv, engine):
+    import base64
+    ans = "I need to see the plot first.\n[[show: Flow pulsing in Hall thrusters p. 2]]"
+    q = "Is the trend linear? FAKE-ANSWER:" + base64.b64encode(ans.encode()).decode()
+    with sync_playwright() as pw:
+        b, page, errors = _open(pw, engine, srv)
+        page.wait_for_timeout(500)  # the saved chat from the tests before has loaded: start from an empty one
+        page.evaluate("() => { window.__rb.S.chat = []; window.__rb.renderChat(); }")
+        n = 0
+        page.locator("#chat-input").fill(q)
+        page.locator("#chat-input").press("Enter")
+        # the answer, then the app asks again once with the page: 4 messages, the last one answered from 1 image
+        assert _wait(page, f"(() => {{ const m = window.__rb.S.chat; const a = m[m.length - 1]; return m.length >= {n + 4} && a.role === 'assistant' && !a.pending; }})()", 30000)
+        page.wait_for_timeout(800)
+        chat = page.evaluate("window.__rb.S.chat")
+        b.close()
+    assert len(chat) == n + 4, [m["content"][:60] for m in chat]  # once: no loop
+    first, again, answer = chat[n + 1], chat[n + 2], chat[n + 3]
+    assert "[[show" not in first["content"] and "I need to see the plot first." in first["content"]
+    assert again["role"] == "user" and "asked to see" in again["content"]
+    assert "saw 1 image" in answer["content"] and answer["views"][0]["page"] == 2
+    assert not errors, errors
+
+
+@pytest.mark.parametrize("engine", ENGINES)
+def test_the_viewers_ask_says_what_was_shown(srv, engine):
+    with sync_playwright() as pw:
+        try:
+            b = getattr(pw, engine).launch()
+        except Exception as e:  # noqa: BLE001
+            pytest.skip(f"no {engine} for Playwright: {str(e).splitlines()[0]}")
+        page = b.new_context(viewport={"width": 1400, "height": 900}, service_workers="block").new_page()
+        errors = []
+        page.on("pageerror", lambda e: errors.append(str(e)))
+        page.goto(srv.base + f"/viewer/{srv.nid}")
+        assert _wait(page, "!!window.__rbVision && !!document.querySelector('#tabAsk')", 30000)
+        page.click("#tabAsk")
+        page.fill("#askInput", "What does Figure 1 show?")
+        page.click("#askSend")
+        assert _wait(page, "!!document.querySelector('#askLog .am.ai .vision-views')", 30000)
+        foot = page.locator("#askLog .am.ai .vision-views").last
+        txt = foot.inner_text()
+        assert "Shown to the AI" in txt and "Figure 1" in txt
+        assert foot.locator("a.vision-view").first.get_attribute("href") == f"/viewer/{srv.nid}#page=2"
+        assert "saw 2 images" in page.locator("#askLog .am.ai .txt").last.inner_text()
+        # kept with the thread: still there after a reload
+        page.reload()
+        assert _wait(page, "!!document.querySelector('#tabAsk')", 30000)
+        page.click("#tabAsk")
+        assert _wait(page, "!!document.querySelector('#askLog .am.ai .vision-views')", 10000)
+        b.close()
+    assert not errors, errors
+
+
+def _general(page):
+    page.evaluate("RB.commands.run('chat.general')")
+    assert _wait(page, "!!document.querySelector('.chat-modes button[data-mode=general].on')", 10000)
+    page.evaluate("() => { window.__rb.S.chat = []; window.__rb.renderChat(); }")
+
+
+@pytest.mark.parametrize("engine", ENGINES)
+def test_the_general_chat_shows_a_named_papers_figure(srv, engine):
+    with sync_playwright() as pw:
+        b, page, errors = _open(pw, engine, srv)
+        _general(page)
+        a = _ask(page, "What does Figure 1 of the flow pulsing Hall thrusters paper show?")
+        assert "saw 2 images" in a["content"], a["content"]
+        assert a["views"][0]["paper"] == srv.nid
+        assert page.locator("#chat-log .msg.assistant").last.locator(".vision-views").count() == 1
+        b.close()
+    assert not errors, errors
+
+
+@pytest.mark.parametrize("engine", ENGINES)
+def test_a_scanned_papers_figure_is_found_by_position(srv, engine):
+    with sync_playwright() as pw:
+        b, page, errors = _open(pw, engine, srv)
+        _general(page)
+        a = _ask(page, "What does Figure 1 of the bench notebook scan show?")
+        assert "saw 2 images" in a["content"], a["content"]
+        assert a["views"][0] == {"paper": srv.scan, "title": "Bench notebook scan", "page": 2, "label": "Figure 1", "crop": True}
+        b.close()
+    assert not errors, errors

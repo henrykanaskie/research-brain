@@ -46,7 +46,8 @@ def test_a_region_renamed_on_the_map_has_that_name_everywhere(ctx, server):
     page.keyboard.press("Escape")
     # the chat's region picker
     page.locator("#btn-chat").click()
-    page.locator(".chat-modes button[data-mode='topics']").click()
+    page.locator("#btn-chat-scope").click()
+    page.locator(".cmp-scope-menu .chat-modes button[data-mode='topics']").click()
     expect(page.locator(".tp-sheet .tp-name", has_text="Electric probes")).to_be_visible()
     expect(page.locator(".tp-sheet .tp-n").first).to_contain_text("3 paper")
     page.keyboard.press("Escape")

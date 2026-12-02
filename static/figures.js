@@ -1176,8 +1176,8 @@
     t = t.replace(/\$\$?([^$]+)\$\$?/g, (x, m) => math(m));
     t = t.replace(/\\([A-Za-z]+)/g, (x, w) => (GREEK[w] !== undefined ? GREEK[w] : x));
     // outside $...$: only the unmistakable kind (one letter, then _ or ^ and a short index): T_e, n_i, x^2, cm^-3
-    // (a Greek letter counts as a letter, and a bracket can carry one too: ν_iz, <σv>_iz)
-    t = t.replace(/(?<![A-Za-z0-9α-ωΑ-Ω])([A-Za-zα-ωΑ-Ω])_(\{[^}]{1,6}\}|[A-Za-z0-9]{1,3})(?![A-Za-z0-9_])/g, (x, a, b) => a + SUB + b.replace(/[{}]/g, '') + END);
+    // (a Greek letter counts as a letter, and a bracket can carry one too: ν_iz, <σv>_iz; and a derivative's d: dσ_j)
+    t = t.replace(/(?<![A-Za-z0-9α-ωΑ-Ω])((?:[d∂](?=[α-ωΑ-Ω]))?[A-Za-zα-ωΑ-Ω])_(\{[^}]{1,6}\}|[A-Za-z0-9]{1,3})(?![A-Za-z0-9_])/g, (x, a, b) => a + SUB + b.replace(/[{}]/g, '') + END);
     t = t.replace(/([)\]>])_(\{[^}]{1,6}\}|[A-Za-z0-9]{1,3})(?![A-Za-z0-9_])/g, (x, a, b) => a + SUB + b.replace(/[{}]/g, '') + END);
     t = t.replace(/([A-Za-z0-9)])\^(\{[^}]{1,6}\}|[-−+]?[0-9]{1,2}|[A-Za-z])(?![A-Za-z0-9])/g, (x, a, b) => a + SUP + b.replace(/[{}]/g, '') + END);
     return t;
@@ -1327,14 +1327,36 @@
 
   let measureCtx = null;
   const NF = 13, NL = 17, SF = 11.5, SL = 15;  // label and subtitle font sizes and line heights
+  /* The scientific anatomy (the Paper, Presentation and Minimal looks, static/looks.js "anatomy"), after journal
+   * practice for schematics (scratchpad notes: Nature, IEEE, Cell; ISO 5807 shapes): one sans in a regular weight,
+   * one thin line weight for boxes and connectors, square corners, white boxes with a dark outline, small filled
+   * arrowheads, straight or orthogonal connectors with square corners, groups as a thin frame or a light band with a
+   * plain label, edge labels as plain text on a knockout, emphasis by a heavier line (one muted accent at most), no
+   * icons, shadows or tints, equal box widths, compact spacing, variables in italics. Expressive keeps the earlier
+   * look. Sizes are px at the diagram's natural size (about 7 to 8 pt when exported at a journal column's width). */
+  const SCI = {
+    paper: { label: [12, 400], sub: [10.5, 400], edge: [10.5, 400], group: [11, 500], line: 1, emph: 1.9, arrow: 6.5,
+      band: false, accent: false, space: 0.78 },
+    presentation: { label: [13.5, 500], sub: [11.5, 400], edge: [11.5, 400], group: [12, 500], line: 1.25, emph: 2.4,
+      arrow: 8, band: true, accent: true, space: 0.85 },
+    minimal: { label: [12.5, 400], sub: [11, 400], edge: [11, 400], group: [11.5, 500], line: 1, emph: 2, arrow: 7,
+      band: true, accent: false, space: 0.8 },
+  };
+  const sciOf = (t) => (t && t.sci && SCI[t.sci]) || null;
+  /** The anatomy's colours from the theme (light or dark): outline, connectors, band, accent. */
+  function sciInk(t) {
+    const line = t.dark ? '#C9CDD0' : '#2B2F33';
+    return { line, soft: t.dark ? '#8A9096' : '#6B7177', band: mix(t.ink, t.card, t.dark ? 0.07 : 0.045),
+      frame: mix(t.ink, t.card, t.dark ? 0.35 : 0.4), accent: t.cat[0] };
+  }
   // the smallest text a diagram draws is 11 px (edge labels); fitted to the chat it is scaled down no further than
   // 10 px on screen (D3's pathway came out at 6 px), and past that it is shown as an overview to open larger
   const SMALLEST_TEXT = 11, READ_MIN = 10 / SMALLEST_TEXT;
   // the type a diagram is measured in: its style's font and text size (static/figedit.js), set at the start of each
   // part that measures (each runs without a break, so two diagrams drawn at once never mix theirs)
-  const TXT0 = { font: FONT, k: 1 };
+  const TXT0 = { font: FONT, k: 1, sci: null };
   let TXT = TXT0;
-  const txtOf = (d) => (d && (d._font || d._fk) ? { font: d._font || FONT, k: d._fk || 1 } : TXT0);
+  const txtOf = (d) => (d && (d._font || d._fk || d._sci) ? { font: d._font || FONT, k: d._fk || 1, sci: d._sci ? SCI[d._sci] : null } : TXT0);
   function measure(text, size, weight) {
     measureCtx = measureCtx || document.createElement('canvas').getContext('2d');
     measureCtx.font = `${weight || 400} ${size}px ${TXT.font}`;
@@ -1364,9 +1386,14 @@
   }
   const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
   /** One line of a label as SVG tspans, its sub and superscripts lowered and raised. */
-  function spans(line, size) {
+  function spans(line, size, ital) {
     let out = '', shift = 0;
-    for (const part of String(line).split(/([\u0001\u0002\u0003])/)) {
+    const parts = String(line).split(/([\u0001\u0002\u0003])/);
+    for (let i = 0; i < parts.length; i++) {
+      const part = parts[i];
+      // a variable before its index (E_0, T_e, n_i) in italics, as mathematics is set (the scientific anatomy)
+      const v = ital && parts[i + 1] === SUB ? /(^|[^A-Za-z])([A-Za-z])$/.exec(part) : null;
+      if (v) { out += esc(part.slice(0, part.length - 1)) + `<tspan font-style="italic">${esc(v[2])}</tspan>`; continue; }
       if (part === SUB) { out += `<tspan dy="${(size * 0.28).toFixed(1)}" font-size="${(size * 0.75).toFixed(1)}">`; shift = size * 0.28; continue; }
       if (part === SUP) { out += `<tspan dy="${(-size * 0.4).toFixed(1)}" font-size="${(size * 0.75).toFixed(1)}">`; shift = -size * 0.4; continue; }
       if (part === END) { out += `</tspan><tspan dy="${(-shift).toFixed(1)}">\u200B</tspan>`; shift = 0; continue; }
@@ -1375,7 +1402,7 @@
     return out;
   }
   function textBlock(x, y, tl, color, t, anchor = 'middle') {
-    return tl.lines.map((l, i) => `<text x="${x.toFixed(1)}" y="${(y + i * tl.lh).toFixed(1)}" text-anchor="${anchor}" font-family="${t.font}" font-size="${tl.size}" font-weight="${tl.weight}" fill="${color}">${spans(l, tl.size)}</text>`).join('');
+    return tl.lines.map((l, i) => `<text x="${x.toFixed(1)}" y="${(y + i * tl.lh).toFixed(1)}" text-anchor="${anchor}" font-family="${t.font}" font-size="${tl.size}" font-weight="${tl.weight}" fill="${color}">${spans(l, tl.size, !!sciOf(t))}</text>`).join('');
   }
   /** a colour mixed with the background: tints for fills */
   function mix(hex, bg, a) {
@@ -1431,10 +1458,12 @@
     // narrow (a ring or a loop) and compact (a layered diagram in the narrow chat) keep each node's text narrower
     const compact = narrow === 'compact';
     const max = shape === 'diamond' ? 130 : compact ? 112 : narrow ? 128 : 176;
-    const tl = wrap(n._label, max, NF, 600, NL);
-    const sl = n._sub ? wrap(n._sub, Math.max(max, tl.width), SF, 400, SL) : null;
-    const textW = Math.max(tl.width, sl ? sl.width : 0), textH = tl.height + (sl ? sl.height + 3 : 0);
-    let w = Math.max(compact ? 96 : 118, textW + (compact ? 26 : 32) + iconW), h = Math.max(compact ? 40 : 44, textH + (compact ? 18 : 22));
+    const S = TXT.sci;  // the scientific anatomy: regular weight, tighter padding
+    const tl = S ? wrap(n._label, max, S.label[0], S.label[1], Math.round(S.label[0] * 1.3)) : wrap(n._label, max, NF, 600, NL);
+    const sl = n._sub ? (S ? wrap(n._sub, Math.max(max, tl.width), S.sub[0], S.sub[1], Math.round(S.sub[0] * 1.3)) : wrap(n._sub, Math.max(max, tl.width), SF, 400, SL)) : null;
+    const textW = Math.max(tl.width, sl ? sl.width : 0), textH = tl.height + (sl ? sl.height + (S ? 2 : 3) : 0);
+    let w = S ? Math.max(compact ? 84 : 100, textW + (compact ? 20 : 24) + iconW) : Math.max(compact ? 96 : 118, textW + (compact ? 26 : 32) + iconW);
+    let h = S ? Math.max(compact ? 32 : 36, textH + (compact ? 14 : 16)) : Math.max(compact ? 40 : 44, textH + (compact ? 18 : 22));
     if (shape === 'diamond') { w = Math.max(120, textW * 1.55 + 34); h = Math.max(70, textH * 1.75 + 26); }
     if (shape === 'circle') { const s = Math.max(w * 0.86, h, 64); w = s; h = s; }
     if (shape === 'database') h += 12;
@@ -1444,7 +1473,8 @@
   async function layoutDiagram(d) {
     await loadElk();
     TXT = txtOf(d);
-    const sp = (v) => String(Math.round(v * (d._space || 1)));
+    const S = TXT.sci;
+    const sp = (v) => String(Math.round(v * (d._space || 1) * (S ? S.space : 1)));
     const dir = { right: 'RIGHT', left: 'LEFT', down: 'DOWN', up: 'UP', lr: 'RIGHT', td: 'DOWN', tb: 'DOWN' }[String(d.direction || 'down').toLowerCase()] || 'DOWN';
     // compact (a narrow chat): narrower text in each node and tighter spacing, so the diagram is readable in the room
     // instead of a shrunken overview
@@ -1453,11 +1483,23 @@
       const b = nodeBox(n, c ? 'compact' : false);
       return { id: String(n.id), width: b.w, height: b.h, _n: n, _b: b };
     };
+    // the scientific anatomy: boxes of one width (and height) where their sizes are close, as a drawn schematic has
+    const evenOut = (nodes) => {
+      if (!S) return nodes;
+      const boxy = nodes.filter((k) => !['diamond', 'circle'].includes(k._n.shape || 'box'));
+      if (boxy.length < 2) return nodes;
+      const ws = boxy.map((k) => k.width).sort((a, b) => a - b), hs = boxy.map((k) => k.height).sort((a, b) => a - b);
+      const med = ws[Math.floor(ws.length / 2)], wMax = ws[ws.length - 1], hMed = hs[Math.floor(hs.length / 2)];
+      const wTo = wMax <= med * 1.45 ? wMax : med;
+      for (const k of boxy) { k.width = Math.max(k.width, wTo); if (k.height < hMed) k.height = hMed; k._b = { ...k._b, w: k.width, h: k.height }; }
+      return nodes;
+    };
     // a group is at least as wide as its title (wrapped past 240), and its top padding is the title's height, so a
     // long title never wraps onto the nodes below it
     const groups = (Array.isArray(d.groups) ? d.groups : []).map((g) => {
-      const gl = wrap(texLite(g.label != null ? g.label : g.id), c ? 200 : 240, 11.5, 700, 15);
-      const top = Math.ceil(9 + gl.height + 6 + (c ? 10 : 14)), side = c ? 12 : 18;
+      const gl = S ? wrap(texLite(g.label != null ? g.label : g.id), c ? 200 : 240, S.group[0], S.group[1], Math.round(S.group[0] * 1.3))
+        : wrap(texLite(g.label != null ? g.label : g.id), c ? 200 : 240, 11.5, 700, 15);
+      const top = S ? Math.ceil(7 + gl.height + (c ? 9 : 12)) : Math.ceil(9 + gl.height + 6 + (c ? 10 : 14)), side = S ? (c ? 10 : 14) : c ? 12 : 18;
       return { id: String(g.id), _g: g, children: [], layoutOptions: { 'elk.padding': `[top=${top},left=${side},bottom=${side},right=${side}]`,
         // ELK reads a group's minimum size transposed in a top-down or bottom-up layout (measured: (300,80) came out
         // 124 wide and 300 tall), so it is given (height,width) there
@@ -1472,10 +1514,14 @@
       if (!top.includes(g)) top.push(g);
       g.children.push(node);
     }
+    evenOut([...top.filter((x) => !x._g), ...groups.flatMap((g) => g.children)]);
     // a group with nothing in it says nothing: left out (a small model declares groups it never fills)
     const edges = (d.edges || []).map((e, i) => {
       const edge = { id: 'e' + i, sources: [String(e.from)], targets: [String(e.to)], _e: e };
-      if (e.label) { const t = wrap(texLite(e.label), c ? 112 : 150, 11, 500, 14); edge.labels = [{ text: String(e.label), width: t.width + 14, height: t.height + 6, _t: t }]; }
+      if (e.label) {
+        const t = S ? wrap(texLite(e.label), c ? 112 : 150, S.edge[0], S.edge[1], Math.round(S.edge[0] * 1.25)) : wrap(texLite(e.label), c ? 112 : 150, 11, 500, 14);
+        edge.labels = [{ text: String(e.label), width: t.width + (S ? 6 : 14), height: t.height + (S ? 2 : 6), _t: t }];
+      }
       return edge;
     });
     const graph = { id: 'root', children: top, edges, layoutOptions: {
@@ -1529,6 +1575,7 @@
 
   /** One node, drawn at (x, y) with its box size. */
   function drawNode(n, x, y, w, h, b, col, t, out) {
+    if (sciOf(t)) return drawNodeSci(n, x, y, w, h, b, t, out);
     const bg = t.card;
     // a quiet look (static/looks.js) marks an emphasised node with a firmer outline and tint, not a saturated block
     const quiet = t.emph === 'quiet' && t.fillMode !== 'solid' && (n.emphasis || n.style === 'emphasis');
@@ -1563,7 +1610,44 @@
     if (b.sl) out.push(textBlock(textCx, ty + b.tl.height + 3, b.sl, subCol, t));
   }
 
+  /** One node in the scientific anatomy: a white box with one thin dark outline and square corners; emphasis is a
+   *  heavier outline (Presentation: in its one muted accent, with the faintest tint); no icons. */
+  function drawNodeSci(n, x, y, w, h, b, t, out) {
+    const S = sciOf(t), K = sciInk(t), k = t.lineK || 1;
+    const em = !!(n.emphasis || n.style === 'emphasis');
+    const stroke = em && S.accent ? K.accent : K.line;
+    const fill = em && S.accent ? mix(K.accent, t.card, t.dark ? 0.12 : 0.06) : n.shape === 'note' ? K.band : t.card;
+    const sw = ((em ? S.emph : S.line) * k).toFixed(2);
+    const r = t.radius != null ? Math.min(t.radius, 3) : 0;
+    const cx = x + w / 2, cy = y + h / 2;
+    const shape = n.shape || 'box';
+    const common = `data-node="${esc(String(n.id))}" fill="${fill}" stroke="${stroke}" stroke-width="${sw}"`;
+    if (shape === 'diamond') out.push(`<polygon points="${cx},${y} ${x + w},${cy} ${cx},${y + h} ${x},${cy}" ${common} stroke-linejoin="miter"/>`);
+    else if (shape === 'circle') out.push(`<circle cx="${cx}" cy="${cy}" r="${w / 2}" ${common}/>`);
+    else if (shape === 'pill' || shape === 'start' || shape === 'end') out.push(`<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="${h / 2}" ${common}/>`);  // ISO 5807 terminator
+    else if (shape === 'data') out.push(`<polygon points="${x + 10},${y} ${x + w},${y} ${x + w - 10},${y + h} ${x},${y + h}" ${common} stroke-linejoin="miter"/>`);
+    else if (shape === 'hexagon') out.push(`<polygon points="${x + 12},${y} ${x + w - 12},${y} ${x + w},${cy} ${x + w - 12},${y + h} ${x + 12},${y + h} ${x},${cy}" ${common} stroke-linejoin="miter"/>`);
+    else if (shape === 'database') {
+      const ry = 6;
+      out.push(`<path d="M${x},${y + ry} A${w / 2},${ry} 0 0 1 ${x + w},${y + ry} V${y + h - ry} A${w / 2},${ry} 0 0 1 ${x},${y + h - ry} Z" ${common}/>`);
+      out.push(`<path d="M${x},${y + ry} A${w / 2},${ry} 0 0 0 ${x + w},${y + ry}" fill="none" stroke="${stroke}" stroke-width="${sw}"/>`);
+    } else if (shape === 'note') out.push(`<path d="M${x},${y} H${x + w - 10} L${x + w},${y + 10} V${y + h} H${x} Z" ${common}/><path d="M${x + w - 10},${y} V${y + 10} H${x + w}" fill="none" stroke="${stroke}" stroke-width="${sw}"/>`);
+    else out.push(`<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="${r}" ${common}/>`);  // a box (and "round": square too)
+    const textH = b.tl.height + (b.sl ? b.sl.height + 2 : 0);
+    const ty = cy - textH / 2 + b.tl.size - 1.5 + (shape === 'database' ? 4 : 0);
+    out.push(textBlock(cx, ty, b.tl, t.ink, t));
+    if (b.sl) out.push(textBlock(cx, ty + b.tl.height + 2, b.sl, K.soft, t));
+  }
+
   function svgFrame(W, H, t, inner, title) {
+    const S = sciOf(t);
+    if (S) {
+      // small filled arrowheads, the same everywhere (sized in the diagram's units, not by the line's width)
+      const K = sciInk(t), a = S.arrow;
+      const head = (id, c, s) => `<marker id="${id}" viewBox="0 0 10 10" refX="9.5" refY="5" markerUnits="userSpaceOnUse" markerWidth="${s}" markerHeight="${s}" orient="auto-start-reverse"><path d="M0,1 L10,5 L0,9 z" fill="${c}"/></marker>`;
+      return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" role="img">${title ? `<title>${esc(title)}</title>` : ''}`
+        + `<defs>${head('rb-arrow', K.line, a)}${head('rb-arrow-em', S.accent ? K.accent : K.line, a * 1.2)}</defs>${inner}</svg>`;
+    }
     const shadow = `<filter id="rb-shadow" x="-10%" y="-10%" width="120%" height="130%"><feDropShadow dx="0" dy="1" stdDeviation="1.2" flood-color="#000" flood-opacity="0.08"/></filter>`;
     const arrow = (id, c) => `<marker id="${id}" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7.5" markerHeight="7.5" orient="auto-start-reverse"><path d="M1,1.2 L9,5 L1,8.8 Q2.6,5 1,1.2 z" fill="${c}"/></marker>`;
     return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" role="img">${title ? `<title>${esc(title)}</title>` : ''}`
@@ -1571,12 +1655,23 @@
   }
   function edgeAttrs(src, t) {
     const em = src.style === 'emphasis' || src.style === 'bold' || src.emphasis;
+    const S = sciOf(t);
+    if (S) {
+      const K = sciInk(t), col = em && S.accent ? K.accent : K.line;
+      const dash = src.style === 'dashed' ? ' stroke-dasharray="4 3"' : src.style === 'dotted' ? ' stroke-dasharray="1 2.5"' : '';
+      return { col, attrs: `fill="none" stroke="${col}" stroke-width="${((em ? S.emph : S.line) * (t.lineK || 1)).toFixed(2)}" stroke-linejoin="miter"${dash}${src.arrow === false ? '' : ` marker-end="url(#${em ? 'rb-arrow-em' : 'rb-arrow'})"`}` };
+    }
     const col = em ? t.cat[1] : t.ink2;
     const dash = src.style === 'dashed' ? ' stroke-dasharray="6 5"' : src.style === 'dotted' ? ' stroke-dasharray="1.5 4" stroke-linecap="round"' : '';
     return { col, attrs: `fill="none" stroke="${col}" stroke-width="${((em ? 2.4 : 1.5) * (t.lineK || 1)).toFixed(2)}"${dash}${src.arrow === false ? '' : ` marker-end="url(#${em ? 'rb-arrow-em' : 'rb-arrow'})"`}` };
   }
   function labelPill(cx, cy, l, t, out) {
     const w = l.width, h = l.height;
+    if (sciOf(t)) {  // plain text on a knockout of the background: no pill, no border
+      out.push(`<rect x="${(cx - w / 2).toFixed(1)}" y="${(cy - h / 2).toFixed(1)}" width="${w.toFixed(1)}" height="${h.toFixed(1)}" fill="${t.card}"/>`);
+      out.push(textBlock(cx, cy - h / 2 + 1 + l._t.size * 0.92, l._t, sciInk(t).soft, t));
+      return;
+    }
     out.push(`<rect x="${(cx - w / 2).toFixed(1)}" y="${(cy - h / 2).toFixed(1)}" width="${w.toFixed(1)}" height="${h.toFixed(1)}" rx="${(h / 2).toFixed(1)}" fill="${t.card}" stroke="${t.rule}" stroke-width="1"/>`);
     out.push(textBlock(cx, cy - h / 2 + 3 + l._t.size, l._t, t.ink2, t));
   }
@@ -1593,6 +1688,7 @@
     for (const r of rows) {
       const tl = wrap(texLite(r.label), 200, 11.5, 500, 15);
       if (r.style) out.push(`<line x1="${cx}" y1="${y}" x2="${cx + 22}" y2="${y}" ${edgeAttrs({ style: r.style }, t).attrs.replace(/marker-end="[^"]*"/, '')}/>`);
+      else if (sciOf(t)) out.push(`<rect x="${cx}" y="${y - 6}" width="14" height="12" fill="${t.card}" stroke="${sciInk(t).line}" stroke-width="${sciOf(t).line}"/>`);
       else out.push(`<rect x="${cx}" y="${y - 6}" width="14" height="12" rx="3" fill="${mix(r.color, t.card, t.dark ? 0.3 : 0.16)}" stroke="${r.color}" stroke-width="1.2"/>`);
       out.push(textBlock(cx + (r.style ? 28 : 20), y + 4, tl, t.ink2, t, 'start'));
       cx += (r.style ? 28 : 20) + tl.width + 22;
@@ -1608,6 +1704,21 @@
     for (const c of laid.children || []) {
       if (!c._g) continue;
       const col = color({ group: c.id });
+      const S = sciOf(t);
+      if (S) {
+        // a light band (Presentation, Minimal) or a thin dashed frame (Paper), with a plain label at the top left
+        const K = sciInk(t), r = t.radius != null ? Math.min(t.radius, 3) : 0;
+        // a colour the user chose for the group (Edit figure) tints its band or frame; an AI's colour doesn't
+        const uc = c._g._userColor && /^#[0-9a-f]{3,8}$/i.test(String(c._g.color)) ? c._g.color : null;
+        const bandFill = uc ? mix(uc, t.card, t.dark ? 0.16 : 0.08) : K.band;
+        groupsOut.push(S.band ? `<rect x="${c.x}" y="${c.y}" width="${c.width}" height="${c.height}" rx="${r}" fill="${bandFill}"${uc ? ` stroke="${uc}" stroke-width="${S.line}"` : ' stroke="none"'}/>`
+          : `<rect x="${c.x}" y="${c.y}" width="${c.width}" height="${c.height}" rx="${r}" fill="none" stroke="${uc || K.frame}" stroke-width="${S.line}" stroke-dasharray="4 3"/>`);
+        const gl = wrap(texLite(c._g.label != null ? c._g.label : c.id), Math.min(Math.max(80, c.width - 24), 240), S.group[0], S.group[1], Math.round(S.group[0] * 1.3));
+        // on a knockout of the band (or paper), so a connector entering the group never runs through its name
+        titles.push(`<rect x="${(c.x + 6).toFixed(1)}" y="${(c.y + 4).toFixed(1)}" width="${(gl.width + 6).toFixed(1)}" height="${(gl.height + 4).toFixed(1)}" fill="${S.band ? bandFill : t.card}"/>`
+          + textBlock(c.x + 9, c.y + 6 + gl.size, gl, t.ink, t, 'start'));
+        continue;
+      }
       groupsOut.push(`<rect x="${c.x}" y="${c.y}" width="${c.width}" height="${c.height}" rx="${t.radius != null ? t.radius + 2 : 14}" fill="${mix(col, t.card, t.dark ? 0.1 : 0.05)}" stroke="${mix(col, t.card, t.dark ? 0.45 : 0.35)}" stroke-width="1.1"/>`);
       const gl = wrap(texLite(c._g.label != null ? c._g.label : c.id), Math.min(Math.max(80, c.width - 30), 240), 11.5, 700, 15);
       titles.push(`<rect x="${(c.x + 10).toFixed(1)}" y="${(c.y + 9).toFixed(1)}" width="${(gl.width + 14).toFixed(1)}" height="${gl.height + 6}" rx="${(gl.height + 6) / 2}" fill="${mix(col, t.card, t.dark ? 0.24 : 0.13)}"/>`
@@ -1620,7 +1731,7 @@
       const { attrs } = edgeAttrs(src, t);
       for (const s of e.sections || []) {
         const pts = [s.startPoint, ...(s.bendPoints || []), s.endPoint];
-        edgesOut.push(`<path data-edge="${esc(String(src.from))}>${esc(String(src.to))}" data-points="${pts.map((p) => `${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(' ')}" d="${roundedPath(pts, t.route === 'sharp' || d._route === 'straight' ? 0 : 9)}" ${attrs}/>`);
+        edgesOut.push(`<path data-edge="${esc(String(src.from))}>${esc(String(src.to))}" data-points="${pts.map((p) => `${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(' ')}" d="${roundedPath(pts, sciOf(t) || t.route === 'sharp' || d._route === 'straight' ? 0 : 9)}" ${attrs}/>`);
       }
       for (const l of e.labels || []) labelPill(l.x + l.width / 2, l.y + l.height / 2, l, t, labelsOut);
     }
@@ -1678,7 +1789,7 @@
       const byId = new Map(pos.map((p) => [String(p.n.id), p]));
       const placed = [];
       // the circle in the middle, behind the cycle's name (labels keep off it)
-      ctl = center ? wrap(texLite(center), Math.min(200, R * 1.1), 14, 700, 18) : null;
+      ctl = center ? wrap(texLite(center), Math.min(200, R * 1.1), 14, sciOf(t) ? 500 : 700, 18) : null;
       midR = ctl ? Math.min(R * 0.55, Math.max(54, ctl.width / 2 + 22)) : 0;
       for (const e of d.edges) {
         const a = byId.get(String(e.from)), b = byId.get(String(e.to));
@@ -1721,13 +1832,13 @@
     const mid = [];
     if (center) {
       const tl = ctl;
-      mid.push(`<circle cx="${cx}" cy="${cy}" r="${midR}" fill="${mix(t.cat[0], t.card, t.dark ? 0.12 : 0.05)}" stroke="${mix(t.cat[0], t.card, 0.3)}" stroke-width="1" stroke-dasharray="3 4"/>`);
+      if (!sciOf(t)) mid.push(`<circle cx="${cx}" cy="${cy}" r="${midR}" fill="${mix(t.cat[0], t.card, t.dark ? 0.12 : 0.05)}" stroke="${mix(t.cat[0], t.card, 0.3)}" stroke-width="1" stroke-dasharray="3 4"/>`);
       mid.push(textBlock(cx, cy - tl.height / 2 + 13, tl, t.ink, t));
     }
     let W = Math.ceil(cx * 2), H = Math.ceil(cy * 2);
     const legend = legendRows(d, t, color), legendOut = [];
     if (legend.length) { const lw = drawLegend(legend, 12, H + 4, t, legendOut); W = Math.max(W, lw + 24); H += 26; }
-    const ring = `<circle cx="${cx}" cy="${cy}" r="${R}" fill="none" stroke="${t.rule}" stroke-width="1" stroke-dasharray="2 5" opacity="0.6"/>`;
+    const ring = sciOf(t) ? '' : `<circle cx="${cx}" cy="${cy}" r="${R}" fill="none" stroke="${t.rule}" stroke-width="1" stroke-dasharray="2 5" opacity="0.6"/>`;
     return { svg: svgFrame(W, H, t, ring + mid.join('') + arrows.join('') + out.join('') + labels.join('') + legendOut.join(''), d.title), w: W, h: H };
   }
 
@@ -1746,7 +1857,7 @@
     let titleH = 0;
     const center = d.center || d.title;
     if (center) {
-      const tl = wrap(texLite(center), x1 + colW - x0, 14, 700, 18);
+      const tl = wrap(texLite(center), x1 + colW - x0, 14, sciOf(t) ? 500 : 700, 18);
       out.push(textBlock((x0 + x1 + colW) / 2, 14 + 13, tl, t.ink, t));
       titleH = tl.height + 16;
     }
@@ -1807,6 +1918,7 @@
     const d = enrich(d0);
     if (t._dopts) Object.assign(d, t._dopts);
     if (t.icons === false) for (const n of d.nodes) n._icon = null;  // no decorative icons (static/looks.js)
+    if (sciOf(t)) { d._sci = t.sci; for (const n of d.nodes) n._icon = null; }  // the scientific anatomy (SCI above)
     room = room || 760;
     if (isCycle(d)) {
       if (d.groups && d.groups.length && !d.legend) d.legend = d.groups.filter((g) => d.nodes.some((n) => String(n.group) === String(g.id))).map((g) => ({ group: g.id }));

@@ -61,8 +61,22 @@ def _point(page, sel, button=None):
         page.mouse.click(*r, button=button)
 
 
-def test_selecting_an_answer_copies_its_equations_as_latex(answered):
+def test_selecting_an_answer_copies_its_equations_as_readable_text(answered):
+    """The default (static/copytext.js): math as Unicode, which pastes cleanly into speaker notes."""
     page = answered
+    page.evaluate("""() => { const b = [...document.querySelectorAll('#chat-log .msg.assistant .msg-body')].pop();
+      const r = document.createRange(); r.selectNodeContents(b); const s = getSelection(); s.removeAllRanges(); s.addRange(r); }""")
+    got = page.evaluate(GRAB)
+    assert got["prevented"]
+    assert "E = mc²" in got["text"] and "∇ · E = ρ/ε₀" in got["text"], got["text"]
+    assert "$" not in got["text"] and "\\" not in got["text"]
+    assert "katex" not in got["html"]
+
+
+def test_selecting_an_answer_copies_its_equations_as_latex(answered):
+    """Settings › Creations › Copying set to LaTeX."""
+    page = answered
+    page.evaluate("window.RBCopyText.setMode('latex')")
     page.evaluate("""() => { const b = [...document.querySelectorAll('#chat-log .msg.assistant .msg-body')].pop();
       const r = document.createRange(); r.selectNodeContents(b); const s = getSelection(); s.removeAllRanges(); s.addRange(r); }""")
     got = page.evaluate(GRAB)
@@ -72,12 +86,13 @@ def test_selecting_an_answer_copies_its_equations_as_latex(answered):
     assert "Inline math check:" in got["text"] and "mc2" not in got["text"].replace("mc^2", "")  # no doubled drawing text
     assert "katex" not in got["html"]
     # a selection that starts inside an equation takes the whole equation
-    page.evaluate("""() => { const k = document.querySelector('#chat-log .msg.assistant .katex-display .katex-html');
+    page.evaluate("""() => { const k = [...document.querySelectorAll('#chat-log .msg.assistant')].pop().querySelector('.katex-display .katex-html');
       const t = document.createTreeWalker(k, NodeFilter.SHOW_TEXT); const first = t.nextNode();
       const b = [...document.querySelectorAll('#chat-log .msg.assistant .msg-body')].pop();
       const r = document.createRange(); r.setStart(first, 0); r.setEnd(b, b.childNodes.length);
       const s = getSelection(); s.removeAllRanges(); s.addRange(r); }""")
     assert page.evaluate(GRAB)["text"].strip() == f"$${DISPLAY_TEX}$$"
+    page.evaluate("window.RBCopyText.setMode('readable')")
 
 
 def test_text_without_equations_copies_as_usual(answered):

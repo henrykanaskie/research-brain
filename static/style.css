@@ -18,6 +18,8 @@
   --serif: "STIX Two Text", "STIX Two", "Times New Roman", Georgia, serif;
   --display: "Newsreader", "STIX Two Text", Georgia, serif;
   --sans: "Archivo", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  /* the AI's answers: distinctive and very legible; Greek and maths fall back to the system sans */
+  --reading: "Atkinson Hyperlegible Next", -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, Roboto, sans-serif;
   --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   --narrow: 88%;          /* font-stretch for labels and controls */
   --topbar-h: 52px;
@@ -1829,3 +1831,86 @@ html .chat-v2 .cmp-mode-menu .rs-seg button[aria-pressed="true"]::before { conte
 .chat-v2 .cmp-bar { position: relative; }
 .chat-v2 .cmp-plus, .chat-v2 .cmp-mode-wrap { position: static; }
 .cmp-mode-menu, .cmp-plus-menu { max-width: 100%; }
+
+/* pages and figures of a paper shown to the AI (static/pdfvision.js, app/pdfvision.py): a quiet line under the answer */
+.vision-views { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; margin-top: 6px; font-size: 12px; color: var(--muted, #6b6b6b); }
+.vision-views .lbl { font-weight: 500; }
+.vision-views .vision-view { color: inherit; text-decoration: none; border: 1px solid var(--rule, #ddd); border-radius: 4px; padding: 1px 6px; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.vision-views .vision-view:hover { color: var(--ink, #222); border-color: currentColor; }
+
+/* Settings > Creations > Slide template (static/slides.js templatesSection): each look with its title slide */
+.sl-tpl-list { display: flex; flex-direction: column; gap: 8px; margin: 4px 0 10px; }
+.sl-tpl { display: grid; grid-template-columns: 148px minmax(0, 1fr) auto; gap: 10px; align-items: center; padding: 8px; border: 1px solid var(--rule); border-radius: 8px; }
+.sl-tpl.on { border-color: var(--ink-2); box-shadow: inset 0 0 0 1px var(--ink-2); }
+.sl-tpl-pick { all: unset; box-sizing: border-box; display: block; width: 148px; cursor: pointer; border-radius: 4px; }
+.sl-tpl-pick:focus-visible { outline: 2px solid var(--accent, #3E6FA8); outline-offset: 2px; }
+.sl-tpl-pv { width: 148px; aspect-ratio: 16 / 9; overflow: hidden; border: 1px solid var(--rule); border-radius: 4px; background: #fff; display: flex; align-items: center; justify-content: center; }
+.sl-tpl-pv > * { width: 100%; }
+.sl-tpl-err { font-size: 11px; color: var(--ink-2); }
+.sl-tpl-txt { display: flex; flex-direction: column; min-width: 0; }
+.sl-tpl-txt b { overflow-wrap: anywhere; }
+.sl-tpl-txt small { color: var(--ink-2); }
+.sl-tpl-tools { display: flex; gap: 6px; flex-wrap: wrap; justify-content: flex-end; }
+.sl-tpl-tools input { font: inherit; width: 160px; padding: 3px 6px; border: 1px solid var(--rule); border-radius: 6px; background: var(--sheet); color: var(--ink); }
+@media (max-width: 560px) { .sl-tpl { grid-template-columns: 112px minmax(0, 1fr); } .sl-tpl-pick, .sl-tpl-pv { width: 112px; } .sl-tpl-tools { grid-column: 1 / -1; justify-content: flex-start; } }
+
+/* Copy under an answer and its ⌄ (static/codeblocks.js, static/copytext.js): readable text, Markdown, or for Word */
+.rb-copy-split { display: inline-flex; align-items: center; gap: 0; }
+.rb-copy-more { all: unset; box-sizing: border-box; display: inline-flex; align-items: center; justify-content: center; width: 20px; height: 28px;
+  cursor: pointer; border-radius: 6px; color: var(--ink-3, var(--ink-2)); }
+.rb-copy-more:hover { color: var(--ink); background: color-mix(in srgb, var(--ink) 8%, transparent); }
+.rb-copy-more:focus-visible { outline: 2px solid var(--machine); outline-offset: 1px; }
+.rb-copy-item:focus-visible { outline: 2px solid var(--machine); outline-offset: -2px; }
+
+/* The AI's answers are set in Atkinson Hyperlegible Next (static/vendor/fonts): headings, lists and tables too, so an
+   answer reads as one voice. Code keeps the monospace font and equations keep KaTeX's. */
+.chat .msg.assistant .md, .chat .machine .md, .ask-log .msg.assistant .md { font-family: var(--reading); letter-spacing: 0; }
+.chat .msg.assistant .md :is(h1, h2, h3, h4), .chat .msg.assistant .md th, .chat .msg.assistant .md ol > li::marker,
+.chat .machine .md :is(h1, h2, h3, h4), .chat .machine .md th { font-family: var(--reading); }
+.chat .msg.assistant .md :is(h1, h2, h3, h4) { font-weight: 700; }
+
+/* Scope by the question (static/chatscope.js): no band under the header. What the chat asks about is one quiet chip
+   just above the question box, with General's attached items beside it; web search is a globe in the box's bar. */
+.chat-v2 > .chat-modes, .chat-v2 > #chat-general, .chat-v2 #chat-general { display: none !important; }
+.chat-v2 .cmp-context { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; margin: 0 2px 6px; min-width: 0; }
+.chat-v2 .cmp-scope-wrap { position: static; display: inline-flex; min-width: 0; max-width: 100%; }
+.chat-v2 .chat-form { position: relative; }
+.chat-v2 .cmp-scope { all: unset; box-sizing: border-box; display: inline-flex; align-items: center; gap: 5px; min-width: 0; max-width: 100%;
+  height: 24px; padding: 0 6px 0 5px; border-radius: 6px; font: 500 12px/1 var(--sans); color: var(--ink-3, var(--ink-2)); cursor: pointer; }
+.chat-v2 .cmp-scope:hover, .chat-v2 .cmp-scope[aria-expanded="true"] { background: color-mix(in srgb, var(--ink) 6%, transparent); color: var(--ink); }
+.chat-v2 .cmp-scope:focus-visible { outline: 2px solid var(--ink); outline-offset: -2px; }
+.chat-v2 .cmp-scope-ic { display: inline-flex; flex: none; opacity: .85; }
+.chat-v2 .cmp-scope-lbl { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.chat-v2 .cmp-scope .cmp-chev { flex: none; color: var(--ink-3, var(--ink-2)); transition: transform .15s ease-out; }
+.chat-v2 .cmp-scope[aria-expanded="true"] .cmp-chev { transform: rotate(180deg); }
+.cmp-scope-menu { left: 0; width: 300px; max-width: 100%; }
+html .chat-v2 .cmp-scope-menu .chat-modes { display: flex; flex-direction: column; gap: 1px; margin: 0; padding: 0; border: 0; background: none; border-radius: 0; }
+html .chat-v2 .cmp-scope-menu .chat-modes button { all: unset; box-sizing: border-box; position: relative; display: grid; grid-template-columns: 18px 1fr; column-gap: 9px; row-gap: 3px;
+  width: 100%; padding: 8px 10px; border-radius: 6px; cursor: pointer; font: 500 13px/1.2 var(--sans); color: var(--ink); white-space: normal; box-shadow: none; }
+html .chat-v2 .cmp-scope-menu .chat-modes button .cmp-scope-item-ic { grid-row: span 2; display: inline-flex; padding-top: 1px; color: var(--ink-2); }
+html .chat-v2 .cmp-scope-menu .chat-modes button:hover, html .chat-v2 .cmp-scope-menu .chat-modes button:focus-visible { background: var(--ground); outline: none; }
+html .chat-v2 .cmp-scope-menu .chat-modes button.on { background: color-mix(in srgb, var(--ochre) 14%, transparent); }
+html .chat-v2 .cmp-scope-menu .chat-modes button.on .cmp-scope-item-ic { color: var(--ink); }
+/* a paper or regions: the original "About …" line and its switches, inside the menu */
+html .chat-v2 .cmp-scope-menu #chat-scope { margin: 4px 0 0; padding: 8px 10px 4px; border: 0; border-top: 1px solid var(--rule); background: none; font-size: 12.5px; }
+html .chat-v2 .cmp-scope-menu #chat-scope .cs-row { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; }
+html .chat-v2 .cmp-scope-menu #chat-scope .cs-title { min-width: 0; max-width: 100%; overflow-wrap: anywhere; text-align: left; }
+html .chat-v2 .cmp-scope-menu #chat-scope .cs-related { display: flex; gap: 6px; align-items: center; margin-top: 6px; font-size: 12.5px; color: var(--ink-2); }
+/* General's attached papers and notes: small chips beside the scope chip */
+.chat-v2 .cmp-context .cmp-attached { display: flex; flex-wrap: wrap; gap: 4px; min-width: 0; margin: 0; }
+.chat-v2 .cmp-context .cmp-attached[hidden] { display: none; }
+.chat-v2 .cmp-context .cs-chip { display: inline-flex; align-items: center; gap: 4px; min-width: 0; max-width: min(240px, 100%); height: 22px; padding: 0 2px 0 7px; border: 1px solid var(--rule);
+  border-radius: 6px; background: none; font: 12px/1 var(--sans); color: var(--ink-2); white-space: nowrap; }
+.chat-v2 .cmp-context .cs-chip-t { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.chat-v2 .cmp-context .cs-chip > * { flex: none; } .chat-v2 .cmp-context .cs-chip > .cs-chip-t { flex: 0 1 auto; }
+.chat-v2 .cmp-context .cs-chip .cs-chip-k { font: 500 10px/1 var(--sans); letter-spacing: .03em; text-transform: uppercase; color: var(--ink-3, var(--ink-2)); }
+.chat-v2 .cmp-context .cs-chip button { all: unset; cursor: pointer; width: 16px; text-align: center; border-radius: 4px; color: var(--ink-3, var(--ink-2)); }
+.chat-v2 .cmp-context .cs-chip button:hover { color: var(--ink); background: color-mix(in srgb, var(--ink) 7%, transparent); }
+/* the globe: a quiet icon like its neighbours, tinted while web search is on */
+.chat-v2 .cmp-web { width: 32px; height: 32px; padding: 0; border: 0; background: none; border-radius: 8px; color: var(--ink-2); display: inline-flex; align-items: center; justify-content: center; }
+.chat-v2 .cmp-web[hidden] { display: none; }
+.chat-v2 .cmp-web:hover { background: color-mix(in srgb, var(--ink) 7%, transparent); color: var(--ink); }
+.chat-v2 .cmp-web.on { color: var(--machine, #2f5d8a); background: color-mix(in srgb, var(--machine, #2f5d8a) 12%, transparent); }
+.chat-v2 .cmp-web.off { opacity: .45; }
+.chat-v2 .cmp-bar.cmp-tight .cmp-web { width: 28px; height: 28px; }
+.cmp-attach-menu { left: 0; min-width: 196px; }

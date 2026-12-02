@@ -1,0 +1,275 @@
+"""What the chat asks about, by the question box (static/chatscope.js), in Chromium and WebKit: no band under the
+header; one quiet chip above the box names the scope and its menu switches Library, a region and General (each
+keeping its own conversation); in General a globe in the bar turns web search on and the question goes with
+web=true; the paperclip there adds images or papers and notes, which show as small chips beside the scope chip;
+nothing spills out of the chat at 320 px."""
+from __future__ import annotations
+
+import json
+import re
+import urllib.request
+
+import pytest
+
+pytest.importorskip("playwright.sync_api")
+from playwright.sync_api import expect  # noqa: E402
+
+
+@pytest.fixture(scope="module", params=["chromium", "webkit"])
+def browser(request):
+    from playwright.sync_api import sync_playwright
+    with sync_playwright() as pw:
+        try:
+            b = getattr(pw, request.param).launch()
+        except Exception as e:  # noqa: BLE001
+            pytest.skip(f"no {request.param} for Playwright: {str(e).splitlines()[0]}")
+        yield b
+        b.close()
+
+
+def api(server, method, path, body=None):
+    req = urllib.request.Request(server["base"] + path, method=method,
+                                 data=None if body is None else json.dumps(body).encode(),
+                                 headers={"Content-Type": "application/json"})
+    with urllib.request.urlopen(req, timeout=30) as r:
+        return json.load(r)
+
+
+@pytest.fixture(scope="module")
+def library(server):
+    a = api(server, "POST", "/api/notes", {"type": "paper", "title": "Scope test: sheath formation at a floating wall",
+                                           "abstract": "Bohm criterion"})["id"]
+    t = api(server, "POST", "/api/topics", {"name": "Scope test sheaths", "members": [a]})["slug"]
+    api(server, "PUT", "/api/privacy/settings", {"web_search": True})
+    for key in ("library", "general", f"topics-{t}"):
+        api(server, "PUT", f"/api/chats/{key}", {"messages": []})
+    return {"paper": a, "topic": t}
+
+
+def _open(ctx, server, width=420):
+    page = ctx.new_page()
+    errors = []
+    page.on("pageerror", lambda e: errors.append(str(e)))
+    page.errors = errors
+    page.goto(server["base"] + "/")
+    page.wait_for_function("window.__rb && window.__rb.S && window.__rbChatScope")
+    page.evaluate("localStorage.removeItem('rb.generalAttach')")
+    page.evaluate("document.querySelector('#btn-chat').click()")
+    expect(page.locator("#btn-chat-scope")).to_be_visible()
+    page.evaluate(f"document.querySelector('#chat').style.width = '{width}px'")
+    page.wait_for_timeout(200)
+    return page
+
+
+def _pick(page, mode):
+    page.locator("#btn-chat-scope").click()
+    menu = page.locator(".cmp-scope-menu")
+    expect(menu).to_be_visible()
+    menu.locator(f".chat-modes button[data-mode={mode}]").click()
+
+
+def test_no_band_and_the_scope_menu_switches_scope_and_conversations(ctx, server, library):
+    page = _open(ctx, server)
+    # nothing under the header: the old band and General's panel are gone from view
+    expect(page.locator("#chat .chat-modes")).to_be_hidden()
+    expect(page.locator("#chat-general")).to_be_hidden()
+    head = page.locator("#chat .chat-head").bounding_box()
+    log = page.locator("#chat-log").bounding_box()
+    assert log["y"] - (head["y"] + head["height"]) < 4, (head, log)
+    chip = page.locator("#btn-chat-scope")
+    expect(chip).to_have_text("Library")
+    # the chip sits just above the question box
+    box = page.locator("#chat-form .composer").bounding_box()
+    cb = chip.bounding_box()
+    assert 0 <= box["y"] - (cb["y"] + cb["height"]) < 16, (cb, box)
+    # General: its own conversation and title
+    _pick(page, "general")
+    expect(page.locator(".cmp-scope-menu")).to_be_hidden()
+    expect(chip).to_have_text("General")
+    expect(page.locator("#chat .chat-title")).to_have_text("Ask anything")
+    expect(page.locator("#btn-chat-web")).to_be_visible()
+    # Regions…: the picker opens by the question box
+    _pick(page, "topics")
+    sheet = page.locator(".tp-sheet")
+    expect(sheet).to_be_visible()
+    sb = sheet.bounding_box()
+    assert sb["y"] + sb["height"] <= page.locator("#chat-form .composer").bounding_box()["y"] + 1, sb
+    sheet.locator(".tp-row", has_text="Scope test sheaths").click()
+    sheet.locator(".tp-acts .btn-primary").click()
+    expect(chip).to_contain_text(re.compile(r"Region: Scope test sheaths"))
+    expect(page.locator("#chat-scope .cs-title")).to_have_text("Scope test sheaths")
+    expect(page.locator("#btn-chat-web")).to_be_hidden()
+    # by keyboard: the menu opens on the choice in use, arrows move, Esc closes back to the chip
+    chip.focus()
+    page.keyboard.press("ArrowUp")
+    expect(page.locator(".cmp-scope-menu")).to_be_visible()
+    expect(page.locator(".cmp-scope-menu .chat-modes button.on")).to_be_focused()
+    page.keyboard.press("Escape")
+    expect(page.locator(".cmp-scope-menu")).to_be_hidden()
+    expect(chip).to_be_focused()
+    expect(page.locator("#chat")).to_be_visible()  # Esc closed only the menu
+    # back to the library
+    _pick(page, "library")
+    expect(chip).to_have_text("Library")
+    expect(page.locator("#chat .chat-title")).to_have_text("Ask your library")
+    assert not page.errors, page.errors
+    page.close()
+
+
+def test_a_paper_scope_shows_in_the_chip_and_its_menu_has_the_paper_switches(ctx, server, library):
+    page = _open(ctx, server)
+    page.evaluate(f"window.__rb.chatAboutPaper('{library['paper']}')")
+    chip = page.locator("#btn-chat-scope")
+    expect(chip).to_contain_text("Paper: Scope test: sheath formation")
+    chip.click()
+    menu = page.locator(".cmp-scope-menu")
+    expect(menu.locator("#cs-related")).to_be_visible()
+    menu.locator("#cs-related").check()
+    assert page.evaluate("window.__rb.S.chatRelated") is True
+    menu.locator("#cs-clear").click()  # Whole library
+    expect(menu).to_be_hidden()
+    expect(chip).to_have_text("Library")
+    page.close()
+
+
+def test_the_globe_turns_web_search_on_and_the_question_says_so(ctx, server, library):
+    page = _open(ctx, server)
+    _pick(page, "general")
+    web = page.locator("#btn-chat-web")
+    expect(web).to_have_attribute("aria-pressed", "false")
+    web.click()
+    expect(web).to_have_attribute("aria-pressed", "true")
+    expect(page.locator("#cs-web")).to_be_checked()
+    sent = []
+    page.on("request", lambda r: sent.append(r.post_data_json) if r.url.endswith("/api/general/stream") else None)
+    page.fill("#chat-input", "Recent reviews on sheaths?")
+    page.click("#btn-chat-send")
+    expect(page.locator("#chat .msg.assistant").last).to_contain_text("fake Claude", timeout=20_000)
+    assert sent and sent[0]["web"] is True, sent
+    page.wait_for_function("!window.__rb.S.chatBusy")
+    web.click()
+    expect(web).to_have_attribute("aria-pressed", "false")
+    # off in Settings: the globe stays but says how to turn it on
+    api(server, "PUT", "/api/privacy/settings", {"web_search": False})
+    page.close()
+    page = _open(ctx, server)
+    _pick(page, "general")
+    expect(page.locator("#btn-chat-web")).to_have_attribute("title", re.compile("Settings"))
+    page.locator("#btn-chat-web").click()
+    expect(page.locator("#btn-chat-web")).to_have_attribute("aria-pressed", "false")
+    api(server, "PUT", "/api/privacy/settings", {"web_search": True})
+    page.close()
+
+
+def test_the_paperclip_attaches_papers_as_small_chips_in_general(ctx, server, library):
+    page = _open(ctx, server)
+    _pick(page, "general")
+    page.locator("#btn-chat-image").click()
+    menu = page.locator(".cmp-attach-menu")
+    expect(menu).to_be_visible()
+    menu.get_by_role("menuitem", name="Add papers or notes").click()
+    sheet = page.locator(".ca-sheet")
+    expect(sheet).to_be_visible()
+    page.fill(".ca-sheet .ca-q", "Scope test")
+    sheet.locator(".ca-row", has_text="Scope test: sheath formation").first.click()
+    page.click(".ca-sheet button:has-text('Done')")
+    chips = page.locator(".cmp-context .cs-chip")
+    expect(chips).to_have_count(1)
+    expect(chips.first.locator("button")).to_be_visible()  # its × is never cut off
+    # the chips sit beside the scope chip, above the box
+    assert chips.first.bounding_box()["y"] < page.locator("#chat-form .composer").bounding_box()["y"]
+    chips.first.locator("button").click()
+    expect(chips).to_have_count(0)
+    # elsewhere the paperclip adds images straight away
+    _pick(page, "library")
+    with page.expect_file_chooser():
+        page.locator("#btn-chat-image").click()
+    expect(menu).to_be_hidden()
+    page.close()
+
+
+@pytest.mark.parametrize("scope", ["library", "general"])
+def test_nothing_spills_out_of_a_320_px_chat(ctx, server, library, scope):
+    page = _open(ctx, server, 320)
+    if scope == "general":
+        page.evaluate(f"window.__rb.S.chatAttach = [{{kind: 'note', key: '{library['paper']}', title: 'A long attached paper title that has to truncate somewhere'}}]")
+        _pick(page, "general")
+        page.wait_for_timeout(200)
+    bad = page.evaluate("""() => {
+      const chat = document.getElementById('chat').getBoundingClientRect(), out = [];
+      const bar = document.querySelector('#chat-form .cmp-bar'), br = bar.getBoundingClientRect();
+      const shown = (e) => e.getClientRects().length && getComputedStyle(e).visibility !== 'hidden' && !e.closest('.cmp-pop');
+      const els = [...document.querySelectorAll('#chat-form .cmp-context *, #chat-form .cmp-bar button')].filter(shown);
+      for (const e of els) { const r = e.getBoundingClientRect(); if (r.left < chat.left - 1 || r.right > chat.right + 1) out.push('outside: ' + (e.id || e.className)); }
+      const btns = [...bar.querySelectorAll('button')].filter(shown).map((b) => [b.id || b.className, b.getBoundingClientRect()]).sort((a, b) => a[1].left - b[1].left);
+      for (let i = 1; i < btns.length; i++) if (btns[i - 1][1].right > btns[i][1].left + 0.5) out.push(btns[i - 1][0] + ' over ' + btns[i][0]);
+      const log = document.getElementById('chat-log'); if (log.scrollWidth > log.clientWidth + 1) out.push('log scrolls sideways');
+      return out; }""")
+    assert not bad, bad
+    page.close()
+
+
+# What is actually drawn in the bar: every icon (svg) and every run of text, by its own rendered box (not the
+# buttons' boxes: an icon or a label can spill out of its button).
+INK = """() => {
+  const bar = document.querySelector('#chat-form .cmp-bar'), br = bar.getBoundingClientRect(), out = [], marks = [];
+  const shown = (e) => { for (let n = e; n && n !== bar; n = n.parentElement) { const cs = getComputedStyle(n);
+    if (cs.display === 'none' || cs.visibility === 'hidden' || n.classList.contains('cmp-pop')) return false; } return true; };
+  for (const s of bar.querySelectorAll('svg')) if (shown(s)) { const r = s.getBoundingClientRect(); if (r.width && r.height) marks.push(['svg in ' + (s.closest('button') || {}).id, r]); }
+  const walk = document.createTreeWalker(bar, NodeFilter.SHOW_TEXT);
+  for (let t = walk.nextNode(); t; t = walk.nextNode()) {
+    if (!t.textContent.trim() || !shown(t.parentElement)) continue;
+    const rg = document.createRange(); rg.selectNodeContents(t);
+    for (const r of rg.getClientRects()) if (r.width && r.height) marks.push(['"' + t.textContent.trim() + '"', r]);
+  }
+  for (const [n, r] of marks) if (r.left < br.left - 1 || r.right > br.right + 1) out.push('outside the bar: ' + n);
+  for (let i = 0; i < marks.length; i++) for (let j = i + 1; j < marks.length; j++) {
+    const a = marks[i][1], b = marks[j][1];
+    const ox = Math.min(a.right, b.right) - Math.max(a.left, b.left), oy = Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top);
+    if (ox > 1 && oy > 1) out.push(marks[i][0] + ' on ' + marks[j][0]);
+  }
+  return out;
+}"""
+
+
+def test_what_the_bar_draws_never_collides_in_any_scope_at_any_width(ctx, server, library):
+    page = _open(ctx, server, 420)
+    page.evaluate(f"window.__rb.S.chatAttach = [{{kind: 'note', key: '{library['paper']}', title: 'A long attached paper title'}}]")
+    try:
+        for scope in ("library", "general", "topics", "paper"):
+            if scope == "topics":
+                page.evaluate(f"window.__rb.chatAboutTopics([{{slug: '{library['topic']}', name: 'Scope test sheaths'}}])")
+            elif scope == "paper":
+                page.evaluate(f"window.__rb.chatAboutPaper('{library['paper']}')")
+            else:
+                page.evaluate("(m) => document.querySelector(`.chat-modes button[data-mode=${m}]`).click()", scope)
+            for state in ("off", "on") if scope == "general" else ("off",):
+                if state == "on":
+                    page.locator("#btn-chat-web").click()
+                for w in (320, 360, 420, 520, 700):
+                    page.evaluate(f"document.querySelector('#chat').style.width = '{w}px'")
+                    page.wait_for_timeout(120)  # the bar refits on the next frame
+                    bad = page.evaluate(INK)
+                    assert not bad, (scope, state, w, bad)
+                # switching scope at a narrow width refits too (the globe comes and goes)
+            page.evaluate("document.querySelector('#chat').style.width = '320px'")
+    finally:
+        page.close()
+
+
+def test_the_bar_refits_when_the_globe_appears(ctx, server, library):
+    """The globe shows only in General: when it appears without the chat's width changing, the bar must fit again
+    (it once kept the layout it had without the globe, and Make's icon landed on "Quick")."""
+    page = _open(ctx, server, 420)
+    _pick(page, "general")
+    try:
+        for w in (320, 340, 360, 380):
+            page.evaluate("document.getElementById('btn-chat-web').hidden = true")
+            page.evaluate(f"document.querySelector('#chat').style.width = '{w}px'")
+            page.wait_for_timeout(150)  # fitted without the globe
+            page.evaluate("window.__rbChatScope.paint()")  # the real repaint brings the globe back
+            page.wait_for_timeout(150)
+            expect(page.locator("#btn-chat-web")).to_be_visible()
+            assert not page.evaluate(INK), (w, page.evaluate(INK))
+    finally:
+        page.close()

@@ -709,6 +709,9 @@ class ChatIn(BaseModel):
     images: list[dict] = []           # pasted or attached images: [{media_type, data (base64)}], see _chat_images
     long_ok: bool = False             # past the hard limit you chose "send anyway" (app/compaction.py)
     make: str = ""                    # the format picked in the composer (static/makepicker.js; app/intent.py make_kind)
+    views: list[dict] = []            # pages or figures the AI asked to see ([{paper, kind, n}], app/pdfvision.py)
+    reads: list[dict] = []            # text the AI asked to read ([{paper, page, to, part}], app/libctx.py)
+    own_figure: bool = False          # the first image is the figure the app drew in the last answer (a comparison)
 
 
 # ---------------------------------------------------------------- images in a chat (pasted, dropped or attached)
@@ -3236,6 +3239,8 @@ def _routed(question: str, context: str, extra: dict, make: str = "") -> str:
     from . import formats, intent
     extra["_question"] = question  # _chat_out: slides learn their length and purpose from it
     chosen = intent.forced(question, make)  # picked in the composer (static/makepicker.js): it wins over the guess
+    if not chosen and intent.slides_asked(question):  # "make this chart into a slide": as good as picking Slides
+        chosen = intent.forced(question, "slides")
     if os.environ.get("RB_NO_INTENT") and not chosen:  # benchmarks: the same answers without the hint
         return context
     try:
@@ -3248,7 +3253,8 @@ def _routed(question: str, context: str, extra: dict, make: str = "") -> str:
         if not found:
             return context
         extra["intent"] = found["kind"]
-        return context + intent.hint(question, formats.tier_for(_ai_agent()), found)
+        reuse = intent.SLIDES_REUSE if found["kind"] == "slides" and intent.REFERS_BACK.search(question) else ""
+        return context + intent.hint(question, formats.tier_for(_ai_agent()), found) + reuse
     except Exception as e:  # a hint is never worth a failed answer
         print(f"[research_brain] intent hint: {e!r}")
         return context
@@ -3425,9 +3431,109 @@ def _take_memory(text: str, thread: str | None = None) -> tuple[str, list[str]]:
     return clean, saved
 
 
+OWN_FIGURE_NOTE = ("\n\nImage 1 is the figure YOU drew in your previous answer, rendered exactly as the app shows "
+                   "it. Compare it with the paper's figure (attached after it) concretely: what matches and what "
+                   "differs (axes and units, ranges, values, trends, labels, legend, styling), and how to fix each "
+                   "difference. If the data can't be read precisely from the picture, say which values are estimates.")
+
+
+def _vision_papers(body, extra: dict, agent) -> list[dict]:
+    """The papers a question's pages and figures come from, best first: the paper being asked about, then the
+    sources found for the question. Private notes stay out (app/privacy.py)."""
+    ids = ([body.paper] if getattr(body, "paper", None) else []) + [s.get("id") for s in extra.get("sources") or []]
+    out, seen = [], set()
+    for i in ids:
+        if not i:
+            continue
+        try:
+            n = store.get(i)
+            root = _root(n)
+            rn = n if root == i else store.get(root)
+        except KeyError:
+            continue
+        if root in seen or not privacy.allow_ai(rn, agent):
+            continue
+        seen.add(root)
+        out.append({"id": root, "title": rn.get("title") or root})
+    return out
+
+
+def _vision_pdf(nid: str):
+    try:
+        p = store.pdf_path(nid)
+    except KeyError:
+        return None
+    return p if p.is_file() else None
+
+
+def _vision(body, extra: dict, first: int = 1, papers: list[dict] | None = None) -> dict:
+    """Pictures of the pages, figures and tables the question names (app/pdfvision.py), or their text for an AI
+    that can't see; extra["views"] lists them for the answer's footer."""
+    from . import pdfvision
+    none = {"images": [], "views": [], "note": ""}
+    explicit = [v for v in (getattr(body, "views", None) or []) if isinstance(v, dict)][:pdfvision.MAX_REFS]
+    if not explicit and not pdfvision.refs(body.question, getattr(body, "page", None)):
+        return none
+    agent = _ai_agent()
+    sees = bool(agent is not None and getattr(agent, "reads_images", False))
+    try:
+        papers = _vision_papers(body, extra, agent) if papers is None else papers
+        want = [{"paper": str(v.get("paper") or ""), "kind": str(v.get("kind") or "page"), "n": int(v.get("n") or 0)}
+                for v in explicit if str(v.get("kind")) in ("page", "figure", "table") and int(v.get("n") or 0) > 0]
+        vis = pdfvision.gather(body.question, papers, _vision_pdf, sees, page=getattr(body, "page", None),
+                               explicit=want or None, first=first)
+    except Exception as e:  # pictures are never worth a failed answer
+        print(f"[research_brain] pdfvision: {e!r}")
+        return none
+    if vis["views"]:
+        extra["views"] = vis["views"]
+    return vis
+
+
+def _vision_wanted(body) -> bool:
+    """Will this question send pictures of library pages (so it can't go through a text-only live session)?"""
+    from . import pdfvision
+    agent = _ai_agent()
+    if agent is None or not getattr(agent, "reads_images", False):
+        return False
+    return bool(getattr(body, "views", None)) or bool(pdfvision.refs(body.question, getattr(body, "page", None)))
+
+
+def _show_instruction() -> str:
+    from . import pdfvision
+    agent = _ai_agent()
+    return pdfvision.SHOW_INSTRUCTION if agent is not None and getattr(agent, "reads_images", False) else ""
+
+
 def _chat_out(text: str, extra: dict) -> dict:
-    from . import formats
+    from . import formats, libctx, pdfvision
     extra = dict(extra)
+    read_round = extra.pop("_read_round", False)
+    if libctx.READ_RE.search(text or ""):  # the AI asked to read library text: the page asks again with it, once
+        if not read_round:
+            try:
+                reads = libctx.requests(text, _lib_papers(_ai_visible(index()["by_id"])))
+                if reads:
+                    extra["read"] = reads
+            except Exception as e:  # noqa: BLE001
+                print(f"[research_brain] read requests: {e!r}")
+        text = libctx.strip(text)
+    if pdfvision.SHOW_RE.search(text or ""):  # the AI asked to see a page or figure: the page asks again with it
+        cands = ([{"id": extra["paper"], "title": ""}] if extra.get("paper") else []) + \
+                [{"id": s.get("id"), "title": s.get("title") or ""} for s in extra.get("sources") or [] if s.get("id")]
+        if not cands:  # the general chat: the papers the AI named in its request
+            try:
+                vis = _ai_visible(index()["by_id"])
+                items = [{"id": k, "title": v.get("title") or "", "authors": v.get("authors") or [], "year": v.get("year")}
+                         for k, v in vis.items() if v.get("type") == "paper" and v.get("has_pdf")]
+                cands = [{"id": k, "title": vis[k].get("title") or ""}
+                         for k in pdfvision.named(" ".join(m.group(1) for m in pdfvision.SHOW_RE.finditer(text)), items, 3)]
+            except Exception as e:  # noqa: BLE001
+                print(f"[research_brain] pdfvision show: {e!r}")
+        show = pdfvision.show_requests(text, cands)
+        if show:
+            extra["show"] = show
+        text = pdfvision.SHOW_RE.sub("", text).rstrip()
     clean, saved = _take_memory(text, extra.pop("_thread", None))
     clean = formats.promote_blocks(clean, extra.get("intent"))  # a ```json chart spec is drawn as the chart it is
     question = extra.pop("_question", "")
@@ -3444,12 +3550,18 @@ def _chat_out(text: str, extra: dict) -> dict:
 def api_chat(body: ChatIn):
     images = _chat_images(body.images)
     instruction, context, extra = _chat_prompt(body)
+    instruction += _show_instruction()
     extra["_thread"] = _memory_conversation(body.thread or "library", body.history)
     context = _routed(body.question, context, extra, body.make)
+    mine = len(images)
+    vis = _vision(body, extra, first=mine + 1)
+    context += vis["note"]
+    images = images + vis["images"]
     if images:
         _images_ok()
+        note = (_image_note(mine) if mine else "") + (OWN_FIGURE_NOTE if body.own_figure and mine else "")
         try:
-            answer = "".join(agents.stream_images(instruction + _extras(body) + _image_note(len(images)),
+            answer = "".join(agents.stream_images(instruction + _extras(body) + note,
                                                   _memory_block() + context, images, SYSTEM, purpose="chat")).strip()
         except AI_ERRORS as e:
             raise HTTPException(502, str(e))
@@ -3472,17 +3584,33 @@ def _chat_prompt(body: ChatIn) -> tuple[str, str, dict]:
     if body.paper:
         context, sources, passages = _paper_chat_context(idx, body.paper, q, history, body.include_related,
                                                          page=body.page, selection=body.selection, summary=summary)
-        return (*_with_regions(q, PAPER_CHAT_INSTRUCTION, context), {"sources": sources, "passages": passages, "paper": body.paper})
+        reads = _read_block(getattr(body, "reads", None) or [], _ai_visible(by_id))
+        return (*_with_regions(q, PAPER_CHAT_INSTRUCTION, _before_question(context, reads)),
+                {"sources": sources, "passages": passages, "paper": body.paper,
+                 **({"_read_round": True} if getattr(body, "reads", None) else {})})
+    from . import libctx
+    vis = _ai_visible(by_id)
+    extra_read = {"_read_round": True} if getattr(body, "reads", None) else {}
     if body.topics:
         allowed, names, overview = _topic_scope(idx, body.topics)
         if not allowed:
             raise HTTPException(400, "Those regions have no papers yet (or only private ones)")
+        named = _named_papers(q, history, _lib_papers(vis, allowed))
         context, sources, passages = _chat_context(idx, q, history, summary=summary, allowed=allowed,
-                                                   overview=overview)
-        return (*_with_regions(q, TOPIC_CHAT_INSTRUCTION.format(names=", ".join(f"“{n}”" for n in names)), context),
-                {"sources": sources, "passages": passages, "topics": [t for t in body.topics]})
-    context, sources, passages = _chat_context(idx, q, history, summary=summary)
-    return (*_with_regions(q, CHAT_INSTRUCTION, context), {"sources": sources, "passages": passages})
+                                                   overview=overview, named=named)
+        auto, note = _named_extras(q, named, vis)
+        context = _before_question(_before_question(_with_catalog(context, vis, q, only=allowed),
+                                                    _read_block(auto + (getattr(body, "reads", None) or []), vis)), note)
+        return (*_with_regions(q, TOPIC_CHAT_INSTRUCTION.format(names=", ".join(f"“{n}”" for n in names))
+                               + libctx.INSTRUCTION, context),
+                {"sources": sources, "passages": passages, "topics": [t for t in body.topics], **extra_read})
+    named = _named_papers(q, history, _lib_papers(vis))
+    context, sources, passages = _chat_context(idx, q, history, summary=summary, named=named)
+    auto, note = _named_extras(q, named, vis)
+    context = _before_question(_before_question(_with_catalog(context, vis, q),
+                                                _read_block(auto + (getattr(body, "reads", None) or []), vis)), note)
+    return (*_with_regions(q, CHAT_INSTRUCTION + libctx.INSTRUCTION, context),
+            {"sources": sources, "passages": passages, **extra_read})
 
 
 def _with_regions(q: str, instruction: str, context: str) -> tuple[str, str]:
@@ -3743,7 +3871,8 @@ def _connections_text(idx: dict, nid: str, by_id: dict, questions_in_full: bool 
 
 
 def _chat_context(idx: dict, q: str, history: list[dict], summary: str = "", allowed: set | None = None,
-                  overview: str = "", public_only: bool = False) -> tuple[str, list[dict], list[dict]]:
+                  overview: str = "", public_only: bool = False,
+                  named: list[str] | None = None) -> tuple[str, list[dict], list[dict]]:
     """(context for Claude, sources [{id,title,score}], passages [{id,title,page,text,score}]).
     Private notes (app/privacy.py) are left out: they are never retrieved for the AI. `allowed` limits it to
     those notes (a chat about topics), and `overview` (every paper in them) goes first."""
@@ -3770,6 +3899,19 @@ def _chat_context(idx: dict, q: str, history: list[dict], summary: str = "", all
     except Exception as e:  # passage index trouble must not break chat: whole notes still work
         print(f"[research_brain] passage search failed: {e!r}")
         hits = []
+    named = [i for i in (named or []) if i in by_id]
+    if named:  # the papers the question names ("the differential cross sections paper"): their passages come first
+        try:
+            own = [p for p in _chunk_index.search(query, k=NAMED_PASSAGES, per_note=NAMED_PER_PAPER,
+                                                  notes=[by_id[i] for i in named]) if p["id"] in by_id]
+            if public_only:
+                own = [p for p in own if p["src"] in ("text", "abstract")]
+        except Exception as e:  # noqa: BLE001
+            print(f"[research_brain] passages of the named papers failed: {e!r}")
+            own = []
+        seen = {(p["id"], p.get("page"), p["text"][:80]) for p in own}
+        hits = own + [p for p in hits if (p["id"], p.get("page"), p["text"][:80]) not in seen]
+        notes = [(i, 1.0) for i in named] + [(i, s) for i, s in notes if i not in named]
     if not notes and not hits:  # nothing matched: fall back to the most recent notes
         recent = sorted(by_id.values(), key=lambda n: n["updated"], reverse=True)[:8]
         notes = [(n["id"], 0.0) for n in recent]
@@ -3778,7 +3920,8 @@ def _chat_context(idx: dict, q: str, history: list[dict], summary: str = "", all
         n = by_id[p["id"]]
         where = passage_where(p)
         what = {"text": "paper text", "abstract": "abstract", "summary": "student's summary",
-                "notes": "student's notes", "fragment": "student's fragment"}.get(p["src"], p["src"])
+                "notes": "student's notes", "fragment": "student's fragment",
+                "details": "paper details (no PDF text)"}.get(p["src"], p["src"])
         block = f"### [[{n['id']}]]{where}\nFrom: {n['title']} ({what})\n{p['text']}"
         if room - len(block) < 0:
             break
@@ -3841,6 +3984,189 @@ def _chat_context(idx: dict, q: str, history: list[dict], summary: str = "", all
                                **({"section": p["section"], "section_title": p.get("section_title") or p["section"]}
                                   if p.get("section") else {})}, by_id) for p in hits]
     return context, sources, passages
+
+
+# ---------------------------------------------------------------- the library in every chat (app/libctx.py)
+# Every chat knows what is in the library (a catalog), pulls in the papers a question names, and answers the AI's
+# [[read: <paper> p. N]] requests. The general chat used to send none of it unless you attached something, so the
+# AI told you to paste text from a PDF that was in your library all along.
+NAMED_PASSAGES, NAMED_PER_PAPER = 8, 4
+GENERAL_LIB_SIM = float(os.environ.get("RB_GENERAL_LIB_SIM", "0.5"))  # a passage this close makes its paper relevant
+GENERAL_LIB_STRONG = 3  # papers a general question pulls in by similarity alone
+# "the EELS paper" (app/chunks.py papers_for): one paper alone when it is clearly the one, else the top few that fit
+DESCRIBED_CLEAR, DESCRIBED_LEAD, DESCRIBED_MIN = 0.6, 0.15, 0.3
+
+
+def _has_text(nid: str) -> bool:
+    try:
+        if store.is_linked(nid):
+            return True  # read on demand
+        p = store.text_path(nid)
+        return p.exists() and p.stat().st_size > 200
+    except (KeyError, OSError):
+        return False
+
+
+def _lib_papers(vis: dict, only: set | None = None) -> list[dict]:
+    """The papers the AI may see (in `only`, when given), for libctx.catalog / resolve."""
+    agent = _ai_agent()
+    # vis is already the AI-visible library; allow_ai per paper is a second guard (it fails closed on its own when
+    # the private-items index couldn't be built, where vis would still hold an explicitly private paper)
+    return [{"id": n["id"], "title": n.get("title") or "", "authors": n.get("authors") or [], "year": n.get("year"),
+             "has_text": _has_text(n["id"])}
+            for n in vis.values() if n.get("type") == "paper" and (only is None or n["id"] in only)
+            and privacy.allow_ai(n, agent)]
+
+
+def _named_papers(q: str, history: list[dict], papers: list[dict]) -> list[str]:
+    """The papers this turn is about by name: named in the question, else in the last two questions before it
+    ("but you do have the text" after "the differential cross sections paper")."""
+    from . import libctx
+    prev = [_SEL_PREFIX.sub("", str(h.get("content", ""))) for h in history or [] if h.get("role") == "user"][-2:]
+    for t in [q] + list(reversed(prev)):
+        got = libctx.resolve(t, papers) or _described_paper(t, papers)
+        if got:
+            return got
+    return []
+
+
+def _described_paper(text: str, papers: list[dict]) -> list[str]:
+    """"the EELS paper", "that optical emission study": no title words or author, so the papers whose own work is
+    that method (app/chunks.py papers_for, over the AI-visible papers only). One clear winner (score >= 0.6, lead
+    >= 0.15) comes alone; otherwise the top two or three that score well. Each with the rest of its series."""
+    from . import libctx
+    if not libctx.DESCRIBED.search(text or "") or not papers:
+        return []
+    by = index()["by_id"]
+    try:
+        ranked = _chunk_index.papers_for(text, notes=[by[p["id"]] for p in papers if p["id"] in by], k=3)
+    except Exception as e:  # noqa: BLE001
+        print(f"[research_brain] described paper: {e!r}")
+        return []
+    allowed = {p["id"] for p in papers}
+    ranked = [r for r in ranked or [] if r.get("id") in allowed]
+    if not ranked or float(ranked[0].get("score") or 0) < DESCRIBED_MIN:
+        return []
+    top = ranked[0]
+    if float(top["score"]) >= DESCRIBED_CLEAR and float(top.get("lead") or 0) >= DESCRIBED_LEAD:
+        pick = [top["id"]]
+    else:  # no clear winner: the few that fit, rather than one that may be wrong
+        pick = [r["id"] for r in ranked[:3] if float(r.get("score") or 0) >= DESCRIBED_MIN]
+    return libctx.with_series(pick, papers)
+
+
+def _strong_papers(q: str, history: list[dict], vis: dict) -> list[str]:
+    """Papers with a passage very close to the question (search, app/chunks.py): a general question that is about
+    the library without naming a paper ("papers on the crossed beams method")."""
+    prev = " ".join(_SEL_PREFIX.sub("", str(h.get("content", ""))) for h in (history or [])[-2:] if h.get("role") == "user")
+    try:
+        hits = _chunk_index.search(f"{prev}\n{q}".strip(), k=12, per_note=1,
+                                   notes=[n for n in vis.values() if n.get("type") in ("paper", "fragment")])
+    except Exception as e:  # noqa: BLE001
+        print(f"[research_brain] library search for the general chat failed: {e!r}")
+        return []
+    out = []
+    for h in hits:
+        if float(h.get("sim") or 0) >= GENERAL_LIB_SIM and h["id"] in vis:
+            pid = _root(vis[h["id"]])
+            if pid in vis and pid not in out:
+                out.append(pid)
+        if len(out) >= GENERAL_LIB_STRONG:
+            break
+    return out
+
+
+def _with_catalog(context: str, vis: dict, q: str, only: set | None = None) -> str:
+    """The context with THE STUDENT'S LIBRARY first (the same every turn, so it stays in the cached prefix)."""
+    from . import libctx
+    cat = libctx.catalog(_lib_papers(vis, only), q)
+    return (cat + "\n\n---\n" + context) if cat else context
+
+
+def _before_question(context: str, block: str) -> str:
+    """`block` as its own part just before the QUESTION (the end of the context)."""
+    if not block:
+        return context
+    at = context.rfind("\n\n---\nQUESTION:")
+    if at < 0:
+        return context + "\n\n---\n" + block
+    return context[:at] + "\n\n---\n" + block + context[at:]
+
+
+def _read_block(reads: list[dict], vis: dict) -> str:
+    """What the AI asked to read ([[read: ...]], answered in the next turn): pages, a section or the beginning of
+    each paper, from its stored text, under headings it can cite."""
+    from . import libctx
+    rows = []
+    for r in (reads or [])[:libctx.MAX_READS]:
+        pid = str((r or {}).get("paper") or "")
+        if pid not in vis or not privacy.allow_ai(vis[pid], _ai_agent()):
+            continue  # private, gone, or never a paper the AI may read
+
+        def num(v):
+            try:
+                return int(v) if v not in (None, "") else None
+            except (TypeError, ValueError):
+                return None
+        page, part = num(r.get("page")), (str(r.get("part"))[:40] if r.get("part") else None)
+        fm = libctx.FIG_REF.search(part or "")
+        if fm and not page:  # [[read: <paper> figure 2]]: the page with its caption
+            try:
+                page = _chunk_index.figure_page(pid, "table" if fm.group(1).lower().startswith("tab") else "fig",
+                                                int(fm.group(2)))
+            except Exception:  # noqa: BLE001
+                page = None
+            part = None if page else "captions"
+        where, body = libctx.read(_fulltext_needed(pid), page=page, to=num(r.get("to")), part=part)
+        title = vis[pid].get("title") or pid
+        if not body:
+            rows.append(f"### [[{pid}]]\nFrom: {title}\n(no text: this PDF has no text layer, so it can't be read as "
+                        "text. Say so plainly; if you can see images, ask for a page with [[show: <paper> p. N]].)")
+        else:
+            rows.append(f"### [[{pid}]] {where}\nFrom: {title} (paper text you asked to read; [[page N]] marks pages)\n{body}")
+    return ("WHAT YOU ASKED TO READ FROM THE LIBRARY (cite as the headings and page marks show):\n\n"
+            + "\n\n".join(rows)) if rows else ""
+
+
+def _named_extras(q: str, named: list[str], vis: dict) -> tuple[list[dict], str]:
+    """(pages to read for the figures and tables the question names, a note about named papers without PDF text).
+    "Chiu's Fig. 1" reads the page that holds Figure 1's caption (app/chunks.py figure_page)."""
+    from . import libctx
+    reads = []
+    for kind, n in libctx.figure_refs(q):
+        for pid in named[:2]:
+            try:
+                pg = _chunk_index.figure_page(pid, kind, n)
+            except Exception:  # noqa: BLE001
+                pg = None
+            if pg and {"paper": pid, "page": pg} not in reads:
+                reads.append({"paper": pid, "page": pg})
+                break
+    missing = [vis[i] for i in named if i in vis and not _has_text(i)]
+    note = ""
+    if missing:
+        rows = [f"{libctx.short(n) or n.get('title')} ([[{n['id']}]], “{(n.get('title') or '')[:90]}”)" for n in missing]
+        note = ("NO PDF TEXT: " + "; ".join(rows) + (" is" if len(rows) == 1 else " are") + " in the library without "
+                "PDF text; only the details (title, authors, abstract) are available. Say so, suggest adding the PDF, "
+                "and don't describe content you weren't given.")
+    return reads[:libctx.MAX_READS], note
+
+
+def _general_library(idx: dict, q: str, history: list[dict], summary: str, public_only: bool) -> tuple[str, dict]:
+    """The general chat's library context when nothing is attached: (context without the QUESTION, response
+    fields). The catalog always; the passages of the papers the question names or is clearly about."""
+    vis = _ai_visible(idx["by_id"])
+    papers = _lib_papers(vis)
+    named = _named_papers(q, history, papers)
+    ids = named or _strong_papers(q, history, vis)  # named papers are what it's about: no others by similarity
+    if not ids:
+        return "", {}
+    allowed = set(ids) | {i for i, n in vis.items() if _root(n) in set(ids)}
+    ctx, sources, passages = _chat_context(idx, q, history, summary=summary, allowed=allowed,
+                                           public_only=public_only, named=named)
+    reads, note = _named_extras(q, named, vis)
+    ctx = _before_question(_before_question(ctx, _read_block(reads, vis)), note)
+    return ctx, {"sources": sources, "passages": passages}
 
 
 # Talking about one paper: the whole paper when it fits (so the agent can answer anything about it, not just
@@ -4423,6 +4749,9 @@ class GeneralIn(BaseModel):
     long_ok: bool = False    # past the hard limit you chose "send anyway" (app/compaction.py)
     images: list[dict] = []  # pasted or attached images (see _chat_images)
     make: str = ""           # the format picked in the composer (static/makepicker.js; app/intent.py make_kind)
+    views: list[dict] = []   # pages or figures the AI asked to see ([{paper, kind, n}], app/pdfvision.py)
+    reads: list[dict] = []   # text the AI asked to read ([{paper, page, to, part}], app/libctx.py)
+    own_figure: bool = False  # the first image is the figure the app drew in the last answer (a comparison)
 
 
 def _general_attached(idx: dict, ids: list[str], slugs: list[str], public_only: bool = False) -> tuple[set, str, bool]:
@@ -4467,6 +4796,21 @@ def _general_attached(idx: dict, ids: list[str], slugs: list[str], public_only: 
     return allowed, (("ATTACHED (" + str(len(tops)) + " items):\n\n" + "\n\n".join(rows)) if rows else ""), own
 
 
+def _general_vision_papers(body, extra: dict) -> list[dict]:
+    """The papers a general chat question's pages and figures may come from: the ones you attached, then the ones
+    it names by title or by author and year (app/pdfvision.py named). Only papers the AI may see."""
+    from . import pdfvision
+    if not (getattr(body, "views", None) or pdfvision.refs(body.question)):
+        return []
+    agent = _ai_agent()
+    vis = _ai_visible(index()["by_id"])
+    items = [{"id": n["id"], "title": n.get("title") or "", "authors": n.get("authors") or [], "year": n.get("year")}
+             for n in vis.values() if n.get("type") == "paper" and n.get("has_pdf")]
+    ids = [a for a in (getattr(body, "attach", None) or []) if a in vis] + pdfvision.named(body.question, items)
+    ids += [str(v.get("paper")) for v in (getattr(body, "views", None) or []) if isinstance(v, dict) and v.get("paper") in vis]
+    return _vision_papers(type("B", (), {"paper": None})(), {"sources": [{"id": i} for i in dict.fromkeys(ids)]}, agent)
+
+
 @app.post("/api/general/stream")
 def api_general_stream(body: GeneralIn):
     q = body.question.strip()
@@ -4499,10 +4843,20 @@ def api_general_stream(body: GeneralIn):
         context, sources, passages = _chat_context(idx, q, gen_history, summary=summary, allowed=allowed,
                                                    overview=overview, public_only=public_only)
         extra = {"sources": sources, "passages": passages}
-    else:
-        hist = _history_text(gen_history, summary)
-        context = (f"EARLIER CONVERSATION:\n{hist}\n\n---\n" if hist else "") + f"QUESTION: {q}"
+    else:  # nothing attached: the papers the question names or is clearly about still come along (app/libctx.py)
+        public_only = bool(body.web) and not privacy.settings().get("web_with_attachments")
+        context, extra = _general_library(index(), q, gen_history, summary, public_only)
+        if not context:
+            hist = _history_text(gen_history, summary)
+            context = (f"EARLIER CONVERSATION:\n{hist}\n\n---\n" if hist else "") + f"QUESTION: {q}"
+    from . import libctx
+    vis_all = _ai_visible(index()["by_id"])
+    context = _before_question(_with_catalog(context, vis_all, q), _read_block(body.reads, vis_all))
+    read_round = bool(body.reads)
+    if read_round:
+        extra["_read_round"] = True
     note = GENERAL_ATTACH_NOTE.format(web=" and from the web (link web sources)" if body.web else "") if attached else ""
+    note += libctx.INSTRUCTION
     note += _extras(body)
     context = _routed(q, _memory_block() + context, extra, body.make)
     extra["_thread"] = _memory_conversation("general", body.history)
@@ -4514,8 +4868,15 @@ def api_general_stream(body: GeneralIn):
         conv["can_undo"] = False  # this message uses it
     if not body.web:
         instruction, context = _with_regions(q, GENERAL_INSTRUCTION + note, context)  # asked to sort your regions
+        instruction += _show_instruction()
+        # a page or figure of a library paper you attached or named ("Fig. 2 of Smith 2021"): its pictures
+        mine = len(images)
+        vis = _vision(body, extra, first=mine + 1, papers=_general_vision_papers(body, extra))
+        context += vis["note"]
+        images = images + vis["images"]
         if images:
-            return StreamingResponse(_images_sse(instruction + _image_note(len(images)), context, images,
+            img_note = (_image_note(mine) if mine else "") + (OWN_FIGURE_NOTE if body.own_figure and mine else "")
+            return StreamingResponse(_images_sse(instruction + img_note, context, images,
                                                  lambda text: _chat_out(text, {"web": False, **extra}), "general"),
                                      media_type="text/event-stream", headers=SSE_HEADERS)
         return StreamingResponse(_with_conversation(conv, _claude_sse(instruction, context,
@@ -4546,6 +4907,11 @@ def api_general_stream(body: GeneralIn):
             answer, saved = _take_memory("".join(parts).strip(), "general")
             if saved:
                 extra["remembered"] = saved
+            reads = [] if read_round else libctx.requests(answer, _lib_papers(vis_all))
+            answer = libctx.strip(answer)
+            extra.pop("_read_round", None)
+            if reads:
+                extra["read"] = reads
             papers = None
             try:  # the papers it names, as On deck cards you can add from (app/finder.py)
                 from . import finder as finder_mod
@@ -4566,15 +4932,20 @@ def api_chat_stream(body: ChatIn):
     images = _chat_images(body.images)
     if images:
         _images_ok()
-    live_ok = not images and _live_chat_ok(body)
+    live_ok = not images and not _vision_wanted(body) and _live_chat_ok(body)
     if live_ok:  # a session is sent the conversation once, when it starts: as much of it as the model holds
         agent = _ai_agent()
         with budget.history_allowance(100_000, int(_session_limit(agent, body.thread) * 0.8 * compaction_mod.CHARS_PER_TOKEN)):
             instruction, context, extra = _chat_prompt(body)
     else:
         instruction, context, extra = _chat_prompt(body)
+    instruction += _show_instruction()
     extra["_thread"] = _memory_conversation(body.thread or "library", body.history)
     context = _routed(body.question, context, extra, body.make)
+    mine = len(images)  # yours first; pictures of library pages after them (app/pdfvision.py)
+    vis = _vision(body, extra, first=mine + 1)
+    context += vis["note"]
+    images = images + vis["images"]
     conv = _conv_status(body.thread, body.history, instruction + context, body.question)
     if conv["over_hard"] and body.history and not body.long_ok:  # earlier conversation would be left out: ask
         return _compact_required(conv)
@@ -4582,7 +4953,8 @@ def api_chat_stream(body: ChatIn):
         chats_mod.mark_compaction_used(store, body.thread)
         conv["can_undo"] = False  # this message uses it
     if images:
-        return StreamingResponse(_images_sse(instruction + _extras(body) + _image_note(len(images)),
+        note = (_image_note(mine) if mine else "") + (OWN_FIGURE_NOTE if body.own_figure and mine else "")
+        return StreamingResponse(_images_sse(instruction + _extras(body) + note,
                                              _memory_block() + context, images, lambda text: _chat_out(text, extra),
                                              "chat", extra.get("paper") and [extra["paper"]]),
                                  media_type="text/event-stream", headers=SSE_HEADERS)

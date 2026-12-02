@@ -4,7 +4,8 @@
  *                 static/vendor/highlight) has a header with its language and a Copy button: the code exactly
  *                 as written (tabs, blank lines and all), never the colouring around it.
  *   Answers       RBCopy.button(getText) makes the labelled "Copy" button under an answer (static/app.js,
- *                 research.js, viewer.html): one click copies the whole answer as Markdown.
+ *                 research.js, viewer.html): one click copies the whole answer as readable text (static/copytext.js),
+ *                 its ⌄ offers Markdown with LaTeX and Copy for Word.
  * Copying works in the Mac window too, where the clipboard API can be refused: it falls back to the copy event.
  */
 (() => {
@@ -62,8 +63,59 @@
   // the Copy button never takes the focus or the selection away (the chat's question box keeps both)
   document.addEventListener('mousedown', (e) => { if (e.target.closest && e.target.closest('.code-copy')) e.preventDefault(); });
 
-  /** A labelled Copy button for a whole answer: getText() is what goes on the clipboard (its Markdown). */
-  function button(getText, { title = 'Copy this answer (as Markdown)', cls = '' } = {}) {
+  /** The answer as drawn, beside a Copy button (for the formatted copy): the app's .msg-body, the viewer's .txt. */
+  function answerOf(btn) {
+    const m = btn && btn.closest('.msg, .am');
+    return m ? m.querySelector('.msg-body, .txt') : null;
+  }
+  /** Copy an answer's Markdown the way asked ('text' readable, 'markdown', 'word'; static/copytext.js), or as is. */
+  function copyAnswer(md, el, how) {
+    return window.RBCopyText ? window.RBCopyText.copyAnswer(md, el, how) : copy(md);
+  }
+  const CHEV = '<svg width="10" height="10" viewBox="0 0 10 10" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 3.8l3 3 3-3"/></svg>';
+  /** The menu under Copy's ⌄: the other ways to copy this answer. */
+  function menu(anchor, getMd, getEl, flashBtn) {
+    document.querySelectorAll('.rb-copy-menu').forEach((x) => x.remove());
+    const box = document.createElement('div');
+    box.className = 'rb-copy-menu';
+    box.setAttribute('role', 'menu');
+    const r = anchor.getBoundingClientRect();
+    box.style.cssText = `position:fixed;z-index:9999;top:${Math.round(r.bottom + 4)}px;left:${Math.round(Math.max(8, r.right - 230))}px;width:230px;`
+      + 'background:var(--paper,#fff);color:var(--ink,#1d1d1b);border:1px solid var(--rule,#d8d6cf);border-radius:8px;'
+      + 'box-shadow:0 6px 24px rgba(0,0,0,.14);padding:4px;font:13px/1.35 var(--sans,system-ui,sans-serif)';
+    const close = () => { box.remove(); document.removeEventListener('mousedown', away, true); document.removeEventListener('keydown', esc, true); anchor.focus(); };
+    const away = (e) => { if (!box.contains(e.target) && e.target !== anchor && !anchor.contains(e.target)) close(); };
+    const esc = (e) => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); close(); } };
+    const item = (label, sub, how) => {
+      const b = document.createElement('button');
+      b.type = 'button'; b.setAttribute('role', 'menuitem'); b.className = 'rb-copy-item'; b.dataset.how = how;
+      b.style.cssText = 'display:block;width:100%;text-align:left;background:none;border:0;border-radius:6px;padding:6px 8px;cursor:pointer;color:inherit;font:inherit';
+      b.innerHTML = `<span style="display:block">${label}</span><span style="display:block;font-size:11.5px;opacity:.65">${sub}</span>`;
+      b.addEventListener('mouseenter', () => { b.style.background = 'var(--hover,rgba(0,0,0,.06))'; });
+      b.addEventListener('mouseleave', () => { b.style.background = 'none'; });
+      b.addEventListener('mousedown', (e) => e.preventDefault());
+      b.addEventListener('click', (e) => { e.stopPropagation(); close(); copyAnswer(getMd(), getEl(), how).then((ok) => flash(flashBtn, ok)); });
+      return b;
+    };
+    box.append(item('Copy as text', 'Equations as σⱼ, 10⁻¹⁷: for speaker notes, email', 'text'),
+      item('Copy as Markdown', 'With LaTeX, as the AI wrote it', 'markdown'),
+      item('Copy for Word', 'Real equations and figures in Word', 'word'));
+    document.body.append(box);
+    document.addEventListener('mousedown', away, true);
+    document.addEventListener('keydown', esc, true);
+    box.addEventListener('keydown', (e) => {
+      const its = [...box.querySelectorAll('.rb-copy-item')], k = its.indexOf(document.activeElement);
+      if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); its[(k + (e.key === 'ArrowDown' ? 1 : its.length - 1)) % its.length].focus(); }
+    });
+    box.querySelector('.rb-copy-item').focus();
+    return box;
+  }
+
+  /** A labelled Copy button for a whole answer (getText() is its Markdown), with a ⌄ for the other ways to copy.
+   *  Copy gives readable text (math as Unicode) unless Settings › Creations › Copying says LaTeX. */
+  function button(getText, { title = 'Copy this answer (equations as readable text)', cls = '' } = {}) {
+    const wrap = document.createElement('span');
+    wrap.className = 'rb-copy-split';
     const b = document.createElement('button');
     b.type = 'button';
     b.className = 'rb-copy' + (cls ? ' ' + cls : '');
@@ -71,9 +123,19 @@
     b.setAttribute('aria-label', 'Copy');
     b.innerHTML = ICON + '<span>Copy</span>';
     b.addEventListener('mousedown', (e) => e.preventDefault());
-    b.addEventListener('click', (e) => { e.stopPropagation(); copy(getText()).then((ok) => flash(b, ok)); });
-    return b;
+    b.addEventListener('click', (e) => { e.stopPropagation(); copyAnswer(getText(), answerOf(b)).then((ok) => flash(b, ok)); });
+    const more = document.createElement('button');
+    more.type = 'button';
+    more.className = 'rb-copy-more';
+    more.title = 'More ways to copy: Markdown with LaTeX, or for Word';
+    more.setAttribute('aria-label', 'More ways to copy');
+    more.setAttribute('aria-haspopup', 'menu');
+    more.innerHTML = CHEV;
+    more.addEventListener('mousedown', (e) => e.preventDefault());
+    more.addEventListener('click', (e) => { e.stopPropagation(); menu(more, getText, () => answerOf(b), b); });
+    wrap.append(b, more);
+    return wrap;
   }
 
-  window.RBCopy = { copy, button, codeOf, flash };
+  window.RBCopy = { copy, button, codeOf, flash, copyAnswer, menu, answerOf };
 })();

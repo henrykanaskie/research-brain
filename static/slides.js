@@ -78,6 +78,19 @@
 .sl-acts{display:flex;flex-wrap:wrap;gap:6px;margin:6px 0 4px}
 .sl-rev{display:flex;gap:6px;margin:6px 0;max-width:720px}
 .sl-rev input{flex:1}
+.sl-textbox{margin:0 0 8px;max-width:720px}
+.sl-text-hint{font-size:12px;color:var(--ink-2,#61676C);margin:2px 0 0}
+.sl-text-grid{display:grid;grid-template-columns:minmax(64px,auto) minmax(96px,1fr) 66px 78px;gap:6px 8px;align-items:center;margin:8px 0 6px}
+.sl-text-h{font-size:11.5px;color:var(--ink-2,#61676C)}
+.sl-text-k{color:var(--ink-2,#61676C)}
+.sl-text-grid select,.sl-text-grid input{font:13px var(--sans,system-ui,sans-serif);color:var(--ink,#15181B);background:var(--sheet,#F7F7F4);border:1px solid var(--rule,#D5D7D1);border-radius:6px;padding:4px 6px;box-sizing:border-box;min-width:0;width:100%}
+.sl-text-font{display:flex;flex-direction:column;gap:4px;min-width:0}
+.sl-text-size{display:flex;align-items:center;gap:4px}
+.sl-text-size input{width:46px;padding:4px 4px;font-size:12.5px}
+.sl-text-pt{font-size:12px;color:var(--ink-2,#61676C)}
+.sl-text-note{font-size:12px;color:#9A4A12;min-height:1em}
+.sl-long{font-weight:500;color:#9A4A12}
+.sl-text-grid select{padding:4px 3px}
 .sl-msg{color:var(--ink-2,#61676C);font-size:12px;margin:4px 0}
 .sl-msg.err{color:var(--red,#BD3A2C)}
 .sl-present{position:fixed;inset:0;z-index:2147483000;background:#0B0C0E;display:flex;flex-direction:column;align-items:center;justify-content:center;outline:none}
@@ -557,7 +570,9 @@
       return drawPrims(slide, (view.prims || [])[i] || [], figs);
     }
     slideLook = null;
-    return drawTemplateSlide(s, view.theme || {}, figs, (view.prims || [])[i] || null);
+    const slide = drawTemplateSlide(s, view.theme || {}, figs, (view.prims || [])[i] || null);
+    if (view.type && window.RBSlideText) window.RBSlideText.applyToTemplateSlide(slide, s, view.type);  // your fonts and sizes
+    return slide;
   }
 
   // ---------------------------------------------------------------- the block: strip, editor, export, revise
@@ -583,7 +598,7 @@
   };
   function build(first, src) {
     const outline = first.outline;
-    let view = { theme: first.theme, planned: first.planned || [], prims: first.prims || [] };
+    let view = { theme: first.theme, planned: first.planned || [], prims: first.prims || [], type: first.type || {}, fonts: first.fonts || [] };
     let cur = src;              // the block's text as the answer has it (what an edit replaces)
     const was = selMemo.get(String(src || '').trim());
     let sel = Number.isInteger(was) && was < outline.slides.length ? was : -1;
@@ -598,8 +613,31 @@
       title: 'The look of these slides: a built-in theme, your style, or your own PowerPoint template' });
     const gal = el('div', { class: 'sl-gal', hidden: true });
     const styleBox = el('div', { class: 'sl-style', hidden: true });
+    // Text: a font, a size and a weight for each kind of text (static/slidetext.js), kept in the outline ("type")
+    const textBtn = el('button', { class: 'sl-btn sl-textbtn', type: 'button', text: 'Text', 'aria-expanded': 'false',
+      title: 'Fonts and sizes of these slides (titles, text, captions, tables, footer)' });
+    const textBox = el('div', { class: 'sl-textbox', hidden: true });
+    const tooLong = () => {
+      const n = (view.planned || []).filter((p) => p.too_long && p.too_long.length).length;
+      return n ? `${n} slide${n === 1 ? '' : 's'} too long at these sizes (kept at your size): shorten ${n === 1 ? 'it' : 'them'} or choose a smaller size.` : '';
+    };
+    function closeText(focus) {
+      textBox.hidden = true; textBtn.setAttribute('aria-expanded', 'false');
+      if (focus !== false) textBtn.focus({ preventScroll: true });
+    }
+    function openText() {
+      if (!window.RBSlideText) return;
+      const fonts = view.fonts && view.fonts.length ? view.fonts : [];
+      const p = window.RBSlideText.panel({ type: outline.type || {}, fonts, note: tooLong(),
+        onChange: (t) => { if (Object.keys(t).length) outline.type = t; else delete outline.type; changed(false); },
+        onClose: (wasReset) => { if (wasReset) { delete outline.type; changed(true); } closeText(); } });
+      textBox.replaceChildren(p);
+      textBox.hidden = false; textBtn.setAttribute('aria-expanded', 'true');
+      const first = p.querySelector('select'); if (first) first.focus({ preventScroll: true });
+    }
+    textBtn.addEventListener('click', () => { if (textBox.hidden) openText(); else closeText(); });
     let gallery = first.gallery || [];
-    const file = el('input', { type: 'file', accept: '.pptx,application/vnd.openxmlformats-officedocument.presentationml.presentation', hidden: true });
+    const file = el('input', { type: 'file', accept: '.pptx,.potx,application/vnd.openxmlformats-officedocument.presentationml.presentation,application/vnd.openxmlformats-officedocument.presentationml.template', hidden: true });
     // open: in PowerPoint itself when this computer has it (never the default app, often Keynote), else presented
     // here in the browser, slide by slide, drawn the same way as the file
     const openBtn = el('button', { class: 'sl-btn', type: 'button', text: first.powerpoint === false ? 'Present' : 'Open in PowerPoint',
@@ -686,7 +724,8 @@
             return r && r.height > 0 ? +(r.width / r.height).toFixed(3) : null; });
           const d = await api('POST', '/api/slides/preview', { outline, template: outline.template || '', figures: figs().length, aspects });
           if (mine !== seq) return;
-          view = { theme: d.theme, planned: d.planned || [], prims: d.prims || [] };
+          view = { theme: d.theme, planned: d.planned || [], prims: d.prims || [], type: d.type || {}, fonts: d.fonts || [] };
+          if (!textBox.hidden && textBox.firstChild && textBox.firstChild.setStatus) textBox.firstChild.setStatus(tooLong());
           slideLook = view.theme && view.theme.mode === 'theme' ? (view.theme.theme || null) : null;
           for (const v of figs()) themedFigure(v, () => { if (mine === seq) refresh(0); });  // planned again with its shape
           gallery = d.gallery || gallery;
@@ -701,6 +740,8 @@
     }
     function numLabel(p, j) {
       const n = el('span', { class: 'sl-num', text: String(j + 1) });
+      if (p.too_long && p.too_long.length) n.append(el('b', { class: 'sl-long', text: ' · too long at your text size',
+        title: 'The text doesn\u2019t fit at the size you chose (it is kept at that size): shorten it, split the slide, or choose a smaller size under Text' }));
       if (p.src == null && AUTO[p.layout]) n.append(el('i', { text: ` · added: ${AUTO[p.layout]}` }));
       else if (p.auto && p.src != null) n.append(el('i', { text: p.auto === 'two-column' ? ' · as two columns' : p.auto === 'stat' ? ' · as a big number' : p.auto === 'process' ? ' · as a process' : p.auto === 'table' ? ' · as a table' : '' }));
       return n;
@@ -1143,7 +1184,7 @@
     revGo.addEventListener('click', revise);
     revIn.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); revise(); } if (e.key === 'Escape') { e.stopPropagation(); rev.hidden = true; } });
 
-    bx.append(el('div', { class: 'sl-bar' }, count, look, file, el('span', { class: 'sl-sp' }), revBtn, openBtn, dl), gal, styleBox, rev, strip, big, editor, msg);
+    bx.append(el('div', { class: 'sl-bar' }, count, look, textBtn, file, el('span', { class: 'sl-sp' }), revBtn, openBtn, dl), gal, styleBox, textBox, rev, strip, big, editor, msg);
     paintStrip();
     if (sel >= 0) { paintBig(); paintEditor(); }
     fillTemplates(false);
@@ -1163,8 +1204,87 @@
     return bx;
   }
 
+  // ---------------------------------------------------------------- Settings > Creations > Slide template
+  /** Your PowerPoint templates: add one (.pptx or .potx), see its title slide, make it the default, rename it, remove
+   *  it. The default template is what every new deck uses, whatever the Style preset says (app/slides.py resolve). */
+  function templatesSection(sayIt) {
+    injectCSS();
+    const say = (t, bad) => { if (sayIt) sayIt(t, bad); };
+    const ask = async (title, body, yes) => { const R = window.__rb || {}; return R.confirmDialog ? R.confirmDialog(title, body, yes) : window.confirm(title); };
+    const file = el('input', { type: 'file', accept: '.pptx,.potx,application/vnd.openxmlformats-officedocument.presentationml.presentation,application/vnd.openxmlformats-officedocument.presentationml.template', hidden: true, 'aria-label': 'Choose a PowerPoint template' });
+    const add = el('button', { class: 'btn', type: 'button', text: 'Add a template (.pptx or .potx)…', onclick: () => file.click() });
+    const list = el('div', { class: 'sl-tpl-list', role: 'radiogroup', 'aria-label': 'The look of new slide decks' });
+    const sec = el('section', { class: 'ls-sec', id: 'ls-slide-template' },
+      el('div', { class: 'ls-h', text: 'Slide template' }),
+      el('p', { class: 'ls-p', text: 'Use your own PowerPoint template for decks: its colours, fonts, logo and layouts. A default template is used for every new deck instead of the built-in theme your Style would choose (Look under a deck still switches that one). Decks are made when you pick Slides in Make, or start a question with /slides.' }),
+      list, el('div', { class: 'ls-row' }, add), file);
+    const SAMPLE = { title: 'Your talk title', slides: [{ layout: 'title', title: 'Your talk title', subtitle: 'Your name, the date' }] };
+    async function preview(tid) {
+      const box = el('div', { class: 'sl-tpl-pv' });
+      try {
+        const d = await api('POST', '/api/slides/preview', { outline: SAMPLE, template: tid || '' });
+        const view = { theme: d.theme, planned: d.planned || [], prims: d.prims || [] };
+        if (view.planned[0]) box.append(drawSlide(view.planned[0], view, 0, []));
+      } catch { box.append(el('span', { class: 'sl-tpl-err', text: 'No preview' })); }
+      return box;
+    }
+    async function paint() {
+      let d;
+      try { d = await templates(true); } catch (e) { say(e.message, true); return; }
+      const cur = d.default || '';
+      const card = (tid, name, about, tools) => {
+        const pick = el('button', { type: 'button', role: 'radio', class: 'sl-tpl-pick', 'aria-checked': String(tid === cur),
+          'aria-label': `${name}: ${about}`, onclick: async () => {
+            try { await api('PUT', '/api/slides/templates/default', { id: tid }); say(tid ? `New decks use “${name}”` : 'New decks use the built-in theme your Style chooses'); paint(); }
+            catch (e) { say(e.message, true); }
+          } });
+        const row = el('div', { class: 'sl-tpl' + (tid === cur ? ' on' : ''), 'data-id': tid || '' },
+          pick, el('div', { class: 'sl-tpl-txt' }, el('b', { text: name }), el('small', { text: about })), tools || null);
+        preview(tid || '@auto').then((pv) => pick.append(pv));
+        return row;
+      };
+      const rows = [card('', 'Built-in, chosen by your Style', 'The app picks a clean theme that fits your Style and the kind of talk')];
+      for (const t of d.templates || []) {
+        const ren = el('button', { class: 'sl-btn', type: 'button', text: 'Rename', 'aria-label': `Rename ${t.name}`, onclick: () => {
+          const inp = el('input', { type: 'text', value: t.name, 'aria-label': 'Template name', maxlength: '80' });
+          const save = async () => {
+            const v = inp.value.trim();
+            if (!v || v === t.name) { paint(); return; }
+            try { await api('PUT', `/api/slides/templates/${encodeURIComponent(t.id)}/name`, { name: v }); say(`Renamed to “${v}”`); } catch (e) { say(e.message, true); }
+            paint();
+          };
+          inp.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); save(); } else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); paint(); } });
+          inp.addEventListener('blur', save);
+          ren.replaceWith(inp); inp.focus(); inp.select();
+        } });
+        const del = el('button', { class: 'sl-btn', type: 'button', text: 'Remove', 'aria-label': `Remove ${t.name}`, onclick: async () => {
+          if (!(await ask(`Remove the template “${t.name}”?`, 'Decks already made keep their look in their .pptx files. New decks use the built-in theme if this was your default.', 'Remove'))) return;
+          try { await api('DELETE', `/api/slides/templates/${encodeURIComponent(t.id)}`); say(`Removed “${t.name}”`); } catch (e) { say(e.message, true); }
+          paint();
+        } });
+        rows.push(card(t.id, t.name, t.id === cur ? 'Your default for new decks' : 'Your PowerPoint template', el('div', { class: 'sl-tpl-tools' }, ren, del)));
+      }
+      list.replaceChildren(...rows);
+    }
+    file.addEventListener('change', async () => {
+      const f = file.files && file.files[0];
+      file.value = '';
+      if (!f) return;
+      say('Adding the template…');
+      try {
+        const fd = new FormData(); fd.append('file', f, f.name);
+        const t = await api('POST', '/api/slides/templates', fd);
+        await api('PUT', '/api/slides/templates/default', { id: t.id });  // added here to be used: it becomes the default
+        say(`Added “${t.name}”: new decks use it`);
+      } catch (e) { say(e.message, true); }
+      paint();
+    });
+    paint();
+    return sec;
+  }
+
   B().register('slides', { label: 'set of slides', draw });
   // drawn from elsewhere (the PDF viewer, the presentation view): the slides' styles come with them
   window.RBSlides = { drawSlide: (...a) => { injectCSS(); return drawSlide(...a); },
-    drawPrims: (...a) => { injectCSS(); return drawPrims(...a); }, textToItems, itemsToText };
+    drawPrims: (...a) => { injectCSS(); return drawPrims(...a); }, textToItems, itemsToText, templatesSection };
 })();

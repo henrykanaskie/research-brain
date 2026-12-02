@@ -63,6 +63,11 @@ def _clean(m: dict) -> dict | None:
     if isinstance(m.get("sources"), list):  # just what the answer cited: ids and titles, not the passages
         out["sources"] = [{"id": str(s.get("id", ""))[:200], "title": str(s.get("title", ""))[:300]}
                           for s in m["sources"][:12] if isinstance(s, dict) and s.get("id")]
+    if isinstance(m.get("views"), list):  # pages and figures shown to the AI (app/pdfvision.py), for the footer
+        out["views"] = [{"paper": str(v.get("paper", ""))[:200], "title": str(v.get("title", ""))[:300],
+                         "page": int(v.get("page") or 0), "label": str(v.get("label", ""))[:40], "crop": bool(v.get("crop")),
+                         **({"text": True} if v.get("text") else {})}
+                        for v in m["views"][:8] if isinstance(v, dict) and v.get("paper") and str(v.get("page", "")).isdigit()]
     if isinstance(m.get("sel"), dict):
         out["sel"] = {"page": m["sel"].get("page"), "text": str(m["sel"].get("text", ""))[:500]}
     if isinstance(m.get("novelty"), str) and re.fullmatch(r"[0-9a-f]{6,40}", m["novelty"]):  # a novelty check's run (app/novelty.py)

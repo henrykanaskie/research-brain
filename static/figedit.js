@@ -306,6 +306,7 @@
     if (st.icons === false) t.icons = false;
     if (st.radius != null) t.radius = st.radius;
     if (st.emph) t.emph = st.emph;
+    if (st.anatomy) t.sci = st.anatomy;  // the look's diagram anatomy (static/looks.js, static/figures.js SCI)
     return t;
   }
   /** The style a figure is drawn with: its look's base (static/looks.js, the default or the one kept in it) with
@@ -530,7 +531,7 @@
     if (st.colors && Array.isArray(d.groups)) for (const g of d.groups) {
       if (!isObj(g)) continue;
       const c = colourFor(st, String(g.label != null ? g.label : g.id)) || st.colors[String(g.id)];
-      if (c) g.color = c;
+      if (c) { g.color = c; g._userColor = true; }  // chosen here: kept even in a look that draws groups in grey
     }
     return d;
   }
@@ -550,15 +551,30 @@
     return s;
   }
   /** A mermaid block with the style as an init directive (fonts, colours, spacing, curves) and its direction. */
-  function mermaidSource(code, st) {
+  function mermaidSource(code, st, opts = {}) {
     const tv = {}, cfg = { theme: 'base', themeVariables: tv, flowchart: {} };
+    if (st.anatomy) {
+      // the scientific anatomy (static/figures.js SCI): white boxes with one thin dark outline, square corners,
+      // straight connectors, plain edge labels, no tints; light or dark as drawn
+      const dk = !!opts.dark, line = dk ? '#C9CDD0' : '#2B2F33', box = dk ? '#1E2429' : '#FFFFFF', band = dk ? '#232A30' : '#F3F4F2';
+      Object.assign(tv, { primaryColor: box, mainBkg: box, secondaryColor: box, tertiaryColor: box, primaryBorderColor: line, nodeBorder: line,
+        lineColor: line, clusterBkg: st.anatomy === 'paper' ? box : band, clusterBorder: st.anatomy === 'paper' ? (dk ? '#6B7177' : '#9A9FA4') : band,
+        edgeLabelBackground: box, actorBkg: box, actorBorder: line, signalColor: line, noteBkgColor: band, noteBorderColor: line,
+        fontFamily: 'Helvetica Neue, Helvetica, Arial, sans-serif' });
+      cfg.flowchart.curve = 'linear';
+      cfg.themeCSS = '.node rect,.node polygon,.node circle,.node path,rect.actor,.note,.cluster rect{stroke-width:1px!important}'
+        + '.node rect,.cluster rect,rect.actor,.note{rx:0!important;ry:0!important}'
+        + '.edgePath .path,.flowchart-link,.messageLine0,.messageLine1{stroke-width:1px!important}'
+        + (st.anatomy === 'paper' ? '.cluster rect{stroke-dasharray:4 3}' : '')
+        + 'svg *{filter:none!important}';
+    }
     const font = fontCss(st);
     if (font) { tv.fontFamily = font; cfg.fontFamily = font; }
     if (st.fk) tv.fontSize = Math.round(14 * st.fk) + 'px';
     const cat = st.palette || (st.colors && st.colors['*']) ? paletteOf(st, { cat: [] }) : null;
     if (cat && cat.length) {
       const c = cat[0], [r, g, b] = rgb(c), tint = '#' + [r, g, b].map((v) => Math.round(v * 0.14 + 255 * 0.86).toString(16).padStart(2, '0')).join('');
-      Object.assign(tv, { primaryColor: tint, mainBkg: tint, primaryBorderColor: c, nodeBorder: c });
+      if (!st.anatomy) Object.assign(tv, { primaryColor: tint, mainBkg: tint, primaryBorderColor: c, nodeBorder: c });
       cat.slice(0, 12).forEach((x, i) => { tv['pie' + (i + 1)] = x; });
     }
     if (st.ink) Object.assign(tv, { primaryTextColor: st.ink, textColor: st.ink, lineColor: st.ink, titleColor: st.ink });

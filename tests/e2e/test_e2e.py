@@ -725,27 +725,31 @@ def test_general_chat_web_switch_attachments_and_the_one_time_warning(ctx, serve
     expect(page.locator("#chat .chat-title")).to_have_text("Ask anything")
     expect(page.locator(".chat-modes button[data-mode=general]")).to_have_class(re.compile(r"\bon\b"))
     expect(page.locator("#cs-web")).to_be_disabled()  # web search is off in Settings
+    expect(page.locator("#btn-chat-web")).to_have_attribute("title", re.compile("Settings"))  # the globe says where
     page.fill("#chat-input", "What is a Debye length?")
     page.click("#btn-chat-send")
     expect(page.locator("#chat .msg.assistant").last).to_contain_text("fake Claude", timeout=20_000)
     page.wait_for_function("!window.__rb.S.chatBusy")  # modes don't switch mid-answer
     # allowed in Settings: the switch works
     api(server, "PUT", "/api/privacy/settings", {"web_search": True})
-    page.locator(".chat-modes button[data-mode=library]").click()
-    page.locator(".chat-modes button[data-mode=general]").click()
+    for m in ("library", "general"):  # the scope chip's menu by the question box (static/chatscope.js)
+        page.locator("#btn-chat-scope").click()
+        page.locator(f".cmp-scope-menu .chat-modes button[data-mode={m}]").click()
     expect(page.locator("#cs-web")).to_be_enabled()
     expect(page.locator("#chat .msg.user")).to_contain_text("Debye length")  # the General conversation is kept
-    page.check("#cs-web")
+    page.locator("#btn-chat-web").click()  # the globe in the question box
+    expect(page.locator("#btn-chat-web")).to_have_attribute("aria-pressed", "true")
     page.fill("#chat-input", "Recent reviews on sheaths?")
     page.click("#btn-chat-send")
     expect(page.locator("#chat .msg.assistant").last).to_contain_text("fake Claude", timeout=20_000)
     page.wait_for_function("!window.__rb.S.chatBusy")
     # attach a published paper
-    page.click("#cs-attach")
+    page.locator("#btn-chat-image").click()  # in General the paperclip asks: images, or papers and notes
+    page.locator(".cmp-attach-menu").get_by_role("menuitem", name="Add papers or notes").click()
     page.fill(".ca-sheet .ca-q", "sheath")
     page.locator(".ca-sheet .ca-row", has_text="Sheath formation").click()
     page.click(".ca-sheet button:has-text('Done')")
-    expect(page.locator("#cs-chips .cs-chip")).to_have_count(1)
+    expect(page.locator(".cmp-context .cs-chip")).to_have_count(1)
     expect(page.locator("#chat-general .cs-note")).to_contain_text("item you attached")
     # web + a published paper: no warning
     expect(page.locator("#cs-web")).to_be_checked()
@@ -755,7 +759,8 @@ def test_general_chat_web_switch_attachments_and_the_one_time_warning(ctx, serve
     page.wait_for_function("!window.__rb.S.chatBusy")
     expect(page.locator("#modal")).to_be_hidden()
     # web + your own note: asks once, then answers
-    page.click("#cs-attach")
+    page.locator("#btn-chat-image").click()  # in General the paperclip asks: images, or papers and notes
+    page.locator(".cmp-attach-menu").get_by_role("menuitem", name="Add papers or notes").click()
     page.fill(".ca-sheet .ca-q", "presheath")
     page.locator(".ca-sheet .ca-row", has_text="My presheath idea").click()
     page.click(".ca-sheet button:has-text('Done')")

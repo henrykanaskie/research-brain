@@ -48,7 +48,7 @@ MAX_LIVE = int(os.environ.get("RB_LIVE_CHAT_MAX", "3"))
 SEP = "\n\n---\n"
 # parts sent whenever they change, even on a conversational follow-up: where the reader is and what they mean
 ALWAYS = ("THE STUDENT SELECTED", "THE PAGE THEY ARE READING", "The student is reading", "WHAT YOU REMEMBER",
-          "ATTACHED", "FOCUS PAPER")
+          "ATTACHED", "FOCUS PAPER", "THE STUDENT'S LIBRARY")
 ITEM = "\n\n### "
 
 

@@ -113,7 +113,7 @@
         el('div', { class: 'up-meter', role: 'img', 'aria-label': `${p}% of the ${w.label.toLowerCase()} used` }, fill),
         el('div', { class: 'up-win-meta', text: when, title: w.source || '' }),
         w.share != null ? el('div', { class: 'up-win-meta', text: `Research brain: about ${pctOf(w.share)}% · other use of your plan: ${pctOf(Math.max(0, w.used - w.share))}%`,
-          title: 'Your plan is shared with everything else on your Claude account (Claude Code, claude.ai, other apps). Research brain counts only what it sent and received; the rest is other use. An estimate.' }) : null));
+          title: 'Your plan is shared with everything else on your Claude account (Claude Code, claude.ai, other apps). Research brain counts only its own input and output; the rest is other use. An estimate.' }) : null));
     }
     if (a.spend) {
       out.push(el('div', { class: 'up-win' }, el('div', { class: 'up-win-top' }, el('span', { text: 'Spent' }),
@@ -152,16 +152,16 @@
     if (!data) { pop.append(el('p', { class: 'up-p', text: err ? `Couldn’t load AI usage: ${err}` : 'Loading…' })); return; }
     const u = data.usage || {}, t = u.today || {};
     pop.append(el('div', { class: 'up-sec', text: 'What research brain sent today' }),
-      el('div', { class: 'up-stats' }, stat('sent', t.tokens), stat('received', t.received, 'rcv'), stat('total', t.total),
+      el('div', { class: 'up-stats' }, stat('input', t.tokens), stat('output', t.received, 'rcv'), stat('total', t.total),
         stat(t.requests === 1 ? 'request' : 'requests', t.requests)));
-    // the last 7 days, stacked: sent below, received on top
+    // the last 7 days, stacked: input below, output on top
     const days = u.by_day || [];
     const max = Math.max(1, ...days.map((d) => (d.tokens || 0) + (d.received || 0)));
     const chart = el('div', { class: 'up-chart', role: 'img',
-      'aria-label': `Last 7 days: about ${fmt(u.tokens)} tokens sent and ${fmt(u.received)} received` });
+      'aria-label': `Last 7 days: about ${fmt(u.tokens)} input tokens and ${fmt(u.received)} output` });
     for (const d of days) {
       const sent = d.tokens || 0, got = d.received || 0, all = sent + got;
-      const col = el('div', { class: 'up-col', title: `${new Date(d.day + 'T12:00:00').toLocaleDateString(undefined, { weekday: 'long', month: 'short', day: 'numeric' })}: about ${fmt(sent)} sent, ${fmt(got)} received` });
+      const col = el('div', { class: 'up-col', title: `${new Date(d.day + 'T12:00:00').toLocaleDateString(undefined, { weekday: 'long', month: 'short', day: 'numeric' })}: about ${fmt(sent)} input, ${fmt(got)} output` });
       const stack = el('div', { class: 'up-stack' + (all ? '' : ' zero') });
       stack.style.height = all ? `${Math.max(4, Math.round((all / max) * 100))}%` : '1px';
       if (got) { const b = el('div', { class: 'up-bar rcv' }); b.style.flexGrow = String(got); stack.append(b); }
@@ -170,13 +170,13 @@
       chart.append(col);
     }
     pop.append(el('div', { class: 'up-sec' }, 'Last 7 days', el('span', { class: 'up-key' },
-      el('span', { class: 'k' }), 'Sent', el('span', { class: 'k rcv' }), 'Received')), chart,
-      el('div', { class: 'up-sum', text: `About ${fmt(u.tokens)} sent and ${fmt(u.received)} received in ${u.requests || 0} request${u.requests === 1 ? '' : 's'}` }));
+      el('span', { class: 'k' }), 'Input', el('span', { class: 'k rcv' }), 'Output')), chart,
+      el('div', { class: 'up-sum', text: `About ${fmt(u.tokens)} input and ${fmt(u.received)} output in ${u.requests || 0} request${u.requests === 1 ? '' : 's'}` }));
     const top = (u.by_purpose || []).filter((p) => (p.tokens || 0) + (p.received || 0) > 0).slice(0, 4);
     if (top.length) {
       pop.append(el('div', { class: 'up-sec', text: 'Most used' }), el('ul', { class: 'up-list' }, top.map((p) =>
         el('li', {}, el('span', { class: 'nm', text: PURPOSE[p.purpose] || p.purpose }),
-          el('span', { class: 'v', text: `${fmt(p.tokens)} sent · ${fmt(p.received)} received` })))));
+          el('span', { class: 'v', text: `${fmt(p.tokens)} input · ${fmt(p.received)} output` })))));
     }
     const S = window.__rbSettings;
     pop.append(el('div', { class: 'up-level' }, el('span', { text: `Level: ${LEVEL[data.level] || data.level || '—'}` }),
@@ -221,7 +221,7 @@
   if (C && C.register) {
     C.register({ id: 'ai.usage', title: 'Show AI usage', group: 'General',
       description: 'What research brain sent to your agent and what it wrote back, today and this week.',
-      aliases: ['tokens', 'usage', 'limits', 'plan', 'sent', 'received'], run: () => open() });
+      aliases: ['tokens', 'usage', 'limits', 'plan', 'input', 'output', 'sent', 'received'], run: () => open() });
   }
   window.__rbUsage = { open, close, refresh: () => { loadPlan(); return load(); } };
 })();

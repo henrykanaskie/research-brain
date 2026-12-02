@@ -123,6 +123,12 @@ MAKE_IT = re.compile(r"\b(as an? (?:diagram|figure|chart|flow|picture|plot|graph
                      r"plot|graph)|visually|draw|sketch|depict|diagram (?:the|it|this|that|how|our|my))\b", re.I)
 
 
+# A diagram asked for in words: the thing named, or a wish to see it drawn
+DIAGRAM_ASKED = re.compile(r"\b(diagram|flow ?chart|flow diagram|schematic|block diagram|mind ?map|concept map|"
+                           r"state machine|decision tree|org chart|as a flow|draw|sketch|depict|as a picture|visually|"
+                           r"visuali[sz]e|illustrat(?:e|ion)|show|lay (?:it )?out|layout of|map (?:it )?out)", re.I)
+
+
 def _asks(q: str) -> bool:
     """A request to make something, not a question about something: any sentence that isn't phrased as a question
     counts ("Draft slides...", "Bootstrap a 95% interval...", "I'd love to drag..."), and a question counts when it
@@ -174,6 +180,14 @@ def detect(question: str) -> dict | None:
         return None
     # two formats nearly as good: say both, let the model choose (better than forcing the wrong one)
     alt = second if sc[second] >= max(3, 0.75 * sc[top]) else None
+    if top == "diagram" and not DIAGRAM_ASKED.search(q):
+        # "the steps of the protocol", "how the pipeline works": a diagram only when one is asked for (or picked in
+        # Make); otherwise the model decides, and is told to draw one only when the structure really needs it
+        if alt and alt != "slides" and sc[alt] >= 3:
+            return {"kind": alt, "subject": subject(q), "alt": None}
+        return None
+    if alt == "diagram" and not DIAGRAM_ASKED.search(q):
+        alt = None
     return {"kind": top, "subject": subject(q), "alt": alt}
 
 
@@ -236,6 +250,33 @@ MAKE_ALIASES = {"chart": "chart", "plot": "chart", "graph": "chart", "diagram": 
 def make_kind(make: str | None) -> str:
     """The format the user picked ("" for none or an unknown name: a normal answer)."""
     return MAKE_ALIASES.get(str(make or "").strip().lower().lstrip("/"), "")
+
+
+# Asking outright for a slide counts as picking Slides: "make this chart into a slide", "turn the results into slides",
+# "make me a slide of the table", "a slide showing the yields", "/slides". A deck mentioned in passing ("for my talk",
+# "I'm giving a presentation on X") is not: that is context, and the answer stays ordinary (SLIDES_NOT_PICKED).
+_SLIDE_WORD = r"(?:a |an |one |its own |a single |some |two |three |a few |several |\d+ )?(?:slides?|(?:slide )?deck|powerpoint(?: slides?| deck)?|ppt(?: slides?)?|pptx)"
+SLIDES_ASKED = re.compile(
+    r"^\s*/slides?\b"
+    r"|\b(?:make|turn|put|convert|build|change|transform|move|reformat|format|lay)\b[^.?!\n]{0,80}?\b(?:into|onto|on|to|as|in)\s+" + _SLIDE_WORD + r"\b"
+    r"|\b(?:make|build|create|draft|give|prepare|write|do|need|want)\s+(?:me\s+|us\s+)?" + _SLIDE_WORD + r"\s+(?:of|from|about|on|for|with|showing|that shows|summari[sz]ing|out of)\b"
+    r"|^\s*(?:(?:can|could|would) you\s+|please\s+)?(?:a|one|another)\s+slides?\s+(?:of|with|showing|for|about|on)\b"
+    r"|\b(?:make|turn)\s+(?:this|that|these|those|it|them|the|your|my|both)\b[^.?!\n]{0,60}?\s(?:a|an|one|its own|a single|their own)\s+(?:slides?|(?:slide )?deck)\b"
+    r"|\bslide-?ify\b", re.I)
+# "this chart", "that table", "your last answer", "the results above": earlier content, to be reused, not re-derived
+REFERS_BACK = re.compile(r"\b(this|that|these|those|it|them|both|above|earlier|previous|last|your (?:answer|summary|explanation|"
+                         r"chart|table|figure|diagram|plot|results?|points?)|the (?:chart|table|figure|diagram|plot|graph|results?|"
+                         r"summary|answer|explanation|points?|findings?|comparison|list))\b", re.I)
+SLIDES_REUSE = ("\n\n(Note from the app: the user wants content from earlier in this conversation made into slides. Reuse it "
+                "as it is, do not re-derive it: copy the ```chart, ```diagram or other figure blocks it refers to unchanged "
+                "into your answer before the ```slides block and refer to them by number; put tables in a table slide "
+                "with the same rows.)")
+
+
+def slides_asked(question: str) -> bool:
+    """The question asks outright for a slide or slides (it then counts as picking Slides in the Make menu)."""
+    q = " ".join(str(question or "").split())
+    return bool(q) and len(q) <= 600 and bool(SLIDES_ASKED.search(q))
 
 
 SLIDES_NOT_PICKED = ("\n\n(Note from the app: the user did not pick Slides in the Make menu, so do not write a ```slides "

@@ -236,7 +236,9 @@ DIAGRAM_EXAMPLE = (
     ' {"from": "ok", "to": "d", "label": "no: refilter", "style": "dashed"}]}')
 register(
     "diagram",
-    "For a flowchart, pipeline, method, mechanism, cycle or architecture (steps, decisions, groups, loops).",
+    "Only when the user asks for a diagram (or picks Diagram), or when the answer is a structure prose can't make "
+    "clear: many connected parts with branches, loops or groups. Not for a simple list of steps, not as decoration, "
+    "and not in an answer that explains it well in words.",
     "Write JSON: \"nodes\" [{\"id\", \"label\", optional \"sub\", \"group\"}], \"edges\" [{\"from\", \"to\", optional "
     "\"label\", \"style\": \"dashed\"}], optional \"groups\" [{\"id\", \"label\"}]. The app lays it out and styles it. "
     "Use this, not a mermaid flowchart.",

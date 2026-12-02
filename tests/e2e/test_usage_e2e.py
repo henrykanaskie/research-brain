@@ -14,7 +14,7 @@ pytest.importorskip("playwright.sync_api")
 from playwright.sync_api import expect  # noqa: E402
 
 
-def test_usage_popover_shows_sent_and_received(ctx, server):
+def test_usage_popover_shows_input_and_output(ctx, server):
     req = urllib.request.Request(server["base"] + "/api/notes", method="POST", headers={"Content-Type": "application/json"},
                                  data=json.dumps({"type": "note", "title": "Hall thrusters", "body": "Breathing mode."}).encode())
     urllib.request.urlopen(req, timeout=30).close()
@@ -37,8 +37,8 @@ def test_usage_popover_shows_sent_and_received(ctx, server):
     pop = page.locator("#usage-pop")
     expect(pop).to_be_visible()
     expect(pop.locator(".up-stat").first).not_to_contain_text("Loading")
-    sent = pop.locator(".up-stat", has_text="sent").locator(".up-n")
-    got = pop.locator(".up-stat", has_text="received").locator(".up-n")
+    sent = pop.locator(".up-stat", has_text="input").locator(".up-n")
+    got = pop.locator(".up-stat", has_text="output").locator(".up-n")
     expect(sent).not_to_have_text("0")
     expect(got).not_to_have_text("0")
     expect(pop.locator(".up-col")).to_have_count(7)
@@ -52,4 +52,4 @@ def test_usage_popover_shows_sent_and_received(ctx, server):
     pop.get_by_role("button", name="Change in Settings").click()
     expect(pop).to_be_hidden()
     expect(page.locator("#ls-ai-usage")).to_be_visible()
-    expect(page.locator(".ls-usage-sum")).to_contain_text("received")
+    expect(page.locator(".ls-usage-sum")).to_contain_text("output")
