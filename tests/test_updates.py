@@ -410,6 +410,8 @@ def test_start_install_marks_it_running_reports_once_and_reopens_the_window(upd,
     upd.start_install(info, port=8765, pids=[123])
     job = json.loads((d / "job.json").read_text(encoding="utf-8"))
     assert 4321 in job["pids"] and job["open"][-4:] == ["app.cli", "open", "--port", "8765"] and (d / "update_run.py").is_file()
+    # where the window is (its update window stands in its place, the new one opens there), and its icon, kept apart
+    assert job["window"] == str(upd.paths.user_data_dir() / "window.json") and Path(job["icon"]).is_file()
 
 
 def test_update_api_from_a_checkout(client):
@@ -419,6 +421,68 @@ def test_update_api_from_a_checkout(client):
     assert d["current"] and d["can_install"] is False and "git pull" in d["reason"] and d["system"]
     assert client.post("/api/update/install", json={}).status_code == 409
     assert client.post("/api/update/ack", json={}).json() == {"ok": True}
+    st = client.get("/api/update/state").json()  # what the page polls while it updates: asks nobody
+    assert st == {"current": d["current"], "installing": False, "result": None}
+
+
+def test_research_brain_ends_soon_after_its_server_has_stopped_not_for_what_else_runs_from_its_folder(tmp_path, monkeypatch):
+    """Once research brain's own processes have ended, a program still running from the folder being replaced (an AI
+    agent's tools server) is ended after a few seconds, not after the 25 s research brain itself is given: on Windows that
+    was half a minute with no window on the screen."""
+    import subprocess
+    import time
+    import app.update_run as ur
+    own = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(1)"])
+    stray = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(300)"])
+    import threading
+    threading.Thread(target=own.wait, daemon=True).start()
+    monkeypatch.setattr(ur, "run_from", lambda folder: [stray.pid] if stray.poll() is None else [])
+    said, seen = [], []
+    try:
+        t0 = time.monotonic()
+        ur.stop_all({"pids": [own.pid], "folder": "x"}, said.append, patience=25, strays=1, each=seen.append)
+        took = time.monotonic() - t0
+        assert took < 8, took
+        assert stray.wait(10) != 0 and any("ending what still runs from its folder" in x for x in said), said
+        assert seen and seen[0] == [own.pid] and [] in seen  # told when research brain's window has gone
+    finally:
+        own.kill()
+        stray.kill()
+
+
+def test_the_new_window_opens_where_the_old_one_was(tmp_path):
+    """Windows: where the window was (window.json, kept by app/winwindow.py) goes to the window opened after the update
+    (RB_WINDOW_PLACE); without a window there's no update window of its own."""
+    import types
+    import app.update_run as ur
+    from app import winwindow
+    from app import winshell
+    assert ur.SPLASH_TITLE == winwindow.SPLASH_TITLE and ur.APP_TITLE == winwindow.APP_NAME and ur.APP_ID == winshell.APP_ID
+    win = tmp_path / "window.json"
+    job = {"window": str(win), "open": ["x"], "to": "9.0.0"}
+    assert ur.window_place(job) is None
+    win.write_text(json.dumps({"pid": 1, "port": 8765, "place": None}))
+    assert ur.window_place(job) is None
+    place = {"x": -1700, "y": 40, "w": 1200, "h": 800, "max": False}
+    win.write_text(json.dumps({"pid": 1, "port": 8765, "place": place}))
+    assert ur.window_place(job) == place
+    if os.name != "nt":
+        assert ur.Splash.open(job, print) is None  # the Mac's window stays open
+    assert ur.Splash.open({**job, "open": None}, print) is None
+    # the window opened after the update is told the place
+    out = tmp_path / "env.txt"
+    job = {"open": [sys.executable, "-c", f"import os; open({str(out)!r}, 'w').write(os.environ.get('RB_WINDOW_PLACE', '-'))"],
+           "serve": None, "applog": str(tmp_path / "app.log"), "home": str(tmp_path)}
+    splash = types.SimpleNamespace(place=place, let_window_forward=lambda: None, close=lambda wait=0: None)
+    ur.start(job, print, splash).wait(30)
+    assert json.loads(out.read_text()) == place
+    ur.start(job, print, None).wait(30)
+    assert out.read_text() == "-"
+    # and it takes it only when it's a real window's place
+    assert winwindow._place_ok(place) == place
+    assert winwindow._place_ok({**place, "max": 1}) == {**place, "max": True}
+    for bad in (None, [], {"x": 1}, {**place, "w": 10}, {**place, "h": "tall"}, {**place, "x": 10**6}):
+        assert winwindow._place_ok(bad) is None, bad
 
 
 @pytest.mark.skipif(os.name == "nt", reason="a stand-in uv in sh")
@@ -461,3 +525,26 @@ def test_pipx_quotes_a_constraints_path_with_a_space(upd, tmp_path):
     if sys.version_info >= (3, 12):
         args = cmd[cmd.index("--pip-args") + 1]
         assert shlex.split(args) == ["-c", str(lab / "constraints.txt")]  # how pipx splits --pip-args
+
+
+def test_the_mac_window_leaves_the_page_to_reload_itself_after_an_update():
+    """After an update the Mac window doesn't reload the page under the one that asked for it (that reloads itself once the
+    new version answers: two reloads in a row, or one in the middle of "Updated to X"); it reloads one that can't."""
+    from app import macwindow
+
+    class Win:
+        def __init__(self, says):
+            self.says = says
+
+        def evaluate_js(self, script):
+            assert "__rbUpdating" in script and "rb-stopped" in script
+            if self.says == "hangs":
+                import time
+                time.sleep(5)
+            return self.says
+    assert macwindow._after_update(Win("waiting"), 2) == "wait"       # static/updates.js is about to reload it
+    assert macwindow._after_update(Win("waiting"), 30) == "reload"    # it never did
+    assert macwindow._after_update(Win("ok"), 2) == "ok"              # it already has, on the new version
+    assert macwindow._after_update(Win("stopped"), 2) == "reload"     # `research-brain update` from a terminal
+    assert macwindow._after_update(Win("other"), 2) == "reload"       # not the app's page
+    assert macwindow._ask_page(Win("hangs"), "window.__rbUpdating; 'rb-stopped'", timeout=0.3) is None

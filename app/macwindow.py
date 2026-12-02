@@ -20,6 +20,7 @@ import json
 import os
 import sys
 import threading
+import time
 import urllib.request
 import webbrowser
 
@@ -65,6 +66,35 @@ def _quit_server(url: str) -> None:
         urllib.request.urlopen(req, timeout=0.5).close()
     except OSError:
         pass
+
+
+def _ask_page(win, script: str, timeout: float = 3.0) -> str | None:
+    """What script says in the window's page (its value as text), or None if it doesn't answer in time."""
+    box: list = []
+
+    def ask():
+        try:
+            box.append(str(win.evaluate_js(script)))
+        except Exception:
+            box.append(None)
+    th = threading.Thread(target=ask, daemon=True)
+    th.start()
+    th.join(timeout)
+    return box[0] if box else None
+
+
+_PAGE_STATE = ("document.getElementById('rb-stopped') ? 'stopped' : window.__rbUpdating ? 'waiting' : "
+               "(window.__rbUpdates ? 'ok' : 'other')")
+
+
+def _after_update(win, since: float) -> str:
+    """Research brain answers again after an update: "wait" while the page that asked for it reloads itself
+    (static/updates.js, a second or so), "reload" when the window has to (the update came from a terminal, and the
+    page says research brain stopped, or it never reloaded), else "ok"."""
+    got = _ask_page(win, _PAGE_STATE)
+    if got == "waiting":
+        return "wait" if since < 20 else "reload"
+    return "reload" if got in ("stopped", "other") else "ok"
 
 
 def _identity() -> None:
@@ -352,6 +382,7 @@ def run(url: str, start) -> int:
     import webview
     from PyObjCTools import AppHelper
 
+    from . import updates
     _identity()
     webview.settings["ALLOW_DOWNLOADS"] = True
     webview.settings["OPEN_EXTERNAL_LINKS_IN_BROWSER"] = True
@@ -417,8 +448,25 @@ def run(url: str, start) -> int:
         win.load_url(url + f"/?app=mac&v={__version__}")
         state["loaded"] = True
         state["ours"] = bool((_status(url, "/api/heartbeat") or {}).get("idle_exit"))
-        misses = 0
+        misses, updated = 0, 0.0
         while not closed.wait(3):  # research brain stopped some other way (`research-brain update`): start
+            if updates.in_progress():  # an update replaces it: the page says what's happening and reloads itself, in this
+                updated, misses = time.monotonic(), 0  # window, once the new version answers (static/updates.js)
+                continue
+            if updated and _status(url, timeout=2) is not None:
+                # back after an update: leave the page to reload itself (a second or so) unless it can't, because the
+                # update came from a terminal (the page says research brain stopped) or it never did
+                got = _after_update(win, time.monotonic() - updated)
+                if got == "wait":
+                    continue
+                updated = 0.0
+                if got == "reload" and not closed.is_set():
+                    win.load_url(url + f"/?app=mac&v={__version__}")
+                    state["ours"] = bool((_status(url, "/api/heartbeat") or {}).get("idle_exit"))
+                continue
+            if updated and time.monotonic() - updated < 60:  # the installer starts the new version itself
+                continue
+            updated = 0.0
             if _status(url, timeout=2) is not None:  # it again and reload; close only if it won't start
                 misses = 0
                 continue

@@ -694,6 +694,16 @@ def try_out(info: dict, how: str) -> None:
         raise UpdateError(f"{info['version']} can't be installed on this computer, so nothing was changed. {last[:300]}")
 
 
+def _keep_icon(d: Path) -> str:
+    """The app's icon, copied where the update can read it while the install replaces the original (its own window)."""
+    try:
+        src = paths.app_root() / "static" / "icons" / "icon.ico"
+        shutil.copyfile(src, d / "icon.ico")
+        return str(d / "icon.ico")
+    except OSError:
+        return ""
+
+
 def start_install(info: dict, *, port: int, pids: list[int]) -> dict:
     """Start the update script on its own (it outlives this process) and mark the update as running. The
     caller then stops research brain. info: from prepare()."""
@@ -727,7 +737,8 @@ def start_install(info: dict, *, port: int, pids: list[int]) -> dict:
                "folder": sys.prefix if sys.prefix != sys.base_prefix else "", "marker": str(_marker()),
                "applog": str(paths.user_data_dir() / "app.log"), "home": str(Path.home()),
                "check": [_console_python(), "-m", f"{__package__ or 'app'}.cli", "--version"],
-               "serve": relaunch_command(port), "open": reopen, "previous": previous_command(how, pins),
+               "serve": relaunch_command(port), "open": reopen, "window": str(_window_file()) if reopen else "",
+               "icon": _keep_icon(d) if reopen else "", "previous": previous_command(how, pins),
                "previous_cwd": pins or None, "previous_unpinned": previous_command(how)}
         paths.write_json_atomic(d / "job.json", job)
         run = d / "update_run.py"

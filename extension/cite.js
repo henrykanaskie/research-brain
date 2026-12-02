@@ -41,7 +41,7 @@ async function citeOpen() {
       : "Enter selects a paper, ⌘/Ctrl+Enter copies.");
   } catch (e) {
     if (e.offline) { st.online = false; $("#offline").hidden = false; }
-    citeHint(`Couldn't load citation styles: ${e.message}`, "err");
+    citeHint(e.offline ? e.message : `Couldn't load citation styles: ${e.message}`, "err");
   }
   if (st.match && st.match.type === "paper" && !CITE.sel.size) CITE.sel.set(st.match.id, { id: st.match.id, title: st.match.title });
   citeSearch();

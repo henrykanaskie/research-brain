@@ -12,6 +12,14 @@
   <script>
     // apply saved theme before first paint
     try { var t = JSON.parse(localStorage.getItem('rb.theme')); if (t === 'light' || t === 'dark') document.documentElement.dataset.theme = t; } catch (e) {}
+    // reloaded by an update (static/updates.js): say so from the first paint, not a half-drawn page, until the app is drawn
+    try {
+      var u = JSON.parse(sessionStorage.getItem('rb.updated'));
+      if (u && Date.now() - u.at < 60000) {
+        document.documentElement.dataset.updating = (u.ok ? 'Updated to ' : 'Back on ') + u.to;
+        setTimeout(function () { delete document.documentElement.dataset.updating; }, 10000);
+      }
+    } catch (e) {}
   </script>
   <!-- tab icon: the PNG for Safari, the SVG (white on a dark browser theme) for the rest; favicon.js follows the app theme -->
   <link rel="icon" type="image/png" sizes="32x32" href="/static/icons/favicon-32.png">
@@ -163,7 +171,7 @@
     <div class="graph-tools">
       <button id="btn-reorganize" class="btn btn-sm" type="button" title="Let your AI regroup papers into regions by what they're about, or into regions you name, and link papers that belong together">Reorganize</button>
       <button id="btn-lines" class="btn btn-sm" type="button" aria-pressed="false" title="Show every connection all the time, without pointing at a paper (Settings › View › Lines)">Show all connections</button>
-      <button id="btn-cleanup" class="btn btn-sm" type="button" title="Tidy the map: dots you dragged and regions you moved go back into place, regions close together, papers evenly spaced in each">Clean up</button>
+      <button id="btn-cleanup" class="btn btn-sm" type="button" title="Tidy the map as you arranged it: dots that overlap step apart, every dot inside its region, nearly lined-up dots in rows and columns, each moving as little as it can">Clean up</button>
       <button id="btn-regions" class="btn btn-sm" title="Focus on one region (or click its name)">Focus</button>
       <button id="btn-zoom-fit" class="btn btn-sm" title="Fit the whole graph in view">Fit</button>
     </div>

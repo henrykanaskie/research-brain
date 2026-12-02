@@ -620,14 +620,23 @@ class Store:
         kids.sort(key=lambda n: (n["page"] if n["page"] is not None else 10**6, n["created"]))
         return kids
 
-    def delete(self, nid: str) -> None:
+    def delete(self, nid: str) -> Path:
+        """Move the note (its children first) to a folder of its own in the library's .trash. Returns that folder."""
         with self.lock:
             for kid in self.children(nid):
                 self.delete(kid["id"])
             note = self.get(nid)
             stamp = dt.datetime.now().strftime("%Y%m%d-%H%M%S")
-            dest = self.trash_dir / f"{nid}-{stamp}"
-            dest.mkdir(parents=True, exist_ok=True)
+            # A folder of its own, even when the same id was deleted earlier in this second (a highlight's id is
+            # reused once it's gone): sharing one, the second file replaced the first, and its Undo had no folder.
+            self.trash_dir.mkdir(parents=True, exist_ok=True)
+            dest, i = self.trash_dir / f"{nid}-{stamp}", 2
+            while True:
+                try:
+                    dest.mkdir()
+                    break
+                except FileExistsError:
+                    dest, i = self.trash_dir / f"{nid}-{stamp}-{i}", i + 1
             src = self.note_path(nid)
             shutil.move(str(src), dest / f"{nid}.md")
             self.layout.forget(nid)
@@ -656,6 +665,7 @@ class Store:
                     o["links"] = [x for x in o["links"] if x != nid]
                     self.save(o)
         self._notify("deleted", nid)
+        return dest
 
     def link(self, a: str, b: str) -> dict:
         if a == b:

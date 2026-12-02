@@ -82,6 +82,39 @@ def test_delete_then_undo_restores_the_same_highlight(env):
         assert c.post("/api/fragments/restore", json={"token": bad}).status_code in (400, 404)
 
 
+def test_the_same_id_deleted_twice_in_one_second_keeps_both_undos(env, monkeypatch):
+    """A deleted highlight's id is free again, so the next highlight can get it. Deleting that one in the same
+    second as the first went to the same trash folder: the second file replaced the first, and the delete returned
+    an empty undo token, so "Restore" in the viewer's "Recently deleted" failed (400) and the highlight stayed
+    gone (tests/e2e/test_highlights_e2e.py, step 9, flaky). Each delete now gets a folder of its own."""
+    import datetime as dt
+    c, server = env
+    store_mod = sys.modules[type(server.store).__module__]
+
+    class Frozen(dt.datetime):  # every delete in this test happens in the same second
+        @classmethod
+        def now(cls, tz=None):
+            return cls(2026, 12, 2, 13, 22, 12, tzinfo=tz)
+    monkeypatch.setattr(store_mod, "dt", type("dt", (), {"datetime": Frozen, "date": dt.date}))
+
+    f1 = _clip(c)
+    c.patch(f"/api/fragments/{f1['id']}", json={"body": "first"})
+    t1 = c.delete(f"/api/fragments/{f1['id']}").json()["restore"]["token"]
+    f2 = _clip(c)
+    assert f2["id"] == f1["id"]  # the freed id is used again
+    c.patch(f"/api/fragments/{f2['id']}", json={"body": "second"})
+    t2 = c.delete(f"/api/fragments/{f2['id']}").json()["restore"]["token"]
+    assert t1 and t2 and t1 != t2
+    r = c.post("/api/fragments/restore", json={"token": t2})
+    assert r.status_code == 201, r.text
+    assert r.json()["body"] == "second"
+    # the first one is still in the trash, whole (restoring it now meets its id in use: refused, not lost)
+    assert (server.store.trash_dir / t1 / f"{f1['id']}.md").read_text(encoding="utf-8").rstrip().endswith("first")
+    assert c.post("/api/fragments/restore", json={"token": t1}).status_code == 409
+    c.delete(f"/api/fragments/{f2['id']}")
+    assert c.post("/api/fragments/restore", json={"token": t1}).json()["body"] == "first"
+
+
 def test_a_note_longer_than_the_limit_is_cut_and_says_so(env):
     c, server = env
     f = _clip(c)
