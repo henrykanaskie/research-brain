@@ -3,7 +3,7 @@
  * the library itself with research_brain's own read-only tools: several searches, opening pages,
  * following citations, consulting memory. Steps stream in as a compact trail above the answer
  * (POST /api/research/stream, see API.md), and the trail folds away once the answer is done.
- * Claude can only read the library here; the notice under the toggle says so.
+ * Claude can only read the library here; the notice in the answer mode's menu says so (static/chatui.js puts it there).
  * Depends on window.__rb from app.js (renderChat calls renderMsg for research messages; sendChat
  * hands over to send() when Research is on).
  */
@@ -26,7 +26,6 @@
   .rs-seg button + button { border-left: 1px solid var(--rule); }
   .rs-seg button[aria-pressed="true"] { background: var(--ink); color: var(--sheet); }
   .rs-seg button:focus-visible { outline: 2px solid var(--ink); outline-offset: -2px; }
-  .rs-fast { display: inline-flex; align-items: center; gap: 6px; font-size: 12.5px; color: var(--ink-2); cursor: pointer; }
   .rs-notice { flex-basis: 100%; font-size: 12px; color: var(--ink-2); line-height: 1.4; }
   .rs-trail { margin: 0 0 10px; font-size: 12.5px; color: var(--ink-2); }
   .rs-trail > summary { cursor: pointer; list-style: none; display: flex; gap: 8px; align-items: baseline; padding: 2px 0; }
@@ -62,10 +61,19 @@
   const bRes = h('button', { type: 'button', text: 'Research', title: `${RB.AIName()} searches your library itself: several searches, opens pages, follows citations`, onclick: () => setMode('research') });
   const bNov = h('button', { type: 'button', text: 'Novelty', title: 'Describe an idea: how many papers already did something like it, and how close they came. You see the searches before anything is sent.', onclick: () => setMode('novelty') });
   seg.append(bQuick, bRes, bNov);
-  const fastBox = h('input', { type: 'checkbox' });
-  fastBox.checked = R.fast;
-  fastBox.addEventListener('change', () => { R.fast = fastBox.checked; LS.set('researchFast', R.fast); });
-  const fast = h('label', { class: 'rs-fast', title: 'Use a faster, lighter model for this research (RB_AGENT_FAST_MODEL, default haiku)' }, fastBox, 'Faster model');
+  // the faster model: a small toggle in the question box's bar (static/chatui.js puts it there), for Research only
+  const fast = h('button', { type: 'button', class: 'btn btn-icon rs-fast', id: 'btn-chat-fast' });
+  fast.innerHTML = '<svg width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11 2.5 4.5 11.2h5l-1 6.3 6.5-8.7h-5z"/></svg><span class="rs-fast-lbl">Fast</span>';
+  fast.addEventListener('mousedown', (e) => e.preventDefault());  // keep the question focused
+  fast.addEventListener('click', () => { R.fast = !R.fast; LS.set('researchFast', R.fast); paintFast(); });
+  function paintFast() {
+    fast.setAttribute('aria-pressed', String(R.fast));
+    fast.classList.toggle('on', R.fast);
+    fast.setAttribute('aria-label', 'Faster model');
+    fast.title = R.fast ? 'Faster model: on. Research uses a lighter model (RB_AGENT_FAST_MODEL, default haiku). Click to use the usual one'
+      : 'Use a faster, lighter model for this research (RB_AGENT_FAST_MODEL, default haiku)';
+  }
+  paintFast();
   const notice = h('div', { class: 'rs-notice', text: NOTICE() });
   bar.append(seg, fast, notice);
   if (form) form.insertBefore(bar, form.firstChild);
@@ -79,13 +87,20 @@
     bQuick.setAttribute('aria-pressed', String(R.mode === 'quick'));
     bRes.setAttribute('aria-pressed', String(R.mode === 'research'));
     bNov.setAttribute('aria-pressed', String(R.mode === 'novelty'));
-    fast.hidden = notice.hidden = R.mode !== 'research';
+    notice.hidden = R.mode !== 'research';
+    paintFastShown();
     const ta = $('#chat-input');
     const scoped = window.__rb && window.__rb.S && window.__rb.S.chatPaper;
     if (ta && R.mode === 'novelty') ta.placeholder = 'Describe your idea: the problem, your approach, the setting';
     else if (ta && scoped) ta.placeholder = 'Ask anything about this paper';
     else if (ta) ta.placeholder = R.mode === 'research' ? `Ask a question for ${RB.aiName()} to research in your library` : 'Ask about your papers and notes';
   }
+  // Research (and so the faster model) applies to the whole library only: a paper, regions or General hide it
+  function paintFastShown() {
+    const show = R.mode === 'research' && !document.body.classList.contains('chat-scoped');
+    if (fast.hidden === show) fast.hidden = !show;
+  }
+  new MutationObserver(paintFastShown).observe(document.body, { attributes: true, attributeFilter: ['class'] });
   paintMode();
 
   // ====================================================================== the stream

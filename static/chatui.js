@@ -2,9 +2,10 @@
  * added their controls (app.js, research.js, voice.js, latex-editor.js):
  *   header    the title, then one row of matching icon buttons: Past chats, New chat, Memory, Continue on
  *             your phone, Close (each keeps its id, title and what it does)
- *   composer  one rounded box: the question on top; under it attach, Symbols and Make on the left (a narrow chat
- *             folds attach and Symbols behind "+"), and the answer mode (one button with a menu: Quick,
- *             Research, Novelty), mic, voice mode and a round send button on the right
+ *   composer  one rounded box: the question on top; under it what the chat asks about (static/chatscope.js),
+ *             attach, Symbols, Research's faster model and Make on the left (a narrow chat folds attach and
+ *             Symbols behind "+"), and the answer mode (one button with a menu: Quick, Research, Novelty, with
+ *             Research's notice under them), mic, voice mode and a round send button on the right
  * Only moves and dresses existing elements; their handlers stay where they were written. Styles: style.css,
  * "Chat makeover".
  */
@@ -66,6 +67,9 @@
     // Symbols as an icon (it was squeezed to "S…" once the paperclip joined the bar); its name stays for screen readers
     const symBtn = symbols && $('.le-sym-btn', symbols);
     if (symBtn) { symBtn.classList.add('cmp-sym'); symBtn.setAttribute('aria-label', 'Symbols'); if (!symBtn.title) symBtn.title = 'Symbols: Greek letters, operators and math'; }
+    // Research's faster-model toggle sits with the other icons (shown only in Research: static/research.js)
+    const fast = mode && $('#btn-chat-fast', mode);
+    if (fast) { fast.classList.add('ch-icon', 'cmp-fast'); left.appendChild(fast); }
     const modeWrap = seg && document.createElement('span');
     if (seg) { modeWrap.className = 'cmp-mode-wrap'; right.appendChild(modeWrap); }
     for (const id of ['#btn-chat-mic', '#btn-chat-voice', '#btn-chat-send']) { const b = $(id, form); if (b) right.appendChild(b); }
@@ -84,7 +88,11 @@
     box.append(ta, bar);
     row.replaceWith(box);
     if (preview) form.insertBefore(preview, box);
-    if (mode) form.insertBefore(mode, box);  // what's left of it: the Research notices, above the box
+    // nothing is left above the box: Research's notice goes in the mode menu, under the modes
+    const notice = mode && $('.rs-notice', mode);
+    const modeMenu = modeWrap && $('.cmp-mode-menu', modeWrap);
+    if (notice && modeMenu) { notice.classList.add('cmp-mode-note'); modeMenu.appendChild(notice); }
+    if (mode) mode.remove();
     // the box shows focus as a whole
     ta.addEventListener('focus', () => box.classList.add('focus'));
     ta.addEventListener('blur', () => box.classList.remove('focus'));
@@ -182,19 +190,49 @@
       () => { const c = document.getElementById('btn-chat-image'); if (c) c.click(); });
     if (symBtn) item('Symbols', '<span class="cmp-pop-sig" aria-hidden="true">Σ</span>', () => symBtn.click());
     plus.append(btn, menu);
+    // the narrowest chat (.cmp-min, fitBar): web search, the faster model and Make fold in here too, as items that
+    // work the real buttons (rebuilt on each opening, so they show what is on and only what applies)
+    const FOLD = ['#btn-chat-web', '#btn-chat-fast', '#btn-chat-make'];
+    btn.addEventListener('click', () => {
+      if (!menu.hidden) return;  // closing
+      for (const it of menu.querySelectorAll('.cmp-min-item')) it.remove();
+      const bar = plus.closest('.cmp-bar');
+      if (!bar || !bar.classList.contains('cmp-min')) return;
+      for (const sel of FOLD) {
+        const real = bar.querySelector(sel);
+        if (!real || real.hidden) continue;
+        const it = document.createElement('button');
+        it.type = 'button'; it.className = 'cmp-pop-item cmp-min-item';
+        const toggle = real.hasAttribute('aria-pressed');
+        it.setAttribute('role', toggle ? 'menuitemcheckbox' : 'menuitem');
+        if (toggle) it.setAttribute('aria-checked', real.getAttribute('aria-pressed') === 'true' ? 'true' : 'false');
+        const icon = real.querySelector('svg');
+        it.innerHTML = icon ? icon.outerHTML : '';
+        const t = document.createElement('span');
+        const lbl = real.querySelector('.mk-lbl');
+        t.textContent = lbl ? (lbl.textContent.trim() === 'Make' ? 'Make…' : `Making: ${lbl.textContent.trim()}`) : (real.getAttribute('aria-label') || real.title);
+        it.appendChild(t);
+        if (real.title) it.title = real.title;
+        it.addEventListener('mousedown', (e) => e.preventDefault());
+        it.addEventListener('click', () => { close(); real.click(); });
+        menu.appendChild(it);
+      }
+    });
     const { close } = popMenu(btn, menu, () => [...menu.querySelectorAll('.cmp-pop-item')]);
   }
 
   // fit the bar to the chat's width without cutting anything short: Make's label too when there is room; then without it;
-  // then attach and Symbols fold behind "+"; then the buttons tighten. Tried in that order after each width change.
+  // then attach and Symbols fold behind "+"; then the buttons tighten; then the scope and the faster model are their
+  // icons alone (their names stay in the tooltip and aria-label); then web search, the faster model and Make fold
+  // behind "+" too. Tried in that order after each width change.
   function fitBar(bar, left, right) {
-    const LEVELS = ['cmp-roomy', '', 'cmp-fold', 'cmp-fold cmp-tight'];
+    const LEVELS = ['cmp-roomy', '', 'cmp-fold', 'cmp-fold cmp-tight', 'cmp-fold cmp-tight cmp-bare', 'cmp-fold cmp-tight cmp-bare cmp-min'];
     let level = -1, raf = 0, lastW = -1;
     const fits = () => {
       const gap = parseFloat(getComputedStyle(bar).columnGap) || 0;
       return left.scrollWidth + right.scrollWidth + gap <= bar.clientWidth + 0.5;
     };
-    const set = (k) => { if (k === level) return; level = k; bar.classList.remove('cmp-roomy', 'cmp-fold', 'cmp-tight'); if (LEVELS[k]) bar.classList.add(...LEVELS[k].split(' ')); };
+    const set = (k) => { if (k === level) return; level = k; bar.classList.remove('cmp-roomy', 'cmp-fold', 'cmp-tight', 'cmp-bare', 'cmp-min'); if (LEVELS[k]) bar.classList.add(...LEVELS[k].split(' ')); };
     const fit = () => {
       raf = 0;
       if (!bar.isConnected || !bar.clientWidth) return;
@@ -208,11 +246,12 @@
       if (k !== before) for (const m of bar.querySelectorAll('.cmp-pop')) if (!m.hidden) m.__close();
     };
     const later = () => { if (!raf) raf = requestAnimationFrame(fit); };
-    // the bar's width changed, or a control's text did (Make's label, the mode's name)
+    // the bar's width changed, or a control's text did (Make's label, the mode's name), or one came or went (hidden)
     // fitted in the observer's own callback (after layout, before paint): waiting a frame showed one frame of the old
     // fit at the new width, and on a busy machine longer (labels drawn over icons)
     new ResizeObserver((ents) => { const w = Math.round(ents[ents.length - 1].contentRect.width); if (w !== lastW) { lastW = w; if (raf) { cancelAnimationFrame(raf); raf = 0; } fit(); } }).observe(bar);
-    new MutationObserver(later).observe(bar, { childList: true, subtree: true, characterData: true });
+    new MutationObserver((recs) => { if (recs.some((r) => r.type !== 'attributes' || !r.target.closest('.cmp-pop'))) later(); })
+      .observe(bar, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ['hidden'] });
     later();
   }
 })();

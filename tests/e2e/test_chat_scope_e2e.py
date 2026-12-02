@@ -1,8 +1,9 @@
-"""What the chat asks about, by the question box (static/chatscope.js), in Chromium and WebKit: no band under the
-header; one quiet chip above the box names the scope and its menu switches Library, a region and General (each
-keeping its own conversation); in General a globe in the bar turns web search on and the question goes with
-web=true; the paperclip there adds images or papers and notes, which show as small chips beside the scope chip;
-nothing spills out of the chat at 320 px."""
+"""What the chat asks about, in the question box (static/chatscope.js), in Chromium and WebKit: no band under the
+header or above the box; the first icon in the box's bar is the scope (the library's icon alone, or the icon and a
+short word: General, Region, Paper, with the full name as its label) and its menu switches Library, a region and
+General (each keeping its own conversation); in General a globe in the bar turns web search on and the question
+goes with web=true; the paperclip there adds images or papers and notes, which show as small chips at the top of
+the box; nothing spills out of the chat at 320 px."""
 from __future__ import annotations
 
 import json
@@ -77,11 +78,16 @@ def test_no_band_and_the_scope_menu_switches_scope_and_conversations(ctx, server
     log = page.locator("#chat-log").bounding_box()
     assert log["y"] - (head["y"] + head["height"]) < 4, (head, log)
     chip = page.locator("#btn-chat-scope")
-    expect(chip).to_have_text("Library")
-    # the chip sits just above the question box
+    expect(chip).to_have_attribute("aria-label", "Ask about: Library")
+    expect(chip.locator(".cmp-scope-lbl")).to_be_hidden()  # the whole library (the default) is its icon alone
+    # the scope is the first control in the box's bottom row, and nothing sits between the log and the box
+    expect(page.locator("#chat-form .composer .cmp-bar .cmp-left > :first-child #btn-chat-scope")).to_have_count(1)
     box = page.locator("#chat-form .composer").bounding_box()
-    cb = chip.bounding_box()
-    assert 0 <= box["y"] - (cb["y"] + cb["height"]) < 16, (cb, box)
+    cb, bar = chip.bounding_box(), page.locator("#chat-form .cmp-bar").bounding_box()
+    assert box["y"] < cb["y"] and cb["y"] + cb["height"] <= box["y"] + box["height"], (cb, box)
+    assert abs((cb["y"] + cb["height"] / 2) - (bar["y"] + bar["height"] / 2)) < 2, (cb, bar)
+    expect(page.locator("#chat-form .rs-mode")).to_have_count(0)
+    expect(page.locator("#chat-form > .cmp-context")).to_have_count(0)
     # General: its own conversation and title
     _pick(page, "general")
     expect(page.locator(".cmp-scope-menu")).to_be_hidden()
@@ -96,7 +102,8 @@ def test_no_band_and_the_scope_menu_switches_scope_and_conversations(ctx, server
     assert sb["y"] + sb["height"] <= page.locator("#chat-form .composer").bounding_box()["y"] + 1, sb
     sheet.locator(".tp-row", has_text="Scope test sheaths").click()
     sheet.locator(".tp-acts .btn-primary").click()
-    expect(chip).to_contain_text(re.compile(r"Region: Scope test sheaths"))
+    expect(chip).to_have_text("Region")
+    expect(chip).to_have_attribute("aria-label", re.compile(r"Region: Scope test sheaths"))
     expect(page.locator("#chat-scope .cs-title")).to_have_text("Scope test sheaths")
     expect(page.locator("#btn-chat-web")).to_be_hidden()
     # by keyboard: the menu opens on the choice in use, arrows move, Esc closes back to the chip
@@ -110,7 +117,7 @@ def test_no_band_and_the_scope_menu_switches_scope_and_conversations(ctx, server
     expect(page.locator("#chat")).to_be_visible()  # Esc closed only the menu
     # back to the library
     _pick(page, "library")
-    expect(chip).to_have_text("Library")
+    expect(chip).to_have_attribute("aria-label", "Ask about: Library")
     expect(page.locator("#chat .chat-title")).to_have_text("Ask your library")
     assert not page.errors, page.errors
     page.close()
@@ -122,7 +129,9 @@ def test_a_paper_scope_shows_in_the_chip_and_its_menu_has_the_paper_switches(ctx
     page.wait_for_function(f"window.__rb.S.nodes && window.__rb.S.nodes.has('{library['paper']}')")
     page.evaluate(f"window.__rb.chatAboutPaper('{library['paper']}')")
     chip = page.locator("#btn-chat-scope")
-    expect(chip).to_contain_text("Paper: Scope test: sheath formation")
+    expect(chip).to_have_text("Paper")
+    expect(chip).to_have_attribute("aria-label", re.compile("Paper: Scope test: sheath formation"))
+    expect(chip).to_have_attribute("title", re.compile("Paper: Scope test: sheath formation"))
     chip.click()
     menu = page.locator(".cmp-scope-menu")
     expect(menu.locator("#cs-related")).to_be_visible()
@@ -130,7 +139,7 @@ def test_a_paper_scope_shows_in_the_chip_and_its_menu_has_the_paper_switches(ctx
     assert page.evaluate("window.__rb.S.chatRelated") is True
     menu.locator("#cs-clear").click()  # Whole library
     expect(menu).to_be_hidden()
-    expect(chip).to_have_text("Library")
+    expect(chip).to_have_attribute("aria-label", "Ask about: Library")
     page.close()
 
 
@@ -165,7 +174,7 @@ def test_the_globe_turns_web_search_on_and_the_question_says_so(ctx, server, lib
 
 
 def test_the_paperclip_attaches_papers_as_small_chips_in_general(ctx, server, library):
-    page = _open(ctx, server)
+    page = _open(ctx, server, 520)  # wide enough for the paperclip itself (narrower, it is in the "+" menu)
     _pick(page, "general")
     page.locator("#btn-chat-image").click()
     menu = page.locator(".cmp-attach-menu")
@@ -179,8 +188,9 @@ def test_the_paperclip_attaches_papers_as_small_chips_in_general(ctx, server, li
     chips = page.locator(".cmp-context .cs-chip")
     expect(chips).to_have_count(1)
     expect(chips.first.locator("button")).to_be_visible()  # its × is never cut off
-    # the chips sit beside the scope chip, above the box
-    assert chips.first.bounding_box()["y"] < page.locator("#chat-form .composer").bounding_box()["y"]
+    # the chips sit at the top of the box, above the question
+    cr, box, ta = chips.first.bounding_box(), page.locator("#chat-form .composer").bounding_box(), page.locator("#chat-input").bounding_box()
+    assert box["y"] < cr["y"] and cr["y"] + cr["height"] <= ta["y"] + 1, (cr, box, ta)
     chips.first.locator("button").click()
     expect(chips).to_have_count(0)
     # elsewhere the paperclip adds images straight away
@@ -279,10 +289,34 @@ def test_the_bar_refits_when_the_globe_appears(ctx, server, library):
             page.evaluate(f"document.querySelector('#chat').style.width = '{w}px'")
             _fitted(page)  # fitted without the globe
             page.evaluate("window.__rbChatScope.paint()")  # the real repaint brings the globe back
-            expect(page.locator("#btn-chat-web")).to_be_visible()
             # a refit after the globe comes back is scheduled for the next frame: two frames later it has run
             page.evaluate("() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))")
-            expect(page.locator("#btn-chat-web")).to_be_visible()
+            # the globe shows, or the narrowest bar has folded it behind "+" with Make
+            assert page.evaluate("""() => { const b = document.querySelector('#chat-form .cmp-bar'), g = document.getElementById('btn-chat-web');
+              return !g.hidden && (b.classList.contains('cmp-min') ? getComputedStyle(g).visibility === 'hidden' : g.getBoundingClientRect().width > 0); }"""), w
             assert not page.evaluate(INK), (w, page.evaluate(INK))
     finally:
         page.close()
+
+
+@pytest.mark.parametrize("width", [320, 700])
+def test_the_scope_menu_opens_from_the_bar_and_stays_in_the_chat(ctx, server, library, width):
+    page = _open(ctx, server, width)
+    page.evaluate(f"window.__rb.chatAboutTopics([{{slug: '{library['topic']}', name: 'Scope test sheaths'}}])")
+    chip = page.locator("#btn-chat-scope")
+    expect(chip).to_have_text("Region")
+    _fitted(page)
+    chip.click()
+    menu = page.locator(".cmp-scope-menu")
+    expect(menu).to_be_visible()
+    expect(chip).to_have_attribute("aria-expanded", "true")
+    m, c, cb = menu.bounding_box(), page.locator("#chat").bounding_box(), chip.bounding_box()
+    vw = page.viewport_size["width"]
+    assert m["x"] >= c["x"] - 1 and m["x"] + m["width"] <= c["x"] + c["width"] + 1, (m, c)  # inside the chat
+    assert m["x"] >= 0 and m["x"] + m["width"] <= vw + 1 and m["y"] >= 0, m  # on screen
+    assert m["y"] + m["height"] <= cb["y"], (m, cb)  # above the scope button, not over it
+    assert m["x"] <= cb["x"] + 1, (m, cb)  # hanging from the bar's left edge, where the scope is
+    page.keyboard.press("Escape")
+    expect(menu).to_be_hidden()
+    expect(chip).to_be_focused()
+    page.close()
