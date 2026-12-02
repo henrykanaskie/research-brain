@@ -82,7 +82,7 @@ def _ask(page, q):
     n = page.evaluate("window.__rb.S.chat.length")
     page.locator("#chat-input").fill(q)
     page.locator("#chat-input").press("Enter")
-    assert _wait(page, f"(() => {{ const m = window.__rb.S.chat; const a = m[m.length - 1]; return m.length >= {n + 2} && a && a.role === 'assistant' && !a.pending; }})()", 30000)
+    assert _wait(page, f"(() => {{ const m = window.__rb.S.chat; const a = m[m.length - 1]; return m.length >= {n + 2} && a && a.role === 'assistant' && !a.pending && typeof a.content === 'string' && a.content.length > 0; }})()", 30000)
     return page.evaluate("window.__rb.S.chat[window.__rb.S.chat.length - 1]")
 
 
@@ -131,7 +131,7 @@ def test_the_ai_asking_to_see_a_page_gets_it_once(srv, engine):
         page.locator("#chat-input").fill(q)
         page.locator("#chat-input").press("Enter")
         # the answer, then the app asks again once with the page: 4 messages, the last one answered from 1 image
-        assert _wait(page, f"(() => {{ const m = window.__rb.S.chat; const a = m[m.length - 1]; return m.length >= {n + 4} && a.role === 'assistant' && !a.pending; }})()", 30000)
+        assert _wait(page, f"(() => {{ const m = window.__rb.S.chat; const a = m[m.length - 1]; return m.length >= {n + 4} && a.role === 'assistant' && !a.pending && typeof a.content === 'string' && a.content.length > 0; }})()", 30000)
         page.wait_for_timeout(800)
         chat = page.evaluate("window.__rb.S.chat")
         b.close()
