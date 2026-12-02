@@ -228,9 +228,22 @@
   function fitBar(bar, left, right) {
     const LEVELS = ['cmp-roomy', '', 'cmp-fold', 'cmp-fold cmp-tight', 'cmp-fold cmp-tight cmp-bare', 'cmp-fold cmp-tight cmp-bare cmp-min'];
     let level = -1, raf = 0, lastW = -1;
+    // each group's natural width: its controls at their content widths plus the gaps. A group's own scrollWidth isn't
+    // enough: WebKit on Linux squeezed a control below its label (flex shrink) and reported a fit while they overlapped
+    const need = (g) => {
+      const cs = getComputedStyle(g), gap = parseFloat(cs.columnGap) || 0;
+      let w = 0, n = 0;
+      for (const c of g.children) {
+        const s = getComputedStyle(c);
+        if (s.display === 'none' || s.position === 'absolute' || s.position === 'fixed') continue;
+        w += Math.max(c.scrollWidth, c.getBoundingClientRect().width) + (parseFloat(s.marginLeft) || 0) + (parseFloat(s.marginRight) || 0);
+        n++;
+      }
+      return Math.max(g.scrollWidth, w + gap * Math.max(0, n - 1) + (parseFloat(cs.paddingLeft) || 0) + (parseFloat(cs.paddingRight) || 0));
+    };
     const fits = () => {
       const gap = parseFloat(getComputedStyle(bar).columnGap) || 0;
-      return left.scrollWidth + right.scrollWidth + gap <= bar.clientWidth + 0.5;
+      return need(left) + need(right) + gap <= bar.clientWidth + 0.5;
     };
     const set = (k) => { if (k === level) return; level = k; bar.classList.remove('cmp-roomy', 'cmp-fold', 'cmp-tight', 'cmp-bare', 'cmp-min'); if (LEVELS[k]) bar.classList.add(...LEVELS[k].split(' ')); };
     const fit = () => {
