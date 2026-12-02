@@ -4,7 +4,7 @@
  * slide, steps a process, rows a table, a long list two slides; a title, agenda, references and closing slide are
  * added when missing) and draws every slide as primitives in the chosen theme. This page draws the same
  * primitives, so the preview is the file: Lab, Conference, Minimal and Paper themes, or your own PowerPoint
- * template (then the template's own kinds of slide are drawn from its layouts, here and in the file).
+ * template (then the deck is made from the template file and each slide read back from that .pptx: drawFromFile).
  *
  * Click a slide to edit the outline slide it came from (title, points, layout, notes); slides the app added say so
  * and follow the deck. Edits are kept in the answer (rb:block-repaired, static/app.js). "Revise with AI" asks the
@@ -67,6 +67,15 @@
 .sl-slide .sp-line{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;overflow:visible;z-index:1}
 .sl-slide .sp-pic{display:flex;align-items:center;justify-content:center;z-index:1}
 .sl-slide .sp-pic img{max-width:100%;max-height:100%;object-fit:contain;margin:0;border:0;border-radius:0}
+.sl-slide .sp-t.ov{overflow:visible}
+.sl-slide .sp-t.nw .sp-p{white-space:pre}
+.sl-slide .sp-p.ox{overflow-wrap:break-word}
+.sl-slide .sp-p.ox .ox-bu{display:inline-block;text-indent:0;white-space:pre}
+.sl-slide .sp-pic.ox{overflow:hidden;display:block}
+.sl-slide .sp-pic.ox img{position:absolute;max-width:none;max-height:none;object-fit:fill}
+.sl-slide .sp-pic.sl-fig.ox{display:flex}
+.sl-slide .sp-pic.sl-fig.ox img{position:static;max-width:100%;max-height:100%;object-fit:contain}
+.sl-fontnote{font-size:12px;color:var(--ink-2,#61676C);margin:0 0 8px}
 .sl-slide table.sp-tab{position:absolute;border-collapse:collapse;table-layout:fixed;z-index:1}
 .sl-slide table.sp-tab td,.sl-slide table.sp-tab th{padding:.35em .7em;text-align:left;vertical-align:middle;overflow:hidden;overflow-wrap:anywhere}
 .sl-big{margin:4px 0 8px;max-width:720px}
@@ -433,6 +442,53 @@
     } else n.textContent = p.text;
     return n;
   }
+  function oxPara(q) {
+    const n = el('p', { class: 'sp-p ox' });
+    n.style.textAlign = q.align === 'c' ? 'center' : q.align === 'r' ? 'right' : q.align === 'j' ? 'justify' : 'left';
+    n.style.lineHeight = q.linePt ? fs(q.linePt) : String(q.line || 1.2);
+    n.style.fontSize = fs(q.size || 18);
+    if (q.before) n.style.marginTop = fs(q.before);
+    if (q.after) n.style.marginBottom = fs(q.after);
+    if (q.ml) n.style.paddingLeft = fs(q.ml);
+    if (q.ind) n.style.textIndent = fs(q.ind);
+    const runs = q.runs || [];
+    const r0 = runs.find((r) => r.text && r.text.trim()) || runs[0] || {};
+    if (q.bullet) {
+      const b = el('span', { class: 'ox-bu', text: q.bullet });
+      b.style.minWidth = fs(Math.max(0, -(q.ind || 0)));
+      b.style.fontSize = fs(q.bsize || q.size || 18);
+      b.style.color = q.bcolor || r0.color || 'inherit';
+      b.style.fontFamily = q.bcss || r0.css || 'inherit';
+      n.append(b);
+    }
+    for (const r of runs) {
+      if (r.text === '\n') { n.append(el('br')); continue; }
+      const sp = el('span', { text: r.text });
+      sp.style.fontSize = fs(r.base ? r.size * 0.66 : r.size);
+      sp.style.fontFamily = r.css || 'inherit';
+      if (r.color) sp.style.color = r.color;
+      sp.style.fontWeight = r.bold ? '700' : '400';
+      if (r.italic) sp.style.fontStyle = 'italic';
+      const deco = [r.u ? 'underline' : '', r.strike ? 'line-through' : ''].filter(Boolean).join(' ');
+      if (deco) sp.style.textDecoration = deco;
+      if (r.caps === 'all') sp.style.textTransform = 'uppercase';
+      else if (r.caps === 'small') sp.style.fontVariant = 'small-caps';
+      if (r.spc) sp.style.letterSpacing = fs(r.spc);
+      if (r.base) sp.style.verticalAlign = r.base > 0 ? 'super' : 'sub';
+      n.append(sp);
+    }
+    if (!runs.some((r) => r.text)) n.append(el('span', { text: '\u200b' }));  // an empty paragraph keeps its line
+    return n;
+  }
+  /** Turned, flipped: as the file's shape (rotation clockwise, about its centre). */
+  function turn(n, p) {
+    const t = [];
+    if (p.rot) t.push(`rotate(${p.rot}deg)`);
+    if (p.flipH) t.push('scaleX(-1)');
+    if (p.flipV) t.push('scaleY(-1)');
+    if (t.length) n.style.transform = t.join(' ');
+  }
+  const role = (n, p) => { if (p.role) n.dataset.role = p.role; if (p.role === 'bg') n.classList.add('sl-bg'); return n; };
   function drawPrims(slide, prims, figs) {
     let svg = null;
     const lines = () => {
@@ -451,10 +507,30 @@
         const stops = p.grad && Array.isArray(p.grad.stops) && p.grad.stops.length > 2 ? p.grad.stops.join(', ') : `${p.fill}, ${p.grad && p.grad.to}`;
         n.style.background = p.grad ? `linear-gradient(${90 + (+p.grad.angle || 0)}deg, ${stops})` : (p.fill || 'transparent');
         if (p.line) n.style.border = `${Math.max(0.5, (p.lw || 0.75)) * PT}cqw solid ${p.line}`;
+        if (p.grad && p.grad.radial) n.style.background = `radial-gradient(ellipse at center, ${stops})`;
+        if (p.img) {  // a picture fill, stretched over the shape (or tiled)
+          n.style.backgroundImage = `url("${p.img}")`;
+          n.style.backgroundSize = p.tile ? 'auto' : '100% 100%';
+          n.style.backgroundRepeat = p.tile ? 'repeat' : 'no-repeat';
+          if (!p.fill) n.style.backgroundColor = 'transparent';
+        }
+        if (p.line && p.dash) n.style.borderStyle = 'dashed';
         if (p.alpha != null) n.style.opacity = String(p.alpha);  // as the file's <a:alpha>
         if (p.type === 'oval') n.style.borderRadius = '50%';
+        else if (p.rpt) n.style.borderRadius = fs(p.rpt);
         else if (p.radius) n.style.borderRadius = `${Math.min(p.w, p.h * 9 / 16) * p.radius * 100}cqw`;
-        slide.append(n);
+        turn(n, p);
+        slide.append(role(n, p));
+      } else if (p.type === 'path') {  // a freeform or preset shape from a template, in the 960 x 540 box
+        const s = document.createElementNS(SVGNS, 'svg');
+        s.setAttribute('class', 'sp-line'); s.setAttribute('viewBox', '0 0 960 540'); s.setAttribute('preserveAspectRatio', 'none');
+        const g = document.createElementNS(SVGNS, 'path');
+        g.setAttribute('d', p.d || '');
+        g.setAttribute('fill', p.fill || 'none');
+        if (p.line) { g.setAttribute('stroke', p.line); g.setAttribute('stroke-width', p.lw || 1); }
+        if (p.alpha != null) g.setAttribute('opacity', String(p.alpha));
+        s.append(g);
+        slide.append(role(s, p));
       } else if (p.type === 'poly') {
         // icons and hand-drawn strokes: the same points as the file's freeform shape, round ends like its stroke
         const s = document.createElementNS(SVGNS, 'svg');
@@ -479,13 +555,30 @@
         l.setAttribute('stroke', p.color); l.setAttribute('stroke-width', p.lw || 1);
         if (p.dash) l.setAttribute('stroke-dasharray', '6 4');
         s.append(l);
-        slide.append(s);
+        slide.append(role(s, p));
       } else if (p.type === 'text') {
-        const n = box(el('div', { class: 'sp sp-t' + (p.valign === 'm' ? ' m' : p.valign === 'b' ? ' b' : '') }), p);
-        for (const q of p.paras || []) n.append(para(q));
-        slide.append(n);
+        const n = box(el('div', { class: 'sp sp-t' + (p.valign === 'm' ? ' m' : p.valign === 'b' ? ' b' : '') + (p.ov ? ' ov' : '') + (p.nowrap ? ' nw' : '') }), p);
+        if (p.inset) n.style.padding = [p.inset[1], p.inset[2], p.inset[3], p.inset[0]].map((v) => fs(v || 0)).join(' ');  // [l, t, r, b]
+        if (p.vert) n.style.writingMode = p.vert > 0 ? 'vertical-rl' : 'sideways-lr';
+        for (const q of p.paras || []) n.append(q.runs ? oxPara(q) : para(q));
+        turn(n, p);
+        slide.append(role(n, p));
       } else if (p.type === 'pic') {
-        const n = box(el('div', { class: 'sp sp-pic' }), p);
+        if (p.src) {  // a picture from a template's file: stretched to its box, cropped as the file crops it
+          const n = box(el('div', { class: 'sp sp-pic ox' }), p);
+          const im = el('img', { src: p.src, alt: '' });
+          const c = p.crop || [0, 0, 0, 0];
+          const w = 1 - c[0] - c[2], h = 1 - c[1] - c[3];
+          Object.assign(im.style, { width: `${100 / (w || 1)}%`, height: `${100 / (h || 1)}%`, left: `${-100 * c[0] / (w || 1)}%`, top: `${-100 * c[1] / (h || 1)}%` });
+          if (p.oval) n.style.borderRadius = '50%';
+          if (p.line) n.style.boxShadow = `inset 0 0 0 ${Math.max(0.5, p.lw || 0.75) * PT}cqw ${p.line}`;
+          if (p.alpha != null) n.style.opacity = String(p.alpha);
+          n.append(im);
+          turn(n, p);
+          slide.append(role(n, p));
+          continue;
+        }
+        const n = box(el('div', { class: 'sp sp-pic' + (p.role === 'figure' ? ' sl-fig ox' : '') }), p);
         const url = p.url || figureUrl((figs || [])[p.figure - 1]);  // p.url: your logo (app/slides.py, Your style)
         if (url) {
           const im = el('img', { src: url, alt: p.url ? 'Logo' : `Figure ${p.figure}` });
@@ -620,8 +713,32 @@
     return slide;
   }
 
+  /** The fonts a template carries inside it, loaded once (app/slides.py font_info). */
+  const facesDone = new Set();
+  function loadFaces(faces) {
+    for (const f of faces || []) {
+      if (!f || !f.url || facesDone.has(f.url) || typeof FontFace !== 'function') continue;
+      facesDone.add(f.url);
+      try {
+        const ff = new FontFace(f.family, `url("${f.url}")`, { weight: String(f.weight || 400), style: f.style || 'normal' });
+        ff.load().then((x) => document.fonts.add(x)).catch(() => {});
+      } catch { /* a font the browser can't read: the stand-in is shown */ }
+    }
+  }
+  /** A slide read back from the .pptx made from your template (app/slides_ooxml.py): what PowerPoint shows. */
+  function drawFromFile(prims, th, label, figs) {
+    loadFaces(th.faces);
+    const slide = el('div', { class: 'sl-slide sl-ox', role: 'img', 'aria-label': label || 'Slide' });
+    slide.style.aspectRatio = String(th.aspect || 16 / 9);
+    return drawPrims(slide, prims, figs);
+  }
   /** One planned slide as the page shows it: the theme's primitives, or an uploaded template's look. */
   function drawSlide(s, view, i, figs) {
+    const th0 = view.theme || {};
+    if (th0.mode === 'template' && th0.rendered && (view.prims || [])[i]) {
+      slideLook = null;
+      return drawFromFile(view.prims[i], th0, s.title || s.layout, figs);  // your fonts and sizes are in the file already
+    }
     if (view.theme && view.theme.mode === 'theme') {
       slideLook = view.theme.theme || null;  // figures are drawn in this theme (themedFigure)
       const slide = el('div', { class: 'sl-slide', role: 'img', 'aria-label': s.title || s.layout });
@@ -667,6 +784,7 @@
     const big = el('div', { class: 'sl-big' });
     const editor = el('div');
     const count = el('span', { class: 'sl-n' });
+    const fontNote = el('div', { class: 'sl-fontnote', hidden: true, role: 'note' });
     // the look: a button showing what these slides use, opening a gallery of every look's title slide for this deck
     const look = el('button', { class: 'sl-btn sl-look', type: 'button', 'aria-expanded': 'false', 'aria-haspopup': 'true',
       title: 'The look of these slides: a built-in theme, your style, or your own PowerPoint template' });
@@ -696,7 +814,7 @@
     }
     textBtn.addEventListener('click', () => { if (textBox.hidden) openText(); else closeText(); });
     let gallery = first.gallery || [];
-    const file = el('input', { type: 'file', accept: '.pptx,.potx,application/vnd.openxmlformats-officedocument.presentationml.presentation,application/vnd.openxmlformats-officedocument.presentationml.template', hidden: true });
+    const file = el('input', { type: 'file', accept: '.pptx,.potx,.pptm,.potm,.ppsx,.thmx,application/vnd.openxmlformats-officedocument.presentationml.presentation,application/vnd.openxmlformats-officedocument.presentationml.template', hidden: true });
     // open: in PowerPoint itself when this computer has it (never the default app, often Keynote), else presented
     // here in the browser, slide by slide, drawn the same way as the file
     const openBtn = el('button', { class: 'sl-btn', type: 'button', text: first.powerpoint === false ? 'Present' : 'Open in PowerPoint',
@@ -827,6 +945,9 @@
         return t;
       }), ...(more ? [more] : []));
       count.textContent = `${view.planned.length} slide${view.planned.length === 1 ? '' : 's'}`;
+      // a template font that isn't on this computer: said once, with what the preview shows instead
+      const fnote = (view.theme && view.theme.mode === 'template' && view.theme.font_note) || '';
+      fontNote.textContent = fnote; fontNote.hidden = !fnote;
     }
     let bigAt = -1;  // which planned slide the large view shows
     function shown() { return bigAt >= 0 ? bigAt : (sel >= 0 ? view.planned.findIndex((q) => q.src === sel) : -1); }
@@ -967,7 +1088,9 @@
         title: g.about || g.name });
       card.tabIndex = on ? 0 : -1;
       let slide;
-      if (g.kind === 'template' && g.template) {
+      if (g.kind === 'template' && g.template && g.prims) {
+        slide = drawFromFile(g.prims, g.template, `${g.name} title slide`, figs());
+      } else if (g.kind === 'template' && g.template) {
         slide = drawTemplateSlide(g.slide || view.planned[0] || { layout: 'title', title: outline.title || '' }, g.template, figs(), null);
       } else {
         slide = el('div', { class: 'sl-slide', role: 'img', 'aria-label': `${g.name} title slide` });
@@ -1121,7 +1244,7 @@
         const d2 = await templates(true);
         const tid = t.id === d2.default ? '' : t.id;  // your default template is what "let the app choose" uses
         await useTemplate(tid);
-        toast(`Added the template “${t.name}”. New slides use your default template (change it under Look).`, 'ok');
+        toast(`Added the template “${t.name}”. New slides use your default template (change it under Look).${t.font_note ? ' ' + t.font_note : ''}`, 'ok');
       } catch (e) { say(e.message, true); }
     });
 
@@ -1243,7 +1366,7 @@
     revGo.addEventListener('click', revise);
     revIn.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); revise(); } if (e.key === 'Escape') { e.stopPropagation(); rev.hidden = true; } });
 
-    bx.append(el('div', { class: 'sl-bar' }, count, look, textBtn, file, el('span', { class: 'sl-sp' }), revBtn, openBtn, dl), gal, styleBox, textBox, rev, strip, big, editor, msg);
+    bx.append(el('div', { class: 'sl-bar' }, count, look, textBtn, file, el('span', { class: 'sl-sp' }), revBtn, openBtn, dl), gal, styleBox, textBox, rev, fontNote, strip, big, editor, msg);
     paintStrip();
     if (sel >= 0) { paintBig(); paintEditor(); }
     fillTemplates(false);
@@ -1270,7 +1393,7 @@
     injectCSS();
     const say = (t, bad) => { if (sayIt) sayIt(t, bad); };
     const ask = async (title, body, yes) => { const R = window.__rb || {}; return R.confirmDialog ? R.confirmDialog(title, body, yes) : window.confirm(title); };
-    const file = el('input', { type: 'file', accept: '.pptx,.potx,application/vnd.openxmlformats-officedocument.presentationml.presentation,application/vnd.openxmlformats-officedocument.presentationml.template', hidden: true, 'aria-label': 'Choose a PowerPoint template' });
+    const file = el('input', { type: 'file', accept: '.pptx,.potx,.pptm,.potm,.ppsx,.thmx,application/vnd.openxmlformats-officedocument.presentationml.presentation,application/vnd.openxmlformats-officedocument.presentationml.template', hidden: true, 'aria-label': 'Choose a PowerPoint template' });
     const add = el('button', { class: 'btn', type: 'button', text: 'Add a template (.pptx or .potx)…', onclick: () => file.click() });
     const list = el('div', { class: 'sl-tpl-list', role: 'radiogroup', 'aria-label': 'The look of new slide decks' });
     const sec = el('section', { class: 'ls-sec', id: 'ls-slide-template' },
@@ -1334,7 +1457,7 @@
         const fd = new FormData(); fd.append('file', f, f.name);
         const t = await api('POST', '/api/slides/templates', fd);
         await api('PUT', '/api/slides/templates/default', { id: t.id });  // added here to be used: it becomes the default
-        say(`Added “${t.name}”: new decks use it`);
+        say(`Added “${t.name}”: new decks use it.${t.font_note ? ' ' + t.font_note : ''}`);
       } catch (e) { say(e.message, true); }
       paint();
     });

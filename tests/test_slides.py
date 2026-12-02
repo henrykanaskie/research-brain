@@ -409,7 +409,10 @@ def test_new_kinds_on_an_uploaded_template(data_dir):
     assert any(sh.has_table for sh in slides[2].shapes)
     assert _texts(slides[4])[-1] == "x\ny"  # the agenda as the template's own list
     pv = S.preview(o, tid)
-    assert [x is not None for x in pv["prims"][:5]] == [False, True, True, True, False]
+    # every slide is read back from the file made from the template (app/slides_ooxml.py), the app's own drawing too
+    assert pv["theme"]["rendered"] and all(pv["prims"][:5])
+    texts = lambda prims: " ".join(r["text"] for p in prims if p["type"] == "text" for q in p["paras"] for r in q["runs"])
+    assert "42%" in texts(pv["prims"][1]) and "Big" in texts(pv["prims"][1])
 
 
 def test_a_small_models_outline_is_dressed_up(data_dir):
@@ -758,8 +761,9 @@ def test_a_template_gets_the_smart_layouts_in_its_own_look(data_dir, tmp_path):
     t = S.add_template("Plain.pptx", buf.getvalue())
     pv = S.preview(o, t["id"], figures=1)
     kinds = {s["layout"]: p for s, p in zip(pv["planned"], pv["prims"])}
-    assert kinds["title"] is None  # the template's own title layout
-    assert kinds["stat"] and kinds["process"] and kinds["figure"]  # drawn by the app, figure with callouts too
+    assert pv["theme"]["rendered"]  # each slide read back from the file made from the template
+    assert kinds["title"] and kinds["stat"] and kinds["process"] and kinds["figure"]
+    assert any(p.get("role") == "figure" and p.get("figure") == 1 for p in kinds["figure"])  # the page's figure goes there
     assert "figure+" in pv["theme"]["drawn"]
     fig = "data:image/png;base64," + base64.b64encode(_png_bytes(400, 300)).decode()
     raw, _n = S.export(o, t["id"], {"1": fig})
