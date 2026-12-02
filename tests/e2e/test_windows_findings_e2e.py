@@ -50,14 +50,14 @@ def _open(pw, engine, srv, width=1500, height=900):
     errors = []
     page.on("pageerror", lambda e: errors.append(str(e)))
     page.goto(srv.base + "/")
-    page.wait_for_function("window.__rb && window.__rb.S && window.RBBlocks && window.RBVisuals")
+    assert _wait(page, "!!(window.__rb && window.__rb.S && window.RBBlocks && window.RBVisuals)", 30000)
     page.locator("#btn-chat").click()
     return b, page, errors
 
 
 def _chat(page, msgs, charts):
     page.evaluate("(m) => { window.__rb.S.chat = m; window.__rb.renderChat(); }", msgs)
-    page.wait_for_function(f"document.querySelectorAll('#chat-log .md-visual-chart svg').length >= {charts}", timeout=30000)
+    assert _wait(page, f"document.querySelectorAll('#chat-log .md-visual-chart svg').length >= {charts}", 30000)
     page.wait_for_timeout(300)
 
 

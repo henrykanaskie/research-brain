@@ -56,8 +56,8 @@ def test_slides_preview_edit_and_download(ctx, server, tmp_path):
     expect(box.locator(".sl-n")).to_have_text("4 slides")
     expect(thumbs.nth(1)).to_contain_text("Why it matters")
     # in the template's look: its title slide has a dark blue background
-    bg = thumbs.nth(0).locator(".sl-bg").evaluate("e => getComputedStyle(e).backgroundColor")
-    assert bg == "rgb(18, 43, 74)", bg
+    # waited for, not read once: a preview arriving late repaints the thumbnails (a detached one reads as '')
+    expect(thumbs.nth(0).locator(".sl-bg")).to_have_css("background-color", "rgb(18, 43, 74)")
     # the figure slide shows the figure drawn earlier in the answer
     expect(thumbs.nth(2).locator(".sl-fig img")).to_have_count(1)
     # the look: the uploaded default template ("Lab"), shown in the gallery once, marked as your default, next to the
