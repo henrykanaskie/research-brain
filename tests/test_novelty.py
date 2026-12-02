@@ -194,3 +194,33 @@ def test_private_library_papers_are_compared_but_never_sent_to_the_ai(server):
     run = novelty.get(srv.store, r["id"])
     assert any(p["library_id"] == secret["id"] for p in run["papers"])
     assert asked and "PUBLIC" in asked[0] and all("SECRET" not in x for x in asked)
+
+
+def test_a_check_that_ends_while_it_is_read_is_not_reported_as_stopped(tmp_path, monkeypatch):
+    """The run is read from the file, and then whether it is running: a check that finished in between (saved
+    as done after the read) looked "running" in the file but not running, so it read as stopped by a restart,
+    an error, at the moment it finished (seen on a CI runner). RUNNING is now looked at before the read."""
+    from types import SimpleNamespace
+    from app import novelty
+    store = SimpleNamespace(root=str(tmp_path))
+    rid = "r-race"
+    novelty._save(store, {"runs": [{"id": rid, "note_id": "n", "status": "running", "error": ""}]})
+    novelty.RUNNING.add(rid)
+    real = novelty.load
+
+    def load_then_finish(s):
+        data = real(s)                 # the stale copy: still "running"
+        novelty.RUNNING.discard(rid)   # the check ends right after the read
+        return data
+    monkeypatch.setattr(novelty, "load", load_then_finish)
+    try:
+        assert novelty.get(store, rid)["status"] == "running"
+        novelty.RUNNING.add(rid)
+        assert novelty.runs_for(store, "n")[0]["status"] == "running"
+        novelty.RUNNING.add(rid)
+        assert novelty.all_runs(store)[0]["status"] == "running"
+    finally:
+        novelty.RUNNING.discard(rid)
+    # a run really left "running" by a restart still reads as stopped
+    monkeypatch.setattr(novelty, "load", real)
+    assert novelty.get(store, rid)["status"] == "error"

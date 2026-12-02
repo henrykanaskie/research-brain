@@ -502,20 +502,30 @@ def run(store, rid: str, *, ask=None, sources=None, cites=None, sim=None) -> dic
 
 # ---------------------------------------------------------------- reading
 def get(store, rid: str) -> dict | None:
+    alive = set(RUNNING)  # before reading: a check that ends between the two would read as "running", not running
     r = next((x for x in load(store)["runs"] if x["id"] == rid), None)
-    return _out(r) if r else None
+    return _out(r, alive) if r else None
 
 
-def _out(r: dict) -> dict:
+def _out(r: dict, alive: set | None = None) -> dict:
+    """A run as the API shows it. `alive` is RUNNING as it was *before* the run was read from the file: a check
+    that finished in between was saved as done after that read, so with RUNNING read afterwards a run still
+    "running" in the file looked stopped by a restart (seen as a check that errored the moment it finished)."""
     from . import budget
-    out = {**r, "running": r["id"] in RUNNING, "tokens": budget.tokens(r.get("chars_sent") or 0)}
+    out = {**r, "running": r["id"] in (RUNNING if alive is None else alive), "tokens": budget.tokens(r.get("chars_sent") or 0)}
     if out["status"] == "running" and not out["running"]:  # left "running" by a restart
         out["status"], out["error"] = "error", out.get("error") or "Stopped when the app closed. Check again."
     return out
 
 
+def all_runs(store) -> list[dict]:
+    alive = set(RUNNING)
+    return [_out(r, alive) for r in load(store)["runs"]]
+
+
 def runs_for(store, note_id: str) -> list[dict]:
-    return [_out(r) for r in load(store)["runs"] if r.get("note_id") == note_id]
+    alive = set(RUNNING)
+    return [_out(r, alive) for r in load(store)["runs"] if r.get("note_id") == note_id]
 
 
 def delete(store, rid: str) -> None:

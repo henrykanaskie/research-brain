@@ -155,7 +155,7 @@ def _announce(run: dict) -> None:
 
 @router.get("/api/novelty")
 def api_novelty_list(note_id: str = ""):
-    runs = novelty.runs_for(ctx.store, note_id) if note_id else [novelty._out(r) for r in novelty.load(ctx.store)["runs"]]
+    runs = novelty.runs_for(ctx.store, note_id) if note_id else novelty.all_runs(ctx.store)
     return {"runs": runs, "running": len(novelty.RUNNING)}
 
 
