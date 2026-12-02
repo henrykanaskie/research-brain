@@ -100,7 +100,7 @@ def tool_guard(name: str, what: str) -> ToolGuardError:
 
 def _version_tuple(text: str) -> tuple[int, ...]:
     """(1, 0, 40) from "GitHub Copilot CLI 1.0.40." and the like; () when there's no version in it."""
-    m = re.search(r"(\d+(?:\.\d+)+)", text or "")
+    m = re.search(r"(?<!\d)(\d+(?:\.\d+)+)", text or "")  # from a number's first digit: linear
     return tuple(int(x) for x in m.group(1).split(".")) if m else ()
 
 

@@ -33,7 +33,7 @@ from playwright.sync_api import sync_playwright  # noqa: E402
 from rb_testserver import run_server  # noqa: E402
 
 HERE = Path(__file__).parent
-CASES = json.loads((HERE / "figure_layout_cases.json").read_text()) + json.loads((HERE / "figure_export_cases.json").read_text())
+CASES = json.loads((HERE / "figure_layout_cases.json").read_text(encoding="utf-8")) + json.loads((HERE / "figure_export_cases.json").read_text(encoding="utf-8"))
 RSVG = shutil.which("rsvg-convert")
 
 STRUCT = r"""(svgText) => {

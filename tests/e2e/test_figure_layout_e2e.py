@@ -23,8 +23,11 @@ from playwright.sync_api import sync_playwright  # noqa: E402
 
 from rb_testserver import run_server  # noqa: E402
 
-CASES = json.loads((Path(__file__).parent / "figure_layout_cases.json").read_text())
+CASES = json.loads((Path(__file__).parent / "figure_layout_cases.json").read_text(encoding="utf-8"))
 WIDTHS = [380, 620]  # the chat's width: the narrow default, and widened
+# The type the figures are drawn in: the Mac's own (Helvetica Neue), Arial (what Windows draws) and Verdana (wider
+# still than DejaVu Sans, what Linux draws). A label that fit in Helvetica sat on a cycle's step on Windows and Linux.
+FONTS = ["mac", "Arial", "Verdana"]
 
 CHECK = r"""(root) => {
   const R = (e) => { const r = e.getBoundingClientRect(); return { x: r.left, y: r.top, r: r.right, b: r.bottom, w: r.width, h: r.height }; };
@@ -93,25 +96,55 @@ def _wait(page, expr, timeout=30_000):
 
 
 @pytest.fixture(scope="module", params=["chromium", "webkit"])
-def page(request, srv):
+def pages(request, srv):
+    """A page in this engine for each font (made when first asked for)."""
     with sync_playwright() as pw:
         try:
             b = getattr(pw, request.param).launch()
         except Exception as e:  # noqa: BLE001
             pytest.skip(f"no {request.param} for Playwright: {str(e).splitlines()[0]}")
-        ctx = b.new_context(viewport={"width": 1400, "height": 1000}, service_workers="block", bypass_csp=True)
-        # a figure that fails is never sent to an AI to fix here: it shows as not drawn
-        ctx.route("**/api/blocks/repair", lambda r: r.fulfill(json={"src": ""}))
-        ctx.route("**/api/blocks/polish", lambda r: r.fulfill(status=409, json={"detail": "off"}))
-        p = ctx.new_page()
-        p.goto(srv.base + "/")
-        _wait(p, "window.__rb && window.__rb.S && window.RBBlocks && window.RBBlocks.get('chart')")
-        yield p
+        made = {}
+
+        def get(font):
+            if font in made:
+                return made[font]
+            ctx = b.new_context(viewport={"width": 1400, "height": 1000}, service_workers="block", bypass_csp=True)
+            # a figure that fails is never sent to an AI to fix here: it shows as not drawn
+            ctx.route("**/api/blocks/repair", lambda r: r.fulfill(json={"src": ""}))
+            ctx.route("**/api/blocks/polish", lambda r: r.fulfill(status=409, json={"detail": "off"}))
+            css = _font_face(font)
+            if css:
+                ctx.add_init_script("(() => { const add = () => { const st = document.createElement('style'); st.id = 'rb-test-font';"
+                                    f" st.textContent = {json.dumps(css)}; document.head.append(st); }};"
+                                    " if (document.head) add(); else document.addEventListener('DOMContentLoaded', add); })()")
+            p = ctx.new_page()
+            p.goto(srv.base + "/")
+            _wait(p, "window.__rb && window.__rb.S && window.RBBlocks && window.RBBlocks.get('chart')")
+            if css:
+                # where the font isn't installed (Verdana, Arial on Linux) loading it fails and the page falls back to
+                # the computer's own type, which is what a figure there is drawn in anyway
+                p.evaluate("() => Promise.allSettled([400, 700].map((w) => document.fonts.load(`${w} 13px 'Helvetica Neue'`)))"
+                           ".then(() => true)")
+            made[font] = p
+            return p
+        yield get
         b.close()
 
 
+def _font_face(font):
+    """CSS making the app's font names (Helvetica Neue, Helvetica) stand for `font`, so the figures measure and draw
+    it as they would on a computer without Helvetica. Set before the page loads: text widths are cached by font name,
+    so switching the font under a page that already drew would measure the old one."""
+    if font == "mac":
+        return ""
+    return "".join(f"@font-face {{ font-family: '{n}'; font-weight: {w}; src: local('{font}{' Bold' if w >= 600 else ''}'), local('{font}'); }}"
+                   for n in ("Helvetica Neue", "Helvetica") for w in (400, 500, 600, 700))
+
+
+@pytest.mark.parametrize("font", FONTS)
 @pytest.mark.parametrize("width", WIDTHS)
-def test_figures_have_no_overlaps_clipping_or_unreadable_text(page, width):
+def test_figures_have_no_overlaps_clipping_or_unreadable_text(pages, width, font):
+    page = pages(font)
     problems = {}
     for k in range(0, len(CASES), 8):
         part = CASES[k:k + 8]

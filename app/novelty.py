@@ -153,7 +153,8 @@ def idea_of(note: dict, selection: str = "") -> tuple[str, str]:
     (a question's description). Wiki links and URLs are kept out of the text."""
     title = " ".join((note.get("title") or "").split())[:300]
     text = selection.strip() if selection and selection.strip() else (note.get("body") or note.get("summary") or "")
-    text = re.sub(r"\[\[([^\]|]*\|)?([^\]]*)\]\]", r"\2", text)
+    from .textscan import sub_wikilinks  # re.sub(r"\[\[([^\]|]*\|)?([^\]]*)\]\]", r"\2"), linear
+    text = sub_wikilinks(text, lambda inner: inner.split("|", 1)[1] if "|" in inner else inner)
     text = re.sub(r"https?://\S+", " ", text)
     text = re.sub(r"[ \t]+", " ", text).strip()[:IDEA_CHARS]
     return title, text

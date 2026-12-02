@@ -75,3 +75,19 @@ def test_save_file_names_are_made_safe(name):
     from app.savefile_api import _safe_name
     n = _safe_name(name)
     assert n and len(n) <= 120 and not n.startswith(".")
+
+
+def test_the_page_can_tell_whether_a_save_really_started(server):
+    # a window can block the download silently (WebView2 after one blocked "Download multiple files" prompt)
+    _, c = server
+    url = c.post("/api/save-file", json={"name": "f.svg", "mime": "image/svg+xml", "text": "<svg/>"}).json()["url"]
+    assert c.get(url + "/status").json() == {"fetched": False, "waiting": True}
+    c.get(url)
+    assert c.get(url + "/status").json() == {"fetched": True, "waiting": False}
+    assert c.get("/api/save-file/nope/status").json() == {"fetched": False, "waiting": False}
+
+
+def test_the_windows_window_allows_its_own_saves_in_a_row():
+    from pathlib import Path
+    src = (Path(__file__).resolve().parent.parent / "app" / "winwindow.py").read_text(encoding="utf-8")
+    assert "MultipleAutomaticDownloads" in src

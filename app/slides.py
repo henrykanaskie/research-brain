@@ -132,7 +132,7 @@ def _no_placeholders(t: str) -> str:
     t = _PH_BRACKET.sub("", t)
     lines = []
     for line in str(t).split("\n"):
-        parts = [x for x in re.split(r"\s*[,|\u00b7\u2022]\s*", line) if x.strip()]
+        parts = [x for x in re.split(r"(?<!\s)\s*[,|\u00b7\u2022]\s*|[,|\u00b7\u2022]\s*", line) if x.strip()]  # from a run's start: linear
         keep = [x for x in parts if not _PH_PART.match(x)]
         if parts and not keep:
             continue

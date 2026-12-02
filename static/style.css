@@ -1678,7 +1678,10 @@ html.win-inactive .win-caption button:not(:hover) { opacity: .45; }
 .cmp-notice-b { display: flex; gap: 6px; flex: none; }
 .cmp-divider { display: flex; align-items: center; gap: 10px; font: 12px/1.4 var(--sans); color: var(--ink-3); margin: 2px 0; }
 .cmp-divider::before, .cmp-divider::after { content: ""; flex: 1; border-top: 1px dashed var(--rule); }
-.cmp-divider span { flex: none; max-width: 60%; text-align: center; }
+.cmp-divider span { flex: 0 1 auto; min-width: 0; max-width: 60%; text-align: center; }
+/* a narrow chat (320 px): the note and its button wrap instead of pushing the log sideways */
+.cmp-divider { flex-wrap: wrap; justify-content: center; row-gap: 2px; }
+.cmp-divider .btn { flex: none; }
 .cmp-card { width: min(640px, 100%); }
 .cmp-h { margin: 0 0 8px; font: 600 16px/1.3 var(--sans); color: var(--ink); }
 .cmp-p { margin: 0 0 10px; font: 13px/1.5 var(--sans); color: var(--ink-2); }

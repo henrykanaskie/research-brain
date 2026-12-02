@@ -6456,18 +6456,68 @@
   const fitMsg = (m) => { if (m.__fitW !== chatFitW) { m.__fitW = chatFitW; fitWide(m); } };
   const chatIO = window.IntersectionObserver ? new IntersectionObserver((entries) => {
     for (const e of entries) {
-      if (e.isIntersecting) { chatNear.add(e.target); if (chatFitW) fitMsg(e.target); } else chatNear.delete(e.target);
+      if (e.isIntersecting) {
+        chatNear.add(e.target);
+        if (chatFitW) fitMsg(e.target);
+        if (!chatLog.classList.contains('chat-resizing')) refigure([e.target]);
+      } else chatNear.delete(e.target);
     }
   }, { root: chatLog, rootMargin: '400px 0px' }) : null;
   function chatWatch() {
     if (!chatIO) return;
     for (const m of chatNear) if (!m.isConnected) { chatNear.delete(m); chatIO.unobserve(m); }
-    for (const m of chatLog.children) if (!m.__io) { m.__io = 1; m.__fitW = chatFitW; chatIO.observe(m); }
+    for (const m of chatLog.children) if (!m.__io) { m.__io = 1; m.__fitW = chatFitW; m.__figW = figRoom(); chatIO.observe(m); }
+  }
+  /** Charts and diagrams are drawn for the room they had (static/figures.js roomWidth: the chat's width less its
+   *  margins, 300 to 760 px). The chat made narrower or wider by more than a tenth, they're drawn again: a chart
+   *  shrunk to half its size had 6 px labels until a reload. Those on screen when a resize stops, the rest as they
+   *  come into view; never during the drag. What you were reading stays where it was once they're drawn. */
+  const figRoom = () => Math.max(300, Math.min(760, Math.round((chatLog.clientWidth || 0) - 64)));
+  function refigure(msgs) {
+    if (!window.RBVisuals || $('#chat').hidden || !chatLog.clientWidth) return;
+    const room = figRoom(), redo = [];
+    for (const m of msgs) {
+      if (!m.isConnected || !m.__figW) continue;
+      if (Math.abs(room - m.__figW) <= 0.1 * m.__figW) continue;
+      m.__figW = room;
+      const boxes = m.querySelectorAll('.md-visual-chart, .md-visual-diagram');
+      if (boxes.length) redo.push([m, boxes]);
+    }
+    if (!redo.length) return;
+    const a = !chatFollow ? chatAnchor() : null, since = chatUserAt;
+    for (const [m, boxes] of redo) {
+      for (const box of boxes) {
+        // a mermaid flowchart the app drew as a diagram is drawn again from the mermaid the answer holds
+        const orig = box._rbOrig, code = box.querySelector(':scope > .md-visual-code code');
+        const lang = orig ? orig.lang : box.classList.contains('md-visual-chart') ? 'chart' : 'diagram';
+        const src = orig ? orig.src : code && code.textContent.trim();
+        if (!src || !box.parentElement) continue;
+        const pre = document.createElement('pre'), c = document.createElement('code');
+        c.className = 'language-' + lang; c.textContent = src; pre.append(c);
+        box.replaceWith(pre);
+      }
+      window.RBVisuals.draw(m);
+    }
+    // the figures draw a moment later (a task each, and a chart's drawing replaces its placeholder a frame after
+    // that): your place is held each frame until the log has stayed still for a while, unless you scroll meanwhile
+    const until = performance.now() + 3000;
+    let still = 0, lastH = -1;
+    const settle = () => {
+      if (chatUserAt !== since || !chatLog.isConnected) return;
+      if (chatFollow) chatScroll(chatLog.scrollHeight);
+      else if (a) chatToAnchor(a);
+      const busy = redo.some(([m]) => m.querySelector('.md-visual-wait, pre > code.language-chart, pre > code.language-diagram, pre > code.language-mermaid'));
+      const hgt = chatLog.scrollHeight;
+      still = !busy && hgt === lastH ? still + 1 : 0;
+      lastH = hgt;
+      if (still < 12 && performance.now() < until) requestAnimationFrame(settle);
+    };
+    requestAnimationFrame(settle);
   }
   /** A resize (the window, or the chat's edge dragged) starting or stopping: while it lasts, messages off screen
    *  aren't laid out (style.css .chat-resizing); when it stops they are, once, and what you were reading stays
    *  where it was (or the end stays in view if you were there). */
-  let resizingT = 0, resizingHeld = false, resizingAnchor = null;
+  let resizingT = 0, resizingHeld = false, resizingAnchor = null, chatLastPlace = null, chatPlaceQ = 0;
   function chatResizing(on, held) {
     const root = chatLog;  // the class on the log: on the page's root it restyled every element of the page (WebKit)
     if (held !== undefined) resizingHeld = held;
@@ -6482,7 +6532,9 @@
         let i = 0;
         for (const m of root.children) { const hh = hs[i++]; if (hh > 0) m.style.containIntrinsicSize = `auto ${hh}px`; }
         // where you're reading, taken now while everything is laid out (at the end, skipped messages made it drift)
-        resizingAnchor = !$('#chat').hidden && !chatFollow ? chatAnchor() : null;
+        // (a drag takes it before anything moves; a window resize only now, after the first step, so the place last
+        // seen while scrolling is the one)
+        resizingAnchor = !$('#chat').hidden && !chatFollow ? (held ? chatAnchor() : chatLastPlace || chatAnchor()) : null;
         root.classList.add('chat-resizing');
       }
       if (!resizingHeld) resizingT = setTimeout(() => chatResizing(false), 250);
@@ -6497,6 +6549,7 @@
     if (chatFollow) chatScroll(chatLog.scrollHeight);
     else if (a) chatToAnchor(a);
     chatJumpShow();
+    refigure(chatIO ? [...chatNear] : [...chatLog.children]);
   }
   // any window resize: the chat is laid out again on each step even when its own width stays the same
   window.addEventListener('resize', () => { if (!$('#chat').hidden) chatResizing(true); });
@@ -6550,6 +6603,12 @@
     }
     chatTop = top;
     chatJumpShow();
+    // where you're reading, kept as you scroll (layout is clean then): a window resize, the chat's grip moved with
+    // the keys, or the switch into the phone layout is only seen once the new width is laid out, and the place
+    // measured then had already moved
+    if (!chatPlaceQ && !chatLog.classList.contains('chat-resizing')) {
+      chatPlaceQ = requestAnimationFrame(() => { chatPlaceQ = 0; chatLastPlace = !chatFollow ? chatAnchor() : null; });
+    }
   }, { passive: true });
   // "Jump to latest": shown whenever you're not following and there is more below; one click follows again
   const chatJump = document.createElement('button');
@@ -6825,14 +6884,18 @@
     else if (a) chatToAnchor(a);
     chatJumpShow();
   }
-  function openChat() {
+  function openChat(opts) {
+    // opts.place: open where you were reading (static/mobile.js, the window narrowing into the phone layout), not
+    // at the end
+    const place = opts && opts.place && (opts.place.mi !== undefined || opts.place.el) ? opts.place : null;
     $('#chat').hidden = false;
     document.body.classList.add('chat-open');
     restoreChat(chatKey());
     renderChatScope();  // the scope switch shows where you are as soon as it opens
-    chatInstant = true; chatFollow = true; chatPinning = false;
+    chatInstant = !place; chatFollow = !place; chatPinning = false;
     renderChat();
-    setTimeout(() => $('#chat-input').focus(), 0);
+    if (place) { chatHold(place); chatLastPlace = place; resizingAnchor = resizingAnchor && place; }  // held while it draws
+    setTimeout(() => $('#chat-input').focus({ preventScroll: true }), 0);
   }
   function closeChat() { $('#chat').hidden = true; document.body.classList.remove('chat-open'); }
   /** Switch the chat to talk about one paper (id) or back to the whole library (null). Each scope keeps its
@@ -7269,13 +7332,14 @@
   // a block the AI fixed after it couldn't be drawn (static/blocks.js repair): the answer keeps the fixed version,
   // so it draws straight away next time and the corrected block is what's copied and saved
   window.addEventListener('rb:block-repaired', (e) => {
-    const { lang, before, after, to } = (e && e.detail) || {};
+    const { lang, before, after, to, mi } = (e && e.detail) || {};
     if (!lang || !before || !after) return;
     const fence = new RegExp('(```[ \\t]*' + lang.replace(/[^a-z0-9_+-]/g, '') + '[^\\n]*\\n)' + before.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '(\\n?```)');
     // a polished block may come back as another kind (a mermaid flowchart redone as a ```diagram, static/harness.js)
     const head = to && to !== lang ? '```' + to.replace(/[^a-z0-9_+-]/g, '') + '\n' : null;
     let changed = false;
-    for (const m of S.chat) {
+    // an edit you made (mi: the answer it was in) changes that answer only, not the same figure in another one
+    for (const m of Number.isInteger(mi) ? [S.chat[mi]].filter(Boolean) : S.chat) {
       if (m.role !== 'assistant' || typeof m.content !== 'string' || !m.content.includes(before)) continue;
       const next = m.content.replace(fence, (_, a, b) => (head || a) + after + b);
       if (next !== m.content) { m.content = next; changed = true; }
@@ -8584,7 +8648,10 @@
     setNodeFilter(fn) { S.nodeFilter = typeof fn === 'function' ? fn : null; kick(400); },
     setHidden(set) { S.hidden = set && set.size ? set : null; S.focusCache = null; configureLinkForce(); kick(400); },
     chatHistory, chatKey, chatBusy: () => !!S.chatBusy,
-    chooseSection, intoSection, renderChat, chatFollowing: () => chatFollow, usageHeld, usageNote, paintLive, paintLiveMD, chatKeep, chatSent, partialMD, streamRenderer, chatPassages, apiStream, openChat, sendChat, chatDone, chatAboutPaper, chatAboutTopics, chatGeneral, setChatScope, nodeType, working, claudeBlocked, confirmDialog, saveNow, unsaved, askBeforeClose, errText,
+    chooseSection, intoSection, renderChat, chatFollowing: () => chatFollow, usageHeld, usageNote, paintLive, paintLiveMD, chatKeep, chatSent, partialMD, streamRenderer, chatPassages, apiStream, openChat, sendChat,
+    // where you're reading in the chat (static/mobile.js: kept when the window narrows into the phone layout)
+    chatPlace: () => (!$('#chat').hidden && !chatFollow ? (chatLastPlace || chatAnchor()) : null),
+    chatDone, chatAboutPaper, chatAboutTopics, chatGeneral, setChatScope, nodeType, working, claudeBlocked, confirmDialog, saveNow, unsaved, askBeforeClose, errText,
     rerenderCritique() { const s = S.cur && $('#summary-sec', pbody); if (s && s.__refresh) s.__refresh(); },
     // static/topics.js: run fn(note, panelBody) after every panel render; queueSave patches the open note
     onPanelRender(fn) { (S.panelHooks || (S.panelHooks = [])).push(fn); if (S.cur && !panel.hidden) fn(S.cur, pbody); },

@@ -35,6 +35,22 @@ MAX_ZIP_NOTES = 2000
 IND = "    "                 # one list level, like the editor (static/notes-editor.js)
 
 
+
+_BULLET_LINE = re.compile(r"[ >]*(?:[-*+] |\d+\. )(?:\[[ x]\] )?")
+
+
+def _after_bullet(raw: str) -> bool:
+    """re.search(r"(?:^|\\n)[ >]*(?:[-*+] |\\d+\\. )(?:\\[[ x]\\] )?$", raw), looking only at the line where $ can be (the
+    last one, or the one before a final newline): the search ran over the whole note so far for every block, so
+    a note with thousands of list items took minutes."""
+    if _BULLET_LINE.fullmatch(raw, raw.rfind("\n") + 1):
+        return True
+    if raw.endswith("\n"):
+        end = len(raw) - 1
+        return _BULLET_LINE.fullmatch(raw, raw.rfind("\n", 0, end) + 1, end) is not None
+    return False
+
+
 class ImportError_(ValueError):
     """A file that can't be imported, with a plain-language reason."""
 
@@ -98,7 +114,7 @@ class _HTML(HTMLParser):
             return
         raw = self._text()
         # right after a bullet ("- ", "1. ", "> - [ ] "): a <p> inside an <li> starts the item's text, not a new block
-        if re.search(r"(?:^|\n)[ >]*(?:[-*+] |\d+\. )(?:\[[ x]\] )?$", raw):
+        if _after_bullet(raw):
             return
         text = raw.rstrip(" \t")
         if not text.strip():
@@ -359,16 +375,41 @@ def html_to_markdown(src: str) -> str:
     return tidy("".join(p.out))
 
 
+_EMPTY_BULLET = re.compile(r"(?m)^[^\S\n]*(?:[-*+]|\d+\.)\s*$\n(?=\s*(?:[-*+]|\d+\.) |\s*$)")
+
+
+def _drop_empty_bullets(md: str) -> str:
+    r"""Empty bullets removed with the blank lines just before them: what
+    re.sub(r"(?m)^(\s*(?:[-*+]|\d+\.))\s*$\n(?=\s*(?:[-*+]|\d+\.) |\s*$)", "", md) did, in linear time."""
+    out, last = [], 0
+    for m in _EMPTY_BULLET.finditer(md):
+        start = m.start()
+        while start > last:  # back over whitespace-only lines, where the old ^\s* began the match
+            prev = md.rfind("\n", 0, start - 1) + 1
+            if prev < last or md[prev:start - 1].strip():
+                break
+            start = prev
+        out.append(md[last:start])
+        last = m.end()
+    out.append(md[last:])
+    return "".join(out)
+
+
 def tidy(md: str) -> str:
     md = md.replace("\r\n", "\n").replace("\r", "\n").replace(" ", " ")
-    md = re.sub(r"[ \t]+\n", "\n", md)
+    md = re.sub(r"(?<![ \t])[ \t]+\n", "\n", md)  # (?<![ \t]): from the run's start, not from every space in it
     md = re.sub(r"\*\*\s*\*\*", "", md)           # bold that closed and reopened at once
     md = re.sub(r"(?m)^(#{1,6} )\*\*([^*\n]+)\*\*[ \t]*$", r"\1\2", md)  # a heading is bold already
-    md = re.sub(r"(?m)^(\s*(?:[-*+]|\d+\.) )\s+", r"\1", md)
-    md = re.sub(r"(?m)^(\s*(?:[-*+]|\d+\.))\s*$\n(?=\s*(?:[-*+]|\d+\.) |\s*$)", "", md)  # empty bullets
+    # [^\S\n]*, not \s*: a match starts on the bullet's own line. With \s* it could start on any blank line before
+    # it and was tried from every one, each scanning the rest of the run (quadratic on a long run of blank lines).
+    # Here the blank lines before a bullet are kept either way; empty bullets take them along (_drop_empty_bullets).
+    md = re.sub(r"(?m)^([^\S\n]*(?:[-*+]|\d+\.) )\s+", r"\1", md)
+    md = _drop_empty_bullets(md)
     md = re.sub(r"\n{3,}", "\n\n", md)
     # one list, written tight: no blank line between its items (Google Docs wraps each item in a <p>)
-    item = r"[ \t]*(?:> )*[ \t]*(?:[-*+]|\d+[.)]) "
+    # (?:(?:> )+[ \t]*)?: the old "(?:> )*[ \t]*" after "[ \t]*" put two [ \t]* side by side without a quote marker
+    # (quadratic on a line of leading spaces); the same lines match
+    item = r"[ \t]*(?:(?:> )+[ \t]*)?(?:[-*+]|\d+[.)]) "
     prev = None
     while prev != md:
         prev = md
@@ -539,7 +580,7 @@ def _read_member(z: zipfile.ZipFile, name: str, limit: int) -> bytes:
 
 
 # ---------------------------------------------------------------- text files
-_NOTION_ID = re.compile(r"\s+[0-9a-f]{32}$", re.I)  # Notion export names: "Page title 1a2b...(32 hex)"
+_NOTION_ID = re.compile(r"(?<!\s)\s+[0-9a-f]{32}$", re.I)  # Notion export names: "Page title 1a2b...(32 hex)"
 
 
 def clean_title(name: str) -> str:

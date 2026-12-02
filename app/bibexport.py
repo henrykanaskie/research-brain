@@ -240,7 +240,7 @@ def entry_type(item: dict, flavor: str) -> str:
 
 
 def _pages(p: str) -> str:
-    return re.sub(r"\s*[-–—]+\s*", "--", str(p or "").strip())
+    return re.sub(r"(?<!\s)\s*[-–—]+\s*|[-–—]+\s*", "--", str(p or "").strip())  # from a run's start: linear
 
 
 def _date_parts(item: dict, var: str = "issued") -> list[int]:

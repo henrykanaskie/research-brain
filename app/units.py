@@ -57,7 +57,9 @@ def ureg():
 _NUM = r"[-+]?(?:\d+(?:[.,]\d+)?|\.\d+)"
 _SCI = re.compile(rf"^\s*({_NUM})\s*(?:[eE]\s*([-+]?\d+)|(?:[x×*·]|\\times)\s*10\s*\^?\s*\{{?\s*([-+]?\d+)\s*\}}?)?\s*$")
 _RANGE = re.compile(rf"^\s*({_NUM}(?:\s*[eE][-+]?\d+)?)\s*(?:-|–|—|to)\s*({_NUM}(?:\s*[eE][-+]?\d+)?)\s*$")
-_PM = re.compile(r"\s*(?:±|\+/-|\+-|\\pm)\s*")
+# A match starts where its whitespace starts ((?<!\s)), or right at the sign after a match that ended in
+# whitespace: "\s*" from every space of a long run was quadratic. Same matches (tests/test_import_long_inputs.py).
+_PM = re.compile(r"(?<!\s)\s*(?:±|\+/-|\+-|\\pm)\s*|(?:±|\+/-|\+-|\\pm)\s*")
 
 
 def _clean_num_text(s: str) -> str:
@@ -263,7 +265,11 @@ def fmt(v: float | None) -> str:
 
 
 # ---------------------------------------------------------------- conditions
-_COND_PARAM = re.compile(r"([-+]?\d+(?:\.\d+)?(?:\s*[eE][-+]?\d+)?)\s*([A-Za-zµΩ°%][A-Za-z0-9µΩ°%^/\-*]{0,12})")
+# A number starts where its digits start, not at every digit of a long run (quadratic): (?<!\d), or within 12
+# digits of a unit letter, where the previous match's unit (up to 13 characters, digits included) may have
+# stopped inside a run of digits. Same matches (tests/test_import_long_inputs.py).
+_NUM_START = "(?:[-+]|(?<!\\d)|" + "|".join(f"(?<=[A-Za-zµΩ°%^/\\-*]\\d{{{k}}})" for k in range(1, 13)) + ")"
+_COND_PARAM = re.compile("(" + _NUM_START + r"\d+(?:\.\d+)?(?:\s*[eE][-+]?\d+)?)\s*([A-Za-zµΩ°%][A-Za-z0-9µΩ°%^/\-*]{0,12})")
 _WORD = re.compile(r"[a-zα-ω][a-zα-ω\-]{2,}")
 _STOP = {"the", "and", "with", "for", "from", "at", "of", "in", "on", "under", "using", "was", "were", "measured",
          "conditions", "condition", "operating", "operation", "point", "approximately", "about", "near"}

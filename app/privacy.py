@@ -315,7 +315,10 @@ def filter_for_ai(items, agent) -> list:
 # ---------------------------------------------------------------- fingerprints
 _WORD_RE = re.compile(r"\w+", re.U)
 _LINK_RE = re.compile(r"\[\[([^\[\]\n|]+?)(?:\|([^\[\]\n]*))?\]\]")
-_BARE_ID_RE = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+){2,}")
+# Starts only at the beginning of a run: without the lookbehind a long unbroken run (a pasted protein or DNA
+# sequence, a hash) was retried from every character, quadratic: 18 s on 50 kb, holding the GIL, so the whole
+# server stopped answering (and the Windows window took it for dead). Same matches, linear time.
+_BARE_ID_RE = re.compile(r"(?<![a-z0-9])[a-z0-9]+(?:-[a-z0-9]+){2,}")
 STOP = frozenset("""a an and are as at be been being but by can could did do does for from had has have he her
 his how i if in into is it its may might more most no not of on one or our she should so some such than that
 the their them then there these they this those to too was we were what when where which while who will with

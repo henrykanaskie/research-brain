@@ -185,7 +185,7 @@
   /** Keep a creation's new text in the answer (static/app.js on rb:block-repaired) and draw it again in place. */
   function replaceBlock(box, lang, src, next) {
     if (next === src) return;
-    if (window.RBBlocks) window.RBBlocks.repaired(lang, src, next);
+    if (window.RBBlocks) window.RBBlocks.repaired(lang, src, next, box);
     const pre = document.createElement('pre'), c = document.createElement('code');
     c.className = 'language-' + lang; c.textContent = next; pre.append(c);
     const parent = box.parentElement;
@@ -278,7 +278,7 @@
       if (m.role !== 'assistant' || typeof m.content !== 'string' || m.pending) continue;
       const blocks = [];
       for (const x of m.content.matchAll(FENCE)) if (RESTYLABLE.has(x[1].toLowerCase())) blocks.push({ lang: x[1].toLowerCase(), src: x[2] });
-      if (blocks.length) return blocks;
+      if (blocks.length) { for (const b of blocks) b.mi = i; return blocks; }
     }
     return [];
   }
@@ -302,7 +302,7 @@
     if (!blocks.length) return false;  // nothing made yet: the AI hears it (and the style line it is given)
     for (const b of blocks) {
       const next = withLook(b.lang, b.src, l);
-      if (next !== b.src && window.RBBlocks) window.RBBlocks.repaired(b.lang, b.src, next);
+      if (next !== b.src && window.RBBlocks) window.RBBlocks.repaired(b.lang, b.src, next, b.mi);
     }
     changed();  // the chat draws the answer again with the blocks' new text
     const what = blocks.length === 1 ? 'it' : `the ${blocks.length} things in the last answer`;

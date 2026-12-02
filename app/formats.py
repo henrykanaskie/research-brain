@@ -76,7 +76,9 @@ STYLE_RULE = ("\nWhen you rewrite a figure from earlier in the chat, copy its \"
               "unless the user asks to change that style.")
 
 
-_FENCE = re.compile(r"```[ \t]*([\w.+-]*)[^\n]*\n(.*?)\n```", re.S)
+# (?<!`): a fence starts at the beginning of a run of backticks only. Without it a long run (a pasted or garbled
+# answer) was retried from every backtick, quadratic; the matches are the same.
+_FENCE = re.compile(r"(?<!`)```[ \t]*([\w.+-]*)[^\n]*\n(.*?)\n```", re.S)
 VEGA = {"vega-lite", "vegalite", "vega", "vl", "vega_lite"}
 
 
@@ -123,8 +125,10 @@ def promote_blocks(text: str, intent: str | None = None) -> str:
         return "```" + to + "\n" + body + "\n```"
     # a fence glued to Markdown markers ("**```chart", "```**") isn't a fence: small models write it, and everything
     # after it in the answer is then mis-paired
-    text = re.sub(r"^([ \t]*)(?:\*\*|__|\*|_)+[ \t]*(```)", r"\1\2", text or "", flags=re.M)
-    text = re.sub(r"^([ \t]*```)[ \t]*(?:\*\*|__|\*|_)+[ \t]*$", r"\1", text, flags=re.M)
+    # ([*_]+, not (?:\*\*|__|\*|_)+: the same strings, but those overlapping choices made a long run of * or _
+    # exponential to reject)
+    text = re.sub(r"^([ \t]*)[*_]+[ \t]*(```)", r"\1\2", text or "", flags=re.M)
+    text = re.sub(r"^([ \t]*```)[ \t]*[*_]+[ \t]*$", r"\1", text, flags=re.M)
     return _FENCE.sub(fix, text)
 
 

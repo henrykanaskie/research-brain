@@ -1188,6 +1188,19 @@
     };
     const set = (k, v, step = true) => change(() => { if (v === undefined || v === null || v === '') delete st[k]; else st[k] = v; }, step);
 
+    // Part of the panel rebuilt (a redraw a moment after a change brings new series names, or the words, or the
+    // whole panel): the keyboard stays on the same control. The focused one was removed and focus fell to the page
+    // behind the dialog, so Tab and the keys went there.
+    const FOCUSABLE = 'button, select, input, textarea, summary, [tabindex]:not([tabindex="-1"])';
+    function keepFocus(box, fn) {
+      const a = document.activeElement;
+      const at = a && box.contains(a) ? [...box.querySelectorAll(FOCUSABLE)].indexOf(a) : -1;
+      fn();
+      if (at < 0 || a.isConnected) return;
+      const all = [...box.querySelectorAll(FOCUSABLE)];
+      const to = all[Math.min(at, all.length - 1)] || [...sheet.querySelectorAll(FOCUSABLE)][0];
+      if (to) { try { to.focus({ preventScroll: true }); } catch { /* gone */ } }
+    }
     let seriesKey = null, seriesBox = h('div', { class: 'fe-swatches' }), wordsBox = h('div', { class: 'fe-words' });
     function buildSeries() {
       const names = (last && last.series) || [];
@@ -1209,7 +1222,7 @@
         });
         if (names.length > 24) rows.push(h('div', { class: 'fe-hint', text: `The other ${names.length - 24} series take the palette’s colours in turn.` }));
       }
-      seriesBox.replaceChildren(...rows);
+      keepFocus(seriesBox, () => seriesBox.replaceChildren(...rows));
     }
     function buildWords() {
       // the words as your AI wrote them, each with what it now reads (from a drawing without the word changes)
@@ -1219,12 +1232,12 @@
       orig.then((list) => {
         words = list;
         for (const k of Object.keys(st.text || {})) if (!words.includes(k)) words.push(k);
-        wordsBox.replaceChildren(...words.map((w) => {
+        keepFocus(wordsBox, () => wordsBox.replaceChildren(...words.map((w) => {
           const i = h('input', { type: 'text', spellcheck: 'true' });
           i.value = st.text && st.text[w] != null ? st.text[w] : w;
           i.addEventListener('change', () => { if (live(i)) change(() => { st.text = { ...(st.text || {}) }; if (i.value === w) delete st.text[w]; else st.text[w] = i.value; }); });
           return h('label', {}, h('small', { text: w, title: w }), i);
-        }));
+        })));
         if (!words.length) wordsBox.replaceChildren(h('div', { class: 'fe-hint', text: 'No words to change in this figure.' }));
         if (last) report();
       });
@@ -1334,7 +1347,7 @@
       const openState = [...panel.querySelectorAll('details')].map((d) => d.open);
       // the focused field, removed here, sends its change while it goes (Chrome): ignored (live())
       building = true;
-      try { panel.replaceChildren(...parts); } finally { building = false; }
+      try { keepFocus(panel, () => panel.replaceChildren(...parts)); } finally { building = false; }
       if (openState.length === parts.length) [...panel.querySelectorAll('details')].forEach((d, i) => { d.open = openState[i]; });
       buildSeries();
       if (words) {
@@ -1391,7 +1404,9 @@
     build();
     refreshButtons();
     await drawNow();
-    requestAnimationFrame(() => saveB.focus({ preventScroll: true }));
+    // Save takes the keyboard once the figure is drawn, unless you're already in the editor: drawing can take a
+    // moment, and focus pulled to Save while you typed in a field lost what you typed
+    requestAnimationFrame(() => { if (sheet.isConnected && !sheet.contains(document.activeElement)) saveB.focus({ preventScroll: true }); });
     return api;
   }
 
@@ -1420,7 +1435,7 @@
     return open(lang, src, { title, onSave: (next0) => {
       const next = orig ? withStyle(keepLang, keepSrc, styleIn(next0, lang)) : next0;
       // kept in the answer (static/app.js saves the chat on rb:block-repaired), and drawn again in place
-      if (window.RBBlocks) window.RBBlocks.repaired(keepLang, keepSrc, next);
+      if (window.RBBlocks) window.RBBlocks.repaired(keepLang, keepSrc, next, box);  // this answer only
       const pre = document.createElement('pre'), c = document.createElement('code');
       c.className = 'language-' + keepLang; c.textContent = next; pre.append(c);
       const parent = box.parentElement;

@@ -40,6 +40,10 @@ SENT_RE = re.compile(r"(?<=[.!?])\s+(?=[A-Z0-9(\[$])")
 
 
 # ---------------------------------------------------------------- splitting
+# a line break and the spaces around it. A match starts where its spaces start ((?<![ \t])), or at the break after
+# a match that ended in spaces: "[ \t]*" tried from every space of a long run was quadratic. Same matches.
+_LINE_BREAK = re.compile(r"(?<![ \t])[ \t]*\n[ \t]*|\n[ \t]*")
+
 def _split_long(p: str, size: int = CHUNK_CHARS) -> list[str]:
     """Split one over-long paragraph at sentence boundaries (hard-cut only as a last resort)."""
     out, cur = [], ""
@@ -64,7 +68,7 @@ def _split_long(p: str, size: int = CHUNK_CHARS) -> list[str]:
 
 def split_text(text: str, size: int = CHUNK_CHARS) -> list[str]:
     """Greedy-pack paragraphs ("\\n\\n"-separated) into chunks of about `size` characters."""
-    paras = [re.sub(r"[ \t]*\n[ \t]*", " ", p).strip() for p in re.split(r"\n\s*\n", text or "")]
+    paras = [_LINE_BREAK.sub(" ", p).strip() for p in re.split(r"\n\s*\n", text or "")]
     out, cur = [], ""
     for p in paras:
         if not p:

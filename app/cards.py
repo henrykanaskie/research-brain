@@ -642,11 +642,37 @@ Prefer results, conclusions and the paper's own measurements over background, re
 Reply with exactly one JSON object and nothing else: {{"cards": [{{"kind": "...", "text": "...", "quote": "..."}}, ...]}} (add "latex" or "quantity" where they apply). If this part has nothing worth a card: {{"cards": []}}."""
 
 _FENCE = re.compile(r"```(?:json|JSON)?\s*\n?(.*?)```", re.S)
-_HEAD = re.compile(r"(?im)^\s*(?:[IVX]{1,5}\.|[A-Z]\.|\d{1,2}(?:\.\d{1,2})*\.?)?\s*"
+# Section headings. A match starts on the heading's own line (or its section number's line): with \s at the start
+# a match could also begin on any blank line before it, and the engine tried every one of them, each scanning the
+# rest of the blank run, with two \s* side by side on top: cubic, so a PDF with a long run of blank lines held
+# the server for minutes (Python's re keeps the GIL for the whole match). Section numbers and headings found are
+# the same; the number may still sit on a line of its own, and "(?:N\s*)?" is the old "N?\s*" without the
+# second \s* when there is no number. tests/test_import_long_inputs.py checks both against the old patterns.
+_HEAD = re.compile(r"(?im)^[^\S\n]*(?:(?:[IVX]{1,5}\.|[A-Z]\.|\d{1,2}(?:\.\d{1,2})*\.?)\s*)?"
                    r"(abstract|summary|results?(?: and discussion)?|discussion|conclusions?|concluding remarks|"
                    r"introduction|background|related work|experimental (?:setup|apparatus|methods?)|methods?|"
-                   r"methodology|references|bibliography|acknowledge?ments?)\s*:?\s*$")
-_REFS = re.compile(r"(?im)^\s*(?:[IVX]{1,5}\.|\d{1,2}\.?)?\s*(references|bibliography|works cited)\s*$")
+                   r"methodology|references|bibliography|acknowledge?ments?)\s*(?::\s*)?$")
+_REFS = re.compile(r"(?im)^[^\S\n]*(?:(?:[IVX]{1,5}\.|\d{1,2}\.?)\s*)?(references|bibliography|works cited)\s*$")
+
+
+def _line_starts_back(text: str, start: int, floor: int) -> int:
+    """Where the old ^\\s* pattern began a match found at `start`: back over the blank (whitespace-only) lines
+    just before it, never before `floor` (the end of the previous match, where the old search went on from)."""
+    while start > 0:
+        prev = text.rfind("\n", 0, start - 1) + 1  # the previous line's start
+        if prev < floor or text[prev:start - 1].strip():
+            break
+        start = prev
+    return start
+
+
+def _refs_starts(text: str) -> list[int]:
+    """The start of every References heading, exactly where the old pattern put it (see _HEAD)."""
+    out, floor = [], 0
+    for m in _REFS.finditer(text):
+        out.append(_line_starts_back(text, m.start(), floor))
+        floor = m.end()
+    return out
 PRIORITY = {"abstract": 3.0, "summary": 3.0, "conclusion": 3.0, "conclusions": 3.0, "concluding remarks": 3.0,
             "results": 2.5, "result": 2.5, "results and discussion": 2.8, "discussion": 2.2,
             "experimental setup": 1.0, "experimental apparatus": 1.0, "methods": 1.0, "method": 1.0,
@@ -686,8 +712,8 @@ def parse_cards_reply(text: str) -> list[dict] | None:
 
 def cut_references(fulltext: str) -> str:
     """The text without its reference list (the last "References" heading in the second half)."""
-    hits = [m for m in _REFS.finditer(fulltext or "") if m.start() > len(fulltext) * 0.5]
-    return fulltext[:hits[-1].start()] if hits else fulltext
+    hits = [i for i in _refs_starts(fulltext or "") if i > len(fulltext) * 0.5]
+    return fulltext[:hits[-1]] if hits else fulltext
 
 
 def build_windows(pt: PaperText) -> list[dict]:
@@ -782,7 +808,9 @@ def _fake_reply(window: str) -> str:
     if sents:
         cards.append({"kind": "claim", "text": "The paper reports: " + sents[0][:160], "quote": sents[0]})
     for s in sents:
-        m = re.search(r"(\d+(?:\.\d+)?)\s*(eV|K|V|mN|W|kW|s)\b", s)
+        # (?<!\d): a number starts where its digits start (a match inside a run of digits begins at the run's
+        # start anyway); without it a long run of digits was rescanned from every digit
+        m = re.search(r"(?<!\d)(\d+(?:\.\d+)?)\s*(eV|K|V|mN|W|kW|s)\b", s)
         if m:
             name = "electron temperature" if "temperature" in s.lower() else "measured value"
             cards.append({"kind": "quantity", "text": "", "quote": s,

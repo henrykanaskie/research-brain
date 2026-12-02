@@ -427,11 +427,11 @@ def _arxiv(fields: dict[str, str]) -> str:
 def _doi(fields: dict[str, str]) -> str:
     if fields.get("DOI"):
         return clean_doi(fields["DOI"])
-    m = re.search(r"^\s*DOI:\s*(10\.\d{4,9}/\S+)", fields.get("extra", ""), re.I | re.M)
+    m = re.search(r"^[^\S\n]*DOI:\s*(10\.\d{4,9}/\S+)", fields.get("extra", ""), re.I | re.M)  # one line
     return clean_doi(m.group(1)) if m else ""
 
 
-_CITEKEY_EXTRA = re.compile(r"^\s*(?:citation\s*key|bibtex)\s*:\s*(\S+)\s*$", re.I | re.M)
+_CITEKEY_EXTRA = re.compile(r"^[^\S\n]*(?:citation\s*key|bibtex)\s*:\s*(\S+)\s*$", re.I | re.M)  # from its own line
 
 
 def _citekey(fields: dict[str, str], bbt: str = "") -> str:

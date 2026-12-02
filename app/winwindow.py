@@ -36,7 +36,7 @@ import threading
 import time
 import webbrowser
 
-from . import __version__, paths
+from . import __version__, paths, serverwatch
 from .macwindow import APP_NAME, HEADER_H, LOADING, _quit_server, _status
 
 WEBVIEW2_KEY = "{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}"  # the Evergreen WebView2 Runtime's EdgeUpdate client
@@ -753,6 +753,11 @@ def _tune(core) -> None:
     s.AreDefaultContextMenusEnabled = True     # copy, paste, spelling; pywebview turns it off
     s.AreBrowserAcceleratorKeysEnabled = True  # Ctrl+F, Ctrl+P, zoom, as in the Chrome window
     allowed = {int(Kind.Microphone), int(Kind.ClipboardRead), int(Kind.Notifications)}
+    # saving two figures in a row: WebView2 asked "Download multiple files?", and once that was blocked every
+    # later save did nothing at all. research brain's own saves (POST /api/save-file) are always allowed.
+    multi = getattr(Kind, "MultipleAutomaticDownloads", None)
+    if multi is not None:
+        allowed.add(int(multi))
 
     def asked(_sender, a):
         if int(a.PermissionKind) in allowed and _local(a.Uri):  # research brain's own page only
@@ -972,6 +977,9 @@ def run(url: str, start) -> int | None:
                 win.destroy()
                 return
             if _status(url, timeout=2) is not None:
+                misses = 0
+                continue
+            if not serverwatch.gone(url, False):  # busy (its port still open), not gone: never restart or reload
                 misses = 0
                 continue
             misses += 1  # research brain stopped some other way: start it again and reload

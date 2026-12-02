@@ -264,3 +264,47 @@ def test_the_gallery_works_in_the_pdf_viewer_under_the_apps_csp(engine, server):
     assert page.evaluate("window.__csp") == [], page.evaluate("window.__csp")
     assert not errors, errors
     ctx.close()
+
+
+
+
+def test_the_keyboard_stays_on_the_gallery_when_the_preview_arrives_late(engine, server):
+    """The slides' preview landing after the Look gallery opened repaints it: the keyboard stays on the same look (on
+    a slower machine it fell to the page, so arrows and Enter did nothing; CI on Linux)."""
+    import time
+    _req(server, "PUT", "/api/slides/style", {"accent": "", "accent2": "", "head": "", "body": "", "footer": "", "default": False})
+    ctx = engine.new_context(viewport={"width": 1400, "height": 1000}, service_workers="block", bypass_csp=True)
+    page = ctx.new_page()
+    # every preview answers 1.5 s late, in the page (a route handler that sleeps would hold up the test itself)
+    page.add_init_script("""(() => { const f = window.fetch; window.__late = 0;
+      window.fetch = async (...a) => { const r = await f(...a);
+        if (String(a[0]).includes('/api/slides/preview')) { await new Promise((ok) => setTimeout(ok, 1500)); window.__late++; }
+        return r; }; })()""")
+    page.goto(server["base"] + "/")
+    page.wait_for_function("window.__rb && window.__rb.S && window.RBBlocks && window.RBBlocks.get('slides')")
+    answer = f"```slides\n{json.dumps(TALK, indent=2)}\n```\n"
+    page.evaluate("document.querySelector('#btn-chat').click()")
+    page.evaluate("""([a, q]) => { const rb = window.__rb;
+      rb.S.chat = [{ role: 'user', content: q }, { role: 'assistant', content: a, sources: [], passages: [] }];
+      rb.renderChat(); }""", [answer, "Make slides for my conference talk"])
+    box = page.locator("#chat-log .msg.assistant .md-visual-slides")
+    look = box.locator(".sl-look")
+    expect(look).to_be_visible()
+    look.click()
+    gal = box.locator(".sl-gal")
+    expect(gal.locator(".sl-gc[aria-checked=true]")).to_be_focused()
+    page.keyboard.press("ArrowRight")
+    moved = page.evaluate("document.activeElement.dataset.id")
+    assert moved and moved != "@conference"
+    n = page.evaluate("window.__late")
+    page.evaluate("document.querySelector('.sl-gal .sl-gc').__old = 1")
+    deadline = time.time() + 10
+    while page.evaluate("window.__late") == n and time.time() < deadline:  # the late preview, then its repaint
+        page.wait_for_timeout(200)
+    page.wait_for_timeout(500)
+    # the preview did land while the gallery was open, and repainted it
+    assert page.evaluate("window.__late") > n
+    assert not page.evaluate("!!document.querySelector('.sl-gal .sl-gc').__old"), "the gallery wasn't repainted"
+    assert page.evaluate("document.activeElement.closest('.sl-gal') !== null"), "the keyboard fell out of the gallery"
+    assert page.evaluate("document.activeElement.dataset.id") == moved
+    ctx.close()

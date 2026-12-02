@@ -237,7 +237,7 @@ def one_line(text: str, css: str, bold: bool, width_pt: float) -> float:
 
 
 # ---------------------------------------------------------------- planning the deck
-NUM = re.compile(r"^\s*(?P<num>[~≈<>]?\s*[+-−]?\d[\d.,]*\s*(?:%|x|×|-?fold|kHz|MHz|GHz|Hz|K|eV|keV|ms|µs|us|ns|s|mN|N|kW|W|kV|V|mA|A|mm|cm|km|m|kg|g|h|min|days?|hours?|years?|percent|pp)?)(?P<rest>.*)$")
+NUM = re.compile(r"^\s*(?P<num>(?:[~≈<>]\s*)?[+-−]?\d[\d.,]*\s*(?:%|x|×|-?fold|kHz|MHz|GHz|Hz|K|eV|keV|ms|µs|us|ns|s|mN|N|kW|W|kV|V|mA|A|mm|cm|km|m|kg|g|h|min|days?|hours?|years?|percent|pp)?)(?P<rest>.*)$")
 PROCESS_WORDS = re.compile(r"\b(pipeline|workflow|process|steps?|timeline|roadmap|procedure|method|plan|schedule|milestones?)\b", re.I)
 CAP_LINES = 8  # never more than this many top-level bullets on one slide
 RESULT_WORDS = re.compile(r"\b(results?|findings?|headline|key|main|outcome|takeaways?|impact|bottom line)\b", re.I)

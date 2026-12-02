@@ -52,14 +52,36 @@
     asked.set(key, p);
     return p;
   }
-  function repaired(lang, before, after) {
-    try { window.dispatchEvent(new CustomEvent('rb:block-repaired', { detail: { lang: norm(lang), before, after } })); } catch { /* old browser */ }
+  /** `where`: the element the change came from (or a message index). An edit you made (Edit figure, Style, a slide)
+   *  changes that answer only; without it (the AI fixed a block that couldn't be drawn) every copy gets the fix. */
+  function repaired(lang, before, after, where) {
+    let mi;
+    if (typeof where === 'number') mi = where;
+    else if (where && where.closest) { const m = where.closest('[data-mi]'); if (m) mi = Number(m.dataset.mi); }
+    const detail = { lang: norm(lang), before, after };
+    if (Number.isInteger(mi)) detail.mi = mi;
+    try { window.dispatchEvent(new CustomEvent('rb:block-repaired', { detail })); } catch { /* old browser */ }
   }
 
   /** Save a file the page made (a figure, a chart's data, a page, slides) the same way in every window: the
    *  bytes go to POST /api/save-file and the returned link is opened, so the Mac window (pywebview), the
    *  Windows window (WebView2) and browsers all save it as a normal download (asking where, in the windows).
    *  data: a string (saved as UTF-8 text) or a Blob. Resolves true when the download started. */
+  /** Whether the download really started: a window can block it without a word (WebView2 after one blocked
+   *  "Download multiple files" prompt; a browser's download settings), and then a save did nothing at all. The
+   *  server knows when the link was fetched; if it wasn't within a few seconds, say so. */
+  function startedCheck(url, name) {
+    const say = (msg) => { const t = window.__rb && window.__rb.toast; if (t) t(msg, 'error'); else console.warn(msg); };
+    setTimeout(async () => {
+      try {
+        const r = await fetch(url + '/status');
+        if (!r.ok) return;
+        const st = await r.json();
+        if (!st.fetched) say(`"${name}" wasn't saved: the window didn't start the download. If it asked whether to allow downloads, choose Allow, then save again.`);
+      } catch { /* the check itself failing says nothing about the download */ }
+    }, 5000);
+  }
+
   async function saveFile(name, mime, data) {
     try {
       let body;
@@ -76,6 +98,7 @@
       const a = document.createElement('a');
       a.href = url; a.download = name; a.rel = 'noopener'; a.style.display = 'none';
       document.body.appendChild(a); a.click(); a.remove();
+      startedCheck(url, name);
       return true;
     } catch (e) {
       // no server (a page opened as a file): a plain browser download

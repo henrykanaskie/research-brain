@@ -941,8 +941,18 @@
         if (!['quantitative', 'temporal'].includes(e.type) || rowsOf(v).length > 4) continue;
         const gap = Math.abs(typeof m.dx === 'number' ? m.dx : 5);
         const at = `scale('x', ${e.type === 'temporal' ? `toDate(datum[${JSON.stringify(e.field)}])` : `datum[${JSON.stringify(e.field)}]`})`;
-        m.align = { expr: `${at} > width * 0.55 ? 'right' : 'left'` };
-        m.dx = { expr: `${at} > width * 0.55 ? ${-gap} : ${gap}` };
+        // measured, in the type it's drawn in: the side it fits on (a long note at a narrow width, or in wider type
+        // than Helvetica, ran past the plot's left edge over the axis's numbers), else the roomier side, cut to fit
+        const tf = v.encoding.text && v.encoding.text.field;
+        const texts = rowsOf(v).map((r) => (tf ? r[tf] : m.text)).filter((q) => q != null).map(String);
+        TXT = TXT0;
+        const W = Math.ceil(Math.max(0, ...texts.map((q) => measure(q, typeof m.fontSize === 'number' ? m.fontSize : 11,
+          m.fontWeight === 'bold' || Number(m.fontWeight) >= 600 ? 700 : 400)))) + 2;
+        const fitsL = `(${at} + ${gap + W} <= width)`, fitsR = `(${at} - ${gap + W} >= 0)`;
+        const right = `((${fitsL} && ${fitsR}) ? ${at} > width * 0.55 : ${fitsL} ? false : ${fitsR} ? true : ${at} > width / 2)`;
+        m.align = { expr: `${right} ? 'right' : 'left'` };
+        m.dx = { expr: `${right} ? ${-gap} : ${gap}` };
+        m.limit = { expr: `max(24, ${right} ? ${at} - ${gap} : width - ${at} - ${gap})` };
       }
     }
     if (typeof s.height === 'number' && s.height > MAX_H) s.height = MAX_H;
@@ -971,6 +981,25 @@
     if (vl.title && typeof vl.title === 'object') {
       if (typeof vl.title.text === 'string') vl.title.text = lines(vl.title.text, 15, 650);
       if (typeof vl.title.subtitle === 'string') vl.title.subtitle = lines(vl.title.subtitle, 12, 400);
+    }
+    // the y axis's title runs up the side of the plot: one longer than the plot is tall ran past the figure's top
+    // and over the title (in wider type than Helvetica, Arial on Windows, DejaVu on Linux, even at a usual length)
+    if (typeof vl.height === 'number') {
+      const room = vl.height - 8;
+      const fitY = (enc) => {
+        const y = enc && enc.y;
+        if (!y || typeof y !== 'object') return;
+        const tt = typeof y.title === 'string' ? y.title : (y.axis && typeof y.axis.title === 'string' ? y.axis.title : null);
+        if (!tt || measure(tt, 11.5, 600) <= room) return;
+        const words = tt.split(/\s+/), out = [];
+        let cur = '';
+        for (const w of words) { const next = cur ? cur + ' ' + w : w; if (cur && measure(next, 11.5, 600) > room) { out.push(cur); cur = w; } else cur = next; }
+        if (cur) out.push(cur);
+        if (out.length < 2) return;
+        if (typeof y.title === 'string') y.title = out; else y.axis.title = out;
+      };
+      fitY(vl.encoding);
+      for (const l of vl.layer || []) fitY(l && l.encoding);
     }
     return vl;
   }
@@ -1628,55 +1657,64 @@
         R = Math.max(R, Math.abs(Math.cos(a)) * x.b.w / 2 + Math.abs(Math.sin(a)) * x.b.h / 2 + need);
       });
     }
-    const cx = R + maxW / 2 + 14, cy = R + maxH / 2 + 14;
-    const pos = boxes.map((x, i) => { const a = -Math.PI / 2 + (2 * Math.PI * i) / k; return { ...x, a, x: cx + R * Math.cos(a), y: cy + R * Math.sin(a) }; });
-    const out = [], arrows = [], labels = [];
-    // where the ring meets a box: walk along the circle from the centre angle until outside the box
-    const exitAngle = (p, dir) => {
-      const hw = p.b.w / 2 + 6, hh = p.b.h / 2 + 6;
-      for (let s = 0.02; s < Math.PI; s += 0.01) {
-        const a = p.a + dir * s, x = cx + R * Math.cos(a), y = cy + R * Math.sin(a);
-        if (Math.abs(x - p.x) > hw || Math.abs(y - p.y) > hh) return a;
-      }
-      return p.a + dir * 0.3;
-    };
-    const byId = new Map(pos.map((p) => [String(p.n.id), p]));
-    const placed = [];
-    // the circle in the middle, behind the cycle's name (labels keep off it)
+    let cx, cy, pos, out, arrows, labels, ctl, midR, missed;
     const center = d.center || d.title;
-    const ctl = center ? wrap(texLite(center), Math.min(200, R * 1.1), 14, 700, 18) : null;
-    const midR = ctl ? Math.min(R * 0.55, Math.max(54, ctl.width / 2 + 22)) : 0;
-    for (const e of d.edges) {
-      const a = byId.get(String(e.from)), b = byId.get(String(e.to));
-      if (!a || !b) continue;
-      let a0 = exitAngle(a, 1), a1 = exitAngle(b, -1);
-      while (a1 < a0) a1 += 2 * Math.PI;
-      const p0 = { x: cx + R * Math.cos(a0), y: cy + R * Math.sin(a0) }, p1 = { x: cx + R * Math.cos(a1), y: cy + R * Math.sin(a1) };
-      const large = a1 - a0 > Math.PI ? 1 : 0;
-      const { attrs } = edgeAttrs(e, t);
-      arrows.push(`<path data-edge="${esc(String(e.from))}>${esc(String(e.to))}" data-points="${p0.x.toFixed(1)},${p0.y.toFixed(1)} ${p1.x.toFixed(1)},${p1.y.toFixed(1)}" d="M${p0.x.toFixed(1)},${p0.y.toFixed(1)} A${R.toFixed(1)},${R.toFixed(1)} 0 ${large} 1 ${p1.x.toFixed(1)},${p1.y.toFixed(1)}" ${attrs}/>`);
-      if (e.label) {
-        const am = (a0 + a1) / 2;
-        const lt = wrap(texLite(e.label), 120, 11, 500, 14);
-        const lw = lt.width + 14, lh = lt.height + 6;
-        // on the arc's middle, moved in or out along the radius (then along the arc) until it is clear of every
-        // step's box and of the other labels: between two big boxes the middle of a short arc is a box's corner
-        const hits = (x, y) => pos.some((q) => Math.abs(x - q.x) < (q.b.w + lw) / 2 + 5 && Math.abs(y - q.y) < (q.b.h + lh) / 2 + 5)
-          || placed.some((q) => Math.abs(x - q.x) < (q.w + lw) / 2 + 4 && Math.abs(y - q.y) < (q.h + lh) / 2 + 3)
-          || x - lw / 2 < 4 || x + lw / 2 > 2 * cx - 4 || y - lh / 2 < 4 || y + lh / 2 > 2 * cy - 4
-          || Math.hypot(Math.max(0, Math.abs(x - cx) - lw / 2), Math.max(0, Math.abs(y - cy) - lh / 2)) < midR + 4;
-        let best = null;
-        for (const da of [0, 0.06, -0.06, 0.12, -0.12]) {
-          for (const dr of [2, -14, 16, -28, 30, -42, 44, -56]) {
-            const x = cx + (R + dr) * Math.cos(am + da), y = cy + (R + dr) * Math.sin(am + da);
-            if (!hits(x, y)) { best = { x, y }; break; }
-          }
-          if (best) break;
+    // laid out around the ring; when an edge label finds no clear place (wider type, as on Windows and Linux,
+    // where Arial or DejaVu stand in for Helvetica), the ring grows and everything is placed again
+    for (let tries = 0; ; tries++) {
+      cx = R + maxW / 2 + 14; cy = R + maxH / 2 + 14;
+      missed = 0;
+      pos = boxes.map((x, i) => { const a = -Math.PI / 2 + (2 * Math.PI * i) / k; return { ...x, a, x: cx + R * Math.cos(a), y: cy + R * Math.sin(a) }; });
+      out = []; arrows = []; labels = [];
+      // where the ring meets a box: walk along the circle from the centre angle until outside the box
+      const exitAngle = (p, dir) => {
+        const hw = p.b.w / 2 + 6, hh = p.b.h / 2 + 6;
+        for (let s = 0.02; s < Math.PI; s += 0.01) {
+          const a = p.a + dir * s, x = cx + R * Math.cos(a), y = cy + R * Math.sin(a);
+          if (Math.abs(x - p.x) > hw || Math.abs(y - p.y) > hh) return a;
         }
-        best = best || { x: cx + (R + 2) * Math.cos(am), y: cy + (R + 2) * Math.sin(am) };
-        placed.push({ x: best.x, y: best.y, w: lw, h: lh });
-        labelPill(best.x, best.y, { width: lw, height: lh, _t: lt }, t, labels);
+        return p.a + dir * 0.3;
+      };
+      const byId = new Map(pos.map((p) => [String(p.n.id), p]));
+      const placed = [];
+      // the circle in the middle, behind the cycle's name (labels keep off it)
+      ctl = center ? wrap(texLite(center), Math.min(200, R * 1.1), 14, 700, 18) : null;
+      midR = ctl ? Math.min(R * 0.55, Math.max(54, ctl.width / 2 + 22)) : 0;
+      for (const e of d.edges) {
+        const a = byId.get(String(e.from)), b = byId.get(String(e.to));
+        if (!a || !b) continue;
+        let a0 = exitAngle(a, 1), a1 = exitAngle(b, -1);
+        while (a1 < a0) a1 += 2 * Math.PI;
+        const p0 = { x: cx + R * Math.cos(a0), y: cy + R * Math.sin(a0) }, p1 = { x: cx + R * Math.cos(a1), y: cy + R * Math.sin(a1) };
+        const large = a1 - a0 > Math.PI ? 1 : 0;
+        const { attrs } = edgeAttrs(e, t);
+        arrows.push(`<path data-edge="${esc(String(e.from))}>${esc(String(e.to))}" data-points="${p0.x.toFixed(1)},${p0.y.toFixed(1)} ${p1.x.toFixed(1)},${p1.y.toFixed(1)}" d="M${p0.x.toFixed(1)},${p0.y.toFixed(1)} A${R.toFixed(1)},${R.toFixed(1)} 0 ${large} 1 ${p1.x.toFixed(1)},${p1.y.toFixed(1)}" ${attrs}/>`);
+        if (e.label) {
+          const am = (a0 + a1) / 2;
+          const lt = wrap(texLite(e.label), 120, 11, 500, 14);
+          const lw = lt.width + 14, lh = lt.height + 6;
+          // on the arc's middle, moved in or out along the radius (then along the arc) until it is clear of every
+          // step's box and of the other labels: between two big boxes the middle of a short arc is a box's corner
+          const hits = (x, y) => pos.some((q) => Math.abs(x - q.x) < (q.b.w + lw) / 2 + 5 && Math.abs(y - q.y) < (q.b.h + lh) / 2 + 5)
+            || placed.some((q) => Math.abs(x - q.x) < (q.w + lw) / 2 + 4 && Math.abs(y - q.y) < (q.h + lh) / 2 + 3)
+            || x - lw / 2 < 4 || x + lw / 2 > 2 * cx - 4 || y - lh / 2 < 4 || y + lh / 2 > 2 * cy - 4
+            || Math.hypot(Math.max(0, Math.abs(x - cx) - lw / 2), Math.max(0, Math.abs(y - cy) - lh / 2)) < midR + 4;
+          let best = null;
+          for (const da of [0, 0.06, -0.06, 0.12, -0.12]) {
+            for (const dr of [2, -14, 16, -28, 30, -42, 44, -56]) {
+              const x = cx + (R + dr) * Math.cos(am + da), y = cy + (R + dr) * Math.sin(am + da);
+              if (!hits(x, y)) { best = { x, y }; break; }
+            }
+            if (best) break;
+          }
+          if (!best) missed++;
+          best = best || { x: cx + (R + 2) * Math.cos(am), y: cy + (R + 2) * Math.sin(am) };
+          placed.push({ x: best.x, y: best.y, w: lw, h: lh });
+          labelPill(best.x, best.y, { width: lw, height: lh, _t: lt }, t, labels);
+        }
       }
+      if (!missed || tries >= 6) break;
+      R *= 1.14;
     }
     for (const p of pos) drawNode(p.n, p.x - p.b.w / 2, p.y - p.b.h / 2, p.b.w, p.b.h, p.b, color(p.n), t, out);
     // the cycle's name in the middle, with a faint circular arrow behind it

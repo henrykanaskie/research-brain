@@ -367,11 +367,12 @@ def candidates(idx: dict, ids: list[str], per: int = PER_PAPER,
 
 
 def parse(text: str, allowed: set) -> list[dict]:
-    m = re.search(r"\{.*\}", text or "", re.S)
-    if not m:
+    text = text or ""
+    i, j = text.find("{"), text.rfind("}")  # the first "{" to the last "}": re.search(r"\{.*\}", re.S), linear
+    if i < 0 or j <= i:
         return []
     try:
-        data = json.loads(m.group(0))
+        data = json.loads(text[i:j + 1])
     except ValueError:
         return []
     out, seen = [], set()

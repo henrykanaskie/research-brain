@@ -11,6 +11,8 @@ from __future__ import annotations
 import math
 import re
 
+from .textscan import sub_wikilinks
+
 from . import chunks
 
 STOP = frozenset("""
@@ -46,7 +48,7 @@ def _stem(w: str) -> str:
 
 def terms(text: str) -> list[str]:
     text = _TEX_CMD.sub(" ", text or "").replace("$", " ")
-    text = re.sub(r"\[\[[^\]]*\]\]", " ", text)
+    text = sub_wikilinks(text, lambda _inner: " ")  # re.sub(r"\[\[[^\]]*\]\]", " "), linear (app/textscan.py)
     out = []
     for w in _WORD.findall(text):
         lw = w.lower()

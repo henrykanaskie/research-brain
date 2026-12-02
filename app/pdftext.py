@@ -383,7 +383,7 @@ def guess_title(text: str) -> str:
 _ABS_HEAD = re.compile(r"^\s*(abstract|summary)\b\s*[:.\-—–]?\s*", re.I)
 _ABS_END = re.compile(r"^\s*((\d+|[IVX]+)\.?\s+)?(introduction|background|keywords?|key\s*words|index terms|pacs|"
                       r"subject areas?|contents|nomenclature)\b|^\s*(doi\s*:|submitted to\b|https?://doi|©|\(c\)\s*\d{4}|copyright\b|"
-                      r"\*?\s*corresponding author|published by\b|received\b|\*\S+@)", re.I)
+                      r"(?:\*\s*)?corresponding author|published by\b|received\b|\*\S+@)", re.I)  # (?:\*\s*)?: not \*?\s* after ^\s*
 _ABS_NOT_PROSE = re.compile(r"@|\b(received|accepted|published|submitted|revised|available online)\b|"
                             r"\b(university|universitat|universit[éeà]|institute|laboratory|department|facult)", re.I)
 

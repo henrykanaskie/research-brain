@@ -101,7 +101,12 @@
     body.classList.toggle('rb-m', on);
     if (on) {
       build();
-      setTab(M.tab === 'review' || M.tab === 'ask' ? 'library' : M.tab);
+      // the chat open as the window narrows: it stays open as the Ask tab, at the place you were reading (it went
+      // to the Library, and the Ask tab then opened at the end of the conversation)
+      const asking = !$('#chat').hidden;
+      const place = asking && rb.chatPlace ? rb.chatPlace() : null;
+      if (asking) setTab('ask', { place });
+      else setTab(M.tab === 'review' || M.tab === 'ask' ? 'library' : M.tab);
     } else {
       for (const el of [libView, addView, peek]) if (el) el.hidden = true;
       M.sel = null;
@@ -109,7 +114,7 @@
     setTimeout(() => { const fg = rb.fg; const g = $('#graph'); if (fg && g) fg.width(g.clientWidth).height(g.clientHeight); }, 50);
   }
 
-  function setTab(t, { user = false } = {}) {
+  function setTab(t, { user = false, place = null } = {}) {
     if (!M.on) return;
     if (t !== 'review' && t !== 'ask') { M.tab = t; LS.set('tab', t); }
     if (t !== 'ask' && !$('#chat').hidden) rb.closeChat();
@@ -130,7 +135,7 @@
     if (t === 'review') { M.prevTab = M.tab; if (CMD) CMD.run('library.review'); }
     if (t === 'ask') {
       M.prevTab = M.tab;
-      rb.openChat();
+      rb.openChat({ place });
       if (body.classList.contains('rb-touch')) setTimeout(() => { const i = $('#chat-input'); if (i && document.activeElement === i) i.blur(); }, 30);
     }
   }

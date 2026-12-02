@@ -23,7 +23,7 @@ import threading
 import urllib.request
 import webbrowser
 
-from . import __version__, paths
+from . import __version__, paths, serverwatch
 
 APP_NAME = "research brain"
 MIC_REASON = ("research brain listens in voice mode, so you can talk with the AI hands-free. What you say is "
@@ -420,6 +420,9 @@ def run(url: str, start) -> int:
         misses = 0
         while not closed.wait(3):  # research brain stopped some other way (`research-brain update`): start
             if _status(url, timeout=2) is not None:  # it again and reload; close only if it won't start
+                misses = 0
+                continue
+            if not serverwatch.gone(url, False):  # busy (its port still open), not gone: never restart or reload
                 misses = 0
                 continue
             misses += 1

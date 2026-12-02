@@ -105,11 +105,14 @@ def _names_only(t: str) -> bool:
 
 
 def _parse(text: str) -> dict:
-    m = re.search(r"\{[\s\S]*\}", text or "")
-    if not m:
+    # the first "{" to the last "}" (what re.search(r"\{[\s\S]*\}") found, without rescanning to the end from
+    # every "{" when there's no "}" after it)
+    text = text or ""
+    i, j = text.find("{"), text.rfind("}")
+    if i < 0 or j <= i:
         return {}
     try:
-        d = json.loads(m.group(0))
+        d = json.loads(text[i:j + 1])
     except ValueError:
         return {}
     return d if isinstance(d, dict) else {}

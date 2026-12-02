@@ -352,7 +352,7 @@ def norm_name(a) -> dict | None:
         if not part:
             part, family = _split_particle(family)
         if not suffix and given:
-            m = re.search(r",?\s+(jr|sr|ii|iii|iv)\.?$", given, re.I)
+            m = re.search(r"(?:,|(?<!\s))\s+(jr|sr|ii|iii|iv)\.?$", given, re.I)  # from a run's start: linear
             if m:
                 suffix, given = m.group(1), given[:m.start()]
         suffix = _suffix(suffix) if suffix else ""

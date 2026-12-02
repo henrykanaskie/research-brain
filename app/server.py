@@ -202,7 +202,10 @@ def _title_key(s: str) -> str:
 
 
 def _code_spans(text: str) -> list[tuple[int, int]]:
-    return [(m.start(), m.end()) for m in _CODE_RE.finditer(text)] if "`" in text or "~~~" in text else []
+    """The matches of _CODE_RE, found in one pass (app/textscan.py): the regex rescanned the rest of the text from
+    every backtick of a long run, holding the server."""
+    from .textscan import code_spans
+    return code_spans(text) if "`" in text or "~~~" in text else []
 
 
 def _iter_wikilinks(text: str):
@@ -3350,11 +3353,14 @@ def api_block_repair(body: BlockRepairIn):
     except AI_ERRORS as e:
         return {"src": "", "error": str(e)}
     m = re.search(r"```[ \t]*" + re.escape(lang) + r"[^\n]*\n(.*?)\n?```", text or "", re.S | re.I) or \
-        re.search(r"```[^\n]*\n(.*?)\n?```", text or "", re.S)
+        re.search(r"(?<!`)```[^\n]*\n(.*?)\n?```", text or "", re.S)  # from a run's first backtick: linear, same block
     return {"src": (m.group(1) if m else (text or "")).strip()}
 
 
-_REMEMBER_RE = re.compile(r"\s*<remember>(.*?)</remember>\s*", re.S | re.I)
+# Linear on any answer: the leading spaces are taken only from their first one (not again at each), and a tag holds
+# at most a short memory (app/memory.py TEXT_MAX), so an unclosed tag isn't searched to the end from every "<remember>".
+_REMEMBER_RE = re.compile(r"(?:(?<!\s)\s+)?<remember>(.{0,2000}?)</remember>\s*", re.S | re.I)
+_REMEMBER_TAIL_RE = re.compile(r"(?:(?<!\s)\s+)?<remember>[\s\S]*$", re.I)
 
 
 def _memory_block() -> str:
@@ -3400,7 +3406,7 @@ def _take_memory(text: str, thread: str | None = None) -> tuple[str, list[str]]:
     (app/memory.py about_fact_ok), when it repeats one, when memory is full, or when this conversation already
     added one (REMEMBER_PER_CONVERSATION)."""
     found = [f.strip() for f in _REMEMBER_RE.findall(text or "") if f.strip()]
-    clean = re.sub(r"\s*<remember>[\s\S]*$", "", _REMEMBER_RE.sub("\n\n", text or "")).strip()
+    clean = _REMEMBER_TAIL_RE.sub("", _REMEMBER_RE.sub("\n\n", text or ""), count=1).strip()
     saved: list[str] = []
     if found:
         key = str(thread or "")

@@ -619,7 +619,7 @@
       const go = () => {
         const next = JSON.stringify(outline, null, 2);
         if (next === cur) return;
-        B().repaired('slides', cur, next);
+        B().repaired('slides', cur, next, bx);  // this answer only
         cur = next;
         remember(cur, sel);
         const vis = bx.closest('.md-visual');
@@ -888,6 +888,10 @@
       return card;
     }
     function paintGallery(focus) {
+      // a repaint while open (the preview or a figure arriving late) replaces the cards: keep the keyboard on the
+      // same look (it was lost to the page, so arrows and Enter stopped working)
+      const was = gal.contains(document.activeElement) ? document.activeElement : null;
+      const wasId = was && was.dataset ? was.dataset.id || null : null;
       const cur = currentId();
       const grid = el('div', { class: 'sl-gal-grid', role: 'radiogroup', 'aria-label': 'Look of these slides' });
       for (const g of gallery) grid.append(lookCard(g, cur));
@@ -914,7 +918,8 @@
         cards.forEach((c, k) => { c.tabIndex = k === j ? 0 : -1; });
         cards[j].focus();
       });
-      if (focus) (cards.find((c) => c.getAttribute('aria-checked') === 'true') || cards[0]).focus({ preventScroll: true });
+      const back = wasId ? cards.find((c) => c.dataset.id === wasId) : null;
+      if (back) { cards.forEach((c) => { c.tabIndex = c === back ? 0 : -1; }); back.focus({ preventScroll: true }); } else if (focus || was) (cards.find((c) => c.getAttribute('aria-checked') === 'true') || cards[0]).focus({ preventScroll: true });
     }
     function openGallery() {
       styleBox.hidden = true;

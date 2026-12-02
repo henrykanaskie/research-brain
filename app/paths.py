@@ -30,6 +30,7 @@ import os
 import re
 import sys
 import tempfile
+import threading
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -107,16 +108,22 @@ def write_json_atomic(path: Path, data) -> None:
         raise
 
 
+# One writer at a time: requests run on a thread pool, and two saves at once (the citation style while the page
+# saved something else) each read the file, then the later write put back the other's old value. A lost update.
+_SETTINGS_LOCK = threading.RLock()
+
+
 def save_settings(updates: dict) -> dict:
     """Merge `updates` into settings.json (None deletes a key) and write it atomically."""
-    data = load_settings()
-    for k, v in updates.items():
-        if v is None:
-            data.pop(k, None)
-        else:
-            data[k] = v
-    write_json_atomic(settings_path(), data)
-    return data
+    with _SETTINGS_LOCK:
+        data = load_settings()
+        for k, v in updates.items():
+            if v is None:
+                data.pop(k, None)
+            else:
+                data[k] = v
+        write_json_atomic(settings_path(), data)
+        return data
 
 
 def valid_profile(name: str) -> bool:

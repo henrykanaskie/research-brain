@@ -95,8 +95,12 @@
     if (!c.getAttribute('height')) c.setAttribute('height', String(Math.round(r.height)));
     return svgPng(new XMLSerializer().serializeToString(c), r.width || 600, r.height || 400, 2);
   }
-  function replaceBlock(lang, before, after, newLang) {
-    window.dispatchEvent(new CustomEvent('rb:block-repaired', { detail: { lang, before, after, to: newLang || lang } }));
+  function replaceBlock(lang, before, after, newLang, box) {
+    // this answer only (the figure you polished, not the same one in another answer)
+    const m = box && box.closest && box.closest('[data-mi]');
+    const detail = { lang, before, after, to: newLang || lang };
+    if (m) detail.mi = Number(m.dataset.mi);
+    window.dispatchEvent(new CustomEvent('rb:block-repaired', { detail }));
     const rb = window.__rb; if (rb && rb.renderChat) rb.renderChat();
   }
   const busy = new Set();
@@ -119,7 +123,7 @@
         try { await window.RBBlocks.get(d.lang || lang).draw(out, { dark: false, lang: d.lang || lang }); } catch (e) { throw new Error('the polished version did not draw (' + (e.message || e) + '), so the original stays'); }
       }
       remember(src, out);
-      replaceBlock(lang, src, out, d.lang);
+      replaceBlock(lang, src, out, d.lang, box);
       return true;
     } catch (e) {
       if (!auto) say(`Couldn’t polish it: ${e.message || e}`, 'error');
@@ -145,7 +149,7 @@
     if (pair) {
       const isPol = srcOf(box) === pair.p;
       tools.prepend(el('button', { type: 'button', class: 'btn btn-text btn-sm hx-swap', text: isPol ? 'Show original' : 'Show polished',
-        onclick: () => replaceBlock(lang, isPol ? pair.p : pair.o, isPol ? pair.o : pair.p) }));
+        onclick: () => replaceBlock(lang, isPol ? pair.p : pair.o, isPol ? pair.o : pair.p, undefined, box) }));
     }
   }
 

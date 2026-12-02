@@ -9,6 +9,9 @@ then opens the returned link:
     POST /api/save-file           {name, mime, data (base64) | text} -> {url}
     GET  /api/save-file/{token}   the file, as an attachment, once (it's forgotten after it's fetched or after
                                   10 minutes)
+    GET  /api/save-file/{token}/status  {fetched}: whether the window really started the download. One blocked
+                                  "Download multiple files" prompt in WebView2 made every later save do nothing,
+                                  silently; the page now says so (static/blocks.js saveFile).
 
 Kept in memory only, at most 40 MB in all; nothing is written to disk.
 """
@@ -34,6 +37,7 @@ MIMES = {"image/svg+xml", "image/png", "image/jpeg", "text/csv", "text/plain", "
 
 _files: dict[str, tuple[float, str, str, bytes]] = {}  # token -> (expires, name, mime, bytes)
 _lock = threading.Lock()
+_fetched: dict[str, float] = {}  # token -> when its download was fetched (kept 10 minutes)
 
 
 class SaveIn(BaseModel):
@@ -95,6 +99,11 @@ def get_file(token: str):
     with _lock:
         _prune(time.monotonic())
         item = _files.pop(token, None)
+        if item is not None:
+            now = time.monotonic()
+            for k in [k for k, t in _fetched.items() if t < now - TTL]:
+                _fetched.pop(k, None)
+            _fetched[token] = now
     if item is None:
         raise HTTPException(404, "That file is no longer here: save it again")
     _, name, mime, raw = item
@@ -102,6 +111,13 @@ def get_file(token: str):
     from urllib.parse import quote
     disp = f"attachment; filename=\"{ascii_name}\"; filename*=UTF-8''{quote(name)}"
     return Response(raw, media_type=mime, headers={"Content-Disposition": disp, "Cache-Control": "no-store"})
+
+
+@router.get("/api/save-file/{token}/status")
+def file_status(token: str):
+    """Whether the download of a saved file started (its link was fetched): false while it waits or was blocked."""
+    with _lock:
+        return {"fetched": token in _fetched, "waiting": token in _files}
 
 
 def install(app) -> None:

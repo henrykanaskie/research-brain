@@ -661,3 +661,40 @@ def test_sizes_exports_and_warnings_after_review(page_in, srv):
     p.evaluate("async () => { window.__fe.set({ size: { preset: 'nat1', w: 89, unit: 'mm' } }); await window.__fe.wait(); }")
     expect(sheet.locator(".fe-tall")).to_contain_text("Taller than a journal page")
     p.evaluate("window.__fe.close(true)")
+
+
+def test_the_keyboard_stays_in_the_editor_while_it_draws(page_in, srv):
+    """Two ways focus left the editor: a field rebuilt by a redraw (new series names after Reset) dropped focus to
+    the page, and focus pulled to Save once the first drawing finished took it from a field you'd started typing in."""
+    _req(srv.base, "/api/chats/library", {"messages": []}, "PUT")
+    p = page_in()
+    answer = _ask(p, f"The results:\n\n{fence('chart', CHART)}\n\nDone.")
+    box = answer.locator(".md-visual-chart")
+    expect(box.locator(".md-visual-fig svg").first).to_be_visible()
+    # in a field before the first drawing is done: still there afterwards (Save didn't take the keyboard)
+    kept = p.evaluate("""async () => {
+      document.querySelector('#chat .msg.assistant:last-child .md-visual-chart .fe-edit').click();
+      const sel = document.querySelector('.fe-sheet .fe-panel select');
+      sel.focus();
+      await new Promise((r) => setTimeout(r, 1200));
+      return document.activeElement === sel;
+    }""")
+    assert kept, "the editor took the keyboard from a field you were in"
+    sheet = p.locator(".fe-sheet")
+    expect(sheet.locator(".fe-paper > svg")).to_have_count(1)
+    # a series renamed, then Reset with a series colour focused: the redraw rebuilds those rows
+    word = sheet.locator('.fe-words label:has(small:text-is("Xenon")) input')
+    expect(word).to_be_visible()
+    word.fill("Xe")
+    word.dispatch_event("change")
+    _settled(p, "html.includes('>Xe<')")
+    res = p.evaluate("""async () => {
+      const sheet = document.querySelector('.fe-sheet');
+      sheet.querySelectorAll('details').forEach((d) => { d.open = true; });
+      [...sheet.querySelectorAll('button')].find((b) => b.textContent === 'Reset').click();
+      const t = sheet.querySelector('.fe-swatches input[type=text]');
+      t.focus();
+      await new Promise((r) => setTimeout(r, 1200));
+      return [document.activeElement === t || t.isConnected === false, !!document.activeElement.closest('.fe-sheet')];
+    }""")
+    assert res[1], "focus fell out of the editor when its rows were rebuilt"
