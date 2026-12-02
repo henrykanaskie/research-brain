@@ -206,8 +206,11 @@ def test_nothing_spills_out_of_a_320_px_chat(ctx, server, library, scope):
     page = _open(ctx, server, 320)
     if scope == "general":
         page.evaluate(f"window.__rb.S.chatAttach = [{{kind: 'note', key: '{library['paper']}', title: 'A long attached paper title that has to truncate somewhere'}}]")
+        n0 = page.evaluate("+document.querySelector('#chat-form .cmp-bar').dataset.fitN || 0")
         _pick(page, "general")
-        page.wait_for_timeout(200)
+        # the switch changes the scope's word, and the bar refits for it (fitN counts fits): wait for that, not a fixed time
+        page.wait_for_function(f"(+document.querySelector('#chat-form .cmp-bar').dataset.fitN || 0) > {n0}", timeout=10000)
+        _fitted(page)
     bad = page.evaluate("""() => {
       const chat = document.getElementById('chat').getBoundingClientRect(), out = [];
       const bar = document.querySelector('#chat-form .cmp-bar'), br = bar.getBoundingClientRect();
@@ -218,7 +221,9 @@ def test_nothing_spills_out_of_a_320_px_chat(ctx, server, library, scope):
       for (let i = 1; i < btns.length; i++) if (btns[i - 1][1].right > btns[i][1].left + 0.5) out.push(btns[i - 1][0] + ' over ' + btns[i][0]);
       const log = document.getElementById('chat-log'); if (log.scrollWidth > log.clientWidth + 1) out.push('log scrolls sideways');
       return out; }""")
-    assert not bad, bad
+    state = page.evaluate("""() => { const b = document.querySelector('#chat-form .cmp-bar');
+      return { fit: b.dataset.fit, cls: b.className, w: b.clientWidth, left: b.querySelector('.cmp-left').scrollWidth, right: b.querySelector('.cmp-right').scrollWidth }; }""")
+    assert not bad, (bad, state)
     page.close()
 
 
