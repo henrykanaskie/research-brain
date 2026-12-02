@@ -46,7 +46,7 @@
       const on = list.find((b) => b.classList.contains('on') || b.getAttribute('aria-pressed') === 'true') || list[0];
       if (on) on.focus({ preventScroll: true });
     };
-    menu.__close = close;
+    menu.__close = close; menu.__btn = btn;
     btn.addEventListener('mousedown', (e) => e.preventDefault());
     btn.addEventListener('keydown', (e) => { if (e.key === 'ArrowUp' || e.key === 'ArrowDown') { e.preventDefault(); show(); } });
     menu.addEventListener('keydown', (e) => {

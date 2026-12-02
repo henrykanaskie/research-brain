@@ -118,7 +118,7 @@
       const on = list.find((b) => b.getAttribute('aria-pressed') === 'true') || list[0];
       if (on) on.focus({ preventScroll: true });
     };
-    menu.__close = close;
+    menu.__close = close; menu.__btn = btn;
     btn.addEventListener('mousedown', (e) => e.preventDefault());  // keep the question focused
     btn.addEventListener('click', () => (open() ? close() : show()));
     btn.addEventListener('keydown', (e) => { if (e.key === 'ArrowUp' || e.key === 'ArrowDown') { e.preventDefault(); show(); } });
@@ -256,7 +256,9 @@
       bar.dataset.fit = String(k);
       bar.dataset.fitW = String(bar.clientWidth);  // the width this fit was made for (tests wait on it)
       bar.dataset.fitN = String((+bar.dataset.fitN || 0) + 1);  // and how many fits ran (a repaint's refit)
-      if (k !== before) for (const m of bar.querySelectorAll('.cmp-pop')) if (!m.hidden) m.__close();
+      // a refit closes only a menu whose control was folded away (a label change refits a frame later, which closed a
+      // menu just opened from the keyboard on a slower machine)
+      if (k !== before) for (const m of bar.querySelectorAll('.cmp-pop')) if (!m.hidden && m.__close && !((m.__btn || m.parentElement || {}).offsetParent)) m.__close();
     };
     const later = () => { if (!raf) raf = requestAnimationFrame(fit); };
     // the bar's width changed, or a control's text did (Make's label, the mode's name), or one came or went (hidden)
