@@ -1,7 +1,9 @@
 /* research brain: AI usage at a glance, from the top bar.
  * A small meter button beside the agent pill opens a popover with what research brain sent to your agent and
- * what the agent wrote back: today, each of the last 7 days (stacked: sent, received), and the features that
- * used the most. The numbers are estimates in tokens (characters ÷ 4) from the AI logs, which hold sizes only,
+ * what the agent wrote back: today, each of the last 7 days (stacked: sent, received), the features that used the
+ * most, and research brain's last AI request (when and what for, from the AI log: a meter that rises while research
+ * brain sat idle can be told apart from other use of the plan at a glance). The buffer (ask before the last N% of a
+ * window, 0 to 50, 0 off) is set right under the sentence that states it (PUT /api/plan-usage/settings). The numbers are estimates in tokens (characters ÷ 4) from the AI logs, which hold sizes only,
  * never content (GET /api/ai-usage, app/budget.py usage()). The level itself is chosen in Library settings ›
  * AI and privacy › AI usage. Refreshed when it opens and after each chat answer (rb:ai-done, static/app.js).
  */
@@ -10,9 +12,17 @@
   const pill = document.getElementById('status');
   if (!pill) return;
   const LEVEL = { light: 'Light', balanced: 'Balanced', thorough: 'Thorough' };
+  // what each AI log purpose is called; the ones that can run without you pressing anything say "Automatic"
   const PURPOSE = { chat: 'Chat', general: 'General chat', 'general-web': 'Web answers', critique: 'Critiques', research: 'Research',
     'research tool': 'Research lookups', explain: 'Link explanations', 'review check': 'Review checks', 'card-extraction': 'Idea cards',
-    'question summary': 'Question summaries', 'ai summary': 'AI summaries', 'region names': 'Region names', transcribe: 'Transcriptions', other: 'Other' };
+    'question summary': 'Question summaries', 'ai summary': 'AI summaries', transcribe: 'Transcriptions', other: 'Other', ask: 'Other',
+    polish: 'Figure polish', 'auto polish': 'Automatic figure polish', 'block repair': 'Automatic figure fixes',
+    'region names': 'Automatic region names', 'paper details': 'Paper details', 'topic sorting': 'Region sorting',
+    'topic names for folders': 'Folder region names', 'novelty check': 'Novelty checks', 'chat compact': 'Chat compacting',
+    'research directions': 'Research directions', 'writing help': 'Writing help', 'connection analysis': 'Connections',
+    'slides revise': 'Slides', 'question agent search': 'Question agent search', 'weekly agent search': 'Automatic weekly agent search',
+    'find papers': 'Find papers', dictate: 'Dictation' };
+  const purposeName = (p) => PURPOSE[p] || (p ? p.charAt(0).toUpperCase() + p.slice(1) : 'Other');
   const fmt = (n) => { n = Math.max(0, Math.round(n || 0)); return n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : n >= 1000 ? `${(n / 1000).toFixed(n >= 10000 ? 0 : 1)}k` : String(n); };
   function el(tag, attrs, ...kids) {
     const e = document.createElement(tag);
@@ -40,11 +50,12 @@
 
   // ---------- your plan (app/planlimits.py, GET /api/plan-usage): what's left of the session and the week
   let plan = null, planLoading = null;
+  const typingBuffer = () => document.activeElement && document.activeElement.id === 'up-buffer';
   function loadPlan() {
     if (planLoading) return planLoading;
     planLoading = fetch('/api/plan-usage', { headers: { Accept: 'application/json' } })
       .then((r) => (r.ok ? r.json() : null)).then((d) => { if (d) plan = d; }).catch(() => {})
-      .finally(() => { planLoading = null; ring(); if (!pop.hidden) paint(); });
+      .finally(() => { planLoading = null; ring(); if (!pop.hidden && !typingBuffer()) paint(); });
     return planLoading;
   }
   const activePlan = () => (plan && (plan.agents || []).find((a) => a.provider === plan.active)) || null;
@@ -97,6 +108,63 @@
     } catch { /* shown as it was */ }
     ring(); if (!pop.hidden) paint();
   }
+  // ---------- the buffer: ask before using the last N% of a window (0 to 50; 0 is off)
+  const bufferSentence = (b) => (b > 0 ? `Research brain asks before using the last ${Math.round(b * 100)}% of a window.`
+    : 'Asking before the last of a window is off.');
+  let bufferT = null;
+  function bufferRow(buf) {
+    const say = el('p', { class: 'up-p', id: 'up-buffer-say', text: bufferSentence(buf) });
+    const msg = el('span', { class: 'up-buf-msg', role: 'status', 'aria-live': 'polite' });
+    const inp = el('input', { type: 'number', id: 'up-buffer', class: 'up-buf-in', min: '0', max: '50', step: '1', inputmode: 'numeric',
+      value: String(Math.round(buf * 100)), 'aria-describedby': 'up-buffer-say',
+      title: 'Research brain asks before it uses this last part of a 5-hour session or a week. 0 turns it off; up to 50.' });
+    const read = () => {
+      const t = inp.value.trim();
+      const n = Number(t);
+      return t !== '' && Number.isFinite(n) && n >= 0 && n <= 50 ? Math.round(n) : null;
+    };
+    async function save() {
+      clearTimeout(bufferT);
+      const n = read();
+      if (n == null) { msg.textContent = 'From 0 (off) to 50.'; inp.setAttribute('aria-invalid', 'true'); return; }
+      inp.removeAttribute('aria-invalid');
+      if (plan && plan.settings && Math.round((plan.settings.buffer || 0) * 100) === n) { msg.textContent = ''; return; }
+      try {
+        const r = await fetch('/api/plan-usage/settings', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ buffer: n / 100 }) });
+        const d = await r.json().catch(() => ({}));
+        if (!r.ok) throw new Error(d.detail || `HTTP ${r.status}`);
+        plan = d;
+        msg.textContent = 'Saved.';
+        ring();
+      } catch (e) { msg.textContent = `Not saved: ${e.message || e}`; }
+    }
+    inp.addEventListener('input', () => {
+      const n = read();
+      msg.textContent = '';
+      if (n == null) { inp.setAttribute('aria-invalid', 'true'); msg.textContent = inp.value.trim() === '' ? '' : 'From 0 (off) to 50.'; return; }
+      inp.removeAttribute('aria-invalid');
+      say.textContent = bufferSentence(n / 100);  // the sentence follows what you type
+      clearTimeout(bufferT); bufferT = setTimeout(save, 700);
+    });
+    inp.addEventListener('change', save);
+    inp.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); save(); } });
+    return [say, el('label', { class: 'up-plan-row up-buf', for: 'up-buffer' },
+      el('span', { text: 'Ask before the last' }), el('span', { class: 'up-buf-field' }, inp, el('span', { text: '% of a window' }))),
+      el('div', { class: 'up-win-meta' }, '0 turns it off. ', msg)];
+  }
+  /** "Last AI request from research brain: 2:15 pm (Region names)", from the AI log (every request research brain
+   *  sends is written there, with what it was for). */
+  function lastLine(last) {
+    const tip = 'Every request research brain sends to your AI is in its AI log (Settings › AI and privacy). If your plan’s use rose after this, it came from something else on your account.';
+    if (!last) return el('p', { class: 'up-p up-last', id: 'up-last', title: tip, text: 'Last AI request from research brain: none yet.' });
+    const d = new Date(last.ts * 1000), now = new Date();
+    const old = now - d > 6 * 86400000;
+    const when = old ? d.toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: d.getFullYear() === now.getFullYear() ? undefined : 'numeric' }) : clock(last.ts);
+    const ago = Math.max(0, Math.round((now - d) / 60000));
+    const rel = ago < 1 ? 'just now' : ago < 60 ? `${ago} min ago` : ago < 48 * 60 ? `${Math.round(ago / 60)} h ago` : '';
+    return el('p', { class: 'up-p up-last', id: 'up-last', title: tip },
+      'Last AI request from research brain: ', el('b', { text: when }), rel ? `, ${rel}` : '', ` (${purposeName(last.purpose)})`);
+  }
   function planSection() {
     const a = activePlan();
     if (!plan) return [el('div', { class: 'up-sec', text: 'Your plan' }), el('p', { class: 'up-p', text: 'Loading…' })];
@@ -128,7 +196,7 @@
       sel.addEventListener('change', () => setPlan(a.provider, sel.value));
       out.push(el('label', { class: 'up-plan-row' }, el('span', { text: 'Plan' }), sel));
     }
-    out.push(el('p', { class: 'up-p', text: buf > 0 ? `Research brain asks before using the last ${Math.round(buf * 100)}% of a window.` : 'Asking before the last of a window is off.' }));
+    out.push(...bufferRow(buf));
     return out;
   }
 
@@ -137,7 +205,7 @@
     loading = fetch('/api/ai-usage?days=7', { headers: { Accept: 'application/json' } })
       .then(async (r) => { if (!r.ok) throw new Error((await r.json().catch(() => ({}))).detail || `HTTP ${r.status}`); return r.json(); })
       .then((d) => { data = d; err = ''; }).catch((e) => { err = e.message || 'Couldn’t load'; })
-      .finally(() => { loading = null; if (!pop.hidden) paint(); });
+      .finally(() => { loading = null; if (!pop.hidden && !typingBuffer()) paint(); });
     return loading;
   }
 
@@ -151,6 +219,7 @@
     pop.append(...planSection());
     if (!data) { pop.append(el('p', { class: 'up-p', text: err ? `Couldn’t load AI usage: ${err}` : 'Loading…' })); return; }
     const u = data.usage || {}, t = u.today || {};
+    pop.append(lastLine(u.last));
     pop.append(el('div', { class: 'up-sec', text: 'Today, as the AI counts it' }),
       el('div', { class: 'up-stats' }, stat('input', t.tokens, '', 'Input: what the AI read (your question, papers and notes)'),
         stat('output', t.received, 'rcv', 'Output: what the AI wrote back'), stat('total', t.total),
@@ -176,7 +245,7 @@
     const top = (u.by_purpose || []).filter((p) => (p.tokens || 0) + (p.received || 0) > 0).slice(0, 4);
     if (top.length) {
       pop.append(el('div', { class: 'up-sec', text: 'Most used' }), el('ul', { class: 'up-list' }, top.map((p) =>
-        el('li', {}, el('span', { class: 'nm', text: PURPOSE[p.purpose] || p.purpose }),
+        el('li', {}, el('span', { class: 'nm', text: purposeName(p.purpose) }),
           el('span', { class: 'v', text: `${fmt(p.tokens)} input · ${fmt(p.received)} output` })))));
     }
     const S = window.__rbSettings;
@@ -224,5 +293,5 @@
       description: 'What research brain sent to your agent and what it wrote back, today and this week.',
       aliases: ['tokens', 'usage', 'limits', 'plan', 'input', 'output', 'sent', 'received'], run: () => open() });
   }
-  window.__rbUsage = { open, close, refresh: () => { loadPlan(); return load(); } };
+  window.__rbUsage = { open, close, purposeName, refresh: () => { loadPlan(); return load(); } };
 })();

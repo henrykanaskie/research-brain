@@ -112,7 +112,7 @@
     if (btn) { btn.disabled = true; btn.textContent = 'Polishing…'; }
     try {
       const image = await pictureOf(box, lang, src);
-      const r = await fetch('/api/blocks/polish', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ lang, src, image }) });
+      const r = await fetch('/api/blocks/polish', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ lang, src, image, auto }) });
       const d = await r.json().catch(() => ({}));
       if (!r.ok) throw new Error(d.detail || 'Could not polish it');
       let out = String(d.src || '').trim();

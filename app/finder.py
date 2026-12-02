@@ -162,7 +162,8 @@ def run(store, sid: str, *, backend=None, sources=None, cites=None, copies=None)
         backend = backend or agents.active()
         r = agent_scout.run(backend, {"title": row["topic"], "body": row.get("detail") or ""}, since=since, avoid=avoid,
                             sources=sources, cites=cites, system=SYSTEM, max_proposals=MAX_PROPOSALS,
-                            max_turns=budget.get("research_steps") + 4, labels=("TOPIC", "WHAT THEY'RE AFTER"))
+                            max_turns=budget.get("research_steps") + 4, labels=("TOPIC", "WHAT THEY'RE AFTER"),
+                            purpose="find papers")
         err = ""
     except Exception as e:  # no agent, signed out: say so on the search
         r, err = {"proposals": [], "turns": 0, "lookups": 0, "chars_sent": 0, "note": ""}, str(e)[:300] or e.__class__.__name__

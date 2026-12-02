@@ -1668,6 +1668,13 @@ html.win-inactive .win-caption button:not(:hover) { opacity: .45; }
 .usage-pop .up-win-meta { font-size: 11.5px; color: var(--ink-3); }
 .usage-pop .up-plan-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 6px; font-size: 12.5px; color: var(--ink-2); }
 .usage-pop .up-plan { max-width: 200px; font: 12.5px var(--sans); }
+.usage-pop .up-buf-field { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
+.usage-pop .up-buf-in { width: 56px; font: 12.5px var(--sans); font-variant-numeric: tabular-nums; }
+.usage-pop .up-buf-in[aria-invalid="true"] { outline: 1px solid var(--red); }
+.usage-pop .up-buf-msg:empty { display: none; }
+.usage-pop .up-last { margin-top: 8px; color: var(--ink-2); }
+.usage-pop .up-last b { font-weight: 600; }
+.ls-plan-buffer-in { width: 64px; }
 .ls-plan-lims input { width: 112px; }
 
 /* ---------- Long conversations (static/compact.js, app/compaction.py) */

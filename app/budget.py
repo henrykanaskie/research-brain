@@ -203,9 +203,18 @@ def usage(entries: list[dict], days: int = 7, replies: list[dict] | None = None)
                 day0[kind] += t
                 if kind == "sent":
                     day0["requests"] += 1
+    # the newest request research brain sent (entries come newest first), whenever it was: a meter that rises while
+    # you're away from research brain can be checked against it at a glance
+    last = None
+    for e in entries or []:
+        at = when(e)
+        if at is not None:
+            last = {"at": at.isoformat(timespec="seconds"), "ts": at.timestamp(), "purpose": str(e.get("purpose") or "other"),
+                    "agent": str(e.get("agent_name") or e.get("agent") or "")}
+            break
     days_list = [(now - dt.timedelta(days=i)).date().isoformat() for i in range(days - 1, -1, -1)]
     return {"days": days, "tokens": tot["sent"], "received": tot["received"], "total": tot["sent"] + tot["received"],
-            "requests": tot["requests"],
+            "requests": tot["requests"], "last": last,
             "today": {"tokens": day0["sent"], "received": day0["received"], "total": day0["sent"] + day0["received"],
                       "requests": day0["requests"]},
             "by_day": [{"day": d, "tokens": by_day.get(d, {}).get("sent", 0), "received": by_day.get(d, {}).get("received", 0)}

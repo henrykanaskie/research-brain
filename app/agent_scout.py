@@ -196,7 +196,8 @@ def _each(fn, args: list[tuple]) -> list[str]:
 
 def run(backend, question: dict, *, since: dt.date, avoid: list[str] = (), sources=None, cites=None,
         max_turns: int | None = None, clock=time.monotonic, system: str = SYSTEM,
-        max_proposals: int = MAX_PROPOSALS, labels: tuple[str, str] = ("QUESTION", "WHAT THEY MEAN")) -> dict:
+        max_proposals: int = MAX_PROPOSALS, labels: tuple[str, str] = ("QUESTION", "WHAT THEY MEAN"),
+        purpose: str = "question agent search") -> dict:
     """One agent search for a question (or, from app/finder.py, a topic). Returns {proposals, turns, lookups,
     note, chars_sent, stopped}. "read" and "propose" also take a list ("papers"), so one turn can cover several."""
     from .agents.research import _call
@@ -222,7 +223,7 @@ def run(backend, question: dict, *, since: dt.date, avoid: list[str] = (), sourc
                   (" (this is the last: propose your best or finish with done)." if left == 1 else ".") +
                   "\nReply with exactly one JSON object.")
         raw = ""
-        for out in _call(backend, prompt, system, max(15.0, min(120.0, TIME_BUDGET - (clock() - t0))), cancel):
+        for out in _call(backend, prompt, system, max(15.0, min(120.0, TIME_BUDGET - (clock() - t0))), cancel, purpose):
             if out is not None:
                 raw = out
         turns += 1

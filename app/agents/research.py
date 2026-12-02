@@ -217,8 +217,9 @@ def build_prompt(context: str, transcript: list[str], steps_left: int, nudge: st
 
 
 # ---------------------------------------------------------------- the loop
-def _call(backend: Backend, prompt: str, system: str, timeout: float, cancel: threading.Event):
-    """Run backend.ask_stream in a worker; yield None as a tick each second, then the full text."""
+def _call(backend: Backend, prompt: str, system: str, timeout: float, cancel: threading.Event, purpose: str = "research"):
+    """Run backend.ask_stream in a worker; yield None as a tick each second, then the full text. `purpose` is what
+    the AI log and AI usage call it (Research; an open question's agent search; Find papers)."""
     q: queue.Queue = queue.Queue()
 
     def work():
@@ -226,7 +227,7 @@ def _call(backend: Backend, prompt: str, system: str, timeout: float, cancel: th
         gen = None
         try:
             from . import guard_send  # the privacy choke point (app/privacy.py), with this send's purpose
-            (sent,) = guard_send(backend, "research", prompt)
+            (sent,) = guard_send(backend, purpose, prompt)
             gen = backend.ask_stream(sent, system=system, timeout=timeout)
             for piece in gen:
                 if cancel.is_set():

@@ -695,7 +695,8 @@
 
   // ---------------------------------------------------------------- AI usage (app/budget.py)
   // How much each request may send, so research brain doesn't eat your plan's limits. Nothing runs the AI
-  // by itself: every request starts from something you did.
+  // by itself: every request starts from something you did, or a feature you turned on (automatic figure polish,
+  // a question's weekly agent search); left open and idle, research brain sends nothing.
   const USAGE_LEVELS = [
     ['light', 'Light', 'The smallest requests. Answers lean on the best passages, chat remembers less.'],
     ['balanced', 'Balanced', 'Recommended. A paper is sent whole only when it is short.'],
@@ -709,10 +710,9 @@
     const head = el('div', { class: 'ls-h', id: 'ls-ai-usage', text: 'AI usage', style: 'margin-top:14px' });
     const planBox = el('div', { class: 'ls-plan' });
     sec.append(head,
-      el('p', { class: 'ls-p', text: 'Every request uses your AI plan’s limits. Choose how much research brain may send each time. The AI only runs when you ask for something.' }), box, planBox);
+      el('p', { class: 'ls-p', text: 'Every request uses your AI plan’s limits. Choose how much research brain may send each time. The AI only runs for something you do, or a feature you turned on; left open and idle, research brain sends nothing.' }), box, planBox);
     if (window.__rbCompact) sec.append(window.__rbCompact.settingsRow(say));  // long conversations (static/compact.js)
     // ---- your plan (app/planlimits.py): when to ask before the last of it, which plan, your own limits
-    const BUFFERS = [[0, 'Never ask'], [0.05, 'At 95% used'], [0.1, 'At 90% used (recommended)'], [0.15, 'At 85% used'], [0.2, 'At 80% used'], [0.25, 'At 75% used']];
     const WIN = [['five_hour', '5-hour session'], ['day', 'Day'], ['seven_day', 'Week'], ['month', 'Month']];
     async function planSave(patch, msg) {
       try { paintPlan(await api('/api/plan-usage/settings', json('PUT', patch))); if (msg) say(msg); if (window.__rbUsage) window.__rbUsage.refresh(); }
@@ -723,10 +723,19 @@
       const s = d.settings || {};
       const a = (d.agents || []).find((x) => x.provider === d.active) || null;
       planBox.append(el('div', { class: 'ls-h', text: 'Your plan', style: 'margin-top:14px' }));
-      const sel = el('select', { id: 'ls-plan-buffer' }, ...BUFFERS.map(([v, t]) => el('option', { value: String(v), text: t })));
-      sel.value = String(BUFFERS.reduce((m, [v]) => (Math.abs(v - (s.buffer ?? 0.1)) < Math.abs(m - (s.buffer ?? 0.1)) ? v : m), 0.1));
-      sel.addEventListener('change', () => planSave({ buffer: Number(sel.value) }, Number(sel.value) ? `Research brain asks before the last ${Math.round(Number(sel.value) * 100)}%.` : 'It won’t ask before the last of your plan.'));
-      planBox.append(el('label', { class: 'ls-row', for: 'ls-plan-buffer' }, el('span', { class: 'ls-p', text: 'Ask before using the last of a window: ' }), sel));
+      // the buffer: 0 (off) to 50% of a window, the same setting as in the AI usage popover (static/usage.js)
+      const pct = Math.round((s.buffer ?? 0.1) * 100);
+      const inp = el('input', { type: 'number', id: 'ls-plan-buffer', class: 'ls-plan-buffer-in', min: '0', max: '50', step: '1', inputmode: 'numeric',
+        title: '0 turns it off; up to 50' });
+      inp.value = String(pct);
+      inp.addEventListener('change', () => {
+        const t = inp.value.trim(), n = Number(t);
+        if (t === '' || !Number.isFinite(n) || n < 0 || n > 50) { say('Ask before the last 0% (off) to 50% of a window.', true); inp.value = String(pct); return; }
+        const v = Math.round(n);
+        planSave({ buffer: v / 100 }, v ? `Research brain asks before using the last ${v}% of a window.` : 'It won’t ask before the last of your plan.');
+      });
+      planBox.append(el('label', { class: 'ls-row', for: 'ls-plan-buffer' }, el('span', { class: 'ls-p', text: 'Ask before using the last ' }), inp,
+        el('span', { class: 'ls-p', text: '% of a window (0 turns it off)' })));
       if (!a) { planBox.append(el('p', { class: 'ls-p', text: 'No AI agent is connected.' })); return; }
       if (a.local) { planBox.append(el('p', { class: 'ls-p', text: `${a.name}: ${a.note || 'no limit.'}` })); return; }
       const reported = (a.windows || []).some((w) => w.kind === 'reported');
@@ -801,7 +810,7 @@
           sent ? el('div', { class: 'bar', style: `flex:${sent}` }) : null);
         bars.append(el('div', { class: 'b', title: `${d.day}: about ${fmtTok(sent)} input, ${fmtTok(got)} output` }, stack, el('div', { class: 'd', text: wd })));
       }
-      const top = (u.by_purpose || []).slice(0, 3).map((p) => `${PURPOSE[p.purpose] || p.purpose} ${fmtTok((p.tokens || 0) + (p.received || 0))}`).join(' · ');
+      const top = (u.by_purpose || []).slice(0, 3).map((p) => `${(window.__rbUsage && window.__rbUsage.purposeName) ? window.__rbUsage.purposeName(p.purpose) : (PURPOSE[p.purpose] || p.purpose)} ${fmtTok((p.tokens || 0) + (p.received || 0))}`).join(' · ');
       const key = el('div', { class: 'ls-usage-key' }, el('span', { class: 'k' }), document.createTextNode(' Input (what the AI read) '), el('span', { class: 'k rcv' }), document.createTextNode(' Output (what it wrote back)'));
       box.append(el('div', { class: 'ls-h', text: 'Last 7 days', style: 'margin-top:12px' }), bars, key,
         el('div', { class: 'ls-usage-sum' }, document.createTextNode(`About ${fmtTok(u.tokens || 0)} input and ${fmtTok(u.received || 0)} output in ${u.requests || 0} request${u.requests === 1 ? '' : 's'}`),
