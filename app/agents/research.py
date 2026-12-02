@@ -217,7 +217,8 @@ def build_prompt(context: str, transcript: list[str], steps_left: int, nudge: st
 
 
 # ---------------------------------------------------------------- the loop
-def _call(backend: Backend, prompt: str, system: str, timeout: float, cancel: threading.Event, purpose: str = "research"):
+def _call(backend: Backend, prompt: str, system: str, timeout: float, cancel: threading.Event, purpose: str = "research",
+          typed: int = 0):
     """Run backend.ask_stream in a worker; yield None as a tick each second, then the full text. `purpose` is what
     the AI log and AI usage call it (Research; an open question's agent search; Find papers)."""
     q: queue.Queue = queue.Queue()
@@ -227,7 +228,7 @@ def _call(backend: Backend, prompt: str, system: str, timeout: float, cancel: th
         gen = None
         try:
             from . import guard_send  # the privacy choke point (app/privacy.py), with this send's purpose
-            (sent,) = guard_send(backend, purpose, prompt)
+            (sent,) = guard_send(backend, purpose, prompt, typed=typed)
             gen = backend.ask_stream(sent, system=system, timeout=timeout)
             for piece in gen:
                 if cancel.is_set():
@@ -258,8 +259,9 @@ def _call(backend: Backend, prompt: str, system: str, timeout: float, cancel: th
 
 
 def run(backend: Backend, context: str, tools, run_state, *, system: str = SYSTEM, max_steps: int | None = None,
-        budget: float | None = None, clock=time.monotonic) -> Iterator[dict]:
-    """The research loop. `tools` is app.agent.Tools, `run_state` the app.agent.Run for this question.
+        budget: float | None = None, clock=time.monotonic, typed: int = 0) -> Iterator[dict]:
+    """The research loop. typed: the size of your question, counted as what you typed once (the first turn).
+     `tools` is app.agent.Tools, `run_state` the app.agent.Run for this question.
     Yields run_agent-shaped events; raises AgentError (incl. ToolGuardError) from the backend."""
     max_steps = (MAX_STEPS or _cap("research_steps")) if max_steps is None else max_steps
     budget = BUDGET if budget is None else budget
@@ -284,7 +286,7 @@ def run(backend: Backend, context: str, tools, run_state, *, system: str = SYSTE
                 prompt = build_prompt(context, transcript, max_steps - step, nudge)
                 timeout = max(MIN_STEP_TIMEOUT, min(STEP_TIMEOUT, budget - (clock() - t0)))
                 try:
-                    for out in _call(backend, prompt, system, timeout, cancel):
+                    for out in _call(backend, prompt, system, timeout, cancel, typed=typed):
                         if out is None:
                             yield {"type": "tick"}
                         else:
@@ -295,6 +297,7 @@ def run(backend: Backend, context: str, tools, run_state, *, system: str = SYSTE
                         return
                     raise
                 turns += 1
+                typed = 0  # your question is counted as typed once, with the first turn
                 action = extract_action(raw)
                 if action is not None:
                     break

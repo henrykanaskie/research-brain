@@ -450,10 +450,11 @@ AI_ERRORS = (claude_cli.ClaudeError, agents.AgentError)
 GUARD_ERRORS = (claude_cli.ToolGuardError, agents.ToolGuardError)
 
 
-def _ask(instruction: str, context: str, purpose: str = "ask", sources=None) -> str:
-    """One answer from the active AI agent (app/agents: Claude Code, Codex, Gemini, Ollama, ...)."""
+def _ask(instruction: str, context: str, purpose: str = "ask", sources=None, typed: int = 0) -> str:
+    """One answer from the active AI agent (app/agents: Claude Code, Codex, Gemini, Ollama, ...). typed: how much of
+    it you typed (AI usage's Input; the rest is context research brain added)."""
     try:
-        return agents.ask_parts(instruction, context, SYSTEM, purpose=purpose, sources=sources)
+        return agents.ask_parts(instruction, context, SYSTEM, purpose=purpose, sources=sources, typed=typed)
     except privacy.PrivacyError as e:
         raise HTTPException(403, str(e))
     except AI_ERRORS as e:
@@ -775,12 +776,18 @@ def _images_ok() -> None:
         raise HTTPException(400, f"Your AI agent ({b.name}) can't read images; switch to Claude, or a local vision model.")
 
 
-def _images_sse(instruction: str, context: str, images, finish, purpose: str, sources=None):
+def _typed(body) -> int:
+    """How much of a question you typed (the box: your words and any text you pasted in), for AI usage's Input. The
+    papers, notes, passages and conversation research brain sends along are its Context."""
+    return len(str(getattr(body, "question", "") or ""))
+
+
+def _images_sse(instruction: str, context: str, images, finish, purpose: str, sources=None, typed: int = 0):
     """Like _claude_sse, but the question carries images (agents.stream_images)."""
     parts: list[str] = []
     try:
         for piece in agents.stream_images(instruction, context, images, SYSTEM, heartbeat=STREAM_HEARTBEAT,
-                                          purpose=purpose, sources=sources):
+                                          purpose=purpose, sources=sources, typed=typed):
             if piece:
                 parts.append(piece)
                 yield live.sse("delta", {"text": piece})
@@ -3669,11 +3676,12 @@ def api_chat(body: ChatIn):
         note = (_image_note(mine) if mine else "") + (OWN_FIGURE_NOTE if body.own_figure and mine else "")
         try:
             answer = "".join(agents.stream_images(instruction + _extras(body) + note,
-                                                  _memory_block() + context, images, SYSTEM, purpose="chat")).strip()
+                                                  _memory_block() + context, images, SYSTEM, purpose="chat",
+                                                  typed=_typed(body))).strip()
         except AI_ERRORS as e:
             raise HTTPException(502, str(e))
         return _chat_out(answer, extra)
-    answer = _ask(instruction + _extras(body), _memory_block() + context, "chat")
+    answer = _ask(instruction + _extras(body), _memory_block() + context, "chat", typed=_typed(body))
     return _chat_out(answer, extra)
 
 
@@ -3864,7 +3872,8 @@ def api_write(nid: str, body: WriteIn):
         raise HTTPException(400, "Say what you'd like help with")
     if not allowed and not send_draft:
         raise HTTPException(400, "Choose at least one shareable source, or include your draft.")
-    out = _ask(WRITE_INSTRUCTION, context, purpose="writing help", sources=[n["id"] for n in allowed] + ([nid] if send_draft else []))
+    out = _ask(WRITE_INSTRUCTION, context, purpose="writing help", sources=[n["id"] for n in allowed] + ([nid] if send_draft else []),
+               typed=len(body.request.strip()[:1500]))
     return {**preview, "text": out}
 
 
@@ -4583,7 +4592,7 @@ def api_review_check(item_id: str, body: RecallIn):
         "ideas they missed or got wrong (quote their words when wrong). Do not restate or rewrite the original, do "
         "not praise, and do not add new information. If nothing important is missing, reply with one line: "
         "'- Nothing important missing.'")
-    text = _ask(instruction, context, "review check", [item.get("source") or item_id])
+    text = _ask(instruction, context, "review check", [item.get("source") or item_id], typed=len(recalled[:6000]))
     lines = [ln for ln in text.strip().splitlines() if ln.strip()][:3]
     return {"text": "\n".join(lines)}
 
@@ -4711,14 +4720,14 @@ async def api_events(request: Request):
                              headers=SSE_HEADERS)
 
 
-def _claude_sse(instruction: str, context: str, finish, purpose: str = "ask", sources=None):
+def _claude_sse(instruction: str, context: str, finish, purpose: str = "ask", sources=None, typed: int = 0):
     """Sync generator of SSE text: deltas from the active agent's stream, then finish(full_text) as `done`.
     Starlette runs it in a worker thread, so the blocking CLI read doesn't stall the event loop; if the
     client disconnects, the generator is closed and the agent's process is killed."""
     parts: list[str] = []
     try:
         for piece in agents.stream_parts(instruction, context, SYSTEM, heartbeat=STREAM_HEARTBEAT, purpose=purpose,
-                                         sources=sources):
+                                         sources=sources, typed=typed):
             if piece:
                 parts.append(piece)
                 yield live.sse("delta", {"text": piece})
@@ -5015,10 +5024,12 @@ def api_general_stream(body: GeneralIn):
         if images:
             img_note = (_image_note(mine) if mine else "") + (OWN_FIGURE_NOTE if body.own_figure and mine else "")
             return StreamingResponse(_images_sse(instruction + img_note, context, images,
-                                                 lambda text: _chat_out(no_web + text, {"web": False, **extra}), "general"),
+                                                 lambda text: _chat_out(no_web + text, {"web": False, **extra}), "general",
+                                                 typed=_typed(body)),
                                      media_type="text/event-stream", headers=SSE_HEADERS)
         return StreamingResponse(_with_conversation(conv, _claude_sse(instruction, context,
-                                             lambda text: _chat_out(no_web + text, {"web": False, **extra}), "general")),
+                                             lambda text: _chat_out(no_web + text, {"web": False, **extra}), "general",
+                                             typed=_typed(body))),
                                  media_type="text/event-stream", headers=SSE_HEADERS)
     if not privacy.settings().get("web_search"):
         raise HTTPException(403, "Web search is off. Turn it on in Settings › Library settings › AI and privacy.")
@@ -5034,7 +5045,8 @@ def api_general_stream(body: GeneralIn):
     images = images + vis["images"]
     img_note = ((_image_note(mine) if mine else "") + (OWN_FIGURE_NOTE if body.own_figure and mine else "")) if images else ""
     try:  # the same privacy check and "What was sent to AI" log as every other call
-        instruction, context = agents.guard_send(agent, "general-web", GENERAL_WEB_INSTRUCTION + note + img_note, context)
+        instruction, context = agents.guard_send(agent, "general-web", GENERAL_WEB_INSTRUCTION + note + img_note, context,
+                                                 typed=_typed(body))
     except privacy.PrivacyError as e:
         raise HTTPException(403, str(e))
 
@@ -5107,13 +5119,14 @@ def api_chat_stream(body: ChatIn):
         note = (_image_note(mine) if mine else "") + (OWN_FIGURE_NOTE if body.own_figure and mine else "")
         return StreamingResponse(_images_sse(instruction + _extras(body) + note,
                                              _memory_block() + context, images, lambda text: _chat_out(text, extra),
-                                             "chat", extra.get("paper") and [extra["paper"]]),
+                                             "chat", extra.get("paper") and [extra["paper"]], typed=_typed(body)),
                                  media_type="text/event-stream", headers=SSE_HEADERS)
     finish = lambda text: _chat_out(text, extra)  # noqa: E731
     if live_ok:
         return StreamingResponse(_with_conversation(conv, _live_sse(body, instruction + _extras(body), _memory_block() + context, finish)),
                                  media_type="text/event-stream", headers=SSE_HEADERS)
-    return StreamingResponse(_with_conversation(conv, _claude_sse(instruction + _extras(body), _memory_block() + context, finish, "chat")),
+    return StreamingResponse(_with_conversation(conv, _claude_sse(instruction + _extras(body), _memory_block() + context, finish, "chat",
+                                                                  typed=_typed(body))),
                              media_type="text/event-stream", headers=SSE_HEADERS)
 
 
@@ -5312,10 +5325,10 @@ def _live_sse(body, instruction: str, context: str, finish):
                                         _history_questions(body.history), _session_limit(agent, key))
     except chat_session.SessionError as e:
         print(f"[research_brain] live chat unavailable, answering the usual way: {e}")
-        yield from _claude_sse(instruction, context, finish, "chat")
+        yield from _claude_sse(instruction, context, finish, "chat", typed=_typed(body))
         return
     if not sess.lock.acquire(blocking=False):  # the same thread asked twice at once (another window)
-        yield from _claude_sse(instruction, context, finish, "chat")
+        yield from _claude_sse(instruction, context, finish, "chat", typed=_typed(body))
         return
     parts: list[str] = []
     try:
@@ -5323,7 +5336,7 @@ def _live_sse(body, instruction: str, context: str, finish):
         yield live.sse("meta", {"library": library, "live": True, "turn": sess.turns + 1})
 
         def guard(text: str) -> str:  # scrub, private-text check, the send log (raises PrivacyError)
-            return agents.guard_send(agent, "chat", text)[0]
+            return agents.guard_send(agent, "chat", text, typed=_typed(body))[0]
         chat_session.commit(sess, body.question)
         try:
             for piece in sess.turn(message, guard, heartbeat=STREAM_HEARTBEAT):
@@ -5335,7 +5348,7 @@ def _live_sse(body, instruction: str, context: str, finish):
         except chat_session.SessionError as e:  # nothing of the answer yet: the usual way, with everything
             print(f"[research_brain] live chat session failed, answering the usual way: {e}")
             chat_session.drop(key)
-            yield from _claude_sse(instruction, context, finish, "chat")
+            yield from _claude_sse(instruction, context, finish, "chat", typed=_typed(body))
             return
         text = "".join(parts).strip()
         if sess.counts_reply:  # Claude's session isn't one of the agents layer's counted calls
@@ -6349,9 +6362,9 @@ def _research_sse(body: ResearchIn):
             events = _fake_agent(run, seed_hits)
         elif not native:  # any agent: the app runs the loop, the model only writes JSON actions (no tools)
             from .agents import research as research_loop
-            events = research_loop.run(backend, context, agent_tools, run)
+            events = research_loop.run(backend, context, agent_tools, run, typed=len(q))
         else:
-            (context,) = agents.guard_send(backend, "research", context)  # the privacy choke point (app/privacy.py)
+            (context,) = agents.guard_send(backend, "research", context, typed=len(q))  # the privacy choke point (app/privacy.py)
             cfg = agent_mod.mcp_config(f"http://127.0.0.1:{_server_port()}", run.token, names)
             model = (agent_mod.FAST_MODEL if body.fast else None) or None
             events = claude_cli.run_agent(agent_mod.AGENT_INSTRUCTION, context, agent_mod.SYSTEM, cfg,
@@ -7103,7 +7116,7 @@ connect_api.install(app, store=store, index=index, ask=lambda i, c, p, src: _ask
 
 # ---------------------------------------------------------------- slides from your PowerPoint template (app/slides.py)
 from . import slides as slides_mod  # noqa: E402
-slides_mod.install(app, ask=lambda i, c, p, src: _ask(i, c, p, src),
+slides_mod.install(app, ask=lambda i, c, p, src, typed=0: _ask(i, c, p, src, typed=typed),
                    cite_label=slides_mod.cite_labeller(lambda nid: _ai_visible(index()["by_id"]).get(nid)))
 
 

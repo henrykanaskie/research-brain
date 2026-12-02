@@ -275,3 +275,27 @@ def test_automatic_polish_only_when_turned_on_and_logged_as_automatic(fake):
     assert r.status_code == 200, r.text
     log = [e["purpose"] for e in c.get("/api/privacy/log?limit=10").json()["entries"]]
     assert log[:2] == ["polish", "auto polish"], log
+
+
+# ---------------------------------------------------------------- input is what you typed; context what research brain added
+def test_input_is_what_you_typed_and_context_what_research_brain_added(fake):
+    srv, c, fb = fake
+    from app import budget, privacy
+    for t in ("Hall thruster breathing mode", "Anomalous transport in Hall thrusters"):
+        c.post("/api/notes", json={"type": "paper", "title": t, "abstract": t + ". " + "Ionization fronts oscillate. " * 40})
+    q = "Why does the breathing mode happen? Here is what I pasted: ionization fronts move at 10 to 30 kHz."
+    fb.script.append("Because the ionization front moves.")
+    assert c.post("/api/chat", json={"question": q, "history": []}).status_code == 200
+    e = privacy.read_log(1)[0]
+    assert e["purpose"] == "chat" and e["typed_chars"] == len(q) and e["chars"] > len(q) * 3
+    u = c.get("/api/ai-usage").json()["usage"]
+    assert u["typed"] == budget.tokens(len(q)) and u["context"] == u["tokens"] - u["typed"] > u["typed"]
+    assert u["total"] == u["typed"] + u["context"] + u["received"] and u["received"] > 0
+    assert u["today"]["typed"] == u["typed"] and u["by_day"][-1]["context"] == u["context"]
+    chat = next(p for p in u["by_purpose"] if p["purpose"] == "chat")
+    assert chat["typed"] == u["typed"] and chat["total"] == chat["typed"] + chat["context"] + chat["received"]
+    # something automatic: nothing typed, all context
+    fb.script.append(f"```chart\n{FIXED}\n```")
+    c.post("/api/blocks/repair", json={"lang": "chart", "src": '{"mark": "q"}', "error": "x"})
+    assert privacy.read_log(1)[0]["typed_chars"] == 0
+    assert c.get("/api/ai-usage").json()["usage"]["typed"] == u["typed"]

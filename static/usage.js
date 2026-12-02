@@ -209,6 +209,14 @@
     return loading;
   }
 
+  // Input is what you typed (your question, a follow-up, text you pasted in); Context what research brain sent along
+  // with it (papers, notes, the conversation so far: everything automatic is context); Output what the AI wrote back.
+  // Total = input + context + output, which is what uses your plan (GET /api/ai-usage, app/budget.py usage)
+  const TIP = { input: 'Input: what you typed (your questions and follow-ups, and text you pasted in)',
+    context: 'Context: what research brain added (papers, notes, passages and the conversation so far)',
+    output: 'Output: what the AI wrote', total: 'Total: input, context and output together (what uses your plan)' };
+  const typedOf = (x) => (x && x.typed) || 0;
+  const ctxOf = (x) => (x ? (x.context != null ? x.context : (x.tokens || 0) - typedOf(x)) : 0);
   function stat(label, n, cls, tip) {
     return el('div', { class: 'up-stat' + (cls ? ' ' + cls : ''), title: tip || '' }, el('span', { class: 'up-n', text: fmt(n) }), el('span', { class: 'up-l', text: label }));
   }
@@ -221,32 +229,35 @@
     const u = data.usage || {}, t = u.today || {};
     pop.append(lastLine(u.last));
     pop.append(el('div', { class: 'up-sec', text: 'Today, as the AI counts it' }),
-      el('div', { class: 'up-stats' }, stat('input', t.tokens, '', 'Input: what the AI read (your question, papers and notes)'),
-        stat('output', t.received, 'rcv', 'Output: what the AI wrote back'), stat('total', t.total),
-        stat(t.requests === 1 ? 'request' : 'requests', t.requests)));
-    // the last 7 days, stacked: input below, output on top
+      el('div', { class: 'up-stats' }, stat('input', typedOf(t), '', TIP.input), stat('context', ctxOf(t), 'ctx', TIP.context),
+        stat('output', t.received, 'rcv', TIP.output), stat('total', t.total, '', TIP.total)));
+    // the last 7 days, stacked: input (what you typed) at the bottom, context above it, output on top
     const days = u.by_day || [];
     const max = Math.max(1, ...days.map((d) => (d.tokens || 0) + (d.received || 0)));
     const chart = el('div', { class: 'up-chart', role: 'img',
-      'aria-label': `Last 7 days: about ${fmt(u.tokens)} input tokens and ${fmt(u.received)} output` });
+      'aria-label': `Last 7 days: about ${fmt(typedOf(u))} input you typed, ${fmt(ctxOf(u))} context research brain added, ${fmt(u.received)} output` });
     for (const d of days) {
-      const sent = d.tokens || 0, got = d.received || 0, all = sent + got;
-      const col = el('div', { class: 'up-col', title: `${new Date(d.day + 'T12:00:00').toLocaleDateString(undefined, { weekday: 'long', month: 'short', day: 'numeric' })}: about ${fmt(sent)} input, ${fmt(got)} output` });
+      const typed = typedOf(d), ctxt = ctxOf(d), got = d.received || 0, all = typed + ctxt + got;
+      const col = el('div', { class: 'up-col', title: `${new Date(d.day + 'T12:00:00').toLocaleDateString(undefined, { weekday: 'long', month: 'short', day: 'numeric' })}: about ${fmt(typed)} input, ${fmt(ctxt)} context, ${fmt(got)} output` });
       const stack = el('div', { class: 'up-stack' + (all ? '' : ' zero') });
       stack.style.height = all ? `${Math.max(4, Math.round((all / max) * 100))}%` : '1px';
-      if (got) { const b = el('div', { class: 'up-bar rcv' }); b.style.flexGrow = String(got); stack.append(b); }
-      if (sent) { const b = el('div', { class: 'up-bar' }); b.style.flexGrow = String(sent); stack.append(b); }
+      for (const [n, cls] of [[got, 'up-bar rcv'], [ctxt, 'up-bar ctx'], [typed, 'up-bar']]) {
+        if (n) { const b = el('div', { class: cls }); b.style.flexGrow = String(n); stack.append(b); }
+      }
       col.append(el('div', { class: 'up-track' }, stack), el('div', { class: 'up-d', text: new Date(d.day + 'T12:00:00').toLocaleDateString(undefined, { weekday: 'narrow' }) }));
       chart.append(col);
     }
     pop.append(el('div', { class: 'up-sec' }, 'Last 7 days', el('span', { class: 'up-key' },
-      el('span', { class: 'k' }), el('span', { text: 'Input', title: 'What the AI read' }), el('span', { class: 'k rcv' }), el('span', { text: 'Output', title: 'What the AI wrote back' }))), chart,
-      el('div', { class: 'up-sum', text: `About ${fmt(u.tokens)} input and ${fmt(u.received)} output in ${u.requests || 0} request${u.requests === 1 ? '' : 's'}` }));
+      el('span', { class: 'k' }), el('span', { text: 'Input', title: TIP.input }),
+      el('span', { class: 'k ctx' }), el('span', { text: 'Context', title: TIP.context }),
+      el('span', { class: 'k rcv' }), el('span', { text: 'Output', title: TIP.output }))), chart,
+      el('div', { class: 'up-sum', text: `About ${fmt(typedOf(u))} input, ${fmt(ctxOf(u))} context and ${fmt(u.received)} output in ${u.requests || 0} request${u.requests === 1 ? '' : 's'}` }));
     const top = (u.by_purpose || []).filter((p) => (p.tokens || 0) + (p.received || 0) > 0).slice(0, 4);
     if (top.length) {
       pop.append(el('div', { class: 'up-sec', text: 'Most used' }), el('ul', { class: 'up-list' }, top.map((p) =>
         el('li', {}, el('span', { class: 'nm', text: purposeName(p.purpose) }),
-          el('span', { class: 'v', text: `${fmt(p.tokens)} input · ${fmt(p.received)} output` })))));
+          el('span', { class: 'v', title: `${TIP.input}; ${TIP.context}; ${TIP.output}`,
+            text: `${fmt(typedOf(p))} input · ${fmt(ctxOf(p))} context · ${fmt(p.received)} output` })))));
     }
     const S = window.__rbSettings;
     pop.append(el('div', { class: 'up-level' }, el('span', { text: `Level: ${LEVEL[data.level] || data.level || '—'}` }),

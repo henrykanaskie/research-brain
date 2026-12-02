@@ -61,10 +61,12 @@
   .ls-usage .stack.zero { background: var(--rule); }
   .ls-usage .bar { background: var(--ink); min-height: 1px; }
   .ls-usage .bar.rcv { background: var(--machine); }
+  .ls-usage .bar.ctx { background: color-mix(in srgb, var(--ink) 38%, var(--sheet)); }
   .ls-usage-key { font: 11.5px/1.4 var(--sans); color: var(--ink-2); margin: 2px 0 4px; }
   .ls-usage-key .k { display: inline-block; width: 9px; height: 9px; border-radius: 2px; background: var(--ink); vertical-align: -1px; margin-left: 6px; }
   .ls-usage-key .k:first-child { margin-left: 0; }
   .ls-usage-key .k.rcv { background: var(--machine); }
+  .ls-usage-key .k.ctx { background: color-mix(in srgb, var(--ink) 38%, var(--sheet)); }
   .ls-usage .d { font: 10.5px/1 var(--sans); color: var(--ink-3); text-align: center; font-variant-numeric: tabular-nums; }
   .ls-usage-sum { font: 12.5px/1.5 var(--sans); color: var(--ink); font-variant-numeric: tabular-nums; }
   .ls-usage-sum .m { color: var(--ink-2); }
@@ -800,22 +802,28 @@
       const u = cur.usage || {};
       const days = u.by_day || [];
       const max = Math.max(1, ...days.map((d) => (d.tokens || 0) + (d.received || 0)));
-      const bars = el('div', { class: 'ls-usage', role: 'img', 'aria-label': `About ${fmtTok(u.tokens || 0)} input tokens and ${fmtTok(u.received || 0)} output in the last 7 days` });
+      // Input: what you typed; Context: what research brain added; Output: what the AI wrote (app/budget.py usage)
+      const typedOf = (x) => (x && x.typed) || 0;
+      const ctxOf = (x) => (x ? (x.context != null ? x.context : (x.tokens || 0) - typedOf(x)) : 0);
+      const bars = el('div', { class: 'ls-usage', role: 'img', 'aria-label': `About ${fmtTok(typedOf(u))} input you typed, ${fmtTok(ctxOf(u))} context research brain added and ${fmtTok(u.received || 0)} output in the last 7 days` });
       for (const d of days) {
-        const sent = d.tokens || 0, got = d.received || 0, all = sent + got;
+        const typed = typedOf(d), ctxt = ctxOf(d), got = d.received || 0, all = typed + ctxt + got;
         const pct = Math.max(4, Math.round((all / max) * 100));
         const wd = new Date(d.day + 'T12:00:00').toLocaleDateString(undefined, { weekday: 'short' });
         const stack = el('div', { class: 'stack' + (all ? '' : ' zero'), style: `height:${all ? `calc((100% - 16px) * ${pct / 100})` : '1px'}` },
           got ? el('div', { class: 'bar rcv', style: `flex:${got}` }) : null,
-          sent ? el('div', { class: 'bar', style: `flex:${sent}` }) : null);
-        bars.append(el('div', { class: 'b', title: `${d.day}: about ${fmtTok(sent)} input, ${fmtTok(got)} output` }, stack, el('div', { class: 'd', text: wd })));
+          ctxt ? el('div', { class: 'bar ctx', style: `flex:${ctxt}` }) : null,
+          typed ? el('div', { class: 'bar', style: `flex:${typed}` }) : null);
+        bars.append(el('div', { class: 'b', title: `${d.day}: about ${fmtTok(typed)} input, ${fmtTok(ctxt)} context, ${fmtTok(got)} output` }, stack, el('div', { class: 'd', text: wd })));
       }
       const top = (u.by_purpose || []).slice(0, 3).map((p) => `${(window.__rbUsage && window.__rbUsage.purposeName) ? window.__rbUsage.purposeName(p.purpose) : (PURPOSE[p.purpose] || p.purpose)} ${fmtTok((p.tokens || 0) + (p.received || 0))}`).join(' · ');
-      const key = el('div', { class: 'ls-usage-key' }, el('span', { class: 'k' }), document.createTextNode(' Input (what the AI read) '), el('span', { class: 'k rcv' }), document.createTextNode(' Output (what it wrote back)'));
+      const key = el('div', { class: 'ls-usage-key' }, el('span', { class: 'k' }), document.createTextNode(' Input (what you typed) '),
+        el('span', { class: 'k ctx' }), document.createTextNode(' Context (what research brain added) '),
+        el('span', { class: 'k rcv' }), document.createTextNode(' Output (what the AI wrote)'));
       box.append(el('div', { class: 'ls-h', text: 'Last 7 days', style: 'margin-top:12px' }), bars, key,
-        el('div', { class: 'ls-usage-sum' }, document.createTextNode(`About ${fmtTok(u.tokens || 0)} input and ${fmtTok(u.received || 0)} output in ${u.requests || 0} request${u.requests === 1 ? '' : 's'}`),
+        el('div', { class: 'ls-usage-sum' }, document.createTextNode(`About ${fmtTok(typedOf(u))} input, ${fmtTok(ctxOf(u))} context and ${fmtTok(u.received || 0)} output in ${u.requests || 0} request${u.requests === 1 ? '' : 's'}`),
           top ? el('span', { class: 'm', text: ` · ${top}` }) : null),
-        el('p', { class: 'ls-p', text: 'An estimate in tokens (characters ÷ 4) of your AI’s input (what research brain gave it to read) and output (what it wrote back). Its own instructions, thinking and tool use, and images, aren’t included.' }));
+        el('p', { class: 'ls-p', text: 'An estimate in tokens (characters ÷ 4). Input is what you typed (your questions, follow-ups and text you pasted in); context is what research brain added (papers, notes, passages and the conversation so far); output is what the AI wrote. All three use your plan. Its own instructions, thinking and tool use, and images, aren’t included.' + (u.untyped ? ' Older requests didn’t record what you typed: they count as context.' : '') }));
     }
     api('/api/ai-usage').then((d) => { cur = d; paint(); }).catch((e) => box.replaceChildren(el('p', { class: 'ls-p', text: `Couldn’t load AI usage: ${e.message}` })));
     return head;

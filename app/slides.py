@@ -2236,7 +2236,7 @@ def api_revise(body: ReviseIn):
     if ctx.ask is None:
         raise HTTPException(503, "No AI agent is connected")
     context = f"SLIDES:\n```slides\n{dumps(outline)}\n```\n\nREQUEST: {instr}"
-    text = ctx.ask(REVISE_INSTRUCTION, context, "slides revise", None)  # privacy check and send log in ask
+    text = ctx.ask(REVISE_INSTRUCTION, context, "slides revise", None, typed=len(instr))  # privacy check and send log in ask
     m = re.search(r"```[ \t]*slides[^\n]*\n(.*?)\n?```", text or "", re.S | re.I) or \
         re.search(r"```[^\n]*\n(.*?)\n?```", text or "", re.S)
     raw = (m.group(1) if m else text or "").strip()

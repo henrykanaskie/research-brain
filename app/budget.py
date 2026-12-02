@@ -164,16 +164,19 @@ def save(level_: str | None = None, light_model: bool | None = None) -> dict:
 
 def usage(entries: list[dict], days: int = 7, replies: list[dict] | None = None) -> dict:
     """Estimated tokens per day and per feature over the last `days`: what was sent (the AI log, app/privacy.py)
-    and what the agent wrote back (the replies log), both sizes only, never content. `tokens` stays what was
-    sent (as before); `received` is what came back, and `total` the two together. `today` is the same for
-    today alone."""
+    and what the agent wrote back (the replies log), both sizes only, never content. What was sent is split in two:
+    `typed`, what you typed (your question, a follow-up, text you pasted into the box: the log's typed_chars), and
+    `context`, what research brain sent along with it (papers, notes, passages, the conversation so far; anything
+    automatic is all context). `received` is what the AI wrote back. `tokens` is everything sent (typed + context),
+    and `total` = typed + context + received, which is what uses your plan. `today` is the same for today alone.
+    Older log entries didn't record what was typed: counted as context, and `untyped` says how many there are."""
     now = dt.datetime.now().astimezone()
     since = now - dt.timedelta(days=days)
     today = now.date().isoformat()
     by_day: dict[str, dict] = {}
     by_purpose: dict[str, dict] = {}
-    tot = {"sent": 0, "received": 0, "requests": 0}
-    day0 = {"sent": 0, "received": 0, "requests": 0}
+    tot = {"sent": 0, "typed": 0, "received": 0, "requests": 0, "untyped": 0}
+    day0 = {"sent": 0, "typed": 0, "received": 0, "requests": 0}
 
     def when(e):
         try:
@@ -188,19 +191,29 @@ def usage(entries: list[dict], days: int = 7, replies: list[dict] | None = None)
             if at is None or at < since:
                 continue
             t = tokens(e.get("chars", 0))
+            typed = 0
+            if kind == "sent":
+                if "typed_chars" in e:
+                    typed = min(t, tokens(e.get("typed_chars", 0)))
+                else:
+                    tot["untyped"] += 1
             day = at.date().isoformat()
-            d = by_day.setdefault(day, {"sent": 0, "received": 0})
+            d = by_day.setdefault(day, {"sent": 0, "typed": 0, "received": 0})
             d[kind] += t
-            p = by_purpose.setdefault(str(e.get("purpose") or "other"), {"tokens": 0, "received": 0, "requests": 0})
+            d["typed"] += typed
+            p = by_purpose.setdefault(str(e.get("purpose") or "other"), {"tokens": 0, "typed": 0, "received": 0, "requests": 0})
             tot[kind] += t
+            tot["typed"] += typed
             if kind == "sent":
                 p["tokens"] += t
+                p["typed"] += typed
                 p["requests"] += 1
                 tot["requests"] += 1
             else:
                 p["received"] += t
             if day == today:
                 day0[kind] += t
+                day0["typed"] += typed
                 if kind == "sent":
                     day0["requests"] += 1
     # the newest request research brain sent (entries come newest first), whenever it was: a meter that rises while
@@ -213,13 +226,18 @@ def usage(entries: list[dict], days: int = 7, replies: list[dict] | None = None)
                     "agent": str(e.get("agent_name") or e.get("agent") or "")}
             break
     days_list = [(now - dt.timedelta(days=i)).date().isoformat() for i in range(days - 1, -1, -1)]
-    return {"days": days, "tokens": tot["sent"], "received": tot["received"], "total": tot["sent"] + tot["received"],
-            "requests": tot["requests"], "last": last,
-            "today": {"tokens": day0["sent"], "received": day0["received"], "total": day0["sent"] + day0["received"],
-                      "requests": day0["requests"]},
-            "by_day": [{"day": d, "tokens": by_day.get(d, {}).get("sent", 0), "received": by_day.get(d, {}).get("received", 0)}
-                       for d in days_list],
-            "by_purpose": sorted(({"purpose": k, **v} for k, v in by_purpose.items()),
-                                 key=lambda x: -(x["tokens"] + x["received"])),
+    def split(sent: int, typed: int, received: int) -> dict:
+        return {"tokens": sent, "typed": typed, "context": sent - typed, "received": received, "total": sent + received}
+
+    def row(d: dict) -> dict:
+        return split(d.get("sent", 0), d.get("typed", 0), d.get("received", 0))
+    return {"days": days, **split(tot["sent"], tot["typed"], tot["received"]),
+            "requests": tot["requests"], "last": last, "untyped": tot["untyped"],
+            "today": {**row(day0), "requests": day0["requests"]},
+            "by_day": [{"day": d, **row(by_day.get(d, {}))} for d in days_list],
+            "by_purpose": sorted(({"purpose": k, **split(v["tokens"], v["typed"], v["received"]), "requests": v["requests"]}
+                                  for k, v in by_purpose.items()), key=lambda x: -x["total"]),
             "note": "Estimated as characters ÷ 4. Your agent's own instructions, its thinking and tool use, "
-                    "and images aren't counted."}
+                    "and images aren't counted."
+                    + (" Older requests didn't record what you typed: they count as context."
+                       if tot["untyped"] else "")}
