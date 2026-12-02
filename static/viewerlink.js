@@ -29,37 +29,16 @@
 
   // ------------------------------------------------------------------ a viewer: register, follow gotos
   if (VIEWER && ME) {
-    // The live stream (GET /api/events) that carries `viewer-goto`. It's opened here, first thing, and
-    // static/viewer.html shares it for highlights (window.RBViewerEvents.on): a browser allows only a few
-    // connections to the server at once. The tab registers with the server only once the stream is connected (its
-    // `hello` event), so a citation is never sent to a tab that can't hear it yet; a stream the browser gave up on
-    // is opened again, and the tab registers again.
-    const handlers = [];  // [type, fn]: added to every stream this tab opens
-    let es = null, live = false, retry = 2000;
-    const connect = () => {
-      if (!window.EventSource) return;
-      try { es = new EventSource('/api/events'); } catch { es = null; return; }
-      window.__rbViewerEvents = es;
-      es.addEventListener('hello', () => { live = true; retry = 2000; hello(document.hasFocus()); });
-      es.addEventListener('viewer-goto', (e) => {
-        let d = {}; try { d = JSON.parse(e.data); } catch { return; }
-        if (d.tab === TAB) go(d.hash, d.n);
-      });
-      for (const [t, fn] of handlers) es.addEventListener(t, fn);
-      es.onerror = () => {
-        live = false;
-        if (es && es.readyState === 2) {  // CLOSED: the browser won't retry on its own
-          es = null;
-          setTimeout(connect, retry);
-          retry = Math.min(retry * 2, 30000);
-        }
-      };
-    };
-    window.RBViewerEvents = {
-      on(type, fn) { handlers.push([type, fn]); if (es) es.addEventListener(type, fn); },
-    };
+    // The live stream (GET /api/events) that carries `viewer-goto`: the browser's one stream, shared by all its
+    // research brain tabs (static/rbevents.js), since a browser allows only a few connections to the server at once
+    // and a stream per tab used them all up. static/viewer.html listens to it for highlights too
+    // (window.RBViewerEvents.on). The tab registers with the server only once the stream is connected (its `hello`),
+    // so a citation is never sent to a tab that can't hear it yet, and again each time it connects anew.
+    const R = window.RBEvents;
+    const ES = !!(R && window.EventSource);
+    if (R) window.RBViewerEvents = { on: R.on };
     const hello = (focused) => {
-      if (window.EventSource && !live) return;  // not listening yet: the stream's hello registers the tab
+      if (ES && !R.live) return;  // not listening yet: the stream's hello registers the tab
       post('/api/viewers/hello', { tab: TAB, paper: ME, focused: !!focused });
       if (chan) chan.postMessage({ t: 'here', tab: TAB, paper: ME });
     };
@@ -69,9 +48,7 @@
     window.addEventListener('pagehide', () => {
       post('/api/viewers/bye', { tab: TAB }, true);
       if (chan) chan.postMessage({ t: 'gone', tab: TAB, paper: ME });
-      if (es) { es.onerror = null; es.close(); es = null; live = false; }
     });
-    window.addEventListener('pageshow', (e) => { if (e.persisted && !es) connect(); });  // back from the cache
     let title = '';  // the tab's own title while it shows where a citation moved it
     const seen = new Set();
     const go = (hash, n) => {
@@ -103,11 +80,17 @@
     };
     if (chan) chan.addEventListener('message', (e) => {
       const m = e.data || {};
-      if (m.t === 'who') { if (!window.EventSource || live) chan.postMessage({ t: 'here', tab: TAB, paper: ME }); }
+      if (m.t === 'who') { if (!ES || R.live) chan.postMessage({ t: 'here', tab: TAB, paper: ME }); }
       else if (m.t === 'goto' && (m.tab === TAB || (!m.tab && m.paper === ME))) go(m.hash, m.n);
     });
-    connect();
-    if (!window.EventSource) hello(document.hasFocus());  // no live stream in this browser: same-browser messages only
+    if (R) {
+      R.on('viewer-goto', (e) => {
+        let d = {}; try { d = JSON.parse(e.data); } catch { return; }
+        if (d.tab === TAB) go(d.hash, d.n);
+      });
+      R.onLive(() => hello(document.hasFocus()));
+    }
+    if (!ES) hello(document.hasFocus());  // no live stream in this browser: same-browser messages only
   }
 
   // ------------------------------------------------------------------ which papers are open in a viewer

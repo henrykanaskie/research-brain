@@ -2862,8 +2862,11 @@ def get_pdf(nid: str):
         raise HTTPException(404, "This note has no PDF")
     if store.is_linked(nid) and not store.text_path(nid).exists():  # added unread (no room then): read it now
         _read_linked_later(nid)
+    # Range requests (FileResponse answers them), so the viewer's pdf.js reads the pages it shows first instead of
+    # waiting for the whole file; ETag and no-cache: a reopened paper comes from the browser's cache after a quick
+    # check, and a PDF replaced under the same id is never shown stale
     return FileResponse(p, media_type="application/pdf", content_disposition_type="inline",
-                        filename=f"{nid}.pdf")
+                        filename=f"{nid}.pdf", headers={"Cache-Control": "private, no-cache"})
 
 
 @app.get("/pdf/{nid}/annotated")
@@ -7188,9 +7191,54 @@ def index_page():
     return HTMLResponse(html, headers={"Cache-Control": "no-cache"})
 
 
+def _static_token(rel: str) -> str:
+    """A token for the file /static/<rel> as it is on disk now (its size and modification time), or ""."""
+    try:
+        st = (STATIC / rel).stat()
+    except (OSError, ValueError):
+        return ""
+    return f"{st.st_mtime_ns:x}{st.st_size:x}"
+
+
+_viewer_html: dict = {}
+
+
 @app.get("/viewer/{nid}")
 def viewer_page(nid: str):
-    return FileResponse(STATIC / "viewer.html")
+    # The viewer's scripts and stylesheets carry a token of the file they name (?v=, its size and time), and a URL
+    # with the token of the file as it is now is cached for good (_static_cache below): a viewer opened again loads
+    # them from the browser's cache without asking the server about each one (some 40 requests that queued behind the
+    # browser's few connections to the server). A file that changes gets a new token, so nothing stale is run.
+    # (pdf.js's modules keep their plain URLs: the page imports them by those.)
+    path = STATIC / "viewer.html"
+    st = path.stat()
+    key = (st.st_mtime_ns, st.st_size)
+    if _viewer_html.get("key") != key:
+        html = path.read_text(encoding="utf-8")
+        _viewer_html.update(key=key, html=html)
+    html = _viewer_html["html"]
+
+    def tok(m):
+        rel = m.group(2)
+        if rel.endswith(".mjs"):
+            return m.group(0)
+        t = _static_token(rel)
+        return f'{m.group(1)}/static/{rel}?v={t}"' if t else m.group(0)
+    html = re.sub(r'((?:src|href)=")/static/([^"?#]+)"', tok, html)
+    return HTMLResponse(html, headers={"Cache-Control": "no-cache"})
+
+
+@app.middleware("http")
+async def _static_cache(request: Request, call_next):
+    """/static/<file>?v=<token of that file as it is now> (viewer_page): cached for good. Any other /static URL is
+    checked with the server each time, as before."""
+    response = await call_next(request)
+    path = request.url.path
+    v = request.query_params.get("v")
+    if (v and path.startswith("/static/") and response.status_code in (200, 304)
+            and v == _static_token(path[len("/static/"):])):
+        response.headers["Cache-Control"] = "public, max-age=31536000, immutable"
+    return response
 
 
 app.mount("/static", StaticFiles(directory=STATIC), name="static")

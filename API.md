@@ -376,8 +376,12 @@ abstract, tags and authors.
   watches the folder with `watchdog`, debounced 300 ms, and resyncs the metadata index for those files first.
   Changes the app made itself are not reported (it remembers its own writes for ~2 s and compares the file's
   mtime and size). Set `RB_WATCH=0` to turn the watcher off.
-- Frontend: `static/live.js` subscribes with `EventSource`, refreshes the graph, and reloads the open note if it
+- Frontend: `static/live.js` subscribes, refreshes the graph, and reloads the open note if it
   changed and has no unsaved edits (and you aren't typing in one of its fields; it waits until you leave it).
+- One stream per browser, not per tab (`static/rbevents.js`): a browser allows only six connections to the
+  server, and with a stream per tab the app and five PDF viewers used them all, so a new viewer never loaded. One
+  tab (chosen with a Web Lock) holds the stream and passes every event to the others over a BroadcastChannel;
+  when it closes another takes over. Without Web Locks or BroadcastChannel each tab opens its own.
 - The origin guard applies as usual: the page's own origin is allowed, other websites get 403.
 
 ## ADDED: Streaming Claude answers
