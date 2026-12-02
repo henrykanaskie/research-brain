@@ -8,7 +8,7 @@
  * Both fit the width they're in, with Show code and Save image under them. A diagram whose code has a mistake
  * is first tried again with the common mistakes fixed (labels with brackets or punctuation left unquoted);
  * if it still doesn't draw, its code shows with a short note. While an answer is still being written, a
- * diagram shows as a quiet placeholder (half a diagram never draws, so it never flashes an error).
+ * diagram shows as one quiet "Drawing diagram…" line (half a diagram never draws, so it never flashes an error).
  * Drawn diagrams are cached by their source, so drawing the chat again doesn't redraw them.
  */
 (function () {
@@ -33,7 +33,19 @@
 .md-visual-tools button[hidden]{display:none}
 .md-visual-code{margin:4px 0 6px;font-size:12px;max-height:240px;overflow:auto;white-space:pre}
 .md-visual-err,.md-visual-wait{font-size:13px;color:var(--ink-2,#61676C);padding:10px 0;text-align:center}
-.md-visual-pending{margin:6px 0 12px;border:1px dashed var(--rule,#D5D7D1);border-radius:var(--r,3px);padding:14px 10px;font-size:13px;color:var(--ink-2,#61676C);text-align:center}
+.md-visual-pending{display:flex;align-items:center;gap:8px;margin:4px 0 10px;padding:0;height:22px;box-sizing:border-box;font:500 13px/22px var(--sans,system-ui,sans-serif);color:var(--ink-2,#61676C);white-space:nowrap;overflow:hidden;max-width:100%}
+.md-visual .md-visual-busy{display:flex;align-items:center;gap:8px;height:22px;padding:0;font:500 13px/22px var(--sans,system-ui,sans-serif);color:var(--ink-2,#61676C);white-space:nowrap;overflow:hidden}
+.md-visual.md-visual-drawing{border-color:transparent;background:none;padding:0}
+.md-visual.md-visual-drawing .md-visual-fig{justify-content:flex-start}
+.md-visual.md-visual-drawing .md-visual-tools,.md-visual.md-visual-drawing>:not(.md-visual-fig){display:none}
+.mvp-t{overflow:hidden;text-overflow:ellipsis}
+.md-visual-pending .mvp-n{color:var(--ink-3,#8A8F93);font-weight:400}
+.mvp-dots{display:inline-flex;gap:3px;flex:none}
+.mvp-dots i{width:5px;height:5px;border-radius:50%;background:var(--machine,#4A6487);opacity:.25;animation:mvp-pulse 1.2s ease-in-out infinite}
+.mvp-dots i:nth-child(2){animation-delay:.2s}
+.mvp-dots i:nth-child(3){animation-delay:.4s}
+@keyframes mvp-pulse{0%,80%,100%{opacity:.25}40%{opacity:1}}
+@media (prefers-reduced-motion:reduce){.mvp-dots i{animation:none;opacity:.6}}
 `;
   function injectCSS() {
     if (document.getElementById('rb-visuals-style')) return;
@@ -284,19 +296,31 @@
     fig.style.justifyContent = 'flex-start';
   }
 
+  /** A figure being drawn (or fixed) shows as the same quiet line as while the answer was written, in a box
+   *  without its frame and buttons: a bordered box with only buttons in it read as a glitch. busy(fig, false)
+   *  gives the box back its frame for the figure or the error. */
+  function busy(fig, text) {
+    const box = fig.parentElement;
+    if (box) box.classList.toggle('md-visual-drawing', !!text);
+    if (!text) return;
+    fig.replaceChildren(el('div', { class: 'md-visual-wait md-visual-busy' },
+      el('span', { class: 'mvp-dots', 'aria-hidden': 'true' }, el('i'), el('i'), el('i')), el('span', { class: 'mvp-t', text })));
+  }
+
   const cache = new Map();  // theme + source -> {svg} | {err} | Promise
   function drawMermaid(pre, src) {
     const key = (darkTheme() ? 'd' : 'l') + (window.RBLooks ? window.RBLooks.current() : '') + '\u0000' + src;  // the default look changes the drawing
     pre.replaceWith(visualBox('mermaid', src, (fig, t) => {
-      const ok = (svg) => { fig.innerHTML = svg; requestAnimationFrame(() => readableMermaid(fig)); };
+      const ok = (svg) => { busy(fig, false); fig.innerHTML = svg; requestAnimationFrame(() => readableMermaid(fig)); };
       const fail = (e) => {
+        busy(fig, false);
         fig.replaceChildren(el('div', { class: 'md-visual-err', title: (e && e.message) || '',
           text: 'Couldn’t draw this diagram: its code has a mistake. Here is the code instead.' }));
         t.code.hidden = false; t.show.textContent = 'Hide code'; t.save.hidden = true;
       };
       let v = cache.get(key);
       if (v && !(v instanceof Promise)) { if (v.err) fail(v.err); else ok(v.svg); return; }
-      fig.appendChild(el('div', { class: 'md-visual-wait', text: 'Drawing the diagram' }));
+      busy(fig, 'Drawing diagram…');
       if (!v) {
         v = mermaidSvg(src).then((svg) => ({ svg }), (err) => ({ err }));
         cache.set(key, v);
@@ -328,12 +352,13 @@
           onclick: () => s.run(t.src || src, fig) }), t.save);
       }
       t.save.hidden = !spec.saveSvg;
-      fig.appendChild(el('div', { class: 'md-visual-wait', text: `Drawing the ${spec.label}` }));
+      busy(fig, spec.lang === 'diagram' ? 'Drawing diagram…' : spec.lang === 'slides' ? 'Building slides…' : `Building ${spec.label}…`);
       // each figure is drawn in a task of its own (not a microtask of the redraw that placed it): an answer that
       // finished with a chart and a diagram drew both, and the whole answer, in one long frame
       const attempt = (s) => new Promise((r) => setTimeout(r, 0)).then(() => spec.draw(s, { dark: darkTheme(), lang: spec.lang }));
-      const show = (node, s) => { t.src = s; fig.replaceChildren(node); t.code.firstChild.textContent = s; };
+      const show = (node, s) => { t.src = s; busy(fig, false); fig.replaceChildren(node); t.code.firstChild.textContent = s; };
       const fail = (e) => {
+        busy(fig, false);
         fig.replaceChildren(el('div', { class: 'md-visual-err', title: (e && e.message) || '',
           text: `Couldn’t draw this ${spec.label}: ${(e && e.message) || 'its description has a mistake'}. Here is its code instead.` }));
         t.code.hidden = false; t.show.textContent = 'Hide code'; t.save.hidden = true;
@@ -343,7 +368,7 @@
         if (opts.fallback) { opts.fallback(box); return; }
         const fixed = B() ? await B().repair(spec.lang, src, (e && e.message) || String(e)) : '';
         if (!fixed) { fail(e); return; }
-        fig.replaceChildren(el('div', { class: 'md-visual-wait', text: `Fixing the ${spec.label}` }));
+        busy(fig, `Fixing the ${spec.label}…`);
         attempt(fixed).then((node) => { show(node, fixed); B().repaired(spec.lang, src, fixed); }, () => fail(e));
       });
     });
@@ -386,18 +411,29 @@
       drawMermaid(pre, src);
     }
   }
-  /** While an answer is being written: each diagram or figure (complete or not) shows as a placeholder. */
+  /** What a block being written says: "Drawing diagram…", "Building chart…". */
+  function pendingLabel(code) {
+    const lang = langOf(code), spec = B() && B().get(lang);
+    if (lang === 'svg') return 'Drawing figure…';
+    if (lang === 'mermaid' || lang === 'diagram' || !spec) return 'Drawing diagram…';
+    if (lang === 'slides') return 'Building slides…';
+    return `Building ${spec.label}…`;
+  }
+  /** While an answer is being written: each diagram or figure (complete or not) shows as one quiet line, "Drawing
+   *  diagram…" with three pulsing dots, the height of a line of text. It becomes the figure when the answer is
+   *  finished (a big empty frame per figure, several in an answer, read as a glitch). `root` may be a fragment not
+   *  yet in the page (static/app.js paintLiveMD), so the placeholder is part of what is kept for that block. */
   function pending(root) {
     if (!root) return;
     injectCSS();
     for (const code of root.querySelectorAll(codeSel())) {
-      const spec = B() && B().get(langOf(code));
-      const kind = spec && !/^(mermaid|svg)$/.test(spec.lang) ? spec.label : code.classList.contains('language-svg') ? 'figure' : 'diagram';
-      // a long block (an interactive page, slides) takes a while to write: the placeholder says how far it has got,
-      // so the wait isn't a blank box
+      // a long block (an interactive page, slides) takes a while to write: the line says how far it has got
       const n = code.textContent.split('\n').filter((l) => l.trim()).length;
-      const so = n > 2 ? ` (${n} lines so far)` : '';
-      code.parentElement.replaceWith(el('div', { class: 'md-visual-pending', text: `Writing ${/^[aeiou]/i.test(kind) ? 'an' : 'a'} ${kind}${so}. It is drawn when the answer is finished.` }));
+      const dots = el('span', { class: 'mvp-dots', 'aria-hidden': 'true' }, el('i'), el('i'), el('i'));
+      const line = el('div', { class: 'md-visual-pending' }, dots,
+        el('span', { class: 'mvp-t', text: pendingLabel(code) }),
+        n > 2 ? el('span', { class: 'mvp-n', text: `${n} lines so far` }) : null);
+      code.parentElement.replaceWith(line);
     }
   }
 

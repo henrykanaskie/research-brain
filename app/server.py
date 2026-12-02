@@ -3195,11 +3195,13 @@ def api_chat_thread_delete(key: str):
 # example of each drawing (labels quoted: unquoted brackets are the usual reason a diagram doesn't draw), and
 # the memory to a short list, so neither inflates what each question sends.
 CHAT_EXTRAS = (
-    "\n\nFIGURES: if one would make the answer clearer, or the user asks for one, draw it. For numbers use a "
-    "```chart block and for flowcharts, pipelines, mechanisms and architectures a ```diagram block (both below): "
-    "the app designs them properly. Use ```mermaid only for a sequenceDiagram, mindmap or pie (labels in double "
-    "quotes, short and plain). For a custom illustration use a ```svg block (self-contained, viewBox set, no scripts "
-    "or links). Code in other languages (Python, Vega, Chart.js) is shown as code, not drawn.")
+    "\n\nFIGURES: draw one when the user asks for it, or when the answer can't be clear without it. For numbers "
+    "use a ```chart block; for a flowchart, pipeline, mechanism or architecture the user asks to see, a ```diagram "
+    "block (both below): the app designs them properly. At most ONE diagram per answer unless the user asks for "
+    "several: never one per section, never one that restates a list, table or text already in the answer, and none "
+    "when the user asked for another format (a chart, a table, slides, a page, code, a summary). Use ```mermaid "
+    "only for a sequenceDiagram, mindmap or pie (labels in double quotes, short and plain). For a custom "
+    "illustration use a ```svg block (self-contained, viewBox set, no scripts or links). Code in other languages (Python, Vega, Chart.js) is shown as code, not drawn.")
 # Memory (app/memory.py about.md): what the AI may keep about the user. Sent only when it may (_remember_allowed).
 REMEMBER_RULE = (
     "\n\nIf the user tells you something lasting about themselves or their "
@@ -3248,16 +3250,20 @@ def _routed(question: str, context: str, extra: dict, make: str = "") -> str:
         return context
     try:
         found = chosen or intent.detect(question)
+        # at most one diagram per answer, none when another format was asked for (unless a diagram was): said after
+        # the question, and checked on the finished answer (_chat_out, formats.limit_diagrams)
+        note, keep = intent.diagram_rule(question, found)
+        extra["_diagrams"] = (keep, found["kind"] if found and found.get("chosen") else None)
         if found and found["kind"] == "slides" and not chosen:
             # A deck costs a lot of the user's AI usage: only when they pick Slides (Make menu, or /slides). Asked
             # in words, the answer is ordinary and says how to get the deck.
             extra["suggest"] = "slides"
-            return context + intent.SLIDES_NOT_PICKED
+            return context + intent.SLIDES_NOT_PICKED + note
         if not found:
-            return context
+            return context + note
         extra["intent"] = found["kind"]
         reuse = intent.SLIDES_REUSE if found["kind"] == "slides" and intent.REFERS_BACK.search(question) else ""
-        return context + intent.hint(question, formats.tier_for(_ai_agent()), found) + reuse
+        return context + intent.hint(question, formats.tier_for(_ai_agent()), found) + reuse + note
     except Exception as e:  # a hint is never worth a failed answer
         print(f"[research_brain] intent hint: {e!r}")
         return context
@@ -3508,6 +3514,24 @@ def _show_instruction() -> str:
     return pdfvision.SHOW_INSTRUCTION if agent is not None and getattr(agent, "reads_images", False) else ""
 
 
+def _limit_diagrams(text: str, extra: dict) -> str:
+    """No diagram asked for: diagram blocks beyond the first (or any, beside the format the user picked) are dropped
+    from the finished answer, and logged (app/intent.py diagram_rule, app/formats.py limit_diagrams)."""
+    from . import formats
+    limit = extra.pop("_diagrams", None)
+    if not limit:
+        return text
+    try:
+        out, dropped = formats.limit_diagrams(text, *limit)
+        if dropped:
+            print(f"[research_brain] diagrams: dropped {dropped} diagram block(s) the user didn't ask for "
+                  f"(keeps {limit[0]}{', picked ' + limit[1] if limit[1] else ''})")
+        return out
+    except Exception as e:  # never worth a failed answer
+        print(f"[research_brain] diagram limit: {e!r}")
+        return text
+
+
 def _chat_out(text: str, extra: dict) -> dict:
     from . import formats, libctx, pdfvision
     extra = dict(extra)
@@ -3539,6 +3563,7 @@ def _chat_out(text: str, extra: dict) -> dict:
         text = pdfvision.SHOW_RE.sub("", text).rstrip()
     clean, saved = _take_memory(text, extra.pop("_thread", None))
     clean = formats.promote_blocks(clean, extra.get("intent"))  # a ```json chart spec is drawn as the chart it is
+    clean = _limit_diagrams(clean, extra)
     question = extra.pop("_question", "")
     if question:
         try:  # "Give me 8 slides for a journal club": the deck keeps that, whichever model wrote it
@@ -4955,7 +4980,7 @@ def api_general_stream(body: GeneralIn):
             if saved:
                 extra["remembered"] = saved
             reads = [] if read_round else libctx.requests(answer, _lib_papers(vis_all))
-            answer = libctx.strip(answer)
+            answer = _limit_diagrams(libctx.strip(answer), extra)
             extra.pop("_read_round", None)
             if reads:
                 extra["read"] = reads

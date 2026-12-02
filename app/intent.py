@@ -123,10 +123,78 @@ MAKE_IT = re.compile(r"\b(as an? (?:diagram|figure|chart|flow|picture|plot|graph
                      r"plot|graph)|visually|draw|sketch|depict|diagram (?:the|it|this|that|how|our|my))\b", re.I)
 
 
-# A diagram asked for in words: the thing named, or a wish to see it drawn
-DIAGRAM_ASKED = re.compile(r"\b(diagram|flow ?chart|flow diagram|schematic|block diagram|mind ?map|concept map|"
-                           r"state machine|decision tree|org chart|as a flow|draw|sketch|depict|as a picture|visually|"
-                           r"visuali[sz]e|illustrat(?:e|ion)|show|lay (?:it )?out|layout of|map (?:it )?out)", re.I)
+# A diagram asked for in words: the thing named, or a wish to see it drawn ("Show the lifecycle", "show me how",
+# "lay out the architecture"). "show" anywhere and "layout" no longer count, and the words end at a word boundary:
+# "make a figure showing X", "it shows" and "the layout of the room" counted as asking for a diagram. A figure of
+# something with a structure is one ("a figure of the pipeline"); a figure of numbers is a chart (diagram_rule).
+DIAGRAM_ASKED = re.compile(r"(?:^|[.!?;:]\s+)(?:please\s+)?(show)\b(?! of\b)|\b(?:(show) me|(lay) (?:it |them |this )?out|"
+                           r"(map) (?:it |them |this )?out|(diagrams?|flow ?charts?|flow diagrams?|schematics?|"
+                           r"block diagrams?|mind ?maps?|concept maps?|state machines?|decision trees?|org charts?|"
+                           r"as a flow|draw(?:ing)?|sketch|depict|as a picture|visually|visuali[sz]e|"
+                           r"illustrat(?:e|ion)|figures?))\b", re.I)
+# Several diagrams asked for: the cap of one diagram per answer doesn't apply
+DIAGRAMS_MANY = re.compile(r"\b((?:two|three|four|five|several|a few|some|multiple|\d+|separate) (?:\w+ )?(?:diagrams|"
+                           r"flow ?charts|schematics|figures)|diagrams? (?:for|of) (?:each|every)|(?:a|one) diagram "
+                           r"(?:for|per) (?:each|every)|diagrams|flow ?charts|schematics|draw (?:them|each|all|both)|(?:both|all|each) "
+                           r"(?:as )?(?:a )?diagrams?)\b", re.I)
+# Something other than a figure asked for: a table, a summary, an outline, text. No diagram then, unless asked.
+OTHER_FORMAT = re.compile(r"\b(tables?|summar(?:y|ies|i[sz]e)|overview|outline|list|bullet(?: points)?|write-?up|"
+                          r"report|essay|paragraphs?|email|letter|memo|text|review|literature review|comparison)\b",
+                          re.I)
+# A request to make something ("make a summary", "create a table", "put together an overview")
+MAKE_VERB = re.compile(r"^\s*(?:(?:can|could|would) you\s+|please\s+)?(make|create|build|produce|prepare|write|draft|"
+                       r"generate|put together|compile|give me|i (?:want|need)|i'?d like)\b", re.I)
+
+
+def diagrams_asked(question: str) -> str:
+    """'many' when the question asks for several diagrams, 'one' when it asks for a diagram or a drawing, 'figure'
+    when it asks only for "a figure" (a diagram or a chart, whichever the request is), '' when it doesn't."""
+    q = " ".join(str(question or "").split())
+    if NEG.search(q) or re.search(r"\bno (?:\w+ )?(?:diagrams?|figures?|drawings?|flow ?charts?)\b", q, re.I):
+        return ""  # "no diagrams", "without a figure", "don't draw anything"
+    if DIAGRAMS_MANY.search(q):
+        return "many"
+    words = {next(g for g in m.groups() if g).lower() for m in DIAGRAM_ASKED.finditer(q)}
+    if not words:
+        return ""
+    return "figure" if words <= {"figure", "figures"} else "one"
+
+
+DIAGRAM_NONE = ("\n\n(Note from the app: the user asked for {what}, not a diagram, so write no ```diagram or mermaid "
+                "diagram block in this answer.)")
+DIAGRAM_ONE = ("\n\n(Note from the app: at most ONE ```diagram block in this answer, and only if the structure "
+               "can't be made clear in words: never one per section, and none that restates a list, table or text "
+               "already in the answer.)")
+
+
+def diagram_rule(question: str, found: dict | None) -> tuple[str, int | None]:
+    """The diagram rule for this turn: (note to append after the question, how many diagram blocks the answer may
+    keep: None for no limit). At most one diagram per answer unless several are asked for; none when the user
+    picked or asked for another format (a chart, a table, slides, a page, code, text) and not for a diagram.
+
+    The count is what app/formats.py limit_diagrams enforces on the finished answer; it only ever drops diagrams
+    when none were asked for (an answer that was asked for one keeps what it drew)."""
+    asked = diagrams_asked(question)
+    if asked == "many":
+        return "", None
+    kind = (found or {}).get("kind")
+    if asked == "figure" and kind and kind != "diagram":  # "make a figure of the yields": the figure is the chart
+        asked = ""
+    if asked:  # asked for one: the prompt says one, the answer keeps what it drew
+        return ("" if kind == "diagram" else DIAGRAM_ONE), (1 if asked == "figure" else None)
+    if kind and kind != "diagram":
+        what = WHAT.get(kind, kind)
+        return DIAGRAM_NONE.format(what=what), (0 if (found or {}).get("chosen") else 1)
+    if kind == "diagram":  # picked Diagram in the Make menu (or a structure that asks for one): the hint says one
+        return "", 1
+    q = " ".join(str(question or "").split())
+    m = OTHER_FORMAT.search(q)
+    if m and _asks(q):
+        word = m.group(1).lower()
+        return DIAGRAM_NONE.format(what=("an " if word[0] in "aeiou" else "a ") + word), 1
+    if MAKE_VERB.search(q):
+        return DIAGRAM_ONE, 1
+    return "", 1
 
 
 def _asks(q: str) -> bool:

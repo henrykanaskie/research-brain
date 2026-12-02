@@ -7032,17 +7032,18 @@
     for (let i = 0; i < k; i++) kept += st[i].els;
     for (let i = st.length - 1; i >= k; i--) for (const n of st[i].nodes) n.remove();
     st.length = k;
-    let drawn = false;
     for (let i = k; i < blocks.length; i++) {
       const tail = i === blocks.length - 1;
       const tpl = document.createElement('template');
       tpl.innerHTML = tail ? partialMD(blocks[i]) : mdCached(blocks[i]);
+      // a figure's placeholder goes in before the block's nodes are kept: put in afterwards (in the page), it took
+      // the place of the <pre> the block's record held, so the next repaint removed only that detached <pre> and a
+      // figure being written left one more placeholder behind on every repaint (dozens of boxes for two figures)
+      if (tpl.content.querySelector('pre')) drawLater(tpl.content);
       const nodes = [...tpl.content.childNodes];
       el.append(...nodes);
       st.push({ src: blocks[i], nodes, tail, els: nodes.filter((n) => n.nodeType === 1).length });
-      if (!drawn && nodes.some((n) => n.nodeType === 1 && (n.tagName === 'PRE' || n.querySelector('pre')))) drawn = true;
     }
-    if (drawn) drawLater(el);
     if (chatFollow) chatGlide();
     else if (a) {
       // what you're reading moves only if something above it changed: a paragraph of this answer at or after
