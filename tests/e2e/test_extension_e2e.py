@@ -998,3 +998,103 @@ def test_annotate_survives_rewrites_and_handles_nesting_dark_pages_and_keys(env)
     expect(page.locator("#rb-annotate-host .items .miss")).to_have_count(1)
     assert not errors, errors
     page.close()
+
+
+OFFLINE_WORDS = "Can't reach research brain: is it running? Open it again, then try again."
+
+
+def test_viewer_ask_names_your_ai_survives_slow_answers_and_says_when_research_brain_is_down(env, tmp_path):
+    """The extension opens PDFs in research brain's viewer, and its Ask tab is the AI the extension leads to (the
+    extension itself has none). Against a server of its own whose fake AI writes slowly (about 50 s an answer):
+    a slow answer arrives whole; labels name the configured AI ("Claude" for Claude Code, "Gemini" when Gemini is
+    chosen, never "Claude" then); research brain stopping mid-answer, and research brain not running at all, are
+    said in words, never the browser's "Failed to fetch" under the AI's name. The extension's own relay says the
+    same kind of thing for a server that is down."""
+    import requests
+    ctx = env["ctx"]
+    with run_server(tmp_path / "vault", log_path=tmp_path / "server.log",
+                    env={"RB_CITES_ON_IMPORT": "0", "RB_WATCH": "0", "RB_FAKE_STREAM_DELAY": "9"}) as srv:
+        r = requests.post(srv.base + "/api/import/pdf", files={"file": ("slow.pdf", _pdf_bytes("Slow answer zqs paper"), "application/pdf")},
+                          timeout=60)
+        assert r.status_code == 201, r.text
+        nid = r.json()["id"]
+        viewer = ctx.new_page()
+        errors = []
+        viewer.on("pageerror", lambda e: errors.append(str(e)))
+        viewer.goto(f"{srv.base}/viewer/{nid}")
+        expect(viewer.locator("#askAgent")).to_have_text("Claude")  # the fake agent is Claude Code
+        viewer.locator("#tabAsk").click()
+        expect(viewer.locator("#askLog .ask-empty")).to_contain_text("Ask Claude anything about")
+
+        # a slow answer (40 s and more): it streams in and finishes, nothing times out
+        viewer.locator("#askInput").fill("What is the main result?")
+        viewer.locator("#askInput").press("Enter")
+        expect(viewer.locator("#askLog .am.ai .who").last).to_have_text("Claude")
+        expect(viewer.locator("#askLog .am.ai .txt.live")).to_be_attached(timeout=30_000)
+        expect(viewer.locator("#askLog .am.ai:not(.wait) .txt:not(.live)").last).to_contain_text("fake Claude", timeout=120_000)
+        expect(viewer.locator("#askLog .am.ai.err")).to_have_count(0)
+
+        # research brain stops while the AI is answering (its window closed, an update restarted it)
+        viewer.locator("#askInput").fill("And the method?")
+        viewer.locator("#askInput").press("Enter")
+        expect(viewer.locator("#askLog .am.ai .txt.live")).to_be_attached(timeout=30_000)
+        srv.stop()
+        err = viewer.locator("#askLog .am.ai.err").last
+        expect(err).to_be_visible(timeout=30_000)
+        expect(err.locator(".who")).to_have_text("research brain")
+        expect(err.locator(".txt")).to_have_text(
+            "research brain stopped while Claude was answering (it was closed or restarted). Open it again, then try again.")
+
+        # research brain isn't running: Try again says so, in words
+        err.locator(".retry").click()
+        err = viewer.locator("#askLog .am.ai.err").last
+        expect(err.locator(".txt")).to_have_text(OFFLINE_WORDS)
+        expect(err.locator(".who")).to_have_text("research brain")
+        said = viewer.locator("#askLog").inner_text()
+        assert "Failed to fetch" not in said and "network error" not in said.lower(), said
+
+        # the Focus tab says the same
+        viewer.locator("#tabFocus").click()
+        viewer.locator("#focusText").fill("sheath")
+        viewer.locator("#focusText").press("Enter")
+        expect(viewer.locator("#focusOut")).to_have_text(OFFLINE_WORDS)
+        assert not errors, errors
+        viewer.close()
+
+        # the extension's relay (annotate mode, notes) to a server that is down: words, not "Failed to fetch"
+        sw = env["sw"]
+        sw.evaluate(f"chrome.storage.local.set({{server: {json.dumps(srv.base)}}})")
+        try:
+            got = sw.evaluate("callServer('/api/status')")
+        finally:
+            sw.evaluate(f"chrome.storage.local.set({{server: {json.dumps(env['base'])}}})")
+        assert got["ok"] is False and got["offline"] and "research brain isn't open" in got["error"], got
+
+    # Gemini chosen in Settings: every label says Gemini, none says Claude (the module's server, its status
+    # reporting Gemini as the active agent)
+    r = requests.post(env["base"] + "/api/import/pdf", files={"file": ("gem.pdf", _pdf_bytes("Gemini label zqg paper"), "application/pdf")},
+                      timeout=60)
+    assert r.status_code == 201, r.text
+    nid = r.json()["id"]
+    viewer = ctx.new_page()
+
+    def as_gemini(route):
+        resp = route.fetch()
+        st = resp.json()
+        st["agent"] = {**(st.get("agent") or {}), "id": "gemini", "name": "Gemini CLI"}
+        route.fulfill(response=resp, json=st)
+    viewer.route(f"{env['base']}/api/status", as_gemini)
+    viewer.goto(f"{env['base']}/viewer/{nid}")
+    expect(viewer.locator("#askAgent")).to_have_text("Gemini")
+    viewer.locator("#tabAsk").click()
+    expect(viewer.locator("#askLog .ask-empty")).to_contain_text("Ask Gemini anything about")
+    assert viewer.locator("#tabAsk").get_attribute("title") == "Ask Gemini about this paper (A)"
+    assert viewer.locator("#askSelBtn").get_attribute("title").startswith("Ask Gemini about this passage")
+    viewer.locator("#askInput").fill("One line?")
+    viewer.locator("#askInput").press("Enter")
+    expect(viewer.locator("#askLog .am.ai:not(.wait) .txt:not(.live)").last).to_be_visible(timeout=30_000)
+    expect(viewer.locator("#askLog .am.ai .who").last).to_have_text("Gemini")
+    labels = viewer.evaluate("""() => [...document.querySelectorAll('#askPane .who, #askPane .ask-empty, #tabAsk, #askSelBtn, #askSend, #askNew')]
+        .map((e) => [e.textContent, e.title || '', e.getAttribute('aria-label') || ''].join(' '))""")
+    assert not any("Claude" in t for t in labels), labels
+    viewer.close()
