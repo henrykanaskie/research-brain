@@ -192,7 +192,7 @@ def test_region_names_are_asked_for_once_even_after_a_restart(tmp_path, monkeypa
     members = {0: ids}
 
     def run(namer):
-        namer.last = 0.0
+        namer.last = None
         namer.maybe(clusters, members, by_id)
         for _ in range(200):
             if not namer.running:
@@ -299,3 +299,18 @@ def test_input_is_what_you_typed_and_context_what_research_brain_added(fake):
     c.post("/api/blocks/repair", json={"lang": "chart", "src": '{"mark": "q"}', "error": "x"})
     assert privacy.read_log(1)[0]["typed_chars"] == 0
     assert c.get("/api/ai-usage").json()["usage"]["typed"] == u["typed"]
+
+
+def test_region_names_run_on_a_machine_that_just_started(tmp_path, monkeypatch):
+    """time.monotonic() counts from boot: a namer that had never run kept last = 0.0, so on a machine booted
+    under MIN_GAP (10 min) ago it read as "ran moments ago" and named nothing (every CI runner, a laptop just
+    restarted)."""
+    srv = load_server(monkeypatch, tmp_path, fake_claude=False, RB_METADATA="1", RB_MEMORY_WATCH="0", RB_WATCH="0")
+    namer = srv._RegionNamer()
+    ids = [srv.store.create({"type": "paper", "title": t})["id"] for t in ("Neon cross sections", "Argon cross sections")]
+    by_id = {i: srv.store.get(i) for i in ids}
+    started = []
+    monkeypatch.setattr(srv.threading, "Thread", lambda *a, **k: type("T", (), {"start": lambda self: started.append(k.get("name"))})())
+    monkeypatch.setattr(srv.time, "monotonic", lambda: 5.0)  # booted 5 s ago
+    namer.maybe([{"id": 0, "label": "cross sections", "size": 2, "name_source": "auto"}], {0: ids}, by_id)
+    assert started == ["rb-region-names"]

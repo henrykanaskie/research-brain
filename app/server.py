@@ -1388,7 +1388,8 @@ class _RegionNamer:
     def __init__(self):
         self.lock = threading.Lock()
         self.running = False
-        self.last = 0.0
+        self.last: float | None = None  # never run: not 0.0, since time.monotonic() counts from boot (a fresh
+        # machine, CI or a laptop just restarted, read as "ran moments ago" for the first MIN_GAP seconds)
         self.tried: set = set()
         self._asked: set | None = None  # hashes of the paper sets already asked about (on disk)
 
@@ -1439,7 +1440,7 @@ class _RegionNamer:
         if not todo:
             return
         with self.lock:
-            if self.running or time.monotonic() - self.last < self.MIN_GAP:
+            if self.running or (self.last is not None and time.monotonic() - self.last < self.MIN_GAP):
                 return
             self.running, self.last = True, time.monotonic()
         threading.Thread(target=self._run, args=(todo[:20], by_id), daemon=True, name="rb-region-names").start()
