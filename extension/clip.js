@@ -52,7 +52,10 @@ async function api(path, opts = {}, timeoutMs = 20000) {
   try {
     r = await fetch(st.server + path, { ...opts, signal: ctl.signal, headers: { "Content-Type": "application/json", ...(opts.headers || {}) } });
   } catch (e) {
-    const err = new Error("offline"); err.offline = true; throw err;
+    // never the browser's own "Failed to fetch": it says nothing about what to do
+    const err = new Error(e && e.name === "AbortError" ? "research brain didn't answer in time. Is it busy? Try again in a moment."
+      : "Can't reach research brain: is it running? Open it, then try again.");
+    err.offline = true; throw err;
   } finally { clearTimeout(t); }
   let data = null; try { data = await r.json(); } catch { }
   if (!r.ok) { const e = new Error((data && data.detail) || `HTTP ${r.status}`); e.status = r.status; throw e; }

@@ -483,6 +483,14 @@ const PDFJS = new URL("/static/vendor/pdfjs", location.origin).href;
 const $ = (s) => document.querySelector(s);
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const cap = (s) => String(s || "").charAt(0).toUpperCase() + String(s || "").slice(1);  // "your AI" starting a sentence or a label
+/* A request that never reached research brain (it was closed, is restarting, or the desktop window that started it
+   was closed) rejects with the browser's own TypeError, whose words (Chrome's, Safari's and Firefox's differ) say
+   nothing about what to do. They are never shown: these are (tests/test_ai_wording.py). */
+const OFFLINE_MSG = "Can't reach research brain: is it running? Open it again, then try again.";
+const offlineErr = () => Object.assign(new Error(OFFLINE_MSG), { offline: true });
+async function netFetch(url, opts) {
+  try { return await fetch(url, opts); } catch (e) { if (e && e.name === "AbortError") throw e; throw offlineErr(); }
+}
 const viewer = $("#viewer"), pagesEl = $("#pages");
 
 const ID = decodeURIComponent(location.pathname.replace(/\/+$/, "").split("/").pop() || "");
@@ -523,7 +531,7 @@ function math(el) {
   }
 }
 async function api(path, opts = {}) {
-  const r = await fetch(path, { headers: { "Content-Type": "application/json" }, ...opts });
+  const r = await netFetch(path, { headers: { "Content-Type": "application/json" }, ...opts });
   let data = null; try { data = await r.json(); } catch { }
   if (!r.ok) { const e = new Error((data && data.detail) || `HTTP ${r.status}`); e.status = r.status; throw e; }
   return data;
@@ -551,7 +559,8 @@ async function init() {
     $("#title").textContent = ID; $("#pTitle").textContent = ID;
     renderFrags();
     if (note.status === 404) showStatus("Note not found", `<p>No note with id <code>${esc(ID)}</code>.</p><p><a href="/">Back to the graph</a></p>`);
-    else showStatus("Couldn't reach research_brain", `<p>${esc(note.message)}</p><p>Is research brain open? Open it again, then reload this page.</p>`);
+    else if (note.offline) showStatus("Can't reach research brain", "<p>Is it running? Open research brain again, then reload this page.</p>");
+    else showStatus("Couldn't open this paper", `<p>${esc(note.message)}</p><p>Reload this page to try again.</p>`);
     return;
   }
   S.note = note;
@@ -1697,9 +1706,9 @@ $("#focusForm").addEventListener("submit", async (e) => {
   out.innerHTML = '<p class="fo-empty">Looking through the paper…</p>';
   let res;
   try {
-    const r = await fetch(`/api/notes/${encodeURIComponent(ID)}/focus`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
-    res = await r.json();
-    if (!r.ok) throw new Error(res.detail || r.statusText);
+    const r = await netFetch(`/api/notes/${encodeURIComponent(ID)}/focus`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+    res = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(res.detail || r.statusText || `HTTP ${r.status}`);
   } catch (err) { out.innerHTML = `<p class="fo-empty">${esc(err.message)}</p>`; return; }
   FOCUS.rows = res.passages || [];
   if (!FOCUS.rows.length) {
@@ -1791,7 +1800,7 @@ function renderAsk() {
   } else {
     askLog.innerHTML = ASK.thread.map((m, i) => {
       if (m.role === "user") return `<div class="am you"><div class="who">You${m.sel ? ` · selection on p.&nbsp;${esc(m.sel.page)}` : ""}</div>${m.sel ? `<div class="sel-q">${esc(m.sel.text)}</div>` : ""}<div class="txt">${esc(m.content)}</div></div>`;
-      if (m.error) return `<div class="am ai err"><div class="who">${esc(cap(ASK.ai))}</div><div class="txt">${esc(m.content)}</div><button type="button" class="btn retry" data-retry="${i}">Try again</button></div>`;
+      if (m.error) return `<div class="am ai err"><div class="who">${m.offline ? "research brain" : esc(cap(ASK.ai))}</div><div class="txt">${esc(m.content)}</div><button type="button" class="btn retry" data-retry="${i}">Try again</button></div>`;
       if (m.pending && !m.live) return `<div class="am ai wait"><div class="who">${esc(cap(ASK.ai))}</div><div class="txt">is reading the paper…</div></div>`;
       // a finished answer: Copy (the whole answer as Markdown, one click; static/codeblocks.js copies it)
       const copyBtn = m.pending ? "" : `<button type="button" class="rb-copy am-copy" data-copy="${i}" title="Copy this answer (equations as readable text)" aria-label="Copy"><svg width="14" height="14" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" aria-hidden="true"><rect x="6.5" y="6.5" width="10" height="10" rx="2"/><path d="M13.5 6.5V5a1.5 1.5 0 0 0-1.5-1.5H5A1.5 1.5 0 0 0 3.5 5v7A1.5 1.5 0 0 0 5 13.5h1.5"/></svg><span>Copy</span></button><button type="button" class="rb-copy-more am-copy-more" data-copymore="${i}" title="More ways to copy: Markdown with LaTeX, or for Word" aria-label="More ways to copy" aria-haspopup="menu"><svg width="10" height="10" viewBox="0 0 10 10" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 3.8l3 3 3-3"/></svg></button>`;
@@ -1861,7 +1870,7 @@ async function citeClick(el) {
 }
 
 async function streamChat(body, onDelta) {
-  const res = await fetch("/api/chat/stream", { method: "POST", headers: { "Content-Type": "application/json", Accept: "text/event-stream" }, body: JSON.stringify(body) });
+  const res = await netFetch("/api/chat/stream", { method: "POST", headers: { "Content-Type": "application/json", Accept: "text/event-stream" }, body: JSON.stringify(body) });
   if (!res.ok) {
     let d = null; try { d = await res.json(); } catch { }
     const det = d && d.detail; throw new Error(typeof det === "string" ? det : `HTTP ${res.status}`);
@@ -1878,7 +1887,11 @@ async function streamChat(body, onDelta) {
     else if (ev === "error") throw new Error(d.detail || `${cap(ASK.ai)} failed`);
   };
   for (;;) {
-    const { value, done: end } = await reader.read();
+    let value, end;
+    try { ({ value, done: end } = await reader.read()); }
+    catch (e) {  // the connection dropped mid-answer (Chrome says "network error"): research brain stopped or restarted
+      throw Object.assign(new Error(`research brain stopped while ${ASK.ai} was answering (it was closed or restarted). Open it again, then try again.`), { offline: true });
+    }
     if (value) buf += dec.decode(value, { stream: true });
     buf = buf.replace(/\r\n?/g, "\n");
     let i; while ((i = buf.indexOf("\n\n")) !== -1) { const f = buf.slice(0, i); buf = buf.slice(i + 2); handle(f); }
@@ -1917,7 +1930,7 @@ async function send(question, sel = ASK.sel) {
     Object.assign(pending, { pending: false, content: r.answer || pending.live || "", sources: r.sources || [], ...((r.views || []).length ? { views: r.views } : {}) });
     delete pending.live;
   } catch (e) {
-    Object.assign(pending, { pending: false, error: true, content: e.message || String(e), question, sel });
+    Object.assign(pending, { pending: false, error: true, content: e.message || String(e), question, sel, ...(e.offline ? { offline: true } : {}) });
     delete pending.live;
   } finally {
     if (raf) cancelAnimationFrame(raf);
