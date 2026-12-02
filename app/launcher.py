@@ -144,7 +144,8 @@ def _window_log() -> None:
         f = paths.user_data_dir() / "window.log"
         f.parent.mkdir(parents=True, exist_ok=True)
         if f.exists():
-            os.replace(f, f.with_name("window-before.log"))
+            from . import fsio as _fsio  # Windows: retried while a scanner or sync client holds the file
+            _fsio.replace(f, f.with_name("window-before.log"))
         sys.stderr = sys.stdout = open(f, "a", encoding="utf-8", errors="backslashreplace", buffering=1)
     except OSError:  # another window has it open: it hands over to that one anyway
         pass

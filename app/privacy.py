@@ -696,7 +696,8 @@ def log_send(agent, purpose: str, item_ids, n_chars: int, library_list=None) -> 
         with _log_lock:
             try:
                 if p.stat().st_size + len(line) > LOG_MAX_BYTES:
-                    os.replace(p, p.with_name("ai_log.1.jsonl"))
+                    from . import fsio as _fsio  # Windows: retried while a scanner or sync client holds the file
+                    _fsio.replace(p, p.with_name("ai_log.1.jsonl"))
             except FileNotFoundError:
                 pass
             fd = os.open(p, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
@@ -717,7 +718,8 @@ def _append(p: Path, entry: dict) -> bool:
         with _log_lock:
             try:
                 if p.stat().st_size + len(line) > LOG_MAX_BYTES:
-                    os.replace(p, p.with_name(p.stem + ".1.jsonl"))
+                    from . import fsio as _fsio  # Windows: retried while a scanner or sync client holds the file
+                    _fsio.replace(p, p.with_name(p.stem + ".1.jsonl"))
             except FileNotFoundError:
                 pass
             fd = os.open(p, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)

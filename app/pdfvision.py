@@ -282,7 +282,8 @@ def render(pdf: Path, i: int, crop=None, long_side: int = LONG_SIDE) -> bytes:
     try:
         tmp = path.with_suffix(".tmp")
         tmp.write_bytes(data)
-        tmp.replace(path)
+        from . import fsio as _fsio  # Windows: retried while a scanner or sync client holds the file
+        _fsio.replace(tmp, path)
     except OSError:
         pass
     return data

@@ -113,8 +113,8 @@ def write_json_atomic(path: Path, data) -> None:
             json.dump(data, f, ensure_ascii=False, indent=1)
             f.flush()
             os.fsync(f.fileno())
-        from . import fsio
-        fsio.replace(tmp, path)
+        from . import fsio as _fsio
+        _fsio.replace(tmp, path)
     except BaseException:
         try:
             os.unlink(tmp)
@@ -363,10 +363,18 @@ def move_legacy_vault() -> Path:
     if _tree_stats(src) != _tree_stats(tmp):
         shutil.rmtree(tmp, ignore_errors=True)
         raise MoveError("The copy doesn't match the original (file count or size differs); nothing was changed.")
-    tmp.replace(dst)
+    try:
+        from . import fsio as _fsio  # Windows: retried while a scanner or sync client holds the file
+        _fsio.replace(tmp, dst)
+    except ImportError:  # loaded on its own, outside the package
+        tmp.replace(dst)
     stamp = _dt.datetime.now().strftime("%Y%m%d-%H%M%S")
     old = src.with_name(f"vault.moved-{stamp}")
-    src.replace(old)
+    try:
+        from . import fsio as _fsio  # Windows: retried while a scanner or sync client holds the folder
+        _fsio.replace(src, old)
+    except ImportError:  # loaded on its own, outside the package
+        src.replace(old)
     save_settings({"legacy_vault_moved": str(dst), "move_legacy_on_start": None})
     log(f"moved legacy vault {src} -> {dst} (old copy kept at {old})")
     return dst

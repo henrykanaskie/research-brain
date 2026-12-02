@@ -156,7 +156,8 @@ def export_zip(vault: Path, dest: Path, include_pdfs: bool = True, include_onlin
         except OSError:
             pass
         raise
-    os.replace(tmp, dest)
+    from . import fsio as _fsio  # Windows: retried while a scanner or sync client holds the file
+    _fsio.replace(tmp, dest)
     return manifest
 
 
@@ -252,7 +253,8 @@ def import_zip(src: Path, target: Path) -> dict:
                         w.write(chunk)
                 written += 1
             target.rmdir()
-            tmp.replace(target)
+            from . import fsio as _fsio  # Windows: retried while a scanner or sync client holds the file
+            _fsio.replace(tmp, target)
         except BaseException:
             shutil.rmtree(tmp, ignore_errors=True)
             raise

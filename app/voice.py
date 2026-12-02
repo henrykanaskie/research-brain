@@ -295,7 +295,8 @@ def _install() -> None:
             if h.hexdigest() != sha:
                 part.unlink(missing_ok=True)
                 raise RuntimeError(f"{name} didn't download correctly (its checksum doesn't match). Try again.")
-            part.replace(p)
+            from . import fsio as _fsio  # Windows: retried while a scanner or sync client holds the file
+            _fsio.replace(part, p)
         (d / ".ok").write_text(time.strftime("%Y-%m-%d"), encoding="utf-8")
         if not (d / ".ok-hear").exists() or not (d / "whisper").is_dir():
             _step("Downloading the listening model", 0.97)

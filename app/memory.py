@@ -297,7 +297,8 @@ class Memory:
                 f.write(text)
                 f.flush()
                 os.fsync(f.fileno())
-            os.replace(tmp, p)
+            from . import fsio as _fsio  # Windows: retried while a scanner or sync client holds the file
+            _fsio.replace(tmp, p)
 
     def _locked(self):
         mem = self

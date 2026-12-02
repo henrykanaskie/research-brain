@@ -202,12 +202,14 @@ def put_file(src: Path, dest: Path, *, online_only: bool = False, copy: bool = F
     try:
         if copy:
             shutil.copy2(src, part)
-            os.replace(part, dest)
+            from . import fsio as _fsio  # Windows: retried while a scanner or sync client holds the file
+            _fsio.replace(part, dest)
         elif same_disk:
             shutil.move(str(src), dest)
         else:
             shutil.copy2(src, part)
-            os.replace(part, dest)
+            from . import fsio as _fsio  # Windows: retried while a scanner or sync client holds the file
+            _fsio.replace(part, dest)
             try:
                 src.unlink()
             except OSError:

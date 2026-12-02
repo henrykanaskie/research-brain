@@ -474,7 +474,8 @@ class ChunkIndex:
         if self._kind != "tfidf" and self._m is not None:
             tmpn = nf.with_name(nf.stem + ".tmp.npy")
             np.save(tmpn, self._m.astype(np.float32))
-            tmpn.replace(nf)
+            from . import fsio as _fsio  # Windows: retried while a scanner or sync client holds the file
+            _fsio.replace(tmpn, nf)
 
     # ---- embedding
     def _encode(self, texts: list[str]) -> np.ndarray:

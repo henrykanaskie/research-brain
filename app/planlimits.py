@@ -139,7 +139,8 @@ def _save() -> None:
     try:
         tmp = p.with_suffix(".tmp")
         tmp.write_text(json.dumps(_state, ensure_ascii=False), encoding="utf-8")
-        os.replace(tmp, p)
+        from . import fsio as _fsio  # Windows: retried while a scanner or sync client holds the file
+        _fsio.replace(tmp, p)
     except OSError as e:
         print(f"[research_brain] couldn't save plan usage: {e!r}")
 

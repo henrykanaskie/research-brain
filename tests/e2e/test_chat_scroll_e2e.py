@@ -184,7 +184,8 @@ def test_sending_puts_your_message_at_the_top_and_the_answer_writes_below_it_sti
     f = page.evaluate("window.__f")[begin:]
     tops = {round(x[0]) for x in f}
     shrinks = [(a[1], b[1]) for a, b in zip(f, f[1:]) if b[1] < a[1] - 1]
-    assert len(tops) == 1, f"the view moved while the answer was written: {sorted(tops)[:8]}"
+    # still: a 1 px spread is sub-pixel rounding (Windows scales scroll positions to fractions), not movement
+    assert max(tops) - min(tops) <= 1, f"the view moved while the answer was written: {sorted(tops)[:8]}"
     assert not shrinks, f"the answer got shorter while being written: {shrinks[:5]}"
     assert abs(page.evaluate(USER_TOP)) < 3  # your message is still at the top once it has finished
     # the answer ran past the bottom: Jump to latest, and from there it follows

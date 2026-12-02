@@ -199,7 +199,7 @@ def merge(a_id: str, b_id: str, duplicate: bool = False) -> dict:
             if b_linked:  # your own file: stays where it is, now a's (b's entry is dropped just before b is removed)
                 store.links.link(a_id, b_linked["f"], b_linked["rel"], b_linked.get("size", 0))
             else:
-                os.replace(b_pdf, a_pdf)  # same folder: a rename, nothing copied
+                fsio.replace(b_pdf, a_pdf)  # same folder: a rename, nothing copied
             _move_hash(store, b_id, a_id)
 
         # a's fields: its own, blanks filled from b

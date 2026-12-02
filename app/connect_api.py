@@ -293,7 +293,8 @@ def _save_cache(d: dict) -> None:
         p.parent.mkdir(parents=True, exist_ok=True)
         tmp = p.with_suffix(".tmp")
         tmp.write_text(json.dumps(d), encoding="utf-8")
-        tmp.replace(p)
+        from . import fsio as _fsio  # Windows: retried while a scanner or sync client holds the file
+        _fsio.replace(tmp, p)
     except OSError as e:
         print(f"[research_brain] couldn't save {CACHE}: {e!r}")
 

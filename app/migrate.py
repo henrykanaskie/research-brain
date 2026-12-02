@@ -80,7 +80,8 @@ def _m1_state_files(vault: Path) -> None:
     for name in ("review.json", "engagement.json"):
         old, new = vault / ".index" / name, state / name
         if old.exists() and not new.exists():
-            old.replace(new)
+            from . import fsio as _fsio  # Windows: retried while a scanner or sync client holds the file
+            _fsio.replace(old, new)
 
 
 def _front(raw: str) -> dict:
@@ -171,7 +172,8 @@ def _m2_readable_layout(vault: Path) -> None:
     for name, aside in moves:
         src, dst = vault / name, vault / aside
         if src.is_dir() and not dst.exists() and not _is_new_folder(vault, name):
-            src.replace(dst)
+            from . import fsio as _fsio  # Windows: retried while a scanner or sync client holds the file
+            _fsio.replace(src, dst)
     docs = paths.documents_dir(vault)
     paths.remember_documents_dir(vault, docs)
     lay = Layout(docs)
@@ -205,7 +207,8 @@ def _m2_readable_layout(vault: Path) -> None:
             from . import fsio
             tmp = fsio.long(target.with_name(f".{target.name}.tmp"))
             tmp.write_text(text, encoding="utf-8", newline="")
-            os.replace(tmp, target)
+            from . import fsio as _fsio  # Windows: retried while a scanner or sync client holds the file
+            _fsio.replace(tmp, target)
             if target.read_text(encoding="utf-8") != text:
                 raise RuntimeError(f"Copying {f} to {target} didn't give the same text; stopped, nothing removed.")
             lay.remember(nid, target)
@@ -266,7 +269,8 @@ def backup(vault: Path, label: str) -> Path:
                     p = Path(root) / f
                     if not p.is_symlink() and not f.endswith(".tmp"):
                         z.write(p, str(Path("documents") / rel_root / f))
-    os.replace(tmp, dest)
+    from . import fsio as _fsio  # Windows: retried while a scanner or sync client holds the file
+    _fsio.replace(tmp, dest)
     return dest
 
 

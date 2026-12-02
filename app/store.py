@@ -477,8 +477,8 @@ class Store:
                         current.unlink()
                     elif current.name != path.name:  # only the case changed: one file on macOS and Windows,
                         mid = path.with_name(f".{path.name}.case")  # so rename it through another name
-                        os.replace(current, mid)
-                        os.replace(mid, path)
+                        fsio.replace(current, mid)
+                        fsio.replace(mid, path)
                 except OSError:
                     pass
             self.layout.remember(note["id"], path)
@@ -706,7 +706,7 @@ class Store:
         old = self.index_dir / name
         if not p.exists() and old.exists():  # migrate from the older layout, once
             try:
-                old.replace(p)
+                fsio.replace(old, p)
             except OSError:
                 return old
         return p

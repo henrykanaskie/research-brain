@@ -107,7 +107,8 @@ def _fetch(url: str, dest: Path, sha256: str, size: int | None = None, on_bytes=
                 raise ValueError(f"{dest.name}: got {n} bytes, expected {size}")
             if h.hexdigest() != sha256:
                 raise ValueError(f"{dest.name} didn't download correctly (its checksum doesn't match)")
-            os.replace(part, dest)
+            from . import fsio as _fsio  # Windows: retried while a scanner or sync client holds the file
+            _fsio.replace(part, dest)
             return
         except Exception as e:  # network trouble or a bad file: try again, then give up with the reason
             last = e

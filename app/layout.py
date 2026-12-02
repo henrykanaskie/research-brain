@@ -352,13 +352,15 @@ class Layout:
         if not src.is_dir():
             return
         if not dst.exists() or _same(src, dst):
-            src.replace(dst)
+            from . import fsio as _fsio
+            _fsio.replace(src, dst)
         else:  # both exist: move the files across, never overwriting
             for p in sorted(src.glob("*.md")):
                 t, i = dst / p.name, 2
                 while t.exists():
                     t, i = dst / f"{p.stem} {i}.md", i + 1
-                p.replace(t)
+                from . import fsio as _fsio
+                _fsio.replace(p, t)
             try:
                 src.rmdir()
             except OSError:

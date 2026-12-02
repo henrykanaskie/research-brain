@@ -503,7 +503,8 @@ def _download(url: str, dest: Path) -> None:
             with open(tmp, "wb") as f:
                 for chunk in r.iter_content(1 << 16):
                     f.write(chunk)
-        os.replace(tmp, dest)
+        from . import fsio as _fsio  # Windows: retried while a scanner or sync client holds the file
+        _fsio.replace(tmp, dest)
     except requests.RequestException as e:
         tmp.unlink(missing_ok=True)
         raise UpdateError("Couldn't download the update. Check the internet connection and try again.") from e
