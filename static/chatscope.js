@@ -1,9 +1,10 @@
-/* research_brain: what the chat asks about, quietly, by the question box (no band under the header).
- *   scope     one small chip just above the box ("Library", "Region: Plasma sheaths", "Paper: …", "General") opening
- *             a menu: the original Library / Regions… / General buttons (static/app.js keeps their handlers and
- *             their .on state), and for a paper or regions the original #chat-scope controls (Whole library, Also
- *             use similar papers)
- *   attached  General's attached papers and notes (#cs-chips) as small chips beside the scope chip
+/* research_brain: what the chat asks about, quietly, in the question box (no band under the header or above the box).
+ *   scope     the first icon in the box's bar: the library's icon alone for the whole library, and the icon with a
+ *             short word otherwise ("General", "Region", "2 regions", "Paper"; the full name is its tooltip and
+ *             aria-label, and the menu's "About" line). It opens a menu: the original Library / Regions… / General
+ *             buttons (static/app.js keeps their handlers and their .on state), and for a paper or regions the
+ *             original #chat-scope controls (Whole library, Also use similar papers)
+ *   attached  General's attached papers and notes (#cs-chips) as small chips at the top of the box
  *   web       a globe in the box's bar (General only) that turns web search on and off (#cs-web keeps the state)
  *   attach    the paperclip, in General, opens a two-item menu: Add images, Add papers or notes; the narrow
  *             chat's "+" menu gets the same item
@@ -26,7 +27,6 @@
     papers: svg('<path d="M5.5 2.5h6l3 3v12h-9z"/><path d="M11.5 2.5v3h3M8 10h4.5M8 13h4.5"/>', 16),
     image: svg('<rect x="3" y="4" width="14" height="12" rx="1.5"/><circle cx="7.5" cy="8.5" r="1.3"/><path d="m4 15 4.2-4 3 2.8 2.1-1.8L17 15"/>', 16),
   };
-  const chev = '<svg class="cmp-chev" width="10" height="10" viewBox="0 0 10 10" aria-hidden="true"><path d="M2.5 3.8 5 6.3l2.5-2.5" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>';
 
   // ---- a small menu that opens above its button: arrow keys, Esc, click-away (as static/chatui.js's)
   function popMenu(btn, menu, items) {
@@ -64,14 +64,14 @@
     return { open, show, close };
   }
 
-  // ---- the scope chip, just above the box, with the attached items beside it
+  // ---- the scope, first in the box's bar; the attached items at the top of the box
   const ctx = document.createElement('div');
   ctx.className = 'cmp-context';
   const wrap = document.createElement('span');
   wrap.className = 'cmp-scope-wrap';
   const btn = document.createElement('button');
-  btn.type = 'button'; btn.id = 'btn-chat-scope'; btn.className = 'cmp-scope';
-  btn.innerHTML = '<span class="cmp-scope-ic"></span><span class="cmp-scope-lbl"></span>' + chev;
+  btn.type = 'button'; btn.id = 'btn-chat-scope'; btn.className = 'btn btn-icon ch-icon cmp-scope';
+  btn.innerHTML = '<span class="cmp-scope-ic"></span><span class="cmp-scope-lbl"></span>';
   const menu = document.createElement('div');
   menu.className = 'cmp-pop cmp-scope-menu'; menu.dataset.menu = 'scope';
   menu.setAttribute('role', 'dialog'); menu.setAttribute('aria-label', 'What to ask about');
@@ -88,9 +88,10 @@
   if (scope) menu.appendChild(scope);  // "About <paper or regions>", Whole library, Also use similar papers
   wrap.append(btn, menu);
   const chips = $('#cs-chips');
-  ctx.appendChild(wrap);
+  left.insertBefore(wrap, left.firstChild);
   if (chips) { chips.classList.add('cmp-attached'); ctx.appendChild(chips); }
-  form.insertBefore(ctx, box);
+  const ta0 = $('#chat-input', box);
+  box.insertBefore(ctx, ta0 && ta0.parentElement === box ? ta0 : box.firstChild);
   const items = () => [...menu.querySelectorAll('button:not([hidden]), input:not([hidden])')].filter((b) => b.offsetParent !== null);
   const sm = popMenu(btn, menu, items);
   btn.addEventListener('click', () => (sm.open() ? sm.close() : sm.show()));
@@ -186,10 +187,16 @@
     const n = what ? what.split(', ').length : 0;
     const label = m === 'general' ? 'General' : m === 'topics' ? `${n > 1 ? 'Regions' : 'Region'}: ${what || 'choose'}`
       : m === 'paper' ? `Paper: ${what}` : 'Library';
-    $('.cmp-scope-lbl', btn).textContent = label;
-    $('.cmp-scope-ic', btn).innerHTML = ICON[m] || ICON.library;
+    // in the bar: a short word, and none for the whole library (the default)
+    const short = m === 'general' ? 'General' : m === 'topics' ? (n > 1 ? `${n} regions` : 'Region') : m === 'paper' ? 'Paper' : '';
+    const lbl = $('.cmp-scope-lbl', btn);
+    if (lbl.textContent !== short) lbl.textContent = short;
+    lbl.hidden = !short;
+    const ic = ICON[m] || ICON.library;
+    if (btn.dataset.mode !== m) $('.cmp-scope-ic', btn).innerHTML = ic;
     btn.title = `Asking about: ${label}. Change what the chat asks about`;
     btn.setAttribute('aria-label', `Ask about: ${label}`);
+    btn.classList.toggle('alt', m !== 'library');
     btn.dataset.mode = m;
     const g = m === 'general';
     if (web.hidden === g) {  // shown or hidden: put it back in place, which makes static/chatui.js fit the bar again
@@ -210,6 +217,7 @@
     if (plusPapers && plusMenu) { if (g && !plusPapers.isConnected) plusMenu.appendChild(plusPapers); else if (!g && plusPapers.isConnected) plusPapers.remove(); }
     if (!g && amCtl) amCtl.close();
     if (chips) chips.hidden = !g || !chips.children.length;
+    ctx.hidden = !chips || chips.hidden;
   }
   let raf = 0;
   const later = () => { if (!raf) raf = requestAnimationFrame(() => { raf = 0; paint(); }); };
@@ -228,10 +236,10 @@
   if (cb) { cb.addEventListener('change', later); mo.observe(cb, { attributes: true, attributeFilter: ['disabled'] }); }
   paint();
 
-  // ---- the region picker and the attach sheet open by the question box, not under the header
+  // ---- the region picker and the attach sheet open just above the question box, not under the header
   function place(sheet) {
     if (chat.hidden) return;
-    const c = chat.getBoundingClientRect(), r = ctx.getBoundingClientRect();
+    const c = chat.getBoundingClientRect(), r = box.getBoundingClientRect();
     if (!c.width || !r.height) return;
     const w = Math.min(sheet.classList.contains('ca-sheet') ? 420 : 340, c.width - 24);
     sheet.style.top = 'auto';

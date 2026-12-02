@@ -719,6 +719,17 @@ def test_ask_about_topics_and_the_conversation_is_remembered(ctx, server):
     assert not page.errors and not page2.errors
 
 
+def _attach_in_general(page):
+    """Add papers or notes in General: the paperclip asks (images, or papers and notes); in a chat whose bar has
+    folded it (the scope's "General" takes some of the room), the "+" menu has the same item."""
+    if page.locator("#btn-chat-image").is_visible():
+        page.locator("#btn-chat-image").click()
+        page.locator(".cmp-attach-menu").get_by_role("menuitem", name="Add papers or notes").click()
+    else:
+        page.locator("#btn-chat-plus").click()
+        page.locator(".cmp-plus-menu").get_by_role("menuitem", name="Add papers or notes").click()
+
+
 def test_general_chat_web_switch_attachments_and_the_one_time_warning(ctx, server):
     """Ask anything: the web switch is off while Settings forbid web search and works once they allow it, and
     the General conversation is kept across modes. Attaching a published paper with the web on sends without
@@ -754,8 +765,7 @@ def test_general_chat_web_switch_attachments_and_the_one_time_warning(ctx, serve
     expect(page.locator("#chat .msg.assistant").last).to_contain_text("fake Claude", timeout=20_000)
     page.wait_for_function("!window.__rb.S.chatBusy")
     # attach a published paper
-    page.locator("#btn-chat-image").click()  # in General the paperclip asks: images, or papers and notes
-    page.locator(".cmp-attach-menu").get_by_role("menuitem", name="Add papers or notes").click()
+    _attach_in_general(page)
     page.fill(".ca-sheet .ca-q", "sheath")
     page.locator(".ca-sheet .ca-row", has_text="Sheath formation").click()
     page.click(".ca-sheet button:has-text('Done')")
@@ -769,8 +779,7 @@ def test_general_chat_web_switch_attachments_and_the_one_time_warning(ctx, serve
     page.wait_for_function("!window.__rb.S.chatBusy")
     expect(page.locator("#modal")).to_be_hidden()
     # web + your own note: asks once, then answers
-    page.locator("#btn-chat-image").click()  # in General the paperclip asks: images, or papers and notes
-    page.locator(".cmp-attach-menu").get_by_role("menuitem", name="Add papers or notes").click()
+    _attach_in_general(page)
     page.fill(".ca-sheet .ca-q", "presheath")
     page.locator(".ca-sheet .ca-row", has_text="My presheath idea").click()
     page.click(".ca-sheet button:has-text('Done')")
