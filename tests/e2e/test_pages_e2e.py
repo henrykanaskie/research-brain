@@ -208,7 +208,7 @@ def test_a_page_being_written_says_how_far_it_has_got(page):
     _answer(page, half, pending=True)
     ph = page.locator("#chat-log .md-visual-pending")
     expect(ph).to_have_count(1)
-    expect(ph).to_contain_text("Writing an interactive page")
+    expect(ph).to_contain_text("Building interactive page")
     expect(ph).to_contain_text("lines so far")
 
 

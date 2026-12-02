@@ -132,6 +132,44 @@ def promote_blocks(text: str, intent: str | None = None) -> str:
     return _FENCE.sub(fix, text)
 
 
+# Mermaid blocks that are charts, not diagrams (the app draws an xychart or a timeline as a chart)
+_MERMAID_CHARTS = re.compile(r"^\s*(pie|xychart(?:-beta)?|timeline|gantt|quadrantChart|sankey(?:-beta)?)\b")
+
+
+def _is_diagram(lang: str, body: str) -> bool:
+    lang = (lang or "").lower()
+    return lang == "diagram" or (lang == "mermaid" and not _MERMAID_CHARTS.match(body or ""))
+
+
+def limit_diagrams(text: str, keep: int | None, need: str | None = None) -> tuple[str, int]:
+    """The answer with no more than `keep` diagram blocks (```diagram, and ```mermaid ones that aren't charts): the
+    first ones stay, the rest are dropped with the blank lines around them. Returns (text, how many were dropped).
+
+    keep None: no limit (the user asked for several). keep 0 applies only when the answer has the block the user
+    picked (`need`, e.g. "chart"): a model that drew a diagram instead of that keeps its one figure (then 1).
+    An answer with a ```slides block is left alone: its figure slides refer to the figures above it by number."""
+    if keep is None or not text or "```" not in text or re.search(r"(?m)^[ \t]*```[ \t]*slides\b", text):
+        return text, 0
+    if keep == 0 and not (need and re.search(r"(?m)^[ \t]*```[ \t]*" + re.escape(need) + r"\b", text)):
+        keep = 1
+    seen, dropped = 0, 0
+
+    def fix(m):
+        nonlocal seen, dropped
+        if not _is_diagram(m.group(1), m.group(2)):
+            return m.group(0)
+        seen += 1
+        if seen <= keep:
+            return m.group(0)
+        dropped += 1
+        return "\x00"
+    out = _FENCE.sub(fix, text)
+    if not dropped:
+        return text, 0
+    out = re.sub(r"\n*[ \t]*\x00[ \t]*\n*", "\n\n", out).strip("\n")
+    return out, dropped
+
+
 def repair_instruction(lang: str, tier: str = "rich") -> str:
     f = get(lang)
     t = ((f or {}).get("tiers") or {}).get(tier) or {}
@@ -238,7 +276,9 @@ register(
     "diagram",
     "Only when the user asks for a diagram (or picks Diagram), or when the answer is a structure prose can't make "
     "clear: many connected parts with branches, loops or groups. Not for a simple list of steps, not as decoration, "
-    "and not in an answer that explains it well in words.",
+    "and not in an answer that explains it well in words. At most ONE per answer unless the user asks for several "
+    "(never one per section), none that restates a list, table or text already in the answer, and none when the "
+    "user asked for another format (a chart, a table, slides, a page, code, a summary) and not for a diagram.",
     "Write JSON: \"nodes\" [{\"id\", \"label\", optional \"sub\", \"group\"}], \"edges\" [{\"from\", \"to\", optional "
     "\"label\", \"style\": \"dashed\"}], optional \"groups\" [{\"id\", \"label\"}]. The app lays it out and styles it. "
     "Use this, not a mermaid flowchart.",
@@ -341,7 +381,8 @@ SLIDES_RICH = (
     'earlier in your answer, or "Fig. 3 in [[note-id]]" for a paper\'s figure; caption; up to 3 bullets); "image" '
     '(a figure across the whole slide); "quote" (quote, by); "closing" (title, subtitle). Cite sources with "cite": '
     '"[[note-id]] p. 3". Draw the charts or diagrams the talk needs before the slides block and refer to them by '
-    "number. The app adds an agenda, references and a closing slide when a deck needs them.")
+    "number (charts for the numbers; at most one diagram, unless the user asks for more). The app adds an agenda, "
+    "references and a closing slide when a deck needs them.")
 SLIDES_EXAMPLE_RICH = (
     '{"title": "Breathing-mode suppression by flow pulsing", "slides": ['
     '{"layout": "title", "title": "Pulsing the anode flow tames the breathing mode", "subtitle": "Group meeting, '
