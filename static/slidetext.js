@@ -72,7 +72,7 @@
     if (!(MAYBE_SLIDE.test(text || '') || make === 'slides')) return false;
     const r0 = rb(), S = r0.S;
     if (!S || !S.chat) return false;
-    const messages = S.chat.filter((m) => m.role === 'assistant' && !m.pending && typeof m.content === 'string').slice(-12).map((m) => ({ content: m.content }));
+    const messages = S.chat.map((m, i) => ({ m, i })).filter(({ m }) => m.role === 'assistant' && !m.pending && typeof m.content === 'string').slice(-12).map(({ m, i }) => ({ content: m.content, i }));
     if (!messages.length) return false;
     let r;
     try { r = await post('/api/slides/convert', { text: String(text).slice(0, 400), messages, make: make || '' }); } catch { return false; }

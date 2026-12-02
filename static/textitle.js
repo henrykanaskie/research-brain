@@ -92,7 +92,10 @@
         else if (name === 'frac' || name === 'dfrac' || name === 'tfrac' || name === 'cfrac') {
           const [a, j] = arg(s, i); const [b, k] = arg(s, j); i = k;
           const x = mathText(a), y = mathText(b);
-          out += (simple(x) ? x : `(${x})`) + '/' + (simple(y) ? y : `(${y})`);
+          const f = (simple(x) ? x : `(${x})`) + '/' + (simple(y) ? y : `(${y})`);
+          // a fraction followed by another factor ("N_j/N_0 dσ/dΩ") read as one long division: bracketed, then "·"
+          const gap = /^(?:\s|~|\\[,;:! ]|\\q?quad\b)*/.exec(s.slice(i))[0];
+          if (factorNext(s.slice(i + gap.length))) { out += `(${f})·`; i += gap.length; } else out += f;
         } else if (name === 'sqrt') {
           let n = '';
           const o = /^\s*\[([^\]]*)\]/.exec(s.slice(i));
@@ -127,6 +130,18 @@
     }
     return out.replace(/[ \t]*([×·±∓≤≥≠≈→⇒⇔=])[ \t]*/g, ' $1 ').replace(/([(\[⟨]) +/g, '$1').replace(/ +([)\]⟩])/g, '$1')
       .replace(/ {2,}/g, ' ').replace(/ *\n */g, '\n').trim();
+  }
+  /** What comes next starts another factor (a letter, a digit, a symbol, another fraction), not an operator,
+   *  a relation, a bracket or the end. */
+  const OPS = /[×·±∓≤≥≠≈→⇒⇔=<>+−∼≡∝⟨⟩|,;:]/;
+  function factorNext(rest) {
+    if (/^[A-Za-z0-9]/.test(rest)) return true;
+    const m = /^\\([A-Za-z]+)/.exec(rest);
+    if (!m) return false;
+    const n = m[1];
+    if (NOTHING.has(n) || n === 'begin' || n === 'end') return false;
+    const v = SYM[n];
+    return !(v && OPS.test(v));
   }
   /** Needs no brackets around it in a/b or √x: one term (no spaces or operators in it). */
   const simple = (t) => !!t && !/[\s+−\-*/=,·×±∓<>≤≥≈]/.test(t);

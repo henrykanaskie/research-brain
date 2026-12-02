@@ -53,9 +53,8 @@ def test_its_pdf_is_found_in_downloads_and_attached(client, tmp_path, monkeypatc
     time.sleep(0.5)
     assert not store.pdf_path(nid).exists()
     shutil.copy(dl / "old.pdf", dl / "boeuf2017.pdf")  # the old file (there before) isn't it; this new one is
-    for _ in range(100):
-        if store.pdf_path(nid).exists():
-            break
+    end = time.monotonic() + 30  # the PDF is read in a child process: slow on a busy machine (tests in parallel)
+    while time.monotonic() < end and not store.pdf_path(nid).exists():
         time.sleep(0.05)
     assert store.pdf_path(nid).exists() and (dl / "boeuf2017.pdf").exists()  # attached; your copy stays
     assert client.get(f"/api/notes/{nid}/library-access").json() == {"watching": False, "attached": True}

@@ -104,7 +104,7 @@ def chat(engine, srv):
     page.locator("#btn-chat").click()
     expect(page.locator("#chat")).to_be_visible()
     # start from an empty conversation (the server keeps the last one, and an earlier test's would come back)
-    page.wait_for_load_state("networkidle")
+    page.wait_for_load_state("networkidle", timeout=60_000)  # a busy machine (tests in parallel) loads slowly
     page.evaluate("() => { window.__rb.S.chat.length = 0; window.__rb.renderChat(); }")
     yield page
     try:

@@ -1,7 +1,7 @@
 """Images with a chat question (pasted, dropped or attached in the composer, static/chatimg.js): checked by the
 server (at most 5, PNG/JPEG/GIF/WebP, at most 5 MB, really that format), answered through the agent's image
-path (Claude streams them), refused for agents that can't read images and for web search, and the answer counts
-toward AI usage once.
+path (Claude streams them), sent along with web search too (Claude gets the images and only the web tools), refused
+for agents that can't read images, and the answer counts toward AI usage once.
 
 Run:  python -m pytest -q tests/test_chat_images.py
 """
@@ -67,8 +67,51 @@ def test_general_chat_with_images_and_no_web(client):
     r = c.post("/api/general/stream", json={"question": "Explain this figure", "images": [{"media_type": "image/png", "data": PNG}]})
     assert r.status_code == 200
     assert "saw 1 image" in [d for e, d in _events(r.text) if e == "done"][0]["answer"]
+    # web search on but turned off in Settings: refused for that reason, not because of the images
     r = c.post("/api/general/stream", json={"question": "Explain", "web": True, "images": [{"media_type": "image/png", "data": PNG}]})
-    assert r.status_code in (400, 403)
+    assert r.status_code == 403 and "Web search is off" in r.text
+
+
+def test_images_go_along_with_web_search(client):
+    srv, c = client
+    assert c.put("/api/privacy/settings", json={"web_search": True}).json()["settings"]["web_search"] is True
+    r = c.post("/api/general/stream", json={"question": "Find the paper this figure is from", "web": True,
+                                            "images": [{"media_type": "image/png", "data": PNG}]})
+    assert r.status_code == 200, r.text
+    done = [d for e, d in _events(r.text) if e == "done"]
+    assert done and done[0]["web"] is True
+    ans = done[0]["answer"]
+    assert "saw 1 image" in ans and "Web tools: WebSearch, WebFetch" in ans  # both: the image and the web tools
+    assert "go along" not in r.text
+    sent = [e for e in srv.privacy.read_log(50) if e["purpose"] == "general-web"]
+    assert len(sent) == 1  # the text went through the privacy check and the send log
+    assert [x["purpose"] for x in srv.privacy.read_replies(50)] == ["general-web"]  # counted once
+
+
+def test_claude_web_call_with_images_sends_both(monkeypatch):
+    """The command line has exactly the web tools (pre-approved, init guard told), and stdin is one stream-json
+    user message with the image block and the text."""
+    from app import claude_cli
+    monkeypatch.delenv("RB_FAKE_CLAUDE", raising=False)
+    monkeypatch.setattr(claude_cli, "find_claude", lambda: "/usr/bin/claude")
+    seen = {}
+
+    def fake_run(cmd, stdin, env, state, heartbeat):
+        seen.update(cmd=cmd, stdin=stdin, allowed=state.get("allowed"))
+        state["ok"] = True
+        yield "an answer"
+    monkeypatch.setattr(claude_cli, "_run_stream", fake_run)
+    out = "".join(claude_cli.ask_images_stream("TASK", [("image/png", PNG)], "SYS", tools=["WebSearch", "WebFetch", "Bash"]))
+    assert out == "an answer"
+    cmd = seen["cmd"]
+    assert cmd[cmd.index("--tools") + 1] == "WebSearch,WebFetch"  # never Bash, whatever is asked
+    assert "Bash" not in cmd and seen["allowed"] == frozenset({"WebSearch", "WebFetch"})
+    assert "--input-format" in cmd and "--disallowedTools" in cmd and "--strict-mcp-config" in cmd
+    msg = json.loads(seen["stdin"])["message"]["content"]
+    assert msg[0]["type"] == "image" and msg[0]["source"]["data"] == PNG and msg[-1] == {"type": "text", "text": "TASK"}
+    # without tools: still no tools at all
+    "".join(claude_cli.ask_images_stream("TASK", [("image/png", PNG)], "SYS"))
+    assert seen["cmd"][seen["cmd"].index("--tools") + 1] == "" and seen["allowed"] is None
 
 
 @pytest.mark.parametrize("images, why", [

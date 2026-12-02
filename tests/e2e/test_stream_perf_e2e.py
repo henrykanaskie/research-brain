@@ -21,6 +21,8 @@ from playwright.sync_api import sync_playwright  # noqa: E402
 
 from rb_testserver import run_server  # noqa: E402
 
+pytestmark = pytest.mark.timing  # measures speed: runs alone, after the parallel tests (scripts/run_tests.py)
+
 SECTION = r"""## Part {k}
 
 The **breathing mode** oscillates at $10$ to $30$ kHz, set by the neutral density $n_n$ and the ion density $n_i$, with a rate $v_n / L$ for the neutrals and $\beta n_i$ for ionization. The amplitude depends on the field, the flow and the circuit, and it can exceed $100\%$ of the mean current in some regimes.

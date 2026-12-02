@@ -273,14 +273,44 @@ def read(text: str, page: int | None = None, to: int | None = None, part: str | 
         key = next((k for k in _SECTION_WORDS if p.startswith(k[:5])), None)
         pat = _SECTION_WORDS.get(key) if key else (re.escape(p.replace("section", "").strip()) if p.strip() else None)
         if pat:
-            m = re.search(r"(?:^|\n)\s*(?:\d+(?:\.\d+)*\.?\s+)?(?:" + pat + r")\s*\n", text, re.I)
+            # numbered "2." / "2.1", Roman "IV." (APS, AIP, IOP journals) or lettered "B." headings
+            # ...and a heading may go on: "2. Experimental methods and procedures"
+            # (only a numbered heading may go on; an unnumbered one stands alone, or running text would match)
+            num = r"(?:\d+(?:\.\d+)*|[IVXL]{1,6}|[A-H])\.?\s+"
+            m = re.search(r"(?:^|\n)\s*(?:" + num + r"(?:" + pat + r")\b[^\n.]{0,60}|(?:" + pat + r"))\s*\n", text, re.I)
             if m:
                 at = m.start()
                 before = text[:at]
                 pm = list(_PAGE_RE.finditer(before))
                 where = f"{part} (from p. {pm[-1].group(1)})" if pm else part
                 return where, _cap(text[at:], limit)
+        heads = headings(text)
+        if heads:  # no such heading: the paper's sections with their pages, so the AI can ask for the right ones
+            toc = "\n".join(f"p. {pg_}: {h}" for pg_, h in heads)
+            return (f"no '{part}' heading; the paper's sections, then the beginning",
+                    _cap(f"Sections of this paper (ask for a page):\n{toc}\n\n{text}", limit))
     return "the beginning", _cap(text, limit)
+
+
+_HEAD_RE = re.compile(r"^\s*((?:\d+(?:\.\d+)*|[IVXL]{1,6})\.?\s+[A-Z][^\n]{2,70})\s*$", re.M)
+
+
+def headings(text: str) -> list[tuple[int, str]]:
+    """(page, heading) for the paper's numbered section headings ("2. Experimental methods", "IV. EXPERIMENT"),
+    leaving out running heads and reference lists."""
+    out, page = [], 1
+    marks = [(m.start(), int(m.group(1))) for m in _PAGE_RE.finditer(text or "")]
+    k = 0
+    for m in _HEAD_RE.finditer(text or ""):
+        while k < len(marks) and marks[k][0] < m.start():
+            page = marks[k][1]
+            k += 1
+        h = m.group(1).strip()
+        if re.search(r"\bet al\b|REFERENCES|\d{3,}", h) or len(h.split()) > 12:
+            continue
+        if not out or out[-1][1] != h:
+            out.append((page, h))
+    return out[:40]
 
 
 def _cap(s: str, limit: int) -> str:

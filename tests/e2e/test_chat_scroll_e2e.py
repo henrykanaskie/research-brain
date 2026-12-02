@@ -17,6 +17,10 @@ pytest.importorskip("playwright.sync_api")
 from playwright.sync_api import expect  # noqa: E402
 
 # a long answer streamed slowly, with math, so there is time to scroll while it is written
+# glides and following are checked against frame-time budgets: these run alone, after the parallel tests
+# (scripts/run_tests.py), where a busy machine can't make an animation late
+pytestmark = pytest.mark.timing
+
 SLOW = r"""
 (() => {
   const real = window.fetch.bind(window);
@@ -243,3 +247,34 @@ def test_enter_sends_at_once_in_a_long_conversation(ctx, server):
     assert t["req"] - t["down"] < limit, f"the request left after {t['req'] - t['down']:.0f} ms"
     # the earlier answers were kept, not drawn again
     assert page.evaluate("document.querySelectorAll('#chat-log > [data-mi]').length") == 82
+
+
+def test_a_streamed_table_or_equation_never_appears_then_vanishes(ctx, server):
+    """The Windows "answer got shorter while being written" flake (v2.4.0, v2.5.0; reproduced 14 of 40 runs on a
+    windows-latest runner at v2.5.0, 0 of 45 now): a half-written table was drawn as a one-row table, then dropped
+    when the next piece arrived (45 px shorter). Every prefix of a streamed answer: what has been drawn (tables and
+    their rows, display equations, list items) never goes away in the next prefix."""
+    page = ctx.new_page()
+    page.goto(server["base"] + "/")
+    page.wait_for_function("window.__rb && window.__rb.partialMD && window.katex")
+    bad = page.evaluate(r"""() => {
+      const block = '## Breathing mode\n\nThe **breathing mode** is an ionization oscillation at $10$ to $30$ kHz.\n\n'
+        + '$$f \\approx \\frac{\\sqrt{v_i v_n}}{2\\pi L}$$\n\n1. **Ionization front**: it moves upstream.\n2. **Mobility**: anomalous transport.\n\n'
+        + '| Parameter | Value | Effect |\n|---|---|---|\n| Voltage | 300 V | weak |\n| Mass flow | 5 mg/s | strong |\n\n'
+        + 'In practice the amplitude depends on the field topology and the external circuit.\n\n';
+      const full = block.repeat(2);
+      const box = document.createElement('div'); document.body.append(box);
+      const count = () => [box.querySelectorAll('table').length, box.querySelectorAll('tr').length,
+        box.querySelectorAll('.katex-display').length, box.querySelectorAll('li').length];
+      let prev = [0, 0, 0, 0]; const out = [];
+      for (let i = 1; i <= full.length; i++) {
+        box.innerHTML = window.__rb.partialMD(full.slice(0, i));
+        const c = count();
+        if (c.some((v, k) => v < prev[k])) out.push([i, JSON.stringify(full.slice(Math.max(0, i - 30), i)), prev, c]);
+        prev = c;
+      }
+      box.remove();
+      return out.slice(0, 5);
+    }""")
+    page.close()
+    assert not bad, f"drawn, then gone a moment later: {bad}"

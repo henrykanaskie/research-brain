@@ -389,8 +389,10 @@ def _with_extras(note: dict) -> dict:
     note["private_explicit"] = explicit          # what the note itself says (None = the default applies)
     note["similar"] = [{"id": j, "title": by_id[j]["title"], "type": by_id[j]["type"], "score": round(s, 4)}
                        for j, s in idx["neighbours"].get(note["id"], []) if j in by_id]
-    note["fragments"] = [{k: f[k] for k in ("id", "title", "quote", "locator", "page", "body")}
-                         for f in store.children(note["id"])] if note["type"] != "fragment" else []
+    note["fragments"] = [{**{k: f[k] for k in ("id", "title", "quote", "locator", "page", "body", "selector")},
+                          "color": _frag_color(f)} for f in store.children(note["id"])] if note["type"] != "fragment" else []
+    if note["type"] == "fragment":
+        note["color"] = _frag_color(note)
     note["link_titles"] = {j: by_id[j]["title"] for j in note["links"] if j in by_id}
     wiki = _wiki(idx)
     note["mentions"] = [{"id": j, "title": by_id[j]["title"], "type": by_id[j]["type"]}
@@ -3011,6 +3013,7 @@ def api_clip(body: ClipIn):
     frag = store.create({"type": "fragment", "parent": parent["id"], "quote": body.quote.strip(),
                          "locator": body.locator.strip(), "body": body.note.strip(), "title": title or "Clip",
                          "url": body.url, "selector": normalize_selector(body.selector)})
+    _fragments_changed(parent["id"], frag["id"])
     return {"fragment": _with_extras(frag), "parent": _with_extras(store.get(parent["id"])),
             "created_parent": created_parent}
 
@@ -4145,10 +4148,25 @@ def _named_extras(q: str, named: list[str], vis: dict) -> tuple[list[dict], str]
     missing = [vis[i] for i in named if i in vis and not _has_text(i)]
     note = ""
     if missing:
+        def _has_pdf(nid: str) -> bool:
+            try:
+                return store.pdf_path(nid).exists()
+            except (KeyError, OSError, AttributeError):
+                return False
         rows = [f"{libctx.short(n) or n.get('title')} ([[{n['id']}]], “{(n.get('title') or '')[:90]}”)" for n in missing]
-        note = ("NO PDF TEXT: " + "; ".join(rows) + (" is" if len(rows) == 1 else " are") + " in the library without "
-                "PDF text; only the details (title, authors, abstract) are available. Say so, suggest adding the PDF, "
-                "and don't describe content you weren't given.")
+        no_pdf = [r for r, n in zip(rows, missing) if not _has_pdf(n["id"])]
+        scanned = [r for r, n in zip(rows, missing) if _has_pdf(n["id"])]
+        parts = []
+        # "no PDF" and "a PDF without text" need different advice: OCR can't help a paper that has no PDF at all
+        if no_pdf:
+            parts.append("NO PDF: " + "; ".join(no_pdf) + (" is" if len(no_pdf) == 1 else " are") + " in the library "
+                         "with no PDF attached; only the details (title, authors, abstract) are available. Say so, suggest "
+                         "adding the PDF, and don't describe content you weren't given.")
+        if scanned:
+            parts.append("NO PDF TEXT: " + "; ".join(scanned) + (" has" if len(scanned) == 1 else " have") + " a PDF "
+                         "without a text layer (a scan); only the details are available. Say so, suggest running OCR on it, "
+                         "and don't describe content you weren't given.")
+        note = " ".join(parts)
     return reads[:libctx.MAX_READS], note
 
 
@@ -4798,7 +4816,8 @@ def _general_attached(idx: dict, ids: list[str], slugs: list[str], public_only: 
 
 def _general_vision_papers(body, extra: dict) -> list[dict]:
     """The papers a general chat question's pages and figures may come from: the ones you attached, then the ones
-    it names by title or by author and year (app/pdfvision.py named). Only papers the AI may see."""
+    it names by title or by author and year (app/pdfvision.py named) or as library context resolves them (part of
+    a title, a described paper). Only papers the AI may see."""
     from . import pdfvision
     if not (getattr(body, "views", None) or pdfvision.refs(body.question)):
         return []
@@ -4807,6 +4826,10 @@ def _general_vision_papers(body, extra: dict) -> list[dict]:
     items = [{"id": n["id"], "title": n.get("title") or "", "authors": n.get("authors") or [], "year": n.get("year")}
              for n in vis.values() if n.get("type") == "paper" and n.get("has_pdf")]
     ids = [a for a in (getattr(body, "attach", None) or []) if a in vis] + pdfvision.named(body.question, items)
+    # and the same resolution library context uses (libctx.resolve, then a described paper: "the gradient drift
+    # instability paper", part of a title or a method), so a paper whose text arrives also has its figures shown
+    with_pdf = [p for p in _lib_papers(vis) if vis.get(p["id"], {}).get("has_pdf")]
+    ids += _named_papers(body.question, getattr(body, "history", None) or [], with_pdf)
     ids += [str(v.get("paper")) for v in (getattr(body, "views", None) or []) if isinstance(v, dict) and v.get("paper") in vis]
     return _vision_papers(type("B", (), {"paper": None})(), {"sources": [{"id": i} for i in dict.fromkeys(ids)]}, agent)
 
@@ -4817,10 +4840,10 @@ def api_general_stream(body: GeneralIn):
     if not q:
         raise HTTPException(400, "Ask a question")
     images = _chat_images(body.images)
-    if images and body.web:
-        raise HTTPException(400, "Images can't go along with web search yet. Untick “Search the web” to ask about them.")
-    if images:
-        _images_ok()
+    first_agent = _ai_agent()
+    if images and not (body.web and (not first_agent or first_agent.id != "claude")):
+        _images_ok()  # with web search too: the images go to Claude with the web tools (below); another agent
+        # asked to search the web answers without it and says why, about the images too (no_web below)
     if body.web and not privacy.settings().get("web_search"):
         raise HTTPException(403, "Web search is off. Turn it on in Settings › Library settings › AI and privacy.")
     summary, gen_history, gen_upto = _conversation("general", body.history)
@@ -4866,7 +4889,18 @@ def api_general_stream(body: GeneralIn):
     if conv["compacted"]:
         chats_mod.mark_compaction_used(store, "general")
         conv["can_undo"] = False  # this message uses it
-    if not body.web:
+    web_agent = _ai_agent()
+    # Web search runs through Claude Code's own tools. Another agent still answers (with your images, if it reads
+    # them), without searching, and the answer says so in one line rather than refusing the question.
+    no_web = (f"*Web search works with Claude Code only, so {web_agent.name if web_agent else 'your agent'} answered "
+              "without searching the web.*\n\n") if body.web and (not web_agent or web_agent.id != "claude") else ""
+    if no_web and images and not getattr(web_agent, "reads_images", False):  # can neither search nor see: say so
+        n = len(images)
+        no_web = (f"*Web search works with Claude Code only, and {web_agent.name if web_agent else 'your agent'} can't "
+                  f"read images, so this answer uses only your question's text, not the web or your "
+                  f"{n} image{'s' if n != 1 else ''}.*\n\n")
+        images = []
+    if not body.web or no_web:
         instruction, context = _with_regions(q, GENERAL_INSTRUCTION + note, context)  # asked to sort your regions
         instruction += _show_instruction()
         # a page or figure of a library paper you attached or named ("Fig. 2 of Smith 2021"): its pictures
@@ -4877,10 +4911,10 @@ def api_general_stream(body: GeneralIn):
         if images:
             img_note = (_image_note(mine) if mine else "") + (OWN_FIGURE_NOTE if body.own_figure and mine else "")
             return StreamingResponse(_images_sse(instruction + img_note, context, images,
-                                                 lambda text: _chat_out(text, {"web": False, **extra}), "general"),
+                                                 lambda text: _chat_out(no_web + text, {"web": False, **extra}), "general"),
                                      media_type="text/event-stream", headers=SSE_HEADERS)
         return StreamingResponse(_with_conversation(conv, _claude_sse(instruction, context,
-                                             lambda text: _chat_out(text, {"web": False, **extra}), "general")),
+                                             lambda text: _chat_out(no_web + text, {"web": False, **extra}), "general")),
                                  media_type="text/event-stream", headers=SSE_HEADERS)
     if not privacy.settings().get("web_search"):
         raise HTTPException(403, "Web search is off. Turn it on in Settings › Library settings › AI and privacy.")
@@ -4888,16 +4922,29 @@ def api_general_stream(body: GeneralIn):
     if not agent or agent.id != "claude":
         raise HTTPException(400, f"Web search works with Claude Code for now (your agent is {agent.name if agent else 'not set'}).")
 
+    # pictures go along with web search: yours (attached to this question, like its text) and the pages and
+    # figures of library papers it names (published, and only papers the AI may see)
+    mine = len(images)
+    vis = _vision(body, extra, first=mine + 1, papers=_general_vision_papers(body, extra))
+    context += vis["note"]
+    images = images + vis["images"]
+    img_note = ((_image_note(mine) if mine else "") + (OWN_FIGURE_NOTE if body.own_figure and mine else "")) if images else ""
     try:  # the same privacy check and "What was sent to AI" log as every other call
-        instruction, context = agents.guard_send(agent, "general-web", GENERAL_WEB_INSTRUCTION + note, context)
+        instruction, context = agents.guard_send(agent, "general-web", GENERAL_WEB_INSTRUCTION + note + img_note, context)
     except privacy.PrivacyError as e:
         raise HTTPException(403, str(e))
+
+    def web_stream():
+        if images:  # one stream-json message with the images, the same narrow web tools (app/claude_cli.py)
+            return claude_cli.ask_images_stream(agents.join_parts(instruction, context), images, SYSTEM,
+                                                heartbeat=STREAM_HEARTBEAT, tools=list(claude_cli.WEB_TOOLS))
+        return claude_cli.ask_stream(instruction, context, SYSTEM, heartbeat=STREAM_HEARTBEAT,
+                                     tools=list(claude_cli.WEB_TOOLS))
 
     def gen():
         parts: list[str] = []
         try:
-            for piece in claude_cli.ask_stream(instruction, context, SYSTEM, heartbeat=STREAM_HEARTBEAT,
-                                               tools=list(claude_cli.WEB_TOOLS)):
+            for piece in web_stream():
                 if piece:
                     parts.append(piece)
                     yield live.sse("delta", {"text": piece})
@@ -6710,8 +6757,127 @@ def api_page_fragments(url: str = ""):
     if paper:
         papers.setdefault(paper["id"], paper)
     return {"url": url, "paper": paper, "papers": papers,
-            "fragments": [{k: f.get(k) for k in ("id", "title", "quote", "body", "locator", "page", "parent",
-                                                 "selector", "created")} for f in frags]}
+            "fragments": [{**{k: f.get(k) for k in ("id", "title", "quote", "body", "locator", "page", "parent",
+                                                   "selector", "created")}, "color": _frag_color(f)} for f in frags]}
+
+
+# ---------------------------------------------------------------- editing a highlight (extension, PDF viewer)
+FRAG_COLORS = ("", "yellow", "green", "blue", "purple")  # "" = the default red
+FRAGMENT_NOTE_MAX = 20000  # characters of a highlight's note
+
+
+def _frag_color(f: dict) -> str:
+    c = str((f.get("_extra") or {}).get("color") or "")
+    return c if c in FRAG_COLORS else ""
+
+
+def _fragments_changed(parent: str, fid: str) -> None:
+    """Tell open viewers (static/viewer.html, GET /api/events) that a highlight of `parent` changed."""
+    try:
+        event_bus.publish({"type": "fragments-changed", "parent": parent, "ids": [fid]})
+    except Exception as e:
+        print(f"[research_brain] couldn't publish a highlight change: {e!r}")
+
+
+def _fragment(fid: str) -> dict:
+    f = _get(fid)
+    if f["type"] != "fragment":
+        raise HTTPException(400, "That isn't a highlight")
+    return f
+
+
+class FragmentEditIn(BaseModel):
+    body: str | None = None    # the note on the highlight ("" removes it)
+    color: str | None = None   # one of FRAG_COLORS
+
+
+@app.patch("/api/fragments/{fid}")
+def api_edit_fragment(fid: str, body: FragmentEditIn):
+    """Change a highlight's note or colour (the browser extension's card, the PDF viewer's sidebar)."""
+    with store.lock:
+        f = _fragment(fid)
+        if body.color is not None:
+            if body.color not in FRAG_COLORS:
+                raise HTTPException(400, f"color must be one of: {', '.join(c or 'red' for c in FRAG_COLORS)}")
+            extra = dict(f.get("_extra") or {})
+            if body.color:
+                extra["color"] = body.color
+            else:
+                extra.pop("color", None)
+            f["_extra"] = extra
+            f = store.save(f)
+        cut = False
+        if body.body is not None:
+            text = body.body.strip()
+            cut = len(text) > FRAGMENT_NOTE_MAX
+            f = store.update(fid, {"body": text[:FRAGMENT_NOTE_MAX]})
+    out = _with_extras(f)
+    res = {k: out.get(k) for k in ("id", "title", "quote", "body", "locator", "page", "parent", "selector", "color")}
+    _fragments_changed(res["parent"], fid)
+    if cut:
+        res["truncated"] = FRAGMENT_NOTE_MAX  # the client says so: the note was cut to this many characters
+    return res
+
+
+@app.delete("/api/fragments/{fid}")
+def api_delete_fragment(fid: str):
+    """Delete a highlight: its file goes to the library's trash, as any deleted note. Returns a token that
+    POST /api/fragments/restore uses to put the very same file back (Undo), with its id, links and properties."""
+    with store.lock:
+        f = _fragment(fid)
+        linked = [x for x in f["links"] if store.exists(x)]  # store.delete() takes it out of their links too
+        before = {p.name for p in store.trash_dir.iterdir()} if store.trash_dir.is_dir() else set()
+        store.delete(fid)
+        made = [p for p in store.trash_dir.iterdir() if p.name not in before and p.name.startswith(f"{fid}-")]
+        token = made[0].name if made else ""
+        if made:
+            (made[0] / "restore.json").write_text(json.dumps({"id": fid, "links": linked}), encoding="utf-8")
+    _fragments_changed(f["parent"], fid)
+    with _eng_lock:  # as api_delete_note: a later note that reuses this id must not inherit its open count
+        data = _engagement()
+        if fid in data:
+            store.save_json("engagement.json", {k: v for k, v in data.items() if k != fid})
+            _eng_rev[0] += 1
+    return {"deleted": fid, "restore": {"token": token}}
+
+
+class FragmentRestoreIn(BaseModel):
+    token: str
+
+
+@app.post("/api/fragments/restore", status_code=201)
+def api_restore_fragment(body: FragmentRestoreIn):
+    """Undo a deleted highlight: its file comes back from the trash unchanged (same id, private flag, tags,
+    created time, colour, note), and the notes it was linked with get the link back."""
+    tok = body.token or ""
+    if not re.fullmatch(r"[A-Za-z0-9._-]+", tok) or tok in (".", ".."):
+        raise HTTPException(400, "Unknown undo token")
+    with store.lock:
+        d = store.trash_dir / tok
+        meta_file = d / "restore.json"
+        if not d.is_dir() or not meta_file.is_file():
+            raise HTTPException(404, "That highlight is no longer in the trash")
+        info = json.loads(meta_file.read_text(encoding="utf-8"))
+        fid = str(info.get("id") or "")
+        src = d / f"{fid}.md"
+        if not fid or not src.is_file():
+            raise HTTPException(404, "That highlight is no longer in the trash")
+        if store.exists(fid):
+            raise HTTPException(409, "A note with that id exists again")
+        note = store._parse(fid, src.read_text(encoding="utf-8"))
+        if note["type"] != "fragment" or not store.exists(note["parent"]):
+            raise HTTPException(409, "Its paper or note was deleted too")
+        f = store.save(note, touch=False)
+        for other in info.get("links") or []:
+            if store.exists(other):
+                o = store.get(other)
+                if not o.get("_yaml_error") and fid not in o["links"]:
+                    o["links"].append(fid)
+                    store.save(o)
+        shutil.rmtree(d, ignore_errors=True)
+    _fragments_changed(note["parent"], fid)
+    out = _with_extras(store.get(fid))
+    return {k: out.get(k) for k in ("id", "title", "quote", "body", "locator", "page", "parent", "selector", "color")}
 
 
 def _viewer_out(nid: str, **flags) -> dict:
@@ -6840,6 +7006,9 @@ privacy_api.install(app, store=store, with_extras=_with_extras, publish=event_bu
 # saving files the page made (figures, chart data, pages, slides) the same way in every window (app/savefile_api.py)
 from . import savefile_api  # noqa: E402
 savefile_api.install(app)
+# figures as vector PDF (app/figpdf.py: the figure editor's PDF export)
+from . import figpdf  # noqa: E402
+figpdf.install(app)
 
 # ---------------------------------------------------------------- updates: check, install from the app (app/updates_api.py)
 from . import updates_api  # noqa: E402
@@ -6881,6 +7050,10 @@ def _match_question(text: str) -> dict | None:
 
 
 finder_api.install(app, store=store, publish=event_bus.publish, match_question=_match_question)
+
+# ---------------------------------------------------------------- open viewer tabs: citations reuse them (app/viewers.py)
+from . import viewers as viewers_mod  # noqa: E402
+viewers_mod.install(app, publish=event_bus.publish)
 
 # ---------------------------------------------------------------- novelty check (app/novelty.py, app/novelty_api.py)
 from . import novelty_api  # noqa: E402

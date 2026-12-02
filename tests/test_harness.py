@@ -219,3 +219,43 @@ def test_a_diagram_asked_for_is_still_made(q):
     from app import intent
     d = intent.detect(q)
     assert d and d["kind"] == "diagram", (q, d)
+
+
+PNG1 = base64.b64encode(bytes.fromhex(
+    "89504e470d0a1a0a0000000d4948445200000001000000010806000000"
+    "1f15c4890000000d49444154789c6360000002000154a24f5d0000000049454e44ae426082")).decode()
+
+
+def _done_answer(text):
+    import json as _json
+    for frame in text.split("\n\n"):
+        if frame.startswith("event: done"):
+            return _json.loads(frame.split("data:", 1)[1].strip())["answer"]
+    raise AssertionError(text[-400:])
+
+
+def test_web_search_with_another_agent_still_answers_and_says_why(server):
+    """Web search runs through Claude Code's tools. Another agent still answers the question (with your images if it
+    can see), says in one line that it didn't search the web, and never drops the images silently."""
+    srv, c = server
+    from app import agents
+    see = SeeingBackend("fake-eyes", script=["It is a bar chart of ion current."])
+    blind = FakeBackend("fake-blind", script=["From the words alone: probably a plot."])
+    agents.register(see); agents.register(blind)
+    try:
+        assert c.put("/api/privacy/settings", json={"web_search": True}).status_code == 200
+        c.put("/api/agents/active", json={"id": "fake-eyes"})
+        r = c.post("/api/general/stream", json={"question": "Where is this figure from?", "web": True,
+                                                "images": [{"media_type": "image/png", "data": PNG1}]})
+        assert r.status_code == 200, r.text
+        a = _done_answer(r.text)
+        assert a.startswith("*Web search works with Claude Code only, so Fake fake-eyes answered without searching")
+        assert "bar chart" in a and len(see.images) == 1  # the image went to the agent that can see
+        c.put("/api/agents/active", json={"id": "fake-blind"})
+        r = c.post("/api/general/stream", json={"question": "Where is this figure from?", "web": True,
+                                                "images": [{"media_type": "image/png", "data": PNG1}]})
+        assert r.status_code == 200, r.text
+        a = _done_answer(r.text)
+        assert "can't read images" in a and "1 image" in a and "probably a plot" in a  # still answered, said why
+    finally:
+        agents.unregister("fake-eyes"); agents.unregister("fake-blind")

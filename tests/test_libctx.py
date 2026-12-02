@@ -1,6 +1,8 @@
 """The library in every chat (app/libctx.py and its use in app/server.py): what the AI knows is there, which papers a
 question names, and the pages it asks to read. A real chat in the general chat asked about "the differential cross
 sections paper" four times and the AI never got a word of it."""
+from pathlib import Path
+
 from app import libctx
 
 PAPERS = [
@@ -119,7 +121,15 @@ def test_named_figure_pages_and_papers_without_pdf_text(monkeypatch):
     vis = {p["id"]: dict(p, type="paper") for p in PAPERS}
     reads, note = server._named_extras("Chiu's Fig. 1, and what Karabadzhak 2006 says", ["chiu-1", "karab-2"], vis)
     assert reads == [{"paper": "chiu-1", "page": 4}]
-    assert note.startswith("NO PDF TEXT: Karabadzhak et al. 2006 ([[karab-2]]") and "suggest adding the PDF" in note
+    # no PDF at all: add the PDF (OCR can't help)
+    monkeypatch.setattr(server.store, "pdf_path", lambda nid: Path("/nonexistent") / f"{nid}.pdf")
+    reads, note = server._named_extras("Chiu's Fig. 1, and what Karabadzhak 2006 says", ["chiu-1", "karab-2"], vis)
+    assert note.startswith("NO PDF: Karabadzhak et al. 2006 ([[karab-2]]") and "suggest adding the PDF" in note
+    assert "OCR" not in note
+    # a PDF without a text layer (a scan): OCR
+    monkeypatch.setattr(server.store, "pdf_path", lambda nid: Path(__file__))
+    reads, note = server._named_extras("what Karabadzhak 2006 says", ["karab-2"], vis)
+    assert note.startswith("NO PDF TEXT: Karabadzhak et al. 2006") and "OCR" in note
     assert server._named_extras("nothing here", ["chiu-1"], vis) == ([], "")
 
 
@@ -168,3 +178,34 @@ def test_a_paper_described_by_its_method(monkeypatch):
 def test_the_users_sentence_names_khakoo():
     q = "Ok lets focus then on the crossed beams EELS from the differential cross sections paper"
     assert libctx.resolve(q, PAPERS)[:2] == ["khakoo-1", "khakoo-2"]
+
+
+def test_a_section_request_finds_roman_numbered_headings():
+    """APS/AIP papers number sections "IV. EXPERIMENT": asking for the methods must not fall back to the introduction."""
+    from app import libctx
+    text = ("[[page 1]]\nI. INTRODUCTION\nWhy it matters.\n[[page 4]]\nIII. THEORY\nB-spline R-matrix.\n"
+            "IV. EXPERIMENT\nDouble hemispherical selectors, 12-inch diffusion pump.\n[[page 6]]\nV. RESULTS AND DISCUSSION\nRatios.")
+    where, body = libctx.read(text, part="methods")
+    assert where.startswith("methods") and "(from p. 4)" in where, where
+    assert body.startswith("IV. EXPERIMENT") and "INTRODUCTION" not in body
+    where, body = libctx.read(text, part="results")
+    assert body.startswith("V. RESULTS"), body
+
+
+def test_a_section_request_reads_long_headings_and_lists_sections_when_none_match():
+    from app import libctx
+    text = ("[[page 1]]\n1. Introduction\nWhy.\n[[page 3]]\n2. Experimental methods and procedures\nThree spectrometers.\n"
+            "[[page 7]]\n3. Experimental results\nDCSs.\n")
+    where, body = libctx.read(text, part="methods")
+    assert body.startswith("2. Experimental methods") and "(from p. 3)" in where
+    nn = "[[page 1]]\n1. Introduction\nWhy.\n[[page 2]]\n2. Neural network regression of cross sections\nModel.\n"
+    where, body = libctx.read(nn, part="methods")
+    assert "no 'methods' heading" in where and "p. 2: 2. Neural network regression of cross sections" in body
+
+
+def test_running_text_starting_with_a_section_word_is_not_a_heading():
+    from app import libctx
+    text = ("[[page 1]]\nI. INTRODUCTION\nWhy.\nexperimental and theoretical physics for Xe, which matters\n"
+            "[[page 4]]\nIV. EXPERIMENT\nThe apparatus.\n")
+    where, body = libctx.read(text, part="methods")
+    assert body.startswith("IV. EXPERIMENT"), body[:40]

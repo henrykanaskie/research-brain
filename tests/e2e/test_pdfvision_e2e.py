@@ -52,6 +52,15 @@ def srv(tmp_path_factory):
         r = requests.post(s.base + f"/api/notes/{s.scan}/pdf",
                           files={"file": ("scan.pdf", make_scan(root / "scan.pdf").read_bytes(), "application/pdf")}, timeout=60)
         assert r.ok, r.text
+        # a third paper with a long title, named in questions by only part of it
+        req = urllib.request.Request(s.base + "/api/notes", method="POST", headers={"Content-Type": "application/json"},
+                                     data=json.dumps({"type": "paper", "title": "Gradient drift instability in partially magnetized plasmas",
+                                                      "abstract": "Azimuthal waves in crossed fields."}).encode())
+        with urllib.request.urlopen(req, timeout=30) as r3:
+            s.gdi = json.loads(r3.read())["id"]
+        r = requests.post(s.base + f"/api/notes/{s.gdi}/pdf",
+                          files={"file": ("gdi.pdf", make_paper(root / "gdi.pdf").read_bytes(), "application/pdf")}, timeout=60)
+        assert r.ok, r.text
         yield s
 
 
@@ -180,6 +189,21 @@ def _general(page):
 
 
 @pytest.mark.parametrize("engine", ENGINES)
+def test_the_general_chat_shows_the_figure_of_a_paper_named_by_part_of_its_title(srv, engine):
+    """Library context found the paper from part of its title (its passages arrived) but its figures weren't sent:
+    the figures now come from the same resolution."""
+    with sync_playwright() as pw:
+        b, page, errors = _open(pw, engine, srv)
+        _general(page)
+        a = _ask(page, "What does Figure 1 of the gradient drift instability paper show?")
+        assert "saw 2 images" in a["content"], a["content"]
+        assert a["views"] and a["views"][0]["paper"] == srv.gdi, a.get("views")
+        assert page.locator("#chat-log .msg.assistant").last.locator(".vision-views").count() == 1
+        b.close()
+    assert not errors, errors
+
+
+@pytest.mark.parametrize("engine", ENGINES)
 def test_the_general_chat_shows_a_named_papers_figure(srv, engine):
     with sync_playwright() as pw:
         b, page, errors = _open(pw, engine, srv)
@@ -201,4 +225,43 @@ def test_a_scanned_papers_figure_is_found_by_position(srv, engine):
         assert "saw 2 images" in a["content"], a["content"]
         assert a["views"][0] == {"paper": srv.scan, "title": "Bench notebook scan", "page": 2, "label": "Figure 1", "crop": True}
         b.close()
+    assert not errors, errors
+
+
+@pytest.mark.parametrize("engine", ENGINES)
+def test_a_remembered_conversation_arriving_mid_send_does_not_take_over(srv, engine):
+    """Opening General loads its remembered conversation in the background. sendChat checks a few things (a style
+    phrase, a slide request, a figure to compare) before it shows your question; the remembered conversation landing
+    in that moment replaced the chat, and your question went on after it (a CI flake: the old answer was read as
+    the new one, then the real one started)."""
+    import json as _json
+    import urllib.request as _u
+    old = [{"role": "user", "content": "An old question"}, {"role": "assistant", "content": "An old answer."}]
+    _u.urlopen(_u.Request(srv.base + "/api/chats/general", method="PUT", headers={"Content-Type": "application/json"},
+                          data=_json.dumps({"messages": old}).encode()), timeout=30).close()
+    with sync_playwright() as pw:
+        b, page, errors = _open(pw, engine, srv)
+        held = []
+        page.route("**/api/chats/general", lambda r: held.append(r) if r.request.method == "GET" else r.continue_())
+        # the send's first check waits until the remembered conversation has landed
+        page.evaluate("""() => { const f = window.RBLooks.fromChat; window.RBLooks.fromChat = (q) =>
+          new Promise((res) => { window.__release = () => res(f(q)); }); }""")
+        page.evaluate("RB.commands.run('chat.general')")
+        assert _wait(page, "window.__rb.S.chatGeneral === true", 10000)
+        for _ in range(100):
+            if held:
+                break
+            page.wait_for_timeout(50)
+        assert held, "the remembered conversation was never asked for"
+        page.evaluate("() => { window.__rb.S.chat = []; window.__rb.renderChat(); }")
+        page.locator("#chat-input").fill("What is a Hall thruster?")
+        page.locator("#chat-input").press("Enter")
+        assert _wait(page, "typeof window.__release === 'function'", 10000)
+        held[0].fulfill(status=200, content_type="application/json", body=_json.dumps({"messages": old}))
+        page.wait_for_timeout(400)  # the remembered conversation has landed
+        page.evaluate("window.__release()")
+        assert _wait(page, "(() => { const m = window.__rb.S.chat; const a = m[m.length - 1]; return a && a.role === 'assistant' && !a.pending && !!a.content; })()", 30000)
+        chat = page.evaluate("window.__rb.S.chat.map((m) => m.content)")
+        b.close()
+    assert chat[0] == "What is a Hall thruster?" and len(chat) == 2, chat
     assert not errors, errors

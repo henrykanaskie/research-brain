@@ -42,7 +42,7 @@ try:
 except ImportError:  # pragma: no cover
     pytest.skip("reportlab is not installed (needed to build a test PDF)", allow_module_level=True)
 
-TIMEOUT = 15_000  # ms, as in conftest.py
+TIMEOUT = 30_000 if os.environ.get("PYTEST_XDIST_WORKER") else 15_000  # ms, as in conftest.py
 MOD = "Meta" if sys.platform == "darwin" else "Control"
 
 
@@ -252,8 +252,8 @@ def test_pdf_import_viewer_passage_note_and_citations(ctx, server, tmp_path):
     assert "&hl=" in href and "Bohm" in urllib.parse.unquote(href)
     v = ctx.new_page()
     v.goto(server["base"] + href)
-    expect(v.locator(".textLayer span.rb-cite").first).to_be_visible(timeout=30_000)
-    assert "Bohm criterion" in " ".join(v.locator(".textLayer span.rb-cite").all_inner_texts())
+    expect(v.locator(".textLayer mark.rb-cite").first).to_be_visible(timeout=30_000)
+    assert "Bohm criterion" in " ".join(v.locator(".textLayer mark.rb-cite").all_inner_texts())
     assert "hl=" not in v.evaluate("location.hash")  # the highlight isn't kept in the address
 
     # a rough citation marks a stretch with a margin bar
@@ -263,7 +263,7 @@ def test_pdf_import_viewer_passage_note_and_citations(ctx, server, tmp_path):
     v2 = ctx.new_page()
     v2.goto(f"{server['base']}/viewer/{nid}#page=1&hl={urllib.parse.quote(q)}&near=1")
     expect(v2.locator(".rb-cite-bar.near")).to_be_visible(timeout=30_000)
-    assert v2.locator(".textLayer span.rb-cite-near").count() > 0 and v2.locator(".textLayer span.rb-cite").count() == 0
+    assert v2.locator(".textLayer mark.rb-cite-near").count() > 0 and v2.locator(".textLayer mark.rb-cite").count() == 0
 
 
 def test_critique_fake(ctx, server):
@@ -1403,6 +1403,7 @@ def test_map_names_hold_still(ctx, server):
             f[i][2] >= zoom[-1][i][2] for i in f if i in zoom[-1] and i.startswith("section"))
 
 
+@pytest.mark.timing  # how long lines are held after the pointer leaves: runs alone (scripts/run_tests.py)
 def test_map_lines_can_be_reached(ctx, server):
     """The lines a paper brings out stay while you go to one of them: along the line, resting on it (which says what it
     is), and while its explanation is open. A paper only swept over lets go at once."""

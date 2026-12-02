@@ -780,3 +780,18 @@ Open **Documents › research brain** as an Obsidian vault. What works there: [d
 ## Works offline
 
 Everything works offline except looking papers up and the AI.
+
+## Running the tests (for contributors)
+
+```
+pip install -r requirements.txt -r requirements-dev.txt && python -m playwright install chromium webkit
+python scripts/test_changed.py        # only the tests your changes can reach (a minute or two for most changes)
+python scripts/run_tests.py           # everything, in parallel (about 8 to 10 minutes on a 12-core Mac; 22 serially)
+```
+
+`test_changed.py` compares your branch with `origin/main` (uncommitted files included) and picks tests from
+`tests/impact_map.json`, which records, function by function for the big files, which tests reach which code. It
+runs everything when the test machinery changes or a file isn't in the map. `--list` shows the choice and why.
+Tests that measure speed (marked `timing`) run alone after the parallel ones. CI runs the selection on branch
+pushes and everything on main, on releases and every Monday, when it also rebuilds the map
+(`python scripts/build_impact_map.py`).

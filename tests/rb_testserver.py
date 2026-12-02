@@ -88,6 +88,9 @@ def run_server(vault, *, env: dict | None = None, app: str = "app.server:app", c
     full_env.update({"RB_VAULT": str(vault), "RB_FAKE_CLAUDE": "1", "RB_EMBEDDER": "tfidf", "RB_PORT": str(port),
                      "RB_UI_RESTORE": "0", "RB_DATA_DIR": str(vault.parent / f"rb-data-{vault.name}")})
     full_env.update(env or {})
+    hook = os.environ.get("RB_IMPACT_HOOK")  # scripts/build_impact_map.py: keep tracing a server given its own path
+    if hook and hook not in full_env.get("PYTHONPATH", "").split(os.pathsep):
+        full_env["PYTHONPATH"] = os.pathsep.join(p for p in (hook, full_env.get("PYTHONPATH", "")) if p)
     log = open(log_path, "w", encoding="utf-8")
     if os.name == "nt":  # Windows can't hand a socket to a child: let it bind the (just freed) port itself
         sock.close()

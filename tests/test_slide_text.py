@@ -135,11 +135,32 @@ def test_a_template_deck_gets_the_type_on_its_own_boxes(data_dir):
 
 # ---------------------------------------------------------------- a figure or table already in the chat, as a slide
 def test_a_chart_becomes_a_slide_with_the_chart_itself():
-    r = C.build("turn this chart into a slide", MSGS)
+    msgs = [{**MSGS[0], "i": 3}]
+    r = C.build("turn this chart into a slide", msgs)
     assert r and r["slides"] == 1
-    assert CHART in r["content"]  # the figure, copied as it is (the slide's figure 1)
+    # the new answer is just the deck: the chart stays in its own answer and the deck points at it (no second copy)
+    assert "```chart" not in r["content"]
     outline = json.loads(r["content"].split("```slides\n")[1].split("\n```")[0])
     assert outline["as_is"] is True and outline["slides"] == [{"layout": "figure", "title": "Thrust vs power", "figure": 1}]
+    src = CHART.split("\n", 1)[1].rsplit("\n```", 1)[0]
+    assert outline["figures_from"] == [{"mi": 3, "k": 0, "lang": "chart", "src": src}]
+    o, _ = S.normalize(outline)  # kept when the page reads the deck back
+    assert o["figures_from"] == outline["figures_from"]
+
+
+def test_which_figure_of_an_answer_a_slide_points_at():
+    two = [{"content": CHART + "\n\nThen:\n\n" + CHART.replace("Thrust vs power", "Efficiency"), "i": 5}]
+    o = json.loads(C.build("turn the last chart into a slide", two)["content"].split("```slides\n")[1].split("\n```")[0])
+    assert [(r["mi"], r["k"]) for r in o["figures_from"]] == [(5, 1)] and "Efficiency" in o["figures_from"][0]["src"]
+    o = json.loads(C.build("put both charts on slides", two)["content"].split("```slides\n")[1].split("\n```")[0])
+    assert [(r["mi"], r["k"]) for r in o["figures_from"]] == [(5, 0), (5, 1)]
+    assert [s["figure"] for s in o["slides"]] == [1, 2]
+
+
+def test_figures_from_is_read_strictly():
+    assert S.figures_from([{"mi": "2", "k": 1, "lang": "CHART", "src": "{}"}, {"src": ""}, "x", {"mi": 1}]) == \
+        [{"mi": 2, "k": 1, "lang": "chart", "src": "{}"}]
+    assert S.figures_from(None) == []
 
 
 def test_a_table_becomes_a_table_slide_and_nothing_is_added_around_it(data_dir):

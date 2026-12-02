@@ -217,6 +217,12 @@
   mo.observe(modes, { attributes: true, subtree: true, attributeFilter: ['class'] });
   if (scope) mo.observe(scope, { attributes: true, attributeFilter: ['hidden'], childList: true, subtree: true, characterData: true });
   const title = $('.chat-title', chat); if (title) mo.observe(title, { childList: true, characterData: true, subtree: true });
+  // the title's full text as its tooltip (a narrow chat clamps a long one after two lines: style.css)
+  if (title) {
+    const tip = () => { const t = title.textContent.trim(); if (title.title !== t) title.title = t; };
+    tip();
+    new MutationObserver(tip).observe(title, { childList: true, characterData: true, subtree: true });
+  }
   const ta = $('#chat-input'); if (ta) mo.observe(ta, { attributes: true, attributeFilter: ['placeholder'] });
   if (chips) mo.observe(chips, { childList: true });
   if (cb) { cb.addEventListener('change', later); mo.observe(cb, { attributes: true, attributeFilter: ['disabled'] }); }

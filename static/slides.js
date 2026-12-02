@@ -201,6 +201,65 @@
     return [...root.querySelectorAll('.md-visual')].filter((v) => !v.contains(box) && !v.classList.contains('md-visual-slides')
       && !v.classList.contains('md-visual-page'));
   }
+  /** A deck made from figures already in the chat ("turn this chart into a slide", app/slides_convert.py) shows
+   *  those figures where they are: outline.figures_from points at each one by its answer (data-mi) and place in
+   *  it, with its block to recognise it (a style change in Edit figure doesn't count as a different figure) and to
+   *  draw it, out of the way under the deck, only if its answer is gone. */
+  function figKey(src) {
+    const t = String(src || '').trim();
+    try { const j = JSON.parse(t); if (j && typeof j === 'object') { delete j.rbStyle; return JSON.stringify(j); } } catch { /* not JSON */ }
+    return t.replace(/^\s*%%\s*rbStyle.*$/gm, '').replace(/<!--\s*rbStyle[\s\S]*?-->/g, '').replace(/\s+/g, ' ').trim();
+  }
+  const FAMILY = { 'vega-lite': 'chart', vegalite: 'chart', vega: 'chart' };
+  function figuresIn(root, box) {
+    return [...root.querySelectorAll('.md-visual')].filter((v) => !v.contains(box) && !box.contains(v)
+      && !v.classList.contains('md-visual-slides') && !v.classList.contains('md-visual-page'));
+  }
+  function sameFigure(v, ref) {
+    const want = figKey(ref.src);
+    const code = v.querySelector('.md-visual-code code');
+    return (code && figKey(code.textContent) === want) || (v._rbOrig && figKey(v._rbOrig.src) === want);
+  }
+  const fallbackFigs = new WeakMap();
+  function refFigures(box, refs) {
+    if (!Array.isArray(refs) || !refs.length) return [];
+    const log = box.closest('#chat-log') || document;
+    const gone = [];
+    const out = refs.map((ref, n) => {
+      const msg = ref.mi >= 0 ? log.querySelector(`[data-mi="${ref.mi}"]`) : null;
+      if (msg && !msg.contains(box)) {
+        const here = figuresIn(msg, box);
+        const at = here[ref.k];
+        const fam = FAMILY[ref.lang] || ref.lang;
+        if (at && (sameFigure(at, ref) || at.classList.contains('md-visual-' + fam))) return at;
+        const same = here.find((v) => sameFigure(v, ref));
+        if (same) return same;
+      }
+      const anywhere = figuresIn(log, box).filter((v) => sameFigure(v, ref));
+      if (anywhere.length) return anywhere[anywhere.length - 1];
+      gone.push(n);
+      return null;
+    });
+    if (gone.length && box.isConnected && box.closest('#chat-log')) {  // its answer is no longer in the chat: the deck's own copy, drawn under it
+      let held = fallbackFigs.get(box);
+      const want = gone.map((n) => n).join(',');
+      if (!held || held.want !== want) {
+        if (held) held.el.remove();
+        const B = window.__rb;
+        const md = B && B.renderMD ? B.renderMD(gone.map((n) => '```' + (refs[n].lang || 'chart') + '\n' + refs[n].src + '\n```').join('\n\n')) : '';
+        const body = el('div', { class: 'md sl-src-figs-body' });
+        body.innerHTML = md;
+        const det = el('details', { class: 'sl-src-figs', open: true }, el('summary', { text: gone.length === 1 ? 'The figure these slides show (its answer is no longer in the chat)' : 'The figures these slides show (their answer is no longer in the chat)' }), body);
+        box.append(det);
+        if (window.RBVisuals) window.RBVisuals.draw(body);
+        held = { want, el: det, body };
+        fallbackFigs.set(box, held);
+      }
+      const drawn = figuresIn(held.body, box);
+      gone.forEach((n, j) => { out[n] = drawn[j] || null; });
+    }
+    return out.filter(Boolean);
+  }
   function svgDataUrl(svg) {
     // as a file (static/figexport.js): its styles on its elements and HTML labels as text, so the picture in the
     // .pptx has every word; the drawing as it is if that fails
@@ -667,7 +726,7 @@
       if (now) go(); else saveT = setTimeout(go, 450);
     }
 
-    function figs() { return answerFigures(bx); }
+    function figs() { return answerFigures(bx).concat(refFigures(bx, outline.figures_from)); }
     // how many slides the question asked for ("a 10-slide defense outline", "make 7 slides"): a shorter outline gets
     // its structure filled in by the app (app/slides_design.py _fill_to), and a small model is asked once for the rest
     function askedFromQuestion() {

@@ -36,6 +36,7 @@
 <script defer src="/static/slides.js"></script>
 <script defer src="/static/slidetext.js"></script>
 <script src="/static/commands.js"></script>
+<script src="/static/viewerlink.js"></script>
 <script defer src="/static/mathcopy.js"></script>
 <script defer src="/static/copytext.js"></script>
 <style>
@@ -124,19 +125,26 @@ body.side-hidden #side{display:none}
 .textLayer .endOfContent{display:block;position:absolute;inset:100% 0 0;z-index:0;cursor:default;user-select:none}
 .textLayer.selecting .endOfContent{top:0}
 /* Saved fragments: red wash + 1px red underline (always on white paper, so use the light red) */
-.textLayer span.rb-hl{background:rgba(178,58,51,.10);box-shadow:inset 0 -1px 0 #B23A33;cursor:pointer}
-.textLayer span.rb-flash{animation:sflash 1.6s ease-out}
+.textLayer mark.rb-m{all:unset;color:transparent;white-space:pre}
+.textLayer mark.rb-hl{background:rgba(178,58,51,.16);box-shadow:inset 0 -1px 0 #B23A33;cursor:pointer}
+.textLayer mark.rb-hl.c-yellow{background:rgba(242,196,40,.38);box-shadow:inset 0 -1px 0 #B88A00}
+.textLayer mark.rb-hl.c-green{background:rgba(70,160,90,.24);box-shadow:inset 0 -1px 0 #2F7A43}
+.textLayer mark.rb-hl.c-blue{background:rgba(60,120,210,.20);box-shadow:inset 0 -1px 0 #2F5FA8}
+.textLayer mark.rb-hl.c-purple{background:rgba(130,90,190,.20);box-shadow:inset 0 -1px 0 #6B4FA0}
+.textLayer mark.rb-hl.on{filter:saturate(1.6) brightness(.94);box-shadow:inset 0 -2px 0 currentColor}
+.textLayer mark.rb-hl.on{box-shadow:inset 0 -2px 0 #B23A33} .textLayer mark.rb-hl.on.c-yellow{box-shadow:inset 0 -2px 0 #B88A00} .textLayer mark.rb-hl.on.c-green{box-shadow:inset 0 -2px 0 #2F7A43} .textLayer mark.rb-hl.on.c-blue{box-shadow:inset 0 -2px 0 #2F5FA8} .textLayer mark.rb-hl.on.c-purple{box-shadow:inset 0 -2px 0 #6B4FA0}
+.textLayer mark.rb-flash{animation:sflash 1.6s ease-out}
 /* a citation's passage: highlighted for a few seconds, then gone (it isn't saved) */
-.textLayer span.rb-cite{animation:scite 3.2s ease-out forwards}
+.textLayer mark.rb-cite{animation:scite 3.2s ease-out forwards}
 @keyframes scite{0%,55%{background:rgba(230,170,40,.42);box-shadow:0 0 0 1px rgba(200,140,20,.35)}100%{background:transparent;box-shadow:none}}
 /* a rough location: a faint wash over the stretch and a bar in the margin, held a little longer */
-.textLayer span.rb-cite-near{animation:snear 5s ease-out forwards}
+.textLayer mark.rb-cite-near{animation:snear 5s ease-out forwards}
 @keyframes snear{0%,70%{background:rgba(230,170,40,.16)}100%{background:transparent}}
 .rb-cite-bar{position:absolute;left:-10px;width:4px;border-radius:2px;background:rgba(214,150,30,.85);pointer-events:auto;animation:sbar 3.4s ease-out forwards;z-index:3}
 .rb-cite-bar.near{background:repeating-linear-gradient(to bottom,rgba(214,150,30,.85) 0 6px,transparent 6px 10px);animation-duration:5.2s}
 @keyframes sbar{0%,75%{opacity:1}100%{opacity:0}}
 @keyframes sflash{0%,40%{background:rgba(178,58,51,.32)}100%{background:rgba(178,58,51,.10)}}
-@media (prefers-reduced-motion: reduce){.page.flash,.textLayer span.rb-flash{animation:none}.textLayer span.rb-cite{animation:none;background:rgba(230,170,40,.35)}.textLayer span.rb-cite-near{animation:none;background:rgba(230,170,40,.14)}.rb-cite-bar{animation:none}}
+@media (prefers-reduced-motion: reduce){.page.flash,.textLayer mark.rb-flash{animation:none}.textLayer mark.rb-cite{animation:none;background:rgba(230,170,40,.35)}.textLayer mark.rb-cite-near{animation:none;background:rgba(230,170,40,.14)}.rb-cite-bar{animation:none}}
 
 /* Sidebar */
 #side{width:var(--side-w);flex:none;border-left:1px solid var(--rule);background:var(--sheet);display:flex;flex-direction:column;min-height:0;position:relative}
@@ -170,6 +178,29 @@ body.side-resizing #viewer{pointer-events:none}
   overflow:hidden;word-break:break-word;white-space:pre-wrap}
 .frag .b:empty{display:none}
 .empty{color:var(--ink-2);padding:24px 28px 48px;line-height:1.6;max-width:30em}
+/* a fragment's actions (sidebar) and the menu on a highlight in the page: colour, note, copy, delete */
+.frag .acts{display:flex;align-items:center;gap:12px;margin-top:8px;font:12.5px var(--sans);color:var(--ink-2);opacity:0;transition:opacity .12s}
+.frag:hover .acts,.frag.active .acts,.frag:focus-within .acts{opacity:1}
+.frag .acts button,#hlMenu button{all:unset;cursor:pointer;color:var(--ink-2);font:500 12.5px var(--sans)}
+.frag .acts button:hover,#hlMenu button:hover{color:var(--ink);text-decoration:underline;text-underline-offset:2px}
+.frag .acts button:focus-visible,#hlMenu button:focus-visible{outline:2px solid var(--ink);outline-offset:2px;border-radius:2px}
+.frag .acts .del:hover,#hlMenu .del:hover{color:var(--red)}
+.sw{display:inline-flex;gap:5px;align-items:center}
+.sw button{width:13px;height:13px;border-radius:50%;border:1px solid rgba(0,0,0,.18)!important;box-sizing:border-box}
+.sw button[aria-pressed="true"]{box-shadow:0 0 0 2px var(--sheet),0 0 0 3px var(--ink)}
+.sw .c-{background:rgba(178,58,51,.55)} .sw .c-yellow{background:#F2C428} .sw .c-green{background:#46A05A} .sw .c-blue{background:#3C78D2} .sw .c-purple{background:#825ABE}
+.frag .q.c-yellow{border-left-color:#C9A200} .frag .q.c-green{border-left-color:#2F7A43} .frag .q.c-blue{border-left-color:#2F5FA8} .frag .q.c-purple{border-left-color:#6B4FA0}
+.frag .edit textarea{width:100%;box-sizing:border-box;min-height:70px;font:14px/1.45 var(--serif);color:var(--ink);background:var(--sheet);border:1px solid var(--rule-strong,#D3D7DC);border-radius:3px;padding:6px 8px;resize:vertical}
+.frag .edit .row{display:flex;gap:10px;justify-content:flex-end;margin-top:6px}
+#hlMenu{position:fixed;z-index:58;display:none;align-items:center;gap:14px;padding:7px 12px;background:var(--sheet);border:1px solid var(--rule-strong,#D3D7DC);border-radius:4px;box-shadow:0 4px 14px rgba(0,0,0,.12)}
+#hlMenu.show{display:flex}
+#toast.act{pointer-events:auto;display:flex;gap:14px;align-items:center}
+.deleted{padding:10px 28px 18px;border-top:1px solid var(--rule);font:12.5px var(--sans);color:var(--ink-2)}
+.deleted .dh{font-weight:600;margin-bottom:6px}
+.deleted .dr{display:flex;gap:10px;align-items:baseline;padding:3px 0}
+.deleted .dq{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.deleted button{all:unset;cursor:pointer;color:var(--ink);text-decoration:underline;text-underline-offset:2px}
+#toast.act button{all:unset;cursor:pointer;font-weight:600;text-decoration:underline;text-underline-offset:2px}
 #side footer{padding:14px 28px 18px;color:var(--ink-2);font-size:12px;line-height:1.8}
 
 /* Side tabs: your notes, or a conversation with your AI agent about this paper */
@@ -198,7 +229,7 @@ body.ask-tab #fragList, body.ask-tab #side footer, body.focus-tab #fragList, bod
 .fo-item .q{font:15px/1.5 var(--serif)}
 .fo-item .ctx{font:13px/1.45 var(--serif);color:var(--ink-2);margin-top:4px;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
 .fo-empty{color:var(--ink-2);line-height:1.6}
-.textLayer span.rb-focus{background:rgba(216,164,58,.28);border-radius:2px}
+.textLayer mark.rb-focus{background:rgba(216,164,58,.28);border-radius:2px}
 body.ask-tab #title{opacity:1}
 #askPane{flex:1;min-height:0;display:flex;flex-direction:column}
 #askPane[hidden]{display:none}
@@ -419,7 +450,8 @@ a.cite{color:var(--machine)}
   </aside>
 </div>
 
-<div id="selBar" role="toolbar" aria-label="Selection"><button id="hlBtn" type="button" title="Highlight (H)">Highlight <kbd>H</kbd></button><button id="clipBtn" type="button" title="Highlight and write a note (N)">Highlight + note <kbd>N</kbd></button><button id="askSelBtn" type="button" title="Ask your AI agent about this passage (A)">Ask <kbd>A</kbd></button></div>
+<div id="selBar" role="toolbar" aria-label="Selection"><button id="hlBtn" type="button" title="Highlight (H)">Highlight <kbd>H</kbd></button><button id="clipBtn" type="button" title="Highlight and write a note (N)">Highlight + note <kbd>N</kbd></button><button id="askSelBtn" type="button" title="Ask your AI agent about this passage (A)">Ask <kbd>A</kbd></button><button id="unHlBtn" type="button" title="Remove the highlights in the selection" hidden>Remove highlight</button></div>
+<div id="hlMenu" role="menu" aria-label="Highlight"></div>
 
 <div id="pop" role="dialog" aria-label="New fragment">
   <div class="ph"><b>New fragment</b><span id="pPage"></span></div>
@@ -533,6 +565,7 @@ async function init() {
   if (note.year) by.push(String(note.year));
   $("#pBy").innerHTML = by.map((x) => `<span>${esc(x)}</span>`).join("");
   S.frags = (note.fragments || []).slice();
+  watchFragments();
   sortFrags(); renderFrags();
   if (!lib) return;
 
@@ -886,15 +919,34 @@ const DASHES = /[‐-―−]/g;
 function normChar(s) { return s.normalize("NFKC").toLowerCase().replace(DASHES, "-").replace(/[‘’]/g, "'").replace(/[“”]/g, '"'); }
 const DROP = /[\s­$]/; // whitespace, soft hyphen, latex $ delimiters
 const DROP2 = /[{}^_\\]/;      // LaTeX braces/scripts — dropped on both sides for matching
+// The page's text, normalised for matching, with each character mapped back to its text-layer span and its
+// offset in that span's text: highlights wrap exactly the matched characters (in <mark>s), never whole lines.
 function pageIndex(p) {
   if (p.index) return p.index;
   const spans = [...p.tl.querySelectorAll('span[role="presentation"]')];
-  let str = ""; const owner = [];
+  let str = ""; const owner = [], offs = [], lens = [];
+  const texts = spans.map((sp) => sp.textContent || "");
+  // a word broken across lines ("coef-" / "ficient"): the line-end hyphen isn't part of the text, as in the
+  // quote saved from a selection (cleanSel joins it); a capital after it means a real hyphenated name, kept
+  const nextChar = (i) => { for (let j = i + 1; j < texts.length; j++) { const t = texts[j].trimStart(); if (t) return t[0]; } return ""; };
   spans.forEach((sp, i) => {
-    const t = normChar(sp.textContent || "");
-    for (const ch of t) { if (DROP.test(ch) || DROP2.test(ch)) continue; str += ch; owner.push(i); }
+    let u = 0;
+    const raw = texts[i], trimmed = raw.trimEnd();
+    const dropAt = /[A-Za-z][-‐­]$/.test(trimmed) && /[a-z]/.test(nextChar(i)) ? trimmed.length - 1 : -1;
+    for (const ch of raw) {
+      if (u === dropAt) { u += ch.length; continue; }
+      for (const c of normChar(ch)) {
+        if (DROP.test(c) || DROP2.test(c)) continue;
+        str += c; owner.push(i); offs.push(u); lens.push(ch.length);
+      }
+      u += ch.length;
+    }
   });
-  return (p.index = { spans, str, owner });
+  // each span's first and last indexed character (a middle span of a highlight is wrapped only between them:
+  // not a dropped line-end hyphen)
+  const first = new Array(spans.length).fill(-1), last = new Array(spans.length).fill(-1);
+  owner.forEach((o, k) => { if (first[o] < 0) first[o] = k; last[o] = k; });
+  return (p.index = { spans, str, owner, offs, lens, first, last });
 }
 function normQuery(q) {
   let s = normChar(q || "");
@@ -902,39 +954,128 @@ function normQuery(q) {
   s = s.replace(/\\[a-z]+\s*/g, "");
   return [...s].filter((ch) => !DROP.test(ch) && !DROP2.test(ch)).join("");
 }
-function findSpans(p, quote) {
+function commonEnd(a, b) { let i = 0; while (i < a.length && i < b.length && a[a.length - 1 - i] === b[b.length - 1 - i]) i++; return i; }
+function commonStart(a, b) { let i = 0; while (i < a.length && i < b.length && a[i] === b[i]) i++; return i; }
+// [start, end) of a quote in the page's normalised text, or null. With several copies of the quote on the page,
+// the stored context (selector.prefix / suffix, normalised the same way) picks the right one.
+function locateQuote(p, quote, selector) {
   if (!p.tl) return null;
-  const { spans, str, owner } = pageIndex(p);
+  const { str } = pageIndex(p);
   if (!str) return null;
-  const pstr = str;
-  const q = normQuery(quote);
-  if (q.length < 4) return null;
-  const hit = (a, b) => [owner[a], owner[Math.max(a, b - 1)]];
-  let i = pstr.indexOf(q);
-  if (i >= 0) return range(spans, hit(i, i + q.length));
+  // the selector's exact text is the page text as indexed (made from the live selection), so it matches
+  // exactly even where the cleaned quote differs (hyphenation, symbols)
+  const q = normQuery(selector && selector.exact && selector.norm ? selector.exact : quote);
+  if (q.length < 2) return null;
+  const pre = selector ? normQuery(selector.prefix || "") : "", suf = selector ? normQuery(selector.suffix || "") : "";
+  const score = ([a, b]) => commonEnd(str.slice(Math.max(0, a - pre.length), a), pre) + commonStart(str.slice(b, b + suf.length), suf);
+  const hits = [];
+  for (let i = str.indexOf(q); i !== -1 && hits.length < 100; i = str.indexOf(q, i + 1)) hits.push([i, i + q.length]);
+  if (hits.length) return hits.reduce((x, y) => (score(y) > score(x) ? y : x));
   if (q.length >= 20) {
     const k = Math.min(40, Math.floor(q.length / 3));
     const head = q.slice(0, k), tail = q.slice(-k);
-    const hi = pstr.indexOf(head);
+    // the head and the tail both still there, about the right distance apart; never a third of the quote
+    const hi = str.indexOf(head);
     if (hi >= 0) {
-      const ti = pstr.indexOf(tail, hi + k);
-      if (ti >= 0 && ti + k - hi <= q.length * 1.6 + 30) return range(spans, hit(hi, ti + k));
-      return range(spans, hit(hi, hi + k));
+      const ti = str.indexOf(tail, hi + k);
+      if (ti >= 0 && ti + k - hi <= q.length * 1.6 + 30 && ti + k - hi >= q.length * 0.6) return [hi, ti + k];
     }
-    const ti = pstr.indexOf(tail);
-    if (ti >= 0) return range(spans, hit(ti, ti + k));
   }
   return null;
 }
-function range(spans, [a, b]) { return a == null ? null : spans.slice(a, b + 1); }
+// Wrap characters [s, e) of a text-layer span's text in a <mark>, splitting its text nodes (also inside marks
+// made earlier, so highlights can overlap). Returns the marks made.
+function wrapChars(span, s, e) {
+  const out = [], w = document.createTreeWalker(span, NodeFilter.SHOW_TEXT);
+  const nodes = []; for (let n = w.nextNode(); n; n = w.nextNode()) nodes.push(n);
+  let pos = 0;
+  for (let n of nodes) {
+    const len = n.nodeValue.length, a = Math.max(s, pos), b = Math.min(e, pos + len);
+    if (a < b) {
+      if (a > pos) n = n.splitText(a - pos);
+      if (b < pos + len) n.splitText(b - a);
+      const m = document.createElement("mark");
+      m.className = "rb-m";
+      n.parentNode.insertBefore(m, n); m.appendChild(n);
+      out.push(m);
+    }
+    pos += len;
+  }
+  return out;
+}
+function markRange(p, a, b) {
+  const { spans, owner, offs, lens, first, last } = pageIndex(p);
+  if (a == null || b <= a) return [];
+  const i0 = owner[a], i1 = owner[b - 1], marks = [];
+  for (let i = i0; i <= i1; i++) {
+    const sp = spans[i]; if (!sp || !sp.isConnected || first[i] < 0) continue;
+    const st = i === i0 ? offs[a] : offs[first[i]];
+    const en = i === i1 ? offs[b - 1] + lens[b - 1] : offs[last[i]] + lens[last[i]];
+    marks.push(...wrapChars(sp, st, en));
+  }
+  return marks;
+}
+// Marks no feature uses any more (no rb-* class but rb-m) go back to plain text.
+function pruneMarks(p) {
+  if (!p.tl) return;
+  const touched = new Set();
+  p.tl.querySelectorAll("mark.rb-m").forEach((m) => {
+    if ([...m.classList].some((c) => c !== "rb-m" && c.startsWith("rb-"))) return;
+    const par = m.parentNode; if (!par) return;
+    while (m.firstChild) par.insertBefore(m.firstChild, m);
+    par.removeChild(m); touched.add(par);
+  });
+  touched.forEach((n) => n.isConnected && n.normalize());
+}
+// The marks covering a quote on page p (made now), or null. Callers give them classes; pruneMarks() undoes them.
+function findSpans(p, quote, selector) {
+  if (!p.tl) return null;
+  pruneMarks(p);
+  const loc = locateQuote(p, quote, selector);
+  if (!loc) return null;
+  const marks = markRange(p, loc[0], loc[1]);
+  return marks.length ? marks : null;
+}
+const HL_COLORS = ["", "yellow", "green", "blue", "purple"];
 function applyHighlights(p) {
   if (!p.tl) return;
-  p.tl.querySelectorAll(".rb-hl").forEach((s) => { s.classList.remove("rb-hl"); delete s.dataset.frag; });
+  p.tl.querySelectorAll("mark.rb-hl").forEach((m) => { m.className = "rb-m"; delete m.dataset.frag; });
+  pruneMarks(p);
   for (const f of S.frags) {
     if (f.page !== p.num || !f.quote) continue;
-    const sp = findSpans(p, f.quote);
-    if (sp) sp.forEach((s) => { s.classList.add("rb-hl"); s.dataset.frag = f.id; });
+    const loc = locateQuote(p, f.quote, f.selector);
+    if (!loc) continue;
+    for (const m of markRange(p, loc[0], loc[1])) {
+      m.classList.add("rb-hl"); if (f.color) m.classList.add(`c-${f.color}`);
+      if (f.id === S.activeFrag) m.classList.add("on");
+      m.dataset.frag = f.id;
+    }
   }
+}
+// The selection's place in the page's normalised text, for the context stored with a new highlight.
+function selectionContext(page, range) {
+  const p = S.pages[page - 1];
+  if (!p || !p.tl || !range) return null;
+  const ix = pageIndex(p);
+  const at = (node, off, isEnd) => {
+    const el = node.nodeType === 1 ? node : node.parentElement;
+    const sp = el && el.closest('span[role="presentation"]');
+    const i = sp ? ix.spans.indexOf(sp) : -1;
+    if (i < 0) return -1;
+    let u = 0;  // the point's offset in the span's whole text
+    if (node.nodeType === 3) {
+      const w = document.createTreeWalker(sp, NodeFilter.SHOW_TEXT);
+      for (let n = w.nextNode(); n && n !== node; n = w.nextNode()) u += n.nodeValue.length;
+      u += off;
+    } else u = isEnd ? (sp.textContent || "").length : 0;
+    let k = ix.owner.indexOf(i);
+    if (k < 0) return -1;
+    while (k < ix.owner.length && ix.owner[k] === i && ix.offs[k] < u) k++;
+    return k;
+  };
+  const a = at(range.startContainer, range.startOffset, false), b = at(range.endContainer, range.endOffset, true);
+  if (a < 0 || b <= a) return null;
+  return { exact: ix.str.slice(a, b), prefix: ix.str.slice(Math.max(0, a - 32), a), suffix: ix.str.slice(b, b + 32), norm: true, a, b };
 }
 async function jumpToFrag(f) {
   S.activeFrag = f.id;
@@ -943,22 +1084,32 @@ async function jumpToFrag(f) {
   const p = S.pages[Math.min(f.page, S.pages.length) - 1];
   goPage(p.num);
   await whenRendered(p);
-  const sp = f.quote ? findSpans(p, f.quote) : null;
-  if (sp && sp.length) {
+  S.pages.forEach((q) => q.tl && applyHighlights(q));
+  const sp = [...p.tl.querySelectorAll(`mark.rb-hl[data-frag="${CSS.escape(f.id)}"]`)];
+  if (sp.length) {
     const r = sp[0].getBoundingClientRect(), vr = viewer.getBoundingClientRect();
     viewer.scrollBy({ top: r.top - vr.top - viewer.clientHeight * 0.3, behavior: "smooth" });
-    sp.forEach((s) => { s.classList.add("rb-hl"); s.classList.remove("rb-flash"); void s.offsetWidth; s.classList.add("rb-flash"); });
+    sp.forEach((s) => { s.classList.remove("rb-flash"); void s.offsetWidth; s.classList.add("rb-flash"); });
   } else {
     p.div.classList.remove("flash"); void p.div.offsetWidth; p.div.classList.add("flash");
   }
 }
-// Clicking an existing highlight selects its sidebar card.
+// Clicking an existing highlight selects its sidebar card and opens its menu (colour, note, copy, delete).
 pagesEl.addEventListener("click", (e) => {
-  const sp = e.target.closest && e.target.closest(".rb-hl");
+  const sp = e.target.closest && e.target.closest("mark.rb-hl");
   if (!sp || !window.getSelection().isCollapsed) return;
-  const el = document.querySelector(`.frag[data-id="${CSS.escape(sp.dataset.frag)}"]`);
-  if (el) { document.querySelectorAll(".frag").forEach((x) => x.classList.toggle("active", x === el)); el.scrollIntoView({ block: "nearest", behavior: "smooth" }); }
+  const f = S.frags.find((x) => x.id === sp.dataset.frag);
+  if (!f) return;
+  selectFrag(f);
+  openHlMenu(f, e.clientX, e.clientY);
 });
+function selectFrag(f) {
+  S.activeFrag = f.id;
+  document.querySelectorAll(".frag").forEach((x) => x.classList.toggle("active", x.dataset.id === f.id));
+  const el = document.querySelector(`.frag[data-id="${CSS.escape(f.id)}"]`);
+  if (el) el.scrollIntoView({ block: "nearest", behavior: "smooth" });
+  S.pages.forEach((q) => q.tl && q.tl.querySelectorAll("mark.rb-hl").forEach((m) => m.classList.toggle("on", m.dataset.frag === f.id)));
+}
 
 /* ── sidebar ────────────────────────────────────────── */
 // Quotes saved from the math editor are bare TeX (no $). Render them as math when they look like TeX
@@ -981,7 +1132,8 @@ function renderFrags() {
   const list = $("#fragItems");
   $("#fragCount").textContent = S.frags.length ? String(S.frags.length) : "";
   if (!S.frags.length) {
-    list.innerHTML = `<div class="empty">No fragments yet. Select a passage or equation on a page, then choose “Highlight” or “Highlight + note”.</div>`;
+    list.innerHTML = `<div class="empty">No fragments yet. Select a passage or equation on a page, then choose “Highlight” or “Highlight + note”.</div>` + deletedHTML();
+    wireDeleted(list);
     return;
   }
   list.innerHTML = S.frags.map((f) => `
@@ -991,15 +1143,200 @@ function renderFrags() {
         <a class="open" href="/#note=${encodeURIComponent(f.id)}" title="Open this fragment in the graph">Open</a></div>
       ${f.quote ? `<div class="q">${richQuote(f.quote)}</div>` : ""}
       <div class="b">${richBody(f.body)}</div>
-    </div>`).join("");
+      <div class="acts">${swatches(f)}<button type="button" data-act="edit">${f.body ? "Edit note" : "Add note"}</button><button type="button" data-act="copy">Copy</button><span style="flex:1"></span><button type="button" class="del" data-act="del">Delete</button></div>
+    </div>`).join("") + deletedHTML();
+  wireDeleted(list);
   list.querySelectorAll(".frag").forEach((el) => {
     if (!window.LatexEditor) math(el);
+    const f0 = S.frags.find((x) => x.id === el.dataset.id);
+    if (f0 && f0.color) { const q = el.querySelector(".q"); if (q) q.classList.add(`c-${f0.color}`); }
+    el.tabIndex = 0;
+    el.addEventListener("keydown", (e) => { if (e.key === "Enter" && e.target === el) { const f = S.frags.find((x) => x.id === el.dataset.id); if (f) jumpToFrag(f); } });
     el.addEventListener("click", (e) => {
       if (e.target.closest("a")) return;
       const f = S.frags.find((x) => x.id === el.dataset.id);
-      if (f) jumpToFrag(f);
+      if (!f) return;
+      const a = e.target.closest("[data-act]");
+      if (a) { e.stopPropagation(); fragAction(f, a.dataset.act, a.dataset.color, el); return; }
+      if (e.target.closest(".edit")) return;
+      jumpToFrag(f);
     });
   });
+}
+const COLOR_NAMES = { "": "Red", yellow: "Yellow", green: "Green", blue: "Blue", purple: "Purple" };
+function deletedHTML() {
+  const d = S.deleted || [];
+  if (!d.length) return "";
+  return `<div class="deleted"><div class="dh">Recently deleted</div>${d.map((g, i) => `<div class="dr"><span class="dq">${esc(g.f.quote || g.f.title || "highlight")}</span><button type="button" data-restore="${i}">Restore</button></div>`).join("")}</div>`;
+}
+function wireDeleted(list) {
+  list.querySelectorAll("[data-restore]").forEach((b) => b.addEventListener("click", (e) => {
+    e.stopPropagation(); const g = (S.deleted || [])[+b.dataset.restore]; if (g) restoreFrags([g]);
+  }));
+}
+// Highlights changed in another window (the extension, the app, another viewer): GET /api/events
+function watchFragments() {
+  if (!window.EventSource || watchFragments.on) return;
+  watchFragments.on = true; watchFragments.gen = 0;
+  let t = null;
+  const es = new EventSource("/api/events");
+  window.__rbViewerEvents = es;  // static/viewerlink.js listens on it too (one stream per tab)
+  addEventListener("pagehide", () => es.close());
+  es.addEventListener("fragments-changed", (e) => {
+    let d = {}; try { d = JSON.parse(e.data); } catch { }
+    if (d.parent !== ID) return;
+    // this window's own changes are already shown
+    const now = Date.now();
+    if ((d.ids || []).length && d.ids.every((id) => (S.mine || {})[id] > now - 5000)) return;
+    clearTimeout(t);
+    t = setTimeout(refetchFrags, 250);
+  });
+}
+// The server's list of this paper's highlights, shown if it differs (another window changed it). The newest
+// request wins, and one that started before a change made here is dropped (it may predate that change).
+async function refetchFrags() {
+  const gen = watchFragments.gen = (watchFragments.gen || 0) + 1, local = S.localRev || 0;
+  try {
+    const n = await api(`/api/notes/${encodeURIComponent(ID)}`);
+    if (gen !== watchFragments.gen || local !== (S.localRev || 0)) return;
+    const fresh = n.fragments || [];
+    const key = (l) => JSON.stringify(l.map((f) => [f.id, f.body, f.color]).sort());
+    if (key(fresh) === key(S.frags)) return;
+    S.frags = fresh.slice(); sortFrags(); renderFrags();
+    S.pages.forEach((q) => q.tl && applyHighlights(q));
+  } catch { }
+}
+// after a change made here: check once against the server when it has settled (an update from another window
+// that raced with it is corrected)
+function settle() { clearTimeout(settle.t); settle.t = setTimeout(refetchFrags, 500); }
+function swatches(f) {
+  return `<span class="sw" role="group" aria-label="Colour">${HL_COLORS.map((c) => `<button type="button" class="c-${c}" data-act="color" data-color="${c}" aria-pressed="${(f.color || "") === c}" title="${COLOR_NAMES[c]}" aria-label="${COLOR_NAMES[c]}"></button>`).join("")}</span>`;
+}
+function repaintFrag(f) { const p = S.pages[(f.page || 0) - 1]; if (p) applyHighlights(p); }
+function markMine(id) { (S.mine = S.mine || {})[id] = Date.now(); S.localRev = (S.localRev || 0) + 1; }
+async function patchFrag(f, fields) {
+  markMine(f.id);
+  const out = await api(`/api/fragments/${encodeURIComponent(f.id)}`, { method: "PATCH", body: JSON.stringify(fields) });
+  markMine(f.id);
+  Object.assign(f, { body: out.body ?? f.body, color: out.color ?? f.color });
+  if (out.truncated) toast(`The note was too long: only its first ${out.truncated.toLocaleString()} characters were kept.`, true);
+  return f;
+}
+async function fragAction(f, act, color, el) {
+  try {
+    if (act === "color") { await patchFrag(f, { color: color || "" }); renderFrags(); repaintFrag(f); }
+    else if (act === "copy") copyFragText(f);
+    else if (act === "edit") editFragNote(f);
+    else if (act === "del") deleteFrags([f]);
+  } catch (e) { toast(e.status ? `Couldn't change it: ${e.message}` : "Couldn't reach research brain. Open it again, then try again.", true); }
+}
+async function copyFragText(f) {
+  const text = `“${(f.quote || "").trim()}”${f.locator ? ` (${f.locator})` : ""}${f.body ? `\n${f.body}` : ""}`;
+  let ok = false;
+  try { await navigator.clipboard.writeText(text); ok = true; } catch { }
+  S.lastCopied = text;
+  toast(ok ? "Copied" : "Couldn't copy. The clipboard was blocked.", !ok);
+}
+function editFragNote(f) {
+  document.body.classList.remove("side-hidden");
+  const el = document.querySelector(`.frag[data-id="${CSS.escape(f.id)}"]`);
+  if (!el) return;
+  if (el.querySelector(".edit")) { el.querySelector(".edit textarea").focus(); return; }
+  const b = el.querySelector(".b");
+  const box = document.createElement("div"); box.className = "edit";
+  box.innerHTML = `<textarea aria-label="Note"></textarea><div class="row"><button type="button" class="lnk" data-x="cancel">Cancel</button><button type="button" class="btn primary" data-x="save">Save</button></div>`;
+  const ta = box.querySelector("textarea"); ta.value = f.body || "";
+  b.style.display = "none"; b.after(box);
+  el.scrollIntoView({ block: "nearest" });
+  ta.focus(); ta.setSelectionRange(ta.value.length, ta.value.length);
+  const done = async (save) => {
+    if (save) {
+      try { await patchFrag(f, { body: ta.value.trim() }); toast(f.body ? "Note saved" : "Note removed"); }
+      catch (e) { toast(e.status ? `Couldn't save the note: ${e.message}` : "Couldn't reach research brain.", true); return; }
+    }
+    renderFrags();
+    const again = document.querySelector(`.frag[data-id="${CSS.escape(f.id)}"]`); if (again) again.focus();
+  };
+  box.querySelector('[data-x="save"]').onclick = (e) => { e.stopPropagation(); done(true); };
+  box.querySelector('[data-x="cancel"]').onclick = (e) => { e.stopPropagation(); done(false); };
+  ta.addEventListener("keydown", (e) => {
+    e.stopPropagation();
+    if (e.key === "Escape") { e.preventDefault(); done(false); }
+    else if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) { e.preventDefault(); done(true); }
+  });
+}
+async function deleteFrags(list) {
+  const gone = [];
+  for (const f of list) {
+    try {
+      markMine(f.id);
+      const r = await api(`/api/fragments/${encodeURIComponent(f.id)}`, { method: "DELETE" });
+      markMine(f.id);
+      gone.push({ f, restore: r.restore });
+      S.frags = S.frags.filter((x) => x.id !== f.id);
+      repaintFrag(f);
+    } catch (e) { toast(e.status ? `Couldn't delete it: ${e.message}` : "Couldn't reach research brain.", true); }
+  }
+  if (!gone.length) return;
+  S.deleted = [...gone, ...(S.deleted || [])].slice(0, 20);  // "Recently deleted" under the list, for this visit
+  closeHlMenu(); renderFrags(); settle();
+  toastUndo(gone.length === 1 ? "Highlight deleted" : `${gone.length} highlights deleted`, () => restoreFrags(gone));
+}
+async function restoreFrags(list) {
+  for (const g of list) {
+    try {
+      markMine(g.f.id);
+      const n = await api("/api/fragments/restore", { method: "POST", body: JSON.stringify(g.restore) });
+      markMine(g.f.id);  // again: a refresh that started while this was on its way is out of date
+      if (!S.frags.some((x) => x.id === n.id)) S.frags.push({ ...g.f, ...n });
+      S.deleted = (S.deleted || []).filter((x) => x !== g);
+    } catch (e) { toast(e.status === 404 ? "That highlight can't be restored any more." : "Couldn't restore it.", true); }
+  }
+  sortFrags(); renderFrags(); list.forEach((g) => repaintFrag(g.f));
+  toast("Restored");
+  settle();
+}
+function toastUndo(msg, undo) {
+  const t = $("#toast");
+  t.innerHTML = ""; t.append(document.createTextNode(msg));
+  const b = document.createElement("button"); b.type = "button"; b.textContent = "Undo";
+  b.onclick = () => { clearTimeout(toast._t); t.className = ""; undo(); };
+  t.append(b); t.className = "show act";
+  clearTimeout(toast._t); toast._t = setTimeout(() => (t.className = ""), 6000);
+}
+// The menu on a highlight in the page
+function openHlMenu(f, x, y) {
+  const m = $("#hlMenu");
+  m.dataset.id = f.id;
+  m.innerHTML = `${swatches(f)}<button type="button" role="menuitem" data-act="edit">${f.body ? "Edit note" : "Add note"}</button><button type="button" role="menuitem" data-act="copy">Copy</button><button type="button" role="menuitem" class="del" data-act="del">Delete</button>`;
+  m.classList.add("show");
+  const w = m.offsetWidth, h = m.offsetHeight;
+  m.style.left = `${Math.max(8, Math.min(innerWidth - w - 8, x - w / 2))}px`;
+  m.style.top = `${y + 14 + h > innerHeight - 8 ? Math.max(8, y - h - 14) : y + 14}px`;
+  const first = m.querySelector('[aria-pressed="true"]') || m.querySelector("button"); if (first) first.focus({ preventScroll: true });
+}
+function closeHlMenu() { const m = $("#hlMenu"); if (m.classList.contains("show")) m.classList.remove("show"); }
+$("#hlMenu").addEventListener("click", (e) => {
+  const a = e.target.closest("[data-act]"); if (!a) return;
+  const f = S.frags.find((x) => x.id === $("#hlMenu").dataset.id); if (!f) return;
+  if (a.dataset.act !== "color") closeHlMenu();
+  fragAction(f, a.dataset.act, a.dataset.color).then(() => { if (a.dataset.act === "color" && $("#hlMenu").classList.contains("show")) openHlMenu(f, parseFloat($("#hlMenu").style.left) + $("#hlMenu").offsetWidth / 2, parseFloat($("#hlMenu").style.top) - 14); });
+});
+$("#hlMenu").addEventListener("keydown", (e) => {
+  if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); closeHlMenu(); viewer.focus({ preventScroll: true }); }
+  if (e.key === "ArrowRight" || e.key === "ArrowLeft") {
+    const bs = [...$("#hlMenu").querySelectorAll("button")], i = bs.indexOf(document.activeElement);
+    if (i >= 0) { e.preventDefault(); bs[(i + (e.key === "ArrowRight" ? 1 : bs.length - 1)) % bs.length].focus(); }
+  }
+});
+document.addEventListener("mousedown", (e) => { if (!e.target.closest || !e.target.closest("#hlMenu, mark.rb-hl")) closeHlMenu(); });
+viewer.addEventListener("scroll", closeHlMenu, { passive: true });
+// Highlights touched by a selection (for "Remove highlight")
+function fragsInSelection(rg) {
+  if (!rg) return [];
+  const ids = new Set();
+  document.querySelectorAll("#pages mark.rb-hl").forEach((m) => { try { if (rg.intersectsNode(m)) ids.add(m.dataset.frag); } catch { } });
+  return S.frags.filter((f) => ids.has(f.id));
 }
 
 /* ── selection → "+ Note" → popover ─────────────────── */
@@ -1034,7 +1371,7 @@ function onSelEnd() {
   if (pop.style.display === "block") return;
   setTimeout(() => {
     const s = currentSelection();
-    if (s) { S.sel = s; placeClipBtn(); } else hideClipBtn();
+    if (s) { S.sel = s; $("#unHlBtn").hidden = !fragsInSelection(s.range).length; placeClipBtn(); } else hideClipBtn();
   }, 0);
 }
 pagesEl.addEventListener("mouseup", onSelEnd);
@@ -1045,10 +1382,16 @@ document.addEventListener("selectionchange", () => {
 clipBtn.addEventListener("mousedown", (e) => e.preventDefault()); // keep the selection alive
 $("#clipBtn").addEventListener("click", () => { if (S.sel) openPop(S.sel); });
 $("#hlBtn").addEventListener("click", () => highlightSelection());
+$("#unHlBtn").addEventListener("click", () => {
+  const list = S.sel ? fragsInSelection(S.sel.range) : [];
+  hideClipBtn(); window.getSelection().removeAllRanges();
+  if (list.length) deleteFrags(list);
+});
 
 function openPop(sel) {
   const r = clipBtn.getBoundingClientRect();
   pop.dataset.page = sel.page;
+  pop._ctx = selectionContext(sel.page, sel.range);
   $("#pPage").textContent = `Page ${sel.page}`;
   $("#pQuote").value = sel.text;
   $("#pLoc").value = `p.${sel.page}`;
@@ -1132,7 +1475,9 @@ async function highlightSelection() {
   const s = S.sel || currentSelection();
   if (!s) { toast("Select a passage or equation on a page first"); return; }
   hideClipBtn();
-  const payload = { type: "fragment", parent: ID, quote: s.text, locator: `p.${s.page}`, page: s.page, body: "" };
+  const ctx = selectionContext(s.page, s.range);
+  const payload = { type: "fragment", parent: ID, quote: s.text, locator: `p.${s.page}`, page: s.page, body: "",
+                    selector: ctx ? { exact: ctx.exact, prefix: ctx.prefix, suffix: ctx.suffix, norm: true } : null };
   try {
     const n = await api("/api/notes", { method: "POST", body: JSON.stringify(payload) });
     addSavedFrag(n, payload);
@@ -1143,7 +1488,8 @@ async function highlightSelection() {
   }
 }
 function addSavedFrag(n, payload) {
-  const f = { id: n.id, title: n.title, quote: n.quote ?? payload.quote, locator: n.locator ?? payload.locator, page: n.page ?? payload.page, body: n.body ?? payload.body };
+  const f = { id: n.id, title: n.title, quote: n.quote ?? payload.quote, locator: n.locator ?? payload.locator, page: n.page ?? payload.page, body: n.body ?? payload.body,
+              selector: n.selector ?? payload.selector ?? null, color: n.color || "" };
   S.frags.push(f); sortFrags(); S.activeFrag = f.id; renderFrags();
   const p = S.pages[(f.page || 0) - 1]; if (p) applyHighlights(p);
   const el = document.querySelector(`.frag[data-id="${CSS.escape(f.id)}"]`); if (el) el.scrollIntoView({ block: "nearest" });
@@ -1159,11 +1505,13 @@ async function saveFrag() {
     quote: $("#pQuote").value.trim(), locator: $("#pLoc").value.trim(),
     page, body: $("#pBody").value.trim(),
   };
+  if (pop._ctx && payload.quote) payload.selector = { exact: pop._ctx.exact, prefix: pop._ctx.prefix, suffix: pop._ctx.suffix, norm: true };
   if (!payload.quote && !payload.body) { showPopErr("Add a quote or a note."); return; }
   btn.disabled = true; btn.textContent = "Saving";
   try {
     const n = await api("/api/notes", { method: "POST", body: JSON.stringify(payload) });
-    const f = { id: n.id, title: n.title, quote: n.quote ?? payload.quote, locator: n.locator ?? payload.locator, page: n.page ?? page, body: n.body ?? payload.body };
+    const f = { id: n.id, title: n.title, quote: n.quote ?? payload.quote, locator: n.locator ?? payload.locator, page: n.page ?? page, body: n.body ?? payload.body,
+                selector: n.selector ?? payload.selector ?? null, color: n.color || "" };
     S.frags.push(f); sortFrags(); S.activeFrag = f.id; renderFrags();
     const p = S.pages[(f.page || 0) - 1]; if (p) applyHighlights(p);
     const el = document.querySelector(`.frag[data-id="${CSS.escape(f.id)}"]`); if (el) el.scrollIntoView({ block: "nearest" });

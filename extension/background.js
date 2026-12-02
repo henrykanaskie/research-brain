@@ -30,7 +30,16 @@ const ALLOWED_API = [
   /^\/api\/match\?url=/,
   /^\/api\/fragments\?url=/,
   /^\/api\/clip$/,
+  /^\/api\/fragments\/restore$/,          // undo a deleted highlight
+  /^\/api\/fragments\/[A-Za-z0-9_-][A-Za-z0-9._-]*$/,   // edit (PATCH: note, colour) or delete one highlight (no "." or "..")
 ];
+
+// GET or POST; PATCH and DELETE only to edit or delete one highlight (/api/fragments/<id>).
+function relayMethod(path, method) {
+  if (method === "POST") return "POST";
+  if ((method === "PATCH" || method === "DELETE") && /^\/api\/fragments\/(?!restore$)[A-Za-z0-9_-][A-Za-z0-9._-]*$/.test(path)) return method;
+  return "GET";
+}
 
 async function callServer(path, method = "GET", body = null) {
   if (!ALLOWED_API.some((re) => re.test(path))) return { ok: false, status: 0, error: "Not allowed" };
@@ -134,13 +143,20 @@ async function getFontCss() {
   return fontCss;
 }
 // Highlights are drawn with the CSS Custom Highlight API (no DOM changes to the page).
+const HL_COLORS = { "": [178, 58, 51], yellow: [214, 168, 0], green: [47, 140, 70], blue: [47, 100, 190], purple: [120, 80, 180] };
+const HL_DARK = { "": [224, 106, 96], yellow: [240, 200, 70], green: [110, 200, 130], blue: [120, 165, 240], purple: [180, 145, 235] };
+// Every colour: rb-hl[-colour][-in][-active] for light pages and rb-dk-hl... for dark ones (annotate.js picks by
+// the page's own background, not the system setting). "-in" is a highlight nested inside another: a firmer
+// underline, drawn above the outer one.
+const hlRules = (cols, a, b, prefix) => Object.entries(cols).map(([c, [r, g, bl]]) => {
+  const n = `${prefix}${c ? `-${c}` : ""}`;
+  const k = c === "yellow" ? 2.2 : 1;
+  const rule = (name, wash, line) => `::highlight(${name}){background-color:rgba(${r},${g},${bl},${(wash * k).toFixed(2)});text-decoration:underline ${line}px rgb(${r},${g},${bl});text-underline-offset:3px}`;
+  return [rule(n, a, 1), rule(`${n}-active`, b, 2), rule(`${n}-in`, a * 1.6, 2), rule(`${n}-in-active`, b * 1.4, 2)].join("");
+}).join("\n");
 const HIGHLIGHT_CSS = `
-::highlight(rb-hl){background-color:rgba(178,58,51,.12);text-decoration:underline 1px rgb(178,58,51);text-underline-offset:3px}
-::highlight(rb-hl-active){background-color:rgba(178,58,51,.24);text-decoration:underline 1px rgb(178,58,51);text-underline-offset:3px}
-@media (prefers-color-scheme: dark){
-  ::highlight(rb-hl){background-color:rgba(224,106,96,.18);text-decoration-color:rgb(224,106,96)}
-  ::highlight(rb-hl-active){background-color:rgba(224,106,96,.32);text-decoration-color:rgb(224,106,96)}
-}`;
+${hlRules(HL_COLORS, 0.14, 0.28, "rb-hl")}
+${hlRules(HL_DARK, 0.24, 0.38, "rb-dk-hl")}`;
 
 function isPdfUrl(url) {
   return /\.pdf($|[?#])/i.test(url || "") || /^https?:\/\/(www\.)?arxiv\.org\/pdf\//i.test(url || "");
@@ -190,7 +206,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         if (sender.tab && sender.tab.windowId != null) chrome.windows.remove(sender.tab.windowId).catch(() => {});
         return { ok: true };
       case "rb-api":  // annotate.js / note.html → local server (whitelisted paths only)
-        return callServer(String(msg.path || ""), msg.method === "POST" ? "POST" : "GET", msg.body || null);
+        return callServer(String(msg.path || ""), relayMethod(String(msg.path || ""), msg.method), msg.body || null);
       case "rb-toggle-annotate": {  // from the popup (activeTab was granted by opening it)
         let tab = null;
         if (typeof msg.tabId === "number") { try { tab = await chrome.tabs.get(msg.tabId); } catch { } }

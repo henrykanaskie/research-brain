@@ -54,6 +54,7 @@ def test_the_caption_is_found_and_the_figure_cropped(V, tmp_path, two_column):
     assert V.find(pdf, "figure", 7) is None
 
 
+@pytest.mark.timing  # measures speed: runs alone, after the parallel tests (scripts/run_tests.py)
 def test_pictures_are_capped_and_cached(V, tmp_path):
     from PIL import Image
     pdf = make_paper(tmp_path / "p.pdf")

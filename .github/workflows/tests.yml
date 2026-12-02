@@ -6,18 +6,26 @@ on:
   pull_request:
   workflow_call:
   workflow_dispatch:   # "Run workflow" in the Actions tab: everything, on every platform
+  schedule:
+    - cron: "17 5 * * 1"   # Mondays: everything, and the test map rebuilt (impact-map below)
 
-# Minutes: GitHub counts Windows minutes double and macOS minutes ten times on a private repository. A push
-# runs the full suite on Linux and on Windows (where most people use it); macOS, the oldest Python and the
-# Windows installer run for releases (a v* tag, through release.yml) and when started by hand.
+# Minutes: GitHub counts Windows minutes double and macOS minutes ten times on a private repository. A push to a
+# branch runs the tests its changes can reach (scripts/test_changed.py and tests/impact_map.json), on Linux and on
+# Windows (where most people use it). Everything runs for a release (a v* tag, through release.yml), on main,
+# weekly and when started by hand; macOS, the oldest Python and the Windows installer run for releases and by hand.
+# Tests run in parallel, one test file per worker (pytest-xdist).
+env:
+  RB_FULL: ${{ startsWith(github.ref, 'refs/tags/') || github.ref == 'refs/heads/main' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' }}
 
 jobs:
-  # Everything, browser tests included, on Linux.
+  # The tests (all of them for releases, main and weekly), browser tests included, on Linux.
   pytest:
     runs-on: ubuntu-latest
-    timeout-minutes: 35  # the browser tests run in WebKit too (about 16 to 22 minutes in all)
+    timeout-minutes: 35  # the browser tests run in WebKit too
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0  # scripts/test_changed.py compares the branch with origin/main
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
@@ -37,7 +45,10 @@ jobs:
         env:
           RB_FAKE_CLAUDE: "1"
           RB_EMBEDDER: tfidf
-        run: python -m pytest -q tests -rs
+          RB_TEST_WORKERS: "3"
+        run: |
+          if [ "$RB_FULL" = "true" ]; then python scripts/run_tests.py -- -rs
+          else python scripts/test_changed.py -- -rs; fi
 
   # Everything, browser tests and the extension included, on Windows, on every push: most people who use
   # research brain are on Windows, and its failures there (a code page that can't spell a character in a PDF,
@@ -48,6 +59,8 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
@@ -66,7 +79,11 @@ jobs:
           RB_FAKE_CLAUDE: "1"
           RB_EMBEDDER: tfidf
           PYTHONUTF8: "0"
-        run: python -m pytest -q tests -rfEs -p no:cacheprovider
+          RB_TEST_WORKERS: "2"
+        shell: bash
+        run: |
+          if [ "$RB_FULL" = "true" ]; then python scripts/run_tests.py -- -rfEs -p no:cacheprovider
+          else python scripts/test_changed.py -- -rfEs -p no:cacheprovider; fi
 
   # The app's own code on macOS, and on the oldest Python it supports: releases and manual runs.
   platforms:
@@ -314,3 +331,38 @@ jobs:
         with:
           name: mac-update-${{ matrix.os }}
           path: /tmp/rb-shots
+
+  # Weekly (and by hand): the map of which tests reach which files, rebuilt from scratch. If it changed, the new
+  # one is uploaded to commit (tests/impact_map.json); test_changed.py runs everything for files it doesn't know,
+  # so a stale map costs time, never coverage.
+  impact-map:
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: |
+            requirements.txt
+            requirements-dev.txt
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt -r requirements-dev.txt
+          python -m playwright install --with-deps chromium webkit
+      - name: Rebuild the test map
+        env:
+          RB_FAKE_CLAUDE: "1"
+          RB_EMBEDDER: tfidf
+        run: python scripts/build_impact_map.py -j 3
+      - name: Say whether it changed
+        run: |
+          if git diff --quiet -- tests/impact_map.json; then echo "The test map is current."
+          else echo "::notice::tests/impact_map.json is out of date: download the impact-map artifact and commit it."; fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: impact-map
+          path: tests/impact_map.json

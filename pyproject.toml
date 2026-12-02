@@ -25,13 +25,14 @@ dependencies = [
   "pint>=0.24",
   "send2trash>=1.8",
   "python-pptx>=1.0",  # slides from your PowerPoint template (app/slides.py)
+  "reportlab>=4.0",  # figures as vector PDF with embedded fonts (app/figpdf.py); pure Python, needs only Pillow
   "pywebview>=5.0; sys_platform == 'darwin' or sys_platform == 'win32'",  # its own window (app/macwindow.py, app/winwindow.py)
 ]
 
 [project.optional-dependencies]
 # Better similarity links and passage search (a few hundred MB); without it research_brain uses TF-IDF.
 embeddings = ["sentence-transformers>=3.0"]
-dev = ["pytest>=8.0", "httpx>=0.27", "reportlab>=4.0", "playwright>=1.44", "pytest-timeout>=2.3", "bibtexparser==1.4.3"]
+dev = ["pytest>=8.0", "httpx>=0.27", "reportlab>=4.0", "playwright>=1.44", "pytest-timeout>=2.3", "bibtexparser==1.4.3", "pytest-xdist>=3.5", "coverage>=7.4"]
 
 [project.scripts]
 research-brain = "research_brain.cli:main"

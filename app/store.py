@@ -77,14 +77,20 @@ EDITABLE = {"title", "summary", "body", "tags", "authors", "year", "venue", "url
             "quote", "locator", "page", "status", "saved_because", "question_status", "answer"}
 
 
+SELECTOR_MAX = 200_000  # characters of a highlight's exact text (a note file is capped at 1 MB of frontmatter)
+
+
 def normalize_selector(v: Any) -> dict | None:
     """A TextQuoteSelector as stored on web-highlight fragments: {exact, prefix, suffix} (strings), or None."""
     if not isinstance(v, dict):
         return None
-    exact = str(v.get("exact") or "")[:5000]
+    exact = str(v.get("exact") or "")[:SELECTOR_MAX]  # whole: a long highlight cut here came back shorter on reload
     if not exact.strip():
         return None
-    return {"exact": exact, "prefix": str(v.get("prefix") or "")[:200], "suffix": str(v.get("suffix") or "")[:200]}
+    out = {"exact": exact, "prefix": str(v.get("prefix") or "")[:200], "suffix": str(v.get("suffix") or "")[:200]}
+    if v.get("norm") is True:  # PDF viewer: exact/prefix/suffix are the page text as indexed (static/viewer.html)
+        out["norm"] = True
+    return out
 
 
 def set_private(note: dict, value: Any) -> None:

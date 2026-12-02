@@ -8,6 +8,8 @@ import pytest
 
 from app import compaction, formats, intent, server
 
+pytestmark = pytest.mark.timing  # measures speed: runs alone, after the parallel tests (scripts/run_tests.py)
+
 N = 200_000
 INPUTS = {
     "dna": "acgt" * (N // 4), "protein": "MKVLA" * (N // 5), "alnum": "a1" * (N // 2), "dashes": "a-" * (N // 2),

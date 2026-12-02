@@ -858,6 +858,21 @@
       return new Uint8Array(await out.arrayBuffer());
     } catch { return null; }
   }
+  /** The figure as a vector PDF made by the server (app/figpdf.py, POST /api/figures/pdf) from its standalone SVG, at
+   *  its print size in points: {blob} or {why} when it can't be (the caller then saves a picture PDF). */
+  async function vectorPdf(svgText, wPt, hPt, title) {
+    try {
+      const r = await fetch('/api/figures/pdf', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ svg: svgText, width_pt: wPt, height_pt: hPt, title: title || null }) });
+      if (!r.ok) {
+        let why = '';
+        try { why = (await r.json()).detail || ''; } catch { /* no detail */ }
+        return { why: String(why).slice(0, 120) || `the server said ${r.status}` };
+      }
+      const blob = await r.blob();
+      return blob && blob.size > 100 ? { blob } : { why: 'the PDF came back empty' };
+    } catch (e) { return { why: 'the app could not be reached' }; }
+  }
   /** A one-page PDF the size of the figure at print, holding it as a picture at the chosen DPI (lossless). */
   async function pdfOf(canvas, wPt, hPt) {
     const W = canvas.width, H = canvas.height;
@@ -1004,8 +1019,11 @@
     document.body.append(sheet);
 
     const dirty = () => JSON.stringify(sane(st) || {}) !== saved;
+    // the warning stays while it applies: the status line is rebuilt on every redraw, and a redraw landing just after
+    // Cancel (a choice made a moment before) wiped it, so the next Cancel discarded the changes without a word
+    const unsavedNote = () => h('span', { class: 'fe-bad fe-unsaved', text: 'Unsaved changes: press Cancel or Esc again to discard them, or Save.' });
     function close(force) {
-      if (!force && dirty() && !escOnce && closing === 'esc') { escOnce = true; info.prepend(h('span', { class: 'fe-bad fe-unsaved', text: 'Unsaved changes: press Cancel or Esc again to discard them, or Save.' })); return; }
+      if (!force && dirty() && !escOnce && closing === 'esc') { escOnce = true; info.prepend(unsavedNote()); return; }
       sheet.remove(); window.removeEventListener('keydown', onKey, true); window.removeEventListener('resize', fit);
       if (openNow === api) openNow = null;
       if (opener && opener.isConnected && typeof opener.focus === 'function') { try { opener.focus({ preventScroll: true }); } catch { /* gone */ } }
@@ -1124,6 +1142,7 @@
       const merged = sameNames();
       if (merged) out.push(h('span', { class: 'fe-bad fe-merged', text: `“${merged[0]}” and “${merged[1]}” now have the same name, so their data is drawn as one series` }));
       for (const m of layoutProblems()) out.push(h('span', { class: 'fe-bad fe-layout', text: m }));
+      if (escOnce && dirty()) out.unshift(unsavedNote());
       info.replaceChildren(...out);
     }
     /** Two series (as your AI wrote them) whose new names are the same, or null. */
@@ -1377,7 +1396,7 @@
           h('button', { type: 'button', text: 'PNG', onclick: () => exportAs('png') }),
           h('button', { type: 'button', text: 'PDF', onclick: () => exportAs('pdf') }),
           h('button', { type: 'button', text: 'Copy as image', onclick: () => exportAs('copy') })),
-        h('div', { class: 'fe-hint', text: 'SVG keeps every line sharp at any size and opens in Illustrator, Inkscape, Word and PowerPoint. PNG and PDF hold the figure at the resolution above, with its size written in.' })));
+        h('div', { class: 'fe-hint', text: 'SVG and PDF keep every line sharp at any size, with the words as real text (the PDF embeds its fonts). SVG opens in Illustrator, Inkscape, Word and PowerPoint. PNG holds the figure at the resolution above, with its size written in.' })));
       const openState = [...panel.querySelectorAll('details')].map((d) => d.open);
       // the focused field, removed here, sends its change while it goes (Chrome): ignored (live())
       building = true;
@@ -1405,14 +1424,19 @@
       const dpi = st.dpi || 600;
       try {
         if (kind === 'svg') { await window.RBBlocks.saveFile(name + '.svg', 'image/svg+xml', physicalSvg(last, st)); return; }
+        if (kind === 'pdf') {
+          // vector: lines and words as they are (selectable, sharp at any zoom), fonts embedded (app/figpdf.py)
+          const ps = printSize(last, st);
+          const vec = await vectorPdf(physicalSvg(last, st), ps.w * 0.75, ps.h * 0.75, name);
+          if (vec.blob) { await window.RBBlocks.saveFile(name + '.pdf', 'application/pdf', vec.blob); return; }
+          const pic = await rasterize(last, st, dpi);
+          await window.RBBlocks.saveFile(name + '.pdf', 'application/pdf', await pdfOf(pic.canvas, ps.w * 0.75, ps.h * 0.75));
+          say(`Saved the PDF as a picture at ${Math.round(pic.dpi)} DPI: the figure couldn’t be drawn as vectors${vec.why ? ` (${vec.why})` : ''}. SVG keeps it sharp.`, 'info');
+          return;
+        }
         const { canvas, dpi: got } = await rasterize(last, st, dpi);
         if (got < dpi - 0.5) say(`Saved at ${Math.round(got)} DPI: the figure is too large for ${dpi} DPI in this window.`, 'info');
         if (kind === 'png') { const b = await pngWithDpi(canvas, got); if (!b) throw new Error('the picture could not be made'); await window.RBBlocks.saveFile(name + '.png', 'image/png', b); return; }
-        if (kind === 'pdf') {
-          const ps = printSize(last, st);
-          await window.RBBlocks.saveFile(name + '.pdf', 'application/pdf', await pdfOf(canvas, ps.w * 0.75, ps.h * 0.75));
-          return;
-        }
         if (kind === 'copy') {
           const b = await new Promise((res) => canvas.toBlob(res, 'image/png'));
           try {
@@ -1483,7 +1507,7 @@
     attach, open, editBox,
     styleIn, drawStyle, bare, withStyle, carry, sane,
     theme, chartWidth, restyleVL, vegaConfig, restyleDiagram, diagramOpts, restyleTimeline, mermaidSource, finishSvg, svgSource,
-    renderFig, physicalSvg, standaloneSvg, smallestPt, wordsOf, pngWithDpi, pdfOf,
+    renderFig, physicalSvg, standaloneSvg, smallestPt, wordsOf, pngWithDpi, pdfOf, vectorPdf,
     SIZES, FONTS, PALETTES,
   };
 })();

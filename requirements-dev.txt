@@ -6,3 +6,5 @@ reportlab>=4.0
 playwright>=1.44
 pytest-timeout>=2.3
 bibtexparser==1.4.3  # tests/test_cite.py parses the .bib exports back (round-trip)
+pytest-xdist>=3.5  # tests run in parallel, one test file per worker (scripts/test_changed.py, CI)
+coverage>=7.4  # scripts/build_impact_map.py: which tests reach which files

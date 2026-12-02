@@ -296,7 +296,7 @@ def test_annotate_html_page(env):
     drag_select(page, "#t1")
     bar = page.locator("#rb-annotate-host .bar")
     expect(bar).to_be_visible()
-    expect(bar.locator("button")).to_have_text(["Highlight H", "Highlight + note N"])
+    expect(bar.locator("button:visible")).to_have_text(["Highlight H", "Highlight + note N"])
     shot(page, "ext-toolbar", clip={"x": 200, "y": 120, "width": 820, "height": 260})
     bar.get_by_role("button", name="Highlight H").click()
     expect(page.locator("#rb-annotate-host .tab .n")).to_have_text("1")
@@ -524,7 +524,7 @@ def test_pdf_tabs_and_local_pdfs_open_in_the_viewer(env):
     viewer.mouse.up()
     expect(viewer.locator("#selBar")).to_be_visible()
     # the same two buttons as the extension; the app's own viewer adds "Ask" (the extension never talks to an AI)
-    expect(viewer.locator("#selBar button")).to_have_text(["Highlight H", "Highlight + note N", "Ask A"])
+    expect(viewer.locator("#selBar button:visible")).to_have_text(["Highlight H", "Highlight + note N", "Ask A"])
     shot(viewer, "viewer-toolbar", clip={"x": 0, "y": 0, "width": 1000, "height": 360})
     viewer.keyboard.press("h")
     expect(viewer.locator("#fragItems .frag")).to_have_count(1)
@@ -765,3 +765,236 @@ def test_popup_cite_tab(env):
         ctx.unroute("https://docs.google.com/**")
     page.close()
     assert not env["external"], env["external"]
+
+
+ARTICLE_HTML = """<!doctype html><html><head><meta charset="utf-8"><title>Electron collisions, a review</title>
+<meta name="citation_title" content="Electron collisions, a review"></head>
+<body style="font:17px/1.6 Georgia,serif;max-width:720px;margin:40px auto">
+<h2>2. Crossed beams</h2>
+<p id="a1">In a crossed-beam experiment the electron energy-loss spectrum is recorded at a fixed angle, and each
+peak gives <em>one excited level</em> of the <a href="#x">target atom</a>, normalised to the elastic peak.</p>
+<p id="a2">The cross section σ<sub>j</sub>(E<sub>0</sub>) falls as E<sup>−1</sup> at high energy, as the Bethe theory predicts.</p>
+<ul><li id="l1">Monochromated gun with a resolution near 30 meV.</li><li id="l2">Analyser on a turntable from 0° to 135°.</li></ul>
+<table><tr><td id="c1">6s[3/2]<sub>2</sub></td><td id="c2">8.315 eV metastable level</td></tr></table>
+<p id="a3">Swarm data constrain the momentum-transfer cross section; beam data constrain each excitation.</p>
+<p id="a4">A final paragraph so that a selection can run across two paragraphs of the page.</p>
+<script>
+  // a page that logs every key and has a "/" shortcut (search on many sites): a note typed in the extension
+  // must reach neither
+  window.__keys = ""; addEventListener("keydown", (e) => { window.__keys += e.key; }, true);
+  document.addEventListener("keydown", (e) => { if (e.key === "/") e.preventDefault(); });
+</script>
+</body></html>"""
+
+
+def _drag_text(page, start_sel, start_sub, end_sel, end_sub):
+    """Drag from the first character of start_sub (inside start_sel) to the last character of end_sub (inside
+    end_sel), through the page's text nodes, as a reader would."""
+    pts = page.evaluate("""([s1, t1, s2, t2]) => {
+      const find = (sel, sub, last) => {
+        const root = document.querySelector(sel), nodes = [], w = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+        for (let n = w.nextNode(); n; n = w.nextNode()) nodes.push(n);
+        let all = "", st = []; for (const n of nodes) { st.push(all.length); all += n.nodeValue; }
+        let i = all.indexOf(sub); if (i < 0) return null; if (last) i += sub.length - 1;
+        let k = st.length - 1; while (k > 0 && st[k] > i) k--;
+        const r = document.createRange(); r.setStart(nodes[k], i - st[k]); r.setEnd(nodes[k], i - st[k] + 1);
+        const b = r.getBoundingClientRect(); return {x: last ? b.right - 0.5 : b.left + 0.5, y: b.top + b.height / 2};
+      };
+      return [find(s1, t1, false), find(s2, t2, true)];
+    }""", [start_sel, start_sub, end_sel, end_sub])
+    assert pts[0] and pts[1], (start_sub, end_sub)
+    page.mouse.move(pts[0]["x"], pts[0]["y"])
+    page.mouse.down()
+    page.mouse.move(pts[1]["x"], pts[1]["y"], steps=14)
+    page.mouse.up()
+    return page.evaluate("getSelection().toString().replace(/\\s+/g, ' ').trim()")
+
+
+def test_annotate_marks_exactly_the_selection_and_highlights_are_editable(env):
+    """Real-world markup (emphasis, links, sub/superscripts, list items, table cells, two paragraphs): the mark is
+    exactly the selected text. A highlight's card changes its colour and note, copies it and deletes it (with
+    Undo); selecting over a highlight offers "Remove highlight"."""
+    ctx, site = env["ctx"], env["site"]
+    url = site.base + "/review.html"
+    site.html("/review.html", ARTICLE_HTML)
+    page = ctx.new_page()
+    errors = []
+    page.on("pageerror", lambda e: errors.append(str(e)))
+    page.goto(url)
+    tid = annotate(env, url)
+    bar = page.locator("#rb-annotate-host .bar")
+    cases = [
+        ("#a1", "energy-loss spectrum", "#a1", "energy-loss spectrum"),            # part of a line
+        ("#a1", "gives", "#a1", "target atom"),                                     # across <em> and <a>
+        ("#a2", "σ", "#a2", "(E0)"),                                                # sub/superscripts
+        ("#l1", "resolution", "#l2", "Analyser on"),                                # two list items
+        ("#c2", "8.315", "#c2", "metastable"),                                      # a table cell
+        ("#a3", "beam data", "#a4", "A final paragraph"),                           # two paragraphs
+    ]
+    n = 0
+    for s1, t1, s2, t2 in cases:
+        want = _drag_text(page, s1, t1, s2, t2)
+        expect(bar).to_be_visible()
+        page.keyboard.press("h")
+        n += 1
+        expect(page.locator("#rb-annotate-host .tab .n")).to_have_text(str(n))
+        got = page.evaluate("[...(CSS.highlights.get('rb-hl-active') || [])].map(r => r.toString())")
+        # the same characters (a Range has no space between two list items where a selection's text adds one)
+        assert [g.replace(" ", "").replace("\n", "") for g in got] == [want.replace(" ", "")], (t1, t2, got, want)
+    shot(page, "ext-precise")
+    frags = api(env, "GET", f"/api/fragments?url={urllib.request.quote(url, safe='')}")["fragments"]
+    assert len(frags) == len(cases)
+    first = frags[0]
+    assert first["selector"]["exact"] == "energy-loss spectrum"
+
+    # reload: every highlight re-anchors on exactly its text
+    page.reload()
+    tid = annotate(env, url)
+    page.wait_for_function(f"(CSS.highlights.get('rb-hl')?.size || 0) === {len(cases)}")
+    texts = page.evaluate("[...CSS.highlights.get('rb-hl')].map(r => r.toString().replace(/\\s+/g, ' ').trim())")
+    assert "energy-loss spectrum" in texts and "gives one excited level of the target atom" in texts, texts
+
+    # click the first highlight: its card changes the colour and the note
+    r0 = page.evaluate("""() => { const r = [...CSS.highlights.get('rb-hl')].find((x) => x.toString() === 'energy-loss spectrum');
+      const b = r.getClientRects()[0]; return {x: b.left + b.width / 2, y: b.top + b.height / 2}; }""")
+    page.mouse.click(r0["x"], r0["y"])
+    card = page.locator("#rb-annotate-host .card")
+    expect(card).to_be_visible()
+    card.get_by_role("button", name="Blue").click()
+    page.wait_for_function("(CSS.highlights.get('rb-hl-blue-active')?.size || 0) === 1")
+    # the note is written in the extension's own iframe: the page's key logger sees nothing, "/" isn't eaten
+    page.evaluate("window.__keys = ''")
+    card.get_by_role("button", name="Add note").click()
+    note = page.frame_locator("#rb-annotate-host .note iframe")
+    ta = note.locator("#note")
+    expect(ta).to_be_focused()
+    ta.press_sequentially("Peaks label the levels / eq. 3/4.")
+    ta.press("Control+Enter")
+    expect(page.locator("#rb-annotate-host .note")).to_be_hidden()
+    expect(card).to_be_visible()
+    expect(card.locator(".b")).to_have_text("Peaks label the levels / eq. 3/4.")
+    assert page.evaluate("window.__keys") == "", page.evaluate("window.__keys")
+    f = next(x for x in api(env, "GET", f"/api/fragments?url={urllib.request.quote(url, safe='')}")["fragments"] if x["id"] == first["id"])
+    assert (f["color"], f["body"]) == ("blue", "Peaks label the levels / eq. 3/4.")
+    card.get_by_role("button", name="Copy", exact=True).click()
+    assert iso(env, tid, "window.__rbAnnotate._lastCopied()") == "energy-loss spectrum\nPeaks label the levels / eq. 3/4."
+
+    # delete, then Undo puts it back (colour and note too)
+    card.get_by_role("button", name="Delete").click()
+    expect(page.locator("#rb-annotate-host .tab .n")).to_have_text(str(len(cases) - 1))
+    assert all(x["quote"] != "energy-loss spectrum" for x in api(env, "GET", f"/api/fragments?url={urllib.request.quote(url, safe='')}")["fragments"])
+    page.locator("#rb-annotate-host .toast").get_by_role("button", name="Undo").click()
+    expect(page.locator("#rb-annotate-host .tab .n")).to_have_text(str(len(cases)))
+    back = next(x for x in api(env, "GET", f"/api/fragments?url={urllib.request.quote(url, safe='')}")["fragments"] if x["quote"] == "energy-loss spectrum")
+    assert (back["color"], back["body"], back["id"]) == ("blue", "Peaks label the levels / eq. 3/4.", first["id"])
+    page.wait_for_function("(CSS.highlights.get('rb-hl-blue')?.size || 0) + (CSS.highlights.get('rb-hl-blue-active')?.size || 0) === 1")
+
+    # select over a highlight: "Remove highlight" deletes it
+    # one word inside it isn't enough ("Remove highlight" only takes highlights the selection mostly covers)
+    _drag_text(page, "#c2", "metastable", "#c2", "metastable")
+    expect(bar).to_be_visible()
+    expect(bar.get_by_role("button", name="Remove highlight")).to_be_hidden()
+    page.keyboard.press("Escape")
+    _drag_text(page, "#c2", "8.315", "#c2", "metastable")
+    rm = bar.get_by_role("button", name="Remove highlight")
+    expect(rm).to_be_visible()
+    rm.click()
+    expect(page.locator("#rb-annotate-host .tab .n")).to_have_text(str(len(cases) - 1))
+    assert all("8.315" not in x["quote"] for x in api(env, "GET", f"/api/fragments?url={urllib.request.quote(url, safe='')}")["fragments"])
+
+    # a highlight whose text is gone from the page is listed as not found, never drawn on other text
+    site.html("/review.html", ARTICLE_HTML.replace("energy-loss spectrum", "EEL signal"))
+    page.reload()
+    annotate(env, url)
+    page.wait_for_function(f"(CSS.highlights.get('rb-hl')?.size || 0) === {len(cases) - 2}")  # 6 - removed - not found
+    page.locator("#rb-annotate-host .tab").click()
+    expect(page.locator("#rb-annotate-host .items .miss")).to_have_count(1)
+    assert not errors, errors
+    page.close()
+
+
+REWRITE_HTML = """<!doctype html><html><head><meta charset="utf-8"><title>Sheath kinetics zqr</title></head>
+<body style="background:{bg};color:{fg};font:17px/1.6 Georgia,serif;max-width:720px;margin:40px auto">
+<p id="r1">Sheaths form at every plasma boundary where the electrons outrun the ions.</p>
+<p id="r2">The kinetic Bohm criterion replaces the fluid one for a collisionless presheath.</p>
+<p id="r3">Averages over the fast gyration of charged particles about magnetic field lines remove a dimension.</p>
+<script>
+  // like MathJax or a single-page app: once loaded, the page rebuilds its paragraphs (new text nodes, same text)
+  window.rebuild = () => { for (const p of document.querySelectorAll("p")) p.innerHTML = p.textContent.replace("kinetic", "<em>kinetic</em>"); };
+</script></body></html>"""
+
+
+def test_annotate_survives_rewrites_and_handles_nesting_dark_pages_and_keys(env):
+    ctx, site = env["ctx"], env["site"]
+    url = site.base + "/rewrite.html"
+    site.html("/rewrite.html", REWRITE_HTML.replace("{bg}", "#121417").replace("{fg}", "#e8e8e8"))
+    page = ctx.new_page()
+    errors = []
+    page.on("pageerror", lambda e: errors.append(str(e)))
+    page.goto(url)
+    tid = annotate(env, url)
+    bar = page.locator("#rb-annotate-host .bar")
+    for args in (("#r1", "Sheaths form", "#r1", "plasma boundary"), ("#r2", "kinetic Bohm", "#r2", "collisionless"),
+                 ("#r3", "Averages over", "#r3", "field lines"), ("#r3", "fast gyration", "#r3", "fast gyration")):
+        _drag_text(page, *args)
+        expect(bar).to_be_visible()
+        page.keyboard.press("h")  # straight on to the next one, without waiting for the save
+    expect(page.locator("#rb-annotate-host .tab .n")).to_have_text("4")
+    # a dark page: the brighter set of colours (from its background, not the system's setting)
+    names = page.evaluate("[...CSS.highlights.keys()]")
+    assert names and all(n.startswith("rb-dk-hl") for n in names), names
+    # the inner highlight ("fast gyration") is drawn above the outer one, and a click opens the inner one
+    assert page.evaluate("[...(CSS.highlights.get('rb-dk-hl-in') || []), ...(CSS.highlights.get('rb-dk-hl-in-active') || [])].map(String)") == ["fast gyration"]
+    pt = page.evaluate("""() => { const r = [...CSS.highlights.get('rb-dk-hl-in-active')][0].getClientRects()[0];
+      return {x: r.left + r.width / 2, y: r.top + r.height / 2}; }""")
+    page.mouse.click(pt["x"], pt["y"])
+    card = page.locator("#rb-annotate-host .card")
+    expect(card.locator(".q")).to_have_text("fast gyration")
+    page.keyboard.press("Escape")
+
+    # the page rebuilds its text: every highlight is found again in the new nodes
+    page.evaluate("rebuild()")
+    page.wait_for_function("""() => ['rb-dk-hl', 'rb-dk-hl-active', 'rb-dk-hl-in', 'rb-dk-hl-in-active']
+      .flatMap((n) => [...(CSS.highlights.get(n) || [])]).filter((r) => r.startContainer.isConnected && String(r).trim()).length === 4""")
+    assert iso(env, tid, "window.__rbAnnotate.state().anchored") == 4
+
+    # one word of a long highlight that has a note: "Remove highlight" isn't offered for it; covering it, it asks first
+    frags = api(env, "GET", f"/api/fragments?url={urllib.request.quote(url, safe='')}")["fragments"]
+    long_one = next(f for f in frags if f["quote"].startswith("Averages"))
+    api(env, "PATCH", f"/api/fragments/{long_one['id']}", {"body": "Gyro-averaging."})
+    annotate(env, url, on=False)
+    annotate(env, url)
+    expect(page.locator("#rb-annotate-host .tab .n")).to_have_text("4")
+    _drag_text(page, "#r3", "dimension", "#r3", "dimension")
+    expect(bar).to_be_visible()
+    expect(bar.get_by_role("button", name="Remove highlight")).to_be_hidden()
+    page.keyboard.press("Escape")
+    _drag_text(page, "#r3", "Averages over", "#r3", "remove a dimension")
+    bar.get_by_role("button", name="Remove highlight").click()
+    toast = page.locator("#rb-annotate-host .toast")
+    expect(toast).to_contain_text("with a note")
+    toast.get_by_role("button", name="Cancel").click()
+    assert len(api(env, "GET", f"/api/fragments?url={urllib.request.quote(url, safe='')}")["fragments"]) == 4
+
+    # keyboard: Enter on an item of the list opens its card (focus on its first action), nothing else
+    page.locator("#rb-annotate-host .tab").click()
+    item = page.locator("#rb-annotate-host .items .it").first
+    item.focus()
+    page.keyboard.press("Enter")
+    expect(card).to_be_visible()
+    expect(page.locator("#rb-annotate-host .note")).to_be_hidden()
+    expect(card.get_by_role("button", name=re.compile("note$"))).to_be_focused()
+    page.keyboard.press("Escape")
+
+    # the page rewrites a highlighted passage after its first words: shown as not found, not drawn on other text
+    site.html("/rewrite.html", REWRITE_HTML.replace("{bg}", "#fff").replace("{fg}", "#111").replace(
+        "at every plasma boundary", "wherever a plasma meets a wall that soaks up its electrons"))
+    page.reload()
+    annotate(env, url)
+    page.wait_for_function("(CSS.highlights.get('rb-hl')?.size || 0) + (CSS.highlights.get('rb-hl-in')?.size || 0) === 3")
+    drawn = page.evaluate("['rb-hl', 'rb-hl-in'].flatMap((n) => [...(CSS.highlights.get(n) || [])]).map(String)")
+    assert not any(t.startswith("Sheaths form") for t in drawn), drawn
+    page.locator("#rb-annotate-host .tab").click()
+    expect(page.locator("#rb-annotate-host .items .miss")).to_have_count(1)
+    assert not errors, errors
+    page.close()

@@ -25,6 +25,12 @@ CASES = [
     (r"x_{max}", "x_max"),
     (r"\frac{a}{b}", "a/b"),
     (r"\frac{a+b}{2}", "(a+b)/2"),
+    # a fraction followed by another factor is bracketed and joined with "·" (it read as one long division)
+    (r"\frac{N_j}{N_0}\,\frac{d\sigma_{\rm el}}{d\Omega}(\theta)", "(Nⱼ/N₀) · dσₑₗ/dΩ(θ)"),
+    (r"\frac{1}{2} m v^2", "(1/2) · m v²"),
+    (r"\frac{d\sigma_j}{d\Omega}(\theta) = \frac{N_j}{N_0}", "dσⱼ/dΩ(θ) = Nⱼ/N₀"),
+    (r"\frac{a}{b} + c", "a/b + c"),
+    (r"\frac{a}{b}\le 1", "a/b ≤ 1"),
     (r"\sqrt{x}", "√x"),
     (r"\sqrt{x+1}", "√(x+1)"),
     (r"\sqrt[3]{x}", "∛x"),
@@ -114,7 +120,7 @@ def test_markdown_copies_as_readable_text():
         f"process.stdout.write(window.RBCopyText.fromMarkdown({json.dumps(md)}))")
     assert out.splitlines()[0] == "Step B: ratio to the elastic peak"
     assert "The ratio of each peak to the elastic one, at θ:" in out
-    assert "dσⱼ/dΩ = Nⱼ/N₀" in out
+    assert "dσⱼ/dΩ = (Nⱼ/N₀) · dσₑₗ/dΩ" in out  # the two fractions apart (one long division before)
     assert "• Elastic DCS = 5 × 10⁻¹⁷ cm²/sr" in out
     assert "• See Khakoo and code_x" in out
     assert "Level\tEⱼ (eV)" in out and "6s[3/2]₂\t8.315" in out

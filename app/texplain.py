@@ -76,6 +76,24 @@ def _arg(s: str, i: int) -> tuple[str, int]:
     return (s[i] if i < len(s) else ""), i + 1
 
 
+_OPS = re.compile(r"[×·±∓≤≥≠≈→⇒⇔=<>+−∼≡∝⟨⟩|,;:]")
+
+
+def _factor_next(rest: str) -> bool:
+    """What comes next starts another factor (a letter, a digit, a symbol, another fraction), not an operator, a
+    relation, a bracket or the end."""
+    if re.match(r"[A-Za-z0-9]", rest):
+        return True
+    m = re.match(r"\\([A-Za-z]+)", rest)
+    if not m:
+        return False
+    n = m.group(1)
+    if n in NOTHING or n in ("begin", "end"):
+        return False
+    v = SYM.get(n)
+    return not (v and _OPS.search(v))
+
+
 def _simple(t: str) -> bool:
     return bool(t) and not re.search(r"[\s+−\-*/=,·×±∓<>≤≥≈]", t)
 
@@ -131,7 +149,14 @@ def math(src: str) -> str:
                 a, i = _arg(s, i)
                 b, i = _arg(s, i)
                 x, y = math(a), math(b)
-                out += (x if _simple(x) else f"({x})") + "/" + (y if _simple(y) else f"({y})")
+                f = (x if _simple(x) else f"({x})") + "/" + (y if _simple(y) else f"({y})")
+                # a fraction followed by another factor ("N_j/N_0 dσ/dΩ") read as one long division: bracketed, "·"
+                gap = re.match(r"(?:\s|~|\\[,;:! ]|\\q?quad\b)*", s[i:]).group(0)
+                if _factor_next(s[i + len(gap):]):
+                    out += f"({f})·"
+                    i += len(gap)
+                else:
+                    out += f
             elif name == "sqrt":
                 idx = ""
                 o = re.match(r"\s*\[([^\]]*)\]", s[i:])

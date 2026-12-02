@@ -1,0 +1,92 @@
+"""Open viewer tabs (app/viewers.py): a citation reuses the tab already showing the paper."""
+from app import viewers
+
+
+class Clock:
+    def __init__(self):
+        self.t = 1000.0
+
+    def __call__(self):
+        return self.t
+
+
+def test_open_papers_and_the_tab_you_used_last():
+    c = Clock()
+    r = viewers.Registry(clock=c, stale_after=25)
+    r.hello("tabaaaaaa1", "khakoo-1996")
+    c.t += 1
+    r.hello("tabbbbbbb2", "khakoo-1996", focused=True)
+    c.t += 1
+    r.hello("tabccccccc3", "chiu-2006")
+    assert r.papers() == {"khakoo-1996": 2, "chiu-2006": 1}
+    assert r.tab_for("khakoo-1996") == "tabbbbbbb2"  # focused most recently
+    c.t += 1
+    r.hello("tabaaaaaa1", "khakoo-1996", focused=True)
+    assert r.tab_for("khakoo-1996") == "tabaaaaaa1"
+    assert r.tab_for("nope") is None
+
+
+def test_closed_and_silent_tabs_are_forgotten():
+    c = Clock()
+    r = viewers.Registry(clock=c, stale_after=25)
+    r.hello("tabaaaaaa1", "a")
+    r.hello("tabbbbbbb2", "b")
+    r.bye("tabaaaaaa1")
+    assert r.papers() == {"b": 1}
+    c.t += 30  # no hello for 30 s: a crashed tab or a sleeping laptop
+    assert r.papers() == {} and r.tab_for("b") is None
+
+
+def test_a_tab_that_moves_to_another_paper_counts_once():
+    r = viewers.Registry(clock=Clock())
+    r.hello("tabaaaaaa1", "a")
+    r.hello("tabaaaaaa1", "b")
+    assert r.papers() == {"b": 1}
+
+
+def test_the_endpoints(monkeypatch):
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    events = []
+    monkeypatch.setattr(viewers, "registry", viewers.Registry())
+    app = FastAPI()
+    viewers.install(app, publish=events.append)
+    c = TestClient(app)
+    assert c.post("/api/viewers/goto", json={"paper": "p1", "hash": "page=3"}).json() == {"reused": False}
+    c.post("/api/viewers/hello", json={"tab": "tab123456", "paper": "p1", "focused": True})
+    c.post("/api/viewers/hello", json={"tab": "bad tab!", "paper": "p1"})  # ignored
+    c.post("/api/viewers/hello", json={"tab": "tab999999", "paper": "../etc"})  # ignored
+    assert c.get("/api/viewers").json() == {"papers": {"p1": 1}}
+    # the tab confirms (here before the goto, as a viewer in the same browser can): reused
+    c.post("/api/viewers/went", json={"tab": "tab123456", "n": "abc123"})
+    r = c.post("/api/viewers/goto", json={"paper": "p1", "hash": "#page=3&hl=the%20sheath", "n": "abc123"}).json()
+    assert r == {"reused": True, "tab": "tab123456"}
+    assert events[-1] == {"type": "viewer-goto", "tab": "tab123456", "paper": "p1", "hash": "page=3&hl=the%20sheath", "n": "abc123"}
+    c.post("/api/viewers/goto", json={"paper": "p1", "hash": "page=1\"><script>"})  # no nonce: no wait
+    assert events[-1]["hash"] == "" and events[-1]["n"] == ""  # nothing odd passes through
+    c.post("/api/viewers/select", json={"paper": "p2"})
+    assert events[-1] == {"type": "viewer-select", "paper": "p2"}
+    c.post("/api/viewers/bye", json={"tab": "tab123456"})
+    assert c.get("/api/viewers").json() == {"papers": {}}
+
+
+def test_a_tab_that_never_confirms_is_forgotten(monkeypatch):
+    """A browser that quit without saying goodbye: the citation must open a fresh tab, not vanish."""
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    monkeypatch.setattr(viewers, "registry", viewers.Registry())
+    monkeypatch.setattr(viewers, "CONFIRM_WITHIN", 0.3)
+    app = FastAPI()
+    viewers.install(app, publish=lambda e: None)
+    c = TestClient(app)
+    c.post("/api/viewers/hello", json={"tab": "ghost12345", "paper": "p1"})
+    assert c.post("/api/viewers/goto", json={"paper": "p1", "hash": "page=2", "n": "n1"}).json() == {"reused": False}
+    assert c.get("/api/viewers").json() == {"papers": {}}
+
+
+def test_a_confirmation_while_waiting():
+    import threading
+    r = viewers.Registry()
+    ev = r.expect("n2")
+    threading.Timer(0.05, lambda: r.went("n2")).start()
+    assert ev.wait(2)

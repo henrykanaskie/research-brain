@@ -393,14 +393,18 @@ def ask_images(instruction: str, images: list[tuple[str, str]], system: str = ""
 
 
 def ask_images_stream(instruction: str, images: list[tuple[str, str]], system: str = "", model: str | None = None,
-                      heartbeat: float | None = None):
+                      heartbeat: float | None = None, tools: list[str] | None = None):
     """ask_images(), streamed: yields the answer's text as it arrives ("" every `heartbeat` seconds of silence).
     The same lockdown and init-event guard; images ([(media type, base64)]) and the text go as one user message
-    on stdin (stream-json). Used by the chat when you attach images. Raises ClaudeError."""
+    on stdin (stream-json). Used by the chat when you attach images. With `tools` (web search in General chats),
+    exactly those built-in tools from WEB_TOOLS, pre-approved, as in ask_stream; the init guard checks the
+    session has nothing else. Raises ClaudeError."""
+    allowed = [t for t in (tools or []) if t in WEB_TOOLS]
     if os.environ.get("RB_FAKE_CLAUDE"):
         n = len(images)
         text = (f"**(fake Claude)** saw {n} image{'s' if n != 1 else ''}"
-                f" ({', '.join(mt for mt, _ in images)}). Prompt was {len(instruction)} characters.")
+                f" ({', '.join(mt for mt, _ in images)}). Prompt was {len(instruction)} characters."
+                + (f" Web tools: {', '.join(allowed)}." if allowed else ""))
         step = max(1, len(text) // 4)
         for i in range(0, len(text), step):
             time.sleep(float(os.environ.get("RB_FAKE_STREAM_DELAY", "0.02")))
@@ -409,9 +413,10 @@ def ask_images_stream(instruction: str, images: list[tuple[str, str]], system: s
     path = find_claude()
     if not path:
         raise ClaudeError(status()["detail"])
+    tool_flags = (["--tools", ",".join(allowed), "--allowedTools", *allowed] if allowed else ["--tools", ""])
     cmd = [path, "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
            "--include-partial-messages",
-           "--tools", "", "--disallowedTools", "mcp__*", *DYNAMIC_DENY, "--strict-mcp-config", *NO_DYNAMIC,
+           *tool_flags, "--disallowedTools", "mcp__*", *DYNAMIC_DENY, "--strict-mcp-config", *NO_DYNAMIC,
            "--permission-mode", "dontAsk", "--no-session-persistence", "--disable-slash-commands",
            "--setting-sources", ""]
     if model or MODEL:
@@ -421,7 +426,7 @@ def ask_images_stream(instruction: str, images: list[tuple[str, str]], system: s
     content = [{"type": "image", "source": {"type": "base64", "media_type": mt, "data": data}} for mt, data in images]
     content.append({"type": "text", "text": instruction})
     stdin = json.dumps({"type": "user", "message": {"role": "user", "content": content}}) + "\n"
-    state: dict = {}
+    state: dict = {"allowed": frozenset(allowed)} if allowed else {}
     got_text = False
     with _sema:
         for piece in _run_stream(cmd, stdin, _env(), state, heartbeat):

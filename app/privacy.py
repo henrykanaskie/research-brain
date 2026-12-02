@@ -512,6 +512,23 @@ def _rebuild(key) -> None:
     for i, n in by_id.items():
         if i not in private and n.get("type") != "fragment":
             titles.pop(_title_key(n.get("title") or ""), None)
+    # ...and its words aren't either: a thesis and its journal version (or a preprint and the paper) share a title,
+    # and the shareable one is named in every library chat's paper list. Its title's shingles matched the private
+    # one's, so every library and region question was refused. Text that is also a shareable item's title or
+    # author list is public, so it doesn't count as a copy of the private item.
+    if shingles:
+        public: set[int] = set()
+        for i, n in by_id.items():
+            if i in private or n.get("type") == "fragment":
+                continue
+            au = n.get("authors")
+            au = " ".join(str(a) for a in au) if isinstance(au, list) else str(au or "")
+            for part in (n.get("title") or "", au):
+                ws = words(part)
+                if len(ws) >= SHINGLE:
+                    public.update(_shingle_hashes(ws, False))
+        if public:
+            shingles = {h: o for h, o in shingles.items() if h not in public}
     _index = {"key": key, "cheap": _cheap_key(), "private": frozenset(private), "shingles": shingles,
               "bare": frozenset(bare), "titles": titles, "all_ids": frozenset(by_id), "by_id": by_id,
               "types": {str(n.get("type") or "note") for n in by_id.values()}, "failed": failed}

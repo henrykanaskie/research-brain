@@ -385,10 +385,32 @@ def normalize(src) -> tuple[dict, list[str]]:
         outline["type"] = typ
     if data.get("as_is") is True:  # made from a figure or table already in the chat: no title or closing slide added
         outline["as_is"] = True
+    refs = figures_from(data.get("figures_from"))
+    if refs:  # the chat's own figures these slides show (app/slides_convert.py): drawn from their answers, not copied
+        outline["figures_from"] = refs
     lk = data.get("look") or rs.get("look")  # this deck's style (Style under it, static/looks.js): app/looks.py
     if isinstance(lk, str) and lk in ("presentation", "paper", "minimal", "expressive"):
         outline["look"] = lk
     return outline, warnings
+
+
+def figures_from(raw) -> list:
+    """The figures a deck shows from other answers in the chat ("turn this chart into a slide"): [{"mi": the answer's
+    place in the chat, "k": the figure's place in it, "lang", "src": the block (to find it again, and to draw it if
+    that answer is gone)}]. Figure n of the deck is the n-th; anything malformed is dropped."""
+    out = []
+    for r in raw if isinstance(raw, list) else []:
+        if not isinstance(r, dict) or not isinstance(r.get("src"), str) or not r["src"].strip():
+            continue
+        lang = str(r.get("lang") or "").lower()[:20]
+        try:
+            mi, k = int(r.get("mi", -1)), int(r.get("k", 0))
+        except (TypeError, ValueError):
+            mi, k = -1, 0
+        out.append({"mi": mi, "k": max(0, k), "lang": lang, "src": r["src"][:40000]})
+        if len(out) >= 12:
+            break
+    return out
 
 
 _ASKED_RE = re.compile(r"\b(\d{1,2}|five|six|seven|eight|nine|ten|eleven|twelve|fifteen|twenty)[\s-]*(?:slides?|slide deck|-slide)\b",

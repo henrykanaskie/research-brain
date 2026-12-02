@@ -65,7 +65,8 @@
       any = true;
       const disp = k.classList.contains('katex-display');
       const shown = readable() ? plainOf(tex) : wrap(tex, disp);
-      k.replaceWith(document.createTextNode(disp ? `\n\n${shown}\n\n` : shown));
+      if (disp) { const para = document.createElement('p'); para.textContent = shown; k.replaceWith(para); }  // its own line
+      else k.replaceWith(document.createTextNode(shown));
     }
     if (!any) return null;
     const box = document.createElement('div');
@@ -74,31 +75,71 @@
     const html = box.innerHTML;
     return { text, html };
   }
-  /** Readable text of copied HTML: paragraphs and list items on their own lines. */
+  /** Readable text of copied HTML, the same as Copy under the answer gives (static/copytext.js fromMarkdown):
+   *  paragraphs apart by a blank line, list items on their own lines with "• " (or their number) and no blank line
+   *  between them, nested items indented, table rows as tab-separated cells. */
   function textOf(box) {
     let out = '';
-    const walk = (n) => {
-      if (n.nodeType === 3) { out += n.textContent; return; }
+    const nl = () => { if (out && !out.endsWith('\n')) out += '\n'; };
+    const gap = () => { nl(); if (out && !out.endsWith('\n\n')) out += '\n'; };
+    const walk = (n, depth) => {
+      if (n.nodeType === 3) {
+        const v = n.textContent.replace(/\s*\n\s*/g, ' ');
+        // the white space between list items, table cells or blocks is the source's layout, not text
+        if (!v.trim() && (!out || out.endsWith('\n') || out.endsWith('\t') || /^(UL|OL|TABLE|THEAD|TBODY|TR)$/.test(n.parentElement ? n.parentElement.tagName : ''))) return;
+        out += out.endsWith('\n') || out.endsWith('\t') ? v.replace(/^\s+/, '') : v;
+        return;
+      }
       if (n.nodeType !== 1) return;
-      const tag = n.tagName;
+      const tag = n.tagName, inLi = !!(n.parentElement && n.parentElement.closest('li'));
       if (tag === 'BR') { out += '\n'; return; }
-      const block = /^(P|DIV|LI|H[1-6]|TR|BLOCKQUOTE|PRE|UL|OL|TABLE)$/.test(tag);
-      if (block && out && !out.endsWith('\n')) out += '\n';
-      if (tag === 'LI') out += '- ';
-      for (const c of n.childNodes) walk(c);
+      if (tag === 'LI') {
+        nl();
+        const list = n.parentElement, ordered = list && list.tagName === 'OL';
+        const k = ordered ? [...list.children].indexOf(n) + (parseInt(list.getAttribute('start') || '1', 10) || 1) : 0;
+        out += '  '.repeat(Math.max(0, depth - 1)) + (ordered ? `${k}. ` : '• ');
+        for (const c of n.childNodes) walk(c, depth);
+        nl();
+        return;
+      }
+      if (tag === 'UL' || tag === 'OL') {
+        if (!inLi) gap(); else nl();
+        for (const c of n.childNodes) walk(c, depth + 1);
+        if (!inLi) gap();
+        return;
+      }
+      const para = /^(P|H[1-6]|BLOCKQUOTE|PRE|TABLE)$/.test(tag);
+      if (para && !inLi) gap(); else if (/^(DIV|TR)$/.test(tag) || (para && inLi && out && !out.endsWith(' ') && !out.endsWith('\n'))) {
+        if (tag === 'TR' || tag === 'DIV') nl(); else out += ' ';
+      }
+      for (const c of n.childNodes) walk(c, depth);
       if (tag === 'TD' || tag === 'TH') out += '\t';
-      if (block && !out.endsWith('\n')) out += '\n';
-      if (/^(P|H[1-6]|UL|OL|TABLE|BLOCKQUOTE|PRE)$/.test(tag)) out += '\n';
+      if (tag === 'TR') { out = out.replace(/\t$/, ''); nl(); }
+      if (para && !inLi) gap();
     };
-    walk(box);
-    return out;
+    walk(box, 0);
+    return out.replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n');
+  }
+  /** The selection inside an AI answer as readable text and HTML (no equation in it): the same text as Copy. */
+  function selectionInAnswer(sel = window.getSelection()) {
+    if (!sel || sel.isCollapsed || !sel.rangeCount) return null;
+    const range = sel.getRangeAt(0);
+    const host = (n) => (n && (n.nodeType === 1 ? n : n.parentElement));
+    const ans = '.msg.assistant .md, .am.ai .txt';
+    const a = host(range.startContainer), b = host(range.endContainer);
+    if (!a || !b || !a.closest(ans) || !b.closest(ans)) return null;
+    const box = document.createElement('div');
+    box.appendChild(range.cloneContents());
+    // a selection inside one list item comes without its <li>: plain text, as the browser would give it
+    const text = textOf(box).trim();
+    return text ? { text, html: box.innerHTML } : null;
   }
 
   // ---- Cmd/Ctrl+C (and anything else that copies the page's selection)
   document.addEventListener('copy', (e) => {
     const t = e.target;
     if (t && t.closest && t.closest('textarea, input, [contenteditable="true"]')) return;  // a field copies its own text
-    const got = selectionWithTex();
+    const got = selectionWithTex() || selectionInAnswer();
     if (!got || !e.clipboardData) return;
     e.clipboardData.setData('text/plain', got.text);
     e.clipboardData.setData('text/html', got.html);

@@ -39,7 +39,13 @@ async function init() {
   $("#note").addEventListener("input", () => { grow(); setTimeout(fit, 140); });
   new ResizeObserver(fit).observe(document.getElementById("app"));
   new MutationObserver(fit).observe(document.body, { subtree: true, attributes: true, attributeFilter: ["hidden"] });
+  if (data.edit_id) {  // editing an existing highlight's note (from its card): the text it has now
+    $("#note").value = data.body || "";
+    if (ed && ed.render) ed.render();
+    grow();
+  }
   $("#note").focus();
+  $("#note").setSelectionRange($("#note").value.length, $("#note").value.length);
   fit();
 }
 
@@ -48,9 +54,15 @@ async function save() {
   saving = true;
   const btn = $("#save"); btn.disabled = true; btn.textContent = "Saving";
   $("#err").hidden = true;
-  const body = { ...data, note: $("#note").value.trim() };
-  delete body.paper_title;
-  const r = await send({ type: "rb-api", path: "/api/clip", method: "POST", body });
+  let r;
+  if (data.edit_id) {  // an existing highlight: only its note changes
+    r = await send({ type: "rb-api", path: `/api/fragments/${encodeURIComponent(data.edit_id)}`, method: "PATCH",
+                     body: { body: $("#note").value.trim() } });
+  } else {
+    const body = { ...data, note: $("#note").value.trim() };
+    delete body.paper_title;
+    r = await send({ type: "rb-api", path: "/api/clip", method: "POST", body });
+  }
   if (r && r.ok) { await emit("saved", r.data); return; }
   $("#err").textContent = r ? (r.offline ? r.error : `Couldn't save: ${r.error}`) : "The extension was reloaded. Refresh the page.";
   $("#err").hidden = false;

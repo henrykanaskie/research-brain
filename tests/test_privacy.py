@@ -193,6 +193,23 @@ def test_guard_ids_copied_text_linked_papers_and_stock_phrases(lib):
                    "which is about Hall thrusters.", cloud)
 
 
+def test_a_shareable_paper_with_the_same_title_as_a_private_one_is_not_a_leak(lib):
+    """A thesis and its journal version (or a preprint and the paper) share a title. With one private, naming the
+    shareable one (every library chat's paper list does) was refused as a copy of the private one, so every
+    library and region question failed. The private item's own text still counts."""
+    s, P = lib
+    title = "Fast Optical Emission Spectroscopy for Studying Plasma Behavior in Hall Thrusters"
+    s.create({"type": "paper", "title": title, "authors": ["Mary Konopliv"], "year": 2022, "private": False})
+    s.create({"type": "paper", "title": title, "authors": ["Mary Konopliv"], "year": 2024, "private": True,
+              "abstract": IDEA})
+    P.refresh()
+    cloud = FakeBackend()
+    P.guard_prompt(f"LIBRARY: Konopliv 2022: {title}\nKonopliv 2022: {title} (thesis)", cloud)
+    with pytest.raises(P.PrivacyError):
+        P.guard_prompt("Context: " + IDEA, cloud)
+
+
+@pytest.mark.timing  # measures speed: runs alone, after the parallel tests (scripts/run_tests.py)
 def test_guard_speed_2000_private_items(lib):
     """With 2000 private notes the fingerprints build in under 30 s and a 50k-character prompt is checked in
     under 20 ms."""

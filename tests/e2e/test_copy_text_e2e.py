@@ -94,7 +94,7 @@ def test_copy_gives_readable_text_and_the_menu_offers_markdown_and_word(srv, eng
         b.close()
     assert "$" not in plain and "\\" not in plain, plain
     assert "σⱼ" in plain and "10⁻¹⁷" in plain and "cm²/sr" in plain and "E₀ = 20" in plain, plain
-    assert "dσⱼ/dΩ(θ) = Nⱼ/N₀" in plain, plain  # the display equation, on its own line
+    assert "dσⱼ/dΩ(θ) = (Nⱼ/N₀) · dσₑₗ/dΩ(θ)" in plain, plain  # the display equation, the fractions apart
     assert plain.startswith("Ratio to the elastic peak") and "• Elastic DCS" in plain and "Level\tEⱼ (eV)" in plain, plain
     assert "σⱼ" in html and "<math" not in html and "$" not in html, html[:400]
     assert "$d\\sigma_j/d\\Omega$" in md and "$$" in md
@@ -118,6 +118,9 @@ def test_selecting_part_of_an_answer_copies_readable_text(srv, engine):
         page.evaluate("window.RBCopyText.setMode('readable')")
         b.close()
     assert "σⱼ" in sel and "10⁻¹⁷" in sel and "$" not in sel and "\\" not in sel, sel
+    # the same list text as Copy under the answer: "• " items with no blank line between them
+    assert "\n• Elastic DCS" in sel and "20 eV\n• Result" in sel, sel
+    assert not any(line.startswith("- ") for line in sel.splitlines()), sel
     assert "$d\\sigma_j/d\\Omega$" in latex, latex
     assert not errors, errors
 
@@ -137,6 +140,30 @@ def test_the_hover_bar_copies_an_equation_as_text(srv, engine):
         mode = page.evaluate("window.RBCopyText.mode()")
         page.select_option("#ls-copy-math", "readable")
         b.close()
-    assert got.startswith("dσⱼ/dΩ(θ) = Nⱼ/N₀"), got
+    assert got.startswith("dσⱼ/dΩ(θ) = (Nⱼ/N₀) · dσₑₗ/dΩ(θ)"), got
     assert mode == "latex"
+    assert not errors, errors
+
+
+@pytest.mark.parametrize("engine", ENGINES)
+def test_selecting_an_answer_without_equations_copies_like_the_copy_button(srv, engine):
+    plain_answer = ("Three checks before the talk:\n\n- Which energies were measured\n- The analyser resolution\n"
+                    "- How the cross sections were normalised\n\n1. Read the methods\n2. Check the tables\n\nThen compare.")
+    with sync_playwright() as pw:
+        b, page, errors = _open(pw, engine, srv)
+        page.evaluate("(a) => { window.__rb.S.chat = [{ role: 'user', content: 'What should I check?' }, { role: 'assistant', content: a }];"
+                      " window.__rb.renderChat(); }", plain_answer)
+        assert _wait(page, "document.querySelectorAll('#chat-log .msg.assistant li').length >= 5")
+        msg = page.locator("#chat-log .msg.assistant").last
+        msg.locator(".msg-copy").click()
+        assert _wait(page, "!!window.__clip['text/plain']")
+        button = page.evaluate("window.__clip['text/plain']")
+        page.evaluate("""() => { window.__clip = {}; const body = [...document.querySelectorAll('#chat-log .msg.assistant .msg-body')].pop();
+          const r = document.createRange(); r.selectNodeContents(body.querySelector('.md') || body);
+          const s = window.getSelection(); s.removeAllRanges(); s.addRange(r); document.execCommand('copy'); }""")
+        assert _wait(page, "!!window.__clip['text/plain']")
+        sel = page.evaluate("window.__clip['text/plain']")
+        b.close()
+    assert sel.strip() == button.strip(), (sel, button)
+    assert "• Which energies were measured\n• The analyser resolution" in sel and "1. Read the methods\n2. Check the tables" in sel, sel
     assert not errors, errors

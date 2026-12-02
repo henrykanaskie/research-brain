@@ -16,6 +16,15 @@ import pytest
 from rb_testserver import run_server
 
 TIMEOUT = 15_000  # ms, the default wait for every Playwright action (test_e2e.TIMEOUT is the same)
+if os.environ.get("PYTEST_XDIST_WORKER"):
+    # tests running in parallel (scripts/run_tests.py): every page loads and draws more slowly, so the waits are
+    # longer; they still end the moment the condition holds. The default for expect() is 5 s otherwise.
+    TIMEOUT = 30_000
+    try:
+        from playwright.sync_api import expect as _expect
+        _expect.set_options(timeout=15_000)
+    except ImportError:  # pragma: no cover
+        pass
 
 
 @pytest.fixture(scope="module")

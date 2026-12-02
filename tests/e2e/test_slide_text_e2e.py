@@ -93,6 +93,30 @@ def test_turn_this_chart_into_a_slide_needs_no_ai(engine, server):
     # kept with the conversation
     kept = page.evaluate("fetch('/api/chats/' + encodeURIComponent(window.__rb.chatKey())).then((r) => r.json())")
     assert any("```slides" in (m.get("content") or "") for m in kept["messages"])
+    # the new answer is just the deck: the chart isn't drawn a second time, the deck points at the one above
+    assert page.locator("#chat-log .msg.assistant").last.locator(".md-visual-chart").count() == 0
+    assert page.locator("#chat-log .md-visual-chart").count() == 1
+    assert "```chart" not in page.evaluate("window.__rb.S.chat[window.__rb.S.chat.length - 1].content")
+    assert outline["figures_from"][0]["mi"] == 1 and outline["figures_from"][0]["k"] == 0
+    # the .pptx gets the chart as a picture, from the answer above
+    sent = []
+    page.on("request", lambda r: sent.append(r.post_data_json) if r.url.endswith("/api/slides/export") and r.method == "POST" else None)
+    with page.expect_download():
+        box.locator("button", has_text="Download").first.click()
+    assert sent and (sent[-1].get("figures") or {}).get("1", "").startswith("data:image/png"), [list((x or {}).get("figures", {})) for x in sent]
+    # drawn again from the saved chat (a reload, or Past chats): still that chart, still only once
+    page.evaluate("""async () => { const rb = window.__rb; const c = await (await fetch('/api/chats/' +
+      encodeURIComponent(rb.chatKey()))).json(); rb.S.chat = c.messages; rb.renderChat(); }""")
+    box = page.locator("#chat-log .msg.assistant").last.locator(".md-visual-slides")
+    expect(box.locator(".sl-th .sl-slide img").first).to_be_visible(timeout=20000)
+    assert page.locator("#chat-log .md-visual-chart").count() == 1
+    # the answer it came from is gone: the deck draws its own copy, out of the way under it
+    page.evaluate("""() => { const rb = window.__rb; rb.S.chat[1] = { role: 'assistant', content: 'Removed.' };
+      rb.renderChat(); }""")
+    box = page.locator("#chat-log .msg.assistant").last.locator(".md-visual-slides")
+    expect(box.locator("details.sl-src-figs")).to_have_count(1, timeout=20000)
+    expect(box.locator(".sl-th .sl-slide img").first).to_be_visible(timeout=20000)
+    assert not asked, asked
     ctx.close()
 
 

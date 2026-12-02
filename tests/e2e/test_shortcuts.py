@@ -391,7 +391,7 @@ def test_viewer_side_panel_keys_ask_tab_focus_directions_and_writing_help(ctx, s
     assert sent and sent[0]["paper"] == nid and sent[0]["page"] == 1 and "Bohm criterion" in sent[0]["selection"]
     expect(v.locator("#askCtx")).to_contain_text("Reading page 1")  # the selection was used once, then cleared
     v.locator("#askLog .cite[data-page='2']").click()
-    v.wait_for_function("document.querySelector('#pageIn').value === '2'")
+    v.wait_for_function("document.querySelector('#pageIn').value === '2'", timeout=60_000)  # a busy machine: the viewer redraws slowly
     page.locator('[data-act="ask-paper"]').click()
     page.wait_for_function("window.__rb.S.chatPaper && window.__rb.S.chat.length === 2")
     expect(page.locator("#chat-log .msg-sel")).to_contain_text("Bohm criterion")
@@ -437,9 +437,9 @@ def test_viewer_side_panel_keys_ask_tab_focus_directions_and_writing_help(ctx, s
     v.locator("#focusText").fill("Bohm criterion sheath edge")
     v.locator("#focusGo").click()
     expect(v.locator(".fo-item").first).to_be_visible(timeout=20_000)
-    expect(v.locator(".textLayer span.rb-focus").first).to_be_attached(timeout=20_000)
+    expect(v.locator(".textLayer mark.rb-focus").first).to_be_attached(timeout=20_000)
     v.locator("#focusClear").click()
-    assert v.locator(".textLayer span.rb-focus").count() == 0
+    assert v.locator(".textLayer mark.rb-focus").count() == 0
     v.close()
     # topic directions: the preview lists what goes, nothing is sent until you press Send
     api(server, "PUT", f"/api/notes/{nid}", {"summary": "Sheath physics and the Bohm criterion."})

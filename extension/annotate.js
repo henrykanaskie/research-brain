@@ -136,6 +136,19 @@
     while (i !== -1 && out.length < max) { out.push(i); i = hay.indexOf(needle, i + 1); }
     return out;
   }
+  // How alike two passages are (Dice coefficient of their character pairs, 0 to 1). A fuzzy match must still
+  // read like the passage that was highlighted, or it is shown as not found rather than drawn on other text.
+  function similarity(a, b) {
+    a = a.toLowerCase().replace(/\s+/g, " "); b = b.toLowerCase().replace(/\s+/g, " ");
+    if (a === b) return 1;
+    if (a.length < 2 || b.length < 2) return 0;
+    const pairs = new Map();
+    for (let i = 0; i < a.length - 1; i++) { const k = a.slice(i, i + 2); pairs.set(k, (pairs.get(k) || 0) + 1); }
+    let hit = 0;
+    for (let i = 0; i < b.length - 1; i++) { const k = b.slice(i, i + 2), n = pairs.get(k); if (n) { hit++; pairs.set(k, n - 1); } }
+    return (2 * hit) / (a.length + b.length - 2);
+  }
+  const FUZZY_MIN = 0.8;
   // Best [start, end) for a selector in the index, or null.
   function locate(ix, sel) {
     const exact = norm(sel.exact).trim();
@@ -169,7 +182,8 @@
         const t = hay.indexOf(tail, s + k);
         if (t !== -1 && t + k <= lim && t + k - s >= ex.length * 0.7) cands.push([s, t + k]);
       }
-      if (cands.length) return best(cands);
+      const alike = (cs) => cs.filter(([s, e]) => similarity(ix.text.slice(s, e), exact) >= FUZZY_MIN);
+      if (alike(cands).length) return best(alike(cands));
       // only one end of the passage survived: find the other boundary from the stored context
       // (the start of the suffix after the head, or the end of the prefix before the tail)
       const lo = (n) => (ix.lower ? n.toLowerCase() : n);
@@ -184,20 +198,21 @@
         const p0 = hay.lastIndexOf(preK, end - Math.floor(ex.length * 0.6));
         if (p0 !== -1 && p0 >= from) { let st = p0 + preK.length; while (st < end && hay[st] === " ") st++; cands.push([st, end]); }
       }
-      if (cands.length) return best(cands);
-      // last resort: keep the whole length from the surviving end if the prefix/suffix agree
-      for (const s of allIndexes(hay, head, 50)) if (pre && commonSuffix(ix.text.slice(Math.max(0, s - pre.length), s), pre) >= Math.min(8, pre.length)) cands.push([s, Math.min(hay.length, s + ex.length)]);
-      for (const t of allIndexes(hay, tail, 50)) if (suf && commonPrefix(ix.text.slice(t + k, t + k + suf.length), suf) >= Math.min(8, suf.length)) cands.push([Math.max(0, t + k - ex.length), t + k]);
-      if (cands.length) return best(cands);
+      if (alike(cands).length) return best(alike(cands));
     }
     return null;
   }
 
+  // A range still drawn on the page: not emptied, and its ends still in the document. MathJax, React and other
+  // scripts that rewrite the text detach or collapse the nodes a range was made on.
+  function liveRange(r) {
+    return !!(r && !r.collapsed && r.startContainer.isConnected && r.endContainer.isConnected && r.toString().trim());
+  }
   function anchorAll() {
     const ix = buildIndex();
     let missing = 0;
     for (const f of S.frags) {
-      if (S.ranges.has(f.id) && !S.ranges.get(f.id).collapsed && document.contains(S.ranges.get(f.id).startContainer)) continue;
+      if (liveRange(S.ranges.get(f.id))) continue;
       const sel = f.selector || (f.quote ? { exact: f.quote, prefix: "", suffix: "" } : null);
       const loc = sel && locate(ix, sel);
       const r = loc && rangeFromIndex(ix, loc[0], loc[1]);
@@ -210,15 +225,45 @@
 
   /* ── painting (CSS Custom Highlight API; styles injected by background.js) ── */
   const HL = typeof Highlight === "function" && CSS.highlights;
+  const COLORS = ["", "yellow", "green", "blue", "purple"];  // "" = the default red
+  const COLOR_NAMES = { "": "Red", yellow: "Yellow", green: "Green", blue: "Blue", purple: "Purple" };
+  // rb-hl[-colour][-in][-active]: "-in" is a highlight inside another one, drawn above it (higher priority)
+  // The page's own background (not the system's dark mode): a dark site gets the brighter colours (rb-dk-hl...)
+  function darkPage() {
+    for (const el of [document.body, document.documentElement]) {
+      if (!el) continue;
+      const m = getComputedStyle(el).backgroundColor.match(/rgba?\(([\d.]+),\s*([\d.]+),\s*([\d.]+)(?:,\s*([\d.]+))?/);
+      if (!m || (m[4] !== undefined && +m[4] < 0.5)) continue;
+      const [r, g, b] = [m[1], m[2], m[3]].map((v) => { v = v / 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; });
+      return 0.2126 * r + 0.7152 * g + 0.0722 * b < 0.18;
+    }
+    return false;
+  }
+  const hlBase = () => (darkPage() ? "rb-dk-hl" : "rb-hl");
+  const hlName = (c, active, inner, base = "rb-hl") => base + (c ? `-${c}` : "") + (inner ? "-in" : "") + (active ? "-active" : "");
+  const ALL_NAMES = ["rb-hl", "rb-dk-hl"].flatMap((base) => COLORS.flatMap((c) => [false, true].flatMap((a) => [false, true].map((i) => hlName(c, a, i, base)))));
+  const inside = (r, o) => { try { return r !== o && o.compareBoundaryPoints(Range.START_TO_START, r) <= 0 && o.compareBoundaryPoints(Range.END_TO_END, r) >= 0; } catch { return false; } };
   function paint() {
     if (!HL) return;
-    const main = [], active = [];
-    for (const [id, r] of S.ranges) (id === S.activeId ? active : main).push(r);
-    if (S.note && S.note.range) active.push(S.note.range);
-    CSS.highlights.set("rb-hl", new Highlight(...main));
-    CSS.highlights.set("rb-hl-active", new Highlight(...active));
+    const groups = Object.fromEntries(ALL_NAMES.map((n) => [n, []]));
+    const base = hlBase();
+    const live = [...S.ranges].filter(([, r]) => liveRange(r));
+    for (const [id, r] of live) {
+      const f = S.frags.find((x) => x.id === id);
+      const c = f && COLORS.includes(f.color || "") ? f.color || "" : "";
+      const inner = live.some(([oid, o]) => oid !== id && inside(r, o) && o.toString().length > r.toString().length);
+      groups[hlName(c, id === S.activeId, inner, base)].push(r);
+    }
+    if (S.note && S.note.range) groups[hlName("", true, false, base)].push(S.note.range);
+    if (S.pending) groups[hlName("", true, false, base)].push(S.pending);  // being saved
+    for (const [name, rs] of Object.entries(groups)) {
+      if (!rs.length) { CSS.highlights.delete(name); continue; }
+      const h = new Highlight(...rs);
+      h.priority = (name.includes("-in") ? 2 : 0) + (name.endsWith("-active") ? 1 : 0);
+      CSS.highlights.set(name, h);
+    }
   }
-  function unpaint() { if (HL) { CSS.highlights.delete("rb-hl"); CSS.highlights.delete("rb-hl-active"); } }
+  function unpaint() { if (HL) for (const n of ALL_NAMES) CSS.highlights.delete(n); }
 
   /* ── UI (in a shadow root so the page's CSS can't touch it, and ours can't touch the page) ── */
   let host, root, bar, card, side, toast, noteWrap;
@@ -279,6 +324,16 @@ button{font:inherit;color:inherit}
 .foot{padding:8px 16px 10px;border-top:1px solid var(--rule);color:var(--ink-2);font-size:11.5px;line-height:1.5}
 .foot kbd{font:500 11px var(--sans);border:1px solid var(--rule);border-radius:3px;padding:0 4px}
 .toast{position:fixed;z-index:2147483647;left:50%;bottom:22px;transform:translateX(-50%);background:var(--ink);color:var(--sheet);padding:7px 14px;border-radius:3px;font:13px var(--sans);opacity:0;transition:opacity .15s;pointer-events:none;max-width:calc(100vw - 32px)}
+.toast.act{pointer-events:auto;display:flex;gap:14px;align-items:center}
+.toast.act button{all:unset;cursor:pointer;font-weight:600;text-decoration:underline;text-underline-offset:2px}
+.sw{display:inline-flex;gap:6px;align-items:center}
+.sw button{all:unset;cursor:pointer;width:14px;height:14px;border-radius:50%;box-sizing:border-box;border:1px solid rgba(127,127,127,.35)}
+.sw button[aria-pressed="true"]{box-shadow:0 0 0 2px var(--sheet),0 0 0 3px var(--ink)}
+.sw button:focus-visible{outline:2px solid var(--ink);outline-offset:2px}
+.sw .c-{background:#B23A33} .sw .c-yellow{background:#E2B714} .sw .c-green{background:#2F8C46} .sw .c-blue{background:#2F64BE} .sw .c-purple{background:#7850B4}
+.card .q.c-yellow,.it .q.c-yellow{border-left-color:#C9A200} .card .q.c-green,.it .q.c-green{border-left-color:#2F8C46}
+.card .q.c-blue,.it .q.c-blue{border-left-color:#2F64BE} .card .q.c-purple,.it .q.c-purple{border-left-color:#7850B4}
+.lnk.del:hover{color:var(--red)}
 .toast.show{opacity:1}
 .toast.err{background:var(--red);color:#fff}
 @media (prefers-reduced-motion: reduce){.toast{transition:none}}
@@ -297,6 +352,7 @@ button{font:inherit;color:inherit}
   <div class="bar" role="toolbar" aria-label="research_brain" hidden>
     <button type="button" data-act="hl" title="Highlight (H)">Highlight <kbd>H</kbd></button>
     <button type="button" data-act="note" title="Highlight and write a note (N)">Highlight + note <kbd>N</kbd></button>
+    <button type="button" data-act="unhl" title="Remove the highlights in the selection" hidden>Remove highlight</button>
   </div>
   <div class="card" role="dialog" aria-label="Highlight" hidden></div>
   <div class="note" hidden></div>
@@ -316,7 +372,9 @@ button{font:inherit;color:inherit}
     bar.addEventListener("mousedown", (e) => e.preventDefault()); // keep the page selection
     bar.addEventListener("click", (e) => {
       const b = e.target.closest("button"); if (!b) return;
-      if (b.dataset.act === "hl") highlightOnly(); else openNote();
+      if (b.dataset.act === "hl") highlightOnly();
+      else if (b.dataset.act === "unhl") removeSelected();
+      else openNote();
     });
     side.querySelector(".tab").addEventListener("click", () => setSide(!S.sideOpen));
     side.querySelector(".items").addEventListener("click", (e) => {
@@ -325,19 +383,27 @@ button{font:inherit;color:inherit}
       const a = e.target.closest("[data-act]");
       if (a && a.dataset.act === "cite") { copyCitation(f); return; }
       if (a && a.dataset.act === "open") { openInApp(f); return; }
-      focusFrag(f, true);
+      if (a && a.dataset.act === "del") { deleteFrags([f]); return; }
+      focusFrag(f, true, true);
     });
     card.addEventListener("click", (e) => {
       const a = e.target.closest("[data-act]"); if (!a) return;
       const f = S.frags.find((x) => x.id === card.dataset.id);
-      if (a.dataset.act === "close") hideCard();
-      else if (f && a.dataset.act === "cite") copyCitation(f);
-      else if (f && a.dataset.act === "open") openInApp(f);
+      const act = a.dataset.act;
+      if (act === "close") hideCard();
+      else if (!f) return;
+      else if (act === "cite") copyCitation(f);
+      else if (act === "copy") copyQuote(f);
+      else if (act === "open") openInApp(f);
+      else if (act === "color") setColor(f, a.dataset.color || "");
+      else if (act === "edit") editNote(f);
+      else if (act === "del") deleteFrags([f]);
     });
+
     try { chrome.storage.local.get("rb_side_open", (o) => { if (o && o.rb_side_open) setSide(true, false); }); } catch { }
   }
   function say(msg, err = false) {
-    toast.textContent = msg; toast.className = "toast show" + (err ? " err" : "");
+    toast.textContent = msg; toast.className = "toast show" + (err ? " err" : "");  // (also clears an Undo button)
     clearTimeout(say.t); say.t = setTimeout(() => (toast.className = "toast" + (err ? " err" : "")), err ? 4500 : 2200);
   }
 
@@ -368,22 +434,27 @@ button{font:inherit;color:inherit}
     }
     box.innerHTML = list.map((f) => `
       <div class="it${f.id === S.activeId ? " on" : ""}" data-id="${esc(f.id)}" tabindex="0">
-        <div class="q">${esc(f.quote || f.title)}</div>
+        <div class="q${f.color ? ` c-${esc(f.color)}` : ""}">${esc(f.quote || f.title)}</div>
         <div class="b">${esc(f.body || "")}</div>
-        <div class="m">${f.locator ? `<span>${esc(f.locator)}</span>` : ""}${S.ranges.has(f.id) ? "" : `<span class="miss">Not found on this version of the page</span>`}</div>
-        <div class="acts"><button class="lnk" data-act="cite" type="button">Copy citation</button><button class="lnk" data-act="open" type="button">Open in research_brain</button></div>
+        <div class="m">${f.locator ? `<span>${esc(f.locator)}</span>` : ""}${liveRange(S.ranges.get(f.id)) ? "" : `<span class="miss">Not found on this version of the page</span>`}</div>
+        <div class="acts"><button class="lnk" data-act="cite" type="button">Copy citation</button><button class="lnk" data-act="open" type="button">Open in research_brain</button><span class="grow"></span><button class="lnk del" data-act="del" type="button">Delete</button></div>
       </div>`).join("");
     box.querySelectorAll(".it").forEach((el) => el.addEventListener("keydown", (e) => {
-      if (e.key === "Enter") { const f = S.frags.find((x) => x.id === el.dataset.id); if (f) focusFrag(f, true); }
+      // preventDefault: the Enter would otherwise also press the card's button that takes the focus
+      if ((e.key === "Enter" || e.key === " ") && e.target === el) { e.preventDefault(); const f = S.frags.find((x) => x.id === el.dataset.id); if (f) focusFrag(f, true, true); }
     }));
   }
-  function focusFrag(f, scroll) {
+  function focusFrag(f, scroll, withCard) {
     S.activeId = f.id; paint(); renderSide();
     const r = S.ranges.get(f.id);
     if (!r) { say("That passage isn't on this version of the page."); return; }
     if (scroll) {
       const el = r.startContainer.nodeType === 1 ? r.startContainer : r.startContainer.parentElement;
-      if (el && el.scrollIntoView) el.scrollIntoView({ block: "center", behavior: reducedMotion ? "auto" : "smooth" });
+      if (el && el.scrollIntoView) el.scrollIntoView({ block: "center", behavior: "auto" });
+    }
+    if (withCard) {  // from the list or the keyboard: the same card a click on the highlight opens
+      const b = [...r.getClientRects()].find((x) => x.width > 0) || r.getBoundingClientRect();
+      showCard(f, b.left + 20, b.bottom - 6, true);
     }
   }
 
@@ -420,6 +491,7 @@ button{font:inherit;color:inherit}
     const selector = selectorFor(r);
     if (!selector) { hideBar(); return; }
     S.sel = { range: r, selector, quote: cleanQuote(r.toString()) || selector.exact, locator: nearestHeading(r) };
+    bar.querySelector('[data-act="unhl"]').hidden = !fragsInRange(r).length;
     const rects = [...r.getClientRects()].filter((x) => x.width > 0 && x.height > 0);
     const last = rects[rects.length - 1] || r.getBoundingClientRect();
     bar.hidden = false;
@@ -441,9 +513,18 @@ button{font:inherit;color:inherit}
   async function highlightOnly() {
     const sel = S.sel; if (!sel) return;
     hideBar();
-    const r = await api("/api/clip", "POST", clipBody(sel, ""));
-    if (!r.ok) { say(r.offline ? r.error : `Couldn't save: ${r.error}`, true); return; }
+    // drawn and deselected at once (not after the save): the reader can go straight on to the next passage
+    // (a drag starting inside a still-selected passage would move that text instead of selecting)
+    S.pending = sel.range; paint();
     window.getSelection().removeAllRanges();
+    const r = await api("/api/clip", "POST", clipBody(sel, ""));
+    S.pending = null;
+    if (!r.ok) {
+      paint();
+      try { const s2 = window.getSelection(); if (s2.isCollapsed) s2.addRange(sel.range); } catch { }
+      say(r.offline ? r.error : `Couldn't save: ${r.error}`, true);
+      return;
+    }
     await afterSave(r.data, sel.range);
     say(r.data.created_parent ? `Highlighted. Added “${trim(r.data.parent.title, 60)}” to your library.` : "Highlighted");
   }
@@ -451,7 +532,7 @@ button{font:inherit;color:inherit}
     const f = data && data.fragment;
     if (data && data.parent) S.paper = S.paper && S.paper.id === data.parent.id ? S.paper : { id: data.parent.id, title: data.parent.title };
     if (f) {
-      S.frags.push({ id: f.id, title: f.title, quote: f.quote, body: f.body, locator: f.locator, parent: f.parent, selector: f.selector, created: f.created });
+      S.frags.push({ id: f.id, title: f.title, quote: f.quote, body: f.body, locator: f.locator, parent: f.parent, selector: f.selector, created: f.created, color: f.color || "" });
       if (range) S.ranges.set(f.id, range);
       S.activeId = f.id;
     }
@@ -463,14 +544,24 @@ button{font:inherit;color:inherit}
   /* ── note popover: an extension page in an iframe (LaTeX editor + KaTeX preview, isolated from the page) ── */
   async function openNote() {
     const sel = S.sel; if (!sel) return;
-    hideBar(); hideCard();
+    hideBar();
+    await openNoteFrame({ ...clipBody(sel, ""), paper_title: S.paper ? S.paper.title : "" }, sel.range, null);
+  }
+  // A highlight's note is edited in the same isolated extension iframe a new note is written in: the page's
+  // scripts can't read its keystrokes, and its shortcuts can't eat characters ("/" on many sites).
+  async function editNote(f) {
+    const r = S.ranges.get(f.id);
+    await openNoteFrame({ edit_id: f.id, quote: f.quote, body: f.body || "", paper_title: (S.papers[f.parent] || S.paper || {}).title || "" },
+      r || null, f.id);
+  }
+  async function openNoteFrame(data, range, editId) {
+    hideCard();
     if (S.note) closeNote();
-    const res = await new Promise((resolve) => chrome.runtime.sendMessage({
-      type: "rb-note-open", data: { ...clipBody(sel, ""), paper_title: S.paper ? S.paper.title : "" },
-    }, (x) => resolve(chrome.runtime.lastError ? null : x)));
+    const res = await new Promise((resolve) => chrome.runtime.sendMessage({ type: "rb-note-open", data },
+      (x) => resolve(chrome.runtime.lastError ? null : x)));
     if (!res || !res.token) { say("The extension was reloaded. Refresh this page.", true); return; }
-    const rects = [...sel.range.getClientRects()].filter((x) => x.width > 0 && x.height > 0);
-    const last = rects[rects.length - 1] || sel.range.getBoundingClientRect();
+    const rects = range ? [...range.getClientRects()].filter((x) => x.width > 0 && x.height > 0) : [];
+    const last = rects[rects.length - 1] || (range ? range.getBoundingClientRect() : { left: innerWidth / 2 - 210, top: 80, bottom: 80 });
     noteWrap.innerHTML = "";
     const frame = document.createElement("iframe");
     frame.src = chrome.runtime.getURL("note.html") + "#" + res.token; // the page's own (dynamic) extension URL
@@ -478,7 +569,7 @@ button{font:inherit;color:inherit}
     frame.setAttribute("allow", "clipboard-write");
     noteWrap.appendChild(frame);
     noteWrap.hidden = false;
-    S.note = { token: res.token, range: sel.range, frame };
+    S.note = { token: res.token, range, frame, editId };
     placeNote(last, 300);
     paint();
     window.getSelection().removeAllRanges();
@@ -500,19 +591,114 @@ button{font:inherit;color:inherit}
   }
 
   /* ── highlight card (click a highlight) ─────────── */
-  function showCard(f, x, y) {
-    S.activeId = f.id; paint(); renderSide();
+  function swatches(f) {
+    return `<span class="sw" role="group" aria-label="Colour">${COLORS.map((c) => `<button type="button" class="c-${c}" data-act="color" data-color="${c}" aria-pressed="${(f.color || "") === c}" title="${COLOR_NAMES[c]}" aria-label="${COLOR_NAMES[c]}"></button>`).join("")}</span>`;
+  }
+  function renderCard(f) {
     const p = S.papers[f.parent] || {};
     card.dataset.id = f.id;
-    card.innerHTML = `<div class="q">${esc(f.quote)}</div><div class="b">${esc(f.body || "")}</div>
+    card.innerHTML = `<div class="q${f.color ? ` c-${esc(f.color)}` : ""}">${esc(f.quote)}</div>
+      <div class="b">${esc(f.body || "")}</div>
       ${p.citation ? `<div class="src">${esc(p.citation)}</div>` : ""}
+      <div class="acts">${swatches(f)}<button class="lnk" data-act="edit" type="button">${f.body ? "Edit note" : "Add note"}</button>
+      <button class="lnk" data-act="copy" type="button">Copy</button><span class="grow"></span>
+      <button class="lnk del" data-act="del" type="button">Delete</button></div>
       <div class="acts"><button class="lnk" data-act="cite" type="button">Copy citation</button>
       <button class="lnk" data-act="open" type="button">Open in research_brain</button><span class="grow"></span>
       <button class="lnk" data-act="close" type="button" title="Close (Esc)">Close</button></div>`;
+  }
+  function showCard(f, x, y, focus = false) {
+    S.activeId = f.id; paint(); renderSide();
+    renderCard(f);
     card.hidden = false;
     const w = card.offsetWidth, h = card.offsetHeight;
     card.style.left = `${Math.max(8, Math.min(innerWidth - w - 8, x - 20))}px`;
     card.style.top = `${y + 14 + h > innerHeight - 8 ? Math.max(8, y - h - 14) : y + 14}px`;
+    if (focus) { const b = card.querySelector('[data-act="edit"]'); if (b) b.focus(); }
+  }
+  /* ── editing, colour, delete (PATCH / DELETE /api/fragments/{id}; undo = POST /api/fragments/restore) ── */
+  async function patchFrag(f, fields) {
+    const r = await api(`/api/fragments/${encodeURIComponent(f.id)}`, "PATCH", fields);
+    if (!r.ok) { say(r.offline ? r.error : `Couldn't save: ${r.error}`, true); return false; }
+    Object.assign(f, { body: r.data.body ?? f.body, color: r.data.color ?? f.color });
+    if (r.data.truncated) say(`The note was too long: only its first ${r.data.truncated.toLocaleString()} characters were kept.`, true);
+    return true;
+  }
+  async function setColor(f, c) {
+    if (await patchFrag(f, { color: c })) {
+      paint(); renderSide();
+      if (!card.hidden && card.dataset.id === f.id) {
+        renderCard(f);
+        const b = card.querySelector(`.sw button[data-color="${c}"]`); if (b) b.focus();  // the keyboard stays where it was
+      }
+    }
+  }
+
+  function copyQuote(f) { return copyText((f.quote || "").trim() + (f.body ? `\n${f.body}` : ""), "Copied"); }
+  async function deleteFrags(list) {
+    const gone = [];
+    for (const f of list) {
+      const r = await api(`/api/fragments/${encodeURIComponent(f.id)}`, "DELETE");
+      if (!r.ok) { say(r.offline ? r.error : `Couldn't delete: ${r.error}`, true); continue; }
+      gone.push({ f, range: S.ranges.get(f.id), restore: r.data.restore });
+      S.frags = S.frags.filter((x) => x.id !== f.id); S.ranges.delete(f.id);
+      if (S.activeId === f.id) S.activeId = null;
+    }
+    if (!gone.length) return;
+    hideCard(); paint(); renderSide();
+    sayUndo(gone.length === 1 ? "Highlight deleted" : `${gone.length} highlights deleted`, async () => {
+      for (const g of gone) {
+        const r = await api("/api/fragments/restore", "POST", g.restore);
+        if (!r.ok) { say(`Couldn't restore: ${r.error}`, true); continue; }
+        const n = { ...g.f, ...r.data };
+        S.frags.push(n); if (g.range && !g.range.collapsed) S.ranges.set(n.id, g.range);
+      }
+      anchorAll(); say("Restored");
+    });
+  }
+  function sayUndo(msg, undo) {
+    toast.innerHTML = ""; toast.append(document.createTextNode(msg));
+    const b = document.createElement("button"); b.type = "button"; b.textContent = "Undo";
+    b.addEventListener("click", () => { clearTimeout(say.t); toast.className = "toast"; undo(); });
+    toast.append(b); toast.className = "toast show act";
+    clearTimeout(say.t); say.t = setTimeout(() => (toast.className = "toast"), 6000);
+  }
+  // highlights the current selection touches ("Remove highlight" in the toolbar)
+  // highlights the selection covers mostly (at least 60% of their text): one word selected inside a long
+  // highlight doesn't count, so "Remove highlight" never takes a long passage and its note by surprise
+  function fragsInRange(r) {
+    if (!r) return [];
+    const len = (x) => x.toString().replace(/\s+/g, "").length;
+    return S.frags.filter((f) => {
+      const x = S.ranges.get(f.id);
+      if (!liveRange(x)) return false;
+      try {
+        if (!(r.compareBoundaryPoints(Range.END_TO_START, x) < 0 && r.compareBoundaryPoints(Range.START_TO_END, x) > 0)) return false;
+        const both = document.createRange();
+        both.setStart(...(r.compareBoundaryPoints(Range.START_TO_START, x) > 0 ? [r.startContainer, r.startOffset] : [x.startContainer, x.startOffset]));
+        both.setEnd(...(r.compareBoundaryPoints(Range.END_TO_END, x) < 0 ? [r.endContainer, r.endOffset] : [x.endContainer, x.endOffset]));
+        return len(both) >= 0.6 * Math.max(1, len(x));
+      } catch { return false; }
+    });
+  }
+  function removeSelected() {
+    const list = fragsInRange(S.sel && S.sel.range);
+    hideBar(); window.getSelection().removeAllRanges();
+    if (!list.length) return;
+    const risky = list.filter((f) => (f.body || "").trim() || (f.quote || "").length > 240);
+    if (!risky.length) { deleteFrags(list); return; }
+    const what = risky.some((f) => (f.body || "").trim()) ? "with a note" : "long";
+    sayConfirm(`Remove ${list.length === 1 ? `this ${what} highlight` : `${list.length} highlights (some ${what})`}?`, "Remove", () => deleteFrags(list));
+  }
+  function sayConfirm(msg, label, yes) {
+    toast.innerHTML = ""; toast.append(document.createTextNode(msg));
+    const b = document.createElement("button"); b.type = "button"; b.textContent = label;
+    const no = document.createElement("button"); no.type = "button"; no.textContent = "Cancel";
+    b.addEventListener("click", () => { clearTimeout(say.t); toast.className = "toast"; yes(); });
+    no.addEventListener("click", () => { clearTimeout(say.t); toast.className = "toast"; });
+    toast.append(b, no); toast.className = "toast show act";
+    clearTimeout(say.t); say.t = setTimeout(() => (toast.className = "toast"), 10000);
+    b.focus();
   }
   function hideCard() { if (card && !card.hidden) { card.hidden = true; } }
   function fragAt(x, y) {
@@ -520,15 +706,19 @@ button{font:inherit;color:inherit}
     if (document.caretPositionFromPoint) { const c = document.caretPositionFromPoint(x, y); if (!c) return null; node = c.offsetNode; off = c.offset; }
     else if (document.caretRangeFromPoint) { const c = document.caretRangeFromPoint(x, y); if (!c) return null; node = c.startContainer; off = c.startOffset; }
     else return null;
+    let best = null, bestLen = Infinity;  // the innermost (shortest) highlight under the click
     for (const [id, r] of S.ranges) {
       try {
-        if (r.isPointInRange(node, off)) {
+        if (liveRange(r) && r.isPointInRange(node, off)) {
           // caret points sit between characters; make sure the click is on the highlight's boxes
-          if ([...r.getClientRects()].some((b) => x >= b.left - 1 && x <= b.right + 1 && y >= b.top - 1 && y <= b.bottom + 1)) return S.frags.find((f) => f.id === id);
+          if ([...r.getClientRects()].some((b) => x >= b.left - 1 && x <= b.right + 1 && y >= b.top - 1 && y <= b.bottom + 1)) {
+            const n = r.toString().length;
+            if (n < bestLen) { bestLen = n; best = id; }
+          }
         }
       } catch { }
     }
-    return null;
+    return best ? S.frags.find((f) => f.id === best) : null;
   }
 
   /* ── citation ──────────────────────────────────── */
@@ -538,8 +728,9 @@ button{font:inherit;color:inherit}
     const cite = p.citation || [pageTitle(), pageUrl()].filter(Boolean).join(". ");
     return `${quote}\n${cite}`;
   }
-  async function copyCitation(f) {
-    const text = citationText(f);
+  function copyCitation(f) { return copyText(citationText(f), "Citation copied"); }
+  async function copyText(text, done) {
+    S.lastCopied = text;
     let ok = false;
     try { await navigator.clipboard.writeText(text); ok = true; } catch { }
     if (!ok) {
@@ -549,8 +740,7 @@ button{font:inherit;color:inherit}
       try { ok = document.execCommand("copy"); } catch { }
       ta.remove();
     }
-    S.lastCopied = text;
-    say(ok ? "Citation copied" : "Couldn't copy. Your browser blocked the clipboard.", !ok);
+    say(ok ? done : "Couldn't copy. Your browser blocked the clipboard.", !ok);
   }
   function openInApp(f) {
     chrome.runtime.sendMessage({ type: "rb-open", path: `/#note=${encodeURIComponent(f.id)}` });
@@ -605,7 +795,20 @@ button{font:inherit;color:inherit}
     if (msg.type === "rb-annotate-state") { sendResponse({ on: S.on, count: S.frags.length }); return; }
     if (msg.type === "rb-note-event" && S.note && msg.token === S.note.token) {
       if (msg.event === "resize") placeNote(null, Math.max(120, Math.min(innerHeight - 16, +msg.detail.h || 300)));
-      else if (msg.event === "cancel") closeNote();
+      else if (msg.event === "cancel") {
+        const editId = S.note.editId; closeNote();
+        const f = editId && S.frags.find((x) => x.id === editId);
+        if (f) focusFrag(f, false, true);  // back to its card
+      }
+      else if (msg.event === "saved" && S.note.editId) {
+        const f = S.frags.find((x) => x.id === S.note.editId); closeNote();
+        if (f && msg.detail) {
+          Object.assign(f, { body: msg.detail.body ?? f.body });
+          renderSide(); focusFrag(f, false, true);
+          if (msg.detail.truncated) say(`The note was too long: only its first ${Number(msg.detail.truncated).toLocaleString()} characters were kept.`, true);
+          else say(f.body ? "Note saved" : "Note removed");
+        }
+      }
       else if (msg.event === "saved") {
         const range = S.note.range; closeNote();
         afterSave(msg.detail, range).then(() => say(msg.detail && msg.detail.created_parent
@@ -626,8 +829,8 @@ button{font:inherit;color:inherit}
       const lastParent = (d.fragments || []).map((f) => f.parent).filter(Boolean).pop();
       if (lastParent && S.papers[lastParent]) S.paper = S.papers[lastParent];
     }
-    const known = new Set(S.frags.map((f) => f.id));
-    for (const f of d.fragments || []) if (!known.has(f.id)) S.frags.push(f);
+    const known = new Map(S.frags.map((f) => [f.id, f]));
+    for (const f of d.fragments || []) { const k = known.get(f.id); if (!k) S.frags.push(f); else Object.assign(k, { body: f.body, color: f.color || "" }); }
     const live = new Set((d.fragments || []).map((f) => f.id));
     S.frags = S.frags.filter((f) => live.has(f.id) || !reanchor); // deleted in the app → gone here
     for (const id of [...S.ranges.keys()]) if (!S.frags.some((f) => f.id === id)) S.ranges.delete(id);
@@ -636,11 +839,18 @@ button{font:inherit;color:inherit}
   }
   function watchForLateContent() {
     // Pages that render text after load (SPAs, MathJax): retry unanchored highlights a few times.
+    // Also when the page rewrites text a highlight was on (MathJax typesetting, an app re-rendering): its range
+    // is then empty or detached, and is found again in the new text.
     S.observer = new MutationObserver((muts) => {
       if (muts.every((m) => inOurUI(m.target))) return;
-      if (!S.frags.some((f) => !S.ranges.has(f.id)) || S.reanchorTries > 12) return;
+      const stale = S.frags.some((f) => !liveRange(S.ranges.get(f.id)));
+      if (!stale || S.reanchorTries > 40) return;
       clearTimeout(S.reanchorT);
-      S.reanchorT = setTimeout(() => { S.reanchorTries++; anchorAll(); }, 700);
+      S.reanchorT = setTimeout(() => {
+        S.reanchorTries++;
+        for (const [id, r] of [...S.ranges]) if (!liveRange(r)) S.ranges.delete(id);
+        anchorAll();
+      }, 300);
     });
     S.observer.observe(document.body || document.documentElement, { childList: true, subtree: true, characterData: true });
   }
@@ -677,7 +887,7 @@ button{font:inherit;color:inherit}
 
   chrome.runtime.onMessage.addListener(onMessage);
   // exposed for tests and for the toolbar popup's state query; nothing secret here
-  window.__rbAnnotate = { enable, disable, state: () => ({ on: S.on, count: S.frags.length, anchored: S.ranges.size }),
+  window.__rbAnnotate = { enable, disable, state: () => ({ on: S.on, count: S.frags.length, anchored: [...S.ranges.values()].filter(liveRange).length }),
     _locate: (sel) => { const ix = buildIndex(); const l = locate(ix, sel); return l && ix.text.slice(l[0], l[1]); },
     _lastCopied: () => S.lastCopied || "" };
 })();

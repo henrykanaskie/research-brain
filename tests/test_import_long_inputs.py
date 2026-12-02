@@ -18,6 +18,8 @@ from app import bibexport, cards, chunks, connect_api, details, metadata, noteim
 from app import units, zotero
 from app.agents import _cli
 
+pytestmark = pytest.mark.timing  # measures speed: runs alone, after the parallel tests (scripts/run_tests.py)
+
 N_FUZZ = 20000
 BIG = 200_000
 

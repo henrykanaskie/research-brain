@@ -118,6 +118,8 @@ def test_no_band_and_the_scope_menu_switches_scope_and_conversations(ctx, server
 
 def test_a_paper_scope_shows_in_the_chip_and_its_menu_has_the_paper_switches(ctx, server, library):
     page = _open(ctx, server)
+    # the paper's title comes from the map's data, which a busy machine loads a moment after the page
+    page.wait_for_function(f"window.__rb.S.nodes && window.__rb.S.nodes.has('{library['paper']}')")
     page.evaluate(f"window.__rb.chatAboutPaper('{library['paper']}')")
     chip = page.locator("#btn-chat-scope")
     expect(chip).to_contain_text("Paper: Scope test: sheath formation")
@@ -135,6 +137,7 @@ def test_a_paper_scope_shows_in_the_chip_and_its_menu_has_the_paper_switches(ctx
 def test_the_globe_turns_web_search_on_and_the_question_says_so(ctx, server, library):
     page = _open(ctx, server)
     _pick(page, "general")
+    page.wait_for_function("window.__rb.S.webAllowed === true")  # the privacy settings have loaded
     web = page.locator("#btn-chat-web")
     expect(web).to_have_attribute("aria-pressed", "false")
     web.click()

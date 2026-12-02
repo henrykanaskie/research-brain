@@ -273,7 +273,8 @@ def test_server_stops_after_its_windows_close(tmp_path):
                          env=env, cwd=os.path.dirname(os.path.dirname(__file__)), stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
     try:
         up = False
-        for _ in range(120):
+        end = time.monotonic() + 90  # a busy machine (tests in parallel) can take a while to start a server
+        while time.monotonic() < end:
             try:
                 urllib.request.urlopen(f"http://127.0.0.1:{port}/api/heartbeat", timeout=1).close()
                 up = True

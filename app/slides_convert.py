@@ -142,22 +142,31 @@ def build(text: str, messages: list, make: str = "") -> dict | None:
             continue
         items = _items(content, a["want"])
         if items:
+            mi = msg.get("i") if isinstance(msg, dict) and isinstance(msg.get("i"), int) else -1
+            figs = [x for x in _items(content, "figure")]
+            for it in items:  # where each figure is in its answer: the deck shows that figure, not a copy of it
+                it["mi"] = mi
+                it["k"] = next((j for j, f in enumerate(figs) if f["at"] == it["at"]), 0)
             found = items if a["plural"] else items[-1:]
             break
     if not found:
         return None
     found = found[:6]
-    slides, blocks, n = [], [], 0
+    slides, refs, n = [], [], 0
     for it in found:
         if it["kind"] == "figure":
             n += 1
-            blocks.append(f"```{it['lang']}\n{it['src']}\n```")
+            # the figure stays in its own answer (the new one shows just the deck): the deck points at it, and keeps
+            # its block to find it again or to draw it if that answer is gone (static/slides.js figs)
+            refs.append({"mi": it.get("mi", -1), "k": it.get("k", 0), "lang": it["lang"], "src": it["src"]})
             slides.append({"layout": "figure", "title": it["title"] or (f"Figure {n}" if len(found) > 1 else "Figure"), "figure": n})
         else:
             slides.append({"layout": "table", "title": it["title"] or "Table", "columns": it["columns"][:6],
                            "rows": [r[:6] for r in it["rows"][:12]]})
     deck_title = slides[0]["title"] if len(slides) == 1 else (found[0]["title"] or "Slides")
     outline = {"title": deck_title, "as_is": True, "slides": slides}
+    if refs:
+        outline["figures_from"] = refs
     what = "it" if len(found) == 1 else f"the {len(found)} {'figures' if all(x['kind'] == 'figure' for x in found) else 'items'}"
     cut = any(it["kind"] == "table" and len(it["rows"]) > 12 for it in found)
     lead = (f"Here {'it is' if len(found) == 1 else 'they are'} as {'a slide' if len(slides) == 1 else 'slides'}, made from "
@@ -165,5 +174,5 @@ def build(text: str, messages: list, make: str = "") -> dict | None:
             f"theme and Text for fonts and sizes, or just say something like “titles in Georgia 36 pt”.")
     if cut:
         lead += " A slide holds up to 12 rows, so the table is cut there; split it over two slides by editing it."
-    content = lead + "\n\n" + "\n\n".join(blocks + ["```slides\n" + json.dumps(outline, ensure_ascii=False, indent=2) + "\n```"])
+    content = lead + "\n\n```slides\n" + json.dumps(outline, ensure_ascii=False, indent=2) + "\n```"
     return {"content": content, "slides": len(slides), "said": what}

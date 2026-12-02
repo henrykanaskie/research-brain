@@ -8,6 +8,7 @@ window's), under the app's real Content-Security-Policy."""
 from __future__ import annotations
 
 import base64
+import io
 import json
 import re
 import urllib.request
@@ -212,9 +213,16 @@ def test_a_chart_made_ready_for_a_paper(page_in, srv):
     with p.expect_download() as dl:
         sheet.get_by_role("button", name="PDF").click()
     pdf = open(dl.value.path(), "rb").read()
-    assert pdf.startswith(b"%PDF-1.4") and pdf.rstrip().endswith(b"%%EOF")
-    box_w = float(re.search(rb"/MediaBox \[0 0 ([\d.]+) ", pdf).group(1))
+    assert pdf.startswith(b"%PDF-1.") and pdf.rstrip().endswith(b"%%EOF")
+    box_w = float(re.search(rb"/MediaBox \[\s*0 0 ([\d.]+) ", pdf).group(1))
     assert abs(box_w - 89 / 25.4 * 72) < 1.5, box_w  # 252 pt: one column
+    # vector (app/figpdf.py): the words are text in embedded fonts, and no picture of the figure
+    from pypdf import PdfReader
+    page = PdfReader(io.BytesIO(pdf)).pages[0]
+    res = page["/Resources"]
+    assert not [x for x in (res.get("/XObject") or {}).values() if x.get_object().get("/Subtype") == "/Image"]
+    assert all("/FontFile2" in f.get_object()["/FontDescriptor"].get_object() for f in res["/Font"].values())
+    assert "Xe" in page.extract_text()
     # kept in the answer: in the block, drawn in the chat, and after a reload
     sheet.get_by_role("button", name="Save").click()
     expect(p.locator(".fe-sheet")).to_have_count(0)
@@ -640,7 +648,7 @@ def test_sizes_exports_and_warnings_after_review(page_in, srv):
     # the PDF page is the print size to the hundredth of a point
     p.evaluate("async () => { await window.__fe.exportAs('pdf'); }")
     (name, pdf), = _saved(p)
-    box = re.search(rb"/MediaBox \[0 0 ([\d.]+) ([\d.]+)\]", pdf)
+    box = re.search(rb"/MediaBox \[\s*0 0 ([\d.]+) ([\d.]+)\s*\]", pdf)
     assert abs(float(box.group(1)) - 252.283) < 0.02
     # Chromium keeps a large figure at the DPI asked for (only WebKit's canvas limit lowers it)
     if p.engine == "chromium":
@@ -700,3 +708,24 @@ def test_the_keyboard_stays_in_the_editor_while_it_draws(page_in, srv):
       return [document.activeElement === t || t.isConnected === false, !!document.activeElement.closest('.fe-sheet')];
     }""")
     assert res[1], "focus fell out of the editor when its rows were rebuilt"
+
+
+def test_the_unsaved_warning_survives_a_redraw_after_cancel(page_in, srv):
+    """A choice made just before Cancel redraws the figure a moment later; that redraw rebuilt the status line and
+    wiped the "Unsaved changes" warning, so the next Cancel threw the change away without a word (a CI flake)."""
+    _req(srv.base, "/api/chats/library", {"messages": []}, "PUT")
+    p = page_in()
+    answer = _ask(p, f"The results:\n\n{fence('chart', CHART)}\n\nDone.")
+    box = answer.locator(".md-visual-chart")
+    expect(box.locator(".md-visual-fig svg").first).to_be_visible()
+    box.locator(".fe-edit").evaluate("(b) => { b.focus(); b.click(); }")
+    sheet = p.locator(".fe-sheet")
+    expect(sheet.locator(".fe-paper > svg")).to_have_count(1)
+    # the choice and Cancel in the same moment: the redraw (90 ms later) comes after the warning
+    _row(sheet, "Palette").locator("select").evaluate("""(s) => { s.value = 'tolb'; s.dispatchEvent(new Event('input', { bubbles: true }));
+      s.dispatchEvent(new Event('change', { bubbles: true }));
+      [...document.querySelectorAll('.fe-sheet button')].find((b) => b.textContent === 'Cancel').click(); }""")
+    p.wait_for_timeout(800)  # the redraw has landed
+    expect(sheet.locator(".fe-unsaved")).to_be_visible()
+    sheet.get_by_role("button", name="Cancel").click()
+    expect(p.locator(".fe-sheet")).to_have_count(0)

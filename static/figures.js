@@ -1927,7 +1927,7 @@
       if (ring.w <= room * 1.08 || d.layout === 'ring' || d.layout === 'circle') return { ...ring, d };
       return { ...loopSvg(d, t), d };
     }
-    let laid = await layoutDiagram(d), r = diagramSvg(laid, d, t);
+    let laid = await layoutDiagram(d), r = diagramSvg(laid, d, t), cur = d;  // cur: the variant drawn
     // far wider than the room (the chat is narrow): the other direction is tried too, and kept when it shows the
     // diagram clearly bigger in this room (sideways to top-down, and top-down to sideways when its rows are what is
     // wide, like an encoder and a decoder side by side). How well it fits: its scale at the room's width, a little
@@ -1939,7 +1939,7 @@
       try {
         const laid2 = await layoutDiagram(d2), r2 = diagramSvg(laid2, d2, t);
         const fit = (x) => { const s = Math.min(1, room / x.w); return (s >= READ_MIN ? 2 : 1) * s * Math.min(1, 1400 / (x.h * s)); };  // readable first
-        if (fit(r2) > fit(r) * 1.15) { laid = laid2; r = r2; }
+        if (fit(r2) > fit(r) * 1.15) { laid = laid2; r = r2; cur = d2; }
       } catch (e) { /* the other direction can't be laid out: as it was */ }
     }
     // still too wide to read in this room (the narrow chat): the compact layout, in both directions, kept when it is
@@ -1950,14 +1950,21 @@
         const d4 = { ...d, direction: dd, _compact: true };
         try {
           const laid4 = await layoutDiagram(d4), r4 = diagramSvg(laid4, d4, t);
-          if (fit(r4) > fit(r) * 1.1) { laid = laid4; r = r4; }
+          if (fit(r4) > fit(r) * 1.1) { laid = laid4; r = r4; cur = d4; }
         } catch (e) { /* as it was */ }
       }
     }
     // far taller than wide, with room to spare beside it (a long pipeline): its chain wraps into bands that use the
     // width, kept only when it fits the room and is clearly less tall (a slide or a page gets a sensible shape too)
-    if (r.h > r.w * 1.7 && r.w < room * 0.72 && !d.groups?.length) {
-      const d3 = { ...d, _wrap: Math.max(1, (room / (r.h * 0.6))).toFixed(2) };
+    // Only a real chain is wrapped (6 steps or more, each with at most one way in and one way out): a small flowchart
+    // with a decision or a loop back came out as a two-row snake, its "yes"/"no" edges running round the outside. And
+    // it wraps in the direction it is drawn in (it used to go back to the one it was written in: an LR chart turned
+    // top-down to fit was wrapped sideways again).
+    const ins = new Map(), outs = new Map();
+    for (const e of d.edges || []) { outs.set(String(e.from), (outs.get(String(e.from)) || 0) + 1); ins.set(String(e.to), (ins.get(String(e.to)) || 0) + 1); }
+    const chain = d.nodes.length >= 6 && d.nodes.every((n) => (ins.get(String(n.id)) || 0) <= 1 && (outs.get(String(n.id)) || 0) <= 1);
+    if (chain && r.h > r.w * 1.7 && r.w < room * 0.72 && !d.groups?.length) {
+      const d3 = { ...cur, _wrap: Math.max(1, (room / (r.h * 0.6))).toFixed(2) };
       try {
         const laid3 = await layoutDiagram(d3), r3 = diagramSvg(laid3, d3, t);
         if (r3.w <= room * 1.02 && r3.h < r.h * 0.75) { laid = laid3; r = r3; }

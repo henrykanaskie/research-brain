@@ -81,7 +81,9 @@ def _fetch(url: str, dest: Path, sha256: str, size: int | None = None, on_bytes=
     """Download url to dest through dest.part, checking its sha256 (and size) before it takes dest's name.
     Retried a few times; a partial file is never left under the real name."""
     dest.parent.mkdir(parents=True, exist_ok=True)
-    part = dest.with_name(dest.name + ".part")
+    # its own temporary name: two processes fetching the same file at once (two test servers sharing a cache,
+    # two app instances) wrote into one .part and spoiled each other's download
+    part = dest.with_name(f"{dest.name}.{os.getpid()}.{threading.get_ident()}.part")
     last: Exception | None = None
     for attempt in range(TRIES):
         try:

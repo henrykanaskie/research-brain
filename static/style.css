@@ -1914,3 +1914,15 @@ html .chat-v2 .cmp-scope-menu #chat-scope .cs-related { display: flex; gap: 6px;
 .chat-v2 .cmp-web.off { opacity: .45; }
 .chat-v2 .cmp-bar.cmp-tight .cmp-web { width: 28px; height: 28px; }
 .cmp-attach-menu { left: 0; min-width: 196px; }
+
+/* a deck made from a figure whose answer is gone keeps its own copy, folded away under it (static/slides.js refFigures) */
+.sl-src-figs { margin-top: 8px; font: 12px/1.4 var(--sans); color: var(--ink-2); }
+.sl-src-figs > summary { cursor: pointer; }
+.sl-src-figs-body { margin-top: 6px; }
+
+/* A narrow chat (320 px): the title shared its row with the header's icons and was cut to "Ask any…". It wraps
+   onto a second line at a slightly smaller size instead, and only a really long one (a paper's title) is clamped
+   after two lines (its full text is the tooltip). */
+.chat-v2.chat-narrow .chat-head .chat-title, html .chat-v2.chat-narrow .chat-head .chat-title {
+  white-space: normal; overflow: hidden; text-overflow: clip; overflow-wrap: normal; font-size: 17px; line-height: 1.15;
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; flex: 1 1 0; min-width: 74px; }

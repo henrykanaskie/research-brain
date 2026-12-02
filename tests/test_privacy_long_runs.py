@@ -3,7 +3,11 @@ import random
 import re
 import time
 
+import pytest
+
 from app import privacy
+
+pytestmark = pytest.mark.timing  # measures speed: runs alone, after the parallel tests (scripts/run_tests.py)
 
 OLD = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+){2,}")
 

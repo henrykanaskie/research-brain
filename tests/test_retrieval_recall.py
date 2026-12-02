@@ -176,6 +176,7 @@ def test_expand_query_both_ways():
     assert chunks.expand_query("plain words") == "plain words"
 
 
+@pytest.mark.timing  # measures speed: runs alone, after the parallel tests (scripts/run_tests.py)
 def test_search_stays_fast(idx):
     ix, st = idx
     t = time.perf_counter()
@@ -215,6 +216,7 @@ def test_method_spellings_and_reference_lists():
     assert not chunks._is_references("FIG. 2. Ratios at E0 = 12.5, 15.0, 17.5 and 20 eV for the 6s levels of xenon.")
 
 
+@pytest.mark.timing  # measures speed: runs alone, after the parallel tests (scripts/run_tests.py)
 def test_described_searches_stay_fast(idx):
     ix, st = idx
     t = time.perf_counter()

@@ -452,11 +452,15 @@
     // inside an unclosed code fence everything is code already: nothing changes shape
     if ((s.match(/^\s*(```|~~~)/gm) || []).length % 2) return s;
     const last = lines[lines.length - 1];
-    if (/^\s*([-=*_+]+|\d+[.)]?|#{1,6}|>|\|)\s*$/.test(last)) lines.pop();
+    // a last line that is only a marker, or a list item with nothing but emphasis marks yet ("1. **" drew a list
+    // item holding a nested bullet, then no list at all): held back whole. The line before it is then finished.
+    let popped = false;
+    if (/^\s*([-=*_+]+|\d+[.)]?|#{1,6}|>|\|)\s*$/.test(last) || /^\s*(?:[-*+]|\d+[.)])\s+[*_`~]*\s*$/.test(last)) { lines.pop(); popped = true; }
     // a table at the end: shown once its header and a finished |---| line are there, then whole rows only (a row
-    // is finished when its line is: "| a | b |" may still become "| a | b | c |")
-    const open = lines[lines.length - 1] !== '';  // the last line is still being written
-    let end = open ? lines.length : lines.length - 1, start = end;
+    // is finished when its line is: "| a | b |" may still become "| a | b | c |"). After a held-back line (the next
+    // row's first "|"), the table's last line is finished: counted as unfinished, the table vanished for a moment.
+    const open = !popped && lines[lines.length - 1] !== '';  // the last line is still being written
+    let end = open || popped ? lines.length : lines.length - 1, start = end;  // not open: the last line is the blank one
     while (start > 0 && /^\s*\|/.test(lines[start - 1])) start--;
     if (start < end) {
       const done = end - start - (open ? 1 : 0);  // finished table lines
@@ -2039,7 +2043,27 @@
   const outerPx = (n, k) => drawnRadius(n, k) * k + (markCount(n) ? 4.6 : 0);
   /** The four places for a name of width w around a dot of radius o (px): under, right, left, above.
    *  Each is [left, top] from the dot's centre. */
-  const labelSpots = (w, o) => [[-w / 2, o + 4], [o + 4, -LABEL_PX / 2], [-o - 4 - w, -LABEL_PX / 2], [-w / 2, -o - 4 - LABEL_PX]];
+  /** The places for a name of width w around a dot of radius o (px), each [left, top] from the dot's centre, and
+   *  true when it sits out from the dot on a hairline (a leader): under, right, left, above (the first four, the
+   *  only ones in a very large library), then beside it a little up or down (a column of dots takes them in turn),
+   *  then a step further out with a leader, for a crowded cluster. */
+  const LEAD = 16;
+  const labelSpots = (w, o) => {
+    const mid = -LABEL_PX / 2, step = LABEL_PX * 0.62;
+    return [[-w / 2, o + 4], [o + 4, mid], [-o - 4 - w, mid], [-w / 2, -o - 4 - LABEL_PX],
+      [o + 4, mid - step], [o + 4, mid + step], [-o - 4 - w, mid - step], [-o - 4 - w, mid + step],
+      [o + 4 + LEAD, mid, true], [-o - 4 - LEAD - w, mid, true],
+      [o + 4 + LEAD, mid - 2 * step, true], [o + 4 + LEAD, mid + 2 * step, true],
+      [-o - 4 - LEAD - w, mid - 2 * step, true], [-o - 4 - LEAD - w, mid + 2 * step, true]];
+  };
+  /** what to show of a name when the whole of it has no room: "Khakoo 96", then "Khakoo"; a title, shorter */
+  function shortLabels(n, full) {
+    const out = [];
+    const m = /^(.*\S), (\d{4})$/.exec(full);
+    if (m && (S.labelMode || 'author') === 'author') { out.push(`${m[1]} ’${m[2].slice(2)}`, m[1]); }
+    else if (full.length > 18) out.push(truncate(full, 18));
+    return out.filter((t) => t && t !== full);
+  }
   /** The largest zoom at which two boxes overlap (Infinity: always), each [x0, y0, x1, y1] px around its own point. */
   function overlapUntil(ax, ay, a, bx, by, b) {
     let lo = 0, hi = Infinity;
@@ -2109,26 +2133,69 @@
     const atK = (q) => [q.x * k + q.box[0], q.y * k + q.box[1], q.x * k + q.box[2], q.y * k + q.box[3]];
     const taken = placed.filter((q) => k >= q.minK).map(atK);
     const PAD = 2;  // clear space around a name
-    for (const d of items) {
-      const n = d.n, text = mapLabel(n), w = labelWidth(text), was = n.__lab;
-      let best = null;
-      labelSpots(w, d.o).forEach(([lx, ly], side) => {
-        const box = [lx - 4 - PAD, ly - 2 - PAD, lx + w + 4 + PAD, ly + LABEL_PX + 2 + PAD];
-        const b = [d.sx + box[0], d.sy + box[1], d.sx + box[2], d.sy + box[3]];
-        let cost = side * 0.1 - (was && was.side === side ? 0.6 : 0);  // it keeps the side it has unless another is clearly better
-        for (const t of taken) if (boxesMeet(b, t)) cost += 10;
-        for (const m of dots) {
-          if (m === d || m.sx < b[0] - m.o || m.sx > b[2] + m.o || m.sy < b[1] - m.o || m.sy > b[3] + m.o) continue;
-          cost += 10;
-        }
-        for (const t of traces) if (boxesMeet(b, t.box) && traceThrough(t.P, b)) cost += 1;
-        if (!best || cost < best.cost) best = { side, box, cost, b };
-      });
+    // Each name takes the place (and, when the whole of it has no room, the shorter form) from which it shows
+    // soonest as the map zooms in (its minK): a column of dots then names them on alternate sides. Placing by a cost
+    // at one zoom left most of a crowded column nameless until zoomed in three or four times. In a very large
+    // library only the four plain places and the whole name are tried, so planning stays quick.
+    const many = items.length > 250;
+    const nSpots = 14;
+    // the zoom from which this box clears the names placed so far and every other dot; past `cap` it can't win, so
+    // the count stops there
+    const near = (d, box, cap = Infinity) => {
       let minK = 0;
-      for (const q of placed) { const u = overlapUntil(d.x, d.y, best.box, q.x, q.y, q.box); if (u > q.minK && u > minK) minK = u; }
+      for (const q of placed) { const u = overlapUntil(d.x, d.y, box, q.x, q.y, q.box); if (u > q.minK && u > minK) { minK = u; if (minK > cap) return minK; } }
+      for (const m of dots) { if (m === d) continue; const u = overlapUntil(d.x, d.y, box, m.x, m.y, m.box); if (u > minK) { minK = u; if (minK > cap) return minK; } }
+      return minK;
+    };
+    for (const d of items) {
+      const n = d.n, full = mapLabel(n), was = n.__lab;
+      if (many) {  // a very large library: the four plain places by a cost at this zoom, as before (quick)
+        const w = labelWidth(full);
+        let best = null;
+        labelSpots(w, d.o).slice(0, 4).forEach(([lx, ly], side) => {
+          const box = [lx - 4 - PAD, ly - 2 - PAD, lx + w + 4 + PAD, ly + LABEL_PX + 2 + PAD];
+          const b = [d.sx + box[0], d.sy + box[1], d.sx + box[2], d.sy + box[3]];
+          let cost = side * 0.1 - (was && was.side === side ? 0.6 : 0);
+          for (const t of taken) if (boxesMeet(b, t)) cost += 10;
+          for (const m of dots) {
+            if (m === d || m.sx < b[0] - m.o || m.sx > b[2] + m.o || m.sy < b[1] - m.o || m.sy > b[3] + m.o) continue;
+            cost += 10;
+          }
+          for (const t of traces) if (boxesMeet(b, t.box) && traceThrough(t.P, b)) cost += 1;
+          if (!best || cost < best.cost) best = { side, box, cost, b };
+        });
+        let minK = near(d, best.box);
+        if (d.n.cluster >= 0 && minK === 0) minK = Math.min(k, plan.titleK * 0.55);
+        n.__lab = { text: full, full, w, side: best.side, minK, shown: was && was.shown, a: was && was.a };
+        placed.push({ x: d.x, y: d.y, box: best.box, minK });
+        if (k >= minK) taken.push(best.b);
+        continue;
+      }
+      const texts = [full, ...shortLabels(n, full)];
+      let best = null;
+      texts.forEach((text, ti) => {
+        if (best && ti > 0 && best.minK <= k) return;  // the whole name shows at this zoom: no need to shorten it
+        const w = labelWidth(text);
+        const spots = labelSpots(w, d.o);
+        for (let side = 0; side < nSpots; side++) {
+          const [lx, ly, lead] = spots[side];
+          const box = [lx - 4 - PAD - (lead ? (lx > 0 ? LEAD : 0) : 0), ly - 2 - PAD, lx + w + 4 + PAD + (lead && lx < 0 ? LEAD : 0), ly + LABEL_PX + 2 + PAD];
+          // beside the dot, its clear space doesn't reach back over the dot's own column: in a column of close dots
+          // that padding met the dots above and below, and every name in the column waited for a deep zoom
+          if (lx > 0) box[0] = Math.max(box[0], d.o + 1); else if (lx + w < 0) box[2] = Math.min(box[2], -d.o - 1);
+          const b = [d.sx + box[0], d.sy + box[1], d.sx + box[2], d.sy + box[3]];
+          // a little preference: the plain places, the whole name, the side it had (it doesn't hop about), off the lines
+          let cost = (side < 4 ? side * 0.1 : side < 8 ? 0.5 : 1.2) + ti * 0.8 - (was && was.side === side && was.text === text ? 0.6 : 0);
+          for (const t of traces) if (boxesMeet(b, t.box) && traceThrough(t.P, b)) cost += 1;
+          const minK = near(d, box, best ? best.minK * 1.07 + 1e-6 : Infinity);
+          // sooner wins by a clear margin; otherwise the cheaper
+          const better = !best || minK < best.minK * 0.93 - 1e-6 || (minK <= best.minK * 1.07 + 1e-6 && cost < best.cost);
+          if (better) best = { side, box, cost, b, minK, text, w, ti };
+        }
+      });
+      let minK = best.minK;
       if (d.n.cluster >= 0 && minK === 0) minK = Math.min(k, plan.titleK * 0.55);  // zoomed far out, the sections' names speak
-      for (const m of dots) { if (m === d) continue; const u = overlapUntil(d.x, d.y, best.box, m.x, m.y, m.box); if (u > minK) minK = u; }
-      n.__lab = { text, w, side: best.side, minK, shown: was && was.shown, a: was && was.a };
+      n.__lab = { text: best.text, full, w: best.w, side: best.side, minK, shown: was && was.shown, a: was && was.a };
       placed.push({ x: d.x, y: d.y, box: best.box, minK });
       if (k >= minK) taken.push(best.b);
     }
@@ -3717,10 +3784,14 @@
     jobs.sort((a, b) => a.must - b.must);
     const W = graphW(), H = graphH();
     onScreenPx(ctx, (at) => {
-      for (const { n, alpha, outer, sel, must } of jobs) {
-        const text = mapLabel(n);
-        if (!n.__lab || n.__lab.text !== text) n.__lab = { side: 0, minK: 0, ...n.__lab, text, w: labelWidth(text) };
+      for (const { n, alpha, outer, sel, hov, must } of jobs) {
+        const full = mapLabel(n);
+        // planLabels may have chosen a shorter form ("Khakoo ’96"); a name whose wording changed since is shown whole
+        if (!n.__lab || (n.__lab.full || n.__lab.text) !== full) n.__lab = { side: 0, minK: 0, ...n.__lab, text: full, full, w: labelWidth(full) };
         const L = n.__lab;
+        // pointed at (or found by a search): the whole name, even where only a shorter form or none has room
+        const text = (hov || must) && L.text !== full ? full : L.text;
+        const tw = text === L.text ? L.w : labelWidth(text);
         L.shown = k >= L.minK * (L.shown ? 0.97 : 1);
         const want = L.shown || must ? 1 : 0;
         L.a = easeTo(L.a ?? want, want);
@@ -3729,7 +3800,7 @@
         const [x, y] = at(n.x - (floatOn ? n.__flx || 0 : 0), n.y - (floatOn ? n.__fly || 0 : 0));
         const o = outer * k;
         if (a < 0.02) {  // hidden by its own card: still its dot's, so pointing at it keeps the card open
-          if (!sel && alpha * L.a > 0.3) { const [lx, ly] = labelSpots(L.w, o)[L.side]; S.labelNext.push([n, x + lx - 2, y + ly - 2, x + lx + L.w + 2, y + ly + LABEL_PX + 3]); }
+          if (!sel && alpha * L.a > 0.3) { const [lx, ly] = labelSpots(L.w, o)[L.side] || labelSpots(L.w, o)[0]; S.labelNext.push([n, x + lx - 2, y + ly - 2, x + lx + L.w + 2, y + ly + LABEL_PX + 3]); }
           continue;
         }
         ctx.globalAlpha = a;
@@ -3745,20 +3816,29 @@
           if (a > 0.3) { const tw = ctx.measureText(title).width; S.labelNext.push([n, x - tw / 2 - 2, ty - 2, x + tw / 2 + 2, ty + 18]); }
           continue;
         }
-        const [lx, ly] = labelSpots(L.w, o)[L.side], tx = x + lx, ty = y + ly;
-        if (tx > W || tx + L.w < 0 || ty > H || ty + LABEL_PX < 0) continue;
+        const spot = labelSpots(tw, o)[L.side] || labelSpots(tw, o)[0];
+        const [lx, ly, lead] = spot, tx = x + lx, ty = y + ly;
+        if (tx > W || tx + tw < 0 || ty > H || ty + LABEL_PX < 0) continue;
+        if (lead) {  // set out from a crowded column: a hairline from the dot to its name
+          const right = lx > 0, ex = right ? tx - 2 : tx + tw + 2, ey = ty + LABEL_PX * 0.55;
+          ctx.save();
+          ctx.strokeStyle = rgba(C.ink3 || C.ink2, 0.55); ctx.lineWidth = 0.7;
+          ctx.beginPath(); ctx.moveTo(x + (right ? o + 1 : -o - 1), y); ctx.lineTo(ex, ey); ctx.stroke();
+          ctx.restore();
+          ctx.strokeStyle = rgba(C.ground, 0.92);
+        }
         ctx.font = LABEL_FONT;
         if ('fontStretch' in ctx) ctx.fontStretch = 'semi-condensed';
         ctx.textAlign = 'left'; ctx.lineWidth = 3.5;
         // the map's own colour right behind the words: a line that has to pass there doesn't strike them out
         ctx.fillStyle = C.ground;
-        ctx.fillRect(tx - 1, ty - 1, L.w + 2, LABEL_PX + 3);
+        ctx.fillRect(tx - 1, ty - 1, tw + 2, LABEL_PX + 3);
         // on a whole device pixel: WebKit shaves the tails off letters (g, y) drawn between two
         const dpr = window.devicePixelRatio || 1, by = Math.round((ty + LABEL_PX * 0.83) * dpr) / dpr;
         ctx.textBaseline = 'alphabetic';
         ctx.strokeText(text, tx, by);
         ctx.fillStyle = C.ink2; ctx.fillText(text, tx, by);
-        if (a > 0.3) S.labelNext.push([n, tx - 2, ty - 2, tx + L.w + 2, ty + LABEL_PX + 3]);
+        if (a > 0.3) S.labelNext.push([n, tx - 2, ty - 2, tx + tw + 2, ty + LABEL_PX + 3]);
       }
     });
   }
@@ -7044,9 +7124,13 @@
   /** The remembered conversation for a key: this session's copy, else the one kept with the library. */
   async function restoreChat(key) {
     if (S.chatThreads[key] && S.chatThreads[key].length) return;
+    const sends = S.chatSends || 0;
     try {
       const d = await api('GET', `/api/chats/${encodeURIComponent(key)}`);
-      if (key !== chatKey() || S.chatBusy) return;
+      // a question sent meanwhile keeps the chat as it is: sendChat checks a few things before it shows your
+      // question, and the remembered conversation landing in that moment took its place (your question then
+      // went on, with the old conversation's history, to the AI)
+      if (key !== chatKey() || S.chatBusy || (S.chatSends || 0) !== sends) return;
       S.chatSummarised = !!d.summary;
       if (d.messages && d.messages.length && !S.chat.length) { S.chat = d.messages.map((m) => ({ ...m, passages: [] })); S.chatThreads[key] = S.chat; renderChat(); }
     } catch (e) { console.warn('could not load the conversation', e); }
@@ -7493,6 +7577,7 @@
   async function sendChat(question, opts = {}) {
     if (S.chatBusy) return;
     if (claudeBlocked()) return;
+    S.chatSends = (S.chatSends || 0) + 1;  // restoreChat: a send started (it checks a few things before showing it)
     question = question.trim();
     if (!question) return;
     // "turn this chart into a slide": a figure or table already here, made into a slide with no AI; "titles in Georgia
@@ -7561,7 +7646,7 @@
         if (opts.longOk) body.long_ok = true;  // past what the AI holds, you chose to send anyway (static/compact.js)
         if (images.length) body.images = images.map((im) => ({ media_type: im.media_type, data: im.data }));
         if (ownFig) body.own_figure = true;
-        if (opts.views && !pending.web) body.views = opts.views;  // what the AI asked to see ([[show: ...]])
+        if (opts.views) body.views = opts.views;  // what the AI asked to see ([[show: ...]]), with web search too
         if (opts.reads) body.reads = opts.reads;  // what the AI asked to read ([[read: ...]], app/libctx.py)
         r = await apiStream(url, body, (t) => {
           soFar = t;
@@ -8764,7 +8849,7 @@
     });
   }
   // expose for debugging/tests
-  window.__rb = { S, renderMD, renderAnswerMD, mdBlocks, refreshGraph, openNote, linkGeom, relayout, nodeRadius, kick, get fg() { return fg; }, get cards() { return cards.map((c) => ({ id: c.id, p: c.p, box: c.L && [c.L.x0, c.L.y0, c.L.w, c.L.h] })); },
+  window.__rb = { S, renderMD, renderAnswerMD, mdBlocks, partialMD, refreshGraph, openNote, linkGeom, relayout, nodeRadius, kick, get fg() { return fg; }, get cards() { return cards.map((c) => ({ id: c.id, p: c.p, box: c.L && [c.L.x0, c.L.y0, c.L.w, c.L.h] })); },
     // tests: why the map is drawing (it should stop once nothing moves)
     get motionState() { return { level: litLevel(), fade: hold.fade, holding: holding(), seen: hold.seen, since: hold.since, pulses: pulses.length,
       tween: !!motion.tween, floating: floating(), animUntilIn: Math.round(animUntil - performance.now()) }; } };

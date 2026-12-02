@@ -36,6 +36,8 @@ except ImportError:  # pragma: no cover
 
 def pytest_configure(config):
     config.addinivalue_line("markers", "timeout(seconds): per-test time limit (pytest-timeout)")
+    config.addinivalue_line("markers", "timing: measures speed; scripts/run_tests.py runs these alone, after the "
+                                       "parallel tests, so a busy machine doesn't fail them")
 
 
 def pytest_collection_modifyitems(config, items):
@@ -44,6 +46,22 @@ def pytest_collection_modifyitems(config, items):
     for item in items:
         if not item.get_closest_marker("timeout"):
             item.add_marker(pytest.mark.timeout(TIMEOUT, method="thread"))
+
+
+@pytest.fixture(scope="module", autouse=True)
+def _app_modules_restored():
+    """Some test files import a fresh app (they purge app.* from sys.modules to read new settings). Put the app
+    modules back as they were after each file, so a later file in the same process (tests run in parallel
+    workers in any order) keeps the modules it imported: an emptied registry of AI adapters made the adapter
+    tests fail only when they ran after such a file."""
+    def app_mods():
+        return {k: v for k, v in sys.modules.items() if k == "app" or k.startswith("app.")}
+    before = app_mods()
+    yield
+    for k in app_mods():
+        if k not in before:
+            del sys.modules[k]
+    sys.modules.update(before)
 
 
 @pytest.hookimpl(hookwrapper=True)

@@ -59,6 +59,12 @@
       try { data = JSON.parse(e.data); } catch { return; }
       window.dispatchEvent(new CustomEvent('rb:finder-done', { detail: data }));
     });
+    // a citation clicked in a PDF viewer (app/viewers.py): static/viewerlink.js selects that paper on the map
+    es.addEventListener('viewer-select', (e) => {
+      let data = null;
+      try { data = JSON.parse(e.data); } catch { return; }
+      window.dispatchEvent(new CustomEvent('rb:viewer-select', { detail: data }));
+    });
     // a novelty check finished (app/novelty_api.py): static/novelty.js says so
     es.addEventListener('novelty-done', (e) => {
       let data = null;
