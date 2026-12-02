@@ -1106,7 +1106,7 @@
     if (lf) lf.id((n) => n.id).links(links);
   }
   /** Work out the new layout from where the dots are resting now, and glide every dot there. */
-  function relayout({ alpha = 0.4, ms = 1400, fit = false } = {}) {
+  function relayout({ alpha = 0.4, ms = 1400, fit = false, hold = null } = {}) {
     if (!fg) return;
     const nodes = fg.graphData().nodes;
     // a new layout while the view is still being framed around the last one: frame this one instead
@@ -1118,12 +1118,25 @@
     }
     const rf = fg.d3Force('regions');
     if (rf && rf.relayout) rf.relayout();
+    // hold: dot -> its spot as an offset from its region's middle. Those dots stay on that spot (a dot you placed,
+    // on the spot you gave it) and the layout works around them: only the others move
+    const held = [];
+    if (hold && hold.size && rf && rf.regionAnchorOf) {
+      for (const [n, rel] of hold) {
+        if (n.fx !== undefined) continue;
+        const a = rf.regionAnchorOf(n), p = n.__home || [a.x + rel[0], a.y + rel[1]];
+        if (!Number.isFinite(p[0]) || !Number.isFinite(p[1])) continue;
+        n.fx = p[0]; n.fy = p[1]; n.vx = 0; n.vy = 0; held.push(n);
+      }
+    }
     solveLayout(alpha);
+    for (const n of held) { n.x = n.fx; n.y = n.fy; n.fx = undefined; n.fy = undefined; }
     plan.gen++; planLabels();  // names take their places for where the dots are going, once
     const to = new Map();
     for (const n of nodes) if (Number.isFinite(n.x) && Number.isFinite(n.y)) to.set(n, [n.x, n.y]);
     for (const [n, p] of from) { n.x = p[0]; n.y = p[1]; }
     for (const [n, p] of to) if (!from.has(n)) { n.x = p[0]; n.y = p[1]; }
+    rememberLayout(to);
     motion.tween = { from, to, t0: performance.now(), ms: Math.max(1, T(ms)), fit };
     if (fit) smoothFit(T(ms), 90, null, (n) => to.get(n));
     runMotion();
@@ -2518,9 +2531,9 @@
   // library changes
   let regionPos = LS.get('regionPos', {}) || {};
   // where each region was last laid out (by regionKey): a change that keeps the same regions (a paper dropped into
-  // another one, a subsection made) leaves every region where it was instead of reshuffling the map. Clean up asks
-  // for a fresh arrangement.
-  let lastRegionLayout = null, freshRegionLayout = false;
+  // another one, a subsection made) leaves every region where it was instead of reshuffling the map (kept on this
+  // computer with the dots, so a reload shows the same map).
+  let lastRegionLayout = null;
   function regionKey(cid) {
     const c = (S.clusters || []).find((x) => x.id === cid);
     if (!c) return 'cid:' + cid;
@@ -2660,12 +2673,12 @@
       // dots happen to be: it gives the same balanced arrangement around the middle every time, so a dot you
       // placed, or a layout that went lopsided once, can't drag the map into a chain that then sticks.
       const keys = ids.map(regionKey).sort().join('|');
-      const keep = !freshRegionLayout && lastRegionLayout && lastRegionLayout.keys === keys;
-      freshRegionLayout = false;
+      const prev = lastRegionLayout;
+      const keep = prev && prev.keys === keys;
       if (keep) {
         anchors = new Map(ids.map((id) => {
           const p = lastRegionLayout.at.get(regionKey(id));
-          return [id, { x: p[0], y: p[1], r: 7.6 * Math.sqrt(sizes.get(id)) + 8 }];
+          return [id, { x: p[0], y: p[1], r: 7.6 * Math.sqrt(sizes.get(id)) + 8, was: true }];
         }));
       } else anchors = packRegions(ids, sizes, affinityLayout(ids, sizes));
       if (anchors.size && !keep) {
@@ -2675,6 +2688,16 @@
         cx /= w; cy /= w;
         for (const a of anchors.values()) { a.x -= cx; a.y -= cy; }
       }
+      // a region was added or went (a paper in a new region, a region renamed): the regions that were already on
+      // the map stay where they were and only the new ones find room, instead of the whole map being arranged
+      // afresh (every region, with its papers, jumped somewhere else).
+      const kept = [];
+      if (prev && !keep) {
+        for (const [id, a] of anchors) {
+          const p = prev.at.get(regionKey(id));
+          if (p && !regionPos[regionKey(id)]) { a.x = p[0]; a.y = p[1]; a.was = true; kept.push(a); }
+        }
+      }
       // sections you dragged keep the spot you gave them; any other section that would overlap one moves
       // aside to the nearest free spot
       const fixed = [];
@@ -2682,7 +2705,14 @@
         const pos = regionPos[regionKey(id)];
         if (pos) { a.x = pos[0]; a.y = pos[1]; a.mine = true; fixed.push(a); }
       }
-      compactRegions(anchors, keep);
+      if (kept.length) {
+        // the new regions make room among the kept ones (which hold still), then any kept regions that grew into
+        // each other step apart
+        for (const a of kept) a.mine = true;
+        compactRegions(anchors, true);
+        for (const a of kept) delete a.mine;
+      }
+      compactRegions(anchors, keep || kept.length > 0);
       if (fixed.length) {
         const placed = [...fixed];
         for (const id of ids) {
@@ -3077,7 +3107,10 @@
           if (a.mine && b.mine) continue;
           const A = sectionBox(a), B = sectionBox(b);
           const dx = B.cx - A.cx, dy = B.cy - A.cy;
-          const ox = A.hw + B.hw + GAP_X - Math.abs(dx), oy = A.hh + B.hh + GAP_Y - Math.abs(dy);
+          // two sections that were already on the map hold still until one grows into half the usual gap: a
+          // paper added to one doesn't nudge its neighbours (and all their papers) by a fraction of a pixel
+          const k = a.was && b.was ? 0.5 : 1;
+          const ox = A.hw + B.hw + GAP_X * k - Math.abs(dx), oy = A.hh + B.hh + GAP_Y * k - Math.abs(dy);
           if (ox <= 0.01 || oy <= 0.01) continue;
           // apart along the axis that needs the shorter move for the boxes' shape (a wide box would otherwise
           // always be pushed up or down, and the sections would stack into one tall column)
@@ -4301,6 +4334,7 @@
   const hostOf = (id) => (S.foldInto && S.foldInto.get(id)) || id;
 
   function mergeGraph(g) {
+    const was = whereDotsSit();  // before anything changes: each dot's region and its spot in it
     g = foldAttached(g);
     const incoming = Array.isArray(g.nodes) ? g.nodes : [];
     const next = new Map();
@@ -4405,6 +4439,11 @@
       S.links = newLinks;
       fg.graphData({ nodes: Array.from(next.values()), links: newLinks });
       configureLinkForce();
+      // the map as you left it last time: the regions where they were (when they are the same regions)
+      if (S.firstGraph) {
+        const r = savedLayout().regions;
+        if (r && typeof r.keys === 'string' && Array.isArray(r.at)) lastRegionLayout = { keys: r.keys, at: new Map(r.at) };
+      }
       syncForces(fg.graphData().nodes, newLinks);  // also places the sections, which the dots below start from
       const rf = fg.d3Force('regions');
       // a new dot with nothing to start beside starts in its section (never without a position: that spreads)
@@ -4433,9 +4472,27 @@
           if (p && Number.isFinite(p.x)) { n.x = p.x + (Math.random() - 0.5) * 4; n.y = p.y + (Math.random() - 0.5) * 4; n.vx = 0; n.vy = 0; }
         }
       }
+      // Every dot that was already on the map, in the same region, stays exactly where it was: only new dots and
+      // dots that changed region find a place. A refresh happens for many reasons you didn't cause (a note changed
+      // on disk, the window coming to the front, similarities worked out again), and each one used to lay the
+      // whole map out again from where it was, so the dots shifted around on their own. On the first map, dots
+      // go back to where they were last time (kept on this computer, as an offset from their region's middle).
+      const hold = new Map();
+      const saved = S.firstGraph ? savedLayout().dots : null;
+      for (const n of next.values()) {
+        if (n.type === 'fragment' || n.__slot || n.fx !== undefined) continue;  // a subsection's papers have set spots
+        const rk = regionKey(n.cluster);
+        if (S.firstGraph) {
+          const s = saved[n.id];
+          if (Array.isArray(s) && s[0] === rk && Number.isFinite(s[1]) && Number.isFinite(s[2])) hold.set(n, [s[1], s[2]]);
+        } else {
+          const w = was.get(n.id);
+          if (w && w.rk === rk) hold.set(n, w.rel);
+        }
+      }
       // the first map glides in as the view frames where it will end up; later changes (a new paper, a link) are
       // a shorter, gentler glide from where everything is now
-      relayout(S.firstGraph ? { alpha: 1, ms: 2400, fit: !S.userMovedView } : { alpha: 0.35, ms: 1400 });
+      relayout(S.firstGraph ? { alpha: 1, ms: 2400, fit: !S.userMovedView, hold } : { alpha: 0.35, ms: 1400, hold });
     }
     if (S.firstGraph) setTimeout(convertOldAiLinks, 1500);
     S.firstGraph = false;
@@ -4466,6 +4523,53 @@
   // Placed dots, as an offset from their region's middle (regions move as the library grows; a placed dot moves
   // with its region). Older versions saved map coordinates under 'pins', which pinned regions into odd shapes:
   // those are dropped.
+  // ---------- where every dot sits, kept on this computer ----------
+  // Dots move only when you move them (a drag, Clean up, a region you drag, the similarity setting) or when they
+  // change place themselves (a new paper, a paper put in another region). Each dot's spot is kept as an offset from
+  // its region's middle, with where the regions sit, so the map also comes back as you left it after a reload.
+  const layoutLib = () => (S.status && S.status.vault) || '';
+  let layoutMem = null, layoutSaveT = null;
+  function savedLayout() {
+    if (layoutMem && layoutMem.lib === layoutLib()) return layoutMem;
+    const v = LS.get('layout', null);
+    layoutMem = v && typeof v === 'object' && v.lib === layoutLib() && v.dots && typeof v.dots === 'object'
+      ? v : { lib: layoutLib(), dots: {}, regions: null };
+    return layoutMem;
+  }
+  /** Where each dot sits now (where it is going, while it glides), by id: its region and its offset from the
+   *  region's middle. */
+  function whereDotsSit() {
+    const out = new Map(), rf = fg && fg.d3Force('regions');
+    if (!rf || !rf.regionAnchorOf) return out;
+    const tw = motion.tween;
+    for (const n of S.nodes.values()) {
+      if (n.type === 'fragment') continue;
+      const p = (tw && tw.to.get(n)) || [n.x, n.y];
+      if (!Number.isFinite(p[0]) || !Number.isFinite(p[1])) continue;
+      const a = rf.regionAnchorOf(n);
+      out.set(n.id, { rk: regionKey(n.cluster), rel: [p[0] - a.x, p[1] - a.y] });
+    }
+    return out;
+  }
+  /** Keep where every dot sits (at: dot -> [x, y] where it is going; any other dot where it is now). */
+  function rememberLayout(at = null) {
+    const rf = fg && fg.d3Force('regions');
+    if (!rf || !rf.regionAnchorOf) return;
+    const mem = savedLayout(), dots = {}, tw = motion.tween, r3 = (v) => Math.round(v * 1000) / 1000;
+    for (const n of S.nodes.values()) {
+      if (n.type === 'fragment') continue;
+      const p = (at && at.get(n)) || (tw && tw.to.get(n)) || [n.x, n.y];
+      if (!Number.isFinite(p[0]) || !Number.isFinite(p[1])) continue;
+      const a = rf.regionAnchorOf(n);
+      dots[n.id] = [regionKey(n.cluster), r3(p[0] - a.x), r3(p[1] - a.y)];
+    }
+    mem.lib = layoutLib(); mem.dots = dots;
+    mem.regions = lastRegionLayout ? { keys: lastRegionLayout.keys, at: [...lastRegionLayout.at] } : null;
+    clearTimeout(layoutSaveT);
+    layoutSaveT = setTimeout(() => LS.set('layout', mem), 250);
+  }
+  window.addEventListener('pagehide', () => { if (layoutSaveT) { clearTimeout(layoutSaveT); layoutSaveT = null; if (layoutMem) LS.set('layout', layoutMem); } });
+
   let pins = LS.get('pinsRel', {}) || {};
   const savePins = () => LS.set('pinsRel', pins);
   try { localStorage.removeItem('rb.pins'); } catch { /* ignore */ }
@@ -4509,6 +4613,7 @@
     n.__pinRel = [Math.round((x - a.x) * 10) / 10, Math.round((y - a.y) * 10) / 10];
     pins[n.id] = n.__pinRel;
     savePins();
+    rememberLayout(new Map([[n, [x, y]]]));
     plan.gen++;
     // nothing moves after you drop a dot: it, and the dots that trailed it, stay exactly where they are
     kick(60);
@@ -4575,22 +4680,132 @@
     relayout();
     toast('Every dot moves freely again', 'ok');
   }
-  /** Clean up: every dot you dragged and every section you moved goes back to the tidy layout (sections packed
-   *  close, each section's papers evenly spaced, papers in no section in a neat ring round the outside), and the
-   *  map fits the view. Nothing about your library changes, only where dots sit; Undo puts them back. */
+  /** Clean up: a tidy of the map as you arranged it, not a fresh layout. Every dot stays where it is relative to
+   *  the others and to its region, and moves as little as it can: none sits on another (the same clear gap between
+   *  any two), each is inside its own region and out of the others, and nearly lined-up dots line up into rows and
+   *  columns on a fine grid. Regions stay where they are (also the ones you moved). A tidy map doesn't change, so
+   *  pressing it again does nothing. The result is kept like a drag (and after a reload); Undo puts them back. The
+   *  names are placed again for the new spots (planLabels: a name never overlaps another name or a dot). */
+  const TIDY_GRID = 1.5, TIDY_GAP = 2.5;
+  function tidySpots() {
+    const rf = fg && fg.d3Force('regions');
+    if (!rf || !rf.regionAt) return new Map();
+    const g = TIDY_GRID, tw = motion.tween;
+    const dots = [];
+    for (const n of S.nodes.values()) {
+      if (n.type === 'fragment') continue;
+      const p = (tw && tw.to.get(n)) || [n.x, n.y];
+      if (!Number.isFinite(p[0]) || !Number.isFinite(p[1])) continue;
+      const own = n.cluster >= 0 ? rf.regionAt(n.cluster) : null;
+      // a subsection's papers have set spots: the others make room around them
+      dots.push({ n, x: p[0], y: p[1], x0: p[0], y0: p[1], r: nodeRadius(n), own, fixed: !!n.__slot });
+    }
+    const regions = (S.clusters || []).map((c) => [c.id, rf.regionAt(c.id)]).filter(([, a]) => a);
+    const origin = (d) => d.own || { x: 0, y: 0 };
+    const roomIn = (d) => d.own.r - d.r - 1;  // how far from its region's middle a dot can sit
+    // 1. nearly lined-up dots of a region share their row (and column): runs of values closer than the grid
+    const byRegion = new Map();
+    for (const d of dots) if (!d.fixed) (byRegion.get(d.own) || byRegion.set(d.own, []).get(d.own)).push(d);
+    for (const mem of byRegion.values()) {
+      for (const ax of ['x', 'y']) {
+        mem.sort((p, q) => p[ax] - q[ax]);
+        for (let i = 0; i < mem.length;) {
+          let j = i + 1;
+          while (j < mem.length && mem[j][ax] - mem[j - 1][ax] < g * 0.9) j++;
+          if (j - i > 1) { const m = mem.slice(i, j).reduce((t, d) => t + d[ax], 0) / (j - i); for (let k = i; k < j; k++) mem[k][ax] = m; }
+          i = j;
+        }
+      }
+    }
+    const snap = (d) => {
+      const o = origin(d);
+      d.x = o.x + Math.round((d.x - o.x) / g) * g; d.y = o.y + Math.round((d.y - o.y) / g) * g;
+    };
+    const tidy = () => {
+      for (let i = 0; i < dots.length; i++) {
+        const a = dots[i];
+        if (!a.fixed && a.own && roomIn(a) > 0 && Math.hypot(a.x - a.own.x, a.y - a.own.y) > roomIn(a) + 1e-6) return false;
+        for (let j = i + 1; j < dots.length; j++) {
+          const b = dots[j];
+          if (a.fixed && b.fixed) continue;
+          if (Math.hypot(b.x - a.x, b.y - a.y) < a.r + b.r + TIDY_GAP - 1e-6) return false;
+        }
+      }
+      return true;
+    };
+    // 2. no dot on another, each in its own region and out of the others, every dot on the grid; repeated until all
+    // of it holds at once (snapping can undo a push), each move the smallest that does it
+    for (let round = 0; round < 40; round++) {
+      for (let it = 0; it < 80; it++) {
+        let moved = false;
+        for (let i = 0; i < dots.length; i++) {
+          const a = dots[i];
+          for (let j = i + 1; j < dots.length; j++) {
+            const b = dots[j];
+            if (a.fixed && b.fixed) continue;
+            const min = a.r + b.r + TIDY_GAP;
+            let dx = b.x - a.x, dy = b.y - a.y;
+            if (Math.abs(dx) >= min || Math.abs(dy) >= min) continue;
+            let d = Math.hypot(dx, dy);
+            if (d >= min) continue;
+            if (d < 1e-6) {  // on top of each other: apart the way they came from, else a way fixed by their ids
+              dx = b.x0 - a.x0; dy = b.y0 - a.y0; d = Math.hypot(dx, dy);
+              if (d < 1e-6) { const t = (strHash(a.n.id + b.n.id) % 360) * (Math.PI / 180); dx = Math.cos(t); dy = Math.sin(t); d = 1; }
+            }
+            const push = min + g * 0.5 - Math.hypot(b.x - a.x, b.y - a.y), wa = a.fixed ? 0 : b.fixed ? 1 : 0.5;
+            a.x -= (dx / d) * push * wa; a.y -= (dy / d) * push * wa;
+            b.x += (dx / d) * push * (1 - wa); b.y += (dy / d) * push * (1 - wa);
+            moved = true;
+          }
+        }
+        for (const d of dots) {
+          if (d.fixed) continue;
+          if (d.own && roomIn(d) > 0) {
+            const dx = d.x - d.own.x, dy = d.y - d.own.y, dist = Math.hypot(dx, dy);
+            if (dist > roomIn(d)) { const to = Math.max(0, roomIn(d) - g * 1.5); d.x = d.own.x + (dx / dist) * to; d.y = d.own.y + (dy / dist) * to; moved = true; }
+          }
+          for (const [cid, b] of regions) {
+            if (cid === d.n.cluster) continue;
+            const dx = d.x - b.x, dy = d.y - b.y, dist = Math.hypot(dx, dy) || 0.01, lim = b.r + d.r;
+            if (dist < lim) { const to = lim + g * 1.5; d.x = b.x + (dx / dist) * to; d.y = b.y + (dy / dist) * to; moved = true; }
+          }
+        }
+        if (!moved) break;
+      }
+      for (const d of dots) if (!d.fixed) snap(d);
+      if (tidy()) break;
+    }
+    const out = new Map();
+    for (const d of dots) if (!d.fixed && (Math.abs(d.x - d.x0) > 1e-6 || Math.abs(d.y - d.y0) > 1e-6)) out.set(d.n, [d.x, d.y]);
+    return out;
+  }
+  /** Glide dots to the spots given (dot -> [x, y]) and keep them there: a dot you placed takes the new spot as its own. */
+  function placeDots(to, ms) {
+    if (!to.size) return;
+    const rf = fg && fg.d3Force('regions');
+    const from = new Map();
+    for (const [n, p] of to) {
+      from.set(n, [n.x, n.y]);
+      if (n.__userPin && rf && rf.regionAnchorOf) {
+        const a = rf.regionAnchorOf(n);
+        n.__home = [p[0], p[1]];
+        n.__pinRel = [Math.round((p[0] - a.x) * 1000) / 1000, Math.round((p[1] - a.y) * 1000) / 1000];
+        pins[n.id] = n.__pinRel;
+      }
+    }
+    savePins();
+    rememberLayout(to);
+    motion.tween = { from, to, t0: performance.now(), ms: Math.max(1, T(ms)), fit: false };
+    plan.gen++;  // the names take their places for where the dots are going
+    runMotion();
+  }
   function cleanUp() {
-    const before = { pins: { ...pins }, regionPos: { ...regionPos } };
-    pins = {}; savePins();
-    regionPos = {}; LS.set('regionPos', regionPos);
-    for (const n of S.nodes.values()) if (n.__userPin) { n.__userPin = false; delete n.__home; delete n.__pinRel; }
-    freshRegionLayout = true;
-    relayout({ alpha: 1, ms: 1100, fit: true });
-    toast('Tidied the map', 'ok', { ms: 8000, action: { label: 'Undo', fn: () => {
-      pins = before.pins; savePins();
-      regionPos = before.regionPos; LS.set('regionPos', regionPos);
-      for (const n of S.nodes.values()) restoreNodePin(n);
-      relayout({ alpha: 1, ms: 900, fit: true });
-    } } });
+    if (!fg) return;
+    const to = tidySpots();
+    if (!to.size) { toast('The map is already tidy', 'ok'); return; }
+    const back = new Map([...to.keys()].map((n) => [n, (motion.tween && motion.tween.to.get(n)) || [n.x, n.y]]));
+    placeDots(to, 700);
+    toast('Tidied the map', 'ok', { ms: 8000, action: { label: 'Undo', fn: () => placeDots(back, 600) } });
   }
   // the lit dot stays lit until the pointer is clearly off it (or leaves the map)
   let pointerAt = null;  // where the pointer last was on the map, in screen pixels (null: not on the map)
@@ -4990,7 +5205,9 @@
     $('#sim-threshold-val').textContent = v.toFixed(2);
     if (persist) LS.set('threshold.' + (S.embedder.split(':')[0] || 'x'), v);
     configureLinkForce();
-    if (fg) simNudge();
+    // only your own change lays the map out again: the app setting it (a new embedder found by the status check
+    // every 30 s) leaves every dot where it is
+    if (fg && persist) simNudge();
   }
   let nudgeT = null;
   function simNudge() {
@@ -8575,8 +8792,8 @@
       description: 'Zooms to one region and dims the rest. Click a region\'s name on the graph to do the same; Esc shows everything again.',
       run: chooseRegion });
     CMD.register({ id: 'graph.cleanUp', title: 'Clean up the map', group: 'Graph',
-      aliases: ['clean up', 'tidy', 'tidy up', 'neaten', 'compact', 'reset layout', 'organize map'],
-      description: 'Puts every dot you dragged and every region you moved back into the tidy layout: regions close together, each region\'s papers evenly spaced. Undo from the message.',
+      aliases: ['clean up', 'tidy', 'tidy up', 'neaten', 'align', 'fix overlaps', 'organize map'],
+      description: 'Tidies the map as you arranged it: dots that overlap step apart, every dot inside its region, nearly lined-up dots in rows and columns, each moving as little as it can. Regions stay where they are. Undo from the message.',
       run: cleanUp });
     CMD.register({ id: 'graph.unpinAll', title: 'Let every dot move freely', group: 'Graph',
       aliases: ['unpin', 'unpin all', 'reset positions', 'release dots', 'auto layout'],
