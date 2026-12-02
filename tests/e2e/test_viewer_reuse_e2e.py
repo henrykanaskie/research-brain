@@ -156,3 +156,52 @@ def test_citations_inside_a_viewer(srv, engine):
         assert len(ctx.pages) == n
         b.close()
     assert not errors, errors
+
+
+# A browser draws nothing in a hidden tab, and Playwright keeps every page visible, so the viewer is told it's
+# hidden the way a browser tells it (document.hidden, visibilitychange).
+_HIDE = """(h) => { window.__rbHidden = h;
+  if (!window.__rbHideOn) { window.__rbHideOn = true;
+    Object.defineProperty(document, 'hidden', { configurable: true, get: () => !!window.__rbHidden });
+    Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => (window.__rbHidden ? 'hidden' : 'visible') }); }
+  document.dispatchEvent(new Event('visibilitychange')); }"""
+
+
+@pytest.mark.parametrize("engine", ENGINES)
+def test_a_viewer_in_the_background_moves_to_the_cited_place(srv, engine):
+    with sync_playwright() as pw:
+        b, ctx, page, errors = _app(pw, engine, srv)
+        v = ctx.new_page()
+        v.goto(srv.base + f"/viewer/{srv.b}#page=1")
+        _viewer_ready(v)
+        assert _wait(page, f"(async () => {{ await window.RBViewerLink.refresh(); return window.RBViewerLink.isOpen({json.dumps(srv.b)}); }})()", 15000)
+        title = v.evaluate("document.title")
+        v.evaluate(_HIDE, True)  # the viewer goes to the background, the app comes to the front
+        page.bring_to_front()
+        _answer(page, f"The sheath [[{srv.b}]] p. 2 and again [[{srv.b}]] p. 1.")
+        # a citation that carries its quote (as a located citation does), with an apostrophe and parentheses
+        page.evaluate("""(href) => { const a = document.createElement('a'); a.className = 'cite'; a.id = 'quoted';
+          a.href = href; a.target = '_blank'; a.textContent = 'p. 2';
+          document.querySelector('#chat-log .msg.assistant .md, #chat-log .msg.assistant').appendChild(a); }""",
+                      f"/viewer/{srv.b}#page=2&hl=" + "Body%20text%20continues%20below%20the%20figure%2C%20far%20from%20it.&x=(it's)")
+        n = len(ctx.pages)
+        page.locator("#quoted").click()
+        # the hidden viewer is on the cited page at once, and its title says it moved
+        assert _wait(v, "location.hash.includes('page=2') && document.querySelector('#pageIn').value === '2'", 10000), v.evaluate("location.hash")
+        top2 = "(() => { const p = document.querySelector('#pages .page[data-page=\"2\"]'); return p.offsetTop; })()"
+        assert v.evaluate(f"document.querySelector('#viewer').scrollTop >= {top2} - 40")
+        assert v.evaluate("document.title").startswith("▶ p. 2")
+        assert _wait(page, "[...document.querySelectorAll('#toasts .toast')].some((t) => /already open/.test(t.textContent))", 5000)
+        assert len(ctx.pages) == n  # no second viewer
+        # a while later you look at it: the passage is scrolled into view and highlighted then (a highlight shown
+        # while nobody could see it would have faded already), and the title is its own again
+        v.wait_for_timeout(4500)
+        assert v.evaluate("document.querySelectorAll('#pages .rb-cite').length") == 0
+        v.evaluate(_HIDE, False)
+        v.bring_to_front()
+        assert _wait(v, "document.querySelectorAll('#pages .page[data-page=\"2\"] .rb-cite').length > 0", 10000)
+        assert _wait(v, """(() => { const s = document.querySelector('#pages .rb-cite'), vr = document.querySelector('#viewer').getBoundingClientRect();
+          const r = s.getBoundingClientRect(); return r.top >= vr.top && r.bottom <= vr.bottom; })()""", 5000)
+        assert v.evaluate("document.title") == title
+        b.close()
+    assert not errors, errors

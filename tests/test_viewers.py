@@ -90,3 +90,13 @@ def test_a_confirmation_while_waiting():
     ev = r.expect("n2")
     threading.Timer(0.05, lambda: r.went("n2")).start()
     assert ev.wait(2)
+
+
+def test_a_cited_quote_keeps_its_place():
+    """The page encodes the quote with encodeURIComponent, which leaves ! ' ( ) * as they are: such a quote used to
+    be dropped, so the viewer was never moved (and never confirmed)."""
+    h = "page=4&hl=the%20sheath%20(Fig.%203)%20it's%20*thin*!&near=1"
+    assert viewers._clean_hash(h) == h
+    assert viewers._clean_hash("#page=2") == "page=2"
+    assert viewers._clean_hash('page=7&hl="><img src=x>') == "page=7"  # anything odd: still the page
+    assert viewers._clean_hash('page=1"><script>') == ""
