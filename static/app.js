@@ -553,6 +553,8 @@
   // Toasts, tasks, modal
   // ======================================================================
   function toast(msg, kind = 'info', opts = {}) {
+    // research brain is stopping to update (static/updates.js covers the page): what fails meanwhile isn't news
+    if (kind === 'error' && window.__rbUpdating) return null;
     const box = $('#toasts');
     const el = h('div', { class: `toast ${kind}`, role: kind === 'error' ? 'alert' : 'status' },
       h('span', { class: 't-msg', text: msg }),

@@ -7,6 +7,8 @@
                                   the app went (once, until POST /api/update/ack)
     POST /api/update/install      {} -> {ok, from, to}: downloads the new version, starts the installer and
                                   stops research brain; the installer starts it again (about a minute)
+    GET  /api/update/state        {current, installing, result}: asks nobody (the page polls it while updating, and
+                                  once when it opens, to say "Updated to X" at once)
     POST /api/update/ack          {} -> {ok}: the app has shown `result`
 """
 from __future__ import annotations
@@ -37,6 +39,11 @@ def api_update(force: bool = False, opened: bool = False):
     ok, why = updates.can_install()
     return {**out, "current": __version__, "system": _system(), "can_install": ok, "reason": why,
             "installing": updates.in_progress(), "result": updates.last_result()}
+
+
+@router.get("/api/update/state")
+def api_update_state():
+    return {"current": __version__, "installing": bool(updates.in_progress()), "result": updates.last_result()}
 
 
 @router.post("/api/update/ack")
