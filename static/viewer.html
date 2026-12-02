@@ -1310,6 +1310,7 @@ async function deleteFrags(list) {
   toastUndo(gone.length === 1 ? "Highlight deleted" : `${gone.length} highlights deleted`, () => restoreFrags(gone));
 }
 async function restoreFrags(list) {
+  let back = 0;
   for (const g of list) {
     try {
       markMine(g.f.id);
@@ -1317,10 +1318,12 @@ async function restoreFrags(list) {
       markMine(g.f.id);  // again: a refresh that started while this was on its way is out of date
       if (!S.frags.some((x) => x.id === n.id)) S.frags.push({ ...g.f, ...n });
       S.deleted = (S.deleted || []).filter((x) => x !== g);
-    } catch (e) { toast(e.status === 404 ? "That highlight can't be restored any more." : "Couldn't restore it.", true); }
+      back++;
+    } catch (e) { toast(e.status === 404 ? "That highlight can't be restored any more."
+      : e.status ? `Couldn't restore it: ${e.message}` : "Couldn't reach research brain.", true); }
   }
   sortFrags(); renderFrags(); list.forEach((g) => repaintFrag(g.f));
-  toast("Restored");
+  if (back) toast(back === list.length ? "Restored" : `Restored ${back} of ${list.length}`);  // else the error stays shown
   settle();
 }
 function toastUndo(msg, undo) {

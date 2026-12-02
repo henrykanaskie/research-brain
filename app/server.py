@@ -6829,12 +6829,9 @@ def api_delete_fragment(fid: str):
     with store.lock:
         f = _fragment(fid)
         linked = [x for x in f["links"] if store.exists(x)]  # store.delete() takes it out of their links too
-        before = {p.name for p in store.trash_dir.iterdir()} if store.trash_dir.is_dir() else set()
-        store.delete(fid)
-        made = [p for p in store.trash_dir.iterdir() if p.name not in before and p.name.startswith(f"{fid}-")]
-        token = made[0].name if made else ""
-        if made:
-            (made[0] / "restore.json").write_text(json.dumps({"id": fid, "links": linked}), encoding="utf-8")
+        dest = store.delete(fid)  # its own folder in the trash, even if this id was deleted a moment ago
+        token = dest.name
+        (dest / "restore.json").write_text(json.dumps({"id": fid, "links": linked}), encoding="utf-8")
     _fragments_changed(f["parent"], fid)
     with _eng_lock:  # as api_delete_note: a later note that reuses this id must not inherit its open count
         data = _engagement()

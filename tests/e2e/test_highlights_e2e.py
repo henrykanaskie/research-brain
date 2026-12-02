@@ -27,14 +27,14 @@ LINE1 = "The sheath edge forms where the Bohm criterion holds, and the sheath ed
 LINE2 = "Debye lengths set the thickness of a collisionless sheath in front of the wall."
 
 
-def _pdf() -> bytes:
+def _pdf(title: str = "Highlight precision zqh document") -> bytes:
     from reportlab.lib.pagesizes import letter
     from reportlab.pdfgen import canvas
     buf = io.BytesIO()
     c = canvas.Canvas(buf, pagesize=letter)
-    c.setTitle("Highlight precision zqh document")
+    c.setTitle(title)
     c.setFont("Helvetica", 16)
-    c.drawString(72, 700, "Highlight precision zqh document")
+    c.drawString(72, 700, title)
     c.setFont("Helvetica", 11)
     c.drawString(72, 660, LINE1)
     c.drawString(72, 640, LINE2)
@@ -59,9 +59,9 @@ def srv(tmp_path_factory):
         yield s
 
 
-def _paper(srv, pw_request):
+def _paper(srv, pw_request, title: str = "Highlight precision zqh document"):
     r = pw_request.post(srv.base + "/api/import/pdf?quick=1",
-                        multipart={"file": {"name": "zqh.pdf", "mimeType": "application/pdf", "buffer": _pdf()}})
+                        multipart={"file": {"name": "zqh.pdf", "mimeType": "application/pdf", "buffer": _pdf(title)}})
     assert r.ok, r.text()
     return r.json()["id"]
 
@@ -228,5 +228,135 @@ def test_pdf_highlights_are_exact_and_editable(srv, engine):
         expect(page.locator("#fragItems .frag")).to_have_count(1)
 
         expect(page.locator(f'mark.rb-hl[data-frag="{fh["id"]}"]').first).to_be_attached()
+        b.close()
+    assert not errors, errors
+
+
+@pytest.mark.parametrize("engine", ["chromium", "webkit"])
+def test_restore_survives_late_lists_and_says_when_it_fails(srv, engine):
+    """The sidebar never loses a restored highlight to a list of highlights that was asked for before the restore
+    and answered after it, whichever order the answers come in; and a restore that fails says so (it said
+    "Restored" over its own error, so a failed one looked like it had worked). Each race is made certain by
+    holding the request in page.route until the moment it should land."""
+    with sync_playwright() as pw:
+        try:
+            b = getattr(pw, engine).launch()
+        except Exception as e:  # noqa: BLE001
+            pytest.skip(f"no {engine}: {str(e).splitlines()[0]}")
+        ctx = b.new_context(viewport={"width": 1300, "height": 900}, bypass_csp=True)
+        ctx.set_default_timeout(15_000)
+        nid = _paper(srv, ctx.request, "Late lists zqh restore")
+
+        def frag(quote):
+            return _api(srv.base, "POST", "/api/notes",
+                        {"type": "fragment", "parent": nid, "quote": quote, "page": 1, "locator": "p. 1"})
+        f1, f2 = frag("Bohm criterion"), frag("sheath edge")
+        page = ctx.new_page()
+        errors = []
+        page.on("pageerror", lambda e: errors.append(str(e)))
+
+        # GET /api/notes/<nid> (the sidebar's list of highlights) and POST /api/fragments/restore can be held. A
+        # held list is read from the server when it is asked for (the list of that moment) and only handed to the
+        # page when released.
+        hold = {"list": False, "restore": False}
+        held_lists, held_restores = [], []
+
+        def on_list(route):
+            if route.request.method != "GET" or not hold["list"]:
+                return route.continue_()
+            hold["list"] = False  # only the next one
+            held_lists.append((route, route.fetch()))
+
+        def on_restore(route):
+            if not hold["restore"]:
+                return route.continue_()
+            hold["restore"] = False
+            held_restores.append(route)
+        page.route(f"**/api/notes/{nid}", on_list)
+        page.route("**/api/fragments/restore", on_restore)
+
+        def wait_for(cond, what):
+            for _ in range(300):
+                if cond():
+                    return
+                page.wait_for_timeout(50)
+            raise AssertionError(f"timed out waiting for {what}")
+
+        def release_list():
+            """Hand the held list to the page, then look at the sidebar once it has read it, without waiting for
+            the page's timers: they are stopped (page.clock), so the restore's own check of the server, 0.5 s
+            after it, can't run first and put things right."""
+            route, resp = held_lists.pop()
+            with page.expect_event("requestfinished", lambda r: r.url.endswith(f"/api/notes/{nid}")):
+                route.fulfill(response=resp)
+            page.wait_for_timeout(300)  # the page has read it (and would have redrawn the list by now)
+            shown = page.eval_on_selector_all("#fragItems .frag", "els => els.map((e) => e.dataset.id)")
+            assert sorted(shown) == sorted([f1["id"], f2["id"]]), (shown, resp.json()["fragments"])
+            return [f["id"] for f in resp.json()["fragments"]]
+
+        page.clock.install()
+        page.goto(f"{srv.base}/viewer/{nid}")
+        items = page.locator("#fragItems .frag")
+        restored = page.locator(f'#fragItems .frag[data-id="{f1["id"]}"]')
+        expect(items).to_have_count(2, timeout=30_000)
+
+        def delete_in_sidebar():
+            restored.hover()
+            restored.get_by_role("button", name="Delete").click()
+        restore = page.locator("#fragItems .deleted").get_by_role("button", name="Restore").first
+
+        def stop_timers():
+            page.clock.pause_at(page.evaluate("Date.now()") / 1000 + 0.001)  # in seconds
+
+        # 1. the check after a delete asks for the list, and its answer lands after the restore
+        hold["list"] = True
+        delete_in_sidebar()
+        expect(items).to_have_count(1)
+        wait_for(lambda: held_lists, "the list asked for after the delete")
+        stop_timers()
+        restore.click()
+        expect(restored).to_have_count(1)
+        assert release_list() == [f2["id"]]  # the late answer, without the restored one, didn't replace the list
+        page.clock.resume()
+        page.wait_for_timeout(700)  # and after the restore's own check of the server
+        expect(items).to_have_count(2)
+
+        # 2. another window changes a highlight while the restore is on its way; the list that change asks for
+        #    (read before the restore reached the server) lands after the restore's answer
+        delete_in_sidebar()
+        expect(items).to_have_count(1)
+        page.wait_for_timeout(700)  # the delete's own check is done
+        hold["restore"] = True
+        restore.click()
+        wait_for(lambda: held_restores, "the restore request")
+        hold["list"] = True
+        _api(srv.base, "PATCH", f"/api/fragments/{f2['id']}", {"color": "yellow"})
+        wait_for(lambda: held_lists, "the list asked for after the other window's change")
+        stop_timers()
+        with page.expect_response("**/api/fragments/restore"):
+            held_restores.pop().continue_()
+        expect(restored).to_have_count(1)
+        assert release_list() == [f2["id"]]
+        page.clock.resume()
+        expect(items).to_have_count(2)
+        # the other window's change shows too (the restore's own check of the server)
+        expect(page.locator(f'#fragItems .frag[data-id="{f2["id"]}"] .q.c-yellow')).to_have_count(1)
+
+        # 3. a restore the server refuses says so, and stays in "Recently deleted" to try again
+        delete_in_sidebar()
+        expect(items).to_have_count(1)
+        page.evaluate("document.getElementById('toast').className = ''")
+        page.unroute("**/api/fragments/restore")
+        page.route("**/api/fragments/restore", lambda route: route.fulfill(
+            status=404, content_type="application/json", body=json.dumps({"detail": "That highlight is no longer in the trash"})))
+        restore.click()
+        expect(page.locator("#toast")).to_have_text("That highlight can't be restored any more.")
+        expect(page.locator("#toast")).to_be_visible()
+        expect(items).to_have_count(1)
+        expect(restore).to_be_visible()
+        page.unroute("**/api/fragments/restore")
+        restore.click()  # the real one still works
+        expect(items).to_have_count(2)
+        expect(page.locator("#toast")).to_have_text("Restored")
         b.close()
     assert not errors, errors
