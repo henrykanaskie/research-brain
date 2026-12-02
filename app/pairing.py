@@ -54,7 +54,7 @@ PROXY_HEADERS = ("x-forwarded-for", "forwarded", "x-real-ip", "x-forwarded-host"
                  "tailscale-user-name")
 
 # What an unpaired device may load: the pairing page and claim, plus the icons and fonts that page shows.
-UNPAIRED_OK = re.compile(r"^/(pair|api/pair/claim|manifest\.webmanifest|static/icons/[a-z0-9.-]+|static/brain\.svg|static/pair\.js"
+UNPAIRED_OK = re.compile(r"^/(pair|api/pair/claim|manifest\.webmanifest|static/icons/[a-z0-9.-]+|static/brain\.svg|static/favicon\.svg|static/pair\.js"
                          r"|static/vendor/fonts/[A-Za-z0-9._-]+)$")
 # What a paired device may not do: things that change this computer rather than the library.
 COMPUTER_ONLY = [
@@ -275,7 +275,8 @@ def rename(did: str, name: str) -> dict | None:
 _PAGE = """<!doctype html><html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#EEEFEB"><title>{title}</title>
-<link rel="icon" type="image/svg+xml" href="/static/brain.svg">
+<link rel="icon" type="image/png" sizes="32x32" href="/static/icons/favicon-32.png">
+<link rel="icon" type="image/svg+xml" href="/static/favicon.svg">
 <link rel="stylesheet" href="/static/vendor/fonts/fonts.css">
 <style>
 :root {{ --ground:#EEEFEB; --sheet:#F7F7F4; --ink:#15181B; --ink-2:#61676C; --rule:#D5D7D1; --red:#BD3A2C; color-scheme: light; }}
