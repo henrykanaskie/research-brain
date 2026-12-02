@@ -203,11 +203,15 @@
       for (; k < LEVELS.length - 1; k++) { set(k); if (fits()) break; }
       set(k);
       bar.dataset.fit = String(k);
+      bar.dataset.fitW = String(bar.clientWidth);  // the width this fit was made for (tests wait on it)
+      bar.dataset.fitN = String((+bar.dataset.fitN || 0) + 1);  // and how many fits ran (a repaint's refit)
       if (k !== before) for (const m of bar.querySelectorAll('.cmp-pop')) if (!m.hidden) m.__close();
     };
     const later = () => { if (!raf) raf = requestAnimationFrame(fit); };
     // the bar's width changed, or a control's text did (Make's label, the mode's name)
-    new ResizeObserver((ents) => { const w = Math.round(ents[ents.length - 1].contentRect.width); if (w !== lastW) { lastW = w; later(); } }).observe(bar);
+    // fitted in the observer's own callback (after layout, before paint): waiting a frame showed one frame of the old
+    // fit at the new width, and on a busy machine longer (labels drawn over icons)
+    new ResizeObserver((ents) => { const w = Math.round(ents[ents.length - 1].contentRect.width); if (w !== lastW) { lastW = w; if (raf) { cancelAnimationFrame(raf); raf = 0; } fit(); } }).observe(bar);
     new MutationObserver(later).observe(bar, { childList: true, subtree: true, characterData: true });
     later();
   }

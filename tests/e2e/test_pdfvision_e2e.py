@@ -183,6 +183,10 @@ def test_the_viewers_ask_says_what_was_shown(srv, engine):
 
 
 def _general(page):
+    # a fresh General conversation on the server too: an earlier test's saved one (about another paper) could load
+    # after the page was cleared, and the question was read off that old answer on a slower machine
+    page.evaluate("() => fetch('/api/chats/general', {method: 'PUT', headers: {'Content-Type': 'application/json'},"
+                  " body: JSON.stringify({messages: []})})")
     page.evaluate("RB.commands.run('chat.general')")
     assert _wait(page, "!!document.querySelector('.chat-modes button[data-mode=general].on')", 10000)
     page.evaluate("() => { window.__rb.S.chat = []; window.__rb.renderChat(); }")

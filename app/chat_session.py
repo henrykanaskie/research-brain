@@ -471,6 +471,7 @@ def session_for(key: str, backend, model: str, system: str, history_questions: l
             s = GenericSession(key, aid, model, system, backend)
         s.asked = [q.strip() for q in history_questions]
         _live[key] = s
+        _start_reaper()
         return s
 
 
@@ -504,4 +505,14 @@ def _reaper() -> None:
             _reap_locked()
 
 
-threading.Thread(target=_reaper, daemon=True, name="rb-chat-sessions").start()
+_reaper_started = False
+
+
+def _start_reaper() -> None:
+    """The idle-session reaper, started with the first session rather than when the module is imported: an import
+    (tests re-import the app's modules; the server's shutdown once imported this module) must not start a thread."""
+    global _reaper_started
+    if _reaper_started:
+        return
+    _reaper_started = True
+    threading.Thread(target=_reaper, daemon=True, name="rb-chat-sessions").start()

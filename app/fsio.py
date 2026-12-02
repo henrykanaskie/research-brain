@@ -12,9 +12,13 @@ import sys
 import time
 
 WINDOWS = sys.platform == "win32"
+_NT = os.name == "nt"  # really on Windows (WINDOWS above is the retry behaviour, which tests switch on elsewhere)
 
 
-def replace(src, dst, attempts: int = 20, wait: float = 0.1) -> None:
+def replace(src, dst, attempts: int = 40, wait: float = 0.05) -> None:
+    """os.replace, retried on Windows for up to about five seconds (waits grow from 50 ms to 250 ms): a scanner,
+    sync client or a reader without delete sharing can hold the target, and right after a replace the old file
+    can linger as "delete pending" while a handle to it is still open, refusing the next replace for a moment."""
     for i in range(attempts):
         try:
             os.replace(long(src), long(dst))
@@ -22,17 +26,50 @@ def replace(src, dst, attempts: int = 20, wait: float = 0.1) -> None:
         except PermissionError:
             if not WINDOWS or i == attempts - 1:
                 raise
-            time.sleep(wait)
+            time.sleep(min(0.25, wait * (1 + i // 4)))
+
+
+def read_bytes(path) -> bytes:
+    """A file's bytes. On Windows the file is opened with delete sharing (FILE_SHARE_DELETE), which Python's open()
+    leaves out: while a plain open() handle is held, replacing the file (os.replace) is refused with "Access is
+    denied", so a reader polling a file every few milliseconds could make a save fail. Elsewhere: Path.read_bytes."""
+    p = long(path)
+    if not _NT:
+        return p.read_bytes()
+    import ctypes
+    import msvcrt
+    from ctypes import wintypes
+    k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    k32.CreateFileW.restype = wintypes.HANDLE
+    k32.CreateFileW.argtypes = [wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD, wintypes.LPVOID, wintypes.DWORD,
+                                wintypes.DWORD, wintypes.HANDLE]
+    GENERIC_READ, SHARE_ALL, OPEN_EXISTING, NORMAL = 0x80000000, 0x1 | 0x2 | 0x4, 3, 0x80
+    h = k32.CreateFileW(str(p), GENERIC_READ, SHARE_ALL, None, OPEN_EXISTING, NORMAL, None)
+    if h in (None, wintypes.HANDLE(-1).value):
+        err = ctypes.get_last_error()
+        if err in (2, 3):  # not found
+            raise FileNotFoundError(2, "No such file or directory", str(path))
+        raise PermissionError(13, ctypes.FormatError(err), str(path))
+    fd = msvcrt.open_osfhandle(h, os.O_RDONLY)
+    with os.fdopen(fd, "rb") as f:
+        return f.read()
+
+
+def _read_once(path, encoding: str = "utf-8") -> str:
+    """One attempt at reading a file's text (read_text retries it; tests replace it to simulate a held file)."""
+    if _NT:  # delete sharing (read_bytes); universal newlines, as Path.read_text gives
+        return read_bytes(path).decode(encoding).replace("\r\n", "\n").replace("\r", "\n")
+    return long(path).read_text(encoding=encoding)
 
 
 def read_text(path, attempts: int = 20, wait: float = 0.1, encoding: str = "utf-8") -> str:
     """Read a file another thread or program may be replacing this instant. On Windows, opening a file while
     it is swapped in (os.replace) or held by a scanner or sync client fails with a sharing violation for a
-    few milliseconds: retry for up to about two seconds, like replace. A missing file raises at once."""
-    from pathlib import Path
+    few milliseconds: retry for up to about two seconds, like replace. The file is opened with delete sharing
+    (read_bytes), so reading it never blocks a save. A missing file raises at once."""
     for i in range(attempts):
         try:
-            return long(path).read_text(encoding=encoding)
+            return _read_once(path, encoding)
         except PermissionError:
             if not WINDOWS or i == attempts - 1:
                 raise

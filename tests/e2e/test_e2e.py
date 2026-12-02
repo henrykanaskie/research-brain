@@ -482,7 +482,10 @@ def test_a_dragged_dot_stays_where_you_drop_it(ctx, server):
         api(server, "POST", "/api/notes", {"type": "paper", "title": t})
     page = open_app(ctx, server)
     page.wait_for_function("window.__rb.S.nodes.size >= 3")
-    page.wait_for_timeout(2500)
+    # the layout has stopped moving (a fixed wait could still find the dot travelling on a busy machine: the mouse
+    # then went down where it had been, and nothing was dragged)
+    page.wait_for_function("(window.__rb.S.stops || 0) >= 1", timeout=30000)
+    page.wait_for_timeout(300)
     nid, sx, sy = page.evaluate("""() => { const fg = window.__rb.fg, n = fg.graphData().nodes[0];
       const p = fg.graph2ScreenCoords(n.x, n.y); return [n.id, p.x, p.y]; }""")
     box = page.locator("#graph").bounding_box()
@@ -491,8 +494,9 @@ def test_a_dragged_dot_stays_where_you_drop_it(ctx, server):
     for i in range(1, 11):
         page.mouse.move(box["x"] + sx + 12 * i, box["y"] + sy + 8 * i)
     page.mouse.up()
-    page.wait_for_timeout(1500)
     # saved as where it sits within its region (regions move as the library grows; the dot moves with its region)
+    page.wait_for_function("(id) => { try { return id in (JSON.parse(localStorage.getItem('rb.pinsRel')) || {}); }"
+                           " catch (e) { return false; } }", arg=nid, timeout=15000)
     saved = page.evaluate("JSON.parse(localStorage.getItem('rb.pinsRel'))")
     assert nid in saved
     home = page.evaluate("(id) => window.__rb.S.nodes.get(id).__home", nid)
@@ -566,7 +570,10 @@ def test_dragging_a_dot_moves_only_that_dot(ctx, server):
     api(server, "POST", f"/api/notes/{a}/link", {"target": b})
     page = open_app(ctx, server)
     page.wait_for_function("window.__rb.S.nodes.size >= 3")
-    page.wait_for_timeout(2500)
+    # the layout and the fit have stopped (a fixed wait could still find the map moving on a busy machine: the press
+    # then landed where the main dot had been, on the linked one, and the test dragged that)
+    page.wait_for_function("(window.__rb.S.stops || 0) >= 1", timeout=30000)
+    page.wait_for_timeout(300)
     pos = lambda i: page.evaluate("(id) => { const n = window.__rb.S.nodes.get(id); return [n.x, n.y]; }", i)
     (ax0, ay0), (bx0, by0), (cx0, cy0) = pos(a), pos(b), pos(c)
     sx, sy = page.evaluate("(id) => { const fg = window.__rb.fg, n = window.__rb.S.nodes.get(id); const p = fg.graph2ScreenCoords(n.x, n.y); return [p.x, p.y]; }", a)
@@ -574,9 +581,12 @@ def test_dragging_a_dot_moves_only_that_dot(ctx, server):
     box = page.locator("#graph").bounding_box()
     page.mouse.move(box["x"] + sx, box["y"] + sy)
     page.mouse.down()
+    grabbed = None
     for i in range(1, 21):
         page.mouse.move(box["x"] + sx + 10 * i, box["y"] + sy + 6 * i)
+        grabbed = grabbed or page.evaluate("window.__rb.S.dragNode && window.__rb.S.dragNode.id")
     page.mouse.up()
+    assert grabbed == a, f"the press took {grabbed!r}, not the main dot"
     moved = (200 / k, 120 / k)  # how far the main dot went, in graph units
     page.wait_for_timeout(2500)
     (ax1, ay1), (bx1, by1), (cx1, cy1) = pos(a), pos(b), pos(c)

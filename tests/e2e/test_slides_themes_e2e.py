@@ -215,7 +215,12 @@ def test_newer_themes_draw_the_same_in_the_preview_and_the_file(engine, server, 
     # the table header: the slide's size, not the chat's 12.5px
     th = thumbs.nth(5).locator("table.sp-tab th").first
     td = thumbs.nth(5).locator("table.sp-tab td").first
-    expect(th).to_have_css("font-size", td.evaluate("e => getComputedStyle(e).fontSize") or "x")
+    # both read from the live thumbnail at once, retried: a late preview can repaint it (a detached cell reads '')
+    same = page.wait_for_function("""() => { const t = document.querySelectorAll('#chat-log .msg.assistant .md-visual-slides .sl-th')[5];
+      const th = t && t.querySelector('table.sp-tab th'), td = t && t.querySelector('table.sp-tab td');
+      if (!th || !td) return false; const a = getComputedStyle(th).fontSize, b = getComputedStyle(td).fontSize;
+      return a && b ? [a, b] : false; }""", timeout=20000).json_value()
+    assert same[0] == same[1], same
     polys = [thumbs.nth(i).locator("svg.sp-line polygon, svg.sp-line polyline").count() for i in range(7)]
     assert sum(polys) > 0
     with page.expect_download() as dl:

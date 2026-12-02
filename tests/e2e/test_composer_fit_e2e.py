@@ -53,7 +53,9 @@ def _open(ctx, server, width):
 def _width(page, w):
     page.evaluate(f"document.querySelector('#chat').style.width = '{w}px'")
     page.wait_for_function(f"Math.round(document.querySelector('#chat').getBoundingClientRect().width) === {w}")
-    page.wait_for_timeout(150)  # the bar refits on the next frame
+    # fitted for this width (static/chatui.js records it), not a fixed wait that a busy machine outruns
+    page.wait_for_function("(() => { const b = document.querySelector('#chat-form .cmp-bar');"
+                           " return b && b.dataset.fitW === String(b.clientWidth); })()", timeout=10000)
 
 
 @pytest.mark.parametrize("state", ["plain", "longest"])

@@ -957,10 +957,13 @@
       if (!want && l.__g <= 0) l.__fromR = null;
       if (l.__g === undefined) l.__g = want;
       if (l.__g !== want) {
-        const gdt = Math.min(dt, 34);  // the first frame after the map was still comes late: it still starts at the dot
+        // the first frame after the map was still comes late: that step is capped so the line still starts at the
+        // dot; later steps use the real frame time (capping every step made the lines crawl when frames are slow)
+        const gdt = l.__gGoing ? Math.min(dt, 60) : Math.min(dt, 34);
+        l.__gGoing = true;
         l.__g = rm ? want : want > l.__g ? Math.min(1, l.__g + gdt / GROW_MS) : Math.max(0, l.__g - gdt / FADE_MS);
         moving = true;
-      }
+      } else l.__gGoing = false;
     }
     return moving;
   }

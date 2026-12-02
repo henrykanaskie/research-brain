@@ -112,15 +112,15 @@ def test_reading_a_note_windows_has_locked_for_a_moment_waits_instead_of_failing
     s.save_json("prefs", {"kept": True})
     monkeypatch.setattr(fsio, "WINDOWS", True)
     monkeypatch.setattr(fsio.time, "sleep", lambda _s: None)
-    real = Path.read_text
+    real = fsio._read_once  # the one read primitive (on Windows it opens with delete sharing, not Path.read_text)
     busy = {"left": 0}
 
-    def flaky(self, *a, **kw):
+    def flaky(p, *a, **kw):
         if busy["left"]:
             busy["left"] -= 1
             raise PermissionError(13, "The process cannot access the file because it is being used by another process")
-        return real(self, *a, **kw)
-    monkeypatch.setattr(Path, "read_text", flaky)
+        return real(p, *a, **kw)
+    monkeypatch.setattr(fsio, "_read_once", flaky)
     busy["left"] = 3
     assert s.get(n["id"])["body"].strip() == "still here"
     busy["left"] = 3

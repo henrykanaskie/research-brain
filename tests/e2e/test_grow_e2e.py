@@ -48,7 +48,13 @@ def frames(page):
     return [by[f] for f in sorted(by)]
 
 
-def test_lines_travel_out_and_back(ctx, server):
+@pytest.mark.parametrize("slow", [1, 6])
+def test_lines_travel_out_and_back(ctx, server, slow, request):
+    """slow=6: Chromium with the CPU throttled 6 times (frames of 60 to 80 ms, as a busy CI runner's WebKit draws):
+    the lines still travel in steps, and take about as long as on a fast machine (every frame's step was capped at
+    34 ms, so slow frames stretched a quarter-second animation past 600 ms)."""
+    if slow > 1 and "webkit" in request.node.name:
+        pytest.skip("CPU throttling is Chromium's (CDP)")
     clear_vault(server)
     main = api(server, "POST", "/api/notes", {"type": "paper", "title": "Hollow cathode plume oscillations"})["id"]
     for t in ("Electron impact ionization of xenon", "Sputter yield of boron nitride", "Hall thruster wall erosion",
@@ -58,16 +64,18 @@ def test_lines_travel_out_and_back(ctx, server):
     _wait(page, "window.__rb.S.nodes.size >= 5")
     _wait(page, "(window.__rb.S.stops || 0) >= 1", 30000)
     page.wait_for_timeout(1500)
+    if slow > 1:
+        page.context.new_cdp_session(page).send("Emulation.setCPUThrottlingRate", {"rate": slow})
     box = page.locator("#graph").bounding_box()
     sx, sy = page.evaluate(f"() => {{ const n = window.__rb.S.nodes.get('{main}'), p = window.__rb.fg.graph2ScreenCoords(n.x, n.y); return [p.x, p.y]; }}")
     page.mouse.move(box["x"] + 5, box["y"] + 5)
     page.wait_for_timeout(1500)  # the map is still: the first frame after this comes late
     page.evaluate(RECORD, main)
     page.mouse.move(box["x"] + sx, box["y"] + sy)
-    page.wait_for_timeout(800)
+    page.wait_for_timeout(800 * (2 if slow > 1 else 1))
     out = frames(page)
     page.mouse.move(box["x"] + 5, box["y"] + 5)
-    page.wait_for_timeout(1000)
+    page.wait_for_timeout(1000 * (2 if slow > 1 else 1))
     back = frames(page)
     print("out", [round(r[2], 2) for r in out])
     print("back", [round(r[2], 2) for r in back])

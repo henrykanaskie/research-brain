@@ -648,15 +648,15 @@ def test_a_busy_evidence_file_is_waited_for_and_never_read_as_empty(server, monk
     before = path.read_text(encoding="utf-8")
     monkeypatch.setattr(fsio, "WINDOWS", True)
     monkeypatch.setattr(fsio.time, "sleep", lambda s: None)
-    real = Path.read_text
+    real = fsio._read_once  # the one read primitive (on Windows it opens with delete sharing, not Path.read_text)
     busy = {"n": 0}
 
-    def flaky(self, *a, **k):
-        if self == path and busy["n"] > 0:
+    def flaky(p, *a, **k):
+        if Path(p) == path and busy["n"] > 0:
             busy["n"] -= 1
-            raise PermissionError(13, "Permission denied", str(self))
-        return real(self, *a, **k)
-    monkeypatch.setattr(Path, "read_text", flaky)
+            raise PermissionError(13, "Permission denied", str(p))
+        return real(p, *a, **k)
+    monkeypatch.setattr(fsio, "_read_once", flaky)
 
     busy["n"] = 3  # a short hold: waited out
     assert [i["id"] for i in Q.load(srv.store, q["id"])["items"]] == ["e1"]

@@ -5252,8 +5252,11 @@ def _live_sse(body, instruction: str, context: str, finish):
 
 @app.on_event("shutdown")
 def _close_chat_sessions():
-    from . import chat_session
-    chat_session.close_all()
+    # only if it was loaded: importing a module during shutdown (tests re-import the app's modules) hung in its
+    # import machinery on CI, and an unloaded module has no sessions to close
+    mod = sys.modules.get(__package__ + ".chat_session") if __package__ else None
+    if mod is not None:
+        mod.close_all()
 
 
 # ---------------------------------------------------------------- engagement (how often you open a note)

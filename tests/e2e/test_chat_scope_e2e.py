@@ -212,6 +212,14 @@ def test_nothing_spills_out_of_a_320_px_chat(ctx, server, library, scope):
     page.close()
 
 
+def _fitted(page, timeout=10000):
+    """Waits until the bar has been fitted for its current width (static/chatui.js fitBar records it), not a fixed
+    time: on a busy machine a fixed wait could look before the refit."""
+    page.wait_for_function("(() => { const b = document.querySelector('#chat-form .cmp-bar');"
+                           " return b && b.dataset.fitW === String(b.clientWidth); })()", timeout=timeout)
+    page.wait_for_timeout(30)
+
+
 # What is actually drawn in the bar: every icon (svg) and every run of text, by its own rendered box (not the
 # buttons' boxes: an icon or a label can spill out of its button).
 INK = """() => {
@@ -251,7 +259,7 @@ def test_what_the_bar_draws_never_collides_in_any_scope_at_any_width(ctx, server
                     page.locator("#btn-chat-web").click()
                 for w in (320, 360, 420, 520, 700):
                     page.evaluate(f"document.querySelector('#chat').style.width = '{w}px'")
-                    page.wait_for_timeout(120)  # the bar refits on the next frame
+                    _fitted(page)
                     bad = page.evaluate(INK)
                     assert not bad, (scope, state, w, bad)
                 # switching scope at a narrow width refits too (the globe comes and goes)
@@ -269,9 +277,11 @@ def test_the_bar_refits_when_the_globe_appears(ctx, server, library):
         for w in (320, 340, 360, 380):
             page.evaluate("document.getElementById('btn-chat-web').hidden = true")
             page.evaluate(f"document.querySelector('#chat').style.width = '{w}px'")
-            page.wait_for_timeout(150)  # fitted without the globe
+            _fitted(page)  # fitted without the globe
             page.evaluate("window.__rbChatScope.paint()")  # the real repaint brings the globe back
-            page.wait_for_timeout(150)
+            expect(page.locator("#btn-chat-web")).to_be_visible()
+            # a refit after the globe comes back is scheduled for the next frame: two frames later it has run
+            page.evaluate("() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))")
             expect(page.locator("#btn-chat-web")).to_be_visible()
             assert not page.evaluate(INK), (w, page.evaluate(INK))
     finally:

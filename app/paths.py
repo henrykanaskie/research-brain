@@ -82,11 +82,26 @@ def settings_path() -> Path:
     return user_data_dir() / "settings.json"
 
 
-def load_settings() -> dict:
+def load_settings(strict: bool = False) -> dict:
+    """settings.json ({} when it's missing or not JSON). Read with delete sharing and retried on Windows (fsio), so
+    a save in progress never makes it look empty. strict: an unreadable file raises instead of reading as {} (a
+    save must not write {} plus its change over settings it merely couldn't open for a moment)."""
     try:
-        data = json.loads(settings_path().read_text(encoding="utf-8"))
+        from . import fsio  # (paths.py is also loaded on its own, outside the package: then a plain read)
+        read = fsio.read_text
+    except ImportError:
+        def read(p):
+            return p.read_text(encoding="utf-8")
+    try:
+        data = json.loads(read(settings_path()))
         return data if isinstance(data, dict) else {}
-    except (OSError, ValueError):
+    except FileNotFoundError:
+        return {}
+    except ValueError:
+        return {}
+    except OSError:
+        if strict:
+            raise
         return {}
 
 
@@ -116,7 +131,7 @@ _SETTINGS_LOCK = threading.RLock()
 def save_settings(updates: dict) -> dict:
     """Merge `updates` into settings.json (None deletes a key) and write it atomically."""
     with _SETTINGS_LOCK:
-        data = load_settings()
+        data = load_settings(strict=True)
         for k, v in updates.items():
             if v is None:
                 data.pop(k, None)
