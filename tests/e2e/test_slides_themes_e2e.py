@@ -209,13 +209,13 @@ def test_newer_themes_draw_the_same_in_the_preview_and_the_file(engine, server, 
     page.wait_for_function("""([sel, accent]) => { const i = document.querySelectorAll('.md-visual-slides .sl-th')[2];
       const im = i && i.querySelector('.sp-pic img');
       return im && decodeURIComponent(im.src).toLowerCase().includes(accent); }""", arg=["x", accent], timeout=20000)
-    bg = img.evaluate("e => getComputedStyle(e).backgroundColor")
-    assert bg == "rgba(0, 0, 0, 0)", bg
-    assert img.evaluate("e => getComputedStyle(e).borderTopWidth") == "0px"
+    # waited for, not read once: a preview arriving late repaints the thumbnails (a detached one reads as '')
+    expect(img).to_have_css("background-color", "rgba(0, 0, 0, 0)")
+    expect(img).to_have_css("border-top-width", "0px")
     # the table header: the slide's size, not the chat's 12.5px
     th = thumbs.nth(5).locator("table.sp-tab th").first
     td = thumbs.nth(5).locator("table.sp-tab td").first
-    assert th.evaluate("e => getComputedStyle(e).fontSize") == td.evaluate("e => getComputedStyle(e).fontSize")
+    expect(th).to_have_css("font-size", td.evaluate("e => getComputedStyle(e).fontSize") or "x")
     polys = [thumbs.nth(i).locator("svg.sp-line polygon, svg.sp-line polyline").count() for i in range(7)]
     assert sum(polys) > 0
     with page.expect_download() as dl:
