@@ -4,6 +4,9 @@ real data folder, /Applications and port 8765. Run after research brain is insta
 
     python tests/mac_update.py real            the installed version updates to the newest release on GitHub
     python tests/mac_update.py local FOLDER    through made-up releases (tests/fake_releases.py)
+    python tests/mac_update.py isolated FOLDER the Update button only, on any Mac (a developer's too): installed with uv
+                                               into a folder of its own, its own data folder and port; nothing else
+                                               of research brain is touched or stopped
 
 Needs pyobjc-framework-Quartz and reportlab. Screenshots and logs are left in RB_SHOT_DIR.
 """
@@ -33,6 +36,7 @@ TOOL = Path.home() / ".local" / "share" / "uv" / "tools" / "research-brain"
 CTL = Path(tempfile.mkdtemp(prefix="rb-ctl-"))
 failed: list[str] = []
 opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+ONLY: tuple = ()  # isolated: only processes whose command line has one of these (its folder, its port)
 
 # research-brain open, exactly, plus a thread that runs JavaScript in its window when asked: how the test presses its
 # buttons without the Accessibility permission a real click needs
@@ -110,7 +114,8 @@ def processes() -> list[tuple[int, str, str]]:
     out = subprocess.run(["ps", "-axo", "pid=,stat=,command="], capture_output=True, text=True, errors="replace").stdout
     rows = [ln.split(None, 2) for ln in out.splitlines()]
     return [(int(r[0]), r[1], r[2]) for r in rows if len(r) == 3 and not r[1].startswith("Z") and int(r[0]) != os.getpid()
-            and "mac_update" not in r[2] and any(w in r[2] for w in ("research_brain", "research-brain", "run-update", "update_run", "driver.py"))]
+            and "mac_update" not in r[2] and any(w in r[2] for w in ("research_brain", "research-brain", "run-update", "update_run", "driver.py"))
+            and (not ONLY or any(w in r[2] for w in ONLY))]
 
 
 def window_pids() -> list[int]:
@@ -155,6 +160,18 @@ def dump(tag: str) -> None:
 
 def start_fresh() -> None:
     """As after switching the computer on: nothing of it running."""
+    if ONLY:  # isolated: only its own
+        for _ in range(40):
+            got = processes()
+            if not got:
+                break
+            for p, _, _c in got:
+                try:
+                    os.kill(p, 9)
+                except OSError:
+                    pass
+            time.sleep(0.3)
+        return
     subprocess.run(["osascript", "-e", 'ignoring application responses', "-e", 'tell application "research brain" to quit', "-e", "end ignoring"],
                    capture_output=True, timeout=30)
     for _ in range(40):
@@ -199,17 +216,56 @@ def open_driven() -> str:
     return t
 
 
-def js(code: str) -> str:
+def js(code: str, limit: float = 10) -> str:
     """Run code in the window's page: its value as text."""
     (CTL / "out").unlink(missing_ok=True)
     (CTL / "js.part").write_text(code, encoding="utf-8")
     os.replace(CTL / "js.part", CTL / "js")
     t0 = time.time()
-    while time.time() - t0 < 10:
+    while time.time() - t0 < limit:
         if (CTL / "out").exists():
             return (CTL / "out").read_text(encoding="utf-8")
-        time.sleep(0.1)
+        time.sleep(0.05)
+    (CTL / "js").unlink(missing_ok=True)
     raise AssertionError("the window didn't answer")
+
+
+# what the page shows: the update's cover (static/updates.js, or static/index.html's before the app is drawn), the app, or
+# neither (a blank page, or WebKit's own when nothing answered)
+LOOK = """(() => { const c = document.querySelector('.up-cover'); const u = document.documentElement.dataset.updating;
+  return JSON.stringify({ cover: c ? c.innerText.replace(/\\s+/g, ' ').slice(0, 200) : (u || ''), app: !!document.getElementById('status') && !u,
+    stopped: !!document.getElementById('rb-stopped'), errors: [...document.querySelectorAll('.toast.error')].map((x) => x.innerText).slice(0, 3),
+    url: location.href.slice(0, 80) }); })()"""
+
+
+def looks_until(done, limit: float) -> list:
+    """What's on the screen, as often as the window answers, until done() is true: (time, windows, page or None)."""
+    out, t0 = [], time.time()
+    while time.time() - t0 < limit:
+        n = window()
+        try:
+            got = js(LOOK, 2)
+            page = json.loads(got) if got.startswith("{") else None
+        except (AssertionError, ValueError):
+            page = {"cover": "", "app": False, "stopped": False, "errors": [], "url": "(no answer)"}
+        out.append((time.time(), n, page))
+        if done():
+            return out
+        time.sleep(0.15)
+    raise AssertionError(f"not done within {limit} s; last looks {out[-3:]}")
+
+
+def nothing_said(looks: list) -> list[float]:
+    """Stretches (s) with no window, or a page that showed neither the update's cover nor the app."""
+    gaps, since = [], None
+    for t, n, page in looks:
+        bad = n != 1 or (page is not None and not page["cover"] and not page["app"])
+        if bad:
+            since = since or t
+        elif since:
+            gaps.append(t - since)
+            since = None
+    return gaps
 
 
 def press(selector: str, text: str) -> None:
@@ -230,17 +286,39 @@ def offer(folder: str | None, forget: bool = True) -> None:
 
 
 def press_update(to: str, limit=300) -> str:
-    """Update in the top bar, then Update now; the window must come back on the new version by itself and say so."""
+    """Update in the top bar, then Update now; the window must come back on the new version by itself and say so. All the
+    while one window is on the screen and the page says what's happening: never a blank page, WebKit's own page, research
+    brain has stopped, or an error."""
+    js("window.__seenBefore = 1")
     press(".up-pill", "Update")
     press(".up-pop button", "Update now")
     t0 = time.time()
-    js("window.__seenBefore = 1")
-    wait(f"{to} answers", lambda: (s := api("GET", "/api/update", timeout=4))["current"] == to and not s["installing"], limit)
+
+    def new_up():
+        try:
+            try:
+                s = api("GET", "/api/update/state", timeout=2)
+            except AssertionError as e:  # a version without it
+                if "404" not in str(e):
+                    raise
+                s = api("GET", "/api/update", timeout=4)
+            return s["current"] == to and not s["installing"] and \
+                js("typeof window.__seenBefore + ' ' + typeof window.__rbUpdates", 2) == "undefined object"
+        except (OSError, AssertionError):
+            return False
+    looks = looks_until(new_up, limit)
     t1 = time.time() - t0
-    wait("the window shows the new version", lambda: js("typeof window.__seenBefore + ' ' + typeof window.__rbUpdates") == "undefined object", 60)
-    wait("it says it was updated", lambda: f"Updated to {to}" in js("document.body.innerText"), 30)
+    looks += looks_until(lambda: f"Updated to {to}" in js("document.body.innerText", 3), 30)
+    covers = [p["cover"] for _, _, p in looks if p and p["cover"]]
+    (SHOTS / f"looks-{to}.json").write_text(json.dumps(looks, indent=0), encoding="utf-8")
+    assert any(f"Updating to {to}" in c for c in covers), f"the page never said it was updating: {covers[:5]}"
+    assert any("starts again by itself" in c or f"Starting {to}" in c for c in covers), covers
+    gaps = nothing_said(looks)
+    assert not gaps or max(gaps) < 1.0, f"{max(gaps):.1f} s with no window or a page that said nothing ({[round(g, 1) for g in gaps]})"
+    bad = [p for _, _, p in looks if p and (p["stopped"] or p["errors"])]
+    assert not bad, bad
     assert window() == 1, f"{window()} windows"
-    return f"{t1:.0f} s, the window back after {time.time() - t0:.0f} s"
+    return f"{t1:.0f} s, saying so after {time.time() - t0:.0f} s, {len(looks)} looks, longest gap {max(gaps or [0]):.1f} s"
 
 
 def opens_after(to: str) -> str:
@@ -432,7 +510,62 @@ def local(root: Path) -> None:
         return opens_after("9.9.12")
 
 
+def isolated(root: Path) -> None:
+    """The Update button in the window, with research brain installed into a temporary folder of its own (uv's tool folder),
+    its own data folder and port: safe on a developer's Mac, where the real app, its library and port 8765 are left alone."""
+    global BASE, DATA, UPD, TOOL, ONLY
+    import socket
+    base = Path(tempfile.mkdtemp(prefix="rb-iso-"))
+    with socket.socket() as k:
+        k.bind(("127.0.0.1", 0))
+        port = k.getsockname()[1]
+    BASE, DATA = f"http://127.0.0.1:{port}", base / "data"
+    UPD, TOOL = DATA / "update", base / "uv" / "tools" / "research-brain"
+    ONLY = (str(base), f"--port {port}")
+    os.environ.update(RB_DATA_DIR=str(DATA), RB_DOCUMENTS_DIR=str(base / "docs"), RB_PORT=str(port), RB_METADATA="off",
+                      UV_TOOL_DIR=str(base / "uv" / "tools"), UV_TOOL_BIN_DIR=str(base / "bin"))
+    DATA.mkdir(parents=True)
+    print("isolated in", base, "port", port, flush=True)
+    try:
+        @check("installs into a folder of its own")
+        def _():
+            wheel = next((root / "own").glob("*.whl"))
+            uv = shutil.which("uv") or str(Path.home() / ".local" / "bin" / "uv")
+            subprocess.run([uv, "tool", "install", "--force", "--python", "3.12", "-c", "constraints.txt", str(wheel)], cwd=str(root / "own"),
+                           check=True, capture_output=True)
+            assert (TOOL / "bin" / "python").exists()
+
+        @check("updates from the button in its window, which says what's happening all the while and comes back by itself")
+        def _():
+            offer(str(root / "good"))
+            open_driven()
+            wait("Update in the top bar", lambda: js("[...document.querySelectorAll('.up-pill')].some((x) => x.offsetParent) ? 'yes' : 'no'") == "yes", 30)
+            return press_update("9.9.9")
+        dump("isolated-after-update")
+
+        @check("it's quiet a few seconds later: one window, one server, no update left, no second reload")
+        def _():
+            js("window.__stay = 1")
+            time.sleep(8)
+            assert js("typeof window.__stay") == "number", "the window reloaded the page again"
+            assert window() == 1 and version() == "9.9.9" and not (UPD / "updating.json").exists()
+            left = [p for p in processes() if "update_run" in p[2]]
+            servers = [p for p in processes() if "-m uvicorn" in p[2]]
+            assert not left and len(servers) == 1, (left, servers)
+
+        @check("closing the window stops it")
+        def _():
+            closes()
+    finally:
+        start_fresh()
+        shutil.rmtree(base, ignore_errors=True)
+
+
 def main() -> int:
+    if sys.argv[1] == "isolated":
+        isolated(Path(sys.argv[2]))
+        print("\n" + (f"{len(failed)} FAILED:\n  " + "\n  ".join(failed) if failed else "all passed"))
+        return 1 if failed else 0
     for k in ("RB_UPDATE_SOURCE", "RB_DATA_DIR", "RB_PORT", "RB_METADATA", "RB_UPDATE_CHECK"):
         os.environ.pop(k, None)
     if os.environ.get("CI") != "true":

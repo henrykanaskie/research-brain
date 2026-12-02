@@ -12,7 +12,10 @@
 - closing it stops research brain (if this window started it); if research brain stops some other way, it
   is started again, and the window closes only if it won't start;
 - an update (app/updates.py) closes it so the install can replace the files it runs from, and the update
-  script opens it again when the new version is up (`window.json` tells the update which process to wait for);
+  script opens it again when the new version is up (`window.json` tells the update which process to wait for, and
+  where the window is). Meanwhile the update script shows "Updating research brain" in the window's place (it is
+  up before this window closes, and goes once the new one is on the screen), and the new window opens at the same
+  place and size (RB_WINDOW_PLACE), so the window never just vanishes;
 - links that open a new tab or window open in your default browser, downloads ask where to save, the right
   click menu (copy, paste) works, and voice mode may use the microphone on research brain's own page.
 
@@ -41,6 +44,7 @@ from .macwindow import APP_NAME, HEADER_H, LOADING, _quit_server, _status
 
 WEBVIEW2_KEY = "{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}"  # the Evergreen WebView2 Runtime's EdgeUpdate client
 MUTEX = "Local\\research-brain-window"
+SPLASH_TITLE = "research brain: updating"  # app/update_run.py's window while an update installs (the same text there)
 APP_REGION_MIN = 123  # the first WebView2 runtime with CSS app-region (draggable regions)
 
 # window messages and hit-test codes (winuser.h)
@@ -806,6 +810,113 @@ def _fit(area=None, want=(1400, 900), least=(900, 600)):
     return (w, h), (min(least[0], w), min(least[1], h)), (ax + (aw - w) // 2, ay + (ah - h) // 2)
 
 
+def _place_ok(place) -> dict | None:
+    """A window place as saved by _placement (RB_WINDOW_PLACE): {"x", "y", "w", "h", "max"}, screen pixels; None if it
+    isn't one (or is too small to be a real window)."""
+    if not isinstance(place, dict):
+        return None
+    try:
+        out = {k: int(place[k]) for k in ("x", "y", "w", "h")}
+    except (KeyError, TypeError, ValueError):
+        return None
+    if not (300 <= out["w"] <= 20000 and 200 <= out["h"] <= 20000 and abs(out["x"]) < 40000 and abs(out["y"]) < 40000):
+        return None
+    out["max"] = bool(place.get("max"))
+    return out
+
+
+def _placement(hwnd) -> dict | None:
+    """Where the window is and how big (its restored rectangle, in screen pixels, and whether it's maximized): what
+    the window opened after an update comes back to."""
+    import ctypes
+    from ctypes import wintypes
+
+    class WINDOWPLACEMENT(ctypes.Structure):
+        _fields_ = [("length", wintypes.UINT), ("flags", wintypes.UINT), ("showCmd", wintypes.UINT),
+                    ("ptMinPosition", wintypes.POINT), ("ptMaxPosition", wintypes.POINT),
+                    ("rcNormalPosition", wintypes.RECT)]
+
+    class MONITORINFO(ctypes.Structure):
+        _fields_ = [("cbSize", wintypes.DWORD), ("rcMonitor", wintypes.RECT), ("rcWork", wintypes.RECT), ("dwFlags", wintypes.DWORD)]
+    try:
+        u = ctypes.WinDLL("user32")  # its own handle: pywebview's ctypes.windll functions keep their signatures
+        u.MonitorFromWindow.restype = ctypes.c_void_p
+        u.MonitorFromWindow.argtypes = [wintypes.HWND, wintypes.DWORD]
+        u.GetMonitorInfoW.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
+        h = wintypes.HWND(hwnd)
+        wp = WINDOWPLACEMENT()
+        wp.length = ctypes.sizeof(wp)
+        if not hwnd or not u.GetWindowPlacement(h, ctypes.byref(wp)):
+            return None
+        r = wp.rcNormalPosition
+        dx = dy = 0  # rcNormalPosition counts from the screen's work area (a taskbar on the left or at the top moves it)
+        mon = u.MonitorFromWindow(h, 2)  # MONITOR_DEFAULTTONEAREST
+        mi = MONITORINFO()
+        mi.cbSize = ctypes.sizeof(mi)
+        if mon and u.GetMonitorInfoW(mon, ctypes.byref(mi)):
+            dx, dy = mi.rcWork.left - mi.rcMonitor.left, mi.rcWork.top - mi.rcMonitor.top
+        zoomed = bool(u.IsZoomed(h)) or (bool(u.IsIconic(h)) and bool(wp.flags & 2))  # WPF_RESTORETOMAXIMIZED
+        return _place_ok({"x": r.left + dx, "y": r.top + dy, "w": r.right - r.left, "h": r.bottom - r.top, "max": zoomed})
+    except Exception:
+        return None
+
+
+def _on_screen(place: dict) -> bool:
+    """Is the window's header still on a screen (one may have been unplugged since)?"""
+    try:
+        import ctypes
+        from ctypes import wintypes
+        u = ctypes.WinDLL("user32")
+        u.MonitorFromRect.restype = ctypes.c_void_p
+        u.MonitorFromRect.argtypes = [ctypes.POINTER(wintypes.RECT), wintypes.DWORD]
+        x, y, w = place["x"], place["y"], place["w"]
+        header = wintypes.RECT(x + w // 4, y + 8, x + w - w // 4, y + 48)
+        return bool(u.MonitorFromRect(ctypes.byref(header), 0))  # MONITOR_DEFAULTTONULL
+    except Exception:
+        return False
+
+
+def _wanted_place() -> dict | None:
+    """The place the window had before an update (RB_WINDOW_PLACE, set by app/update_run.py), if it's still on a screen.
+    Read once: a window opened later by this process opens as usual."""
+    raw = os.environ.pop("RB_WINDOW_PLACE", "")
+    if not raw:
+        return None
+    try:
+        place = _place_ok(json.loads(raw))
+    except ValueError:
+        return None
+    return place if place and _on_screen(place) else None
+
+
+def _put_at(win, place: dict) -> None:
+    """Before the window is shown (UI thread): exactly where, and as big as, the one before the update."""
+    try:
+        from System.Windows.Forms import FormStartPosition, FormWindowState
+        form = _form(win)
+        form.StartPosition = FormStartPosition.Manual
+        _user32().SetWindowPos(int(form.Handle.ToInt64()), None, place["x"], place["y"], place["w"], place["h"],
+                               0x0004 | 0x0010)  # NOZORDER|NOACTIVATE
+        if place.get("max"):
+            form.WindowState = FormWindowState.Maximized
+    except Exception as e:
+        print(f"[research_brain] couldn't put the window back where it was: {e!r}", file=sys.stderr)
+
+
+def _splash_up(limit: float = 3.0) -> bool:
+    """Wait (up to `limit` s) for the update's own window (app/update_run.py) to be on the screen, so this one never
+    closes onto nothing."""
+    import ctypes
+    u = ctypes.windll.user32
+    t0 = time.monotonic()
+    while time.monotonic() - t0 < limit:
+        h = u.FindWindowW(None, SPLASH_TITLE)
+        if h and u.IsWindowVisible(h):
+            return True
+        time.sleep(0.1)
+    return False
+
+
 def _identity() -> None:
     """One taskbar button of its own (not grouped with other Python programs as pythonw), which the Start menu
     entry and a pinned icon share (app/winshell.py); older Start menu entries get the ID here."""
@@ -896,6 +1007,21 @@ def _wait_for_webview(storage, limit: float = 10.0) -> bool:
     return False
 
 
+def _write_window_file(pid_file, url: str, place: dict | None) -> None:
+    """window.json: this window's process (an update waits for it to end) and where the window is."""
+    try:
+        paths.write_json_atomic(pid_file, {"pid": os.getpid(), "port": int(url.rsplit(":", 1)[-1]), "place": place})
+    except (OSError, ValueError):
+        pass
+
+
+def _hwnd(win) -> int:
+    try:
+        return int(_form(win).Handle.ToInt64())
+    except Exception:
+        return 0
+
+
 def run(url: str, start) -> int | None:
     """Show the window now, start the server with start() (True once it answers), then load the app.
     Returns when the window closes; None if the window couldn't be shown (the caller opens the Chrome window)."""
@@ -922,6 +1048,9 @@ def run(url: str, start) -> int | None:
     if mode == "custom":  # no title bar yet: the loading page drags the window
         loading = LOADING.replace("<style>", "<style>html{app-region:drag;-webkit-app-region:drag}", 1)
     (w, h), least, at = _fit()
+    place = _wanted_place()  # just updated: where the window was
+    if place:
+        w, h, at = max(place["w"], least[0]), max(place["h"], least[1]), (place["x"], place["y"])
     win = webview.create_window(APP_NAME, html=loading.replace("{more}", ""), width=w, height=h,
                                 x=at[0] if at else None, y=at[1] if at else None,
                                 min_size=least, background_color="#EEEFEB", text_select=True)
@@ -930,6 +1059,8 @@ def run(url: str, start) -> int | None:
     if mode == "custom":
         # before the window is shown (pywebview runs before_show on the UI thread), so it never has a caption
         win.events.before_show += lambda: _hook(page.chrome, win)
+    if place:  # after the title bar hook (which changes the frame), before it's shown: no jump
+        win.events.before_show += lambda: _put_at(win, place)
     win.events.shown += lambda: _relaunch(win)
     state = {"loaded": False, "ours": False, "failed": False, "updating": False}
     closed = threading.Event()
@@ -970,12 +1101,22 @@ def run(url: str, start) -> int | None:
         state["ours"] = bool((_status(url, "/api/heartbeat") or {}).get("idle_exit"))
         if os.environ.get("RB_WIN_DEBUG") == "1":
             threading.Thread(target=_measure, args=(win, page, closed), daemon=True).start()
-        misses = 0
-        while not closed.wait(3):
+        misses, tick, placed = 0, 0, None
+        while not closed.wait(1):
+            now = _placement(page.chrome.hwnd or _hwnd(win))
+            if now and now != placed:  # where the window is (window.json): an update opens the next one there
+                placed = now
+                _write_window_file(pid_file, url, now)
             if updates.in_progress():  # the update replaces the files this window runs from; it reopens it
                 state["updating"] = True
+                # its own window ("Updating research brain", app/update_run.py) comes up in this one's place first
+                if not _splash_up():
+                    print("[research_brain] the update's window didn't come up within 3 s", file=sys.stderr)
                 win.destroy()
                 return
+            tick += 1
+            if tick % 3:  # how research brain is: every 3 s
+                continue
             if _status(url, timeout=2) is not None:
                 misses = 0
                 continue
@@ -998,10 +1139,7 @@ def run(url: str, start) -> int | None:
     if not _wait_for_webview(storage):
         print("[research_brain] another WebView2 still has the window's folder after 10 s", file=sys.stderr)
     pid_file = _pid_file()
-    try:
-        paths.write_json_atomic(pid_file, {"pid": os.getpid(), "port": int(url.rsplit(":", 1)[-1])})
-    except (OSError, ValueError):
-        pass
+    _write_window_file(pid_file, url, None)
     icon = paths.app_root() / "static" / "icons" / "icon.ico"
     try:
         webview.start(started, private_mode=False, storage_path=str(storage), gui="edgechromium",

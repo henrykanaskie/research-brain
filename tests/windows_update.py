@@ -67,6 +67,64 @@ def hwnd() -> int:
     return found[0] if found else 0
 
 
+SPLASH_TITLE = "research brain: updating"  # app/update_run.py's own window while the window is closed
+
+
+def splash() -> int:
+    import ctypes
+    u = ctypes.windll.user32
+    h = u.FindWindowW(None, SPLASH_TITLE)
+    return h if h and u.IsWindowVisible(h) else 0
+
+
+def rect(h: int) -> tuple:
+    import ctypes
+    from ctypes import wintypes
+    r = wintypes.RECT()
+    ctypes.windll.user32.GetWindowRect(wintypes.HWND(h), ctypes.byref(r))
+    return (r.left, r.top, r.right - r.left, r.bottom - r.top)
+
+
+class Watch:
+    """What's on the screen through an update, ten times a second: research brain's window, the update's own window in
+    its place, or neither (the window had vanished with nothing said: what looked like a crash)."""
+
+    def __init__(self):
+        import threading
+        self.seen: list = []
+        self.stop = threading.Event()
+        self.th = threading.Thread(target=self.run, daemon=True)
+
+    def run(self):
+        while not self.stop.is_set():
+            try:
+                self.seen.append((time.monotonic(), bool(hwnd()), bool(splash())))
+            except Exception:  # noqa: BLE001
+                pass
+            time.sleep(0.1)
+
+    def __enter__(self):
+        self.th.start()
+        return self
+
+    def __exit__(self, *a):
+        self.stop.set()
+        self.th.join(5)
+
+    def gaps(self) -> list[float]:
+        """Every stretch with neither window, in seconds."""
+        out, since = [], None
+        for t, app, sp in self.seen:
+            if not app and not sp:
+                since = since or t
+            elif since:
+                out.append(t - since)
+                since = None
+        if since:
+            out.append(self.seen[-1][0] - since)
+        return out
+
+
 def wait_window(limit=60) -> int:
     t0 = time.time()
     while time.time() - t0 < limit:
@@ -271,22 +329,45 @@ def local(root: Path) -> None:
         (UPD / "pending.json").unlink(missing_ok=True)
         return t
 
+    seen: dict = {}
+
     @check("updates with its window open and one of its programs left running (an AI's tools server)")
     def _():
         offer(str(root / "good"))
         opened()
+        import ctypes
+        ctypes.windll.user32.SetWindowPos(hwnd(), None, 37, 23, 1180, 760, 0x0004 | 0x0010)  # somewhere of its own
+        time.sleep(1.5)  # the window notes where it is every second (window.json)
+        seen["before"] = rect(hwnd())
         holder = subprocess.Popen([run_console_python(), "-c", "import numpy, lxml.etree, time; time.sleep(900)"])
         time.sleep(3)
-        r = update()
+        with Watch() as watch:
+            r = update()
+            wait_window(90)
+            time.sleep(1)
+        seen["watch"] = watch
         assert version() == "9.9.9"
         assert holder.poll() is not None, "it was left running from the replaced folder"
+        log = (UPD / "update.log").read_text(encoding="utf-8", errors="replace")
+        assert "still running after 25 s" not in log, "it waited the full 25 s for a program that doesn't stop by itself"
         return r
 
-    @check("its window comes back by itself, with the library as it was")
+    @check("the window never vanished with nothing said: the update's own window stood in its place, then the new one")
+    def _():
+        watch = seen["watch"]
+        assert any(sp for _, _, sp in watch.seen), "the update's own window never came up"
+        gaps = watch.gaps()
+        assert not gaps or max(gaps) < 1.0, f"no window at all for {max(gaps):.1f} s (gaps {[round(g, 1) for g in gaps]})"
+        assert not splash(), "the update's window was left on the screen"
+        return f"{len(watch.seen)} looks, longest gap {max(gaps or [0]):.2f} s"
+
+    @check("its window comes back by itself, where it was and as big, with the library as it was")
     def _():
         wait_window(90)
         time.sleep(6)
         assert hwnd()
+        after = rect(hwnd())
+        assert all(abs(a - b) <= 2 for a, b in zip(after, seen["before"])), f"{seen['before']} before, {after} after"
         assert len(api("GET", "/api/graph")["nodes"]) == 3
         W.window_picture(hwnd()).save(SHOTS / "after-update.png")
 

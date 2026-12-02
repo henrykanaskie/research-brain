@@ -4,8 +4,9 @@
  * internet comes back, and a few minutes after a check that failed. When there's a newer version, a small "Update" button appears in the top bar; it opens
  * a popover with what's new, Update now and Later (Later hides the button until the version after that).
  * Update now saves open edits, then POST /api/update/install: the server downloads the new version and
- * stops, an installer starts it again (app/updates.py), and this page says what's happening, waits, and
- * reloads. The next start says "Updated to X" (or what went wrong) once.
+ * stops, an installer starts it again (app/updates.py), and this page says what's happening (Download, Install,
+ * Restart), waits for the new version to answer, and reloads in place. The next start says "Updated to X" (or what
+ * went wrong) at once. The Windows window is closed for the install: app/update_run.py shows the same in its place.
  * Settings › About: the version (with Copy, for problem reports), Check now, and the same Update button.
  * window.__rbUpdates = { settingsSection(say), check(force) }.
  */
@@ -38,6 +39,14 @@
   .up-cover b { display: block; font: italic 500 19px/1.3 var(--display, var(--serif)); color: var(--ink); margin-bottom: 6px; }
   .up-cover .spin { width: 22px; height: 22px; margin: 0 auto 14px; border-radius: 50%; border: 2px solid var(--rule);
     border-top-color: var(--moss); animation: up-spin 0.9s linear infinite; }
+  .up-steps { display: flex; justify-content: center; gap: 18px; margin: 10px 0 8px; padding: 0; list-style: none; font: 500 12px/1.4 var(--sans); color: var(--ink-3); }
+  .up-steps li { display: flex; align-items: center; gap: 6px; }
+  .up-steps li::before { content: ''; width: 7px; height: 7px; border-radius: 50%; border: 1.5px solid currentColor; }
+  .up-steps li.done { color: var(--ink-2); }
+  .up-steps li.done::before { background: var(--moss); border-color: var(--moss); }
+  .up-steps li.now { color: var(--ink); }
+  .up-steps li.now::before { border-color: var(--moss); box-shadow: 0 0 0 3px color-mix(in srgb, var(--moss) 25%, transparent); }
+  .up-cover .up-now { display: block; }
   @keyframes up-spin { to { transform: rotate(360deg); } }
   @media (prefers-reduced-motion: reduce) { .up-cover .spin { animation: none; border-top-color: var(--rule); } }
   .ls-ver { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; font: 13px/1.4 var(--sans); color: var(--ink); }
@@ -60,9 +69,10 @@
     for (const c of kids) if (c != null) e.append(c);
     return e;
   }
-  const toast = (msg, kind = 'info', opts) => {
+  const toast = (msg, kind = 'info', opts, tries = 0) => {
     const t = rb() && rb().toast;
     if (t) t(msg, kind, opts);
+    else if (tries < 40) setTimeout(() => toast(msg, kind, opts, tries + 1), 100);  // the page is still starting
   };
   async function api(path, opts = {}) {
     const r = await fetch(path, { cache: 'no-store', ...opts });
@@ -159,12 +169,26 @@
   }
 
   // ---------------------------------------------------------------- installing
+  // From Update now until the new version is on the screen the page is covered by what's happening, step by step:
+  // Download (the server fetches it and tries it out), Install (research brain stops, the installer replaces it),
+  // Restart (the new version starts; this page reloads in place). Nothing in between shows a blank page, an error
+  // page or a window that vanished: the page reloads only once the new version answers.
+  const STEPS = [['download', 'Download'], ['install', 'Install'], ['restart', 'Restart']];
   let cover = null;
-  function showCover(title, text) {
+  function showCover(title, text, step) {
     if (!cover) { cover = el('div', { class: 'up-cover', role: 'status', 'aria-live': 'polite' }); document.body.append(cover); }
-    cover.replaceChildren(el('div', { class: 'box' }, el('div', { class: 'spin', 'aria-hidden': 'true' }), el('b', { text: title }), el('span', { text })));
+    const at = STEPS.findIndex(([k]) => k === step);
+    const steps = at < 0 ? null : el('ol', { class: 'up-steps', 'aria-label': 'Update steps' },
+      ...STEPS.map(([k, label], i) => el('li', { class: i < at ? 'done' : i === at ? 'now' : '', 'data-step': k,
+        'aria-current': i === at ? 'step' : false, text: label })));
+    cover.dataset.step = step || '';
+    cover.replaceChildren(el('div', { class: 'box' }, el('div', { class: 'spin', 'aria-hidden': 'true' }), el('b', { text: title }),
+      steps, el('span', { class: 'up-now', text })));
   }
-  function hideCover() { if (cover) { cover.remove(); cover = null; } }
+  function hideCover() {
+    if (cover) { cover.remove(); cover = null; }
+    delete document.documentElement.dataset.updating;  // static/index.html: the page under it, hidden since the reload
+  }
 
   let installing = false;
   async function install() {
@@ -177,7 +201,7 @@
     installing = true;
     togglePop(false);
     const to = (INFO && INFO.latest) || 'the new version';
-    showCover(`Updating to ${to}`, 'Downloading…');
+    showCover(`Updating to ${to}…`, `Downloading ${to} and trying it out. research brain keeps running meanwhile.`, 'download');
     window.__rbUpdating = true;  // static/live.js: research brain stopping now is expected, keep this window
     let started;
     try {
@@ -191,31 +215,70 @@
       togglePop(true);
       return;
     }
-    showCover(`Updating to ${to}`, 'Installing. research brain opens again by itself in about a minute.');
-    await waitForNew(started.from);
+    await waitForNew(started.from, started.to || to);
   }
-  async function waitForNew(from) {
-    const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-    await sleep(2500);
+
+  /** {current, installing, result} from whichever research brain answers now, without asking GitHub; null while none does.
+   *  Each request is given up after 3 s: one caught by the old server as it shuts down can hang. */
+  async function state() {
+    const ctl = new AbortController();
+    const t = setTimeout(() => ctl.abort(), 3000);
+    try {
+      let r = await fetch('/api/update/state', { cache: 'no-store', signal: ctl.signal });
+      if (r.status === 404) r = await fetch('/api/update', { cache: 'no-store', signal: ctl.signal });  // a version without it
+      return r.ok ? await r.json() : null;
+    } catch { return null; } finally { clearTimeout(t); }
+  }
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  async function waitForNew(from, to) {
+    const installText = `research brain stops while ${to} is installed, then starts again by itself. This takes about a minute; your library isn’t touched.`;
+    showCover(`Updating to ${to}…`, installText, 'install');
     const t0 = Date.now();
     let down = false;
     while (Date.now() - t0 < 10 * 60000) {
-      try {
-        // a request caught by the old server as it shuts down can hang forever: give each one up after 4s
-        const ctl = new AbortController();
-        const t = setTimeout(() => ctl.abort(), 4000);
-        const r = await fetch('/api/update', { cache: 'no-store', signal: ctl.signal }).finally(() => clearTimeout(t));
-        if (r.ok) {
-          const d = await r.json();
-          // back: a different version answers (an update can finish before the first look), or it went away
-          // and the installer is done (a failed update starts the old version again), or the installer has
-          // finished and left a result (a fast failure restarts the old version before the first look)
-          if (!d.installing && (d.current !== from || down || d.result)) { location.reload(); return; }
-        } else down = true;
-      } catch { down = true; }
-      await sleep(1500);
+      const d = await state();
+      if (!d || d.installing) {
+        down = down || !d;
+        if (d && d.installing && d.current !== from) showCover(`Updating to ${to}…`, `Starting ${to}…`, 'restart');
+      } else if (d.current !== from || down || d.result) {
+        // back: a different version answers (an update can finish before the first look), or it went away and the
+        // installer is done (a failed update starts the old version again), or the installer has finished and left a
+        // result (a fast failure restarts the old version before the first look)
+        const ok = d.current !== from;
+        showCover(ok ? `Updated to ${d.current}` : `Back on ${d.current}`, ok ? 'Opening it…' : 'The update didn’t finish. Opening research brain again…', 'restart');
+        try { sessionStorage.setItem('rb.updated', JSON.stringify({ to: d.current, ok, at: Date.now() })); } catch { /* storage blocked */ }
+        location.reload();
+        return;
+      }
+      await sleep(down ? 600 : 1000);
     }
     showCover('This is taking longer than it should', 'Close research brain and open it again. If it doesn’t open, run the newer installer.');
+  }
+
+  /** Just reloaded by waitForNew: keep the cover up until the new page has drawn (no bare page in between), then say how it
+   *  went at once, not seconds later. A new window (Windows reopens it) asks the server instead (shown()). */
+  function reloaded() {
+    let was = null;
+    try { was = JSON.parse(sessionStorage.getItem('rb.updated') || 'null'); sessionStorage.removeItem('rb.updated'); } catch { /* storage blocked */ }
+    if (!was || !(Date.now() - (was.at || 0) < 60000)) return;
+    showCover(was.ok ? `Updated to ${was.to}` : `Back on ${was.to}`, 'Opening it…', 'restart');
+    const done = () => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(hideCover, 150)));
+    if (document.readyState === 'complete') done(); else addEventListener('load', done, { once: true });
+    setTimeout(hideCover, 8000);  // whatever happens
+  }
+  reloaded();
+
+  /** How the last update went, as soon as the page opens (GET /api/update/state asks nobody else, unlike the check). */
+  function told(r) {
+    if (!r || installing) return;
+    if (r.ok) { failed = null; toast(`Updated to ${r.version}.`, 'ok', { ms: 6000 }); store.set('update.later', ''); }
+    else failed = { error: r.error, log: r.log };
+    post('/api/update/ack').catch(() => {});
+    changed();
+  }
+  async function shown() {
+    const d = await state();
+    if (d && d.result) { if (INFO) INFO.result = null; told(d.result); }
   }
 
   // ---------------------------------------------------------------- checking
@@ -225,12 +288,8 @@
     try { INFO = await api('/api/update' + (force ? '?force=true' : opened ? '?opened=true' : '')); } catch { return INFO; }
     if (INFO.enabled && INFO.failed) retry = setTimeout(() => check(false), 5 * 60000);
     const r = INFO.result;
-    if (r && !installing) {
-      if (r.ok) { failed = null; toast(`Updated to ${r.version}.`, 'ok'); store.set('update.later', ''); }
-      else failed = { error: r.error, log: r.log };
-      post('/api/update/ack').catch(() => {});
-      INFO.result = null;
-    }
+    INFO.result = null;
+    if (r && !installing) told(r);
     changed();
     return INFO;
   }
@@ -287,6 +346,7 @@
     return sec;
   }
 
+  setTimeout(shown, 300);
   setTimeout(() => check(false, true), 4000);
   setInterval(() => check(false), 3600 * 1000);
   addEventListener('online', () => setTimeout(() => { if (!installing) check(false); }, 3000));

@@ -12,6 +12,14 @@
   <script>
     // apply saved theme before first paint
     try { var t = JSON.parse(localStorage.getItem('rb.theme')); if (t === 'light' || t === 'dark') document.documentElement.dataset.theme = t; } catch (e) {}
+    // reloaded by an update (static/updates.js): say so from the first paint, not a half-drawn page, until the app is drawn
+    try {
+      var u = JSON.parse(sessionStorage.getItem('rb.updated'));
+      if (u && Date.now() - u.at < 60000) {
+        document.documentElement.dataset.updating = (u.ok ? 'Updated to ' : 'Back on ') + u.to;
+        setTimeout(function () { delete document.documentElement.dataset.updating; }, 10000);
+      }
+    } catch (e) {}
   </script>
   <!-- tab icon: the PNG for Safari, the SVG (white on a dark browser theme) for the rest; favicon.js follows the app theme -->
   <link rel="icon" type="image/png" sizes="32x32" href="/static/icons/favicon-32.png">

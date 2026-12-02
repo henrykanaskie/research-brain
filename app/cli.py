@@ -129,7 +129,10 @@ def cmd_serve(a) -> int:
             if getattr(a, "quit_when_closed", False):
                 env.setdefault("RB_IDLE_EXIT", "180")
             args = [sys.executable, "-m", "uvicorn", f"{__package__ or 'app'}.server:app", "--host", host, "--port", str(port),
-                    "--log-level", a.log_level]
+                    "--log-level", a.log_level,
+                    # a request still running when it stops (an AI answer being written) is given 5 s, not for ever: Quit
+                    # and an update (app/update_run.py waits for this process) would otherwise wait on it
+                    "--timeout-graceful-shutdown", "5"]
             quiet = _quiet_child() if os.name == "nt" and getattr(a, "quit_when_closed", False) else {}
             child = subprocess.Popen(args, env=env, cwd=str(paths.PKG_DIR.parent), **quiet)  # no console window when opened as an app
             if first and not a.no_open:

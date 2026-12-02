@@ -30,5 +30,5 @@ def test_a_stopped_server_is_gone():
 def test_both_windows_check_before_restarting_or_reloading():
     for name in ("winwindow.py", "macwindow.py"):
         src = (ROOT / "app" / name).read_text(encoding="utf-8")
-        loop = src[src.index("misses = 0\n        while not closed.wait(3)"):]
+        loop = src[src.index("misses, "):]  # the watcher: misses and what else it keeps, then its loop
         assert loop.index("serverwatch.gone(url") < loop.index("misses += 1") < loop.index("start()"), name
