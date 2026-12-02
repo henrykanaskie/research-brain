@@ -1508,6 +1508,8 @@ class AgentChoiceIn(BaseModel):
 # `research-brain open` starts the server with RB_IDLE_EXIT (seconds). Every request counts as activity and
 # the app's pages ping /api/heartbeat every minute, so once no research brain window has been open for that
 # long (and no agent search is running) the server stops by itself. Without RB_IDLE_EXIT it never does.
+# A PDF viewer open in your browser counts as a window: it says hello every 8 s (app/viewers.py), so the server
+# stays while one is open, even after the app's own window closed, and stops that long after the last one closed.
 IDLE_EXIT = int(os.environ.get("RB_IDLE_EXIT", "0") or 0)
 _last_seen = [time.monotonic()]
 
@@ -1528,7 +1530,7 @@ def _idle_watch():
     from . import questions as _q
     while True:
         time.sleep(min(15, max(1, IDLE_EXIT / 4)))
-        if time.monotonic() - _last_seen[0] < IDLE_EXIT or _q.AGENT_RUNNING:
+        if time.monotonic() - _last_seen[0] < IDLE_EXIT or _q.AGENT_RUNNING or _viewers_open():
             continue
         print(f"[research_brain] no window open for {IDLE_EXIT}s: stopping (start it again from the app icon)")
         try:
@@ -1542,13 +1544,28 @@ if IDLE_EXIT > 0:
     threading.Thread(target=_idle_watch, daemon=True, name="rb-idle-exit").start()
 
 
+def _viewers_open() -> int:
+    """How many PDF viewer tabs are open in a browser now (they said hello in the last 25 s)."""
+    try:
+        return sum(viewers_mod.registry.papers().values())
+    except Exception:
+        return 0
+
+
 @app.post("/api/quit")
 def api_quit(body: dict):
-    """Stop the server (what Quit on the Dock icon does). A JSON body is required, and the security
-    middleware only lets JSON POSTs through from this app's own pages or non-browser clients on this
-    computer, so another website can't stop it."""
+    """Stop the server (what Quit on the Dock icon, the app menu's Quit and Cmd+Q do). A JSON body is required, and
+    the security middleware only lets JSON POSTs through from this app's own pages or non-browser clients on this
+    computer, so another website can't stop it.
+
+    {"window_closed": true}: the app's own window closed (app/macwindow.py, app/winwindow.py). PDF viewers still open
+    in your browser keep using the server, so it stays (and stops by itself a while after the last one closes,
+    _idle_watch); with none open it stops now, as before."""
     import signal as _signal
 
+    if isinstance(body, dict) and body.get("window_closed") and _viewers_open():
+        _last_seen[0] = time.monotonic()
+        return {"ok": True, "stopping": False, "viewers": _viewers_open()}
     STOPPING[0] = True
 
     def _stop():

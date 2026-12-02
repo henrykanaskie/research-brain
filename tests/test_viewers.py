@@ -1,5 +1,6 @@
 """Open viewer tabs (app/viewers.py): a citation reuses the tab already showing the paper."""
 from app import viewers
+from test_api import client  # noqa: F401  (fixture)
 
 
 class Clock:
@@ -100,3 +101,44 @@ def test_a_cited_quote_keeps_its_place():
     assert viewers._clean_hash("#page=2") == "page=2"
     assert viewers._clean_hash('page=7&hl="><img src=x>') == "page=7"  # anything odd: still the page
     assert viewers._clean_hash('page=1"><script>') == ""
+
+
+def _hit(hits):
+    import time
+    for _ in range(40):
+        if hits:
+            return
+        time.sleep(0.05)
+
+
+def test_closing_the_app_window_leaves_the_server_to_open_viewers(client, monkeypatch):  # noqa: F811
+    """The app's window closed (app/macwindow.py, app/winwindow.py post {"window_closed": true}): a PDF viewer open
+    in your browser still uses the server, so it stays; with none open it stops, and Quit always stops it."""
+    import signal
+    import time
+
+    from app import server
+    hits = []
+    monkeypatch.setattr(signal, "raise_signal", lambda s: hits.append(s))
+    monkeypatch.setattr(server.viewers_mod, "registry", viewers.Registry())
+    try:
+        client.post("/api/viewers/hello", json={"tab": "tab123456", "paper": "p1"})
+        r = client.post("/api/quit", json={"window_closed": True}).json()
+        assert r["stopping"] is False and r["viewers"] == 1
+        time.sleep(0.6)
+        assert hits == [] and not server.STOPPING[0]
+        assert server._viewers_open() == 1  # the idle exit waits for it too (server._idle_watch)
+        # the last viewer closed: the window's close stops it now
+        client.post("/api/viewers/bye", json={"tab": "tab123456"})
+        assert client.post("/api/quit", json={"window_closed": True}).json()["stopping"] is True
+        _hit(hits)
+        assert hits == [signal.SIGINT]
+        # Quit (Cmd+Q, the Dock, the menu) stops it with viewers open
+        hits.clear()
+        server.STOPPING[0] = False
+        client.post("/api/viewers/hello", json={"tab": "tab123456", "paper": "p1"})
+        assert client.post("/api/quit", json={}).json()["stopping"] is True
+        _hit(hits)
+        assert hits == [signal.SIGINT]
+    finally:
+        server.STOPPING[0] = False

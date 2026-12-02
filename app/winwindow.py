@@ -1170,7 +1170,7 @@ def run(url: str, start) -> int | None:
     if state["failed"]:
         return None
     if state["ours"] and not state["updating"]:
-        _quit_server(url)
+        _quit_server(url, window_closed=True)  # PDF viewers in your browser may still use it (app/server.py api_quit)
     # end now: .NET's and pythonnet's shutdown add seconds to every close
     for s in (sys.stdout, sys.stderr):
         if s is not None:  # pythonw has neither

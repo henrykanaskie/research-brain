@@ -57,11 +57,15 @@ def _status(url: str, path: str = "/api/status", timeout: float = 1.0) -> dict |
         return None
 
 
-def _quit_server(url: str) -> None:
+def _quit_server(url: str, window_closed: bool = False) -> None:
     """Ask the server to stop. Its answer comes in milliseconds (it stops afterwards, in the background), and
-    from then on it says it's stopping, so an app opened again right away starts a fresh one."""
+    from then on it says it's stopping, so an app opened again right away starts a fresh one.
+
+    window_closed: only the window closed (not Quit): the server stays while PDF viewers in your browser still use
+    it, and stops by itself a while after the last one closes (app/server.py api_quit)."""
     try:
-        req = urllib.request.Request(url + "/api/quit", data=b"{}", method="POST",
+        body = json.dumps({"window_closed": True} if window_closed else {}).encode()
+        req = urllib.request.Request(url + "/api/quit", data=body, method="POST",
                                      headers={"Content-Type": "application/json"})
         urllib.request.urlopen(req, timeout=0.5).close()
     except OSError:
@@ -418,20 +422,20 @@ def run(url: str, start) -> int:
         return False
     win.events.closing += closing
 
-    def stop():
+    def stop(quit: bool = False):
         """Quit (Cmd+Q, the Dock) or the window closed: gone from the screen at once, research brain asked
-        to stop, once."""
+        to stop, once. Closing the window leaves it running while PDF viewers in your browser use it."""
         closed.set()
         for w in AppKit.NSApplication.sharedApplication().windows() or []:
             w.orderOut_(None)
         if state["ours"] and not state["stopped"]:
             state["stopped"] = True
-            _quit_server(url)
+            _quit_server(url, window_closed=not quit)
 
     import AppKit
     # Quit ends the process before webview.start() returns, so stop research brain as the app terminates
     keep.append(AppKit.NSNotificationCenter.defaultCenter().addObserverForName_object_queue_usingBlock_(
-        AppKit.NSApplicationWillTerminateNotification, None, None, lambda _n: stop()))
+        AppKit.NSApplicationWillTerminateNotification, None, None, lambda _n: stop(quit=True)))
     # back in research brain: the Dock badge from a finished search (_attention) has done its job
     keep.append(AppKit.NSNotificationCenter.defaultCenter().addObserverForName_object_queue_usingBlock_(
         AppKit.NSApplicationDidBecomeActiveNotification, None, None,
