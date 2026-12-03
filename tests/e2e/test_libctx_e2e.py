@@ -207,4 +207,6 @@ def test_the_ais_read_request_is_a_round_of_the_same_answer_never_a_message_of_y
     assert [m["role"] for m in saved] == ["user", "assistant", "user", "assistant"]
     assert saved[1]["notes"] == live["notes"] and "[[read:" not in json.dumps(saved)
     assert not [t for t in threads if "what you asked" in (t.get("first") or "").lower()]
+    # WebKit reports a request the reload cut short (the ui-state save) as an error: not this feature's
+    errors = [x for x in errors if "access control checks" not in x]
     assert not errors, errors
