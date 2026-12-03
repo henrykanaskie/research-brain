@@ -126,6 +126,30 @@ gets anything until it is paired; this computer itself never needs pairing.
 - No note content is logged. The server log (`~/Library/Logs/research_brain.log` with the login agent)
   holds only start-up messages and errors. There is no telemetry and no analytics.
 
+### Untrusted content (answers steered by a paper, templates, library zips)
+
+AI answers are treated as untrusted, since text in a paper can steer them.
+
+- **Charts** (Vega-Lite) get a sealed loader: they load nothing (no data URLs, no `lookup` sources) and their
+  marks link nowhere (`href` encodings are refused), so a chart can't send data out on a click or fetch the
+  app's own API.
+- **Saving an SVG** from an answer parses it in a separate, inert document and strips scripts, frames, event
+  attributes, external `href`/`src`, `@import` and remote CSS `url()` before writing the file.
+- **The Mac window's native channel** answers only the app's own main page (http, loopback, main frame): a
+  sandboxed ```page block can't use it to open a URL in the default browser.
+- **Responses** send `X-DNS-Prefetch-Control: off` (a link's host name can't leak data to a DNS server without
+  a click), and SVG and XML documents get the same Content-Security-Policy as HTML.
+- **Library zips** never import `state/library.json`, `state/papers.json` or `state/linked.json` (where the
+  documents, papers and linked folders are): a zip can't point the library at folders it chooses. A linked
+  paper's file must stay inside its linked folder. The whole archive's compression ratio is checked once it
+  unpacks to more than 64 MB. (Restoring your own backup therefore asks you to add linked folders again.)
+- **PowerPoint templates** are checked before unpacking: at most 150 MB per part, 400 MB in total, 20,000 parts.
+- **The extension's annotate mode** ignores events a page script makes (`isTrusted`), so a page can't save text
+  of its choosing as your highlight.
+
+Known limits: an ordinary link in an answer still goes where it says when you click it; a note can make
+same-origin GET requests with a relative image URL; exported reading-list sites have no CSP.
+
 ## Imported files and URLs
 
 - **Metadata API requests** go through `app/urlfetch.fetch`: https only; the host must be in the resolver's fixed
