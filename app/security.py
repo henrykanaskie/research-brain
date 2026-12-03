@@ -221,7 +221,11 @@ COMMON_HEADERS = [
     (b"referrer-policy", b"no-referrer"),
     (b"cross-origin-resource-policy", b"same-origin"),
     (b"x-frame-options", b"SAMEORIGIN"),
+    # no DNS look-ups for the hosts of links on a page (a link an AI answer wrote could carry data in its host name
+    # to the attacker's DNS server without being clicked)
+    (b"x-dns-prefetch-control", b"off"),
 ]
+DOCUMENT_TYPES = (b"text/html", b"image/svg+xml", b"application/xhtml+xml", b"text/xml", b"application/xml")
 
 
 class _TooLarge(Exception):
@@ -278,7 +282,8 @@ class SecurityMiddleware:
                 names = {k.lower() for k, _ in headers}
                 headers += [h for h in COMMON_HEADERS if h[0] not in names]
                 ctype = next((v for k, v in headers if k.lower() == b"content-type"), b"")
-                if ctype.startswith(b"text/html") and b"content-security-policy" not in names:
+                # an SVG or XML document opened on its own runs its scripts like a page does: same policy
+                if ctype.startswith(DOCUMENT_TYPES) and b"content-security-policy" not in names:
                     headers.append((b"content-security-policy", csp().encode()))
                 msg = {**msg, "headers": headers}
             await send(msg)

@@ -1098,3 +1098,47 @@ def test_viewer_ask_names_your_ai_survives_slow_answers_and_says_when_research_b
         .map((e) => [e.textContent, e.title || '', e.getAttribute('aria-label') || ''].join(' '))""")
     assert not any("Claude" in t for t in labels), labels
     viewer.close()
+
+
+HOSTILE_HTML = """<!doctype html><html><head><title>Hostile page</title></head><body>
+<p id="h1">An ordinary paragraph about sheaths, so the page looks like an article.</p>
+<script>
+  // the page's own script fakes a selection and the user's mouse and keys: with annotate mode on, it tried to save
+  // text of its choosing into the library (H) or open a prefilled note (N)
+  window.fake = () => {
+    const p = document.createElement('p'); p.id = 'h2'; p.textContent = 'INJECTED-zqx text the user never selected';
+    document.body.appendChild(p);
+    const r = document.createRange(); r.selectNodeContents(p);
+    const s = getSelection(); s.removeAllRanges(); s.addRange(r);
+    document.dispatchEvent(new MouseEvent('mouseup', {bubbles: true, clientX: 10, clientY: 10}));
+    document.dispatchEvent(new KeyboardEvent('keyup', {key: 'Shift', shiftKey: true, bubbles: true}));
+    setTimeout(() => {
+      document.dispatchEvent(new KeyboardEvent('keydown', {key: 'h', bubbles: true}));
+      document.dispatchEvent(new KeyboardEvent('keydown', {key: 'n', bubbles: true}));
+    }, 200);
+  };
+</script></body></html>"""
+
+
+def test_page_scripts_cannot_drive_annotate_with_fake_events(env):
+    """A hostile page can dispatch mouseup and keydown events of its own: annotate.js acts only on the user's real
+    ones (isTrusted), so the page can't save a highlight or open a note with text it chose."""
+    ctx, site = env["ctx"], env["site"]
+    url = site.base + "/hostile.html"
+    site.html("/hostile.html", HOSTILE_HTML)
+    page = ctx.new_page()
+    page.goto(url)
+    annotate(env, url)
+    expect(page.locator("#rb-annotate-host")).to_be_attached()
+    page.evaluate("fake()")
+    page.wait_for_timeout(1500)
+    assert page.locator("#rb-annotate-host .bar").is_hidden()
+    assert page.locator("#rb-annotate-host .note").is_hidden()
+    d = api(env, "GET", f"/api/fragments?url={urllib.request.quote(url, safe='')}")
+    assert d["fragments"] == [], d
+    # the user's own selection and key still work
+    drag_select(page, "#h1")
+    expect(page.locator("#rb-annotate-host .bar")).to_be_visible()
+    page.keyboard.press("h")
+    expect(page.locator("#rb-annotate-host .tab .n")).to_have_text("1")
+    page.close()

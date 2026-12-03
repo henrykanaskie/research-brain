@@ -36,8 +36,10 @@ LEGACY_DIRS = ("notes", "pdfs", "topics")  # zips from before the readable layou
 EXPORT_DIRS = (*DOC_DIRS, *APP_DIRS)
 TOP_DIRS = (*EXPORT_DIRS, *LEGACY_DIRS)
 NOTE_DIRS = (*TYPE_DIRS.values(), "notes")
-# where this computer keeps things: meaningless on another one
-LOCAL_STATE = ("papers.json", "library.json")
+# where this computer keeps things (absolute paths: the papers folder, the documents folder, linked folders of
+# PDFs): meaningless on another one, and never taken from a zip, since a zip from someone else could otherwise
+# point them anywhere (move the documents into a folder it chose, sweep ~ into the next export, serve /etc files)
+LOCAL_STATE = ("papers.json", "library.json", "linked.json")
 SKIP_DIRS = {".index", ".trash", "exports", "backups", ".git"}
 MAX_ENTRIES = int(os.environ.get("RB_IMPORT_MAX_ENTRIES", "200000"))
 MAX_TOTAL = int(os.environ.get("RB_IMPORT_MAX_GB", "50")) << 30
@@ -196,7 +198,7 @@ def plan(zf: zipfile.ZipFile) -> tuple[list[tuple[zipfile.ZipInfo, PurePosixPath
     if len(roots) == 1 and len(tops) == 1 and next(iter(tops)) not in TOP_DIRS:
         files = [(i, PurePosixPath(*r.parts[1:])) for i, r in files if len(r.parts) > 1]
     manifest: dict = {}
-    keep, skipped, total = [], [], 0
+    keep, skipped, total, packed = [], [], 0, 0
     for info, rel in files:
         if rel.as_posix() == MANIFEST:
             try:
@@ -207,14 +209,21 @@ def plan(zf: zipfile.ZipFile) -> tuple[list[tuple[zipfile.ZipInfo, PurePosixPath
         if len(rel.parts) < 2 or rel.parts[0] not in TOP_DIRS or any(p in SKIP_DIRS for p in rel.parts):
             skipped.append(info.filename)
             continue
+        if rel.parts[0] == "state" and rel.name in LOCAL_STATE:
+            skipped.append(info.filename)
+            continue
         if info.file_size > MAX_FILE:
             raise ZipImportError(f"{info.filename} is larger than {MAX_FILE >> 20} MB", 413)
         if info.file_size > (1 << 20) and info.compress_size and info.file_size / info.compress_size > MAX_RATIO:
             raise ZipImportError(f"{info.filename} is compressed suspiciously well (possible zip bomb)", 413)
         total += info.file_size
+        packed += info.compress_size
         if total > MAX_TOTAL:
             raise ZipImportError(f"The zip unpacks to more than {MAX_TOTAL >> 30} GB", 413)
         keep.append((info, rel))
+    # the whole archive too: many small, well-compressed entries pass the per-entry check one by one
+    if total > (64 << 20) and total / max(packed, 1) > MAX_RATIO:
+        raise ZipImportError("The zip is compressed suspiciously well (possible zip bomb)", 413)
     if not any(r.parts[0] in NOTE_DIRS and r.suffix == ".md" for _, r in keep):
         raise ZipImportError("That zip doesn't contain a research_brain library (no papers, notes or questions)")
     return keep, skipped, manifest

@@ -310,6 +310,21 @@ def _attention(badge: str) -> None:
         print(f"[research_brain] couldn't badge the Dock icon: {e!r}", file=sys.stderr)
 
 
+def _from_app_page(message) -> bool:
+    """Whether a message on the `rb` channel comes from the app's own page. WebKit defines
+    window.webkit.messageHandlers.rb in every frame, so an AI-written interactive page (static/pages.js, a sandboxed
+    iframe) could otherwise post {"open": "https://...?data"} and have the default browser carry what it holds out.
+    Only the main frame, on this computer's server (loopback, http), may use it."""
+    try:
+        info = message.frameInfo()
+        if not info.isMainFrame():
+            return False
+        origin = info.securityOrigin()
+        return str(origin.protocol()) == "http" and str(origin.host()) in ("127.0.0.1", "localhost", "::1", "[::1]")
+    except Exception:
+        return False
+
+
 _handler_class = None
 
 
@@ -321,7 +336,8 @@ def _listen(win, header: _Header, keep: list) -> None:
     if _handler_class is None:
         class RBMessages(Foundation.NSObject):
             def userContentController_didReceiveScriptMessage_(self, controller, message):
-                _on_message(self.header, str(message.body()))
+                if _from_app_page(message):
+                    _on_message(self.header, str(message.body()))
         _handler_class = RBMessages
     view = BrowserView.instances[win.uid].webview
     handler = _handler_class.alloc().init()
