@@ -192,5 +192,7 @@
       return out;
     },
     add,
+    /** Empty the tray (New chat). */
+    clear() { items = []; paint(); },
   };
 })();

@@ -791,6 +791,13 @@ def test_general_chat_web_switch_attachments_and_the_one_time_warning(ctx, serve
     expect(page.locator("#chat .msg.user").last).to_contain_text("Is my idea new?")
     expect(page.locator("#chat .msg.assistant").last).to_contain_text("fake Claude", timeout=20_000)
     assert api(server, "GET", "/api/privacy")["settings"]["web_with_attachments"] is True
+    # New chat starts with nothing attached, and a reload doesn't bring the attachments back
+    expect(page.locator(".cmp-context .cs-chip")).to_have_count(2)
+    page.wait_for_function("!window.__rb.S.chatBusy")
+    page.evaluate("document.querySelector('#btn-chat-clear').click()")
+    expect(page.locator(".cmp-context .cs-chip")).to_have_count(0)
+    expect(page.locator("#chat-general .cs-note")).to_contain_text("isn’t sent unless you attach")
+    assert page.evaluate("localStorage.getItem('rb.generalAttach')") == "[]"
     api(server, "PUT", "/api/privacy/settings", {"web_search": False, "web_with_attachments": False})
     assert not page.errors
 

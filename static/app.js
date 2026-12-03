@@ -8189,7 +8189,12 @@
     S.chatGen = (S.chatGen || 0) + 1;  // a remembered conversation still loading (restoreChat) doesn't come back
     const had = keepable(S.chat).length;
     await archiveChat();
-    S.chat = []; S.chatSummarised = false; if (S.chatPaper) savePaperThread(S.chatPaper.id, S.chat); persistChat(); renderChat();
+    S.chat = []; S.chatSummarised = false; if (S.chatPaper) savePaperThread(S.chatPaper.id, S.chat); persistChat();
+    // a new conversation starts with nothing attached: what you attached (papers, notes, questions, regions) and
+    // images waiting in the question box went with the last one
+    S.chatAttach = []; saveAttach(); renderAttachChips();
+    if (window.__rbChatImages && window.__rbChatImages.clear) window.__rbChatImages.clear();
+    renderChatScope(); renderChat();
     if (had) toast('Started a new conversation. The last one is in Past chats.', 'ok', { action: { label: 'Past chats', fn: openPastChats } });
   });
   $('#btn-chat-history').addEventListener('click', () => openPastChats());
