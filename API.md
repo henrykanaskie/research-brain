@@ -989,8 +989,11 @@ Any request that isn't from this computer needs a paired device's token (cookie 
 | GET | `/manifest.webmanifest`, `/sw.js` | any | web app manifest; service worker (caches `/static/` only) |
 
 Paired devices get `403 Available on your computer` from: `/api/pair/*`, `/api/devices*`, `/api/cite/auto-exports*`,
-`/api/vault/export|import`, `/api/library/move-legacy`, `/api/zotero/*`, `/api/export`, `/api/backfill/*`, and
-writes to `/api/profiles*`, `/api/settings`, `/api/agents/active`, `/api/privacy/settings`.
+`/api/vault/export|import`, `/api/library/move-legacy`, `/api/zotero/*`, `/api/export`, `/api/backfill/*`,
+`/api/pick-folder`, `/api/documents-folder/reveal`, `/api/papers/scan|trash-copies|import-files`,
+`/api/update/install`, `/api/quit`, `/api/pyrun/install`, `/api/voice/install`, `/api/slides/open`, and
+writes to `/api/profiles*`, `/api/settings`, `/api/agents/active`, `/api/privacy/settings`, `/api/linked-folders*`,
+`/api/papers-folder*`, `/api/lookup-keys`.
 
 ## ADDED: Writing and importing notes (app/noteimport.py, static/notes-editor.js, static/noteimport.js)
 

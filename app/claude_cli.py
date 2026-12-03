@@ -176,6 +176,14 @@ def _env() -> dict:
     return env
 
 
+def prompt_arg(text: str) -> str:
+    """The prompt as a command-line argument that can never be read as an option. The CLI parses every argument
+    that starts with "-" as a flag wherever it stands, so a prompt beginning "--settings={...}" or "--mcp-config=..."
+    would add hooks or tools to the session. A leading space keeps it a prompt and changes nothing for the model."""
+    text = text or ""
+    return " " + text if text.startswith("-") else text
+
+
 # ---------------------------------------------------------------- tool guard
 class ToolGuardError(ClaudeError):
     """The Claude session had a tool it must not have; the process was killed before it ran."""
@@ -309,7 +317,7 @@ def ask_stream(instruction: str, context: str = "", system: str = "", heartbeat:
     path = find_claude()
     if not path:
         raise ClaudeError(status()["detail"])
-    base = [path, "-p", instruction, "--output-format", "stream-json", "--verbose"]
+    base = [path, "-p", prompt_arg(instruction), "--output-format", "stream-json", "--verbose"]
     if model or MODEL:
         base += ["--model", model or MODEL]
     if tools:  # a narrow exception (web search in General chats): exactly these built-in tools, pre-approved,
@@ -587,7 +595,7 @@ AGENT_MODEL = os.environ.get("RB_AGENT_MODEL", "").strip()
 
 def agent_command(path: str, instruction: str, mcp_config: str, allowed: list[str], system: str,
                   max_turns: int, model: str | None = None, effort: str | None = None) -> list[str]:
-    cmd = [path, "-p", instruction, "--output-format", "stream-json", "--verbose", "--include-partial-messages",
+    cmd = [path, "-p", prompt_arg(instruction), "--output-format", "stream-json", "--verbose", "--include-partial-messages",
            "--tools", "", "--mcp-config", mcp_config, "--strict-mcp-config", *NO_DYNAMIC,
            "--disallowedTools", *DYNAMIC_DENY,
            "--allowedTools", *allowed,

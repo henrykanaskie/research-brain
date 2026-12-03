@@ -17,7 +17,7 @@ This page explains what we defend against, how, and what is still up to you.
 | --- | --- | --- |
 | A web page in your browser | A site posts a hidden form to `http://127.0.0.1:8765/api/notes`, or loads `/api/graph` in a `<script>` tag | Origin and fetch-metadata checks, JSON-only bodies, CORS, same-origin resource policy |
 | DNS rebinding | `evil.example` points its DNS at 127.0.0.1, so the browser treats our server as that site | Host-header allowlist on every request |
-| Other people or programs on the same computer | Another account reads `~/research_brain/vault`, or plants a `CLAUDE.md` in `/tmp` | Private file permissions, a private working folder for Claude |
+| Other people or programs on the same computer | Another account reads `~/research_brain/vault`, or plants a `CLAUDE.md` in `/tmp` | Private file permissions, a private working folder for Claude (but see [limitations](#what-is-still-up-to-you-limitations): another account can still talk to the server) |
 | Other devices on the network | Someone on café Wi-Fi opens your library | The server listens on 127.0.0.1 only (unless you set `RB_HOST`); any device that isn't this computer must be paired |
 | Malicious files you import | A PDF built to hang or exhaust the parser; a note file with a YAML "billion laughs"; a Zotero attachment path pointing at `~/.ssh` | Parser in a limited child process, size and time limits, path checks |
 | Malicious URLs you import | "Annotate this PDF" on a link that redirects to your router or a cloud metadata address | SSRF guard with a pinned, checked IP address for every hop |
@@ -88,7 +88,11 @@ gets anything until it is paired; this computer itself never needs pairing.
   claim gets `429` until the window passes.
 - **A paired device can't change this computer.** `403 Available on your computer` for: pairing and devices,
   auto-updating `.bib` files (they write to disk), library import/export and profiles, writing `/api/settings`,
-  the AI agent choice, privacy settings, Zotero, site export and backfills. It can read, search, review, ask
+  the AI agent choice, privacy settings, Zotero, site export and backfills; anything that takes a file or folder
+  path on this computer (followed folders, adding PDFs by path, scanning folders, sending copies to the Trash,
+  moving the papers folder, showing a folder in Finder); installing an update, quitting, installing Python or voice
+  models, opening PowerPoint, and saving paper-database keys. Before 2026-12 a paired phone could add any PDF in the
+  home folder to the library by path and then read it. It can read, search, review, ask
   (subject to the privacy rules: private notes never go to an AI agent, from any device) and add notes,
   links, PDFs and photos.
 - **The installed web app** (`static/sw.js`) caches the app shell only (files under `/static/`), network first.
@@ -105,7 +109,14 @@ gets anything until it is paired; this computer itself never needs pairing.
 ## Files on disk
 
 - The server sets its umask to `077`, so every file it writes is readable only by you (`0600`, folders
-  `0700`), and it makes the vault folder `0700` at startup. Set `RB_KEEP_UMASK=1` to keep your own umask.
+  `0700`), and at startup it makes the vault folder and the per-user data folder `0700` and `settings.json`
+  `0600` (an older version, the installer or the launcher may have made them `0755`/`0644`, which other accounts
+  on a Linux machine could read). Set `RB_KEEP_UMASK=1` to keep your own umask.
+- **Secrets.** `settings.json` in the data folder holds the optional Semantic Scholar and OpenAlex keys, the
+  Unpaywall email and the SHA-256 hashes of paired devices' tokens (never the tokens). No API returns a key:
+  `GET /api/lookup-keys` shows its last 4 characters only. None of it is in the library, so a library zip or a
+  backup of the library carries no keys or tokens. Your Claude (or other AI) sign-in stays in that CLI's own
+  folder; research brain never reads it, and drops `ANTHROPIC_API_KEY` from the CLI's environment.
 - Every id that becomes a file name (notes, PDFs, extracted text, topics, memory findings, export
   selections) must match `[a-z0-9][a-z0-9-]*`, so `../` can't reach outside the vault. Memory writes
   only go to fixed file names inside `vault/memory/`.
@@ -265,6 +276,11 @@ the computer plant `/tmp/CLAUDE.md` and steer Claude. The app checks that no fol
 folder is writable by others (otherwise it uses a private temp folder), and `--setting-sources ""`
 switches CLAUDE.md loading off anyway. Both were verified against Claude Code 2.1.
 
+The prompt given on the command line (after `-p`) never starts with `-` (`claude_cli.prompt_arg` puts a space in
+front), so text there can't be read as an option such as `--settings=…` (which could add hooks) or
+`--mcp-config=…`. Today every such prompt is a fixed instruction written by the app; this keeps it safe if that
+changes. Cursor CLI, which takes its prompt on the command line, gets the same treatment.
+
 The CLI's environment drops `ANTHROPIC_API_KEY` (so your subscription is used), `NODE_OPTIONS` and
 `NODE_PATH` (which could load code into the CLI) and the app's own `RB_AGENT_*` values, and sets
 `ENABLE_CLAUDEAI_MCP_SERVERS=false` (no claude.ai connectors) and
@@ -388,6 +404,23 @@ A private paper's identifiers (DOI, arXiv id) are still used for metadata lookup
 as Semantic Scholar recommendation seeds. Search, similarity and the graph are local and keep working on
 private items. Anyone who can run programs as you can read the vault (see below).
 
+## Updates (app/updates.py, app/update_run.py)
+
+- **Where from.** The newest release's `latest.json` from the fixed GitHub repository
+  (`github.com/henrykanaskie/research-brain`, https), unless you set an update source yourself with
+  `research-brain update --source` (a folder, or an https URL). No web page or paired device can change the source:
+  it is only set from the command line or `RB_UPDATE_SOURCE`.
+- **https only.** The wheel and `constraints.txt` are downloaded over https, and a redirect to a plain `http://`
+  address is refused before anything is written, so nobody on the same network can swap what gets installed.
+- **What is checked.** The version must be exactly `X.Y.Z` (with an optional `post`/`rc`/... suffix, nothing
+  after it), newer than the running one; the file name must be `research_brain-<…>.whl` and start like a zip;
+  with uv the new version is tried out beside the running one first. The installer runs as an argument list
+  (no shell), so nothing in the release metadata can add a command.
+- **Who can start it.** `POST /api/update/install` needs a JSON body, so only the app's own pages (or a program
+  on this computer) can ask; a paired phone can't.
+- **Not checked: signatures.** Releases are not signed. Whoever controls the GitHub repository (or your own update
+  folder) controls what is installed, as with most software installed with pip, pipx or uv.
+
 ## What goes over the network
 
 - **Semantic Scholar, arXiv, Crossref**: DOIs, arXiv ids and titles, when you add a paper, open
@@ -436,6 +469,16 @@ Python or OS). All front-end code (KaTeX, marked, force-graph, PDF.js, fonts) is
 - **Anyone who can run programs as you can read and change your library.** Local file permissions protect
   you from *other* accounts, not from software you run yourself (including other browser extensions with
   broad host permissions, which can read any local page).
+- **Other accounts on the same computer can talk to the server.** The server has no password: it trusts any
+  program that connects to `127.0.0.1:8765`, and the operating system doesn't say which account a local
+  connection comes from. On a computer with several user accounts (a shared lab machine, a family Mac, a
+  multi-user Linux server), someone logged in to another account could read your library and chats through the
+  API, and ask your AI agent questions on your subscription, while the app is running. File permissions don't
+  help there. On a computer only you use, this doesn't apply. If you share one, quit research brain when you
+  aren't using it. (A per-launch secret, as Jupyter uses, would close this; it isn't built yet.)
+- **A link can make the app do a read-only request.** Clicking a link on another site to the app opens that page
+  (top-level navigations are allowed, so links to the app work); the other site can't read the answer. GET
+  requests change nothing in the library, though a few (Discover, suggested topics) can start an AI answer.
 - **`RB_HOST` puts the app on that network.** Other devices still need pairing, but anyone on the network can
   see that something answers and try to pair (codes are 128 random bits, expire in 10 minutes and are rate
   limited). Prefer Tailscale; use a plain LAN only if you trust it. Over plain `http://` on a LAN the cookie
@@ -456,8 +499,17 @@ Python or OS). All front-end code (KaTeX, marked, force-graph, PDF.js, fonts) is
   "Download" and drop the file instead.
 - **PDF memory limits** are enforced on Linux; on macOS only the time and CPU limits apply.
 
+## Reporting a security problem
+
+Please don't open a public issue. Use GitHub's private vulnerability reporting on the repository
+(Security, then "Report a vulnerability"), or contact the maintainer privately through GitHub. Say what you
+found, how to reproduce it and which version you run (`research-brain --version`).
+
 ## Tests
 
+`tests/test_security_hardening.py` covers the 2026-12 review: paired devices kept from files and programs on the
+computer, the data folder's permissions, https-only update downloads, exact version strings and prompts that can't
+become CLI options.
 `tests/test_pairing.py` covers pairing (unpaired 401, single-use and expiring codes, revoke, rate limit, the computer-only
 endpoints, the "this computer" rules, photo checks, the Shortcut token, the QR encoder);
 `tests/e2e/test_mobile_e2e.py` pairs a phone in Chromium and checks the service worker never caches `/api/`.

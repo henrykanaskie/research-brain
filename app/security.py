@@ -356,14 +356,24 @@ def install(app) -> None:
 
 
 def harden_process(vault: Path | None = None) -> None:
-    """Private by default: files this process creates are 0600, folders 0700; the vault folder is 0700."""
+    """Private by default: files this process creates are 0600, folders 0700; the vault folder and the per-user data
+    folder are 0700 and settings.json 0600."""
     if os.name != "posix" or os.environ.get("RB_KEEP_UMASK") == "1":
         return
     os.umask(0o077)
+    # The per-user data folder holds settings.json (paper-database keys, paired devices' token hashes), app.log,
+    # update.log and the default library. An older version, the installer or the launcher (which writes app.log
+    # before this process starts) may have made it with the usual 0755/0644, readable by other accounts on Linux.
+    try:
+        from .paths import settings_path, user_data_dir
+        folders, files = [user_data_dir()], [settings_path()]
+    except Exception:
+        folders, files = [], []
     if vault is not None:
+        folders.append(Path(vault))
+    for p, mode in [*((f, 0o700) for f in folders), *((f, 0o600) for f in files)]:
         try:
-            v = Path(vault)
-            if v.is_dir() and v.stat().st_uid == os.getuid():
-                v.chmod(0o700)
+            if p.exists() and p.stat().st_uid == os.getuid() and p.stat().st_mode & 0o077:
+                p.chmod(mode)
         except OSError:
             pass
