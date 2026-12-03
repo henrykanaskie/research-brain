@@ -134,9 +134,11 @@
         const d = await r.json().catch(() => ({}));
         if (!r.ok) throw new Error(d.detail || `HTTP ${r.status}`);
         plan = d;
-        msg.textContent = 'Saved.';
+        // only if the box still says what was saved: a value typed while this was on its way (an invalid one too)
+        // keeps its own message instead of "Saved." arriving over it
+        if (read() === n) msg.textContent = 'Saved.';
         ring();
-      } catch (e) { msg.textContent = `Not saved: ${e.message || e}`; }
+      } catch (e) { if (read() === n) msg.textContent = `Not saved: ${e.message || e}`; }
     }
     inp.addEventListener('input', () => {
       const n = read();
