@@ -747,8 +747,10 @@ button{font:inherit;color:inherit}
   }
 
   /* ── events ────────────────────────────────────── */
+  // only the user's own mouse and keys: a page's script can dispatch these events too (they reach this isolated
+  // world), and with fake ones it could select text of its choosing and press H to save it into the library
   function onMouseUp(e) {
-    if (inOurUI(e.target)) return;
+    if (!e.isTrusted || inOurUI(e.target)) return;
     setTimeout(() => {
       if (S.note) return;
       const s = window.getSelection();
@@ -758,9 +760,9 @@ button{font:inherit;color:inherit}
       if (f) showCard(f, e.clientX, e.clientY); else hideCard();
     }, 0);
   }
-  function onKeyUp(e) { if (e.shiftKey || e.key === "Shift") { if (!S.note && currentSel()) showBar(); } }
+  function onKeyUp(e) { if (!e.isTrusted) return; if (e.shiftKey || e.key === "Shift") { if (!S.note && currentSel()) showBar(); } }
   function onKeyDown(e) {
-    if (e.isComposing) return;
+    if (!e.isTrusted || e.isComposing) return;
     const editing = isEditable(e.target) || inOurUI(e.target) && e.target !== host;
     if (e.key === "Escape") {
       if (S.note) { e.preventDefault(); closeNote(); return; }

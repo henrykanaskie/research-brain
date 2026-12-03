@@ -400,6 +400,24 @@ reads it with `fetch` + `ReadableStream`, re-renders markdown and KaTeX at most 
 trailing `$…` stays plain text until it closes), and falls back to the plain endpoint if streaming fails for a
 reason other than Claude itself.
 
+### Stopping an answer (app/cancel.py)
+`POST /api/chat/stream`, `/api/general/stream` and `/api/research/stream` (and `POST /api/blocks/repair`) take
+an optional `X-RB-Stream: <id>` header. `POST /api/stream/cancel` body `{"id": str}` → `{"stopped": bool}` stops
+that answer (false: not running yet; it then starts stopped if it comes within a minute). The page dropping the
+connection stops it too. Stopped: its agent processes are killed with their children (a live chat session is
+sent Claude's stream-json interrupt instead and is kept for the next question), a process started for it later
+(another round) is killed as it starts, the stream ends with `event: stopped` and no `done`, and AI usage counts
+what came back before the stop. The page's Stop button (and Esc in the chat box) aborts its request and sends
+the cancel; the answer so far stays in the chat, saved with `"stopped": true`.
+
+### Follow-up rounds ([[read: ...]], [[show: ...]])
+When an answer asks to read library text or see a page (`done` carries `read` or `show`), the page sends the
+same question again with `reads` or `views` and the history before that question: a round of the same answer.
+It replaces the answer in place and leaves a note on it (`notes`: "Read page 2 of Khakoo"); it is never a message
+of yours. The markers are never in an answer (`done`, saved chats, history). Conversations saved by older versions
+with the follow-up as a user message ("Here is what you asked to read: ...") are tidied on load, save and in a
+request's `history` (app/chats.py `tidy`).
+
 ## ADDED: Reading status, topics and reading queues
 
 Notes have `status` and `saved_because` (see the data model). `PUT /api/notes/{id}` accepts both; an unknown
@@ -971,8 +989,11 @@ Any request that isn't from this computer needs a paired device's token (cookie 
 | GET | `/manifest.webmanifest`, `/sw.js` | any | web app manifest; service worker (caches `/static/` only) |
 
 Paired devices get `403 Available on your computer` from: `/api/pair/*`, `/api/devices*`, `/api/cite/auto-exports*`,
-`/api/vault/export|import`, `/api/library/move-legacy`, `/api/zotero/*`, `/api/export`, `/api/backfill/*`, and
-writes to `/api/profiles*`, `/api/settings`, `/api/agents/active`, `/api/privacy/settings`.
+`/api/vault/export|import`, `/api/library/move-legacy`, `/api/zotero/*`, `/api/export`, `/api/backfill/*`,
+`/api/pick-folder`, `/api/documents-folder/reveal`, `/api/papers/scan|trash-copies|import-files`,
+`/api/update/install`, `/api/quit`, `/api/pyrun/install`, `/api/voice/install`, `/api/slides/open`, and
+writes to `/api/profiles*`, `/api/settings`, `/api/agents/active`, `/api/privacy/settings`, `/api/linked-folders*`,
+`/api/papers-folder*`, `/api/lookup-keys`.
 
 ## ADDED: Writing and importing notes (app/noteimport.py, static/notes-editor.js, static/noteimport.js)
 

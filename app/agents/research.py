@@ -221,11 +221,15 @@ def _call(backend: Backend, prompt: str, system: str, timeout: float, cancel: th
           typed: int = 0):
     """Run backend.ask_stream in a worker; yield None as a tick each second, then the full text. `purpose` is what
     the AI log and AI usage call it (Research; an open question's agent search; Find papers)."""
+    from .. import cancel as stopping
     q: queue.Queue = queue.Queue()
+    answer = stopping.current()  # Stop (app/cancel.py): the agent process this starts belongs to the answer
 
     def work():
         parts: list[str] = []
         gen = None
+        bind = stopping.bound(answer)
+        bind.__enter__()
         try:
             from . import guard_send  # the privacy choke point (app/privacy.py), with this send's purpose
             (sent,) = guard_send(backend, purpose, prompt, typed=typed)
@@ -244,6 +248,7 @@ def _call(backend: Backend, prompt: str, system: str, timeout: float, cancel: th
                     gen.close()
                 except Exception:
                     pass
+            bind.__exit__(None, None, None)
 
     threading.Thread(target=work, daemon=True).start()
     while True:
@@ -274,8 +279,11 @@ def run(backend: Backend, context: str, tools, run_state, *, system: str = SYSTE
     turns = 0
     cancel = threading.Event()
     try:
+        from .. import cancel as stopping
         step = 0
         while step < max_steps:
+            if stopping.cancelled():  # Stop (app/cancel.py): no next round
+                return
             left = budget - (clock() - t0)
             if left <= 0:
                 yield {"type": "end", "reason": "budget", "text": "", "turns": turns, "tool_calls": calls}

@@ -139,16 +139,20 @@ def test_the_ai_asking_to_see_a_page_gets_it_once(srv, engine):
         n = 0
         page.locator("#chat-input").fill(q)
         page.locator("#chat-input").press("Enter")
-        # the answer, then the app asks again once with the page: 4 messages, the last one answered from 1 image
-        assert _wait(page, f"(() => {{ const m = window.__rb.S.chat; const a = m[m.length - 1]; return m.length >= {n + 4} && a.role === 'assistant' && !a.pending && typeof a.content === 'string' && a.content.length > 0; }})()", 30000)
+        # the answer, then a round of the same answer with the page (never a message of yours): 2 messages, the
+        # answer written from 1 image, with a note of what it looked at
+        assert _wait(page, f"(() => {{ const m = window.__rb.S.chat; const a = m[m.length - 1]; return !window.__rb.S.chatBusy && m.length === {n + 2} && a.role === 'assistant' && !a.pending && (a.content || '').includes('saw 1 image'); }})()", 30000), \
+            page.evaluate("window.__rb.S.chat.map((m) => m.role + ': ' + (m.content || '').slice(0, 60))")
         page.wait_for_timeout(800)
         chat = page.evaluate("window.__rb.S.chat")
+        shown = page.locator("#chat-log").inner_text()
+        notes = page.locator("#chat-log .msg-note").all_inner_texts()
         b.close()
-    assert len(chat) == n + 4, [m["content"][:60] for m in chat]  # once: no loop
-    first, again, answer = chat[n + 1], chat[n + 2], chat[n + 3]
-    assert "[[show" not in first["content"] and "I need to see the plot first." in first["content"]
-    assert again["role"] == "user" and "asked to see" in again["content"]
+    assert len(chat) == n + 2, [m["content"][:60] for m in chat]  # once: no loop, no follow-up message
+    answer = chat[n + 1]
     assert "saw 1 image" in answer["content"] and answer["views"][0]["page"] == 2
+    assert "asked to see" not in shown and "[[show" not in shown
+    assert len(notes) == 1 and notes[0].startswith("Looked at page 2 of"), notes
     assert not errors, errors
 
 

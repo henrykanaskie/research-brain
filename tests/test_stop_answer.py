@@ -1,0 +1,220 @@
+"""Stopping an answer (app/cancel.py): the chat's Stop button ends the AI's work on the server, not only the page's
+reading of it. A stateless agent process is killed (and reaped: no zombie), one started after the stop (a later
+round) is killed as it starts, and a live Claude session (app/chat_session.py) is sent an interrupt that ends the
+turn and keeps the conversation for the next question.
+
+The agent here is tests/fake_claude_cli.py, a real process that writes slowly, notes its pid and whether it was
+interrupted. No AI, no network, no real library.
+"""
+from __future__ import annotations
+
+import base64
+import json
+import os
+import sys
+import threading
+import time
+from pathlib import Path
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).parent))
+from rb_app import load_server  # noqa: E402
+
+FAKE = Path(__file__).parent / "fake_claude_cli.py"
+pytestmark = pytest.mark.skipif(os.name != "posix", reason="the fake CLI is started through its #! line")
+
+
+def _events(path: Path) -> list[dict]:
+    try:
+        return [json.loads(x) for x in path.read_text(encoding="utf-8").splitlines() if x.strip()]
+    except OSError:
+        return []
+
+
+def _alive(pid: int) -> bool:
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    try:  # a zombie still answers kill(0): it is dead for us only once reaped, so ask ps
+        import subprocess
+        st = subprocess.run(["ps", "-o", "stat=", "-p", str(pid)], capture_output=True, text=True).stdout.strip()
+        return bool(st) and not st.startswith("Z")
+    except OSError:
+        return True
+
+
+def _wait(cond, timeout=10.0):
+    end = time.monotonic() + timeout
+    while time.monotonic() < end:
+        if cond():
+            return True
+        time.sleep(0.05)
+    return False
+
+
+@pytest.fixture()
+def cli(tmp_path, monkeypatch):
+    srv = load_server(monkeypatch, tmp_path, fake_claude=False, RB_CLAUDE_BIN=str(FAKE), FAKECLI_LOG=str(tmp_path / "cli.log"),
+                      FAKECLI_DELAY="0.05", RB_DATA_DIR=tmp_path / "data", RB_MEMORY_WATCH="0", RB_WATCH="0",
+                      RB_AUTO_EXPORT="0", RB_AGENT="claude", RB_LIVE_CHAT=None)
+    from app import cancel, chat_session
+    chat_session.close_all()
+    yield srv, cancel, chat_session, tmp_path / "cli.log"
+    chat_session.close_all()
+
+
+def test_stopping_a_live_session_interrupts_the_turn_and_keeps_the_session(cli):
+    srv, cancel, chat_session, logf = cli
+    s = chat_session.LiveSession("library", "claude", "", "system")
+    pid = s.proc.pid
+    got: list[str] = []
+    st = cancel.begin("live-1")
+
+    def consume():
+        with cancel.bound(st):
+            for piece in s.turn("FAKE-SLOW tell me everything", heartbeat=0.2):
+                got.append(piece)
+    th = threading.Thread(target=consume)
+    th.start()
+    assert _wait(lambda: len("".join(got)) > 30), "the answer never started"
+    t0 = time.monotonic()
+    assert cancel.cancel("live-1") is True
+    th.join(5)
+    assert not th.is_alive(), "the turn didn't end after the stop"
+    assert time.monotonic() - t0 < 1.5
+    shown = len("".join(got))
+    time.sleep(0.3)
+    assert len("".join(got)) == shown  # nothing more after the stop
+    assert any(e["event"] == "interrupt" and e["pid"] == pid for e in _events(logf)), _events(logf)
+    # the conversation is kept: the same process answers the next question, in full
+    assert not s.dead and s.proc.poll() is None
+    want = "Second answer, complete."
+    b64 = base64.urlsafe_b64encode(want.encode()).decode().rstrip("=")
+    with cancel.bound(cancel.begin("live-2")):
+        text = "".join(s.turn(f"next FAKE-ANSWER:{b64}", heartbeat=0.2))
+    assert text == want
+    assert [e["pid"] for e in _events(logf) if e["event"] == "turn"] == [pid, pid]
+    s.close()
+    assert _wait(lambda: not _alive(pid), 5)
+
+
+def test_a_session_that_ignores_the_interrupt_is_closed(cli, monkeypatch):
+    srv, cancel, chat_session, logf = cli
+    monkeypatch.setattr(chat_session, "INTERRUPT_GRACE", 0.5)
+    monkeypatch.setenv("FAKECLI_DEAF", "1")  # this one goes on writing whatever it is sent
+    s = chat_session.LiveSession("library", "claude", "", "system")
+    got: list[str] = []
+    st = cancel.begin("deaf-1")
+
+    def consume():
+        with cancel.bound(st):
+            try:
+                for piece in s.turn("FAKE-SLOW go on", heartbeat=0.2):
+                    got.append(piece)
+            except Exception:
+                pass
+    th = threading.Thread(target=consume)
+    th.start()
+    assert _wait(lambda: got)
+    cancel.cancel("deaf-1")
+    th.join(5)
+    assert not th.is_alive()
+    assert _wait(lambda: s.proc.poll() is not None, 5)  # killed after the grace period: no runaway turn
+
+
+def test_stopping_a_stateless_answer_kills_its_process_and_any_later_one(cli):
+    srv, cancel, chat_session, logf = cli
+    from app import claude_cli
+    got: list[str] = []
+    st = cancel.begin("plain-1")
+    errors: list = []
+
+    def consume():
+        with cancel.bound(st):
+            try:
+                for piece in claude_cli.ask_stream("answer", "FAKE-SLOW context", "sys", heartbeat=0.2):
+                    got.append(piece)
+            except claude_cli.ClaudeError as e:
+                errors.append(e)
+    th = threading.Thread(target=consume)
+    th.start()
+    assert _wait(lambda: len("".join(got)) > 20)
+    pid = next(e["pid"] for e in _events(logf) if e["event"] == "start")
+    t0 = time.monotonic()
+    cancel.cancel("plain-1")
+    th.join(5)
+    assert not th.is_alive() and time.monotonic() - t0 < 1.5
+    assert _wait(lambda: not _alive(pid), 3), "the agent process is still running (or a zombie)"
+    # a later round of the same answer (a loop going on after the stop) is killed as it starts
+    with cancel.bound(st):
+        with pytest.raises(claude_cli.ClaudeError):
+            "".join(claude_cli.ask_stream("again", "FAKE-SLOW more", "sys", heartbeat=0.2))
+    later = [e["pid"] for e in _events(logf) if e["event"] == "start" and e["pid"] != pid]
+    assert all(_wait(lambda p=p: not _alive(p), 3) for p in later)
+    assert not [e for e in _events(logf) if e["event"] == "done"]  # nothing was answered in full
+
+
+def test_a_cancel_before_the_stream_starts_stops_it_at_once(cli):
+    srv, cancel, chat_session, logf = cli
+    assert cancel.cancel("early-1") is False  # not running yet: remembered
+    st = cancel.begin("early-1")
+    assert st.cancelled
+    cancel.end(st)
+    assert cancel.begin("early-1").cancelled is False  # only once
+
+
+def test_the_chat_stream_stops_through_the_cancel_endpoint(cli):
+    """The whole server path: /api/chat/stream with an X-RB-Stream id, stopped by POST /api/stream/cancel."""
+    srv, cancel, chat_session, logf = cli
+    from fastapi.testclient import TestClient
+    with TestClient(srv.app) as c:
+        c.post("/api/notes", json={"type": "note", "title": "Hall thrusters", "body": "Breathing mode."})
+        out: dict = {}
+
+        def ask():
+            r = c.post("/api/chat/stream", headers={"X-RB-Stream": "srv-1"},
+                       json={"question": "FAKE-SLOW explain", "history": [], "thread": "library"})
+            out["text"] = r.text
+        th = threading.Thread(target=ask)
+        th.start()
+        assert _wait(lambda: any(e["event"] == "turn" for e in _events(logf)), 15)
+        time.sleep(0.4)
+        assert c.post("/api/stream/cancel", json={"id": "srv-1"}).json() == {"stopped": True}
+        th.join(10)
+        assert not th.is_alive()
+    assert "event: stopped" in out["text"] and "event: done" not in out["text"], out["text"][-300:]
+    assert any(e["event"] == "interrupt" for e in _events(logf))  # the live session was interrupted, not killed
+    # AI usage: what was sent, and what came back before the stop (no more)
+    shown = sum(len(json.loads(x[6:])["text"]) for x in out["text"].splitlines() if x.startswith("data: {\"text\""))
+    state = Path(srv.store.root) / "state"
+    sends = [json.loads(x) for x in (state / "ai_log.jsonl").read_text().splitlines()]
+    replies = [json.loads(x) for x in (state / "ai_replies.jsonl").read_text().splitlines()]
+    assert sends and sends[-1].get("purpose") == "chat"
+    assert replies and 0 < replies[-1]["chars"] <= shown + 20, (replies[-1], shown)
+
+
+def test_a_general_answer_stops_its_process_through_the_endpoint(cli):
+    srv, cancel, chat_session, logf = cli
+    from fastapi.testclient import TestClient
+    with TestClient(srv.app) as c:
+        out: dict = {}
+
+        def ask():
+            out["text"] = c.post("/api/general/stream", headers={"X-RB-Stream": "gen-1"},
+                                 json={"question": "FAKE-SLOW explain", "history": []}).text
+        th = threading.Thread(target=ask)
+        th.start()
+        assert _wait(lambda: any(e["event"] == "turn" for e in _events(logf)), 15)
+        time.sleep(0.4)
+        pid = next(e["pid"] for e in _events(logf) if e["event"] == "start")
+        t0 = time.monotonic()
+        assert c.post("/api/stream/cancel", json={"id": "gen-1"}).json() == {"stopped": True}
+        th.join(10)
+        assert not th.is_alive() and time.monotonic() - t0 < 2
+    assert "event: stopped" in out["text"] and "event: done" not in out["text"]
+    assert _wait(lambda: not _alive(pid), 3)
+    assert not [e for e in _events(logf) if e["event"] == "done"]

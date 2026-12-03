@@ -50,11 +50,11 @@ REPO = "henrykanaskie/research-brain"
 CHECK_EVERY = dt.timedelta(minutes=50)  # while it stays open (static/updates.js asks every hour)
 OPEN_EVERY = dt.timedelta(minutes=1)    # each time it's opened, but not for every reload of the page
 RETRY_EVERY = dt.timedelta(minutes=2)   # after a check that failed
-_VER = re.compile(r"^v?(\d+)\.(\d+)\.(\d+)(?:[.-]?(?:post|rc|a|b|dev)?\d*)?$")
+_VER = re.compile(r"^v?(\d+)\.(\d+)\.(\d+)(?:[.-]?(?:post|rc|a|b|dev)?\d*)?\Z")  # \Z: no trailing newline
 
 
 def parse(v: str) -> tuple[int, int, int] | None:
-    m = _VER.match((v or "").strip())
+    m = _VER.match(v or "")  # exactly a version: it goes into download URLs and the installer's job
     return tuple(int(x) for x in m.groups()) if m else None
 
 
@@ -509,9 +509,16 @@ def can_install(how: str | None = None) -> tuple[bool, str]:
 
 
 def _download(url: str, dest: Path) -> None:
+    """Fetch url into dest. https only, also for every redirect: what gets installed never crosses the network in
+    the clear, where anyone on the same Wi-Fi could swap it."""
+    if not url.lower().startswith("https://"):
+        raise UpdateError(f"Refused to download {dest.name} over an insecure connection ({url[:80]}).")
     tmp = dest.with_name(dest.name + ".part")
     try:
         with requests.get(url, timeout=30, stream=True) as r:
+            hops = [str(getattr(h, "url", "") or url) for h in [*(getattr(r, "history", None) or []), r]]
+            if any(not h.lower().startswith("https://") for h in hops):
+                raise UpdateError(f"Refused to download {dest.name}: it was redirected to an insecure address.")
             if r.status_code != 200:
                 raise UpdateError(f"Couldn't download {dest.name} (HTTP {r.status_code}).")
             with open(tmp, "wb") as f:

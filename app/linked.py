@@ -44,6 +44,15 @@ SKIP_DIRS = {"Removed from library", "$RECYCLE.BIN", "node_modules", "__MACOSX"}
 MAX_FILES = 20000
 
 
+def _inside(rel) -> bool:
+    """A linked file's place in its folder stays in that folder: relative, no "..", no drive (a hand-edited or
+    planted linked.json must not turn a paper's PDF into /etc/passwd or ~/.ssh/id_rsa)."""
+    if not isinstance(rel, str) or not rel or "\x00" in rel:
+        return False
+    parts = rel.replace("\\", "/").split("/")
+    return not (rel.startswith(("/", "\\")) or (os.name == "nt" and ":" in parts[0]) or ".." in parts)
+
+
 def _now() -> str:
     return dt.datetime.now().astimezone().isoformat(timespec="seconds")
 
@@ -138,13 +147,14 @@ class Links:
         if not x:
             return None
         f = self.folder(x.get("f", ""))
-        return fsio.long(Path(f["path"]) / x["rel"]) if f else None
+        return fsio.long(Path(f["path"]) / x["rel"]) if f and _inside(x.get("rel")) else None
 
     def linked_ids(self) -> dict[str, Path]:
         """{paper id: its PDF's path} for every linked PDF (whether the file is there right now or not)."""
         d = self.data()
         roots = {f["id"]: Path(f["path"]) for f in d["folders"]}
-        return {nid: fsio.long(roots[x["f"]] / x["rel"]) for nid, x in d["files"].items() if x.get("f") in roots}
+        return {nid: fsio.long(roots[x["f"]] / x["rel"]) for nid, x in d["files"].items()
+                if x.get("f") in roots and _inside(x.get("rel"))}
 
     def by_place(self) -> dict[tuple[str, str], str]:
         return {(x["f"], x["rel"]): nid for nid, x in self.data()["files"].items()}

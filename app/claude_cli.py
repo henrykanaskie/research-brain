@@ -122,6 +122,8 @@ def _fake(instruction: str, context: str) -> str:
     import base64
     import re
     picks = re.findall(r"FAKE-ANSWER:([A-Za-z0-9+/=_-]+)", context or "")
+    if "WHAT YOU ASKED TO READ" in (context or ""):  # the round with what it asked to read ([[read: ...]]) has its own
+        picks = re.findall(r"FAKE-READ-ANSWER:([A-Za-z0-9+/=_-]+)", context or "") or picks
     if picks:
         try:
             return base64.urlsafe_b64decode(picks[-1] + "=" * (-len(picks[-1]) % 4)).decode("utf-8")
@@ -181,6 +183,14 @@ def _env() -> dict:
     env.update(ENV_FORCE)
     env.setdefault("PATH", "/usr/bin:/bin")
     return env
+
+
+def prompt_arg(text: str) -> str:
+    """The prompt as a command-line argument that can never be read as an option. The CLI parses every argument
+    that starts with "-" as a flag wherever it stands, so a prompt beginning "--settings={...}" or "--mcp-config=..."
+    would add hooks or tools to the session. A leading space keeps it a prompt and changes nothing for the model."""
+    text = text or ""
+    return " " + text if text.startswith("-") else text
 
 
 # ---------------------------------------------------------------- tool guard
@@ -317,7 +327,7 @@ def ask_stream(instruction: str, context: str = "", system: str = "", heartbeat:
     path = find_claude()
     if not path:
         raise ClaudeError(status()["detail"])
-    base = [path, "-p", instruction, "--output-format", "stream-json", "--verbose"]
+    base = [path, "-p", prompt_arg(instruction), "--output-format", "stream-json", "--verbose"]
     if model or MODEL:
         base += ["--model", model or MODEL]
     if tools:  # a narrow exception (web search in General chats): exactly these built-in tools, pre-approved,
@@ -469,6 +479,8 @@ def _run_stream(cmd: list[str], stdin: str, env: dict, state: dict, heartbeat: f
     except OSError as e:
         raise ClaudeError(f"Couldn't start claude: {e}")
     proc._rb_group = True
+    from . import cancel
+    cancel.track(proc)  # the answer it is for was stopped (Stop, Esc): killed then (app/cancel.py)
     lines: queue.Queue = queue.Queue()
     err_buf: list[str] = []
     timed_out = threading.Event()
@@ -597,7 +609,7 @@ AGENT_MODEL = os.environ.get("RB_AGENT_MODEL", "").strip()
 
 def agent_command(path: str, instruction: str, mcp_config: str, allowed: list[str], system: str,
                   max_turns: int, model: str | None = None, effort: str | None = None) -> list[str]:
-    cmd = [path, "-p", instruction, "--output-format", "stream-json", "--verbose", "--include-partial-messages",
+    cmd = [path, "-p", prompt_arg(instruction), "--output-format", "stream-json", "--verbose", "--include-partial-messages",
            "--tools", "", "--mcp-config", mcp_config, "--strict-mcp-config", *NO_DYNAMIC,
            "--disallowedTools", *DYNAMIC_DENY,
            "--allowedTools", *allowed,
@@ -650,6 +662,8 @@ def run_agent(instruction: str, context: str, system: str, mcp_config: dict, all
             shutil.rmtree(cfg_dir, ignore_errors=True)
             raise ClaudeError(f"Couldn't start claude: {e}")
         proc._rb_group = True
+        from . import cancel
+        cancel.track(proc)  # Research stopped (Stop, Esc): killed then (app/cancel.py)
         try:
             yield from _agent_events(proc, context, allowed_set, budget, grace)
         finally:

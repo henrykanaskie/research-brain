@@ -30,7 +30,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
 from starlette.concurrency import run_in_threadpool
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel
+from pydantic import BaseModel, field_validator
 
 from . import access as access_mod, agents, papers as papers_mod, pdfmerge, apikeys, budget, citations, claude_cli, diskspace, locate as locate_mod, metadata, openalex, scholar, security
 from .chunks import ChunkIndex, passage_where
@@ -708,7 +708,18 @@ def api_locate(body: LocateIn):
     return {"items": out}
 
 
-class ChatIn(BaseModel):
+class _HistoryIn(BaseModel):
+    """A question with the conversation so far (`history`). An older page could send the app's own follow-up turn
+    ("Here is what you asked to read: ...") as a question of yours: it is tidied away (app/chats.py tidy_history),
+    so the AI is never told you wrote it, and the conversation's questions match its live session."""
+
+    @field_validator("history", check_fields=False)
+    @classmethod
+    def _tidy_history(cls, v):
+        return chats_mod.tidy_history(v or [])
+
+
+class ChatIn(_HistoryIn):
     question: str
     history: list[dict] = []
     paper: str | None = None          # talk about one paper (its text, your notes on it) instead of the library
@@ -802,6 +813,8 @@ def _images_sse(instruction: str, context: str, images, finish, purpose: str, so
                 yield live.sse("delta", {"text": piece})
             else:
                 yield ": keep-alive\n\n"
+        if cancel_mod.cancelled():  # stopped (app/cancel.py)
+            return
         yield live.sse("done", finish("".join(parts).strip()))
     except AI_ERRORS as e:
         yield live.sse("error", {"detail": str(e)})
@@ -3450,7 +3463,7 @@ def api_block_polish(body: BlockPolishIn):
 
 
 @app.post("/api/blocks/repair")
-def api_block_repair(body: BlockRepairIn):
+def api_block_repair(body: BlockRepairIn, request: Request):
     """A block in an answer the app couldn't draw (a chart, a diagram, slides, …): the AI agent is asked once
     for a corrected block, with the app's error, so a weaker model's mistake is fixed instead of shown.
     {src: the corrected block's source, or "" when there's none}. Nothing is sent without an agent.
@@ -3471,14 +3484,22 @@ def api_block_repair(body: BlockRepairIn):
     if key in _repairs_failed:
         return {"src": "", "error": "Couldn't fix it a moment ago."}
     context = f"BLOCK:\n```{lang}\n{src}\n```\n\nERROR (from the app that draws it):\n{(body.error or 'it could not be drawn')[:2000]}"
+    # stoppable like an answer (the chat's Stop, app/cancel.py): by its X-RB-Stream id, when the page sends one
+    st = cancel_mod.begin(_stream_id(request))
     try:
-        with budget.small_job():
+        with budget.small_job(), cancel_mod.bound(st):
             text = agents.ask_parts(formats.repair_instruction(lang, formats.tier_for(_ai_agent())), context, SYSTEM, purpose="block repair")
     except privacy.PrivacyError as e:
         raise HTTPException(403, str(e))
     except AI_ERRORS as e:
+        if st.cancelled:
+            return {"src": "", "stopped": True}
         _repairs_failed.add(key)
         return {"src": "", "error": str(e)}
+    finally:
+        cancel_mod.end(st)
+    if st.cancelled:
+        return {"src": "", "stopped": True}
     m = re.search(r"```[ \t]*" + re.escape(lang) + r"[^\n]*\n(.*?)\n?```", text or "", re.S | re.I) or \
         re.search(r"(?<!`)```[^\n]*\n(.*?)\n?```", text or "", re.S)  # from a run's first backtick: linear, same block
     fixed = (m.group(1) if m else (text or "")).strip()
@@ -3719,6 +3740,7 @@ def _chat_out(text: str, extra: dict) -> dict:
         if show:
             extra["show"] = show
         text = pdfvision.SHOW_RE.sub("", text).rstrip()
+    text = libctx.strip_markers(text)  # a request the patterns above couldn't use is still never shown
     clean, saved = _take_memory(text, extra.pop("_thread", None))
     clean = formats.promote_blocks(clean, extra.get("intent"))  # a ```json chart spec is drawn as the chart it is
     clean = _limit_diagrams(clean, extra)
@@ -4805,6 +4827,91 @@ from . import live  # noqa: E402
 
 SSE_HEADERS = {"Cache-Control": "no-cache", "X-Accel-Buffering": "no", "Connection": "keep-alive"}
 STREAM_HEARTBEAT = 15.0  # seconds without text before a keep-alive comment goes out
+
+
+# ---------------------------------------------------------------- stopping an answer (app/cancel.py)
+#   POST /api/stream/cancel {id}    the answer the page streams as X-RB-Stream: <id> is stopped
+# The chat's Stop button (and Esc) aborts the page's request and sends this; the dropped connection alone stops it
+# too. Its agent process is killed (a live session is interrupted), later rounds of it don't start, and nothing
+# more of it is sent; what the page had is kept there, as the answer, marked Stopped.
+from . import cancel as cancel_mod  # noqa: E402
+
+STREAM_ID_HEADER = "x-rb-stream"
+
+
+class StreamCancelIn(BaseModel):
+    id: str
+
+
+@app.post("/api/stream/cancel")
+def api_stream_cancel(body: StreamCancelIn):
+    return {"stopped": cancel_mod.cancel(body.id)}
+
+
+def _stream_id(request: Request | None) -> str:
+    return (request.headers.get(STREAM_ID_HEADER, "") if request is not None else "")[:100]
+
+
+def _sse(gen, request: Request | None = None) -> StreamingResponse:
+    """The SSE response for an answer's generator, stoppable: by POST /api/stream/cancel with its X-RB-Stream id,
+    or by the page dropping the connection. Each step of the generator runs bound to the answer (app/cancel.py), so
+    the agent processes it starts are killed when it is stopped; once stopped, nothing more is sent (a `stopped`
+    event ends the stream) and the generator is closed, which counts what came back (AI usage)."""
+    from starlette.concurrency import iterate_in_threadpool
+    st = cancel_mod.begin(_stream_id(request))
+
+    def steps():
+        try:
+            while not st.cancelled:
+                with cancel_mod.bound(st):
+                    try:
+                        piece = next(gen)
+                    except StopIteration:
+                        break
+                    except Exception:
+                        if st.cancelled:
+                            break
+                        raise
+                if st.cancelled:
+                    break
+                yield piece
+            if st.cancelled:
+                yield live.sse("stopped", {})
+        finally:
+            with cancel_mod.bound(st):
+                try:
+                    gen.close()
+                except Exception as e:  # noqa: BLE001
+                    print(f"[research_brain] closing a stopped answer: {e!r}")
+            cancel_mod.end(st)
+
+    async def gone():  # the page went away (closed, reloaded, its request aborted): the answer is stopped
+        import asyncio
+        while not st.cancelled:
+            try:
+                if await request.is_disconnected():
+                    threading.Thread(target=cancel_mod.stop, args=(st,), daemon=True, name="rb-stop-answer").start()
+                    return
+            except Exception:  # noqa: BLE001
+                return
+            await asyncio.sleep(0.5)
+
+    async def body():
+        import asyncio
+        finished = False
+        watch = asyncio.ensure_future(gone()) if request is not None else None
+        try:
+            async for piece in iterate_in_threadpool(steps()):
+                yield piece
+            finished = True
+        finally:
+            if watch is not None:
+                watch.cancel()
+            if not finished and not st.cancelled:  # the page went away mid-answer: stop it (killing can wait 3 s)
+                threading.Thread(target=cancel_mod.stop, args=(st,), daemon=True, name="rb-stop-answer").start()
+    return StreamingResponse(body(), media_type="text/event-stream", headers=SSE_HEADERS)
+
+
 event_bus = live.EventBus()
 _watcher = live.VaultWatcher(store, event_bus)
 
@@ -4859,6 +4966,8 @@ def _claude_sse(instruction: str, context: str, finish, purpose: str = "ask", so
                 yield live.sse("delta", {"text": piece})
             else:
                 yield ": keep-alive\n\n"
+        if cancel_mod.cancelled():  # stopped (app/cancel.py): no `done`, nothing saved from a part of an answer
+            return
         text = "".join(parts).strip()
         yield live.sse("done", finish(text))
     except AI_ERRORS as e:
@@ -4996,7 +5105,7 @@ GENERAL_ATTACH_NOTE = (
     "apart from your general knowledge" + "{web}" + ".")
 
 
-class GeneralIn(BaseModel):
+class GeneralIn(_HistoryIn):
     question: str
     history: list[dict] = []
     web: bool = False
@@ -5074,7 +5183,7 @@ def _general_vision_papers(body, extra: dict) -> list[dict]:
 
 
 @app.post("/api/general/stream")
-def api_general_stream(body: GeneralIn):
+def api_general_stream(body: GeneralIn, request: Request):
     q = body.question.strip()
     if not q:
         raise HTTPException(400, "Ask a question")
@@ -5151,14 +5260,12 @@ def api_general_stream(body: GeneralIn):
         images = images + vis["images"]
         if images:
             img_note = (_image_note(mine) if mine else "") + (OWN_FIGURE_NOTE if body.own_figure and mine else "")
-            return StreamingResponse(_images_sse(instruction + img_note, context, images,
-                                                 lambda text: _chat_out(no_web + text, {"web": False, **extra}), "general",
-                                                 typed=_typed(body)),
-                                     media_type="text/event-stream", headers=SSE_HEADERS)
-        return StreamingResponse(_with_conversation(conv, _claude_sse(instruction, context,
-                                             lambda text: _chat_out(no_web + text, {"web": False, **extra}), "general",
-                                             typed=_typed(body))),
-                                 media_type="text/event-stream", headers=SSE_HEADERS)
+            return _sse(_images_sse(instruction + img_note, context, images,
+                                    lambda text: _chat_out(no_web + text, {"web": False, **extra}), "general",
+                                    typed=_typed(body)), request)
+        return _sse(_with_conversation(conv, _claude_sse(instruction, context,
+                                                         lambda text: _chat_out(no_web + text, {"web": False, **extra}),
+                                                         "general", typed=_typed(body))), request)
     if not privacy.settings().get("web_search"):
         raise HTTPException(403, "Web search is off. Turn it on in Settings › Library settings › AI and privacy.")
     agent = _ai_agent()
@@ -5188,6 +5295,7 @@ def api_general_stream(body: GeneralIn):
 
     def gen():
         parts: list[str] = []
+        counted = False
         try:
             for piece in web_stream():
                 if piece:
@@ -5196,6 +5304,9 @@ def api_general_stream(body: GeneralIn):
                 else:
                     yield ": keep-alive\n\n"
             privacy.log_reply(agent, sum(len(p) for p in parts), "general-web")  # AI usage: what came back
+            counted = True
+            if cancel_mod.cancelled():  # stopped (app/cancel.py): no follow-up reads, no paper cards
+                return
             answer, saved = _take_memory("".join(parts).strip(), "general")
             if saved:
                 extra["remembered"] = saved
@@ -5216,11 +5327,14 @@ def api_general_stream(body: GeneralIn):
         except Exception as e:
             print(f"[research_brain] web answer failed: {e!r}")
             yield live.sse("error", {"detail": f"Streaming failed: {e}"})
-    return StreamingResponse(_with_conversation(conv, gen()), media_type="text/event-stream", headers=SSE_HEADERS)
+        finally:
+            if not counted and parts:  # stopped mid-answer: AI usage counts what came back before the stop
+                privacy.log_reply(agent, sum(len(p) for p in parts), "general-web")
+    return _sse(_with_conversation(conv, gen()), request)
 
 
 @app.post("/api/chat/stream")
-def api_chat_stream(body: ChatIn):
+def api_chat_stream(body: ChatIn, request: Request):
     images = _chat_images(body.images)
     if images:
         _images_ok()
@@ -5246,17 +5360,15 @@ def api_chat_stream(body: ChatIn):
         conv["can_undo"] = False  # this message uses it
     if images:
         note = (_image_note(mine) if mine else "") + (OWN_FIGURE_NOTE if body.own_figure and mine else "")
-        return StreamingResponse(_images_sse(instruction + _extras(body) + note,
-                                             _memory_block() + context, images, lambda text: _chat_out(text, extra),
-                                             "chat", extra.get("paper") and [extra["paper"]], typed=_typed(body)),
-                                 media_type="text/event-stream", headers=SSE_HEADERS)
+        return _sse(_images_sse(instruction + _extras(body) + note,
+                                _memory_block() + context, images, lambda text: _chat_out(text, extra),
+                                "chat", extra.get("paper") and [extra["paper"]], typed=_typed(body)), request)
     finish = lambda text: _chat_out(text, extra)  # noqa: E731
     if live_ok:
-        return StreamingResponse(_with_conversation(conv, _live_sse(body, instruction + _extras(body), _memory_block() + context, finish)),
-                                 media_type="text/event-stream", headers=SSE_HEADERS)
-    return StreamingResponse(_with_conversation(conv, _claude_sse(instruction + _extras(body), _memory_block() + context, finish, "chat",
-                                                                  typed=_typed(body))),
-                             media_type="text/event-stream", headers=SSE_HEADERS)
+        return _sse(_with_conversation(conv, _live_sse(body, instruction + _extras(body), _memory_block() + context, finish)),
+                    request)
+    return _sse(_with_conversation(conv, _claude_sse(instruction + _extras(body), _memory_block() + context, finish, "chat",
+                                                     typed=_typed(body))), request)
 
 
 # ---------------------------------------------------------------- live chat sessions (app/chat_session.py)
@@ -5449,9 +5561,13 @@ def _live_sse(body, instruction: str, context: str, finish):
     from . import chat_session
     agent = _ai_agent()
     key = str(body.thread)
+    # a follow-up round for the question just asked (the text the AI asked to read, app/libctx.py): that question
+    # is the session's last one already, and the round doesn't make it a question of the conversation again
+    follow_up = bool(getattr(body, "reads", None))
+    asked = _history_questions(body.history) + ([body.question] if follow_up else [])
     try:
         sess = chat_session.session_for(key, agent, agents.model_for(agent.id) + "@" + agents.url_for(agent.id), SYSTEM,
-                                        _history_questions(body.history), _session_limit(agent, key))
+                                        asked, _session_limit(agent, key))
     except chat_session.SessionError as e:
         print(f"[research_brain] live chat unavailable, answering the usual way: {e}")
         yield from _claude_sse(instruction, context, finish, "chat", typed=_typed(body))
@@ -5460,15 +5576,17 @@ def _live_sse(body, instruction: str, context: str, finish):
         yield from _claude_sse(instruction, context, finish, "chat", typed=_typed(body))
         return
     parts: list[str] = []
+    counted = not sess.counts_reply  # Claude's session isn't one of the agents layer's counted calls
     try:
         message, library = chat_session.plan(sess, instruction, context, body.question)
         yield live.sse("meta", {"library": library, "live": True, "turn": sess.turns + 1})
 
         def guard(text: str) -> str:  # scrub, private-text check, the send log (raises PrivacyError)
             return agents.guard_send(agent, "chat", text, typed=_typed(body))[0]
-        chat_session.commit(sess, body.question)
+        chat_session.commit(sess, body.question, asked=not follow_up)
+        turn = sess.turn(message, guard, heartbeat=STREAM_HEARTBEAT)
         try:
-            for piece in sess.turn(message, guard, heartbeat=STREAM_HEARTBEAT):
+            for piece in turn:
                 if piece:
                     parts.append(piece)
                     yield live.sse("delta", {"text": piece})
@@ -5479,9 +5597,14 @@ def _live_sse(body, instruction: str, context: str, finish):
             chat_session.drop(key)
             yield from _claude_sse(instruction, context, finish, "chat", typed=_typed(body))
             return
+        finally:
+            turn.close()  # stopped or gone: the session is interrupted (kept) or closed before the lock is let go
         text = "".join(parts).strip()
-        if sess.counts_reply:  # Claude's session isn't one of the agents layer's counted calls
+        if not counted:
             privacy.log_reply(agent, len(text), "chat")  # AI usage: what came back (counted once)
+            counted = True
+        if cancel_mod.cancelled():  # stopped (app/cancel.py): the session was interrupted and is kept
+            return
         yield live.sse("done", finish(text))
     except AI_ERRORS as e:
         chat_session.drop(key)
@@ -5493,6 +5616,8 @@ def _live_sse(body, instruction: str, context: str, finish):
         print(f"[research_brain] live chat failed: {e!r}")
         yield live.sse("error", {"detail": f"Streaming failed: {e}"})
     finally:
+        if not counted and parts:  # stopped or gone mid-answer: AI usage counts what came back
+            privacy.log_reply(agent, len("".join(parts).strip()), "chat")
         sess.lock.release()
 
 
@@ -6353,7 +6478,7 @@ class _Lib:
 agent_tools = agent_mod.Tools(_Lib)
 
 
-class ResearchIn(BaseModel):
+class ResearchIn(_HistoryIn):
     question: str
     history: list[dict] = []
     fast: bool = False
@@ -6503,6 +6628,8 @@ def _research_sse(body: ResearchIn):
         ended = {"reason": "done", "text": "", "tool_calls": 0, "turns": 0}
         last_beat = _time.monotonic()
         for ev in events:
+            if cancel_mod.cancelled():  # Stop (app/cancel.py): no more rounds, no finishing call
+                break
             t = ev["type"]
             if t == "tick":
                 if _time.monotonic() - last_beat > STREAM_HEARTBEAT:
@@ -6542,6 +6669,10 @@ def _research_sse(body: ResearchIn):
                 yield live.sse("delta", {"text": ev["text"]})
             elif t == "end":
                 ended = ev
+        if cancel_mod.cancelled():
+            if native and not fake:  # AI usage: what came back before the stop
+                privacy.log_reply(backend, len("".join(parts)), "research")
+            return
         answer = "".join(parts).strip() or (ended.get("text") or "").strip()
         if ended["reason"] in ("budget", "max_turns", "malformed") or not answer:
             why = {"budget": "Time budget reached", "max_turns": "Step limit reached",
@@ -6624,12 +6755,12 @@ async def _learn_port(request: Request, call_next):
 
 
 @app.post("/api/research/stream")
-def api_research_stream(body: ResearchIn):
+def api_research_stream(body: ResearchIn, request: Request):
     if not body.question.strip():
         raise HTTPException(400, "Ask a question")
     if not index()["by_id"]:
         raise HTTPException(400, "Your library is empty — add a paper or note first")
-    return StreamingResponse(_research_sse(body), media_type="text/event-stream", headers=SSE_HEADERS)
+    return _sse(_research_sse(body), request)
 
 
 def _finding_json(e: dict) -> dict:

@@ -81,6 +81,243 @@
   const paper = () => ({ ...theme(false), ink: '#15181B', ink2: '#4A5055', ink3: '#8C9296', rule: '#C9CCC5',
     grid: '#E6E7E2', sheet: '#FFFFFF', card: '#FFFFFF', cat: PAL.light.cat, seq: PAL.light.seq, div: PAL.light.div });
 
+  /* Each look (static/looks.js) is a whole design system for charts, not a change of hue: type (face, sizes,
+   * weights), line weights, marks, palette, axes and gridlines, background and the figure's width. The look owns
+   * these: what an AI wrote into a spec (colours, fonts, stroke widths, backgrounds, corner radii) is taken out
+   * (stripVisual), and only the user's own edits (Edit figure, kept in "rbStyle") go over the look.
+   *   Presentation  large, readable type; a bold key line; a few strong colours; light horizontal gridlines
+   *   Paper         journal figure: 3.5 in wide (7 in for "size": "double"), small regular type, black axes with
+   *                 ticks out, no gridlines, thin lines, colour-blind-safe palette, no background, panel letters
+   *   Minimal       greyscale and one accent, no chrome (no axis lines, ticks or gridlines), light type
+   *   Expressive    bold colour, heavy type, smooth lines with gradient fills, rounded bars, a tinted card */
+  const SANS = 'Helvetica Neue, Helvetica, Arial, sans-serif';
+  const CHART_LOOKS = {
+    presentation: { font: SANS, title: [17, 700], sub: 13, label: 12.5, axisTitle: [13, 600], text: 12.5, ann: 12.5, line: 3, rule: 1.6,
+      point: 44, bar: 2, grid: 'y', ticks: false, domain: 'x', ink: '#111418', ink2: '#3A4046', gridColor: '#E1E3DF', pad: 12,
+      cat: ['#1F5AA6', '#D1495B', '#2A9D8F', '#E39B2D', '#6C4AB6', '#5C6B73', '#8F2D56', '#3C8D2F'], annColor: 1, hRatio: 0.6 },
+    paper: { font: 'Arial, Helvetica, sans-serif', title: [10.5, 400], sub: 9.5, label: 9.5, axisTitle: [10, 400], text: 9.5, ann: 9.5,
+      line: 1.25, rule: 0.8, point: 16, bar: 0, barStroke: 0.6, grid: false, ticks: 'out', domain: 'both', ink: '#000000', ink2: '#000000',
+      pad: 4, width: 336, wide: 672, hRatio: 0.74, panelLetters: true, annColor: 'ink', noBg: true },
+    minimal: { font: SANS, title: [13, 500], sub: 11, label: 11, axisTitle: [11, 400], text: 11, ann: 11, line: 1.75, rule: 1, point: 0,
+      bar: 0, grid: false, ticks: false, domain: false, ink: '#262626', ink2: '#7A7F84', pad: 8, annColor: 0, hRatio: 0.55 },
+    expressive: { font: '"Avenir Next", Avenir, "Segoe UI", system-ui, sans-serif', title: [19, 800], sub: 13, label: 12, axisTitle: [12.5, 700],
+      text: 12, ann: 12.5, line: 3.4, rule: 2, point: 70, bar: 7, grid: 'dash', ticks: false, domain: false, ink: '#1B1740', ink2: '#5B5675',
+      gridColor: '#E4E0F2', pad: 14, cat: ['#5B5BD6', '#F25C54', '#00A6A6', '#F7B32B', '#9B5DE5', '#2EC4B6', '#FF8C42', '#3A86FF'],
+      bg: '#FBFAFF', gradient: true, smooth: true, annColor: 1, hRatio: 0.62 },
+  };
+  const lookNow = () => (window.RBLooks && window.RBLooks.current ? window.RBLooks.current() : 'presentation');
+  const chartLook = (l) => CHART_LOOKS[l] || CHART_LOOKS.presentation;
+  /** The theme with the look's type and (in the light theme) its palette and ink. */
+  function lookTheme(t, L) {
+    // a theme a caller made for its own setting (a slide theme's colours and type, static/slides.js): kept as it is
+    if (t.fixed) return { ...t, L };
+    const o = { ...t, font: L.font, L };
+    if (!t.dark) {
+      if (L.cat) o.cat = L.cat.slice();
+      o.ink = L.ink; o.ink2 = L.ink2;
+      if (L.gridColor) o.grid = L.gridColor;
+      if (L.bg && !L.noBg) o.lookBg = L.bg;
+    }
+    return o;
+  }
+  /** The colour annotations are drawn in, in this look: Paper black, Minimal its accent, the others the second
+   *  colour (a light grey accent label was unreadable in Minimal). */
+  const annColour = (t) => { const L = t.L || CHART_LOOKS.presentation; return L.annColor === 'ink' ? t.ink : t.cat[L.annColor || 0] || t.cat[0]; };
+
+  // ---------------------------------------------------------------- simple maths in chart text, as Unicode
+  // Vega draws plain text, so a chart's "m^-3", "n_j", "10^7 s^-1" or "σ_app" showed with its carets and underscores.
+  // Written as Unicode super- and subscripts where every character has one (m⁻³, nⱼ, 10⁷ s⁻¹, σₐₚₚ).
+  const SUPS = { 0: '⁰', 1: '¹', 2: '²', 3: '³', 4: '⁴', 5: '⁵', 6: '⁶', 7: '⁷', 8: '⁸', 9: '⁹', '+': '⁺', '-': '⁻', '−': '⁻', '=': '⁼', '(': '⁽', ')': '⁾', n: 'ⁿ', i: 'ⁱ' };
+  const SUBS = { 0: '₀', 1: '₁', 2: '₂', 3: '₃', 4: '₄', 5: '₅', 6: '₆', 7: '₇', 8: '₈', 9: '₉', '+': '₊', '-': '₋', '=': '₌', '(': '₍', ')': '₎',
+    a: 'ₐ', e: 'ₑ', h: 'ₕ', i: 'ᵢ', j: 'ⱼ', k: 'ₖ', l: 'ₗ', m: 'ₘ', n: 'ₙ', o: 'ₒ', p: 'ₚ', r: 'ᵣ', s: 'ₛ', t: 'ₜ', u: 'ᵤ', v: 'ᵥ', x: 'ₓ' };
+  function uniText(s) {
+    if (typeof s !== 'string' || !/[_^\\$]/.test(s)) return s;
+    const t = texLite(s);
+    return t.replace(/([\u0001\u0002])([^\u0003]*)\u0003/g, (m, k, body) => {
+      const map = k === SUB ? SUBS : SUPS;
+      return [...body].every((c) => map[c]) ? [...body].map((c) => map[c]).join('') : (k === SUB ? '_' : '^') + body;
+    });
+  }
+  const uniAny = (v) => (Array.isArray(v) ? v.map(uniAny) : uniText(v));
+  /** A log axis labelled 10⁻³ … 10¹⁶ (Vega wrote "1e+16"); plain numbers between 0.01 and 100. */
+  function logLabelExpr() {
+    const e = 'round(log(datum.value) / LN10)';
+    let sup = `'' + ${e}`;
+    for (const [c, u] of Object.entries(SUPS).filter(([c]) => /[0-9-]/.test(c))) sup = `replace(replace(${sup}, '${c}', '${u}'), '${c}', '${u}')`;
+    return `abs(log(datum.value) / LN10 - ${e}) > 0.001 ? '' : abs(${e}) < 3 ? format(datum.value, '~g') : '10' + ${sup}`;
+  }
+
+  const DECADE = 'abs(log(datum.value) / LN10 - round(log(datum.value) / LN10)) < 0.001';
+  /** A log axis: labelled 10ⁿ, gridlines and long ticks at the decades only (a gridline at every 2, 3 … 9 was a
+   *  dense grey comb). */
+  const logAxis = () => ({ labelExpr: logLabelExpr(), gridOpacity: { condition: { test: DECADE, value: 1 }, value: 0 },
+    tickSize: { condition: { test: DECADE, value: 4 }, value: 2 } });
+
+  /** What an AI hard-coded into a full Vega-Lite spec to style it, taken out so the look styles it: the spec's
+   *  config, background and padding; each mark's colours, stroke widths, fonts and corner radii; colour scales'
+   *  ranges and schemes; axis, legend and title fonts, colours, gridlines and widths. Data, encodings, scales'
+   *  domains and types, formats, sorting and the words stay. (The user's own edits are applied after this.) */
+  const MARK_LOOK_KEYS = /^(color|fill|stroke|strokeWidth|font|fontSize|fontWeight|fontStyle|cornerRadius\w*|strokeCap|strokeJoin|fillOpacity|strokeOpacity)$/;
+  const GUIDE_LOOK_KEYS = /(Color|Font|FontSize|FontWeight|Width|Dash|Opacity)$|^(grid|domain|ticks|tickSize|font|fontSize|fontWeight|color|offset|gridDash|labelPadding|titlePadding)$/;
+  function stripVisual(spec) {
+    const walk = (v, top) => {
+      if (!v || typeof v !== 'object') return;
+      if (top || v.layer || v.hconcat || v.vconcat || v.concat || v.mark !== undefined) {
+        delete v.config; delete v.background;
+        if (!top) delete v.padding;
+      }
+      if (v.mark && typeof v.mark === 'object') {
+        for (const k of Object.keys(v.mark)) if (MARK_LOOK_KEYS.test(k)) delete v.mark[k];
+        if (v.mark.point && typeof v.mark.point === 'object') for (const k of Object.keys(v.mark.point)) if (MARK_LOOK_KEYS.test(k)) delete v.mark.point[k];
+      }
+      const enc = v.encoding;
+      if (enc && typeof enc === 'object') {
+        for (const ch of ['color', 'fill', 'stroke']) {
+          const e = enc[ch];
+          if (!e || typeof e !== 'object') continue;
+          if (e.value !== undefined && !e.field && !e.condition) { delete enc[ch]; continue; }
+          if (e.scale && typeof e.scale === 'object') { delete e.scale.range; delete e.scale.scheme; }
+        }
+        if (enc.strokeWidth && enc.strokeWidth.value !== undefined && !enc.strokeWidth.field) delete enc.strokeWidth;
+        for (const e of Object.values(enc)) {
+          if (!e || typeof e !== 'object') continue;
+          for (const g of ['axis', 'legend', 'header']) if (e[g] && typeof e[g] === 'object') for (const k of Object.keys(e[g])) if (GUIDE_LOOK_KEYS.test(k)) delete e[g][k];
+        }
+      }
+      if (v.title && typeof v.title === 'object') for (const k of Object.keys(v.title)) if (/(Color|Font|FontSize|FontWeight)$|^(color|font|fontSize|fontWeight|anchor|offset)$/.test(k)) delete v.title[k];
+      for (const k of ['layer', 'hconcat', 'vconcat', 'concat']) if (Array.isArray(v[k])) v[k].forEach((c) => walk(c, false));
+      if (v.spec) walk(v.spec, false);
+    };
+    walk(spec, true);
+    return spec;
+  }
+  /** Words of a full Vega-Lite spec (titles, axis and legend titles) with their simple maths as Unicode. */
+  function uniSpec(spec) {
+    const walk = (v) => {
+      if (!v || typeof v !== 'object') return;
+      if (typeof v.title === 'string' || Array.isArray(v.title)) v.title = uniAny(v.title);
+      else if (v.title && typeof v.title === 'object') { if (v.title.text !== undefined) v.title.text = uniAny(v.title.text); if (v.title.subtitle !== undefined) v.title.subtitle = uniAny(v.title.subtitle); }
+      if (v.encoding) for (const e of Object.values(v.encoding)) {
+        if (!e || typeof e !== 'object') continue;
+        if (typeof e.title === 'string') e.title = uniText(e.title);
+        for (const g of ['axis', 'legend']) if (e[g] && typeof e[g].title === 'string') e[g].title = uniText(e[g].title);
+        // a log axis without a format of its own: 10ⁿ
+        if (e.scale && e.scale.type === 'log' && e.type === 'quantitative' && e.axis !== null && !(e.axis && (e.axis.format || e.axis.labelExpr))) e.axis = { ...(e.axis || {}), ...logAxis() };
+      }
+      for (const k of ['layer', 'hconcat', 'vconcat', 'concat']) if (Array.isArray(v[k])) v[k].forEach(walk);
+      if (v.spec) walk(v.spec);
+    };
+    walk(spec);
+    return spec;
+  }
+  /** Journal panel letters: each panel of a multi-panel figure titled a, b, c … at its top left. */
+  function panelLetters(spec) {
+    const panels = Array.isArray(spec.hconcat) ? spec.hconcat : Array.isArray(spec.vconcat) ? spec.vconcat : Array.isArray(spec.concat) ? spec.concat : null;
+    if (!panels || panels.length < 2) return;
+    panels.forEach((p, i) => {
+      if (!p || typeof p !== 'object') return;
+      const L = String.fromCharCode(97 + i);
+      const was = typeof p.title === 'string' ? p.title : p.title && typeof p.title.text === 'string' ? p.title.text : '';
+      p.title = { text: was ? `${L}   ${was}` : L, anchor: 'start', fontWeight: 700, fontSize: 11, frame: 'group' };
+    });
+  }
+  /** Marks styled in the look: line and rule weights, points, bar corners and outlines, text sizes, and (Expressive)
+   *  smooth lines and gradient fills. `own` is the user's own style: what it sets stays (restyleVL applies it). */
+  function lookMarks(vl, L, t, own) {
+    own = own || {};
+    const k = L.text / 11;
+    const grad = (c) => ({ x1: 1, y1: 1, x2: 1, y2: 0, gradient: 'linear', stops: [{ offset: 0, color: mix(c, '#FFFFFF', 0.04) }, { offset: 1, color: mix(c, '#FFFFFF', 0.45) }] });
+    const extra = [];
+    const walk = (v) => {
+      if (!v || typeof v !== 'object') return;
+      for (const kk of ['layer', 'hconcat', 'vconcat', 'concat']) if (Array.isArray(v[kk])) v[kk].forEach(walk);
+      if (v.spec) walk(v.spec);
+      const m = v.mark && typeof v.mark === 'object' ? v.mark : typeof v.mark === 'string' ? (v.mark = { type: v.mark }) : null;
+      if (!m) return;
+      const enc = v.encoding || {};
+      const coloured = enc.color && enc.color.field;
+      if (m.type === 'line' || m.type === 'trail') {
+        if (!own.lineW) m.strokeWidth = m.strokeDash ? Math.max(0.75, L.line * 0.6) : L.line;
+        if (L.smooth && !m.interpolate) m.interpolate = 'monotone';
+        if (m.point && own.markers === undefined) {
+          if (!L.point) m.point = false;
+          else if (typeof m.point === 'object') m.point = { ...m.point, size: L.point, ...(L.ticks === 'out' ? { stroke: null, strokeWidth: 0 } : {}) };
+        }
+        // Expressive: a single line gets a gradient fill under it
+        if (L.gradient && !coloured && !t.dark && !m.strokeDash && enc.x && enc.y && enc.y.type === 'quantitative' && !v._rbFill
+          && !(enc.y.scale && enc.y.scale.type === 'log')) {  // (an area down to zero on a log axis broke the panel)
+          v._rbFill = true;
+          extra.push({ host: v, layer: { mark: { type: 'area', clip: true, color: grad(typeof m.color === 'string' ? m.color : t.cat[0]), tooltip: false, ...(m.interpolate ? { interpolate: m.interpolate } : {}) }, encoding: { x: enc.x, y: { field: enc.y.field, type: 'quantitative' } } } });
+        }
+      } else if (m.type === 'rule') {
+        if (!own.lineW && typeof m.strokeWidth === 'number') m.strokeWidth = m.strokeDash ? L.rule : Math.max(L.rule, m.strokeWidth * L.rule / 1.6);
+      } else if (m.type === 'bar') {
+        // the corners the app's own bars have, in the look's radius (none added to a spec's bars: Vega-Lite draws a
+        // rounded bar end in a way that lost the clip of bars on an axis not starting at zero, 79,000 px tall)
+        for (const c of ['cornerRadius', 'cornerRadiusEnd', 'cornerRadiusTopLeft', 'cornerRadiusTopRight']) if (m[c] !== undefined) { if (m.clip) delete m[c]; else m[c] = L.bar; }
+        if (L.barStroke) { m.stroke = t.dark ? '#E5E6E1' : '#000000'; m.strokeWidth = L.barStroke; }
+        // Minimal: one series of bars in grey (its accent is for what a note or a line points at)
+        if (L === CHART_LOOKS.minimal && !coloured && !t.dark) m.color = '#8C8C8C';
+        if (L.gradient && !coloured && !t.dark && !m.opacity && enc.x && enc.y) {
+          const c = typeof m.color === 'string' ? m.color : t.cat[0], vert = enc.y.type === 'quantitative';
+          m.color = { gradient: 'linear', ...(vert ? { x1: 1, y1: 1, x2: 1, y2: 0 } : { x1: 0, y1: 1, x2: 1, y2: 1 }),
+            stops: [{ offset: 0, color: mix(c, '#FFFFFF', 0.62) }, { offset: 1, color: c }] };
+        }
+      } else if (m.type === 'rect' && m.cornerRadius !== undefined) {
+        m.cornerRadius = Math.min(L.bar, 6);
+      } else if (m.type === 'point' || m.type === 'circle') {
+        if (!own.markerSize && typeof m.size === 'number' && m.size < 200) m.size = L.ticks === 'out' ? Math.max(14, L.point + 8) : Math.max(30, L.point || 40);
+        if (L.ticks === 'out') { m.stroke = m.filled === false ? m.stroke : null; m.strokeWidth = m.filled === false ? 1 : 0; }
+      } else if (m.type === 'errorbar') {
+        m.thickness = L.ticks === 'out' ? 0.8 : L === CHART_LOOKS.expressive ? 2 : 1.4;
+        m.color = t.dark ? '#C9CCC8' : L.ink;
+      } else if (m.type === 'text' && !own.labelPt) {
+        if (typeof m.fontSize === 'number') m.fontSize = +(m.fontSize * k).toFixed(2);
+        if (L.ticks === 'out' && Number(m.fontWeight) >= 600) m.fontWeight = 400;
+      }
+    };
+    walk(vl);
+    for (const x of extra) {
+      // the fill drawn under its line: as a layer of the same view (the line's view becomes a layer group)
+      const h = x.host, line = { mark: h.mark, encoding: h.encoding, ...(h.params ? { params: h.params } : {}), ...(h.transform ? { transform: h.transform } : {}) };
+      delete h.mark; delete h.encoding; delete h.params; delete h._rbFill;
+      if (h.transform) { x.layer.transform = h.transform; delete h.transform; }
+      h.layer = [x.layer, line];
+    }
+    return vl;
+  }
+  /** Vega config in the look (static/figedit.js vegaConfig puts the user's own edits over it). */
+  function lookConfig(cfg0, L, t) {
+    const cfg = JSON.parse(JSON.stringify(cfg0));
+    cfg.font = t.font;
+    cfg.padding = { left: 4, right: L.pad + 2, top: Math.max(4, L.pad - 6), bottom: 4 };
+    if (t.lookBg) { cfg.background = t.lookBg; cfg.padding = { left: L.pad, right: L.pad + 2, top: L.pad, bottom: L.pad }; }
+    Object.assign(cfg.title, { fontSize: L.title[0], fontWeight: L.title[1], subtitleFontSize: L.sub, color: t.ink, subtitleColor: t.ink2, font: t.font, subtitleFont: t.font });
+    const ax = cfg.axis;
+    Object.assign(ax, { labelFontSize: L.label, titleFontSize: L.axisTitle[0], titleFontWeight: L.axisTitle[1], labelFont: t.font, titleFont: t.font,
+      labelColor: t.ink2, titleColor: L.ticks === 'out' ? t.ink : t.ink2, gridColor: t.grid });
+    const edge = t.dark ? t.rule : L.ticks === 'out' ? '#000000' : t.rule;
+    if (L.ticks === 'out') Object.assign(ax, { ticks: true, tickSize: 3.5, tickWidth: 0.8, domain: true, domainWidth: 0.8, domainColor: edge, tickColor: edge, labelPadding: 3, titlePadding: 5, tickCount: 5 });
+    else Object.assign(ax, { ticks: false, labelPadding: 6 });
+    cfg.axisY = { ...cfg.axisY, domain: L.domain === 'both', ticks: L.ticks === 'out', grid: L.grid === 'y' || L.grid === 'dash', ...(L.grid === 'dash' ? { gridDash: [2, 4] } : {}), labelPadding: L.ticks === 'out' ? 3 : 7 };
+    // without ticks the x labels sit further down, clear of the y axis's lowest label in the corner ("9.50" on "0.0")
+    cfg.axisX = { ...cfg.axisX, domain: L.domain === 'both' || L.domain === 'x', ticks: L.ticks === 'out', grid: false, ...(L.ticks === 'out' ? {} : { labelPadding: 9 }) };
+    cfg.axisBand = { ...cfg.axisBand, ticks: L.ticks === 'out' };
+    if (L.domain === false) cfg.axisX.domain = false;
+    Object.assign(cfg.legend, { labelFontSize: L.label, titleFontSize: L.axisTitle[0], labelFont: t.font, titleFont: t.font, labelColor: t.ink2, titleColor: t.ink });
+    cfg.header = { ...cfg.header, labelFontSize: L.label + 1, labelFont: t.font, titleFont: t.font };
+    cfg.text = { ...cfg.text, fontSize: L.text, font: t.font, color: t.ink };
+    cfg.line = { ...cfg.line, strokeWidth: L.line, ...(L.smooth ? { interpolate: 'monotone' } : {}) };
+    cfg.rule = { ...cfg.rule, strokeWidth: L.rule };
+    cfg.point = { ...cfg.point, size: L.point || 30 };
+    cfg.bar = { ...cfg.bar, ...(L.barStroke ? { stroke: t.dark ? '#E5E6E1' : '#000000', strokeWidth: L.barStroke } : {}) };
+    cfg.mark = { ...cfg.mark, color: t.cat[0] };
+    cfg.range = { ...cfg.range, category: t.cat };
+    cfg.errorbar = { ...cfg.errorbar, color: t.dark ? '#C9CCC8' : L.ink, thickness: L.ticks === 'out' ? 0.8 : 1.4 };
+    cfg.view = { stroke: null };
+    return cfg;
+  }
+
   // LaTeX in a JSON string that happens to be a valid escape: "\\beta" "\\frac" "\\theta" "\\nu" "\\rho" parse as
   // backspace, form feed, tab, newline and return and lose their backslash ("eta", "rac"). Put back where a TeX command
   // was clearly meant (never intended in a chart's text: backspace and form feed; the others only before a command name).
@@ -388,6 +625,16 @@
     }
   }
 
+  /** A chart's plot height at this width in this look (its shape: Paper a journal panel, Minimal flatter). */
+  const chartHeight = (kind, width, L) => Math.round(Math.min(340, Math.max(L && L.width ? 170 : 220, width * ((L && L.hRatio) || 0.58))));
+  /** An axis's range as Vega rounds it ("nice"), about n ticks. */
+  function niceRange(lo, hi, n, log) {
+    if (log) return [10 ** Math.floor(Math.log10(lo)), 10 ** Math.ceil(Math.log10(hi))];
+    if (!(hi > lo)) return [lo - 1, hi + 1];
+    const raw = (hi - lo) / n, mag = 10 ** Math.floor(Math.log10(raw)), st = [1, 2, 5, 10].map((k) => k * mag).find((k) => k >= raw) || 10 * mag;
+    return [Math.floor(lo / st) * st, Math.ceil(hi / st) * st];
+  }
+
   // ---------------------------------------------------------------- the simple spec, expanded into Vega-Lite
   /** {vl} for a Vega-Lite spec, or {timeline} for a timeline. `width` is the room the chart has. */
   function expandSimple(s0, t, width) {
@@ -425,7 +672,8 @@
     const lo = asField(s.lo || s.low || s.lower), hi = asField(s.hi || s.high || s.upper);
 
     const T = { tooltipFields: [] };
-    const xTitle = titleOf(x, human(x.field)), yTitle = y ? titleOf(y, human(y.field)) : 'Count';
+    const L = t.L || CHART_LOOKS.presentation;
+    const xTitle = uniText(titleOf(x, human(x.field))), yTitle = y ? uniText(titleOf(y, human(y.field))) : 'Count';
     const fmtY = y && y.format ? y.format : undefined;
     const sortCats = s.sort === 'desc' || s.sort === 'descending' ? '-y' : s.sort === 'asc' || s.sort === 'ascending' ? 'y' : null;
     const cats = [...new Set(rows.map((r) => r[x.field]))];
@@ -439,9 +687,9 @@
     if (kind === 'bar' && (cats.length > 10 || (longLabels && cats.length > 3))) kind = 'hbar';  // long names read across
     const ord = { field: x.field, type: 'nominal', sort: sortCats || catOrder(data.map((r) => r[x.field])), title: xTitle, axis: { labelLimit: 200 } };
     const quant = (f, title) => ({ field: f.field, type: 'quantitative', title, ...(f.log ? { scale: { type: 'log' } } : {}),
-      axis: { ...(isYear(Number((data[0] || {})[f.field])) && kinds[f.field] === 'year' ? { format: 'd' } : {}), ...(f.format ? { format: f.format } : {}) } });
+      axis: { ...(isYear(Number((data[0] || {})[f.field])) && kinds[f.field] === 'year' ? { format: 'd' } : {}), ...(f.format ? { format: f.format } : f.log ? logAxis() : {}) } });
     const xEnc = () => (xk === 'date' ? { field: x.field, type: 'temporal', title: xTitle } : xk === 'num' || xk === 'year'
-      ? { ...quant(x, xTitle), scale: { zero: false, ...(x.log ? { type: 'log' } : {}) } } : { ...ord, type: 'ordinal' });
+      ? { ...quant(x, xTitle), scale: { zero: false, ...(x.log ? { type: 'log' } : {}) }, ...(x.log ? {} : { axis: { ...quant(x, xTitle).axis, tickCount: Math.max(3, Math.round((width - 80) / (L.ticks === 'out' ? 70 : 95))) } }) } : { ...ord, type: 'ordinal' });
     const tip = (fields) => fields.filter(Boolean).map((f) => ({ field: f.field, type: f.type || 'nominal', title: f.title || human(f.field), ...(f.format ? { format: f.format } : {}) }));
     const yTip = y ? { field: y.field, type: 'quantitative', title: yTitle, format: fmtY || ',.4~g' } : null;
     const layers = [];
@@ -496,18 +744,46 @@
       }
       if (kind === 'area') layers.push({ mark: { type: 'area', opacity: t.dark ? 0.3 : 0.2, line: false, ...(series ? {} : { color: t.cat[0] }) }, encoding: { x: enc.x, y: { ...enc.y, scale: { zero: true } }, ...(series ? { color: enc.color } : {}) } });
       params = [{ name: 'zoom', select: { type: 'interval', encodings: ['x'] }, bind: 'scales' }];
-      layers.push({ mark: { type: 'line', strokeWidth: 2.2, interpolate: s.smooth ? 'monotone' : 'linear', point: perSeries <= 30 ? { filled: true, size: 34, stroke: t.card, strokeWidth: 1 } : false, ...(series ? {} : { color: t.cat[0] }) },
+      layers.push({ mark: { type: 'line', strokeWidth: 2.2, ...(s.smooth ? { interpolate: 'monotone' } : {}), point: perSeries <= 30 ? { filled: true, size: 34, stroke: t.card, strokeWidth: 1 } : false, ...(series ? {} : { color: t.cat[0] }) },
         encoding: enc, params });
       // series named at their ends instead of a legend (the eye doesn't travel)
+      legend = false;
+      const xAt0 = (v) => (xk === 'date' ? Date.parse(isoDate(String(v)) || String(v)) : Number(num(v) ?? v));
       if (series && nSeries <= 8) {
         // room on the right for the names, or the longest was cut off at the figure's edge
-        TXT = TXT0;
-        endRoom = Math.ceil(Math.max(0, ...seriesOrder.map((n) => measure(String(n), 11.5, 600)))) + 9;
-        layers.push({ transform: [{ window: [{ op: 'row_number', as: '_r' }], sort: [{ field: x.field, order: 'descending' }], groupby: [series.field] }, { filter: 'datum._r == 1' }],
-          // not clipped to the plot (a zoomable chart clips its layers): the names sit just past its right edge
-          mark: { type: 'text', align: 'left', dx: 7, fontSize: 11.5, fontWeight: 600, clip: false }, encoding: { x: enc.x, y: { field: y.field, type: 'quantitative' }, color: { field: series.field, type: 'nominal', legend: null, sort: seriesOrder }, text: { field: series.field } } });
+        TXT = { ...TXT0, font: t.font || FONT };
+        const fs = +(11.5 * L.text / 11).toFixed(2);
+        endRoom = Math.ceil(Math.max(0, ...seriesOrder.map((n) => measure(String(n), fs, L.ticks === 'out' ? 400 : 600)))) + 9;
+        // each name where its line ends, moved apart where two lines end close together (two spectra ending at the
+        // same height drew "70 / 30 split" over "40 / 60 split"): where Vega will put each end, in pixels, then
+        // nudged down (and back up at the bottom) to a line's height apart
+        const H0 = chartHeight(kind, width, L);
+        const ends = seriesOrder.map((n) => {
+          const rs = data.filter((r) => r[series.field] === n && Number.isFinite(Number(r[y.field])));
+          const last = rs.reduce((a, r) => (a === null || xAt0(r[x.field]) >= xAt0(a[x.field]) ? r : a), null);
+          return last ? { n, v: Number(last[y.field]) } : null;
+        }).filter(Boolean);
+        const ys = data.map((r) => Number(r[y.field])).filter(Number.isFinite);
+        const [lo0, hi0] = niceRange(Math.min(...ys), Math.max(...ys), Math.max(2, H0 / 40), y.log);
+        const py = (v) => (y.log ? (1 - (Math.log10(v) - Math.log10(lo0)) / (Math.log10(hi0) - Math.log10(lo0) || 1)) : (1 - (v - lo0) / (hi0 - lo0 || 1))) * H0;
+        const gap = fs * 1.25;
+        const placed = ends.map((e) => ({ ...e, p: py(e.v) })).sort((a, b) => a.p - b.p);
+        placed.forEach((e, i) => { e.q = i ? Math.max(e.p, placed[i - 1].q + gap) : e.p; });
+        // (the lowest no further down than the plot's bottom edge, where the x axis's numbers are)
+        for (let i = placed.length - 1; i >= 0; i--) { const lim = i === placed.length - 1 ? H0 - fs * 0.6 : placed[i + 1].q - gap; if (placed[i].q > lim) placed[i].q = lim; }
+        if (placed.length && placed[0].q < -gap / 2) { legend = true; endRoom = 0; enc.color = { ...colorEnc }; } else {
+          // each row knows its series by number: a filter by the series' name lost the label when the user renamed
+          // the series in the figure editor (the rows are renamed, a transform is not)
+          for (const r of data) r._rbs = seriesOrder.indexOf(r[series.field]);
+          for (const e of placed) {
+            layers.push({ transform: [{ filter: `datum._rbs === ${seriesOrder.indexOf(e.n)}` }, { window: [{ op: 'row_number', as: '_r' }], sort: [{ field: x.field, order: 'descending' }] }, { filter: 'datum._r == 1' }],
+              // not clipped to the plot (a zoomable chart clips its layers): the names sit just past its right edge
+              mark: { type: 'text', align: 'left', baseline: 'middle', dx: 7, dy: Math.round((e.q - e.p) * 10) / 10, fontSize: 11.5, fontWeight: 600, clip: false },
+              encoding: { x: enc.x, y: { field: y.field, type: 'quantitative' }, color: { field: series.field, type: 'nominal', legend: null, sort: seriesOrder, scale: { domain: seriesOrder } }, text: { field: series.field } } });
+          }
+        }
       }
-      legend = false;
+
     } else if (kind === 'scatter') {
       if (xk !== 'num' && xk !== 'year') throw new Error(`a scatter needs a numeric "x" ("${x.field}" isn't numbers)`);
       enc = { x: { ...quant(x, xTitle), scale: { zero: false, ...(x.log ? { type: 'log' } : {}) } }, y: { ...quant(y, yTitle), scale: { zero: false, ...(y.log ? { type: 'log' } : {}) } } };
@@ -606,7 +882,7 @@
     const ysAll = y ? data.map((r) => Number(r[y.field])).filter(Number.isFinite) : [];
     const geom = (() => {
       if (!quantX || !ysAll.length || xVals.length !== ysAll.length) return null;
-      const plotH = Math.round(Math.min(340, Math.max(220, width * 0.58)));
+      const plotH = chartHeight(kind, width, L);
       const zeroY = enc.y && enc.y.scale && enc.y.scale.zero;
       const y0 = Math.min(...ysAll, ...(zeroY ? [0] : [])), y1 = Math.max(...ysAll, ...(zeroY ? [0] : []));
       const nice = (lo, hi, n) => {
@@ -618,18 +894,33 @@
       const [ny0, ny1] = nice(y0, y1, Math.max(2, plotH / 40));
       const X = (v) => (xNum(v) - nx0) / (nx1 - nx0 || 1) * plotW, Y = (v) => (1 - (v - ny0) / (ny1 - ny0 || 1)) * plotH;
       const pts = data.map((r) => [X(r[x.field]), Y(Number(r[y.field]))]);
+      // a line covers the space between its points too (a span's label at the top sat on a line running along it)
+      if (kind === 'line' || kind === 'area') {
+        const bySeries = new Map();
+        for (const r of data) { const k = series ? r[series.field] : ''; if (!bySeries.has(k)) bySeries.set(k, []); bySeries.get(k).push([X(r[x.field]), Y(Number(r[y.field]))]); }
+        for (const ps of bySeries.values()) {
+          ps.sort((a, b) => a[0] - b[0]);
+          for (let i = 1; i < ps.length; i++) {
+            const [a, b] = [ps[i - 1], ps[i]], n = Math.floor(Math.hypot(b[0] - a[0], b[1] - a[1]) / 6);
+            for (let k = 1; k < n; k++) pts.push([a[0] + (b[0] - a[0]) * k / n, a[1] + (b[1] - a[1]) * k / n]);
+          }
+        }
+      }
       // the fit's "R² =" note in the top right corner is in the way too
       const fitBox = (s.fit || s.trend || s.regression) && !series ? [plotW - 4 - 100, 4, plotW - 4, 18] : null;
       // how many of the data's points (and the fit's note) a label at xa..xa+w, ya..ya+h covers
-      const under = (xa, w, ya, h, skip) => pts.filter(([qx, qy]) => qx > xa - 7 && qx < xa + w + 7 && qy > ya - 7 && qy < ya + h + 7 && !(skip && Math.hypot(qx - skip[0], qy - skip[1]) <= 3)).length
+      const under = (xa, w, ya, h, skip) => taken.filter((b) => xa < b[2] && xa + w > b[0] && ya < b[3] && ya + h > b[1]).length * 4 + pts.filter(([qx, qy]) => qx > xa - 7 && qx < xa + w + 7 && qy > ya - 7 && qy < ya + h + 7 && !(skip && Math.hypot(qx - skip[0], qy - skip[1]) <= 3)).length
         + (fitBox && xa < fitBox[2] + 4 && xa + w > fitBox[0] - 4 && ya < fitBox[3] + 3 && ya + h > fitBox[1] - 3 ? 3 : 0);
       return { plotH, X, Y, under };
     })();
-    const textBox = (l) => { const arr = Array.isArray(l) ? l : [l]; return { w: Math.max(...arr.map((q) => String(q).length)) * 6.6, h: arr.length * 13, n: arr.length }; };
+    const taken = [];  // the labels placed so far, in plot pixels: the next one keeps off them
+    const take = (xa, ya, l) => { const b = textBox(l); taken.push([xa, ya, xa + b.w, ya + b.h]); };
+    const textBox = (l) => { const arr = Array.isArray(l) ? l : [l], k = L.ann / 11; return { w: Math.max(...arr.map((q) => String(q).length)) * 6.6 * k, h: arr.length * 13 * k, n: arr.length }; };
     anns.forEach((a, i) => {
       if (!a || typeof a !== 'object') return;
-      const lab = a.label || a.text || a.note || '';
-      const col = a.color && /^#[0-9a-f]{3,8}$/i.test(a.color) ? a.color : t.cat[(i + 1) % t.cat.length] === t.cat[0] ? t.cat[1] : t.cat[3];
+      const lab = uniText(String(a.label || a.text || a.note || ''));
+      const col = annColour(t);  // the look's (an AI's own colour for a note is not used)
+      const horiz = kind === 'hbar' || kind === 'dot';
       const xv = a.x !== undefined ? a.x : a.at !== undefined && !Array.isArray(a.at) ? a.at : undefined;
       const range = Array.isArray(a.x) ? a.x : Array.isArray(a.at) ? a.at : a.from !== undefined && a.to !== undefined ? [a.from, a.to] : null;
       const xEncA = (f) => ({ field: f, type: enc.x.type === 'temporal' ? 'temporal' : enc.x.type === 'quantitative' ? 'quantitative' : enc.x.type });
@@ -646,7 +937,16 @@
         const right = frac(range[0]) > 0.5;
         const spanPx = Math.max(90, Math.abs(frac(range[1]) - frac(range[0])) * plotW - 10);
         const ll = lines(lab, spanPx);
-        if (lab) layers.push({ data: { values: [{ a: xAnn(right ? range[1] : range[0]), l: ll }] }, _halo: true, mark: { type: 'text', align: right ? 'right' : 'left', baseline: 'top', dx: right ? -5 : 5, y: nextY(ll), fontSize: 11, fontWeight: 600, color: col, lineHeight: 13 }, encoding: { x: xEncA('a'), text: { field: 'l' } } });
+        // at the top, below the labels before it, unless the data runs there: then the height that covers least
+        let sy = null;
+        if (lab && geom) {
+          const { w, h } = textBox(ll), px = geom.X(right ? range[1] : range[0]), xa = right ? px - 5 - w : px + 5;
+          const at = (yy) => geom.under(xa, w, yy, h) + yy / geom.plotH * 0.5;
+          let bc = at(labY);
+          if (bc >= 1) for (let yy = labY + 8; yy + h <= geom.plotH - 4; yy += 8) { const k = at(yy); if (k < bc - 0.2) { bc = k; sy = yy; } }
+          take(xa, sy !== null ? sy : labY, ll);
+        }
+        if (lab) layers.push({ data: { values: [{ a: xAnn(right ? range[1] : range[0]), l: ll }] }, _halo: true, mark: { type: 'text', align: right ? 'right' : 'left', baseline: 'top', dx: right ? -5 : 5, y: sy !== null ? sy : nextY(ll), fontSize: 11, fontWeight: 600, color: col, lineHeight: 13 }, encoding: { x: xEncA('a'), text: { field: 'l' } } });
       } else if (xv !== undefined && a.y !== undefined) {  // a highlighted point, on a numeric or a category axis
         layers.push({ data: { values: [{ a: xAnn(xv), b: num(a.y) ?? a.y, l: lab }] }, mark: { type: 'point', shape: 'circle', size: 220, filled: false, strokeWidth: 2, color: col }, encoding: { x: xEncA('a'), y: { field: 'b', type: 'quantitative' } } });
         let right = frac(xv) > 0.55;
@@ -674,7 +974,11 @@
             const k = cost(r, up, ex);
             if (k < bc - 1e-9) { bc = k; best = [r, up, ex]; }
           }
-          if (best) { right = best[0]; high = !best[1]; extra = best[2]; ll = wrapFor(right); }
+          if (best) {
+            right = best[0]; high = !best[1]; extra = best[2]; ll = wrapFor(right);
+            const { w, h } = textBox(ll);
+            take(right ? px - 12 - w : px + 12, high ? py + 16 + extra : py - 12 - extra - h, ll);
+          }
         }
         // on its usual side, that side is still decided where it is drawn (zoomed to the edge, it turns around)
         const hside = quantX && right === frac(xv) > 0.55 ? side('a', 12) : { align: right ? 'right' : 'left', dx: right ? -12 : 12 };
@@ -692,8 +996,16 @@
           const at = (yy) => geom.under(xa, w, yy, h) + yy / geom.plotH * 0.5;
           let bc = at(labY);
           if (bc >= 1) for (let yy = labY + 10; yy + h <= geom.plotH - 4; yy += 10) { const k = at(yy); if (k < bc - 0.2) { bc = k; ty = yy; } }
+          take(xa, ty !== null ? ty : labY, ll);
         }
         if (lab) layers.push({ data: { values: [{ a: xAnn(xv), l: ll }] }, _halo: true, mark: { type: 'text', ...(quantX ? side('a', 5) : { align: right ? 'right' : 'left', dx: right ? -5 : 5 }), baseline: 'top', y: ty !== null ? ty : nextY(ll), fontSize: 11, fontWeight: 600, color: col, lineHeight: 13, clip: true }, encoding: { x: xEncA('a'), text: { field: 'l' } } });
+      } else if (a.y !== undefined && horiz) {
+        // a value on a horizontal bar chart: the value axis is x (it made a second, numeric y axis beside the
+        // categories, drawn as a column of repeated names and "0 10 20")
+        const v = num(a.y) ?? a.y;
+        layers.push({ data: { values: [{ b: v }] }, mark: { type: 'rule', color: col, strokeWidth: 1.6, strokeDash: [5, 4] }, encoding: { x: { field: 'b', type: 'quantitative' } } });
+        const vals = data.map((r) => Number(r[y.field])).filter(Number.isFinite), right = Number(v) > Math.max(...vals, 0) * 0.55;
+        if (lab) layers.push({ data: { values: [{ b: v, l: lab }] }, _halo: true, mark: { type: 'text', align: right ? 'right' : 'left', baseline: 'bottom', dx: right ? -4 : 4, y: -2, fontSize: 11, fontWeight: 600, color: col, clip: false }, encoding: { x: { field: 'b', type: 'quantitative' }, text: { field: 'l' } } });
       } else if (a.y !== undefined) {
         const yv = num(a.y) ?? a.y;
         layers.push({ data: { values: [{ b: yv, l: lab }] }, mark: { type: 'rule', color: col, strokeWidth: 1.6, strokeDash: [5, 4] }, encoding: { y: { field: 'b', type: 'quantitative' } } });
@@ -709,21 +1021,32 @@
       layers.splice(i, 0, { ...l, mark: { ...l.mark, stroke: t.card, strokeWidth: 4, strokeJoin: 'round', strokeOpacity: 0.92, color: t.card } });
     }
     const sub = [s.subtitle, note && `(${note})`, notes.length && `Outlined: ${notes.join('; ')}`].filter(Boolean).join(' ');
-    const title = s.title ? { text: String(s.title), ...(sub ? { subtitle: sub } : {}) } : undefined;
+    const title = s.title ? { text: uniText(String(s.title)), ...(sub ? { subtitle: uniText(sub) } : {}) } : undefined;
     const nCats = kind === 'hbar' || kind === 'dot' ? new Set(data.map((r) => r[x.field])).size : 0;
     const vl = {
       $schema: 'https://vega.github.io/schema/vega-lite/v6.json',
       ...(title ? { title } : {}),
       data: { values: data },
       width: width,
-      height: kind === 'hbar' || kind === 'dot' ? Math.max(120, nCats * (series ? 16 * nSeries + 8 : 26)) : kind === 'heatmap' ? Math.min(360, Math.max(160, new Set(data.map((r) => r[y.field])).size * 42)) : Math.round(Math.min(340, Math.max(220, width * 0.58))),
+      height: kind === 'hbar' || kind === 'dot' ? Math.max(120, nCats * (series ? 16 * nSeries + 8 : 26) * (L.ticks === 'out' ? 0.8 : 1)) : kind === 'heatmap' ? Math.min(360, Math.max(160, new Set(data.map((r) => r[y.field])).size * 42)) : chartHeight(kind, width, L),
       layer: layers,
       ...(legend ? {} : { config: { legend: { disable: false } } }),
       autosize: { type: 'fit-x', contains: 'padding' },
       ...(endRoom ? { padding: { left: 4, right: Math.max(14, endRoom), top: 6, bottom: 4 } } : {}),
     };
     shareCategoryOrder(vl);
+    shareTitles(vl);
     return { vl };
+  }
+  /** Layers drawn on one axis share its title: a layer without one (the error bars, the value labels) made Vega-Lite
+   *  join the titles ("Ion current density (mA/cm²), j"). */
+  function shareTitles(spec) {
+    if (!Array.isArray(spec.layer)) return;
+    for (const ch of ['x', 'y']) {
+      const encs = spec.layer.map((l) => l && l.encoding && l.encoding[ch]).filter((e) => e && typeof e === 'object' && e.field);
+      const given = encs.find((e) => e.title !== undefined);
+      if (given) for (const e of encs) if (e.title === undefined) e.title = given.title;
+    }
   }
   /** Layers drawn on one axis share its order: a layer without one of its own (an annotation, a label) takes the
    *  order its siblings give the axis. Left out, Vega-Lite merged the orders and fell back to alphabetical: the
@@ -854,6 +1177,9 @@
         labelOverlap: 'greedy', labelSeparation: 6, labelFlush: false },
       axisY: { domain: false, ticks: false, gridDash: [], labelPadding: 7 },
       axisX: { grid: false },
+      // a number or date axis keeps its end labels inside the plot: a wide last label ("2,000" in a heavier face or
+      // another system's font) ran past the figure's right edge
+      axisXQuantitative: { labelFlush: true }, axisXTemporal: { labelFlush: true },
       axisBand: { grid: false, ticks: false },
       axisXDiscrete: { labelAngle: 0 },  // categories read across (a spec can still set its own angle)
       legend: { labelColor: t.ink2, titleColor: t.ink, labelFontSize: 11, titleFontSize: 11.5, titleFontWeight: 600, symbolType: 'circle',
@@ -967,8 +1293,9 @@
   }
   const PRINT = { single: 340, column: 340, one: 340, double: 700, full: 700, two: 700, wide: 860, slide: 860 };
   /** A title or subtitle too long for the width, as lines (Vega draws a list as lines; a long one was cut off). */
-  function wrapTitle(vl, width) {
-    TXT = TXT0;
+  function wrapTitle(vl, width, L, font) {
+    L = L || CHART_LOOKS.presentation;
+    TXT = { ...TXT0, font: font || L.font };
     // measured in the title's own type (a fixed width per letter let a bold title run past the edge)
     const lines = (text, size, weight) => {
       const words = String(text).split(/\s+/), out = [];
@@ -979,8 +1306,8 @@
     };
     if (typeof vl.title === 'string') vl.title = { text: vl.title };
     if (vl.title && typeof vl.title === 'object') {
-      if (typeof vl.title.text === 'string') vl.title.text = lines(vl.title.text, 15, 650);
-      if (typeof vl.title.subtitle === 'string') vl.title.subtitle = lines(vl.title.subtitle, 12, 400);
+      if (typeof vl.title.text === 'string') vl.title.text = lines(vl.title.text, L.title[0], L.title[1]);
+      if (typeof vl.title.subtitle === 'string') vl.title.subtitle = lines(vl.title.subtitle, L.sub, 400);
     }
     // the y axis's title runs up the side of the plot: one longer than the plot is tall ran past the figure's top
     // and over the title (in wider type than Helvetica, Arial on Windows, DejaVu on Linux, even at a usual length)
@@ -990,10 +1317,10 @@
         const y = enc && enc.y;
         if (!y || typeof y !== 'object') return;
         const tt = typeof y.title === 'string' ? y.title : (y.axis && typeof y.axis.title === 'string' ? y.axis.title : null);
-        if (!tt || measure(tt, 11.5, 600) <= room) return;
+        if (!tt || measure(tt, L.axisTitle[0], L.axisTitle[1]) <= room) return;
         const words = tt.split(/\s+/), out = [];
         let cur = '';
-        for (const w of words) { const next = cur ? cur + ' ' + w : w; if (cur && measure(next, 11.5, 600) > room) { out.push(cur); cur = w; } else cur = next; }
+        for (const w of words) { const next = cur ? cur + ' ' + w : w; if (cur && measure(next, L.axisTitle[0], L.axisTitle[1]) > room) { out.push(cur); cur = w; } else cur = next; }
         if (cur) out.push(cur);
         if (out.length < 2) return;
         if (typeof y.title === 'string') y.title = out; else y.axis.title = out;
@@ -1008,7 +1335,7 @@
     if (isSimple(spec)) {
       const e = expandSimple(spec, t, width);
       if (e.timeline) return { timeline: e.timeline };
-      return { vl: wrapTitle(e.vl, width) };
+      return { vl: wrapTitle(e.vl, width, t.L, t.font) };
     }
     const s = tame(fixVegaLite(JSON.parse(JSON.stringify(spec))));
     shareCategoryOrder(s);
@@ -1045,7 +1372,7 @@
     }
     if (Array.isArray(s.vconcat)) s.vconcat.forEach((pv) => fitPanel(pv, Math.max(200, width - 80)));
     fitValueLabels(s, width);
-    return { vl: wrapTitle(s, typeof s.width === 'number' ? s.width : width) };
+    return { vl: wrapTitle(s, typeof s.width === 'number' ? s.width : width, t.L, t.font) };
   }
   /** Value labels on bars that don't fit across their bar (three models side by side under each task: "76.1",
    *  "81.6", "82.1" ran into each other) stand upright above it instead; too many even for that, they are left to
@@ -1100,17 +1427,41 @@
       }
     }
   }
+  /** Vega's loader for a chart: it loads nothing and opens nothing. A chart is written by the AI, which text in a
+   *  paper can steer: a data or lookup URL could read this app's own API (/api/...), an image mark could beacon to
+   *  the internet, and an `href` encoding would send a click, with whatever the chart holds in its URL, to any
+   *  site. Data is inline (checkSpec says so), links belong in the answer's text, and pictures may only be data:. */
+  function sealedLoader() {
+    const l = window.vega.loader();
+    l.load = () => Promise.reject(new Error('a chart can’t load data from a URL: put the numbers inline'));
+    l.sanitize = (uri, opt) => (opt && opt.context === 'image' && /^data:image\/(png|jpeg|gif|webp);/i.test(String(uri))
+      ? Promise.resolve({ href: String(uri) })
+      : Promise.reject(new Error('a chart can’t open links or load files')));
+    return l;
+  }
   async function vegaView(spec, t, renderer, width, container) {
     await loadVega();
     let sp = typeof spec === 'string' ? parseJSON(spec, 'chart') : spec;
     const FE = window.RBFigEdit, st = FE ? FE.drawStyle(sp) : null;
-    if (st) { sp = FE.bare(sp); t = FE.theme(t, st); width = FE.chartWidth(st, width || 520); }
+    // the look owns the styling (CHART_LOOKS): what the AI hard-coded comes out, the user's own edits go over it
+    const own = FE ? FE.styleIn(sp) : null;
+    const L = chartLook((st && st.look) || lookNow());
+    if (FE) sp = FE.bare(sp);
+    if (!isSimple(sp)) sp = uniSpec(stripVisual(JSON.parse(JSON.stringify(sp))));
+    t = lookTheme(t, L);
+    const panels = !isSimple(sp) && [sp.hconcat, sp.concat].some((a) => Array.isArray(a) && a.length > 1);
+    // (two columns, or the room there is: shrunk to fit the chat its type fell below a readable size)
+    if (L.width && !(own && own.size)) width = panels || /^(double|full|two|wide)$/i.test(String(sp.size || '')) ? Math.min(L.wide, width || L.wide) : L.width;
+    if (st) { t = FE.theme(t, st); width = FE.chartWidth(st, width || 520); }
     const v = vlFor(sp, t, width || 520);
     if (v.timeline) throw new Error('a timeline is not a Vega chart');
+    if (L.panelLetters) panelLetters(v.vl);
+    v.vl = lookMarks(v.vl, L, t, own);
     if (st) v.vl = FE.restyleVL(v.vl, st, t);
     let vg;
     try {
-      vg = window.vegaLite.compile(v.vl, { config: st ? FE.vegaConfig(chartConfig(t), st, t) : chartConfig(t) }).spec;
+      const cfg = lookConfig(chartConfig(t), L, t);
+      vg = window.vegaLite.compile(v.vl, { config: st ? FE.vegaConfig(cfg, st, t) : cfg }).spec;
     } catch (e) { throw new Error(`Vega-Lite can't read the chart: ${e.message}`); }
     const runtime = window.vega.parse(vg, null, { ast: true });
     // A zoomable chart (an interval bound to its scales) listens to window:mousemove for its drag, and Vega
@@ -1119,7 +1470,7 @@
     // laid the page out a dozen times a move. Those window moves reach the chart only while a press that
     // started on it is held (its drag, the only time it uses them). The View adds its listeners as it's made.
     const view = gateWindowMoves(container, () => new window.vega.View(runtime, { expr: window.vegaInterpreter.expressionInterpreter,
-      renderer: renderer || 'none', ...(container ? { container, hover: true } : {}) }));
+      loader: sealedLoader(), renderer: renderer || 'none', ...(container ? { container, hover: true } : {}) }));
     view.logLevel(window.vega.Error);
     if (container) view.tooltip(tooltipHandler);
     await view.runAsync();
@@ -1334,18 +1685,22 @@
    * plain label, edge labels as plain text on a knockout, emphasis by a heavier line (one muted accent at most), no
    * icons, shadows or tints, equal box widths, compact spacing, variables in italics. Expressive keeps the earlier
    * look. Sizes are px at the diagram's natural size (about 7 to 8 pt when exported at a journal column's width). */
+  // Each look its own anatomy, told apart at a glance: Presentation large medium-weight type, firmer lines, tinted
+  // group bands and one accent; Paper small Arial in black, hairlines, dashed group frames, tight; Minimal grey
+  // hairlines, no fills, thin solid frames, its one accent only on the emphasised step.
   const SCI = {
-    paper: { label: [12, 400], sub: [10.5, 400], edge: [10.5, 400], group: [11, 500], line: 1, emph: 1.9, arrow: 6.5,
-      band: false, accent: false, space: 0.78 },
-    presentation: { label: [13.5, 500], sub: [11.5, 400], edge: [11.5, 400], group: [12, 500], line: 1.25, emph: 2.4,
-      arrow: 8, band: true, accent: true, space: 0.85 },
-    minimal: { label: [12.5, 400], sub: [11, 400], edge: [11, 400], group: [11.5, 500], line: 1, emph: 2, arrow: 7,
-      band: true, accent: false, space: 0.8 },
+    paper: { label: [11.5, 400], sub: [10.5, 400], edge: [10.5, 400], group: [11, 500], line: 0.9, emph: 1.8, arrow: 6,
+      band: false, accent: false, space: 0.72, font: 'Arial, Helvetica, sans-serif', ink: '#000000' },
+    presentation: { label: [15, 500], sub: [12.5, 400], edge: [12.5, 400], group: [13, 500], line: 1.5, emph: 2.6,
+      arrow: 9.5, band: true, accent: true, accentFill: 0.12, space: 1, font: FONT },
+    minimal: { label: [12.5, 400], sub: [11, 400], edge: [11, 400], group: [11.5, 400], line: 0.75, emph: 1.6, arrow: 6,
+      band: false, frame: 'dotted', accent: true, accentFill: 0, space: 0.85, font: FONT, ink: '#4A4E52' },
   };
   const sciOf = (t) => (t && t.sci && SCI[t.sci]) || null;
   /** The anatomy's colours from the theme (light or dark): outline, connectors, band, accent. */
   function sciInk(t) {
-    const line = t.dark ? '#C9CDD0' : '#2B2F33';
+    const S = sciOf(t);
+    const line = t.dark ? '#C9CDD0' : (S && S.ink) || '#2B2F33';
     return { line, soft: t.dark ? '#8A9096' : '#6B7177', band: mix(t.ink, t.card, t.dark ? 0.07 : 0.045),
       frame: mix(t.ink, t.card, t.dark ? 0.35 : 0.4), accent: t.cat[0] };
   }
@@ -1457,8 +1812,8 @@
     const iconW = n._icon ? 26 : 0;
     // narrow (a ring or a loop) and compact (a layered diagram in the narrow chat) keep each node's text narrower
     const compact = narrow === 'compact';
-    const max = shape === 'diamond' ? 130 : compact ? 112 : narrow ? 128 : 176;
     const S = TXT.sci;  // the scientific anatomy: regular weight, tighter padding
+    const max = (shape === 'diamond' ? 130 : compact ? 112 : narrow ? 128 : 176) * (S ? Math.max(1, S.label[0] / 13) : 1);
     const tl = S ? wrap(n._label, max, S.label[0], S.label[1], Math.round(S.label[0] * 1.3)) : wrap(n._label, max, NF, 600, NL);
     const sl = n._sub ? (S ? wrap(n._sub, Math.max(max, tl.width), S.sub[0], S.sub[1], Math.round(S.sub[0] * 1.3)) : wrap(n._sub, Math.max(max, tl.width), SF, 400, SL)) : null;
     const textW = Math.max(tl.width, sl ? sl.width : 0), textH = tl.height + (sl ? sl.height + (S ? 2 : 3) : 0);
@@ -1519,7 +1874,7 @@
     const edges = (d.edges || []).map((e, i) => {
       const edge = { id: 'e' + i, sources: [String(e.from)], targets: [String(e.to)], _e: e };
       if (e.label) {
-        const t = S ? wrap(texLite(e.label), c ? 112 : 150, S.edge[0], S.edge[1], Math.round(S.edge[0] * 1.25)) : wrap(texLite(e.label), c ? 112 : 150, 11, 500, 14);
+        const t = S ? wrap(texLite(e.label), (c ? 112 : 150) * Math.max(1, S.edge[0] / 11), S.edge[0], S.edge[1], Math.round(S.edge[0] * 1.25)) : wrap(texLite(e.label), c ? 112 : 150, 11, 500, 14);
         edge.labels = [{ text: String(e.label), width: t.width + (S ? 6 : 14), height: t.height + (S ? 2 : 6), _t: t }];
       }
       return edge;
@@ -1616,7 +1971,7 @@
     const S = sciOf(t), K = sciInk(t), k = t.lineK || 1;
     const em = !!(n.emphasis || n.style === 'emphasis');
     const stroke = em && S.accent ? K.accent : K.line;
-    const fill = em && S.accent ? mix(K.accent, t.card, t.dark ? 0.12 : 0.06) : n.shape === 'note' ? K.band : t.card;
+    const fill = em && S.accent && S.accentFill !== 0 ? mix(K.accent, t.card, t.dark ? 0.12 : S.accentFill || 0.06) : n.shape === 'note' ? K.band : t.card;
     const sw = ((em ? S.emph : S.line) * k).toFixed(2);
     const r = t.radius != null ? Math.min(t.radius, 3) : 0;
     const cx = x + w / 2, cy = y + h / 2;
@@ -1712,7 +2067,7 @@
         const uc = c._g._userColor && /^#[0-9a-f]{3,8}$/i.test(String(c._g.color)) ? c._g.color : null;
         const bandFill = uc ? mix(uc, t.card, t.dark ? 0.16 : 0.08) : K.band;
         groupsOut.push(S.band ? `<rect x="${c.x}" y="${c.y}" width="${c.width}" height="${c.height}" rx="${r}" fill="${bandFill}"${uc ? ` stroke="${uc}" stroke-width="${S.line}"` : ' stroke="none"'}/>`
-          : `<rect x="${c.x}" y="${c.y}" width="${c.width}" height="${c.height}" rx="${r}" fill="none" stroke="${uc || K.frame}" stroke-width="${S.line}" stroke-dasharray="4 3"/>`);
+          : `<rect x="${c.x}" y="${c.y}" width="${c.width}" height="${c.height}" rx="${r}" fill="none" stroke="${uc || K.frame}" stroke-width="${S.line}" stroke-dasharray="${S.frame === 'dotted' ? '1 2.5' : '4 3'}"/>`);
         const gl = wrap(texLite(c._g.label != null ? c._g.label : c.id), Math.min(Math.max(80, c.width - 24), 240), S.group[0], S.group[1], Math.round(S.group[0] * 1.3));
         // on a knockout of the band (or paper), so a connector entering the group never runs through its name
         titles.push(`<rect x="${(c.x + 6).toFixed(1)}" y="${(c.y + 4).toFixed(1)}" width="${(gl.width + 6).toFixed(1)}" height="${(gl.height + 4).toFixed(1)}" fill="${S.band ? bandFill : t.card}"/>`
@@ -1918,7 +2273,11 @@
     const d = enrich(d0);
     if (t._dopts) Object.assign(d, t._dopts);
     if (t.icons === false) for (const n of d.nodes) n._icon = null;  // no decorative icons (static/looks.js)
-    if (sciOf(t)) { d._sci = t.sci; for (const n of d.nodes) n._icon = null; }  // the scientific anatomy (SCI above)
+    if (sciOf(t)) {  // the scientific anatomy (SCI above), in its look's type unless the user chose one
+      d._sci = t.sci; for (const n of d.nodes) n._icon = null;
+      if (!d._font && sciOf(t).font) d._font = sciOf(t).font;
+      t = { ...t, font: d._font || t.font };
+    }
     room = room || 760;
     if (isCycle(d)) {
       if (d.groups && d.groups.length && !d.legend) d.legend = d.groups.filter((g) => d.nodes.some((n) => String(n.group) === String(g.id))).map((g) => ({ group: g.id }));
@@ -2231,7 +2590,8 @@
   }
   const say = (msg, kind = 'ok') => { const rb = window.__rb; if (rb && rb.toast) rb.toast(msg, kind); };
   /** a saved chart's width: a paper's column ("size": "single" or "double"), else a comfortable figure width */
-  const printWidth = (spec) => PRINT[String((spec && spec.size) || '').toLowerCase()] || 640;
+  // (no size given: the width it has on screen, so the file is the figure that was shown, ticks and wrapping alike)
+  const printWidth = (spec) => PRINT[String((spec && spec.size) || '').toLowerCase()] || roomWidth();
   async function pngBlob(make) {
     for (const scale of [3, 2, 1]) { const b = await make(scale); if (b) return b; }
     return null;

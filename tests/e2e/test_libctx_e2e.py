@@ -128,42 +128,137 @@ def _wait(page, expr, timeout=30000):
     return False
 
 
+@pytest.mark.parametrize("scope", ["general", "library"])
 @pytest.mark.parametrize("engine", ENGINES)
-def test_the_ais_read_request_is_followed_up_once_and_hidden(srv, engine):
-    ask = "Explain the apparatus.\n\n[[read: Khakoo 1996 p. 2]]"
+def test_the_ais_read_request_is_a_round_of_the_same_answer_never_a_message_of_yours(srv, engine, scope):
+    """The AI asks to read a page; the app reads it and asks again, with the same question. Before, that follow-up
+    was a question of yours ("Here is what you asked to read: ..."): shown, saved, sent back as history and listed
+    in Past chats. Now: one question, one answer, a small "Read page 2 of Khakoo" note, no marker anywhere, live and
+    after a reload; the saved chat and the next question's history hold no such turn. Library chats go through the
+    live session (app/chat_session.py), whose round is a turn of the same conversation."""
+    ask = "Let me read the apparatus first.\n\n[[read: Khakoo 1996 p. 2]]"
+    final = "They used a crossed-beam spectrometer with 30 meV resolution."
     fake = base64.urlsafe_b64encode(ask.encode()).decode().rstrip("=")
+    fake2 = base64.urlsafe_b64encode(final.encode()).decode().rstrip("=")
+    question = f"How did they measure it ({scope})? FAKE-ANSWER:{fake} FAKE-READ-ANSWER:{fake2}"
+    url = "/api/general/stream" if scope == "general" else "/api/chat/stream"
     with sync_playwright() as pw:
         try:
             b = getattr(pw, engine).launch()
         except Exception as e:  # noqa: BLE001
             pytest.skip(f"no {engine} for Playwright: {str(e).splitlines()[0]}")
         page = b.new_context(viewport={"width": 1400, "height": 900}, service_workers="block").new_page()
+        page.add_init_script("localStorage.setItem('rb.chatMode', JSON.stringify('quick'))")
         errors, bodies = [], []
         page.on("pageerror", lambda e: errors.append(str(e)))
-        page.on("request", lambda r: bodies.append(r.post_data) if r.url.endswith("/api/general/stream") else None)
+        page.on("request", lambda r: bodies.append(r.post_data) if r.url.endswith(url) else None)
+
+        def open_chat():
+            page.goto(srv.base + "/")
+            assert _wait(page, "!!(window.__rb && window.__rb.S)")
+            page.locator("#btn-chat").click()
+            page.evaluate(f"document.querySelector('.chat-modes button[data-mode={scope}]').click()")
+            assert _wait(page, f"!!document.querySelector('.chat-modes button[data-mode={scope}].on')", 10000)
+
+        def state():
+            return page.evaluate("""() => ({ chat: window.__rb.S.chat.map((m) => ({ role: m.role, content: m.content,
+                notes: m.notes || [] })), users: document.querySelectorAll('#chat-log .msg.user').length,
+                notes: [...document.querySelectorAll('#chat-log .msg-note')].map((n) => n.textContent),
+                shown: document.querySelector('#chat-log').innerText })""")
+
+        open_chat()
+        # a new conversation, as you'd start one: New chat (the one an earlier test left is put away in Past chats,
+        # and doesn't come back if it was still loading; see the test below)
+        page.locator("#btn-chat-clear").click()
+        assert _wait(page, "window.__rb.S.chat.length === 0", 10000)
+        page.locator("#chat-input").fill(question)
+        page.locator("#chat-input").press("Enter")
+        # the answer, its round with the page, done: still one question and one answer
+        assert _wait(page, """(() => { const m = window.__rb.S.chat; return !window.__rb.S.chatBusy && m.length === 2
+                                 && m[1].content && m[1].content.includes('crossed-beam spectrometer'); })()""", 40000), \
+            page.evaluate("window.__rb.S.chat.map((m) => m.role + ': ' + (m.content || '').slice(0, 80))")
+        page.wait_for_timeout(1500)  # nothing more goes out on its own
+        live = state()
+        sent = [json.loads(x) for x in bodies if x]
+        # after a reload: the conversation as it was saved
+        open_chat()
+        assert _wait(page, "window.__rb.S.chat.length === 2", 15000), page.evaluate("window.__rb.S.chat.length")
+        again = state()
+        # the next question: its history has your question and the answer, with what was read as context
+        page.locator("#chat-input").fill("FAKE-ANSWER:" + base64.urlsafe_b64encode(b"Fine.").decode().rstrip("=") + " thanks")
+        page.locator("#chat-input").press("Enter")
+        assert _wait(page, "!window.__rb.S.chatBusy && window.__rb.S.chat.length === 4 && window.__rb.S.chat[3].content === 'Fine.'", 30000)
+        nxt = json.loads(bodies[-1])
+        threads = requests.get(srv.base + "/api/chats", timeout=10).json()
+        b.close()
+    key = "general" if scope == "general" else "library"
+    saved = requests.get(srv.base + f"/api/chats/{key}", timeout=10).json()["messages"]
+    for st in (live, again):
+        assert [m["role"] for m in st["chat"]] == ["user", "assistant"]
+        assert st["users"] == 1  # only your question
+        assert "Here is what you asked" not in st["shown"] and "[[read:" not in st["shown"] and "[[show:" not in st["shown"]
+        assert st["chat"][1]["content"] == final
+        assert len(st["notes"]) == 1 and st["notes"][0].startswith("Read page 2 of Khakoo"), st["notes"]
+    # what went out: the question, then its round (the same question, the history before it, the page)
+    assert len(sent) == 2 and "reads" not in sent[0]
+    assert sent[1]["question"] == question and sent[1]["history"] == sent[0]["history"]
+    assert sent[1]["reads"][0]["paper"] == srv.eels and sent[1]["reads"][0]["page"] == 2
+    assert [m["role"] for m in nxt["history"][-2:]] == ["user", "assistant"]
+    assert not [m for m in nxt["history"] if m["role"] == "user" and "what you asked" in m["content"].lower()]
+    assert nxt["history"][-1]["content"].startswith("[Read page 2 of Khakoo")
+    # saved: your two questions, two answers, the note kept, no marker, no follow-up turn
+    assert [m["role"] for m in saved] == ["user", "assistant", "user", "assistant"]
+    assert saved[1]["notes"] == live["notes"] and "[[read:" not in json.dumps(saved)
+    assert not [t for t in threads if "what you asked" in (t.get("first") or "").lower()]
+    # WebKit reports a request the reload cut short (the ui-state save) as an error: not this feature's
+    errors = [x for x in errors if "access control checks" not in x]
+    assert not errors, errors
+
+
+@pytest.mark.parametrize("engine", ENGINES)
+def test_new_chat_while_the_remembered_one_is_still_loading_stays_new(srv, engine):
+    """Opening the chat loads the remembered conversation (restoreChat). New chat pressed before it arrived put it
+    away, then it arrived and came back (and was saved again), so the next question went on with the old history:
+    what a slow machine (or a busy test run) showed as extra messages above the answer. Held here until after
+    New chat, so the order is certain."""
+    old = [{"role": "user", "content": "Old question"}, {"role": "assistant", "content": "Old answer."}]
+    r = requests.put(srv.base + "/api/chats/general", json={"messages": old, "title": "General"}, timeout=10)
+    assert r.ok, r.text
+    held = []
+    with sync_playwright() as pw:
+        try:
+            b = getattr(pw, engine).launch()
+        except Exception as e:  # noqa: BLE001
+            pytest.skip(f"no {engine} for Playwright: {str(e).splitlines()[0]}")
+        page = b.new_context(viewport={"width": 1400, "height": 900}, service_workers="block").new_page()
+        page.add_init_script("localStorage.setItem('rb.chatMode', JSON.stringify('quick'))")
+        errors = []
+        page.on("pageerror", lambda e: errors.append(str(e)))
+
+        def hold(route):
+            if route.request.method == "GET":
+                held.append((route, route.fetch()))  # read now (the old conversation), answered after New chat
+            else:
+                route.continue_()
+        page.route("**/api/chats/general", hold)
         page.goto(srv.base + "/")
         assert _wait(page, "!!(window.__rb && window.__rb.S)")
         page.locator("#btn-chat").click()
-        page.evaluate("RB.commands.run('chat.general')")
+        page.evaluate("document.querySelector('.chat-modes button[data-mode=general]').click()")
         assert _wait(page, "!!document.querySelector('.chat-modes button[data-mode=general].on')", 10000)
-        page.evaluate("() => { window.__rb.S.chat = []; window.__rb.renderChat(); }")
-        page.locator("#chat-input").fill(f"How did they measure it? FAKE-ANSWER:{fake}")
-        page.locator("#chat-input").press("Enter")
-        # the answer, then the follow-up with the page, then its answer: two questions, two answers
-        assert _wait(page, """(() => { const m = window.__rb.S.chat; return m.length >= 4 && !window.__rb.S.chatBusy
-                                 && m[m.length - 1].role === 'assistant' && !m[m.length - 1].pending; })()""", 40000), \
-            page.evaluate("window.__rb.S.chat.map((m) => m.role + ': ' + (m.content || '').slice(0, 80))")
-        msgs = page.evaluate("window.__rb.S.chat.map((m) => ({ role: m.role, content: m.content }))")
-        page.wait_for_timeout(1500)  # nothing more goes out on its own
-        n_after = page.evaluate("window.__rb.S.chat.length")
+        for _ in range(100):
+            if held:
+                break
+            page.wait_for_timeout(50)
+        assert held, "the remembered conversation was never asked for"
+        page.locator("#btn-chat-clear").click()
+        page.wait_for_timeout(300)
+        for route, resp in held:
+            route.fulfill(response=resp)
+        page.wait_for_timeout(1500)
+        chat = page.evaluate("window.__rb.S.chat.map((m) => m.content)")
         shown = page.locator("#chat-log").inner_text()
         b.close()
-    assert "[[read:" not in msgs[1]["content"] and "Explain the apparatus." in msgs[1]["content"]
-    assert msgs[2]["role"] == "user" and msgs[2]["content"].startswith("Here is what you asked to read:")
-    assert "p. 2" in msgs[2]["content"]
-    assert "[[read:" not in shown
-    sent = [json.loads(x) for x in bodies if x]
-    assert len(sent) == 2 and "reads" not in sent[0]
-    assert sent[1]["reads"][0]["paper"] == srv.eels and sent[1]["reads"][0]["page"] == 2
-    assert n_after == 4  # asked again once: the follow-up's own [[read:]] isn't followed again
+    assert chat == [] and "Old question" not in shown, chat
+    assert requests.get(srv.base + "/api/chats/general", timeout=10).json()["messages"] == []
     assert not errors, errors

@@ -27,13 +27,13 @@
   const IDS = ['presentation', 'paper', 'minimal', 'expressive'];
   const DEFAULT = 'presentation';
   const LOOKS = {
-    presentation: { name: 'Presentation', about: 'Clean and professional: restrained colour, flat shapes, no decoration',
+    presentation: { name: 'Presentation', about: 'For a talk: large type, a bold key line, a few strong colours',
       fig: { flat: true, icons: false, radius: 2, emph: 'quiet', anatomy: 'presentation' } },
-    paper: { name: 'Paper', about: 'Journal-like: white, thin rules, colour-blind-safe colours, serif text',
+    paper: { name: 'Paper', about: 'Journal figure: column width, small type, ticks out, thin lines',
       fig: { flat: true, icons: false, radius: 0, emph: 'quiet', palette: 'print', grid: 'none', frame: 'L', fillMode: 'outline', anatomy: 'paper' } },
-    minimal: { name: 'Minimal', about: 'Greyscale with one accent colour',
-      fig: { flat: true, icons: false, radius: 0, emph: 'quiet', palette: 'accent', ramp: 'greys', grid: 'none', frame: 'L', fillMode: 'outline', anatomy: 'minimal' } },
-    expressive: { name: 'Expressive', about: 'Livelier: tinted cards, soft shadows, icons and gradient washes', fig: {} },
+    minimal: { name: 'Minimal', about: 'Greyscale and one accent, no chrome',
+      fig: { flat: true, icons: false, radius: 0, emph: 'quiet', palette: 'accent', ramp: 'greys', grid: 'none', fillMode: 'outline', anatomy: 'minimal' } },
+    expressive: { name: 'Expressive', about: 'Bold colour, heavy type, gradients and rounded shapes', fig: {} },
   };
   const valid = (x) => (IDS.includes(x) ? x : null);
   const say = (msg, kind = 'ok') => { const rb = window.__rb; if (rb && rb.toast) rb.toast(msg, kind); };
@@ -61,7 +61,7 @@
 
   // ------------------------------------------------------------------ a creation's own look, kept in its block
   const FE = () => window.RBFigEdit || null;
-  const FIGS = new Set(['chart', 'diagram', 'mermaid']);
+  const FIGS = new Set(['chart', 'diagram', 'mermaid', 'svg']);
   const PAGE_NOTE = /<!--\s*rbStyle\s+(\{[\s\S]*?\})\s*-->/;
   const parse = (s) => { try { return JSON.parse(s); } catch { return null; } };
   const isObj = (x) => x && typeof x === 'object' && !Array.isArray(x);
@@ -182,7 +182,7 @@
   }
 
   // ------------------------------------------------------------------ redrawing in place
-  const RESTYLABLE = new Set(['chart', 'diagram', 'mermaid', 'page', 'slides']);
+  const RESTYLABLE = new Set(['chart', 'diagram', 'mermaid', 'svg', 'page', 'slides']);
   /** Keep a creation's new text in the answer (static/app.js on rb:block-repaired) and draw it again in place. */
   function replaceBlock(box, lang, src, next) {
     if (next === src) return;
