@@ -315,6 +315,7 @@
     ]],
     ['Finding and recalling', [
       ['Search', 'Highlights matches on the graph. Enter opens the first; ↓ and ↑ step through the rest.', ['nav.search', 'nav.nextResult']],
+      ['Find in a chat, note or paper', 'With the chat open, finds words in the conversation: your questions and the answers, with their tables, code and math (as shown, or as LaTeX). In a note it searches the note, and in the PDF viewer every page of the paper and the side panel. Enter and Shift+Enter step through the matches, Esc closes. With nothing open it goes to Search.', ['find.open', 'find.next', 'find.prev']],
       ['Ask: Library', 'The agent answers from your papers and notes and cites the pages it used. Switch Quick to Research for harder questions.', ['library.ask']],
       ['Ask: Regions', 'Pick one or more regions: the agent reads every paper in them and the passages that best match. Also Ask about this region in the Regions drawer.', ['chat.aboutTopics']],
       ['Ask: General', 'Ask anything, without your library. Attach… adds papers, notes, questions or regions for it to read. Nothing of yours goes along unless you attach it.', ['chat.general']],
