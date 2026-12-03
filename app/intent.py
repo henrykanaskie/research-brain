@@ -396,3 +396,29 @@ def style(question: str) -> dict | None:
     professional", "paper style from now on"): the page restyles it, no AI (app/looks.py request)."""
     from . import looks
     return looks.request(question)
+
+
+# ---------------------------------------------------------------- rules on demand
+# The figure, chart, diagram, page and slide rules (app/formats.py, server CHAT_EXTRAS) are about 13 thousand
+# characters, sent with every question: most of the instructions for a plain question were about drawing. They go
+# only with a turn that makes something: the Make picker, a request in words ("draw", "chart", "table", "slides"),
+# or a follow-up on a figure the last answer drew ("the horizontal version of the diagram").
+# Words that name a made thing. Not "make", "build" or "figure" alone: "make it faster", "figure out the K matrix"
+# and "build a CRM" are questions, and a request to make a figure names the figure too.
+MAKING = re.compile(r"\b(draw(?:n|ing)?|redraw|charts?|plot(?:ted|s)?|graphs?|diagrams?|flow ?charts?|"
+                    r"figures?(?! out\b)|tables?|tabulate|slides?|deck|svg|mermaid|visuali[sz](?:e|ation)|"
+                    r"illustrat(?:e|ion)|sketch|schematic|infographic|interactive page|simulation)\b", re.I)
+FIGURE_BLOCK = re.compile(r"```[ \t]*(chart|diagram|mermaid|svg|slides|page|python|vega(?:-lite)?)\b", re.I)
+
+
+def wants_formats(question: str, make: str | None = None, history: list[dict] | None = None) -> bool:
+    """True when this turn makes something, so the chat gets the rules for drawing and making it."""
+    if make_kind(make) or slides_asked(question or ""):
+        return True
+    q = " ".join(str(question or "").split())
+    if NEG.search(q) and not MAKING.search(NEG.sub(" ", q)):
+        return False  # "no diagram, just explain"
+    if MAKING.search(q) or detect(q):
+        return True
+    last = next((h for h in reversed(history or []) if isinstance(h, dict) and h.get("role") == "assistant"), None)
+    return bool(last and FIGURE_BLOCK.search(str(last.get("content") or "")) and REFERS_BACK.search(q))

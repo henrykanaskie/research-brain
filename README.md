@@ -795,3 +795,30 @@ runs everything when the test machinery changes or a file isn't in the map. `--l
 Tests that measure speed (marked `timing`) run alone after the parallel ones. CI runs the selection on branch
 pushes and everything on main, on releases and every Monday, when it also rebuilds the map
 (`python scripts/build_impact_map.py`).
+
+## Answer quality evaluation (for contributors)
+
+`scripts/eval_quality.py` checks that answers through research brain are at least as good as asking the same model
+directly. It takes real questions from your chats and has three arms answer each one: **A** plain Claude (the same
+CLI and model, Claude Code's own behaviour, with the paper's text pasted in for a library question), **B** research
+brain as it is (a server started from a `git archive` of HEAD), and **C** research brain with your change. A separate
+Claude call judges each pair blind, in both orders, on correctness, depth, use of the paper and helpfulness, and
+`report` prints win, tie and loss rates per category (general, paper, make, follow-up) with the tokens and time each
+arm used.
+
+```
+python scripts/eval_quality.py prepare --out ~/rb-eval              # copies your library (read only) and chats
+python scripts/eval_quality.py check   --out ~/rb-eval --questions ~/rb-eval/questions.json
+python scripts/eval_quality.py answer  --out ~/rb-eval --arm A
+python scripts/eval_quality.py answer  --out ~/rb-eval --arm B --code ~/rb-eval/baseline --port 8791
+python scripts/eval_quality.py answer  --out ~/rb-eval --arm C --code . --port 8792
+python scripts/eval_quality.py judge   --out ~/rb-eval --pair B:A --pair C:A --pair C:B
+python scripts/eval_quality.py report  --out ~/rb-eval --rationales
+```
+
+It never touches your real library: servers run on the copy, on a port other than 8765, with nothing in the
+background calling the AI. Private notes, chats that quote them and private papers never go to any arm. It uses
+your real Claude plan, so it stops before a call once the 5-hour window passes `--stop-at` (default 95%) or the
+evaluation has used `--budget` of it (default 15%; the meter counts everything on the plan, other sessions too).
+Keep the output folder outside the repository: it holds your questions and answers. The script's docstring
+describes `questions.json`.

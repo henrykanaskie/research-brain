@@ -241,6 +241,11 @@ class LiveSession(_Base):
         cli_model = model_of(model)
         if cli_model:
             cmd += ["--model", cli_model]
+        try:  # a chat: the answer depth the user chose (app/budget.py), as a stateless chat answer gets it
+            from . import budget
+            cmd += claude_cli.effort_flags(budget.answer_effort())
+        except Exception:  # noqa: BLE001
+            pass
         if system:
             cmd += ["--system-prompt", system]
         from . import procs

@@ -138,12 +138,21 @@ def _fake(instruction: str, context: str) -> str:
             "$$\\nabla \\cdot \\mathbf{E} = \\frac{\\rho}{\\varepsilon_0}$$")
 
 
-def ask(instruction: str, context: str = "", system: str = "", model: str | None = None) -> str:
+def ask(instruction: str, context: str = "", system: str = "", model: str | None = None,
+        effort: str | None = None) -> str:
     """Run one Claude call and return its text. Raises ClaudeError with a readable message.
     Collects ask_stream(), so it gets the same safety flags and the same init-event tool guard."""
     if os.environ.get("RB_FAKE_CLAUDE"):
         return _fake(instruction, context)
-    return "".join(ask_stream(instruction, context, system, model=model)).strip()
+    return "".join(ask_stream(instruction, context, system, model=model, effort=effort)).strip()
+
+
+EFFORTS = ("low", "medium", "high", "xhigh", "max")
+
+
+def effort_flags(effort: str | None) -> list[str]:
+    """["--effort", level] for a level the CLI knows (`claude --help`), else nothing (the CLI's default)."""
+    return ["--effort", effort] if effort in EFFORTS else []
 
 
 def _error(last_err: str) -> ClaudeError:
@@ -293,11 +302,12 @@ def parse_stream_line(line: str, state: dict) -> str:
 
 
 def ask_stream(instruction: str, context: str = "", system: str = "", heartbeat: float | None = None,
-               model: str | None = None, tools: list[str] | None = None):
+               model: str | None = None, tools: list[str] | None = None, effort: str | None = None):
     """Like ask(), but yields the answer's text as it arrives. Same safety flags (no tools, no MCP,
     no saved session, empty working directory), same timeout and error messages (raises ClaudeError).
     With `heartbeat`, yields "" whenever no text has arrived for that many seconds (lets an HTTP stream
-    send keep-alives). If an older CLI rejects the extra flags, retries with only `--tools ""`;
+    send keep-alives). `effort`: the CLI's --effort for this answer (a chat answer: app/budget.py answer_effort).
+    If an older CLI rejects the extra flags, retries with only `--tools ""`;
     it never falls back to a call with tools enabled, and the init-event guard (no tools at all) applies
     to both command lines."""
     global _stream_strict_ok
@@ -316,7 +326,7 @@ def ask_stream(instruction: str, context: str = "", system: str = "", heartbeat:
         cmd = base + ["--include-partial-messages", "--tools", ",".join(allowed), "--allowedTools", *allowed,
                       "--disallowedTools", "mcp__*", *DYNAMIC_DENY, "--strict-mcp-config", *NO_DYNAMIC,
                       "--permission-mode", "dontAsk", "--no-session-persistence", "--disable-slash-commands",
-                      "--setting-sources", ""] + (["--system-prompt", system] if system else [])
+                      "--setting-sources", ""] + effort_flags(effort) + (["--system-prompt", system] if system else [])
         state: dict = {"allowed": frozenset(allowed)}
         got_text = False
         with _sema:
@@ -332,6 +342,7 @@ def ask_stream(instruction: str, context: str = "", system: str = "", heartbeat:
     strict = ["--include-partial-messages", "--tools", "", "--disallowedTools", "mcp__*", *DYNAMIC_DENY,
               "--strict-mcp-config", *NO_DYNAMIC, "--permission-mode", "dontAsk", "--no-session-persistence",
               "--disable-slash-commands", "--setting-sources", ""]  # no skills, settings, hooks or CLAUDE.md
+    strict += effort_flags(effort)  # (the fallback for an older CLI goes without it, at the CLI's default)
     if system:
         strict += ["--system-prompt", system]
     minimal = base + ["--tools", ""]
@@ -360,7 +371,8 @@ def ask_stream(instruction: str, context: str = "", system: str = "", heartbeat:
             raise _error(last_err)
 
 
-def ask_images(instruction: str, images: list[tuple[str, str]], system: str = "", model: str | None = None) -> str:
+def ask_images(instruction: str, images: list[tuple[str, str]], system: str = "", model: str | None = None,
+               effort: str | None = None) -> str:
     """One call with images ([(media type, base64)]) and text in a single user message, sent as stream-json on
     stdin. The same lockdown as ask_stream (no tools, no MCP, no settings, no session, empty folder) and the
     same init-event tool guard; there is no fallback command line, so an older CLI just fails."""
@@ -376,6 +388,7 @@ def ask_images(instruction: str, images: list[tuple[str, str]], system: str = ""
            "--setting-sources", ""]
     if model or MODEL:
         cmd += ["--model", model or MODEL]
+    cmd += effort_flags(effort)
     if system:
         cmd += ["--system-prompt", system]
     content = [{"type": "image", "source": {"type": "base64", "media_type": mt, "data": data}} for mt, data in images]
@@ -393,7 +406,7 @@ def ask_images(instruction: str, images: list[tuple[str, str]], system: str = ""
 
 
 def ask_images_stream(instruction: str, images: list[tuple[str, str]], system: str = "", model: str | None = None,
-                      heartbeat: float | None = None, tools: list[str] | None = None):
+                      heartbeat: float | None = None, tools: list[str] | None = None, effort: str | None = None):
     """ask_images(), streamed: yields the answer's text as it arrives ("" every `heartbeat` seconds of silence).
     The same lockdown and init-event guard; images ([(media type, base64)]) and the text go as one user message
     on stdin (stream-json). Used by the chat when you attach images. With `tools` (web search in General chats),
@@ -421,6 +434,7 @@ def ask_images_stream(instruction: str, images: list[tuple[str, str]], system: s
            "--setting-sources", ""]
     if model or MODEL:
         cmd += ["--model", model or MODEL]
+    cmd += effort_flags(effort)
     if system:
         cmd += ["--system-prompt", system]
     content = [{"type": "image", "source": {"type": "base64", "media_type": mt, "data": data}} for mt, data in images]

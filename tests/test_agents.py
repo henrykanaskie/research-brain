@@ -612,7 +612,7 @@ def test_budget_levels_history_trim_light_model_and_usage(data_dir):
     with budget.small_job():
         assert budget.small_model("claude") == ""
     assert budget.level() == "balanced"
-    assert budget.get("paper_full_chars") == 24_000
+    assert budget.get("paper_full_chars") == 80_000
     budget.save("light")
     assert budget.level() == "light" and budget.get("paper_full_chars") == 12_000
     hist = [{"role": "user" if i % 2 == 0 else "assistant", "content": f"start{i} " + "word " * 3000 + f"end{i}"} for i in range(30)]
@@ -672,7 +672,7 @@ def test_paper_chat_and_critique_respect_the_level(server):
         c.put("/api/agents/active", json={"id": "fake"})
         p = c.post("/api/notes", json={"type": "paper", "title": "Journal length paper",
                                        "summary": "Transport is anomalous near the exit."}).json()
-        text = "\n".join(f"[[page {i}]]\n" + PARA * 20 for i in range(1, 13))  # ~45k characters
+        text = "\n".join(f"[[page {i}]]\n" + PARA * 20 for i in range(1, 31))  # ~110k characters
         srv.store.text_path(p["id"]).write_text(text, encoding="utf-8")
         q = {"question": "What drives transport?", "history": [], "paper": p["id"]}
         # balanced: too long to send whole, so passages

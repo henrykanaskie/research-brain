@@ -29,7 +29,10 @@ CHARS_PER_TOKEN = 4
 
 #                           light    balanced  thorough
 TABLE: dict[str, tuple[int, int, int]] = {
-    "paper_full_chars":     (12_000, 24_000,  48_000),   # paper chat: send the whole paper up to this size
+    # paper chat, and a chat about one paper it names: the whole paper up to this size. A typical journal paper is
+    # 40 to 80 thousand characters; answering from a dozen passages of it lost to the same model given the whole PDF
+    # (scripts/eval_quality.py), so balanced sends a typical paper whole.
+    "paper_full_chars":     (12_000, 80_000,  160_000),
     "paper_passages":       (8,      12,      18),       # ...else this many of its best passages
     "related_papers":       (2,      3,       4),        # "also use similar papers"
     "chat_passages":        (8,      12,      12),       # library chat
@@ -67,6 +70,22 @@ def level() -> str:
 
 def get(name: str) -> int:
     return TABLE[name][LEVELS.index(level())]
+
+
+# Answer depth (Library settings, AI usage): how hard the AI thinks about a chat answer. Standard is Claude Code's
+# usual effort ("high"); Thorough thinks longer ("xhigh"). Research's faster model stays the user's explicit choice.
+DEPTHS = {"standard": "high", "thorough": "xhigh"}
+DEFAULT_DEPTH = "standard"
+
+
+def answer_depth() -> str:
+    d = str(_settings().get("answer_depth") or DEFAULT_DEPTH)
+    return d if d in DEPTHS else DEFAULT_DEPTH
+
+
+def answer_effort() -> str:
+    """The CLI effort level for a chat answer at the chosen depth."""
+    return DEPTHS[answer_depth()]
 
 
 def light_model_on() -> bool:
@@ -145,12 +164,17 @@ def tokens(chars: int) -> int:
 
 def settings_out() -> dict:
     return {"level": level(), "levels": list(LEVELS), "light_model_small_jobs": light_model_on(),
+            "answer_depth": answer_depth(), "answer_depths": list(DEPTHS),
             "light_models": LIGHT_MODELS, "table": {k: dict(zip(LEVELS, v)) for k, v in TABLE.items()}}
 
 
-def save(level_: str | None = None, light_model: bool | None = None) -> dict:
+def save(level_: str | None = None, light_model: bool | None = None, depth: str | None = None) -> dict:
     from . import paths
     upd: dict = {}
+    if depth is not None:
+        if depth not in DEPTHS:
+            raise ValueError(f"Answer depth must be one of {', '.join(DEPTHS)}")
+        upd["answer_depth"] = depth
     if level_ is not None:
         if level_ not in LEVELS:
             raise ValueError(f"AI usage must be one of {', '.join(LEVELS)}")
