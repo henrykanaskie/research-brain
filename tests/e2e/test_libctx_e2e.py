@@ -94,14 +94,14 @@ def test_the_general_chat_knows_the_library_and_reads_a_named_paper(srv):
             {"role": "assistant", "content": "Happy to help."}]
     d = _general(srv, "FAKE-HEADINGS ok, focus on the crossed beams EELS in the differential cross sections paper", hist)
     heads = d["answer"].split("Catalog")[0]
-    assert f"[[{srv.eels}]] p." in heads, heads
+    assert f"[[{srv.eels}]]" in heads, heads  # its text comes along (whole, or as its pages)
     assert srv.opt not in heads
     assert [s["id"] for s in d["sources"]][0] == srv.eels
     # "but you have the pdf": names nothing, so the paper named just before is still the one
     hist += [{"role": "user", "content": "ok, focus on the crossed beams EELS in the differential cross sections paper"},
              {"role": "assistant", "content": "Sure."}]
     d = _general(srv, "FAKE-HEADINGS but you do have the text, you have the pdf", hist)
-    assert f"[[{srv.eels}]] p." in d["answer"].split("Catalog")[0]
+    assert f"[[{srv.eels}]]" in d["answer"].split("Catalog")[0]
     # by author: "Chiu's"
     d = _general(srv, "FAKE-HEADINGS what does Chiu's method count?")
     assert f"[[{srv.opt}]]" in d["answer"].split("Catalog")[0]
