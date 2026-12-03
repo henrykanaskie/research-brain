@@ -1,6 +1,6 @@
-"""AI usage from the top bar: after a chat answer, the meter button opens a popover with today's input (what you
-typed: the question's size, not the papers sent with it), context (what research brain added) and output (what the
-AI wrote), the 7-day chart in three parts with its key, and a way to Settings, which shows the same three; Esc closes it.
+"""AI usage from the top bar: after a chat answer, the meter button opens a popover with two numbers for today,
+output (what the AI wrote, the big one) and input (what you typed: the question's size, not the papers sent with it),
+the 7-day chart in those two parts with its key, and a way to Settings, which shows the same two; Esc closes it.
 
 Run:  python -m pytest -q tests/e2e/test_usage_e2e.py
 """
@@ -42,19 +42,20 @@ def test_usage_popover_shows_input_and_output(ctx, server):
     pop = page.locator("#usage-pop")
     expect(pop).to_be_visible()
     expect(pop.locator(".up-stat").first).not_to_contain_text("Loading")
+    expect(pop.locator(".up-stat")).to_have_count(2)  # two numbers: output first and largest, then input
+    expect(pop.locator(".up-stat").first).to_have_class("up-stat rcv main")
     typed = pop.locator(".up-stat", has_text="input").locator(".up-n")
-    ctxt = pop.locator(".up-stat", has_text="context").locator(".up-n")
-    got = pop.locator(".up-stat", has_text="output").locator(".up-n")
+    got = pop.locator(".up-stat.main", has_text="output").locator(".up-n")
     expect(typed).to_have_text(str(u["today"]["typed"]))
     assert "what you typed" in pop.locator(".up-stat", has_text="input").get_attribute("title")
-    assert "research brain added" in pop.locator(".up-stat", has_text="context").get_attribute("title")
-    expect(ctxt).not_to_have_text("0")
     expect(got).not_to_have_text("0")
+    big = got.evaluate("e => parseFloat(getComputedStyle(e).fontSize)")
+    small = typed.evaluate("e => parseFloat(getComputedStyle(e).fontSize)")
+    assert big > small, (big, small)
     expect(pop.locator(".up-col")).to_have_count(7)
     expect(pop.locator(".up-bar.rcv").first).to_be_visible()
-    expect(pop.locator(".up-bar.ctx").first).to_be_visible()
-    expect(pop.locator(".up-key")).to_have_text("InputContextOutput")
-    expect(pop.locator(".up-sum")).to_contain_text("context")
+    expect(pop.locator(".up-key")).to_have_text("OutputInput")
+    expect(pop.locator(".up-sum")).not_to_contain_text("context")
     expect(pop.get_by_role("button", name="Change in Settings")).to_be_visible()
     page.keyboard.press("Escape")
     expect(pop).to_be_hidden()
@@ -65,8 +66,6 @@ def test_usage_popover_shows_input_and_output(ctx, server):
     expect(pop).to_be_hidden()
     expect(page.locator("#ls-ai-usage")).to_be_visible()
     expect(page.locator(".ls-usage-sum")).to_contain_text("output")
-    expect(page.locator(".ls-usage-sum")).to_contain_text("context")
-    expect(page.locator(".ls-usage-key")).to_contain_text("Input (what you typed)")
-    expect(page.locator(".ls-usage-key")).to_contain_text("Context (what research brain added)")
-    expect(page.locator(".ls-usage-key")).to_contain_text("Output (what the AI wrote)")
-    expect(page.locator(".ls-usage .bar.ctx").first).to_be_attached()
+    expect(page.locator(".ls-usage-sum")).not_to_contain_text("context")
+    expect(page.locator(".ls-usage-key")).to_have_text("Output (what the AI wrote)  Input (what you typed)")
+    expect(page.locator(".ls-usage .bar.rcv").first).to_be_attached()

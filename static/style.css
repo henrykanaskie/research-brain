@@ -1536,15 +1536,16 @@ html.win-inactive .win-caption button:not(:hover) { opacity: .45; }
 .usage-pop .up-title { font: italic 500 16px var(--display); }
 .usage-pop .up-x { width: 28px; height: 28px; font-size: 18px; }
 .usage-pop .up-sec { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 10px 0 6px; font-size: 11px; letter-spacing: .04em; text-transform: uppercase; color: var(--ink-3); }
-.usage-pop .up-stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
+.usage-pop .up-stats { display: grid; grid-template-columns: 2fr 1fr; gap: 6px; }
 .usage-pop .up-stat { display: flex; flex-direction: column; padding: 6px 8px; border-radius: 6px; background: color-mix(in srgb, var(--ink) 5%, transparent); min-width: 0; }
 .usage-pop .up-n { font-size: 16px; font-weight: 600; font-variant-numeric: tabular-nums; }
 .usage-pop .up-stat.rcv .up-n { color: var(--machine); }
+.usage-pop .up-stat.main .up-n { font-size: 24px; line-height: 1.15; }
+.usage-pop .up-stat:not(.main) { justify-content: flex-end; }
 .usage-pop .up-l { font-size: 11px; color: var(--ink-2); }
 .usage-pop .up-key { text-transform: none; letter-spacing: 0; font-size: 11.5px; color: var(--ink-2); display: inline-flex; align-items: center; gap: 4px; }
 .usage-pop .up-key .k { width: 9px; height: 9px; border-radius: 2px; background: var(--ink); margin-left: 6px; }
 .usage-pop .up-key .k.rcv { background: var(--machine); }
-.usage-pop .up-key .k.ctx { background: color-mix(in srgb, var(--ink) 38%, var(--sheet)); }
 .usage-pop .up-chart { display: grid; grid-template-columns: repeat(7, 1fr); gap: 6px; height: 84px; }
 .usage-pop .up-col { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
 .usage-pop .up-track { flex: 1; display: flex; align-items: flex-end; }
@@ -1552,7 +1553,6 @@ html.win-inactive .win-caption button:not(:hover) { opacity: .45; }
 .usage-pop .up-stack.zero { background: var(--rule); }
 .usage-pop .up-bar { background: var(--ink); min-height: 1px; }
 .usage-pop .up-bar.rcv { background: var(--machine); }
-.usage-pop .up-bar.ctx { background: color-mix(in srgb, var(--ink) 38%, var(--sheet)); }
 .usage-pop .up-d { text-align: center; font-size: 10.5px; color: var(--ink-3); }
 .usage-pop .up-sum { margin-top: 6px; font-variant-numeric: tabular-nums; }
 .usage-pop .up-list { list-style: none; margin: 0; padding: 0; }
@@ -1561,7 +1561,6 @@ html.win-inactive .win-caption button:not(:hover) { opacity: .45; }
 .usage-pop .up-list .v { color: var(--ink-2); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .usage-pop .up-level { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 10px; padding-top: 8px; border-top: 1px solid var(--rule); }
 .usage-pop .up-p { margin: 6px 0 0; font-size: 11.5px; color: var(--ink-3); }
-@media (max-width: 420px) { .usage-pop .up-stats { grid-template-columns: repeat(2, 1fr); } }
 
 /* ---------- Chat: images with a question (static/chatimg.js): the tray above the question, and in the log */
 .chat-v2 .composer .cmp-images { display: flex; flex-wrap: wrap; gap: 8px; padding: 2px 0 8px; }
