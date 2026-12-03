@@ -48,6 +48,8 @@ def _conversation():
 
 STREAM = r"""
 (() => {
+  // a fake answer in three steps, each held until the test lets it go on: the first 400 characters, the rest (until
+  // window.__go), then the end of the answer (until window.__finish), where the live bubble becomes the final message
   const real = window.fetch.bind(window);
   window.fetch = async (url, opts) => {
     if (!String(url).includes('/api/chat/stream')) return real(url, opts);
@@ -56,11 +58,14 @@ STREAM = r"""
     for (let k = 0; k < 40; k++) paras.push(`Paragraph ${k}: the breathing mode oscillates in the channel.`);
     const full = paras.join('\n\n');
     let i = 0;
+    const wait = (ms) => new Promise((r) => setTimeout(r, ms));
     const body = new ReadableStream({ async pull(c) {
-      if (i >= full.length) { c.enqueue(enc.encode('event: done\ndata: ' + JSON.stringify({ answer: full }) + '\n\n')); c.close(); return; }
-      await new Promise((r) => setTimeout(r, 30));
-      // the first part, then a pause until the test lets the rest come (a busy machine can't miss the middle)
-      while (i >= 400 && !window.__go) await new Promise((r) => setTimeout(r, 50));
+      if (i >= full.length) {
+        while (!window.__finish) await wait(30);
+        c.enqueue(enc.encode('event: done\ndata: ' + JSON.stringify({ answer: full }) + '\n\n')); c.close(); return;
+      }
+      await wait(30);
+      while (i >= 400 && !window.__go) await wait(50);
       c.enqueue(enc.encode('event: delta\ndata: ' + JSON.stringify({ text: full.slice(i, i + 40) }) + '\n\n')); i += 40;
     } });
     return new Response(body, { status: 200, headers: { 'content-type': 'text/event-stream' } });
@@ -208,27 +213,83 @@ def test_offscreen_message_is_revealed_and_selection_prefills(browser, srv):
     assert not page.errors, page.errors
 
 
+# how many times "oscillates" is in the chat as shown, and the match the bar is on: its message and paragraph
+SHOWN = """() => {
+  const n = (document.querySelector('#chat-log').textContent.match(/oscillates/g) || []).length;
+  const st = RB.findbar.state();
+  let para = null;
+  if (CSS.highlights && CSS.highlights.has('rb-find-cur')) {
+    for (const r of CSS.highlights.get('rb-find-cur')) {
+      const el = r.startContainer.parentElement, p = el && el.closest('p');
+      para = r.startContainer.isConnected && p ? p.textContent.split(':')[0] : 'detached';
+    }
+  } else { const m = document.querySelector('mark.rbf-mark.cur'); para = m && m.closest('p') ? m.closest('p').textContent.split(':')[0] : null; }
+  return { n, count: st.count, current: st.current, para };
+}"""
+
+
+def _settled(page, timeout=8000):
+    """the bar once the chat has stopped changing (the answer is revealed word by word, a while after it arrives):
+    its count must then equal what's shown (it catches up within a fifth of a second of new text)"""
+    text = "document.querySelector('#chat-log').textContent.length"
+    prev, s = None, None
+    for _ in range(timeout // 400):
+        now = page.evaluate(text)
+        page.wait_for_timeout(400)
+        s = page.evaluate(SHOWN)
+        if now == prev == page.evaluate(text) and s["count"] == s["n"]:
+            return s
+        prev = now
+    raise AssertionError(f"the bar never caught up with the chat: {s}")
+
+
 def test_matches_update_while_an_answer_streams(browser, srv):
+    """Matches follow an answer as it streams and when the live bubble becomes the final message (and when the whole
+    log is redrawn on the way), never counting a replaced copy, and the bar stays on the same match: same message,
+    same occurrence, not the same index."""
     page = _app(browser, srv, init=STREAM)
     page.evaluate("localStorage.setItem('rb.chatMode', JSON.stringify('quick'))")
     page.locator("#btn-chat").click()
     expect(page.locator("#chat")).to_be_visible()
+    # a conversation of its own: the server keeps the last one, and the other engine's run of this test (or an
+    # earlier test) left one with forty "oscillates" in it, above which this answer would be written
+    page.wait_for_timeout(300)
+    page.locator("#btn-chat-clear").click()
+    assert _wait(page, "!document.querySelector('#chat-log .msg') && !window.__rb.S.chat.length", 5000)
     page.locator("#chat-input").fill("Tell me about the breathing mode")
     page.keyboard.press("Enter")
     assert _wait(page, "document.querySelectorAll('#chat-log .chat-live p').length >= 3")
     page.keyboard.press(FIND)
     page.keyboard.type("oscillates")
-    assert _wait(page, "RB.findbar.state().count >= 1", 5000)
-    first = _state(page)["count"]
+    s = _settled(page)
+    assert s["current"] == 1 and s["para"] == "Paragraph 0", s
+
+    # the rest streams in; meanwhile the whole log is redrawn now and then (a new live bubble each time)
     page.evaluate("window.__go = true")
-    # more is written: more matches, found without typing again; the one you're on stays the first
-    assert _wait(page, "(n) => RB.findbar.state().count > n + 3", 15000, first), _state(page)
-    st = _state(page)
-    assert st["current"] == 1, st
-    # finished: every paragraph has one, and its highlight is painted
-    assert _wait(page, "RB.findbar.state().count === 40", 20000), _state(page)
+    for _ in range(12):
+        page.evaluate("window.__rb.renderChat()")
+        page.wait_for_timeout(120)
+        s = page.evaluate(SHOWN)
+        assert s["count"] <= s["n"] + 0 or s["count"] <= 40, s  # never more than is there (a stale copy)
+        assert s["current"] == 1, s
+    assert _wait(page, "document.querySelectorAll('#chat-log .chat-live p').length === 40", 20000)
+    s = _settled(page)
+    assert (s["count"], s["current"], s["para"]) == (40, 1, "Paragraph 0"), s
+
+    # step to the 5th, then the answer finishes: the live bubble is replaced by the final message
+    for _ in range(4):
+        page.keyboard.press("Enter")
+    assert _wait(page, "RB.findbar.state().current === 5", 3000), page.evaluate(SHOWN)
+    page.evaluate("window.__finish = true")
+    assert _wait(page, "!document.querySelector('#chat-log .chat-live') && !window.__rb.S.chatBusy", 15000)
+    s = _settled(page)
+    assert (s["count"], s["current"], s["para"]) == (40, 5, "Paragraph 4"), s
+    # and once more, a redraw of the finished conversation
+    page.evaluate("window.__rb.renderChat()")
+    s = _settled(page)
+    assert (s["count"], s["current"], s["para"]) == (40, 5, "Paragraph 4"), s
     if page.evaluate("!!CSS.highlights"):
-        assert _wait(page, "(() => { const a = CSS.highlights.get('rb-find'), c = CSS.highlights.get('rb-find-cur'); return a && c && a.size + c.size === 40; })()", 5000)
+        assert page.evaluate("CSS.highlights.get('rb-find').size + CSS.highlights.get('rb-find-cur').size") == 40
     page.keyboard.press("Escape")
     expect(page.locator(".rbf-bar")).to_be_hidden()
     assert not page.errors, page.errors

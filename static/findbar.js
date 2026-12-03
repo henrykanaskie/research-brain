@@ -203,9 +203,16 @@
       mo = new MutationObserver((recs) => {
         let any = false;
         for (const rec of recs) {
-          if (rec.target === root) { any = true; continue; }
+          any = true;
+          if (rec.target === root) {
+            // a message put in or taken out (a whole redraw reuses some): neither keeps what was read of it before
+            for (const n of rec.addedNodes) dirty.add(n);
+            for (const n of rec.removedNodes) cache.delete(n);
+            continue;
+          }
           const t = top(rec.target);
-          if (t) { dirty.add(t); any = true; }
+          if (t) dirty.add(t);
+          else cache.clear();  // a change in something already taken out: which message it was is unknown, so all are read again
         }
         if (any && onChange) onChange();
       });
@@ -606,6 +613,12 @@
   const isOpen = () => !!F.bar && !F.bar.hidden;
 
   // ------------------------------------------------------------------ searching
+  /** which message (or page) a match is in, by something that survives a redraw: the chat's message index */
+  function matchId(m) {
+    if (!m.doc) return 'p' + m.page;
+    const k = m.doc.key;
+    return k.nodeType === 1 && k.dataset && k.dataset.mi !== undefined ? 'mi' + k.dataset.mi : k;
+  }
   async function search(opts = {}) {
     if (!isOpen() || !F.target) return;
     const my = ++F.seq;
@@ -626,7 +639,13 @@
       F.matches = all;
       if (before) {
         // the same match as before (the same message, the same occurrence in it), or the nearest one
-        let i = all.findIndex((m) => m.src === before.src && (m.doc ? m.doc.key === before.doc.key : m.page === before.page) && m.k === before.k);
+        // the same match as before: the same message (its place in the conversation, so the live bubble becoming
+        // the final message, or a redraw of the whole log, keeps it) and the same occurrence in it; else the nearest
+        // one after it in that message, else the same place in the list
+        const id = matchId(before);
+        let i = before.doc ? all.findIndex((m) => m.doc && m.doc.key === before.doc.key && m.k === before.k) : -1;  // the same element
+        if (i < 0) i = all.findIndex((m) => m.src === before.src && matchId(m) === id && m.k === before.k);
+        if (i < 0) i = all.findIndex((m) => m.src === before.src && matchId(m) === id && m.k > before.k);
         if (i < 0) i = Math.min(F.cur, all.length - 1);
         F.cur = all.length ? Math.max(0, i) : -1;
       } else if (opts.scroll) {
