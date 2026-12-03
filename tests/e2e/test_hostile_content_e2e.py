@@ -194,7 +194,11 @@ def test_a_chart_loads_nothing_and_its_marks_link_nowhere(page, srv):
     expect(chart.locator("svg .mark-rect path, svg .mark-rect rect, canvas").first).to_be_attached(timeout=30_000)
     bars = chart.locator("svg .mark-rect path")
     if bars.count():
-        bars.first.click(force=True)
+        # the chat may still be scrolling to the answer: bring the chart into view, then click the bar where it is
+        chart.scroll_into_view_if_needed()
+        page.wait_for_timeout(300)
+        b = bars.first.bounding_box()
+        page.mouse.click(b["x"] + b["width"] / 2, b["y"] + b["height"] / 2)
     else:  # drawn on a canvas: the middle of the plot, where the bars stand
         box = chart.locator("canvas").first.bounding_box()
         page.mouse.click(box["x"] + box["width"] * 0.3, box["y"] + box["height"] * 0.7)
