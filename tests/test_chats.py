@@ -341,3 +341,30 @@ def test_a_dismissed_region_change_stays_dismissed(client, server):
     assert undone["regionEdit"] == {"state": "undone"}
     assert "regionEdit" not in chats._clean({"role": "assistant", "content": "x", "regionEdit": {"state": "<script>"}})
     assert "regionEdit" not in chats._clean({"role": "assistant", "content": "x", "regionEdit": "dismissed"})
+
+
+def test_a_web_answers_paper_cards_say_what_the_answer_said_about_each_paper(server):
+    """The reason on a paper's card is the answer's own sentence or list item about it (links, DOIs and Markdown
+    taken out), found by its id, its link or its first author and year; a paper the answer only cites gets the
+    gist of its abstract instead."""
+    from app import finder
+    known = {("doi", "10.1063/5.0001234"): {**_row("Magnetic shielding of breathing modes", doi="10.1063/5.0001234"),
+                                           "authors": ["A. Smith"], "year": 2021},
+             ("doi", "10.1063/1.99999"): {**_row("Anomalous transport near the anode", doi="10.1063/1.99999"),
+                                         "authors": ["B. Jones"], "year": 2019},
+             ("arxiv", "2401.00042"): {**_row("Wall erosion", arxiv="2401.00042"),
+                                      "abstract": "We measure wall erosion in a Hall thruster over 2000 hours. Erosion slows after 500 hours."}}
+    text = ("Recent work on Hall thrusters:\n\n"
+            "- **Breathing mode suppression**: Smith et al. (2021) showed that a magnetic shield cuts breathing-mode "
+            "oscillations by 40% ([link](https://doi.org/10.1063/5.0001234)).\n"
+            "- Jones 2019, Phys. Plasmas, doi:10.1063/1.99999\n\n"
+            "The second paper models anomalous transport with a 2D PIC code and finds Bohm scaling fails near the "
+            "anode (Jones 2019).\n\nSources: arXiv:2401.00042\n")
+    r = finder.from_answer(server.store, "hall thrusters", text, lookup=lambda k, v: known.get((k, v)), copies=[], wait=True)
+    why = {i["title"]: i["why"] for i in r["items"]}
+    assert why["Magnetic shielding of breathing modes"] == ("The answer says: Breathing mode suppression: Smith et al. "
+                                                           "(2021) showed that a magnetic shield cuts breathing-mode "
+                                                           "oscillations by 40%."), why
+    assert why["Anomalous transport near the anode"].startswith("The answer says: The second paper models anomalous transport"), why
+    assert "Its abstract: We measure wall erosion in a Hall thruster over 2000 hours." in why["Wall erosion"], why
+    assert "http" not in "".join(why.values()) and "10.1063" not in "".join(why.values())

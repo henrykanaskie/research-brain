@@ -301,9 +301,10 @@ def ids_in(text: str) -> list[tuple[str, str]]:
     return out[:MAX_FROM_ANSWER]
 
 
-def _linked_ids(text: str, have: list[tuple[str, str]], resolve_link) -> list[tuple[str, str]]:
+def _linked_ids(text: str, have: list[tuple[str, str]], resolve_link, where: dict | None = None) -> list[tuple[str, str]]:
     """The papers an answer links to on publishers' sites without a DOI in the link (ScienceDirect, AIP, Oxford,
-    ResearchGate, often paywalled), found from the link (app/paperlink.py): [(kind, id)] not already in `have`."""
+    ResearchGate, often paywalled), found from the link (app/paperlink.py): [(kind, id)] not already in `have`.
+    where, when given, gets {(kind, id lowercased): the link}, so the answer's words about it can be found."""
     from concurrent.futures import ThreadPoolExecutor
     links = [u for u in paperlink.links_in(text) if not ids_in(u)][:MAX_FROM_ANSWER]
     room = MAX_FROM_ANSWER - len(have)
@@ -319,13 +320,90 @@ def _linked_ids(text: str, have: list[tuple[str, str]], resolve_link) -> list[tu
     seen = {(k, v.lower()) for k, v in have}
     out = []
     with ThreadPoolExecutor(max_workers=4) as ex:
-        for f in ex.map(one, links):
+        for u, f in zip(links, ex.map(one, links)):
             for kind in ("doi", "arxiv"):
                 if f.get(kind) and (kind, f[kind].lower()) not in seen:
                     seen.add((kind, f[kind].lower()))
                     out.append((kind, f[kind]))
+                    if where is not None:
+                        where[(kind, f[kind].lower())] = u
                     break
     return out[:room]
+
+
+WHY_CHARS = 420
+_LINK_WORDS = {"", "link", "here", "pdf", "paper", "source", "doi", "arxiv", "full text", "abstract", "url"}
+_MD_LINK = re.compile(r"\[([^\]]*)\]\((?:[^()]|\([^()]*\))*\)")
+
+
+def _clean_line(t: str) -> str:
+    """A line of an answer as plain prose: links to their words, bare links, DOIs and arXiv ids out, Markdown
+    emphasis and list markers off."""
+    t = _MD_LINK.sub(lambda m: "" if m.group(1).strip().lower() in _LINK_WORDS else m.group(1), t)
+    t = re.sub(r"<?https?://\S+>?", " ", t)
+    t = re.sub(r"(?i)\b(doi:?\s*)?10\.\d{4,9}/\S+", " ", t)
+    t = re.sub(r"(?i)\barxiv:?\s*\d{4}\.\d{4,5}(v\d+)?", " ", t)
+    t = re.sub(r"[*_`]{1,3}", "", t)
+    t = re.sub(r"^\s*(?:[-+>]|\d+[.)])\s*", "", t)
+    t = re.sub(r"\(\s*[,;:]?\s*\)|\[\s*\]", " ", t)
+    t = re.sub(r"\s+([,.;:)])", r"\1", re.sub(r"\s+", " ", t)).strip(" -–—,;:")
+    return t
+
+
+def _sentence_with(line: str, needle: str) -> str:
+    """The sentence of `line` that holds `needle`, with the one before it when that one is too short to say much."""
+    if len(_clean_line(line)) <= WHY_CHARS:
+        return line  # a list item or short paragraph says it best whole
+    parts = re.split(r"(?<!\bal\.)(?<!\be\.g\.)(?<!\bi\.e\.)(?<!\bvs\.)(?<!\bFig\.)(?<!\bEq\.)(?<=[.!?])\s+(?=[A-Z])", line)
+    for i, sent in enumerate(parts):
+        if needle in sent.lower():
+            return " ".join(parts[max(0, i - 1):i + 1]) if len(_clean_line(sent)) < 60 and i else sent
+    return line
+
+
+def why_from_answer(text: str, p: dict, needles: list[str]) -> str:
+    """What a web-search answer says about paper p, as its reason to be read: the sentence (or list item) that
+    names it by its id or link, else one that names its first author and year or its title. "" when none says
+    more than its citation."""
+    lines = [l for l in (text or "").splitlines() if l.strip()]
+    low = [l.lower() for l in lines]
+    tries = [n.lower() for n in needles if n]
+    surname = ((p.get("authors") or [""])[0].split() or [""])[-1].lower()
+    title = " ".join((p.get("title") or "").split()).lower()
+    best = ""
+    for n in tries:
+        for i, l in enumerate(low):
+            if n in l:
+                cand = _clean_line(_sentence_with(lines[i], n))
+                if len(cand) > len(best):
+                    best = cand
+                break
+    if len(best) < 60:
+        for i, l in enumerate(low):
+            if (title and len(title) > 12 and title[:60] in l) or (surname and len(surname) > 2 and surname in l
+                                                                    and str(p.get("year") or "") in l):
+                cand = _clean_line(_sentence_with(lines[i], title[:60] if title[:60] in l else surname))
+                if len(cand) > len(best):
+                    best = cand
+    if len(best) < 25:
+        return ""
+    if len(best) > WHY_CHARS:
+        best = best[:WHY_CHARS].rsplit(" ", 1)[0] + "…"
+    return best
+
+
+def _gist(abstract: str) -> str:
+    """The abstract's first sentence or two (up to ~240 characters), as "Its abstract: ..."."""
+    a = " ".join((abstract or "").split())
+    if len(a) < 40:
+        return ""
+    sents = re.split(r"(?<=[.!?])\s+", a)
+    out = sents[0]
+    if len(out) < 120 and len(sents) > 1:
+        out += " " + sents[1]
+    if len(out) > 240:
+        out = out[:240].rsplit(" ", 1)[0] + "…"
+    return f"Its abstract: {out}"
 
 
 def from_answer(store, question: str, text: str, *, lookup=None, copies=None, wait: bool = False,
@@ -344,7 +422,8 @@ def from_answer(store, question: str, text: str, *, lookup=None, copies=None, wa
     if resolve_link is None:
         from . import metadata
         resolve_link = paperlink.find if metadata.enabled() else (lambda u: {})
-    ids = ids + _linked_ids(text, ids, resolve_link)
+    links: dict = {}
+    ids = ids + _linked_ids(text, ids, resolve_link, links)
     if not ids:
         return None
     from concurrent.futures import ThreadPoolExecutor
@@ -356,9 +435,17 @@ def from_answer(store, question: str, text: str, *, lookup=None, copies=None, wa
             print(f"[research_brain] finder: couldn't look up {kv[0]} {kv[1]}: {e!r}")
             return None
     with ThreadPoolExecutor(max_workers=6) as ex:
-        papers = [p for p in ex.map(one, ids) if p and p.get("title")]
-    if not papers:
+        found = [(kv, p) for kv, p in zip(ids, ex.map(one, ids)) if p and p.get("title")]
+    if not found:
         return None
+    papers = [p for _, p in found]
+    whys = {}
+    for (kind, val), p in found:
+        needles = [val, links.get((kind, val.lower()), ""), p.get("doi") or "", p.get("arxiv") or ""]
+        said = why_from_answer(text, p, needles)
+        whys[id(p)] = (f"The answer says: {said}" if said else
+                       "Named in the answer to your web search, without saying more about it. "
+                       + _gist(p.get("abstract") or ""))
     topic = " ".join((question or "").split())[:200] or "a web search"
     sid = _id("web" + topic + now_iso())
     notes = store.all()
@@ -385,7 +472,7 @@ def from_answer(store, question: str, text: str, *, lookup=None, copies=None, wa
                 shown.append({**old, "library_id": ""})
                 continue
             item = {"id": _id(key), "key": key, "search": sid, "title": probe["title"], **fields,
-                    "why": "Named in the answer to your web search", "found_at": now_iso(), "status": "deck"}
+                    "why": whys.get(id(p), "").strip(), "found_at": now_iso(), "status": "deck"}
             data["items"].append(item)
             by_key[key] = item
             added.append(item)
