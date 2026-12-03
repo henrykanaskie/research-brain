@@ -21,10 +21,10 @@ import re
 from . import paths
 
 LOOKS: dict[str, dict] = {
-    "presentation": {"name": "Presentation", "about": "Clean and professional: restrained colour, flat shapes, no decoration"},
-    "paper": {"name": "Paper", "about": "Journal-like: white, thin rules, colour-blind-safe colours, serif text"},
-    "minimal": {"name": "Minimal", "about": "Greyscale with one accent colour"},
-    "expressive": {"name": "Expressive", "about": "Livelier: tinted cards, soft shadows, icons and gradient washes"},
+    "presentation": {"name": "Presentation", "about": "For a talk: large type, a bold key line, a few strong colours"},
+    "paper": {"name": "Paper", "about": "Journal figure: column width, small type, ticks out, thin lines"},
+    "minimal": {"name": "Minimal", "about": "Greyscale and one accent, no chrome"},
+    "expressive": {"name": "Expressive", "about": "Bold colour, heavy type, gradients and rounded shapes"},
 }
 DEFAULT = "presentation"
 
@@ -73,7 +73,10 @@ def prompt(look: str | None = None) -> str:
     The app applies the look to what it draws either way."""
     k = valid(look) or current()
     return ("\nSTYLE: " + _GUIDE[k] + " The app restyles charts, diagrams, pages and slides itself, so never add "
-            "styling to a chart or diagram block unless the user asks for a specific colour or font.")
+            "styling (colours, fonts, sizes, \"rbStyle\") to a chart or diagram block unless the user asks for a specific "
+            "colour or font. Write an ```svg figure only for what a chart or diagram block can't draw (an energy-level "
+            "scheme, a geometry sketch): a viewBox about 600 wide, text 13 or larger with no font-family (the app sets "
+            "it), thin black lines and at most two colours, every label at least 8 px clear of lines and other labels.")
 
 
 # ---------------------------------------------------------------- "make it look more professional"

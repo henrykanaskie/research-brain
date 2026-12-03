@@ -661,7 +661,23 @@
   /** An ```svg block as it is shown: without its style note, with the style applied. */
   function svgSource(src) {
     const st = styleIn(src, 'svg');
-    return st ? finishSvg(bare(src, 'svg'), st) : src;
+    const out = st ? finishSvg(bare(src, 'svg'), st) : src;
+    return withSvgLook(out, (st && st.look) || (window.RBLooks ? window.RBLooks.current() : null), st);
+  }
+  /* A hand-written SVG in the look: its type (the AI's own font-family is overruled: a style sheet beats an attribute)
+   * and, in Minimal, its colours turned to greys. The user's own font (Edit figure) wins. */
+  const SVG_LOOK = {
+    presentation: { font: '"Helvetica Neue",Helvetica,Arial,sans-serif', css: '' },
+    paper: { font: 'Arial,Helvetica,sans-serif', css: '' },
+    minimal: { font: '"Helvetica Neue",Helvetica,Arial,sans-serif', css: 'svg{filter:grayscale(1)}' },
+    expressive: { font: '"Avenir Next",Avenir,"Segoe UI",system-ui,sans-serif', css: 'text{font-weight:600}' },
+  };
+  function withSvgLook(svg, look, st) {
+    const L = SVG_LOOK[look];
+    if (!L || !/<svg[\s>]/i.test(svg)) return svg;
+    const css = (st && st.font ? '' : `text,tspan{font-family:${L.font}}`) + L.css;
+    if (!css) return svg;
+    return svg.replace(/<svg\b[^>]*>/i, (m) => `${m}<style data-rb-look="${look}">${css}</style>`);
   }
 
   // ------------------------------------------------------------------ drawing a figure for the editor and exports

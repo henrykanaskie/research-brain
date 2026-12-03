@@ -1,0 +1,62 @@
+[
+ {
+  "id": "real-spectrum-two-series",
+  "lang": "chart",
+  "src": "{\"kind\": \"line\", \"title\": \"Two different splits, nearly the same spectrum\",\n \"subtitle\": \"Xe 9.570 / 9.580 eV levels, 60 meV FWHM resolution (illustrative)\",\n \"data\": [\n  {\"E\": 9.50, \"I\": 0.018, \"s\": \"70 / 30 split\"}, {\"E\": 9.52, \"I\": 0.121, \"s\": \"70 / 30 split\"}, {\"E\": 9.54, \"I\": 0.438, \"s\": \"70 / 30 split\"}, {\"E\": 9.56, \"I\": 0.869, \"s\": \"70 / 30 split\"}, {\"E\": 9.57, \"I\": 0.978, \"s\": \"70 / 30 split\"}, {\"E\": 9.58, \"I\": 0.948, \"s\": \"70 / 30 split\"}, {\"E\": 9.59, \"I\": 0.792, \"s\": \"70 / 30 split\"}, {\"E\": 9.61, \"I\": 0.354, \"s\": \"70 / 30 split\"}, {\"E\": 9.63, \"I\": 0.088, \"s\": \"70 / 30 split\"}, {\"E\": 9.65, \"I\": 0.012, \"s\": \"70 / 30 split\"},\n  {\"E\": 9.50, \"I\": 0.014, \"s\": \"40 / 60 split\"}, {\"E\": 9.52, \"I\": 0.096, \"s\": \"40 / 60 split\"}, {\"E\": 9.54, \"I\": 0.375, \"s\": \"40 / 60 split\"}, {\"E\": 9.56, \"I\": 0.811, \"s\": \"40 / 60 split\"}, {\"E\": 9.57, \"I\": 0.956, \"s\": \"40 / 60 split\"}, {\"E\": 9.58, \"I\": 0.970, \"s\": \"40 / 60 split\"}, {\"E\": 9.59, \"I\": 0.850, \"s\": \"40 / 60 split\"}, {\"E\": 9.61, \"I\": 0.417, \"s\": \"40 / 60 split\"}, {\"E\": 9.63, \"I\": 0.113, \"s\": \"40 / 60 split\"}, {\"E\": 9.65, \"I\": 0.017, \"s\": \"40 / 60 split\"}],\n \"x\": {\"field\": \"E\", \"title\": \"Energy loss\", \"unit\": \"eV\"},\n \"y\": {\"field\": \"I\", \"title\": \"Counts (arb.)\"},\n \"series\": \"s\",\n \"annotations\": [{\"x\": 9.570, \"label\": \"6s'[1/2]1\"}, {\"x\": 9.580, \"label\": \"6p[1/2]1\"}]}",
+  "by": "AI (user's chat, Dec 2)"
+ },
+ {
+  "id": "real-log-axis-annotated",
+  "lang": "chart",
+  "src": "{\"kind\": \"line\", \"title\": \"How much a σ scale error propagates into level population\",\n \"subtitle\": \"Two-level balance, A = 3×10^7 s^-1, k = 10^-13 m^3/s (illustrative)\",\n \"data\": [{\"ne\":1e16,\"s\":1.0},{\"ne\":1e17,\"s\":0.9997},{\"ne\":1e18,\"s\":0.997},{\"ne\":1e19,\"s\":0.968},{\"ne\":1e20,\"s\":0.75},{\"ne\":3e20,\"s\":0.5},{\"ne\":1e21,\"s\":0.23},{\"ne\":1e22,\"s\":0.029}],\n \"x\": {\"field\": \"ne\", \"title\": \"Electron density\", \"unit\": \"m^-3\", \"log\": true},\n \"y\": {\"field\": \"s\", \"title\": \"∂ ln n_j / ∂ ln σ-scale\"},\n \"annotations\": [{\"x\": [1e17, 1e18], \"label\": \"Hall thruster\"}, {\"x\": 3e20, \"label\": \"n_e* = A/k\"}]}",
+  "by": "AI (user's chat, Dec 2)"
+ },
+ {
+  "id": "real-hbar-uncertainty-budget",
+  "lang": "chart",
+  "src": "{\"kind\": \"hbar\", \"title\": \"Where Kanik's absolute uncertainty comes from\",\n \"subtitle\": \"Components combined in quadrature\",\n \"data\": [\n  {\"source\": \"Reference cross section (borrowed)\", \"u\": 27},\n  {\"source\": \"Detector calibration\", \"u\": 15},\n  {\"source\": \"Other\", \"u\": 3},\n  {\"source\": \"Total (quadrature)\", \"u\": 31}],\n \"x\": {\"field\": \"source\", \"title\": \"\"},\n \"y\": {\"field\": \"u\", \"title\": \"Relative uncertainty\", \"unit\": \"%\"},\n \"annotations\": [{\"y\": 27, \"label\": \"borrowed scale dominates\"}]}",
+  "by": "AI (user's chat, Dec 2)"
+ },
+ {
+  "id": "real-normalisation-chain",
+  "lang": "diagram",
+  "src": "{\"direction\": \"right\",\n \"nodes\": [\n  {\"id\": \"x\", \"label\": \"Xe excitation DCS\", \"sub\": \"what you want\"},\n  {\"id\": \"e\", \"label\": \"Xe elastic DCS\", \"sub\": \"same gas, same spectrum\"},\n  {\"id\": \"h\", \"label\": \"He elastic DCS\", \"sub\": \"known to ~7%\", \"emphasis\": true, \"icon\": \"target\"}],\n \"edges\": [\n  {\"from\": \"x\", \"to\": \"e\", \"label\": \"peak ratio R_j (÷ transmission T)\"},\n  {\"from\": \"e\", \"to\": \"h\", \"label\": \"relative flow: swap gases\"}]}",
+  "by": "AI (user's chat, Dec 2)"
+ },
+ {
+  "id": "real-energy-level-svg",
+  "lang": "svg",
+  "src": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 760 420\" font-family=\"Helvetica, Arial, sans-serif\" font-size=\"13\">\n  <defs>\n    <marker id=\"a\" viewBox=\"0 0 10 10\" refX=\"9\" refY=\"5\" markerWidth=\"7\" markerHeight=\"7\" orient=\"auto\"><path d=\"M0,0 L10,5 L0,10 z\" fill=\"#333\"/></marker>\n    <marker id=\"b\" viewBox=\"0 0 10 10\" refX=\"9\" refY=\"5\" markerWidth=\"7\" markerHeight=\"7\" orient=\"auto\"><path d=\"M0,0 L10,5 L0,10 z\" fill=\"#1f6fb2\"/></marker>\n    <marker id=\"r\" viewBox=\"0 0 10 10\" refX=\"9\" refY=\"5\" markerWidth=\"7\" markerHeight=\"7\" orient=\"auto\"><path d=\"M0,0 L10,5 L0,10 z\" fill=\"#c0392b\"/></marker>\n  </defs>\n  <!-- energy axis -->\n  <line x1=\"60\" y1=\"370\" x2=\"60\" y2=\"30\" stroke=\"#888\" marker-end=\"url(#a)\"/>\n  <text x=\"20\" y=\"200\" transform=\"rotate(-90 20 200)\" text-anchor=\"middle\" fill=\"#555\">Energy</text>\n  <!-- levels -->\n  <line x1=\"90\" y1=\"360\" x2=\"700\" y2=\"360\" stroke=\"#222\" stroke-width=\"2.5\"/>\n  <text x=\"95\" y=\"382\" fill=\"#222\">5p⁶ ground (0 eV)</text>\n  <line x1=\"290\" y1=\"200\" x2=\"420\" y2=\"200\" stroke=\"#222\" stroke-width=\"2.5\"/>\n  <text x=\"285\" y=\"222\" text-anchor=\"end\" fill=\"#222\" font-size=\"12\">6s[3/2]₂ metastable (8.32 eV)</text>\n  <line x1=\"460\" y1=\"180\" x2=\"580\" y2=\"180\" stroke=\"#222\" stroke-width=\"2.5\"/>\n  <text x=\"590\" y=\"184\" fill=\"#222\" font-size=\"12\">6s[3/2]₁ resonance (8.44 eV)</text>\n  <line x1=\"290\" y1=\"110\" x2=\"470\" y2=\"110\" stroke=\"#222\" stroke-width=\"2.5\"/>\n  <text x=\"285\" y=\"106\" text-anchor=\"end\" fill=\"#222\" font-size=\"12\">5p⁵6p (~9.6-9.9 eV)</text>\n  <line x1=\"480\" y1=\"50\" x2=\"620\" y2=\"50\" stroke=\"#222\" stroke-width=\"2.5\"/>\n  <text x=\"630\" y=\"54\" fill=\"#222\" font-size=\"12\">higher levels</text>\n  <!-- direct excitation -->\n  <line x1=\"330\" y1=\"358\" x2=\"330\" y2=\"114\" stroke=\"#333\" stroke-width=\"2\" marker-end=\"url(#a)\"/>\n  <text x=\"200\" y=\"300\" fill=\"#333\">e⁻ impact: σ_dir</text>\n  <!-- cascade -->\n  <line x1=\"520\" y1=\"52\" x2=\"455\" y2=\"106\" stroke=\"#333\" stroke-width=\"1.8\" stroke-dasharray=\"6 4\" marker-end=\"url(#a)\"/>\n  <text x=\"535\" y=\"90\" fill=\"#333\">cascade: adds to σ_app</text>\n  <!-- NIR line -->\n  <line x1=\"390\" y1=\"112\" x2=\"390\" y2=\"196\" stroke=\"#1f6fb2\" stroke-width=\"2.5\" marker-end=\"url(#b)\"/>\n  <text x=\"400\" y=\"150\" fill=\"#1f6fb2\">measured NIR line</text>\n  <text x=\"400\" y=\"166\" fill=\"#1f6fb2\" font-size=\"12\">(e.g. 823 nm)</text>\n  <!-- resonance VUV and reabsorption -->\n  <line x1=\"520\" y1=\"182\" x2=\"520\" y2=\"356\" stroke=\"#c0392b\" stroke-width=\"2\" marker-end=\"url(#r)\"/>\n  <text x=\"530\" y=\"270\" fill=\"#c0392b\">147 nm (VUV)</text>\n  <path d=\"M560,356 C600,300 600,230 565,186\" fill=\"none\" stroke=\"#c0392b\" stroke-width=\"1.6\" stroke-dasharray=\"4 3\" marker-end=\"url(#r)\"/>\n  <text x=\"608\" y=\"250\" fill=\"#c0392b\" font-size=\"12\">reabsorbed:</text>\n  <text x=\"608\" y=\"265\" fill=\"#c0392b\" font-size=\"12\">trapping, pressure-</text>\n  <text x=\"608\" y=\"280\" fill=\"#c0392b\" font-size=\"12\">dependent σ_app</text>\n  <!-- metastable note -->\n  <text x=\"300\" y=\"245\" fill=\"#555\" font-size=\"12\">no photon to ground:</text>\n  <text x=\"300\" y=\"260\" fill=\"#555\" font-size=\"12\">invisible to OES</text>\n</svg>",
+  "by": "AI (user's chat, Dec 2)"
+ },
+ {
+  "id": "bar-error-bars",
+  "lang": "chart",
+  "by": "test",
+  "src": "{\"kind\": \"bar\", \"title\": \"Ion current density by propellant\", \"subtitle\": \"Mean of 5 runs, \\u00b1 1 s.d.\", \"data\": [{\"gas\": \"Xenon\", \"j\": 4.1, \"err\": 0.3}, {\"gas\": \"Krypton\", \"j\": 3.2, \"err\": 0.4}, {\"gas\": \"Argon\", \"j\": 2.3, \"err\": 0.25}, {\"gas\": \"Helium\", \"j\": 0.9, \"err\": 0.2}], \"x\": {\"field\": \"gas\", \"title\": \"Propellant\"}, \"y\": {\"field\": \"j\", \"title\": \"Ion current density\", \"unit\": \"mA/cm^2\"}, \"error\": \"err\"}"
+ },
+ {
+  "id": "scatter-fit",
+  "lang": "chart",
+  "by": "test",
+  "src": "{\"kind\": \"scatter\", \"title\": \"Thrust rises linearly with discharge power\", \"data\": [{\"P\": 200, \"T\": 11.5}, {\"P\": 400, \"T\": 20.0}, {\"P\": 600, \"T\": 32.1}, {\"P\": 800, \"T\": 43.1}, {\"P\": 1000, \"T\": 50.8}, {\"P\": 1200, \"T\": 62.8}, {\"P\": 1400, \"T\": 72.2}, {\"P\": 1600, \"T\": 85.0}, {\"P\": 1800, \"T\": 92.2}, {\"P\": 2000, \"T\": 104.2}], \"x\": {\"field\": \"P\", \"title\": \"Discharge power\", \"unit\": \"W\"}, \"y\": {\"field\": \"T\", \"title\": \"Thrust\", \"unit\": \"mN\"}, \"fit\": \"linear\", \"annotations\": [{\"x\": 1600, \"y\": 85.0, \"label\": \"anode spot\"}]}"
+ },
+ {
+  "id": "heatmap",
+  "lang": "chart",
+  "by": "test",
+  "src": "{\"kind\": \"heatmap\", \"title\": \"Oscillation amplitude across the operating map\", \"data\": [{\"V\": 200, \"B\": 10, \"amp\": 6.5}, {\"V\": 200, \"B\": 15, \"amp\": 9.5}, {\"V\": 200, \"B\": 20, \"amp\": 12.5}, {\"V\": 200, \"B\": 25, \"amp\": 15.5}, {\"V\": 250, \"B\": 10, \"amp\": 2.8}, {\"V\": 250, \"B\": 15, \"amp\": 5.8}, {\"V\": 250, \"B\": 20, \"amp\": 8.8}, {\"V\": 250, \"B\": 25, \"amp\": 11.8}, {\"V\": 300, \"B\": 10, \"amp\": 5.0}, {\"V\": 300, \"B\": 15, \"amp\": 2.0}, {\"V\": 300, \"B\": 20, \"amp\": 5.0}, {\"V\": 300, \"B\": 25, \"amp\": 8.0}, {\"V\": 350, \"B\": 10, \"amp\": 8.8}, {\"V\": 350, \"B\": 15, \"amp\": 5.8}, {\"V\": 350, \"B\": 20, \"amp\": 2.8}, {\"V\": 350, \"B\": 25, \"amp\": 4.2}, {\"V\": 400, \"B\": 10, \"amp\": 12.5}, {\"V\": 400, \"B\": 15, \"amp\": 9.5}, {\"V\": 400, \"B\": 20, \"amp\": 6.5}, {\"V\": 400, \"B\": 25, \"amp\": 3.5}], \"x\": {\"field\": \"V\", \"title\": \"Discharge voltage\", \"unit\": \"V\"}, \"y\": {\"field\": \"B\", \"title\": \"Peak field\", \"unit\": \"mT\"}, \"value\": {\"field\": \"amp\", \"title\": \"Amplitude\", \"unit\": \"%\"}}"
+ },
+ {
+  "id": "multipanel-vegalite",
+  "lang": "chart",
+  "by": "test (AI-style hard-coded styling)",
+  "src": "{\"$schema\": \"https://vega.github.io/schema/vega-lite/v5.json\", \"background\": \"#0b1020\", \"config\": {\"font\": \"Comic Sans MS\", \"axis\": {\"labelColor\": \"#00ffcc\", \"gridColor\": \"#ff00ff\", \"labelFontSize\": 7}, \"view\": {\"stroke\": \"#ff00ff\"}}, \"hconcat\": [{\"title\": \"Electron temperature\", \"data\": {\"values\": [{\"z\": 0, \"Te\": 3}, {\"z\": 5, \"Te\": 6}, {\"z\": 10, \"Te\": 14}, {\"z\": 15, \"Te\": 22}, {\"z\": 20, \"Te\": 17}, {\"z\": 25, \"Te\": 9}]}, \"mark\": {\"type\": \"line\", \"color\": \"#ff00ff\", \"strokeWidth\": 5, \"point\": {\"color\": \"#00ffcc\", \"size\": 120}}, \"encoding\": {\"x\": {\"field\": \"z\", \"type\": \"quantitative\", \"title\": \"Axial position (mm)\"}, \"y\": {\"field\": \"Te\", \"type\": \"quantitative\", \"title\": \"T_e (eV)\"}}}, {\"title\": \"Plasma density\", \"data\": {\"values\": [{\"z\": 0, \"n\": 8e+17}, {\"z\": 5, \"n\": 6e+17}, {\"z\": 10, \"n\": 3e+17}, {\"z\": 15, \"n\": 1.2e+17}, {\"z\": 20, \"n\": 6e+16}, {\"z\": 25, \"n\": 3e+16}]}, \"mark\": {\"type\": \"line\", \"color\": \"#ffaa00\", \"strokeWidth\": 5, \"point\": true}, \"encoding\": {\"x\": {\"field\": \"z\", \"type\": \"quantitative\", \"title\": \"Axial position (mm)\"}, \"y\": {\"field\": \"n\", \"type\": \"quantitative\", \"title\": \"n_e (m^-3)\", \"scale\": {\"type\": \"log\"}}}}]}"
+ },
+ {
+  "id": "flowchart-diagram",
+  "lang": "diagram",
+  "by": "test",
+  "src": "{\"direction\": \"down\", \"nodes\": [{\"id\": \"raw\", \"label\": \"Langmuir probe traces\", \"group\": \"acq\"}, {\"id\": \"filt\", \"label\": \"Filter and average\", \"group\": \"acq\"}, {\"id\": \"fit\", \"label\": \"I-V curve fit\", \"sub\": \"T_e, n_e\", \"group\": \"ana\"}, {\"id\": \"ok\", \"label\": \"Residual small?\", \"group\": \"ana\"}, {\"id\": \"cmp\", \"label\": \"Compare with PIC\", \"emphasis\": true}], \"groups\": [{\"id\": \"acq\", \"label\": \"Acquisition\"}, {\"id\": \"ana\", \"label\": \"Analysis\"}], \"edges\": [{\"from\": \"raw\", \"to\": \"filt\"}, {\"from\": \"filt\", \"to\": \"fit\"}, {\"from\": \"fit\", \"to\": \"ok\"}, {\"from\": \"ok\", \"to\": \"cmp\", \"label\": \"yes\"}, {\"from\": \"ok\", \"to\": \"filt\", \"label\": \"no: refilter\", \"style\": \"dashed\"}]}"
+ }
+]
