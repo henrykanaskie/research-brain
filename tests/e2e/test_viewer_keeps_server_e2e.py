@@ -102,12 +102,24 @@ def test_a_viewer_keeps_the_server_after_the_window_closes_and_finds_it_again_af
             full = dict(os.environ, **OFFLINE_ENV, RB_VAULT=str(tmp_path / "vault"), RB_FAKE_CLAUDE="1",
                         RB_EMBEDDER="tfidf", RB_PORT=str(port), RB_UI_RESTORE="0",
                         RB_DATA_DIR=str(tmp_path / "rb-data-vault"), **env)
-            log = open(tmp_path / "server2.log", "w")
-            p2 = subprocess.Popen([sys.executable, "-m", "uvicorn", "app.server:app", "--host", "127.0.0.1", "--port",
-                                   str(port), "--log-level", "warning", "--timeout-graceful-shutdown", "3"],
-                                  cwd=str(ROOT), env=full, stdout=log, stderr=subprocess.STDOUT)
+            log_path = tmp_path / "server2.log"
+            log = open(log_path, "w")
+
+            def start():
+                return subprocess.Popen([sys.executable, "-m", "uvicorn", "app.server:app", "--host", "127.0.0.1", "--port",
+                                         str(port), "--log-level", "warning", "--timeout-graceful-shutdown", "3"],
+                                        cwd=str(ROOT), env=full, stdout=log, stderr=subprocess.STDOUT)
+            # the old server's port can take a moment to be free again (Linux: "address already in use", and the
+            # new server exits at once): start it again until it holds the port, as an updater's relaunch would
+            p2 = start()
+            deadline = time.monotonic() + 60
+            while _open_paper(s.base) is None and time.monotonic() < deadline:
+                if p2.poll() is not None:
+                    time.sleep(1)
+                    p2 = start()
+                time.sleep(0.3)
             try:
-                assert _until(lambda: _open_paper(s.base) is not None, 60), "the server didn't start again"
+                assert _open_paper(s.base) is not None, "the server didn't start again:\n" + log_path.read_text(errors="replace")[-3000:]
                 # the live stream reconnects (with backoff) and the tab says hello again
                 assert _until(lambda: (_open_paper(s.base) or {}).get(nid) == 1, 40), _open_paper(s.base)
                 assert _wait(v, "window.RBEvents.live", 10000)
