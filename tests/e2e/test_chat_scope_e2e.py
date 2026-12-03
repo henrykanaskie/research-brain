@@ -183,7 +183,13 @@ def test_the_paperclip_attaches_papers_as_small_chips_in_general(ctx, server, li
     sheet = page.locator(".ca-sheet")
     expect(sheet).to_be_visible()
     page.fill(".ca-sheet .ca-q", "Scope test")
-    sheet.locator(".ca-row", has_text="Scope test: sheath formation").first.click()
+    # the search runs 150 ms after typing and redraws the list: wait for its rows, or a click can land on a row
+    # that is being replaced
+    page.wait_for_function("(() => { const r = [...document.querySelectorAll('.ca-sheet .ca-row')];"
+                           " return r.length && r.every((b) => /scope test/i.test(b.textContent)); })()")
+    row = sheet.locator(".ca-row", has_text="Scope test: sheath formation").first
+    row.click()
+    expect(row).to_have_class(re.compile(r"\bon\b"))  # added (the row shows it)
     page.click(".ca-sheet button:has-text('Done')")
     chips = page.locator(".cmp-context .cs-chip")
     expect(chips).to_have_count(1)

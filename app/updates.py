@@ -465,9 +465,23 @@ def last_result() -> dict | None:
 
 
 def acknowledge() -> None:
-    """The app has shown last_result(): forget it."""
+    """The app has shown last_result(): forget it (a copy stays as shown_result(), for diagnosis and tests)."""
+    r = last_result()
+    if r is not None:
+        try:
+            (update_dir() / "last-result.json").write_text(json.dumps(r), encoding="utf-8")
+        except OSError:
+            pass
     for n in ("pending.json", "exit-code"):
         (update_dir() / n).unlink(missing_ok=True)
+
+
+def shown_result() -> dict | None:
+    """The last update result the app showed and acknowledged (the page acknowledges it as soon as it shows it)."""
+    try:
+        return json.loads((update_dir() / "last-result.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
 
 
 def find_program(name: str) -> str | None:

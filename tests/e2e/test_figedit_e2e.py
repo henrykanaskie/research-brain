@@ -236,7 +236,13 @@ def test_a_chart_made_ready_for_a_paper(page_in, srv):
     expect(chart).to_have_count(1)
     expect(answer.locator(".md-visual-chart .md-visual-fig")).to_contain_text("Xe")
     assert "Thrust vs power" not in answer.locator(".md-visual-chart .md-visual-fig").inner_text()
-    saved = _req(srv.base, "/api/chats/library")
+    # the chat is saved a moment after the edit (debounced): wait for it rather than read it at once
+    import time as _t
+    for _ in range(50):
+        saved = _req(srv.base, "/api/chats/library")
+        if any("rbStyle" in (m.get("content") or "") for m in saved["messages"]):
+            break
+        _t.sleep(0.2)
     assert any("rbStyle" in (m.get("content") or "") for m in saved["messages"])
     p.reload()
     p.wait_for_function("window.__rb && window.__rb.S && window.RBFigEdit")

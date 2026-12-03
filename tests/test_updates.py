@@ -400,6 +400,8 @@ def test_start_install_marks_it_running_reports_once_and_reopens_the_window(upd,
     assert upd.last_result()["ok"] is True
     upd.acknowledge()
     assert upd.last_result() is None
+    # a copy stays: the reopened page acknowledges at once, and a check made after it can still see how it went
+    assert upd.shown_result()["ok"] is True and upd.shown_result()["to"] == "9.0.0"
     monkeypatch.setattr(upd, "__version__", old_version)
 
     # on Windows, with the window open: the script waits for it and reopens it

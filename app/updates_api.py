@@ -38,7 +38,7 @@ def api_update(force: bool = False, opened: bool = False):
     out = updates.check(force=force, opened=opened)
     ok, why = updates.can_install()
     return {**out, "current": __version__, "system": _system(), "can_install": ok, "reason": why,
-            "installing": updates.in_progress(), "result": updates.last_result()}
+            "installing": updates.in_progress(), "result": updates.last_result(), "shown_result": updates.shown_result()}
 
 
 @router.get("/api/update/state")

@@ -283,9 +283,11 @@ def local(root: Path) -> None:
         opened()
         api("POST", "/api/update/install", {}, timeout=300)
         t0 = time.time()
+        r = None
         while time.time() - t0 < 400:
             try:
                 if (UPD / "exit-code").exists() and not (UPD / "updating.json").exists() and version() == first[0] and "done" in (UPD / "update.log").read_text(encoding="utf-8", errors="replace"):
+                    r = result()  # now: the reopened page shows the result at once and acknowledges it (it is then gone)
                     break
             except (OSError, AssertionError):
                 pass
@@ -293,8 +295,8 @@ def local(root: Path) -> None:
         else:
             raise AssertionError("not back")
         wait_window(90)
-        r = result()
-        assert r and not r["ok"], r
+        r = r or result() or api("GET", "/api/update", timeout=20).get("shown_result")  # shown and acknowledged by now
+        assert r and not r["ok"] and r.get("to") == "9.9.11", r
         return f"{time.time() - t0:.0f} s"
     dump("after-dies")
 
