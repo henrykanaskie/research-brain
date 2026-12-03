@@ -41,14 +41,37 @@
     const text = String(svg || '').replace(/^\s*<\?xml[^>]*>\s*/, '');
     const doc = new DOMParser().parseFromString(text.includes('xmlns=') ? text : text.replace(/<svg\b/, `<svg xmlns="${SVGNS}"`), 'image/svg+xml');
     if (doc.querySelector('parsererror') || !doc.documentElement || doc.documentElement.nodeName.toLowerCase() !== 'svg') {
-      // HTML entities (&nbsp;) and other HTML-isms: parsed as HTML instead
-      const box = document.createElement('div');
+      // HTML entities (&nbsp;) and other HTML-isms: parsed as HTML instead, in a document of its own (inert: nothing
+      // in it loads or runs, unlike a <div> of this page, where an <img onerror> would fire)
+      const box = document.implementation.createHTMLDocument('').createElement('div');
       box.innerHTML = text;
       const s = box.querySelector('svg');
       if (!s) throw new Error('not an SVG drawing');
-      return s;
+      return inert(s);
     }
-    return document.importNode(doc.documentElement, true);
+    return inert(doc.documentElement);
+  }
+  /** An SVG given as text (an AI's ```svg block) made safe before it joins this page to be measured and saved: no
+   *  scripts or embedded frames, no event handlers, and no links or pictures outside the drawing (a remote href or
+   *  CSS url() is a request to the internet carrying whatever its URL holds). The page's Content-Security-Policy
+   *  blocks all of these too; this keeps them out of the saved file as well. */
+  const LOCAL_REF = /^\s*(#|data:image\/[a-z0-9.+-]+[;,])/i;
+  const REMOTE_URL = /url\(\s*(?!['"]?\s*(#|data:))[^)]*\)/gi;  // (a data: URL is the drawing's own font or picture)
+  function inert(svg) {
+    for (const n of [...svg.querySelectorAll('script, iframe, object, embed, frame, frameset, link, meta, form')]) n.remove();
+    for (const n of [...svg.querySelectorAll('animate, set, animateTransform, animateMotion')]) {
+      if (/href|^on/i.test(n.getAttribute('attributeName') || '')) n.remove();
+    }
+    for (const n of [svg, ...svg.querySelectorAll('*')]) {
+      for (const a of [...n.attributes]) {
+        const name = a.name.toLowerCase();
+        if (name.startsWith('on')) n.removeAttribute(a.name);
+        else if ((name === 'href' || name.endsWith(':href') || name === 'src') && !LOCAL_REF.test(a.value)) n.removeAttribute(a.name);
+        else if (name === 'style' && /url\(|@import/i.test(a.value)) n.setAttribute(a.name, a.value.replace(/@import[^;]*;?/gi, '').replace(REMOTE_URL, 'none'));
+      }
+      if (n.localName === 'style') n.textContent = n.textContent.replace(/@import[^;]*;?/gi, '').replace(REMOTE_URL, 'none');
+    }
+    return document.importNode(svg, true);
   }
 
   /** a sandbox to lay the drawing out in: a shadow root, so the app's stylesheet doesn't reach it (only the

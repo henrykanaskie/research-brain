@@ -1424,6 +1424,18 @@
       }
     }
   }
+  /** Vega's loader for a chart: it loads nothing and opens nothing. A chart is written by the AI, which text in a
+   *  paper can steer: a data or lookup URL could read this app's own API (/api/...), an image mark could beacon to
+   *  the internet, and an `href` encoding would send a click, with whatever the chart holds in its URL, to any
+   *  site. Data is inline (checkSpec says so), links belong in the answer's text, and pictures may only be data:. */
+  function sealedLoader() {
+    const l = window.vega.loader();
+    l.load = () => Promise.reject(new Error('a chart can’t load data from a URL: put the numbers inline'));
+    l.sanitize = (uri, opt) => (opt && opt.context === 'image' && /^data:image\/(png|jpeg|gif|webp);/i.test(String(uri))
+      ? Promise.resolve({ href: String(uri) })
+      : Promise.reject(new Error('a chart can’t open links or load files')));
+    return l;
+  }
   async function vegaView(spec, t, renderer, width, container) {
     await loadVega();
     let sp = typeof spec === 'string' ? parseJSON(spec, 'chart') : spec;
@@ -1455,7 +1467,7 @@
     // laid the page out a dozen times a move. Those window moves reach the chart only while a press that
     // started on it is held (its drag, the only time it uses them). The View adds its listeners as it's made.
     const view = gateWindowMoves(container, () => new window.vega.View(runtime, { expr: window.vegaInterpreter.expressionInterpreter,
-      renderer: renderer || 'none', ...(container ? { container, hover: true } : {}) }));
+      loader: sealedLoader(), renderer: renderer || 'none', ...(container ? { container, hover: true } : {}) }));
     view.logLevel(window.vega.Error);
     if (container) view.tooltip(tooltipHandler);
     await view.runAsync();
