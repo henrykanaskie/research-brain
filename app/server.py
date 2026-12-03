@@ -4286,7 +4286,30 @@ def _named_papers(q: str, history: list[dict], papers: list[dict]) -> list[str]:
         got = libctx.resolve(t, papers) or _described_paper(t, papers)
         if got:
             return got
-    return []
+    return _cited_paper(history, papers)
+
+
+CITE_ID_RE = re.compile(r"\[\[([^\[\]|\n]{1,160}?)\]\]")
+
+
+def _cited_paper(history: list[dict], papers: list[dict]) -> list[str]:
+    """The paper the conversation is about when no question names it: the one the last two answers cite most (more
+    than any other). "What would be a good figure for this slide?" after answers built on Chiu's paper is about
+    Chiu's paper; the read rounds that once named it in the history are no longer messages, and an answer usually
+    gives the [[id]] once and the pages after it as (p. N)."""
+    from . import libctx
+    answers = [h for h in (history or []) if h.get("role") == "assistant"][-2:]
+    allowed = {p["id"] for p in papers}
+    counts: dict[str, int] = {}
+    for h in answers:
+        for m in CITE_ID_RE.finditer(str(h.get("content") or "")):
+            pid = m.group(1).strip()
+            if pid in allowed:
+                counts[pid] = counts.get(pid, 0) + 1
+    ranked = sorted(counts.items(), key=lambda kv: -kv[1])
+    if not ranked or (len(ranked) > 1 and ranked[1][1] == ranked[0][1]):
+        return []
+    return libctx.with_series([ranked[0][0]], papers)
 
 
 def _described_paper(text: str, papers: list[dict]) -> list[str]:

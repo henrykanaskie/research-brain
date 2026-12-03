@@ -419,8 +419,9 @@ def _request(q: dict, question: str, history: list[dict], reads=None) -> tuple[s
     return "/api/chat/stream", {**body, "paper": val}
 
 
-def _answer_server(port: int, q: dict) -> dict:
-    """Asks the way the page does, including the one hidden read round when the AI asks for library text."""
+def _answer_server(port: int, q: dict, round_style: str = "replace") -> dict:
+    """Asks the way the page does, including the one read round when the AI asks for library text (round_style:
+    "replace", the page today; "append", servers from before the round was folded into the answer)."""
     t0 = time.time()
     path, body = _request(q, q["question"], q["history"])
     done = _sse(port, path, body)
@@ -431,10 +432,14 @@ def _answer_server(port: int, q: dict) -> dict:
         what = "; ".join((r.get("title") or "the paper")[:60] + (f", p. {r['page']}" if r.get("page") else
                                                                  f", {r['part']}" if r.get("part") else "")
                          for r in reads)
-        hist = q["history"] + [{"role": "user", "content": q["question"]}, {"role": "assistant", "content": answer}]
-        path, body = _request(q, f"Here is what you asked to read: {what}.", hist, reads=reads)
-        second = _sse(port, path, body).get("answer") or ""
-        answer = answer + "\n\n[The app then sent the pages the assistant asked to read, and it continued:]\n\n" + second
+        if round_style == "append":  # older servers: the round was a message of the user's, after the first answer
+            hist = q["history"] + [{"role": "user", "content": q["question"]}, {"role": "assistant", "content": answer}]
+            path, body = _request(q, f"Here is what you asked to read: {what}.", hist, reads=reads)
+            second = _sse(port, path, body).get("answer") or ""
+            answer = answer + "\n\n[The app then sent the pages the assistant asked to read, and it continued:]\n\n" + second
+        else:  # the page today: the same question again with the text, and its answer replaces the first
+            path, body = _request(q, q["question"], q["history"], reads=reads)
+            answer = _sse(port, path, body).get("answer") or answer
         rounds = 2
     return {"answer": answer, "seconds": round(time.time() - t0, 1), "rounds": rounds,
             "intent": done.get("intent"), "sources": len(done.get("sources") or [])}
@@ -520,7 +525,7 @@ def cmd_answer(a) -> None:
             return
         for attempt in range(2):
             try:
-                r = _answer_plain(out, wrapper, q) if a.arm == "A" else _answer_server(a.port, q)
+                r = _answer_plain(out, wrapper, q) if a.arm == "A" else _answer_server(a.port, q, a.round_style)
                 break
             except Exception as e:  # noqa: BLE001
                 print(f"{a.arm} {q['id']}: {e}", flush=True)
@@ -740,6 +745,8 @@ def main(argv=None) -> None:
     p.add_argument("--arm", required=True, choices=["A", "B", "C"])
     p.add_argument("--code", help="the research brain checkout to serve (arms B and C)")
     p.add_argument("--port", type=int, default=8791)
+    p.add_argument("--round-style", choices=["replace", "append"], default="replace",
+                   help="how the page answers a [[read:]] request: append for servers older than the folded round")
     p = common(sub.add_parser("judge"), plan=True)
     p.add_argument("--pair", action="append", required=True, help="X:Y, e.g. B:A")
     p = common(sub.add_parser("report"))

@@ -168,3 +168,30 @@ def test_chat_answers_run_at_the_chosen_depth(server, fake_cli, monkeypatch):  #
     assert agents.answer_kw(agents.get("claude"), "explain") == {}
     c.put("/api/ai-usage", json={"answer_depth": "standard"})
     assert budget.answer_effort() == "high"
+
+
+def test_a_follow_up_on_an_answer_built_on_one_paper_gets_that_paper(server):  # noqa: F811
+    srv, c = server
+    paper, _, secret = _library(c)
+    srv.store.text_path(paper["id"]).write_text("[[page 1]]\n" + "The breathing mode is an ionisation cycle. " * 60
+                                                + "\n[[page 6]]\nFIG-SIX-MARKER pressure dependence.", encoding="utf-8")
+    fb = _use(srv, FakeBackend(script=["An answer."] * 4))
+    try:
+        cited = f"It oscillates [[{paper['id']}]] p. 1, and the front moves [[{paper['id']}]] p. 6."
+        hist = [{"role": "user", "content": "I have three drawbacks on my slide. Anything else?"},
+                {"role": "assistant", "content": cited}]
+        r = c.post("/api/general/stream", json={"question": "What would be a good figure for this slide?",
+                                                "history": hist})
+        assert r.status_code == 200 and "FIG-SIX-MARKER" in fb.prompts[-1]
+        # an unknown id doesn't count, and a private paper cited most is never pulled in (the shareable one is)
+        srv.store.text_path(secret["id"]).write_text("[[page 1]]\n" + "Pulsing. " * 60 + "SECRET-MARKER",
+                                                     encoding="utf-8")
+        r = c.post("/api/general/stream", json={"question": "And a figure for it?", "history": [
+            hist[0], {"role": "assistant", "content": f"See [[{paper['id']}]] and [[other-paper]] [[other-paper]]."}]})
+        assert r.status_code == 200 and "FIG-SIX-MARKER" in fb.prompts[-1]
+        private = [hist[0], {"role": "assistant", "content": f"See [[{secret['id']}]] and [[{secret['id']}]]."}]
+        c.post("/api/general/stream", json={"question": "What would be a good figure for this slide?", "history": private})
+        assert "SECRET-MARKER" not in fb.prompts[-1] and "FULL TEXT of" not in fb.prompts[-1]
+    finally:
+        from app import agents
+        agents.unregister(fb.id)
