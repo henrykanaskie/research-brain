@@ -1975,6 +1975,11 @@ def test_math_in_titles_reads_typeset_and_edits_as_latex(ctx, server):
     expect(view).to_be_visible()
     expect(view).to_contain_text("drifts")
     page.wait_for_timeout(1200)
+    # the panel shows the new title at once; the save reaches the server a moment later
+    for _ in range(50):
+        if api(server, "GET", f"/api/notes/{p['id']}")["title"] == raw.replace("drift", "drifts"):
+            break
+        time.sleep(0.2)
     assert api(server, "GET", f"/api/notes/{p['id']}")["title"] == raw.replace("drift", "drifts")
     # a plain title is just the text box, as before
     plain = api(server, "GET", "/api/search?q=Plain%20title&limit=5")[0]["id"]
