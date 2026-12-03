@@ -167,7 +167,10 @@ def test_the_ais_read_request_is_a_round_of_the_same_answer_never_a_message_of_y
                 shown: document.querySelector('#chat-log').innerText })""")
 
         open_chat()
-        page.evaluate("() => { window.__rb.S.chat = []; window.__rb.renderChat(); }")
+        # a new conversation, as you'd start one: New chat (the one an earlier test left is put away in Past chats,
+        # and doesn't come back if it was still loading; see the test below)
+        page.locator("#btn-chat-clear").click()
+        assert _wait(page, "window.__rb.S.chat.length === 0", 10000)
         page.locator("#chat-input").fill(question)
         page.locator("#chat-input").press("Enter")
         # the answer, its round with the page, done: still one question and one answer
@@ -209,4 +212,53 @@ def test_the_ais_read_request_is_a_round_of_the_same_answer_never_a_message_of_y
     assert not [t for t in threads if "what you asked" in (t.get("first") or "").lower()]
     # WebKit reports a request the reload cut short (the ui-state save) as an error: not this feature's
     errors = [x for x in errors if "access control checks" not in x]
+    assert not errors, errors
+
+
+@pytest.mark.parametrize("engine", ENGINES)
+def test_new_chat_while_the_remembered_one_is_still_loading_stays_new(srv, engine):
+    """Opening the chat loads the remembered conversation (restoreChat). New chat pressed before it arrived put it
+    away, then it arrived and came back (and was saved again), so the next question went on with the old history:
+    what a slow machine (or a busy test run) showed as extra messages above the answer. Held here until after
+    New chat, so the order is certain."""
+    old = [{"role": "user", "content": "Old question"}, {"role": "assistant", "content": "Old answer."}]
+    r = requests.put(srv.base + "/api/chats/general", json={"messages": old, "title": "General"}, timeout=10)
+    assert r.ok, r.text
+    held = []
+    with sync_playwright() as pw:
+        try:
+            b = getattr(pw, engine).launch()
+        except Exception as e:  # noqa: BLE001
+            pytest.skip(f"no {engine} for Playwright: {str(e).splitlines()[0]}")
+        page = b.new_context(viewport={"width": 1400, "height": 900}, service_workers="block").new_page()
+        page.add_init_script("localStorage.setItem('rb.chatMode', JSON.stringify('quick'))")
+        errors = []
+        page.on("pageerror", lambda e: errors.append(str(e)))
+
+        def hold(route):
+            if route.request.method == "GET":
+                held.append((route, route.fetch()))  # read now (the old conversation), answered after New chat
+            else:
+                route.continue_()
+        page.route("**/api/chats/general", hold)
+        page.goto(srv.base + "/")
+        assert _wait(page, "!!(window.__rb && window.__rb.S)")
+        page.locator("#btn-chat").click()
+        page.evaluate("document.querySelector('.chat-modes button[data-mode=general]').click()")
+        assert _wait(page, "!!document.querySelector('.chat-modes button[data-mode=general].on')", 10000)
+        for _ in range(100):
+            if held:
+                break
+            page.wait_for_timeout(50)
+        assert held, "the remembered conversation was never asked for"
+        page.locator("#btn-chat-clear").click()
+        page.wait_for_timeout(300)
+        for route, resp in held:
+            route.fulfill(response=resp)
+        page.wait_for_timeout(1500)
+        chat = page.evaluate("window.__rb.S.chat.map((m) => m.content)")
+        shown = page.locator("#chat-log").inner_text()
+        b.close()
+    assert chat == [] and "Old question" not in shown, chat
+    assert requests.get(srv.base + "/api/chats/general", timeout=10).json()["messages"] == []
     assert not errors, errors
