@@ -1177,6 +1177,9 @@
         labelOverlap: 'greedy', labelSeparation: 6, labelFlush: false },
       axisY: { domain: false, ticks: false, gridDash: [], labelPadding: 7 },
       axisX: { grid: false },
+      // a number or date axis keeps its end labels inside the plot: a wide last label ("2,000" in a heavier face or
+      // another system's font) ran past the figure's right edge
+      axisXQuantitative: { labelFlush: true }, axisXTemporal: { labelFlush: true },
       axisBand: { grid: false, ticks: false },
       axisXDiscrete: { labelAngle: 0 },  // categories read across (a spec can still set its own angle)
       legend: { labelColor: t.ink2, titleColor: t.ink, labelFontSize: 11, titleFontSize: 11.5, titleFontWeight: 600, symbolType: 'circle',
