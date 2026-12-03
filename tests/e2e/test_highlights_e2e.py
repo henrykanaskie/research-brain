@@ -306,7 +306,15 @@ def test_restore_survives_late_lists_and_says_when_it_fails(srv, engine):
         restore = page.locator("#fragItems .deleted").get_by_role("button", name="Restore").first
 
         def stop_timers():
-            page.clock.pause_at(page.evaluate("Date.now()") / 1000 + 0.001)  # in seconds
+            # 1 ms ahead, in seconds; on a slow WebKit run the page's clock can pass that before pause_at lands
+            # ("Cannot fast-forward to the past"): read it again and retry
+            for attempt in range(5):
+                try:
+                    page.clock.pause_at(page.evaluate("Date.now()") / 1000 + 0.001)
+                    return
+                except Exception as e:
+                    if "to the past" not in str(e) or attempt == 4:
+                        raise
 
         # 1. the check after a delete asks for the list, and its answer lands after the restore
         hold["list"] = True
