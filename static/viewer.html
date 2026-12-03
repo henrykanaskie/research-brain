@@ -47,6 +47,7 @@
 <script src="/static/viewerlink.js"></script>
 <script defer src="/static/mathcopy.js"></script>
 <script defer src="/static/copytext.js"></script>
+<script defer src="/static/findbar.js"></script>
 <style>
 :root{
   --ground:#EEEFEB; --sheet:#F7F7F4; --ink:#15181B; --ink-2:#61676C; --rule:#D5D7D1;
@@ -889,6 +890,25 @@ viewer.addEventListener("wheel", (e) => {
   e.preventDefault();
   setScale(S.scale * Math.exp(-e.deltaY * 0.01));
 }, { passive: false });
+
+/* Find (Cmd/Ctrl+F, static/findbar.js): every page's text from PDF.js, drawn or not, and a page brought up and
+   drawn to mark a match on it. */
+window.__rbViewerFind = {
+  count: () => (S.pdf ? S.pages.length : 0),
+  current: () => S.current,
+  pagesEl: () => pagesEl,
+  async text(n) {
+    const tc = await (await S.pdf.getPage(n)).getTextContent();
+    return tc.items.filter((it) => typeof it.str === "string").map((it) => [it.str, !!it.hasEOL]);
+  },
+  layer(n) { const p = S.pages[n - 1]; return p && p.tl && p.tl.isConnected ? p.tl : null; },
+  async show(n) {
+    const p = S.pages[n - 1];
+    if (!p) return null;
+    if (!(p.tl && p.tl.isConnected)) { goPage(n); await whenRendered(p); }
+    return p.tl;
+  },
+};
 
 /* Keyboard: commands go through the shared registry (/static/commands.js), so "?" lists them and ⌘K finds them. */
 const popIsOpen = () => $("#pop").style.display === "block";
