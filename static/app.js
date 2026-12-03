@@ -7390,13 +7390,14 @@
   /** The remembered conversation for a key: this session's copy, else the one kept with the library. */
   async function restoreChat(key) {
     if (S.chatThreads[key] && S.chatThreads[key].length) return;
-    const sends = S.chatSends || 0;
+    const gen = S.chatGen || 0;
     try {
       const d = await api('GET', `/api/chats/${encodeURIComponent(key)}`);
-      // a question sent meanwhile keeps the chat as it is: sendChat checks a few things before it shows your
-      // question, and the remembered conversation landing in that moment took its place (your question then
-      // went on, with the old conversation's history, to the AI)
-      if (key !== chatKey() || S.chatBusy || (S.chatSends || 0) !== sends) return;
+      // the conversation changed meanwhile (a question sent, New chat, the current one deleted or another opened):
+      // it stays as it is. A question: sendChat checks a few things before it shows it, and the remembered
+      // conversation landing in that moment took its place (the question then went on with the old history).
+      // New chat: the conversation it had just put away came back, and was saved again.
+      if (key !== chatKey() || S.chatBusy || (S.chatGen || 0) !== gen) return;
       S.chatSummarised = !!d.summary;
       if (d.messages && d.messages.length && !S.chat.length) { S.chat = tidyRounds(d.messages).map((m) => ({ ...m, passages: [] })); S.chatThreads[key] = S.chat; renderChat(); }
     } catch (e) { console.warn('could not load the conversation', e); }
@@ -7934,7 +7935,7 @@
     // it fills in the same answer; no message of yours is added and nothing else is asked on its behalf
     const round = opts.round && S.chat.includes(opts.round) ? opts.round : null;
     if (opts.round && !round) return;
-    S.chatSends = (S.chatSends || 0) + 1;  // restoreChat: a send started (it checks a few things before showing it)
+    S.chatGen = (S.chatGen || 0) + 1;  // restoreChat: a send started (it checks a few things before showing it)
     question = question.trim();
     if (!question) return;
     if (!round) {
@@ -8185,6 +8186,7 @@
   $('#chat-input').addEventListener('input', (e) => { const t = e.target; t.style.height = 'auto'; t.style.height = Math.min(160, t.scrollHeight + 2) + 'px'; });
   $('#btn-chat-clear').addEventListener('click', async () => {
     if (S.chatBusy) { toast('Wait for the current answer to finish first.', 'info'); return; }
+    S.chatGen = (S.chatGen || 0) + 1;  // a remembered conversation still loading (restoreChat) doesn't come back
     const had = keepable(S.chat).length;
     await archiveChat();
     S.chat = []; S.chatSummarised = false; if (S.chatPaper) savePaperThread(S.chatPaper.id, S.chat); persistChat(); renderChat();
@@ -8266,7 +8268,7 @@
           onclick: async (e) => {
             e.stopPropagation();
             try { await api('DELETE', `/api/chats/${encodeURIComponent(t.key)}`); } catch (err) { toastErr(err, 'Could not delete it'); return; }
-            if (now || (!stamp && S.chatThreads[base])) { S.chatThreads[base] = []; if (now) { S.chat = []; renderChat(); } }
+            if (now || (!stamp && S.chatThreads[base])) { S.chatThreads[base] = []; if (now) { S.chatGen = (S.chatGen || 0) + 1; S.chat = []; renderChat(); } }
             if (!stamp && base.startsWith('paper-')) savePaperThread(base.slice(6), []);
             row.remove();
           } });
@@ -8300,7 +8302,8 @@
       try { d = await api('GET', `/api/chats/${encodeURIComponent(t.key)}`); } catch (e) { toastErr(e, 'Could not open that conversation'); return; }
       await restoreChat(base);
       await archiveChat(base, S.chat, chatTitle());
-      S.chat = (d.messages || []).map((m) => ({ ...m, passages: [] }));
+      S.chatGen = (S.chatGen || 0) + 1;
+      S.chat = tidyRounds(d.messages || []).map((m) => ({ ...m, passages: [] }));
       S.chatSummarised = !!d.summary;
       S.chatThreads[base] = S.chat;
       if (S.chatPaper) savePaperThread(S.chatPaper.id, S.chat);
