@@ -421,25 +421,32 @@ def with_heartbeat(gen, heartbeat: float | None):
         yield from gen
         return
     import queue as _queue
+    from .. import cancel
     q: _queue.Queue = _queue.Queue()
     stop = threading.Event()
     END = object()
+    st = cancel.current()  # the answer this is for: the worker's processes belong to it (app/cancel.py)
 
     def work():
-        try:
-            for item in gen:
-                if stop.is_set():
-                    break
-                q.put(("item", item))
-        except BaseException as e:  # handed to the consumer
-            q.put(("err", e))
-        finally:
+        with cancel.bound(st):
             try:
-                gen.close()
-            except Exception:
-                pass
-            q.put(("end", END))
+                for item in gen:
+                    if stop.is_set():
+                        break
+                    q.put(("item", item))
+            except BaseException as e:  # handed to the consumer
+                q.put(("err", e))
+            finally:
+                try:
+                    gen.close()
+                except Exception:
+                    pass
+                q.put(("end", END))
 
+    def stopped():  # Stop: the consumer ends now, not at the next heartbeat; the worker at its next item
+        stop.set()
+        q.put(("end", END))
+    unhook = cancel.on_cancel(stopped)
     threading.Thread(target=work, daemon=True).start()
     try:
         while True:
@@ -456,3 +463,4 @@ def with_heartbeat(gen, heartbeat: float | None):
                 return
     finally:
         stop.set()
+        unhook()

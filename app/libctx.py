@@ -221,7 +221,21 @@ DESCRIBED = re.compile(r"\b(?:the|that|this|their|his|her)\s+(?:[\w'’-]+\s+){1
 
 
 def strip(answer: str) -> str:
-    return READ_RE.sub("", answer or "").rstrip()
+    return strip_markers(READ_RE.sub("", answer or ""))
+
+
+# any [[read: ...]] or [[show: ...]] request (also one the patterns above can't use: it is still the AI's request to
+# the app, never text for the student), a paper's [[id]] inside it included
+MARKER_RE = re.compile(r"[ \t]*\[\[(?:read|show):(?:\[\[[^\[\]\n]{0,160}\]\]|[^\[\]\n]){0,300}\]\][ \t]*", re.I)
+
+
+def strip_markers(text: str) -> str:
+    """The answer without the AI's requests to the app ([[read: ...]], [[show: ...]]) and the blank lines they
+    leave. What the page shows, saves and sends back as history never holds one."""
+    if "[[" not in (text or ""):
+        return (text or "").rstrip()
+    out = MARKER_RE.sub("", text)
+    return re.sub(r"\n{3,}", "\n\n", out).rstrip()
 
 
 _PAGE_RE = re.compile(r"\[\[page (\d+)\]\]")

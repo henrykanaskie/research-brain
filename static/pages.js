@@ -270,7 +270,7 @@
       if (!B || st.tried.has(st.src)) return false;
       st.tried.add(st.src);
       if (!st.quiet) { err.hidden = false; err.replaceChildren(el('span', { text: 'Fixing the page…' })); }
-      const fixed = await B.repair('page', st.src, message);
+      const fixed = await B.repair('page', st.src, message, wrap);
       let ok = '';
       try { ok = fixed ? check(fixed) : ''; } catch { try { ok = fixed && isSpec(fixed) ? check(fixed, true) : ''; } catch { ok = ''; } }
       if (!ok) { if (st.quiet) err.hidden = true; else showError(message, false); return false; }

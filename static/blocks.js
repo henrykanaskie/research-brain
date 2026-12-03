@@ -36,22 +36,32 @@
 
   const asked = new Map();  // lang + source -> Promise<fixed source | ''>
   /** A corrected block from the user's AI agent ('' when it can't be had). Asked at most once per source. */
-  function repair(lang, src, error) {
+  const inflight = new Set();  // repairs being asked for: the chat's Stop ends them (stopRepairs)
+  function repair(lang, src, error, where) {
+    // an answer you stopped isn't repaired: what it has is what was written before the stop
+    if (where && where.closest && where.closest('.msg.stopped')) return Promise.resolve('');
     const key = norm(lang) + '\u0000' + src;
     if (asked.has(key)) return asked.get(key);
+    const ctl = window.AbortController ? new AbortController() : null;
     const p = (async () => {
       try {
-        const r = await fetch('/api/blocks/repair', { method: 'POST', headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ lang: norm(lang), src: String(src).slice(0, 60000), error: String(error || '').slice(0, 2000) }) });
+        const opt = { method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ lang: norm(lang), src: String(src).slice(0, 60000), error: String(error || '').slice(0, 2000) }) };
+        if (ctl) { opt.signal = ctl.signal; inflight.add(ctl); if (window.__rb && window.__rb.stoppable) window.__rb.stoppable(opt, ctl.signal); }
+        const r = await fetch('/api/blocks/repair', opt);
         if (!r.ok) return '';
         const d = await r.json();
+        if (d && d.stopped) { asked.delete(key); return ''; }
         const fixed = String((d && d.src) || '').trim();
         return fixed && fixed !== String(src).trim() ? fixed : '';
-      } catch { return ''; }
+      } catch { if (ctl && ctl.signal.aborted) asked.delete(key); return ''; }
+      finally { if (ctl) inflight.delete(ctl); }
     })();
     asked.set(key, p);
     return p;
   }
+  /** Stop every repair being asked for (the chat's Stop): the server stops the AI's work on it (app/cancel.py). */
+  function stopRepairs() { for (const c of [...inflight]) c.abort(); inflight.clear(); }
   /** `where`: the element the change came from (or a message index). An edit you made (Edit figure, Style, a slide)
    *  changes that answer only; without it (the AI fixed a block that couldn't be drawn) every copy gets the fix. */
   function repaired(lang, before, after, where) {
@@ -113,5 +123,5 @@
     }
   }
 
-  window.RBBlocks = { register, get, langs, repair, repaired, saveFile };
+  window.RBBlocks = { register, get, langs, repair, repaired, saveFile, stopRepairs };
 })();
