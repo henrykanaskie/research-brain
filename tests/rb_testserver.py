@@ -37,6 +37,8 @@ OFFLINE_ENV = {
 def free_socket() -> socket.socket:
     """A listening socket on a free 127.0.0.1 port (kept open, so the port stays ours)."""
     s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    if os.name == "posix":  # Linux: without it, the connections this socket served block the port for a minute
+        s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)  # after the server stops (TIME_WAIT inherits it)
     s.bind(("127.0.0.1", 0))
     s.listen(128)
     return s

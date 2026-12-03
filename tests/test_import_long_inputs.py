@@ -35,7 +35,7 @@ def _fuzz(toks, check, n=N_FUZZ, seed=1, most=14):
         check(s)
 
 
-def _quick(fn, *inputs, limit=2.0):
+def _quick(fn, *inputs, limit=5.0):  # catches backtracking (tens of seconds), not a busy CI runner (2 s seen)
     for s in inputs:
         t = time.perf_counter()
         fn(s)
