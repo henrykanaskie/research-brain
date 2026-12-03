@@ -318,7 +318,7 @@
     if (!F || !F.paper || !look || !look.colors) return null;
     const c = look.colors, bg = c.bg || '#FFFFFF', base = F.paper();
     const cat = [c.accent, c.accent2, ...base.cat].filter((x, i, a) => x && a.indexOf(x) === i);
-    return { ...base, dark: darkHex(bg), ink: c.ink || base.ink, ink2: c.muted || base.ink2, ink3: c.muted || base.ink3,
+    return { ...base, fixed: true, dark: darkHex(bg), ink: c.ink || base.ink, ink2: c.muted || base.ink2, ink3: c.muted || base.ink3,
       rule: c.rule || base.rule, grid: c.surface || base.grid, sheet: bg, card: bg, cat,
       font: (look.fonts && look.fonts.body_css) || base.font };
   }

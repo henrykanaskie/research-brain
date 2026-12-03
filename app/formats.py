@@ -73,7 +73,41 @@ def _look_line() -> str:
 # rewrites the figure must carry it over, or the user's journal size, fonts and colours are silently lost.
 STYLE_RULE = ("\nWhen you rewrite a figure from earlier in the chat, copy its \"rbStyle\" object (or a mermaid "
               "block's last line starting \"%% rbStyle\", or an SVG's rbStyle comment) unchanged into the new block, "
-              "unless the user asks to change that style.")
+              "unless the user asks to change that style. Never write an rbStyle of your own: the user's Look sets "
+              "the colours, fonts, sizes and lines of every figure.")
+
+
+# An "rbStyle" that only names a look, in a block the AI wrote: what an AI invents when told the user's style
+# ("rbStyle": {"look": "presentation"}). It pinned that figure to one look, so the user's choice of look never showed
+# on it (Paper, Minimal and Expressive all drew it the same). Taken out; a style with the user's own edits in it
+# (sizes, fonts, colours, words) is kept. The cost: a figure whose look the user picked under it, then rewritten by
+# the AI, follows the default look again (Style under it puts it back).
+_LOOKS = r'"look"\s*:\s*"(?:presentation|paper|minimal|expressive)"'
+_LOOK_ONLY = (re.compile(r',\s*"rbStyle"\s*:\s*\{\s*' + _LOOKS + r'\s*\}'),
+              re.compile(r'"rbStyle"\s*:\s*\{\s*' + _LOOKS + r'\s*\}\s*,?'))
+_LOOK_ONLY_MM = re.compile(r'\n?^[ \t]*%%[ \t]*rbStyle[ \t]+\{\s*' + _LOOKS + r'\s*\}[ \t]*$', re.M)
+_LOOK_ONLY_SVG = re.compile(r'\s*<!--\s*rbStyle\s+\{\s*' + _LOOKS + r'\s*\}\s*-->')
+
+
+def drop_invented_styles(text: str) -> str:
+    """The answer with look-only rbStyle entries taken out of its figure blocks (_LOOK_ONLY above)."""
+    if not text or "rbStyle" not in text:
+        return text
+
+    def fix(m):
+        lang, body = (m.group(1) or "").lower(), m.group(2)
+        if "rbStyle" not in body:
+            return m.group(0)
+        if lang in ("chart", "diagram"):
+            nb = _LOOK_ONLY[1].sub("", _LOOK_ONLY[0].sub("", body))
+        elif lang == "mermaid":
+            nb = _LOOK_ONLY_MM.sub("", body)
+        elif lang == "svg":
+            nb = _LOOK_ONLY_SVG.sub("", body)
+        else:
+            return m.group(0)
+        return m.group(0).replace(body, nb, 1) if nb != body else m.group(0)
+    return _FENCE.sub(fix, text)
 
 
 # (?<!`): a fence starts at the beginning of a run of backticks only. Without it a long run (a pasted or garbled
@@ -129,7 +163,7 @@ def promote_blocks(text: str, intent: str | None = None) -> str:
     # exponential to reject)
     text = re.sub(r"^([ \t]*)[*_]+[ \t]*(```)", r"\1\2", text or "", flags=re.M)
     text = re.sub(r"^([ \t]*```)[ \t]*[*_]+[ \t]*$", r"\1", text, flags=re.M)
-    return _FENCE.sub(fix, text)
+    return drop_invented_styles(_FENCE.sub(fix, text))
 
 
 # Mermaid blocks that are charts, not diagrams (the app draws an xychart or a timeline as a chart)
@@ -222,7 +256,8 @@ CHART_LITE = (
     'Asked for a figure or plot, ALWAYS write a ```chart block (not just a table). JSON: {"kind": '
     '"bar|line|scatter|heatmap|histogram|box|timeline", "title", "data": [{"gas": "Xe", "j": 4.1, "err": 0.3}], '
     '"x": "gas", "y": {"field": "j", "unit": "mA/cm^2"}}. Optional "error", "series", "fit": "linear", '
-    '"annotations": [{"x": "2023-03", "label": "..."}]. Numbers inline, never a URL.')
+    '"annotations": [{"x": 5, "label": "..."}]. Numbers inline, never a URL. Axis titles with units; real numbers only; no '
+    'pie or 3D; never set colours, fonts or sizes.')
 CHART_RICH = (
     "Prefer the SIMPLE SPEC: the app designs a publication-quality figure from it (palette, typography, value labels, "
     "direct labels on lines, error bars, hover values, zoom). Keys: \"kind\" bar | hbar | grouped | stacked | line | "
@@ -233,9 +268,18 @@ CHART_RICH = (
     "for a scatter; \"value\" for a heatmap's cell number; \"annotations\": [{\"x\": v, \"label\"}, {\"y\": v, "
     "\"label\"}, {\"x\": [a, b], \"label\"} for a shaded span, {\"x\", \"y\", \"label\"} to circle a point]; "
     "\"size\": \"single\"|\"double\" (paper column width when saved). A timeline is {\"kind\": \"timeline\", "
-    "\"events\": [{\"date\": \"1971\", \"label\", \"detail\", \"highlight\": true}]}. Give every axis a title with "
-    "units, and mark what matters (the event, the threshold, the best point) with an annotation. For a chart the "
-    "kinds can't express, write a full Vega-Lite spec instead (data inline), and it gets the same styling.")
+    "\"events\": [{\"date\": \"1971\", \"label\", \"detail\", \"highlight\": true}]}. For a chart the kinds can't "
+    "express (several panels, a dual encoding), write a full Vega-Lite spec instead (data inline). " + "CHECKLIST, "
+    "like a journal's figure editor: (1) every axis has a title with its unit (\"Electron density\", unit \"m^-3\"); "
+    "(2) the right kind: lines for a trend over a continuous x, bars or dots to compare categories, scatter (with "
+    "\"fit\") for a relation; never pie or 3D to compare; \"log\": true when values span decades; (3) no title that "
+    "repeats your caption or the text: the title states the finding in a few words, conditions go in the subtitle; "
+    "(4) 2 to 4 series: name them with \"series\" (the app labels the lines directly, no legend needed); more than 6: "
+    "split or pick the important ones; (5) uncertainty when the data has it (\"error\" or \"lo\"/\"hi\"); (6) at "
+    "most two annotations, short labels; (7) real numbers from the source, cited in the text after the block; values "
+    "read off a published plot say so (subtitle \"approx., read from Fig. 3 of [[note-id]]\"); an illustration says "
+    "\"illustrative\"; never invent data. NEVER set colours, fonts, sizes, widths, backgrounds or \"rbStyle\": the "
+    "user's Look styles every figure.")
 CHART_EXAMPLE = (
     '{"kind": "line", "title": "Anomalous transport coefficient", "subtitle": "Monthly mean",\n'
     ' "data": [{"month": "2023-01", "k": 0.101}, {"month": "2023-02", "k": 0.097}, {"month": "2023-04", "k": 0.071}],\n'
@@ -265,7 +309,9 @@ DIAGRAM_RICH = (
     "dashed|dotted|emphasis}. Optional \"groups\" [{\"id\", \"label\"}] (stages, subsystems, phases), \"direction\": "
     "down|right, \"layout\": \"cycle\" for a repeating mechanism, \"center\" (the cycle's name), \"legend\" "
     "[{\"label\", \"group\" or \"style\"}]. Simple math in labels: T_e, n_i, \\alpha, cm^-3. Draw the real structure "
-    "(feedback loops, branches, what flows along each edge), not a list in boxes.")
+    "(feedback loops, branches, what flows along each edge), not a list in boxes. Edge labels of two to four words. "
+    "No colours, fonts, emoji or \"rbStyle\": the user's Look draws it (scientific boxes and lines in the "
+    "professional looks). Use this for any schematic of boxes and arrows instead of hand-written SVG.")
 DIAGRAM_EXAMPLE = (
     '{"nodes": [{"id": "d", "label": "Langmuir probe traces", "icon": "sensor"},\n'
     ' {"id": "f", "label": "I-V curve fit", "sub": "T_e, n_e"}, {"id": "ok", "label": "Residual small?"},\n'

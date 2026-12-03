@@ -254,7 +254,11 @@ def _same_drawing(page, blank, font_css=""):
                 blank.evaluate("() => document.fonts.ready.then(() => true)")
             saved = _png(blank.locator("svg").first.screenshot())
             ra, rb = screen.width / screen.height, saved.width / saved.height
-            d = _diff(_paper(screen), _paper(saved))
+            # (best of the drawing as it is and moved by a pixel: one sitting at a half pixel in the chat, where the
+            # figures above it end, is drawn a pixel off, and a small one's thin lines then all differ)
+            a, b2 = _paper(screen), _paper(saved)
+            d = min(_diff(a, b2), _diff(a.crop((0, 1, a.width, a.height)), b2.crop((0, 0, b2.width, b2.height - 1))),
+                    _diff(a.crop((0, 0, a.width, a.height - 1)), b2.crop((0, 1, b2.width, b2.height))))
             if abs(ra - rb) / ra > 0.12:
                 far[c["id"]] = f"proportions {ra:.2f} on screen, {rb:.2f} saved"
             elif d > 12:
