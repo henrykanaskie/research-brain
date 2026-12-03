@@ -7970,7 +7970,7 @@
       if (images.length && !opts.voice && otherMode) toast('Images go with Quick answers, so this one is answered in Quick mode.', 'info');
       else if (make && !opts.voice && otherMode) toast(`${window.__rbMake ? window.__rbMake.name(make) : 'That'} is made in a Quick answer (Research and Novelty write reports), so this one is answered in Quick mode.`, 'info');
       // Novelty mode: what you typed is an idea to check against the literature (static/novelty.js), in any scope
-      if (!images.length && !make && !opts.voice && window.__rbNovelty && window.__rbNovelty.wants(opts)) return window.__rbNovelty.send(question);
+      if (!images.length && !make && !opts.voice && window.__rbNovelty && window.__rbNovelty.wants(opts)) return window.__rbNovelty.send(question, opts);
       // Research mode searches the whole library; a chat about one paper always answers from that paper
       if (!images.length && !make && !opts.voice && !S.chatGeneral && !S.chatPaper && !S.chatTopics && window.__rbResearch && window.__rbResearch.wants(opts)) return window.__rbResearch.send(question);
     }

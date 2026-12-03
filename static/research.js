@@ -52,7 +52,8 @@
 
   // ====================================================================== mode toggle
   // Novelty (static/novelty.js): what you type is an idea, checked against the published literature
-  const MODES = ['quick', 'research', 'novelty'];
+  // Deep research (static/novelty.js too): a topic, searched across every paper index, written up as a report
+  const MODES = ['quick', 'research', 'novelty', 'deep'];
   const R = { mode: MODES.includes(LS.get('chatMode', 'quick')) ? LS.get('chatMode', 'quick') : 'quick', fast: !!LS.get('researchFast', false) };
   const form = $('#chat-form');
   const bar = h('div', { class: 'rs-mode' });
@@ -60,7 +61,8 @@
   const bQuick = h('button', { type: 'button', text: 'Quick', title: 'One answer from the most relevant passages (fast)', onclick: () => setMode('quick') });
   const bRes = h('button', { type: 'button', text: 'Research', title: `${RB.AIName()} searches your library itself: several searches, opens pages, follows citations`, onclick: () => setMode('research') });
   const bNov = h('button', { type: 'button', text: 'Novelty', title: 'Describe an idea: how many papers already did something like it, and how close they came. You see the searches before anything is sent.', onclick: () => setMode('novelty') });
-  seg.append(bQuick, bRes, bNov);
+  const bDeep = h('button', { type: 'button', text: 'Deep research', title: 'Name a subject: your AI searches every paper index, screens every abstract, follows citations until they turn up nothing new, reads the best papers in full and writes a report. You choose Thorough or Exhaustive, and see the searches first.', onclick: () => setMode('deep') });
+  seg.append(bQuick, bRes, bNov, bDeep);
   // the faster model: a small toggle in the question box's bar (static/chatui.js puts it there), for Research only
   const fast = h('button', { type: 'button', class: 'btn btn-icon rs-fast', id: 'btn-chat-fast' });
   fast.innerHTML = '<svg width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11 2.5 4.5 11.2h5l-1 6.3 6.5-8.7h-5z"/></svg><span class="rs-fast-lbl">Fast</span>';
@@ -87,11 +89,13 @@
     bQuick.setAttribute('aria-pressed', String(R.mode === 'quick'));
     bRes.setAttribute('aria-pressed', String(R.mode === 'research'));
     bNov.setAttribute('aria-pressed', String(R.mode === 'novelty'));
+    bDeep.setAttribute('aria-pressed', String(R.mode === 'deep'));
     notice.hidden = R.mode !== 'research';
     paintFastShown();
     const ta = $('#chat-input');
     const scoped = window.__rb && window.__rb.S && window.__rb.S.chatPaper;
     if (ta && R.mode === 'novelty') ta.placeholder = 'Describe your idea: the problem, your approach, the setting';
+    else if (ta && R.mode === 'deep') ta.placeholder = 'Name a subject for deep research: what you want the literature on';
     else if (ta && scoped) ta.placeholder = 'Ask anything about this paper';
     else if (ta) ta.placeholder = R.mode === 'research' ? `Ask a question for ${RB.aiName()} to research in your library` : 'Ask about your papers and notes';
   }

@@ -957,10 +957,11 @@ and labels them. A private note is checked against the library only. State: `vau
 
 | Method | Path | Body | Returns |
 |---|---|---|---|
-| POST | `/api/novelty/plan` | `{text, note_id?, use_ai?}` (no `note_id`: the typed idea) | the preview: `{title, idea, parts: [{name, text}], queries, planned_by_ai, online, online_why, ai, ai_why, typed, from_selection}`; nothing goes to a paper index |
-| POST | `/api/novelty` | `{text, note_id?, parts, queries, use_ai?}` | 202 `{run}`; runs in the background (queries are dropped when the note is private) |
+| POST | `/api/novelty/plan` | `{text, note_id?, use_ai?, kind?, depth?}` (no `note_id`: the typed idea) | the preview: `{title, idea, parts: [{name, text}], queries, planned_by_ai, online, online_why, ai, ai_why, typed, from_selection}`; nothing goes to a paper index |
+| POST | `/api/novelty` | `{text, note_id?, parts, queries, use_ai?, kind?, depth?}` | 202 `{run}`; runs in the background (queries are dropped when the note is private). `kind`: `novelty` (an idea) or `topic` (Deep research: a report on a topic). `depth`: `quick` (the one-pass check), `thorough` or `exhaustive` (app/deepsearch.py: every index, every abstract screened by the AI, searches added in the field's words, citations followed until saturation, the most relevant papers read in full) |
 | GET | `/api/novelty?note_id=` | | `{runs, running}`: the note's checks, newest first |
-| GET | `/api/novelty/runs/{id}` | | a run: `status` (running, done, error), `stage`, `counts` {close, partial, background, examined, via_citations, in_library, new, compared}, `years`, `verdict`, `uncovered`, `papers` (each with `band`, `parts` levels 0 to 2 per part, `why`, `via`, `cited_by_seeds`, `cites_seeds`, `library_id`, `new`) |
+| GET | `/api/novelty/runs/{id}` | | a run: `status` (running, done, error), `stage`, `counts` {close, partial, background, examined, via_citations, in_library, new, compared}, `years`, `verdict`, `uncovered`, `papers` (each with `band`, `parts` levels 0 to 2 per part, `why`, `via`, `cited_by_seeds`, `cites_seeds`, `library_id`, `new`) | A deep run also has `kind`, `depth`, `report` (Markdown citing papers as [P3], a topic's), `coverage` {searches: [{query, source, found, new, error, stage}], refined, rounds: [{round, seeds, found, new_relevant}], saturated, funnel {found, from_searches, from_citations, screened_by_ai, screened_locally, relevant, high, read_in_full, abstract_only}, read, unread: [{title, why}], errors}, and each paper its `handle`, `rel`, `aspects`, `note` (from its full text) and `read_from`; while running, `round`, `screened`, `relevant`, `read`.
+| POST | `/api/novelty/runs/{id}/stop` | | `{stopping}`: a deep run stops searching and writes up what it gathered (`stopped: true` on the run) |
 | DELETE | `/api/novelty/runs/{id}` | | forgets it |
 
 A finished check is announced on `GET /api/events` as `novelty-done` `{id, note_id, title, status, error, counts}`.

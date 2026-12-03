@@ -18,7 +18,7 @@
     'question summary': 'Question summaries', 'ai summary': 'AI summaries', transcribe: 'Transcriptions', other: 'Other', ask: 'Other',
     polish: 'Figure polish', 'auto polish': 'Automatic figure polish', 'block repair': 'Automatic figure fixes',
     'region names': 'Automatic region names', 'paper details': 'Paper details', 'topic sorting': 'Region sorting',
-    'topic names for folders': 'Folder region names', 'novelty check': 'Novelty checks', 'chat compact': 'Chat compacting',
+    'topic names for folders': 'Folder region names', 'novelty check': 'Novelty checks', 'deep novelty check': 'Deep novelty checks', 'deep research': 'Deep research', 'chat compact': 'Chat compacting',
     'research directions': 'Research directions', 'writing help': 'Writing help', 'connection analysis': 'Connections',
     'slides revise': 'Slides', 'question agent search': 'Question agent search', 'weekly agent search': 'Automatic weekly agent search',
     'find papers': 'Find papers', dictate: 'Dictation' };

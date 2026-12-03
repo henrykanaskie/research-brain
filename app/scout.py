@@ -97,7 +97,7 @@ def _oa_row(w: dict) -> dict:
             "authors": [((a.get("author") or {}).get("display_name") or "") for a in (w.get("authorships") or [])][:6],
             "doi": doi, "arxiv": arxiv, "venue": src, "url": f"https://doi.org/{doi}" if doi else (w.get("id") or ""),
             "access": "open" if arxiv or st in ("gold", "green", "hybrid", "diamond") else ("free" if st == "bronze" else ("closed" if st == "closed" else "")),
-            "found_via": "OpenAlex"}
+            "openalex": (w.get("id") or "").rsplit("/", 1)[-1], "found_via": "OpenAlex"}
 
 
 def lookup_work(doi: str = "", arxiv: str = "") -> dict | None:
@@ -123,9 +123,9 @@ def lookup_work(doi: str = "", arxiv: str = "") -> dict | None:
     return row if row["title"] else None
 
 
-def search_openalex(query: str, since: dt.date) -> list[dict]:
+def search_openalex(query: str, since: dt.date, limit: int = FETCH) -> list[dict]:
     from . import apikeys
-    params = {"search": query, "per-page": FETCH,
+    params = {"search": query, "per-page": max(1, min(200, limit)),
               "filter": f"from_publication_date:{since.isoformat()},type:article|preprint|review",
               "select": OA_SELECT}
     key = apikeys.get("openalex")
@@ -136,11 +136,11 @@ def search_openalex(query: str, since: dt.date) -> list[dict]:
     return [_oa_row(w) for w in r.json().get("results") or []]
 
 
-def search_arxiv(query: str, since: dt.date) -> list[dict]:
+def search_arxiv(query: str, since: dt.date, limit: int = FETCH) -> list[dict]:
     from defusedxml import ElementTree as ET
     terms = " AND ".join(f"all:{quote(w)}" for w in query.split()[:8])
     url = ("https://export.arxiv.org/api/query?search_query=" + terms +
-           f"&sortBy=relevance&max_results={FETCH}")
+           f"&sortBy=relevance&max_results={max(1, min(300, limit))}")
     r = requests.get(url, headers=UA, timeout=TIMEOUT)
     r.raise_for_status()
     ns = {"a": "http://www.w3.org/2005/Atom"}

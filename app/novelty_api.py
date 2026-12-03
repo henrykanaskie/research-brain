@@ -1,10 +1,14 @@
 """HTTP endpoints for the novelty check (logic in app/novelty.py). server.py calls install(app, ...) once.
 
-    POST   /api/novelty/plan        {note_id?, text?, use_ai?: true} (no note_id: the idea is the text typed in Ask): the preview. {title, idea, parts, queries,
+    POST   /api/novelty/plan        {note_id?, text?, use_ai?: true, kind?: novelty|topic, depth?: quick|thorough|exhaustive} (no note_id: the idea is the text typed in Ask): the preview. {title, idea, parts, queries,
                                     online, online_why, ai, ai_why, planned_by_ai}. Splitting the idea into parts
                                     asks your AI agent (only when it may read the note); nothing goes to a
                                     paper index yet.
-    POST   /api/novelty             {note_id?, text?, parts, queries, use_ai?: true}: start a check (background)
+    POST   /api/novelty             {note_id?, text?, parts, queries, use_ai?: true, kind?, depth?}: start a check (background).
+                                    kind "topic" is Deep research: a report on a topic. depth thorough or exhaustive
+                                    runs the deep search (app/deepsearch.py): more searches, every abstract screened,
+                                    citations followed to saturation, the best papers read in full
+    POST   /api/novelty/runs/{id}/stop   a deep run writes up what it gathered so far
     GET    /api/novelty?note_id=    {runs: [...newest first], running}
     GET    /api/novelty/runs/{id}   one run (poll it while it runs)
     DELETE /api/novelty/runs/{id}
@@ -21,7 +25,7 @@ from . import metadata, novelty
 
 router = APIRouter()
 ctx = SimpleNamespace(store=None, publish=None, ask=None, agent=None, embedder=None, chunk_index=None,
-                      sources=None, cites=None)  # sources / cites: test doubles for the paper indexes
+                      sources=None, cites=None, read=None)  # sources / cites / read: test doubles for the paper indexes
 
 
 def install(app, *, store, publish=None, ask=None, agent=None, embedder=None, chunk_index=None):
@@ -97,18 +101,30 @@ class PlanIn(BaseModel):
     note_id: str = ""
     text: str = ""
     use_ai: bool = True
+    kind: str = "novelty"
+    depth: str = "quick"
+
+
+def _what(kind: str) -> str:
+    return "the topic" if kind == "topic" else "the idea"
+
+
+def _purpose(kind: str, depth: str) -> str:
+    return "deep research" if kind == "topic" else ("deep novelty check" if depth in ("thorough", "exhaustive") else "novelty check")
 
 
 @router.post("/api/novelty/plan")
 def api_novelty_plan(body: PlanIn):
     n, title, idea = _subject(body.note_id, body.text)
     if len(f"{title} {idea}".strip()) < 8:
-        raise HTTPException(400, "Describe the idea first: a sentence or two on the problem and how you'd go at it.")
+        raise HTTPException(400, "Describe the subject first: a sentence or two on what you want the literature on." if body.kind == "topic"
+                            else "Describe the idea first: a sentence or two on the problem and how you'd go at it.")
     acc = _access(n)
     p, why = None, ""
     if acc["ai"] and body.use_ai:
         try:
-            p = novelty.plan(title, idea, _asker(n["id"] if n else "", "novelty check"))
+            p = novelty.plan(title, idea, _asker(n["id"] if n else "", _purpose(body.kind, body.depth)), kind=body.kind,
+                             deep=body.depth in ("thorough", "exhaustive"))
         except HTTPException as e:
             why = str(e.detail)
         except Exception as e:
@@ -125,21 +141,24 @@ class StartIn(BaseModel):
     parts: list = []
     queries: list[str] = []
     use_ai: bool = True
+    kind: str = "novelty"
+    depth: str = "quick"
 
 
 @router.post("/api/novelty", status_code=202)
 def api_novelty_start(body: StartIn):
     n, title, idea = _subject(body.note_id, body.text)
     if len(f"{title} {idea}".strip()) < 8:
-        raise HTTPException(400, "Describe the idea first: a sentence or two on the problem and how you'd go at it.")
+        raise HTTPException(400, "Describe the subject first: a sentence or two on what you want the literature on." if body.kind == "topic"
+                            else "Describe the idea first: a sentence or two on the problem and how you'd go at it.")
     acc = _access(n)
     parts = body.parts or novelty.plan(title, idea)["parts"]
     nid = n["id"] if n else ""
     try:
         row = novelty.start(ctx.store, note_id=nid, title=title, idea=idea, parts=parts, queries=body.queries,
-                            online=acc["online"], ask=_asker(nid, "novelty check") if acc["ai"] and body.use_ai else None,
-                            sim=_sim(), family=_family(), on_done=_announce,
-                            sources=ctx.sources, cites=ctx.cites)
+                            online=acc["online"], ask=_asker(nid, _purpose(body.kind, body.depth)) if acc["ai"] and body.use_ai else None,
+                            sim=_sim(), family=_family(), on_done=_announce, kind=body.kind, depth=body.depth,
+                            sources=ctx.sources, cites=ctx.cites, read=ctx.read)
     except novelty.NoveltyError as e:
         raise HTTPException(400, str(e))
     return {"run": {**row, "running": True}, **acc}
@@ -149,6 +168,7 @@ def _announce(run: dict) -> None:
     if ctx.publish is None:
         return
     ctx.publish({"type": "novelty-done", "id": run.get("id"), "note_id": run.get("note_id") or "",
+                 "kind": run.get("kind") or "novelty", "depth": run.get("depth") or "quick",
                  "title": run.get("title") or " ".join((run.get("idea") or "").split())[:100], "status": run.get("status") or "done",
                  "error": run.get("error") or "", "counts": run.get("counts") or {}})
 
@@ -165,6 +185,13 @@ def api_novelty_run(rid: str):
     if r is None:
         raise HTTPException(404, "No such novelty check")
     return r
+
+
+@router.post("/api/novelty/runs/{rid}/stop")
+def api_novelty_stop(rid: str):
+    if novelty.get(ctx.store, rid) is None:
+        raise HTTPException(404, "No such novelty check")
+    return {"stopping": novelty.stop(rid)}
 
 
 @router.delete("/api/novelty/runs/{rid}")

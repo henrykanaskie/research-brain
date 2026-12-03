@@ -148,7 +148,7 @@ def test_the_mode_button_names_the_mode_and_its_menu_works(ctx, server):
     expect(menu).to_be_hidden()
     expect(mode).to_have_text("Research")
     expect(mode).to_be_focused()
-    expect(menu.locator(".rs-seg button", has_text="Research")).to_have_attribute("aria-pressed", "true")
+    expect(menu.locator(".rs-seg button", has_text=re.compile(r"^Research"))).to_have_attribute("aria-pressed", "true")
     expect(page.locator("#chat-input")).to_have_attribute("placeholder", re.compile("to research in your library"))
     # Esc closes the menu only, not the chat
     mode.click()

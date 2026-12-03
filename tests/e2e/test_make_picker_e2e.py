@@ -5,6 +5,8 @@ answer is prose, the palette commands, and Research mode answering a picked form
 test server's stand-in (RB_FAKE_CLAUDE)."""
 from __future__ import annotations
 
+import re
+
 import pytest
 
 pytest.importorskip("playwright.sync_api")
@@ -166,7 +168,7 @@ def test_palette_commands(ctx, server):
 def test_research_mode_answers_a_picked_format_in_quick_mode(ctx, server):
     page = _open(ctx, server)
     _ensure_note(page, server)
-    res = page.locator(".cmp-bar .rs-seg button", has_text="Research")
+    res = page.locator(".cmp-bar .rs-seg button", has_text=re.compile(r"^Research"))
     if not res.count():
         pytest.skip("no Research mode in this composer")
     page.locator("#btn-chat-mode").click()

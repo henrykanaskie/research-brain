@@ -168,6 +168,11 @@ def test_novelty_mode_in_ask_and_full_report(server, browser):
     expect(card.locator(".nv-note.warn")).to_contain_text("Online lookups are turned off")
     if shots:
         page.screenshot(path=f"{shots}/novelty-chat-preview.png")
+    # how deep: Thorough is chosen first (Quick, Thorough, Exhaustive); this check is a Quick one
+    depth = card.locator(".nv-depth button")
+    expect(depth).to_have_text(["Quick", "Thorough", "Exhaustive"])
+    expect(depth.nth(1)).to_have_attribute("aria-pressed", "true")
+    depth.nth(0).click()
     card.get_by_role("button", name="Check novelty").click()
 
     # the card follows the run and ends as a short report

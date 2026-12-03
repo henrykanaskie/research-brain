@@ -148,7 +148,7 @@
     const head = document.createElement('div'); head.className = 'cmp-pop-h'; head.textContent = 'Answer mode';
     menu.append(head, seg);
     wrap.append(btn, menu);
-    const ABOUT = { Quick: 'One answer from the most relevant passages', Research: 'Searches your library, opens pages, follows citations', Novelty: 'Checks an idea against published work' };
+    const ABOUT = { Quick: 'One answer from the most relevant passages', Research: 'Searches your library, opens pages, follows citations', Novelty: 'Checks an idea against published work', 'Deep research': 'Every paper index, every abstract screened, a cited report' };
     for (const b of seg.querySelectorAll('button')) {
       const name = b.textContent.trim();
       b.classList.add('cmp-mode-item');
