@@ -7376,6 +7376,7 @@
       && !(m.mode === 'novelty' && !m.novelty) && !(m.role === 'user' && a[i + 1] && a[i + 1].mode === 'novelty' && !a[i + 1].novelty))
     .map((m) => ({ role: m.role, content: m.content, ...(m.sel ? { sel: m.sel } : {}), ...(m.sources ? { sources: m.sources } : {}), ...(m.views ? { views: m.views } : {}), ...(m.novelty ? { novelty: m.novelty } : {}), ...(m.intent ? { intent: m.intent } : {}), ...(m.make ? { make: m.make } : {}),
       ...(m.regionEdit ? { regionEdit: m.regionEdit } : {}),  // Apply or Dismiss on its region changes (static/regionedit.js)
+      ...(m.deep ? { deep: m.deep } : {}),  // a deep research run it suggests (deepOffer)
       ...(m.cut ? { cut: true } : {}), ...(m.stopped ? { stopped: true } : {}), ...((m.notes || []).length ? { notes: m.notes } : {}),
       ...((m.images || []).length || m.imagesDropped ? { imagesDropped: (m.images || []).length || m.imagesDropped } : {}) }));
   // images aren't kept with a saved conversation (only how many there were): "[2 images attached]"
@@ -7690,7 +7691,9 @@
           h('div', { class: 'msg-body md chat-live', html: partialMD(noRegionBlock(noMemoryTag(noAskMarkers(m.live)))) }))));
       } else if (m.pending) {
         // a round reading what the answer asked for (sendChat opts.round): says what it is reading
-        const reading = (m.notes || []).length ? m.notes[m.notes.length - 1].replace(/^Read /, 'reading ').replace(/^Looked at /, 'looking at ') : '';
+        const reading = (m.notes || []).length ? m.notes[m.notes.length - 1].replace(/^Read /, 'reading ').replace(/^Looked at /, 'looking at ')
+          .replace(/^Searched your library for /, 'searching your library for ').replace(/^Looked up published papers on /, 'looking up published papers on ')
+          .replace(/^Searched the web for /, 'searching the web for ') : '';
         kids.push(h('div', { class: 'msg assistant' }, h('div', { class: 'machine' }, working(reading ? `${AI()} is ${reading}` : S.chatGeneral ? (m.web ? `${AI()} is searching the web` : `${AI()} is thinking`) : m.thinking ? `${AI()} is thinking` : S.chatPaper ? `${AI()} is reading the paper` : S.chatTopics ? `${AI()} is reading the papers in your regions` : `${AI()} is reading your library`, m.start))));
       } else if (m.error) {
         kids.push(h('div', { class: 'msg error' }, h('div', { class: 'msg-role', text: `${AI()} couldn't answer` }), h('div', { class: 'msg-body', text: m.content }),
@@ -7720,7 +7723,7 @@
           askNotes(m),
           h('div', { class: 'msg-body md', html: renderAnswerMD(noRegionBlock(noMemoryTag(noAskMarkers(m.content)))) }),
           m.stopped ? h('div', { class: 'msg-stopped', text: 'Stopped' }) : null,
-          window.__rbRegionEdit ? window.__rbRegionEdit.card(m) : null, src, window.__rbVision ? window.__rbVision.footer(m) : null, chatPassages(m), chatPapers(m),
+          window.__rbRegionEdit ? window.__rbRegionEdit.card(m) : null, src, window.__rbVision ? window.__rbVision.footer(m) : null, chatPassages(m), chatPapers(m), deepOffer(m),
           (m.remembered || []).length ? h('div', { class: 'msg-remembered', title: 'Saved to Memory › About you, which every chat uses. Edit or delete it there.' },
             h('span', { class: 'lbl', text: 'Remembered' }), ' ', m.remembered.join(' '), ' ',
             h('button', { class: 'btn btn-text btn-sm', type: 'button', text: 'Memory', onclick: () => { const mm = window.__rbMemory; if (mm && mm.open) mm.open(); } })) : null)));
@@ -7797,6 +7800,16 @@
     const ns = m.notes || [];
     if (!ns.length) return null;
     return h('div', { class: 'msg-notes' }, ns.map((n) => h('span', { class: 'msg-note', text: n })));
+  }
+  /** The AI thought the question needs a full literature review ([[deep research: ...]]): a button that starts
+   *  Deep research on it (static/novelty.js; you see its searches and choose how deep before anything runs). */
+  function deepOffer(m) {
+    if (!m.deep || !window.__rbNovelty) return null;
+    return h('div', { class: 'msg-deep' },
+      h('span', { class: 'msg-note', text: `${AI()} suggests a deep literature search for this` }),
+      h('button', { class: 'btn btn-sm', type: 'button', text: `Deep research: ${truncate(m.deep, 60)}`,
+        title: 'Search every paper index, screen every abstract, follow citations and write a report. You see the searches and choose how deep first.',
+        onclick: () => { if (S.chatBusy) { toast(`Wait for ${ai()} to finish the current answer first.`, 'info'); return; } window.__rbNovelty.send(m.deep, { mode: 'deep' }); } }));
   }
   /** The papers a web-search answer names, as the same cards Find papers shows On deck (static/finder.js):
    *  Add to library, Open, PDF, a free copy, Dismiss. Each card follows the paper's current state On deck. */
@@ -7902,6 +7915,13 @@
     if (r.part) return `Read the ${String(r.part).toLowerCase()} of ${ref}`;
     return `Read the beginning of ${ref}`;
   }
+  /** What a second look searched for ([[search:]], [[papers:]], [[web:]], app/libctx.py). */
+  function moreNotes(more) {
+    if (!more) return [];
+    return [...(more.search || []).map((w) => `Searched your library for “${w}”`),
+      ...(more.papers || []).map((w) => `Looked up published papers on “${w}”`),
+      ...(more.web ? [`Searched the web for “${more.web}”`] : [])];
+  }
   function viewNote(v) {
     const ref = paperRef(v.paper, v.title);
     const kind = String(v.kind || 'page').toLowerCase();
@@ -7913,8 +7933,10 @@
   function noAskMarkers(text) {
     let t = String(text || '');
     if (!t.includes('[[')) return t;
-    t = t.replace(/[ \t]*\[\[(?:read|show):(?:\[\[[^[\]\n]{0,160}\]\]|[^[\]\n]){0,300}\]\][ \t]*/gi, '');
+    t = t.replace(/[ \t]*\[\[(?:read|show|search|papers|web|deep research):(?:\[\[[^[\]\n]{0,160}\]\]|[^[\]\n]){0,300}\]\][ \t]*/gi, '');
     t = t.replace(/\[\[(?:r(?:e(?:a(?:d(?::[^\]\n]*(?:\][^\]\n]*)?)?)?)?)?|s(?:h(?:o(?:w(?::[^\]\n]*)?)?)?)?)?$/i, '');
+    // a request to go further still being written ([[search: ..., [[papers: ..., [[web: ..., [[deep research: ...)
+    t = t.replace(/\[\[(?:s(?:e(?:a(?:r(?:c(?:h)?)?)?)?)?|p(?:a(?:p(?:e(?:r(?:s)?)?)?)?)?|w(?:e(?:b)?)?|d(?:e(?:e(?:p(?: (?:r(?:e(?:s(?:e(?:a(?:r(?:c(?:h)?)?)?)?)?)?)?)?)?)?)?)?)(?::[^\]\n]*)?$/i, '');
     return t.replace(/\n{3,}/g, '\n\n');
   }
   /** A stopped answer that ends inside a code block: the block is closed as plain text, so a half-written figure
@@ -7984,7 +8006,8 @@
     const userMsg = round ? asked : { role: 'user', content: question, ...(images.length ? { images: images.map((im) => im.thumb) } : {}), ...(make ? { make } : {}) };
     const before = round ? { content: round.content, sources: round.sources, passages: round.passages } : null;
     const pending = round || { role: 'assistant', pending: true, start: Date.now(), web: !!(S.chatGeneral && S.chatWeb && S.webAllowed) };
-    if (round) Object.assign(round, { pending: true, start: Date.now(), web: false });
+    // a second look the AI asked for may search the web (General, when Settings allow it: app/libctx.py [[web:]])
+    if (round) Object.assign(round, { pending: true, start: Date.now(), web: !!(S.chatGeneral && opts.more && opts.more.web && S.webAllowed) });
     else S.chat.push(userMsg, pending);
     S.chatBusy = true;
     S.chatStopped = false;
@@ -8017,6 +8040,10 @@
         if (ownFig) body.own_figure = true;
         if (opts.views) body.views = opts.views;  // what the AI asked to see ([[show: ...]]), with web search too
         if (opts.reads) body.reads = opts.reads;  // what the AI asked to read ([[read: ...]], app/libctx.py)
+        if (opts.more) {  // what else it asked for: more of the library, published papers ([[search:]], [[papers:]])
+          if ((opts.more.search || []).length) body.searches = opts.more.search;
+          if ((opts.more.papers || []).length) body.paper_searches = opts.more.papers;
+        }
         r = await apiStream(url, body, (t) => {
           soFar = t;
           if (!pending.live) { pending.live = ' '; renderChat(); }
@@ -8045,12 +8072,15 @@
         sources: keep ? before.sources || [] : r.sources || [], passages: keep ? before.passages || [] : r.passages || [],
         ...((r.remembered || []).length ? { remembered: r.remembered } : {}), ...(r.cut ? { cut: true } : {}), ...(r.stopped ? { stopped: true } : {}),
         ...(r.papers && (r.papers.items || []).length ? { papers: r.papers.items } : {}),
-        ...(r.intent ? { intent: r.intent } : {}), ...((r.views || []).length ? { views: r.views } : {}) });  // what was asked for (app/intent.py): static/harness.js offers it if missing
+        ...(r.intent ? { intent: r.intent } : {}), ...((r.views || []).length ? { views: r.views } : {}),
+        ...(r.more && r.more.deep ? { deep: r.more.deep } : {}) });  // what was asked for (app/intent.py): static/harness.js offers it if missing
       if (!r.cut) {
         // the AI asked to see a page or figure it wasn't shown: asked again once, with it (app/pdfvision.py)
         if ((r.show || []).length && !opts.showRound && !pending.web) S.chatShowNext = { views: r.show, msg: pending };
         // the AI asked to read library text it wasn't given: asked again once, with it (app/libctx.py)
-        if ((r.read || []).length && !opts.showRound) S.chatReadNext = { reads: r.read, msg: pending };
+        // ...or to search more of the library, look up published papers or search the web: the same second look
+        const more = r.more && ((r.more.search || []).length || (r.more.papers || []).length || r.more.web) ? r.more : null;
+        if (((r.read || []).length || more) && !opts.showRound) S.chatReadNext = { reads: r.read || [], more, msg: pending };
       }
       if (r.papers && r.papers.search && window.__rbFinder) window.__rbFinder.refresh();  // they're On deck too
     } catch (e) {
@@ -8118,9 +8148,9 @@
       if (S.chatReadNext) S.chatReadNext = null; else S.chatShowNext = null;
       const m = next.msg, i = S.chat.indexOf(m), q = i > 0 ? S.chat[i - 1] : null;
       if (m && q && q.role === 'user' && !m.cut && !m.error) {
-        m.notes = [...(m.notes || []), ...(next.reads ? next.reads.map(readNote) : next.views.map(viewNote))].slice(0, 6);
+        m.notes = [...(m.notes || []), ...(next.reads ? [...next.reads.map(readNote), ...moreNotes(next.more)] : next.views.map(viewNote))].slice(0, 6);
         renderChat();
-        setTimeout(() => { if (!S.chatBusy) sendChat(q.content, next.reads ? { reads: next.reads, showRound: true, round: m } : { views: next.views, showRound: true, round: m }); }, 0);
+        setTimeout(() => { if (!S.chatBusy) sendChat(q.content, next.reads ? { reads: next.reads, more: next.more, showRound: true, round: m } : { views: next.views, showRound: true, round: m }); }, 0);
         return;
       }
       S.chatReadNext = null; S.chatShowNext = null;

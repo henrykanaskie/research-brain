@@ -1340,6 +1340,8 @@ html.win-inactive .win-caption button:not(:hover) { opacity: .45; }
 /* what an answer read to be written ([[read: ...]] / [[show: ...]] rounds), like a tool-use note; and Stop's mark */
 .msg-notes { display: flex; flex-wrap: wrap; gap: 2px 12px; margin: 0 0 6px; font: 400 11.5px/1.35 var(--sans); color: var(--ink-3); }
 .msg-note::before { content: "\2197\00a0"; }
+.msg-deep { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin-top: 10px; font: 400 11.5px/1.35 var(--sans); color: var(--ink-3); }
+.msg-deep .btn { height: 26px; font-size: 12.5px; }
 .msg-stopped { margin-top: 6px; font: italic 400 11.5px/1.2 var(--sans); color: var(--ink-3); }
 .msg-remembered { margin-top: 10px; font-size: 12.5px; color: var(--ink-2); }
 .msg-remembered .lbl { font-weight: 600; }

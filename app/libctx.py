@@ -249,9 +249,52 @@ def strip(answer: str) -> str:
     return strip_markers(READ_RE.sub("", answer or ""))
 
 
+# ---------------------------------------------------------------- the AI going further only when it needs to
+# A question is answered at once from what came with it. Only when that can't answer it well does the AI ask, once,
+# for more: more of the library, published papers beyond it, the web (General, when allowed), or a deep research
+# run (offered as a button, never started by itself). The page sends the question again with what was found.
+MORE_RE = re.compile(r"\[\[(search|papers|web|deep research):\s*([^\[\]\n]{2,200}?)\s*\]\]", re.I)
+MAX_SEARCHES = 2         # [[search:]] and [[papers:]] requests answered per answer, each
+
+def more_requests(answer: str) -> dict:
+    """{"search": [words], "papers": [words], "web": words, "deep": subject}: what else the AI asked for."""
+    out: dict = {}
+    for m in MORE_RE.finditer(answer or ""):
+        kind, words = m.group(1).lower(), " ".join(m.group(2).split())[:200]
+        if kind in ("search", "papers"):
+            lst = out.setdefault(kind, [])
+            if words.lower() not in {w.lower() for w in lst} and len(lst) < MAX_SEARCHES:
+                lst.append(words)
+        elif kind == "web":
+            out.setdefault("web", words)
+        else:
+            out.setdefault("deep", words)
+    return out
+
+
+def more_instruction(papers: bool, web: bool) -> str:
+    """How the AI may go further, for the ways open to it now (papers: online lookups on; web: web search allowed
+    in this chat)."""
+    ways = ["[[search: <words>]] (at most 2) searches the rest of the student's library for passages, when the "
+            "passages you were given are about something else"]
+    if papers:
+        ways.append("[[papers: <words>]] (at most 2) looks up published papers beyond the library (OpenAlex and arXiv: "
+                    "titles and abstracts), when the question is about work the library doesn't hold: other groups, "
+                    "recent results, \"has anyone done X\"")
+    if web:
+        ways.append("[[web: <words>]] searches the web, for what papers don't cover: software, datasets, events, news")
+    return ("\n\nGOING FURTHER, ONLY WHEN NEEDED: answer at once whenever what you were given answers the question; "
+            "most questions need nothing more, and the student is waiting. Only when it clearly can't answer well, "
+            "instead of answering write one short sentence saying what you'll look for, then one request per line, "
+            "and stop; the app looks and asks you again, once:\n- " + "\n- ".join(ways) +
+            "\nWhen the question needs a full review of everything published on a subject, answer what you can now "
+            "and end with [[deep research: <subject>]] on its own line: the app offers the student a deep research "
+            "run. Never ask for more just to be thorough, and never for something you were already given.")
+
+
 # any [[read: ...]] or [[show: ...]] request (also one the patterns above can't use: it is still the AI's request to
 # the app, never text for the student), a paper's [[id]] inside it included
-MARKER_RE = re.compile(r"[ \t]*\[\[(?:read|show):(?:\[\[[^\[\]\n]{0,160}\]\]|[^\[\]\n]){0,300}\]\][ \t]*", re.I)
+MARKER_RE = re.compile(r"[ \t]*\[\[(?:read|show|search|papers|web|deep research):(?:\[\[[^\[\]\n]{0,160}\]\]|[^\[\]\n]){0,300}\]\][ \t]*", re.I)
 
 
 def strip_markers(text: str) -> str:

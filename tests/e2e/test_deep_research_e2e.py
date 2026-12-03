@@ -128,3 +128,38 @@ def test_deep_research_from_the_mode_menu_to_a_report_you_can_add_papers_from(ct
     card.get_by_role("button", name="Full report").click()
     expect(page.locator(".nv-sheet .nv-report .nv-cite")).to_have_count(3)
     assert not errors, errors
+
+
+def test_an_answer_that_needed_more_says_what_it_searched_and_offers_deep_research(ctx, server):
+    """The AI asked once for more of the library ([[search:]]) and suggested a deep research run: the answer is
+    asked again on its own, notes "Searched your library for …", and a button starts Deep research on the subject."""
+    import base64
+    import urllib.request
+    req = urllib.request.Request(server["base"] + "/api/notes", method="POST", headers={"Content-Type": "application/json"},
+                                 data=json.dumps({"type": "paper", "title": "Hall thruster oscillations", "abstract": "Breathing mode."}).encode())
+    urllib.request.urlopen(req, timeout=30).close()
+    md = "Let me look.\n[[search: breathing mode]]\n[[deep research: Hall thruster breathing mode]]"
+    q = "What drives it? FAKE-ANSWER:" + base64.urlsafe_b64encode(md.encode()).decode()
+    page = ctx.new_page()
+    errors = []
+    page.on("pageerror", lambda e: errors.append(str(e)))
+    bodies = []
+    page.on("request", lambda r: bodies.append(json.loads(r.post_data or "{}")) if r.url.endswith("/api/chat/stream") else None)
+    page.route("**/api/novelty/plan", lambda r: r.fulfill(json=PLAN))
+    page.goto(server["base"] + "/")
+    page.wait_for_function("window.__rb && window.__rb.S && window.__rbNovelty")
+    page.evaluate("localStorage.setItem('rb.chatMode', JSON.stringify('quick'))")
+    page.locator("#btn-chat").click()
+    page.locator("#chat-input").fill(q)
+    page.keyboard.press("Enter")
+    msg = page.locator("#chat-log .msg.assistant").last
+    expect(msg.locator(".msg-note", has_text="Searched your library for “breathing mode”")).to_be_visible(timeout=15000)
+    page.wait_for_function("() => !window.__rb.S.chatBusy && !window.__rb.S.chatReadNext", timeout=15000)
+    assert len(bodies) == 2 and bodies[1]["searches"] == ["breathing mode"] and "searches" not in bodies[0], bodies
+    expect(msg.locator(".msg-body")).not_to_contain_text("[[")
+    deep = msg.locator(".msg-deep").get_by_role("button", name="Deep research: Hall thruster breathing mode")
+    expect(deep).to_be_visible()
+    deep.click()
+    card = page.locator(".nv-card").last
+    expect(card).to_contain_text("Deep research: what will be searched")
+    assert not errors, errors
