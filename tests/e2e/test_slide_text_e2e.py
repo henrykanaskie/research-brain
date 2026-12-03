@@ -91,8 +91,9 @@ def test_turn_this_chart_into_a_slide_needs_no_ai(engine, server):
     assert outline["as_is"] is True and outline["slides"][0]["layout"] == "figure" and outline["slides"][0]["figure"] == 1
     assert not asked, asked  # the AI was never asked
     # kept with the conversation
-    kept = page.evaluate("fetch('/api/chats/' + encodeURIComponent(window.__rb.chatKey())).then((r) => r.json())")
-    assert any("```slides" in (m.get("content") or "") for m in kept["messages"])
+    # (saved in the background a moment after the answer: wait for it rather than read it at once)
+    assert page.wait_for_function("""() => fetch('/api/chats/' + encodeURIComponent(window.__rb.chatKey())).then((r) => r.json())
+        .then((d) => d.messages.some((m) => (m.content || '').includes('```slides')))""", timeout=10000, polling=200)
     # the new answer is just the deck: the chart isn't drawn a second time, the deck points at the one above
     assert page.locator("#chat-log .msg.assistant").last.locator(".md-visual-chart").count() == 0
     assert page.locator("#chat-log .md-visual-chart").count() == 1
