@@ -122,6 +122,8 @@ def _fake(instruction: str, context: str) -> str:
     import base64
     import re
     picks = re.findall(r"FAKE-ANSWER:([A-Za-z0-9+/=_-]+)", context or "")
+    if "WHAT YOU ASKED TO READ" in (context or ""):  # the round with what it asked to read ([[read: ...]]) has its own
+        picks = re.findall(r"FAKE-READ-ANSWER:([A-Za-z0-9+/=_-]+)", context or "") or picks
     if picks:
         try:
             return base64.urlsafe_b64decode(picks[-1] + "=" * (-len(picks[-1]) % 4)).decode("utf-8")
@@ -455,6 +457,8 @@ def _run_stream(cmd: list[str], stdin: str, env: dict, state: dict, heartbeat: f
     except OSError as e:
         raise ClaudeError(f"Couldn't start claude: {e}")
     proc._rb_group = True
+    from . import cancel
+    cancel.track(proc)  # the answer it is for was stopped (Stop, Esc): killed then (app/cancel.py)
     lines: queue.Queue = queue.Queue()
     err_buf: list[str] = []
     timed_out = threading.Event()
@@ -636,6 +640,8 @@ def run_agent(instruction: str, context: str, system: str, mcp_config: dict, all
             shutil.rmtree(cfg_dir, ignore_errors=True)
             raise ClaudeError(f"Couldn't start claude: {e}")
         proc._rb_group = True
+        from . import cancel
+        cancel.track(proc)  # Research stopped (Stop, Esc): killed then (app/cancel.py)
         try:
             yield from _agent_events(proc, context, allowed_set, budget, grace)
         finally:

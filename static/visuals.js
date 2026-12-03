@@ -328,7 +328,7 @@
       }
       v.then(async (r) => {
         if (!r.err) { ok(r.svg); return; }
-        const fixed = B() ? await B().repair('mermaid', src, (r.err && r.err.message) || String(r.err)) : '';
+        const fixed = B() ? await B().repair('mermaid', src, (r.err && r.err.message) || String(r.err), fig) : '';
         if (!fixed) { fail(r.err); return; }
         mermaidSvg(fixed).then((svg) => { ok(svg); t.code.firstChild.textContent = fixed; B().repaired('mermaid', src, fixed); }, () => fail(r.err));
       });
@@ -366,7 +366,7 @@
       attempt(src).then((node) => show(node, src), async (e) => {
         // read from a Mermaid block (static/figures.js fromMermaid) and it didn't work out: Mermaid draws the original
         if (opts.fallback) { opts.fallback(box); return; }
-        const fixed = B() ? await B().repair(spec.lang, src, (e && e.message) || String(e)) : '';
+        const fixed = B() ? await B().repair(spec.lang, src, (e && e.message) || String(e), fig) : '';
         if (!fixed) { fail(e); return; }
         busy(fig, `Fixing the ${spec.label}…`);
         attempt(fixed).then((node) => { show(node, fixed); B().repaired(spec.lang, src, fixed); }, () => fail(e));

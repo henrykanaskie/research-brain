@@ -18,8 +18,14 @@ How:
     about the conversation ("explain that more simply", "why?") sends no new library material at all.
   * A session belongs to one conversation: it starts again when the questions the page sends as history aren't
     the ones it was asked (New chat, an earlier chat reopened, a question retried), when the model or system
-    prompt changes, after IDLE_SECONDS unused, and when a turn is stopped (the process is killed). At most
-    MAX_LIVE sessions are kept (the least recently used goes).
+    prompt changes, after IDLE_SECONDS unused, and when a turn fails or its reader goes away (the process is
+    killed). At most MAX_LIVE sessions are kept (the least recently used goes).
+  * Stop (the chat's Stop button, Esc; app/cancel.py) interrupts the turn instead: Claude is sent the stream-json
+    control request {"subtype": "interrupt"}, which ends the turn (its `result` comes at once) and keeps the
+    conversation, so the next question goes to the same session. If the turn hasn't ended INTERRUPT_GRACE seconds
+    later the process is killed after all. Other agents' sessions keep the stopped answer, marked as stopped.
+  * A follow-up round for the same question (the text the AI asked to read: [[read: ...]], app/libctx.py) is a
+    turn of the session but not a question of the conversation: commit(..., asked=False).
   * Anything that goes wrong before the answer starts falls back to the stateless call with the full context,
     so a CLI without multi-turn stream-json input still answers, just more slowly.
 Privacy is unchanged: the server runs every message through agents.guard_send (scrub, private-text check, the
@@ -39,7 +45,7 @@ import subprocess
 import threading
 import time
 
-from . import claude_cli
+from . import cancel, claude_cli
 
 # Claude Code writes the conversation to the API's prompt cache for an hour (usage: ephemeral_1h): a session kept
 # that long answers a question after a break from the cache; closed sooner, the next question rebuilt it uncached
@@ -48,8 +54,10 @@ MAX_LIVE = int(os.environ.get("RB_LIVE_CHAT_MAX", "3"))
 SEP = "\n\n---\n"
 # parts sent whenever they change, even on a conversational follow-up: where the reader is and what they mean
 ALWAYS = ("THE STUDENT SELECTED", "THE PAGE THEY ARE READING", "The student is reading", "WHAT YOU REMEMBER",
-          "ATTACHED", "FOCUS PAPER", "THE STUDENT'S LIBRARY")
+          "ATTACHED", "FOCUS PAPER", "THE STUDENT'S LIBRARY", "WHAT YOU ASKED TO READ")
 ITEM = "\n\n### "
+INTERRUPT_GRACE = float(os.environ.get("RB_LIVE_CHAT_INTERRUPT_GRACE", "3"))
+STOPPED_NOTE = "\n\n[The student stopped this answer here.]"
 
 
 class SessionError(claude_cli.ClaudeError):
@@ -159,13 +167,15 @@ def _keys(parts: list[dict]) -> set:
     return ks
 
 
-def commit(sess, question: str) -> None:
-    """The planned message went out: remember its material, its task and the question."""
+def commit(sess, question: str, asked: bool = True) -> None:
+    """The planned message went out: remember its material, its task and the question (not for a follow-up
+    round of the same question, asked=False: the conversation's questions are what the page sends as history)."""
     pend = sess.pending or {}
     sess.sent |= pend.get("keys", set())
     if pend.get("instruction"):
         sess.instruction = pend["instruction"]
-    sess.asked.append(question.strip())
+    if asked:
+        sess.asked.append(question.strip())
     sess.turns += 1
     sess.pending = None
 
@@ -201,6 +211,7 @@ class _Base:
 class FakeSession(_Base):
     """RB_FAKE_CLAUDE: answers from what it was sent; records every message (FakeSession.sent_messages)."""
     log: list = []  # (thread key, message) for every turn of every fake session: tests read it
+    interrupted: list = []  # thread keys of turns stopped (Stop): the session is kept, as a real one is
 
     def __init__(self, key, agent_id, model, system):
         super().__init__(key, agent_id, model, system)
@@ -222,6 +233,9 @@ class FakeSession(_Base):
         for i in range(0, len(text), step):
             if delay:
                 time.sleep(delay)
+            if cancel.cancelled():  # Stop: the turn ends, the session stays
+                FakeSession.interrupted.append(self.key)
+                return
             yield text[i:i + step]
         self.size += len(message) + len(text)
 
@@ -255,6 +269,10 @@ class LiveSession(_Base):
         self.lines: queue.Queue = queue.Queue()
         self.err: list[str] = []
         self.init_ok = False
+        self._write = threading.Lock()  # a turn's message and an interrupt (another thread) never interleave
+        self.interrupted = False  # this turn was stopped: read on to its `result`, keep the session
+        self.interrupts = 0
+        self._turn_over = threading.Event()
         threading.Thread(target=self._pump, daemon=True).start()
         threading.Thread(target=self._drain, daemon=True).start()
 
@@ -284,12 +302,16 @@ class LiveSession(_Base):
             raise SessionError("the live session isn't running")
         message = guard(message)
         line = json.dumps({"type": "user", "message": {"role": "user", "content": [{"type": "text", "text": message}]}})
+        self.interrupted = False
+        self._turn_over = threading.Event()
         try:
-            self.proc.stdin.write(line + "\n")
-            self.proc.stdin.flush()
+            with self._write:
+                self.proc.stdin.write(line + "\n")
+                self.proc.stdin.flush()
         except (BrokenPipeError, OSError, ValueError):
             self.close()
             raise SessionError("the live session stopped")
+        unhook = cancel.on_cancel(self.interrupt)  # Stop (app/cancel.py): interrupt, don't kill
         state: dict = {"init": True} if self.init_ok else {}
         got = False
         # stopped only after a silence of claude_cli.TIMEOUT, or past MAX_TIME in all (a long page takes minutes)
@@ -312,6 +334,8 @@ class LiveSession(_Base):
                     deadline = time.monotonic() + claude_cli.TIMEOUT  # it's still talking: the silence clock starts again
                     if raw is None:  # the process ended
                         self.dead = True
+                        if self.interrupted:
+                            return
                         if got:
                             raise claude_cli.ClaudeError("Claude stopped in the middle of the answer.")
                         raise SessionError("the live session ended: " + "".join(self.err)[-300:].strip())
@@ -327,6 +351,13 @@ class LiveSession(_Base):
                         raise claude_cli.ToolGuardError(
                             "Stopped Claude: it produced output before reporting its tools, so research_brain "
                             "couldn't check them. Update Claude Code and try again.")
+                    if isinstance(ev, dict) and ev.get("type") == "result" and self.interrupted:
+                        finished = True  # the stopped turn is over (an interrupted turn's result may say error)
+                        self.size += len(message) + len(state.get("emitted", ""))
+                        self._note_usage(ev)
+                        return
+                    if self.interrupted:
+                        continue  # stopped: the rest of the turn is read, not passed on
                     if piece:
                         got = True
                         yield piece
@@ -342,9 +373,59 @@ class LiveSession(_Base):
                         self._note_usage(ev)
                         return
         finally:
+            unhook()
+            if not finished and self.interrupted and not self.dead:
+                finished = self._finish_interrupted()  # closed mid-answer after Stop: read on to the turn's end
+            self._turn_over.set()
             self.used = time.monotonic()
             if not finished:
                 self.close()
+
+    def interrupt(self) -> None:
+        """Stop the turn being answered and keep the conversation: the CLI's stream-json control request (what the
+        Agent SDK's interrupt() sends). Killed after all if the turn hasn't ended INTERRUPT_GRACE seconds later."""
+        if self.dead or self.proc.poll() is not None:
+            return
+        self.interrupts += 1
+        self.interrupted = True
+        req = json.dumps({"type": "control_request", "request_id": f"rb-stop-{os.getpid()}-{self.interrupts}",
+                          "request": {"subtype": "interrupt"}})
+        try:
+            with self._write:
+                self.proc.stdin.write(req + "\n")
+                self.proc.stdin.flush()
+        except (BrokenPipeError, OSError, ValueError):
+            self.close()
+            return
+        over = self._turn_over
+
+        def watchdog():
+            if not over.wait(INTERRUPT_GRACE):
+                print("[research_brain] the live session didn't stop when asked: closed")
+                self.close()
+        threading.Thread(target=watchdog, daemon=True, name="rb-chat-interrupt").start()
+
+    def _finish_interrupted(self) -> bool:
+        """After an interrupt, the events left of the turn, up to its `result` (so the next turn starts clean)."""
+        deadline = time.monotonic() + INTERRUPT_GRACE
+        while True:
+            left = deadline - time.monotonic()
+            if left <= 0:
+                return False
+            try:
+                raw = self.lines.get(timeout=left)
+            except queue.Empty:
+                return False
+            if raw is None:
+                self.dead = True
+                return False
+            try:
+                ev = json.loads(raw)
+            except ValueError:
+                continue
+            if isinstance(ev, dict) and ev.get("type") == "result":
+                self._note_usage(ev)
+                return True
 
     def _note_usage(self, ev: dict) -> None:
         """What the turn's `result` says the conversation costs: tokens the model read (the whole conversation:
@@ -373,6 +454,10 @@ class LiveSession(_Base):
             except (OSError, ValueError):
                 pass
             claude_cli._kill(p)
+            try:
+                p.wait(timeout=3)  # reaped: no zombie left behind
+            except (subprocess.TimeoutExpired, OSError):
+                pass
 
 
 class GenericSession(_Base):
@@ -405,9 +490,14 @@ class GenericSession(_Base):
         try:
             gen = self.backend.ask_stream(prompt, system=self.system, timeout=agents.TIMEOUT)
             for piece in agents.with_heartbeat(iter(gen), heartbeat):
+                if cancel.cancelled():
+                    break
                 if piece:
                     parts.append(piece)
                 yield piece
+            if cancel.cancelled():  # Stop: the conversation keeps what was said, marked as stopped
+                finished = self._keep_stopped(message, parts, prompt)
+                return
             answer = "".join(parts).strip()
             if not answer:
                 raise agents.AgentError(f"{self.backend.name} sent an empty answer")
@@ -415,9 +505,17 @@ class GenericSession(_Base):
             self.size = len(prompt) + len(answer)
             finished = True
         finally:
+            if not finished and cancel.cancelled():
+                finished = self._keep_stopped(message, parts, prompt)
             self.used = time.monotonic()
             if not finished:
-                self.close()  # stopped or failed mid-turn: the next question starts a new conversation
+                self.close()  # failed mid-turn, or its reader went away: the next question starts a new conversation
+
+    def _keep_stopped(self, message: str, parts: list[str], prompt: str) -> bool:
+        said = "".join(parts).strip()
+        self.transcript.append((message, (said or "(no answer yet)") + STOPPED_NOTE))
+        self.size = len(prompt) + len(said)
+        return True
 
 
 # ---------------------------------------------------------------- the sessions kept

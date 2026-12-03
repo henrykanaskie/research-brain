@@ -400,6 +400,24 @@ reads it with `fetch` + `ReadableStream`, re-renders markdown and KaTeX at most 
 trailing `$…` stays plain text until it closes), and falls back to the plain endpoint if streaming fails for a
 reason other than Claude itself.
 
+### Stopping an answer (app/cancel.py)
+`POST /api/chat/stream`, `/api/general/stream` and `/api/research/stream` (and `POST /api/blocks/repair`) take
+an optional `X-RB-Stream: <id>` header. `POST /api/stream/cancel` body `{"id": str}` → `{"stopped": bool}` stops
+that answer (false: not running yet; it then starts stopped if it comes within a minute). The page dropping the
+connection stops it too. Stopped: its agent processes are killed with their children (a live chat session is
+sent Claude's stream-json interrupt instead and is kept for the next question), a process started for it later
+(another round) is killed as it starts, the stream ends with `event: stopped` and no `done`, and AI usage counts
+what came back before the stop. The page's Stop button (and Esc in the chat box) aborts its request and sends
+the cancel; the answer so far stays in the chat, saved with `"stopped": true`.
+
+### Follow-up rounds ([[read: ...]], [[show: ...]])
+When an answer asks to read library text or see a page (`done` carries `read` or `show`), the page sends the
+same question again with `reads` or `views` and the history before that question: a round of the same answer.
+It replaces the answer in place and leaves a note on it (`notes`: "Read page 2 of Khakoo"); it is never a message
+of yours. The markers are never in an answer (`done`, saved chats, history). Conversations saved by older versions
+with the follow-up as a user message ("Here is what you asked to read: ...") are tidied on load, save and in a
+request's `history` (app/chats.py `tidy`).
+
 ## ADDED: Reading status, topics and reading queues
 
 Notes have `status` and `saved_because` (see the data model). `PUT /api/notes/{id}` accepts both; an unknown

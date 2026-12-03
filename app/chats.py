@@ -53,10 +53,74 @@ def _path(store, key: str) -> Path:
     return _dir(store) / f"{valid_key(key)}.json"
 
 
+# The app's own follow-up turn, which older versions sent and kept as if you had written it: after the AI asked to
+# read text or see pages ([[read: ...]], [[show: ...]]; app/libctx.py, app/pdfvision.py) the page asked again with
+# "Here is what you asked to read: <what>." Now the follow-up is a round of the same answer (static/app.js
+# sendChat, opts.round) and leaves only a note on it; a conversation saved before that is tidied (tidy()).
+_ROUND_RE = re.compile(r"^Here is what you asked to (?:read: ([^\n]{1,500})|see from the paper)\.$")
+NOTES_MAX = 6
+
+
+def round_note(text: str) -> str | None:
+    """The note an old follow-up turn leaves on the answer ("Read Khakoo 1996, p. 2"), or None for a real message.
+    Only the app's own two wordings: a question of yours that starts the same way is yours."""
+    m = _ROUND_RE.match(str(text or "").strip())
+    if not m:
+        return None
+    return f"Read {' '.join(m.group(1).split())}" if m.group(1) else "Looked at pages of the paper"
+
+
+def tidy(messages: list) -> list:
+    """The conversation without the app's own follow-up turns (see _ROUND_RE): each is dropped, and the answer
+    after it takes the place of the answer before it (which only asked for the text), with a note saying what
+    was read. Messages are otherwise unchanged."""
+    out: list = []
+    note = None
+    for m in messages or []:
+        if not isinstance(m, dict):
+            continue
+        # it always followed an answer (the one that asked for the text)
+        n = round_note(m.get("content")) if m.get("role") == "user" and out and out[-1].get("role") == "assistant" else None
+        if n:
+            note = n
+            continue
+        if note is not None and m.get("role") == "assistant" and out and out[-1].get("role") == "assistant":
+            prev = out[-1]
+            merged = dict(m)
+            merged["notes"] = ([*(prev.get("notes") or []), note, *(m.get("notes") or [])])[:NOTES_MAX]
+            if not str(m.get("content") or "").strip():
+                merged["content"] = prev.get("content")
+            out[-1] = merged
+            note = None
+            continue
+        note = None
+        out.append(m)
+    return out
+
+
+def tidy_history(history: list) -> list:
+    """The conversation as the page sends it to the AI ({role, content}), tidied the same way: no follow-up turn
+    of the app's as a question of yours; what the answer read is said with the answer, as context."""
+    from .libctx import strip_markers
+    out = []
+    for m in tidy(history):
+        if m.get("role") == "assistant":
+            content = strip_markers(str(m.get("content") or ""))
+            notes = m.get("notes") if isinstance(m.get("notes"), list) else []
+            if notes and not content.startswith("["):
+                content = "[" + "; ".join(str(n) for n in notes) + "]\n" + content
+            m = {**{k: v for k, v in m.items() if k != "notes"}, "content": content}
+        out.append(m)
+    return out
+
+
 def _clean(m: dict) -> dict | None:
     if not isinstance(m, dict) or m.get("role") not in ("user", "assistant"):
         return None
     text = str(m.get("content") or "")
+    if m["role"] == "assistant":  # the AI's requests to the app ([[read: ...]]) are never part of an answer
+        from .libctx import strip_markers
+        text = strip_markers(text)
     if not text.strip():
         return None
     out = {"role": m["role"], "content": text if len(text) <= MSG_CHARS else text[:MSG_CHARS].rsplit(" ", 1)[0] + " […]"}
@@ -88,6 +152,12 @@ def _clean(m: dict) -> dict | None:
             out["regionEdit"]["rows"] = rows[:40]
     if m.get("cut") is True:  # voice mode: you talked over it, so the answer stops there
         out["cut"] = True
+    if m.get("stopped") is True and m["role"] == "assistant":  # you pressed Stop: what was written so far
+        out["stopped"] = out["cut"] = True
+    if isinstance(m.get("notes"), list) and m["role"] == "assistant":  # what it read to answer ("Read p. 4 of …")
+        notes = [" ".join(str(x).split())[:200] for x in m["notes"][:NOTES_MAX] if isinstance(x, str) and x.strip()]
+        if notes:
+            out["notes"] = notes
     if isinstance(m.get("remembered"), list):  # what the answer saved to Memory › About you
         out["remembered"] = [str(x)[:200] for x in m["remembered"][:2] if isinstance(x, str)]
     if isinstance(m.get("papers"), list):  # a web answer's paper cards (app/finder.py from_answer)
@@ -137,14 +207,32 @@ def fold(summary: str, dropped: list[dict]) -> str:
     return "\n".join(lines)
 
 
+_SUMMARY_ROUND = re.compile(r"^- Q: Here is what you asked to (?:read: .*?|see from the paper\.)(?: → A: (.*))?$")
+
+
+def _tidy_summary(summary: str) -> str:
+    """A summary folded before tidy() existed: an old follow-up turn's line keeps only its answer."""
+    if "Here is what you asked to " not in summary:
+        return summary
+    out = []
+    for ln in summary.splitlines():
+        m = _SUMMARY_ROUND.match(ln)
+        if m:
+            if m.group(1):
+                out.append(f"- A: {m.group(1)}")
+            continue
+        out.append(ln)
+    return "\n".join(out)
+
+
 def load(store, key: str) -> dict:
     p = _path(store, key)
     try:
         d = json.loads(p.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return {"key": key, "title": "", "summary": "", "messages": [], "updated": 0}
-    msgs = [c for c in (_clean(m) for m in d.get("messages") or []) if c]
-    out = {"key": key, "title": str(d.get("title") or ""), "summary": str(d.get("summary") or ""),
+    msgs = [c for c in (_clean(m) for m in tidy(d.get("messages") or [])) if c]
+    out = {"key": key, "title": str(d.get("title") or ""), "summary": _tidy_summary(str(d.get("summary") or "")),
            "messages": msgs, "updated": d.get("updated") or 0}
     if isinstance(d.get("compaction"), dict):
         out["compaction"] = d["compaction"]
@@ -165,7 +253,7 @@ def save(store, key: str, messages: list, title: str = "") -> dict:
     key = valid_key(key)
     with _lock:
         cur = load(store, key)
-        msgs = [c for c in (_clean(m) for m in messages or []) if c]
+        msgs = [c for c in (_clean(m) for m in tidy(messages or [])) if c]
         summary = cur["summary"]
         if not msgs:  # a new conversation: forget this one entirely
             try:
@@ -254,7 +342,7 @@ def list_threads(store) -> list[dict]:
             d = json.loads(p.read_text(encoding="utf-8"))
         except (OSError, ValueError):
             continue
-        msgs = d.get("messages") or []
+        msgs = tidy(d.get("messages") or [])
         first = next((m.get("content", "") for m in msgs if m.get("role") == "user"), "")
         out.append({"key": p.stem, "title": d.get("title") or "", "updated": d.get("updated") or 0,
                     "count": len(msgs), "summarised": bool(d.get("summary")), "first": _gist(first, 120)})
@@ -313,7 +401,7 @@ def handoff(store, key: str, messages: list, title: str = "") -> dict:
     from . import privacy
     key = valid_key(key)
     base = key.split("~")[0]
-    msgs = [c for c in (_clean(m) for m in messages or []) if c]
+    msgs = [c for c in (_clean(m) for m in tidy(messages or [])) if c]
     summary = load(store, key)["summary"] if msgs else ""
     if not msgs:
         saved = load(store, key)

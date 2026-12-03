@@ -105,8 +105,10 @@
 
   // ====================================================================== the stream
   /** POST + read the research SSE stream. on(event, data) for step / delta / reset; resolves with `done`. */
-  async function stream(body, on) {
-    const res = await fetch('/api/research/stream', { method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'text/event-stream' }, body: JSON.stringify(body) });
+  async function stream(body, on, signal) {
+    const opt = { method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'text/event-stream' }, body: JSON.stringify(body) };
+    if (signal) { opt.signal = signal; if (rb.stoppable) rb.stoppable(opt, signal); }  // Stop ends the research on the server too
+    const res = await fetch('/api/research/stream', opt);
     if (!res.ok) {
       let d = null;
       try { d = await res.json(); } catch { /* not json */ }
@@ -157,6 +159,10 @@
     const msg = { role: 'assistant', mode: 'research', pending: true, start: Date.now(), steps: [], live: '', question };
     S.chat.push(userMsg, msg);
     S.chatBusy = true;
+    // Stop (the button, Esc: app.js stopChat) ends the research; what was written so far stays, marked Stopped
+    const ctl = window.AbortController ? new AbortController() : null;
+    S.chatStopped = false;
+    S.chatStop = ctl ? () => ctl.abort() : null;
     if (rb.chatSent) rb.chatSent();  // your message glides to the top; the answer is written below it
     rb.renderChat();
     const log = $('#chat-log');
@@ -182,12 +188,17 @@
         } else if (ev === 'reset') {
           text = ''; msg.live = ''; live.cancel(); rb.renderChat();
         }
-      });
+      }, ctl && ctl.signal);
       await live.drain();
       Object.assign(msg, { pending: false, live: '', content: r.answer || text, sources: r.sources || [], passages: r.passages || [],
         steps: r.steps || msg.steps, timing: r.timing || {}, ended: r.ended, elapsed: Date.now() - msg.start });
     } catch (e) {
       live.cancel();
+      if (ctl && ctl.signal.aborted) {  // stopped: the answer so far is kept
+        Object.assign(msg, { pending: false, live: '', content: text.trim(), cut: true, stopped: !!S.chatStopped,
+          steps: msg.steps.map((s) => (s.status === 'running' ? { ...s, status: 'done', note: 'stopped' } : s)), ended: 'stopped', elapsed: Date.now() - msg.start });
+        return;
+      }
       if (rb.usageHeld && rb.usageHeld(e)) {  // held back at the plan warning: back in the box, not an error
         S.chat.splice(S.chat.indexOf(userMsg), 2);
         const ta = $('#chat-input');
@@ -199,7 +210,7 @@
       Object.assign(msg, { pending: false, error: true, live: '', content: e.message });
       toastErr(e, "Research couldn't finish");
     } finally {
-      S.chatBusy = false;
+      S.chatBusy = false; S.chatStop = null; S.chatStopped = false;
       rb.renderChat();
       if (rb.chatDone) rb.chatDone();  // send what was queued meanwhile (static/app.js)
     }
@@ -216,7 +227,7 @@
     const calls = (m.steps || []).filter((s) => !['seed', 'finish', 'init'].includes(s.tool)).length;
     const secs = ((m.timing && m.timing.total_ms) || m.elapsed || 0) / 1000;
     const how = calls ? `${calls} tool call${calls === 1 ? '' : 's'}` : 'answered from the first search';
-    const end = m.ended === 'budget' ? ', time budget reached' : m.ended === 'max_turns' ? ', step limit reached' : '';
+    const end = m.ended === 'budget' ? ', time budget reached' : m.ended === 'max_turns' ? ', step limit reached' : m.ended === 'stopped' ? ', stopped' : '';
     return `Researched in ${secs.toFixed(1)} s: ${how}${end}`;
   }
   function trail(m) {
@@ -256,10 +267,11 @@
         s.cited ? h('span', { class: 's', text: 'cited' }) : null))) : null;
     const hd = head(`${RB.AIName()}, researched`);
     if (window.RBCopy) hd.append(window.RBCopy.button(() => (window.__rbRegionEdit ? window.__rbRegionEdit.strip(m.content || '') : (m.content || '')).trim(), { cls: 'msg-act msg-copy' }));  // static/codeblocks.js
-    return h('div', { class: 'msg assistant' }, h('div', { class: 'machine' },
+    return h('div', { class: 'msg assistant' + (m.stopped ? ' stopped' : '') }, h('div', { class: 'machine' },
       hd, trail(m),
       // region changes it proposes: a card with Apply (static/regionedit.js), not the JSON
       h('div', { class: 'msg-body md', html: renderMD(window.__rbRegionEdit ? window.__rbRegionEdit.strip(m.content) : m.content) }),
+      m.stopped ? h('div', { class: 'msg-stopped', text: 'Stopped' }) : null,
       window.__rbRegionEdit ? window.__rbRegionEdit.card(m) : null, src, rb.chatPassages(m)));
   }
   function retry(i) {

@@ -1,0 +1,180 @@
+"""Stopping an answer: the chat's Stop button (and Esc) end the AI's work, not just the page's reading of it.
+
+The page names each answer it streams (the X-RB-Stream header). POST /api/stream/cancel {id}, or the page dropping
+the connection, stops that answer (server._sse):
+  * every agent process started for it (claude -p, codex, gemini, ...) is killed with its children, and one that
+    starts after the stop (a later round of a loop) is killed as it starts, so nothing goes on costing tokens;
+  * hooks registered for it run: a live chat session (app/chat_session.py) is sent an interrupt instead, which
+    ends the turn and keeps the conversation for the next question; the heartbeat thread stops waiting;
+  * the stream yields nothing more and its generators are closed (their finally blocks count what came back).
+
+Which answer a process belongs to: the thread working on the stream is bound to it (bound()) while it advances
+the answer's generator, and threads started for it (agents.with_heartbeat) bind themselves too, so track() and
+on_cancel() called anywhere below know the answer without it being passed down.
+A cancel that arrives before its stream has started (Stop pressed while the library is still being searched) is
+remembered for a minute, and the stream starts stopped.
+"""
+from __future__ import annotations
+
+import os
+import signal
+import threading
+import time
+from contextlib import contextmanager
+
+_lock = threading.Lock()
+_streams: dict[str, "Stream"] = {}
+_early: dict[str, float] = {}  # id -> when: cancelled before the stream began
+_local = threading.local()
+EARLY_SECONDS = 60.0
+
+
+class Stream:
+    def __init__(self, sid: str):
+        self.id = sid
+        self.event = threading.Event()
+        self.procs: list = []
+        self.hooks: list = []
+
+    @property
+    def cancelled(self) -> bool:
+        return self.event.is_set()
+
+
+def begin(sid: str = "") -> Stream:
+    """A stream for answer `sid` ("" for one nobody can name: it can still be stopped by its connection)."""
+    st = Stream(sid or "")
+    early = False
+    with _lock:
+        if sid:
+            early = _early.pop(sid, None) is not None
+            _streams[sid] = st
+    if early:
+        st.event.set()
+    return st
+
+
+def end(st: Stream) -> None:
+    with _lock:
+        if st.id and _streams.get(st.id) is st:
+            del _streams[st.id]
+        st.procs.clear()
+        st.hooks.clear()
+
+
+def current() -> Stream | None:
+    return getattr(_local, "stream", None)
+
+
+@contextmanager
+def bound(st: Stream | None):
+    """Work done in this thread inside the block belongs to stream `st`."""
+    prev = current()
+    _local.stream = st
+    try:
+        yield st
+    finally:
+        _local.stream = prev
+
+
+def cancelled() -> bool:
+    st = current()
+    return bool(st is not None and st.cancelled)
+
+
+def kill(proc) -> None:
+    """Kill an agent process and everything it started (it leads its own process group), and reap it."""
+    try:
+        if proc.poll() is not None:
+            return
+    except Exception:
+        return
+    if os.name == "posix":
+        try:
+            os.killpg(proc.pid, signal.SIGKILL)
+        except (OSError, ProcessLookupError):
+            pass
+    try:
+        from . import procs
+        procs.kill_tree(proc)
+    except Exception:
+        pass
+    try:
+        proc.wait(timeout=3)
+    except Exception:
+        pass
+
+
+def track(proc) -> None:
+    """A process started for the current answer: killed when the answer is stopped (at once if it already was)."""
+    st = current()
+    if st is None:
+        return
+    with _lock:
+        st.procs.append(proc)
+        stopped = st.cancelled
+    if stopped:
+        kill(proc)
+
+
+def on_cancel(fn):
+    """Run fn() when the current answer is stopped (at once if it already was). Returns a function that removes it."""
+    st = current()
+    if st is None:
+        return lambda: None
+    with _lock:
+        if not st.cancelled:
+            st.hooks.append(fn)
+
+            def remove():
+                with _lock:
+                    try:
+                        st.hooks.remove(fn)
+                    except ValueError:
+                        pass
+            return remove
+    _run(fn)
+    return lambda: None
+
+
+def _run(fn) -> None:
+    try:
+        fn()
+    except Exception as e:  # a hook never stops the others
+        print(f"[research_brain] stopping an answer: {e!r}")
+
+
+def stop(st: Stream) -> None:
+    """Stop the answer: hooks first (a live session's interrupt), then its processes."""
+    with _lock:
+        if st.cancelled:
+            return
+        st.event.set()
+        hooks, procs = list(st.hooks), list(st.procs)
+    for fn in hooks:
+        _run(fn)
+    for p in procs:
+        kill(p)
+
+
+def cancel(sid: str) -> bool:
+    """Stop answer `sid`. False when it isn't running (yet): then it starts stopped, if it comes within a minute."""
+    sid = str(sid or "")[:100]
+    if not sid:
+        return False
+    with _lock:
+        st = _streams.get(sid)
+        if st is None:
+            now = time.monotonic()
+            for k in [k for k, t in _early.items() if now - t > EARLY_SECONDS]:
+                del _early[k]
+            if len(_early) < 1000:
+                _early[sid] = now
+            return False
+    stop(st)
+    return True
+
+
+def running() -> list[str]:
+    with _lock:
+        return [k for k, s in _streams.items() if not s.cancelled]
