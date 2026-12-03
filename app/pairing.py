@@ -23,7 +23,8 @@ and uses the ts.net name as Host, so phones that come in through it still need p
 
 Paired devices can do what the app does on a phone ("Lite"), but not change this computer: the paths in
 COMPUTER_ONLY (auto-updating .bib files that write to disk, library import/export and profiles, the AI agent
-choice, Zotero, pairing and devices themselves) answer 403 "Available on your computer" to them.
+choice, Zotero, pairing and devices themselves, anything that takes a file or folder path on this computer, and
+installing, quitting or opening programs here) answer 403 "Available on your computer" to them.
 
 Claim attempts are rate limited: at most 10 failed claims per client address and 30 in total per
 10 minutes; past that every claim gets 429 until the window passes (so codes can't be guessed in bulk,
@@ -70,6 +71,20 @@ COMPUTER_ONLY = [
     (re.compile(r"^/api/export$"), None),
     (re.compile(r"^/api/backfill/.*$"), None),
     (re.compile(r"^/api/pick-folder$"), None),  # a dialog on this computer
+    # Files and folders on this computer by path: following a folder, adding PDFs from anywhere in the home folder,
+    # scanning folders, sending copies to the Trash and moving the papers folder would let a phone read or change
+    # files outside the library. Reading the list of followed folders is fine.
+    (re.compile(r"^/api/linked-folders.*$"), "write"),
+    (re.compile(r"^/api/papers-folder.*$"), "write"),
+    (re.compile(r"^/api/documents-folder/reveal$"), None),
+    (re.compile(r"^/api/papers/(scan|trash-copies|import-files)$"), None),
+    # Programs on this computer: installing an update, stopping the server, installing Python or voice models,
+    # opening PowerPoint, and the paper-database keys kept in settings.json.
+    (re.compile(r"^/api/update/install$"), None),
+    (re.compile(r"^/api/quit$"), None),
+    (re.compile(r"^/api/(pyrun|voice)/install$"), None),
+    (re.compile(r"^/api/slides/open$"), None),
+    (re.compile(r"^/api/lookup-keys$"), "write"),
 ]
 
 _lock = threading.Lock()

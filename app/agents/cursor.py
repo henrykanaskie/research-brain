@@ -25,6 +25,7 @@ import json
 from pathlib import Path
 
 from . import register
+from ..claude_cli import prompt_arg
 from ._cli import CliBackend, Invocation, env_without, json_line, tool_guard, write_private
 from .base import combine
 
@@ -52,7 +53,7 @@ class CursorBackend(CliBackend):
         cmd = [path, *FLAGS, "--workspace", str(workdir)]
         if model:
             cmd += ["--model", model]
-        cmd.append(combine(prompt, system))
+        cmd.append(prompt_arg(combine(prompt, system)))  # never read as an option (app/claude_cli.py)
         return Invocation(cmd, "", env_without(names=("CURSOR_AGENT_FORCE",)))
 
     def parse(self, line: str, state: dict) -> str:
