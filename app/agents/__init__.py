@@ -369,6 +369,21 @@ def join_parts(instruction: str, context: str = "") -> str:
     return f"{context}\n\n---\nTASK: {instruction}"
 
 
+# A chat answer (the library, region, paper and General chats) runs at the effort the user chose (Library settings,
+# AI usage: Answer depth), on agents that take one (Claude Code's --effort). Other jobs keep the CLI's default.
+ANSWER_PURPOSES = frozenset({"chat", "general"})
+
+
+def answer_kw(b, purpose: str) -> dict:
+    if not getattr(b, "takes_effort", False) or purpose not in ANSWER_PURPOSES:
+        return {}
+    from .. import budget
+    try:
+        return {"effort": budget.answer_effort()}
+    except Exception:  # noqa: BLE001 (a setting is never worth a failed answer)
+        return {}
+
+
 def ask_parts(instruction: str, context: str = "", system: str = "", backend: Backend | None = None,
               purpose: str = "ask", sources=None, typed: int = 0) -> str:
     from .. import budget
@@ -377,7 +392,7 @@ def ask_parts(instruction: str, context: str = "", system: str = "", backend: Ba
         instruction, context = guard_send(b, purpose, instruction, context, sources=sources,
                                           approve=lambda c: [join_parts(*c)], typed=typed)
         if hasattr(b, "ask_parts"):
-            return b.ask_parts(instruction, context, system)
+            return b.ask_parts(instruction, context, system, **answer_kw(b, purpose))
         return b.ask(join_parts(instruction, context), system=system, timeout=TIMEOUT).strip()
 
 
@@ -394,7 +409,7 @@ def stream_images(instruction: str, context: str, images: list[tuple[str, str]],
     instruction, context = guard_send(b, purpose, instruction, context, sources=sources, typed=typed)
     prompt = join_parts(instruction, context)
     if hasattr(b, "stream_images"):
-        yield from b.stream_images(prompt, images, system=system, heartbeat=heartbeat)
+        yield from b.stream_images(prompt, images, system=system, heartbeat=heartbeat, **answer_kw(b, purpose))
         return
     yield b.ask_images(prompt, images, system=system, timeout=TIMEOUT)
 
@@ -407,7 +422,7 @@ def stream_parts(instruction: str, context: str = "", system: str = "", backend:
     instruction, context = guard_send(b, purpose, instruction, context, sources=sources,
                                       approve=lambda c: [join_parts(*c)], typed=typed)
     if hasattr(b, "stream_parts"):
-        yield from b.stream_parts(instruction, context, system, heartbeat=heartbeat)
+        yield from b.stream_parts(instruction, context, system, heartbeat=heartbeat, **answer_kw(b, purpose))
         return
     gen = b.ask_stream(join_parts(instruction, context), system=system, timeout=TIMEOUT)
     yield from with_heartbeat(gen, heartbeat)

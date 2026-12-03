@@ -54,18 +54,22 @@ class ClaudeBackend(Backend):
 
     # The server passes instruction and context separately (the instruction is the -p argument, the long
     # context goes on stdin), exactly as before the agents package existed.
-    def ask_parts(self, instruction: str, context: str = "", system: str = "") -> str:
+    takes_effort = True  # agents.stream_parts passes a chat answer's effort (app/budget.py answer_effort)
+
+    def ask_parts(self, instruction: str, context: str = "", system: str = "", effort: str | None = None) -> str:
         try:
             m = self._model()
-            return claude_cli.ask(instruction, context, system, model=m) if m else \
-                claude_cli.ask(instruction, context, system)
+            kw = {"effort": effort} if effort else {}
+            return claude_cli.ask(instruction, context, system, model=m, **kw) if m else \
+                claude_cli.ask(instruction, context, system, **kw)
         except claude_cli.ClaudeError as e:
             raise _convert(e)
 
     def stream_parts(self, instruction: str, context: str = "", system: str = "",
-                     heartbeat: float | None = None) -> Iterator[str]:
+                     heartbeat: float | None = None, effort: str | None = None) -> Iterator[str]:
         try:
-            yield from claude_cli.ask_stream(instruction, context, system, heartbeat=heartbeat, model=self._model())
+            yield from claude_cli.ask_stream(instruction, context, system, heartbeat=heartbeat, model=self._model(),
+                                             effort=effort)
         except claude_cli.ClaudeError as e:
             raise _convert(e)
 
@@ -78,9 +82,10 @@ class ClaudeBackend(Backend):
             raise _convert(e)
 
     def stream_images(self, prompt: str, images: list[tuple[str, str]], *, system: str = "",
-                      heartbeat: float | None = None) -> Iterator[str]:
+                      heartbeat: float | None = None, effort: str | None = None) -> Iterator[str]:
         try:
-            yield from claude_cli.ask_images_stream(prompt, images, system, model=self._model(), heartbeat=heartbeat)
+            yield from claude_cli.ask_images_stream(prompt, images, system, model=self._model(), heartbeat=heartbeat,
+                                                    effort=effort)
         except claude_cli.ClaudeError as e:
             raise _convert(e)
 

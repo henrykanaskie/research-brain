@@ -181,7 +181,7 @@ def test_attachments_in_general_chat(client, server, monkeypatch):
         sent.update(instruction=instruction, context=context, web=False)
         yield "event: done\ndata: {}\n\n"
 
-    def fake_web(instruction, context, system="", heartbeat=None, model=None, tools=None):
+    def fake_web(instruction, context, system="", heartbeat=None, model=None, tools=None, effort=None):
         sent.update(instruction=instruction, context=context, web=True, tools=tools)
         yield "answer"
     monkeypatch.setattr(server, "_claude_sse", fake_sse)

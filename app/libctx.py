@@ -22,6 +22,7 @@ from __future__ import annotations
 import re
 
 CATALOG_CHARS = 9000     # the catalog's size cap (a large library lists the papers most related to the question)
+CATALOG_COMPACT = 1500   # ...for a question that isn't about the library: the few papers whose titles share its words
 READ_CHARS = 9000        # characters of one [[read:]] request
 MAX_READS = 2            # [[read:]] requests answered per answer
 MAX_NAMED = 4            # papers a question can pull in by naming them
@@ -33,9 +34,10 @@ READ_RE = re.compile(r"\[\[read:\s*((?:\[\[[^\[\]\n]{1,160}\]\]|[^\[\]\n]){1,200
 INSTRUCTION = (
     "\n\nTHE STUDENT'S LIBRARY: the papers in it are listed under THE STUDENT'S LIBRARY, and passages from the ones "
     "this question is about are included with headings to cite ([[note-id]] p. N). You can read any listed paper: if "
-    "you need text you weren't given (a page, the methods, a figure's caption), end your answer with one line per "
-    "request, like [[read: <paper title or [[id]]> p. 5]] or [[read: <paper> methods]] (at most 2); the app sends it "
-    "and asks you again. Never tell the student to paste text from a paper in their library, and never say you can't "
+    "you need text you weren't given (a page, the methods, a figure's caption) to answer well, don't answer from a "
+    "guess: write one short sentence saying what you'll check, then one line per request, like "
+    "[[read: <paper title or [[id]]> p. 5]] or [[read: <paper> methods]] (at most 2), and stop; the app sends it and "
+    "asks you again, and you answer then. Never tell the student to paste text from a paper in their library, and never say you can't "
     "see their library: read it. If a paper is marked (no text), say exactly that (its PDF has no text layer).")
 
 _STOP = frozenset("""a about above after again against all also an and any are as at be been before being below between
@@ -44,6 +46,29 @@ how i if in into is it its itself just me more most my no nor not now of off on 
 paper papers part same she should so some such than that the their them then there these they this those through to
 too under until up very was we were what when where which while who whom why will with would you your study new
 using use based via toward towards""".split())
+
+
+# A question about the library itself, not only about a subject: it asks for papers, points at one ("this paper",
+# "the Brunger paper", "Fig. 2", "p. 4"), or speaks of "my" papers, notes or region. Such a turn gets the whole
+# catalog; a general question gets a compact one (server._with_catalog).
+ABOUT_LIBRARY = re.compile(
+    r"\b(my (?:library|papers?|notes?|highlights?|regions?|reading|sources)|in my (?:library|papers?|region)|"
+    r"(?:the|this|that|these|those|which|what|any|other|some) (?:\w+[- ]){0,4}(?:papers?|articles?|stud(?:y|ies)|"
+    r"reviews?|preprints?)|papers? (?:on|about|that|which|with|in|by|i)|find (?:me )?(?:a |some )?(?:papers?|"
+    r"articles?|sources?|references?)|et al|according to|(?:fig(?:ure)?|table|eq(?:uation)?)\.? ?\d|"
+    r"\bp(?:p)?\. ?\d|page \d|cite|citations?|library|region)\b", re.I)
+# A question about a group of papers as a whole (a region chat sends the overview of every paper for these)
+ABOUT_GROUP = re.compile(r"\b(compar(?:e|ing|ison)|synthes\w*|gaps?|disagree\w*|contradict\w*|across|overview|summar\w*|"
+                         r"all (?:of )?(?:them|these|the)|each (?:of )?(?:them|these)|which (?:ones?|of)|"
+                         r"what do (?:they|these)|themes?|in common)\b", re.I)
+
+
+def about_library(text: str) -> bool:
+    return bool(ABOUT_LIBRARY.search(str(text or "")))
+
+
+def about_group(text: str) -> bool:
+    return bool(ABOUT_GROUP.search(str(text or "")))
 
 
 def _words(s) -> list[str]:

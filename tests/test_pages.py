@@ -67,8 +67,11 @@ def test_every_agent_is_told_about_pages(server):
     assert "JSON page spec" in lite and "MAKE IT EXCEPTIONAL" not in lite and len(lite) < len(rich)
     # the chat's instructions carry it for every backend (not only Claude)
     from types import SimpleNamespace
-    assert "```page" in srv._extras(SimpleNamespace(voice=False))
+    making = SimpleNamespace(voice=False, question="Make an interactive page", make="page", history=[])
+    assert "```page" in srv._extras(making)
     assert "```page" not in srv._extras(SimpleNamespace(voice=True))  # spoken answers draw nothing
+    # a plain question gets no drawing rules at all (app/intent.py wants_formats)
+    assert "```page" not in srv._extras(SimpleNamespace(voice=False, question="Why?", make="", history=[]))
 
 
 def test_a_broken_page_is_fixed_by_any_agent(server):
@@ -111,10 +114,11 @@ def test_small_local_models_get_the_short_spec_first_guidance(server):
     from app import formats
     assert formats.tier_for(SimpleNamespace(kind="local-server")) == "lite"
     assert formats.tier_for(SimpleNamespace(kind="cli")) == "rich" and formats.tier_for(None) == "rich"
+    making = SimpleNamespace(voice=False, question="Make an interactive page", make="page", history=[])
     srv._ai_agent = lambda: SimpleNamespace(kind="local-server", id="ollama")
-    lite = srv._extras(SimpleNamespace(voice=False))
+    lite = srv._extras(making)
     srv._ai_agent = lambda: SimpleNamespace(kind="cli", id="claude")
-    rich = srv._extras(SimpleNamespace(voice=False))
+    rich = srv._extras(making)
     assert "MAKE IT EXCEPTIONAL" in rich and "MAKE IT EXCEPTIONAL" not in lite and "JSON page spec" in lite
     assert "JSON page spec" in formats.repair_instruction("page", "lite")
 

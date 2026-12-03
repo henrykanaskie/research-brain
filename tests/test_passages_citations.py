@@ -93,9 +93,9 @@ def test_passages_carry_pages_into_chat(server, client, monkeypatch):
     seen = {}
     real_ask = server.claude_cli.ask
 
-    def spy(instruction, context="", system=""):
+    def spy(instruction, context="", system="", **kw):
         seen["instruction"], seen["context"] = instruction, context
-        return real_ask(instruction, context, system)
+        return real_ask(instruction, context, system, **kw)
     monkeypatch.setattr(server.claude_cli, "ask", spy)
     res = client.post("/api/chat", json={"question": "What resonance frequency did they measure with the quokka "
                                                      "effect from cathode coupling?", "history": []})
