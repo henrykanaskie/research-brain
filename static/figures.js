@@ -290,8 +290,11 @@
   function lookConfig(cfg0, L, t) {
     const cfg = JSON.parse(JSON.stringify(cfg0));
     cfg.font = t.font;
-    cfg.padding = { left: 4, right: L.pad + 2, top: Math.max(4, L.pad - 6), bottom: 4 };
-    if (t.lookBg) { cfg.background = t.lookBg; cfg.padding = { left: L.pad, right: L.pad + 2, top: L.pad, bottom: L.pad }; }
+    // room on the right for half of a wide last tick label ("2,000"), which is centred on the axis end: heavier faces
+    // and other systems' fonts (Linux) are wider, and it ran past the figure's edge in Expressive
+    const right = t.lookBg ? Math.max(L.pad + 2, Math.round((L.label || 11) * 2)) : L.pad + 2;  // the card looks (Expressive)
+    cfg.padding = { left: 4, right, top: Math.max(4, L.pad - 6), bottom: 4 };
+    if (t.lookBg) { cfg.background = t.lookBg; cfg.padding = { left: L.pad, right, top: L.pad, bottom: L.pad }; }
     Object.assign(cfg.title, { fontSize: L.title[0], fontWeight: L.title[1], subtitleFontSize: L.sub, color: t.ink, subtitleColor: t.ink2, font: t.font, subtitleFont: t.font });
     const ax = cfg.axis;
     Object.assign(ax, { labelFontSize: L.label, titleFontSize: L.axisTitle[0], titleFontWeight: L.axisTitle[1], labelFont: t.font, titleFont: t.font,
@@ -1177,9 +1180,6 @@
         labelOverlap: 'greedy', labelSeparation: 6, labelFlush: false },
       axisY: { domain: false, ticks: false, gridDash: [], labelPadding: 7 },
       axisX: { grid: false },
-      // a number or date axis keeps its end labels inside the plot: a wide last label ("2,000" in a heavier face or
-      // another system's font) ran past the figure's right edge
-      axisXQuantitative: { labelFlush: true }, axisXTemporal: { labelFlush: true },
       axisBand: { grid: false, ticks: false },
       axisXDiscrete: { labelAngle: 0 },  // categories read across (a spec can still set its own angle)
       legend: { labelColor: t.ink2, titleColor: t.ink, labelFontSize: 11, titleFontSize: 11.5, titleFontWeight: 600, symbolType: 'circle',
