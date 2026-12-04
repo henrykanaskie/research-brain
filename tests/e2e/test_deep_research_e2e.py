@@ -90,9 +90,9 @@ def test_deep_research_from_the_mode_menu_to_a_report_you_can_add_papers_from(ct
     depth.nth(1).click()
     expect(card).to_contain_text("~1500 abstracts")
     card.get_by_role("button", name="Start deep research").click()
-    assert sent["start"]["kind"] == "topic" and sent["start"]["depth"] == "exhaustive" and sent["start"]["queries"] == PLAN["queries"]
-    # running: live counts and Stop
+    # running: live counts and Stop (and so the start request has been answered)
     expect(card).to_contain_text("Deep research, running")
+    assert sent["start"]["kind"] == "topic" and sent["start"]["depth"] == "exhaustive" and sent["start"]["queries"] == PLAN["queries"]
     expect(card.locator(".nv-progress")).to_have_text("410 papers found · 200 screened · 37 relevant")
     card.get_by_role("button", name="Stop and write up").click()
     # done: the report in the chat, citations as buttons
