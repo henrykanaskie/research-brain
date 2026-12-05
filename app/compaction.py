@@ -116,13 +116,19 @@ def locate(history: list[dict], comp: dict | None) -> int:
     return upto
 
 
+def _for_ai(content) -> str:
+    """A message as it is sent: a pasted table inside a chart as its header and three rows (app/budget.py)."""
+    from .budget import tables_brief
+    return tables_brief(str(content))
+
+
 def summary_block(comp: dict) -> str:
     """The summary and the messages you kept word for word, as the condensed earlier conversation."""
     out = str(comp.get("summary") or "").strip()
     kept = [p for p in comp.get("pinned") or [] if isinstance(p, dict) and p.get("content")]
     if kept:
         out += "\n\n(Kept word for word, as they were said:)\n" + "\n\n".join(
-            f"{str(p.get('role', 'user')).upper()}: {p['content']}" for p in kept)
+            f"{str(p.get('role', 'user')).upper()}: {_for_ai(p['content'])}" for p in kept)
     return out
 
 
@@ -150,7 +156,7 @@ def draft_context(history: list[dict], comp: dict | None, n: int, max_chars: int
     done = locate(history, comp)
     head = f"EARLIER SUMMARY (of what came before):\n{summary_block(comp)}\n\n" if done and comp else ""
     msgs = history[done:n] if done < n else []
-    body = "\n\n".join(f"{str(h.get('role', 'user')).upper()}: {h.get('content', '')}" for h in msgs)
+    body = "\n\n".join(f"{str(h.get('role', 'user')).upper()}: {_for_ai(h.get('content', ''))}" for h in msgs)
     text = head + "EARLIER CONVERSATION:\n" + body
     if len(text) > max_chars:  # a small local model: the most recent part it can read, with the earlier summary
         text = head + "EARLIER CONVERSATION (its first part is left out: too long to summarise at once):\n" + body[-(max_chars - len(head)):]

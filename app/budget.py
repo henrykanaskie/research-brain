@@ -22,6 +22,8 @@ from __future__ import annotations
 import contextlib
 import contextvars
 import datetime as dt
+import json
+import re
 
 LEVELS = ("light", "balanced", "thorough")
 DEFAULT_LEVEL = "balanced"
@@ -136,6 +138,40 @@ def history_allowance(messages: int, chars: int):
         _allowance.reset(tok)
 
 
+# A chart drawn from your own pasted table keeps the table in its block (static/figures.js tableChart: "table":
+# {"text", "name", "header", "map"}), so the columns can be chosen again later. The AI was shown only the column
+# names and three sample rows when it was asked for the mapping; an earlier answer sent with a later question
+# gets the same: the table's first line and three rows. Only what is sent changes, the chat keeps the table.
+TABLE_SAMPLE_ROWS = 3
+_CHART_FENCE_RE = re.compile(r"```chart[^\n]*\n.*?(?:```|\Z)", re.S)
+_TABLE_TEXT_RE = re.compile(r'("table"\s*:\s*\{\s*"text"\s*:\s*)("(?:[^"\\\n]|\\.)*")')
+_TABLE_HEADER_RE = re.compile(r'"header"\s*:\s*(true|false)')
+
+
+def tables_brief(text: str) -> str:
+    """`text` with the table kept in each chart block cut to its header line and three rows, for the AI."""
+    if '"table"' not in text or "```chart" not in text:
+        return text
+
+    def table(m):
+        try:
+            full = json.loads(m.group(2))
+        except ValueError:
+            return m.group(0)
+        if not isinstance(full, str):
+            return m.group(0)
+        head = _TABLE_HEADER_RE.search(m.string, m.end(), m.end() + 400)
+        keep = TABLE_SAMPLE_ROWS + (0 if head and head.group(1) == "false" else 1)
+        lines = [ln for ln in full.splitlines() if ln.strip()]
+        more = len(lines) - keep
+        if more <= 0:
+            return m.group(0)
+        note = f"[{more} more row{'s are' if more != 1 else ' is'} kept in the app and {'were' if more != 1 else 'was'} not sent]"
+        return m.group(1) + json.dumps("\n".join([*lines[:keep], note]), ensure_ascii=False)
+
+    return _CHART_FENCE_RE.sub(lambda f: _TABLE_TEXT_RE.sub(table, f.group(0)), text)
+
+
 def trim_history(history: list[dict]) -> list[dict]:
     """The conversation the agent sees: the latest exchange in full (it must be able to read the end of its own
     last answer), then earlier messages, newest first, in full while they fit the budget; one that doesn't fit
@@ -145,7 +181,7 @@ def trim_history(history: list[dict]) -> list[dict]:
     out: list[dict] = []
     room = total
     for i, h in enumerate(reversed(msgs)):
-        c = str(h.get("content", ""))
+        c = tables_brief(str(h.get("content", "")))  # a pasted table: its header and three rows
         if i < 2:  # the latest question and answer
             c = _cut(c, LAST_EXCHANGE_CHARS)
         elif room <= 0:
