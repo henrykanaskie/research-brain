@@ -68,6 +68,9 @@ ROWS = [
     ("paper-items", "a table's tools", "#panel .pi-item[data-kind='table'] .pi-tools"),
     # a deep run's full report, What was examined: Copy paragraph, Copy flow table, Save methods, Save data, Save searches
     ("deep-run", "methods record", ".nv-sheet .nv-cov .nv-rec"),
+    # the Cite list with an entry no registry confirmed: its copy buttons (Unconfirmed beside the search and an entry's
+    # Look up are each a row's only button, which the checks here leave out)
+    ("cite", "cite copy buttons", "#cite-picker .ct-bar:has(button)"),
     ("viewer", "viewer zoom", "#bar .ctl:has(#zIn)"),
     ("viewer", "viewer pages", "#bar .ctl:has(#pNextBtn)"),
 ]
@@ -393,6 +396,24 @@ def s_deep_run(browser, server, theme):
     return page
 
 
+def s_cite(browser, server, theme):
+    """The Cite list (static/cite.js) with a paper whose details no registry confirmed."""
+    if "typed" not in server:
+        req = urllib.request.Request(server["base"] + "/api/notes", method="POST", headers={"Content-Type": "application/json"},
+                                     data=json.dumps({"type": "paper", "title": "Typed by hand", "authors": ["Gus Gamma"], "year": 2004}).encode())
+        with urllib.request.urlopen(req, timeout=30) as r:
+            server["typed"] = json.load(r)["id"]
+    page = _app(browser, server, theme)
+    if not page.evaluate("!!(window.__rbCite && window.__rbCite.open)"):
+        pytest.skip("this copy of the app has no Cite list")
+    page.evaluate("window.__rbCite.open()")
+    expect(page.locator("#cite-picker .ct-list li[data-id]").first).to_be_visible()
+    if not page.locator("#cite-picker .ct-find").count():
+        pytest.skip("this copy of the app's Cite list has no Unconfirmed filter")
+    expect(page.locator("#cite-picker .ct-list li[data-meta='unconfirmed'] .ct-look").first).to_be_visible()
+    return page
+
+
 def s_viewer(browser, server, theme):
     if not server["paper"]:
         pytest.skip("reportlab is not installed: no PDF to open in the viewer")
@@ -405,7 +426,7 @@ STATES = {"main": s_main, "chat": s_chat, "chat-research": s_chat_research, "cha
           "chat-waiting": s_chat_waiting, "phone": s_phone, "answer": s_answer, "note": s_note,
           "settings": s_settings, "settings-backup": s_settings_backup, "settings-project": s_settings_project,
           "settings-project-locked": s_settings_project_locked, "viewer": s_viewer, "slides": s_slides, "slides-narrow": s_slides_narrow, "chart": s_chart,
-          "paper-items": s_paper_items, "deep-run": s_deep_run}
+          "paper-items": s_paper_items, "deep-run": s_deep_run, "cite": s_cite}
 
 
 @pytest.mark.parametrize("theme", ["light", "dark"])

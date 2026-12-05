@@ -547,3 +547,81 @@ def test_an_export_file_that_is_busy_is_written_soon_after(tmp_path, monkeypatch
         assert len(runs) == 3  # tried again until it could be written, and no more after that
     finally:
         ex.stop()
+
+
+# ---------------------------------------------------------------------------------------------- where the details came from
+CROSSREF_RECORD = {"type": "article-journal", "title": "Kinetic simulations of Hall thrusters", "DOI": "10.1000/kinetic",
+                   "author": [{"family": "Boeuf", "given": "Jean-Pierre"}], "issued": {"date-parts": [[2018]]},
+                   "container-title": "Physics of Plasmas"}
+
+
+def test_the_reference_list_says_which_details_a_registry_confirmed(server, monkeypatch):
+    """Each paper in the Cite list carries where its details came from (app/provenance.py reads what app/metadata.py
+    keeps): confirmed by a registry, Zotero's, read from the article's page, read from the PDF, or unconfirmed. The
+    unconfirmed ones can be listed alone and looked up (the Refresh metadata path, behind the Offline gate); the
+    exported bibliography is the same whatever the details' source."""
+    from app import metadata, netgate, provenance
+    client, srv = server
+    reg = add(srv, title="Kinetic simulations of Hall thrusters", authors=["Jean-Pierre Boeuf"], year=2018, doi="10.1000/kinetic")
+    metadata.apply(srv.store, reg["id"], {"csl": CROSSREF_RECORD, "source": "crossref"})
+    edited = add(srv, title="Edited after the lookup", authors=["Ann Alpha"], year=2001, doi="10.1000/edited")
+    metadata.apply(srv.store, edited["id"], {"csl": {**CROSSREF_RECORD, "title": "Edited after the lookup", "DOI": "10.1000/edited"}, "source": "datacite"})
+    assert client.put(f"/api/notes/{edited['id']}", json={"year": 2002}).status_code == 200
+    page = add(srv, title="Scraped from the page", authors=["Bob Beta"], year=2002, doi="10.1000/page")
+    metadata.apply(srv.store, page["id"], {"csl": {"type": "article", "title": "Scraped from the page", "DOI": "10.1000/page"}, "source": "page"})
+    zot = add(srv, title="Kept as Zotero has it", authors=["Zed Zotero"], year=2003, zotero_key="ABCD1234", meta_source="zotero")
+    typed = add(srv, title="Typed by hand", authors=["Gus Gamma"], year=2004)
+    pdf = add(srv, title="Read from its own PDF", authors=["Pat Pdf"], year=2005)
+    srv.store.pdf_path(pdf["id"]).parent.mkdir(parents=True, exist_ok=True)
+    srv.store.pdf_path(pdf["id"]).write_bytes(b"%PDF-1.4\n%%EOF\n")
+    hits = {h["id"]: h["meta"] for h in client.get("/api/cite/search?limit=50").json()}
+    assert {k: hits[n["id"]]["state"] for k, n in (("reg", reg), ("edited", edited), ("page", page), ("zot", zot), ("typed", typed), ("pdf", pdf))} == \
+        {"reg": "verified", "edited": "verified", "page": "page", "zot": "zotero", "typed": "unconfirmed", "pdf": "pdf"}
+    m = hits[reg["id"]]
+    assert m["label"] == "verified" and m["source"] == "crossref" and m["source_name"] == "Crossref" and m["lookup"] is False
+    assert re.fullmatch(r"Details confirmed by Crossref on \d{4}-\d\d-\d\d\.", m["tip"]), m["tip"]
+    e = hits[edited["id"]]
+    assert e["label"] == "verified, edited" and e["edited"] == ["year"] and e["tip"].endswith("You changed the year afterwards.") and "DataCite" in e["tip"]
+    assert hits[pdf["id"]]["label"] == "from the PDF" and hits[pdf["id"]]["lookup"] and "It has no DOI or arXiv id" in hits[pdf["id"]]["tip"]
+    assert hits[page["id"]]["label"] == "from the page" and hits[page["id"]]["lookup"] and "Look it up" in hits[page["id"]]["tip"]
+    assert hits[zot["id"]]["label"] == "from Zotero" and hits[zot["id"]]["lookup"] is False
+    assert hits[typed["id"]]["label"] == "unconfirmed" and hits[typed["id"]]["lookup"]
+    # the filter: only what no registry confirmed, by title; with words, the matches among them
+    only = client.get("/api/cite/search?unconfirmed=1&limit=200").json()
+    assert [h["title"] for h in only] == ["Read from its own PDF", "Scraped from the page", "Typed by hand"]
+    assert [h["id"] for h in client.get("/api/cite/search?unconfirmed=1&q=typed").json()] == [typed["id"]]
+    assert client.get("/api/cite/search?unconfirmed=1&q=kinetic").json() == []
+    assert client.get("/api/cite/provenance").json() == {"verified": 2, "zotero": 1, "page": 1, "pdf": 1, "unconfirmed": 1,
+                                                         "papers": 6, "unconfirmed_total": 3}
+    # the provenance rules themselves are metadata's: this only reads them
+    assert provenance.of(srv.store.get(reg["id"]))["state"] == "verified" and srv.store.get(reg["id"])["meta_source"] == "crossref"
+    # the bibliography that is copied or exported carries no badge and does not depend on the source
+    ids = [reg["id"], typed["id"]]
+    bib = client.get("/api/export/bibtex?ids=" + ",".join(ids)).text
+    out = client.post("/api/cite/format", json={"ids": ids, "style": "apa"}).json()
+    assert "verified" not in bib and "unconfirmed" not in bib and "verified" not in out["text"] and "unconfirmed" not in out["html"]
+
+    # Look up: the Refresh metadata path. Offline on: refused, and nothing is asked of any registry
+    asked = []
+
+    class Registry:
+        def resolve(self, ids, **kw):
+            asked.append((dict(ids), kw.get("title")))
+            if kw.get("title") == "Typed by hand":
+                return {"csl": {**CROSSREF_RECORD, "title": "Typed by hand", "DOI": "10.1000/typed"}, "source": "crossref", "errors": []}
+            return None
+    monkeypatch.setattr(metadata, "resolver_for", lambda store: Registry())
+    monkeypatch.setattr(srv.details_mod, "suspect", lambda n: [])
+    monkeypatch.setenv("RB_METADATA", "1")  # tests run with lookups off; here the gate is what is being tested
+    monkeypatch.setattr(netgate, "offline", lambda: True)
+    assert client.post(f"/api/notes/{typed['id']}/refresh-metadata", json={}).status_code == 503 and asked == []
+    monkeypatch.setattr(netgate, "offline", lambda: False)
+    r = client.post(f"/api/notes/{typed['id']}/refresh-metadata", json={}).json()
+    assert r["metadata"]["found"] and r["metadata"]["source"] == "crossref" and asked == [({}, "Typed by hand")]
+    after = {h["id"]: h["meta"] for h in client.get("/api/cite/search?limit=50").json()}
+    assert after[typed["id"]]["state"] == "verified" and after[typed["id"]]["source_name"] == "Crossref"
+    # one no registry has stays as it was, and stays in the unconfirmed list
+    r = client.post(f"/api/notes/{pdf['id']}/refresh-metadata", json={}).json()
+    assert r["metadata"]["found"] is False
+    assert [h["title"] for h in client.get("/api/cite/search?unconfirmed=1&limit=200").json()] == ["Read from its own PDF", "Scraped from the page"]
+    assert client.get("/api/cite/provenance").json()["unconfirmed_total"] == 2

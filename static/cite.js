@@ -24,6 +24,17 @@
   .ct-s { font: 11.5px/1.4 var(--sans); color: var(--ink-2); margin-top: 2px; }
   .ct-k { font: 11px var(--mono); color: var(--machine); }
   .ct-empty { color: var(--ink-3); font: 12.5px var(--sans); padding: 14px 4px; }
+  .ct-find { display: flex; gap: 8px; align-items: center; }
+  .ct-find .ct-search { flex: 1; min-width: 0; width: auto; }
+  .ct-find .ct-unc { flex: none; gap: 6px; }
+  .ct-find .ct-unc[aria-pressed="true"] { background: var(--ink); color: var(--ground); border-color: var(--ink); }
+  .ct-find .ct-unc .n { font-variant-numeric: tabular-nums; opacity: .75; }
+  .ct-list li > div { flex: 1; min-width: 0; }
+  .ct-badge { display: inline-flex; align-items: center; gap: 4px; vertical-align: -2px; white-space: nowrap; color: var(--ink-2); cursor: help; }
+  .ct-badge svg { flex: none; }
+  .ct-badge[data-state="verified"] { color: var(--moss); }
+  .ct-badge[data-state="pdf"], .ct-badge[data-state="page"], .ct-badge[data-state="unconfirmed"] { color: var(--ochre); }
+  .ct-look { flex: none; align-self: center; }
   .ct-bar { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-top: 12px; }
   .ct-bar select { height: 28px; border: 1px solid var(--rule); border-radius: var(--r); background: var(--sheet); color: var(--ink); font: 12.5px var(--sans); max-width: 220px; }
   .ct-n { color: var(--ink-2); font: 12px var(--sans); flex: 1; }
@@ -156,6 +167,32 @@
     document.body.appendChild(a); a.click(); a.remove();
   }
 
+  // ---------------------------------------------------------------- where an entry's details came from (app/provenance.py)
+  // drawn marks, one per state: a ticked circle, a card from Zotero, a globe (the article's page), a sheet (the PDF),
+  // a broken circle (nothing confirmed it)
+  const BADGE = {
+    verified: '<circle cx="8" cy="8" r="6.2"/><path d="M5.1 8.3l2 2 3.8-4.3"/>',
+    zotero: '<rect x="2.8" y="2.3" width="10.4" height="11.4" rx="1.2"/><path d="M5.6 5.5h4.8L5.6 10.5h4.8"/>',
+    page: '<circle cx="8" cy="8" r="6.2"/><path d="M1.8 8h12.4M8 1.8c2.4 2.2 2.4 10.2 0 12.4M8 1.8c-2.4 2.2-2.4 10.2 0 12.4"/>',
+    pdf: '<path d="M4 1.8h5.2L12.4 5v9.2H4z"/><path d="M9.2 1.8V5h3.2"/><path d="M6 8.4h4.4M6 10.8h4.4"/>',
+    unconfirmed: '<circle cx="8" cy="8" r="6.2" stroke-dasharray="2.3 2.3"/><path d="M8 5v3.6"/><path d="M8 10.9v.1"/>',
+  };
+  function badge(meta) {
+    if (!meta || !BADGE[meta.state]) return null;
+    const b = el('span', { class: 'ct-badge', 'data-state': meta.state, title: meta.tip, role: 'img', 'aria-label': `${meta.label}. ${meta.tip}` });
+    b.innerHTML = `<svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${BADGE[meta.state]}</svg>`;
+    b.append(el('span', { text: meta.label }));
+    return b;
+  }
+  /** Look a paper up again by its identifiers (the paper panel's Refresh metadata: Crossref, arXiv, PubMed…; nothing
+   *  is sent while Offline is on). Resolves to whether a registry had it. */
+  async function lookUp(id, title) {
+    const r = await api(`/api/notes/${encodeURIComponent(id)}/refresh-metadata`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+    const found = !!(r.metadata && r.metadata.found);
+    toast(found ? `“${title}” was found: its details are confirmed.` : `No registry has “${title}”. Its details stay as they are.`, found ? 'ok' : 'info');
+    return found;
+  }
+
   // ---------------------------------------------------------------- picker (Alt+C)
   let pickerEl = null;
   function closePicker() { if (pickerEl) { pickerEl.remove(); pickerEl = null; } }
@@ -165,7 +202,11 @@
     try { st = await styles(true); } catch (e) { toast(`Couldn’t load citation styles. ${e.message}`, 'error'); return; }
     const sel = new Map(); // id -> hit
     for (const p of preselect) sel.set(p.id, p);
-    let hits = [], idx = 0, seq = 0;
+    let hits = [], idx = 0, seq = 0, onlyUnc = false;
+    const unc = el('button', { class: 'btn btn-sm ct-unc', type: 'button', 'aria-pressed': 'false', title: 'List only the papers whose details no registry confirmed: read from the PDF or the article’s page, or typed' },
+      el('span', { text: 'Unconfirmed' }), el('span', { class: 'n', text: '' }));
+    const uncCount = () => api('/api/cite/provenance').then((c) => { unc.querySelector('.n').textContent = String(c.unconfirmed_total); unc.setAttribute('aria-label', `Unconfirmed only: ${c.unconfirmed_total} of ${c.papers} papers`); }).catch(() => {});
+    unc.addEventListener('click', () => { onlyUnc = !onlyUnc; unc.setAttribute('aria-pressed', String(onlyUnc)); search(); input.focus(); });
     const input = el('input', { class: 'ct-search', type: 'search', placeholder: 'Search papers by title, author or year', spellcheck: 'false', 'aria-label': 'Search papers to cite', autocomplete: 'off' });
     const list = el('ul', { class: 'ct-list', role: 'listbox', 'aria-multiselectable': 'true', 'aria-label': 'Papers' });
     const count = el('span', { class: 'ct-n' });
@@ -194,11 +235,24 @@
       const rows = hits.slice();
       for (const h of sel.values()) if (!rows.some((x) => x.id === h.id)) rows.unshift(h);
       list.replaceChildren();
-      if (!rows.length) list.append(el('li', { class: 'ct-empty', text: input.value.trim() ? 'No papers match.' : 'No papers in your library yet.' }));
+      if (!rows.length) list.append(el('li', { class: 'ct-empty', text: onlyUnc ? (input.value.trim() ? 'No unconfirmed paper matches.' : 'Every paper’s details are confirmed by a registry or come from Zotero.') : input.value.trim() ? 'No papers match.' : 'No papers in your library yet.' }));
       rows.forEach((h, i) => {
         const cb = el('input', { type: 'checkbox', tabindex: '-1', 'aria-hidden': 'true' }); cb.checked = sel.has(h.id);
-        const li = el('li', { role: 'option', 'aria-selected': sel.has(h.id) ? 'true' : 'false', class: (i === idx ? 'on ' : '') + (sel.has(h.id) ? 'sel' : ''), 'data-id': h.id },
-          cb, el('div', null, el('div', { class: 'ct-t', text: h.title }), el('div', { class: 'ct-s' }, sub(h), h.citekey ? ' · ' : '', h.citekey ? el('span', { class: 'ct-k', text: h.citekey }) : '')));
+        const mark = badge(h.meta);
+        const li = el('li', { role: 'option', 'aria-selected': sel.has(h.id) ? 'true' : 'false', class: (i === idx ? 'on ' : '') + (sel.has(h.id) ? 'sel' : ''), 'data-id': h.id, 'data-meta': h.meta ? h.meta.state : null },
+          cb, el('div', null, el('div', { class: 'ct-t', text: h.title }), el('div', { class: 'ct-s' }, sub(h), h.citekey ? ' · ' : '', h.citekey ? el('span', { class: 'ct-k', text: h.citekey }) : '', mark ? ' · ' : '', mark)));
+        if (h.meta && h.meta.lookup) {
+          const look = el('button', { class: 'btn btn-sm ct-look', type: 'button', text: 'Look up', title: 'Look this paper up by its DOI, arXiv id or title (Crossref, arXiv, PubMed…) and confirm its details. Fields you edited are kept.' });
+          look.addEventListener('click', async (e) => {
+            e.stopPropagation();
+            look.disabled = true; look.textContent = 'Looking up';
+            try { await lookUp(h.id, h.title); } catch (er) { toast(er.message, 'error'); }
+            uncCount(); await search();
+            // a selected paper stays in the list whatever the search: show its details as they are now
+            if (sel.has(h.id)) { try { const r = await api('/api/cite/search?' + new URLSearchParams({ q: h.title, limit: '50' })); const now = r.find((x) => x.id === h.id); if (now) { sel.set(h.id, now); draw(); preview(); } } catch { /* the list keeps what it had */ } }
+          });
+          li.append(look);
+        }
         li.addEventListener('click', () => { idx = i; toggle(h); });
         list.append(li);
       });
@@ -220,7 +274,7 @@
     async function runSearch() {
       const my = ++seq;
       try {
-        const r = await api('/api/cite/search?' + new URLSearchParams({ q: input.value.trim(), limit: '30' }));
+        const r = await api('/api/cite/search?' + new URLSearchParams(onlyUnc ? { q: input.value.trim(), limit: '200', unconfirmed: '1' } : { q: input.value.trim(), limit: '30' }));
         if (my !== seq) return;
         hits = r; idx = 0; draw();
       } catch (e) { if (my === seq) list.replaceChildren(el('li', { class: 'ct-empty', text: `Search failed. ${e.message}` })); }
@@ -246,7 +300,7 @@
     window.addEventListener('keydown', onKey, true);
     const card = el('div', { class: 'modal-card ct-card', role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': 'ct-title' },
       el('div', { class: 'modal-title', id: 'ct-title', text: 'Cite' }),
-      input, list,
+      el('div', { class: 'ct-find' }, input, unc), list,
       el('div', { class: 'ct-bar' }, count, styleSel),
       prev,
       el('div', { class: 'ct-bar' }, el('span', { class: 'ct-n', text: 'Enter selects · ⌘/Ctrl+Enter copies' }), bLatex, bTex, bCit, bBib,
@@ -257,7 +311,7 @@
     document.body.appendChild(wrap);
     obs.observe(document.body, { childList: true });
     pickerEl = wrap;
-    draw(); preview(); search();
+    draw(); preview(); search(); uncCount();
     input.focus();
   }
 

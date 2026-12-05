@@ -832,7 +832,8 @@ Cite menu, topic tools, Library settings › Citations) and `extension/cite.js` 
 - `POST /api/cite/keys` body `{ids?|topic?|note?}` → `{"keys": {id: key}, "ids", "latex": "\\cite{a,b}", "pandoc":
   "[@a; @b]"}` (keys are saved). `PUT /api/cite/keys/{id}` body `{"citekey"}` → `{"id","citekey"}`; keys match
   `[A-Za-z0-9_:.+/-]{1,100}` (400); 409 when another note already owns it.
-- `GET /api/cite/search?q=&limit=` → papers only `[{"id","title","year","authors" (≤3),"more_authors","venue","citekey"}]`
+- `GET /api/cite/search?q=&limit=&unconfirmed=` → papers only `[{"id","title","year","authors" (≤3),"more_authors","venue","citekey","meta"}]`. `meta` says where the details came from (app/provenance.py, read from `meta_source`, `meta_checked` and the fields you edited): `{"state": verified | zotero | page | pdf | unconfirmed, "label", "source", "source_name", "checked", "edited", "tip", "lookup"}`. `unconfirmed=1` lists only the papers no registry confirmed (page, pdf, unconfirmed), by title, up to 200. Exports and formatted bibliographies carry none of this.
+- `GET /api/cite/provenance` → `{"verified","zotero","page","pdf","unconfirmed","papers","unconfirmed_total"}`: how many papers are in each state
   (the library's full-text search, recent papers for an empty q; `citekey` is the key it has or would get).
 - `GET /api/cite/settings` → `{"style", "copy": "formatted"|"citekey"}`; `PUT` the same (partial; 400 unknown style or
   copy). Stored in `<data dir>/settings.json` (`cite_style`, `cite_copy`).

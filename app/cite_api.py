@@ -7,7 +7,11 @@ auto-updating .bib files. server.py calls install(app, ...) once. See API.md "Ci
     POST   /api/cite/format {ids|topic|note, style?, mode, format}   citation or bibliography (html/text)
     POST   /api/cite/keys {ids|topic|note}      citation keys (saved to the notes) and "\\cite{...}"
     PUT    /api/cite/keys/{id} {citekey}        set a note's key by hand
-    GET    /api/cite/search?q=                  papers to cite (title, authors, year, key)
+    GET    /api/cite/search?q=&unconfirmed=     papers to cite (title, authors, year, key, and `meta`: where the
+                                                details came from, app/provenance.py); unconfirmed=1: only those no
+                                                registry confirmed
+    GET    /api/cite/provenance                 how many papers are verified, from Zotero, from the page, from the
+                                                PDF, unconfirmed
     GET/PUT /api/cite/settings                  {style, copy}
     GET    /api/cite/auto-exports               auto-updating .bib files (+ status)
     POST   /api/cite/auto-exports {scope, flavor, path}     DELETE /api/cite/auto-exports/{id}
@@ -30,7 +34,7 @@ from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import Response
 from pydantic import BaseModel
 
-from . import bibexport, cite, fsio, paths
+from . import bibexport, cite, fsio, paths, provenance
 
 router = APIRouter()
 ctx = SimpleNamespace(store=None, vault=None, note_refs=None, exporter=None)
@@ -274,13 +278,16 @@ def api_set_key(nid: str, body: KeyIn):
 
 
 @router.get("/api/cite/search")
-def api_cite_search(q: str = "", limit: int = 20):
-    limit = max(1, min(limit, 50))
+def api_cite_search(q: str = "", limit: int = 20, unconfirmed: bool = False):
+    limit = max(1, min(limit, 200 if unconfirmed else 50))
     store = ctx.store
     hits = None
-    if store._meta_ok():  # the library's full-text search (the same as /api/search)
-        hits = store.meta.search(q, limit * 3, False) if q.strip() else store.meta.recent(limit * 3, False)
     by_id = _notes_by_id()
+    if unconfirmed and not q.strip():  # every paper no registry confirmed, by title (not only the recent ones)
+        hits = sorted((n for n in by_id.values() if n["type"] == "paper"), key=lambda n: (n.get("title") or "").lower())
+    elif store._meta_ok():  # the library's full-text search (the same as /api/search)
+        want = len(by_id) if unconfirmed else limit * 3
+        hits = store.meta.search(q, want, False) if q.strip() else store.meta.recent(want, False)
     if hits is None:
         ql = q.strip().lower()
         hits = [n for n in by_id.values() if n["type"] == "paper" and (not ql or ql in n["title"].lower()
@@ -292,15 +299,23 @@ def api_cite_search(q: str = "", limit: int = 20):
         n = by_id.get(h["id"])
         if n is None or n["type"] != "paper":
             continue
+        meta = provenance.of(n)
+        if unconfirmed and not meta["lookup"]:
+            continue
         item = cite.csl_for(n)
         out.append({"id": n["id"], "title": n["title"], "year": cite.year_of(item) or n.get("year"),
                     "authors": [cite.name_text(a) for a in (item.get("author") or [])[:3]],
                     "more_authors": max(0, len(item.get("author") or []) - 3),
                     "venue": item.get("container-title-short") or item.get("container-title") or "",
-                    "citekey": keys.get(n["id"], ("", False))[0]})
+                    "citekey": keys.get(n["id"], ("", False))[0], "meta": meta})
         if len(out) >= limit:
             break
     return out
+
+
+@router.get("/api/cite/provenance")
+def api_cite_provenance():
+    return provenance.counts(ctx.store.all())
 
 
 @router.get("/api/cite/settings")
