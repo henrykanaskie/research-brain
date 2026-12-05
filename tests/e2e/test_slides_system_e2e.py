@@ -171,7 +171,7 @@ def test_the_preview_is_drawn_in_the_apps_own_fonts_and_nothing_leaves_this_comp
     for fam, bold in (("Source Sans 3", False), ("Source Sans 3", True), ("Source Serif 4", False), ("Source Code Pro", False)):
         text = "Discharge current oscillates at 10 to 30 kHz"
         w = page.evaluate("""([fam, bold, text]) => { const s = document.createElement('span');
-          s.style.cssText = `position:absolute;visibility:hidden;white-space:nowrap;font:${bold ? 700 : 400} 100px "${fam}";font-kerning:none;font-variant-ligatures:none`;
+          s.style.cssText = `position:absolute;visibility:hidden;white-space:nowrap;font:${bold ? 700 : 400} 100px "${fam}";font-kerning:none;font-variant-ligatures:none;text-rendering:geometricPrecision`;
           s.textContent = text; document.body.append(s); const w = s.getBoundingClientRect().width; s.remove(); return w; }""", [fam, bold, text])
         assert w == pytest.approx(Fo.measurer(fam, bold)(text, 100), abs=1.0), (page.engine, fam, bold)
     # a symbol the text font lacks is drawn in the app's symbols font, not one of the computer's
