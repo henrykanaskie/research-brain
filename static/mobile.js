@@ -111,6 +111,7 @@
       for (const el of [libView, addView, peek]) if (el) el.hidden = true;
       M.sel = null;
     }
+    syncMap();
     setTimeout(() => { const fg = rb.fg; const g = $('#graph'); if (fg && g) fg.width(g.clientWidth).height(g.clientHeight); }, 50);
   }
 
@@ -130,6 +131,7 @@
       if (on) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current');
     }
     viewTitle.textContent = ({ library: 'Library', graph: 'Graph', add: 'Add', review: 'Review', ask: 'Ask your library' })[t];
+    syncMap();
     if (t === 'library') renderLibrary();
     if (t === 'graph') setTimeout(() => { const fg = rb.fg; if (fg && user) fg.zoomToFit(0, 40); }, 60);
     if (t === 'review') { M.prevTab = M.tab; if (CMD) CMD.run('library.review'); }
@@ -151,7 +153,19 @@
   }).observe(body, { attributes: true, attributeFilter: ['class'] });
   new MutationObserver(() => { if (M.on && body.dataset.mtab !== 'ask' && !$('#chat').hidden) markTab('ask'); })
     .observe($('#chat'), { attributes: true, attributeFilter: ['hidden'] });
-  function markTab(t) { M.prevTab = M.tab; body.dataset.mtab = t; for (const b of $$('.m-tab', tabbar)) b.classList.toggle('on', b.dataset.tab === t); libView.hidden = true; addView.hidden = true; peek.hidden = true; }
+  // The map under the Library and Add screens is covered by them, so it is not redrawn there. With thousands of
+  // dots a redraw takes several frames' time, and each letter typed in the list's search (which also marks the
+  // matches on the map) and each scroll of the list waited for one. It draws again on the Graph, Review and Ask tabs
+  // and in a wide window.
+  function syncMap() {
+    const fg = rb.fg;
+    if (!fg || !fg.pauseAnimation) return;
+    const covered = M.on && (body.dataset.mtab === 'library' || body.dataset.mtab === 'add');
+    if (covered === !!M.mapPaused) return;
+    M.mapPaused = covered;
+    if (covered) fg.pauseAnimation(); else { fg.resumeAnimation(); if (rb.kick) rb.kick(300); }
+  }
+  function markTab(t) { M.prevTab = M.tab; body.dataset.mtab = t; syncMap(); for (const b of $$('.m-tab', tabbar)) b.classList.toggle('on', b.dataset.tab === t); libView.hidden = true; addView.hidden = true; peek.hidden = true; }
 
   // ====================================================================== drag a sheet down to close it
   function sheetDrag(sheet, handle, close) {
@@ -670,6 +684,7 @@
   // keep the list fresh when the graph reloads (new notes, status changes elsewhere)
   let relist = null;
   setInterval(() => {
+    syncMap();  // (the map may have been made after the tab was chosen)
     if (!M.on || body.dataset.mtab !== 'library' || !libList) return;
     const sig = S.nodes.size + ':' + [...S.nodes.values()].reduce((a, n) => a + (n.status || '').length, 0);
     if (sig !== relist) { relist = sig; renderLibrary(); }

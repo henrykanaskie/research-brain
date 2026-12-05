@@ -8932,7 +8932,14 @@
 
   // search
   const searchInput = $('#search-input');
-  searchInput.addEventListener('input', () => { S.search = searchInput.value; updateSearch(); });
+  // a map of thousands of dots takes several frames' time to redraw, and every letter waited for it: there the
+  // matches are marked once typing pauses (Enter still searches at once)
+  let searchT = 0;
+  searchInput.addEventListener('input', () => {
+    S.search = searchInput.value;
+    clearTimeout(searchT);
+    if (S.nodes.size > 3000) searchT = setTimeout(() => updateSearch(), 150); else updateSearch();
+  });
   searchInput.addEventListener('keydown', (e) => {
     if (e.key === 'Enter') {
       e.preventDefault();
