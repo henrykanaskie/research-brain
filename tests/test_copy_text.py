@@ -81,7 +81,15 @@ def test_slide_text_and_speaker_notes_read_as_unicode_in_the_pptx():
     raw, _ = S.export(o, "", {}, None)
     prs = Presentation(io.BytesIO(raw))
     notes = " ".join(s.notes_slide.notes_text_frame.text for s in prs.slides if s.has_notes_slide)
+    # a shape with a real equation is written twice: PowerPoint's own maths for readers that know it, and a copy in plain
+    # characters (the fallback) for every other reader. python-pptx sees neither, so the copy is read from the XML.
+    mc = "{http://schemas.openxmlformats.org/markup-compatibility/2006}"
+    a = "{http://schemas.openxmlformats.org/drawingml/2006/main}"
     texts = " ".join(sh.text_frame.text for s in prs.slides for sh in s.shapes if sh.has_text_frame)
+    texts += " " + " ".join("".join(t.text or "" for t in p.iter(a + "t")) for s in prs.slides
+                            for fb in s.element.iter(mc + "Fallback") for p in fb.iter(a + "p"))
+    maths = sum(1 for s in prs.slides for _ in s.element.iter("{http://schemas.openxmlformats.org/officeDocument/2006/math}oMath"))
+    assert maths >= 2
     assert "σⱼ ≈ 10⁻¹⁷" in notes and "E₀ = 20" in notes
     assert "Nⱼ/N₀" in texts and "dσⱼ/dΩ" in texts
     assert "$" not in notes + texts and "\\" not in notes + texts

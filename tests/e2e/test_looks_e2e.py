@@ -6,6 +6,7 @@ within the look; Settings > Creations shows the choice."""
 from __future__ import annotations
 
 import json
+import re
 
 import pytest
 
@@ -164,12 +165,14 @@ def test_slides_pick_a_theme_within_the_look(ctx, server):
     page = _open(ctx, server, "paper")
     page.evaluate("(c) => { window.__rb.S.chat = [{ role: 'user', content: 'Slides' }, { role: 'assistant', content: c }]; window.__rb.renderChat(); }",
                   "```slides\n" + json.dumps(SLIDES) + "\n```")
-    label = page.locator("#chat-log .md-visual-slides").get_by_text("Look:", exact=False).first
+    # the look button names the theme ("Look: " in front of it is hidden when the toolbar is narrow)
+    label = page.locator("#chat-log .md-visual-slides .sl-look").first
     expect(label).to_contain_text("Nature", timeout=30000)
+    expect(label).to_have_attribute("aria-label", re.compile(r"^Look of these slides: Nature"))
     page.evaluate("window.RBLooks.setDefault('expressive')")
-    expect(page.locator("#chat-log .md-visual-slides").get_by_text("Look:", exact=False).first).to_contain_text("Gradient", timeout=30000)
+    expect(label).to_contain_text("Gradient", timeout=30000)
     page.evaluate("window.RBLooks.setDefault('presentation')")
-    expect(page.locator("#chat-log .md-visual-slides").get_by_text("Look:", exact=False).first).to_contain_text("Lab", timeout=30000)
+    expect(label).to_contain_text("Lab", timeout=30000)
 
 
 def test_settings_creations_shows_and_sets_the_default(ctx, server):
