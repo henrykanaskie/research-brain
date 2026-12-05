@@ -433,7 +433,8 @@ SLIDES_RICH = (
     'earlier in your answer, or "Fig. 3 in [[note-id]]" for a paper\'s figure; caption; up to 3 bullets). A figure slide is figure first: with no bullets the figure fills '
     'the slide, with one bullet or a "takeaway" sentence it stands beside the figure, and a full-sentence title '
     'makes the figure its evidence; "figure_layout": "full" | "takeaway" | "assertion" | "callouts" picks one; "image" '
-    '(a figure across the whole slide); "quote" (quote, by); "closing" (title, subtitle). Cite sources with "cite": '
+    '(a figure across the whole slide); "quote" (quote, by); "closing" (title, subtitle). Slide text may use LaTeX: '
+    '$...$ inside a line, and $$...$$ as a point of its own for a displayed equation. Cite sources with "cite": '
     '"[[note-id]] p. 3". Draw the charts or diagrams the talk needs before the slides block and refer to them by '
     "number (charts for the numbers; at most one diagram, unless the user asks for more). The app adds an agenda, "
     "references and a closing slide when a deck needs them.")
