@@ -3,8 +3,8 @@
  *
  * Loaded after app.js. Registers commands (General / Library groups); adds "Library settings" to the
  * View menu and a small profile label next to the brand when the profile isn't "default".
- * Endpoints: /api/library, /api/profiles(/switch), /api/settings, /api/ui-state, /api/vault/export,
- * /api/vault/import, /api/library/move-legacy, /api/agents, /api/agents/active (see API.md).
+ * Endpoints: /api/library, /api/profiles(/switch), /api/settings, /api/ui-state, /api/vault/export(/plan),
+ * /api/vault/passphrase, /api/vault/import, /api/library/move-legacy, /api/agents, /api/agents/active (see API.md).
  */
 (() => {
   'use strict';
@@ -34,6 +34,14 @@
   .ls-h { font: 600 12px/1.4 var(--sans); color: var(--ink); letter-spacing: .01em; margin-bottom: 6px; }
   .ls-p { font: 12.5px/1.55 var(--sans); color: var(--ink-2); margin: 4px 0 8px; }
   .ls-p.ls-warn { color: var(--red); }
+  .vx-card { width: min(480px, 100%); }
+  .vx-card .modal-text { margin: 0 0 8px; }
+  .vx-field { display: block; margin-top: 10px; font: 12.5px/1.4 var(--sans); color: var(--ink-2); }
+  .vx-field input { display: block; box-sizing: border-box; width: 100%; height: 32px; margin-top: 4px; padding: 0 10px;
+    font: 13px/1.45 var(--sans); color: var(--ink); background: var(--sheet); border: 1px solid var(--rule); border-radius: var(--r); }
+  .vx-field input:focus { outline: none; border-color: var(--ink-2); box-shadow: 0 0 0 3px color-mix(in srgb, var(--ink) 7%, transparent); }
+  .vx-note { font: 12.5px/1.5 var(--sans); color: var(--ink-2); margin: 10px 0 0; }
+  .vx-err { font: 12.5px/1.5 var(--sans); color: var(--red); margin: 8px 0 0; min-height: 1.5em; }
   .ls-linked-row { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; padding: 8px 0; border-top: 1px solid var(--rule); flex-wrap: wrap; }
   #ls-linked { margin-top: 16px; }
   .ls-p.ls-hint { color: var(--ink-3); margin-top: -4px; }
@@ -300,13 +308,13 @@
 
     // Export / import
     const withPdfs = el('input', { type: 'checkbox' }); withPdfs.checked = true;
-    const exp = el('button', { class: 'btn', type: 'button', text: 'Export library (.zip)' });
+    const exp = el('button', { class: 'btn', type: 'button', text: 'Export library…' });
     exp.addEventListener('click', () => exportZip(withPdfs.checked));
-    const imp = el('button', { class: 'btn', type: 'button', text: 'Import a library zip…' });
+    const imp = el('button', { class: 'btn', type: 'button', text: 'Import a library file…' });
     imp.addEventListener('click', () => importZip(say));
     const ioSec = el('section', { class: 'ls-sec' },
       el('div', { class: 'ls-h', text: 'Export and moving computers' }),
-      el('p', { class: 'ls-p', text: 'The zip holds your notes, PDFs, review history, memory and regions. Import it on another computer; it becomes a new profile, so nothing is overwritten. It holds the whole library, so private notes are in it too: keep it as private as the library. For a copy that is kept up to date by itself, see Backup above.' }),
+      el('p', { class: 'ls-p', text: 'The export is one file with your notes, PDFs, review history, chats, memory and regions. Import it on another computer; it becomes a new profile, so nothing is overwritten. It holds the whole library, so private notes are in it too. Before it is made you are told what is in it, and you can set a passphrase to encrypt it. For a copy that is kept up to date by itself, see Backup above.' }),
       el('label', { class: 'ls-check' }, withPdfs, el('span', { text: 'Include PDFs' })),
       el('div', { class: 'ls-row' }, exp, imp));
 
@@ -898,13 +906,83 @@
     list.append(el('li', null, el('div', { class: 'ls-row' }, again)));
   }
 
-  /** Export: first how big it will be and whether there's room (sizes only, so nothing in OneDrive downloads),
-   *  and a choice about PDFs that are online only, then the download. */
+  /** A small dialog above everything else, built like the app's own confirm dialog (same card, same buttons).
+   *  `body`: nodes under the title. `onOk()` returns the value to resolve with, or undefined to stay open (it
+   *  shows why itself). Enter confirms, Esc and a click outside cancel (null). */
+  function askDialog({ title, body, okLabel, onOk, focus }) {
+    return new Promise((resolve) => {
+      const ok = el('button', { class: 'btn btn-primary', type: 'button', text: okLabel });
+      const cancel = el('button', { class: 'btn', type: 'button', text: 'Cancel' });
+      const card = el('div', { class: 'modal-card vx-card', role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': 'vx-title' },
+        el('div', { class: 'modal-title', id: 'vx-title', text: title }), ...body, el('div', { class: 'modal-actions' }, cancel, ok));
+      const wrap = el('div', { class: 'modal', id: 'vault-dialog' }, card);
+      const prev = document.activeElement;
+      const done = (v) => {
+        document.removeEventListener('keydown', key, true);
+        wrap.remove();
+        if (prev && prev.focus && prev.isConnected) prev.focus();
+        resolve(v);
+      };
+      const confirm = () => { const v = onOk(); if (v !== undefined) done(v); };
+      // capture: this dialog is on top, so Esc closes it alone (not Library settings underneath)
+      function key(e) {
+        if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); done(null); }
+        else if (e.key === 'Enter' && !e.isComposing && e.target !== cancel) { e.preventDefault(); e.stopPropagation(); confirm(); }
+      }
+      document.addEventListener('keydown', key, true);
+      ok.addEventListener('click', confirm);
+      cancel.addEventListener('click', () => done(null));
+      wrap.addEventListener('mousedown', (e) => { if (e.target === wrap) done(null); });
+      document.body.appendChild(wrap);
+      setTimeout(() => (focus || cancel).focus(), 0);
+    });
+  }
+  const passField = (label, auto) => {
+    const input = el('input', { type: 'password', autocomplete: auto, spellcheck: 'false', autocapitalize: 'off' });
+    return { input, row: el('label', { class: 'vx-field' }, el('span', { text: label }), input) };
+  };
+
+  /** What the file will hold and who can read it (the server's words: GET /api/vault/export/plan "warning"),
+   *  and an optional passphrase, typed twice. Resolves { passphrase } ('' = no encryption) or null (cancelled). */
+  function exportDialog(w) {
+    const one = passField('Passphrase (optional)', 'new-password');
+    const two = passField('Type it again', 'new-password');
+    const note = el('p', { class: 'vx-note', id: 'vx-note' });
+    const err = el('p', { class: 'vx-err', id: 'vx-err', role: 'alert' });
+    const fresh = () => { note.textContent = one.input.value ? w.passphrase : w.no_passphrase; err.textContent = ''; };
+    one.input.addEventListener('input', fresh);
+    two.input.addEventListener('input', () => { err.textContent = ''; });
+    fresh();
+    const text = [w.contains, w.pdfs, w.not_included, w.readable].filter(Boolean)
+      .map((t) => el('p', { class: 'modal-text', text: t }));
+    return askDialog({
+      title: w.title, okLabel: 'Export', focus: one.input, body: [...text, one.row, two.row, note, err],
+      onOk() {
+        if (one.input.value !== two.input.value) {
+          err.textContent = one.input.value ? 'The two passphrases are different. Type the same one twice.' : 'Type the passphrase in the first box too, or empty both.';
+          (one.input.value ? two.input : one.input).focus();
+          return undefined;
+        }
+        return { passphrase: one.input.value };
+      },
+    });
+  }
+
+  /** The passphrase never goes in an address: it is sent once as JSON, the server holds it in memory for two
+   *  minutes under an id that works once, and the download or the import names that id. */
+  const holdPassphrase = async (passphrase) => (await api('/api/vault/passphrase', json('POST', { passphrase }))).id;
+
+  /** Export: first what the file holds and an optional passphrase, then how big it will be and whether there's
+   *  room (sizes only, so nothing in OneDrive downloads), and a choice about PDFs that are online only, then the
+   *  download. */
   async function exportZip(pdfs) {
     const mb = (b) => (b >= 1e9 ? (b / 1e9).toFixed(1) + ' GB' : Math.max(1, Math.round(b / 1e6)) + ' MB');
-    let online = false;
+    let online = false, passphrase = '';
     try {
       let p = await api(`/api/vault/export/plan?pdfs=${pdfs}&online=false`);
+      const choice = await exportDialog(p.warning);
+      if (!choice) return;
+      passphrase = choice.passphrase;
       const R = rb() || {};
       if (p.online && R.confirmDialog) {
         const c = await R.confirmDialog(`${p.online} PDF${p.online === 1 ? ' is' : 's are'} online only`,
@@ -917,26 +995,67 @@
         toast(`Not enough space for the library zip: it needs about ${p.need_text} (the zip, then your downloaded copy), and ${p.free_text} is free.${pdfs ? ' Try exporting without the PDFs.' : ''}`, 'error', { ms: 12000 });
         return;
       }
+      let href = `/api/vault/export?pdfs=${pdfs ? 'true' : 'false'}&online=${online}`;
+      if (passphrase) href += `&pass_id=${encodeURIComponent(await holdPassphrase(passphrase))}`;
+      const a = el('a', { href, download: '' });
+      document.body.appendChild(a); a.click(); a.remove();
     } catch (e) { toast(e.message, 'error'); return; }
-    const a = el('a', { href: `/api/vault/export?pdfs=${pdfs ? 'true' : 'false'}&online=${online}`, download: '' });
-    document.body.appendChild(a); a.click(); a.remove();
-    toast('Preparing your library zip. Your browser will download it in a moment.');
+    toast(passphrase ? 'Preparing your encrypted library file. Your browser will download it in a moment.'
+      : 'Preparing your library zip. Your browser will download it in a moment.');
+  }
+
+  const ENC_MAGIC = [0x52, 0x42, 0x56, 0x41, 0x55, 0x4c, 0x54, 0x00];  // "RBVAULT\0": an encrypted export (app/vaultcrypt.py)
+  async function isEncrypted(file) {
+    try {
+      const head = new Uint8Array(await file.slice(0, ENC_MAGIC.length).arrayBuffer());
+      return head.length === ENC_MAGIC.length && ENC_MAGIC.every((b, i) => head[i] === b);
+    } catch { return false; }
+  }
+
+  /** Asks for the passphrase of an encrypted export; `why` is what went wrong with the last try. */
+  function importPassDialog(fileName, why) {
+    const one = passField('Passphrase', 'off');
+    const err = el('p', { class: 'vx-err', id: 'vx-err', role: 'alert', text: why || '' });
+    one.input.addEventListener('input', () => { err.textContent = ''; });
+    return askDialog({
+      title: 'This export is protected', okLabel: 'Import', focus: one.input,
+      body: [el('p', { class: 'modal-text', text: `“${fileName}” was encrypted with a passphrase when it was exported. Type that passphrase to import it.` }), one.row, err],
+      onOk() {
+        if (!one.input.value) { err.textContent = 'Type the passphrase.'; one.input.focus(); return undefined; }
+        return one.input.value;
+      },
+    });
   }
 
   function importZip(say = (t, err) => toast(t, err ? 'error' : 'info')) {
-    const input = el('input', { type: 'file', accept: '.zip,application/zip' });
+    const input = el('input', { type: 'file', accept: '.zip,.rbvault,application/zip' });
     input.addEventListener('change', async () => {
       const f = input.files && input.files[0];
       if (!f) return;
-      const suggested = (f.name.replace(/\.zip$/i, '').toLowerCase().replace(/[^a-z0-9_-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40)) || 'imported';
+      const suggested = (f.name.replace(/\.(zip|rbvault)$/i, '').toLowerCase().replace(/[^a-z0-9_-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40)) || 'imported';
       const name = (window.prompt('Name for the imported library (a new profile):', suggested) || '').trim().toLowerCase();
       if (!name) return;
-      say(`Importing ${f.name}…`);
-      try {
-        const r = await api(`/api/vault/import?profile=${encodeURIComponent(name)}`, { method: 'POST', headers: { 'Content-Type': 'application/zip' }, body: f });
-        say(`Imported ${r.notes} ${r.notes === 1 ? 'note' : 'notes'} into profile “${name}”. Switch to it under Profiles.`);
-        if (open) openSettings('profiles');
-      } catch (e) { say(`Import failed. ${e.message}`, true); }
+      const encrypted = await isEncrypted(f);
+      let why = '';
+      for (;;) {  // an encrypted export: ask again after a wrong passphrase, until it opens or you cancel
+        let url = `/api/vault/import?profile=${encodeURIComponent(name)}`;
+        try {
+          if (encrypted) {
+            const passphrase = await importPassDialog(f.name, why);
+            if (passphrase == null) { say('Import cancelled. Nothing was imported.'); return; }
+            url += `&pass_id=${encodeURIComponent(await holdPassphrase(passphrase))}`;
+          }
+          say(`Importing ${f.name}…`);
+          const r = await api(url, { method: 'POST', headers: { 'Content-Type': 'application/zip' }, body: f });
+          say(`Imported ${r.notes} ${r.notes === 1 ? 'note' : 'notes'} into profile “${name}”. Switch to it under Profiles.`);
+          if (open) openSettings('profiles');
+          return;
+        } catch (e) {
+          say(`Import failed. ${e.message}`, true);
+          if (!encrypted || !/passphrase/i.test(e.message)) return;
+          why = `${e.message}. Nothing was imported.`;
+        }
+      }
     });
     input.click();
   }
@@ -1027,9 +1146,9 @@
     C.register({ id: 'library.switchProfile', title: 'Switch profile', group: 'Library',
       description: 'Open another library on this computer, or create one.',
       aliases: ['profile', 'library', 'account', 'user'], run: () => openSettings('profiles') });
-    C.register({ id: 'library.exportZip', title: 'Export library as a zip', group: 'Library',
+    C.register({ id: 'library.exportZip', title: 'Export library as a file', group: 'Library',
       description: 'Download your whole library (notes, PDFs, review history) to back it up or move computers.',
-      aliases: ['backup', 'download', 'move', 'archive'], run: () => exportZip(true) });
+      aliases: ['backup', 'download', 'move', 'archive', 'zip', 'encrypt', 'passphrase'], run: () => exportZip(true) });
     C.register({ id: 'library.importZip', title: 'Import a library zip', group: 'Library',
       description: 'Unpack an exported library into a new profile.',
       aliases: ['restore', 'upload', 'move', 'archive'], run: () => importZip() });

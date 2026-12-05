@@ -15,8 +15,11 @@ DOI/arXiv/title import. Endpoints (see API.md "Library, profiles and storage"):
                                            ?note=<id> attaches to that paper, ?keep_pdf=0 keeps only its text
     POST /api/import/linked                a "linked paper" from the extension: article URL + metadata + full text
     GET  /api/import/linked/prefs          {save_mode}: what the extension's primary "Save" button does
-    GET  /api/vault/export                 the whole library as a zip
-    POST /api/vault/import?profile=NAME    a library zip (application/zip) into a NEW profile
+    GET  /api/vault/export/plan            sizes, room, and the warning shown before an export
+    POST /api/vault/passphrase             hold a passphrase in memory for two minutes -> a one-time id
+    GET  /api/vault/export[?pass_id=ID]    the whole library as a zip, encrypted when a passphrase id is given
+    POST /api/vault/import?profile=NAME[&pass_id=ID]   a library zip or encrypted export (sent as
+                                           application/zip) into a NEW profile
 """
 from __future__ import annotations
 
@@ -39,7 +42,7 @@ from pydantic import BaseModel
 from starlette.background import BackgroundTask
 from starlette.requests import ClientDisconnect
 
-from . import __version__, acquire, looks, metadata, migrate, paths, profiles, scholar, vaultzip
+from . import __version__, acquire, looks, metadata, migrate, paths, profiles, scholar, vaultcrypt, vaultzip
 
 UPLOAD_MAX_MB = int(os.environ.get("RB_UPLOAD_MAX_MB", "150"))
 UI_STATE_MAX = 256 * 1024
@@ -317,7 +320,7 @@ def acquire_now(nid: str):
 
 
 # ---------------------------------------------------------------- PDF bytes from the browser extension
-async def _stream_to_temp(request: Request, max_bytes: int, suffix: str, magic: bytes | None) -> Path:
+async def _stream_to_temp(request: Request, max_bytes: int, suffix: str, magic: bytes | tuple | None) -> Path:
     tmpdir = Path(tempfile.mkdtemp(prefix="rb_upload_"))
     dest = tmpdir / f"upload{suffix}"
     size, head = 0, b""
@@ -339,8 +342,10 @@ async def _stream_to_temp(request: Request, max_bytes: int, suffix: str, magic: 
                 f.write(chunk)
         if size == 0:
             raise HTTPException(400, "The upload was empty")
-        if magic is not None and magic not in head:
-            raise HTTPException(415, "That file isn't a PDF")
+        magics = (magic,) if isinstance(magic, bytes) else (magic or ())
+        if magics and not any(m in head for m in magics):
+            raise HTTPException(415, "That file isn't a PDF" if suffix == ".pdf" else
+                                "That file isn't a library zip or an encrypted research brain export")
         return dest
     except BaseException:
         shutil.rmtree(tmpdir, ignore_errors=True)
@@ -740,28 +745,105 @@ def import_linked(body: LinkedIn):
 async def vault_export_plan(pdfs: bool = True, online: bool = False):
     """What an export would take (sizes only: nothing is opened or downloaded), and whether there's room for
     the zip and the downloaded copy of it. The app asks this first, then says what will happen."""
-    return await run_in_threadpool(vaultzip.plan_export, ctx.vault, pdfs, online, 2, Path(tempfile.gettempdir()))
+    plan = await run_in_threadpool(vaultzip.plan_export, ctx.vault, pdfs, online, 2, Path(tempfile.gettempdir()))
+    plan["warning"] = vaultzip.export_warning(pdfs)  # the one text the app shows before an export
+    return plan
+
+
+# A passphrase never travels in a URL (URLs end up in logs and histories) and a file download cannot carry a
+# body, so the page first POSTs it here as JSON. It is held in memory only, for PASS_TTL seconds, under a random
+# id that works once; the export or import request then names the id. Never written to disk or to a log.
+PASS_TTL = 120
+PASS_MAX = 32
+PASS_CHARS = 1024
+_pass: dict[str, tuple[str, float]] = {}
+_pass_lock = threading.Lock()
+PASS_GONE = "The passphrase step ran out of time. Please try again."
+
+
+def _pass_put(passphrase: str) -> str:
+    import secrets
+    import time
+    now = time.monotonic()
+    with _pass_lock:
+        for k in [k for k, (_p, end) in _pass.items() if end <= now]:
+            del _pass[k]
+        while len(_pass) >= PASS_MAX:
+            del _pass[next(iter(_pass))]  # the oldest
+        pid = secrets.token_urlsafe(24)
+        _pass[pid] = (passphrase, now + PASS_TTL)
+    return pid
+
+
+def _pass_take(pid: str) -> str | None:
+    """The passphrase held under this id, once; None when it is unknown, used or too old."""
+    import time
+    with _pass_lock:
+        got = _pass.pop(pid, None)
+    return got[0] if got and got[1] > time.monotonic() else None
+
+
+@router.post("/api/vault/passphrase", status_code=201)
+async def vault_passphrase(request: Request):
+    """{"passphrase"} -> {"id", "expires_in"}. The body is read by hand so a refused one is never echoed back.
+    This computer only, like the export and import it is for (app/pairing.py)."""
+    from . import pairing
+    if not pairing.is_local(request.scope, {k.lower(): v for k, v in request.headers.items()}):
+        raise HTTPException(403, "Available on your computer: this changes the computer, not your library.")
+    try:
+        body = await request.json()
+    except ValueError:
+        body = None
+    p = body.get("passphrase") if isinstance(body, dict) else None
+    if not isinstance(p, str) or not p:
+        raise HTTPException(400, "Type a passphrase")
+    if len(p) > PASS_CHARS:
+        raise HTTPException(400, f"The passphrase is longer than {PASS_CHARS} characters")
+    return {"id": _pass_put(p), "expires_in": PASS_TTL}
 
 
 @router.get("/api/vault/export")
-async def vault_export(pdfs: bool = True, online: bool = False):
+async def vault_export(pdfs: bool = True, online: bool = False, pass_id: str = ""):
     """The library as a zip. online=false (the default) leaves out PDFs that are online only (they stay safe in
-    the cloud), so exporting doesn't download them; there must be room for the zip and your downloaded copy."""
+    the cloud), so exporting doesn't download them; there must be room for the zip and your downloaded copy.
+    pass_id (from POST /api/vault/passphrase): the download is the zip encrypted with that passphrase
+    (app/vaultcrypt.py). An id that is unknown or too old is refused: never a plain zip instead."""
+    passphrase = None
+    if pass_id:
+        passphrase = _pass_take(pass_id)
+        if passphrase is None:
+            raise HTTPException(400, PASS_GONE)
     tmpdir = Path(tempfile.mkdtemp(prefix="rb_export_"))
-    name = f"research_brain-{ctx.resolved.profile or 'library'}-{dt.date.today().isoformat()}.zip"
+    stem = f"research_brain-{ctx.resolved.profile or 'library'}-{dt.date.today().isoformat()}"
+    name, media = stem + ".zip", "application/zip"
     dest = tmpdir / name
+
+    def work():
+        vaultzip.export_zip(ctx.vault, dest, pdfs, online, 2)
+        if passphrase is None:
+            return dest
+        sealed = tmpdir / (stem + vaultcrypt.EXT)
+        vaultcrypt.encrypt_file(dest, sealed, passphrase)
+        dest.unlink()  # the plain zip goes as soon as the encrypted copy is whole
+        return sealed
     try:
-        await run_in_threadpool(vaultzip.export_zip, ctx.vault, dest, pdfs, online, 2)
+        out = await run_in_threadpool(work)
     except Exception:
         shutil.rmtree(tmpdir, ignore_errors=True)
         raise
-    paths.log(f"exported {ctx.vault} to a zip download (pdfs={pdfs})")
-    return FileResponse(dest, media_type="application/zip", filename=name,
+    if passphrase is not None:
+        name, media = out.name, "application/octet-stream"
+    paths.log(f"exported {ctx.vault} to a zip download (pdfs={pdfs}, encrypted={'yes' if passphrase is not None else 'no'})")
+    return FileResponse(out, media_type=media, filename=name,
                         background=BackgroundTask(shutil.rmtree, tmpdir, True))
 
 
 @router.post("/api/vault/import", status_code=201)
-async def vault_import(request: Request, profile: str):
+async def vault_import(request: Request, profile: str, pass_id: str = ""):
+    """A library zip, or an encrypted export (app/vaultcrypt.py; still sent as application/zip, the type
+    app/security.py fixes for this path), into a new profile. An encrypted one needs pass_id (from POST
+    /api/vault/passphrase): it is decrypted into a temp file first, then imported like any zip, with every check
+    of app/vaultzip.py. A wrong passphrase leaves no profile and no temp file behind."""
     name = (profile or "").strip().lower()
     if not paths.valid_profile(name):
         raise HTTPException(400, "Profile names use lowercase letters, digits, - and _ (at most 40 characters)")
@@ -770,11 +852,24 @@ async def vault_import(request: Request, profile: str):
     ctype = (request.headers.get("content-type") or "").split(";")[0].strip().lower()
     if ctype not in ("application/zip", "application/x-zip-compressed"):
         raise HTTPException(415, "Send the zip with Content-Type: application/zip")
-    tmp = await _stream_to_temp(request, vaultzip.MAX_TOTAL, ".zip", b"PK")
+    passphrase = None
+    if pass_id:  # taken now: a large upload may take longer than the id lives
+        passphrase = _pass_take(pass_id)
+        if passphrase is None:
+            raise HTTPException(400, PASS_GONE)
+    tmp = await _stream_to_temp(request, vaultzip.MAX_TOTAL, ".zip", (b"PK", vaultcrypt.MAGIC))
     target = paths.user_data_dir() / "profiles" / name
+    if vaultcrypt.file_is_encrypted(tmp) and passphrase is None:
+        shutil.rmtree(tmp.parent, ignore_errors=True)
+        raise HTTPException(400, "This export is protected with a passphrase. Enter the passphrase to import it.")
 
     def work():
-        res = vaultzip.import_zip(tmp, target)
+        src = tmp
+        if vaultcrypt.file_is_encrypted(tmp):
+            src = tmp.with_name("plain.zip")
+            vaultcrypt.decrypt_file(tmp, src, passphrase)
+            tmp.unlink()
+        res = vaultzip.import_zip(src, target)
         try:
             migrate.run(target, log=lambda m: None)
         except migrate.SchemaError:
@@ -786,6 +881,8 @@ async def vault_import(request: Request, profile: str):
         res = await run_in_threadpool(work)
     except vaultzip.ZipImportError as e:
         raise HTTPException(e.status, str(e))
+    except vaultcrypt.VaultCryptError as e:
+        raise HTTPException(400, str(e))
     except migrate.SchemaError as e:
         raise HTTPException(409, str(e))
     finally:

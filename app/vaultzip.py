@@ -6,6 +6,11 @@ plus research_brain-export.json (app version, schema, counts). Derived or dispos
 (.index/, .trash/, exports/, backups/, .git/) are left out; the app rebuilds .index/ on start.
 This is a full backup: private notes (app/privacy.py) are included, and so are state/privacy.json and the AI
 audit log (state/ai_log.jsonl). Only reading-list exports (app/export.py) leave private notes out.
+What is never in it: the per-user data folder's own files (settings.json with the paper-database keys and the
+paired phones' token hashes, the local access token, the logs). They are outside every library, and _private_files
+keeps them out even when a papers folder was pointed at that folder. export_warning() is the one text that says
+all this to the person before an export (the app and the command line both show it). With a passphrase the zip
+is encrypted (app/vaultcrypt.py); the import decrypts it to a temp file first and then imports the zip as usual.
 
 Import: only into a NEW, EMPTY vault (a new profile), never on top of an existing library, so nothing can
 be overwritten. Every entry is checked before anything is written:
@@ -27,7 +32,7 @@ import stat
 import zipfile
 from pathlib import Path, PurePosixPath
 
-from . import __version__
+from . import __version__, vaultcrypt
 from .layout import DOC_DIRS, PDFS_DIR, TYPE_DIRS
 
 MANIFEST = "research_brain-export.json"
@@ -58,11 +63,47 @@ def _now() -> str:
 
 
 # ---------------------------------------------------------------- export
+# the per-user data folder's own files (app/paths.py, app/apikeys.py, app/pairing.py): keys, token hashes, the
+# local access token, logs. Never part of a library, so never part of an export.
+DATA_FILES = ("settings.json", "local-token", "storage.log", "app.log")
+
+
+def _private_files() -> set[str]:
+    from . import paths
+    try:
+        d = paths.user_data_dir().resolve()
+    except OSError:
+        return set()
+    return {os.path.normcase(str(d / n)) for n in DATA_FILES}
+
+
+def export_warning(include_pdfs: bool = True) -> dict:
+    """What a person is told before an export, in one place (the app shows it from GET /api/vault/export/plan,
+    the command line prints it). Every sentence here is checked by tests/test_vault_export_crypt.py."""
+    contains = ("your papers, notes, questions and highlights, including the ones marked private; "
+                + ("your PDFs; " if include_pdfs else "")
+                + "the text read from your papers; photos and images in notes; your regions; your chats with the "
+                "AI and its memory; review history and cards; and the record of what was sent to the AI.")
+    return {
+        "title": "Export the whole library",
+        "contains": "In the file: " + contains,
+        "pdfs": "" if include_pdfs else "Your PDFs are left out.",
+        "readable": "Anyone who gets this file can read all of it, unless you set a passphrase.",
+        "not_included": "Not in the file: your keys for the paper databases, the phones you paired, and this "
+                        "computer's access token. They stay on this computer.",
+        "passphrase": "A passphrase encrypts the file. It cannot be recovered if you forget it: without it the "
+                      "file cannot be opened.",
+        "no_passphrase": "No passphrase: the file can be read by anyone who has it.",
+        "encrypted_ext": vaultcrypt.EXT,
+    }
+
+
 def iter_files(vault: Path, include_pdfs: bool = True):
     from . import paths
     from .papers import REMOVED, folder_for
     vault = Path(vault)
     docs = paths.documents_dir(vault)
+    private = _private_files()
     for top in EXPORT_DIRS:
         if top == PDFS_DIR and not include_pdfs:
             continue
@@ -77,7 +118,11 @@ def iter_files(vault: Path, include_pdfs: bool = True):
                 p = Path(root) / f
                 if p.is_symlink() or f.endswith(".tmp") or f.startswith("."):
                     continue
-                if top == "state" and f in LOCAL_STATE:
+                # state/library.json itself, not a file that shares the name further in: the chat about the
+                # whole library is state/chats/library.json, and it belongs in the export
+                if top == "state" and f in LOCAL_STATE and Path(root) == base:
+                    continue
+                if f in DATA_FILES and os.path.normcase(str(p.resolve())) in private:
                     continue
                 yield p, f"{top}/{p.relative_to(base).as_posix()}"
 

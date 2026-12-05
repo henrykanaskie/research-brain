@@ -203,7 +203,8 @@ same-origin GET requests with a relative image URL; exported reading-list sites 
   text comes from the page the user is looking at, read in their own browser session; their credentials never
   reach research_brain.
 - **Vault zip import** (app/vaultzip.py) refuses absolute paths, `..`, symlinks and zip bombs (entry
-  count, sizes and compression ratio are capped).
+  count, sizes and compression ratio are capped). An encrypted export (below) is decrypted into a temp file
+  first, and that zip then goes through exactly the same checks.
 - **Citation styles** (`.csl` files you add in Library settings › Citations, or drop into `<vault>/styles/`;
   app/cite.py): parsed with `defusedxml` with DTDs, entity declarations and external references forbidden (so no
   XXE file reads and no "billion laughs"), at most 1 MB, and only a CSL `<style>` root is accepted; citeproc-py's
@@ -433,7 +434,7 @@ only happen under the local-model exception) and the size in characters. **No co
 with links to the items; `GET /api/privacy/log` returns it.
 
 **Exports and backups.** Reading-list exports (`POST /api/export`, View › Export) leave private items out
-(no page, no fragment, no title in a link) unless you tick *Include private notes*. The library zip
+(no page, no fragment, no title in a link) unless you tick *Include private notes*. The library export
 (Library settings › Export library, `research-brain export`) is a **full backup and includes everything,
 private items too**: keep it as private as the library itself. BibTeX/RIS/CSL-JSON exports and auto-updating
 `.bib` files are for your own writing and still include private papers' bibliographic records.
@@ -443,6 +444,38 @@ private items, PDFs, note versions and the AI's memory included, in the one fold
 a synced or shared location, whoever can read the folder can read the library. It holds no keys or tokens (they
 are not in the library). A backup never follows a link out of the library, never writes inside it, and a restore
 only writes into a new, empty folder.
+
+**What a library export holds, and the optional passphrase.** Before an export the app (and the command line)
+says what goes into the file, in words that come from one place (`export_warning` in app/vaultzip.py): your
+papers, notes, questions and highlights, the private ones too; your PDFs unless you leave them out; the text
+read from your papers; photos and images in notes; your regions; your chats with the AI and its memory; review
+history and cards; and the record of what was sent to the AI. **Not in the file:** your keys for the paper
+databases, the paired phones' token hashes and this computer's access token. They live in the per-user data
+folder (`settings.json`, `local-token`), outside every library, and the exporter skips those files by path even
+if a papers folder was pointed at that folder. Without a passphrase the file is a plain zip that anyone who
+gets it can read.
+
+With a passphrase the zip is encrypted (app/vaultcrypt.py) and the file is named `.rbvault`:
+
+- **Key:** scrypt (n = 2^17, r = 8, p = 1, a random 16-byte salt) over the passphrase (Unicode NFC, UTF-8),
+  giving a 256-bit key. The numbers are stored in the header so they can be raised later; on reading they are
+  bounded (n from 2^14 to 2^20, at most about 1 GB of memory, chunks at most 16 MB), so a hostile file cannot
+  ask for absurd memory, and they are checked before any key is derived.
+- **Cipher:** AES-256-GCM over 1 MiB chunks, the standard STREAM construction: each chunk's nonce is a random
+  7-byte prefix, the chunk number (4 bytes, big-endian) and a last byte that is 1 only for the final chunk. The
+  whole header (magic `RBVAULT\0`, version, scrypt numbers, chunk size, salt, prefix) is authenticated with every
+  chunk. A changed byte, a cut file, and chunks swapped, repeated or removed all fail to open, and nothing is
+  written to the destination unless every chunk checked.
+- **What it protects:** the contents of the file (every note, PDF and file name in it) from someone who gets the
+  file but not the passphrase. **What it does not:** the file's size and date; a weak passphrase that can be
+  guessed (scrypt only makes each guess slow); the library on this computer, which is not encrypted by this;
+  and a forgotten passphrase, which cannot be recovered, because there is no other key.
+- **Where the passphrase travels:** never in a URL and never in a log. The page sends it once as JSON to
+  `POST /api/vault/passphrase` (this computer only); the server keeps it in memory for two minutes under a random
+  id that works once, and the download or import request names that id. An id that is unknown or too old is
+  refused: an export never falls back to a plain zip. On the command line it is typed at a hidden prompt (or
+  read from standard input), never given as an argument. A wrong passphrase and a damaged first chunk cannot be
+  told apart, so the message says "Wrong passphrase, or the file is damaged"; no profile and no temp file is left.
 
 **Limits.** The guard is a backstop for copying, not for paraphrase: if you retype a private idea in your
 own words into a shareable note, that note is shareable. Fewer than 16 copied words (or one 8-word run) pass.

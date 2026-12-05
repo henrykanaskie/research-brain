@@ -634,9 +634,23 @@ Logic in `app/paths.py`, `app/profiles.py`, `app/migrate.py`, `app/acquire.py`, 
   then the page URL (`/api/match` rules), DOI (the `doi` parameter, else from the text) and arXiv id (from an arxiv.org
   `source_url` or the text). A known paper without a PDF gets it attached; one with a PDF is returned unchanged.
   `source_url` is kept only if it is http(s) without credentials.
-- `GET /api/vault/export?pdfs=true|false` → `application/zip` download of the whole library (notes, pdfs, text,
-  state, memory, topics + `research_brain-export.json` manifest; no `.index/.trash/exports/backups/.git`).
-- `POST /api/vault/import?profile=NAME` body: the zip, `Content-Type: application/zip` → 201 `{"profile","files",
+- `GET /api/vault/export/plan?pdfs=true|false&online=true|false` → `{"files","bytes","online","online_bytes",
+  "need","free","free_text","need_text","room","warning"}`: sizes only (nothing is opened), whether there is room,
+  and `warning`: the text shown before an export, `{"title","contains","pdfs","readable","not_included",
+  "passphrase","no_passphrase","encrypted_ext"}` (what the file holds, that anyone who has it can read it unless a
+  passphrase is set, and what is not in it: paper-database keys, paired phones, the local access token).
+- `POST /api/vault/passphrase` `{"passphrase"}` (1 to 1024 characters) → 201 `{"id","expires_in": 120}`. Holds the
+  passphrase in memory only, under a random id that works once, for the next export or import. This computer
+  only. The passphrase is never sent in a URL.
+- `GET /api/vault/export?pdfs=true|false[&pass_id=ID]` → `application/zip` download of the whole library (notes,
+  pdfs, text, state, memory, topics + `research_brain-export.json` manifest; no `.index/.trash/exports/backups/.git`).
+  With `pass_id` the download is that zip encrypted with the passphrase (`application/octet-stream`, a file named
+  `.rbvault`: scrypt and AES-256-GCM in chunks, see SECURITY.md); an id that is unknown, used or too old → 400,
+  never a plain zip instead.
+- `POST /api/vault/import?profile=NAME[&pass_id=ID]` body: the zip or the encrypted export, `Content-Type:
+  application/zip` either way. An encrypted export without `pass_id` → 400 "This export is protected with a
+  passphrase"; a wrong passphrase → 400 "Wrong passphrase, or the file is damaged"; in both cases nothing is
+  created. Decrypted first into a temp file, then imported as a zip with every check below. → 201 `{"profile","files",
   "notes","skipped","skipped_count","manifest","path"}`. Always into a NEW profile (409 if it exists). Refused before
   anything is written: absolute paths, drive letters, backslashes, `..`, symlinks (400), no `notes/*.md` (400), entry
   count, per-file/total size and compression-ratio caps (413). Unknown top-level folders are skipped; one wrapping
@@ -1034,7 +1048,7 @@ Any request that isn't from this computer needs a paired device's token (cookie 
 | GET | `/manifest.webmanifest`, `/sw.js` | any | web app manifest; service worker (caches `/static/` only) |
 
 Paired devices get `403 Available on your computer` from: `/api/pair/*`, `/api/devices*`, `/api/cite/auto-exports*`,
-`/api/vault/export|import`, `/api/library/move-legacy`, `/api/zotero/*`, `/api/export`, `/api/backfill/*`,
+`/api/vault/export|import|passphrase`, `/api/library/move-legacy`, `/api/zotero/*`, `/api/export`, `/api/backfill/*`,
 `/api/pick-folder`, `/api/documents-folder/reveal`, `/api/papers/scan|trash-copies|import-files`,
 `/api/update/install`, `/api/quit`, `/api/pyrun/install`, `/api/voice/install`, `/api/slides/open`, and
 writes to `/api/profiles*`, `/api/settings`, `/api/agents/active`, `/api/privacy/settings`, `/api/linked-folders*`,

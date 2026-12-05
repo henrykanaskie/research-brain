@@ -271,11 +271,14 @@ New migrations are added to `MIGRATIONS` and must be idempotent.
 
 ## 6. Backups and moving to a new laptop
 
-- **Whole-library zip.** Use *Settings › Library settings › Export library (.zip)*,
+- **Whole-library zip.** Use *Settings › Library settings › Export library*,
   `GET /api/vault/export`, or `research-brain export lib.zip`. The zip holds notes, PDFs (optional),
   text, state, memory, topics and a manifest (app version, format version, counts), and leaves out
-  derived folders. On the new laptop, run **Import a library zip** (or `research-brain import lib.zip
-  --profile laptop`). It always creates a **new profile**, so nothing is overwritten. The import is
+  derived folders. The export first says what the file holds and offers an optional passphrase: with
+  one the file is encrypted (`.rbvault`; `research-brain export lib.rbvault --encrypt`; the format is in
+  SECURITY.md) and a forgotten passphrase cannot be recovered. On the new laptop, run **Import a library
+  file** (or `research-brain import lib.zip --profile laptop`); an encrypted file asks for its passphrase.
+  It always creates a **new profile**, so nothing is overwritten. The import is
   checked entry by entry before anything is written:
   - no absolute paths, drive letters, backslashes, `..` or symlinks (zip-slip);
   - every resolved path must stay inside the target folder;
@@ -302,7 +305,8 @@ research-brain --version
 research-brain where              data folder, library, extension folder, settings file
 research-brain profiles [list | create NAME [--path DIR] | use NAME]
 research-brain export FILE.zip [--no-pdfs]
-research-brain import FILE.zip --profile NAME
+research-brain export FILE.rbvault --encrypt [--no-pdfs]   asks for a passphrase, encrypts the file
+research-brain import FILE --profile NAME                  a zip or an encrypted export
 research-brain move-legacy-vault
 ```
 

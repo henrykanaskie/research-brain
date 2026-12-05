@@ -22,6 +22,7 @@ dependencies = [
   "mcp>=2.3,<3",
   "citeproc-py>=0.12",
   "defusedxml>=0.7",
+  "cryptography>=42",  # the optional passphrase on a library export (app/vaultcrypt.py); mcp already needs it
   "pint>=0.24",
   "send2trash>=1.8",
   "python-pptx>=1.0",  # slides from your PowerPoint template (app/slides.py)

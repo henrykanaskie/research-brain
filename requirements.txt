@@ -10,6 +10,7 @@ watchdog>=4.0
 mcp>=2.3,<3   # Research mode's MCP server can also run on the SDK (RB_AGENT_MCP_SDK=1); 2.x API (mcp.server.mcpserver)
 citeproc-py>=0.12  # citation styles (CSL) for formatted citations and bibliographies (app/cite.py)
 defusedxml>=0.7    # safe parsing of user-added .csl style files (no DTDs, entities or network)
+cryptography>=42   # the optional passphrase on a library export (app/vaultcrypt.py: scrypt, AES-256-GCM); mcp already needs it
 pint>=0.24          # unit normalisation for measured quantities on idea cards (app/units.py)
 send2trash>=1.8
 python-pptx>=1.0    # slides from your PowerPoint template (app/slides.py); pure Python, needs no Office

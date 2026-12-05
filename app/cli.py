@@ -12,8 +12,9 @@
     research-brain backup [--schedule]   snapshot the library into local git history (nightly with --schedule), and
                                          back it up, PDFs included, to the backup folder when one is set in Settings
     research-brain restore --from DIR --into NEWDIR [--snapshot ID]   get a library back from a backup folder
-    research-brain export FILE.zip [--no-pdfs]
-    research-brain import FILE.zip --profile NAME
+    research-brain export FILE.zip [--no-pdfs]          says what the file holds first
+    research-brain export FILE.rbvault --encrypt [--no-pdfs]   asks for a passphrase and encrypts the file
+    research-brain import FILE --profile NAME           a zip or an encrypted export (asks for its passphrase)
     research-brain move-legacy-vault     move an old ./vault into the data folder (server must be stopped)
 
 `serve` supervises the server process: when the app asks for a restart (switching profile, moving the
@@ -267,17 +268,55 @@ def cmd_profiles(a) -> int:
     return 0
 
 
+def _ask_passphrase(prompt: str, confirm: bool = False) -> str | None:
+    """A passphrase typed at the terminal (not shown), or one line from stdin when it is piped. Never an
+    argument: other programs on the computer can read a command line. None (with a message) when unusable."""
+    if sys.stdin is not None and sys.stdin.isatty():
+        import getpass
+        p = getpass.getpass(prompt + ": ")
+        if confirm and p and getpass.getpass("Type it again: ") != p:
+            print("The two passphrases are different. Nothing was written.", file=sys.stderr)
+            return None
+    else:
+        p = (sys.stdin.readline() if sys.stdin is not None else "").rstrip("\r\n")
+    if not p:
+        print("No passphrase given.", file=sys.stderr)
+        return None
+    return p
+
+
 def cmd_export(a) -> int:
-    from . import vaultzip
+    from . import vaultcrypt, vaultzip
     r = paths.resolve(a.vault, a.profile)
-    m = vaultzip.export_zip(r.vault, Path(a.file).expanduser(), include_pdfs=not a.no_pdfs)
-    paths.log(f"exported {r.vault} to {a.file}")
-    print(f"Wrote {a.file}: {m['notes']} notes, {m['pdfs']} PDFs, {m['bytes'] / 1e6:.1f} MB")
+    w = vaultzip.export_warning(not a.no_pdfs)
+    # said before anything is written (stderr, so a script reading stdout is not disturbed)
+    for line in (w["contains"], w["pdfs"], w["not_included"], w["passphrase"] if a.encrypt else w["no_passphrase"]):
+        if line:
+            print(line, file=sys.stderr)
+    dest = Path(a.file).expanduser()
+    if not a.encrypt:
+        m = vaultzip.export_zip(r.vault, dest, include_pdfs=not a.no_pdfs)
+    else:
+        passphrase = _ask_passphrase("Passphrase for the export", confirm=True)
+        if passphrase is None:
+            return 1
+        plain = dest.with_name(dest.name + ".plain.tmp")  # .tmp: never picked up by an export or a backup
+        try:
+            m = vaultzip.export_zip(r.vault, plain, include_pdfs=not a.no_pdfs, copies=2)
+            vaultcrypt.encrypt_file(plain, dest, passphrase)
+        finally:
+            try:
+                plain.unlink()
+            except OSError:
+                pass
+    paths.log(f"exported {r.vault} to {a.file} (encrypted={'yes' if a.encrypt else 'no'})")
+    print(f"Wrote {a.file}: {m['notes']} notes, {m['pdfs']} PDFs, {m['bytes'] / 1e6:.1f} MB"
+          + (", encrypted with your passphrase" if a.encrypt else ""))
     return 0
 
 
 def cmd_import(a) -> int:
-    from . import migrate, profiles, vaultzip
+    from . import migrate, profiles, vaultcrypt, vaultzip
     if not paths.valid_profile(a.profile):
         print("Profile names use lowercase letters, digits, - and _", file=sys.stderr)
         return 2
@@ -285,12 +324,24 @@ def cmd_import(a) -> int:
         print(f"Profile {a.profile!r} already exists; pick a new name.", file=sys.stderr)
         return 1
     target = paths.user_data_dir() / "profiles" / a.profile
+    src, tmpdir = Path(a.file).expanduser(), None
     try:
-        res = vaultzip.import_zip(Path(a.file).expanduser(), target)
+        if vaultcrypt.file_is_encrypted(src):
+            passphrase = _ask_passphrase("Passphrase of this export")
+            if passphrase is None:
+                return 1
+            import tempfile
+            tmpdir = Path(tempfile.mkdtemp(prefix="rb_import_"))
+            vaultcrypt.decrypt_file(src, tmpdir / "plain.zip", passphrase)
+            src = tmpdir / "plain.zip"
+        res = vaultzip.import_zip(src, target)
         migrate.run(target)
-    except (vaultzip.ZipImportError, migrate.SchemaError) as e:
+    except (vaultzip.ZipImportError, vaultcrypt.VaultCryptError, migrate.SchemaError) as e:
         print(e, file=sys.stderr)
         return 1
+    finally:
+        if tmpdir is not None:
+            shutil.rmtree(tmpdir, ignore_errors=True)
     paths.log(f"imported {a.file} into profile {a.profile}")
     print(f"Imported {res['notes']} notes into profile {a.profile} ({target}). "
           f"Open it with: research-brain profiles use {a.profile}")
@@ -431,10 +482,12 @@ def build_parser() -> argparse.ArgumentParser:
     e = sub.add_parser("export", help="write the whole library to a zip")
     e.add_argument("file")
     e.add_argument("--no-pdfs", action="store_true")
+    e.add_argument("--encrypt", action="store_true",
+                   help="ask for a passphrase and encrypt the file (name it FILE.rbvault); it cannot be recovered")
     lib_opts(e)
     e.set_defaults(fn=cmd_export)
 
-    i = sub.add_parser("import", help="unpack a library zip into a new profile")
+    i = sub.add_parser("import", help="unpack a library zip or an encrypted export into a new profile")
     i.add_argument("file")
     i.add_argument("--profile", required=True)
     i.set_defaults(fn=cmd_import)

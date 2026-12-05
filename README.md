@@ -747,8 +747,12 @@ have the AI look too.
 
 ## Profiles, backups and moving to a new laptop
 
-- **Library settings** has profiles (separate libraries), **Export library (.zip)** and **Import a library zip**.
-- To move to a new laptop, export the zip, install research brain there, and import it.
+- **Library settings** has profiles (separate libraries), **Export library** and **Import a library file**.
+- To move to a new laptop, export the library, install research brain there, and import the file.
+- Before an export the app says what the file holds: all your notes, PDFs, chats and AI memory, private notes
+  too. Anyone who gets the file can read it, unless you set a passphrase: then the file is encrypted (`.rbvault`)
+  and the import asks for the passphrase. A forgotten passphrase cannot be recovered. Your keys for the paper
+  databases and your paired phones are never in the file.
 - `research-brain backup --schedule` takes a nightly snapshot of your notes (needs Git).
 
 ## Backup
