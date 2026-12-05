@@ -9,7 +9,9 @@
     research-brain profiles              list profiles
     research-brain profiles create NAME [--path DIR]
     research-brain profiles use NAME     open NAME from the next start on
-    research-brain backup [--schedule]   snapshot the library into local git history (nightly with --schedule)
+    research-brain backup [--schedule]   snapshot the library into local git history (nightly with --schedule), and
+                                         back it up, PDFs included, to the backup folder when one is set in Settings
+    research-brain restore --from DIR --into NEWDIR [--snapshot ID]   get a library back from a backup folder
     research-brain export FILE.zip [--no-pdfs]
     research-brain import FILE.zip --profile NAME
     research-brain move-legacy-vault     move an old ./vault into the data folder (server must be stopped)
@@ -182,11 +184,67 @@ def cmd_backup(a) -> int:
         if a.schedule or a.unschedule:
             print(backup.schedule(enable=not a.unschedule))
             return 0
-        print(backup.snapshot_library(paths.resolve(a.vault, a.profile).vault))
-        return 0
+        vault = paths.resolve(a.vault, a.profile).vault
+        code = _full_backup(vault)  # the real backup first: it needs no git
+        print(backup.snapshot_library(vault))
+        return code
     except backup.BackupError as e:
         print(f"backup: {e}", file=sys.stderr)
         return 1
+
+
+def _full_backup(vault) -> int:
+    """The backup with PDFs (app/snapshots.py), to the folder set in Settings. Nothing when none is set."""
+    from . import snapshots
+    if snapshots.load_config(vault).get("choice") != "set":
+        return 0
+    try:
+        r = snapshots.run(snapshots.library_of(vault))
+    except snapshots.Skipped as e:
+        print(f"backup: {e}")
+        return 0
+    except snapshots.BackupError as e:
+        print(f"backup: {e}", file=sys.stderr)
+        return 1
+    print(f"Backed up {r['files']} files ({snapshots.human(r['bytes'])}) to {r['store']}: "
+          f"{snapshots.human(r['copied_bytes'])} new, every copied file checked.")
+    return 0
+
+
+def cmd_restore(a) -> int:
+    from . import snapshots
+    src = Path(a.source).expanduser()
+    if (src / snapshots.FOLDER).is_dir():
+        src = src / snapshots.FOLDER
+    stores = [src] if (src / "snapshots").is_dir() else sorted(d for d in src.iterdir() if (d / "snapshots").is_dir()) \
+        if src.is_dir() else []
+    if len(stores) != 1:
+        print("restore: no backups in that folder." if not stores else
+              "restore: that folder holds backups of several libraries. Name one of:\n  " + "\n  ".join(map(str, stores)),
+              file=sys.stderr)
+        return 1
+    snaps = snapshots.snapshots(stores[0])
+    if a.list or not a.into:
+        for sn in snaps:
+            print(f"{sn['id']}  {sn['files']} files  {snapshots.human(sn['bytes'])}")
+        if not a.list:
+            print("restore: give --into NEWDIR (a new, empty folder).", file=sys.stderr)
+        return 0 if a.list else 1
+    if not snaps:
+        print("restore: no backups in that folder.", file=sys.stderr)
+        return 1
+    try:
+        r = snapshots.restore(stores[0], a.snapshot or snaps[0]["id"], a.into)
+    except snapshots.BackupError as e:
+        print(f"restore: {e}", file=sys.stderr)
+        return 1
+    print(f"Restored the backup {r['id']} into {r['into']}: {r['verified']} of {r['files']} files match the backup's "
+          f"checksums ({snapshots.human(r['bytes'])}).")
+    for f in r["failed"]:
+        print(f"  NOT restored: {f['file']} ({f['why']})", file=sys.stderr)
+    if r["ok"]:
+        print(f"Open it with: research-brain serve --vault \"{r['library']}\"")
+    return 0 if r["ok"] else 1
 
 
 def cmd_profiles(a) -> int:
@@ -380,6 +438,13 @@ def build_parser() -> argparse.ArgumentParser:
     i.add_argument("file")
     i.add_argument("--profile", required=True)
     i.set_defaults(fn=cmd_import)
+
+    rs = sub.add_parser("restore", help="restore a backup into a new folder and check every file")
+    rs.add_argument("--from", dest="source", required=True, help="the backup folder (or the drive's folder you chose)")
+    rs.add_argument("--into", help="a new, empty folder")
+    rs.add_argument("--snapshot", help="which backup (default: the newest); see --list")
+    rs.add_argument("--list", action="store_true", help="list the backups")
+    rs.set_defaults(fn=cmd_restore)
 
     b = sub.add_parser("backup", help="snapshot the library into its own local git history")
     b.add_argument("--schedule", action="store_true", help="snapshot every night (Task Scheduler, systemd or launchd)")

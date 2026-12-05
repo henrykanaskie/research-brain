@@ -1,0 +1,214 @@
+"""The backup, as the page shows it (static/backupui.js; the server side is app/snapshots.py, app/backup_api.py).
+
+The question appears once the library has something in it, and once: "Not now" puts it off for a week (not to the
+next start), "Don't back up" is a state Settings shows and the question never comes back. Settings > Library >
+Backup shows the folder, the last backup and the next, refuses a folder inside the library, "Back up now" makes a
+snapshot that holds the PDFs, and Restore puts it into a new folder and reports every file checked.
+
+Run:  python -m pytest -q tests/e2e/test_backup_e2e.py   (RB_E2E_SHOTS=<dir> saves screenshots)
+"""
+from __future__ import annotations
+
+import datetime as dt
+import json
+import os
+import time
+import urllib.request
+from pathlib import Path
+
+import pytest
+
+pytest.importorskip("playwright.sync_api")
+from playwright.sync_api import expect  # noqa: E402
+
+from rb_testserver import run_server  # noqa: E402
+
+SHOTS = os.environ.get("RB_E2E_SHOTS")
+PDF = b"%PDF-1.4\n" + b"research brain backup test " * 4000
+
+
+@pytest.fixture(scope="module")
+def server(tmp_path_factory):
+    vault = tmp_path_factory.mktemp("vault")
+    # RB_BACKUP_ASK: the question is shown to this (driven) browser too. No schedule: the tests say when.
+    with run_server(vault, log_path=vault.parent / "server.log", env={"RB_BACKUP_ASK": "1", "RB_BACKUP_SCHEDULER": "0"}) as srv:
+        yield {"base": srv.base, "vault": vault, "drive": tmp_path_factory.mktemp("drive"), "tmp": vault.parent}
+
+
+def _call(base, method, path, body=None):
+    req = urllib.request.Request(base + path, method=method, data=None if body is None else json.dumps(body).encode(),
+                                 headers={"Content-Type": "application/json"})
+    with urllib.request.urlopen(req, timeout=30) as r:
+        return json.load(r)
+
+
+def _until(server, ok, timeout=60):
+    """Poll GET /api/backup until ok(state); the state."""
+    end = time.monotonic() + timeout
+    while True:
+        st = _call(server["base"], "GET", "/api/backup")
+        if ok(st):
+            return st
+        assert time.monotonic() < end, st
+        time.sleep(0.2)
+
+
+def _shot(page, name):
+    if SHOTS:
+        os.makedirs(SHOTS, exist_ok=True)
+        page.screenshot(path=f"{SHOTS}/{name}.png")
+
+
+def _page(ctx, server):
+    page = ctx.new_page()
+    page.errors = []
+    page.on("pageerror", lambda e: page.errors.append(str(e)))
+    page.goto(server["base"] + "/")
+    page.wait_for_function("window.__rb && window.__rb.openNote && window.__rbBackup && window.__rbSettings")
+    return page
+
+
+def _forget(server):
+    cfg = server["vault"] / "state" / "backup.json"
+    if cfg.exists():
+        cfg.unlink()
+
+
+ASK = ".bk-card[aria-label='Back up your library']"
+
+
+def test_question_waits_for_a_library_then_not_now_puts_it_off_for_a_week(ctx, server):
+    page = _page(ctx, server)
+    page.wait_for_timeout(3500)
+    expect(page.locator(ASK)).to_have_count(0)                     # an empty library: nothing to ask yet
+    _call(server["base"], "POST", "/api/notes", {"type": "note", "title": "Sheath notes", "body": "worth keeping"})
+    (server["vault"] / "PDFs").mkdir(exist_ok=True)
+    (server["vault"] / "PDFs" / "a-paper.pdf").write_bytes(PDF)
+    page.reload()
+    card = page.locator(ASK)
+    expect(card).to_be_visible()
+    expect(card).to_contain_text("another drive")
+    expect(card.locator("button")).to_have_text(["Choose folder…", "Don’t back up", "Not now", "Back up to this folder"])
+    assert "\u2014" not in card.inner_text() and "\u2013" not in card.inner_text() and "topic" not in card.inner_text().lower()
+    _shot(page, "backup-1-question")
+    card.locator("#bk-ask-use").click()                            # no folder yet: said, nothing set
+    expect(card.locator(".bk-msg")).to_contain_text("Choose a folder first")
+    card.locator("#bk-ask-later").click()
+    expect(card).to_have_count(0)
+    st = _call(server["base"], "GET", "/api/backup")
+    assert st["choice"] == "later" and st["ask"] is False
+    left = dt.datetime.fromisoformat(st["ask_after"]) - dt.datetime.now().astimezone()
+    assert dt.timedelta(days=6) < left <= dt.timedelta(days=7)
+    page.reload()                                                  # the next start: not asked again
+    page.wait_for_function("window.__rbBackup")
+    page.wait_for_timeout(3500)
+    expect(page.locator(ASK)).to_have_count(0)
+    # a week later it is asked once more
+    cfg = server["vault"] / "state" / "backup.json"
+    d = json.loads(cfg.read_text())
+    d["ask_after"] = (dt.datetime.now().astimezone() - dt.timedelta(minutes=1)).isoformat()
+    cfg.write_text(json.dumps(d))
+    page.reload()
+    expect(page.locator(ASK)).to_be_visible()
+    page.keyboard.press("Escape")                                  # Esc is "not now" too
+    expect(page.locator(ASK)).to_have_count(0)
+    _until(server, lambda s: s["choice"] == "later" and not s["ask"])
+    assert not page.errors, page.errors
+
+
+def test_dont_back_up_is_a_state_in_settings_and_is_not_asked_again(ctx, server):
+    _forget(server)
+    page = _page(ctx, server)
+    card = page.locator(ASK)
+    expect(card).to_be_visible()
+    card.locator("#bk-ask-off").click()
+    expect(card).to_have_count(0)
+    assert _call(server["base"], "GET", "/api/backup")["choice"] == "off"
+    page.reload()
+    page.wait_for_function("window.__rbBackup")
+    page.wait_for_timeout(3500)
+    expect(page.locator(ASK)).to_have_count(0)
+    page.evaluate("window.__rbSettings.open('backup')")
+    sec = page.locator("#ls-backup")
+    expect(sec.locator("#bk-state")).to_contain_text("Backups are off")
+    expect(sec.locator("#bk-use")).to_be_visible()                 # and can be turned on right there
+    expect(sec.locator("#bk-off")).to_have_count(0)
+    _shot(page, "backup-2-settings-off")
+    assert not page.errors, page.errors
+
+
+def test_settings_shows_the_state_and_back_up_now_makes_a_snapshot_and_restore_checks_it(ctx, server):
+    _forget(server)
+    _call(server["base"], "PUT", "/api/backup", {"choice": "later"})   # (keeps the question out of this test)
+    page = _page(ctx, server)
+    page.evaluate("window.__rbSettings.open('backup')")
+    sec = page.locator("#ls-backup")
+    expect(sec.locator("#bk-state")).to_contain_text("No backup folder yet")
+    sec.locator("#bk-path").fill(str(server["vault"] / "backups-here"))
+    sec.locator("#bk-use").click()
+    expect(sec.locator(".bk-msg")).to_contain_text("inside the library")
+    assert _call(server["base"], "GET", "/api/backup")["choice"] == "later"
+    sec.locator("#bk-path").fill(str(server["drive"]))
+    sec.locator("#bk-use").click()
+    expect(sec.locator("#bk-state")).to_contain_text("Backups are on")
+    expect(sec.locator("#bk-dest")).to_have_text(str(server["drive"]))
+    expect(sec.locator("#bk-last")).to_have_text("None yet.")
+    expect(sec).to_contain_text("same drive")                      # the test folder is on the library's drive: said, not refused
+    sec.locator("#bk-now").click()
+    expect(sec.locator("#bk-last")).to_contain_text("Today at")
+    expect(sec.locator("#bk-last")).to_contain_text("Every copied file was checked")
+    expect(sec.locator("#bk-next")).to_contain_text("Tomorrow at")
+    expect(sec.locator("#bk-kept")).to_contain_text("1 backup,")
+    _shot(page, "backup-3-settings-on")
+    st = _call(server["base"], "GET", "/api/backup")
+    store = Path(st["store"])
+    assert store.parent.parent == server["drive"] and st["last"]["ok"]
+    snap = store / "snapshots" / st["last"]["id"]
+    m = json.loads((snap / "manifest.json").read_text())
+    names = {f["path"] for f in m["files"]}
+    assert "PDFs/a-paper.pdf" in names and any(n.endswith("Sheath notes.md") for n in names)
+    assert (snap / "files" / "library" / "PDFs" / "a-paper.pdf").read_bytes() == PDF
+    # a second one copies no PDF again
+    sec.locator("#bk-now").click()
+    st2 = _until(server, lambda s: s["last"]["id"] != st["last"]["id"] and not s["running"])
+    assert st2["last"]["copied_bytes"] < len(PDF) and st2["last"]["files"] == st["last"]["files"]
+    # Restore: into a new folder, with the report
+    sec.locator("#bk-restore").click()
+    dlg = page.locator(".bk-card[aria-label='Restore from a backup']")
+    expect(dlg.locator(".bk-snaps li")).to_have_count(1)           # the two of today: the newer one is kept
+    dlg.locator("#bk-restore-into").fill(str(server["vault"]))
+    dlg.locator("#bk-restore-go").click()
+    expect(dlg.locator(".bk-msg")).to_contain_text("never restored over the library")
+    into = server["tmp"] / "restored-library"
+    dlg.locator("#bk-restore-into").fill(str(into))
+    dlg.locator("#bk-restore-go").click()
+    rep = dlg.locator(".bk-report")
+    expect(rep).to_have_attribute("data-ok", "true")
+    expect(rep).to_contain_text("every one matches the backup’s checksum")
+    expect(rep).to_contain_text("Your current library was not changed")
+    _shot(page, "backup-4-restore-report")
+    assert (into / "library" / "PDFs" / "a-paper.pdf").read_bytes() == PDF
+    assert json.loads((into / "library" / "state" / "library.json").read_text())["documents"] == str(into / "library")
+    text = sec.inner_text() + dlg.inner_text()
+    assert "\u2014" not in text and "\u2013" not in text and "topic" not in text.lower()
+    dlg.locator("button", has_text="Close").click()
+    assert not page.errors, page.errors
+
+
+def test_choosing_a_folder_in_the_question_sets_it_and_backs_up(ctx, server):
+    _forget(server)
+    drive = server["tmp"] / "second-drive"
+    drive.mkdir(exist_ok=True)
+    page = _page(ctx, server)
+    card = page.locator(ASK)
+    expect(card).to_be_visible()
+    card.locator("#bk-ask-path").fill(str(drive))
+    card.locator("#bk-ask-use").click()
+    expect(card).to_have_count(0)
+    st = _until(server, lambda s: s["choice"] == "set" and s["last"] and s["last"]["ok"] and not s["running"])
+    assert st["destination"] == str(drive) and st["ask"] is False and (Path(st["store"]) / "snapshots" / st["last"]["id"]).is_dir()
+    page.reload()
+    page.wait_for_function("window.__rbBackup")
+    page.wait_for_timeout(3500)
+    expect(page.locator(ASK)).to_have_count(0)
+    assert not page.errors, page.errors

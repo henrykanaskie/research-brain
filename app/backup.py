@@ -1,5 +1,9 @@
 """`research-brain backup`: snapshot the library into its own local git history, on any OS.
 
+This is a history of the notes, not the backup: it lives inside the library and leaves the PDFs out. The backup
+that holds everything (PDFs, state, note versions), in a folder on another drive, with Restore, is app/snapshots.py;
+`research-brain backup` runs that one too when a backup folder is set in Settings.
+
 The same thing scripts/vault_backup.sh does, in Python so it also runs on Windows:
 first run `git init`s the library folder, and the documents folder when it is elsewhere (your papers,
 notes, questions and highlights; app/layout.py), each with a .gitignore that leaves out PDFs and derived

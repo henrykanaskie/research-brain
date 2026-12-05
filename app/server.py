@@ -7563,6 +7563,8 @@ slides_mod.install(app, ask=lambda i, c, p, src, typed=0: _ask(i, c, p, src, typ
 from . import privacy_api  # noqa: E402
 privacy_api.install(app, store=store, with_extras=_with_extras, publish=event_bus.publish)
 safety_api.install(app, store=store, memory=memory, with_extras=_with_extras, finding_json=_finding_json)
+from . import backup_api  # noqa: E402  (the backup with PDFs, its daily schedule and Restore: app/snapshots.py)
+backup_api.install(app, store=store)
 # saving files the page made (figures, chart data, pages, slides) the same way in every window (app/savefile_api.py)
 from . import savefile_api  # noqa: E402
 savefile_api.install(app)

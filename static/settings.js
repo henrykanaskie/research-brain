@@ -325,6 +325,8 @@
     const privSec = window.__rbPrivacy ? window.__rbPrivacy.settingsSection(say) : null;
     // Offline (static/notesafe.js): one switch for every request the app itself sends out (app/netgate.py)
     const offSec = window.__rbSafety ? window.__rbSafety.settingsSection(say) : null;
+    // Backup (static/backupui.js): the folder, the last and next backup, Back up now, Restore
+    const bkSec = window.__rbBackup ? window.__rbBackup.settingsSection(say) : null;
     // Open questions (static/questions.js): matching threshold and the daily cap
     const qSec = window.__rbQuestions ? window.__rbQuestions.settingsSection(say) : null;
     // Phones and tablets (static/mobile.js): pair a phone with a QR code, paired devices, revoke
@@ -351,7 +353,7 @@
     const done = el('button', { class: 'btn btn-primary', type: 'button', text: 'Done', onclick: close });
     // Tabs keep each kind of setting together; the search box looks through all of them at once.
     const TABS = [
-      { id: 'library', name: 'Library', secs: [papSec, docSec, profSec, ioSec, advSec] },
+      { id: 'library', name: 'Library', secs: [papSec, docSec, bkSec, profSec, ioSec, advSec] },
       { id: 'papers', name: 'Adding papers', secs: [keySec, modeSec, oaSec, libSecAccess] },
       { id: 'ai', name: 'AI and privacy', secs: [agentSec, privSec, offSec, qSec] },
       { id: 'citations', name: 'Citations', secs: [citeSec] },
@@ -360,8 +362,8 @@
       { id: 'help', name: 'Tutorials', secs: [tutSec] },
       { id: 'about', name: 'About', secs: [aboutSec] },
     ].map((t) => ({ ...t, secs: t.secs.filter(Boolean) })).filter((t) => t.secs.length);
-    const FOCUS_TAB = { creations: 'creations', style: 'creations', tutorials: 'help', devices: 'devices', about: 'about', profiles: 'library', papers: 'library', agent: 'ai', usage: 'ai', privacy: 'ai', offline: 'ai', lookup: 'papers', library: 'papers', citations: 'citations' };
-    const FOCUS_SEC = { tutorials: tutSec, devices: pairSec, about: aboutSec, profiles: profSec, papers: papSec, agent: agentSec, usage: usageHead, privacy: privSec, offline: offSec, lookup: keySec, library: libSecAccess, citations: citeSec };
+    const FOCUS_TAB = { backup: 'library', creations: 'creations', style: 'creations', tutorials: 'help', devices: 'devices', about: 'about', profiles: 'library', papers: 'library', agent: 'ai', usage: 'ai', privacy: 'ai', offline: 'ai', lookup: 'papers', library: 'papers', citations: 'citations' };
+    const FOCUS_SEC = { backup: bkSec, tutorials: tutSec, devices: pairSec, about: aboutSec, profiles: profSec, papers: papSec, agent: agentSec, usage: usageHead, privacy: privSec, offline: offSec, lookup: keySec, library: libSecAccess, citations: citeSec };
     let cur = FOCUS_TAB[focus] || (() => { try { return localStorage.getItem('rb.settings-tab'); } catch { return null; } })();
     if (!TABS.some((t) => t.id === cur)) cur = TABS[0].id;
     const tabBtns = TABS.map((t) => el('button', { type: 'button', class: 'ls-tab', role: 'tab', 'data-tab': t.id,
@@ -942,7 +944,7 @@
   // ---------------------------------------------------------------- UI state kept in the library
   // These localStorage keys (the "rb." prefix is the app's) are mirrored to vault/state/ui.json, so a new
   // browser or a cleared cache gets them back. Restoring needs one reload, because app.js reads them at boot.
-  const SYNC = /^(panelW|theme|showSim|showCites|lines|ambient|threshold\..*|graphFilter|graphViews|chatMode|researchFast|tour\.done|cmd\.recent)$/;
+  const SYNC = /^(panelW|theme|figTarget|showSim|showCites|lines|ambient|threshold\..*|graphFilter|graphViews|chatMode|researchFast|tour\.done|cmd\.recent)$/;
   const snapshot = () => {
     const out = {};
     try {

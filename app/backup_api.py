@@ -1,0 +1,140 @@
+"""HTTP endpoints for the backup (app/snapshots.py). server.py calls install(app, store=...).
+
+    GET  /api/backup                  the state: {choice: "set" | "off" | "later" | null, destination, ask, reachable,
+                                      same_volume, last: the last backup's report, skipped, error, next, running,
+                                      job: the last restore, ask_in_tests}
+    PUT  /api/backup {destination}    back up to this folder from now on (refused inside the library; a folder on
+                                      the library's drive is taken, with "warning")
+    PUT  /api/backup {choice}         "off": don't back up. "later": ask again in a week.
+    POST /api/backup/run              back up now, in the background (202; GET /api/backup shows "running", then "last")
+    GET  /api/backup/snapshots        {snapshots: [{id, at, files, bytes}], store}
+    POST /api/backup/restore {snapshot, into}   restore into a NEW folder, in the background; the report (every
+                                      file checked by its hash) is "job" in GET /api/backup
+
+The schedule: one backup a day while the app runs, the first check 45 seconds after the start (so a missed one is
+caught up without slowing the start). RB_BACKUP_SCHEDULER=0 turns the schedule off.
+"""
+from __future__ import annotations
+
+import os
+import threading
+from pathlib import Path
+from types import SimpleNamespace
+
+from fastapi import APIRouter, HTTPException
+from pydantic import BaseModel
+
+from . import snapshots
+
+router = APIRouter()
+ctx = SimpleNamespace(store=None, scheduler=None, job=None)
+
+
+def _lib() -> snapshots.Library:
+    return snapshots.library_of(ctx.store.root)
+
+
+def install(app, *, store) -> None:
+    ctx.store = store
+    ctx.scheduler = snapshots.Scheduler(_lib)
+    app.include_router(router)
+    app.on_event("startup")(ctx.scheduler.start)
+    app.on_event("shutdown")(ctx.scheduler.stop)
+
+
+def _status() -> dict:
+    try:
+        notes = ctx.store.count()
+    except Exception:
+        notes = None
+    out = snapshots.status(_lib(), notes)
+    out["running"] = dict(ctx.scheduler.running) if ctx.scheduler.running else None
+    out["job"] = ctx.job
+    # RB_BACKUP_ASK: "0" never shows the question (the test server's default: it must not sit over other tests'
+    # pages), "1" shows it to a driven browser too (the backup tests). The page leaves a driven browser alone otherwise.
+    if os.environ.get("RB_BACKUP_ASK") == "0":
+        out["ask"] = False
+    out["ask_in_tests"] = os.environ.get("RB_BACKUP_ASK") == "1"
+    return out
+
+
+@router.get("/api/backup")
+def api_backup():
+    return _status()
+
+
+class BackupIn(BaseModel):
+    destination: str | None = None
+    choice: str | None = None
+
+
+@router.put("/api/backup")
+def api_set_backup(body: BackupIn):
+    lib = _lib()
+    try:
+        if body.destination is not None:
+            info = snapshots.set_destination(lib, body.destination)
+            return {**_status(), "warning": info["warning"]}
+        if body.choice in ("off", "later"):
+            snapshots.set_choice(lib, body.choice)
+            return _status()
+    except snapshots.BackupError as e:
+        raise HTTPException(400, str(e))
+    raise HTTPException(400, "Give a destination folder, or choice \"off\" or \"later\".")
+
+
+@router.post("/api/backup/run", status_code=202)
+def api_run_backup():
+    st = snapshots.load_config(ctx.store.root)
+    if st.get("choice") != "set" or not st.get("destination"):
+        raise HTTPException(400, "Choose a folder for the backups first.")
+    if ctx.scheduler.running:
+        raise HTTPException(409, "A backup is already running.")
+    threading.Thread(target=ctx.scheduler.backup, daemon=True, name="rb-backup-now").start()
+    return {"started": True}
+
+
+def _store_dir() -> Path:
+    st = snapshots.load_config(ctx.store.root)
+    if st.get("choice") != "set" or not st.get("destination"):
+        raise HTTPException(400, "No backup folder is set.")
+    return snapshots.store_dir(_lib(), st["destination"])
+
+
+@router.get("/api/backup/snapshots")
+def api_snapshots():
+    store = _store_dir()
+    return {"snapshots": snapshots.snapshots(store), "store": str(store),
+            "reachable": snapshots.reachable(snapshots.load_config(ctx.store.root).get("destination"))}
+
+
+class RestoreIn(BaseModel):
+    snapshot: str
+    into: str
+
+
+@router.post("/api/backup/restore", status_code=202)
+def api_restore(body: RestoreIn):
+    store = _store_dir()
+    lib = _lib()
+    if ctx.job and ctx.job.get("running"):
+        raise HTTPException(409, "A restore is already running.")
+    try:  # what can be refused at once is, before anything is copied
+        snapshots.read_manifest(store, body.snapshot)
+        snapshots._check_target(body.into, store, list(lib.roots.values()))
+    except snapshots.BackupError as e:
+        raise HTTPException(400, str(e))
+    job = ctx.job = {"what": "restore", "running": True, "snapshot": body.snapshot, "into": body.into, "files": 0, "of": 0}
+
+    def work():
+        try:
+            job["report"] = snapshots.restore(store, body.snapshot, body.into, live=list(lib.roots.values()),
+                                              progress=lambda p: job.update(p))
+        except snapshots.BackupError as e:
+            job["error"] = str(e)
+        except Exception as e:
+            job["error"] = f"The restore failed ({e.__class__.__name__}: {e})."
+        finally:
+            job["running"] = False
+    threading.Thread(target=work, daemon=True, name="rb-restore").start()
+    return {"started": True}

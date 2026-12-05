@@ -1,0 +1,1005 @@
+"""A real backup of a library: everything needed to get it back, in a folder you choose (best on another drive).
+
+What is copied. The library folder (state, settings that belong to the library, memory, extracted text, trash,
+note versions), the documents folder when it is elsewhere (papers, notes, questions, highlights, regions) and the
+papers folder when it is elsewhere (the PDFs). Left out: what the app can make again or what is not the library
+(.index, exports, backups, a .git folder, temporary and lock files), links (a symbolic link or a junction is never
+followed, so nothing outside the library is ever read), files that are only in the cloud (reading one would
+download it; they are counted), and PDFs in your own folders of papers (app/linked.py: research brain keeps no copy
+of those, and the backup records where they are).
+
+How it is kept, in <destination>/research brain backups/<library name>-<id>/:
+
+    objects/ab/<sha256>            every file's bytes once, named by their SHA-256 (read-only)
+    snapshots/<YYYYMMDD-HHMMSS>/   one per backup
+        manifest.json              every file: which folder it was in, its path, size, time and SHA-256
+        manifest.sha256            the SHA-256 of manifest.json
+        files/library/...          the library as folders and files you can open (hard links to objects/,
+        files/documents/...        so they take no room). On a drive that has no hard links (exFAT, FAT, many
+        files/papers/...           network shares) this folder is left out, and Restore gets the files back.
+    README.txt
+
+A file whose bytes are already in objects/ is never copied again, so a second backup copies only what changed
+(a PDF is copied once, however many snapshots list it, and a renamed file costs nothing). A large file with the
+same size and time as in the last snapshot is not even read. After writing, every file copied in this run is read
+back from the destination and its hash compared, before the manifest is written: a snapshot folder that exists is
+a whole, checked one. Old snapshots are then thinned: one a day for a week, one a week for a month, one a month
+after that; bytes no snapshot lists any more are deleted.
+
+Nothing is ever written inside the library by a backup (its settings, state/backup.json, are the app's own). A
+destination inside the library is refused; one on the same drive is allowed with a warning.
+
+Restore puts a snapshot into a NEW folder (never over the library in use), then reads every restored file again
+and compares its hash with the manifest, and reports. The restored library's own pointers (where its documents and
+papers folders are) are then set to the restored folders, so opening it never touches the live ones.
+
+    library_of(vault) -> Library                  status(lib) -> dict
+    run(lib, dest=None) -> report                 Skipped when the destination can't be reached
+    snapshots(store) -> [{id, at, files, bytes}]  verify(store, snap_id) -> report
+    restore(store, snap_id, into) -> report       Scheduler(lib).tick()
+"""
+from __future__ import annotations
+
+import datetime as dt
+import hashlib
+import json
+import os
+import re
+import secrets
+import shutil
+import socket
+import sys
+import threading
+import time
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from . import __version__, fsio, paths
+
+FORMAT = 1
+FOLDER = "research brain backups"
+CONFIG = "backup.json"            # <library>/state/backup.json
+EVERY = 24 * 3600                 # a backup a day
+RETRY = 3600                      # after a skipped or failed one, try again this much later
+ASK_AGAIN = 7 * 24 * 3600         # "not now": ask again after a week
+BIG = 1 << 20                     # files this large are not read again when their size and time are unchanged
+LOCK_STALE = 6 * 3600
+SKIP_TOP = {".index", ".git", "exports", "backups", "__pycache__"}  # at the top of a backed-up folder
+SKIP_NAMES = {".DS_Store", "Thumbs.db", "desktop.ini", ".migrate.lock"}
+SKIP_SUFFIXES = (".tmp", ".lock", ".partial")
+ROOTS = ("library", "documents", "papers")
+_SHA_RE = re.compile(r"[0-9a-f]{64}")
+_ID_RE = re.compile(r"\d{8}-\d{6}(-\d+)?")
+README = """research brain backups
+
+This folder holds backups of a research brain library. Please don't change or delete files in it by hand.
+
+snapshots/   one folder per backup, named by date and time. Where the drive allows it, each has a "files"
+             folder with the library as it was: files/documents holds your papers, notes and PDFs.
+objects/     the files' contents, each stored once. The snapshots refer to them.
+
+To get a library back: in research brain open Settings, Library, Backup, Restore. Or, without a library:
+    research-brain restore --from "<this folder>" --into "<a new folder>"
+"""
+
+
+class BackupError(RuntimeError):
+    """A backup or restore that could not be done; the message is for the user."""
+
+
+class Skipped(BackupError):
+    """The destination can't be reached right now (a drive that is not plugged in). Not a failure."""
+
+
+@dataclass
+class Library:
+    vault: Path
+    roots: dict = field(default_factory=dict)   # {"library": Path, "documents": Path, "papers": Path}: only those copied
+    name: str = "library"
+
+
+def human(n: int) -> str:
+    n = max(0, int(n or 0))
+    for unit, size in (("GB", 1 << 30), ("MB", 1 << 20), ("KB", 1 << 10)):
+        if n >= size:
+            return f"{n / size:.1f} {unit}" if n < 10 * size else f"{n // size} {unit}"
+    return f"{n} bytes"
+
+
+def _resolve(p) -> Path:
+    try:
+        return Path(p).expanduser().resolve()
+    except OSError:
+        return Path(os.path.abspath(os.path.expanduser(str(p))))
+
+
+def _inside(p: Path, parent: Path) -> bool:
+    """p is `parent` or somewhere under it (both resolved, so a link to the library is the library)."""
+    p, parent = _resolve(p), _resolve(parent)
+    if os.name == "nt" or sys.platform == "darwin":  # file systems that ignore case
+        p, parent = Path(os.path.normcase(str(p)).lower()), Path(os.path.normcase(str(parent)).lower())
+    return p == parent or parent in p.parents
+
+
+def library_of(vault) -> Library:
+    """The folders that make up the library at `vault`: the library folder, and the documents and papers folders
+    when they are not inside a folder already listed."""
+    from . import papers
+    vault = Path(vault)
+    roots = {"library": vault}
+    docs = paths.documents_dir(vault)
+    if docs.is_dir() and not _inside(docs, vault):
+        roots["documents"] = docs
+    pdfs = papers.folder_for(vault)
+    if pdfs.is_dir() and not any(_inside(pdfs, r) for r in roots.values()):
+        roots["papers"] = pdfs
+    return Library(vault=vault, roots=roots, name=re.sub(r"[^A-Za-z0-9_-]+", "-", vault.name).strip("-") or "library")
+
+
+# ---------------------------------------------------------------- settings (state/backup.json)
+def _now() -> dt.datetime:
+    return dt.datetime.now().astimezone()
+
+
+def _iso(t: dt.datetime) -> str:
+    return t.isoformat(timespec="seconds")
+
+
+def _when(s) -> dt.datetime | None:
+    try:
+        t = dt.datetime.fromisoformat(str(s))
+        return t if t.tzinfo else t.astimezone()
+    except (TypeError, ValueError):
+        return None
+
+
+_cfg_lock = threading.RLock()
+
+
+def config_path(vault) -> Path:
+    return Path(vault) / "state" / CONFIG
+
+
+def load_config(vault) -> dict:
+    try:
+        d = json.loads(fsio.read_text(config_path(vault)))
+        return d if isinstance(d, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def save_config(vault, updates: dict) -> dict:
+    """Merge `updates` into state/backup.json (None removes a key)."""
+    with _cfg_lock:
+        cfg = load_config(vault)
+        for k, v in updates.items():
+            if v is None:
+                cfg.pop(k, None)
+            else:
+                cfg[k] = v
+        paths.write_json_atomic(config_path(vault), cfg)
+        return cfg
+
+
+def _lib_id(vault) -> str:
+    cfg = load_config(vault)
+    if not re.fullmatch(r"[0-9a-f]{8}", str(cfg.get("id") or "")):
+        cfg = save_config(vault, {"id": secrets.token_hex(4)})
+    return cfg["id"]
+
+
+def store_dir(lib: Library, dest) -> Path:
+    """Where this library's backups are kept under the destination folder."""
+    return Path(dest) / FOLDER / f"{lib.name}-{_lib_id(lib.vault)}"
+
+
+def same_volume(a, b) -> bool:
+    """Whether two folders are on the same drive (so one failure takes both). False when it can't be told."""
+    def existing(p):
+        p = _resolve(p)
+        while not p.exists() and p.parent != p:
+            p = p.parent
+        return p
+    a, b = existing(a), existing(b)
+    if os.name == "nt":
+        return os.path.splitdrive(str(a))[0].lower() == os.path.splitdrive(str(b))[0].lower()
+    try:
+        return os.stat(a).st_dev == os.stat(b).st_dev
+    except OSError:
+        return False
+
+
+def check_destination(lib: Library, dest) -> dict:
+    """Refuse a destination that is inside the library (or holds it as its own backup folder); say when it is on
+    the library's drive. -> {"path": the folder, "same_volume": bool, "warning": text or ""}."""
+    raw = str(dest or "").strip()
+    if not raw:
+        raise BackupError("Choose a folder for the backups.")
+    d = Path(raw).expanduser()
+    if not d.is_absolute():
+        raise BackupError("Give the folder's whole path, for example /Volumes/Backup or E:\\Backups.")
+    for name, root in lib.roots.items():
+        if _inside(d, root):
+            what = {"library": "the library folder", "documents": "the library's documents folder",
+                    "papers": "the papers folder"}[name]
+            raise BackupError(f"That folder is inside {what} ({fsio.plain(root)}). A backup kept inside the library "
+                              "is lost with it. Choose a folder somewhere else, best on another drive.")
+    same = same_volume(d, lib.vault)
+    return {"path": str(d), "same_volume": same,
+            "warning": ("This folder is on the same drive as your library. If that drive fails, both are lost. "
+                        "A folder on another drive is safer.") if same else ""}
+
+
+def set_destination(lib: Library, dest) -> dict:
+    info = check_destination(lib, dest)
+    d = Path(info["path"])
+    if d.exists() and not d.is_dir():
+        raise BackupError("That is a file, not a folder.")
+    if not d.exists():
+        try:
+            d.mkdir(parents=True)
+        except OSError as e:
+            raise BackupError(f"That folder doesn't exist and couldn't be made ({e.strerror or e}).")
+    save_config(lib.vault, {"choice": "set", "destination": info["path"], "ask_after": None, "skipped": None, "error": None})
+    return info
+
+
+def set_choice(lib: Library, choice: str) -> dict:
+    """"off": don't back up (kept visible in Settings). "later": ask again in a week."""
+    if choice == "off":
+        return save_config(lib.vault, {"choice": "off", "ask_after": None, "skipped": None, "error": None})
+    if choice == "later":
+        return save_config(lib.vault, {"choice": "later", "ask_after": _iso(_now() + dt.timedelta(seconds=ASK_AGAIN))})
+    raise BackupError("Unknown choice")
+
+
+# ---------------------------------------------------------------- reading the library
+def _is_link(entry) -> bool:
+    try:
+        if entry.is_symlink():
+            return True
+        junction = getattr(entry, "is_junction", None)   # Python 3.12
+        if junction is not None:
+            return bool(junction())
+        st = entry.stat(follow_symlinks=False)
+        return bool(getattr(st, "st_file_attributes", 0) & 0x400)  # a reparse point (junction) on Windows
+    except OSError:
+        return True
+
+
+def _walk(root: Path, others: list[Path], counts: dict):
+    """Every regular file under `root` as (relative path with "/", os.DirEntry), never through a link and never
+    into another backed-up folder (it has its own turn)."""
+    base = fsio.long(root, always=True)
+    stack = [("", base)]
+    while stack:
+        rel, d = stack.pop()
+        try:
+            entries = sorted(os.scandir(d), key=lambda e: e.name)
+        except OSError:
+            counts["unreadable"] += 1
+            continue
+        for e in entries:
+            name = e.name
+            sub = f"{rel}/{name}" if rel else name
+            if _is_link(e):
+                counts["links"] += 1
+                continue
+            try:
+                is_dir = e.is_dir(follow_symlinks=False)
+                is_file = e.is_file(follow_symlinks=False)
+            except OSError:
+                counts["unreadable"] += 1
+                continue
+            if is_dir:
+                if (not rel and name in SKIP_TOP) or name == "__pycache__":
+                    continue
+                if any(_resolve(e.path) == o for o in others):
+                    continue
+                stack.append((sub, Path(e.path)))
+            elif is_file:
+                if name in SKIP_NAMES or name.endswith(SKIP_SUFFIXES):
+                    continue
+                yield sub, e
+
+
+def _hash_file(path) -> str:
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        while chunk := f.read(1 << 20):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def _link(src, dst) -> None:
+    """os.link, as its own function so a drive without hard links can be simulated."""
+    os.link(src, dst)
+
+
+# ---------------------------------------------------------------- the store at the destination
+def _obj(store: Path, sha: str) -> Path:
+    return store / "objects" / sha[:2] / sha
+
+
+def _have(store: Path, sha: str, size: int) -> bool:
+    try:
+        return os.stat(_obj(store, sha)).st_size == size
+    except OSError:
+        return False
+
+
+def _copy_in(store: Path, src) -> tuple[str, int]:
+    """Copy `src` into objects/, hashing what is written. -> (sha256, bytes). The file is flushed to the disk
+    before it gets its name."""
+    tmpdir = store / "objects" / "tmp"
+    tmpdir.mkdir(parents=True, exist_ok=True)
+    tmp = tmpdir / f"{os.getpid()}-{threading.get_ident()}-{secrets.token_hex(4)}.partial"
+    h, n = hashlib.sha256(), 0
+    try:
+        with open(src, "rb") as fin, open(tmp, "wb") as out:
+            while chunk := fin.read(1 << 20):
+                h.update(chunk)
+                out.write(chunk)
+                n += len(chunk)
+            out.flush()
+            try:
+                os.fsync(out.fileno())
+            except OSError:
+                pass  # a network share that has no flush
+        sha = h.hexdigest()
+        final = _obj(store, sha)
+        final.parent.mkdir(parents=True, exist_ok=True)
+        if _have(store, sha, n):
+            os.unlink(tmp)
+        else:
+            fsio.replace(tmp, final)
+            try:
+                os.chmod(final, 0o444)  # the snapshot folders link to it: an edit there must not change it
+            except OSError:
+                pass
+        return sha, n
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
+
+
+class _Lock:
+    """One backup, prune or restore at a time per store, across processes (the app and `research-brain backup`)."""
+    _local = threading.Lock()
+
+    def __init__(self, store: Path, needed: bool = True):
+        self.path, self.needed, self.mine = store / ".lock", needed, False
+
+    def __enter__(self):
+        if not self._local.acquire(blocking=False):
+            raise BackupError("A backup is already running.")
+        try:
+            try:
+                if time.time() - self.path.stat().st_mtime > LOCK_STALE or self._left_behind():
+                    self.path.unlink()
+            except OSError:
+                pass
+            try:
+                fd = os.open(self.path, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+            except FileExistsError:
+                raise BackupError("A backup to this folder is already running.")
+            except OSError:
+                if self.needed:
+                    raise
+                return self  # a backup folder that can only be read (restoring from it needs no lock file)
+            self.mine = True
+            os.write(fd, f"{os.getpid()} {_iso(_now())} {socket.gethostname()}".encode())
+            os.close(fd)
+        except BaseException:
+            self._local.release()
+            raise
+        return self
+
+    def _left_behind(self) -> bool:
+        """The lock was made on this computer by a process that is gone (the app was closed during a backup), so
+        the next backup need not wait LOCK_STALE. Another computer's lock (a shared drive) is left to its age."""
+        try:
+            pid, _at, host = self.path.read_text(encoding="utf-8").split(None, 2)
+            if host.strip() != socket.gethostname() or int(pid) == os.getpid():
+                return False
+            if os.name == "nt":
+                import ctypes
+                h = ctypes.windll.kernel32.OpenProcess(0x1000, False, int(pid))  # PROCESS_QUERY_LIMITED_INFORMATION
+                if not h:
+                    return ctypes.windll.kernel32.GetLastError() == 87      # no such process (5: one we may not ask)
+                ctypes.windll.kernel32.CloseHandle(h)
+                return False
+            os.kill(int(pid), 0)
+            return False
+        except ProcessLookupError:
+            return True
+        except (OSError, ValueError):
+            return False
+
+    def __exit__(self, *exc):
+        try:
+            if self.mine:
+                self.path.unlink()
+        except OSError:
+            pass
+        self._local.release()
+
+
+def _manifest_path(store: Path, snap_id: str) -> Path:
+    if not _ID_RE.fullmatch(snap_id or ""):
+        raise BackupError("No such backup.")
+    return store / "snapshots" / snap_id / "manifest.json"
+
+
+def read_manifest(store: Path, snap_id: str, check: bool = True) -> dict:
+    """A snapshot's manifest. check: its own SHA-256 (manifest.sha256) must match, and every entry must be well
+    formed (a path that stays inside its folder, a real hash): the drive is not trusted more than that."""
+    p = _manifest_path(store, snap_id)
+    try:
+        raw = p.read_bytes()
+    except OSError:
+        raise BackupError(f"The backup {snap_id} can't be read.")
+    if check:
+        try:
+            want = (p.parent / "manifest.sha256").read_text(encoding="ascii").split()[0]
+        except (OSError, IndexError, ValueError):
+            raise BackupError(f"The backup {snap_id} has no checksum for its list of files, so it can't be trusted.")
+        if hashlib.sha256(raw).hexdigest() != want:
+            raise BackupError(f"The list of files of the backup {snap_id} is damaged (its checksum doesn't match).")
+    try:
+        m = json.loads(raw)
+        files = m["files"]
+        assert isinstance(files, list)
+    except (ValueError, KeyError, AssertionError, TypeError):
+        raise BackupError(f"The list of files of the backup {snap_id} is damaged.")
+    if check:
+        for f in files:
+            if (not isinstance(f, dict) or f.get("root") not in ROOTS or not _safe_rel(str(f.get("path", "")))
+                    or not _SHA_RE.fullmatch(str(f.get("sha256", ""))) or not isinstance(f.get("size"), int)):
+                raise BackupError(f"The backup {snap_id} lists a file it should not ({str(f.get('path'))[:80]!r}).")
+    return m
+
+
+def _safe_rel(rel: str) -> bool:
+    """A manifest path that stays inside its folder: no empty, "." or ".." part, nothing absolute, and on Windows
+    no backslash or drive letter (there they would be separators)."""
+    parts = rel.split("/")
+    if not rel or rel.startswith(("/", "\\")) or any(x in ("", ".", "..") for x in parts):
+        return False
+    return not (os.name == "nt" and any("\\" in x or ":" in x for x in parts))
+
+
+def snapshot_ids(store: Path) -> list[str]:
+    """Whole snapshots, newest first."""
+    try:
+        return sorted((d.name for d in (store / "snapshots").iterdir()
+                       if _ID_RE.fullmatch(d.name) and (d / "manifest.json").is_file()), reverse=True)
+    except OSError:
+        return []
+
+
+def snapshots(store: Path) -> list[dict]:
+    out = []
+    for sid in snapshot_ids(store):
+        try:
+            m = read_manifest(store, sid, check=False)
+        except BackupError:
+            out.append({"id": sid, "at": "", "files": 0, "bytes": 0, "damaged": True})
+            continue
+        t = m.get("totals") or {}
+        out.append({"id": sid, "at": m.get("at") or "", "files": t.get("files", len(m["files"])),
+                    "bytes": t.get("bytes", 0), "browsable": bool(m.get("browsable"))})
+    return out
+
+
+def _snap_time(sid: str) -> dt.datetime:
+    return dt.datetime.strptime(sid[:15], "%Y%m%d-%H%M%S")
+
+
+def keep_ids(ids: list[str], now: dt.datetime | None = None) -> set[str]:
+    """Which snapshots stay: the newest always; the newest of each day for a week; the newest of each week for a
+    month (31 days); the newest of each month after that."""
+    now = (now or dt.datetime.now()).replace(tzinfo=None)
+    keep, seen = set(), set()
+    for i, sid in enumerate(sorted(ids, reverse=True)):
+        t = _snap_time(sid)
+        age = (now - t).total_seconds() / 86400
+        if age <= 7:
+            slot = ("d", t.date())
+        elif age <= 31:
+            slot = ("w", t.isocalendar()[:2])
+        else:
+            slot = ("m", t.year, t.month)
+        if i == 0 or slot not in seen:
+            keep.add(sid)
+        seen.add(slot)
+    return keep
+
+
+def _rmtree(p: Path) -> None:
+    def onerror(fn, path, exc):  # read-only entries (Windows refuses to delete them)
+        try:
+            os.chmod(path, 0o700)
+            fn(path)
+        except OSError:
+            pass
+    shutil.rmtree(p, onerror=onerror)
+
+
+def prune(store: Path, now: dt.datetime | None = None) -> dict:
+    """Delete the snapshots keep_ids() lets go, then the bytes no snapshot lists any more. Call with the lock held."""
+    ids = snapshot_ids(store)
+    keep = keep_ids(ids, now)
+    gone = [s for s in ids if s not in keep]
+    for sid in gone:
+        _rmtree(store / "snapshots" / sid)
+    used: set[str] = set()
+    for sid in snapshot_ids(store):
+        try:
+            used.update(f["sha256"] for f in read_manifest(store, sid, check=False)["files"])
+        except (BackupError, KeyError, TypeError):
+            return {"removed": gone, "freed": 0}  # a manifest that can't be read: delete no bytes at all
+    freed = 0
+    objects = store / "objects"
+    try:
+        shards = [d for d in objects.iterdir() if d.is_dir()]
+    except OSError:
+        shards = []
+    for d in shards:
+        for f in list(d.iterdir()):
+            try:
+                st = f.stat()
+            except OSError:
+                continue
+            if (d.name != "tmp" and f.name not in used) or (d.name == "tmp" and time.time() - st.st_mtime > 86400):
+                try:
+                    n = st.st_size
+                    os.chmod(f, 0o600)
+                    f.unlink()
+                    freed += n
+                except OSError:
+                    pass
+    try:  # half-made snapshot folders left by a run that was cut off
+        for d in (store / "snapshots").iterdir():
+            if d.name.startswith(".") and d.name.endswith(".partial") and time.time() - d.stat().st_mtime > 3600:
+                _rmtree(d)
+    except OSError:
+        pass
+    return {"removed": gone, "freed": freed}
+
+
+def store_bytes(store: Path) -> int:
+    n = 0
+    for d, _dirs, files in os.walk(store / "objects"):
+        for f in files:
+            try:
+                n += os.stat(os.path.join(d, f)).st_size
+            except OSError:
+                pass
+    return n
+
+
+# ---------------------------------------------------------------- a backup
+def reachable(dest) -> bool:
+    try:
+        return bool(dest) and Path(dest).is_dir()
+    except OSError:
+        return False
+
+
+def run(lib: Library, dest=None, *, now: dt.datetime | None = None, progress=None, remember: bool = True) -> dict:
+    """Back the library up to `dest` (default: the folder set in Settings). Returns the report, also kept as
+    "last" in state/backup.json. Raises Skipped when the folder can't be reached, BackupError when the backup
+    could not be made or did not check out (no snapshot is left then)."""
+    cfg = load_config(lib.vault)
+    dest = dest or cfg.get("destination")
+    started = now or _now()
+    try:
+        info = check_destination(lib, dest)
+        if not reachable(info["path"]):
+            raise Skipped(f"The backup folder {info['path']} can't be reached (is the drive connected?). "
+                          "Nothing was backed up; research brain tries again later.")
+        report = _run(lib, Path(info["path"]), started, progress)
+        report["same_volume"] = info["same_volume"]
+    except Skipped as e:
+        if remember:
+            save_config(lib.vault, {"skipped": {"at": _iso(started), "why": str(e)}, "last_try": _iso(started)})
+        raise
+    except BackupError as e:
+        if remember:
+            save_config(lib.vault, {"error": {"at": _iso(started), "why": str(e)}, "last_try": _iso(started)})
+        raise
+    except OSError as e:
+        gone = not reachable(dest)
+        msg = (f"The backup folder {dest} went away during the backup. Nothing was kept from this run." if gone
+               else f"The backup could not be written ({e.strerror or e}). Nothing was kept from this run.")
+        if remember:
+            save_config(lib.vault, {("skipped" if gone else "error"): {"at": _iso(started), "why": msg}, "last_try": _iso(started)})
+        raise (Skipped(msg) if gone else BackupError(msg)) from e
+    if remember:
+        save_config(lib.vault, {"last": report, "last_try": _iso(started), "skipped": None, "error": None})
+    return report
+
+
+def _run(lib: Library, dest: Path, started: dt.datetime, progress) -> dict:
+    t0 = time.monotonic()
+    store = store_dir(lib, dest)
+    for sub in ("objects", "snapshots"):
+        (store / sub).mkdir(parents=True, exist_ok=True)
+    readme = dest / FOLDER / "README.txt"
+    if not readme.exists():
+        try:
+            readme.write_text(README, encoding="utf-8", newline="\n")
+        except OSError:
+            pass
+    with _Lock(store):
+        prev = {}
+        ids = snapshot_ids(store)
+        if ids:
+            try:
+                prev = {(f["root"], f["path"]): f for f in read_manifest(store, ids[0], check=False)["files"]}
+            except (BackupError, KeyError, TypeError):
+                prev = {}
+        counts = {"links": 0, "unreadable": 0, "online_only": 0, "changed_while_reading": 0}
+        from .acquire import cloud_only
+        entries, new, copied_files, copied_bytes, total = [], [], 0, 0, 0
+        roots = {k: _resolve(v) for k, v in lib.roots.items()}
+        for rname, root in lib.roots.items():
+            others = [r for k, r in roots.items() if k != rname]
+            for rel, e in _walk(root, others, counts):
+                try:
+                    st = e.stat(follow_symlinks=False)
+                    if cloud_only(st):
+                        counts["online_only"] += 1
+                        continue
+                    old = prev.get((rname, rel))
+                    if (old and st.st_size >= BIG and old.get("size") == st.st_size and old.get("mtime_ns") == st.st_mtime_ns
+                            and _have(store, old["sha256"], st.st_size)):
+                        sha, size = old["sha256"], st.st_size       # unchanged: not read, not copied
+                    else:
+                        sha, size = _hash_file(e.path), st.st_size
+                        if not _have(store, sha, size):
+                            sha, size = _copy_in(store, e.path)     # (named by what was really written)
+                            new.append((sha, size))
+                            copied_files += 1
+                            copied_bytes += size
+                except FileNotFoundError:
+                    continue  # deleted or renamed while the backup ran: the next one has it
+                except OSError:
+                    counts["unreadable"] += 1
+                    continue
+                entries.append({"root": rname, "path": rel, "size": size, "mtime_ns": st.st_mtime_ns, "sha256": sha})
+                total += size
+                if progress and len(entries) % 50 == 0:
+                    progress({"files": len(entries), "bytes": total, "copied_bytes": copied_bytes})
+        # read back what this run wrote, from the destination, before anything says the backup exists
+        for sha, size in new:
+            if _hash_file(_obj(store, sha)) != sha:
+                try:
+                    os.chmod(_obj(store, sha), 0o600)
+                    _obj(store, sha).unlink()
+                except OSError:
+                    pass
+                raise BackupError("A file read back from the backup folder was not what was written to it. The drive "
+                                  "may be failing. This backup was not kept; the earlier ones are untouched.")
+        missing = [f for f in entries if not _have(store, f["sha256"], f["size"])]
+        if missing:
+            raise BackupError(f"{len(missing)} file(s) are missing from the backup folder after writing. "
+                              "This backup was not kept; the earlier ones are untouched.")
+        sid = started.strftime("%Y%m%d-%H%M%S")
+        n = 2
+        while (store / "snapshots" / sid).exists():
+            sid, n = f"{started.strftime('%Y%m%d-%H%M%S')}-{n}", n + 1
+        work = store / "snapshots" / f".{sid}.partial"
+        if work.exists():
+            _rmtree(work)
+        work.mkdir(parents=True)
+        browsable = _link_tree(store, work / "files", entries)
+        manifest = {
+            "format": FORMAT, "id": sid, "at": _iso(started), "app_version": __version__, "library": lib.name,
+            "roots": {k: fsio.plain(v) for k, v in lib.roots.items()}, "browsable": browsable,
+            "totals": {"files": len(entries), "bytes": total},
+            "left_out": counts, "verified": True, "files": entries,
+        }
+        raw = json.dumps(manifest, ensure_ascii=False, indent=0).encode("utf-8")
+        fsio.write_atomic(work / "manifest.json", raw)
+        fsio.write_atomic(work / "manifest.sha256", hashlib.sha256(raw).hexdigest() + "  manifest.json\n")
+        fsio.replace(work, store / "snapshots" / sid)
+        fsio.fsync_dir(store / "snapshots")
+        pruned = prune(store, started)
+        return {
+            "ok": True, "id": sid, "at": _iso(started), "destination": str(dest), "store": str(store),
+            "files": len(entries), "bytes": total, "copied_files": copied_files, "copied_bytes": copied_bytes,
+            "unchanged_files": len(entries) - copied_files, "left_out": counts, "browsable": browsable,
+            "verified": True, "removed": pruned["removed"], "freed": pruned["freed"],
+            "snapshots": len(snapshot_ids(store)), "store_bytes": store_bytes(store),
+            "seconds": round(time.monotonic() - t0, 2),
+        }
+
+
+def _link_tree(store: Path, files: Path, entries: list[dict]) -> bool:
+    """The snapshot as folders and files, each a hard link to its bytes in objects/. On a drive without hard
+    links the first one fails: no tree is made (False) and Restore is how the files come back."""
+    made = 0
+    for f in entries:
+        dst = files / f["root"] / f["path"]
+        try:
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            _link(_obj(store, f["sha256"]), dst)
+            made += 1
+        except OSError:
+            if not made:
+                shutil.rmtree(files, ignore_errors=True)
+                return False
+            # one file that can't be linked (a name this drive refuses, too many links to one file): it is still
+            # in objects/ and in the manifest, only not shown in this folder
+    return bool(made) or not entries
+
+
+# ---------------------------------------------------------------- checking and restoring
+def verify(store: Path, snap_id: str) -> dict:
+    """Read every file of a snapshot from the backup folder and compare its SHA-256 with the manifest."""
+    m = read_manifest(store, snap_id)
+    bad, missing, seen = [], [], {}
+    for f in m["files"]:
+        sha = f["sha256"]
+        if sha not in seen:
+            p = _obj(store, sha)
+            try:
+                seen[sha] = "ok" if _hash_file(p) == sha else "bad"
+            except OSError:
+                seen[sha] = "missing"
+        if seen[sha] != "ok":
+            (bad if seen[sha] == "bad" else missing).append(f"{f['root']}/{f['path']}")
+    return {"ok": not bad and not missing, "id": snap_id, "files": len(m["files"]), "damaged": bad, "missing": missing}
+
+
+def _check_target(into, store: Path, live: list[Path]) -> Path:
+    raw = str(into or "").strip()
+    if not raw:
+        raise BackupError("Choose a new folder to restore into.")
+    t = Path(raw).expanduser()
+    if not t.is_absolute():
+        raise BackupError("Give the folder's whole path.")
+    for root in live:
+        if _inside(t, root) or _inside(root, t):
+            raise BackupError("A backup is never restored over the library you are using, or into it. "
+                              "Choose a new, empty folder somewhere else.")
+    if _inside(t, store.parent.parent) or _inside(store, t):
+        raise BackupError("Choose a folder outside the backup folder.")
+    if t.exists():
+        if not t.is_dir():
+            raise BackupError("That is a file, not a folder.")
+        if any(x.name not in SKIP_NAMES for x in t.iterdir()):
+            raise BackupError("That folder already has things in it. A backup is restored into a new, empty folder, "
+                              "so nothing is ever overwritten.")
+    return t
+
+
+def restore(store: Path, snap_id: str, into, *, live: list[Path] | None = None, progress=None) -> dict:
+    """Put the snapshot into the new folder `into` (<into>/library, <into>/documents, <into>/papers), then read
+    every restored file again and compare its hash with the manifest. `live`: folders that must not be touched
+    (the library in use). Returns the report, also written to <into>/restore-report.json."""
+    store = Path(store)
+    with _Lock(store, needed=False):
+        return _restore(store, snap_id, into, live, progress)
+
+
+def _restore(store: Path, snap_id: str, into, live, progress) -> dict:
+    m = read_manifest(store, snap_id)
+    target = _check_target(into, store, [Path(p) for p in (live or [])])
+    try:
+        target.mkdir(parents=True, exist_ok=True)
+    except OSError as e:
+        raise BackupError(f"That folder couldn't be made ({e.strerror or e}).")
+    failed, restored, nbytes = [], [], 0
+    for i, f in enumerate(m["files"]):
+        dst = fsio.long(target / f["root"] / f["path"])
+        try:
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            with open(_obj(store, f["sha256"]), "rb") as fin, open(dst, "xb") as out:
+                shutil.copyfileobj(fin, out, 1 << 20)
+                out.flush()
+                os.fsync(out.fileno())
+            try:
+                os.utime(dst, ns=(f.get("mtime_ns") or time.time_ns(), f.get("mtime_ns") or time.time_ns()))
+            except OSError:
+                pass
+            restored.append((f, dst))
+        except OSError as e:
+            failed.append({"file": f"{f['root']}/{f['path']}", "why": f"could not be written ({e.strerror or e})"})
+        if progress and i % 50 == 0:
+            progress({"files": i + 1, "of": len(m["files"])})
+    for f, dst in restored:  # the check: every restored file, read again from where it was put
+        try:
+            ok = os.stat(dst).st_size == f["size"] and _hash_file(dst) == f["sha256"]
+        except OSError:
+            ok = False
+        if ok:
+            nbytes += f["size"]
+        else:
+            failed.append({"file": f"{f['root']}/{f['path']}", "why": "does not match the backup's checksum"})
+    verified = len(restored) - sum(1 for x in failed if x["why"].startswith("does not match"))
+    adjusted = _repoint(target, m) if (target / "library").is_dir() else []
+    report = {
+        "ok": not failed, "id": snap_id, "at": m.get("at") or "", "into": str(target), "files": len(m["files"]),
+        "verified": verified, "bytes": nbytes, "failed": failed[:200], "failed_count": len(failed),
+        "adjusted": adjusted, "library": str(target / "library"),
+        "left_out": m.get("left_out") or {},
+    }
+    try:
+        fsio.write_atomic(target / "restore-report.json", json.dumps(report, ensure_ascii=False, indent=1))
+    except OSError:
+        pass
+    return report
+
+
+def _repoint(target: Path, m: dict) -> list[str]:
+    """After the check: make the restored library point at the restored folders, not at the ones it was copied
+    from (state/library.json and state/papers.json name folders by their full path). -> the files changed."""
+    lib = target / "library"
+    old = {k: Path(v) for k, v in (m.get("roots") or {}).items() if k in ROOTS}
+    new = {k: target / k for k in old}
+    changed = []
+
+    def moved(p: str) -> Path | None:
+        """Where a folder of the old library is in the restored one (None: it was not part of the backup)."""
+        for k in ("papers", "documents", "library"):
+            if k in old and _inside(Path(p), old[k]):
+                try:
+                    return new[k] / _resolve(p).relative_to(_resolve(old[k]))
+                except ValueError:
+                    return new[k]
+        return None
+
+    docs = new["documents"] if "documents" in new else None
+    cfg = lib / "state" / paths.LIBRARY_CONFIG
+    try:
+        cur = json.loads(cfg.read_text(encoding="utf-8")).get("documents")
+    except (OSError, ValueError, AttributeError):
+        cur = None
+    if docs is None:
+        docs = (moved(cur) if cur else None) or lib
+    if (lib / "state").is_dir() and cur != str(docs):
+        paths.write_json_atomic(cfg, {"documents": str(docs)})
+        changed.append("library/state/library.json")
+    mark = docs / paths.DOCS_MARKER
+    if mark.is_file():
+        try:
+            d = json.loads(mark.read_text(encoding="utf-8"))
+            d["library"] = str(lib)
+            paths.write_json_atomic(mark, d)
+            changed.append(str(mark.relative_to(target)).replace(os.sep, "/"))
+        except (OSError, ValueError, TypeError):
+            pass
+    pj = lib / "state" / "papers.json"
+    try:
+        pc = json.loads(pj.read_text(encoding="utf-8"))
+        folder = pc.get("folder") if isinstance(pc, dict) else None
+    except (OSError, ValueError):
+        pc, folder = None, None
+    if folder:
+        to = moved(folder)
+        if to is None:
+            pc.pop("folder", None)  # a folder that was not backed up: the restored library uses its own
+        else:
+            pc["folder"] = str(to)
+        paths.write_json_atomic(pj, pc)
+        changed.append("library/state/papers.json")
+    return changed
+
+
+# ---------------------------------------------------------------- status and the schedule
+def next_run(cfg: dict, now: dt.datetime | None = None) -> dt.datetime | None:
+    """When the next scheduled backup is due (None: backups are not set up; `now` when there is none yet)."""
+    if cfg.get("choice") != "set" or not cfg.get("destination"):
+        return None
+    last = _when((cfg.get("last") or {}).get("at"))
+    due = last + dt.timedelta(seconds=EVERY) if last else (now or _now())
+    tried = _when(cfg.get("last_try"))
+    if tried and (not last or tried > last):  # the last try didn't make a backup: not before RETRY has passed
+        due = max(due, tried + dt.timedelta(seconds=RETRY))
+    return due
+
+
+def status(lib: Library, notes: int | None = None) -> dict:
+    cfg = load_config(lib.vault)
+    choice = cfg.get("choice") if cfg.get("choice") in ("set", "off", "later") else None
+    dest = cfg.get("destination") if choice == "set" else None
+    now = _now()
+    ask = False
+    if choice is None:
+        ask = notes is None or notes > 0     # an empty library has nothing to lose yet
+    elif choice == "later":
+        after = _when(cfg.get("ask_after"))
+        ask = after is None or now >= after
+    due = next_run(cfg, now)
+    out = {
+        "choice": choice, "destination": dest, "ask": ask, "every_hours": EVERY // 3600,
+        "reachable": reachable(dest) if dest else None,
+        "same_volume": bool(dest) and same_volume(dest, lib.vault),
+        "last": cfg.get("last") if choice == "set" else None,
+        "skipped": cfg.get("skipped") if choice == "set" else None,
+        "error": cfg.get("error") if choice == "set" else None,
+        "next": _iso(due) if due else None, "due": bool(due and due <= now),
+        "ask_after": cfg.get("ask_after") if choice == "later" else None,
+        "folders": {k: fsio.plain(v) for k, v in lib.roots.items()},
+    }
+    if dest:
+        out["store"] = str(store_dir(lib, dest))
+    return out
+
+
+class Scheduler:
+    """A backup a day while the app runs, and at once after a start when one was missed. tick() does one check
+    (and the backup, in the calling thread); start() runs tick() on a background thread, so the app never waits
+    for a backup. An unreachable destination is a calm skip, tried again RETRY later."""
+
+    def __init__(self, lib_fn, *, first: float = 45.0, every: float = 60.0, on_done=None):
+        self.lib_fn, self.first, self.every, self.on_done = lib_fn, first, every, on_done
+        self.running: dict | None = None    # {"what": "backup", "since": iso, "files": n, ...} while one runs
+        self._busy = threading.Lock()
+        self._stop = threading.Event()
+        self._thread: threading.Thread | None = None
+
+    def due(self, now: dt.datetime | None = None) -> bool:
+        now = now or _now()
+        due = next_run(load_config(self.lib_fn().vault), now)
+        return bool(due and due <= now)
+
+    def tick(self, now: dt.datetime | None = None) -> str | None:
+        """-> "done", "skipped", "failed", or None when no backup was due."""
+        if not self.due(now):
+            return None
+        return self.backup(now=now)[0]
+
+    def backup(self, now: dt.datetime | None = None, dest=None) -> tuple[str, dict | str]:
+        """Run one backup now. -> ("done", report) | ("skipped" | "failed" | "busy", message)."""
+        if not self._busy.acquire(blocking=False):
+            return "busy", "A backup is already running."
+        try:
+            self.running = {"what": "backup", "since": _iso(_now()), "files": 0, "bytes": 0, "copied_bytes": 0}
+            try:
+                rep = run(self.lib_fn(), dest, now=now, progress=lambda p: self.running.update(p))
+                out = ("done", rep)
+            except Skipped as e:
+                out = ("skipped", str(e))
+            except BackupError as e:
+                out = ("failed", str(e))
+            except Exception as e:  # never let a backup take the scheduler down
+                paths.log(f"backup failed: {e!r}")
+                save_config(self.lib_fn().vault, {"error": {"at": _iso(_now()), "why": f"The backup failed ({e.__class__.__name__})."},
+                                                  "last_try": _iso(_now())})
+                out = ("failed", f"The backup failed ({e.__class__.__name__}).")
+        finally:
+            self.running = None
+            self._busy.release()
+        if self.on_done:
+            try:
+                self.on_done(*out)
+            except Exception:
+                pass
+        return out
+
+    def start(self) -> None:
+        if self._thread or os.environ.get("RB_BACKUP_SCHEDULER", "1") == "0":
+            return
+
+        def loop():
+            if self._stop.wait(self.first):
+                return
+            while True:
+                try:
+                    self.tick()
+                except Exception as e:
+                    paths.log(f"backup scheduler: {e!r}")
+                if self._stop.wait(self.every):
+                    return
+        self._thread = threading.Thread(target=loop, daemon=True, name="rb-backup")
+        self._thread.start()
+
+    def stop(self) -> None:
+        self._stop.set()

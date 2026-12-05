@@ -31,8 +31,9 @@ from . import paths
 
 SCHEMA_VERSION = 2
 META = "meta.json"
-# Never copied into a pre-migration backup: big and untouched by migrations (pdfs/), derived (.index/),
-# or not part of the library (.trash/, exports/, backups/, a git snapshot repo).
+# Never copied into a pre-migration backup: big and untouched by migrations (pdfs/: a migration may move a PDF,
+# never rewrites or overwrites one), derived (.index/), or not part of the library (.trash/, exports/, backups/,
+# a git snapshot repo). This zip only undoes a migration; the backup that holds the PDFs is app/snapshots.py.
 BACKUP_SKIP = {"pdfs", "PDFs", ".index", ".trash", "exports", "backups", ".git"}
 
 
