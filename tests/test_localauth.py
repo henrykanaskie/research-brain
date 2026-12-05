@@ -446,7 +446,9 @@ def test_the_launcher_and_scripts_send_the_token(tmp_path, monkeypatch):
     assert [r.full_url for r in sent] == ["http://127.0.0.1:8799/api/quit", "http://127.0.0.1:8799/api/import/pdf"]
     assert all(r.get_header("X-rb-token") == localauth.token() for r in sent)
     src = launcher._mac_applet_source("/usr/local/bin/research-brain", 8799)
-    assert "X-RB-Token: %s" in src and "$(cat " in src and str(tmp_path / "data" / "local-token") in src
+    assert "X-RB-Token: %s" in src and "$(cat " in src
+    # the path as an AppleScript string (on Windows, where this text is only built by this test, its backslashes are doubled)
+    assert "property tokenPath : " + launcher._as_str(tmp_path / "data" / "local-token") in src
     ps1 = (ROOT / "install.ps1").read_text(encoding="utf-8")
     assert '"local-token"' in ps1 and '$Hdr["X-RB-Token"] = $Tok' in ps1 and "-Headers $Hdr" in ps1
     run_sh = (ROOT / "run.sh").read_text(encoding="utf-8")

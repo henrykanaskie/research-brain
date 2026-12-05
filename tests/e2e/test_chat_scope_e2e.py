@@ -182,11 +182,14 @@ def test_the_paperclip_attaches_papers_as_small_chips_in_general(ctx, server, li
     menu.get_by_role("menuitem", name="Add papers or notes").click()
     sheet = page.locator(".ca-sheet")
     expect(sheet).to_be_visible()
+    # the search runs 150 ms after typing and redraws the list: wait for the rows it draws, or a click can land on a
+    # row that is being replaced (pressed on the old row, released on the new one: no click). The list as first
+    # drawn, before typing, can already hold only these rows, so mark those: the search's rows are new ones.
+    page.wait_for_function("document.querySelectorAll('.ca-sheet .ca-row, .ca-sheet .ca-empty').length > 0")
+    page.evaluate("document.querySelectorAll('.ca-sheet .ca-list > *').forEach((n) => { n.dataset.before = '1'; })")
     page.fill(".ca-sheet .ca-q", "Scope test")
-    # the search runs 150 ms after typing and redraws the list: wait for its rows, or a click can land on a row
-    # that is being replaced
     page.wait_for_function("(() => { const r = [...document.querySelectorAll('.ca-sheet .ca-row')];"
-                           " return r.length && r.every((b) => /scope test/i.test(b.textContent)); })()")
+                           " return r.length && r.every((b) => !b.dataset.before && /scope test/i.test(b.textContent)); })()")
     row = sheet.locator(".ca-row", has_text="Scope test: sheath formation").first
     row.click()
     expect(row).to_have_class(re.compile(r"\bon\b"))  # added (the row shows it)

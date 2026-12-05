@@ -70,7 +70,16 @@ def hold(c, passphrase=PASS) -> str:
 
 
 def leftovers(dirs) -> list[str]:
-    return sorted(p.name for p in (dirs / "tmp").iterdir())
+    """What is in the temp folder. One thing may be: the AI command line's working folder, which app/claude_cli.py
+    makes in the temp folder when the app is loaded on Windows (elsewhere it is in the user's cache folder). It is
+    not an export's or an import's, and it must hold nothing."""
+    out = []
+    for p in sorted((dirs / "tmp").iterdir()):
+        if p.is_dir() and p.name.startswith("research_brain_claude_"):
+            out += [f"{p.name}/{q.name}" for q in sorted(p.iterdir())]
+        else:
+            out.append(p.name)
+    return out
 
 
 # ================================================================ the warning

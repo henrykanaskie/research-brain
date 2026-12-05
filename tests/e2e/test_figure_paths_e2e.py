@@ -456,12 +456,18 @@ def test_figures_still_select_copy_and_edit_under_the_mac_windows_no_select_css(
             assert p.evaluate(us, t.element_handle()) == "text", i
             boxes.nth(i).scroll_into_view_if_needed()
             bb = t.bounding_box()
-            p.mouse.move(bb["x"] + 1, bb["y"] + bb["height"] / 2)
+            # Drag inside the letters, a quarter to three quarters of the way along. A drag that ends at the very
+            # edge of the text's box can end on the shape behind it (in Arial and fonts of its widths, so on Windows
+            # and Linux, the last pixel of the box is not the text's), and Chromium then selects nothing, since that
+            # shape may not be selected under this CSS.
+            x0, x1, y = bb["x"] + bb["width"] * 0.25, bb["x"] + bb["width"] * 0.75, bb["y"] + bb["height"] / 2
+            p.mouse.move(x0, y)
             p.mouse.down()
-            p.mouse.move(bb["x"] + bb["width"] - 1, bb["y"] + bb["height"] / 2, steps=6)
+            p.mouse.move(x1, y, steps=6)
             p.mouse.up()
             picked = p.evaluate("() => String(getSelection())").strip()
-            assert picked and picked in t.text_content(), (i, picked, t.text_content())
+            under = p.evaluate("(pts) => pts.map(([x, y]) => { const e = document.elementFromPoint(x, y); return e ? e.tagName : null; })", [[x0, y], [x1, y]])
+            assert picked and picked in t.text_content(), (i, picked, t.text_content(), bb, under, p.viewport_size)
             p.evaluate("() => getSelection().removeAllRanges()")
         assert p.evaluate(us, boxes.nth(2).locator(".rb-figcap-t").element_handle()) == "text"
         assert boxes.nth(2).locator(".rb-figcap-t").text_content() == "Two splits of one spectrum agree."
