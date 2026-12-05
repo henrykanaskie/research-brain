@@ -320,7 +320,8 @@ def test_mermaid_and_svg_figures(page_in, srv):
     assert re.search(r"Bob-->>Alice: Hi back\n%% rbStyle \{.*\"bg\":\"#FFF8E7\".*\}\n```", content), content
     expect(answer.locator(".md-visual-mermaid svg [data-rb-bg]")).to_have_count(1)
     # a flowchart the app draws itself: edited as it's shown, kept in the mermaid block
-    flow = answer.locator(".md-visual-mermaid").filter(has_text="Measure").first
+    # (the box of the diagram: the sequence diagram's check says "measured" too)
+    flow = answer.locator(".md-visual-diagram.md-visual-mermaid").filter(has_text="Measure").first
     sheet = _open(flow)
     word = sheet.locator('.fe-words label:has(small:text-is("Report")) input')
     word.fill("Paper")
@@ -330,7 +331,7 @@ def test_mermaid_and_svg_figures(page_in, srv):
     expect(p.locator(".fe-sheet")).to_have_count(0)
     content = _content(p)
     assert re.search(r"```mermaid\nflowchart LR\n.*B --> C\[Report\]\n%% rbStyle \{\"text\":\{\"Report\":\"Paper\"\}\}\n```", content, re.S), content
-    expect(answer.locator(".md-visual-mermaid").filter(has_text="Measure").first.locator(".md-visual-fig")).to_contain_text("Paper")
+    expect(answer.locator(".md-visual-diagram.md-visual-mermaid").filter(has_text="Measure").first.locator(".md-visual-fig")).to_contain_text("Paper")
     # an SVG figure (drawn as a picture, never run): a word changed
     art = answer.locator(".md-visual-svg")
     sheet = _open(art)
@@ -659,8 +660,8 @@ def test_sizes_exports_and_warnings_after_review(page_in, srv):
     (name, pdf), = _saved(p)
     box = re.search(rb"/MediaBox \[\s*0 0 ([\d.]+) ([\d.]+)\s*\]", pdf)
     assert abs(float(box.group(1)) - 252.283) < 0.02
-    # Chromium keeps a large figure at the DPI asked for (only WebKit's canvas limit lowers it)
-    if p.engine == "chromium":
+    # a large figure keeps the DPI asked for, in the Mac window's WebKit too (it was held to a phone's canvas limit)
+    if p.engine in ("chromium", "webkit"):
         p.evaluate("async () => { window.__fe.set({ size: { preset: 'nat2', w: 183, unit: 'mm' }, dpi: 1200, bg: undefined, bgAlpha: undefined }); await window.__fe.wait(); await window.__fe.exportAs('png'); }")
         (name, png), = _saved(p)
         w, _h, ppm = _png_dpi(png)

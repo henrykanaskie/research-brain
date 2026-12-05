@@ -118,8 +118,27 @@ def page(request, srv):
         p.goto(srv.base + "/")
         _wait(p, READY)
         yield p
-        assert not p.errors, p.errors
+        _settled(p)
+        # (WebKit reports a request that a reload or the closing page cut short as a page error, "... due to access
+        # control checks": the settings mirror, static/settings.js, sends the journal to /api/ui-state every 3 s)
+        errors = [e for e in p.errors if "access control checks" not in e]
+        assert not errors, errors
         b.close()
+
+
+def _settled(page, timeout=8_000):
+    """Waits until the journal in this browser is the one kept in the library (static/settings.js mirrors it to
+    /api/ui-state every 3 s): after that no request of the mirror is on its way, so a reload or the closing page
+    cuts none short."""
+    same = """async () => { const r = await fetch('/api/ui-state'); if (!r.ok) return true; const kept = ((await r.json()).state || {}).figTarget;
+      let here = null; try { here = JSON.parse(localStorage.getItem('rb.figTarget') || 'null'); } catch { here = null; }
+      return JSON.stringify(kept == null ? null : kept) === JSON.stringify(here); }"""
+    end = time.monotonic() + timeout / 1000
+    while time.monotonic() < end:
+        if page.evaluate(same):
+            return True
+        page.wait_for_timeout(200)
+    return False
 
 
 def save(page, kind, spec, target):
@@ -297,6 +316,7 @@ def test_with_no_venue_files_are_saved_as_before(page):
 def test_the_venue_is_kept_and_picked_in_settings(page, srv):
     page.evaluate("() => window.RBLooks.setTarget({ venue: 'science', col: 'full' })")
     assert page.evaluate("() => JSON.parse(localStorage.getItem('rb.figTarget'))") == {"venue": "science", "col": "full"}
+    assert _settled(page), "the journal was not kept in the library"  # (and nothing is being sent when the page reloads)
     page.reload()
     _wait(page, READY)
     assert page.evaluate("() => window.RBLooks.target()") == {"venue": "science", "col": "full"}

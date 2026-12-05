@@ -251,7 +251,7 @@ def test_panels_line_up_share_axes_and_have_one_legend_at_natures_double_column(
 
 def test_a_panel_figure_saves_at_the_journals_width(page_in):
     p = page_in()
-    # (the two-panel figure: the 2 x 2 one at 600 DPI is more pixels than WebKit gives a canvas)
+    # (the two-panel figure; the 2 x 2 one at 600 DPI is in test_figure_paths_e2e.py)
     got = p.evaluate(SAVE, [json.dumps({**TWO, "rbStyle": {"look": "paper"}}), {"venue": "nature", "col": "double"}])
     png = base64.b64decode(got["image/png"])
     w = int.from_bytes(png[16:20], "big")

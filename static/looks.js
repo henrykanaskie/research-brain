@@ -230,19 +230,48 @@
     };
     return plain + tok[l];
   }
-  /** matplotlib settings for Python plots (static/runcode/worker.js), or null for matplotlib's own. */
+  /** matplotlib settings for Python plots in a look (static/runcode.js sends them with each run; the worker,
+   *  static/runcode/worker.js, sets the ones it knows before the code runs, and the code's own settings win).
+   *
+   *  Every look draws its series in the charts' one tested palette (static/figures.js PAL), Expressive and Minimal
+   *  too (Expressive kept matplotlib's own colours and Minimal a row of greys, where its charts have the palette);
+   *  a Minimal picture of values (imshow) is grey, as its heatmaps are. The type and line weights follow the look's
+   *  charts: large with a bold key line for a talk, small and thin for a journal, light for Minimal, heavy for
+   *  Expressive. The face is the sandbox's own sans (DejaVu Sans, the only family it has: no font of this computer
+   *  reaches it), in Paper too, whose charts are set in a sans (Paper plots were in a serif).
+   *
+   *  With a journal chosen (target()), no text is set under the venue's smallest size: font.size, which the tick
+   *  labels, axis titles and legend follow, is raised to it. The figure's size in inches (the column's width), the
+   *  resolution of the picture and a dash per series are sent as well ("figure.figsize", "savefig.dpi", "dashes"):
+   *  the worker takes only the settings on its own list, which has none of these yet, so until it does a plot keeps
+   *  matplotlib's 6.4 x 4.8 in at 144 DPI and tells its series apart by colour alone. */
   function mplLook(l) {
     l = valid(l) || cur;
-    const quiet = { 'axes.spines.top': false, 'axes.spines.right': false, 'axes.grid': false, 'legend.frameon': false,
-      'axes.linewidth': 0.8, 'lines.linewidth': 1.6, 'font.size': 10, 'axes.titlesize': 11, 'axes.titleweight': 'normal',
-      'figure.facecolor': 'white', 'axes.facecolor': 'white', 'savefig.facecolor': 'white' };
     // the charts' tested colour-blind-safe palette (static/figures.js PAL; tests/test_figure_palette.py keeps them the same)
     const cycle = ['#215CBE', '#B4861C', '#86091A', '#478456', '#703E72', '#018ECC', '#6F6E0F', '#1E3E41'];
-    if (l === 'presentation') return { ...quiet, cycle };
-    if (l === 'paper') return { ...quiet, 'font.size': 9, 'axes.titlesize': 9, 'lines.linewidth': 1.2, 'font.family': 'serif',
-      cycle };
-    if (l === 'minimal') return { ...quiet, cycle: ['#1F4E79', '#4D4D4D', '#8C8C8C', '#BDBDBD', '#262626'], 'image.cmap': 'Greys' };
-    return null;
+    const base = { 'axes.spines.top': false, 'axes.spines.right': false, 'axes.grid': false, 'legend.frameon': false,
+      'figure.facecolor': 'white', 'axes.facecolor': 'white', 'savefig.facecolor': 'white', 'font.family': 'sans-serif' };
+    const type = {
+      presentation: { 'font.size': 12, 'axes.titlesize': 14, 'axes.titleweight': 'bold', 'lines.linewidth': 2.4, 'axes.linewidth': 1 },
+      paper: { 'font.size': 8, 'axes.titlesize': 9, 'axes.titleweight': 'normal', 'lines.linewidth': 1, 'axes.linewidth': 0.8 },
+      minimal: { 'font.size': 10, 'axes.titlesize': 11, 'axes.titleweight': 'normal', 'lines.linewidth': 1.4, 'axes.linewidth': 0.6, 'image.cmap': 'Greys' },
+      expressive: { 'font.size': 11, 'axes.titlesize': 15, 'axes.titleweight': 'bold', 'lines.linewidth': 2.8, 'axes.linewidth': 1.2 },
+    }[l];
+    const out = { ...base, ...type, cycle, look: l };
+    const P = FG(), now = target(), T = P && now ? P.venueTarget(now.venue, now.col) : null;
+    if (T) {
+      // the venue's text floor (points are points in matplotlib: at the figure's own size in inches)
+      out['font.size'] = Math.max(out['font.size'], T.minPt);
+      out['axes.titlesize'] = Math.max(out['axes.titlesize'], T.minPt);
+      // for the worker's list (see above): the column's width in inches, 4 : 3, and the venue's resolution
+      const w = +(T.mm / 25.4).toFixed(3);
+      out['figure.figsize'] = [w, +Math.min(w * 0.75, T.maxHmm / 25.4).toFixed(3)];
+      out['savefig.dpi'] = T.dpi;
+      out.target = { venue: T.venue, col: T.col, mm: T.mm, minPt: T.minPt, dpi: T.dpi };
+    }
+    // a dash for each series, as the charts have (static/figures.js seriesDashes), for the worker's list
+    out.dashes = ['-', '--', ':', '-.', '-', '--', ':', '-.'];
+    return out;
   }
 
   // ------------------------------------------------------------------ redrawing in place

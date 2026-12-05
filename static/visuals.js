@@ -255,6 +255,8 @@
     const show = el('button', { class: 'btn btn-text btn-sm', type: 'button', text: 'Show code',
       onclick: () => { code.hidden = !code.hidden; show.textContent = code.hidden ? 'Show code' : 'Hide code'; } });
     const save = el('button', { class: 'btn btn-text btn-sm', type: 'button', text: 'Save image', onclick: async () => {
+      // a drawing Mermaid made: saved on its journal's column, as its PNG, TIFF and EPS are (static/figures.js)
+      if (kind === 'mermaid' && window.RBFigures && window.RBFigures.saveMermaid) { window.RBFigures.saveMermaid('svg', code.textContent.trim() || src); return; }
       // a file that looks the same anywhere, in paper colours (static/figexport.js); the drawing as shown if that fails
       let svg = '';
       try { if (window.RBFigExport) svg = await window.RBFigExport.figureSvg(kind, code.textContent.trim() || src, fig); } catch { /* below */ }
@@ -288,8 +290,9 @@
       const f = parseFloat(getComputedStyle(t).fontSize);
       if (f && t.textContent.trim()) small = Math.min(small, f);
     }
-    const scale = fig.clientWidth / vb.width, min = 10 / Math.max(small, 8);
-    if (scale >= min || min >= 1) return;
+    // (words of 10 px or less as drawn, a Gantt chart's dates, keep their size: they were shrunk to 4 px)
+    const scale = fig.clientWidth / vb.width, min = Math.min(1, 10 / Math.max(small, 8));
+    if (scale >= min) return;
     svg.style.maxWidth = 'none';
     svg.style.width = Math.ceil(vb.width * min) + 'px';
     svg.style.flex = '0 0 auto';
@@ -309,9 +312,12 @@
 
   const cache = new Map();  // theme + source -> {svg} | {err} | Promise
   function drawMermaid(pre, src) {
-    const key = (darkTheme() ? 'd' : 'l') + (window.RBLooks ? window.RBLooks.current() : '') + '\u0000' + src;  // the default look changes the drawing
+    // (the default look and the journal the figures are for change the drawing)
+    const key = (darkTheme() ? 'd' : 'l') + (window.RBLooks ? window.RBLooks.current() + JSON.stringify(window.RBLooks.target ? window.RBLooks.target() : null) : '') + '\u0000' + src;
     pre.replaceWith(visualBox('mermaid', src, (fig, t) => {
-      const ok = (svg) => { busy(fig, false); fig.innerHTML = svg; requestAnimationFrame(() => readableMermaid(fig)); };
+      // once drawn: readable in the chat, then on its journal's column and checked (static/figures.js mermaidDrawn)
+      const ok = (svg, s) => { busy(fig, false); fig.innerHTML = svg; requestAnimationFrame(() => { readableMermaid(fig);
+        if (window.RBFigures && window.RBFigures.mermaidDrawn) window.RBFigures.mermaidDrawn(fig, s || src); }); };
       const fail = (e) => {
         busy(fig, false);
         fig.replaceChildren(el('div', { class: 'md-visual-err', title: (e && e.message) || '',
@@ -330,7 +336,7 @@
         if (!r.err) { ok(r.svg); return; }
         const fixed = B() ? await B().repair('mermaid', src, (r.err && r.err.message) || String(r.err), fig) : '';
         if (!fixed) { fail(r.err); return; }
-        mermaidSvg(fixed).then((svg) => { ok(svg); t.code.firstChild.textContent = fixed; B().repaired('mermaid', src, fixed); }, () => fail(r.err));
+        mermaidSvg(fixed).then((svg) => { ok(svg, fixed); t.code.firstChild.textContent = fixed; B().repaired('mermaid', src, fixed); }, () => fail(r.err));
       });
     }));
   }

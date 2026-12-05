@@ -329,7 +329,14 @@
    *  its own edits over it; null when neither changes anything. */
   function drawStyle(x, lang) {
     const own = styleIn(x, lang);
-    return window.RBLooks ? window.RBLooks.drawStyle(own) : own;
+    let st = window.RBLooks ? window.RBLooks.drawStyle(own) : own;
+    if (lang === 'mermaid') {
+      // a mermaid drawing takes its type, sizes and palette from its look in every look (mermaidSource), Expressive
+      // with no edits too; and it must know whether a palette is the user's own or only the look's base
+      if (!st) st = { look: window.RBLooks ? window.RBLooks.current() : 'presentation' };
+      Object.defineProperty(st, 'ownPalette', { value: !!(own && own.palette !== undefined), enumerable: false });
+    }
+    return st;
   }
   /** The size the figure is drawn at, in CSS px (96 per inch), or null to fit the room. */
   function physical(st) {
@@ -577,33 +584,83 @@
     }
     return [...new Set(out)].join(', ') || SANS.join(', ');
   }
-  /** A mermaid block with the style as an init directive (fonts, colours, spacing, curves) and its direction. */
+  /* What each look means for a drawing Mermaid makes itself (a sequence, class, state, ER, Gantt or pie diagram: a
+   * flowchart, xychart or timeline is drawn by the app's own renderers, static/figures.js). The type face and the
+   * text size are those of the look's diagrams (static/figures.js SCI and CHART_LOOKS), so a sequence diagram beside
+   * a flowchart reads as the same figure family: large for a talk, small Arial for a journal, light for Minimal,
+   * Avenir for Expressive. The colours of anything that is a series (a pie's slices, an xychart's lines) are the
+   * charts' one tested palette in every look. */
+  const MM_LOOK = {
+    presentation: { font: 'Helvetica Neue, Helvetica, Arial, sans-serif', size: 15 },
+    paper: { font: 'Arial, Helvetica, sans-serif', size: 11.5 },
+    minimal: { font: 'Helvetica Neue, Helvetica, Arial, sans-serif', size: 12.5 },
+    expressive: { font: 'Avenir Next, Avenir, Segoe UI, Helvetica Neue, Helvetica, Arial, sans-serif', size: 14 },
+  };
+  /** A mermaid block with the style as an init directive (fonts, sizes, colours, spacing, curves) and its direction.
+   *  opts: { dark, target, width }: the journal the figure is for (default: the one in the settings; null for none)
+   *  and the width a Gantt chart is laid out at (default: the journal's column, else the room the chat has). */
   function mermaidSource(code, st, opts = {}) {
-    // the app's font unless the style says otherwise: a directive's theme starts from mermaid's own (Trebuchet)
-    const tv = { fontFamily: mmFont('Helvetica Neue, Helvetica, Arial, sans-serif') }, cfg = { theme: 'base', themeVariables: tv, flowchart: {}, htmlLabels: false };
+    const P = F(), LK = own(MM_LOOK, st.look) ? MM_LOOK[st.look] : MM_LOOK.presentation;
+    // (a figure with a size of its own: that venue's floor, or none; else the journal in the settings)
+    const T = opts.target !== undefined ? opts.target : (P && P.figTarget ? P.figTarget(st, null, true) : null);
+    // the journal's smallest text, in px of the drawing (a CSS px is 0.75 pt when the drawing is not made smaller)
+    const floor = T ? Math.ceil((T.minPt / 0.75) * 10) / 10 : 0;
+    const px = (v) => Math.max(Math.round(v * (st.fk || 1) * 10) / 10, floor);
+    const size = px(LK.size), face = mmFont(fontCss(st) || LK.font);
+    // (a directive's theme starts from mermaid's own, Trebuchet at 16 px: the look's face and size are always given)
+    // (the face and size are given at the top too: a sequence diagram takes its own from there, not from the theme)
+    const tv = { fontFamily: face, fontSize: size + 'px' }, cfg = { theme: 'base', themeVariables: tv, flowchart: {}, htmlLabels: false, fontFamily: face, fontSize: size };
+    // each kind of diagram has sizes of its own beside the theme's: a sequence's actors, messages and notes, an ER
+    // diagram's names, a pie's title, slices and legend, a Gantt chart's bars, sections and dates
+    cfg.sequence = { actorFontSize: size, messageFontSize: size, noteFontSize: Math.max(size - 1, floor), actorFontFamily: face, messageFontFamily: face, noteFontFamily: face };
+    cfg.er = { fontSize: size };
+    // (a pie has one width, about 600 px, whatever its text: for a column narrower than that its words are set larger,
+    // so they are at the venue's smallest size once the pie is on the column)
+    const pie = T && T.w < 600 ? Math.max(size, Math.min(floor * 600 / T.w, size * 2.4)) : size;
+    Object.assign(tv, { pieTitleTextSize: Math.round(pie * 1.3) + 'px', pieSectionTextSize: Math.round(pie * 10) / 10 + 'px', pieLegendTextSize: Math.round(pie * 10) / 10 + 'px' });
+    const bar = Math.max(Math.min(size, 13), floor, 10);
+    // a Gantt chart is laid out at a width it is given (it took the page's, 1400 px, and was then fitted to the
+    // chat: its 10 px dates showed at 4 px): the journal's column, else the room the chat has
+    const mine = physical(st);
+    const room = opts.width || (T ? T.w : mine ? mine.w : P && P.roomWidth ? P.roomWidth() : 0);
+    cfg.gantt = { fontSize: bar, sectionFontSize: bar, ...(room ? { useWidth: Math.round(room) } : {}) };
+    let css = `.titleText,.sectionTitle,.taskText,.taskTextOutsideRight,.taskTextOutsideLeft,.grid .tick text{font-family:${face}!important}`
+      + `.grid .tick text{font-size:${Math.max(10, floor)}px!important}`
+      // WebKit (the Mac window) does not hand a text's baseline on to the pieces inside it: a label mermaid centres
+      // on its box (a sequence's actors, its notes) sat 3 to 5 px above the middle there, and in the pictures saved there
+      + 'text tspan{dominant-baseline:inherit}'
+      // (a pie's legend is set 12% narrower by mermaid: Helvetica Neue then shows in its bold condensed face)
+      + '.legend text{font-stretch:normal!important}';
     if (st.anatomy) {
       // the scientific anatomy (static/figures.js SCI): white boxes with one thin dark outline, square corners,
       // straight connectors, plain edge labels, no tints; light or dark as drawn
       const dk = !!opts.dark, line = dk ? '#C9CDD0' : '#2B2F33', box = dk ? '#1E2429' : '#FFFFFF', band = dk ? '#232A30' : '#F3F4F2';
       Object.assign(tv, { primaryColor: box, mainBkg: box, secondaryColor: box, tertiaryColor: box, primaryBorderColor: line, nodeBorder: line,
         lineColor: line, clusterBkg: st.anatomy === 'paper' ? box : band, clusterBorder: st.anatomy === 'paper' ? (dk ? '#6B7177' : '#9A9FA4') : band,
-        edgeLabelBackground: box, actorBkg: box, actorBorder: line, signalColor: line, noteBkgColor: band, noteBorderColor: line,
-        fontFamily: mmFont('Helvetica Neue, Helvetica, Arial, sans-serif') });
+        edgeLabelBackground: box, actorBkg: box, actorBorder: line, signalColor: line, noteBkgColor: band, noteBorderColor: line });
       cfg.flowchart.curve = 'linear';
-      cfg.themeCSS = '.node rect,.node polygon,.node circle,.node path,rect.actor,.note,.cluster rect{stroke-width:1px!important}'
+      css += '.node rect,.node polygon,.node circle,.node path,rect.actor,.note,.cluster rect{stroke-width:1px!important}'
         + '.node rect,.cluster rect,rect.actor,.note{rx:0!important;ry:0!important}'
         + '.edgePath .path,.flowchart-link,.messageLine0,.messageLine1{stroke-width:1px!important}'
         + (st.anatomy === 'paper' ? '.cluster rect{stroke-dasharray:4 3}' : '')
         + 'svg *{filter:none!important}';
     }
-    const font = fontCss(st);
-    if (font) { tv.fontFamily = mmFont(font); cfg.fontFamily = font; }
-    if (st.fk) tv.fontSize = Math.round(14 * st.fk) + 'px';
-    const cat = st.palette || (st.colors && st.colors['*']) ? paletteOf(st, { cat: [] }) : null;
-    if (cat && cat.length) {
-      const c = cat[0], [r, g, b] = rgb(c), tint = '#' + [r, g, b].map((v) => Math.round(v * 0.14 + 255 * 0.86).toString(16).padStart(2, '0')).join('');
-      if (!st.anatomy) Object.assign(tv, { primaryColor: tint, mainBkg: tint, primaryBorderColor: c, nodeBorder: c });
+    cfg.themeCSS = css;
+    // series colours: the user's own palette (Edit figure) when there is one, else the charts' tested palette, in
+    // every look (a look's base palette, Paper's or Minimal's, is not the user's choice: its charts ignore it too)
+    const pal = P && P.palette ? P.palette()[opts.dark ? 'dark' : 'light'].cat : [];
+    const own1 = st.ownPalette || !!(st.colors && st.colors['*']) || (st.palette && st.ownPalette === undefined);
+    const cat = own1 ? paletteOf(st, { cat: pal }) : pal.slice();
+    if (cat.length) {
+      const tint = (c) => { const [r, g, b] = rgb(c); return '#' + [r, g, b].map((v) => Math.round(v * 0.14 + 255 * 0.86).toString(16).padStart(2, '0')).join(''); };
+      const c = cat[0];
+      if (!st.anatomy && (own1 || !opts.dark)) Object.assign(tv, { primaryColor: tint(c), mainBkg: tint(c), primaryBorderColor: c, nodeBorder: c });
       cat.slice(0, 12).forEach((x, i) => { tv['pie' + (i + 1)] = x; });
+      tv.pieOpacity = '1';  // the slices in the palette's own colours, as its legend shows them (mermaid draws them at 70%)
+      tv.xyChart = { plotColorPalette: cat.join(',') };
+      // a Gantt chart's "today" line and its critical tasks: the palette's red (mermaid's own is pure #FF0000)
+      const red = cat[2] || c;
+      Object.assign(tv, { todayLineColor: red, critBorderColor: red, ...(opts.dark ? {} : { critBkgColor: tint(red) }) });
     }
     if (st.ink) Object.assign(tv, { primaryTextColor: st.ink, textColor: st.ink, lineColor: st.ink, titleColor: st.ink });
     if (st.space) { cfg.flowchart.nodeSpacing = Math.round(34 * st.space); cfg.flowchart.rankSpacing = Math.round(48 * st.space); }
@@ -700,6 +757,8 @@
       return { svg: withNs(svg), w: sz.w, h: sz.h, series: [], kind: 'svg', inert: true };
     }
     if (lang === 'mermaid') {
+      // (as it is saved: in the paper colours, on the journal's column when one is chosen and it has no size of its own)
+      if (P && P.paperMermaid) { const r = await P.paperMermaid(src, { plain: true }); return { svg: withNs(r.svg), w: r.w, h: r.h, series: [], kind: 'mermaid', target: r.target || null }; }
       const svg = await window.RBVisuals.mermaidSvg(src);
       const sz = svgSize(svg);
       return { svg: withNs(svg), w: sz.w, h: sz.h, series: [], kind: 'mermaid' };
@@ -837,22 +896,42 @@
   async function rasterize(r, st, dpi) {
     const ps = printSize(r, st);
     // pixels for the print size at this DPI (96 CSS px to the inch). A canvas larger than the engine allows is
-    // drawn at the largest DPI that fits, and said so: WebKit stops at 16.7 megapixels; Chromium and Firefox
-    // allow far more (kept to 80 megapixels and 32,767 a side, for memory)
-    let scale = (ps.w / r.w) * (dpi / 96);
+    // drawn at the largest DPI that fits, and said so. WebKit on a phone or tablet stops at 16.7 megapixels; on a
+    // Mac (the desktop window) it draws and encodes far larger ones, as Chromium and Firefox do (kept to 80
+    // megapixels and 32,767 a side, for memory): a 2 x 2 figure at two columns and 600 DPI is 20 to 30 megapixels,
+    // and was saved at a lower resolution in the Mac window only. A canvas the engine refuses all the same (it
+    // then draws nothing) is found by reading a pixel back, and drawn again within the small limit.
+    const full = (ps.w / r.w) * (dpi / 96);
     const ua = navigator.userAgent || '';
     const webkit = /AppleWebKit/.test(ua) && !/Chrome|Chromium|Edg\//.test(ua);
-    const MAXPX = webkit ? 16_000_000 : 80_000_000, MAXSIDE = webkit ? 16_384 : 32_767;
-    const area = r.w * scale * r.h * scale, asked = scale;
-    if (area > MAXPX) scale *= Math.sqrt(MAXPX / area);
-    if (Math.max(r.w, r.h) * scale > MAXSIDE) scale *= MAXSIDE / (Math.max(r.w, r.h) * scale);
-    const capped = scale < asked * 0.999;
+    const handheld = webkit && (/iPhone|iPad|iPod/.test(ua) || navigator.maxTouchPoints > 1);
+    const fit = (maxPx, maxSide) => {
+      let k = full;
+      const area = r.w * k * r.h * k;
+      if (area > maxPx) k *= Math.sqrt(maxPx / area);
+      if (Math.max(r.w, r.h) * k > maxSide) k *= maxSide / (Math.max(r.w, r.h) * k);
+      return k;
+    };
+    const SMALL = [16_000_000, 16_384];
+    let scale = handheld ? fit(...SMALL) : fit(80_000_000, 32_767);
     const img = new Image();
     const svg = standaloneSvg(r, r.w, r.h);
     await new Promise((res, rej) => { img.onload = res; img.onerror = () => rej(new Error('the figure did not draw as a picture')); img.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg); });
     const c = document.createElement('canvas');
-    c.width = Math.max(1, Math.round(r.w * scale)); c.height = Math.max(1, Math.round(r.h * scale));
-    const g = c.getContext('2d');
+    let g = null;
+    const works = () => {
+      c.width = Math.max(1, Math.round(r.w * scale)); c.height = Math.max(1, Math.round(r.h * scale));
+      g = c.getContext('2d');
+      if (!g) return false;
+      try {
+        g.fillStyle = '#123456'; g.fillRect(c.width - 1, c.height - 1, 1, 1);
+        const d = g.getImageData(c.width - 1, c.height - 1, 1, 1).data;
+        g.clearRect(c.width - 1, c.height - 1, 1, 1);
+        return d[0] === 0x12 && d[1] === 0x34 && d[2] === 0x56 && d[3] === 255;
+      } catch { return false; }
+    };
+    if (!works() && scale > fit(...SMALL)) { scale = fit(...SMALL); works(); }
+    const capped = scale < full * 0.999;
     // what isn't drawn is paper white unless a background was chosen: none, or a colour (with its opacity, which
     // the drawing paints itself; white under it made a 30% blue opaque)
     if (!(st && st.bg)) { g.fillStyle = '#FFFFFF'; g.fillRect(0, 0, c.width, c.height); }
@@ -1710,8 +1789,8 @@
     function build() {
       // with no size of its own a figure is for the journal in the settings (static/looks.js), when there is one
       const LK = window.RBLooks, jt = LK && LK.target ? LK.target() : null;
-      const autoLabel = jt && lang !== 'svg' && lang !== 'mermaid' ? `The journal below: ${LK.targetText(jt).split(':')[0]}` : 'Natural size';
-      const journal = LK && LK.targetControl && lang !== 'svg' && lang !== 'mermaid' ? row('Journal', LK.targetControl(() => { build(); draw(); })) : null;
+      const autoLabel = jt && lang !== 'svg' ? `The journal below: ${LK.targetText(jt).split(':')[0]}` : 'Natural size';
+      const journal = LK && LK.targetControl && lang !== 'svg' ? row('Journal', LK.targetControl(() => { build(); draw(); })) : null;
       const sizeSel = select(SIZES.map((s) => [s.id, s.id === 'auto' ? autoLabel : s.label]), st.size ? (SIZES.some((s) => s.id === st.size.preset) ? st.size.preset : 'custom') : 'auto', (v) => change(() => {
         const p = SIZES.find((s) => s.id === v);
         if (v === 'auto') delete st.size;

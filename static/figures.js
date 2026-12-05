@@ -1889,8 +1889,13 @@
     const k = Math.min(1, T.w / r.w, T.maxH / r.h);
     const W = +(T.w / k).toFixed(2), x = +((W - r.w) / 2).toFixed(2);
     const head = (/<svg\b[^>]*>/i.exec(r.svg) || [''])[0];
-    const h2 = head.replace(/\sviewBox="[^"]*"/i, '').replace(/\s(width|height)="[^"]*"/gi, '').replace(/<svg\b/i, `<svg viewBox="${-x} 0 ${W} ${r.h}" width="${W}" height="${r.h}"`);
-    return { ...r, svg: r.svg.replace(head, h2), w: W, h: r.h, target: { ...T, k } };
+    // (a drawing whose viewBox does not start at 0 0, as mermaid's often do, keeps its origin)
+    const vb = ((/\sviewBox="([^"]*)"/i.exec(head) || [])[1] || '').trim().split(/[\s,]+/).map(Number);
+    const [x0, y0] = vb.length === 4 && vb.every(Number.isFinite) ? vb : [0, 0];
+    const h2 = head.replace(/\sviewBox="[^"]*"/i, '').replace(/\s(width|height)="[^"]*"/gi, '').replace(/\sstyle="[^"]*max-width[^"]*"/i, '').replace(/<svg\b/i, `<svg viewBox="${+(x0 - x).toFixed(2)} ${y0} ${W} ${r.h}" width="${W}" height="${r.h}"`);
+    // a background chosen in Edit figure (a rect the size of the drawing) covers the whole column
+    const svg = r.svg.replace(head, h2).replace(/<rect\b[^>]*\sdata-rb-bg="1"[^>]*>/i, (m) => m.replace(/\sx="[^"]*"/, ` x="${+(x0 - x).toFixed(2)}"`).replace(/\swidth="[^"]*"/, ` width="${W}"`));
+    return { ...r, svg, w: W, h: r.h, target: { ...T, k } };
   }
   /** A title or subtitle too long for the width, as lines (Vega draws a list as lines; a long one was cut off). */
   function wrapTitle(vl, width, L, font) {
@@ -2370,6 +2375,9 @@
 .rb-figcheck-list{margin:4px 0 0;padding:7px 12px 7px 26px;max-width:min(360px,100%);box-sizing:border-box;text-align:left;border:1px solid var(--rule,#D5D7D1);border-radius:8px;background:var(--sheet,#F7F7F4);color:var(--ink,#15181B);font-weight:400}
 .rb-figcheck-list[hidden]{display:none}
 .rb-figcheck-list li.fixed{color:var(--ink-2,#61676C);list-style:"✓  "}
+.rb-figcheck-chip.rb-figcheck-na::before{background:var(--ink-2,#61676C);opacity:.5}
+.rb-figcheck-list li.na{color:var(--ink-2,#61676C);list-style:none;margin-left:-14px}
+.rb-figcheck-list{-webkit-user-select:text;user-select:text}
 `;
   let chipCSS = false;
   function checkChip(rep) {
@@ -4518,6 +4526,138 @@
     const w = shown && shown.dataset.layoutW && shown.dataset.overview !== '1' ? +shown.dataset.layoutW : 900;
     return diagramText(src, paper(), w || 900, { venue: true });
   }
+  // ---------------------------------------------------------------- drawings Mermaid makes itself
+  /* A sequence, class, state, ER, Gantt or pie diagram is drawn by Mermaid (static/visuals.js), not by the renderers
+   * above. What of a figure's rules reaches it:
+   *   style      its look's type face, text size and anatomy, and the charts' palette for anything that is a series
+   *              (static/figedit.js mermaidSource writes them into the block's init directive)
+   *   journal    it is shown and saved on the column's width (never enlarged, made smaller only to fit the column and
+   *              the venue's tallest figure), its text is set no smaller than the venue's floor, a Gantt chart is laid
+   *              out at the column's width, and PNG and TIFF are saved at the venue's resolution
+   *   saves      SVG, PNG, TIFF and EPS under More, PDF and the rest in Edit figure: the same exporters as a chart's
+   *   caption    kept in the block ("%% caption: ..."), numbered with the other figures
+   *   the check  measured on the drawing: text under the floor at print size, text past the figure's edge. Its
+   *              title, units, series count and overlapping text are not judged and nothing is repaired (the app
+   *              has no model of a Mermaid drawing to change), and the chip under the figure says so. */
+  /** A Gantt chart's dates, thinned until none lies on the next (Mermaid writes one at every tick whatever the
+   *  width: at a column's width they ran into each other). `svg` is in the page, so its text can be measured. */
+  function thinGanttDates(svg) {
+    const ticks = [...svg.querySelectorAll('.grid .tick')].map((g) => ({ g, t: g.querySelector('text') })).filter((x) => x.t && x.t.textContent.trim());
+    if (ticks.length < 3) return 0;
+    const box = ticks.map((x) => x.t.getBoundingClientRect());
+    if (!box.some((b) => b.width > 0)) return 0;
+    const order = ticks.map((x, i) => i).sort((a, b) => box[a].left - box[b].left);
+    let step = 1;
+    const clear = (n) => { let last = null; for (let i = 0; i < order.length; i += n) { const b = box[order[i]]; if (last && b.left < last.right + 4) return false; last = b; } return true; };
+    while (step < order.length && !clear(step)) step++;
+    if (step === 1) return 0;
+    order.forEach((ix, i) => { if (i % step) ticks[ix].t.setAttribute('display', 'none'); });
+    return step;
+  }
+  /** Mermaid's drawing (SVG text) with what the app repairs on it done: measured in a hidden corner of the page. */
+  function mermaidRepaired(raw) {
+    if (!/class="[^"]*\bgrid\b/.test(raw) || !/\btick\b/.test(raw)) return raw;
+    const host = document.createElement('div');
+    host.style.cssText = 'position:absolute;left:-99999px;top:0;width:2000px;visibility:hidden;pointer-events:none';
+    try {
+      host.innerHTML = raw;
+      document.body.append(host);
+      const svg = host.querySelector('svg');
+      if (!svg || !thinGanttDates(svg)) return raw;
+      return svg.outerHTML;
+    } catch { return raw; } finally { host.remove(); }
+  }
+  /** A Mermaid drawing as it is saved: { svg, w, h, kind, target }, in the paper colours, on its journal's column.
+   *  opts.plain: as Mermaid wrote it (its own stylesheet and ids), for Edit figure, which makes the file itself. */
+  async function paperMermaid(src, opts = {}) {
+    const V = window.RBVisuals, X = window.RBFigExport, FE = window.RBFigEdit;
+    if (!V || !V.mermaidSvg) throw new Error('nothing drawn yet');
+    let svg = mermaidRepaired(await V.mermaidSvg(src, { light: true }));
+    if (!/xmlns=/.test(svg.slice(0, 400))) svg = svg.replace(/<svg\b/i, '<svg xmlns="http://www.w3.org/2000/svg"');
+    const head = (/<svg\b[^>]*>/i.exec(svg) || [''])[0];
+    const vb = ((/\sviewBox="([^"]*)"/i.exec(head) || [])[1] || '').trim().split(/[\s,]+/).map(Number);
+    const at = (n) => { const m = new RegExp(`\\s${n}="([\\d.]+)(px)?"`).exec(head); return m ? parseFloat(m[1]) : NaN; };
+    const w = vb[2] > 0 ? vb[2] : at('width') > 0 ? at('width') : 600, h = vb[3] > 0 ? vb[3] : at('height') > 0 ? at('height') : 400;
+    let r = { svg, w, h, kind: 'mermaid' };
+    const T = figTarget(FE ? FE.styleIn(src, 'mermaid') : null, null, true);
+    if (T) r = onTarget(r, T);
+    if (!opts.plain && X) { try { r = { ...r, svg: X.standalone(r.svg, { kind: 'mermaid' }) }; } catch { /* the drawing as it is */ } }
+    return r;
+  }
+  /** One of a Mermaid figure's quick saves: 'svg', 'png', 'tiff' or 'eps'. */
+  async function saveMermaid(kind, src) {
+    let r;
+    try { r = await paperMermaid(src); } catch { say('This diagram could not be drawn, so there is nothing to save.', 'error'); return; }
+    const name = 'diagram';
+    if (kind === 'svg') { B.saveFile(name + '.svg', 'image/svg+xml', r.target ? targetSvg(r) : r.svg); return; }
+    if (kind === 'tiff') { await saveTiff(r, name); return; }
+    if (kind === 'eps') { await saveEps(r, name); return; }
+    const blob = r.target ? await targetPng(r) : await pngBlob((scale) => pngOfSvg(r.svg, r.w, r.h, scale));
+    if (!blob) { say('This diagram is too large to save as a picture. Try Save SVG.', 'error'); return; }
+    B.saveFile(name + '.png', 'image/png', blob);
+  }
+  /** Save PNG, TIFF and EPS for the box of a drawing Mermaid made (its Save image button saves the SVG). */
+  function mermaidSaves(box) {
+    const tools = box.querySelector('.md-visual-tools');
+    if (!tools || tools.querySelector('.rb-mm-save')) return;
+    const src = () => { const c = box.querySelector('.md-visual-code code'); return c ? c.textContent.trim() : ''; };
+    for (const [label, kind] of [['Save PNG', 'png'], ['Save TIFF', 'tiff'], ['Save EPS', 'eps']]) {
+      const b = document.createElement('button');
+      b.type = 'button'; b.className = 'btn btn-text btn-sm rb-mm-save'; b.textContent = label;
+      b.addEventListener('click', () => { saveMermaid(kind, src()); });
+      tools.append(b);
+    }
+  }
+  const MM_CANNOT = 'Mermaid drew this figure, not the app: the figure check measured its text size and its edges only. It cannot judge the title, units, colours or overlapping text here, and repairs nothing. (A flowchart, an xychart and a timeline are drawn and checked by the app.)';
+  /** After Mermaid drew into `fig` (static/visuals.js): the drawing is put on its journal's column, measured, and
+   *  given its chip. Returns what the check found: { open: [...], k } (k: its scale from drawing to print). */
+  function mermaidDrawn(fig, src) {
+    const box = fig && fig.parentElement, svg = fig && fig.querySelector('svg');
+    if (!box || !svg) return null;
+    for (const old of box.querySelectorAll('.rb-figcheck-mm')) old.remove();
+    const vb = svg.viewBox && svg.viewBox.baseVal;
+    if (!vb || !vb.width || !vb.height) return null;
+    const FE = window.RBFigEdit;
+    const T = figTarget(FE ? FE.styleIn(src, 'mermaid') : null, null, true);
+    let k = 1;
+    if (T) {
+      // on the column, as it prints: never enlarged, smaller only to fit the column and the venue's tallest figure
+      k = Math.min(1, T.w / vb.width, T.maxH / vb.height);
+      svg.style.width = Math.round(vb.width * k) + 'px'; svg.style.maxWidth = '100%'; svg.style.height = 'auto'; svg.style.flex = '0 1 auto';
+      fig.style.justifyContent = '';
+    }
+    thinGanttDates(svg);
+    const min = T ? T.minPt : 6, sr = svg.getBoundingClientRect(), shown = sr.width / vb.width;
+    const open = [];
+    if (sr.width > 1 && shown > 0) {
+      const q = (t) => { const s = t.textContent.trim().replace(/\s+/g, ' '); return `“${s.length > 28 ? s.slice(0, 27) + '…' : s}”`; };
+      let least = Infinity, past = [];
+      for (const t of svg.querySelectorAll('text')) {
+        if (!t.textContent.trim() || !t.getClientRects().length) continue;
+        const cs = getComputedStyle(t);
+        if (cs.visibility === 'hidden' || cs.display === 'none' || parseFloat(cs.opacity) === 0) continue;
+        const m = t.getScreenCTM(), size = (parseFloat(cs.fontSize) || 0) * (m ? Math.hypot(m.a, m.b) : shown) / shown;  // in the drawing's own px
+        if (size > 0) least = Math.min(least, size * k * 0.75);
+        const b = t.getBoundingClientRect();
+        if (b.width > 0.5 && (b.left < sr.left - 1.5 || b.right > sr.right + 1.5 || b.top < sr.top - 1.5 || b.bottom > sr.bottom + 1.5)) past.push(t);
+      }
+      if (least < min - 0.05) open.push(`text is ${least.toFixed(1)} pt ${T ? 'on the column' : 'at this size'} (under ${min} pt)${T && k < 0.999 ? ': the drawing is wider than the column' : ''}`);
+      if (past.length) open.push(`text runs past the figure’s edge: ${q(past[0])}${past.length > 1 ? ` and ${past.length - 1} more` : ''}`);
+    }
+    const wrap = checkChip({ open: open.length ? open : ['Not fully checked: Mermaid drew this figure'], fixed: [] });
+    if (wrap) {
+      wrap.classList.add('rb-figcheck-mm');
+      const chip = wrap.querySelector('.rb-figcheck-chip'), list = wrap.querySelector('.rb-figcheck-list');
+      if (!open.length) { chip.classList.add('rb-figcheck-na'); list.replaceChildren(); }
+      const li = document.createElement('li'); li.className = 'na'; li.textContent = MM_CANNOT; list.append(li);
+      chip.title = [...open, MM_CANNOT].join('\n');
+      chip.setAttribute('aria-label', `Figure check: ${[...open, 'not fully checked, Mermaid drew this figure'].join('; ')}`);
+      fig.after(wrap);
+    }
+    box.dataset.mmCheck = JSON.stringify({ open, k: +k.toFixed(4), target: T ? T.preset : '' });
+    return { open, k };
+  }
+
   /** through the shared exporter (static/figexport.js) when it's there: styles on the elements, ids unique, a size */
   const asFile = (svg, kind) => { const X = window.RBFigExport; try { return X ? X.standalone(svg, { kind }) : svg; } catch { return svg; } };
 
@@ -4590,6 +4730,7 @@
 .rb-figcap textarea{display:block;width:100%;box-sizing:border-box;margin:2px 0 0;padding:5px 7px;font:inherit;color:inherit;background:var(--ground,#EEEFEB);border:1px solid var(--rule,#D5D7D1);border-radius:4px;resize:vertical;min-height:2.6em}
 .rb-figcap textarea:focus{outline:2px solid color-mix(in srgb,var(--ink,#15181B) 35%,transparent);outline-offset:1px}
 .md-visual-drawing .rb-figcap{display:none}
+.rb-figcap-t,.rb-figcap-n,.rb-figcap textarea,.md-visual-fig svg text{-webkit-user-select:text;user-select:text}
 .md-visual .md-visual-tools{position:relative;align-items:center}
 .md-visual .md-visual-tools button{white-space:nowrap}
 .md-visual .md-visual-tools button.rb-figmore-btn[aria-expanded="true"]{background:color-mix(in srgb,var(--ink,#15181B) 9%,transparent);color:var(--ink,#15181B)}
@@ -4727,6 +4868,7 @@
     txt.addEventListener('click', edit);
     const after = tools.querySelector('.fe-edit');
     tools.insertBefore(btn, after ? after.nextSibling : tools.children[1] || null);
+    if (kind === 'mermaid') mermaidSaves(box);
     tidyTools(box);
     // the box joins the page (and is told which block it came from) just after this: its caption and number then
     Promise.resolve().then(() => {
@@ -4742,5 +4884,6 @@
     parseTable, looksTabular, guessMap, saneMap, tableChart, tableBlock, tableOf, tableErrorFor: (tb, y) => { const c = tableCol(tb, y), e = c ? errorFor(tb, c) : null; return e ? e.key : null; }, tableBrief, mappingRequest, mapFromAnswer, askMapping, TABLE_KINDS, TABLE_ROWS,
     figureCheck, figureChecks: FIG_CHECKS, isPlaceholder, checkChip, palette: () => JSON.parse(JSON.stringify(PAL)), seriesDashes,
     VENUES, VENUE_IDS, COL_NAMES, OTHER_WIDTHS, venueTarget, venuePresets, presetTarget, figTarget, targetNow, paperChart, edgeCrossings,
+    paperMermaid, saveMermaid, mermaidDrawn,
     contourLines, rampAt, roundSteps, minorTicks };
 })();
