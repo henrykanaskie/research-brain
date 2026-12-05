@@ -180,7 +180,7 @@ def test_a_chart_made_ready_for_a_paper(page_in, srv):
     expect(_row(sheet, "Labels (pt)").locator("input")).to_have_value("7")
     # the paper is the print size exactly (not rounded to whole pixels: 89 mm at 600 DPI is 2102 px, not 2100)
     assert abs(p.evaluate("parseFloat(document.querySelector('.fe-paper').style.width)") - 89 * 96 / 25.4) < 0.01
-    # a palette for colour blindness, a word changed, the title left to the caption, dashes for black and white
+    # a palette for colour blindness, a word changed, the title left to the caption
     _row(sheet, "Palette").locator("select").select_option("okabe")
     _settled(p, "/#0072B2/i.test(html)")
     word = sheet.locator('.fe-words label:has(small:text-is("Xenon")) input')
@@ -189,16 +189,17 @@ def test_a_chart_made_ready_for_a_paper(page_in, srv):
     _settled(p, "html.includes('>Xe<') && !html.includes('>Xenon<')")
     sheet.get_by_text("Hide the title").click()
     _settled(p, "!html.includes('Thrust vs power')")
+    # greyscale: each series has its own dash from the start, so it reads in black and white; turned off, it doesn't
+    _settled(p, "/stroke-dasharray=\"[1-9]/.test(html)")
+    expect(sheet.locator(".fe-info")).to_contain_text("black and white")
     sheet.locator(".fe-panel summary", has_text="Lines and marks").click()
     sheet.get_by_text("Dashes for each series").click()
-    _settled(p, "/stroke-dasharray=\"[1-9]/.test(html)")
-    # greyscale: told apart by their dashes now
-    expect(sheet.locator(".fe-info")).to_contain_text("black and white")
+    _settled(p, "!/stroke-dasharray=\"[1-9]/.test(html)")
     # undo and redo, a step at a time
     sheet.get_by_role("button", name="Undo").click()
-    _settled(p, "!/stroke-dasharray=\"[1-9]/.test(html)")
-    sheet.get_by_role("button", name="Redo").click()
     _settled(p, "/stroke-dasharray=\"[1-9]/.test(html)")
+    sheet.get_by_role("button", name="Redo").click()
+    _settled(p, "!/stroke-dasharray=\"[1-9]/.test(html)")
     # exports: SVG at its physical size, PNG with its DPI written in, PDF the size of the figure
     with p.expect_download() as dl:
         sheet.get_by_role("button", name="SVG (vector)").click()
@@ -230,7 +231,7 @@ def test_a_chart_made_ready_for_a_paper(page_in, srv):
     block = re.search(r"```chart\n(.*?)\n```", content, re.S).group(1)
     style = json.loads(block)["rbStyle"]
     assert style["palette"] == "okabe" and style["text"] == {"Xenon": "Xe"} and style["hideTitle"] is True
-    assert style["size"]["preset"] == "nat1" and style["dashes"] is True
+    assert style["size"]["preset"] == "nat1" and style["dashes"] is False
     assert json.loads(block)["data"] == CHART["data"]  # the AI's data as it was
     chart = answer.locator(".md-visual-chart .md-visual-fig svg")
     expect(chart).to_have_count(1)
@@ -634,15 +635,17 @@ def test_sizes_exports_and_warnings_after_review(page_in, srv):
     assert "3.5 in" in _info(p)
     assert p.evaluate("(x) => window.RBFigEdit.sane(x)", {"size": {"w": 5000, "unit": "in"}})["size"]["w"] == 40
     p.evaluate("window.__fe.close(true)")
-    # a long name that runs past the figure and squeezes the plot: said so
+    # a long name that would run past the figure: the figure check moves the names into a legend, where the long one
+    # is still cut short, and that is said
     long = ("L" + "ong label with words " * 10)[:200]
     spec = dict(CHART, data=[dict(d, gas=(long if d["gas"] == "Xenon" else d["gas"])) for d in CHART["data"]])
     sheet = _api(p, "chart", json.dumps(spec))
-    expect(sheet.locator(".fe-layout").first).to_be_visible()
+    expect(sheet.locator(".fe-figcheck").first).to_contain_text("text is cut short")
+    expect(sheet.locator(".fe-layout")).to_have_count(0)  # nothing runs past the edge any more
     p.evaluate("window.__fe.close(true)")
     sheet = _api(p, "chart", json.dumps(CHART))
     p.evaluate("async () => { await window.__fe.wait(); }")
-    expect(sheet.locator(".fe-layout")).to_have_count(0)
+    expect(sheet.locator(".fe-layout, .fe-figcheck")).to_have_count(0)
     # exact pixels: 89 mm at 600 DPI is 2102 px wide, the DPI written as it is; a 30% background stays 30% in the PNG
     p.evaluate("async () => { window.__fe.set({ size: { preset: 'nat1', w: 89, unit: 'mm' }, bg: '#3366CC', bgAlpha: 0.3 }); await window.__fe.wait(); }")
     p.evaluate("async () => { await window.__fe.exportAs('png'); }")

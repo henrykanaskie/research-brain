@@ -174,9 +174,11 @@
     const quiet = { 'axes.spines.top': false, 'axes.spines.right': false, 'axes.grid': false, 'legend.frameon': false,
       'axes.linewidth': 0.8, 'lines.linewidth': 1.6, 'font.size': 10, 'axes.titlesize': 11, 'axes.titleweight': 'normal',
       'figure.facecolor': 'white', 'axes.facecolor': 'white', 'savefig.facecolor': 'white' };
-    if (l === 'presentation') return { ...quiet, cycle: ['#3E6FA8', '#D8763A', '#3D9673', '#C24D5E', '#7D63B3', '#BF9A2D', '#2E8EA6', '#85857C'] };
+    // the charts' tested colour-blind-safe palette (static/figures.js PAL; tests/test_figure_palette.py keeps them the same)
+    const cycle = ['#215CBE', '#B4861C', '#86091A', '#478456', '#703E72', '#018ECC', '#6F6E0F', '#1E3E41'];
+    if (l === 'presentation') return { ...quiet, cycle };
     if (l === 'paper') return { ...quiet, 'font.size': 9, 'axes.titlesize': 9, 'lines.linewidth': 1.2, 'font.family': 'serif',
-      cycle: ['#0072B2', '#D55E00', '#009E73', '#CC79A7', '#E69F00', '#56B4E9', '#000000'] };
+      cycle };
     if (l === 'minimal') return { ...quiet, cycle: ['#1F4E79', '#4D4D4D', '#8C8C8C', '#BDBDBD', '#262626'], 'image.cmap': 'Greys' };
     return null;
   }
@@ -330,7 +332,7 @@
   }
   /** A tiny picture of the look: three bars and a line in its colours and corners. */
   function swatch(l) {
-    const c = { presentation: ['#3E6FA8', '#D8763A', '#3D9673'], paper: ['#0072B2', '#D55E00', '#009E73'], minimal: ['#1F4E79', '#8C8C8C', '#BDBDBD'], expressive: ['#3E6FA8', '#D8763A', '#C24D5E'] }[l];
+    const c = { presentation: ['#215CBE', '#B4861C', '#86091A'], paper: ['#215CBE', '#B4861C', '#86091A'], minimal: ['#215CBE', '#8C8C8C', '#BDBDBD'], expressive: ['#215CBE', '#B4861C', '#86091A'] }[l];
     const r = { presentation: 2, paper: 0, minimal: 0, expressive: 4 }[l];
     const bg = l === 'expressive' ? 'url(#lkg)' : '#FFFFFF';
     const svg = `<svg viewBox="0 0 96 48" width="96" height="48" aria-hidden="true"><defs><linearGradient id="lkg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#EEF2FB"/><stop offset="1" stop-color="#FBEFE6"/></linearGradient></defs>`

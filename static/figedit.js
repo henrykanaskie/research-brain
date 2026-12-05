@@ -116,8 +116,9 @@
     put('markerSize', num(x.markerSize, 4, 600));
     put('markerShape', oneOf(x.markerShape, SHAPES));
     put('opacity', num(x.opacity, 0.05, 1));
-    put('dashes', x.dashes === true ? true : undefined);
-    put('shapes', x.shapes === true ? true : undefined);
+    // (each series has its own dash and marker shape unless turned off: static/figures.js seriesChannels)
+    put('dashes', x.dashes === false ? false : undefined);
+    put('shapes', x.shapes === false ? false : undefined);
     put('grid', oneOf(x.grid, ['none', 'x', 'y', 'both']));
     put('frame', oneOf(x.frame, ['open', 'L', 'box', 'none']));
     put('legend', oneOf(x.legend, ['top', 'right', 'bottom', 'left', 'inside', 'none']));
@@ -422,8 +423,6 @@
           if (st.markers === true) m.point = { filled: true, size: st.markerSize || 30, ...(st.markerShape ? { shape: st.markerShape } : {}) };
           if (st.markers === false) m.point = false;
           else if (isObj(m.point) && (st.markerSize || st.markerShape)) m.point = { ...m.point, ...(st.markerSize ? { size: st.markerSize } : {}), ...(st.markerShape ? { shape: st.markerShape } : {}) };
-          // a dashed series' markers stay whole (their outline took the dashes)
-          if (st.dashes && m.point) m.point = { ...(isObj(m.point) ? m.point : { filled: true }), strokeWidth: 0 };
         }
         if (ty === 'rule' && st.lineW && m.strokeWidth) m.strokeWidth = Math.max(0.5, st.lineW * 0.6);
         if (ty === 'point' || ty === 'circle' || ty === 'square') {
@@ -463,10 +462,6 @@
           if (!dom && rows) dom = [...new Set(rows.map((r) => r && r[e.field]).filter((x) => x !== undefined && x !== null))].sort((a, b) => (String(a) < String(b) ? -1 : String(a) > String(b) ? 1 : 0));
           if (dom && dom.some((d) => colourFor(st, String(d)))) e.scale = { ...(e.scale || {}), domain: dom, range: dom.map((d, i) => colourFor(st, String(d)) || cat[i % cat.length]) };
         }
-        // a series told apart by more than its colour, for black-and-white print
-        if (st.dashes && m && (m.type === 'line' || m.type === 'trail') && !enc.strokeDash) enc.strokeDash = { field: e.field, type: 'nominal', ...(e.sort ? { sort: e.sort } : {}), ...(e.legend !== undefined ? { legend: e.legend } : {}), ...(e.title !== undefined ? { title: e.title } : {}) };
-        if (st.shapes && m && m.type === 'point' && !enc.shape) enc.shape = { field: e.field, type: 'nominal', ...(e.sort ? { sort: e.sort } : {}), ...(e.legend !== undefined ? { legend: e.legend } : {}), ...(e.title !== undefined ? { title: e.title } : {}) };
-        if (st.shapes && m && (m.type === 'line') && m.point && !enc.shape) enc.shape = { field: e.field, type: 'nominal', ...(e.legend !== undefined ? { legend: e.legend } : {}), ...(e.title !== undefined ? { title: e.title } : {}) };
         break;
       }
     });
@@ -716,11 +711,14 @@
       } catch { /* no such scale */ }
     }
     let svg = await view.toSVG();
+    const check = view._rbCheck || null;  // what the figure check could not repair (static/figures.js)
     view.finalize();
     // a word the spec doesn't hold (an axis titled by Vega itself, "Count"): replaced on the drawing
     if (st && st.text) svg = finishSvg(svg, { text: st.text });
     const sz = svgSize(svg);
-    return { svg, w: sz.w, h: sz.h, series, colors, kind: 'chart' };
+    // series told apart by more than colour: lines by their dashes, points by their shapes (static/figures.js)
+    const told = /class="mark-line[^"]*role-mark/.test(svg) ? !(st && st.dashes === false) : /class="mark-symbol[^"]*role-mark/.test(svg) ? !(st && st.shapes === false) : false;
+    return { svg, w: sz.w, h: sz.h, series, colors, kind: 'chart', told, check };
   }
   /** An SVG's ids (clip paths, gradients, markers) made its own: placed in the page, a "#clip1" of another figure
    *  in the chat was the one used, and clipped this one's labels away. */
@@ -1158,6 +1156,8 @@
       const merged = sameNames();
       if (merged) out.push(h('span', { class: 'fe-bad fe-merged', text: `“${merged[0]}” and “${merged[1]}” now have the same name, so their data is drawn as one series` }));
       for (const m of layoutProblems()) out.push(h('span', { class: 'fe-bad fe-layout', text: m }));
+      // what the figure check found and could not repair itself (no units on an axis, text cut short)
+      for (const m of (r.check && r.check.open) || []) out.push(h('span', { class: 'fe-bad fe-figcheck', text: `Check: ${m}` }));
       if (escOnce && dirty()) out.unshift(unsavedNote());
       info.replaceChildren(...out);
     }
@@ -1198,13 +1198,13 @@
     function greyWarning(r) {
       const cols = (r.colors && r.colors.length ? r.colors : []).filter((c) => typeof c === 'string' && /^#[0-9a-f]{6}$/i.test(c));
       if (cols.length < 2) return null;
-      if (st.dashes || st.shapes) return { ok: true, text: 'Series told apart by line or marker too: reads in black and white' };
+      if (r.told) return { ok: true, text: 'Series told apart by line or marker too: reads in black and white' };
       const L = cols.map(lstar);
       let worst = Infinity, pair = null;
       for (let i = 0; i < L.length; i++) for (let j = i + 1; j < L.length; j++) { const d = Math.abs(L[i] - L[j]); if (d < worst) { worst = d; pair = [i, j]; } }
       if (worst >= 12) return { ok: true, text: 'Greyscale: every series a different grey' };
       const nm = (i) => (r.series[i] != null ? `“${r.series[i]}”` : `series ${i + 1}`);
-      return { ok: false, text: `Greyscale: ${nm(pair[0])} and ${nm(pair[1])} print as the same grey (turn on dashes or shapes, or use Viridis or Greys)` };
+      return { ok: false, text: `Greyscale: ${nm(pair[0])} and ${nm(pair[1])} print as the same grey (keep dashes and shapes on, or use Viridis or Greys)` };
     }
 
     // ---- the controls
@@ -1388,8 +1388,8 @@
           row('Marker size', range(8, 200, 2, st.markerSize, 52, (v, step) => set('markerSize', v, step))),
           row('Marker shape', select([['', 'As drawn'], ...SHAPES.map((s) => [s, s.replace('-up', '')])], st.markerShape || '', (v) => set('markerShape', v || undefined))),
           row('Fill opacity', range(0.1, 1, 0.05, st.opacity, 1, (v, step) => set('opacity', v === 1 ? undefined : v, step), (v) => Math.round(v * 100) + '%')),
-          check('Dashes for each series (lines)', st.dashes, (v) => set('dashes', v || undefined)),
-          check('Shapes for each series (points)', st.shapes, (v) => set('shapes', v || undefined))));
+          check('Dashes for each series (lines)', st.dashes !== false, (v) => set('dashes', v ? undefined : false)),
+          check('Shapes for each series (points)', st.shapes !== false, (v) => set('shapes', v ? undefined : false))));
         parts.push(sec('Axes and legend', false,
           row('Grid', select([['', 'As drawn'], ['none', 'None'], ['y', 'Horizontal lines'], ['x', 'Vertical lines'], ['both', 'Both']], st.grid || '', (v) => set('grid', v || undefined))),
           row('Axis lines', select([['', 'As drawn'], ['L', 'Left and bottom (classic)'], ['box', 'Box around the plot'], ['none', 'None']], st.frame || '', (v) => set('frame', v || undefined))),

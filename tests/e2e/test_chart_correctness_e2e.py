@@ -279,16 +279,21 @@ def _marks(page, spec):
 
 def test_bands_under_lines_keep_each_series_colour(page):
     """Lines with an error column: the band under each line was coloured by a scale of its own without a type, a
-    pale single-colour ramp, and took the lines' colours with it. Each band is its line's colour."""
+    pale single-colour ramp, and took the lines' colours with it. Each band is its line's colour (a dense series has
+    a band; sparse points have capped error bars, in their line's colour too)."""
     case = LOOKS_CASES["line-series-error-band"]
-    plain = {**case, "data": [{k: v for k, v in r.items() if k != "err"} for r in case["data"]]}  # the same lines, no error column
+    gases = list(dict.fromkeys(r["gas"] for r in case["data"]))
+    dense = {**case, "data": [{"V": 150 + 5 * i, "eta": round(20 + 3 * k + 0.4 * i, 2), "err": 1.2, "gas": g} for k, g in enumerate(gases) for i in range(40)]}
+    plain = {**dense, "data": [{k: v for k, v in r.items() if k != "err"} for r in dense["data"]]}  # the same lines, no error column
     want = [x["c"] for x in _marks(page, plain)["lines"]]
     assert len(set(want)) == 3, want
     for kind in ("line", "area"):
-        m = _marks(page, {**case, "kind": kind})
+        m = _marks(page, {**dense, "kind": kind})
         lines, bands = [x["c"] for x in m["lines"]], {x["c"] for x in m["areas"]}
         assert lines == want, (kind, lines, want)  # the palette's colours, not a pale ramp
         assert bands == set(lines), (kind, bands, lines)
+    m = _marks(page, case)  # a few points a series: a bar on each
+    assert not m["areas"] and {x["c"] for x in m["rules"]} == set(want), (m["areas"], m["rules"], want)
 
 
 def test_a_linear_fit_on_log_axes_follows_the_points(page):
