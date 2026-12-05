@@ -254,3 +254,151 @@ def test_a_point_label_on_the_last_category_stays_whole_at_chat_width(page):
     assert "smallestgain(+2)" in got["text"].replace(" ", ""), got  # wrapped lines join without a space
     for left, right, width in got["boxes"]:
         assert left >= -1 and right <= width + 1, got
+
+
+# ---------------------------------------------------------------- chart drawing bugs found in the audit of 2.8.8
+LOOKS_CASES = {c["id"]: json.loads(c["src"]) for c in json.loads(
+    (__import__("pathlib").Path(__file__).parent / "figure_looks_cases.json").read_text(encoding="utf-8")) if c["lang"] == "chart"}
+
+# what a drawn chart holds: its marks' colours and boxes, and its words by role
+MARKS = r"""() => { const svg = document.querySelector('#chat-log .rb-chart svg'), sb = svg.getBoundingClientRect();
+  const box = (e) => { const r = e.getBoundingClientRect(); return { x: r.left - sb.left, r: r.right - sb.left, y: r.top - sb.top, b: r.bottom - sb.top, w: r.width, h: r.height }; };
+  const paint = (e, k) => { const c = getComputedStyle(e)[k]; return c && c !== 'none' ? c : null; };
+  const of = (sel, k) => [...svg.querySelectorAll(sel)].filter((e) => { const r = e.getBoundingClientRect(); return r.width > 0 || r.height > 0; }).map((e) => ({ c: paint(e, k), ...box(e) }));
+  const words = (sel) => [...svg.querySelectorAll(sel)].filter((t) => t.getBoundingClientRect().width > 0 && getComputedStyle(t).opacity !== '0').map((t) => ({ s: t.textContent, ...box(t) }));
+  return { w: sb.width, h: sb.height, lines: of('.mark-line.role-mark path', 'stroke'), areas: of('.mark-area.role-mark path', 'fill'), bars: of('.mark-rect.role-mark path', 'fill'),
+    rules: of('.mark-rule.role-mark line', 'stroke'), points: of('.mark-symbol.role-mark path', 'fill'), legend: words('.role-legend-label text'),
+    legendTitle: words('.role-legend-title text'), axis: words('.role-axis-label text'), axisTitle: words('.role-axis-title text'),
+    marks: words('.mark-text.role-mark text'), titles: words('.role-title-text text'), all: words('text') }; }"""
+
+
+def _marks(page, spec):
+    _draw(page, spec)
+    return page.evaluate(MARKS)
+
+
+def test_bands_under_lines_keep_each_series_colour(page):
+    """Lines with an error column: the band under each line was coloured by a scale of its own without a type, a
+    pale single-colour ramp, and took the lines' colours with it. Each band is its line's colour."""
+    case = LOOKS_CASES["line-series-error-band"]
+    plain = {**case, "data": [{k: v for k, v in r.items() if k != "err"} for r in case["data"]]}  # the same lines, no error column
+    want = [x["c"] for x in _marks(page, plain)["lines"]]
+    assert len(set(want)) == 3, want
+    for kind in ("line", "area"):
+        m = _marks(page, {**case, "kind": kind})
+        lines, bands = [x["c"] for x in m["lines"]], {x["c"] for x in m["areas"]}
+        assert lines == want, (kind, lines, want)  # the palette's colours, not a pale ramp
+        assert bands == set(lines), (kind, bands, lines)
+
+
+def test_a_linear_fit_on_log_axes_follows_the_points(page):
+    """A straight line fitted to the plain numbers runs below zero, which a log axis can't draw: every point sat on
+    the top edge. On log axes the fit is the straight line of that plot (a power law)."""
+    m = _marks(page, LOOKS_CASES["scatter-fit-log-axes"])
+    ys = [(p["y"] + p["b"]) / 2 for p in m["points"]]
+    assert len(ys) == 8 and max(ys) - min(ys) > 0.4 * m["h"], ys
+    fit = max(m["lines"], key=lambda x: x["w"])
+    assert fit["h"] > 0.4 * m["h"] and fit["w"] > 0.4 * m["w"], fit  # the dashed line runs through them, corner to corner
+    r2 = [t["s"] for t in m["all"] if "R²" in t["s"]]
+    assert r2 and float(r2[0].split("=")[1]) > 0.95, r2
+
+
+def test_nine_series_have_a_legend_and_nine_colours(page):
+    m = _marks(page, LOOKS_CASES["line-nine-series"])
+    names = [t["s"] for t in m["legend"]]
+    assert sorted(names) == sorted(["Xenon", "Krypton", "Argon", "Neon", "Helium", "Iodine", "Bismuth", "Zinc", "Magnesium"]), names
+    assert all(t["x"] >= 0 and t["r"] <= m["w"] + 1 for t in m["legend"]), m["legend"]  # in rows that fit across the figure
+    assert len({x["c"] for x in m["lines"]}) == 9, [x["c"] for x in m["lines"]]
+
+
+@pytest.mark.parametrize("kind", ["grouped", "hbar"])
+def test_error_bars_on_grouped_bars_stand_on_their_own_bar(page, kind):
+    m = _marks(page, {**LOOKS_CASES["grouped-bars-error"], "kind": kind})
+    a, b = ("y", "b") if kind == "hbar" else ("x", "r")
+    bars = sorted((x[a] + x[b]) / 2 for x in m["bars"] if x["c"] != "rgb(0, 0, 0)" and x["w"] > 12 and x["h"] > 12)
+    stems = sorted((x[a] + x[b]) / 2 for x in m["rules"] if (x["w"] if kind == "hbar" else x["h"]) > 4)
+    assert len(bars) == 9 and len(stems) == 9, (len(bars), len(stems))
+    assert all(abs(p - q) <= 1 for p, q in zip(bars, stems)), list(zip(bars, stems))
+    # and each group of bars is centred on its label
+    labels = sorted((t[a] + t[b]) / 2 for t in m["axis"] if t["s"] in ("Xenon", "Krypton", "Argon"))
+    assert all(abs(sum(bars[i * 3:i * 3 + 3]) / 3 - labels[i]) <= 1.5 for i in range(3)), (bars, labels)
+
+
+def test_a_category_written_with_a_unit_stays_as_written(page):
+    """"300 V", "400 V" naming series or bars were read as the numbers 300, 400: the legend said 300 with no unit."""
+    rows = [{"V": v, "gas": g, "I": i} for g, vals in (("Xenon", [1.2, 1.9, 2.4]), ("Krypton", [1.0, 1.5, 2.1]))
+            for v, i in zip(("500 V", "300 V", "400 V"), vals)]
+    m = _marks(page, {"kind": "grouped", "data": rows, "x": "gas", "y": {"field": "I", "title": "Beam current", "unit": "A"}, "series": "V"})
+    assert [t["s"] for t in m["legend"]] == ["300 V", "400 V", "500 V"], m["legend"]
+    m = _marks(page, {"kind": "bar", "data": [r for r in rows if r["gas"] == "Xenon"], "x": "V", "y": "I"})
+    assert [t["s"] for t in m["axis"] if t["s"].endswith("V")] == ["300 V", "400 V", "500 V"], m["axis"]
+    # series that are bare numbers get a legend title (300, 400: of what?); a column of numbers written with one unit,
+    # drawn as numbers, has the unit in its axis title
+    m = _marks(page, {"kind": "grouped", "data": [{**r, "V": int(r["V"][:3])} for r in rows], "x": "gas", "y": "I", "series": {"field": "V", "title": "Voltage", "unit": "V"}})
+    assert [t["s"] for t in m["legendTitle"]] == ["Voltage (V)"], m["legendTitle"]
+    m = _marks(page, {"kind": "scatter", "data": [{"t": f"{k} ms", "n": k * k} for k in (1, 2, 3, 5, 8)], "x": {"field": "t", "title": "Latency"}, "y": "n"})
+    assert "Latency (ms)" in [t["s"] for t in m["axisTitle"]], m["axisTitle"]
+
+
+def test_value_labels_are_written_as_plain_numbers(page):
+    rows = [{"t": "SPT-100", "isp": 1540}, {"t": "PPS-1350", "isp": 1660.5}, {"t": "BHT-600", "isp": 1495}, {"t": "H6", "isp": 2010.5}]
+    for kind in ("bar", "hbar"):
+        m = _marks(page, {"kind": kind, "data": rows, "x": "t", "y": "isp"})
+        labels = [t["s"] for t in m["marks"]]
+        assert sorted(labels) == ["1,495", "1,540", "1,661", "2,011"], (kind, labels)  # was 1.54e+3
+        # none cut off at the figure's edge, nor the axis's last label
+        assert all(t["x"] >= -0.5 and t["r"] <= m["w"] + 0.5 and t["y"] >= -0.5 and t["b"] <= m["h"] + 0.5 for t in m["all"]), (kind, m["all"])
+    m = _marks(page, {"kind": "bar", "data": [{"t": "a", "v": 0.52}, {"t": "b", "v": 12.25}, {"t": "c", "v": 3}], "x": "t", "y": "v"})
+    assert sorted(t["s"] for t in m["marks"]) == ["0.52", "12.25", "3"], m["marks"]
+
+
+def test_a_histogram_labels_round_values_and_counts_every_row_once(page):
+    import random
+    rnd = random.Random(3)
+    rows = [{"d": round(rnd.gauss(21.5, 4.2), 2)} for _ in range(240)]
+    m = _marks(page, {"kind": "histogram", "data": rows, "x": {"field": "d", "title": "Grain diameter", "unit": "µm"}})
+    bars = [x for x in m["bars"] if x["w"] > 3 and x["w"] < m["w"] / 3]
+    xs = sorted(round(x["x"]) for x in bars)
+    assert len(xs) == len(set(xs)) and len(xs) >= 8, xs  # one bar a bin (the tooltip's own bins split some in two)
+    ticks = [t for t in m["axis"] if abs(t["y"] - max(t["y"] for t in m["axis"])) < 3]  # the x axis's labels
+    assert 3 <= len(ticks) <= len(xs) / 2 + 1, [t["s"] for t in ticks]  # not one at every bin's edge
+    total = page.evaluate("""async (spec) => { const F = window.RBFigures; const v = await F.vegaView(spec, F.theme(false), 'none', 520); await v.runAsync();
+      const names = Object.keys(v.getState({ data: () => true, signals: () => false }).data);
+      for (const n of names) { const d = v.data(n); if (d.length && d[0].__count !== undefined) return d.reduce((a, r) => a + r.__count, 0) + ':' + d.length; } return null; }""",
+                          {"kind": "histogram", "data": rows, "x": "d"})
+    assert total == f"240:{len(xs)}", total
+
+
+def test_a_heatmap_writes_its_legend_title_as_maths_and_its_numbers_inside_their_cells(page):
+    rows = [{"V": v, "B": b, "g": round(1000 + 37.5 * i * (j + 1) + 0.5 * ((i + j) % 2), 1)} for i, v in enumerate(range(200, 700, 50)) for j, b in enumerate([10, 15, 20, 25])]
+    spec = {"kind": "heatmap", "data": rows, "x": "V", "y": "B", "value": {"field": "g", "title": "Growth rate", "unit": "s^-1"}}
+    for n in (10, 4):  # ten columns (numbers that can't fit are left to the tooltip), four in a wide chat (they fit)
+        page.evaluate("(w) => document.documentElement.style.setProperty('--chat-w', w + 'px')", 620 if n == 4 else 380)
+        m = _marks(page, {**spec, "data": [r for r in rows if r["V"] < 200 + 50 * n]})
+        assert [t["s"] for t in m["legendTitle"]] == ["Growth rate (s⁻¹)"], m["legendTitle"]
+        cells = [x for x in m["bars"] if 8 < x["w"] < m["w"] / 2 and x["h"] > 8]
+        assert len(cells) == n * 4, len(cells)
+        for t in m["marks"]:
+            assert "e+" not in t["s"], t
+            home = [c for c in cells if c["x"] <= (t["x"] + t["r"]) / 2 <= c["r"] and c["y"] <= (t["y"] + t["b"]) / 2 <= c["b"]]
+            assert home and t["x"] >= home[0]["x"] - 1 and t["r"] <= home[0]["r"] + 1, (n, t, home)
+        if n == 4:
+            assert len(m["marks"]) == 16, m["marks"]
+    page.evaluate("() => document.documentElement.style.removeProperty('--chat-w')")
+
+
+def test_panels_are_lettered_in_every_look(page):
+    panel = lambda title, f: {"title": title, "data": {"values": [{"z": z, f: v} for z, v in zip(range(0, 30, 5), (3, 6, 14, 22, 17, 9))]},  # noqa: E731
+                              "mark": "line", "encoding": {"x": {"field": "z", "type": "quantitative"}, "y": {"field": f, "type": "quantitative"}}}
+    spec = {"hconcat": [panel("Electron temperature", "Te"), panel("Plasma density", "n")]}
+    was = page.evaluate("window.RBLooks.current()")
+    try:
+        for look in ("presentation", "paper", "minimal", "expressive"):
+            page.evaluate("(l) => window.RBLooks.setDefault(l)", look)
+            _wait(page, f"window.RBLooks.current() === '{look}'")
+            m = _marks(page, spec)
+            titles = [" ".join(t["s"].split()) for t in m["titles"]]
+            assert titles == ["a Electron temperature", "b Plasma density"], (look, titles)
+            assert all(t["x"] >= 0 and t["r"] <= m["w"] + 1 for t in m["titles"]), (look, m["titles"])
+    finally:
+        page.evaluate("(l) => window.RBLooks.setDefault(l)", was)

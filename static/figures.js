@@ -88,6 +88,7 @@
    *   Presentation  large, readable type; a bold key line; a few strong colours; light horizontal gridlines
    *   Paper         journal figure: 3.5 in wide (7 in for "size": "double"), small regular type, black axes with
    *                 ticks out, no gridlines, thin lines, colour-blind-safe palette, no background, panel letters
+   *                 set small and bold (every look letters the panels of a multi-panel figure, in its own title type)
    *   Minimal       greyscale and one accent, no chrome (no axis lines, ticks or gridlines), light type
    *   Expressive    bold colour, heavy type, smooth lines with gradient fills, rounded bars, a tinted card */
   const SANS = 'Helvetica Neue, Helvetica, Arial, sans-serif';
@@ -210,15 +211,18 @@
     walk(spec);
     return spec;
   }
-  /** Journal panel letters: each panel of a multi-panel figure titled a, b, c … at its top left. */
-  function panelLetters(spec) {
+  /** Panel letters: each panel of a multi-panel figure titled a, b, c … at its top left, in every look (the text
+   *  says "panel b"); Paper sets them as a journal does, the others in their own title type. */
+  function panelLetters(spec, L) {
     const panels = Array.isArray(spec.hconcat) ? spec.hconcat : Array.isArray(spec.vconcat) ? spec.vconcat : Array.isArray(spec.concat) ? spec.concat : null;
     if (!panels || panels.length < 2) return;
     panels.forEach((p, i) => {
       if (!p || typeof p !== 'object') return;
-      const L = String.fromCharCode(97 + i);
-      const was = typeof p.title === 'string' ? p.title : p.title && typeof p.title.text === 'string' ? p.title.text : '';
-      p.title = { text: was ? `${L}   ${was}` : L, anchor: 'start', fontWeight: 700, fontSize: 11, frame: 'group' };
+      const ch = String.fromCharCode(97 + i);
+      const was = typeof p.title === 'string' || Array.isArray(p.title) ? p.title : p.title && (typeof p.title.text === 'string' || Array.isArray(p.title.text)) ? p.title.text : '';
+      const more = p.title && typeof p.title === 'object' && !Array.isArray(p.title) ? p.title : {};
+      p.title = { ...more, text: Array.isArray(was) ? [`${ch}   ${was[0]}`, ...was.slice(1)] : was ? `${ch}   ${was}` : ch, anchor: 'start', frame: 'group',
+        ...(!L || L.panelLetters ? { fontWeight: 700, fontSize: 11 } : {}) };
     });
   }
   /** Marks styled in the look: line and rule weights, points, bar corners and outlines, text sizes, and (Expressive)
@@ -252,6 +256,10 @@
       } else if (m.type === 'rule') {
         if (!own.lineW && typeof m.strokeWidth === 'number') m.strokeWidth = m.strokeDash ? L.rule : Math.max(L.rule, m.strokeWidth * L.rule / 1.6);
       } else if (m.type === 'bar') {
+        // bars side by side in a group fill their own slot of it: at the usual share of a band they were inset by
+        // that share of the whole group's width, so the group stood to the right of its label and its error bars
+        const slot = enc.xOffset ? 'width' : enc.yOffset ? 'height' : null;
+        if (slot && m[slot] === undefined && m.size === undefined) m[slot] = { band: 1 };
         // the corners the app's own bars have, in the look's radius (none added to a spec's bars: Vega-Lite draws a
         // rounded bar end in a way that lost the clip of bars on an axis not starting at zero, 79,000 px tall)
         for (const c of ['cornerRadius', 'cornerRadiusEnd', 'cornerRadiusTopLeft', 'cornerRadiusTopRight']) if (m[c] !== undefined) { if (m.clip) delete m[c]; else m[c] = L.bar; }
@@ -315,7 +323,7 @@
     cfg.point = { ...cfg.point, size: L.point || 30 };
     cfg.bar = { ...cfg.bar, ...(L.barStroke ? { stroke: t.dark ? '#E5E6E1' : '#000000', strokeWidth: L.barStroke } : {}) };
     cfg.mark = { ...cfg.mark, color: t.cat[0] };
-    cfg.range = { ...cfg.range, category: t.cat };
+    cfg.range = { ...cfg.range, category: catRange(t) };
     cfg.errorbar = { ...cfg.errorbar, color: t.dark ? '#C9CCC8' : L.ink, thickness: L.ticks === 'out' ? 0.8 : 1.4 };
     cfg.view = { stroke: null };
     return cfg;
@@ -491,6 +499,18 @@
     const x = Number(m[1] + m[2].replace(/,/g, '') + (m[3] ? 'e' + m[3] : ''));
     return Number.isFinite(x) ? x : null;
   }
+  /** the unit a number was written with ("300 V", "45%", "12 ms") */
+  const UNIT_END = /\d\s*(%|[a-zA-Zµμ/]{1,6})$/;
+  /** A d3 number format for labels of these values: about three significant figures of the smallest, with thousands
+   *  separators and never an exponent for everyday sizes (1540.5 read "1.54e+3"). `show` writes a value the same way. */
+  function numFmt(vals) {
+    const a = vals.map(Number).filter((v) => Number.isFinite(v) && v !== 0).map(Math.abs);
+    const lo = a.length ? Math.min(...a) : 1, hi = a.length ? Math.max(...a) : 1;
+    if (lo < 1e-3 || hi >= 1e9) return { format: ',.3~g', show: (v) => String(Number(Number(v).toPrecision(3))) };
+    const whole = vals.every((v) => Number.isInteger(Number(v)));
+    const d = whole ? 0 : Math.max(0, Math.min(3, 2 - Math.floor(Math.log10(lo))));
+    return { format: d ? `,.${d}~f` : ',.0f', show: (v) => Number(v).toLocaleString('en-US', { maximumFractionDigits: d }) };
+  }
   const MONTHS = { jan: 1, feb: 2, mar: 3, apr: 4, may: 5, jun: 6, jul: 7, aug: 8, sep: 9, sept: 9, oct: 10, nov: 11, dec: 12 };
   /** An ISO date (YYYY-MM-DD) from what people write ("2022-03", "Mar 2023", "March 2023", "2023/03/14"), or null. */
   function isoDate(v) {
@@ -531,7 +551,7 @@
   /** Rows cleaned: numbers written as text become numbers, "4.1 ± 0.3" splits into the value and <field>__err,
    *  dates become ISO dates. The fields that had an uncertainty are returned too. */
   function cleanRows(rows) {
-    const errFields = new Set();
+    const errFields = new Set(), written = {};
     const out = rows.filter((r) => r && typeof r === 'object' && !Array.isArray(r)).map((r) => {
       const o = {};
       for (const [k, v] of Object.entries(r)) {
@@ -539,7 +559,12 @@
           const pm = PM.exec(v);
           if (pm) { o[k] = Number(pm[1].replace(/,/g, '')); o[k + '__err'] = Number(pm[2].replace(/,/g, '')); errFields.add(k); continue; }
           const n = num(v);
-          if (n !== null && !/^\d{4}[-/]\d/.test(v.trim())) { o[k] = n; continue; }
+          if (n !== null && !/^\d{4}[-/]\d/.test(v.trim())) {
+            o[k] = n;
+            const u = UNIT_END.exec(v.trim());
+            if (u) { const w = written[k] || (written[k] = { labels: new Map(), units: new Set(), n: 0 }); w.labels.set(n, v.trim()); w.units.add(u[1]); }
+            continue;
+          }
           // arithmetic written as text ("np.log(0.012)", "2**10", "exp(-0.5)"): worked out. Only with a maths call or
           // a power, so a label like "2-3" or "1/2" stays a label
           const a = CALC_RE.test(v) ? safeArith(v) : null;
@@ -551,7 +576,14 @@
       return o;
     });
     // a column that is mostly numbers with a stray text cell keeps the text as-is; one that is all numbers is numeric
-    return { rows: out, errFields };
+    // a column written with a unit ("300 V", "45%"): what each number was written as (when the column names
+    // categories they are drawn as written), and the unit when every cell has the same one (for the axis title)
+    const units = {};
+    for (const [k, w] of Object.entries(written)) {
+      const all = out.every((r) => r[k] === undefined || r[k] === null || r[k] === '' || (typeof r[k] === 'number' && w.labels.has(r[k])));
+      units[k] = { labels: w.labels, unit: all && w.units.size === 1 ? [...w.units][0] : null };
+    }
+    return { rows: out, errFields, units };
   }
   const human = (f) => String(f).replace(/__err$/, '').replace(/[_]+/g, ' ').replace(/\s+/g, ' ').trim().replace(/^./, (c) => c.toUpperCase());
   const asField = (v) => (typeof v === 'string' ? { field: v } : v && typeof v === 'object' && v.field ? { ...v } : null);
@@ -645,7 +677,8 @@
     let kind = checkSimple(s);
     if (kind === 'timeline') return { timeline: s };
     const raw = Array.isArray(s.data) ? s.data : s.data.values;
-    const { rows, errFields } = cleanRows(raw);
+    const { rows, errFields, units } = cleanRows(raw);
+    const L = t.L || CHART_LOOKS.presentation;
     const cols = [...new Set(rows.flatMap((r) => Object.keys(r)))].filter((c) => !c.endsWith('__err'));
     const kinds = Object.fromEntries(cols.map((c) => [c, kindOf(rows, c)]));
     const numeric = cols.filter((c) => kinds[c] === 'num' || kinds[c] === 'year');
@@ -659,7 +692,8 @@
     if (!x) throw new Error('the chart needs an "x" field (a column of the data)');
     if (kind !== 'histogram' && !y) throw new Error('the chart needs a numeric "y" field (a column of numbers in the data)');
     for (const f of [x, y, series, value]) if (f && f.field && !cols.includes(f.field)) throw new Error(`"${f.field}" is not a column of the data (the columns are ${cols.join(', ')})`);
-    const xk = kinds[x.field], yk = y ? kinds[y.field] : 'num';
+    let xk = kinds[x.field];
+    const yk = y ? kinds[y.field] : 'num';
     degenerateCheck(rows, y && y.field, kind === 'histogram' ? x.field : null, kind);
     if (kind === 'auto') {
       // a value per (x, y) cell, or the data a full x by y grid with another number: that is a heatmap
@@ -668,6 +702,23 @@
       kind = value || grid ? 'heatmap' : xk === 'num' && yk === 'num' ? 'scatter' : xk === 'date' || xk === 'year' ? 'line' : series ? 'grouped' : 'bar';
     }
     if ((kind === 'bar' || kind === 'dot') && series) kind = 'grouped';
+    // a column that names categories and was written with a unit ("300 V", "400 V") is drawn as written: read as
+    // numbers its legend and axis said 300, 400 with no unit anywhere
+    const asWritten = (f) => {
+      const u = f && units[f.field];
+      if (!u || (kinds[f.field] !== 'num' && kinds[f.field] !== 'year')) return null;
+      for (const r of rows) if (typeof r[f.field] === 'number' && u.labels.has(r[f.field])) r[f.field] = u.labels.get(r[f.field]);
+      kinds[f.field] = 'cat';
+      return u.labels;
+    };
+    asWritten(series);
+    const xWritten = ['bar', 'hbar', 'grouped', 'stacked', 'dot', 'box'].includes(kind) ? asWritten(x) : null;
+    if (xWritten) xk = 'cat';
+    // a column of numbers written with one unit, drawn as numbers: the unit goes into its title
+    for (const f of [x, y, value]) {
+      const u = f && units[f.field];
+      if (u && u.unit && !f.unit && kinds[f.field] !== 'cat' && !new RegExp(`(^|[^A-Za-z])${u.unit.replace(/[/]/g, '\\/')}($|[^A-Za-z])`).test(String(f.title != null ? f.title : ''))) f.unit = u.unit;
+    }
     // the uncertainty: a field named in "error", "<y>__err" from "4.1 ± 0.3", or a column named like one
     let err = typeof s.error === 'string' ? s.error : s.error && s.error.field;
     if (!err && y && errFields.has(y.field)) err = y.field + '__err';
@@ -675,7 +726,6 @@
     const lo = asField(s.lo || s.low || s.lower), hi = asField(s.hi || s.high || s.upper);
 
     const T = { tooltipFields: [] };
-    const L = t.L || CHART_LOOKS.presentation;
     const xTitle = uniText(titleOf(x, human(x.field))), yTitle = y ? uniText(titleOf(y, human(y.field))) : 'Count';
     const fmtY = y && y.format ? y.format : undefined;
     const sortCats = s.sort === 'desc' || s.sort === 'descending' ? '-y' : s.sort === 'asc' || s.sort === 'ascending' ? 'y' : null;
@@ -699,7 +749,20 @@
     let enc, legend = true, params = [], endRoom = 0;
     const nSeries = series ? new Set(data.map((r) => r[series.field])).size : 1;
     const seriesOrder = series ? catOrder(data.map((r) => r[series.field])) : null;
-    const colorEnc = series ? { field: series.field, type: 'nominal', title: titleOf(series, human(series.field)), sort: seriesOrder, scale: { domain: seriesOrder }, legend: { orient: 'top', title: null } } : undefined;
+    // the series' colours: one categorical scale (its domain in the series' order) shared by every layer that colours
+    // by series. The legend has a title when the series are bare numbers (300, 400: of what?) or the spec gave one
+    const seriesTitle = series ? uniText(titleOf(series, human(series.field))) : '';
+    const legendTitle = series && (series.title != null || series.unit || kinds[series.field] === 'num' || kinds[series.field] === 'year') ? seriesTitle : null;
+    // a legend above the plot runs in rows that fit across it (nine names ran off the figure's edge)
+    const legendCols = (() => {
+      if (!series) return {};
+      TXT = { ...TXT0, font: t.font || FONT };
+      const each = Math.max(...seriesOrder.map((n) => measure(String(n), L.label, 400))) + 34;
+      const all = seriesOrder.reduce((a, n) => a + measure(String(n), L.label, 400) + 34, legendTitle ? measure(legendTitle, L.axisTitle[0], 600) + 16 : 0);
+      return all > width - 30 ? { columns: Math.max(1, Math.floor((width - 30) / each)) } : {};
+    })();
+    const colorEnc = series ? { field: series.field, type: 'nominal', title: seriesTitle, sort: seriesOrder, scale: { domain: seriesOrder }, legend: { orient: 'top', title: legendTitle, ...legendCols } } : undefined;
+    const colorQuiet = series ? { ...colorEnc, legend: null } : undefined;  // the same colours, for a layer that adds no legend entry
     const pick = series && nSeries <= 10 ? { name: 'pick', select: { type: 'point', fields: [series.field] }, bind: 'legend' } : null;
     const fade = pick ? { opacity: { condition: { param: 'pick', value: 1, empty: true }, value: 0.18 } } : {};
 
@@ -708,7 +771,7 @@
       const catEnc = { ...ord, axis: { labelLimit: 220, ...(horiz ? {} : { labelAngle: longLabels ? -30 : 0 }) } };
       const valEnc = { ...quant(y, yTitle), ...(kind === 'stacked' ? { stack: 'zero' } : {}) };
       enc = horiz ? { y: catEnc, x: valEnc } : { x: catEnc, y: valEnc };
-      if (series) { enc.color = colorEnc; if (kind !== 'stacked') enc[horiz ? 'yOffset' : 'xOffset'] = { field: series.field, sort: seriesOrder }; }
+      if (series) { enc.color = colorEnc; if (kind !== 'stacked') enc[horiz ? 'yOffset' : 'xOffset'] = { field: series.field, sort: seriesOrder, scale: { paddingInner: 0.06 } }; }
       enc.tooltip = tip([{ ...x, type: 'nominal', title: xTitle }, series && { ...series, title: titleOf(series, human(series.field)) }, yTip && { ...yTip, field: y.field, type: 'quantitative' }, err && { field: err, type: 'quantitative', title: '±' }]);
       if (kind === 'dot') {
         layers.push({ mark: { type: 'rule', color: t.rule, strokeWidth: 1.5 }, encoding: { y: catEnc, x: { field: y.field, type: 'quantitative' }, x2: { datum: 0 } } });
@@ -717,33 +780,36 @@
         layers.push({ mark: { type: 'bar', ...(horiz ? { cornerRadiusEnd: 2 } : { cornerRadiusTopLeft: 2, cornerRadiusTopRight: 2 }), ...(series ? {} : { color: t.cat[0] }) },
           encoding: { ...enc, ...fade }, ...(pick ? { params: [pick] } : {}) });
       }
+      // an error bar on a grouped bar stands on its own bar's middle: moved from the middle of the group by where the
+      // bar sits in it (an offset channel on a rule put it on the bar's edge)
+      const grouped = series && kind !== 'stacked', off = horiz ? 'yOffset' : 'xOffset', axis = horiz ? 'y' : 'x';
+      const onBar = grouped ? { [off]: { expr: `scale('${off}', datum[${JSON.stringify(series.field)}]) + bandwidth('${off}') / 2 - bandwidth('${axis}') / 2` } } : {};
       if (err) {
         const eEnc = horiz ? { y: catEnc, x: { field: y.field, type: 'quantitative' }, xError: { field: err } }
           : { x: catEnc, y: { field: y.field, type: 'quantitative' }, yError: { field: err } };
-        if (series && kind !== 'stacked') eEnc[horiz ? 'yOffset' : 'xOffset'] = { field: series.field, sort: seriesOrder };
-        layers.push({ mark: { type: 'errorbar', ticks: { size: 7 }, thickness: 1.4, color: t.dark ? '#C9CCC8' : '#30363B' }, encoding: eEnc });
+        layers.push({ mark: { type: 'errorbar', ticks: { size: 7, ...onBar }, ...(grouped ? { rule: onBar } : {}), thickness: 1.4, color: t.dark ? '#C9CCC8' : '#30363B' }, encoding: eEnc });
       } else if (lo && hi) {
         const eEnc = horiz ? { y: catEnc, x: { field: lo.field, type: 'quantitative' }, x2: { field: hi.field } }
           : { x: catEnc, y: { field: lo.field, type: 'quantitative' }, y2: { field: hi.field } };
-        layers.push({ mark: { type: 'errorbar', ticks: { size: 7 }, thickness: 1.4, color: t.dark ? '#C9CCC8' : '#30363B' }, encoding: eEnc });
+        layers.push({ mark: { type: 'errorbar', ticks: { size: 7, ...onBar }, ...(grouped ? { rule: onBar } : {}), thickness: 1.4, color: t.dark ? '#C9CCC8' : '#30363B' }, encoding: eEnc });
       }
       // the value on each bar, when there are few enough to read and nothing else is drawn there
       if (!series && !err && !(lo && hi) && data.length <= 14 && kind !== 'dot') {
-        const fmt = fmtY || (data.every((r) => Number.isInteger(r[y.field])) ? ',d' : ',.3~g');
+        const fmt = fmtY || numFmt(data.map((r) => r[y.field])).format;
         layers.push({ mark: { type: 'text', fontSize: 11, fontWeight: 600, color: t.ink2, ...(horiz ? { align: 'left', dx: 5 } : { baseline: 'bottom', dy: -4 }) },
           encoding: { ...(horiz ? { y: catEnc, x: { field: y.field, type: 'quantitative' } } : { x: catEnc, y: { field: y.field, type: 'quantitative' } }), text: { field: y.field, format: fmt } } });
       }
       legend = !!series;
     } else if (kind === 'line' || kind === 'area') {
       enc = { x: xEnc(), y: { ...quant(y, yTitle), scale: { zero: false, ...(y.log ? { type: 'log' } : {}) } } };
-      if (series) enc.color = { ...colorEnc, legend: null };
+      if (series) enc.color = colorQuiet;
       const perSeries = series ? data.length / Math.max(1, nSeries) : data.length;
       enc.tooltip = tip([{ ...x, type: xk === 'date' ? 'temporal' : xk === 'cat' ? 'nominal' : 'quantitative', title: xTitle, ...(xk === 'year' ? { format: 'd' } : xk === 'date' ? { format: '%b %Y' } : {}) }, series && { ...series, title: titleOf(series, human(series.field)) }, yTip, err && { field: err, type: 'quantitative', title: '±' }]);
       if (err) {
         layers.push({ transform: [{ calculate: `datum[${JSON.stringify(y.field)}] - datum[${JSON.stringify(err)}]`, as: '_lo' }, { calculate: `datum[${JSON.stringify(y.field)}] + datum[${JSON.stringify(err)}]`, as: '_hi' }],
-          mark: { type: 'area', opacity: t.dark ? 0.22 : 0.16, ...(series ? {} : { color: t.cat[0] }) }, encoding: { x: enc.x, y: { field: '_lo', type: 'quantitative' }, y2: { field: '_hi' }, ...(series ? { color: { field: series.field, legend: null, sort: seriesOrder } } : {}) } });
+          mark: { type: 'area', opacity: t.dark ? 0.22 : 0.16, ...(series ? {} : { color: t.cat[0] }) }, encoding: { x: enc.x, y: { field: '_lo', type: 'quantitative' }, y2: { field: '_hi' }, ...(series ? { color: colorQuiet } : {}) } });
       } else if (lo && hi) {
-        layers.push({ mark: { type: 'area', opacity: t.dark ? 0.22 : 0.16, ...(series ? {} : { color: t.cat[0] }) }, encoding: { x: enc.x, y: { field: lo.field, type: 'quantitative' }, y2: { field: hi.field }, ...(series ? { color: { field: series.field, legend: null, sort: seriesOrder } } : {}) } });
+        layers.push({ mark: { type: 'area', opacity: t.dark ? 0.22 : 0.16, ...(series ? {} : { color: t.cat[0] }) }, encoding: { x: enc.x, y: { field: lo.field, type: 'quantitative' }, y2: { field: hi.field }, ...(series ? { color: colorQuiet } : {}) } });
       }
       if (kind === 'area') layers.push({ mark: { type: 'area', opacity: t.dark ? 0.3 : 0.2, line: false, ...(series ? {} : { color: t.cat[0] }) }, encoding: { x: enc.x, y: { ...enc.y, scale: { zero: true } }, ...(series ? { color: enc.color } : {}) } });
       params = [{ name: 'zoom', select: { type: 'interval', encodings: ['x'] }, bind: 'scales' }];
@@ -752,6 +818,8 @@
       // series named at their ends instead of a legend (the eye doesn't travel)
       legend = false;
       const xAt0 = (v) => (xk === 'date' ? Date.parse(isoDate(String(v)) || String(v)) : Number(num(v) ?? v));
+      // (more lines than can be named at their ends: a legend above the plot)
+      if (series && nSeries > 8) { legend = true; enc.color = { ...colorEnc }; }
       if (series && nSeries <= 8) {
         // room on the right for the names, or the longest was cut off at the figure's edge
         TXT = { ...TXT0, font: t.font || FONT };
@@ -782,7 +850,7 @@
             layers.push({ transform: [{ filter: `datum._rbs === ${seriesOrder.indexOf(e.n)}` }, { window: [{ op: 'row_number', as: '_r' }], sort: [{ field: x.field, order: 'descending' }] }, { filter: 'datum._r == 1' }],
               // not clipped to the plot (a zoomable chart clips its layers): the names sit just past its right edge
               mark: { type: 'text', align: 'left', baseline: 'middle', dx: 7, dy: Math.round((e.q - e.p) * 10) / 10, fontSize: 11.5, fontWeight: 600, clip: false },
-              encoding: { x: enc.x, y: { field: y.field, type: 'quantitative' }, color: { field: series.field, type: 'nominal', legend: null, sort: seriesOrder, scale: { domain: seriesOrder } }, text: { field: series.field } } });
+              encoding: { x: enc.x, y: { field: y.field, type: 'quantitative' }, color: colorQuiet, text: { field: series.field } } });
           }
         }
       }
@@ -800,9 +868,12 @@
       if (err) layers.push({ mark: { type: 'errorbar', ticks: { size: 5 }, color: t.ink3 }, encoding: { x: enc.x, y: { field: y.field, type: 'quantitative' }, yError: { field: err } } });
       const fit = s.fit || s.trend || s.regression;
       if (fit) {
-        const method = { linear: 'linear', line: 'linear', true: 'linear', quadratic: 'quad', quad: 'quad', poly: 'poly', exp: 'exp', exponential: 'exp', log: 'log', pow: 'pow', power: 'pow' }[String(fit === true ? 'linear' : fit).toLowerCase()] || 'linear';
+        let method = { linear: 'linear', line: 'linear', true: 'linear', quadratic: 'quad', quad: 'quad', poly: 'poly', exp: 'exp', exponential: 'exp', log: 'log', pow: 'pow', power: 'pow' }[String(fit === true ? 'linear' : fit).toLowerCase()] || 'linear';
+        // a straight line on log axes is a power law (both log), a logarithm (log x) or an exponential (log y): a
+        // line fitted to the plain numbers ran below zero, which a log axis can't show, and the plot collapsed
+        if (method === 'linear') method = x.log && y.log ? 'pow' : x.log ? 'log' : y.log ? 'exp' : 'linear';
         layers.push({ transform: [{ regression: y.field, on: x.field, method, ...(series ? { groupby: [series.field] } : {}) }],
-          mark: { type: 'line', strokeWidth: 2, strokeDash: [6, 4], ...(series ? {} : { color: t.cat[1] }) }, encoding: { x: { field: x.field, type: 'quantitative' }, y: { field: y.field, type: 'quantitative' }, ...(series ? { color: { field: series.field, type: 'nominal', sort: seriesOrder } } : {}) } });  // (a legend: null here hid the points' legend)
+          mark: { type: 'line', strokeWidth: 2, strokeDash: [6, 4], ...(series ? {} : { color: t.cat[1] }) }, encoding: { x: { field: x.field, type: 'quantitative' }, y: { field: y.field, type: 'quantitative' }, ...(series ? { color: { field: series.field, type: 'nominal', sort: seriesOrder, scale: { domain: seriesOrder } } } : {}) } });  // (a legend: null here hid the points' legend)
         if (!series) {
           layers.push({ transform: [{ regression: y.field, on: x.field, method, params: true }, { calculate: `'fit: R² = ' + format(datum.rSquared, '.3f')`, as: '_t' }],
             _halo: true, mark: { type: 'text', align: 'right', baseline: 'top', x: 'width', y: 4, dx: -4, fontSize: 11, color: t.cat[1], fontWeight: 600 }, encoding: { text: { field: '_t' } } });
@@ -819,13 +890,20 @@
       const div = s.diverging || (Math.min(...vals) < 0 && Math.max(...vals) > 0);
       const axisOf = (f) => ({ field: f.field, type: 'ordinal', title: titleOf(f, human(f.field)), sort: kinds[f.field] === 'cat' ? catOrder(data.map((r) => r[f.field])) : 'ascending', axis: { labelAngle: 0, ticks: false, domain: false } });
       enc = { x: axisOf(x), y: { ...axisOf(y), sort: kinds[y.field] === 'cat' ? null : 'descending' } };
-      const vt = titleOf(v, human(v.field));
-      const fmtV = v.format || ',.3~g';
+      const vt = uniText(titleOf(v, human(v.field)));
+      const nf = numFmt(vals), fmtV = v.format || nf.format;
       layers.push({ mark: { type: 'rect', cornerRadius: 3, stroke: t.card, strokeWidth: 2 }, encoding: { ...enc,
         color: { field: v.field, type: 'quantitative', title: vt, scale: div ? { range: t.div, domainMid: 0 } : { range: t.seq }, legend: { orient: 'right', gradientLength: 160, titleOrient: 'top' } },
         tooltip: tip([{ ...x, type: 'nominal', title: titleOf(x, human(x.field)) }, { ...y, type: 'nominal', title: titleOf(y, human(y.field)) }, { field: v.field, type: 'quantitative', title: vt, format: fmtV }]) } });
       const cells = new Set(data.map((r) => r[x.field])).size * new Set(data.map((r) => r[y.field])).size;
-      if (cells <= 80) {
+      // the numbers in the cells, when each fits across its own cell (at the width of a column of text ten columns'
+      // numbers ran into each other): in smaller type if that fits, else left to the tooltip
+      const k = L.text / 11, nx = new Set(data.map((r) => r[x.field])).size;
+      TXT = { ...TXT0, font: t.font || FONT };
+      const cellW = Math.max(8, (width - Math.max(60, measure(vt, L.axisTitle[0], 600)) - 150) / Math.max(1, nx)) - 10;  // (less the legend, the y axis and the gaps between cells)
+      const shown = v.format ? vals.map((n) => String(n)) : vals.map(nf.show);
+      const cellFs = [cells > 40 ? 10 : 11.5, 10, 9.2].find((fs) => fs * k >= 8.9 && Math.max(...shown.map((w) => measure(w, fs * k, 600))) <= cellW);
+      if (cells <= 80 && cellFs) {
         // each number in black or white by its own cell's brightness (where the ramp turns dark), in either theme
         const lo = Math.min(...vals), hi = Math.max(...vals), F_ = `datum[${JSON.stringify(v.field)}]`;
         let test;
@@ -836,20 +914,33 @@
           const d0 = darkFrom(t.seq), cut = lo + d0.at * (hi - lo);
           test = d0.at > 1 ? 'false' : d0.darkBelow ? `${F_} < ${cut.toFixed(6)}` : `${F_} > ${cut.toFixed(6)}`;
         }
-        layers.push({ mark: { type: 'text', fontSize: cells > 40 ? 10 : 11.5, fontWeight: 600 }, encoding: { ...enc, text: { field: v.field, format: fmtV },
+        layers.push({ mark: { type: 'text', fontSize: cellFs, fontWeight: 600 }, encoding: { ...enc, text: { field: v.field, format: fmtV },
           color: { condition: { test, value: '#FFFFFF' }, value: '#15181B' } } });
       }
       legend = true;
     } else if (kind === 'histogram') {
       if (xk !== 'num' && xk !== 'year') throw new Error(`a histogram needs a numeric "x" ("${x.field}" isn't numbers)`);
-      enc = { x: { field: x.field, type: 'quantitative', bin: { maxbins: s.bins || 24 }, title: xTitle }, y: { aggregate: 'count', type: 'quantitative', title: 'Count' } };
+      // labels at round values a few bins apart, not at every bin's edge (Vega labels each edge of a binned axis
+      // whatever tick count it is given): the edges Vega's own binning makes, every 1st, 2nd, 5th, 10th ... of them
+      const hx = data.map((r) => Number(r[x.field])).filter(Number.isFinite);
+      const b = window.vega && window.vega.bin && hx.length ? window.vega.bin({ extent: [Math.min(...hx), Math.max(...hx)], maxbins: s.bins || 24 }) : null;
+      let edges = null;
+      if (b && b.step > 0 && (b.stop - b.start) / b.step <= 200) {
+        const n = Math.round((b.stop - b.start) / b.step), want = Math.max(3, Math.min(10, Math.round((width - 60) / 55)));
+        const every = [1, 2, 5, 10, 20, 50, 100].find((k) => n / k + 1 <= want) || 100;
+        const big = b.step * every, first = Math.ceil(b.start / big - 1e-9) * big;
+        edges = [];
+        for (let v = first; v <= b.stop + b.step * 1e-6; v += big) edges.push(+v.toPrecision(12));
+        if (edges.length < 2) edges = null;
+      }
+      enc = { x: { field: x.field, type: 'quantitative', bin: { maxbins: s.bins || 24 }, title: xTitle, ...(edges ? { axis: { values: edges } } : {}) }, y: { aggregate: 'count', type: 'quantitative', title: 'Count' } };
       if (series) { enc.color = colorEnc; enc.y.stack = null; }
-      layers.push({ mark: { type: 'bar', ...(series ? { opacity: 0.6 } : { color: t.cat[0] }), cornerRadiusTopLeft: 1, cornerRadiusTopRight: 1, binSpacing: 1 }, encoding: { ...enc, tooltip: [{ field: x.field, bin: true, title: xTitle }, { aggregate: 'count', title: 'Count' }] } });
+      layers.push({ mark: { type: 'bar', ...(series ? { opacity: 0.6 } : { color: t.cat[0] }), cornerRadiusTopLeft: 1, cornerRadiusTopRight: 1, binSpacing: 1 }, encoding: { ...enc, tooltip: [{ field: x.field, bin: { maxbins: s.bins || 24 }, title: xTitle }, { aggregate: 'count', title: 'Count' }] } });  // (the same bins as the bars: the tooltip's own default bins split a bar's count in two, drawn over each other)
       legend = !!series;
     } else if (kind === 'box') {
       enc = { x: { ...ord }, y: { ...quant(y, yTitle), scale: { zero: false } } };
       layers.push({ mark: { type: 'boxplot', extent: 1.5, size: 28, median: { color: t.card, strokeWidth: 2 }, rule: { color: t.ink2 }, outliers: { size: 18, color: t.ink2 }, ticks: false },
-        encoding: { ...enc, color: { field: (series || x).field, type: 'nominal', legend: series ? { orient: 'top', title: null } : null, sort: series ? seriesOrder : ord.sort } } });
+        encoding: { ...enc, color: { field: (series || x).field, type: 'nominal', legend: series ? { orient: 'top', title: legendTitle, ...legendCols } : null, sort: series ? seriesOrder : ord.sort } } });
       legend = !!series;
     }
 
@@ -875,7 +966,7 @@
     let labY = 5;  // labels of lines and spans at the top of the plot: each one below the last (by its own lines)
     const nextY = (txt) => { const y0 = labY; labY += (Array.isArray(txt) ? txt.length : 1) * 13 + 5; return y0; };
     const quantX = enc && enc.x && (enc.x.type === 'quantitative' || enc.x.type === 'temporal');
-    const xAnn = (val) => (xk === 'date' ? isoDate(String(val)) || val : num(val) ?? val);
+    const xAnn = (val) => { if (xk === 'date') return isoDate(String(val)) || val; const n = num(val); return xWritten ? (xWritten.get(n) ?? val) : n ?? val; };
     // a label beside a line or a point reads away from the nearer edge: decided where it is drawn, every time the
     // chart is drawn (dragging to zoom moved a line near the edge and its label ran off it: "IC50 ~ 3. (log-inte")
     const xAt = (f) => (xk === 'date' ? `scale('x', toDate(datum[${JSON.stringify(f)}]))` : `scale('x', datum[${JSON.stringify(f)}])`);
@@ -1168,6 +1259,9 @@
     degenerateVL(spec);
   }
 
+  /** The colours series are drawn in: the palette, then a lighter (in the dark theme, deeper) tint of each, so a
+   *  ninth series is not drawn in the first one's colour again. */
+  const catRange = (t) => [...t.cat, ...t.cat.map((c) => mix(c, t.dark ? '#000000' : '#FFFFFF', 0.55))];
   function chartConfig(t) {
     return {
       background: null, padding: { left: 4, right: 14, top: 6, bottom: 4 },
@@ -1185,7 +1279,7 @@
       legend: { labelColor: t.ink2, titleColor: t.ink, labelFontSize: 11, titleFontSize: 11.5, titleFontWeight: 600, symbolType: 'circle',
         symbolSize: 80, symbolStrokeWidth: 0, rowPadding: 6, columnPadding: 14, labelLimit: 220 },
       header: { labelColor: t.ink2, titleColor: t.ink, labelFontSize: 12, labelFontWeight: 600 },
-      range: { category: t.cat, ramp: t.seq, heatmap: t.seq, diverging: t.div, ordinal: t.seq },
+      range: { category: catRange(t), ramp: t.seq, heatmap: t.seq, diverging: t.div, ordinal: t.seq },
       mark: { color: t.cat[0] },
       bar: { color: t.cat[0], continuousBandSize: 16, discreteBandSize: { band: 0.68 } },
       line: { strokeWidth: 2.2, strokeCap: 'round', strokeJoin: 'round' },
@@ -1455,7 +1549,7 @@
     if (st) { t = FE.theme(t, st); width = FE.chartWidth(st, width || 520); }
     const v = vlFor(sp, t, width || 520);
     if (v.timeline) throw new Error('a timeline is not a Vega chart');
-    if (L.panelLetters) panelLetters(v.vl);
+    panelLetters(v.vl, L);
     v.vl = lookMarks(v.vl, L, t, own);
     if (st) v.vl = FE.restyleVL(v.vl, st, t);
     let vg;
