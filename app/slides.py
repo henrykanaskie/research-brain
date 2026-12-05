@@ -174,27 +174,68 @@ def _clip(s: str, cap: int) -> str:
     return cut.rstrip(" ,;:([{-/") + "…"
 
 
-def _text(v, cap: int = MAX_TEXT, lines: bool = False) -> str:
-    """v as plain text of at most cap characters, on one line; with lines, its line breaks are kept (a subtitle's
-    "names / venue / date" stay on their own lines) and a list is one line per item."""
+_math_seen = threading.local()  # normalize(): the LaTeX of the slide being read that could not be set as maths
+
+
+def _text(v, cap: int = MAX_TEXT, lines: bool = False, math: str = "line") -> str:
+    """v as text of at most cap characters, on one line; with lines, its line breaks are kept (a subtitle's
+    "names / venue / date" stay on their own lines) and a list is one line per item.
+
+    Its LaTeX maths stays, in one form (app/slides_math.py canonical): "$...$" in the line, and with math="display"
+    "$$...$$" for an equation on a line of its own; the file sets it as PowerPoint's own maths and the preview draws
+    it. math="plain": readable Unicode instead ("$\\sigma_j \\approx 10^{-17}$" reads "σⱼ ≈ 10⁻¹⁷", app/texplain.py),
+    for speaker notes and names, which are plain text. LaTeX the app cannot set is plain characters too."""
     if v is None:
         return ""
     if lines:
         parts = v if isinstance(v, (list, tuple)) else str(v).splitlines()
-        return _clip("\n".join(x for x in (_text(q, cap) for q in parts) if x), cap)
+        return _clip("\n".join(x for x in (_text(q, cap, math=math) for q in parts) if x), cap)
     if isinstance(v, (list, tuple)):
-        v = " ".join(_text(x, cap) for x in v)
-    # LaTeX math as readable Unicode ("$\sigma_j \approx 10^{-17}$" reads "σⱼ ≈ 10⁻¹⁷"): slide text and speaker
-    # notes are plain text in PowerPoint, where the dollar signs and backslashes would show (app/texplain.py)
+        v = " ".join(_text(x, cap, math=math) for x in v)
+    from . import slides_math as Mx
     from .texplain import plain
-    s = re.sub(r"\s+", " ", plain(str(v))).strip()
-    return _clip(s, cap)
+    raw = str(v)
+    if math == "plain" or not Mx.has(raw):
+        return _clip(re.sub(r"\s+", " ", plain(raw)).strip(), cap)
+    out, missed = Mx.canonical(raw, display=(math == "display"))
+    seen = getattr(_math_seen, "missed", None)
+    if missed and seen is not None:
+        seen.extend(Mx.why_not(Mx._tidy(m)) or "LaTeX" for m in missed)
+    return Mx.clip(re.sub(r"\s+", " ", out).strip(), cap, _clip)
+
+
+def _own_lines(items: list) -> list:
+    """Points with an equation on a line of its own ("$$...$$") taken out of the text around it: the text before it,
+    the equation, the text after it, each an item."""
+    from . import slides_math as Mx
+    out: list = []
+    for it in items:
+        if isinstance(it, list):
+            out.append(_own_lines(it))
+            continue
+        parts = Mx.split(it) if Mx.has(it) else []
+        if not any(k == "d" for k, _ in parts) or len(parts) == 1:
+            out.append(it)
+            continue
+        cur = ""
+        for k, v in parts:
+            if k == "d":
+                if cur.strip():
+                    out.append(cur.strip())
+                cur = ""
+                out.append(f"$${v}$$")
+            else:
+                cur += v if k == "t" else f"${v}$"
+        if cur.strip(" .,;:"):
+            out.append(cur.strip())
+    return out
 
 
 def _items(v) -> list:
     """Bullets as [text | [sub-bullet texts]]: a list (an inner list is the previous bullet's sub-bullets, a
     {"text", "sub"} object works too), or text with one bullet per line ("  - " indented lines are sub-bullets)."""
     out: list = []
+    _t = lambda x, *a: _text(x, *a, math="display")
     if v is None:
         return out
     if isinstance(v, str):
@@ -202,7 +243,7 @@ def _items(v) -> list:
             if not line.strip():
                 continue
             sub = bool(re.match(r"^(\s{2,}|\t)", line))
-            t = _text(re.sub(r"^\s*([-*•]|\d+[.)])\s+", "", line))
+            t = _t(re.sub(r"^\s*([-*•]|\d+[.)])\s+", "", line))
             if not t:
                 continue
             if sub and out and isinstance(out[-1], str):
@@ -211,28 +252,28 @@ def _items(v) -> list:
                 out[-1].append(t)
             else:
                 out.append(t)
-        return out[:MAX_BULLETS * 2]
+        return _own_lines(out)[:MAX_BULLETS * 2]
     if isinstance(v, dict):
         v = [v]
     if not isinstance(v, (list, tuple)):
-        return [_text(v)] if _text(v) else []
+        return _own_lines([_t(v)]) if _t(v) else []
     for x in v:
         if isinstance(x, dict):
-            t = _text(x.get("text") or x.get("title") or x.get("point"))
+            t = _t(x.get("text") or x.get("title") or x.get("point"))
             if t:
                 out.append(t)
-            sub = [_text(s) for s in (x.get("sub") or x.get("bullets") or x.get("children") or []) if _text(s)]
+            sub = [_t(s) for s in (x.get("sub") or x.get("bullets") or x.get("children") or []) if _t(s)]
             if sub:
                 out.append(sub[:MAX_BULLETS])
         elif isinstance(x, (list, tuple)):
-            sub = [_text(s) for s in x if _text(s)]
+            sub = [_t(s) for s in x if _t(s)]
             if sub:
                 out.append(sub[:MAX_BULLETS])
         else:
-            t = _text(re.sub(r"^\s*([-*•])\s+", "", str(x)))
+            t = _t(re.sub(r"^\s*([-*•])\s+", "", str(x)))
             if t:
                 out.append(t)
-    return out[:MAX_BULLETS * 2]
+    return _own_lines(out)[:MAX_BULLETS * 2]
 
 
 def _kind(raw, s: dict, i: int) -> tuple[str, str]:
@@ -302,6 +343,7 @@ def normalize(src) -> tuple[dict, list[str]]:
         kind, warn = _kind(s.get("layout") or s.get("kind") or s.get("type"), s, i)
         if warn:
             warnings.append(warn)
+        _math_seen.missed = []
         slide = {"layout": kind, "title": _text(s.get("title") or s.get("heading"), 200)}
         if kind == "closing" and len([x for x in _items(s.get("bullets")) if isinstance(x, str)]) >= 2:
             # a "closing" slide holding several points (limitations, next steps) is a content slide; the app adds
@@ -332,7 +374,7 @@ def normalize(src) -> tuple[dict, list[str]]:
                 n = 0
                 # a figure of a paper ("Fig. 3 in [[note-id]]"): the slide keeps a placeholder with what to insert
                 if isinstance(f, str) and f.strip():
-                    slide["figure_ref"] = _text(f, 200)
+                    slide["figure_ref"] = _text(f, 200, math="plain")
             slide["figure"] = max(0, min(n, 50))
             slide["caption"] = _text(s.get("caption"), 300)
             if s.get("bullets") and kind == "figure":
@@ -407,10 +449,10 @@ def normalize(src) -> tuple[dict, list[str]]:
             slide["bullets"] = [x for x in _items(s.get("bullets") or s.get("items") or s.get("refs") or s.get("points")) if isinstance(x, str)]
         if kind == "quote":
             slide["quote"] = _text(s.get("quote") or s.get("text") or s.get("subtitle"), 500)
-            slide["by"] = _text(s.get("by") or s.get("author") or s.get("source"), 160)
+            slide["by"] = _text(s.get("by") or s.get("author") or s.get("source"), 160, math="plain")
             if not slide["quote"]:
                 warnings.append(f"slide {i + 1}: a quote slide without a \"quote\"")
-        slide["notes"] = _text(s.get("notes") or s.get("speaker_notes") or s.get("script"), 3000)
+        slide["notes"] = _text(s.get("notes") or s.get("speaker_notes") or s.get("script"), 3000, math="plain")
         slide["cite"] = _cites(s.get("cite") or s.get("cites") or s.get("citation") or s.get("source")
                                if kind != "quote" else s.get("cite") or s.get("citation"))
         if not slide["title"] and kind not in ("quote", "figure"):
@@ -418,16 +460,25 @@ def normalize(src) -> tuple[dict, list[str]]:
                 pass
             else:
                 warnings.append(f"slide {i + 1} has no title")
-        out.append(L.clean_slide(slide, i, warnings))
+        slide = L.clean_slide(slide, i, warnings)
+        # LaTeX that could not be set as real maths is on the slide as plain characters: the slide's score says so
+        # (kept with the outline, where the text no longer shows it)
+        missed, _math_seen.missed = _math_seen.missed, None
+        was = [str(x)[:60] for x in s.get("math_plain") or [] if isinstance(x, str)] if isinstance(s.get("math_plain"), list) else []
+        if missed or was:
+            slide["math_plain"] = sorted(set(was) | set(missed))[:8]
+            if missed:
+                warnings.append(f"slide {i + 1}: an equation is shown as plain characters (the app cannot set {', '.join(sorted(set(missed))[:3])} as maths)")
+        out.append(slide)
     for slide in out:  # "[Authors]" left in a point or a title, or a point that is only a placeholder
         if isinstance(slide.get("bullets"), list):
             slide["bullets"] = [b for b in (_no_placeholders(x) if isinstance(x, str) else x for x in slide["bullets"]) if b]
         if slide.get("title"):
             slide["title"] = _no_placeholders(slide["title"]) or slide["title"]
-    outline = {"title": _text(data.get("title") or (out[0]["title"] if out else ""), 200), "slides": out}
+    outline = {"title": _text(data.get("title") or (out[0]["title"] if out else ""), 200, math="plain"), "slides": out}
     kind = data.get("kind") or data.get("for") or data.get("occasion")
     if isinstance(kind, str) and kind.strip():  # what the deck is for ("journal club"): it picks the look
-        outline["kind"] = _text(kind, 60)
+        outline["kind"] = _text(kind, 60, math="plain")
     t = data.get("template")
     if isinstance(t, str) and re.fullmatch(r"@?[A-Za-z0-9_-]{1,64}(\+you)?", t):  # "@lab": a built-in theme; "+you": in your style
         outline["template"] = t
@@ -1421,7 +1472,9 @@ def _bullet_xml(p, char: str | None, numbered: bool, level: int, size: float, st
         for el in pPr.findall(qn(tag)):
             pPr.remove(el)
     if not char and not numbered:
-        pPr.insert(0, pPr.makeelement(qn("a:buNone"), {}))
+        # after the spacing elements, the order the schema wants (PowerPoint ignores spacing written after it)
+        at = max([list(pPr).index(el) + 1 for tag in ("a:lnSpc", "a:spcBef", "a:spcAft") for el in pPr.findall(qn(tag))] or [0])
+        pPr.insert(at, pPr.makeelement(qn("a:buNone"), {}))
         return
     hang = int(Pt(size * 1.05))
     pPr.set("marL", str(hang + int(Pt(18)) * level))
@@ -1468,6 +1521,12 @@ def _as_slide_number(run) -> None:
     r.getparent().replace(r, fld)
 
 
+def _notes_text(notes: str) -> str:
+    """Speaker notes are plain text: an equation in them (a point moved there whole) as readable characters."""
+    from . import slides_math as Mx
+    return Mx.plain_text(notes)
+
+
 def _single_spacing(font: str, bold: bool = False) -> float:
     """A font's single line spacing as a multiple of its size (1.2 when the font can't be read here)."""
     from . import slides_fonts as Fo
@@ -1484,6 +1543,7 @@ def _draw(slide, prims: list[dict], sw: int, sh: int, figs: dict) -> None:
     from pptx.enum.dml import MSO_LINE_DASH_STYLE
     from pptx.util import Emu, Pt
     from . import slides_fonts as Fo
+    from . import slides_math as Mx
     kz = (sw / 12700) / 960  # sizes are points on a 960 pt wide slide: a 4:3 template's slide is narrower
     kz = 1.0 if abs(kz - 1) < 0.002 else kz  # 13.333 in is 960 pt
     Pz = lambda v: Pt(round(v * kz, 2))
@@ -1559,40 +1619,63 @@ def _draw(slide, prims: list[dict], sw: int, sh: int, figs: dict) -> None:
         elif t == "text":
             tb = slide.shapes.add_textbox(X(pr["x"]), Y(pr["y"]), max(X(pr["w"]), 1), max(Y(pr["h"]), 1))
             tf = tb.text_frame
+            maths: list = []
             tf.word_wrap = True
             tf.margin_left = tf.margin_right = tf.margin_top = tf.margin_bottom = 0
             tf.vertical_anchor = anchor.get(pr.get("valign", "t"), MSO_ANCHOR.TOP)
             for i, para in enumerate(pr.get("paras") or []):
                 p = tf.paragraphs[0] if i == 0 else tf.add_paragraph()
+                p._p.get_or_add_pPr()  # first in the paragraph, before any equation (written after one it is ignored)
                 face = para.get("font") or "Calibri"
                 r = None
-                # one run, or several where a symbol is set in the symbols font (app/slides_fonts.py runs)
-                for seg, fam in Fo.runs(para.get("text", "").replace("\n", " "), face):
-                    run = p.add_run()
-                    run.text = seg
-                    f = run.font
-                    f.size = Pz(para["size"])
-                    f.name = fam
-                    f.bold = bool(para.get("bold"))
-                    f.italic = bool(para.get("italic"))
-                    f.color.rgb = _rgb(para.get("color") or "#000000")
-                    r = r or run
+                look = {"size": round(para["size"] * kz, 2), "color": para.get("color") or "#000000",
+                        "bold": bool(para.get("bold")), "italic": bool(para.get("italic")), "align": para.get("align", "l")}
+                text = para.get("text", "").replace("\n", " ")
+                # text, and its equations as PowerPoint's own maths (app/slides_math.py)
+                pieces = Mx.split(text) if para.get("segs") else [("t", text)]
+                if para.get("segs") and not para.get("display") and not any(k == "t" and v.strip() for k, v in pieces):
+                    # an equation alone in a paragraph is set by PowerPoint as a displayed one (centred, in the
+                    # large style): a run of no width after it keeps it in the line, as the layout measured it
+                    pieces = pieces + [("t", "\u200b")]
+                for kind, piece in pieces:
+                    if kind != "t":
+                        maths.append(_add_math(p._p, piece, kind == "d", face, look))
+                        continue
+                    # one run, or several where a symbol is set in the symbols font (app/slides_fonts.py runs)
+                    for seg, fam in Fo.runs(piece, face):
+                        run = p.add_run()
+                        run.text = seg
+                        f = run.font
+                        f.size = Pz(para["size"])
+                        f.name = fam
+                        f.bold = bool(para.get("bold"))
+                        f.italic = bool(para.get("italic"))
+                        f.color.rgb = _rgb(para.get("color") or "#000000")
+                        r = r or run
                 p.alignment = align.get(para.get("align", "l"), PP_ALIGN.LEFT)
                 # the line pitch the layout measured and the preview draws (the size times "line"). PowerPoint's
                 # spacing is a multiple of the font's own line height (Source Sans 3 1.33, Arial 1.15), so it is
                 # divided out
                 p.line_spacing = round(float(para.get("line") or 1.15) / _single_spacing(face, bool(para.get("bold"))), 3)
                 p.space_after = Pz(para.get("after") or 0)
+                if para.get("display"):
+                    # an equation on a line of its own: its own height (never a share of it), with the room the
+                    # layout measured above and below (app/slides_math.py display_height)
+                    pad = Mx.DISPLAY_PAD * para["size"] / 2
+                    p.line_spacing = 1.0
+                    p.space_before = Pz(pad)
+                    p.space_after = Pz((para.get("after") or 0) + pad)
                 b = para.get("bullet")
                 _bullet_xml(p, None if not b or re.match(r"^\d+\.$", b) else b, bool(b and re.match(r"^\d+\.$", b)),
                             int(para.get("level") or 0), para["size"] * kz, int(para.get("start") or 1))
-                if para.get("field") == "slidenum":
+                if para.get("field") == "slidenum" and r is not None:
                     _as_slide_number(r)
             if pr.get("fit"):  # the text was too long even at the smallest size: let PowerPoint shrink it
                 try:
                     tf.auto_size = MSO_AUTO_SIZE.TEXT_TO_FIT_SHAPE
                 except Exception:
                     pass
+            _math_shape(tb._element, maths)
         elif t == "pic":
             blob = _decode_figure(figs.get(str(pr.get("figure")), ""))  # "logo": your style's logo
             if blob is not None:
@@ -1626,14 +1709,27 @@ def _draw(slide, prims: list[dict], sw: int, sh: int, figs: dict) -> None:
                 _tsid = tbl._tbl.tblPr.makeelement(qn("a:tableStyleId"), {})
                 tbl._tbl.tblPr.append(_tsid)
             _tsid.text = "{2D5ABB26-0587-4C30-8999-92F81FD0307C}"
+            tmaths: list = []
             for r_i, row in enumerate([cols] + rows):
                 for c_i in range(n):
                     cell = tbl.cell(r_i, c_i)
                     cell.text = ""
-                    for seg, fam in Fo.runs(str(row[c_i]) if c_i < len(row) else "", pr.get("font") or "Calibri"):
-                        run = cell.text_frame.paragraphs[0].add_run()
-                        run.text = seg
-                        run.font.name = fam
+                    cell.text_frame.paragraphs[0]._p.get_or_add_pPr()  # before any equation
+                    strong = bool(emph) and r_i == emph
+                    ctext = str(row[c_i]) if c_i < len(row) else ""
+                    look = {"size": round(pr["size"] * kz, 2), "color": pr["head_color"] if r_i == 0 else pr["ink"],
+                            "bold": r_i == 0 or strong, "italic": False, "align": "l"}
+                    cpieces = Mx.split(ctext) if f"{r_i}_{c_i}" in (pr.get("segs") or {}) else [("t", ctext)]
+                    if any(k != "t" for k, _ in cpieces) and not any(k == "t" and v.strip() for k, v in cpieces):
+                        cpieces = cpieces + [("t", "\u200b")]  # an equation alone stays in the line (see the text boxes)
+                    for kind, piece in cpieces:
+                        if kind != "t":
+                            tmaths.append(_add_math(cell.text_frame.paragraphs[0]._p, piece, False, pr.get("font") or "Calibri", look))
+                            continue
+                        for seg, fam in Fo.runs(piece, pr.get("font") or "Calibri"):
+                            run = cell.text_frame.paragraphs[0].add_run()
+                            run.text = seg
+                            run.font.name = fam
                     cell.margin_left = cell.margin_right = Pt(8)
                     cell.margin_top = cell.margin_bottom = Pt(4)
                     cell.vertical_anchor = MSO_ANCHOR.MIDDLE
@@ -1649,6 +1745,93 @@ def _draw(slide, prims: list[dict], sw: int, sh: int, figs: dict) -> None:
                             run.font.size = Pz(pr["size"])
                             run.font.bold = r_i == 0 or strong
                             run.font.color.rgb = _rgb(pr["head_color"] if r_i == 0 else pr["ink"])
+            _math_shape(gf._element, tmaths, table=True)
+
+
+P15_NS = "http://schemas.microsoft.com/office/powerpoint/2012/main"
+
+
+def _add_math(p_el, latex: str, display: bool, face: str, look: dict) -> tuple:
+    """One equation in a paragraph, as PowerPoint writes it (<a14:m>, app/slides_math.py). Returns what
+    _math_shape() needs to write the same paragraph for a reader without it."""
+    from lxml import etree
+    from pptx.oxml.ns import qn
+    from . import slides_math as Mx
+    # not bold even in a bold title: the preview's renderer sets maths in its own weight, and so does LaTeX
+    el = etree.fromstring(Mx.omml(latex, look["size"], look["color"], display, False, look.get("align", "c")))
+    end = p_el.find(qn("a:endParaRPr"))
+    if end is not None:
+        end.addprevious(el)
+    else:
+        p_el.append(el)
+    return el, Mx.T.math(latex), face, look
+
+
+def _math_shape(shape_el, maths: list, table: bool = False) -> None:
+    """A shape (a text box, a table) with equations in it, wrapped as PowerPoint does: mc:AlternateContent with the
+    shape as it is for a reader that knows Office 2010 maths (PowerPoint), and a copy for one that does not
+    (Keynote, older readers), where each equation is a run of readable characters ("σⱼ ≈ 10⁻¹⁷") in the text's own
+    font, size and colour. Without the copy such a reader shows nothing where the equation is.
+
+    Keynote does read these equations in a text box and sets them itself, but it drops every equation in a table
+    cell (the cell is left empty). So a table asks for more than Keynote says it knows (PowerPoint 2013's own
+    namespace as well): PowerPoint takes the table with its real maths, Keynote the copy with readable characters."""
+    if not maths:
+        return
+    import copy
+    from lxml import etree
+    from pptx.oxml.ns import qn
+    from . import slides_fonts as Fo
+    from . import slides_math as Mx
+    parent = shape_el.getparent()
+    if parent is None:
+        return
+    tag = "{%s}m" % Mx.A14_NS
+    fallback = copy.deepcopy(shape_el)
+    for el, (_, plain, face, look) in zip(list(fallback.iter(tag)), maths):
+        at = el
+        for seg, fam in Fo.runs(plain, face):
+            r = etree.Element(qn("a:r"))
+            rpr = etree.SubElement(r, qn("a:rPr"), lang="en-US", sz=str(int(round(look["size"] * 100))),
+                                   b="1" if look.get("bold") else "0", i="1" if look.get("italic") else "0")
+            fill = etree.SubElement(rpr, qn("a:solidFill"))
+            etree.SubElement(fill, qn("a:srgbClr"), val=str(look["color"]).lstrip("#").upper()[:6])
+            etree.SubElement(rpr, qn("a:latin"), typeface=fam)
+            etree.SubElement(r, qn("a:t")).text = seg
+            at.addnext(r)
+            at = r
+        el.getparent().remove(el)
+    more = (f' xmlns:p15="{P15_NS}"', " p15") if table else ("", "")
+    alt = etree.fromstring(f'<mc:AlternateContent xmlns:mc="{Mx.MC_NS}" xmlns:a14="{Mx.A14_NS}"{more[0]}>'
+                           f'<mc:Choice Requires="a14{more[1]}"/><mc:Fallback/></mc:AlternateContent>')
+    parent.replace(shape_el, alt)
+    alt[0].append(shape_el)
+    alt[1].append(fallback)
+
+
+def _math_flat(outline: dict) -> dict:
+    """The outline with every equation as readable characters: a deck made from an uploaded template sets its text
+    in the template's own placeholders, as plain text (each slide that had maths says so on its score)."""
+    from . import slides_math as Mx
+    def flat(v, hit):
+        if isinstance(v, str):
+            if Mx.has(v) and Mx.has_math(v):
+                hit.append(1)
+                return Mx.plain_text(v)
+            return v
+        if isinstance(v, list):
+            return [flat(x, hit) for x in v]
+        if isinstance(v, dict):
+            return {k: flat(x, hit) for k, x in v.items()}
+        return v
+    slides = []
+    for sl in outline.get("slides") or []:
+        hit: list = []
+        new = flat(sl, hit)
+        if hit and isinstance(new, dict):
+            new["math_plain"] = sorted(set(list(new.get("math_plain") or []) + ["template"]))
+        slides.append(new)
+    return {**outline, "slides": slides}
 
 
 def _cell_rules(cell, rule) -> None:
@@ -1708,7 +1891,7 @@ def _theme_deck(outline: dict, key: str, figs: dict, label, brand: bool = False)
             _remove(ph)
         _draw(slide, prims, sw, sh, figs)
         cites = [label(c) for c in s.get("cite") or []]
-        notes = s.get("notes") or ""
+        notes = _notes_text(s.get("notes") or "")
         if notes or cites:
             slide.notes_slide.notes_text_frame.text = "\n\n".join(x for x in (notes, ("Sources: " + "; ".join(cites)) if cites else "") if x)
     try:
@@ -2079,6 +2262,7 @@ def template_deck(outline: dict, which: str, figs: dict, label, typ: dict | None
     from pptx.oxml.ns import qn
     from . import slides_design as D
     from . import slides_ooxml as X
+    outline = _math_flat(outline)
     prs, _used = _load(which)
     hints = sample_hints(prs)
     _clear_slides(prs)
@@ -2310,7 +2494,7 @@ def template_deck(outline: dict, which: str, figs: dict, label, typ: dict | None
         for ph, items in fitted:  # what your type didn't size is shrunk to fit, from the template's own sizes
             if ph.has_text_frame and not _typed(ph.text_frame):
                 _fit_template_text(prs, slide, ph, items, deck)
-        notes = s.get("notes") or ""
+        notes = _notes_text(s.get("notes") or "")
         if notes or cites:
             slide.notes_slide.notes_text_frame.text = "\n\n".join(x for x in (notes, ("Sources: " + "; ".join(cites)) if cites else "") if x)
     return prs, planned
@@ -2507,6 +2691,8 @@ def preview(outline: dict, tid: str = "", figures: int = 0, aspects: list | None
     want = tid or outline.get("template", "")
     base, brand = _brand_for(want)
     mode, which = resolve(base, outline)
+    if mode != "theme":
+        outline = _math_flat(outline)
     planned = D.plan(outline, label, auto_structure=not outline.get("as_is"))
     have = lambda n: 0 < int(n or 0) <= int(figures or 0)
     style = load_style()

@@ -174,7 +174,8 @@ def _fork(p: dict, **changes) -> dict:
 
 
 def _words(text) -> int:
-    return len(str(text or "").split())
+    from .slides_math import plain_text
+    return len(plain_text(str(text or "")).split())  # an equation counts as the characters it reads as
 
 
 def _all_text(p: dict) -> list[str]:
@@ -196,6 +197,12 @@ def finish(planned: list[dict]) -> list[dict]:
         note(p, 0, "")  # every slide has a score
         p["quality"]["reasons"] = [r for r in p["quality"]["reasons"] if r]
         k = p.get("layout")
+        missed = [m for m in p.get("math_plain") or [] if isinstance(m, str)]
+        if "template" in missed:
+            note(p, 3, "Equations are plain characters in a deck made from your own template (a built-in theme sets them as real maths)")
+        named = [m for m in missed if m != "template"]
+        if named:
+            note(p, 5, "An equation is shown as plain characters: the app cannot set " + ", ".join(named[:3]) + " as maths")
         if k in ("bullets", "two-column", "stat", "table", "process", "agenda", "references") and not p.get("title"):
             note(p, 15, "No title: a slide needs to say what it is about")
         if k in ("title", "section", "closing", "agenda", "references", "table"):
@@ -247,6 +254,9 @@ def tighten(text: str, cap: int = BULLET_WORDS) -> tuple[str, bool]:
     otherwise it stops at the last clause that fits, or after cap words, and says so with an ellipsis."""
     text = str(text or "")
     words = text.split()
+    from . import slides_math as _Mx
+    if _Mx.has(text) and _Mx.has_math(text):
+        return text, False  # a point with an equation is never cut: half an equation is worse than a long point
     if len(words) <= cap:
         return text, False
     sents = _sentences(text)

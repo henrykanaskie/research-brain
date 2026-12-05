@@ -77,6 +77,12 @@
 .sl-slide .sp-p{margin:0;white-space:pre-wrap;overflow-wrap:anywhere;font-kerning:normal}
 .sl-slide .sp-p.bul{display:grid;grid-template-columns:var(--hang) 1fr}
 .sl-slide .sp-p.bul>span:first-child{white-space:nowrap}
+.sl-slide .sl-math{white-space:nowrap}
+.sl-slide .sl-math .katex{font-size:1.1em;line-height:1;white-space:nowrap}
+.sl-slide .sl-math .katex-display{margin:0;display:inline-block}
+.sl-slide .sl-math .katex svg{max-width:none;height:inherit;margin:0}
+.sl-slide .sp-p.eq{display:flex;align-items:center;justify-content:center;white-space:nowrap}
+.sl-slide .sp-p.eq.l{justify-content:flex-start}.sl-slide .sp-p.eq.r{justify-content:flex-end}
 .sl-slide .sp-line{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;overflow:visible;z-index:1}
 .sl-slide .sp-pic{display:flex;align-items:center;justify-content:center;z-index:1}
 .sl-slide .sp-pic img{max-width:100%;max-height:100%;object-fit:contain;margin:0;border:0;border-radius:0}
@@ -491,6 +497,23 @@
   const pc = (f) => `${(f * 100).toFixed(3)}%`;
   function box(node, p) { Object.assign(node.style, { left: pc(p.x), top: pc(p.y), width: pc(p.w), height: pc(p.h) }); return node; }
   const fs = (pt) => `${(pt * PT).toFixed(3)}cqw`;
+  /** Text with equations in it (app/slides_math.py: segs is [{t: text} | {m: LaTeX, p: plain characters, d: on a
+   *  line of its own}]) into node: each equation drawn by the maths renderer the app has (KaTeX), the same LaTeX
+   *  the file sets as PowerPoint's own maths. Without the renderer, or when it refuses, the plain characters. */
+  function mathInto(node, segs, text) {
+    if (!segs || !segs.length) { node.textContent = text == null ? '' : text; return node; }
+    for (const s of segs) {
+      if (s.t != null) { node.append(document.createTextNode(s.t)); continue; }
+      const sp = el('span', { class: `sl-math${s.d ? ' d' : ''}`, role: 'img', 'aria-label': s.p || s.m });
+      let drawn = false;
+      if (window.katex) {
+        try { window.katex.render(s.m, sp, { displayMode: !!s.d, throwOnError: true, output: 'html', strict: 'ignore' }); drawn = true; } catch (e) { drawn = false; }
+      }
+      if (!drawn) { sp.classList.add('plain'); sp.textContent = s.p || s.m; }
+      node.append(sp);
+    }
+    return node;
+  }
   function para(p) {
     const n = el('p', { class: 'sp-p' });
     n.style.fontSize = fs(p.size);
@@ -507,8 +530,13 @@
       n.style.setProperty('--hang', fs(p.size * 1.05));
       const mark = el('span', { text: p.bullet });
       if (!/^\d+\.$/.test(p.bullet)) mark.style.color = p.level ? 'inherit' : 'currentColor';
-      n.append(mark, el('span', { text: p.text }));
-    } else n.textContent = p.text;
+      n.append(mark, mathInto(el('span'), p.segs, p.text));
+    } else mathInto(n, p.segs, p.text);
+    if (p.display) {  // an equation on a line of its own: as tall as the layout measured it
+      n.classList.add('eq'); if (p.align === 'l' || p.align === 'r') n.classList.add(p.align);
+      if (p.mh) n.style.minHeight = `${p.mh}em`;
+      n.style.lineHeight = '1';
+    }
     return n;
   }
   function oxPara(q) {
@@ -626,7 +654,7 @@
         s.append(l);
         slide.append(role(s, p));
       } else if (p.type === 'text') {
-        const n = box(el('div', { class: 'sp sp-t' + (p.valign === 'm' ? ' m' : p.valign === 'b' ? ' b' : '') + (p.ov ? ' ov' : '') + (p.nowrap ? ' nw' : '') }), p);
+        const n = box(el('div', { class: 'sp sp-t' + (p.valign === 'm' ? ' m' : p.valign === 'b' ? ' b' : '') + (p.ov || (p.paras || []).some((q) => q.segs) ? ' ov' : '') + (p.nowrap ? ' nw' : '') }), p);
         if (p.inset) n.style.padding = [p.inset[1], p.inset[2], p.inset[3], p.inset[0]].map((v) => fs(v || 0)).join(' ');  // [l, t, r, b]
         if (p.vert) n.style.writingMode = p.vert > 0 ? 'vertical-rl' : 'sideways-lr';
         for (const q of p.paras || []) n.append(q.runs ? oxPara(q) : para(q));
@@ -674,7 +702,7 @@
           const strong = !!p.emph && i === p.emph;
           if (measured && p.h) tr.style.height = pc(p.heights[i] / p.h);
           r.forEach((c, ci) => {
-            const td = el(i ? 'td' : 'th', { text: c });
+            const td = mathInto(el(i ? 'td' : 'th'), (p.segs || {})[`${i}_${ci}`], c);
             td.style.font = 'inherit';  // the chat's own table header style (.md th: 12.5px) must not reach the slide
             if ((p.align || [])[ci] === 'r') td.className = 'r';
             td.style.background = i === 0 ? p.head_fill : strong ? (p.emph_fill || p.stripe) : (i % 2 === 0 ? p.stripe : (p.base || '#FFFFFF'));

@@ -27,6 +27,7 @@ import math
 import re
 
 from . import slides_fonts as Fo
+from . import slides_math as Mx
 from . import slides_system as G
 
 W, H = G.W, G.H  # a 13.333 x 7.5 in slide, in points
@@ -401,9 +402,18 @@ def _c(t: dict, key: str) -> str:
 def _para(text, size, t, *, font="body", color=None, bold=False, italic=False, align="l", bullet=None, level=0,
           after=0.0, line=1.15):
     name, css = t["head"] if font == "head" else t["body"]
-    return {"text": text, "size": round(size, 1), "font": name, "css": css, "color": color or t["ink"], "bold": bold,
-            "italic": italic, "align": align, "bullet": bullet, "level": level, "after": round(after, 1), "line": line,
-            "face": "head" if font == "head" else "body"}
+    p = {"text": text, "size": round(size, 1), "font": name, "css": css, "color": color or t["ink"], "bold": bold,
+         "italic": italic, "align": align, "bullet": bullet, "level": level, "after": round(after, 1), "line": line,
+         "face": "head" if font == "head" else "body"}
+    if Mx.has(text):
+        if Mx.display_only(text) is not None:
+            # an equation on a line of its own (app/slides_math.py): centred, no bullet, as tall as the equation
+            p.update(bullet=None, align="c", italic=False, display=True)
+        elif Mx.extra_height(text, line) > 0:
+            # a tall equation in the line (a fraction, a sum with limits): the lines are set a little apart, so the
+            # file (whose line pitch is a share of the line's own height) and the preview keep them clear of each other
+            p["line"] = max(line, Mx.TALL_LINE)
+    return p
 
 
 def _lines(text, size, t, **kw):
@@ -468,13 +478,19 @@ def _is_dark(color: str) -> bool:
 
 
 def _bullet_paras(items, size, t, color=None, marker="•", numbered=False, start=1):
-    paras, n = [], start - 1
+    paras, n, broke = [], start - 1, False
     for it in items or []:
         if isinstance(it, str):
+            if Mx.has(it) and Mx.display_only(it) is not None:  # an equation between two points: not a point itself
+                paras.append(_para(it, size, t, color=color, after=size * 0.55))
+                broke = True
+                continue
             n += 1
             p = _para(it, size, t, color=color, bullet=(f"{n}." if numbered else marker), after=size * 0.55)
-            if numbered and start > 1:
-                p["start"] = start  # the file's own numbering goes on from here (a list continued in a second column)
+            if numbered and (start > 1 or broke) and n > 1:
+                p["start"] = n if broke else start  # the file's own numbering goes on from here (a list continued
+                #                                     in a second column, or after an equation)
+            broke = False
             paras.append(p)
         else:
             for x in it:
@@ -810,7 +826,36 @@ def render(s: dict, theme_key_: str, ctx: dict | None = None) -> list[dict]:
         long_ = _apply_type(prims, s, typ, t["head"][0], measure=True)
         if long_:
             s["too_long"] = sorted(set(long_))  # the preview says so (the text stays at the size asked for)
+    _math_prims(prims)
     return prims
+
+
+def _math_prims(prims: list[dict]) -> None:
+    """Text with equations in it, ready to draw (app/slides_math.py): each paragraph's pieces for the preview
+    ("segs"), an equation on a line of its own given its height ("mh", in ems) and made smaller when it is wider
+    than its box, and the cells of a table that hold maths."""
+    for pr in prims:
+        if pr.get("type") == "text":
+            for p in pr.get("paras") or []:
+                text = p.get("text") or ""
+                if not Mx.has(text) or not Mx.has_math(text):
+                    continue
+                p["segs"] = Mx.segments(text)
+                own = Mx.display_only(text)
+                if own is not None:
+                    p["display"] = True
+                    room, need = pr["w"] * W, Mx.box(own, True)[0] * p["size"]
+                    if need > room > 0:
+                        p["size"] = max(6.0, int(p["size"] * room / need * 10) / 10)
+                    p["mh"] = round(Mx.display_height(own), 3)
+        elif pr.get("type") == "table":
+            cells = {}
+            for ri, row in enumerate([pr.get("columns") or []] + list(pr.get("rows") or [])):
+                for ci, cell in enumerate(row):
+                    if Mx.has(cell) and Mx.has_math(cell):
+                        cells[f"{ri}_{ci}"] = Mx.segments(cell)
+            if cells:
+                pr["segs"] = cells
 
 
 def from_template(colors: dict, fonts: dict) -> dict:
@@ -1334,7 +1379,7 @@ def _figure(prims, s, t, ctx):
             x, w = G.span(1 + (12 - n) // 2, n)
         topic = title if claim != title else ""
         if topic:  # what the slide is about, small over the figure
-            prims.append(_text(G.col(1), y, G.span(1, 12)[1], 0.035, [_para(topic.upper(), G.LABEL, t, color=t["accent"], bold=True, line=1.0)],
+            prims.append(_text(G.col(1), y, G.span(1, 12)[1], 0.035, [_para(Mx.plain_text(topic).upper(), G.LABEL, t, color=t["accent"], bold=True, line=1.0)],
                                role="tag"))
             y += 0.045
         _figure_frame(prims, s, t, ctx, (x, y, w, bottom - y), have, align="l" if forward else "c", lead=lead)
@@ -1564,7 +1609,7 @@ def table_layout(cols: list, rows: list, w_pt: float, h_pt: float, css: str, siz
         want = []
         for c in range(n):
             longest = max([wd(cols[c], z, True)] + [wd(r[c], z, ri + 1 == emph) for ri, r in enumerate(rows)])
-            word = max([wd(x, z, True) for r in [cols] + rows for x in r[c].split()] + [z * 0.5])
+            word = max([x for r in [cols] + rows for x in G.word_widths(r[c], z, css, True)] + [z * 0.5])
             want.append(max(min(longest * 1.03 + _PAD_X, w_pt * 0.45), min(word * 1.03 + _PAD_X, w_pt / n), w_pt * 0.05))
         # room to spare is shared equally (a short numeric column is not stretched most); too little, in proportion
         spare = w_pt - sum(want)
@@ -1572,8 +1617,9 @@ def table_layout(cols: list, rows: list, w_pt: float, h_pt: float, css: str, siz
         heights = []
         for ri, r in enumerate([cols] + rows):
             bold = ri == 0 or ri == emph
-            lines = max(lines_for(r[c], z, max(20.0, widths[c] - _PAD_X), css, bold) for c in range(n))
-            heights.append(round(lines * z * 1.2 + _PAD_Y, 2))
+            tall = max(lines_for(r[c], z, max(20.0, widths[c] - _PAD_X), css, bold) * z * 1.2
+                       + (Mx.extra_height(r[c], 1.2) * z if Mx.has(r[c]) else 0.0) for c in range(n))
+            heights.append(round(tall + _PAD_Y, 2))
         total = sum(heights)
         if total <= h_pt:
             break
@@ -1827,7 +1873,7 @@ def _figure_frame(prims, s, t, ctx, box, have, align="l", lead="", alt=None):
 def alt_text(s: dict) -> str:
     """What a figure is, for someone who can't see it: its caption, else the slide's title, else its number."""
     n = s.get("figure") or 0
-    return str(s.get("alt") or s.get("caption") or s.get("title") or (f"Figure {n}" if n else "Figure")).strip()
+    return Mx.plain_text(str(s.get("alt") or s.get("caption") or s.get("title") or (f"Figure {n}" if n else "Figure"))).strip()
 
 
 def _tall_cols(asp: float, h: float, lo: int, hi: int) -> int:
@@ -1890,7 +1936,7 @@ def render_deck(planned: list[dict], theme_key_: str, cite_label=None, has_figur
                "cites": [label(c) for c in (s.get("cite") or [])] if s.get("layout") not in ("references",) else [],
                "has_figure": has_figure or (lambda n: False), "deck_note": deck_note, "theme": theme,
                "content_top": content_top, "fig_aspect": fig_aspect or (lambda n: None),
-               "kicker": _clip_words(sec_title, 40) if own else "", "kicker_no": sec if own else None, "type": typ,
+               "kicker": _clip_words(Mx.plain_text(sec_title), 40) if own else "", "kicker_no": sec if own else None, "type": typ,
                "date": date}
         out.append(render(s, theme_key_, ctx))
         _lint.after_render(s, out[-1])  # the slide's score: text that still does not fit

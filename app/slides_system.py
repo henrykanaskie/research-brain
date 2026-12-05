@@ -15,6 +15,7 @@ that can be read. app/slides_design.py lays every slide out with these and nothi
 """
 from __future__ import annotations
 
+import re
 from functools import lru_cache
 
 W, H = 960.0, 540.0  # a 13.333 x 7.5 in slide, in points
@@ -186,8 +187,56 @@ def measured(css: str, bold: bool = False) -> bool:
     return _measurer(css, bool(bold)) is not None
 
 
+def _pieces(text):
+    """text in pieces when it holds maths (app/slides_math.py split), else None."""
+    from . import slides_math as Mx
+    if not Mx.has(text):
+        return None
+    parts = Mx.split(text)
+    return parts if any(k != "t" for k, _ in parts) else None
+
+
+def _words(parts, size: float, css: str, bold: bool) -> list:
+    """The widths of the words of text with maths in it, in points (None: a line break). An equation is one piece
+    that never breaks, joined to the text that touches it ("($x^2$),")."""
+    from . import slides_math as Mx
+    out, cur, open_ = [], 0.0, False
+    for kind, v in parts:
+        if kind != "t":
+            cur += Mx.box(v, kind == "d")[0] * size
+            open_ = True
+            continue
+        for c in re.split(r"(\s+)", v):
+            if not c:
+                continue
+            if c.isspace():
+                if open_:
+                    out.append(cur)
+                    cur, open_ = 0.0, False
+                if "\n" in c:
+                    out.append(None)
+            else:
+                cur += width(c, size, css, bold)
+                open_ = True
+    if open_:
+        out.append(cur)
+    return out
+
+
+def word_widths(text: str, size: float, css: str, bold: bool = False) -> list[float]:
+    """The width of each word of text (an equation counts whole), in points."""
+    parts = _pieces(text)
+    if parts is None:
+        return [width(x, size, css, bold) for x in str(text or "").split()]
+    return [x for x in _words(parts, size, css, bold) if x is not None]
+
+
 def width(text: str, size: float, css: str, bold: bool = False) -> float:
-    """The width of text on one line, in points."""
+    """The width of text on one line, in points (its equations measured as maths)."""
+    parts = _pieces(text)
+    if parts is not None:
+        from . import slides_math as Mx
+        return sum(width(v, size, css, bold) if k == "t" else Mx.box(v, k == "d")[0] * size for k, v in parts)
     m = _measurer(css, bool(bold))
     if m is None:
         return len(text or "") * size * estimate(css, bold) * 1.04
@@ -219,6 +268,19 @@ def lines(text: str, size: float, width_pt: float, css: str, bold: bool = False)
     """How many lines text wraps to in a box width_pt wide: measured (app/slides_fonts.py lines), else estimated."""
     if not text:
         return 1
+    parts = _pieces(text)
+    if parts is not None:
+        room = max(1.0, width_pt * (1.0 if bundled(css) else SAFE))
+        space = width(" ", size, css, bold)
+        rows, cur = 1, 0.0
+        for lw in _words(parts, size, css, bool(bold)):
+            if lw is None:
+                rows, cur = rows + 1, 0.0
+            elif cur and cur + space + lw > room:
+                rows, cur = rows + 1, lw
+            else:
+                cur = cur + space + lw if cur else lw
+        return rows
     if _measurer(css, bool(bold)) is not None:
         from . import slides_fonts as Fo
         safe = 1.0 if bundled(css) else SAFE
@@ -235,10 +297,21 @@ def hang(p: dict) -> float:
 
 def text_height(paras: list[dict], width_pt: float, default_css: str = "") -> float:
     """The height of paragraphs set in a box width_pt wide, in points."""
+    from . import slides_math as Mx
     h = 0.0
     for i, p in enumerate(paras):
-        n = lines(p.get("text", ""), p["size"], max(40.0, width_pt - hang(p)), p.get("css") or default_css, p.get("bold", False))
+        text = p.get("text", "")
+        own = Mx.display_only(text) if Mx.has(text) else None
+        if own is not None:  # an equation on a line of its own: its own height, and it must fit the width
+            w_eq = Mx.box(own, True)[0] * p["size"]
+            h += Mx.display_height(own) * p["size"] * (1.0 if w_eq <= width_pt else max(1.0, w_eq / width_pt) * 50)
+            if i < len(paras) - 1:
+                h += p.get("after", 0)
+            continue
+        n = lines(text, p["size"], max(40.0, width_pt - hang(p)), p.get("css") or default_css, p.get("bold", False))
         h += n * p["size"] * p.get("line", 1.15)
+        if Mx.has(text):  # a tall equation in the line (a fraction, a sum with limits) makes its line taller
+            h += Mx.extra_height(text, p.get("line", 1.15)) * p["size"]
         if i < len(paras) - 1:
             h += p.get("after", 0)
     return h
