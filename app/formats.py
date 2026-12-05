@@ -430,7 +430,9 @@ SLIDES_RICH = (
     'to compare; "stat" (stat: the number with its unit, label: what it means, bullets: up to 3 context points) for '
     'one key number; "table" (columns, rows) for small comparisons; "process" (steps: [{"title", "text"}]) for '
     'methods, pipelines and timelines; "figure" (figure: 1 for the first ```chart, ```diagram or ```mermaid block '
-    'earlier in your answer, or "Fig. 3 in [[note-id]]" for a paper\'s figure; caption; up to 3 bullets); "image" '
+    'earlier in your answer, or "Fig. 3 in [[note-id]]" for a paper\'s figure; caption; up to 3 bullets). A figure slide is figure first: with no bullets the figure fills '
+    'the slide, with one bullet or a "takeaway" sentence it stands beside the figure, and a full-sentence title '
+    'makes the figure its evidence; "figure_layout": "full" | "takeaway" | "assertion" | "callouts" picks one; "image" '
     '(a figure across the whole slide); "quote" (quote, by); "closing" (title, subtitle). Cite sources with "cite": '
     '"[[note-id]] p. 3". Draw the charts or diagrams the talk needs before the slides block and refer to them by '
     "number (charts for the numbers; at most one diagram, unless the user asks for more). The app adds an agenda, "
