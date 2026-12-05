@@ -7572,6 +7572,8 @@ from . import backup_api  # noqa: E402  (the backup with PDFs, its daily schedul
 backup_api.install(app, store=store)
 from . import ocr_api  # noqa: E402  (text recognition for scanned PDFs, on this computer: app/ocr.py)
 ocr_api.install(app, store=store, publish=event_bus.publish)
+from . import pdfitems_api  # noqa: E402  (a paper's tables and equations, read from its PDF: app/pdfitems.py)
+pdfitems_api.install(app, store=store)
 # saving files the page made (figures, chart data, pages, slides) the same way in every window (app/savefile_api.py)
 from . import savefile_api  # noqa: E402
 savefile_api.install(app)

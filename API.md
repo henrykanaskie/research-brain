@@ -697,7 +697,8 @@ snapshot a day while the app runs. Settings live in `vault/state/backup.json`.
 A PDF whose pages have no usable text (no text layer, or a broken one) can have its text recognised on this
 computer: macOS Vision, Windows.Media.Ocr, or Tesseract when it is on the PATH. No network call is made and nothing
 goes to an AI. Off unless turned on (settings.json `ocr_auto`, `ocr_languages`). The recognised pages are kept in
-`vault/text/<id>.ocr.json` (`{"v","pdf_size","pages": {"3": {"text","conf","low","engine","languages","at"}}}`) and put
+`vault/text/<id>.ocr.json` (`{"v","pdf_size","pages": {"3": {"text","conf","low","engine","languages","at","boxes"}}}`;
+`boxes`: each line's place on the page as shares of it from the top left, in the order of the text's lines) and put
 into the paper's stored text (`vault/text/<id>.txt`, the `[[page N]]` markers), so passages, page citations and the
 quote check read them; the PDF is never rewritten.
 - `GET /api/ocr` → `{"engine": "vision"|"winocr"|"tesseract"|"", "engine_name", "engines": [{"id","name","available",
@@ -715,6 +716,26 @@ quote check read them; the PDF is never rewritten.
   `"ocr": "yes"|"low"`.
 - `RB_OCR_ENGINE`: `none` (no recogniser), `fake` (the tests' stand-in, reading the JSON file named by `RB_OCR_FAKE`),
   or an engine id. `RB_OCR_SWEEP_AFTER`: seconds after the start before waiting scans are looked for (45).
+
+## ADDED: Tables and equations of a paper's PDF
+Tables as rows and columns and displayed equations as pictures, read from the PDF's own geometry on this computer
+(`app/pdflayout.py`, `app/pdftables.py`, `app/pdfequations.py`, `app/pdfitems.py`, endpoints in
+`app/pdfitems_api.py`, the page in `static/pdfitems.js`). Read in a limited child process (the limits of
+app/pdftext.py), kept in `vault/text/<id>.items.json` (`{"v","pdf": {"size","sig"},"pages","no_text","items",
+"images": {item id: PNG, base64}}`), made again when the PDF is another one, and moved to the trash with the paper.
+Nothing goes to an AI or the internet. In the paper's stored text each displayed equation's run of characters is
+replaced by its anchor, `[Eq. (7), p. 4]` (`[Eq. #2, p. 4]`: the page's second equation without a number);
+`RB_PDF_EQUATIONS=0` leaves the text as extracted.
+- `GET /api/pdfitems/{id}` → `{"id","state": "ready"|"none"|"no_pdf","items","pages","no_text": [pages with no text
+  layer, not searched],"tables","equations"}`. `none`: nothing is kept yet; `?build=1` reads the PDF now (422 if it
+  can't be read). A table: `{"id","kind": "table","n","label","caption","page","box": [left, bottom, right, top] in
+  PDF points,"size": [page width, height],"confidence": "high"|"low","why": [...],"rows" (header first),"csv",
+  "markdown","image"}`. With `confidence: "low"` there are no rows, CSV or markdown, only `image` (the table cropped
+  from the page). An equation: `{"id","kind": "equation","n","label","page","box","size","anchor","text","image"}`.
+- `GET /api/pdfitems/{id}/image/{item id}.png` → the picture kept for an item (every equation; a table of low
+  confidence). 404 otherwise.
+- `GET /api/pdfitems/{id}/find?label=Eq. (7)&page=4` → the item an anchor means (`Table 2` likewise), reading the
+  PDF if nothing is kept yet. 404 when the paper has none.
 
 ## ADDED: Folders of papers, cloud folders and disk space
 Folders you already keep PDFs in, linked where they are (`app/linked.py`, endpoints in `app/linked_api.py`);

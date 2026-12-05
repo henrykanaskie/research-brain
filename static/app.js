@@ -5688,6 +5688,7 @@
     }
     if (acts.length) out.push(h('div', { class: 'actions' }, acts));
     if (n.type === 'paper' && n.has_pdf && window.__rbOcr) out.push(window.__rbOcr.slot(n));  // a scan: recognise its text (static/ocr.js)
+    if (n.type === 'paper' && n.has_pdf && window.__rbPdfItems) out.push(window.__rbPdfItems.slot(n));  // its tables and equations (static/pdfitems.js)
     out.push(renderLinked(n));
 
     if (n.type === 'paper') out.push(renderDetailsEditor(n));

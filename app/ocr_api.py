@@ -226,6 +226,8 @@ class Recogniser:
                     raise ocr.OcrError(f"p. {page} could not be read: {e}")
                 data["pages"][str(page)] = {"text": res["text"], "conf": res["conf"], "low": res["low"],
                                             "engine": engine, "languages": langs, "at": now_iso()}
+                if res.get("boxes"):  # each line's place on the page, in the order of the text's lines
+                    data["pages"][str(page)]["boxes"] = res["boxes"]
                 data["engine"] = engine
                 ocr.save(store, nid, data)  # now, so nothing recognised is ever recognised again
                 if s["unread"] and not total_pages:

@@ -64,6 +64,8 @@ ROWS = [
     # Settings, Creations: the project style's row (Use for this project; locked: Unlock beside the lock)
     ("settings-project", "project style row", "#ls-creations .lk-proj-row"),
     ("settings-project-locked", "project style row, locked", "#ls-creations .lk-proj-row"),
+    # a paper's Tables and equations: Copy as CSV, Copy as markdown, Save CSV, Make a chart, Open the page
+    ("paper-items", "a table's tools", "#panel .pi-item[data-kind='table'] .pi-tools"),
     ("viewer", "viewer zoom", "#bar .ctl:has(#zIn)"),
     ("viewer", "viewer pages", "#bar .ctl:has(#pNextBtn)"),
 ]
@@ -337,6 +339,36 @@ def s_settings_project_locked(browser, server, theme):
     return s_settings_project(browser, server, theme, locked=True)
 
 
+def s_paper_items(browser, server, theme):
+    """A paper whose PDF has a table, with its Tables and equations section open (static/pdfitems.js)."""
+    if "tables" not in server:
+        try:
+            import pdfitems_fixture
+        except ImportError:
+            pytest.skip("no fixture for a paper with a table")
+        pdf = server["vault"].parent / "tables.pdf"
+        try:
+            pdfitems_fixture.make_booktabs(pdf)
+        except ImportError:
+            pytest.skip("reportlab is not installed: no PDF with a table")
+        b = "rbalign"
+        body = (f"--{b}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"tables.pdf\"\r\n"
+                "Content-Type: application/pdf\r\n\r\n").encode() + pdf.read_bytes() + f"\r\n--{b}--\r\n".encode()
+        req = urllib.request.Request(server["base"] + "/api/import/pdf", method="POST", data=body,
+                                     headers={"Content-Type": f"multipart/form-data; boundary={b}"})
+        with urllib.request.urlopen(req, timeout=60) as r:
+            server["tables"] = json.load(r)["id"]
+    page = _app(browser, server, theme)
+    if not page.evaluate("!!window.__rbPdfItems"):
+        pytest.skip("this copy of the app has no Tables and equations")
+    page.evaluate("(id) => window.__rb.openNote(id)", server["tables"])
+    sec = page.locator("#panel #pi-sec")
+    sec.locator("summary").click()
+    expect(sec).to_have_attribute("data-state", "ready", timeout=30_000)
+    sec.locator(".pi-tools").first.scroll_into_view_if_needed()
+    return page
+
+
 def s_viewer(browser, server, theme):
     if not server["paper"]:
         pytest.skip("reportlab is not installed: no PDF to open in the viewer")
@@ -348,7 +380,8 @@ def s_viewer(browser, server, theme):
 STATES = {"main": s_main, "chat": s_chat, "chat-research": s_chat_research, "chat-narrow": s_chat_narrow,
           "chat-waiting": s_chat_waiting, "phone": s_phone, "answer": s_answer, "note": s_note,
           "settings": s_settings, "settings-backup": s_settings_backup, "settings-project": s_settings_project,
-          "settings-project-locked": s_settings_project_locked, "viewer": s_viewer, "slides": s_slides, "slides-narrow": s_slides_narrow, "chart": s_chart}
+          "settings-project-locked": s_settings_project_locked, "viewer": s_viewer, "slides": s_slides, "slides-narrow": s_slides_narrow, "chart": s_chart,
+          "paper-items": s_paper_items}
 
 
 @pytest.mark.parametrize("theme", ["light", "dark"])

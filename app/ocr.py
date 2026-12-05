@@ -18,7 +18,8 @@ recogniser on the computer the feature says so and stays off.
                           on a PDF is (app/pdftext.run_limited: time, CPU and memory limits)
   order_lines(lines)      reading order for one page: both columns of a two-column page, top to bottom each
   load/save/merge         the recognised text is kept beside the paper's text, in <library>/text/<id>.ocr.json:
-                          {"v", "pdf_size", "pages": {"3": {"text", "conf", "low", "engine", "at"}}}. The PDF is
+                          {"v", "pdf_size", "pages": {"3": {"text", "conf", "low", "engine", "at", "boxes":
+                          each line's place on the page, in the order of the text's lines}}}. The PDF is
                           never rewritten. The recognised pages are put into the paper's stored text (the
                           [[page N]] markers), so search, passages, page citations and the quote check read them
                           as they read extracted text; the file above says which pages were recognised.
@@ -49,6 +50,7 @@ MAX_PAGES = 80      # as many pages as the stored text holds (app/pdftext.extrac
 DPI = 200           # the page is drawn at this resolution for the recogniser...
 LONG_SIDE = 3000    # ...and never larger than this many pixels on its long side
 VERSION = 1
+MAX_BOXES = 2000    # line boxes kept for one page
 
 PAGE_RE = re.compile(r"\[\[page (\d+)\]\]")
 _CID = re.compile(r"\(cid:\d+\)")
@@ -183,7 +185,10 @@ def page_result(lines: list[dict]) -> dict:
     known = [(float(r["conf"]), len(str(r["text"]))) for r in rows if isinstance(r.get("conf"), (int, float))]
     weight = sum(n for _, n in known)
     conf = round(sum(c * n for c, n in known) / weight, 3) if weight else None
-    return {"text": text, "conf": conf, "lines": len(rows)}
+    # where each line is on the page (shares of it, from the top left), in the same order as the text's lines:
+    # what tables and equations on a scanned page would be found from (app/pdfitems.py does not use them yet)
+    boxes = [[round(float(v), 4) for v in r["box"]] for r in rows[:MAX_BOXES]]
+    return {"text": text, "conf": conf, "lines": len(rows), "boxes": boxes}
 
 
 # ---------------------------------------------------------------- the recognisers on this computer
@@ -589,8 +594,10 @@ def recognise_page(pdf: Path, page: int, engine: str = "", langs: list[str] | No
         raise OcrError(str(out["error"])[:300])
     text = str(out.get("text") or "")[:200_000]
     conf = out.get("conf") if isinstance(out.get("conf"), (int, float)) else None
+    boxes = [[float(v) for v in b] for b in out.get("boxes") or []
+             if isinstance(b, list) and len(b) == 4 and all(isinstance(v, (int, float)) for v in b)][:MAX_BOXES]
     return {"text": text, "conf": conf, "lines": int(out.get("lines") or 0), "pages": int(out.get("pages") or 0),
-            "low": low(text, conf), "engine": engine}
+            "low": low(text, conf), "engine": engine, "boxes": boxes}
 
 
 # ---------------------------------------------------------------- the recognised text, beside the paper's text

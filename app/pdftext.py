@@ -416,7 +416,7 @@ def extract_inprocess(path: Path, max_pages: int = 80, info: dict | None = None)
         for i in range(min(len(pdf), max_pages)):
             page = pdf[i]
             tp = page.get_textpage()
-            pages.append(tp.get_text_range() or "")
+            pages.append(_equation_anchors(page, tp, i + 1) or tp.get_text_range() or "")
             tp.close()
             page.close()
         pdf.close()
@@ -435,6 +435,43 @@ def extract_inprocess(path: Path, max_pages: int = 80, info: dict | None = None)
                 pages.append("")
     text = "\n\n".join(f"[[page {i + 1}]]\n{_clean(t)}" for i, t in enumerate(pages))
     return text[:MAX_TEXT_CHARS], _clean_title(meta_title)
+
+
+_layout_mods = None  # (pdflayout, pdftables, pdfequations), False once they turned out not to load
+
+
+def _equation_anchors(page, tp, number: int) -> str | None:
+    """The page's text with each displayed equation's run of characters (which text extraction mangles)
+    replaced by an anchor, [Eq. (7), p. 4], that the app resolves to a picture of the equation cropped from
+    the page (app/pdfequations.py, app/pdfitems.py). None when the page has no displayed equation, or anything
+    at all goes wrong: then the text is the page's as it is. RB_PDF_EQUATIONS=0 turns it off."""
+    global _layout_mods
+    if _layout_mods is False or os.environ.get("RB_PDF_EQUATIONS") == "0":
+        return None
+    try:
+        if _layout_mods is None:
+            if __package__:
+                from . import pdfequations, pdflayout, pdftables
+                _layout_mods = (pdflayout, pdftables, pdfequations)
+            else:  # the child process: by path, beside this file
+                import importlib.util
+                spec = importlib.util.spec_from_file_location("rb_pdflayout", Path(__file__).resolve().with_name("pdflayout.py"))
+                lay = importlib.util.module_from_spec(spec)
+                sys.modules["rb_pdflayout"] = lay
+                spec.loader.exec_module(lay)
+                _layout_mods = (lay, lay.sibling("pdftables"), lay.sibling("pdfequations"))
+    except Exception:  # noqa: BLE001
+        _layout_mods = False
+        return None
+    try:
+        lay, tables, equations = _layout_mods
+        L = lay.layout(page)
+        if not L.words:
+            return None
+        eqs = equations.equations(L, number, [t["box"] for t in tables.tables(L, number)])
+        return equations.with_anchors(tp, L, eqs) if eqs else None
+    except Exception:  # noqa: BLE001
+        return None
 
 
 def _clean(t: str) -> str:

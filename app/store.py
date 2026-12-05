@@ -651,6 +651,7 @@ class Store:
             else:
                 own = (self.pdf_path(nid), self.text_path(nid))
             own += (self.text_path(nid).with_name(f"{nid}.ocr.json"),)  # its recognised pages (app/ocr.py)
+            own += (self.text_path(nid).with_name(f"{nid}.items.json"),)  # its tables and equations (app/pdfitems.py)
             for p in own:
                 if p.exists():
                     shutil.move(str(p), dest / p.name)
