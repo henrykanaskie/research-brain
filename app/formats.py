@@ -440,7 +440,22 @@ SLIDES_RICH = (
     '$...$ inside a line, and $$...$$ as a point of its own for a displayed equation. Cite sources with "cite": '
     '"[[note-id]] p. 3". Draw the charts or diagrams the talk needs before the slides block and refer to them by '
     "number (charts for the numbers; at most one diagram, unless the user asks for more). The app adds an agenda, "
-    "references and a closing slide when a deck needs them.")
+    "references and a closing slide when a deck needs them. "
+    'Talks: when the request is a 12-minute conference talk, a program review or a lightning talk, set "skeleton" '
+    'on the outline: "conference-12" (9 to 12 content slides; beats in order: question and why it matters, what '
+    'was done, key result as a claim with its evidence, what it means, limits, takeaway), "program-review" (8 to '
+    '14; status against plan, results, risks and issues, schedule and budget, asks and next steps), "lightning" '
+    '(3 to 5; one claim, one piece of evidence, one ask). Title, section, references and closing slides are not '
+    'counted. A slide may name its beat: "beat": "question" | "method" | "result" | "meaning" | "limits" | '
+    '"takeaway" | "status" | "results" | "risks" | "schedule" | "asks" | "claim" | "evidence" | "ask". No agenda '
+    'slide in a conference or lightning talk. Detail for the questions (derivations, full tables, related work) '
+    'goes to backup: "backup": true on the slide, or every slide after {"layout": "backup"}; backup slides follow '
+    'the closing slide, are numbered B1, B2, ... and are not counted. More layouts: "timeline" (title, events: '
+    '[{"date": "2026-03-14" | "Mar 2026" | "Q2 2026" | "2026", "title", "text"}], optional "today": true or a '
+    'date, "caption") draws up to 24 dated events to scale; use "process" for steps without dates. "matrix" '
+    '(title, options: the columns, up to 8; criteria: the rows, up to 10; cells: one list per criterion with one '
+    'entry per option; optional "emphasis": an option name or number; "caption"): a cell is "yes", "no", '
+    '"partial", "" or at most three words; never type tick or cross characters. Use "table" for numbers.')
 SLIDES_EXAMPLE_RICH = (
     '{"title": "Breathing-mode suppression by flow pulsing", "slides": ['
     '{"layout": "title", "title": "Pulsing the anode flow tames the breathing mode", "subtitle": "Group meeting, '
