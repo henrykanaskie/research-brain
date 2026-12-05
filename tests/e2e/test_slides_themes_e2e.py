@@ -92,7 +92,8 @@ def test_built_in_themes_preview_is_the_file(engine, server, tmp_path):
     assert len(prs.slides) == 6
     texts = [[sh.text_frame.text for sh in sl.shapes if sh.has_text_frame and sh.text_frame.text.strip()] for sl in prs.slides]
     assert "Flow pulsing tames the breathing mode" in texts[0] and "4x" in texts[1] and "Questions?" in texts[5]
-    assert sum(1 for sh in prs.slides[3].shapes if sh.__class__.__name__ == "Picture") == 1
+    # the figure, in its layout's picture placeholder
+    assert sum(1 for sh in prs.slides[3].shapes if sh.__class__.__name__ == "PlaceholderPicture") == 1
     assert not errors, errors
     ctx.close()
 
@@ -231,7 +232,7 @@ def test_newer_themes_draw_the_same_in_the_preview_and_the_file(engine, server, 
     assert len(prs.slides) == 7
     free = [sum(1 for sh in s.shapes if "<a:custGeom>" in sh._element.xml) for s in prs.slides]
     assert free == polys, (free, polys)
-    pic = next(sh for sh in prs.slides[2].shapes if sh.__class__.__name__ == "Picture")
+    pic = next(sh for sh in prs.slides[2].shapes if sh.__class__.__name__ in ("Picture", "PlaceholderPicture"))
     from PIL import Image
     im = Image.open(io.BytesIO(pic.image.blob)).convert("RGBA")
     assert im.getpixel((2, 2))[3] == 0  # the file's chart: on the slide itself too, as in the preview

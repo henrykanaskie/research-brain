@@ -136,10 +136,11 @@ def test_titles_in_georgia_36_pt_reaches_the_preview_and_the_pptx(engine, server
     page.wait_for_function("""() => [...document.querySelectorAll('#chat-log .sl-th .sp-p')].some((p) =>
       p.textContent === 'Why it matters' && /Georgia/.test(getComputedStyle(p).fontFamily))""")
     prs = _pptx(page, server, outline)
-    runs = {r.text: r.font for s in prs.slides for sh in s.shapes if sh.has_text_frame
-            for p in sh.text_frame.paragraphs for r in p.runs}
-    assert runs["Why it matters"].name == "Georgia" and runs["Why it matters"].size.pt == 36
-    assert runs["Flow pulsing"].name == "Georgia"  # the deck's title takes the font too
+    import slidefile  # what PowerPoint sets each run in: a title takes its font and size from its slide layout
+    runs = {r["text"]: r for r in slidefile.runs(prs)}
+    assert runs["Why it matters"]["font"] == "Georgia" and runs["Why it matters"]["size"] == 36
+    assert runs["Flow pulsing"]["font"] == "Georgia"  # the deck's title takes the font too
+    assert slidefile.theme_fonts(prs)["major"] == "Georgia"  # and it is the file's heading font
     assert not asked, asked
     ctx.close()
 

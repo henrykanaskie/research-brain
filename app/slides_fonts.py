@@ -619,19 +619,34 @@ def _panose_hex(data: bytes) -> str:
     return _table(data, b"OS/2")[32:42].hex().upper()
 
 
-def faces_used(prs) -> dict[str, set[str]]:
-    """{font: the faces ("regular", "bold", "italic", "boldItalic") its text is set in} for every font the deck's
-    slides name on a run (a:latin, a:ea, a:cs, a:sym)."""
+def faces_in(element, out: dict[str, set[str]]) -> dict[str, set[str]]:
+    """Adds to out {font: the faces ("regular", "bold", "italic", "boldItalic") its text is set in} for every font
+    named on a run under an element (a:latin, a:ea, a:cs, a:sym)."""
     A = "{http://schemas.openxmlformats.org/drawingml/2006/main}"
+    for rpr in element.iter(f"{A}rPr", f"{A}endParaRPr", f"{A}defRPr"):
+        key = face_key(rpr.get("b") in ("1", "true"), rpr.get("i") in ("1", "true"))
+        for tag in ("latin", "ea", "cs", "sym"):
+            e = rpr.find(f"{A}{tag}")
+            face = e.get("typeface") if e is not None else ""
+            if face and not face.startswith("+"):
+                out.setdefault(face, set()).add(key)
+    return out
+
+
+def _text_parts(prs) -> list:
+    """The elements that hold a deck's text: its slides, and the layouts and masters they stand on."""
+    out = [s._element for s in prs.slides]
+    for m in prs.slide_masters:
+        out.append(m.element)
+        out.extend(l.element for l in m.slide_layouts)
+    return out
+
+
+def faces_used(prs) -> dict[str, set[str]]:
+    """{font: the faces its text is set in} for every font the deck's slides, layouts and masters name on a run."""
     out: dict[str, set[str]] = {}
-    for slide in prs.slides:
-        for rpr in slide._element.iter(f"{A}rPr", f"{A}endParaRPr", f"{A}defRPr"):
-            key = face_key(rpr.get("b") in ("1", "true"), rpr.get("i") in ("1", "true"))
-            for tag in ("latin", "ea", "cs", "sym"):
-                e = rpr.find(f"{A}{tag}")
-                face = e.get("typeface") if e is not None else ""
-                if face and not face.startswith("+"):
-                    out.setdefault(face, set()).add(key)
+    for el in _text_parts(prs):
+        faces_in(el, out)
     return out
 
 
@@ -723,8 +738,8 @@ def describe(prs) -> None:
     without the embedded one, picks a font of the same kind), and the symbols font for every script of a symbols
     run (PowerPoint looks some symbols up as East Asian or complex-script text)."""
     A = "{http://schemas.openxmlformats.org/drawingml/2006/main}"
-    for slide in prs.slides:
-        for rpr in slide._element.iter(f"{A}rPr", f"{A}endParaRPr"):
+    for part in _text_parts(prs):
+        for rpr in part.iter(f"{A}rPr", f"{A}endParaRPr", f"{A}defRPr"):
             lat = rpr.find(f"{A}latin")
             fam = bundled_name(lat.get("typeface")) if lat is not None else None
             if not fam:

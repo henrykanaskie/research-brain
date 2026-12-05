@@ -421,10 +421,11 @@ def test_a_figures_alternative_text_is_its_caption(data_dir):
     raw, _ = S.export({**o, "as_is": True}, "@lab", figures={"1": _png()})
     alts = []
     for sl in Presentation(io.BytesIO(raw)).slides:
-        pics = [sh for sh in sl.shapes if sh.shape_type == 13]
+        pics = [sh for sh in sl.shapes if sh.__class__.__name__ in ("Picture", "PlaceholderPicture")]
         assert len(pics) == 1
         nv = pics[0]._element.xpath("./p:nvPicPr/p:cNvPr")[0]
         assert nv.get("name") == "Figure 1"
+        assert pics[0]._element.xpath("./p:nvPicPr/p:nvPr/p:ph/@type") == ["pic"]  # in the layout's picture placeholder
         alts.append(nv.get("descr"))
     assert alts == [CAPTION, "Only a title here", "A line that rises then flattens", "Vacuum chamber 2"]
     assert "rb-figure" not in raw.decode("latin-1")
@@ -441,13 +442,11 @@ def test_the_files_line_pitch_is_the_previews(data_dir):
     from app import slides_fonts as Fo
     o, _ = S.normalize({"title": "L", "slides": [{"layout": "bullets", "title": "Lines of text", "bullets": ["one point here", "another point"]}]})
     raw, _ = S.export({**o, "as_is": True}, "@conference")
+    import slidefile
     found = 0
-    for sh in Presentation(io.BytesIO(raw)).slides[0].shapes:
-        if not sh.has_text_frame:
-            continue
-        for p in sh.text_frame.paragraphs:
-            if p.runs and p.runs[0].text in ("one point here", "another point"):
-                single = Fo.line_height(p.runs[0].font.name) or 1.2
-                assert p.line_spacing * single == pytest.approx(1.15, abs=0.01)
-                found += 1
+    for r in slidefile.runs(Presentation(io.BytesIO(raw))):  # as PowerPoint reads it: the points take theirs from the layout
+        if r["text"] in ("one point here", "another point"):
+            single = Fo.line_height(r["font"]) or 1.2
+            assert r["spacing"] * single == pytest.approx(1.15, abs=0.01)
+            found += 1
     assert found == 2

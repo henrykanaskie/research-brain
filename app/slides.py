@@ -1536,8 +1536,9 @@ def _single_spacing(font: str, bold: bool = False) -> float:
         return 1.2
 
 
-def _draw(slide, prims: list[dict], sw: int, sh: int, figs: dict) -> None:
-    """Drawing primitives (app/slides_design.py) as PowerPoint shapes, text, pictures and tables."""
+def _draw(slide, prims: list[dict], sw: int, sh: int, figs: dict) -> list:
+    """Drawing primitives (app/slides_design.py) as PowerPoint shapes, text, pictures and tables. Returns
+    [(primitive, the element it became on the slide)] for those that became one."""
     from pptx.enum.shapes import MSO_CONNECTOR, MSO_SHAPE
     from pptx.enum.text import MSO_ANCHOR, PP_ALIGN, MSO_AUTO_SIZE
     from pptx.enum.dml import MSO_LINE_DASH_STYLE
@@ -1551,7 +1552,15 @@ def _draw(slide, prims: list[dict], sw: int, sh: int, figs: dict) -> None:
     Y = lambda f: Emu(int(round(f * sh)))
     align = {"l": PP_ALIGN.LEFT, "c": PP_ALIGN.CENTER, "r": PP_ALIGN.RIGHT}
     anchor = {"t": MSO_ANCHOR.TOP, "m": MSO_ANCHOR.MIDDLE, "b": MSO_ANCHOR.BOTTOM}
-    for pr in prims:
+    tree = slide.shapes._spTree
+    made: list = []
+    last, count = None, len(tree)
+    for pr in list(prims) + [None]:
+        if last is not None and len(tree) > count:  # what the primitive before this one became
+            made.append((last, tree[-1]))
+        last, count = pr, len(tree)
+        if pr is None:
+            break
         t = pr.get("type")
         if t in ("rect", "oval"):
             shape_t = MSO_SHAPE.OVAL if t == "oval" else (MSO_SHAPE.ROUNDED_RECTANGLE if pr.get("radius") else MSO_SHAPE.RECTANGLE)
@@ -1746,6 +1755,7 @@ def _draw(slide, prims: list[dict], sw: int, sh: int, figs: dict) -> None:
                             run.font.bold = r_i == 0 or strong
                             run.font.color.rgb = _rgb(pr["head_color"] if r_i == 0 else pr["ink"])
             _math_shape(gf._element, tmaths, table=True)
+    return made
 
 
 P15_NS = "http://schemas.microsoft.com/office/powerpoint/2012/main"
@@ -1858,15 +1868,20 @@ def _cell_rules(cell, rule) -> None:
         tcPr.insert(i, ln)
 
 
+def _notes(slide, s: dict, label) -> None:
+    """A slide's speaker notes: what to say, and its sources."""
+    cites = [label(c) for c in s.get("cite") or []]
+    notes = _notes_text(s.get("notes") or "")
+    if notes or cites:
+        slide.notes_slide.notes_text_frame.text = "\n\n".join(x for x in (notes, ("Sources: " + "; ".join(cites)) if cites else "") if x)
+
+
 def _theme_deck(outline: dict, key: str, figs: dict, label, brand: bool = False) -> "object":
-    """A deck in a built-in theme (in your style when brand): every slide drawn by app/slides_design.py on a blank
-    16:9 slide."""
-    from pptx.util import Emu
+    """A deck in a built-in theme (in your style when brand). The theme is made into a template first (a slide
+    master and a slide layout for each kind of slide, app/slides_master.py); every slide then stands on its layout,
+    its title, text and figure in the layout's placeholders, and what else app/slides_design.py draws on it."""
     from . import slides_design as D
-    prs = _open()
-    prs.slide_width, prs.slide_height = Emu(int(13.333 * EMU_PER_INCH)), Emu(int(7.5 * EMU_PER_INCH))
-    _no_size_type(prs)
-    blank = next((l for l in prs.slide_layouts if l.name == "Blank"), prs.slide_layouts[6])
+    from . import slides_master as Mt
     planned = D.plan(outline, label, auto_structure=not outline.get("as_is"))
     have = lambda n: _decode_figure(figs.get(str(n), "")) is not None
     def aspect(n):  # from the picture itself, as the preview measured it on the page
@@ -1878,22 +1893,22 @@ def _theme_deck(outline: dict, key: str, figs: dict, label, brand: bool = False)
         return w / h if h else None
     style = load_style() if brand else {}
     tdict = branded_theme(key, style) if brand else None
-    decks = D.render_deck(planned, key, label, have, fig_aspect=aspect, theme=tdict, typ=deck_type(outline))
+    typ = deck_type(outline)
+    decks = D.render_deck(planned, key, label, have, fig_aspect=aspect, theme=tdict, typ=typ)
     if brand:
         logo = {"url": "", "aspect": _logo_aspect()} if style.get("logo") else None
         if logo:
             figs = {**figs, "logo": _logo_data_url()}
         _brand_prims(planned, decks, tdict, style, logo)
-    sw, sh = int(prs.slide_width), int(prs.slide_height)
-    for s, prims in zip(planned, decks):
-        slide = prs.slides.add_slide(blank)
-        for ph in list(slide.placeholders):
-            _remove(ph)
-        _draw(slide, prims, sw, sh, figs)
-        cites = [label(c) for c in s.get("cite") or []]
-        notes = _notes_text(s.get("notes") or "")
-        if notes or cites:
-            slide.notes_slide.notes_text_frame.text = "\n\n".join(x for x in (notes, ("Sources: " + "; ".join(cites)) if cites else "") if x)
+    t = tdict or D.THEMES.get(key) or D.THEMES[D.DEFAULT_THEME]
+    tpl = Mt.Template(t, _draw, typ, name=(D.THEMES.get(key) or t).get("name") or "")
+    tpl.plan(decks)
+    prs = tpl.prs
+    for i, (s, prims) in enumerate(zip(planned, decks)):
+        slide, _lay = tpl.add_slide(prims, figs, i + 1)
+        _notes(slide, s, label)
+    prs._rb_faces = tpl.faces  # the fonts its text is set in (a placeholder's are named on its layout)
+    prs._rb_scheme = (tpl.head, tpl.body)  # the heading and body font of its theme part
     try:
         prs.core_properties.title = outline.get("title") or ""
     except Exception:
@@ -1917,12 +1932,15 @@ def _embed_fonts(prs, key: str, brand: bool = False) -> str:
     from . import slides_design as D, slides_fonts as Fo
     try:
         t = branded_theme(key) if brand else (D.THEMES.get(key) or D.THEMES[D.DEFAULT_THEME])
-        Fo.scheme(prs, t["head"][0], t["body"][0])
+        head, body = getattr(prs, "_rb_scheme", None) or (t["head"][0], t["body"][0])
+        Fo.scheme(prs, head, body)
     except Exception as e:
         print(f"[research_brain] slides: the theme's font scheme was not set: {e!r}")
     used: dict = {}
     try:
         used = Fo.faces_used(prs)
+        for name, faces in (getattr(prs, "_rb_faces", None) or {}).items():
+            used.setdefault(name, set()).update(faces)
         Fo.describe(prs)
         Fo.embed(prs, used)
     except Exception as e:  # the deck is still made, with the fonts named: the page says they are not in the file
@@ -2494,9 +2512,7 @@ def template_deck(outline: dict, which: str, figs: dict, label, typ: dict | None
         for ph, items in fitted:  # what your type didn't size is shrunk to fit, from the template's own sizes
             if ph.has_text_frame and not _typed(ph.text_frame):
                 _fit_template_text(prs, slide, ph, items, deck)
-        notes = _notes_text(s.get("notes") or "")
-        if notes or cites:
-            slide.notes_slide.notes_text_frame.text = "\n\n".join(x for x in (notes, ("Sources: " + "; ".join(cites)) if cites else "") if x)
+        _notes(slide, s, label)
     return prs, planned
 
 

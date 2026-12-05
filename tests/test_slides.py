@@ -15,6 +15,7 @@ pytest.importorskip("pptx")
 from pptx import Presentation  # noqa: E402
 from pptx.util import Inches  # noqa: E402
 
+import slidefile  # noqa: E402  (what a .pptx says, read as PowerPoint reads it)
 from test_agents import FakeBackend, data_dir, registry  # noqa: E402,F401  (fixtures)
 from rb_app import load_server  # noqa: E402
 
@@ -338,17 +339,12 @@ def test_every_theme_makes_a_real_pptx_and_the_preview_has_its_drawing(data_dir)
         pv = S.preview(o, "@" + key)
         assert len(prs.slides) == len(pv["planned"]) == len(pv["prims"])
         theme = D.THEMES[key]
-        fonts, colors, sizes = set(), set(), []
         for slide in prs.slides:
-            assert not list(slide.placeholders)  # drawn by the app: nothing says "Click to add text"
-            for sh in slide.shapes:
-                if sh.has_text_frame:
-                    for para in sh.text_frame.paragraphs:
-                        for r in para.runs:
-                            fonts.add(r.font.name)
-                            sizes.append(r.font.size)
-                            if r.font.color and r.font.color.type is not None:
-                                colors.add(str(r.font.color.rgb))
+            # every placeholder on a slide holds something: nothing says "Click to add text"
+            assert all(ph.__class__.__name__ == "PlaceholderPicture" or ph.text_frame.text.strip() for ph in slide.placeholders)
+        # what PowerPoint sets each run in (a placeholder's text takes its font, size and colour from its layout)
+        runs = slidefile.runs(prs)
+        fonts, colors, sizes = {r["font"] for r in runs}, {r["color"] for r in runs}, [Pt(r["size"]) for r in runs]
         assert fonts <= {theme["head"][0], theme["body"][0], theme.get("mono", theme["body"])[0]}
         assert theme["accent"].lstrip("#").upper() in colors  # the accent colour is used in text (numbers, headings)
         assert min(sizes) >= Pt(9) and max(sizes) >= Pt(40)  # a real type scale: big titles, nothing unreadable
@@ -481,7 +477,7 @@ def test_the_deck_kind_picks_a_theme_and_the_bold_compositions_reach_the_file(tm
     from pptx import Presentation
     import io as _io
     prs = Presentation(_io.BytesIO(data))
-    xml = "".join(sh._element.xml for s in prs.slides for sh in s.shapes)
+    xml = slidefile.deck_xml(prs)  # the field and its circles are on the slides' layouts
     assert "a:gradFill" in xml and "a:alpha" in xml
 
 
@@ -551,7 +547,8 @@ SHOWCASE = {"title": "Flow pulsing", "slides": [
 
 
 def _xml(prs):
-    return "".join(sh._element.xml for s in prs.slides for sh in s.shapes)
+    """The slides with the layouts they stand on (a background, a header's rule and a field are on the layout)."""
+    return slidefile.deck_xml(prs)
 
 
 @pytest.mark.parametrize("key", ["blueprint", "nature", "gradient", "chalk"])
@@ -564,15 +561,15 @@ def test_newer_themes_are_designed_systems_in_the_file(data_dir, key):
     prs = Presentation(io.BytesIO(raw))
     t = D.THEMES[key]
     xml = _xml(prs)
-    fonts = {r.font.name for s in prs.slides for sh in s.shapes if sh.has_text_frame for p in sh.text_frame.paragraphs for r in p.runs}
+    fonts = {r["font"] for r in slidefile.runs(prs)}
     assert t["head"][0] in fonts and t["body"][0] in fonts
     assert fonts <= {t["head"][0], t["body"][0], t.get("mono", t["body"])[0]}
-    assert t["accent"].lstrip("#").upper() in xml
+    assert t["accent"].lstrip("#").upper() in xml + " ".join(slidefile.theme_colours(prs).values())
     assert "<a:custGeom>" in xml  # icons on the takeaways and the column headings: drawn shapes, not pictures
     assert not [sh for s in prs.slides for sh in s.shapes if sh.shape_type == 13 and "takeaway" in sh.name.lower()]
     # the figure keeps its points as numbered callouts beside it
     fig = prs.slides[4]
-    assert sum(1 for sh in fig.shapes if sh.__class__.__name__ == "Picture") == 1
+    assert sum(1 for sh in fig.shapes if sh.__class__.__name__ in ("Picture", "PlaceholderPicture")) == 1
     assert {"1", "2", "3"} <= {sh.text_frame.text.strip() for sh in fig.shapes if sh.has_text_frame}
     # table rows: the theme's surface and background (Chalk's are dark, never white)
     tab = next(sh.table for s in prs.slides for sh in s.shapes if sh.has_table)
@@ -583,8 +580,8 @@ def test_newer_themes_are_designed_systems_in_the_file(data_dir, key):
     if key == "gradient":  # the title's field goes through three colours
         assert xml.count('<a:gs pos="50000">') >= 1
     if key == "blueprint":  # the slide number in monospace: a field, with no total beside it to go stale
-        num = [sh for sh in prs.slides[1].shapes if sh.has_text_frame and 'type="slidenum"' in sh._element.xml]
-        assert len(num) == 1 and num[0].text_frame.text.strip() == "2" and t["mono"][0] in num[0]._element.xml
+        num = [r for r in slidefile.runs(prs) if r["slide"] == 2 and r["field"] == "slidenum"]
+        assert len(num) == 1 and num[0]["text"] == "2" and num[0]["font"] == t["mono"][0] and num[0]["ph"] == "sldNum"
 
 
 def test_preview_and_file_have_the_same_drawing(data_dir):
@@ -699,11 +696,11 @@ def test_your_style_goes_on_any_theme_in_the_preview_and_the_file(data_dir):
     for sl in prs.slides:
         assert sum(1 for sh in sl.shapes if sh.shape_type == 13) == 1  # the logo
         assert not sl.has_notes_slide  # the outline had no speaker notes: none are made up
-    fonts = {r.font.name for sl in prs.slides for sh in sl.shapes if sh.has_text_frame
-             for p in sh.text_frame.paragraphs for r in p.runs}
+    fonts = {r["font"] for r in slidefile.runs(prs)}
     assert {"Georgia", "Verdana"} <= fonts
-    xml = b"".join(sl._element.xml.encode() for sl in prs.slides)
-    assert b"0A7F5A" in xml  # your accent
+    assert slidefile.theme_fonts(prs) == {"major": "Georgia", "minor": "Verdana"}  # and they are the file's own font scheme
+    assert slidefile.theme_colours(prs)["accent1"] == "0A7F5A"  # your accent is the file's accent colour
+    assert "0A7F5A" in {r["color"] for r in slidefile.runs(prs)}
     assert S.preview(o, "@paper")["theme"]["brand"] is False  # the plain theme stays plain
 
 
@@ -933,7 +930,9 @@ def test_a_theme_deck_is_widescreen_and_its_slide_numbers_are_fields(data_dir):
             assert len(flds) == 1, (key, n)
             xml = flds[0]._element.xml
             assert 'type="slidenum"' in xml and f"<a:t>{n}</a:t>" in xml
-            assert f'sz="{D.NUMBER_PT * 100}"' in xml and D.NUMBER_PT >= 12
+            assert '<p:ph type="sldNum"' in xml  # in the layout's slide-number placeholder
+            num = next(r for r in slidefile.runs(prs) if r["slide"] == n and r["field"] == "slidenum")
+            assert num["size"] == D.NUMBER_PT and D.NUMBER_PT >= 12
             # the number is the only text in its box: nothing typed beside it that a reorder would leave wrong
             assert flds[0].text_frame.text.strip() == str(n)
     # the deck made without a template (python-pptx's own, widened) doesn't claim 4:3 either

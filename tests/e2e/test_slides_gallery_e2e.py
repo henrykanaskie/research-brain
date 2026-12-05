@@ -161,9 +161,9 @@ def test_your_style_shows_in_the_preview_and_the_file(engine, server, tmp_path):
     path = tmp_path / "deck.pptx"
     dl.value.save_as(path)
     prs = Presentation(str(path))
-    fonts = {r.font.name for sl in prs.slides for sh in sl.shapes if sh.has_text_frame
-             for p in sh.text_frame.paragraphs for r in p.runs}
-    assert "Georgia" in fonts
+    import slidefile  # what PowerPoint sets each run in: a title takes its font from its slide layout
+    fonts = {r["font"] for r in slidefile.runs(prs)}
+    assert "Georgia" in fonts and slidefile.theme_fonts(prs)["major"] == "Georgia"
     pics = [sum(1 for sh in sl.shapes if sh.shape_type == 13) for sl in prs.slides]
     assert all(n >= 1 for n in pics), pics
     footers = sum(1 for sl in prs.slides for sh in sl.shapes if sh.has_text_frame and "Space Propulsion Lab" in sh.text_frame.text)

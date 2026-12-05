@@ -221,10 +221,14 @@ def test_the_pptx_embeds_the_fonts_it_names(data_dir, key):
 def test_a_symbol_the_text_font_lacks_is_a_run_in_the_embedded_symbols_font(data_dir):
     prs = Presentation(io.BytesIO(_export("@lab")))
     assert Fo.SYMBOL_FONT in Fo.embedded_names(prs)
+    import slidefile
+    read = slidefile.runs(prs)  # as PowerPoint reads them: the text font of a placeholder's run is its layout's
+    para = next(r["para"] for r in read if MATHS.startswith(r["text"]) and r["ph"] == "body")
+    mine = [r for r in read if r["para"] is para]
+    assert [(r["text"], r["font"]) for r in mine] == Fo.runs(MATHS, Fo.SANS_FONT)
+    assert len({(r["size"], r["bold"], r["color"]) for r in mine}) == 1  # one size, weight and colour
     para = next(p for sl in prs.slides for sh in sl.shapes if sh.has_text_frame for p in sh.text_frame.paragraphs
                 if "".join(r.text for r in p.runs) == MATHS)
-    assert [(r.text, r.font.name) for r in para.runs] == Fo.runs(MATHS, Fo.SANS_FONT)
-    assert len({(r.font.size, r.font.bold, str(r.font.color.rgb)) for r in para.runs}) == 1  # one size, weight and colour
     sym = next(r for r in para.runs if r.font.name == Fo.SYMBOL_FONT)
     faces = [(e.tag.split("}")[1], e.get("typeface")) for e in sym._r.rPr if e.tag.split("}")[1] in ("latin", "ea", "cs", "sym")]
     assert faces == [(t, Fo.SYMBOL_FONT) for t in ("latin", "ea", "cs", "sym")]  # whichever script PowerPoint takes it for

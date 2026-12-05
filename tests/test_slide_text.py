@@ -90,15 +90,12 @@ def test_the_pptx_has_the_users_fonts_and_sizes(data_dir):
     from pptx import Presentation
     o = _deck({"heading": {"font": "Georgia", "size": 36}, "body": {"size": 20, "font": "Verdana"}})
     raw, _ = S.export(o, "@lab", {})
-    runs = {}
-    for sl in Presentation(io.BytesIO(raw)).slides:
-        for sh in sl.shapes:
-            if sh.has_text_frame:
-                for p in sh.text_frame.paragraphs:
-                    for r in p.runs:
-                        runs[r.text] = r.font
-    assert runs["Breathing-mode control"].name == "Georgia" and runs["Breathing-mode control"].size.pt == 36
-    assert runs["Oscillation limits lifetime"].name == "Verdana" and runs["Oscillation limits lifetime"].size.pt == 20
+    import slidefile
+    prs = Presentation(io.BytesIO(raw))
+    runs = {r["text"]: r for r in slidefile.runs(prs)}  # as PowerPoint reads them (a placeholder's text takes its type from its layout)
+    assert runs["Breathing-mode control"]["font"] == "Georgia" and runs["Breathing-mode control"]["size"] == 36
+    assert runs["Oscillation limits lifetime"]["font"] == "Verdana" and runs["Oscillation limits lifetime"]["size"] == 20
+    assert runs["Breathing-mode control"]["ph"] in ("title", "ctrTitle") and runs["Oscillation limits lifetime"]["ph"] == "body"
 
 
 def test_text_too_long_at_the_asked_size_is_kept_and_reported(data_dir):
