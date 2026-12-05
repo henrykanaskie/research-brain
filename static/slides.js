@@ -78,6 +78,23 @@
 .sl-fontnote{font-size:12px;color:var(--ink-2,#61676C);margin:0 0 8px}
 .sl-slide table.sp-tab{position:absolute;border-collapse:collapse;table-layout:fixed;z-index:1}
 .sl-slide table.sp-tab td,.sl-slide table.sp-tab th{padding:.35em .7em;text-align:left;vertical-align:middle;overflow:hidden;overflow-wrap:anywhere}
+.sl-slide table.sp-tab.m{line-height:1.2;margin:0;display:table}
+.sl-slide table.sp-tab.m td,.sl-slide table.sp-tab.m th{border:0}
+.sl-slide table.sp-tab.m td,.sl-slide table.sp-tab.m th{padding:0 .8333cqw;overflow-wrap:break-word}
+.sl-slide table.sp-tab td.r,.sl-slide table.sp-tab th.r{text-align:right;font-variant-numeric:tabular-nums}
+.sl-th .sl-num{display:flex;align-items:center;gap:4px}
+.sl-q{all:unset;box-sizing:border-box;margin-left:auto;display:inline-flex;align-items:center;justify-content:center;width:16px;height:16px;border-radius:50%;cursor:pointer;flex:none}
+.sl-q::before{content:'';width:7px;height:7px;border-radius:50%;background:#3E8E5A;opacity:.55}
+.sl-q.fair::before{background:#C08A1E;opacity:1}
+.sl-q.poor::before{background:#BD3A2C;opacity:1}
+.sl-q:hover{background:color-mix(in srgb,var(--ink,#15181B) 8%,transparent)}
+.sl-q:focus-visible{outline:2px solid var(--machine,#4A6487);outline-offset:1px}
+.sl-qpop{position:absolute;z-index:5;right:0;top:100%;margin-top:2px;width:max(100%,220px);max-width:280px;box-sizing:border-box;background:var(--sheet,#F7F7F4);color:var(--ink,#15181B);border:1px solid var(--rule,#D5D7D1);border-radius:6px;padding:7px 9px;font:12px/1.4 var(--sans,system-ui,sans-serif);box-shadow:0 4px 14px rgba(0,0,0,.12);cursor:default}
+.sl-qpop b{font-weight:600}
+.sl-qpop ul{margin:4px 0 0;padding-left:1.1em}
+.sl-qpop li{margin:0 0 2px}
+.sl-qpop .sl-more{display:block;padding:2px 0 0}
+.sl-qnote{font-size:12px;color:var(--ink-2,#61676C);margin:0 0 8px}
 .sl-big{margin:4px 0 8px;max-width:720px}
 .sl-auto{font-size:12px;color:var(--ink-2,#61676C);margin:0 0 8px}
 .sl-ed{display:grid;grid-template-columns:110px 1fr;gap:6px 10px;align-items:start;max-width:720px;margin:0 0 6px}
@@ -592,17 +609,27 @@
         t.style.fontFamily = p.css || 'system-ui, sans-serif';
         t.style.fontSize = fs(p.size);
         const rows = [p.columns || [], ...(p.rows || [])];
+        // as measured by the server (app/slides_design.py table_layout), the same as in the file: each column as wide
+        // as what it holds, each row as tall as its lines, numeric columns flush right, one emphasised row
+        const measured = (p.widths || []).length === (p.columns || []).length && (p.heights || []).length === rows.length;
+        if (measured) {
+          t.classList.add('m');
+          t.append(el('colgroup', {}, ...p.widths.map((w) => { const c = el('col'); c.style.width = pc(w); return c; })));
+        }
         rows.forEach((r, i) => {
           const tr = el('tr');
-          for (const c of r) {
+          const strong = !!p.emph && i === p.emph;
+          if (measured && p.h) tr.style.height = pc(p.heights[i] / p.h);
+          r.forEach((c, ci) => {
             const td = el(i ? 'td' : 'th', { text: c });
             td.style.font = 'inherit';  // the chat's own table header style (.md th: 12.5px) must not reach the slide
-            td.style.background = i === 0 ? p.head_fill : (i % 2 === 0 ? p.stripe : (p.base || '#FFFFFF'));
+            if ((p.align || [])[ci] === 'r') td.className = 'r';
+            td.style.background = i === 0 ? p.head_fill : strong ? (p.emph_fill || p.stripe) : (i % 2 === 0 ? p.stripe : (p.base || '#FFFFFF'));
             td.style.color = i === 0 ? p.head_color : p.ink;
-            td.style.fontWeight = i === 0 ? '700' : '400';
+            td.style.fontWeight = i === 0 || strong ? '700' : '400';
             td.style.borderBottom = `${0.75 * PT}cqw solid ${p.rule}`;
             tr.append(td);
-          }
+          });
           t.append(tr);
         });
         slide.append(t);
@@ -922,8 +949,43 @@
       if (p.too_long && p.too_long.length) n.append(el('b', { class: 'sl-long', text: ' · too long at your text size',
         title: 'The text doesn\u2019t fit at the size you chose (it is kept at that size): shorten it, split the slide, or choose a smaller size under Text' }));
       if (p.src == null && AUTO[p.layout]) n.append(el('i', { text: ` · added: ${AUTO[p.layout]}` }));
-      else if (p.auto && p.src != null) n.append(el('i', { text: p.auto === 'two-column' ? ' · as two columns' : p.auto === 'stat' ? ' · as a big number' : p.auto === 'process' ? ' · as a process' : p.auto === 'table' ? ' · as a table' : '' }));
+      else if (p.auto && p.src != null) n.append(el('i', { text: p.auto === 'two-column' ? ' · as two columns' : p.auto === 'stat' ? ' · as a big number' : p.auto === 'process' ? ' · as a process' : p.auto === 'table' ? ' · as a table' : p.auto === 'statement' ? ' · as a statement' : '' }));
+      const q = qualityDot(p, j);
+      if (q) n.append(q);
       return n;
+    }
+    // the content check's score for a slide (app/slides_lint.py): a small dot after its number, green when nothing
+    // needed repair; the reasons on hover, and on a click (or Enter) in a small box under the slide
+    let qOpen = -1;
+    const qWord = { good: 'Good', fair: 'Fair', poor: 'Needs work' };
+    const comesFrom = (p, i) => !!p && p.src != null && (p.src === i || (p.also || []).includes(i));
+    function qualityText(p) {
+      const q = p.quality;
+      return `${qWord[q.level] || 'Good'} (${q.score} of 100)` + ((q.reasons || []).length ? `: ${q.reasons.join('; ')}` : ': nothing to fix');
+    }
+    function qualityDot(p, j) {
+      const q = p.quality;
+      if (!q || typeof q.score !== 'number') return null;
+      const b = el('button', { type: 'button', class: `sl-q ${q.level || 'good'}`, title: qualityText(p),
+        'aria-label': `Slide ${j + 1} quality: ${qualityText(p)}`, 'aria-expanded': String(qOpen === j) });
+      const flip = (e) => { e.stopPropagation(); e.preventDefault(); qOpen = qOpen === j ? -1 : j; paintStrip(); const again = strip.children[j] && strip.children[j].querySelector('.sl-q'); if (again) again.focus(); };
+      b.addEventListener('click', flip);
+      b.addEventListener('keydown', (e) => { if (e.key === 'Escape' && qOpen === j) flip(e); });  // Enter and Space click it
+      return b;
+    }
+    function qualityBox(p) {
+      const q = p.quality;
+      const box = el('div', { class: 'sl-qpop', role: 'note' }, el('b', { text: `${qWord[q.level] || 'Good'} · ${q.score} of 100` }));
+      box.addEventListener('click', (e) => e.stopPropagation());
+      if ((q.reasons || []).length) box.append(el('ul', {}, ...q.reasons.map((r) => el('li', { text: r }))));
+      else box.append(el('div', { text: 'Nothing to fix on this slide.' }));
+      // an outline slide that was joined to this one, or left out beside it, can still be opened
+      for (const i of (p.also || [])) {
+        if (!outline.slides[i]) continue;
+        box.append(el('button', { type: 'button', class: 'sl-more', text: `Edit outline slide ${i + 1}${outline.slides[i].title ? `: ${outline.slides[i].title}` : ''}`,
+          onclick: (e) => { e.stopPropagation(); qOpen = -1; select(i, true); } }));
+      }
+      return box;
     }
     // the strip grows with the deck instead of scrolling inside itself (a thick inner scrollbar on Windows): the first
     // FEW slides, then "Show all N slides", which stays open, and opens by itself when the slide being edited is further down
@@ -931,19 +993,21 @@
     let allSlides = false;
     function paintStrip() {
       const f = figs();
-      const n = view.planned.length, at = sel >= 0 ? view.planned.findIndex((q) => q.src === sel) : -1;
+      const n = view.planned.length, at = sel >= 0 ? view.planned.findIndex((q) => comesFrom(q, sel)) : -1;
+      if (qOpen >= n) qOpen = -1;
       if (at >= FEW || bigAt >= FEW) allSlides = true;
       const upto = allSlides || n <= FEW + 1 ? n : FEW;
       const more = n > upto || (allSlides && n > FEW + 1) ? el('button', { type: 'button', class: 'sl-more',
         text: n > upto ? `Show all ${n} slides` : 'Show fewer slides',
         onclick: () => { allSlides = n > upto; paintStrip(); } }) : null;
       strip.replaceChildren(...view.planned.slice(0, upto).map((p, j) => {
-        const on = p.src != null && p.src === sel;
+        const on = comesFrom(p, sel);
         const t = el('div', { class: 'sl-th' + (on ? ' on' : ''), role: 'listitem', tabindex: '0',
           title: p.src == null ? `Slide ${j + 1}: added by the app (it follows the deck)` : `Slide ${j + 1}: ${p.title || p.layout}. Click to edit`,
           onclick: () => pick(p, j),
-          onkeydown: (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); pick(p, j); } } },
+          onkeydown: (e) => { if (e.target !== t) return; if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); pick(p, j); } } },
         drawSlide(p, view, j, f), numLabel(p, j));
+        if (qOpen === j && p.quality) t.append(qualityBox(p));
         return t;
       }), ...(more ? [more] : []));
       count.textContent = `${view.planned.length} slide${view.planned.length === 1 ? '' : 's'}`;
@@ -952,7 +1016,7 @@
       fontNote.textContent = fnote; fontNote.hidden = !fnote;
     }
     let bigAt = -1;  // which planned slide the large view shows
-    function shown() { return bigAt >= 0 ? bigAt : (sel >= 0 ? view.planned.findIndex((q) => q.src === sel) : -1); }
+    function shown() { return bigAt >= 0 ? bigAt : (sel >= 0 ? view.planned.findIndex((q) => comesFrom(q, sel)) : -1); }
     /** A click on slide j shows it large and opens the outline slide it came from (clicking it again closes it). A
      *  long list split over two slides comes from one outline slide: either half opens it. */
     function pick(p, j) {
@@ -965,7 +1029,9 @@
       if (j < 0 || !view.planned[j]) { big.replaceChildren(); return; }
       const p = view.planned[j];
       const note = p.src == null && AUTO[p.layout] ? el('div', { class: 'sl-auto', text: `Added by the app: ${AUTO[p.layout]}. It follows the deck as you edit it.` }) : null;
-      big.replaceChildren(...[drawSlide(p, view, j, figs()), note].filter(Boolean));
+      // what the content check did to this slide, or still finds wrong with it (nothing is said about a good one)
+      const why = p.quality && (p.quality.reasons || []).length ? el('div', { class: 'sl-qnote', text: qualityText(p) + '.' }) : null;
+      big.replaceChildren(...[drawSlide(p, view, j, figs()), note, why].filter(Boolean));
     }
     function changed(structural) {
       persist(structural);
@@ -1016,7 +1082,10 @@
       }
       if (s.layout === 'table') {
         rows.push(...field('Rows', area(rowsToText(s.columns, s.rows), (v) => { const r = textToRows(v); s.columns = r.columns; s.rows = r.rows; },
-          { title: 'The first line is the header. Separate cells with |.' })), ...field('Caption', input(s.caption, (v) => { s.caption = v; })));
+          { title: 'The first line is the header. Separate cells with |.' })),
+        ...field('Row in bold', input(s.emphasis != null ? String(s.emphasis) : '', (v) => { const x = parseInt(v, 10); if (x > 0) s.emphasis = x; else if (v.trim() === '0') s.emphasis = 0; else delete s.emphasis; },
+          { inputmode: 'numeric', placeholder: 'none', title: 'The one row to emphasise (a total, your own method): 1 is the first row under the header. Empty: a row that starts with “Total” or “Ours” is found by the app; 0: none.' })),
+        ...field('Caption', input(s.caption, (v) => { s.caption = v; })));
       }
       if (s.layout === 'process') {
         rows.push(...field('Steps', area(stepsToText(s.steps), (v) => { s.steps = textToSteps(v); }, { title: 'One step per line: “Name: a few words”.' })));
@@ -1065,7 +1134,7 @@
       remember(cur, sel);
       for (const [j, t] of [...strip.children].entries()) {
         const p = view.planned[j];
-        t.classList.toggle('on', !!p && p.src != null && p.src === sel);
+        t.classList.toggle('on', comesFrom(p, sel));
       }
       paintBig(); paintEditor();
     }

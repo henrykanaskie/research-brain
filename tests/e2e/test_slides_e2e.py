@@ -136,3 +136,52 @@ def test_a_broken_outline_is_fixed_by_the_ai_and_kept(ctx, server):
     assert asked and asked[0]["lang"] == "slides" and "valid JSON" in asked[0]["error"]
     page.wait_for_function("() => window.__rb.S.chat[1].content.includes('Fixed by the AI')", timeout=5000)
 
+
+
+def test_each_slide_shows_its_quality_and_a_measured_table(ctx, server):
+    """The content check (app/slides_lint.py) in the editor: a small dot under every slide, its reasons on hover and in
+    a box on a click or Enter; an outline slide that was joined to another can still be opened from there; a table
+    is drawn as measured (numbers flush right, one row in bold)."""
+    long_ = ("Pulsing the anode flow at the breathing frequency moves the ionization front back and forth across the "
+             "channel exit, which changes the phase between neutral refill and ion loss in every run of the campaign")
+    deck = {"title": "Checked", "template": "@lab", "slides": [
+        {"layout": "title", "title": "Checked"},
+        {"layout": "section", "title": "Method"},
+        {"layout": "bullets", "title": "Setup", "bullets": ["Thruster", "Valve", "Camera"]},
+        {"layout": "bullets", "title": "Timing", "bullets": ["Opens in 40 microseconds"]},
+        {"layout": "bullets", "title": "Results", "bullets": [f"Run {i}: {long_}" for i in range(12)]},
+        {"layout": "table", "title": "Runs", "columns": ["Method", "Error"], "rows": [["Base", "7.1"], ["Ours", "3.2"]]}]}
+    page = _open(ctx, server, "```slides\n" + json.dumps(deck) + "\n```\n")
+    box = page.locator("#chat-log .msg.assistant .md-visual-slides")
+    thumbs = box.locator(".sl-th")
+    # the one-point slide joined "Setup"; twelve long points: one continuation; the app's closing slide
+    expect(thumbs).to_have_count(7)
+    expect(thumbs.nth(4)).to_contain_text("Results (continued)")
+    dots = box.locator(".sl-q")
+    expect(dots).to_have_count(7)
+    expect(dots.nth(0)).to_have_class("sl-q good")
+    expect(dots.nth(3)).not_to_have_class("sl-q good")
+    assert "shortened for the slide" in dots.nth(3).get_attribute("title")
+    # small: it never takes more room than the slide's number
+    assert dots.nth(3).bounding_box()["width"] <= 18
+    # a click opens the reasons, and does not open the slide's editor
+    dots.nth(3).click()
+    pop = box.locator(".sl-qpop")
+    expect(pop).to_have_count(1)
+    expect(pop).to_contain_text("continued over 2 slides")
+    expect(box.locator(".sl-ed")).to_have_count(0)
+    expect(box.locator(".sl-q").nth(3)).to_have_attribute("aria-expanded", "true")
+    page.keyboard.press("Escape")
+    expect(pop).to_have_count(0)
+    # with the keyboard, and the joined slide can be opened from the box
+    box.locator(".sl-q").nth(2).focus()
+    page.keyboard.press("Enter")
+    expect(pop).to_contain_text("“Timing” was joined")
+    pop.locator("button").click()
+    expect(box.locator(".sl-ed input").first).to_have_value("Timing")
+    expect(thumbs.nth(2)).to_have_class("sl-th on")
+    # the table: the number column flush right, the "Ours" row in bold
+    cells = thumbs.nth(5).locator("table.sp-tab tr").nth(2).locator("td")
+    expect(cells.nth(1)).to_have_css("text-align", "right")
+    expect(cells.nth(0)).to_have_css("font-weight", "700")
+    expect(thumbs.nth(5).locator("table.sp-tab tr").nth(1).locator("td").nth(0)).to_have_css("font-weight", "400")

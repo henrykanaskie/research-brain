@@ -93,6 +93,7 @@ SYNONYMS = {
 }
 MAX_SLIDES = 60
 MAX_BULLETS = 12
+MAX_COLUMNS = 8
 MAX_TEXT = 600
 MAX_TEMPLATE = 60 * 1024 * 1024
 MAX_FIGURE = 8 * 1024 * 1024
@@ -275,6 +276,7 @@ def normalize(src) -> tuple[dict, list[str]]:
     if not isinstance(slides, list) or not slides:
         raise OutlineError("the outline has no \"slides\" list (or it is empty)")
     warnings: list[str] = []
+    from . import slides_lint as L  # the content check: junk points, a sentence as a big number, a table's header
     if len(slides) > MAX_SLIDES:
         warnings.append(f"only the first {MAX_SLIDES} slides are kept")
     out = []
@@ -322,7 +324,10 @@ def normalize(src) -> tuple[dict, list[str]]:
             if s.get("bullets") and kind == "figure":
                 slide["bullets"] = _items(s.get("bullets"))[:4]
         if kind == "stat":
-            slide["stat"] = _text(s.get("stat") or s.get("value") or s.get("number") or s.get("subtitle"), 40)
+            # read long, so a sentence written as the "number" is seen whole (and becomes a list, below)
+            slide["stat"] = _text(s.get("stat") or s.get("value") or s.get("number") or s.get("subtitle"), 240)
+            if L.number_like(slide["stat"]):
+                slide["stat"] = _clip(slide["stat"], 40)
             slide["label"] = _text(s.get("label") or s.get("caption") or s.get("text") or s.get("description"), 240)
             slide["bullets"] = _items(s.get("bullets") or s.get("points"))[:4]
             if not slide["stat"]:  # a "stat" slide without the number: its first bullet may hold it
@@ -345,10 +350,19 @@ def normalize(src) -> tuple[dict, list[str]]:
             if isinstance(rows, str):
                 rows = [[c.strip() for c in line.strip().strip("|").split("|")] for line in rows.splitlines() if line.strip()]
             rows = [[_text(c, 120) for c in (r if isinstance(r, (list, tuple)) else [r])] for r in rows if r][:14]
-            slide["columns"] = [_text(c, 80) for c in (cols if isinstance(cols, (list, tuple)) else [cols])][:6]
+            slide["columns"] = [_text(c, 80) for c in (cols if isinstance(cols, (list, tuple)) else [cols])][:MAX_COLUMNS]
             if not slide["columns"] and rows:
                 slide["columns"], rows = rows[0], rows[1:]
-            slide["rows"] = [r[:6] for r in rows]
+            rows, bold = L.bold_row([r[:MAX_COLUMNS] for r in rows])  # "**Ours**": the row a model wrote in bold
+            slide["columns"] = L.bold_row([slide["columns"]])[0][0]
+            slide["rows"] = rows
+            # the one row to emphasise (a total, "ours"), counted from 1: a number or the row's first cell
+            flag = next((s[k] for k in ("emphasis", "emphasise", "emphasize", "highlight", "bold_row") if s.get(k) is not None), None)
+            em = L.emphasis(flag, rows)
+            if em is None and flag is None:
+                em = bold
+            if em is not None:
+                slide["emphasis"] = em
             slide["caption"] = _text(s.get("caption"), 300)
             if not slide["rows"]:
                 warnings.append(f"slide {i + 1}: a table without \"rows\"")
@@ -380,7 +394,7 @@ def normalize(src) -> tuple[dict, list[str]]:
                 pass
             else:
                 warnings.append(f"slide {i + 1} has no title")
-        out.append(slide)
+        out.append(L.clean_slide(slide, i, warnings))
     for slide in out:  # "[Authors]" left in a point or a title, or a point that is only a placeholder
         if isinstance(slide.get("bullets"), list):
             slide["bullets"] = [b for b in (_no_placeholders(x) if isinstance(x, str) else x for x in slide["bullets"]) if b]
@@ -1544,6 +1558,16 @@ def _draw(slide, prims: list[dict], sw: int, sh: int, figs: dict) -> None:
             tbl = gf.table
             tbl.first_row = True
             tbl.horz_banding = False
+            # as measured (app/slides_design.py table_layout): each column as wide as what it holds, each row as
+            # tall as its lines, numeric columns flush right, the one emphasised row in bold on a tint
+            widths, heights = pr.get("widths") or [], pr.get("heights") or []
+            if len(widths) == n:
+                for c_i, f in enumerate(widths):
+                    tbl.columns[c_i].width = Emu(int(round(f * pr["w"] * sw)))
+            if len(heights) == len(rows) + 1:
+                for r_i, f in enumerate(heights):
+                    tbl.rows[r_i].height = Y(f)
+            aligns, emph = pr.get("align") or [], int(pr.get("emph") or 0)
             # "No Style, No Grid": without it PowerPoint (and Keynote) draw the default style's white grid lines,
             # which the preview doesn't have; the borders below are the only lines
             from pptx.oxml.ns import qn
@@ -1560,13 +1584,17 @@ def _draw(slide, prims: list[dict], sw: int, sh: int, figs: dict) -> None:
                     cell.margin_top = cell.margin_bottom = Pt(4)
                     cell.vertical_anchor = MSO_ANCHOR.MIDDLE
                     cell.fill.solid()
-                    cell.fill.fore_color.rgb = _rgb(pr["head_fill"] if r_i == 0 else (pr["stripe"] if r_i % 2 == 0 else pr.get("base") or "#FFFFFF"))
+                    strong = bool(emph) and r_i == emph
+                    cell.fill.fore_color.rgb = _rgb(pr["head_fill"] if r_i == 0 else pr.get("emph_fill") or pr["stripe"] if strong
+                                                    else (pr["stripe"] if r_i % 2 == 0 else pr.get("base") or "#FFFFFF"))
                     _cell_rules(cell, pr.get("rule"))
                     for p in cell.text_frame.paragraphs:
+                        if c_i < len(aligns) and aligns[c_i] == "r":
+                            p.alignment = PP_ALIGN.RIGHT
                         for run in p.runs:
                             run.font.size = Pz(pr["size"])
                             run.font.name = pr.get("font") or "Calibri"
-                            run.font.bold = r_i == 0
+                            run.font.bold = r_i == 0 or strong
                             run.font.color.rgb = _rgb(pr["head_color"] if r_i == 0 else pr["ink"])
 
 
@@ -2651,6 +2679,14 @@ def api_preview(body: PreviewIn):
     except Exception as e:  # a template that python-pptx can't read: preview in the default theme
         out = preview(outline, "@lab", body.figures)
         warnings.append(f"the template couldn't be read ({type(e).__name__}); showing the Lab theme")
+    from . import slides_lint as L
+    for w in warnings:  # what the content check repaired in the outline, on that slide's score (the editor shows it)
+        m = re.match(r"slide (\d+)[: ]\s*(.+)$", w)
+        if not m or "no title" in w:  # (a missing title is already on the score)
+            continue
+        pl = next((q for q in out.get("planned") or [] if q.get("src") == int(m.group(1)) - 1 and "quality" in q), None)
+        if pl:
+            L.note(pl, 5, m.group(2)[:1].upper() + m.group(2)[1:])
     return {"outline": outline, "warnings": warnings, **out}
 
 

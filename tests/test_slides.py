@@ -301,7 +301,7 @@ RICH = {"title": "Flow pulsing", "slides": [
 
 def test_the_deck_is_planned_from_its_content(data_dir):
     """A bullets slide whose content says what it is becomes that (steps under a process title, one key number, two
-    lists, rows of cells); a long list goes over two slides; the deck gets an agenda (two sections), references
+    lists, rows of cells); a long list is set in two columns; the deck gets an agenda (two sections), references
     (two sources) and a closing slide; a slide's notes are the outline's own, never written by the app."""
     from app import slides as S, slides_design as D
     o, w = S.normalize(RICH)
@@ -317,9 +317,10 @@ def test_the_deck_is_planned_from_its_content(data_dir):
     assert stat["stat"] == "4x" and stat["label"].startswith("smaller oscillation")
     assert p[5]["left_title"] == "Baseline" and p[5]["right"] == ["11% amplitude", "54.8% efficiency"]
     assert p[6]["columns"] == ["Duty", "Amplitude"] and p[6]["rows"] == [["0%", "42"], ["18%", "11"]]
+    # fourteen short points stay on one slide, in two columns (app/slides_lint.py), rather than going over several
     many = [s for s in p if s.get("src") == 7]
-    assert len(many) >= 2 and many[1]["title"].endswith("(continued)")
-    assert sum(len(s["bullets"]) for s in many) == 14
+    assert len(many) == 1 and many[0]["layout"] == "two-column" and many[0]["auto"] == "two-column"
+    assert len(many[0]["left"]) + len(many[0]["right"]) == 14 and len(many[0]["bullets"]) == 14
     assert kinds[-2:] == ["references", "closing"] and p[-2]["bullets"] == ["[[p1]]", "[[p2]]"]
     assert [s["notes"] for s in p] == [(o["slides"][s["src"]]["notes"] if s.get("src") is not None else "") if not
                                        s["title"].endswith("(continued)") else "" for s in p]
@@ -387,7 +388,13 @@ def test_text_is_fitted_then_split_never_tiny(data_dir):
     assert tiny is None  # too much for the box even at the smallest size: the planner splits such lists
     p = D.plan({"title": "T", "slides": [{"layout": "title", "title": "T"},
                                           {"layout": "bullets", "title": "L", "bullets": ["a long point " * 6] * 9}]}, auto_structure=False)
-    assert len(p) == 3 and p[2]["title"] == "L (continued)"
+    # nine such points fit in two columns: one slide, not two
+    assert len(p) == 2 and p[1]["layout"] == "two-column" and p[1]["title"] == "L"
+    # twice as many, each with sub-points, are too much for one slide in any arrangement: continued once
+    much = [x for i in range(12) for x in ("a long point " * 6 + str(i), ["a sub point of some length"])]
+    p = D.plan({"title": "T", "slides": [{"layout": "title", "title": "T"},
+                                          {"layout": "bullets", "title": "L", "bullets": much}]}, auto_structure=False)
+    assert [x["title"] for x in p[1:]] == ["L", "L (continued)"]
 
 
 def test_new_kinds_on_an_uploaded_template(data_dir):

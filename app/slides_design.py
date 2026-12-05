@@ -4,8 +4,9 @@ The AI only supplies content (an outline: see app/slides.py normalize). The app 
 every AI agent, so a small local model's outline comes out as well dressed as a big model's:
 
   plan(outline)          the deck as it will be shown: an outline slide may become a big-number, two-column,
-                         process or table slide when its content says so, a long list is split over slides, and a
-                         deck without them gets a title slide, an agenda, a references slide and a closing slide.
+                         process or table slide when its content says so, the content check repairs what would not
+                         lay out well and scores every slide (app/slides_lint.py), and a deck without them gets a
+                         title slide, an agenda, a references slide and a closing slide.
                          Every planned slide says which outline slide it came from ("src", None when added here).
   render(slide, theme)   one slide as drawing primitives (boxes, text, lines, pictures, tables) in fractions of the
                          slide, with type sizes in points (a 16:9 slide is 960 x 540 pt). The page draws the same
@@ -330,45 +331,18 @@ def plan(outline: dict, cite_label=None, auto_structure: bool = True) -> list[di
     label = cite_label or (lambda c: c)
     out: list[dict] = []
     srcs = outline.get("slides") or []
-    has = {s.get("layout") for s in srcs}
-    for i, s in enumerate(srcs):
-        p = upgrade(dict(s))
-        p["src"] = i
-        p["notes"] = p.get("notes") or ""  # only what the outline says: no notes is better than filler
-        # a long list goes over several slides rather than becoming small print
-        if p["layout"] == "bullets":
-            tops = _tops(p.get("bullets") or [])
-            weight = sum(1 + len(subs) * 0.7 + max(0, len(t) - 90) / 90 for t, subs in tops)
-            if len(tops) > CAP_LINES or weight > CAP_LINES + 1:
-                chunks, cur, w = [], [], 0.0
-                for t, subs in tops:
-                    tw = 1 + len(subs) * 0.7 + max(0, len(t) - 90) / 90
-                    if cur and w + tw > 6:
-                        chunks.append(cur)
-                        cur, w = [], 0.0
-                    cur.append((t, subs))
-                    w += tw
-                if cur:
-                    chunks.append(cur)
-                for j, ch in enumerate(chunks):
-                    items: list = []
-                    for t, subs in ch:
-                        items.append(t)
-                        if subs:
-                            items.append(subs)
-                    q = {**p, "bullets": items, "src": i}
-                    if j:
-                        q["title"] = (p.get("title") or "") + " (continued)"
-                        q["notes"] = ""  # the notes are on the first of these slides
-                    out.append(q)
-                continue
-        out.append(p)
+    # the content check (app/slides_lint.py): empty slides go, long points are shortened (whole in the notes), a
+    # one-point slide joins its neighbour, and a long list is tightened, then set in two columns, and only then
+    # continued on as few slides as it needs
+    from . import slides_lint as L
+    out = L.repair(srcs, upgrade, CAP_LINES)
     if not auto_structure or not out:
-        return out
+        return L.finish(out)
     # a deck needs a beginning and an end; weaker models often leave them out
     if out[0]["layout"] != "title" and outline.get("title"):
         out.insert(0, {"layout": "title", "title": outline["title"], "subtitle": "", "src": None, "auto": "title",
                        "notes": ""})
+    has = {p["layout"] for p in out}
     sections = [p for p in out if p["layout"] == "section"]
     content = [p for p in out if p["layout"] not in ("title", "section", "closing", "agenda", "references")]
     if "agenda" not in has and len(sections) >= 2 and len(content) >= 5:
@@ -392,7 +366,7 @@ def plan(outline: dict, cite_label=None, auto_structure: bool = True) -> list[di
         out.insert(end_at, {"layout": "references", "title": "References", "bullets": cites, "src": None,
                             "auto": "references", "notes": ""})
     _fill_to(out, outline)
-    return out
+    return L.finish(out)
 
 
 def _fill_to(out: list[dict], outline: dict) -> None:
@@ -816,6 +790,8 @@ def render(s: dict, theme_key_: str, ctx: dict | None = None) -> list[dict]:
         pts = list(s.get("bullets") or []) + ([s["caption"]] if s.get("caption") else [])
         s = {**s, "layout": "bullets", "bullets": pts}
         k = "bullets" if pts else "statement"  # nothing to show or say: its title, large, on its own
+        if not pts and not s.get("title"):  # not even a title: which figure is missing, never a blank slide
+            s["title"] = f"Figure {s.get('figure')}" if s.get("figure") else "Figure"
     prims: list[dict] = []
     fn = _KINDS.get(k, _bullets)
     dark = fn(prims, s, t, ctx)
@@ -1404,21 +1380,112 @@ def _stat_field(prims, s, t, ctx, stat, lab, rest):
     return fw == 1.0  # the footer's number on the field (light ink) only when the field fills the slide
 
 
+# a cell that is a number: "42", "-3.5 %", "1,200", "82 mN", "4x", "1.2e-3", "10 to 30", "3.1 ± 0.2", "$5"
+_CELL_NUM = re.compile(r"^[(\[]?[~≈<>≤≥±+\-−]?\s*[$€£]?\s*\d[\d.,' ]*(?:[eE][+\-−]?\d+)?"
+                       r"(?:\s*(?:±|\+/-|-|–|to)\s*\d[\d.,]*)?\s*(?:%|‰|×|°[CFK]?|[A-Za-zµΩ]{1,5}(?:/[A-Za-zµΩ]{1,4})?[²³]?)?[)\]]?\*{0,2}$")
+_CELL_NONE = ("", "-", "–", "—", "n/a", "na", "nan", "…", "...")
+_EMPH_ROW = re.compile(r"^\s*(?:total|sum|overall|all|ours|our (?:method|model|approach|work)|this work|proposed)\b", re.I)
+TABLE_PT = {1: 18.0, 2: 18.0, 3: 18.0, 4: 16.0, 5: 14.0, 6: 12.5, 7: 11.5, 8: 11.0}  # a table's type, by its columns
+TABLE_MIN = 10.5
+_PAD_X, _PAD_Y = 16.0, 8.0  # a cell's side margins and its top and bottom margins together, in points
+
+
+def numeric_columns(rows: list, n: int) -> list[bool]:
+    """Which columns hold numbers (every cell a number or a blank mark, and at least one number): set flush right,
+    so their digits line up."""
+    out = []
+    for c in range(n):
+        cells = [str(r[c]).strip() if c < len(r) else "" for r in rows]
+        nums = sum(1 for x in cells if _CELL_NUM.match(x))
+        blanks = sum(1 for x in cells if x.lower() in _CELL_NONE)
+        out.append(nums >= 1 and nums + blanks == len(cells))
+    return out
+
+
+def emphasised(s: dict) -> int:
+    """The row of a table slide set in bold on a tint, counted from 1 (0: none): the one the outline flags
+    ("emphasis"), else the only row that opens with "Total" or "Ours"."""
+    rows = s.get("rows") or []
+    if "emphasis" in s:
+        try:
+            n = int(s.get("emphasis") or 0)
+        except (TypeError, ValueError):
+            n = 0
+        return n if 0 < n <= len(rows) else 0
+    hits = [i + 1 for i, r in enumerate(rows) if r and _EMPH_ROW.match(str(r[0]))]
+    return hits[0] if len(hits) == 1 and len(rows) > 1 else 0
+
+
+def table_layout(cols: list, rows: list, w_pt: float, h_pt: float, css: str, sizes: tuple | None = None, emph: int = 0) -> dict:
+    """A table measured: its type size (by how many columns it has, smaller only when its rows would not fit the
+    height), each column's width from what it holds, each row's height from the lines its cells wrap to, and which
+    columns are numbers. {"size", "widths" (fractions of the table), "heights" (points, the header first), "align",
+    "total" (points), "fits"}."""
+    n = max([len(cols)] + [len(r) for r in rows] + [1])
+    cols = [str(c) for c in cols] + [""] * (n - len(cols))
+    rows = [[str(c) for c in r] + [""] * (n - len(r)) for r in rows]
+    hi = TABLE_PT.get(n, 11.0)
+    hi, lo = sizes or (hi, min(hi, TABLE_MIN))
+    align = ["r" if x else "l" for x in numeric_columns(rows, n)]
+    z = hi
+    while True:
+        cw = z * _avg(css)
+        # what each column wants: its longest cell on one line (the header is bold), but no more than 45% of the table
+        want = []
+        for c in range(n):
+            longest = max([len(cols[c]) * 1.06] + [len(r[c]) for r in rows])
+            word = max([len(x) for r in [cols] + rows for x in r[c].split()] + [1])
+            want.append(max(min(longest * cw * 1.04 + _PAD_X, w_pt * 0.45), min(word * cw * 1.08 + _PAD_X, w_pt / n), w_pt * 0.05))
+        # room to spare is shared equally (a short numeric column is not stretched most); too little, in proportion
+        spare = w_pt - sum(want)
+        widths = [x + spare / n for x in want] if spare >= 0 else [x * w_pt / sum(want) for x in want]
+        heights = []
+        for ri, r in enumerate([cols] + rows):
+            bold = ri == 0 or ri == emph
+            lines = max(lines_for(r[c], z, max(20.0, widths[c] - _PAD_X), css, bold) for c in range(n))
+            heights.append(round(lines * z * 1.2 + _PAD_Y, 2))
+        total = sum(heights)
+        if total <= h_pt or z - 0.5 < lo - 0.01:
+            break
+        z -= 0.5
+    # room to spare below: the rows breathe (up to 1.3 em of space in each), rather than a tight table over an
+    # empty half slide
+    air = min(z * 1.3 - _PAD_Y, (h_pt - total) / len(heights))
+    if air > 0:
+        heights = [round(x + air, 2) for x in heights]
+        total = sum(heights)
+    return {"size": z, "widths": [round(x / w_pt, 4) for x in widths], "heights": heights, "align": align,
+            "total": total, "fits": total <= h_pt + 0.5}
+
+
+def _tint(color: str, base: str, f: float) -> str:
+    a, b = (tuple(int(c[i:i + 2], 16) for i in (1, 3, 5)) for c in (color, base))
+    return "#" + "".join(f"{round(x * f + y * (1 - f)):02X}" for x, y in zip(a, b))
+
+
 def _table(prims, s, t, ctx):
     _content_bg(prims, t)
     y = _header(prims, s, t)
     cols = [str(c) for c in (s.get("columns") or [])]
-    rows = [[str(c) for c in r] for r in (s.get("rows") or [])]
+    rows = [[str(c) for c in r] for r in (s.get("rows") or [])][:14]
     n = max([len(cols)] + [len(r) for r in rows] + [1])
     cols = cols + [""] * (n - len(cols))
-    rows = [r + [""] * (n - len(r)) for r in rows][:12]
-    h = min(0.86 - y, 0.085 * (len(rows) + 1))
-    longest = max([len(c) for c in cols] + [len(c) for r in rows for c in r] + [1])
-    size = 18 if len(rows) <= 5 and longest <= 28 else 15 if len(rows) <= 8 else 12.5
+    rows = [r + [""] * (n - len(r)) for r in rows]
+    cap_h = 0.06 if s.get("caption") else 0.0
+    emph = emphasised(s)
+    hi = TABLE_PT.get(n, 11.0)
+    lay = table_layout(cols, rows, W * (1 - 2 * M), H * (0.86 - y - cap_h - 0.01), t["body"][1],
+                       _rng(t, "table", hi, min(hi, TABLE_MIN)), emph)
+    h = min(0.89 - y - cap_h, lay["total"] / H)
+    head_fill = t.get("dark", t["accent"]) if t["header"] == "band" else t["accent"]
     prims.append({"type": "table", "x": M, "y": y + 0.01, "w": 1 - 2 * M, "h": h, "columns": cols, "rows": rows,
-                  "size": size, "font": t["body"][0], "css": t["body"][1], "head_fill": t.get("dark", t["accent"]) if t["header"] == "band" else t["accent"],
+                  "size": lay["size"], "font": t["body"][0], "css": t["body"][1], "head_fill": head_fill,
                   "head_color": t.get("on_accent", "#FFFFFF") if t.get("card") == "board" else "#FFFFFF", "stripe": t["surface"],
-                  "ink": t["ink"], "rule": t["rule"], "base": t["bg"]})
+                  "ink": t["ink"], "rule": t["rule"], "base": t["bg"],
+                  # measured (table_layout): column widths as fractions of the table, row heights as fractions of
+                  # the slide (the header first), numeric columns flush right, the one emphasised row (from 1)
+                  "widths": lay["widths"], "heights": [round(x / H, 4) for x in lay["heights"]], "align": lay["align"],
+                  "emph": emph, "emph_fill": _tint(t["accent"], t["bg"], 0.16), **({} if lay["fits"] else {"fit": True})})
     if s.get("caption"):
         prims.append(_text(M, y + 0.02 + h, 1 - 2 * M, 0.06, [_para(s["caption"], 12.5, t, color=t["muted"], italic=True)]))
     return False
@@ -1526,6 +1593,7 @@ def render_deck(planned: list[dict], theme_key_: str, cite_label=None, has_figur
         import datetime
         date = datetime.date.today().isoformat()
     numbers = section_numbers(planned)
+    from . import slides_lint as _lint
     out, sec, sec_title = [], 0, ""
     for i, s in enumerate(planned):
         if s.get("layout") == "section":
@@ -1542,6 +1610,7 @@ def render_deck(planned: list[dict], theme_key_: str, cite_label=None, has_figur
                "kicker": _clip_words(sec_title, 40) if own else "", "kicker_no": sec if own else None, "type": typ,
                "date": date}
         out.append(render(s, theme_key_, ctx))
+        _lint.after_render(s, out[-1])  # the slide's score: text that still does not fit
     return out
 
 
