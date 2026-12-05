@@ -197,3 +197,37 @@ def test_plan_and_start_over_http_take_kind_and_depth(server):
         assert run["online"] is False and run["coverage"]["searches"] == [] and "funnel" in run["coverage"]
     finally:
         novelty_api.ctx.sources = novelty_api.ctx.cites = novelty_api.ctx.read = None
+
+
+def test_a_finished_report_is_checked_for_unknown_handles_and_unsupported_numbers(server):
+    """After the report is written (app/citecheck.py, no AI call): [P99] is no paper, and 35 kHz is not in the note
+    of the paper it is cited for. Both are kept in the report and listed in report_check; a deep novelty check's
+    "what none of them does" is checked the same way."""
+    srv, c = server
+    from app import novelty
+
+    class Sloppy(AI):
+        def __call__(self, instr, ctx):
+            if "Write a research report" in instr:
+                read = re.findall(r"^\[(P\d+)\] [^\n]*\nNOTE \(full text\)", ctx, re.M)
+                return (f"## Overview\nThe breathing mode was measured at 20 kHz [{read[0]}]. Others put it at 35 kHz "
+                        f"[{read[0]}], and one study disagrees [P99].")
+            if "IDEA, its numbered PARTS, and the papers a deep search" in instr:
+                return json.dumps({"uncovered": "None uses plume feedback [P1], except one [P77].", "verdict": "Partly done."})
+            return super().__call__(instr, ctx)
+    ai = Sloppy()
+    r = novelty.start(srv.store, note_id="", title=TOPIC_T, idea=TOPIC_B, kind="topic", depth="thorough",
+                      parts=[{"name": "Mechanism", "text": "what drives it"}], queries=["hall thruster breathing mode"],
+                      online=True, ask=ai, sources=sources([]), cites=cites([]), read=read, wait=True)
+    run = novelty.get(srv.store, r["id"])
+    assert run["status"] == "done" and "[P99]" in run["report"] and "35 kHz" in run["report"]
+    chk = run["report_check"]
+    assert chk["unknown"] == ["P99"] and chk["groups"] == 3
+    assert [(x["g"], x["numbers"]) for x in chk["claims"]] == [(1, ["35"])]
+    r = novelty.start(srv.store, note_id="", title="Feedback suppression of the breathing mode",
+                      idea="Suppress Hall thruster breathing mode oscillations with plume feedback control.",
+                      parts=[{"name": "Problem", "text": "breathing mode oscillations"}, {"name": "Method", "text": "feedback control"}],
+                      queries=["breathing mode feedback"], online=True, depth="thorough",
+                      ask=Sloppy(), sources=sources([]), cites=cites([]), read=read, wait=True)
+    run = novelty.get(srv.store, r["id"])
+    assert run["status"] == "done" and run["uncovered_check"]["unknown"] == ["P77"], run.get("uncovered_check")

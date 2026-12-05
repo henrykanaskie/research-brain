@@ -690,7 +690,7 @@
     if (root && !root.has_pdf && root.source === 'linked' && httpUrl(root.url)) {
       const where = page ? `p.&nbsp;${esc(page)}` : `§${esc(truncate(sec, 24))}`;
       const lbl = `${esc(truncate(alias || n.title, 48))}<span class="cite-page">${where}</span>`;
-      const a = `<a class="cite linked" href="${esc(linkedHref(root, page, sec))}" target="_blank" rel="noopener noreferrer" title="${esc(`${root.title}, ${page ? 'page ' + page : '§' + sec} (opens the article)`)}">`;
+      const a = `<a class="cite linked" data-cid="${esc(root.id)}" data-cpage="${esc(page || '')}" href="${esc(linkedHref(root, page, sec))}" target="_blank" rel="noopener noreferrer" title="${esc(`${root.title}, ${page ? 'page ' + page : '§' + sec} (opens the article)`)}">`;
       if (put && /(LEPH|KXPH)\d+X[LK]/.test(alias)) return put(a) + alias + put(`<span class="cite-page">${where}</span></a>`);
       return put ? put(a + lbl + '</a>') : a + lbl + '</a>';
     }
@@ -707,7 +707,7 @@
     const label = alias || (n ? n.title : id);
     // a span, not a button: WebKit won't start a text selection on a button, so you couldn't select (and copy)
     // a sentence that begins at a citation. Clicks are handled for the whole page (below), Enter and Space too
-    const open = n ? `<span role="button" tabindex="0" class="cite" data-open="${esc(n.id)}" title="${esc(n.title)}">`
+    const open = n ? `<span role="button" tabindex="0" class="cite" data-open="${esc(n.id)}" data-cpage="${esc(page || '')}" title="${esc(n.title)}">`
       : `<span role="button" tabindex="0" class="cite unresolved" data-create="${esc(id)}" title="${esc(`No note called “${id}” yet. Click to create it.`)}">`;
     if (put && /(LEPH|KXPH)\d+X[LK]/.test(label)) return put(open) + label + put('</span>');
     const html = open + esc(truncate(label, 48)) + '</span>';
@@ -7349,7 +7349,7 @@
     S.chatThreads[id] = thread;
     const keep = thread.filter((m, i, a) => !m.pending && !m.error && !m.failed && !(a[i + 1] && a[i + 1].error)).slice(-PAPER_THREAD_MAX)
       .map((m) => ({ role: m.role, content: m.content, ...(m.sel ? { sel: m.sel } : {}), ...(m.sources ? { sources: m.sources } : {}), ...(m.views ? { views: m.views } : {}),
-        ...(m.regionEdit ? { regionEdit: m.regionEdit } : {}),
+        ...(m.regionEdit ? { regionEdit: m.regionEdit } : {}), ...(m.citecheck ? { citecheck: m.citecheck } : {}),
         ...(m.cut ? { cut: true } : {}), ...(m.stopped ? { stopped: true } : {}), ...((m.notes || []).length ? { notes: m.notes } : {}),
         ...((m.images || []).length || m.imagesDropped ? { imagesDropped: (m.images || []).length || m.imagesDropped } : {}) }));  // images: only how many
     try { keep.length ? localStorage.setItem(`rb.paperChat.${id}`, JSON.stringify(keep)) : localStorage.removeItem(`rb.paperChat.${id}`); } catch { /* storage unavailable */ }
@@ -7377,6 +7377,7 @@
     .map((m) => ({ role: m.role, content: m.content, ...(m.sel ? { sel: m.sel } : {}), ...(m.sources ? { sources: m.sources } : {}), ...(m.views ? { views: m.views } : {}), ...(m.novelty ? { novelty: m.novelty } : {}), ...(m.intent ? { intent: m.intent } : {}), ...(m.make ? { make: m.make } : {}),
       ...(m.regionEdit ? { regionEdit: m.regionEdit } : {}),  // Apply or Dismiss on its region changes (static/regionedit.js)
       ...(m.deep ? { deep: m.deep } : {}),  // a deep research run it suggests (deepOffer)
+      ...(m.citecheck ? { citecheck: m.citecheck } : {}),  // citations that could not be confirmed (static/citecheck.js)
       ...(m.cut ? { cut: true } : {}), ...(m.stopped ? { stopped: true } : {}), ...((m.notes || []).length ? { notes: m.notes } : {}),
       ...((m.images || []).length || m.imagesDropped ? { imagesDropped: (m.images || []).length || m.imagesDropped } : {}) }));
   // images aren't kept with a saved conversation (only how many there were): "[2 images attached]"
@@ -8073,7 +8074,8 @@
         ...((r.remembered || []).length ? { remembered: r.remembered } : {}), ...(r.cut ? { cut: true } : {}), ...(r.stopped ? { stopped: true } : {}),
         ...(r.papers && (r.papers.items || []).length ? { papers: r.papers.items } : {}),
         ...(r.intent ? { intent: r.intent } : {}), ...((r.views || []).length ? { views: r.views } : {}),
-        ...(r.more && r.more.deep ? { deep: r.more.deep } : {}) });  // what was asked for (app/intent.py): static/harness.js offers it if missing
+        ...(r.more && r.more.deep ? { deep: r.more.deep } : {}),
+        ...(!keep && r.citecheck ? { citecheck: r.citecheck } : {}) });  // (static/citecheck.js) what was asked for (app/intent.py): static/harness.js offers it if missing
       if (!r.cut) {
         // the AI asked to see a page or figure it wasn't shown: asked again once, with it (app/pdfvision.py)
         if ((r.show || []).length && !opts.showRound && !pending.web) S.chatShowNext = { views: r.show, msg: pending };

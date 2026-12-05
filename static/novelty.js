@@ -335,7 +335,7 @@
         h('div', { class: 'nv-band ' + b, title: BAND_HINT[b] }, h('div', { class: 'n', text: String(c[b] || 0) }), h('div', { class: 'l', text: BAND[b] }))))];
     if (r.stopped) kids.push(h('p', { class: 'nv-note warn', text: 'You stopped it early: this is what it had found by then.' }));
     if (r.verdict) kids.push(h('p', { class: 'nv-verdict-t', text: r.verdict }));
-    if (r.uncovered) kids.push(h('div', { class: 'nv-unc' }, h('b', { text: 'What none of them does: ' }), rb.mdEl(r.uncovered)));
+    if (r.uncovered) kids.push(h('div', { class: 'nv-unc nv-uncov' }, h('b', { text: 'What none of them does: ' }), rb.mdEl(r.uncovered)));
     const top = (r.papers || []).filter((p) => p.band === 'close' || p.band === 'partial').slice(0, isDeep(r) ? 8 : 4);
     for (const p of top) kids.push(miniRow(p, p.band === 'close' ? 'very close' : 'in part', p.band));
     if (!top.length) kids.push(h('p', { class: 'nv-note warn', text: isDeep(r) ? 'Nothing close among the papers examined, after following citations until they turned up nothing new. Still not proof: work can be paywalled, very recent or worded differently.'
@@ -372,6 +372,12 @@
     const kids = [h('div', { class: 'nv-meta' }, h('span', { text: examinedLine(r) }))];
     if (r.stopped) kids.push(h('p', { class: 'nv-note warn', text: 'You stopped it early: this report is written from what it had found by then.' }));
     if (r.report) kids.push(h('div', { class: 'nv-report' }, rb.mdEl(r.report)));
+    const chk = r.report && r.report_check, nUnk = chk ? (chk.unknown || []).length : 0, nCl = chk ? (chk.claims || []).length : 0;
+    // checked on this computer once the report was written (app/citecheck.py): nothing is removed, only marked
+    if (nUnk || nCl) kids.push(h('p', { class: 'nv-note warn nv-checknote', text: 'Checked after the report was written: '
+      + [nUnk ? `${plural(nUnk, 'citation names', 'citations name')} a paper that is not among the papers found (${chk.unknown.slice(0, 6).join(', ')})` : '',
+        nCl ? `${plural(nCl, 'claim has', 'claims have')} a number or wording that is not in the abstract or note of the paper cited` : ''].filter(Boolean).join(', and ')
+      + '. They are marked unverified in the report: check them in the papers.' }));
     else kids.push(h('p', { class: 'nv-note warn', text: r.ai ? `${AIName()} couldn’t write the report${(r.errors || []).length ? ` (${r.errors[0]})` : ''}. The papers it found are below.` : 'No AI wrote a report (no AI agent may read this). The papers found are below, ranked on this computer.' }));
     const papers = r.papers || [];
     const cited = new Set((r.report || '').match(/P\d+/g) || []);
@@ -419,18 +425,38 @@
     const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, { acceptNode: (n) => (/\[P\d+/.test(n.nodeValue) && !n.parentElement.closest('button, a, code, pre, .nv-pop') ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_REJECT) });
     const nodes = [];
     while (walker.nextNode()) nodes.push(walker.currentNode);
+    // what the check after writing could not confirm (app/citecheck.py check_report), by which [P..] group of the
+    // report (or of "What none of them does") it is: a handle that is no paper, a claim not in the cited abstract
+    const counts = new Map();
+    const flag = (text, why) => h('span', { class: 'nv-flag', 'data-flag': text, role: 'note', 'aria-label': text, title: why });
     for (const node of nodes) {
       const frag = document.createDocumentFragment();
       let last = 0;
       const text = node.nodeValue;
+      const box = node.parentElement.closest('.nv-report, .nv-uncov');
+      const check = box ? (box.classList.contains('nv-report') ? r.report_check : r.uncovered_check) : null;
       for (const m of text.matchAll(/\[(P\d+(?:\s*[,;]\s*P\d+)*)\]/g)) {
         frag.append(text.slice(last, m.index));
+        const g = counts.get(box) || 0;
+        counts.set(box, g + 1);
+        const claim = check && (check.claims || []).find((c) => c.g === g);
         for (const hd of m[1].split(/\s*[,;]\s*/)) {
           const p = by.get(hd);
-          if (!p) { frag.append(`[${hd}]`); continue; }
+          if (!p) {
+            // not a paper of this run (with no check kept, an older run: only when its whole list is here)
+            const unknown = check ? (check.unknown || []).includes(hd) : (r.papers || []).length < 400;
+            if (unknown) frag.append(h('span', { class: 'nv-cite-unknown', text: `[${hd}]` }), flag('unknown paper', `${hd} is not one of the papers this search found, so what it is cited for could not be checked.`));
+            else frag.append(`[${hd}]`);
+            continue;
+          }
           const b = h('button', { type: 'button', class: 'nv-cite', text: hd.slice(1), title: `${p.title}${p.year ? ` (${p.year})` : ''}`, 'aria-haspopup': 'dialog', 'aria-expanded': 'false', 'aria-label': `Paper ${hd.slice(1)}: ${p.title}` });
           b.onclick = (e) => { e.stopPropagation(); citePop(b, p); };
           frag.append(b);
+        }
+        if (claim) {
+          const miss = [(claim.numbers || []).length ? `the number${claim.numbers.length > 1 ? 's' : ''} ${claim.numbers.join(', ')}` : '',
+            (claim.terms || []).length ? `the words ${claim.terms.join(', ')}` : ''].filter(Boolean).join('; and ');
+          frag.append(flag('unverified', `Not found in the abstract or note of ${(claim.handles || []).join(', ')}: ${miss}. The paper may still say it: check there.`));
         }
         last = m.index + m[0].length;
       }
@@ -559,7 +585,7 @@
       kids.push(h('div', { class: 'machine nv-verdict' },
         h('div', { class: 'machine-head' }, h('span', { text: `${AIName()}, from the abstracts` })),
         r.verdict ? h('p', { text: r.verdict }) : null,
-        r.uncovered ? h('div', null, h('b', { text: 'What none of them does: ' }), rb.mdEl ? rb.mdEl(r.uncovered) : r.uncovered) : null));
+        r.uncovered ? h('div', { class: 'nv-uncov' }, h('b', { text: 'What none of them does: ' }), rb.mdEl ? rb.mdEl(r.uncovered) : r.uncovered) : null));
     }
     const yrs = years(r.years || {});
     if (yrs) kids.push(h('div', { class: 'nv-h' }, 'Similar work by year', h('span', { class: 'sub', text: 'very close and overlapping papers' })), yrs);

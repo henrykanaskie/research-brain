@@ -3732,7 +3732,7 @@ def _more_wanted(text: str, read_round: bool, web_ok: bool) -> dict:
 
 
 def _chat_out(text: str, extra: dict) -> dict:
-    from . import formats, libctx, pdfvision
+    from . import citecheck, formats, libctx, pdfvision
     extra = dict(extra)
     read_round = extra.pop("_read_round", False)
     papers_for = extra.pop("_papers_for", "")
@@ -3783,7 +3783,8 @@ def _chat_out(text: str, extra: dict) -> dict:
             clean = slides_mod.annotate_answer(clean, question)
         except Exception as e:
             print(f"[research_brain] slides from the question: {e!r}")
-    return {"answer": clean, **extra, **({"remembered": saved} if saved else {})}
+    return {"answer": clean, **extra, **({"remembered": saved} if saved else {}),
+            **citecheck.for_answer(clean, extra.get("passages"), lambda: index()["by_id"], _fulltext)}  # pages and quotes
 
 
 @app.post("/api/chat")
@@ -6882,8 +6883,10 @@ def _research_sse(body: ResearchIn):
         timing["tool_calls"] = sum(1 for s in steps if s["tool"] not in ("seed", "finish", "init"))
         cited = {m.group(1) for m in WIKILINK_RE.finditer(answer)}
         passages = sorted(run.passages, key=lambda p: (p["id"] not in cited,))[:16]
+        from . import citecheck
         yield live.sse("done", {"answer": answer, "sources": _research_sources(run, answer), "passages": passages,
-                                "steps": steps, "timing": timing, "ended": ended["reason"], "mode": "research"})
+                                "steps": steps, "timing": timing, "ended": ended["reason"], "mode": "research",
+                                **citecheck.for_answer(answer, run.passages, lambda: index()["by_id"], _fulltext)})
     except AI_ERRORS as e:
         yield live.sse("error", {"detail": str(e), "guard": isinstance(e, GUARD_ERRORS)})
     except HTTPException as e:

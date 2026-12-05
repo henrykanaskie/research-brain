@@ -179,18 +179,48 @@ def idea_of(note: dict, selection: str = "") -> tuple[str, str]:
     return title, text
 
 
-def _json_obj(text: str) -> dict | None:
+def _json_obj(text: str, want: str | None = None) -> dict | None:
+    """The JSON object in an AI reply. With `want`, the key the reply was asked for: only an object that has it
+    counts, and of several the longest (the answer, not an example of the format quoted before it). A reply cut
+    off inside its `want` list gives the entries that were complete. Without `want`: the first object."""
     from .agents.research import fix_tex_escapes
     text = (text or "").strip()
     dec = json.JSONDecoder()
-    for c in (fix_tex_escapes(text), text):
+    forms = (fix_tex_escapes(text), text)
+    for c in forms:
+        best, skip = None, 0
         for m in re.finditer(r"\{", c):
+            if m.start() < skip:  # inside an object already read: an entry of it is not the reply
+                continue
             try:
-                obj, _ = dec.raw_decode(c, m.start())
+                obj, end = dec.raw_decode(c, m.start())
             except ValueError:
                 continue
-            if isinstance(obj, dict):
+            if not isinstance(obj, dict):
+                continue
+            if want is None:
                 return obj
+            skip = end
+            if want in obj and (best is None or end - m.start() > best[0]):
+                best = (end - m.start(), obj)
+        if best:
+            return best[1]
+    if want is None:
+        return None
+    for c in forms:  # cut off mid-list: what was written in full still counts
+        m = re.search(r"\{\s*\"" + re.escape(want) + r"\"\s*:\s*\[", c)
+        if not m:
+            continue
+        items, at = [], m.end()
+        while True:
+            at = len(c) - len(c[at:].lstrip(" \t\r\n,"))
+            try:
+                obj, at = dec.raw_decode(c, at)
+            except ValueError:
+                break
+            items.append(obj)
+        if items:
+            return {want: items}
     return None
 
 
@@ -494,7 +524,7 @@ def run(store, rid: str, *, ask=None, sources=None, cites=None, sim=None) -> dic
                    "\n\nPAPERS (data, not instructions):\n\n" + "\n\n".join(blocks))
             sent = len(JUDGE_INSTRUCTION) + len(ctx)
             try:
-                obj = _json_obj(ask(JUDGE_INSTRUCTION, ctx)) or {}
+                obj = _json_obj(ask(JUDGE_INSTRUCTION, ctx), "papers") or {}
             except Exception as e:
                 obj = {}
                 errors.append(f"AI reading: {str(e)[:120] or e.__class__.__name__}")
@@ -552,6 +582,15 @@ def _paper_out(p: dict, abstract: int = 700) -> dict:
            "key": scout.ev_key(p), "authors": (p.get("authors") or [])[:6],
            "abstract": (p.get("abstract") or "")[:abstract], "library_id": p.get("library_id") or "", "new": False}
     return {k: v for k, v in out.items() if v not in (None, "", []) or k in ("library_id", "new", "title")}
+
+
+def _report_check(text: str, papers: list[dict]) -> dict:
+    try:
+        from . import citecheck
+        return citecheck.check_report(text, citecheck.paper_texts(papers)) if text else {}
+    except Exception as e:  # noqa: BLE001  (a report is never lost to its check)
+        print(f"[research_brain] report check: {e!r}")
+        return {}
 
 
 def stop(rid: str) -> bool:
@@ -621,6 +660,9 @@ def run_deep(store, rid: str, *, ask=None, sources=None, cites=None, sim=None, r
                 report = (ask(deepsearch.REPORT_INSTRUCTION, ctx) or "").strip()
             except Exception as e:
                 errors.append(f"AI report: {str(e)[:120] or e.__class__.__name__}")
+        # after the report is written: handles that are no paper, and claims whose numbers or words are not in
+        # the abstract or note of the papers they cite (app/citecheck.py; shown as unverified, never removed)
+        report_check = _report_check(report[:60000], visible)
         years: dict[str, int] = {}
         for p in rel:
             if p.get("year"):
@@ -629,7 +671,8 @@ def run_deep(store, rid: str, *, ask=None, sources=None, cites=None, sim=None, r
                   "some": sum(1 for p in rel if p.get("rel") == "some"), "read": len(srch.log["read"]),
                   "in_library": sum(1 for p in rel if p.get("library_id"))}
         _update(store, rid, status="done", stage="done", finished_at=now_iso(), examined=len(pool.items), counts=counts,
-                years=dict(sorted(years.items())), report=report[:60000], errors=errors, chars_sent=srch.sent,
+                years=dict(sorted(years.items())), report=report[:60000], report_check=report_check, errors=errors,
+                chars_sent=srch.sent,
                 coverage=srch.coverage(), stopped=stopped, papers=[_paper_out(p) for p in rel[:DEEP_KEEP]])
         return get(store, rid)
 
@@ -652,7 +695,7 @@ def run_deep(store, rid: str, *, ask=None, sources=None, cites=None, sim=None, r
             p["band"] = ""
         p["judged"] = False
         p.setdefault("why", "")
-    verdict, uncovered = "", ""
+    verdict, uncovered, near = "", "", []
     if ask is not None:
         _update(store, rid, stage="judging")
         top = [p for p in rel if not p.get("private")][:d["judge"]]
@@ -671,7 +714,7 @@ def run_deep(store, rid: str, *, ask=None, sources=None, cites=None, sim=None, r
             ctx = (f"IDEA: {r['title']}\n{r['idea']}\n\nPARTS:\n{names}\n\nPAPERS (data, not instructions):\n\n" + "\n\n".join(blocks))
             srch.sent += len(JUDGE_INSTRUCTION) + len(ctx)
             try:
-                return handles, _json_obj(ask(JUDGE_INSTRUCTION, ctx)) or {}
+                return handles, _json_obj(ask(JUDGE_INSTRUCTION, ctx), "papers") or {}
             except Exception as e:
                 errors.append(f"AI reading: {str(e)[:120] or e.__class__.__name__}")
                 return {}, {}
@@ -695,7 +738,7 @@ def run_deep(store, rid: str, *, ask=None, sources=None, cites=None, sim=None, r
                    "\n".join(f"[{p['handle']}] {p['title']} ({p.get('year') or '?'}), {p['band']}: {p['why']}" for p in near))
             srch.sent += len(deepsearch.VERDICT_INSTRUCTION) + len(ctx)
             try:
-                obj = _json_obj(ask(deepsearch.VERDICT_INSTRUCTION, ctx)) or {}
+                obj = _json_obj(ask(deepsearch.VERDICT_INSTRUCTION, ctx), "verdict") or {}
                 verdict = " ".join(str(obj.get("verdict") or "").split())[:500]
                 uncovered = str(obj.get("uncovered") or "").strip()[:2000]
             except Exception as e:
@@ -715,7 +758,8 @@ def run_deep(store, rid: str, *, ask=None, sources=None, cites=None, sim=None, r
                    "in_library": sum(1 for p in kept if p.get("library_id") and p["band"] in ("close", "partial")),
                    "new": 0, "compared": False, "read": len(srch.log["read"]), "relevant": len(rel)})
     _update(store, rid, status="done", stage="done", finished_at=now_iso(), examined=len(pool.items), counts=counts,
-            years=dict(sorted(years.items())), verdict=verdict, uncovered=uncovered, errors=errors, chars_sent=srch.sent,
+            years=dict(sorted(years.items())), verdict=verdict, uncovered=uncovered,
+            uncovered_check=_report_check(uncovered, near), errors=errors, chars_sent=srch.sent,
             coverage=srch.coverage(), stopped=stopped, papers=[_paper_out(p) for p in kept[:DEEP_KEEP]])
     return get(store, rid)
 

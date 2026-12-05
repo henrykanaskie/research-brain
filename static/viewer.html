@@ -47,6 +47,7 @@
 <script src="/static/viewerlink.js"></script>
 <script defer src="/static/mathcopy.js"></script>
 <script defer src="/static/copytext.js"></script>
+<script defer src="/static/citecheck.js"></script>
 <script defer src="/static/findbar.js"></script>
 <style>
 :root{
@@ -273,6 +274,12 @@ body.ask-tab #title{opacity:1}
 .cite{font:500 12px var(--sans);color:var(--machine);background:none;border:0;padding:0 1px;cursor:pointer;text-decoration:none;white-space:nowrap}
 .cite:hover{text-decoration:underline}
 a.cite{color:var(--machine)}
+/* citations the app could not confirm (static/citecheck.js): the mark is drawn, never part of the text */
+.cite-flag::before{content:attr(data-flag)}
+.cite-flag{display:inline-block;line-height:1.35;text-decoration:none}
+.cite-flag{margin-left:4px;padding:0 5px;border:1px solid currentColor;border-radius:8px;font:500 10.5px var(--sans);color:#a9590c;white-space:nowrap;cursor:help}
+.cite.cite-moved{text-decoration:underline dotted;text-underline-offset:2px}
+.quote-unverified{text-decoration:underline wavy #c9781f;text-decoration-thickness:1px;text-underline-offset:3px;cursor:help}
 .ask-empty{color:var(--ink-2);line-height:1.6}
 .ask-empty p{margin:0 0 12px}
 .ask-empty button{display:block;background:none;border:0;padding:4px 0;color:var(--ink);font:italic 15px/1.4 var(--serif);cursor:pointer;text-align:left}
@@ -1655,7 +1662,7 @@ function loadThread() {
 function saveThread() {
   // a question whose answer failed isn't kept: "Try again" asks it afresh
   const keep = ASK.thread.filter((m, i, a) => !m.pending && !m.error && !(m.role === "user" && a[i + 1] && a[i + 1].error)).slice(-THREAD_MAX)
-    .map((m) => ({ role: m.role, content: m.content, ...(m.sel ? { sel: m.sel } : {}), ...(m.sources ? { sources: m.sources } : {}), ...(m.views ? { views: m.views } : {}) }));
+    .map((m) => ({ role: m.role, content: m.content, ...(m.sel ? { sel: m.sel } : {}), ...(m.sources ? { sources: m.sources } : {}), ...(m.views ? { views: m.views } : {}), ...(m.citecheck ? { citecheck: m.citecheck } : {}) }));
   try { keep.length ? localStorage.setItem(THREAD_KEY(), JSON.stringify(keep)) : localStorage.removeItem(THREAD_KEY()); } catch { }
 }
 window.addEventListener("storage", (e) => { if (e.key === THREAD_KEY() && !ASK.busy) { ASK.thread = loadThread(); renderAsk(); } });
@@ -1850,6 +1857,8 @@ function renderAsk() {
     }).join("");
     if (!window.LatexEditor) askLog.querySelectorAll(".txt").forEach(math);
     drawVisuals();
+    // citations the app could not confirm against what was read (static/citecheck.js): "page unverified"
+    if (window.RBCiteCheck) askLog.querySelectorAll(".am").forEach((el, i) => { const m = ASK.thread[i]; if (m && m.citecheck && !m.pending && !m.error) window.RBCiteCheck.mark(el.querySelector(".txt"), m.citecheck, { self: ID }); });
   }
   if (askFollow) askLog.scrollTop = askLog.scrollHeight;
   else {  // scrolled up to read: stay there, also while math and diagrams draw
@@ -1969,7 +1978,7 @@ async function send(question, sel = ASK.sel) {
     const page = sel ? sel.page : (S.pages.length ? S.current : null);
     const r = await streamChat({ question, history, paper: ID, include_related: ASK.related, page, selection: sel ? sel.text : null },
       (t) => { pending.live = t; if (!raf) raf = requestAnimationFrame(paint); });
-    Object.assign(pending, { pending: false, content: r.answer || pending.live || "", sources: r.sources || [], ...((r.views || []).length ? { views: r.views } : {}) });
+    Object.assign(pending, { pending: false, content: r.answer || pending.live || "", sources: r.sources || [], ...((r.views || []).length ? { views: r.views } : {}), ...(r.citecheck ? { citecheck: r.citecheck } : {}) });
     delete pending.live;
   } catch (e) {
     Object.assign(pending, { pending: false, error: true, content: e.message || String(e), question, sel, ...(e.offline ? { offline: true } : {}) });

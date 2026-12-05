@@ -150,6 +150,11 @@ def _clean(m: dict) -> dict | None:
         rows = re_.get("rows")  # what was applied, shown as it was
         if isinstance(rows, list) and all(isinstance(r, dict) for r in rows) and len(json.dumps(rows)) <= 20000:
             out["regionEdit"]["rows"] = rows[:40]
+    if isinstance(m.get("citecheck"), dict) and m["role"] == "assistant":  # citations that could not be confirmed
+        from .citecheck import clean_check
+        check = clean_check(m["citecheck"])
+        if check:
+            out["citecheck"] = check
     if m.get("cut") is True:  # voice mode: you talked over it, so the answer stops there
         out["cut"] = True
     if m.get("stopped") is True and m["role"] == "assistant":  # you pressed Stop: what was written so far

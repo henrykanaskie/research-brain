@@ -1175,6 +1175,15 @@ body.chat-scoped .rs-mode, body.chat-scoped .cmp-mode-note { display: none; }
 .disc-src { font: 12px var(--sans); color: var(--ink-3); margin: 4px 0 2px; }
 .ls-key { margin-top: 10px; }
 .cite.cite-rough .cite-page::before { content: "≈\00a0"; opacity: .7; } /* roughly located: no single sentence says it */
+/* citations the app could not confirm against what the AI read (static/citecheck.js, app/citecheck.py): the mark
+   is drawn from data-flag, so it is never part of the answer's text */
+.cite-flag::before { content: attr(data-flag); }
+.cite-flag, .nv-flag { display: inline-block; line-height: 1.35; text-decoration: none; }
+.cite-flag { margin-left: 5px; padding: 0 5px; border: 1px solid currentColor; border-radius: 8px; font: 500 10.5px var(--sans); color: var(--warn, #a9590c); white-space: nowrap; cursor: help; vertical-align: 1px; }
+.nv-flag::before { content: attr(data-flag); }
+.nv-flag { margin: 0 2px 0 3px; padding: 0 5px; border: 1px solid currentColor; border-radius: 8px; font: 500 10.5px var(--sans); color: var(--warn, #a9590c); white-space: nowrap; cursor: help; vertical-align: 1px; }
+.nv-cite-unknown { color: var(--warn, #a9590c); text-decoration: underline wavy; text-decoration-thickness: 1px; text-underline-offset: 3px; }
+.quote-unverified { text-decoration: underline wavy var(--warn, #c9781f); text-decoration-thickness: 1px; text-underline-offset: 3px; cursor: help; }
 
 /* Links: near the top of the panel, a box to link anything by title (app.js linkPicker) */
 .links-sec .link-input { width: 100%; margin: 2px 0 6px; }

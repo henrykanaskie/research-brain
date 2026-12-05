@@ -195,6 +195,7 @@
       }, ctl && ctl.signal);
       await live.drain();
       Object.assign(msg, { pending: false, live: '', content: r.answer || text, sources: r.sources || [], passages: r.passages || [],
+        ...(r.citecheck ? { citecheck: r.citecheck } : {}),  // static/citecheck.js marks what could not be confirmed
         steps: r.steps || msg.steps, timing: r.timing || {}, ended: r.ended, elapsed: Date.now() - msg.start });
     } catch (e) {
       live.cancel();
