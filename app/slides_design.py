@@ -145,7 +145,10 @@ def theme_for(outline: dict | None) -> str:
     (its own, else Settings > Creations: app/looks.py): Paper and Minimal decks are never Gradient or Chalk."""
     from . import looks
     o = outline or {}
-    return looks.slide_theme(o.get("look") or looks.current(), _theme_for_kind(o))
+    p = looks.project()  # a locked project style names the theme of every deck without a look of its own
+    if p and p["theme"] and not o.get("look"):
+        return p["theme"]
+    return looks.slide_theme(o.get("look") or looks.in_force(), _theme_for_kind(o))
 
 
 def _theme_for_kind(o: dict) -> str:
@@ -163,6 +166,10 @@ def theme_reason(outline: dict | None) -> str:
     """What kind of deck theme_for saw ("a talk"), '' when nothing said and Lab is just the default; "your Paper
     style" when the look (app/looks.py) chose instead."""
     o = outline or {}
+    from . import looks
+    p = looks.project()
+    if p and p["theme"] and not o.get("look"):
+        return "this project"  # "Nature, chosen for this project": the locked project style (app/looks.py)
     if theme_for(o) != _theme_for_kind(o):
         return "your style"  # the look of creations (app/looks.py) chose it: "Nature, chosen for your style"
     slides = o.get("slides") or []

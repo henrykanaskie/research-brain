@@ -1429,6 +1429,13 @@ def _decode_figure(data: str) -> bytes | None:
 
 
 # ---------------------------------------------------------------- built-in themes (app/slides_design.py)
+def _project_theme(outline: dict | None) -> str:
+    """The slide theme of a locked project style (app/looks.py) for a deck with no look of its own, else ""."""
+    from . import looks
+    p = looks.project()
+    return p["theme"] if p and p["theme"] and not (outline or {}).get("look") else ""
+
+
 def resolve(tid: str = "", outline: dict | None = None) -> tuple[str, str]:
     """("theme", "lab") for a built-in theme, ("template", id) for an uploaded template. "" is the default (your
     default template, else the theme that suits the deck: slides_design.theme_for, Lab when nothing says);
@@ -1441,6 +1448,8 @@ def resolve(tid: str = "", outline: dict | None = None) -> tuple[str, str]:
         return "theme", D.theme_for(outline or {})
     if tid and tid != "__none__" and _path(tid):
         return "template", tid
+    if not tid and _project_theme(outline):  # a locked project style comes before your default template
+        return "theme", _project_theme(outline)
     if (not tid) and default_id():
         return "template", default_id()
     if not tid and outline:
@@ -2719,7 +2728,7 @@ def preview(outline: dict, tid: str = "", figures: int = 0, aspects: list | None
         th = {"mode": "theme", "template": (key + BRAND if brand and key else key), "key": which,
               "name": tdict["name"] if tdict else info["name"], "aspect": 16 / 9, "theme": info, "brand": brand,
               # chosen by the app (no theme picked, no default template): the menu says which and why
-              "auto": not base and not default_id(), "why": D.theme_reason(outline) if not base else ""}
+              "auto": not base and (not default_id() or bool(_project_theme(outline))), "why": D.theme_reason(outline) if not base else ""}
         prims = D.render_deck(planned, which, label, have, fig_aspect=_aspect_from(aspects or []), theme=tdict,
                               typ=deck_type(outline))
         if brand:
@@ -2868,7 +2877,7 @@ def gallery(outline: dict, planned: list[dict], current_key: str, label) -> list
     for k, v in D.THEMES.items():
         prims = D.render_deck([title], k, label, None, typ=typ)[0]
         out.append({"id": "@" + k, "kind": "theme", "name": v["name"], "about": v["about"], "prims": prims,
-                    "auto": k == auto_key and not default_id(), "why": why if k == auto_key else ""})
+                    "auto": k == auto_key and (not default_id() or bool(_project_theme(outline))), "why": why if k == auto_key else ""})
     if style.get("set"):
         k = current_key or auto_key
         t = branded_theme(k, style)

@@ -1195,6 +1195,8 @@
 .fe-words label{display:grid;gap:2px}
 .fe-words small{color:var(--ink-3,#9A9EA0);font-size:11px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .fe-hint{color:var(--ink-3,#9A9EA0);font-size:11.5px}
+.fe-differs{display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;margin:0 0 10px;padding:8px 10px;border:1px solid var(--rule,#D5D7D1);border-radius:6px;font-size:12.5px;color:var(--ink-2,#61676C)}
+.fe-differs button{flex:none}
 .fe-exp{display:grid;grid-template-columns:1fr 1fr;gap:6px}
 .fe-exp button{border:1px solid var(--rule,#D5D7D1)!important}
 .fe-swatches{display:grid;gap:6px}
@@ -1900,6 +1902,14 @@
       // the focused field, removed here, sends its change while it goes (Chrome): ignored (live())
       building = true;
       try { keepFocus(panel, () => panel.replaceChildren(...parts)); } finally { building = false; }
+      // a locked project style (static/looks.js) and a style of its own here: said, with one click back to the project's
+      const PL = window.RBLooks;
+      if (PL && PL.differs && PL.differs(st)) {
+        panel.prepend(h('div', { class: 'fe-differs', role: 'note' },
+          h('span', { text: 'Differs from the project style: this figure has a style of its own.' }),
+          h('button', { type: 'button', class: 'fe-differs-use', text: 'Use project style', title: `Take out what departs from the project style (${PL.projectText()}); its words and legend stay`,
+            onclick: () => { change(() => { st = PL.projectOnly(st) || {}; }, true); build(); } })));
+      }
       if (openState.length === parts.length) [...panel.querySelectorAll('details')].forEach((d, i) => { d.open = openState[i]; });
       // the Data section opens when a table is in use or was just given
       if (canData && (dataOpen || (dat && !openState.length))) { const d = panel.querySelector('details.fe-data'); if (d) d.open = true; dataOpen = false; }

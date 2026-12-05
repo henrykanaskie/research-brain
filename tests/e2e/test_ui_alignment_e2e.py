@@ -61,6 +61,9 @@ ROWS = [
     ("settings", "settings tabs", ".ls-tabs"),
     # Settings, Library, Backup with a folder set: Back up now, Restore, Change folder, Turn backups off (words, one line)
     ("settings-backup", "backup actions", "#ls-backup .ls-row:has(#bk-now)"),
+    # Settings, Creations: the project style's row (Use for this project; locked: Unlock beside the lock)
+    ("settings-project", "project style row", "#ls-creations .lk-proj-row"),
+    ("settings-project-locked", "project style row, locked", "#ls-creations .lk-proj-row"),
     ("viewer", "viewer zoom", "#bar .ctl:has(#zIn)"),
     ("viewer", "viewer pages", "#bar .ctl:has(#pNextBtn)"),
 ]
@@ -312,6 +315,28 @@ def s_settings_backup(browser, server, theme):
     return page
 
 
+def s_settings_project(browser, server, theme, locked=False):
+    """Settings, Creations: the project style (static/looks.js). Locked in this page only: its saves to the library
+    are held back, so the other states keep a library with no project style."""
+    def before(page):
+        if not locked:
+            return
+        page.route("**/api/ui-state", lambda r: r.fulfill(json={"ok": True}) if r.request.method == "PUT" else r.continue_())
+        page.add_init_script("""try { localStorage.setItem('rb.projStyle', JSON.stringify({ look: 'paper', target: null, theme: 'nature', locked: true })); } catch (e) {}""")
+    page = _app(browser, server, theme, before=before)
+    page.evaluate("window.__rbSettings.open('creations')")
+    row = page.locator("#ls-creations .lk-proj-row")
+    if not page.locator("#ls-creations").count() or not row.count():
+        pytest.skip("this copy of the app has no project style")
+    expect(row.locator(".lk-proj-unlock" if locked else ".lk-proj-use")).to_be_visible()
+    row.scroll_into_view_if_needed()
+    return page
+
+
+def s_settings_project_locked(browser, server, theme):
+    return s_settings_project(browser, server, theme, locked=True)
+
+
 def s_viewer(browser, server, theme):
     if not server["paper"]:
         pytest.skip("reportlab is not installed: no PDF to open in the viewer")
@@ -322,7 +347,8 @@ def s_viewer(browser, server, theme):
 
 STATES = {"main": s_main, "chat": s_chat, "chat-research": s_chat_research, "chat-narrow": s_chat_narrow,
           "chat-waiting": s_chat_waiting, "phone": s_phone, "answer": s_answer, "note": s_note,
-          "settings": s_settings, "settings-backup": s_settings_backup, "viewer": s_viewer, "slides": s_slides, "slides-narrow": s_slides_narrow, "chart": s_chart}
+          "settings": s_settings, "settings-backup": s_settings_backup, "settings-project": s_settings_project,
+          "settings-project-locked": s_settings_project_locked, "viewer": s_viewer, "slides": s_slides, "slides-narrow": s_slides_narrow, "chart": s_chart}
 
 
 @pytest.mark.parametrize("theme", ["light", "dark"])

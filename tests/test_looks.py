@@ -102,3 +102,86 @@ def test_slides_stay_within_the_look(data):
     assert outline["look"] == "paper" and D.theme_for(outline) == "nature"
     outline, _ = slides.normalize({"title": "Pitch", "rbStyle": {"look": "minimal"}, "slides": [{"title": "A"}]})
     assert outline["look"] == "minimal"
+
+
+# ---------------------------------------------------------------- the project style, and what the AI is told
+def _lock(data, **kw):
+    """A project style in the library's state/ui.json, as static/looks.js keeps it."""
+    import json
+
+    from app import paths
+    state = paths.resolve().vault / "state"
+    state.mkdir(parents=True, exist_ok=True)
+    rec = {"look": "paper", "target": {"venue": "nature", "col": "single"}, "theme": "nature", "locked": True} | kw
+    (state / "ui.json").write_text(json.dumps({"figTarget": None, "projStyle": rec}), encoding="utf-8")
+
+
+def test_the_style_descriptions_say_what_the_app_draws(data):
+    """Every style draws its series in the one tested palette: none is described as greyscale, as a few strong
+    colours, or as using colour for one thing only."""
+    import re
+    from pathlib import Path
+
+    from app import looks
+    for k in looks.LOOKS:
+        said = looks.prompt(k) + " " + looks.LOOKS[k]["about"]
+        for wrong in ("greyscale plus", "Greyscale and one accent", "one accent colour", "few strong colours", "only to mark the one thing"):
+            assert wrong not in said, (k, wrong)
+        assert "one tested colour-blind-safe palette" in looks.prompt(k) and "a dash and a marker for each series" in looks.prompt(k)
+    assert "no chrome" in looks.prompt("minimal") and "ticks out" in looks.prompt("paper")
+    # the page shows the same names and descriptions (static/looks.js LOOKS), and names the same slide themes
+    js = (Path(__file__).parents[1] / "static" / "looks.js").read_text(encoding="utf-8")
+    for k, v in looks.LOOKS.items():
+        assert f"{k}: {{ name: '{v['name']}', about: '{v['about']}'" in js, k
+    from app import slides_design as D
+    names = {k: v["name"] for k, v in D.THEMES.items()}
+    assert looks.THEME_NAMES == names
+    listed = re.search(r"const THEMES = \{([^}]*)\}", js).group(1)
+    assert dict(re.findall(r"(\w+): '([^']+)'", listed)) == names
+
+
+def test_the_ai_is_told_the_locked_project_style(data):
+    from app import formats, looks, paths
+    paths.save_settings({"look": "expressive"})  # this device's default: not what a locked project uses
+    assert looks.project() is None and "PROJECT STYLE" not in formats.prompt("rich")
+    _lock(data)
+    assert looks.project() == {"look": "paper", "target": {"venue": "nature", "col": "single"}, "theme": "nature"}
+    assert looks.in_force() == "paper" and looks.current() == "expressive"
+    for tier in ("rich", "local", "small"):
+        p = formats.prompt(tier)
+        if not p:
+            continue
+        assert "The user's style for creations is Paper" in p and "Expressive" not in p
+        assert "PROJECT STYLE (locked by the user for everything in this library): the Paper style, figures sized for Nature, one column, slides in the Nature theme." in p
+        assert "do not choose, suggest or change a style" in p and "locked and can be changed or unlocked in Settings, Creations" in p
+        assert "topic" not in p.split("PROJECT STYLE")[1].split("The app restyles")[0]
+    # no journal, no theme
+    _lock(data, target=None, theme=None, look="minimal")
+    p = formats.prompt("rich")
+    assert "the Minimal style, no journal size, the slide theme the app picks for that style." in p
+    # unlocked, or not a style the app has: nothing is said, and the default is back
+    _lock(data, locked=False)
+    assert looks.project() is None and "PROJECT STYLE" not in formats.prompt("rich") and "Expressive" in formats.prompt("rich")
+    _lock(data, look="neon")
+    assert looks.project() is None
+    _lock(data, target={"venue": "__proto__", "col": "x"}, theme="constructor")
+    assert looks.project() == {"look": "paper", "target": None, "theme": None}
+
+
+def test_a_locked_project_style_names_the_theme_of_new_decks(data):
+    from app import paths, slides
+    from app import slides_design as D
+    talk = {"title": "Conference talk", "slides": [{"title": "Hello"}]}
+    assert D.theme_for(talk) == "conference" and slides.resolve("", talk) == ("theme", "conference")
+    _lock(data, look="presentation", theme="chalk")
+    assert D.theme_for(talk) == "chalk" and D.theme_reason(talk) == "this project"
+    assert slides.resolve("", talk) == ("theme", "chalk") and slides.resolve("@auto", talk) == ("theme", "chalk")
+    assert slides.resolve("@lab", talk) == ("theme", "lab")                    # a deck given its own look keeps it
+    own = dict(talk, look="paper")                                             # and one given its own style
+    assert D.theme_for(own) == "nature"
+    # no theme in the project style: the project's look picks, not this device's default
+    paths.save_settings({"look": "expressive"})
+    _lock(data, look="minimal", theme=None)
+    assert D.theme_for({"title": "Pitch to investors"}) == "minimal"
+    _lock(data, locked=False, theme="chalk")
+    assert D.theme_for({"title": "Pitch to investors"}) == "gradient"
