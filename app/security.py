@@ -1,7 +1,7 @@
 """Request-level defences for the local server (an ASGI middleware), plus process hardening.
 
-research_brain has no login: it trusts whoever can talk to 127.0.0.1:<port>. That makes the browser the
-main way in for an attacker, so every request passes these checks before any endpoint runs:
+research_brain listens on 127.0.0.1:<port>, which every page in your browser and every program on the computer
+can reach, so every request passes these checks before any endpoint runs:
 
 1. Host allowlist (DNS rebinding). A page on evil.example can point its DNS name at 127.0.0.1; the
    browser then treats our server as evil.example (same origin, no CORS needed). The Host header still
@@ -23,8 +23,13 @@ main way in for an attacker, so every request passes these checks before any end
    PDFs or JSON), no framing by other sites, and a Content-Security-Policy on HTML pages: scripts only
    from this app (inline scripts by hash), no plugins, no connections or images from the internet.
 
+7. The local access token (app/localauth.py). A request from this computer that passed 1 to 5 must also carry
+   the token only the owner's account can read (a header for programs, an HttpOnly SameSite=Strict cookie for
+   browsers the app opened, the extension's own key), or it gets 401; the few paths that answer without it are
+   listed there with their reasons. Requests from other devices carry a paired device's cookie instead (app/pairing.py).
+
 Clients without a browser (the iOS Shortcut, curl, the agent's MCP bridge) send no Origin and no
-Sec-Fetch-* headers, so they pass 2 and 3; they still need a valid Host and a JSON body.
+Sec-Fetch-* headers, so they pass 2 and 3; they still need a valid Host, a JSON body, and 7.
 
 harden_process() sets a private umask (new files 0600, folders 0700) and makes the vault folder 0700.
 """
@@ -246,9 +251,11 @@ class SecurityMiddleware:
         if refusal:
             if scope["type"] == "websocket":
                 return await send({"type": "websocket.close", "code": 1008})
-            if len(refusal) == 3 and refusal[2] == "html":  # an unpaired device opening a page (app/pairing.py)
-                from . import pairing
-                body = pairing.unpaired_page()
+            if len(refusal) == 3 and refusal[2] in ("html", "locked"):
+                from . import localauth, pairing
+                # an unpaired device opening a page (app/pairing.py), or a browser on this computer that research
+                # brain didn't open (app/localauth.py)
+                body = pairing.unpaired_page() if refusal[2] == "html" else localauth.locked_page()
                 headers = [(b"content-type", b"text/html; charset=utf-8"), (b"content-length", str(len(body)).encode()),
                            (b"cache-control", b"no-store"), (b"content-security-policy", csp().encode())]
                 await send({"type": "http.response.start", "status": refusal[0], "headers": headers + COMMON_HEADERS})
@@ -264,6 +271,7 @@ class SecurityMiddleware:
         limit = self.policy.limit_for(scope.get("path", ""))
         seen = 0
         started = False
+        renew = self.renewals(scope)  # cookies that last 30 days from their last use (app/localauth.py, app/pairing.py)
 
         async def counted_receive():
             nonlocal seen
@@ -285,6 +293,8 @@ class SecurityMiddleware:
                 # an SVG or XML document opened on its own runs its scripts like a page does: same policy
                 if ctype.startswith(DOCUMENT_TYPES) and b"content-security-policy" not in names:
                     headers.append((b"content-security-policy", csp().encode()))
+                if renew and b"set-cookie" not in names:
+                    headers += [(b"set-cookie", c.encode("latin-1")) for c in renew]
                 msg = {**msg, "headers": headers}
             await send(msg)
 
@@ -296,8 +306,23 @@ class SecurityMiddleware:
                 await send({"type": "http.response.start", "status": status, "headers": headers + COMMON_HEADERS})
                 await send({"type": "http.response.body", "body": body})
 
+    def renewals(self, scope) -> list[str]:
+        """Set-Cookie values that push a credential's 30 days on from this use: the local browser's cookie when it
+        loads the app's page, a paired phone's about once an hour (app/pairing.py decides)."""
+        try:
+            if scope.get("rb_auth") == "cookie" and scope.get("path") == "/" and scope.get("method") == "GET":
+                from . import localauth
+                return [localauth.set_cookie_header((scope.get("server") or (None, None))[1])]
+            if scope.get("rb_device_cookie"):
+                from . import pairing
+                c = pairing.renewal(scope["rb_device_cookie"])
+                return [c] if c else []
+        except Exception:  # never fail a request over a renewal
+            pass
+        return []
+
     def check(self, scope) -> tuple | None:
-        """(status, reason[, "html"|"json"]) to refuse the request, or None."""
+        """(status, reason[, "html"|"locked"|"json"]) to refuse the request, or None."""
         headers = {}
         for k, v in scope.get("headers") or []:
             headers.setdefault(k.decode("latin-1").lower(), v.decode("latin-1"))
@@ -312,9 +337,13 @@ class SecurityMiddleware:
         path = scope.get("path", "")
         # Device pairing (app/pairing.py): anything that isn't this computer needs a paired device's token.
         from . import pairing
-        if not pairing.is_local(scope, headers):
+        local = pairing.is_local(scope, headers)
+        if not local:
             if not pairing.UNPAIRED_OK.match(path):
-                if pairing.device_for(headers) is None:
+                device = pairing.device_for(headers)
+                if device is not None and pairing.cookie_token(headers) and pairing.secure_scope(scope, headers):
+                    scope["rb_device_cookie"] = (device["id"], pairing.cookie_token(headers))  # renewed while in use
+                if device is None:
                     page = (method in ("GET", "HEAD") and not path.startswith(("/api/", "/pdf/", "/attachments/"))
                             and headers.get("sec-fetch-dest", "document") in ("document", ""))
                     return (401, "Pair this device from your computer: Library settings, Phones and tablets.",
@@ -352,6 +381,11 @@ class SecurityMiddleware:
                 limit = self.policy.limit_for(path)
                 if clen.strip().isdigit() and int(clen) > limit:
                     return 413, f"Request body is larger than {limit // MB} MB"
+        # The local access token (app/localauth.py): a request from this computer that passed everything above must
+        # also prove it comes from the owner's own programs or browser. Other devices proved themselves by pairing.
+        if local:
+            from . import localauth
+            return localauth.check(scope, headers, method, path)
         return None
 
 

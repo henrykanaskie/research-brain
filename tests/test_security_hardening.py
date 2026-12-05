@@ -28,7 +28,7 @@ def devices(tmp_path, monkeypatch):
                          RB_ALLOWED_HOSTS=NAME)
     from fastapi.testclient import TestClient
     laptop = TestClient(server.app)
-    phone = TestClient(server.app, base_url=f"http://{NAME}", client=PHONE)
+    phone = TestClient(server.app, base_url=f"https://{NAME}", client=PHONE)
     code = laptop.post("/api/pair/start").json()["code"]
     assert phone.post("/api/pair/claim", json={"code": code, "name": "phone"}).status_code == 201
     yield laptop, phone, server

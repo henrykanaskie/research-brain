@@ -1,0 +1,410 @@
+"""The local access token (app/localauth.py, enforced in app/security.py): every request from this computer needs
+it, apart from a short list of public paths, each with a reason.
+
+The clients in these tests get the token the way real ones do: `owner` reads the token file (tests/conftest.py makes
+the in-process client do what the command line does), a browser trades a launcher ticket for the cookie at /enter,
+the extension trades a one-time code for its own key. `stranger` is any other program on the computer: no token.
+"""
+from __future__ import annotations
+
+import os
+import re
+import stat
+import subprocess
+import sys
+import time
+from pathlib import Path
+from urllib.parse import parse_qs, urlsplit
+
+import pytest
+
+from rb_app import load_server, purge_app
+
+ROOT = Path(__file__).resolve().parents[1]
+EXT_ORIGIN = "chrome-extension://jjgkmeojpgkgonllpcgmoldlmbckaaia"
+PHONE = ("100.101.102.7", 51000)
+NAME = "my-mac.tail1234.ts.net"
+
+# The whole list of what answers without the token. A new entry in localauth.PUBLIC must be added here too, with
+# its reason there: that is the point of this list.
+EXPECTED_PUBLIC = {
+    ("/static", "GET"), ("/static", "HEAD"),
+    ("/enter", "GET"),
+    ("/api/local/unlock", "POST"),
+    ("/api/extension/connect", "POST"),
+    ("/api/status", "GET"),
+    ("/api/heartbeat", "GET"),
+    ("/api/agent/tools/{name}", "POST"),
+    ("/pageframe", "GET"),
+    ("/manifest.webmanifest", "GET"),
+    ("/api/pyodide/files/{name}", "GET"), ("/api/pyodide/files/{name}", "HEAD"),  # app/security.py's own rule
+}
+
+
+@pytest.fixture()
+def env(tmp_path, monkeypatch):
+    server = load_server(monkeypatch, tmp_path, RB_DATA_DIR=tmp_path / "data", RB_MEMORY_WATCH="0", RB_WATCH="0",
+                         RB_ALLOWED_HOSTS=NAME)
+    from fastapi.testclient import TestClient
+    owner = TestClient(server.app)
+    stranger = TestClient(server.app)
+    stranger.rb_no_token = True
+    from app import localauth
+    yield owner, stranger, server, localauth
+    purge_app()
+
+
+def routes(app):
+    """Every route of the app, included routers too: (path, methods, kind)."""
+    def walk(rs, prefix=""):
+        for r in rs:
+            inner = getattr(r, "original_router", None)
+            if inner is not None:
+                yield from walk(inner.routes, prefix + (getattr(getattr(r, "include_context", None), "prefix", "") or ""))
+            elif hasattr(r, "path"):
+                yield prefix + r.path, sorted(getattr(r, "methods", None) or ["GET", "HEAD"]), type(r).__name__
+    return list(walk(app.routes))
+
+
+def _concrete(path: str) -> str:
+    return re.sub(r"\{[^}]+\}", "x", path) + ("/app.js" if path == "/static" else "")
+
+
+def _scope(path, method, headers=(), kind="http", server=("testserver", 80)):
+    return {"type": kind, "method": method, "path": path, "client": ("testclient", 50000), "server": server,
+            "scheme": "http", "headers": [(b"host", b"testserver"), *[(k.lower().encode(), v.encode()) for k, v in headers]]}
+
+
+# ---------------------------------------------------------------- every route
+def test_every_route_needs_the_token_except_the_listed_public_ones(env):
+    """Walks the app's whole route table. Without the token every route answers 401, by HTTP and at the middleware,
+    for each of its methods and as a WebSocket; with the token header, or the browser's cookie, the middleware
+    lets it through. The only exceptions are the public paths, and that list is exactly the expected one."""
+    owner, stranger, server, localauth = env
+    from app.security import SecurityMiddleware
+    mw = SecurityMiddleware(server.app)
+    table = routes(server.app)
+    assert len(table) > 250 and any(p == "/api/vault/export" for p, _, _ in table), "the route walk lost routes"
+    assert len(localauth.PUBLIC) == 9 and all(len(why) > 30 for _, _, why in localauth.PUBLIC)
+    tok = ("x-rb-token", localauth.token())
+    cookie = ("cookie", f"{localauth.cookie_name(80)}={localauth.cookie_value()}")
+    public, checked = set(), 0
+    for path, methods, _kind in table:
+        url = _concrete(path)
+        for method in methods:
+            bare = mw.check(_scope(url, method))
+            if bare is None:
+                public.add((path, method))
+                continue
+            checked += 1
+            assert bare[0] == 401, (method, path, bare)
+            assert stranger.request(method, url).status_code == 401, (method, path)
+            assert mw.check(_scope(url, method, [tok])) is None, (method, path)
+            assert mw.check(_scope(url, method, [cookie])) is None, (method, path)
+            assert mw.check(_scope(url, method, [("x-rb-token", "wrong")]))[0] == 401
+            assert mw.check(_scope(url, method, kind="websocket"))[0] == 401, (method, path)
+    assert public == EXPECTED_PUBLIC, public ^ EXPECTED_PUBLIC
+    assert checked > 300
+    # and with the token the app really answers
+    assert owner.get("/api/library").status_code == 200
+    assert owner.get("/").status_code == 200
+    assert stranger.get("/api/library", headers={"X-RB-Token": localauth.token()}).status_code == 200
+
+
+def test_library_content_is_refused_without_the_token(env):
+    """Notes, search, the event stream, PDFs, attachments and the page itself: 401 for a stranger, JSON for the API
+    and a short page saying how to open the app for a browser; what that page needs stays reachable."""
+    owner, stranger, server, localauth = env
+    owner.post("/api/notes", json={"type": "note", "title": "Secret plan", "body": "the body"})
+    for path in ("/api/notes", "/api/search?q=secret", "/api/graph", "/api/events", "/pdf/x", "/attachments/a.png",
+                 "/viewer/x", "/api/vault/export", "/api/settings", "/api/backup", "/sw.js", "/pair"):
+        r = stranger.get(path)
+        assert r.status_code == 401, path
+        assert "Secret plan" not in r.text
+    r = stranger.get("/api/notes")
+    assert r.headers["content-type"].startswith("application/json") and "research-brain link" in r.json()["detail"]
+    page = stranger.get("/")
+    assert page.status_code == 401 and page.headers["content-type"].startswith("text/html")
+    assert "Open research brain from its own window" in page.text and "/static/locked.js" in page.text
+    assert "content-security-policy" in page.headers and page.headers["cache-control"] == "no-store"
+    for asset in ("/static/locked.js", "/static/brain.svg", "/static/vendor/fonts/fonts.css", "/static/icons/favicon-32.png"):
+        assert stranger.get(asset).status_code == 200, asset
+    # writes too
+    assert stranger.post("/api/notes", json={"type": "note", "title": "x"}).status_code == 401
+    assert stranger.put("/api/backup", json={"folder": "/tmp/x"}).status_code == 401
+    assert stranger.post("/api/quit", json={}).status_code == 401
+    # the earlier checks still answer first, for their own reasons
+    assert stranger.get("/api/notes", headers={"Host": "evil.example"}).status_code == 421
+    assert owner.post("/api/notes", content="a=b", headers={"Content-Type": "text/plain"}).status_code == 415
+
+
+def test_status_says_only_that_it_runs_without_the_token(env):
+    owner, stranger, server, localauth = env
+    assert stranger.get("/api/status").json() == {"running": True}
+    full = owner.get("/api/status").json()
+    assert "vault" in full and "notes" in full
+    assert stranger.get("/api/heartbeat").json().keys() == {"ok", "idle_exit"}
+
+
+# ---------------------------------------------------------------- the token itself
+def test_token_file_is_private_made_once_and_shared_between_processes(tmp_path, monkeypatch):
+    """The token is made on first use in the data folder, readable by the owner alone, the same on every later
+    read; a file left open to others is closed again; two processes asking at once agree on one token."""
+    monkeypatch.setenv("RB_DATA_DIR", str(tmp_path / "data"))
+    purge_app()
+    from app import localauth
+    p = localauth.token_path()
+    assert p == tmp_path / "data" / "local-token" and not p.exists()
+    tok = localauth.token()
+    assert re.fullmatch(r"[A-Za-z0-9_-]{43}", tok) and p.read_text().strip() == tok
+    if os.name == "posix":
+        assert stat.S_IMODE(p.stat().st_mode) == 0o600
+        p.chmod(0o644)
+        localauth._cache.clear()
+        assert localauth.token() == tok and stat.S_IMODE(p.stat().st_mode) == 0o600
+    localauth._cache.clear()
+    assert localauth.token() == tok
+    assert [f.name for f in p.parent.iterdir()] == ["local-token"]  # no temporary file left behind
+    # a damaged file is replaced, not trusted
+    p.write_text("short")
+    localauth._cache.clear()
+    assert localauth.token() != "short" and len(localauth.token()) == 43
+    # a race: several processes with a fresh data folder
+    fresh = tmp_path / "race"
+    code = "from app import localauth; print(localauth.token())"
+    procs = [subprocess.Popen([sys.executable, "-c", code], cwd=str(ROOT), stdout=subprocess.PIPE, text=True,
+                              env={**os.environ, "RB_DATA_DIR": str(fresh)}) for _ in range(6)]
+    got = {pr.communicate(timeout=60)[0].strip() for pr in procs}
+    assert len(got) == 1 and got == {(fresh / "local-token").read_text().strip()}
+    purge_app()
+
+
+def test_secrets_are_compared_in_constant_time(env, monkeypatch):
+    """The header, the cookie and a ticket's signature all go through hmac.compare_digest, never ==."""
+    owner, stranger, server, localauth = env
+    seen = []
+    real = localauth.hmac.compare_digest
+
+    def spy(a, b):
+        seen.append((a, b))
+        return real(a, b)
+    monkeypatch.setattr(localauth.hmac, "compare_digest", spy)
+    tok = localauth.token()
+    assert stranger.get("/api/library", headers={"X-RB-Token": "nope"}).status_code == 401
+    assert (b"nope", tok.encode()) in seen
+    seen.clear()
+    name = localauth.cookie_name(80)
+    assert stranger.get("/api/library", headers={"Cookie": f"{name}=nope"}).status_code == 401
+    assert (b"nope", localauth.cookie_value().encode()) in seen
+    seen.clear()
+    assert not localauth.redeem(f"{int(time.time()) + 30}.abc.deadbeef")
+    assert seen and seen[0][0] == b"deadbeef"
+    src = (ROOT / "app" / "localauth.py").read_text(encoding="utf-8")
+    assert "== token()" not in src and "== cookie_value()" not in src
+
+
+# ---------------------------------------------------------------- a browser: the launcher's ticket, then the cookie
+def test_a_browser_gets_in_through_the_launchers_ticket(env):
+    """/enter trades a launcher ticket for the cookie (HttpOnly, SameSite=Strict, 30 days) and sends the browser to
+    the page; the ticket works once, not when expired or forged; `next` never leaves the app; the cookie then opens
+    the API with no header, and is renewed when the app's page loads."""
+    owner, stranger, server, localauth = env
+    url = localauth.entry_url("http://testserver", "/?app=1")
+    u = urlsplit(url)
+    assert u.path == "/enter" and parse_qs(u.query)["next"] == ["/?app=1"]
+    r = stranger.get(u.path + "?" + u.query, follow_redirects=False)
+    assert r.status_code == 303 and r.headers["location"] == "/?app=1"
+    cookie = r.headers["set-cookie"]
+    name = localauth.cookie_name(80)
+    assert cookie.startswith(f"{name}=") and "HttpOnly" in cookie and "SameSite=Strict" in cookie
+    assert "Max-Age=2592000" in cookie and "Path=/" in cookie
+    assert localauth.token() not in cookie  # the cookie holds a value derived from the token, not the token
+    value = cookie.split(";")[0].split("=", 1)[1]
+    stranger.cookies.clear()
+    hdr = {"Cookie": f"{name}={value}"}
+    assert stranger.get("/api/library", headers=hdr).status_code == 200
+    page = stranger.get("/", headers=hdr)
+    assert page.status_code == 200 and "Max-Age=2592000" in page.headers["set-cookie"]  # 30 days from this use
+    assert "set-cookie" not in stranger.get("/api/library", headers=hdr).headers
+    # the same ticket again: refused (a short page), unless the browser is already signed in
+    stranger.cookies.clear()
+    again = stranger.get(u.path + "?" + u.query, follow_redirects=False)
+    assert again.status_code == 401 and "Open research brain from its own window" in again.text
+    assert stranger.get(u.path + "?" + u.query, headers=hdr, follow_redirects=False).status_code == 303
+    stranger.cookies.clear()
+    # forged, expired, malformed
+    exp = int(time.time()) + 60
+    for bad in (f"{exp}.abc.{'0' * 64}", f"{int(time.time()) - 5}.abc.{localauth._sign(localauth.token(), int(time.time()) - 5, 'abc')}",
+                f"{exp + 10_000}.abc.{localauth._sign(localauth.token(), exp + 10_000, 'abc')}", "", "x.y", "a.b.c"):
+        assert stranger.get("/enter", params={"t": bad}, follow_redirects=False).status_code == 401, bad
+    # next stays inside the app
+    for nxt, want in (("//evil.example/x", "/"), ("https://evil.example", "/"), ("/\\evil", "/"), ("/viewer/abc?x=1", "/viewer/abc?x=1")):
+        r = stranger.get("/enter", params={"t": localauth.make_ticket(), "next": nxt}, follow_redirects=False)
+        stranger.cookies.clear()
+        assert r.status_code == 303 and r.headers["location"] == want, nxt
+    # a cookie from another research brain (another token) is no use
+    other = localauth.cookie_value("another-token-another-token-another-token-xx")
+    assert stranger.get("/api/library", headers={"Cookie": f"{name}={other}"}).status_code == 401
+    # the window's own links to the app go through /enter; other addresses are left alone
+    assert localauth.browser_url("http://127.0.0.1:8765/viewer/n1?page=2", "http://127.0.0.1:8765").startswith("http://127.0.0.1:8765/enter?t=")
+    assert localauth.browser_url("https://example.org/paper", "http://127.0.0.1:8765") == "https://example.org/paper"
+    assert localauth.browser_url("http://127.0.0.1:87650/x", "http://127.0.0.1:8765") == "http://127.0.0.1:87650/x"
+
+
+def test_the_locked_pages_button_opens_the_owners_browser_and_tells_the_caller_nothing(env, monkeypatch):
+    """POST /api/local/unlock makes the server open research brain in the browser of the account it runs as, through
+    a one-time address; the answer holds nothing; it lands on pages only; it can't be hammered."""
+    owner, stranger, server, localauth = env
+    import webbrowser
+    opened = []
+    monkeypatch.setattr(webbrowser, "open", lambda url: opened.append(url) or True)
+    r = stranger.post("/api/local/unlock", json={"next": "/viewer/n1"})
+    assert r.status_code == 200 and r.json() == {"ok": True} and len(opened) == 1
+    assert localauth.token() not in r.text
+    u = urlsplit(opened[0])
+    assert u.netloc == "testserver" and u.path == "/enter" and parse_qs(u.query)["next"] == ["/viewer/n1"]
+    assert stranger.get(u.path + "?" + u.query, follow_redirects=False).status_code == 303
+    assert stranger.post("/api/local/unlock", json={}).status_code == 429  # a moment ago
+    localauth._unlocks.clear()
+    stranger.post("/api/local/unlock", json={"next": "/api/vault/export"})
+    assert parse_qs(urlsplit(opened[-1]).query)["next"] == ["/"]  # never an API address
+    localauth._unlocks[:] = [time.monotonic() - 100] * localauth.UNLOCK_MAX
+    assert stranger.post("/api/local/unlock", json={}).status_code == 429  # and only a few times in ten minutes
+    # another website can't press it: the Origin check comes first
+    localauth._unlocks.clear()
+    real = TestClientReal(server.app)
+    assert real.post("/api/local/unlock", json={}, headers={"Origin": "https://evil.example"}).status_code == 403
+
+
+def TestClientReal(app):
+    """A client the server sees as a real socket on this computer (not the in-process test client), so the Origin
+    and fetch-metadata rules apply as they do to a browser."""
+    from fastapi.testclient import TestClient
+    c = TestClient(app, base_url="http://127.0.0.1:8765", client=("127.0.0.1", 50123))
+    c.rb_no_token = True
+    return c
+
+
+def test_other_websites_stay_out_even_with_a_signed_in_browser(env):
+    """A request another site makes carries no cookie (SameSite=Strict), and even with one it is refused by the
+    Origin and fetch-metadata checks; a rebinding page uses another Host name."""
+    owner, stranger, server, localauth = env
+    c = TestClientReal(server.app)
+    cookie = {"Cookie": f"{localauth.cookie_name(8765)}={localauth.cookie_value()}"}
+    assert c.get("/api/library", headers=cookie).status_code == 200
+    assert c.get("/api/library", headers={**cookie, "Origin": "https://evil.example"}).status_code == 403
+    assert c.get("/api/library", headers={**cookie, "Sec-Fetch-Site": "cross-site", "Sec-Fetch-Mode": "no-cors"}).status_code == 403
+    assert c.get("/api/library", headers={**cookie, "Host": "rebound.evil.example:8765"}).status_code == 421
+    assert c.get("/api/library").status_code == 401
+
+
+# ---------------------------------------------------------------- phones, the extension, the command line
+def test_a_paired_phone_needs_no_local_token_and_the_token_is_no_use_from_elsewhere(env):
+    owner, stranger, server, localauth = env
+    from fastapi.testclient import TestClient
+    phone = TestClient(server.app, base_url=f"https://{NAME}", client=PHONE)
+    assert phone.get("/api/graph").status_code == 401
+    # the local token doesn't open the app from another device: that takes pairing
+    assert phone.get("/api/graph", headers={"X-RB-Token": localauth.token()}).status_code == 401
+    assert phone.get("/enter", params={"t": localauth.make_ticket()}, follow_redirects=False).status_code == 401
+    code = owner.post("/api/pair/start").json()["code"]
+    assert phone.post("/api/pair/claim", json={"code": code, "name": "Phone"}).status_code == 201
+    assert phone.get("/api/graph").status_code == 200           # its pairing cookie is its credential
+    assert "vault" in phone.get("/api/status").json()
+    assert phone.get("/api/vault/export").status_code == 403    # and it is still a phone
+
+
+def test_the_extension_trades_a_code_for_its_own_key(env):
+    """The extension's origin alone no longer opens the API. It trades a one-time code from Library settings for a
+    key, listed with the paired devices; with it the API answers what a paired device may ask, it can get a
+    one-time address to open a page in a tab, and revoking it locks it out."""
+    owner, stranger, server, localauth = env
+    ext = {"Origin": EXT_ORIGIN}
+    assert stranger.get("/api/search?q=x", headers=ext).status_code == 401
+    code = owner.post("/api/pair/start").json()["code"]
+    # only the extension's origin may trade a code; a refused try doesn't use the code up
+    assert stranger.post("/api/extension/connect", json={"code": code}).status_code == 403
+    assert stranger.post("/api/extension/connect", json={"code": code}, headers={"Origin": "http://testserver"}).status_code == 403
+    assert stranger.post("/api/extension/connect", json={"code": "wrong"}, headers=ext).status_code == 400
+    r = stranger.post("/api/extension/connect", json={"code": code}, headers=ext)
+    assert r.status_code == 201 and r.headers["cache-control"] == "no-store"
+    key = r.json()["token"]
+    assert len(key) > 40 and key != localauth.token()
+    assert stranger.post("/api/extension/connect", json={"code": code}, headers=ext).status_code == 400  # once
+    auth = {**ext, "Authorization": f"Bearer {key}"}
+    assert stranger.get("/api/search?q=x", headers=auth).status_code == 200
+    assert "vault" in stranger.get("/api/status", headers=auth).json()
+    assert stranger.post("/api/clip", json={"url": "https://example.org/a", "title": "A", "quote": "q"}, headers=auth).status_code in (200, 201)
+    assert stranger.post("/api/pair/start", headers=auth).status_code == 403       # not the computer's own things
+    assert stranger.get("/api/vault/export", headers=auth).status_code == 403
+    devs = owner.get("/api/devices").json()["devices"]
+    assert [(d["name"], d["kind"]) for d in devs] == [("Browser extension", "extension")]
+    import json as _json
+    from app import paths
+    assert key not in _json.dumps(paths.load_settings())  # only its hash is kept
+    # a page for a tab: a one-time address, for the app's pages only
+    r = stranger.post("/api/extension/open", json={"next": "/viewer/n1"}, headers=auth)
+    assert r.status_code == 200
+    u = urlsplit(r.json()["url"])
+    assert u.path == "/enter" and parse_qs(u.query)["next"] == ["/viewer/n1"]
+    assert stranger.get(u.path + "?" + u.query, follow_redirects=False).status_code == 303
+    stranger.cookies.clear()
+    r = stranger.post("/api/extension/open", json={"next": "/api/vault/export"}, headers=auth)
+    assert parse_qs(urlsplit(r.json()["url"]).query)["next"] == ["/"]
+    assert stranger.post("/api/extension/open", json={}, headers=ext).status_code == 401
+    # a phone's key, used on this computer, can't make such an address
+    tok = owner.post("/api/devices/token", json={"name": "Shortcut"}).json()["token"]
+    assert stranger.post("/api/extension/open", json={}, headers={"Authorization": f"Bearer {tok}"}).status_code == 403
+    # revoked: locked out at once
+    ext_id = next(d["id"] for d in owner.get("/api/devices").json()["devices"] if d["kind"] == "extension")
+    assert owner.delete(f"/api/devices/{ext_id}").status_code == 200
+    assert stranger.get("/api/search?q=x", headers=auth).status_code == 401
+
+
+def test_the_command_line_prints_a_one_time_address(tmp_path, monkeypatch, capsys):
+    monkeypatch.setenv("RB_DATA_DIR", str(tmp_path / "data"))
+    purge_app()
+    from app import cli, localauth
+    assert cli.main(["link", "--port", "8799", "--path", "/viewer/n1"]) == 0
+    out = capsys.readouterr().out.strip()
+    u = urlsplit(out)
+    assert (u.scheme, u.netloc, u.path) == ("http", "127.0.0.1:8799", "/enter")
+    assert parse_qs(u.query)["next"] == ["/viewer/n1"] and localauth.redeem(parse_qs(u.query)["t"][0])
+    assert localauth.token() not in out
+    purge_app()
+
+
+def test_the_launcher_and_scripts_send_the_token(tmp_path, monkeypatch):
+    """What the app's own programs send: the Mac window's quit, a dropped cloud PDF's upload, the Dock applet's quit
+    and the Windows installer's all carry the token from the file."""
+    monkeypatch.setenv("RB_DATA_DIR", str(tmp_path / "data"))
+    purge_app()
+    from app import cloudfetch, launcher, localauth, macwindow
+    sent = []
+
+    class Resp:
+        status = 200
+
+        def read(self):
+            return b"{}"
+
+        def close(self):
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+    monkeypatch.setattr(macwindow.urllib.request, "urlopen", lambda req, timeout=0: sent.append(req) or Resp())
+    macwindow._quit_server("http://127.0.0.1:8799")
+    cloudfetch.import_pdf("http://127.0.0.1:8799", "a.pdf", b"%PDF-1.4")
+    assert [r.full_url for r in sent] == ["http://127.0.0.1:8799/api/quit", "http://127.0.0.1:8799/api/import/pdf"]
+    assert all(r.get_header("X-rb-token") == localauth.token() for r in sent)
+    src = launcher._mac_applet_source("/usr/local/bin/research-brain", 8799)
+    assert "X-RB-Token: $(cat " in src and str(tmp_path / "data" / "local-token") in src
+    ps1 = (ROOT / "install.ps1").read_text(encoding="utf-8")
+    assert '"local-token"' in ps1 and '$Hdr["X-RB-Token"] = $Tok' in ps1 and "-Headers $Hdr" in ps1
+    run_sh = (ROOT / "run.sh").read_text(encoding="utf-8")
+    assert run_sh.count("-m app.cli link") == 2 and 'open "http://' not in run_sh
+    purge_app()

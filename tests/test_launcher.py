@@ -73,7 +73,12 @@ def test_open_reuses_a_running_server_or_starts_one_that_quits_when_closed(monke
     monkeypatch.setattr(launcher, "open_window", lambda url: opened.append(url) or "app")
     monkeypatch.setattr(launcher.subprocess, "Popen", lambda *a, **k: started.append(a))
     assert launcher.cmd_open(types.SimpleNamespace(port=8799, profile="")) == 0
-    assert opened == ["http://127.0.0.1:8799/?app=1"] and started == []
+    # the window is opened through /enter, which signs the browser in and lands on the app (app/localauth.py)
+    from urllib.parse import parse_qs, urlsplit
+    assert len(opened) == 1 and started == []
+    u = urlsplit(opened[0])
+    assert (u.scheme, u.netloc, u.path) == ("http", "127.0.0.1:8799", "/enter")
+    assert parse_qs(u.query)["next"] == ["/?app=1"] and parse_qs(u.query)["t"][0].count(".") == 2
 
     # nothing running: a server is started
     monkeypatch.setenv("RB_DATA_DIR", str(tmp_path))

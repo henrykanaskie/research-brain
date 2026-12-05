@@ -24,7 +24,7 @@ import time
 import urllib.request
 import webbrowser
 
-from . import __version__, paths, serverwatch
+from . import __version__, localauth, paths, serverwatch
 
 APP_NAME = "research brain"
 MIC_REASON = ("research brain listens in voice mode, so you can talk with the AI hands-free. What you say is "
@@ -66,7 +66,7 @@ def _quit_server(url: str, window_closed: bool = False) -> None:
     try:
         body = json.dumps({"window_closed": True} if window_closed else {}).encode()
         req = urllib.request.Request(url + "/api/quit", data=body, method="POST",
-                                     headers={"Content-Type": "application/json"})
+                                     headers=localauth.headers({"Content-Type": "application/json"}))
         urllib.request.urlopen(req, timeout=0.5).close()
     except OSError:
         pass
@@ -128,6 +128,7 @@ class _Header:
         self.unsaved = False      # the page has edits not yet on disk (static/app.js tellWindow)
         self.may_close = False    # the page said close (after its own "Save before closing?" dialog)
         self.win = None
+        self.base = ""            # this research brain's address: links to it are signed in on their way to your browser
         self.cloud = None         # downloads dropped OneDrive links (app/cloudfetch.py)
 
 
@@ -231,7 +232,8 @@ def _on_message(header: _Header, body: str) -> None:
             pass
     url = str(msg.get("open") or "")
     if url.startswith(("http://", "https://")):  # window.open() and new-tab links: in your default browser
-        webbrowser.open(url)
+        # a page of research brain itself (the PDF viewer) goes through /enter, which signs that browser in
+        webbrowser.open(localauth.browser_url(url, header.base) if header.base else url)
     if "attention" in msg:  # a Find papers search finished (static/finder.js): call you back to the app
         _attention(str(msg.get("badge") or "")[:4])
     if msg.get("log"):  # voice mode's diagnostics (static/voice.js): into app.log
@@ -423,6 +425,7 @@ def run(url: str, start) -> int:
     closed = threading.Event()
     win.events.closed += closed.set
     header.win = win
+    header.base = url
     from . import cloudfetch
     header.cloud = cloudfetch.Fetcher(url, lambda m: win.evaluate_js(
         f"window.__rbCloud && window.__rbCloud({json.dumps(m)})"))
@@ -465,7 +468,7 @@ def run(url: str, start) -> int:
             log = paths.user_data_dir() / "app.log"
             win.load_html(LOADING.replace("is starting{more}", f"didn't start.<br><br>What it said is at the end of {log}"))
             return
-        win.load_url(url + f"/?app=mac&v={__version__}")
+        win.load_url(localauth.entry_url(url, f"/?app=mac&v={__version__}"))  # signs the window in
         state["loaded"] = True
         state["ours"] = bool((_status(url, "/api/heartbeat") or {}).get("idle_exit"))
         misses, updated = 0, 0.0
@@ -481,7 +484,7 @@ def run(url: str, start) -> int:
                     continue
                 updated = 0.0
                 if got == "reload" and not closed.is_set():
-                    win.load_url(url + f"/?app=mac&v={__version__}")
+                    win.load_url(localauth.entry_url(url, f"/?app=mac&v={__version__}"))  # signs the window in
                     state["ours"] = bool((_status(url, "/api/heartbeat") or {}).get("idle_exit"))
                 continue
             if updated and time.monotonic() - updated < 60:  # the installer starts the new version itself
@@ -501,7 +504,7 @@ def run(url: str, start) -> int:
                 win.destroy()
                 return
             if not closed.is_set():
-                win.load_url(url + f"/?app=mac&v={__version__}")
+                win.load_url(localauth.entry_url(url, f"/?app=mac&v={__version__}"))  # signs the window in
                 state["ours"] = bool((_status(url, "/api/heartbeat") or {}).get("idle_exit"))
 
     storage = paths.user_data_dir() / "window"

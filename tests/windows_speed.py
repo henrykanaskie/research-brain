@@ -155,7 +155,7 @@ def main() -> int:
         from playwright.sync_api import sync_playwright
         with sync_playwright() as pw:
             b = pw.chromium.launch(channel="msedge")
-            pg = b.new_page(viewport={"width": 1400, "height": 860}, bypass_csp=True)
+            pg = b.new_page(viewport={"width": 1400, "height": 860}, bypass_csp=True, extra_http_headers=W.token_headers())
             pg.add_init_script("localStorage.setItem('rb.tour.done','true')")
             t = time.perf_counter()
             pg.goto(W.BASE)

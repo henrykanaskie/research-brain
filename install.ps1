@@ -92,7 +92,12 @@ function Find-Python {
 $Port = if ($env:RB_PORT) { $env:RB_PORT } else { "8765" }
 $WasRunning = $false
 try {
-  Invoke-WebRequest -UseBasicParsing -Method Post -Uri "http://127.0.0.1:$Port/api/quit" -ContentType "application/json" -Body "{}" -TimeoutSec 3 | Out-Null
+  # research brain answers only requests that carry its access token (the file local-token in its data folder)
+  $DataDir = if ($env:RB_DATA_DIR) { $env:RB_DATA_DIR } else { Join-Path $env:APPDATA "research_brain" }
+  $Tok = ""
+  try { $Tok = (Get-Content -Raw -ErrorAction Stop (Join-Path $DataDir "local-token")).Trim() } catch { }
+  $Hdr = @{}; if ($Tok) { $Hdr["X-RB-Token"] = $Tok }
+  Invoke-WebRequest -UseBasicParsing -Method Post -Uri "http://127.0.0.1:$Port/api/quit" -Headers $Hdr -ContentType "application/json" -Body "{}" -TimeoutSec 3 | Out-Null
   $WasRunning = $true
   Write-Host "-> Closing the research brain that's running, to update it"
 } catch { }

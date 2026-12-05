@@ -52,7 +52,8 @@ fi
 
 if lsof -nP -iTCP:"$PORT" -sTCP:LISTEN >/dev/null 2>&1; then
   echo "Port $PORT is already in use — research_brain may already be running: http://127.0.0.1:$PORT"
-  [ -n "$NO_OPEN" ] || open "http://127.0.0.1:$PORT" 2>/dev/null || true
+  # `link` prints a one-time address that signs the browser in (app/localauth.py)
+  [ -n "$NO_OPEN" ] || open "$("$VENV/bin/python" -m app.cli link --host 127.0.0.1 --port "$PORT")" 2>/dev/null || true
   exit 0
 fi
 
@@ -64,7 +65,8 @@ case "$HOST" in 0.0.0.0|::|"") LOCAL="127.0.0.1" ;; *) LOCAL="$HOST" ;; esac
 if [ -z "$NO_OPEN" ]; then
   ( for _ in $(seq 1 60); do
       if curl -s "http://$LOCAL:$PORT/api/status" >/dev/null 2>&1; then
-        open "http://$LOCAL:$PORT" 2>/dev/null || xdg-open "http://$LOCAL:$PORT" 2>/dev/null || true
+        URL="$("$VENV/bin/python" -m app.cli link --host "$LOCAL" --port "$PORT")"
+        open "$URL" 2>/dev/null || xdg-open "$URL" 2>/dev/null || true
         break
       fi
       sleep 0.5

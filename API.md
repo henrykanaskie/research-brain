@@ -57,6 +57,15 @@ Every request first passes the checks in app/security.py (SECURITY.md has the re
 
 ## Endpoints
 
+Every request from this computer carries the local access token (app/localauth.py; SECURITY.md): the header
+`X-RB-Token: <contents of local-token in the data folder>` from a program, or the cookie a browser gets at
+`GET /enter?t=<ticket>&next=<path>` (the address `research-brain link` prints). Without it: `401`. Public:
+`/static/*`, `/manifest.webmanifest`, `/enter`, `POST /api/local/unlock {next}` (the server opens the app in the
+owner's browser), `POST /api/extension/connect {code}` → `201 {device, token}` (the browser extension, from its
+own origin, trades a one-time code from `POST /api/pair/start` for its key, sent as `Authorization: Bearer`),
+`GET /api/heartbeat`, and `GET /api/status`, which answers only `{"running": true}` without the token.
+`POST /api/extension/open {next}` → `{url}`: a one-time `/enter` address for a tab (the extension's key only).
+
 - `GET /api/status` → `{"claude": {"available": bool, "path": str|null, "detail": str},
    "embedder": "sentence-transformers:<model>" | "tfidf", "notes": int, "vault": str}`
 
@@ -1033,11 +1042,11 @@ Any request that isn't from this computer needs a paired device's token (cookie 
 | Method | Path | Who | What |
 | --- | --- | --- | --- |
 | GET | `/api/device` | any | `{local, device: {id, name} \| null}`: this computer, or which paired device is asking |
-| POST | `/api/pair/start` | computer | `{code, expires_in, urls: [{url, label, pair_url}]}`: a one-time code (10 min) and the addresses a phone can open |
+| POST | `/api/pair/start` | computer | `{code, expires_in, urls: [{url, label, pair_url, secure}]}`: a one-time code (10 min) and the addresses a phone can open (`secure: false` for plain http, where pairing is refused) |
 | DELETE | `/api/pair/codes` | computer | cancel unused codes |
-| POST | `/api/pair/claim` | unpaired device | `{code, name}` → `201 {device}` and the `rb_device` cookie; `400`/`410` bad or used code, `429` too many tries |
+| POST | `/api/pair/claim` | unpaired device | `{code, name}` → `201 {device}` and the `rb_device` cookie (HttpOnly, SameSite=Strict, Secure, 30 days from its last use); `403` over plain http across a network (pairing needs https), `400`/`410` bad or used code, `429` too many tries |
 | POST | `/api/device/forget` | paired device | unpair itself |
-| GET | `/api/devices` | computer | `{devices: [{id, name, created, last_seen, ua}]}` |
+| GET | `/api/devices` | computer | `{devices: [{id, name, created, last_seen, ua, kind}]}` (`kind`: `cookie` a phone, `token` the iOS Shortcut, `extension` the browser extension) |
 | POST | `/api/devices/token` | computer | `{name}` → `{device, token}`: a Bearer token for the iOS Shortcut, shown once |
 | PATCH | `/api/devices/{id}` | computer | `{name}` rename |
 | DELETE | `/api/devices/{id}` | computer | revoke |

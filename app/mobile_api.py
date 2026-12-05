@@ -4,7 +4,8 @@ target) and photo capture. The rules live in app/pairing.py; app/security.py enf
     GET    /api/device               {local, device: {id, name} | null}: is this this computer, or which paired device
     POST   /api/pair/start           a one-time pairing code and the URLs a phone can open (computer only)
     DELETE /api/pair/codes           cancel unused codes (computer only)
-    POST   /api/pair/claim           {code, name} -> sets the device cookie (the one API an unpaired device may call)
+    POST   /api/pair/claim           {code, name} -> sets the device cookie (the one API an unpaired device may call);
+                                     403 over plain http across a network: pairing needs https
     POST   /api/device/forget        a paired device unpairs itself
     GET    /api/devices              paired devices (computer only)
     POST   /api/devices/token        {name} -> a token for the iOS Shortcut, shown once (computer only)
@@ -88,6 +89,8 @@ def _pair_urls(request: Request) -> list[dict]:
         if h.endswith(".ts.net"):
             add(f"https://{host}", "Tailscale, https (tailscale serve)")
         add(f"http://{host}:{ctx.port}", "Tailscale" if h.startswith("100.") or h.endswith(".ts.net") else "Network")
+    for u in out:  # a phone can pair only over https (app/pairing.py may_pair): the page says so beside a plain address
+        u["secure"] = u["url"].startswith("https://")
     return out
 
 
@@ -148,20 +151,19 @@ class ClaimIn(BaseModel):
     name: str = ""
 
 
-def _secure(request: Request) -> bool:
-    return request.url.scheme == "https" or request.headers.get("x-forwarded-proto", "") == "https"
-
-
 @router.post("/api/pair/claim")
 def api_pair_claim(body: ClaimIn, request: Request):
     client = (request.client.host if request.client else "") or "?"
+    # Never over plain http across a network (app/pairing.py may_pair): refused before the code is looked at, so
+    # the same code still works at the https address.
+    if not pairing.may_pair(request.scope, _headers(request)):
+        raise HTTPException(403, pairing.INSECURE)
     try:
         dev, token = pairing.claim(body.code[:100], body.name, request.headers.get("user-agent", ""), client)
     except pairing.PairError as e:
         raise HTTPException(e.status, str(e))
     r = JSONResponse({"device": dev}, status_code=201)
-    r.set_cookie(pairing.COOKIE, token, max_age=400 * 86400, httponly=True, samesite="strict",
-                 secure=_secure(request), path="/")
+    r.headers.append("Set-Cookie", pairing.set_cookie(token, pairing.secure_scope(request.scope, _headers(request))))
     return r
 
 

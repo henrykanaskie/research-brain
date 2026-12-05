@@ -27,8 +27,9 @@ Chrome or any app and it opens on Add with the link filled in.
    `my-mac.tail1234.ts.net`) in the Tailscale menu.
 
 Tailscale is the recommended way: only your own devices can connect and the traffic is encrypted (WireGuard). A
-plain home network (`RB_HOST=192.168.1.20`) also works, but only on a network you trust: over plain `http://` the
-device cookie travels unencrypted on that Wi-Fi. Never use `RB_HOST=0.0.0.0` on a laptop that joins other networks.
+plain home network (`RB_HOST=192.168.1.20`) can serve a phone that is already paired, but only on a network you
+trust: over plain `http://` the device cookie travels unencrypted on that Wi-Fi. A new phone can't be paired that
+way: pairing is refused over plain http (see section 2). Never use `RB_HOST=0.0.0.0` on a laptop that joins other networks.
 
 ## 2. Make the app reachable: https with `tailscale serve` (recommended)
 
@@ -45,6 +46,12 @@ only allow service workers and share targets on secure pages. Requests that come
 proxy headers and the ts.net name, so research brain treats them as another device and requires pairing, even
 though they arrive from 127.0.0.1. `tailscale serve reset` turns it off.
 
+**Pairing needs https.** A phone that opens the pairing address over plain `http://` is told "Pairing over plain
+http is refused" and stays unpaired: the one-time code and the phone's key would cross the network readable. Use
+the `https://` address that `tailscale serve` gives. The code is not used up by a refused try. The phone's cookie
+is then `Secure` (sent over https only), lasts 30 days from the last time the phone used the app, and is renewed
+as you use it; a phone that hasn't opened the app for 30 days is forgotten and pairs again.
+
 ### Or: bind to the Tailscale address (plain http)
 
 ```bash
@@ -54,7 +61,8 @@ RB_HOST=100.101.102.103 ./run.sh      # your Mac's Tailscale IP from step 1
 Binding to the Tailscale IP (not `0.0.0.0`) means the app is reachable over Tailscale and from nowhere else.
 While it's bound like this, `http://127.0.0.1:8765` doesn't answer; `run.sh` opens the Tailscale URL instead (a
 browser on the Mac opening the Mac's own address still counts as this computer, no pairing needed). Over
-`http://` the phone can use the app in the browser, but can't install it or use the share sheet. The Chrome
+`http://` a phone that was paired before can use the app in the browser, but can't install it or use the share
+sheet, and a new phone can't pair there (pairing needs https, above). The Chrome
 extension expects `127.0.0.1`, so it won't connect in this mode. If you reach the Mac by name instead, also set
 `RB_ALLOWED_HOSTS=my-mac.tail1234.ts.net`; otherwise the phone gets "wrong Host header" (HTTP 421).
 

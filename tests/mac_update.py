@@ -83,9 +83,22 @@ def check(name):
     return wrap
 
 
+def token_headers(extra=None):
+    """The app's local access token, from its data folder, as any program run by the owner sends it (app/localauth.py).
+    A version from before the token has no file: no header."""
+    h = dict(extra or {})
+    try:
+        t = (Path(DATA) / "local-token").read_text(encoding="utf-8").strip()
+    except OSError:
+        t = ""
+    if t:
+        h["X-RB-Token"] = t
+    return h
+
+
 def api(method, path, body=None, timeout=60, raw=None, ctype=None):
     data = raw if raw is not None else None if body is None else json.dumps(body).encode()
-    req = urllib.request.Request(BASE + path, method=method, data=data, headers={"Content-Type": ctype or "application/json"})
+    req = urllib.request.Request(BASE + path, method=method, data=data, headers=token_headers({"Content-Type": ctype or "application/json"}))
     try:
         with opener.open(req, timeout=timeout) as r:
             out = r.read()

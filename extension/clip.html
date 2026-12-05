@@ -35,6 +35,16 @@
     <button class="btn" id="retryBtn">Try again</button>
   </div>
 
+  <div id="connect" class="banner" hidden>
+    <b>Connect this browser to research brain.</b> In research brain, open Library settings, Devices, and choose
+    Connect the browser extension. Paste the code it shows here:
+    <div class="row connect-row">
+      <input id="connectIn" spellcheck="false" autocomplete="off" aria-label="Code from research brain" placeholder="Code">
+      <button class="btn" id="connectBtn" type="button">Connect</button>
+    </div>
+    <div class="hint" id="connectMsg" role="status"></div>
+  </div>
+
   <!-- Home: this page, annotate, count, open app -->
   <section id="home" hidden>
     <div class="src" id="homeSrc"></div>

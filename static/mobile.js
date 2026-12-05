@@ -551,8 +551,26 @@
     const pairBox = h('div', { class: 'm-pair', hidden: true });
     const pairBtn = h('button', { type: 'button', class: 'btn', text: 'Pair a phone' });
     const tokBtn = h('button', { type: 'button', class: 'btn btn-text', text: 'Token for the iOS Shortcut' });
+    const extBtn = h('button', { type: 'button', class: 'btn btn-text', text: 'Connect the browser extension' });
+    let timer = null;
     sec.append(h('p', { class: 'ls-p', text: 'Open your library on your phone over Tailscale. A paired phone can read, search, review, ask and save new things; it can’t change this computer’s settings. Nothing is cached on the phone.' }),
-      list, h('div', { class: 'ls-row' }, pairBtn, tokBtn), pairBox);
+      list, h('div', { class: 'ls-row' }, pairBtn, tokBtn, extBtn), pairBox);
+    // The browser extension gets its own key the same way a phone does: a one-time code, typed into its popup.
+    extBtn.addEventListener('click', async () => {
+      clearInterval(timer);
+      let d;
+      try { d = await api('POST', '/api/pair/start'); } catch (e) { say(e.message, true); return; }
+      pairBox.hidden = false;
+      const code = h('div', { class: 'ls-path m-ext-code', text: d.code });
+      pairBox.replaceChildren(h('div', { class: 'm-pair-side' },
+        h('p', { class: 'ls-p', text: 'In your browser, click the research brain button in the toolbar and paste this code where it asks for one. It works once, for 10 minutes. The extension then appears in the list above as Browser extension; Revoke stops it.' }),
+        code, h('div', { class: 'ls-row' },
+          h('button', { type: 'button', class: 'btn btn-sm', text: 'Copy', onclick: async () => { try { await navigator.clipboard.writeText(code.textContent); say('Copied.'); } catch { say('Select the code and copy it.', true); } } }),
+          h('button', { type: 'button', class: 'btn btn-sm btn-text', text: 'Done', onclick: async () => {
+            pairBox.hidden = true; pairBox.replaceChildren(); try { await api('DELETE', '/api/pair/codes'); } catch { /* fine */ } loadDevs();
+          } }))));
+      const poll = setInterval(() => { if (!pairBox.isConnected || pairBox.hidden) { clearInterval(poll); return; } loadDevs(); }, 4000);
+    });
     tokBtn.addEventListener('click', async () => {
       let d;
       try { d = await api('POST', '/api/devices/token', { name: 'iOS Shortcut' }); } catch (e) { say(e.message, true); return; }
@@ -578,7 +596,6 @@
         } }))) : [h('li', { class: 'n', text: 'No paired devices.' })]));
     };
     loadDevs();
-    let timer = null;
     pairBtn.addEventListener('click', async () => {
       clearInterval(timer);
       let d;
@@ -591,11 +608,13 @@
       const qr = h('div', { class: 'm-qr', role: 'img', 'aria-label': 'QR code for pairing' });
       const link = h('div', { class: 'ls-path m-pair-url' });
       const left = h('span', { class: 'tnum' });
+      const plain = h('p', { class: 'ls-p m-pair-plain', hidden: true, text: 'This address is plain http, and a phone can only pair over https: put https in front of research brain with `tailscale serve --bg 8765` (docs/mobile-capture.md), list its name in RB_ALLOWED_HOSTS, then pair at the https address.' });
       const pick = h('select', { 'aria-label': 'Address the phone uses' }, d.urls.map((u, i) => h('option', { value: String(i), text: `${u.url}  (${u.label})` })));
       const draw = () => {
         const u = d.urls[Number(pick.value) || 0];
         try { qr.innerHTML = window.RBQR.svg(window.RBQR.encode(u.pair_url), { quiet: 3 }); } catch { qr.textContent = 'QR code unavailable'; }
         link.textContent = u.pair_url;
+        plain.hidden = u.secure !== false;
       };
       pick.addEventListener('change', draw);
       const t0 = Date.now();
@@ -606,7 +625,7 @@
       };
       pairBox.replaceChildren(qr, h('div', { class: 'm-pair-side' },
         h('p', { class: 'ls-p', text: 'Scan with the phone’s camera, then tap Pair this phone.' }),
-        d.urls.length > 1 ? pick : null, link, h('p', { class: 'ls-p' }, left),
+        d.urls.length > 1 ? pick : null, link, plain, h('p', { class: 'ls-p' }, left),
         h('div', { class: 'ls-row' }, h('button', { type: 'button', class: 'btn btn-sm', text: 'Done', onclick: async () => {
           clearInterval(timer); pairBox.hidden = true; try { await api('DELETE', '/api/pair/codes'); } catch { /* fine */ } loadDevs();
         } }))));

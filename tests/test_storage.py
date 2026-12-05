@@ -542,6 +542,9 @@ def test_serve_supervisor_restarts_into_the_selected_profile(dirs):
     proc = subprocess.Popen([sys.executable, "-m", "app.cli", "serve", "--port", str(port), "--no-open"],
                             cwd=str(ROOT), env=env, stdout=log, stderr=subprocess.STDOUT)
     base = f"http://127.0.0.1:{port}"
+    import rb_testserver
+    known = rb_testserver.known_server(port, env["RB_DATA_DIR"])  # requests carry its access token (app/localauth.py)
+    known.__enter__()
     try:
         lib = _wait(lambda: _try(lambda: _get(base + "/api/library")), 45)
         assert lib["profile"] == "default" and lib["supervised"]
@@ -557,6 +560,7 @@ def test_serve_supervisor_restarts_into_the_selected_profile(dirs):
         except subprocess.TimeoutExpired:
             proc.kill()
         log.close()
+        known.__exit__(None, None, None)
     assert proc.returncode is not None
 
 

@@ -187,6 +187,39 @@ def env(tmp_path_factory):
                 external.append(u)
                 r.abort()
         ctx.route("**/*", route)
+        # research brain answers only programs it knows (app/localauth.py): before it is connected the extension is
+        # refused and its popup asks for a code; connect it the way a person does, with the one-time code the app
+        # shows in Library settings, Devices (asked for here as the app's page asks: POST /api/pair/start).
+        ext_id = sw.url.split("/")[2]
+        ctx.clear_cookies()  # a Chrome that never opened research brain (the app runs in its own window)
+        assert sw.evaluate(f"fetch({json.dumps(base)} + '/api/search?q=x').then(r => r.status)") == 401
+        pop = ctx.new_page()
+        pop.goto(f"chrome-extension://{ext_id}/clip.html")
+        expect(pop.locator("#connect")).to_be_visible()
+        expect(pop.locator("#connect")).to_contain_text("Connect this browser to research brain")
+        pop.fill("#connectIn", "not-the-code")
+        pop.click("#connectBtn")
+        expect(pop.locator("#connectMsg")).to_contain_text("expired or was already used")
+        req = urllib.request.Request(base + "/api/pair/start", method="POST", data=b"{}",
+                                     headers={"Content-Type": "application/json"})
+        with urllib.request.urlopen(req, timeout=30) as r:
+            code = json.load(r)["code"]
+        pop.fill("#connectIn", code)
+        pop.click("#connectBtn")
+        expect(pop.locator("#connect")).to_be_hidden()
+        assert sw.evaluate("chrome.storage.local.get('rb_key').then(o => (o.rb_key || '').length)") > 30
+        # with its key the extension is answered, and the page it opens in a tab is signed in on the way (/enter)
+        assert sw.evaluate(f"authHeaders().then(h => fetch({json.dumps(base)} + '/api/search?q=x', {{headers: h}})).then(r => r.status)") == 200
+        opened = sw.evaluate(f"appUrl({json.dumps(base)}, '/#note=x')")
+        assert opened.startswith(base + "/enter?t=")
+        tab = ctx.new_page()
+        tab.goto(opened)
+        tab.wait_for_url(base + "/#note=x")
+        assert tab.evaluate("fetch('/api/library').then(r => r.status)") == 200
+        tab.close()
+        pop.close()
+        with urllib.request.urlopen(base + "/api/devices", timeout=30) as r:
+            assert [(d["name"], d["kind"]) for d in json.load(r)["devices"]] == [("Browser extension", "extension")]
         yield {"ctx": ctx, "sw": sw, "base": base, "site": site, "ext_id": sw.url.split("/")[2], "external": external,
                "vault": vault}
 
@@ -1018,6 +1051,7 @@ def test_viewer_ask_names_your_ai_survives_slow_answers_and_says_when_research_b
                           timeout=60)
         assert r.status_code == 201, r.text
         nid = r.json()["id"]
+        srv.sign_in(ctx)  # this second research brain opened in the browser as its launcher opens it (/enter)
         viewer = ctx.new_page()
         errors = []
         viewer.on("pageerror", lambda e: errors.append(str(e)))

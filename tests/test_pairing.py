@@ -25,8 +25,8 @@ def env(tmp_path, monkeypatch):
                          RB_ALLOWED_HOSTS=NAME)
     from fastapi.testclient import TestClient
     laptop = TestClient(server.app)  # in-process client: counts as this computer
-    phone = TestClient(server.app, base_url=f"http://{NAME}", client=PHONE)
-    other = TestClient(server.app, base_url=f"http://{NAME}", client=("100.101.102.9", 51000))
+    phone = TestClient(server.app, base_url=f"https://{NAME}", client=PHONE)
+    other = TestClient(server.app, base_url=f"https://{NAME}", client=("100.101.102.9", 51000))
     yield laptop, phone, other, server
     purge_app()
 
@@ -71,7 +71,7 @@ def test_pairing_codes_work_once_are_rate_limited_and_expire(env, monkeypatch):
     assert r.status_code == 201
     cookie = r.headers["set-cookie"]
     assert "rb_device=" in cookie and "HttpOnly" in cookie and "SameSite=strict" in cookie.replace("Strict", "strict")
-    assert "Secure" not in cookie  # http here; https (tailscale serve) gets Secure
+    assert "Secure" in cookie and "Max-Age=2592000" in cookie  # https (tailscale serve): Secure, 30 days
     assert phone.get("/api/graph").status_code == 200
     assert phone.get("/api/device").json()["device"]["name"] == "Pixel"
     # the same code again: refused
@@ -89,14 +89,14 @@ def test_pairing_codes_work_once_are_rate_limited_and_expire(env, monkeypatch):
 
     # rate limit: a client of its own, so only its failures count against it
     from fastapi.testclient import TestClient
-    guesser = TestClient(server.app, base_url=f"http://{NAME}", client=("100.101.102.11", 51000))
+    guesser = TestClient(server.app, base_url=f"https://{NAME}", client=("100.101.102.11", 51000))
     for _ in range(pairing.FAIL_PER_CLIENT):
         assert guesser.post("/api/pair/claim", json={"code": "wrong"}).status_code == 400
     good = laptop.post("/api/pair/start").json()["code"]
     assert guesser.post("/api/pair/claim", json={"code": good}).status_code == 429
 
     # expiry, on a device that never paired
-    late = TestClient(server.app, base_url=f"http://{NAME}", client=("100.101.102.12", 51000))
+    late = TestClient(server.app, base_url=f"https://{NAME}", client=("100.101.102.12", 51000))
     code = laptop.post("/api/pair/start").json()["code"]
     real = time.monotonic
     monkeypatch.setattr(pairing.time, "monotonic", lambda: real() + pairing.CODE_TTL + 5)
@@ -211,3 +211,91 @@ def test_qr_encoder_decodes(tmp_path):
                     img[(y + q) * s:(y + q + 1) * s, (x + q) * s:(x + q + 1) * s] = 0
         got, _, _ = cv2.QRCodeDetector().detectAndDecode(img)
         assert got == text
+
+
+# ---------------------------------------------------------------- https only, and 30 days from the last use
+def test_pairing_is_refused_over_plain_http_and_allowed_over_https(env):
+    """A phone can't pair over plain http across a network: 403 with what to do instead, and the code is not used
+    up, so it still works at the https address. https directly, or through `tailscale serve` (a loopback peer that
+    says X-Forwarded-Proto: https), pairs with a Secure cookie; the header counts for nothing from elsewhere; a
+    connection that never left this computer may pair (tests), without Secure."""
+    laptop, phone, other, server = env
+    from fastapi.testclient import TestClient
+    start = laptop.post("/api/pair/start").json()
+    assert {u["url"]: u["secure"] for u in start["urls"]} == {f"https://{NAME}": True, f"http://{NAME}:8765": False}
+    plain = TestClient(server.app, base_url=f"http://{NAME}", client=PHONE)
+    r = plain.post("/api/pair/claim", json={"code": start["code"], "name": "Plain"})
+    assert r.status_code == 403 and "set-cookie" not in r.headers
+    assert "plain http is refused" in r.json()["detail"] and "tailscale serve" in r.json()["detail"]
+    # claiming to be https doesn't help from another machine
+    r = plain.post("/api/pair/claim", json={"code": start["code"]}, headers={"X-Forwarded-Proto": "https"})
+    assert r.status_code == 403
+    # a plain-http proxy on this computer is still plain http
+    proxied = TestClient(server.app, base_url=f"http://{NAME}", client=("127.0.0.1", 50001))
+    r = proxied.post("/api/pair/claim", json={"code": start["code"]}, headers={"X-Forwarded-For": "100.101.102.7"})
+    assert r.status_code == 403
+    assert laptop.get("/api/devices").json()["devices"] == []
+    # the same code, over https through tailscale serve: paired, Secure
+    r = proxied.post("/api/pair/claim", json={"code": start["code"], "name": "Served"},
+                     headers={"X-Forwarded-For": "100.101.102.7", "X-Forwarded-Proto": "https"})
+    assert r.status_code == 201, r.text
+    c = r.headers["set-cookie"]
+    assert "Secure" in c and "HttpOnly" in c and "SameSite=Strict" in c and "Max-Age=2592000" in c and "Path=/" in c
+    # https directly
+    r = pair(laptop, phone, "Direct")
+    assert "Secure" in r.headers["set-cookie"]
+    # never left this computer (no proxy in front): may pair, and the cookie can't be Secure over http
+    here = TestClient(server.app, base_url=f"http://{NAME}", client=("127.0.0.1", 50002))
+    code = laptop.post("/api/pair/start").json()["code"]
+    r = here.post("/api/pair/claim", json={"code": code, "name": "Loopback"})
+    assert r.status_code == 201 and "Secure" not in r.headers["set-cookie"]
+    assert [d["name"] for d in laptop.get("/api/devices").json()["devices"]] == ["Served", "Direct", "Loopback"]
+
+
+def test_a_phones_cookie_lasts_30_days_from_its_last_use(env):
+    """The cookie is sent again with a new 30 days while the phone uses the app over https (about hourly, not on
+    every request); a phone not seen for 30 days is forgotten whatever its cookie says; a phone paired before, on
+    plain http, keeps working but gets no new cookie there; a Shortcut token doesn't age."""
+    laptop, phone, other, server = env
+    import datetime as dt
+    from fastapi.testclient import TestClient
+    from app import pairing, paths
+    pair(laptop, phone, "Pixel")
+    token = phone.cookies.get("rb_device")
+    pairing._renewed.clear()
+    r = phone.get("/api/graph")
+    c = r.headers["set-cookie"]
+    assert r.status_code == 200 and c.startswith(f"rb_device={token};")
+    assert "Max-Age=2592000" in c and "Secure" in c and "HttpOnly" in c and "SameSite=Strict" in c
+    assert "set-cookie" not in phone.get("/api/graph").headers            # not again within the hour
+    real = time.monotonic
+    pairing.time.monotonic = lambda: real() + pairing.RENEW_EVERY + 5
+    try:
+        assert "Max-Age=2592000" in phone.get("/api/graph").headers["set-cookie"]
+    finally:
+        pairing.time.monotonic = real
+    # the same phone over plain http (paired before this rule): still let in, no cookie sent in the clear
+    pairing._renewed.clear()
+    old = TestClient(server.app, base_url=f"http://{NAME}", client=PHONE)
+    r = old.get("/api/graph", headers={"Cookie": f"rb_device={token}"})
+    assert r.status_code == 200 and "set-cookie" not in r.headers
+    # a Shortcut token made long ago still works; a phone last seen 31 days ago doesn't
+    tok = laptop.post("/api/devices/token", json={"name": "Shortcut"}).json()["token"]
+    long_ago = (dt.datetime.now(dt.timezone.utc) - dt.timedelta(days=31)).replace(microsecond=0).isoformat()
+    devs = paths.load_settings()["paired_devices"]
+    for d in devs:
+        d["created"] = long_ago
+        d["last_seen"] = long_ago if d["name"] == "Pixel" else d["last_seen"]
+    paths.save_settings({"paired_devices": devs})
+    assert other.get("/api/graph", headers={"Authorization": f"Bearer {tok}"}).status_code == 200
+    assert phone.get("/api/graph").status_code == 401
+    assert [d["name"] for d in laptop.get("/api/devices").json()["devices"]] == ["Shortcut"]
+    # 29 days is still fine
+    pair(laptop, phone, "Pixel again")
+    recent = (dt.datetime.now(dt.timezone.utc) - dt.timedelta(days=29)).replace(microsecond=0).isoformat()
+    devs = paths.load_settings()["paired_devices"]
+    for d in devs:
+        if d["name"] == "Pixel again":
+            d["last_seen"] = recent
+    paths.save_settings({"paired_devices": devs})
+    assert phone.get("/api/graph").status_code == 200

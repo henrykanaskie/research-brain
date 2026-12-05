@@ -26,6 +26,80 @@ os.environ.setdefault("RB_DETAILS_AUTO", "0")
 os.environ.setdefault("RB_DATA_DIR", tempfile.mkdtemp(prefix="rb-test-data-"))
 os.environ.setdefault("RB_LEGACY_VAULT", os.path.join(os.environ["RB_DATA_DIR"], "no-legacy-vault"))
 
+
+
+# ---------------------------------------------------------------- the access token (app/localauth.py)
+# Every request from this computer carries the owner's token. Tests are the owner's programs and browsers, so they
+# get it the way those do, in one place instead of in a thousand calls:
+# - the in-process TestClient reads the token file through app.localauth (as the command line does) and sends the header;
+# - urllib requests to a server started with rb_testserver.run_server carry that server's token (rb_testserver.py);
+# - a Playwright browser context is signed in to the servers this test process started through the launcher's
+#   one-time /enter address, which sets the cookie a real browser gets.
+# There is no switch on the server side: a test that wants to be a stranger sets client.rb_no_token = True, clears a
+# context's cookies, or sends a request with rb_no_token set.
+def _token_for_testclient():
+    try:
+        from starlette.testclient import TestClient
+    except Exception:  # noqa: BLE001
+        return
+    if getattr(TestClient.send, "_rb_token", False):
+        return
+    real = TestClient.send
+
+    def send(self, request, *a, **kw):
+        mod = sys.modules.get("app.localauth")
+        peer = getattr(getattr(self, "_transport", None), "client", ("testclient", 50000))
+        if (mod is not None and not getattr(self, "rb_no_token", False) and (peer or ("",))[0] == "testclient"
+                and "x-rb-token" not in request.headers):
+            try:
+                request.headers["X-RB-Token"] = mod.token()
+            except OSError:
+                pass
+        return real(self, request, *a, **kw)
+
+    send._rb_token = True
+    TestClient.send = send
+
+
+def _sign_in_playwright():
+    try:
+        from playwright.sync_api import Browser, BrowserType
+    except Exception:  # noqa: BLE001  (no playwright: the browser tests skip anyway)
+        return
+    if getattr(Browser.new_context, "_rb_token", False):
+        return
+    import rb_testserver
+
+    def sign_in(context):
+        for srv in list(rb_testserver.LIVE.values()):
+            try:
+                if srv.token:
+                    context.request.get(srv.entry_url(), max_redirects=0, timeout=10_000)
+            except Exception:  # noqa: BLE001  a context that can't reach it (offline, a phone's headers): left as it is
+                pass
+        return context
+
+    real_ctx, real_page, real_persist = Browser.new_context, Browser.new_page, BrowserType.launch_persistent_context
+
+    def new_context(self, *a, **kw):
+        return sign_in(real_ctx(self, *a, **kw))
+
+    def new_page(self, *a, **kw):
+        page = real_page(self, *a, **kw)
+        sign_in(page.context)
+        return page
+
+    def launch_persistent_context(self, *a, **kw):
+        return sign_in(real_persist(self, *a, **kw))
+
+    new_context._rb_token = True
+    Browser.new_context, Browser.new_page = new_context, new_page
+    BrowserType.launch_persistent_context = launch_persistent_context
+
+
+_token_for_testclient()
+_sign_in_playwright()
+
 TIMEOUT = float(os.environ.get("RB_TEST_TIMEOUT", "240"))
 try:
     import pytest_timeout  # noqa: F401

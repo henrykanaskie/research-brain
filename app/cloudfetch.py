@@ -26,6 +26,8 @@ import time
 import urllib.request
 import uuid
 from dataclasses import dataclass
+
+from . import localauth
 from urllib.parse import parse_qs, quote, unquote, urlencode, urlsplit, urlunsplit
 
 SHAREPOINT = (".sharepoint.com", ".sharepoint.us", ".sharepoint-mil.us", ".sharepoint.cn", ".sharepoint.de")
@@ -199,7 +201,7 @@ def import_pdf(server: str, name: str, data: bytes) -> dict:
     """Hand the PDF to research brain as a dropped file (/api/import/pdf): the paper, as the page would get it."""
     body, ctype = _multipart(name, data)
     req = urllib.request.Request(server.rstrip("/") + "/api/import/pdf", data=body, method="POST",
-                                 headers={"Content-Type": ctype})
+                                 headers=localauth.headers({"Content-Type": ctype}))
     try:
         with urllib.request.urlopen(req, timeout=600) as r:
             return json.loads(r.read() or b"{}")

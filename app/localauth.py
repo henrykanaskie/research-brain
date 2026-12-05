@@ -1,0 +1,310 @@
+"""The local access token: who on this computer may use research brain.
+
+The server listens on 127.0.0.1, where every program and every account on the computer can reach it. The checks
+in app/security.py keep other websites out; this adds a secret that only your own account holds, so that another
+account on the computer, or a program that merely knows the port, is refused too.
+
+- The token is 256 random bits, made the first time research brain runs, kept in the file `local-token` in the
+  per-user data folder (beside settings.json, never inside a library, so no export or backup carries it). The file
+  is created readable by you alone (0600 inside a 0700 folder; on Windows the folder is in your user profile).
+- Every request from this computer must carry it, in one of three forms, each compared in constant time:
+    X-RB-Token: <token>            programs you run: the launcher, the command line, scripts (they read the file)
+    Cookie: rb_local_<port>=<v>    browsers: v is HMAC-SHA256(token, "rb-local-cookie-v1"), HttpOnly, SameSite=Strict,
+                                   30 days, renewed while in use. Given only by /enter (below).
+    Authorization: Bearer <key>    the browser extension: its own key, a paired device (app/pairing.py), which you
+                                   can revoke in Library settings; it may do what a paired phone may do, and
+                                   ask for a one-time address that opens a research brain page in a tab
+                                   (POST /api/extension/open). It gets the key by trading a one-time code you
+                                   copy from Library settings, Devices (POST /api/extension/connect).
+  Requests from other devices never use it: a paired phone's cookie is its credential (app/pairing.py).
+- How a browser gets the cookie. The launcher, which can read the file, opens
+  /enter?t=<ticket>&next=<path>: the ticket is "<expiry>.<nonce>.<HMAC-SHA256(token, ...)>", good for 90 seconds
+  and once. /enter checks it, sets the cookie and redirects to the path. research brain's own window, the browser
+  window it opens, the PDF viewer it opens in your browser and `research-brain link` all go this way.
+- Typing the address by hand, with no cookie, shows a short page (401). Its button asks the server to open
+  research brain in your default browser itself (POST /api/local/unlock): the server runs as you, so the window
+  opens in your session, and whoever pressed the button learns nothing. `research-brain link` prints a one-time
+  address for any other browser.
+- PUBLIC lists the few paths that answer without the token, each with its reason. tests/test_localauth.py walks
+  every route of the app and fails if one outside this list answers without the token.
+
+What this protects against: other accounts and their programs on this computer, pages on other websites (on top of
+the Host, Origin and fetch-metadata checks), and DNS rebinding (a rebound page has neither the cookie, which is
+tied to the 127.0.0.1 host name, nor the token). What it does not: a program running as you, which can read the
+file (and your library) directly. One limit of cookies: a browser sends them to every port of 127.0.0.1, so
+another program on this computer that you open at 127.0.0.1 in the same browser sees the cookie value (not the
+token). Deleting `local-token` and starting research brain again makes a new token, which signs every browser out.
+"""
+from __future__ import annotations
+
+import hashlib
+import hmac
+import os
+import re
+import secrets
+import threading
+import time
+import urllib.parse
+from pathlib import Path
+
+from . import paths
+
+TOKEN_FILE = "local-token"
+HEADER = "X-RB-Token"
+COOKIE = "rb_local"                 # the cookie is named rb_local_<port>: two research brains on two ports keep their own
+COOKIE_AGE = 30 * 86400
+TICKET_TTL = 90
+UNLOCK_EVERY = 5.0                  # the locked page's button opens a browser window at most this often (seconds),
+UNLOCK_MAX = 6                      # and at most this many times in ten minutes
+_TOKEN_RE = re.compile(r"^[A-Za-z0-9_-]{40,128}$")
+_GET = ("GET", "HEAD")
+
+# What answers without the token, to a request from this computer: (path, methods, why).
+PUBLIC = (
+    (re.compile(r"^/static/.*$"), _GET,
+     "the app's own code and artwork, the same in every install; the page that says how to open the app needs it, "
+     "and so do the sealed frames (Python, AI-written pages), which carry no cookies by design"),
+    (re.compile(r"^/enter$"), _GET, "trades a one-time ticket made with the token for this browser's cookie"),
+    (re.compile(r"^/api/local/unlock$"), ("POST",),
+     "the locked page's button: the server opens research brain in the owner's own browser; the caller gets nothing"),
+    (re.compile(r"^/api/extension/connect$"), ("POST",),
+     "the browser extension trades a one-time code shown in the app for its own key (rate limited, app/pairing.py)"),
+    (re.compile(r"^/api/status$"), _GET,
+     "is it running: the launcher, the installer and the Dock app ask this before any window exists; without the "
+     "token it says only that"),
+    (re.compile(r"^/api/heartbeat$"), _GET,
+     "is it answering: the update script of the version being replaced asks this of the new one, and puts the old "
+     "version back when there is no answer"),
+    (re.compile(r"^/api/agent/tools/[^/]+$"), ("POST",),
+     "the AI agent's tool bridge (app/agent_mcp.py), which carries the run's own one-time token instead"),
+    (re.compile(r"^/manifest\.webmanifest$"), _GET,
+     "the app's name and icons for the browser, the same in every install; browsers fetch a page's manifest "
+     "without cookies"),
+    (re.compile(r"^/pageframe$"), _GET,
+     "the empty sealed frame AI-written pages run in: it holds nothing until the app posts a page into it, and a "
+     "sealed frame carries no cookies"),
+)
+
+_lock = threading.Lock()
+_cache: dict[str, str] = {}            # token file path -> token
+_used: dict[str, float] = {}           # ticket nonce -> its expiry (a ticket works once)
+_unlocks: list[float] = []
+
+
+# ---------------------------------------------------------------- the token
+def token_path() -> Path:
+    return paths.user_data_dir() / TOKEN_FILE
+
+
+def _read(p: Path) -> str:
+    try:
+        v = p.read_text(encoding="ascii").strip()
+    except (OSError, ValueError):
+        return ""
+    return v if _TOKEN_RE.match(v) else ""
+
+
+def _private(p: Path) -> None:
+    """Readable by the owner alone (a file left open by an older umask, or copied here)."""
+    if os.name != "posix":
+        return
+    try:
+        st = p.stat()
+        if st.st_uid == os.getuid() and st.st_mode & 0o077:
+            p.chmod(0o600)
+    except OSError:
+        pass
+
+
+def token() -> str:
+    """This computer's token: read from the data folder, made on first use. Whoever asks first (the launcher or
+    the server) makes it; the file appears whole or not at all, so the other one reads the same value."""
+    p = token_path()
+    key = str(p)
+    got = _cache.get(key)
+    if got:
+        return got
+    with _lock:
+        tok = _read(p)
+        if not tok:
+            p.parent.mkdir(parents=True, exist_ok=True)
+            new = secrets.token_urlsafe(32)
+            tmp = p.with_name(f".{TOKEN_FILE}.{os.getpid()}.{secrets.token_hex(4)}")
+            fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+            try:
+                with os.fdopen(fd, "w", encoding="ascii") as f:
+                    f.write(new + "\n")
+                if p.exists() and not _read(p):  # an empty or damaged file: replace it
+                    from . import fsio
+                    fsio.replace(tmp, p)
+                else:
+                    try:
+                        os.link(tmp, p)          # fails if another process made it meanwhile: then theirs is the token
+                    except (AttributeError, NotImplementedError, PermissionError):
+                        os.rename(tmp, p)        # Windows without links: rename also fails when the file exists
+            except FileExistsError:
+                pass
+            finally:
+                try:
+                    os.unlink(tmp)
+                except OSError:
+                    pass
+            tok = _read(p)
+            if not tok:
+                raise OSError(f"couldn't make research brain's access token at {p}")
+        _private(p)
+        _cache[key] = tok
+        return tok
+
+
+def headers(extra: dict | None = None) -> dict:
+    """The header a program on this computer sends with every request to the server."""
+    return {HEADER: token(), **(extra or {})}
+
+
+def same(a: str, b: str) -> bool:
+    """Constant-time comparison of two secrets (bytes, so any header value can be compared)."""
+    return hmac.compare_digest((a or "").encode("utf-8", "surrogatepass"), (b or "").encode("utf-8", "surrogatepass"))
+
+
+def cookie_value(tok: str | None = None) -> str:
+    return hmac.new((tok or token()).encode(), b"rb-local-cookie-v1", hashlib.sha256).hexdigest()
+
+
+def cookie_name(port) -> str:
+    return f"{COOKIE}_{int(port)}" if str(port or "").isdigit() else COOKIE
+
+
+def set_cookie_header(port) -> str:
+    return (f"{cookie_name(port)}={cookie_value()}; Max-Age={COOKIE_AGE}; Path=/; HttpOnly; SameSite=Strict")
+
+
+# ---------------------------------------------------------------- tickets (a browser's way in)
+def _sign(tok: str, exp: int, nonce: str) -> str:
+    return hmac.new(tok.encode(), f"rb-enter|{exp}|{nonce}".encode(), hashlib.sha256).hexdigest()
+
+
+def make_ticket() -> str:
+    exp = int(time.time()) + TICKET_TTL
+    nonce = secrets.token_urlsafe(12)
+    return f"{exp}.{nonce}.{_sign(token(), exp, nonce)}"
+
+
+def redeem(ticket: str) -> bool:
+    """True once for a ticket made with this computer's token that hasn't expired."""
+    parts = (ticket or "").split(".")
+    if len(parts) != 3 or len(ticket) > 200 or not parts[0].isdigit():
+        return False
+    exp, nonce, sig = int(parts[0]), parts[1], parts[2]
+    if not same(sig, _sign(token(), exp, nonce)):
+        return False
+    now = time.time()
+    if exp < now or exp > now + TICKET_TTL + 5:
+        return False
+    with _lock:
+        for k in [k for k, e in _used.items() if e < now]:
+            del _used[k]
+        if nonce in _used:
+            return False
+        _used[nonce] = exp
+    return True
+
+
+def safe_next(path: str) -> str:
+    """Where /enter sends the browser: a path of this app, never another site."""
+    p = path or "/"
+    if not p.startswith("/") or p.startswith(("//", "/\\")) or any(ord(c) < 32 or c == "\\" for c in p) or len(p) > 2000:
+        return "/"
+    return p
+
+
+def entry_url(base: str, path: str = "/") -> str:
+    """The address the launcher opens: one use, it leaves the browser signed in at `path`."""
+    q = urllib.parse.urlencode({"t": make_ticket(), "next": safe_next(path)})
+    return f"{base.rstrip('/')}/enter?{q}"
+
+
+def browser_url(url: str, base: str) -> str:
+    """`url` as research brain's window hands it to your browser: a page of this app (the PDF viewer) goes through
+    /enter, since that browser may never have opened research brain; any other address is left alone."""
+    base = base.rstrip("/")
+    for b in {base, base.replace("//127.0.0.1", "//localhost"), base.replace("//localhost", "//127.0.0.1")}:
+        if url == b or url.startswith((b + "/", b + "?", b + "#")):
+            return entry_url(b, url[len(b):] or "/")
+    return url
+
+
+# ---------------------------------------------------------------- the check (called by app/security.py)
+def is_public(path: str, method: str) -> bool:
+    return any(rx.match(path) and method in methods for rx, methods, _why in PUBLIC)
+
+
+def _cookie(headers: dict, name: str) -> str:
+    for part in headers.get("cookie", "").split(";"):
+        k, _, v = part.strip().partition("=")
+        if k == name:
+            return v.strip()
+    return ""
+
+
+def how(scope, headers: dict) -> str | None:
+    """How this request from this computer proves itself: "token", "cookie", "device" (the extension's key), or None."""
+    sent = headers.get(HEADER.lower(), "")
+    if sent and same(sent, token()):
+        return "token"
+    port = (scope.get("server") or (None, None))[1]
+    c = _cookie(headers, cookie_name(port))
+    if c and same(c, cookie_value()):
+        return "cookie"
+    from . import pairing
+    if pairing.device_for(headers) is not None:
+        return "device"
+    return None
+
+
+MESSAGE = ("Open research brain from its own window (its icon in the Dock, Launchpad or Start menu), or run "
+           "`research-brain link` for an address that works in any browser.")
+
+
+def check(scope, headers: dict, method: str, path: str) -> tuple | None:
+    """A request from this computer: None to let it pass, else (status, reason, "locked" | "json")."""
+    if is_public(path, method):
+        if path in ("/api/status", "/enter"):  # public, but they say or do more for a request that proves itself
+            scope["rb_auth"] = how(scope, headers) or "none"
+        return None
+    got = how(scope, headers)
+    scope["rb_auth"] = got
+    if got in ("token", "cookie"):
+        return None
+    if got == "device":
+        from . import pairing
+        if pairing.computer_only(path, method):
+            return 403, "Available in research brain itself: this changes the computer, not your library.", "json"
+        return None
+    page = (method in _GET and not path.startswith(("/api/", "/pdf/", "/attachments/"))
+            and headers.get("sec-fetch-dest", "document") in ("document", ""))
+    return 401, MESSAGE, "locked" if page else "json"
+
+
+def signed_in(scope) -> bool:
+    """False for a request from this computer that reached a public path without the token (a paired device, or
+    anything that passed the check, is signed in): such a route says less to it."""
+    return scope.get("rb_auth") != "none"
+
+
+# ---------------------------------------------------------------- the page a browser without the cookie sees
+LOCKED_BODY = """<h1>Open research brain from its own window</h1>
+<p class="mark">research brain answers only its own window and the browsers it has opened itself, so no other program
+or person on this computer can read your library.</p>
+<p id="how">Open it from its icon (the Dock, Launchpad or the Start menu). To use it in a browser instead, press the
+button: research brain opens itself in your default browser.</p>
+<p id="win" hidden>research brain was updated while this window was open. Quit it and open it again to carry on.</p>
+<button id="go" type="button">Open research brain in my browser</button>
+<div id="msg" role="status"></div>
+<p id="more">For another browser, run <code>research-brain link</code> in a terminal and paste the address it prints.</p>"""
+LOCKED_SCRIPT = '<script src="/static/locked.js"></script>'
+
+
+def locked_page() -> bytes:
+    from . import pairing
+    return pairing.page("research brain", LOCKED_BODY, LOCKED_SCRIPT)

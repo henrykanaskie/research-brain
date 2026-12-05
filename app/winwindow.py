@@ -39,7 +39,7 @@ import threading
 import time
 import webbrowser
 
-from . import __version__, paths, serverwatch
+from . import __version__, localauth, paths, serverwatch
 from .macwindow import APP_NAME, HEADER_H, LOADING, _quit_server, _status
 
 WEBVIEW2_KEY = "{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}"  # the Evergreen WebView2 Runtime's EdgeUpdate client
@@ -610,6 +610,7 @@ class _Page:
         self.win = None
         self.chrome = _Chrome()
         self.broken = threading.Event()  # WebView2 couldn't start (pywebview only logs it)
+        self.base = ""            # this research brain's address: links to it are signed in on their way to your browser
         self.cloud = None         # downloads dropped OneDrive links (app/cloudfetch.py)
 
 
@@ -619,7 +620,8 @@ def _on_message(page: _Page, msg) -> None:
         return
     url = str(msg.get("open") or "")
     if url.startswith(("http://", "https://")):  # window.open() and new-tab links: in your default browser
-        webbrowser.open(url)
+        # a page of research brain itself (the PDF viewer) goes through /enter, which signs that browser in
+        webbrowser.open(localauth.browser_url(url, page.base) if page.base else url)
     if "attention" in msg and page.win is not None:
         _flash(page.win)
     if msg.get("log"):
@@ -1031,6 +1033,7 @@ def run(url: str, start) -> int | None:
     try:
         import webview
         page = _Page()
+        page.base = url
         _patch(page)
     except Exception as e:
         import traceback
@@ -1077,7 +1080,7 @@ def run(url: str, start) -> int | None:
 
     def app_url() -> str:
         bar = "&titlebar=custom" if page.chrome.custom else ""  # only once the caption really is gone
-        return url + f"/?app=win{bar}&v={__version__}"
+        return localauth.entry_url(url, f"/?app=win{bar}&v={__version__}")  # a new ticket each time: signs the window in
 
     def started():
         # WebView2 that won't start leaves an empty window. On a busy PC (just installed, Defender looking at new files)

@@ -269,7 +269,10 @@ def test_open_uses_the_window_or_falls_back_to_chrome(monkeypatch):
     monkeypatch.setattr(winwindow, "run", lambda url, start: (start(), None)[1])
     monkeypatch.setattr(launcher, "open_window", lambda url: opened.append(url) or "app")
     assert launcher.cmd_open(types.SimpleNamespace(port=8799, profile="")) == 0
-    assert opened == ["http://127.0.0.1:8799/?app=1"]
+    # through /enter, which signs the browser in and lands on the app (app/localauth.py)
+    from urllib.parse import parse_qs, urlsplit
+    u = urlsplit(opened[0])
+    assert len(opened) == 1 and (u.netloc, u.path) == ("127.0.0.1:8799", "/enter") and parse_qs(u.query)["next"] == ["/?app=1"]
 
 
 @pytest.mark.skipif(os.name != "nt", reason="a real WebView2 window: Windows only")

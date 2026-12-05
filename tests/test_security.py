@@ -58,7 +58,12 @@ def live(tmp_path_factory):
 
 
 def raw_request(port: int, head: str, body: bytes = b"") -> tuple[int, dict, bytes]:
-    """One HTTP/1.1 request with exactly these headers (requests would fix up Host)."""
+    """One HTTP/1.1 request with exactly these headers (requests would fix up Host), plus the access token every
+    program of the library's owner sends (app/localauth.py), so what is refused here is refused for its own reason."""
+    import rb_testserver
+    srv = rb_testserver.LIVE.get(port)
+    if srv is not None and "x-rb-token" not in head.lower():
+        head = head.rstrip("\n") + f"\nX-RB-Token: {srv.token}\n"
     with socket.create_connection(("127.0.0.1", port), timeout=10) as s:
         s.sendall(head.replace("\n", "\r\n").encode() + b"\r\n" + body)
         data = b""

@@ -45,12 +45,27 @@ async function takePending() {
 }
 
 /* ── API ─────────────────────────────────────────── */
+// This browser's key (app/localauth.py): research brain answers only programs it knows. The Connect box below
+// trades a one-time code from Library settings for the key; every request carries it.
+const KEY = "rb_key";
+async function authHeaders(h = {}) {
+  try { const o = await chrome.storage.local.get(KEY); if (o[KEY]) h.Authorization = "Bearer " + o[KEY]; } catch { }
+  return h;
+}
+/** A research brain page for a tab: through its one-time /enter address, so the tab is signed in. */
+async function appUrl(path) {
+  try {
+    const d = await api("/api/extension/open", { method: "POST", body: JSON.stringify({ next: path }) }, 5000);
+    if (d && typeof d.url === "string" && d.url.startsWith(st.server + "/enter?")) return d.url;
+  } catch { }
+  return st.server + path;
+}
 async function api(path, opts = {}, timeoutMs = 20000) {
   const ctl = new AbortController();
   const t = setTimeout(() => ctl.abort(), timeoutMs);
   let r;
   try {
-    r = await fetch(st.server + path, { ...opts, signal: ctl.signal, headers: { "Content-Type": "application/json", ...(opts.headers || {}) } });
+    r = await fetch(st.server + path, { ...opts, signal: ctl.signal, headers: await authHeaders({ "Content-Type": "application/json", ...(opts.headers || {}) }) });
   } catch (e) {
     // never the browser's own "Failed to fetch": it says nothing about what to do
     const err = new Error(e && e.name === "AbortError" ? "research brain didn't answer in time. Is it busy? Try again in a moment."
@@ -58,9 +73,14 @@ async function api(path, opts = {}, timeoutMs = 20000) {
     err.offline = true; throw err;
   } finally { clearTimeout(t); }
   let data = null; try { data = await r.json(); } catch { }
+  if (r.status === 401) {  // research brain is running but doesn't know this browser (no key, or it was revoked)
+    const e = new Error("Connect this browser to research brain first: paste the code from Library settings, Devices.");
+    e.status = 401; e.locked = true; showConnect(); throw e;
+  }
   if (!r.ok) { const e = new Error((data && data.detail) || `HTTP ${r.status}`); e.status = r.status; throw e; }
   return data;
 }
+function showConnect() { st.online = false; $("#connect").hidden = false; $("#offline").hidden = true; }
 
 /* ── context: what is the user looking at? ───────── */
 async function activeTab() {
@@ -306,7 +326,7 @@ async function savePdf() {
     const got = await grabPdf(url, (pc) => { btn.textContent = `Saving the PDF (${pc}%)`; });
     const n = await postPdf(got.bytes, got.finalUrl, { noteId: st.match && st.match.type === "paper" ? st.match.id : "" });
     await fileInTopic(n.id);
-    await chrome.tabs.create({ url: st.server + (n.viewer || `/viewer/${encodeURIComponent(n.id)}`) });
+    await chrome.tabs.create({ url: await appUrl(n.viewer || `/viewer/${encodeURIComponent(n.id)}`) });
     window.close();
   } catch (e) {
     if (e.offline) { st.online = false; $("#offline").hidden = false; }
@@ -449,7 +469,7 @@ async function annotatePdf() {
       n = await api("/api/import/url", { method: "POST", body: JSON.stringify({ url: st.ctx.url }) }, 180000);
     }
     await fileInTopic(n.id);
-    const url = st.server + (n.viewer || `/viewer/${encodeURIComponent(n.id)}`);
+    const url = await appUrl(n.viewer || `/viewer/${encodeURIComponent(n.id)}`);
     await chrome.tabs.create({ url, index: undefined });
     window.close();
   } catch (e) {
@@ -539,10 +559,11 @@ async function checkServer() {
   try {
     await api("/api/status", {}, 3000);
     st.online = true;
+    $("#connect").hidden = true;
   } catch (e) {
     st.online = false;
   }
-  $("#offline").hidden = st.online;
+  $("#offline").hidden = st.online || !$("#connect").hidden;
   $("#saveBtn").disabled = !st.online;
   if (st.online) {
     try { st.saveMode = ((await api("/api/import/linked/prefs", {}, 3000)) || {}).save_mode || "link"; } catch { st.saveMode = "link"; }
@@ -645,6 +666,7 @@ function showDone(r) {
 function showErr(m) { const el = $("#err"); el.textContent = m; el.hidden = false; }
 function hideErr() { $("#err").hidden = true; }
 
+const signed = (url) => (url.startsWith(st.server + "/") ? appUrl(url.slice(st.server.length)) : url);  // a new tab is signed in on the way
 async function openUrl(url) {
   // Reuse an existing research_brain tab if there is one.
   try {
@@ -653,8 +675,8 @@ async function openUrl(url) {
     if (t) {
       await chrome.tabs.update(t.id, { url, active: true });
       await chrome.windows.update(t.windowId, { focused: true });
-    } else await chrome.tabs.create({ url });
-  } catch { await chrome.tabs.create({ url }); }
+    } else await chrome.tabs.create({ url: await signed(url) });
+  } catch { await chrome.tabs.create({ url: await signed(url) }); }
   window.close();
 }
 
@@ -668,6 +690,22 @@ $("#openAppHome").addEventListener("click", () => openUrl(`${st.server}/`));
 $("#quickBtn").addEventListener("click", async () => { await showForm(); renderTargets(); });
 $("#openApp").addEventListener("click", () => openUrl(`${st.server}/`));
 $("#retryBtn").addEventListener("click", checkServer);
+async function connect() {
+  const code = $("#connectIn").value.trim();
+  const say = (t) => { $("#connectMsg").textContent = t; };
+  if (!code) { say("Paste the code research brain shows in Library settings, Devices."); return; }
+  $("#connectBtn").disabled = true; say("Connecting");
+  try {
+    const d = await api("/api/extension/connect", { method: "POST", body: JSON.stringify({ code }) });
+    if (!d || !d.token) { say("That didn't work. Make a new code in research brain and try again."); return; }
+    await chrome.storage.local.set({ [KEY]: d.token });
+    $("#connectIn").value = ""; say(""); $("#connect").hidden = true;
+    checkServer();
+  } catch (e) { say(e.message); }
+  finally { $("#connectBtn").disabled = false; }
+}
+$("#connectBtn").addEventListener("click", connect);
+$("#connectIn").addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); connect(); } });
 $("#anotherBtn").addEventListener("click", () => {
   $("#done").hidden = true; $("#form").hidden = false; st.view = "form";
   $("#quote").value = ""; $("#note").value = ""; st.ctx.quote = ""; renderContext(); attachEditors(); renderTargets();

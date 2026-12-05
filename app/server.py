@@ -1561,9 +1561,11 @@ STOPPING = [False]
 
 
 @app.get("/api/status")
-def api_status():
+def api_status(request: Request):
     if STOPPING[0]:
         return JSONResponse({"stopping": True}, status_code=503)
+    if not localauth.signed_in(request.scope):  # asked without the access token (app/localauth.py): only that it runs
+        return {"running": True}
     return {**_agent_status(), "embedder": embedder.kind, "notes": store.count(), "vault": str(VAULT),
             "disk": diskspace.status(Path(store.pdf_dir), store.docs, VAULT)}  # free space: the app warns when low
 
@@ -7738,6 +7740,8 @@ mobile_api.install(app, store=store, static=STATIC, port=PORT, publish=event_bus
 # ---------------------------------------------------------------- interactive pages' sealed frame (app/pages_api.py)
 from . import pages_api  # noqa: E402
 pages_api.install(app)
+from . import localauth, localauth_api  # noqa: E402  the access token every request from this computer carries, and /enter
+localauth_api.install(app)
 
 # ---------------------------------------------------------------- static frontend
 @app.get("/")

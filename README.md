@@ -607,7 +607,9 @@ other tool shows up. With web search on, your own writing goes along only after 
 2. Click **Load unpacked** and pick the `extension/` folder.
 3. Pin it from the puzzle-piece menu.
 
-research brain must be open for it to work.
+research brain must be open for it to work. Connect it once: in research brain, **Library settings › Devices ›
+Connect the browser extension** shows a code; click the extension's button and paste it. (After an update that
+asks for this, also press the reload arrow on the extension's card in `chrome://extensions`.)
 
 | To | Do |
 | --- | --- |
@@ -802,7 +804,17 @@ and send. Private items are left out.
 ## On your phone
 
 Open research brain on a phone or tablet over Tailscale, after pairing it in **Library settings › Phones and
-tablets**. Setup: [docs/mobile-capture.md](docs/mobile-capture.md).
+tablets**. Pairing needs an `https://` address (`tailscale serve`); a phone stays paired for 30 days after it
+last used the app. Setup: [docs/mobile-capture.md](docs/mobile-capture.md).
+
+## In a browser of your choice
+
+research brain answers only its own window and browsers it opened itself, so other programs and other accounts on
+the computer can't read your library. If you type `http://127.0.0.1:8765` into a browser yourself, a short page
+offers to open research brain in your default browser; for any other browser, run `research-brain link` and paste
+the address it prints (it works once, for 90 seconds). Scripts send the contents of the file `local-token` in the
+data folder (`research-brain where` shows the folder) as the header `X-RB-Token`. Details:
+[SECURITY.md](SECURITY.md#the-local-access-token-applocalauthpy).
 
 ## Obsidian
 

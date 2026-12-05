@@ -70,6 +70,9 @@ kbd{font:11px var(--sans);color:var(--ink-2);border:1px solid var(--rule);border
 section .banner{margin:12px 0 0}
 .banner b{color:var(--red);font-weight:600}
 .banner .btn{height:26px;margin-left:6px;padding:0 10px;font-size:12px}
+.connect-row{margin-top:8px}
+.connect-row input{flex:1;min-width:0;height:26px}
+#connectMsg:empty{display:none}
 
 .src{margin-top:18px}
 .src .t{display:block;font:600 21px/1.18 var(--serif);letter-spacing:-.01em;color:var(--ink);

@@ -17,7 +17,7 @@ This page explains what we defend against, how, and what is still up to you.
 | --- | --- | --- |
 | A web page in your browser | A site posts a hidden form to `http://127.0.0.1:8765/api/notes`, or loads `/api/graph` in a `<script>` tag | Origin and fetch-metadata checks, JSON-only bodies, CORS, same-origin resource policy |
 | DNS rebinding | `evil.example` points its DNS at 127.0.0.1, so the browser treats our server as that site | Host-header allowlist on every request |
-| Other people or programs on the same computer | Another account reads `~/research_brain/vault`, or plants a `CLAUDE.md` in `/tmp` | Private file permissions, a private working folder for Claude (but see [limitations](#what-is-still-up-to-you-limitations): another account can still talk to the server) |
+| Other people or programs on the same computer | Another account reads `~/research_brain/vault`, plants a `CLAUDE.md` in `/tmp`, or calls `http://127.0.0.1:8765/api/...` | Private file permissions, a private working folder for Claude, and the local access token on every request (only your account can read it) |
 | Other devices on the network | Someone on café Wi-Fi opens your library | The server listens on 127.0.0.1 only (unless you set `RB_HOST`); any device that isn't this computer must be paired |
 | Malicious files you import | A PDF built to hang or exhaust the parser; a note file with a YAML "billion laughs"; a Zotero attachment path pointing at `~/.ssh` | Parser in a limited child process, size and time limits, path checks |
 | Malicious URLs you import | "Annotate this PDF" on a link that redirects to your router or a cloud metadata address | SSRF guard with a pinned, checked IP address for every hop |
@@ -30,7 +30,8 @@ This page explains what we defend against, how, and what is still up to you.
 
 ## The local server (app/security.py)
 
-The app has no password. It trusts whoever can reach `127.0.0.1:8765` from this computer, so the browser is the main way in.
+The app has no password to type, but a request from this computer must carry the local access token (see
+[The local access token](#the-local-access-token-applocalauthpy)), which only your account can read.
 Any other device must be paired first (see [Phones and tablets](#phones-and-tablets-device-pairing-apppairingpy-appmobile_apipy)).
 Every request passes these checks before any endpoint runs:
 
@@ -59,6 +60,49 @@ Every request passes these checks before any endpoint runs:
   no `Sec-Fetch-*` headers, so they work as before. They still need a correct Host and a JSON body.
 - The Swagger page (`/api/docs`) is off: it loads scripts from a CDN. `API.md` documents every endpoint.
 
+## The local access token (app/localauth.py)
+
+Every program and every account on a computer can reach `127.0.0.1`. The checks above keep other websites out;
+the token keeps out everything on the computer that isn't yours.
+
+- **The token** is 256 random bits, made the first time research brain runs and kept in `local-token` in the
+  per-user data folder, beside `settings.json` and outside every library, so no export or backup carries it.
+  The file is created readable by you alone (`0600` in a `0700` folder; on Windows the folder is inside your
+  user profile, which other standard accounts can't read).
+- **Every request from this computer must carry it**, reads and writes alike, the event stream, PDFs, attachments
+  and the app's page included, or it gets `401`: JSON for the API, and for a browser a short page that says how to
+  open the app. It comes in one of three forms, each compared in constant time:
+  - `X-RB-Token: <token>` from programs you run (the launcher, `research-brain`, scripts): they read the file.
+  - A cookie from a browser research brain opened: `HttpOnly`, `SameSite=Strict`, 30 days, renewed when the app's
+    page loads. Its value is an HMAC of the token, not the token.
+  - `Authorization: Bearer <key>` from the browser extension, its own revocable key (see the extension, below).
+- **How a browser gets the cookie.** The launcher opens `/enter?t=<ticket>&next=<page>`. A ticket is
+  `<expiry>.<nonce>.<HMAC-SHA256 made with the token>`, good for 90 seconds and for one use; `/enter` sets the
+  cookie and redirects to the page (only ever a path of this app). research brain's own window (Mac and Windows),
+  the Chrome window `research-brain open` uses, `run.sh`, and links the window hands to your browser (the PDF
+  viewer) all go this way. `research-brain link` prints such an address for any browser you choose.
+- **Typing `http://127.0.0.1:8765` by hand** in a browser with no cookie shows the short page. Its button asks the
+  server to open research brain in your default browser itself (`POST /api/local/unlock`). The server runs as
+  you, so the window opens in your session; the answer to whoever pressed the button holds nothing. It opens at
+  most one window every 5 seconds and 6 in ten minutes, and other websites can't press it (the Origin check).
+- **What answers without the token** is a short list in `app/localauth.py` (`PUBLIC`), each with its reason: the
+  app's own code and artwork under `/static/` and the web manifest (the same in every install; the refused page
+  and the sealed frames need them), `/enter`, the unlock button, the extension's code-for-key trade,
+  `GET /api/status` and `GET /api/heartbeat` (the launcher, the installer and an older version's update script
+  ask whether it runs; without the token `/api/status` says only `{"running": true}`), the AI agent's tool bridge
+  (it carries the run's own token) and the empty sealed frame for AI-written pages. `tests/test_localauth.py`
+  walks every route of the app and fails if any other answers without the token.
+- **Other devices never use it.** A request that isn't from this computer needs a paired device's cookie
+  instead; the local token and tickets do nothing from elsewhere.
+- **What it protects against:** other accounts and their programs on this computer; pages on other websites and
+  DNS rebinding, on top of the Host, Origin and fetch-metadata checks (such a page has neither the cookie, which
+  the browser ties to `127.0.0.1` and never sends cross-site, nor the token).
+- **What it does not:** software running as you, which can read `local-token` and your library directly, and
+  the cookie's reach across ports (see [limitations](#what-is-still-up-to-you-limitations)).
+- **After an update to the first version with the token**, a Mac window that stayed open during the update shows
+  the short page once (it was started by the older version, which knows no token): quit and open research brain
+  again. The extension must be reloaded and connected once.
+
 ## Phones and tablets: device pairing (app/pairing.py, app/mobile_api.py)
 
 With `RB_HOST` or `RB_ALLOWED_HOSTS` (docs/mobile-capture.md) other devices can reach the server. None of them
@@ -78,8 +122,16 @@ gets anything until it is paired; this computer itself never needs pairing.
   The QR code (drawn on the page by the vendored `static/vendor/qr.js`; nothing is sent anywhere) holds
   `<address>/pair?code=…`. The phone's page removes the code from the address bar and trades it for a token with a
   `POST` (so link previewers and prefetchers can't burn it).
-- **Device tokens** are 256 random bits in an `HttpOnly`, `SameSite=Strict` cookie (`Secure` when the page is
-  https, as with `tailscale serve`), valid for 400 days. Only their SHA-256 is stored, in the per-user
+- **https only.** `POST /api/pair/claim` answers `403` over plain http that crossed a network, before it looks at
+  the code (so the code still works at the https address), and says what to do: put https in front with
+  `tailscale serve`. https counts when the connection is https, or when a proxy on this computer says so
+  (`X-Forwarded-Proto: https` from a loopback peer; the header is ignored from anywhere else). A connection that
+  never left this computer (a loopback peer with no proxy header) may pair too; tests use that. Library settings
+  marks a plain http address as one a phone can't pair at.
+- **Device tokens** are 256 random bits in an `HttpOnly`, `SameSite=Strict`, `Secure` cookie that lasts 30 days
+  from its last use: while the phone uses the app over https the server sends the cookie again about once an hour,
+  and a phone not seen for 30 days is forgotten on the server whatever its cookie says. (A phone paired before
+  this rule over plain http keeps working until then, but its cookie is never sent again in the clear.) Only their SHA-256 is stored, in the per-user
   `settings.json` (never in the library, so a library zip carries no tokens), compared in constant time. The
   iOS Shortcut can't keep a cookie, so Library settings can make a token for it once, sent as
   `Authorization: Bearer …`.
@@ -374,6 +426,12 @@ folded into a summary.
 - No `externally_connectable`, so web pages can't message it; every message handler checks that the
   sender is the extension itself; the background relays only four API paths for the injected script.
 - The annotation UI lives in a closed shadow root, so the page's scripts can't read the notes it shows.
+- Its origin alone no longer opens the API. The extension holds its own key: you copy a one-time code from Library
+  settings, Devices, Connect the browser extension into its popup, and it trades the code for the key
+  (`POST /api/extension/connect`, only from the extension's origin on this computer, with the pairing codes'
+  rate limit). The key is a paired device: listed in Library settings, revocable, allowed what a paired phone is
+  allowed, plus asking for a one-time address that opens a research brain page in a signed-in tab
+  (`POST /api/extension/open`). It is kept in Chrome's storage on this computer and sent only to this computer.
 - The id is pinned by the public `key` in the manifest, so the server can accept exactly this extension.
   (Reloading after this change gives the extension a new id once; its server setting resets to the default.)
 
@@ -624,13 +682,12 @@ Python or OS). All front-end code (KaTeX, marked, force-graph, PDF.js, fonts) is
 - **Anyone who can run programs as you can read and change your library.** Local file permissions protect
   you from *other* accounts, not from software you run yourself (including other browser extensions with
   broad host permissions, which can read any local page).
-- **Other accounts on the same computer can talk to the server.** The server has no password: it trusts any
-  program that connects to `127.0.0.1:8765`, and the operating system doesn't say which account a local
-  connection comes from. On a computer with several user accounts (a shared lab machine, a family Mac, a
-  multi-user Linux server), someone logged in to another account could read your library and chats through the
-  API, and ask your AI agent questions on your subscription, while the app is running. File permissions don't
-  help there. On a computer only you use, this doesn't apply. If you share one, quit research brain when you
-  aren't using it. (A per-launch secret, as Jupyter uses, would close this; it isn't built yet.)
+- **The access token is a file your own programs can read.** Other accounts on the computer are refused (see
+  [The local access token](#the-local-access-token-applocalauthpy)), but any program running as you can read
+  `local-token`, as it can read your library. A browser also sends the access cookie to every port of
+  `127.0.0.1`, so another program on this computer that you open at `127.0.0.1` in the same browser sees the
+  cookie's value (never the token) and could use the app as you until the token is replaced: delete
+  `local-token` in the data folder and start research brain again, which signs every browser out.
 - **A link can make the app do a read-only request.** Clicking a link on another site to the app opens that page
   (top-level navigations are allowed, so links to the app work); the other site can't read the answer. GET
   requests change nothing in the library, though a few (Discover, suggested topics) can start an AI answer.
@@ -671,7 +728,10 @@ step run with a throwaway key and accepted by the app's code, and that the app s
 `tests/test_security_hardening.py` covers the 2026-12 review: paired devices kept from files and programs on the
 computer, the data folder's permissions, https-only update downloads, exact version strings and prompts that can't
 become CLI options.
-`tests/test_pairing.py` covers pairing (unpaired 401, single-use and expiring codes, revoke, rate limit, the computer-only
+`tests/test_localauth.py` covers the local access token (every route refused without it, the public list, the
+file's permissions, constant-time comparison, tickets, the cookie, the unlock button, the extension's key, the
+command line) and `tests/e2e/test_localauth_e2e.py` the same in Chromium and WebKit.
+`tests/test_pairing.py` covers pairing (https only, the 30-day cookie, unpaired 401, single-use and expiring codes, revoke, rate limit, the computer-only
 endpoints, the "this computer" rules, photo checks, the Shortcut token, the QR encoder);
 `tests/e2e/test_mobile_e2e.py` pairs a phone in Chromium and checks the service worker never caches `/api/`.
 `tests/test_security.py` covers the Host allowlist, Origin and fetch-metadata checks, JSON-only bodies,

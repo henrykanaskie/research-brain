@@ -127,8 +127,11 @@ def test_mac_window_is_asked_and_its_answer_shown(ctx, server):
     expect(page.locator("#tasks .task")).to_have_count(0)
 
 
-def test_window_hands_the_pdf_to_the_server(server):
+def test_window_hands_the_pdf_to_the_server(server, monkeypatch):
     """What app/cloudfetch.py does with the downloaded bytes: /api/import/pdf, as a dropped file."""
+    import rb_testserver
+    # the window runs beside its server and shares its data folder, where the access token is (app/localauth.py)
+    monkeypatch.setenv("RB_DATA_DIR", rb_testserver.LIVE[int(server["base"].rsplit(":", 1)[1])].data_dir)
     from app import cloudfetch
     note = cloudfetch.import_pdf(server["base"], "Ion acoustic waves.pdf", _pdf("Ion acoustic waves from OneDrive"))
     assert note["has_pdf"] and "Ion acoustic" in note["title"]

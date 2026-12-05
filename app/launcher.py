@@ -25,7 +25,7 @@ import urllib.request
 import webbrowser
 from pathlib import Path
 
-from . import paths
+from . import localauth, paths
 
 APP_NAME = "research brain"
 
@@ -171,7 +171,7 @@ def cmd_open(a) -> int:
             return code
         th.join()  # the window didn't come up: the Chrome/Edge window, as before
         if box.get("ok") or _start_server(a, url):
-            open_window(url + "/?app=1")
+            open_window(localauth.entry_url(url, "/?app=1"))
             return 0
         _tell("research brain didn't start", f"What it said is at the end of {paths.user_data_dir() / 'app.log'}")
         return 1
@@ -192,7 +192,8 @@ def cmd_open(a) -> int:
             return _start_server(a, url)  # a later restart (the window lost its server): start it again
         return macwindow.run(url, started)
     if _start_server(a, url):
-        open_window(url + "/?app=1")  # ?app=1: the window closes itself when research brain stops
+        # /enter signs the browser in (app/localauth.py); ?app=1: the window closes itself when research brain stops
+        open_window(localauth.entry_url(url, "/?app=1"))
         return 0
     log = paths.user_data_dir() / "app.log"
     print(f"research brain didn't start. What it said is in {log}", file=sys.stderr)
@@ -283,6 +284,7 @@ property logDir : {_as_str(data)}
 property logPath : {_as_str(data / "app.log")}
 property failFlag : {_as_str(data / "launch-failed")}
 property base : {_as_str(f"http://127.0.0.1:{port}")}
+property tokenPath : {_as_str(data / localauth.TOKEN_FILE)}
 property startedAt : missing value
 property wasUp : false
 property selfQuit : false
@@ -341,7 +343,7 @@ end idle
 on quit
 	if not selfQuit then
 		try
-			do shell script "curl -sf -m 3 -X POST -H 'Content-Type: application/json' -d '{{}}' " & base & "/api/quit >/dev/null"
+			do shell script "curl -sf -m 3 -X POST -H 'Content-Type: application/json' -H \\"{localauth.HEADER}: $(cat " & quoted form of tokenPath & ")\\" -d '{{}}' " & base & "/api/quit >/dev/null"
 		end try
 	end if
 	continue quit

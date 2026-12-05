@@ -377,9 +377,18 @@ def _answer_plain(out: Path, wrapper: Path, q: dict) -> dict:
     return {"answer": text, "seconds": round(time.time() - t0, 1)}
 
 
+def _token(headers: dict) -> dict:
+    """The server's local access token (app/localauth.py), from the data folder the run uses."""
+    try:
+        t = (Path(os.environ["RB_DATA_DIR"]) / "local-token").read_text(encoding="utf-8").strip()
+    except (OSError, KeyError):
+        t = ""
+    return {**headers, "X-RB-Token": t} if t else headers
+
+
 def _sse(port: int, path: str, body: dict) -> dict:
     req = urllib.request.Request(f"http://127.0.0.1:{port}{path}", data=json.dumps(body).encode(),
-                                 headers={"Content-Type": "application/json", "Accept": "text/event-stream"})
+                                 headers=_token({"Content-Type": "application/json", "Accept": "text/event-stream"}))
     done, err = None, None
     with urllib.request.urlopen(req, timeout=1500) as resp:
         ev, data = "message", []

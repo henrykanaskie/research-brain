@@ -24,6 +24,23 @@ async function server() {
   } catch { return DEFAULT_SERVER; }
 }
 
+// This browser's key (app/localauth.py): research brain answers only programs it knows. The popup trades a one-time
+// code from Library settings for the key (clip.js); every request carries it. Kept in Chrome's storage on this computer.
+const KEY = "rb_key";
+const NOT_CONNECTED = "This browser isn't connected to research brain yet. Click the research brain button in the toolbar and paste the code from Library settings, Devices.";
+async function authHeaders(h = {}) {
+  try { const o = await chrome.storage.local.get(KEY); if (o[KEY]) h.Authorization = "Bearer " + o[KEY]; } catch { }
+  return h;
+}
+/** A research brain page for a tab: through its one-time /enter address, so the tab is signed in. */
+async function appUrl(base, path) {
+  try {
+    const d = await postJson(base, "/api/extension/open", { next: path });
+    if (d && typeof d.url === "string" && d.url.startsWith(base + "/enter?")) return d.url;
+  } catch { }
+  return base + path;
+}
+
 // Paths annotate.js / note.html may call. Everything else is refused here.
 const ALLOWED_API = [
   /^\/api\/status$/,
@@ -46,10 +63,11 @@ async function callServer(path, method = "GET", body = null) {
   const base = await server();
   try {
     const r = await fetch(base + path, {
-      method, headers: body ? { "Content-Type": "application/json" } : {},
+      method, headers: await authHeaders(body ? { "Content-Type": "application/json" } : {}),
       body: body ? JSON.stringify(body) : undefined,
     });
     let data = null; try { data = await r.json(); } catch { }
+    if (r.status === 401) return { ok: false, status: 401, locked: true, error: NOT_CONNECTED };
     return r.ok ? { ok: true, status: r.status, data } : { ok: false, status: r.status, error: (data && data.detail) || `HTTP ${r.status}` };
   } catch (e) {
     return { ok: false, status: 0, offline: true, error: "research brain isn't open. Open it (Start menu, Launchpad or the Dock), then try again." };
@@ -234,7 +252,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         const base = await server();
         const path = String(msg.path || "/");
         if (!/^\/(viewer\/[^/?#]+|#note=[^/]*|)?([#?].*)?$/.test(path)) return { ok: false };
-        await chrome.tabs.create({ url: base + path, index: sender.tab ? sender.tab.index + 1 : undefined });
+        await chrome.tabs.create({ url: await appUrl(base, path), index: sender.tab ? sender.tab.index + 1 : undefined });
         return { ok: true };
       }
     }
@@ -263,8 +281,9 @@ async function autoOn() {
 /** The PDF's bytes to research brain on this computer (base = server(): 127.0.0.1 or localhost only). */
 async function postPdfBytes(base, got) {
   const q = new URLSearchParams({ source_url: got.finalUrl, doi: "", title: "" });
-  const r = await fetch(`${base}/api/import/pdf-bytes?${q}`, { method: "POST", body: got.bytes, headers: { "Content-Type": "application/pdf" } });
+  const r = await fetch(`${base}/api/import/pdf-bytes?${q}`, { method: "POST", body: got.bytes, headers: await authHeaders({ "Content-Type": "application/pdf" }) });
   const n = await r.json().catch(() => null);
+  if (r.status === 401) throw new Error(NOT_CONNECTED);
   if (!r.ok || !n) throw new Error((n && n.detail) || `HTTP ${r.status}`);
   return n;
 }
@@ -306,7 +325,7 @@ chrome.tabs.onUpdated.addListener(async (tabId, info, tab) => {
   try {
     const got = await grabInTab(tabId, tab.url);
     const n = await postPdfBytes(base, got);
-    const target = base + (n.viewer || `/viewer/${encodeURIComponent(n.id)}`);
+    const target = await appUrl(base, n.viewer || `/viewer/${encodeURIComponent(n.id)}`);
     await chrome.tabs.update(tabId, { url: target });
   } catch (e) {
     // the app isn't running, the site refused, it isn't really a PDF: leave the tab as it is
@@ -337,8 +356,9 @@ async function flag(tab, ok, msg) {
   } catch { }
 }
 async function postJson(base, path, body) {
-  const r = await fetch(base + path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+  const r = await fetch(base + path, { method: "POST", headers: await authHeaders({ "Content-Type": "application/json" }), body: JSON.stringify(body) });
   const d = await r.json().catch(() => null);
+  if (r.status === 401) throw new Error(NOT_CONNECTED);
   if (!r.ok) throw new Error((d && d.detail && (d.detail.message || d.detail)) || `HTTP ${r.status}`);
   return d;
 }
@@ -370,7 +390,7 @@ async function addPdf(url, tab) {
     } else {
       throw new Error("Only web PDFs and PDFs on this computer can be added.");
     }
-    await chrome.tabs.create({ url: base + (viewer || `/viewer/${encodeURIComponent(id)}`), index: tab ? tab.index + 1 : undefined });
+    await chrome.tabs.create({ url: await appUrl(base, viewer || `/viewer/${encodeURIComponent(id)}`), index: tab ? tab.index + 1 : undefined });
     flag(tab, true, "added to your library");
   } catch (e) {
     const offline = e instanceof TypeError;
