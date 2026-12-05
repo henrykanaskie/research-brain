@@ -276,6 +276,24 @@ def test_the_locked_pages_button_opens_the_owners_browser_and_tells_the_caller_n
     assert real.post("/api/local/unlock", json={}, headers={"Origin": "https://evil.example"}).status_code == 403
 
 
+def test_the_one_time_address_names_this_servers_own_port_whatever_the_host_header_says(env, monkeypatch):
+    """The Host header's port is the caller's to choose (the Host allowlist checks the name). The address the server
+    opens in the owner's browser, and the one it hands the extension, must lead to this server: with the caller's
+    port, another account's program listening there would be handed a working ticket, and the browser's cookie."""
+    owner, stranger, server, localauth = env
+    import webbrowser
+    opened = []
+    monkeypatch.setattr(webbrowser, "open", lambda url: opened.append(url) or True)
+    real = TestClientReal(server.app)  # the server's socket is 127.0.0.1:8765 for this client
+    for host in ("127.0.0.1:9999", "localhost:9999", "127.0.0.1", "127.0.0.1:8765"):
+        localauth._unlocks.clear()
+        assert real.post("/api/local/unlock", json={}, headers={"Host": host}).status_code == 200
+        u = urlsplit(opened[-1])
+        assert u.port == 8765 and u.hostname == host.split(":")[0], (host, opened[-1])
+    r = real.post("/api/extension/open", json={}, headers={"Host": "127.0.0.1:9999", "X-RB-Token": localauth.token()})
+    assert r.status_code == 200 and urlsplit(r.json()["url"]).netloc == "127.0.0.1:8765"
+
+
 def TestClientReal(app):
     """A client the server sees as a real socket on this computer (not the in-process test client), so the Origin
     and fetch-metadata rules apply as they do to a browser."""

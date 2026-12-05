@@ -27,6 +27,19 @@ def _local(request: Request) -> bool:
     return pairing.is_local(request.scope, {k.lower(): v for k, v in request.headers.items()})
 
 
+def _own_base(request: Request) -> str:
+    """This server's own address for a one-time link: the name the caller used (already on the Host allowlist,
+    app/security.py), with the port this server listens on, never the port in the Host header. That port is the
+    caller's to choose, and a link to it would hand the ticket (and the browser's cookie, which browsers send to
+    every port of 127.0.0.1) to whatever program listens there."""
+    from .security import Policy, split_authority
+    auth = split_authority(request.headers.get("host", ""))
+    name = auth[0] if auth else "127.0.0.1"
+    port = (request.scope.get("server") or (None, None))[1] or Policy().port
+    name = f"[{name}]" if ":" in name else name
+    return f"http://{name}" if int(port) == 80 else f"http://{name}:{int(port)}"
+
+
 @router.get("/enter")
 def enter(request: Request, t: str = "", next: str = "/"):
     if not _local(request):
@@ -56,11 +69,10 @@ def unlock(body: NextIn, request: Request):
         if often or len(localauth._unlocks) >= localauth.UNLOCK_MAX:
             raise HTTPException(429, "research brain was opened in your browser a moment ago. Look for its window.")
         localauth._unlocks.append(now)
-    host = request.headers.get("host", "")  # already checked against the Host allowlist (app/security.py)
     nxt = localauth.safe_next(body.next)  # the page that was asked for (the PDF viewer, say), never an API address
     if nxt.startswith(("/api/", "/pdf/", "/attachments/", "/enter", "/static/")):
         nxt = "/"
-    url = localauth.entry_url(f"http://{host}", nxt)
+    url = localauth.entry_url(_own_base(request), nxt)
     try:
         import webbrowser
         ok = webbrowser.open(url)
@@ -109,5 +121,5 @@ def extension_open(body: OpenIn, request: Request):
     nxt = localauth.safe_next(body.next)
     if nxt.startswith(("/api/", "/pdf/", "/attachments/", "/enter", "/static/")):
         nxt = "/"
-    return JSONResponse({"url": localauth.entry_url(f"http://{request.headers.get('host', '')}", nxt)},
+    return JSONResponse({"url": localauth.entry_url(_own_base(request), nxt)},
                         headers={"Cache-Control": "no-store"})
