@@ -367,6 +367,6 @@ def test_windows_job_object_ends_a_child_at_its_cpu_time_and_with_the_job(tmp_pa
         job = pdftext._win_job(int(proc._handle))
         assert job and proc.poll() is None
         pdftext._win_close(job)  # kill on close
-        assert proc.wait(timeout=30) != 0
+        proc.wait(timeout=30)  # it ended with the job (Windows reports exit code 0 for a child ended this way)
     finally:
         proc.kill()
