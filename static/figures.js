@@ -653,10 +653,38 @@
   };
   const isSimple = (s) => !!(s && typeof s === 'object' && !Array.isArray(s) && s.mark === undefined && !s.layer && !s.hconcat
     && !s.vconcat && !s.concat && !s.facet && !s.repeat && !s.spec && (s.kind || s.chart || Array.isArray(s.data) || Array.isArray(s.events)
-      || (s.data && Array.isArray(s.data.values))));
+      || Array.isArray(s.panels) || (s.data && Array.isArray(s.data.values))));
+  /** A figure of several panels in the simple spec: {"panels": [{a simple chart}, ...], "columns": 2, "share": "y"}.
+   *  What the figure itself says (kind, data, x, y, series ...) is each panel's default; a panel says what differs. */
+  const isPanels = (s) => isSimple(s) && Array.isArray(s.panels);
+  const PANEL_OWN = new Set(['panels', 'title', 'subtitle', 'caption', 'columns', 'cols', 'share', 'shareX', 'shareY', 'sharex', 'sharey',
+    'size', 'rbStyle', 'annotations', 'annotate', 'note', 'notes', 'legend']);
+  const panelSpecs = (s) => {
+    const base = Object.fromEntries(Object.entries(s).filter(([k]) => !PANEL_OWN.has(k)));
+    return s.panels.map((p) => ({ ...base, ...(p && typeof p === 'object' && !Array.isArray(p) ? p : {}) }));
+  };
+  /** Which axes the panels share: {x, y} from "share": "x" | "y" | "both" | "none" (or shareX / shareY: true). */
+  const panelShare = (s) => {
+    const w = String(s.share === true ? 'both' : s.share || '').toLowerCase().trim();
+    const yes = (v) => v === true || /^(true|yes|all|row|col|column|shared)$/i.test(String(v));
+    return { x: /^(x|both|xy|x,\s*y|all|axes)$/.test(w) || yes(s.shareX) || yes(s.sharex), y: /^(y|both|xy|x,\s*y|all|axes)$/.test(w) || yes(s.shareY) || yes(s.sharey) };
+  };
 
   /** A simple spec checked for the repair loop (readable messages a small model can act on). */
   function checkSimple(s) {
+    if (Array.isArray(s.panels)) {
+      if (!s.panels.length) throw new Error('"panels" is empty: give each panel as a simple chart, {"kind", "data", "x", "y", "title"}');
+      if (s.panels.length > 12) throw new Error('a figure has at most 12 panels');
+      panelSpecs(s).forEach((p, i) => {
+        const where = `panel ${String.fromCharCode(97 + i)}`;
+        if (!s.panels[i] || typeof s.panels[i] !== 'object' || Array.isArray(s.panels[i])) throw new Error(`${where} must be an object: a simple chart, {"kind", "data", "x", "y", "title"}`);
+        if (Array.isArray(p.panels)) throw new Error(`${where} has panels of its own: a panel is one simple chart`);
+        let k;
+        try { k = checkSimple(p); } catch (e) { throw new Error(`${where}: ${e.message}`); }
+        if (k === 'timeline') throw new Error(`${where} is a timeline: a timeline is a figure of its own, not a panel`);
+      });
+      return 'panels';
+    }
     const raw = String(s.kind || s.chart || '').toLowerCase().trim();
     // an unknown kind (a small model's "contourf", "radar"): the app chooses one from the data instead of failing
     const kind = KINDS[raw] || KINDS[raw.replace(/[ _-]?(chart|plot|graph)$/, '')] || 'auto';
@@ -721,6 +749,7 @@
     const s = { ...s0 };
     let kind = checkSimple(s);
     if (kind === 'timeline') return { timeline: s };
+    if (kind === 'panels') return expandPanels(s, t, width);
     const raw = Array.isArray(s.data) ? s.data : s.data.values;
     const { rows, errFields, units } = cleanRows(raw);
     const L = t.L || CHART_LOOKS.presentation;
@@ -1187,6 +1216,114 @@
     shareTitles(vl);
     return { vl };
   }
+  /** A figure of panels ({"panels": [...]}, see isPanels) as one Vega-Lite concat, `width` the whole figure's.
+   *  - every plot is the same size, and Vega's grid puts the plots of a column under each other and those of a row
+   *    side by side (the room for axes is per column and per row), so the plot areas line up;
+   *  - a shared axis ("share") is one scale across the panels, drawn once: its labels and title stay on the left
+   *    column (y) and the bottom row (x) only;
+   *  - panels that colour by the same series have one colour scale and one legend, above the figure;
+   *  - too narrow for the columns asked for, the panels take fewer columns (down to one).
+   *  Panels have no zoom or legend clicks: one selection cannot drive scales several panels share. */
+  const PANEL_MIN = 150, PANEL_GAP = 22;
+  function expandPanels(s, t, width) {
+    const L = t.L || CHART_LOOKS.presentation;
+    const specs = panelSpecs(s), n = specs.length, share = panelShare(s);
+    const asked = Math.round(Number(s.columns || s.cols)) || (n <= 3 ? n : n === 4 ? 2 : 3);
+    let cols = Math.max(1, Math.min(n, asked));
+    // the room that is not plot: a column's own axis (labels and a title) takes about 58 px, one that shows no
+    // labels 8; the drawing is measured after it is drawn and brought to the width (vegaView)
+    const perFor = (c) => Math.floor((width - 58 - (c - 1) * (share.y ? 8 : 58) - (c - 1) * PANEL_GAP - 6) / c);
+    // (decided once for a drawing: drawn again a little narrower or wider to fit, it keeps its columns)
+    if (t.hints && t.hints._cols > 0) cols = Math.min(n, t.hints._cols);
+    else while (cols > 1 && perFor(cols) < PANEL_MIN) cols--;
+    const per = Math.max(110, perFor(cols)), rows = Math.ceil(n / cols);
+    const tt = { ...t, hints: { ...(t.hints || {}), legend: true } };  // series are named in the one legend, not at each panel's lines
+    const views = specs.map((p) => {
+      const v = expandSimple(p, tt, per).vl;
+      for (const k of ['$schema', 'autosize', 'padding', 'config']) delete v[k];
+      return v;
+    });
+    const layersOf = (v) => { const out = []; const walk = (x) => { if (!x || typeof x !== 'object') return; if (Array.isArray(x.layer)) x.layer.forEach(walk); else out.push(x); }; walk(v); return out; };
+    const height = Math.max(...views.map((v) => (typeof v.height === 'number' ? v.height : 0)), 120);
+    views.forEach((v) => {
+      v.width = per; v.height = height;
+      for (const l of layersOf(v)) {
+        delete l.params;
+        const o = l.encoding && l.encoding.opacity;
+        if (o && typeof o === 'object' && o.condition && o.condition.param) delete l.encoding.opacity;
+      }
+    });
+    // -- one legend: the panels' series on one scale, in the order they first appear, the legend kept by one panel
+    const SER = ['color', 'fill', 'stroke', 'shape', 'strokeDash'];
+    const seriesEnc = (v) => { for (const l of layersOf(v)) { const c = l.encoding && l.encoding.color; if (c && typeof c === 'object' && c.field && c.type === 'nominal' && c.scale && Array.isArray(c.scale.domain)) return c; } return null; };
+    const withSeries = views.map((v) => seriesEnc(v)).map((c, i) => (c ? { i, field: c.field, domain: c.scale.domain.map(String) } : null)).filter(Boolean);
+    const resolve = { scale: {}, axis: {}, legend: {} };
+    if (withSeries.length > 1) {
+      const first = withSeries[0];
+      const same = withSeries.every((w) => w.field === first.field || w.domain.some((d) => first.domain.includes(d)));
+      if (same) {
+        const union = [];
+        for (const w of withSeries) for (const d of seriesEnc(views[w.i]).scale.domain) if (!union.some((u) => String(u) === String(d))) union.push(d);
+        // the legend's rows are worked out for the whole figure's width
+        TXT = { ...TXT0, font: t.font || FONT };
+        const each = Math.max(...union.map((u) => measure(String(u), L.label, 400))) + 34;
+        const all = union.reduce((a, u) => a + measure(String(u), L.label, 400) + 34, 0);
+        const legend0 = seriesEnc(views[first.i]).legend || {};
+        const legend = { orient: 'top', title: legend0.title != null ? legend0.title : null, ...(all > width - 30 ? { columns: Math.max(1, Math.floor((width - 30) / each)) } : {}) };
+        const title = seriesEnc(views[first.i]).title;
+        withSeries.forEach((w) => {
+          for (const l of layersOf(views[w.i])) for (const ch of SER) {
+            const c = l.encoding && l.encoding[ch];
+            if (!c || typeof c !== 'object' || c.field !== w.field || c.type !== 'nominal') continue;
+            c.scale = { ...(c.scale || {}), domain: union.slice() };
+            c.sort = union.slice();
+            if (title !== undefined) c.title = title;
+            if (c.legend !== null) c.legend = { ...legend };  // (the same on every panel: Vega-Lite makes them one)
+          }
+        });
+        for (const ch of SER) { resolve.scale[ch] = 'shared'; resolve.legend[ch] = 'shared'; }
+      } else for (const ch of SER) { resolve.scale[ch] = 'independent'; resolve.legend[ch] = 'independent'; }
+    }
+    // -- shared axes: one scale, its labels and title on the left column (y) and the bottom row (x)
+    const posOf = (v, ch) => { for (const l of layersOf(v)) { const e = l.encoding && l.encoding[ch]; if (e && typeof e === 'object' && e.field && e.type) return e; } return null; };
+    const scaleKind = (e) => (e ? `${e.type === 'ordinal' ? 'nominal' : e.type}/${(e.scale && e.scale.type) || ''}/${e.bin ? 'bin' : ''}` : '');
+    const shared = { x: false, y: false };
+    for (const ch of ['x', 'y']) {
+      if (!share[ch] || n < 2) { resolve.scale[ch] = 'independent'; continue; }
+      const kinds = new Set(views.map((v) => scaleKind(posOf(v, ch))));
+      if (kinds.size !== 1 || kinds.has('')) { resolve.scale[ch] = 'independent'; continue; }  // a category axis and a number axis cannot be one
+      resolve.scale[ch] = 'shared'; resolve.axis[ch] = 'independent'; shared[ch] = true;
+      views.forEach((v, i) => {
+        const col = i % cols;
+        // the last panel of a column carries the x axis (a short last row leaves the one above it at the bottom)
+        const edge = ch === 'y' ? col === 0 : i + cols >= n;
+        if (edge) return;
+        for (const l of layersOf(v)) {
+          const e = l.encoding && l.encoding[ch];
+          if (!e || typeof e !== 'object' || Array.isArray(e) || e.axis === null) continue;
+          if (!(e.field || e.aggregate || e.datum !== undefined)) continue;
+          e.title = null;
+          // (a y axis keeps its labels' height, unseen and a pixel wide: a panel's title stands above its axis, and
+          // without them the titles of a row stood at different heights)
+          e.axis = { ...(e.axis || {}), title: null, ...(ch === 'y' ? { labelOpacity: 0, labelLimit: 1, labelPadding: 0 } : { labels: false }) };
+        }
+      });
+    }
+    const sub = s.subtitle ? uniText(String(s.subtitle)) : '';
+    const title = s.title ? { text: uniText(String(s.title)), ...(sub ? { subtitle: sub } : {}), anchor: 'start' } : undefined;
+    views.forEach((v) => wrapTitle(v, per - 18, L, t.font));
+    const vl = {
+      $schema: 'https://vega.github.io/schema/vega-lite/v6.json',
+      ...(title ? { title } : {}),
+      concat: views,
+      columns: cols,
+      spacing: { column: PANEL_GAP, row: shared.x ? 14 : PANEL_GAP },  // (a column's gap keeps the end labels of two x axes apart)
+      align: 'all',
+      bounds: 'full',
+      resolve,
+    };
+    return { vl, panels: { n, cols, rows, per, shared } };
+  }
   /** Layers drawn on one axis share its title: a layer without one (the error bars, the value labels) made Vega-Lite
    *  join the titles ("Ion current density (mA/cm²), j"). */
   function shareTitles(spec) {
@@ -1565,7 +1702,7 @@
     if (isSimple(spec)) {
       const e = expandSimple(spec, t, width);
       if (e.timeline) return { timeline: e.timeline };
-      return { vl: wrapTitle(e.vl, width, t.L, t.font) };
+      return { vl: wrapTitle(e.vl, width, t.L, t.font), ...(e.panels ? { panels: e.panels } : {}) };
     }
     const s = tame(fixVegaLite(JSON.parse(JSON.stringify(spec))));
     shareCategoryOrder(s);
@@ -2038,9 +2175,10 @@
     const own = FE ? FE.styleIn(sp) : null;
     const L = chartLook((st && st.look) || lookNow());
     if (FE) sp = FE.bare(sp);
-    if (!isSimple(sp)) sp = uniSpec(stripVisual(JSON.parse(JSON.stringify(sp))));
+    if (!isSimple(sp)) { sp = uniSpec(stripVisual(JSON.parse(JSON.stringify(sp)))); delete sp.caption; }  // (the caption is the app's, not Vega-Lite's)
     t = lookTheme(t, L);
-    const panels = !isSimple(sp) && [sp.hconcat, sp.concat].some((a) => Array.isArray(a) && a.length > 1);
+    const simplePanels = isPanels(sp) && sp.panels.length > 1;
+    const panels = simplePanels ? Number(sp.columns || sp.cols) !== 1 : !isSimple(sp) && [sp.hconcat, sp.concat].some((a) => Array.isArray(a) && a.length > 1);
     // (two columns, or the room there is: shrunk to fit the chat its type fell below a readable size)
     const T = figTarget(own, sp.size, opts && opts.venue);
     if (T && !T.own) width = +T.w.toFixed(2);
@@ -2050,9 +2188,12 @@
     const stTheme = st && st.palette && !(own && own.palette !== undefined) ? { ...st, palette: undefined } : st;
     if (st) { t = FE.theme(t, stTheme); width = FE.chartWidth(st, width || 520); }
     /** The Vega-Lite and the Vega config to draw, in the look and with the user's own style. */
+    let panelCols = 0;  // the columns a figure of panels took when it was first built
     const build = (hints) => {
+      if (panelCols) hints = { ...(hints || {}), _cols: panelCols };
       const tt = hints && Object.keys(hints).length ? { ...t, hints } : t;
       const v = vlFor(sp, tt, (hints && hints._drawW) || width || 520);
+      if (v.panels && !panelCols) panelCols = v.panels.cols;
       if (v.timeline) throw new Error('a timeline is not a Vega chart');
       if (hints && hints._hk) scaleHeights(v.vl, hints._hk);
       panelLetters(v.vl, L);
@@ -2084,8 +2225,12 @@
     // venue's tallest. Text sizes are then judged at that scale.
     let drawW = width || 520, wTries = 0;
     const hSeen = [];  // [plot-height factor, the figure's height at print]: what is not plot (titles, axes) does not shrink
+    const fitWidth = (sc, want) => {
+      if (Math.abs(sc.width - want) > 0.75 && wTries < 2) { wTries++; drawW = Math.max(120, drawW + (want - sc.width)); fig.hints._drawW = drawW; return true; }
+      return false;
+    };
     const fitTarget = (sc) => {
-      if (Math.abs(sc.width - T.w) > 0.75 && wTries < 2) { wTries++; drawW = Math.max(120, drawW + (T.w - sc.width)); fig.hints._drawW = drawW; return true; }
+      if (fitWidth(sc, T.w)) return true;
       const k = T.w / sc.width;
       fig.target.ptPerPx = 0.75 * k;
       if (sc.height * k > T.maxH + 1 && hSeen.length < 3) {
@@ -2104,13 +2249,14 @@
     if (opts && opts.check === false) return stamp(await draw(fig));
     runChecks(fig, 'spec');
     let view = null;
-    const LAST = T ? 7 : 4;
+    const LAST = T ? 7 : simplePanels ? 6 : 4;
     try {
       for (let pass = 0; ; pass++) {
         view = await draw(fig);
         fig.again = false; fig.openDrawn.clear();
         const scene = sceneTexts(view);
-        if (T && pass < LAST && fitTarget(scene)) { fig.again = true; fig.rebuild = true; } else runChecks(fig, 'drawn', scene);
+        // (panels are not Vega-Lite's fit-x: the figure is brought to the width it has by drawing its plots narrower or wider)
+        if (pass < LAST && (T ? fitTarget(scene) : simplePanels && fitWidth(scene, fig.width))) { fig.again = true; fig.rebuild = true; } else runChecks(fig, 'drawn', scene);
         if (!fig.again) break;
         view.finalize(); view = null;
         if (container) container.replaceChildren();
@@ -3304,6 +3450,8 @@
     return [keys.join(','), ...rows.map((r) => keys.map((k) => cell(r[k])).join(','))].join('\n') + '\n';
   }
   function inlineValues(spec) {
+    // a figure of panels: every panel's rows, each with its panel's letter
+    if (isPanels(spec)) return panelSpecs(spec).flatMap((p, i) => (inlineValues(p) || []).map((r) => (r && typeof r === 'object' && !Array.isArray(r) ? { panel: String.fromCharCode(97 + i), ...r } : r)));
     if (isSimple(spec)) return Array.isArray(spec.data) ? spec.data : spec.data && spec.data.values ? spec.data.values : spec.events || null;
     const out = [];
     const take = (s) => { if (s && s.data && Array.isArray(s.data.values)) out.push(s.data.values); (s && s.layer || []).forEach(take); };
@@ -3594,7 +3742,162 @@
   /** through the shared exporter (static/figexport.js) when it's there: styles on the elements, ids unique, a size */
   const asFile = (svg, kind) => { const X = window.RBFigExport; try { return X ? X.standalone(svg, { kind }) : svg; } catch { return svg; } };
 
-  window.RBFigures = { paperChartSvg, paperDiagram, checkChart, checkDiagram, checkSimple, expandSimple, isSimple, fixVegaLite, diagramText, vegaView, parseJSON, slug, catOrder, safeArith, vlFor,
+  // ---------------------------------------------------------------- captions and figure numbers
+  /* A figure's caption is kept in its block, so it is saved, copied and exported with the figure:
+   *   ```chart / ```diagram   a "caption" key in the JSON
+   *   ```mermaid              a line "%% caption: ..." (a mermaid comment)
+   *   ```svg                  a comment "<!-- caption: ... -->" before </svg>
+   * Its number is not kept anywhere: figures are numbered in the order they stand in their document (an answer, a
+   * summary), so a figure moved or taken out leaves the rest numbered rightly. Every figure counts, captioned or not.
+   * The caption shows under the figure ("Figure 2. ..."), is edited there (a click, or the Caption button), and goes
+   * out with the answer when it is copied (static/copytext.js) and with a note's export (app/figcaptions.py). */
+  const FIGURE_LANGS = ['chart', 'diagram', 'mermaid', 'svg'];
+  const CAP_MM = /^[ \t]*%%[ \t]*caption(?:[ \t]*:[ \t]*|[ \t]+)(.*?)[ \t]*$/im;
+  const CAP_SVG = /<!--\s*caption(?:\s*:\s*|\s+)([\s\S]*?)\s*-->/i;
+  const capClean = (v) => (typeof v === 'string' ? v.replace(/\s+/g, ' ').trim().slice(0, 2000) : '');
+  /** The caption kept in a block ('' when it has none). */
+  function captionOf(lang, src) {
+    src = String(src == null ? '' : src);
+    lang = String(lang || '').toLowerCase();
+    if (lang === 'mermaid') { const m = CAP_MM.exec(src); return m ? capClean(m[1]) : ''; }
+    if (lang === 'svg') { const m = CAP_SVG.exec(src); return m ? capClean(m[1].replace(/&#45;/g, '-')) : ''; }
+    if (!src.includes('"caption"')) return '';
+    try { const o = parseJSON(src, 'figure'); return o && typeof o === 'object' ? capClean(o.caption) : ''; } catch { return ''; }
+  }
+  /** The block's text with this caption kept in it ('' takes it out); what else it says stays as written. */
+  function withCaption(lang, src, text) {
+    src = String(src == null ? '' : src);
+    lang = String(lang || '').toLowerCase();
+    const cap = capClean(String(text == null ? '' : text));
+    if (lang === 'mermaid') {
+      const b = src.replace(new RegExp('\\n?' + CAP_MM.source, 'im'), '');
+      if (!cap) return b;
+      // before the style's line, which stays last (static/figedit.js)
+      const lines = b.replace(/\s+$/, '').split('\n'), at = lines.findIndex((l) => /^[ \t]*%%[ \t]*rbStyle[ \t]/.test(l));
+      lines.splice(at < 0 ? lines.length : at, 0, `%% caption: ${cap}`);
+      return lines.join('\n');
+    }
+    if (lang === 'svg') {
+      const b = src.replace(new RegExp('\\s*' + CAP_SVG.source, 'i'), '');
+      if (!cap) return b;
+      const note = `<!-- caption: ${cap.replace(/-(?=-)/g, '&#45;').replace(/-$/, '&#45;')} -->`, i = b.toLowerCase().lastIndexOf('</svg>');
+      return i < 0 ? b + '\n' + note : b.slice(0, i) + note + '\n' + b.slice(i);
+    }
+    const FE = window.RBFigEdit;
+    const spliced = FE && FE.spliceKey ? FE.spliceKey(src, 'caption', cap || null) : null;
+    if (spliced != null) return spliced;
+    let o;
+    try { o = parseJSON(src, 'figure'); } catch { return src; }
+    if (!o || typeof o !== 'object' || Array.isArray(o)) return src;
+    delete o.caption;
+    if (cap) o.caption = cap;
+    return JSON.stringify(o, null, src.includes('\n') ? 1 : 0);
+  }
+  /** "Figure 2. Its caption" for the nth figure block of a text (count: { n }, raised for every figure block), or
+   *  '' when the block is no figure or has no caption. The text ways out of an answer use it (static/copytext.js). */
+  function captionLine(lang, src, count) {
+    lang = String(lang || '').toLowerCase();
+    if (!FIGURE_LANGS.includes(lang)) return '';
+    count.n = (count.n || 0) + 1;
+    const cap = captionOf(lang, src);
+    return cap ? `Figure ${count.n}. ${uniText(cap)}` : '';
+  }
+  const CAP_CSS = `
+.rb-figcap{margin:8px 4px 4px;font:13px/1.5 var(--sans,system-ui,sans-serif);color:var(--ink,#15181B);text-align:left;overflow-wrap:anywhere}
+.rb-figcap[hidden]{display:none}
+.rb-figcap-n{font-weight:600}
+.rb-figcap-t{cursor:text;border-radius:3px}
+.rb-figcap-t:hover{background:color-mix(in srgb,var(--ink,#15181B) 6%,transparent)}
+.rb-figcap textarea{display:block;width:100%;box-sizing:border-box;margin:2px 0 0;padding:5px 7px;font:inherit;color:inherit;background:var(--ground,#EEEFEB);border:1px solid var(--rule,#D5D7D1);border-radius:4px;resize:vertical;min-height:2.6em}
+.rb-figcap textarea:focus{outline:2px solid color-mix(in srgb,var(--ink,#15181B) 35%,transparent);outline-offset:1px}
+.md-visual-drawing .rb-figcap{display:none}
+`;
+  let capCSS = false;
+  const FIG_BOX = FIGURE_LANGS.map((l) => `.md-visual-${l}`).join(', ');
+  /** The document a figure stands in: the answer or summary it is part of. */
+  const docOf = (box) => (box.closest && box.closest('.msg-body, .ai-sum-body, .md')) || box.parentElement;
+  /** Figures numbered in the order they stand in `doc`: "Figure 1." on each caption, the number on the box. */
+  function numberFigures(doc) {
+    if (!doc || !doc.querySelectorAll) return 0;
+    let n = 0;
+    for (const box of doc.querySelectorAll(FIG_BOX)) {
+      n++;
+      box.dataset.figure = String(n);
+      const lab = box.querySelector('.rb-figcap-n');
+      if (lab) lab.textContent = `Figure ${n}.`;
+    }
+    return n;
+  }
+  /** {lang, src} of the block a figure box shows (a mermaid block the app drew itself: the mermaid it came from). */
+  function blockOfBox(box, kind) {
+    const orig = box._rbOrig, code = box.querySelector('.md-visual-code code');
+    return orig ? { lang: orig.lang, src: orig.src } : { lang: kind, src: code ? code.textContent.trim() : '' };
+  }
+  /** The caption under a figure box and its Caption button (static/figedit.js attach, for every figure box). */
+  function attachCaption(box, kind) {
+    if (!FIGURE_LANGS.includes(kind) || !box || box.querySelector('.rb-figcap')) return;
+    const tools = box.querySelector('.md-visual-tools'), fig = box.querySelector('.md-visual-fig');
+    if (!tools || !fig) return;
+    if (!capCSS) { const st = document.createElement('style'); st.id = 'rb-figcap-style'; st.textContent = CAP_CSS; document.head.appendChild(st); capCSS = true; }
+    const row = document.createElement('div'); row.className = 'rb-figcap'; row.hidden = true;
+    const lab = document.createElement('span'); lab.className = 'rb-figcap-n'; lab.textContent = 'Figure';
+    const txt = document.createElement('span'); txt.className = 'rb-figcap-t'; txt.title = 'Click to edit the caption';
+    row.append(lab, ' ', txt);
+    fig.after(row);
+    let cap = '';
+    const show = () => { txt.textContent = uniText(cap); row.hidden = !cap; btn.textContent = cap ? 'Edit caption' : 'Caption'; };
+    const keep = (text) => {
+      const { lang, src } = blockOfBox(box, kind);
+      const next = src ? withCaption(lang, src, text) : src;
+      if (!src || next === src) { show(); return; }
+      // kept in the answer (static/app.js saves the chat on rb:block-repaired), and drawn again in place
+      if (B && B.repaired) B.repaired(lang, src, next, box);
+      const pre = document.createElement('pre'), c = document.createElement('code');
+      c.className = 'language-' + lang; c.textContent = next; pre.append(c);
+      const parent = box.parentElement, doc = docOf(box);
+      box.replaceWith(pre);
+      if (window.RBVisuals && parent) window.RBVisuals.draw(parent);
+      numberFigures(doc);
+    };
+    const edit = () => {
+      if (row.querySelector('textarea')) { row.querySelector('textarea').focus(); return; }
+      const ta = document.createElement('textarea');
+      ta.value = cap; ta.rows = 2; ta.placeholder = 'What the figure shows (Enter to keep, Esc to cancel)';
+      ta.setAttribute('aria-label', 'Figure caption');
+      row.hidden = false; txt.hidden = true;
+      row.append(ta);
+      let done = false;
+      const end = (save) => {
+        if (done) return;
+        done = true;
+        const v = capClean(ta.value);
+        ta.remove(); txt.hidden = false;
+        if (save && v !== cap) keep(v); else show();
+      };
+      ta.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); end(true); }
+        else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); end(false); }
+      });
+      ta.addEventListener('blur', () => end(true));
+      ta.focus(); ta.select();
+    };
+    const btn = document.createElement('button');
+    btn.type = 'button'; btn.className = 'btn btn-text btn-sm rb-figcap-btn'; btn.textContent = 'Caption';
+    btn.title = 'A caption under this figure, kept with it and exported with it; figures are numbered in order';
+    btn.addEventListener('click', edit);
+    txt.addEventListener('click', edit);
+    const after = tools.querySelector('.fe-edit');
+    tools.insertBefore(btn, after ? after.nextSibling : tools.children[1] || null);
+    // the box joins the page (and is told which block it came from) just after this: its caption and number then
+    Promise.resolve().then(() => {
+      cap = captionOf(blockOfBox(box, kind).lang, blockOfBox(box, kind).src);
+      show();
+      const doc = docOf(box);
+      if (doc) numberFigures(doc);
+    });
+  }
+
+  window.RBFigures = { captionOf, withCaption, captionLine, attachCaption, numberFigures, FIGURE_LANGS, isPanels, paperChartSvg, paperDiagram, checkChart, checkDiagram, checkSimple, expandSimple, isSimple, fixVegaLite, diagramText, vegaView, parseJSON, slug, catOrder, safeArith, vlFor,
     timelineSvg, styledTimeline, texLite, fromMermaid, toCSV, cleanRows, theme, paper, chartConfig, roomWidth, printWidth, pngOfSvg,
     figureCheck, figureChecks: FIG_CHECKS, isPlaceholder, checkChip, palette: () => JSON.parse(JSON.stringify(PAL)), seriesDashes,
     VENUES, VENUE_IDS, COL_NAMES, OTHER_WIDTHS, venueTarget, venuePresets, presetTarget, figTarget, targetNow, paperChart, edgeCrossings };

@@ -58,6 +58,7 @@
   function fromMarkdown(md) {
     const lines = String(md || '').replace(/\r\n?/g, '\n').split('\n');
     const out = [];
+    const figs = { n: 0 }, FG = window.RBFigures;  // figures are numbered in order; a caption kept in a block goes with it
     for (let i = 0; i < lines.length; i++) {
       const line = lines[i];
       // fenced code: code stays exactly as written; a chart or diagram becomes a mention of it
@@ -67,7 +68,10 @@
         let j = i + 1;
         while (j < lines.length && !lines[j].trim().startsWith(fence)) body.push(lines[j++]);
         i = j;
-        if (VISUAL[lang]) { const t = blockTitle(body.join('\n')); out.push(`[${VISUAL[lang]}${t ? ': ' + inline(t) : ''}]`, ''); }
+        if (VISUAL[lang]) {
+          const t = blockTitle(body.join('\n')), cap = FG && FG.captionLine ? FG.captionLine(lang, body.join('\n'), figs) : '';
+          out.push(`[${VISUAL[lang]}${t ? ': ' + inline(t) : ''}]`, ...(cap ? [cap] : []), '');
+        }
         else out.push(...body, '');
         continue;
       }
@@ -130,7 +134,10 @@
         } catch { rep = null; }
       }
       if (!rep) { rep = document.createElement('p'); rep.textContent = `[${label}${title ? ': ' + title : ''}]`; }
+      // its caption and number (static/figures.js), under it
+      const cap = v.querySelector('.rb-figcap:not([hidden])'), capText = cap ? [cap.querySelector('.rb-figcap-n'), cap.querySelector('.rb-figcap-t')].map((x) => (x ? x.textContent.trim() : '')).filter(Boolean).join(' ') : '';
       v.replaceWith(rep);
+      if (capText) { const p = document.createElement('p'); p.textContent = capText; rep.after(p); }
     });
     for (const n of box.querySelectorAll('button, .code-head, .md-visual-tools, .rb-math-bar, [role="toolbar"], .msg-vision, script, style')) n.remove();
     for (const k of [...box.querySelectorAll('.katex-display, .katex')]) {

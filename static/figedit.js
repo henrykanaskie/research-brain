@@ -205,7 +205,7 @@
   }
   /** Where the top-level object of a JSON text is, and where its "rbStyle" entry is: {open, close, key, end}
    *  (indexes into the text), or null when the text isn't one object. Strings are skipped whole. */
-  function topLevel(text) {
+  function topLevel(text, key = KEY) {
     const start = text.indexOf('{');
     if (start < 0 || text.slice(0, start).trim()) return null;
     let depth = 0, i = start, keyAt = -1, keyEnd = -1, expectKey = true, lastKey = null, lastKeyAt = -1;
@@ -225,7 +225,7 @@
         continue;
       }
       if (depth !== 1) continue;
-      if (c === ':' && lastKey === KEY && keyAt < 0) {
+      if (c === ':' && lastKey === key && keyAt < 0) {
         keyAt = lastKeyAt;
         // a value that isn't an object or array: ends at the next comma or the closing brace
         let j = i + 1; while (/\s/.test(text[j] || '')) j++;
@@ -237,8 +237,8 @@
     return { open: start, close: i, key: keyAt, end: keyEnd };
   }
   /** The block's text with "rbStyle" replaced, added before the closing brace, or taken out; null if it can't be. */
-  function spliceStyle(src, st) {
-    const t = topLevel(src);
+  function spliceStyle(src, st, key = KEY) {
+    const t = topLevel(src, key);
     if (!t) return null;
     let text = src, close = t.close;
     if (t.key >= 0) {
@@ -252,13 +252,26 @@
       text = text.slice(0, a) + text.slice(b);
       close -= b - a;
     }
-    if (!st) return text;
+    if (st == null) return text;
     let r = close - 1; while (r > t.open && /\s/.test(text[r])) r--;
     const multi = text.slice(t.open, close).includes('\n');
     const ind = (/\n( {1,8}|\t+)"/.exec(text) || [null, '  '])[1];
-    const entry = `"${KEY}": ${JSON.stringify(st)}`;
+    const entry = `"${key}": ${JSON.stringify(st)}`;
     if (r === t.open) return text.slice(0, t.open + 1) + (multi ? `\n${ind}${entry}\n` : entry) + text.slice(close);
     return text.slice(0, r + 1) + (multi ? `,\n${ind}${entry}` : `, ${entry}`) + text.slice(r + 1);
+  }
+  /** A JSON block's text with one top-level entry set (value null: taken out), everything else as it was written;
+   *  null when the text can't be spliced (not one plain JSON object). A figure's caption is kept this way. */
+  function spliceKey(src, key, value) {
+    const o = parseLoose(src);
+    if (!isObj(o)) return null;
+    const out = spliceStyle(String(src), value, key);
+    if (out == null) return null;
+    const back = parseLoose(out);
+    if (!isObj(back)) return null;
+    const want = { ...o }; delete want[key]; if (value != null) want[key] = value;
+    const same = (a, b) => JSON.stringify(Object.keys(a).sort().map((k) => [k, a[k]])) === JSON.stringify(Object.keys(b).sort().map((k) => [k, b[k]]));
+    return same(back, want) ? out : null;
   }
   /** A block made from another (a mermaid flowchart read as a diagram, a figure redone by Polish) keeps the style. */
   function carry(fromLang, toLang, fromSrc, toSrc) {
@@ -1501,6 +1514,8 @@
       title: 'Change its size for a paper or a slide, its fonts, colours, words and lines, and export it',
       onclick: () => editBox(box, kind) });
     tools.insertBefore(btn, tools.children[1] || null);
+    // its caption and number under it (static/figures.js)
+    if (F() && F().attachCaption) F().attachCaption(box, kind);
   }
   function editBox(box, kind) {
     if (box.querySelector('.md-visual-err') || !box.querySelector('.md-visual-fig svg, .md-visual-fig img')) { say('This figure isn’t drawn, so it can’t be edited. Show code to see it.', 'info'); return null; }
@@ -1529,7 +1544,7 @@
 
   window.RBFigEdit = {
     attach, open, editBox,
-    styleIn, drawStyle, bare, withStyle, carry, sane,
+    styleIn, drawStyle, bare, withStyle, carry, sane, spliceKey,
     theme, chartWidth, restyleVL, vegaConfig, restyleDiagram, diagramOpts, restyleTimeline, mermaidSource, finishSvg, svgSource,
     renderFig, physicalSvg, standaloneSvg, printSize, rasterize, smallestPt, wordsOf, pngWithDpi, pdfOf, vectorPdf,
     SIZES, FONTS, PALETTES,

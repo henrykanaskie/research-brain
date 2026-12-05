@@ -21,6 +21,7 @@ are left out (no page, no fragment, no title in a link) unless include_private=T
 """
 from __future__ import annotations
 
+from . import figcaptions
 from . import fsio
 import datetime as dt
 import html
@@ -304,6 +305,9 @@ def _note_page(n: dict, frags: list[dict], where: dict[str, str], titles: dict[s
     if linked:
         items = "".join(f'<li><a class="t" href="{_e(_href(j, where, False))}">{_e(titles[j])}</a></li>' for j in linked)
         parts.append(f'<section><h2>Linked notes</h2><ul class="list">{items}</ul></section>')
+    figs = 0  # a figure block's caption under it, the page's figures numbered in order (app/figcaptions.py)
+    for k in fields:
+        fields[k], figs = figcaptions.number(fields[k], figs)
     texts = [n.get(k, "") for k in WIKI_FIELDS] + [t for f in frags for t in (f["quote"], f["body"])]
     links = _links_for(texts, resolve, where, titles)
     parts.append(_foot("../", {"fields": fields, "links": links}))

@@ -268,8 +268,13 @@ CHART_RICH = (
     "for a scatter; \"value\" for a heatmap's cell number; \"annotations\": [{\"x\": v, \"label\"}, {\"y\": v, "
     "\"label\"}, {\"x\": [a, b], \"label\"} for a shaded span, {\"x\", \"y\", \"label\"} to circle a point]; "
     "\"size\": \"single\"|\"double\" (paper column width when saved). A timeline is {\"kind\": \"timeline\", "
-    "\"events\": [{\"date\": \"1971\", \"label\", \"detail\", \"highlight\": true}]}. For a chart the kinds can't "
-    "express (several panels, a dual encoding), write a full Vega-Lite spec instead (data inline). " + "CHECKLIST, "
+    "\"events\": [{\"date\": \"1971\", \"label\", \"detail\", \"highlight\": true}]}. SEVERAL PANELS in one "
+    "figure: {\"title\", \"panels\": [{a simple chart with its own \"title\" and \"data\"}, ...], \"columns\": 2, "
+    "\"share\": \"x\"|\"y\"|\"both\"}; keys set beside \"panels\" (\"kind\", \"x\", \"y\", \"series\") are every "
+    "panel's default; the app letters the panels a, b, c, lines up the plots, draws a shared axis once and one legend. "
+    "\"caption\": one or two sentences under the figure saying what it shows (the app numbers figures; never write "
+    "\"Figure 1\" yourself). For a chart the kinds can't "
+    "express (a dual encoding), write a full Vega-Lite spec instead (data inline). " + "CHECKLIST, "
     "like a journal's figure editor: (1) every axis has a title with its unit (\"Electron density\", unit \"m^-3\"); "
     "(2) the right kind: lines for a trend over a continuous x, bars or dots to compare categories, scatter (with "
     "\"fit\") for a relation; never pie or 3D to compare; \"log\": true when values span decades; (3) no title that "
@@ -311,7 +316,8 @@ DIAGRAM_RICH = (
     "[{\"label\", \"group\" or \"style\"}]. Simple math in labels: T_e, n_i, \\alpha, cm^-3. Draw the real structure "
     "(feedback loops, branches, what flows along each edge), not a list in boxes. Edge labels of two to four words. "
     "No colours, fonts, emoji or \"rbStyle\": the user's Look draws it (scientific boxes and lines in the "
-    "professional looks). Use this for any schematic of boxes and arrows instead of hand-written SVG.")
+    "professional looks). Optional \"caption\": a sentence under the diagram saying what it shows. "
+    "Use this for any schematic of boxes and arrows instead of hand-written SVG.")
 DIAGRAM_EXAMPLE = (
     '{"nodes": [{"id": "d", "label": "Langmuir probe traces", "icon": "sensor"},\n'
     ' {"id": "f", "label": "I-V curve fit", "sub": "T_e, n_e"}, {"id": "ok", "label": "Residual small?"},\n'
