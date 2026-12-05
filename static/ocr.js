@@ -161,18 +161,22 @@
       langRow.hidden = !s.engine;
       if (document.activeElement !== langs) langs.value = (s.languages || []).join(', ');
     }
+    // Only the answer to the latest request is shown: an earlier one's answer that arrives later (the languages'
+    // save, when the switch is pressed right after it) describes what was, and would put the switch back.
+    let asked = 0;
+    const ask = async (method, body) => { const mine = ++asked; const s = await call(method, '/api/ocr', body); if (mine === asked) paint(s); return s; };
     sw.addEventListener('change', async () => {
       try {
-        const s = await call('PUT', '/api/ocr', { auto: sw.checked });
-        paint(s);
+        const s = await ask('PUT', { auto: sw.checked });
         say(s.auto ? 'Scanned PDFs are recognised on this computer from now on, the ones already in your library too.' : 'Scanned PDFs are no longer recognised by themselves.');
       } catch (e) { sw.checked = !sw.checked; say(e.message, true); }
     });
     langs.addEventListener('change', async () => {
-      try { const s = await call('PUT', '/api/ocr', { languages: langs.value }); langs.blur(); paint(s); say(s.languages.length ? `Scans are read as ${s.languages.join(', ')}.` : 'Scans are read in the languages of this computer.'); }
+      try { const s = await ask('PUT', { languages: langs.value }); langs.blur(); say(s.languages.length ? `Scans are read as ${s.languages.join(', ')}.` : 'Scans are read in the languages of this computer.'); }
       catch (e) { say(e.message, true); }
     });
-    call('GET', '/api/ocr').then(paint).catch(() => { how.textContent = 'Text recognition could not be asked about just now.'; sw.disabled = true; });
+    langs.addEventListener('keydown', (e) => { if (e.key === 'Enter') langs.blur(); });  // Enter saves (WebKit saves a text field only when it is left)
+    ask('GET').catch(() => { how.textContent = 'Text recognition could not be asked about just now.'; sw.disabled = true; });
     return sec;
   }
 

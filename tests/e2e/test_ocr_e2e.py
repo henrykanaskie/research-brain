@@ -92,6 +92,48 @@ def _clean(text: str):
 
 
 @pytest.mark.parametrize("engine", ENGINES)
+def test_a_late_answer_to_an_earlier_change_does_not_undo_the_switch_you_just_pressed(srv, engine):
+    """Saving the languages and pressing the switch right after: the answer to the first save (which still says "on")
+    arrives after the press and must not put the switch back. (A slow runner showed this: the switch looked unpressed.)"""
+    with sync_playwright() as pw:
+        b, page = _open(pw, engine, srv)
+        page.evaluate("window.__rbSettings.open('scans')")
+        sec = page.locator("#ls-ocr")
+        sw = sec.locator("#ocr-auto")
+        expect(sec.locator("#ocr-state")).to_contain_text("Off")
+        sw.check()
+        expect(sec.locator("#ocr-state")).to_contain_text("On")
+        held = []
+
+        def slow(route):
+            if route.request.method == "PUT" and "languages" in (route.request.post_data or ""):
+                held.append((route, route.fetch()))  # saved now (it says "on"); the page hears of it after the press
+            else:
+                route.continue_()
+        page.route("**/api/ocr", slow)
+        sec.locator("#ocr-langs").fill("fr")
+        sec.locator("#ocr-langs").press("Enter")
+        for _ in range(100):
+            if held:
+                break
+            page.wait_for_timeout(50)
+        assert held, "the languages were not saved on Enter"
+        sw.uncheck()
+        expect(sec.locator("#ocr-state")).to_contain_text("Off")
+        for route, answer in held:
+            route.fulfill(response=answer)
+        page.wait_for_timeout(600)
+        assert not sw.is_checked(), "the late answer to the languages' save switched it back on"
+        expect(sec.locator("#ocr-state")).to_contain_text("Off")
+        page.unroute("**/api/ocr")
+        st = _call(srv.base, "GET", "/api/ocr")
+        assert st["auto"] is False and st["languages"] == ["fr"], st
+        _call(srv.base, "PUT", "/api/ocr", {"languages": []})
+        assert not page.errors, page.errors
+        b.close()
+
+
+@pytest.mark.parametrize("engine", ENGINES)
 def test_settings_has_the_switch_off_until_you_turn_it_on(srv, engine):
     with sync_playwright() as pw:
         b, page = _open(pw, engine, srv)
