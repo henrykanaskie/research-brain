@@ -9,6 +9,12 @@
  *   Minimal       greyscale and one accent colour
  *   Expressive    the earlier, livelier look: tinted cards, shadows, icons, gradient washes
  *
+ * The journal a figure is for (a venue and a column: AIAA, AGU, Nature, Science, IEEE or none) is kept here too, beside
+ * the look and picked in the same places (Settings > Creations, Style under a chart or diagram, Edit figure's Size).
+ * Figures are then drawn at the column's true width, with no text under the venue's smallest and no taller than
+ * it allows, and saved at 600 DPI at that size (static/figures.js VENUES has the numbers and does the work). It
+ * is kept in this browser's storage, as the look is ("rb.figTarget"); the server's settings have no place for it.
+ *
  * Where it is set:
  *   Settings > Creations       the default for everything (PUT /api/settings {look})
  *   Style, under a creation    that one only, kept in its block: "rbStyle": {"look"} in a chart or diagram (with
@@ -48,6 +54,62 @@
     if (l && l !== cur) { cur = l; remember(l); changed(); }
   }).catch(() => {});
   const current = () => cur;
+
+  // ------------------------------------------------------------------ the journal figures are for
+  const FG = () => window.RBFigures || null;
+  const NO_TARGET = { venue: 'none', col: 'single' };
+  const validTarget = (x) => {
+    const P = FG();
+    if (!x || typeof x !== 'object' || !P || !P.VENUE_IDS.includes(x.venue) || x.venue === 'none') return null;
+    return { venue: x.venue, col: Object.prototype.hasOwnProperty.call(P.VENUES[x.venue].cols, x.col) ? x.col : 'single' };
+  };
+  let tgt = null, tgtRead = false;
+  /** The journal target in the settings: { venue, col }, or null for none. */
+  function target() {
+    if (!tgtRead) { tgtRead = true; try { tgt = validTarget(JSON.parse(localStorage.getItem('rb.figTarget') || 'null')); } catch { tgt = null; } }
+    return tgt;
+  }
+  /** Sets it ({ venue, col }; "none" or null clears it) and draws the figures again. */
+  function setTarget(x) {
+    const next = validTarget(x), was = target();
+    if (JSON.stringify(next) === JSON.stringify(was)) return true;
+    tgt = next;
+    try { if (next) localStorage.setItem('rb.figTarget', JSON.stringify(next)); else localStorage.removeItem('rb.figTarget'); } catch { /* private window: for this session */ }
+    try { window.dispatchEvent(new CustomEvent('rb:target-changed', { detail: { target: next } })); } catch { /* old browser */ }
+    changed();
+    return true;
+  }
+  /** What the target is, in words: "Nature, 1 column (89 mm): text from 5 pt, up to 170 mm tall, 600 DPI". */
+  function targetText(x) {
+    const P = FG(), T = P && x ? P.venueTarget(x.venue, x.col) : null;
+    if (!T) return 'No journal: figures fit where they are shown';
+    return `${T.name} (${P.VENUES[T.venue].says[T.col]}): text from ${T.minPt} pt, up to ${T.maxHmm} mm tall, ${T.dpi} DPI`;
+  }
+  /** The control that picks it: a venue and a column (the same one in Settings, Style and Edit figure). */
+  function targetControl(onChange) {
+    const P = FG();
+    const wrap = el('span', { class: 'lk-target' });
+    if (!P) return wrap;
+    const venue = el('select', { 'aria-label': 'Journal', 'data-name': 'venue' });
+    const col = el('select', { 'aria-label': 'Column', 'data-name': 'column' });
+    const fill = () => {
+      const now = target() || NO_TARGET;
+      venue.replaceChildren(...P.VENUE_IDS.map((id) => el('option', { value: id, text: id === 'none' ? 'No journal' : P.VENUES[id].name, selected: id === now.venue })));
+      const cols = Object.keys(P.VENUES[now.venue].cols || {});
+      col.replaceChildren(...cols.map((c) => el('option', { value: c, text: `${P.COL_NAMES[c]} (${P.VENUES[now.venue].says[c]})`, selected: c === now.col })));
+      col.hidden = !cols.length;
+      venue.value = now.venue; if (cols.length) col.value = now.col;
+      wrap.title = targetText(target());
+    };
+    const pick = () => { setTarget({ venue: venue.value, col: col.value }); fill(); if (onChange) onChange(target()); };
+    venue.addEventListener('change', pick); col.addEventListener('change', pick);
+    for (const s of [venue, col]) for (const ev of ['mousedown', 'click', 'keydown']) s.addEventListener(ev, (e) => e.stopPropagation());
+    wrap.append(venue, col);
+    fill();
+    const sync = () => { if (wrap.isConnected) fill(); else window.removeEventListener('rb:target-changed', sync); };
+    window.addEventListener('rb:target-changed', sync);
+    return wrap;
+  }
   async function setDefault(l) {
     l = valid(l);
     if (!l) return false;
@@ -209,6 +271,7 @@
   function outside(e) { if (menu && !menu.contains(e.target) && !(e.target.closest && e.target.closest('.lk-btn'))) closeMenu(); }
   function onKey(e) {
     if (!menu) return;
+    if (e.key !== 'Escape' && e.target && e.target.tagName === 'SELECT') return;  // (the journal's pickers use the arrows themselves)
     const items = [...menu.querySelectorAll('[role="menuitemradio"],[role="menuitem"]')];
     const i = items.indexOf(document.activeElement);
     if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); const b = menu._btn; closeMenu(); if (b) b.focus(); }
@@ -246,6 +309,11 @@
         if (await setDefault(l)) say(`${LOOKS[l].name} is now the style for everything the app makes`);
       } }, el('span', { class: 'lk-check', 'aria-hidden': 'true' }), el('span', { class: 'lk-txt' }, el('b', { text: 'Use this style for everything' }),
         el('small', { text: 'Makes it the default in Settings › Creations' }))));
+    if ((lang === 'chart' || lang === 'diagram') && FG()) {
+      const note = el('small', { class: 'lk-target-note', text: targetText(target()) });
+      menu.append(el('div', { class: 'lk-sep', role: 'separator' }),
+        el('div', { class: 'lk-target-row' }, el('b', { text: 'Journal, for every figure' }), targetControl((t) => { closeMenu(); say(t ? `Figures are now for ${targetText(t)}` : 'Figures are for no journal now: they fit where they are shown'); }), note));
+    }
     menu._btn = btn;
     document.body.append(menu);
     const r = btn.getBoundingClientRect(), mw = Math.min(300, window.innerWidth - 16);
@@ -327,6 +395,12 @@
       swatch(l), el('b', { text: LOOKS[l].name + (l === DEFAULT ? ' (recommended)' : '') }), el('small', { text: LOOKS[l].about })));
     }
     sec.append(list);
+    if (FG()) {
+      const note = el('p', { class: 'ls-p lk-target-note', text: targetText(target()) });
+      sec.append(el('div', { class: 'ls-h lk-target-h', text: 'Journal the figures are for' }),
+        el('p', { class: 'ls-p', text: 'Charts and diagrams are drawn at the journal’s column width, with no text smaller than it accepts and no taller than it allows, and saved at that size at 600 DPI. A figure given its own size in Edit figure keeps it.' }),
+        el('div', { class: 'lk-target-row' }, targetControl((t) => { note.textContent = targetText(t); if (sayIt) sayIt(t ? `Saved: ${targetText(t).split(':')[0]}` : 'Saved: no journal'); })), note);
+    }
     window.addEventListener('rb:look-changed', paint);
     return sec;
   }
@@ -362,10 +436,16 @@
 .lk-card small{color:var(--ink-2,#61676C);font-size:12px}
 .lk-card[aria-checked="true"]{border-color:var(--ink,#15181B);box-shadow:inset 0 0 0 1px var(--ink,#15181B)}
 .lk-card:focus-visible{outline:2px solid color-mix(in srgb,var(--ink,#15181B) 40%,transparent);outline-offset:2px}
-.lk-sw svg{display:block}`;
+.lk-sw svg{display:block}
+.lk-target{display:inline-flex;gap:6px;flex-wrap:wrap}
+.lk-target select{font:13px/1.35 var(--sans,system-ui,sans-serif);padding:3px 6px;border:1px solid var(--rule,#D5D7D1);border-radius:5px;background:var(--sheet,#F7F7F4);color:var(--ink,#15181B);max-width:100%}
+.lk-target-row{display:flex;flex-direction:column;gap:5px;padding:7px 8px}
+.lk-target-row small,.lk-target-note{color:var(--ink-2,#61676C);font-size:12px}
+.lk-target-h{margin-top:16px}
+.ls-sec .lk-target-row{padding:6px 0}`;
     document.head.appendChild(s);
   }
 
   window.RBLooks = { IDS, LOOKS, DEFAULT, current, setDefault, ownLook, lookOf, withLook, drawStyle, pageCSS, mplLook,
-    attach, fromChat, settingsSection, lastCreations };
+    attach, fromChat, settingsSection, lastCreations, target, setTarget, targetText, targetControl };
 })();

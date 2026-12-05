@@ -3,8 +3,10 @@
  * Every figure an AI writes (```chart, ```diagram, ```mermaid, ```svg) gets an "Edit figure" button. It opens a
  * panel with the figure on paper at the size it will print, and everything a paper or a talk needs changed:
  *
- *   Size     journal column widths (Nature/Science 89 and 183 mm, IEEE 3.5 and 7.16 in, APS 8.6 and 17.8 cm), a 16:9
- *            slide, or your own size; the shape (aspect ratio); the smallest text at that size, in points
+ *   Size     journal column widths (AIAA, AGU, Nature, Science and IEEE from the one table of them, static/figures.js
+ *            VENUES, with the venue's smallest text and tallest figure; APS 8.6 and 17.8 cm), a 16:9 slide, or your
+ *            own size; the shape (aspect ratio); the smallest text at that size, in points; and the journal every
+ *            figure without a size of its own is for (static/looks.js keeps it)
  *   Text     font, sizes in points, colour, hide the title, and every word in the figure editable (titles, axis
  *            titles, legend entries, labels, notes)
  *   Colours  background (the app's, white, none or any colour, with its opacity), palettes made for papers
@@ -34,16 +36,11 @@
 
   // ------------------------------------------------------------------ choices
   const UNIT_PX = { mm: 96 / 25.4, cm: 96 / 2.54, in: 96, px: 1 };
+  // the journals' column widths come from the one table of them (static/figures.js VENUES, loaded before this file)
+  const JOURNAL = window.RBFigures ? [...window.RBFigures.venuePresets(), ...window.RBFigures.OTHER_WIDTHS] : [];
   const SIZES = [
     { id: 'auto', label: 'Natural size' },
-    { id: 'nat1', label: 'Nature, Science: 1 column (89 mm)', w: 89, unit: 'mm', kind: 'journal' },
-    { id: 'nat15', label: 'Nature: 1.5 columns (120 mm)', w: 120, unit: 'mm', kind: 'journal' },
-    { id: 'nat2', label: 'Nature, Science: 2 columns (183 mm)', w: 183, unit: 'mm', kind: 'journal' },
-    { id: 'ieee1', label: 'IEEE: 1 column (3.5 in)', w: 3.5, unit: 'in', kind: 'journal' },
-    { id: 'ieee2', label: 'IEEE: 2 columns (7.16 in)', w: 7.16, unit: 'in', kind: 'journal' },
-    { id: 'aps1', label: 'APS (Phys. Rev.): 1 column (8.6 cm)', w: 8.6, unit: 'cm', kind: 'journal' },
-    { id: 'aps2', label: 'APS (Phys. Rev.): 2 columns (17.8 cm)', w: 17.8, unit: 'cm', kind: 'journal' },
-    { id: 'thesis', label: 'Thesis or report page (15 cm)', w: 15, unit: 'cm', kind: 'journal' },
+    ...JOURNAL.map((p) => ({ id: p.id, label: p.label, w: p.w, unit: p.unit, kind: 'journal', ...(p.venue ? { venue: p.venue, col: p.col } : {}) })),
     { id: 'slide', label: 'Slide, 16:9, full (33.9 × 19.1 cm)', w: 33.867, h: 19.05, unit: 'cm', kind: 'slide' },
     { id: 'slidehalf', label: 'Slide, half (16 × 12 cm)', w: 16, h: 12, unit: 'cm', kind: 'slide' },
     { id: 'custom', label: 'Custom size' },
@@ -690,9 +687,9 @@
       return { svg: withNs(svg), w: sz.w, h: sz.h, series: [], kind: 'mermaid' };
     }
     if (lang === 'diagram') {
-      const r = await P.diagramText(src, P.paper(), 900);
+      const r = await P.diagramText(src, P.paper(), 900, { venue: true });
       const groups = Array.isArray(r.d && r.d.groups) ? r.d.groups.map((g) => String(g.label != null ? g.label : g.id)) : [];
-      return { svg: r.svg, w: r.w, h: r.h, series: groups, kind: 'diagram' };
+      return { svg: r.svg, w: r.w, h: r.h, series: groups, kind: 'diagram', target: r.target || null };
     }
     const spec = P.parseJSON(src, 'chart');
     if (P.isSimple(bare(spec)) && P.checkSimple(bare(spec)) === 'timeline') {
@@ -700,7 +697,8 @@
       return { svg: r.svg, w: r.w, h: r.h, series: [], kind: 'timeline' };
     }
     const st = styleIn(spec);
-    const view = await P.vegaView(spec, P.paper(), 'none', P.printWidth(bare(spec)));
+    const view = await P.vegaView(spec, P.paper(), 'none', P.printWidth(bare(spec)), null, { venue: true });
+    const target = view._rbTarget || null;
     let series = [], colors = [];
     for (const name of ['color', 'fill', 'stroke']) {
       try {
@@ -718,7 +716,7 @@
     const sz = svgSize(svg);
     // series told apart by more than colour: lines by their dashes, points by their shapes (static/figures.js)
     const told = /class="mark-line[^"]*role-mark/.test(svg) ? !(st && st.dashes === false) : /class="mark-symbol[^"]*role-mark/.test(svg) ? !(st && st.shapes === false) : false;
-    return { svg, w: sz.w, h: sz.h, series, colors, kind: 'chart', told, check };
+    return { svg, w: sz.w, h: sz.h, series, colors, kind: 'chart', told, check, target };
   }
   /** An SVG's ids (clip paths, gradients, markers) made its own: placed in the page, a "#clip1" of another figure
    *  in the chat was the one used, and clipped this one's labels away. */
@@ -763,7 +761,8 @@
   }
   /** The SVG to save: its size written in the unit it was chosen in (89mm), so it places at that size anywhere. */
   function physicalSvg(r, st) {
-    const size = st && st.size;
+    // (no size of its own: the journal target it was drawn for, static/figures.js figTarget)
+    const size = (st && st.size) || (r.target ? { w: +r.target.mm.toFixed(3), unit: 'mm' } : null);
     if (!size) return standaloneSvg(r, r.w, r.h);
     const u = UNIT_PX[size.unit] || 1, ps = printSize(r, st);
     return standaloneSvg(r, +(ps.w / u).toFixed(3) + size.unit, +(ps.h / u).toFixed(3) + size.unit);
@@ -771,7 +770,7 @@
   /** Its size at print: width and height in CSS px, and the scale from its drawing to print. With a height too (a
    *  slide), the figure fits inside width × height: a tall diagram at a slide's width was three slides tall. */
   function printSize(r, st) {
-    const p = physical(st);
+    const p = physical(st) || (r && r.target ? { w: r.target.w, h: null } : null);
     if (!p) return { w: r.w, h: r.h, k: 1 };
     const k = p.h ? Math.min(p.w / r.w, p.h / r.h) : p.w / r.w;
     return { w: r.w * k, h: r.h * k, k };
@@ -1136,21 +1135,25 @@
     window.addEventListener('resize', fit);
     function report() {
       const r = last, ps = printSize(r, st), out = [];
-      const u = st.size ? st.size.unit : null;
+      const u = st.size ? st.size.unit : r.target ? 'mm' : null;
+      const T = r.target || null;  // the journal it is for: its own size's venue, or the one in the settings
       const fmt = (px) => (u ? `${+(px / UNIT_PX[u]).toFixed(u === 'mm' ? 0 : 2)} ${u}` : `${Math.round(px)} px`);
       out.push(h('span', {}, 'Size ', h('b', { text: `${fmt(ps.w)} × ${fmt(ps.h)}` })));
       const z = parseFloat(paper.dataset.zoom || '1');
       out.push(h('span', { text: `shown at ${Math.round(z * 100)}%` }));
       const pt = smallestPt(r.svg, ps.k);
       if (pt != null) {
-        const low = pt < (st.size && /^slide/.test(st.size.preset || '') ? 12 : 5.5);
-        out.push(h('span', { class: low ? 'fe-bad' : '' }, 'Smallest text ', h('b', { text: `${pt} pt` }), low ? (st.size && /^slide/.test(st.size.preset || '') ? ': small for a slide, make the text larger' : ': below what journals accept (5 to 7 pt): make the text larger') : ''));
+        const low = pt < (st.size && /^slide/.test(st.size.preset || '') ? 12 : T ? T.minPt - 0.05 : 5.5);
+        out.push(h('span', { class: low ? 'fe-bad' : '' }, 'Smallest text ', h('b', { text: `${pt} pt` }), low ? (st.size && /^slide/.test(st.size.preset || '') ? ': small for a slide, make the text larger' : T ? `: below the ${T.minPt} pt ${T.name.split(',')[0]} asks for: make the text larger` : ': below what journals accept (5 to 7 pt): make the text larger') : ''));
+        if (T) out.push(h('span', { class: 'fe-target', text: `For ${T.name}` }));
       }
       const gw = greyWarning(r);
       if (gw) out.push(h('span', { class: gw.ok ? 'fe-good' : 'fe-bad', text: gw.text }));
       // taller than a journal's page (about 247 mm of text block)
-      if (st.size && !/^slide/.test(st.size.preset || '') && ps.h / UNIT_PX.mm > 247) {
-        out.push(h('span', { class: 'fe-bad fe-tall', text: `Taller than a journal page (${Math.round(ps.h / UNIT_PX.mm)} mm, a page holds about 247 mm): choose a wider size, a wider shape, or Left to right` }));
+      const tallest = T ? T.maxHmm : 247;
+      if ((st.size || T) && !/^slide/.test((st.size && st.size.preset) || '') && ps.h / UNIT_PX.mm > tallest + 0.5) {
+        out.push(h('span', { class: 'fe-bad fe-tall', text: T ? `Taller than ${T.name.split(',')[0]} allows (${Math.round(ps.h / UNIT_PX.mm)} mm, at most ${tallest} mm): choose a wider size, a wider shape, or Left to right`
+          : `Taller than a journal page (${Math.round(ps.h / UNIT_PX.mm)} mm, a page holds about 247 mm): choose a wider size, a wider shape, or Left to right` }));
       }
       // two series given the same name: drawn as one
       const merged = sameNames();
@@ -1312,7 +1315,11 @@
       });
     }
     function build() {
-      const sizeSel = select(SIZES.map((s) => [s.id, s.label]), st.size ? (SIZES.some((s) => s.id === st.size.preset) ? st.size.preset : 'custom') : 'auto', (v) => change(() => {
+      // with no size of its own a figure is for the journal in the settings (static/looks.js), when there is one
+      const LK = window.RBLooks, jt = LK && LK.target ? LK.target() : null;
+      const autoLabel = jt && lang !== 'svg' && lang !== 'mermaid' ? `The journal below: ${LK.targetText(jt).split(':')[0]}` : 'Natural size';
+      const journal = LK && LK.targetControl && lang !== 'svg' && lang !== 'mermaid' ? row('Journal', LK.targetControl(() => { build(); draw(); })) : null;
+      const sizeSel = select(SIZES.map((s) => [s.id, s.id === 'auto' ? autoLabel : s.label]), st.size ? (SIZES.some((s) => s.id === st.size.preset) ? st.size.preset : 'custom') : 'auto', (v) => change(() => {
         const p = SIZES.find((s) => s.id === v);
         if (v === 'auto') delete st.size;
         else if (v === 'custom') st.size = { preset: 'custom', w: st.size ? st.size.w : 120, unit: st.size ? st.size.unit : 'mm', ...(st.size && st.size.h ? { h: st.size.h } : {}) };
@@ -1358,8 +1365,9 @@
       }));
       const parts = [];
       parts.push(sec('Size', true,
-        row('Size', sizeSel), custom ? row('Width × height', custom) : null, aspectSel,
-        h('div', { class: 'fe-hint', text: 'The preview is the figure at this size; text sizes are in points at print.' })));
+        row('Size', sizeSel), custom ? row('Width × height', custom) : null, aspectSel, journal,
+        h('div', { class: 'fe-hint', text: journal ? 'The preview is the figure at this size; text sizes are in points at print. Journal is the one every figure without a size of its own is drawn and saved for: its column width, its smallest text and its tallest figure, at 600 DPI.'
+          : 'The preview is the figure at this size; text sizes are in points at print.' })));
       const textRows = [row('Font', fontSel)];
       if (isChart) {
         textRows.push(row('Labels (pt)', numIn(st.labelPt, '8.3', (v) => set('labelPt', v))));
@@ -1523,7 +1531,7 @@
     attach, open, editBox,
     styleIn, drawStyle, bare, withStyle, carry, sane,
     theme, chartWidth, restyleVL, vegaConfig, restyleDiagram, diagramOpts, restyleTimeline, mermaidSource, finishSvg, svgSource,
-    renderFig, physicalSvg, standaloneSvg, smallestPt, wordsOf, pngWithDpi, pdfOf, vectorPdf,
+    renderFig, physicalSvg, standaloneSvg, printSize, rasterize, smallestPt, wordsOf, pngWithDpi, pdfOf, vectorPdf,
     SIZES, FONTS, PALETTES,
   };
 })();

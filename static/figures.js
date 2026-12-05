@@ -1441,6 +1441,87 @@
     return Math.max(300, Math.min(760, Math.round(w)));
   }
   const PRINT = { single: 340, column: 340, one: 340, double: 700, full: 700, two: 700, wide: 860, slide: 860 };
+
+  // ---------------------------------------------------------------- the journal a figure is for
+  // One table for every place that needs a journal's sizes (drawing, the quick Save buttons, Edit figure in
+  // static/figedit.js, the pickers in static/looks.js). Per venue: its column widths in mm, the smallest text it
+  // accepts in points at print size, the tallest a figure may be in mm, and the resolution of a saved picture.
+  // From each publisher's author guidelines (see `src`); `sure` is false where the guidelines give no number and a
+  // conservative common value stands in.
+  const MM_PX = 96 / 25.4;
+  const VENUES = {
+    none: { name: 'None', key: '' },
+    aiaa: { name: 'AIAA', key: 'aiaa', cols: { single: 82.55, double: 177.8 }, minPt: 8, maxH: 228, dpi: 600, says: { single: '3.25 in', double: '7 in' },
+      sure: { single: true, double: false, minPt: true, maxH: false }, src: 'aiaa.org: Guidelines for Journal Figures and Tables' },
+    agu: { name: 'AGU', key: 'agu', cols: { single: 95, double: 190 }, minPt: 8, maxH: 230, dpi: 600, says: { single: '95 mm', double: '190 mm' },
+      sure: { single: true, double: true, minPt: true, maxH: true }, src: 'agu.org: Graphic Requirements' },
+    nature: { name: 'Nature', key: 'nat', cols: { single: 89, double: 183 }, minPt: 5, maxH: 170, dpi: 600, says: { single: '89 mm', double: '183 mm' },
+      sure: { single: true, double: true, minPt: true, maxH: true }, src: 'research-figure-guide.nature.com' },
+    science: { name: 'Science', key: 'sci', cols: { single: 57, double: 121, full: 184 }, minPt: 5, maxH: 220, dpi: 600, says: { single: '5.7 cm', double: '12.1 cm', full: '18.4 cm' },
+      sure: { single: true, double: true, full: true, minPt: true, maxH: false }, src: 'science.org: Instructions for preparing an initial manuscript' },
+    ieee: { name: 'IEEE', key: 'ieee', cols: { single: 88.9, double: 181.864 }, minPt: 8, maxH: 220, dpi: 600, says: { single: '3.5 in', double: '7.16 in' },
+      sure: { single: true, double: true, minPt: false, maxH: true }, src: 'journals.ieeeauthorcenter.ieee.org: Create graphics for your article' },
+  };
+  const VENUE_IDS = ['none', 'aiaa', 'agu', 'nature', 'science', 'ieee'];
+  const COL_NAMES = { single: '1 column', double: '2 columns', full: 'full width' };
+  const COL_N = { single: 1, double: 2, full: 3 };
+  // widths Edit figure also offers that are no venue's column (no text floor or height of their own)
+  const OTHER_WIDTHS = [
+    { id: 'nat15', label: 'Nature: 1.5 columns (120 mm)', w: 120, unit: 'mm' },
+    { id: 'aps1', label: 'APS (Phys. Rev.): 1 column (8.6 cm)', w: 8.6, unit: 'cm' },
+    { id: 'aps2', label: 'APS (Phys. Rev.): 2 columns (17.8 cm)', w: 17.8, unit: 'cm' },
+    { id: 'thesis', label: 'Thesis or report page (15 cm)', w: 15, unit: 'cm' },
+  ];
+  const ownKey = (o, k) => typeof k === 'string' && Object.prototype.hasOwnProperty.call(o, k);
+  /** A venue's column as a target: { venue, col, name, preset, mm, w, maxHmm, maxH, minPt, dpi } (w and maxH in CSS
+   *  px at 96 to the inch), or null for "none" or a venue or column that is not in the table. */
+  function venueTarget(venue, col) {
+    const v = ownKey(VENUES, venue) ? VENUES[venue] : null;
+    if (!v || !v.cols) return null;
+    const c = ownKey(v.cols, col) ? col : 'single';
+    return { venue, col: c, name: `${v.name}, ${COL_NAMES[c]}`, preset: v.key + COL_N[c], mm: v.cols[c], w: v.cols[c] * MM_PX,
+      maxHmm: v.maxH, maxH: v.maxH * MM_PX, minPt: v.minPt, dpi: v.dpi };
+  }
+  /** The sizes of the table as Edit figure's presets: [{ id, label, w, unit, venue, col }]. */
+  function venuePresets() {
+    const out = [];
+    for (const id of VENUE_IDS) {
+      const v = VENUES[id];
+      for (const c of Object.keys(v.cols || {})) out.push({ id: v.key + COL_N[c], label: `${v.name}: ${COL_NAMES[c]} (${v.says[c]})`, w: v.cols[c], unit: 'mm', venue: id, col: c });
+    }
+    return out;
+  }
+  const presetTarget = (id) => { const p = venuePresets().find((x) => x.id === id); return p ? venueTarget(p.venue, p.col) : null; };
+  /** The target in the user's settings (static/looks.js keeps it), or null. */
+  const targetNow = () => { const L = window.RBLooks, s = L && L.target ? L.target() : null; return s ? venueTarget(s.venue, s.col) : null; };
+  /** The target a figure is drawn and saved for. Its own size (Edit figure) comes first: a venue's column brings
+   *  that venue's text floor and height, any other size none. Without one, `ask` decides: true is the setting
+   *  (a spec's own "size": "single" or "double" picks the column), {venue, col} that one, anything else none. */
+  function figTarget(own, hint, ask) {
+    if (own && own.size) {
+      const T = presetTarget(own.size.preset);
+      if (!T) return null;
+      const k = { mm: MM_PX, cm: MM_PX * 10, in: 96, px: 1 }[own.size.unit] || 1;
+      return { ...T, w: own.size.w * k, mm: own.size.w * k / MM_PX, own: true };
+    }
+    let T = ask === true ? targetNow() : ask && typeof ask === 'object' ? venueTarget(ask.venue, ask.col) : null;
+    if (!T) return null;
+    const h = String(hint || '').toLowerCase();
+    if (/^(single|column|one)$/.test(h)) T = venueTarget(T.venue, 'single');
+    else if (/^(double|two|wide)$/.test(h)) T = venueTarget(T.venue, 'double');
+    else if (h === 'full') T = venueTarget(T.venue, ownKey(VENUES[T.venue].cols, 'full') ? 'full' : 'double');
+    return T;
+  }
+  /** A drawing { svg, w, h } on a canvas the target's width when printed: the drawing is never enlarged (a narrow
+   *  diagram stands in the middle of the column at its own size) and is made smaller only as far as it must be to fit
+   *  the width and the tallest the venue allows. `target.k` is its scale from drawing to print. */
+  function onTarget(r, T) {
+    const k = Math.min(1, T.w / r.w, T.maxH / r.h);
+    const W = +(T.w / k).toFixed(2), x = +((W - r.w) / 2).toFixed(2);
+    const head = (/<svg\b[^>]*>/i.exec(r.svg) || [''])[0];
+    const h2 = head.replace(/\sviewBox="[^"]*"/i, '').replace(/\s(width|height)="[^"]*"/gi, '').replace(/<svg\b/i, `<svg viewBox="${-x} 0 ${W} ${r.h}" width="${W}" height="${r.h}"`);
+    return { ...r, svg: r.svg.replace(head, h2), w: W, h: r.h, target: { ...T, k } };
+  }
   /** A title or subtitle too long for the width, as lines (Vega draws a list as lines; a long one was cut off). */
   function wrapTitle(vl, width, L, font) {
     L = L || CHART_LOOKS.presentation;
@@ -1938,8 +2019,17 @@
     return wrap;
   }
 
+  /** Every plot's height in a spec multiplied by k (a figure taller than its venue allows). */
+  function scaleHeights(vl, k) {
+    const one = (v) => { if (v && typeof v.height === 'number') v.height = Math.max(40, Math.round(v.height * k)); };
+    one(vl);
+    for (const key of ['hconcat', 'vconcat', 'concat']) for (const pv of Array.isArray(vl[key]) ? vl[key] : []) { one(pv); if (pv && pv.spec) one(pv.spec); }
+    if (vl.spec) one(vl.spec);
+  }
   /** A chart drawn: built in the look, checked and repaired (the figure check above), then drawn. `opts.target`
-   *  is the size it is for when that is not the size it is drawn at: { scale, minPt }. */
+   *  is the size it is for when that is not the size it is drawn at: { scale, minPt }. `opts.venue` asks for the
+   *  journal target (figTarget: true is the setting, or { venue, col }): the chart is then drawn at the column's
+   *  true width, no text under the venue's floor and no taller than it allows; `view._rbTarget` says which. */
   async function vegaView(spec, t, renderer, width, container, opts) {
     await loadVega();
     let sp = typeof spec === 'string' ? parseJSON(spec, 'chart') : spec;
@@ -1952,7 +2042,9 @@
     t = lookTheme(t, L);
     const panels = !isSimple(sp) && [sp.hconcat, sp.concat].some((a) => Array.isArray(a) && a.length > 1);
     // (two columns, or the room there is: shrunk to fit the chat its type fell below a readable size)
-    if (L.width && !(own && own.size)) width = panels || /^(double|full|two|wide)$/i.test(String(sp.size || '')) ? Math.min(L.wide, width || L.wide) : L.width;
+    const T = figTarget(own, sp.size, opts && opts.venue);
+    if (T && !T.own) width = +T.w.toFixed(2);
+    else if (L.width && !(own && own.size)) width = panels || /^(double|full|two|wide)$/i.test(String(sp.size || '')) ? Math.min(L.wide, width || L.wide) : L.width;
     // the series' colours are the one tested palette in every look: a look's own base palette (static/looks.js,
     // for diagrams) is not a chart's, only a palette the user chose in Edit figure is
     const stTheme = st && st.palette && !(own && own.palette !== undefined) ? { ...st, palette: undefined } : st;
@@ -1960,8 +2052,9 @@
     /** The Vega-Lite and the Vega config to draw, in the look and with the user's own style. */
     const build = (hints) => {
       const tt = hints && Object.keys(hints).length ? { ...t, hints } : t;
-      const v = vlFor(sp, tt, width || 520);
+      const v = vlFor(sp, tt, (hints && hints._drawW) || width || 520);
       if (v.timeline) throw new Error('a timeline is not a Vega chart');
+      if (hints && hints._hk) scaleHeights(v.vl, hints._hk);
       panelLetters(v.vl, L);
       v.vl = lookMarks(v.vl, L, tt, own);
       if (st) v.vl = FE.restyleVL(v.vl, st, tt);
@@ -1985,21 +2078,44 @@
       return view;
     };
     const scale = opts && opts.target && opts.target.scale > 0 ? opts.target.scale : 1;
-    const fig = figState({ src: sp, own, L, t, width: width || 520, target: { ptPerPx: 0.75 * scale, minPt: (opts && opts.target && opts.target.minPt) || 6 } });
+    const fig = figState({ src: sp, own, L, t, width: width || 520, target: { ptPerPx: 0.75 * scale, minPt: (opts && opts.target && opts.target.minPt) || (T ? T.minPt : 6) } });
+    // the journal target: the whole drawing (axes, legend and all) is brought to the column's width by drawing the
+    // plot wider or narrower (twice at most; what is left is the scale it is saved at), then its height under the
+    // venue's tallest. Text sizes are then judged at that scale.
+    let drawW = width || 520, wTries = 0;
+    const hSeen = [];  // [plot-height factor, the figure's height at print]: what is not plot (titles, axes) does not shrink
+    const fitTarget = (sc) => {
+      if (Math.abs(sc.width - T.w) > 0.75 && wTries < 2) { wTries++; drawW = Math.max(120, drawW + (T.w - sc.width)); fig.hints._drawW = drawW; return true; }
+      const k = T.w / sc.width;
+      fig.target.ptPerPx = 0.75 * k;
+      if (sc.height * k > T.maxH + 1 && hSeen.length < 3) {
+        const hk = fig.hints._hk || 1, H = sc.height * k, was = hSeen[hSeen.length - 1];
+        hSeen.push([hk, H]);
+        const per = was && was[0] > hk && was[1] > H ? (was[1] - H) / (was[0] - hk) : H / hk;  // height per unit of factor
+        fig.hints._hk = Math.max(0.15, hk - (H - T.maxH * 0.985) / per);
+        fig.done.set('target-height', `made shorter to fit ${T.maxHmm} mm, the tallest ${VENUES[T.venue].name} allows`);
+        return true;
+      }
+      if (sc.height * k > T.maxH + 1) fig.openDrawn.set('target-height', `${Math.round(sc.height * k / MM_PX)} mm tall: more than the ${T.maxHmm} mm ${VENUES[T.venue].name} allows`);
+      return false;
+    };
+    const stamp = (v) => { if (T) { let w = T.w; try { const p = v.padding(); w = (v._viewWidth != null ? v._viewWidth : v.width()) + p.left + p.right; } catch { /* as asked */ } v._rbTarget = { ...T, k: T.w / w }; } return v; };
     Object.assign(fig, build(null));
-    if (opts && opts.check === false) return draw(fig);
+    if (opts && opts.check === false) return stamp(await draw(fig));
     runChecks(fig, 'spec');
     let view = null;
+    const LAST = T ? 7 : 4;
     try {
       for (let pass = 0; ; pass++) {
         view = await draw(fig);
         fig.again = false; fig.openDrawn.clear();
-        runChecks(fig, 'drawn', sceneTexts(view));
+        const scene = sceneTexts(view);
+        if (T && pass < LAST && fitTarget(scene)) { fig.again = true; fig.rebuild = true; } else runChecks(fig, 'drawn', scene);
         if (!fig.again) break;
         view.finalize(); view = null;
         if (container) container.replaceChildren();
         if (fig.rebuild) { fig.rebuild = false; Object.assign(fig, build(fig.hints)); for (const r of fig.repairs) r(fig); }
-        if (pass >= 4) { view = await draw(fig); break; }  // (the last repair drawn, not checked again)
+        if (pass >= LAST) { view = await draw(fig); break; }  // (the last repair drawn, not checked again)
       }
     } catch (e) {
       // a repair that broke the chart is undone: the chart as it was built, unchecked
@@ -2009,10 +2125,10 @@
       if (container) container.replaceChildren();
       view = await draw(build(null));
       view._rbCheck = { fixed: [], open: [] };
-      return view;
+      return stamp(view);
     }
     view._rbCheck = fig.report();
-    return view;
+    return stamp(view);
   }
 
   // ---------------------------------------------------------------- hover tooltips (one for the page)
@@ -2430,7 +2546,8 @@
       'elk.json.edgeCoords': 'ROOT',
       // asked to wrap (a long chain in a room too narrow for it): its layers break into side-by-side bands
       ...(d._wrap ? { 'elk.layered.wrapping.strategy': 'MULTI_EDGE', 'elk.aspectRatio': String(d._wrap),
-        'elk.layered.wrapping.additionalEdgeSpacing': '18', 'elk.layered.wrapping.correctionFactor': '1.2' } : {}) } };
+        'elk.layered.wrapping.additionalEdgeSpacing': '18', 'elk.layered.wrapping.correctionFactor': '1.2' } : {}),
+      ...(d._elk || {}) } };
     const elk = new window.ELK();
     try { return await elk.layout(graph); } catch (e) { throw new Error(`the diagram couldn't be laid out: ${e.message || e}`); }
   }
@@ -2796,16 +2913,99 @@
   }
 
   /** A diagram as SVG text {svg, w, h, d}, with the style kept in the block (static/figedit.js) applied. */
-  async function diagramText(src, t, room) {
+  /** `opts.venue` asks for the journal target (figTarget): the diagram is then arranged for the column's width and
+   *  the venue's tallest figure with its text at or above the venue's floor (fitDiagram), on a canvas of that width;
+   *  `target` in what comes back says which, and its scale to print. */
+  async function diagramText(src, t, room, opts) {
     const FE = window.RBFigEdit;
     let raw = typeof src === 'string' ? parseJSON(src, 'diagram') : JSON.parse(JSON.stringify(src));
+    const T = figTarget(FE ? FE.styleIn(raw) : null, null, opts && opts.venue);
     const st = FE ? FE.drawStyle(raw) : null;  // its look (static/looks.js) and its own edits
-    if (!st) return diagramText0(raw, t, room);
+    if (!st) return diagramText0(raw, t, room, T);
     raw = FE.restyleDiagram(FE.bare(raw), st);
-    const r = await diagramText0(raw, { ...FE.theme(t, st), _dopts: FE.diagramOpts(st) }, room);
+    const r = await diagramText0(raw, { ...FE.theme(t, st), _dopts: FE.diagramOpts(st) }, room, T);
     return { ...r, svg: FE.finishSvg(r.svg, st) };
   }
-  async function diagramText0(src, t, room) {
+  /** How many times the connectors of a laid-out diagram cross each other (two edges' segments cutting through one
+   *  another; edges that only meet at a node, or run along each other, do not count). */
+  function edgeCrossings(laid) {
+    const segs = [];
+    edgesOf(laid).forEach((e, i) => { for (const s of e.sections || []) { const p = [s.startPoint, ...(s.bendPoints || []), s.endPoint]; for (let j = 0; j + 1 < p.length; j++) segs.push([i, p[j], p[j + 1]]); } });
+    const side = (a, b, c) => (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x);
+    let n = 0;
+    for (let i = 0; i < segs.length; i++) for (let j = i + 1; j < segs.length; j++) {
+      const [ea, a, b] = segs[i], [eb, c, d] = segs[j];
+      if (ea === eb) continue;
+      const d1 = side(a, b, c), d2 = side(a, b, d), d3 = side(c, d, a), d4 = side(c, d, b), E = 0.5;
+      if (((d1 > E && d2 < -E) || (d1 < -E && d2 > E)) && ((d3 > E && d4 < -E) || (d3 < -E && d4 > E))) n++;
+    }
+    return n;
+  }
+  const edgesOf = (laid) => { const all = [...(laid.edges || [])]; for (const c of laid.children || []) if (c._g && c.edges) all.push(...c.edges); return all; };
+  function edgeLength(laid) {
+    let n = 0;
+    for (const e of edgesOf(laid)) for (const s of e.sections || []) { const p = [s.startPoint, ...(s.bendPoints || []), s.endPoint]; for (let j = 0; j + 1 < p.length; j++) n += Math.hypot(p[j + 1].x - p[j].x, p[j + 1].y - p[j].y); }
+    return n;
+  }
+  const smallestFont = (svg) => { let m = Infinity; for (const x of svg.matchAll(/font-size="([\d.]+)"/g)) m = Math.min(m, parseFloat(x[1])); return Number.isFinite(m) ? m : SMALLEST_TEXT; };
+  /** A diagram arranged for a journal column: both directions, the compact layout and, for a diagram with no groups,
+   *  its chain wrapped into bands are each laid out; kept is one that fits the column's width and the venue's tallest
+   *  figure with its smallest text at or above the floor, with no connector crossing another where any arrangement
+   *  has none (a loop back is then also tried routed as ELK's own feedback edge and with its layers placed anew),
+   *  at the largest scale, the direction it was written in first. Type under the floor at full size is enlarged
+   *  before anything is laid out. */
+  const FIT_MEMO = new Map();  // the arrangement found for a diagram and a target (a chat redraws its diagrams often)
+  async function fitDiagram(d0, t, T) {
+    let d = d0, key = '';
+    try { key = JSON.stringify([d0, T.w, T.maxH, T.minPt, t.sci || '', t.font || '', t.radius, t.route || '']); } catch { key = ''; }
+    const memo = key && FIT_MEMO.get(key);
+    if (memo) {
+      try { const dd = { ...d0, ...memo.v }, laid = await layoutDiagram(dd); return { ...diagramSvg(laid, dd, t), fit: memo.fit }; } catch (e) { FIT_MEMO.delete(key); }
+    }
+    const dir = /^(right|left|lr|rl)$/.test(String(d.direction || 'down').toLowerCase()) ? 'right' : 'down';
+    const one = async (dd) => {
+      try {
+        const laid = await layoutDiagram(dd), r = diagramSvg(laid, dd, t);
+        const k = Math.min(1, T.w / r.w, T.maxH / r.h), pt = smallestFont(r.svg) * 0.75 * k;
+        return { laid, r, k, pt, ok: pt >= T.minPt - 0.05, cross: edgeCrossings(laid), len: edgeLength(laid) };
+      } catch (e) { return null; }
+    };
+    let base = await one(d);
+    if (!base) { const laid = await layoutDiagram(d); return diagramSvg(laid, d, t); }  // (the error, as without a target)
+    const small = smallestFont(base.r.svg) * 0.75;
+    if (small < T.minPt) { d = { ...d, _fk: +((d._fk || 1) * (T.minPt / small) * 1.01).toFixed(3) }; base = (await one(d)) || base; }
+    const dirs = d._fixedDir ? [d.direction || 'down'] : [d.direction || 'down', dir === 'right' ? 'down' : 'right'];
+    const variants = [];
+    for (const direction of dirs) for (const _compact of [false, true]) {
+      if (!(direction === dirs[0] && !_compact)) variants.push({ ...d, direction, _compact });
+      if (!(d.groups && d.groups.length) && d.nodes.length >= 5) for (const a of [T.w / T.maxH, 1, 1.8]) variants.push({ ...d, direction, _compact, _wrap: a.toFixed(2) });
+    }
+    const better = (a, b) => {  // is a better than b
+      if (a.ok !== b.ok) return a.ok;
+      if (!a.ok) return a.pt > b.pt + 0.05;
+      if ((a.cross === 0) !== (b.cross === 0)) return a.cross === 0;
+      if (Math.abs(a.k - b.k) > 0.04) return a.k > b.k;
+      if (a.cross !== b.cross) return a.cross < b.cross;
+      // shorter on the page, unless its connectors take the long way round to get there (a wrapped chain's do)
+      return a.r.h * a.k < b.r.h * b.k * 0.8 && a.len <= b.len * 1.5;
+    };
+    let best = base, bestD = d;
+    const tryAll = async (list) => { for (const dd of list) { const c = await one(dd); if (c && better(c, best)) { best = c; bestD = dd; } } };
+    await tryAll(variants);
+    if (best.cross > 0) {
+      const routes = [{ 'elk.layered.feedbackEdges': 'true' }, { 'elk.layered.nodePlacement.strategy': 'NETWORK_SIMPLEX' },
+        { 'elk.layered.considerModelOrder.strategy': 'NONE', 'elk.layered.cycleBreaking.strategy': 'GREEDY' }];
+      const from = bestD;
+      await tryAll(routes.flatMap((_elk) => [{ ...from, _elk }, { ...d, _elk }]));
+    }
+    const fit = { ok: best.ok, cross: best.cross, k: best.k, pt: best.pt };
+    if (key) {
+      if (FIT_MEMO.size > 200) FIT_MEMO.clear();
+      FIT_MEMO.set(key, { fit, v: { direction: bestD.direction, _compact: bestD._compact, _wrap: bestD._wrap, _elk: bestD._elk, _fk: bestD._fk } });
+    }
+    return { ...best.r, fit };
+  }
+  async function diagramText0(src, t, room, T) {
     const d0 = normalizeDiagram(typeof src === 'string' ? parseJSON(src, 'diagram') : JSON.parse(JSON.stringify(src)));
     checkDiagram(d0);
     const d = enrich(d0);
@@ -2821,9 +3021,11 @@
       if (d.groups && d.groups.length && !d.legend) d.legend = d.groups.filter((g) => d.nodes.some((n) => String(n.group) === String(g.id))).map((g) => ({ group: g.id }));
       const ring = ringSvg(d, t);
       // a ring where it fits; in a narrow room the loop, which keeps every step at full size
+      if (T) return { ...onTarget(ring.w <= T.w * 1.08 || d.layout === 'ring' || d.layout === 'circle' ? ring : loopSvg(d, t), T), d };
       if (ring.w <= room * 1.08 || d.layout === 'ring' || d.layout === 'circle') return { ...ring, d };
       return { ...loopSvg(d, t), d };
     }
+    if (T) return { ...onTarget(await fitDiagram(d, t, T), T), d };
     let laid = await layoutDiagram(d), r = diagramSvg(laid, d, t), cur = d;  // cur: the variant drawn
     // far wider than the room (the chat is narrow): the other direction is tried too, and kept when it shows the
     // diagram clearly bigger in this room (sideways to top-down, and top-down to sideways when its rows are what is
@@ -3134,6 +3336,29 @@
     for (const scale of [3, 2, 1]) { const b = await make(scale); if (b) return b; }
     return null;
   }
+  // A figure saved for a journal target ({ svg, w, h, kind, target }): the SVG says its size in mm, the PNG has the
+  // venue's resolution at that width (600 DPI, written into the file), both through Edit figure's own exports
+  // (static/figedit.js), so the quick Save buttons and the editor give the same file.
+  const targetSize = (r) => ({ size: { preset: r.target.preset, w: +r.target.mm.toFixed(3), unit: 'mm' } });
+  const targetSvg = (r) => window.RBFigEdit.physicalSvg(r, targetSize(r));
+  async function targetPng(r) {
+    const FE = window.RBFigEdit;
+    const { canvas, dpi } = await FE.rasterize(r, targetSize(r), r.target.dpi);
+    if (dpi < r.target.dpi - 0.5) say(`Saved at ${Math.round(dpi)} DPI: the figure is too large for ${r.target.dpi} DPI in this window.`, 'info');
+    return FE.pngWithDpi(canvas, dpi);
+  }
+  const sized = (svg) => { const m = /<svg\b[^>]*>/i.exec(svg) || ['']; const a = (n) => parseFloat((new RegExp(`\\s${n}="([\\d.]+)`).exec(m[0]) || [0, '0'])[1]); return { w: a('width'), h: a('height') }; };
+  /** A chart as a file in the paper colours: { svg, w, h, kind, target } (target: the journal it is for, or null). */
+  async function paperChart(src) {
+    const spec = parseJSON(src, 'chart');
+    if (isSimple(spec) && checkSimple(spec) === 'timeline') {
+      const T = figTarget(window.RBFigEdit ? window.RBFigEdit.styleIn(spec) : null, spec.size, true);
+      const r = styledTimeline(spec, paper(), T && !T.own ? Math.round(T.w) : 640);
+      return T && r.w > 0 ? { svg: r.svg, w: r.w, h: r.h, kind: 'timeline', target: { ...T, k: T.w / r.w } } : { svg: r.svg, w: r.w, h: r.h, kind: 'timeline', target: null };
+    }
+    const view = await vegaView(spec, paper(), 'none', printWidth(spec), null, { venue: true });
+    try { const svg = await view.toSVG(), z = sized(svg); return { svg, w: z.w, h: z.h, kind: 'chart', target: view._rbTarget && z.w > 0 ? { ...view._rbTarget, k: view._rbTarget.w / z.w } : null }; } finally { view.finalize(); }
+  }
 
   // ---------------------------------------------------------------- Open larger (charts and diagrams)
   // A window-sized view of a figure: a diagram can be dragged and zoomed (wheel or pinch, + and -, Fit), a chart is
@@ -3246,7 +3471,7 @@
       }
       const box = document.createElement('div');
       box.className = 'rb-chart';
-      const view = await vegaView(spec, t, 'svg', width, box);
+      const view = await vegaView(spec, t, 'svg', width, box, { venue: true });
       box._rbView = view;
       const svg = box.querySelector('svg');
       if (svg) { svg.style.maxWidth = '100%'; svg.style.height = 'auto'; svg.setAttribute('role', 'img');
@@ -3260,12 +3485,17 @@
       { label: 'Open larger', async run(src) { await openChartLarger(src, darkNow()); } },
       { label: 'Save SVG', async run(src) {
         const spec = parseJSON(src, 'chart');
-        if (isSimple(spec) && checkSimple(spec) === 'timeline') { B.saveFile(slug(spec, 'timeline') + '.svg', 'image/svg+xml', asFile(styledTimeline(spec, paper(), 640).svg, 'chart')); return; }
-        B.saveFile(slug(spec, 'chart') + '.svg', 'image/svg+xml', asFile(await paperChartSvg(src), 'chart'));
+        const r = await paperChart(src);
+        B.saveFile(slug(spec, r.kind) + '.svg', 'image/svg+xml', r.target ? targetSvg(r) : asFile(r.svg, 'chart'));
       } },
       { label: 'Save PNG', async run(src) {
         const spec = parseJSON(src, 'chart');
         let blob;
+        if (targetNow() || figTarget(window.RBFigEdit ? window.RBFigEdit.styleIn(spec) : null)) {
+          // for a journal: the venue's resolution at the column's true width
+          const r = await paperChart(src);
+          if (r.target) { blob = await targetPng(r); if (blob) { B.saveFile(slug(spec, r.kind) + '.png', 'image/png', blob); return; } }
+        }
         if (isSimple(spec) && checkSimple(spec) === 'timeline') {
           const r = styledTimeline(spec, paper(), 640);
           blob = await pngBlob((scale) => pngOfSvg(r.svg, r.w, r.h, scale));
@@ -3293,7 +3523,7 @@
   B.register('diagram', {
     label: 'diagram',
     async draw(src, ctx) {
-      const r = await diagramText(src, theme(!!(ctx && ctx.dark)), roomWidth());
+      const r = await diagramText(src, theme(!!(ctx && ctx.dark)), roomWidth(), { venue: true });
       const box = document.createElement('div');
       box.className = 'rb-diagram';
       // centred when it fits (auto margins); wider, it starts at the left and scrolls: the figure box centres
@@ -3335,12 +3565,12 @@
       { label: 'Open larger', async run(src) { await openDiagramLarger(src, darkNow()); } },
       { label: 'Save SVG', async run(src, fig) {
         const r = await paperDiagram(src, fig);
-        B.saveFile(slug(r.d, 'diagram') + '.svg', 'image/svg+xml', asFile(r.svg, 'diagram'));
+        B.saveFile(slug(r.d, 'diagram') + '.svg', 'image/svg+xml', r.target ? targetSvg({ ...r, kind: 'diagram' }) : asFile(r.svg, 'diagram'));
       } },
       { label: 'Save PNG', async run(src, fig) {
         const r = await paperDiagram(src, fig);
-        const file = asFile(r.svg, 'diagram');
-        const blob = await pngBlob((scale) => pngOfSvg(file, r.w, r.h, scale));
+        const file = r.target ? '' : asFile(r.svg, 'diagram');
+        const blob = r.target ? await targetPng({ ...r, kind: 'diagram' }) : await pngBlob((scale) => pngOfSvg(file, r.w, r.h, scale));
         if (!blob) { say('This diagram is too large to save as a picture. Try Save SVG.', 'error'); return; }
         B.saveFile(slug(r.d, 'diagram') + '.png', 'image/png', blob);
       } },
@@ -3351,8 +3581,7 @@
   async function paperChartSvg(src) {
     const spec = parseJSON(src, 'chart');
     if (isSimple(spec) && checkSimple(spec) === 'timeline') return styledTimeline(spec, paper(), 640).svg;
-    const view = await vegaView(spec, paper(), 'none', printWidth(spec));
-    try { return await view.toSVG(); } finally { view.finalize(); }
+    return (await paperChart(src)).svg;
   }
   /** A diagram as a file, in the paper colours and arranged as it is on screen (it was laid out again at 900 px,
    *  so the saved file didn't look like the one you saw). Only one shown as an overview, too small to read, is
@@ -3360,12 +3589,13 @@
   async function paperDiagram(src, fig) {
     const shown = fig && fig.querySelector && fig.querySelector('.rb-diagram');
     const w = shown && shown.dataset.layoutW && shown.dataset.overview !== '1' ? +shown.dataset.layoutW : 900;
-    return diagramText(src, paper(), w || 900);
+    return diagramText(src, paper(), w || 900, { venue: true });
   }
   /** through the shared exporter (static/figexport.js) when it's there: styles on the elements, ids unique, a size */
   const asFile = (svg, kind) => { const X = window.RBFigExport; try { return X ? X.standalone(svg, { kind }) : svg; } catch { return svg; } };
 
   window.RBFigures = { paperChartSvg, paperDiagram, checkChart, checkDiagram, checkSimple, expandSimple, isSimple, fixVegaLite, diagramText, vegaView, parseJSON, slug, catOrder, safeArith, vlFor,
     timelineSvg, styledTimeline, texLite, fromMermaid, toCSV, cleanRows, theme, paper, chartConfig, roomWidth, printWidth, pngOfSvg,
-    figureCheck, figureChecks: FIG_CHECKS, isPlaceholder, checkChip, palette: () => JSON.parse(JSON.stringify(PAL)), seriesDashes };
+    figureCheck, figureChecks: FIG_CHECKS, isPlaceholder, checkChip, palette: () => JSON.parse(JSON.stringify(PAL)), seriesDashes,
+    VENUES, VENUE_IDS, COL_NAMES, OTHER_WIDTHS, venueTarget, venuePresets, presetTarget, figTarget, targetNow, paperChart, edgeCrossings };
 })();

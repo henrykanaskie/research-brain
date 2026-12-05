@@ -675,10 +675,16 @@ def test_sizes_exports_and_warnings_after_review(page_in, srv):
     (name, svg), = _saved(p)
     hh = float(re.search(rb'height="([\d.]+)cm"', svg).group(1))
     assert hh <= 19.06
-    # (in the scientific looks this loop fits a column sideways, 89 x 12 mm; Expressive's larger boxes stack it
-    # top to bottom, 89 x 251 mm: the warning doesn't depend on the look)
-    p.evaluate("async () => { window.__fe.set({ size: { preset: 'nat1', w: 89, unit: 'mm' }, look: 'expressive' }); await window.__fe.wait(); }")
+    # (in the scientific looks this loop fits a page sideways; Expressive's larger boxes stack it
+    # top to bottom, far taller than a page: the warning doesn't depend on the look)
+    p.evaluate("async () => { window.__fe.set({ size: { preset: 'thesis', w: 15, unit: 'cm' }, look: 'expressive' }); await window.__fe.wait(); }")
     expect(sheet.locator(".fe-tall")).to_contain_text("Taller than a journal page")
+    # at a venue's column (static/figures.js VENUES) the diagram is arranged to fit the venue's tallest figure instead
+    p.evaluate("async () => { window.__fe.set({ size: { preset: 'nat1', w: 89, unit: 'mm' }, look: 'expressive' }); await window.__fe.wait(); }")
+    expect(sheet.locator(".fe-target")).to_contain_text("For Nature, 1 column")
+    expect(sheet.locator(".fe-tall")).to_have_count(0)
+    m = re.search(r"Size ([\d.]+) mm × ([\d.]+) mm", _info(p))
+    assert float(m.group(1)) == 89 and float(m.group(2)) <= 170, m.group(0)
     p.evaluate("window.__fe.close(true)")
 
 
