@@ -175,6 +175,9 @@ def _page(url: str) -> str:
     h = host(url)
     if not h or urlsplit(url).scheme != "https":
         return ""
+    from . import netgate
+    if not netgate.allowed():  # Offline is on: the page is not fetched
+        return ""
     allowed = {h, h.removeprefix("www."), "www." + h.removeprefix("www.")}
     try:
         r = urlfetch.fetch(url, allowed_hosts=allowed, accept="text/html,application/xhtml+xml",

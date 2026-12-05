@@ -256,7 +256,8 @@ def test_research_rejects_bad_actions_and_validates_remember(tmp_path):
     assert res[2]["is_error"] and "1-4" in res[2]["text"]
     assert res[3]["text"].startswith("Not saved")
     assert res[4]["text"].startswith("Saved finding")
-    entries, _ = lib.memory.findings()
+    assert lib.memory.findings()[0] == []  # proposed: it waits for the user's approval (app/memory.py pending)
+    entries = lib.memory.pending()
     assert len(entries) == 1 and entries[0]["sources"][0]["id"] == "kr-cr"
     assert evs[-1]["reason"] == "done"
     # at most MAX_REMEMBER findings per question

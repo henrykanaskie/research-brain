@@ -29,6 +29,47 @@ def replace(src, dst, attempts: int = 40, wait: float = 0.05) -> None:
             time.sleep(min(0.25, wait * (1 + i // 4)))
 
 
+def fsync_dir(path) -> None:
+    """Flush a folder's own entry to the disk, so a file just renamed into it is still there after a power cut
+    (the rename lives in the folder, not in the file). Windows has no such call (a folder can't be opened to
+    flush) and records the rename in its journal; a file system that refuses it (some network drives) is left be."""
+    if _NT:
+        return
+    try:
+        fd = os.open(str(path), os.O_RDONLY)
+    except OSError:
+        return
+    try:
+        os.fsync(fd)
+    except OSError:
+        pass
+    finally:
+        os.close(fd)
+
+
+def write_atomic(path, data, tmp=None) -> None:
+    """Write text (UTF-8, "\n" line ends) or bytes to `path` so that after a crash or a power cut the file is
+    either the whole old one or the whole new one: written beside it under another name (`tmp`), flushed to the
+    disk (fsync), swapped in (replace, retried on Windows), and then the folder's entry is flushed too
+    (fsync_dir). A failed write leaves the old file and no temporary one."""
+    path = long(path)
+    tmp = long(tmp) if tmp is not None else path.with_name(f".{path.name}.tmp")
+    raw = data.encode("utf-8") if isinstance(data, str) else data
+    try:
+        with open(tmp, "wb") as f:
+            f.write(raw)
+            f.flush()
+            os.fsync(f.fileno())
+        replace(tmp, path)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
+    fsync_dir(path.parent)
+
+
 def read_bytes(path) -> bytes:
     """A file's bytes. On Windows the file is opened with delete sharing (FILE_SHARE_DELETE), which Python's open()
     leaves out: while a plain open() handle is held, replacing the file (os.replace) is refused with "Access is

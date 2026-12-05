@@ -91,7 +91,8 @@ LEGACY = ("title", "authors", "year", "venue", "abstract", "url")
 
 
 def enabled() -> bool:
-    return os.environ.get("RB_METADATA", "1") != "0"
+    from . import netgate  # RB_METADATA=0, or Offline on in Settings
+    return netgate.lookups_on()
 
 
 def contact_email() -> str:
@@ -116,6 +117,13 @@ def translation_server_port() -> int:
     except ValueError:
         return 0
     return p if 0 < p < 65536 else 0
+
+
+def _online_or_raise() -> None:
+    """Offline is on (app/netgate.py): the request is not sent."""
+    from . import netgate
+    if not netgate.allowed():
+        raise MetaError(netgate.MESSAGE)
 
 
 class MetaError(RuntimeError):
@@ -1091,6 +1099,7 @@ class Resolver:
         host = (urlsplit(url).hostname or "").lower()
         self.limiter.wait(host)
         hdrs = {"User-Agent": user_agent(self.email), **(headers or {})}
+        _online_or_raise()
         self.calls.append(url)
         try:
             r = urlfetch.fetch(url, allowed_hosts=ALLOWED_HOSTS, accept=accept, headers=hdrs)
@@ -1138,6 +1147,7 @@ class Resolver:
             st, data = val
         else:
             self.limiter.wait("doi.org")
+            _online_or_raise()
             self.calls.append(url)
             try:
                 r = urlfetch.fetch(url, allowed_hosts=ALLOWED_HOSTS, accept="application/vnd.citationstyles.csl+json",

@@ -74,6 +74,9 @@ class Embedder:
     def _load_model(self):
         if self.model is None:
             from sentence_transformers import SentenceTransformer
+            from . import netgate
+            if netgate.offline():  # Offline is on: use the model already on this computer, download nothing
+                os.environ["HF_HUB_OFFLINE"] = "1"
             self.model = SentenceTransformer(MODEL_NAME)
         return self.model
 

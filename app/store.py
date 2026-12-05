@@ -308,12 +308,7 @@ class Store:
         with self.lock:
             tp = self.text_path(nid)
             part = tp.with_name(f".{tp.name}.part")
-            try:
-                part.write_text(text, encoding="utf-8", newline="\n")
-                fsio.replace(part, tp)
-            except BaseException:
-                part.unlink(missing_ok=True)
-                raise
+            fsio.write_atomic(tp, text, part)
             n = note if note is not None else self.get(nid)
             if not (n.get("abstract") or "").strip() and n.get("type") != "fragment":
                 abstract = guess_abstract(text)
@@ -465,12 +460,12 @@ class Store:
             path = self.layout.target(note, current)  # its type's folder, named after its title
             fsio.long(path.parent).mkdir(parents=True, exist_ok=True)
             tmp = fsio.long(path.with_name(f".{path.name}.tmp"))  # hidden, so watchers and Obsidian ignore it
-            try:
-                tmp.write_text(self._dump(note), encoding="utf-8", newline="\n")
-                fsio.replace(tmp, path)
-            except BaseException:  # disk full mid-write: the note on disk is still the old, whole one
-                tmp.unlink(missing_ok=True)
-                raise
+            # flushed to the disk before it is swapped in, and the folder after (fsio.write_atomic): a power cut
+            # leaves the old note or the new one, never an empty or half file. Disk full mid-write: the old one.
+            if current is not None:  # the text as it was, kept as a version when this save changes it (app/versions.py)
+                from . import versions
+                versions.before_save(self, note, current)
+            fsio.write_atomic(path, self._dump(note), tmp)
             if current is not None and current != path:  # renamed (title changed) or moved to its folder
                 try:
                     if not os.path.samefile(current, path):
@@ -734,9 +729,4 @@ class Store:
         with self.lock:
             p = self._json_path(name)
             tmp = p.with_suffix(".tmp")
-            try:
-                tmp.write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8", newline="\n")
-                fsio.replace(tmp, p)
-            except BaseException:
-                tmp.unlink(missing_ok=True)
-                raise
+            fsio.write_atomic(p, json.dumps(data, ensure_ascii=False, indent=1), tmp)  # fsync, replace, fsync the folder

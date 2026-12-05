@@ -218,6 +218,8 @@ def _make_env(step) -> None:
 
 def _pip(packages, step, label: str, progress: float) -> None:
     step(label, progress)
+    from . import netgate
+    netgate.check(label)  # Offline is on: nothing is downloaded
     cmd = ([_uv(), "pip", "install", "-q", "--python", str(_python()), *packages] if Path(_uv()).exists()
            else [str(_python()), "-m", "pip", "install", "-q", *packages])
     subprocess.run(cmd, check=True, capture_output=True, timeout=1200)
@@ -267,6 +269,8 @@ def _install() -> None:
             uv = shutil.which("uv") or str(Path.home() / ".local/bin/uv")
             cmd = ([uv, "pip", "install", "-q", "--python", str(_python()), *HEAR_PACKAGES] if Path(uv).exists()
                    else [str(_python()), "-m", "pip", "install", "-q", *HEAR_PACKAGES])
+            from . import netgate
+            netgate.check("the listening software")
             subprocess.run(cmd, check=True, capture_output=True, timeout=1200)
             (d / ".ok-whisper").write_text(time.strftime("%Y-%m-%d"), encoding="utf-8")
         total = sum(s for _, s in FILES.values())
@@ -279,6 +283,8 @@ def _install() -> None:
             _step("Downloading the voice", 0.1 + 0.88 * done / total)
             part = p.with_suffix(p.suffix + ".part")
             h = hashlib.sha256()
+            from . import netgate
+            netgate.check("the voice download")
             req = urllib.request.Request(MODEL_BASE + name, headers={"User-Agent": "research_brain voice setup"})
             # certifi's certificates (app/urlfetch.py): a new Windows PC's own store lacks some roots, and the
             # download failed with CERTIFICATE_VERIFY_FAILED there

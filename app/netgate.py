@@ -1,0 +1,104 @@
+"""One gate for every request research brain itself sends to the internet.
+
+    offline()        Offline is on (Settings > AI and privacy, settings.json "offline": true; or RB_OFFLINE=1)
+    allowed()        research brain may send a request out now
+    lookups_on()     online paper lookups are on: allowed(), and RB_METADATA is not 0 (the older off switch,
+                     which app/metadata.enabled() answers with)
+    check(what)      raises Offline (an OSError) when it may not; callers that have their own error type raise
+                     that with MESSAGE instead
+    status()         {"offline", "env", "covers", "not_covered"} for Settings
+
+Every caller checks here first, right before the request leaves: Semantic Scholar (app/scholar.py), OpenAlex
+(app/openalex.py, app/scout.py), arXiv (app/scout.py), Unpaywall and PDF downloads (app/acquire.py,
+app/deepsearch.py, POST /api/import/url), Crossref, DataCite, PubMed, Open Library, OSTI, NTRS and doi.org
+(app/metadata.py), publisher pages (app/paperlink.py), update checks and downloads (app/updates.py), the voice,
+Python and embedding model downloads (app/voice.py, app/pyrun.py, app/embed.py). With Offline on none of them
+is sent, and what needed it says so or goes on with what is on this computer.
+
+NOT covered, on purpose: the AI you chose in Settings (Claude, another provider, or a model on this computer).
+Questions you ask still go to it, and a web search you allowed is done by that AI's own service. Requests to
+this computer itself (the app's own server, Zotero, a local translation server) are not outbound.
+
+The guards in app/urlfetch.py (https, public addresses, allowed hosts) are unchanged and still apply to every
+request that is allowed out.
+"""
+from __future__ import annotations
+
+import os
+import threading
+
+MESSAGE = "Offline is on (Settings, AI and privacy), so research brain sent nothing to the internet."
+COVERS = ("Paper lookups: Semantic Scholar, OpenAlex, Crossref, DataCite, arXiv, PubMed, Open Library, OSTI, NTRS",
+          "Free copies and PDF downloads: Unpaywall, arXiv, publisher and repository pages, a PDF from a link",
+          "Scout, Find papers, deep research and novelty checks looking for published papers",
+          "Related papers, references and citation counts",
+          "Checking for and downloading updates",
+          "Downloading the voice, Python and search models")
+NOT_COVERED = "The AI you chose in Settings: what you ask it still goes to its service, with any web search it does."
+
+
+class Offline(OSError):
+    """A request was not sent because Offline is on."""
+
+    def __init__(self, what: str = ""):
+        super().__init__(MESSAGE if not what else f"{MESSAGE[:-1]} ({what}).")
+
+
+_lock = threading.Lock()
+_seen: tuple | None = None   # (path, mtime_ns, size) of settings.json when it was last read
+_value = False
+
+
+def _setting() -> bool:
+    """settings.json "offline", read again only when the file changed (this is asked before every request)."""
+    global _seen, _value
+    try:
+        from . import paths
+        p = paths.settings_path()
+        try:
+            st = p.stat()
+            key = (str(p), st.st_mtime_ns, st.st_size)
+        except OSError:
+            key = (str(p), 0, 0)
+        with _lock:
+            if key != _seen:
+                _value = bool((paths.load_settings() or {}).get("offline")) if key[1] else False
+                _seen = key
+            return _value
+    except Exception:
+        return False
+
+
+def env_offline() -> bool:
+    return os.environ.get("RB_OFFLINE", "").strip().lower() in ("1", "true", "yes", "on")
+
+
+def offline() -> bool:
+    return env_offline() or _setting()
+
+
+def allowed() -> bool:
+    return not offline()
+
+
+def lookups_on() -> bool:
+    return os.environ.get("RB_METADATA", "1") != "0" and allowed()
+
+
+def check(what: str = "") -> None:
+    if offline():
+        raise Offline(what)
+
+
+def set_offline(on: bool) -> dict:
+    """Turn Offline on or off (settings.json). RB_OFFLINE=1 keeps it on whatever the setting says."""
+    global _seen
+    from . import paths
+    paths.save_settings({"offline": True if on else None})
+    with _lock:
+        _seen = None
+    return status()
+
+
+def status() -> dict:
+    return {"offline": offline(), "env": env_offline(), "covers": list(COVERS), "not_covered": NOT_COVERED}

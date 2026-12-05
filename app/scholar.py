@@ -14,7 +14,7 @@ from urllib.parse import quote
 
 import requests
 
-from . import apikeys
+from . import apikeys, netgate
 
 S2 = "https://api.semanticscholar.org/graph/v1"
 S2_REC = "https://api.semanticscholar.org/recommendations/v1"
@@ -78,6 +78,8 @@ def find_ids_in_text(text: str) -> dict:
 
 
 def _get(url: str, params: dict | None = None, timeout: int = 20) -> requests.Response:
+    if not netgate.allowed():  # Offline is on: nothing is sent
+        raise ScholarError(netgate.MESSAGE)
     headers = dict(UA)
     key = apikeys.get("s2") if "semanticscholar" in url else ""
     if key:
@@ -316,6 +318,8 @@ def recommend_for_papers(positive: list[str], negative: list[str] | None = None,
     positive = [p for p in dict.fromkeys(positive or []) if p][:100]
     if not positive:
         return []
+    if not netgate.allowed():
+        raise ScholarError(netgate.MESSAGE)
     headers = dict(UA, **({"x-api-key": os.environ["S2_API_KEY"]} if os.environ.get("S2_API_KEY") else {}))
     body = {"positivePaperIds": positive, "negativePaperIds": [n for n in dict.fromkeys(negative or []) if n][:100]}
     r = None

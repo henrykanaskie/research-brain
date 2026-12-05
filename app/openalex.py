@@ -26,8 +26,9 @@ class OpenAlexError(RuntimeError):
 
 def _get(path: str, params: dict | None = None, timeout: int = 20) -> dict | None:
     from . import metadata
-    if not metadata.enabled():  # RB_METADATA=0: no online lookups (tests, offline use)
-        raise OpenAlexError("Online paper lookups are turned off")
+    if not metadata.enabled():  # RB_METADATA=0 or Offline on (app/netgate.py): no online lookups
+        from . import netgate
+        raise OpenAlexError(netgate.MESSAGE if netgate.offline() else "Online paper lookups are turned off")
     params = dict(params or {})
     key = apikeys.get("openalex")
     if key:

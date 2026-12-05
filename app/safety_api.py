@@ -1,0 +1,145 @@
+"""HTTP endpoints for data safety. server.py calls install(app, store=..., memory=..., with_extras=..., finding_json=...).
+
+Offline (app/netgate.py)
+    GET  /api/offline                     {offline, env, covers: [...], not_covered}
+    PUT  /api/offline {on}                turn every outbound request of the app off or on (the AI you chose is
+                                          separate: what you ask still goes to it)
+
+Earlier versions of a note (app/versions.py)
+    GET  /api/notes/{id}/versions                  {versions: [{id, at, why, title, chars, words, preview}], keep}
+    GET  /api/notes/{id}/versions/{vid}            {id, at, why, title, body, tags}
+    POST /api/notes/{id}/versions {fields}         keep text that was never saved (the editor's) as a version
+    POST /api/notes/{id}/versions/{vid}/restore    the note with that version's title, text and tags; what was
+                                                   there is kept as a version first
+
+Stale saves: guard_save(old, body) is called by PUT /api/notes/{id}. With "base_revs" (the "revs" the editor got
+with the note) it answers 409 {code: "stale_note", fields, theirs: {field: text on disk}, revs, updated} when a
+field being saved was changed on disk since, and saves nothing. With "force": true the save goes through, and
+what was on disk is kept as a version first.
+
+Findings waiting for approval (app/memory.py)
+    GET    /api/memory/pending                 {pending: [{id, date, text, sources: [{id, page, title, exists}]}]}
+    POST   /api/memory/pending/{id}/accept     {text?}: keep it (it moves into findings.md)
+    DELETE /api/memory/pending/{id}            discard it
+"""
+from __future__ import annotations
+
+from types import SimpleNamespace
+
+from fastapi import APIRouter, HTTPException
+from fastapi.responses import JSONResponse
+from pydantic import BaseModel
+
+from . import netgate, versions
+from .memory import MemoryError as _MemoryError
+
+router = APIRouter()
+ctx = SimpleNamespace(store=None, memory=None, with_extras=None, finding_json=None)
+
+
+def install(app, *, store, memory, with_extras, finding_json):
+    ctx.store, ctx.memory, ctx.with_extras, ctx.finding_json = store, memory, with_extras, finding_json
+    app.include_router(router)
+
+
+# ---------------------------------------------------------------- offline
+class OnIn(BaseModel):
+    on: bool
+
+
+@router.get("/api/offline")
+def api_offline():
+    return netgate.status()
+
+
+@router.put("/api/offline")
+def api_set_offline(body: OnIn):
+    return netgate.set_offline(body.on)
+
+
+# ---------------------------------------------------------------- stale saves
+def guard_save(old: dict, body: dict):
+    """None when the save may go on; else the 409 answer. Takes "base_revs" and "force" out of `body`."""
+    base, force = body.pop("base_revs", None), bool(body.pop("force", False))
+    fields = versions.stale(old, body, base)
+    if not fields:
+        return None
+    if force:  # "keep mine": what is on disk now is kept as a version, then overwritten
+        versions.keep_current(ctx.store, old["id"], "replaced")
+        return None
+    return JSONResponse({"detail": "This note was changed somewhere else since you opened it. Nothing was saved over it.",
+                         "code": "stale_note", "fields": fields, "theirs": {k: old.get(k) or "" for k in fields},
+                         "revs": versions.revs(old), "updated": old.get("updated") or ""}, status_code=409)
+
+
+# ---------------------------------------------------------------- versions
+def _note(nid: str) -> dict:
+    try:
+        return ctx.store.get(nid)
+    except KeyError:
+        raise HTTPException(404, "No such note")
+
+
+@router.get("/api/notes/{nid}/versions")
+def api_versions(nid: str):
+    _note(nid)
+    return {"versions": versions.listing(ctx.store, nid), "keep": versions.KEEP}
+
+
+@router.get("/api/notes/{nid}/versions/{vid}")
+def api_version(nid: str, vid: str):
+    _note(nid)
+    try:
+        return versions.get(ctx.store, nid, vid)
+    except KeyError:
+        raise HTTPException(404, "No such version")
+
+
+class KeepIn(BaseModel):
+    fields: dict
+
+
+@router.post("/api/notes/{nid}/versions", status_code=201)
+def api_keep_version(nid: str, body: KeepIn):
+    _note(nid)
+    if sum(len(v) for v in body.fields.values() if isinstance(v, str)) > 4_000_000:
+        raise HTTPException(413, "That text is too long to keep as a version")
+    return {"id": versions.keep_text(ctx.store, nid, body.fields)}
+
+
+@router.post("/api/notes/{nid}/versions/{vid}/restore")
+def api_restore_version(nid: str, vid: str):
+    _note(nid)
+    try:
+        return ctx.with_extras(versions.restore(ctx.store, nid, vid))
+    except KeyError:
+        raise HTTPException(404, "No such version")
+
+
+# ---------------------------------------------------------------- findings waiting for approval
+class AcceptIn(BaseModel):
+    text: str | None = None
+
+
+@router.get("/api/memory/pending")
+def api_pending():
+    return {"pending": [ctx.finding_json(e) for e in ctx.memory.pending()]}
+
+
+@router.post("/api/memory/pending/{pid}/accept")
+def api_pending_accept(pid: str, body: AcceptIn | None = None):
+    try:
+        return ctx.finding_json(ctx.memory.accept(pid, body.text if body else None))
+    except KeyError:
+        raise HTTPException(404, "No finding with that id is waiting")
+    except _MemoryError as e:
+        raise HTTPException(400, f"Couldn't keep it: {e}")
+
+
+@router.delete("/api/memory/pending/{pid}")
+def api_pending_discard(pid: str):
+    try:
+        ctx.memory.discard(pid)
+    except KeyError:
+        raise HTTPException(404, "No finding with that id is waiting")
+    return {"ok": True}

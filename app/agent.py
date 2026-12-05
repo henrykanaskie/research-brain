@@ -474,10 +474,11 @@ class Tools:
     # ---- the one write tool
     def t_remember(self, run: Run, text: str = "", sources=None) -> str:
         try:
-            e = self.lib.memory.remember(text, sources)
+            e = self.lib.memory.propose(text, sources)  # waits for the user's approval (Memory view)
         except MemoryError as err:
             return f"Not saved: {err}."
-        return f"Saved finding {e['id']} ({fmt_sources(e['sources'])}). The user can see, edit or delete it."
+        return (f"Saved finding {e['id']} for the user's approval ({fmt_sources(e['sources'])}). It is kept in memory "
+                "once they accept it.")
 
 
 # ---------------------------------------------------------------- trail labels

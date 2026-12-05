@@ -72,6 +72,20 @@ Every request first passes the checks in app/security.py (SECURITY.md has the re
 - `GET /api/notes/{id}` → Note + `"similar": [{"id","title","type","score"}]` (top 8).
 - `POST /api/notes` body `{"type":"note"|"paper","title", ...any Note fields}` → Note (201).
 - `PUT /api/notes/{id}` body: partial Note fields (`title, summary, body, tags, authors, year, venue, url, abstract`) → Note.
+  A Note carries `revs` (a short hash of each text field: `body, title, summary, abstract, answer, quote`). Send
+  them back as `base_revs` with a save: if a field being saved was changed on disk since (another window or
+  device, Obsidian, the app itself), the answer is `409 {code: "stale_note", detail, fields, theirs: {field:
+  text on disk}, revs, updated}` and nothing is saved. With `"force": true` the save goes through and what was
+  on disk is kept as a version first. Without `base_revs` a save is not checked (as before).
+- Versions of a note's text (`app/versions.py`; the newest 20 per note, in `<library>/.versions/`):
+  `GET /api/notes/{id}/versions` → `{versions: [{id, at, why, title, chars, words, preview}], keep}`;
+  `GET /api/notes/{id}/versions/{vid}` → `{id, at, why, title, body, tags}`;
+  `POST /api/notes/{id}/versions/{vid}/restore` → Note (its title, text and tags from that version; what was
+  there is kept as a version first); `POST /api/notes/{id}/versions` body `{fields: {body?, title?, ...}}` →
+  `201 {id}` keeps text that was never saved as a version.
+- `GET /api/offline` → `{offline, env, covers: [...], not_covered}`; `PUT /api/offline` body `{"on": bool}` → the
+  same. With Offline on, the app sends no request to the internet (`app/netgate.py`; the AI you chose is
+  separate), and the endpoints that need one answer 503 or go on with what is on this computer.
 - `DELETE /api/notes/{id}` → `{"ok": true}` (moved to `vault/.trash/`).
 - `POST /api/notes/{id}/link` body `{"target": "id"}` → Note (adds manual link both ways).
 - `DELETE /api/notes/{id}/link/{target}` → Note.
@@ -541,6 +555,10 @@ few seconds after the library changes; only the app writes it), `findings.md`, a
 - `PUT /api/memory/findings/{entry_id}` body `{"text"?, "sources"?}` → the finding (same prose and source
   checks as `remember`; 400 with the reason, 404 for an unknown id)
 - `DELETE /api/memory/findings/{entry_id}` → `{"ok": true}`
+- A finding the AI proposes during Research is not kept until you accept it: `GET /api/memory/pending` →
+  `{pending: [{id, date, text, sources: [{id, page, title, exists}]}]}`; `POST /api/memory/pending/{id}/accept`
+  body `{"text"?}` → the finding, now in `findings`; `DELETE /api/memory/pending/{id}` → `{"ok": true}`. Pending
+  findings are in `memory/pending.json`, are not searched, and never go to the AI.
 
 `remember` rules: text is plain prose of at most 400 characters (no code fences, backticks, code-like lines,
 HTML, lists or headings, long non-prose strings); `sources` has 1–6 existing note ids, each optionally with

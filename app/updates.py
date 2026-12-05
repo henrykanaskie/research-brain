@@ -66,6 +66,9 @@ def newer(latest: str, current: str = __version__) -> bool:
 def enabled() -> bool:
     if os.environ.get("RB_UPDATE_CHECK", "").strip() == "0":
         return False
+    from . import netgate
+    if not netgate.allowed():  # Offline is on (Settings): no update check leaves this computer
+        return False
     return os.environ.get("RB_METADATA", "").strip() != "0"  # the test suite and offline use
 
 
@@ -158,6 +161,10 @@ def fetch() -> dict | None:
     """The newest release's latest.json from the update source, or None. Raises nothing."""
     src = source()
     try:
+        if src.startswith("https://") or not src:  # over the internet (a folder on this computer is not)
+            from . import netgate
+            if not netgate.allowed():  # Offline is on
+                return None
         if src.startswith("https://"):
             r = requests.get(src, timeout=6)
             if r.status_code != 200:
@@ -513,6 +520,9 @@ def _download(url: str, dest: Path) -> None:
     the clear, where anyone on the same Wi-Fi could swap it."""
     if not url.lower().startswith("https://"):
         raise UpdateError(f"Refused to download {dest.name} over an insecure connection ({url[:80]}).")
+    from . import netgate
+    if not netgate.allowed():
+        raise UpdateError("Offline is on (Settings, AI and privacy), so the update was not downloaded. Turn Offline off to update.")
     tmp = dest.with_name(dest.name + ".part")
     try:
         with requests.get(url, timeout=30, stream=True) as r:

@@ -183,6 +183,9 @@ def fetch_text(p: dict, store=None) -> tuple[str, str]:
     if not c or not c.get("url"):
         return "", "no free copy found"
     path = None
+    from . import netgate
+    if not netgate.allowed():
+        return "", "Offline is on"
     try:
         path, _ = urlfetch.download_pdf(c["url"], max_bytes=40 << 20)
         text, _ = acquire.extract(path)

@@ -25,6 +25,8 @@ from urllib.parse import quote
 
 import requests
 
+from . import netgate
+
 REACHES = ("private", "library", "scout", "agent")  # agent: Scout plus a weekly AI agent search (app/agent_scout.py)
 SCOUTING = ("scout", "agent")
 EVERY = dt.timedelta(hours=24)
@@ -113,6 +115,7 @@ def lookup_work(doi: str = "", arxiv: str = "") -> dict | None:
     key = apikeys.get("openalex")
     if key:
         params["api_key"] = key
+    netgate.check("OpenAlex")
     r = requests.get(f"https://api.openalex.org/works/{path}", params=params, headers=UA, timeout=TIMEOUT)
     if r.status_code == 404:
         return None
@@ -131,6 +134,7 @@ def search_openalex(query: str, since: dt.date, limit: int = FETCH) -> list[dict
     key = apikeys.get("openalex")
     if key:
         params["api_key"] = key
+    netgate.check("OpenAlex")
     r = requests.get("https://api.openalex.org/works", params=params, headers=UA, timeout=TIMEOUT)
     r.raise_for_status()
     return [_oa_row(w) for w in r.json().get("results") or []]
@@ -141,6 +145,7 @@ def search_arxiv(query: str, since: dt.date, limit: int = FETCH) -> list[dict]:
     terms = " AND ".join(f"all:{quote(w)}" for w in query.split()[:8])
     url = ("https://export.arxiv.org/api/query?search_query=" + terms +
            f"&sortBy=relevance&max_results={max(1, min(300, limit))}")
+    netgate.check("arXiv")
     r = requests.get(url, headers=UA, timeout=TIMEOUT)
     r.raise_for_status()
     ns = {"a": "http://www.w3.org/2005/Atom"}

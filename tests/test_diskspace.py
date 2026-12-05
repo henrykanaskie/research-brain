@@ -104,16 +104,14 @@ def test_a_full_disk_answers_507_keeps_the_note_whole_and_refuses_a_pdf(client, 
     from app import server
     nid = client.post("/api/notes", json={"type": "note", "title": "Kept whole", "body": "before"}).json()["id"]
     before = server.store.get(nid)["body"]
-    real = Path.write_text
+    from app import fsio  # a note is written beside itself, flushed, then swapped in (fsio.write_atomic)
+    real = fsio.os.fsync
 
-    def full(self, *a, **kw):
-        if self.name.endswith(".tmp"):
-            real(self, "half", encoding="utf-8")
-            raise OSError(errno.ENOSPC, "No space left on device")
-        return real(self, *a, **kw)
-    monkeypatch.setattr(Path, "write_text", full)
+    def full(fd):  # the disk fills while the temporary file (half written by then) is flushed
+        raise OSError(errno.ENOSPC, "No space left on device")
+    monkeypatch.setattr(fsio.os, "fsync", full)
     r = client.put(f"/api/notes/{nid}", json={"body": "after"})
-    monkeypatch.setattr(Path, "write_text", real)
+    monkeypatch.setattr(fsio.os, "fsync", real)
     assert r.status_code == 507 and r.json()["disk_full"], r.text
     assert server.store.get(nid)["body"] == before
     folder = server.store.docs

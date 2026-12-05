@@ -5350,7 +5350,7 @@
   /** Save now (the Save button, Mod+S): true once everything is on disk. */
   async function saveNow() {
     if (!S.cur) return true;
-    S.saveErr = null;
+    S.saveErr = null; S.staleLater = 0;
     await flushSave();
     if (S.saving) await S.saving.catch(() => {});
     if (unsaved()) return false;
@@ -5411,6 +5411,7 @@
     clearTimeout(S.saveTimer); S.saveTimer = null;
     if (S.saving) { await S.saving.catch(() => {}); }
     if (!S.cur || !Object.keys(S.patch).length) return;
+    if (S.staleAsk && !S.forceSave) return;  // the keep-mine-or-theirs question is open: nothing is sent until it's answered
     const id = S.cur.id;
     const patch = S.patch;
     S.patch = {};
@@ -5418,10 +5419,14 @@
     setSaveInd('saving', 'Saving');
     const p = (async () => {
       try {
-        const updated = await api('PUT', `/api/notes/${encodeURIComponent(id)}`, patch);
+        // base_revs: what this text was based on, so a note changed somewhere else is not overwritten (409, staleSave)
+        const send = { ...patch, base_revs: S.cur.revs };
+        if (S.forceSave) { send.force = true; S.forceSave = false; }
+        const updated = await api('PUT', `/api/notes/${encodeURIComponent(id)}`, send);
         S.saveErr = null;
         S.inflight = null;
         if (S.cur && S.cur.id === id) {
+          if (updated && updated.revs) S.cur.revs = updated.revs;
           // keep any newer local edits; take server-derived fields
           for (const k of ['updated', 'has_pdf', 'has_text', 'links', 'title']) if (updated && k in updated && !(k in S.patch)) S.cur[k] = updated[k];
           if (!Object.keys(S.patch).length) setSaveInd('', 'Saved');
@@ -5434,12 +5439,34 @@
         if (S.cur && S.cur.id === id) S.patch = { ...patch, ...S.patch };
         S.saveErr = e.message;
         setSaveInd('err', 'Not saved');
+        if (e.status === 409 && e.data && e.data.code === 'stale_note' && window.__rbSafety) { staleSave(id, e.data); throw e; }
         toastErr(e, 'Save failed');
         throw e;
       }
     })();
     S.saving = p;
     try { await p; } catch { /* reported */ } finally { if (S.saving === p) { S.saving = null; S.inflight = null; } }
+  }
+  /** A save refused because the note changed somewhere else since it was opened (app/versions.py). Your text
+   *  stays in S.patch; static/notesafe.js asks which to keep. Mine: saved again with force (theirs is kept as a
+   *  version). Theirs: mine is kept as a version, then the note is read again. Later: still unsaved, still here. */
+  function staleSave(id, info) {
+    if (S.staleAsk || Date.now() < (S.staleLater || 0)) return;  // "Decide later": not asked again by the autosave for a while
+    S.staleAsk = (async () => {
+      const pick = await window.__rbSafety.staleChoice(S.cur, info, { ...S.patch });
+      if (!S.cur || S.cur.id !== id) return;
+      if (pick === 'mine') {
+        S.forceSave = true;
+        if (await saveNow()) toast('Saved your version. The other one is under Versions.', 'ok');
+      } else if (pick === 'theirs') {
+        for (const k of info.fields) delete S.patch[k];
+        S.saveErr = null; clearTimeout(S.saveTimer); S.saveTimer = null;
+        S.staleAsk = null;
+        await reloadCur();
+        if (!unsaved()) setSaveInd('', 'Saved');
+        toast('Took the saved one. Your text is under Versions.', 'ok');
+      } else S.staleLater = Date.now() + 60000;  // Save (or leaving the note) asks again at once
+    })().catch((e) => console.error(e)).finally(() => { S.staleAsk = null; });
   }
   async function flushSave() {
     if (S.saveTimer || Object.keys(S.patch).length) await doSave();

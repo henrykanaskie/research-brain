@@ -38,6 +38,7 @@ from .embed import Embedder, note_text
 from .meta import one_look
 from .pdftext import extract, guess_title, why_unreadable
 from . import placing
+from . import netgate, safety_api
 from . import region_edit
 from . import subsections as subsections_mod
 from . import duplicates
@@ -395,6 +396,7 @@ def _with_extras(note: dict) -> dict:
     note = dict(note)
     note["private"] = privacy.is_private(note)   # effective: its own flag, its type's default or its parent
     note["private_explicit"] = explicit          # what the note itself says (None = the default applies)
+    note["revs"] = safety_api.versions.revs(note)  # what a save says it started from (app/versions.py: stale saves)
     note["similar"] = [{"id": j, "title": by_id[j]["title"], "type": by_id[j]["type"], "score": round(s, 4)}
                        for j, s in idx["neighbours"].get(note["id"], []) if j in by_id]
     note["fragments"] = [{**{k: f[k] for k in ("id", "title", "quote", "locator", "page", "body", "selector")},
@@ -1896,6 +1898,9 @@ def api_create_note(body: NoteIn):
 def api_update_note(nid: str, body: dict):
     with store.lock:
         old = _get(nid)
+        stale = safety_api.guard_save(old, body)  # based on an older version than the one on disk: 409, nothing saved
+        if stale is not None:
+            return stale
         idx0 = index() if "title" in body else None  # wikilink map *before* the rename
         before = _wiki(idx0) if idx0 is not None else None
         try:
@@ -2317,14 +2322,7 @@ def api_convert_html(body: HtmlIn):
     return {"markdown": noteimport.html_to_markdown(body.html[:4_000_000])}
 
 
-async def _read_upload(file: UploadFile, limit: int) -> bytes:
-    buf, size = [], 0
-    while chunk := await file.read(1 << 20):
-        size += len(chunk)
-        if size > limit:
-            raise HTTPException(413, f"{file.filename or 'A file'} is larger than {limit >> 20} MB")
-        buf.append(chunk)
-    return b"".join(buf)
+from . import uploads  # noqa: E402  (uploads go to disk as they arrive, never whole into memory)
 
 
 def _note_key(title: str, body: str) -> str:
@@ -2338,8 +2336,11 @@ async def api_import_notes(files: list[UploadFile] = File(...), topic: str = For
     is skipped."""
     found, skipped = [], []
     for f in files:
-        data = await _read_upload(f, MAX_NOTE_UPLOAD)
-        got, skip = await run_in_threadpool(noteimport.notes_from_file, f.filename or "notes", data)
+        up = await uploads.spool(f, MAX_NOTE_UPLOAD)
+        try:
+            got, skip = await run_in_threadpool(noteimport.notes_from_file, f.filename or "notes", up)
+        finally:
+            uploads.remove(up)
         found += got
         skipped += skip
     have = {_note_key(n["title"], n.get("body") or "") for n in store.all() if n["type"] == "note"}
@@ -2373,13 +2374,15 @@ async def api_import_handwritten(files: list[UploadFile] = File(...), title: str
     title = re.sub(r"[\x00-\x1f\x7f]", " ", title).strip()[:200] or noteimport.clean_title(first)
     tmpdir = Path(tempfile.mkdtemp(prefix="rb_hand_"))
     dest = tmpdir / "upload.pdf"
+    datas = []
     try:
-        datas = [await _read_upload(f, MAX_PDF_MB << 20) for f in files]
-        pdfs = [d for d in datas if d[:1024].find(b"%PDF") != -1]
+        for f in files:
+            datas.append(await uploads.spool(f, MAX_PDF_MB << 20))
+        pdfs = [d for d in datas if uploads.head(d).find(b"%PDF") != -1]
         if pdfs:
             if len(datas) > 1:
                 raise HTTPException(400, "Add one PDF at a time, or only photos")
-            dest.write_bytes(pdfs[0])
+            shutil.copyfile(pdfs[0], dest)
         else:
             try:
                 await run_in_threadpool(noteimport.images_to_pdf, datas, dest)
@@ -2398,6 +2401,9 @@ async def api_import_handwritten(files: list[UploadFile] = File(...), title: str
     except BaseException:
         shutil.rmtree(tmpdir, ignore_errors=True)
         raise
+    finally:
+        for d in datas:
+            uploads.remove(d)
     note = store.create({"type": "note", "title": title, "body": "", "tags": ["handwritten"]})
     _store_pdf(note["id"], dest, text)  # removes tmpdir
     if topic:
@@ -7445,6 +7451,8 @@ def api_import_url(body: ImportUrlIn):
         urlfetch.check_url(url)
     except urlfetch.FetchError as e:
         raise HTTPException(e.status, str(e))
+    if not netgate.allowed():  # Offline is on (app/netgate.py)
+        raise HTTPException(503, netgate.MESSAGE)
     have = _match_url(url)
     if have and have["has_pdf"]:
         return _viewer_out(have["id"], existing=True, duplicate=True)
@@ -7554,6 +7562,7 @@ slides_mod.install(app, ask=lambda i, c, p, src, typed=0: _ask(i, c, p, src, typ
 # ---------------------------------------------------------------- privacy: settings, audit log, lock (app/privacy_api.py)
 from . import privacy_api  # noqa: E402
 privacy_api.install(app, store=store, with_extras=_with_extras, publish=event_bus.publish)
+safety_api.install(app, store=store, memory=memory, with_extras=_with_extras, finding_json=_finding_json)
 # saving files the page made (figures, chart data, pages, slides) the same way in every window (app/savefile_api.py)
 from . import savefile_api  # noqa: E402
 savefile_api.install(app)

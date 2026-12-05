@@ -85,6 +85,8 @@ def _fetch(url: str, dest: Path, sha256: str, size: int | None = None, on_bytes=
     # two app instances) wrote into one .part and spoiled each other's download
     part = dest.with_name(f"{dest.name}.{os.getpid()}.{threading.get_ident()}.part")
     last: Exception | None = None
+    from . import netgate
+    netgate.check("the Python download")
     for attempt in range(TRIES):
         try:
             h = hashlib.sha256()

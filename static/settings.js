@@ -323,6 +323,8 @@
     const citeSec = window.__rbCite ? window.__rbCite.settingsSection(say) : null;
     // Privacy (static/privacy.js): private-by-default types, local-AI exception, what was sent to AI
     const privSec = window.__rbPrivacy ? window.__rbPrivacy.settingsSection(say) : null;
+    // Offline (static/notesafe.js): one switch for every request the app itself sends out (app/netgate.py)
+    const offSec = window.__rbSafety ? window.__rbSafety.settingsSection(say) : null;
     // Open questions (static/questions.js): matching threshold and the daily cap
     const qSec = window.__rbQuestions ? window.__rbQuestions.settingsSection(say) : null;
     // Phones and tablets (static/mobile.js): pair a phone with a QR code, paired devices, revoke
@@ -351,15 +353,15 @@
     const TABS = [
       { id: 'library', name: 'Library', secs: [papSec, docSec, profSec, ioSec, advSec] },
       { id: 'papers', name: 'Adding papers', secs: [keySec, modeSec, oaSec, libSecAccess] },
-      { id: 'ai', name: 'AI and privacy', secs: [agentSec, privSec, qSec] },
+      { id: 'ai', name: 'AI and privacy', secs: [agentSec, privSec, offSec, qSec] },
       { id: 'citations', name: 'Citations', secs: [citeSec] },
       { id: 'creations', name: 'Creations', secs: [crSec, tplSec, cpSec] },
       { id: 'devices', name: 'Devices', secs: [pairSec] },
       { id: 'help', name: 'Tutorials', secs: [tutSec] },
       { id: 'about', name: 'About', secs: [aboutSec] },
     ].map((t) => ({ ...t, secs: t.secs.filter(Boolean) })).filter((t) => t.secs.length);
-    const FOCUS_TAB = { creations: 'creations', style: 'creations', tutorials: 'help', devices: 'devices', about: 'about', profiles: 'library', papers: 'library', agent: 'ai', usage: 'ai', privacy: 'ai', lookup: 'papers', library: 'papers', citations: 'citations' };
-    const FOCUS_SEC = { tutorials: tutSec, devices: pairSec, about: aboutSec, profiles: profSec, papers: papSec, agent: agentSec, usage: usageHead, privacy: privSec, lookup: keySec, library: libSecAccess, citations: citeSec };
+    const FOCUS_TAB = { creations: 'creations', style: 'creations', tutorials: 'help', devices: 'devices', about: 'about', profiles: 'library', papers: 'library', agent: 'ai', usage: 'ai', privacy: 'ai', offline: 'ai', lookup: 'papers', library: 'papers', citations: 'citations' };
+    const FOCUS_SEC = { tutorials: tutSec, devices: pairSec, about: aboutSec, profiles: profSec, papers: papSec, agent: agentSec, usage: usageHead, privacy: privSec, offline: offSec, lookup: keySec, library: libSecAccess, citations: citeSec };
     let cur = FOCUS_TAB[focus] || (() => { try { return localStorage.getItem('rb.settings-tab'); } catch { return null; } })();
     if (!TABS.some((t) => t.id === cur)) cur = TABS[0].id;
     const tabBtns = TABS.map((t) => el('button', { type: 'button', class: 'ls-tab', role: 'tab', 'data-tab': t.id,

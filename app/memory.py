@@ -38,7 +38,8 @@ SUMMARY_MAX_LINES = 30
 TEXT_MAX = 400
 MAX_SOURCES = 6
 LABEL = "Added via AI"
-WRITABLE = ("core.md", "findings.md", "about.md", "agents/README.md")
+WRITABLE = ("core.md", "findings.md", "about.md", "agents/README.md", "pending.json")
+PENDING_MAX = 40  # findings waiting for your approval; past this the AI is told to stop adding
 
 # about.md: what the AI remembers about you across conversations (your research, background, preferences),
 # like Claude's own memory. The AI adds a line by ending an answer with <remember>...</remember> (stripped
@@ -207,6 +208,7 @@ def fmt_sources(sources: list[dict]) -> str:
 # ---------------------------------------------------------------- findings file format
 _ENTRY_RE = re.compile(r"^## (f-[0-9a-z]{8,16})\s*$", re.M)
 _ENTRY_ID_RE = re.compile(r"f-[0-9a-z]{8,16}")
+_PENDING_ID_RE = re.compile(r"p-[0-9a-z]{8,16}")
 
 
 def parse_findings(raw: str) -> tuple[list[dict], list[str]]:
@@ -370,6 +372,59 @@ class Memory:
             entries, summary = self._roll(entries, summary)
             self._write("findings.md", dump_findings(entries, summary))
         return e
+
+    # ---- findings waiting for approval: what the AI proposes is kept only once you accept it
+    def pending(self) -> list[dict]:
+        """Findings the AI proposed, oldest first: [{id "p-...", date, sources, text}]. Not in findings.md, not
+        searched, never sent to the AI, until accepted."""
+        try:
+            rows = json.loads(self.read("pending.json") or "[]")
+        except ValueError:
+            return []
+        return [r for r in rows if isinstance(r, dict) and _PENDING_ID_RE.fullmatch(str(r.get("id") or ""))
+                and isinstance(r.get("text"), str) and isinstance(r.get("sources"), list)] if isinstance(rows, list) else []
+
+    def propose(self, text: str, sources) -> dict:
+        """The agent's one write: a finding, checked like remember(), put with the ones waiting for approval."""
+        clean = check_text(text)
+        srcs = self._validate_sources(sources)
+        try:  # private notes (app/privacy.py) never go into memory, which later goes to the AI
+            from . import privacy
+            priv = privacy.private_ids()
+            leaked = privacy.copies_private(clean) if priv else []
+        except Exception:
+            priv, leaked = frozenset(), []
+        if leaked or any(s["id"] in priv for s in srcs):
+            raise MemoryError("that finding comes from a private note; private notes stay out of memory")
+        with self._locked():
+            waiting = self.pending()
+            if any(_norm(e["text"]) == _norm(clean) for e in [*self.findings()[0], *waiting]):
+                raise MemoryError("that finding is already recorded")
+            if len(waiting) >= PENDING_MAX:
+                raise MemoryError(f"{PENDING_MAX} findings are already waiting for the user's approval")
+            e = {"id": "p-" + secrets.token_hex(5), "date": dt.date.today().isoformat(), "sources": srcs, "text": clean}
+            self._write("pending.json", json.dumps([*waiting, e], ensure_ascii=False, indent=1))
+        return e
+
+    def accept(self, pending_id: str, text: str | None = None) -> dict:
+        """You keep a proposed finding (optionally with your wording): it moves into findings.md."""
+        with self._locked():
+            waiting = self.pending()
+            e = next((x for x in waiting if x["id"] == pending_id), None)
+            if e is None:
+                raise KeyError(pending_id)
+            kept = self.remember(e["text"] if text is None else text, [f"{s['id']} p. {s['page']}" if s.get("page") else s["id"]
+                                                                       for s in e["sources"]])
+            self._write("pending.json", json.dumps([x for x in waiting if x["id"] != pending_id], ensure_ascii=False, indent=1))
+        return kept
+
+    def discard(self, pending_id: str) -> None:
+        with self._locked():
+            waiting = self.pending()
+            keep = [x for x in waiting if x["id"] != pending_id]
+            if len(keep) == len(waiting):
+                raise KeyError(pending_id)
+            self._write("pending.json", json.dumps(keep, ensure_ascii=False, indent=1))
 
     def _roll(self, entries: list[dict], summary: list[str]) -> tuple[list[dict], list[str]]:
         """Over the size cap: fold the oldest entries into one-line summaries."""

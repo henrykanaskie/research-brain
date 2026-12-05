@@ -5,6 +5,8 @@
  *   Findings (findings.md): short notes Claude saved during Research, each labelled "Added via AI"
  *     with its sources. You can edit or delete any of them; Claude can only add.
  * Opens from "Memory" in the chat header or the command palette ("Open memory").
+ *   A finding the AI proposes waits at the top ("Waiting for your approval") with the paper it came from: Keep
+ *     moves it into findings, Discard throws it away (GET /api/memory/pending, POST .../{id}/accept, DELETE).
  * Endpoints: GET /api/memory, PUT /api/memory/findings/{id}, DELETE /api/memory/findings/{id}.
  * Depends on window.__rb from app.js.
  */
@@ -35,6 +37,11 @@
   .mm-map ul { margin: 0; padding-left: 16px; }
   .mm-map li { margin: 2px 0; }
   .mm-empty { color: var(--ink-2); padding: 24px 0; line-height: 1.55; }
+  .mm-waiting { margin-top: 28px; padding: 16px 18px 4px; border: 1px solid var(--rule); }
+  .mm-waiting .src-line { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px; margin-top: 8px; }
+  .mm-waiting .sub { max-width: 70ch; }
+  .mm-waiting .src-lab { font-size: 12px; color: var(--ink-2); }
+  .mm-waiting .src-line .chips { margin-top: 0; }
   .mm-f { padding: 14px 0 16px; border-top: 1px solid var(--rule); }
   .mm-f:first-of-type { border-top: 0; padding-top: 0; }
   .mm-f .meta { display: flex; flex-wrap: wrap; align-items: baseline; column-gap: 12px; font-size: 12px; color: var(--ink-2); }
@@ -75,7 +82,37 @@
     try { data = await api('GET', '/api/memory'); }
     catch (e) { toastErr(e, "Couldn't load memory"); data = data || { core: '', findings: [], summary: [] }; }
     try { about = await api('GET', '/api/memory/about'); } catch { /* keep what we have */ }
+    try { waiting = (await api('GET', '/api/memory/pending')).pending || []; } catch { /* keep what we have */ }
     paint();
+    badge();
+  }
+
+  // ---- Findings waiting for your approval: what the AI proposed during Research is kept only once you accept it
+  let waiting = [];
+  function badge() {
+    const b = $('#btn-memory');
+    if (b) b.textContent = waiting.length ? `Memory (${waiting.length})` : 'Memory';
+    if (b) b.title = waiting.length ? `${waiting.length} finding${waiting.length === 1 ? '' : 's'} from Research waiting for your approval` : 'What the AI remembers about you, the library map and Research findings';
+  }
+  async function refreshWaiting() {
+    try { waiting = (await api('GET', '/api/memory/pending')).pending || []; badge(); if (view) paint(); } catch { /* the next look will show it */ }
+  }
+  function pendingSection() {
+    if (!waiting.length) return null;
+    const row = (f) => {
+      const act = async (fn, msg) => { try { await fn(); toast(msg, 'info'); load(); } catch (e) { toastErr(e, "Couldn't do that"); } };
+      return h('article', { class: 'mm-f mm-pend', 'data-id': f.id },
+        h('div', { class: 'meta' }, h('span', { class: 'ai', text: 'Proposed by AI' }), h('span', { class: 'tnum', text: f.date })),
+        h('div', { class: 'txt md', html: renderMD(f.text) }),
+        h('div', { class: 'src-line' }, h('span', { class: 'src-lab', text: 'From' }), h('span', { class: 'chips' }, f.sources.map(chip))),
+        h('div', { class: 'acts' },
+          h('button', { type: 'button', class: 'btn btn-primary btn-sm mm-accept', text: 'Keep', title: 'Keep this finding in memory', onclick: () => act(() => api('POST', `/api/memory/pending/${encodeURIComponent(f.id)}/accept`, {}), 'Finding kept') }),
+          h('button', { type: 'button', class: 'btn btn-text btn-sm mm-discard', text: 'Discard', title: 'Throw this finding away', onclick: () => act(() => api('DELETE', `/api/memory/pending/${encodeURIComponent(f.id)}`), 'Finding discarded') })));
+    };
+    return h('section', { class: 'mm-sec mm-waiting' },
+      h('h2', { text: `Waiting for your approval (${waiting.length})` }),
+      h('p', { class: 'sub', text: `${RB.AIName()} proposed ${waiting.length === 1 ? 'this finding' : 'these findings'} during Research. Nothing here is in memory, and none of it is used in later answers, until you keep it. Open the source to check it first.` }),
+      waiting.map(row));
   }
 
   // ---- About you: what the AI remembers across chats (app/memory.py about.md)
@@ -198,12 +235,12 @@
       d.core ? h('div', { class: 'mm-map md', html: renderMD(mapForView(d.core)) }) : h('div', { class: 'mm-empty', text: 'The map appears once your library has notes.' }));
     const fs = d.findings || [];
     const findSec = h('section', { class: 'mm-sec' }, h('h2', { text: `Findings${fs.length ? ` (${fs.length})` : ''}` }),
-      h('p', { class: 'sub', text: 'Added via AI during Research. Each lists the notes it came from.' }),
-      fs.length ? fs.map(finding) : h('div', { class: 'mm-empty', text: `No findings yet. When ${RB.aiName()} finds something worth keeping during Research, it saves one short, sourced sentence here.` }),
+      h('p', { class: 'sub', text: 'Added via AI during Research, and kept because you approved them. Each lists the notes it came from.' }),
+      fs.length ? fs.map(finding) : h('div', { class: 'mm-empty', text: `No findings yet. When ${RB.aiName()} finds something worth keeping during Research, it proposes one short, sourced sentence, and it is kept here once you approve it.` }),
       (d.summary || []).length ? h('div', { class: 'mm-summary' }, h('h2', { text: 'Earlier findings, summarised' }),
         h('ul', {}, d.summary.map((s) => h('li', { html: renderMD(s, { inline: true }) })))) : null);
     const top = view.scrollTop;
-    view.replaceChildren(h('div', { class: 'mm-col' }, head, lede, aboutSection(), h('div', { class: 'mm-grid' }, mapSec, findSec)));
+    view.replaceChildren(h('div', { class: 'mm-col' }, head, lede, pendingSection(), aboutSection(), h('div', { class: 'mm-grid' }, mapSec, findSec)));
     view.scrollTop = top;
   }
 
@@ -225,5 +262,8 @@
     } catch (e) { console.error(e); }
   }
 
-  window.__rbMemory = { open, close, isOpen, reload: load };
+  // a Research answer may have proposed a finding: show the count on the Memory button
+  refreshWaiting();
+  window.addEventListener('rb:ai-done', refreshWaiting);  // after each chat answer (static/app.js)
+  window.__rbMemory = { open, close, isOpen, reload: load, refreshWaiting };
 })();

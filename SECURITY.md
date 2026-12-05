@@ -447,8 +447,34 @@ private items. Anyone who can run programs as you can read the vault (see below)
 
 ## What goes over the network
 
+**Offline** (Settings, AI and privacy; or `RB_OFFLINE=1`) turns off every request in this list that research
+brain itself sends: each caller asks one gate first (`app/netgate.py`), and with Offline on nothing is sent and
+the feature says so or goes on with what is on this computer. Two things are not covered, because they are not
+the app's own requests: your AI agent's provider (what you ask it still goes to its service, with any web search
+it does; use a model on this computer to send nothing), and the OneDrive sign-in window. `RB_METADATA=0` is the
+older switch: it turns the paper lookups off, not the rest.
+
 - **Semantic Scholar, arXiv, Crossref**: DOIs, arXiv ids and titles, when you add a paper, open
-  Discover, or the topic queue refreshes. Set `S2_API_KEY` if you have one.
+  Discover, or the region queue refreshes. Set `S2_API_KEY` if you have one. Semantic Scholar also gets the ids
+  of a region's papers (not private ones) as recommendation seeds, and a paper's id for its references and the
+  papers that cite it.
+- **OpenAlex** (`api.openalex.org`; `app/openalex.py`, `app/scout.py`): a paper's DOI or arXiv id (free copy,
+  open access state, citation counts), and search words (Scout, Find papers, deep research, novelty checks,
+  "look up published papers" in a chat). Your OpenAlex key, if you set one, goes along as `api_key`.
+- **Unpaywall** (`api.unpaywall.org`; `app/acquire.py`): a paper's DOI and the contact email you set, to find a
+  free copy. The copy is then downloaded from where Unpaywall, OpenAlex or arXiv says it is (a publisher or
+  repository page; the checks of `app/urlfetch.py` apply: https or http, public addresses only).
+- **Scout** (`app/scout.py`): for a question whose reach you set to Scout, about once a day, its key words go to
+  OpenAlex and arXiv. No AI, and never a question that is private or library only.
+- **Find papers, deep research and Thorough or Exhaustive novelty checks** (`app/finder.py`, `app/deepsearch.py`,
+  `app/novelty.py`): the searches you saw before starting go to OpenAlex, arXiv and Semantic Scholar; the
+  references and citing papers of what was found are fetched from Semantic Scholar and OpenAlex; free copies of
+  the most relevant papers are downloaded to be read. A private note is checked against your library only.
+- **A paper's page at its publisher** (`app/paperlink.py`), when you drop a link that carries no DOI: the page
+  is fetched once to read its citation tags.
+- **GitHub** (`github.com`, `api.github.com`), for updates: see [Updates](#updates) above.
+- **The voice and Python downloads**, once each when you first use reading aloud or run code
+  (`app/voice.py`, `app/pyrun.py`): fixed files, checked against their SHA-256.
 - **Metadata lookups** (`app/metadata.py`, when a paper is added or you click Refresh metadata): only these
   hosts, over https: `api.crossref.org`, `doi.org` (and the registration agencies it redirects to:
   `data.crossref.org`, `api.datacite.org`, `data.datacite.org`), `export.arxiv.org`, `eutils.ncbi.nlm.nih.gov`,

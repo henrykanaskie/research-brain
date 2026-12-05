@@ -460,7 +460,12 @@ def test_mcp_bridge_tools_then_memory_endpoints(srv):
         assert "Not saved" in text and "no note" in text
         text, err = b.call("remember", text="The krypton line ratio gave an electron temperature of 4.2 eV.",
                            sources=[f"{srv['kr']} p. 5"])
-        assert text.startswith("Saved finding"), text
+        assert text.startswith("Saved finding") and "approval" in text, text
+        # it waits for the user's approval (tests/test_data_safety.py): not in memory, not searched, until kept
+        assert "4.2 eV" not in b.call("memory_search", query="krypton temperature")[0]
+        waiting = requests.get(srv["base"] + "/api/memory/pending").json()["pending"]
+        assert [w["text"] for w in waiting] == ["The krypton line ratio gave an electron temperature of 4.2 eV."]
+        assert requests.post(srv["base"] + f"/api/memory/pending/{waiting[0]['id']}/accept", json={}).status_code == 200
         assert "4.2 eV" in b.call("memory_search", query="krypton temperature")[0]
         bad = b.rpc("tools/call", {"name": "list_topics", "arguments": {}})
         assert "error" in bad  # not offered

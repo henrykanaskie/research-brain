@@ -16,6 +16,7 @@ from __future__ import annotations
 import base64
 import html as html_mod
 import io
+import os
 import re
 import struct
 import zipfile
@@ -656,16 +657,24 @@ def one_note(name: str, data: bytes) -> dict:
     return out
 
 
-def notes_from_file(name: str, data: bytes) -> tuple[list[dict], list[dict]]:
+def notes_from_file(name: str, data) -> tuple[list[dict], list[dict]]:
     """(notes, skipped) from one uploaded file; a .zip gives every note file inside it (folders become tags
-    only through their own frontmatter; nothing outside the zip is touched)."""
+    only through their own frontmatter; nothing outside the zip is touched). `data`: the file's bytes, or the
+    path of the file on disk (an upload, app/uploads.py): a zip is then read from the disk one note at a time,
+    and a single file is read only when it is within the size a note may have."""
+    on_disk = not isinstance(data, (bytes, bytearray))
     if PurePosixPath(name.lower()).suffix != ".zip":
         try:
+            if on_disk:
+                if os.path.getsize(data) > MAX_FILE:
+                    raise ImportError_("bigger than 20 MB")
+                with open(data, "rb") as f:
+                    data = f.read(MAX_FILE + 1)
             return [one_note(name, data)], []
         except ImportError_ as e:
             return [], [{"name": name, "why": str(e)}]
     try:
-        z = zipfile.ZipFile(io.BytesIO(data))
+        z = zipfile.ZipFile(str(data) if on_disk else io.BytesIO(data))
     except zipfile.BadZipFile:
         return [], [{"name": name, "why": "not a zip file that can be opened"}]
     notes, skipped, total = [], [], 0
@@ -693,13 +702,15 @@ def notes_from_file(name: str, data: bytes) -> tuple[list[dict], list[dict]]:
 
 
 # ---------------------------------------------------------------- handwriting: photos -> PDF, PDF -> images
-def images_to_pdf(jpegs: list[bytes], dest: Path) -> int:
+def images_to_pdf(jpegs: list, dest: Path) -> int:
     """One PDF page per JPEG photo (the browser turns PNG/HEIC/WebP into JPEG first), each page the photo's
-    shape at 150 dpi. Returns the page count."""
+    shape at 150 dpi. Returns the page count. Each photo: its bytes, or the path of its file (read one at a time)."""
     import pypdfium2 as pdfium
     pdf = pdfium.PdfDocument.new()
     try:
         for data in jpegs:
+            if not isinstance(data, (bytes, bytearray)):
+                data = Path(data).read_bytes()
             if data[:3] != b"\xff\xd8\xff":
                 raise ImportError_("a photo isn't a JPEG image")
             img = pdfium.PdfImage.new(pdf)

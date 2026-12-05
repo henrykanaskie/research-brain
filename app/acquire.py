@@ -35,6 +35,7 @@ from pathlib import Path
 from typing import Callable
 
 from . import fsio
+from . import netgate
 from . import urlfetch
 
 MAX_MB = int(os.environ.get("RB_OA_MAX_MB", "60"))
@@ -49,7 +50,7 @@ _running: set[str] = set()
 
 
 def enabled() -> bool:
-    return os.environ.get("RB_ACQUIRE", "1") != "0"
+    return os.environ.get("RB_ACQUIRE", "1") != "0" and netgate.allowed()  # not with Offline on
 
 
 def _now() -> str:
@@ -58,6 +59,8 @@ def _now() -> str:
 
 # ---------------------------------------------------------------- replaceable I/O (tests)
 def _download(url: str, max_bytes: int) -> tuple[Path, str]:
+    if not netgate.allowed():
+        raise urlfetch.FetchError(netgate.MESSAGE, 503)
     return urlfetch.download_pdf(url, max_bytes=max_bytes)
 
 
@@ -65,6 +68,8 @@ def _unpaywall(doi: str, email: str) -> dict | None:
     """Unpaywall's record for `doi` (fixed host, JSON only), or None."""
     import requests
     from urllib.parse import quote
+    if not netgate.allowed():
+        return None
     try:
         r = requests.get(UNPAYWALL + quote(doi, safe="/"), params={"email": email}, timeout=(8, 20),
                          headers={"User-Agent": "research_brain (open-access PDF lookup)"})
@@ -266,6 +271,8 @@ def acquire(store, nid: str, meta: dict | None = None, *, email: str = "", hashe
             tried.append({"source": source, "url": url, "error": "skipped (time limit)"})
             continue
         try:
+            if not netgate.allowed():  # also when a test or a caller swapped _download
+                raise urlfetch.FetchError(netgate.MESSAGE, 503)
             tmp, final = _download(url, MAX_MB << 20)
         except urlfetch.FetchError as e:
             tried.append({"source": source, "url": url, "error": str(e)[:200]})

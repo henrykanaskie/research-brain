@@ -121,6 +121,7 @@ def write_json_atomic(path: Path, data) -> None:
         except OSError:
             pass
         raise
+    _fsio.fsync_dir(path.parent)  # the rename itself, so the new file is still there after a power cut
 
 
 # One writer at a time: requests run on a thread pool, and two saves at once (the citation style while the page

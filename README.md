@@ -670,7 +670,7 @@ never the other way round; what you edit in the panel is kept (and a later looku
 Zotero keep Zotero's metadata**, only blanks are filled in. **Refresh metadata** (panel, or ⌘K) looks a paper up
 again. Answers are cached for 30 days in `vault/.index/metadata_cache.json`, and requests are spaced out per
 service. Only identifiers (and a title, for the title search) are sent; setting the contact email in Library
-settings adds it to the requests (Crossref's "polite pool"). `RB_METADATA=0` turns lookups off.
+settings adds it to the requests (Crossref's "polite pool"). `RB_METADATA=0` turns lookups off. **Offline** in Settings (AI and privacy), or `RB_OFFLINE=1`, turns off every request the app itself sends to the internet (lookups, free copies, Scout, deep research, update checks, model downloads); the AI you chose is separate.
 
 **Optional: Zotero's translation-server.** For pages that carry no identifier at all, the app can ask Zotero's
 own site translators, if you run the translation-server on this computer:
