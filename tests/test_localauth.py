@@ -410,7 +410,8 @@ def test_the_command_line_prints_a_one_time_address(tmp_path, monkeypatch, capsy
     purge_app()
     from app import cli, localauth
     assert cli.main(["link", "--port", "8799", "--path", "/viewer/n1"]) == 0
-    out = capsys.readouterr().out.strip()
+    # the address is the line that starts with http (a background task of the app may print a line of its own)
+    out = next((ln for ln in capsys.readouterr().out.splitlines() if ln.startswith("http")), "")
     u = urlsplit(out)
     assert (u.scheme, u.netloc, u.path) == ("http", "127.0.0.1:8799", "/enter")
     assert parse_qs(u.query)["next"] == ["/viewer/n1"] and localauth.redeem(parse_qs(u.query)["t"][0])

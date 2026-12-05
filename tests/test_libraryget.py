@@ -57,4 +57,7 @@ def test_its_pdf_is_found_in_downloads_and_attached(client, tmp_path, monkeypatc
     while time.monotonic() < end and not store.pdf_path(nid).exists():
         time.sleep(0.05)
     assert store.pdf_path(nid).exists() and (dl / "boeuf2017.pdf").exists()  # attached; your copy stays
+    end = time.monotonic() + 15  # the watcher marks it attached a moment after the file lands (slower on Windows)
+    while time.monotonic() < end and client.get(f"/api/notes/{nid}/library-access").json().get("watching"):
+        time.sleep(0.05)
     assert client.get(f"/api/notes/{nid}/library-access").json() == {"watching": False, "attached": True}
