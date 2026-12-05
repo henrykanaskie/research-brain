@@ -16,12 +16,14 @@
   if (!B()) return;
 
   const KINDS = [['title', 'Title'], ['section', 'Section'], ['bullets', 'Bullets'], ['two-column', 'Two columns'],
-    ['figure', 'Figure'], ['stat', 'Big number'], ['table', 'Table'], ['process', 'Process / timeline'],
-    ['image', 'Full-slide picture'], ['quote', 'Quote'], ['agenda', 'Agenda'], ['references', 'References'], ['closing', 'Closing']];
+    ['figure', 'Figure'], ['stat', 'Big number'], ['table', 'Table'], ['process', 'Process'],
+    ['timeline', 'Timeline (dated)'], ['matrix', 'Comparison matrix'],
+    ['image', 'Full-slide picture'], ['quote', 'Quote'], ['agenda', 'Agenda'], ['references', 'References'], ['closing', 'Closing'],
+    ['backup', 'Backup divider']];
   // how a figure slide is arranged (app/slides_design.py figure_layout); left to the app unless the user picks one
   const FIG_LAYOUTS = [['full', 'Figure over the whole slide'], ['takeaway', 'Figure and its takeaway (70 / 30)'],
     ['assertion', 'Assertion and evidence'], ['callouts', 'Figure with points beside it']];
-  const AUTO = { title: 'a title slide', agenda: 'an agenda', references: 'the references', closing: 'a closing slide' };
+  const AUTO = { title: 'a title slide', agenda: 'an agenda', references: 'the references', closing: 'a closing slide', backup: 'the backup divider' };
   const PT = 100 / 960;  // a 16:9 slide is 960 pt wide: 1 pt in container width units
 
   const CSS = `
@@ -164,6 +166,38 @@
 .sl-style .sl-logo img{max-height:36px;max-width:140px;object-fit:contain;background:#fff;border:1px solid var(--rule,#D5D7D1);border-radius:4px;padding:2px}
 .sl-style input[type=color]{width:44px;height:28px;padding:1px}
 .sl-style .sl-chk{display:flex;align-items:center;gap:6px;grid-column:1/-1}
+.sl-ed .sl-chk{display:flex;align-items:center;gap:6px;grid-column:1/-1;padding-top:0;color:var(--ink,#15181B)}
+.sl-ed .sl-chk input{width:auto}
+.sl-ed .sl-chk i{font-style:normal;color:var(--ink-2,#61676C)}
+.sl-talksum{display:flex;flex-wrap:wrap;align-items:center;gap:4px 8px;margin:0 0 8px;font-size:12.5px;color:var(--ink-2,#61676C)}
+.sl-talksum .sl-tk-open{all:unset;box-sizing:border-box;cursor:pointer;color:var(--ink,#15181B);border-radius:4px;display:inline-flex;flex-wrap:wrap;align-items:center;gap:2px 8px}
+.sl-talksum .sl-tk-open:hover b{text-decoration:underline}
+.sl-talksum .sl-tk-open:focus-visible{outline:2px solid var(--machine,#4A6487);outline-offset:2px}
+.sl-talksum b{font-weight:600}
+.sl-talksum .bad{color:#9A4A12}
+.sl-talk{border:1px solid var(--rule,#D5D7D1);border-radius:8px;padding:10px;margin:0 0 10px;background:var(--sheet,#F7F7F4);max-width:720px;box-sizing:border-box}
+.sl-talk .sl-gal-h label,.sl-talk .sl-gal-h .sl-btn{flex:none;white-space:nowrap}
+.sl-talk .sl-gal-h select{font:13px var(--sans,system-ui,sans-serif);color:var(--ink,#15181B);background:var(--sheet,#F7F7F4);border:1px solid var(--rule,#D5D7D1);border-radius:6px;padding:4px 6px;font-weight:400;min-width:0;flex:0 1 auto;text-overflow:ellipsis}
+.sl-talk p{margin:0 0 6px;color:var(--ink-2,#61676C);font-size:12.5px}
+.sl-talk h4{margin:10px 0 4px;font:600 12.5px var(--sans,system-ui,sans-serif);color:var(--ink,#15181B)}
+.sl-tk-budget{display:flex;align-items:center;gap:10px;margin:0 0 4px}
+.sl-tk-budget b{font-weight:600}
+.sl-tk-budget.bad b{color:#9A4A12}
+.sl-tk-meter{position:relative;flex:1;max-width:260px;height:8px;border-radius:4px;background:color-mix(in srgb,var(--ink,#15181B) 10%,transparent);overflow:hidden}
+.sl-tk-meter i{position:absolute;top:0;bottom:0;background:color-mix(in srgb,#3E8E5A 28%,transparent)}
+.sl-tk-meter span{position:absolute;left:0;top:0;bottom:0;background:#3E8E5A;border-radius:4px}
+.sl-tk-budget.bad .sl-tk-meter span{background:#C08A1E}
+.sl-beats{list-style:none;margin:0;padding:0;display:grid;gap:3px}
+.sl-beats li{display:flex;align-items:center;gap:7px;min-width:0}
+.sl-beats li svg{flex:none;color:#3E8E5A}
+.sl-beats li.missing svg{color:#9A4A12}
+.sl-beats li.missing .nm{color:#9A4A12}
+.sl-beats .nm{min-width:0}
+.sl-beats .sl-more,.sl-talk .sl-more{padding:0 2px;flex:none}
+.sl-beats .st{color:var(--ink-2,#61676C);font-size:12px;flex:none}
+.sl-talk ul.sl-avoid{margin:0;padding-left:1.2em;color:var(--ink-2,#61676C);font-size:12.5px}
+.sl-th.bk .sl-slide{opacity:.82}
+.sl-th .sl-num .bkt{font-style:normal;color:var(--machine,#4A6487)}
 @media (max-width:520px){.sl-ed{grid-template-columns:1fr}.sl-ed label{padding-top:0}.sl-strip{grid-template-columns:repeat(auto-fill,minmax(130px,1fr))}}
 `;
   // The fonts the built-in themes are set in (app/slides_fonts.py BUNDLED): the app's own files, the same ones the
@@ -269,6 +303,13 @@
   function textToRows(text) {
     const lines = String(text || '').split('\n').filter((l) => l.trim()).map((l) => l.trim().replace(/^\||\|$/g, '').split('|').map((c) => c.trim()));
     return { columns: lines[0] || [], rows: lines.slice(1) };
+  }
+  const eventsToText = (events) => (events || []).map((e) => [e.date || '', e.title || '', ...(e.text ? [e.text] : [])].join(' | ')).join('\n');
+  function textToEvents(text) {
+    return String(text || '').split('\n').map((l) => l.trim()).filter(Boolean).map((l) => {
+      const c = l.split('|').map((x) => x.trim());
+      return c.length > 1 ? { date: c[0], title: c[1], text: c.slice(2).join(' ') } : { date: '', title: c[0], text: '' };
+    });
   }
   const stepsToText = (steps) => (steps || []).map((s) => (s.text ? `${s.title}: ${s.text}` : s.title)).join('\n');
   function textToSteps(text) {
@@ -642,7 +683,7 @@
         }
         if (p.alpha != null) g.setAttribute('opacity', String(p.alpha));
         s.append(g);
-        slide.append(s);
+        slide.append(role(s, p));
       } else if (p.type === 'line') {
         // each line in its own layer keeps the drawing order (a line under the text drawn after it)
         const s = document.createElementNS(SVGNS, 'svg');
@@ -728,6 +769,7 @@
   function drawTemplateSlide(s, th, figs, prims) {
     const drawn = !!prims;
     if (drawn) s = { ...s, layout: 'bullets', bullets: [] };  // the template's title layout; the app draws the rest
+    if (s.layout === 'backup') s = { ...s, layout: 'section' };  // the backup divider: the template's section layout
     if (s.layout === 'agenda' || s.layout === 'references') s = { ...s, layout: 'bullets' };
     // a figure slide with no figure in this answer is saved as a plain slide (app/slides.py export): shown the same
     if (s.layout === 'figure' && (!s.figure || !(figs || [])[s.figure - 1])) {
@@ -891,6 +933,9 @@
     present: ico('<rect x="2.5" y="3.5" width="15" height="10.5" rx="1.5"/><path d="M8.6 6.9v3.7l3.2-1.85z"/><path d="M7 17h6"/>'),
     open: ico('<path d="M8.5 4.5H5A1.5 1.5 0 0 0 3.5 6v9A1.5 1.5 0 0 0 5 16.5h9a1.5 1.5 0 0 0 1.5-1.5v-3.5"/><path d="M11.5 3.5h5v5"/><path d="M16.5 3.5l-7 7"/>'),
     download: ico('<path d="M10 3.5v9"/><path d="M6 8.5l4 4 4-4"/><path d="M4 16.5h12"/>'),
+    talk: ico('<path d="M3.5 5.2l1.4 1.4 2.4-2.8"/><path d="M10 5.2h6.5"/><path d="M3.5 10.6l1.4 1.4 2.4-2.8"/><path d="M10 10.6h6.5"/><circle cx="5.2" cy="15.6" r="1.4"/><path d="M10 15.6h6.5"/>'),
+    met: '<svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="7" cy="7" r="5.6"/><path d="M4.4 7.2l1.8 1.8 3.4-3.8"/></svg>',
+    missing: '<svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><circle cx="7" cy="7" r="5.6" stroke-dasharray="2.4 2.2"/></svg>',
     chev: '<svg class="chev" width="10" height="10" viewBox="0 0 10 10" aria-hidden="true"><path d="M2.5 3.8 5 6.3l2.5-2.5" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>',
   };
   /** A toolbar action: its icon and its name (the name alone is hidden when the bar is narrow, and stays the
@@ -908,6 +953,7 @@
   function build(first, src) {
     const outline = first.outline;
     let view = { theme: first.theme, planned: first.planned || [], prims: first.prims || [], type: first.type || {}, fonts: first.fonts || [] };
+    let talk = first.talk || { id: '', choices: [], offer: '' };  // the deck as a talk (app/slides_skeleton.py report)
     let cur = src;              // the block's text as the answer has it (what an edit replaces)
     const was = selMemo.get(String(src || '').trim());
     let sel = Number.isInteger(was) && was < outline.slides.length ? was : -1;
@@ -955,6 +1001,11 @@
     const asPresent = () => dress(openBtn, ICON.present, 'Present', 'Present these slides here, full window (PowerPoint isn\u2019t on this computer)');
     if (first.powerpoint === false) asPresent(); else dress(openBtn, ICON.open, 'Open in PowerPoint', 'Save to your Downloads and open in PowerPoint');
     const dl = dress(el('button', { class: 'sl-btn sl-main', type: 'button' }), ICON.download, 'Download .pptx', 'A PowerPoint file (opens in PowerPoint, Keynote and Google Slides). The built-in themes\u2019 fonts are inside the file for PowerPoint; Keynote shows them only where they are installed.');
+    // the talk plan: the kind of talk (its skeleton), the slide budget used and each beat as met or missing
+    const talkBtn = dress(el('button', { class: 'sl-btn sl-talkbtn', type: 'button', 'aria-expanded': 'false' }), ICON.talk, 'Talk plan',
+      'The kind of talk these slides are for: its slide budget and the beats it needs');
+    const talkBox = el('div', { class: 'sl-talk', hidden: true });
+    const talkSum = el('div', { class: 'sl-talksum', hidden: true });
     const revBtn = dress(el('button', { class: 'sl-btn', type: 'button', 'aria-expanded': 'false' }), ICON.revise, 'Revise with AI', 'Ask your AI to change these slides');
     const rev = el('div', { class: 'sl-rev', hidden: true });
     const revIn = el('input', { type: 'text', placeholder: 'How should they change? e.g. “shorter, and add a slide on methods”', 'aria-label': 'How to revise the slides' });
@@ -980,6 +1031,13 @@
     }
 
     function figs() { return answerFigures(bx).concat(refFigures(bx, outline.figures_from)); }
+    /** The request these slides answer (the user's message above the answer): its wording may offer a talk skeleton. */
+    function question() {
+      if (!bx.isConnected) return '';
+      let q = bx.closest('.msg'); q = q && q.previousElementSibling;
+      while (q && !q.classList.contains('user')) q = q.previousElementSibling;
+      return q ? (q.textContent || '').trim().slice(0, 600) : '';
+    }
     // how many slides the question asked for ("a 10-slide defense outline", "make 7 slides"): a shorter outline gets
     // its structure filled in by the app (app/slides_design.py _fill_to), and a small model is asked once for the rest
     function askedFromQuestion() {
@@ -1002,7 +1060,9 @@
       if (!bx.isConnected) { if (tries < 40) setTimeout(() => whenAttached(tries + 1), 50); return; }
       const had = outline.asked, hadKind = outline.kind;
       askedFromQuestion();
-      if ((outline.asked && outline.asked !== had) || outline.kind !== hadKind) refresh(0);
+      // a request that names a length or a kind of talk ("a 12 minute talk"): planned again with it, to offer its skeleton
+      const offers = !talk.id && !talk.declined && !talk.offer && /\bmin(ute)?s?\b|lightning|review|pitch|conference|symposium/i.test(question());
+      if ((outline.asked && outline.asked !== had) || outline.kind !== hadKind || offers) refresh(0);
     })(0);
     let expanded = !!outline.expanded;
     async function expandOnce(d) {
@@ -1034,25 +1094,30 @@
             if (wide) return wide.aspect;
             const g = v.querySelector('.md-visual-fig svg, .md-visual-fig img'); const r = g && g.getBoundingClientRect();
             return r && r.height > 0 ? +(r.width / r.height).toFixed(3) : null; });
-          const d = await api('POST', '/api/slides/preview', { outline, template: outline.template || '', figures: figs().length, aspects });
+          const d = await api('POST', '/api/slides/preview', { outline, template: outline.template || '', figures: figs().length, aspects, question: question() });
           await symbolsReady(d.prims);
           if (mine !== seq) return;
           view = { theme: d.theme, planned: d.planned || [], prims: d.prims || [], type: d.type || {}, fonts: d.fonts || [] };
+          talk = d.talk || talk;
           if (!textBox.hidden && textBox.firstChild && textBox.firstChild.setStatus) textBox.firstChild.setStatus(tooLong());
           slideLook = view.theme && view.theme.mode === 'theme' ? (view.theme.theme || null) : null;
           for (const v of figs()) themedFigure(v, () => { if (mine === seq) refresh(0); });  // planned again with its shape
           gallery = d.gallery || gallery;
           if (d.powerpoint === false && !presents()) asPresent();
           expandOnce(d);
-          paintStrip(); paintBig();
+          paintStrip(); paintBig(); paintTalk();
+          if (sel >= 0 && edSig() !== edWas) paintEditor();  // its beat and its place (talk or backup) follow the plan
           fillTemplates(false);  // the button names the look (and why the app chose it)
           if (!gal.hidden) paintGallery(false);
         } catch (e) { if (mine === seq) say(e.message, true); }
       };
       if (delay) refT = setTimeout(run, delay); else await run();
     }
+    // a slide's number as the deck shows it: backup slides are numbered on their own ("B2")
+    const slideNo = (p, j) => (p && p.backup && p.backup_no ? `B${p.backup_no}` : p && p.layout === 'backup' ? 'Backup' : String(j + 1));
     function numLabel(p, j) {
-      const n = el('span', { class: 'sl-num', text: String(j + 1) });
+      const n = el('span', { class: 'sl-num', text: slideNo(p, j) });
+      if (p.backup && p.moved) n.append(el('i', { class: 'bkt', text: ' · moved to backup', title: 'Moved to backup by the app: the talk was over its slide budget. Untick “Backup slide” to keep it in the talk.' }));
       if (p.too_long && p.too_long.length) n.append(el('b', { class: 'sl-long', text: ' · too long at your text size',
         title: 'The text doesn\u2019t fit at the size you chose (it is kept at that size): shorten it, split the slide, or choose a smaller size under Text' }));
       if (p.src == null && AUTO[p.layout]) n.append(el('i', { text: ` · added: ${AUTO[p.layout]}` }));
@@ -1109,15 +1174,16 @@
         onclick: () => { allSlides = n > upto; paintStrip(); } }) : null;
       strip.replaceChildren(...view.planned.slice(0, upto).map((p, j) => {
         const on = comesFrom(p, sel);
-        const t = el('div', { class: 'sl-th' + (on ? ' on' : ''), role: 'listitem', tabindex: '0',
-          title: p.src == null ? `Slide ${j + 1}: added by the app (it follows the deck)` : `Slide ${j + 1}: ${p.title || p.layout}. Click to edit`,
+        const t = el('div', { class: 'sl-th' + (on ? ' on' : '') + (p.backup ? ' bk' : ''), role: 'listitem', tabindex: '0',
+          title: p.src == null ? `Slide ${slideNo(p, j)}: added by the app (it follows the deck)` : `${p.backup ? 'Backup slide' : 'Slide'} ${slideNo(p, j)}: ${p.title || p.layout}. Click to edit`,
           onclick: () => pick(p, j),
           onkeydown: (e) => { if (e.target !== t) return; if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); pick(p, j); } } },
         drawSlide(p, view, j, f), numLabel(p, j));
         if (qOpen === j && p.quality) t.append(qualityBox(p));
         return t;
       }), ...(more ? [more] : []));
-      count.textContent = `${view.planned.length} slide${view.planned.length === 1 ? '' : 's'}`;
+      const spare = view.planned.filter((q) => q.backup).length, shownN = view.planned.length - spare - (spare ? 1 : 0);
+      count.textContent = `${shownN} slide${shownN === 1 ? '' : 's'}${spare ? ` + ${spare} backup` : ''}`;
       // a template font that isn't on this computer: said once, with what the preview shows instead
       const fnote = (view.theme && view.theme.mode === 'template' && view.theme.font_note) || '';
       fontNote.textContent = fnote; fontNote.hidden = !fnote;
@@ -1139,6 +1205,117 @@
       // what the content check did to this slide, or still finds wrong with it (nothing is said about a good one)
       const why = p.quality && (p.quality.reasons || []).length ? el('div', { class: 'sl-qnote', text: qualityText(p) + '.' }) : null;
       big.replaceChildren(...[drawSlide(p, view, j, figs()), note, why].filter(Boolean));
+    }
+    // ---- the talk plan (app/slides_skeleton.py): the skeleton, the budget used, each beat as met or missing
+    function goTo(j) {
+      const p = view.planned[j];
+      if (!p) return;
+      bigAt = j;
+      if (j >= FEW) allSlides = true;
+      select(p.src == null ? -1 : p.src, true);
+      paintStrip();
+      const th = strip.children[j];
+      if (th && th.scrollIntoView) th.scrollIntoView({ block: 'nearest' });
+    }
+    function toggleTalk(open, refocus) {
+      const show = open == null ? talkBox.hidden : open;
+      talkBox.hidden = !show; talkBtn.setAttribute('aria-expanded', String(show));
+      if (show) { paintTalkBox(); const pick = talkBox.querySelector('select'); if (pick) pick.focus({ preventScroll: true }); }
+      else if (refocus) talkBtn.focus({ preventScroll: true });
+      const o = talkSum.querySelector('.sl-tk-open'); if (o) o.setAttribute('aria-expanded', String(show));
+    }
+    function useSkeleton(sid) {
+      outline.skeleton = sid || 'none';  // "none": said on purpose, so no skeleton is offered again
+      delete outline.offer;
+      changed(true);
+    }
+    function paintTalk() {
+      const t = talk || {};
+      const kids = [];
+      if (t.id) {
+        const met = t.beats.filter((b) => b.met).length, miss = t.beats.filter((b) => !b.met);
+        const off = t.used > t.budget[1] || t.used < t.budget[0];
+        const open = el('button', { type: 'button', class: 'sl-tk-open', title: 'Open the talk plan', 'aria-expanded': String(!talkBox.hidden) },
+          el('b', { text: t.name }),
+          el('span', { class: 'sl-tk-used' + (off ? ' bad' : ''), text: `${t.used} of ${t.budget[0]} to ${t.budget[1]} slides` }),
+          el('span', { class: 'sl-tk-beats' + (miss.length ? ' bad' : ''), text: miss.length ? `${met} of ${t.beats.length} beats, missing: ${miss.map((b) => b.name).join('; ')}` : `all ${t.beats.length} beats` }));
+        open.addEventListener('click', () => toggleTalk());
+        kids.push(open);
+      } else if (t.offer && !t.declined) {
+        const c = (t.choices || []).find((x) => x.id === t.offer);
+        if (c) {
+          kids.push(el('span', { text: `The request reads like ${c.a}.` }),
+            el('button', { class: 'sl-btn sl-tk-use', type: 'button', text: 'Use that skeleton', title: `${c.budget[0]} to ${c.budget[1]} content slides, and its beats: ${c.beats.map((b) => b.name).join('; ')}`, onclick: () => useSkeleton(c.id) }),
+            el('button', { class: 'sl-btn sl-tk-no', type: 'button', text: 'No thanks', onclick: () => useSkeleton('') }));
+        }
+      }
+      talkSum.replaceChildren(...kids);
+      talkSum.hidden = !kids.length;
+      talkBtn.title = t.id ? `Talk plan: ${t.name}` : 'The kind of talk these slides are for: its slide budget and the beats it needs';
+      if (!talkBox.hidden) paintTalkBox();
+    }
+    function paintTalkBox() {
+      const t = talk || {};
+      const sk = t.id ? t : null;
+      const focused = talkBox.contains(document.activeElement) && document.activeElement.tagName === 'SELECT';
+      const pid = id();
+      const pick = el('select', { id: pid }, el('option', { value: '', text: 'No skeleton' }),
+        ...(t.choices || []).map((c) => el('option', { value: c.id, text: `${c.name}: ${c.budget[0]} to ${c.budget[1]} slides` })));
+      pick.value = sk ? sk.id : '';
+      pick.addEventListener('change', () => useSkeleton(pick.value));
+      const close = el('button', { class: 'sl-btn', type: 'button', text: 'Close', onclick: () => toggleTalk(false, true) });
+      const kids = [el('div', { class: 'sl-gal-h' }, el('label', { for: pid, text: 'Talk plan' }), pick, el('span', { class: 'sl-sp' }), close)];
+      const backIdx = view.planned.findIndex((q) => q.backup);
+      const backup = () => {
+        kids.push(el('h4', { text: 'Backup slides' }));
+        if (t.backup) {
+          kids.push(el('p', {}, document.createTextNode(`${t.backup} backup slide${t.backup === 1 ? '' : 's'} after the closing slide, numbered B1${t.backup > 1 ? ` to B${t.backup}` : ''} and not counted in the budget.` +
+            (t.moved ? ` ${t.moved} ${t.moved === 1 ? 'was' : 'were'} moved there by the app to meet the budget: untick “Backup slide” on a slide to keep it in the talk.` : '') + ' '),
+          el('button', { type: 'button', class: 'sl-more sl-tk-backup', text: 'Show the backup slides', onclick: () => goTo(backIdx) })));
+        } else kids.push(el('p', { text: 'None yet. Tick “Backup slide” on a slide to move it after the closing slide: it stays in the file for the questions and is not counted.' }));
+      };
+      if (!sk) {
+        kids.push(el('p', { text: 'Pick the kind of talk. The app then checks these slides against its slide budget and the beats it needs, and moves what is over the budget to backup slides after the closing slide.' }));
+        backup();
+      } else {
+        const [lo, hi] = sk.budget, max = Math.max(Math.ceil(hi * 1.25), sk.used, 1);
+        const off = sk.used > hi || sk.used < lo;
+        const meter = el('div', { class: 'sl-tk-meter', role: 'img', 'aria-label': `${sk.used} of ${lo} to ${hi} content slides` },
+          el('i'), el('span'));
+        meter.firstChild.style.left = `${(lo - 1) / max * 100}%`; meter.firstChild.style.width = `${(hi - lo + 1) / max * 100}%`;
+        meter.lastChild.style.width = `${Math.min(1, sk.used / max) * 100}%`;
+        kids.push(el('div', { class: 'sl-tk-budget' + (off ? ' bad' : '') },
+          el('b', { text: `${sk.used} of ${lo} to ${hi} content slides` }), meter),
+        el('p', { text: (sk.used > hi ? `${sk.used - hi} over the budget: what is left carries a beat, or you kept it in the talk. ` : sk.used < lo ? `Room for ${lo - sk.used} more. ` : '') +
+          `About ${sk.minutes} minutes. Title, section, references and closing slides and backup slides are not counted.` }),
+        el('h4', { text: 'Beats, in order' }));
+        kids.push(el('ul', { class: 'sl-beats' }, ...sk.beats.map((b) => {
+          const ic = el('span'); ic.innerHTML = b.met ? ICON.met : ICON.missing;
+          const li = el('li', { class: b.met ? 'met' : 'missing', 'data-beat': b.id }, ic.firstChild, el('span', { class: 'nm', text: b.name }));
+          if (b.met) {
+            const p = view.planned[b.slide];
+            li.append(el('button', { type: 'button', class: 'sl-more', text: `Slide ${slideNo(p, b.slide)}`, title: p ? (p.title || '') : '', onclick: () => goTo(b.slide) }));
+            if (b.late) li.append(el('span', { class: 'st', text: 'earlier than usual' }));
+          } else li.append(el('span', { class: 'st', text: 'missing' }));
+          return li;
+        })));
+        kids.push(el('h4', { text: 'Does not belong in it' }), el('ul', { class: 'sl-avoid' }, ...sk.avoid.map((a) => el('li', { text: a })),
+          ...(sk.stray || []).filter((j) => view.planned[j]).map((j) => el('li', {}, el('button', { type: 'button', class: 'sl-more',
+            text: `Slide ${slideNo(view.planned[j], j)}: ${view.planned[j].title || view.planned[j].layout}`, title: 'It may not belong in this talk: it could be a backup slide', onclick: () => goTo(j) })))));
+        backup();
+      }
+      talkBox.replaceChildren(...kids);
+      if (focused) pick.focus({ preventScroll: true });
+    }
+    talkBtn.addEventListener('click', () => toggleTalk(null, true));
+    talkBox.addEventListener('keydown', (e) => { if (e.key === 'Escape') { e.stopPropagation(); toggleTalk(false, true); } });
+    // what the editor shows of the plan for the slide being edited: painted again only when it changes
+    let edWas = '';
+    function edSig() {
+      const j = view.planned.findIndex((q) => comesFrom(q, sel));
+      const p = view.planned[j];
+      const b = talk && talk.id ? (talk.beats.find((x) => x.slide === j) || {}).id || '' : '';
+      return [sel, talk && talk.id, b, p ? !!p.backup : '', p ? !!p.moved : ''].join('|');
     }
     function changed(structural) {
       persist(structural);
@@ -1175,10 +1352,24 @@
         if (s.layout === 'stat' && !s.stat) { s.stat = ''; s.label = s.label || ''; }
         if (s.layout === 'table' && !s.rows) { s.columns = ['', '']; s.rows = (s.bullets || []).filter((x) => typeof x === 'string').map((x) => [x, '']); }
         if (s.layout === 'process' && !s.steps) s.steps = (s.bullets || []).filter((x) => typeof x === 'string').map((x) => ({ title: x, text: '' }));
+        if (s.layout === 'timeline' && !s.events) {  // steps keep their names; a point written "March 2026: First light" gives its date
+          s.events = s.steps ? s.steps.map((st) => ({ date: '', title: st.title, text: st.text || '' }))
+            : (s.bullets || []).filter((x) => typeof x === 'string').map((x) => { const m = /^(.{2,28}?)\s*:\s+(.+)$/.exec(x); return m ? { date: m[1], title: m[2], text: '' } : { date: '', title: x, text: '' }; });
+        }
+        if (s.layout === 'matrix' && !s.options) {  // a table keeps its cells; a list gives the criteria
+          if (s.columns && s.rows && s.columns.length > 1) { s.corner = s.columns[0] || ''; s.options = s.columns.slice(1); s.criteria = s.rows.map((r) => r[0] || ''); s.cells = s.rows.map((r) => r.slice(1)); }
+          else {
+            s.options = ['Option A', 'Option B'];
+            s.criteria = (s.bullets || []).filter((x) => typeof x === 'string');
+            if (!s.criteria.length) s.criteria = ['Criterion'];
+            s.cells = s.criteria.map(() => ['', '']);
+          }
+        }
+        if (s.layout === 'backup') { if (s.subtitle == null) s.subtitle = ''; if (!s.title || s.title === 'New slide') s.title = 'Backup'; delete s.backup; }
         changed(true); paintEditor();
       });
       const rows = [...field('Layout', kind), ...field('Title', input(s.title, (v) => { s.title = v; }))];
-      if (['title', 'section', 'closing'].includes(s.layout)) rows.push(...field('Subtitle', area(s.subtitle, (v) => { s.subtitle = v; }, { rows: '2', title: 'A new line here is a new line on the slide.' })));
+      if (['title', 'section', 'closing', 'backup'].includes(s.layout)) rows.push(...field('Subtitle', area(s.subtitle, (v) => { s.subtitle = v; }, { rows: '2', title: 'A new line here is a new line on the slide.' })));
       if (['bullets', 'figure', 'stat', 'agenda', 'references'].includes(s.layout)) {
         rows.push(...field(s.layout === 'figure' ? 'Points beside it' : s.layout === 'stat' ? 'Context' : s.layout === 'references' ? 'References' : s.layout === 'agenda' ? 'Items' : 'Bullets',
           area(itemsToText(s.bullets), (v) => { s.bullets = textToItems(v); }, { title: 'One per line. Indent a line with two spaces for a sub-point.' })));
@@ -1196,6 +1387,22 @@
       }
       if (s.layout === 'process') {
         rows.push(...field('Steps', area(stepsToText(s.steps), (v) => { s.steps = textToSteps(v); }, { title: 'One step per line: “Name: a few words”.' })));
+      }
+      if (s.layout === 'timeline') {
+        const today = el('input', { type: 'checkbox', id: id() }); today.checked = !!s.today;
+        today.addEventListener('change', () => { if (today.checked) s.today = true; else delete s.today; changed(true); });
+        rows.push(...field('Events', area(eventsToText(s.events), (v) => { s.events = textToEvents(v); },
+          { rows: '6', placeholder: '2026-03-14 | Design review | optional detail', title: 'One event per line: its date, then its name, then a few words if you like, separated by |. Dates like 2026-03-14, 2026-03, Mar 2026, Q2 2026 or 2026 are placed to scale.' })),
+        el('label', { class: 'sl-chk', for: today.id }, today, document.createTextNode('Mark today on the timeline')),
+        ...field('Caption', input(s.caption, (v) => { s.caption = v; })));
+      }
+      if (s.layout === 'matrix') {
+        rows.push(...field('Options and criteria', area(rowsToText([s.corner || '', ...(s.options || [])], (s.criteria || []).map((c, i) => [c, ...((s.cells || [])[i] || [])])),
+          (v) => { const r = textToRows(v); s.corner = r.columns[0] || ''; s.options = r.columns.slice(1); s.criteria = r.rows.map((x) => x[0] || ''); s.cells = r.rows.map((x) => x.slice(1)); },
+          { rows: '6', title: 'The first line names the options (after an empty first cell or a word for the criteria). Each line after it: a criterion, then yes, no, partial or a few words for each option, separated by |. Yes, no and partial are drawn as a tick, a cross and a half mark.' })),
+        ...field('Option to bring out', input(s.emphasis ? String(s.emphasis) : '', (v) => { const x = parseInt(v, 10); if (x > 0) s.emphasis = x; else delete s.emphasis; },
+          { inputmode: 'numeric', placeholder: 'none', title: 'The one option to bring out (the one you recommend): 1 is the first option.' })),
+        ...field('Caption', input(s.caption, (v) => { s.caption = v; })));
       }
       if (s.layout === 'two-column') {
         rows.push(...field('Left heading', input(s.left_title, (v) => { s.left_title = v; })),
@@ -1230,6 +1437,29 @@
         ...field('Caption', input(s.caption, (v) => { s.caption = v; })));
       }
       if (s.layout === 'quote') rows.push(...field('Quote', area(s.quote, (v) => { s.quote = v; })), ...field('By', input(s.by, (v) => { s.by = v; })));
+      // the slide in the talk plan: the beat it carries, and whether it is a backup slide
+      const pj = view.planned.findIndex((q) => comesFrom(q, sel)), pl = view.planned[pj];
+      if (talk && talk.id && !['title', 'backup', 'agenda', 'references'].includes(s.layout)) {
+        const found = talk.beats.find((b) => b.slide === pj);
+        const beat = el('select', { id: id(), title: 'Which beat of the talk this slide carries. The app finds it from the slide’s title and content; say it here when it does not.' });
+        beat.append(el('option', { value: '', text: found && !s.beat ? `Found by the app: ${found.name}` : 'Found by the app' }));
+        for (const b of talk.beats) { const o = el('option', { value: b.id, text: b.name }); if (b.id === s.beat) o.selected = true; beat.append(o); }
+        beat.addEventListener('change', () => { if (beat.value) s.beat = beat.value; else delete s.beat; changed(true); });
+        rows.push(...field('Beat', beat));
+      }
+      if (!['title', 'closing', 'backup'].includes(s.layout)) {
+        const bk = el('input', { type: 'checkbox', id: id(), class: 'sl-bk' }); bk.checked = !!(pl ? pl.backup : s.backup);
+        const after = outline.slides.slice(0, sel).some((x) => x.layout === 'backup');
+        bk.addEventListener('change', () => {
+          if (bk.checked) s.backup = true;
+          else if ((pl && pl.moved) || after) s.backup = false;  // kept in the talk, whatever the budget says
+          else delete s.backup;
+          changed(true);
+        });
+        rows.push(el('label', { class: 'sl-chk', for: bk.id }, bk, document.createTextNode('Backup slide'),
+          el('i', { text: pl && pl.moved ? '(moved there by the app: the talk was over its budget)' : '(after the closing slide, numbered B1, B2, …, not counted in the budget)' })));
+      }
+      edWas = edSig();
       rows.push(...field('Speaker notes', area(s.notes, (v) => { s.notes = v; }, { placeholder: 'What to say (goes in the notes, not on the slide)' })),
         ...field('Source', input((s.cite || []).join('; '), (v) => { s.cite = v.split(';').map((x) => x.trim()).filter(Boolean); },
           { placeholder: '[[note-id]] p. 3 (shown small at the bottom)' })));
@@ -1498,7 +1728,8 @@
         const node = drawSlide(view.planned[i], view, i, figs());
         node.addEventListener('click', () => go(1));
         stage.replaceChildren(node);
-        count.textContent = `${i + 1} / ${view.planned.length}`;
+        const spare = view.planned.filter((q) => q.backup).length;
+        count.textContent = `${slideNo(view.planned[i], i)} / ${view.planned.length - spare - (spare ? 1 : 0)}`;
         prev.disabled = i === 0; next.disabled = i === view.planned.length - 1;
       };
       const go = (d) => { const j = Math.max(0, Math.min(view.planned.length - 1, i + d)); if (j !== i) { i = j; show(); } };
@@ -1582,12 +1813,12 @@
 
     // one row at any width: as the box narrows the actions keep only their icons, then the look only its name,
     // then the count goes (a class per step, set from the box's own width)
-    const bar = el('div', { class: 'sl-bar' }, count, look, textBtn, file, el('span', { class: 'sl-sp' }), revBtn, openBtn, dl);
+    const bar = el('div', { class: 'sl-bar' }, count, look, textBtn, talkBtn, file, el('span', { class: 'sl-sp' }), revBtn, openBtn, dl);
     const fitBar = () => { const w = bx.clientWidth; if (!w) return;
-      bar.classList.toggle('w1', w < 700); bar.classList.toggle('w2', w < 470); bar.classList.toggle('w3', w < 380); };
+      bar.classList.toggle('w1', w < 820); bar.classList.toggle('w2', w < 470); bar.classList.toggle('w3', w < 380); };
     if (window.ResizeObserver) new ResizeObserver(fitBar).observe(bx);
-    bx.append(bar, gal, styleBox, textBox, rev, fontNote, strip, big, editor, msg);
-    paintStrip();
+    bx.append(bar, gal, styleBox, textBox, talkBox, rev, fontNote, talkSum, strip, big, editor, msg);
+    paintStrip(); paintTalk();
     if (sel >= 0) { paintBig(); paintEditor(); }
     fillTemplates(false);
     if ((first.warnings || []).length) say(first.warnings.slice(0, 2).join('. ') + '.');

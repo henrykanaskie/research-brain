@@ -61,6 +61,10 @@ DECK = {"title": "Pulsed anode flow for breathing-mode control", "slides": [
      "bullets": ["Flat below 10% duty", "Sharp drop near 15%"]},
     {"layout": "image", "title": "The test stand", "figure": 1, "caption": "Thruster on the stand"},
     {"layout": "quote", "quote": "The breathing mode is the heartbeat of the Hall thruster.", "by": "J. P. Boeuf"},
+    {"layout": "timeline", "title": "Path to flight", "today": True, "events": [
+        {"date": "2026-03", "title": "First pulsed tests"}, {"date": "2027-02", "title": "Life test"}, {"date": "2029", "title": "Flight"}]},
+    {"layout": "matrix", "title": "Ways to damp the mode", "options": ["Passive filter", "Pulsed flow"], "criteria": ["No added mass", "Flight proven"],
+     "cells": [["no", "yes"], ["yes", "partial"]], "emphasis": 2},
     {"layout": "references", "title": "References", "bullets": ["Boeuf and Garrigues, J. Appl. Phys. 84, 1998", "Smith, IEPC 2021"]},
     {"layout": "closing", "title": "Thank you", "subtitle": "Questions?"},
 ]}
@@ -139,7 +143,7 @@ def test_there_is_a_layout_for_each_of_the_apps_layouts_with_real_placeholders(d
     prs = Presentation(io.BytesIO(_export(key)))
     layouts = {l.name: l for l in prs.slide_layouts}
     names = [k[1] for k in M.KINDS]
-    assert len(names) >= 17 and set(names) <= set(layouts)
+    assert len(names) >= 20 and set(names) <= set(layouts) and {"Timeline", "Comparison", "Backup"} <= set(names)
     assert not {"Blank", "Title Slide", "Title and Content"} & set(layouts)  # none of an empty file's own
     for name, lay in layouts.items():
         kinds = _kinds(lay.element)
@@ -149,7 +153,8 @@ def test_there_is_a_layout_for_each_of_the_apps_layouts_with_real_placeholders(d
                 assert sp.find(f"{P}spPr/{A}xfrm/{A}ext") is not None, name
     want = {"Title": {"ctrTitle", "subTitle"}, "Bullets": {"title", "body"}, "Two columns": {"title", "body"}, "Figure": {"title", "pic"},
             "Figure and takeaway": {"title", "pic", "body"}, "Picture": {"title", "pic"}, "Quote": {"body"}, "Section": {"title"},
-            "References": {"title", "body"}, "Closing": {"ctrTitle"}, "Big number": {"title", "body"}, "Table": {"title"}}
+            "References": {"title", "body"}, "Closing": {"ctrTitle"}, "Big number": {"title", "body"}, "Table": {"title"},
+            "Timeline": {"title"}, "Comparison": {"title"}, "Backup": {"title", "subTitle"}}
     for name, kinds in want.items():
         assert kinds <= _kinds(layouts[name].element), (name, _kinds(layouts[name].element))
     assert len(_phs(layouts["Two columns"].element)) >= 4 + 3  # two headings and two lists, the title, footer and number

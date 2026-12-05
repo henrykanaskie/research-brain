@@ -523,7 +523,10 @@ def test_the_question_gives_the_deck_its_length_and_purpose():
     o2 = S.from_question(o, q)
     assert o2["asked"] == 8 and o2["kind"] == "conference talk"
     assert D.theme_for(S.normalize(o2)[0]) == "conference"
-    assert S.from_question({**o, "asked": 5, "kind": "group meeting"}, q) == {**o, "asked": 5, "kind": "group meeting"}
+    # the AI's own values win; the wording still offers the talk's skeleton (app/slides_skeleton.py), unless one is set
+    assert o2["offer"] == "conference-12"
+    assert S.from_question({**o, "asked": 5, "kind": "group meeting"}, q) == {**o, "asked": 5, "kind": "group meeting", "offer": "conference-12"}
+    assert S.from_question({**o, "asked": 5, "kind": "group meeting", "skeleton": "none"}, q) == {**o, "asked": 5, "kind": "group meeting", "skeleton": "none"}
     ans = "Here it is:\n```slides\n{\"title\": \"X\", \"slides\": [{\"layout\": \"title\", \"title\": \"X\"}]}\n```\nDone."
     out = S.annotate_answer(ans, "Prepare six slides for a journal club on this paper")
     block = out.split("```slides")[1].split("```")[0]

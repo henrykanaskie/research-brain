@@ -203,9 +203,14 @@ def finish(planned: list[dict]) -> list[dict]:
         named = [m for m in missed if m != "template"]
         if named:
             note(p, 5, "An equation is shown as plain characters: the app cannot set " + ", ".join(named[:3]) + " as maths")
-        if k in ("bullets", "two-column", "stat", "table", "process", "agenda", "references") and not p.get("title"):
+        if k in ("bullets", "two-column", "stat", "table", "process", "agenda", "references", "timeline", "matrix") and not p.get("title"):
             note(p, 15, "No title: a slide needs to say what it is about")
-        if k in ("title", "section", "closing", "agenda", "references", "table"):
+        if k == "timeline":
+            from .slides_design import parse_date
+            unread = sum(1 for e in p.get("events") or [] if parse_date(e.get("date")) is None)
+            if unread:
+                note(p, 5, f"{unread} event{'s' if unread > 1 else ''} without a date the app can read: placed between the events beside {'them' if unread > 1 else 'it'}")
+        if k in ("title", "section", "closing", "agenda", "references", "table", "timeline", "matrix", "backup"):
             continue
         n = sum(_words(x) for x in _all_text(p))
         if n > 110:
@@ -370,6 +375,10 @@ def fix_empty(p: dict) -> dict | None:
         return p if p.get("rows") else _listed(p, [p.get("caption")], "A table without rows: shown as a list")
     if k == "process":
         return p if p.get("steps") else _listed(p, [], "")
+    if k == "timeline":
+        return p if p.get("events") else _listed(p, [p.get("caption")], "A timeline without events: shown as a list")
+    if k == "matrix":
+        return p if (p.get("options") and p.get("criteria")) else _listed(p, [p.get("caption")], "A comparison without options or criteria: shown as a list")
     if k == "quote":
         return p if p.get("quote") else _listed(p, [p.get("by")], "A quote slide without a quote: shown as a list")
     if k in ("figure", "image"):

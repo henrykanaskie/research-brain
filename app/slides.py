@@ -69,7 +69,7 @@ router = APIRouter()
 
 KINDS = ("title", "section", "bullets", "two-column", "figure", "quote", "closing")
 # kinds the app draws itself (app/slides_design.py), on every theme and on top of an uploaded template's layouts
-NEW_KINDS = ("stat", "table", "process", "image", "agenda", "references")
+NEW_KINDS = ("stat", "table", "process", "image", "agenda", "references", "timeline", "matrix", "backup")
 ALL_KINDS = KINDS + NEW_KINDS
 SYNONYMS = {
     "title": "title", "title-slide": "title", "cover": "title", "titleslide": "title",
@@ -87,9 +87,17 @@ SYNONYMS = {
     "final": "closing",
     "stat": "stat", "big-number": "stat", "number": "stat", "statistic": "stat", "key-number": "stat", "metric": "stat",
     "kpi": "stat", "big-stat": "stat", "highlight": "stat",
-    "table": "table", "comparison-table": "table", "matrix": "table", "grid": "table",
-    "process": "process", "timeline": "process", "steps": "process", "pipeline": "process", "workflow": "process",
+    "table": "table", "comparison-table": "table", "grid": "table",
+    "process": "process", "steps": "process", "pipeline": "process", "workflow": "process",
     "roadmap": "process", "flow": "process",
+    # events with dates, to scale along an axis (without dates it is a process: normalize)
+    "timeline": "timeline", "dated-timeline": "timeline", "milestones": "timeline", "schedule": "timeline", "gantt": "timeline",
+    # options against criteria, with ticks and crosses (a grid of numbers is a table: normalize)
+    "matrix": "matrix", "comparison-matrix": "matrix", "decision-matrix": "matrix", "options-matrix": "matrix",
+    "feature-matrix": "matrix", "trade-study": "matrix", "trade-off-matrix": "matrix", "tradeoff-matrix": "matrix",
+    # the divider before the backup slides: every slide after it is one
+    "backup": "backup", "backup-slides": "backup", "backup-section": "backup", "backup-divider": "backup", "appendix": "backup",
+    "extras": "backup", "spare-slides": "backup",
     "full-image": "image", "image-full": "image", "full-bleed": "image", "fullscreen": "image", "full-figure": "image",
     "hero-image": "image", "photo": "image",
     "agenda": "agenda", "contents": "agenda", "overview": "agenda", "outline": "agenda", "toc": "agenda",
@@ -292,6 +300,10 @@ def _kind(raw, s: dict, i: int) -> tuple[str, str]:
         return "quote", warn
     if s.get("stat") or s.get("value") or s.get("number"):
         return "stat", warn
+    if s.get("events"):
+        return "timeline", warn
+    if s.get("criteria") or s.get("options"):
+        return "matrix", warn
     if s.get("rows"):
         return "table", warn
     if s.get("steps"):
@@ -407,6 +419,38 @@ def normalize(src) -> tuple[dict, list[str]]:
                     warnings.append(f"slide {i + 1}: a big-number slide without a \"stat\"; shown as bullets")
                     slide = {**{k: v for k, v in slide.items() if k not in ("stat", "label")}, "layout": "bullets"}
                     kind = "bullets"
+        if kind == "timeline":
+            # events with their dates (app/slides_design.py _timeline places them to scale); steps or points without
+            # dates are a process, as "timeline" always was
+            slide["events"] = _events(s.get("events") or s.get("milestones") or s.get("steps") or s.get("items") or s.get("bullets"))
+            from .slides_design import parse_date as _when
+            own = isinstance(s.get("events"), list) or isinstance(s.get("milestones"), list)  # written as events: a timeline
+            if not own and sum(1 for e in slide["events"] if _when(e["date"]) is not None) < 2:
+                s = {**s, "steps": [{"title": e["title"] or e["date"], "text": e["text"] or (e["date"] if e["title"] else "")}
+                                    for e in slide.pop("events")] or s.get("steps") or s.get("bullets")}
+                kind = slide["layout"] = "process"
+            else:
+                today = s.get("today") if s.get("today") is not None else s.get("now")
+                if today is True or (isinstance(today, str) and today.strip().lower() in ("true", "yes", "today", "now")):
+                    slide["today"] = True
+                elif isinstance(today, str) and _when(today) is not None:
+                    slide["today"] = _text(today, 40, math="plain")
+                slide["caption"] = _text(s.get("caption"), 300)
+        if kind == "matrix":
+            got = _matrix(s)
+            from .slides_design import mark_of as _mark
+            own = isinstance(s.get("options"), list) and isinstance(s.get("criteria"), list)  # written as a matrix
+            if got and (own or any(_mark(c) for r in got["cells"] for c in r)):
+                slide.update(got)
+                slide["caption"] = _text(s.get("caption"), 300)
+            else:  # a grid without a tick or a cross in it: a table (what "matrix" always was)
+                kind = slide["layout"] = "table"
+                if got and not s.get("rows"):
+                    s = {**s, "columns": [got.get("corner") or "", *got["options"]],
+                         "rows": [[c, *r] for c, r in zip(got["criteria"], got["cells"])]}
+        if kind == "backup":
+            slide["title"] = slide["title"] or "Backup"
+            slide["subtitle"] = _text(s.get("subtitle") or s.get("sub") or s.get("text"), 300, lines=True)
         if kind == "table":
             cols = s.get("columns") or s.get("header") or s.get("headers") or []
             rows = s.get("rows") or []
@@ -455,6 +499,12 @@ def normalize(src) -> tuple[dict, list[str]]:
         slide["notes"] = _text(s.get("notes") or s.get("speaker_notes") or s.get("script"), 3000, math="plain")
         slide["cite"] = _cites(s.get("cite") or s.get("cites") or s.get("citation") or s.get("source")
                                if kind != "quote" else s.get("cite") or s.get("citation"))
+        from . import slides_skeleton as Sk
+        beat = Sk.beat_named(s.get("beat") or s.get("role"))
+        if beat:  # which beat of the talk the slide carries (app/slides_skeleton.py), when it says
+            slide["beat"] = beat
+        if isinstance(s.get("backup"), bool) and kind not in ("title", "closing", "backup"):
+            slide["backup"] = s["backup"]  # true: a backup slide; false: kept in the talk when the app would move it
         if not slide["title"] and kind not in ("quote", "figure"):
             if kind == "bullets" and slide.get("bullets"):
                 pass
@@ -496,6 +546,12 @@ def normalize(src) -> tuple[dict, list[str]]:
     typ = _type_ok(data.get("type") if isinstance(data.get("type"), dict) else rs.get("type"))
     if typ:  # the fonts and sizes the user asked for (app/slidetype.py): chat, or the deck's Text panel
         outline["type"] = typ
+    from . import slides_skeleton as Sk
+    sk = Sk.named(data.get("skeleton") or data.get("talk"))
+    if sk:  # the talk's skeleton (app/slides_skeleton.py): its budget and beats; "none": none, said on purpose
+        outline["skeleton"] = sk
+    if Sk.get(Sk.named(data.get("offer"))):  # the skeleton the request's wording suggests (from_question)
+        outline["offer"] = Sk.named(data.get("offer"))
     if data.get("as_is") is True:  # made from a figure or table already in the chat: no title or closing slide added
         outline["as_is"] = True
     refs = figures_from(data.get("figures_from"))
@@ -505,6 +561,86 @@ def normalize(src) -> tuple[dict, list[str]]:
     if isinstance(lk, str) and lk in ("presentation", "paper", "minimal", "expressive"):
         outline["look"] = lk
     return outline, warnings
+
+
+MAX_EVENTS = 24
+MAX_OPTIONS, MAX_CRITERIA = 8, 10
+
+
+def _events(raw) -> list[dict]:
+    """A timeline's events as [{"date", "title", "text"}]: objects ("date"/"when", "title"/"event", "text"), or
+    lines like "2026-03-14: Design review" and "Mar 2026 | First light | on the test stand"."""
+    out = []
+    for e in raw if isinstance(raw, (list, tuple)) else []:
+        if isinstance(e, dict):
+            date = _text(e.get("date") or e.get("when") or e.get("time") or e.get("day") or e.get("year"), 40, math="plain")
+            title = _text(e.get("title") or e.get("event") or e.get("name") or e.get("label") or e.get("what"), 80)
+            text = _text(e.get("text") or e.get("detail") or e.get("description") or e.get("note"), 160)
+        elif isinstance(e, str) and _text(e):
+            line = _text(e, 300)
+            parts = [x.strip() for x in line.split("|")] if "|" in line else None
+            if parts is None:
+                m = re.match(r"^(.{2,28}?)\s*(?::|\s[-\u2013\u2014]\s)\s*(.+)$", line)
+                parts = [m.group(1), m.group(2)] if m else ["", line]
+            date, title, text = _clip(parts[0], 40), _clip(parts[1] if len(parts) > 1 else "", 80), _clip(" ".join(parts[2:]), 160)
+        else:
+            continue
+        if date or title:
+            out.append({"date": date, "title": title, "text": text})
+        if len(out) >= MAX_EVENTS:
+            break
+    return out
+
+
+def _matrix(s: dict) -> dict | None:
+    """A comparison matrix as {"options": the columns, "criteria": the rows, "cells": a row of cells for each
+    criterion ("yes", "no", "partial", '' or a few words), "emphasis": the option to bring out (from 1), "corner"}:
+    written as options, criteria and cells, as criteria with their own values, or as a table (columns and rows)."""
+    from .slides_design import mark_of
+    opts, crit, cells, corner = s.get("options"), s.get("criteria"), s.get("cells") or s.get("values"), s.get("corner") or ""
+    cols, rows = s.get("columns") or s.get("header") or s.get("headers"), s.get("rows")
+    if isinstance(crit, list) and crit and isinstance(crit[0], dict):  # [{"name": "Cost", "values": [...]}]
+        cells = [c.get("values") or c.get("cells") or c.get("row") or [] for c in crit]
+        crit = [c.get("name") or c.get("criterion") or c.get("title") or "" for c in crit]
+    if not (isinstance(opts, list) and isinstance(crit, list) and isinstance(cells, list)) and isinstance(rows, list) and rows:
+        if isinstance(rows[0], dict):
+            cols = cols or list(rows[0].keys())
+            rows = [[r.get(c, "") for c in cols] for r in rows]
+        rows = [list(r) for r in rows if isinstance(r, (list, tuple)) and r]
+        if not cols and rows:
+            cols, rows = rows[0], rows[1:]
+        if isinstance(cols, (list, tuple)) and len(cols) >= 2 and rows:
+            corner, opts = corner or cols[0], list(cols[1:])
+            crit, cells = [r[0] for r in rows], [r[1:] for r in rows]
+    if not (isinstance(opts, list) and isinstance(crit, list) and isinstance(cells, list)) or not opts or not crit:
+        return None
+    opts = [_text(o, 60) for o in opts][:MAX_OPTIONS]
+    crit = [_text(c, 80) for c in crit][:MAX_CRITERIA]
+    grid = []
+    for i in range(len(crit)):
+        row = cells[i] if i < len(cells) and isinstance(cells[i], (list, tuple)) else []
+        out = []
+        for j in range(len(opts)):
+            v = row[j] if j < len(row) else ""
+            v = "yes" if v is True else "no" if v is False else _text(v, 40)
+            m = mark_of(v)
+            out.append(m if m is not None else v)
+        grid.append(out)
+    got = {"options": opts, "criteria": crit, "cells": grid}
+    if corner:
+        got["corner"] = _text(corner, 40)
+    flag = next((s[k] for k in ("emphasis", "emphasise", "emphasize", "highlight", "recommended", "pick", "winner") if s.get(k) not in (None, "", False)), None)
+    if isinstance(flag, (int, float)) and not isinstance(flag, bool) and 1 <= int(flag) <= len(opts):
+        got["emphasis"] = int(flag)
+    elif isinstance(flag, str):
+        key = re.sub(r"[\W_]+", " ", flag).strip().lower()
+        if key.isdigit() and 1 <= int(key) <= len(opts):
+            got["emphasis"] = int(key)
+        else:
+            hit = [j + 1 for j, o in enumerate(opts) if re.sub(r"[\W_]+", " ", o).strip().lower() == key]
+            if hit:
+                got["emphasis"] = hit[0]
+    return got
 
 
 def figures_from(raw) -> list:
@@ -550,6 +686,11 @@ def from_question(outline: dict, question: str) -> dict:
         m = _KIND_RE.search(q)
         if m:
             out["kind"] = m.group(0).lower()
+    if not out.get("skeleton") and not out.get("offer"):
+        from . import slides_skeleton as Sk
+        sk = Sk.offer(q)  # "a 12 minute talk": the editor offers that skeleton (the user picks)
+        if sk:
+            out["offer"] = sk
     return out
 
 
@@ -2134,7 +2275,7 @@ def _add_hf(slide, layout, want: set, hints: dict, number: int) -> list:
         if lst is not None:
             for c in list(lst):
                 lst.remove(c)
-        if t == "sldNum" and tx.find(f".//{A}fld[@type='slidenum']") is None:
+        if t == "sldNum" and t not in (hints.get("hf_plain") or ()) and tx.find(f".//{A}fld[@type='slidenum']") is None:
             p = tx.find(f"{A}p")
             if p is None:
                 p = tx.makeelement(f"{A}p", {})
@@ -2307,6 +2448,9 @@ def template_deck(outline: dict, which: str, figs: dict, label, typ: dict | None
 
     for num, s in enumerate(planned):
         kind = s["layout"]
+        if kind == "backup":  # the divider before the backup slides: the template's own section layout
+            s = {**s, "layout": "section"}
+            kind = "section"
         if kind in ("agenda", "references"):  # lists on the template's own content layout
             s = {**s, "layout": "bullets"}
             kind = "bullets"
@@ -2572,6 +2716,7 @@ class PreviewIn(BaseModel):
     template: str = ""
     figures: int = 0  # how many figures the answer has drawn (figure n exists when n <= figures)
     aspects: list = []  # each figure's width / height as drawn (a tall one gets a full-height column)
+    question: str = ""  # the request these slides answer: its wording may offer a talk skeleton ("a 12 minute talk")
 
 
 class ExportIn(BaseModel):
@@ -2706,7 +2851,7 @@ def deck_type(outline: dict) -> dict:
     return merged(base, outline.get("type") or {})
 
 
-def preview(outline: dict, tid: str = "", figures: int = 0, aspects: list | None = None) -> dict:
+def preview(outline: dict, tid: str = "", figures: int = 0, aspects: list | None = None, question: str = "") -> dict:
     """What the page needs to show the deck: the theme (or template look), the planned slides and, for each, the
     drawing primitives (app/slides_design.py), the same the .pptx is made from. On an uploaded template the
     template's own kinds of slide are drawn by the page from its layouts (theme()) and only the kinds the app draws
@@ -2761,7 +2906,10 @@ def preview(outline: dict, tid: str = "", figures: int = 0, aspects: list | None
         lite = _formats.tier_for(_agents.active()) == "lite"
     except Exception:
         lite = False
-    return {"theme": th, "planned": planned, "prims": prims, "themes": theme_choices(), "lite": lite,
+    from . import slides_skeleton as Sk
+    # the deck as a talk (app/slides_skeleton.py): its skeleton, the budget used and each beat as met or missing
+    talk = Sk.report(planned, outline, Sk.offer(" ".join(x for x in (question, str(outline.get("kind") or "")) if x)))
+    return {"theme": th, "planned": planned, "prims": prims, "themes": theme_choices(), "lite": lite, "talk": talk,
             "gallery": gallery(outline, planned, which if mode == "theme" else "", label), "style": style,
             "type": deck_type(outline), "fonts": _type_fonts(th),
             "powerpoint": has_powerpoint()}
@@ -2983,9 +3131,9 @@ def api_type(body: TypeIn):
 def api_preview(body: PreviewIn):
     outline, warnings = _outline(body.src, body.outline)
     try:
-        out = preview(outline, body.template, body.figures, body.aspects)
+        out = preview(outline, body.template, body.figures, body.aspects, body.question)
     except Exception as e:  # a template that python-pptx can't read: preview in the default theme
-        out = preview(outline, "@lab", body.figures)
+        out = preview(outline, "@lab", body.figures, question=body.question)
         warnings.append(f"the template couldn't be read ({type(e).__name__}); showing the Lab theme")
     from . import slides_lint as L
     for w in warnings:  # what the content check repaired in the outline, on that slide's score (the editor shows it)

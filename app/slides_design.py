@@ -118,7 +118,7 @@ THEMES: dict[str, dict] = {
     },
 }
 DEFAULT_THEME = "lab"
-NEW_DRAWN = ("stat", "table", "process", "image")  # on an uploaded template these are drawn under its own title
+NEW_DRAWN = ("stat", "table", "process", "image", "timeline", "matrix")  # on an uploaded template these are drawn under its own title
 THEME_IDS = tuple("@" + k for k in THEMES)
 
 
@@ -328,8 +328,13 @@ def plan(outline: dict, cite_label=None, auto_structure: bool = True) -> list[di
     for p in out:  # how each figure slide is arranged: what the outline says, else from what the slide holds
         if p.get("layout") == "figure":
             p["figure_layout"] = figure_layout(p)
+    # the talk's skeleton (app/slides_skeleton.py): backup slides leave the talk here and come back after its closing
+    # slide, with the slides a deck over its budget has to give up
+    from . import slides_skeleton as Sk
+    out, back, divider = Sk.split(out)
+    sk = Sk.get(Sk.named(outline.get("skeleton")))
     if not auto_structure or not out:
-        return L.finish(out)
+        return L.finish(Sk.enforce(out, back, divider, outline))
     # a deck needs a beginning and an end; weaker models often leave them out
     if out[0]["layout"] != "title" and outline.get("title"):
         out.insert(0, {"layout": "title", "title": outline["title"], "subtitle": "", "src": None, "auto": "title",
@@ -337,7 +342,7 @@ def plan(outline: dict, cite_label=None, auto_structure: bool = True) -> list[di
     has = {p["layout"] for p in out}
     sections = [p for p in out if p["layout"] == "section"]
     content = [p for p in out if p["layout"] not in ("title", "section", "closing", "agenda", "references")]
-    if "agenda" not in has and len(sections) >= 2 and len(content) >= 5:
+    if "agenda" not in has and len(sections) >= 2 and len(content) >= 5 and not (sk and sk.get("no_agenda")):
         at = 1 if out[0]["layout"] == "title" else 0
         out.insert(at, {"layout": "agenda", "title": "Outline", "bullets": [p.get("title", "") for p in sections],
                         "src": None, "auto": "agenda", "notes": ""})
@@ -357,11 +362,13 @@ def plan(outline: dict, cite_label=None, auto_structure: bool = True) -> list[di
     if "references" not in has and len(cites) >= 2:
         out[end_at:end_at] = L.split_refs({"layout": "references", "title": "References", "bullets": cites, "src": None,
                                            "auto": "references", "notes": ""})
-    _fill_to(out, outline)
+    _fill_to(out, outline, agenda=not (sk and sk.get("no_agenda")))
+    out = Sk.enforce(out, back, divider, outline)
+    Sk.review(out, outline)
     return L.finish(out)
 
 
-def _fill_to(out: list[dict], outline: dict) -> None:
+def _fill_to(out: list[dict], outline: dict, agenda: bool = True) -> None:
     """Asked for N slides and the outline is shorter (small models stop early): the structure a talk of that length
     has, built from what is there and never invented: an outline slide after the title, and a "Key takeaways"
     slide before the end from each content slide's first point."""
@@ -373,7 +380,7 @@ def _fill_to(out: list[dict], outline: dict) -> None:
         return
     layouts = {p["layout"] for p in out}
     content = [p for p in out if p["layout"] not in ("title", "section", "closing", "agenda", "references")]
-    if "agenda" not in layouts and len(content) >= 3 and len(out) < asked:
+    if agenda and "agenda" not in layouts and len(content) >= 3 and len(out) < asked:
         at = 1 if out and out[0]["layout"] == "title" else 0
         out.insert(at, {"layout": "agenda", "title": "Outline", "bullets": [p.get("title", "") for p in content][:7],
                         "src": None, "auto": "agenda", "notes": ""})
@@ -807,12 +814,15 @@ def _footer(prims, s, t, ctx, *, dark=False):
                            [_para("; ".join(cites), G.FOOT, t, color=at.get("color") or muted, line=1.05)],
                            valign="b", role="cite"))
     n = ctx.get("n")
-    if n and s.get("layout") != "title":
-        p = {**_para(str(n), NUMBER_PT, t, color=muted, align="r"), "field": "slidenum"}
+    if n and s.get("layout") not in ("title", "backup"):
+        own = ctx.get("number")  # a backup slide's own number ("B2"): written as it is, not counted by PowerPoint
+        p = _para(str(own or n), NUMBER_PT, t, color=muted, align="r")
+        if not own:
+            p["field"] = "slidenum"
         if t.get("footer") == "fraction":  # Blueprint: in its monospace face and its cyan
             p = _mono({**p, "color": t["accent"] if not dark else on_dark}, t)
         nx, nw = G.span(12, 1)
-        prims.append(_text(nx, G.FOOT_Y, nw, G.FOOT_H, [p], valign="b", role="number"))
+        prims.append(_text(nx, G.FOOT_Y, nw, G.FOOT_H, [p], valign="b", role="number", **({"plain": True} if own else {})))
 
 
 def render(s: dict, theme_key_: str, ctx: dict | None = None) -> list[dict]:
@@ -1933,9 +1943,492 @@ def _tall_cols(asp: float, h: float, lo: int, hi: int) -> int:
     return hi
 
 
+# ---------------------------------------------------------------- a dated timeline
+_MONTHS = {m: i + 1 for i, m in enumerate(("jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"))}
+_MONTH_NAMES = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
+_MON = r"(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?"
+MAX_EVENTS = 24
+
+
+def _ordinal(y: int, m: int = 1, d: int = 1) -> float | None:
+    import datetime
+    try:
+        return float(datetime.date(y, m, d).toordinal())
+    except ValueError:
+        return None
+
+
+def parse_date(text) -> float | None:
+    """When a timeline's event is, as a day number (None when the words are not a date): "2026-03-14", "2026-03",
+    "2026", "Q2 2026", "Mar 2026", "14 March 2026", "March 14, 2026", "3/14/2026", "14.03.2026". A date that names
+    only a month, a quarter or a year is placed in the middle of it."""
+    t = str(text or "").strip().lower()
+    if not t:
+        return None
+    m = re.fullmatch(r"(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})", t)
+    if m:
+        return _ordinal(int(m.group(1)), int(m.group(2)), int(m.group(3)))
+    m = re.fullmatch(r"(\d{4})[-/](\d{1,2})", t)
+    if m:
+        return _ordinal(int(m.group(1)), int(m.group(2)), 15)
+    m = re.fullmatch(r"(?:fy\s*)?(\d{4})", t)
+    if m and 1000 <= int(m.group(1)) <= 9999:
+        return _ordinal(int(m.group(1)), 7, 1)
+    m = re.fullmatch(r"q([1-4])[\s,/-]*(\d{4})", t) or re.fullmatch(r"(\d{4})[\s,/-]*q([1-4])", t)
+    if m:
+        a, b = int(m.group(1)), int(m.group(2))
+        q, y = (a, b) if a <= 4 else (b, a)
+        return _ordinal(y, 3 * q - 1, 15)
+    m = re.fullmatch(rf"(\d{{1,2}})(?:st|nd|rd|th)?\s+{_MON},?\s+(\d{{4}})", t)
+    if m:
+        return _ordinal(int(m.group(3)), _MONTHS[m.group(2)], int(m.group(1)))
+    m = re.fullmatch(rf"{_MON}\s+(\d{{1,2}})(?:st|nd|rd|th)?,?\s+(\d{{4}})", t)
+    if m:
+        return _ordinal(int(m.group(3)), _MONTHS[m.group(1)], int(m.group(2)))
+    m = re.fullmatch(rf"{_MON},?\s+(\d{{4}})", t)
+    if m:
+        return _ordinal(int(m.group(2)), _MONTHS[m.group(1)], 15)
+    m = re.fullmatch(r"(\d{1,2})/(\d{1,2})/(\d{4})", t)  # month first, as it is written in the United States
+    if m:
+        return _ordinal(int(m.group(3)), int(m.group(1)), int(m.group(2))) or _ordinal(int(m.group(3)), int(m.group(2)), int(m.group(1)))
+    m = re.fullmatch(r"(\d{1,2})\.(\d{1,2})\.(\d{4})", t)
+    if m:
+        return _ordinal(int(m.group(3)), int(m.group(2)), int(m.group(1)))
+    return None
+
+
+def date_label(text) -> str:
+    """A date as the slide says it: "2026-03-14" reads "14 Mar 2026" and "2026-03" "Mar 2026"; other words stay."""
+    t = str(text or "").strip()
+    m = re.fullmatch(r"(\d{4})-(\d{1,2})(?:-(\d{1,2}))?", t)
+    if m and 1 <= int(m.group(2)) <= 12:
+        mon = _MONTH_NAMES[int(m.group(2)) - 1]
+        return f"{int(m.group(3))} {mon} {m.group(1)}" if m.group(3) else f"{mon} {m.group(1)}"
+    return t
+
+
+def timeline_days(events: list[dict]) -> list[float]:
+    """Each event's day number, in the order given. An event without a readable date stands between its neighbours
+    (evenly, when several follow one another); when no date can be read the events are a day apart."""
+    days = [parse_date(e.get("date")) for e in events]
+    known = [i for i, d in enumerate(days) if d is not None]
+    if not known:
+        return [float(i) for i in range(len(days))]
+    for i, d in enumerate(days):
+        if d is not None:
+            continue
+        a = max((k for k in known if k < i), default=None)
+        b = min((k for k in known if k > i), default=None)
+        if a is None:
+            days[i] = days[b] - (b - i) * 30.0
+        elif b is None:
+            days[i] = days[a] + (i - a) * 30.0
+        else:
+            days[i] = days[a] + (days[b] - days[a]) * (i - a) / (b - a)
+    return days
+
+
+def _axis_ticks(d0: float, d1: float, fits) -> list[tuple[float, str, str]]:
+    """The ruler of a timeline from day d0 to d1: [(day, its label, its label with the year)] in the finest unit
+    (days, weeks, months, quarters, years) whose labels fit side by side (fits(the labels) says)."""
+    import datetime
+    a, b = datetime.date.fromordinal(int(math.floor(d0))), datetime.date.fromordinal(int(math.ceil(d1)))
+    span = d1 - d0
+
+    def months(step):
+        out, y, m = [], a.year, a.month
+        m = ((m - 1) // step) * step + 1
+        while (y, m) <= (b.year, b.month):
+            out.append(datetime.date(y, m, 1))
+            m += step
+            if m > 12:
+                y, m = y + 1, m - 12
+        return out
+
+    def named(ds, fmt):
+        return [(float(d.toordinal()), fmt(d), f"{fmt(d)} {d.year}") for d in ds if d0 <= d.toordinal() <= d1]
+
+    day = lambda d: f"{d.day} {_MONTH_NAMES[d.month - 1]}"
+    tries = []
+    if span <= 21:
+        tries.append(named([datetime.date.fromordinal(k) for k in range(a.toordinal(), b.toordinal() + 1)], day))
+    if span <= 150:
+        first = a.toordinal() - a.weekday()
+        tries.append(named([datetime.date.fromordinal(k) for k in range(first, b.toordinal() + 1, 7)], day))
+    if span <= 365 * 3:
+        tries.append(named(months(1), lambda d: _MONTH_NAMES[d.month - 1]))
+    if span <= 365 * 8:
+        tries.append(named(months(3), lambda d: f"Q{(d.month - 1) // 3 + 1}"))
+    for step in (1, 2, 5, 10, 20, 50, 100):
+        ys = [datetime.date(y, 1, 1) for y in range(a.year - a.year % step, b.year + 1, step) if y >= 1]
+        tries.append([(float(d.toordinal()), str(d.year), str(d.year)) for d in ys if d0 <= d.toordinal() <= d1])
+    for ticks in tries:
+        year, labs = None, []
+        for d, short, long_ in ticks:  # the year is said on the first label and where it changes
+            y = datetime.date.fromordinal(int(d)).year
+            labs.append(long_ if y != year else short)
+            year = y
+        if ticks and fits(labs):
+            return ticks
+    return tries[-1][:1]
+
+
+def _spread(want: list[float], w: float, gap: float, lo: float, hi: float) -> list[float]:
+    """Centres for boxes w wide that want to stand at want (in order), moved as little as it takes to keep them gap
+    apart and between lo and hi: pushed apart from the left and from the right, and the middle of the two taken."""
+    n = len(want)
+    if not n:
+        return []
+    a, b = lo + w / 2, hi - w / 2
+    step = w + gap
+    if n > 1 and step * (n - 1) > b - a:  # more than fit side by side: evenly, as close as they must be
+        step = max(0.0, (b - a) / (n - 1))
+    left = []
+    for i, c in enumerate(want):
+        c = min(max(c, a), b)
+        left.append(max(c, left[-1] + step) if i else c)
+    over = left[-1] - b
+    if over > 0:
+        left[-1] = b
+        for i in range(n - 2, -1, -1):
+            left[i] = min(left[i], left[i + 1] - step)
+    right = [0.0] * n
+    for i in range(n - 1, -1, -1):
+        c = min(max(want[i], a), b)
+        right[i] = min(c, right[i + 1] - step) if i < n - 1 else c
+    if right[0] < a:
+        right[0] = a
+        for i in range(1, n):
+            right[i] = max(right[i], right[i - 1] + step)
+    return [(p + q) / 2 for p, q in zip(left, right)]
+
+
+def timeline_layout(events: list[dict], t: dict, w: float, room: float, sizes: tuple[float, float] = (16.0, 9.5)) -> dict:
+    """Where a timeline's events go: {"order" (the events by date), "days", "side" (0 above the axis, 1 below, in
+    turn), "centre" (each label's middle, a fraction of the width from the axis's left end), "label" (their width),
+    "size", "lane" (the height a side's labels have), "lead" (the height of the leaders between the axis and the
+    labels), "fits"}. The events are placed to scale along the axis; their labels stand over them where there is
+    room and are moved apart where dates crowd, each joined to its date by a leader, and never overlap. w is the
+    axis's width and room the height of the space, both fractions of the slide."""
+    days = timeline_days(events)
+    order = sorted(range(len(events)), key=lambda i: (days[i], i))
+    side = {i: k % 2 for k, i in enumerate(order)}
+    per = max(1, max(sum(1 for i in order if side[i] == sd) for sd in (0, 1)) if order else 1)
+    gap = 10.0 / W
+    label = min(G.span(1, 3)[1], (w - (per - 1) * gap) / per)
+    detail = len(events) <= 8
+    band = TIMELINE_BAND / H
+    hi, lo = sizes
+
+    def paras(e, z):
+        out = []
+        if e.get("date"):
+            out.append(_para(date_label(e["date"]), z, t, color=t["accent"], bold=True, align="c", line=1.1))
+        if e.get("title"):
+            out.append(_para(e["title"], z, t, align="c", line=1.1))
+        if detail and e.get("text"):
+            out.append(_para(e["text"], G.below(z) if z > lo else z, t, color=t["muted"], align="c", line=1.1))
+        return out or [_para("", z, t, align="c")]
+
+    def need(z):
+        return max((text_height(paras(e, z), W * label) for e in events), default=0.0) / H + 0.004
+
+    def whole(z):  # no word of a label is wider than the label (it would be broken in the middle)
+        css = t["body"][1]
+        return all(wd <= W * label for e in events for txt, bold in ((date_label(e.get("date")), True), (e.get("title") or "", False))
+                   for wd in G.word_widths(txt, z, css, bold))
+
+    d0, d1 = (days[order[0]], days[order[-1]]) if order else (0.0, 1.0)
+    lead = 0.045 if len(events) <= 8 else 0.07  # crowded dates: longer leaders, so they fan out less flatly
+    lane = (room - band) / 2 - lead
+    size, fits = lo, False
+    for z in G.steps(hi, lo):
+        if need(z) <= lane and (whole(z) or z <= lo):
+            size, fits = z, True
+            break
+    return {"order": order, "days": days, "side": side, "label": label, "size": size, "lane": lane, "lead": lead,
+            "fits": fits, "paras": paras, "gap": gap, "span": (d0, d1)}
+
+
+TIMELINE_BAND = 30.0  # the height of the axis: a ruler with the years or months written in it, in points
+
+
+def _timeline(prims, s, t, ctx):
+    """Events with their dates, placed to scale along a ruler across the slide: labels above and below in turn, each
+    joined to its date, moved apart where the dates crowd; today marked when the slide asks."""
+    _content_bg(prims, t)
+    y = _header(prims, s, t)
+    events = [e for e in (s.get("events") or []) if isinstance(e, dict)][:MAX_EVENTS]
+    x, w = G.span(1, 12)
+    cap = s.get("caption") or ""
+    cp = [_para(cap, G.LABEL, t, color=t["muted"], italic=True)] if cap else []
+    cap_h = min(0.09, text_height(cp, W * w) / H + 0.02) if cap else 0.0
+    room = G.BOTTOM - y - cap_h
+    lay = timeline_layout(events, t, w, room, _role(t, "body", 20 if len(events) <= 6 else 18 if len(events) <= 10 else 16, 9.5, kind=None))
+    band = TIMELINE_BAND / H
+    by = y + (room - band) / 2
+    order, days, side = lay["order"], lay["days"], lay["side"]
+    d0, d1 = lay["span"]
+    today = None
+    if s.get("today"):
+        today = parse_date(ctx.get("date")) if s["today"] is True else parse_date(s["today"])
+        if today is not None:
+            today = float(int(today)) if s["today"] is True else today
+    span_ = max(d1 - d0, 1.0)
+    if today is not None and d0 - span_ * 0.5 <= today <= d1 + span_ * 0.5:
+        d0, d1 = min(d0, today), max(d1, today)  # today a little outside the events still shows; far outside it would squeeze them
+    elif today is not None:
+        today = None
+    span_ = max(d1 - d0, 1.0)
+    pad = span_ * 0.04
+    a0, a1 = d0 - pad, d1 + pad
+    inset = 8.0 / W
+    X = lambda d: x + inset + (d - a0) / (a1 - a0) * (w - 2 * inset)
+    soft = t.get("card") == "soft"
+    outline = t.get("card") in ("outline", "board")
+    prims.append(_rect(x, by, w, band, None if outline else t["surface"], line=t["rule"], radius=0.5 if soft else 0.0, lw=0.75, role="axis"))
+    ground = t["bg"] if outline else t["surface"]
+    # the ruler: the finest unit whose labels fit beside each other
+    css = t["body"][1]
+    tz = G.LABEL
+    tick_w = lambda lab: G.width(lab, tz, css) / W + 6.0 / W
+    fits = lambda labs: sum(tick_w(lab) + 8.0 / W for lab in labs) <= w - 2 * inset
+    ticks = _axis_ticks(a0, a1, fits) if events else []
+    today_box = None
+    tag_w = G.width("Today", tz, css, True) / W + 8.0 / W
+    if today is not None:
+        tx = X(today)
+        left = tx + tag_w > x + w - inset  # no room on the right of the line: the word goes on its left
+        today_box = (tx - tag_w, tx) if left else (tx, tx + tag_w)
+    mark = G.pick(t["accent2"], [ground, t["bg"]], G.AA_LARGE, [t["accent"], t["ink"]])
+    last, year = x, None
+    import datetime as _dt
+    for d, short, long_ in ticks:
+        tx_ = X(d)
+        prims.append(_line(tx_, by + band * 0.2, tx_, by + band * 0.8, t["rule"], 0.75))
+        yr = _dt.date.fromordinal(int(d)).year
+        lab = long_ if yr != year else short  # the year on the first label shown and where it changes
+        tw = tick_w(lab)
+        if tx_ + 4.0 / W < last or tx_ + tw > x + w - 2.0 / W:
+            continue
+        if today_box and not (tx_ + tw < today_box[0] - 2.0 / W or tx_ > today_box[1] + 2.0 / W):
+            continue
+        year = yr
+        prims.append(_text(tx_ + 4.0 / W, by, tw, band, [_para(lab, tz, t, color=t["muted"], line=1.0)], valign="m", role="tick"))
+        last = tx_ + tw
+    dot = G.pick(t["accent"], [t["bg"], ground], G.AA_LARGE, [t.get("deep") or "", t["ink"]])
+    r = 4.5 / W
+    rh = r * W / H
+    for sd in (0, 1):
+        mine = [i for i in order if side[i] == sd]
+        centres = _spread([X(days[i]) for i in mine], lay["label"], lay["gap"], x, x + w)
+        lead = lay["lead"]
+        edge = by if sd == 0 else by + band
+        near = edge - lead if sd == 0 else edge + lead
+        for c, i in zip(centres, mine):
+            e = events[i]
+            ex = X(days[i])
+            tip = near + (0.006 if sd == 0 else -0.006)
+            prims.append({**_line(ex, edge, c, tip, t["muted"], 0.75), "role": "leader"})
+            past = today is None or days[i] <= today
+            prims.append({"type": "oval", "x": ex - r, "y": edge - rh, "w": 2 * r, "h": 2 * rh, "fill": dot if past else t["bg"],
+                          "line": dot, "lw": 1.5, "role": "event"})
+            top = near - lay["lane"] if sd == 0 else near
+            prims.append(_text(c - lay["label"] / 2, top, lay["label"], lay["lane"], lay["paras"](e, lay["size"]),
+                               valign="b" if sd == 0 else "t", role="event-label", fit=not lay["fits"]))
+    if today is not None:
+        tx = X(today)
+        prims.append({**_line(tx, by - 0.014, tx, by + band + 0.014, mark, 2.0), "role": "today"})
+        prims.append(_text(today_box[0] + 4.0 / W, by, tag_w - 4.0 / W, band, [_para("Today", tz, t, color=mark, bold=True, line=1.0)],
+                           valign="m", role="today-tag"))
+    if cap:
+        prims.append(_text(x, G.BOTTOM - cap_h + 0.012, w, cap_h - 0.012, cp, role="caption"))
+    return False
+
+
+# ---------------------------------------------------------------- a comparison matrix
+_MARK_YES = ("yes", "y", "true", "tick", "check", "checked", "ok", "full", "supported", "pass", "\u2713", "\u2714", "\u2611", "\u2705", "+")
+_MARK_NO = ("no", "n", "false", "cross", "none", "unsupported", "fail", "\u2717", "\u2718", "\u2715", "\u2716", "\u274c", "x", "\u00d7")
+_MARK_PART = ("partial", "partly", "part", "some", "half", "limited", "mixed", "maybe", "~", "\u25d0", "\u25d1", "\u00b1", "+/-")
+_MARK_BLANK = ("", "-", "\u2013", "\u2014", "n/a", "na", "...", "\u2026")
+MATRIX_ROW_MAX = 64.0  # a row of a matrix is at most this tall (points): a short matrix is not stretched over the slide
+
+
+def mark_of(text) -> str | None:
+    """What a matrix cell draws for its words: "yes" a tick, "no" a cross, "partial" a half-filled circle, "" a
+    dash (nothing to say); None: the words themselves are shown."""
+    t = str(text if text is not None else "").strip().lower()
+    if t in _MARK_BLANK:
+        return ""
+    if t in _MARK_YES:
+        return "yes"
+    if t in _MARK_NO:
+        return "no"
+    if t in _MARK_PART:
+        return "partial"
+    return None
+
+
+def _mark(prims, kind: str, cx: float, cy: float, pt: float, color: str) -> None:
+    """A matrix mark drawn as shapes (never a character of a font, which another computer may not have): a tick, a
+    cross, a circle with its left half filled, or a short dash; pt across, centred at (cx, cy)."""
+    hx, hy = pt / 2 / W, pt / 2 / H
+    P = lambda u, v: (cx + (u - 0.5) * 2 * hx, cy + (v - 0.5) * 2 * hy)
+    tag = {"role": "mark", "mark": kind or "none"}
+    lw = max(1.5, pt / 7)
+    if kind == "yes":
+        prims.append({**_poly([P(0.1, 0.55), P(0.38, 0.82), P(0.9, 0.2)], line=color, lw=lw, closed=False), **tag})
+    elif kind == "no":
+        prims.append({**_line(*P(0.18, 0.18), *P(0.82, 0.82), color, lw), **tag})
+        prims.append({**_line(*P(0.82, 0.18), *P(0.18, 0.82), color, lw), "role": "mark-part"})
+    elif kind == "partial":
+        half = [P(0.5 - 0.42 * math.sin(a), 0.5 - 0.42 * math.cos(a)) for a in [k * math.pi / 12 for k in range(13)]]
+        prims.append({**_poly(half, fill=color), "role": "mark-part"})
+        prims.append({"type": "oval", "x": cx - hx * 0.84, "y": cy - hy * 0.84, "w": hx * 1.68, "h": hy * 1.68, "fill": None,
+                      "line": color, "lw": max(1.25, pt / 9), **tag})
+    else:
+        prims.append({**_line(*P(0.3, 0.5), *P(0.7, 0.5), color, 1.25), **tag})
+
+
+def matrix_layout(opts: list, crit: list, cells: list, t: dict, w: float, room: float, sizes: tuple[float, float] = (18.0, 9.5),
+                  corner: str = "", emph: int = 0) -> dict:
+    """A comparison matrix measured: {"first" (how many of the grid's columns the criteria have), "size", "head"
+    (the header row's height) and "rows" (each row's), in fractions of the slide, "icon" (a mark's width in points),
+    "fits"}. One type size for the whole matrix: the largest at which every name and every cell fits."""
+    css = t["body"][1]
+    n = max(1, len(opts))
+    hi, lo = sizes
+    pad_x, pad_y = 12.0, 10.0
+    # the criteria have as many of the grid's columns as their longest name needs on one line (fewer when there are
+    # many options to make room for)
+    longest = max([G.width(c, 16.0 if n <= 4 else 14.0, css) for c in crit] + [0.0])
+    most = 5 if n <= 3 else 4 if n <= 6 else 3
+    first = next((k for k in range(2, most + 1) if G.span(1, k)[1] * W - pad_x >= longest), most)
+    fw = G.span(1, first)[1] * W
+    cw = (w * W - fw - G.GUTTER) / n
+    head, rows, size, fits = 0.0, [], lo, False
+    for z in G.steps(hi, lo):
+        icon = max(14.0, min(24.0, z * 1.15))
+        head = max([lines_for(o, z, max(20.0, cw - pad_x), css, True) for o in opts] + [lines_for(corner, z, fw - pad_x, css) if corner else 1]) * z * 1.15 + pad_y
+        rows = []
+        for i, c in enumerate(crit):
+            row = cells[i] if i < len(cells) else []
+            tall = lines_for(c, z, fw - pad_x, css) * z * 1.15
+            for j, v in enumerate(row[:n]):
+                if mark_of(v) is None:
+                    tall = max(tall, lines_for(str(v), z, max(20.0, cw - pad_x), css, j + 1 == emph) * z * 1.15)
+            rows.append(max(tall, icon) + pad_y)
+        size = z
+        whole = all(wd <= cw - pad_x for o in opts for wd in G.word_widths(o, z, css, True)) and \
+            all(wd <= cw - pad_x for r in cells for v in r[:n] if mark_of(v) is None for wd in G.word_widths(str(v), z, css, True)) and \
+            all(wd <= fw - pad_x for c in crit for wd in G.word_widths(c, z, css))
+        if head + sum(rows) <= room * H and (whole or z <= lo):  # no word broken in the middle of a narrow column
+            fits = True
+            break
+    if fits:  # room to spare: every row as tall as the tallest may be, as far as the slide has room
+        spare = room * H - head - sum(rows)
+        want = [max(0.0, MATRIX_ROW_MAX - r) for r in rows]
+        f = min(1.0, spare / sum(want)) if sum(want) > 0 else 0.0
+        rows = [r + a * f for r, a in zip(rows, want)]
+    return {"first": first, "size": size, "head": head / H, "rows": [r / H for r in rows], "icon": max(14.0, min(24.0, size * 1.15)),
+            "fits": fits}
+
+
+def _matrix(prims, s, t, ctx):
+    """Options as columns against criteria as rows: a tick, a cross or a half mark in each cell (drawn, not typed),
+    or a few words; one option may be brought out."""
+    _content_bg(prims, t)
+    y = _header(prims, s, t)
+    opts = [str(o) for o in (s.get("options") or [])][:8]
+    crit = [str(c) for c in (s.get("criteria") or [])][:10]
+    n = max(1, len(opts))
+    cells = [[str(v) for v in (r or [])][:n] + [""] * (n - len(r or [])) for r in (s.get("cells") or [])]
+    cells = (cells + [[""] * n] * len(crit))[:len(crit)]
+    x, w = G.span(1, 12)
+    cap = s.get("caption") or ""
+    cp = [_para(cap, G.LABEL, t, color=t["muted"], italic=True)] if cap else []
+    cap_h = min(0.09, text_height(cp, W * w) / H + 0.02) if cap else 0.0
+    try:
+        emph = int(s.get("emphasis") or 0)
+    except (TypeError, ValueError):
+        emph = 0
+    emph = emph if 0 < emph <= len(opts) else 0
+    corner = str(s.get("corner") or "")
+    room = G.BOTTOM - y - cap_h
+    lay = matrix_layout(opts, crit, cells, t, w, room, _role(t, "body", 20 if n <= 4 else 18, 9.5, kind=None), corner, emph)
+    z = lay["size"]
+    total = lay["head"] + sum(lay["rows"])
+    top = _middle(y, G.BOTTOM, min(room, total) + cap_h)
+    fx, fw = G.span(1, lay["first"])
+    ox = G.col(lay["first"] + 1)
+    cw = (x + w - ox) / n
+    pad = 6.0 / W
+    tint = _tint(t["accent"], t["bg"], 0.14)
+    if emph:  # the option brought out: a tinted column under a bar in the accent
+        ex = ox + (emph - 1) * cw
+        prims.append(_rect(ex, top, cw, total, tint, radius=0.0, role="emphasis"))
+        prims.append(_rect(ex, top, cw, 3.0 / H, t["accent"], role="emphasis-bar"))
+    if corner:
+        prims.append(_text(fx, top, fw, lay["head"], [_para(corner, z, t, color=t["muted"], line=1.15)], valign="b", role="corner"))
+    for j, o in enumerate(opts):
+        prims.append(_text(ox + j * cw + pad, top, cw - 2 * pad, lay["head"] - 4.0 / H,
+                           [_para(o, z, t, bold=True, align="c", line=1.15)], valign="b", role="option", fit=not lay["fits"]))
+    yy = top + lay["head"]
+    prims.append(_line(x, yy, x + w, yy, t["ink"], 1.0))
+    yes = lambda g: G.pick(t["accent"], [g], G.AA_LARGE, [t.get("deep") or "", t["ink"]])
+    part = lambda g: G.pick(t["accent2"], [g], G.AA_LARGE, [t["ink"]])
+    no = lambda g: G.pick(t["muted"], [g], G.AA_LARGE, [t["ink"]])
+    for i, c in enumerate(crit):
+        rh = lay["rows"][i]
+        prims.append(_text(fx, yy, fw, rh, [_para(c, z, t, line=1.15)], valign="m", role="criterion", fit=not lay["fits"]))
+        for j in range(n):
+            v = cells[i][j]
+            g = tint if j + 1 == emph else t["bg"]
+            cx, cy = ox + (j + 0.5) * cw, yy + rh / 2
+            m = mark_of(v)
+            if m is None:
+                prims.append(_text(ox + j * cw + pad, yy, cw - 2 * pad, rh,
+                                   [_para(v, z, t, align="c", bold=j + 1 == emph, line=1.15)], valign="m", role="cell", fit=not lay["fits"]))
+            else:
+                _mark(prims, m, cx, cy, lay["icon"], yes(g) if m == "yes" else part(g) if m == "partial" else no(g))
+        yy += rh
+        if i < len(crit) - 1:
+            prims.append(_line(x, yy, x + w, yy, t["rule"], 0.5))
+    prims.append(_line(x, yy, x + w, yy, t["ink"], 1.0))
+    if cap:
+        prims.append(_text(x, yy + 0.012, w, cap_h - 0.012, cp, role="caption"))
+    return False
+
+
+# ---------------------------------------------------------------- the backup section
+def _backup(prims, s, t, ctx):
+    """The divider before the backup slides: quiet (the theme's surface, no field of colour), so nobody takes it for
+    a part of the talk; it says how many backup slides follow and how they are numbered."""
+    _fill_bg(prims, t, "surface" if t.get("surface") else "bg")
+    x, w = G.span(1, 10)
+    title = s.get("title") or "Backup"
+    size, p = _fit(t, "display", lambda z: [_para(title, z, t, font="head", bold=t["head_bold"], line=1.1)], w, 0.3, hi=44)
+    _head_is(t, p[0]["size"], "title")
+    th = text_height(p, W * w) / H + 0.01
+    n = int(ctx.get("backup_total") or 0)
+    sub = s.get("subtitle") or (f"Slides B1 to B{n}, for the questions" if n > 1 else "Slide B1, for the questions" if n == 1 else "")
+    sp = _lines(sub, _role(t, "lead", hi=18)[0], t, color=t["muted"]) if sub else []
+    sh = text_height(sp, W * w) / H + 0.01 if sp else 0.0
+    top = _middle(G.MY, G.BOTTOM, th + 0.04 + (sh + 0.02 if sp else 0.0))
+    if t.get("node") == "ring":
+        _scribble(prims, x, x + 0.12, top + 0.01, t["accent"], seed=_seed(title))
+    else:
+        prims.append(_rect(x, top, 0.05, 0.008, t["accent"], radius=0.5 if t.get("card") == "soft" else 0.0))
+    _deco(prims[-1])
+    prims.append(_ph(_text(x, top + 0.04, w, max(th, 0.1), p, fit=size is None), "title"))
+    if sp:
+        prims.append(_ph(_text(x, top + 0.04 + max(th, 0.1) + 0.02, w, sh, sp), "subtitle"))
+    return False
+
+
 _KINDS = {"statement": _statement, "title": _title, "section": _section, "closing": _closing, "bullets": _bullets, "two-column": _two,
           "figure": _figure, "image": _image, "quote": _quote, "stat": _stat, "table": _table, "process": _process,
-          "agenda": _agenda, "references": _references}
+          "agenda": _agenda, "references": _references, "timeline": _timeline, "matrix": _matrix, "backup": _backup}
 
 
 def _key(text) -> str:
@@ -1957,7 +2450,7 @@ def section_numbers(planned: list[dict]) -> dict[int, int]:
 
 
 # slides that belong to the deck, not to the section before them: they carry no section kicker
-NO_KICKER = ("title", "section", "closing", "agenda", "references")
+NO_KICKER = ("title", "section", "closing", "agenda", "references", "backup")
 
 
 def render_deck(planned: list[dict], theme_key_: str, cite_label=None, has_figure=None, deck_note: str = "",
@@ -1972,7 +2465,10 @@ def render_deck(planned: list[dict], theme_key_: str, cite_label=None, has_figur
     numbers = section_numbers(planned)
     from . import slides_lint as _lint
     out, sec, sec_title = [], 0, ""
+    spare = sum(1 for s in planned if s.get("backup"))
     for i, s in enumerate(planned):
+        if s.get("layout") == "backup":  # the backup slides are a part of their own, called "Backup" above their titles
+            sec, sec_title = 0, s.get("title") or "Backup"
         if s.get("layout") == "section":
             sec = numbers[i]
             sec_title = s.get("title") or ""
@@ -1984,8 +2480,9 @@ def render_deck(planned: list[dict], theme_key_: str, cite_label=None, has_figur
                "cites": [label(c) for c in (s.get("cite") or [])] if s.get("layout") not in ("references",) else [],
                "has_figure": has_figure or (lambda n: False), "deck_note": deck_note, "theme": theme,
                "content_top": content_top, "fig_aspect": fig_aspect or (lambda n: None),
-               "kicker": _clip_words(Mx.plain_text(sec_title), 40) if own else "", "kicker_no": sec if own else None, "type": typ,
-               "date": date}
+               "kicker": _clip_words(Mx.plain_text(sec_title), 40) if own else "", "kicker_no": (sec or None) if own else None, "type": typ,
+               "date": date, "number": f"B{s['backup_no']}" if s.get("backup") and s.get("backup_no") else None,
+               "backup_total": spare}
         out.append(render(s, theme_key_, ctx))
         _lint.after_render(s, out[-1])  # the slide's score: text that still does not fit
     return out

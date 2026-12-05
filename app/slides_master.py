@@ -12,7 +12,7 @@ figure) and the footer's roles (the citation or your footer line, the slide numb
   Blueprint's grid), title and body placeholders with the type scale's sizes as the master text styles, and the
   date, footer and slide-number placeholders;
 - the slide layouts: one for every kind of slide the app makes ("Title", "Section", "Bullets", "Two columns", "Big
-  number", "Table", "Process", four figure layouts, "Picture", "Quote", "References", "Statement", "Closing"), each
+  number", "Table", "Process", "Timeline", "Comparison", four figure layouts, "Picture", "Quote", "References", "Statement", "Closing", "Backup"), each
   with its background, its decoration and its placeholders where the design puts them. A kind the deck uses is made
   from the deck's own slides (the commonest arrangement gets the plain name, a different one, say a title on two
   lines with the rule lower, a numbered variant); a kind it does not use is made from a sample slide;
@@ -59,6 +59,11 @@ KINDS = (
     ("table", "Table", None, {"layout": "table", "title": "Slide title", "columns": ["Column", "Column", "Column"],
                               "rows": [["Row", "1", "2"], ["Row", "3", "4"]], "caption": "What the table shows"}),
     ("process", "Process", None, {"layout": "process", "title": "Slide title", "steps": ["First step", "Second step", "Third step"]}),
+    ("timeline", "Timeline", None, {"layout": "timeline", "title": "Slide title", "events": [
+        {"date": "2026-01", "title": "First event", "text": ""}, {"date": "2026-06", "title": "Second event", "text": ""},
+        {"date": "2027-01", "title": "Third event", "text": ""}]}),
+    ("matrix", "Comparison", None, {"layout": "matrix", "title": "Slide title", "options": ["Option", "Option", "Option"],
+                                    "criteria": ["Criterion", "Criterion"], "cells": [["yes", "partial", "no"], ["no", "yes", "yes"]]}),
     ("figure-full", "Figure", None, {"layout": "figure", "title": "Slide title", "figure": 1, "figure_layout": "full",
                                      "caption": "What the figure shows"}),
     ("figure-takeaway", "Figure and takeaway", None, {"layout": "figure", "title": "Slide title", "figure": 1,
@@ -76,6 +81,7 @@ KINDS = (
                                         "bullets": ["First reference", "Second reference"]}),
     ("statement", "Statement", None, {"layout": "statement", "title": "One statement"}),
     ("closing", "Closing", None, {"layout": "closing", "title": "Thank you", "subtitle": "Questions"}),
+    ("backup", "Backup", None, {"layout": "backup", "title": "Backup", "subtitle": "Slides for the questions"}),
 )
 KIND_NAMES = {k: name for k, name, _t, _s in KINDS}
 
@@ -808,7 +814,7 @@ class Template:
         Fo.faces_in(slide._element, self.faces)
         el_of = {id(pr): el for pr, el in made}
         used = {s.idx for s in lay.slots.values() if s.idx is not None}
-        hf, boxes = {}, {}
+        hf, boxes, plain = {}, {}, set()
         for key, prim in slots(prims):
             el = el_of.get(id(prim))
             if el is None:
@@ -829,11 +835,13 @@ class Template:
                 boxes[key[0]] = _xfrm(el)
                 self._minimise(el, slot, prim)
                 hf[key[0]] = el.find(_p("txBody"))
+                if prim.get("plain"):  # a backup slide's "B2": its own words, not PowerPoint's count
+                    plain.add(key[0])
                 tree.remove(el)
             else:
                 self._as_placeholder(el, slot, prim)
         if hf:
-            added = S._add_hf(slide, lay.layout, set(hf), {"hf_text": hf}, number)
+            added = S._add_hf(slide, lay.layout, set(hf), {"hf_text": hf, "hf_plain": plain}, number)
             for sp in added:
                 name = S._ph_el_type(sp)
                 slot = lay.slots.get((name, 0))
