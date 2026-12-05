@@ -241,7 +241,8 @@ def _save_used() -> None:
         fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
         with os.fdopen(fd, "w", encoding="ascii") as f:
             f.write("".join(f"{int(e)} {n}\n" for n, e in _used.items()))
-        os.replace(tmp, p)
+        from . import fsio
+        fsio.replace(tmp, p)  # retried on Windows, where a scanner can hold the file for a moment
     except OSError:  # a ticket still works once in this process; never fail a sign-in over the record
         try:
             os.unlink(tmp)
