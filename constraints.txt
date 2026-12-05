@@ -2,19 +2,25 @@
 # constraints by run.sh: `pip install -r requirements.txt -c constraints.txt`. This keeps every install on
 # versions someone has tested, instead of whatever is newest on PyPI the day you install (a supply-chain
 # and breakage risk). If a pin has no build for your Python or OS, run.sh falls back to requirements.txt
-# alone and says so. Refresh after testing an upgrade:  pip freeze -r requirements.txt  (runtime packages only).
+# alone and says so. Refresh after testing an upgrade (every package of every platform, with its marker):
+#   uv pip compile requirements.txt -c constraints.txt --universal -p 3.12 --no-header --no-annotate
+#
+# Versions, not hashes: a release's constraints.txt is itself covered by the signed latest.json (app/updates.py), so
+# the versions can't be changed on the way. The files of those versions are not hash-checked: `uv tool install`
+# ignores hashes in a constraints file, and pip refuses the app's own wheel as soon as one line has a hash
+# (SECURITY.md, "Updates").
 annotated-doc==0.0.5
 annotated-types==0.8.0
 anyio==4.15.1
 attrs==26.1.0
 bottle==0.13.4
-clr-loader==0.3.1 ; sys_platform == "win32" and python_version >= "3.11"
 certifi==2026.10.18
 cffi==2.1.1
 charset-normalizer==3.5.1
 citeproc-py==0.12.1
 click==8.5.0
 cloudpickle==3.1.2
+clr-loader==0.3.1 ; sys_platform == "win32" and python_version >= "3.11"
 cryptography==50.0.1
 defusedxml==0.7.1
 fastapi==0.162.2
@@ -22,6 +28,7 @@ flexcache==0.3
 flexparser==0.4
 h11==0.16.0
 httpcore2==2.13.1
+httptools==0.9.0
 httpx2==2.13.1
 idna==3.20
 jsonschema==4.26.0
@@ -48,12 +55,15 @@ pyobjc-framework-uniformtypeidentifiers==13.0 ; sys_platform == "darwin"
 pyobjc-framework-webkit==13.0 ; sys_platform == "darwin"
 pypdf==6.17.0
 pypdfium2==5.13.0
+python-dotenv==1.2.4
 python-multipart==0.0.32
 python-pptx==1.0.2
 pythonnet==3.2.1 ; sys_platform == "win32" and python_version >= "3.11"
 pywebview==6.2.1 ; sys_platform == "darwin" or sys_platform == "win32"
+pywin32==312 ; sys_platform == "win32"
 pyyaml==6.0.3
 referencing==0.37.0
+reportlab==5.1.3
 requests==2.34.2
 rpds-py==2026.6.3
 send2trash==2.2.0
@@ -64,5 +74,8 @@ typing-extensions==4.16.0
 typing-inspection==0.4.4
 urllib3==2.8.0
 uvicorn==0.54.0
+uvloop==0.23.0 ; sys_platform != "win32" and sys_platform != "cygwin" and platform_python_implementation != "PyPy"
 watchdog==6.0.0
+watchfiles==1.3.0
+websockets==17.4
 xlsxwriter==3.3.5

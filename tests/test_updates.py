@@ -6,6 +6,7 @@ from pathlib import Path
 
 import pytest
 
+import signing
 from test_api import client  # noqa: F401  (fixture)
 
 
@@ -16,6 +17,9 @@ def upd(monkeypatch, tmp_path):
     monkeypatch.setenv("RB_METADATA", "1")
     monkeypatch.delenv("RB_UPDATE_CHECK", raising=False)
     monkeypatch.delenv("RB_UPDATE_SOURCE", raising=False)
+    monkeypatch.delenv("RB_ALLOW_UNSIGNED_UPDATES", raising=False)
+    signing.accept_test_key(monkeypatch)  # releases here are signed with the tests' own key
+    monkeypatch.setattr(updates, "_keep_this_version", lambda d: None)  # (asks GitHub; tests/test_update_signing.py)
     (tmp_path / "data").mkdir()
     return updates
 
@@ -27,6 +31,7 @@ def _folder(tmp_path, version="9.0.0"):
     (lab / "constraints.txt").write_text("numpy==2.5.3\n", encoding="utf-8")
     (lab / "latest.json").write_text(json.dumps({"version": version, "wheel": f"research_brain-{version}-py3-none-any.whl",
                                                   "notes": "- Better citations"}), encoding="utf-8")
+    signing.sign(lab)
     return lab
 
 
@@ -52,6 +57,7 @@ def test_a_lab_folder_release_is_checked_cached_installed_and_copied_with_its_pi
     # the next check soon after is answered from what's kept
     (lab / "latest.json").write_text(json.dumps({"version": "9.9.9", "wheel": "x.whl"}), encoding="utf-8")
     assert upd.check()["latest"] == "9.0.0" and upd.check(force=True)["latest"] == "9.9.9"
+    assert "doesn't match its signature" in upd.check()["refused"]  # written over since it was signed
     _folder(tmp_path)  # back to 9.0.0
     info = upd.fetch()
     cmd = upd.install_command(info, "uv")
@@ -135,6 +141,14 @@ class _Resp:
     def iter_content(self, n):
         yield self._body
 
+    @property
+    def content(self):
+        return self._body
+
+    @property
+    def text(self):
+        return self._body.decode("utf-8")
+
     def __enter__(self):
         return self
 
@@ -153,7 +167,7 @@ def test_cli_update_check_and_source(upd, tmp_path, capsys):
     assert "git pull" in capsys.readouterr().out
 
 
-def test_github_release_checks_need_no_account_and_are_quiet_offline_or_off(upd, monkeypatch):
+def test_github_release_checks_need_no_account_and_are_quiet_offline_or_off(upd, monkeypatch, tmp_path):
     """With no release reachable and no token the check is quiet; the public GitHub release needs no account and
     names the files of that exact release; RB_UPDATE_CHECK=0 turns checks off."""
     monkeypatch.setattr(upd.requests, "get", lambda *a, **k: _Resp(404))  # no release reachable
@@ -163,13 +177,19 @@ def test_github_release_checks_need_no_account_and_are_quiet_offline_or_off(upd,
 
     asked = []
 
+    rel = tmp_path / "rel"
+    rel.mkdir()
+    (rel / "research_brain-9.1.0-py3-none-any.whl").write_bytes(b"PK")
+    (rel / "latest.json").write_text(json.dumps({"version": "9.1.0", "wheel": "research_brain-9.1.0-py3-none-any.whl", "notes": "- 9.1.0\n- Faster"}))
+    signing.sign(rel)
+
     def get(url, **k):
         asked.append(url)
-        return _Resp(200, {"version": "9.1.0", "wheel": "research_brain-9.1.0-py3-none-any.whl", "notes": "- 9.1.0\n- Faster"})
+        return _Resp(200, body=(rel / url.rsplit("/", 1)[1]).read_bytes())
     monkeypatch.setattr(upd.requests, "get", get)
     monkeypatch.setattr(upd, "_github_token", lambda: pytest.fail("no token needed"))
     info = upd.fetch()
-    assert asked == [upd.LATEST_URL]
+    assert asked == [upd.LATEST_URL, upd.LATEST_URL + ".sig"] and info["signed"] is True
     # files of that exact release, not "latest" (which could move on between the check and the install)
     assert info["wheel"] == "https://github.com/henrykanaskie/research-brain/releases/download/v9.1.0/research_brain-9.1.0-py3-none-any.whl"
     assert info["constraints"].endswith("/v9.1.0/constraints.txt") and info["url"].endswith("/tag/v9.1.0")
@@ -179,10 +199,13 @@ def test_github_release_checks_need_no_account_and_are_quiet_offline_or_off(upd,
 
 
 def test_prepare_downloads_into_the_update_folder(upd, tmp_path, monkeypatch):
+    import hashlib
     bodies = {"w": b"PK\x03\x04wheel", "c": b"numpy==2.5.3\n"}
     monkeypatch.setattr(upd.requests, "get", lambda url, **k: _Resp(200, body=bodies["c" if url.endswith(".txt") else "w"]))
     info = upd.prepare({"version": "9.1.0", "wheel": upd.release_file("9.1.0", "research_brain-9.1.0-py3-none-any.whl"),
-                        "constraints": upd.release_file("9.1.0", "constraints.txt"), "source": "github"})
+                        "constraints": upd.release_file("9.1.0", "constraints.txt"), "source": "github", "signed": True,
+                        "sha256": {"research_brain-9.1.0-py3-none-any.whl": hashlib.sha256(bodies["w"]).hexdigest(),
+                                   "constraints.txt": hashlib.sha256(bodies["c"]).hexdigest()}})
     d = upd.update_dir()
     assert info["wheel"] == str(d / "research_brain-9.1.0-py3-none-any.whl") and info["source"] == str(d)
     assert (d / "constraints.txt").read_text() == "numpy==2.5.3\n"

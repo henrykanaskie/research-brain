@@ -23,6 +23,12 @@ function Fail($Message) {
   exit 1
 }
 
+# The uv this installer gets when there is none: one exact version, and the SHA-256 of its installer script
+# (https://github.com/astral-sh/uv/releases). A script that isn't this one is not run. To move to a newer uv, change
+# both (install.sh has the same pair).
+$UvVersion = "0.13.12"
+$UvInstallerSha256 = "5780b29f89e4b28810b4b00e9f9d62767f069cccd1c5128f7a82675fff30c7cf"
+
 $Here = Split-Path -Parent $MyInvocation.MyCommand.Path
 $Src = $env:RB_SOURCE
 if (-not $Src) {
@@ -37,6 +43,18 @@ if ((Test-Path $Src -PathType Container) -and (Test-Path (Join-Path $Src "latest
   $Latest = Get-Content (Join-Path $UpdateSource "latest.json") -Raw | ConvertFrom-Json
   $Wheel = Join-Path $UpdateSource $Latest.wheel
   if (-not (Test-Path $Wheel)) { Write-Error "latest.json in $UpdateSource names $($Latest.wheel), which isn't there"; exit 2 }
+  # latest.json gives the SHA-256 of the files of its release: one that is not the file it was written for (a damaged
+  # or mixed-up download) is not installed. (Who signed latest.json is checked by the app, on every update: this script
+  # is the start of the chain, and comes from the same place as the files beside it.)
+  if ($Latest.sha256) {
+    foreach ($Name in @([string]$Latest.wheel, "constraints.txt")) {
+      $Want = $Latest.sha256.PSObject.Properties[$Name]
+      $File = Join-Path $UpdateSource $Name
+      if ($Want -and (Test-Path -LiteralPath $File) -and ((Get-FileHash -Algorithm SHA256 -LiteralPath $File).Hash -ne [string]$Want.Value)) {
+        Fail "$Name in $UpdateSource is not the file its latest.json describes (the SHA-256 differs): it is damaged or was changed. Nothing was installed. Download the release again."
+      }
+    }
+  }
   $Src = $Wheel
   if (Test-Path (Join-Path $UpdateSource "constraints.txt")) { $Here = $UpdateSource }
 }
@@ -107,9 +125,17 @@ function Add-UserPath($dir) {
 
 # uv brings its own Python, so nobody has to install one first. Get it if it's missing (RB_NO_UV=1 skips).
 if (-not (Get-Command uv -ErrorAction SilentlyContinue) -and $env:RB_NO_UV -ne "1") {
-  Write-Host "-> Installing uv (Astral's Python installer)"
+  Write-Host "-> Installing uv $UvVersion (Astral's Python installer)"
   try {
-    Native { powershell -ExecutionPolicy ByPass -NoProfile -Command "irm https://astral.sh/uv/install.ps1 | iex" 2>&1 | Out-Null }
+    $UvPs1 = Join-Path ([System.IO.Path]::GetTempPath()) ("rb-uv-" + [System.Guid]::NewGuid().ToString("N").Substring(0, 8) + ".ps1")
+    [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+    Invoke-WebRequest -UseBasicParsing -Uri "https://github.com/astral-sh/uv/releases/download/$UvVersion/uv-installer.ps1" -OutFile $UvPs1
+    if ((Get-FileHash -Algorithm SHA256 -LiteralPath $UvPs1).Hash -ne $UvInstallerSha256) {
+      Write-Host "  The uv installer that came down is not the one this installer expects (its SHA-256 differs), so it was not run."
+    } else {
+      Native { powershell -ExecutionPolicy ByPass -NoProfile -File $UvPs1 2>&1 | Out-Null }
+    }
+    Remove-Item -LiteralPath $UvPs1 -Force -ErrorAction SilentlyContinue
     $UvBin = Join-Path $env:USERPROFILE ".local\bin"
     if (($env:Path -split ";") -notcontains $UvBin) { $env:Path = "$env:Path;$UvBin" }
   } catch { }

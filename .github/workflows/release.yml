@@ -5,6 +5,10 @@ name: release
 # The full test suite runs first on Linux, Windows and macOS. The release gets the wheel, the install
 # scripts, constraints.txt, the browser extension as a zip and latest.json, the file `research-brain
 # update` reads. Copy the assets into the lab's update folder to roll it out (see docs/releasing.md).
+#
+# latest.json holds the SHA-256 of every file of the release and is signed (latest.json.sig) with the Ed25519 key
+# in the repository secret UPDATE_SIGNING_KEY; the app installs an update only when that signature is by a key it
+# ships (app/update_keys.py) and each file has its hash. Without the secret nothing is published.
 
 on:
   push:
@@ -59,13 +63,22 @@ jobs:
                     open("dist/latest.json", "w", encoding="utf-8"), indent=1)
           PY
           cp install.sh install.ps1 constraints.txt Install-research-brain.command Install-research-brain.cmd dist/
+      - name: Hash and sign latest.json
+        env:
+          UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
+          UPDATE_SIGNING_KEY_OLD: ${{ secrets.UPDATE_SIGNING_KEY_OLD }}
+        run: |
+          /tmp/smoke/bin/python scripts/sign_release.py dist
+          /tmp/smoke/bin/python scripts/sign_release.py --verify dist
+      - name: The installer zip
+        run: |
           # One zip with everything, for labs that share through OneDrive/Google Drive in the browser: downloading
           # files one by one (or a folder, which the web turns into its own zip) loses the Mac installer's
           # executable bit; this zip keeps it.
           PKG="pkg/research-brain-$VERSION"
           mkdir -p "$PKG"
           cp dist/install.sh dist/install.ps1 dist/constraints.txt dist/Install-research-brain.command \
-             dist/Install-research-brain.cmd dist/latest.json dist/*.whl "dist/research-brain-extension-$VERSION.zip" \
+             dist/Install-research-brain.cmd dist/latest.json dist/latest.json.sig dist/*.whl "dist/research-brain-extension-$VERSION.zip" \
              README.md "packaging/READ ME FIRST.txt" "$PKG/"
           chmod 755 "$PKG/Install-research-brain.command" "$PKG/install.sh"
           (cd pkg && zip -qrX "../dist/research-brain-installer-$VERSION.zip" "research-brain-$VERSION")

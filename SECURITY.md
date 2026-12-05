@@ -26,6 +26,7 @@ This page explains what we defend against, how, and what is still up to you.
 | Rendered content (XSS) | A note or Claude's answer contains `[x](javascript:…)` or `<img onerror=…>` | Markdown renderer escapes HTML and checks link schemes; Content-Security-Policy |
 | A malicious browser extension or web page talking to ours | Another extension, or a page, messages the research_brain extension | No `externally_connectable`; sender checks; the server accepts only our extension's id |
 | Supply chain | A compromised new release of a Python package | Pinned, tested versions (`constraints.txt`); vendored front-end code; no CDNs |
+| A swapped update | Someone who controls the network, a mirror, the shared update folder or the release's files puts another program where the update should be | Every release's `latest.json` is signed (Ed25519); the app installs only what a key it ships has signed, and only files with the SHA-256 that signed file gives them |
 
 ## The local server (app/security.py)
 
@@ -442,8 +443,58 @@ private items. Anyone who can run programs as you can read the vault (see below)
   (no shell), so nothing in the release metadata can add a command.
 - **Who can start it.** `POST /api/update/install` needs a JSON body, so only the app's own pages (or a program
   on this computer) can ask; a paired phone can't.
-- **Not checked: signatures.** Releases are not signed. Whoever controls the GitHub repository (or your own update
-  folder) controls what is installed, as with most software installed with pip, pipx or uv.
+- **Signed releases.** The release workflow writes the SHA-256 of every file of the release into `latest.json` and
+  signs that file's bytes with an Ed25519 key (`latest.json.sig`, beside it). The private key is a secret of the
+  GitHub repository that only the release workflow reads, and the owner's copy; it is in no file of the repository.
+  The public keys the app accepts are in `app/update_keys.py`, inside the app: no setting, environment variable or
+  file in the data folder adds one. Before anything is installed, from the Update button and from
+  `research-brain update` alike, the app
+  1. checks that `latest.json` is signed by one of those keys (`app/ed25519.py`: Ed25519 as in RFC 8032, in plain
+     Python, tested against the RFC's vectors and against the `cryptography` package), then
+  2. copies or downloads the wheel and `constraints.txt` into the data folder's `update/` and checks each against
+     its SHA-256 from the signed file, and installs from those checked copies.
+
+  A `latest.json` changed after it was signed, a wheel or `constraints.txt` that is not the file that was signed, a
+  missing signature, or a signature by a key this version doesn't ship: the update stops, the message says which,
+  `update/` is left without the file, and the installed version is untouched. This holds for GitHub, for an https
+  address and for a folder: the lab folder roll-out keeps working because `latest.json.sig` is copied along with
+  the other files (it is in the installer zip).
+- **Unsigned sources are refused.** A folder or address whose release nobody signed (files you built yourself, or
+  a release up to 2.8.9) is not installed. The override is off by default and is yours to turn on:
+  `RB_ALLOW_UNSIGNED_UPDATES=1` for one run, or `research-brain update --allow-unsigned on`
+  (`"allow_unsigned_updates": true` in settings.json; `off` turns it back). It allows a release with no signature,
+  or one signed by a key the app doesn't know. It never allows a `latest.json` that names a key the app ships but
+  doesn't match the signature, or a file that doesn't match a hash `latest.json` lists. With it on, whoever can
+  write to your update source decides what is installed, as before signing.
+- **Going back.** When a new version doesn't start, the previous one is put back. Its wheel is taken from
+  `update/` when it is there: the app keeps the wheel it was last updated from, and before an update from GitHub
+  fetches this version's wheel from its own signed release and checks it. When neither is there (a first update
+  from a folder or address of your own, no internet at that moment, or a version from before signing) it is
+  installed from that version's GitHub release over https, unchecked.
+- **A specific version** (`research-brain update --to X.Y.Z`) is installed from that release's own signed
+  `latest.json`; a version that has none is refused unless the override is on.
+- **What the signature does not cover.**
+  - *The first install.* `install.sh` and `install.ps1` come from the same zip or release as the wheel, so whoever
+    could change the wheel there could change the installer too. They check the wheel and `constraints.txt` against
+    the hashes in `latest.json` (a damaged or mixed-up download is not installed), not the signature. Get the
+    installer from the project's GitHub releases page, or from someone you trust.
+  - *The other packages.* The packages research brain needs come from PyPI at the exact versions in
+    `constraints.txt`, which is one of the signed, hash-checked files, so the versions can't be changed on the
+    way. The files of those versions are not hash-checked: `uv tool install`, which installs the app, ignores
+    hashes in a constraints file, and pip refuses the app's own wheel as soon as one line has a hash (both tried,
+    2026-12). PyPI doesn't let a published file be replaced, so this leaves PyPI itself, or a mirror you
+    configured, serving a different file for a pinned version.
+  - *uv.* The installers get one exact uv (`UV_VERSION` in `install.sh`, `$UvVersion` in `install.ps1`) from its
+    GitHub release and run its installer script only when it has the SHA-256 written in the installer. On macOS
+    and Linux that script checks the SHA-256 of the uv it downloads; the Windows one does not.
+  - *An old app.* Versions up to 2.8.9 check nothing; they update to a signed release like to any other, and
+    check from then on.
+  - *Someone who has the signing key, or can change the release workflow.* They can sign. Changing the key:
+    docs/releasing.md, "The update signing key".
+- **The voice's packages** (Settings, voice and dictation) are four exact versions; what those need in turn differs
+  by computer, so it is pinned in time: nothing published after the date in `app/voice.py` (`NOT_NEWER`) is
+  installed (uv's `--exclude-newer`; pip's `--uploaded-prior-to` from pip 26). The voice and Whisper models
+  themselves are checked against SHA-256 values in the app.
 
 ## What goes over the network
 
@@ -508,7 +559,7 @@ older switch: it turns the paper lookups off, not the rest.
 ## Dependencies
 
 `requirements.txt` gives the ranges; `constraints.txt` pins the exact, tested version of every runtime
-package, and `run.sh` installs with it (falling back to the ranges only if a pin has no build for your
+package on every platform (versions, not file hashes: see [Updates](#updates-appupdatespy-appupdate_runpy)), and `run.sh` installs with it (falling back to the ranges only if a pin has no build for your
 Python or OS). All front-end code (KaTeX, marked, force-graph, PDF.js, fonts) is vendored in
 `static/vendor/` at fixed versions. The `mcp` SDK is only used with `RB_AGENT_MCP_SDK=1`. Citation formatting uses
 `citeproc-py` (with `lxml`) and `defusedxml`; the CSL styles and the en-US locale are vendored in `app/csl/`
@@ -557,6 +608,10 @@ found, how to reproduce it and which version you run (`research-brain --version`
 
 ## Tests
 
+`tests/test_update_signing.py` covers signed updates: Ed25519 against the RFC 8032 vectors and the `cryptography`
+package, a changed `latest.json`, wheel or `constraints.txt`, a missing signature, an unknown key, an unsigned folder
+and the override, key replacement, the Update button and `research-brain update`, the release workflow's own signing
+step run with a throwaway key and accepted by the app's code, and that the app ships no key but its own.
 `tests/test_security_hardening.py` covers the 2026-12 review: paired devices kept from files and programs on the
 computer, the data folder's permissions, https-only update downloads, exact version strings and prompts that can't
 become CLI options.

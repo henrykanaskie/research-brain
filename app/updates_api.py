@@ -37,6 +37,8 @@ def _system() -> str:
 def api_update(force: bool = False, opened: bool = False):
     out = updates.check(force=force, opened=opened)
     ok, why = updates.can_install()
+    if ok and out.get("refused"):  # not signed by the project, or changed since: said where Update now would be
+        ok, why = False, out["refused"]
     return {**out, "current": __version__, "system": _system(), "can_install": ok, "reason": why,
             "installing": updates.in_progress(), "result": updates.last_result(), "shown_result": updates.shown_result()}
 
@@ -65,6 +67,8 @@ def api_update_install(body: dict):
         raise HTTPException(502, "Couldn't reach the update. Check the internet connection and try again.")
     if not updates.newer(info["version"]):
         raise HTTPException(409, f"You're up to date ({__version__}).")
+    if updates.refusal(info):
+        raise HTTPException(502, updates.refusal(info))
     pids = [os.getpid()]
     if os.environ.get("RB_RESTART_FILE"):  # run by `research-brain serve`, which must stop too
         pids.append(os.getppid())

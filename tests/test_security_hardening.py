@@ -148,7 +148,7 @@ def test_prepare_refuses_an_http_wheel(tmp_path, monkeypatch):
     monkeypatch.setattr(updates.requests, "get", lambda url, **k: _Resp(url))
     with pytest.raises(updates.UpdateError, match="insecure"):
         updates.prepare({"version": "9.0.0", "wheel": "http://evil.example/research_brain-9.0.0-py3-none-any.whl",
-                         "source": "github"})
+                         "source": "github", "signed": True})  # (even a signed latest.json can't name an http address)
 
 
 def test_version_strings_are_exactly_versions():

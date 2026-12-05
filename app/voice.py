@@ -42,6 +42,11 @@ FILES = {  # name: (sha256, size in bytes)
 PACKAGES = ["kokoro-onnx==0.6.1", "soundfile==0.14.0"]
 # hearing you (Voice mode): Whisper, an open speech-recognition model, run on this computer
 HEAR_PACKAGES = ["faster-whisper==1.1.1", "requests==2.32.3"]
+# What those packages need in turn (onnxruntime, numpy, ctranslate2, tokenizers and some thirty more) differs by
+# computer: no one list of versions installs on every Mac, Windows PC and Python (tried: onnxruntime alone needs three).
+# So they are pinned in time: nothing published after this moment is installed, on any computer, which keeps out a
+# release nobody here has run, the same as a version pin does. Move it forward after setting the voice up afresh.
+NOT_NEWER = "2026-11-27T00:00:00Z"
 WHISPER_MODEL = "base.en"  # about 140 MB; transcribes a few seconds of speech in under half a second
 DICTATE_MODEL = "small.en"  # about 480 MB; a few times slower than base.en on a CPU, clearly more accurate
 DICTATE_SIZE_MB = 600       # its download plus the environment, when the voice isn't set up
@@ -220,9 +225,20 @@ def _pip(packages, step, label: str, progress: float) -> None:
     step(label, progress)
     from . import netgate
     netgate.check(label)  # Offline is on: nothing is downloaded
-    cmd = ([_uv(), "pip", "install", "-q", "--python", str(_python()), *packages] if Path(_uv()).exists()
-           else [str(_python()), "-m", "pip", "install", "-q", *packages])
-    subprocess.run(cmd, check=True, capture_output=True, timeout=1200)
+    subprocess.run(_pip_command(packages), check=True, capture_output=True, timeout=1200)
+
+
+def _pip_command(packages) -> list[str]:
+    """Install packages into the voice's environment, with nothing published after NOT_NEWER: uv's --exclude-newer, or
+    pip's --uploaded-prior-to where this pip has it (pip 26 and later; an older pip installs the newest, as before)."""
+    if Path(_uv()).exists():
+        return [_uv(), "pip", "install", "-q", "--python", str(_python()), "--exclude-newer", NOT_NEWER, *packages]
+    pip = [str(_python()), "-m", "pip", "install", "-q"]
+    try:
+        said = subprocess.run([*pip, "--help"], capture_output=True, text=True, errors="replace", timeout=60).stdout
+    except (OSError, subprocess.SubprocessError):
+        said = ""
+    return [*pip, *(["--uploaded-prior-to", NOT_NEWER] if "--uploaded-prior-to" in said else []), *packages]
 
 
 def _fetch_whisper(model: str) -> None:
@@ -266,12 +282,9 @@ def _install() -> None:
         # hearing (an older setup could only speak): Whisper's software, added to the same environment
         if not (d / ".ok-hear").exists():
             _step("Installing the listening software", 0.08)
-            uv = shutil.which("uv") or str(Path.home() / ".local/bin/uv")
-            cmd = ([uv, "pip", "install", "-q", "--python", str(_python()), *HEAR_PACKAGES] if Path(uv).exists()
-                   else [str(_python()), "-m", "pip", "install", "-q", *HEAR_PACKAGES])
             from . import netgate
             netgate.check("the listening software")
-            subprocess.run(cmd, check=True, capture_output=True, timeout=1200)
+            subprocess.run(_pip_command(HEAR_PACKAGES), check=True, capture_output=True, timeout=1200)
             (d / ".ok-whisper").write_text(time.strftime("%Y-%m-%d"), encoding="utf-8")
         total = sum(s for _, s in FILES.values())
         done = 0

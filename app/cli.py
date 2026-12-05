@@ -263,14 +263,23 @@ def cmd_update(a) -> int:
             return 2
         print(f"Update source: {v or 'the GitHub repository (needs a GitHub token or the gh command)'}")
         return 0
+    if a.allow_unsigned is not None:
+        updates.set_allow_unsigned(a.allow_unsigned == "on")
+        print("Unsigned updates: " + ("allowed. Only releases from a folder or address you run yourself should need this."
+                                      if a.allow_unsigned == "on" else "refused (the default)."))
+        return 0
     info = updates.fetch() if not a.to else None
     if a.to:
-        info = {"version": a.to.lstrip("v"), "tag": "v" + a.to.lstrip("v"), "wheel": ""}
-        base = updates.fetch()  # a folder source may hold that version's wheel
-        if base and base.get("source") and Path(base["source"]).is_dir():
-            w = next(Path(base["source"]).glob(f"research_brain-{info['version']}-*.whl"), None)
-            if w:
-                info.update(wheel=str(w), source=base["source"])
+        info = updates.fetch_version(a.to)  # that version's own signed latest.json
+        if not info:
+            # none: a release from before updates were signed, installed only when unsigned updates are allowed
+            info = {"version": a.to.lstrip("v"), "tag": "v" + a.to.lstrip("v"), "wheel": "", "signed": False,
+                    "unsigned": f"Version {a.to.lstrip('v')} has no signed latest.json (releases up to 2.8.9 weren't signed)."}
+            base = updates.fetch()  # a folder source may hold that version's wheel
+            if base and base.get("source") and Path(base["source"]).is_dir():
+                w = next(Path(base["source"]).glob(f"research_brain-{info['version']}-*.whl"), None)
+                if w:
+                    info.update(wheel=str(w), source=base["source"])
     if not info:
         src = updates.source()
         print("Couldn't find a release. " + (f"Nothing readable at {src}." if src else
@@ -287,6 +296,17 @@ def cmd_update(a) -> int:
     if how == "checkout":
         print("This is a source checkout: update it with `git pull` (then restart the app).")
         return 0
+    # the signature of latest.json, then the hash of each file, before anything is installed (app/updates.py)
+    why = updates.refusal(info)
+    if why:
+        print(f"Not installed: {why}", file=sys.stderr)
+        return 1
+    if info.get("wheel"):
+        try:
+            info = updates.prepare(info, keep_previous=False)
+        except updates.UpdateError as e:
+            print(f"Not installed: {e}", file=sys.stderr)
+            return 1
     cmd = updates.install_command(info, how)
     if cmd is None or not shutil.which(cmd[0]) and cmd[0] != sys.executable:
         print(f"Couldn't find {cmd[0] if cmd else 'an installer'}. Reinstall with install.sh / install.ps1.", file=sys.stderr)
@@ -373,6 +393,9 @@ def build_parser() -> argparse.ArgumentParser:
     u.add_argument("--source", metavar="FOLDER_OR_URL",
                    help="where releases are published: a shared folder holding latest.json, or its https URL "
                         "(\"\" goes back to GitHub)")
+    u.add_argument("--allow-unsigned", choices=["on", "off"], default=None,
+                   help="on: also install releases that aren't signed by the project (a folder or address you run "
+                        "yourself); off, the default: refuse them. RB_ALLOW_UNSIGNED_UPDATES=1 does the same for one run")
     u.set_defaults(fn=cmd_update)
 
     m = sub.add_parser("move-legacy-vault", help="move an old ./vault into the data folder")

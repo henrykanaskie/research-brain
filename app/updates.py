@@ -3,7 +3,13 @@
 Releases are published by `.github/workflows/release.yml` when a vX.Y.Z tag is pushed: a wheel, the
 install scripts, constraints.txt, the browser extension as a zip, and `latest.json`:
 
-    {"version": "0.7.0", "wheel": "research_brain-0.7.0-py3-none-any.whl", "notes": "...", "published": "..."}
+    {"version": "0.7.0", "wheel": "research_brain-0.7.0-py3-none-any.whl", "notes": "...", "published": "...",
+     "sha256": {"research_brain-0.7.0-py3-none-any.whl": "...", "constraints.txt": "...", ...}}
+
+and `latest.json.sig`, the Ed25519 signature of latest.json's bytes (scripts/sign_release.py; the key is a secret of
+the repository). Nothing is installed unless that signature is by a key in app/update_keys.py and the wheel and
+constraints.txt have the SHA-256 latest.json gives them: signed_info, refusal, check_hash, prepare below. A source
+nobody signed (a folder of files you built) is refused unless allow_unsigned() was turned on. SECURITY.md, "Updates".
 
 The app looks for that file in its *update source*, in this order:
 
@@ -33,6 +39,7 @@ instead of starting the old, half-replaced copy. The next start reads how it wen
 from __future__ import annotations
 
 import datetime as dt
+import hashlib
 import json
 import os
 import re
@@ -95,11 +102,126 @@ def _cache_path() -> Path:
     return paths.user_data_dir() / "update-check.json"
 
 
+# ---------------------------------------------------------------- is it ours? (signature and hashes)
+SIG_SUFFIX = ".sig"  # latest.json.sig, beside latest.json: scripts/sign_release.py writes both
+ALLOW_UNSIGNED = ("To install it anyway, set RB_ALLOW_UNSIGNED_UPDATES=1 or run "
+                  "`research-brain update --allow-unsigned on`: only for a folder or address you run yourself.")
+
+
+def allow_unsigned() -> bool:
+    """The override, off unless someone turned it on: a release with no signature this version accepts may be
+    installed. RB_ALLOW_UNSIGNED_UPDATES=1, or "allow_unsigned_updates": true in settings.json. It never allows
+    a latest.json that was changed after it was signed, or a file that doesn't match its signed hash."""
+    env = os.environ.get("RB_ALLOW_UNSIGNED_UPDATES", "").strip()
+    if env:
+        return env == "1"
+    return paths.load_settings().get("allow_unsigned_updates") is True
+
+
+def set_allow_unsigned(on: bool) -> None:
+    paths.save_settings({"allow_unsigned_updates": True if on else None})
+
+
+def accepted_keys() -> tuple[bytes, ...]:
+    from .update_keys import KEYS
+    out = []
+    for k in KEYS:
+        try:
+            b = bytes.fromhex(k)
+        except (TypeError, ValueError):
+            continue
+        if len(b) == 32:
+            out.append(b)
+    return tuple(out)
+
+
+def read_signature(path: Path) -> str | None:
+    """The text of a signature file, None when there is none."""
+    try:
+        return Path(path).read_text(encoding="ascii", errors="replace")
+    except (FileNotFoundError, NotADirectoryError, IsADirectoryError):
+        return None
+
+
+def signed_info(raw: bytes, sig: str | None) -> dict:
+    """latest.json's bytes as a dict, with whether they are signed by a key this version accepts:
+
+        "signed": True       a line of sig is a valid signature of exactly these bytes by one of accepted_keys()
+        "signed": False      and "unsigned": why. "tampered": True when it names a key this version accepts but
+                             the signature is not of these bytes (never installed, whatever allow_unsigned() says)
+
+    sig: the text of latest.json.sig (lines of "<public key hex> <signature hex>"), or None when there is none.
+    Raises ValueError when raw isn't a JSON object."""
+    info = json.loads(raw.decode("utf-8"))
+    if not isinstance(info, dict):
+        raise ValueError("latest.json isn't an object")
+    for k in ("signed", "unsigned", "tampered"):  # ours to say, not the file's
+        info.pop(k, None)
+    if not isinstance(info.get("sha256"), dict):
+        info.pop("sha256", None)
+    info["signed"] = False
+    if not (sig or "").strip():
+        info["unsigned"] = "This release isn't signed (there is no latest.json.sig beside its latest.json)."
+        return info
+    from . import ed25519
+    keys = accepted_keys()
+    known = False
+    for line in sig.splitlines()[:16]:
+        parts = line.split()
+        try:
+            pub, signature = bytes.fromhex(parts[0]), bytes.fromhex(parts[1])
+        except (IndexError, ValueError):
+            continue
+        if len(parts) != 2 or pub not in keys:
+            continue
+        known = True
+        if ed25519.verify(pub, raw, signature):
+            info["signed"] = True
+            return info
+    if known:
+        info.update(tampered=True, unsigned="This release's latest.json doesn't match its signature: it was changed after it "
+                                            "was signed, or is damaged. Nothing was installed.")
+    else:
+        info["unsigned"] = ("This release is signed with a key this version of research brain doesn't accept, so it can't "
+                            "tell it was published by the project.")
+    return info
+
+
+def refusal(info: dict) -> str:
+    """"" when this release may be installed, else why not, in words for the person."""
+    if info.get("signed") is True:
+        return ""
+    why = info.get("unsigned") or "This release isn't signed."
+    if info.get("tampered"):
+        return why
+    return "" if allow_unsigned() else f"{why} {ALLOW_UNSIGNED}"
+
+
+def sha256_of(path: Path) -> str:
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def check_hash(path: Path, info: dict, name: str) -> None:
+    """path must be the file latest.json calls name: the same SHA-256. Raises UpdateError when it isn't, or when a
+    signed latest.json doesn't list it. An unsigned release that was allowed is checked when it lists the file."""
+    want = (info.get("sha256") or {}).get(name)
+    if not isinstance(want, str) or not re.fullmatch(r"[0-9a-fA-F]{64}", want):
+        if info.get("signed") is True:
+            raise UpdateError(f"The signed latest.json has no hash for {name}, so it can't be checked. Nothing was installed.")
+        return
+    if sha256_of(path) != want.lower():
+        raise UpdateError(f"{name} doesn't match the hash in latest.json: it is damaged or was changed. Nothing was installed.")
+
+
 def _from_folder(folder: Path) -> dict | None:
     lj = folder / "latest.json" if folder.is_dir() else folder
     if not lj.is_file():
         return None
-    info = json.loads(lj.read_text(encoding="utf-8"))
+    info = signed_info(lj.read_bytes(), read_signature(lj.with_name(lj.name + SIG_SUFFIX)))
     wheel = info.get("wheel") or ""
     if wheel and not re.match(r"^[a-z]+://", wheel):
         info["wheel"] = str((lj.parent / wheel).resolve())
@@ -127,18 +249,29 @@ def release_file(version: str, name: str) -> str:
     return f"https://github.com/{REPO}/releases/download/v{version}/{name}"
 
 
-def _from_github() -> dict | None:
-    r = requests.get(LATEST_URL, timeout=6)  # follows GitHub's redirect to the file itself
-    if r.status_code == 200:
-        info = r.json()
+def _get_signed(url: str) -> dict | None:
+    """The latest.json at url with its latest.json.sig, as signed_info(). None when it isn't there."""
+    r = requests.get(url, timeout=6)  # follows GitHub's redirect to the file itself
+    if r.status_code != 200:
+        return None
+    s = requests.get(url + SIG_SUFFIX, timeout=6)
+    return signed_info(r.content, s.text if s.status_code == 200 else None)
+
+
+def _from_github(version: str = "") -> dict | None:
+    """The newest release's latest.json, or (version) the one of that release."""
+    info = _get_signed(release_file(version, "latest.json") if version else LATEST_URL)
+    if info is not None:
         v = str(info.get("version") or "")
+        if version and v != version:
+            return None
         if parse(v):
             if info.get("wheel") and "://" not in info["wheel"]:
                 info["wheel"] = release_file(v, info["wheel"])
             info.update(constraints=release_file(v, "constraints.txt"), source="github",
                         url=f"https://github.com/{REPO}/releases/tag/v{v}")
             return info
-    return _from_github_api()
+    return None if version else _from_github_api()
 
 
 def _from_github_api() -> dict | None:
@@ -154,7 +287,8 @@ def _from_github_api() -> dict | None:
     return {"version": (rel.get("tag_name") or "").lstrip("v"), "notes": rel.get("body") or "",
             "published": rel.get("published_at") or "", "url": rel.get("html_url") or "",
             # the API's asset URL needs the token, so the installer uses the tag instead
-            "wheel": "", "tag": rel.get("tag_name") or "", "has_wheel": bool(wheel), "source": "github"}
+            "wheel": "", "tag": rel.get("tag_name") or "", "has_wheel": bool(wheel), "source": "github",
+            "signed": False, "unsigned": "This release's signed latest.json couldn't be read, so it can't be checked."}
 
 
 def fetch() -> dict | None:
@@ -166,10 +300,9 @@ def fetch() -> dict | None:
             if not netgate.allowed():  # Offline is on
                 return None
         if src.startswith("https://"):
-            r = requests.get(src, timeout=6)
-            if r.status_code != 200:
+            info = _get_signed(src)
+            if info is None:
                 return None
-            info = r.json()
             base = src.rsplit("/", 1)[0]
             if info.get("wheel") and "://" not in info["wheel"]:
                 info["wheel"] = f"{base}/{info['wheel']}"
@@ -179,6 +312,26 @@ def fetch() -> dict | None:
         if src:
             return _from_folder(Path(src).expanduser())
         return _from_github()
+    except (OSError, ValueError, AttributeError, requests.RequestException):
+        return None
+
+
+def fetch_version(version: str) -> dict | None:
+    """The signed latest.json of one version (`research-brain update --to`, and the wheel kept to go back to): the
+    update source's when that is the version it holds, else the GitHub release's. None when there is none: releases
+    up to 2.8.9 weren't signed. Raises nothing."""
+    version = (version or "").lstrip("v")
+    if not parse(version):
+        return None
+    try:
+        if source():
+            info = fetch()
+            if info and str(info.get("version")) == version:
+                return info
+        from . import netgate
+        if not netgate.allowed():
+            return None
+        return _from_github(version)
     except (OSError, ValueError, AttributeError, requests.RequestException):
         return None
 
@@ -259,6 +412,8 @@ def _merge(out: dict, kept: dict) -> dict:
     if info and parse(str(info.get("version", ""))):
         out.update(latest=info["version"], newer=newer(info["version"]), notes=(info.get("notes") or "")[:2000],
                    url=info.get("url") or "", published=info.get("published") or "")
+        if out["newer"] and refusal(info):  # shown instead of Update now (app/updates_api.py); nothing is installed
+            out["refused"] = refusal(info)
     return out
 
 
@@ -541,10 +696,17 @@ def _download(url: str, dest: Path) -> None:
         raise UpdateError("Couldn't download the update. Check the internet connection and try again.") from e
 
 
-def prepare(info: dict) -> dict:
+def prepare(info: dict, keep_previous: bool = True) -> dict:
     """Put the release's wheel (and constraints.txt) in update/, so the install itself needs no network for
     research brain's own files and a bad download is found while the app is still running. Returns info
-    pointing at those local files."""
+    pointing at those local files.
+
+    Nothing gets there unchecked: info must be signed (signed_info, from fetch) unless the override is on, and the
+    wheel and constraints.txt must have the SHA-256 the signed latest.json gives them. Otherwise UpdateError says
+    why, update/ holds neither file, and the installed version is as it was."""
+    why = refusal(info)
+    if why:
+        raise UpdateError(why)
     d = update_dir()
     d.mkdir(parents=True, exist_ok=True)
     wheel = info.get("wheel") or ""
@@ -566,6 +728,11 @@ def prepare(info: dict) -> dict:
     if magic != b"PK":  # closed first: Windows can't delete an open file
         local.unlink(missing_ok=True)
         raise UpdateError("The downloaded update is damaged. Try again later.")
+    try:
+        check_hash(local, info, name)
+    except UpdateError:
+        local.unlink(missing_ok=True)
+        raise
     cons = d / "constraints.txt"
     cons.unlink(missing_ok=True)
     src = info.get("constraints") or ""
@@ -577,7 +744,34 @@ def prepare(info: dict) -> dict:
             shutil.copyfile(Path(folder) / "constraints.txt", cons)
     except UpdateError:
         cons.unlink(missing_ok=True)  # the install still works without the pins
+    if cons.is_file():
+        try:
+            check_hash(cons, info, "constraints.txt")  # it decides which versions of everything else get installed
+        except UpdateError:
+            cons.unlink(missing_ok=True)
+            local.unlink(missing_ok=True)
+            raise
+    if keep_previous:
+        _keep_this_version(d)
     return {**info, "wheel": str(local), "source": str(d)}
+
+
+def _keep_this_version(d: Path) -> None:
+    """The wheel of the version running now, checked against its own signed latest.json and kept in update/: if the
+    new version doesn't run, this one is put back from that file (previous_command) and not from a download nobody
+    checked. Tried once, quietly: without it the old way stands (the release's wheel over https). Only when updates
+    come from GitHub: a folder or address of your own is not made to wait for GitHub, which it may not reach."""
+    name = f"research_brain-{__version__}-py3-none-any.whl"
+    if (d / name).is_file() or source() or not enabled():
+        return
+    try:
+        info = fetch_version(__version__)
+        if not info or info.get("signed") is not True or "://" not in (info.get("wheel") or "") or name not in (info.get("sha256") or {}):
+            return
+        _download(info["wheel"], d / name)
+        check_hash(d / name, info, name)
+    except (UpdateError, OSError, ValueError):
+        (d / name).unlink(missing_ok=True)
 
 
 def relaunch_command(port: int) -> list[str]:

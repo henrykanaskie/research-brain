@@ -149,3 +149,24 @@ def test_the_worker_starts_without_the_voice_installed(tmp_path):
     lines = [json.loads(x) for x in p.stdout.splitlines()]
     assert lines[0] == {"ready": True}
     assert lines[1]["id"] == "1" and lines[1]["ok"] is False  # no model here: an error answer, not a crash
+
+
+def test_what_the_voice_packages_need_is_pinned_in_time(monkeypatch, tmp_path):
+    """The four packages are exact versions, and what they bring along is nothing published after NOT_NEWER: with uv,
+    and with a pip that can; an older pip installs as before."""
+    import re
+    import types
+    from app import voice
+    assert all(re.fullmatch(r"[a-z-]+==[\d.]+", p) for p in voice.PACKAGES + voice.HEAR_PACKAGES)
+    assert re.fullmatch(r"20\d\d-\d\d-\d\dT00:00:00Z", voice.NOT_NEWER)
+    monkeypatch.setattr(voice, "_python", lambda: tmp_path / "env" / "python")
+    uv = tmp_path / "uv"
+    uv.write_text("")
+    monkeypatch.setattr(voice, "_uv", lambda: str(uv))
+    cmd = voice._pip_command(voice.PACKAGES)
+    assert cmd[:3] == [str(uv), "pip", "install"] and cmd[cmd.index("--exclude-newer") + 1] == voice.NOT_NEWER and cmd[-2:] == voice.PACKAGES
+    monkeypatch.setattr(voice, "_uv", lambda: str(tmp_path / "no-uv"))
+    for helptext, pinned in (("  --uploaded-prior-to <datetime>", True), ("  --pre", False)):
+        monkeypatch.setattr(voice.subprocess, "run", lambda *a, h=helptext, **k: types.SimpleNamespace(stdout=h))
+        cmd = voice._pip_command(voice.HEAR_PACKAGES)
+        assert cmd[1:4] == ["-m", "pip", "install"] and ("--uploaded-prior-to" in cmd) is pinned and cmd[-2:] == voice.HEAR_PACKAGES

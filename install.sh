@@ -15,6 +15,18 @@
 # Options (environment): RB_EMBEDDINGS=1 also installs sentence-transformers (better similarity, ~500 MB).
 set -euo pipefail
 
+# The uv this installer gets when there is none: one exact version, and the SHA-256 of its installer script
+# (https://github.com/astral-sh/uv/releases), which in turn checks the SHA-256 of the uv it downloads. A script
+# that isn't this one is not run. To move to a newer uv, change both (install.ps1 has the same pair).
+UV_VERSION="0.13.12"
+UV_INSTALLER_SHA256="7652f135d4710dcc40f4b243598d94a72b4f13bad3115ce560d66240fb6681a5"
+
+sha256_of() {  # the SHA-256 of a file, or nothing when this computer has no tool for it
+  if command -v shasum >/dev/null 2>&1; then shasum -a 256 "$1" | cut -d' ' -f1
+  elif command -v sha256sum >/dev/null 2>&1; then sha256sum "$1" | cut -d' ' -f1
+  fi
+}
+
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")" 2>/dev/null && pwd || pwd)"
 SRC="${RB_SOURCE:-}"
 if [ -z "$SRC" ]; then
@@ -28,6 +40,18 @@ if [ -d "$SRC" ] && [ -f "$SRC/latest.json" ]; then
   UPDATE_SOURCE="$(cd "$SRC" && pwd)"
   WHEEL="$(sed -n 's/.*"wheel": *"\([^"]*\)".*/\1/p' "$SRC/latest.json" | head -n1)"
   [ -n "$WHEEL" ] && [ -f "$UPDATE_SOURCE/$WHEEL" ] || { echo "latest.json in $SRC names a wheel that isn't there" >&2; exit 2; }
+  # latest.json gives the SHA-256 of the files of its release: one that is not the file it was written for (a
+  # damaged or mixed-up download) is not installed. (Who signed latest.json is checked by the app, on every update:
+  # this script is the start of the chain, and comes from the same place as the files beside it.)
+  for f in "$WHEEL" constraints.txt; do
+    [ -f "$UPDATE_SOURCE/$f" ] || continue
+    WANT="$(tr -d '\n' < "$UPDATE_SOURCE/latest.json" | sed -n 's/.*"'"$f"'": *"\([0-9a-fA-F]\{64\}\)".*/\1/p' | tr 'A-F' 'a-f')"
+    HAVE="$(sha256_of "$UPDATE_SOURCE/$f")"
+    if [ -n "$WANT" ] && [ -n "$HAVE" ] && [ "$WANT" != "$HAVE" ]; then
+      echo "$f in $UPDATE_SOURCE is not the file its latest.json describes (the SHA-256 differs): it is damaged or was changed. Nothing was installed. Download the release again." >&2
+      exit 2
+    fi
+  done
   SRC="$UPDATE_SOURCE/$WHEEL"
   [ -f "$UPDATE_SOURCE/constraints.txt" ] && HERE_CONSTRAINTS="$UPDATE_SOURCE/constraints.txt"
 fi
@@ -70,10 +94,16 @@ CONSTRAINTS="${HERE_CONSTRAINTS:-}"
 # uv brings its own Python, so nobody has to install one first. Get it if it's missing (RB_NO_UV=1 skips
 # this and uses pipx or your Python instead).
 if ! command -v uv >/dev/null 2>&1 && [ "${RB_NO_UV:-}" != 1 ] && command -v curl >/dev/null 2>&1; then
-  echo "→ Installing uv (Astral's Python installer, into ~/.local/bin)"
-  if curl -LsSf https://astral.sh/uv/install.sh | sh >/dev/null; then
+  echo "→ Installing uv $UV_VERSION (Astral's Python installer, into ~/.local/bin)"
+  UV_SH="$(mktemp "${TMPDIR:-/tmp}/rb-uv.XXXXXX")"
+  if ! curl -LsSf "https://github.com/astral-sh/uv/releases/download/$UV_VERSION/uv-installer.sh" -o "$UV_SH"; then
+    echo "  Couldn't download uv; falling back to pipx or your Python."
+  elif [ "$(sha256_of "$UV_SH")" != "$UV_INSTALLER_SHA256" ]; then
+    echo "  The uv installer that came down is not the one this installer expects (its SHA-256 differs), so it was not run; falling back to pipx or your Python."
+  elif sh "$UV_SH" >/dev/null; then
     export PATH="$HOME/.local/bin:$PATH"
   else echo "  Couldn't install uv; falling back to pipx or your Python."; fi
+  rm -f "$UV_SH"
 fi
 
 if command -v uv >/dev/null 2>&1; then

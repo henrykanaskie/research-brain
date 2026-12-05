@@ -147,6 +147,8 @@ jobs:
           mkdir -p "/c/rb test/research-brain-$V"
           cp dist/*.whl install.ps1 constraints.txt Install-research-brain.cmd "/c/rb test/research-brain-$V/"
           printf '{"version": "%s", "wheel": "%s"}' "$V" "$W" > "/c/rb test/research-brain-$V/latest.json"
+          # hashed and signed as a release is (with the tests' key): install.ps1 checks the files against it
+          python -c "import sys; sys.path.insert(0, 'tests'); import signing; signing.sign(sys.argv[1])" "C:/rb test/research-brain-$V"
           echo "RBDIR=C:\\rb test\\research-brain-$V" >> "$GITHUB_ENV"
           echo "RBV=$V" >> "$GITHUB_ENV"
       - name: Install with Windows PowerShell 5.1, as the .cmd does
@@ -212,6 +214,8 @@ jobs:
           mkdir -p "/c/rb test/research-brain-$V"
           cp dist/*.whl install.ps1 constraints.txt Install-research-brain.cmd "/c/rb test/research-brain-$V/"
           printf '{"version": "%s", "wheel": "%s"}' "$V" "$W" > "/c/rb test/research-brain-$V/latest.json"
+          # hashed and signed as a release is (with the tests' key): install.ps1 checks the files against it
+          python -c "import sys; sys.path.insert(0, 'tests'); import signing; signing.sign(sys.argv[1])" "C:/rb test/research-brain-$V"
           echo "RBDIR=C:\\rb test\\research-brain-$V" >> "$GITHUB_ENV"
       - name: A user folder with characters outside the code page
         if: matrix.home == 'odd'

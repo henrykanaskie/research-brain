@@ -25,7 +25,8 @@ access to the private GitHub repository.
    | File | What it is |
    | --- | --- |
    | `research_brain-X.Y.Z-py3-none-any.whl` | the app |
-   | `latest.json` | the version, the wheel's file name and the notes; what `research-brain update` reads |
+   | `latest.json` | the version, the wheel's file name, the notes and the SHA-256 of every other file here; what `research-brain update` reads |
+   | `latest.json.sig` | the signature of `latest.json` (Ed25519); the app installs an update only when it is by a key it ships |
    | `install.sh`, `install.ps1` | the installers (they install the wheel `latest.json` names) |
    | `Install-research-brain.command`, `Install-research-brain.cmd` | double-click installers for macOS and Windows: they run the installer above, then open the app |
    | `constraints.txt` | the exact dependency versions the release was tested with |
@@ -38,7 +39,7 @@ access to the private GitHub repository.
 
 Upload `research-brain-installer-X.Y.Z.zip` to a shared folder (OneDrive, SharePoint, Google Drive, Box:
 in the browser is fine) and tell people. It holds the installers (the Mac one with its executable bit kept: single
-files downloaded in a browser lose it), the wheel, `latest.json`, `constraints.txt`, the extension zip, README.md and
+files downloaded in a browser lose it), the wheel, `latest.json` and `latest.json.sig`, `constraints.txt`, the extension zip, README.md and
 `READ ME FIRST.txt`. People download it, unzip it and run the installer; running a newer one later updates them in
 place. To go back, they run an older installer.
 
@@ -52,6 +53,13 @@ The installers copy the wheel to a temporary folder before installing, because s
 **Library format changes.** A release that migrates the library is one-way: the old version refuses to
 open a migrated library rather than damage it (a zip backup is made before every migration, in the
 profile's `backups/`). Say so in the notes, and don't roll back past it.
+
+**A lab update folder.** People who can't reach GitHub can update from a shared folder
+(`research-brain update --source <folder>`). Copy the release's files into it as they are: the wheel,
+`constraints.txt`, `latest.json` and `latest.json.sig` (unzipping the installer zip there does it). The app checks
+the signature and the hashes of what is in the folder, so a file changed, replaced or left out there is refused, and
+a folder without `latest.json.sig` is refused as unsigned. For files you built yourself there is an override, off by
+default: `RB_ALLOW_UNSIGNED_UPDATES=1`, or `research-brain update --allow-unsigned on` on each computer.
 
 ## Updates
 
@@ -74,7 +82,10 @@ or the `gh` command signed in while the repository is private), or from a folder
 
 ## Installers
 
-`install.sh` / `install.ps1` get uv if it's missing (`RB_NO_UV=1` skips that), then install with
+`install.sh` / `install.ps1` get uv if it's missing (`RB_NO_UV=1` skips that): one exact version, written in both
+scripts with the SHA-256 of its installer script, which is checked before it is run (to move to a newer uv, change the
+version and the hash in both, from the `uv-installer.sh` and `uv-installer.ps1` of that uv release). In a release
+folder they check the wheel and `constraints.txt` against the SHA-256 values in `latest.json` first. Then they install with
 `uv tool install --python 3.12`: 3.12 is what the pins in `constraints.txt` are built and tested for, and
 uv downloads it if the computer doesn't have it. Without uv they fall back to pipx, then to a private
 virtualenv, and only apply the pins on Python 3.12 or newer, since older Pythons have no wheels for them
@@ -82,7 +93,48 @@ virtualenv, and only apply the pins on Python 3.12 or newer, since older Pythons
 `research-brain update` reinstalls with whichever of these installed it; on Windows it finishes in a new
 window, because the running `research-brain.exe` can't replace itself.
 
-## Signing (not done)
+## The update signing key
+
+Every release is signed so that the app can tell an update was published by this project (SECURITY.md, "Updates").
+
+- **Where the key is.** The private key is the repository secret `UPDATE_SIGNING_KEY` (Settings, Secrets and
+  variables, Actions), read only by the "Hash and sign latest.json" step of `release.yml`, and the owner's copy in
+  `~/.config/research-brain-signing/update-signing-key.pem` (readable by the owner only). Keep a second copy
+  somewhere safe and offline: GitHub never shows a secret again. It is never committed, and never needed on any
+  computer that only installs.
+- **What the workflow does.** `python scripts/sign_release.py dist` writes the SHA-256 of every file in `dist/` into
+  `latest.json` and signs it into `latest.json.sig`; `python scripts/sign_release.py --verify dist` then checks the
+  folder with the keys in `app/update_keys.py`, the way the app will. A missing secret, or a secret that doesn't
+  match a shipped key, fails the release before anything is published.
+- **The public keys** are in `app/update_keys.py`. The app accepts a release signed by any key in that list.
+
+**Replacing the key** (planned, or because the old one may have leaked). Apps only learn a new key from an update
+signed with a key they already accept, so it takes two releases:
+
+1. Make the new key, outside the repository:
+   `python scripts/sign_release.py --new-key ~/.config/research-brain-signing/update-signing-key-2.pem`
+   It prints the public key.
+2. Add that public key to `KEYS` in `app/update_keys.py`, after the old one, and release. This release is still
+   signed with the old key; everyone who installs it now accepts both.
+3. Switch the secrets: `gh secret set UPDATE_SIGNING_KEY < update-signing-key-2.pem`, and keep the old key as
+   `gh secret set UPDATE_SIGNING_KEY_OLD < update-signing-key.pem`. Releases now carry both signatures, so an app
+   that skipped step 2's release (it knows only the old key) still updates, and gets the new key with it.
+4. When nobody is left on a version from before step 2, remove the old key from `KEYS` and delete the
+   `UPDATE_SIGNING_KEY_OLD` secret. From that release on, nothing signed with the old key is accepted.
+
+If the old key leaked, do steps 1 to 3 at once and step 4 in the very next release: until an app has a version
+without the old key, whoever holds it can still sign an update for that app (they would also have to put it
+where the app looks: GitHub's release, or your update folder). An app that never got step 2's release and only knows
+a removed key refuses every later update and says so; it is updated by running a newer installer.
+
+**If the key is lost** (no secret, no copy): nothing can be signed that installed apps accept. Make a new key, ship it
+in `KEYS`, and tell people to run the new installer once.
+
+**Testing.** `tests/fake_releases.py` signs its made-up releases with a key of the tests' own (`tests/signing.py`)
+and writes that key into the builds it makes, which is why the update jobs in CI can update between them. The app
+as released holds only the keys in `app/update_keys.py` (`tests/test_update_signing.py` checks).
+
+## Signing the app itself (not done)
 
 There are no native app bundles, so there's nothing to sign or notarize: people run an installer script
 and a Python command. A double-click app (PyApp or Briefcase) would need an Apple Developer ID and a

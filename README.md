@@ -429,6 +429,8 @@ Your version is in Settings › About, with **Check now** and a **Copy** button 
 Updating replaces the app and never touches your library. research brain looks for a new version at most once
 a day, on its GitHub releases page (no account needed). `RB_UPDATE_CHECK=0` turns that off. You can also update
 by running a newer installer the same way as the first time, or with `research-brain update` in a terminal.
+Every release is signed: the app installs an update only when it was published by this project and each file is
+the one that was signed, and says so when it isn't (SECURITY.md, "Updates").
 </details>
 
 ## Uninstalling
