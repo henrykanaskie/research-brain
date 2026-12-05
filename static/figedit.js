@@ -881,6 +881,128 @@
     out.set(b.subarray(0, at)); out.set(chunk, at); out.set(b.subarray(at), at + 21);
     return new Blob([out], { type: 'image/png' });
   }
+  /** Bytes compressed as TIFF's LZW (codes from 9 to 12 bits, most significant bit first, the table cleared when it
+   *  is full, the code widths changing where libtiff's own writer changes them). */
+  function lzwTiff(src) {
+    const out = new Uint8Array(Math.ceil(src.length * 1.6) + 64);
+    const table = new Int16Array(4096 * 256), used = new Int32Array(4096);
+    let o = 0, acc = 0, bits = 0, next = 258, width = 9, nUsed = 0;
+    const put = (code) => {
+      acc = (acc << width) | code; bits += width;
+      while (bits >= 8) { out[o++] = (acc >>> (bits - 8)) & 255; bits -= 8; }
+      acc &= (1 << bits) - 1;
+    };
+    put(256);
+    if (src.length) {
+      let w = src[0];
+      for (let i = 1; i < src.length; i++) {
+        const key = (w << 8) | src[i], code = table[key];
+        if (code) { w = code; continue; }
+        put(w);
+        table[key] = next++; used[nUsed++] = key;
+        if (next === 4094) {
+          put(256);
+          for (let k = 0; k < nUsed; k++) table[used[k]] = 0;
+          nUsed = 0; next = 258; width = 9;
+        } else if (next === (1 << width)) width++;
+        w = src[i];
+      }
+      put(w);
+      // (the end code is read at the width the reader has by then: it adds an entry for the last code too)
+      next++;
+      if (next === 4094) { put(256); width = 9; } else if (next === (1 << width)) width++;
+    }
+    put(257);
+    if (bits) out[o++] = (acc << (8 - bits)) & 255;
+    return out.subarray(0, o);
+  }
+  /** A TIFF file of RGBA pixels (a canvas's): RGB, 8 bits a channel, on white where the picture is see-through,
+   *  LZW-compressed in strips, with its resolution written in (XResolution, YResolution, in dots per inch), so it
+   *  is placed at its print size. No CMYK: the colours are the screen's RGB, as in the PNG. */
+  function tiffBytes(px, W, H, dpi) {
+    const rowBytes = W * 3, rps = Math.max(1, Math.min(H, Math.floor(262144 / rowBytes) || 1)), nStrips = Math.ceil(H / rps);
+    const strips = [];
+    let total = 0;
+    for (let s = 0; s < nStrips; s++) {
+      const y0 = s * rps, rows = Math.min(rps, H - y0), raw = new Uint8Array(rows * rowBytes);
+      for (let i = y0 * W * 4, j = 0, e = (y0 + rows) * W * 4; i < e; i += 4, j += 3) {
+        const a = px[i + 3];
+        if (a === 255) { raw[j] = px[i]; raw[j + 1] = px[i + 1]; raw[j + 2] = px[i + 2]; }
+        else { const k = a / 255, w = 255 * (1 - k); raw[j] = Math.round(px[i] * k + w); raw[j + 1] = Math.round(px[i + 1] * k + w); raw[j + 2] = Math.round(px[i + 2] * k + w); }
+      }
+      const z = lzwTiff(raw);
+      strips.push(z); total += z.length + (z.length & 1);
+    }
+    const tags = 14, ifdAt = 8 + total, ifdLen = 2 + tags * 12 + 4;
+    const extraAt = ifdAt + ifdLen, software = 'research brain\0';
+    const bpsAt = extraAt, xresAt = bpsAt + 6, yresAt = xresAt + 8, offsAt = yresAt + 8, cntAt = offsAt + (nStrips > 1 ? nStrips * 4 : 0);
+    const softAt = cntAt + (nStrips > 1 ? nStrips * 4 : 0);
+    const out = new Uint8Array(softAt + software.length + (software.length & 1)), dv = new DataView(out.buffer);
+    out.set([0x49, 0x49, 42, 0]); dv.setUint32(4, ifdAt, true);
+    const offs = [];
+    let at = 8;
+    for (const z of strips) { offs.push(at); out.set(z, at); at += z.length + (z.length & 1); }
+    let p = ifdAt;
+    dv.setUint16(p, tags, true); p += 2;
+    const tag = (id, type, count, value) => { dv.setUint16(p, id, true); dv.setUint16(p + 2, type, true); dv.setUint32(p + 4, count, true); if (type === 3 && count === 1) dv.setUint16(p + 8, value, true); else dv.setUint32(p + 8, value, true); p += 12; };
+    tag(256, 4, 1, W); tag(257, 4, 1, H); tag(258, 3, 3, bpsAt); tag(259, 3, 1, 5); tag(262, 3, 1, 2);
+    tag(273, 4, nStrips, nStrips > 1 ? offsAt : offs[0]); tag(277, 3, 1, 3); tag(278, 4, 1, rps);
+    tag(279, 4, nStrips, nStrips > 1 ? cntAt : strips[0].length); tag(282, 5, 1, xresAt); tag(283, 5, 1, yresAt);
+    tag(284, 3, 1, 1); tag(296, 3, 1, 2); tag(305, 2, software.length, softAt);
+    dv.setUint32(p, 0, true);
+    for (let i = 0; i < 3; i++) dv.setUint16(bpsAt + i * 2, 8, true);
+    const res = Math.round(dpi * 1000);
+    for (const r of [xresAt, yresAt]) { dv.setUint32(r, res, true); dv.setUint32(r + 4, 1000, true); }
+    if (nStrips > 1) strips.forEach((z, i) => { dv.setUint32(offsAt + i * 4, offs[i], true); dv.setUint32(cntAt + i * 4, z.length, true); });
+    for (let i = 0; i < software.length; i++) out[softAt + i] = software.charCodeAt(i);
+    return out;
+  }
+  /** The canvas as a TIFF file with its resolution written in (tiffBytes), or null when it cannot be read. */
+  function tiffOf(canvas, dpi) {
+    let px;
+    try { px = canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height).data; } catch { return null; }
+    return new Blob([tiffBytes(px, canvas.width, canvas.height, dpi)], { type: 'image/tiff' });
+  }
+  /** The figure as a vector EPS made by the server (app/figpdf.py, POST /api/figures/eps) from its standalone SVG, at
+   *  its print size in points: {blob, flattened} or {why}. Lines and fills stay vectors and the words are drawn as
+   *  outlines; `flattened` counts the see-through paints made solid (PostScript has no transparency). */
+  async function vectorEps(svgText, wPt, hPt, title) {
+    try {
+      const r = await fetch('/api/figures/eps', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ svg: svgText, width_pt: wPt, height_pt: hPt, title: title || null }) });
+      if (!r.ok) {
+        let why = '';
+        try { why = (await r.json()).detail || ''; } catch { /* no detail */ }
+        return { why: String(why).slice(0, 120) || `the server said ${r.status}` };
+      }
+      const blob = await r.blob();
+      return blob && blob.size > 100 ? { blob, flattened: parseInt(r.headers.get('X-RB-Flattened') || '0', 10) || 0 } : { why: 'the EPS came back empty' };
+    } catch (e) { return { why: 'the app could not be reached' }; }
+  }
+  /** An EPS the size of the figure at print that holds it as a picture (for a figure that cannot be drawn as vectors). */
+  function epsOf(canvas, wPt, hPt) {
+    const W = canvas.width, H = canvas.height;
+    const px = canvas.getContext('2d').getImageData(0, 0, W, H).data;
+    const head = `%!PS-Adobe-3.0 EPSF-3.0\n%%BoundingBox: 0 0 ${Math.ceil(wPt - 1e-6)} ${Math.ceil(hPt - 1e-6)}\n%%HiResBoundingBox: 0 0 ${wPt.toFixed(4)} ${hPt.toFixed(4)}\n`
+      + `%%Creator: research_brain\n%%LanguageLevel: 2\n%%Pages: 1\n%%EndComments\n%%Page: 1 1\ngsave ${wPt.toFixed(4)} ${hPt.toFixed(4)} scale /DeviceRGB setcolorspace\n`
+      + `<< /ImageType 1 /Width ${W} /Height ${H} /BitsPerComponent 8 /Decode [0 1 0 1 0 1] /ImageMatrix [${W} 0 0 -${H} 0 ${H}] /DataSource currentfile /ASCIIHexDecode filter >> image\n`;
+    const tail = '>\ngrestore\nshowpage\n%%Trailer\n%%EOF\n';
+    const perLine = 39, n = W * H * 3, lines = Math.ceil(n / perLine);
+    const out = new Uint8Array(head.length + n * 2 + lines + tail.length);
+    let o = 0;
+    for (let i = 0; i < head.length; i++) out[o++] = head.charCodeAt(i);
+    const HEX = '0123456789abcdef';
+    for (let i = 0, k = 0; i < W * H * 4; i += 4) {
+      const a = px[i + 3] / 255;
+      for (let c = 0; c < 3; c++, k++) {
+        const v = a === 1 ? px[i + c] : Math.round(px[i + c] * a + 255 * (1 - a));
+        out[o++] = HEX.charCodeAt(v >> 4); out[o++] = HEX.charCodeAt(v & 15);
+        if (k % perLine === perLine - 1) out[o++] = 10;
+      }
+    }
+    for (let i = 0; i < tail.length; i++) out[o++] = tail.charCodeAt(i);
+    return new Blob([out.subarray(0, o)], { type: 'application/postscript' });
+  }
   async function deflate(bytes) {
     if (typeof CompressionStream === 'undefined') return null;
     try {
@@ -1546,7 +1668,13 @@
       const sel = (key, opts, val, on) => { const x = select(opts, val, on); x.dataset.map = key; return x; };
       rows.push(row('Chart', sel('kind', P.TABLE_KINDS, m.kind, (v) => setMap({ kind: v }))));
       rows.push(row(m.kind === 'histogram' ? 'Values' : 'X', sel('x', cols.map((c) => [c.key, colName(c)]), m.x, (v) => setMap({ x: v, y: m.y.filter((k) => k !== v) }))));
-      if (m.kind !== 'histogram') {
+      if (m.kind === 'heatmap') {
+        // a heat map: the two axes and the number in each cell
+        const others = (k) => nums.filter((c) => c.key !== k).map((c) => [c.key, colName(c)]);
+        rows.push(row('Y', sel('y', cols.filter((c) => c.key !== m.x).map((c) => [c.key, colName(c)]), m.y[0] || '', (v) => setMap({ y: [v], value: m.value === v ? null : m.value }))));
+        rows.push(row('Value (colour)', sel('value', others(m.x).filter(([k]) => k !== m.y[0]), m.value || '', (v) => setMap({ value: v }))));
+        rows.push(check('Contour lines', !!m.contours, (v) => setMap({ contours: v || undefined })));
+      } else if (m.kind !== 'histogram') {
         const ys = h('div', { class: 'fe-data-ys', role: 'group', 'aria-label': 'Y columns' }, ...nums.filter((c) => c.key !== m.x).map((c) => {
           const b = h('input', { type: 'checkbox', 'data-y': c.key }); b.checked = m.y.includes(c.key);
           // in the table's order, whichever was ticked first
@@ -1685,8 +1813,10 @@
           h('button', { type: 'button', text: 'SVG (vector)', onclick: () => exportAs('svg') }),
           h('button', { type: 'button', text: 'PNG', onclick: () => exportAs('png') }),
           h('button', { type: 'button', text: 'PDF', onclick: () => exportAs('pdf') }),
+          h('button', { type: 'button', text: 'TIFF', onclick: () => exportAs('tiff') }),
+          h('button', { type: 'button', text: 'EPS', onclick: () => exportAs('eps') }),
           h('button', { type: 'button', text: 'Copy as image', onclick: () => exportAs('copy') })),
-        h('div', { class: 'fe-hint', text: 'SVG and PDF keep every line sharp at any size, with the words as real text (the PDF embeds its fonts). SVG opens in Illustrator, Inkscape, Word and PowerPoint. PNG holds the figure at the resolution above, with its size written in.' })));
+        h('div', { class: 'fe-hint', text: 'SVG and PDF keep every line sharp at any size, with the words as real text (the PDF embeds its fonts). SVG opens in Illustrator, Inkscape, Word and PowerPoint. PNG and TIFF hold the figure at the resolution above, with its size written in (the TIFF in RGB, LZW-compressed). EPS, for journals that ask for it, keeps the lines as vectors and draws the words as outlines; it cannot hold see-through colours, which are made solid.' })));
       const openState = [...panel.querySelectorAll('details')].map((d) => d.open);
       // the focused field, removed here, sends its change while it goes (Chrome): ignored (live())
       building = true;
@@ -1726,9 +1856,23 @@
           say(`Saved the PDF as a picture at ${Math.round(pic.dpi)} DPI: the figure couldn’t be drawn as vectors${vec.why ? ` (${vec.why})` : ''}. SVG keeps it sharp.`, 'info');
           return;
         }
+        if (kind === 'eps') {
+          const ps = printSize(last, st);
+          const vec = await vectorEps(physicalSvg(last, st), ps.w * 0.75, ps.h * 0.75, name);
+          if (vec.blob) {
+            await window.RBBlocks.saveFile(name + '.eps', 'application/postscript', vec.blob);
+            if (vec.flattened) say(`Saved. An EPS holds no see-through colours: ${vec.flattened} ${vec.flattened === 1 ? 'was' : 'were'} made solid. PDF keeps them.`, 'info');
+            return;
+          }
+          const pic = await rasterize(last, st, Math.min(dpi, 300));
+          await window.RBBlocks.saveFile(name + '.eps', 'application/postscript', epsOf(pic.canvas, ps.w * 0.75, ps.h * 0.75));
+          say(`Saved the EPS as a picture at ${Math.round(pic.dpi)} DPI: the figure couldn’t be drawn as vectors${vec.why ? ` (${vec.why})` : ''}.`, 'info');
+          return;
+        }
         const { canvas, dpi: got } = await rasterize(last, st, dpi);
         if (got < dpi - 0.5) say(`Saved at ${Math.round(got)} DPI: the figure is too large for ${dpi} DPI in this window.`, 'info');
         if (kind === 'png') { const b = await pngWithDpi(canvas, got); if (!b) throw new Error('the picture could not be made'); await window.RBBlocks.saveFile(name + '.png', 'image/png', b); return; }
+        if (kind === 'tiff') { const b = tiffOf(canvas, got); if (!b) throw new Error('the picture could not be made'); await window.RBBlocks.saveFile(name + '.tif', 'image/tiff', b); return; }
         if (kind === 'copy') {
           const b = await new Promise((res) => canvas.toBlob(res, 'image/png'));
           try {
@@ -1859,7 +2003,7 @@
     attach, open, editBox,
     styleIn, drawStyle, bare, withStyle, carry, sane, spliceKey,
     theme, chartWidth, restyleVL, vegaConfig, restyleDiagram, diagramOpts, restyleTimeline, mermaidSource, finishSvg, svgSource,
-    renderFig, physicalSvg, standaloneSvg, printSize, rasterize, smallestPt, wordsOf, pngWithDpi, pdfOf, vectorPdf,
+    renderFig, physicalSvg, standaloneSvg, printSize, rasterize, smallestPt, wordsOf, pngWithDpi, pdfOf, vectorPdf, tiffOf, tiffBytes, vectorEps, epsOf, printSize,
     SIZES, FONTS, PALETTES,
   };
 })();

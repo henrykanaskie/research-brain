@@ -23,6 +23,18 @@ reportlab, as vectors:
     to_pdf(svg_text, width_pt=None, height_pt=None, title=None) -> bytes    (ValueError when it can't be drawn)
 
 The page falls back to a picture PDF when this fails (and says so).
+
+The same drawing as EPS (POST /api/figures/eps), for journals that ask for it: to_eps() runs the same drawer over a
+small PostScript writer (_EpsCanvas) instead of reportlab's canvas, so an EPS has what the PDF has, as vectors:
+PostScript language level 2, a BoundingBox of the print size, lines and fills as paths, gradients as bands of flat
+colour, pictures as pictures. Two things PostScript cannot hold are flattened, and the answer says how many
+(X-RB-Flattened):
+  - text is drawn as outlines (the glyphs' own curves from the bundled fonts): it looks the same everywhere and needs
+    no font in the file, but it is no longer text to select or edit;
+  - there is no transparency: a see-through fill or line is drawn solid, in the colour it has over the page; a pale
+    tint (under half opaque: a shaded span, an error band) is put beneath the marks it lay over, so they still show.
+
+    to_eps(svg_text, width_pt=None, height_pt=None, title=None) -> (bytes, how many see-through paints were made solid)
 """
 from __future__ import annotations
 
@@ -1261,9 +1273,8 @@ def _page_size(root, width_pt, height_pt):
     return W, H, vb
 
 
-def to_pdf(svg_text: str, width_pt: float | None = None, height_pt: float | None = None, title: str | None = None) -> bytes:
-    """A standalone SVG (static/figexport.js) as a one-page vector PDF of width_pt x height_pt (default: the
-    drawing's own width and height, 96 px to the inch). Raises ValueError when it can't be drawn."""
+def _root_of(svg_text: str):
+    """The SVG's root element (ValueError when it is not a drawing that can be read)."""
     if not svg_text or len(svg_text) > MAX_SVG:
         raise ValueError("no drawing, or one too large")
     text = re.sub(r"^\s*<\?xml[^>]*>\s*", "", svg_text)
@@ -1274,22 +1285,19 @@ def to_pdf(svg_text: str, width_pt: float | None = None, height_pt: float | None
         raise ValueError(f"not a well-formed SVG: {e}") from e
     if _local(root.tag) != "svg":
         raise ValueError("not an SVG drawing")
-    W, H, vb = _page_size(root, width_pt, height_pt)
-    from reportlab.pdfgen import canvas as rl_canvas
-    buf = io.BytesIO()
-    _font("RB-Sans")
-    # started on an embedded font: reportlab's default (Helvetica, not embedded) would be listed in the page's
-    # resources, and journal checkers (IEEE PDF eXpress, PDF/X) reject a PDF naming a font it doesn't embed
-    c = rl_canvas.Canvas(buf, pagesize=(W, H), pageCompression=1, invariant=1, initialFontName="RB-Sans", initialFontSize=10)
-    c.setCreator("research_brain")
-    c.setProducer("research_brain")
-    t = title
-    if not t:
-        tt = next((el for el in root if _local(el.tag) == "title"), None)
-        t = (tt.text or "").strip() if tt is not None else ""
-    if t:
-        c.setTitle(t[:200])
-    # PDF's y goes up: flipped, then the viewBox fitted to the page (xMidYMid meet)
+    return root
+
+
+def _title_of(root, title: str | None) -> str:
+    if title:
+        return title
+    tt = next((el for el in root if _local(el.tag) == "title"), None)
+    return (tt.text or "").strip() if tt is not None else ""
+
+
+def _draw_on(c, root, W: float, H: float, vb) -> None:
+    """The drawing on a canvas of W x H points whose y goes up (a PDF page, an EPS): flipped, then the viewBox fitted
+    to the page (xMidYMid meet)."""
     c.translate(0, H)
     c.scale(1, -1)
     par = (root.attrib.get("preserveAspectRatio") or "xMidYMid meet").strip()
@@ -1309,9 +1317,545 @@ def to_pdf(svg_text: str, width_pt: float | None = None, height_pt: float | None
         op = 1.0
     for ch in root:
         d.draw(ch, st, max(0.0, min(1.0, op)))
+
+
+def to_pdf(svg_text: str, width_pt: float | None = None, height_pt: float | None = None, title: str | None = None) -> bytes:
+    """A standalone SVG (static/figexport.js) as a one-page vector PDF of width_pt x height_pt (default: the
+    drawing's own width and height, 96 px to the inch). Raises ValueError when it can't be drawn."""
+    root = _root_of(svg_text)
+    W, H, vb = _page_size(root, width_pt, height_pt)
+    from reportlab.pdfgen import canvas as rl_canvas
+    buf = io.BytesIO()
+    _font("RB-Sans")
+    # started on an embedded font: reportlab's default (Helvetica, not embedded) would be listed in the page's
+    # resources, and journal checkers (IEEE PDF eXpress, PDF/X) reject a PDF naming a font it doesn't embed
+    c = rl_canvas.Canvas(buf, pagesize=(W, H), pageCompression=1, invariant=1, initialFontName="RB-Sans", initialFontSize=10)
+    c.setCreator("research_brain")
+    c.setProducer("research_brain")
+    t = _title_of(root, title)
+    if t:
+        c.setTitle(t[:200])
+    _draw_on(c, root, W, H, vb)
     c.showPage()
     c.save()
     return buf.getvalue()
+
+
+# ---------------------------------------------------------------- EPS
+class _Outlines:
+    """The glyph outlines of a TrueType font file (its glyf table), for text drawn as curves."""
+
+    def __init__(self, path: Path):
+        import struct
+        self._u = struct.unpack_from
+        d = self.d = path.read_bytes()
+        n = self._u(">H", d, 4)[0]
+        self.tab = {}
+        for i in range(n):
+            tag, _, off, ln = self._u(">4sIII", d, 12 + 16 * i)
+            self.tab[tag.decode("latin-1")] = (off, ln)
+        head = self.tab["head"][0]
+        self.upm = self._u(">H", d, head + 18)[0]
+        long_loca = self._u(">h", d, head + 50)[0] == 1
+        self.n = self._u(">H", d, self.tab["maxp"][0] + 4)[0]
+        lo = self.tab["loca"][0]
+        if long_loca:
+            self.loca = self._u(f">{self.n + 1}I", d, lo)
+        else:
+            self.loca = tuple(2 * v for v in self._u(f">{self.n + 1}H", d, lo))
+        self.glyf = self.tab["glyf"][0]
+        self.cache: dict[int, list] = {}
+
+    def contours(self, gid: int, depth: int = 0) -> list:
+        """The glyph's contours in font units: [[(x, y, on_curve), ...], ...]."""
+        if gid in self.cache:
+            return self.cache[gid]
+        out: list = []
+        if 0 <= gid < self.n and self.loca[gid + 1] > self.loca[gid] and depth < 8:
+            d, u, at = self.d, self._u, self.glyf + self.loca[gid]
+            nc = u(">h", d, at)[0]
+            at += 10
+            if nc >= 0:
+                ends = u(f">{nc}H", d, at) if nc else ()
+                at += 2 * nc
+                at += 2 + u(">H", d, at)[0]  # the instructions
+                npts = ends[-1] + 1 if ends else 0
+                flags = []
+                while len(flags) < npts:
+                    f = d[at]; at += 1
+                    flags.append(f)
+                    if f & 8:
+                        r = d[at]; at += 1
+                        flags.extend([f] * r)
+                flags = flags[:npts]
+                xs, ys = [], []
+                for coords, short, same in ((xs, 2, 16), (ys, 4, 32)):
+                    v = 0
+                    for f in flags:
+                        if f & short:
+                            dv = d[at]; at += 1
+                            v += dv if f & same else -dv
+                        elif not f & same:
+                            v += u(">h", d, at)[0]; at += 2
+                        coords.append(v)
+                start = 0
+                for e in ends:
+                    out.append([(xs[i], ys[i], bool(flags[i] & 1)) for i in range(start, e + 1)])
+                    start = e + 1
+            else:
+                while True:
+                    fl, sub = u(">HH", d, at)
+                    at += 4
+                    if fl & 1:
+                        a1, a2 = u(">hh", d, at); at += 4
+                    else:
+                        a1, a2 = u(">bb", d, at); at += 2
+                    dx, dy = (a1, a2) if fl & 2 else (0, 0)
+                    m = (1.0, 0.0, 0.0, 1.0)
+                    if fl & 8:
+                        k = u(">h", d, at)[0] / 16384; at += 2
+                        m = (k, 0.0, 0.0, k)
+                    elif fl & 0x40:
+                        kx, ky = u(">hh", d, at); at += 4
+                        m = (kx / 16384, 0.0, 0.0, ky / 16384)
+                    elif fl & 0x80:
+                        m = tuple(v / 16384 for v in u(">hhhh", d, at)); at += 8
+                    for cont in self.contours(sub, depth + 1):
+                        out.append([(m[0] * x + m[2] * y + dx, m[1] * x + m[3] * y + dy, on) for x, y, on in cont])
+                    if not fl & 0x20:
+                        break
+        self.cache[gid] = out
+        return out
+
+    def path(self, gid: int) -> list:
+        """The glyph as path segments in font units: ('M', x, y), ('L', x, y), ('C', six numbers), ('Z',)."""
+        segs: list = []
+        for cont in self.contours(gid):
+            if len(cont) < 2:
+                continue
+            pts = list(cont)
+            # started on a point of the curve (the middle of two control points when the contour has none first)
+            if not pts[0][2]:
+                if pts[-1][2]:
+                    pts = [pts[-1]] + pts[:-1]
+                else:
+                    pts = [((pts[0][0] + pts[-1][0]) / 2, (pts[0][1] + pts[-1][1]) / 2, True)] + pts
+            x0, y0 = pts[0][0], pts[0][1]
+            segs.append(("M", x0, y0))
+            px, py = x0, y0
+            ctrl = None
+            for x, y, on in pts[1:] + [pts[0]]:
+                if on:
+                    if ctrl is None:
+                        segs.append(("L", x, y))
+                    else:
+                        segs.append(("C", px + 2 / 3 * (ctrl[0] - px), py + 2 / 3 * (ctrl[1] - py),
+                                     x + 2 / 3 * (ctrl[0] - x), y + 2 / 3 * (ctrl[1] - y), x, y))
+                        ctrl = None
+                    px, py = x, y
+                elif ctrl is None:
+                    ctrl = (x, y)
+                else:  # two control points in a row: a point of the curve halfway between them
+                    mx, my = (ctrl[0] + x) / 2, (ctrl[1] + y) / 2
+                    segs.append(("C", px + 2 / 3 * (ctrl[0] - px), py + 2 / 3 * (ctrl[1] - py),
+                                 mx + 2 / 3 * (ctrl[0] - mx), my + 2 / 3 * (ctrl[1] - my), mx, my))
+                    px, py = mx, my
+                    ctrl = (x, y)
+            segs.append(("Z",))
+        return segs
+
+
+_outlines: dict[str, _Outlines] = {}
+
+
+def _outline_font(name: str) -> _Outlines:
+    f = _outlines.get(name)
+    if f is None:
+        f = _outlines[name] = _Outlines(_fonts_dir() / _FONT_FILES[name])
+    return f
+
+
+def _n(v: float) -> str:
+    """A number as PostScript writes it: three decimals at most, no trailing zeros."""
+    s = f"{v:.3f}".rstrip("0").rstrip(".")
+    return "0" if s in ("-0", "") else s
+
+
+class _EpsPath:
+    def __init__(self):
+        self.segs: list = []
+
+    def moveTo(self, x, y):
+        self.segs.append(("M", x, y))
+
+    def lineTo(self, x, y):
+        self.segs.append(("L", x, y))
+
+    def curveTo(self, x1, y1, x2, y2, x3, y3):
+        self.segs.append(("C", x1, y1, x2, y2, x3, y3))
+
+    def close(self):
+        self.segs.append(("Z",))
+
+    def rect(self, x, y, w, h):
+        self.segs += [("M", x, y), ("L", x + w, y), ("L", x + w, y + h), ("L", x, y + h), ("Z",)]
+
+
+class _EpsText:
+    def __init__(self):
+        self.mode, self.spacing, self.runs, self.font = 0, 0.0, [], None
+
+    def setTextRenderMode(self, m):
+        self.mode = m
+
+    def setCharSpace(self, s):
+        self.spacing = s
+
+    def setFont(self, name, size):
+        self.font = (name, size)
+
+    def textOut(self, text):
+        self.runs.append((text, self.font[0], self.font[1]))
+
+
+def _ps_path(segs, m) -> tuple[str, tuple[float, float, float, float] | None, bool]:
+    """Path segments through matrix m as PostScript, with its bounding box and whether it is a plain upright box."""
+    out, xs, ys = [], [], []
+    for sg in segs:
+        if sg[0] == "Z":
+            out.append("h")
+            continue
+        pts = [_apply(m, sg[i], sg[i + 1]) for i in range(1, len(sg), 2)]
+        for x, y in pts:
+            xs.append(x); ys.append(y)
+        out.append(" ".join(_n(v) for pt in pts for v in pt) + {"M": " m", "L": " l", "C": " c"}[sg[0]])
+    box = (min(xs), min(ys), max(xs), max(ys)) if xs else None
+    kinds = [sg[0] for sg in segs if sg[0] != "Z"]
+    upright = bool(box) and kinds in (["M", "L", "L", "L"], ["M", "L", "L", "L", "L"]) and all(
+        min(abs(x - box[0]), abs(x - box[2])) < 0.01 and min(abs(y - box[1]), abs(y - box[3])) < 0.01 for x, y in zip(xs, ys))
+    return " ".join(out), box, upright
+
+
+class _EpsCanvas:
+    """What the drawer (_Drawer) asks of reportlab's canvas, written as PostScript instead. The transform is kept
+    here, so every path is written in the page's own points; what is painted is kept as a list (so a pale tint can be
+    put under the marks it lay over) and written at the end, with its clip paths."""
+    PROLOG = ("/m{moveto}bind def /l{lineto}bind def /c{curveto}bind def /h{closepath}bind def /n{newpath}bind def\n"
+              "/f{fill}bind def /e{eofill}bind def /S{stroke}bind def /rg{setrgbcolor}bind def /w{setlinewidth}bind def\n"
+              "/J{setlinecap}bind def /j{setlinejoin}bind def /M{setmiterlimit}bind def /d{setdash}bind def\n"
+              "/q{gsave}bind def /Q{grestore}bind def /W{clip n}bind def /We{eoclip n}bind def\n"
+              "/gl{exch matrix currentmatrix 3 1 roll concat exec setmatrix}bind def\n")
+
+    def __init__(self, W: float, H: float):
+        self.W, self.H = W, H
+        self.ctm = IDENT
+        self.gs = {"fill": (0.0, 0.0, 0.0), "fa": 1.0, "stroke": (0.0, 0.0, 0.0), "sa": 1.0, "lw": 1.0, "cap": 0, "join": 0,
+                   "miter": 10.0, "dash": ((), 0.0), "clip": ()}
+        self.stack: list = []
+        self.items: list = []   # {"body", "clip", "box", "cover" (the colour of an opaque upright box, else None), "under"}
+        self.clips: list = []   # (PostScript, bounding box)
+        self.glyphs: dict = {}  # (font, glyph) -> its procedure's name
+        self.defs: list = []
+        self.flattened = 0
+
+    # ---- state
+    def saveState(self):
+        self.stack.append((self.ctm, dict(self.gs)))
+
+    def restoreState(self):
+        self.ctm, self.gs = self.stack.pop()
+
+    def transform(self, a, b, c, d, e, f):
+        self.ctm = _mul(self.ctm, (a, b, c, d, e, f))
+
+    def translate(self, x, y):
+        self.transform(1, 0, 0, 1, x, y)
+
+    def scale(self, x, y):
+        self.transform(x, 0, 0, y, 0, 0)
+
+    def setFillColorRGB(self, r, g, b):
+        self.gs["fill"] = (r, g, b)
+
+    def setStrokeColorRGB(self, r, g, b):
+        self.gs["stroke"] = (r, g, b)
+
+    def setFillAlpha(self, a):
+        self.gs["fa"] = a
+
+    def setStrokeAlpha(self, a):
+        self.gs["sa"] = a
+
+    def setLineWidth(self, w):
+        self.gs["lw"] = w
+
+    def setLineCap(self, v):
+        self.gs["cap"] = v
+
+    def setLineJoin(self, v):
+        self.gs["join"] = v
+
+    def setMiterLimit(self, v):
+        self.gs["miter"] = v
+
+    def setDash(self, array=(), phase=0):
+        self.gs["dash"] = (tuple(array or ()), phase)
+
+    def beginPath(self):
+        return _EpsPath()
+
+    def beginText(self, x=0, y=0):
+        return _EpsText()
+
+    # ---- painting
+    def _scale(self) -> float:
+        m = self.ctm
+        return math.sqrt(abs(m[0] * m[3] - m[1] * m[2]))
+
+    def _solid(self, rgb, alpha, over=(1.0, 1.0, 1.0)):
+        """A see-through colour as the solid one it makes over `over` (the page: white)."""
+        if alpha >= 0.999:
+            return rgb
+        self.flattened += 1
+        return tuple(o + alpha * (v - o) for v, o in zip(rgb, over))
+
+    @staticmethod
+    def _rg(rgb) -> str:
+        return " ".join(_n(max(0.0, min(1.0, v))) for v in rgb) + " rg"
+
+    def _stroke_state(self) -> str:
+        g, k = self.gs, self._scale()
+        dash, phase = g["dash"]
+        return (f"{_n(g['lw'] * k)} w {g['cap']} J {g['join']} j {_n(max(1.0, g['miter']))} M "
+                f"[{' '.join(_n(v * k) for v in dash)}] {_n(phase * k)} d")
+
+    def _add(self, body, box, cover=None, under=None):
+        it = {"body": body, "clip": self.gs["clip"], "box": box, "cover": cover, "under": under is not None}
+        if under is None:
+            self.items.append(it)
+            return
+        # a pale tint: beneath what was painted since the last solid box that holds it (its background)
+        at = 0
+        for i in range(len(self.items) - 1, -1, -1):
+            o = self.items[i]
+            if o["cover"] is not None and o["box"] and box and o["box"][0] <= box[0] + 0.5 and o["box"][1] <= box[1] + 0.5 \
+                    and o["box"][2] >= box[2] - 0.5 and o["box"][3] >= box[3] - 0.5:
+                at = i + 1
+                break
+        while at < len(self.items) and self.items[at]["under"]:
+            at += 1
+        self.items.insert(at, it)
+
+    def _backdrop(self, box):
+        for o in reversed(self.items):
+            if o["cover"] is not None and o["box"] and box and o["box"][0] <= box[0] + 0.5 and o["box"][1] <= box[1] + 0.5 \
+                    and o["box"][2] >= box[2] - 0.5 and o["box"][3] >= box[3] - 0.5:
+                return o["cover"]
+        return (1.0, 1.0, 1.0)
+
+    def drawPath(self, p, stroke=1, fill=1, fillMode=None):
+        from reportlab.pdfgen.canvas import FILL_NON_ZERO
+        d, box, upright = _ps_path(p.segs, self.ctm)
+        if not d or box is None:
+            return
+        g = self.gs
+        if fill and g["fa"] > 0.004:
+            a = g["fa"]
+            op = "f" if fillMode == FILL_NON_ZERO else "e"
+            if a < 0.5:
+                self._add(f"{self._rg(self._solid(g['fill'], a, self._backdrop(box)))} {d} {op}", box, under=True)
+            else:
+                rgb = self._solid(g["fill"], a)
+                self._add(f"{self._rg(rgb)} {d} {op}", box, cover=rgb if upright else None)
+        if stroke and g["sa"] > 0.004:
+            self._add(f"{self._rg(self._solid(g['stroke'], g['sa']))} {self._stroke_state()} {d} S", box)
+
+    def clipPath(self, p, stroke=0, fill=0, fillMode=None):
+        from reportlab.pdfgen.canvas import FILL_EVEN_ODD
+        d, box, _ = _ps_path(p.segs, self.ctm)
+        self.clips.append(((d or "0 0 m") + (" We" if fillMode == FILL_EVEN_ODD else " W"), box or (0.0, 0.0, 0.0, 0.0)))
+        self.gs["clip"] = self.gs["clip"] + (len(self.clips) - 1,)
+
+    def _clip_box(self):
+        """The box of what the clips leave, in the page's points."""
+        x0, y0, x1, y1 = 0.0, 0.0, self.W, self.H
+        for i in self.gs["clip"]:
+            b = self.clips[i][1]
+            x0, y0, x1, y1 = max(x0, b[0]), max(y0, b[1]), min(x1, b[2]), min(y1, b[3])
+        return x0, y0, max(x0, x1), max(y0, y1)
+
+    def _inverse(self):
+        a, b, c, d, e, f = self.ctm
+        det = a * d - b * c
+        if abs(det) < 1e-12:
+            return None
+        return (d / det, -b / det, -c / det, a / det, (c * f - d * e) / det, (b * e - a * f) / det)
+
+    @staticmethod
+    def _ramp(cols, pos, t):
+        if t <= pos[0]:
+            c = cols[0]
+            return (c.red, c.green, c.blue)
+        for i in range(1, len(pos)):
+            if t <= pos[i]:
+                u = (t - pos[i - 1]) / (pos[i] - pos[i - 1]) if pos[i] > pos[i - 1] else 1.0
+                a, b = cols[i - 1], cols[i]
+                return (a.red + u * (b.red - a.red), a.green + u * (b.green - a.green), a.blue + u * (b.blue - a.blue))
+        c = cols[-1]
+        return (c.red, c.green, c.blue)
+
+    def _steps(self, cols) -> int:
+        far = max(max(abs(a.red - b.red), abs(a.green - b.green), abs(a.blue - b.blue)) for a, b in zip(cols, cols[1:]))
+        return max(8, min(256, int(far * 255 * (len(cols) - 1)) + 1))
+
+    def linearGradient(self, x0, y0, x1, y1, cols, pos, extend=True):
+        """A gradient along (x0, y0) to (x1, y1) over what the clip leaves: bands of flat colour across it (each a
+        step no eye sees), and the end colours beyond its ends."""
+        inv = self._inverse()
+        ux, uy = x1 - x0, y1 - y0
+        ln = math.hypot(ux, uy)
+        if inv is None or ln < 1e-9:
+            return
+        nx, ny = -uy / ln, ux / ln
+        bx = self._clip_box()
+        ts, ss = [], []
+        for cx, cy in ((bx[0], bx[1]), (bx[2], bx[1]), (bx[2], bx[3]), (bx[0], bx[3])):
+            px, py = _apply(inv, cx, cy)
+            ts.append(((px - x0) * ux + (py - y0) * uy) / (ln * ln))
+            ss.append((px - x0) * nx + (py - y0) * ny)
+        t0, t1, s0, s1 = min(ts), max(ts), min(ss), max(ss)
+        if t1 <= t0 or s1 <= s0:
+            return
+        a = self.gs["fa"]
+        if a < 0.999:
+            self.flattened += 1
+        n = self._steps(cols)
+        out = []
+
+        def band(ta, tb, rgb):
+            ta, tb = max(ta, t0), min(tb, t1)
+            if tb <= ta:
+                return
+            rgb = tuple(1 + a * (v - 1) for v in rgb) if a < 0.999 else rgb
+            q = [_apply(self.ctm, x0 + ux * t + nx * s, y0 + uy * t + ny * s) for t, s in ((ta, s0), (tb, s0), (tb, s1), (ta, s1))]
+            out.append(f"{self._rg(rgb)} " + " ".join(_n(v) for pt in q for v in pt) + " B")  # (B: a filled four-sided shape)
+        if t0 < 0:
+            band(t0, 0.0, self._ramp(cols, pos, 0.0))
+        for i in range(n):
+            # each band reaches a little under the next, so no hairline of the page shows between them
+            band(i / n, (i + 1.5) / n if i < n - 1 else 1.0, self._ramp(cols, pos, (i + 0.5) / n))
+        if t1 > 1:
+            band(1.0, t1, self._ramp(cols, pos, 1.0))
+        self._add("\n".join(out), self._clip_box())
+
+    def radialGradient(self, cx, cy, r, cols, pos, extend=True):
+        a = self.gs["fa"]
+        if a < 0.999:
+            self.flattened += 1
+        fade = (lambda rgb: tuple(1 + a * (v - 1) for v in rgb)) if a < 0.999 else (lambda rgb: rgb)
+        bx = self._clip_box()
+        out = [f"{self._rg(fade(self._ramp(cols, pos, 1.0)))} {_n(bx[0])} {_n(bx[1])} m {_n(bx[2])} {_n(bx[1])} l {_n(bx[2])} {_n(bx[3])} l {_n(bx[0])} {_n(bx[3])} l h f"]
+        n = self._steps(cols)
+        for i in range(n, 0, -1):
+            d, _, _ = _ps_path(_ellipse(cx, cy, r * i / n, r * i / n), self.ctm)
+            out.append(f"{self._rg(fade(self._ramp(cols, pos, (i - 0.5) / n)))} {d} f")
+        self._add("\n".join(out), bx)
+
+    def drawImage(self, img, x, y, w, h, mask=None):
+        """A picture, as a picture (on white where it is see-through)."""
+        from PIL import Image
+        im = getattr(img, "_image", None)
+        if im is None:
+            return
+        im = im.convert("RGBA")
+        if max(im.size) > 4000:
+            im.thumbnail((4000, 4000))
+        flat = Image.new("RGB", im.size, (255, 255, 255))
+        flat.paste(im, mask=im.split()[3])
+        iw, ih = flat.size
+        m = _mul(self.ctm, (w, 0, 0, h, x, y))
+        data = base64.a85encode(flat.tobytes(), wrapcol=76, adobe=True).decode("ascii")[2:]  # (without the leading <~)
+        body = (f"q [{' '.join(_n(v) if abs(v) >= 1 else f'{v:.6f}' for v in m)}] concat /DeviceRGB setcolorspace\n"
+                f"<< /ImageType 1 /Width {iw} /Height {ih} /BitsPerComponent 8 /Decode [0 1 0 1 0 1] "
+                f"/ImageMatrix [{iw} 0 0 -{ih} 0 {ih}] /DataSource currentfile /ASCII85Decode filter >> image\n{data}\nQ")
+        box = [_apply(m, px, py) for px, py in ((0, 0), (1, 0), (1, 1), (0, 1))]
+        self._add(body, (min(p[0] for p in box), min(p[1] for p in box), max(p[0] for p in box), max(p[1] for p in box)))
+
+    def drawText(self, t):
+        """Text as its glyphs' outlines: each glyph a procedure in the font's own units, placed by a matrix."""
+        from reportlab.pdfbase import pdfmetrics
+        g = self.gs
+        x = 0.0
+        parts = []
+        for text, name, size in t.runs:
+            font = _font(name)
+            ol = _outline_font(name)
+            k = size / ol.upm
+            for ch in text:
+                gid = font.face.charToGlyph.get(ord(ch))
+                if gid is not None and ol.path(gid):
+                    key = (name, gid)
+                    proc = self.glyphs.get(key)
+                    if proc is None:
+                        proc = self.glyphs[key] = f"g{len(self.glyphs)}"
+                        d, _, _ = _ps_path(ol.path(gid), IDENT)
+                        self.defs.append(f"/{proc}{{{d}}}bind def")
+                    m = _mul(self.ctm, (k, 0, 0, k, x, 0))
+                    parts.append("[" + " ".join(f"{v:.6f}".rstrip("0").rstrip(".") if abs(v) < 10 else _n(v) for v in m) + f"]{{{proc}}}gl")
+                x += pdfmetrics.stringWidth(ch, name, size) + t.spacing
+        if not parts:
+            return
+        path = "n " + " ".join(parts)
+        p0, p1 = _apply(self.ctm, 0, -0.3 * (t.runs[0][2])), _apply(self.ctm, x, t.runs[0][2])
+        box = (min(p0[0], p1[0]), min(p0[1], p1[1]), max(p0[0], p1[0]), max(p0[1], p1[1]))
+        if t.mode in (0, 2) and g["fa"] > 0.004:
+            self._add(f"{self._rg(self._solid(g['fill'], g['fa']))} {path} f", box)
+        if t.mode in (1, 2) and g["sa"] > 0.004:
+            self._add(f"{self._rg(self._solid(g['stroke'], g['sa']))} {self._stroke_state()} {path} S", box)
+
+    # ---- the file
+    def save(self, title: str = "") -> bytes:
+        W, H = self.W, self.H
+        safe = re.sub(r"[^\x20-\x7e]", "?", title or "").replace("(", "").replace(")", "")[:120]
+        head = ["%!PS-Adobe-3.0 EPSF-3.0", f"%%BoundingBox: 0 0 {math.ceil(W - 1e-6)} {math.ceil(H - 1e-6)}",
+                f"%%HiResBoundingBox: 0 0 {W:.4f} {H:.4f}", "%%Creator: research_brain", *([f"%%Title: {safe}"] if safe else []),
+                "%%LanguageLevel: 2", "%%Pages: 1", "%%EndComments", "%%BeginProlog", "/rbdict 400 dict def rbdict begin",
+                self.PROLOG + "/B{m l l l h f}bind def", *self.defs, "end", "%%EndProlog", "%%Page: 1 1", "rbdict begin q",
+                f"0 0 m {_n(W)} 0 l {_n(W)} {_n(H)} l 0 {_n(H)} l h W"]
+        out, cur = head, ()
+        for it in self.items:
+            if it["clip"] != cur:
+                if cur:
+                    out.append("Q")
+                if it["clip"]:
+                    out.append("q " + " ".join("n " + self.clips[i][0] for i in it["clip"]))
+                cur = it["clip"]
+            out.append(it["body"])
+        if cur:
+            out.append("Q")
+        out += ["Q end", "showpage", "%%Trailer", "%%EOF", ""]
+        # no line longer than 255 characters (the document structuring conventions ask it of an EPS): broken at a space
+        lines = []
+        for ln in "\n".join(out).split("\n"):
+            while len(ln) > 240 and not ln.startswith("%"):
+                cut = ln.rfind(" ", 0, 240)
+                if cut <= 0:
+                    break
+                lines.append(ln[:cut])
+                ln = ln[cut + 1:]
+            lines.append(ln)
+        return "\n".join(lines).encode("ascii")
+
+
+def to_eps(svg_text: str, width_pt: float | None = None, height_pt: float | None = None, title: str | None = None) -> tuple[bytes, int]:
+    """A standalone SVG as an EPS of width_pt x height_pt (default: the drawing's own size, 96 px to the inch): the
+    same drawing as to_pdf, as PostScript level 2 with its text as outlines. Returns the file and how many
+    see-through paints were made solid (PostScript has no transparency). Raises ValueError when it can't be drawn."""
+    root = _root_of(svg_text)
+    W, H, vb = _page_size(root, width_pt, height_pt)
+    c = _EpsCanvas(W, H)
+    _draw_on(c, root, W, H, vb)
+    return c.save(_title_of(root, title)), c.flattened
 
 
 # ---------------------------------------------------------------- the endpoint
@@ -1336,6 +1880,19 @@ def figure_pdf(body: FigurePdfIn):
     except Exception as e:  # noqa: BLE001
         raise HTTPException(422, f"the figure could not be drawn as a PDF: {e}") from e
     return Response(pdf, media_type="application/pdf")
+
+
+@router.post("/api/figures/eps")
+def figure_eps(body: FigurePdfIn):
+    """The figure as a vector EPS (static/figedit.js exportAs('eps')); 422 when it can't be drawn (the page then
+    saves an EPS that holds a picture instead). X-RB-Flattened: how many see-through paints were made solid."""
+    try:
+        eps, flat = to_eps(body.svg, body.width_pt, body.height_pt, body.title)
+    except ValueError as e:
+        raise HTTPException(422, str(e)) from e
+    except Exception as e:  # noqa: BLE001
+        raise HTTPException(422, f"the figure could not be drawn as an EPS: {e}") from e
+    return Response(eps, media_type="application/postscript", headers={"X-RB-Flattened": str(flat)})
 
 
 def install(app) -> None:

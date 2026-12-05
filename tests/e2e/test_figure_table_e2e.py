@@ -268,7 +268,7 @@ def test_the_table_stays_with_the_figure_copy_data_returns_it_and_it_maps_again(
     box = page.locator("#chat-log .md-visual-chart")
     box.locator(".rb-figmore-btn").dispatch_event("click")
     assert box.locator(".rb-figmore").is_visible()
-    assert [b.inner_text() for b in box.locator(".rb-figmore button").all() if b.is_visible()] == ["Save SVG", "Save PNG", "Copy data", "Show code"]
+    assert [b.inner_text() for b in box.locator(".rb-figmore button").all() if b.is_visible()] == ["Save SVG", "Save PNG", "Save TIFF", "Save EPS", "Copy data", "Show code"]
     box.get_by_role("menuitem", name="Copy data").dispatch_event("click")
     _wait(page, "window.__clip !== null")
     assert page.evaluate("window.__clip") == CSV

@@ -8,7 +8,13 @@
 - every colour has the contrast of a graphic (3:1, WCAG 1.4.11) on the background of each style: white (Paper, saved
   files), the app's sheet, Expressive's card, and the dark theme's card and sheet;
 - no style has a palette of its own (Presentation's and Expressive's were never tested), and the sequential ramp's
-  lightest step shows on its background (it started near white).
+  lightest step shows on its background (it started near white);
+- the two ramps a heatmap and its colour bar are drawn in: the sequential one runs one way in lightness for every
+  reader (full colour vision, each deficiency, greyscale), in steps large enough to see; the diverging one has a
+  light (dark theme: dark) centre, each arm running one way from it in steps a reader sees, and its two arms stay
+  apart for each deficiency. In greyscale a diverging ramp shows how far a value is from the centre, not on which
+  side: the two arms print as the same greys (true of any diverging ramp), which is why a diverging field's contour
+  lines are dashed below the centre.
 
 Run:  python -m pytest -q tests/test_figure_palette.py
 """
@@ -193,3 +199,70 @@ def test_the_sequential_ramp_shows_from_its_first_step():
         ls = [lstar(c) for c in seq]
         steps = [b - a for a, b in zip(ls, ls[1:])]
         assert all(s < -3 for s in steps) or all(s > 3 for s in steps), (theme, [round(x) for x in ls])
+
+
+VISION = ["normal", "deuteranopia", "protanopia", "tritanopia", "grey"]
+
+
+def _l(hex_, kind):
+    return _lab(seen(hex_, kind))[0]
+
+
+@pytest.mark.parametrize("theme", ["light", "dark"])
+@pytest.mark.parametrize("kind", VISION)
+def test_the_sequential_ramp_is_ordered_for_every_reader(theme, kind):
+    """A field's values are read off the ramp by lightness: it runs one way, in steps of 4 L* or more, for full colour
+    vision, each deficiency and in black and white, and its two ends are far apart."""
+    seq = PAL[theme]["seq"]
+    ls = [_l(c, kind) for c in seq]
+    steps = [b - a for a, b in zip(ls, ls[1:])]
+    assert all(s <= -4 for s in steps) or all(s >= 4 for s in steps), (theme, kind, [round(x) for x in ls])
+    assert abs(ls[-1] - ls[0]) >= 50, (theme, kind, [round(x) for x in ls])
+    assert min(apart(a, b, kind) for a, b in zip(seq, seq[1:])) >= 4
+
+
+@pytest.mark.parametrize("theme", ["light", "dark"])
+@pytest.mark.parametrize("kind", VISION)
+def test_the_diverging_ramp_is_ordered_from_its_centre_for_every_reader(theme, kind):
+    """Seven steps, the centre the lightest (in the dark theme the darkest); each arm runs one way from it, by 5 L*
+    or more a step, so the distance from the centre reads by lightness for every reader, in greyscale too."""
+    div = PAL[theme]["div"]
+    assert len(div) == 7
+    ls = [_l(c, kind) for c in div]
+    sign = 1 if theme == "light" else -1  # the centre is lighter (light theme) or darker (dark) than the arms
+    left = [sign * (ls[i + 1] - ls[i]) for i in range(0, 3)]
+    right = [sign * (ls[i] - ls[i + 1]) for i in range(3, 6)]
+    assert all(s >= 5 for s in left + right), (theme, kind, [round(x) for x in ls])
+    assert sign * (ls[3] - ls[0]) >= 40 and sign * (ls[3] - ls[6]) >= 40
+    # the arms are about as deep as each other, so a value and its opposite read as equally far from the centre
+    # (a protanope sees the red arm darker than the blue one, by up to 16 L* in the dark theme)
+    assert abs(ls[0] - ls[6]) <= 17 and abs(ls[1] - ls[5]) <= 17 and abs(ls[2] - ls[4]) <= 12, (theme, kind, [round(x) for x in ls])
+
+
+@pytest.mark.parametrize("theme", ["light", "dark"])
+@pytest.mark.parametrize("kind", ["normal", "deuteranopia", "protanopia", "tritanopia"])
+def test_the_diverging_ramps_two_sides_stay_apart(theme, kind):
+    """Below and above the centre are different colours for every colour vision: each step and its mirror are far
+    apart (red against blue: a deuteranope's and a protanope's confusion is red against green)."""
+    div = PAL[theme]["div"]
+    for i in range(3):
+        d = apart(div[i], div[6 - i], kind)
+        need = 30 if i == 0 else 20 if i == 1 else 10
+        assert d >= need, f"{theme} diverging ramp, {kind}: {div[i]} and {div[6 - i]} are {d:.1f} apart, under {need}"
+
+
+def test_in_greyscale_a_diverging_ramp_does_not_tell_its_sides_apart():
+    """Stated, not hidden: the two ends print as nearly the same grey, so the side is told another way (dashed
+    contour lines below the centre, static/figures.js; the numbers on the colour bar)."""
+    for theme in ("light", "dark"):
+        div = PAL[theme]["div"]
+        assert apart(div[0], div[6], "grey") < 10
+    assert "rb_contours_below" in SRC and "strokeDash: [3, 2.5]" in SRC
+
+
+def test_a_field_is_drawn_in_the_tested_ramps():
+    """The continuous heatmap and its colour bar take the theme's sequential and diverging ramps (t.seq, t.div), the
+    same ones tested above, and no colours of their own."""
+    body = SRC[SRC.index("const fieldMap = (v, vals) => {"):SRC.index("return { bar, cellOf")]
+    assert "let ramp = isDiv ? t.div : t.seq;" in body
+    assert not re.findall(r"#[0-9A-Fa-f]{6}", body.replace("#FFFFFF", "").replace("#15181B", "").replace("#000000", "")), "a colour written into the field"

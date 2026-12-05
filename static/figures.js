@@ -633,6 +633,70 @@
     }
     return { rows: out, errFields, units };
   }
+  // ---------------------------------------------------------------- a field of numbers: ramps, levels, contour lines
+  const hexRgb = (h) => [1, 3, 5].map((i) => parseInt(String(h).slice(i, i + 2), 16));
+  /** The colour a share f (0 to 1) of the way along a ramp of hex colours (straight between its steps, as Vega and
+   *  an SVG gradient both draw it, so a cell, its place on the colour bar and a contour's label agree). */
+  function rampAt(ramp, f) {
+    const n = ramp.length - 1, p = Math.max(0, Math.min(1, Number.isFinite(f) ? f : 0)) * n, i = Math.min(n - 1, Math.floor(p));
+    const a = hexRgb(ramp[i]), b = hexRgb(ramp[i + 1]), u = p - i;
+    return '#' + a.map((v, k) => Math.round(v + (b[k] - v) * u).toString(16).padStart(2, '0')).join('').toUpperCase();
+  }
+  /** Round values from lo to hi, about n of them (1, 2 or 5 times a power of ten apart). */
+  function roundSteps(lo, hi, n) {
+    if (!(hi > lo)) return [];
+    const raw = (hi - lo) / Math.max(1, n), mag = 10 ** Math.floor(Math.log10(raw)), e = raw / mag;
+    const st = (e >= 7.07 ? 10 : e >= 3.16 ? 5 : e >= 1.41 ? 2 : 1) * mag, out = [];
+    for (let k = Math.ceil(lo / st - 1e-9); k * st <= hi + st * 1e-9; k++) out.push(+(k * st).toPrecision(12));
+    return out;
+  }
+  /** The lines along which a gridded field z[j][i] (at xs[i], ys[j]) has the value `level`: a list of lines, each a
+   *  list of [x, y]. Marching squares, each crossing placed by straight interpolation along its grid edge; a saddle
+   *  is decided by the square's mean. Squares with a missing corner have no line. */
+  function contourLines(xs, ys, z, level) {
+    const nx = xs.length, ny = ys.length, segs = [], at = new Map();
+    const pt = (kind, i, j) => {  // the crossing on the edge from node (i, j) to the right ('h') or upwards ('v')
+      const a = z[j][i], b = kind === 'h' ? z[j][i + 1] : z[j + 1][i], u = (level - a) / (b - a);
+      return kind === 'h' ? [xs[i] + u * (xs[i + 1] - xs[i]), ys[j]] : [xs[i], ys[j] + u * (ys[j + 1] - ys[j])];
+    };
+    const add = (e1, e2) => {
+      const k = segs.length;
+      segs.push({ e: [e1.join(), e2.join()], p: [pt(...e1), pt(...e2)], used: false });
+      for (const e of segs[k].e) { if (!at.has(e)) at.set(e, []); at.get(e).push(k); }
+    };
+    for (let j = 0; j < ny - 1; j++) for (let i = 0; i < nx - 1; i++) {
+      const a = z[j][i], b = z[j][i + 1], c = z[j + 1][i + 1], d = z[j + 1][i];
+      if (![a, b, c, d].every(Number.isFinite)) continue;
+      const A = a >= level, B = b >= level, C = c >= level, D = d >= level;
+      const bottom = ['h', i, j], right = ['v', i + 1, j], top = ['h', i, j + 1], left = ['v', i, j];
+      const cross = [A !== B && bottom, B !== C && right, C !== D && top, D !== A && left].filter(Boolean);
+      if (cross.length === 2) add(cross[0], cross[1]);
+      else if (cross.length === 4) {
+        const mid = (a + b + c + d) / 4 >= level;
+        if (mid !== A) { add(left, bottom); add(right, top); } else { add(bottom, right); add(top, left); }
+      }
+    }
+    // the pieces joined end to end into lines (open ones from an end, then the closed ones)
+    const lines = [];
+    const walk = (k0, e0) => {
+      const line = [];
+      let k = k0, from = e0;
+      for (;;) {
+        const sg = segs[k]; sg.used = true;
+        const i = sg.e[0] === from ? 0 : 1;
+        if (!line.length) line.push(sg.p[i]);
+        line.push(sg.p[1 - i]);
+        from = sg.e[1 - i];
+        const next = (at.get(from) || []).find((q) => !segs[q].used);
+        if (next === undefined) break;
+        k = next;
+      }
+      return line;
+    };
+    for (const [e, ks] of at) if (ks.length === 1 && !segs[ks[0]].used) lines.push(walk(ks[0], e));
+    segs.forEach((sg, k) => { if (!sg.used) lines.push(walk(k, sg.e[0])); });
+    return lines;
+  }
   const human = (f) => String(f).replace(/__err$/, '').replace(/[_]+/g, ' ').replace(/\s+/g, ' ').trim().replace(/^./, (c) => c.toUpperCase());
   const asField = (v) => (typeof v === 'string' ? { field: v } : v && typeof v === 'object' && v.field ? { ...v } : null);
   const titleOf = (fs, fallback) => {
@@ -649,6 +713,7 @@
     area: 'area', scatter: 'scatter', 'scatter plot': 'scatter', points: 'scatter', point: 'scatter', xy: 'scatter',
     heatmap: 'heatmap', 'heat map': 'heatmap', matrix: 'heatmap', histogram: 'histogram', hist: 'histogram',
     box: 'box', boxplot: 'box', 'box plot': 'box', dot: 'dot', lollipop: 'dot', timeline: 'timeline',
+    field: 'heatmap', 'field map': 'heatmap', 'continuous heatmap': 'heatmap', 'filled contour': 'heatmap', 'contour map': 'heatmap',
     contour: 'heatmap', contourf: 'heatmap', surface: 'heatmap', '3d': 'heatmap', mesh: 'heatmap', 'color map': 'heatmap', colormap: 'heatmap', density: 'heatmap', grid: 'heatmap', imshow: 'heatmap', pcolormesh: 'heatmap',
     'line plot': 'line', plot: 'auto', chart: 'auto', 'scatterplot': 'scatter', bubble: 'scatter', column_chart: 'bar',
     errorbar: 'bar', 'error bar': 'bar', 'error bars': 'bar', violin: 'box', 'step': 'line', spline: 'line', curve: 'line',
@@ -824,6 +889,161 @@
     const yTip = y ? { field: y.field, type: 'quantitative', title: yTitle, format: fmtY || ',.4~g' } : null;
     const layers = [];
     let enc, legend = true, params = [], endRoom = 0;
+    /* A continuous heatmap: a field of numbers on a grid of two numeric columns (a field map, a parameter sweep),
+     * drawn as an image of cells that meet edge to edge on numeric axes, with a colour bar beside the plot, and
+     * contour lines when asked. In the simple spec:
+     *   "kind": "heatmap" with numeric "x" and "y" and a "value": continuous when the grid is larger than a table of
+     *       cells is read as (more than 80 cells, or 12 along a side), or when asked: "continuous": true (false keeps
+     *       the table of cells), or a kind that says so ("contour", "field", "surface", "imshow" ...) with three
+     *       or more values a side;
+     *   "contours": true | a count | a list of levels, "contourLabels": false to leave their numbers off;
+     *   the colours: the sequential ramp, or the diverging one centred on zero when the values cross zero or
+     *       "diverging": true ("center": c centres it elsewhere; "diverging": false keeps the sequential ramp);
+     *       "scale": "log" (or "value": {"field", "log": true}) for a log colour scale; "value": {"domain": [lo, hi]}
+     *       for a range of its own. "x" and "y" take "log": true like any axis.
+     * The colour bar is a layer of the same view, on a y scale of its own: a rectangle filled with the ramp as one
+     * gradient, right of the plot, and that scale's axis (ticks, numbers, the value's title and unit) beside it. */
+    let field = null;
+    const fieldMap = (v, vals) => {
+      const rawKind = String(s.kind || s.chart || '').toLowerCase();
+      const isN = (f) => kinds[f.field] === 'num' || kinds[f.field] === 'year';
+      let want = [s.contours, s.contour, s.levels].find((q) => q !== undefined);
+      if (want === 0 || want === null || want === 'none') want = false;
+      const scaleWord = String(s.colorScale || s.colourScale || s.scale || v.scale || '').toLowerCase();
+      const log = v.log === true || /^log/.test(scaleWord);
+      const explicit = s.continuous === true || !!want;
+      if (s.continuous === false || !isN(x) || !isN(y)) return null;
+      const uniq = (f) => [...new Set(data.map((r) => r[f.field]).filter((q) => typeof q === 'number' && Number.isFinite(q)))].sort((a, b) => a - b);
+      const xs = uniq(x), ys = uniq(y), nx = xs.length, ny = ys.length;
+      if (nx < 2 || ny < 2) return null;
+      const gridded = data.length >= 0.6 * nx * ny;
+      if (!gridded) {
+        if (explicit) throw new Error(`a continuous heatmap needs a grid: a "${v.field}" for each pair of "${x.field}" and "${y.field}" (${nx} by ${ny} values here, and ${data.length} rows)`);
+        return null;
+      }
+      // a kind that names a field ("contour", "surface", "imshow" ...) asks for it too, from three values a side
+      // (a small model's "contourf" of four cells stays a table of cells)
+      const byKind = /contour|surface|field|imshow|pcolor|mesh|density|colou?r ?map|continuous/.test(rawKind) && nx >= 3 && ny >= 3;
+      if (!explicit && !log && !byKind && !(kinds[x.field] === 'num' && kinds[y.field] === 'num' && (nx * ny > 80 || Math.max(nx, ny) > 12))) return null;
+      if (want === undefined && byKind && /contour/.test(rawKind)) want = true;
+      if (nx * ny > 40000) throw new Error('a continuous heatmap takes up to 40,000 cells (200 by 200): give a coarser grid');
+      if ((x.log && xs[0] <= 0) || (y.log && ys[0] <= 0)) throw new Error('a log axis needs values above zero');
+      const lo = Math.min(...vals), hi = Math.max(...vals);
+      if (log && !(lo > 0)) throw new Error(`a log colour scale needs every "${v.field}" above zero (the smallest here is ${lo})`);
+      const mid = [s.center, s.centre, s.midpoint].map(num).find((q) => q !== null);
+      const isDiv = !log && s.diverging !== false && !/^(seq|lin)/.test(scaleWord) && (!!s.diverging || /^div/.test(scaleWord) || mid !== undefined || (lo < 0 && hi > 0));
+      let dom = Array.isArray(v.domain) && v.domain.length === 2 && v.domain.every((q) => num(q) !== null) ? v.domain.map(num).sort((a, b) => a - b) : null;
+      if (dom && (!(dom[1] > dom[0]) || (log && !(dom[0] > 0)))) dom = null;
+      if (!dom) {
+        const c0 = mid === undefined ? 0 : mid, m = Math.max(Math.abs(hi - c0), Math.abs(lo - c0)) || 1;
+        dom = isDiv ? [c0 - m, c0 + m] : hi > lo ? [lo, hi] : log ? [lo / 2, hi * 2] : [lo - 1, hi + 1];
+      }
+      // the sequential ramp from its first step that shows on the background (a ramp chosen in Edit figure, or a
+      // look's own greys, can start at white: the lowest part of the field was then the colour of the page)
+      const shows = (c) => { const a = lum(c), b = lum(t.lookBg || t.card || '#FFFFFF'); return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05) >= 1.3; };
+      let ramp = isDiv ? t.div : t.seq;
+      if (!isDiv) {
+        const a = ramp.findIndex(shows), b = ramp.length - 1 - ramp.slice().reverse().findIndex(shows);
+        if (a >= 0 && b - a >= 2 && (a > 0 || b < ramp.length - 1)) ramp = ramp.slice(a, b + 1);
+      }
+      const tr = (q) => (log ? Math.log10(q) : q);
+      const share = (q) => (tr(q) - tr(dom[0])) / (tr(dom[1]) - tr(dom[0]));
+      // each cell reaches halfway to its neighbours (on a log axis, halfway in the logarithm)
+      const edges = (u0, lg) => {
+        const u = lg ? u0.map(Math.log10) : u0, n = u.length, e = [u[0] - (u[1] - u[0]) / 2];
+        for (let i = 0; i < n - 1; i++) e.push((u[i] + u[i + 1]) / 2);
+        e.push(u[n - 1] + (u[n - 1] - u[n - 2]) / 2);
+        return lg ? e.map((q) => 10 ** q) : e;
+      };
+      const ex = edges(xs, x.log), ey = edges(ys, y.log);
+      const ix = new Map(xs.map((q, i) => [q, i])), iy = new Map(ys.map((q, j) => [q, j]));
+      const z = ys.map(() => new Array(nx).fill(NaN)), cells = [];
+      for (const r of data) {
+        const i = ix.get(r[x.field]), j = iy.get(r[y.field]), q = r[v.field];
+        if (i === undefined || j === undefined || typeof q !== 'number' || !Number.isFinite(q) || (log && q <= 0)) continue;
+        z[j][i] = q;
+        cells.push({ ...r, _x0: ex[i], _x1: ex[i + 1], _y0: ey[j], _y1: ey[j + 1] });
+      }
+      const H = chartHeight(kind, width, L);
+      const pos = (f, fld, e, title, n) => ({ field: fld, type: 'quantitative', title,
+        scale: { domain: [e[0], e[e.length - 1]], nice: false, zero: false, ...(f.log ? { type: 'log' } : {}) },
+        axis: { grid: false, ...(f.log ? {} : { tickCount: n }), ...(kinds[f.field] === 'year' ? { format: 'd' } : {}), ...(f.format ? { format: f.format } : f.log ? logAxis() : {}) } });
+      enc = { x: pos(x, '_x0', ex, xTitle, Math.max(3, Math.round((width - 150) / (L.ticks === 'out' ? 70 : 95)))), x2: { field: '_x1' },
+        y: pos(y, '_y0', ey, yTitle, Math.max(3, Math.round(H / 55))), y2: { field: '_y1' } };
+      const vt = uniText(titleOf(v, human(v.field)));
+      const nf = numFmt(vals), fmtV = v.format || nf.format;
+      const colour = { field: v.field, type: 'quantitative', scale: { type: log ? 'log' : 'linear', domain: dom, range: ramp, clamp: true, nice: false }, legend: null };
+      // (each cell outlined in its own colour: cells that only touch showed hairlines of the background between them)
+      layers.push({ name: 'rb_field', data: { values: cells }, mark: { type: 'rect', clip: true, strokeWidth: 0.7 },
+        encoding: { ...enc, fill: colour, stroke: colour,
+          tooltip: tip([{ ...x, type: 'quantitative', title: xTitle }, { ...y, type: 'quantitative', title: yTitle }, { field: v.field, type: 'quantitative', title: vt, format: fmtV }]) } });
+      const sx = { field: '_ax', type: 'quantitative', scale: enc.x.scale }, sy = { field: '_ay', type: 'quantitative', scale: enc.y.scale };
+      // ---- contour lines: dark on the light part of the ramp, white on the dark part, their numbers on the line
+      let levels = [];
+      if (want) {
+        if (Array.isArray(want)) levels = want.map(num).filter((q) => q !== null && (!log || q > 0));
+        else if (log) {
+          const d0 = Math.floor(Math.log10(dom[0])), d1 = Math.ceil(Math.log10(dom[1]));
+          for (let d = d0; d <= d1; d++) for (const m of d1 - d0 <= 3 ? [1, 2, 5] : [1]) levels.push(+(m * 10 ** d).toPrecision(12));
+        } else levels = roundSteps(dom[0], dom[1], typeof want === 'number' && want > 0 ? Math.min(40, want) : 7);
+        const eps = 1e-9 * Math.abs(tr(dom[1]) - tr(dom[0]));
+        levels = [...new Set(levels)].filter((q) => tr(q) > tr(dom[0]) + eps && tr(q) < tr(dom[1]) - eps).sort((a, b) => a - b).slice(0, 40);
+        const ax = x.log ? xs.map(Math.log10) : xs, ay = y.log ? ys.map(Math.log10) : ys, zz = log ? z.map((row) => row.map(Math.log10)) : z;
+        const back = (p) => [x.log ? 10 ** p[0] : p[0], y.log ? 10 ** p[1] : p[1]];
+        const segs = [], dashed = [], labels = [], placed = [];
+        const lf = numFmt(levels);
+        const plotW = Math.max(120, width - 150);
+        const tr0 = (q, lg) => (lg ? Math.log10(q) : q);
+        // (where a point of the grid is drawn, about: y runs up)
+        const px = (p) => [(p[0] - tr0(ex[0], x.log)) / (tr0(ex[nx], x.log) - tr0(ex[0], x.log)) * plotW, (1 - (p[1] - tr0(ey[0], y.log)) / (tr0(ey[ny], y.log) - tr0(ey[0], y.log))) * H];
+        TXT = { ...TXT0, font: t.font || FONT };
+        for (const lv of levels) {
+          const bg = rampAt(ramp, share(lv)), col = lum(bg) < 0.2 ? '#FFFFFF' : '#15181B';
+          const lines = contourLines(ax, ay, zz, tr(lv));
+          // (on a diverging field the lines below its centre are dashed: the sign reads without colour, in print too)
+          const below = isDiv && share(lv) < 0.5 - 1e-9;
+          for (const ln of lines) for (let i = 0; i + 1 < ln.length; i++) { const a = back(ln[i]), b = back(ln[i + 1]); (below ? dashed : segs).push({ _ax: a[0], _ay: a[1], _bx: b[0], _by: b[1], _col: col }); }
+          if (s.contourLabels === false || s.labels === false || !lines.length) continue;
+          // its number on its longest line, where it is clear of the plot's edge and of the numbers before it
+          const txt = lf.show(lv), tw = measure(txt, Math.max(10 * L.text / 11, 9.2), 600) + 8, th = Math.max(12 * L.text / 11, 11) + 4;
+          const ln = lines.reduce((a, b) => (b.length > a.length ? b : a));
+          for (const f of [0.5, 0.3, 0.7, 0.15, 0.85]) {
+            const p = ln[Math.min(ln.length - 1, Math.floor(ln.length * f))], q = px(p);
+            if (q[0] < tw / 2 + 4 || q[0] > plotW - tw / 2 - 4 || q[1] < th / 2 + 2 || q[1] > H - th / 2 - 2) continue;
+            if (placed.some((o) => Math.abs(o[0] - q[0]) < (o[2] + tw) / 2 + 4 && Math.abs(o[1] - q[1]) < th + 2)) continue;
+            placed.push([q[0], q[1], tw]);
+            const w = back(p);
+            labels.push({ _ax: w[0], _ay: w[1], _t: txt, _col: col, _bg: bg });
+            break;
+          }
+        }
+        const paint = (f) => ({ field: f, type: 'nominal', scale: null, legend: null });
+        const lineOf = (name, values, dash) => ({ name, data: { values }, mark: { type: 'rule', clip: true, strokeWidth: 1, strokeCap: dash ? 'butt' : 'round', tooltip: false, ...(dash ? { strokeDash: [3, 2.5] } : {}) },
+          encoding: { x: sx, y: sy, x2: { field: '_bx' }, y2: { field: '_by' }, stroke: paint('_col') } });
+        if (segs.length) layers.push(lineOf('rb_contours', segs, false));
+        if (dashed.length) layers.push(lineOf('rb_contours_below', dashed, true));
+        if (labels.length) {
+          // (in type no smaller than the figure's smallest readable size, whatever the look's scale)
+          const text = { type: 'text', clip: true, fontSize: +Math.max(10, 9.2 * 11 / L.text).toFixed(2), fontWeight: 600, baseline: 'middle', tooltip: false };
+          // (each number on a patch of its line's own cell colour, so the line does not run through it)
+          layers.push({ data: { values: labels }, mark: { ...text, strokeWidth: 3.5, strokeJoin: 'round' }, encoding: { x: sx, y: sy, text: { field: '_t' }, fill: paint('_bg'), stroke: paint('_bg') } });
+          layers.push({ name: 'rb_contour_labels', data: { values: labels }, mark: text, encoding: { x: sx, y: sy, text: { field: '_t' }, fill: paint('_col') } });
+        }
+      }
+      // ---- the colour bar
+      const gap = L.ticks === 'out' ? 8 : 12, thick = L.ticks === 'out' ? 9 : 13;
+      const edge = t.dark ? t.rule : L.ticks === 'out' ? '#000000' : t.ink3;
+      const bar = { name: 'rb_colorbar', data: { values: [{ _lo: dom[0], _hi: dom[1] }] },
+        mark: { type: 'rect', clip: false, x: { expr: `width + ${gap}` }, x2: { expr: `width + ${gap + thick}` }, tooltip: false, stroke: edge, strokeWidth: 0.6,
+          color: { gradient: 'linear', x1: 0, y1: 1, x2: 0, y2: 0, stops: ramp.map((c, i) => ({ offset: +(i / (ramp.length - 1)).toFixed(4), color: c })) } },
+        encoding: { y: { field: '_lo', type: 'quantitative', title: vt, scale: { type: log ? 'log' : 'linear', domain: dom, nice: false, zero: false },
+          axis: { orient: 'right', offset: gap + thick, grid: false, domain: false, ticks: true, tickSize: 3.5, tickColor: edge, labelPadding: 3,
+            ...(log ? logAxis() : { tickCount: Math.max(3, Math.round(H / 55)), ...(v.format ? { format: v.format } : {}) }) } }, y2: { field: '_hi' } } };
+      // the cell a value of x and y falls in (an annotation's "x" and "y")
+      const near = (u, q) => u.reduce((b, w, i) => (Math.abs(w - q) < Math.abs(u[b] - q) ? i : b), 0);
+      const cellOf = (qx, qy) => { const i = near(xs, Number(num(qx) ?? qx)), j = near(ys, Number(num(qy) ?? qy)); return { _x0: ex[i], _x1: ex[i + 1], _y0: ey[j], _y1: ey[j + 1] }; };
+      return { bar, cellOf, height: H, dom, levels, log, diverging: isDiv };
+    };
     const nSeries = series ? new Set(data.map((r) => r[series.field])).size : 1;
     const seriesOrder = series ? catOrder(data.map((r) => r[series.field])) : null;
     // the series' colours: one categorical scale (its domain in the series' order) shared by every layer that colours
@@ -973,8 +1193,9 @@
       const v = value || (() => { const c = numeric.find((c) => c !== x.field && c !== y.field) || (y && numeric.find((c) => c !== x.field)); if (!c) throw new Error('a heatmap needs a "value" field: the number in each cell'); return { field: c }; })();
       if (v.field === y.field) { const c = cols.find((c) => c !== x.field && c !== v.field); if (!c) throw new Error('a heatmap needs "x", "y" and "value" fields'); y = { field: c }; }
       const vals = data.map((r) => Number(r[v.field])).filter(Number.isFinite);
-      const mid = (Math.min(...vals) + Math.max(...vals)) / 2;
       const div = s.diverging || (Math.min(...vals) < 0 && Math.max(...vals) > 0);
+      field = fieldMap(v, vals);
+      if (!field) {
       const axisOf = (f) => ({ field: f.field, type: 'ordinal', title: titleOf(f, human(f.field)), sort: kinds[f.field] === 'cat' ? catOrder(data.map((r) => r[f.field])) : 'ascending', axis: { labelAngle: 0, ticks: false, domain: false } });
       enc = { x: axisOf(x), y: { ...axisOf(y), sort: kinds[y.field] === 'cat' ? null : 'descending' } };
       const vt = uniText(titleOf(v, human(v.field)));
@@ -1003,6 +1224,7 @@
         }
         layers.push({ name: 'rb_cells', mark: { type: 'text', fontSize: cellFs, fontWeight: 600 }, encoding: { ...enc, text: { field: v.field, format: fmtV },
           color: { condition: { test, value: '#FFFFFF' }, value: '#15181B' } } });
+      }
       }
       legend = true;
     } else if (kind === 'histogram') {
@@ -1106,6 +1328,12 @@
       const range = Array.isArray(a.x) ? a.x : Array.isArray(a.at) ? a.at : a.from !== undefined && a.to !== undefined ? [a.from, a.to] : null;
       const xEncA = (f) => ({ field: f, type: enc.x.type === 'temporal' ? 'temporal' : enc.x.type === 'quantitative' ? 'quantitative' : enc.x.type });
       if (kind === 'heatmap' && a.x !== undefined && a.y !== undefined) {
+        if (field) {
+          layers.push({ data: { values: [field.cellOf(a.x, a.y)] }, mark: { type: 'rect', filled: false, clip: true, stroke: t.dark ? '#FFFFFF' : '#15181B', strokeWidth: 2, tooltip: false },
+            encoding: { x: { field: '_x0', type: 'quantitative', scale: enc.x.scale }, x2: { field: '_x1' }, y: { field: '_y0', type: 'quantitative', scale: enc.y.scale }, y2: { field: '_y1' } } });
+          if (lab) notes.push(lab);
+          return;
+        }
         const like = (v, f) => { const ex = data.find((r) => String(r[f]) === String(v) || Number(r[f]) === Number(v)); return ex ? ex[f] : v; };
         layers.push({ data: { values: [{ a: like(a.x, x.field), b: like(a.y, y.field) }] }, mark: { type: 'rect', filled: false, stroke: t.dark ? '#FFFFFF' : '#15181B', strokeWidth: 2.5, cornerRadius: 3 },
           encoding: { x: { ...enc.x, field: 'a' }, y: { ...enc.y, field: 'b' } } });  // the heatmap's own axes, sorted the same
@@ -1209,7 +1437,7 @@
       ...(title ? { title } : {}),
       data: { values: data },
       width: width,
-      height: kind === 'hbar' || kind === 'dot' ? Math.max(120, nCats * (series ? 16 * nSeries + 8 : 26) * (L.ticks === 'out' ? 0.8 : 1)) : kind === 'heatmap' ? Math.min(360, Math.max(160, new Set(data.map((r) => r[y.field])).size * 42)) : chartHeight(kind, width, L),
+      height: kind === 'hbar' || kind === 'dot' ? Math.max(120, nCats * (series ? 16 * nSeries + 8 : 26) * (L.ticks === 'out' ? 0.8 : 1)) : field ? field.height : kind === 'heatmap' ? Math.min(360, Math.max(160, new Set(data.map((r) => r[y.field])).size * 42)) : chartHeight(kind, width, L),
       layer: layers,
       ...(legend ? {} : { config: { legend: { disable: false } } }),
       autosize: { type: 'fit-x', contains: 'padding' },
@@ -1217,6 +1445,8 @@
     };
     shareCategoryOrder(vl);
     shareTitles(vl);
+    // a continuous heatmap's colour bar: beside the plot's own layers, on a y scale (and axis) of its own
+    if (field) { vl.layer = [{ layer: layers }, field.bar]; vl.resolve = { scale: { y: 'independent' } }; }
     return { vl };
   }
   /** A figure of panels ({"panels": [...]}, see isPanels) as one Vega-Lite concat, `width` the whole figure's.
@@ -1303,7 +1533,7 @@
         if (edge) return;
         for (const l of layersOf(v)) {
           const e = l.encoding && l.encoding[ch];
-          if (!e || typeof e !== 'object' || Array.isArray(e) || e.axis === null) continue;
+          if (!e || typeof e !== 'object' || Array.isArray(e) || e.axis === null || l.name === 'rb_colorbar') continue;
           if (!(e.field || e.aggregate || e.datum !== undefined)) continue;
           e.title = null;
           // (a y axis keeps its labels' height, unseen and a pixel wide: a panel's title stands above its axis, and
@@ -2166,6 +2396,74 @@
     for (const key of ['hconcat', 'vconcat', 'concat']) for (const pv of Array.isArray(vl[key]) ? vl[key] : []) { one(pv); if (pv && pv.spec) one(pv.spec); }
     if (vl.spec) one(vl.spec);
   }
+  /** Minor ticks, added to a compiled Vega spec (Vega has none of its own): for every axis of numbers on a linear
+   *  scale, a second axis on the same scale that draws only short tick marks, between the numbered ones: five to a
+   *  step of 1, 5 or 10 and four to a step of 2 (so they fall on round values), whole numbers only on an axis of
+   *  years or counts. Their places follow the scale as it is, zoomed or not (a signal works out the step Vega takes
+   *  for the axis's tick count). They are shorter and thinner than the look's own ticks; a look without ticks gets
+   *  them in its rule colour. A log axis gets the 2 to 9 of each decade the same way (Vega draws them itself only
+   *  over a few decades, and only where the look has ticks), left out where the decades are too close to show them.
+   *  Category and date axes have none.
+   *  `cfg` is the Vega config the chart is drawn with (whether the look draws ticks, their size and colour). */
+  function minorTicks(vg, cfg, t) {
+    const scales = new Map();
+    const collect = (g) => {
+      if (!g || typeof g !== 'object') return;
+      for (const sc of Array.isArray(g.scales) ? g.scales : []) if (sc && sc.name) scales.set(sc.name, sc);
+      for (const m of Array.isArray(g.marks) ? g.marks : []) if (m && m.type === 'group') collect(m);
+    };
+    collect(vg);
+    let n = 0;
+    const c = cfg || {}, base = c.axis || {};
+    const visit = (g) => {
+      if (!g || typeof g !== 'object') return;
+      for (const m of Array.isArray(g.marks) ? g.marks : []) if (m && m.type === 'group') visit(m);
+      if (!Array.isArray(g.axes)) return;
+      const add = [];
+      for (const a of g.axes) {
+        const sc = a && scales.get(a.scale);
+        if (!sc || a.grid === true || a.ticks === false && a.labels === false || a._rbMinor) continue;
+        const type = sc.type || 'linear';
+        if (type !== 'linear' && type !== 'log') continue;
+        const side = a.orient === 'left' || a.orient === 'right' ? c.axisY || {} : c.axisX || {};
+        const major = a.ticks !== undefined ? a.ticks !== false : side.ticks !== undefined ? side.ticks !== false : base.ticks !== false;
+        const size = typeof a.tickSize === 'number' ? a.tickSize : typeof base.tickSize === 'number' ? base.tickSize : 4;
+        const width = typeof a.tickWidth === 'number' ? a.tickWidth : typeof base.tickWidth === 'number' ? base.tickWidth : 1;
+        const colour = (major && (a.tickColor || base.tickColor)) || t.rule;
+        const mine = { scale: a.scale, orient: a.orient, grid: false, domain: false, labels: false, ticks: true, aria: false, minExtent: 0, maxExtent: 0,
+          tickSize: major ? Math.max(1.5, +(size * 0.55).toFixed(2)) : 3, tickWidth: major ? Math.max(0.5, +(width * 0.75).toFixed(2)) : 1, tickColor: colour,
+          tickOpacity: major ? 0.8 : 1, zindex: a.zindex || 0, ...(a.offset !== undefined ? { offset: a.offset } : {}), ...(a.position !== undefined ? { position: a.position } : {}) };
+        if (type === 'log') {
+          // every 2 to 9 of every decade (the scale's own ticks, asked for more than it has), while a decade is
+          // 24 px or more: closer than that they would be a grey band
+          const dq = `domain(${JSON.stringify(a.scale)})`, rq = `range(${JSON.stringify(a.scale)})`;
+          mine.tickCount = 200;
+          mine.tickOpacity = { signal: `abs(${rq}[1] - ${rq}[0]) / max(1e-9, abs(log(${dq}[1] / ${dq}[0]) / LN10)) >= 24 ? ${major ? 0.8 : 1} : 0` };
+          add.push(mine); continue;
+        }
+        const id = `rb_minor_${n++}`, d = `domain(${JSON.stringify(a.scale)})`;
+        const lo = `min(${d}[0], ${d}[1])`, hi = `max(${d}[0], ${d}[1])`;
+        let step;  // the numbered ticks' step, as an expression or a number
+        if (Array.isArray(a.values) && a.values.length > 1 && a.values.every((v) => typeof v === 'number')) {
+          const st = Math.abs(a.values[1] - a.values[0]), mant = st / 10 ** Math.floor(Math.log10(st) + 1e-9);
+          step = String(st / (Math.abs(mant - 2) < 0.01 ? 4 : Math.abs(mant - 1) < 0.01 || Math.abs(mant - 5) < 0.01 ? 5 : 2));
+        } else if (a.values !== undefined) continue;
+        else {
+          const count = typeof a.tickCount === 'number' ? String(a.tickCount) : a.tickCount && a.tickCount.signal ? `(${a.tickCount.signal})` : a.orient === 'left' || a.orient === 'right' ? 'ceil(height / 40)' : 'ceil(width / 40)';
+          const raw = `((${hi} - ${lo}) / max(1, ${count}))`, pw = `pow(10, floor(log(${raw}) / LN10))`, e = `(${raw} / ${pw})`;
+          step = `((${e} >= 7.0711 ? 2 : ${e} >= 3.1623 ? 1 : ${e} >= 1.4142 ? 0.5 : 0.2) * ${pw})`;
+        }
+        if (a.format === 'd') step = `max(1, ${step})`;
+        (g.signals || (g.signals = [])).push({ name: `${id}_step`, update: step },
+          { name: id, update: `${hi} > ${lo} && isFinite(${id}_step) && ${id}_step > 0 && (${hi} - ${lo}) / ${id}_step < 400 ? sequence(ceil(${lo} / ${id}_step - 1e-6) * ${id}_step, ${hi} + ${id}_step * 1e-6, ${id}_step) : []` });
+        mine.values = { signal: id };
+        add.push(mine);
+      }
+      g.axes.push(...add);
+    };
+    visit(vg);
+    return vg;
+  }
   /** A chart drawn: built in the look, checked and repaired (the figure check above), then drawn. `opts.target`
    *  is the size it is for when that is not the size it is drawn at: { scale, minPt }. `opts.venue` asks for the
    *  journal target (figTarget: true is the setting, or { venue, col }): the chart is then drawn at the column's
@@ -2180,6 +2478,8 @@
     if (FE) sp = FE.bare(sp);
     if (!isSimple(sp)) { sp = uniSpec(stripVisual(JSON.parse(JSON.stringify(sp)))); delete sp.caption; }  // (the caption is the app's, not Vega-Lite's)
     t = lookTheme(t, L);
+    // minor ticks are drawn unless the chart says "minorTicks": false
+    const minor = !(isSimple(sp) && sp.minorTicks === false);
     const simplePanels = isPanels(sp) && sp.panels.length > 1;
     const panels = simplePanels ? Number(sp.columns || sp.cols) !== 1 : !isSimple(sp) && [sp.hconcat, sp.concat].some((a) => Array.isArray(a) && a.length > 1);
     // (two columns, or the room there is: shrunk to fit the chat its type fell below a readable size)
@@ -2208,6 +2508,7 @@
     const draw = async (b) => {
       let vg;
       try { vg = window.vegaLite.compile(b.vl, { config: b.cfg }).spec; } catch (e) { throw new Error(`Vega-Lite can't read the chart: ${e.message}`); }
+      if (minor) minorTicks(vg, b.cfg, t);
       const runtime = window.vega.parse(vg, null, { ast: true });
       // A zoomable chart (an interval bound to its scales) listens to window:mousemove for its drag, and Vega
       // works out where the pointer is on the chart (getScreenCTM, a layout) for every move anywhere in the app
@@ -3646,11 +3947,26 @@
     }
     return true;
   }
-  const TABLE_KINDS = [['line', 'Line'], ['scatter', 'Points'], ['bar', 'Bars'], ['hbar', 'Bars, sideways'], ['stacked', 'Stacked bars'], ['area', 'Area'], ['box', 'Box plot'], ['histogram', 'Histogram']];
+  /** Two columns of numbers that are the axes of a grid: every pair of their values once (a field map, a sweep of
+   *  two parameters), three or more values along each. */
+  function isGrid(a, b) {
+    if (!a || !b || a === b || a.type !== 'number' || b.type !== 'number' || a.distinct < 3 || b.distinct < 3) return false;
+    const seen = new Set();
+    let n = 0;
+    for (let i = 0; i < a.values.length; i++) {
+      if (a.values[i] === null || b.values[i] === null) continue;
+      const k = a.values[i] + '\u0000' + b.values[i];
+      if (seen.has(k)) return false;
+      seen.add(k); n++;
+    }
+    return n >= 9 && n >= 0.6 * a.distinct * b.distinct;
+  }
+  const TABLE_KINDS = [['line', 'Line'], ['scatter', 'Points'], ['bar', 'Bars'], ['hbar', 'Bars, sideways'], ['stacked', 'Stacked bars'], ['area', 'Area'], ['box', 'Box plot'], ['histogram', 'Histogram'], ['heatmap', 'Heat map']];
   /** The chart kind that suits a mapping. */
   function kindFor(tb, m) {
     const x = tableCol(tb, m.x), s = tableCol(tb, m.series);
     if (!x) return 'bar';
+    if (m.value && (m.y || []).length === 1 && isGrid(x, tableCol(tb, m.y[0]))) return 'heatmap';
     if (!(m.y || []).length) return x.type === 'number' ? 'histogram' : 'bar';
     if (x.type === 'date') return 'line';
     if (x.type === 'number') return sweeps(x.values, s ? s.raw : null) && x.filled > 2 ? 'line' : 'scatter';
@@ -3678,6 +3994,8 @@
     const vals = numsAll.filter((c) => !errs.has(c));
     const texts = cols.filter((c) => c.type === 'text');
     const m = { kind: 'auto', x: null, y: [], series: null, error: null };
+    // two columns of numbers that make a grid and a third with a number for each pair: a heat map of the third
+    if (vals.length >= 3 && isGrid(vals[0], vals[1])) return { kind: 'heatmap', x: vals[0].key, y: [vals[1].key], series: null, error: null, value: vals[2].key };
     const labels = cols[0] && cols[0].type === 'text' && cols[0].distinct === cols[0].filled && vals.length >= 1 ? cols[0] : null;
     let x = labels || cols.find((c) => (c.type === 'number' && !errs.has(c)) || c.type === 'date') || cols[0] || null;
     // one number column and a text one: the names are x, the numbers y
@@ -3708,7 +4026,17 @@
     if (out.error && (out.error === out.x || out.y.includes(out.error) || tableCol(tb, out.error).type !== 'number')) out.error = null;
     const raw = String(m.kind || m.chart || '').toLowerCase().trim();
     const k = KINDS[raw] || KINDS[raw.replace(/[ _-]?(chart|plot|graph)$/, '')] || 'auto';
+    const val = key(m.value || m.z);
+    if (val && val !== out.x && !out.y.includes(val) && tableCol(tb, val).type === 'number') out.value = val;
     out.kind = k === 'grouped' ? 'bar' : TABLE_KINDS.some(([id]) => id === k) ? k : kindFor(tb, out);
+    if (out.kind === 'heatmap') {
+      // x and y are the two axes, the value the number in each cell: the next y column, else the first other one
+      const more = out.y.slice(1), free = tb.columns.filter((c) => c.type === 'number' && c.key !== out.x && c.key !== out.y[0] && !isErrCol(c));
+      if (!out.value) out.value = more[0] || (free[0] && free[0].key) || null;
+      if (!out.y.length && free.length > 1) { out.y = [free[0].key]; if (out.value === free[0].key) out.value = free[1].key; }
+      out.y = out.y.slice(0, 1); out.series = null; out.error = null;
+      if (!out.value || !out.y.length) { delete out.value; out.kind = kindFor(tb, out); } else if (m.contours) out.contours = true;
+    } else delete out.value;
     if (out.kind === 'histogram') { out.y = []; out.error = null; if (tableCol(tb, out.x).type !== 'number') out.kind = 'bar'; }
     else if (!out.y.length) out.kind = tableCol(tb, out.x).type === 'number' ? 'histogram' : out.kind;
     return out;
@@ -3729,6 +4057,18 @@
     if (m.kind === 'histogram') {
       for (let i = 0; i < tb.rows; i++) { if (x.values[i] === null) { skipped++; continue; } rows.push({ [x.key]: x.values[i] }); }
       spec.x = { field: x.key, title: x.title };
+    } else if (m.kind === 'heatmap') {
+      const y = ys[0], v = tableCol(tb, m.value);
+      for (let i = 0; i < tb.rows; i++) {
+        if (x.values[i] === null || y.values[i] === null || v.values[i] === null) { skipped++; continue; }
+        rows.push({ [x.key]: x.values[i], [y.key]: y.values[i], [v.key]: v.values[i] });
+      }
+      spec.x = { field: x.key, title: x.title };
+      spec.y = { field: y.key, title: y.title };
+      spec.value = { field: v.key, title: v.title };
+      // two columns of numbers that make a grid: a continuous field (numeric axes, a colour bar), however small
+      if (isGrid(x, y)) spec.continuous = true;
+      if (m.contours) spec.contours = true;
     } else if (ys.length === 1) {
       const y = ys[0], ek = e ? e.key : y.err ? `${y.key} error` : null, ev = e ? e.values : y.err;
       for (let i = 0; i < tb.rows; i++) {
@@ -3770,7 +4110,7 @@
     }
     if (!rows.length) throw new Error('No row has both an x and a y value in these columns');
     spec.data = rows;
-    spec.table = { text: tb.text, ...(tb.name ? { name: tb.name } : {}), header: tb.header, map: { kind: m.kind, x: m.x, y: m.y, series: m.series, error: m.error } };
+    spec.table = { text: tb.text, ...(tb.name ? { name: tb.name } : {}), header: tb.header, map: { kind: m.kind, x: m.x, y: m.y, series: m.series, error: m.error, ...(m.value ? { value: m.value } : {}), ...(spec.contours ? { contours: true } : {}) } };
     return { spec, map: m, skipped, rows: rows.length };
   }
   /** A chart drawn from a table as the text of its block: a row of data to a line, the table on one line. */
@@ -3811,7 +4151,8 @@
       + 'different values) and a few sample rows; the rows themselves are joined in by the app, so write NO "data" and no '
       + 'numbers. Choose the mapping' + (ask && String(ask).trim() ? ' for what was asked ("asked")' : '') + ': reply with ONLY a ```chart block holding '
       + '{"kind": one of ' + TABLE_KINDS.map(([k]) => k).join(', ') + ', "title": a short title that says what is shown, "x": a column name, '
-      + '"y": [one or more number column names], "series": a column name or null, "error": a column name or null}. Use the '
+      + '"y": [one or more number column names], "series": a column name or null, "error": a column name or null}. For a heatmap '
+      + '(a number for each pair of two columns) "x" and "y" are the two columns and "value" the number\'s column. Use the '
       + 'column names exactly as listed.';
     return { src, error };
   }
@@ -3827,7 +4168,7 @@
     const f = (v) => (v && typeof v === 'object' && !Array.isArray(v) ? v.field : v);
     const ys = (Array.isArray(o.y) ? o.y : o.y == null ? [] : [o.y]).map(f);
     if (!tableCol(tb, f(o.x)) && !ys.some((k) => tableCol(tb, k))) return null;
-    const map = saneMap(tb, { kind: o.kind || o.chart, x: f(o.x), y: ys, series: f(o.series || o.group || o.color), error: f(o.error) });
+    const map = saneMap(tb, { kind: o.kind || o.chart, x: f(o.x), y: ys, series: f(o.series || o.group || o.color), error: f(o.error), value: f(o.value || o.z) });
     const title = typeof o.title === 'string' ? o.title.trim().slice(0, 200) : o.title && typeof o.title.text === 'string' ? o.title.text.trim().slice(0, 200) : '';
     return { map, title };
   }
@@ -3897,6 +4238,29 @@
     const { canvas, dpi } = await FE.rasterize(r, targetSize(r), r.target.dpi);
     if (dpi < r.target.dpi - 0.5) say(`Saved at ${Math.round(dpi)} DPI: the figure is too large for ${r.target.dpi} DPI in this window.`, 'info');
     return FE.pngWithDpi(canvas, dpi);
+  }
+  /** A drawing { svg, w, h, kind, target } saved as a TIFF: at the journal target's resolution and width, else
+   *  600 DPI at the size it has (static/figedit.js tiffOf: RGB, LZW, the resolution written in). */
+  async function saveTiff(r, name) {
+    const FE = window.RBFigEdit, want = r.target ? r.target.dpi : 600;
+    const { canvas, dpi } = await FE.rasterize(r, r.target ? targetSize(r) : null, want);
+    const blob = FE.tiffOf(canvas, dpi);
+    if (!blob) { say('This figure is too large to save as a picture. Try Save SVG.', 'error'); return; }
+    if (dpi < want - 0.5) say(`Saved at ${Math.round(dpi)} DPI: the figure is too large for ${want} DPI in this window.`, 'info');
+    B.saveFile(name + '.tif', 'image/tiff', blob);
+  }
+  /** The same drawing saved as an EPS at its print size: vectors, the words as outlines (app/figpdf.py to_eps). */
+  async function saveEps(r, name) {
+    const FE = window.RBFigEdit, st = r.target ? targetSize(r) : null, ps = FE.printSize(r, st);
+    const vec = await FE.vectorEps(FE.physicalSvg(r, st), ps.w * 0.75, ps.h * 0.75, name);
+    if (vec.blob) {
+      B.saveFile(name + '.eps', 'application/postscript', vec.blob);
+      if (vec.flattened) say(`Saved. An EPS holds no see-through colours: ${vec.flattened} ${vec.flattened === 1 ? 'was' : 'were'} made solid. Edit figure saves a PDF that keeps them.`, 'info');
+      return;
+    }
+    const pic = await FE.rasterize(r, st, 300);
+    B.saveFile(name + '.eps', 'application/postscript', FE.epsOf(pic.canvas, ps.w * 0.75, ps.h * 0.75));
+    say(`Saved the EPS as a picture at ${Math.round(pic.dpi)} DPI: the figure couldn’t be drawn as vectors${vec.why ? ` (${vec.why})` : ''}.`, 'info');
   }
   const sized = (svg) => { const m = /<svg\b[^>]*>/i.exec(svg) || ['']; const a = (n) => parseFloat((new RegExp(`\\s${n}="([\\d.]+)`).exec(m[0]) || [0, '0'])[1]); return { w: a('width'), h: a('height') }; };
   /** A chart as a file in the paper colours: { svg, w, h, kind, target } (target: the journal it is for, or null). */
@@ -4061,6 +4425,8 @@
         if (!blob) { say('This chart is too large to save as a picture. Try Save SVG.', 'error'); return; }
         B.saveFile(slug(spec, 'chart') + '.png', 'image/png', blob);
       } },
+      { label: 'Save TIFF', async run(src) { const r = await paperChart(src); await saveTiff(r, slug(parseJSON(src, 'chart'), r.kind)); } },
+      { label: 'Save EPS', async run(src) { const r = await paperChart(src); await saveEps(r, slug(parseJSON(src, 'chart'), r.kind)); } },
       { label: 'Copy data', async run(src) {
         const spec = parseJSON(src, 'chart');
         // a chart drawn from your table: the table as you gave it
@@ -4133,6 +4499,8 @@
         if (!blob) { say('This diagram is too large to save as a picture. Try Save SVG.', 'error'); return; }
         B.saveFile(slug(r.d, 'diagram') + '.png', 'image/png', blob);
       } },
+      { label: 'Save TIFF', async run(src, fig) { const r = await paperDiagram(src, fig); await saveTiff({ ...r, kind: 'diagram' }, slug(r.d, 'diagram')); } },
+      { label: 'Save EPS', async run(src, fig) { const r = await paperDiagram(src, fig); await saveEps({ ...r, kind: 'diagram' }, slug(r.d, 'diagram')); } },
     ],
   });
 
@@ -4234,7 +4602,7 @@
   // ---- the row of buttons under a figure, on one line: what is used most stays in the row (Style, Edit figure,
   // Caption, Larger), and the rest (the quick saves, Copy data, Show code) is in a menu at its end, More. All in
   // words: a drawn icon would be one more svg in the figure's box, where the only svg is the figure.
-  const MENU_ORDER = ['Save SVG', 'Save PNG', 'Save image', 'Copy data', 'Show code', 'Hide code'];
+  const MENU_ORDER = ['Save SVG', 'Save PNG', 'Save TIFF', 'Save EPS', 'Save image', 'Copy data', 'Show code', 'Hide code'];
   function tidyTools(box) {
     const tools = box.querySelector('.md-visual-tools');
     if (!tools || tools.querySelector('.rb-figmore')) return;
@@ -4373,5 +4741,6 @@
     timelineSvg, styledTimeline, texLite, fromMermaid, toCSV, cleanRows, theme, paper, chartConfig, roomWidth, printWidth, pngOfSvg,
     parseTable, looksTabular, guessMap, saneMap, tableChart, tableBlock, tableOf, tableErrorFor: (tb, y) => { const c = tableCol(tb, y), e = c ? errorFor(tb, c) : null; return e ? e.key : null; }, tableBrief, mappingRequest, mapFromAnswer, askMapping, TABLE_KINDS, TABLE_ROWS,
     figureCheck, figureChecks: FIG_CHECKS, isPlaceholder, checkChip, palette: () => JSON.parse(JSON.stringify(PAL)), seriesDashes,
-    VENUES, VENUE_IDS, COL_NAMES, OTHER_WIDTHS, venueTarget, venuePresets, presetTarget, figTarget, targetNow, paperChart, edgeCrossings };
+    VENUES, VENUE_IDS, COL_NAMES, OTHER_WIDTHS, venueTarget, venuePresets, presetTarget, figTarget, targetNow, paperChart, edgeCrossings,
+    contourLines, rampAt, roundSteps, minorTicks };
 })();
