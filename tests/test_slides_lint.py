@@ -75,7 +75,7 @@ def _says(prims) -> str:
 # ---------------------------------------------------------------- each repair
 def test_junk_points_are_dropped(data_dir):
     from app import slides as S, slides_lint as L
-    for junk in ("None", "none", "N/A", "n/a", "null", "NULL", "nil", "NaN", "-", "--", "...", "", "  ", "—", "undefined"):
+    for junk in ("None", "none", "N/A", "n/a", "null", "NULL", "nil", "NaN", "-", "--", "...", "", "  ", "\u2014", "undefined"):
         assert L.is_junk(junk), junk
     for real in ("No change", "0", "Nothing moved", "N", "A"):
         assert not L.is_junk(real), real

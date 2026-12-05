@@ -1382,8 +1382,8 @@ def _stat_field(prims, s, t, ctx, stat, lab, rest):
 
 # a cell that is a number: "42", "-3.5 %", "1,200", "82 mN", "4x", "1.2e-3", "10 to 30", "3.1 ± 0.2", "$5"
 _CELL_NUM = re.compile(r"^[(\[]?[~≈<>≤≥±+\-−]?\s*[$€£]?\s*\d[\d.,' ]*(?:[eE][+\-−]?\d+)?"
-                       r"(?:\s*(?:±|\+/-|-|–|to)\s*\d[\d.,]*)?\s*(?:%|‰|×|°[CFK]?|[A-Za-zµΩ]{1,5}(?:/[A-Za-zµΩ]{1,4})?[²³]?)?[)\]]?\*{0,2}$")
-_CELL_NONE = ("", "-", "–", "—", "n/a", "na", "nan", "…", "...")
+                       r"(?:\s*(?:±|\+/-|-|\u2013|to)\s*\d[\d.,]*)?\s*(?:%|‰|×|°[CFK]?|[A-Za-zµΩ]{1,5}(?:/[A-Za-zµΩ]{1,4})?[²³]?)?[)\]]?\*{0,2}$")
+_CELL_NONE = ("", "-", "\u2013", "\u2014", "n/a", "na", "nan", "…", "...")
 _EMPH_ROW = re.compile(r"^\s*(?:total|sum|overall|all|ours|our (?:method|model|approach|work)|this work|proposed)\b", re.I)
 TABLE_PT = {1: 18.0, 2: 18.0, 3: 18.0, 4: 16.0, 5: 14.0, 6: 12.5, 7: 11.5, 8: 11.0}  # a table's type, by its columns
 TABLE_MIN = 10.5
