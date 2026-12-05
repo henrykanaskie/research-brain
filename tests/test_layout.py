@@ -210,6 +210,57 @@ def test_migration_keeps_every_file_and_its_text_and_resumes_when_interrupted(tm
     assert len(s.all()) == 5 and len(list((v / "Notes").glob("An idea*.md"))) == 1  # no duplicates
 
 
+def test_migration_never_overwrites_or_drops_a_pdf_so_its_zip_can_leave_pdfs_out(tmp_path, monkeypatch):
+    """The zip made before a migration leaves the PDFs out (they can be many gigabytes, and the zip is written
+    inside the library, on the same drive). That is safe only while a migration moves a PDF and never rewrites
+    one: a name already taken by other bytes gets " (2)", the same bytes there already just drop the second copy,
+    and a move that fails part way leaves the original where it was."""
+    import hashlib
+    import zipfile
+
+    from app import migrate
+    monkeypatch.setenv("RB_DATA_DIR", str(tmp_path / "data"))
+    v = tmp_path / "lib"
+    _old_library(v)
+    old = {"plasma-paper-1996.pdf": b"%PDF-1.4 x", "taken.pdf": b"%PDF the old library's own", "same.pdf": b"%PDF same bytes",
+           "sub/deep.pdf": b"%PDF in a subfolder"}
+    for name, data in old.items():
+        (v / "pdfs" / name).parent.mkdir(parents=True, exist_ok=True)
+        (v / "pdfs" / name).write_bytes(data)
+    # the new PDFs folder already holds two of the names (a migration that was cut off, or a file put there by hand)
+    monkeypatch.setenv("RB_DOCUMENTS_DIR", str(tmp_path / "docs"))
+    (tmp_path / "docs" / "PDFs").mkdir(parents=True)
+    (tmp_path / "docs" / "PDFs" / "taken.pdf").write_bytes(b"%PDF somebody else's file of that name")
+    (tmp_path / "docs" / "PDFs" / "same.pdf").write_bytes(b"%PDF same bytes")
+    want = sorted(hashlib.sha256(d).hexdigest() for d in list(old.values()) + [b"%PDF somebody else's file of that name"])
+    # (five different files: "same.pdf" is in both places with the same bytes, and is held once afterwards)
+
+    import shutil
+    calls = {"n": 0}
+    real = shutil.move
+
+    def fails_once(src, dst, *a, **k):  # the disk is full on the first PDF: nothing may be lost
+        calls["n"] += 1
+        if calls["n"] == 1:
+            raise OSError(28, "No space left on device")
+        return real(src, dst, *a, **k)
+    monkeypatch.setattr(shutil, "move", fails_once)
+    with pytest.raises(OSError):
+        migrate.run(v, log=lambda m: None)
+    everywhere = [p for root in (v, tmp_path / "docs") for p in root.rglob("*.pdf")]
+    assert sorted({hashlib.sha256(p.read_bytes()).hexdigest() for p in everywhere}) == sorted(set(want))
+    monkeypatch.setattr(shutil, "move", real)
+    res = migrate.run(v, log=lambda m: None)                             # the next start finishes it
+    assert res["applied"] == [2]
+    after = sorted(hashlib.sha256(p.read_bytes()).hexdigest() for p in (tmp_path / "docs" / "PDFs").rglob("*.pdf"))
+    assert after == want, "every PDF's bytes are in the new folder, once, and none was overwritten"
+    assert (tmp_path / "docs" / "PDFs" / "taken.pdf").read_bytes() == b"%PDF somebody else's file of that name"
+    assert (tmp_path / "docs" / "PDFs" / "taken (2).pdf").read_bytes() == b"%PDF the old library's own"
+    assert not list(v.rglob("*.pdf"))
+    for z in (v / "backups").glob("*.zip"):                              # and the zips hold no PDF, by design
+        assert not [n for n in zipfile.ZipFile(z).namelist() if n.lower().endswith(".pdf")]
+
+
 def test_library_settings_and_obsidian_style_links(client):  # noqa: F811
     """Library settings show the documents folder with counts per kind; [[Title (1996)]] (a paper's file name,
     how Obsidian links) finds the paper in the app too."""

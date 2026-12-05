@@ -32,9 +32,13 @@ from . import paths
 SCHEMA_VERSION = 2
 META = "meta.json"
 # Never copied into a pre-migration backup: big and untouched by migrations (pdfs/: a migration may move a PDF,
-# never rewrites or overwrites one), derived (.index/), or not part of the library (.trash/, exports/, backups/,
-# a git snapshot repo). This zip only undoes a migration; the backup that holds the PDFs is app/snapshots.py.
-BACKUP_SKIP = {"pdfs", "PDFs", ".index", ".trash", "exports", "backups", ".git"}
+# never rewrites or overwrites one: _move_tree gives a taken name " (2)", drops a source only when the same bytes
+# are already there, and a move that fails leaves the original; tests/test_layout.py holds it to that), derived
+# (.index/), or not part of the library (.trash/, exports/, backups/, a git snapshot repo). The zip is written
+# inside the library, so tens of gigabytes of PDFs in it could fill the drive and stop the migration itself.
+# .v1-pdfs is pdfs/ under the name a migration that was cut off left it with: the next start's zip skips it too.
+# This zip only undoes a migration; the backup that holds the PDFs is app/snapshots.py.
+BACKUP_SKIP = {"pdfs", "PDFs", ".v1-pdfs", ".index", ".trash", "exports", "backups", ".git"}
 
 
 class SchemaError(RuntimeError):

@@ -2300,7 +2300,10 @@ def _file_in_topic(nid: str, name: str) -> str:
 async def api_import_pdf(file: UploadFile = File(...), quick: bool = False, topic: str = ""):
     """?quick=1: no Semantic Scholar lookups now (bulk imports); ?topic=Name: file it in that topic (made if new)."""
     tmp = await _save_upload(file)
-    out = await run_in_threadpool(_import_once, tmp, file.filename or "", quick)
+    try:
+        out = await run_in_threadpool(_import_once, tmp, file.filename or "", quick)
+    finally:  # stored or not (a lookup or the disk failing midway): the upload's temporary folder never stays
+        shutil.rmtree(tmp.parent, ignore_errors=True)
     if topic:
         out["topic"] = _file_in_topic(out["id"], topic)
     return _downloads_copy(out, file.filename or "", out["id"]) if not quick else out

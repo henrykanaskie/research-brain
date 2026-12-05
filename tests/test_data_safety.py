@@ -378,7 +378,7 @@ class _Upload:
         return b"\0" * take
 
 
-def test_an_upload_is_written_to_disk_piece_by_piece_and_the_limit_holds():
+def test_an_upload_is_written_to_disk_piece_by_piece_and_the_limit_holds(monkeypatch, tmp_path):
     from fastapi import HTTPException
 
     from app import uploads
@@ -398,15 +398,49 @@ def test_an_upload_is_written_to_disk_piece_by_piece_and_the_limit_holds():
         uploads.remove(path)
     assert not path.parent.exists()
 
-    # past the limit: 413 as before, reading stops there, and nothing is left on disk
+    # past the limit: 413 as before, reading stops there, and nothing is left on disk. (A temporary folder of this
+    # test's own: the shared one also holds the uploads of whatever other test runs at the same moment.)
     import tempfile
-    before = set(os.listdir(tempfile.gettempdir()))
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
     up = _Upload(40 << 20, "notes.zip")
     with pytest.raises(HTTPException) as e:
         asyncio.run(uploads.spool(up, 5 << 20))
     assert e.value.status_code == 413 and "notes.zip is larger than 5 MB" in e.value.detail
     assert up.left >= (40 - 7) << 20
-    assert not [d for d in set(os.listdir(tempfile.gettempdir())) - before if d.startswith("rb_upload_")]
+    assert os.listdir(tmp_path) == []
+
+
+def test_a_pdf_import_that_fails_midway_leaves_no_temporary_folder(client, srv, monkeypatch, tmp_path):
+    """The upload is spooled to a folder of its own before the paper is looked up and stored. Whatever goes wrong
+    after that (here the lookup blows up), the folder is removed."""
+    import tempfile
+    spool = tmp_path / "spool"
+    spool.mkdir()
+    monkeypatch.setattr(tempfile, "tempdir", str(spool))
+
+    def boom(*a, **k):
+        raise RuntimeError("the lookup broke")
+    monkeypatch.setattr(srv.scholar, "lookup", boom)
+    import io
+
+    from reportlab.pdfgen import canvas
+    buf = io.BytesIO()
+    c = canvas.Canvas(buf)
+    c.drawString(72, 720, "A paper whose import fails midway")
+    c.drawString(72, 700, "Its text is long enough to be read as a paper with a title and a body.")
+    c.save()
+    pdf = buf.getvalue()
+    try:
+        r = client.post("/api/import/pdf", files={"file": ("p.pdf", pdf, "application/pdf")})
+        assert r.status_code >= 500
+    except RuntimeError:
+        pass  # the test client hands the server's own error on
+    assert [d for d in os.listdir(spool) if d.startswith("rb_upload_")] == []
+    monkeypatch.undo()
+    monkeypatch.setattr(tempfile, "tempdir", str(spool))
+    r = client.post("/api/import/pdf?quick=1", files={"file": ("p.pdf", pdf, "application/pdf")})   # and when it works
+    assert r.status_code == 201, r.text
+    assert [d for d in os.listdir(spool) if d.startswith("rb_upload_")] == []
 
 
 def test_notes_are_imported_from_an_uploaded_zip_read_from_disk(client, srv, monkeypatch):
