@@ -33,6 +33,11 @@ Endpoints (installed by app/server.py):
                                              font_note}: a built-in theme's deck carries the app's fonts inside it
                                              (app/slides_fonts.py embed); font_note is "" unless a font the deck
                                              uses is not in the file, and then says which
+  POST   /api/slides/pdf                     {outline | src, template?, figures?: {n: {svg | png, bg}}, count,
+                                             aspects, handout?: {per, notes, paper}, locale?} -> {url, name, note}:
+                                             the deck as a PDF, one slide per page, or a handout of it
+                                             (app/slides_pdf.py); {need: [n]} when a figure's SVG can't be drawn
+                                             as vectors and its picture is wanted instead
   POST   /api/slides/revise                  {outline | src, instruction} -> {src}: the AI agent revises them
   GET    /api/slides/style                   your style: {style, fonts, logo}
   PUT    /api/slides/style                   {accent?, accent2?, head?, body?, footer?, default?}
@@ -3270,6 +3275,81 @@ def api_export(body: ExportIn):
             _files[token] = (now + 600, name, raw)
         url = f"/api/slides/file/{token}"
     return {"url": url, "name": name, "slides": len(outline["slides"]), "bytes": len(raw), "font_note": font_note}
+
+
+class PdfIn(BaseModel):
+    src: str = ""
+    outline: dict | None = None
+    template: str = ""
+    figures: dict[str, dict] = {}  # {"1": {"svg": the figure as SVG text, "png": a data: URL, "bg": colour under it}}
+    count: int = 0                 # how many figures the answer has drawn
+    aspects: list = []
+    question: str = ""
+    handout: dict | None = None    # {"per": 1 | 2 | 3 | 4 | 6, "notes": bool, "paper": "a4" | "letter" | ""}
+    locale: str = ""               # the page's language ("en-US"): Letter or A4 when no paper is chosen
+    anyway: bool = False           # make it even when a figure can't be added (the answer says which)
+
+
+def _pdf_figures(raw: dict) -> tuple[dict, list[str]]:
+    """The figures the page sent, each checked: an SVG the PDF can draw as vectors, else its picture. Also the
+    numbers of those whose SVG can't be drawn and that came without a picture (the page sends it then)."""
+    from . import figpdf
+    out, need = {}, []
+    for k, v in list((raw or {}).items())[:30]:
+        if not isinstance(v, dict):
+            continue
+        svg = v.get("svg") if isinstance(v.get("svg"), str) and len(v["svg"]) <= MAX_FIGURE else None
+        png = v.get("png") if isinstance(v.get("png"), str) and _decode_figure(v["png"]) is not None else None
+        if svg:
+            try:
+                figpdf.to_pdf(svg)
+            except Exception:  # noqa: BLE001 (a filter, a mask, text the drawer can't place: its picture instead)
+                svg = None
+        if not svg and not png:
+            need.append(str(k))
+            continue
+        out[str(k)] = {"svg": svg, "png": png, "bg": str(v.get("bg") or "#fff")[:40]}
+    return out, need
+
+
+@router.post("/api/slides/pdf")
+def api_pdf(body: PdfIn):
+    """The deck as a PDF (one slide per page), or a handout of it (app/slides_pdf.py). Saved through the shared
+    one-time link, like the .pptx."""
+    from . import slides_pdf as P
+    outline, _w = _outline(body.src, body.outline)
+    figures, need = _pdf_figures(body.figures)
+    if need and not body.anyway:
+        return {"need": need}
+    try:
+        view = preview(outline, body.template or outline.get("template", ""), body.count, body.aspects, body.question)
+        title = str(outline.get("title") or "Slides")
+        if body.handout is not None:
+            h = body.handout
+            try:
+                per = int(h.get("per") or 3)
+            except (TypeError, ValueError):
+                per = 3
+            paper = P.paper_for(str(h.get("paper") or ""), body.locale)
+            raw, notes = P.handout_pdf(view, figures, per, bool(h.get("notes")), paper, title)
+            name = f"{savefile_name(title)} handout.pdf"
+        else:
+            paper = ""
+            raw, notes = P.deck_pdf(view, figures, title)
+            name = f"{savefile_name(title)}.pdf"
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(500, f"The PDF couldn't be made: {type(e).__name__}: {e}")
+    from . import savefile_api
+    url = savefile_api.save_file(savefile_api.SaveIn(name=name, mime="application/pdf", data=base64.b64encode(raw).decode()))["url"]
+    return {"url": url, "name": name, "slides": len(view.get("planned") or []), "bytes": len(raw), "paper": paper,
+            "note": " ".join(notes)}
+
+
+def savefile_name(title: str) -> str:
+    from . import savefile_api
+    return savefile_api.tidy_name(title, "Slides", 80)
 
 
 @router.get("/api/slides/file/{token}")

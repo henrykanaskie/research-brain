@@ -8,7 +8,14 @@
  *
  * Click a slide to edit the outline slide it came from (title, points, layout, notes); slides the app added say so
  * and follow the deck. Edits are kept in the answer (rb:block-repaired, static/app.js). "Revise with AI" asks the
- * user's AI agent; "Download .pptx" saves a real PowerPoint file with the answer's figures in it.
+ * user's AI agent; "Download .pptx" saves a real PowerPoint file with the answer's figures in it. Export saves the
+ * deck as a PDF (one slide per page) or as a handout (app/slides_pdf.py draws both from the same primitives).
+ *
+ * Presenter view: a second window (static/present.html) for the speaker, with the current slide, the next one, the
+ * speaker notes, a timer and a countdown against the talk's time; the window with the deck shows the slides and
+ * follows. The two windows talk over a BroadcastChannel (or the window handle), never the network. Where a second
+ * window can't be opened (the Mac and Windows app windows, a blocked pop-up) the presenter view is shown in the one
+ * window, with the slide beside the notes.
  */
 (() => {
   'use strict';
@@ -103,7 +110,7 @@
 .sl-slide table.sp-tab.m td,.sl-slide table.sp-tab.m th{border:0}
 .sl-slide table.sp-tab.m td,.sl-slide table.sp-tab.m th{padding:0 .8333cqw;overflow-wrap:break-word}
 .sl-slide table.sp-tab td.r,.sl-slide table.sp-tab th.r{text-align:right;font-variant-numeric:tabular-nums}
-.sl-th .sl-num{display:flex;align-items:center;gap:4px}
+.sl-th .sl-num{display:flex;align-items:center;gap:4px;overflow-wrap:normal;word-break:normal}
 .sl-q{all:unset;box-sizing:border-box;margin-left:auto;display:inline-flex;align-items:center;justify-content:center;width:16px;height:16px;border-radius:50%;cursor:pointer;flex:none}
 .sl-q::before{content:'';width:7px;height:7px;border-radius:50%;background:#3E8E5A;opacity:.55}
 .sl-q.fair::before{background:#C08A1E;opacity:1}
@@ -148,6 +155,54 @@
 .sl-present .sl-pbar button{all:unset;cursor:pointer;padding:6px 10px;border-radius:6px;background:rgba(255,255,255,.08);color:#E8EAED}
 .sl-present .sl-pbar button:focus-visible{outline:2px solid #8FB3E0}
 .sl-look{max-width:100%;overflow:hidden;white-space:nowrap}
+.sl-menuwrap{position:relative;display:inline-flex;flex:none}
+.sl-bar.w1 .sl-act .chev{display:none}
+.sl-bar.w4 .sl-presbtn,.sl-bar.w4 .sl-openbtn{display:none}
+.sl-menu{position:absolute;right:0;top:calc(100% + 4px);z-index:20;min-width:230px;box-sizing:border-box;background:var(--sheet,#F7F7F4);color:var(--ink,#15181B);border:1px solid var(--rule,#D5D7D1);border-radius:8px;padding:4px;box-shadow:0 6px 20px rgba(0,0,0,.14);display:flex;flex-direction:column}
+.sl-menu[hidden]{display:none}
+.sl-menu button{all:unset;box-sizing:border-box;display:block;width:100%;padding:7px 10px;border-radius:5px;cursor:pointer;font:13px var(--sans,system-ui,sans-serif);white-space:nowrap}
+.sl-menu button small{display:block;font-size:11.5px;color:var(--ink-2,#61676C)}
+.sl-menu button:hover,.sl-menu button:focus-visible{background:color-mix(in srgb,var(--ink,#15181B) 8%,transparent)}
+.sl-menu button:focus-visible{outline:2px solid var(--machine,#4A6487);outline-offset:-2px}
+.sl-hand{display:flex;flex-wrap:wrap;align-items:center;gap:8px 14px;border:1px solid var(--rule,#D5D7D1);border-radius:8px;padding:10px;margin:0 0 10px;background:var(--sheet,#F7F7F4);max-width:720px;box-sizing:border-box}
+.sl-hand[hidden]{display:none}
+.sl-hand b{font-weight:600;flex-basis:100%}
+.sl-hand label{display:inline-flex;align-items:center;gap:6px;color:var(--ink-2,#61676C);white-space:nowrap}
+.sl-hand select{font:13px var(--sans,system-ui,sans-serif);color:var(--ink,#15181B);background:var(--sheet,#F7F7F4);border:1px solid var(--rule,#D5D7D1);border-radius:6px;padding:4px 6px}
+.sl-hand .sl-hand-acts{display:flex;flex-wrap:nowrap;gap:6px;margin-left:auto}
+.sl-hand .sl-hand-acts .sl-btn{white-space:nowrap;height:30px;box-sizing:border-box}
+.sl-present .sl-black{position:absolute;inset:0;background:#000;z-index:3}
+.sl-pv{position:fixed;inset:0;z-index:2147483000;background:#101214;color:#E8EAED;font:15px/1.4 "Source Sans 3",system-ui,sans-serif;display:grid;grid-template-rows:auto minmax(0,1fr) auto;outline:none;--pv-accent:#8FB3E0}
+.sl-pv-top{display:flex;align-items:center;gap:8px 16px;padding:10px 16px;border-bottom:1px solid #2A2E33;min-width:0;flex-wrap:wrap}
+.sl-pv-pos{font-size:22px;font-weight:700;font-variant-numeric:tabular-nums;white-space:nowrap}
+.sl-pv-pos small{font-size:14px;font-weight:400;color:#9AA1A9;margin-left:6px}
+.sl-pv-time{font-size:20px;font-variant-numeric:tabular-nums;white-space:nowrap;color:#C9CDD2}
+.sl-pv-time small,.sl-pv-left small{font-size:12.5px;color:#9AA1A9;margin-right:6px;font-weight:400}
+.sl-pv-left{font-size:20px;font-weight:700;font-variant-numeric:tabular-nums;white-space:nowrap;padding:1px 10px;border-radius:6px}
+.sl-pv-left.amber{background:#D9A32B;color:#15181B}.sl-pv-left.amber small{color:#3A2E0C}
+.sl-pv-left.red{background:#C93F30;color:#fff}.sl-pv-left.red small{color:#FBE3DF}
+.sl-pv-goto{font-size:14px;color:var(--pv-accent);white-space:nowrap}
+.sl-pv-sp{flex:1}
+.sl-pv button{all:unset;box-sizing:border-box;cursor:pointer;padding:5px 11px;border-radius:6px;background:rgba(255,255,255,.08);color:#E8EAED;font-size:13px;white-space:nowrap}
+.sl-pv button:hover{background:rgba(255,255,255,.16)}
+.sl-pv button:focus-visible{outline:2px solid var(--pv-accent)}
+.sl-pv button[aria-pressed="true"]{background:var(--pv-accent);color:#101214}
+.sl-pv-main{display:grid;grid-template-columns:minmax(0,1.55fr) minmax(0,1fr);gap:18px;padding:16px;min-height:0}
+.sl-pv-cur{min-width:0;min-height:0;display:flex;flex-direction:column;gap:6px}
+.sl-pv-fit{flex:1;min-height:0;display:flex;align-items:flex-start;justify-content:center}
+.sl-pv-stage{position:relative;box-shadow:0 6px 24px rgba(0,0,0,.45)}
+.sl-pv .sl-slide{width:100%;border:0;border-radius:3px}
+.sl-pv-stage.black::after{content:"Black screen";position:absolute;inset:0;background:#000;color:#6B727A;display:flex;align-items:center;justify-content:center;font-size:15px;border-radius:3px;z-index:3}
+.sl-pv-side{display:flex;flex-direction:column;gap:12px;min-height:0;min-width:0}
+.sl-pv-h{display:flex;align-items:center;gap:8px;font-size:12px;font-weight:700;letter-spacing:.05em;text-transform:uppercase;color:#9AA1A9;margin:0}
+.sl-pv-h button{text-transform:none;letter-spacing:0;font-weight:400;font-size:12px;padding:2px 8px}
+.sl-pv-next{width:62%;min-width:160px;max-width:100%;opacity:.92}
+.sl-pv-next .end{aspect-ratio:16/9;display:flex;align-items:center;justify-content:center;border:1px dashed #3A3F45;border-radius:3px;color:#9AA1A9}
+.sl-pv-notes{flex:1;min-height:0;overflow:auto;font-size:var(--pv-notes,22px);line-height:1.45;white-space:pre-wrap;background:#181B1F;border-radius:8px;padding:12px 16px;color:#F1F3F5}
+.sl-pv-notes.none{color:#8A9199;font-size:15px}
+.sl-pv-foot{padding:7px 16px;color:#9AA1A9;font-size:12.5px;border-top:1px solid #2A2E33;display:flex;flex-wrap:wrap;gap:4px 18px}
+.sl-pv-foot .why{color:#E3C272}
+@media (max-width:760px){.sl-pv-main{grid-template-columns:1fr;grid-template-rows:minmax(0,1fr) minmax(0,1fr)}}
 .sl-gal{border:1px solid var(--rule,#D5D7D1);border-radius:8px;padding:10px;margin:0 0 10px;background:var(--sheet,#F7F7F4)}
 .sl-gal-h{display:flex;align-items:center;gap:8px;margin:0 0 8px;font-weight:600}
 .sl-gal-h .sl-sp{flex:1}
@@ -482,6 +537,7 @@
   /** A figure's picture as a URL the preview can show (SVG as it is; a tall diagram in its slide layout). */
   function figureUrl(v) {
     if (!v) return '';
+    if (v.rbUrl != null) return v.rbUrl;  // handed over as a URL (the presenter window has no answer to read it from)
     const tf = slideLook && themed.get(v) && themed.get(v).get(slideLook.key);
     if (tf && !(tf instanceof Promise)) return tf.url;
     const wide = wideCache.get(v);
@@ -495,6 +551,7 @@
   }
   /** The same as PNG (what goes into the .pptx): sharp enough for a projector, on white. '' when it can't be. */
   function figureBg(v) {
+    if (v && v.rbUrl != null) return v.rbBg || '#fff';
     const tf = v && slideLook && themed.get(v) && themed.get(v).get(slideLook.key);
     return (tf && !(tf instanceof Promise) && tf.bg) || '#fff';  // a figure as it came: on white, as in the chat
   }
@@ -933,6 +990,8 @@
     present: ico('<rect x="2.5" y="3.5" width="15" height="10.5" rx="1.5"/><path d="M8.6 6.9v3.7l3.2-1.85z"/><path d="M7 17h6"/>'),
     open: ico('<path d="M8.5 4.5H5A1.5 1.5 0 0 0 3.5 6v9A1.5 1.5 0 0 0 5 16.5h9a1.5 1.5 0 0 0 1.5-1.5v-3.5"/><path d="M11.5 3.5h5v5"/><path d="M16.5 3.5l-7 7"/>'),
     download: ico('<path d="M10 3.5v9"/><path d="M6 8.5l4 4 4-4"/><path d="M4 16.5h12"/>'),
+    pdf: ico('<path d="M11.5 2.5h-6A1.5 1.5 0 0 0 4 4v12a1.5 1.5 0 0 0 1.5 1.5h9A1.5 1.5 0 0 0 16 16V7z"/><path d="M11.5 2.5V7H16"/><path d="M7 10.5h6M7 13.5h4"/>'),
+    presenter: ico('<rect x="2.5" y="3.5" width="10" height="7.5" rx="1.2"/><rect x="9.5" y="9" width="8" height="6" rx="1.2"/><path d="M5 14.5h2.5M5 17h6"/>'),
     talk: ico('<path d="M3.5 5.2l1.4 1.4 2.4-2.8"/><path d="M10 5.2h6.5"/><path d="M3.5 10.6l1.4 1.4 2.4-2.8"/><path d="M10 10.6h6.5"/><circle cx="5.2" cy="15.6" r="1.4"/><path d="M10 15.6h6.5"/>'),
     met: '<svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="7" cy="7" r="5.6"/><path d="M4.4 7.2l1.8 1.8 3.4-3.8"/></svg>',
     missing: '<svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><circle cx="7" cy="7" r="5.6" stroke-dasharray="2.4 2.2"/></svg>',
@@ -996,11 +1055,19 @@
     const file = el('input', { type: 'file', accept: '.pptx,.potx,.pptm,.potm,.ppsx,.thmx,application/vnd.openxmlformats-officedocument.presentationml.presentation,application/vnd.openxmlformats-officedocument.presentationml.template', hidden: true });
     // open: in PowerPoint itself when this computer has it (never the default app, often Keynote), else presented
     // here in the browser, slide by slide, drawn the same way as the file
-    const openBtn = el('button', { class: 'sl-btn', type: 'button' });
+    const openBtn = el('button', { class: 'sl-btn sl-openbtn', type: 'button' });
     const presents = () => openBtn.dataset.label === 'Present';
     const asPresent = () => dress(openBtn, ICON.present, 'Present', 'Present these slides here, full window (PowerPoint isn\u2019t on this computer)');
     if (first.powerpoint === false) asPresent(); else dress(openBtn, ICON.open, 'Open in PowerPoint', 'Save to your Downloads and open in PowerPoint');
     const dl = dress(el('button', { class: 'sl-btn sl-main', type: 'button' }), ICON.download, 'Download .pptx', 'A PowerPoint file (opens in PowerPoint, Keynote and Google Slides). The built-in themes\u2019 fonts are inside the file for PowerPoint; Keynote shows them only where they are installed.');
+    // export: the deck as a PDF, or a handout of it (several slides a page, with the notes), from one menu
+    const exportBtn = dress(el('button', { class: 'sl-btn sl-exportbtn', type: 'button', 'aria-haspopup': 'menu', 'aria-expanded': 'false' }), ICON.pdf, 'Export', 'Save these slides as a PDF, or as a handout to print');
+    exportBtn.insertAdjacentHTML('beforeend', ICON.chev);
+    const exportMenu = el('div', { class: 'sl-menu', role: 'menu', 'aria-label': 'Export', hidden: true });
+    const exportWrap = el('span', { class: 'sl-menuwrap' }, exportBtn, exportMenu);
+    const hand = el('div', { class: 'sl-hand', hidden: true, role: 'group', 'aria-label': 'Handout' });
+    // presenter view: your notes, the next slide and a timer in a second window while this one shows the slides
+    const presBtn = dress(el('button', { class: 'sl-btn sl-presbtn', type: 'button' }), ICON.presenter, 'Presenter view', 'Present with your notes, the next slide and a timer in a second window');
     // the talk plan: the kind of talk (its skeleton), the slide budget used and each beat as met or missing
     const talkBtn = dress(el('button', { class: 'sl-btn sl-talkbtn', type: 'button', 'aria-expanded': 'false' }), ICON.talk, 'Talk plan',
       'The kind of talk these slides are for: its slide budget and the beats it needs');
@@ -1077,6 +1144,14 @@
         } else say('');
       } catch (e) { say(''); }
     }
+    // each figure's width / height as the slides draw it (onReady: once a figure is drawn again for the slides)
+    const figAspects = (onReady) => figs().map((v) => {
+      const tf = themedFigure(v, onReady);  // drawn again for the slides: its own shape
+      if (tf && tf.aspect) return tf.aspect;
+      const wide = wideDiagram(v, onReady);  // a tall diagram: laid out for the slide, then asked again
+      if (wide) return wide.aspect;
+      const g = v.querySelector('.md-visual-fig svg, .md-visual-fig img'); const r = g && g.getBoundingClientRect();
+      return r && r.height > 0 ? +(r.width / r.height).toFixed(3) : null; });
     // the deck as planned by the server for the outline as it is now (after an edit: asked again, shortly)
     let seq = 0, refT = 0;
     async function refresh(delay) {
@@ -1087,13 +1162,7 @@
           // each figure's proportions as drawn: a tall one gets a full-height column (the file measures its PNG the same way)
           askedFromQuestion();  // attached by now: the question above the answer can be read
           slideLook = view && view.theme && view.theme.mode === 'theme' ? (view.theme.theme || slideLook) : slideLook;
-          const aspects = figs().map((v) => {
-            const tf = themedFigure(v, () => refresh(0));  // drawn again for the slides: its own shape
-            if (tf && tf.aspect) return tf.aspect;
-            const wide = wideDiagram(v, () => refresh(0));  // a tall diagram: laid out for the slide, then asked again
-            if (wide) return wide.aspect;
-            const g = v.querySelector('.md-visual-fig svg, .md-visual-fig img'); const r = g && g.getBoundingClientRect();
-            return r && r.height > 0 ? +(r.width / r.height).toFixed(3) : null; });
+          const aspects = figAspects(() => refresh(0));
           const d = await api('POST', '/api/slides/preview', { outline, template: outline.template || '', figures: figs().length, aspects, question: question() });
           await symbolsReady(d.prims);
           if (mine !== seq) return;
@@ -1704,54 +1773,63 @@
       }
       return { figures, missing };
     }
-    // the slides full window: arrow keys, Space, Page Up/Down, Home/End, F for full screen, Esc to leave
-    function present(start, opener) {
+    // the slides full window: arrow keys, Space, Page Up/Down, Home/End, a number then Enter, B for a black screen,
+    // F for full screen, Esc to leave. link: {bus} when a presenter window drives it too (the two stay in step).
+    function present(start, opener, link) {
       // where the focus goes back to: the button that opened it (Safari doesn't focus a clicked button)
       const back = opener || (document.activeElement !== document.body ? document.activeElement : null);
       const ov = el('div', { class: 'sl-present', role: 'dialog', 'aria-modal': 'true', 'aria-label': `Presenting: ${outline.title || 'slides'}`, tabindex: '-1' });
       const stage = el('div', { class: 'sl-stage' });
       const count = el('span', { 'aria-live': 'polite' });
-      const prev = el('button', { type: 'button', text: '\u2039 Back', 'aria-label': 'Previous slide' });
-      const next = el('button', { type: 'button', text: 'Next \u203A', 'aria-label': 'Next slide' });
+      const prev = el('button', { type: 'button', text: '‹ Back', 'aria-label': 'Previous slide' });
+      const next = el('button', { type: 'button', text: 'Next ›', 'aria-label': 'Next slide' });
       const full = el('button', { type: 'button', text: 'Full screen' });
       const close = el('button', { type: 'button', text: 'Close (Esc)' });
+      const cover = el('div', { class: 'sl-black', hidden: true, 'aria-label': 'Black screen' });
       const canFull = !!(ov.requestFullscreen || ov.webkitRequestFullscreen);
       if (!canFull) full.hidden = true;
-      ov.append(stage, el('div', { class: 'sl-pbar' }, prev, count, next, full, close));
-      let i = Math.max(0, Math.min(start || 0, view.planned.length - 1));
+      ov.append(stage, cover, el('div', { class: 'sl-pbar' }, prev, count, next, full, close));
+      const deck = { planned: view.planned };
+      const st = { i: Math.max(0, Math.min(start || 0, view.planned.length - 1)), black: false };
       const fit = () => {
         const W = window.innerWidth, H = window.innerHeight - 8;
         const w = Math.min(W, H * 16 / 9);
         stage.style.width = `${Math.floor(w)}px`;
       };
-      const show = () => {
+      const show = (remote) => {
+        const i = st.i;
         const node = drawSlide(view.planned[i], view, i, figs());
         node.addEventListener('click', () => go(1));
         stage.replaceChildren(node);
-        const spare = view.planned.filter((q) => q.backup).length;
-        count.textContent = `${slideNo(view.planned[i], i)} / ${view.planned.length - spare - (spare ? 1 : 0)}`;
+        cover.hidden = !st.black;
+        count.textContent = positionText(deck, i);
         prev.disabled = i === 0; next.disabled = i === view.planned.length - 1;
+        if (link && !remote) link.bus.post({ t: 'state', i, black: st.black });
       };
-      const go = (d) => { const j = Math.max(0, Math.min(view.planned.length - 1, i + d)); if (j !== i) { i = j; show(); } };
+      const to = (j) => { const k = Math.max(0, Math.min(view.planned.length - 1, j)); if (k !== st.i || st.black) { st.i = k; st.black = false; show(); } };
+      const go = (d) => to(st.i + d);
       const fsEl = () => document.fullscreenElement || document.webkitFullscreenElement;
       const toggleFull = () => {
         if (fsEl()) (document.exitFullscreen || document.webkitExitFullscreen).call(document);
         else (ov.requestFullscreen || ov.webkitRequestFullscreen).call(ov);
       };
-      const leave = () => {
+      let left = false;
+      const leave = (remote) => {
+        if (left) return;
+        left = true;
         if (fsEl()) try { (document.exitFullscreen || document.webkitExitFullscreen).call(document); } catch (e) { /* not full screen */ }
         window.removeEventListener('resize', fit);
         ov.remove();
+        if (link) { if (!remote) link.bus.post({ t: 'bye' }); link.bus.close(); }
         if (back && back.focus) back.focus({ preventScroll: true });
       };
+      const keys = presentKeys({ deck, at: () => st.i, to, black: () => { st.black = !st.black; show(); }, isBlack: () => st.black,
+        leave: () => leave(false), shown: () => {} });
       ov.addEventListener('keydown', (e) => {
         const k = e.key;
-        if (['ArrowRight', 'ArrowDown', 'PageDown', ' ', 'Enter'].includes(k) && !(k === 'Enter' && e.target.tagName === 'BUTTON')) { e.preventDefault(); go(1); }
-        else if (['ArrowLeft', 'ArrowUp', 'PageUp', 'Backspace'].includes(k)) { e.preventDefault(); go(-1); }
-        else if (k === 'Home') { e.preventDefault(); i = 0; show(); }
-        else if (k === 'End') { e.preventDefault(); i = view.planned.length - 1; show(); }
-        else if ((k === 'f' || k === 'F') && canFull) { e.preventDefault(); toggleFull(); }
-        else if (k === 'Escape') { e.preventDefault(); e.stopPropagation(); leave(); }
+        if (k === 'Enter' && e.target.tagName === 'BUTTON' && !keys.pending()) return;
+        if (keys.handle(e)) return;
+        if ((k === 'f' || k === 'F') && canFull) { e.preventDefault(); toggleFull(); }
         else if (k === 'Tab') {  // the focus stays in the presentation
           const b = [...ov.querySelectorAll('button')].filter((x) => !x.hidden && !x.disabled);
           if (!b.length) return;
@@ -1760,12 +1838,157 @@
         }
       });
       prev.addEventListener('click', () => go(-1)); next.addEventListener('click', () => go(1));
-      full.addEventListener('click', toggleFull); close.addEventListener('click', leave);
+      full.addEventListener('click', toggleFull); close.addEventListener('click', () => leave(false));
       window.addEventListener('resize', fit);
       document.body.append(ov);
-      fit(); show();
+      fit(); show(true);
       ov.focus({ preventScroll: true });
+      if (link) link.bus.on((m) => {
+        if (!m || left) return;
+        if (m.t === 'state') { st.i = Math.max(0, Math.min(view.planned.length - 1, m.i | 0)); st.black = !!m.black; show(true); }
+        else if (m.t === 'bye') leave(true);
+      });
+      return { state: () => ({ i: st.i, black: st.black }), leave };
     }
+    // what the presenter view needs of this deck: the slides as drawn here, the figures as URLs, the talk's time
+    function deckPayload() {
+      slideLook = view.theme && view.theme.mode === 'theme' ? (view.theme.theme || null) : null;
+      const sk = talk && talk.id ? (talk.choices || []).find((c) => c.id === talk.id) : null;
+      return { title: outline.title || 'Slides', view: { theme: view.theme, planned: view.planned, prims: view.prims, type: view.type },
+        figs: figs().map((v) => ({ rbUrl: figureUrl(v), rbBg: figureBg(v) })),
+        minutes: sk && sk.minutes ? sk.minutes : 0, talk: sk ? sk.name : '' };
+    }
+    const inAppWindow = () => {
+      const l = window.__rbLive;
+      if (l && (l.app === 'mac' || l.app === 'win')) return true;
+      try { return !!sessionStorage.getItem('rb.appWindow'); } catch { return false; }
+    };
+    // presenter view in this one window (no second window here): the slide beside the notes
+    function presenterHere(deck, why, start) {
+      const back = presBtn;
+      const host = el('div');
+      document.body.append(host);
+      const ui = presenterUI(host, deck, { state: { i: start, black: false }, single: why, onLeave: () => {
+        host.remove(); window.__rbPresenter = null;
+        if (back && back.isConnected) back.focus({ preventScroll: true });
+      } });
+      window.__rbPresenter = ui;
+      return ui;
+    }
+    async function presenter() {
+      const start = Math.max(0, shown());
+      await symbolsReady(view.prims);
+      const deck = deckPayload();
+      if (inAppWindow()) {  // the Mac and Windows windows open new windows in the browser, which can't follow this one
+        presenterHere(deck, 'This app window can’t open a second window, so the presenter view is here, with the slide beside your notes. For two windows, open research brain in your browser.', start);
+        return;
+      }
+      const id = (Math.random().toString(36).slice(2) + Date.now().toString(36)).slice(0, 20);
+      let win = null;
+      try { win = window.open(`/static/present.html#${id}`, 'rb-presenter', 'popup=yes,width=1180,height=760'); } catch (e) { win = null; }
+      if (!win) {
+        presenterHere(deck, 'Your browser didn’t allow a second window (pop-ups are blocked for this page), so the presenter view is here, with the slide beside your notes.', start);
+        return;
+      }
+      const bus = presentBus(id, () => win);
+      const show = present(start, presBtn, { bus });
+      bus.on((m) => { if (m && m.t === 'hello') bus.post({ t: 'deck', deck, state: show.state() }); });
+      say('Presenter view is open in a second window. This window shows the slides: move it to the projector and press F for full screen.');
+    }
+    presBtn.addEventListener('click', () => { presenter().catch((e) => say(`Couldn’t open the presenter view: ${e.message}`, true)); });
+
+    // the answer's figures for the PDF: as SVG where they are drawings (vectors in the PDF), else as pictures
+    async function pdfFigures(pictures) {
+      const f = figs(), figures = {};
+      slideLook = view.theme && view.theme.mode === 'theme' ? (view.theme.theme || null) : null;
+      for (const s of view.planned) {
+        if (!['figure', 'image'].includes(s.layout) || !s.figure || figures[s.figure] || !f[s.figure - 1]) continue;
+        const v = f[s.figure - 1];
+        await themedPromise(v);
+        const light = lightMermaid(v);
+        const url = (light && await light) || figureUrl(v);
+        const one = { bg: figureBg(v) };
+        const m = /^data:image\/svg\+xml([^,]*),/.exec(url || '');
+        if (m && !(pictures || []).includes(String(s.figure))) {
+          try { const body = url.slice(m[0].length); one.svg = /;base64/.test(m[1]) ? new TextDecoder().decode(Uint8Array.from(atob(body), (c) => c.charCodeAt(0))) : decodeURIComponent(body); } catch (e) { /* its picture */ }
+        }
+        if (!one.svg) { const png = await figurePng(v); if (png) one.png = png; }
+        figures[s.figure] = one;
+      }
+      return figures;
+    }
+    function download(r) {
+      const a = el('a', { href: r.url, download: r.name, rel: 'noopener' });
+      a.style.display = 'none'; document.body.append(a); a.click(); a.remove();
+    }
+    // the deck as a PDF (handout: {per, notes, paper} for several slides a page)
+    async function makePdf(handout) {
+      exportBtn.disabled = true; say(handout ? 'Making the handout…' : 'Making the PDF…');
+      try {
+        const base = { outline, template: outline.template || '', count: figs().length, aspects: figAspects(null), question: question(),
+          locale: navigator.language || '' };
+        if (handout) base.handout = handout;
+        let r = await api('POST', '/api/slides/pdf', { ...base, figures: await pdfFigures() });
+        if (r.need) r = await api('POST', '/api/slides/pdf', { ...base, figures: await pdfFigures(r.need), anyway: true });  // a drawing the PDF can't hold as vectors: its picture
+        download(r);
+        say(`Downloaded ${r.name}.${r.note ? ' ' + r.note : ''}`, !!r.note);
+      } catch (e) { say(`Couldn’t make the PDF: ${e.message}`, true); }
+      finally { exportBtn.disabled = false; }
+    }
+    // the handout's choices: slides per page, the speaker notes, the paper (Letter where the system's language uses it)
+    const letter = /-(US|CA|MX|PH|CL|CO|VE|GT|CR|PA|DO|PR)\b/i.test(navigator.language || '');
+    const perSel = el('select', { 'aria-label': 'Slides per page' },
+      ...[[1, '1'], [2, '2'], [3, '3, with lines for notes'], [4, '4'], [6, '6']].map(([v, t]) => el('option', { value: String(v), text: t, selected: v === 3 })));
+    const notesChk = el('input', { type: 'checkbox' });
+    const paperSel = el('select', { 'aria-label': 'Paper' },
+      el('option', { value: 'a4', text: 'A4', selected: !letter }), el('option', { value: 'letter', text: 'Letter', selected: letter }));
+    const handGo = el('button', { class: 'sl-btn sl-main', type: 'button', text: 'Make the handout' });
+    const handClose = el('button', { class: 'sl-btn', type: 'button', text: 'Close' });
+    hand.append(el('b', { text: 'Handout (PDF to print)' }), el('label', {}, 'Slides per page', perSel), el('label', {}, notesChk, 'Speaker notes'),
+      el('label', {}, 'Paper', paperSel), el('span', { class: 'sl-hand-acts' }, handGo, handClose));
+    const closeHand = (focus) => { hand.hidden = true; if (focus) exportBtn.focus({ preventScroll: true }); };
+    handClose.addEventListener('click', () => closeHand(true));
+    hand.addEventListener('keydown', (e) => { if (e.key === 'Escape') { e.stopPropagation(); closeHand(true); } });
+    handGo.addEventListener('click', async () => {
+      handGo.disabled = true;
+      try { await makePdf({ per: +perSel.value || 3, notes: notesChk.checked, paper: paperSel.value }); } finally { handGo.disabled = false; }
+    });
+    function closeMenu(focus) {
+      if (exportMenu.hidden) return;
+      exportMenu.hidden = true; exportBtn.setAttribute('aria-expanded', 'false');
+      document.removeEventListener('pointerdown', outside, true);
+      if (focus) exportBtn.focus({ preventScroll: true });
+    }
+    function outside(e) { if (!exportWrap.contains(e.target)) closeMenu(false); }
+    function openMenu() {
+      const item = (name, about, run) => {
+        const b = el('button', { type: 'button', role: 'menuitem', tabindex: '-1' }, name, el('small', { text: about }));
+        b.addEventListener('click', () => { closeMenu(false); run(); });
+        return b;
+      };
+      const items = [item('PDF', 'One slide per page, as shown here', () => makePdf(null)),
+        item('Handout…', 'Several slides per page, with notes, to print', () => { hand.hidden = false; perSel.focus({ preventScroll: true }); })];
+      // at the narrowest widths presenting has no buttons of its own: they are here
+      if (getComputedStyle(presBtn).display === 'none') {
+        items.push(item('Presenter view', 'Your notes, the next slide and a timer', () => presBtn.click()),
+          item(openBtn.dataset.label, presents() ? 'These slides, full window' : 'Saved to your Downloads, then opened', () => openBtn.click()));
+      }
+      exportMenu.replaceChildren(...items);
+      exportMenu.hidden = false; exportBtn.setAttribute('aria-expanded', 'true');
+      document.addEventListener('pointerdown', outside, true);
+      items[0].focus({ preventScroll: true });
+    }
+    exportBtn.addEventListener('click', () => { if (exportMenu.hidden) openMenu(); else closeMenu(true); });
+    exportWrap.addEventListener('keydown', (e) => {
+      if (exportMenu.hidden) { if (e.key === 'ArrowDown' && e.target === exportBtn) { e.preventDefault(); openMenu(); } return; }
+      const its = [...exportMenu.querySelectorAll('button')], at = its.indexOf(document.activeElement);
+      if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); closeMenu(true); }
+      else if (e.key === 'ArrowDown') { e.preventDefault(); its[(at + 1) % its.length].focus(); }
+      else if (e.key === 'ArrowUp') { e.preventDefault(); its[(at - 1 + its.length) % its.length].focus(); }
+      else if (e.key === 'Home') { e.preventDefault(); its[0].focus(); }
+      else if (e.key === 'End') { e.preventDefault(); its[its.length - 1].focus(); }
+      else if (e.key === 'Tab') closeMenu(false);
+    });
     openBtn.addEventListener('click', async () => {
       if (presents()) { present(Math.max(0, shown()), openBtn); return; }
       openBtn.disabled = true; say('Opening in PowerPoint…');
@@ -1783,8 +2006,7 @@
       try {
         const { figures, missing } = await fileFigures();
         const r = await api('POST', '/api/slides/export', { outline, template: outline.template || '', figures });
-        const a = el('a', { href: r.url, download: r.name, rel: 'noopener' });
-        a.style.display = 'none'; document.body.append(a); a.click(); a.remove();
+        download(r);
         // a font the deck uses that is not inside the file (app/slides_fonts.py export_note): said here, with its name
         say((missing.length ? `Downloaded. Figure ${missing.join(', ')} couldn’t be turned into a picture: add it in PowerPoint.` : `Downloaded ${r.name}.`) + (r.font_note ? ' ' + r.font_note : ''), !!missing.length || !!r.font_note);
       } catch (e) { say(`Couldn’t make the file: ${e.message}`, true); }
@@ -1812,12 +2034,12 @@
     revIn.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); revise(); } if (e.key === 'Escape') { e.stopPropagation(); rev.hidden = true; } });
 
     // one row at any width: as the box narrows the actions keep only their icons, then the look only its name,
-    // then the count goes (a class per step, set from the box's own width)
-    const bar = el('div', { class: 'sl-bar' }, count, look, textBtn, talkBtn, file, el('span', { class: 'sl-sp' }), revBtn, openBtn, dl);
+    // then the count goes, then presenting moves into the Export menu (a class per step, set from the box's own width)
+    const bar = el('div', { class: 'sl-bar' }, count, look, textBtn, talkBtn, file, el('span', { class: 'sl-sp' }), revBtn, presBtn, openBtn, exportWrap, dl);
     const fitBar = () => { const w = bx.clientWidth; if (!w) return;
-      bar.classList.toggle('w1', w < 820); bar.classList.toggle('w2', w < 470); bar.classList.toggle('w3', w < 380); };
+      bar.classList.toggle('w1', w < 1060); bar.classList.toggle('w2', w < 540); bar.classList.toggle('w3', w < 485); bar.classList.toggle('w4', w < 350); };
     if (window.ResizeObserver) new ResizeObserver(fitBar).observe(bx);
-    bx.append(bar, gal, styleBox, textBox, talkBox, rev, fontNote, talkSum, strip, big, editor, msg);
+    bx.append(bar, gal, styleBox, textBox, talkBox, hand, rev, fontNote, talkSum, strip, big, editor, msg);
     paintStrip(); paintTalk();
     if (sel >= 0) { paintBig(); paintEditor(); }
     fillTemplates(false);
@@ -1835,6 +2057,203 @@
       }, 600);
     }
     return bx;
+  }
+
+  // ---------------------------------------------------------------- presenting: shared by both windows
+  /** A slide's number as the deck shows it: backup slides are numbered on their own ("B2"). */
+  const deckNo = (p, j) => (p && p.backup && p.backup_no ? `B${p.backup_no}` : p && p.layout === 'backup' ? 'Backup' : String(j + 1));
+  /** "3 / 10": the slide and how many the talk has (backup slides and their divider are not counted). */
+  function positionText(deck, i) {
+    const spare = deck.planned.filter((q) => q.backup).length;
+    return `${deckNo(deck.planned[i], i)} / ${deck.planned.length - spare - (spare ? 1 : 0)}`;
+  }
+  /** The keys of a presentation, for both windows: arrows, Space and the page keys move; Home and End; a number
+   *  then Enter goes to that slide ("B" then a number: a backup slide); B alone or a full stop blacks the screen;
+   *  Esc leaves (first it drops a number being typed). api: {deck, at(), to(i), black(), isBlack(), leave(), shown(text)}. */
+  function presentKeys(api) {
+    let buf = '', afterB = false;
+    const set = (v) => { buf = v; api.shown(buf ? `Go to ${buf}, then Enter` : ''); };
+    const find = (label) => api.deck.planned.findIndex((p, j) => deckNo(p, j).toLowerCase() === label.toLowerCase());
+    return {
+      pending: () => !!buf,
+      handle(e) {
+        const k = e.key;
+        if (e.metaKey || e.ctrlKey || e.altKey) return false;
+        const wasB = afterB;
+        afterB = false;
+        if (/^[0-9]$/.test(k)) {
+          e.preventDefault();
+          if (wasB && !buf) { if (api.isBlack()) api.black(); set('B' + k); }  // "B1": a backup slide, not a black screen
+          else set(buf + k);
+          return true;
+        }
+        if (k === 'Enter') {
+          e.preventDefault();
+          if (buf) { const j = find(buf); set(''); if (j >= 0) api.to(j); else api.shown('No such slide'); }
+          else api.to(api.at() + 1);
+          return true;
+        }
+        if (k === 'Backspace' && buf) { e.preventDefault(); set(buf.slice(0, -1)); return true; }
+        if (k === 'Escape') { e.preventDefault(); e.stopPropagation(); if (buf) set(''); else api.leave(); return true; }
+        if (buf) set('');
+        if (['ArrowRight', 'ArrowDown', 'PageDown', ' '].includes(k)) { e.preventDefault(); api.to(api.at() + 1); return true; }
+        if (['ArrowLeft', 'ArrowUp', 'PageUp', 'Backspace'].includes(k)) { e.preventDefault(); api.to(api.at() - 1); return true; }
+        if (k === 'Home') { e.preventDefault(); api.to(0); return true; }
+        if (k === 'End') { e.preventDefault(); api.to(api.deck.planned.length - 1); return true; }
+        if (k === 'b' || k === 'B' || k === '.') { e.preventDefault(); api.black(); afterB = k !== '.'; return true; }
+        return false;
+      },
+    };
+  }
+  /** How the two windows of a presentation talk: a BroadcastChannel named for this presentation (same browser, same
+   *  origin, nothing over the network), or messages through the window handle where there is no BroadcastChannel. */
+  function presentBus(id, peer) {
+    const subs = [];
+    let ch = null, heard = null;
+    if (typeof BroadcastChannel === 'function') {
+      ch = new BroadcastChannel('rb-present-' + id);
+      ch.onmessage = (e) => subs.slice().forEach((f) => f(e.data));
+    } else {
+      heard = (e) => { if (e.origin === location.origin && e.data && e.data.rbPresent === id) subs.slice().forEach((f) => f(e.data.msg)); };
+      window.addEventListener('message', heard);
+    }
+    return {
+      post(msg) {
+        try {
+          if (ch) ch.postMessage(msg);
+          else { const w = peer && peer(); if (w && !w.closed) w.postMessage({ rbPresent: id, msg }, location.origin); }
+        } catch (e) { /* the other window is gone */ }
+      },
+      on(f) { subs.push(f); },
+      close() { if (ch) ch.close(); if (heard) window.removeEventListener('message', heard); subs.length = 0; },
+    };
+  }
+  const clock = (sec) => { const s = Math.max(0, Math.floor(sec)); const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60);
+    return (h ? `${h}:${String(m).padStart(2, '0')}` : String(m)) + ':' + String(s % 60).padStart(2, '0'); };
+  /** The presenter view in host: the current slide, the next one, the speaker notes (their size is yours to
+   *  change), the time gone and, when the deck is a talk with a length, the time left (amber near the end, red at
+   *  the end and after it), the position, and the keys of a presentation.
+   *  deck: {title, view, figs, minutes, talk}. opts: {bus, state: {i, black}, single: why this is one window, onLeave}. */
+  function presenterUI(host, deck, opts) {
+    injectCSS();
+    opts = opts || {};
+    const view = deck.view, planned = view.planned || [], figs = deck.figs || [];
+    const st = { i: Math.max(0, Math.min((opts.state && opts.state.i) || 0, planned.length - 1)), black: !!(opts.state && opts.state.black) };
+    const root = el('div', { class: 'sl-pv', role: 'dialog', 'aria-modal': 'true', 'aria-label': `Presenter view: ${deck.title || 'slides'}`, tabindex: '-1' });
+    const accent = view.theme && view.theme.theme && view.theme.theme.colors && view.theme.theme.colors.accent;
+    if (accent && /^#[0-9a-f]{6}$/i.test(accent)) root.style.setProperty('--pv-accent', `color-mix(in srgb, ${accent} 55%, #FFFFFF)`);
+    const pos = el('span', { class: 'sl-pv-pos', 'aria-live': 'polite' });
+    const time = el('span', { class: 'sl-pv-time' });
+    const left = el('span', { class: 'sl-pv-left', hidden: !deck.minutes });
+    const goto = el('span', { class: 'sl-pv-goto', 'aria-live': 'polite' });
+    const pause = el('button', { type: 'button', text: 'Pause', 'aria-pressed': 'false', title: 'Pause or resume the timer' });
+    const reset = el('button', { type: 'button', text: 'Restart timer' });
+    const black = el('button', { type: 'button', text: 'Black screen (B)', 'aria-pressed': 'false' });
+    const end = el('button', { type: 'button', text: 'End (Esc)' });
+    const stage = el('div', { class: 'sl-pv-stage' });
+    const fitBox = el('div', { class: 'sl-pv-fit' }, stage);
+    const nextBox = el('div', { class: 'sl-pv-next' });
+    const nextH = el('span');
+    const notes = el('div', { class: 'sl-pv-notes', tabindex: '0', role: 'region', 'aria-label': 'Speaker notes' });
+    const smaller = el('button', { type: 'button', text: 'Smaller', 'aria-label': 'Smaller notes' });
+    const larger = el('button', { type: 'button', text: 'Larger', 'aria-label': 'Larger notes' });
+    const curH = el('span', { text: 'Now showing' });
+    root.append(
+      el('div', { class: 'sl-pv-top' }, pos, time, left, goto, el('span', { class: 'sl-pv-sp' }), pause, reset, black, end),
+      el('div', { class: 'sl-pv-main' },
+        el('div', { class: 'sl-pv-cur' }, el('p', { class: 'sl-pv-h' }, curH), fitBox),
+        el('div', { class: 'sl-pv-side' }, el('p', { class: 'sl-pv-h' }, nextH), nextBox,
+          el('p', { class: 'sl-pv-h' }, el('span', { text: 'Notes' }), el('span', { class: 'sl-pv-sp' }), smaller, larger), notes)),
+      el('div', { class: 'sl-pv-foot' },
+        opts.single ? el('span', { class: 'why', role: 'note', text: opts.single }) : el('span', { text: 'The other window shows the slides and follows this one.' }),
+        el('span', { text: 'Arrows, Space or Page keys: move. Home, End. A number then Enter: that slide (B1: a backup slide). B: black screen. Esc: end.' })));
+    let size = 22;
+    try { size = Math.max(14, Math.min(44, +localStorage.getItem('rb.presenterNotes') || 22)); } catch (e) { size = 22; }
+    const setSize = (v) => { size = Math.max(14, Math.min(44, v)); notes.style.setProperty('--pv-notes', `${size}px`); try { localStorage.setItem('rb.presenterNotes', String(size)); } catch (e) { /* private mode */ } };
+    setSize(size);
+    smaller.addEventListener('click', () => setSize(size - 2)); larger.addEventListener('click', () => setSize(size + 2));
+    const aspect = +(view.theme && view.theme.aspect) || 16 / 9;
+    const fit = () => {
+      const r = fitBox.getBoundingClientRect();
+      if (!r.width || !r.height) return;
+      stage.style.width = `${Math.floor(Math.min(r.width, r.height * aspect))}px`;
+    };
+    const show = (remote) => {
+      const i = st.i, p = planned[i] || {};
+      stage.replaceChildren(drawSlide(p, view, i, figs));
+      stage.classList.toggle('black', st.black);
+      black.setAttribute('aria-pressed', String(st.black));
+      pos.replaceChildren(document.createTextNode(positionText({ planned }, i)), el('small', { text: p.backup || p.layout === 'backup' ? 'backup' : '' }));
+      const nx = planned[i + 1];
+      nextH.textContent = nx ? `Next: ${deckNo(nx, i + 1)}` : 'Next';
+      nextBox.replaceChildren(nx ? drawSlide(nx, view, i + 1, figs) : el('div', { class: 'end', text: 'End of the slides' }));
+      const text = String(p.notes || '').trim();
+      notes.textContent = text || 'No notes for this slide.';
+      notes.classList.toggle('none', !text);
+      notes.scrollTop = 0;
+      if (opts.bus && !remote) opts.bus.post({ t: 'state', i, black: st.black });
+    };
+    const to = (j) => { const k = Math.max(0, Math.min(planned.length - 1, j)); if (k !== st.i || st.black) { st.i = k; st.black = false; show(); } };
+    // the timer: the time gone since the view opened (pause, restart), and the time left of the talk's length
+    let began = performance.now(), held = 0, pausedAt = 0;
+    const gone = () => ((pausedAt || performance.now()) - began - held) / 1000;
+    const tick = () => {
+      const t = gone();
+      time.replaceChildren(el('small', { text: 'Elapsed' }), document.createTextNode(clock(t)));
+      if (deck.minutes) {
+        const total = deck.minutes * 60, rem = total - t;
+        left.replaceChildren(el('small', { text: rem >= 0 ? 'Left' : 'Over by' }), document.createTextNode(clock(Math.abs(rem))));
+        left.title = deck.talk ? `${deck.talk}: ${deck.minutes} minutes` : `${deck.minutes} minutes`;
+        const amber = Math.min(120, total * 0.2), red = Math.min(30, total * 0.05);
+        left.classList.toggle('red', rem <= red); left.classList.toggle('amber', rem > red && rem <= amber);
+        left.dataset.state = rem <= red ? 'red' : rem <= amber ? 'amber' : 'ok';
+      }
+    };
+    const timer = setInterval(tick, 250);
+    pause.addEventListener('click', () => {
+      if (pausedAt) { held += performance.now() - pausedAt; pausedAt = 0; } else pausedAt = performance.now();
+      pause.textContent = pausedAt ? 'Resume' : 'Pause'; pause.setAttribute('aria-pressed', String(!!pausedAt)); tick();
+    });
+    reset.addEventListener('click', () => { began = performance.now(); held = 0; if (pausedAt) pausedAt = began; tick(); });
+    const setBlack = () => { st.black = !st.black; show(); };
+    black.addEventListener('click', setBlack);
+    let left_ = false;
+    const leave = (remote) => {
+      if (left_) return;
+      left_ = true;
+      clearInterval(timer);
+      window.removeEventListener('resize', fit);
+      if (opts.bus) { if (!remote) opts.bus.post({ t: 'bye' }); opts.bus.close(); }
+      root.remove();
+      if (opts.onLeave) opts.onLeave();
+    };
+    end.addEventListener('click', () => leave(false));
+    const keys = presentKeys({ deck: { planned }, at: () => st.i, to, black: setBlack, isBlack: () => st.black, leave: () => leave(false),
+      shown: (t) => { goto.textContent = t; } });
+    root.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' && e.target.tagName === 'BUTTON' && !keys.pending()) return;
+      if (e.key === ' ' && e.target.tagName === 'BUTTON') return;
+      if (e.target === notes && ['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', ' ', 'Home', 'End'].includes(e.key)) return;  // the notes scroll
+      if (keys.handle(e)) return;
+      if (e.key === 'Tab') {
+        const b = [...root.querySelectorAll('button, [tabindex="0"]')].filter((x) => !x.hidden && !x.disabled);
+        const at = b.indexOf(document.activeElement);
+        if (e.shiftKey && at <= 0) { e.preventDefault(); b[b.length - 1].focus(); } else if (!e.shiftKey && at === b.length - 1) { e.preventDefault(); b[0].focus(); }
+      }
+    });
+    if (opts.bus) opts.bus.on((m) => {
+      if (!m || left_) return;
+      if (m.t === 'state') { st.i = Math.max(0, Math.min(planned.length - 1, m.i | 0)); st.black = !!m.black; show(true); }
+      else if (m.t === 'bye') leave(true);
+    });
+    window.addEventListener('resize', fit);
+    host.append(root);
+    fit(); show(true); tick();
+    if (window.ResizeObserver) new ResizeObserver(fit).observe(fitBox);
+    root.focus({ preventScroll: true });
+    return { el: root, state: () => ({ i: st.i, black: st.black }), to, leave,
+      /** for the tests: the timer as if `seconds` had gone by */
+      elapsed(seconds) { began = performance.now() - seconds * 1000; held = 0; if (pausedAt) pausedAt = performance.now(); tick(); } };
   }
 
   // ---------------------------------------------------------------- Settings > Creations > Slide template
@@ -1919,5 +2338,6 @@
   B().register('slides', { label: 'set of slides', draw });
   // drawn from elsewhere (the PDF viewer, the presentation view): the slides' styles come with them
   window.RBSlides = { fontsReady, drawSlide: (...a) => { injectCSS(); return drawSlide(...a); },
-    drawPrims: (...a) => { injectCSS(); return drawPrims(...a); }, textToItems, itemsToText, templatesSection };
+    drawPrims: (...a) => { injectCSS(); return drawPrims(...a); }, textToItems, itemsToText, templatesSection,
+    presenterUI, presentBus, ready: (prims) => Promise.all([fontsReady(), symbolsReady(prims)]) };
 })();

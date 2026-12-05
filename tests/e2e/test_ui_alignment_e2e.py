@@ -34,8 +34,9 @@ SHOTS = os.environ.get("RB_E2E_SHOTS")
 APP_ROOT = os.environ.get("RB_E2E_APP_ROOT")  # another checkout of the app to check instead of this one
 NOTE = "Alignment note"
 
-# (state, name, selector of the row[, selector of buttons to leave out]). Every visible button (and a.btn) inside
-# the row is one of its items, except those in a menu the row opens.
+# (state, name, selector of the row[, selector of buttons to leave out[, selector of other controls that are items of
+# the row too: a select beside its buttons]]). Every visible button (and a.btn) inside the row is one of its items,
+# except those in a menu the row opens.
 ROWS = [
     # the Settings gear is the app's own mark (a toothed ring with the red core), not one of the line icons
     ("main", "top bar", "#topbar .tb-group:has(#btn-chat)", ".tb-settings"),
@@ -58,6 +59,17 @@ ROWS = [
     ("chart", "chart toolbar", "#chat-log .md-visual-chart .md-visual-tools"),
     ("slides", "slides toolbar", "#chat-log .md-visual-slides .sl-bar"),
     ("slides-narrow", "slides toolbar, narrow chat", "#chat-log .md-visual-slides .sl-bar"),
+    # the same row with Presenter view and Export in it, at the chat's usual 780 px and in a wide chat (names shown)
+    ("slides-780", "slides toolbar at 780 px", "#chat-log .md-visual-slides .sl-bar"),
+    ("slides-wide", "slides toolbar, wide chat", "#chat-log .md-visual-slides .sl-bar"),
+    # the offer of a talk skeleton under the toolbar: Use that skeleton, No thanks
+    ("slides", "talk skeleton offer", "#chat-log .md-visual-slides .sl-talksum"),
+    # the Talk plan panel's head (the kind of talk, Close) and the handout's choices (Make the handout, Close)
+    ("slides-panels", "talk plan head", "#chat-log .md-visual-slides .sl-talk .sl-gal-h", None, "select"),
+    ("slides-panels", "handout actions", "#chat-log .md-visual-slides .sl-hand .sl-hand-acts"),
+    # the presenter view (here in the one window): Pause, Restart timer, Black screen, End; the notes' size
+    ("slides-presenter", "presenter view bar", ".sl-pv .sl-pv-top"),
+    ("slides-presenter", "presenter notes size", ".sl-pv .sl-pv-h:has(button)"),
     ("settings", "settings tabs", ".ls-tabs"),
     # Settings, Library, Backup with a folder set: Back up now, Restore, Change folder, Turn backups off (words, one line)
     ("settings-backup", "backup actions", "#ls-backup .ls-row:has(#bk-now)"),
@@ -75,17 +87,17 @@ ROWS = [
     ("viewer", "viewer pages", "#bar .ctl:has(#pNextBtn)"),
 ]
 
-MEASURE = r"""([sel, skip]) => {
+MEASURE = r"""([sel, skip, more]) => {
   const row = document.querySelector(sel);
   if (!row) return { missing: true };
   const vis = (e) => e.getClientRects().length && getComputedStyle(e).visibility !== 'hidden';
   const inMenu = (e) => { const m = e.closest('[hidden], .cmp-pop, .menu, [role="menu"], [role="listbox"]'); return m && row.contains(m) && m !== row; };
   const rr = row.getBoundingClientRect();
   const out = [];
-  const items = [...row.querySelectorAll('button, a.btn')].filter((b) => vis(b) && !inMenu(b) && !(skip && b.matches(skip))).map((b) => {
+  const items = [...row.querySelectorAll('button, a.btn' + (more ? ', ' + more : ''))].filter((b) => vis(b) && !inMenu(b) && !(skip && b.matches(skip))).map((b) => {
     const r = b.getBoundingClientRect(), cs = getComputedStyle(b);
     const svg = [...b.querySelectorAll('svg')].find((s) => vis(s) && !s.matches('.cmp-chev, .chev'));
-    const text = parseFloat(cs.fontSize) > 0 ? (b.innerText || '').trim() : '';
+    const text = parseFloat(cs.fontSize) > 0 ? (b.tagName === 'SELECT' ? (b.selectedOptions[0] || {}).text || 'select' : (b.innerText || '')).trim() : '';
     const it = { name: b.id || b.getAttribute('aria-label') || b.className || text, text, w: r.width, h: r.height,
       cy: r.top + r.height / 2, left: r.left, right: r.right, top: r.top, bottom: r.bottom,
       cut: b.scrollWidth > b.clientWidth + 1, icon: null };
@@ -300,6 +312,43 @@ def s_slides_narrow(browser, server, theme):
     return s_slides(browser, server, theme, width=340)
 
 
+def s_slides_780(browser, server, theme):
+    return s_slides(browser, server, theme, width=780)
+
+
+def s_slides_wide(browser, server, theme):
+    """A chat wide enough for the toolbar's actions to keep their names."""
+    page = s_slides(browser, server, theme, width=1150)
+    page.wait_for_function("!document.querySelector('#chat-log .md-visual-slides .sl-bar').classList.contains('w1')")
+    return page
+
+
+def s_slides_panels(browser, server, theme):
+    """The Talk plan panel and the handout's choices, both open under the toolbar."""
+    page = s_slides(browser, server, theme)
+    box = page.locator("#chat-log .md-visual-slides")
+    if not box.locator(".sl-exportbtn").count():
+        pytest.skip("this copy of the app has no Export menu")
+    box.locator(".sl-talkbtn").click()
+    expect(box.locator(".sl-talk")).to_be_visible()
+    box.locator(".sl-exportbtn").click()
+    box.locator(".sl-menu").get_by_role("menuitem", name="Handout").click()
+    expect(box.locator(".sl-hand")).to_be_visible()
+    return page
+
+
+def s_slides_presenter(browser, server, theme):
+    """The presenter view in the one window (no second window: as in the Mac and Windows app windows)."""
+    page = s_slides(browser, server, theme)
+    box = page.locator("#chat-log .md-visual-slides")
+    if not box.locator(".sl-presbtn").count():
+        pytest.skip("this copy of the app has no presenter view")
+    page.evaluate("window.open = () => null")
+    box.locator(".sl-presbtn").click()
+    expect(page.locator(".sl-pv")).to_be_visible()
+    return page
+
+
 def s_settings(browser, server, theme):
     page = _app(browser, server, theme)
     page.evaluate("window.__rbSettings.open()")
@@ -426,6 +475,7 @@ STATES = {"main": s_main, "chat": s_chat, "chat-research": s_chat_research, "cha
           "chat-waiting": s_chat_waiting, "phone": s_phone, "answer": s_answer, "note": s_note,
           "settings": s_settings, "settings-backup": s_settings_backup, "settings-project": s_settings_project,
           "settings-project-locked": s_settings_project_locked, "viewer": s_viewer, "slides": s_slides, "slides-narrow": s_slides_narrow, "chart": s_chart,
+          "slides-780": s_slides_780, "slides-wide": s_slides_wide, "slides-panels": s_slides_panels, "slides-presenter": s_slides_presenter,
           "paper-items": s_paper_items, "deep-run": s_deep_run, "cite": s_cite}
 
 
@@ -439,7 +489,7 @@ def test_rows_line_up(browser, server, state, theme):
             if st != state:
                 continue
             page.wait_for_timeout(200)  # hover and focus fades are over
-            m = page.evaluate(MEASURE, [sel, skip[0] if skip else None])
+            m = page.evaluate(MEASURE, [sel, skip[0] if skip else None, skip[1] if len(skip) > 1 else None])
             if SHOTS and not m.get("missing"):
                 Path(SHOTS).mkdir(parents=True, exist_ok=True)
                 page.locator(sel).first.screenshot(path=f"{SHOTS}/{browser.engine}-{theme}-{state}-{name.replace(' ', '-').replace(',', '')}.png")

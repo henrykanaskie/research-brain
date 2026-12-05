@@ -180,7 +180,7 @@ def test_without_powerpoint_the_slides_are_presented_in_the_browser(engine, serv
     """No PowerPoint on this computer: "Present" shows the slides full window, drawn as the file is, slide by slide
     with the arrow keys, Home and End, and Esc gives the focus back."""
     ctx, page, box = _open(engine, server)
-    btn = box.get_by_role("button", name="Present")
+    btn = box.get_by_role("button", name="Present", exact=True)  # (not "Presenter view")
     expect(btn).to_be_visible()
     btn.click()
     ov = page.locator(".sl-present")
