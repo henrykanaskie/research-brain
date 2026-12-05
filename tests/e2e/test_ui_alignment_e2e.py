@@ -66,6 +66,8 @@ ROWS = [
     ("settings-project-locked", "project style row, locked", "#ls-creations .lk-proj-row"),
     # a paper's Tables and equations: Copy as CSV, Copy as markdown, Save CSV, Make a chart, Open the page
     ("paper-items", "a table's tools", "#panel .pi-item[data-kind='table'] .pi-tools"),
+    # a deep run's full report, What was examined: Copy paragraph, Copy flow table, Save methods, Save data, Save searches
+    ("deep-run", "methods record", ".nv-sheet .nv-cov .nv-rec"),
     ("viewer", "viewer zoom", "#bar .ctl:has(#zIn)"),
     ("viewer", "viewer pages", "#bar .ctl:has(#pNextBtn)"),
 ]
@@ -369,6 +371,28 @@ def s_paper_items(browser, server, theme):
     return page
 
 
+def s_deep_run(browser, server, theme):
+    """The full report of a finished deep research run, with What was examined open (static/novelty.js)."""
+    run = {"id": "align1", "kind": "topic", "depth": "thorough", "note_id": "", "status": "done", "online": True, "ai": True, "title": "",
+           "idea": "Breathing mode in Hall thrusters", "started_at": "2026-12-03T10:00:00+00:00", "finished_at": "2026-12-03T10:14:00+00:00",
+           "examined": 12, "errors": [], "parts": [], "queries": ["breathing mode"], "counts": {"examined": 12, "relevant": 1, "high": 1},
+           "report": "## Overview\nAn ionization instability [P1].", "papers": [{"title": "Breathing mode paper", "handle": "P1", "rel": "high", "year": 2012}],
+           "coverage": {"funnel": {"found": 12, "from_searches": 12, "screened_by_ai": 12, "relevant": 1, "high": 1, "read_in_full": 0},
+                        "sources": ["OpenAlex"], "searches": [{"query": "breathing mode", "source": "OpenAlex", "found": 12, "new": 12, "error": "", "stage": "your searches"}],
+                        "rounds": [], "read": [], "unread": []}}
+    page = _app(browser, server, theme)
+    if not page.evaluate("!!(window.__rbNovelty && window.__rbNovelty.openRun)"):
+        pytest.skip("this copy of the app has no deep research report")
+    page.route("**/api/novelty/runs/align1", lambda r: r.fulfill(json={**run, "running": False, "tokens": 0}))
+    page.evaluate("window.__rbNovelty.openRun('align1')")
+    cov = page.locator(".nv-sheet details.nv-cov")
+    cov.locator("summary").click()
+    if not cov.locator(".nv-rec").count():
+        pytest.skip("this copy of the app has no methods record")
+    cov.locator(".nv-rec").scroll_into_view_if_needed()
+    return page
+
+
 def s_viewer(browser, server, theme):
     if not server["paper"]:
         pytest.skip("reportlab is not installed: no PDF to open in the viewer")
@@ -381,7 +405,7 @@ STATES = {"main": s_main, "chat": s_chat, "chat-research": s_chat_research, "cha
           "chat-waiting": s_chat_waiting, "phone": s_phone, "answer": s_answer, "note": s_note,
           "settings": s_settings, "settings-backup": s_settings_backup, "settings-project": s_settings_project,
           "settings-project-locked": s_settings_project_locked, "viewer": s_viewer, "slides": s_slides, "slides-narrow": s_slides_narrow, "chart": s_chart,
-          "paper-items": s_paper_items}
+          "paper-items": s_paper_items, "deep-run": s_deep_run}
 
 
 @pytest.mark.parametrize("theme", ["light", "dark"])

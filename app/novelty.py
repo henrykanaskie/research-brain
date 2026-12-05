@@ -291,11 +291,12 @@ def plan(title: str, text: str, ask=None, kind: str = "novelty", deep: bool = Fa
 # ---------------------------------------------------------------- running a check
 def start(store, *, note_id: str, title: str, idea: str, parts, queries, online: bool, ask=None, sources=None,
           cites=None, sim=None, family: str = "tfidf", wait: bool = False, on_done=None, kind: str = "novelty",
-          depth: str = "quick", read=None) -> dict:
+          depth: str = "quick", read=None, model: dict | None = None) -> dict:
     """Record a check and run it in a thread. ask: the AI agent (None: no AI reading). sim(text, texts) ->
     scores (default scout.similarity, TF-IDF). on_done(run) is called when it ends (done or error).
     kind "topic" is Deep research (a report on a topic); depth "thorough" or "exhaustive" runs the deep search
-    (app/deepsearch.py), "quick" the one-pass check below. read: full text of a paper (tests)."""
+    (app/deepsearch.py), "quick" the one-pass check below. read: full text of a paper (tests). model: which AI
+    agent and model `ask` goes to ({agent, agent_id, model}), kept in a deep run's record (app/runrecord.py)."""
     from . import deepsearch
     kind = kind if kind in KINDS else "novelty"
     depth = depth if deepsearch.depth_of(depth) else ("thorough" if kind == "topic" else "quick")
@@ -312,6 +313,10 @@ def start(store, *, note_id: str, title: str, idea: str, parts, queries, online:
            "started_at": now_iso(), "finished_at": "", "status": "running", "error": "", "stage": "searching",
            "examined": 0, "chars_sent": 0, "counts": {}, "years": {}, "verdict": "", "uncovered": "", "errors": [],
            "papers": []}
+    if deep:  # what a methods section needs that the run itself can't tell later (app/runrecord.py)
+        from . import runrecord
+        row["record"] = runrecord.at_start(depth=depth, family=family, ai=ask is not None, model=model, online=bool(online),
+                                           sources=list((sources if sources is not None else deepsearch.SOURCES).keys()))
     with _lock:
         data = load(store)
         data["runs"].insert(0, row)
@@ -636,7 +641,7 @@ def run_deep(store, rid: str, *, ask=None, sources=None, cites=None, sim=None, r
         stopped = True
     srch._score()
     srch.ask = None  # whatever is left unscreened (stopped, or over the budget) is screened on this computer
-    srch.screen(0)
+    srch.screen(0, "what was left, on this computer")
     srch.ask = ask
     if r["online"] and not any("search" in (p.get("via") or []) for p in pool.items) and srch.log["errors"]:
         _update(store, rid, status="error", finished_at=now_iso(), errors=srch.log["errors"], stage="done",

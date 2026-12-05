@@ -7,6 +7,8 @@ import json
 import re
 import threading
 
+import pytest
+
 from test_questions import library, paper, server  # noqa: F401
 
 TOPIC_T = "Breathing mode oscillations in Hall thrusters"
@@ -231,3 +233,193 @@ def test_a_finished_report_is_checked_for_unknown_handles_and_unsupported_number
                       ask=Sloppy(), sources=sources([]), cites=cites([]), read=read, wait=True)
     run = novelty.get(srv.store, r["id"])
     assert run["status"] == "done" and run["uncovered_check"]["unknown"] == ["P77"], run.get("uncovered_check")
+
+
+# ---------------------------------------------------------------- the run record for a methods section (app/runrecord.py)
+def _counted_cites(got):
+    inner = cites([])
+
+    def c(p, direction, limit=10):
+        out = inner(p, direction, limit)
+        got.extend(out[:limit])
+        return out
+    return c
+
+
+def test_a_deep_run_keeps_a_record_and_its_export_carries_the_stored_numbers(server):
+    """Every search with its index and the time it was sent, the records before and after duplicates were removed,
+    each screening pass and citation round, the model and the app's version are kept on the run; the methods
+    paragraph, the flow table and the data files say exactly those numbers."""
+    import csv
+    import datetime as dt
+    import io
+
+    import app
+    from app import deepsearch, novelty, runrecord
+    srv, c = server
+    calls, cited, ai = [], [], AI()
+    r = novelty.start(srv.store, note_id="", title=TOPIC_T, idea=TOPIC_B, kind="topic", depth="thorough",
+                      parts=[{"name": "Mechanism", "text": "what drives it"}, {"name": "Control", "text": "suppression"}],
+                      queries=["hall thruster breathing mode", "low frequency oscillation hall"], online=True,
+                      ask=ai, sources=sources(calls), cites=_counted_cites(cited), read=read, wait=True,
+                      model={"agent": "Test Agent", "agent_id": "test", "model": "screener-1"})
+    run = novelty.get(srv.store, r["id"])
+    assert run["status"] == "done", run
+    cov, f = run["coverage"], run["coverage"]["funnel"]
+    d = deepsearch.DEPTHS["thorough"]
+    # what the fake indexes returned, counted here and not by the app: 2 searches of 10 + 2 records, the AI's own
+    # search 1 + 2, every record the fake citation index returned, and the papers already in the library
+    library = sum(1 for n in srv.store.all() if n.get("type") == "paper")
+    searched = 2 * (len(ON + OFF) + 2) + (1 + 2)
+    unique = {p["doi"] for p in ON + OFF + [REFINED] + cited}
+    assert cov["records"] == {"library": library, "searches": searched, "citations": len(cited), "dropped": 0}
+    assert f["found"] == library + len(unique)
+    # each search: its index, when it was sent (UTC, inside the run), how many it asked for, returned, took
+    assert len(cov["searches"]) == 6
+    t0, t1 = dt.datetime.fromisoformat(run["started_at"]), dt.datetime.fromisoformat(run["finished_at"])
+    for s in cov["searches"]:
+        at = dt.datetime.fromisoformat(s["at"])
+        assert at.utcoffset() == dt.timedelta(0) and t0 <= at <= t1, s
+        assert s["asked"] == d["per_query"] and s["taken"] == s["found"] == (2 if s["source"] == "OtherIndex" else 1 if "ionization" in s["query"] else 10)
+    # every paper was screened in some pass, and a pass says how many it kept and excluded
+    assert sum(x["screened"] for x in cov["screens"]) == f["found"] == f["screened_by_ai"] + f["screened_locally"]
+    assert sum(x["excluded"] for x in cov["screens"]) == f["excluded"] == len(OFF) and f["excluded_by_ai"] == len(OFF)
+    assert sum(x["kept"] for x in cov["screens"]) == f["relevant"] == f["found"] - f["excluded"]
+    assert [x["stage"] for x in cov["screens"]][:2] == ["your searches", "the field's own words"]
+    assert sum(x["records"] for x in cov["rounds"]) == len(cited) and all(dt.datetime.fromisoformat(x["at"]) for x in cov["rounds"])
+    assert cov["full_text"]["sought"] == f["read_in_full"] + cov["full_text"]["not_retrieved"] and cov["full_text"]["not_retrieved"] == 1
+    assert run["record"]["app_version"] == app.__version__ and run["record"]["screening"]["model"]["model"] == "screener-1"
+    assert run["record"]["filters"]["since"] == deepsearch.SINCE.isoformat() and set(run["record"]["filters"]["by_source"]) == {"FakeIndex", "OtherIndex"}
+
+    # ---- the record: nothing counted again, nothing missing
+    rec = runrecord.record(run)
+    assert rec["not_recorded"] == [], rec["not_recorded"]
+    n = rec["counts"]
+    assert n["records"] == {"from_searches": searched, "from_library": library, "from_citations": len(cited),
+                            "identified": library + searched + len(cited), "dropped_no_title_or_own_paper": 0,
+                            "duplicates_removed": library + searched + len(cited) - f["found"], "unique": f["found"]}
+    assert n["screening"]["by_ai"] == f["screened_by_ai"] and n["screening"]["locally"] == f["screened_locally"]
+    assert n["screening"]["excluded"] == f["excluded"] and n["screening"]["relevant"] == f["relevant"] and n["screening"]["directly_on_topic"] == f["high"]
+    assert n["full_text"] == {"sought": cov["full_text"]["sought"], "not_retrieved": 1, "read_in_full": f["read_in_full"],
+                              "most_relevant_from_abstract_only": f["abstract_only"]}
+    handles = {p["handle"] for p in run["papers"]}
+    assert n["outcome"] == {"kind": "report", "relevant_listed": run["counts"]["relevant"],
+                            "cited_in_report": len(set(re.findall(r"P\d+", run["report"])) & handles)}
+    assert [(q["query"], q["source"], q["sent_at"], q["returned"], q["new"]) for q in rec["queries"]] == \
+        [(s["query"], s["source"], s["at"], s["found"], s["new"]) for s in cov["searches"]]
+    assert rec["queries_added_by_ai"] == ["ionization oscillation predator prey"] and len(rec["read_in_full"]) == f["read_in_full"]
+    assert [(x["round"], x["followed"], x["records"], x["new"], x["new_relevant"]) for x in rec["citation_rounds"]] == \
+        [(x["round"], x["seeds"], x["records"], x["found"], x["new_relevant"]) for x in cov["rounds"]]
+
+    # ---- the paragraph says those numbers, in words a methods section can use
+    text = runrecord.methods(rec)
+    for want in (f"research brain {app.__version__} (Deep research, Thorough depth)",
+                 "3 search queries (2 given by the researcher and 1 proposed by the AI model",
+                 "sent to FakeIndex and OtherIndex, 6 searches in all, asking for up to 50 results each",
+                 f"The searches returned {searched} records, {library} came from the researcher's own library and {len(cited)} from following citations: "
+                 f"{n['records']['identified']} records identified",
+                 f"After {n['records']['duplicates_removed']} duplicates were removed",
+                 f"{f['found']} unique records remained",
+                 f"Titles and abstracts of {f['screened_by_ai']} records were screened by an AI model (Test Agent, model screener-1)",
+                 f"{f['excluded']} records were excluded as not bearing on the topic",
+                 f"{f['relevant']} kept as relevant, {f['high']} of them directly on the topic",
+                 f"for {len(cov['rounds'])} rounds (round 1: {cov['rounds'][0]['seeds']} papers followed, {cov['rounds'][0]['records']} records returned",
+                 f"Full text was sought for {cov['full_text']['sought']} of the most relevant records; {f['read_in_full']} were read in full",
+                 "1 could not be retrieved and was judged from the abstract only",
+                 f"published on or after {deepsearch.SINCE.isoformat()}", "UTC)"):
+        assert want in text, (want, text)
+    assert "not recorded" not in text and "\n" not in text
+
+    # ---- over HTTP: the same numbers in the answer, the Markdown file, the JSON file and the CSV of searches
+    got = c.get(f"/api/novelty/runs/{run['id']}/record").json()
+    assert got["record"] == rec and got["methods"] == text
+    flow = {x["step"]: x["n"] for x in got["flow"]}
+    assert flow["Records identified"] == n["records"]["identified"] and flow["Duplicates removed"] == n["records"]["duplicates_removed"]
+    assert flow["Unique records"] == f["found"] and flow["Screened by the AI model (title and abstract)"] == f["screened_by_ai"]
+    assert flow["Excluded: not bearing on the topic"] == f["excluded"] and flow["Kept as relevant"] == f["relevant"]
+    assert flow["Read in full"] == f["read_in_full"] and flow["Full text not retrieved"] == 1
+    assert all(isinstance(x["n"], int) for x in got["flow"]), got["flow"]
+    rows = [[cell.strip() for cell in line.strip("|").split("|")] for line in got["flow_markdown"].splitlines()[2:]]
+    assert {r_[1]: r_[2] for r_ in rows} == {k: str(v) for k, v in flow.items()}
+    md = c.get(f"/api/novelty/runs/{run['id']}/record?format=md")
+    assert md.status_code == 200 and md.headers["content-type"].startswith("text/markdown")
+    assert re.fullmatch(r'attachment; filename="search-record-\d{4}-\d\d-\d\d-\w+\.md"', md.headers["content-disposition"])
+    assert text in md.text and got["flow_markdown"] in md.text and "## Citation rounds" in md.text and "## Searches" in md.text
+    data = json.loads(c.get(f"/api/novelty/runs/{run['id']}/record?format=json").text)
+    assert data["counts"] == n and data["queries"] == rec["queries"] and data["flow"] == got["flow"] and data["methods"] == text
+    table = list(csv.DictReader(io.StringIO(c.get(f"/api/novelty/runs/{run['id']}/record?format=csv").text)))
+    assert [(x["query"], x["source"], x["sent_at_utc"], int(x["asked"]), int(x["returned"]), int(x["taken"]), int(x["new_records"])) for x in table] == \
+        [(s["query"], s["source"], s["at"], s["asked"], s["found"], s["taken"], s["new"]) for s in cov["searches"]]
+    assert c.get(f"/api/novelty/runs/{run['id']}/record?format=pdf").status_code == 400
+    assert c.get("/api/novelty/runs/nope/record").status_code == 404
+
+
+def test_the_record_of_an_older_run_says_what_was_not_recorded_and_invents_no_count(server):
+    """A deep run made before records were kept has its searches and its funnel, and nothing else: the export shows
+    those and says "not recorded" for the rest. A quick check has no record at all."""
+    from app import novelty, runrecord
+    srv, c = server
+    old = {"id": "old1", "kind": "topic", "depth": "thorough", "note_id": "", "status": "done", "online": True, "ai": True,
+           "title": "", "idea": "Breathing mode in Hall thrusters", "started_at": "2026-11-03T10:00:00+00:00",
+           "finished_at": "2026-11-03T10:14:00+00:00", "examined": 820, "errors": [], "stopped": False, "parts": [], "queries": ["hall thruster breathing mode"],
+           "counts": {"examined": 820, "relevant": 3, "high": 3, "some": 0, "read": 2}, "report": "Overview [P1].",
+           "papers": [{"title": "A", "handle": "P1"}],
+           "coverage": {"funnel": {"found": 820, "from_searches": 600, "from_citations": 200, "screened_by_ai": 500, "screened_locally": 320,
+                                   "relevant": 3, "high": 3, "read_in_full": 2, "abstract_only": 1},
+                        "sources": ["OpenAlex"], "saturated": True, "refined": [],
+                        "searches": [{"query": "hall thruster breathing mode", "source": "OpenAlex", "found": 50, "new": 50, "error": "", "stage": "your searches"}],
+                        "rounds": [{"round": 1, "seeds": 12, "found": 150, "new_relevant": 9}], "read": [], "unread": [], "errors": []}}
+    quick = {"id": "quick1", "kind": "novelty", "depth": "quick", "note_id": "", "status": "done", "counts": {}, "papers": []}
+    with novelty._lock:
+        data = novelty.load(srv.store)
+        data["runs"] = [old, quick] + data["runs"]
+        novelty._save(srv.store, data)
+    got = c.get("/api/novelty/runs/old1/record").json()
+    rec, n = got["record"], got["record"]["counts"]
+    # what the run has is shown as it is
+    assert n["records"]["unique"] == 820 and n["screening"]["by_ai"] == 500 and n["screening"]["locally"] == 320
+    assert n["screening"]["relevant"] == 3 and n["full_text"]["read_in_full"] == 2 and n["outcome"]["cited_in_report"] == 1
+    assert rec["queries"][0]["returned"] == 50 and rec["citation_rounds"][0]["followed"] == 12
+    # what it never kept is null, not a number worked out afterwards (820 - 3 excluded would be a guess)
+    assert n["records"]["identified"] is None and n["records"]["duplicates_removed"] is None and n["records"]["from_searches"] is None
+    assert n["screening"]["excluded"] is None and n["full_text"]["sought"] is None
+    assert rec["queries"][0]["sent_at"] is None and rec["citation_rounds"][0]["records"] is None
+    assert rec["app_version"] is None and rec["screening"] is None and rec["filters"] is None and rec["screening_passes"] is None
+    for what in ("the time each search was sent", "the number of duplicates removed", "the version of the app",
+                 "the AI agent and model that screened", "the number of records excluded at screening"):
+        assert what in rec["not_recorded"], rec["not_recorded"]
+    text = got["methods"]
+    assert "research brain (version not recorded)" in text and "After not recorded duplicates were removed" in text
+    assert "an AI model (which one was not recorded)" in text and "Not recorded for this run: " in text
+    assert "820 unique records remained" in text and "3 kept as relevant" in text
+    flow = {x["step"]: x["n"] for x in got["flow"]}
+    assert flow["Unique records"] == 820 and flow["Duplicates removed"] is None and flow["Excluded: not bearing on the topic"] is None
+    assert "| Identification | Duplicates removed | not recorded |" in got["flow_markdown"]
+    assert "hall thruster breathing mode,OpenAlex,,,50,,50," in c.get("/api/novelty/runs/old1/record?format=csv").text
+    assert json.loads(c.get("/api/novelty/runs/old1/record?format=json").text)["counts"]["records"]["duplicates_removed"] is None
+    # every number in the paragraph is one the run stored (or part of its dates)
+    stored = {820, 600, 200, 500, 320, 3, 2, 1, 50, 12, 150, 9}
+    body = text.split(" with research brain", 1)[1]
+    assert {int(x.replace(",", "")) for x in re.findall(r"\b\d[\d,]*\b", body)} <= stored, text
+    r = c.get("/api/novelty/runs/quick1/record")
+    assert r.status_code == 400 and "Deep research" in r.json()["detail"]
+    with pytest.raises(ValueError):
+        runrecord.record(quick)
+
+
+def test_the_record_names_the_agent_and_says_when_no_ai_screened(server):
+    from app import novelty, runrecord
+
+    class Agent:
+        id, name = "nosuch-agent", "Some Agent"
+    assert runrecord.model_of(Agent()) == {"agent": "Some Agent", "agent_id": "nosuch-agent", "model": ""} and runrecord.model_of(None) is None
+    srv, c = server
+    r = novelty.start(srv.store, note_id="", title=TOPIC_T, idea=TOPIC_B, kind="topic", depth="thorough",
+                      parts=[{"name": "Mechanism", "text": "what drives it"}], queries=["breathing mode"], online=True,
+                      ask=None, sources=sources([]), cites=cites([]), read=read, wait=True, model={"agent": "X", "model": "y"})
+    run = novelty.get(srv.store, r["id"])
+    rec = runrecord.record(run)
+    assert rec["screening"]["by_ai"] is False and rec["screening"]["model"] is None and rec["counts"]["screening"]["by_ai"] == 0
+    text = runrecord.methods(rec)
+    assert "No AI model screened them" in text and "TF-IDF text similarity" in text and "Test Agent" not in text and "(X," not in text
+    assert rec["counts"]["outcome"]["cited_in_report"] is None and "no report was written" in text

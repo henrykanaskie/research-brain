@@ -133,6 +133,8 @@
   details.nv-cov > summary, details.nv-list > summary { cursor: pointer; font: 600 13px var(--sans); color: var(--ink-2); }
   .nv-funnel { list-style: none; margin: 8px 0 0; padding: 0; font-size: 13px; line-height: 1.6; font-variant-numeric: tabular-nums; }
   .nv-funnel b { font-weight: 600; }
+  .nv-rec { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 10px 0 2px; }
+  .nv-rec .l { font-size: 12.5px; color: var(--ink-2); margin-right: 2px; }
   .nv-qs { width: 100%; border-collapse: collapse; font-size: 12px; margin-top: 6px; font-variant-numeric: tabular-nums; }
   .nv-qs td, .nv-qs th { text-align: left; padding: 3px 6px 3px 0; border-top: 1px solid var(--rule); vertical-align: top; }
   .nv-qs th { font-weight: 500; color: var(--ink-3); border-top: 0; }
@@ -374,11 +376,11 @@
     if (r.report) kids.push(h('div', { class: 'nv-report' }, rb.mdEl(r.report)));
     const chk = r.report && r.report_check, nUnk = chk ? (chk.unknown || []).length : 0, nCl = chk ? (chk.claims || []).length : 0;
     // checked on this computer once the report was written (app/citecheck.py): nothing is removed, only marked
-    if (nUnk || nCl) kids.push(h('p', { class: 'nv-note warn nv-checknote', text: 'Checked after the report was written: '
+    if (r.report && (nUnk || nCl)) kids.push(h('p', { class: 'nv-note warn nv-checknote', text: 'Checked after the report was written: '
       + [nUnk ? `${plural(nUnk, 'citation names', 'citations name')} a paper that is not among the papers found (${chk.unknown.slice(0, 6).join(', ')})` : '',
         nCl ? `${plural(nCl, 'claim has', 'claims have')} a number or wording that is not in the abstract or note of the paper cited` : ''].filter(Boolean).join(', and ')
       + '. They are marked unverified in the report: check them in the papers.' }));
-    else kids.push(h('p', { class: 'nv-note warn', text: r.ai ? `${AIName()} couldn’t write the report${(r.errors || []).length ? ` (${r.errors[0]})` : ''}. The papers it found are below.` : 'No AI wrote a report (no AI agent may read this). The papers found are below, ranked on this computer.' }));
+    else if (!r.report) kids.push(h('p', { class: 'nv-note warn nv-nowrite', text: r.ai ? `${AIName()} couldn’t write the report${(r.errors || []).length ? ` (${r.errors[0]})` : ''}. The papers it found are below.` : 'No AI wrote a report (no AI agent may read this). The papers found are below, ranked on this computer.' }));
     const papers = r.papers || [];
     const cited = new Set((r.report || '').match(/P\d+/g) || []);
     const first = papers.filter((p) => cited.has(p.handle));
@@ -405,7 +407,7 @@
       li(h('b', { text: String(f.read_in_full || 0) }), ` read in full; ${f.abstract_only || 0} of the most relevant only from their abstract (no free copy)`));
     const sat = rounds.length ? (cov.saturated ? `Citations were followed for ${plural(rounds.length, 'round')} until a round turned up almost nothing new that’s relevant: the search reached saturation.`
       : `Citations were followed for ${plural(rounds.length, 'round')}, the ${d.label} limit, and the last still found new relevant papers.${r.depth === 'thorough' ? ' An Exhaustive run would go further.' : ''}`) : (r.stopped ? 'Stopped before following citations.' : '');
-    const kids = [h('summary', { text: 'What was examined' }), funnel];
+    const kids = [h('summary', { text: 'What was examined' }), funnel, recordTools(r)];
     if (sat) kids.push(h('p', { class: 'nv-note warn', text: sat }));
     if (rounds.length) kids.push(h('table', { class: 'nv-qs' }, h('tr', null, h('th', { text: 'Citation round' }), h('th', { text: 'Papers followed' }), h('th', { text: 'New papers' }), h('th', { text: 'New relevant' })),
       ...rounds.map((x) => h('tr', null, h('td', { text: String(x.round) }), h('td', { class: 'n', text: String(x.seeds) }), h('td', { class: 'n', text: String(x.found) }), h('td', { class: 'n', text: String(x.new_relevant) })))));
@@ -416,6 +418,35 @@
     if ((r.errors || []).length) kids.push(h('p', { class: 'nv-note warn', text: `Problems along the way: ${r.errors.slice(0, 6).join('; ')}` }));
     kids.push(h('p', { class: 'nv-note', text: 'Paper indexes miss some work: very recent papers, some journals and non-English work. Paywalled papers are judged from their abstract.' }));
     return h('details', { class: 'nv-cov' }, ...kids);
+  }
+
+  /** The run's record for a methods section (app/runrecord.py): the paragraph and the flow of records to copy, and
+   *  the files to save. Every number comes from the stored run; one it did not keep reads "not recorded". */
+  function recordTools(r) {
+    let got = null;
+    const get = () => got || (got = api('GET', `/api/novelty/runs/${enc(r.id)}/record`).catch((e) => { got = null; throw e; }));
+    const copy = (pick, what) => async () => {
+      try { const d = await get(); await window.RBCopy.copy(pick(d)); toast(`${what} copied.`, 'ok', { ms: 2500 }); } catch (e) { toastErr(e, 'Could not make the record'); }
+    };
+    const save = (fmt, mime) => async () => {
+      try {
+        const res = await fetch(`/api/novelty/runs/${enc(r.id)}/record?format=${fmt}`);
+        if (!res.ok) throw new Error((await res.json().catch(() => ({}))).detail || 'Could not make the record');
+        const name = (/filename="([^"]+)"/.exec(res.headers.get('Content-Disposition') || '') || [])[1] || `search-record.${fmt}`;
+        await window.RBBlocks.saveFile(name, mime, await res.text());
+      } catch (e) { toastErr(e, 'Could not save the record'); }
+    };
+    const b = (act, text, title, fn) => h('button', { class: 'btn btn-sm', type: 'button', 'data-act': act, text, title, onclick: fn });
+    const row = h('div', { class: 'nv-rec', role: 'group', 'aria-label': 'Record for a methods section' },
+      h('span', { class: 'l', text: 'Methods record', title: 'For the methods section of a paper or review: what was searched, when, and how many records were found, screened, kept and read' }),
+      b('rec-methods', 'Copy paragraph', 'A methods paragraph in plain prose: the searches, the indexes, the dates, and how many records were found, screened, kept and read', copy((d) => d.methods, 'Methods paragraph')),
+      b('rec-flow', 'Copy flow table', 'The flow of records as a table (identified, duplicates removed, screened, excluded, read in full)', copy((d) => d.flow_markdown, 'Flow table')),
+      b('rec-md', 'Save methods', 'The paragraph, the flow table, the citation rounds and every search, as a Markdown file', save('md', 'text/markdown')),
+      b('rec-json', 'Save data', 'Every search with its index and time, and every count, as a JSON file', save('json', 'application/json')),
+      b('rec-csv', 'Save searches', 'One row per search sent, as a CSV file', save('csv', 'text/csv')));
+    // fetched as the section opens, so a click copies at once (a copy long after the click is refused by the Mac window)
+    queueMicrotask(() => { const det = row.closest('details'); if (det) det.addEventListener('toggle', () => { if (det.open) get().catch(() => {}); }); });
+    return row;
   }
 
   // ---- citations: [P3] or [P3, P12] in a report become buttons that show the paper, with Open and Add to library

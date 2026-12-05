@@ -163,3 +163,45 @@ def test_an_answer_that_needed_more_says_what_it_searched_and_offers_deep_resear
     card = page.locator(".nv-card").last
     expect(card).to_contain_text("Deep research: what will be searched")
     assert not errors, errors
+
+
+def test_what_was_examined_gives_the_record_for_a_methods_section(ctx, server):
+    """A finished deep run's "What was examined" has the record for a methods section (app/runrecord.py): the
+    paragraph and the flow table to copy, and the files to save, made by the server from the stored run. This run
+    was made before records were kept, so the paragraph has its counts and says what was not recorded."""
+    from pathlib import Path
+    state = Path(server["vault"]) / "state"
+    state.mkdir(parents=True, exist_ok=True)
+    run = {k: v for k, v in DONE.items() if k not in ("running", "tokens")} | {"id": "rec1", "note_id": "", "parts": PLAN["parts"], "queries": PLAN["queries"]}
+    (state / "novelty.json").write_text(json.dumps({"runs": [run]}), encoding="utf-8")
+    page = ctx.new_page()
+    errors = []
+    page.on("pageerror", lambda e: errors.append(str(e)))
+    page.goto(server["base"] + "/")
+    page.wait_for_function("window.__rb && window.__rb.S && window.__rbNovelty && window.RBCopy")
+    page.evaluate("""() => { window.__copied = []; const real = window.RBCopy.copy;
+      window.RBCopy.copy = (t) => { window.__copied.push(String(t)); return real(t).catch(() => true); }; }""")
+    page.evaluate("window.__rbNovelty.openRun('rec1')")
+    cov = page.locator(".nv-sheet details.nv-cov")
+    cov.locator("summary").click()
+    row = cov.locator(".nv-rec")
+    expect(row.locator("button")).to_have_text(["Copy paragraph", "Copy flow table", "Save methods", "Save data", "Save searches"])
+    # a report that was written is not followed by "couldn't write the report" (it was, whenever its check found nothing)
+    expect(page.locator(".nv-sheet .nv-report")).to_be_visible()
+    expect(page.locator(".nv-sheet .nv-nowrite")).to_have_count(0)
+    row.get_by_role("button", name="Copy paragraph").click()
+    expect(page.locator(".toast", has_text="Methods paragraph copied.")).to_be_visible()
+    text = page.evaluate("window.__copied[0]")
+    assert text.startswith("The literature search was run on 3 December 2026 (10:00 to 10:14 UTC) with research brain (version not recorded)"), text
+    assert "820 unique records remained" in text and "Titles and abstracts of 500 records were screened" in text and "Not recorded for this run: " in text
+    row.get_by_role("button", name="Copy flow table").click()
+    expect(page.locator(".toast", has_text="Flow table copied.")).to_be_visible()
+    table = page.evaluate("window.__copied[1]")
+    assert "| Identification | Unique records | 820 |" in table and "| Identification | Duplicates removed | not recorded |" in table
+    for label, ext, has in (("Save methods", "md", "# Search methods"), ("Save data", "json", '"unique": 820'), ("Save searches", "csv", "hall thruster breathing mode,OpenAlex")):
+        with page.expect_request(lambda r: r.url.endswith("/api/save-file")) as req:
+            row.get_by_role("button", name=label).click()
+        body = json.loads(req.value.post_data or "{}")
+        assert body["name"] == f"search-record-2026-12-03-rec1.{ext}" and has in body["text"], body
+    assert not errors, errors
+    (state / "novelty.json").unlink()

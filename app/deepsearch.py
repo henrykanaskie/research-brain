@@ -24,7 +24,9 @@ What a run does, and logs, so the report can say exactly what was looked at:
                    each: what it did and found that bears on the topic. Paywalled papers stay abstract-only, and
                    the report lists them.
 
-The coverage log ({searches, rounds, funnel, saturated, unread}) goes into the report as "What was examined".
+The coverage log ({searches, rounds, funnel, saturated, unread}) goes into the report as "What was examined", and
+is what the run record for a methods section is made from (app/runrecord.py): each search with its index and the
+time it was sent, the records returned and taken, each screening pass, each citation round, what was read in full.
 
 Tests replace `sources`, `cites` and `fetch_text` (no network).
 """
@@ -90,6 +92,11 @@ class Stopped(Exception):
 
 def depth_of(name: str) -> dict | None:
     return DEPTHS.get((name or "").lower())
+
+
+def _now() -> str:
+    """Now, in UTC with its offset written out, to the second (the time a search was sent)."""
+    return dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds")
 
 
 def _json_obj(text: str, want: str | None = None) -> dict:
@@ -218,7 +225,12 @@ class Search:
         self.stopped = stopped or (lambda: False)
         self.online = online
         self.log = {"searches": [], "rounds": [], "refined": [], "saturated": False, "errors": [],
-                    "screened_by_ai": 0, "screened_locally": 0, "read": [], "unread": [], "ai_screening": ask is not None}
+                    "screened_by_ai": 0, "screened_locally": 0, "read": [], "unread": [], "ai_screening": ask is not None,
+                    # for the run record (app/runrecord.py): records as they arrived, before one entry per paper
+                    # was kept (library: your own papers, in the pool from the start; dropped: no title, or the
+                    # paper the check is about), each screening pass, and the papers whose full text was sought
+                    "records": {"library": len(pool.items), "searches": 0, "citations": 0, "dropped": 0},
+                    "screens": [], "full_text": {"sought": 0, "not_retrieved": 0}}
         self.scores: dict[int, float] = {}
         self.expanded: set[int] = set()
         self.sent = 0
@@ -231,6 +243,14 @@ class Search:
     def _check(self):
         if self.stopped():
             raise Stopped()
+
+    def _offer(self, p: dict, via: str):
+        """published(p, via), counted for the run record: every record an index returned, and those dropped."""
+        self.log["records"]["searches" if via == "search" else "citations"] += 1
+        hit = self.published(p, via)
+        if hit is None:
+            self.log["records"]["dropped"] += 1
+        return hit
 
     def _score(self):
         todo = [p for p in self.pool.items if id(p) not in self.scores]
@@ -267,27 +287,32 @@ class Search:
 
         def one(job):
             q, name, fn = job
+            at = _now()
             try:
-                return q, name, _call(fn, q, SINCE, limit=self.d["per_query"]) or [], ""
+                return q, name, _call(fn, q, SINCE, limit=self.d["per_query"]) or [], "", at
             except Exception as e:  # offline, rate limited: the other searches may still work
-                return q, name, [], f"{name}: {str(e)[:120] or e.__class__.__name__}"
+                return q, name, [], f"{name}: {str(e)[:120] or e.__class__.__name__}", at
         with ThreadPoolExecutor(max_workers=NET_WORKERS) as ex:
-            for q, name, found, err in ex.map(one, jobs):
+            for q, name, found, err, at in ex.map(one, jobs):
                 self._err(err)
                 n_new = 0
-                for p in found[:self.d["per_query"]]:
+                taken = found[:self.d["per_query"]]
+                for p in taken:
                     k = len(self.pool.items)
-                    if self.published(p, "search") is not None and len(self.pool.items) > k:
+                    if self._offer(p, "search") is not None and len(self.pool.items) > k:
                         n_new += 1
                 self.log["searches"].append({"query": q, "source": name, "found": len(found), "new": n_new,
-                                             "error": err, "stage": label})
+                                             "error": err, "stage": label, "at": at, "asked": self.d["per_query"],
+                                             "taken": len(taken)})
         self._score()
         return len(self.pool.items) - before
 
     # ---- 2. screening
-    def screen(self, budget_left: int) -> int:
-        """Screen papers not yet screened, closest first, up to budget_left with the AI; the rest by local score."""
+    def screen(self, budget_left: int, label: str = "") -> int:
+        """Screen papers not yet screened, closest first, up to budget_left with the AI; the rest by local score.
+        label: which pass this is, for the run record."""
         todo = sorted((p for p in self.pool.items if "rel" not in p), key=lambda p: -self.scores.get(id(p), 0.0))
+        local_before = self.log["screened_locally"]
         ai_todo = [p for p in todo if not p.get("private")][:budget_left] if self.ask else []
         done_ai = set()
         if ai_todo:
@@ -329,6 +354,11 @@ class Search:
             p["screened"] = "local"
             p.setdefault("aspects", [])
             self.log["screened_locally"] += 1
+        if todo:
+            self.log["screens"].append({"stage": label, "at": _now(), "screened": len(todo), "by_ai": len(done_ai),
+                                        "locally": self.log["screened_locally"] - local_before,
+                                        "kept": sum(1 for p in todo if p.get("rel") in ("high", "some")),
+                                        "excluded": sum(1 for p in todo if p.get("rel") == "no")})
         return len(done_ai)
 
     def _budget(self) -> int:
@@ -375,6 +405,7 @@ class Search:
             self.progress(stage="citations", round=rnd)
             rel_before = len(self.relevant())
             before = len(self.pool.items)
+            at, got_before = _now(), self.log["records"]["citations"]
             jobs = [(p, "references", self.d["refs"]) for p in seeds] + [(p, "cited_by", self.d["cited"]) for p in seeds]
 
             def fetch(job):
@@ -389,7 +420,7 @@ class Search:
                 for seed, d, got, err in ex.map(fetch, jobs):
                     self._err(err)
                     for x in got:
-                        hit = self.published(x, "citations")
+                        hit = self._offer(x, "citations")
                         if hit is None or hit is seed:
                             continue
                         hit["cited_by_seeds" if d == "references" else "cites_seeds"] += 1
@@ -398,10 +429,11 @@ class Search:
                 p["seed"] = True
             self._score()
             self.progress(stage="screening", round=rnd)
-            self.screen(self._budget())
+            self.screen(self._budget(), f"citation round {rnd}")
             new_rel = len(self.relevant()) - rel_before
             self.log["rounds"].append({"round": rnd, "seeds": len(seeds), "found": len(self.pool.items) - before,
-                                       "new_relevant": new_rel})
+                                       "new_relevant": new_rel, "at": at,
+                                       "records": self.log["records"]["citations"] - got_before})
             if new_rel <= max(1, int(SATURATED * rel_before)):
                 self.log["saturated"] = True
                 break
@@ -432,10 +464,14 @@ class Search:
                 if len(texts) >= want or self.stopped():
                     break
                 for p, t, where in ex.map(get, cand[start:start + NET_WORKERS * 2]):
+                    if where != "stopped":
+                        self.log["full_text"]["sought"] += 1
+                        self.log["full_text"]["not_retrieved"] += 0 if t else 1
                     if t and len(texts) < want:
                         texts.append((p, t))
                         p["read_from"] = where
-                        self.log["read"].append({"title": p["title"], "from": where})
+                        self.log["read"].append({"title": p["title"], "from": where, "doi": p.get("doi") or "",
+                                                 "arxiv": p.get("arxiv") or "", "year": p.get("year") or ""})
                     elif not t and where != "stopped" and p.get("rel") == "high":
                         self.log["unread"].append({"title": p["title"], "why": where, "doi": p.get("doi") or "",
                                                    "arxiv": p.get("arxiv") or "", "url": p.get("url") or ""})
@@ -473,14 +509,14 @@ class Search:
         self.search(self.queries, "your searches")
         self._check()
         self.progress(stage="screening", examined=len(self.pool.items))
-        self.screen(self._budget())
+        self.screen(self._budget(), "your searches")
         self._check()
         new = self.refine()
         if new:
             self.progress(stage="searching")
             self.search(new, "the field's own words")
             self.progress(stage="screening", examined=len(self.pool.items))
-            self.screen(self._budget())
+            self.screen(self._budget(), "the field's own words")
         self._check()
         self.snowball()
         self._check()
@@ -494,7 +530,10 @@ class Search:
                            "from_citations": sum(1 for p in self.pool.items if (p.get("via") or []) == ["citations"]),
                            "screened_by_ai": self.log["screened_by_ai"], "screened_locally": self.log["screened_locally"],
                            "relevant": len(rel), "high": sum(1 for p in rel if p.get("rel") == "high"),
-                           "read_in_full": len(self.log["read"]), "abstract_only": len(self.log["unread"])},
+                           "read_in_full": len(self.log["read"]), "abstract_only": len(self.log["unread"]),
+                           "excluded": sum(1 for p in self.pool.items if p.get("rel") == "no"),
+                           "excluded_by_ai": sum(1 for p in self.pool.items if p.get("rel") == "no" and p.get("screened") == "ai"),
+                           "not_screened": sum(1 for p in self.pool.items if "rel" not in p)},
                 "sources": sorted({s["source"] for s in self.log["searches"]})}
 
 

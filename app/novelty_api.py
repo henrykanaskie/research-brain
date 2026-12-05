@@ -11,6 +11,8 @@
     POST   /api/novelty/runs/{id}/stop   a deep run writes up what it gathered so far
     GET    /api/novelty?note_id=    {runs: [...newest first], running}
     GET    /api/novelty/runs/{id}   one run (poll it while it runs)
+    GET    /api/novelty/runs/{id}/record?format=   a deep run's record for a methods section (app/runrecord.py):
+                                    no format: {record, methods, flow, flow_markdown}; md, json or csv: the file
     DELETE /api/novelty/runs/{id}
     (a finished check is announced on GET /api/events as "novelty-done" {id, note_id, title, status, error, counts})
 """
@@ -19,9 +21,10 @@ from __future__ import annotations
 from types import SimpleNamespace
 
 from fastapi import APIRouter, HTTPException
+from fastapi.responses import Response
 from pydantic import BaseModel
 
-from . import metadata, novelty
+from . import metadata, novelty, runrecord
 
 router = APIRouter()
 ctx = SimpleNamespace(store=None, publish=None, ask=None, agent=None, embedder=None, chunk_index=None,
@@ -158,7 +161,8 @@ def api_novelty_start(body: StartIn):
         row = novelty.start(ctx.store, note_id=nid, title=title, idea=idea, parts=parts, queries=body.queries,
                             online=acc["online"], ask=_asker(nid, _purpose(body.kind, body.depth)) if acc["ai"] and body.use_ai else None,
                             sim=_sim(), family=_family(), on_done=_announce, kind=body.kind, depth=body.depth,
-                            sources=ctx.sources, cites=ctx.cites, read=ctx.read)
+                            sources=ctx.sources, cites=ctx.cites, read=ctx.read,
+                            model=runrecord.model_of(ctx.agent() if ctx.agent else None) if acc["ai"] and body.use_ai else None)
     except novelty.NoveltyError as e:
         raise HTTPException(400, str(e))
     return {"run": {**row, "running": True}, **acc}
@@ -185,6 +189,30 @@ def api_novelty_run(rid: str):
     if r is None:
         raise HTTPException(404, "No such novelty check")
     return r
+
+
+@router.get("/api/novelty/runs/{rid}/record")
+def api_novelty_record(rid: str, format: str = ""):
+    """A deep run's record for a methods section: the paragraph, the flow of records and the searches, every
+    number read from the stored run (one it did not keep is null, "not recorded" in the prose)."""
+    r = novelty.get(ctx.store, rid)
+    if r is None:
+        raise HTTPException(404, "No such novelty check")
+    if r.get("status") == "running":
+        raise HTTPException(409, "It is still running: the record is ready when it finishes.")
+    try:
+        rec = runrecord.record(r)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    if not format:
+        return {"record": rec, "methods": runrecord.methods(rec), "flow": runrecord.flow(rec),
+                "flow_markdown": runrecord.flow_markdown(rec)}
+    made = {"md": (runrecord.document, "text/markdown"), "json": (runrecord.data_json, "application/json"),
+            "csv": (runrecord.queries_csv, "text/csv")}.get(format)
+    if made is None:
+        raise HTTPException(400, "format is md, json or csv")
+    return Response(made[0](rec), media_type=f"{made[1]}; charset=utf-8",
+                    headers={"Content-Disposition": f'attachment; filename="{runrecord.filename(rec, format)}"'})
 
 
 @router.post("/api/novelty/runs/{rid}/stop")
