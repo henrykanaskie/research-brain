@@ -325,33 +325,6 @@ def upgrade(s: dict) -> dict:
     return s
 
 
-def _notes(s: dict) -> str:
-    """Speaker notes from the slide itself, when the outline has none."""
-    k = s.get("layout")
-    if k == "title":
-        return f"Introduce the talk: {s.get('title', '')}. {s.get('subtitle', '')}".strip()
-    if k == "section":
-        return f"Next: {s.get('title', '')}."
-    if k == "stat":
-        return f"The key number: {s.get('stat', '')} {s.get('label', '')}. Say what it means and how it was measured."
-    if k == "closing":
-        return "Thank the audience and invite questions."
-    if k == "quote":
-        return f"Read the quote, then say why it matters{(' (' + s['by'] + ')') if s.get('by') else ''}."
-    if k == "table":
-        cols = [c for c in s.get("columns") or [] if c]
-        return ("Walk through the table" + (f": {', '.join(cols)}" if cols else "") + ". Point out the row that matters most.")
-    if k in ("figure", "image"):
-        return (f"Explain the figure: {s['caption']}." if s.get("caption") else "Explain what the figure shows.") + \
-            (" Then: " + "; ".join(p.rstrip(".") for p in _flat(s.get("bullets") or [])[:3]) + "." if s.get("bullets") else "")
-    pts = _flat(s.get("bullets") or []) or _flat(s.get("left") or []) + _flat(s.get("right") or [])
-    if k == "process":
-        pts = [st.get("title", "") for st in s.get("steps") or []]
-    if pts:
-        return "Points to make: " + "; ".join(p.rstrip(".") for p in pts[:6]) + "."
-    return f"{s.get('title', '')}.".strip(".") + "." if s.get("title") else ""
-
-
 def plan(outline: dict, cite_label=None, auto_structure: bool = True) -> list[dict]:
     """The deck as shown and saved (see the module docstring)."""
     label = cite_label or (lambda c: c)
@@ -361,9 +334,7 @@ def plan(outline: dict, cite_label=None, auto_structure: bool = True) -> list[di
     for i, s in enumerate(srcs):
         p = upgrade(dict(s))
         p["src"] = i
-        if not p.get("notes"):
-            p["notes"] = _notes(p)
-            p["notes_auto"] = True
+        p["notes"] = p.get("notes") or ""  # only what the outline says: no notes is better than filler
         # a long list goes over several slides rather than becoming small print
         if p["layout"] == "bullets":
             tops = _tops(p.get("bullets") or [])
@@ -388,7 +359,7 @@ def plan(outline: dict, cite_label=None, auto_structure: bool = True) -> list[di
                     q = {**p, "bullets": items, "src": i}
                     if j:
                         q["title"] = (p.get("title") or "") + " (continued)"
-                        q["notes"] = "" if not p.get("notes_auto") else _notes(q)
+                        q["notes"] = ""  # the notes are on the first of these slides
                     out.append(q)
                 continue
         out.append(p)
@@ -397,13 +368,13 @@ def plan(outline: dict, cite_label=None, auto_structure: bool = True) -> list[di
     # a deck needs a beginning and an end; weaker models often leave them out
     if out[0]["layout"] != "title" and outline.get("title"):
         out.insert(0, {"layout": "title", "title": outline["title"], "subtitle": "", "src": None, "auto": "title",
-                       "notes": f"Introduce the talk: {outline['title']}."})
+                       "notes": ""})
     sections = [p for p in out if p["layout"] == "section"]
     content = [p for p in out if p["layout"] not in ("title", "section", "closing", "agenda", "references")]
     if "agenda" not in has and len(sections) >= 2 and len(content) >= 5:
         at = 1 if out[0]["layout"] == "title" else 0
         out.insert(at, {"layout": "agenda", "title": "Outline", "bullets": [p.get("title", "") for p in sections],
-                        "src": None, "auto": "agenda", "notes": "What the talk covers."})
+                        "src": None, "auto": "agenda", "notes": ""})
     cites: list[str] = []
     for p in out:
         for c in p.get("cite") or []:
@@ -414,12 +385,12 @@ def plan(outline: dict, cite_label=None, auto_structure: bool = True) -> list[di
     end_at = len(out)
     if out[-1]["layout"] != "closing" and len(out) >= 4:
         out.append({"layout": "closing", "title": "Questions?", "subtitle": outline.get("title", ""), "src": None,
-                    "auto": "closing", "notes": "Thank the audience and invite questions."})
+                    "auto": "closing", "notes": ""})
     else:
         end_at = len(out) - 1 if out[-1]["layout"] == "closing" else len(out)
     if "references" not in has and len(cites) >= 2:
         out.insert(end_at, {"layout": "references", "title": "References", "bullets": cites, "src": None,
-                            "auto": "references", "notes": "The sources cited in the talk."})
+                            "auto": "references", "notes": ""})
     _fill_to(out, outline)
     return out
 
@@ -439,7 +410,7 @@ def _fill_to(out: list[dict], outline: dict) -> None:
     if "agenda" not in layouts and len(content) >= 3 and len(out) < asked:
         at = 1 if out and out[0]["layout"] == "title" else 0
         out.insert(at, {"layout": "agenda", "title": "Outline", "bullets": [p.get("title", "") for p in content][:7],
-                        "src": None, "auto": "agenda", "notes": "What the talk covers."})
+                        "src": None, "auto": "agenda", "notes": ""})
     firsts = []
     for p in content:
         tops = _tops(p.get("bullets") or [])
@@ -452,7 +423,7 @@ def _fill_to(out: list[dict], outline: dict) -> None:
         while end and out[end - 1]["layout"] in ("closing", "references"):
             end -= 1
         out.insert(end, {"layout": "bullets", "title": "Key takeaways", "bullets": firsts[:5], "src": None,
-                         "auto": "takeaways", "notes": "The points to remember, one per part of the talk."})
+                         "auto": "takeaways", "notes": ""})
 
 
 # ---------------------------------------------------------------- drawing
@@ -475,6 +446,11 @@ def _para(text, size, t, *, font="body", color=None, bold=False, italic=False, a
     return {"text": text, "size": round(size, 1), "font": name, "css": css, "color": color or t["ink"], "bold": bold,
             "italic": italic, "align": align, "bullet": bullet, "level": level, "after": round(after, 1), "line": line,
             "face": "head" if font == "head" else "body"}
+
+
+def _lines(text, size, t, **kw):
+    """A paragraph for each line of text (a subtitle's names, venue and date on lines of their own)."""
+    return [_para(x, size, t, **kw) for x in str(text or "").split("\n") if x.strip()]
 
 
 def _text(x, y, w, h, paras, valign="t", **kw):
@@ -796,31 +772,38 @@ def _header2(prims, s, t, title):
     return max(y, 0.2)
 
 
+NUMBER_PT = 12  # the slide number: small, but read from the back of a room
+
+
 def _footer(prims, s, t, ctx, *, dark=False):
-    muted = t.get("on_dark_muted", "#C8CED8") if dark else t["muted"]
+    """The citation (bottom left) and the slide number (bottom right). The number is a field ("field": "slidenum"):
+    in the file PowerPoint keeps it right when slides are moved, added or removed, so no total is printed beside it."""
+    on_dark = t.get("on_dark_muted", "#C8CED8")
+    muted = on_dark if dark else t["muted"]
     cites = ctx.get("cites") or []
     if cites:
-        prims.append(_text(M, 0.925, 0.74, 0.05, [_para("; ".join(cites), 9.5, t, color=muted, line=1.05)], valign="b",
-                           role="cite"))
-    n, total = ctx.get("n"), ctx.get("total")
+        # a field of colour under the citation (the big number's panel) says where on it the citation goes and in
+        # which ink: the grey of a white slide can't be read there
+        at = ctx.get("cite_box") or {}
+        prims.append(_text(at.get("x", M), 0.925, at.get("w", 0.74), 0.05,
+                           [_para("; ".join(cites), 9.5, t, color=at.get("color") or muted, line=1.05)],
+                           valign="b", role="cite"))
+    n = ctx.get("n")
     if n and s.get("layout") != "title":
-        if t.get("footer") == "fraction" and total:
+        p = {**_para(str(n), NUMBER_PT, t, color=muted, align="r"), "field": "slidenum"}
+        if t.get("footer") == "fraction":  # Blueprint: in its monospace face and its cyan
             mono = t.get("mono", t["body"])
-            p = {**_para(f"{n:02d} / {total:02d}", 10, t, color=t["accent"] if not dark else t.get("on_dark_muted", muted), align="r"),
-                 "font": mono[0], "css": mono[1]}
-            prims.append(_text(1 - M - 0.14, 0.925, 0.14, 0.05, [p], valign="b", role="number"))
-        else:
-            prims.append(_text(1 - M - 0.08, 0.925, 0.08, 0.05, [_para(str(n), 10, t, color=muted, align="r")], valign="b",
-                               role="number"))
+            p = {**p, "font": mono[0], "css": mono[1], "color": t["accent"] if not dark else on_dark}
+        prims.append(_text(1 - M - 0.08, 0.915, 0.08, 0.06, [p], valign="b", role="number"))
 
 
 def render(s: dict, theme_key_: str, ctx: dict | None = None) -> list[dict]:
     """Drawing primitives for one planned slide in a built-in theme (see the module docstring)."""
     ctx = ctx or {}
     t = ctx.get("theme") or THEMES.get(theme_key_) or THEMES[DEFAULT_THEME]
-    if ctx.get("kicker") or ctx.get("n"):
-        sec = str(ctx.get("kicker") or "")
-        t = {**t, "_kicker": sec, "_tag": f"{ctx['n']:02d} / {sec.upper()}" if ctx.get("n") and sec else ""}
+    if ctx.get("kicker"):  # the section this slide is in, with the section's own number (the agenda's)
+        sec, no = str(ctx["kicker"]), ctx.get("kicker_no")
+        t = {**t, "_kicker": sec, "_tag": f"{no:02d} / {sec.upper()}" if no else sec.upper()}
     if ctx.get("content_top") is not None:  # only the content, below an uploaded template's own title
         t = {**t, "_top": ctx["content_top"]}
     typ = ctx.get("type") or {}
@@ -906,7 +889,7 @@ def _title2(prims, s, t, ctx, dark):
         prims.append(_text(0.12, 0.56 - th, 0.76, th, tp, valign="b"))
         _scribble(prims, 0.38, 0.62, 0.6, t["accent"], seed=_seed(title), lw=3)
         if sub_:
-            _, sp = fit(lambda z: [_para(sub_, z, t, color=muted, align="c", line=1.25)], W * 0.7, H * 0.16, *_rng(t, "subtitle", 22, 14))
+            _, sp = fit(lambda z: _lines(sub_, z, t, color=muted, align="c", line=1.25), W * 0.7, H * 0.16, *_rng(t, "subtitle", 22, 14))
             prims.append(_text(0.15, 0.645, 0.7, 0.17, sp))
         # a few chalk marks in the corners, out of the title's way: a ring, a short double stroke
         _ring(prims, 0.1, 0.17, 0.035, t["accent2"], seed=_seed(title) + 3, lw=2)
@@ -914,13 +897,14 @@ def _title2(prims, s, t, ctx, dark):
         _scribble(prims, 0.85, 0.94, 0.865, t["accent2"], seed=_seed(title) + 6, amp=0.004, lw=2)
         return dark
     x, w = 0.09, 0.74
-    if hd == "blueprint":  # a monospace project tag, the title, and a drawing's title block in the corner
+    # a line above the title (Blueprint: a monospace tag; Nature: a journal's kicker) only when the deck has one to
+    # show: the app never prints a label of its own there
+    note = str(ctx.get("deck_note") or "").strip()
+    if hd == "blueprint" and note:
         mono = t.get("mono", t["body"])
-        tag = (ctx.get("deck_note") or "TECHNICAL REVIEW").upper()
-        prims.append(_text(x, 0.16, 0.6, 0.05, [{**_para(tag, 12, t, color=t["accent"], line=1.0), "font": mono[0], "css": mono[1]}], valign="b"))
-    if hd == "kicker":  # a journal's front page: a kicker, a large serif title, a thin rule, the byline in italics
-        prims.append(_text(x, 0.17, 0.6, 0.05, [_para((ctx.get("deck_note") or "Research summary").upper(), 12, t,
-                                                       color=t["accent"], bold=True, line=1.0)], valign="b"))
+        prims.append(_text(x, 0.16, 0.6, 0.05, [{**_para(note.upper(), 12, t, color=t["accent"], line=1.0), "font": mono[0], "css": mono[1]}], valign="b"))
+    if hd == "kicker" and note:
+        prims.append(_text(x, 0.17, 0.6, 0.05, [_para(note.upper(), 12, t, color=t["accent"], bold=True, line=1.0)], valign="b"))
     if hd == "pill" and sub_:  # a translucent pill above the title
         pass
     bold = t["head_bold"] or hd == "blueprint"
@@ -931,18 +915,17 @@ def _title2(prims, s, t, ctx, dark):
     if hd == "blueprint":
         prims.append(_rect(x, 0.605, 0.09, 0.01, t["accent"]))
         mono = t.get("mono", t["body"])
-        bx, by, bw, bh = 0.66, 0.78, 0.28, 0.12
-        prims.append(_rect(bx, by, bw, bh, None, line=t["accent"], lw=1))
-        prims.append(_line(bx, by + bh / 2, bx + bw, by + bh / 2, t["accent"], 0.75))
-        total = ctx.get("total") or 1
-        for k, line in enumerate((f"SHEET 01 / {total:02d}", "FOR REVIEW")):
-            prims.append(_text(bx + 0.015, by + k * bh / 2, bw - 0.03, bh / 2, [{**_para(line, 10, t, color=muted, line=1.0), "font": mono[0], "css": mono[1]}], valign="m"))
+        day = str(ctx.get("date") or "")
+        if day:  # a drawing's title block in the corner, holding the one thing a drawing's always does: its date
+            bx, by, bw, bh = 0.74, 0.83, 0.2, 0.07
+            prims.append(_rect(bx, by, bw, bh, None, line=t["accent"], lw=1))
+            prims.append(_text(bx + 0.015, by, bw - 0.03, bh, [{**_para(day, 12, t, color=muted, line=1.0, align="c"), "font": mono[0], "css": mono[1]}], valign="m"))
     elif hd == "kicker":
         prims.append(_line(x, 0.61, 1 - x, 0.61, t["ink"], 0.75))
     elif hd == "pill":
         prims.append(_rect(x, 0.605, 0.12, 0.014, "#FFFFFF", radius=0.5, alpha=0.85))
     if sub_:
-        _, sp = fit(lambda z: [_para(sub_, z, t, color=muted, italic=hd == "kicker", line=1.25)], W * 0.6, H * 0.16, *_rng(t, "subtitle", 22, 14))
+        _, sp = fit(lambda z: _lines(sub_, z, t, color=muted, italic=hd == "kicker", line=1.25), W * 0.6, H * 0.16, *_rng(t, "subtitle", 22, 14))
         prims.append(_text(x, 0.64, 0.6 if hd == "blueprint" else w, 0.16, sp))
     return dark
 
@@ -977,7 +960,7 @@ def _section2(prims, s, t, ctx, dark):
             prims.append(_rect(0.09, 0.44, 0.09, 0.01, t["accent"]))
     sub_ = s.get("subtitle")
     if sub_:
-        prims.append(_text(0.09 if hd != "chalk" else 0.28, 0.76, 0.8, 0.1, [_para(sub_, 18, t, color=muted)]))
+        prims.append(_text(0.09 if hd != "chalk" else 0.28, 0.76, 0.8, 0.1, _lines(sub_, 18, t, color=muted)))
     return dark
 
 
@@ -998,7 +981,7 @@ def _closing2(prims, s, t, ctx, dark):
         prims.append(_rect(0.46, 0.55, 0.08, 0.01, t["accent"]))
     sub_ = s.get("subtitle") or ""
     if sub_:
-        _, sp = fit(lambda z: [_para(sub_, z, t, color=muted, align="c", line=1.2)], W * 0.7, H * 0.18, 20, 13)
+        _, sp = fit(lambda z: _lines(sub_, z, t, color=muted, align="c", line=1.2), W * 0.7, H * 0.18, 20, 13)
         prims.append(_text(0.15, 0.59, 0.7, 0.18, sp))
     return dark
 
@@ -1018,7 +1001,7 @@ def _title(prims, s, t, ctx):
         prims.append(_text(0.09, 0.66 - th, 0.78, th, tp, valign="b"))
         prims.append(_line(0.09, 0.7, 0.91, 0.7, t["ink"], 0.75))
         if sub:
-            _, sp = fit(lambda z: [_para(sub, z, t, color=muted, line=1.2)], W * 0.6, H * 0.14, *_rng(t, "subtitle", 18, 12))
+            _, sp = fit(lambda z: _lines(sub, z, t, color=muted, line=1.2), W * 0.6, H * 0.14, *_rng(t, "subtitle", 18, 12))
             prims.append(_text(0.09, 0.73, 0.6, 0.14, sp))
         prims.append(_text(0.71, 0.73, 0.2, 0.06, [_para(ctx.get("deck_note") or "", 11, t, color=muted, align="r")]))
         return dark
@@ -1042,7 +1025,7 @@ def _title(prims, s, t, ctx):
     else:
         prims.append(_line(0.46, 0.5 + 0.012, 0.54, 0.5 + 0.012, t["ink"], 0.75))
     if sub:
-        _, sp = fit(lambda z: [_para(sub, z, t, color=muted, align="c" if centered else "l", line=1.2)], W * w, H * 0.16, *_rng(t, "subtitle", 22, 14))
+        _, sp = fit(lambda z: _lines(sub, z, t, color=muted, align="c" if centered else "l", line=1.2), W * w, H * 0.16, *_rng(t, "subtitle", 22, 14))
         prims.append(_text(x, (0.605 if dark else 0.545), w, 0.17, sp))
     if t["header"] == "band" and ctx.get("deck_note"):
         prims.append(_text(x, 0.86, w, 0.05, [_para(ctx["deck_note"], 11, t, color=muted)]))
@@ -1073,7 +1056,7 @@ def _section(prims, s, t, ctx):
     sub = s.get("subtitle")
     if sub:
         muted = t.get("on_dark_muted", "#D5DCE6") if dark else t["muted"]
-        prims.append(_text(0.09, 0.74, 0.82, 0.1, [_para(sub, 18, t, color=muted)]))
+        prims.append(_text(0.09, 0.74, 0.82, 0.1, _lines(sub, 18, t, color=muted)))
     _orbs(prims, t, dark)
     return dark
 
@@ -1092,7 +1075,7 @@ def _closing(prims, s, t, ctx):
     prims.append(_rect(0.47, 0.545, 0.06, 0.008, t["accent"]))
     sub = s.get("subtitle") or ""
     if sub:
-        _, sp = fit(lambda z: [_para(sub, z, t, color=muted, align="c", line=1.2)], W * 0.7, H * 0.18, 20, 13)
+        _, sp = fit(lambda z: _lines(sub, z, t, color=muted, align="c", line=1.2), W * 0.7, H * 0.18, 20, 13)
         prims.append(_text(0.15, 0.59, 0.7, 0.18, sp))
     _orbs(prims, t, dark)
     return dark
@@ -1128,7 +1111,7 @@ def _icon_rows(prims, s, t, y, tops):
         cy = yy + row / 2
         cx = M + tile / 2 + 0.005
         # one sign for the list, from its heading (row-by-row picks read as random: a flask on "7% mean error")
-        name = default or icon_for(txt)
+        name = default
         col = t["accent"] if i % 2 == 0 or card == "rule" else t["accent2"]
         if card == "board":
             _ring(prims, cx, cy, tile * 0.62, col, seed=_seed(txt), lw=1.8)
@@ -1173,13 +1156,17 @@ def _agenda(prims, s, t, ctx):
     row = min(0.13 if n <= 4 else 0.11, (0.88 - y) / n)
     y += max(0.0, ((0.88 - y) - row * n) * 0.3)  # a short agenda sits a little lower, not stuck under the title
     big = 26 if n <= 4 else 22 if n <= 6 else 18
+    # an icon beside every line or beside none: a word that happens to match on two lines of five leaves a ragged row
+    icons = [icon_for(it) for it in items] if t.get("_top") is None else []
+    if not icons or not all(icons):
+        icons = [None] * len(items)
     for i, it in enumerate(items):
         yy = y + i * row
         num = _para(f"{i + 1:02d}", big, t, font="head", color=t["accent"], bold=True)
         if t.get("mono"):
             num = {**num, "font": t["mono"][0], "css": t["mono"][1], "bold": False}
         prims.append(_text(M + 0.01, yy, 0.08, row, [num], valign="m"))
-        ic = icon_for(it) if t.get("_top") is None else None
+        ic = icons[i]
         tx = M + 0.1
         if ic:
             _icon(prims, ic, M + 0.125, yy + row / 2, min(0.032, row * 0.42 * H / W), t["muted"], lw=1.4)
@@ -1219,6 +1206,9 @@ def _two(prims, s, t, ctx):
     if used + 0.04 < 0.885 - y - 0.06:  # short columns: in the middle of the space, not stuck under the title
         y += (0.885 - y - h) * 0.45
     card = t.get("card")
+    # an icon by both headings or by neither
+    head_icons = [icon_for(s.get(ht) or "") for ht, _ in cols] if t.get("_top") is None else []
+    head_icons = head_icons if head_icons and all(head_icons) else [None, None]
     for i, (ht, key) in enumerate(cols):
         x = M + i * (w + gap)
         col = t["accent"] if i == 0 else t["accent2"]
@@ -1239,8 +1229,8 @@ def _two(prims, s, t, ctx):
         yy = y + 0.035
         head = s.get(ht) or ""
         if head:
-            ic = icon_for(head) if t.get("_top") is None else None
-            hx = x + 0.025
+            ic = head_icons[i]
+            hx = x + (0.045 if card == "outline" else 0.025)  # Blueprint: clear of the tab in the frame's corner
             if ic:
                 _icon(prims, ic, x + 0.045, yy + 0.04, 0.03, col, lw=1.5)
                 hx = x + 0.075
@@ -1394,6 +1384,8 @@ def _stat_field(prims, s, t, ctx, stat, lab, rest):
     num_col = t["accent"] if t["header"] == "band" else on  # Conference: amber on navy; Lab: white on blue
     left = 0.075 if rest else 0.12
     tw = fw - left - 0.05
+    # the citation sits at the bottom left, on the field: in the field's own ink, and within the field's width
+    ctx["cite_box"] = {"x": left, "w": tw if rest else 0.74 - (left - M), "color": on}
     _, hp = fit(lambda z: [_para(s.get("title") or "", z, t, font="head", color=soft, bold=t["head_bold"], line=1.1,
                                  align="l" if rest else "c")], W * tw, H * 0.16, 24, 15)
     prims.append(_text(left, 0.08, tw, 0.16, hp, valign="t"))
@@ -1502,24 +1494,57 @@ _KINDS = {"statement": _statement, "title": _title, "section": _section, "closin
           "agenda": _agenda, "references": _references}
 
 
+def _key(text) -> str:
+    return re.sub(r"[\W_]+", " ", re.sub(r"^\s*\d+[.):]\s*", "", str(text or ""))).strip().lower()
+
+
+def section_numbers(planned: list[dict]) -> dict[int, int]:
+    """Each section slide's number, by its place in planned. The outline slide's order when it lists every section
+    (a section it calls 03 is 03 on its own slide, even when the outline has other lines too); otherwise 1, 2, 3
+    in the order they come."""
+    secs = [i for i, s in enumerate(planned) if s.get("layout") == "section"]
+    agenda = next((s for s in planned if s.get("layout") == "agenda"), None)
+    if agenda:
+        order = [_key(x) for x in _flat(agenda.get("bullets") or []) if x]
+        keys = [_key(planned[i].get("title")) for i in secs]
+        if all(k in order for k in keys) and len(set(keys)) == len(keys):
+            return {i: order.index(k) + 1 for i, k in zip(secs, keys)}
+    return {i: n + 1 for n, i in enumerate(secs)}
+
+
+# slides that belong to the deck, not to the section before them: they carry no section kicker
+NO_KICKER = ("title", "section", "closing", "agenda", "references")
+
+
 def render_deck(planned: list[dict], theme_key_: str, cite_label=None, has_figure=None, deck_note: str = "",
                 theme: dict | None = None, content_top: float | None = None, only=None, fig_aspect=None,
-                typ: dict | None = None) -> list[list[dict] | None]:
+                typ: dict | None = None, date: str | None = None) -> list[list[dict] | None]:
     """Primitives for every planned slide (slide numbers, section numbers and citation labels filled in)."""
     label = cite_label or (lambda c: c)
     total = len(planned)
+    if date is None:
+        import datetime
+        date = datetime.date.today().isoformat()
+    numbers = section_numbers(planned)
     out, sec, sec_title = [], 0, ""
     for i, s in enumerate(planned):
         if s.get("layout") == "section":
-            sec += 1
+            sec = numbers[i]
             sec_title = s.get("title") or ""
         if only is not None and s.get("layout") not in only:
             out.append(None)
             continue
+        own = s.get("layout") not in NO_KICKER and not (s.get("auto") and s.get("src") is None)
         ctx = {"n": i + 1, "total": total, "section_no": sec if s.get("layout") == "section" else None,
                "cites": [label(c) for c in (s.get("cite") or [])] if s.get("layout") not in ("references",) else [],
                "has_figure": has_figure or (lambda n: False), "deck_note": deck_note, "theme": theme,
                "content_top": content_top, "fig_aspect": fig_aspect or (lambda n: None),
-               "kicker": sec_title[:40], "type": typ}
+               "kicker": _clip_words(sec_title, 40) if own else "", "kicker_no": sec if own else None, "type": typ,
+               "date": date}
         out.append(render(s, theme_key_, ctx))
     return out
+
+
+def _clip_words(text: str, cap: int) -> str:
+    from .slides import _clip
+    return _clip(text, cap)

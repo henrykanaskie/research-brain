@@ -675,7 +675,9 @@
       title(s.title, s.layout !== 'section' || !!k.center);
       if (s.subtitle) {
         const sb = k.subtitle || { x: 0.1, y: Math.min(0.85, tBox.y + tBox.h + 0.02), w: 0.8, h: 0.12 };
-        slide.append(place(el('div', { class: 'sl-b sl-sub', text: s.subtitle }), sb));
+        const sub = place(el('div', { class: 'sl-b sl-sub', text: s.subtitle }), sb);
+        sub.style.whiteSpace = 'pre-line';  // its lines as written
+        slide.append(sub);
       }
     } else if (s.layout === 'two-column') {
       title(s.title);
@@ -1003,7 +1005,7 @@
         changed(true); paintEditor();
       });
       const rows = [...field('Layout', kind), ...field('Title', input(s.title, (v) => { s.title = v; }))];
-      if (['title', 'section', 'closing'].includes(s.layout)) rows.push(...field('Subtitle', input(s.subtitle, (v) => { s.subtitle = v; })));
+      if (['title', 'section', 'closing'].includes(s.layout)) rows.push(...field('Subtitle', area(s.subtitle, (v) => { s.subtitle = v; }, { rows: '2', title: 'A new line here is a new line on the slide.' })));
       if (['bullets', 'figure', 'stat', 'agenda', 'references'].includes(s.layout)) {
         rows.push(...field(s.layout === 'figure' ? 'Points beside it' : s.layout === 'stat' ? 'Context' : s.layout === 'references' ? 'References' : s.layout === 'agenda' ? 'Items' : 'Bullets',
           area(itemsToText(s.bullets), (v) => { s.bullets = textToItems(v); }, { title: 'One per line. Indent a line with two spaces for a sub-point.' })));

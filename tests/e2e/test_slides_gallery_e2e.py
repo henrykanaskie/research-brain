@@ -168,7 +168,8 @@ def test_your_style_shows_in_the_preview_and_the_file(engine, server, tmp_path):
     assert all(n >= 1 for n in pics), pics
     footers = sum(1 for sl in prs.slides for sh in sl.shapes if sh.has_text_frame and "Space Propulsion Lab" in sh.text_frame.text)
     assert footers >= 3
-    assert all(sl.has_notes_slide and sl.notes_slide.notes_text_frame.text.strip() for sl in prs.slides)  # notes on every slide
+    # speaker notes are the outline's own: a slide without any gets none made up
+    assert not any(sl.has_notes_slide and sl.notes_slide.notes_text_frame.text.strip().startswith(("Points to make", "Introduce the talk", "Thank the audience")) for sl in prs.slides)
     ctx.close()
     _req(server, "PUT", "/api/slides/style", {"accent": "", "accent2": "", "head": "", "body": "", "footer": "", "default": False})
     req = urllib.request.Request(server["base"] + "/api/slides/style/logo", method="DELETE")

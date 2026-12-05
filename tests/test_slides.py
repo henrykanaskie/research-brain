@@ -302,7 +302,7 @@ RICH = {"title": "Flow pulsing", "slides": [
 def test_the_deck_is_planned_from_its_content(data_dir):
     """A bullets slide whose content says what it is becomes that (steps under a process title, one key number, two
     lists, rows of cells); a long list goes over two slides; the deck gets an agenda (two sections), references
-    (two sources) and a closing slide; slides without notes get notes."""
+    (two sources) and a closing slide; a slide's notes are the outline's own, never written by the app."""
     from app import slides as S, slides_design as D
     o, w = S.normalize(RICH)
     assert w == []
@@ -321,7 +321,8 @@ def test_the_deck_is_planned_from_its_content(data_dir):
     assert len(many) >= 2 and many[1]["title"].endswith("(continued)")
     assert sum(len(s["bullets"]) for s in many) == 14
     assert kinds[-2:] == ["references", "closing"] and p[-2]["bullets"] == ["[[p1]]", "[[p2]]"]
-    assert all(s.get("notes") for s in p)
+    assert [s["notes"] for s in p] == [(o["slides"][s["src"]]["notes"] if s.get("src") is not None else "") if not
+                                       s["title"].endswith("(continued)") else "" for s in p]
     # the outline itself is left as the AI wrote it
     assert o["slides"][2]["layout"] == "bullets"
 
@@ -574,8 +575,9 @@ def test_newer_themes_are_designed_systems_in_the_file(data_dir, key):
         assert body != "FFFFFF"
     if key == "gradient":  # the title's field goes through three colours
         assert xml.count('<a:gs pos="50000">') >= 1
-    if key == "blueprint":  # "02 / 08" sheet numbers in monospace
-        assert any(sh.has_text_frame and sh.text_frame.text.strip() == f"02 / {len(prs.slides):02d}" for sh in prs.slides[1].shapes)
+    if key == "blueprint":  # the slide number in monospace: a field, with no total beside it to go stale
+        num = [sh for sh in prs.slides[1].shapes if sh.has_text_frame and 'type="slidenum"' in sh._element.xml]
+        assert len(num) == 1 and num[0].text_frame.text.strip() == "2" and t["mono"][0] in num[0]._element.xml
 
 
 def test_preview_and_file_have_the_same_drawing(data_dir):
@@ -689,7 +691,7 @@ def test_your_style_goes_on_any_theme_in_the_preview_and_the_file(data_dir):
     prs = Presentation(io.BytesIO(raw))
     for sl in prs.slides:
         assert sum(1 for sh in sl.shapes if sh.shape_type == 13) == 1  # the logo
-        assert sl.notes_slide.notes_text_frame.text.strip()  # speaker notes, written when the outline had none
+        assert not sl.has_notes_slide  # the outline had no speaker notes: none are made up
     fonts = {r.font.name for sl in prs.slides for sh in sl.shapes if sh.has_text_frame
              for p in sh.text_frame.paragraphs for r in p.runs}
     assert {"Georgia", "Verdana"} <= fonts
@@ -812,3 +814,188 @@ def test_open_saves_the_deck_and_starts_powerpoint_only(data_dir, tmp_path, monk
     r3 = c.post("/api/slides/open", json={"outline": TALK}).json()
     assert r3["opened"] is False and not started  # the page presents in the browser
     assert c.post("/api/slides/open", json={"outline": TALK, "path": "/etc/passwd"}).json()["opened"] is False
+
+
+# ---------------------------------------------------------------- small things a deck must get right
+def _drawn_texts(prims):
+    return [" ".join(q["text"] for q in p["paras"]) for p in prims if p.get("type") == "text"]
+
+
+def test_long_text_is_cut_after_a_word_and_says_so(data_dir):
+    from app import slides as S
+    long_ = " ".join(["oscillation"] * 80)  # 959 characters
+    o, _ = S.normalize({"slides": [{"layout": "bullets", "title": "T", "bullets": [long_]},
+                                   {"layout": "process", "title": "P", "steps": ["Calibrate: " + long_]},
+                                   {"layout": "table", "title": "Tb", "columns": ["a"], "rows": [[long_]]}]})
+    b = o["slides"][0]["bullets"][0]
+    assert len(b) <= S.MAX_TEXT and b.endswith("oscillation…") and b[:-1] == long_[:len(b) - 1]
+    assert o["slides"][1]["steps"][0]["text"].endswith("oscillation…") and len(o["slides"][1]["steps"][0]["text"]) <= 200
+    assert o["slides"][2]["rows"][0][0].endswith("oscillation…")
+    assert S._clip("short", 10) == "short" and S._clip("exactly ten", 11) == "exactly ten"
+    assert S._clip("alpha beta gamma", 12) == "alpha beta…"  # "gamma" would be split: back to the word before
+    assert S._clip("alpha beta, gamma", 12) == "alpha beta…"  # no comma left before the ellipsis
+    assert S._clip("x" * 50, 20) == "x" * 19 + "…"  # one endless word: cut, and still marked
+
+
+def test_a_subtitle_keeps_its_lines(data_dir):
+    from app import slides as S, slides_design as D
+    o, _ = S.normalize({"title": "Deck", "slides": [
+        {"layout": "title", "title": "Deck", "subtitle": "A. Person\nSpace Lab\n\n4 December"},
+        {"layout": "title", "title": "Deck", "subtitle": ["A. Person", "Space Lab"]},
+        {"layout": "title", "title": "Deck", "bullets": ["A. Person", "Space Lab"]},
+        {"layout": "bullets", "title": "One", "bullets": ["a  b\nc"]}]})
+    assert o["slides"][0]["subtitle"] == "A. Person\nSpace Lab\n4 December"
+    assert o["slides"][1]["subtitle"] == o["slides"][2]["subtitle"] == "A. Person\nSpace Lab"
+    for key in D.THEMES:  # each line a paragraph of its own, in every theme, in the preview and in the file
+        prims = D.render({**o["slides"][0]}, key, {})
+        box = next(p for p in prims if p.get("type") == "text" and p["paras"][0]["text"] == "A. Person")
+        assert [q["text"] for q in box["paras"]] == ["A. Person", "Space Lab", "4 December"], key
+    prs = Presentation(io.BytesIO(S.export({"title": "Deck", "slides": o["slides"][:1], "as_is": True}, "@blueprint")[0]))
+    sub = next(sh for sh in prs.slides[0].shapes if sh.has_text_frame and sh.text_frame.text.startswith("A. Person"))
+    assert [p.text for p in sub.text_frame.paragraphs] == ["A. Person", "Space Lab", "4 December"]
+
+
+def test_title_slides_print_nothing_the_deck_does_not_say(data_dir):
+    from app import slides as S, slides_design as D
+    o, _ = S.normalize(SHOWCASE)
+    said = json.dumps(o).lower()
+    for key in D.THEMES:
+        planned = D.plan(o)
+        deck = D.render_deck(planned, key, date="2026-12-04")
+        for want in _drawn_texts(deck[0]):
+            assert want.lower() in said or want == "2026-12-04", (key, want)
+        everything = " ".join(t for prims in deck for t in _drawn_texts(prims)).upper()
+        for made_up in ("TECHNICAL REVIEW", "FOR REVIEW", "SHEET 0", "RESEARCH SUMMARY"):
+            assert made_up not in everything, (key, made_up)
+    # Blueprint's title block holds the date; a note for the deck, when one is given, is the line above the title
+    bp = D.render_deck(D.plan(o), "blueprint", date="2026-12-04", deck_note="Group meeting")[0]
+    assert "2026-12-04" in _drawn_texts(bp) and "GROUP MEETING" in _drawn_texts(bp)
+
+
+SECTIONED = {"title": "Sections", "slides": [
+    {"layout": "title", "title": "Sections"},
+    {"layout": "agenda", "title": "Outline", "bullets": ["Background", "Method", "Results", "Outlook"]},
+    {"layout": "bullets", "title": "Before any section", "bullets": ["a", "b"]},
+    {"layout": "section", "title": "Method"},
+    {"layout": "bullets", "title": "Setup", "bullets": ["a", "b"], "cite": "[[p1]]"},
+    {"layout": "section", "title": "Results"},
+    {"layout": "bullets", "title": "Amplitude", "bullets": ["a", "b"], "cite": "[[p2]]"},
+    {"layout": "references", "title": "References", "bullets": ["One", "Two"]},
+    {"layout": "closing", "title": "Questions?"},
+]}
+
+
+def test_section_numbers_are_the_agendas_and_the_kicker_stops_with_the_section(data_dir):
+    from app import slides as S, slides_design as D
+    o, _ = S.normalize(SECTIONED)
+    planned = D.plan(o)
+    assert D.section_numbers(planned) == {3: 2, 5: 3}  # "Method" is 02 in the outline slide, "Results" 03
+    for key in ("blueprint", "nature", "lab"):
+        deck = D.render_deck(planned, key)
+        assert any(x in ("SECTION 02", "02", "2") for x in _drawn_texts(deck[3])), key
+        assert any(x in ("SECTION 03", "03", "3") for x in _drawn_texts(deck[5])), key
+    bp = D.render_deck(planned, "blueprint")
+    assert "02 / METHOD" in _drawn_texts(bp[4]) and "03 / RESULTS" in _drawn_texts(bp[6])  # the section's number, not the slide's
+    for i in (0, 1, 2, 7, 8):  # before the first section, and the deck's own slides after the last: no kicker
+        assert not [x for x in _drawn_texts(bp[i]) if "METHOD" in x or "RESULTS" in x], i
+    nat = D.render_deck(planned, "nature")
+    assert "RESULTS" in _drawn_texts(nat[6]) and "RESULTS" not in _drawn_texts(nat[7]) and "RESULTS" not in _drawn_texts(nat[8])
+    # no outline slide (or one that doesn't list the sections): 1, 2, 3 in the order they come
+    plain = [s for s in planned if s["layout"] != "agenda"]
+    assert sorted(D.section_numbers(plain).values()) == [1, 2]
+    other = [{**s, "bullets": ["Why", "How"]} if s["layout"] == "agenda" else s for s in planned]
+    assert sorted(D.section_numbers(other).values()) == [1, 2]
+
+
+def test_a_theme_deck_is_widescreen_and_its_slide_numbers_are_fields(data_dir):
+    import zipfile
+    from app import slides as S, slides_design as D
+    o, _ = S.normalize(SECTIONED)
+    for key in ("blueprint", "lab"):
+        raw, _n = S.export(o, "@" + key)
+        z = zipfile.ZipFile(io.BytesIO(raw))
+        pres = z.read("ppt/presentation.xml").decode()
+        size = pres[pres.index("<p:sldSz"):pres.index("/>", pres.index("<p:sldSz"))]
+        assert 'cx="12191695"' in size and 'cy="6858000"' in size and "type=" not in size, size
+        prs = Presentation(io.BytesIO(raw))
+        for n, sl in enumerate(prs.slides, 1):
+            flds = [sh for sh in sl.shapes if sh.has_text_frame and '<a:fld ' in sh._element.xml]
+            if n == 1:
+                assert not flds  # the title slide has no number
+                continue
+            assert len(flds) == 1, (key, n)
+            xml = flds[0]._element.xml
+            assert 'type="slidenum"' in xml and f"<a:t>{n}</a:t>" in xml
+            assert f'sz="{D.NUMBER_PT * 100}"' in xml and D.NUMBER_PT >= 12
+            # the number is the only text in its box: nothing typed beside it that a reorder would leave wrong
+            assert flds[0].text_frame.text.strip() == str(n)
+    # the deck made without a template (python-pptx's own, widened) doesn't claim 4:3 either
+    assert S._builtin().part._element.find("{http://schemas.openxmlformats.org/presentationml/2006/main}sldSz").get("type") is None
+
+
+def _contrast(a: str, b: str) -> float:
+    def lum(c):
+        v = [int(c.lstrip("#")[i:i + 2], 16) / 255 for i in (0, 2, 4)]
+        v = [x / 12.92 if x <= 0.03928 else ((x + 0.055) / 1.055) ** 2.4 for x in v]
+        return 0.2126 * v[0] + 0.7152 * v[1] + 0.0722 * v[2]
+    hi, lo = sorted((lum(a), lum(b)), reverse=True)
+    return (hi + 0.05) / (lo + 0.05)
+
+
+def test_a_citation_on_the_big_number_panel_can_be_read(data_dir):
+    from app import slides as S, slides_design as D
+    fields = [k for k, t in D.THEMES.items() if t.get("stat_field")]
+    assert fields
+    for key in fields:
+        for bullets in ([], ["Thrust unchanged at 82 mN", "Efficiency up from 51.2% to 54.8%"]):
+            s = {"layout": "stat", "title": "Result", "stat": "4x", "label": "smaller oscillation", "bullets": bullets,
+                 "cite": ["[[p1]] p. 4"]}
+            prims = D.render_deck([s], key)[0]
+            cite = next(p for p in prims if p.get("role") == "cite")
+            # what is drawn under the citation: the last rectangle before it that covers its left end
+            under = [p for p in prims[:prims.index(cite)] if p.get("type") == "rect" and p.get("fill") and not p.get("alpha")
+                     and p["x"] <= cite["x"] and p["x"] + p["w"] >= cite["x"] + cite["w"] - 1e-9
+                     and p["y"] <= cite["y"] and p["y"] + p["h"] >= cite["y"] + cite["h"] - 1e-9]
+            assert under, (key, bullets)  # it lies wholly on one field, not across the panel's edge
+            for bg in {under[-1]["fill"], (under[-1].get("grad") or {}).get("to") or under[-1]["fill"]}:
+                # the field's own ink: as readable as the big number's label (the grey of a white slide was
+                # far weaker on these fields)
+                assert _contrast(cite["paras"][0]["color"], bg) >= 4, (key, bullets, bg)
+                assert _contrast(D.THEMES[key]["muted"], bg) < _contrast(cite["paras"][0]["color"], bg)
+
+
+def test_no_speaker_notes_are_made_up(data_dir):
+    from app import slides as S, slides_design as D
+    o, _ = S.normalize(SECTIONED | {"slides": SECTIONED["slides"] + []})
+    o["slides"][4]["notes"] = "Say how the probe was calibrated."
+    planned = D.plan(o)
+    assert [s["notes"] for s in planned] == ["", "", "", "", "Say how the probe was calibrated.", "", "", "", ""]
+    assert not any("notes_auto" in s for s in planned)
+    prs = Presentation(io.BytesIO(S.export(o, "@blueprint")[0]))
+    notes = [sl.notes_slide.notes_text_frame.text if sl.has_notes_slide else None for sl in prs.slides]
+    assert notes[4] == "Say how the probe was calibrated.\n\nSources: [[p1]]"
+    assert notes[6] == "Sources: [[p2]]"  # only the slide's sources, with no blank lines before them
+    assert [n for i, n in enumerate(notes) if i not in (4, 6)] == [None] * 7
+
+
+def test_icons_are_on_every_row_or_on_none(data_dir):
+    from app import slides_design as D
+
+    def icons(prims):  # the freeform strokes on a slide (icons are drawn from them)
+        return [p for p in prims if p.get("type") == "poly"]
+
+    def left_edges(prims, texts):
+        return {round(p["x"], 4) for p in prims if p.get("type") == "text" and p["paras"][0]["text"] in texts}
+    mixed = ["Results", "Zebra crossing", "Methods", "Quokka"]  # two lines a keyword matches, two it doesn't
+    for key in ("lab", "paper", "conference"):
+        prims = D.render({"layout": "agenda", "title": "Outline", "bullets": mixed}, key, {})
+        assert not icons(prims) and len(left_edges(prims, mixed)) == 1, key
+        every = ["Motivation", "Methods", "Results", "Next steps"]
+        prims = D.render({"layout": "agenda", "title": "Outline", "bullets": every}, key, {})
+        assert icons(prims) and len(left_edges(prims, every)) == 1, key
+        two = {"layout": "two-column", "title": "Compare", "left": ["a"], "right": ["b"]}
+        one = D.render({**two, "left_title": "Results", "right_title": "Zebra"}, key, {})
+        both = D.render({**two, "left_title": "Results", "right_title": "Methods"}, key, {})
+        assert not icons(one) and icons(both), key
+        heads = [p for p in one if p.get("type") == "text" and p["paras"][0]["text"] in ("Results", "Zebra")]
+        assert len(heads) == 2 and abs(heads[0]["w"] - heads[1]["w"]) < 1e-9  # the headings line up

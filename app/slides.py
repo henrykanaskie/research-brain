@@ -147,16 +147,33 @@ def _no_placeholders(t: str) -> str:
     return re.sub(r"[ \t]{2,}", " ", "\n".join(lines)).strip(" ,;\n")
 
 
-def _text(v, cap: int = MAX_TEXT) -> str:
+def _clip(s: str, cap: int) -> str:
+    """s in at most cap characters: cut after a whole word and ended with an ellipsis, so a long text never stops in
+    the middle of a word without saying so."""
+    if len(s) <= cap:
+        return s
+    cut = s[:max(1, cap - 1)]
+    at = cut.rfind(" ")
+    if at >= cap * 0.6 and not s[len(cut)].isspace():  # a word was split: back to the space before it
+        cut = cut[:at]
+    return cut.rstrip(" ,;:([{-/") + "…"
+
+
+def _text(v, cap: int = MAX_TEXT, lines: bool = False) -> str:
+    """v as plain text of at most cap characters, on one line; with lines, its line breaks are kept (a subtitle's
+    "names / venue / date" stay on their own lines) and a list is one line per item."""
     if v is None:
         return ""
+    if lines:
+        parts = v if isinstance(v, (list, tuple)) else str(v).splitlines()
+        return _clip("\n".join(x for x in (_text(q, cap) for q in parts) if x), cap)
     if isinstance(v, (list, tuple)):
         v = " ".join(_text(x, cap) for x in v)
     # LaTeX math as readable Unicode ("$\sigma_j \approx 10^{-17}$" reads "σⱼ ≈ 10⁻¹⁷"): slide text and speaker
     # notes are plain text in PowerPoint, where the dollar signs and backslashes would show (app/texplain.py)
     from .texplain import plain
     s = re.sub(r"\s+", " ", plain(str(v))).strip()
-    return s[:cap]
+    return _clip(s, cap)
 
 
 def _items(v) -> list:
@@ -279,7 +296,7 @@ def normalize(src) -> tuple[dict, list[str]]:
             sub = s.get("subtitle") or s.get("sub") or s.get("text")
             if not sub and kind != "section" and s.get("bullets"):
                 sub = "\n".join(x for x in _items(s.get("bullets")) if isinstance(x, str))
-            slide["subtitle"] = _no_placeholders(_text(sub, 300))
+            slide["subtitle"] = _no_placeholders(_text(sub, 300, lines=True))
         if kind == "bullets":
             slide["bullets"] = _items(s.get("bullets") if s.get("bullets") is not None else (s.get("points") or s.get("text")))
         if kind == "two-column":
@@ -344,7 +361,7 @@ def normalize(src) -> tuple[dict, list[str]]:
                                       "text": _text(st.get("text") or st.get("detail") or st.get("description") or st.get("date"), 200)})
                 elif isinstance(st, str) and _text(st):
                     head, _, rest = _text(st).partition(": ")
-                    out_steps.append({"title": head[:80], "text": rest[:200]} if rest and len(head) <= 40 else {"title": _text(st, 80), "text": ""})
+                    out_steps.append({"title": _clip(head, 80), "text": _clip(rest, 200)} if rest and len(head) <= 40 else {"title": _text(st, 80), "text": ""})
             slide["steps"] = [x for x in out_steps if x["title"]][:7]
             if not slide["steps"]:
                 warnings.append(f"slide {i + 1}: a process slide without \"steps\"")
@@ -819,8 +836,9 @@ def _brand_prims(planned: list[dict], decks: list, t: dict, style: dict, logo: d
         if prims is None:
             continue
         # the topmost rectangle covering the whole slide is its background (a stat slide lays a field over white)
+        # (a field over the left half counts too: the footer line and the citation sit at the bottom left, on it)
         bg = next((p for p in reversed(prims) if p.get("type") == "rect" and p.get("x", 1) <= 0.001 and p.get("y", 1) <= 0.001
-                   and p.get("w", 0) >= 0.999 and p.get("h", 0) >= 0.999 and not p.get("alpha")), None)
+                   and p.get("w", 0) >= 0.4 and p.get("h", 0) >= 0.999 and not p.get("alpha")), None)
         dark = bool(bg and bg.get("fill") and _lum(bg["fill"]) < 0.45)
         muted = t.get("on_dark_muted", "#C8CED8") if dark else t["muted"]
         big = s.get("layout") in ("title", "closing")
@@ -843,7 +861,7 @@ def _brand_prims(planned: list[dict], decks: list, t: dict, style: dict, logo: d
         if style.get("footer") and not has_cite:
             size = 12 if big else 9.5
             y = 0.89 if big else 0.925
-            prims.append(D._text(M, y, 0.62, 0.05, [D._para(style["footer"], size, t, color=muted, line=1.05)],
+            prims.append(D._text(M, y, min(0.62, (bg["w"] if bg else 1) - M - 0.02), 0.05, [D._para(style["footer"], size, t, color=muted, line=1.05)],
                                  valign="b", role="brand"))
 
 
@@ -868,7 +886,16 @@ def _builtin():
             if ext.get("cx") is not None:
                 ext.set("cx", str(int(int(ext.get("cx")) * k)))
     prs.slide_width = new_w
+    _no_size_type(prs)
     return prs
+
+
+def _no_size_type(prs) -> None:
+    """python-pptx's default deck says type="screen4x3" on its slide size; widened to 16:9 it must not (PowerPoint's
+    own widescreen decks carry no type)."""
+    el = prs.part._element.find("{http://schemas.openxmlformats.org/presentationml/2006/main}sldSz")
+    if el is not None and el.get("type") is not None:
+        del el.attrib["type"]
 
 
 def _load(tid: str = ""):
@@ -1386,6 +1413,17 @@ def _round_caps(sp) -> None:
         ln.append(ln.makeelement(qn("a:round"), {}))
 
 
+def _as_slide_number(run) -> None:
+    """A run of text as PowerPoint's slide-number field, in the run's own font, size and colour: the number follows
+    the slide when the deck is reordered (the text it holds is the number at the time of saving)."""
+    from pptx.oxml.ns import qn
+    r = run._r
+    fld = r.makeelement(qn("a:fld"), {"id": "{B6F15528-21DE-4FAA-801E-634DDDAF4B2B}", "type": "slidenum"})
+    for child in list(r):  # a:rPr then a:t, the order a field wants too
+        fld.append(child)
+    r.getparent().replace(r, fld)
+
+
 def _draw(slide, prims: list[dict], sw: int, sh: int, figs: dict) -> None:
     """Drawing primitives (app/slides_design.py) as PowerPoint shapes, text, pictures and tables."""
     from pptx.enum.shapes import MSO_CONNECTOR, MSO_SHAPE
@@ -1473,7 +1511,7 @@ def _draw(slide, prims: list[dict], sw: int, sh: int, figs: dict) -> None:
             for i, para in enumerate(pr.get("paras") or []):
                 p = tf.paragraphs[0] if i == 0 else tf.add_paragraph()
                 r = p.add_run()
-                r.text = para.get("text", "")
+                r.text = para.get("text", "").replace("\n", " ")
                 f = r.font
                 f.size = Pz(para["size"])
                 f.name = para.get("font") or "Calibri"
@@ -1486,6 +1524,8 @@ def _draw(slide, prims: list[dict], sw: int, sh: int, figs: dict) -> None:
                 b = para.get("bullet")
                 _bullet_xml(p, None if not b or re.match(r"^\d+\.$", b) else b, bool(b and re.match(r"^\d+\.$", b)),
                             int(para.get("level") or 0), para["size"] * kz)
+                if para.get("field") == "slidenum":
+                    _as_slide_number(r)
             if pr.get("fit"):  # the text was too long even at the smallest size: let PowerPoint shrink it
                 try:
                     tf.auto_size = MSO_AUTO_SIZE.TEXT_TO_FIT_SHAPE
@@ -1561,6 +1601,7 @@ def _theme_deck(outline: dict, key: str, figs: dict, label, brand: bool = False)
     from . import slides_design as D
     prs = _open()
     prs.slide_width, prs.slide_height = Emu(int(13.333 * EMU_PER_INCH)), Emu(int(7.5 * EMU_PER_INCH))
+    _no_size_type(prs)
     blank = next((l for l in prs.slide_layouts if l.name == "Blank"), prs.slide_layouts[6])
     planned = D.plan(outline, label, auto_structure=not outline.get("as_is"))
     have = lambda n: _decode_figure(figs.get(str(n), "")) is not None
@@ -1588,7 +1629,7 @@ def _theme_deck(outline: dict, key: str, figs: dict, label, brand: bool = False)
         cites = [label(c) for c in s.get("cite") or []]
         notes = s.get("notes") or ""
         if notes or cites:
-            slide.notes_slide.notes_text_frame.text = notes + (("\n\nSources: " + "; ".join(cites)) if cites else "")
+            slide.notes_slide.notes_text_frame.text = "\n\n".join(x for x in (notes, ("Sources: " + "; ".join(cites)) if cites else "") if x)
     try:
         prs.core_properties.title = outline.get("title") or ""
     except Exception:
@@ -1991,12 +2032,12 @@ def template_deck(outline: dict, which: str, figs: dict, label, typ: dict | None
                 if sub_ph is not None:
                     sub_ph.text_frame.text = s["subtitle"]
                     used.add(sub_ph.shape_id)
-                    fitted.append((sub_ph, [s["subtitle"]]))
+                    fitted.append((sub_ph, s["subtitle"].split("\n")))
                 else:
                     tf = body_or_box(0, content)
                     tf.text = s["subtitle"]
                     if bodies:
-                        fitted.append((bodies[0], [s["subtitle"]]))
+                        fitted.append((bodies[0], s["subtitle"].split("\n")))
         elif kind == "bullets":
             tf = body_or_box(0, content)
             if bodies:  # the template's own sizes, shrunk only as PowerPoint would
@@ -2146,7 +2187,7 @@ def template_deck(outline: dict, which: str, figs: dict, label, typ: dict | None
                 _fit_template_text(prs, slide, ph, items, deck)
         notes = s.get("notes") or ""
         if notes or cites:
-            slide.notes_slide.notes_text_frame.text = notes + (("\n\nSources: " + "; ".join(cites)) if cites else "")
+            slide.notes_slide.notes_text_frame.text = "\n\n".join(x for x in (notes, ("Sources: " + "; ".join(cites)) if cites else "") if x)
     return prs, planned
 
 
@@ -2379,8 +2420,6 @@ def preview(outline: dict, tid: str = "", figures: int = 0, aspects: list | None
                 th = {**th, "rendered": True, **font_info(which, fonts_used)}
         except Exception:  # the approximate drawing (static/slides.js drawTemplateSlide) rather than nothing
             pass
-    for p in planned:
-        p.pop("notes_auto", None)
     try:  # a model running on this computer: the page asks it once for the slides a short outline is missing
         from . import agents as _agents, formats as _formats
         lite = _formats.tier_for(_agents.active()) == "lite"
@@ -2448,7 +2487,7 @@ def _template_title_prims(tid: str, slide: dict, label) -> list | None:
     if key in _title_cache:
         return _title_cache[key]
     try:
-        one = {k: v for k, v in slide.items() if k not in ("src", "auto", "notes_auto")}
+        one = {k: v for k, v in slide.items() if k not in ("src", "auto")}
         prims, _used = render_template_deck({"title": slide.get("title") or "", "slides": [one], "as_is": True}, tid, {}, label)
         out = prims[0] if prims else None
     except Exception:
