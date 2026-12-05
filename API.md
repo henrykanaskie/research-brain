@@ -644,6 +644,32 @@ Logic in `app/paths.py`, `app/profiles.py`, `app/migrate.py`, `app/acquire.py`, 
 - Every vault has `state/meta.json` `{"schema", "app_version", "created", "migrations": [...]}`. On start, older
   schemas are migrated after a zip backup to `vault/backups/`; a newer schema stops the server with a message.
 
+## ADDED: Backup (app/snapshots.py, app/backup_api.py)
+A full copy of the library (PDFs, state, note versions) in a folder the user chose, deduplicated by SHA-256, one
+snapshot a day while the app runs. Settings live in `vault/state/backup.json`.
+- `GET /api/backup` → `{"choice": "set"|"off"|"later"|null, "destination", "ask" (show the first-run question),
+  "reachable", "same_volume", "last": report|null, "skipped": {"at","why"}|null, "error": {"at","why"}|null,
+  "next": ISO|null, "due", "ask_after", "every_hours": 24, "folders": {"library","documents"?,"papers"?}, "store",
+  "running": {"what":"backup","since","files","bytes","copied_bytes"}|null, "job": the last restore|null}`.
+  A report: `{"ok","id","at","destination","store","files","bytes","copied_files","copied_bytes","unchanged_files",
+  "left_out": {"links","unreadable","online_only","changed_while_reading"},"browsable","verified","removed": [ids],
+  "freed","snapshots","store_bytes","seconds"}`.
+- `PUT /api/backup` `{"destination": "/absolute/folder"}` → the state plus `"warning"` (set when the folder is on the
+  library's drive). 400: not absolute, a file, can't be made, or inside the library, documents or papers folder.
+  `{"choice": "off"}`: don't back up. `{"choice": "later"}`: ask again in a week.
+- `POST /api/backup/run` → 202 `{"started": true}`; the backup runs in the background (`running`, then `last`,
+  `skipped` or `error` in `GET /api/backup`). 400 without a folder, 409 while one runs.
+- `GET /api/backup/snapshots` → `{"snapshots": [{"id","at","files","bytes","browsable"} | {"id","damaged": true}],
+  "store", "reachable"}`, newest first.
+- `POST /api/backup/restore` `{"snapshot": id, "into": "/absolute/new/folder"}` → 202; the result is `job` in
+  `GET /api/backup`: `{"running","files","of","report"|"error"}`, report `{"ok","id","at","into","library","files",
+  "verified","bytes","failed": [{"file","why"}],"failed_count","adjusted": [files repointed],"left_out"}`. 400:
+  unknown or damaged snapshot, a folder that is not empty, or one inside (or around) the library or the backup folder.
+- Schedule: first check 45 s after the start, then every minute; a backup is due 24 h after the last one, 1 h after a
+  skipped or failed try. `RB_BACKUP_SCHEDULER=0` turns it off; `RB_BACKUP_ASK=0` never shows the question.
+- CLI: `research-brain backup` also runs this backup when a folder is set; `research-brain restore --from DIR
+  --into NEWDIR [--snapshot ID] [--list]`.
+
 ## ADDED: Folders of papers, cloud folders and disk space
 Folders you already keep PDFs in, linked where they are (`app/linked.py`, endpoints in `app/linked_api.py`);
 online-only PDFs and running out of space (`app/diskspace.py`). Files in linked folders are never moved, renamed,

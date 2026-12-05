@@ -31,7 +31,14 @@ destination inside the library is refused; one on the same drive is allowed with
 
 Restore puts a snapshot into a NEW folder (never over the library in use), then reads every restored file again
 and compares its hash with the manifest, and reports. The restored library's own pointers (where its documents and
-papers folders are) are then set to the restored folders, so opening it never touches the live ones.
+papers folders are) are then set to the restored folders, so opening it never touches the live ones, and its
+backup is not switched on (it asks where to back up, like a new library).
+
+What can go wrong. The drive fills up or is unplugged during a backup, or the app is closed: the run stops, no
+snapshot folder is made (a snapshot gets its name in one rename, after its manifest and the manifest's checksum
+are written), the earlier snapshots are untouched, and the bytes already copied are reused by the next run after
+being read back. A second window or the command line backing up at the same time waits its turn (Busy). A file
+another program has locked (Windows) is counted, shown in Settings, and its last backed-up copy stays listed.
 
     library_of(vault) -> Library                  status(lib) -> dict
     run(lib, dest=None) -> report                 Skipped when the destination can't be reached
@@ -41,6 +48,7 @@ papers folders are) are then set to the restored folders, so opening it never to
 from __future__ import annotations
 
 import datetime as dt
+import errno
 import hashlib
 import json
 import os
@@ -64,7 +72,9 @@ RETRY = 3600                      # after a skipped or failed one, try again thi
 ASK_AGAIN = 7 * 24 * 3600         # "not now": ask again after a week
 BIG = 1 << 20                     # files this large are not read again when their size and time are unchanged
 LOCK_STALE = 6 * 3600
-SKIP_TOP = {".index", ".git", "exports", "backups", "__pycache__"}  # at the top of a backed-up folder
+SKIP_TOP = {".index", ".git", "exports", "backups", "__pycache__"}  # at the top of the library folder (the app's own)
+SKIP_TOP_OTHER = {".git"}         # at the top of a documents or papers folder that is elsewhere: a folder of
+                                  # yours called "exports" or "backups" there is yours, and is copied
 SKIP_NAMES = {".DS_Store", "Thumbs.db", "desktop.ini", ".migrate.lock"}
 SKIP_SUFFIXES = (".tmp", ".lock", ".partial")
 ROOTS = ("library", "documents", "papers")
@@ -89,6 +99,20 @@ class BackupError(RuntimeError):
 
 class Skipped(BackupError):
     """The destination can't be reached right now (a drive that is not plugged in). Not a failure."""
+
+
+class Busy(BackupError):
+    """Another backup to the same folder is running (a second window, the command line). Not a failure, and
+    nothing is recorded: the one that is running writes the result."""
+
+
+class _DestError(Exception):
+    """Writing to the backup folder failed (the drive is full, or it went away). Never taken for a file of the
+    library that can't be read: the backup stops and nothing of this run is kept as a snapshot."""
+
+    def __init__(self, err: OSError):
+        super().__init__(str(err))
+        self.err = err
 
 
 @dataclass
@@ -267,7 +291,15 @@ def _is_link(entry) -> bool:
         return True
 
 
-def _walk(root: Path, others: list[Path], counts: dict):
+def _same(a, b) -> bool:
+    """Two paths that name one folder (resolved; without long()'s prefix; case ignored where the disk ignores it)."""
+    a, b = str(_resolve(fsio.plain(a))), str(_resolve(fsio.plain(b)))
+    if os.name == "nt" or sys.platform == "darwin":
+        a, b = os.path.normcase(a).lower(), os.path.normcase(b).lower()
+    return a == b
+
+
+def _walk(root: Path, others: list[Path], counts: dict, skip_top=SKIP_TOP):
     """Every regular file under `root` as (relative path with "/", os.DirEntry), never through a link and never
     into another backed-up folder (it has its own turn)."""
     base = fsio.long(root, always=True)
@@ -292,9 +324,9 @@ def _walk(root: Path, others: list[Path], counts: dict):
                 counts["unreadable"] += 1
                 continue
             if is_dir:
-                if (not rel and name in SKIP_TOP) or name == "__pycache__":
+                if (not rel and name in skip_top) or name == "__pycache__":
                     continue
-                if any(_resolve(e.path) == o for o in others):
+                if any(_same(e.path, o) for o in others):
                     continue
                 stack.append((sub, Path(e.path)))
             elif is_file:
@@ -330,40 +362,55 @@ def _have(store: Path, sha: str, size: int) -> bool:
 
 def _copy_in(store: Path, src) -> tuple[str, int]:
     """Copy `src` into objects/, hashing what is written. -> (sha256, bytes). The file is flushed to the disk
-    before it gets its name."""
+    before it gets its name. A file of the library that can't be opened or read raises OSError (that file is left
+    out); anything that fails on the backup drive raises _DestError (the backup stops)."""
     tmpdir = store / "objects" / "tmp"
-    tmpdir.mkdir(parents=True, exist_ok=True)
     tmp = tmpdir / f"{os.getpid()}-{threading.get_ident()}-{secrets.token_hex(4)}.partial"
     h, n = hashlib.sha256(), 0
-    try:
-        with open(src, "rb") as fin, open(tmp, "wb") as out:
-            while chunk := fin.read(1 << 20):
-                h.update(chunk)
-                out.write(chunk)
-                n += len(chunk)
-            out.flush()
+    src_err: list[OSError] = []
+    with open(src, "rb") as fin:
+        def read() -> bytes:
             try:
-                os.fsync(out.fileno())
-            except OSError:
-                pass  # a network share that has no flush
-        sha = h.hexdigest()
-        final = _obj(store, sha)
-        final.parent.mkdir(parents=True, exist_ok=True)
-        if _have(store, sha, n):
-            os.unlink(tmp)
-        else:
-            fsio.replace(tmp, final)
+                return fin.read(1 << 20)
+            except OSError as e:
+                src_err.append(e)
+                raise
+        try:
+            tmpdir.mkdir(parents=True, exist_ok=True)
+            with open(tmp, "wb") as out:
+                while chunk := read():
+                    h.update(chunk)
+                    out.write(chunk)
+                    n += len(chunk)
+                out.flush()
+                try:
+                    os.fsync(out.fileno())
+                except OSError:
+                    pass  # a network share that has no flush
+            sha = h.hexdigest()
+            final = _obj(store, sha)
+            final.parent.mkdir(parents=True, exist_ok=True)
+            if _have(store, sha, n):
+                os.unlink(tmp)
+            else:
+                try:
+                    os.chmod(final, 0o600)  # a read-only file of the wrong size under this name (Windows won't replace it)
+                except OSError:
+                    pass
+                fsio.replace(tmp, final)
+                try:
+                    os.chmod(final, 0o444)  # the snapshot folders link to it: an edit there must not change it
+                except OSError:
+                    pass
+            return sha, n
+        except BaseException as e:
             try:
-                os.chmod(final, 0o444)  # the snapshot folders link to it: an edit there must not change it
+                os.unlink(tmp)
             except OSError:
                 pass
-        return sha, n
-    except BaseException:
-        try:
-            os.unlink(tmp)
-        except OSError:
-            pass
-        raise
+            if isinstance(e, OSError) and not (src_err and src_err[-1] is e):
+                raise _DestError(e) from e      # the drive is full, or gone
+            raise
 
 
 class _Lock:
@@ -375,7 +422,7 @@ class _Lock:
 
     def __enter__(self):
         if not self._local.acquire(blocking=False):
-            raise BackupError("A backup is already running.")
+            raise Busy("A backup is already running.")
         try:
             try:
                 if time.time() - self.path.stat().st_mtime > LOCK_STALE or self._left_behind():
@@ -385,7 +432,7 @@ class _Lock:
             try:
                 fd = os.open(self.path, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
             except FileExistsError:
-                raise BackupError("A backup to this folder is already running.")
+                raise Busy("A backup to this folder is already running.")
             except OSError:
                 if self.needed:
                     raise
@@ -604,6 +651,8 @@ def run(lib: Library, dest=None, *, now: dt.datetime | None = None, progress=Non
                           "Nothing was backed up; research brain tries again later.")
         report = _run(lib, Path(info["path"]), started, progress)
         report["same_volume"] = info["same_volume"]
+    except Busy:
+        raise
     except Skipped as e:
         if remember:
             save_config(lib.vault, {"skipped": {"at": _iso(started), "why": str(e)}, "last_try": _iso(started)})
@@ -612,9 +661,13 @@ def run(lib: Library, dest=None, *, now: dt.datetime | None = None, progress=Non
         if remember:
             save_config(lib.vault, {"error": {"at": _iso(started), "why": str(e)}, "last_try": _iso(started)})
         raise
-    except OSError as e:
+    except (_DestError, OSError) as e:
+        e = e.err if isinstance(e, _DestError) else e
         gone = not reachable(dest)
+        full = e.errno in (errno.ENOSPC, errno.EDQUOT) or getattr(e, "winerror", None) in (39, 112)
         msg = (f"The backup folder {dest} went away during the backup. Nothing was kept from this run." if gone
+               else f"The drive of the backup folder {dest} is full. Nothing was kept from this run; the earlier "
+                    "backups are untouched. Free some room there or choose another folder." if full
                else f"The backup could not be written ({e.strerror or e}). Nothing was kept from this run.")
         if remember:
             save_config(lib.vault, {("skipped" if gone else "error"): {"at": _iso(started), "why": msg}, "last_try": _iso(started)})
@@ -636,26 +689,29 @@ def _run(lib: Library, dest: Path, started: dt.datetime, progress) -> dict:
         except OSError:
             pass
     with _Lock(store):
+        # The base of this run is the newest WHOLE snapshot (a folder with its manifest and the manifest's own
+        # checksum; a run that was cut off leaves neither). It only says which big files need not be read again.
         prev = {}
         ids = snapshot_ids(store)
         if ids:
             try:
-                prev = {(f["root"], f["path"]): f for f in read_manifest(store, ids[0], check=False)["files"]}
+                prev = {(f["root"], f["path"]): f for f in read_manifest(store, ids[0])["files"]}
             except (BackupError, KeyError, TypeError):
                 prev = {}
+        trusted = {f["sha256"] for f in prev.values()}   # bytes a checked snapshot lists
         counts = {"links": 0, "unreadable": 0, "online_only": 0, "changed_while_reading": 0}
         from .acquire import cloud_only
         entries, new, copied_files, copied_bytes, total = [], [], 0, 0, 0
         roots = {k: _resolve(v) for k, v in lib.roots.items()}
         for rname, root in lib.roots.items():
             others = [r for k, r in roots.items() if k != rname]
-            for rel, e in _walk(root, others, counts):
+            for rel, e in _walk(root, others, counts, SKIP_TOP if _same(root, lib.vault) else SKIP_TOP_OTHER):
+                old = prev.get((rname, rel))
                 try:
                     st = e.stat(follow_symlinks=False)
                     if cloud_only(st):
                         counts["online_only"] += 1
                         continue
-                    old = prev.get((rname, rel))
                     if (old and st.st_size >= BIG and old.get("size") == st.st_size and old.get("mtime_ns") == st.st_mtime_ns
                             and _have(store, old["sha256"], st.st_size)):
                         sha, size = old["sha256"], st.st_size       # unchanged: not read, not copied
@@ -666,10 +722,22 @@ def _run(lib: Library, dest: Path, started: dt.datetime, progress) -> dict:
                             new.append((sha, size))
                             copied_files += 1
                             copied_bytes += size
+                        elif sha not in trusted:
+                            # bytes already there that no checked snapshot lists (a run that was cut off left
+                            # them): read back like this run's own before a snapshot may list them
+                            new.append((sha, size))
+                            trusted.add(sha)
+                        if size != st.st_size:
+                            counts["changed_while_reading"] += 1    # saved during the backup: listed as it was copied
                 except FileNotFoundError:
                     continue  # deleted or renamed while the backup ran: the next one has it
                 except OSError:
+                    # a file that can't be read now (Windows: another program has it locked). The copy the last
+                    # backup made stays listed, so thinning the old backups never drops the only copy of it.
                     counts["unreadable"] += 1
+                    if old and _have(store, old["sha256"], old.get("size", -1)):
+                        entries.append({**old, "kept_from": ids[0]})
+                        total += old["size"]
                     continue
                 entries.append({"root": rname, "path": rel, "size": size, "mtime_ns": st.st_mtime_ns, "sha256": sha})
                 total += size
@@ -696,19 +764,16 @@ def _run(lib: Library, dest: Path, started: dt.datetime, progress) -> dict:
         work = store / "snapshots" / f".{sid}.partial"
         if work.exists():
             _rmtree(work)
-        work.mkdir(parents=True)
-        browsable = _link_tree(store, work / "files", entries)
-        manifest = {
-            "format": FORMAT, "id": sid, "at": _iso(started), "app_version": __version__, "library": lib.name,
-            "roots": {k: fsio.plain(v) for k, v in lib.roots.items()}, "browsable": browsable,
-            "totals": {"files": len(entries), "bytes": total},
-            "left_out": counts, "verified": True, "files": entries,
-        }
-        raw = json.dumps(manifest, ensure_ascii=False, indent=0).encode("utf-8")
-        fsio.write_atomic(work / "manifest.json", raw)
-        fsio.write_atomic(work / "manifest.sha256", hashlib.sha256(raw).hexdigest() + "  manifest.json\n")
-        fsio.replace(work, store / "snapshots" / sid)
-        fsio.fsync_dir(store / "snapshots")
+        try:
+            work.mkdir(parents=True)
+            browsable = _link_tree(store, work / "files", entries)
+            sid = _finish(store, work, sid, started, lib, browsable, entries, total, counts)
+        except BaseException:   # the drive filled up while the list was written: no half snapshot folder stays
+            try:
+                _rmtree(work)
+            except OSError:
+                pass
+            raise
         pruned = prune(store, started)
         return {
             "ok": True, "id": sid, "at": _iso(started), "destination": str(dest), "store": str(store),
@@ -720,12 +785,29 @@ def _run(lib: Library, dest: Path, started: dt.datetime, progress) -> dict:
         }
 
 
+def _finish(store: Path, work: Path, sid: str, started, lib, browsable: bool, entries: list, total: int, counts: dict) -> str:
+    """Write the manifest and its checksum into the work folder, then give the folder its name: the one step
+    that makes a snapshot exist. Before it there is no snapshot; after it there is a whole one."""
+    manifest = {
+        "format": FORMAT, "id": sid, "at": _iso(started), "app_version": __version__, "library": lib.name,
+        "roots": {k: fsio.plain(v) for k, v in lib.roots.items()}, "browsable": browsable,
+        "totals": {"files": len(entries), "bytes": total},
+        "left_out": counts, "verified": True, "files": entries,
+    }
+    raw = json.dumps(manifest, ensure_ascii=False, indent=0).encode("utf-8")
+    fsio.write_atomic(work / "manifest.json", raw)
+    fsio.write_atomic(work / "manifest.sha256", hashlib.sha256(raw).hexdigest() + "  manifest.json\n")
+    fsio.replace(work, store / "snapshots" / sid)
+    fsio.fsync_dir(store / "snapshots")
+    return sid
+
+
 def _link_tree(store: Path, files: Path, entries: list[dict]) -> bool:
     """The snapshot as folders and files, each a hard link to its bytes in objects/. On a drive without hard
     links the first one fails: no tree is made (False) and Restore is how the files come back."""
     made = 0
     for f in entries:
-        dst = files / f["root"] / f["path"]
+        dst = fsio.long(files / f["root"] / f["path"])
         try:
             dst.parent.mkdir(parents=True, exist_ok=True)
             _link(_obj(store, f["sha256"]), dst)
@@ -889,6 +971,17 @@ def _repoint(target: Path, m: dict) -> list[str]:
             pc["folder"] = str(to)
         paths.write_json_atomic(pj, pc)
         changed.append("library/state/papers.json")
+    # The restored copy does not go on backing up by itself: opened beside the library it came from, its daily
+    # backup would land in the same place and the thinning (one a day) could drop the other's. It keeps its id,
+    # so choosing the same folder again (after a lost disk) continues the same history; it asks first.
+    bj = lib / "state" / CONFIG
+    try:
+        bc = json.loads(bj.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        bc = None
+    if isinstance(bc, dict) and (set(bc) - {"id"}):
+        paths.write_json_atomic(bj, {"id": bc["id"]} if bc.get("id") else {})
+        changed.append("library/state/backup.json")
     return changed
 
 
@@ -951,7 +1044,7 @@ class Scheduler:
         return bool(due and due <= now)
 
     def tick(self, now: dt.datetime | None = None) -> str | None:
-        """-> "done", "skipped", "failed", or None when no backup was due."""
+        """-> "done", "skipped", "failed", "busy" (another window is making it), or None when no backup was due."""
         if not self.due(now):
             return None
         return self.backup(now=now)[0]
@@ -965,6 +1058,8 @@ class Scheduler:
             try:
                 rep = run(self.lib_fn(), dest, now=now, progress=lambda p: self.running.update(p))
                 out = ("done", rep)
+            except Busy as e:
+                out = ("busy", str(e))
             except Skipped as e:
                 out = ("skipped", str(e))
             except BackupError as e:

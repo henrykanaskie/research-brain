@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import json
 import os
+import urllib.error
 import urllib.request
 from pathlib import Path
 
@@ -54,6 +55,8 @@ ROWS = [
     ("note", "note formatting bar", "#panel .ne-bar"),
     ("note", "notes edit or preview", "#panel .sec-head .seg"),
     ("settings", "settings tabs", ".ls-tabs"),
+    # Settings, Library, Backup with a folder set: Back up now, Restore, Change folder, Turn backups off (words, one line)
+    ("settings-backup", "backup actions", "#ls-backup .ls-row:has(#bk-now)"),
     ("viewer", "viewer zoom", "#bar .ctl:has(#zIn)"),
     ("viewer", "viewer pages", "#bar .ctl:has(#pNextBtn)"),
 ]
@@ -260,6 +263,21 @@ def s_settings(browser, server, theme):
     return page
 
 
+def s_settings_backup(browser, server, theme):
+    drive = server["vault"].parent / "alignment-backup-drive"
+    drive.mkdir(exist_ok=True)
+    try:
+        _call(server["base"], "PUT", "/api/backup", {"destination": str(drive)})
+    except urllib.error.HTTPError as e:
+        if e.code == 404:
+            pytest.skip("this copy of the app has no backup section")
+        raise
+    page = _app(browser, server, theme)
+    page.evaluate("window.__rbSettings.open('backup')")
+    expect(page.locator("#ls-backup #bk-now")).to_be_visible()
+    return page
+
+
 def s_viewer(browser, server, theme):
     if not server["paper"]:
         pytest.skip("reportlab is not installed: no PDF to open in the viewer")
@@ -270,7 +288,7 @@ def s_viewer(browser, server, theme):
 
 STATES = {"main": s_main, "chat": s_chat, "chat-research": s_chat_research, "chat-narrow": s_chat_narrow,
           "chat-waiting": s_chat_waiting, "phone": s_phone, "answer": s_answer, "note": s_note,
-          "settings": s_settings, "viewer": s_viewer}
+          "settings": s_settings, "settings-backup": s_settings_backup, "viewer": s_viewer}
 
 
 @pytest.mark.parametrize("theme", ["light", "dark"])

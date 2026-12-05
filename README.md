@@ -751,6 +751,31 @@ have the AI look too.
 - To move to a new laptop, export the zip, install research brain there, and import it.
 - `research-brain backup --schedule` takes a nightly snapshot of your notes (needs Git).
 
+## Backup
+
+The first time you open a library that has something in it, research brain asks for a backup folder. A folder on
+another drive is best (an external drive, or a folder a sync service keeps a copy of). You can answer **Not now**
+(it asks again in a week) or **Don't back up** (it stays off until you turn it on in Settings).
+
+- **What is copied:** the whole library: papers, notes, questions, highlights, regions, the PDFs research brain
+  keeps, your settings for the library, the AI's memory, the trash and the earlier versions of your notes. Not
+  copied: the search index (it is rebuilt), exports, PDFs that are only in the cloud, and PDFs in your own folders
+  of papers (they stay where they are).
+- **When:** once a day while research brain is open, and soon after it starts when a day was missed. If the drive
+  is not connected, the backup is skipped and made when it is back.
+- **How much room:** each file is stored once, so a PDF is copied only the first time. Old backups are thinned to
+  one a day for a week, one a week for a month, and one a month after that.
+- **Checked:** every backup lists each file with a SHA-256 checksum and reads back what it copied. A backup that
+  was cut off (the drive filled up, the app was closed) is never listed as a backup.
+- **Restore:** **Settings › Library › Backup › Restore** puts a backup into a new, empty folder, never over the
+  library you are using, and compares every restored file with its checksum. Without the app:
+  `research-brain restore --from "<backup folder>" --into "<new folder>"`.
+
+**Settings › Library › Backup** shows the folder, the last backup and its size, the next one, **Back up now** and
+**Restore**. A folder inside the library is refused; one on the same drive works but shows a warning. On a drive
+with hard links (APFS, NTFS, ext4) each backup is also a folder of ordinary files you can open in
+`research brain backups/<library>/snapshots/<date>/files`; on exFAT or a network share, use Restore.
+
 ## Reading status and regions
 
 - Set a paper's status above its title: To read, Reading, Read, Later or Not relevant (**Alt+1…5**).

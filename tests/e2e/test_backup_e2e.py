@@ -88,6 +88,7 @@ def test_question_waits_for_a_library_then_not_now_puts_it_off_for_a_week(ctx, s
     card = page.locator(ASK)
     expect(card).to_be_visible()
     expect(card).to_contain_text("another drive")
+    expect(card.locator(".bk-msg")).to_contain_text("Settings, Library, Backup")   # where to change one's mind
     expect(card.locator("button")).to_have_text(["Choose folder…", "Don’t back up", "Not now", "Back up to this folder"])
     assert "\u2014" not in card.inner_text() and "\u2013" not in card.inner_text() and "topic" not in card.inner_text().lower()
     _shot(page, "backup-1-question")
@@ -187,6 +188,9 @@ def test_settings_shows_the_state_and_back_up_now_makes_a_snapshot_and_restore_c
     expect(rep).to_contain_text("every one matches the backup’s checksum")
     expect(rep).to_contain_text("Your current library was not changed")
     _shot(page, "backup-4-restore-report")
+    expect(dlg.locator("#bk-restore-go")).to_be_hidden()            # done: not offered a second time into that folder
+    # the restored copy does not go on backing up by itself (it would land in the live library's backups)
+    assert set(json.loads((into / "library" / "state" / "backup.json").read_text())) <= {"id"}
     assert (into / "library" / "PDFs" / "a-paper.pdf").read_bytes() == PDF
     assert json.loads((into / "library" / "state" / "library.json").read_text())["documents"] == str(into / "library")
     text = sec.inner_text() + dlg.inner_text()

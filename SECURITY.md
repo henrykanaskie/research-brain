@@ -422,6 +422,12 @@ with links to the items; `GET /api/privacy/log` returns it.
 (Library settings › Export library, `research-brain export`) is a **full backup and includes everything,
 private items too**: keep it as private as the library itself. BibTeX/RIS/CSL-JSON exports and auto-updating
 `.bib` files are for your own writing and still include private papers' bibliographic records.
+The **backup** (Library settings › Backup, `app/snapshots.py`) is a full, **unencrypted** copy of the library,
+private items, PDFs, note versions and the AI's memory included, in the one folder you chose
+(`<folder>/research brain backups/`). It goes nowhere else and is never uploaded by the app; if that folder is in
+a synced or shared location, whoever can read the folder can read the library. It holds no keys or tokens (they
+are not in the library). A backup never follows a link out of the library, never writes inside it, and a restore
+only writes into a new, empty folder.
 
 **Limits.** The guard is a backstop for copying, not for paraphrase: if you retype a private idea in your
 own words into a shareable note, that note is shareable. Fewer than 16 copied words (or one 8-word run) pass.

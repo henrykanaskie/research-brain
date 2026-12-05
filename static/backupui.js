@@ -18,7 +18,7 @@
   .bk-path { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin: 4px 0 2px; }
   .bk-path input { flex: 1; min-width: 200px; height: 32px; padding: 0 9px; box-sizing: border-box; font: 13px var(--sans); color: var(--ink); background: var(--sheet); border: 1px solid var(--rule); border-radius: 0; }
   .bk-path input:focus-visible { outline: 2px solid color-mix(in srgb, var(--ink) 35%, transparent); outline-offset: 1px; }
-  .bk-msg { font: 12.5px/1.5 var(--sans); color: var(--ink-2); margin: 8px 0 0; min-height: 1.5em; overflow-wrap: anywhere; }
+  .bk-msg { font: 12.5px/1.5 var(--sans); color: var(--ink-2); margin: 10px 0 0; min-height: 1.5em; overflow-wrap: anywhere; }
   .bk-msg.bad { color: var(--red); }
   .bk-facts { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 4px 14px; margin: 8px 0; font: 12.5px/1.5 var(--sans); color: var(--ink-2); }
   .bk-facts dt { color: var(--ink-3); }
@@ -111,8 +111,9 @@
     asking = true;
     try {
       return await dialog('Back up your library', (done) => {
-        const msg = el('p', { class: 'bk-msg', role: 'status' });
-        const say = (t, bad) => { msg.textContent = t || ''; msg.classList.toggle('bad', !!bad); };
+        const HINT = 'You can change the folder, or turn backups off, at any time in Settings, Library, Backup.';
+        const msg = el('p', { class: 'bk-msg', role: 'status', text: HINT });
+        const say = (t, bad) => { msg.textContent = t || HINT; msg.classList.toggle('bad', !!bad && !!t); };
         const f = folderField('bk-ask-path', 'Choose a folder for backups of your library', 'For example /Volumes/Backup or E:\\Backups', say);
         const use = el('button', { type: 'button', class: 'btn btn-primary', id: 'bk-ask-use', 'data-first': true, text: 'Back up to this folder', onclick: async () => {
           const path = f.input.value.trim();
@@ -132,7 +133,8 @@
         };
         return [
           el('h2', { class: 'ns-title', text: 'Back up your library' }),
-          el('p', { class: 'ns-text', text: 'Your papers, notes and PDFs are only on this computer. Choose a folder and research brain copies everything there once a day, and can restore it from there. A folder on another drive is best (an external drive, or a folder that another service keeps a copy of): a backup on the same drive is lost with it.' }),
+          el('p', { class: 'ns-text', text: 'Your papers, notes and PDFs are only on this computer. Choose a folder, and research brain copies the whole library there once a day while it is open, and can restore it from there.' }),
+          el('p', { class: 'ns-text', text: 'A folder on another drive is best: an external drive, or a folder that a sync service keeps a copy of. A backup on the same drive as the library is lost with it.' }),
           f.row, msg,
           el('div', { class: 'ns-actions' },
             el('button', { type: 'button', class: 'btn btn-text', id: 'bk-ask-off', title: 'Nothing is copied anywhere. You can turn backups on in Settings, Library, Backup.', text: 'Don’t back up', onclick: () => choose('off') }),
@@ -203,6 +205,9 @@
           if (job.error) throw new Error(job.error);
           say('');
           out.replaceChildren(report(job.report));
+          go.hidden = true;                      // done: that folder now has the library in it
+          close.classList.add('btn-primary');
+          close.focus();
         } catch (e) { say(e.message, true); }
         finally { go.disabled = false; running = false; }
       } });
@@ -224,7 +229,7 @@
         `${Number(r.verified).toLocaleString()} of ${count(r.files, 'file')} match the backup’s checksum. ${count(r.failed_count, 'file')} could not be restored correctly:`),
         el('ul', {}, r.failed.map((x) => el('li', { text: `${x.file}: ${x.why}` }))));
     }
-    kids.push(el('div', { style: 'margin-top:6px', text: `The restored library is the folder ${r.library}. Your current library was not changed. To open the restored one, make it a profile with: research-brain profiles create restored --path "${r.library}" and then pick it under Settings, Library, Profiles.` }));
+    kids.push(el('div', { style: 'margin-top:6px', text: `The restored library is the folder ${r.library}. Your current library was not changed, and the restored one makes no backups until you choose a folder for it. To open the restored one, make it a profile with: research-brain profiles create restored --path "${r.library}" and then pick it under Settings, Library, Profiles.` }));
     return el('div', { class: `bk-report ${r.ok ? 'ok' : 'bad'}`, 'data-ok': String(!!r.ok) }, kids);
   }
 

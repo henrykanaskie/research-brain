@@ -305,8 +305,8 @@
     const imp = el('button', { class: 'btn', type: 'button', text: 'Import a library zip…' });
     imp.addEventListener('click', () => importZip(say));
     const ioSec = el('section', { class: 'ls-sec' },
-      el('div', { class: 'ls-h', text: 'Backup and moving computers' }),
-      el('p', { class: 'ls-p', text: 'The zip holds your notes, PDFs, review history, memory and regions. Import it on another computer; it becomes a new profile, so nothing is overwritten. It is a full backup, so private notes are in it too: keep it as private as the library.' }),
+      el('div', { class: 'ls-h', text: 'Export and moving computers' }),
+      el('p', { class: 'ls-p', text: 'The zip holds your notes, PDFs, review history, memory and regions. Import it on another computer; it becomes a new profile, so nothing is overwritten. It holds the whole library, so private notes are in it too: keep it as private as the library. For a copy that is kept up to date by itself, see Backup above.' }),
       el('label', { class: 'ls-check' }, withPdfs, el('span', { text: 'Include PDFs' })),
       el('div', { class: 'ls-row' }, exp, imp));
 
