@@ -309,3 +309,42 @@ def test_the_keyboard_stays_on_the_gallery_when_the_preview_arrives_late(engine,
     assert page.evaluate("document.activeElement.closest('.sl-gal') !== null"), "the keyboard fell out of the gallery"
     assert page.evaluate("document.activeElement.dataset.id") == moved
     ctx.close()
+
+
+def test_a_press_on_a_look_survives_the_preview_arriving_before_the_release(engine, server):
+    """The preview landing between a press on a gallery card and its release repainted the gallery, so the press and
+    the release met different cards and the click was lost ("Your style" never opened, on a loaded machine). The
+    repaint now waits for the release."""
+    import time
+    _req(server, "PUT", "/api/slides/style", {"accent": "", "accent2": "", "head": "", "body": "", "footer": "", "default": False})
+    ctx = engine.new_context(viewport={"width": 1400, "height": 1000}, service_workers="block", bypass_csp=True)
+    page = ctx.new_page()
+    page.add_init_script("""(() => { const f = window.fetch; window.__late = 0;
+      window.fetch = async (...a) => { const r = await f(...a);
+        if (String(a[0]).includes('/api/slides/preview')) { await new Promise((ok) => setTimeout(ok, 1500)); window.__late++; }
+        return r; }; })()""")
+    page.goto(server["base"] + "/")
+    page.wait_for_function("window.__rb && window.__rb.S && window.RBBlocks && window.RBBlocks.get('slides')")
+    answer = f"```slides\n{json.dumps(TALK, indent=2)}\n```\n"
+    page.evaluate("document.querySelector('#btn-chat').click()")
+    page.evaluate("""([a, q]) => { const rb = window.__rb;
+      rb.S.chat = [{ role: 'user', content: q }, { role: 'assistant', content: a, sources: [], passages: [] }];
+      rb.renderChat(); }""", [answer, "Make slides for my conference talk"])
+    box = page.locator("#chat-log .msg.assistant .md-visual-slides")
+    look = box.locator(".sl-look")
+    expect(look).to_be_visible()
+    look.click()
+    card = box.locator(".sl-gal .sl-gc", has_text="Your style")
+    card.scroll_into_view_if_needed()
+    n = page.evaluate("window.__late")
+    r = card.bounding_box()
+    page.mouse.move(r["x"] + r["width"] / 2, r["y"] + r["height"] / 2)
+    page.mouse.down()
+    deadline = time.time() + 10
+    while page.evaluate("window.__late") == n and time.time() < deadline:  # the late preview lands while pressed
+        page.wait_for_timeout(100)
+    assert page.evaluate("window.__late") > n
+    page.wait_for_timeout(400)
+    page.mouse.up()
+    expect(box.locator(".sl-style")).to_be_visible()
+    ctx.close()

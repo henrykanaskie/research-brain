@@ -26,7 +26,17 @@
 
   const CSS = `
 .sl-box{font:13px/1.4 var(--sans,system-ui,sans-serif);color:var(--ink,#15181B);width:100%}
-.sl-bar{display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;margin:0 0 8px}
+.sl-bar{display:flex;flex-wrap:nowrap;align-items:center;gap:6px;margin:0 0 8px}
+.sl-bar .sl-btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;height:32px;box-sizing:border-box;flex:none;white-space:nowrap}
+.sl-bar .sl-btn svg{flex:none}
+.sl-bar .sl-n{flex:none;white-space:nowrap;margin-right:4px}
+.sl-bar .sl-look{flex:0 1 auto;min-width:0}
+.sl-bar .sl-look .sl-lbl{overflow:hidden;text-overflow:ellipsis;min-width:0}
+.sl-bar .sl-look .chev{opacity:.6}
+.sl-bar.w1 .sl-act .sl-lbl{display:none}
+.sl-bar.w1 .sl-act{width:32px;padding:0}
+.sl-bar.w2 .sl-why{display:none}
+.sl-bar.w3 .sl-n,.sl-bar.w3 .sl-pre{display:none}
 .sl-bar .sl-n{color:var(--ink-2,#61676C)}
 .sl-bar select,.sl-ed select,.sl-ed input,.sl-ed textarea,.sl-rev input{font:13px var(--sans,system-ui,sans-serif);color:var(--ink,#15181B);background:var(--sheet,#F7F7F4);border:1px solid var(--rule,#D5D7D1);border-radius:6px;padding:4px 6px;box-sizing:border-box}
 .sl-bar .sl-sp{flex:1}
@@ -129,8 +139,7 @@
 .sl-present .sl-pbar:hover,.sl-present .sl-pbar:focus-within{opacity:1}
 .sl-present .sl-pbar button{all:unset;cursor:pointer;padding:6px 10px;border-radius:6px;background:rgba(255,255,255,.08);color:#E8EAED}
 .sl-present .sl-pbar button:focus-visible{outline:2px solid #8FB3E0}
-.sl-look{max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.sl-look::after{content:' \\25BE';opacity:.6}
+.sl-look{max-width:100%;overflow:hidden;white-space:nowrap}
 .sl-gal{border:1px solid var(--rule,#D5D7D1);border-radius:8px;padding:10px;margin:0 0 10px;background:var(--sheet,#F7F7F4)}
 .sl-gal-h{display:flex;align-items:center;gap:8px;margin:0 0 8px;font-weight:600}
 .sl-gal-h .sl-sp{flex:1}
@@ -847,6 +856,27 @@
     if (i >= 0) selMemo.set(k, i);
     while (selMemo.size > 40) selMemo.delete(selMemo.keys().next().value);
   };
+  // the toolbar's icons: drawn like the app's others (static/chatui.js): 18 px, a 1.5 stroke, in 32 px buttons
+  const ico = (paths) => `<svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${paths}</svg>`;
+  const ICON = {
+    revise: ico('<path d="M9 4.5l1.5 4 4 1.5-4 1.5-1.5 4-1.5-4-4-1.5 4-1.5z"/><path d="M15.5 3v3M14 4.5h3"/>'),
+    present: ico('<rect x="2.5" y="3.5" width="15" height="10.5" rx="1.5"/><path d="M8.6 6.9v3.7l3.2-1.85z"/><path d="M7 17h6"/>'),
+    open: ico('<path d="M8.5 4.5H5A1.5 1.5 0 0 0 3.5 6v9A1.5 1.5 0 0 0 5 16.5h9a1.5 1.5 0 0 0 1.5-1.5v-3.5"/><path d="M11.5 3.5h5v5"/><path d="M16.5 3.5l-7 7"/>'),
+    download: ico('<path d="M10 3.5v9"/><path d="M6 8.5l4 4 4-4"/><path d="M4 16.5h12"/>'),
+    chev: '<svg class="chev" width="10" height="10" viewBox="0 0 10 10" aria-hidden="true"><path d="M2.5 3.8 5 6.3l2.5-2.5" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+  };
+  /** A toolbar action: its icon and its name (the name alone is hidden when the bar is narrow, and stays the
+   *  button's accessible name and tooltip). */
+  function dress(btn, icon, label, title) {
+    btn.classList.add('sl-act');
+    btn.innerHTML = icon + '<span class="sl-lbl"></span>';
+    btn.lastChild.textContent = label;
+    btn.dataset.label = label;
+    btn.setAttribute('aria-label', label);
+    btn.title = title || label;
+    return btn;
+  }
+
   function build(first, src) {
     const outline = first.outline;
     let view = { theme: first.theme, planned: first.planned || [], prims: first.prims || [], type: first.type || {}, fonts: first.fonts || [] };
@@ -892,10 +922,12 @@
     const file = el('input', { type: 'file', accept: '.pptx,.potx,.pptm,.potm,.ppsx,.thmx,application/vnd.openxmlformats-officedocument.presentationml.presentation,application/vnd.openxmlformats-officedocument.presentationml.template', hidden: true });
     // open: in PowerPoint itself when this computer has it (never the default app, often Keynote), else presented
     // here in the browser, slide by slide, drawn the same way as the file
-    const openBtn = el('button', { class: 'sl-btn', type: 'button', text: first.powerpoint === false ? 'Present' : 'Open in PowerPoint',
-      title: first.powerpoint === false ? 'Present these slides here, full window (PowerPoint isn\u2019t on this computer)' : 'Save to your Downloads and open in PowerPoint' });
-    const dl = el('button', { class: 'sl-btn sl-main', type: 'button', text: 'Download .pptx', title: 'A PowerPoint file (opens in PowerPoint, Keynote and Google Slides). The built-in themes\u2019 fonts are inside the file for PowerPoint; Keynote shows them only where they are installed.' });
-    const revBtn = el('button', { class: 'sl-btn', type: 'button', text: 'Revise with AI', 'aria-expanded': 'false' });
+    const openBtn = el('button', { class: 'sl-btn', type: 'button' });
+    const presents = () => openBtn.dataset.label === 'Present';
+    const asPresent = () => dress(openBtn, ICON.present, 'Present', 'Present these slides here, full window (PowerPoint isn\u2019t on this computer)');
+    if (first.powerpoint === false) asPresent(); else dress(openBtn, ICON.open, 'Open in PowerPoint', 'Save to your Downloads and open in PowerPoint');
+    const dl = dress(el('button', { class: 'sl-btn sl-main', type: 'button' }), ICON.download, 'Download .pptx', 'A PowerPoint file (opens in PowerPoint, Keynote and Google Slides). The built-in themes\u2019 fonts are inside the file for PowerPoint; Keynote shows them only where they are installed.');
+    const revBtn = dress(el('button', { class: 'sl-btn', type: 'button', 'aria-expanded': 'false' }), ICON.revise, 'Revise with AI', 'Ask your AI to change these slides');
     const rev = el('div', { class: 'sl-rev', hidden: true });
     const revIn = el('input', { type: 'text', placeholder: 'How should they change? e.g. “shorter, and add a slide on methods”', 'aria-label': 'How to revise the slides' });
     const revGo = el('button', { class: 'sl-btn sl-main', type: 'button', text: 'Revise' });
@@ -982,7 +1014,7 @@
           slideLook = view.theme && view.theme.mode === 'theme' ? (view.theme.theme || null) : null;
           for (const v of figs()) themedFigure(v, () => { if (mine === seq) refresh(0); });  // planned again with its shape
           gallery = d.gallery || gallery;
-          if (d.powerpoint === false && openBtn.textContent !== 'Present') { openBtn.textContent = 'Present'; openBtn.title = 'Present these slides here, full window (PowerPoint isn\u2019t on this computer)'; }
+          if (d.powerpoint === false && !presents()) asPresent();
           expandOnce(d);
           paintStrip(); paintBig();
           fillTemplates(false);  // the button names the look (and why the app chose it)
@@ -1217,7 +1249,10 @@
       const th = (view && view.theme) || {};
       const name = th.name || 'Lab';
       const label = th.auto && !outline.template ? `${name}${th.why ? `, chosen for ${th.why}` : ''}` : name;
-      look.textContent = `Look: ${label}`;
+      const why = th.auto && !outline.template && th.why ? `, chosen for ${th.why}` : '';
+      look.innerHTML = '<span class="sl-lbl"><span class="sl-pre">Look: </span><span class="sl-name"></span><span class="sl-why"></span></span>' + ICON.chev;
+      look.querySelector('.sl-name').textContent = name;
+      look.querySelector('.sl-why').textContent = why;
       look.setAttribute('aria-label', `Look of these slides: ${label}. Choose another`);
     }
     function lookCard(g, cur) {
@@ -1251,6 +1286,7 @@
     function paintGallery(focus) {
       // a repaint while open (the preview or a figure arriving late) replaces the cards: keep the keyboard on the
       // same look (it was lost to the page, so arrows and Enter stopped working)
+      if (galDown) { galLate = true; return; }
       const was = gal.contains(document.activeElement) ? document.activeElement : null;
       const wasId = was && was.dataset ? was.dataset.id || null : null;
       const cur = currentId();
@@ -1282,6 +1318,17 @@
       const back = wasId ? cards.find((c) => c.dataset.id === wasId) : null;
       if (back) { cards.forEach((c) => { c.tabIndex = c === back ? 0 : -1; }); back.focus({ preventScroll: true }); } else if (focus || was) (cards.find((c) => c.getAttribute('aria-checked') === 'true') || cards[0]).focus({ preventScroll: true });
     }
+    // a press on a look and its release must meet the same card: a repaint between the two (the preview or a figure
+    // arriving late) replaced the card, so the click was lost and nothing happened. It waits for the release.
+    let galDown = false, galLate = false;
+    gal.addEventListener('pointerdown', () => {
+      galDown = true;
+      const up = () => {
+        window.removeEventListener('pointerup', up, true); window.removeEventListener('pointercancel', up, true);
+        setTimeout(() => { galDown = false; if (galLate) { galLate = false; if (!gal.hidden) paintGallery(false); } }, 0);
+      };
+      window.addEventListener('pointerup', up, true); window.addEventListener('pointercancel', up, true);
+    });
     function openGallery() {
       styleBox.hidden = true;
       gal.hidden = false; look.setAttribute('aria-expanded', 'true');
@@ -1461,13 +1508,13 @@
       ov.focus({ preventScroll: true });
     }
     openBtn.addEventListener('click', async () => {
-      if (openBtn.textContent === 'Present') { present(Math.max(0, shown()), openBtn); return; }
+      if (presents()) { present(Math.max(0, shown()), openBtn); return; }
       openBtn.disabled = true; say('Opening in PowerPoint…');
       try {
         const { figures, missing } = await fileFigures();
         const r = await api('POST', '/api/slides/open', { outline, template: outline.template || '', figures });
         if (r.opened) say(`Opened in PowerPoint (saved as ${r.name} in your Downloads).${missing.length ? ` Figure ${missing.join(', ')} couldn’t be added: add it in PowerPoint.` : ''}${r.font_note ? ' ' + r.font_note : ''}`, !!missing.length || !!r.font_note);
-        else { say(r.reason || 'Presenting in the browser.'); openBtn.textContent = 'Present'; present(Math.max(0, shown()), openBtn); }
+        else { say(r.reason || 'Presenting in the browser.'); asPresent(); present(Math.max(0, shown()), openBtn); }
       } catch (e) { say(`Couldn’t open the slides: ${e.message}`, true); }
       finally { openBtn.disabled = false; }
     });
@@ -1505,7 +1552,13 @@
     revGo.addEventListener('click', revise);
     revIn.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); revise(); } if (e.key === 'Escape') { e.stopPropagation(); rev.hidden = true; } });
 
-    bx.append(el('div', { class: 'sl-bar' }, count, look, textBtn, file, el('span', { class: 'sl-sp' }), revBtn, openBtn, dl), gal, styleBox, textBox, rev, fontNote, strip, big, editor, msg);
+    // one row at any width: as the box narrows the actions keep only their icons, then the look only its name,
+    // then the count goes (a class per step, set from the box's own width)
+    const bar = el('div', { class: 'sl-bar' }, count, look, textBtn, file, el('span', { class: 'sl-sp' }), revBtn, openBtn, dl);
+    const fitBar = () => { const w = bx.clientWidth; if (!w) return;
+      bar.classList.toggle('w1', w < 700); bar.classList.toggle('w2', w < 470); bar.classList.toggle('w3', w < 380); };
+    if (window.ResizeObserver) new ResizeObserver(fitBar).observe(bx);
+    bx.append(bar, gal, styleBox, textBox, rev, fontNote, strip, big, editor, msg);
     paintStrip();
     if (sel >= 0) { paintBig(); paintEditor(); }
     fillTemplates(false);
