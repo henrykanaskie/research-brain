@@ -3,6 +3,11 @@
  * Every figure an AI writes (```chart, ```diagram, ```mermaid, ```svg) gets an "Edit figure" button. It opens a
  * panel with the figure on paper at the size it will print, and everything a paper or a talk needs changed:
  *
+ *   Data     for a chart: a table of your own (pasted, a .csv or .tsv file chosen or dropped, also onto the chart
+ *            itself) becomes its data, read by static/figures.js parseTable; you choose the columns for x, y (one
+ *            or more), the series and the error bars over a first guess that needs no AI, with the preview live;
+ *            your AI can be asked for the mapping (it is sent the column names and three sample rows). The table
+ *            is kept in the chart ("table"), so the columns can be chosen again and Copy data gives it back
  *   Size     journal column widths (AIAA, AGU, Nature, Science and IEEE from the one table of them, static/figures.js
  *            VENUES, with the venue's smallest text and tallest figure; APS 8.6 and 17.8 cm), a 16:9 slide, or your
  *            own size; the shape (aspect ratio); the smallest text at that size, in points; and the journal every
@@ -992,6 +997,27 @@
 .fe-exp{display:grid;grid-template-columns:1fr 1fr;gap:6px}
 .fe-exp button{border:1px solid var(--rule,#D5D7D1)!important}
 .fe-swatches{display:grid;gap:6px}
+.fe-data textarea{font:12px/1.4 var(--mono,ui-monospace,Menlo,monospace);color:var(--ink,#15181B);background:var(--ground,#EEEFEB);border:1px solid var(--rule,#D5D7D1);border-radius:6px;padding:6px 8px;width:100%;box-sizing:border-box;min-height:74px;resize:vertical;white-space:pre;overflow:auto}
+.fe-data-btns{display:flex;flex-wrap:wrap;gap:6px}
+.fe-data-btns button{border:1px solid var(--rule,#D5D7D1)!important}
+.fe-data-sum{font-weight:600;overflow-wrap:anywhere}
+.fe-data-note{color:var(--ink-2,#61676C);font-size:12px}
+.fe-data-msg{font-size:12px;color:var(--ink-2,#61676C)}
+.fe-data-msg.fe-bad{color:var(--red,#BD3A2C)}
+.fe-data-ys{display:grid;gap:3px;max-height:150px;overflow:auto}
+.fe-data-table{overflow:auto;max-height:132px;border:1px solid var(--rule,#D5D7D1);border-radius:6px;background:var(--ground,#EEEFEB)}
+.fe-data-table table{border-collapse:collapse;font:11.5px/1.35 var(--sans,system-ui,sans-serif);font-variant-numeric:tabular-nums;white-space:nowrap}
+.fe-data-table th,.fe-data-table td{padding:2px 8px;text-align:left;border-bottom:1px solid var(--rule,#D5D7D1)}
+.fe-data-table th{font-weight:600;position:sticky;top:0;background:var(--ground,#EEEFEB)}
+.fe-data-table th small{display:block;font-weight:400;color:var(--ink-3,#9A9EA0)}
+.fe-data-table td.fe-num{text-align:right}
+.fe-data-ai{display:flex;gap:6px}
+.fe-data-ai input{flex:1;min-width:0;font:13px var(--sans,system-ui,sans-serif);color:var(--ink,#15181B);background:var(--ground,#EEEFEB);border:1px solid var(--rule,#D5D7D1);border-radius:6px;padding:4px 7px}
+.fe-data-ai button{border:1px solid var(--rule,#D5D7D1)!important;white-space:nowrap}
+.fe-sheet.fe-dropping .fe-view{outline:2px dashed var(--machine,#4A6487);outline-offset:-10px}
+.md-visual.fe-picked{outline:1.5px solid color-mix(in srgb,var(--machine,#4A6487) 55%,transparent);outline-offset:2px}
+.md-visual.fe-drop{outline:2px dashed var(--machine,#4A6487);outline-offset:2px}
+.md-visual.fe-drop::after{content:'Drop the table to draw this chart from it';position:absolute;left:50%;top:10px;transform:translateX(-50%);z-index:2;padding:4px 10px;border-radius:6px;background:var(--ink,#15181B);color:var(--sheet,#F7F7F4);font:500 12px var(--sans,system-ui,sans-serif);white-space:nowrap;pointer-events:none}
 @media (max-width:820px){.fe-main{flex-direction:column}.fe-panel{width:auto;border-left:0;border-top:1px solid var(--rule,#D5D7D1);max-height:50%}}
 `;
   let cssIn = false;
@@ -1010,24 +1036,95 @@
   const clone = (x) => JSON.parse(JSON.stringify(x || {}));
   let openNow = null;
 
+  // ---- a table dragged onto a chart or the editor (a .csv or .tsv file, or rows of text)
+  const TABLE_FILE = /\.(csv|tsv|tab|txt|dat)$/i;
+  const dragTypes = (e) => Array.from((e.dataTransfer && e.dataTransfer.types) || []);
+  /** Whether what is dragged may be a table: a file that is not a PDF or a picture, or plain text. */
+  function tableDrag(e) {
+    const ty = dragTypes(e);
+    if (ty.includes('Files')) {
+      const items = Array.from((e.dataTransfer && e.dataTransfer.items) || []).filter((i) => i.kind === 'file');
+      return !items.length || items.some((i) => !/^(application\/pdf|image\/|video\/|audio\/)/.test(i.type || ''));
+    }
+    return ty.includes('text/plain') && !ty.includes('text/uri-list');
+  }
+  /** The table that was dropped: { file } or { text }, or null (a PDF, a link: the app's own drop takes it). */
+  function droppedTable(e) {
+    const dt = e.dataTransfer;
+    if (!dt) return null;
+    const file = Array.from(dt.files || []).find((f) => TABLE_FILE.test(f.name) || /^text\/(csv|tab-separated-values|plain)$/.test(f.type || ''));
+    if (file) return { file };
+    if (dt.files && dt.files.length) return null;
+    const text = dt.getData ? dt.getData('text/plain') : '';
+    return text && F() && F().looksTabular && F().looksTabular(text) ? { text } : null;
+  }
+  /** The app's "drop PDFs here" sheet is not for a table: hidden while one is over a chart, and (done) its count of
+   *  drags is settled, since the drop never reaches it. */
+  function calmOverlay(done) {
+    const o = document.getElementById('drop-overlay');
+    if (o) o.hidden = true;
+    if (!done) return;
+    for (let i = 0; i < 12; i++) {
+      const ev = new Event('dragleave');
+      Object.defineProperty(ev, 'dataTransfer', { value: { types: ['Files'], files: [], items: [] } });
+      window.dispatchEvent(ev);
+    }
+  }
+
   /** Opens the editor for a figure. src: the block's text; onSave(newSrc) keeps it. */
   async function open(lang, src, { title, onSave } = {}) {
     if (!EDITABLE.has(lang)) return null;
     if (openNow) openNow.close(true);
     if (!cssIn) { document.head.append(h('style', { text: CSS })); cssIn = true; }
-    const base = bare(lang === 'chart' || lang === 'diagram' ? (parseBlock(src) ? withStyle(lang, src, null) : src) : src, lang);
+    const base0 = bare(lang === 'chart' || lang === 'diagram' ? (parseBlock(src) ? withStyle(lang, src, null) : src) : src, lang);
+    let base = base0;  // what is drawn: the block as written, or the chart of your own table (Data, below)
     const first = styleIn(src, lang) || {};
     let st = clone(first);
     const past = [], future = [];
     let saved = JSON.stringify(sane(st) || {});
     let last = null, seq = 0, words = null, grey = false, escOnce = false, origSeries = null;
 
+    // ---- the data of a chart: a table of your own, pasted or from a file (static/figures.js parseTable, tableChart).
+    // `dat` says which table and which of its columns are x, y, the series and the error; it is part of every
+    // history step, so Undo takes a table or a choice of columns back. The texts stay in `texts` (a step holds a
+    // number, not the table).
+    const P = F();
+    let spec0 = null;
+    try { spec0 = lang === 'chart' && P ? P.parseJSON(base0, 'chart') : null; } catch { spec0 = null; }
+    const canData = !!(spec0 && P.parseTable && !(P.isPanels && P.isPanels(spec0)));
+    const keep0 = spec0 || {};
+    const texts = [], parsed = new Map();
+    let dat = null, tb = null, drawn = null, dataMsg = null, replacing = false, dataOpen = false, aiBusy = null, aiTries = 0;
+    if (canData) {
+      const kept = P.tableOf(spec0);
+      if (kept) { texts.push(spec0.table.text); dat = { t: 0, name: kept.table.name || '', header: kept.table.header, map: kept.map }; parsed.set('0:' + kept.table.header, kept.table); tb = kept.table; }
+    }
+    const dat0 = JSON.stringify(dat);
+    const dataChanged = () => JSON.stringify(dat) !== dat0;
+    function tableFor(d) {
+      const k = d.t + ':' + d.header;
+      if (!parsed.has(k)) parsed.set(k, P.parseTable(texts[d.t], { header: d.header, name: d.name }));
+      return parsed.get(k);
+    }
+    const keepFor = (d) => (typeof d.title === 'string' ? { ...keep0, title: d.title } : keep0);
+    /** `base` and `tb` made to agree with `dat` (after a change, an undo, a reset). */
+    function rebase() {
+      const was = base;
+      tb = dat ? tableFor(dat) : null;
+      if (!dataChanged()) { base = base0; drawn = null; }
+      else { drawn = P.tableChart(tb, dat.map, keepFor(dat)); base = P.tableBlock(drawn.spec); }
+      // other series and words now: the lists are made again from the new drawing
+      if (base !== was) { words = null; origSeries = null; seriesKey = null; }
+    }
+    const snap = () => JSON.stringify([st, dat]);
+    function restore(s) { [st, dat] = JSON.parse(s); if (canData) rebase(); }
+
     const bar = h('div', { class: 'fe-bar' });
     const name = h('span', { class: 't', text: 'Edit figure' + (title ? ': ' + title : '') });
     const undoB = h('button', { type: 'button', title: 'Undo (⌘Z)', text: 'Undo', onclick: () => undo() });
     const redoB = h('button', { type: 'button', title: 'Redo (⇧⌘Z)', text: 'Redo', onclick: () => redo() });
     // Reset rebuilds the controls too (they showed the old size, palette and words)
-    const resetB = h('button', { type: 'button', title: 'Back to the figure as your AI wrote it', text: 'Reset', onclick: () => { change(() => { st = {}; }, true); build(); } });
+    const resetB = h('button', { type: 'button', title: 'Back to the figure as your AI wrote it', text: 'Reset', onclick: () => { change(() => { st = {}; if (canData) { dat = JSON.parse(dat0); rebase(); } }, true); build(); } });
     const greyB = h('button', { type: 'button', 'aria-pressed': 'false', title: 'See it as it prints in black and white', text: 'Greyscale', onclick: () => { grey = !grey; greyB.setAttribute('aria-pressed', String(grey)); paper.classList.toggle('fe-grey', grey); } });
     // Cancel asks first when there are changes, like Esc and a click outside
     const cancelB = h('button', { type: 'button', text: 'Cancel', onclick: () => { closing = 'esc'; close(); closing = ''; } });
@@ -1044,13 +1141,15 @@
     const opener = document.activeElement;
     document.body.append(sheet);
 
-    const dirty = () => JSON.stringify(sane(st) || {}) !== saved;
+    const dirty = () => JSON.stringify(sane(st) || {}) !== saved || (canData && dataChanged());
     // the warning stays while it applies: the status line is rebuilt on every redraw, and a redraw landing just after
     // Cancel (a choice made a moment before) wiped it, so the next Cancel discarded the changes without a word
     const unsavedNote = () => h('span', { class: 'fe-bad fe-unsaved', text: 'Unsaved changes: press Cancel or Esc again to discard them, or Save.' });
     function close(force) {
       if (!force && dirty() && !escOnce && closing === 'esc') { escOnce = true; info.prepend(unsavedNote()); return; }
       sheet.remove(); window.removeEventListener('keydown', onKey, true); window.removeEventListener('resize', fit);
+      document.removeEventListener('paste', onPaste, true);
+      if (aiBusy) { try { aiBusy.abort(); } catch { /* done */ } }
       if (openNow === api) openNow = null;
       if (opener && opener.isConnected && typeof opener.focus === 'function') { try { opener.focus({ preventScroll: true }); } catch { /* gone */ } }
     }
@@ -1092,22 +1191,115 @@
     function change(fn, step = true) {
       // a step: kept in the history from where it began (a drag's first move, or now). A slider or colour picker
       // sends moves (not steps) and then a step when let go: the step is kept from the drag's start (it was lost).
-      const before = pending || JSON.stringify(st);
+      const before = pending || snap();
       if (!step && !pending) pending = before;
       fn();
       st = sane(st) || {};
       if (step) {
         pending = null;
-        if (JSON.stringify(st) !== before) { past.push(before); future.length = 0; }
+        if (snap() !== before) { past.push(before); future.length = 0; }
       }
       escOnce = false;
       refreshButtons();
       draw();
     }
     function settle() { if (pending) { past.push(pending); future.length = 0; pending = null; refreshButtons(); } }
-    function undo() { settle(); if (!past.length) return; future.push(JSON.stringify(st)); st = JSON.parse(past.pop()); refreshButtons(); build(); draw(); }
-    function redo() { if (!future.length) return; past.push(JSON.stringify(st)); st = JSON.parse(future.pop()); refreshButtons(); build(); draw(); }
-    function refreshButtons() { undoB.disabled = !past.length && !pending; redoB.disabled = !future.length; resetB.disabled = !Object.keys(st).length; }
+    function undo() { settle(); if (!past.length) return; future.push(snap()); restore(past.pop()); dataMsg = null; refreshButtons(); build(); draw(); }
+    function redo() { if (!future.length) return; past.push(snap()); restore(future.pop()); dataMsg = null; refreshButtons(); build(); draw(); }
+    function refreshButtons() { undoB.disabled = !past.length && !pending; redoB.disabled = !future.length; resetB.disabled = !Object.keys(st).length && !(canData && dataChanged()); }
+
+    // ---- a table of your own as the chart's data
+    const say2 = (text, bad) => { dataMsg = text ? { text, bad: !!bad } : null; };
+    /** Draws the chart from this table (its text), with a first choice of columns that needs no AI. */
+    function useTable(text, name) {
+      if (!canData) { say('Only a chart of one plot can be drawn from a table.', 'info'); return false; }
+      let t, g;
+      try {
+        t = P.parseTable(text, { name: name || '' });
+        g = P.guessMap(t);
+        P.tableChart(t, g, keep0);
+      } catch (e) { say2((e && e.message) || 'This table could not be read.', true); dataOpen = true; build(); return false; }
+      texts.push(t.text);
+      const d = { t: texts.length - 1, name: t.name || '', header: t.header, map: P.saneMap(t, g) };
+      parsed.set(d.t + ':' + d.header, t);
+      replacing = false; dataOpen = true;
+      say2(`Read ${t.rows.toLocaleString('en-US')} ${t.rows === 1 ? 'row' : 'rows'} and ${t.columns.length} ${t.columns.length === 1 ? 'column' : 'columns'}. The columns below are a first guess: change them as you need.`);
+      change(() => { dat = d; rebase(); }, true);
+      build();
+      return true;
+    }
+    /** A file's table (.csv, .tsv, .txt). */
+    async function useFile(file) {
+      if (!file) return false;
+      if (file.size > 8e6) { say2(`“${file.name}” is too large to read here (${Math.round(file.size / 1e6)} MB): at most 8 MB.`, true); dataOpen = true; build(); return false; }
+      let text;
+      try { text = await file.text(); } catch { say2(`“${file.name}” could not be read.`, true); dataOpen = true; build(); return false; }
+      return useTable(text, file.name);
+    }
+    /** Other columns, or another kind of chart, for the table in use. False (and a message) when it cannot be drawn. */
+    function setMap(next) {
+      if (!dat || !tb) return false;
+      const auto = (m) => P.saneMap(tb, { ...m, kind: 'auto' }).kind;
+      let m = { ...dat.map, ...next }, r;
+      // the kind follows the columns until you choose one yourself
+      if (!('kind' in next) && dat.map.kind === auto(dat.map)) m.kind = 'auto';
+      // the error column that belongs to the first y column goes with it, unless you chose one yourself
+      if ('y' in next && !('error' in next) && (dat.map.error || null) === P.tableErrorFor(tb, dat.map.y[0])) m.error = m.y.length ? P.tableErrorFor(tb, m.y[0]) : null;
+      try { m = P.saneMap(tb, m); r = P.tableChart(tb, m, keepFor(dat)); } catch (e) { say2((e && e.message) || 'These columns cannot be drawn.', true); build(); return false; }
+      const title = typeof next.title === 'string' && next.title.trim() ? { title: next.title.trim() } : {};
+      say2('');
+      change(() => { dat = { ...dat, ...title, map: r.map }; rebase(); }, true);
+      build();
+      return true;
+    }
+    function setHeader(on) {
+      if (!dat) return;
+      const d = { ...dat, header: !!on };
+      try { const t = tableFor(d); d.map = P.saneMap(t, P.guessMap(t)); P.tableChart(t, d.map, keepFor(d)); } catch (e) { say2((e && e.message) || 'This table could not be read that way.', true); build(); return; }
+      say2('');
+      change(() => { dat = d; rebase(); }, true);
+      build();
+    }
+    /** Your AI chooses the columns: it is sent their names, types and three sample rows, never the table. */
+    async function askAI(ask) {
+      if (!dat || !tb || aiBusy) return false;
+      const forT = dat.t, forH = dat.header, table = tb;
+      aiBusy = window.AbortController ? new AbortController() : { abort() {} };
+      const ctl = aiBusy;
+      say2('Asking your AI which columns to draw…');
+      build();
+      const got = await P.askMapping(table, ask, ctl.signal || undefined, aiTries);
+      if (aiBusy !== ctl || !sheet.isConnected) return false;
+      aiBusy = null;
+      if (!dat || dat.t !== forT || dat.header !== forH) { say2(''); build(); return false; }  // another table by now
+      if (got.error) { aiTries++; say2(got.error, true); build(); return false; }
+      const ok = setMap({ ...got.map, ...(got.title ? { title: got.title } : {}) });
+      if (ok) { say2('Your AI chose these columns. The numbers are your table’s own.'); build(); }
+      return ok;
+    }
+    function onPaste(e) {
+      if (!canData || !sheet.isConnected) return;
+      const t = e.target, a = document.activeElement;
+      if (a && a !== document.body && !sheet.contains(a)) return;
+      const field = t && t.closest ? t.closest('input, textarea') : null;
+      if (field && !field.classList.contains('fe-data-in')) return;  // typing somewhere else: an ordinary paste
+      const text = (e.clipboardData && e.clipboardData.getData('text/plain')) || '';
+      if (!text.trim() || !P.looksTabular(text)) return;
+      e.preventDefault(); e.stopPropagation();
+      useTable(text, '');
+    }
+    document.addEventListener('paste', onPaste, true);
+    if (canData) {
+      sheet.addEventListener('dragover', (e) => { if (!tableDrag(e)) return; e.preventDefault(); e.stopPropagation(); e.dataTransfer.dropEffect = 'copy'; sheet.classList.add('fe-dropping'); calmOverlay(false); });
+      sheet.addEventListener('dragleave', (e) => { if (e.target === sheet || !sheet.contains(e.relatedTarget)) sheet.classList.remove('fe-dropping'); });
+      sheet.addEventListener('drop', (e) => {
+        sheet.classList.remove('fe-dropping');
+        const got = droppedTable(e);
+        if (!got) return;
+        e.preventDefault(); e.stopPropagation(); calmOverlay(true);
+        if (got.file) useFile(got.file); else useTable(got.text, '');
+      });
+    }
 
     // ---- the preview, drawn again a moment after each change (the latest wins)
     let timer = 0;
@@ -1327,6 +1519,66 @@
         if (last) report();
       });
     }
+    function dataSec() {
+      const rows = [];
+      const msg = dataMsg ? h('div', { class: 'fe-data-msg' + (dataMsg.bad ? ' fe-bad' : ''), role: 'status', text: dataMsg.text }) : null;
+      const pick = h('input', { type: 'file', accept: '.csv,.tsv,.tab,.txt,.dat,text/csv,text/tab-separated-values,text/plain', hidden: true, 'aria-label': 'A table file', tabindex: '-1' });
+      pick.addEventListener('change', () => { if (pick.files && pick.files[0]) useFile(pick.files[0]); });
+      if (!dat || replacing) {
+        const ta = h('textarea', { class: 'fe-data-in', spellcheck: 'false', 'aria-label': 'Your table', placeholder: 'Paste a table here: rows of values set apart by commas, tabs or semicolons, with the names in the first row' });
+        rows.push(
+          h('div', { class: 'fe-hint', text: 'Draw this chart from your own numbers: paste a table (from a spreadsheet, or the text of a .csv file), choose a file, or drop one on the chart. The numbers are read here as they are written; your AI never retypes them.' }),
+          ta,
+          h('div', { class: 'fe-data-btns' },
+            h('button', { type: 'button', class: 'fe-data-use', text: 'Use this table', onclick: () => { if (ta.value.trim()) useTable(ta.value, ''); else { say2('Paste a table first, or choose a file.', true); build(); } } }),
+            h('button', { type: 'button', class: 'fe-data-file', text: 'Choose a file…', onclick: () => pick.click() }),
+            replacing ? h('button', { type: 'button', text: 'Keep the table in use', onclick: () => { replacing = false; say2(''); build(); } }) : null),
+          pick, msg);
+        return h('details', { class: 'fe-data' }, h('summary', { text: 'Data' }), h('div', { class: 'fe-sec' }, ...rows));
+      }
+      const m = dat.map, cols = tb.columns, nums = cols.filter((c) => c.type === 'number');
+      const how = `${tb.rows.toLocaleString('en-US')} ${tb.rows === 1 ? 'row' : 'rows'}, ${cols.length} ${cols.length === 1 ? 'column' : 'columns'}, set apart by ${tb.delimiter}${tb.decimal === ',' ? ', decimal commas' : ''}`;
+      rows.push(h('div', { class: 'fe-data-sum', text: `${tb.name || 'Your table'}: ${how}` }));
+      if (msg) rows.push(msg);
+      for (const n of tb.notes) rows.push(h('div', { class: 'fe-data-note' + (tb.capped && /rows/.test(n) ? ' fe-data-cap' : ''), text: n }));
+      if (drawn && drawn.skipped) rows.push(h('div', { class: 'fe-data-note', text: `${drawn.skipped} ${drawn.skipped === 1 ? 'row has' : 'rows have'} no value in these columns and ${drawn.skipped === 1 ? 'is' : 'are'} left out.` }));
+      const colName = (c) => (c.unit && !/[([]/.test(c.name) ? `${c.name} (${c.unit})` : c.name);
+      const sel = (key, opts, val, on) => { const x = select(opts, val, on); x.dataset.map = key; return x; };
+      rows.push(row('Chart', sel('kind', P.TABLE_KINDS, m.kind, (v) => setMap({ kind: v }))));
+      rows.push(row(m.kind === 'histogram' ? 'Values' : 'X', sel('x', cols.map((c) => [c.key, colName(c)]), m.x, (v) => setMap({ x: v, y: m.y.filter((k) => k !== v) }))));
+      if (m.kind !== 'histogram') {
+        const ys = h('div', { class: 'fe-data-ys', role: 'group', 'aria-label': 'Y columns' }, ...nums.filter((c) => c.key !== m.x).map((c) => {
+          const b = h('input', { type: 'checkbox', 'data-y': c.key }); b.checked = m.y.includes(c.key);
+          // in the table's order, whichever was ticked first
+          b.addEventListener('change', () => {
+            if (!live(b)) return;
+            const y = nums.map((n) => n.key).filter((k) => (k === c.key ? b.checked : m.y.includes(k)));
+            if (!y.length) { say2('A chart needs a y column: tick another one first, or choose Histogram to count this column’s values.', true); build(); return; }
+            setMap({ y });
+          });
+          return h('label', { class: 'fe-check' }, b, colName(c));
+        }));
+        rows.push(h('div', { class: 'fe-row' }, h('span', { text: 'Y (one or more)' }), ys));
+        rows.push(row('Series', sel('series', [['', 'None'], ...cols.filter((c) => c.key !== m.x && !m.y.includes(c.key)).map((c) => [c.key, colName(c)])], m.series || '', (v) => setMap({ series: v || null }))));
+        rows.push(row('Error bars', sel('error', [['', 'None'], ...nums.filter((c) => c.key !== m.x && !m.y.includes(c.key)).map((c) => [c.key, colName(c)])], m.error || '', (v) => setMap({ error: v || null }))));
+      }
+      rows.push(check('The first row holds the names', dat.header, (v) => setHeader(v)));
+      // the first rows, as they were read
+      const n = Math.min(5, tb.rows);
+      rows.push(h('div', { class: 'fe-data-table' }, h('table', {},
+        h('thead', {}, h('tr', {}, ...cols.map((c) => h('th', {}, colName(c), h('small', { text: c.type === 'number' ? 'numbers' : c.type === 'date' ? 'dates' : 'text' }))))),
+        h('tbody', {}, ...Array.from({ length: n }, (_, i) => h('tr', {}, ...cols.map((c) => h('td', { class: c.type === 'number' ? 'fe-num' : '', text: c.values[i] == null ? '' : String(c.values[i]) }))))))));
+      const ask = h('input', { type: 'text', class: 'fe-data-ask', placeholder: 'What should it show? (optional)', 'aria-label': 'What the chart should show' });
+      const aiB = h('button', { type: 'button', class: 'fe-data-aibtn', text: aiBusy ? 'Asking…' : 'Ask your AI', disabled: !!aiBusy, title: 'Your AI chooses the columns and the kind of chart. It is sent the column names and three sample rows, never the table.', onclick: () => askAI(ask.value) });
+      ask.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); askAI(ask.value); } });
+      rows.push(h('div', { class: 'fe-data-ai' }, ask, aiB));
+      rows.push(h('div', { class: 'fe-hint', text: 'Your AI only chooses the columns: for that it is sent their names and three sample rows, and the chart is drawn from your table as it is.' }));
+      rows.push(h('div', { class: 'fe-data-btns' },
+        h('button', { type: 'button', class: 'fe-data-guess', text: 'First guess', title: 'Back to the columns the app chose itself', onclick: () => setMap(P.guessMap(tb)) }),
+        h('button', { type: 'button', class: 'fe-data-replace', text: 'Another table…', onclick: () => { replacing = true; say2(''); build(); } }),
+        h('button', { type: 'button', class: 'fe-data-copy', text: 'Copy the table', onclick: async () => { try { await navigator.clipboard.writeText(tb.text); say('Copied the table'); } catch { say('This window can’t copy it: use Copy data under the chart.', 'info'); } } })));
+      return h('details', { class: 'fe-data' }, h('summary', { text: 'Data' }), h('div', { class: 'fe-sec' }, ...rows));
+    }
     function build() {
       // with no size of its own a figure is for the journal in the settings (static/looks.js), when there is one
       const LK = window.RBLooks, jt = LK && LK.target ? LK.target() : null;
@@ -1377,6 +1629,7 @@
         build();
       }));
       const parts = [];
+      if (canData) parts.push(dataSec());
       parts.push(sec('Size', true,
         row('Size', sizeSel), custom ? row('Width × height', custom) : null, aspectSel, journal,
         h('div', { class: 'fe-hint', text: journal ? 'The preview is the figure at this size; text sizes are in points at print. Journal is the one every figure without a size of its own is drawn and saved for: its column width, its smallest text and its tallest figure, at 600 DPI.'
@@ -1439,6 +1692,8 @@
       building = true;
       try { keepFocus(panel, () => panel.replaceChildren(...parts)); } finally { building = false; }
       if (openState.length === parts.length) [...panel.querySelectorAll('details')].forEach((d, i) => { d.open = openState[i]; });
+      // the Data section opens when a table is in use or was just given
+      if (canData && (dataOpen || (dat && !openState.length))) { const d = panel.querySelector('details.fe-data'); if (d) d.open = true; dataOpen = false; }
       buildSeries();
       if (words) {
         for (const i of wordsBox.querySelectorAll('input')) {
@@ -1489,12 +1744,15 @@
     }
     function save() {
       settle();
-      const out = withStyle(lang, src, sane(st));
+      // a table of your own: the block is the chart drawn from it, with the table kept in it
+      const data = canData && dataChanged();
+      const out = withStyle(lang, data ? base : src, sane(st));
       saved = JSON.stringify(sane(st) || {});
-      if (out !== src && onSave) onSave(out);
+      if (out !== src && onSave) onSave(out, { data });
       close(true);
     }
-    const api = { close, sheet, state: () => clone(st), set: (o) => change(() => { st = { ...st, ...o }; }, true), undo, redo, save, exportAs, last: () => last, wait: async () => { if (timer) { clearTimeout(timer); timer = 0; await drawNow(); } return last; } };
+    const api = { useTable, useFile, setMap, askAI, data: () => (dat ? { ...clone(dat), text: texts[dat.t] } : null), source: () => withStyle(lang, base, sane(st)),
+      close, sheet, state: () => clone(st), set: (o) => change(() => { st = { ...st, ...o }; }, true), undo, redo, save, exportAs, last: () => last, wait: async () => { if (timer) { clearTimeout(timer); timer = 0; await drawNow(); } return last; } };
     openNow = api;
     build();
     refreshButtons();
@@ -1511,11 +1769,59 @@
     const tools = box.querySelector('.md-visual-tools');
     if (!tools) return;
     const btn = h('button', { type: 'button', class: 'btn btn-text btn-sm fe-edit', text: 'Edit figure',
-      title: 'Change its size for a paper or a slide, its fonts, colours, words and lines, and export it',
+      title: kind === 'chart' ? 'Change its size for a paper or a slide, its fonts, colours, words and lines, draw it from a table of your own, and export it'
+        : 'Change its size for a paper or a slide, its fonts, colours, words and lines, and export it',
       onclick: () => editBox(box, kind) });
     tools.insertBefore(btn, tools.children[1] || null);
+    if (kind === 'chart') tableOnto(box, kind);
     // its caption and number under it (static/figures.js)
     if (F() && F().attachCaption) F().attachCaption(box, kind);
+  }
+  /** A table dropped on a chart (a .csv or .tsv file, or rows of text), or pasted after a click on it: the
+   *  editor opens with the chart drawn from it and the columns to choose. Nothing is kept until you Save. */
+  function withTable(box, kind, got) {
+    if (!cssIn) { document.head.append(h('style', { text: CSS })); cssIn = true; }
+    const ed = editBox(box, kind);
+    if (!ed) return null;
+    return ed.then((api) => { if (!api) return null; return Promise.resolve(got.file ? api.useFile(got.file) : api.useTable(got.text, '')).then(() => api); });
+  }
+  let pasteOn = false;
+  function tableOnto(box, kind) {
+    if (!cssIn) { document.head.append(h('style', { text: CSS })); cssIn = true; }
+    box.addEventListener('dragover', (e) => { if (!tableDrag(e)) return; e.preventDefault(); e.dataTransfer.dropEffect = 'copy'; box.classList.add('fe-drop'); calmOverlay(false); });
+    box.addEventListener('dragleave', (e) => { if (!box.contains(e.relatedTarget)) box.classList.remove('fe-drop'); });
+    box.addEventListener('drop', (e) => {
+      box.classList.remove('fe-drop');
+      const got = droppedTable(e);
+      if (!got) return;  // a PDF: added to the library as anywhere else
+      e.preventDefault(); e.stopPropagation(); calmOverlay(true);
+      withTable(box, kind, got);
+    });
+    if (pasteOn) return;
+    pasteOn = true;
+    // a chart you clicked is the one a pasted table goes to (it shows a ring), until you click elsewhere or type:
+    // the chat's box keeps the keyboard, so where the keyboard is says nothing
+    let picked = null;
+    const pick = (b) => { if (picked === b) return; if (picked) picked.classList.remove('fe-picked'); picked = b; if (b) b.classList.add('fe-picked'); };
+    document.addEventListener('pointerdown', (e) => {
+      const t = e.target && e.target.closest ? e.target : null;
+      const b = t && !openNow ? t.closest('.md-visual-chart') : null;
+      pick(b && !t.closest('.md-visual-tools, .md-visual-code, .rb-figcap') ? b : null);
+    }, true);
+    document.addEventListener('keydown', (e) => {
+      if (!picked || /^(Meta|Control|Shift|Alt)$/.test(e.key) || ((e.metaKey || e.ctrlKey) && /^[vV]$/.test(e.key))) return;
+      pick(null);
+    }, true);
+    document.addEventListener('paste', (e) => {
+      if (openNow || e.defaultPrevented || !picked) return;
+      const on = picked;
+      if (!on.isConnected) { pick(null); return; }
+      const text = (e.clipboardData && e.clipboardData.getData('text/plain')) || '';
+      if (!text.trim() || !F() || !F().looksTabular || !F().looksTabular(text)) return;
+      e.preventDefault(); e.stopPropagation();
+      pick(null);
+      withTable(on, 'chart', { text });
+    }, true);
   }
   function editBox(box, kind) {
     if (box.querySelector('.md-visual-err') || !box.querySelector('.md-visual-fig svg, .md-visual-fig img')) { say('This figure isn’t drawn, so it can’t be edited. Show code to see it.', 'info'); return null; }
@@ -1529,12 +1835,19 @@
     const keepLang = orig ? orig.lang : lang, keepSrc = orig ? orig.src : src;
     let title = '';
     try { const o = (lang === 'chart' || lang === 'diagram') && parseBlock(src); const tt = o && (o.title && (o.title.text || o.title)); title = Array.isArray(tt) ? tt.join(' ') : (typeof tt === 'string' ? tt : ''); } catch { /* none */ }
-    return open(lang, src, { title, onSave: (next0) => {
-      const next = orig ? withStyle(keepLang, keepSrc, styleIn(next0, lang)) : next0;
+    return open(lang, src, { title, onSave: (next0, info) => {
+      // drawn from a table of your own now: a mermaid chart becomes the chart it is drawn as, with the table in it
+      const swap = !!(orig && info && info.data);
+      const next = orig && !swap ? withStyle(keepLang, keepSrc, styleIn(next0, lang)) : next0;
       // kept in the answer (static/app.js saves the chat on rb:block-repaired), and drawn again in place
-      if (window.RBBlocks) window.RBBlocks.repaired(keepLang, keepSrc, next, box);  // this answer only
+      if (swap) {
+        const detail = { lang: keepLang, before: keepSrc, after: next, to: lang };
+        const m = box.closest && box.closest('[data-mi]');
+        if (m) detail.mi = Number(m.dataset.mi);
+        try { window.dispatchEvent(new CustomEvent('rb:block-repaired', { detail })); } catch { /* old browser */ }
+      } else if (window.RBBlocks) window.RBBlocks.repaired(keepLang, keepSrc, next, box);  // this answer only
       const pre = document.createElement('pre'), c = document.createElement('code');
-      c.className = 'language-' + keepLang; c.textContent = next; pre.append(c);
+      c.className = 'language-' + (swap ? lang : keepLang); c.textContent = next; pre.append(c);
       const parent = box.parentElement;
       box.replaceWith(pre);
       if (window.RBVisuals && parent) window.RBVisuals.draw(parent);

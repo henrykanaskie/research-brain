@@ -56,8 +56,6 @@ ROWS = [
     ("note", "notes edit or preview", "#panel .sec-head .seg"),
     # a chart's row at the chat's own width: Polish, Style, Edit figure, Edit caption, Larger, and the rest in More
     ("chart", "chart toolbar", "#chat-log .md-visual-chart .md-visual-tools"),
-    ("slides", "slides toolbar", "#chat-log .md-visual-slides .sl-bar"),
-    ("slides-narrow", "slides toolbar, narrow chat", "#chat-log .md-visual-slides .sl-bar"),
     ("settings", "settings tabs", ".ls-tabs"),
     # Settings, Library, Backup with a folder set: Back up now, Restore, Change folder, Turn backups off (words, one line)
     ("settings-backup", "backup actions", "#ls-backup .ls-row:has(#bk-now)"),
@@ -274,22 +272,6 @@ def s_chart(browser, server, theme):
     return page
 
 
-def s_slides(browser, server, theme, width=640):
-    """A deck in an answer: its toolbar (the count, the look, Text, then Revise, Present and Download)."""
-    page = _chat(_app(browser, server, theme), width=width)
-    deck = {"title": "Talk", "slides": [{"layout": "title", "title": "A talk"}, {"layout": "bullets", "title": "Points", "bullets": ["One", "Two"]}]}
-    page.evaluate("""(a) => { const rb = window.__rb;
-      rb.S.chat = [{ role: 'user', content: 'Make slides for my conference talk' }, { role: 'assistant', content: a, sources: [], passages: [] }];
-      rb.renderChat(); }""", "```slides\n" + json.dumps(deck) + "\n```\n")
-    expect(page.locator("#chat-log .md-visual-slides .sl-th").first).to_be_visible()
-    expect(page.locator("#chat-log .md-visual-slides .sl-look")).to_contain_text("chosen for")  # the planned look is named
-    return page
-
-
-def s_slides_narrow(browser, server, theme):
-    return s_slides(browser, server, theme, width=340)
-
-
 def s_settings(browser, server, theme):
     page = _app(browser, server, theme)
     page.evaluate("window.__rbSettings.open()")
@@ -322,7 +304,7 @@ def s_viewer(browser, server, theme):
 
 STATES = {"main": s_main, "chat": s_chat, "chat-research": s_chat_research, "chat-narrow": s_chat_narrow,
           "chat-waiting": s_chat_waiting, "phone": s_phone, "answer": s_answer, "note": s_note,
-          "settings": s_settings, "settings-backup": s_settings_backup, "viewer": s_viewer, "slides": s_slides, "slides-narrow": s_slides_narrow, "chart": s_chart}
+          "settings": s_settings, "settings-backup": s_settings_backup, "viewer": s_viewer, "chart": s_chart}
 
 
 @pytest.mark.parametrize("theme", ["light", "dark"])

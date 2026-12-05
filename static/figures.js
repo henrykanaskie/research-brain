@@ -8,6 +8,9 @@
  *                or scatter (double-click resets), click a legend entry to pick out a series.
  *                A timeline ({"kind": "timeline", "events": [...]}) is drawn by the app itself.
  *                Save SVG, Save PNG (3x, paper white, column widths), Copy data (CSV).
+ *                A chart can be drawn from a table of your own (parseTable, guessMap, tableChart below; the
+ *                picker is in static/figedit.js): the table's text is kept in the chart as "table": {"text",
+ *                "name", "header", "map"}, and Copy data gives that table back.
  *                Every chart is checked after it is built and before it is shown or saved (the figure check: a
  *                placeholder title, missing units, too many series, text that overlaps or is cut, text under 6 pt,
  *                series that merge in greyscale); what needs no AI is repaired, the rest shows as a status chip.
@@ -3443,6 +3446,406 @@
     } catch { return null; }
   }
 
+  // ---------------------------------------------------------------- a table of your own (pasted, or a .csv / .tsv file)
+  // The numbers of a chart can come from a table you paste or drop: read here, in the browser, as it is written
+  // (commas, tabs or semicolons, quoted fields, a first row of names or none, units in the names or the cells,
+  // decimal commas), mapped to x, y, series and error columns by a first guess that needs no AI (guessMap), and made
+  // into a simple chart (tableChart). The AI is only ever shown the column names, types and a few sample rows
+  // (tableBrief) and answers with a mapping (mapFromAnswer): it never retypes a number. The table's text stays in
+  // the chart ("table": {"text", ...}) so it can be mapped again and Copy data gives it back.
+  const TABLE_ROWS = 2000, TABLE_COLS = 60, TABLE_CHARS = 8e6;
+  const TABLE_NA = /^(|na|n\/a|nan|null|none|nil|-|--|\u2014|\u2013|\?|#n\/a|#div\/0!|#value!|#ref!|missing)$/i;
+  const DELIMS = [['\t', 'tabs'], [';', 'semicolons'], [',', 'commas'], ['|', 'bars']];
+  /** Records of delimited text (quoted fields, "" for a quote, a line break inside quotes), with where each record
+   *  ends in the text. `d` null: fields are set apart by blank space. */
+  function splitDelimited(text, d, max = Infinity) {
+    const rows = [], ends = [];
+    if (d === null) {
+      let at = 0;
+      for (const line of text.split('\n')) {
+        at += line.length + 1;
+        if (line.trim()) { rows.push(line.trim().split(/\s+/)); ends.push(Math.min(at, text.length)); if (rows.length >= max) break; }
+      }
+      return { rows, ends };
+    }
+    let row = [], cell = '', q = false, was = false;
+    const endCell = () => { row.push(was ? cell : cell.trim()); cell = ''; was = false; };
+    for (let i = 0; i < text.length; i++) {
+      const c = text[i];
+      if (q) {
+        if (c !== '"') cell += c;
+        else if (text[i + 1] === '"') { cell += '"'; i++; }
+        else q = false;
+        continue;
+      }
+      if (c === '"' && !was && cell.trim() === '') { q = true; was = true; cell = ''; continue; }
+      if (c === d) { endCell(); continue; }
+      if (c === '\n') {
+        endCell();
+        if (row.some((x) => x !== '')) { rows.push(row); ends.push(i + 1); if (rows.length >= max) return { rows, ends }; }
+        row = [];
+        continue;
+      }
+      if (!was || c.trim()) cell += c;
+    }
+    if (cell !== '' || row.length) { endCell(); if (row.some((x) => x !== '')) { rows.push(row); ends.push(text.length); } }
+    return { rows, ends };
+  }
+  /** What separates the fields: the first of tab, semicolon, comma, bar that gives most lines the same number
+   *  (two or more) of fields; else blank space, when that does; else the text is one column. */
+  function tableDelimiter(text) {
+    const cut = text.length > 20000 ? text.slice(0, text.lastIndexOf('\n', 20000) + 1 || 20000) : text;
+    const even = (rows) => {
+      if (!rows.length) return 0;
+      const by = new Map();
+      for (const r of rows) by.set(r.length, (by.get(r.length) || 0) + 1);
+      const [n, k] = [...by.entries()].sort((a, b) => b[1] - a[1])[0];
+      return n >= 2 && k / rows.length >= 0.8 ? n : 0;
+    };
+    for (const [d, name] of DELIMS) if (even(splitDelimited(cut, d, 40).rows)) return { d, name };
+    if (even(splitDelimited(cut, null, 40).rows)) return { d: null, name: 'spaces' };
+    return { d: '\n', name: 'one column' };
+  }
+  /** How a cell that may be a number is written: which mark is its decimal one, as far as it shows. */
+  function decimalHint(s) {
+    const m = /[-+]?\d[\d.,]*\d|\d/.exec(s);
+    if (!m) return null;
+    const t = m[0], dot = t.lastIndexOf('.'), com = t.lastIndexOf(',');
+    if (dot >= 0 && com >= 0) return dot > com ? '.' : ',';
+    if (com >= 0) return /^[-+]?\d{1,3}(,\d{3})+$/.test(t) ? null : ',';   // 1,234 may be either
+    if (dot >= 0) return /^[-+]?\d{1,3}(\.\d{3}){2,}$/.test(t) ? ',' : /^[-+]?\d{1,3}\.\d{3}$/.test(t) ? null : '.';
+    return null;
+  }
+  /** A cell as a number ({ v, err, unit }), or null: "1,234.5", "3,14" (dec ','), "300 V", "45%", "4.1 ± 0.3". */
+  function cellNumber(s0, dec) {
+    let s = String(s0).trim();
+    if (!s || /^\d{4}[-/]\d/.test(s)) return null;
+    s = s.replace(/^([-+]?\d{1,3})((?: \d{3})+)(?=\D|$)/, (_, a, b) => a + b.replace(/ /g, ''));   // 1 234 567,5
+    if (dec === ',') s = s.replace(/(\d)\.(?=\d{3}(\D|$))/g, '$1').replace(/(\d),(?=\d)/g, '$1.');
+    const pm = PM.exec(s);
+    if (pm) {
+      const v = Number(pm[1].replace(/,/g, '')), e = Number(pm[2].replace(/,/g, ''));
+      return Number.isFinite(v) && Number.isFinite(e) ? { v, err: e, unit: pm[3] && !/^\d/.test(pm[3]) ? pm[3] : null } : null;
+    }
+    const v = num(s);
+    if (v === null) return null;
+    const u = UNIT_END.exec(s);
+    return { v, err: null, unit: u && !/e[-+]?\d+$/i.test(s) ? u[1] : null };
+  }
+  /** A column's name as it is written and the unit in it: "Thrust (mN)", "Thrust [mN]". */
+  function headerUnit(name) {
+    const m = /^(.*\S)\s*[([]\s*([^()[\]]{1,20}?)\s*[)\]]$/.exec(name);
+    return m ? { base: m[1], unit: m[2] } : { base: name, unit: null };
+  }
+  const ERR_WORD = /(^|[^a-z])(err|error|errors|sd|std|stdev|stddev|sem|se|sigma|unc|uncert|uncertainty|ci|dev|deviation|pm|delta)($|[^a-z])|[±σΔ]/i;
+  /** The table in a text: { text, columns, rows, total, capped, header, delimiter, decimal, notes } or an error.
+   *  columns: [{ key, name, title, unit, type: 'number' | 'date' | 'text', values, raw, err, distinct, bad }].
+   *  opts.header: true or false to say whether the first row is names (else it is worked out). */
+  function parseTable(input, opts = {}) {
+    let text = String(input == null ? '' : input);
+    if (text.length > TABLE_CHARS) throw new Error(`This table is too large to read here (${Math.round(text.length / 1e6)} MB): at most ${TABLE_CHARS / 1e6} MB`);
+    text = text.replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n').replace(/[\u00A0\u202F\u2009]/g, ' ');
+    if (!text.trim()) throw new Error('There is no table here: paste rows of values set apart by commas, tabs or semicolons');
+    const { d, name: delimiter } = tableDelimiter(text);
+    let { rows: recs, ends } = splitDelimited(text, d === '\n' ? '\u0000' : d);
+    if (d === '|') {
+      // a Markdown table: the bars at each end are not fields, the row of dashes is not data
+      const keep = recs.map((r) => !r.every((c) => /^:?-{2,}:?$|^$/.test(c)));
+      ends = ends.filter((_, i) => keep[i]);
+      recs = recs.filter((_, i) => keep[i]).map((r) => r.slice(r[0] === '' ? 1 : 0, r[r.length - 1] === '' ? -1 : undefined));
+    }
+    if (!recs.length) throw new Error('There is no table here: paste rows of values set apart by commas, tabs or semicolons');
+    const width = Math.min(TABLE_COLS, Math.max(...recs.slice(0, 200).map((r) => r.length)));
+    const notes = [];
+    if (Math.max(...recs.slice(0, 200).map((r) => r.length)) > TABLE_COLS) notes.push(`The table has more than ${TABLE_COLS} columns: the first ${TABLE_COLS} are read.`);
+    // the decimal mark: a comma when cells show it ("3,14", "1.234,5") and none shows a point
+    const hint = { '.': 0, ',': 0 }, colHint = Array.from({ length: width }, () => ({ '.': 0, ',': 0 }));
+    for (const r of recs.slice(1, 400)) for (let j = 0; j < width; j++) { const k = r[j] ? decimalHint(r[j]) : null; if (k) { hint[k]++; colHint[j][k]++; } }
+    const tableDec = d !== ',' && hint[','] > 0 && hint['.'] === 0 ? ',' : '.';
+    const decOf = (j) => (colHint[j][','] > 0 && colHint[j]['.'] === 0 ? ',' : colHint[j]['.'] > 0 ? '.' : tableDec);
+    const isNum = (s, j) => cellNumber(s, decOf(j)) !== null;
+    // the first row is names when a column of numbers has a word on top, or when no cell of it is a number
+    const first = recs[0], below = recs.slice(1, 200);
+    const topNum = first.slice(0, width).some((c, j) => c && isNum(c, j));
+    const wordOnNumbers = first.slice(0, width).some((c, j) => {
+      if (!c || isNum(c, j)) return false;
+      const col = below.map((r) => r[j]).filter((x) => x && !TABLE_NA.test(x));
+      return col.length > 0 && col.filter((x) => isNum(x, j) || isoDate(x)).length >= col.length * 0.6;
+    });
+    const header = typeof opts.header === 'boolean' ? opts.header : (recs.length > 1 && (wordOnNumbers || !topNum));
+    const body = header ? recs.slice(1) : recs;
+    const total = body.length, capped = total > TABLE_ROWS;
+    const used = capped ? body.slice(0, TABLE_ROWS) : body;
+    if (!used.length) throw new Error('The table has names but no rows of values under them');
+    if (capped) notes.push(`The table has ${total.toLocaleString('en-US')} rows: the first ${TABLE_ROWS.toLocaleString('en-US')} are drawn and kept with the figure.`);
+    const keys = new Set();
+    const keyFor = (base, j) => {
+      let k = String(base).replace(/[.[\]\\'"`]/g, ' ').replace(/\s+/g, ' ').trim().replace(/__err$/, ' err') || `Column ${j + 1}`;
+      if (k === 'series' || k === 'value' || k === 'error' || k === 'panel') k += ' ';
+      let out = k.trim() === k ? k : k.trim() + '_';
+      for (let n = 2; keys.has(out); n++) out = `${k.trim()} ${n}`;
+      keys.add(out);
+      return out;
+    };
+    const columns = [];
+    for (let j = 0; j < width; j++) {
+      const name = header && first[j] ? first[j].replace(/\s+/g, ' ').trim() : `Column ${j + 1}`;
+      const hu = headerUnit(name), dec = decOf(j);
+      const raw = used.map((r) => (r[j] == null ? '' : r[j]));
+      const full = raw.filter((x) => !TABLE_NA.test(x));
+      const nums = raw.map((x) => (TABLE_NA.test(x) ? null : cellNumber(x, dec)));
+      const nNum = nums.filter(Boolean).length, nDate = full.filter((x) => isoDate(x)).length;
+      const type = full.length && nNum >= full.length * 0.8 ? 'number' : full.length && nDate >= full.length * 0.8 ? 'date' : 'text';
+      const c = { key: keyFor(hu.base, j), name, title: name, unit: hu.unit, type, raw, err: null, bad: 0, values: null, decimal: dec };
+      if (type === 'number') {
+        c.values = nums.map((x) => (x ? x.v : null));
+        c.bad = full.length - nNum;
+        if (nums.some((x) => x && x.err !== null)) c.err = nums.map((x) => (x && x.err !== null ? x.err : null));
+        const units = new Set(nums.filter(Boolean).map((x) => x.unit || ''));
+        if (!c.unit && units.size === 1 && !units.has('')) { c.unit = [...units][0]; c.title = `${name} (${c.unit})`; c.cellUnit = true; }
+        if (c.bad) notes.push(`${c.bad} ${c.bad === 1 ? 'cell' : 'cells'} of “${name}” ${c.bad === 1 ? 'is' : 'are'} not ${c.bad === 1 ? 'a number' : 'numbers'} and ${c.bad === 1 ? 'is' : 'are'} left out.`);
+      } else if (type === 'date') c.values = raw.map((x) => (isoDate(x) ? x.trim() : null));
+      else c.values = raw.map((x) => (x === '' ? null : x));
+      c.distinct = new Set(c.values.filter((v) => v !== null)).size;
+      c.filled = c.values.filter((v) => v !== null).length;
+      columns.push(c);
+    }
+    while (columns.length > 1 && !columns[columns.length - 1].filled && /^Column \d+$/.test(columns[columns.length - 1].name)) columns.pop();
+    const decimal = columns.some((c) => c.type === 'number' && c.decimal === ',' && c.raw.some((x) => /\d,\d/.test(x))) ? ',' : '.';
+    const end = capped ? ends[(header ? 1 : 0) + TABLE_ROWS - 1] : text.length;
+    return { text: (capped && end ? text.slice(0, end) : text).replace(/\s+$/, '') + '\n', name: opts.name ? String(opts.name) : '', columns,
+      rows: used.length, total, capped, header, delimiter, decimal, notes };
+  }
+  /** Whether a text reads as a table worth offering as a chart's data: two or more columns and rows, with numbers. */
+  function looksTabular(text) {
+    try {
+      const t = parseTable(String(text || '').slice(0, 200000));
+      return t.columns.length >= 2 && t.rows >= 2 && t.columns.some((c) => c.type === 'number');
+    } catch { return false; }
+  }
+  const tableCol = (tb, k) => (k == null ? null : tb.columns.find((c) => c.key === k) || tb.columns.find((c) => c.name === k)
+    || tb.columns.find((c) => c.name.toLowerCase() === String(k).toLowerCase().trim() || c.key.toLowerCase() === String(k).toLowerCase().trim()) || null);
+  const isErrCol = (c) => c.type === 'number' && ERR_WORD.test(headerUnit(c.name).base.replace(/[_\-.]+/g, ' '));
+  const stem = (name) => headerUnit(name).base.toLowerCase().replace(/[_\-.]+/g, ' ').replace(ERR_WORD, ' ').replace(/\bof\b/g, ' ').replace(/\s+/g, ' ').trim();
+  /** The error column that belongs to a y column: one named after it ("Thrust err", "sd_thrust"), else the only one. */
+  function errorFor(tb, y) {
+    const errs = tb.columns.filter((c) => c !== y && isErrCol(c));
+    if (!errs.length) return null;
+    const want = stem(y.name);
+    return errs.find((c) => stem(c.name) === want) || errs.find((c) => stem(c.name) && want.includes(stem(c.name)))
+      || (errs.length === 1 && (!stem(errs[0].name) || errs.every((c) => !stem(c.name))) ? errs[0] : errs.find((c) => !stem(c.name)) || null);
+  }
+  /** x of each series in order with no value twice: a line; else points. */
+  function sweeps(xs, groups) {
+    const by = new Map();
+    xs.forEach((x, i) => { if (x === null) return; const g = groups ? groups[i] : ''; if (!by.has(g)) by.set(g, []); by.get(g).push(x); });
+    for (const a of by.values()) {
+      let up = true, down = true;
+      for (let i = 1; i < a.length; i++) { if (!(a[i] > a[i - 1])) up = false; if (!(a[i] < a[i - 1])) down = false; }
+      if (!up && !down) return false;
+    }
+    return true;
+  }
+  const TABLE_KINDS = [['line', 'Line'], ['scatter', 'Points'], ['bar', 'Bars'], ['hbar', 'Bars, sideways'], ['stacked', 'Stacked bars'], ['area', 'Area'], ['box', 'Box plot'], ['histogram', 'Histogram']];
+  /** The chart kind that suits a mapping. */
+  function kindFor(tb, m) {
+    const x = tableCol(tb, m.x), s = tableCol(tb, m.series);
+    if (!x) return 'bar';
+    if (!(m.y || []).length) return x.type === 'number' ? 'histogram' : 'bar';
+    if (x.type === 'date') return 'line';
+    if (x.type === 'number') return sweeps(x.values, s ? s.raw : null) && x.filled > 2 ? 'line' : 'scatter';
+    // names that come several times (many values for each): their spread, as a box plot; one bar would hide them
+    if (m.y.length === 1) {
+      const seen = new Set();
+      for (let i = 0; i < x.values.length; i++) {
+        if (x.values[i] === null) continue;
+        const k = x.values[i] + '\u0000' + (s ? s.raw[i] : '');
+        if (seen.has(k)) return 'box';
+        seen.add(k);
+      }
+    }
+    return 'bar';
+  }
+  /** A first mapping, with no AI: the first column of numbers or dates is x (a first column of names, one to a row,
+   *  is x for bars), the other number columns are y (those in the first one's unit), a text column with few values
+   *  that repeat is the series, a column named like an error (err, sd, sigma, ±) is the error. */
+  function guessMap(tb) {
+    const cols = tb.columns.filter((c) => c.filled > 0);
+    const numsAll = cols.filter((c) => c.type === 'number');
+    const errs = new Set(numsAll.filter(isErrCol));
+    // every number column named like an error: they are the values
+    if (errs.size === numsAll.length) errs.clear();
+    const vals = numsAll.filter((c) => !errs.has(c));
+    const texts = cols.filter((c) => c.type === 'text');
+    const m = { kind: 'auto', x: null, y: [], series: null, error: null };
+    const labels = cols[0] && cols[0].type === 'text' && cols[0].distinct === cols[0].filled && vals.length >= 1 ? cols[0] : null;
+    let x = labels || cols.find((c) => (c.type === 'number' && !errs.has(c)) || c.type === 'date') || cols[0] || null;
+    // one number column and a text one: the names are x, the numbers y
+    if (x && x.type === 'number' && vals.length === 1 && texts.length) x = texts[0];
+    if (!x) return m;
+    m.x = x.key;
+    const s = texts.find((c) => c !== x && c.distinct >= 2 && c.distinct <= 12 && c.distinct < c.filled) || null;
+    if (s) m.series = s.key;
+    const ys = vals.filter((c) => c !== x);
+    if (ys.length) {
+      const u = ys[0].unit || '';
+      m.y = (s ? ys.slice(0, 1) : ys.filter((c) => (c.unit || '') === u).slice(0, 8)).map((c) => c.key);
+      const y0 = tableCol(tb, m.y[0]), e = errorFor(tb, y0);
+      if (e) m.error = e.key;
+    }
+    m.kind = kindFor(tb, m);
+    return m;
+  }
+  /** A mapping made whole against a table: columns that are there, a kind that can be drawn. */
+  function saneMap(tb, m0) {
+    const m = m0 && typeof m0 === 'object' ? m0 : {};
+    const key = (k) => { const c = tableCol(tb, k && typeof k === 'object' ? k.field : k); return c ? c.key : null; };
+    const out = { kind: 'auto', x: key(m.x), y: [], series: key(m.series || m.group || m.color), error: key(m.error || m.err) };
+    for (const k of Array.isArray(m.y) ? m.y : m.y == null ? [] : [m.y]) { const c = key(k); if (c && !out.y.includes(c) && tableCol(tb, c).type === 'number') out.y.push(c); }
+    if (!out.x) { const g = guessMap(tb); out.x = g.x; }
+    out.y = out.y.filter((k) => k !== out.x || tb.columns.length === 1);
+    if (out.series === out.x || out.y.includes(out.series)) out.series = null;
+    if (out.error && (out.error === out.x || out.y.includes(out.error) || tableCol(tb, out.error).type !== 'number')) out.error = null;
+    const raw = String(m.kind || m.chart || '').toLowerCase().trim();
+    const k = KINDS[raw] || KINDS[raw.replace(/[ _-]?(chart|plot|graph)$/, '')] || 'auto';
+    out.kind = k === 'grouped' ? 'bar' : TABLE_KINDS.some(([id]) => id === k) ? k : kindFor(tb, out);
+    if (out.kind === 'histogram') { out.y = []; out.error = null; if (tableCol(tb, out.x).type !== 'number') out.kind = 'bar'; }
+    else if (!out.y.length) out.kind = tableCol(tb, out.x).type === 'number' ? 'histogram' : out.kind;
+    return out;
+  }
+  /** The simple chart of a table and a mapping. `keep`: the title, subtitle and caption the figure had. Every number
+   *  is the table's own (read once, by parseTable); rows with no x or no y are left out. */
+  function tableChart(tb, map0, keep = {}) {
+    const m = saneMap(tb, map0);
+    const x = tableCol(tb, m.x), ys = m.y.map((k) => tableCol(tb, k)), s = tableCol(tb, m.series), e = tableCol(tb, m.error);
+    if (!x) throw new Error('Choose the column for x');
+    if (m.kind !== 'histogram' && !ys.length) throw new Error('Choose a column of numbers for y');
+    const spec = {};
+    for (const k of ['title', 'subtitle', 'caption']) if (typeof keep[k] === 'string' && keep[k].trim()) spec[k] = keep[k];
+    spec.kind = m.kind;
+    const label = (c, i) => (c.type === 'number' ? c.raw[i].trim() : c.values[i]);
+    const rows = [];
+    let skipped = 0;
+    if (m.kind === 'histogram') {
+      for (let i = 0; i < tb.rows; i++) { if (x.values[i] === null) { skipped++; continue; } rows.push({ [x.key]: x.values[i] }); }
+      spec.x = { field: x.key, title: x.title };
+    } else if (ys.length === 1) {
+      const y = ys[0], ek = e ? e.key : y.err ? `${y.key} error` : null, ev = e ? e.values : y.err;
+      for (let i = 0; i < tb.rows; i++) {
+        if (x.values[i] === null || y.values[i] === null) { skipped++; continue; }
+        const r = { [x.key]: x.values[i], [y.key]: y.values[i] };
+        if (s) r[s.key] = label(s, i) == null || label(s, i) === '' ? '(none)' : label(s, i);
+        if (ek && ev[i] !== null) r[ek] = ev[i];
+        rows.push(r);
+      }
+      spec.x = { field: x.key, title: x.title };
+      spec.y = { field: y.key, title: y.title };
+      if (s) spec.series = s.type === 'number' ? { field: s.key, title: s.title } : s.key;
+      if (ek) spec.error = ek;
+    } else {
+      // several y columns: one series for each, named as the column is (without the unit they share)
+      const units = new Set(ys.map((c) => c.unit || ''));
+      const unit = units.size === 1 && !units.has('') ? [...units][0] : null;
+      const names = ys.map((c) => (unit && !c.cellUnit ? headerUnit(c.name).base : c.name));
+      const errOf = ys.map((c) => (m.error ? errorFor(tb, c) : null));
+      const errVals = ys.map((c, j) => (errOf[j] ? errOf[j].values : m.error ? c.err : null));
+      for (let i = 0; i < tb.rows; i++) {
+        if (x.values[i] === null) { skipped++; continue; }
+        ys.forEach((y, j) => {
+          if (y.values[i] === null) return;
+          const sv = s ? (label(s, i) == null || label(s, i) === '' ? '(none)' : label(s, i)) : null;
+          const r = { [x.key]: x.values[i], series: s ? `${sv}, ${names[j]}` : names[j], value: y.values[i] };
+          if (errVals[j] && errVals[j][i] !== null) r.error = errVals[j][i];
+          rows.push(r);
+        });
+      }
+      // what the y axis says: the words the names share, with the unit; else the names
+      const words = names.map((n) => n.split(/\s+/));
+      const shared = words[0].filter((w) => words.every((ws) => ws.includes(w)));
+      const joined = names.join(', ');
+      spec.x = { field: x.key, title: x.title };
+      spec.y = { field: 'value', title: unit ? `${shared.join(' ') || 'Value'} (${unit})` : joined.length <= 48 ? joined : 'Value' };
+      spec.series = 'series';
+      if (rows.some((r) => r.error !== undefined)) spec.error = 'error';
+    }
+    if (!rows.length) throw new Error('No row has both an x and a y value in these columns');
+    spec.data = rows;
+    spec.table = { text: tb.text, ...(tb.name ? { name: tb.name } : {}), header: tb.header, map: { kind: m.kind, x: m.x, y: m.y, series: m.series, error: m.error } };
+    return { spec, map: m, skipped, rows: rows.length };
+  }
+  /** A chart drawn from a table as the text of its block: a row of data to a line, the table on one line. */
+  function tableBlock(spec) {
+    const lines = [];
+    for (const [k, v] of Object.entries(spec)) {
+      if (k === 'data' && Array.isArray(v)) lines.push(' "data": [\n' + v.map((r) => '  ' + JSON.stringify(r)).join(',\n') + '\n ]');
+      else lines.push(' ' + JSON.stringify(k) + ': ' + JSON.stringify(v));
+    }
+    return '{\n' + lines.join(',\n') + '\n}';
+  }
+  /** The table kept in a chart ({ table, map }), read again, or null. */
+  function tableOf(spec) {
+    const t = spec && typeof spec === 'object' && !Array.isArray(spec) ? spec.table : null;
+    if (!t || typeof t !== 'object' || typeof t.text !== 'string' || !t.text.trim()) return null;
+    try {
+      const table = parseTable(t.text, { header: typeof t.header === 'boolean' ? t.header : undefined, name: typeof t.name === 'string' ? t.name : '' });
+      return { table, map: saneMap(table, t.map) };
+    } catch { return null; }
+  }
+  /** What the AI is shown of a table: its columns (name, type, unit, how many different values) and a few sample
+   *  rows as they are written. Never the table. */
+  function tableBrief(tb, samples = 3) {
+    const n = Math.min(samples, tb.rows);
+    return {
+      rows: tb.total,
+      columns: tb.columns.map((c) => ({ name: c.key, type: c.type, ...(c.unit ? { unit: c.unit } : {}), distinct: c.distinct })),
+      sample: Array.from({ length: n }, (_, i) => tb.columns.map((c) => String(c.raw[i]).slice(0, 40))),
+    };
+  }
+  /** The block that asks the AI for a mapping, and what is said with it. It holds the brief and no data. */
+  function mappingRequest(tb, ask, again = 0) {
+    const g = guessMap(tb);
+    // `again`: asked once more after an answer that could not be used (the server keeps one answer for one request)
+    const src = JSON.stringify({ kind: g.kind, title: '', x: g.x, y: g.y, series: g.series, error: g.error,
+      ...(ask && String(ask).trim() ? { asked: String(ask).trim().slice(0, 600) } : {}), ...(again ? { attempt: again + 1 } : {}), table: tableBrief(tb) }, null, 1);
+    const error = 'This chart is drawn from a table the app holds: "table" lists its columns (name, type, unit, number of '
+      + 'different values) and a few sample rows; the rows themselves are joined in by the app, so write NO "data" and no '
+      + 'numbers. Choose the mapping' + (ask && String(ask).trim() ? ' for what was asked ("asked")' : '') + ': reply with ONLY a ```chart block holding '
+      + '{"kind": one of ' + TABLE_KINDS.map(([k]) => k).join(', ') + ', "title": a short title that says what is shown, "x": a column name, '
+      + '"y": [one or more number column names], "series": a column name or null, "error": a column name or null}. Use the '
+      + 'column names exactly as listed.';
+    return { src, error };
+  }
+  /** The mapping in the AI's answer (a block's text or an object), checked against the table; null when it names
+   *  no column of it. Numbers in the answer are ignored: the data is the table's. */
+  function mapFromAnswer(tb, answer) {
+    let o = answer;
+    if (typeof answer === 'string') {
+      const m = /```[^\n]*\n([\s\S]*?)\n?```/.exec(answer);
+      try { o = parseJSONRaw((m ? m[1] : answer).trim(), 'chart'); } catch { return null; }
+    }
+    if (!o || typeof o !== 'object' || Array.isArray(o)) return null;
+    const f = (v) => (v && typeof v === 'object' && !Array.isArray(v) ? v.field : v);
+    const ys = (Array.isArray(o.y) ? o.y : o.y == null ? [] : [o.y]).map(f);
+    if (!tableCol(tb, f(o.x)) && !ys.some((k) => tableCol(tb, k))) return null;
+    const map = saneMap(tb, { kind: o.kind || o.chart, x: f(o.x), y: ys, series: f(o.series || o.group || o.color), error: f(o.error) });
+    const title = typeof o.title === 'string' ? o.title.trim().slice(0, 200) : o.title && typeof o.title.text === 'string' ? o.title.text.trim().slice(0, 200) : '';
+    return { map, title };
+  }
+  /** Ask the user's AI for a mapping of this table: { map, title } or { error }. Only the brief is sent (through the
+   *  block repair request, which asks for one corrected block). */
+  async function askMapping(tb, ask, signal, again = 0) {
+    const { src, error } = mappingRequest(tb, ask, again);
+    let d;
+    try {
+      const r = await fetch('/api/blocks/repair', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ lang: 'chart', src, error }), ...(signal ? { signal } : {}) });
+      if (!r.ok) { let why = ''; try { why = (await r.json()).detail || ''; } catch { /* no reason given */ } return { error: why || 'Your AI could not be asked.' }; }
+      d = await r.json();
+    } catch { return { error: 'Your AI could not be reached.' }; }
+    if (d && d.stopped) return { error: 'Stopped.' };
+    const got = d && d.src ? mapFromAnswer(tb, d.src) : null;
+    return got || { error: (d && d.error) || 'Your AI gave no mapping for these columns.' };
+  }
+
   // ---------------------------------------------------------------- saving
   function toCSV(rows) {
     const keys = [...new Set(rows.flatMap((r) => (r && typeof r === 'object' ? Object.keys(r) : [])))];
@@ -3659,7 +4062,15 @@
         B.saveFile(slug(spec, 'chart') + '.png', 'image/png', blob);
       } },
       { label: 'Copy data', async run(src) {
-        const rows = inlineValues(parseJSON(src, 'chart'));
+        const spec = parseJSON(src, 'chart');
+        // a chart drawn from your table: the table as you gave it
+        const kept = tableOf(spec);
+        if (kept) {
+          try { await navigator.clipboard.writeText(kept.table.text); say(`Copied the table (${kept.table.rows} rows)`); }
+          catch { B.saveFile(kept.table.name || 'chart-data.csv', 'text/csv', kept.table.text); }
+          return;
+        }
+        const rows = inlineValues(spec);
         if (!rows || !rows.length) { say('This chart has no data of its own to copy.', 'info'); return; }
         const csv = toCSV(rows);
         try { await navigator.clipboard.writeText(csv); say(`Copied ${rows.length} rows as CSV`); }
@@ -3811,7 +4222,67 @@
 .rb-figcap textarea{display:block;width:100%;box-sizing:border-box;margin:2px 0 0;padding:5px 7px;font:inherit;color:inherit;background:var(--ground,#EEEFEB);border:1px solid var(--rule,#D5D7D1);border-radius:4px;resize:vertical;min-height:2.6em}
 .rb-figcap textarea:focus{outline:2px solid color-mix(in srgb,var(--ink,#15181B) 35%,transparent);outline-offset:1px}
 .md-visual-drawing .rb-figcap{display:none}
+.md-visual .md-visual-tools{position:relative;align-items:center}
+.md-visual .md-visual-tools button{white-space:nowrap}
+.md-visual .md-visual-tools button.rb-figmore-btn[aria-expanded="true"]{background:color-mix(in srgb,var(--ink,#15181B) 9%,transparent);color:var(--ink,#15181B)}
+.rb-figmore{position:absolute;right:0;bottom:calc(100% + 4px);z-index:40;min-width:148px;padding:4px;display:flex;flex-direction:column;background:var(--sheet,#F7F7F4);border:1px solid var(--rule,#D5D7D1);border-radius:8px;box-shadow:0 6px 20px rgba(0,0,0,.16)}
+.rb-figmore.rb-figmore-down{bottom:auto;top:calc(100% + 4px)}
+.rb-figmore[hidden]{display:none}
+.md-visual .md-visual-tools .rb-figmore button{text-align:left;padding:6px 10px!important;color:var(--ink,#15181B)}
+.md-visual .md-visual-tools .rb-figmore button[hidden]{display:none}
 `;
+  // ---- the row of buttons under a figure, on one line: what is used most stays in the row (Style, Edit figure,
+  // Caption, Larger), and the rest (the quick saves, Copy data, Show code) is in a menu at its end, More. All in
+  // words: a drawn icon would be one more svg in the figure's box, where the only svg is the figure.
+  const MENU_ORDER = ['Save SVG', 'Save PNG', 'Save image', 'Copy data', 'Show code', 'Hide code'];
+  function tidyTools(box) {
+    const tools = box.querySelector('.md-visual-tools');
+    if (!tools || tools.querySelector('.rb-figmore')) return;
+    const mine = [...tools.children].filter((b) => b.tagName === 'BUTTON' && !b.matches('.fe-edit, .rb-figcap-btn, .lk-btn, .hx-polish, .hx-swap'));
+    const larger = mine.find((b) => b.textContent.trim() === 'Open larger');
+    const rest = mine.filter((b) => b !== larger).sort((a, b) => MENU_ORDER.indexOf(a.textContent.trim()) - MENU_ORDER.indexOf(b.textContent.trim()));
+    if (!rest.length) return;
+    if (larger) {
+      larger.textContent = 'Larger';
+      larger.setAttribute('aria-label', 'Open larger'); larger.title = 'Open larger';
+      tools.append(larger);
+    }
+    const menu = document.createElement('div');
+    menu.className = 'rb-figmore'; menu.hidden = true; menu.setAttribute('role', 'menu'); menu.setAttribute('aria-label', 'More for this figure');
+    for (const b of rest) { b.setAttribute('role', 'menuitem'); menu.append(b); }
+    const more = document.createElement('button');
+    more.type = 'button'; more.className = 'btn btn-text btn-sm rb-figmore-btn'; more.textContent = 'More';
+    more.setAttribute('aria-haspopup', 'menu'); more.setAttribute('aria-expanded', 'false');
+    more.title = 'More: save it as a file, copy its data, show its code';
+    const outside = (e) => { if (!menu.contains(e.target) && !more.contains(e.target)) close(); };
+    const onKey = (e) => {
+      if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); close(); more.focus(); return; }
+      if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
+      const items = [...menu.querySelectorAll('button')].filter((b) => !b.hidden);
+      if (!items.length) return;
+      e.preventDefault();
+      const i = items.indexOf(document.activeElement);
+      items[(i + (e.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length].focus();
+    };
+    function close() {
+      if (menu.hidden) return;
+      menu.hidden = true; more.setAttribute('aria-expanded', 'false');
+      document.removeEventListener('mousedown', outside, true); tools.removeEventListener('keydown', onKey);
+    }
+    more.addEventListener('click', () => {
+      if (!menu.hidden) { close(); return; }
+      menu.hidden = false; menu.classList.remove('rb-figmore-down'); more.setAttribute('aria-expanded', 'true');
+      // above the row, over the figure; below it when there is no room above (a figure at the top of what is shown)
+      const scroller = box.closest('#chat-log, .panel-body, .modal-body');
+      const top = scroller ? scroller.getBoundingClientRect().top : 0;
+      if (menu.getBoundingClientRect().top < Math.max(4, top)) menu.classList.add('rb-figmore-down');
+      document.addEventListener('mousedown', outside, true); tools.addEventListener('keydown', onKey);
+      const first = [...menu.querySelectorAll('button')].find((b) => !b.hidden);
+      if (first) first.focus({ preventScroll: true });
+    });
+    menu.addEventListener('click', (e) => { if (e.target.closest('button')) close(); });
+    tools.append(more, menu);
+  }
   let capCSS = false;
   const FIG_BOX = FIGURE_LANGS.map((l) => `.md-visual-${l}`).join(', ');
   /** The document a figure stands in: the answer or summary it is part of. */
@@ -3888,6 +4359,7 @@
     txt.addEventListener('click', edit);
     const after = tools.querySelector('.fe-edit');
     tools.insertBefore(btn, after ? after.nextSibling : tools.children[1] || null);
+    tidyTools(box);
     // the box joins the page (and is told which block it came from) just after this: its caption and number then
     Promise.resolve().then(() => {
       cap = captionOf(blockOfBox(box, kind).lang, blockOfBox(box, kind).src);
@@ -3899,6 +4371,7 @@
 
   window.RBFigures = { captionOf, withCaption, captionLine, attachCaption, numberFigures, FIGURE_LANGS, isPanels, paperChartSvg, paperDiagram, checkChart, checkDiagram, checkSimple, expandSimple, isSimple, fixVegaLite, diagramText, vegaView, parseJSON, slug, catOrder, safeArith, vlFor,
     timelineSvg, styledTimeline, texLite, fromMermaid, toCSV, cleanRows, theme, paper, chartConfig, roomWidth, printWidth, pngOfSvg,
+    parseTable, looksTabular, guessMap, saneMap, tableChart, tableBlock, tableOf, tableErrorFor: (tb, y) => { const c = tableCol(tb, y), e = c ? errorFor(tb, c) : null; return e ? e.key : null; }, tableBrief, mappingRequest, mapFromAnswer, askMapping, TABLE_KINDS, TABLE_ROWS,
     figureCheck, figureChecks: FIG_CHECKS, isPlaceholder, checkChip, palette: () => JSON.parse(JSON.stringify(PAL)), seriesDashes,
     VENUES, VENUE_IDS, COL_NAMES, OTHER_WIDTHS, venueTarget, venuePresets, presetTarget, figTarget, targetNow, paperChart, edgeCrossings };
 })();

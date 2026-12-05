@@ -149,6 +149,9 @@ def _render(page, cases, theme):
 
 def _save_svg(page, box):
     """The SVG the figure's own button saves (Save SVG, or Save image for Mermaid and SVG figures)."""
+    more = box.locator(".rb-figmore-btn")  # the quick saves are in the row's More menu
+    if more.count() and not box.locator(".rb-figmore").is_visible():
+        more.first.click()
     for label in ("Save SVG", "Save image"):
         btn = box.locator(".md-visual-tools button", has_text=label)
         if btn.count() and btn.first.is_visible():

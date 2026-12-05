@@ -45,6 +45,16 @@ document.addEventListener('securitypolicyviolation', (e) => {
 """
 
 
+
+def _tool(box, name):
+    """A button of the figure's row that lives in its More menu (the quick saves, Copy data, Show code): the menu is
+    opened first."""
+    btn = box.get_by_role("menuitem", name=name)
+    if not btn.is_visible():
+        box.locator(".rb-figmore-btn").click()
+    return btn
+
+
 def fence(lang: str, obj) -> str:
     return f"```{lang}\n{json.dumps(obj, indent=1)}\n```"
 
@@ -150,23 +160,23 @@ def test_chart_and_diagram_draw_and_save(page_in, srv):
     assert xs[0][0] < xs[1][0] or xs[0][1] < xs[1][1]
     # Save SVG / Save PNG: real downloads, through the server
     with p.expect_download() as dl:
-        chart.get_by_role("button", name="Save SVG").click()
+        _tool(chart, "Save SVG").click()
     d = dl.value
     assert d.suggested_filename == "Thrust-vs-power.svg"
     svg = open(d.path(), "rb").read()
     assert svg.lstrip().startswith(b"<svg") and b"Thrust (mN)" in svg
     with p.expect_download() as dl:
-        chart.get_by_role("button", name="Save PNG").click()
+        _tool(chart, "Save PNG").click()
     png = open(dl.value.path(), "rb").read()
     assert png[:8] == b"\x89PNG\r\n\x1a\n"
     w = int.from_bytes(png[16:20], "big")
     assert w >= 1000  # 3x the chart's width, for papers and slides
     with p.expect_download() as dl:
-        diagram.get_by_role("button", name="Save PNG").click()
+        _tool(diagram, "Save PNG").click()
     dpng = open(dl.value.path(), "rb").read()
     assert dpng[:8] == b"\x89PNG\r\n\x1a\n" and dl.value.suggested_filename == "Fit-loop.png"
     with p.expect_download() as dl:
-        diagram.get_by_role("button", name="Save SVG").click()
+        _tool(diagram, "Save SVG").click()
     assert b"Residuals small?" in open(dl.value.path(), "rb").read()
 
 
@@ -235,7 +245,7 @@ def test_viewer_ask_draws_chart_and_diagram(page_in, srv):
     expect(answer.locator(".md-visual-diagram .md-visual-fig svg")).to_have_count(1)
     expect(answer.locator(".md-visual-err")).to_have_count(0)
     with p.expect_download() as dl:
-        answer.locator(".md-visual-diagram").get_by_role("button", name="Save SVG").click()
+        _tool(answer.locator(".md-visual-diagram"), "Save SVG").click()
     assert b"Residuals small?" in open(dl.value.path(), "rb").read()
 
 
@@ -370,7 +380,7 @@ def test_a_chart_whose_axis_doesnt_start_at_zero_stays_a_chart(page_in, srv):
     text = chart.inner_text()
     assert "2013" in text and "2,013" not in text and "2,005" not in text
     with p.expect_download() as dl:
-        chart.get_by_role("button", name="Save PNG").click()
+        _tool(chart, "Save PNG").click()
     png = open(dl.value.path(), "rb").read()
     assert png[:8] == b"\x89PNG\r\n\x1a\n"
     assert int.from_bytes(png[20:24], "big") < 2500  # a chart's height at 3x, not a 39,000 px strip
