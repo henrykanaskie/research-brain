@@ -187,7 +187,8 @@ def test_a_proposed_finding_waits_in_memory_for_keep_or_discard(ctx, server):
     mem.propose("The 811 to 826 nm ratio is the most temperature sensitive of the krypton lines.", [paper])
 
     page = _page(ctx, server)
-    expect(page.locator("#btn-memory")).to_have_text("Memory (2)")
+    expect(page.locator("#btn-memory")).to_have_attribute("data-n", "2")  # a count on the icon, which stays
+    expect(page.locator("#btn-memory svg")).to_have_count(1)
     page.evaluate("window.__rbMemory.open()")
     sec = page.locator(".mm-waiting")
     expect(sec).to_be_visible()
@@ -210,5 +211,5 @@ def test_a_proposed_finding_waits_in_memory_for_keep_or_discard(ctx, server):
     expect(page.locator(".mm-waiting")).to_have_count(0)
     assert _call(base, "GET", "/api/memory/pending")[1]["pending"] == []
     assert len(_call(base, "GET", "/api/memory")[1]["findings"]) == 1
-    expect(page.locator("#btn-memory")).to_have_text("Memory")
+    expect(page.locator("#btn-memory")).not_to_have_attribute("data-n", __import__("re").compile(".*"))
     assert not page.errors, page.errors

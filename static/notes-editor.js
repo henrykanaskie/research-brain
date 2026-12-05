@@ -243,19 +243,23 @@
   }
 
   // ---------------------------------------------------------------- toolbar
+  // list, quote and nesting tools are drawn (one 16 px set, 1.5 stroke in a 20 box), not font glyphs: the glyphs
+  // came from whatever font had them, at different sizes and heights
+  const ico = (d) => `<svg width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
+  const dots = '<circle cx="4" cy="5.5" r="1.1" fill="currentColor" stroke="none"/><circle cx="4" cy="10" r="1.1" fill="currentColor" stroke="none"/><circle cx="4" cy="14.5" r="1.1" fill="currentColor" stroke="none"/>';
   const TOOLS = [
     { id: 'h', label: 'H', title: 'Heading (again for a smaller one, a third time for plain text)', run: (ta) => lineKind(ta, 'h') },
     { id: 'b', label: 'B', title: 'Bold (⌘B)', run: (ta) => wrap(ta, '**') },
     { id: 'i', label: 'I', title: 'Italic (⌘I)', run: (ta) => wrap(ta, '*') },
     { id: 'mark', label: 'Highlight', title: 'Highlight (⇧⌘H)', run: (ta) => wrap(ta, '==') },
     { sep: true },
-    { id: 'ul', label: '•', title: 'Bulleted list. Tab nests an item, Shift+Tab un-nests it', run: (ta) => lineKind(ta, 'ul') },
-    { id: 'ol', label: '1.', title: 'Numbered list', run: (ta) => lineKind(ta, 'ol') },
-    { id: 'task', label: '☐', title: 'Checklist (⇧⌘X ticks the box on this line)', run: (ta) => lineKind(ta, 'task') },
-    { id: 'quote', label: '❝', title: 'Quote', run: (ta) => lineKind(ta, 'quote') },
+    { id: 'ul', label: '•', icon: ico(dots + '<path d="M8 5.5h8.5M8 10h8.5M8 14.5h8.5"/>'), title: 'Bulleted list. Tab nests an item, Shift+Tab un-nests it', run: (ta) => lineKind(ta, 'ul') },
+    { id: 'ol', label: '1.', icon: ico('<path d="M9 5.7h7.5M9 13.5h7.5"/><path d="M3 4.4 4.6 3.3v4.6M2.8 11.6c.4-1.2 2.8-1.2 2.8.3 0 1.2-2.8 2.1-2.8 3.6h3"/>'), title: 'Numbered list', run: (ta) => lineKind(ta, 'ol') },
+    { id: 'task', label: '☐', icon: ico('<rect x="3.5" y="3.5" width="13" height="13" rx="2"/><path d="M7 10.2l2.2 2.2L13.2 8"/>'), title: 'Checklist (⇧⌘X ticks the box on this line)', run: (ta) => lineKind(ta, 'task') },
+    { id: 'quote', label: '❝', icon: ico('<path d="M4 4.5v11"/><path d="M8 6.5h8.5M8 10h8.5M8 13.5h5"/>'), title: 'Quote', run: (ta) => lineKind(ta, 'quote') },
     { sep: true },
-    { id: 'out', label: '⇤', title: 'Un-nest (Shift+Tab)', run: (ta) => apply(ta, outdentText(ta.value, ta.selectionStart, ta.selectionEnd)) },
-    { id: 'in', label: '⇥', title: 'Nest (Tab)', run: (ta) => apply(ta, indentText(ta.value, ta.selectionStart, ta.selectionEnd)) },
+    { id: 'out', label: '⇤', icon: ico('<path d="M3.5 4.5h13M10 8.5h6.5M10 11.5h6.5M3.5 15.5h13M6.5 7.7 4 10l2.5 2.3"/>'), title: 'Un-nest (Shift+Tab)', run: (ta) => apply(ta, outdentText(ta.value, ta.selectionStart, ta.selectionEnd)) },
+    { id: 'in', label: '⇥', icon: ico('<path d="M3.5 4.5h13M10 8.5h6.5M10 11.5h6.5M3.5 15.5h13M4 7.7 6.5 10 4 12.3"/>'), title: 'Nest (Tab)', run: (ta) => apply(ta, indentText(ta.value, ta.selectionStart, ta.selectionEnd)) },
     { sep: true, needs: 'image' },
     { id: 'img', label: 'Image', title: 'Add a figure or image (or paste one, or drop it here)', needs: 'image', run: (ta, ctl) => ctl.pickImage() },
   ];
@@ -271,7 +275,7 @@
       const b = document.createElement('button');
       b.type = 'button';
       b.className = 'ne-btn ne-' + t.id;
-      b.textContent = t.label;
+      if (t.icon) b.innerHTML = t.icon; else b.textContent = t.label;
       b.title = isMac ? t.title : t.title.replace(/⇧⌘/g, 'Ctrl+Shift+').replace(/⌘/g, 'Ctrl+');
       b.setAttribute('aria-label', t.title.replace(/\s*\(.*$/, ''));
       b.dataset.tool = t.id;

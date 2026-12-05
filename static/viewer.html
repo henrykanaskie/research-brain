@@ -100,7 +100,8 @@ body.side-hidden #title{opacity:1}
 .btn.ghost{border-color:var(--rule)}
 .btn.on{background:var(--tint)}
 .btn:disabled{opacity:.45;cursor:default}
-.btn.sym{padding:0;width:32px;font-size:16px;font-weight:400;color:var(--ink-2)}
+.btn.sym{padding:0;width:32px;font-size:16px;font-weight:400;color:var(--ink-2);display:inline-flex;align-items:center;justify-content:center}
+.btn.sym svg{display:block;flex:none}
 .btn.sym:hover{color:var(--ink)}
 #zoomVal{width:44px;text-align:center;color:var(--ink-2)}
 #pageIn{width:36px;height:32px;background:transparent;border:1px solid transparent;color:var(--ink);border-radius:3px;
@@ -410,17 +411,17 @@ a.cite{color:var(--machine)}
   <a class="back" id="backLink" href="/" title="Back to the graph">Back to graph</a>
   <div id="title">Loading</div>
   <div class="ctl">
-    <button class="btn sym" id="zOut" title="Zoom out (−)" aria-label="Zoom out">−</button>
+    <button class="btn sym" id="zOut" title="Zoom out (−)" aria-label="Zoom out"><svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 10h10"/></svg></button>
     <span id="zoomVal" class="num">100%</span>
-    <button class="btn sym" id="zIn" title="Zoom in (+)" aria-label="Zoom in">+</button>
+    <button class="btn sym" id="zIn" title="Zoom in (+)" aria-label="Zoom in"><svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 5v10M5 10h10"/></svg></button>
     <button class="btn" id="zFit" title="Fit width (0)">Fit width</button>
   </div>
   <span class="divider hide-sm"></span>
   <div class="ctl">
-    <button class="btn sym" id="pPrevBtn" title="Previous page (k)" aria-label="Previous page">‹</button>
+    <button class="btn sym" id="pPrevBtn" title="Previous page (k)" aria-label="Previous page"><svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5.5 7.5 10l4.5 4.5"/></svg></button>
     <input id="pageIn" value="1" aria-label="Page number">
     <span id="pageTot" class="num">of –</span>
-    <button class="btn sym" id="pNextBtn" title="Next page (j)" aria-label="Next page">›</button>
+    <button class="btn sym" id="pNextBtn" title="Next page (j)" aria-label="Next page"><svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 5.5 12.5 10 8 14.5"/></svg></button>
   </div>
   <span class="divider"></span>
   <a class="btn hide-sm" id="dlAnnot" download title="Download a copy of this PDF with your highlights and notes in it as real PDF annotations. Your library copy is unchanged.">Download with highlights</a>

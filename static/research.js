@@ -65,7 +65,7 @@
   seg.append(bQuick, bRes, bNov, bDeep);
   // the faster model: a small toggle in the question box's bar (static/chatui.js puts it there), for Research only
   const fast = h('button', { type: 'button', class: 'btn btn-icon rs-fast', id: 'btn-chat-fast' });
-  fast.innerHTML = '<svg width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11 2.5 4.5 11.2h5l-1 6.3 6.5-8.7h-5z"/></svg><span class="rs-fast-lbl">Fast</span>';
+  fast.innerHTML = '<svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11 2.5 4.5 11.2h5l-1 6.3 6.5-8.7h-5z"/></svg><span class="rs-fast-lbl">Fast</span>';
   fast.addEventListener('mousedown', (e) => e.preventDefault());  // keep the question focused
   fast.addEventListener('click', () => { R.fast = !R.fast; LS.set('researchFast', R.fast); paintFast(); });
   function paintFast() {

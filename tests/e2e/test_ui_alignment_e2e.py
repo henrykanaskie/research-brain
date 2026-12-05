@@ -1,0 +1,333 @@
+"""Toolbars and button rows line up, in Chromium and WebKit (the Mac window is WebKit), light and dark.
+
+For every row in ROWS, with the screen in the state the row names:
+  - every visible button's vertical centre agrees within 1 px, so nothing has wrapped to another line;
+  - nothing in the row reaches outside it, and no button's content is wider than the button (a word written into
+    an icon button, as "Memory" was in 2.8.9);
+  - an icon is drawn (an svg), not a font glyph standing in for one, and an icon button is never left empty;
+  - every icon sits inside its button and at the button's vertical centre;
+  - the icon-only buttons of a row share one icon size and one stroke weight on screen;
+  - no icon-only button is smaller than 24 x 24 px.
+
+To add a row: one line in ROWS (state, name, the row's selector). A new state is a function in STATES that
+brings the page to it. RB_E2E_APP_ROOT=<a checkout> runs the same checks against another copy of the app (an
+older release), and RB_E2E_SHOTS=<dir> saves a picture of each row.
+
+Run:  python -m pytest -q tests/e2e/test_ui_alignment_e2e.py
+"""
+from __future__ import annotations
+
+import json
+import os
+import urllib.request
+from pathlib import Path
+
+import pytest
+
+pytest.importorskip("playwright.sync_api")
+from playwright.sync_api import expect  # noqa: E402
+
+from rb_testserver import run_server  # noqa: E402
+
+SHOTS = os.environ.get("RB_E2E_SHOTS")
+APP_ROOT = os.environ.get("RB_E2E_APP_ROOT")  # another checkout of the app to check instead of this one
+NOTE = "Alignment note"
+
+# (state, name, selector of the row[, selector of buttons to leave out]). Every visible button (and a.btn) inside
+# the row is one of its items, except those in a menu the row opens.
+ROWS = [
+    # the Settings gear is the app's own mark (a toothed ring with the red core), not one of the line icons
+    ("main", "top bar", "#topbar .tb-group:has(#btn-chat)", ".tb-settings"),
+    ("main", "graph tools", "#stage .graph-tools"),
+    ("chat", "chat header", "#chat .ch-tools"),
+    ("chat", "composer bar", "#chat-form .cmp-bar"),
+    ("chat-research", "composer bar, Research", "#chat-form .cmp-bar"),
+    ("chat-narrow", "chat header, narrow chat", "#chat .ch-tools"),
+    ("chat-narrow", "composer bar, narrow chat", "#chat-form .cmp-bar"),
+    ("chat-waiting", "chat header, findings waiting", "#chat .ch-tools"),
+    ("phone", "chat header, narrow window", "#chat .ch-tools"),
+    ("phone", "composer bar, narrow window", "#chat-form .cmp-bar"),
+    ("answer", "code block head", "#chat-log .msg.assistant .code-head"),
+    # the small caret is the second half of Copy (a split button), not an icon of its own
+    ("answer", "answer actions", "#chat-log .msg.assistant .machine-head", ".rb-copy-more"),
+    ("note", "panel head", "#panel .panel-head"),
+    ("note", "note formatting bar", "#panel .ne-bar"),
+    ("note", "notes edit or preview", "#panel .sec-head .seg"),
+    ("settings", "settings tabs", ".ls-tabs"),
+    ("viewer", "viewer zoom", "#bar .ctl:has(#zIn)"),
+    ("viewer", "viewer pages", "#bar .ctl:has(#pNextBtn)"),
+]
+
+MEASURE = r"""([sel, skip]) => {
+  const row = document.querySelector(sel);
+  if (!row) return { missing: true };
+  const vis = (e) => e.getClientRects().length && getComputedStyle(e).visibility !== 'hidden';
+  const inMenu = (e) => { const m = e.closest('[hidden], .cmp-pop, .menu, [role="menu"], [role="listbox"]'); return m && row.contains(m) && m !== row; };
+  const rr = row.getBoundingClientRect();
+  const out = [];
+  const items = [...row.querySelectorAll('button, a.btn')].filter((b) => vis(b) && !inMenu(b) && !(skip && b.matches(skip))).map((b) => {
+    const r = b.getBoundingClientRect(), cs = getComputedStyle(b);
+    const svg = [...b.querySelectorAll('svg')].find((s) => vis(s) && !s.matches('.cmp-chev, .chev'));
+    const text = parseFloat(cs.fontSize) > 0 ? (b.innerText || '').trim() : '';
+    const it = { name: b.id || b.getAttribute('aria-label') || b.className || text, text, w: r.width, h: r.height,
+      cy: r.top + r.height / 2, left: r.left, right: r.right, top: r.top, bottom: r.bottom,
+      cut: b.scrollWidth > b.clientWidth + 1, icon: null };
+    if (svg) {
+      const s = svg.getBoundingClientRect(), vb = svg.viewBox && svg.viewBox.baseVal;
+      const mark = svg.querySelector('path, rect, circle, line, polyline') || svg;
+      const sw = parseFloat(getComputedStyle(mark).strokeWidth) || 0;
+      it.icon = { w: s.width, h: s.height, cy: s.top + s.height / 2, left: s.left, right: s.right, top: s.top, bottom: s.bottom,
+        stroke: vb && vb.width ? sw * s.width / vb.width : sw };
+    }
+    return it;
+  });
+  return { row: { left: rr.left, right: rr.right, top: rr.top, bottom: rr.bottom }, items };
+}"""
+
+
+def problems(m: dict) -> list[str]:
+    """What is wrong with one measured row (an empty list: nothing)."""
+    if m.get("missing"):
+        return ["the row is not on the page"]
+    items, row, out = m["items"], m["row"], []
+    if len(items) < 2:
+        return [f"fewer than two buttons in the row ({[i['name'] for i in items]})"]
+    cys = [i["cy"] for i in items]
+    mid = sorted(cys)[len(cys) // 2]
+    for i in items:
+        n = i["name"]
+        if abs(i["cy"] - mid) > 1:
+            out.append(f"{n}: centre {i['cy']:.1f} is off the row's {mid:.1f} (wrapped or misaligned)")
+        if i["left"] < row["left"] - 1 or i["right"] > row["right"] + 1 or i["top"] < row["top"] - 1 or i["bottom"] > row["bottom"] + 1:
+            out.append(f"{n}: reaches outside its row")
+        if i["cut"]:
+            out.append(f"{n}: its content is wider than the button ({i['text']!r})")
+        ic = i["icon"]
+        if ic:
+            if abs(ic["cy"] - i["cy"]) > 1:
+                out.append(f"{n}: icon centre {ic['cy']:.1f} is off the button's {i['cy']:.1f}")
+            if ic["left"] < i["left"] - 0.5 or ic["right"] > i["right"] + 0.5 or ic["top"] < i["top"] - 0.5 or ic["bottom"] > i["bottom"] + 0.5:
+                out.append(f"{n}: icon is clipped by its button")
+        elif not i["text"]:
+            out.append(f"{n}: an icon button with no drawn icon")
+        elif len(i["text"]) <= 2 and not any(c.isalnum() for c in i["text"]):
+            out.append(f"{n}: a font glyph ({i['text']!r}) where the row's icons are drawn")
+        if ic and not i["text"] and (i["w"] < 24 or i["h"] < 24):
+            out.append(f"{n}: {i['w']:.0f} x {i['h']:.0f} px is too small to hit")
+    # a later item never starts before the one before it ends
+    line = sorted(items, key=lambda i: i["left"])
+    for a, b in zip(line, line[1:]):
+        if a["right"] > b["left"] + 0.5:
+            out.append(f"{a['name']} overlaps {b['name']}")
+    only = [i for i in items if i["icon"] and not i["text"]]
+    if len(only) > 1:
+        sizes = {(round(i["icon"]["w"]), round(i["icon"]["h"])) for i in only}
+        if len(sizes) > 1:
+            out.append("icon sizes differ: " + ", ".join(f"{i['name']} {i['icon']['w']:.0f}x{i['icon']['h']:.0f}" for i in only))
+        strokes = [i["icon"]["stroke"] for i in only if i["icon"]["stroke"]]
+        if strokes and max(strokes) - min(strokes) > 0.12:
+            out.append("stroke weights differ: " + ", ".join(f"{i['name']} {i['icon']['stroke']:.2f}" for i in only))
+    return out
+
+
+# ---------------------------------------------------------------- the server, the browsers, the themes
+def _call(base, method, path, body=None):
+    req = urllib.request.Request(base + path, method=method, data=json.dumps(body).encode() if body is not None else None,
+                                 headers={"Content-Type": "application/json"})
+    with urllib.request.urlopen(req, timeout=30) as r:
+        return json.load(r)
+
+
+@pytest.fixture(scope="module")
+def server(tmp_path_factory):
+    vault = tmp_path_factory.mktemp("vault")
+    with run_server(vault, cwd=APP_ROOT or None, log_path=vault.parent / "server.log") as srv:
+        note = _call(srv.base, "POST", "/api/notes", {"type": "note", "title": NOTE, "body": "First line.\n\n- one\n- two"})
+        paper = None
+        try:
+            from test_passages_citations import make_long_pdf
+            b = "rbalign"
+            body = (f"--{b}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"p.pdf\"\r\n"
+                    "Content-Type: application/pdf\r\n\r\n").encode() + make_long_pdf() + f"\r\n--{b}--\r\n".encode()
+            req = urllib.request.Request(srv.base + "/api/import/pdf", method="POST", data=body,
+                                         headers={"Content-Type": f"multipart/form-data; boundary={b}"})
+            with urllib.request.urlopen(req, timeout=60) as r:
+                paper = json.load(r)["id"]
+        except ImportError:  # no reportlab: the viewer's rows are skipped
+            pass
+        yield {"base": srv.base, "vault": vault, "note": note["id"], "paper": paper}
+
+
+@pytest.fixture(scope="module", params=["chromium", "webkit"])
+def browser(request):
+    from playwright.sync_api import sync_playwright
+    with sync_playwright() as pw:
+        try:
+            b = getattr(pw, request.param).launch()
+        except Exception as e:  # noqa: BLE001
+            pytest.skip(f"no {request.param} for Playwright: {str(e).splitlines()[0]}")
+        b.engine = request.param
+        yield b
+        b.close()
+
+
+def _page(browser, server, theme, width=1400, path="/", before=None):
+    c = browser.new_context(viewport={"width": width, "height": 900}, color_scheme=theme, bypass_csp=True)
+    c.set_default_timeout(20_000)
+    c.route("**/*", lambda r: r.continue_() if r.request.url.startswith((server["base"], "data:", "blob:")) else r.abort())
+    page = c.new_page()
+    if before:
+        before(page)
+    page.goto(server["base"] + path)
+    return page
+
+
+def _app(browser, server, theme, width=1400, before=None):
+    page = _page(browser, server, theme, width, before=before)
+    page.wait_for_function("window.__rb && window.__rb.S && window.__rbMake && window.__rbResearch")
+    return page
+
+
+def _chat(page, width=None):
+    page.evaluate("document.querySelector('#btn-chat').click()")
+    expect(page.locator("#btn-chat-mode")).to_be_visible()
+    if width:
+        page.evaluate(f"document.querySelector('#chat').style.width = '{width}px'")
+    # the bar is fitted for its width (static/chatui.js records it)
+    page.wait_for_function("(() => { const b = document.querySelector('#chat-form .cmp-bar');"
+                           " return b && b.dataset.fitW === String(b.clientWidth); })()", timeout=10_000)
+    return page
+
+
+def s_main(browser, server, theme):
+    return _app(browser, server, theme)
+
+
+def s_chat(browser, server, theme):
+    return _chat(_app(browser, server, theme))
+
+
+def s_chat_research(browser, server, theme):
+    page = _chat(_app(browser, server, theme))
+    page.evaluate("window.__rbResearch.setMode('research')")
+    expect(page.locator("#btn-chat-fast")).to_be_visible()
+    page.wait_for_timeout(300)  # the bar fits itself again for Research's faster-model button
+    return page
+
+
+def s_chat_narrow(browser, server, theme):
+    return _chat(_app(browser, server, theme), width=340)
+
+
+def s_chat_waiting(browser, server, theme):
+    """Two findings wait for approval: the Memory button shows it without losing its icon."""
+    waiting = [{"id": f"w{i}", "date": "2026-01-01", "text": "A finding.", "sources": []} for i in range(2)]
+    page = _app(browser, server, theme,
+                before=lambda p: p.route("**/api/memory/pending", lambda r: r.fulfill(json={"pending": waiting})))
+    _chat(page)
+    page.wait_for_function("document.querySelector('#btn-memory').title.includes('2 findings')")
+    return page
+
+
+def s_phone(browser, server, theme):
+    return _chat(_app(browser, server, theme, width=720))
+
+
+def s_answer(browser, server, theme):
+    page = _chat(_app(browser, server, theme), width=560)
+    page.evaluate("""() => { const rb = window.__rb;
+      rb.S.chat = [{ role: 'user', content: 'Code please' },
+                   { role: 'assistant', content: 'Some code:\\n\\n```python\\nprint(1)\\n```\\n\\nDone.', sources: [], passages: [] }];
+      rb.renderChat(); }""")
+    expect(page.locator("#chat-log .msg.assistant .code-head")).to_be_visible()
+    page.wait_for_timeout(600)  # Run and the answer's actions are added after the answer is drawn
+    return page
+
+
+def s_note(browser, server, theme):
+    page = _app(browser, server, theme)
+    page.evaluate("(id) => window.__rb.openNote(id)", server["note"])
+    page.locator("#panel .sec-head .seg button", has_text="Edit").first.click()
+    expect(page.locator("#panel .ne-bar")).to_be_visible()
+    page.locator("#panel .ne-bar").scroll_into_view_if_needed()
+    return page
+
+
+def s_settings(browser, server, theme):
+    page = _app(browser, server, theme)
+    page.evaluate("window.__rbSettings.open()")
+    expect(page.locator(".ls-tabs")).to_be_visible()
+    return page
+
+
+def s_viewer(browser, server, theme):
+    if not server["paper"]:
+        pytest.skip("reportlab is not installed: no PDF to open in the viewer")
+    page = _page(browser, server, theme, path=f"/viewer/{server['paper']}")
+    expect(page.locator("#pageTot")).not_to_have_text("of –")
+    return page
+
+
+STATES = {"main": s_main, "chat": s_chat, "chat-research": s_chat_research, "chat-narrow": s_chat_narrow,
+          "chat-waiting": s_chat_waiting, "phone": s_phone, "answer": s_answer, "note": s_note,
+          "settings": s_settings, "viewer": s_viewer}
+
+
+@pytest.mark.parametrize("theme", ["light", "dark"])
+@pytest.mark.parametrize("state", list(STATES))
+def test_rows_line_up(browser, server, state, theme):
+    page = STATES[state](browser, server, theme)
+    try:
+        wrong = {}
+        for st, name, sel, *skip in ROWS:
+            if st != state:
+                continue
+            page.wait_for_timeout(200)  # hover and focus fades are over
+            m = page.evaluate(MEASURE, [sel, skip[0] if skip else None])
+            if SHOTS and not m.get("missing"):
+                Path(SHOTS).mkdir(parents=True, exist_ok=True)
+                page.locator(sel).first.screenshot(path=f"{SHOTS}/{browser.engine}-{theme}-{state}-{name.replace(' ', '-').replace(',', '')}.png")
+            bad = problems(m)
+            if bad:
+                wrong[name] = bad
+        assert not wrong, f"{browser.engine}, {theme}: " + json.dumps(wrong, indent=1, ensure_ascii=False)
+    finally:
+        page.context.close()
+
+
+def test_the_memory_button_keeps_its_icon_and_counts_what_waits(browser, server):
+    page = s_chat_waiting(browser, server, "light")
+    try:
+        b = page.locator("#btn-memory")
+        expect(b).to_have_attribute("data-n", "2")
+        expect(b.locator("svg")).to_have_count(1)
+        assert b.inner_text().strip() == ""
+        assert "2" in (b.get_attribute("aria-label") or "")
+        box = b.bounding_box()
+        assert round(box["width"]) == 32 and round(box["height"]) == 32, box
+        assert page.evaluate("getComputedStyle(document.querySelector('#btn-memory'), '::after').content") == '"2"'
+    finally:
+        page.context.close()
+
+
+def test_the_check_itself_catches_each_kind_of_fault():
+    """problems() on made-up rows: a clean row passes, and each fault is named."""
+    def item(name, x, **kw):
+        i = {"name": name, "text": "", "w": 32, "h": 32, "cy": 100, "left": x, "right": x + 32, "top": 84, "bottom": 116, "cut": False,
+             "icon": {"w": 18, "h": 18, "cy": 100, "left": x + 7, "right": x + 25, "top": 91, "bottom": 109, "stroke": 1.35}}
+        i.update(kw)
+        return i
+    row = {"left": 0, "right": 200, "top": 80, "bottom": 120}
+    assert problems({"row": row, "items": [item("a", 0), item("b", 40)]}) == []
+    def bad(**kw):
+        return " ".join(problems({"row": row, "items": [item("a", 0), item("b", 40, **kw)]}))
+    assert "off the row" in bad(cy=140, top=124, bottom=156) and "outside its row" in bad(cy=140, top=124, bottom=156)
+    assert "wider than the button" in bad(cut=True, text="Memory")
+    assert "no drawn icon" in bad(icon=None)
+    assert "font glyph" in bad(icon=None, text="☐")
+    assert "icon sizes differ" in bad(icon={"w": 15, "h": 15, "cy": 100, "left": 48, "right": 63, "top": 92, "bottom": 108, "stroke": 1.35})
+    assert "stroke weights differ" in bad(icon={"w": 18, "h": 18, "cy": 100, "left": 47, "right": 65, "top": 91, "bottom": 109, "stroke": 1.1})
+    assert "icon centre" in bad(icon={"w": 18, "h": 18, "cy": 97, "left": 47, "right": 65, "top": 88, "bottom": 106, "stroke": 1.35})
+    assert "clipped" in bad(icon={"w": 40, "h": 18, "cy": 100, "left": 36, "right": 76, "top": 91, "bottom": 109, "stroke": 1.35})
+    assert "too small" in bad(w=18, h=18)
+    assert "overlaps" in bad(left=20, right=52)

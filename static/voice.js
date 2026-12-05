@@ -685,7 +685,7 @@
     form.insertBefore(setup, bar.nextSibling);
     const row = $('.chat-row', form), send = $('#btn-chat-send');
     const vbtn = h('button', { id: 'btn-chat-voice', type: 'button', class: 'btn btn-icon chat-voice', title: 'Voice mode (beta, in development): talk, and hear the answer', 'aria-label': 'Voice mode (beta)' },
-      h('span', { html: '<svg width="18" height="16" viewBox="0 0 18 16" aria-hidden="true"><path d="M2 6.5v3M5 4v8M8 1.5v13M11 4v8M14 6v4M16.5 7.2v1.6" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" fill="none"/></svg>' }));
+      h('span', { html: '<svg width="18" height="18" viewBox="0 0 20 20" aria-hidden="true"><path d="M4 8.5v3M7 6v8M10 3.5v13M13 6v8M16 8.5v3" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" fill="none"/></svg>' }));
     vbtn.addEventListener('click', async () => { if (active) return stopVoice(); if (dictate.on) await dictate.stop(); startVoice(); });
     if (row && send) row.insertBefore(vbtn, send);
     const ta = $('#chat-input');

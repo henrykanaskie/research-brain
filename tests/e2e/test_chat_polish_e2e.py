@@ -50,7 +50,7 @@ def test_symbols_is_an_icon_with_its_name(ctx, server):
     expect(sym).to_be_visible()
     box = sym.bounding_box()
     assert box["width"] >= 28 and abs(box["width"] - box["height"]) < 4  # a square icon, not a squeezed word
-    assert page.evaluate("getComputedStyle(document.querySelector('.cmp-sym'), '::before').content").strip('"') == "Σ"
+    assert sym.locator("svg").count() == 1  # the sigma is drawn in the row's icon set, not a font glyph
 
 
 def test_the_palette_search_row_keeps_its_height(ctx, server):

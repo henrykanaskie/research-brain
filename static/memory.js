@@ -91,8 +91,13 @@
   let waiting = [];
   function badge() {
     const b = $('#btn-memory');
-    if (b) b.textContent = waiting.length ? `Memory (${waiting.length})` : 'Memory';
-    if (b) b.title = waiting.length ? `${waiting.length} finding${waiting.length === 1 ? '' : 's'} from Research waiting for your approval` : 'What the AI remembers about you, the library map and Research findings';
+    if (!b) return;
+    // the count is an attribute, never the button's content: in the chat header the button is an icon
+    // (static/chatui.js), and writing text into it replaced the icon with a word that ran over its neighbour
+    if (waiting.length) b.dataset.n = String(waiting.length); else delete b.dataset.n;
+    if (b.classList.contains('ch-icon')) b.setAttribute('aria-label', waiting.length ? `Memory, ${waiting.length} waiting for your approval` : 'Memory');
+    else b.textContent = waiting.length ? `Memory (${waiting.length})` : 'Memory';
+    b.title = waiting.length ? `${waiting.length} finding${waiting.length === 1 ? '' : 's'} from Research waiting for your approval` : 'What the AI remembers about you, the library map and Research findings';
   }
   async function refreshWaiting() {
     try { waiting = (await api('GET', '/api/memory/pending')).pending || []; badge(); if (view) paint(); } catch { /* the next look will show it */ }

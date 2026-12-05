@@ -434,9 +434,10 @@ details.abstract .md { margin-top: 8px; }
 .scan-page:hover, .scan-page:focus-visible { border-color: var(--ink-2); }
 /* the formatting bar over a note you're writing (static/notes-editor.js) */
 .ne-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 1px; margin: 0 0 4px; }
-.ne-btn { all: unset; box-sizing: border-box; min-width: 28px; height: 26px; padding: 0 7px; border-radius: 3px; cursor: pointer; text-align: center;
+.ne-btn { all: unset; box-sizing: border-box; display: inline-flex; align-items: center; justify-content: center; min-width: 28px; height: 26px; padding: 0 7px; border-radius: 3px; cursor: pointer; text-align: center;
   font: 500 13px/26px var(--sans); color: var(--ink-2); }
 .ne-btn:hover { background: var(--ground); color: var(--ink); }
+.ne-btn svg { display: block; flex: none; }
 .ne-btn:focus-visible { outline: 1px solid var(--ink-2); }
 .ne-btn.ne-b { font-weight: 700; } .ne-btn.ne-i { font-style: italic; font-family: var(--serif); font-size: 14px; }
 .ne-btn.ne-mark, .ne-btn.ne-img { font-size: 12px; }
@@ -1729,9 +1730,8 @@ html.win-inactive .win-caption button:not(:hover) { opacity: .45; }
 
 /* the composer's Symbols toggle as an icon (static/chatui.js cmp-sym): the bar has no room for the word */
 .chat-v2 .cmp-left .le-sym-btn.cmp-sym { font-size: 0; width: 32px; height: 32px; padding: 0; display: inline-flex; align-items: center; justify-content: center; flex: none; max-width: none; text-decoration: none; }
-.chat-v2 .cmp-left .le-sym-btn.cmp-sym::before { content: "\03A3"; font: 16px/1 var(--serif); color: var(--ink-2); }
 .chat-v2 .cmp-left .le-sym-btn.cmp-sym:hover, .chat-v2 .cmp-left .le-sym-btn.cmp-sym.on { background: color-mix(in srgb, var(--ink) 7%, transparent); }
-.chat-v2 .cmp-left .le-sym-btn.cmp-sym:hover::before, .chat-v2 .cmp-left .le-sym-btn.cmp-sym.on::before { color: var(--ink); }
+.chat-v2 .cmp-left .le-sym-btn.cmp-sym:hover, .chat-v2 .cmp-left .le-sym-btn.cmp-sym.on { color: var(--ink); }
 
 /* a region the map only suggests (static/app.js focusRegion): said so in its bar, with Keep as region */
 .region-focus .rf-sugg { font: 11.5px var(--sans); color: var(--ink-3); border: 1px dashed var(--rule); border-radius: 10px; padding: 1px 8px; }
@@ -1974,3 +1974,32 @@ html .chat-v2 .cmp-scope-menu #chat-scope .cs-related { display: flex; gap: 6px;
 .chat-v2.chat-narrow .chat-head .chat-title, html .chat-v2.chat-narrow .chat-head .chat-title {
   white-space: normal; overflow: hidden; text-overflow: clip; overflow-wrap: normal; font-size: 17px; line-height: 1.15;
   display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; flex: 1 1 0; min-width: 74px; }
+
+/* Icon rows (tests/e2e/test_ui_alignment_e2e.py checks them): in one row every icon is the same drawing size and
+   weight (18 px in a 20 box, 1.5 stroke), every button the same height, centred on one line. The scripts that add
+   the buttons draw to that size; this rule holds it for an icon swapped in later (Make's chosen format). */
+.chat-v2 .cmp-bar :is(.ch-icon, .mk-btn, .chat-mic, .chat-voice, .cmp-sym, .cmp-plus-btn) svg:not(.cmp-chev),
+.chat-v2 .ch-tools .ch-icon > svg { width: 18px; height: 18px; flex: none; display: block; }
+.chat-v2 .cmp-bar .chat-voice > span, .chat-v2 .cmp-bar .cmp-scope-ic { display: inline-flex; }
+.chat-v2 .cmp-bar .mk-btn, .chat-v2 .cmp-bar .cmp-mode { height: 32px; min-width: 32px; }
+.chat-v2 .cmp-bar .mk-btn { justify-content: center; }
+.chat-narrow .chat-v2 .cmp-bar .mk-btn, .chat-v2.chat-narrow .cmp-bar .mk-btn { padding: 0 7px; }
+.chat-v2 .cmp-bar.cmp-tight :is(.mk-btn, .cmp-mode) { height: 28px; min-width: 28px; }
+.chat-v2 .cmp-bar.cmp-tight .mk-btn { padding: 0 5px; }
+/* one hover tint, one focus ring and one calm fade for every icon button in the chat's header and bar */
+.chat-v2 :is(.ch-icon, .cmp-sym, .cmp-plus-btn, .chat-mic, .chat-voice, .mk-btn, .cmp-mode) { transition: background-color .15s ease-out, color .15s ease-out; }
+.chat-v2 :is(.ch-icon, .cmp-sym, .cmp-plus-btn, .chat-mic, .chat-voice):focus-visible { outline: 2px solid var(--ink); outline-offset: -2px; }
+.chat-v2 .cmp-right .chat-mic:hover, .chat-v2 .cmp-right .chat-voice:hover, .chat-v2 .cmp-plus-btn:hover { color: var(--ink); }
+@media (prefers-reduced-motion: reduce) { .chat-v2 :is(.ch-icon, .cmp-sym, .cmp-plus-btn, .chat-mic, .chat-voice, .mk-btn, .cmp-mode) { transition: none; } }
+/* findings waiting for approval (static/memory.js): a small red count on the Memory icon, never text in its place */
+#chat .ch-tools #btn-memory { position: relative !important; }
+.chat-v2 .ch-icon[data-n]::after { content: attr(data-n); position: absolute; top: 1px; right: 0; min-width: 14px; height: 14px; padding: 0 4px;
+  box-sizing: border-box; border-radius: 7px; background: var(--red); color: var(--sheet); font: 600 9.5px/14px var(--sans); text-align: center;
+  font-variant-numeric: tabular-nums; pointer-events: none; }
+/* a code block's head: the language on the left, Run and Copy together on the right at one height (Run used to
+   float in the middle of the row), and the drawn Copy mark centred on its word */
+.md .code-block .code-head .code-lang { margin-right: auto; }
+.md .code-block .code-head :is(.code-run, .code-copy) { height: 24px; padding: 0 8px; border-radius: 6px; margin: 0; transition: background-color .15s ease-out, color .15s ease-out; }
+.md .code-block .code-head .code-copy::before { margin: 3px 6px 0 3px; box-shadow: -3px -3px 0 -1.5px color-mix(in srgb, var(--ink) 4%, var(--ground)), -3px -3px 0 0 currentColor; }
+@media (prefers-reduced-motion: reduce) { .md .code-block .code-head :is(.code-run, .code-copy) { transition: none; } }
+.rb-copy-more { width: 24px; }  /* the caret half of Copy: wide enough to hit */

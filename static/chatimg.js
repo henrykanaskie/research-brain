@@ -39,7 +39,7 @@
   clip.className = 'btn btn-icon ch-icon cmp-clip';
   clip.title = 'Add images (or paste or drop them here)';
   clip.setAttribute('aria-label', 'Add images');
-  clip.innerHTML = '<svg width="17" height="17" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15.5 9.6 9.9 15.2a3.6 3.6 0 0 1-5.1-5.1l6.4-6.4a2.4 2.4 0 0 1 3.4 3.4L8.2 13.5a1.2 1.2 0 0 1-1.7-1.7l5.6-5.6"/></svg>';
+  clip.innerHTML = '<svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15.5 9.6 9.9 15.2a3.6 3.6 0 0 1-5.1-5.1l6.4-6.4a2.4 2.4 0 0 1 3.4 3.4L8.2 13.5a1.2 1.2 0 0 1-1.7-1.7l5.6-5.6"/></svg>';
   clip.addEventListener('mousedown', (e) => e.preventDefault());  // keep the question focused
   clip.addEventListener('click', () => pick.click());
   pick.addEventListener('change', () => { add([...pick.files]); pick.value = ''; });

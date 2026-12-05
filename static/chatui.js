@@ -15,12 +15,16 @@
   const chat = $('#chat');
   if (!chat) return;
   const svg = (paths, w = 18) => `<svg width="${w}" height="${w}" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${paths}</svg>`;
+  const small = (icon) => icon.replace('width="18" height="18"', 'width="16" height="16"');  // the same drawing in a menu row
   const ICON = {
     history: svg('<path d="M3.5 10a6.5 6.5 0 1 0 1.9-4.6"/><path d="M3.2 3.6v2.7h2.7"/><path d="M10 6.5V10l2.4 1.6"/>'),
     newchat: svg('<path d="M10.5 3.5H5a1.5 1.5 0 0 0-1.5 1.5v10A1.5 1.5 0 0 0 5 16.5h10a1.5 1.5 0 0 0 1.5-1.5V9.5"/><path d="M14.6 2.9a1.5 1.5 0 0 1 2.1 2.1L10.5 11.2l-2.8.7.7-2.8z"/>'),
     memory: svg('<path d="M7.2 3.8A2.6 2.6 0 0 0 4.6 6.4a2.6 2.6 0 0 0-1.1 4.2 2.7 2.7 0 0 0 2.4 4.1A2.4 2.4 0 0 0 10 16V5a2.3 2.3 0 0 0-2.8-1.2z"/><path d="M12.8 3.8A2.6 2.6 0 0 1 15.4 6.4a2.6 2.6 0 0 1 1.1 4.2 2.7 2.7 0 0 1-2.4 4.1A2.4 2.4 0 0 1 10 16"/>'),
     phone: svg('<rect x="6" y="2.5" width="8" height="15" rx="1.8"/><path d="M9 14.8h2"/>'),
     send: svg('<path d="M10 15.5V4.5"/><path d="M5.5 9 10 4.5 14.5 9"/>', 18),
+    close: svg('<path d="M5.5 5.5l9 9M14.5 5.5l-9 9"/>'),
+    sigma: svg('<path d="M14.5 6.2V4.5h-9l5 5.5-5 5.5h9v-1.7"/>'),
+    clip: svg('<path d="M15.5 9.6 9.9 15.2a3.6 3.6 0 0 1-5.1-5.1l6.4-6.4a2.4 2.4 0 0 1 3.4 3.4L8.2 13.5a1.2 1.2 0 0 1-1.7-1.7l5.6-5.6"/>'),
   };
   function dress(btn, icon, label) {
     if (!btn) return;
@@ -36,10 +40,10 @@
   if (head) {
     dress($('#btn-chat-history'), ICON.history, 'Past chats');
     dress($('#btn-chat-clear'), ICON.newchat, 'New chat');
-    dress($('#btn-memory'), ICON.memory, 'Memory');
+    dress($('#btn-memory'), ICON.memory, $('#btn-memory') && $('#btn-memory').dataset.n ? `Memory, ${$('#btn-memory').dataset.n} waiting for your approval` : 'Memory');
     const ho = $('#btn-chat-handoff');
     if (ho) { ho.classList.add('ch-icon'); ho.innerHTML = ICON.phone; }
-    const close = $('#btn-chat-close'); if (close) close.classList.add('ch-icon');
+    const close = $('#btn-chat-close'); if (close) { close.classList.add('ch-icon'); close.innerHTML = ICON.close; }  // drawn like its neighbours
     const tools = document.createElement('div');
     tools.className = 'ch-tools';
     for (const id of ['#btn-chat-history', '#btn-chat-clear', '#btn-memory', '#btn-chat-handoff', '#btn-chat-close']) {
@@ -66,7 +70,7 @@
     const symbols = $('.le-tools', row); if (symbols) plus.appendChild(symbols);
     // Symbols as an icon (it was squeezed to "S…" once the paperclip joined the bar); its name stays for screen readers
     const symBtn = symbols && $('.le-sym-btn', symbols);
-    if (symBtn) { symBtn.classList.add('cmp-sym'); symBtn.setAttribute('aria-label', 'Symbols'); if (!symBtn.title) symBtn.title = 'Symbols: Greek letters, operators and math'; }
+    if (symBtn) { symBtn.classList.add('cmp-sym'); symBtn.innerHTML = ICON.sigma; symBtn.setAttribute('aria-label', 'Symbols'); if (!symBtn.title) symBtn.title = 'Symbols: Greek letters, operators and math'; }
     // Research's faster-model toggle sits with the other icons (shown only in Research: static/research.js)
     const fast = mode && $('#btn-chat-fast', mode);
     if (fast) { fast.classList.add('ch-icon', 'cmp-fast'); left.appendChild(fast); }
@@ -175,7 +179,7 @@
     const btn = document.createElement('button');
     btn.type = 'button'; btn.className = 'btn btn-icon cmp-plus-btn'; btn.id = 'btn-chat-plus';
     btn.setAttribute('aria-label', 'Add images or symbols'); btn.title = 'Add images or symbols';
-    btn.innerHTML = svg('<path d="M10 4.5v11M4.5 10h11"/>', 17);
+    btn.innerHTML = svg('<path d="M10 4.5v11M4.5 10h11"/>');
     const menu = document.createElement('div');
     menu.className = 'cmp-pop cmp-plus-menu'; menu.dataset.menu = 'plus'; menu.setAttribute('role', 'menu');
     const item = (label, icon, run) => {
@@ -186,9 +190,9 @@
       it.addEventListener('click', () => { close(); run(); });
       menu.appendChild(it);
     };
-    item('Add images', '<svg width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15.5 9.6 9.9 15.2a3.6 3.6 0 0 1-5.1-5.1l6.4-6.4a2.4 2.4 0 0 1 3.4 3.4L8.2 13.5a1.2 1.2 0 0 1-1.7-1.7l5.6-5.6"/></svg>',
+    item('Add images', small(ICON.clip),
       () => { const c = document.getElementById('btn-chat-image'); if (c) c.click(); });
-    if (symBtn) item('Symbols', '<span class="cmp-pop-sig" aria-hidden="true">Σ</span>', () => symBtn.click());
+    if (symBtn) item('Symbols', small(ICON.sigma), () => symBtn.click());
     plus.append(btn, menu);
     // the narrowest chat (.cmp-min, fitBar): web search, the faster model and Make fold in here too, as items that
     // work the real buttons (rebuilt on each opening, so they show what is on and only what applies)
