@@ -9,6 +9,21 @@ and the fonts the template carries inside it.
   embedded(prs)          the fonts embedded in the .pptx (p:embeddedFontLst), as TrueType data the browser can load
 
 The .pptx itself always names the template's own fonts: PowerPoint uses them wherever they are installed.
+
+The built-in themes are set in fonts the app carries (static/slidefonts, each under the SIL Open Font License 1.1,
+its licence beside it), so a deck looks the same in the preview, in PowerPoint and in Keynote:
+
+  Source Sans 3 3.052     regular, bold, italic, bold italic   github.com/adobe-fonts/source-sans (release 3.052R)
+  Source Serif 4 4.005    regular, bold, italic, bold italic   github.com/adobe-fonts/source-serif (release 4.005R)
+  Source Code Pro 2.042   regular, bold                        github.com/adobe-fonts/source-code-pro (release 2.042R-u)
+  Libertinus Math 7.051   regular: the maths symbols the three above do not have (nabla, element of, the
+                          double-struck letters ...)            github.com/alerque/libertinus (release v7.051)
+
+  BUNDLED, bundled_file(name, bold, italic), bundled_faces()   the files, and what the page loads with @font-face
+  runs(text, name)       text split where a character is not in the font but is in the symbols font
+  embed(prs)             the bundled fonts a deck names, embedded in the .pptx (p:embeddedFontLst) the way PowerPoint
+                         embeds fonts: Embedded OpenType parts (.fntdata) with the font data XOR-obfuscated
+  not_embedded(prs)      the fonts a deck names that are not in the file (what the export note says)
 """
 from __future__ import annotations
 
@@ -62,6 +77,151 @@ METRIC = {("calibri", "carlito"), ("calibri light", "carlito"), ("cambria", "cal
 SERIF_HINT = ("serif", "times", "georgia", "garamond", "cambria", "palatino", "antiqua", "baskerville", "didot",
               "bodoni", "caslon", "minion", "charter", "rockwell", "constantia", "book", "century schoolbook")
 MONO_HINT = ("mono", "courier", "consolas", "menlo", "code")
+
+
+# ---------------------------------------------------------------- the fonts the app carries (static/slidefonts)
+SANS_FONT, SERIF_FONT, MONO_FONT, SYMBOL_FONT = "Source Sans 3", "Source Serif 4", "Source Code Pro", "Libertinus Math"
+BUNDLED: dict[str, dict] = {
+    SANS_FONT: {"kind": "sans-serif", "pitch_family": 0x22, "faces": {
+        "regular": "SourceSans3-Regular.ttf", "bold": "SourceSans3-Bold.ttf",
+        "italic": "SourceSans3-It.ttf", "boldItalic": "SourceSans3-BoldIt.ttf"}},
+    SERIF_FONT: {"kind": "serif", "pitch_family": 0x12, "faces": {
+        "regular": "SourceSerif4-Regular.ttf", "bold": "SourceSerif4-Bold.ttf",
+        "italic": "SourceSerif4-It.ttf", "boldItalic": "SourceSerif4-BoldIt.ttf"}},
+    MONO_FONT: {"kind": "monospace", "pitch_family": 0x31, "faces": {
+        "regular": "SourceCodePro-Regular.ttf", "bold": "SourceCodePro-Bold.ttf"}},
+    SYMBOL_FONT: {"kind": "serif", "pitch_family": 0x12, "faces": {"regular": "LibertinusMath-Regular.ttf"}},
+}
+_BUNDLED_LOW = {k.lower(): k for k in BUNDLED}
+FACES = ("regular", "bold", "italic", "boldItalic")  # the four a .pptx can embed, as p:embeddedFont names them
+
+
+def bundled_dir() -> Path:
+    from . import paths
+    return paths.static_dir() / "slidefonts"
+
+
+def bundled_name(name: str) -> str | None:
+    """The bundled family as the app writes it ("Source Sans 3" for "source sans 3"), None for any other font."""
+    return _BUNDLED_LOW.get((name or "").strip().strip("'\"").lower())
+
+
+def face_key(bold: bool = False, italic: bool = False) -> str:
+    return "boldItalic" if bold and italic else "bold" if bold else "italic" if italic else "regular"
+
+
+def bundled_file(name: str, bold: bool = False, italic: bool = False) -> Path | None:
+    """The file of a bundled family's face (the nearest one it has: Source Code Pro has no italic), None when the
+    font is not bundled or its file is missing."""
+    fam = bundled_name(name)
+    if not fam:
+        return None
+    faces = BUNDLED[fam]["faces"]
+    fn = faces.get(face_key(bold, italic)) or faces.get(face_key(bold, False)) or faces["regular"]
+    p = bundled_dir() / fn
+    return p if p.is_file() else None
+
+
+def bundled_faces() -> list[dict]:
+    """[{family, weight, style, file}] of every bundled face (static/slides.js declares the same with @font-face)."""
+    out = []
+    for fam, info in BUNDLED.items():
+        for key, fn in info["faces"].items():
+            out.append({"family": fam, "weight": 700 if key.startswith("bold") else 400,
+                        "style": "italic" if key.lower().endswith("italic") else "normal", "file": fn})
+    return out
+
+
+def _table(data: bytes, tag: bytes) -> bytes:
+    """One table of an sfnt font (b"" when it has none)."""
+    try:
+        num = struct.unpack_from(">H", data, 4)[0]
+        for i in range(min(num, 64)):
+            t, _cs, off, length = struct.unpack_from(">4sIII", data, 12 + 16 * i)
+            if t == tag:
+                return data[off: off + length]
+    except struct.error:
+        pass
+    return b""
+
+
+def _cmap(data: bytes) -> frozenset:
+    """The characters a font has glyphs for (its Unicode cmap, formats 4 and 12)."""
+    cm = _table(data, b"cmap")
+    out: set[int] = set()
+    try:
+        n = struct.unpack_from(">H", cm, 2)[0]
+        subs = [struct.unpack_from(">HHI", cm, 4 + 8 * i) for i in range(n)]
+        # the full repertoire (format 12) when the font has one, else the basic plane (format 4)
+        subs.sort(key=lambda r: 0 if (r[0], r[1]) in ((3, 10), (0, 4), (0, 6)) else 1 if (r[0], r[1]) in ((3, 1), (0, 3)) else 2)
+        for _pid, _eid, off in subs:
+            fmt = struct.unpack_from(">H", cm, off)[0]
+            if fmt == 12:
+                groups = struct.unpack_from(">I", cm, off + 12)[0]
+                for g in range(min(groups, 20000)):
+                    a, b, _gid = struct.unpack_from(">III", cm, off + 16 + 12 * g)
+                    if b - a < 70000:
+                        out.update(range(a, b + 1))
+            elif fmt == 4:
+                segx2 = struct.unpack_from(">H", cm, off + 6)[0]
+                seg = segx2 // 2
+                ends = struct.unpack_from(f">{seg}H", cm, off + 14)
+                starts = struct.unpack_from(f">{seg}H", cm, off + 16 + segx2)
+                deltas = struct.unpack_from(f">{seg}h", cm, off + 16 + 2 * segx2)
+                ro_at = off + 16 + 3 * segx2
+                ranges = struct.unpack_from(f">{seg}H", cm, ro_at)
+                for i in range(seg):
+                    for c in range(starts[i], ends[i] + 1):
+                        if c == 0xFFFF:
+                            continue
+                        if ranges[i] == 0:
+                            gid = (c + deltas[i]) & 0xFFFF
+                        else:
+                            gid = struct.unpack_from(">H", cm, ro_at + 2 * i + ranges[i] + 2 * (c - starts[i]))[0]
+                        if gid:
+                            out.add(c)
+            if out:
+                break
+    except (struct.error, IndexError):
+        pass
+    return frozenset(out)
+
+
+_cmaps: dict[str, frozenset] = {}
+
+
+def covered(name: str) -> frozenset:
+    """The characters a bundled family has (its regular face; every face of a family has the same)."""
+    fam = bundled_name(name)
+    if not fam:
+        return frozenset()
+    if fam not in _cmaps:
+        p = bundled_file(fam)
+        try:
+            _cmaps[fam] = _cmap(p.read_bytes()) if p else frozenset()
+        except OSError:
+            _cmaps[fam] = frozenset()
+    return _cmaps[fam]
+
+
+def runs(text: str, name: str) -> list[tuple[str, str]]:
+    """[(text, font)]: text in a bundled font, split where a character is one the font does not have and the symbols
+    font does (the browser falls back to it the same way, character by character). Any other font: one run."""
+    fam = bundled_name(name)
+    if not fam or fam == SYMBOL_FONT or not text:
+        return [(text, name)]
+    own = covered(fam)
+    if not own or all(ord(c) in own for c in text):
+        return [(text, fam)]
+    sym = covered(SYMBOL_FONT)
+    out: list[tuple[str, str]] = []
+    for c in text:
+        f = SYMBOL_FONT if (ord(c) not in own and ord(c) in sym) else fam
+        if out and out[-1][1] == f:
+            out[-1] = (out[-1][0] + c, f)
+        else:
+            out.append((c, f))
+    return out
 
 
 def _font_dirs() -> list[Path]:
@@ -169,6 +329,16 @@ def _pil_font(name: str, bold: bool):
     key = (name.lower(), bold)
     if key in _fonts:
         return _fonts[key]
+    own = bundled_file(name, bold)
+    if own is not None:  # the app's own file, never a font of the same name installed here (it may be another version)
+        try:
+            from PIL import ImageFont
+            # plain advances, no kerning: the same on every computer, and never narrower than PowerPoint sets it.
+            # At 1000 px (the fonts' units per em) an advance is the font's own number, not one rounded to a pixel
+            _fonts[key] = ImageFont.truetype(str(own), 1000, layout_engine=ImageFont.Layout.BASIC)
+        except Exception:
+            _fonts[key] = None
+        return _fonts[key]
     installed()
     faces = _files.get(name.lower()) or []
     want = ("bold",) if bold else ("regular", "roman", "book", "normal", "medium")
@@ -200,14 +370,19 @@ def measurer(name: str, bold: bool = False):
             f = _pil_font(fam, bold)
             if f is not None:
                 seen: dict = {}
+                sym = _pil_font(SYMBOL_FONT, False) if bundled_name(fam) not in (None, SYMBOL_FONT) else None
 
-                def out(text, size, f=f, seen=seen):
+                def out(text, size, f=f, seen=seen, fam=fam, sym=sym):
                     w = seen.get(text)
                     if w is None:
                         if len(seen) > 50000:
                             seen.clear()
-                        w = seen[text] = f.getlength(text)
-                    return w * size / 100
+                        if sym is not None and not text.isascii():  # a symbol the font lacks is set in the symbols font
+                            w = sum((sym if rf == SYMBOL_FONT else f).getlength(rt) for rt, rf in runs(text, fam))
+                        else:
+                            w = f.getlength(text)
+                        seen[text] = w
+                    return w * size / f.size
                 break
     _measurers[key] = out
     return out
@@ -245,7 +420,7 @@ def line_height(name: str, bold: bool = False) -> float | None:
         if fam and has(fam):
             f = _pil_font(fam, bold)
             try:
-                h = float(f.font.height) / 100 if f is not None else 0.0
+                h = float(f.font.height) / f.size if f is not None else 0.0
             except Exception:
                 h = 0.0
             if 0.8 <= h <= 2.0:
@@ -254,7 +429,12 @@ def line_height(name: str, bold: bool = False) -> float | None:
 
 
 def has(name: str) -> bool:
-    return bool(name) and name.strip().lower() in installed()
+    """Whether the font can be shown and measured here: installed on this computer, or one the app carries."""
+    if not name:
+        return False
+    if bundled_file(name) is not None:
+        return True
+    return name.strip().lower() in installed()
 
 
 def kind(name: str) -> str:
@@ -283,10 +463,18 @@ GENERIC = {"serif": "Georgia, 'Times New Roman', serif", "monospace": "Menlo, Co
            "sans-serif": "'Helvetica Neue', Helvetica, Arial, sans-serif"}
 
 
+def bundled_css(name: str) -> str:
+    """The stack of a bundled font: the font, the symbols font for what it lacks, then its kind of font."""
+    fam = bundled_name(name) or name
+    return f"{_q(fam)}, {_q(SYMBOL_FONT)}, {GENERIC[BUNDLED[fam]['kind'] if fam in BUNDLED else kind(fam)]}"
+
+
 def css(name: str) -> str:
     """The font, its stand-ins, then its kind of font."""
     if not name:
         return GENERIC["sans-serif"]
+    if bundled_name(name):
+        return bundled_css(name)
     alts = [a for a in STAND_INS.get(name.strip().lower(), ())]
     return ", ".join([_q(name)] + [_q(a) for a in alts] + [GENERIC[kind(name)]])
 
@@ -365,3 +553,233 @@ def embedded(prs) -> list[dict]:
             data = _eot_to_sfnt(blob)
             out.append({"family": fam, "weight": weight, "style": style, "data": data, "readable": data is not None})
     return out
+
+
+# ---------------------------------------------------------------- embedding the bundled fonts in a .pptx
+EMBED_OK = 0x0002 | 0x0200  # OS/2 fsType: "restricted licence" or "bitmap embedding only" forbid embedding outlines
+FONT_REL = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/font"
+FONT_TYPE = "application/x-fontdata"
+
+
+def embeddable(data: bytes) -> bool:
+    """Whether a font's own embedding permission (OS/2 fsType) lets its outlines be embedded in a document."""
+    os2 = _table(data, b"OS/2")
+    if len(os2) < 10:
+        return False
+    return not (struct.unpack_from(">H", os2, 8)[0] & EMBED_OK)
+
+
+def _name_record(data: bytes, nid: int) -> str:
+    name = _table(data, b"name")
+    try:
+        _fmt, count, strings = struct.unpack_from(">HHH", name, 0)
+        best = ""
+        for j in range(min(count, 512)):
+            pid, _eid, lang, n, ln, so = struct.unpack_from(">HHHHHH", name, 6 + 12 * j)
+            if n != nid:
+                continue
+            raw = name[strings + so: strings + so + ln]
+            if pid == 3 and lang == 0x409:
+                return raw.decode("utf-16-be", "ignore")
+            if pid in (0, 3) and not best:
+                best = raw.decode("utf-16-be", "ignore")
+        return best
+    except struct.error:
+        return ""
+
+
+def eot(data: bytes) -> bytes:
+    """A TrueType font as an Embedded OpenType file (version 2.1), the form of a .pptx's font parts: a header with
+    the font's names, PANOSE, weight and ranges, then the font data XOR-obfuscated (TTEMBED_XORENCRYPTDATA, every
+    byte with 0x50), not compressed. _eot_to_sfnt reads it back."""
+    os2, head = _table(data, b"OS/2"), _table(data, b"head")
+    if len(os2) < 78 or len(head) < 12:
+        raise ValueError("not a TrueType font with OS/2 and head tables")
+    weight, fs_type = struct.unpack_from(">HH", os2, 4)[0], struct.unpack_from(">H", os2, 8)[0]
+    panose = os2[32:42]
+    ur = struct.unpack_from(">4I", os2, 42)
+    italic = struct.unpack_from(">H", os2, 62)[0] & 1
+    cpr = struct.unpack_from(">2I", os2, 78) if len(os2) >= 86 else (1, 0)
+    adjust = struct.unpack_from(">I", head, 8)[0]
+
+    def s16(text: str) -> bytes:
+        raw = text.encode("utf-16-le")
+        return struct.pack("<H", len(raw)) + raw
+
+    names = b"".join(b"\x00\x00" + s16(_name_record(data, nid)) for nid in (1, 2, 5, 4))
+    flags = 0x10000000  # TTEMBED_XORENCRYPTDATA
+    body = (struct.pack("<II", 0x00020001, flags) + panose + struct.pack("<BBIHH", 1, italic, weight, fs_type, 0x504C)
+            + struct.pack("<4I", *ur) + struct.pack("<2I", *cpr) + struct.pack("<I", adjust) + struct.pack("<4I", 0, 0, 0, 0)
+            + names + b"\x00\x00" + s16(""))  # (no root string: the font is not tied to a site)
+    total = 8 + len(body) + len(data)
+    return struct.pack("<II", total, len(data)) + body + bytes(b ^ 0x50 for b in data)
+
+
+def _panose_hex(data: bytes) -> str:
+    return _table(data, b"OS/2")[32:42].hex().upper()
+
+
+def faces_used(prs) -> dict[str, set[str]]:
+    """{font: the faces ("regular", "bold", "italic", "boldItalic") its text is set in} for every font the deck's
+    slides name on a run (a:latin, a:ea, a:cs, a:sym)."""
+    A = "{http://schemas.openxmlformats.org/drawingml/2006/main}"
+    out: dict[str, set[str]] = {}
+    for slide in prs.slides:
+        for rpr in slide._element.iter(f"{A}rPr", f"{A}endParaRPr", f"{A}defRPr"):
+            key = face_key(rpr.get("b") in ("1", "true"), rpr.get("i") in ("1", "true"))
+            for tag in ("latin", "ea", "cs", "sym"):
+                e = rpr.find(f"{A}{tag}")
+                face = e.get("typeface") if e is not None else ""
+                if face and not face.startswith("+"):
+                    out.setdefault(face, set()).add(key)
+    return out
+
+
+def embedded_names(prs) -> set[str]:
+    P = "{http://schemas.openxmlformats.org/presentationml/2006/main}"
+    lst = prs.part._element.find(f"{P}embeddedFontLst")
+    return {f.get("typeface") or "" for f in lst.iter(f"{P}font")} if lst is not None else set()
+
+
+def embed(prs, used: dict[str, set[str]] | None = None) -> list[str]:
+    """Embed the bundled fonts the deck names (the faces its text is set in, and each font's regular face), so
+    PowerPoint shows them on a computer that does not have them. Returns the families embedded. A font whose file
+    is missing, or that does not permit embedding, is left out (not_embedded says so)."""
+    from pptx.opc.package import Part
+    from pptx.opc.packuri import PackURI
+    from pptx.oxml import parse_xml
+    P = "http://schemas.openxmlformats.org/presentationml/2006/main"
+    R = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
+    used = faces_used(prs) if used is None else used
+    have = embedded_names(prs)
+    todo = []
+    for name in sorted(used):
+        fam = bundled_name(name)
+        if not fam or fam in have or fam in [t[0] for t in todo]:
+            continue
+        want = {"regular"} | {k for n, ks in used.items() if bundled_name(n) == fam for k in ks}
+        parts = []
+        for key in FACES:
+            fn = BUNDLED[fam]["faces"].get(key)
+            if key not in want or not fn:
+                continue
+            try:
+                data = (bundled_dir() / fn).read_bytes()
+            except OSError:
+                continue
+            if embeddable(data):
+                parts.append((key, data))
+        if parts and parts[0][0] == "regular":
+            todo.append((fam, parts))
+    if not todo:
+        return []
+    pres = prs.part._element
+    lst = pres.find(f"{{{P}}}embeddedFontLst")
+    if lst is None:
+        lst = parse_xml(f'<p:embeddedFontLst xmlns:p="{P}" xmlns:r="{R}"/>')
+        # its place in p:presentation: after the sizes (and smart tags), before everything else
+        after = None
+        for tag in ("smartTags", "notesSz", "sldSz", "sldIdLst", "handoutMasterIdLst", "notesMasterIdLst", "sldMasterIdLst"):
+            after = pres.find(f"{{{P}}}{tag}")
+            if after is not None:
+                break
+        if after is not None:
+            after.addnext(lst)
+        else:
+            pres.insert(0, lst)
+    package = prs.part.package
+    taken = {str(part.partname) for part in package.iter_parts()}
+    n = 1
+    for fam, parts in todo:
+        ef = lst.makeelement(f"{{{P}}}embeddedFont", {})
+        ef.append(ef.makeelement(f"{{{P}}}font", {"typeface": fam, "panose": _panose_hex(parts[0][1]),
+                                                  "pitchFamily": str(BUNDLED[fam]["pitch_family"]), "charset": "0"}))
+        for key, data in parts:
+            while f"/ppt/fonts/font{n}.fntdata" in taken:
+                n += 1
+            uri = f"/ppt/fonts/font{n}.fntdata"
+            taken.add(uri)
+            part = Part(PackURI(uri), FONT_TYPE, package, eot(data))
+            ef.append(ef.makeelement(f"{{{P}}}{key}", {f"{{{R}}}id": prs.part.relate_to(part, FONT_REL)}))
+        lst.append(ef)
+    pres.set("embedTrueTypeFonts", "1")  # PowerPoint keeps the fonts in the file when it saves the deck again
+    return [fam for fam, _ in todo]
+
+
+def _latin_attrs(fam: str) -> dict:
+    p = bundled_file(fam)
+    try:
+        panose = _panose_hex(p.read_bytes()) if p else ""
+    except OSError:
+        panose = ""
+    out = {"typeface": fam, "pitchFamily": str(BUNDLED[fam]["pitch_family"]), "charset": "0"}
+    if panose.strip("0"):
+        out["panose"] = panose
+    return out
+
+
+def describe(prs) -> None:
+    """On every run set in a bundled font: its PANOSE and pitch beside its name (a computer without the font, and
+    without the embedded one, picks a font of the same kind), and the symbols font for every script of a symbols
+    run (PowerPoint looks some symbols up as East Asian or complex-script text)."""
+    A = "{http://schemas.openxmlformats.org/drawingml/2006/main}"
+    for slide in prs.slides:
+        for rpr in slide._element.iter(f"{A}rPr", f"{A}endParaRPr"):
+            lat = rpr.find(f"{A}latin")
+            fam = bundled_name(lat.get("typeface")) if lat is not None else None
+            if not fam:
+                continue
+            attrs = _latin_attrs(fam)
+            for k, v in attrs.items():
+                lat.set(k, v)
+            if fam == SYMBOL_FONT:
+                prev = lat
+                for tag in ("ea", "cs", "sym"):
+                    e = rpr.find(f"{A}{tag}")
+                    if e is None:
+                        e = rpr.makeelement(f"{A}{tag}", {})
+                        prev.addnext(e)
+                    for k, v in attrs.items():
+                        e.set(k, v)
+                    prev = e
+
+
+def scheme(prs, head: str, body: str) -> None:
+    """The deck's theme font scheme: its heading and body font (what a new text box typed in PowerPoint is set in)."""
+    A = "{http://schemas.openxmlformats.org/drawingml/2006/main}"
+    from lxml import etree
+    for master in prs.slide_masters:
+        for rel in master.part.rels.values():
+            if not rel.reltype.endswith("/theme"):
+                continue
+            part = rel.target_part
+            root = etree.fromstring(part.blob)
+            fs = root.find(f".//{A}fontScheme")
+            if fs is None:
+                continue
+            for tag, name in (("majorFont", head), ("minorFont", body)):
+                lat = fs.find(f"{A}{tag}/{A}latin")
+                if lat is None or not name:
+                    continue
+                for k in list(lat.attrib):
+                    del lat.attrib[k]
+                for k, v in (_latin_attrs(bundled_name(name)) if bundled_name(name) else {"typeface": name}).items():
+                    lat.set(k, v)
+            part._blob = etree.tostring(root, xml_declaration=True, encoding="UTF-8", standalone=True)
+
+
+def not_embedded(prs, used: dict[str, set[str]] | None = None) -> list[str]:
+    """The fonts the deck's slides name that are not embedded in the file, in the order of the alphabet."""
+    used = faces_used(prs) if used is None else used
+    have = {n.lower() for n in embedded_names(prs)}
+    return sorted({n for n in used if n.lower() not in have}, key=str.lower)
+
+
+def export_note(missing: list[str]) -> str:
+    """What the page says after a deck is saved when some of its fonts are not in the file ("" when all are)."""
+    if not missing:
+        return ""
+    names = missing[0] if len(missing) == 1 else ", ".join(missing[:-1]) + " and " + missing[-1]
+    it = "it is" if len(missing) == 1 else "they are"
+    return (f"This deck uses {names}, and {it} not embedded in the file: on a computer without "
+            f"{'it' if len(missing) == 1 else 'them'}, PowerPoint shows a similar font and lines may break elsewhere.")

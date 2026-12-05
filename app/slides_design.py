@@ -17,7 +17,8 @@ One design system (app/slides_system.py) is under every slide: a 12-column grid 
 each layout places its boxes on, one type scale (a slide's title is always larger than its text), text measured in
 its own font, content set in the middle of the space it has, and every text checked against what is under it.
 Text is fitted the way a designer would: the biggest size of the scale that fits the box (measured with the font
-itself, estimated from its average character width when the font isn't on this computer), then the list is split
+itself: the built-in themes' fonts are the app's own, and a font the user picked that isn't on this computer is
+estimated from its average character width), then the list is split
 over slides rather than shrunk below the smallest.
 """
 from __future__ import annotations
@@ -25,15 +26,18 @@ from __future__ import annotations
 import math
 import re
 
+from . import slides_fonts as Fo
 from . import slides_system as G
 
 W, H = G.W, G.H  # a 13.333 x 7.5 in slide, in points
 
-SANS = "Calibri, Carlito, 'Segoe UI', 'Helvetica Neue', Helvetica, Arial, sans-serif"
-SERIF = "Georgia, 'Times New Roman', Times, serif"
-ARIAL = "Arial, 'Helvetica Neue', Helvetica, 'Liberation Sans', sans-serif"
-MONO = "Consolas, Menlo, 'Courier New', monospace"
-TREB = "'Trebuchet MS', 'Gill Sans', Helvetica, Arial, sans-serif"
+# The built-in themes are set in the fonts the app carries (app/slides_fonts.py, static/slidefonts): the preview
+# loads them from the app, the layout measures with them and the .pptx embeds them, so a deck is the same in all
+# three. Each stack: the font, the symbols font for the maths characters it lacks, then the computer's own.
+SANS_FONT, SERIF_FONT, MONO_FONT = Fo.SANS_FONT, Fo.SERIF_FONT, Fo.MONO_FONT
+SANS = Fo.bundled_css(SANS_FONT)
+SERIF = Fo.bundled_css(SERIF_FONT)
+MONO = Fo.bundled_css(MONO_FONT)
 
 # Each theme: colours, fonts (the name written in the file, and the stack the preview uses), and its manner.
 THEMES: dict[str, dict] = {
@@ -41,7 +45,7 @@ THEMES: dict[str, dict] = {
         "name": "Lab", "about": "Clean and light, with a blue accent",
         "bg": "#FFFFFF", "surface": "#F2F5F9", "ink": "#18212B", "muted": "#5B6777", "accent": "#1F5FAD",
         "accent2": "#E08A3C", "rule": "#D8DFE8", "on_accent": "#FFFFFF", "deep": "#143F78",
-        "head": ("Calibri", SANS), "body": ("Calibri", SANS), "head_bold": True,
+        "head": (SANS_FONT, SANS), "body": (SANS_FONT, SANS), "head_bold": True,
         "title_bg": "accent", "section_bg": "accent", "closing_bg": "accent", "header": "bar",
         "field": ("accent", "deep"), "stat_field": True,
     },
@@ -50,7 +54,7 @@ THEMES: dict[str, dict] = {
         "bg": "#FFFFFF", "surface": "#F1F3F7", "ink": "#0E1726", "muted": "#566175", "accent": "#E8A33A",
         "accent2": "#3FA7B5", "rule": "#D7DCE5", "on_accent": "#0E1726", "dark": "#0E1726", "dark2": "#1A2840",
         "on_dark": "#FFFFFF", "on_dark_muted": "#B9C4D6",
-        "head": ("Arial", ARIAL), "body": ("Arial", ARIAL), "head_bold": True,
+        "head": (SANS_FONT, SANS), "body": (SANS_FONT, SANS), "head_bold": True,
         "title_bg": "dark", "section_bg": "dark", "closing_bg": "dark", "header": "band",
         "field": ("dark", "dark2"), "stat_field": True,
     },
@@ -58,14 +62,14 @@ THEMES: dict[str, dict] = {
         "name": "Minimal", "about": "Lots of white space, serif titles",
         "bg": "#FFFFFF", "surface": "#F6F6F4", "ink": "#141414", "muted": "#707070", "accent": "#141414",
         "accent2": "#9A9A9A", "rule": "#DADADA", "on_accent": "#FFFFFF",
-        "head": ("Georgia", SERIF), "body": ("Calibri", SANS), "head_bold": False,
+        "head": (SERIF_FONT, SERIF), "body": (SANS_FONT, SANS), "head_bold": False,
         "title_bg": "bg", "section_bg": "bg", "closing_bg": "bg", "header": "none", "editorial": True,
     },
     "paper": {
         "name": "Paper", "about": "Academic and figure-forward, warm paper and a burgundy accent",
         "bg": "#FBF9F4", "surface": "#F2EEE4", "ink": "#23211D", "muted": "#6B6457", "accent": "#8C1D1D",
         "accent2": "#2F5D50", "rule": "#D9D1C1", "on_accent": "#FFFFFF",
-        "head": ("Georgia", SERIF), "body": ("Calibri", SANS), "head_bold": False,
+        "head": (SERIF_FONT, SERIF), "body": (SANS_FONT, SANS), "head_bold": False,
         "title_bg": "bg", "section_bg": "surface", "closing_bg": "bg", "header": "rule", "figure_forward": True,
         "strip": True,
     },
@@ -76,7 +80,7 @@ THEMES: dict[str, dict] = {
         "bg": "#F5F8FB", "surface": "#E8F0F6", "ink": "#0E2238", "muted": "#4D6278", "accent": "#1597C4",
         "accent2": "#E6A23C", "rule": "#C9D7E4", "on_accent": "#FFFFFF", "dark": "#0B2545", "dark2": "#123563",
         "on_dark": "#FFFFFF", "on_dark_muted": "#9FC3DD", "grid_dark": "#1A3D66", "grid_light": "#E3EBF2",
-        "head": ("Arial", ARIAL), "body": ("Arial", ARIAL), "mono": ("Consolas", MONO), "head_bold": True,
+        "head": (SANS_FONT, SANS), "body": (SANS_FONT, SANS), "mono": (MONO_FONT, MONO), "head_bold": True,
         "title_bg": "dark", "section_bg": "dark", "closing_bg": "dark", "header": "blueprint",
         "field": ("dark", "dark2"), "motif": "grid", "card": "outline", "node": "square", "footer": "fraction",
         "stat_field": True, "figure_on": "bg",
@@ -86,7 +90,7 @@ THEMES: dict[str, dict] = {
         "name": "Nature", "about": "Journal-style: generous serif, thin rules, figure-forward",
         "bg": "#FFFFFF", "surface": "#F3F5F2", "ink": "#1A1D1B", "muted": "#5E6661", "accent": "#0F6B5E",
         "accent2": "#B5651D", "rule": "#CFD6D1", "on_accent": "#FFFFFF",
-        "head": ("Georgia", SERIF), "body": ("Georgia", SERIF), "head_bold": False,
+        "head": (SERIF_FONT, SERIF), "body": (SERIF_FONT, SERIF), "head_bold": False,
         "title_bg": "bg", "section_bg": "bg", "closing_bg": "bg", "header": "kicker", "figure_forward": True,
         "motif": "rules", "card": "rule", "node": "numeral",
     },
@@ -96,7 +100,7 @@ THEMES: dict[str, dict] = {
         "bg": "#FFFFFF", "surface": "#F3F2FB", "ink": "#1B1A33", "muted": "#5D5B78", "accent": "#5B4BDB",
         "accent2": "#14A3A8", "rule": "#E1DEF3", "on_accent": "#FFFFFF", "deep": "#2874D2",
         "on_dark": "#FFFFFF", "on_dark_muted": "#E2E0FA",
-        "head": ("Calibri", SANS), "body": ("Calibri", SANS), "head_bold": True,
+        "head": (SANS_FONT, SANS), "body": (SANS_FONT, SANS), "head_bold": True,
         "title_bg": "accent", "section_bg": "accent", "closing_bg": "accent", "header": "pill",
         "field": ("accent", "deep"), "stops": ["#5B4BDB", "#2874D2", "#14A3A8"], "motif": "glow", "card": "soft", "tint": "#8C85EE",
         "node": "glow", "stat_field": True,
@@ -107,7 +111,7 @@ THEMES: dict[str, dict] = {
         "bg": "#263330", "surface": "#2F3E3A", "ink": "#F1EDE2", "muted": "#B9BBAE", "accent": "#F2C14E",
         "accent2": "#EE8B74", "rule": "#4C5D58", "on_accent": "#263330", "dark": "#1F2A27",
         "on_dark": "#F1EDE2", "on_dark_muted": "#B9BBAE",
-        "head": ("Trebuchet MS", TREB), "body": ("Calibri", SANS), "head_bold": True,
+        "head": (SANS_FONT, SANS), "body": (SANS_FONT, SANS), "head_bold": True,
         "title_bg": "bg", "section_bg": "bg", "closing_bg": "bg", "header": "chalk", "motif": "chalk",
         "card": "board", "node": "ring", "figure_on": "surface",
     },
@@ -819,7 +823,8 @@ def from_template(colors: dict, fonts: dict) -> dict:
     accent = ok(colors.get("accent1"), "#1F5FAD")
     head = fonts.get("major") or "Calibri"
     body = fonts.get("minor") or "Calibri"
-    css = lambda f: f"'{f}', " + (SERIF if f in ("Georgia", "Cambria", "Times New Roman", "Garamond", "Palatino") else SANS)
+    # a template keeps its own fonts: each with its stand-ins and the computer's fonts of its kind after it
+    css = Fo.css
     return {"name": "template", "about": "", "bg": ok(colors.get("lt1"), "#FFFFFF"), "surface": ok(colors.get("lt2"), "#F2F2F2"),
             "ink": ink, "muted": ok(colors.get("dk2"), "#595959"), "accent": accent, "accent2": ok(colors.get("accent2"), accent),
             "rule": "#D9D9D9", "on_accent": "#FFFFFF", "head": (head, css(head)), "body": (body, css(body)), "head_bold": False,

@@ -29,14 +29,14 @@ ALL = "all"
 MIN_PT, MAX_PT = 6.0, 120.0
 DEFAULT_PT = {"title": 54.0, "subtitle": 20.0, "heading": 32.0, "body": 24.0, "caption": 12.5, "table": 15.0, "footer": 10.0}
 
-SERIFS = ("Georgia", "Times New Roman", "Times", "Garamond", "EB Garamond", "Cambria", "Palatino", "Palatino Linotype",
+SERIFS = ("Source Serif 4", "Georgia", "Times New Roman", "Times", "Garamond", "EB Garamond", "Cambria", "Palatino", "Palatino Linotype",
           "Book Antiqua", "Baskerville", "Libre Baskerville", "Didot", "Charter", "Merriweather", "Source Serif Pro",
           "IBM Plex Serif", "Computer Modern", "CMU Serif", "Constantia", "Hoefler Text", "Iowan Old Style", "Minion Pro")
-SANS = ("Calibri", "Aptos", "Arial", "Helvetica", "Helvetica Neue", "Verdana", "Tahoma", "Trebuchet MS", "Segoe UI",
+SANS = ("Source Sans 3", "Calibri", "Aptos", "Arial", "Helvetica", "Helvetica Neue", "Verdana", "Tahoma", "Trebuchet MS", "Segoe UI",
         "Gill Sans", "Futura", "Avenir", "Avenir Next", "Optima", "Lato", "Roboto", "Open Sans", "Source Sans Pro",
         "Inter", "Montserrat", "Fira Sans", "IBM Plex Sans", "Century Gothic", "Franklin Gothic", "Candara", "Corbel",
         "Arial Narrow", "Noto Sans")
-MONO = ("Consolas", "Menlo", "Courier New", "Courier", "Monaco", "Fira Code", "Source Code Pro", "JetBrains Mono")
+MONO = ("Source Code Pro", "Consolas", "Menlo", "Courier New", "Courier", "Monaco", "Fira Code", "JetBrains Mono")
 FONTS = SERIFS + SANS + MONO  # what the Text panel offers (the template's own fonts are added there)
 _SERIF_CSS = "Georgia, 'Times New Roman', Times, serif"
 _SANS_CSS = "Calibri, Carlito, 'Segoe UI', 'Helvetica Neue', Helvetica, Arial, sans-serif"
@@ -47,6 +47,9 @@ def css_for(font: str) -> str:
     """The stack the preview uses for a font name: the font first, then its family's fallbacks."""
     f = font.strip()
     low = f.lower()
+    from . import slides_fonts as Fo
+    if Fo.bundled_name(f):  # one of the app's own fonts: the same stack as the built-in themes
+        return Fo.bundled_css(f)
     fam = _MONO_CSS if any(m.lower() == low for m in MONO) else _SERIF_CSS if (
         any(s.lower() == low for s in SERIFS) or "serif" in low and "sans" not in low) else _SANS_CSS
     return f"'{f}', {fam}"
@@ -288,7 +291,7 @@ def _font_in(clause: str) -> str | None:
     g = _GENERIC.search(clause)
     if g:
         w = g.group(1).lower()
-        return "Consolas" if w.startswith("mono") else "Calibri" if "sans" in w else "Georgia"
+        return "Source Code Pro" if w.startswith("mono") else "Source Sans 3" if "sans" in w else "Source Serif 4"
     return None
 
 

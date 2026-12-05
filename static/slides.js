@@ -151,13 +151,53 @@
 .sl-style .sl-chk{display:flex;align-items:center;gap:6px;grid-column:1/-1}
 @media (max-width:520px){.sl-ed{grid-template-columns:1fr}.sl-ed label{padding-top:0}.sl-strip{grid-template-columns:repeat(auto-fill,minmax(130px,1fr))}}
 `;
+  // The fonts the built-in themes are set in (app/slides_fonts.py BUNDLED): the app's own files, the same ones the
+  // layout is measured with and the .pptx embeds. Loaded from this app only, never from the network.
+  const FONT_DIR = '/static/slidefonts/';
+  const FONT_FACES = [
+    ['Source Sans 3', 400, 'normal', 'SourceSans3-Regular.ttf'], ['Source Sans 3', 700, 'normal', 'SourceSans3-Bold.ttf'],
+    ['Source Sans 3', 400, 'italic', 'SourceSans3-It.ttf'], ['Source Sans 3', 700, 'italic', 'SourceSans3-BoldIt.ttf'],
+    ['Source Serif 4', 400, 'normal', 'SourceSerif4-Regular.ttf'], ['Source Serif 4', 700, 'normal', 'SourceSerif4-Bold.ttf'],
+    ['Source Serif 4', 400, 'italic', 'SourceSerif4-It.ttf'], ['Source Serif 4', 700, 'italic', 'SourceSerif4-BoldIt.ttf'],
+    ['Source Code Pro', 400, 'normal', 'SourceCodePro-Regular.ttf'], ['Source Code Pro', 700, 'normal', 'SourceCodePro-Bold.ttf'],
+    ['Libertinus Math', 400, 'normal', 'LibertinusMath-Regular.ttf'],
+  ];
+  const FONT_CSS = FONT_FACES.map(([fam, weight, style, file]) =>
+    `@font-face{font-family:"${fam}";font-weight:${weight};font-style:${style};font-display:block;src:url("${FONT_DIR}${file}") format("truetype")}`).join('\n');
   let cssDone = false;
   function injectCSS() {
     if (cssDone) return;
     cssDone = true;
     const s = document.createElement('style');
-    s.textContent = CSS;
+    s.textContent = FONT_CSS + CSS;
     document.head.appendChild(s);
+  }
+  /** Resolves when the fonts the slides are set in are loaded (at most a few seconds: a face that fails to load is
+   *  drawn in the next font of its stack). Slides are drawn after it, so no text is ever shown in another font. */
+  let fontsP = null;
+  function fontsReady(css) {
+    injectCSS();
+    if (!document.fonts || typeof document.fonts.load !== 'function') return Promise.resolve();
+    if (!fontsP) {
+      // the text faces every theme uses; the symbols font loads when a slide has a character that needs it
+      const all = Promise.all(FONT_FACES.filter((f) => f[0] !== 'Libertinus Math').map(([fam, weight, style]) =>
+        document.fonts.load(`${style} ${weight} 16px "${fam}"`).catch(() => [])));
+      fontsP = Promise.race([all, new Promise((r) => setTimeout(r, 4000))]).then(() => {});
+    }
+    return fontsP;
+  }
+  /** The symbols font, when any of these slides has a character the text fonts lack (the browser asks for a
+   *  fallback font only for the characters that need it). */
+  function symbolsReady(prims) {
+    if (!document.fonts || typeof document.fonts.load !== 'function') return Promise.resolve();
+    const text = [];
+    for (const slide of prims || []) for (const p of slide || []) {
+      for (const q of (p && p.paras) || []) if (q && q.text) text.push(q.text);
+      if (p && p.type === 'table') text.push(JSON.stringify([p.columns, p.rows]));
+    }
+    const odd = Array.from(new Set(text.join('').replace(/[\u0000-\u024F\u0370-\u03FF\u2010-\u2027]/g, ''))).join('');
+    if (!odd) return Promise.resolve();
+    return Promise.race([document.fonts.load('16px "Libertinus Math"', odd).catch(() => []), new Promise((r) => setTimeout(r, 3000))]).then(() => {});
   }
   function el(tag, attrs, ...kids) {
     const e = document.createElement(tag);
@@ -791,8 +831,10 @@
   async function draw(src) {
     injectCSS();
     let d;
+    const fonts = fontsReady();  // loading while the server lays the deck out
     try { d = await api('POST', '/api/slides/preview', { src }); }
     catch (e) { throw new Error(e.message.replace(/^These slides can.t be read: /, '')); }  // shown, and sent to the AI to fix
+    await Promise.all([fonts, symbolsReady(d.prims)]);  // the slides are drawn in their own fonts, never a stand-in first
     return build(d, src);
   }
 
@@ -852,7 +894,7 @@
     // here in the browser, slide by slide, drawn the same way as the file
     const openBtn = el('button', { class: 'sl-btn', type: 'button', text: first.powerpoint === false ? 'Present' : 'Open in PowerPoint',
       title: first.powerpoint === false ? 'Present these slides here, full window (PowerPoint isn\u2019t on this computer)' : 'Save to your Downloads and open in PowerPoint' });
-    const dl = el('button', { class: 'sl-btn sl-main', type: 'button', text: 'Download .pptx', title: 'A PowerPoint file (opens in PowerPoint, Keynote and Google Slides)' });
+    const dl = el('button', { class: 'sl-btn sl-main', type: 'button', text: 'Download .pptx', title: 'A PowerPoint file (opens in PowerPoint, Keynote and Google Slides). The built-in themes\u2019 fonts are inside the file for PowerPoint; Keynote shows them only where they are installed.' });
     const revBtn = el('button', { class: 'sl-btn', type: 'button', text: 'Revise with AI', 'aria-expanded': 'false' });
     const rev = el('div', { class: 'sl-rev', hidden: true });
     const revIn = el('input', { type: 'text', placeholder: 'How should they change? e.g. “shorter, and add a slide on methods”', 'aria-label': 'How to revise the slides' });
@@ -933,6 +975,7 @@
             const g = v.querySelector('.md-visual-fig svg, .md-visual-fig img'); const r = g && g.getBoundingClientRect();
             return r && r.height > 0 ? +(r.width / r.height).toFixed(3) : null; });
           const d = await api('POST', '/api/slides/preview', { outline, template: outline.template || '', figures: figs().length, aspects });
+          await symbolsReady(d.prims);
           if (mine !== seq) return;
           view = { theme: d.theme, planned: d.planned || [], prims: d.prims || [], type: d.type || {}, fonts: d.fonts || [] };
           if (!textBox.hidden && textBox.firstChild && textBox.firstChild.setStatus) textBox.firstChild.setStatus(tooLong());
@@ -1423,7 +1466,7 @@
       try {
         const { figures, missing } = await fileFigures();
         const r = await api('POST', '/api/slides/open', { outline, template: outline.template || '', figures });
-        if (r.opened) say(`Opened in PowerPoint (saved as ${r.name} in your Downloads).${missing.length ? ` Figure ${missing.join(', ')} couldn’t be added: add it in PowerPoint.` : ''}`, !!missing.length);
+        if (r.opened) say(`Opened in PowerPoint (saved as ${r.name} in your Downloads).${missing.length ? ` Figure ${missing.join(', ')} couldn’t be added: add it in PowerPoint.` : ''}${r.font_note ? ' ' + r.font_note : ''}`, !!missing.length || !!r.font_note);
         else { say(r.reason || 'Presenting in the browser.'); openBtn.textContent = 'Present'; present(Math.max(0, shown()), openBtn); }
       } catch (e) { say(`Couldn’t open the slides: ${e.message}`, true); }
       finally { openBtn.disabled = false; }
@@ -1436,7 +1479,8 @@
         const r = await api('POST', '/api/slides/export', { outline, template: outline.template || '', figures });
         const a = el('a', { href: r.url, download: r.name, rel: 'noopener' });
         a.style.display = 'none'; document.body.append(a); a.click(); a.remove();
-        say(missing.length ? `Downloaded. Figure ${missing.join(', ')} couldn’t be turned into a picture: add it in PowerPoint.` : `Downloaded ${r.name}.`, !!missing.length);
+        // a font the deck uses that is not inside the file (app/slides_fonts.py export_note): said here, with its name
+        say((missing.length ? `Downloaded. Figure ${missing.join(', ')} couldn’t be turned into a picture: add it in PowerPoint.` : `Downloaded ${r.name}.`) + (r.font_note ? ' ' + r.font_note : ''), !!missing.length || !!r.font_note);
       } catch (e) { say(`Couldn’t make the file: ${e.message}`, true); }
       finally { dl.disabled = false; }
     });
@@ -1562,6 +1606,6 @@
 
   B().register('slides', { label: 'set of slides', draw });
   // drawn from elsewhere (the PDF viewer, the presentation view): the slides' styles come with them
-  window.RBSlides = { drawSlide: (...a) => { injectCSS(); return drawSlide(...a); },
+  window.RBSlides = { fontsReady, drawSlide: (...a) => { injectCSS(); return drawSlide(...a); },
     drawPrims: (...a) => { injectCSS(); return drawPrims(...a); }, textToItems, itemsToText, templatesSection };
 })();

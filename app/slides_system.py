@@ -6,9 +6,10 @@ that can be read. app/slides_design.py lays every slide out with these and nothi
                  starts and ends on column edges (a box inside a card: on the edges moved in by the padding).
   the type scale STEPS (text) and NUMERALS (big numbers): the only sizes a built-in slide is set in. scale(theme)
                  gives each kind of text its range on it; steps(hi, lo) the sizes a fit tries, largest first.
-  measurement    lines(text, size, width, css, bold): the lines text wraps to, measured with the font itself or its
-                 stand-in (app/slides_fonts.py). When no font file is here the estimate from the average character
-                 width is used instead, so a deck is always laid out.
+  measurement    lines(text, size, width, css, bold): the lines text wraps to, measured with the font itself: the
+                 app's own font for the built-in themes (app/slides_fonts.py, static/slidefonts), else the font
+                 or its stand-in on this computer. When no font file is here the estimate from the average
+                 character width is used instead, so a deck is always laid out.
   contrast       readable(prims, theme): every text against what is drawn under it (WCAG AA: 4.5 to 1, 3 to 1 for
                  large text); text that fails is set in the theme's ink or its paper colour, whichever reads.
 """
@@ -114,7 +115,8 @@ def at_most(size: float) -> float:
 
 
 # ---------------------------------------------------------------- measurement
-SAFE = 0.985  # a line is taken as this much narrower: the preview's font may kern a little differently
+SAFE = 0.985  # a line set in a font the app does not carry is taken as this much narrower: the preview may draw
+#               it in another font of the stack
 
 
 def families(css: str) -> list[str]:
@@ -123,24 +125,42 @@ def families(css: str) -> list[str]:
 
 def estimate(css: str, bold: bool = False) -> float:
     """Average character width as a fraction of the type size, per family: the fallback when no font file is here."""
-    first = str(css or "").split(",")[0]
-    base = (0.53 if "Georgia" in first else 0.55 if first.strip("'\" ").startswith("Arial") else 0.6 if "Consolas" in first
-            else 0.52 if "Trebuchet" in first else 0.49)
+    first = str(css or "").split(",")[0].strip("'\" ")
+    base = (0.53 if first in ("Georgia", "Source Serif 4") else 0.55 if first.startswith("Arial")
+            else 0.6 if first in ("Consolas", "Source Code Pro") else 0.52 if "Trebuchet" in first else 0.49)
     return base * (1.06 if bold else 1.0)
+
+
+def bundled(css: str) -> bool:
+    """Whether a stack starts with a font the app carries (and its file is here): the preview, the layout and the
+    file then all use that one font."""
+    from . import slides_fonts as Fo
+    fams = families(css)
+    return bool(fams) and Fo.bundled_file(fams[0]) is not None
 
 
 @lru_cache(maxsize=256)
 def _measurer(css: str, bold: bool):
     """width(text, size) for text set in a font stack, None when none of its fonts (nor a stand-in) is on this
-    computer. The file names the stack's first font and PowerPoint uses it where it is installed; the preview draws
-    with the first font of the stack the browser can load, which may be a later one (Calibri that only PowerPoint
-    carries is not the browser's). So text is measured in every font of the stack that is here and the widest
-    counts: what fits by this measure fits in the preview and in the file."""
+    computer. A stack that starts with a font the app carries is measured with that font alone: the preview loads
+    it and the file embeds it. Any other stack (a font the user picked, an uploaded template's): the file names
+    its first font and PowerPoint uses it where it is installed, while the preview draws with the first font of
+    the stack the browser can load, which may be a later one (Calibri that only PowerPoint carries is not the
+    browser's). So that text is measured in every font of the stack that is here and the widest counts."""
     from . import slides_fonts as Fo
     generic = ("serif", "sans-serif", "monospace", "system-ui")
     fams = [f for f in families(css) if f not in generic]
+    if bundled(css):
+        try:
+            m = Fo.measurer(fams[0], bold)
+        except Exception:
+            m = None
+        if m is not None:
+            return m
     found = []
     for fam in fams:
+        if Fo.bundled_name(fam) == Fo.SYMBOL_FONT:
+            continue  # only ever a fallback for single characters
         try:
             m = Fo.measurer(fam, bold) if Fo.has(fam) else None
         except Exception:
@@ -201,7 +221,8 @@ def lines(text: str, size: float, width_pt: float, css: str, bold: bool = False)
         return 1
     if _measurer(css, bool(bold)) is not None:
         from . import slides_fonts as Fo
-        n = Fo.lines(text, "", size, max(1.0, width_pt * SAFE), bool(bold), measure=_measurer(css, bool(bold)))
+        safe = 1.0 if bundled(css) else SAFE
+        n = Fo.lines(text, "", size, max(1.0, width_pt * safe), bool(bold), measure=_measurer(css, bool(bold)))
         if n is not None:
             return n
     return _estimated_lines(text, size, width_pt, css, bool(bold))

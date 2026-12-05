@@ -136,3 +136,63 @@ def test_a_figure_slide_switches_between_its_layouts_and_says_its_caption(page):
     expect(note).to_contain_text("Dense")
     if SHOTS:
         box.screenshot(path=str(Path(SHOTS) / f"big-view-quality-{page.engine}.png"))
+
+
+def test_the_preview_is_drawn_in_the_apps_own_fonts_and_nothing_leaves_this_computer(page):
+    """The built-in themes' fonts are the app's own files (static/slidefonts): loaded before the slides are drawn,
+    the computed font of every text is one of them, a line is as wide as the server measured it, and no request
+    goes anywhere but this app."""
+    from urllib.parse import urlparse
+    from app import slides_fonts as Fo
+    urls = []
+    page.on("request", lambda r: urls.append(r.url))
+    wanted = {"minimal": {"Source Serif 4", "Source Sans 3"}, "blueprint": {"Source Sans 3", "Source Code Pro"},
+              "nature": {"Source Serif 4"}, "lab": {"Source Sans 3"}}
+    maths = "x ∈ ℝ and ∇·E = ρ/ε₀"
+    for key, fams in wanted.items():
+        deck = dict(DECK, template="@" + key)
+        deck["slides"] = list(DECK["slides"]) + [{"layout": "bullets", "title": "Gauss", "bullets": [maths, "A plain point"]}]
+        box = _show(page, deck)
+        # as soon as the slides are on the page their fonts are loaded: nothing is drawn in a stand-in first
+        state = page.evaluate("""() => { const out = {};
+          for (const f of document.fonts) out[f.family.replace(/["']/g, '') + ' ' + f.weight + ' ' + f.style] = f.status;
+          return out; }""")
+        for fam in ("Source Sans 3", "Source Serif 4"):
+            for face in ("400 normal", "700 normal", "400 italic", "700 italic"):
+                assert state.get(f"{fam} {face}") == "loaded", (page.engine, key, fam, face, state)
+        assert state.get("Source Code Pro 400 normal") == "loaded" and state.get("Libertinus Math 400 normal") == "loaded", state
+        used = page.evaluate("""() => Array.from(new Set(Array.from(document.querySelectorAll(
+          '#chat-log .msg.assistant .md-visual-slides .sl-th .sl-slide .sp-p, #chat-log .msg.assistant .md-visual-slides .sl-th .sl-slide table.sp-tab'))
+          .map((n) => getComputedStyle(n).fontFamily.split(',')[0].trim().replace(/["']/g, ''))))""")
+        assert set(used) == fams, (page.engine, key, used)
+        assert all(page.evaluate('(f) => document.fonts.check(`16px "${f}"`)', f) for f in fams)
+    # the font that draws is the bundled file: a line is exactly as wide as the server measures it with that file
+    # (kerning and ligatures off, as the measurement is of plain advances)
+    for fam, bold in (("Source Sans 3", False), ("Source Sans 3", True), ("Source Serif 4", False), ("Source Code Pro", False)):
+        text = "Discharge current oscillates at 10 to 30 kHz"
+        w = page.evaluate("""([fam, bold, text]) => { const s = document.createElement('span');
+          s.style.cssText = `position:absolute;visibility:hidden;white-space:nowrap;font:${bold ? 700 : 400} 100px "${fam}";font-kerning:none;font-variant-ligatures:none`;
+          s.textContent = text; document.body.append(s); const w = s.getBoundingClientRect().width; s.remove(); return w; }""", [fam, bold, text])
+        assert w == pytest.approx(Fo.measurer(fam, bold)(text, 100), abs=1.0), (page.engine, fam, bold)
+    # a symbol the text font lacks is drawn in the app's symbols font, not one of the computer's
+    sym = page.evaluate("""() => { const w = (fam) => { const s = document.createElement('span');
+          s.style.cssText = `position:absolute;visibility:hidden;white-space:nowrap;font:400 100px ${fam}`;
+          s.textContent = '∈ℝ∇'; document.body.append(s); const r = s.getBoundingClientRect().width; s.remove(); return r; };
+        return [w(`"Source Sans 3", "Libertinus Math", sans-serif`), w(`"Libertinus Math"`)]; }""")
+    assert sym[0] == pytest.approx(sym[1], abs=0.5) and sym[0] == pytest.approx(Fo.measurer("Libertinus Math")("∈ℝ∇", 100), abs=1.0)
+    hosts = {urlparse(u).hostname for u in urls if not u.startswith(("data:", "blob:", "about:"))}
+    assert hosts <= {"127.0.0.1"}, hosts
+    assert not any(".ttf" in u and "/static/slidefonts/" not in u and "/api/slides/asset/" not in u for u in urls), urls
+
+
+def test_downloading_says_which_fonts_are_not_in_the_file(page):
+    """A font you picked that the app does not carry is not embedded: the line under the slides says so."""
+    box = _show(page, dict(DECK, template="@lab"))
+    with page.expect_download():
+        box.get_by_role("button", name="Download .pptx").click()
+    expect(box.locator(".sl-msg")).to_contain_text("Downloaded")
+    assert "not embedded" not in box.locator(".sl-msg").inner_text()
+    box = _show(page, dict(DECK, template="@lab", type={"heading": {"font": "Georgia"}}))
+    with page.expect_download():
+        box.get_by_role("button", name="Download .pptx").click()
+    expect(box.locator(".sl-msg")).to_contain_text("This deck uses Georgia, and it is not embedded in the file")

@@ -29,7 +29,10 @@ Endpoints (installed by app/server.py):
   PUT    /api/slides/templates/default       {id} ("" = the built-in one)
   DELETE /api/slides/templates/{id}
   POST   /api/slides/preview                 {src, template?} -> {outline, theme, warnings} (400 with what's wrong)
-  POST   /api/slides/export                  {outline | src, template?, figures?: {n: data URL}} -> {url, name}
+  POST   /api/slides/export                  {outline | src, template?, figures?: {n: data URL}} -> {url, name,
+                                             font_note}: a built-in theme's deck carries the app's fonts inside it
+                                             (app/slides_fonts.py embed); font_note is "" unless a font the deck
+                                             uses is not in the file, and then says which
   POST   /api/slides/revise                  {outline | src, instruction} -> {src}: the AI agent revises them
   GET    /api/slides/style                   your style: {style, fonts, logo}
   PUT    /api/slides/style                   {accent?, accent2?, head?, body?, footer?, default?}
@@ -704,9 +707,13 @@ def set_default(tid: str) -> None:
 
 # ---------------------------------------------------------------- python-pptx helpers
 # ---------------------------------------------------------------- your style (on top of a built-in theme)
-# Fonts on both Macs and Windows (Calibri comes with Office and Keynote substitutes it), with the stack the
+# The fonts the app carries first (the same on every computer, embedded in the file: app/slides_fonts.py), then
+# fonts on both Macs and Windows (Calibri comes with Office and Keynote substitutes it), with the stack the
 # preview uses when a font isn't installed where the page runs.
 STYLE_FONTS = {
+    "Source Sans 3": "'Source Sans 3', 'Libertinus Math', 'Helvetica Neue', Helvetica, Arial, sans-serif",
+    "Source Serif 4": "'Source Serif 4', 'Libertinus Math', Georgia, 'Times New Roman', serif",
+    "Source Code Pro": "'Source Code Pro', 'Libertinus Math', Menlo, Consolas, 'Courier New', monospace",
     "Calibri": "Calibri, Carlito, 'Segoe UI', 'Helvetica Neue', Helvetica, Arial, sans-serif",
     "Arial": "Arial, 'Helvetica Neue', Helvetica, 'Liberation Sans', sans-serif",
     "Helvetica": "'Helvetica Neue', Helvetica, Arial, 'Liberation Sans', sans-serif",
@@ -1476,6 +1483,7 @@ def _draw(slide, prims: list[dict], sw: int, sh: int, figs: dict) -> None:
     from pptx.enum.text import MSO_ANCHOR, PP_ALIGN, MSO_AUTO_SIZE
     from pptx.enum.dml import MSO_LINE_DASH_STYLE
     from pptx.util import Emu, Pt
+    from . import slides_fonts as Fo
     kz = (sw / 12700) / 960  # sizes are points on a 960 pt wide slide: a 4:3 template's slide is narrower
     kz = 1.0 if abs(kz - 1) < 0.002 else kz  # 13.333 in is 960 pt
     Pz = lambda v: Pt(round(v * kz, 2))
@@ -1556,18 +1564,24 @@ def _draw(slide, prims: list[dict], sw: int, sh: int, figs: dict) -> None:
             tf.vertical_anchor = anchor.get(pr.get("valign", "t"), MSO_ANCHOR.TOP)
             for i, para in enumerate(pr.get("paras") or []):
                 p = tf.paragraphs[0] if i == 0 else tf.add_paragraph()
-                r = p.add_run()
-                r.text = para.get("text", "").replace("\n", " ")
-                f = r.font
-                f.size = Pz(para["size"])
-                f.name = para.get("font") or "Calibri"
-                f.bold = bool(para.get("bold"))
-                f.italic = bool(para.get("italic"))
-                f.color.rgb = _rgb(para.get("color") or "#000000")
+                face = para.get("font") or "Calibri"
+                r = None
+                # one run, or several where a symbol is set in the symbols font (app/slides_fonts.py runs)
+                for seg, fam in Fo.runs(para.get("text", "").replace("\n", " "), face):
+                    run = p.add_run()
+                    run.text = seg
+                    f = run.font
+                    f.size = Pz(para["size"])
+                    f.name = fam
+                    f.bold = bool(para.get("bold"))
+                    f.italic = bool(para.get("italic"))
+                    f.color.rgb = _rgb(para.get("color") or "#000000")
+                    r = r or run
                 p.alignment = align.get(para.get("align", "l"), PP_ALIGN.LEFT)
                 # the line pitch the layout measured and the preview draws (the size times "line"). PowerPoint's
-                # spacing is a multiple of the font's own line height (Calibri 1.22, Arial 1.15), so it is divided out
-                p.line_spacing = round(float(para.get("line") or 1.15) / _single_spacing(f.name, bool(para.get("bold"))), 3)
+                # spacing is a multiple of the font's own line height (Source Sans 3 1.33, Arial 1.15), so it is
+                # divided out
+                p.line_spacing = round(float(para.get("line") or 1.15) / _single_spacing(face, bool(para.get("bold"))), 3)
                 p.space_after = Pz(para.get("after") or 0)
                 b = para.get("bullet")
                 _bullet_xml(p, None if not b or re.match(r"^\d+\.$", b) else b, bool(b and re.match(r"^\d+\.$", b)),
@@ -1615,7 +1629,11 @@ def _draw(slide, prims: list[dict], sw: int, sh: int, figs: dict) -> None:
             for r_i, row in enumerate([cols] + rows):
                 for c_i in range(n):
                     cell = tbl.cell(r_i, c_i)
-                    cell.text = str(row[c_i]) if c_i < len(row) else ""
+                    cell.text = ""
+                    for seg, fam in Fo.runs(str(row[c_i]) if c_i < len(row) else "", pr.get("font") or "Calibri"):
+                        run = cell.text_frame.paragraphs[0].add_run()
+                        run.text = seg
+                        run.font.name = fam
                     cell.margin_left = cell.margin_right = Pt(8)
                     cell.margin_top = cell.margin_bottom = Pt(4)
                     cell.vertical_anchor = MSO_ANCHOR.MIDDLE
@@ -1629,7 +1647,6 @@ def _draw(slide, prims: list[dict], sw: int, sh: int, figs: dict) -> None:
                             p.alignment = PP_ALIGN.RIGHT
                         for run in p.runs:
                             run.font.size = Pz(pr["size"])
-                            run.font.name = pr.get("font") or "Calibri"
                             run.font.bold = r_i == 0 or strong
                             run.font.color.rgb = _rgb(pr["head_color"] if r_i == 0 else pr["ink"])
 
@@ -1701,6 +1718,38 @@ def _theme_deck(outline: dict, key: str, figs: dict, label, brand: bool = False)
     return prs
 
 
+_last_export = threading.local()  # what export() has to say about the file it just made (this request's thread)
+
+
+def export_font_note() -> str:
+    """After export(), on the same thread: "" when every font of the deck is embedded in the file, else the sentence
+    the page shows (which fonts the deck uses that are not in the file)."""
+    return getattr(_last_export, "font_note", "") or ""
+
+
+def _embed_fonts(prs, key: str, brand: bool = False) -> str:
+    """The app's own fonts in a built-in theme's deck: named in the theme's font scheme (what text typed in
+    PowerPoint gets), described on every run (PANOSE and pitch, so a computer without them picks a close font) and
+    embedded in the file. Returns the note for the page: "" when every font the deck names is in the file."""
+    from . import slides_design as D, slides_fonts as Fo
+    try:
+        t = branded_theme(key) if brand else (D.THEMES.get(key) or D.THEMES[D.DEFAULT_THEME])
+        Fo.scheme(prs, t["head"][0], t["body"][0])
+    except Exception as e:
+        print(f"[research_brain] slides: the theme's font scheme was not set: {e!r}")
+    used: dict = {}
+    try:
+        used = Fo.faces_used(prs)
+        Fo.describe(prs)
+        Fo.embed(prs, used)
+    except Exception as e:  # the deck is still made, with the fonts named: the page says they are not in the file
+        print(f"[research_brain] slides: fonts were not embedded: {e!r}")
+    try:
+        return Fo.export_note(Fo.not_embedded(prs, used or None))
+    except Exception:
+        return ""
+
+
 def export(outline: dict, tid: str = "", figures: dict | None = None, cite_label=None) -> tuple[bytes, str]:
     """(.pptx bytes, file name) for a normalized outline: in a built-in theme (drawn by app/slides_design.py), or
     from an uploaded template's own layouts (with the same planning, fitting and new kinds of slide)."""
@@ -1710,11 +1759,13 @@ def export(outline: dict, tid: str = "", figures: dict | None = None, cite_label
     mode, which = resolve(base, outline)
     if mode == "theme":
         prs = _theme_deck(outline, which, figs, label, brand)
+        _last_export.font_note = _embed_fonts(prs, which, brand)
         buf = io.BytesIO()
         prs.save(buf)
         from .savefile_api import tidy_name
         name = tidy_name(outline.get("title") or "Slides", "Slides", 80)
         return buf.getvalue(), f"{name}.pptx"
+    _last_export.font_note = ""  # a template keeps its own fonts (its note is on the page: font_info)
     prs, _planned = template_deck(outline, which, figs, label)
     buf = io.BytesIO()
     prs.save(buf)
@@ -2822,6 +2873,7 @@ def api_open(body: ExportIn):
         raise
     except Exception as e:
         raise HTTPException(500, f"The slides couldn't be made: {type(e).__name__}: {e}")
+    font_note = export_font_note()
     p = _save_for_opening(raw, name)
     kind, arg = powerpoint_launch(str(p))
     try:
@@ -2833,7 +2885,7 @@ def api_open(body: ExportIn):
             os.startfile(arg)  # noqa: S606 (a .pptx the app just made, opened by PowerPoint)
     except OSError as e:
         return {"opened": False, "path": str(p), "reason": f"PowerPoint didn't start ({e}): presenting in the browser"}
-    return {"opened": True, "app": "PowerPoint", "path": str(p), "name": p.name}
+    return {"opened": True, "app": "PowerPoint", "path": str(p), "name": p.name, "font_note": font_note}
 
 
 @router.post("/api/slides/export")
@@ -2846,6 +2898,7 @@ def api_export(body: ExportIn):
         raise
     except Exception as e:
         raise HTTPException(500, f"The slides couldn't be made: {type(e).__name__}: {e}")
+    font_note = export_font_note()
     try:  # the shared one-time download link (app/savefile_api.py), saved the same way in every window
         from . import savefile_api
         url = savefile_api.save_file(savefile_api.SaveIn(name=name, mime=PPTX_MIME, data=base64.b64encode(raw).decode()))["url"]
@@ -2857,7 +2910,7 @@ def api_export(body: ExportIn):
                 _files.pop(k, None)
             _files[token] = (now + 600, name, raw)
         url = f"/api/slides/file/{token}"
-    return {"url": url, "name": name, "slides": len(outline["slides"]), "bytes": len(raw)}
+    return {"url": url, "name": name, "slides": len(outline["slides"]), "bytes": len(raw), "font_note": font_note}
 
 
 @router.get("/api/slides/file/{token}")
