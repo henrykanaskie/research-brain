@@ -156,15 +156,29 @@ def open_app(timeout=120, updates=False):
         del os.environ[k]
     os.startfile(str(shortcut()))  # noqa: S606  (the Start menu entry itself: pythonw, no console)
     t0 = time.time()
+    unsigned = 0
     while time.time() - t0 < timeout:
         try:
             s = api("GET", "/api/status", timeout=3)
+            if "vault" not in s:
+                # Answered as to a stranger ({"running": true}): this request carried no token, or not this
+                # server's. The token file is made as the server starts, and on Windows a connection to a port
+                # nobody listens on yet is retried for about two seconds, so a request whose header was read before
+                # the file existed can arrive after the server is up. Ask again, reading the file again.
+                unsigned += 1
+                time.sleep(0.5)
+                continue
             assert Path(s["vault"]).is_relative_to(DATA), f"it opened another library: {s['vault']}"
             return f"{time.time() - t0:.0f} s"
         except (OSError, AssertionError) as e:
             if "another library" in str(e):
                 raise
             time.sleep(0.5)
+    tok = Path(DATA) / "local-token"
+    if unsigned:
+        raise AssertionError(f"something answers at {BASE}, but not to the token of this data folder ({unsigned} times; "
+                             f"{tok} {'exists' if tok.exists() else 'does not exist'}): a research brain of another "
+                             "data folder is still running, or the server did not make its token. app.log:\n" + log_tail())
     raise AssertionError("it never answered. app.log:\n" + log_tail())
 
 
