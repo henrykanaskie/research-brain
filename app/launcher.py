@@ -343,7 +343,8 @@ end idle
 on quit
 	if not selfQuit then
 		try
-			do shell script "curl -sf -m 3 -X POST -H 'Content-Type: application/json' -H \\"{localauth.HEADER}: $(cat " & quoted form of tokenPath & ")\\" -d '{{}}' " & base & "/api/quit >/dev/null"
+			-- the token goes to curl on its standard input (-K -), never as an argument: every account can read arguments with ps
+			do shell script "printf 'header = \\"{localauth.HEADER}: %s\\"\\\\n' \\"$(cat " & quoted form of tokenPath & ")\\" | curl -sf -m 3 -X POST -H 'Content-Type: application/json' -K - -d '{{}}' " & base & "/api/quit >/dev/null"
 		end try
 	end if
 	continue quit

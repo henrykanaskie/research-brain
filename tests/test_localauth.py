@@ -420,9 +420,61 @@ def test_the_launcher_and_scripts_send_the_token(tmp_path, monkeypatch):
     assert [r.full_url for r in sent] == ["http://127.0.0.1:8799/api/quit", "http://127.0.0.1:8799/api/import/pdf"]
     assert all(r.get_header("X-rb-token") == localauth.token() for r in sent)
     src = launcher._mac_applet_source("/usr/local/bin/research-brain", 8799)
-    assert "X-RB-Token: $(cat " in src and str(tmp_path / "data" / "local-token") in src
+    assert "X-RB-Token: %s" in src and "$(cat " in src and str(tmp_path / "data" / "local-token") in src
     ps1 = (ROOT / "install.ps1").read_text(encoding="utf-8")
     assert '"local-token"' in ps1 and '$Hdr["X-RB-Token"] = $Tok' in ps1 and "-Headers $Hdr" in ps1
     run_sh = (ROOT / "run.sh").read_text(encoding="utf-8")
     assert run_sh.count("-m app.cli link") == 2 and 'open "http://' not in run_sh
     purge_app()
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="the Dock applet is a Mac thing (osascript builds its shell line)")
+def test_the_dock_applets_quit_never_shows_the_token_to_other_accounts(tmp_path, monkeypatch):
+    """Every account on a Mac can read every process's arguments (ps). The Dock applet's Quit sends the token to the
+    server with curl: it must reach curl on its standard input, never as an argument."""
+    import http.server
+    import re
+    import subprocess
+    import threading
+    monkeypatch.setenv("RB_DATA_DIR", str(tmp_path / "data dir"))  # a space: the path is quoted on its way
+    purge_app()
+    from app import launcher, localauth
+    token = localauth.token()
+    got = []
+
+    class H(http.server.BaseHTTPRequestHandler):
+        def do_POST(self):
+            got.append((self.path, self.headers.get("X-RB-Token"), self.headers.get("Content-Type"),
+                        self.rfile.read(int(self.headers.get("Content-Length") or 0))))
+            self.send_response(200)
+            self.send_header("Content-Length", "2")
+            self.end_headers()
+            self.wfile.write(b"{}")
+
+        def log_message(self, *a):
+            pass
+    srv = http.server.HTTPServer(("127.0.0.1", 0), H)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    try:
+        src = launcher._mac_applet_source("/usr/local/bin/research-brain", srv.server_port)
+        line = next(l for l in src.splitlines() if "/api/quit" in l)
+        expr = re.match(r"\s*do shell script (.*)$", line).group(1)
+        props = [l for l in src.splitlines() if l.startswith(("property tokenPath", "property base"))]
+        script = "\n".join(l.replace("property ", "set ").replace(" : ", " to ", 1) for l in props) + f"\nreturn {expr}"
+        shell = subprocess.run(["osascript", "-e", script], capture_output=True, text=True, timeout=30).stdout.strip()
+        assert "curl" in shell and token not in shell
+        # a stand-in curl that writes down its arguments, then runs the real one
+        bin_dir = tmp_path / "bin"
+        bin_dir.mkdir()
+        real = subprocess.run(["/usr/bin/which", "curl"], capture_output=True, text=True).stdout.strip()
+        (bin_dir / "curl").write_text(f'#!/bin/sh\nprintf "%s\\n" "$@" > "{tmp_path}/argv"\nexec {real} "$@"\n')
+        (bin_dir / "curl").chmod(0o755)
+        r = subprocess.run(["/bin/sh", "-c", shell], env={**os.environ, "PATH": f"{bin_dir}:{os.environ['PATH']}"},
+                           capture_output=True, text=True, timeout=30)
+        assert r.returncode == 0, r.stderr
+        assert got == [("/api/quit", token, "application/json", b"{}")]
+        argv = (tmp_path / "argv").read_text()
+        assert token not in argv, "the token was an argument of curl, readable by every account with ps"
+    finally:
+        srv.shutdown()
+        purge_app()
