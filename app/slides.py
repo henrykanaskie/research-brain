@@ -76,7 +76,9 @@ SYNONYMS = {
     "two-column": "two-column", "two-columns": "two-column", "columns": "two-column", "comparison": "two-column",
     "twocolumn": "two-column", "2-column": "two-column", "2col": "two-column", "two-content": "two-column",
     "figure": "figure", "image": "figure", "picture": "figure", "image-or-figure": "figure", "chart": "figure",
-    "diagram": "figure", "graph": "figure",
+    "diagram": "figure", "graph": "figure", "figure-full": "figure", "full-slide-figure": "figure", "figure-only": "figure",
+    "figure-takeaway": "figure", "figure-and-takeaway": "figure", "assertion-evidence": "figure",
+    "assertion-and-evidence": "figure", "figure-points": "figure", "figure-and-points": "figure",
     "quote": "quote", "quotation": "quote",
     "closing": "closing", "end": "closing", "thanks": "closing", "thank-you": "closing", "questions": "closing",
     "final": "closing",
@@ -90,6 +92,15 @@ SYNONYMS = {
     "agenda": "agenda", "contents": "agenda", "overview": "agenda", "outline": "agenda", "toc": "agenda",
     "references": "references", "bibliography": "references", "sources": "references", "citations": "references",
     "further-reading": "references",
+}
+# how a figure slide may be arranged ("figure_layout", or said as the layout's name)
+FIGURE_LAYOUT_NAMES = {
+    "full": "full", "figure-full": "full", "full-slide": "full", "full-slide-figure": "full", "figure-only": "full",
+    "takeaway": "takeaway", "figure-takeaway": "takeaway", "70-30": "takeaway", "70/30": "takeaway", "split": "takeaway",
+    "figure-and-takeaway": "takeaway",
+    "assertion": "assertion", "assertion-evidence": "assertion", "assertion-and-evidence": "assertion", "evidence": "assertion",
+    "claim": "assertion",
+    "callouts": "callouts", "points": "callouts", "figure-points": "callouts", "figure-and-points": "callouts",
 }
 MAX_SLIDES = 60
 MAX_BULLETS = 12
@@ -323,6 +334,16 @@ def normalize(src) -> tuple[dict, list[str]]:
             slide["caption"] = _text(s.get("caption"), 300)
             if s.get("bullets") and kind == "figure":
                 slide["bullets"] = _items(s.get("bullets"))[:4]
+            if kind == "figure":
+                # how the figure is arranged (app/slides_design.py figure_layout): the outline's own word for it,
+                # or the layout's name ("assertion-evidence", "figure-takeaway"); left out, the app picks
+                how = FIGURE_LAYOUT_NAMES.get(re.sub(r"[\s_]+", "-", str(s.get("figure_layout") or s.get("arrangement") or "").strip().lower())) \
+                    or FIGURE_LAYOUT_NAMES.get(re.sub(r"[\s_]+", "-", str(s.get("layout") or s.get("kind") or s.get("type") or "").strip().lower()))
+                if how:
+                    slide["figure_layout"] = how
+                for key, cap in (("takeaway", 240), ("assertion", 200), ("alt", 300)):
+                    if isinstance(s.get(key), str) and s[key].strip() and not L.is_junk(s[key]):
+                        slide[key] = _text(s[key], cap)
         if kind == "stat":
             # read long, so a sentence written as the "number" is seen whole (and becomes a list, below)
             slide["stat"] = _text(s.get("stat") or s.get("value") or s.get("number") or s.get("subtitle"), 240)
@@ -870,13 +891,15 @@ def _brand_prims(planned: list[dict], decks: list, t: dict, style: dict, logo: d
                 w = min(0.12, h * a * 9 / 16)
                 h = w / a * 16 / 9
                 # left of the slide number (which sits at the bottom right)
-                prims.append({"type": "pic", "figure": "logo", "url": logo["url"], "x": 1 - M - 0.09 - w,
-                              "y": 0.975 - h, "w": w, "h": h, "role": "logo"})
+                prims.append({"type": "pic", "figure": "logo", "url": logo["url"], "x": D.G.col(12) - 0.012 - w,
+                              "y": D.G.FOOT_Y + D.G.FOOT_H - h, "w": w, "h": h, "role": "logo"})
         if style.get("footer") and not has_cite:
-            size = 12 if big else 9.5
-            y = 0.89 if big else 0.925
-            prims.append(D._text(M, y, min(0.62, (bg["w"] if bg else 1) - M - 0.02), 0.05, [D._para(style["footer"], size, t, color=muted, line=1.05)],
+            size = D.G.LABEL if big else D.G.FOOT
+            y = 0.87 if big else D.G.FOOT_Y
+            wide = D.G.span(1, 5)[1] if bg and bg["w"] < 0.999 else D.G.span(1, 8)[1]
+            prims.append(D._text(M, y, wide, D.G.FOOT_H, [D._para(style["footer"], size, t, color=muted, line=1.05)],
                                  valign="b", role="brand"))
+            D.G.readable(prims, t)  # the footer line too is read against what is under it
 
 
 def _open(src=None):
@@ -1382,8 +1405,8 @@ def _rgb(hexc: str):
     return RGBColor.from_string(hexc.lstrip("#").upper())
 
 
-def _bullet_xml(p, char: str | None, numbered: bool, level: int, size: float) -> None:
-    """A real PowerPoint bullet (hanging indent) on paragraph p."""
+def _bullet_xml(p, char: str | None, numbered: bool, level: int, size: float, start: int = 1) -> None:
+    """A real PowerPoint bullet (hanging indent) on paragraph p. start: the number a numbered list goes on from."""
     from pptx.oxml.ns import qn
     from pptx.util import Pt
     pPr = p._p.get_or_add_pPr()
@@ -1397,7 +1420,7 @@ def _bullet_xml(p, char: str | None, numbered: bool, level: int, size: float) ->
     pPr.set("marL", str(hang + int(Pt(18)) * level))
     pPr.set("indent", str(-hang))
     if numbered:
-        pPr.append(pPr.makeelement(qn("a:buAutoNum"), {"type": "arabicPeriod"}))
+        pPr.append(pPr.makeelement(qn("a:buAutoNum"), {"type": "arabicPeriod", **({"startAt": str(int(start))} if start > 1 else {})}))
     else:
         pPr.append(pPr.makeelement(qn("a:buChar"), {"char": char}))
 
@@ -1436,6 +1459,15 @@ def _as_slide_number(run) -> None:
     for child in list(r):  # a:rPr then a:t, the order a field wants too
         fld.append(child)
     r.getparent().replace(r, fld)
+
+
+def _single_spacing(font: str, bold: bool = False) -> float:
+    """A font's single line spacing as a multiple of its size (1.2 when the font can't be read here)."""
+    from . import slides_fonts as Fo
+    try:
+        return Fo.line_height(font, bold) or 1.2
+    except Exception:
+        return 1.2
 
 
 def _draw(slide, prims: list[dict], sw: int, sh: int, figs: dict) -> None:
@@ -1533,11 +1565,13 @@ def _draw(slide, prims: list[dict], sw: int, sh: int, figs: dict) -> None:
                 f.italic = bool(para.get("italic"))
                 f.color.rgb = _rgb(para.get("color") or "#000000")
                 p.alignment = align.get(para.get("align", "l"), PP_ALIGN.LEFT)
-                p.line_spacing = float(para.get("line") or 1.15)
+                # the line pitch the layout measured and the preview draws (the size times "line"). PowerPoint's
+                # spacing is a multiple of the font's own line height (Calibri 1.22, Arial 1.15), so it is divided out
+                p.line_spacing = round(float(para.get("line") or 1.15) / _single_spacing(f.name, bool(para.get("bold"))), 3)
                 p.space_after = Pz(para.get("after") or 0)
                 b = para.get("bullet")
                 _bullet_xml(p, None if not b or re.match(r"^\d+\.$", b) else b, bool(b and re.match(r"^\d+\.$", b)),
-                            int(para.get("level") or 0), para["size"] * kz)
+                            int(para.get("level") or 0), para["size"] * kz, int(para.get("start") or 1))
                 if para.get("field") == "slidenum":
                     _as_slide_number(r)
             if pr.get("fit"):  # the text was too long even at the smallest size: let PowerPoint shrink it
@@ -1550,7 +1584,9 @@ def _draw(slide, prims: list[dict], sw: int, sh: int, figs: dict) -> None:
             if blob is not None:
                 pic = _fit_picture(slide, blob, (X(pr["x"]), Y(pr["y"]), X(pr["w"]), Y(pr["h"])))
                 if str(pr.get("figure")).isdigit():
-                    _name_figure(pic, pr["figure"])
+                    _name_figure(pic, pr["figure"], pr.get("alt") or "")
+                elif pr.get("role") == "logo":
+                    _alt(pic, "Logo")
         elif t == "table":
             cols, rows = pr.get("columns") or [], pr.get("rows") or []
             n = max(1, len(cols))
@@ -1939,12 +1975,21 @@ def _set_font_scale(tf, f: float, red: float) -> None:
         body.insert(0, na)
 
 
-def _name_figure(shape, n) -> None:
-    """The picture is the answer's figure n: named so (the preview draws the page's own figure in its place)."""
+def _name_figure(shape, n, alt: str = "") -> None:
+    """The picture is the answer's figure n: named so (the preview draws the page's own figure in its place: a
+    picture named "Figure n" on a slide, app/slides_ooxml.py), with its alternative text: what a screen reader
+    says for it (its caption, else the slide's title)."""
     try:
         nv = shape._element.xpath("./p:nvPicPr/p:cNvPr")[0]
         nv.set("name", f"Figure {n}")
-        nv.set("descr", f"rb-figure {n}")
+        nv.set("descr", (alt or f"Figure {n}").strip())
+    except Exception:
+        pass
+
+
+def _alt(shape, text: str) -> None:
+    try:
+        shape._element.xpath("./p:nvPicPr/p:cNvPr")[0].set("descr", text)
     except Exception:
         pass
 
@@ -2120,7 +2165,8 @@ def template_deck(outline: dict, which: str, figs: dict, label, typ: dict | None
                 if placed is None:
                     cap_h = int(sh * 0.06) if s.get("caption") else 0
                     placed = _fit_picture(slide, blob, (area[0], area[1], area[2], area[3] - cap_h))
-                _name_figure(placed, n_fig)
+                from .slides_design import alt_text
+                _name_figure(placed, n_fig, alt_text(s))
             if s.get("caption"):
                 if pic_ph is not None and bodies and not s.get("bullets"):  # the layout's own caption box
                     bodies[0].text_frame.text = s["caption"]

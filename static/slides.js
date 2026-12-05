@@ -18,6 +18,9 @@
   const KINDS = [['title', 'Title'], ['section', 'Section'], ['bullets', 'Bullets'], ['two-column', 'Two columns'],
     ['figure', 'Figure'], ['stat', 'Big number'], ['table', 'Table'], ['process', 'Process / timeline'],
     ['image', 'Full-slide picture'], ['quote', 'Quote'], ['agenda', 'Agenda'], ['references', 'References'], ['closing', 'Closing']];
+  // how a figure slide is arranged (app/slides_design.py figure_layout); left to the app unless the user picks one
+  const FIG_LAYOUTS = [['full', 'Figure over the whole slide'], ['takeaway', 'Figure and its takeaway (70 / 30)'],
+    ['assertion', 'Assertion and evidence'], ['callouts', 'Figure with points beside it']];
   const AUTO = { title: 'a title slide', agenda: 'an agenda', references: 'the references', closing: 'a closing slide' };
   const PT = 100 / 960;  // a 16:9 slide is 960 pt wide: 1 pt in container width units
 
@@ -598,7 +601,8 @@
         const n = box(el('div', { class: 'sp sp-pic' + (p.role === 'figure' ? ' sl-fig ox' : '') }), p);
         const url = p.url || figureUrl((figs || [])[p.figure - 1]);  // p.url: your logo (app/slides.py, Your style)
         if (url) {
-          const im = el('img', { src: url, alt: p.url ? 'Logo' : `Figure ${p.figure}` });
+          // what a screen reader says for the figure: its caption or the slide's title (the file's alt text too)
+          const im = el('img', { src: url, alt: p.url ? 'Logo' : (p.alt || `Figure ${p.figure}`) });
           // the figure on what the file puts under it: the slide's own colour for one drawn in the theme, white otherwise
           if (!p.url) im.style.background = figureBg((figs || [])[p.figure - 1]);
           n.append(im);
@@ -1095,6 +1099,26 @@
           ...field('Left', area(itemsToText(s.left), (v) => { s.left = textToItems(v); })),
           ...field('Right heading', input(s.right_title, (v) => { s.right_title = v; })),
           ...field('Right', area(itemsToText(s.right), (v) => { s.right = textToItems(v); })));
+      }
+      if (s.layout === 'figure') {
+        // the arrangement: the app's choice (named), or the one picked here
+        const planned = view.planned.find((q) => comesFrom(q, sel) && q.layout === 'figure');
+        const picked = planned && (FIG_LAYOUTS.find(([v]) => v === planned.figure_layout) || [])[1];
+        const how = el('select', { id: id(), title: 'How the figure and the text share the slide' });
+        const auto = el('option', { value: '', text: picked && !s.figure_layout ? `Chosen by the app: ${picked.toLowerCase()}` : 'Chosen by the app' });
+        if (!s.figure_layout) auto.selected = true;
+        how.append(auto);
+        for (const [v, l] of FIG_LAYOUTS) { const o = el('option', { value: v, text: l }); if (v === s.figure_layout) o.selected = true; how.append(o); }
+        how.addEventListener('change', () => {
+          if (how.value) s.figure_layout = how.value; else delete s.figure_layout;
+          changed(true); paintEditor();
+        });
+        rows.push(...field('Figure layout', how));
+        const shownAs = s.figure_layout || (planned && planned.figure_layout) || '';
+        if (shownAs === 'takeaway' || s.takeaway) {
+          rows.push(...field('Takeaway', input(s.takeaway, (v) => { if (v.trim()) s.takeaway = v; else delete s.takeaway; },
+            { placeholder: 'The one thing to see in the figure', title: 'One sentence, set beside the figure. Empty: the first point is used.' })));
+        }
       }
       if (s.layout === 'figure' || s.layout === 'image') {
         const n = figs().length;

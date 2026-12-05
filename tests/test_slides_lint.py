@@ -252,7 +252,7 @@ def test_tables_are_measured_and_numbers_sit_flush_right(data_dir):
     assert D.numeric_columns([["-", "x"], ["", "y"]], 2) == [False, False]  # blanks alone are not numbers
     # type by the number of columns
     sizes = [D.table_layout([str(i) for i in range(n)], [["1"] * n] * 3, 800, 300, D.SANS)["size"] for n in (2, 4, 6, 8)]
-    assert sizes == [18, 16, 12.5, 11]
+    assert sizes == [18, 16, 12, 10.5] and all(z in D.G.SIZES for z in sizes)  # sizes of the one type scale
     # a row whose cell wraps is taller; a table too tall for its height gets smaller type, never below the floor
     lay = D.table_layout(["Method", "Note"], [["A", "short"], ["B", "a much longer note " * 8]], 800, 300, D.SANS)
     assert lay["heights"][2] > lay["heights"][1] * 1.8 and lay["widths"][1] > lay["widths"][0] and lay["fits"]
@@ -262,7 +262,7 @@ def test_tables_are_measured_and_numbers_sit_flush_right(data_dir):
     o, _ = S.normalize({"slides": [BAD["slides"][13]]})
     p = D.plan(o, auto_structure=False)
     tab = next(x for x in D.render(p[0], "lab", {"n": 1}) if x["type"] == "table")
-    assert tab["align"] == ["l"] + ["r"] * 7 and tab["emph"] == 10 and tab["size"] == 11
+    assert tab["align"] == ["l"] + ["r"] * 7 and tab["emph"] == 10 and tab["size"] == 10.5
     assert len(tab["widths"]) == 8 and len(tab["heights"]) == 11 and tab["emph_fill"] != tab["stripe"]
     raw, _ = S.export(o, "@lab")
     tbl = next(sh for sl in Presentation(io.BytesIO(raw)).slides for sh in sl.shapes if sh.has_table).table
@@ -272,13 +272,13 @@ def test_tables_are_measured_and_numbers_sit_flush_right(data_dir):
     assert all(bold(0)) and all(bold(10)) and not any(bold(9))
     assert tbl.cell(10, 0).fill.fore_color.rgb != tbl.cell(8, 0).fill.fore_color.rgb
     widths = [c.width for c in tbl.columns]
-    assert widths[0] > widths[7] and abs(sum(widths) - int(0.87 * 13.333 * 914400)) < 914400 * 0.05
+    assert widths[0] > widths[7] and abs(sum(widths) - int(D.G.span(1, 12)[1] * 13.333 * 914400)) < 914400 * 0.01  # the grid's twelve columns
     # a table too long for a slide even in small type is continued with its header, the emphasised row where it lands
-    long_ = {"layout": "table", "title": "Long", "columns": ["Method", "What it does"], "emphasis": 13,
-             "rows": [[f"M{i}", "a description that takes its room on the slide " * 5] for i in range(14)]}
+    long_ = {"layout": "table", "title": "Long", "columns": ["Method", "What it does", "Why"], "emphasis": 13,
+             "rows": [[f"M{i}"] + ["a description that takes its room on the slide " * 5] * 2 for i in range(14)]}
     p = D.plan(S.normalize({"slides": [long_]})[0], auto_structure=False)
     assert [x["title"] for x in p] == ["Long", "Long (continued)"] and [len(x["rows"]) for x in p] == [7, 7]
-    assert [x["emphasis"] for x in p] == [0, 6] and all(x["columns"] == ["Method", "What it does"] for x in p)
+    assert [x["emphasis"] for x in p] == [0, 6] and all(x["columns"] == ["Method", "What it does", "Why"] for x in p)
     for prims in D.render_deck(p, "blueprint"):
         assert _overflow(prims) == []
 
@@ -298,12 +298,20 @@ def test_every_slide_has_a_score_with_its_reasons(data_dir, monkeypatch):
         by.setdefault(s["src"], []).append(s)
     assert by[0][0]["quality"] == {"score": 100, "level": "good", "reasons": []}
     assert by[10][0]["quality"]["level"] != "good" and by[10][0]["quality"]["score"] < by[2][0]["quality"]["score"] < 100
-    assert any("Small table text (11 pt)" in r for r in by[13][0]["quality"]["reasons"])
-    # text that does not fit even at the smallest size is said, and costs the most
+    assert any("Small table text (10.5 pt)" in r for r in by[13][0]["quality"]["reasons"])
+    # two columns too full for one slide are continued (repaired, with the reason), not shrunk
     crowded = D.plan({"slides": [{"layout": "two-column", "title": "Crowded", "left": ["a point of several words here"] * 24,
                                   "right": ["another point of several words"] * 24}]}, auto_structure=False)
     D.render_deck(crowded, "lab")
-    assert any("shrunk to fit" in r for r in crowded[0]["quality"]["reasons"]) and crowded[0]["quality"]["level"] != "good"
+    assert len(crowded) == 2 and crowded[1]["title"] == "Crowded (continued)" and sum(len(c["left"]) for c in crowded) == 24
+    assert all(any("continued over 2 slides" in r for r in c["quality"]["reasons"]) and c["quality"]["level"] != "good" for c in crowded)
+    assert not any("shrunk to fit" in r for c in crowded for r in c["quality"]["reasons"])
+    # text that does not fit even at the smallest size is said, and costs the most
+    o, _ = S.normalize({"slides": [{"layout": "process", "title": "Steps", "steps": [
+        {"title": "A step with a name", "text": "detail words that go on and on " * 6} for _ in range(7)]}]})
+    wordy = D.plan(o, auto_structure=False)
+    D.render_deck(wordy, "lab")
+    assert any("shrunk to fit" in r for r in wordy[0]["quality"]["reasons"]) and wordy[0]["quality"]["level"] != "good"
     # the preview carries the score inside the planned slides, with what normalize repaired on the slide it was on
     monkeypatch.setattr(S, "has_powerpoint", lambda: False)
     pv = S.api_preview(S.PreviewIn(outline=BAD, template="@lab"))

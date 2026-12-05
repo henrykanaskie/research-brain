@@ -1217,7 +1217,10 @@ class Renderer:
         name = (nv.get("name") if nv is not None else "") or ""
         m = re.fullmatch(r"Figure (\d+)", name)
         pr = {"type": "pic", **_frac(deck, (x, y, w, h)), "role": "art"}
-        if m and nv is not None and (nv.get("descr") or "").startswith("rb-figure"):
+        # the answer's own figure: a picture this app named "Figure n" on a slide (its description is its alternative
+        # text: the caption); a template's own artwork on a layout or a master is never taken for one
+        on_slide = "/slides/slide" in str(getattr(part, "partname", ""))
+        if m and nv is not None and (on_slide or (nv.get("descr") or "").startswith("rb-figure")):
             pr["figure"] = int(m.group(1))  # the page draws the answer's own figure here
             pr["role"] = "figure"
         else:

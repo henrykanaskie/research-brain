@@ -134,8 +134,12 @@ def kind_of(p: dict, para: dict, slide: dict, head_font: str) -> str | None:
     role = p.get("role")
     if role in ("cite", "number"):
         return "footer"
-    if role == "placeholder":
+    if role in ("placeholder", "badge", "numeral", "tag"):  # a number in a circle, a big number, a tag: by design
         return None
+    if role == "caption":
+        return "caption"
+    if role == "takeaway":
+        return "body"
     text = (para.get("text") or "").strip()
     layout = slide.get("layout")
     title = (slide.get("title") or "").strip()

@@ -80,7 +80,7 @@ def test_the_outline_keeps_the_type_and_the_preview_draws_it(data_dir):
     assert paras["Breathing-mode control"]["font"] == "Georgia" and paras["Breathing-mode control"]["size"] == 36.0
     assert paras["Oscillation limits lifetime"]["size"] == 20.0
     assert paras["Smith 2021"]["size"] == 8.0
-    assert paras["Measured at 1.5 kW"]["size"] == 10.0  # 12.5 x 0.8
+    assert paras["Measured at 1.5 kW"]["size"] == 9.6  # the scale's caption size, 12, x 0.8
     tab = next(p for pr in pv["prims"] for p in pr or [] if p.get("type") == "table")
     assert tab["size"] == 13.0
     assert pv["type"] == o["type"] and "Georgia" in pv["fonts"]

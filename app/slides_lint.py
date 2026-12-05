@@ -13,7 +13,9 @@ Two places call it:
                                  BULLET_WORDS words is shortened on the slide and kept whole in the speaker notes, a
                                  one-point slide joins its neighbour (same title, or same section), a long list is
                                  tightened, then set in two columns, and only then continued on as few slides as it
-                                 needs, and a table too tall for a slide is continued with its header.
+                                 needs, a table too tall for a slide is continued with its header, and two
+                                 columns or a list of references too full for one slide are continued too.
+                                 What fits is measured with the fonts themselves (app/slides_system.py).
                                  finish() then scores every slide, and after_render() adds what only the drawing
                                  knows (text that still does not fit).
 
@@ -375,15 +377,16 @@ def _theme() -> dict:
     global _MEASURE
     if _MEASURE is None:
         from . import slides_design as D
-        _MEASURE = max(D.THEMES.values(), key=lambda t: D._avg(t["body"][1]))
+        sample = "The quick brown fox jumps over the lazy dog 0123456789"
+        _MEASURE = max(D.THEMES.values(), key=lambda t: D.G.width(sample, 20, t["body"][1]))
     return _MEASURE
 
 
 def _top(title: str) -> float:
     """Where a content slide's text starts under its title (the tallest header of the built-in themes)."""
     from . import slides_design as D
-    t = _theme()
-    lines = D.lines_for(title or "", 32, D.W * (1 - 2 * D.M), t["head"][1], True)
+    w = D.W * D.G.span(1, 12)[1]
+    lines = max(D.lines_for(title or "", D.G.scale(t)["heading"][0], w, t["head"][1], t["head_bold"]) for t in D.THEMES.values())
     return 0.235 if lines <= 1 else 0.305
 
 
@@ -397,15 +400,33 @@ def _items_of(tops: list) -> list:
 
 
 def _height(tops: list, size: float, width: float) -> float:
-    """The height of a list at a size in a column width (both in fractions of the slide)."""
+    """The height of a list at a size in a column width (both in fractions of the slide), measured."""
     from . import slides_design as D
     return D.text_height(D._bullet_paras(_items_of(tops), size, _theme()), D.W * width) / D.H
 
 
+def _one_width() -> float:
+    from . import slides_design as D
+    return D.G.span(1, 12)[1]
+
+
+def _two_width() -> float:
+    """A column's text in a two-column slide: six columns of the grid, less the card's padding."""
+    from . import slides_design as D
+    return D.G.span(1, 6)[1] - 2 * D.G.PADX
+
+
+def _two_room(y: float, heads: bool = False) -> float:
+    """The height a column's list has in a two-column slide under a title that ends at y."""
+    from . import slides_design as D
+    return D.G.BOTTOM - y - (2 * D.G.PADY + 0.01) - (0.1 if heads else 0.0)
+
+
 def _single(tops: list, y: float) -> float | None:
     """The size a list fits at in one column, None when it does not even at the safe size."""
-    for z in range(24, SAFE_PT - 1, -1):
-        if _height(tops, z, 0.8) <= 0.9 - y:
+    from . import slides_design as D
+    for z in D.G.steps(24, SAFE_PT):
+        if _height(tops, z, _one_width()) <= D.G.BOTTOM - y:
             return float(z)
     return None
 
@@ -414,10 +435,11 @@ def _double(tops: list, y: float) -> tuple[float, int] | None:
     """(size, how many points go left) for the list in two balanced columns, None when it does not fit."""
     if len(tops) < 4:
         return None
-    room = 0.885 - y - 0.07
-    width = (1 - 2 * 0.065 - 0.03) / 2 - 0.05
+    from . import slides_design as D
+    room = _two_room(y)
+    width = _two_width()
     at = min(range(1, len(tops)), key=lambda k: (max(_height(tops[:k], COMFORT_PT, width), _height(tops[k:], COMFORT_PT, width)), -k))
-    for z in range(22, SAFE_PT - 1, -1):
+    for z in D.G.steps(20, SAFE_PT):
         if max(_height(tops[:at], z, width), _height(tops[at:], z, width)) <= room:
             return float(z), at
     return None
@@ -485,7 +507,7 @@ def _condense(p: dict, over: dict, cap: int) -> list[dict]:
     how = _layout_for(tops, _top(title), cap)
     if how or len(tops) <= 1:
         return [made(tops, how, 0, 1)]
-    weights = [_height([t], COMFORT_PT, 0.8) + 0.02 for t in tops]
+    weights = [_height([t], COMFORT_PT, _one_width()) + 0.02 for t in tops]
     y = _top(title + " (continued)")
     for k in range(2, len(tops) + 1):
         cuts = [0, *_partition(weights, k), len(tops)]
@@ -503,8 +525,8 @@ def _split_table(p: dict) -> list[dict]:
     rows = p.get("rows") or []
     t = _theme()
     y = _top(p.get("title") or "")
-    room = D.H * (0.86 - y - (0.07 if p.get("caption") else 0.01))
-    fits = lambda part: D.table_layout(p.get("columns") or [], part, D.W * (1 - 2 * D.M), room, t["body"][1])["fits"]
+    room = D.H * (D.G.BOTTOM - y - (0.09 if p.get("caption") else 0.0))
+    fits = lambda part: D.table_layout(p.get("columns") or [], part, D.W * D.G.span(1, 12)[1], room, t["body"][1])["fits"]
     if len(rows) < 2 or fits(rows):
         return [p]
     em = D.emphasised(p)
@@ -520,6 +542,84 @@ def _split_table(p: dict) -> list[dict]:
                     q["notes"] = ""
                 q["emphasis"] = em - j * size if em and j * size < em <= j * size + len(part) else 0
                 note(q, 12, f"The table is too long for one slide: continued over {len(parts)} slides")
+                out.append(q)
+            return out
+    return [p]
+
+
+SMALL_PT = 14      # the smallest a two-column slide's lists are set in (app/slides_design.py _two)
+REFS_PT = 12       # references are continued on another slide rather than set smaller than this
+
+
+def _chunks(tops: list, k: int, width: float) -> list[list]:
+    """A list of points cut into k runs of even height (fewer when it has fewer points)."""
+    k = max(1, min(k, len(tops)))
+    if k == 1:
+        return [tops]
+    cuts = [0, *_partition([_height([t], SMALL_PT, width) + 0.015 for t in tops], k), len(tops)]
+    return [tops[a:b] for a, b in zip(cuts, cuts[1:])]
+
+
+def _split_two(p: dict) -> list[dict]:
+    """A two-column slide whose lists do not fit even in their smallest type: continued, each column over as few
+    slides as it needs, with its headings."""
+    from .slides_design import _tops
+    left, right = _tops(p.get("left") or []), _tops(p.get("right") or [])
+    width = _two_width()
+    heads = bool(p.get("left_title") or p.get("right_title"))
+    title = p.get("title") or ""
+
+    def fits(a: list, b: list, y: float) -> bool:
+        return max(_height(a, SMALL_PT, width) if a else 0.0, _height(b, SMALL_PT, width) if b else 0.0) <= _two_room(y, heads)
+
+    if fits(left, right, _top(title)):
+        return [p]
+    y = _top(title + " (continued)")
+    most = max(len(left), len(right))
+    for k in range(2, most + 1):
+        ls, rs = _chunks(left, k, width), _chunks(right, k, width)
+        n = max(len(ls), len(rs))
+        parts = [(ls[j] if j < len(ls) else [], rs[j] if j < len(rs) else []) for j in range(n)]
+        if all(fits(a, b, y) for a, b in parts) or k == most:
+            out = []
+            for j, (a, b) in enumerate(parts):
+                q = _fork(p, left=_items_of(a), right=_items_of(b))
+                if j:
+                    q["title"] = title + " (continued)"
+                    q["notes"] = ""
+                note(q, 12, f"Too much for one slide: continued over {len(parts)} slides")
+                out.append(q)
+            return out
+    return [p]
+
+
+def split_refs(p: dict) -> list[dict]:
+    """A references slide with more than fits in two columns of readable type: continued on as few slides as it
+    needs (each slide's numbers go on from the one before: the list is one list)."""
+    from . import slides_design as D
+    items = [x for x in D._flat(p.get("bullets") or []) if x]
+    title = p.get("title") or ""
+    t = _theme()
+
+    def fits(part: list, y: float) -> bool:
+        h = D.G.BOTTOM - y
+        one = D.text_height(D._bullet_paras(part, REFS_PT, t, numbered=True), D.W * _one_width()) <= D.H * h
+        return one or D.refs_split(part, t, h, REFS_PT) is not None
+
+    if len(items) < 2 or fits(items, _top(title)):
+        return [p]
+    y = _top(title + " (continued)")
+    for k in range(2, len(items) + 1):
+        size = -(-len(items) // k)
+        parts = [items[a:a + size] for a in range(0, len(items), size)]
+        if all(fits(part, y) for part in parts) or k == len(items):
+            out = []
+            for j, part in enumerate(parts):
+                q = _fork(p, bullets=part)
+                if j:
+                    q["title"] = title + " (continued)"
+                    q["notes"] = ""
+                    q["start"] = j * size + 1
                 out.append(q)
             return out
     return [p]
@@ -631,5 +731,6 @@ def repair(slides: list[dict], upgrade, cap: int) -> list[dict]:
         if over:
             keys = ("left", "right") if p["layout"] == "two-column" else ("bullets",)
             p["notes"] = _with_notes(p["notes"], _shortened(p, [f for k in keys for f in _fulls(p.get(k), over)]))
-        out.extend(_split_table(p) if p["layout"] == "table" else [p])
+        k = p["layout"]
+        out.extend(_split_table(p) if k == "table" else _split_two(p) if k == "two-column" else split_refs(p) if k == "references" else [p])
     return out

@@ -1,0 +1,138 @@
+"""The slides' design system in the browser (app/slides_system.py, app/slides_design.py, static/slides.js): what the
+server measured is what the page draws (no text runs out of its box, in any built-in theme), a figure's alternative
+text is its caption, the slide editor switches a figure slide between its layouts, and the large view says why a
+slide's score is what it is. In Chromium and WebKit (the Mac window's engine).
+
+Run:  python -m pytest -q tests/e2e/test_slides_system_e2e.py     (RB_SHOTS=<folder> keeps screenshots)
+"""
+from __future__ import annotations
+
+import json
+import os
+import sys
+from pathlib import Path
+
+import pytest
+
+pytest.importorskip("playwright.sync_api")
+pytest.importorskip("pptx")
+from playwright.sync_api import expect, sync_playwright  # noqa: E402
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from rb_testserver import run_server  # noqa: E402
+from test_slides_system import CAPTION, DECK, LONG_DECK  # noqa: E402
+
+SHOTS = os.environ.get("RB_SHOTS")
+SVG = ('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 400" width="640" height="400"><rect width="640" height="400" fill="#fff"/>'
+       '<polyline fill="none" stroke="#1F5FAD" stroke-width="4" points="60,300 150,280 240,250 330,150 420,110 510,90 600,80"/></svg>')
+# every text box of the slide shown large: the height its paragraphs take against the height of its box
+OVERFLOW = """() => { const big = document.querySelector('.sl-big .sl-slide'); if (!big) return null;
+  const out = [];
+  for (const n of big.querySelectorAll('.sp-t')) { const r = n.getBoundingClientRect(); let h = 0;
+    for (const c of n.children) h += c.getBoundingClientRect().height + (parseFloat(getComputedStyle(c).marginBottom) || 0);
+    const last = n.lastElementChild; if (last) h -= (parseFloat(getComputedStyle(last).marginBottom) || 0);
+    if (h > r.height + 1.5) out.push(n.textContent.slice(0, 40) + ' ' + h.toFixed(1) + ' > ' + r.height.toFixed(1)); }
+  return out; }"""
+
+
+@pytest.fixture(scope="module")
+def server(tmp_path_factory):
+    vault = tmp_path_factory.mktemp("vault")
+    with run_server(vault, env={"RB_WATCH": "0", "RB_CITES_ON_IMPORT": "0", "RB_POWERPOINT": "0"}) as s:
+        yield {"base": s.base}
+
+
+@pytest.fixture(scope="module", params=["chromium", "webkit"])
+def page(request, server):
+    with sync_playwright() as pw:
+        try:
+            b = getattr(pw, request.param).launch()
+        except Exception as e:  # noqa: BLE001
+            pytest.skip(f"no {request.param} for Playwright: {str(e).splitlines()[0]}")
+        ctx = b.new_context(viewport={"width": 1400, "height": 1000}, service_workers="block")
+        p = ctx.new_page()
+        p.engine = request.param
+        p.goto(server["base"] + "/")
+        p.wait_for_function("window.__rb && window.__rb.S && window.RBBlocks && window.RBBlocks.get('slides')")
+        p.evaluate("document.querySelector('#btn-chat').click()")
+        yield p
+        b.close()
+
+
+def _show(page, outline):
+    answer = f"```svg\n{SVG}\n```\n\n```slides\n{json.dumps(outline)}\n```\n"
+    page.evaluate("""(a) => { const rb = window.__rb;
+      rb.S.chat = [{ role: 'user', content: 'Slides' }, { role: 'assistant', content: a, sources: [], passages: [] }];
+      rb.renderChat(); }""", answer)
+    box = page.locator("#chat-log .msg.assistant .md-visual-slides")
+    expect(box.locator(".sl-th").first).to_be_visible()
+    more = box.locator(".sl-more")
+    if more.count():
+        more.first.click()
+    return box
+
+
+@pytest.mark.parametrize("key", ["lab", "conference", "minimal", "paper", "blueprint", "nature", "gradient", "chalk"])
+def test_what_was_measured_is_what_is_drawn(page, key):
+    """A deck of long text: every text box the server sized holds its text in the page too."""
+    box = _show(page, dict(LONG_DECK, template="@" + key))
+    th = box.locator(".sl-th")
+    n = th.count()
+    assert n >= len(LONG_DECK["slides"])
+    for i in range(n):
+        th.nth(i).locator(".sl-slide").click()
+        expect(box.locator(".sl-big .sl-slide")).to_be_visible()
+        over = page.evaluate(OVERFLOW)
+        assert over == [], f"{key}, slide {i + 1}: {over}"
+
+
+def test_a_figure_slide_switches_between_its_layouts_and_says_its_caption(page):
+    deck = {"title": "Figures", "slides": [
+        {"layout": "title", "title": "Figures first", "subtitle": "Group meeting"},
+        {"layout": "figure", "title": "Amplitude against duty cycle", "figure": 1, "caption": CAPTION,
+         "bullets": ["Above 15% duty the amplitude drops fourfold"]},
+        {"layout": "bullets", "title": "A slide with far too many words on it", "bullets": [
+            "Discharge current oscillates at 10 to 30 kHz with amplitudes that reach the mean current itself",
+            "Ionisation front moves back and forth in the channel as neutrals are depleted and then refilled again",
+            "Power processing units must be oversized to survive the current peaks of the oscillation",
+            "Channel wall erosion grows with the oscillation amplitude, which shortens the life of the thruster",
+            "Passive filters damp the oscillation only over a narrow band of operating points of the thruster",
+            "Active control through the anode flow has not been tested above one kilowatt of discharge power"]}],
+        "template": "@lab"}
+    box = _show(page, deck)
+    th = box.locator(".sl-th")
+    th.nth(1).locator(".sl-slide").click()
+    big = box.locator(".sl-big .sl-slide")
+    img = big.locator(".sp-pic img")
+    expect(img).to_have_attribute("alt", CAPTION)  # what a screen reader says for the figure
+    share = lambda: page.evaluate("""() => { const s = document.querySelector('.sl-big .sl-slide').getBoundingClientRect();
+      const p = document.querySelector('.sl-big .sl-slide .sp-pic').getBoundingClientRect(); return p.width * p.height / (s.width * s.height); }""")
+    how = box.locator(".sl-ed select").nth(1)
+    expect(how.locator("option").first).to_contain_text("Chosen by the app: figure and its takeaway")
+    expect(big).to_contain_text("Above 15% duty the amplitude drops fourfold")
+    split = share()
+    assert split >= 0.38
+    if SHOTS:
+        box.screenshot(path=str(Path(SHOTS) / f"figure-takeaway-{page.engine}.png"))
+    how.select_option("full")
+    page.wait_for_function("""(a) => { const s = document.querySelector('.sl-big .sl-slide'), p = s && s.querySelector('.sp-pic'); if (!p) return false;
+      const r = s.getBoundingClientRect(), q = p.getBoundingClientRect(); return q.width * q.height / (r.width * r.height) > a + 0.1; }""", arg=split)
+    assert share() >= 0.6
+    expect(box.locator(".sl-ed select").nth(1)).to_have_value("full")
+    if SHOTS:
+        box.screenshot(path=str(Path(SHOTS) / f"figure-full-{page.engine}.png"))
+    box.locator(".sl-ed select").nth(1).select_option("assertion")
+    page.wait_for_function("""(a) => { const s = document.querySelector('.sl-big .sl-slide'), p = s && s.querySelector('.sp-pic'); if (!p) return false;
+      const r = s.getBoundingClientRect(), q = p.getBoundingClientRect(); const v = q.width * q.height / (r.width * r.height); return v < a - 0.03 && v > 0.42; }""",
+                           arg=share())
+    # the choice is kept in the answer's outline
+    kept = page.evaluate("window.__rb.S.chat[1].content")
+    assert '"figure_layout": "assertion"' in kept
+    # the large view of a slide with something to fix says its score and why, under the slide
+    th.nth(2).locator(".sl-slide").click()
+    note = box.locator(".sl-big .sl-qnote")
+    expect(note).to_be_visible()
+    expect(note).to_contain_text("of 100")
+    expect(note).to_contain_text("Dense")
+    if SHOTS:
+        box.screenshot(path=str(Path(SHOTS) / f"big-view-quality-{page.engine}.png"))

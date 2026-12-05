@@ -185,19 +185,39 @@ def _pil_font(name: str, bold: bool):
     return font
 
 
+_measurers: dict = {}
+
+
 def measurer(name: str, bold: bool = False):
-    """width(text, size) in points with the font itself (or its stand-in), None when neither is installed here."""
-    for fam in [name, *STAND_INS.get((name or "").strip().lower(), ())]:
+    """width(text, size) in points with the font itself (or its stand-in), None when neither is installed here.
+    The widths of the words it has seen are kept (a deck measures the same words at many sizes)."""
+    key = ((name or "").strip().lower(), bool(bold))
+    if key in _measurers:
+        return _measurers[key]
+    out = None
+    for fam in [name, *STAND_INS.get(key[0], ())]:
         if fam and has(fam):
             f = _pil_font(fam, bold)
             if f is not None:
-                return lambda text, size, f=f: f.getlength(text) * size / 100
-    return None
+                seen: dict = {}
+
+                def out(text, size, f=f, seen=seen):
+                    w = seen.get(text)
+                    if w is None:
+                        if len(seen) > 50000:
+                            seen.clear()
+                        w = seen[text] = f.getlength(text)
+                    return w * size / 100
+                break
+    _measurers[key] = out
+    return out
 
 
-def lines(text: str, name: str, size: float, width_pt: float, bold: bool = False) -> int | None:
-    """How many lines text wraps to in a box width_pt wide (PowerPoint wraps at spaces), None without the font."""
-    m = measurer(name, bold)
+def lines(text: str, name: str, size: float, width_pt: float, bold: bool = False, measure=None) -> int | None:
+    """How many lines text wraps to in a box width_pt wide (PowerPoint wraps at spaces), None without the font.
+    measure: a width(text, size) to use instead of the font's own (app/slides_system.py: the first font of a stack
+    that is here)."""
+    m = measure or measurer(name, bold)
     if m is None:
         return None
     n = 0
@@ -216,6 +236,21 @@ def lines(text: str, name: str, size: float, width_pt: float, bold: bool = False
                 cur -= width_pt
         n += rows
     return max(1, n)
+
+
+def line_height(name: str, bold: bool = False) -> float | None:
+    """The font's own line height as a multiple of its size (what PowerPoint calls single spacing: Calibri 1.22,
+    Arial 1.15), from the font or its stand-in; None when neither is here."""
+    for fam in [name, *STAND_INS.get((name or "").strip().lower(), ())]:
+        if fam and has(fam):
+            f = _pil_font(fam, bold)
+            try:
+                h = float(f.font.height) / 100 if f is not None else 0.0
+            except Exception:
+                h = 0.0
+            if 0.8 <= h <= 2.0:
+                return h
+    return None
 
 
 def has(name: str) -> bool:
