@@ -19,7 +19,7 @@ account on the computer, or a program that merely knows the port, is refused too
   Requests from other devices never use it: a paired phone's cookie is its credential (app/pairing.py).
 - How a browser gets the cookie. The launcher, which can read the file, opens
   /enter?t=<ticket>&next=<path>: the ticket is "<expiry>.<nonce>.<HMAC-SHA256(token, ...)>", good for 90 seconds
-  and once. /enter checks it, sets the cookie and redirects to the path. research brain's own window, the browser
+  and once (also across a restart: used tickets are noted in `used-tickets` until they expire). /enter checks it, sets the cookie and redirects to the path. research brain's own window, the browser
   window it opens, the PDF viewer it opens in your browser and `research-brain link` all go this way.
 - Typing the address by hand, with no cookie, shows a short page (401). Its button asks the server to open
   research brain in your default browser itself (POST /api/local/unlock): the server runs as you, so the window
@@ -50,6 +50,7 @@ from pathlib import Path
 from . import paths
 
 TOKEN_FILE = "local-token"
+USED_FILE = "used-tickets"          # tickets used in the last 90 seconds, so a restart doesn't make one work twice
 HEADER = "X-RB-Token"
 COOKIE = "rb_local"                 # the cookie is named rb_local_<port>: two research brains on two ports keep their own
 COOKIE_AGE = 30 * 86400
@@ -88,6 +89,7 @@ PUBLIC = (
 _lock = threading.Lock()
 _cache: dict[str, str] = {}            # token file path -> token
 _used: dict[str, float] = {}           # ticket nonce -> its expiry (a ticket works once)
+_loaded: list[bool] = []               # the used tickets of an earlier run were read from USED_FILE
 _unlocks: list[float] = []
 
 
@@ -202,12 +204,49 @@ def redeem(ticket: str) -> bool:
     if exp < now or exp > now + TICKET_TTL + 5:
         return False
     with _lock:
+        _load_used(now)
         for k in [k for k, e in _used.items() if e < now]:
             del _used[k]
         if nonce in _used:
             return False
         _used[nonce] = exp
+        _save_used()
     return True
+
+
+def used_path() -> Path:
+    return paths.user_data_dir() / USED_FILE
+
+
+def _load_used(now: float) -> None:
+    """Once per process: the tickets used before a restart that haven't expired yet. A ticket sits in the address a
+    browser was opened with (the process list and the log show it), so "once" has to outlive the process."""
+    if _loaded:
+        return
+    _loaded.append(True)
+    try:
+        for line in used_path().read_text(encoding="ascii").splitlines()[-2000:]:
+            exp, _, nonce = line.partition(" ")
+            if exp.isdigit() and nonce and now <= int(exp) <= now + TICKET_TTL + 5:
+                _used.setdefault(nonce, int(exp))
+    except (OSError, ValueError):
+        pass
+
+
+def _save_used() -> None:
+    """The unexpired used tickets, written whole (a few lines; they are spent, so they are no secret)."""
+    p = used_path()
+    tmp = p.with_name(f".{USED_FILE}.{os.getpid()}.{secrets.token_hex(4)}")
+    try:
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        with os.fdopen(fd, "w", encoding="ascii") as f:
+            f.write("".join(f"{int(e)} {n}\n" for n, e in _used.items()))
+        os.replace(tmp, p)
+    except OSError:  # a ticket still works once in this process; never fail a sign-in over the record
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
 
 
 def safe_next(path: str) -> str:

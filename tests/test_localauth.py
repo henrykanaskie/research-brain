@@ -276,6 +276,32 @@ def test_the_locked_pages_button_opens_the_owners_browser_and_tells_the_caller_n
     assert real.post("/api/local/unlock", json={}, headers={"Origin": "https://evil.example"}).status_code == 403
 
 
+def test_a_used_ticket_stays_used_when_research_brain_restarts(tmp_path, monkeypatch):
+    """A ticket is in the address the browser was opened with, which the process list and the log show. Used
+    tickets were remembered in memory only, so one worked a second time after a restart (a profile switch, an
+    update) inside its 90 seconds."""
+    monkeypatch.setenv("RB_DATA_DIR", str(tmp_path / "data"))
+    purge_app()
+    from app import localauth
+    used, unused = localauth.make_ticket(), localauth.make_ticket()
+    assert localauth.redeem(used) and not localauth.redeem(used)
+    purge_app()  # the server starts again: nothing in memory
+    from app import localauth as again
+    assert again is not localauth and not again._used
+    assert not again.redeem(used), "a used ticket worked again after a restart"
+    assert again.redeem(unused) and not again.redeem(unused)  # one made before the restart and never used still works, once
+    kept = again.used_path()
+    assert stat.S_IMODE(kept.stat().st_mode) == 0o600 if os.name == "posix" else kept.exists()
+    assert again.token() not in kept.read_text()
+    # old entries are dropped, so the file stays a few lines long
+    kept.write_text("".join(f"{int(time.time()) - 5} old{i}\n" for i in range(500)))
+    purge_app()
+    from app import localauth as third
+    assert third.redeem(third.make_ticket())
+    assert len(kept.read_text().splitlines()) == 1
+    purge_app()
+
+
 def test_the_one_time_address_names_this_servers_own_port_whatever_the_host_header_says(env, monkeypatch):
     """The Host header's port is the caller's to choose (the Host allowlist checks the name). The address the server
     opens in the owner's browser, and the one it hands the extension, must lead to this server: with the caller's
