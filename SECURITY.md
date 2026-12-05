@@ -162,10 +162,25 @@ same-origin GET requests with a relative image URL; exported reading-list sites 
   Answers are cached as data in `.index/metadata_cache.json`; fields are stripped of markup before they are
   stored, and the interface renders them as text.
 
-- **PDFs** are parsed in a separate, short-lived process with a time limit (`RB_PDF_TIMEOUT`, 120 s), a
-  CPU limit and, on Linux, a memory limit (`RB_PDF_MAX_MEM_MB`, 2048). A PDF that hangs the parser or
-  inflates into gigabytes only kills that process, and the import fails with a message. At most 80 pages
-  and 4 million characters of text are kept.
+- **PDFs** are parsed in a separate, short-lived process (app/pdftext.py) with a time limit
+  (`RB_PDF_TIMEOUT`, 120 s), a CPU limit of the same length plus 5 s, and a memory limit
+  (`RB_PDF_MAX_MEM_MB`, 2048). A PDF that hangs the parser or inflates into gigabytes only kills that
+  process, and the import fails with a message. A file larger than 1024 MB (`RB_PDF_MAX_FILE_MB`) is
+  refused before it is parsed (uploads are already held to 300 MB; this covers files added by path). At
+  most 80 pages and 4 million characters of text are kept. How the limits are kept, by system:
+  - Linux: the kernel's own limits on the child (`RLIMIT_AS` for memory, `RLIMIT_CPU`).
+  - macOS: `RLIMIT_CPU` for the CPU. macOS refuses a useful memory limit of that kind, so the app looks at
+    the child's memory every 100 ms and kills it once it is past the limit. A child that grows very fast
+    can be a few hundred MB over before it is stopped.
+  - Windows: a Job Object with a per-process memory limit, a per-process CPU time limit, and
+    kill-on-close (the child ends with the job). If the job can't be made, the app watches the child's
+    memory as on macOS.
+
+  The time limit by the clock applies everywhere. These limits protect against runaway files only: time,
+  memory, size. They are **not a sandbox**. The child process still runs as you, with your access to your
+  files and the network, so a PDF that took over the parser could do what you can do. The limits also
+  cover reading a PDF's text at import, not every later use: drawing a page (a scan, a page shown to the
+  AI) and writing an annotated copy open the stored PDF in the app's own process.
 - **Note and topic files** (Markdown with YAML properties, maybe edited elsewhere): YAML is loaded with
   the safe loader, at most 1 MB, and refused if its aliases expand into too much data or refer to
   themselves. A refused file shows a warning and is never overwritten.
@@ -604,7 +619,9 @@ Python or OS). All front-end code (KaTeX, marked, force-graph, PDF.js, fonts) is
   per-session and the data it reads is the selection on that same tab.
 - **URL import doesn't use your proxy.** Behind a proxy that blocks direct connections, use the PDF's
   "Download" and drop the file instead.
-- **PDF memory limits** are enforced on Linux; on macOS only the time and CPU limits apply.
+- **The PDF parser's limits are not a sandbox.** They stop a file that runs away with time or memory (on
+  Linux in the kernel, on Windows with a Job Object, on macOS by watching the child every 100 ms); the
+  child still runs as you with your file access.
 
 ## Reporting a security problem
 

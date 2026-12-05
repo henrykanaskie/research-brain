@@ -134,3 +134,238 @@ def test_why_a_pdf_cant_be_read_in_plain_words(tmp_path):
     assert "couldn't be opened" in why_unreadable(tmp_path / "gone.pdf", Exception())
     for m in (why("a.pdf", b""), why("b.pdf", b"%PDF-1.4\n")):
         assert "Error" not in m and "pypdf" not in m
+
+
+# ---------------------------------------------------------------- the limits on the child that parses a PDF
+# Stand-ins for the parser, run as the child by pdftext._extract_in_child (the limits apply to them as to the
+# real one). argv[1] is the PDF's path: a marker file beside it shows a stand-in that was never stopped.
+import os  # noqa: E402
+import time  # noqa: E402
+
+import pytest  # noqa: E402
+
+EATS_MEMORY = r'''
+import sys, time
+blocks = []
+for i in range(80):                      # 4 GB in 50 MB steps, every page written to
+    b = bytearray(50 << 20)
+    for j in range(0, len(b), 4096):
+        b[j] = 1 + (i + j) % 250
+    blocks.append(b)
+    time.sleep(0.05)
+open(sys.argv[1] + ".survived", "w").write("held 4 GB")
+'''
+SPINS = "while True:\n    pass\n"
+HOLDS_150_MB = r'''
+import sys, time
+b = bytearray(150 << 20)
+for j in range(0, len(b), 4096):
+    b[j] = 1 + j % 250
+sys.stdout.write("ready\n"); sys.stdout.flush()
+time.sleep(60)
+'''
+
+
+def _pages_pdf(n: int, lines: int = 40) -> bytes:
+    import io
+
+    from reportlab.lib.pagesizes import letter
+    from reportlab.pdfgen import canvas
+    buf = io.BytesIO()
+    c = canvas.Canvas(buf, pagesize=letter)
+    for p in range(n):
+        for k in range(lines):
+            c.drawString(72, 740 - 14 * k, f"Sheath potential on page {p + 1}, line {k + 1}, marker P{p + 1}L{k + 1}.")
+        c.showPage()
+    c.save()
+    return buf.getvalue()
+
+
+def _script(tmp_path, name, source):
+    p = tmp_path / name
+    p.write_text(source, encoding="utf-8")
+    pdf = tmp_path / "paper.pdf"
+    if not pdf.exists():
+        pdf.write_bytes(_pages_pdf(1))
+    return p, pdf
+
+
+def test_a_child_that_eats_memory_is_stopped_and_the_import_fails_cleanly(tmp_path, monkeypatch):
+    """A parser that allocates far past RB_PDF_MAX_MEM_MB is stopped long before it gets there (the kernel's
+    limit on Linux, the watching parent on macOS, the Job Object on Windows), extract's caller gets a PdfError
+    about memory, and this process carries on."""
+    script, pdf = _script(tmp_path, "eats.py", EATS_MEMORY)
+    monkeypatch.setattr(pdftext, "MAX_MEM_MB", 512)
+    monkeypatch.setattr(pdftext, "TIMEOUT", 60.0)
+    t = time.monotonic()
+    with pytest.raises(pdftext.PdfError, match="memory"):
+        pdftext._extract_in_child(script, pdf)
+    assert time.monotonic() - t < 30
+    assert not Path(str(pdf) + ".survived").exists()
+    # the same through extract() itself, the way tests/test_security.py swaps the child
+    monkeypatch.setattr(pdftext, "__file__", str(script))
+    with pytest.raises(pdftext.PdfError, match="memory"):
+        pdftext.extract(pdf)
+    assert not Path(str(pdf) + ".survived").exists()
+    monkeypatch.undo()
+    text, _ = pdftext.extract(pdf)  # and the next PDF is read as usual
+    assert "marker P1L1." in text
+
+
+@pytest.mark.skipif(sys.platform.startswith("linux"), reason="Linux limits memory in the kernel (RLIMIT_AS)")
+def test_the_parent_can_read_how_much_memory_a_child_holds(tmp_path):
+    """What the watching is built on (macOS; Windows when the job can't be made): a child holding 150 MB reads
+    as at least that and less than a few times it, and a child that has ended reads as nothing."""
+    script, _ = _script(tmp_path, "holds.py", HOLDS_150_MB)
+    proc = subprocess.Popen([sys.executable, "-I", str(script)], stdout=subprocess.PIPE)
+    try:
+        assert proc.stdout.readline().strip() == b"ready"
+        mem = pdftext._child_mem(proc)
+        assert mem is not None and 150 << 20 <= mem < 600 << 20, mem
+        if os.name == "posix":
+            ps = pdftext._ps_mem(proc.pid)  # the fallback: resident memory from ps
+            assert ps is not None and 100 << 20 <= ps < 600 << 20, ps
+    finally:
+        proc.kill()
+        proc.wait()
+        proc.stdout.close()
+    if os.name == "posix":
+        assert not pdftext._ps_mem(proc.pid)
+
+
+@pytest.mark.skipif(sys.platform.startswith("linux"), reason="Linux limits memory in the kernel (RLIMIT_AS)")
+def test_memory_is_still_watched_when_the_first_way_is_missing(tmp_path, monkeypatch):
+    """macOS without proc_pid_rusage reads the child's memory from ps; Windows without a Job Object watches the
+    child from the parent. Either way the child that eats memory is stopped."""
+    script, pdf = _script(tmp_path, "eats.py", EATS_MEMORY)
+    monkeypatch.setattr(pdftext, "MAX_MEM_MB", 512)
+    monkeypatch.setattr(pdftext, "TIMEOUT", 60.0)
+    if os.name == "nt":
+        monkeypatch.setattr(pdftext, "_win_job", lambda handle: None)
+    else:
+        monkeypatch.setattr(pdftext, "_proc_pid_rusage", False)
+    t = time.monotonic()
+    with pytest.raises(pdftext.PdfError, match="memory"):
+        pdftext._extract_in_child(script, pdf)
+    assert time.monotonic() - t < 30
+    assert not Path(str(pdf) + ".survived").exists()
+
+
+def test_a_child_that_never_finishes_hits_the_time_limit(tmp_path, monkeypatch):
+    script, pdf = _script(tmp_path, "spins.py", SPINS)
+    monkeypatch.setattr(pdftext, "TIMEOUT", 1.5)
+    t = time.monotonic()
+    with pytest.raises(pdftext.PdfError, match="took longer than 1 s"):
+        pdftext._extract_in_child(script, pdf)
+    assert time.monotonic() - t < 15
+
+
+def test_a_normal_pdf_parses_under_the_limits_with_its_page_and_text_caps(tmp_path, monkeypatch):
+    pdf = tmp_path / "five.pdf"
+    pdf.write_bytes(_pages_pdf(5))
+    looked = []
+    real = pdftext._child_mem
+
+    def look(proc):
+        looked.append(real(proc))
+        return looked[-1]
+    monkeypatch.setattr(pdftext, "_child_mem", look)
+    monkeypatch.setattr(pdftext, "WATCH_EVERY", 0.01)
+    text, _ = pdftext.extract(pdf)
+    assert all(f"[[page {n}]]" in text and f"marker P{n}L40." in text for n in range(1, 6))
+    if sys.platform == "darwin":  # the parent looked while it parsed, and what it saw was far under the limit
+        assert looked and all(m is None or m < pdftext.MAX_MEM_MB << 20 for m in looked)
+    # the page cap: pages past max_pages are not read
+    text, _ = pdftext.extract(pdf, max_pages=2)
+    assert "[[page 2]]" in text and "marker P2L40." in text and "[[page 3]]" not in text and "P3L1." not in text
+    # the text cap: no more than MAX_TEXT_CHARS characters come back, from the child and in-process
+    monkeypatch.setattr(pdftext, "MAX_TEXT_CHARS", 300)
+    text, _ = pdftext.extract(pdf)
+    assert len(text) == 300 and text.startswith("[[page 1]]")
+    assert len(pdftext.extract_inprocess(pdf)[0]) == 300
+    # a parent that can't read the child's memory at all still reads the PDF
+    monkeypatch.undo()
+    monkeypatch.setattr(pdftext, "_child_mem", lambda proc: None)
+    monkeypatch.setattr(pdftext, "WATCH_EVERY", 0.01)
+    assert "marker P5L40." in pdftext.extract(pdf)[0]
+
+
+def test_a_file_past_the_size_limit_is_refused_before_it_is_parsed(tmp_path, monkeypatch):
+    """RB_PDF_MAX_FILE_MB: no child is started and nothing is parsed in-process for a file that large, and the
+    reason is said in plain words (also by why_unreadable, which is what the import shows)."""
+    big = tmp_path / "big.pdf"
+    with open(big, "wb") as f:
+        f.write(_pages_pdf(1))
+        f.truncate(3 << 20)
+    monkeypatch.setattr(pdftext, "MAX_FILE_MB", 2)
+
+    def never(*a, **k):
+        raise AssertionError("the parser was started")
+    monkeypatch.setattr(pdftext.subprocess, "Popen", never)
+    monkeypatch.setattr(pdftext, "extract_inprocess", never)
+    for inprocess in ("0", "1"):
+        monkeypatch.setenv("RB_PDF_INPROCESS", inprocess)
+        with pytest.raises(pdftext.PdfError, match="3 MB, larger than the 2 MB") as e:
+            pdftext.extract(big)
+        assert pdftext.why_unreadable(big, e.value) == str(e.value)
+    monkeypatch.undo()
+    monkeypatch.setattr(pdftext, "MAX_FILE_MB", 4)  # under the limit it is read
+    assert "marker P1L1." in pdftext.extract(big)[0]
+    monkeypatch.setattr(pdftext, "MAX_FILE_MB", 0)  # 0: no limit
+    assert pdftext._too_large(10 << 30) == ""
+
+
+# ---- Windows: the Job Object (these run on the Windows jobs of .github/workflows/tests.yml)
+@pytest.mark.skipif(os.name != "nt", reason="the Job Object is how Windows limits the child")
+def test_windows_job_object_stops_a_child_at_its_memory_limit(tmp_path, monkeypatch):
+    """The job is really made and the child put in it, and it is the job (not the watching parent, which is off
+    when there is a job) that refuses the child its memory: the child ends with MemoryError, far short of 4 GB."""
+    script, pdf = _script(tmp_path, "eats.py", EATS_MEMORY)
+    jobs, looks = [], []
+    real = pdftext._win_job
+
+    def make(handle):
+        jobs.append(real(handle))
+        return jobs[-1]
+    monkeypatch.setattr(pdftext, "_win_job", make)
+    monkeypatch.setattr(pdftext, "_child_mem", lambda proc: looks.append(1))
+    monkeypatch.setattr(pdftext, "MAX_MEM_MB", 512)
+    monkeypatch.setattr(pdftext, "TIMEOUT", 60.0)
+    t = time.monotonic()
+    with pytest.raises(pdftext.PdfError, match="memory"):
+        pdftext._extract_in_child(script, pdf)
+    assert time.monotonic() - t < 30
+    assert len(jobs) == 1 and jobs[0], "the Job Object could not be made"
+    assert not looks, "with a job the parent does not poll"
+    assert not Path(str(pdf) + ".survived").exists()
+    # and a normal PDF is read inside a job, its answer coming back through the file
+    monkeypatch.setattr(pdftext, "MAX_MEM_MB", 2048)
+    assert "marker P1L1." in pdftext.extract(pdf)[0]
+    assert len(jobs) == 2 and jobs[1]
+
+
+@pytest.mark.skipif(os.name != "nt", reason="the Job Object is how Windows limits the child")
+def test_windows_job_object_ends_a_child_at_its_cpu_time_and_with_the_job(tmp_path, monkeypatch):
+    """The job's per-process CPU time (RB_PDF_TIMEOUT + 5 s; here 1 s) ends a spinning child with the exit code
+    extract() reads as "out of time", and closing the job ends a child that is still running."""
+    script, _ = _script(tmp_path, "spins.py", SPINS)
+    monkeypatch.setattr(pdftext, "TIMEOUT", -4.0)  # int(-4) + 5 = 1 s of CPU
+    proc = subprocess.Popen([sys.executable, "-I", str(script)], creationflags=subprocess.CREATE_NO_WINDOW)
+    job = None
+    try:
+        job = pdftext._win_job(int(proc._handle))
+        assert job
+        assert proc.wait(timeout=30) == pdftext._WIN_OUT_OF_QUOTA
+    finally:
+        proc.kill()
+        if job:
+            pdftext._win_close(job)
+    monkeypatch.setattr(pdftext, "TIMEOUT", 600.0)
+    proc = subprocess.Popen([sys.executable, "-I", str(script)], creationflags=subprocess.CREATE_NO_WINDOW)
+    try:
+        job = pdftext._win_job(int(proc._handle))
+        assert job and proc.poll() is None
+        pdftext._win_close(job)  # kill on close
+        assert proc.wait(timeout=30) != 0
+    finally:
+        proc.kill()

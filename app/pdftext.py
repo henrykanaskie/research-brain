@@ -1,10 +1,21 @@
 """PDF → plain text (with page markers) and a best-guess title.
 
 PDFs come from the internet, so parsing one is treated as untrusted work: extract() runs the parser in a
-separate, short-lived Python process with a time limit (RB_PDF_TIMEOUT, default 120 s), a CPU limit and,
-on Linux, a memory limit (RB_PDF_MAX_MEM_MB, default 2048). A PDF that hangs the parser, loops, or
+separate, short-lived Python process with a time limit (RB_PDF_TIMEOUT, default 120 s), a CPU limit and a
+memory limit (RB_PDF_MAX_MEM_MB, default 2048; 0 turns it off). A PDF that hangs the parser, loops, or
 inflates to gigabytes (a decompression bomb) kills only that process; the import fails with a clear
-message and the server carries on. The extracted text is capped at MAX_TEXT_CHARS.
+message and the server carries on. A file larger than RB_PDF_MAX_FILE_MB (default 1024; 0 turns it off) is
+refused before it is parsed, and the extracted text is capped at MAX_TEXT_CHARS.
+
+How the memory and CPU limits are kept differs by system:
+- Linux: RLIMIT_AS and RLIMIT_CPU, set in the child before it starts.
+- macOS: RLIMIT_CPU. The kernel refuses a useful RLIMIT_AS, RLIMIT_DATA or RLIMIT_RSS (measured on Darwin 25,
+  Apple Silicon: setrlimit fails for anything below the address space a process already reserves, and a value
+  it accepts is not enforced), so extract() watches the child's memory every 100 ms and kills it past the limit.
+- Windows: a Job Object with a per-process memory limit, a per-process CPU time limit and kill-on-close. If the
+  job can't be set up, the same watching as on macOS.
+These limits stop a runaway file (time, memory, size). They are not a sandbox: the child runs as the same
+user, with the same access to files and the network.
 RB_PDF_INPROCESS=1 parses in the server process instead (faster; for debugging).
 
 This file is also the child's entry point (`python -I app/pdftext.py <pdf>`), so it imports only the
@@ -18,11 +29,14 @@ import re
 import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 TIMEOUT = float(os.environ.get("RB_PDF_TIMEOUT", "120"))
 MAX_MEM_MB = int(os.environ.get("RB_PDF_MAX_MEM_MB", "2048"))
+MAX_FILE_MB = int(os.environ.get("RB_PDF_MAX_FILE_MB", "1024"))
 MAX_TEXT_CHARS = int(os.environ.get("RB_PDF_MAX_CHARS", str(4_000_000)))
+WATCH_EVERY = 0.1  # seconds between two looks at the child's memory (macOS; Windows without a job)
 
 
 class PdfError(ValueError):
@@ -42,13 +56,178 @@ def _limits():  # runs in the child between fork and exec
         pass
 
 
+# ---- the child's memory, read from outside (macOS, and Windows when the job couldn't be made)
+_proc_pid_rusage = None  # False once it turned out not to be there
+
+
+def _mac_mem(pid: int) -> int | None:
+    """The memory a process holds on macOS, in bytes: its physical footprint (which counts compressed pages,
+    as Activity Monitor does) or its resident size, whichever is larger. None if it can't be read."""
+    global _proc_pid_rusage
+    if _proc_pid_rusage is False:
+        return None
+    try:
+        import ctypes
+        if _proc_pid_rusage is None:
+            try:
+                lib = ctypes.CDLL("/usr/lib/libproc.dylib", use_errno=True)
+            except OSError:
+                lib = ctypes.CDLL(None, use_errno=True)
+            fn = lib.proc_pid_rusage
+            fn.argtypes = [ctypes.c_int, ctypes.c_int, ctypes.c_void_p]
+            fn.restype = ctypes.c_int
+            _proc_pid_rusage = fn
+        # struct rusage_info_v0: uuid[16], then ten uint64: user time, system time, package idle wakeups,
+        # interrupt wakeups, pageins, wired size, resident size, physical footprint, start, exit
+        buf = (ctypes.c_uint64 * 12)()
+        if _proc_pid_rusage(pid, 0, ctypes.byref(buf)) != 0:
+            return None
+        return max(int(buf[8]), int(buf[9]))
+    except Exception:
+        _proc_pid_rusage = False
+        return None
+
+
+def _ps_mem(pid: int) -> int | None:
+    """Resident memory from ps, in bytes (any Unix; used when the system call above is not there)."""
+    try:
+        out = subprocess.run(["ps", "-o", "rss=", "-p", str(pid)], capture_output=True, timeout=5,
+                             stdin=subprocess.DEVNULL).stdout
+        return int(out.split()[0]) << 10
+    except Exception:
+        return None
+
+
+def _win_mem(handle: int) -> int | None:
+    """What a Windows process has committed (or holds in memory, if that is more), in bytes."""
+    try:
+        import ctypes
+        from ctypes import wintypes
+
+        class Counters(ctypes.Structure):  # PROCESS_MEMORY_COUNTERS_EX
+            _fields_ = [("cb", wintypes.DWORD), ("PageFaultCount", wintypes.DWORD)] + [
+                (n, ctypes.c_size_t) for n in ("PeakWorkingSetSize", "WorkingSetSize", "QuotaPeakPagedPoolUsage",
+                                               "QuotaPagedPoolUsage", "QuotaPeakNonPagedPoolUsage",
+                                               "QuotaNonPagedPoolUsage", "PagefileUsage", "PeakPagefileUsage",
+                                               "PrivateUsage")]
+
+        k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        fn = k32.K32GetProcessMemoryInfo
+        fn.argtypes = [wintypes.HANDLE, ctypes.c_void_p, wintypes.DWORD]
+        fn.restype = wintypes.BOOL
+        c = Counters()
+        c.cb = ctypes.sizeof(c)
+        if not fn(handle, ctypes.byref(c), c.cb):
+            return None
+        return max(int(c.WorkingSetSize), int(c.PagefileUsage), int(c.PrivateUsage))
+    except Exception:
+        return None
+
+
+def _child_mem(proc) -> int | None:
+    """The memory the child holds now, in bytes, or None when it can't be read (it has ended, say)."""
+    if os.name == "nt":
+        return _win_mem(int(proc._handle))
+    if sys.platform == "darwin":
+        m = _mac_mem(proc.pid)
+        if m is not None or _proc_pid_rusage is not False:
+            return m
+    return _ps_mem(proc.pid)
+
+
+# ---- Windows: a Job Object holds the child to its memory and CPU time, and ends it with the job
+_JOB_LIMIT_PROCESS_TIME, _JOB_LIMIT_PROCESS_MEMORY, _JOB_LIMIT_KILL_ON_CLOSE = 0x2, 0x100, 0x2000
+_WIN_OUT_OF_QUOTA = 1816  # ERROR_NOT_ENOUGH_QUOTA: the exit code of a process ended at its job's time limit
+
+
+def _win_job(handle: int):
+    """Put the process behind `handle` into a new Job Object with the limits, and return the job's handle (to
+    close when the child is done). None if any step fails: the caller then watches the child's memory itself."""
+    try:
+        import ctypes
+        from ctypes import wintypes
+
+        class Basic(ctypes.Structure):  # JOBOBJECT_BASIC_LIMIT_INFORMATION
+            _fields_ = [("PerProcessUserTimeLimit", ctypes.c_int64), ("PerJobUserTimeLimit", ctypes.c_int64),
+                        ("LimitFlags", wintypes.DWORD), ("MinimumWorkingSetSize", ctypes.c_size_t),
+                        ("MaximumWorkingSetSize", ctypes.c_size_t), ("ActiveProcessLimit", wintypes.DWORD),
+                        ("Affinity", ctypes.c_size_t), ("PriorityClass", wintypes.DWORD),
+                        ("SchedulingClass", wintypes.DWORD)]
+
+        class Io(ctypes.Structure):  # IO_COUNTERS
+            _fields_ = [(n, ctypes.c_uint64) for n in ("ReadOperationCount", "WriteOperationCount",
+                                                       "OtherOperationCount", "ReadTransferCount",
+                                                       "WriteTransferCount", "OtherTransferCount")]
+
+        class Extended(ctypes.Structure):  # JOBOBJECT_EXTENDED_LIMIT_INFORMATION
+            _fields_ = [("BasicLimitInformation", Basic), ("IoInfo", Io), ("ProcessMemoryLimit", ctypes.c_size_t),
+                        ("JobMemoryLimit", ctypes.c_size_t), ("PeakProcessMemoryUsed", ctypes.c_size_t),
+                        ("PeakJobMemoryUsed", ctypes.c_size_t)]
+
+        k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        k32.CreateJobObjectW.argtypes = [ctypes.c_void_p, wintypes.LPCWSTR]
+        k32.CreateJobObjectW.restype = wintypes.HANDLE
+        k32.SetInformationJobObject.argtypes = [wintypes.HANDLE, ctypes.c_int, ctypes.c_void_p, wintypes.DWORD]
+        k32.SetInformationJobObject.restype = wintypes.BOOL
+        k32.AssignProcessToJobObject.argtypes = [wintypes.HANDLE, wintypes.HANDLE]
+        k32.AssignProcessToJobObject.restype = wintypes.BOOL
+        k32.CloseHandle.argtypes = [wintypes.HANDLE]
+        k32.CloseHandle.restype = wintypes.BOOL
+        job = k32.CreateJobObjectW(None, None)
+        if not job:
+            return None
+        info = Extended()
+        info.BasicLimitInformation.LimitFlags = _JOB_LIMIT_KILL_ON_CLOSE | _JOB_LIMIT_PROCESS_TIME
+        info.BasicLimitInformation.PerProcessUserTimeLimit = (int(TIMEOUT) + 5) * 10_000_000  # in 100 ns
+        if MAX_MEM_MB > 0:
+            info.BasicLimitInformation.LimitFlags |= _JOB_LIMIT_PROCESS_MEMORY
+            info.ProcessMemoryLimit = MAX_MEM_MB << 20
+        if not (k32.SetInformationJobObject(job, 9, ctypes.byref(info), ctypes.sizeof(info))  # 9: extended limits
+                and k32.AssignProcessToJobObject(job, handle)):
+            k32.CloseHandle(job)
+            return None
+        return job
+    except Exception:
+        return None
+
+
+def _win_close(job) -> None:
+    try:
+        import ctypes
+        from ctypes import wintypes
+        k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        k32.CloseHandle.argtypes = [wintypes.HANDLE]
+        k32.CloseHandle(job)
+    except Exception:
+        pass
+
+
+def _too_large(size: int) -> str:
+    """Why a file of `size` bytes is refused for its size ('' when it isn't)."""
+    if MAX_FILE_MB > 0 and size > MAX_FILE_MB << 20:
+        return f"the file is {size >> 20:,} MB, larger than the {MAX_FILE_MB:,} MB the app reads as one PDF"
+    return ""
+
+
 def extract(path: Path, max_pages: int = 80, info: dict | None = None) -> tuple[str, str]:
     """Return (text, metadata_title). Text has '[[page N]]' markers so Claude can cite pages.
-    Parses in a sandboxed child process (see the module docstring); raises PdfError if it fails.
+    Parses in a limited child process (see the module docstring); raises PdfError if it fails.
     `info`, if given, is filled with identifiers from the PDF's document info and XMP metadata
     ({"xmp_doi", "info_doi", "subject", "xmp_arxiv"}; app/metadata.ids_from_pdf_info reads them)."""
+    try:
+        big = _too_large(os.path.getsize(path))
+    except OSError:
+        big = ""  # not there, or not readable: the parser says so
+    if big:
+        raise PdfError(big)
     if os.environ.get("RB_PDF_INPROCESS") == "1":
         return extract_inprocess(path, max_pages, info)
+    return _extract_in_child(Path(__file__).resolve(), path, max_pages, info)
+
+
+def _extract_in_child(script: Path, path: Path, max_pages: int = 80, info: dict | None = None) -> tuple[str, str]:
+    """extract() once the file's size is accepted: run `script` (this file; the tests pass a stand-in that
+    hangs or eats memory) as the child, under the limits. No argument or setting turns the limits off."""
     env = {k: v for k, v in os.environ.items() if not k.startswith("PYTHON")}
     # the child needs the app's own site-packages (pypdfium2, pypdf) but nothing from the current directory
     here = Path(__file__).resolve().parent
@@ -61,27 +240,58 @@ def extract(path: Path, max_pages: int = 80, info: dict | None = None) -> tuple[
         fd, out_file = tempfile.mkstemp(prefix="rb_pdf_", suffix=".json")
         os.close(fd)
         env["RB_PDF_OUT"] = out_file
+    job = None
     try:
-        proc = subprocess.run([sys.executable, "-I", str(Path(__file__).resolve()), str(path), str(max_pages)],
-                              capture_output=True, timeout=TIMEOUT, env=env, stdin=subprocess.DEVNULL,
-                              preexec_fn=_limits if os.name == "posix" else None,
-                              creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
-        answer = proc.stdout
+        try:
+            proc = subprocess.Popen([sys.executable, "-I", str(script), str(path), str(max_pages)],
+                                    stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env, stdin=subprocess.DEVNULL,
+                                    preexec_fn=_limits if os.name == "posix" else None,
+                                    creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        except OSError:  # couldn't start a process at all: parse here rather than fail every import
+            return extract_inprocess(path, max_pages, info)
+        if os.name == "nt":
+            job = _win_job(int(proc._handle))
+        # Linux has its limit in the kernel and Windows in the job; elsewhere the memory is watched from here
+        cap = MAX_MEM_MB << 20 if MAX_MEM_MB > 0 and not sys.platform.startswith("linux") and job is None else 0
+        deadline = time.monotonic() + TIMEOUT
+        over = False
+        while True:
+            left = deadline - time.monotonic()
+            try:
+                stdout, stderr = proc.communicate(timeout=max(0.0, min(left, WATCH_EVERY) if cap else left))
+                break
+            except subprocess.TimeoutExpired:
+                late = time.monotonic() >= deadline
+                over = not late and (_child_mem(proc) or 0) > cap
+                if late or over:
+                    proc.kill()
+                    stdout, stderr = proc.communicate()
+                    if late:
+                        raise PdfError(f"reading it took longer than {int(TIMEOUT)} s")
+                    break
+        answer = stdout
         if out_file:
-            answer = Path(out_file).read_bytes() or answer
-    except subprocess.TimeoutExpired:
-        raise PdfError(f"reading it took longer than {int(TIMEOUT)} s")
-    except OSError:  # couldn't start a process at all: parse here rather than fail every import
-        return extract_inprocess(path, max_pages, info)
+            try:
+                answer = Path(out_file).read_bytes() or answer
+            except OSError:
+                pass
     finally:
+        if job:
+            _win_close(job)
         if out_file:
             try:
                 os.unlink(out_file)
             except OSError:
                 pass
+    if over:
+        raise PdfError("the PDF parser ran out of time or memory")
     if proc.returncode != 0:
-        tail = (proc.stderr or b"").decode("utf-8", "replace").strip().splitlines()[-1:] or [f"exit {proc.returncode}"]
-        if proc.returncode < 0 or "MemoryError" in tail[0]:
+        tail = (stderr or b"").decode("utf-8", "replace").strip().splitlines()[-1:] or [f"exit {proc.returncode}"]
+        # killed by a signal (the CPU or memory limit, a crash); on Windows ended by the job at its time limit,
+        # or crashed (an NTSTATUS exit code), as the parser does when an allocation is refused
+        died = proc.returncode < 0 or (os.name == "nt" and (proc.returncode == _WIN_OUT_OF_QUOTA
+                                                            or proc.returncode >= 0x80000000))
+        if died or "MemoryError" in tail[0]:
             raise PdfError("the PDF parser ran out of time or memory")
         if "not been decrypted" in tail[0] or "password" in tail[0].lower():
             raise PdfError("it needs a password. Open it, save a copy without one (print to PDF), and add that")
@@ -109,6 +319,8 @@ def why_unreadable(path: Path, error: BaseException | str = "") -> str:
         size = os.path.getsize(path)
     except OSError:
         return "the file couldn't be opened (it may have been moved, or another program has it locked)"
+    if _too_large(size):
+        return _too_large(size)
     if size == 0:
         return "the file is empty (0 bytes), perhaps a download or copy that didn't finish"
     if b"%PDF" not in head[:1024]:
