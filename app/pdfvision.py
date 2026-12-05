@@ -66,6 +66,10 @@ def wants_compare(question: str) -> bool:
 
 
 # ---------------------------------------------------------------- finding a caption and its figure
+# The text recognised from a scanned page (app/ocr.py), set by app/ocr_api.install: fn(paper id, page from 1) -> str
+recognised = None
+
+
 def _open(pdf: Path):
     import pypdfium2 as pdfium
     p = str(pdf)
@@ -393,8 +397,12 @@ def gather(question: str, papers: list[dict], pdf_of, sees: bool, page: int | No
             texts.append(f"Caption of {label} (“{title}”, p. {i + 1}): {cap_txt}")
         if not sees:
             pt = page_text(pdf, i)
+            seen = "" if pt or not recognised else " ".join(str(recognised(p["id"], i + 1) or "").split())[:PAGE_TEXT]
             if pt:
                 texts.append(f"Text of p. {i + 1} of “{title}”: {pt}")
+            elif seen:  # a scan whose text was recognised on this computer (app/ocr.py)
+                texts.append(f"Text of p. {i + 1} of “{title}” (recognised from the scanned page; it may contain "
+                             f"errors): {seen}")
             elif loc["how"]:
                 texts.append(f"“{title}” is a scanned PDF with no text, so without seeing images nothing of p. {i + 1} "
                              "can be read here; say so in one line and suggest an AI that can see images.")

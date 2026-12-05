@@ -202,6 +202,9 @@ def run_server(vault, *, env: dict | None = None, app: str = "app.server:app", c
     full_env.update({"RB_VAULT": str(vault), "RB_FAKE_CLAUDE": "1", "RB_EMBEDDER": "tfidf", "RB_PORT": str(port),
                      "RB_UI_RESTORE": "0", "RB_DATA_DIR": str(vault.parent / f"rb-data-{vault.name}")})
     full_env["RB_BACKUP_ASK"] = "0"  # the first-run backup question stays out of every test that doesn't ask for it
+    # no text recogniser (app/ocr.py) unless a test names one: whether this computer has one must not change what
+    # a page shows after a scanned PDF is added
+    full_env["RB_OCR_ENGINE"] = "none"
     full_env.update(env or {})
     hook = os.environ.get("RB_IMPACT_HOOK")  # scripts/build_impact_map.py: keep tracing a server given its own path
     if hook and hook not in full_env.get("PYTHONPATH", "").split(os.pathsep):

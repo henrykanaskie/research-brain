@@ -225,9 +225,32 @@ def extract(path: Path, max_pages: int = 80, info: dict | None = None) -> tuple[
     return _extract_in_child(Path(__file__).resolve(), path, max_pages, info)
 
 
+class NoChild(PdfError):
+    """No process could be started at all."""
+
+
 def _extract_in_child(script: Path, path: Path, max_pages: int = 80, info: dict | None = None) -> tuple[str, str]:
     """extract() once the file's size is accepted: run `script` (this file; the tests pass a stand-in that
     hangs or eats memory) as the child, under the limits. No argument or setting turns the limits off."""
+    try:
+        answer = run_limited(script, [str(path), str(max_pages)])
+    except NoChild:  # couldn't start a process at all: parse here rather than fail every import
+        return extract_inprocess(path, max_pages, info)
+    try:
+        out = json.loads(answer.decode("utf-8"))
+        if info is not None and isinstance(out.get("info"), dict):
+            info.update({str(k): str(v)[:2000] for k, v in out["info"].items() if v})
+        return str(out["text"])[:MAX_TEXT_CHARS], str(out["title"])[:500]
+    except (ValueError, KeyError, TypeError):
+        raise PdfError("the PDF parser returned nothing usable")
+
+
+def run_limited(script: Path, args: list[str], stop=None) -> bytes:
+    """Run `python -I script args...` as a short-lived child under the limits of the module docstring (time,
+    CPU, memory) and return what it answered (its standard output; on Windows the file named in RB_PDF_OUT).
+    Other work on a PDF that came from the internet runs through here too (app/ocr.py). `stop`, a
+    threading.Event, ends the child early when it is set (PdfError "stopped"). Raises PdfError, or NoChild
+    when no process could be started."""
     env = {k: v for k, v in os.environ.items() if not k.startswith("PYTHON")}
     # the child needs the app's own site-packages (pypdfium2, pypdf) but nothing from the current directory
     here = Path(__file__).resolve().parent
@@ -243,12 +266,12 @@ def _extract_in_child(script: Path, path: Path, max_pages: int = 80, info: dict 
     job = None
     try:
         try:
-            proc = subprocess.Popen([sys.executable, "-I", str(script), str(path), str(max_pages)],
+            proc = subprocess.Popen([sys.executable, "-I", str(script), *args],
                                     stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env, stdin=subprocess.DEVNULL,
                                     preexec_fn=_limits if os.name == "posix" else None,
                                     creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
-        except OSError:  # couldn't start a process at all: parse here rather than fail every import
-            return extract_inprocess(path, max_pages, info)
+        except OSError as e:
+            raise NoChild(f"no process could be started ({e})")
         if os.name == "nt":
             job = _win_job(int(proc._handle))
         # Linux has its limit in the kernel and Windows in the job; elsewhere the memory is watched from here
@@ -258,16 +281,19 @@ def _extract_in_child(script: Path, path: Path, max_pages: int = 80, info: dict 
         while True:
             left = deadline - time.monotonic()
             try:
-                stdout, stderr = proc.communicate(timeout=max(0.0, min(left, WATCH_EVERY) if cap else left))
+                stdout, stderr = proc.communicate(timeout=max(0.0, min(left, WATCH_EVERY) if cap or stop else left))
                 break
             except subprocess.TimeoutExpired:
                 late = time.monotonic() >= deadline
-                over = not late and (_child_mem(proc) or 0) > cap
-                if late or over:
+                stopped = not late and stop is not None and stop.is_set()
+                over = not late and not stopped and bool(cap) and (_child_mem(proc) or 0) > cap
+                if late or over or stopped:
                     proc.kill()
                     stdout, stderr = proc.communicate()
                     if late:
                         raise PdfError(f"reading it took longer than {int(TIMEOUT)} s")
+                    if stopped:
+                        raise PdfError("stopped")
                     break
         answer = stdout
         if out_file:
@@ -296,13 +322,7 @@ def _extract_in_child(script: Path, path: Path, max_pages: int = 80, info: dict 
         if "not been decrypted" in tail[0] or "password" in tail[0].lower():
             raise PdfError("it needs a password. Open it, save a copy without one (print to PDF), and add that")
         raise PdfError(tail[0][:200])
-    try:
-        out = json.loads(answer.decode("utf-8"))
-        if info is not None and isinstance(out.get("info"), dict):
-            info.update({str(k): str(v)[:2000] for k, v in out["info"].items() if v})
-        return str(out["text"])[:MAX_TEXT_CHARS], str(out["title"])[:500]
-    except (ValueError, KeyError, TypeError):
-        raise PdfError("the PDF parser returned nothing usable")
+    return answer
 
 
 _XMP_DOI = (r"<prism:doi>\s*([^<\s]+)", r"<pdfx:doi>\s*([^<\s]+)", r"<crossmark:DOI>\s*([^<\s]+)",

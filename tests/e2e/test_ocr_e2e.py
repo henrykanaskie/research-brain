@@ -1,0 +1,249 @@
+"""Text recognition for scanned PDFs, in the page (static/ocr.js, app/ocr_api.py), with the stand-in recogniser:
+the Settings control, "Recognise text" on a scanned paper's page (progress, then the recognised-text marker with
+the low-confidence page), the offer when a scan is added, and what a computer with no recogniser shows.
+
+Run:  python -m pytest -q tests/e2e/test_ocr_e2e.py        (RB_E2E_SHOTS=<folder> keeps screenshots)
+"""
+from __future__ import annotations
+
+import json
+import os
+import sys
+import time
+import urllib.request
+from pathlib import Path
+
+import pytest
+
+pytest.importorskip("playwright.sync_api")
+pytest.importorskip("reportlab")
+from playwright.sync_api import expect, sync_playwright  # noqa: E402
+
+from rb_testserver import run_server  # noqa: E402
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+from ocr_fixture import LEFT, RIGHT, TITLE, make_scanned_pdf  # noqa: E402
+
+ENGINES = ["chromium", "webkit"]
+SHOTS = os.environ.get("RB_E2E_SHOTS")
+PAGE1 = TITLE + "\n" + LEFT + "\n" + RIGHT
+PAGE2 = "Section two describes the vacuum chamber and the turbomolecular pumps that keep the base pressure low."
+
+
+def _call(base, method, path, body=None):
+    req = urllib.request.Request(base + path, method=method, data=None if body is None else json.dumps(body).encode(),
+                                 headers={"Content-Type": "application/json"})
+    with urllib.request.urlopen(req, timeout=30) as r:
+        return json.load(r)
+
+
+def _paper(srv, root: Path, name: str, title: str) -> str:
+    """A paper with a scanned PDF attached (through the API; the page then opens it)."""
+    import requests
+    nid = _call(srv.base, "POST", "/api/notes", {"type": "paper", "title": title, "abstract": "A scanned paper."})["id"]
+    pdf = make_scanned_pdf(root / name)
+    r = requests.post(srv.base + f"/api/notes/{nid}/pdf", files={"file": (name, pdf.read_bytes(), "application/pdf")},
+                      headers=srv.headers(), timeout=60)
+    assert r.ok, r.text
+    return nid
+
+
+@pytest.fixture(scope="module")
+def srv(tmp_path_factory):
+    root = tmp_path_factory.mktemp("ocr")
+    spec = root / "fake-ocr.json"
+    spec.write_text(json.dumps({"pages": {"1": {"text": PAGE1, "conf": 0.97}, "2": {"text": PAGE2, "conf": 0.41}}, "delay": 0.7}))
+    with run_server(root / "vault", env={"RB_WATCH": "0", "RB_CITES_ON_IMPORT": "0", "RB_OCR_ENGINE": "fake",
+                                         "RB_OCR_FAKE": str(spec)}) as s:
+        s.root = root
+        yield s
+
+
+@pytest.fixture(scope="module")
+def bare(tmp_path_factory):
+    """A computer with no recogniser."""
+    root = tmp_path_factory.mktemp("ocr-none")
+    with run_server(root / "vault", env={"RB_WATCH": "0", "RB_CITES_ON_IMPORT": "0", "RB_OCR_ENGINE": "none"}) as s:
+        s.root = root
+        yield s
+
+
+def _open(pw, engine, srv):
+    try:
+        b = getattr(pw, engine).launch()
+    except Exception as e:  # noqa: BLE001
+        pytest.skip(f"no {engine} for Playwright: {str(e).splitlines()[0]}")
+    page = b.new_context(viewport={"width": 1400, "height": 900}, service_workers="block").new_page()
+    page.errors = []
+    page.on("pageerror", lambda e: page.errors.append(str(e)))
+    page.goto(srv.base + "/")
+    page.wait_for_function("!!(window.__rb && window.__rb.openNote && window.__rbOcr && window.__rbSettings)", timeout=30000)
+    return b, page
+
+
+def _shot(page, name):
+    if SHOTS:
+        os.makedirs(SHOTS, exist_ok=True)
+        page.screenshot(path=f"{SHOTS}/{name}.png")
+
+
+def _clean(text: str):
+    assert "\u2014" not in text and "\u2013" not in text and "topic" not in text.lower(), text
+
+
+@pytest.mark.parametrize("engine", ENGINES)
+def test_settings_has_the_switch_off_until_you_turn_it_on(srv, engine):
+    with sync_playwright() as pw:
+        b, page = _open(pw, engine, srv)
+        page.evaluate("window.__rbSettings.open('scans')")
+        sec = page.locator("#ls-ocr")
+        expect(sec).to_be_visible()
+        expect(sec.locator(".ls-check")).to_contain_text("Recognise text in scanned PDFs on this computer")
+        sw = sec.locator("#ocr-auto")
+        expect(sec.locator("#ocr-state")).to_contain_text("Off")
+        assert not sw.is_checked() and sw.is_enabled()
+        expect(sec.locator("#ocr-how")).to_contain_text("Done by")
+        _clean(sec.inner_text())
+        _shot(page, f"ocr-settings-off-{engine}")
+        sw.check()
+        expect(sec.locator("#ocr-state")).to_contain_text("On")
+        assert _call(srv.base, "GET", "/api/ocr")["auto"] is True
+        sec.locator("#ocr-langs").fill("en, de")
+        sec.locator("#ocr-langs").press("Enter")
+        sec.locator("#ocr-langs").blur()
+        for _ in range(50):
+            if _call(srv.base, "GET", "/api/ocr")["languages"] == ["en", "de"]:
+                break
+            time.sleep(0.1)
+        assert _call(srv.base, "GET", "/api/ocr")["languages"] == ["en", "de"]
+        _shot(page, f"ocr-settings-on-{engine}")
+        sw.uncheck()
+        expect(sec.locator("#ocr-state")).to_contain_text("Off")
+        assert _call(srv.base, "PUT", "/api/ocr", {"languages": []})["auto"] is False
+        assert not page.errors, page.errors
+        b.close()
+
+
+@pytest.mark.parametrize("engine", ENGINES)
+def test_a_scanned_paper_offers_recognise_text_and_then_says_what_was_recognised(srv, engine):
+    nid = _paper(srv, srv.root, f"scan-{engine}.pdf", f"Bench scan for {engine}")
+    with sync_playwright() as pw:
+        b, page = _open(pw, engine, srv)
+        page.evaluate("(id) => window.__rb.openNote(id)", nid)
+        line = page.locator("#ocr-line")
+        expect(line).to_be_visible()
+        expect(line).to_contain_text("This PDF is a scan: its pages have no text")
+        start = line.locator("[data-act=ocr-start]")
+        expect(start).to_have_text("Recognise text")
+        assert "nothing is sent" in start.get_attribute("title")
+        _clean(line.inner_text())
+        _shot(page, f"ocr-paper-scan-{engine}")
+        start.click()
+        expect(line).to_contain_text("Recognising text on this computer")
+        expect(line.locator("[data-act=ocr-stop]")).to_be_visible()
+        expect(line.locator("progress")).to_be_visible()
+        _shot(page, f"ocr-paper-running-{engine}")
+        expect(page.locator("#ocr-line")).to_contain_text("Recognised text.", timeout=30000)
+        line = page.locator("#ocr-line")
+        expect(line).to_contain_text("pp. 1 to 2")
+        expect(line).to_contain_text("may contain errors")
+        expect(line.locator(".ocr-low")).to_have_text("Low confidence: p. 2.")
+        expect(line.locator("[data-act=ocr-start]")).to_have_count(0)      # nothing left to recognise
+        _clean(line.inner_text())
+        box = line.bounding_box()
+        assert box["x"] >= 0 and box["x"] + box["width"] <= 1400
+        _shot(page, f"ocr-paper-recognised-{engine}")
+        st = _call(srv.base, "GET", f"/api/ocr/paper/{nid}")
+        assert st["recognised"] == [1, 2] and st["low"] == [2]
+        assert _call(srv.base, "GET", f"/api/notes/{nid}")["has_text"]
+        assert not page.errors, page.errors
+        b.close()
+
+
+@pytest.mark.parametrize("engine", ENGINES)
+def test_stop_keeps_the_pages_read_and_offers_the_rest(srv, engine):
+    nid = _paper(srv, srv.root, f"stop-{engine}.pdf", f"Stopped scan for {engine}")
+    with sync_playwright() as pw:
+        b, page = _open(pw, engine, srv)
+        page.evaluate("(id) => window.__rb.openNote(id)", nid)
+        line = page.locator("#ocr-line")
+        line.locator("[data-act=ocr-start]").click()
+        for _ in range(100):
+            if (_call(srv.base, "GET", f"/api/ocr/paper/{nid}")["job"] or {}).get("done", 0) >= 1:
+                break
+            time.sleep(0.05)
+        page.locator("#ocr-line [data-act=ocr-stop]").click()
+        expect(page.locator("#ocr-line [data-act=ocr-start]")).to_have_text("Recognise the rest", timeout=15000)
+        expect(page.locator("#ocr-line")).to_contain_text("The text of p. 1 was read")
+        expect(page.locator("#ocr-line")).to_contain_text("One page still has no text")
+        assert _call(srv.base, "GET", f"/api/ocr/paper/{nid}")["missing"] == [2]
+        assert not page.errors, page.errors
+        b.close()
+
+
+@pytest.mark.parametrize("engine", ENGINES)
+def test_adding_a_scan_offers_to_recognise_it(srv, engine):
+    pdf = make_scanned_pdf(srv.root / f"dropped-{engine}.pdf", pages=2 if engine == "chromium" else 3)
+    with sync_playwright() as pw:
+        b, page = _open(pw, engine, srv)
+        page.locator("#pdf-input").set_input_files(str(pdf))
+        toast = page.locator("#toasts .toast", has_text="is a scan with no text")
+        expect(toast).to_be_visible(timeout=30000)
+        expect(toast).to_contain_text("Recognise its text on this computer?")
+        _clean(toast.inner_text())
+        _shot(page, f"ocr-import-offer-{engine}")
+        nid = page.evaluate("window.__rb.S.cur && window.__rb.S.cur.id")
+        toast.locator("button", has_text="Recognise text").click()
+        assert nid
+        for _ in range(300):
+            st = _call(srv.base, "GET", f"/api/ocr/paper/{nid}")
+            if st["job"] and st["job"]["state"] == "done":
+                break
+            time.sleep(0.1)
+        assert st["job"]["state"] == "done" and st["missing"] == [] and st["recognised"][:2] == [1, 2]
+        expect(page.locator("#ocr-line")).to_contain_text("Recognised text.", timeout=15000)
+        assert not page.errors, page.errors
+        b.close()
+
+
+@pytest.mark.parametrize("engine", ENGINES)
+def test_with_the_setting_on_a_scan_is_recognised_as_it_is_added(srv, engine):
+    pdf = make_scanned_pdf(srv.root / f"auto-{engine}.pdf", pages=4 if engine == "chromium" else 5)
+    _call(srv.base, "PUT", "/api/ocr", {"auto": True})
+    try:
+        with sync_playwright() as pw:
+            b, page = _open(pw, engine, srv)
+            page.locator("#pdf-input").set_input_files(str(pdf))
+            toast = page.locator("#toasts .toast", has_text="its text is being recognised on this computer")
+            expect(toast).to_be_visible(timeout=30000)
+            expect(page.locator("#toasts .toast", has_text="Recognise its text")).to_have_count(0)
+            expect(page.locator("#ocr-line")).to_contain_text("Recognised text.", timeout=40000)
+            assert not page.errors, page.errors
+            b.close()
+    finally:
+        _call(srv.base, "PUT", "/api/ocr", {"auto": False})
+
+
+@pytest.mark.parametrize("engine", ENGINES)
+def test_a_computer_with_no_recogniser_says_so_and_offers_nothing(bare, engine):
+    nid = _paper(bare, bare.root, f"scan-{engine}.pdf", f"Scan nobody can read {engine}")
+    with sync_playwright() as pw:
+        b, page = _open(pw, engine, bare)
+        page.evaluate("window.__rbSettings.open('scans')")
+        sec = page.locator("#ls-ocr")
+        expect(sec.locator("#ocr-state")).to_have_text("Not available.")
+        assert sec.locator("#ocr-auto").is_disabled() and not sec.locator("#ocr-auto").is_checked()
+        expect(sec.locator("#ocr-how")).not_to_be_empty()
+        expect(sec.locator(".ocr-langs")).to_be_hidden()
+        _shot(page, f"ocr-settings-none-{engine}")
+        page.keyboard.press("Escape")
+        page.evaluate("(id) => window.__rb.openNote(id)", nid)
+        line = page.locator("#ocr-line")
+        expect(line).to_contain_text("This PDF is a scan")
+        expect(line.locator("button")).to_have_count(0)
+        page.locator("#pdf-input").set_input_files(str(make_scanned_pdf(bare.root / f"dropped-{engine}.pdf", pages=3)))
+        expect(page.locator("#toasts .toast", has_text="Added")).to_be_visible(timeout=30000)
+        page.wait_for_timeout(800)
+        expect(page.locator("#toasts .toast", has_text="scan")).to_have_count(0)
+        assert not page.errors, page.errors
+        b.close()

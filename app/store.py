@@ -316,6 +316,7 @@ class Store:
                     n["abstract"] = abstract
                     if note is None:
                         self.save(n)
+        self._notify("text", nid)
         return True
 
     # ---------- read/write ----------
@@ -487,7 +488,7 @@ class Store:
         return saved
 
     def listen(self, fn) -> None:
-        """fn(kind, note_id) after every save ("saved") or delete ("deleted"), outside the store lock.
+        """fn(kind, note_id) after every save ("saved"), delete ("deleted") or new PDF text ("text"), outside the store lock.
         Listeners must be quick (e.g. poke a background worker) and never raise into the caller."""
         self.listeners.append(fn)
 
@@ -649,6 +650,7 @@ class Store:
                 own = (self.text_path(nid),)
             else:
                 own = (self.pdf_path(nid), self.text_path(nid))
+            own += (self.text_path(nid).with_name(f"{nid}.ocr.json"),)  # its recognised pages (app/ocr.py)
             for p in own:
                 if p.exists():
                     shutil.move(str(p), dest / p.name)

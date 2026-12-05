@@ -41,6 +41,11 @@ MIN_TERMS = 3         # fewer distinctive words than this in a claim: nothing to
 QUOTE_WORDS = 4       # shorter quotations are terms and names, not passages
 MAX_ITEMS = 200
 
+# Pages whose text was recognised from a scan (app/ocr.py), set by app/ocr_api.install: fn(paper id) ->
+# {page: flagged as low confidence}. A citation that could not be confirmed against such text says so
+# ("ocr": "yes" or "low"), because the mismatch may be a recognition error and not the answer's.
+recognised = None
+
 
 def _blank_code(text: str) -> str:
     """Code blocks and spans as spaces (same length): what is in them is never a citation."""
@@ -252,6 +257,8 @@ def clean_check(check) -> dict:
             e["to"] = c["to"]
         if c.get("quote") == "unverified":
             e["quote"], e["quote_text"] = "unverified", str(c.get("quote_text") or "")[:300]
+        if c.get("ocr") in ("yes", "low"):
+            e["ocr"] = c["ocr"]
         out.append(e)
         if len(out) >= MAX_ITEMS:
             break
@@ -379,6 +386,31 @@ def _title_key(s: str) -> str:
     return re.sub(r"\s+", " ", (s or "").strip()).casefold()
 
 
+def mark_recognised(res: dict, pages_of=None) -> dict:
+    """Say which unconfirmed citations were checked against recognised text: "ocr": "low" when the cited page
+    (for a quotation with no page, or one whose page has text of its own: any recognised page of the paper) was
+    flagged as low confidence, else "yes". The check itself is no more tolerant for it: only the wording is."""
+    pages_of = pages_of or recognised
+    if not pages_of:
+        return res
+    memo: dict[str, dict] = {}
+    for c in (res or {}).get("cites") or []:
+        if c.get("status") != "unverified" and c.get("quote") != "unverified":
+            continue
+        if c["id"] not in memo:
+            try:
+                memo[c["id"]] = dict(pages_of(c["id"]) or {})
+            except Exception:  # noqa: BLE001
+                memo[c["id"]] = {}
+        pages = memo[c["id"]]
+        page = int(c["page"]) if str(c.get("page") or "").isdigit() else None
+        if page in pages:
+            c["ocr"] = "low" if pages[page] else "yes"
+        elif pages and c.get("quote") == "unverified":
+            c["ocr"] = "low" if any(pages.values()) else "yes"
+    return res
+
+
 def for_answer(answer: str, passages, by_id, fulltext) -> dict:
     """{"citecheck": check_answer(...)} for an answer about the library, or {} when it has nothing to check (or
     the check failed: an answer is never lost to its check). by_id: the library's notes, or a function giving
@@ -401,6 +433,7 @@ def for_answer(answer: str, passages, by_id, fulltext) -> dict:
                 return None
             return n["parent"] if n.get("type") == "fragment" and n.get("parent") else n["id"]
         res = check_answer(answer, passages if isinstance(passages, list) else [], resolve=resolve, fulltext=fulltext)
+        mark_recognised(res)
     except Exception as e:  # noqa: BLE001
         print(f"[research_brain] citation check: {e!r}")
         return {}

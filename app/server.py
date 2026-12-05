@@ -4596,7 +4596,7 @@ def _named_extras(q: str, named: list[str], vis: dict) -> tuple[list[dict], str]
                          "adding the PDF, and don't describe content you weren't given.")
         if scanned:
             parts.append("NO PDF TEXT: " + "; ".join(scanned) + (" has" if len(scanned) == 1 else " have") + " a PDF "
-                         "without a text layer (a scan); only the details are available. Say so, suggest running OCR on it, "
+                         "without a text layer (a scan); only the details are available. Say so, suggest Recognise text on the paper's page (OCR on this computer), "
                          "and don't describe content you weren't given.")
         note = " ".join(parts)
     return reads[:libctx.MAX_READS], note
@@ -7570,6 +7570,8 @@ privacy_api.install(app, store=store, with_extras=_with_extras, publish=event_bu
 safety_api.install(app, store=store, memory=memory, with_extras=_with_extras, finding_json=_finding_json)
 from . import backup_api  # noqa: E402  (the backup with PDFs, its daily schedule and Restore: app/snapshots.py)
 backup_api.install(app, store=store)
+from . import ocr_api  # noqa: E402  (text recognition for scanned PDFs, on this computer: app/ocr.py)
+ocr_api.install(app, store=store, publish=event_bus.publish)
 # saving files the page made (figures, chart data, pages, slides) the same way in every window (app/savefile_api.py)
 from . import savefile_api  # noqa: E402
 savefile_api.install(app)

@@ -5687,6 +5687,7 @@
         onclick: (e) => refreshMetadata(n.id, e.currentTarget) }, 'Refresh metadata'));
     }
     if (acts.length) out.push(h('div', { class: 'actions' }, acts));
+    if (n.type === 'paper' && n.has_pdf && window.__rbOcr) out.push(window.__rbOcr.slot(n));  // a scan: recognise its text (static/ocr.js)
     out.push(renderLinked(n));
 
     if (n.type === 'paper') out.push(renderDetailsEditor(n));
@@ -8579,6 +8580,7 @@
     else if (note.possible_duplicate) toast(`Added “${truncate(tt(note.title), 60)}”. It looks like “${truncate(tt(note.possible_duplicate.title), 60)}”, which you already have: open it to merge the two.`, 'info', { ms: 8000 });
     else toast(`Added “${truncate(tt(note.title), 70)}”`, 'ok');
     if (note.downloads_copy) offerTrashDownload(note.downloads_copy);
+    if (window.__rbOcr) window.__rbOcr.imported(note);  // a scan: offer to recognise its text (static/ocr.js)
   }
 
   /** The file just added is still in Downloads (same name, same bytes): offer to send that copy to the Trash,

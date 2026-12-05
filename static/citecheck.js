@@ -97,16 +97,24 @@
       if (c.status === 'moved' && c.to) move(el, c.page, c.to, c.why);
       else if (c.status === 'unverified') {
         el.classList.add('cite-unverified');
-        flag(el, 'page unverified', `Page ${c.page} could not be confirmed: ${c.why || 'it was not among the passages read'}. Check it in the paper.`);
+        flag(el, 'page unverified', `Page ${c.page} could not be confirmed: ${c.why || 'it was not among the passages read'}.${scanned(c)} Check it in the paper.`);
       }
       if (c.quote === 'unverified') {
-        const why = 'These quoted words were not found word for word in the cited paper. Check the paper before using them as a quotation.';
+        const why = `These quoted words were not found word for word in the cited paper.${scanned(c)} Check the paper before using them as a quotation.`;
         el.classList.add('cite-quote-unverified');
         flag(el, 'quote unverified', why);
         underline(el, c.quote_text, why);
       }
     }
     return n;
+  }
+
+  /** The text it was checked against was recognised from a scan (app/ocr.py): the difference may be a recognition
+   *  error in that text, not a mistake of the answer's. */
+  function scanned(c) {
+    if (c.ocr === 'low') return ' The text of this paper’s scanned pages was recognised on this computer with low confidence, so the difference may well be an error in the recognised text and not in the answer.';
+    if (c.ocr === 'yes') return ' The text of this paper’s scanned pages was recognised on this computer and may contain errors.';
+    return '';
   }
 
   window.RBCiteCheck = { mark };

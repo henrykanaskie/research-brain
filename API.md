@@ -693,6 +693,29 @@ snapshot a day while the app runs. Settings live in `vault/state/backup.json`.
 - CLI: `research-brain backup` also runs this backup when a folder is set; `research-brain restore --from DIR
   --into NEWDIR [--snapshot ID] [--list]`.
 
+## ADDED: Text recognition for scanned PDFs (app/ocr.py, app/ocr_api.py)
+A PDF whose pages have no usable text (no text layer, or a broken one) can have its text recognised on this
+computer: macOS Vision, Windows.Media.Ocr, or Tesseract when it is on the PATH. No network call is made and nothing
+goes to an AI. Off unless turned on (settings.json `ocr_auto`, `ocr_languages`). The recognised pages are kept in
+`vault/text/<id>.ocr.json` (`{"v","pdf_size","pages": {"3": {"text","conf","low","engine","languages","at"}}}`) and put
+into the paper's stored text (`vault/text/<id>.txt`, the `[[page N]]` markers), so passages, page citations and the
+quote check read them; the PDF is never rewritten.
+- `GET /api/ocr` → `{"engine": "vision"|"winocr"|"tesseract"|"", "engine_name", "engines": [{"id","name","available",
+  "why"}], "why" (no recogniser: the reason), "auto", "languages", "running": [paper ids]}`.
+- `PUT /api/ocr` `{"auto"?: bool, "languages"?: ["en","de-DE"] | "en, de"}` → the state. 400 turning it on with no
+  recogniser. Turning it on also starts on the scans already in the library.
+- `GET /api/ocr/paper/{id}` → `{"has_pdf","pages","missing": [pages with no usable text, not recognised yet],
+  "recognised": [...], "low": [recognised pages flagged as low confidence], "scan" (at least half the pages have no
+  text), "unread", "engine", "engine_name", "why", "auto", "job": {"state": "queued"|"running"|"done"|"cancelled"|
+  "error", "done", "total", "page", "error"} | null}`.
+- `POST /api/ocr/paper/{id}` → 202, the same state; recognises the missing pages in the background, one page at a
+  time in a limited child process (the limits of app/pdftext.py). 400: no recogniser, no PDF, or nothing missing.
+- `DELETE /api/ocr/paper/{id}` → stops; pages already recognised are kept and never recognised again.
+- A citation check entry (`citecheck.cites[]`) that could not be confirmed against recognised text carries
+  `"ocr": "yes"|"low"`.
+- `RB_OCR_ENGINE`: `none` (no recogniser), `fake` (the tests' stand-in, reading the JSON file named by `RB_OCR_FAKE`),
+  or an engine id. `RB_OCR_SWEEP_AFTER`: seconds after the start before waiting scans are looked for (45).
+
 ## ADDED: Folders of papers, cloud folders and disk space
 Folders you already keep PDFs in, linked where they are (`app/linked.py`, endpoints in `app/linked_api.py`);
 online-only PDFs and running out of space (`app/diskspace.py`). Files in linked folders are never moved, renamed,
