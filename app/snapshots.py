@@ -413,6 +413,27 @@ def _copy_in(store: Path, src) -> tuple[str, int]:
             raise
 
 
+def _win_process_gone(pid: int) -> bool:
+    """Windows: True when no process with this number is running. A process that has ended still has its number,
+    and can still be opened, for as long as any program holds a handle to it (the one that started it, a
+    debugger, a scanner), so being able to open it says nothing: ask whether it has ended."""
+    import ctypes
+    from ctypes import wintypes
+    k = ctypes.WinDLL("kernel32", use_last_error=True)
+    k.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+    k.OpenProcess.restype = wintypes.HANDLE
+    k.WaitForSingleObject.argtypes = [wintypes.HANDLE, wintypes.DWORD]
+    k.WaitForSingleObject.restype = wintypes.DWORD
+    k.CloseHandle.argtypes = [wintypes.HANDLE]
+    h = k.OpenProcess(0x1000 | 0x00100000, False, pid)  # PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE
+    if not h:
+        return ctypes.get_last_error() == 87            # no such process (5: one we may not ask, so it is there)
+    try:
+        return k.WaitForSingleObject(h, 0) == 0         # signalled: it has ended (258, WAIT_TIMEOUT: still running)
+    finally:
+        k.CloseHandle(h)
+
+
 class _Lock:
     """One backup, prune or restore at a time per store, across processes (the app and `research-brain backup`)."""
     _local = threading.Lock()
@@ -453,12 +474,7 @@ class _Lock:
             if host.strip() != socket.gethostname() or int(pid) == os.getpid():
                 return False
             if os.name == "nt":
-                import ctypes
-                h = ctypes.windll.kernel32.OpenProcess(0x1000, False, int(pid))  # PROCESS_QUERY_LIMITED_INFORMATION
-                if not h:
-                    return ctypes.windll.kernel32.GetLastError() == 87      # no such process (5: one we may not ask)
-                ctypes.windll.kernel32.CloseHandle(h)
-                return False
+                return _win_process_gone(int(pid))
             os.kill(int(pid), 0)
             return False
         except ProcessLookupError:

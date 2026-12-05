@@ -355,7 +355,8 @@ def test_windows_job_object_ends_a_child_at_its_cpu_time_and_with_the_job(tmp_pa
     try:
         job = pdftext._win_job(int(proc._handle))
         assert job
-        assert proc.wait(timeout=30) == pdftext._WIN_OUT_OF_QUOTA
+        code = proc.wait(timeout=30)
+        assert code in pdftext._WIN_OUT_OF_QUOTA, f"ended with exit code {code} ({code:#x}), not one read as out of time"
     finally:
         proc.kill()
         if job:

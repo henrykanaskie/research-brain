@@ -287,6 +287,18 @@ def test_a_backup_running_in_another_window_is_waited_for_not_reported_as_a_fail
     lock.unlink()
 
 
+@pytest.mark.skipif(os.name != "nt", reason="Windows keeps an ended process's number while a handle to it is open")
+def test_on_windows_an_ended_process_someone_still_holds_a_handle_to_counts_as_gone():
+    live = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
+    try:
+        assert S._win_process_gone(live.pid) is False
+    finally:
+        live.kill()
+        live.wait()
+    assert S._win_process_gone(live.pid) is True, "ended, but this test still holds its handle: it must count as gone"
+    assert S._win_process_gone(os.getpid()) is False
+
+
 def test_another_computers_lock_on_a_shared_drive_waits_until_it_is_old(lib, tmp_path):
     dest = _dest(tmp_path)
     S.set_destination(lib, dest)
