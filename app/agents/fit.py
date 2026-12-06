@@ -23,14 +23,14 @@ def tokens(text: str) -> int:
 
 
 def _blocks(text: str) -> list[tuple[int, int]]:
-    """(start, end) of each passage block: a paragraph starting with `[[` and the paragraphs after it, up to the
+    """(start, end) of each passage block: a paragraph starting with `[[` or `### [[` and the paragraphs after it, up to the
     next passage, section heading or turn marker."""
     out: list[tuple[int, int]] = []
     pos, open_at = 0, None
     for para in text.split("\n\n"):
         start, end = pos, pos + len(para) + 2
         pos = end
-        if para.startswith("[["):
+        if para.startswith(("[[", "### [[")):  # the library chat heads each passage "### [[note-id]] p. 3"
             if open_at is not None:
                 out.append((open_at, start))
             open_at = start

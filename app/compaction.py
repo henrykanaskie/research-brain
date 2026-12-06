@@ -83,7 +83,12 @@ def window_for(agent, sess=None) -> int:
             from .server import LOCAL_CONTEXT_CHARS
         except Exception:
             LOCAL_CONTEXT_CHARS = 24000
-        return max(256, LOCAL_CONTEXT_CHARS // CHARS_PER_TOKEN)
+        known = 0
+        try:  # Ollama: the window this model is given (app/agents/ollama.py), not the old guess of 6k tokens,
+            known = int((agent.context_info() or {}).get("window") or 0)  # which a deck's first request nearly filled
+        except Exception:
+            pass
+        return max(256, LOCAL_CONTEXT_CHARS // CHARS_PER_TOKEN, known)
     return CLAUDE_WINDOW if getattr(agent, "id", "") == "claude" else HOSTED_WINDOW
 
 

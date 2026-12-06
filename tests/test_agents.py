@@ -875,7 +875,7 @@ def test_ollama_that_is_slow_is_busy_not_missing_and_a_slow_first_piece_is_waite
 
 def test_a_local_model_says_it_is_loading_then_reading_before_its_first_words(server, fake_ollama, monkeypatch):
     """Before the first piece, the adapter says what the wait is: "loading" while Ollama doesn't list the model as
-    in memory (/api/ps), "reading" with the number of library passages once it does, nothing once the answer has
+    in memory when the request begins (/api/ps), "reading" with the number of library passages when it is, nothing once the answer has
     begun. The streamed chat sends it as a `status` event before the first delta, each text once."""
     from app import agents
     b = fake_ollama
@@ -887,18 +887,38 @@ def test_a_local_model_says_it_is_loading_then_reading_before_its_first_words(se
     time.sleep(0.4)
     w = agents.waiting()
     assert w["state"] == "loading" and w["passages"] == 3 and w["model"] == "llama3.1:8b"
-    _FakeOllama.loaded = ["llama3.1:8b"]
-    assert agents.waiting()["state"] == "reading"
     t.join(10)
     assert seen == ["ok"] and agents.waiting() == {}
+    _FakeOllama.loaded = ["llama3.1:8b"]  # in memory when the next request begins: it is reading
+    lib = "RELEVANT PASSAGES:\n\n" + "\n\n".join(f"### [[n{i}]] p. {i}\nFrom: Paper {i} (paper text)\ntext {i}" for i in range(4))
+    t = threading.Thread(target=lambda: seen.append("".join(b.ask_stream(lib + "\n\n=== QUESTION ===\nwhy?"))))
+    t.start()
+    time.sleep(0.4)
+    w = agents.waiting()
+    assert w["state"] == "reading" and w["passages"] == 4  # the library chat's own passage headings are counted
+    t.join(10)
     # the streamed chat: a status event before the first words (the page shows it with the seconds)
     srv, c = server
     _FakeOllama.loaded, _FakeOllama.first_delay = [], 4.5
     c.post("/api/notes", json={"type": "note", "private": False, "title": "Plasma notes", "body": "Debye length shields charges."})
-    r = c.post("/api/chat/stream", json={"question": "What shields charges?", "history": []})
-    evs = _sse_events(r.text)
-    names = [e for e, _ in evs]
-    assert "status" in names and names.index("status") < names.index("delta"), names
-    texts = [d["text"] for e, d in evs if e == "status"]
-    assert texts[0] == "Loading the model (llama3.1:8b)…" and len(texts) == len(set(texts))
-    assert [d for e, d in evs if e == "done"][0]["answer"] == "ok"
+    for more in ({}, {"thread": "lib-1"}):  # the page's chat has a thread (app/chat_session.py): the same there
+        r = c.post("/api/chat/stream", json={"question": "What shields charges?", "history": [], **more})
+        evs = _sse_events(r.text)
+        names = [e for e, _ in evs]
+        assert "status" in names and names.index("status") < names.index("delta"), names
+        texts = [d["text"] for e, d in evs if e == "status"]
+        assert texts[0] == "Loading the model (llama3.1:8b)…" and len(texts) == len(set(texts))
+        assert [d for e, d in evs if e == "done"][0]["answer"] == "ok"
+
+
+def test_settings_are_told_the_local_models_window(fake_ollama):
+    """The agent list carries, for a local model that is running, the window it gets and the model's own limit
+    (Settings shows both): the memory ceiling here, since the model allows more."""
+    from app import agents
+    d = agents.describe(fake_ollama, fresh=True)
+    assert d["context"] == {"model": "llama3.1:8b", "model_limit": 131072, "window": 16384, "ceiling": 16384}
+    from app import compaction
+    assert compaction.window_for(fake_ollama) == 16384  # the chat's "getting long" notice counts against this
+    _FakeOllama.show = {"model_info": {"llama.context_length": 8192}}
+    fake_ollama._limits.clear()
+    assert agents.describe(fake_ollama)["context"]["window"] == 8192 and compaction.window_for(fake_ollama) == 8192

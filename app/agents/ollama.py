@@ -191,21 +191,24 @@ class OllamaBackend(Backend):
         return {"model": model, "model_limit": lim["context_length"], "window": cap, "ceiling": self.ceiling()}
 
     def waiting(self) -> dict:
-        """While a request has sent no words yet: {"state": "loading" (the model is not in memory yet) or "reading"
-        (it is reading the prompt), "passages": library passages in the prompt, "seconds": waited so far}. {} when
+        """While a request has sent no words yet: {"state": "loading" (the model was not in memory when the request began) or
+        "reading" (it is reading the prompt), "passages": library passages in the prompt, "seconds": waited so far}. {} when
         nothing is waiting. For the page's "Loading the model" line (app/server.py _claude_sse)."""
         w = dict(self._wait)
         if not w:
             return {}
-        state = "reading"
+        return {"state": "reading" if w["loaded"] else "loading", "passages": w["passages"],
+                "seconds": int(time.monotonic() - w["since"]), "model": w["model"]}
+
+    def _loaded(self, model: str) -> bool:
+        """Whether Ollama had the model in memory (/api/ps) when the request began. Ollama lists a model as soon
+        as it starts loading it, so this is asked before the request, not during the wait."""
         try:
             ps = get_json(self.base_url() + "/api/ps", timeout=2)
             names = [str(m.get("name") or m.get("model")) for m in (ps.get("models") or []) if isinstance(m, dict)]
-            if w["model"] not in names and w["model"] + ":latest" not in names:
-                state = "loading"
         except (AgentError, AttributeError):
-            pass  # an old server, or a busy one: it is reading as far as anyone can tell
-        return {"state": state, "passages": w["passages"], "seconds": int(time.monotonic() - w["since"]), "model": w["model"]}
+            return True  # an old server, or a busy one: it is reading as far as anyone can tell
+        return model in names or model + ":latest" in names
 
     def take_notice(self) -> str:
         """What the last request left out to fit the window, once ("" when nothing, or when it is old)."""
@@ -231,7 +234,8 @@ class OllamaBackend(Backend):
             self._note(fit.notice(info, num_ctx))
         body = {"model": model, "messages": msgs, "stream": True, "options": {"num_ctx": num_ctx},
                 "keep_alive": KEEP_ALIVE}
-        mine = {"since": time.monotonic(), "model": model, "passages": len(fit._blocks(msgs[-1]["content"]))}
+        mine = {"since": time.monotonic(), "model": model, "passages": len(fit._blocks(msgs[-1]["content"])),
+                "loaded": self._loaded(model)}
         self._wait = mine
         try:
             yield from self._read(body, timeout, num_ctx, msgs)

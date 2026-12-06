@@ -5147,7 +5147,7 @@ def _claude_sse(instruction: str, context: str, finish, purpose: str = "ask", so
     try:
         local = getattr(_ai_agent(), "kind", "") == "local-server"  # says what it is waiting for (_waiting_status)
         said = ""
-        for piece in agents.stream_parts(instruction, context, SYSTEM, heartbeat=3.0 if local else STREAM_HEARTBEAT,
+        for piece in agents.stream_parts(instruction, context, SYSTEM, heartbeat=2.0 if local else STREAM_HEARTBEAT,
                                          purpose=purpose, sources=sources, typed=typed):
             if piece:
                 parts.append(piece)
@@ -5874,14 +5874,21 @@ def _live_sse(body, instruction: str, context: str, finish):
         def guard(text: str) -> str:  # scrub, private-text check, the send log (raises PrivacyError)
             return agents.guard_send(agent, "chat", text, typed=_typed(body))[0]
         chat_session.commit(sess, body.question, asked=not follow_up)
-        turn = sess.turn(message, guard, heartbeat=STREAM_HEARTBEAT)
+        local = getattr(agent, "kind", "") == "local-server"  # says what it is waiting for (_waiting_status)
+        said = ""
+        turn = sess.turn(message, guard, heartbeat=2.0 if local else STREAM_HEARTBEAT)
         try:
             for piece in turn:
                 if piece:
                     parts.append(piece)
                     yield live.sse("delta", {"text": piece})
                 else:
-                    yield ": keep-alive\n\n"
+                    text = _waiting_status() if local and not parts else ""
+                    if text and text != said:
+                        said = text
+                        yield live.sse("status", {"text": text})
+                    else:
+                        yield ": keep-alive\n\n"
         except chat_session.SessionError as e:  # nothing of the answer yet: the usual way, with everything
             print(f"[research_brain] live chat session failed, answering the usual way: {e}")
             chat_session.drop(key)

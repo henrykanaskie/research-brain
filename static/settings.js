@@ -886,6 +886,14 @@
       if (!d.available && a.home) {
         li.append(el('div', { class: 'sub' }, el('a', { href: a.home, target: '_blank', rel: 'noopener noreferrer', text: a.kind === 'local-server' ? 'How to get it' : 'How to install' })));
       }
+      if (a.kind === 'local-server' && a.context && a.context.window) {
+        // the chosen model's context window, and what a small model is good for here (measured with llama3.1:8b)
+        const k = (n) => (n >= 1000 ? `${Math.round(n / 1000)}k` : String(n));
+        const c = a.context;
+        li.append(el('div', { class: 'sub', text: `${c.model}: reads up to ${k(c.window)} tokens at once`
+          + (c.model_limit > c.window ? `; the model itself allows ${k(c.model_limit)}, a larger window needs more memory.` : '.') }));
+        li.append(el('div', { class: 'sub', text: 'Works with a small model: questions about your library with citations, charts, diagrams, slides and idea cards. The first answer after a pause takes longer (the model loads).' }));
+      }
       if (a.kind === 'local-server') {
         const row = el('div', { class: 'row' });
         if ((a.models || []).length) {
