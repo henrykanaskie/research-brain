@@ -21,7 +21,7 @@ jobs:
   # The tests (all of them for releases, main and weekly), browser tests included, on Linux.
   pytest:
     runs-on: ubuntu-latest
-    timeout-minutes: 35  # the browser tests run in WebKit too
+    timeout-minutes: 50  # the browser tests run in WebKit too (27 minutes of tests in December 2026)
     steps:
       - uses: actions/checkout@v4
         with:
@@ -56,7 +56,7 @@ jobs:
   # page, as on a labmate's PC.
   windows:
     runs-on: windows-latest
-    timeout-minutes: 30
+    timeout-minutes: 50  # 28 minutes of tests in December 2026: 30 cut the job off
     steps:
       - uses: actions/checkout@v4
         with:
