@@ -118,7 +118,8 @@ def test_export_menu_saves_the_deck_as_a_pdf_and_as_a_handout(page):
     # PDF: one page per slide, in the slide's shape, its words as text, the chart on its page
     with page.expect_download(timeout=60_000) as dl:
         _pick(box, "PDF")
-    assert dl.value.suggested_filename == "Sheath flows in magnetised plasmas.pdf"
+    # WebKit on Linux suggests the name with _ for each space
+    assert dl.value.suggested_filename.replace("_", " ") == "Sheath flows in magnetised plasmas.pdf"
     r = _pdf(dl.value)
     assert len(r.pages) == N
     assert (float(r.pages[0].mediabox.width), float(r.pages[0].mediabox.height)) == (960.0, 540.0)
@@ -137,7 +138,7 @@ def test_export_menu_saves_the_deck_as_a_pdf_and_as_a_handout(page):
     _shot(hand, page, "handout-panel")
     with page.expect_download(timeout=60_000) as dl:
         hand.get_by_role("button", name="Make the handout").click()
-    assert dl.value.suggested_filename == "Sheath flows in magnetised plasmas handout.pdf"
+    assert dl.value.suggested_filename.replace("_", " ") == "Sheath flows in magnetised plasmas handout.pdf"
     r = _pdf(dl.value)
     assert len(r.pages) == math.ceil(N / 3)
     assert (round(float(r.pages[0].mediabox.width)), round(float(r.pages[0].mediabox.height))) == (595, 842)

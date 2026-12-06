@@ -136,10 +136,16 @@ def test_the_hover_card_shows_the_whole_title(browser, server):
     page = _app(browser, server, 1440, 900)
     nid = server["ids"][3]
     page.wait_for_timeout(600)  # the map settles
-    pt = page.evaluate("""(id) => { const rb = window.__rb, n = rb.S.nodes.get(id), s = rb.fg.graph2ScreenCoords(n.x, n.y),
-      g = document.querySelector('#graph canvas').getBoundingClientRect(); return [s.x + g.left, s.y + g.top]; }""", nid)
-    page.mouse.move(pt[0], pt[1])
-    _wait(page, f"window.__rb.cards.some((c) => c.id === {json.dumps(nid)} && c.p >= 1)")
+    shown = f"window.__rb.cards.some((c) => c.id === {json.dumps(nid)} && c.p >= 1)"
+    for _ in range(40):  # on a slow machine the map is still settling: point at where the dot is now, until its card is up
+        pt = page.evaluate("""(id) => { const rb = window.__rb, n = rb.S.nodes.get(id), s = rb.fg.graph2ScreenCoords(n.x, n.y),
+          g = document.querySelector('#graph canvas').getBoundingClientRect(); return [s.x + g.left, s.y + g.top]; }""", nid)
+        page.mouse.move(pt[0] + 1, pt[1] + 1)
+        page.mouse.move(pt[0], pt[1])
+        page.wait_for_timeout(500)
+        if page.evaluate(shown):
+            break
+    _wait(page, shown)
     _shot(page, "hover-card")
     card = page.evaluate("(id) => window.__rb.S.nodes.get(id).__card", nid)
     assert " ".join(card["lines"]) == f"{LONG}, part 3", card["lines"]
