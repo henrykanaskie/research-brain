@@ -526,7 +526,7 @@ body.panel-open .chat { right: var(--panel-w); }
 
 /* ---------- explain ---------- */
 .explain {
-  position: fixed; left: 16px; bottom: 48px; z-index: 22; width: min(520px, calc(100vw - 32px)); max-height: min(62vh, 580px);
+  position: fixed; left: 16px; bottom: 48px; z-index: 22; width: min(520px, calc(100vw - 32px)); max-height: calc(100vh - var(--topbar-h) - 64px);  /* as tall as the window lets it: the explanation scrolls only past that */
   background: var(--sheet); border: 1px solid var(--rule);
   display: flex; flex-direction: column;
 }
@@ -534,10 +534,11 @@ body.panel-open .chat { right: var(--panel-w); }
 .explain-title { font-weight: 600; }
 .explain-pair { display: flex; flex-direction: column; gap: 2px; padding: 8px 20px 4px; }
 .explain-pair button { all: unset; cursor: pointer; font: 14.5px/1.35 var(--serif); display: flex; align-items: center; gap: 8px; min-width: 0; }
-.explain-pair button span.t { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.explain-pair button span.t { overflow-wrap: anywhere; }  /* the two titles wrap: they are read, not cut */
 .explain-pair button:hover span.t { text-decoration: underline; text-decoration-color: var(--rule); text-underline-offset: 3px; }
 .explain-pair .and { font-size: 12px; color: var(--ink-2); padding-left: 16px; }
-.explain-body { padding: 0 20px 20px; overflow-y: auto; }
+.explain-head, .explain-pair { flex: none; }
+.explain-body { padding: 0 20px 20px; overflow-y: auto; min-height: 0; }
 
 /* ---------- overlays ---------- */
 .drop-overlay { position: fixed; inset: 0; z-index: 60; background: color-mix(in srgb, var(--ground) 82%, transparent); display: flex; align-items: center; justify-content: center; pointer-events: none; }
@@ -1026,7 +1027,7 @@ html .ls-card .modal-actions { position: sticky; bottom: -16px; background: var(
   .modal-actions .btn { height: 44px; padding: 0 16px; }
   html .ls-card { width: 100%; max-height: calc(100dvh - var(--safe-t) - 16px); }
   html .ls-card .ls-row input[type=text], html .ls-card .ls-row input[type=email] { height: 40px; }
-  .explain { left: 8px; right: 8px; width: auto; bottom: calc(var(--tabbar-h) + var(--safe-b) + 8px); max-height: 60vh; }
+  .explain { left: 8px; right: 8px; width: auto; bottom: calc(var(--tabbar-h) + var(--safe-b) + 8px); max-height: calc(100dvh - var(--topbar-h) - var(--tabbar-h) - var(--safe-b) - 24px); }
 
   /* command sheets (the Questions list, Help), Ideas view: full-height sheets between the bars */
   html .rbk-ov { padding: calc(var(--safe-t) + 8px) 0 0; align-items: stretch; z-index: 68; }
@@ -1268,7 +1269,12 @@ html.win-inactive .win-caption button:not(:hover) { opacity: .45; }
 
 /* Ask about topics (app.js chooseChatTopics): a small sheet of checkboxes */
 .tp-sheet { position: fixed; z-index: 80; top: 96px; right: 24px; width: min(340px, calc(100vw - 32px)); padding: 6px 6px 10px; }
-.tp-list { max-height: 50vh; overflow: auto; }
+/* the region picker and the attach sheet: the list grows to the room the sheet has (static/chatscope.js sets its
+   max-height) and scrolls only past it, with the search box above and the buttons below always in view */
+.tp-sheet, .ca-sheet { display: flex; flex-direction: column; max-height: calc(100vh - 112px); }
+.tp-sheet > *, .ca-sheet > * { flex: none; }
+.tp-sheet > .tp-list, .ca-sheet > .ca-list { flex: 0 1 auto; min-height: 96px; }
+.tp-list { overflow: auto; }
 .tp-row { display: flex; align-items: baseline; gap: 8px; padding: 6px 8px; cursor: pointer; border-radius: 3px; }
 .tp-row:hover { background: var(--ground); }
 .tp-name { flex: 1; font: 14px var(--serif); }
@@ -1294,11 +1300,11 @@ html.win-inactive .win-caption button:not(:hover) { opacity: .45; }
 .cs-chip-k { font: 10.5px var(--sans); text-transform: uppercase; letter-spacing: .04em; color: var(--ink-3); }
 .ca-sheet { position: fixed; z-index: 80; top: 96px; right: 24px; width: min(420px, calc(100vw - 32px)); padding: 6px 8px 10px; }
 .ca-q { width: 100%; height: 32px; margin: 4px 0 6px; }
-.ca-list { max-height: 46vh; overflow: auto; }
+.ca-list { overflow: auto; }
 .ca-row { all: unset; box-sizing: border-box; display: flex; align-items: baseline; gap: 8px; width: 100%; padding: 6px 8px; cursor: pointer; border-radius: 3px; }
 .ca-row:hover, .ca-row:focus-visible { background: var(--ground); }
 .ca-row.on { opacity: .45; cursor: default; }
-.ca-t { flex: 1; font: 14px var(--serif); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ca-t { flex: 1; min-width: 0; font: 14px var(--serif); overflow-wrap: anywhere; }
 .ca-n { font: 12px var(--sans); color: var(--ink-3); }
 .ca-empty, .ca-hint { font: 12px var(--sans); color: var(--ink-3); padding: 6px 8px; margin: 0; }
 .tp-all { border-bottom: 1px solid var(--rule); margin-bottom: 4px; padding-bottom: 8px; }
@@ -1494,6 +1500,15 @@ html.win-inactive .win-caption button:not(:hover) { opacity: .45; }
 .chat-v2 .cmp-send { width: 34px !important; height: 34px !important; min-width: 0; padding: 0 !important; border-radius: 50% !important; display: inline-flex; align-items: center; justify-content: center; margin-left: 2px; }
 .chat-v2 .cmp-send.busy { opacity: .75; cursor: pointer; }  /* still answering: Enter queues the next message */
 .chat-v2 .cmp-send.stop { cursor: pointer; }  /* while an answer is written it is Stop (a square); Enter still queues */
+/* A few red accents in the chat (red is yours in this app: your thinking, your library; errors keep their red
+   wash and the word Error, so none of these reads as one): the leading mark of the title, the send button once
+   there is a question to send, the tick of the chosen answer mode and the icon of the chosen scope, and the
+   underline of a source pointed at. tests/e2e/test_popups_fit_e2e.py checks their contrast in both themes. */
+.chat-v2 .chat-head::before { content: ""; flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--red); margin-right: -1px; }
+.chat-v2 .composer:has(textarea:not(:placeholder-shown)) .cmp-send:not(.busy, .stop, :disabled, .is-disabled) { background: var(--red); border-color: var(--red); color: var(--sheet); }
+html #chat.chat-v2 .cmp-mode-menu .rs-seg button[aria-pressed="true"]::before { border-color: var(--red); }
+html #chat.chat-v2 .cmp-scope-menu .chat-modes button.on .cmp-scope-item-ic { color: var(--red); }
+.chat-v2 .src:hover .t { text-decoration-color: var(--red); }
 .chat-v2 .voice-bar { padding: 2px 0 10px; }
 /* narrow chat (static/app.js sets .chat-narrow under 560 px; a container query restyled the whole chat on every width change) */
 .chat-v2.chat-narrow .chat-head { flex-wrap: nowrap; padding-right: 8px; }

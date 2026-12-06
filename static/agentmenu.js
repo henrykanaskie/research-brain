@@ -14,7 +14,8 @@
   #status .st-model { color: var(--ink-3); margin-left: 4px; }
   .agent-menu { position: fixed; z-index: 60; width: 300px; background: var(--sheet); border: 1px solid var(--rule);
     border-radius: 6px; padding: 6px; box-shadow: 0 12px 32px -12px color-mix(in srgb, var(--ink) 22%, transparent);
-    font: 13px/1.35 var(--sans); color: var(--ink); }
+    font: 13px/1.35 var(--sans); color: var(--ink);
+    max-height: calc(100vh - var(--topbar-h) - 16px); overflow-y: auto; overscroll-behavior: contain; }  /* a short window: it scrolls, never runs off the bottom */
   .agent-menu h4 { margin: 8px 8px 4px; font: italic 500 14px var(--display); color: var(--ink-2); }
   .agent-menu button.am-row { display: flex; align-items: center; gap: 8px; width: 100%; text-align: left; border: 0;
     background: none; padding: 6px 8px; border-radius: 3px; color: var(--ink); font: inherit; cursor: pointer; }

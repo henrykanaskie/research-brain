@@ -255,7 +255,9 @@
     sheet.style.left = `${Math.max(8, Math.round(c.left + 12))}px`;
     sheet.style.width = `${Math.round(w)}px`;
     sheet.style.bottom = `${Math.max(8, Math.round(window.innerHeight - r.top + 6))}px`;
-    sheet.style.maxHeight = `${Math.max(200, Math.round(r.top - 16))}px`;
+    // as tall as the room above the box, under the top bar: the list inside grows into it and scrolls only past it
+    const bar = document.getElementById('topbar'), top = bar && !bar.hidden ? bar.getBoundingClientRect().bottom : 0;
+    sheet.style.maxHeight = `${Math.max(200, Math.round(r.top - top - 14))}px`;
     sheet.style.overflow = 'auto';
   }
   new MutationObserver((recs) => {

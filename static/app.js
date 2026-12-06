@@ -4017,7 +4017,7 @@
   }
 
   // ---------- the hover card: a small sheet that pops out of a dot with its title and authors ----------
-  // Resting the pointer on a dot lifts a card out of it (it closes as soon as the pointer leaves the dot): the kind and year, the full title (up to three lines)
+  // Resting the pointer on a dot lifts a card out of it (it closes as soon as the pointer leaves the dot): the kind and year, the full title (up to eight lines)
   // and the authors, each on its own line. Dots under the card glide aside while it's open and drift back when
   // it closes. They only move on screen: the layout and your placed dots aren't changed (see applyShift).
   const CARD_DWELL = 180;  // ms of hover before a card opens, so sweeping the pointer across dots (or resting on one only a moment) moves nothing
@@ -4083,7 +4083,7 @@
     const marks = markCount(n);
     const kick = [kind, n.year, marks ? `${marks} note${marks === 1 ? '' : 's'}` : ''].filter(Boolean).join('  ·  ').toUpperCase();
     ctx.font = CARD_FONT.title;
-    const lines = wrapLines(ctx, tt(n.title) || n.id, 264, 3);
+    const lines = wrapLines(ctx, tt(n.title) || n.id, 264, 8);  // the whole title: three lines cut most real titles short
     const tw = Math.max(...lines.map((l) => ctx.measureText(l).width));
     ctx.font = CARD_FONT.by;
     const by = Array.isArray(n.authors) && n.authors.length ? fitLine(ctx, fmtAuthors(n.authors, 3), 264) : '';
