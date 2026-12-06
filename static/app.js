@@ -577,7 +577,14 @@
     el.addEventListener('click', kill);
     box.appendChild(el);
     while (box.children.length > 5) box.firstChild.remove();
-    setTimeout(kill, opts.ms || (kind === 'error' ? 9000 : 4200));
+    // long enough to read: a floor per kind, more for a longer message (about 15 characters a second), and the clock
+    // stops while the pointer rests on it or the window is in the background
+    const life = Math.min(30000, Math.max(opts.ms || (kind === 'error' ? 10000 : 6000), 3000 + 70 * String(msg || '').length));
+    let timer = 0;
+    const arm = () => { clearTimeout(timer); timer = setTimeout(() => (document.hidden ? arm() : kill()), life); };
+    el.addEventListener('mouseenter', () => clearTimeout(timer));
+    el.addEventListener('mouseleave', arm);
+    arm();
     return el;
   }
   /** An AI request research brain held back because your plan is nearly used (you chose Stop, static/usagegate.js,
