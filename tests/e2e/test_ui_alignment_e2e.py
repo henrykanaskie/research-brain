@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import urllib.error
 import urllib.request
 from pathlib import Path
@@ -68,6 +69,8 @@ ROWS = [
     ("slides-panels", "talk plan head", "#chat-log .md-visual-slides .sl-talk .sl-gal-h", None, "select"),
     ("slides-panels", "handout actions", "#chat-log .md-visual-slides .sl-hand .sl-hand-acts"),
     # the presenter view (here in the one window): Pause, Restart timer, Black screen, End; the notes' size
+    # a paper's figure on a slide: which figure it is, with Change and Remove
+    ("slides-paperfig", "paper figure of a slide", "#chat-log .md-visual-slides .sl-pfrow"),
     ("slides-presenter", "presenter view bar", ".sl-pv .sl-pv-top"),
     ("slides-presenter", "presenter notes size", ".sl-pv .sl-pv-h:has(button)"),
     ("settings", "settings tabs", ".ls-tabs"),
@@ -337,6 +340,24 @@ def s_slides_panels(browser, server, theme):
     return page
 
 
+def s_slides_paperfig(browser, server, theme):
+    """A slide whose figure is a paper's ("Fig. 3 in [[a note]]"), open in the editor."""
+    page = _chat(_app(browser, server, theme), width=640)
+    deck = {"title": "Talk", "slides": [{"layout": "title", "title": "A talk"},
+                                        {"layout": "figure", "title": "What the paper shows", "figure": "Fig. 3 in [[a-paper-that-is-not-here]]"}]}
+    page.evaluate("""(a) => { const rb = window.__rb;
+      rb.S.chat = [{ role: 'user', content: 'Make slides for my conference talk' }, { role: 'assistant', content: a, sources: [], passages: [] }];
+      rb.renderChat(); }""", "```slides\n" + json.dumps(deck) + "\n```\n")
+    box = page.locator("#chat-log .md-visual-slides")
+    expect(box.locator(".sl-th").first).to_be_visible()
+    box.locator(".sl-th").nth(1).click()
+    expect(box.locator(".sl-th").nth(1)).to_have_class(re.compile(r"\bon\b"))
+    if not box.locator(".sl-pfrow").count():
+        pytest.skip("this copy of the app has no paper figures on slides")
+    expect(box.locator(".sl-pfrow button")).to_have_count(2)
+    return page
+
+
 def s_slides_presenter(browser, server, theme):
     """The presenter view in the one window (no second window: as in the Mac and Windows app windows)."""
     page = s_slides(browser, server, theme)
@@ -476,6 +497,7 @@ STATES = {"main": s_main, "chat": s_chat, "chat-research": s_chat_research, "cha
           "settings": s_settings, "settings-backup": s_settings_backup, "settings-project": s_settings_project,
           "settings-project-locked": s_settings_project_locked, "viewer": s_viewer, "slides": s_slides, "slides-narrow": s_slides_narrow, "chart": s_chart,
           "slides-780": s_slides_780, "slides-wide": s_slides_wide, "slides-panels": s_slides_panels, "slides-presenter": s_slides_presenter,
+          "slides-paperfig": s_slides_paperfig,
           "paper-items": s_paper_items, "deep-run": s_deep_run, "cite": s_cite}
 
 

@@ -347,19 +347,28 @@ def plan(outline: dict, cite_label=None, auto_structure: bool = True) -> list[di
         out.insert(at, {"layout": "agenda", "title": "Outline", "bullets": [p.get("title", "") for p in sections],
                         "src": None, "auto": "agenda", "notes": ""})
     cites: list[str] = []
+    # a paper whose figure a slide shows is in the references with its full reference (app/slides_paperfig.py)
+    full = outline.get("paper_refs") if isinstance(outline.get("paper_refs"), dict) else {}
     for p in out:
         for c in p.get("cite") or []:
-            lab = label(c)
-            lab = re.sub(r",?\s*(p\.|pp\.|§)\s*[\w.–-]+$", "", lab).strip()
+            m = re.search(r"\[\[([^\]|]+)", str(c))
+            lab = full.get(f"[[{m.group(1).strip()}]]") if m else None
+            if not lab:
+                lab = label(c)
+                lab = re.sub(r",?\s*(p\.|pp\.|§)\s*[\w.–-]+$", "", lab).strip()
             if lab and lab not in cites:
                 cites.append(lab)
+    for p in out:  # the deck's own references slide: the figure's paper joins it
+        if p["layout"] == "references" and full:
+            have_refs = " ".join(str(b) for b in p.get("bullets") or [])
+            p["bullets"] = list(p.get("bullets") or []) + [r for r in full.values() if r not in have_refs]
     end_at = len(out)
     if out[-1]["layout"] != "closing" and len(out) >= 4:
         out.append({"layout": "closing", "title": "Questions?", "subtitle": outline.get("title", ""), "src": None,
                     "auto": "closing", "notes": ""})
     else:
         end_at = len(out) - 1 if out[-1]["layout"] == "closing" else len(out)
-    if "references" not in has and len(cites) >= 2:
+    if "references" not in has and (len(cites) >= 2 or (full and cites)):
         out[end_at:end_at] = L.split_refs({"layout": "references", "title": "References", "bullets": cites, "src": None,
                                            "auto": "references", "notes": ""})
     _fill_to(out, outline, agenda=not (sk and sk.get("no_agenda")))
@@ -1393,7 +1402,7 @@ def _figure(prims, s, t, ctx):
     fig_n = s.get("figure") or 0
     have = ctx.get("has_figure", lambda n: False)(fig_n) if fig_n else False
     forward = t.get("figure_forward")
-    lead = f"Figure {fig_n}. " if fig_n and forward else ""
+    lead = f"Figure {fig_n}. " if fig_n and forward and fig_n <= 100 else ""  # (above 100: a paper's figure, with its credit)
     how = figure_layout(s)
     pts = list(s.get("bullets") or [])
     take = str(s.get("takeaway") or "").strip()
@@ -1511,7 +1520,8 @@ def _image(prims, s, t, ctx):
     have = ctx.get("has_figure", lambda n: False)(fig_n) if fig_n else False
     x, w = G.span(1, 12)
     if have:
-        prims.append({"type": "pic", "x": x, "y": G.MY, "w": w, "h": 0.73, "figure": fig_n, "alt": alt_text(s), "ph": "pic"})
+        prims.append({"type": "pic", "x": x, "y": G.MY, "w": w, "h": 0.73, "figure": fig_n, "alt": alt_text(s), "ph": "pic",
+                      **_chart_as(s)})
     else:
         prims.append(_text(x, 0.3, w, 0.3, [_para(f"Insert: {s.get('figure_ref') or 'a full-slide picture'}", 18, t,
                                                   color="#CCCCCC", align="c", italic=True)], valign="m", role="placeholder"))
@@ -1918,7 +1928,7 @@ def _figure_frame(prims, s, t, ctx, box, have, align="l", lead="", alt=None):
     fh = h - cap_h
     if have:
         prims.append({"type": "pic", "x": x, "y": y, "w": w, "h": fh, "figure": fig_n,
-                      "alt": alt or alt_text(s), "ph": "pic"})
+                      "alt": alt or alt_text(s), "ph": "pic", **_chart_as(s)})
     else:
         ref = s.get("figure_ref") or ""
         msg = f"Insert: {ref}" if ref else (f"Figure {fig_n}" if fig_n else "Figure")
@@ -1926,6 +1936,12 @@ def _figure_frame(prims, s, t, ctx, box, have, align="l", lead="", alt=None):
         prims.append(_text(x + G.PADX, y, w - 2 * G.PADX, fh, [_para(msg, 16, t, color=t["muted"], align="c", italic=True)], valign="m",
                            role="placeholder"))
     return fh
+
+
+def _chart_as(s: dict) -> dict:
+    """What the slide says about its chart in the .pptx ("editable": PowerPoint's own chart, "pictures": a
+    picture), for its figure's primitive; nothing when it leaves that to the deck."""
+    return {"chart_as": s["chart_as"]} if s.get("chart_as") in ("editable", "pictures") else {}
 
 
 def alt_text(s: dict) -> str:

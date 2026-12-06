@@ -130,6 +130,35 @@
 .sl-ed textarea{min-height:64px;resize:vertical;width:100%}
 .sl-ed input{width:100%}
 .sl-acts{display:flex;flex-wrap:wrap;gap:6px;margin:6px 0 4px}
+.sl-pfrow{display:flex;flex-wrap:wrap;align-items:center;gap:6px 8px;min-height:28px}
+.sl-pfrow .sl-pfname{font-weight:600}
+.sl-pfrow .sl-pfwhy{flex-basis:100%;color:var(--red,#BD3A2C);font-size:12.5px}
+.sl-pf{grid-column:1/-1;border:1px solid var(--rule,#D5D7D1);border-radius:8px;padding:10px 12px;margin:2px 0 6px;background:color-mix(in srgb,var(--ink,#15181B) 3%,transparent)}
+.sl-pf h4{margin:0 0 6px;font:600 13px var(--sans,system-ui,sans-serif)}
+.sl-pf .sl-pfsearch{display:flex;gap:6px;align-items:center;margin:0 0 6px}
+.sl-pf .sl-pfsearch input{flex:1;min-width:0}
+.sl-pf .sl-pflist{display:flex;flex-direction:column;gap:2px;max-height:190px;overflow:auto;margin:0 0 6px}
+.sl-pf .sl-pflist button{all:unset;box-sizing:border-box;cursor:pointer;padding:5px 7px;border-radius:5px;font:13px var(--sans,system-ui,sans-serif)}
+.sl-pf .sl-pflist button small{color:var(--ink-2,#61676C);margin-left:6px}
+.sl-pf .sl-pflist button:hover,.sl-pf .sl-pflist button:focus-visible{background:color-mix(in srgb,var(--ink,#15181B) 8%,transparent)}
+.sl-pf .sl-pflist button:focus-visible,.sl-pf .sl-pfthumb:focus-visible,.sl-pf .sl-pfcrop:focus-visible{outline:2px solid var(--machine,#4A6487);outline-offset:1px}
+.sl-pf .sl-pfgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:8px;margin:0 0 8px}
+.sl-pf .sl-pfthumb{all:unset;box-sizing:border-box;cursor:pointer;border:1px solid var(--rule,#D5D7D1);border-radius:6px;padding:6px;background:#fff;color:#15181B;display:flex;flex-direction:column;gap:4px;font:12px var(--sans,system-ui,sans-serif)}
+.sl-pf .sl-pfthumb.on{border-color:var(--machine,#4A6487);box-shadow:0 0 0 1px var(--machine,#4A6487)}
+.sl-pf .sl-pfthumb img{display:block;width:100%;height:96px;object-fit:contain}
+.sl-pf .sl-pfthumb b{font-weight:600}
+.sl-pf .sl-pfthumb span{color:#61676C;overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}
+.sl-pf .sl-pfnote{font-size:12.5px;color:var(--ink-2,#61676C);margin:4px 0}
+.sl-pf .sl-pfpage{position:relative;display:block;width:min(100%,460px);margin:4px 0 8px;border:1px solid var(--rule,#D5D7D1);background:#fff;touch-action:none;user-select:none;-webkit-user-select:none}
+.sl-pf .sl-pfpage img{display:block;width:100%;height:auto;pointer-events:none}
+.sl-pf .sl-pfcrop{position:absolute;box-sizing:border-box;border:2px solid #1F5FAD;background:rgba(31,95,173,.10);cursor:move;box-shadow:0 0 0 2000px rgba(0,0,0,.28)}
+.sl-pf .sl-pfpage{overflow:hidden}
+.sl-pf .sl-pfcrop i{position:absolute;width:14px;height:14px;background:#fff;border:2px solid #1F5FAD;border-radius:3px;box-sizing:border-box}
+.sl-pf .sl-pfcrop i[data-h=nw]{left:-8px;top:-8px;cursor:nwse-resize}.sl-pf .sl-pfcrop i[data-h=ne]{right:-8px;top:-8px;cursor:nesw-resize}
+.sl-pf .sl-pfcrop i[data-h=sw]{left:-8px;bottom:-8px;cursor:nesw-resize}.sl-pf .sl-pfcrop i[data-h=se]{right:-8px;bottom:-8px;cursor:nwse-resize}
+.sl-pf .sl-pfline{display:flex;flex-wrap:wrap;gap:6px 8px;align-items:center;margin:4px 0}
+.sl-pf .sl-pfline input[type=text]{flex:1;min-width:180px}
+.sl-pf .sl-pfline select{width:auto}
 .sl-rev{display:flex;gap:6px;margin:6px 0;max-width:720px}
 .sl-rev input{flex:1}
 .sl-textbox{margin:0 0 8px;max-width:720px}
@@ -391,6 +420,12 @@
     return t.replace(/^\s*%%\s*rbStyle.*$/gm, '').replace(/<!--\s*rbStyle[\s\S]*?-->/g, '').replace(/\s+/g, ' ').trim();
   }
   const FAMILY = { 'vega-lite': 'chart', vegalite: 'chart', vega: 'chart' };
+  /** The block of a figure that is a chart (its JSON as the answer has it), else ''. */
+  function chartSrc(v) {
+    if (!v || !v.classList || !v.classList.contains('md-visual-chart')) return '';
+    const code = v.querySelector('.md-visual-code code');
+    return code ? String(code.textContent || '').trim().slice(0, 400000) : '';
+  }
   function figuresIn(root, box) {
     return [...root.querySelectorAll('.md-visual')].filter((v) => !v.contains(box) && !box.contains(v)
       && !v.classList.contains('md-visual-slides') && !v.classList.contains('md-visual-page'));
@@ -1011,7 +1046,7 @@
 
   function build(first, src) {
     const outline = first.outline;
-    let view = { theme: first.theme, planned: first.planned || [], prims: first.prims || [], type: first.type || {}, fonts: first.fonts || [] };
+    let view = { theme: first.theme, planned: first.planned || [], prims: first.prims || [], type: first.type || {}, fonts: first.fonts || [], paper: first.paper_figs || {} };
     let talk = first.talk || { id: '', choices: [], offer: '' };  // the deck as a talk (app/slides_skeleton.py report)
     let cur = src;              // the block's text as the answer has it (what an edit replaces)
     const was = selMemo.get(String(src || '').trim());
@@ -1020,7 +1055,7 @@
     const msg = el('div', { class: 'sl-msg' });
     const strip = el('div', { class: 'sl-strip', role: 'list', 'aria-label': 'Slides' });
     const big = el('div', { class: 'sl-big' });
-    const editor = el('div');
+    const editor = el('div', { class: 'sl-editor' });
     const count = el('span', { class: 'sl-n' });
     const fontNote = el('div', { class: 'sl-fontnote', hidden: true, role: 'note' });
     // the look: a button showing what these slides use, opening a gallery of every look's title slide for this deck
@@ -1098,6 +1133,13 @@
     }
 
     function figs() { return answerFigures(bx).concat(refFigures(bx, outline.figures_from)); }
+    /** The figures as the slides draw them: the answer's, and each paper figure (app/slides_paperfig.py) at its own
+     *  number (101, 102, …), as the picture the app cut from the paper's PDF. */
+    function drawFigs() {
+      const f = figs();
+      for (const [k, pf] of Object.entries((view && view.paper) || {})) if (pf && pf.status === 'ok' && pf.url) f[Number(k) - 1] = { rbUrl: pf.url, rbBg: '#fff' };
+      return f;
+    }
     /** The request these slides answer (the user's message above the answer): its wording may offer a talk skeleton. */
     function question() {
       if (!bx.isConnected) return '';
@@ -1166,7 +1208,7 @@
           const d = await api('POST', '/api/slides/preview', { outline, template: outline.template || '', figures: figs().length, aspects, question: question() });
           await symbolsReady(d.prims);
           if (mine !== seq) return;
-          view = { theme: d.theme, planned: d.planned || [], prims: d.prims || [], type: d.type || {}, fonts: d.fonts || [] };
+          view = { theme: d.theme, planned: d.planned || [], prims: d.prims || [], type: d.type || {}, fonts: d.fonts || [], paper: d.paper_figs || {} };
           talk = d.talk || talk;
           if (!textBox.hidden && textBox.firstChild && textBox.firstChild.setStatus) textBox.firstChild.setStatus(tooLong());
           slideLook = view.theme && view.theme.mode === 'theme' ? (view.theme.theme || null) : null;
@@ -1233,7 +1275,7 @@
     const FEW = 6;
     let allSlides = false;
     function paintStrip() {
-      const f = figs();
+      const f = drawFigs();
       const n = view.planned.length, at = sel >= 0 ? view.planned.findIndex((q) => comesFrom(q, sel)) : -1;
       if (qOpen >= n) qOpen = -1;
       if (at >= FEW || bigAt >= FEW) allSlides = true;
@@ -1273,7 +1315,7 @@
       const note = p.src == null && AUTO[p.layout] ? el('div', { class: 'sl-auto', text: `Added by the app: ${AUTO[p.layout]}. It follows the deck as you edit it.` }) : null;
       // what the content check did to this slide, or still finds wrong with it (nothing is said about a good one)
       const why = p.quality && (p.quality.reasons || []).length ? el('div', { class: 'sl-qnote', text: qualityText(p) + '.' }) : null;
-      big.replaceChildren(...[drawSlide(p, view, j, figs()), note, why].filter(Boolean));
+      big.replaceChildren(...[drawSlide(p, view, j, drawFigs()), note, why].filter(Boolean));
     }
     // ---- the talk plan (app/slides_skeleton.py): the skeleton, the budget used, each beat as met or missing
     function goTo(j) {
@@ -1384,7 +1426,8 @@
       const j = view.planned.findIndex((q) => comesFrom(q, sel));
       const p = view.planned[j];
       const b = talk && talk.id ? (talk.beats.find((x) => x.slide === j) || {}).id || '' : '';
-      return [sel, talk && talk.id, b, p ? !!p.backup : '', p ? !!p.moved : ''].join('|');
+      const pf = paperOf(sel);
+      return [sel, talk && talk.id, b, p ? !!p.backup : '', p ? !!p.moved : '', pf ? `${pf.status}:${pf.page}:${pf.credit}` : ''].join('|');
     }
     function changed(structural) {
       persist(structural);
@@ -1406,7 +1449,186 @@
       n.addEventListener('input', () => { on(n.value); changed(false); });
       return n;
     }
-    function paintEditor() {
+    // ---- a figure from a paper in the library (app/slides_paperfig.py): pick the paper, then one of the figures
+    // found in its PDF (or a page of it), adjust the part shown, edit the credit
+    const pf = { open: false, q: '', papers: null, paper: null, data: null, page: 0, box: null, err: '' };
+    /** What the server made of slide i's paper figure (found, not found and why, its credit), or null. */
+    function paperOf(i) {
+      const p = view && view.planned ? view.planned.find((q) => q.paper_slide === i) : null;
+      const all = (view && view.paper) || {};
+      if (p && p.figure && all[p.figure]) return all[p.figure];
+      const want = outline.slides[i] && outline.slides[i].paper_fig;
+      return want ? Object.values(all).find((x) => x.note === want.note && String(x.n || '') === String(want.n || '')) || null : null;
+    }
+    const pfUrl = (nid, page, box, side) => `/api/slides/paperfig/${encodeURIComponent(nid)}/image?page=${page}&side=${side}${box ? '&box=' + box.map((v) => (+v).toFixed(1)).join(',') : ''}`;
+    async function pfSearch() {
+      try { pf.papers = (await api('GET', `/api/slides/paperfig/papers?q=${encodeURIComponent(pf.q)}`)).papers || []; pf.err = ''; }
+      catch (e) { pf.papers = []; pf.err = e.message; }
+      paintEditor(true);
+    }
+    async function pfPaper(nid) {
+      pf.paper = nid; pf.data = null; pf.page = 0; pf.box = null; pf.err = '';
+      paintEditor();
+      try { pf.data = await api('GET', `/api/slides/paperfig/${encodeURIComponent(nid)}`); }
+      catch (e) { pf.err = e.message; pf.data = { figures: [], pages: 0, sizes: [], state: 'error' }; }
+      if (pf.paper === nid) paintEditor();
+    }
+    function pfSet(s, patch) {
+      const cur = s.paper_fig && s.paper_fig.note === pf.paper ? s.paper_fig : { note: pf.paper };
+      s.paper_fig = { ...cur, ...patch };
+      for (const k of Object.keys(s.paper_fig)) if (s.paper_fig[k] == null || s.paper_fig[k] === '') delete s.paper_fig[k];
+      s.figure = 0;
+      changed(true);
+    }
+    function paperRows(s) {
+      const got = paperOf(sel), want = s.paper_fig;
+      const line = el('div', { class: 'sl-pfrow', id: id() });
+      if (want) {
+        const name = want.n ? `Fig. ${want.n}` : `Page ${want.page || ''}`;
+        line.append(el('span', { class: 'sl-pfname', text: `${name} of ${(got && (got.label || got.title)) || 'a paper'}` }));
+        line.append(el('button', { class: 'sl-btn sl-pfchange', type: 'button', text: pf.open ? 'Close' : 'Change…', 'aria-expanded': String(pf.open), onclick: () => {
+          pf.open = !pf.open;
+          if (pf.open && pf.paper !== want.note) { pfPaper(want.note); return; }
+          paintEditor();
+        } }));
+        line.append(el('button', { class: 'sl-btn', type: 'button', text: 'Remove', onclick: () => { delete s.paper_fig; pf.open = false; changed(true); paintEditor(); } }));
+        if (got && got.status !== 'ok' && got.why) line.append(el('span', { class: 'sl-pfwhy', role: 'status', text: got.why }));
+      } else {
+        line.append(el('button', { class: 'sl-btn sl-pfbtn', type: 'button', text: pf.open ? 'Close' : 'Figure from a paper…', 'aria-expanded': String(pf.open),
+          title: 'Show a figure of a paper in your library: the app cuts it from the paper’s PDF and adds the credit', onclick: () => {
+            pf.open = !pf.open;
+            if (pf.open && pf.papers == null) { pfSearch(); return; }
+            paintEditor();
+          } }));
+      }
+      const out = [el('label', { text: 'From a paper', for: line.id }), line];
+      if (pf.open) out.push(paperPanel(s, got));
+      return out;
+    }
+    function paperPanel(s, got) {
+      const box = el('div', { class: 'sl-pf', role: 'group', 'aria-label': 'A figure from a paper' });
+      const want = s.paper_fig;
+      if (!pf.paper) {
+        // 1. the paper
+        const q = el('input', { type: 'text', class: 'sl-pfq', placeholder: 'Title, author or year', 'aria-label': 'Find a paper' });
+        q.value = pf.q;
+        let t = 0;
+        q.addEventListener('input', () => { pf.q = q.value; clearTimeout(t); t = setTimeout(pfSearch, 250); });
+        q.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); clearTimeout(t); pfSearch(); } });
+        box.append(el('h4', { text: 'Which paper?' }), el('div', { class: 'sl-pfsearch' }, q));
+        const list = el('div', { class: 'sl-pflist', role: 'list' });
+        for (const p of pf.papers || []) list.append(el('button', { type: 'button', role: 'listitem', 'data-id': p.id, onclick: () => pfPaper(p.id) }, p.title, el('small', { text: p.label || '' })));
+        box.append(list);
+        if (pf.papers && !pf.papers.length) box.append(el('p', { class: 'sl-pfnote', text: pf.err || (pf.q ? 'No paper with a PDF matches.' : 'No paper in the library has a PDF on this computer.') }));
+        if (pf.papers == null) box.append(el('p', { class: 'sl-pfnote', text: 'Looking through the library…' }));
+        return box;
+      }
+      const d = pf.data;
+      box.append(el('div', { class: 'sl-pfline' }, el('h4', { text: d && d.title ? d.title : 'The paper' }),
+        el('button', { class: 'sl-btn sl-pfother', type: 'button', text: 'Another paper…', onclick: () => { pf.paper = null; pf.data = null; if (pf.papers == null) pfSearch(); else paintEditor(); } })));
+      if (!d) { box.append(el('p', { class: 'sl-pfnote', role: 'status', text: 'Reading the paper’s PDF for its figures…' })); return box; }
+      if (pf.err) box.append(el('p', { class: 'sl-pfnote', role: 'status', text: pf.err }));
+      if (d.state === 'no_pdf') { box.append(el('p', { class: 'sl-pfnote', role: 'status', text: 'This paper has no PDF on this computer.' })); return box; }
+      // 2. the figure: those found in the PDF, or a page of it
+      const found = (d.figures || []).filter((f) => f.thumb);
+      const mine = want && want.note === pf.paper ? want : null;
+      if (found.length) {
+        const grid = el('div', { class: 'sl-pfgrid', role: 'list', 'aria-label': 'Figures found in the paper' });
+        for (const f of found) {
+          const on = mine && String(mine.n || '') === String(f.n) && !pf.page;
+          const b = el('button', { type: 'button', role: 'listitem', class: 'sl-pfthumb' + (on ? ' on' : ''), 'data-n': f.n, 'aria-pressed': String(!!on), title: f.caption || `Figure ${f.n}` },
+            el('img', { src: f.thumb, alt: f.caption || `Figure ${f.n}`, loading: 'lazy' }), el('b', { text: `Fig. ${f.n} · page ${f.page}` }), el('span', { text: (f.caption || '').replace(/^\s*fig(ure)?\.?\s*S?\d+[a-z]?\s*[.:|]?\s*/i, '') }));
+          b.addEventListener('click', () => { pf.page = 0; pf.box = null; pfSet(s, { n: f.n, page: null, crop: null, credit: null }); paintEditor(); });
+          grid.append(b);
+        }
+        box.append(grid);
+      } else box.append(el('p', { class: 'sl-pfnote', role: 'status', text: 'No numbered figure was found in this PDF (a scan has no text to find captions in). Choose a page and the part of it to show.' }));
+      const lost = (d.figures || []).filter((f) => !f.thumb).map((f) => `Fig. ${f.n} (page ${f.page})`);
+      if (lost.length && found.length) box.append(el('p', { class: 'sl-pfnote', text: `Mentioned but not found as a drawing: ${lost.join(', ')}. Choose the page and the part of it to show.` }));
+      // 3. the part of the page: the figure as found, adjusted here; or any page
+      const cur = mine && got && got.status === 'ok' && !pf.page ? { page: got.page, box: got.box } : null;
+      const page = pf.page || (cur && cur.page) || (mine && mine.page) || (got && got.page) || 0;
+      const pages = d.pages || 0;
+      const pick = el('select', { class: 'sl-pfpagesel', 'aria-label': 'Page of the paper' });
+      pick.append(el('option', { value: '0', text: page ? 'Page…' : 'Choose from a page…' }));
+      for (let i = 1; i <= pages; i++) { const o = el('option', { value: String(i), text: `Page ${i}` }); if (i === page) o.selected = true; pick.append(o); }
+      pick.addEventListener('change', () => { pf.page = Number(pick.value) || 0; pf.box = null; paintEditor(); });
+      box.append(el('div', { class: 'sl-pfline' }, el('span', { text: page ? 'The part of the page shown (drag the frame or its corners):' : 'Or cut it from a page yourself:' }), pick));
+      if (page && pages) {
+        const [PW, PH] = (d.sizes || [])[page - 1] || [612, 792];
+        let bx0 = pf.box || (cur && cur.page === page && cur.box) || (mine && mine.page === page && mine.crop) || [PW * 0.15, PH * 0.35, PW * 0.85, PH * 0.75];
+        bx0 = bx0.slice();
+        const wrap = el('div', { class: 'sl-pfpage' }, el('img', { src: pfUrl(pf.paper, page, null, 1500), alt: `Page ${page} of the paper` }));
+        const frame = el('div', { class: 'sl-pfcrop', tabindex: '0', role: 'slider', 'aria-label': 'The part of the page shown. Arrow keys move it, with Shift they resize it.', 'aria-valuetext': '' });
+        for (const h of ['nw', 'ne', 'sw', 'se']) frame.append(el('i', { 'data-h': h }));
+        const place = () => {
+          frame.style.left = `${bx0[0] / PW * 100}%`; frame.style.width = `${(bx0[2] - bx0[0]) / PW * 100}%`;
+          frame.style.top = `${(1 - bx0[3] / PH) * 100}%`; frame.style.height = `${(bx0[3] - bx0[1]) / PH * 100}%`;
+          frame.setAttribute('aria-valuetext', `from ${Math.round(bx0[0] / PW * 100)}% to ${Math.round(bx0[2] / PW * 100)}% across, ${Math.round((1 - bx0[3] / PH) * 100)}% to ${Math.round((1 - bx0[1] / PH) * 100)}% down`);
+          frame.dataset.box = bx0.map((v) => v.toFixed(1)).join(',');
+        };
+        const clamp = () => {
+          const w = Math.max(12, Math.min(PW, bx0[2] - bx0[0])), h = Math.max(12, Math.min(PH, bx0[3] - bx0[1]));
+          bx0[0] = Math.max(0, Math.min(PW - w, bx0[0])); bx0[2] = bx0[0] + w;
+          bx0[1] = Math.max(0, Math.min(PH - h, bx0[1])); bx0[3] = bx0[1] + h;
+        };
+        const move = (h, dx, dy) => {  // dx, dy in points, y up
+          if (!h) { bx0[0] += dx; bx0[2] += dx; bx0[1] += dy; bx0[3] += dy; }
+          else {
+            if (h.includes('w')) bx0[0] = Math.min(bx0[0] + dx, bx0[2] - 12); else bx0[2] = Math.max(bx0[2] + dx, bx0[0] + 12);
+            if (h.includes('n')) bx0[3] = Math.max(bx0[3] + dy, bx0[1] + 12); else bx0[1] = Math.min(bx0[1] + dy, bx0[3] - 12);
+            bx0[0] = Math.max(0, bx0[0]); bx0[1] = Math.max(0, bx0[1]); bx0[2] = Math.min(PW, bx0[2]); bx0[3] = Math.min(PH, bx0[3]);
+          }
+          clamp(); pf.box = bx0.slice(); place();
+        };
+        let drag = null;
+        frame.addEventListener('pointerdown', (e) => {
+          drag = { h: e.target.dataset && e.target.dataset.h || '', x: e.clientX, y: e.clientY };
+          try { frame.setPointerCapture(e.pointerId); } catch { /* not a captured pointer */ }
+          e.preventDefault(); frame.focus({ preventScroll: true });
+        });
+        frame.addEventListener('pointermove', (e) => {
+          if (!drag) return;
+          const r = wrap.getBoundingClientRect();
+          move(drag.h, (e.clientX - drag.x) / r.width * PW, -(e.clientY - drag.y) / r.height * PH);
+          drag.x = e.clientX; drag.y = e.clientY;
+        });
+        const end = () => { drag = null; };
+        frame.addEventListener('pointerup', end); frame.addEventListener('pointercancel', end);
+        frame.addEventListener('keydown', (e) => {
+          const d1 = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, 1], ArrowDown: [0, -1] }[e.key];
+          if (!d1) return;
+          e.preventDefault(); e.stopPropagation();
+          const st = PW / 100;
+          if (e.shiftKey) move('se', d1[0] * st, d1[1] * st); else move('', d1[0] * st, d1[1] * st);
+        });
+        place();
+        wrap.append(frame);
+        box.append(wrap);
+        const use = el('button', { class: 'sl-btn sl-main sl-pfuse', type: 'button', text: 'Show this part', onclick: () => {
+          const same = cur && cur.page === page && !pf.box;
+          if (!same) pfSet(s, { n: (mine && mine.n) || null, page, crop: bx0.map((v) => +v.toFixed(1)), how: 'adapted', credit: null });
+          pf.page = 0; pf.box = null; paintEditor();
+        } });
+        box.append(el('div', { class: 'sl-pfline' }, use));
+      }
+      // 4. the credit
+      if (mine) {
+        const how = el('select', { class: 'sl-pfhow', 'aria-label': 'How the figure is credited' });
+        for (const [v, l] of [['from', 'From (as published)'], ['adapted', 'Adapted from (cropped or changed)']]) { const o = el('option', { value: v, text: l }); if (v === (mine.how || 'from')) o.selected = true; how.append(o); }
+        how.addEventListener('change', () => { pfSet(s, { how: how.value === 'adapted' ? 'adapted' : null, credit: null }); });
+        const cr = el('input', { type: 'text', class: 'sl-pfcredit', 'aria-label': 'Credit line', placeholder: (got && got.credit) || 'From Author et al., Journal Year, Fig. 3.' });
+        cr.value = mine.credit || (got && got.credit) || '';
+        cr.addEventListener('input', () => { const v = cr.value.trim(); s.paper_fig = { ...s.paper_fig }; if (v && v !== (got && !mine.credit ? got.credit : '')) s.paper_fig.credit = v; else delete s.paper_fig.credit; changed(false); });
+        box.append(el('div', { class: 'sl-pfline' }, el('span', { text: 'Credit' }), how, cr));
+        if (got && got.reference) box.append(el('p', { class: 'sl-pfnote', text: `In the references: ${got.reference}` }));
+      }
+      box.append(el('p', { class: 'sl-pfnote sl-pfperm', text: (d && d.permission) || 'Reusing a published figure may need the publisher’s permission. The credit stays on the slide.' }));
+      return box;
+    }
+    function paintEditor(keepFocus) {
+      const hadQ = keepFocus && document.activeElement && document.activeElement.classList.contains('sl-pfq') ? document.activeElement.selectionStart : -1;
+      if (hadQ >= 0) setTimeout(() => { const q = editor.querySelector('.sl-pfq'); if (q) { q.focus({ preventScroll: true }); try { q.setSelectionRange(hadQ, hadQ); } catch { /* not a text field */ } } }, 0);
       if (sel < 0 || !outline.slides[sel]) { editor.replaceChildren(); return; }
       const s = outline.slides[sel];
       const kind = el('select', { id: id() });
@@ -1501,9 +1723,20 @@
       }
       if (s.layout === 'figure' || s.layout === 'image') {
         const n = figs().length;
-        rows.push(...field('Figure', input(s.figure ? String(s.figure) : '', (v) => { const x = parseInt(v, 10); s.figure = x > 0 ? x : 0; },
+        rows.push(...paperRows(s));
+        rows.push(...field('Figure', input(s.figure ? String(s.figure) : '', (v) => { const x = parseInt(v, 10); s.figure = x > 0 ? x : 0; if (s.figure) { delete s.paper_fig; pf.open = false; } },
           { inputmode: 'numeric', title: n ? `1 to ${n}: the charts and diagrams earlier in this answer, in order` : 'There are no charts or diagrams in this answer' })),
         ...field('Caption', input(s.caption, (v) => { s.caption = v; })));
+        // a chart of the answer: in the .pptx PowerPoint's own chart (its numbers can be edited there) or a picture
+        if (s.figure && chartSrc(figs()[s.figure - 1])) {
+          const deck = outline.charts === 'pictures' ? 'a picture' : 'editable';
+          const as = el('select', { id: id(), class: 'sl-chartas', title: 'In the PowerPoint file: a real chart you can click and edit there (bars, lines, areas and scatters), or a picture. Other kinds of chart are always pictures. The slides here and the PDF show the chart as it is drawn here.' });
+          for (const [v, l] of [['', `As the deck says (${deck})`], ['editable', 'Editable chart'], ['pictures', 'Picture']]) {
+            const o = el('option', { value: v, text: l }); if (v === (s.chart_as || '')) o.selected = true; as.append(o);
+          }
+          as.addEventListener('change', () => { if (as.value) s.chart_as = as.value; else delete s.chart_as; changed(true); });
+          rows.push(...field('In PowerPoint', as));
+        }
       }
       if (s.layout === 'quote') rows.push(...field('Quote', area(s.quote, (v) => { s.quote = v; })), ...field('By', input(s.by, (v) => { s.by = v; })));
       // the slide in the talk plan: the beat it carries, and whether it is a backup slide
@@ -1555,6 +1788,7 @@
       editor.replaceChildren(el('div', { class: 'sl-ed' }, rows), acts);
     }
     function select(i, keepBig) {
+      if (i !== sel) { pf.open = false; pf.page = 0; pf.box = null; }
       sel = i;
       if (!keepBig) bigAt = -1;
       remember(cur, sel);
@@ -1589,13 +1823,13 @@
       card.tabIndex = on ? 0 : -1;
       let slide;
       if (g.kind === 'template' && g.template && g.prims) {
-        slide = drawFromFile(g.prims, g.template, `${g.name} title slide`, figs());
+        slide = drawFromFile(g.prims, g.template, `${g.name} title slide`, drawFigs());
       } else if (g.kind === 'template' && g.template) {
-        slide = drawTemplateSlide(g.slide || view.planned[0] || { layout: 'title', title: outline.title || '' }, g.template, figs(), null);
+        slide = drawTemplateSlide(g.slide || view.planned[0] || { layout: 'title', title: outline.title || '' }, g.template, drawFigs(), null);
       } else {
         slide = el('div', { class: 'sl-slide', role: 'img', 'aria-label': `${g.name} title slide` });
         slide.style.aspectRatio = String(16 / 9);
-        drawPrims(slide, g.prims || [], figs());
+        drawPrims(slide, g.prims || [], drawFigs());
       }
       const why = g.auto && g.why ? el('span', { class: 'gw' }, el('b', { text: 'Chosen for ' + g.why })) :
         g.auto && g.kind === 'template' ? el('span', { class: 'gw' }, el('b', { text: 'Your default' })) : el('span', { class: 'gw', text: g.about || '' });
@@ -1762,7 +1996,7 @@
 
     // the answer's figures as PNG pictures for the file, in the theme, as the preview shows them
     async function fileFigures() {
-      const f = figs(), figures = {};
+      const f = figs(), figures = {}, charts = {};
       const missing = [];
       slideLook = view.theme && view.theme.mode === 'theme' ? (view.theme.theme || null) : null;
       for (const s of view.planned) {
@@ -1770,9 +2004,15 @@
         await themedPromise(f[s.figure - 1]);
         const png = await figurePng(f[s.figure - 1]);
         if (png) figures[s.figure] = png; else missing.push(s.figure);
+        // a chart goes with its block too: the file holds it as PowerPoint's own chart where PowerPoint has one
+        // (app/slides_chart.py), its picture otherwise
+        const src = chartSrc(f[s.figure - 1]);
+        if (png && src) charts[s.figure] = src;
       }
-      return { figures, missing };
+      return { figures, missing, charts };
     }
+    /** What the file's charts are, after the name of the file ("2 charts are editable in PowerPoint…"). */
+    const chartNote = (r) => (r && r.chart_note ? ' ' + r.chart_note : '');
     // the slides full window: arrow keys, Space, Page Up/Down, Home/End, a number then Enter, B for a black screen,
     // F for full screen, Esc to leave. link: {bus} when a presenter window drives it too (the two stay in step).
     function present(start, opener, link) {
@@ -1798,7 +2038,7 @@
       };
       const show = (remote) => {
         const i = st.i;
-        const node = drawSlide(view.planned[i], view, i, figs());
+        const node = drawSlide(view.planned[i], view, i, drawFigs());
         node.addEventListener('click', () => go(1));
         stage.replaceChildren(node);
         cover.hidden = !st.black;
@@ -1855,7 +2095,7 @@
       slideLook = view.theme && view.theme.mode === 'theme' ? (view.theme.theme || null) : null;
       const sk = talk && talk.id ? (talk.choices || []).find((c) => c.id === talk.id) : null;
       return { title: outline.title || 'Slides', view: { theme: view.theme, planned: view.planned, prims: view.prims, type: view.type },
-        figs: figs().map((v) => ({ rbUrl: figureUrl(v), rbBg: figureBg(v) })),
+        figs: Array.from(drawFigs(), (v) => (v ? { rbUrl: figureUrl(v), rbBg: figureBg(v) } : null)),
         minutes: sk && sk.minutes ? sk.minutes : 0, talk: sk ? sk.name : '' };
     }
     const inAppWindow = () => {
@@ -1973,6 +2213,19 @@
         items.push(item('Presenter view', 'Your notes, the next slide and a timer', () => presBtn.click()),
           item(openBtn.dataset.label, presents() ? 'These slides, full window' : 'Saved to your Downloads, then opened', () => openBtn.click()));
       }
+      // the deck's charts in the .pptx: PowerPoint's own charts (their numbers can be edited there), or pictures
+      if (figs().some((v) => chartSrc(v))) {
+        const on = outline.charts !== 'pictures';
+        const b = el('button', { type: 'button', role: 'menuitemcheckbox', 'aria-checked': String(on), tabindex: '-1', class: 'sl-chartsas' },
+          `${on ? '✓ ' : ''}Charts editable in PowerPoint`, el('small', { text: on ? 'In the .pptx a chart is a real chart. Click for pictures' : 'Now: charts as pictures. Click for real charts' }));
+        b.addEventListener('click', () => {
+          if (on) outline.charts = 'pictures'; else delete outline.charts;
+          closeMenu(true); persist(true);
+          say(on ? 'Charts will be pictures in the PowerPoint file.' : 'Charts will be editable charts in the PowerPoint file, where PowerPoint has that kind of chart.');
+          if (sel >= 0) paintEditor();
+        });
+        items.push(b);
+      }
       exportMenu.replaceChildren(...items);
       exportMenu.hidden = false; exportBtn.setAttribute('aria-expanded', 'true');
       document.addEventListener('pointerdown', outside, true);
@@ -1993,9 +2246,9 @@
       if (presents()) { present(Math.max(0, shown()), openBtn); return; }
       openBtn.disabled = true; say('Opening in PowerPoint…');
       try {
-        const { figures, missing } = await fileFigures();
-        const r = await api('POST', '/api/slides/open', { outline, template: outline.template || '', figures });
-        if (r.opened) say(`Opened in PowerPoint (saved as ${r.name} in your Downloads).${missing.length ? ` Figure ${missing.join(', ')} couldn’t be added: add it in PowerPoint.` : ''}${r.font_note ? ' ' + r.font_note : ''}`, !!missing.length || !!r.font_note);
+        const { figures, missing, charts } = await fileFigures();
+        const r = await api('POST', '/api/slides/open', { outline, template: outline.template || '', figures, charts });
+        if (r.opened) say(`Opened in PowerPoint (saved as ${r.name} in your Downloads).${missing.length ? ` Figure ${missing.join(', ')} couldn’t be added: add it in PowerPoint.` : ''}${r.font_note ? ' ' + r.font_note : ''}${chartNote(r)}`, !!missing.length || !!r.font_note);
         else { say(r.reason || 'Presenting in the browser.'); asPresent(); present(Math.max(0, shown()), openBtn); }
       } catch (e) { say(`Couldn’t open the slides: ${e.message}`, true); }
       finally { openBtn.disabled = false; }
@@ -2004,11 +2257,11 @@
     dl.addEventListener('click', async () => {
       dl.disabled = true; say('Making the PowerPoint file…');
       try {
-        const { figures, missing } = await fileFigures();
-        const r = await api('POST', '/api/slides/export', { outline, template: outline.template || '', figures });
+        const { figures, missing, charts } = await fileFigures();
+        const r = await api('POST', '/api/slides/export', { outline, template: outline.template || '', figures, charts });
         download(r);
         // a font the deck uses that is not inside the file (app/slides_fonts.py export_note): said here, with its name
-        say((missing.length ? `Downloaded. Figure ${missing.join(', ')} couldn’t be turned into a picture: add it in PowerPoint.` : `Downloaded ${r.name}.`) + (r.font_note ? ' ' + r.font_note : ''), !!missing.length || !!r.font_note);
+        say((missing.length ? `Downloaded. Figure ${missing.join(', ')} couldn’t be turned into a picture: add it in PowerPoint.` : `Downloaded ${r.name}.`) + (r.font_note ? ' ' + r.font_note : '') + chartNote(r), !!missing.length || !!r.font_note);
       } catch (e) { say(`Couldn’t make the file: ${e.message}`, true); }
       finally { dl.disabled = false; }
     });

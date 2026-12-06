@@ -59,8 +59,10 @@ from __future__ import annotations
 import base64
 import io
 import json
+import math
 import re
 import secrets
+import sys
 import threading
 import time
 from pathlib import Path
@@ -393,6 +395,16 @@ def normalize(src) -> tuple[dict, list[str]]:
                 if isinstance(f, str) and f.strip():
                     slide["figure_ref"] = _text(f, 200, math="plain")
             slide["figure"] = max(0, min(n, 50))
+            # a figure of a paper in the library (app/slides_paperfig.py): which paper and figure, the part of the
+            # page when the user chose it, the credit when they rewrote it. "Fig. 3 in [[note-id]]" names one too
+            from . import slides_paperfig as Pf
+            pf = Pf.clean(s.get("paper_fig")) or (Pf.from_text(slide.get("figure_ref")) if not slide["figure"] else None)
+            if pf:
+                slide["paper_fig"] = pf
+                slide["figure"] = 0
+            how = str(s.get("chart_as") or "").strip().lower()
+            if how in ("picture", "pictures", "editable"):  # this slide's chart in the file: its own choice
+                slide["chart_as"] = "pictures" if how.startswith("picture") else "editable"
             slide["caption"] = _text(s.get("caption"), 300)
             if s.get("bullets") and kind == "figure":
                 slide["bullets"] = _items(s.get("bullets"))[:4]
@@ -562,6 +574,9 @@ def normalize(src) -> tuple[dict, list[str]]:
     refs = figures_from(data.get("figures_from"))
     if refs:  # the chat's own figures these slides show (app/slides_convert.py): drawn from their answers, not copied
         outline["figures_from"] = refs
+    ch = str(data.get("charts") or "").strip().lower()
+    if ch in ("pictures", "picture", "images", "image"):  # charts in the .pptx as pictures, not PowerPoint's own charts
+        outline["charts"] = "pictures"
     lk = data.get("look") or rs.get("look")  # this deck's style (Style under it, static/looks.js): app/looks.py
     if isinstance(lk, str) and lk in ("presentation", "paper", "minimal", "expressive"):
         outline["look"] = lk
@@ -1842,6 +1857,17 @@ def _draw(slide, prims: list[dict], sw: int, sh: int, figs: dict) -> list:
             _math_shape(tb._element, maths)
         elif t == "pic":
             blob = _decode_figure(figs.get(str(pr.get("figure")), ""))  # "logo": your style's logo
+            model = _chart_model(figs, pr.get("figure"), pr.get("chart_as")) if blob is not None else None
+            if model is not None:
+                # a chart PowerPoint has of its own (app/slides_chart.py): a real chart, where its picture would be
+                from . import slides_chart as Ch
+                try:
+                    Ch.add(slide, model, _contain(blob, (X(pr["x"]), Y(pr["y"]), X(pr["w"]), Y(pr["h"]))),
+                           figs.get(CHART_LOOK), name=f"Figure {pr['figure']}", alt=pr.get("alt") or "")
+                    _chart_made(figs, pr.get("figure"))
+                    blob = None
+                except Exception as e:  # noqa: BLE001 (the picture instead: the deck is still made)
+                    print(f"[research_brain] slides: figure {pr.get('figure')} stays a picture: {e!r}")
             if blob is not None:
                 pic = _fit_picture(slide, blob, (X(pr["x"]), Y(pr["y"]), X(pr["w"]), Y(pr["h"])))
                 if str(pr.get("figure")).isdigit():
@@ -1914,6 +1940,54 @@ def _draw(slide, prims: list[dict], sw: int, sh: int, figs: dict) -> list:
 
 
 P15_NS = "http://schemas.microsoft.com/office/powerpoint/2012/main"
+
+# ---------------------------------------------------------------- charts as PowerPoint charts (app/slides_chart.py)
+# The figures handed to a deck may hold, beside each figure's picture, the charts PowerPoint can hold as its own:
+# figs[CHARTS] = {"3": the chart as app/slides_chart.py read() gives it}, figs[CHART_LOOK] the deck's colours and
+# font for them, figs[CHARTS_AS] "pictures" when the deck keeps every chart a picture, figs[CHARTS_MADE] the
+# numbers of the figures that became charts (filled in as the deck is made).
+CHARTS, CHART_LOOK, CHARTS_AS, CHARTS_MADE = "charts", "charts:look", "charts:as", "charts:made"
+CHART_CHOICES = ("editable", "pictures")
+
+
+def _chart_model(figs: dict, n, slide_says=None):
+    """The chart figure n is, when it is to be a PowerPoint chart on this slide; else None (its picture)."""
+    models = figs.get(CHARTS)
+    if not isinstance(models, dict) or str(n) not in models:
+        return None
+    want = slide_says if slide_says in CHART_CHOICES else figs.get(CHARTS_AS) or "editable"
+    return models[str(n)] if want == "editable" else None
+
+
+def _chart_made(figs: dict, n) -> None:
+    made = figs.get(CHARTS_MADE)
+    if isinstance(made, list) and str(n) not in made:
+        made.append(str(n))
+
+
+def chart_models(charts: dict | None) -> tuple[dict, dict]:
+    """({figure number: the chart for PowerPoint}, {figure number: why it stays a picture}) from the chart blocks
+    the page sent ({"1": the block's text})."""
+    from . import slides_chart as Ch
+    models, why = {}, {}
+    for k, src in list((charts or {}).items())[:30]:
+        if not isinstance(src, str) or len(src) > MAX_FIGURE:
+            continue
+        try:
+            models[str(k)] = Ch.read(src)
+        except Ch.NotNative as e:
+            why[str(k)] = str(e)
+        except Exception as e:  # noqa: BLE001 (a block the reader trips on: its picture)
+            why[str(k)] = "a chart the app could not read"
+            print(f"[research_brain] slides: chart {k} was not read for PowerPoint: {e!r}")
+    return models, why
+
+
+def _theme_chart_look(t: dict) -> dict:
+    """A built-in theme's colours and font for a chart, as the page draws the chart in that theme
+    (static/slides.js figTheme)."""
+    return {"accent": t["accent"], "accent2": t.get("accent2") or t["accent"], "ink": t["ink"], "muted": t["muted"],
+            "rule": t["rule"], "grid": t["surface"], "bg": t["bg"], "font": t["body"][0], "scheme": True, "fill": ""}
 
 
 def _add_math(p_el, latex: str, display: bool, face: str, look: dict) -> tuple:
@@ -2056,6 +2130,8 @@ def _theme_deck(outline: dict, key: str, figs: dict, label, brand: bool = False)
             figs = {**figs, "logo": _logo_data_url()}
         _brand_prims(planned, decks, tdict, style, logo)
     t = tdict or D.THEMES.get(key) or D.THEMES[D.DEFAULT_THEME]
+    if CHARTS in figs:
+        figs[CHART_LOOK] = _theme_chart_look(t)
     tpl = Mt.Template(t, _draw, typ, name=(D.THEMES.get(key) or t).get("name") or "")
     tpl.plan(decks)
     prs = tpl.prs
@@ -2106,16 +2182,46 @@ def _embed_fonts(prs, key: str, brand: bool = False) -> str:
         return ""
 
 
-def export(outline: dict, tid: str = "", figures: dict | None = None, cite_label=None) -> tuple[bytes, str]:
+def export_chart_note() -> str:
+    """After export(), on the same thread: which charts of the deck are PowerPoint's own charts and which stay
+    pictures, as a sentence for the page ("" when the deck shows no chart of the answer)."""
+    return getattr(_last_export, "chart_note", "") or ""
+
+
+def _chart_note(figs: dict, why: dict, outline: dict) -> str:
+    made = sorted(figs.get(CHARTS_MADE) or [], key=lambda k: int(k) if k.isdigit() else 0)
+    shown = {str(s.get("figure")) for s in outline.get("slides") or [] if s.get("layout") in ("figure", "image") and s.get("figure")}
+    kept = {k: v for k, v in why.items() if k in shown}
+    parts = []
+    if made:
+        parts.append(f"{len(made)} chart{'s are' if len(made) != 1 else ' is'} editable in PowerPoint (click one, then Edit Data).")
+    if kept:
+        parts.append("; ".join(f"Figure {k} stays a picture ({v})" for k, v in sorted(kept.items())) + ".")
+    return " ".join(parts)
+
+
+def export(outline: dict, tid: str = "", figures: dict | None = None, cite_label=None,
+           charts: dict | None = None) -> tuple[bytes, str]:
     """(.pptx bytes, file name) for a normalized outline: in a built-in theme (drawn by app/slides_design.py), or
-    from an uploaded template's own layouts (with the same planning, fitting and new kinds of slide)."""
+    from an uploaded template's own layouts (with the same planning, fitting and new kinds of slide). `charts` are
+    the chart blocks of the figures ({"1": the block's text}): those PowerPoint has of its own become real charts
+    there (app/slides_chart.py), unless the deck or the slide keeps them pictures."""
     figs = {str(k): v for k, v in (figures or {}).items()}
+    outline, papers = with_paper_figures(outline)
+    figs.update(_paper_pictures(papers))
+    why: dict = {}
+    _last_export.chart_note = ""
+    if charts:
+        figs[CHARTS], why = chart_models(charts)
+        figs[CHARTS_AS] = outline.get("charts") or "editable"
+        figs[CHARTS_MADE] = []
     label = cite_label or ctx.cite_label or (lambda c: c)  # the same labels as the preview (references, footers)
     base, brand = _brand_for(tid or outline.get("template", ""))
     mode, which = resolve(base, outline)
     if mode == "theme":
         prs = _theme_deck(outline, which, figs, label, brand)
         _last_export.font_note = _embed_fonts(prs, which, brand)
+        _last_export.chart_note = _chart_note(figs, why, outline) if charts else ""
         buf = io.BytesIO()
         prs.save(buf)
         from .savefile_api import tidy_name
@@ -2123,6 +2229,7 @@ def export(outline: dict, tid: str = "", figures: dict | None = None, cite_label
         return buf.getvalue(), f"{name}.pptx"
     _last_export.font_note = ""  # a template keeps its own fonts (its note is on the page: font_info)
     prs, _planned = template_deck(outline, which, figs, label)
+    _last_export.chart_note = _chart_note(figs, why, outline) if charts else ""
     buf = io.BytesIO()
     prs.save(buf)
     from .savefile_api import tidy_name
@@ -2559,6 +2666,23 @@ def template_deck(outline: dict, which: str, figs: dict, label, typ: dict | None
                 else:
                     _autofit(tf)
                 area = (content[0], content[1], content[2] - side - margin // 2, content[3])
+            model = _chart_model(figs, n_fig, s.get("chart_as")) if blob is not None else None
+            if model is not None:
+                # PowerPoint's own chart (app/slides_chart.py) where the picture would be: in the picture
+                # placeholder's box (the placeholder itself is left out), else in the content area
+                from . import slides_chart as Ch
+                cap_h = int(sh * 0.06) if s.get("caption") else 0
+                box = (pic_ph.left, pic_ph.top, pic_ph.width, pic_ph.height) if pic_ph is not None \
+                    else (area[0], area[1], area[2], area[3] - cap_h)
+                from .slides_design import alt_text
+                try:
+                    if CHART_LOOK not in figs:
+                        figs[CHART_LOOK] = {**Ch.default_look(), "font": fonts.get("minor") or fonts.get("body") or "Arial"}
+                    Ch.add(slide, model, _contain(blob, box), figs[CHART_LOOK], name=f"Figure {n_fig}", alt=alt_text(s))
+                    _chart_made(figs, n_fig)
+                    blob = None
+                except Exception as e:  # noqa: BLE001 (the picture instead)
+                    print(f"[research_brain] slides: figure {n_fig} stays a picture: {e!r}")
             if blob is not None:
                 placed = None
                 if pic_ph is not None:
@@ -2706,6 +2830,44 @@ def cite_labeller(get_note):
 class _Ctx:
     ask = None          # (instruction, context, purpose, sources) -> text: the active AI agent
     cite_label = None   # "[[note-id]] p. 3" -> "Author Year, p. 3"
+    store = None        # the library (app/store.py), for a paper's figure on a slide; found in the running app when not set
+
+
+def library():
+    """The library the app is running on (a paper's PDF and citation for a figure on a slide), or None."""
+    if ctx.store is not None:
+        return ctx.store
+    srv = sys.modules.get(f"{__package__}.server") if __package__ else None
+    return getattr(srv, "store", None) if srv is not None else None
+
+
+def with_paper_figures(outline: dict) -> tuple[dict, dict]:
+    """(the outline as the deck is planned from it, {figure number: what the deck needs of that paper figure}):
+    app/slides_paperfig.py resolve(). The outline itself is not changed; without a library, or without a paper
+    figure, it comes back as it is."""
+    try:
+        from . import slides_paperfig as Pf
+        return Pf.resolve(library(), outline)
+    except Exception as e:  # noqa: BLE001 (the deck is still made: the slide keeps its "Insert" frame)
+        print(f"[research_brain] slides: paper figures were not placed: {e!r}")
+        return outline, {}
+
+
+def _paper_pictures(info: dict) -> dict:
+    """{figure number: its crop as a data: URL} for the paper figures a deck shows."""
+    from . import slides_paperfig as Pf
+    out, store = {}, library()
+    for k, f in info.items():
+        if f.get("status") != "ok" or store is None:
+            continue
+        try:
+            png = Pf.image(store, f["note"], f["page"], f["box"], Pf.CROP_SIDE)
+        except Exception as e:  # noqa: BLE001
+            print(f"[research_brain] slides: the figure of {f.get('note')} was not drawn: {e!r}")
+            png = None
+        if png:
+            out[str(k)] = "data:image/png;base64," + base64.b64encode(png).decode("ascii")
+    return out
 
 
 ctx = _Ctx()
@@ -2729,6 +2891,7 @@ class ExportIn(BaseModel):
     outline: dict | None = None
     template: str = ""
     figures: dict[str, str] = {}
+    charts: dict[str, str] = {}  # the chart block of each figure that is a chart: PowerPoint's own chart where it has one
 
 
 class ReviseIn(BaseModel):
@@ -2868,8 +3031,15 @@ def preview(outline: dict, tid: str = "", figures: int = 0, aspects: list | None
     mode, which = resolve(base, outline)
     if mode != "theme":
         outline = _math_flat(outline)
+    outline, papers = with_paper_figures(outline)
+    shown = {int(k): f for k, f in papers.items() if f.get("status") == "ok"}
     planned = D.plan(outline, label, auto_structure=not outline.get("as_is"))
-    have = lambda n: 0 < int(n or 0) <= int(figures or 0)
+    have = lambda n: 0 < int(n or 0) <= int(figures or 0) or int(n or 0) in shown
+    if shown:  # a paper figure's proportions are those of its crop
+        own_aspect = _aspect_from(aspects or [])
+        aspects_of = lambda n: (shown[int(n)].get("aspect") if int(n or 0) in shown else own_aspect(n))
+    else:
+        aspects_of = _aspect_from(aspects or [])
     style = load_style()
     if mode == "theme":
         info = D.theme_info(which)
@@ -2879,7 +3049,7 @@ def preview(outline: dict, tid: str = "", figures: int = 0, aspects: list | None
               "name": tdict["name"] if tdict else info["name"], "aspect": 16 / 9, "theme": info, "brand": brand,
               # chosen by the app (no theme picked, no default template): the menu says which and why
               "auto": not base and (not default_id() or bool(_project_theme(outline))), "why": D.theme_reason(outline) if not base else ""}
-        prims = D.render_deck(planned, which, label, have, fig_aspect=_aspect_from(aspects or []), theme=tdict,
+        prims = D.render_deck(planned, which, label, have, fig_aspect=aspects_of, theme=tdict,
                               typ=deck_type(outline))
         if brand:
             _brand_prims(planned, prims, tdict, style, _logo_ref(style))
@@ -2898,8 +3068,8 @@ def preview(outline: dict, tid: str = "", figures: int = 0, aspects: list | None
         # the preview is the file: the deck is made from the template as for the download, then each slide is read
         # back from it (app/slides_ooxml.py): its master's and layout's artwork, its numbers, footer and fonts
         try:
-            asp = _aspect_from(aspects or [])
-            stand = {str(n): _stand_in_png(asp(n)) for n in range(1, int(figures or 0) + 1)}
+            asp = aspects_of
+            stand = {str(n): _stand_in_png(asp(n)) for n in list(range(1, int(figures or 0) + 1)) + sorted(shown)}
             rendered, fonts_used = render_template_deck(outline, which, stand, label)
             if len(rendered) == len(planned):
                 prims = rendered
@@ -2914,7 +3084,11 @@ def preview(outline: dict, tid: str = "", figures: int = 0, aspects: list | None
     from . import slides_skeleton as Sk
     # the deck as a talk (app/slides_skeleton.py): its skeleton, the budget used and each beat as met or missing
     talk = Sk.report(planned, outline, Sk.offer(" ".join(x for x in (question, str(outline.get("kind") or "")) if x)))
+    paper_figs = {k: {x: f.get(x) for x in ("status", "note", "n", "page", "box", "aspect", "alt", "credit", "label", "url",
+                                            "why", "pages", "title", "key", "reference", "how", "number")}
+                  for k, f in papers.items()}
     return {"theme": th, "planned": planned, "prims": prims, "themes": theme_choices(), "lite": lite, "talk": talk,
+            "paper_figs": paper_figs,
             "gallery": gallery(outline, planned, which if mode == "theme" else "", label), "style": style,
             "type": deck_type(outline), "fonts": _type_fonts(th),
             "powerpoint": has_powerpoint()}
@@ -3232,12 +3406,13 @@ def api_open(body: ExportIn):
     outline, _w = _outline(body.src, body.outline)
     figures = {k: v for k, v in list((body.figures or {}).items())[:30] if isinstance(v, str)}
     try:
-        raw, name = export(outline, body.template or outline.get("template", ""), figures, ctx.cite_label)
+        raw, name = export(outline, body.template or outline.get("template", ""), figures, ctx.cite_label,
+                           charts=body.charts)
     except HTTPException:
         raise
     except Exception as e:
         raise HTTPException(500, f"The slides couldn't be made: {type(e).__name__}: {e}")
-    font_note = export_font_note()
+    font_note, chart_note = export_font_note(), export_chart_note()
     p = _save_for_opening(raw, name)
     kind, arg = powerpoint_launch(str(p))
     try:
@@ -3249,7 +3424,7 @@ def api_open(body: ExportIn):
             os.startfile(arg)  # noqa: S606 (a .pptx the app just made, opened by PowerPoint)
     except OSError as e:
         return {"opened": False, "path": str(p), "reason": f"PowerPoint didn't start ({e}): presenting in the browser"}
-    return {"opened": True, "app": "PowerPoint", "path": str(p), "name": p.name, "font_note": font_note}
+    return {"opened": True, "app": "PowerPoint", "path": str(p), "name": p.name, "font_note": font_note, "chart_note": chart_note}
 
 
 @router.post("/api/slides/export")
@@ -3257,12 +3432,13 @@ def api_export(body: ExportIn):
     outline, _w = _outline(body.src, body.outline)
     figures = {k: v for k, v in list((body.figures or {}).items())[:30] if isinstance(v, str)}
     try:
-        raw, name = export(outline, body.template or outline.get("template", ""), figures, ctx.cite_label)
+        raw, name = export(outline, body.template or outline.get("template", ""), figures, ctx.cite_label,
+                           charts=body.charts)
     except HTTPException:
         raise
     except Exception as e:
         raise HTTPException(500, f"The slides couldn't be made: {type(e).__name__}: {e}")
-    font_note = export_font_note()
+    font_note, chart_note = export_font_note(), export_chart_note()
     try:  # the shared one-time download link (app/savefile_api.py), saved the same way in every window
         from . import savefile_api
         url = savefile_api.save_file(savefile_api.SaveIn(name=name, mime=PPTX_MIME, data=base64.b64encode(raw).decode()))["url"]
@@ -3274,7 +3450,7 @@ def api_export(body: ExportIn):
                 _files.pop(k, None)
             _files[token] = (now + 600, name, raw)
         url = f"/api/slides/file/{token}"
-    return {"url": url, "name": name, "slides": len(outline["slides"]), "bytes": len(raw), "font_note": font_note}
+    return {"url": url, "name": name, "slides": len(outline["slides"]), "bytes": len(raw), "font_note": font_note, "chart_note": chart_note}
 
 
 class PdfIn(BaseModel):
@@ -3312,6 +3488,98 @@ def _pdf_figures(raw: dict) -> tuple[dict, list[str]]:
     return out, need
 
 
+# ---------------------------------------------------------------- a paper's figure on a slide (app/slides_paperfig.py)
+def _paper_note(nid: str) -> dict:
+    store = library()
+    if store is None:
+        raise HTTPException(503, "The library isn't open.")
+    try:
+        return store.get(nid)
+    except Exception:  # noqa: BLE001 (KeyError for an unknown or malformed id)
+        raise HTTPException(404, "That paper is not in the library.")
+
+
+@router.get("/api/slides/paperfig/papers")
+def api_paperfig_papers(q: str = "", limit: int = 30):
+    """The papers a figure can be taken from: those with a PDF on this computer, matching `q` (words of the title,
+    an author, the year), the most recently changed first."""
+    from . import slides_paperfig as Pf
+    store = library()
+    if store is None:
+        return {"papers": []}
+    words = [w for w in re.split(r"\s+", q.lower().strip()) if w][:8]
+    out = []
+    notes = [n for n in store.all() if n.get("type") == "paper"]
+    notes.sort(key=lambda n: str(n.get("updated") or n.get("created") or ""), reverse=True)
+    for n in notes:
+        hay = " ".join([str(n.get("title") or ""), " ".join(str(a) for a in n.get("authors") or []), str(n.get("year") or ""),
+                        str(n.get("id") or "")]).lower()
+        if any(w not in hay for w in words):
+            continue
+        if Pf._pdf(store, n["id"]) is None:
+            continue
+        authors = n.get("authors") or []
+        who = (str(authors[0]).split(",")[0].strip() if "," in str(authors[0]) else str(authors[0]).split()[-1]) if authors else ""
+        out.append({"id": n["id"], "title": str(n.get("title") or n["id"])[:200],
+                    "label": " ".join(x for x in (who + (" et al." if len(authors) > 2 else ""), str(n.get("year") or "")) if x)})
+        if len(out) >= max(1, min(int(limit or 30), 100)):
+            break
+    return {"papers": out}
+
+
+@router.get("/api/slides/paperfig/{nid}")
+def api_paperfig(nid: str):
+    """The figures found in a paper's PDF, each with the address of its picture, and what a credit says of the
+    paper: {"state": "ready" | "no_pdf", "figures": [{"n", "page", "box", "conf", "caption", "thumb", "aspect"}],
+    "pages", "sizes", "credit", "reference", "key", "label", "title", "permission"}."""
+    from . import pdftext, slides_paperfig as Pf
+    note = _paper_note(nid)
+    parts = Pf.cite_parts(note)
+    base = {"id": nid, "title": str(note.get("title") or "")[:200], "label": " ".join(x for x in (parts["who"], parts["year"]) if x),
+            "key": parts["key"], "reference": parts["reference"], "permission": Pf.PERMISSION,
+            "credit": Pf.credit(note, "", "from", parts)}
+    try:
+        d = Pf.get(library(), nid)
+    except pdftext.PdfError as e:
+        raise HTTPException(422, f"The paper's PDF couldn't be read for its figures: {e}.")
+    if d is None:
+        return {**base, "state": "no_pdf", "figures": [], "pages": 0, "sizes": []}
+    figs = []
+    for f in d["figures"]:
+        o = {"n": f["n"], "page": f["page"], "box": f.get("box"), "conf": f.get("conf") or "low",
+             "caption": str(f.get("caption") or "")[:400], "credit": Pf.credit(note, f["n"], "from", parts)}
+        if f.get("box") and o["conf"] == "ok":
+            w, h = f["box"][2] - f["box"][0], f["box"][3] - f["box"][1]
+            o["aspect"] = round(w / h, 3) if h > 0 else None
+            o["thumb"] = Pf._url(nid, f["page"], f["box"], Pf.THUMB)
+        figs.append(o)
+    return {**base, "state": "ready", "figures": figs, "pages": int(d.get("pages") or 0), "sizes": d.get("sizes") or []}
+
+
+@router.get("/api/slides/paperfig/{nid}/image")
+def api_paperfig_image(nid: str, page: int = 1, box: str = "", side: int = 1600):
+    """A PNG of a page of the paper, or of the part of it in `box` ("left,bottom,right,top" in PDF points), at
+    most `side` pixels on its long side."""
+    from . import pdftext, slides_paperfig as Pf
+    _paper_note(nid)
+    b = None
+    if box:
+        try:
+            b = [float(v) for v in box.split(",")]
+        except ValueError:
+            b = []
+        if len(b) != 4 or not all(math.isfinite(v) and 0 <= v <= 20000 for v in b):
+            raise HTTPException(400, "box must be left,bottom,right,top in points")
+    side = min((Pf.THUMB, Pf.PAGE_SIDE, 1600, Pf.CROP_SIDE), key=lambda v: abs(v - int(side or 1600)))  # a few sizes: they are kept
+    try:
+        png = Pf.image(library(), nid, int(page), b, side)
+    except pdftext.PdfError as e:
+        raise HTTPException(422, f"The paper's PDF couldn't be read: {e}.")
+    if png is None:
+        raise HTTPException(404, "No such page or part of it in this paper")
+    return Response(png, media_type="image/png", headers={"Cache-Control": "private, max-age=600"})
+
+
 @router.post("/api/slides/pdf")
 def api_pdf(body: PdfIn):
     """The deck as a PDF (one slide per page), or a handout of it (app/slides_pdf.py). Saved through the shared
@@ -3323,6 +3591,8 @@ def api_pdf(body: PdfIn):
         return {"need": need}
     try:
         view = preview(outline, body.template or outline.get("template", ""), body.count, body.aspects, body.question)
+        for k, url in _paper_pictures({k: f for k, f in (view.get("paper_figs") or {}).items()}).items():
+            figures[k] = {"svg": None, "png": url, "bg": "#fff"}  # a paper's figure: its crop, on white
         title = str(outline.get("title") or "Slides")
         if body.handout is not None:
             h = body.handout
@@ -3397,6 +3667,8 @@ def api_revise(body: ReviseIn):
     return {"src": dumps(revised), "outline": revised, "warnings": warnings}
 
 
-def install(app, *, ask=None, cite_label=None) -> None:
+def install(app, *, ask=None, cite_label=None, store=None) -> None:
     ctx.ask, ctx.cite_label = ask, cite_label
+    if store is not None:
+        ctx.store = store
     app.include_router(router)
