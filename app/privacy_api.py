@@ -21,7 +21,7 @@ ctx = SimpleNamespace(store=None, with_extras=None, publish=None)
 class PrivacySettingsIn(BaseModel):
     private_by_default: list[str] | None = None
     private_ok_for_local_ai: bool | None = None
-    web_search: bool | None = None  # let the agent search the web in General chats
+    web_search: bool | None = None  # let the agent search the web (the globe by a question)
     web_with_attachments: bool | None = None  # confirmed: attached items may go along with web search
 
 

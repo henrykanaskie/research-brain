@@ -5,7 +5,9 @@
  *             buttons (static/app.js keeps their handlers and their .on state), and for a paper or regions the
  *             original #chat-scope controls (Whole library, Also use similar papers)
  *   attached  General's attached papers and notes (#cs-chips) as small chips at the top of the box
- *   web       a globe in the box's bar (General only) that turns web search on and off (#cs-web keeps the state)
+ *   web       a globe in the box's bar that turns web search on and off (#cs-web keeps the state): in General
+ *             always (dimmed while Settings have web search off), and in a library, region or paper chat when
+ *             Settings allow it and the answer mode is Quick (the other modes run their own searches)
  *   attach    the paperclip, in General, opens a two-item menu: Add images, Add papers or notes; the narrow
  *             chat's "+" menu gets the same item
  * Only moves and dresses existing elements, like static/chatui.js. Styles: style.css, "Scope by the question".
@@ -99,7 +101,7 @@
   modes.addEventListener('click', (e) => { if (e.target.closest('button')) sm.close(); });
   if (scope) scope.addEventListener('click', (e) => { if (e.target.closest('#cs-clear, #cs-open')) sm.close(); });
 
-  // ---- web search: a globe in the bar, in General
+  // ---- web search: a globe in the bar, in every scope
   const cb = $('#cs-web');
   const web = document.createElement('button');
   web.type = 'button'; web.id = 'btn-chat-web'; web.className = 'btn btn-icon ch-icon cmp-web';
@@ -199,19 +201,23 @@
     btn.classList.toggle('alt', m !== 'library');
     btn.dataset.mode = m;
     const g = m === 'general';
-    if (web.hidden === g) {  // shown or hidden: put it back in place, which makes static/chatui.js fit the bar again
-      web.hidden = !g;
+    // elsewhere: only when Settings allow it, and in Quick answers (Research, Novelty and Deep research don't use it)
+    const R = window.__rbResearch;
+    const w = g || !!(cb && !cb.disabled && (!R || !R.mode || R.mode === 'quick'));
+    if (web.hidden === w) {  // shown or hidden: put it back in place, which makes static/chatui.js fit the bar again
+      web.hidden = !w;
       const next = web.nextSibling;
       web.remove(); left.insertBefore(web, next);
     }
-    const onW = !!(g && cb && cb.checked && !cb.disabled);
+    const onW = !!(w && cb && cb.checked && !cb.disabled);
     web.setAttribute('aria-pressed', String(onW));
     web.classList.toggle('on', onW);
     web.classList.toggle('off', !!(cb && cb.disabled));
     web.setAttribute('aria-label', 'Search the web');
     web.title = cb && cb.disabled ? 'Web search is off: turn it on in Settings › Library settings › AI and privacy'
-      : onW ? 'Searching the web: on (only your question and this conversation go along). Click to turn off'
-        : 'Search the web for this answer';
+      : onW ? (g ? 'Searching the web: on (only your question and this conversation go along). Click to turn off'
+        : `Searching the web: on, along with ${m === 'paper' ? 'this paper' : m === 'topics' ? 'these regions' : 'your library'} (private items never go). Click to turn off`)
+        : g ? 'Search the web for this answer' : `Also search the web for this answer (${m === 'paper' ? 'this paper' : m === 'topics' ? 'these regions' : 'your library'} is still used first)`;
     if (clip) { clip.title = g ? 'Add images, papers or notes' : 'Add images (or paste or drop them here)'; clip.setAttribute('aria-label', g ? 'Attach' : 'Add images'); }
     // in the menu only in General (removed, not hidden: the menu's arrow keys walk every item in it)
     if (plusPapers && plusMenu) { if (g && !plusPapers.isConnected) plusMenu.appendChild(plusPapers); else if (!g && plusPapers.isConnected) plusPapers.remove(); }
@@ -234,6 +240,8 @@
   const ta = $('#chat-input'); if (ta) mo.observe(ta, { attributes: true, attributeFilter: ['placeholder'] });
   if (chips) mo.observe(chips, { childList: true });
   if (cb) { cb.addEventListener('change', later); mo.observe(cb, { attributes: true, attributeFilter: ['disabled'] }); }
+  // the answer mode (static/research.js): the globe shows in Quick answers
+  const seg = $('.rs-seg', chat); if (seg) mo.observe(seg, { attributes: true, subtree: true, attributeFilter: ['aria-pressed'] });
   paint();
 
   // ---- the region picker and the attach sheet open just above the question box, not under the header

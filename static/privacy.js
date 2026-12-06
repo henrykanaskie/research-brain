@@ -111,13 +111,13 @@
     const logBox = el('div', { class: 'pv-log-wrap' });
     sec.append(el('div', { class: 'ls-p', text: 'Private by default (an item can still be marked either way):' }), kindsBox,
       el('label', { class: 'ls-check' }, local, el('span', { text: 'Let a local model server (Ollama, LM Studio, … on this computer) read private items. Cloud agents never do.' })),
-      el('label', { class: 'ls-check' }, web, el('span', { text: 'Let the agent search the web in General chats. Only there, and only your question and that conversation go along: never your library. Off by default; works with Claude Code.' })),
+      el('label', { class: 'ls-check' }, web, el('span', { text: 'Let the agent search the web when you turn on the globe by a question, in any chat. In General only your question, that conversation and what you attach go along; in a library, region or paper chat the passages for your question go along as always. Private items never go, and your own writing goes along with web search only after you confirm it once. Off by default; works with Claude Code.' })),
       counts, el('div', { class: 'ls-h', text: 'What was sent to AI' }),
       el('p', { class: 'ls-p', text: 'Every request to an AI agent, newest first: when, which agent and model, what for, which items, and how big. The log holds ids only, never content (state/ai_log.jsonl in your library).' }),
       logBox);
     let cur = null;
     async function save(patch, msg) {
-      try { cur = await call('PUT', '/api/privacy/settings', patch); paint(); say(msg); const r = rb(); if (r && r.refreshGraph) r.refreshGraph(); if (r && r.reloadCur) r.reloadCur(); }
+      try { cur = await call('PUT', '/api/privacy/settings', patch); paint(); say(msg); window.dispatchEvent(new CustomEvent('rb:privacy-settings', { detail: cur.settings })); const r = rb(); if (r && r.refreshGraph) r.refreshGraph(); if (r && r.reloadCur) r.reloadCur(); }
       catch (e) { say(e.message, true); }
     }
     function paint() {
@@ -138,7 +138,7 @@
     local.addEventListener('change', () => save({ private_ok_for_local_ai: local.checked },
       local.checked ? 'Local model servers may read private items.' : 'No AI agent reads private items.'));
     web.addEventListener('change', () => save({ web_search: web.checked },
-      web.checked ? 'The agent may search the web in General chats.' : 'The agent doesn’t search the web.'));
+      web.checked ? 'The agent may search the web when you turn on the globe by a question.' : 'The agent doesn’t search the web.'));
     async function loadLog() {
       let data;
       try { data = await call('GET', '/api/privacy/log?limit=100'); } catch (e) { logBox.textContent = e.message; return; }

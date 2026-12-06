@@ -1,8 +1,8 @@
 """What the chat asks about, in the question box (static/chatscope.js), in Chromium and WebKit: no band under the
 header or above the box; the first icon in the box's bar is the scope (the library's icon alone, or the icon and a
 short word: General, Region, Paper, with the full name as its label) and its menu switches Library, a region and
-General (each keeping its own conversation); in General a globe in the bar turns web search on and the question
-goes with web=true; the paperclip there adds images or papers and notes, which show as small chips at the top of
+General (each keeping its own conversation); a globe in the bar turns web search on and the question goes with
+web=true (in General here; the other scopes: test_chat_web_scopes_e2e.py); the paperclip there adds images or papers and notes, which show as small chips at the top of
 the box; nothing spills out of the chat at 320 px."""
 from __future__ import annotations
 
@@ -105,7 +105,7 @@ def test_no_band_and_the_scope_menu_switches_scope_and_conversations(ctx, server
     expect(chip).to_have_text("Region")
     expect(chip).to_have_attribute("aria-label", re.compile(r"Region: Scope test sheaths"))
     expect(page.locator("#chat-scope .cs-title")).to_have_text("Scope test sheaths")
-    expect(page.locator("#btn-chat-web")).to_be_hidden()
+    expect(page.locator("#btn-chat-web")).to_be_visible()  # in every scope, when Settings allow web search
     # by keyboard: the menu opens on the choice in use, arrows move, Esc closes back to the chip
     chip.focus()
     page.keyboard.press("ArrowUp")
@@ -280,7 +280,7 @@ def test_what_the_bar_draws_never_collides_in_any_scope_at_any_width(ctx, server
                 page.evaluate(f"window.__rb.chatAboutPaper('{library['paper']}')")
             else:
                 page.evaluate("(m) => document.querySelector(`.chat-modes button[data-mode=${m}]`).click()", scope)
-            for state in ("off", "on") if scope == "general" else ("off",):
+            for state in ("off", "on"):  # the globe is in every scope (web search is allowed in this library)
                 if state == "on":
                     page.locator("#btn-chat-web").click()
                 for w in (320, 360, 420, 520, 700):
@@ -295,7 +295,7 @@ def test_what_the_bar_draws_never_collides_in_any_scope_at_any_width(ctx, server
 
 
 def test_the_bar_refits_when_the_globe_appears(ctx, server, library):
-    """The globe shows only in General: when it appears without the chat's width changing, the bar must fit again
+    """When the globe appears without the chat's width changing (web search allowed, or Quick mode again), the bar must fit again
     (it once kept the layout it had without the globe, and Make's icon landed on "Quick")."""
     page = _open(ctx, server, 420)
     _pick(page, "general")

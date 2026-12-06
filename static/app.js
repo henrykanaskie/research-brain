@@ -7685,6 +7685,11 @@
     if (window.__rbResearch && window.__rbResearch.setMode) window.__rbResearch.setMode('quick');
     openChat();
   }
+  // the globe's choice is kept per kind of chat (General, the library, regions, a paper): off until you turn it on
+  S.chatWebBy = {};
+  Object.defineProperty(S, 'chatWeb', { configurable: true,
+    get: () => !!S.chatWebBy[S.chatGeneral ? 'general' : S.chatPaper ? 'paper' : S.chatTopics && S.chatTopics.length ? 'topics' : 'library'],
+    set: (v) => { S.chatWebBy[S.chatGeneral ? 'general' : S.chatPaper ? 'paper' : S.chatTopics && S.chatTopics.length ? 'topics' : 'library'] = !!v; } });
   function renderChatScope() {
     const bar = $('#chat-scope'), title = $('.chat-title');
     const ta = $('#chat-input');
@@ -7693,6 +7698,8 @@
     for (const b of document.querySelectorAll('.chat-modes button')) { const on = b.dataset.mode === mode; b.classList.toggle('on', on); b.setAttribute('aria-pressed', String(on)); }
     const gen = $('#chat-general');
     if (gen) gen.hidden = mode !== 'general';
+    const csw = $('#cs-web');  // the globe's state, in every scope (static/chatscope.js draws it)
+    if (csw) { csw.disabled = !S.webAllowed; csw.checked = !!(S.webAllowed && S.chatWeb); }
     if (mode === 'general') {
       bar.hidden = true;
       document.body.classList.add('chat-scoped');
@@ -7826,7 +7833,7 @@
         const reading = (m.notes || []).length ? m.notes[m.notes.length - 1].replace(/^Read /, 'reading ').replace(/^Looked at /, 'looking at ')
           .replace(/^Searched your library for /, 'searching your library for ').replace(/^Looked up published papers on /, 'looking up published papers on ')
           .replace(/^Searched the web for /, 'searching the web for ') : '';
-        kids.push(h('div', { class: 'msg assistant' }, h('div', { class: 'machine' }, working(reading ? `${AI()} is ${reading}` : S.chatGeneral ? (m.web ? `${AI()} is searching the web` : `${AI()} is thinking`) : m.thinking ? `${AI()} is thinking` : S.chatPaper ? `${AI()} is reading the paper` : S.chatTopics ? `${AI()} is reading the papers in your regions` : `${AI()} is reading your library`, m.start))));
+        kids.push(h('div', { class: 'msg assistant' }, h('div', { class: 'machine' }, working(reading ? `${AI()} is ${reading}` : S.chatGeneral ? (m.web ? `${AI()} is searching the web` : `${AI()} is thinking`) : m.thinking ? `${AI()} is thinking` : (S.chatPaper ? `${AI()} is reading the paper` : S.chatTopics ? `${AI()} is reading the papers in your regions` : `${AI()} is reading your library`) + (m.web ? ' and searching the web' : ''), m.start))));
       } else if (m.error) {
         kids.push(h('div', { class: 'msg error' }, h('div', { class: 'msg-role', text: `${AI()} couldn't answer` }), h('div', { class: 'msg-body', text: m.content }),
           h('div', { class: 'actions' }, h('button', { class: 'btn btn-sm needs-claude', type: 'button', text: 'Retry', onclick: () => retryChat(i) }))));
@@ -8137,7 +8144,7 @@
     // shown in the log as small copies; what goes to the agent is the full image (sent once, not kept)
     const userMsg = round ? asked : { role: 'user', content: question, ...(images.length ? { images: images.map((im) => im.thumb) } : {}), ...(make ? { make } : {}) };
     const before = round ? { content: round.content, sources: round.sources, passages: round.passages } : null;
-    const pending = round || { role: 'assistant', pending: true, start: Date.now(), web: !!(S.chatGeneral && S.chatWeb && S.webAllowed) };
+    const pending = round || { role: 'assistant', pending: true, start: Date.now(), web: !!(S.chatWeb && S.webAllowed && (S.chatGeneral || !($('#btn-chat-web') || {}).hidden)) };  // the globe, in any scope where it shows
     // a second look the AI asked for may search the web (General, when Settings allow it: app/libctx.py [[web:]])
     if (round) Object.assign(round, { pending: true, start: Date.now(), web: !!(S.chatGeneral && opts.more && opts.more.web && S.webAllowed) });
     else S.chat.push(userMsg, pending);
@@ -8164,7 +8171,7 @@
         const url = S.chatGeneral ? '/api/general/stream' : '/api/chat/stream';
         const body = S.chatGeneral ? { question, history, web: pending.web,
           attach: S.chatAttach.filter((a) => a.kind !== 'topic').map((a) => a.key),
-          topics: S.chatAttach.filter((a) => a.kind === 'topic').map((a) => a.key) } : { question, history, ...scope };
+          topics: S.chatAttach.filter((a) => a.kind === 'topic').map((a) => a.key) } : { question, history, ...scope, ...(pending.web ? { web: true } : {}) };
         if (opts.voice) body.voice = true;  // asked out loud (static/voice.js): answered as spoken conversation
         if (make) body.make = make;  // picked in the composer: the server tells the AI that format (app/intent.py)
         if (opts.longOk) body.long_ok = true;  // past what the AI holds, you chose to send anyway (static/compact.js)
@@ -8188,7 +8195,7 @@
         if (ctl && ctl.signal.aborted) {
           const said = noAskMarkers(noMemoryTag(soFar)).trim();
           r = { answer: S.chatStopped ? closeCutBlock(said) : said, cut: true, stopped: !!S.chatStopped };
-        } else if (e.claude || S.chatGeneral || round) throw e;
+        } else if (e.claude || S.chatGeneral || round || pending.web) throw e;
         else {
           console.warn('chat streaming failed, retrying without streaming:', e);
           pending.live = '';
@@ -8241,7 +8248,7 @@
         else { const ta = $('#chat-input'); if (ta && !ta.value) ta.value = question; }
         return;
       }
-      if (e.status === 409 && S.chatGeneral) {  // your own writing + web search: confirm once (Settings keep it)
+      if (e.status === 409 && (S.chatGeneral || pending.web)) {  // your own writing + web search: confirm once (Settings keep it)
         S.chat.splice(S.chat.indexOf(userMsg), 2);
         S.chatBusy = false;
         unqueueChat();
@@ -8496,6 +8503,9 @@
   if (csAttach) csAttach.addEventListener('click', () => chooseAttachments());
   const csWeb = $('#cs-web');
   if (csWeb) csWeb.addEventListener('change', (e) => { S.chatWeb = e.target.checked; renderChatScope(); });
+  // web search is offered in every scope when Settings allow it (read at start, and when the setting is changed)
+  api('GET', '/api/privacy').then((d) => { S.webAllowed = !!(d && d.settings && d.settings.web_search); renderChatScope(); }).catch(() => {});
+  window.addEventListener('rb:privacy-settings', (e) => { S.webAllowed = !!(e.detail && e.detail.web_search); renderChatScope(); });
   $('#cs-related').addEventListener('change', (e) => { S.chatRelated = e.target.checked; });
   // ---------- dictation: the mic by the question ----------
   // In the Mac app: macOS dictation (as Edit › Start Dictation), typed straight into the question; macOS hears it

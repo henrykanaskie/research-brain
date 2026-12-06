@@ -14,7 +14,7 @@
   if (!pill) return;
   const LEVEL = { light: 'Light', balanced: 'Balanced', thorough: 'Thorough' };
   // what each AI log purpose is called; the ones that can run without you pressing anything say "Automatic"
-  const PURPOSE = { chat: 'Chat', general: 'General chat', 'general-web': 'Web answers', critique: 'Critiques', research: 'Research',
+  const PURPOSE = { chat: 'Chat', general: 'General chat', 'general-web': 'Web answers', 'chat-web': 'Chat with web search', critique: 'Critiques', research: 'Research',
     'research tool': 'Research lookups', explain: 'Link explanations', 'review check': 'Review checks', 'card-extraction': 'Idea cards',
     'question summary': 'Question summaries', 'ai summary': 'AI summaries', transcribe: 'Transcriptions', other: 'Other', ask: 'Other',
     polish: 'Figure polish', 'auto polish': 'Automatic figure polish', 'block repair': 'Automatic figure fixes',

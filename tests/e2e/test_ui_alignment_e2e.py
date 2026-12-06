@@ -45,6 +45,11 @@ ROWS = [
     ("chat", "chat header", "#chat .ch-tools"),
     ("chat", "composer bar", "#chat-form .cmp-bar"),
     ("chat-research", "composer bar, Research", "#chat-form .cmp-bar"),
+    # web search allowed in Settings: the globe in a library chat and a paper chat (on), wide and at 320 px
+    ("chat-web", "composer bar, library chat with the globe", "#chat-form .cmp-bar"),
+    ("chat-web-paper", "composer bar, paper chat with the globe", "#chat-form .cmp-bar"),
+    ("chat-web-320", "composer bar, library chat with the globe at 320 px", "#chat-form .cmp-bar"),
+    ("chat-web-paper-320", "composer bar, paper chat with the globe at 320 px", "#chat-form .cmp-bar"),
     ("chat-narrow", "chat header, narrow chat", "#chat .ch-tools"),
     ("chat-narrow", "composer bar, narrow chat", "#chat-form .cmp-bar"),
     ("chat-waiting", "chat header, findings waiting", "#chat .ch-tools"),
@@ -245,6 +250,39 @@ def s_chat_research(browser, server, theme):
     expect(page.locator("#btn-chat-fast")).to_be_visible()
     page.wait_for_timeout(300)  # the bar fits itself again for Research's faster-model button
     return page
+
+
+def _chat_web(browser, server, theme, width=None, paper=False):
+    """Web search allowed (as Settings would answer): the globe shows in the library chat or a paper chat, turned on."""
+    page = _app(browser, server, theme, before=lambda p: p.route(
+        "**/api/privacy", lambda r: r.fulfill(json={"settings": {"web_search": True}})))
+    page.wait_for_function("window.__rb.S.webAllowed === true")
+    _chat(page, width)
+    if paper:
+        page.evaluate("(id) => window.__rb.chatAboutPaper(id)", server["note"])
+        expect(page.locator("#btn-chat-scope")).to_have_attribute("data-mode", "paper")
+    page.evaluate("document.getElementById('btn-chat-web').click()")
+    page.wait_for_function("document.getElementById('btn-chat-web').getAttribute('aria-pressed') === 'true'")
+    page.wait_for_timeout(300)  # the bar fits itself again
+    if not width:
+        expect(page.locator("#btn-chat-web")).to_be_visible()
+    return page
+
+
+def s_chat_web(browser, server, theme):
+    return _chat_web(browser, server, theme)
+
+
+def s_chat_web_paper(browser, server, theme):
+    return _chat_web(browser, server, theme, paper=True)
+
+
+def s_chat_web_320(browser, server, theme):
+    return _chat_web(browser, server, theme, width=320)
+
+
+def s_chat_web_paper_320(browser, server, theme):
+    return _chat_web(browser, server, theme, width=320, paper=True)
 
 
 def s_chat_narrow(browser, server, theme):
@@ -493,6 +531,8 @@ def s_viewer(browser, server, theme):
 
 
 STATES = {"main": s_main, "chat": s_chat, "chat-research": s_chat_research, "chat-narrow": s_chat_narrow,
+          "chat-web": s_chat_web, "chat-web-paper": s_chat_web_paper, "chat-web-320": s_chat_web_320,
+          "chat-web-paper-320": s_chat_web_paper_320,
           "chat-waiting": s_chat_waiting, "phone": s_phone, "answer": s_answer, "note": s_note,
           "settings": s_settings, "settings-backup": s_settings_backup, "settings-project": s_settings_project,
           "settings-project-locked": s_settings_project_locked, "viewer": s_viewer, "slides": s_slides, "slides-narrow": s_slides_narrow, "chart": s_chart,

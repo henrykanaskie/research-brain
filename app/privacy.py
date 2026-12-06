@@ -77,7 +77,7 @@ LOG_MAX_BYTES = int(os.environ.get("RB_AI_LOG_MAX_BYTES", str(5 * 1024 * 1024)))
 DEFAULT_PRIVATE = ("fragment", "note", "question")
 OLD_DEFAULT_PRIVATE = ["note", "question"]  # before "defaults": 2: attached notes and highlights were shareable
 DEFAULTS_VERSION = 2
-# web_search: the agent may search the web, in General chats only (never with library content); off by default
+# web_search: the agent may search the web when you turn on the globe by a question (any chat); off by default
 # web_with_attachments: you confirmed once that attached library items may share a session with web search
 DEFAULTS = {"private_by_default": list(DEFAULT_PRIVATE), "private_ok_for_local_ai": False, "web_search": False,
             "web_with_attachments": False}
