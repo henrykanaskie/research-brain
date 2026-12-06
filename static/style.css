@@ -1504,11 +1504,14 @@ html.win-inactive .win-caption button:not(:hover) { opacity: .45; }
    wash and the word Error, so none of these reads as one): the leading mark of the title, the send button once
    there is a question to send, the tick of the chosen answer mode and the icon of the chosen scope, and the
    underline of a source pointed at. tests/e2e/test_popups_fit_e2e.py checks their contrast in both themes. */
-.chat-v2 .chat-head::before { content: ""; flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--red); margin-right: -1px; }
+.chat-v2 .chat-head::before { content: ""; flex: none; width: 9px; height: 9px; border-radius: 50%; background: var(--red); margin-right: -1px; }
 .chat-v2 .composer:has(textarea:not(:placeholder-shown)) .cmp-send:not(.busy, .stop, :disabled, .is-disabled) { background: var(--red); border-color: var(--red); color: var(--sheet); }
 html #chat.chat-v2 .cmp-mode-menu .rs-seg button[aria-pressed="true"]::before { border-color: var(--red); }
 html #chat.chat-v2 .cmp-scope-menu .chat-modes button.on .cmp-scope-item-ic { color: var(--red); }
 .chat-v2 .src:hover .t { text-decoration-color: var(--red); }
+/* and three that show at rest: what you wrote sits on a red wash with a red edge, and the box you write in has a red edge while you are in it */
+.chat-v2 .msg.user:not(.queued) .msg-body { background: color-mix(in srgb, var(--red) 10%, var(--sheet)); box-shadow: inset -2px 0 0 var(--red); }
+.chat-v2 .composer.focus { border-color: color-mix(in srgb, var(--red) 60%, var(--rule)); box-shadow: 0 0 0 3px var(--red-wash); }
 .chat-v2 .voice-bar { padding: 2px 0 10px; }
 /* narrow chat (static/app.js sets .chat-narrow under 560 px; a container query restyled the whole chat on every width change) */
 .chat-v2.chat-narrow .chat-head { flex-wrap: nowrap; padding-right: 8px; }

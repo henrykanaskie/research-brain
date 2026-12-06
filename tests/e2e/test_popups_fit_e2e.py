@@ -235,6 +235,7 @@ COLORS = """(sel) => {
   { const b = q('#chat .cmp-mode-menu .rs-seg button[aria-pressed="true"]'); if (b && b.offsetParent) { const c = parse(getComputedStyle(b, '::before').borderLeftColor); out.mode = { red: same(c, red), ratio: ratio(c, ground(b)) }; } }
   { const i = q('#chat .cmp-scope-menu .chat-modes button.on .cmp-scope-item-ic'); if (i && i.offsetParent) { const c = parse(getComputedStyle(i).color); out.scope = { red: same(c, red), ratio: ratio(c, ground(i)) }; } }
   { const t = q('#chat-log .src:hover .t'); if (t) { const c = parse(getComputedStyle(t).textDecorationColor); out.source = { red: same(c, red), ratio: ratio(c, ground(t)) }; } }
+  { const u = q('#chat-log .msg.user .msg-body'); if (u) { const cs = getComputedStyle(u), bg = ground(u), plain = ground(q('#chat-log')); out.mine = { tinted: bg[0] - bg[2] > plain[0] - plain[2] + 8, text: ratio(parse(cs.color), bg) }; } }
   const e = q('#chat-log .msg.error .msg-body'); if (e) out.error = getComputedStyle(e).backgroundColor;
   return out; }"""
 
@@ -251,6 +252,7 @@ def test_the_chats_red_accents_are_few_and_readable(browser, server, theme):
     c = page.evaluate(COLORS)
     assert c["title"]["red"] and c["title"]["ratio"] >= 3, c
     assert not c["send"]["red"], "the send button is red with nothing to send"
+    assert c["mine"]["tinted"] and c["mine"]["text"] >= 7, c  # seen at rest: what you wrote sits on a red wash
     page.locator("#chat-input").fill("And for a magnetised plasma?")
     page.locator("#chat-log .src").first.hover()
     for _ in range(30):  # the button's colour eases in (and waits for the AI's status, like every needs-claude button)
