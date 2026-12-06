@@ -5,7 +5,8 @@
  * brain sat idle can be told apart from other use of the plan at a glance). The buffer (ask before the last N% of a
  * window, 0 to 50, 0 off) is set right under the sentence that states it (PUT /api/plan-usage/settings). The numbers are estimates in tokens (characters ÷ 4) from the AI logs, which hold sizes only,
  * never content (GET /api/ai-usage, app/budget.py usage()). The level itself is chosen in Library settings ›
- * AI and privacy › AI usage. Refreshed when it opens and after each chat answer (rb:ai-done, static/app.js).
+ * AI and privacy › AI usage. Refreshed when it opens, after each chat answer (rb:ai-done, static/app.js), every
+ * 2 minutes while it's open and when the window comes back to the front; a new day is never shown as the last one.
  */
 (() => {
   'use strict';
@@ -46,14 +47,19 @@
   const ICON = btn.innerHTML;
   const pop = el('div', { id: 'usage-pop', class: 'usage-pop', role: 'dialog', 'aria-label': 'AI usage', hidden: true, tabindex: '-1' });
   document.body.appendChild(pop);
-  let data = null, err = '', loading = null;
+  let data = null, err = '', loading = null, dataDay = '';
+  // the day on this computer: "today" and the last bar of the chart are this day's, so a page left open across
+  // midnight (or a Mac asleep through it) reads again instead of showing yesterday as today
+  const dayNow = () => new Date().toDateString();
+  // a request that never answers (the Mac slept with it in flight) must not hold the next ones back forever
+  const fresh = () => (window.AbortSignal && AbortSignal.timeout ? { signal: AbortSignal.timeout(30000) } : {});
 
   // ---------- your plan (app/planlimits.py, GET /api/plan-usage): what's left of the session and the week
   let plan = null, planLoading = null;
   const typingBuffer = () => document.activeElement && document.activeElement.id === 'up-buffer';
   function loadPlan() {
     if (planLoading) return planLoading;
-    planLoading = fetch('/api/plan-usage', { headers: { Accept: 'application/json' } })
+    planLoading = fetch('/api/plan-usage', { headers: { Accept: 'application/json' }, cache: 'no-store', ...fresh() })
       .then((r) => (r.ok ? r.json() : null)).then((d) => { if (d) plan = d; }).catch(() => {})
       .finally(() => { planLoading = null; ring(); if (!pop.hidden && !typingBuffer()) paint(); });
     return planLoading;
@@ -204,9 +210,10 @@
 
   async function load() {
     if (loading) return loading;
-    loading = fetch('/api/ai-usage?days=7', { headers: { Accept: 'application/json' } })
+    const day = dayNow();
+    loading = fetch('/api/ai-usage?days=7', { headers: { Accept: 'application/json' }, cache: 'no-store', ...fresh() })
       .then(async (r) => { if (!r.ok) throw new Error((await r.json().catch(() => ({}))).detail || `HTTP ${r.status}`); return r.json(); })
-      .then((d) => { data = d; err = ''; }).catch((e) => { err = e.message || 'Couldn’t load'; })
+      .then((d) => { data = d; err = ''; dataDay = day; }).catch((e) => { err = e.message || 'Couldn’t load'; if (dataDay !== dayNow()) data = null; })
       .finally(() => { loading = null; if (!pop.hidden && !typingBuffer()) paint(); });
     return loading;
   }
@@ -274,6 +281,7 @@
     pop.style.left = `${Math.round(Math.max(16, Math.min(window.innerWidth - w - 16, r.right - w)))}px`;
   }
   function open() {
+    if (data && dataDay !== dayNow()) data = null;  // yesterday's numbers are never shown as today's
     paint(); place();
     pop.hidden = false;
     btn.setAttribute('aria-expanded', 'true');
@@ -293,9 +301,17 @@
   window.addEventListener('rb:ai-done', () => { if (!pop.hidden) load(); else data = null; loadPlan(); });
   window.addEventListener('rb:plan-usage', () => loadPlan());
   // the readings come with each request: look again now and then, and when the window comes back to the front
+  // (or wakes from sleep); an open popover reads its numbers again too, and a new day is never shown as the old one
+  function refresh() {
+    loadPlan();
+    if (!pop.hidden) load();
+    else if (data && dataDay !== dayNow()) data = null;
+  }
   loadPlan();
-  setInterval(() => { if (!document.hidden) loadPlan(); }, 120000);
-  document.addEventListener('visibilitychange', () => { if (!document.hidden) loadPlan(); });
+  setInterval(() => { if (!document.hidden) refresh(); }, 120000);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) refresh(); });
+  window.addEventListener('focus', refresh);
+  window.addEventListener('pageshow', (e) => { if (e.persisted) refresh(); });
 
   const C = window.RB && window.RB.commands;
   if (C && C.layer) C.layer({ id: 'usage-pop', order: 90, isOpen: () => !pop.hidden, close: () => close(true) });

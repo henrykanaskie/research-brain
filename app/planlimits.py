@@ -512,7 +512,10 @@ def status(provider: str) -> dict:
                            "same plan elsewhere, so the real figure can be higher.")
     spend = [x for x in st.get("spend", []) if x.get("provider") == provider]
     if spend or _plan(provider).get("spend"):
-        day0 = now - 86400
+        import datetime as dt
+        # today is the calendar day on this computer, from its midnight (not the last 24 hours, which on a Friday
+        # morning still held Thursday's spend)
+        day0 = dt.datetime.fromtimestamp(now).astimezone().replace(hour=0, minute=0, second=0, microsecond=0).timestamp()
         week0 = now - 7 * 86400
         today = sum(x["usd"] for x in spend if x["at"] >= day0)
         week = sum(x["usd"] for x in spend if x["at"] >= week0)

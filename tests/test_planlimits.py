@@ -90,6 +90,22 @@ def test_an_api_key_shows_spend_and_local_models_have_no_limit(pl):
     pl.gate("ollama")  # never held back
 
 
+def test_spend_today_starts_at_local_midnight_not_24_hours_ago(pl, monkeypatch):
+    """A server left running from Thursday into Friday: "today" is Friday from its midnight on this computer (it
+    was the last 24 hours, so on Friday morning the title still said Thursday's spend)."""
+    import datetime as dt
+    import types
+    clock = [dt.datetime(2026, 12, 3, 22, 30).timestamp()]  # Thursday 10:30 pm, local time
+    monkeypatch.setattr(pl, "time", types.SimpleNamespace(time=lambda: clock[0]))
+    pl.observe(result_event(500, sid="thu", cost=0.25), "claude")
+    assert pl.status("claude")["spend"] == {"today": 0.25, "week": 0.25, "estimate": False}
+    clock[0] = dt.datetime(2026, 12, 4, 0, 5).timestamp()  # Friday 12:05 am: the same process, a new day
+    assert pl.status("claude")["spend"] == {"today": 0.0, "week": 0.25, "estimate": False}
+    pl.observe(result_event(500, sid="fri", cost=0.5), "claude")
+    clock[0] = dt.datetime(2026, 12, 4, 9, 0).timestamp()
+    assert pl.status("claude")["spend"] == {"today": 0.5, "week": 0.75, "estimate": False}
+
+
 def test_codex_rate_limits_are_read_when_present(pl):
     pl.observe({"type": "token_count", "info": {"total_token_usage": {"input_tokens": 10}},
                 "rate_limits": {"primary": {"used_percent": 45.0, "window_minutes": 300, "resets_in_seconds": 3600},
