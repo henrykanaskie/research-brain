@@ -1512,10 +1512,11 @@ html #chat.chat-v2 .cmp-scope-menu .chat-modes button.on .cmp-scope-item-ic { co
 /* and three that show at rest: what you wrote sits on a red wash with a red edge, and the box you write in has a red edge while you are in it */
 .chat-v2 .msg.user:not(.queued) .msg-body { background: color-mix(in srgb, var(--red) 10%, var(--sheet)); box-shadow: inset -2px 0 0 var(--red); }
 .chat-v2 .composer.focus { border-color: color-mix(in srgb, var(--red) 60%, var(--rule)); box-shadow: 0 0 0 3px var(--red-wash); }
-/* the row of tools under the question: Make's mark is red, a tool pointed at or open turns red, and a choice that
+/* the row of tools under the question: every icon is red, a tool pointed at or open turns red, and a choice that
    is on (a format to make, an answer mode other than Quick) is red on a red wash where it was ochre */
-html #chat.chat-v2 .cmp-bar .mk-btn svg { color: var(--red); }
+html #chat.chat-v2 .cmp-bar :is(.ch-icon, .mk-btn, .chat-mic, .chat-voice, .cmp-sym, .cmp-plus-btn, .cmp-clip) svg:not(.cmp-chev) { color: var(--red); }  /* every tool's icon is red; its word stays ink */
 html #chat.chat-v2 .cmp-bar :is(.ch-icon, .mk-btn, .chat-mic, .chat-voice, .cmp-sym, .cmp-plus-btn, .cmp-clip):is(:hover, [aria-expanded="true"]) { color: var(--red); }
+html #chat.chat-v2 .ch-tools .ch-icon:not(#btn-chat-close) > svg { color: var(--red); }  /* and the icons beside the chat's title, all but Close */
 html #chat.chat-v2 .cmp-bar .mk-btn.on { background: var(--red-wash); }
 html #chat.chat-v2 .cmp-bar .cmp-mode.alt { color: var(--red); }
 html .mk-item[aria-checked="true"] { background: var(--red-wash); }
