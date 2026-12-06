@@ -303,6 +303,8 @@ def api_extract(pid: str):
     except agents.AgentError as e:
         raise HTTPException(503, f"{e} You can still add cards by hand.")
     det = agents.detection(backend)
+    if not det.available:  # a local server that is loading a model can miss one check: look once more, now
+        det = agents.detection(backend, fresh=True)
     if not det.available:
         raise HTTPException(503, f"{backend.name} isn't available, so ideas can't be suggested now. "
                                  f"{det.note or ''} You can still add cards by hand.".replace("  ", " "))

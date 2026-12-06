@@ -325,6 +325,15 @@ def detection(b: Backend, fresh: bool = False) -> Detection:
     return det
 
 
+def take_notice() -> str:
+    """What the active agent left out of its last request to fit a small model's window, once ("" for none)."""
+    try:
+        fn = getattr(active(), "take_notice", None)
+        return fn() if fn else ""
+    except Exception:  # noqa: BLE001 (a note is never worth a failed answer)
+        return ""
+
+
 def forget_detection() -> None:
     _det_cache.clear()
 

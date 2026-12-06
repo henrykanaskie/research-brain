@@ -89,12 +89,33 @@ def get_json(url: str, timeout: float = 3.0):
         raise AgentError("The local model server sent something that isn't JSON.")
 
 
-def post_lines(url: str, body: dict, timeout: float) -> Iterator[str]:
-    """POST JSON and yield the response's lines (decoded, stripped) until it ends or `timeout` passes."""
+def post_json(url: str, body: dict, timeout: float = 5.0):
+    """POST JSON, the JSON answer (a short call, e.g. Ollama's /api/show)."""
+    with _request(url, body, timeout) as r:
+        raw = r.read(4 << 20)
+    try:
+        return json.loads(raw.decode("utf-8", "replace"))
+    except ValueError:
+        raise AgentError("The local model server sent something that isn't JSON.")
+
+
+def post_lines(url: str, body: dict, timeout: float, first_wait: float | None = None) -> Iterator[str]:
+    """POST JSON and yield the response's lines (decoded, stripped) until it ends or `timeout` passes.
+    With `first_wait`, the server may take that long before its first line (a model that is loading, or reading
+    a long prompt, sends nothing, not even the response's headers), and `timeout` counts from that first line."""
     deadline = time.monotonic() + timeout
-    resp = _request(url, body, timeout=min(timeout, 60.0))
+    try:
+        resp = _request(url, body, timeout=max(first_wait, 60.0) if first_wait else min(timeout, 60.0))
+    except AgentError as e:
+        if first_wait and "timed out" in str(e):
+            raise AgentError(f"The local model sent nothing for {int(first_wait)}s (loading the model or reading the "
+                             "prompt took too long) and was stopped. A smaller model, or a shorter question, is faster.")
+        raise
+    first = bool(first_wait)
     try:
         while True:
+            if first:
+                deadline = time.monotonic() + timeout
             if time.monotonic() > deadline:
                 raise AgentError(f"The local model took longer than {int(timeout)}s and was stopped.")
             try:
@@ -103,6 +124,12 @@ def post_lines(url: str, body: dict, timeout: float) -> Iterator[str]:
                 raise AgentError(f"The local model server stopped responding ({e}).")
             if not line:
                 return
+            if first:
+                first = False
+                try:  # from here on pieces come steadily: a server that goes quiet is given up on sooner
+                    resp.fp.raw._sock.settimeout(min(timeout, 120.0))
+                except Exception:
+                    pass
             text = line.decode("utf-8", "replace").strip()
             if text:
                 yield text

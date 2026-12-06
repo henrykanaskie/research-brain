@@ -10,6 +10,7 @@ import json
 import os
 import sys
 import threading
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from types import SimpleNamespace
@@ -706,3 +707,162 @@ def test_paper_chat_and_critique_respect_the_level(server):
         assert c.put("/api/ai-usage", json={"level": "max"}).status_code == 400
     finally:
         agents.unregister("fake")
+
+
+# ---------------------------------------------------------------- a small local model's context window
+class _FakeOllama(_Fake):
+    """Ollama with /api/show, a slow first byte on request, and a prompt count in the last line."""
+    show = {"model_info": {"llama.context_length": 131072}, "parameters": 'stop "<|eot_id|>"'}
+    count = None      # prompt_eval_count to report (None: none)
+    tags_delay = 0.0
+    first_delay = 0.0
+
+    def do_GET(self):
+        if self.path == "/api/tags" and type(self).tags_delay:
+            time.sleep(type(self).tags_delay)
+        return super().do_GET()
+
+    def do_POST(self):
+        cls = type(self)
+        body = json.loads(self.rfile.read(int(self.headers.get("Content-Length") or 0)))
+        cls.seen.append((self.path, body, dict(self.headers)))
+        if self.path == "/api/show":
+            return self._send(200, cls.show)
+        if cls.first_delay:
+            time.sleep(cls.first_delay)
+        done = {"message": {"role": "assistant", "content": ""}, "done": True}
+        if cls.count is not None:
+            done["prompt_eval_count"] = cls.count
+        lines = [{"message": {"role": "assistant", "content": "ok"}, "done": False}, done]
+        self._send(200, ("\n".join(json.dumps(x) for x in lines) + "\n").encode(), "application/x-ndjson")
+
+
+@pytest.fixture()
+def fake_ollama(data_dir, monkeypatch):
+    from app import agents
+    from app.agents import ollama
+    _FakeOllama.seen = []
+    _FakeOllama.show = {"model_info": {"llama.context_length": 131072}, "parameters": 'stop "<|eot_id|>"'}
+    _FakeOllama.count, _FakeOllama.tags_delay, _FakeOllama.first_delay = None, 0.0, 0.0
+    httpd = ThreadingHTTPServer(("127.0.0.1", 0), _FakeOllama)
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    b = agents.get("ollama")
+    monkeypatch.setattr(ollama.OllamaBackend, "_limits", {})
+    monkeypatch.setattr(ollama.OllamaBackend, "_given", {})
+    monkeypatch.setattr(ollama.OllamaBackend, "_notice", (0.0, ""))
+    agents.set_active("ollama", url=f"http://127.0.0.1:{httpd.server_address[1]}", model="llama3.1:8b")
+    yield b
+    httpd.shutdown()
+
+
+def _passages(n, size=3000):
+    return "\n\n".join(f"[[p{i}]] Paper {i}, p. {i}\n" + (f"word{i} " * (size // 6)) for i in range(n))
+
+
+def test_ollama_sizes_the_window_to_the_request_and_never_past_the_model_or_the_ceiling(fake_ollama, monkeypatch):
+    """Every request carries options.num_ctx: small for a small prompt, larger for a long one, never above the
+    memory ceiling or the model's own limit, never shrinking again (a new size reloads the model), and never a
+    tools field. A window set in the model's Modelfile may go past the ceiling."""
+    b = fake_ollama
+    assert b.ask("hello?", system="be brief") == "ok"
+    body = _FakeOllama.seen[-1][1]
+    assert body["options"] == {"num_ctx": 4096} and body["keep_alive"] and "tools" not in body
+    assert [p for p, _, _ in _FakeOllama.seen].count("/api/show") == 1
+    b.ask("x " * 9000)  # about 5000 tokens by the estimate, plus the answer's room
+    assert _FakeOllama.seen[-1][1]["options"]["num_ctx"] == 16384 or _FakeOllama.seen[-1][1]["options"]["num_ctx"] == 8192
+    grown = _FakeOllama.seen[-1][1]["options"]["num_ctx"]
+    b.ask("short again")
+    assert _FakeOllama.seen[-1][1]["options"]["num_ctx"] == grown
+    assert [p for p, _, _ in _FakeOllama.seen].count("/api/show") == 1  # asked once per model
+    b.ask("y " * 60000)
+    assert _FakeOllama.seen[-1][1]["options"]["num_ctx"] == 16384  # the ceiling
+    monkeypatch.setenv("RB_OLLAMA_CTX_MAX", "32768")
+    b.ask("y " * 60000)
+    assert _FakeOllama.seen[-1][1]["options"]["num_ctx"] == 32768
+    from app.agents import ollama
+    monkeypatch.setattr(ollama.OllamaBackend, "_limits", {})
+    monkeypatch.setattr(ollama.OllamaBackend, "_given", {})
+    _FakeOllama.show = {"model_info": {"gemma.context_length": 8192}, "parameters": ""}
+    b.ask("y " * 60000)
+    assert _FakeOllama.seen[-1][1]["options"]["num_ctx"] == 8192  # the model's own limit
+    assert b.context_info()["model_limit"] == 8192 and b.context_info()["window"] == 8192
+
+
+def test_ollama_fits_a_long_prompt_to_the_window_and_says_what_was_left_out(fake_ollama):
+    """A prompt longer than the largest window allowed loses its lowest ranked passages first, keeps the question
+    and the brief at the end whole, fits the window by the estimate, and the user is told how many passages fit,
+    once. A prompt that fits is sent untouched and says nothing."""
+    from app import agents
+    from app.agents import fit
+    b = fake_ollama
+    tail = "\n\n---\nTASK: Answer the QUESTION-MARKER. OUTPUT BRIEF: reply in JSON, BRIEF-MARKER."
+    prompt = "RELEVANT PASSAGES (most relevant first; each heading is how to cite it):\n\n" + _passages(30) + tail
+    assert b.ask(prompt, system="SYSTEM-MARKER") == "ok"
+    body = _FakeOllama.seen[-1][1]
+    sent = body["messages"][-1]["content"]
+    assert body["messages"][0]["content"] == "SYSTEM-MARKER" and sent.endswith(tail)
+    assert "[[p0]]" in sent and "[[p1]]" in sent and "[[p29]]" not in sent
+    kept = sent.count("[[p")
+    assert 2 < kept < 30 and all(f"[[p{i}]]" in sent for i in range(kept))  # the best ranked ones, in order
+    assert fit.tokens(sent) + fit.tokens("SYSTEM-MARKER") + 3000 <= body["options"]["num_ctx"] == 16384
+    note = agents.take_notice()
+    assert f"{kept} of 30 library passages fit this model's window (16k tokens)" in note
+    assert agents.take_notice() == ""  # said once
+    b.ask("RELEVANT PASSAGES:\n\n" + _passages(3) + tail)
+    assert _FakeOllama.seen[-1][1]["messages"][-1]["content"].count("[[p") == 3 and agents.take_notice() == ""
+
+
+def test_fit_drops_old_turns_passages_then_old_exchanges_and_never_the_question():
+    from app.agents import fit
+    turn = lambda q, n: f"=== STUDENT ===\nPASSAGES:\n\n{_passages(n, 1200)}\n\nQUESTION: {q}\n\n=== YOU ===\n"  # noqa: E731
+    prompt = "HEAD\n\n" + turn("first", 4) + "An answer one. " * 40 + "\n\n" + turn("second", 4) + "An answer two. " * 40 + "\n\n" + turn("the last question", 4)
+    out, info = fit.fit(prompt, len(prompt) - 3000)  # a little too long: only earlier turns' passages go
+    assert out.count("[[p") == info["kept"] < 12 and out.split("=== STUDENT ===")[-1].count("[[p") == 4
+    assert "QUESTION: first" in out and info["turns_dropped"] == 0 and not info["cut"]
+    out, info = fit.fit(prompt, 3200)  # far too long: old exchanges go whole, the last turn keeps its best passages
+    assert len(out) <= 3200 and "QUESTION: the last question" in out and out.endswith("=== YOU ===\n")
+    assert "QUESTION: first" not in out and info["turns_dropped"] >= 1 and "[[p0]]" in out and "[[p3]]" not in out
+    out, info = fit.fit("x" * 50000 + "\n\nTASK: the question", 2000)  # nothing to drop: cut, the end kept
+    assert len(out) <= 2000 and out.endswith("TASK: the question") and info["cut"]
+    assert "cut to fit" in fit.notice(info, 4096) and fit.fit("short", 100) == ("short", {})
+
+
+def test_ollama_says_when_the_server_cut_the_prompt_anyway(fake_ollama):
+    """prompt_eval_count at the window's size for a prompt that is longer than the window: the answer came from a
+    cut prompt, and the user is told instead of getting a confused answer with no explanation."""
+    from app import agents
+    from app.agents import fit
+    b = fake_ollama
+    _FakeOllama.count = 16384
+    old = fit.CHARS_PER_TOKEN
+    fit.CHARS_PER_TOKEN = 12  # an estimate far too low (dense text): the prompt goes out longer than the window
+    try:
+        b.ask("z" * 120000)
+    finally:
+        fit.CHARS_PER_TOKEN = old
+    assert "Ollama cut the beginning" in agents.take_notice()
+    _FakeOllama.count = 900
+    b.ask("a normal question")
+    assert agents.take_notice() == ""
+
+
+def test_ollama_that_is_slow_is_busy_not_missing_and_a_slow_first_piece_is_waited_for(fake_ollama, monkeypatch):
+    """A model list that doesn't come in time, from a server whose /api/version answers, is a busy server: still
+    available. A first piece that takes longer than the answer's time limit is waited for (the limit counts from
+    the first piece); a server that sends nothing at all within the first wait is stopped with a plain message."""
+    from app import agents
+    from app.agents import localhttp, ollama
+    b = fake_ollama
+    real = localhttp.get_json
+    monkeypatch.setattr(ollama, "get_json", lambda url, timeout=3.0: real(url, timeout=0.3 if url.endswith("/api/tags") else timeout))
+    _FakeOllama.tags_delay = 1.0
+    det = b.detect()
+    assert det.available and "busy" in det.note
+    _FakeOllama.tags_delay = 0.0
+    assert b.detect().available and "llama3.1:8b" in b.detect().note
+    _FakeOllama.first_delay = 1.5
+    assert "".join(b.ask_stream("q", timeout=1)) == "ok"  # the 1 s limit starts at the first piece
+    monkeypatch.setattr(ollama, "FIRST_WAIT", 0.5)
+    monkeypatch.setattr(localhttp, "_request", lambda url, body, timeout, _r=localhttp._request: _r(url, body, min(timeout, 0.5)))
+    with pytest.raises(agents.AgentError, match="sent nothing"):
+        list(b.ask_stream("q", timeout=1))

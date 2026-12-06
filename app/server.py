@@ -3795,6 +3795,9 @@ def _chat_out(text: str, extra: dict) -> dict:
             clean = slides_mod.annotate_answer(clean, question)
         except Exception as e:
             print(f"[research_brain] slides from the question: {e!r}")
+    fitted = agents.take_notice()  # a small local model's window: what was left out of the prompt to fit it
+    if fitted:
+        clean = f"{clean}\n\n*{fitted}*"
     return {"answer": clean, **extra, **({"remembered": saved} if saved else {}),
             **citecheck.for_answer(clean, extra.get("passages"), lambda: index()["by_id"], _fulltext)}  # pages and quotes
 
