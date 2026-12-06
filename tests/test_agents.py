@@ -717,9 +717,13 @@ class _FakeOllama(_Fake):
     tags_delay = 0.0
     first_delay = 0.0
 
+    loaded: list = []  # /api/ps: the models in memory
+
     def do_GET(self):
         if self.path == "/api/tags" and type(self).tags_delay:
             time.sleep(type(self).tags_delay)
+        if self.path == "/api/ps":
+            return self._send(200, {"models": [{"name": m} for m in type(self).loaded]})
         return super().do_GET()
 
     def do_POST(self):
@@ -744,6 +748,7 @@ def fake_ollama(data_dir, monkeypatch):
     _FakeOllama.seen = []
     _FakeOllama.show = {"model_info": {"llama.context_length": 131072}, "parameters": 'stop "<|eot_id|>"'}
     _FakeOllama.count, _FakeOllama.tags_delay, _FakeOllama.first_delay = None, 0.0, 0.0
+    _FakeOllama.loaded = []
     httpd = ThreadingHTTPServer(("127.0.0.1", 0), _FakeOllama)
     threading.Thread(target=httpd.serve_forever, daemon=True).start()
     b = agents.get("ollama")
@@ -866,3 +871,34 @@ def test_ollama_that_is_slow_is_busy_not_missing_and_a_slow_first_piece_is_waite
     monkeypatch.setattr(localhttp, "_request", lambda url, body, timeout, _r=localhttp._request: _r(url, body, min(timeout, 0.5)))
     with pytest.raises(agents.AgentError, match="sent nothing"):
         list(b.ask_stream("q", timeout=1))
+
+
+def test_a_local_model_says_it_is_loading_then_reading_before_its_first_words(server, fake_ollama, monkeypatch):
+    """Before the first piece, the adapter says what the wait is: "loading" while Ollama doesn't list the model as
+    in memory (/api/ps), "reading" with the number of library passages once it does, nothing once the answer has
+    begun. The streamed chat sends it as a `status` event before the first delta, each text once."""
+    from app import agents
+    b = fake_ollama
+    assert agents.waiting() == {}
+    _FakeOllama.first_delay = 1.2
+    seen = []
+    t = threading.Thread(target=lambda: seen.append("".join(b.ask_stream("Q\n\n" + _passages(3, 300) + "\n\n=== QUESTION ===\nwhy?"))))
+    t.start()
+    time.sleep(0.4)
+    w = agents.waiting()
+    assert w["state"] == "loading" and w["passages"] == 3 and w["model"] == "llama3.1:8b"
+    _FakeOllama.loaded = ["llama3.1:8b"]
+    assert agents.waiting()["state"] == "reading"
+    t.join(10)
+    assert seen == ["ok"] and agents.waiting() == {}
+    # the streamed chat: a status event before the first words (the page shows it with the seconds)
+    srv, c = server
+    _FakeOllama.loaded, _FakeOllama.first_delay = [], 4.5
+    c.post("/api/notes", json={"type": "note", "private": False, "title": "Plasma notes", "body": "Debye length shields charges."})
+    r = c.post("/api/chat/stream", json={"question": "What shields charges?", "history": []})
+    evs = _sse_events(r.text)
+    names = [e for e, _ in evs]
+    assert "status" in names and names.index("status") < names.index("delta"), names
+    texts = [d["text"] for e, d in evs if e == "status"]
+    assert texts[0] == "Loading the model (llama3.1:8b)…" and len(texts) == len(set(texts))
+    assert [d for e, d in evs if e == "done"][0]["answer"] == "ok"

@@ -163,7 +163,44 @@ def promote_blocks(text: str, intent: str | None = None) -> str:
     # exponential to reject)
     text = re.sub(r"^([ \t]*)[*_]+[ \t]*(```)", r"\1\2", text or "", flags=re.M)
     text = re.sub(r"^([ \t]*```)[ \t]*[*_]+[ \t]*$", r"\1", text, flags=re.M)
-    return drop_invented_styles(_FENCE.sub(fix, text))
+    return drop_invented_styles(fence_bare_json(_FENCE.sub(fix, text)))
+
+
+_BARE = re.compile(r"^[ \t]*\{", re.M)
+
+
+def fence_bare_json(text: str) -> str:
+    """A chart spec, diagram, deck or page spec written with no fence at all (small models answer with the JSON
+    alone, or after a line of prose) gets the fence the app draws. Only a complete JSON object that starts a line
+    outside every fence and has one of those shapes; anything else is left as it was."""
+    if "{" not in text:
+        return text
+    import json
+    fenced = [(m.start(), m.end()) for m in _FENCE.finditer(text)]
+    if text.count("```") % 2 and fenced:  # an unclosed fence after the last pair: leave what follows alone
+        fenced.append((text.rfind("```"), len(text)))
+    elif text.count("```") % 2:
+        return text
+    out, pos, tries = [], 0, 0
+    for m in _BARE.finditer(text):
+        at = m.end() - 1
+        if at < pos or any(a <= at < b for a, b in fenced):
+            continue
+        tries += 1
+        if tries > 6:
+            break
+        try:
+            obj, end = json.JSONDecoder().raw_decode(text, at)
+        except ValueError:
+            continue
+        body = text[at:end]
+        kind = _kind_of_json(body) if isinstance(obj, dict) else None
+        if not kind or text[end:].split("\n", 1)[0].strip(" \t,;."):
+            continue
+        out.append(text[pos:m.start()].rstrip(" \t") + ("" if not text[pos:m.start()].strip() or text[pos:m.start()].endswith("\n\n") else "\n")
+                   + "```" + kind + "\n" + body + "\n```")
+        pos = end
+    return "".join(out) + text[pos:] if out else text
 
 
 # Mermaid blocks that are charts, not diagrams (the app draws an xychart or a timeline as a chart)

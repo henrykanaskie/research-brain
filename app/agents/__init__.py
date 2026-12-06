@@ -334,6 +334,16 @@ def take_notice() -> str:
         return ""
 
 
+def waiting() -> dict:
+    """A local model that has sent no words yet: {"state": "loading" or "reading", "passages": n, "seconds": s};
+    {} for every other agent and once the answer has begun."""
+    try:
+        fn = getattr(active(), "waiting", None)
+        return fn() if fn else {}
+    except Exception:  # noqa: BLE001
+        return {}
+
+
 def forget_detection() -> None:
     _det_cache.clear()
 
@@ -363,6 +373,11 @@ def describe(b: Backend, fresh: bool = False) -> dict:
                 out["url"] = b.base_url()
             except Exception:
                 out["url"] = ""
+        if det.available and hasattr(b, "context_info"):  # Settings: the window this model gets, and its own limit
+            try:
+                out["context"] = b.context_info()
+            except Exception:
+                out["context"] = {}
     return out
 
 

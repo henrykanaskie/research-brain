@@ -5127,19 +5127,38 @@ async def api_events(request: Request):
                              headers=SSE_HEADERS)
 
 
+def _waiting_status() -> str:
+    """What a model on this computer is doing before its first words: "Loading the model" (it is not in memory
+    yet, which can take a minute) or "Reading 14 passages" (a long prompt is read slowly). "" when not waiting."""
+    w = agents.waiting()
+    if not w:
+        return ""
+    if w.get("state") == "loading":
+        return f"Loading the model ({w.get('model') or 'local'})…"
+    n = int(w.get("passages") or 0)
+    return f"Reading {n} passage{'s' if n != 1 else ''}…" if n else "Reading your question…"
+
+
 def _claude_sse(instruction: str, context: str, finish, purpose: str = "ask", sources=None, typed: int = 0):
     """Sync generator of SSE text: deltas from the active agent's stream, then finish(full_text) as `done`.
     Starlette runs it in a worker thread, so the blocking CLI read doesn't stall the event loop; if the
     client disconnects, the generator is closed and the agent's process is killed."""
     parts: list[str] = []
     try:
-        for piece in agents.stream_parts(instruction, context, SYSTEM, heartbeat=STREAM_HEARTBEAT, purpose=purpose,
-                                         sources=sources, typed=typed):
+        local = getattr(_ai_agent(), "kind", "") == "local-server"  # says what it is waiting for (_waiting_status)
+        said = ""
+        for piece in agents.stream_parts(instruction, context, SYSTEM, heartbeat=3.0 if local else STREAM_HEARTBEAT,
+                                         purpose=purpose, sources=sources, typed=typed):
             if piece:
                 parts.append(piece)
                 yield live.sse("delta", {"text": piece})
             else:
-                yield ": keep-alive\n\n"
+                text = _waiting_status() if local and not parts else ""
+                if text and text != said:
+                    said = text
+                    yield live.sse("status", {"text": text})
+                else:
+                    yield ": keep-alive\n\n"
         if cancel_mod.cancelled():  # stopped (app/cancel.py): no `done`, nothing saved from a part of an answer
             return
         text = "".join(parts).strip()

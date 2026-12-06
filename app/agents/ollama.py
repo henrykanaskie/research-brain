@@ -114,6 +114,7 @@ class OllamaBackend(Backend):
     _limits: dict = {}
     _given: dict = {}
     _notice: tuple = (0.0, "")
+    _wait: dict = {}
     _lock = threading.Lock()
 
     reads_images = True  # with a vision model (llava, llama3.2-vision, qwen2.5vl, gemma3, ...)
@@ -189,6 +190,23 @@ class OllamaBackend(Backend):
             cap = min(cap, lim["context_length"])
         return {"model": model, "model_limit": lim["context_length"], "window": cap, "ceiling": self.ceiling()}
 
+    def waiting(self) -> dict:
+        """While a request has sent no words yet: {"state": "loading" (the model is not in memory yet) or "reading"
+        (it is reading the prompt), "passages": library passages in the prompt, "seconds": waited so far}. {} when
+        nothing is waiting. For the page's "Loading the model" line (app/server.py _claude_sse)."""
+        w = dict(self._wait)
+        if not w:
+            return {}
+        state = "reading"
+        try:
+            ps = get_json(self.base_url() + "/api/ps", timeout=2)
+            names = [str(m.get("name") or m.get("model")) for m in (ps.get("models") or []) if isinstance(m, dict)]
+            if w["model"] not in names and w["model"] + ":latest" not in names:
+                state = "loading"
+        except (AgentError, AttributeError):
+            pass  # an old server, or a busy one: it is reading as far as anyone can tell
+        return {"state": state, "passages": w["passages"], "seconds": int(time.monotonic() - w["since"]), "model": w["model"]}
+
     def take_notice(self) -> str:
         """What the last request left out to fit the window, once ("" when nothing, or when it is old)."""
         with self._lock:
@@ -213,8 +231,18 @@ class OllamaBackend(Backend):
             self._note(fit.notice(info, num_ctx))
         body = {"model": model, "messages": msgs, "stream": True, "options": {"num_ctx": num_ctx},
                 "keep_alive": KEEP_ALIVE}
+        mine = {"since": time.monotonic(), "model": model, "passages": len(fit._blocks(msgs[-1]["content"]))}
+        self._wait = mine
+        try:
+            yield from self._read(body, timeout, num_ctx, msgs)
+        finally:
+            if self._wait is mine:
+                self._wait = {}
+
+    def _read(self, body: dict, timeout: float, num_ctx: int, msgs: list[dict]) -> Iterator[str]:
         got = False
         for line in post_lines(self.base_url() + "/api/chat", body, timeout, first_wait=FIRST_WAIT):
+            self._wait = {}  # the first piece is here
             try:
                 ev = json.loads(line)
             except ValueError:

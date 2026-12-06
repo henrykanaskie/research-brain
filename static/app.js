@@ -219,6 +219,7 @@
       if (ev === 'delta' && d.text) { text += d.text; onDelta(text); }
       else if (ev === 'meta') window.dispatchEvent(new CustomEvent('rb:stream-meta', { detail: d }));  // app/chat_session.py
       else if (ev === 'conversation') window.dispatchEvent(new CustomEvent('rb:conversation', { detail: d }));  // app/compaction.py
+      else if (ev === 'status') window.dispatchEvent(new CustomEvent('rb:stream-status', { detail: d }));  // a local model loading or reading
       else if (ev === 'done') done = d;
       else if (ev === 'error') { const e = new Error(d.detail || `${AI()} failed`); e.claude = true; throw e; }
     };
@@ -7753,6 +7754,11 @@
     const m = S.chat[S.chat.length - 1];
     if (m && m.pending && !m.live && e.detail && e.detail.library === false) { m.thinking = true; renderChat(); }
   });
+  // a model on this computer says what it is doing before its first words ("Loading the model…", "Reading 14 passages…")
+  window.addEventListener('rb:stream-status', (e) => {
+    const m = S.chat[S.chat.length - 1];
+    if (m && m.pending && !m.live && e.detail && e.detail.text && m.waiting !== e.detail.text) { m.waiting = String(e.detail.text).slice(0, 120); renderChat(); }
+  });
   // Messages already drawn are kept (chatCache) and reused while they and what they show are unchanged: a
   // finished message is never rebuilt or typeset again. A message still being answered, a novelty check (its
   // report lives in static/novelty.js) and anything chatEpoch says changed (papers On deck) are drawn afresh.
@@ -7840,7 +7846,7 @@
         const reading = (m.notes || []).length ? m.notes[m.notes.length - 1].replace(/^Read /, 'reading ').replace(/^Looked at /, 'looking at ')
           .replace(/^Searched your library for /, 'searching your library for ').replace(/^Looked up published papers on /, 'looking up published papers on ')
           .replace(/^Searched the web for /, 'searching the web for ') : '';
-        kids.push(h('div', { class: 'msg assistant' }, h('div', { class: 'machine' }, working(reading ? `${AI()} is ${reading}` : S.chatGeneral ? (m.web ? `${AI()} is searching the web` : `${AI()} is thinking`) : m.thinking ? `${AI()} is thinking` : (S.chatPaper ? `${AI()} is reading the paper` : S.chatTopics ? `${AI()} is reading the papers in your regions` : `${AI()} is reading your library`) + (m.web ? ' and searching the web' : ''), m.start))));
+        kids.push(h('div', { class: 'msg assistant' }, h('div', { class: 'machine' }, working(m.waiting ? m.waiting : reading ? `${AI()} is ${reading}` : S.chatGeneral ? (m.web ? `${AI()} is searching the web` : `${AI()} is thinking`) : m.thinking ? `${AI()} is thinking` : (S.chatPaper ? `${AI()} is reading the paper` : S.chatTopics ? `${AI()} is reading the papers in your regions` : `${AI()} is reading your library`) + (m.web ? ' and searching the web' : ''), m.start))));
       } else if (m.error) {
         kids.push(h('div', { class: 'msg error' }, h('div', { class: 'msg-role', text: `${AI()} couldn't answer` }), h('div', { class: 'msg-body', text: m.content }),
           h('div', { class: 'actions' }, h('button', { class: 'btn btn-sm needs-claude', type: 'button', text: 'Retry', onclick: () => retryChat(i) }))));

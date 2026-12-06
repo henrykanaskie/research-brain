@@ -102,6 +102,21 @@ def test_blocks_in_the_wrong_fence_are_relabelled_by_their_shape():
     assert "```page" in F.promote_blocks('```json\n{"title": "T", "params": [], "outputs": []}\n```')
 
 
+def test_a_spec_written_with_no_fence_at_all_gets_its_fence():
+    """A small model asked for a chart often answers with the JSON alone, or after a line of prose: it is drawn.
+    JSON that isn't one of the app's blocks, JSON inside a code block, a cut-off object and a `{` in a sentence stay."""
+    from app import formats as F
+    spec = '{"kind": "bar", "title": "Isp", "data": [{"name": "Hall", "value": 900}], "x": "name", "y": "value"}'
+    assert F.promote_blocks(spec) == "```chart\n" + spec + "\n```"
+    out = F.promote_blocks("Here is the chart:\n" + spec + "\nIt shows one bar.")
+    assert "```chart\n" + spec + "\n```\nIt shows one bar." in out and out.startswith("Here is the chart:")
+    deck = '{"title": "T",\n "slides": [{"layout": "title", "title": "A"}]}'
+    assert F.promote_blocks(deck).startswith("```slides\n")
+    for same in ('{"plain": 1}', "```python\nx = 1\n" + spec + "\n```", spec[:-20], "The set " + spec + " is it.",
+                 "```chart\n" + spec + "\n```", spec + " and more"):
+        assert F.promote_blocks(same) == same
+
+
 def test_the_chat_sends_the_hint_with_the_question(server):
     srv, c = server
     from app import agents
