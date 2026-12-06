@@ -112,7 +112,13 @@
       M.sel = null;
     }
     syncMap();
-    setTimeout(() => { const fg = rb.fg; const g = $('#graph'); if (fg && g) fg.width(g.clientWidth).height(g.clientHeight); }, 50);
+    setTimeout(() => {
+      const fg = rb.fg; const g = $('#graph');
+      if (!fg || !g) return;
+      // setting a size wipes the canvas, also when it is the size it has: only a size that differs is set
+      if (fg.width() !== g.clientWidth || fg.height() !== g.clientHeight) fg.width(g.clientWidth).height(g.clientHeight);
+      drawPaused();
+    }, 50);
   }
 
   function setTab(t, { user = false, place = null } = {}) {
@@ -163,7 +169,16 @@
     const covered = M.on && (body.dataset.mtab === 'library' || body.dataset.mtab === 'add');
     if (covered === !!M.mapPaused) return;
     M.mapPaused = covered;
-    if (covered) fg.pauseAnimation(); else { fg.resumeAnimation(); if (rb.kick) rb.kick(300); }
+    // (asked to draw before it resumes: resuming then draws at once, not a frame later)
+    if (covered) fg.pauseAnimation(); else { if (rb.kick) rb.kick(300); fg.resumeAnimation(); }
+  }
+  // The covered map is never left wiped: a canvas that was resized while it is not redrawn would stay empty (and the
+  // window growing wide again showed, and copied on, an empty map for a frame). One frame is drawn, and it rests again.
+  function drawPaused() {
+    const fg = rb.fg;
+    if (!M.mapPaused || !fg || !fg.pauseAnimation) return;
+    if (rb.kick) rb.kick(0);
+    fg.resumeAnimation(); fg.pauseAnimation();
   }
   function markTab(t) { M.prevTab = M.tab; body.dataset.mtab = t; syncMap(); for (const b of $$('.m-tab', tabbar)) b.classList.toggle('on', b.dataset.tab === t); libView.hidden = true; addView.hidden = true; peek.hidden = true; }
 

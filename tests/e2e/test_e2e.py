@@ -639,6 +639,14 @@ def test_resizing_the_window_and_changing_screens_keep_the_map_whole(ctx, server
         page.set_viewport_size(size)
         page.wait_for_timeout(1200)  # the refit runs once resizing stops
         assert page.evaluate(inside), size
+    # the window is narrow now and the Library covers the map, which rests there (static/mobile.js syncMap): its
+    # canvas still holds the map. It was left wiped (the narrow layout set the canvas's size again, and a resting
+    # map draws no next frame), and the first step of the window growing wide again showed and copied on an empty map
+    assert page.evaluate("window.__rbMobile.state.mapPaused === true")
+    assert page.evaluate("""() => { const c = document.querySelector('#graph canvas');
+      const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data; let ink = 0;
+      for (let i = 3; i < d.length; i += 4 * 97) if (d[i] > 0) ink++;
+      return ink; }""") > 3
 
     # never a blank frame while resizing
     page.evaluate("""() => { window.__fl = {blank: 0, steps: 0};
@@ -646,6 +654,9 @@ def test_resizing_the_window_and_changing_screens_keep_the_map_whole(ctx, server
         const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data; let ink = 0;
         for (let i = 3; i < d.length; i += 4 * 97) if (d[i] > 0) { ink++; if (ink > 3) break; }
         window.__fl.steps++; if (ink <= 3) window.__fl.blank++; }).observe(document.getElementById('graph')); }""")
+    # (the observer's first look is at the narrow window, before the first step: on Windows it was, and found it empty)
+    page.evaluate("() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))")
+    assert page.evaluate("window.__fl.steps") == 1
     for i in range(25):
         page.set_viewport_size({"width": 1100 + i * 12, "height": 760 + i * 6})
         page.wait_for_timeout(16)
