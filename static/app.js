@@ -1104,6 +1104,7 @@
     // left on top of a line it isn't part of steps the shortest way off it (a dot on a line reads as connected)
     if (rf && rf.arrange) rf.arrange();
     if (ec && ec.settle) ec.settle();
+    if (rf && rf.apart) rf.apart();  // and never one dot on another
     for (const n of nodes) { n.vx = 0; n.vy = 0; }
   }
   /** Hand the forces new dots and links now. The library passes new data on to them only a moment later, so a
@@ -1135,6 +1136,7 @@
     // hold: dot -> its spot as an offset from its region's middle. Those dots stay on that spot (a dot you placed,
     // on the spot you gave it) and the layout works around them: only the others move
     const held = [];
+    if (rf && rf.regionAt) dropBadSpots(nodes, hold, rf);
     if (hold && hold.size && rf && rf.regionAnchorOf) {
       for (const [n, rel] of hold) {
         if (n.fx !== undefined) continue;
@@ -1154,6 +1156,46 @@
     motion.tween = { from, to, t0: performance.now(), ms: Math.max(1, T(ms)), fit };
     if (fit) smoothFit(T(ms), 90, null, (n) => to.get(n));
     runMotion();
+  }
+  /** Spots kept from before that can't be right are let go, so the layout places those dots afresh. A kept spot
+   *  far outside its dot's region, or on top of another dot's, was never left there by you or by a sound layout: Clean
+   *  up used to pile the papers of a region lying in another one's disc onto that one's rim, and the pile was then
+   *  kept (and, for dots you had placed, written over your pins) and came back on every load. A dot you placed keeps
+   *  its place unless it sits on another placed dot or a subsection's paper (a drop never lands on a dot). */
+  function dropBadSpots(nodes, hold, rf) {
+    const spots = [];
+    for (const n of nodes) {
+      if (n.type === 'fragment' || n.fx !== undefined) continue;
+      let p = null, kind = '';
+      if (n.__home) { p = n.__home; kind = 'pin'; }
+      else if (n.__slot) { p = rf.slotAt(n); kind = 'slot'; }
+      else if (hold && hold.has(n)) {
+        const a = rf.regionAnchorOf(n), own = n.cluster >= 0 ? rf.regionAt(n.cluster) : null, rel = hold.get(n);
+        p = [a.x + rel[0], a.y + rel[1]]; kind = 'hold';
+        // (well outside: a dot that stepped off a line may rest a little past its region's edge, and stays there)
+        if (own && Math.hypot(rel[0], rel[1]) > own.r + 16) { hold.delete(n); continue; }
+      }
+      if (p && Number.isFinite(p[0]) && Number.isFinite(p[1])) spots.push({ n, x: p[0], y: p[1], r: nodeRadius(n), kind });
+    }
+    spots.sort((p, q) => p.x - q.x);
+    const bad = new Set();
+    for (let i = 0; i < spots.length; i++) {
+      const a = spots[i];
+      for (let j = i + 1; j < spots.length && spots[j].x - a.x < 8; j++) {
+        const b = spots[j];
+        if (Math.hypot(b.x - a.x, b.y - a.y) >= a.r + b.r + 0.5) continue;
+        for (const [s, t] of [[a, b], [b, a]]) {
+          if (s.kind === 'hold' || (s.kind === 'pin' && t.kind !== 'hold')) bad.add(s);
+        }
+      }
+    }
+    let unpinned = false;
+    for (const s of bad) {
+      if (s.kind === 'hold') { hold.delete(s.n); continue; }
+      delete pins[s.n.id]; s.n.__userPin = false; delete s.n.__home; delete s.n.__pinRel; unpinned = true;
+      if (hold) hold.delete(s.n);
+    }
+    if (unpinned) savePins();
   }
   function runMotion() { if (!motion.raf) motion.raf = requestAnimationFrame(motionFrame); }
   const floating = () => S.ambient && !reducedMotion() && document.visibilityState === 'visible' && floatLevel() > 0;
@@ -2618,11 +2660,16 @@
           for (const [cid, b] of anchors) {
             if (cid === n.cluster) continue;
             const dx = n.x - b.x, dy = n.y - b.y, d = Math.hypot(dx, dy) || 0.01, lim = b.r + nodeRadius(n) + 2 * CLOUD_PAD + 4;
-            if (d < lim) { const push = (Math.min(2.5, (lim - d) * 0.15) * energy(alpha)) / d; n.vx += dx * push; n.vy += dy * push; }
+            if (d < lim && !clash(own, b)) { const push = (Math.min(2.5, (lim - d) * 0.15) * energy(alpha)) / d; n.vx += dx * push; n.vy += dy * push; }
           }
         }
       }
     }
+    // Two regions whose discs overlap (regions you dragged together; a region with subsections that grew over its
+    // neighbours): "inside its own region" and "out of the other" can't both hold for their papers. Its own region
+    // wins: pushed out of the other one, every paper of the smaller region landed on the same short stretch of the
+    // bigger one's rim, on top of each other in a row.
+    const clash = (own, b) => !!own && Math.hypot(own.x - b.x, own.y - b.y) < own.r + b.r + 2;
     // papers in no region wait around the outside of the map, not in the middle of the regions
     function looseAnchor(n) {
       const ang = ((strHash(n.id) % 360) / 360) * Math.PI * 2;
@@ -2998,10 +3045,48 @@
           for (const [cid, b] of anchors) {
             if (cid === n.cluster) continue;
             const dx = n.x - b.x, dy = n.y - b.y, d = Math.hypot(dx, dy) || 0.01, lim = b.r + r + 2 * CLOUD_PAD + 4;
-            if (d < lim) { n.x = b.x + (dx / d) * lim; n.y = b.y + (dy / d) * lim; }
+            if (d < lim && !clash(own, b)) { n.x = b.x + (dx / d) * lim; n.y = b.y + (dy / d) * lim; }
           }
         }
       }
+    };
+    force.clash = (a, b) => clash(anchors.get(a), anchors.get(b) || { x: 0, y: 0, r: -Infinity });
+    /** Last of all, whatever the steps before did: no two dots on top of each other, anywhere on the map (two regions
+     *  side by side each spread their own papers and know nothing of the other's). An overlapping pair steps apart
+     *  the short way; a dot you placed, a subsection's paper and a dot kept on its spot stay, the other one moves.
+     *  Only overlapping dots move, so a map that is fine is left exactly as it is. Returns whether any moved. */
+    force.apart = () => {
+      const dots = nodes.filter((n) => n.type !== 'fragment' && Number.isFinite(n.x) && Number.isFinite(n.y));
+      const fixed = (n) => !!n.__home || !!n.__slot || n.fx !== undefined;
+      // the clear space between two dots' edges: enough to see also zoomed out to fit a big library, where a small
+      // dot is drawn larger than its size in the map (MIN_DOT_PX)
+      const APART = 2.5, CELL = 9, key = (cx, cy) => cx * 73856093 ^ cy * 19349663;
+      let any = false;
+      for (let pass = 0; pass < 24; pass++) {
+        const grid = new Map();
+        dots.forEach((n, i) => { const k = key(Math.floor(n.x / CELL), Math.floor(n.y / CELL)); (grid.get(k) || grid.set(k, []).get(k)).push(i); });
+        let moved = false;
+        for (let i = 0; i < dots.length; i++) {
+          const a = dots[i], cx = Math.floor(a.x / CELL), cy = Math.floor(a.y / CELL);
+          for (let gx = cx - 1; gx <= cx + 1; gx++) for (let gy = cy - 1; gy <= cy + 1; gy++) {
+            for (const j of grid.get(key(gx, gy)) || []) {
+              if (j <= i) continue;
+              const b = dots[j], min = nodeRadius(a) + nodeRadius(b) + APART;
+              let dx = b.x - a.x, dy = b.y - a.y, d = Math.hypot(dx, dy);
+              if (d >= min) continue;
+              const fa = fixed(a), fb = fixed(b);
+              if (fa && fb) continue;
+              if (d < 1e-6) { const t = (strHash(a.id + b.id) % 360) * (Math.PI / 180); dx = Math.cos(t); dy = Math.sin(t); d = 1; }
+              const push = min + 0.05 - Math.hypot(b.x - a.x, b.y - a.y), wa = fa ? 0 : fb ? 1 : 0.5;
+              a.x -= (dx / d) * push * wa; a.y -= (dy / d) * push * wa;
+              b.x += (dx / d) * push * (1 - wa); b.y += (dy / d) * push * (1 - wa);
+              moved = any = true;
+            }
+          }
+        }
+        if (!moved) break;
+      }
+      return any;
     };
     /** where a dot is pulled to: its sub-group, region, or spot around the outside */
     force.anchorOf = (n) => (n.sub >= 0 && subAnchors.get(n.sub)) || anchors.get(n.cluster) || looseAnchor(n);
@@ -4496,13 +4581,20 @@
       for (const n of next.values()) {
         if (n.type === 'fragment' || n.__slot || n.fx !== undefined) continue;  // a subsection's papers have set spots
         const rk = regionKey(n.cluster);
+        let from = null;  // the region it was in when its spot was kept
         if (S.firstGraph) {
           const s = saved[n.id];
+          if (Array.isArray(s)) from = s[0];
           if (Array.isArray(s) && s[0] === rk && Number.isFinite(s[1]) && Number.isFinite(s[2])) hold.set(n, [s[1], s[2]]);
         } else {
           const w = was.get(n.id);
+          if (w) from = w.rk;
           if (w && w.rk === rk) hold.set(n, w.rel);
         }
+        // a dot you placed, now in another region (one that is still there: not its region under a new name): the
+        // place you gave it was in the old one (it is kept as an offset from its region's middle, which would now
+        // put it somewhere you never chose), so the layout places it
+        if (n.__userPin && from != null && from !== rk && (S.clusters || []).some((c) => regionKey(c.id) === from)) { delete pins[n.id]; savePins(); n.__userPin = false; delete n.__home; delete n.__pinRel; }
       }
       // the first map glides in as the view frames where it will end up; later changes (a new paper, a link) are
       // a shorter, gentler glide from where everything is now
@@ -4779,7 +4871,7 @@
             if (dist > roomIn(d)) { const to = Math.max(0, roomIn(d) - g * 1.5); d.x = d.own.x + (dx / dist) * to; d.y = d.own.y + (dy / dist) * to; moved = true; }
           }
           for (const [cid, b] of regions) {
-            if (cid === d.n.cluster) continue;
+            if (cid === d.n.cluster || (d.own && rf.clash && rf.clash(d.n.cluster, cid))) continue;  // its own region first
             const dx = d.x - b.x, dy = d.y - b.y, dist = Math.hypot(dx, dy) || 0.01, lim = b.r + d.r;
             if (dist < lim) { const to = lim + g * 1.5; d.x = b.x + (dx / dist) * to; d.y = b.y + (dy / dist) * to; moved = true; }
           }
@@ -4789,6 +4881,16 @@
       for (const d of dots) if (!d.fixed) snap(d);
       if (tidy()) break;
     }
+    // never a tidy that leaves dots on each other that weren't: then nothing moves
+    const piled = (kx, ky) => {
+      const ds = dots.slice().sort((p, q) => p[kx] - q[kx]);
+      let c = 0;
+      for (let i = 0; i < ds.length; i++) for (let j = i + 1; j < ds.length && ds[j][kx] - ds[i][kx] < 8; j++) {
+        if (!(ds[i].fixed && ds[j].fixed) && Math.hypot(ds[j][kx] - ds[i][kx], ds[j][ky] - ds[i][ky]) < ds[i].r + ds[j].r) c++;
+      }
+      return c;
+    };
+    if (piled('x', 'y') > piled('x0', 'y0')) return new Map();
     const out = new Map();
     for (const d of dots) if (!d.fixed && (Math.abs(d.x - d.x0) > 1e-6 || Math.abs(d.y - d.y0) > 1e-6)) out.set(d.n, [d.x, d.y]);
     return out;
@@ -8917,6 +9019,7 @@
       S.dragRegion = null; graphEl.style.cursor = '';
       const a = d.rf.regionAt(d.cid);
       if (a) { regionPos[regionKey(d.cid)] = [Math.round(a.x * 10) / 10, Math.round(a.y * 10) / 10]; LS.set('regionPos', regionPos); }
+      if (d.rf.apart && d.rf.apart()) rememberLayout();  // dropped over another region's dots: none on another
       // the drag ends a click that force-graph would otherwise see on the map
       S.swallowClick = performance.now();
       traceGrid.frame = -1;
@@ -9317,7 +9420,7 @@
     });
   }
   // expose for debugging/tests
-  window.__rb = { S, renderMD, renderAnswerMD, mdBlocks, partialMD, refreshGraph, openNote, linkGeom, relayout, nodeRadius, kick, get fg() { return fg; }, get cards() { return cards.map((c) => ({ id: c.id, p: c.p, box: c.L && [c.L.x0, c.L.y0, c.L.w, c.L.h] })); },
+  window.__rb = { S, renderMD, renderAnswerMD, mdBlocks, partialMD, refreshGraph, openNote, linkGeom, relayout, nodeRadius, drawnRadius, kick, get fg() { return fg; }, get cards() { return cards.map((c) => ({ id: c.id, p: c.p, box: c.L && [c.L.x0, c.L.y0, c.L.w, c.L.h] })); },
     // tests: why the map is drawing (it should stop once nothing moves)
     get motionState() { return { level: litLevel(), fade: hold.fade, holding: holding(), seen: hold.seen, since: hold.since, pulses: pulses.length,
       tween: !!motion.tween, floating: floating(), animUntilIn: Math.round(animUntil - performance.now()) }; } };
