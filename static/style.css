@@ -1514,11 +1514,14 @@ html #chat.chat-v2 .cmp-scope-menu .chat-modes button.on .cmp-scope-item-ic { co
 .chat-v2 .composer.focus { border-color: color-mix(in srgb, var(--red) 60%, var(--rule)); box-shadow: 0 0 0 3px var(--red-wash); }
 /* the row of tools under the question: every icon is red, a tool pointed at or open turns red, and a choice that
    is on (a format to make, an answer mode other than Quick) is red on a red wash where it was ochre */
-html #chat.chat-v2 .cmp-bar :is(.ch-icon, .mk-btn, .chat-mic, .chat-voice, .cmp-sym, .cmp-plus-btn, .cmp-clip) svg:not(.cmp-chev) { color: var(--red); }  /* every tool's icon is red; its word stays ink */
+#chat.chat-v2 { --red-soft: color-mix(in srgb, var(--red) 45%, var(--ink-2)); }  /* the resting icons and words: a relaxed red, so the full red stays with the question box's edge, the send button and what is pointed at or on */
+html #chat.chat-v2 .cmp-bar :is(.ch-icon, .mk-btn, .chat-mic, .chat-voice, .cmp-sym, .cmp-plus-btn, .cmp-clip) svg:not(.cmp-chev) { color: var(--red-soft); }  /* every tool's icon is red; its word stays ink */
 html #chat.chat-v2 .cmp-bar :is(.ch-icon, .mk-btn, .chat-mic, .chat-voice, .cmp-sym, .cmp-plus-btn, .cmp-clip):is(:hover, [aria-expanded="true"]) { color: var(--red); }
-html #chat.chat-v2 .ch-tools .ch-icon:not(#btn-chat-close) > svg { color: var(--red); }  /* and the icons beside the chat's title, all but Close */
-html #chat.chat-v2 .cmp-bar :is(.ch-icon, .mk-btn, .cmp-mode, .cmp-mode .cmp-chev) { color: var(--red); }  /* and the words beside them: Region, Make, the answer mode */
+html #chat.chat-v2 .ch-tools .ch-icon:not(#btn-chat-close) > svg { color: var(--red-soft); }  /* and the icons beside the chat's title, all but Close */
+html #chat.chat-v2 .cmp-bar :is(.ch-icon, .mk-btn, .cmp-mode, .cmp-mode .cmp-chev) { color: var(--red-soft); }  /* and the words beside them: Region, Make, the answer mode */
 html #chat.chat-v2 .cmp-bar .mk-btn.on { background: var(--red-wash); }
+html #chat.chat-v2 :is(.cmp-bar, .ch-tools) :is(.ch-icon, .mk-btn, .chat-mic, .chat-voice, .cmp-sym, .cmp-plus-btn, .cmp-clip):is(:hover, [aria-expanded="true"], .on, .rec):not(#btn-chat-close) svg:not(.cmp-chev),
+html #chat.chat-v2 .cmp-bar :is(.mk-btn.on, .cmp-mode.alt, .cmp-mode.alt .cmp-chev, .cmp-mode:hover, .cmp-mode[aria-expanded="true"]) { color: var(--red); }  /* pointed at, open or on: the full red */
 html #chat.chat-v2 .cmp-bar .cmp-mode.alt { color: var(--red); }
 html .mk-item[aria-checked="true"] { background: var(--red-wash); }
 html .mk-item[aria-checked="true"] svg, html .mk-chip-lbl svg { color: var(--red); }
