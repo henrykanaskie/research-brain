@@ -1517,6 +1517,7 @@ html #chat.chat-v2 .cmp-scope-menu .chat-modes button.on .cmp-scope-item-ic { co
 html #chat.chat-v2 .cmp-bar :is(.ch-icon, .mk-btn, .chat-mic, .chat-voice, .cmp-sym, .cmp-plus-btn, .cmp-clip) svg:not(.cmp-chev) { color: var(--red); }  /* every tool's icon is red; its word stays ink */
 html #chat.chat-v2 .cmp-bar :is(.ch-icon, .mk-btn, .chat-mic, .chat-voice, .cmp-sym, .cmp-plus-btn, .cmp-clip):is(:hover, [aria-expanded="true"]) { color: var(--red); }
 html #chat.chat-v2 .ch-tools .ch-icon:not(#btn-chat-close) > svg { color: var(--red); }  /* and the icons beside the chat's title, all but Close */
+html #chat.chat-v2 .cmp-bar :is(.ch-icon, .mk-btn, .cmp-mode, .cmp-mode .cmp-chev) { color: var(--red); }  /* and the words beside them: Region, Make, the answer mode */
 html #chat.chat-v2 .cmp-bar .mk-btn.on { background: var(--red-wash); }
 html #chat.chat-v2 .cmp-bar .cmp-mode.alt { color: var(--red); }
 html .mk-item[aria-checked="true"] { background: var(--red-wash); }
