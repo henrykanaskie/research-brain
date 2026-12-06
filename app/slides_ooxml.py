@@ -26,6 +26,7 @@ import hashlib
 import io
 import math
 import re
+import sys
 import threading
 from collections import OrderedDict
 
@@ -156,6 +157,18 @@ def _rgb(h: str) -> tuple[int, int, int]:
     return int(h[0:2], 16), int(h[2:4], 16), int(h[4:6], 16)
 
 
+def _linear(c: float) -> float:
+    """An sRGB channel (0 to 255) as linear light (0 to 1)."""
+    v = max(0.0, min(1.0, c / 255))
+    return v / 12.92 if v <= 0.04045 else ((v + 0.055) / 1.055) ** 2.4
+
+
+def _gamma(v: float) -> float:
+    """Linear light (0 to 1) as an sRGB channel (0 to 255)."""
+    v = max(0.0, min(1.0, v))
+    return 255 * (v * 12.92 if v <= 0.0031308 else 1.055 * v ** (1 / 2.4) - 0.055)
+
+
 def _mods(base: str, el) -> tuple[str, float]:
     r, g, b = _rgb(base)
     alpha = 1.0
@@ -169,10 +182,10 @@ def _mods(base: str, el) -> tuple[str, float]:
             continue
         if t == "alpha":
             alpha = x
-        elif t == "tint":  # towards white
-            r, g, b = (c * x + 255 * (1 - x) for c in (r, g, b))
-        elif t == "shade":  # towards black
-            r, g, b = (c * x for c in (r, g, b))
+        elif t == "tint":  # towards white, in linear light as PowerPoint mixes (half a tint of black is #BCBCBC)
+            r, g, b = (_gamma(_linear(c) * x + (1 - x)) for c in (r, g, b))
+        elif t == "shade":  # towards black, in linear light (half a shade of white is #BCBCBC too)
+            r, g, b = (_gamma(_linear(c) * x) for c in (r, g, b))
         elif t in ("lumMod", "lumOff", "satMod", "satOff", "hueOff", "hueMod"):
             h, l, s = colorsys.rgb_to_hls(r / 255, g / 255, b / 255)
             if t == "lumMod":
@@ -390,6 +403,103 @@ def _style_entry(lst: list, idx: int):
     return lst[idx - 1] if 0 < idx <= len(lst) else (lst[-1] if lst else None)
 
 
+def _blip_url(blip, related, cx: "Ctx", ph=None) -> str | None:
+    """The URL of a picture as the file recolours it (a:duotone, a:grayscl); None when it can't be shown."""
+    try:
+        blob = related(blip.get(f"{R}embed")).blob
+        duo = blip.find(f"{A}duotone")
+        cols = [cx.color([c], ph) for c in (list(duo) if duo is not None else [])]
+        if duo is not None and len(cols) == 2 and all(cols):
+            return _duotone(blob, cols[0][0], cols[1][0])
+        lum = blip.find(f"{A}lum")
+        if lum is not None:
+            try:
+                bright, contrast = int(lum.get("bright") or 0) / 100000, int(lum.get("contrast") or 0) / 100000
+            except ValueError:
+                bright = contrast = 0.0
+            if bright or contrast:
+                return _lum(blob, bright, contrast, blip.find(f"{A}grayscl") is not None)
+        url = picture_url(blob)
+        if blip.find(f"{A}grayscl") is not None and url:
+            url = _duotone(blob, "000000", "FFFFFF")
+        return url
+    except Exception:
+        return None
+
+
+_lums: dict = {}
+
+
+def _lum(blob: bytes, bright: float, contrast: float, gray: bool = False) -> str | None:
+    """A picture made lighter or darker and flatter or harsher (a:lum bright, contrast), as PowerPoint's Picture
+    Corrections: the contrast about middle grey, then the brightness towards white (or black)."""
+    key = (hashlib.sha1(blob).hexdigest(), round(bright, 3), round(contrast, 3), gray)
+    if key in _lums:
+        return _lums[key]
+    url = None
+    try:
+        from PIL import Image
+        im = Image.open(io.BytesIO(blob))
+        im.load()
+        if im.width > 1600:
+            im = im.resize((1600, max(1, round(im.height * 1600 / im.width))))
+        alpha = im.convert("RGBA").getchannel("A") if (im.mode in ("RGBA", "LA", "PA") or "transparency" in im.info) else None
+        rgb = im.convert("L").convert("RGB") if gray else im.convert("RGB")
+        c = max(0.0, 1 + contrast) if contrast <= 0 else 1 / max(0.02, 1 - contrast)
+
+        def f(v):
+            x = (v / 255 - 0.5) * c + 0.5
+            x = x + bright * (1 - x) if bright >= 0 else x * (1 + bright)
+            return max(0, min(255, round(x * 255)))
+        rgb = rgb.point([f(v) for v in range(256)] * 3)
+        buf = io.BytesIO()
+        if alpha is not None:
+            rgb.putalpha(alpha)
+            rgb.save(buf, "PNG", optimize=True)
+            url = _keep("image/png", buf.getvalue(), "png")
+        else:
+            rgb.save(buf, "JPEG", quality=86)
+            url = _keep("image/jpeg", buf.getvalue(), "jpeg")
+    except Exception:
+        url = None
+    _lums[key] = url
+    return url
+
+
+def _tile(blob: bytes, tile, k: float) -> dict:
+    """How a picture fill is tiled (a:tile): {tsize: [w, h] of one tile in points on a 960 pt wide slide, talign}."""
+    out: dict = {}
+    try:
+        from PIL import Image
+        im = Image.open(io.BytesIO(blob))
+        dpi = im.info.get("dpi") or (96, 96)
+        dx, dy = (float(dpi[0]) or 96.0), (float(dpi[1]) or 96.0)
+        sx, sy = int(tile.get("sx") or 100000) / 100000, int(tile.get("sy") or 100000) / 100000
+        out["tsize"] = [round(im.width / dx * 72 * sx * k, 2), round(im.height / dy * 72 * sy * k, 2)]
+        out["talign"] = tile.get("algn") or "tl"
+    except Exception:
+        pass
+    return out
+
+
+def _path_gradient(path, tile=None) -> dict:
+    """Where a path gradient (from a corner, from the centre ...) starts, as fractions of the shape: {at: [x, y]}.
+    Measured against PowerPoint's own drawing: the first stop is at the middle of the focus rectangle
+    (a:fillToRect, in the shape's box) and the last on the true circle through the shape's four corners, whatever
+    a:tileRect says; between them each colour is a circle that shrinks from that one towards the focus (so from a
+    corner the colours reach as far along the long side as along the short one). The colours are mixed as sRGB.
+    The page (static/slides.js radial) and the PDF (app/slides_pdf.py) draw it from this one point."""
+    out = []
+    ftr = path.find(f"{A}fillToRect")
+    for key in ("l", "t", "r", "b"):
+        try:
+            out.append(int(ftr.get(key) or 0) / 100000 if ftr is not None else 0.0)
+        except ValueError:
+            out.append(0.0)
+    fl, ft, fr, fb = out
+    return {"at": [round((fl + (1 - fr)) / 2, 4), round((ft + (1 - fb)) / 2, 4)]}
+
+
 def fill_of(el, cx: Ctx, ph=None, part=None):
     """The fill in el (spPr, bgPr, a style entry): None when el has none (inherit), {} for no fill, else
     {fill, grad?, img?}."""
@@ -429,24 +539,14 @@ def fill_of(el, cx: Ctx, ph=None, part=None):
             g = {"angle": ang, "to": stops[-1][1], "stops": [f"{c} {p:.1f}%" for p, c in stops]}
             if path is not None:
                 g["radial"] = True
+                g.update(_path_gradient(path, f.find(f"{A}tileRect")))
             return {"fill": stops[0][1], "grad": g}
         if t == "blipFill":
             blip = f.find(f"{A}blip")
             rid = blip.get(f"{R}embed") if blip is not None else None
             url = None
             if rid and part is not None:
-                try:
-                    blob = part.related_part(rid).blob
-                    duo = blip.find(f"{A}duotone")
-                    cols = [cx.color([c], ph) for c in (list(duo) if duo is not None else [])]
-                    if duo is not None and len(cols) == 2 and all(cols):
-                        url = _duotone(blob, cols[0][0], cols[1][0])
-                    else:
-                        url = picture_url(blob)
-                        if blip.find(f"{A}grayscl") is not None and url:
-                            url = _duotone(blob, "000000", "FFFFFF")
-                except Exception:
-                    url = None
+                url = _blip_url(blip, part.related_part, cx, ph)
             out = {"img": url} if url else {}
             if blip is not None and url:
                 a = blip.find(f"{A}alphaModFix")
@@ -457,6 +557,11 @@ def fill_of(el, cx: Ctx, ph=None, part=None):
                         pass
             if f.find(f"{A}tile") is not None:
                 out["tile"] = True
+                if url and rid and part is not None:
+                    try:
+                        out.update(_tile(part.related_part(rid).blob, f.find(f"{A}tile"), cx.deck.k))
+                    except Exception:
+                        pass
             return out
         if t == "pattFill":
             fg, bg = cx.color(f.find(f"{A}fgClr"), ph), cx.color(f.find(f"{A}bgClr"), ph)
@@ -564,10 +669,53 @@ def _xfrm(el):
 _BUL_MAP = {  # Wingdings and Symbol bullets as the Unicode characters they show
     ("wingdings", "§"): "▪", ("wingdings", "Ø"): "➢", ("wingdings", "ü"): "✓", ("wingdings", "q"): "❑",
     ("wingdings", "v"): "❖", ("wingdings", "l"): "●", ("wingdings", "n"): "■", ("wingdings", "o"): "□",
-    ("wingdings", "ú"): "▫", ("wingdings", "à"): "➔", ("wingdings", "è"): "➔", ("wingdings", "Ÿ"): "◆",
+    ("wingdings", "ú"): "▫", ("wingdings", "à"): "➔", ("wingdings", "è"): "➔", ("wingdings", "Ÿ"): "•",
     ("wingdings", "w"): "◆", ("wingdings", "u"): "◆", ("wingdings", "®"): "◆", ("wingdings", "¨"): "◻",
-    ("symbol", "·"): "•", ("symbol", "-"): "\u2013", ("symbol", "Þ"): "⇒", ("symbol", "®"): "→",
+    ("wingdings", "ð"): "⇨", ("wingdings", "p"): "□", ("wingdings", "x"): "☒", ("wingdings", "þ"): "☑",
+    ("wingdings", "û"): "✗", ("wingdings", "J"): "☺", ("wingdings", "F"): "☞", ("wingdings", "¡"): "○",
+    ("wingdings", "¤"): "◉", ("wingdings", "t"): "⧫", ("wingdings", "ý"): "☒", ("wingdings", "ñ"): "⇧",
+    ("wingdings 2", "\x96"): "•", ("wingdings 2", "\x97"): "•", ("wingdings 2", "\x98"): "●", ("wingdings 2", "\x99"): "●",
+    ("wingdings 2", "\x9e"): "⬥", ("wingdings 2", "\x9f"): "◆", ("wingdings 2", "¡"): "■", ("wingdings 2", "¢"): "■",
+    ("wingdings 2", "£"): "□", ("wingdings 2", "P"): "✓", ("wingdings 2", "R"): "☑", ("wingdings 2", "O"): "✗",
+    ("wingdings 2", "\x90"): "▫", ("wingdings 2", "\x91"): "▪", ("wingdings 2", "\x95"): "•", ("wingdings 2", "\x9a"): "○",
+    ("wingdings 2", "¿"): "◆", ("wingdings 2", "À"): "◇", ("wingdings 2", "\x9c"): "○", ("wingdings 2", "\x9d"): "◆",
+    ("wingdings 3", "p"): "▲", ("wingdings 3", "q"): "▼", ("wingdings 3", "r"): "△", ("wingdings 3", "s"): "▽",
+    ("wingdings 3", "t"): "◀", ("wingdings 3", "u"): "▶", ("wingdings 3", "v"): "◁", ("wingdings 3", "w"): "▷",
+    ("wingdings 3", "x"): "◣", ("wingdings 3", "y"): "◢", ("wingdings 3", "z"): "◤", ("wingdings 3", "{"): "◥",
+    ("wingdings 3", "|"): "◀", ("wingdings 3", "}"): "▶", ("wingdings 3", "~"): "▲", ("wingdings 3", "\x7f"): "▼",
+    ("wingdings 3", "\x80"): "◀", ("wingdings 3", "\x81"): "▶", ("wingdings 3", "\x82"): "▲", ("wingdings 3", "\x83"): "▼",
+    ("wingdings 3", "g"): "←", ("wingdings 3", "h"): "→", ("wingdings 3", "i"): "↑", ("wingdings 3", "j"): "↓",
+    ("wingdings 3", "\x84"): "◂", ("wingdings 3", "\x85"): "▸", ("wingdings 3", "\x86"): "▴", ("wingdings 3", "\x87"): "▾",
+    ("symbol", "·"): "•", ("symbol", "-"): "\u2013", ("symbol", "Þ"): "⇒", ("symbol", "®"): "→", ("symbol", "¨"): "♦",
+    ("symbol", "à"): "◊", ("symbol", "Ñ"): "∇", ("symbol", "*"): "∗", ("symbol", "\u00b0"): "°",
 }
+_SYMBOL_FONTS = ("wingdings", "webdings", "symbol", "zapf dingbats", "monotype sorts")
+
+
+def _bullet_char(ch: str, bfont: str | None) -> str:
+    """A bullet character as the Unicode character PowerPoint draws: a symbol font (Wingdings, Symbol) keeps its
+    pictures at the codes of ordinary letters, and writes them as U+F0xx in the file."""
+    ch = ch or "•"
+    low = (bfont or "").strip().lower()
+    if not low.startswith(_SYMBOL_FONTS):
+        return ch
+    c0 = ch[0]
+    if 0xF000 <= ord(c0) <= 0xF0FF:  # the font's private codes: the same pictures as 0x00 to 0xFF
+        c0 = chr(ord(c0) - 0xF000)
+    hit = _BUL_MAP.get((low, c0))
+    if hit is None and 0x80 <= ord(c0) <= 0x9F:  # read as Windows-1252 by some writers
+        try:
+            hit = _BUL_MAP.get((low, c0.encode("latin-1").decode("cp1252")))
+        except (UnicodeError, ValueError):
+            hit = None
+    if hit is None and 0x100 <= ord(c0):
+        try:
+            hit = _BUL_MAP.get((low, c0.encode("cp1252").decode("latin-1")))
+        except (UnicodeError, ValueError):
+            hit = None
+    if hit is not None:
+        return hit
+    return "▪" if ord(c0) > 0x7f else "•"
 
 
 def _merge_ppr(d: dict, el) -> None:
@@ -688,7 +836,8 @@ def date_text(fmt: str | None, today: _dt.date | None = None) -> str:
     now = _dt.datetime.now()
     m, day, y = d.month, d.day, d.year
     f = {
-        "datetime1": f"{m}/{day}/{y}",
+        # the short date: PowerPoint for Mac writes the year in two digits, PowerPoint for Windows in four
+        "datetime1": f"{m}/{day}/{str(y)[2:] if sys.platform == 'darwin' else y}",
         "datetime2": f"{_DAYS[d.weekday()]}, {_MONTHS[m - 1]} {day}, {y}",
         "datetime3": f"{day} {_MONTHS[m - 1]} {y}",
         "datetime4": f"{_MONTHS[m - 1]} {day}, {y}",
@@ -788,6 +937,7 @@ def text_prim(tx_body, chain: TextChain, box, part, rot: float = 0.0) -> dict | 
         base_r = dict(d.get("r") or {})
         runs = []
         first_size = None
+        exact = 0.0
         for r in p:
             t = _local(r.tag)
             if t not in ("r", "fld", "br"):
@@ -808,11 +958,13 @@ def text_prim(tx_body, chain: TextChain, box, part, rot: float = 0.0) -> dict | 
             runs.append(_run(text, rd, deck, cx, scale))
             if first_size is None:
                 first_size = runs[-1]["size"]
+                exact = _size(rd) * scale * k  # before PowerPoint rounds it to a whole point: its lines are this far apart
         end = dict(base_r)
         _merge_rpr(end, p.find(f"{A}endParaRPr"))
-        end_size = _size(end) * scale
+        end_size = _scaled(_size(end), scale)
         if first_size is None:
             first_size = end_size * k
+            exact = _size(end) * scale * k
         if any(r["text"].strip() for r in runs):
             any_text = True
         size = first_size
@@ -829,12 +981,13 @@ def text_prim(tx_body, chain: TextChain, box, part, rot: float = 0.0) -> dict | 
             out["linePt"] = round(ls[1] * k * scale, 2)
         else:
             f = (ls[1] if ls else 1.0) - red
-            out["line"] = round(max(0.5, f) * SINGLE, 3)
+            out["line"] = round(max(0.5, f) * SINGLE * (exact / size if size else 1.0), 3)
         for key in ("spcBef", "spcAft"):
             v = d.get(key)
             if not v:
                 continue
-            pts = v[1] * k * scale if v[0] == "pts" else v[1] * size * SINGLE
+            # a space in points stays as it is when autofit shrinks the text (only sizes and line spacing shrink)
+            pts = v[1] * k if v[0] == "pts" else v[1] * size * SINGLE
             if key == "spcBef" and pi == 0:
                 continue  # PowerPoint leaves no space before a box's first paragraph
             out["before" if key == "spcBef" else "after"] = round(pts, 2)
@@ -843,10 +996,7 @@ def text_prim(tx_body, chain: TextChain, box, part, rot: float = 0.0) -> dict | 
         if bu and bu[0] in ("buChar", "buAutoNum") and has_text:
             bfont = d.get("buFont")
             if bu[0] == "buChar":
-                ch = bu[1] or "•"
-                ch = _BUL_MAP.get(((bfont or "").lower(), ch), ch) if bfont else ch
-                if bfont and bfont.lower().startswith(("wingdings", "webdings")) and ch == (bu[1] or ""):
-                    ch = "▪" if ord(ch[0]) > 0x7f else "•"
+                ch = _bullet_char(bu[1] or "•", bfont)
                 counters.pop(lvl, None)
             else:
                 try:
@@ -870,7 +1020,7 @@ def text_prim(tx_body, chain: TextChain, box, part, rot: float = 0.0) -> dict | 
             b = {"bullet": ch, "bsize": round(bsz, 2)}
             if bcol:
                 b["bcolor"] = bcol
-            if bfont and not bfont.lower().startswith(("wingdings", "webdings", "symbol")) and bu[0] == "buChar":
+            if bfont and not bfont.strip().lower().startswith(_SYMBOL_FONTS) and bu[0] == "buChar":
                 b["bcss"] = F.css(deck.face(bfont, cx.theme) or bfont)
             out.update(b)
         elif not has_text:
@@ -902,8 +1052,14 @@ def _size(rd: dict) -> float:
         return 18.0
 
 
+def _scaled(pt: float, scale: float) -> float:
+    """A size shrunk by a text box's autofit (a:normAutofit fontScale): PowerPoint sets the whole point nearest to
+    it (20 pt at 77.5% is drawn at 16 pt, not 15.5)."""
+    return pt if scale == 1.0 else max(1.0, math.floor(pt * scale + 0.5))
+
+
 def _run(text: str, rd: dict, deck: Deck, cx: Ctx, scale: float) -> dict:
-    size = _size(rd) * scale * deck.k
+    size = _scaled(_size(rd), scale) * deck.k
     face = None
     if text and _cjk(text) and rd.get("ea"):
         face = rd.get("ea")
@@ -944,6 +1100,29 @@ def _run(text: str, rd: dict, deck: Deck, cx: Ctx, scale: float) -> dict:
     except ValueError:
         pass
     return out
+
+
+def shadow_of(sp_pr, cx: Ctx) -> dict | None:
+    """A shape's drop shadow (a:effectLst/a:outerShdw) as {dx, dy, blur, color}, in points on a 960 pt wide slide;
+    None when it has none. {} when the shape says it has no effects (an empty a:effectLst)."""
+    if sp_pr is None:
+        return None
+    lst = sp_pr.find(f"{A}effectLst")
+    if lst is None:
+        return None
+    sh = lst.find(f"{A}outerShdw")
+    if sh is None:
+        return {}
+    try:
+        dist = int(sh.get("dist") or 0) / EMU_PT
+        blur = int(sh.get("blurRad") or 0) / EMU_PT
+        ang = math.radians(int(sh.get("dir") or 0) / 60000)
+    except ValueError:
+        return {}
+    col = cx.color(sh) or ("000000", 1.0)
+    k = cx.deck.k
+    return {"dx": round(dist * math.cos(ang) * k, 2), "dy": round(dist * math.sin(ang) * k, 2),
+            "blur": round(blur * k, 2), "color": css_color(col)}
 
 
 # ---------------------------------------------------------------- shapes
@@ -1133,6 +1312,11 @@ class Renderer:
         if fill.get("group"):
             fill = group_fill or {}
         ln = line_of(sp_pr, style, cx, inh_line)
+        shadow = shadow_of(sp_pr, cx)
+        for ie in inh["elements"]:  # a placeholder's shadow is its layout's or master's too
+            if shadow is None:
+                shadow = shadow_of(ie.find(f"{P}spPr"), cx)
+        first = len(self.out)
         geom = sp_pr.find(f"{A}prstGeom") if sp_pr is not None else None
         cust = sp_pr.find(f"{A}custGeom") if sp_pr is not None else None
         prst = geom.get("prst") if geom is not None else ("cust" if cust is not None else "rect")
@@ -1175,6 +1359,7 @@ class Renderer:
                 pr["img"] = fill["img"]
                 if fill.get("tile"):
                     pr["tile"] = 1
+                    pr.update({k2: fill[k2] for k2 in ("tsize", "talign") if fill.get(k2)})
             if fill.get("alpha") is not None:
                 pr["alpha"] = fill["alpha"]
             if ln.get("color"):
@@ -1202,6 +1387,12 @@ class Renderer:
                 if ph is not None:
                     tp["role"] = _ph_type(ph)
                 self.out.append(tp)
+        if shadow:  # cast by the shape; by its text when the shape itself is not drawn (no fill, no outline)
+            drawn = self.out[first:]
+            body = [d for d in drawn if d.get("type") != "text"]
+            for d in (body or drawn):
+                if d.get("type") != "line":
+                    d["shadow"] = shadow
 
     def picture(self, el, cx: Ctx, part, chain_for, ph, tr):
         deck = self.deck
@@ -1226,10 +1417,7 @@ class Renderer:
         else:
             url = None
             if rid:
-                try:
-                    url = picture_url(part.related_part(rid).blob)
-                except Exception:
-                    url = None
+                url = _blip_url(blip, part.related_part, cx)
             if not url:
                 return
             pr["src"] = url
@@ -1260,6 +1448,9 @@ class Renderer:
         geom = sp_pr.find(f"{A}prstGeom") if sp_pr is not None else None
         if geom is not None and geom.get("prst") == "ellipse":
             pr["oval"] = 1
+        shadow = shadow_of(sp_pr, cx)
+        if shadow:
+            pr["shadow"] = shadow
         self.out.append(pr)
 
     def frame(self, el, cx: Ctx, part, chain_for, ph, tr):
@@ -1423,6 +1614,7 @@ def _bg_prim(f: dict) -> dict:
         pr["fill"] = pr.get("fill") or "#FFFFFF"
         if f.get("tile"):
             pr["tile"] = 1
+            pr.update({k2: f[k2] for k2 in ("tsize", "talign") if f.get(k2)})
     return pr
 
 

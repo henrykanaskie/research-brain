@@ -905,7 +905,26 @@ class Drawer:
                 c.clipPath(self._outline(p, x, y, w, h), stroke=0, fill=0)
                 colors = [Color(*col) for col in cols]
                 cx, cy = x + w / 2, y + h / 2
-                if grad.get("radial"):
+                at = grad.get("at")
+                if grad.get("radial") and isinstance(at, list) and len(at) == 2:
+                    # from a point (a template's path gradient), as PowerPoint draws it: the last colour on the circle
+                    # through the shape's corners, the colours between on circles shrunk from it towards the point
+                    from reportlab.pdfbase.pdfdoc import PDFRadialShading
+                    from reportlab.pdfgen.canvas import _buildColorFunction, _normalizeColors
+                    pos = []
+                    for st in stops:
+                        m = re.search(r"([\d.]+)%\s*$", st) if isinstance(st, str) else None
+                        pos.append(min(1.0, max(0.0, float(m.group(1)) / 100)) if m else None)
+                    ok = len(pos) == len(colors) and all(v is not None for v in pos) and pos == sorted(pos) \
+                        and pos[0] == 0.0 and pos[-1] == 1.0
+                    space, ncolors = _normalizeColors(colors)
+                    k = 0.998  # a hair inside the circle: a corner lies on it
+                    fx = x + (0.5 + (float(at[0]) - 0.5) * k) * w
+                    fy = y + (0.5 + (float(at[1]) - 0.5) * k) * h
+                    c.shade(PDFRadialShading(fx, self.Y(fy), 0.0, cx, self.Y(cy), math.hypot(w, h) / 2,
+                                             Function=_buildColorFunction(ncolors, pos if ok else None),
+                                             ColorSpace=space, Extend="[true true]"))
+                elif grad.get("radial"):
                     c.translate(cx, self.Y(cy))
                     c.scale(1, h / w if w else 1)
                     c.radialGradient(0, 0, w / math.sqrt(2), colors, extend=True)

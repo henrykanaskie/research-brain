@@ -98,11 +98,13 @@
 .sl-slide .sp-t.ov{overflow:visible}
 .sl-slide .sp-t.nw .sp-p{white-space:pre}
 .sl-slide .sp-p.ox{overflow-wrap:break-word}
-.sl-slide .sp-p.ox .ox-bu{display:inline-block;text-indent:0;white-space:pre}
+.sl-slide .sp-p.ox .ox-bu{display:inline-block;text-indent:0;white-space:pre;line-height:0}
+/* PowerPoint joins no letters ("ti", "fi" stay two letters), so text read from a template's file doesn't either */
+.sl-slide .sp-p.ox{font-variant-ligatures:none}
 .sl-slide .sp-pic.ox{overflow:hidden;display:block}
 .sl-slide .sp-pic.ox img{position:absolute;max-width:none;max-height:none;object-fit:fill}
-.sl-slide .sp-pic.sl-fig.ox{display:flex}
-.sl-slide .sp-pic.sl-fig.ox img{position:static;max-width:100%;max-height:100%;object-fit:contain}
+.sl-slide .sp-pic.sl-fig.ox{display:flex;border:0;opacity:1}
+.sl-slide .sp-pic.sl-fig.ox img{position:static;width:100%;height:100%;max-width:100%;max-height:100%;object-fit:contain}
 .sl-fontnote{font-size:12px;color:var(--ink-2,#61676C);margin:0 0 8px}
 .sl-slide table.sp-tab{position:absolute;border-collapse:collapse;table-layout:fixed;z-index:1}
 .sl-slide table.sp-tab td,.sl-slide table.sp-tab th{padding:.35em .7em;text-align:left;vertical-align:middle;overflow:hidden;overflow-wrap:anywhere}
@@ -683,6 +685,9 @@
     if (q.ind) n.style.textIndent = fs(q.ind);
     const runs = q.runs || [];
     const r0 = runs.find((r) => r.text && r.text.trim()) || runs[0] || {};
+    // the paragraph's own font is its text's: a line is as tall as the file says only when the line's strut and its
+    // text sit on the same baseline (in the page's own font the strut pushed every line a little further down)
+    if (r0.css) n.style.fontFamily = r0.css;
     if (q.bullet) {
       const b = el('span', { class: 'ox-bu', text: q.bullet });
       b.style.minWidth = fs(Math.max(0, -(q.ind || 0)));
@@ -718,7 +723,34 @@
     if (p.flipV) t.push('scaleY(-1)');
     if (t.length) n.style.transform = t.join(' ');
   }
-  const role = (n, p) => { if (p.role) n.dataset.role = p.role; if (p.role === 'bg') n.classList.add('sl-bg'); return n; };
+  /** A shape's drop shadow, as the file has it (app/slides_ooxml.py shadow_of): cast by whatever the node draws. */
+  const shade = (n, p) => { const s = p.shadow; if (s && s.color) n.style.filter = `drop-shadow(${fs(s.dx || 0)} ${fs(s.dy || 0)} ${fs((s.blur || 0) / 2)} ${s.color})`; };
+  // A template's gradient from a point, as PowerPoint draws it (measured): the last colour on the circle through the
+  // shape's corners, each colour between a circle shrunk from that one towards the point the gradient starts at
+  // (g.at, fractions of the shape). From the centre that is a plain CSS circle; from anywhere else CSS has no such
+  // gradient, so it is an SVG one (a focal point) as the background picture.
+  const radial = (g, stops, p, aspect) => {
+    if (!Array.isArray(g.at)) return `radial-gradient(ellipse at center, ${stops})`;
+    const a = (p.w * (aspect || 16 / 9)) / (p.h || 1);  // the shape's width over its height
+    const [fx, fy] = [Math.min(1, Math.max(0, +g.at[0] || 0)), Math.min(1, Math.max(0, +g.at[1] || 0))];
+    if (Math.abs(fx - 0.5) < 0.002 && Math.abs(fy - 0.5) < 0.002) {
+      const r = Math.hypot(p.w * 100, p.h * 100 / (aspect || 16 / 9)) / 2;  // in cqw: 1% of the slide's width
+      return `radial-gradient(circle ${r.toFixed(3)}cqw at 50% 50%, ${stops})`;
+    }
+    const list = String(stops).split(/,\s*(?![^(]*\))/).map((t) => t.trim()).filter(Boolean);
+    const tags = list.map((t, i) => {
+      const m = /^(.*?)(?:\s+([\d.]+)%)?$/.exec(t);
+      const at = m[2] != null ? +m[2] / 100 : (list.length > 1 ? i / (list.length - 1) : 0);
+      return `<stop offset="${at}" stop-color="${m[1].trim().replace(/[<>"&]/g, '')}"/>`;
+    }).join('');
+    // the point a hair inside the circle (a corner lies on it, where a focal point is not defined)
+    const k = 0.998, x = (0.5 + (fx - 0.5) * k) * a, y = 0.5 + (fy - 0.5) * k;
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${a} 1" preserveAspectRatio="none"><defs>`
+      + `<radialGradient id="g" gradientUnits="userSpaceOnUse" cx="${a / 2}" cy="0.5" r="${Math.hypot(a, 1) / 2}" fx="${x}" fy="${y}">${tags}</radialGradient>`
+      + `</defs><rect width="${a}" height="1" fill="url(#g)"/></svg>`;
+    return `url("data:image/svg+xml,${encodeURIComponent(svg)}") 0 0 / 100% 100% no-repeat`;
+  };
+  const role = (n, p) => { if (p.role) n.dataset.role = p.role; if (p.role === 'bg') n.classList.add('sl-bg'); shade(n, p); return n; };
   function drawPrims(slide, prims, figs) {
     let svg = null;
     const lines = () => {
@@ -737,11 +769,15 @@
         const stops = p.grad && Array.isArray(p.grad.stops) && p.grad.stops.length > 2 ? p.grad.stops.join(', ') : `${p.fill}, ${p.grad && p.grad.to}`;
         n.style.background = p.grad ? `linear-gradient(${90 + (+p.grad.angle || 0)}deg, ${stops})` : (p.fill || 'transparent');
         if (p.line) n.style.border = `${Math.max(0.5, (p.lw || 0.75)) * PT}cqw solid ${p.line}`;
-        if (p.grad && p.grad.radial) n.style.background = `radial-gradient(ellipse at center, ${stops})`;
+        if (p.grad && p.grad.radial) n.style.background = radial(p.grad, stops, p, parseFloat(slide.style.aspectRatio) || 16 / 9);
         if (p.img) {  // a picture fill, stretched over the shape (or tiled)
           n.style.backgroundImage = `url("${p.img}")`;
-          n.style.backgroundSize = p.tile ? 'auto' : '100% 100%';
+          n.style.backgroundSize = p.tile ? (Array.isArray(p.tsize) ? `${fs(p.tsize[0])} ${fs(p.tsize[1])}` : 'auto') : '100% 100%';
           n.style.backgroundRepeat = p.tile ? 'repeat' : 'no-repeat';
+          if (p.tile && p.talign) {  // where the first tile sits (a:tile algn): top left, centre ...
+            const a = String(p.talign);
+            n.style.backgroundPosition = `${/l$/.test(a) || a === 'l' ? 'left' : /r$/.test(a) || a === 'r' ? 'right' : 'center'} ${/^t/.test(a) ? 'top' : /^b/.test(a) ? 'bottom' : 'center'}`;
+          }
           if (!p.fill) n.style.backgroundColor = 'transparent';
         }
         if (p.line && p.dash) n.style.borderStyle = 'dashed';
@@ -1296,7 +1332,10 @@
       const spare = view.planned.filter((q) => q.backup).length, shownN = view.planned.length - spare - (spare ? 1 : 0);
       count.textContent = `${shownN} slide${shownN === 1 ? '' : 's'}${spare ? ` + ${spare} backup` : ''}`;
       // a template font that isn't on this computer: said once, with what the preview shows instead
-      const fnote = (view.theme && view.theme.mode === 'template' && view.theme.font_note) || '';
+      // and a template whose slides could not be read back from the file: this preview is an approximation, said so
+      const tplTheme = (view.theme && view.theme.mode === 'template') ? view.theme : null;
+      const fnote = [tplTheme && !tplTheme.rendered && tplTheme.approx ? 'This preview is approximate: the slides could not be drawn from the template file itself. The downloaded .pptx is what counts.' : '',
+        (tplTheme && tplTheme.font_note) || ''].filter(Boolean).join(' ');
       fontNote.textContent = fnote; fontNote.hidden = !fnote;
     }
     let bigAt = -1;  // which planned slide the large view shows

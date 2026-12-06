@@ -2457,10 +2457,11 @@ def _fit_template_text(prs, slide, ph, items, deck) -> float:
             if n is None:  # the font isn't here, nor a stand-in: estimated from its kind
                 n = D.lines_for(text, size, w, Fo.css(st["font"]), st["bold"])
             h += n * size * max(0.5, st["line"] - red) * 1.2
+            # PowerPoint shrinks sizes and line spacing, not the space before and after a paragraph
             if i:
-                h += (st.get("before") or 0) * f
+                h += (st.get("before") or 0)
             if i < len(rows) - 1:
-                h += (st.get("after") or 0) * f
+                h += (st.get("after") or 0)
         return h
     f, red = FONT_SCALES[0]
     for f, red in FONT_SCALES:
@@ -2610,6 +2611,12 @@ def template_deck(outline: dict, which: str, figs: dict, label, typ: dict | None
             return tb.text_frame
 
         margin = int(sw * 0.07)
+        if app_draws and title_ph is not None and title_ph.top is not None and title_ph.height is not None \
+                and title_ph.top + title_ph.height > sh * 0.52:
+            # a template with its title low on the slide leaves no room under it for what the app draws (a table, a
+            # timeline): on such a slide the title goes to the top, in the template's own box, and the rest below it
+            box = (title_ph.left, int(sh * 0.05), title_ph.width, min(title_ph.height, int(sh * 0.2)))
+            title_ph.left, title_ph.top, title_ph.width, title_ph.height = box
         title_bottom = int((title_ph.top + title_ph.height) if title_ph is not None and title_ph.top is not None else sh * 0.22)
         content = (margin, title_bottom + int(sh * 0.03), sw - 2 * margin, int(sh * 0.92) - title_bottom - int(sh * 0.03))
 
@@ -3073,9 +3080,13 @@ def preview(outline: dict, tid: str = "", figures: int = 0, aspects: list | None
             rendered, fonts_used = render_template_deck(outline, which, stand, label)
             if len(rendered) == len(planned):
                 prims = rendered
-                th = {**th, "rendered": True, **font_info(which, fonts_used)}
-        except Exception:  # the approximate drawing (static/slides.js drawTemplateSlide) rather than nothing
-            pass
+                # the theme's own two fonts too: the slides the app draws on the template are set in them
+                named = {str(v) for v in (th.get("fonts") or {}).values() if v}
+                th = {**th, "rendered": True, **font_info(which, set(fonts_used) | named)}
+            else:
+                th = {**th, "approx": "the slides read back from the file do not match the outline"}
+        except Exception as e:  # the approximate drawing (static/slides.js drawTemplateSlide) rather than nothing,
+            th = {**th, "approx": str(e)[:200] or type(e).__name__}  # and the page says that it is approximate
     try:  # a model running on this computer: the page asks it once for the slides a short outline is missing
         from . import agents as _agents, formats as _formats
         lite = _formats.tier_for(_agents.active()) == "lite"
@@ -3129,13 +3140,44 @@ def _embedded_faces(tid: str) -> tuple[list, list]:
     return faces, unread
 
 
+_local_face_urls: dict[tuple, str] = {}
+
+
+def _local_faces(names) -> list:
+    """[{family, weight, style, url}] for the fonts among names that are on this computer only inside Microsoft
+    Office (Calibri, Aptos, Century Gothic ... on a Mac): the system doesn't list them, so the page loads the files
+    themselves and the preview is set in the font PowerPoint uses, not in a look-alike."""
+    from . import slides_fonts as Fo, slides_ooxml as X
+    out = []
+    for n in names:
+        try:
+            for f in Fo.web_faces(n):
+                p = Path(f["path"])
+                key = (str(p), p.stat().st_mtime)
+                url = _local_face_urls.get(key)
+                if not url or X.asset(url.rsplit("/", 1)[-1]) is None:  # not read yet, or let go since
+                    url = _local_face_urls[key] = X.font_url(p.read_bytes())
+                out.append({"family": f["family"], "weight": f["weight"], "style": f["style"], "url": url})
+        except Exception:  # a font file that can't be read: its stand-in is shown
+            continue
+    return out
+
+
 def font_info(tid: str, used) -> dict:
-    """{faces, font_report, font_note}: the template's embedded fonts for the page, and which of its fonts are
-    missing here and what the preview shows instead."""
+    """{faces, font_report, font_note}: the fonts the page loads to show the deck as PowerPoint does (the ones
+    embedded in the template, and the ones only Microsoft Office has on this computer), and which of the
+    template's fonts are missing here and what the preview shows instead."""
     from . import slides_fonts as Fo
     faces, unread = _embedded_faces(tid)
     rep = Fo.report(used, [f["family"] for f in faces])
-    return {"faces": faces, "font_report": rep, "font_note": Fo.note(rep)}
+    have = {str(f["family"]).lower() for f in faces}
+    local = []
+    for r in rep:  # the font itself, or the font shown in its place
+        n = r["font"] if r["installed"] else r.get("shown_as")
+        if n and not r["embedded"] and n.lower() not in have:
+            have.add(n.lower())
+            local.append(n)
+    return {"faces": faces + _local_faces(local), "font_report": rep, "font_note": Fo.note(rep)}
 
 
 _title_cache: dict[tuple, list] = {}

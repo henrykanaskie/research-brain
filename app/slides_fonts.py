@@ -58,8 +58,8 @@ STAND_INS: dict[str, tuple[str, ...]] = {
     "franklin gothic book": ("Libre Franklin", "Arial"),
     "franklin gothic medium": ("Libre Franklin", "Arial"),
     "consolas": ("Inconsolata", "Menlo", "Courier New"),
-    "aptos": ("Segoe UI", "Helvetica Neue", "Carlito", "Arial"),
-    "aptos display": ("Segoe UI", "Helvetica Neue", "Carlito", "Arial"),
+    "aptos": ("Aptos Display", "Segoe UI", "Helvetica Neue", "Carlito", "Arial"),
+    "aptos display": ("Aptos", "Segoe UI", "Helvetica Neue", "Carlito", "Arial"),
     "candara": ("Segoe UI", "Helvetica Neue", "Arial"),
     "corbel": ("Segoe UI", "Helvetica Neue", "Arial"),
     "constantia": ("Georgia", "Times New Roman"),
@@ -224,13 +224,24 @@ def runs(text: str, name: str) -> list[tuple[str, str]]:
     return out
 
 
+def _office_font_dirs() -> list[Path]:
+    """Folders where Microsoft Office keeps fonts for itself (Calibri, Aptos, Century Gothic ...; the fonts it
+    downloads on demand on Windows): PowerPoint sets text in them, but the system doesn't list them, so a browser
+    can't find them by name. The preview loads them from here (web_faces)."""
+    # RB_OFFICE_FONTS: more such folders (Office installed somewhere else; the tests), separated like PATH
+    more = [Path(d) for d in os.environ.get("RB_OFFICE_FONTS", "").split(os.pathsep) if d.strip()]
+    if sys.platform == "darwin":
+        return more + [Path(f"/Applications/Microsoft {app}.app/Contents/Resources/DFonts") for app in ("PowerPoint", "Word", "Excel")]
+    if os.name == "nt" and os.environ.get("LOCALAPPDATA"):
+        return more + [Path(os.environ["LOCALAPPDATA"]) / "Microsoft" / "FontCache" / "4" / "CloudFonts"]
+    return more
+
+
 def _font_dirs() -> list[Path]:
     home = Path.home()
     if sys.platform == "darwin":
         dirs = [Path("/System/Library/Fonts"), Path("/System/Library/Fonts/Supplemental"), Path("/Library/Fonts"),
-                home / "Library" / "Fonts",
-                # Microsoft Office for Mac keeps its fonts (Calibri, Cambria, Aptos ...) inside the app
-                Path("/Applications/Microsoft PowerPoint.app/Contents/Resources/DFonts")]
+                home / "Library" / "Fonts"]
     elif os.name == "nt":
         win = Path(os.environ.get("WINDIR", r"C:\Windows"))
         dirs = [win / "Fonts"]
@@ -238,7 +249,7 @@ def _font_dirs() -> list[Path]:
             dirs.append(Path(os.environ["LOCALAPPDATA"]) / "Microsoft" / "Windows" / "Fonts")
     else:
         dirs = [Path("/usr/share/fonts"), Path("/usr/local/share/fonts"), home / ".fonts", home / ".local/share/fonts"]
-    return [d for d in dirs if d.is_dir()]
+    return [d for d in dirs + _office_font_dirs() if d.is_dir()]
 
 
 def _sfnt_names(data: bytes, base: int = 0) -> tuple[set[str], str]:
@@ -340,7 +351,8 @@ def _pil_font(name: str, bold: bool):
             _fonts[key] = None
         return _fonts[key]
     installed()
-    faces = _files.get(name.lower()) or []
+    # Office's own copy first: the one PowerPoint sets the text in (web_faces)
+    faces = sorted(_files.get(name.lower()) or [], key=lambda f: 0 if _in_office_dir(f[0]) else 1)
     want = ("bold",) if bold else ("regular", "roman", "book", "normal", "medium")
     pick = next((f for f in faces if f[2] in want), None) or next((f for f in faces if ("bold" in f[2]) == bold), None) \
         or (faces[0] if faces else None)
@@ -435,6 +447,57 @@ def has(name: str) -> bool:
     if bundled_file(name) is not None:
         return True
     return name.strip().lower() in installed()
+
+
+def _in_office_dir(path: str) -> bool:
+    return any(str(path).startswith(str(d) + os.sep) for d in _office_font_dirs())
+
+
+_web_faces: dict[str, list[dict]] = {}
+
+
+def web_faces(name: str) -> list[dict]:
+    """[{family, weight, style, path}]: the regular, bold, italic and bold italic files of a font that Microsoft
+    Office keeps for itself on this computer (PowerPoint shows it; the system often doesn't list it, so a browser
+    can't find it by name), for the page to load as a web font. [] for a font Office doesn't carry (the browser
+    finds an installed one by name), one the app carries, or one that isn't here at all."""
+    low = (name or "").strip().lower()
+    if not low or bundled_file(name) is not None:
+        return []
+    installed()
+    if low in _web_faces:
+        return _web_faces[low]
+    # Office's own copy even when the system has the font too: it is the one PowerPoint sets the text in, and the
+    # two can differ (the Rockwell of macOS is wider than Office's, so lines broke at other words)
+    files = [f for f in (_files.get(low) or []) if _in_office_dir(f[0])]
+    out: list[dict] = []
+    if files:
+        seen = set()
+        for path, idx, sub in files:
+            if idx or path.lower().endswith((".ttc", ".otc")):
+                continue  # a collection can't be handed to the browser as one face
+            try:
+                with open(path, "rb") as f:
+                    data = f.read(40 * 1024 * 1024)
+            except OSError:
+                continue
+            # the family as PowerPoint names it (name ID 1: "Aptos Light" is its own font there, not a weight of Aptos)
+            if _name_record(data, 1).strip().lower() != low:
+                continue
+            try:  # bold and italic as the font itself says (head.macStyle), not as its style is worded
+                mac = struct.unpack_from(">H", _table(data, b"head"), 44)[0]
+                key = (bool(mac & 1), bool(mac & 2))
+            except struct.error:
+                key = ("bold" in sub, "italic" in sub or "oblique" in sub)
+            if key in seen:
+                continue
+            seen.add(key)
+            out.append({"family": name.strip(), "weight": 700 if key[0] else 400, "style": "italic" if key[1] else "normal",
+                        "path": path})
+        if out and not any(f["weight"] == 400 and f["style"] == "normal" for f in out):
+            out = []  # no regular face readable: the stand-in is shown
+    _web_faces[low] = out
+    return out
 
 
 def kind(name: str) -> str:
