@@ -257,20 +257,32 @@
         run: () => { const rb = window.__rb; if (rb && rb.openChat && $('#chat') && $('#chat').hidden) rb.openChat(); mount(); set(k.id, { focus: true }); } });
     }
   }
-  // Asking outright for something interactive counts as picking Interactive page ("make an interactive page on X",
-  // "build me an interactive explainer", "make this interactive"); the same pattern as app/intent.py page_asked().
-  const PAGE_NOUN = '(?:page|web ?page|explainer|demo|demonstration|simulation|simulator|sim|tool|widget|visuali[sz]ation|visual|app|calculator|playground|dashboard|figure|diagram|chart|plot|graph|model|version|explorer|walk-?through|tutorial|lesson|quiz|thing|one)s?';
-  const PAGE_WHAT = '(?:interactive|explorable)\\s+(?:[\\w-]+\\s+){0,3}?' + PAGE_NOUN + '\\b';
-  const PAGE_ASKED = new RegExp('^\\s*/page\\b'
-    + '|^\\s*(?:(?:can|could|would) you\\s+|please\\s+)?(?:an?\\s+|one\\s+|another\\s+)?' + PAGE_WHAT
-    + '|\\b(?:make|build|create|generate|give|show|want|need|like|love|design|write|draft|produce|prepare|code|turn|put|convert)\\b[^.?!\\n]{0,80}?\\b' + PAGE_WHAT
-    + '|\\b(?:make|turn)\\s+(?:it|this|that|these|those|them)\\s+(?:[\\w-]+\\s+){0,2}?(?:interactive|explorable)\\b'
-    + '|\\b(?:as|into|in)\\s+an?\\s+' + PAGE_WHAT, 'i');
-  const PAGE_NOT = /\b(?:don'?t|do not|not|non|without|no|isn'?t|aren'?t|instead of)\b[\s-]*(?:[\w-]+\s+){0,3}?(?:interactive|explorable)\b/i;
-  /** The format a question asks for outright in words ('' when it asks for none): today, an interactive page. */
+  // Asking outright, in words, for a format counts as picking it ("make a chart of the yields", "build me an
+  // interactive explainer", "make slides for my talk"); talking about one does not. The patterns are
+  // static/asked.json, the list app/intent.py asked() reads, so the chat and the server make the same choice.
+  let RULES = null;
+  fetch('/static/asked.json').then((r) => r.json()).then((d) => {
+    RULES = { order: d.order, max: d.max, start: new RegExp(d.question_start), ok: new RegExp(d.question_ok),
+      neg: Object.fromEntries(Object.entries(d.neg).map(([k, v]) => [k, new RegExp(v)])),
+      kinds: Object.fromEntries(Object.entries(d.kinds).map(([k, v]) => [k, v.map((p) => new RegExp(p))])) };
+  }).catch(() => { /* without the list a question is only what was picked */ });
+  /** The format a question asks for outright in words ('' when it asks for none). */
   function asked(question) {
-    const q = String(question || '').split(/\s+/).filter(Boolean).join(' ');
-    return q && q.length <= 600 && PAGE_ASKED.test(q) && !PAGE_NOT.test(q) ? 'page' : '';
+    const raw = String(question || '');
+    if (!RULES || !raw.trim() || raw.split(/\s+/).filter(Boolean).join(' ').length > RULES.max) return '';
+    let best = null;
+    raw.split(/(?<=[.!?;:])\s+|\n+/).forEach((sent, n) => {
+      const s = sent.split(/\s+/).filter(Boolean).join(' ').toLowerCase();
+      if (!s || (RULES.start.test(s) && !RULES.ok.test(s))) return;
+      RULES.order.forEach((kind, o) => {
+        if (RULES.neg[kind].test(s)) return;
+        for (const pat of RULES.kinds[kind]) {
+          const m = pat.exec(s);
+          if (m && (!best || n < best[0] || (n === best[0] && (m.index < best[1] || (m.index === best[1] && o < best[2]))))) best = [n, m.index, o, kind];
+        }
+      });
+    });
+    return best ? best[3] : '';
   }
   window.__rbMake = { get: () => cur, set: (id) => set(id), take, asked, kinds: KINDS.map((k) => k.id).filter(Boolean),
     name: (id) => { const l = kindOf(id).art; return l.charAt(0).toUpperCase() + l.slice(1); },

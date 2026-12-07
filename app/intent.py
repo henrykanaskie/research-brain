@@ -347,27 +347,55 @@ def slides_asked(question: str) -> bool:
     return bool(q) and len(q) <= 600 and bool(SLIDES_ASKED.search(q))
 
 
-# Asking outright for something interactive counts as picking Interactive page: "make an interactive page on sheath
-# formation", "build me an interactive explainer", "an interactive simulation of the Child law", "make this
-# interactive", "/page". A page that is only mentioned ("what makes a page interactive?", "not interactive") is not.
-# static/makepicker.js has the same pattern (asked()), so the chat shows and sends the same choice.
-_PAGE_NOUN = (r"(?:page|web ?page|explainer|demo|demonstration|simulation|simulator|sim|tool|widget|visuali[sz]ation|visual|app|"
-              r"calculator|playground|dashboard|figure|diagram|chart|plot|graph|model|version|explorer|walk-?through|"
-              r"tutorial|lesson|quiz|thing|one)s?")
-_PAGE_WHAT = r"(?:interactive|explorable)\s+(?:[\w-]+\s+){0,3}?" + _PAGE_NOUN + r"\b"
-PAGE_ASKED = re.compile(
-    r"^\s*/page\b"
-    r"|^\s*(?:(?:can|could|would) you\s+|please\s+)?(?:an?\s+|one\s+|another\s+)?" + _PAGE_WHAT +
-    r"|\b(?:make|build|create|generate|give|show|want|need|like|love|design|write|draft|produce|prepare|code|turn|put|convert)\b[^.?!\n]{0,80}?\b" + _PAGE_WHAT +
-    r"|\b(?:make|turn)\s+(?:it|this|that|these|those|them)\s+(?:[\w-]+\s+){0,2}?(?:interactive|explorable)\b"
-    r"|\b(?:as|into|in)\s+an?\s+" + _PAGE_WHAT, re.I)
-PAGE_NOT = re.compile(r"\b(?:don'?t|do not|not|non|without|no|isn'?t|aren'?t|instead of)\b[\s-]*(?:[\w-]+\s+){0,3}?(?:interactive|explorable)\b", re.I)
+# Asking outright, in words, for a format counts as picking it in the Make menu: "make a chart of the yields", "draw a
+# diagram of the pipeline", "build me an interactive explainer", "make slides for my talk", "write a Python script to
+# fit this". Talking about one does not ("the chart in Fig. 2 is wrong", "I'm giving a presentation on X", "how do I
+# make a chart in matplotlib?", "no slides"). The patterns are static/asked.json, read by the chat too
+# (static/makepicker.js asked()), so both make the same choice.
+_ASKED: dict | None = None
+
+
+def _asked_rules() -> dict:
+    global _ASKED
+    if _ASKED is None:
+        from . import paths as _paths
+        doc = json.loads((_paths.static_dir() / "asked.json").read_text(encoding="utf-8"))
+        _ASKED = {"order": doc["order"], "max": int(doc["max"]), "start": re.compile(doc["question_start"]),
+                  "ok": re.compile(doc["question_ok"]), "neg": {k: re.compile(v) for k, v in doc["neg"].items()},
+                  "kinds": {k: [re.compile(p) for p in v] for k, v in doc["kinds"].items()}}
+    return _ASKED
+
+
+def asked(question: str) -> str:
+    """The format the question asks for outright ("" when it asks for none)."""
+    raw = str(question or "")
+    if not raw.strip():
+        return ""
+    try:
+        r = _asked_rules()
+    except Exception as e:  # the answer is ordinary without the list
+        print(f"[research_brain] asked.json: {e!r}")
+        return ""
+    if len(" ".join(raw.split())) > r["max"]:
+        return ""
+    best = None
+    for n, sent in enumerate(re.split(r"(?<=[.!?;:])\s+|\n+", raw)):
+        s = " ".join(sent.split()).lower()
+        if not s or (r["start"].search(s) and not r["ok"].search(s)):
+            continue
+        for o, kind in enumerate(r["order"]):
+            if r["neg"][kind].search(s):
+                continue
+            for pat in r["kinds"][kind]:
+                m = pat.search(s)
+                if m and (best is None or (n, m.start(), o) < best[:3]):
+                    best = (n, m.start(), o, kind)
+    return best[3] if best else ""
 
 
 def page_asked(question: str) -> bool:
-    """The question asks outright for an interactive page (it then counts as picking Interactive page in Make)."""
-    q = " ".join(str(question or "").split())
-    return bool(q) and len(q) <= 600 and bool(PAGE_ASKED.search(q)) and not PAGE_NOT.search(q)
+    """The question asks outright for an interactive page."""
+    return asked(question) == "page"
 
 
 SLIDES_NOT_PICKED = ("\n\n(Note from the app: the user did not pick Slides in the Make menu, so do not write a ```slides "

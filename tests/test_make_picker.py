@@ -106,41 +106,52 @@ def test_the_choice_is_kept_with_the_conversation():
     assert "make" not in chats._clean({"role": "user", "content": "q", "make": "<script>"})
 
 
-PAGE_YES = ["make an interactive page on sheath formation", "Can you build me an interactive explainer of the Child law?",
-            "I want an interactive simulation of a plasma sheath", "make this interactive", "/page sheath formation",
-            "Interactive demo of Debye shielding", "turn that chart into an interactive one",
-            "give me a nice interactive 3D visualization of orbitals", "Build interactive plots of the yields"]
-PAGE_NO = ["what makes a page interactive?", "not an interactive page, just a summary",
-           "How do interactive simulations help students?", "summarize the paper on interactive learning tools",
-           "make a chart of yields", "Why do interactive tool makers avoid sliders?", ""]
+ASKED = {
+    "page": ["make an interactive page on sheath formation", "Can you build me an interactive explainer of the Child law?",
+             "make this interactive", "/page sheath", "turn that chart into an interactive one",
+             "Make an interactive chart of the yields", "I want an interactive simulation of a plasma sheath"],
+    "chart": ["make a chart of the yields by year", "Plot thrust against power for these papers",
+              "can you draw me a bar chart comparing the three methods?", "I'd like a plot of efficiency vs voltage",
+              "show this as a chart", "A histogram of the publication years", "/chart yields",
+              "Here are the numbers. Could you graph them?"],
+    "diagram": ["draw a diagram of the pipeline", "make me a flowchart of the protocol",
+                "I want a schematic of the apparatus", "show the method as a diagram", "/diagram x"],
+    "slides": ["make slides for my talk on sheaths", "create a presentation about the breathing mode",
+               "turn this into a slide", "I need a deck for group meeting", "build me a 5 slide deck on X",
+               "make me some slides", "/slides x"],
+    "python": ["write a python script to fit these data", "write code to bootstrap the interval",
+               "fit this with a power law in python", "give me python code for the FFT", "/python fft",
+               "plot the yields in python"],
+}
+# talking about a format is not asking for one
+NOT_ASKED = ["the chart in Fig. 2 is wrong", "I'm giving a presentation on sheaths next week, what should I focus on?",
+             "how do I make a chart in matplotlib?", "what makes a page interactive?", "no slides, just a summary",
+             "don't make a chart", "summarize the paper", "What does the diagram in the paper show?",
+             "I like the chart you made", "the slides from last week were too long", "explain how python handles floats",
+             "thanks, that diagram is perfect", "is the plot in section 3 a histogram?",
+             "they show a diagram of the thruster in the intro", "Why do interactive tool makers avoid sliders?",
+             "can you explain the plot twist", "my talk has 12 slides, is that too many?", "show me the chart again",
+             "make the chart bigger", "not an interactive page, just a summary", "", "x" * 700 + " make a chart of it"]
 
 
-def test_asking_for_an_interactive_page_in_words_counts_as_picking_it():
+def test_asking_outright_for_a_format_counts_as_picking_it_and_talking_about_one_does_not():
     from app import intent
-    for q in PAGE_YES:
-        assert intent.page_asked(q), q
-    for q in PAGE_NO:
-        assert not intent.page_asked(q), q
+    for kind, qs in ASKED.items():
+        for q in qs:
+            assert intent.asked(q) == kind, (kind, q)
+    for q in NOT_ASKED:
+        assert intent.asked(q) == "", q
 
 
-def test_the_chat_reads_the_same_questions_as_the_server():
-    """static/makepicker.js asked() carries the same pattern as app/intent.py page_asked(): the lists of nouns and
-    verbs are the same text in both files."""
-    import re
-    from pathlib import Path
-    root = Path(__file__).resolve().parent.parent
-    js, py = (root / "static" / "makepicker.js").read_text(), (root / "app" / "intent.py").read_text()
-    noun_js = re.search(r"const PAGE_NOUN = '\(\?:([^']+)\)s\?';", js).group(1)
-    noun_py = "".join(re.findall(r'r"([^"]*)"', py[py.index("_PAGE_NOUN = "):py.index("_PAGE_WHAT = ")]))
-    assert noun_py == "(?:" + noun_js + ")s?"
-    verbs = "make|build|create|generate|give|show|want|need|like|love|design|write|draft|produce|prepare|code|turn|put|convert"
-    assert verbs in js and verbs in py
-
-
-def test_a_page_asked_for_in_words_gets_the_picked_hint():
+def test_a_format_asked_for_in_words_gets_the_picked_hint():
     from app import server
+    for kind, q in (("page", "make an interactive page on sheath formation"), ("chart", "make a chart of the yields by year"),
+                    ("diagram", "draw a diagram of the pipeline"), ("slides", "make slides for my talk on sheaths"),
+                    ("python", "write a python script to fit these data")):
+        extra, picked = {}, {}
+        out = server._routed(q, "CONTEXT", extra)
+        assert out == server._routed(q, "CONTEXT", picked, make=kind), q
+        assert extra.get("intent") == kind and out != "CONTEXT", q
     extra = {}
-    out = server._routed("make an interactive page on sheath formation", "CONTEXT", extra)
-    picked = {}
-    assert out == server._routed("make an interactive page on sheath formation", "CONTEXT", picked, make="page")
-    assert extra.get("intent") == "page" and out != "CONTEXT"
+    server._routed("I'm giving a presentation on sheaths next week, what should I focus on?", "CONTEXT", extra)
+    assert extra.get("intent") != "slides"

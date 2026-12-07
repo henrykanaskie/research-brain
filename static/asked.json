@@ -1,0 +1,70 @@
+{
+ "about": "Asking outright, in words, for a format counts as picking it in Make (static/makepicker.js asked(), app/intent.py asked()). One list for the chat and the server. Each sentence of the question is tried on its own, lower-cased; a sentence that asks how or why (start below) or says not (neg) does not count; the earliest match wins, then order.",
+ "order": [
+  "page",
+  "python",
+  "slides",
+  "diagram",
+  "chart"
+ ],
+ "max": 600,
+ "question_start": "^(?:how|why|when|where|who|whose|what|which|is|are|was|were|does|do|did|should|explain|define|tell me about|describe|discuss)\\b",
+ "question_ok": "\\b(?:can you|could you|would you|will you|please|i want|i need|i'?d like|we need)\\b",
+ "kinds": {
+  "page": [
+   "^/page\\b",
+   "^(?:(?:can|could|would) you\\s+|please\\s+)?(?:an?\\s+|one\\s+|another\\s+)?(?:interactive|explorable)\\s+(?:[\\w-]+\\s+){0,3}?(?:page|web ?page|explainer|demo|demonstration|simulation|simulator|sim|tool|widget|visuali[sz]ation|visual|app|calculator|playground|dashboard|figure|diagram|chart|plot|graph|model|version|explorer|walk-?through|tutorial|lesson|quiz|thing|one)s?\\b",
+   "\\b(?:make|build|create|generate|give|show|want|need|like|love|design|write|draft|produce|prepare|code|turn|put|convert)\\b[^.?!\\n]{0,80}?\\b(?:interactive|explorable)\\s+(?:[\\w-]+\\s+){0,3}?(?:page|web ?page|explainer|demo|demonstration|simulation|simulator|sim|tool|widget|visuali[sz]ation|visual|app|calculator|playground|dashboard|figure|diagram|chart|plot|graph|model|version|explorer|walk-?through|tutorial|lesson|quiz|thing|one)s?\\b",
+   "\\b(?:make|turn)\\s+(?:it|this|that|these|those|them)\\s+(?:[\\w-]+\\s+){0,2}?(?:interactive|explorable)\\b",
+   "\\b(?:as|into|in)\\s+an?\\s+(?:interactive|explorable)\\s+(?:[\\w-]+\\s+){0,3}?(?:page|web ?page|explainer|demo|demonstration|simulation|simulator|sim|tool|widget|visuali[sz]ation|visual|app|calculator|playground|dashboard|figure|diagram|chart|plot|graph|model|version|explorer|walk-?through|tutorial|lesson|quiz|thing|one)s?\\b"
+  ],
+  "slides": [
+   "^/slides?\\b",
+   "\\b(?<!they )(?<!he )(?<!she )(?<!it )(?<!authors )(?<!author )(?<!paper )(?<!papers )(?<!which )(?<!that )(?<!who )(?<!study )(?<!studies )(?<!figure )(?:(?:make|build|create|generate|draw|plot|sketch|design|write|draft|produce|prepare|code|render|do|put together)\\s+(?:me\\s+|us\\s+)?|(?:give|show|get)\\s+(?:me|us)\\s+)(?:up\\s+)?(?:a|an|some|another|one|two|three|four|five|a few|a couple of|several|\\d+)\\s+(?:(?!(?:of|a|an|the|in|on|for|to|and|or|is|are|was|that|this|these|those|with|about|from|my|your|our|it)\\b)[\\w-]+\\s+){0,3}?(?:slides?|(?:slide )?decks?|presentations?|powerpoints?|pptx?)\\b",
+   "\\b(?:i|we)(?:'d|\u2019d| would)?\\s+(?:like|love|want|need)\\s+(?:to (?:see|have|get)\\s+)?(?:a|an|some|another|one|two|three|four|five|a few|a couple of|several|\\d+)\\s+(?:(?!(?:of|a|an|the|in|on|for|to|and|or|is|are|was|that|this|these|those|with|about|from|my|your|our|it)\\b)[\\w-]+\\s+){0,3}?(?:slides?|(?:slide )?decks?|presentations?|powerpoints?|pptx?)\\b",
+   "\\b(?:can|could|may)\\s+(?:i|we)\\s+(?:have|get|see)\\s+(?:a|an|some|another|one|two|three|four|five|a few|a couple of|several|\\d+)\\s+(?:(?!(?:of|a|an|the|in|on|for|to|and|or|is|are|was|that|this|these|those|with|about|from|my|your|our|it)\\b)[\\w-]+\\s+){0,3}?(?:slides?|(?:slide )?decks?|presentations?|powerpoints?|pptx?)\\b",
+   "\\b(?:make|turn|put|convert|show|draw|render|lay|present|give|redo|do|plot|format|visuali[sz]e|summari[sz]e|explain)\\b[^.?!\\n]{0,80}?\\b(?:as|into|in|onto|on|with)\\s+(?:a|an|some|another|one|two|three|four|five|a few|a couple of|several|\\d+)\\s+(?:(?!(?:of|a|an|the|in|on|for|to|and|or|is|are|was|that|this|these|those|with|about|from|my|your|our|it)\\b)[\\w-]+\\s+){0,3}?(?:slides?|(?:slide )?decks?|presentations?|powerpoints?|pptx?)\\b",
+   "^(?:please\\s+)?(?:a|an|one|another)\\s+(?:(?!(?:of|a|an|the|in|on|for|to|and|or|is|are|was|that|this|these|those|with|about|from|my|your|our|it)\\b)[\\w-]+\\s+){0,3}?(?:slides?|(?:slide )?decks?|presentations?|powerpoints?|pptx?)\\s+(?:of|for|showing|comparing|with|about|on|that|to)\\b",
+   "\\b(?:make|build|create|generate|draw|draft|produce|prepare|write|design)\\s+(?:me\\s+|us\\s+)?(?:(?!(?:of|a|an|the|in|on|for|to|and|or|is|are|was|that|this|these|those|with|about|from|my|your|our|it)\\b)[\\w-]+\\s+){0,1}?(?:slides|decks)\\b",
+   "\\b(?:make|turn|put|convert|build|change|transform|move|reformat|format|lay)\\b[^.?!\\n]{0,80}?\\b(?:into|onto|on|to|as|in)\\s+(?:a |an |one |its own |a single |some |two |three |a few |several |\\d+ )?(?:slides?|(?:slide )?deck|powerpoint(?: slides?| deck)?|ppt(?: slides?)?|pptx)\\b",
+   "\\b(?:make|build|create|draft|give|prepare|write|do|need|want)\\s+(?:me\\s+|us\\s+)?(?:a |an |one |its own |a single |some |two |three |a few |several |\\d+ )?(?:slides?|(?:slide )?deck|powerpoint(?: slides?| deck)?|ppt(?: slides?)?|pptx)\\s+(?:of|from|about|on|for|with|showing|that shows|summari[sz]ing|out of)\\b",
+   "^(?:(?:can|could|would) you\\s+|please\\s+)?(?:a|one|another)\\s+slides?\\s+(?:of|with|showing|for|about|on)\\b",
+   "\\b(?:make|turn)\\s+(?:this|that|these|those|it|them|the|your|my|both)\\b[^.?!\\n]{0,60}?\\s(?:a|an|one|its own|a single|their own)\\s+(?:slides?|(?:slide )?deck)\\b",
+   "\\bslide-?ify\\b"
+  ],
+  "python": [
+   "^/(?:python|py)\\b",
+   "\\b(?<!they )(?<!he )(?<!she )(?<!it )(?<!authors )(?<!author )(?<!paper )(?<!papers )(?<!which )(?<!that )(?<!who )(?<!study )(?<!studies )(?<!figure )(?:(?:make|build|create|generate|draw|plot|sketch|design|write|draft|produce|prepare|code|render|do|put together)\\s+(?:me\\s+|us\\s+)?|(?:give|show|get)\\s+(?:me|us)\\s+)(?:up\\s+)?(?:a|an|some|another|one|two|three|four|five|a few|a couple of|several|\\d+)\\s+(?:(?!(?:of|a|an|the|in|on|for|to|and|or|is|are|was|that|this|these|those|with|about|from|my|your|our|it)\\b)[\\w-]+\\s+){0,3}?(?:python(?:\\s+(?:code|scripts?|programs?|functions?|snippets?|notebooks?))?)\\b",
+   "\\b(?:i|we)(?:'d|\u2019d| would)?\\s+(?:like|love|want|need)\\s+(?:to (?:see|have|get)\\s+)?(?:a|an|some|another|one|two|three|four|five|a few|a couple of|several|\\d+)\\s+(?:(?!(?:of|a|an|the|in|on|for|to|and|or|is|are|was|that|this|these|those|with|about|from|my|your|our|it)\\b)[\\w-]+\\s+){0,3}?(?:python(?:\\s+(?:code|scripts?|programs?|functions?|snippets?|notebooks?))?)\\b",
+   "\\b(?:can|could|may)\\s+(?:i|we)\\s+(?:have|get|see)\\s+(?:a|an|some|another|one|two|three|four|five|a few|a couple of|several|\\d+)\\s+(?:(?!(?:of|a|an|the|in|on|for|to|and|or|is|are|was|that|this|these|those|with|about|from|my|your|our|it)\\b)[\\w-]+\\s+){0,3}?(?:python(?:\\s+(?:code|scripts?|programs?|functions?|snippets?|notebooks?))?)\\b",
+   "\\b(?:make|turn|put|convert|show|draw|render|lay|present|give|redo|do|plot|format|visuali[sz]e|summari[sz]e|explain)\\b[^.?!\\n]{0,80}?\\b(?:as|into|in|onto|on|with)\\s+(?:a|an|some|another|one|two|three|four|five|a few|a couple of|several|\\d+)\\s+(?:(?!(?:of|a|an|the|in|on|for|to|and|or|is|are|was|that|this|these|those|with|about|from|my|your|our|it)\\b)[\\w-]+\\s+){0,3}?(?:python(?:\\s+(?:code|scripts?|programs?|functions?|snippets?|notebooks?))?)\\b",
+   "^(?:please\\s+)?(?:a|an|one|another)\\s+(?:(?!(?:of|a|an|the|in|on|for|to|and|or|is|are|was|that|this|these|those|with|about|from|my|your|our|it)\\b)[\\w-]+\\s+){0,3}?(?:python(?:\\s+(?:code|scripts?|programs?|functions?|snippets?|notebooks?))?)\\s+(?:of|for|showing|comparing|with|about|on|that|to)\\b",
+   "\\b(?:write|give|generate|produce|create|make|draft)\\s+(?:me\\s+|us\\s+)?(?:a\\s+|some\\s+|the\\s+)?(?:short\\s+|quick\\s+|small\\s+|simple\\s+)?(?:python(?:\\s+(?:code|script|program|function|snippet))?|code|script)\\s+(?:to|that|which|for)\\b",
+   "\\b(?:compute|calculate|fit|simulate|solve|run|do|plot|write|code|estimate|analy[sz]e|model|implement|make|show)\\b[^.?!\\n]{0,100}?\\b(?:in|with|using)\\s+python\\b"
+  ],
+  "diagram": [
+   "^/(?:diagram|flowchart)\\b",
+   "\\b(?<!they )(?<!he )(?<!she )(?<!it )(?<!authors )(?<!author )(?<!paper )(?<!papers )(?<!which )(?<!that )(?<!who )(?<!study )(?<!studies )(?<!figure )(?:(?:make|build|create|generate|draw|plot|sketch|design|write|draft|produce|prepare|code|render|do|put together)\\s+(?:me\\s+|us\\s+)?|(?:give|show|get)\\s+(?:me|us)\\s+)(?:up\\s+)?(?:a|an|some|another|one|two|three|four|five|a few|a couple of|several|\\d+)\\s+(?:(?!(?:of|a|an|the|in|on|for|to|and|or|is|are|was|that|this|these|those|with|about|from|my|your|our|it)\\b)[\\w-]+\\s+){0,3}?(?:diagrams?|flow ?charts?|schematics?|mind ?maps?)\\b",
+   "\\b(?:i|we)(?:'d|\u2019d| would)?\\s+(?:like|love|want|need)\\s+(?:to (?:see|have|get)\\s+)?(?:a|an|some|another|one|two|three|four|five|a few|a couple of|several|\\d+)\\s+(?:(?!(?:of|a|an|the|in|on|for|to|and|or|is|are|was|that|this|these|those|with|about|from|my|your|our|it)\\b)[\\w-]+\\s+){0,3}?(?:diagrams?|flow ?charts?|schematics?|mind ?maps?)\\b",
+   "\\b(?:can|could|may)\\s+(?:i|we)\\s+(?:have|get|see)\\s+(?:a|an|some|another|one|two|three|four|five|a few|a couple of|several|\\d+)\\s+(?:(?!(?:of|a|an|the|in|on|for|to|and|or|is|are|was|that|this|these|those|with|about|from|my|your|our|it)\\b)[\\w-]+\\s+){0,3}?(?:diagrams?|flow ?charts?|schematics?|mind ?maps?)\\b",
+   "\\b(?:make|turn|put|convert|show|draw|render|lay|present|give|redo|do|plot|format|visuali[sz]e|summari[sz]e|explain)\\b[^.?!\\n]{0,80}?\\b(?:as|into|in|onto|on|with)\\s+(?:a|an|some|another|one|two|three|four|five|a few|a couple of|several|\\d+)\\s+(?:(?!(?:of|a|an|the|in|on|for|to|and|or|is|are|was|that|this|these|those|with|about|from|my|your|our|it)\\b)[\\w-]+\\s+){0,3}?(?:diagrams?|flow ?charts?|schematics?|mind ?maps?)\\b",
+   "^(?:please\\s+)?(?:a|an|one|another)\\s+(?:(?!(?:of|a|an|the|in|on|for|to|and|or|is|are|was|that|this|these|those|with|about|from|my|your|our|it)\\b)[\\w-]+\\s+){0,3}?(?:diagrams?|flow ?charts?|schematics?|mind ?maps?)\\s+(?:of|for|showing|comparing|with|about|on|that|to)\\b"
+  ],
+  "chart": [
+   "^/(?:chart|plot|graph)\\b",
+   "\\b(?<!they )(?<!he )(?<!she )(?<!it )(?<!authors )(?<!author )(?<!paper )(?<!papers )(?<!which )(?<!that )(?<!who )(?<!study )(?<!studies )(?<!figure )(?:(?:make|build|create|generate|draw|plot|sketch|design|write|draft|produce|prepare|code|render|do|put together)\\s+(?:me\\s+|us\\s+)?|(?:give|show|get)\\s+(?:me|us)\\s+)(?:up\\s+)?(?:a|an|some|another|one|two|three|four|five|a few|a couple of|several|\\d+)\\s+(?:(?!(?:of|a|an|the|in|on|for|to|and|or|is|are|was|that|this|these|those|with|about|from|my|your|our|it)\\b)[\\w-]+\\s+){0,3}?(?:charts?|plots?|graphs?|histograms?|heat ?maps?)\\b",
+   "\\b(?:i|we)(?:'d|\u2019d| would)?\\s+(?:like|love|want|need)\\s+(?:to (?:see|have|get)\\s+)?(?:a|an|some|another|one|two|three|four|five|a few|a couple of|several|\\d+)\\s+(?:(?!(?:of|a|an|the|in|on|for|to|and|or|is|are|was|that|this|these|those|with|about|from|my|your|our|it)\\b)[\\w-]+\\s+){0,3}?(?:charts?|plots?|graphs?|histograms?|heat ?maps?)\\b",
+   "\\b(?:can|could|may)\\s+(?:i|we)\\s+(?:have|get|see)\\s+(?:a|an|some|another|one|two|three|four|five|a few|a couple of|several|\\d+)\\s+(?:(?!(?:of|a|an|the|in|on|for|to|and|or|is|are|was|that|this|these|those|with|about|from|my|your|our|it)\\b)[\\w-]+\\s+){0,3}?(?:charts?|plots?|graphs?|histograms?|heat ?maps?)\\b",
+   "\\b(?:make|turn|put|convert|show|draw|render|lay|present|give|redo|do|plot|format|visuali[sz]e|summari[sz]e|explain)\\b[^.?!\\n]{0,80}?\\b(?:as|into|in|onto|on|with)\\s+(?:a|an|some|another|one|two|three|four|five|a few|a couple of|several|\\d+)\\s+(?:(?!(?:of|a|an|the|in|on|for|to|and|or|is|are|was|that|this|these|those|with|about|from|my|your|our|it)\\b)[\\w-]+\\s+){0,3}?(?:charts?|plots?|graphs?|histograms?|heat ?maps?)\\b",
+   "^(?:please\\s+)?(?:a|an|one|another)\\s+(?:(?!(?:of|a|an|the|in|on|for|to|and|or|is|are|was|that|this|these|those|with|about|from|my|your|our|it)\\b)[\\w-]+\\s+){0,3}?(?:charts?|plots?|graphs?|histograms?|heat ?maps?)\\s+(?:of|for|showing|comparing|with|about|on|that|to)\\b",
+   "^(?:(?:can|could|would) you\\s+|please\\s+)*(?:plot|graph|chart)\\s+(?!is\\b|was\\b|are\\b|shows?\\b|of\\b|twists?\\b|holes?\\b|points?\\b)[\\w$\\\\(]"
+  ]
+ },
+ "neg": {
+  "slides": "\\b(?:don'?t|do not|not|non|without|no|never|isn'?t|aren'?t|instead of|rather than)\\b[\\s-]*(?:[\\w-]+\\s+){0,4}?(?:slides?|(?:slide )?decks?|presentations?|powerpoints?|pptx?)\\b",
+  "python": "\\b(?:don'?t|do not|not|non|without|no|never|isn'?t|aren'?t|instead of|rather than)\\b[\\s-]*(?:[\\w-]+\\s+){0,4}?(?:python|code|scripts?)\\b",
+  "diagram": "\\b(?:don'?t|do not|not|non|without|no|never|isn'?t|aren'?t|instead of|rather than)\\b[\\s-]*(?:[\\w-]+\\s+){0,4}?(?:diagrams?|flow ?charts?|schematics?|mind ?maps?)\\b",
+  "chart": "\\b(?:don'?t|do not|not|non|without|no|never|isn'?t|aren'?t|instead of|rather than)\\b[\\s-]*(?:[\\w-]+\\s+){0,4}?(?:charts?|plots?|graphs?|histograms?|heat ?maps?)\\b",
+  "page": "\\b(?:don'?t|do not|not|non|without|no|never|isn'?t|aren'?t|instead of|rather than)\\b[\\s-]*(?:[\\w-]+\\s+){0,4}?(?:interactive|explorable)\\b"
+ }
+}

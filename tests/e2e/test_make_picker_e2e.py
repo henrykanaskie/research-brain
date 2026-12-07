@@ -110,18 +110,31 @@ def test_pick_with_the_keyboard_send_and_it_resets(ctx, server):
     assert "make" not in sent["body"]
 
 
-def test_asking_in_words_for_an_interactive_page_is_the_same_as_picking_it(ctx, server):
+def test_asking_outright_in_words_is_the_same_as_picking_it(ctx, server):
+    """The chat reads static/asked.json like the server: the same answer for every question of tests/test_make_picker.py."""
+    import sys
+    from pathlib import Path
+    sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+    from test_make_picker import ASKED, NOT_ASKED
     page = _open(ctx, server)
     _ensure_note(page, server)
+    page.wait_for_function("window.__rbMake.asked('make a chart of the yields') === 'chart'")
+    for kind, qs in ASKED.items():
+        for q in qs:
+            assert page.evaluate("(q) => window.__rbMake.asked(q)", q) == kind, (kind, q)
+    for q in NOT_ASKED:
+        assert page.evaluate("(q) => window.__rbMake.asked(q)", q) == "", q
     assert page.evaluate("window.__rbMake.get()") == ""
     sent = _send(page, "Make an interactive page on the breathing mode")
     assert sent["body"]["make"] == "page", sent
     expect(page.locator("#chat-log .msg.user").last.locator(".msg-make")).to_have_text("asked for an interactive page")
-    for q, want in (("what makes a page interactive?", ""), ("not an interactive page, a summary", ""),
-                    ("build me an interactive explainer of the Child law", "page"), ("make this interactive", "page")):
-        assert page.evaluate("(q) => window.__rbMake.asked(q)", q) == want, q
-    sent = _send(page, "And why does it oscillate?")
-    assert "make" not in sent["body"]
+    sent = _send(page, "Draw a diagram of how the breathing mode starts")
+    assert sent["body"]["make"] == "diagram", sent
+    n = page.evaluate("window.__sent.length")
+    page.locator("#chat-input").fill("The diagram in the paper is confusing, why does it oscillate?")
+    page.locator("#chat-input").press("Enter")
+    page.wait_for_function("(n) => window.__sent.length > n", arg=n)
+    assert "make" not in page.evaluate("window.__sent[window.__sent.length - 1]")["body"]
 
 
 def test_the_x_and_keep(ctx, server):
