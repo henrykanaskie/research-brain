@@ -1512,6 +1512,30 @@ html #chat.chat-v2 .cmp-scope-menu .chat-modes button.on .cmp-scope-item-ic { co
 /* and three that show at rest: what you wrote sits on a red wash with a red edge, and the box you write in has a red edge while you are in it */
 .chat-v2 .msg.user:not(.queued) .msg-body { background: color-mix(in srgb, var(--red) 10%, var(--sheet)); box-shadow: inset -2px 0 0 var(--red); }
 .chat-v2 .composer.focus { border-color: color-mix(in srgb, var(--red) 60%, var(--rule)); box-shadow: 0 0 0 3px var(--red-wash); }
+/* What you sent fits its box: a message with code, a display equation or a table gets the chat's whole width where
+   other messages stop at 86%, a long word or link breaks, and anything still wider scrolls inside the box. */
+.chat-v2 .msg.user:has(.msg-body :is(pre, table, .katex-display, math[display="block"], .md-code, img, svg.fig)) { max-width: 100%; }
+.chat-v2 .msg.user .msg-body { min-width: 0; max-width: 100%; box-sizing: border-box; overflow-wrap: anywhere; }
+.chat-v2 .msg.user .msg-body :is(.katex-display, math[display="block"], table, pre) { max-width: 100%; overflow-x: auto; overflow-y: hidden; }
+.chat-v2 .msg.user .msg-body :is(.katex-display, math[display="block"]) { display: block; padding-bottom: 2px; }
+.chat-v2 .msg.user .msg-body table { display: block; }
+/* While the AI reads, thinks or writes: a red mark that turns from a burst into three points in orbit into three joined
+   points and back (static/app.js thinkMark), and a light that passes over the words beside it. */
+.think { display: inline-flex; flex: none; width: 18px; height: 18px; color: var(--red); }
+.think svg { display: block; overflow: visible; }
+.think g { opacity: 0; transform-box: view-box; transform-origin: 10px 10px; animation: thinkTurn 7.5s cubic-bezier(.5, 0, .3, 1) infinite; animation-delay: var(--think-at, 0ms); }
+.think .t2 { animation-delay: calc(var(--think-at, 0ms) + 2.5s); }
+.think .t3 { animation-delay: calc(var(--think-at, 0ms) + 5s); }
+@keyframes thinkTurn { 0% { opacity: 0; transform: scale(.35) rotate(-120deg); } 7% { opacity: 1; transform: scale(1) rotate(0deg); }
+  17% { transform: scale(.86) rotate(40deg); } 27% { opacity: 1; transform: scale(1) rotate(90deg); } 34%, 100% { opacity: 0; transform: scale(.35) rotate(210deg); } }
+.think-lbl { background: linear-gradient(100deg, var(--ink-2) 0 42%, var(--ink) 50%, var(--ink-2) 58% 100%) 0 0 / 300% 100%; -webkit-background-clip: text; background-clip: text;
+  -webkit-text-fill-color: transparent; animation: thinkLight 2.4s linear infinite; }
+@keyframes thinkLight { from { background-position: 100% 0; } to { background-position: 0 0; } }
+.chat-v2 .working.thinking { gap: 9px; font-size: 13px; }
+.chat-v2 .msg.assistant .machine.streaming .machine-head { gap: 8px; }
+.chat-v2 .msg.assistant .machine.streaming .machine-head .think { order: -1; }
+html #chat.chat-v2 .msg.assistant .machine.streaming .machine-head > span.think-lbl { color: var(--ink-2); }
+@media (prefers-reduced-motion: reduce) { .think g { animation: none; } .think .t1 { opacity: 1; } .think-lbl { animation: none; -webkit-text-fill-color: currentColor; background: none; } }
 /* the row of tools under the question: every icon is red, a tool pointed at or open turns red, and a choice that
    is on (a format to make, an answer mode other than Quick) is red on a red wash where it was ochre */
 #chat.chat-v2 { --red-soft: color-mix(in srgb, var(--red) 45%, var(--ink-2)); }  /* the resting icons and words: a relaxed red, so the full red stays with the question box's edge, the send button and what is pointed at or on */

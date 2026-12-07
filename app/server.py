@@ -3369,6 +3369,8 @@ def _routed(question: str, context: str, extra: dict, make: str = "") -> str:
     chosen = intent.forced(question, make)  # picked in the composer (static/makepicker.js): it wins over the guess
     if not chosen and intent.slides_asked(question):  # "make this chart into a slide": as good as picking Slides
         chosen = intent.forced(question, "slides")
+    if not chosen and intent.page_asked(question):  # "make an interactive page on X": as good as picking Interactive page
+        chosen = intent.forced(question, "page")
     if os.environ.get("RB_NO_INTENT") and not chosen:  # benchmarks: the same answers without the hint
         return context
     try:

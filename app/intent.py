@@ -347,6 +347,29 @@ def slides_asked(question: str) -> bool:
     return bool(q) and len(q) <= 600 and bool(SLIDES_ASKED.search(q))
 
 
+# Asking outright for something interactive counts as picking Interactive page: "make an interactive page on sheath
+# formation", "build me an interactive explainer", "an interactive simulation of the Child law", "make this
+# interactive", "/page". A page that is only mentioned ("what makes a page interactive?", "not interactive") is not.
+# static/makepicker.js has the same pattern (asked()), so the chat shows and sends the same choice.
+_PAGE_NOUN = (r"(?:page|web ?page|explainer|demo|demonstration|simulation|simulator|sim|tool|widget|visuali[sz]ation|visual|app|"
+              r"calculator|playground|dashboard|figure|diagram|chart|plot|graph|model|version|explorer|walk-?through|"
+              r"tutorial|lesson|quiz|thing|one)s?")
+_PAGE_WHAT = r"(?:interactive|explorable)\s+(?:[\w-]+\s+){0,3}?" + _PAGE_NOUN + r"\b"
+PAGE_ASKED = re.compile(
+    r"^\s*/page\b"
+    r"|^\s*(?:(?:can|could|would) you\s+|please\s+)?(?:an?\s+|one\s+|another\s+)?" + _PAGE_WHAT +
+    r"|\b(?:make|build|create|generate|give|show|want|need|like|love|design|write|draft|produce|prepare|code|turn|put|convert)\b[^.?!\n]{0,80}?\b" + _PAGE_WHAT +
+    r"|\b(?:make|turn)\s+(?:it|this|that|these|those|them)\s+(?:[\w-]+\s+){0,2}?(?:interactive|explorable)\b"
+    r"|\b(?:as|into|in)\s+an?\s+" + _PAGE_WHAT, re.I)
+PAGE_NOT = re.compile(r"\b(?:don'?t|do not|not|non|without|no|isn'?t|aren'?t|instead of)\b[\s-]*(?:[\w-]+\s+){0,3}?(?:interactive|explorable)\b", re.I)
+
+
+def page_asked(question: str) -> bool:
+    """The question asks outright for an interactive page (it then counts as picking Interactive page in Make)."""
+    q = " ".join(str(question or "").split())
+    return bool(q) and len(q) <= 600 and bool(PAGE_ASKED.search(q)) and not PAGE_NOT.search(q)
+
+
 SLIDES_NOT_PICKED = ("\n\n(Note from the app: the user did not pick Slides in the Make menu, so do not write a ```slides "
                      "block or a slide-by-slide outline. Answer the question normally, then end with one short line: "
                      "they can choose Make, then Slides (or start the question with /slides) to have a deck built.)")

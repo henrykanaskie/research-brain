@@ -110,6 +110,20 @@ def test_pick_with_the_keyboard_send_and_it_resets(ctx, server):
     assert "make" not in sent["body"]
 
 
+def test_asking_in_words_for_an_interactive_page_is_the_same_as_picking_it(ctx, server):
+    page = _open(ctx, server)
+    _ensure_note(page, server)
+    assert page.evaluate("window.__rbMake.get()") == ""
+    sent = _send(page, "Make an interactive page on the breathing mode")
+    assert sent["body"]["make"] == "page", sent
+    expect(page.locator("#chat-log .msg.user").last.locator(".msg-make")).to_have_text("asked for an interactive page")
+    for q, want in (("what makes a page interactive?", ""), ("not an interactive page, a summary", ""),
+                    ("build me an interactive explainer of the Child law", "page"), ("make this interactive", "page")):
+        assert page.evaluate("(q) => window.__rbMake.asked(q)", q) == want, q
+    sent = _send(page, "And why does it oscillate?")
+    assert "make" not in sent["body"]
+
+
 def test_the_x_and_keep(ctx, server):
     page = _open(ctx, server)
     _ensure_note(page, server)

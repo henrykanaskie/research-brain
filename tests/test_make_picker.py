@@ -104,3 +104,43 @@ def test_the_choice_is_kept_with_the_conversation():
     from app import chats
     assert chats._clean({"role": "user", "content": "q", "make": "chart"}).get("make") == "chart"
     assert "make" not in chats._clean({"role": "user", "content": "q", "make": "<script>"})
+
+
+PAGE_YES = ["make an interactive page on sheath formation", "Can you build me an interactive explainer of the Child law?",
+            "I want an interactive simulation of a plasma sheath", "make this interactive", "/page sheath formation",
+            "Interactive demo of Debye shielding", "turn that chart into an interactive one",
+            "give me a nice interactive 3D visualization of orbitals", "Build interactive plots of the yields"]
+PAGE_NO = ["what makes a page interactive?", "not an interactive page, just a summary",
+           "How do interactive simulations help students?", "summarize the paper on interactive learning tools",
+           "make a chart of yields", "Why do interactive tool makers avoid sliders?", ""]
+
+
+def test_asking_for_an_interactive_page_in_words_counts_as_picking_it():
+    from app import intent
+    for q in PAGE_YES:
+        assert intent.page_asked(q), q
+    for q in PAGE_NO:
+        assert not intent.page_asked(q), q
+
+
+def test_the_chat_reads_the_same_questions_as_the_server():
+    """static/makepicker.js asked() carries the same pattern as app/intent.py page_asked(): the lists of nouns and
+    verbs are the same text in both files."""
+    import re
+    from pathlib import Path
+    root = Path(__file__).resolve().parent.parent
+    js, py = (root / "static" / "makepicker.js").read_text(), (root / "app" / "intent.py").read_text()
+    noun_js = re.search(r"const PAGE_NOUN = '\(\?:([^']+)\)s\?';", js).group(1)
+    noun_py = "".join(re.findall(r'r"([^"]*)"', py[py.index("_PAGE_NOUN = "):py.index("_PAGE_WHAT = ")]))
+    assert noun_py == "(?:" + noun_js + ")s?"
+    verbs = "make|build|create|generate|give|show|want|need|like|love|design|write|draft|produce|prepare|code|turn|put|convert"
+    assert verbs in js and verbs in py
+
+
+def test_a_page_asked_for_in_words_gets_the_picked_hint():
+    from app import server
+    extra = {}
+    out = server._routed("make an interactive page on sheath formation", "CONTEXT", extra)
+    picked = {}
+    assert out == server._routed("make an interactive page on sheath formation", "CONTEXT", picked, make="page")
+    assert extra.get("intent") == "page" and out != "CONTEXT"

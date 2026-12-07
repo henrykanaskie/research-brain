@@ -257,7 +257,22 @@
         run: () => { const rb = window.__rb; if (rb && rb.openChat && $('#chat') && $('#chat').hidden) rb.openChat(); mount(); set(k.id, { focus: true }); } });
     }
   }
-  window.__rbMake = { get: () => cur, set: (id) => set(id), take, kinds: KINDS.map((k) => k.id).filter(Boolean),
+  // Asking outright for something interactive counts as picking Interactive page ("make an interactive page on X",
+  // "build me an interactive explainer", "make this interactive"); the same pattern as app/intent.py page_asked().
+  const PAGE_NOUN = '(?:page|web ?page|explainer|demo|demonstration|simulation|simulator|sim|tool|widget|visuali[sz]ation|visual|app|calculator|playground|dashboard|figure|diagram|chart|plot|graph|model|version|explorer|walk-?through|tutorial|lesson|quiz|thing|one)s?';
+  const PAGE_WHAT = '(?:interactive|explorable)\\s+(?:[\\w-]+\\s+){0,3}?' + PAGE_NOUN + '\\b';
+  const PAGE_ASKED = new RegExp('^\\s*/page\\b'
+    + '|^\\s*(?:(?:can|could|would) you\\s+|please\\s+)?(?:an?\\s+|one\\s+|another\\s+)?' + PAGE_WHAT
+    + '|\\b(?:make|build|create|generate|give|show|want|need|like|love|design|write|draft|produce|prepare|code|turn|put|convert)\\b[^.?!\\n]{0,80}?\\b' + PAGE_WHAT
+    + '|\\b(?:make|turn)\\s+(?:it|this|that|these|those|them)\\s+(?:[\\w-]+\\s+){0,2}?(?:interactive|explorable)\\b'
+    + '|\\b(?:as|into|in)\\s+an?\\s+' + PAGE_WHAT, 'i');
+  const PAGE_NOT = /\b(?:don'?t|do not|not|non|without|no|isn'?t|aren'?t|instead of)\b[\s-]*(?:[\w-]+\s+){0,3}?(?:interactive|explorable)\b/i;
+  /** The format a question asks for outright in words ('' when it asks for none): today, an interactive page. */
+  function asked(question) {
+    const q = String(question || '').split(/\s+/).filter(Boolean).join(' ');
+    return q && q.length <= 600 && PAGE_ASKED.test(q) && !PAGE_NOT.test(q) ? 'page' : '';
+  }
+  window.__rbMake = { get: () => cur, set: (id) => set(id), take, asked, kinds: KINDS.map((k) => k.id).filter(Boolean),
     name: (id) => { const l = kindOf(id).art; return l.charAt(0).toUpperCase() + l.slice(1); },
     article: (id) => kindOf(id).art };
 })();

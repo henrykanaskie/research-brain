@@ -275,3 +275,38 @@ def test_the_chats_red_accents_are_few_and_readable(browser, server, theme):
     _shot(page, f"chat-accents-scope-{theme}")
     assert not page.errors, page.errors
     page.context.close()
+
+
+def test_the_chat_shows_a_turning_mark_while_the_ai_reads_and_writes(browser, server):
+    """The mark has three drawings, one showing at a time; drawing the chat again does not start it over (its place
+    comes from the clock); and a message with a code block gets the chat's whole width."""
+    page = _app(browser, server, 1280, 860, "light")
+    _chat(page)
+    page.evaluate("""() => { const rb = window.__rb; rb.S.chat = [
+      { role: 'user', content: 'Run this:\\n```python\\nresult = some_function_with_a_long_name(argument_one, argument_two, argument_three)\\n```' },
+      { role: 'assistant', content: 'Ok.' }, { role: 'user', content: 'How does the sheath scale with the bias?' },
+      { role: 'assistant', pending: true, start: Date.now() }]; rb.renderChat(); }""")
+    mark = page.locator("#chat-log .working.thinking .think")
+    expect(mark).to_be_visible()
+    expect(mark.locator("g")).to_have_count(3)
+    seen = set()
+    for _ in range(40):  # one cycle is 7.5 s
+        o = page.evaluate("[...document.querySelectorAll('#chat-log .think g')].map((g) => +getComputedStyle(g).opacity)")
+        assert sum(1 for v in o if v > 0.99) <= 1, o
+        if max(o) > 0.99:
+            seen.add(o.index(max(o)))
+        if len(seen) == 3:
+            break
+        page.wait_for_timeout(250)
+    assert seen == {0, 1, 2}, seen
+    at = page.evaluate("document.querySelector('#chat-log .think').style.getPropertyValue('--think-at')")
+    assert at.startswith("-") and at.endswith("ms"), at
+    page.evaluate("() => { const rb = window.__rb; const m = rb.S.chat[rb.S.chat.length - 1]; m.live = 'The sheath grows'; rb.renderChat(); }")
+    expect(page.locator("#chat-log .machine.streaming .machine-head .think")).to_be_visible()
+    w = page.evaluate("""() => { const u = [...document.querySelectorAll('#chat-log .msg.user')].map((e) => e.getBoundingClientRect().width), log = document.querySelector('#chat-log');
+      const cs = getComputedStyle(log); return { code: u[0], plain: u[1], room: log.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight) }; }""")
+    assert w["code"] >= w["room"] - 2 and w["plain"] <= w["room"] * 0.87, w
+    over = page.evaluate("[...document.querySelectorAll('#chat-log .msg.user .msg-body')].map((b) => b.scrollWidth - b.clientWidth)")
+    assert max(over) <= 1, over
+    assert not page.errors, page.errors
+    page.context.close()

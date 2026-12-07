@@ -644,8 +644,20 @@
     const now = Date.now();
     for (const el of $$('.elapsed[data-start]')) el.textContent = Math.floor((now - Number(el.dataset.start)) / 1000) + 's';
   }, 500);
-  function working(label, start = Date.now()) {
-    return h('div', { class: 'working' }, h('span', { class: 'spin' }), h('span', { text: label }),
+  /** The chat's mark while the AI reads, thinks or writes: three small drawings that turn into one another (a burst,
+   *  three points in orbit, three joined points like the map). Its place in the cycle comes from the clock, so a
+   *  chat that is drawn again mid-answer does not start it over. Still, with reduced motion. */
+  const THINK_MS = 7500;
+  function thinkMark() {
+    const el = h('span', { class: 'think', 'aria-hidden': 'true', html: '<svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round">'
+      + '<g class="t1"><path d="M10 2.5v3"/><path d="M15.3 4.7l-2.1 2.1"/><path d="M17.5 10h-3"/><path d="M15.3 15.3l-2.1-2.1"/><path d="M10 17.5v-3"/><path d="M4.7 15.3l2.1-2.1"/><path d="M2.5 10h3"/><path d="M4.7 4.7l2.1 2.1"/></g>'
+      + '<g class="t2"><circle cx="10" cy="10" r="6.2" stroke-width="1" opacity=".35"/><circle cx="10" cy="3.8" r="1.7" fill="currentColor" stroke="none"/><circle cx="15.4" cy="13.1" r="1.3" fill="currentColor" stroke="none"/><circle cx="4.6" cy="13.1" r="1" fill="currentColor" stroke="none"/></g>'
+      + '<g class="t3"><path d="M5 14.5 10 4.5l5.5 8.5z" stroke-width="1.1" stroke-linejoin="round"/><circle cx="5" cy="14.5" r="1.8" fill="currentColor" stroke="none"/><circle cx="10" cy="4.5" r="1.8" fill="currentColor" stroke="none"/><circle cx="15.5" cy="13" r="1.8" fill="currentColor" stroke="none"/></g></svg>' });
+    el.style.setProperty('--think-at', `-${Date.now() % THINK_MS}ms`);
+    return el;
+  }
+  function working(label, start = Date.now(), opts = {}) {
+    return h('div', { class: 'working' + (opts.think ? ' thinking' : '') }, opts.think ? thinkMark() : h('span', { class: 'spin' }), h('span', { class: opts.think ? 'think-lbl' : null, text: label }),
       h('span', { class: 'elapsed', dataset: { start: String(start) }, text: Math.floor((Date.now() - start) / 1000) + 's' }));
   }
 
@@ -7838,7 +7850,7 @@
           m.make && window.__rbMake ? h('div', { class: 'msg-make', text: `asked for ${window.__rbMake.article(m.make)}` }) : null));
       } else if (m.pending && m.live) { // streaming: the answer so far (re-rendered by sendChat)
         kids.push(h('div', { class: 'msg assistant' }, h('div', { class: 'machine streaming', 'aria-live': 'polite' },
-          h('div', { class: 'machine-head' }, h('span', { text: `${AI()}, writing…` })),
+          h('div', { class: 'machine-head' }, h('span', { class: 'think-lbl', text: `${AI()}, writing…` }), thinkMark()),
           askNotes(m),
           h('div', { class: 'msg-body md chat-live', html: partialMD(noRegionBlock(noMemoryTag(noAskMarkers(m.live)))) }))));
       } else if (m.pending) {
@@ -7846,7 +7858,7 @@
         const reading = (m.notes || []).length ? m.notes[m.notes.length - 1].replace(/^Read /, 'reading ').replace(/^Looked at /, 'looking at ')
           .replace(/^Searched your library for /, 'searching your library for ').replace(/^Looked up published papers on /, 'looking up published papers on ')
           .replace(/^Searched the web for /, 'searching the web for ') : '';
-        kids.push(h('div', { class: 'msg assistant' }, h('div', { class: 'machine' }, working(m.waiting ? m.waiting : reading ? `${AI()} is ${reading}` : S.chatGeneral ? (m.web ? `${AI()} is searching the web` : `${AI()} is thinking`) : m.thinking ? `${AI()} is thinking` : (S.chatPaper ? `${AI()} is reading the paper` : S.chatTopics ? `${AI()} is reading the papers in your regions` : `${AI()} is reading your library`) + (m.web ? ' and searching the web' : ''), m.start))));
+        kids.push(h('div', { class: 'msg assistant' }, h('div', { class: 'machine' }, working(m.waiting ? m.waiting : reading ? `${AI()} is ${reading}` : S.chatGeneral ? (m.web ? `${AI()} is searching the web` : `${AI()} is thinking`) : m.thinking ? `${AI()} is thinking` : (S.chatPaper ? `${AI()} is reading the paper` : S.chatTopics ? `${AI()} is reading the papers in your regions` : `${AI()} is reading your library`) + (m.web ? ' and searching the web' : ''), m.start, { think: true }))));
       } else if (m.error) {
         kids.push(h('div', { class: 'msg error' }, h('div', { class: 'msg-role', text: `${AI()} couldn't answer` }), h('div', { class: 'msg-body', text: m.content }),
           h('div', { class: 'actions' }, h('button', { class: 'btn btn-sm needs-claude', type: 'button', text: 'Retry', onclick: () => retryChat(i) }))));
@@ -8138,7 +8150,7 @@
     const at = round ? S.chat.indexOf(round) : -1;
     const asked = round ? S.chat[at - 1] : null;  // your question the round answers
     // the format picked in the composer (static/makepicker.js: Chart, Diagram, Page, Slides, Python), sent as `make`
-    const make = round ? (asked && asked.make) || '' : opts.make != null ? opts.make : (!opts.voice && window.__rbMake ? window.__rbMake.take() : '');
+    const make = round ? (asked && asked.make) || '' : opts.make != null ? opts.make : (!opts.voice && window.__rbMake ? window.__rbMake.take() || (window.__rbMake.asked ? window.__rbMake.asked(question) : '') : '');
     if (!round) {
       const otherMode = (window.__rbNovelty && window.__rbNovelty.wants(opts)) || (!S.chatGeneral && !S.chatPaper && !S.chatTopics && window.__rbResearch && window.__rbResearch.wants(opts));
       if (images.length && !opts.voice && otherMode) toast('Images go with Quick answers, so this one is answered in Quick mode.', 'info');
