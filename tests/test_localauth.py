@@ -453,7 +453,8 @@ def test_the_launcher_and_scripts_send_the_token(tmp_path, monkeypatch):
     ps1 = (ROOT / "install.ps1").read_text(encoding="utf-8")
     assert '"local-token"' in ps1 and '$Hdr["X-RB-Token"] = $Tok' in ps1 and "-Headers $Hdr" in ps1
     run_sh = (ROOT / "run.sh").read_text(encoding="utf-8")
-    assert run_sh.count("-m app.cli link") == 2 and 'open "http://' not in run_sh
+    # both places run.sh opens the app go through open_app: the app's own window, else a browser signed in by `link`
+    assert run_sh.count("-m app.cli link") == 1 and run_sh.count("|| open_app ") + run_sh.count("        open_app ") == 2 and 'open "http://' not in run_sh
     purge_app()
 
 
