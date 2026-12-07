@@ -343,21 +343,42 @@
       })(t0);
     });
   };
-  /** A canvas that fills its box at the screen's resolution: {canvas, ctx, w, h}; redrawn on resize via onResize. */
+  /** A canvas that fills its box at the screen's resolution: {canvas, ctx, w, h}; redrawn on resize via onResize.
+   *  Safe to call every time you draw (many pages do, inside their draw()): the canvas is kept, and it is only set
+   *  to a new size when its box really changed (a call from the page itself gives it back empty). A watcher that set the size again a moment after
+   *  the page had drawn left the drawing blank. Resized with no onResize, the page hears a window "resize". */
+  var canvases = typeof WeakMap === 'function' ? new WeakMap() : null;
   rb.canvas = function (el, onResize) {
-    var c = el.tagName === 'CANVAS' ? el : el.appendChild(document.createElement('canvas'));
-    var out = { canvas: c, ctx: c.getContext('2d'), w: 0, h: 0 };
-    function size() {
-      var r = c.getBoundingClientRect(), d = window.devicePixelRatio || 1;
-      out.w = r.width; out.h = r.height || r.width * 0.56;
-      c.width = Math.round(out.w * d); c.height = Math.round(out.h * d);
-      if (!c.style.height) c.style.height = out.h + 'px';
-      out.ctx.setTransform(d, 0, 0, d, 0, 0);
-      if (onResize) onResize(out);
+    var c = el.tagName === 'CANVAS' ? el : (el.querySelector('canvas') || el.appendChild(document.createElement('canvas')));
+    var out = canvases && canvases.get(c);
+    if (out) {
+      if (onResize) out.onResize = onResize;
+      out.size(false);
+      // asked for again, to draw again: an empty canvas at the screen's scale, as the first time
+      var d = window.devicePixelRatio || 1;
+      out.ctx.setTransform(1, 0, 0, 1, 0, 0); out.ctx.clearRect(0, 0, c.width, c.height); out.ctx.setTransform(d, 0, 0, d, 0, 0);
+      return out;
     }
+    out = { canvas: c, ctx: c.getContext('2d'), w: 0, h: 0, onResize: onResize || null };
+    out.size = function (watching) {
+      var r = c.getBoundingClientRect(), d = window.devicePixelRatio || 1;
+      var w = r.width, h = r.height || r.width * 0.56, pw = Math.round(w * d), ph = Math.round(h * d);
+      out.w = w; out.h = h;
+      if (c.width === pw && c.height === ph) return;  // the same size: the drawing stays
+      c.width = pw; c.height = ph;
+      if (!c.style.height) c.style.height = h + 'px';
+      out.ctx.setTransform(d, 0, 0, d, 0, 0);
+      if (!watching) return;
+      if (out.onResize) out.onResize(out);
+      else { try { window.dispatchEvent(new Event('resize')); } catch (e) { /* an old browser: the page redraws on its next change */ } }
+    };
     c.style.width = '100%'; c.style.display = 'block';
-    size();
-    if (window.ResizeObserver) new ResizeObserver(function () { size(); }).observe(c.parentElement || c);
+    out.size(false);
+    // the context's scale is set again on every call (a page may have changed it), the size only when it differs
+    out.ctx.setTransform(window.devicePixelRatio || 1, 0, 0, window.devicePixelRatio || 1, 0, 0);
+    if (onResize) onResize(out);
+    if (canvases) canvases.set(c, out);
+    if (window.ResizeObserver) new ResizeObserver(function () { out.size(true); }).observe(c.parentElement || c);
     return out;
   };
 

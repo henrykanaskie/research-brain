@@ -442,3 +442,35 @@ def test_populations_written_as_recurrences_draw_as_a_predator_prey_page(page):
     expect(f.locator("rb-slider")).to_have_count(5)
     assert page.locator("#chat-log .md-visual-err, #chat-log .pg-error").count() == 0
     assert not page.errors
+
+
+DRAWS = """<!doctype html><html><head><title>Drawn by hand</title><style>#cv{width:100%;height:240px;display:block}</style></head>
+<body><main class="page"><h1>Dots</h1><button id="more">More</button><div class="chart"><canvas id="cv"></canvas></div>
+<script>let n = 3;
+function draw(){ const {ctx, w, h} = rb.canvas(cv); ctx.fillStyle = '#c33';
+  for (let i = 0; i < n; i++) { ctx.beginPath(); ctx.arc(30 + i * 40, h / 2, 12, 0, 7); ctx.fill(); } }
+more.addEventListener('click', () => { n++; draw(); }); window.addEventListener('resize', draw); draw();</script></main></body></html>"""
+INK = """() => { const c = document.getElementById('cv'), d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data;
+  let n = 0; for (let i = 3; i < d.length; i += 4) if (d[i] > 0) n++; return n; }"""
+
+
+def test_a_page_that_asks_for_its_canvas_every_time_it_draws_keeps_its_drawing(page):
+    """Pages call rb.canvas inside their draw(). The canvas keeps what was drawn (the kit's watcher set its size
+    again a moment later, which wiped it: the chart was an empty box), a call to draw again starts from an empty
+    canvas (no dot drawn twice over), and a canvas whose box changes is drawn again."""
+    _answer(page, "```page\n" + DRAWS + "\n```")
+    expect(_frame(page).locator("#more")).to_be_visible()
+    fr = _page_frame(page)
+    page.wait_for_timeout(1200)  # the watcher has had its say
+    three = fr.evaluate(INK)
+    assert three > 300, three
+    _frame(page).locator("#more").click()
+    page.wait_for_timeout(400)
+    four = fr.evaluate(INK)
+    assert 1.2 < four / three < 1.5, (three, four)  # four dots, each drawn once
+    # the box changes: the canvas is sized again and the page draws again
+    fr.evaluate("document.getElementById('cv').style.height = '320px'")
+    page.wait_for_timeout(800)
+    assert fr.evaluate("document.getElementById('cv').getBoundingClientRect().height") == 320
+    assert fr.evaluate(INK) > 300
+    assert not page.errors, page.errors
