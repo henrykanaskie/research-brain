@@ -4809,7 +4809,8 @@
   /** Clean up: a tidy of the map as you arranged it, not a fresh layout. Every dot stays where it is relative to
    *  the others and to its region, and moves as little as it can: none sits on another (the same clear gap between
    *  any two), each is inside its own region and out of the others, and nearly lined-up dots line up into rows and
-   *  columns on a fine grid. Regions stay where they are (also the ones you moved). A tidy map doesn't change, so
+   *  columns on a fine grid. Regions stay where they are (also the ones you moved), except regions that overlap:
+   *  those step apart first, their dots with them (regionShifts). A tidy map doesn't change, so
    *  pressing it again does nothing. The result is kept like a drag (and after a reload); Undo puts them back. The
    *  names are placed again for the new spots (planLabels: a name never overlaps another name or a dot). */
   const TIDY_GRID = 1.5, TIDY_GAP = 2.5;
@@ -4935,13 +4936,69 @@
     plan.gen++;  // the names take their places for where the dots are going
     runMotion();
   }
+  /** Regions whose discs overlap (one dragged onto another, or into it) step apart, each the same short way, until
+   *  there is clear map between every two. Regions that only sit close are left alone. Region id -> [dx, dy]. */
+  function regionShifts(rf) {
+    const GAP = 2 * CLOUD_PAD + 6;
+    const regs = (S.clusters || []).map((c) => ({ cid: c.id, a: rf.regionAt(c.id) })).filter((g) => g.a && Number.isFinite(g.a.x) && g.a.r > 0)
+      .map((g) => ({ cid: g.cid, x: g.a.x, y: g.a.y, x0: g.a.x, y0: g.a.y, r: g.a.r }));
+    const hit = (p, q, slack) => Math.hypot(q.x - p.x, q.y - p.y) < p.r + q.r + slack - 1e-6;
+    if (!regs.some((p, i) => regs.some((q, j) => j > i && hit(p, q, 0)))) return new Map();
+    const touched = new Set();
+    for (let it = 0; it < 400; it++) {
+      let moved = false;
+      for (let i = 0; i < regs.length; i++) for (let j = i + 1; j < regs.length; j++) {
+        const p = regs[i], q = regs[j];
+        // a pair that overlaps, or one that a push has just brought closer than the clear gap
+        if (!hit(p, q, 0) && !((touched.has(p.cid) || touched.has(q.cid)) && hit(p, q, GAP))) continue;
+        let dx = q.x - p.x, dy = q.y - p.y, d = Math.hypot(dx, dy);
+        if (d < 1e-6) { const t = (strHash(String(p.cid) + '|' + String(q.cid)) % 360) * (Math.PI / 180); dx = Math.cos(t); dy = Math.sin(t); d = 1; }
+        const push = (p.r + q.r + GAP - Math.hypot(q.x - p.x, q.y - p.y)) / 2 + 0.05;
+        p.x -= (dx / d) * push; p.y -= (dy / d) * push; q.x += (dx / d) * push; q.y += (dy / d) * push;
+        touched.add(p.cid); touched.add(q.cid); moved = true;
+      }
+      if (!moved) break;
+    }
+    const out = new Map();
+    for (const g of regs) if (Math.hypot(g.x - g.x0, g.y - g.y0) > 0.05) out.set(g.cid, [g.x - g.x0, g.y - g.y0]);
+    return out;
+  }
   function cleanUp() {
     if (!fg) return;
+    const rf = fg.d3Force('regions');
+    if (motion.tween) { for (const [n, p] of motion.tween.to) { n.x = p[0]; n.y = p[1]; } motion.tween = null; }  // a glide under way lands first
+    const at = new Map();  // where every dot is now
+    for (const n of S.nodes.values()) if (Number.isFinite(n.x) && Number.isFinite(n.y)) at.set(n, [n.x, n.y]);
+    // 1. regions that overlap step apart, their dots with them (kept like a region you dragged)
+    const shifts = rf && rf.regionAt && rf.moveRegion ? regionShifts(rf) : new Map();
+    const posWas = new Map();
+    for (const [cid, [dx, dy]] of shifts) {
+      const k = regionKey(cid);
+      posWas.set(k, regionPos[k]);
+      rf.moveRegion(cid, dx, dy);
+      const a = rf.regionAt(cid);
+      regionPos[k] = [Math.round(a.x * 10) / 10, Math.round(a.y * 10) / 10];
+    }
+    if (shifts.size) LS.set('regionPos', regionPos);
+    // 2. the dots, where the regions now are
     const to = tidySpots();
+    for (const n of at.keys()) if (shifts.has(n.cluster) && !to.has(n)) to.set(n, [n.x, n.y]);
     if (!to.size) { toast('The map is already tidy', 'ok'); return; }
-    const back = new Map([...to.keys()].map((n) => [n, (motion.tween && motion.tween.to.get(n)) || [n.x, n.y]]));
+    const back = new Map([...to.keys()].filter((n) => at.has(n)).map((n) => [n, at.get(n)]));
+    for (const [n, p] of back) { n.x = p[0]; n.y = p[1]; }  // the glide starts where they were
     placeDots(to, 700);
-    toast('Tidied the map', 'ok', { ms: 8000, action: { label: 'Undo', fn: () => placeDots(back, 600) } });
+    traceGrid.frame = -1;
+    const undo = () => {
+      if (motion.tween) { for (const [n, p] of motion.tween.to) { n.x = p[0]; n.y = p[1]; } motion.tween = null; }
+      const now = new Map([...back.keys()].map((n) => [n, [n.x, n.y]]));
+      for (const [cid, [dx, dy]] of shifts) rf.moveRegion(cid, -dx, -dy);
+      for (const [k, was] of posWas) { if (was) regionPos[k] = was; else delete regionPos[k]; }
+      if (shifts.size) LS.set('regionPos', regionPos);
+      for (const [n, p] of now) { n.x = p[0]; n.y = p[1]; }
+      placeDots(back, 600);
+      traceGrid.frame = -1;
+    };
+    toast(shifts.size ? `Tidied the map: ${shifts.size} overlapping regions moved apart` : 'Tidied the map', 'ok', { ms: 8000, action: { label: 'Undo', fn: undo } });
   }
   // the lit dot stays lit until the pointer is clearly off it (or leaves the map)
   let pointerAt = null;  // where the pointer last was on the map, in screen pixels (null: not on the map)

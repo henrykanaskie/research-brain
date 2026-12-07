@@ -233,13 +233,77 @@ def test_a_region_lying_in_another_ones_disc_keeps_its_papers_apart_also_after_c
     tidy = _check(page, "after Clean up", inside=20)
     for cid in (1, 2, 3):
         assert _spread(tidy, cid) > 12, f"Clean up bunched region {cid}'s papers together ({_spread(tidy, cid):.1f} map units)"
-    assert max((d for _, d in _moved(first, tidy, 0)), default=0) < 30, "Clean up moved a dot a long way"
+    assert _regions_over(page) == [], "Clean up left regions over each other"
     page.click("#btn-cleanup")
     _settled(page, 75)
     assert _moved(tidy, _check(page, "after a second Clean up", inside=20), 1e-6) == [], "a second Clean up moved dots"
     _reload(page, server)
     _settled(page, 75)
     assert _moved(tidy, _check(page, "after a reload", inside=20)) == [], "the tidied map came back different after a reload"
+
+
+REGIONS = """() => { const rb = window.__rb, rf = rb.fg.d3Force('regions');
+  return rb.S.clusters.map((c) => { const a = rf.regionAt(c.id); return a ? [c.id, a.x, a.y, a.r] : null; }).filter(Boolean); }"""
+
+
+def _regions_over(page):
+    """Pairs of regions whose discs overlap."""
+    r = page.evaluate(REGIONS)
+    return [(a[0], b[0]) for i, a in enumerate(r) for b in r[i + 1:] if math.hypot(a[1] - b[1], a[2] - b[2]) < a[3] + b[3] - 0.01]
+
+
+def test_clean_up_moves_overlapping_regions_apart_and_undo_puts_them_back(ctx, server, tmp_path):
+    """Regions dragged onto each other: Clean up moves them apart (each with its own dots, every dot still inside its
+    region, none on another), says so, leaves regions that only sit near each other where they are, does nothing
+    the second time, keeps it after a reload, and Undo puts regions and dots back."""
+    import os
+    g = _graph([40, 12, 9, 6])
+    keys = [f"l:region {i} of {n}" for i, n in enumerate((40, 12, 9, 6))]
+    storage = {"regionPos": {keys[0]: [0, 0], keys[1]: [30, 10], keys[2]: [-20, -25], keys[3]: [400, 300]}}
+    page = _open(ctx, server, g, storage)
+    shots = os.environ.get("RB_SHOTS")
+    before_r, before = page.evaluate(REGIONS), page.evaluate(DOTS)
+    assert len(_regions_over(page)) >= 2, before_r
+    if shots:
+        page.screenshot(path=f"{shots}/regions-overlap-before.png")
+    page.click("#btn-cleanup")
+    _settled(page, 67)
+    page.wait_for_timeout(900)
+    assert "regions moved apart" in page.locator(".toast").last.inner_text()
+    after_r = page.evaluate(REGIONS)
+    assert _regions_over(page) == [], after_r
+    far_b, far_a = [r for r in before_r if r[0] == 3][0], [r for r in after_r if r[0] == 3][0]
+    assert math.hypot(far_b[1] - far_a[1], far_b[2] - far_a[2]) < 0.01, "a region clear of the others moved"
+    tidy = _check(page, "after Clean up of overlapping regions", inside=1)
+    if shots:
+        page.screenshot(path=f"{shots}/regions-overlap-after.png")
+    page.click("#btn-cleanup")
+    _settled(page, 67)
+    page.wait_for_timeout(300)
+    assert _moved(tidy, _check(page, "after a second Clean up", inside=1), 1e-6) == [], "a second Clean up moved dots"
+    assert [r[:3] for r in page.evaluate(REGIONS)] == [r[:3] for r in after_r]
+    _reload(page, server)
+    _settled(page, 67)
+    assert _regions_over(page) == [], "the regions came back over each other after a reload"
+    assert _moved(tidy, _check(page, "after a reload", inside=1)) == [], "the tidied map came back different after a reload"
+    # Undo: on the same overlap again (the regions put back where they were dragged to)
+    page.evaluate("(pos) => { localStorage.setItem('rb.regionPos', JSON.stringify(pos)); localStorage.removeItem('rb.__seeded'); }",
+                  {"__none": [0, 0]})
+    page.close()
+    page = _open(ctx, server, g, storage)
+    before_r, before = page.evaluate(REGIONS), {p["id"]: p for p in page.evaluate(DOTS)["dots"]}
+    assert len(_regions_over(page)) >= 2, before_r
+    page.click("#btn-cleanup")
+    _settled(page, 67)
+    page.wait_for_timeout(900)
+    assert _regions_over(page) == []
+    page.locator(".toast").last.get_by_text("Undo").click()
+    _settled(page, 67)
+    page.wait_for_timeout(900)
+    back_r, back = page.evaluate(REGIONS), {p["id"]: p for p in page.evaluate(DOTS)["dots"]}
+    assert all(math.hypot(a[1] - b[1], a[2] - b[2]) < 0.2 for a, b in zip(before_r, back_r)), (before_r, back_r)
+    assert _moved(before, back, 0.3) == [], "Undo did not put the dots back"
+    assert not page.errors, page.errors
 
 
 def test_a_pile_kept_by_an_earlier_version_is_taken_apart_and_sound_pins_stay(ctx, server):
