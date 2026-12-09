@@ -764,12 +764,20 @@ def _path(tid: str) -> Path | None:
     return p if p.is_file() else None
 
 
-def _names() -> dict:
-    p = templates_dir() / "names.json"
+def _names(strict: bool = False) -> dict:
+    """The names you gave your templates. Read the way settings are (fsio.read_text: on Windows a file being saved
+    this instant refuses a plain open for a few milliseconds, and then every template showed under its file name).
+    strict: a file that can't be opened raises instead of reading as {}, so a save never writes one name over the
+    names it merely couldn't read."""
+    from . import fsio
     try:
-        d = json.loads(p.read_text(encoding="utf-8"))
+        d = json.loads(fsio.read_text(templates_dir() / "names.json"))
         return d if isinstance(d, dict) else {}
-    except (OSError, ValueError):
+    except (FileNotFoundError, ValueError):
+        return {}
+    except OSError:
+        if strict:
+            raise
         return {}
 
 
@@ -867,7 +875,7 @@ def add_template(name: str, raw: bytes) -> dict:
         raise OutlineError(f"PowerPoint couldn't be read from that file ({type(e).__name__})")
     tid = _tid(name)
     (templates_dir() / f"{tid}.pptx").write_bytes(raw)
-    names = _names()
+    names = _names(strict=True)
     names[tid] = Path(name).stem[:80] or tid
     _save_names(names)
     if not default_id():
@@ -893,7 +901,7 @@ def rename_template(tid: str, name: str) -> dict:
     name = " ".join(str(name or "").split())[:80]
     if not name:
         raise OutlineError("give the template a name")
-    names = _names()
+    names = _names(strict=True)
     names[tid] = name
     _save_names(names)
     return {"id": tid, "name": name}
@@ -904,7 +912,7 @@ def remove_template(tid: str) -> None:
     if p is None:
         raise KeyError(tid)
     p.unlink()
-    names = _names()
+    names = _names(strict=True)
     names.pop(tid, None)
     _save_names(names)
     if paths.load_settings().get("slides_template") == tid:

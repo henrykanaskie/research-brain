@@ -54,6 +54,28 @@ def test_rename_a_template(data_dir):
         S.rename_template("nope", "x")
 
 
+def test_a_names_file_that_cannot_be_opened_is_not_written_over(data_dir, monkeypatch):
+    """On Windows a file being saved this instant refuses to open for a moment. A rename that met that used to read
+    "no names yet" and save its one name over everyone else's; listing showed the file name. Now the read is the
+    patient one (fsio.read_text), and a save that still can't read fails instead of wiping."""
+    from app import fsio, slides as S
+    a = S.add_template("Lab.pptx", _template())
+    b = S.add_template("Group.pptx", _template())
+    S.rename_template(a["id"], "Lab 2026")
+    real = fsio.read_text
+
+    def locked(path, *args, **kw):
+        if str(path).endswith("names.json"):
+            raise PermissionError(13, "The process cannot access the file because it is being used by another process")
+        return real(path, *args, **kw)
+    monkeypatch.setattr(fsio, "read_text", locked)
+    with pytest.raises(PermissionError):
+        S.rename_template(b["id"], "Group look")
+    assert {t["id"]: t["name"] for t in S.list_templates()["templates"]} == {a["id"]: a["id"], b["id"]: b["id"]}
+    monkeypatch.setattr(fsio, "read_text", real)
+    assert {t["id"]: t["name"] for t in S.list_templates()["templates"]} == {a["id"]: "Lab 2026", b["id"]: "Group"}
+
+
 @pytest.fixture()
 def server(tmp_path, monkeypatch, data_dir):
     srv = load_server(monkeypatch, tmp_path, fake_claude=False, RB_MEMORY_WATCH="0", RB_WATCH="0")

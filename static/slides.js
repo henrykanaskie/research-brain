@@ -2591,13 +2591,16 @@
       for (const t of d.templates || []) {
         const ren = el('button', { class: 'sl-btn', type: 'button', text: 'Rename', 'aria-label': `Rename ${t.name}`, onclick: () => {
           const inp = el('input', { type: 'text', value: t.name, 'aria-label': 'Template name', maxlength: '80' });
+          let saving = false;  // Enter saves, and the list drawn again takes the box away, which is a blur: one save, not two
           const save = async () => {
+            if (saving) return;
+            saving = true;
             const v = inp.value.trim();
             if (!v || v === t.name) { paint(); return; }
             try { await api('PUT', `/api/slides/templates/${encodeURIComponent(t.id)}/name`, { name: v }); say(`Renamed to “${v}”`); } catch (e) { say(e.message, true); }
             paint();
           };
-          inp.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); save(); } else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); paint(); } });
+          inp.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); save(); } else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); saving = true; paint(); } });
           inp.addEventListener('blur', save);
           ren.replaceWith(inp); inp.focus(); inp.select();
         } });
