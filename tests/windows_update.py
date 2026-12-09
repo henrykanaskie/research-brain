@@ -198,6 +198,14 @@ def result() -> dict:
     return api("GET", "/api/update", timeout=20)["result"]
 
 
+def shown() -> dict | None:
+    """The last result the page showed and acknowledged, read from the file (the app keeps it there)."""
+    try:
+        return json.loads((UPD / "last-result.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+
+
 def real() -> None:
     """The installed version updates itself to the newest release on GitHub."""
     want = []
@@ -286,8 +294,11 @@ def local(root: Path) -> None:
         r = None
         while time.time() - t0 < 400:
             try:
-                if (UPD / "exit-code").exists() and not (UPD / "updating.json").exists() and version() == first[0] and "done" in (UPD / "update.log").read_text(encoding="utf-8", errors="replace"):
-                    r = result()  # now: the reopened page shows the result at once and acknowledges it (it is then gone)
+                # the reopened page shows the result at once and acknowledges it, and exit-code is then gone: on a quick
+                # computer that is before this loop looks, so the acknowledged copy (last-result.json) counts as well
+                seen = (UPD / "exit-code").exists() or (shown() or {}).get("to") == "9.9.11"
+                if seen and not (UPD / "updating.json").exists() and version() == first[0] and "done" in (UPD / "update.log").read_text(encoding="utf-8", errors="replace"):
+                    r = result()  # now, before the page acknowledges it (None once it has)
                     break
             except (OSError, AssertionError):
                 pass

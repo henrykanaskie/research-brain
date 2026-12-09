@@ -369,6 +369,10 @@ def test_the_project_style_follows_to_a_second_browser_through_the_library(page,
         # changed there, it changes here when this window is looked at again
         other.evaluate("() => window.RBLooks.setProject({ ...window.RBLooks.project(), look: 'paper' })")
         _wait(other, "window.RBLooks.current() === 'paper'")
+        end = time.monotonic() + 30                                            # saved a moment later: a look before that
+        while (_server_project(srv) or {}).get("look") != "paper":             # finds the old style, and nothing asks again
+            assert time.monotonic() < end, "the change never reached the library"
+            other.wait_for_timeout(150)
         page.evaluate("() => document.dispatchEvent(new Event('visibilitychange'))")
         _wait(page, "window.RBLooks.current() === 'paper'")
         # the settings mirror (static/settings.js) leaves it in the library: "projStyle" is one of the keys it keeps

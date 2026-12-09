@@ -106,6 +106,7 @@ if argv[:1] == ["models"] and kind == "antigravity":
     print("Fetching available models...\ngemini-4-hydrogen-high\tGemini 4 Hydrogen (High)\ngemini-4-hydrogen-low\tGemini 4 Hydrogen (Low)"); sys.exit(0)
 if argv[:1] == ["models"]:
     print("opencode/free-model\nanthropic/claude-x"); sys.exit(0)
+sys.stdin.reconfigure(encoding="utf-8")  # as the real programs read it, whatever the Windows code page
 stdin = sys.stdin.read()
 files = {}
 for root, dirs, fs in os.walk("."):
