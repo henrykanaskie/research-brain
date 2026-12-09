@@ -3498,7 +3498,7 @@
       .onNodeClick((n, e) => { if (regionTagClick(e)) return; { const c = (S.shifted || []).length && S.hover && S.nodes.get(S.hover); if (onItsPlace(c)) n = c; } nodeClicked(n, e); })
       .onNodeRightClick((n, e) => nodeMenu(n, e))
       // drop a dot where you want it and it stays there (and next time); drag it again any time
-      .onNodeDrag((n) => { S.dragging = true; S.dragNode = n; motion.tween = null; dragNeighbours(n); dropHint(n); runMotion(); })
+      .onNodeDrag((n) => { if (S.dragNode !== n) dragBefore = beforeDrag(n); S.dragging = true; S.dragNode = n; motion.tween = null; dragNeighbours(n); dropHint(n); runMotion(); })
       .onNodeDragEnd((n) => { S.dragging = false; S.dragNode = null; dragLast = null; if (n && Number.isFinite(n.x) && Number.isFinite(n.y)) dropNode(n); })
       .onLinkRightClick((l, e) => linkMenu((e && lineAt(e.clientX, e.clientY)) || l, e))
       .onBackgroundClick((e) => {
@@ -4767,12 +4767,16 @@
    *  it, as always. */
   async function dropNode(n) {
     const t = dropTarget(n);
+    const before = dragBefore;
+    dragBefore = null;
     S.dropRegion = null; S.dropSub = null; S.hoverSub = null;
-    if (!t) { pinNode(n, n.x, n.y); return; }
+    if (!t) { pinNode(n, n.x, n.y); undoableLayout(`moved “${truncate(tt(n.title) || n.id, 40)}”`, before); return; }
     n.fx = undefined; n.fy = undefined; delete n.__tmpPin;
     if (pins[n.id] || n.__userPin) { delete pins[n.id]; savePins(); n.__userPin = false; delete n.__home; delete n.__pinRel; }
     const c = S.clusters.find((x) => x.id === t.cid);
     const title = truncate(tt(n.title) || n.id, 40);
+    let was = null;
+    try { was = await regionState(n.id); } catch { /* no undo for this move */ }
     try {
       if (t.cid !== n.cluster) {
         const here = (S.clusters || []).find((x) => x.id === n.cluster);
@@ -4787,6 +4791,7 @@
       }
       const where = named ? `${named.name} in ${regionName(c.label)}` : regionName(c.label);
       toast(`Put “${title}” in ${where}.`, 'ok');
+      undoableMove(n.id, `put “${title}” in ${where}`, was, before);
       afterTopicChange(n, c.topic && c.topic.slug);
     } catch (e) { toastErr(e, 'Could not move it there'); refreshGraph(); }
   }
@@ -4801,11 +4806,120 @@
     n.__userPin = false; delete n.__home; delete n.__pinRel;
     relayout();
   }
+  // ---------- undo for the map's arrangement (the list and the keys are static/undo.js) ----------
+  /** The map as it is arranged now: where every dot is (where it is going, while it glides), which dots you placed,
+   *  and where the regions are. All of it lives in this browser (rb.pinsRel, rb.regionPos, rb.layout). */
+  function layoutSnap() {
+    const rf = fg && fg.d3Force('regions'), tw = motion.tween;
+    const dots = new Map(), regs = new Map();
+    for (const n of S.nodes.values()) {
+      const p = (tw && tw.to.get(n)) || [n.x, n.y];
+      if (Number.isFinite(p[0]) && Number.isFinite(p[1])) dots.set(n.id, { x: p[0], y: p[1], pin: !!n.__userPin });
+    }
+    if (rf && rf.regionAt) for (const c of S.clusters || []) { const a = rf.regionAt(c.id); if (a && Number.isFinite(a.x)) regs.set(regionKey(c.id), [a.x, a.y]); }
+    return { dots, regs, pins: { ...pins }, regionPos: { ...regionPos } };
+  }
+  /** Put the map back as `s` (a layoutSnap) had it, with the usual glide. A dot or region that is gone is skipped. */
+  function layoutRestore(s) {
+    if (!fg || !s) return;
+    const rf = fg.d3Force('regions');
+    if (motion.tween) { for (const [n, p] of motion.tween.to) { n.x = p[0]; n.y = p[1]; } motion.tween = null; }  // a glide under way lands first
+    const now = new Map();
+    for (const n of S.nodes.values()) if (Number.isFinite(n.x) && Number.isFinite(n.y)) now.set(n, [n.x, n.y]);
+    if (rf && rf.regionAt && rf.moveRegion) for (const c of S.clusters || []) {
+      const was = s.regs.get(regionKey(c.id)), a = rf.regionAt(c.id);
+      if (was && a && Math.hypot(was[0] - a.x, was[1] - a.y) > 0.01) rf.moveRegion(c.id, was[0] - a.x, was[1] - a.y);
+    }
+    for (const [n, p] of now) { n.x = p[0]; n.y = p[1]; }  // the glide starts where they were
+    regionPos = { ...s.regionPos }; LS.set('regionPos', regionPos);
+    pins = { ...s.pins };
+    const to = new Map();
+    for (const [n, p] of now) {
+      const d = s.dots.get(n.id);
+      if (!d) { if (n.__userPin && n.__pinRel) pins[n.id] = n.__pinRel; continue; }  // added since: as it is
+      if (d.pin) { n.__userPin = true; n.__home = [d.x, d.y]; if (pins[n.id]) n.__pinRel = [pins[n.id][0], pins[n.id][1]]; }
+      else { n.__userPin = false; delete n.__home; delete n.__pinRel; delete pins[n.id]; }
+      n.fx = undefined; n.fy = undefined;
+      if (Math.hypot(p[0] - d.x, p[1] - d.y) > 0.01) to.set(n, [d.x, d.y]);
+    }
+    savePins();
+    if (to.size) placeDots(to, 500); else { rememberLayout(); plan.gen++; kick(120); }
+    traceGrid.frame = -1;
+  }
+  /** Put something you did on the undo list (static/undo.js; null without it). */
+  const undoable = (entry) => (window.RB && window.RB.undo ? window.RB.undo.push(entry) : null);
+  /** An action that only rearranged the map: `before` is layoutSnap() from just before it. Undo puts that back, and
+   *  keeps how the map was at that moment for Redo. */
+  function undoableLayout(label, before) {
+    if (!before) return null;
+    const e = { label, snap: before };
+    e.undo = e.redo = () => { const was = layoutSnap(); layoutRestore(e.snap); e.snap = was; };
+    return undoable(e);
+  }
+  /** The regions a paper or note is in, its main one and its subsections: what a move changes (kept for undo). */
+  async function regionState(id) {
+    const r = await api('GET', `/api/notes/${encodeURIComponent(id)}/regions`);
+    const subs = ((await api('GET', '/api/subsections')) || []).filter((x) => (x.members || []).includes(id)).map((x) => x.id);
+    return { slugs: (r.topics || []).map((t) => t.slug), main: r.main_region || null, subs };
+  }
+  /** Put it back in exactly those regions and subsections (throws when the note or a region is gone). */
+  async function setRegionState(id, st) {
+    const e = encodeURIComponent, now = await regionState(id);
+    for (const slug of st.slugs) if (!now.slugs.includes(slug)) await api('POST', `/api/topics/${e(slug)}/notes`, { ids: [id] });
+    const out = now.slugs.filter((slug) => !st.slugs.includes(slug));
+    if (out.length) await api('POST', `/api/notes/${e(id)}/region`, { to: '', out_of: out });
+    const mid = await regionState(id);
+    if ((mid.main || null) !== (st.main || null) && (!st.main || st.slugs.length > 1)) await api('PUT', `/api/notes/${e(id)}/main-region`, { slug: st.main || null });
+    for (const sid of mid.subs) if (!st.subs.includes(sid)) await api('POST', `/api/subsections/${e(sid)}/remove`, { ids: [id] });
+    for (const sid of st.subs) if (!mid.subs.includes(sid)) await api('POST', `/api/subsections/${e(sid)}/notes`, { ids: [id] });
+  }
+  /** A paper or note moved to another region or subsection goes on the undo list: `was` is regionState() from before
+   *  the move, `lay` the map before it (the spot you had given the dot comes back with it). */
+  function undoableMove(id, label, was, lay) {
+    if (!was) return null;
+    let then = null;
+    const go = async (st, pin) => {
+      await setRegionState(id, st);
+      await refreshGraph();
+      const m = S.nodes.get(id);
+      if (m && pin) { pins[id] = [pin[0], pin[1]]; savePins(); restoreNodePin(m); rememberLayout(); kick(200); }
+      if (m) afterTopicChange(m, st.slugs[0] || '');
+    };
+    return undoable({ label,
+      undo: async () => { then = await regionState(id); await go(was, lay && lay.pins[id]); },
+      redo: async () => { await go(then, null); } });
+  }
+  /** A note you just made goes on the undo list. Undo moves it to the library's .trash, as Delete does: at once
+   *  while it is still as it was made (same title, nothing written, no fragments), otherwise it asks first. */
+  function undoableCreate(id, title0) {
+    return undoable({ label: `made the note “${truncate(title0, 40)}”`,
+      undo: async () => {
+        const e = encodeURIComponent(id), open = () => S.cur && S.cur.id === id;
+        if (open()) await flushSave();
+        const n = await api('GET', `/api/notes/${e}`);
+        const written = !!String(n.body || '').trim() || (n.fragments || []).length > 0 || (n.title || '') !== title0;
+        if (written && !(await confirmDialog(`Delete “${truncate(tt(n.title) || id, 60)}”?`,
+          'Undo takes back making this note, and you have written in it since. It will be moved to the library\'s .trash folder, so you can still recover it from disk.'))) return false;
+        if (open()) { clearTimeout(S.saveTimer); S.saveTimer = null; S.patch = {}; S.cur = null; S.selected = null; setPanelOpen(false); }
+        await api('DELETE', `/api/notes/${e}`);
+        await refreshGraph();
+        return true;
+      } });
+  }
+  /** The map just before dot n began to be dragged (asked at its first move, when only n has moved). */
+  let dragBefore = null;
+  function beforeDrag(n) {
+    const s = layoutSnap(), p = n.__initialDragPos, d = s.dots.get(n.id);
+    if (d && p && Number.isFinite(p.x) && Number.isFinite(p.y)) { d.x = p.x; d.y = p.y; }
+    return s;
+  }
   function unpinAll() {
+    const before = layoutSnap();
     pins = {}; savePins();
     regionPos = {}; LS.set('regionPos', regionPos);  // sections you dragged go back to the automatic arrangement
     for (const n of S.nodes.values()) if (n.__userPin) { n.__userPin = false; delete n.__home; delete n.__pinRel; }
     relayout();
+    undoableLayout('let every dot move freely', before);
     toast('Every dot moves freely again', 'ok');
   }
   /** Clean up: a tidy of the map as you arranged it, not a fresh layout. Every dot stays where it is relative to
@@ -5000,7 +5114,10 @@
       placeDots(back, 600);
       traceGrid.frame = -1;
     };
-    toast(shifts.size ? `Tidied the map: ${shifts.size} overlapping regions moved apart` : 'Tidied the map', 'ok', { ms: 8000, action: { label: 'Undo', fn: undo } });
+    // on the undo list too (Cmd+Z); the message's own Undo takes the same entry off it
+    let after = null;
+    const entry = undoable({ label: 'tidied the map', undo: () => { after = layoutSnap(); undo(); }, redo: () => layoutRestore(after) });
+    toast(shifts.size ? `Tidied the map: ${shifts.size} overlapping regions moved apart` : 'Tidied the map', 'ok', { ms: 8000, action: { label: 'Undo', fn: () => (entry ? window.RB.undo.take(entry) : undo()) } });
   }
   // the lit dot stays lit until the pointer is clearly off it (or leaves the map)
   let pointerAt = null;  // where the pointer last was on the map, in screen pixels (null: not on the map)
@@ -6452,6 +6569,7 @@
       await refreshGraph();
       S.bodyMode[note.id] = 'edit';
       toast(`Created “${truncate(title, 50)}”`, 'ok');
+      undoableCreate(note.id, note.title || title);
       await openNote(note.id, { center: true });
     } catch (e) {
       toastErr(e, 'Could not create the note');
@@ -6706,9 +6824,13 @@
    *  still in other regions, `t` becomes its main one (app/server.py api_note_move_region). */
   async function moveToRegion(n, t, outOf) {
     try {
+      let was = null;
+      try { was = await regionState(n.id); } catch { /* no undo for this move */ }
+      const lay = layoutSnap();
       const to = t ? await regionSlug(t, n) : '';
       await api('POST', `/api/notes/${encodeURIComponent(n.id)}/region`, { to, out_of: outOf });
       toast(t ? `Moved “${truncate(tt(n.title) || n.id, 40)}” to ${t.name}.` : `Took “${truncate(tt(n.title) || n.id, 40)}” out of that region.`, 'ok');
+      undoableMove(n.id, t ? `moved “${truncate(tt(n.title) || n.id, 40)}” to ${t.name}` : `took “${truncate(tt(n.title) || n.id, 40)}” out of a region`, was, lay);
       afterTopicChange(n, to || outOf[0]);
     } catch (e) { toastErr(e, 'Could not move it'); }
   }
@@ -6834,26 +6956,37 @@
     return true;
   }
 
-  async function linkNotes(a, b, btn) {
+  /** A link made or removed goes on the undo list: undo is the opposite call (fromUndo: not listed again, and a
+   *  failure is the list's to report). */
+  function undoableLink(a, b, made) {
+    const pair = `“${truncate(nodeTitle(a), 30)}” and “${truncate(nodeTitle(b), 30)}”`;
+    const link = () => linkNotes(a, b, null, true), unlink = () => unlinkNotes(a, b, null, true);
+    undoable({ label: made ? `linked ${pair}` : `unlinked ${pair}`, undo: made ? unlink : link, redo: made ? link : unlink });
+  }
+  async function linkNotes(a, b, btn, fromUndo) {
     if (btn) { btn.disabled = true; btn.textContent = 'Linking'; }
     try {
       const upd = await api('POST', `/api/notes/${encodeURIComponent(a)}/link`, { target: b });
       if (S.cur && S.cur.id === a && upd) { S.cur.links = upd.links || [...(S.cur.links || []), b]; rerenderLists(); }
       else if (S.cur && S.cur.id === b && !(S.cur.links || []).includes(a)) { S.cur.links = [...(S.cur.links || []), a]; rerenderLists(); }
       refreshGraph();
+      if (!fromUndo) undoableLink(a, b, true);
     } catch (e) {
+      if (fromUndo) throw e;
       toastErr(e, 'Could not link');
       if (btn) { btn.disabled = false; btn.textContent = 'Link'; }
     }
   }
-  async function unlinkNotes(a, b, btn) {
+  async function unlinkNotes(a, b, btn, fromUndo) {
     if (btn) { btn.disabled = true; btn.textContent = 'Unlinking'; }
     try {
       const upd = await api('DELETE', `/api/notes/${encodeURIComponent(a)}/link/${encodeURIComponent(b)}`);
       if (S.cur && S.cur.id === a) { S.cur.links = upd && upd.links ? upd.links : (S.cur.links || []).filter((x) => x !== b); rerenderLists(); }
       else if (S.cur && S.cur.id === b) { S.cur.links = (S.cur.links || []).filter((x) => x !== a); rerenderLists(); }
       refreshGraph();
+      if (!fromUndo) undoableLink(a, b, false);
     } catch (e) {
+      if (fromUndo) throw e;
       toastErr(e, 'Could not unlink');
       if (btn) { btn.disabled = false; btn.textContent = 'Unlink'; }
     }
@@ -9022,6 +9155,7 @@
       await refreshGraph();
       S.bodyMode[note.id] = 'edit';
       if (pb) pb.inert = false;  // openNote renders the new note and focuses its title
+      undoableCreate(note.id, note.title || 'Untitled note');
       await openNote(note.id, { center: true, focusTitle: true });
     } catch (e) { toastErr(e, 'Could not create the note'); }
     finally { btn.disabled = false; if (pb) pb.inert = false; }
@@ -9114,7 +9248,7 @@
     window.addEventListener('pointermove', (e) => {
       if (!rd) return;
       if (!rd.moved && Math.hypot(e.clientX - rd.sx, e.clientY - rd.sy) < 4) return;
-      if (!rd.moved) { rd.moved = true; motion.tween = null; S.dragRegion = rd.cid; graphEl.style.cursor = 'grabbing'; }
+      if (!rd.moved) { rd.moved = true; rd.before = layoutSnap(); motion.tween = null; S.dragRegion = rd.cid; graphEl.style.cursor = 'grabbing'; }
       const p = graphXY(e);
       rd.rf.moveRegion(rd.cid, p.x - rd.x, p.y - rd.y);
       rd.x = p.x; rd.y = p.y;
@@ -9133,6 +9267,7 @@
       S.swallowClick = performance.now();
       traceGrid.frame = -1;
       replanLabels();
+      { const c = (S.clusters || []).find((x) => x.id === d.cid); undoableLayout(c && c.label ? `moved the region “${truncate(regionName(c.label), 40)}”` : 'moved a region', d.before); }
     };
     window.addEventListener('pointerup', end);
     window.addEventListener('pointercancel', end);
@@ -9551,7 +9686,7 @@
     registerRenderer(type, r) { (S.renderers || (S.renderers = {}))[type] = r; if (S.cur && S.cur.type === type && !panel.hidden) renderPanel(); },
     titleField, section, renderTags, renderBacklinks, renderLinked, renderDanger, renderMD, autosize, renderPanel,
     // static/shortcuts.js (keyboard commands, palette actions, tour)
-    openMenu, addById, openChat, closeChat, closeExplain, focusRegion, unfocusRegion, newNote, runCritique, updateSearch, setShowSim, setLines, linkDrawn, linkNotes, offerCreate,
+    openMenu, addById, openChat, closeChat, closeExplain, focusRegion, unfocusRegion, newNote, runCritique, updateSearch, setShowSim, setLines, linkDrawn, linkNotes, unlinkNotes, moveToRegion, offerCreate,
     pickPdf: () => $('#pdf-input').click(),
     upload, task,
     zoomFit: () => fg && smoothFit(T(700), 70), mapLabel,
