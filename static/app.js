@@ -1113,7 +1113,9 @@
         if (n.fx != null) { n.x = n.fx; n.vx = 0; } else { n.vx *= keep; n.x += n.vx; }
         if (n.fy != null) { n.y = n.fy; n.vy = 0; } else { n.vy *= keep; n.y += n.vy; }
       }
-      if (performance.now() - t0 > 700) break;  // a very large library on a slow computer: show what we have
+      // a very large library on a slow computer: show what we have. Only a large one: a small map stopped early on a
+      // busy computer came out half solved (a paper left outside its region), and that layout was kept
+      if (nodes.length > 300 && performance.now() - t0 > 700) break;
     }
     const rf = fg.d3Force('regions');
     if (rf && rf.contain) rf.contain();  // every dot inside its own section's cloud, and out of the others
