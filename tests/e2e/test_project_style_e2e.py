@@ -132,6 +132,16 @@ def _faces(page, box):
     return page.evaluate(FACES, box.element_handle())
 
 
+def _faces_become(page, box, face, timeout=20.0):
+    """After a style change: the figure is drawn again a moment later, and until then the old drawing is there (and
+    counts as drawn), so a single look on a slow machine saw the old face."""
+    end = time.monotonic() + timeout
+    while (got := _faces(page, box)) != [face]:
+        if time.monotonic() > end:
+            raise AssertionError(f"the faces stayed {got}, not [{face!r}]")
+        page.wait_for_timeout(150)
+
+
 def _lock(page, look="paper", target=None, theme=None):
     page.evaluate("([l, t, th]) => window.RBLooks.setProject({ look: l, target: t, theme: th, locked: true })", [look, target, theme])
     _wait(page, f"window.RBLooks.current() === '{look}' && (window.RBLooks.project() || {{}}).locked")
@@ -220,7 +230,7 @@ def test_style_under_a_creation_locks_and_then_shows_it_as_fixed(page, srv):
     menu.locator('.lk-item[data-look="paper"]').click()
     _wait(page, "window.RBLooks.project().look === 'paper'")
     _drawn(page, 1)
-    assert _faces(page, page.locator("#chat-log .md-visual-chart").first) == [FACE["paper"]]
+    _faces_become(page, page.locator("#chat-log .md-visual-chart").first, FACE["paper"])
     assert _server_project(srv, {"look": "paper"})["look"] == "paper"
 
 
@@ -240,7 +250,7 @@ def test_a_figure_with_its_own_style_says_it_differs_and_one_click_brings_it_bac
     _drawn(page, 3)
     boxes = page.locator("#chat-log .msg.assistant").last.locator(".md-visual")
     expect(page.locator("#chat-log .lk-differs")).to_have_count(1)
-    assert _faces(page, boxes.nth(0)) == [FACE["paper"]]
+    _faces_become(page, boxes.nth(0), FACE["paper"])
     # kept in the answer: the style is out of the block, its words are not
     src = page.evaluate("() => window.__rb.S.chat[1].content")
     first = json.loads(src.split("```chart\n")[1].split("\n```")[0])
@@ -281,7 +291,8 @@ def test_changing_the_project_style_restyles_what_is_drawn(page, srv):
     page.keyboard.press("Escape")
     _drawn(page, 2)
     boxes = page.locator("#chat-log .msg.assistant").last.locator(".md-visual")
-    assert _faces(page, boxes.nth(0)) == [FACE["expressive"]] and _faces(page, boxes.nth(1)) == [FACE["expressive"]]
+    _faces_become(page, boxes.nth(0), FACE["expressive"])
+    _faces_become(page, boxes.nth(1), FACE["expressive"])
     assert page.evaluate("() => window.RBFigures.targetNow().mm") == 88.9
 
 
@@ -386,7 +397,8 @@ def test_unlocking_gives_each_figure_its_own_choice_again(page, srv):
     _drawn(page, 2)
     boxes = page.locator("#chat-log .msg.assistant").last.locator(".md-visual")
     expect(page.locator("#chat-log .lk-differs")).to_have_count(0)             # nothing to differ from
-    assert _faces(page, boxes.nth(0)) == [FACE["expressive"]] and _faces(page, boxes.nth(1)) == [FACE["presentation"]]
+    _faces_become(page, boxes.nth(0), FACE["expressive"])
+    _faces_become(page, boxes.nth(1), FACE["presentation"])
     # each figure chooses for itself again
     boxes.nth(1).locator(".lk-btn").click()
     menu = page.locator(".lk-menu")
