@@ -630,6 +630,9 @@ def test_the_editor_saves_tiff_and_eps_and_an_eps_says_what_it_made_solid(page):
         got.buttons = [...document.querySelectorAll('.fe-exp button')].map((b) => b.textContent);
         for (const b of document.querySelectorAll('.fe-exp button')) if (b.textContent === 'TIFF' || b.textContent === 'EPS') b.click();
         for (let i = 0; i < 300 && !(got.tif && got.eps); i++) await new Promise((r) => setTimeout(r, 50));
+        // what the editor says about the EPS can come a moment after it hands the file over (seen in WebKit on a busy
+        // machine: the list was still empty when the real toast was put back), so it is waited for as well
+        for (let i = 0; i < 100 && !got.said.length; i++) await new Promise((r) => setTimeout(r, 50));
       } finally { ed.close(true); B.saveFile = real; rb.toast = toast; }
       return got;
     }""", json.dumps(span))
