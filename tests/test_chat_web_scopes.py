@@ -182,7 +182,7 @@ def test_another_agent_answers_without_searching_and_says_so(client, server, mon
             r = _ask(client, url, scope, True)
             assert r.status_code == 200, (name, r.text)  # no confirmation either: nothing is searched
             done = [d for e, d in _sse(r.text) if e == "done"][0]
-            assert done["answer"].startswith("*Web search works with Claude Code only") and not done.get("web"), name
+            assert done["answer"].startswith("*Fake pfake has no web search of its own") and not done.get("web"), name
             assert SECRET not in fb.prompts[-1], name
     finally:
         from app import agents

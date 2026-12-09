@@ -627,6 +627,10 @@ write the summary or notes, **C** critique, **Alt+C** cite papers, **Shift+L** l
 - Private notes are never sent (see [Private notes](#private-notes-your-own-ideas-stay-on-your-computer)).
 - **Web search** is the one exception: off by default, allowed in **Library settings › AI and privacy**, and only
   in a General chat with Claude Code.
+- With another AI (a model on your computer, Codex, Gemini), turning on the globe searches **published papers
+  only**: research brain itself sends the question's key words (nothing from your library, never anything private,
+  no key or e-mail address) to OpenAlex, arXiv and Crossref, and gives the AI the titles and abstracts it found.
+  The answer says which registries answered; these are search results, not checked sources. Offline stops it.
 - **Attach…** in a General chat adds papers, notes, questions or regions for it to read. Nothing else goes along.
 - Conversations are kept in your library and come back next time; **New conversation** starts over.
 

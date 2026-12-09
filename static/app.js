@@ -8489,7 +8489,8 @@
         ...(r.papers && (r.papers.items || []).length ? { papers: r.papers.items } : {}),
         ...(r.intent ? { intent: r.intent } : {}), ...((r.views || []).length ? { views: r.views } : {}),
         ...(r.more && r.more.deep ? { deep: r.more.deep } : {}),
-        ...(!keep && r.withheld ? { withheld: r.withheld } : {}),  // private notes that matched and were not sent (static/privacy.js)
+        ...(!keep && r.withheld ? { withheld: r.withheld } : {}),
+        ...(!keep && (r.notes || []).length ? { notes: [...(pending.notes || []), ...r.notes].slice(0, 6) } : {}),  // papers searched in place of web search (app/litsearch.py)  // private notes that matched and were not sent (static/privacy.js)
         ...(!keep && r.citecheck ? { citecheck: r.citecheck } : {}) });  // (static/citecheck.js) what was asked for (app/intent.py): static/harness.js offers it if missing
       if (!r.cut) {
         // the AI asked to see a page or figure it wasn't shown: asked again once, with it (app/pdfvision.py)

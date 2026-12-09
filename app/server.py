@@ -5686,6 +5686,9 @@ def api_general_stream(body: GeneralIn, request: Request):
                   f"read images, so this answer uses only your question's text, not the web or your "
                   f"{n} image{'s' if n != 1 else ''}.*\n\n")
         images = []
+    if no_web:  # no web search of its own: research brain searches published papers instead (app/litsearch.py)
+        from . import litsearch
+        no_web, context = litsearch.apply(q, gen_history, web_agent, context, extra, no_web)
     if not body.web or no_web:
         instruction, context = _with_regions(q, GENERAL_INSTRUCTION + note, context)  # asked to sort your regions
         instruction += _show_instruction()
@@ -5869,6 +5872,9 @@ def api_chat_stream(body: ChatIn, request: Request):
     instruction += _show_instruction()
     extra["_thread"] = _memory_conversation(body.thread or "library", body.history)
     context = _routed(body.question, context, extra, body.make)
+    if no_web:  # no web search of its own: research brain searches published papers instead (app/litsearch.py)
+        from . import litsearch
+        no_web, context = litsearch.apply(body.question, body.history, _ai_agent(), context, extra, no_web)
     mine = len(images)  # yours first; pictures of library pages after them (app/pdfvision.py)
     vis = _vision(body, extra, first=mine + 1)
     context += vis["note"]

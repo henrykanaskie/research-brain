@@ -264,7 +264,7 @@ def test_web_search_with_another_agent_still_answers_and_says_why(server):
                                                 "images": [{"media_type": "image/png", "data": PNG1}]})
         assert r.status_code == 200, r.text
         a = _done_answer(r.text)
-        assert a.startswith("*Web search works with Claude Code only, so Fake fake-eyes answered without searching")
+        assert a.startswith("*Fake fake-eyes has no web search of its own")
         assert "bar chart" in a and len(see.images) == 1  # the image went to the agent that can see
         c.put("/api/agents/active", json={"id": "fake-blind"})
         r = c.post("/api/general/stream", json={"question": "Where is this figure from?", "web": True,
