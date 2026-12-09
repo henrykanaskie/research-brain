@@ -2542,6 +2542,64 @@ def _typed(tf) -> bool:
     return any(r.font.size is not None for p in tf.paragraphs for r in p.runs)
 
 
+_APP_XML = (b'<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n'
+            b'<Properties xmlns="http://schemas.openxmlformats.org/officeDocument/2006/extended-properties" '
+            b'xmlns:vt="http://schemas.openxmlformats.org/officeDocument/2006/docPropsVTypes">'
+            b'<Application>Microsoft Office PowerPoint</Application></Properties>')
+# parts of the old file that describe its old slides or the people who worked on it, never the look
+_OLD_DECK_RELS = ("/metadata/thumbnail", "/custom-properties", "/customXml", "/commentAuthors", "/authors",
+                  "/revisionInfo", "/changesInfo")
+
+
+def _reset_doc_props(prs, title: str) -> None:
+    """A deck made from your template is a new file, and says nothing of the old one: its title is the new deck's,
+    and the old file's author, subject, keywords, comments, the list of its slide titles (docProps/app.xml), the
+    picture of its first slide (the thumbnail), its custom properties, comment authors, named sections and custom
+    shows are left out. They used to come along: the new file opened with the old deck's title in its properties."""
+    import datetime
+    pkg = prs.part.package
+    for rels in (pkg._rels, prs.part.rels):
+        for rid, rel in list(rels.items()):
+            try:
+                if rel.is_external:
+                    continue
+                if rel.reltype.endswith(_OLD_DECK_RELS):
+                    rels.pop(rid)
+                elif rel.reltype.endswith("/extended-properties"):
+                    part = rel.target_part
+                    if hasattr(part, "_blob"):
+                        part._blob = _APP_XML
+                    else:
+                        rels.pop(rid)
+            except Exception:
+                continue
+    cp = prs.core_properties
+    for name in ("author", "subject", "keywords", "comments", "category", "last_modified_by", "content_status",
+                 "identifier", "version"):
+        try:
+            setattr(cp, name, "")
+        except Exception:
+            pass
+    try:
+        cp.title = title or ""
+        cp.revision = 1
+        now = datetime.datetime.now(datetime.timezone.utc).replace(tzinfo=None, microsecond=0)
+        cp.created = cp.modified = now
+        if cp.last_printed is not None:
+            cp.last_printed = now
+    except Exception:
+        pass
+    root = prs.part._element
+    for el in list(root.iter()):
+        tag = el.tag if isinstance(el.tag, str) else ""
+        if tag.endswith("}custShowLst"):
+            el.getparent().remove(el)
+        elif tag.endswith("}sectionLst"):  # the names of the old deck's sections, in an extension list
+            ext = el.getparent()
+            (ext.getparent() if ext is not None and ext.tag.endswith("}ext") else el.getparent()).remove(
+                ext if ext is not None and ext.tag.endswith("}ext") else el)
+
+
 def template_deck(outline: dict, which: str, figs: dict, label, typ: dict | None = None):
     """(presentation, planned slides): the deck made from an uploaded template, before it is saved. Each planned
     slide is one slide, on one of the template's own layouts (of the master its sample slides use), with the
@@ -2810,6 +2868,7 @@ def template_deck(outline: dict, which: str, figs: dict, label, typ: dict | None
             if ph.has_text_frame and not _typed(ph.text_frame):
                 _fit_template_text(prs, slide, ph, items, deck)
         _notes(slide, s, label)
+    _reset_doc_props(prs, outline.get("title") or "")
     return prs, planned
 
 
