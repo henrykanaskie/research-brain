@@ -198,12 +198,39 @@ def result() -> dict:
     return api("GET", "/api/update", timeout=20)["result"]
 
 
-def shown() -> dict | None:
+def shown(upd: Path | None = None) -> dict | None:
     """The last result the page showed and acknowledged, read from the file (the app keeps it there)."""
     try:
-        return json.loads((UPD / "last-result.json").read_text(encoding="utf-8"))
+        return json.loads(((upd or UPD) / "last-result.json").read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return None
+
+
+def put_back(upd: Path, to: str, first: str, current) -> dict:
+    """Where an update to `to` that had to be undone stands, read from the update folder `upd` and from the server
+    (current() gives the version that answers, or raises). "back" is true once the updater has said how it went and has
+    finished, and `first` answers again; the other entries say which part is missing, for the message of a failure.
+
+    The updater writes exit-code before it starts the old version again, and "done" in update.log once that answers.
+    The reopened page then shows the result and acknowledges it, which removes exit-code and leaves last-result.json.
+    That can be before or after "done" and before anybody looks, so either file counts: waiting for exit-code alone
+    passed only when a look fell between "done" and the page's acknowledgement (tests/test_updates.py)."""
+    st: dict = {"exit-code": None, "acknowledged": (shown(upd) or {}).get("to"), "marker": (upd / "updating.json").exists()}
+    try:
+        st["exit-code"] = (upd / "exit-code").read_text(encoding="utf-8").strip()
+    except OSError:
+        pass
+    try:
+        st["done"] = "done" in (upd / "update.log").read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        st["done"] = False
+    try:
+        st["answers"] = current()
+    except (OSError, AssertionError) as e:
+        st["answers"] = f"nothing ({type(e).__name__}: {str(e)[:120]})"
+    said = st["exit-code"] is not None or st["acknowledged"] == to
+    st["back"] = bool(said and not st["marker"] and st["done"] and st["answers"] == first)
+    return st
 
 
 def real() -> None:
@@ -291,20 +318,20 @@ def local(root: Path) -> None:
         opened()
         api("POST", "/api/update/install", {}, timeout=300)
         t0 = time.time()
-        r = None
+        r, st, states = None, {}, []
         while time.time() - t0 < 400:
-            try:
-                # the reopened page shows the result at once and acknowledges it, and exit-code is then gone: on a quick
-                # computer that is before this loop looks, so the acknowledged copy (last-result.json) counts as well
-                seen = (UPD / "exit-code").exists() or (shown() or {}).get("to") == "9.9.11"
-                if seen and not (UPD / "updating.json").exists() and version() == first[0] and "done" in (UPD / "update.log").read_text(encoding="utf-8", errors="replace"):
+            st = put_back(UPD, "9.9.11", first[0], version)
+            if not states or {**states[-1][1], "answers": 0} != {**st, "answers": 0}:
+                states.append((round(time.time() - t0), st))  # each change, for the message below
+            if st["back"]:
+                try:
                     r = result()  # now, before the page acknowledges it (None once it has)
-                    break
-            except (OSError, AssertionError):
-                pass
+                except (OSError, AssertionError):
+                    pass
+                break
             time.sleep(2)
         else:
-            raise AssertionError("not back")
+            raise AssertionError(f"not back after 400 s. Seconds and what was found, at each change: {states[-6:]}; at the end: {st}")
         wait_window(90)
         r = r or result() or api("GET", "/api/update", timeout=20).get("shown_result")  # shown and acknowledged by now
         assert r and not r["ok"] and r.get("to") == "9.9.11", r

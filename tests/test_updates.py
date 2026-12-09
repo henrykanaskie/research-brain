@@ -573,3 +573,63 @@ def test_the_mac_window_leaves_the_page_to_reload_itself_after_an_update():
     assert macwindow._after_update(Win("stopped"), 2) == "reload"     # `research-brain update` from a terminal
     assert macwindow._after_update(Win("other"), 2) == "reload"       # not the app's page
     assert macwindow._ask_page(Win("hangs"), "window.__rbUpdating; 'rb-stopped'", timeout=0.3) is None
+
+
+def test_the_windows_rollback_check_sees_a_put_back_update_whenever_the_page_acknowledged_it(upd, monkeypatch, tmp_path):
+    """tests/windows_update.py waits for an update that was put back with put_back(). The reopened page acknowledges
+    the result as soon as it shows it (app/updates.py acknowledge: exit-code goes, last-result.json stays), before or
+    after the updater writes "done", so the wait must hold in both orders and must not hold at any step before the old
+    version answers again. Waiting for exit-code alone failed "not back" on the build computers whenever the page was
+    quicker than the next look, with the old version back and running."""
+    import importlib
+    import tempfile
+    monkeypatch.setenv("RB_SHOT_DIR", str(tmp_path / "shots"))
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))  # the Windows test makes its folders as it is imported
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parent))
+    wu = importlib.import_module("windows_update")
+    d, mine = upd.update_dir(), upd.__version__
+    d.mkdir(parents=True)
+    now = __import__("datetime").datetime.now(__import__("datetime").timezone.utc).isoformat(timespec="seconds")
+
+    def down():
+        raise ConnectionRefusedError("nobody listens")
+
+    def at(current=lambda: mine):
+        return wu.put_back(d, "9.9.11", mine, current)
+
+    # Update pressed: pending.json and the marker, the updater starts its log
+    upd.paths.write_json_atomic(d / "pending.json", {"from": mine, "to": "9.9.11", "started": now})
+    upd.paths.write_json_atomic(d / "updating.json", {"from": mine, "to": "9.9.11", "started": now, "starting": True})
+    (d / "update.log").write_text("updating\n", encoding="utf-8")
+    assert not at()["back"] and at()["marker"]
+    # 9.9.11 is installed and started (exit-code 0, the marker goes), and never answers
+    (d / "exit-code").write_text("0\n", encoding="ascii")
+    (d / "updating.json").unlink()
+    st = at(down)
+    assert not st["back"] and st["answers"].startswith("nothing (ConnectionRefusedError")
+    # put back: exit-code 98, this version started again and answering, "done" not yet written
+    (d / "exit-code").write_text("98\n", encoding="ascii")
+    assert not at()["back"] and not at(lambda: "9.9.11")["back"]
+    for page_first in (True, False):  # the page acknowledges before the updater writes "done", or after
+        (d / "exit-code").write_text("98\n", encoding="ascii")
+        upd.paths.write_json_atomic(d / "pending.json", {"from": mine, "to": "9.9.11", "started": now})
+        (d / "last-result.json").unlink(missing_ok=True)
+        (d / "update.log").write_text("updating\n", encoding="utf-8")
+        if page_first:
+            assert upd.last_result()["ok"] is False
+            upd.acknowledge()
+            assert not at()["back"]  # the updater hasn't finished
+        with (d / "update.log").open("a", encoding="utf-8") as f:
+            f.write("done (98)\n")
+        if not page_first:
+            assert at()["back"] and at()["exit-code"] == "98"  # a look that falls before the page's acknowledgement
+            upd.acknowledge()
+        assert not (d / "exit-code").exists() and upd.last_result() is None  # what the wait used to need is gone for good
+        st = at()
+        assert st["back"] and st["acknowledged"] == "9.9.11", st
+        assert not at(down)["back"] and not at(lambda: "9.9.11")["back"]
+        r = upd.shown_result()  # what the check reads the result from once it was acknowledged
+        assert r["ok"] is False and r["to"] == "9.9.11" and r["version"] == mine
+    # the acknowledged result of another update says nothing about this one
+    upd.paths.write_json_atomic(d / "last-result.json", {"ok": True, "from": "1.0.0", "to": mine, "version": mine})
+    assert not at()["back"]
