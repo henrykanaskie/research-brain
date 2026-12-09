@@ -79,7 +79,7 @@
 :where(button:hover, .btn:hover) { border-color: color-mix(in oklab, var(--kit-accent) 50%, var(--kit-rule)); background: var(--kit-tint); }
 :where(button:active, .btn:active) { transform: translateY(1px); }
 :where(button:focus-visible, .btn:focus-visible, input:focus-visible, select:focus-visible) { outline: 2px solid var(--kit-accent); outline-offset: 2px; }
-:where(button.primary, .btn.primary, button[data-primary]) { background: var(--kit-accent); border-color: var(--kit-accent); color: white; }
+:where(button.primary, .btn.primary, button[data-primary]) { background: var(--kit-accent); border-color: var(--kit-accent); color: var(--kit-on-accent, white); }
 :where(button.primary:hover, .btn.primary:hover) { background: color-mix(in oklab, var(--kit-accent) 88%, black); }
 :where(button:disabled) { opacity: .45; cursor: default; }
 :where(.seg) { display: inline-flex; flex-wrap: wrap; padding: 3px; gap: 2px; border-radius: 14px; background: var(--kit-surface-2); border: 1px solid var(--kit-rule); }
@@ -160,10 +160,70 @@
 
 /* ---------- components (static/pagekit/kit.js) ---------- */
 :where(rb-slider) { display: block; margin: 0 0 var(--s4); }
-:where(rb-slider .top) { display: flex; align-items: baseline; justify-content: space-between; gap: var(--s3); margin-bottom: 4px; }
-:where(rb-slider .name) { font: 600 13.5px/1.3 var(--kit-font); color: var(--kit-fg); }
-:where(rb-slider .val) { font: 650 14px/1 var(--kit-mono); color: var(--kit-accent); background: var(--kit-tint); padding: 4px 8px; border-radius: 6px;
-  font-variant-numeric: tabular-nums; white-space: nowrap; }
+/* its name, then its value on a line of its own in the accent colour, then the track: the number you set is what you read first */
+:where(rb-slider .top) { display: flex; flex-direction: column; align-items: flex-start; gap: 5px; margin-bottom: 6px; }
+:where(rb-slider .name, rb-select .name) { font: 600 14px/1.3 var(--kit-font); color: var(--kit-fg); }
+:where(rb-slider .val) { font: 700 15.5px/1.1 var(--kit-font); color: var(--kit-accent); font-variant-numeric: tabular-nums; white-space: nowrap; }
+:where(rb-slider .resets, rb-select .resets) { font-weight: 500; color: var(--kit-muted); }
+:where(rb-select) { display: block; margin: 0 0 var(--s4); }
+:where(rb-select .name) { display: block; margin-bottom: 8px; }
+:where(rb-select .hint) { font-size: 12px; color: var(--kit-muted); margin-top: 4px; }
+:where(rb-select select, select.kit) { -webkit-appearance: none; appearance: none; width: 100%; font: 500 15px/1.2 var(--kit-font); color: var(--kit-fg);
+  background: var(--kit-card) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' viewBox='0 0 12 8'%3E%3Cpath d='M1 1.5l5 5 5-5' fill='none' stroke='%23808890' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") no-repeat right 12px center;
+  border: 1px solid var(--kit-rule); border-radius: var(--kit-r-sm); padding: 10px 34px 10px 12px; cursor: pointer; }
+:where(rb-select select:hover) { border-color: color-mix(in oklab, var(--kit-accent) 50%, var(--kit-rule)); }
+/* controls side by side: three across on a wide page, two on a middling one, stacked on a narrow one */
+:where(.controls) { display: grid; gap: var(--s4) var(--s5); grid-template-columns: repeat(3, minmax(0, 1fr)); align-items: start; margin: var(--s5) 0 var(--s4); }
+:where(.controls > *) { margin: 0; min-width: 0; }
+@media (max-width: 760px) { :where(.controls) { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 480px) { :where(.controls) { grid-template-columns: minmax(0, 1fr); } }
+/* Play, Reset, One step (rb.run) */
+:where(rb-transport, .transport) { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin: var(--s4) 0 var(--s5); }
+:where(rb-transport button, .transport button) { font-size: 15px; padding: 11px 18px; border-radius: 10px; }
+:where(rb-transport button[hidden]) { display: none; }
+:where(rb-transport button.primary) { min-width: 5.4em; justify-content: center; font-weight: 700; }
+:where(rb-transport .status) { font: 13px/1.3 var(--kit-mono); color: var(--kit-muted); margin-left: 6px; }
+/* stat tiles in a row, and a tile's state in colour: in range, close to the edge, out of range */
+:where(.stats) { display: grid; gap: var(--s3); grid-template-columns: repeat(auto-fill, minmax(min(168px, 100%), 1fr)); margin: var(--s4) 0; }
+:where(.stats > rb-stat .value, .stats > .stat .value) { font-size: clamp(20px, 2.4vw, 25px); }
+:where(rb-stat .value.words) { font-size: 16px; line-height: 1.3; letter-spacing: 0; }
+:where(rb-stat[data-state="ok"] .value) { color: var(--kit-good); }
+:where(rb-stat[data-state="warn"] .value) { color: var(--kit-warn); }
+:where(rb-stat[data-state="bad"] .value) { color: var(--kit-bad); }
+:where(rb-stat[data-state="bad"]) { border-color: color-mix(in oklab, var(--kit-bad) 45%, var(--kit-rule)); }
+:where(rb-stat[data-state="warn"]) { border-color: color-mix(in oklab, var(--kit-warn) 40%, var(--kit-rule)); }
+/* a field (rb.field): the picture in a frame, the colour bar beside it, ticks and words around it */
+:where(.rb-field) { display: grid; grid-template-columns: auto auto minmax(0, 1fr) auto auto; margin: var(--s4) 0; font: 13px/1.3 var(--kit-font); color: var(--kit-muted); }
+:where(.rb-field [hidden]) { display: none !important; }
+:where(.rb-field-mid) { display: contents; }
+:where(.rb-field-row) { grid-column: 3; display: flex; justify-content: space-between; align-items: baseline; gap: var(--s4); }
+:where(.rb-field-row.top) { grid-row: 1; padding-bottom: 7px; }
+:where(.rb-field-row.bottom) { grid-row: 3; padding-top: 7px; }
+:where(.rb-field-row > span:last-child) { text-align: right; }
+:where(.rb-field-side) { grid-row: 2; writing-mode: vertical-rl; text-align: center; padding: 0 6px; }
+:where(.rb-field-side.left) { grid-column: 1; transform: rotate(180deg); }
+:where(.rb-field-side.right) { grid-column: 4; }
+:where(.rb-field-y) { grid-column: 2; grid-row: 2; position: relative; min-width: 4.6em; font: 12px/1 var(--kit-mono); }
+:where(.rb-field-y > span) { position: absolute; right: 8px; white-space: nowrap; }
+:where(.rb-field-box) { grid-column: 3; grid-row: 2; position: relative; border-radius: var(--kit-r-sm); overflow: hidden; border: 1px solid var(--kit-rule); background: #000; min-height: 120px; }
+:where(.rb-field-box > canvas) { display: block; width: 100%; height: 100%; max-width: none; }
+:where(.rb-field-bar) { grid-column: 5; grid-row: 2; display: flex; flex-direction: column; align-items: center; gap: 4px; margin-left: 12px; font: 12px/1 var(--kit-mono); min-width: 2.2em; }
+:where(.rb-field-bar > canvas) { width: 12px; height: 0; flex: 1 1 0; min-height: 0; border-radius: 3px; max-width: none; }
+:where(.rb-field-bt) { font: 600 12px/1 var(--kit-font); color: var(--kit-fg); }
+:where(.rb-field-x) { grid-column: 3; grid-row: 4; position: relative; height: 24px; font: 12px/1 var(--kit-mono); }
+:where(.rb-field-x > span) { position: absolute; top: 8px; white-space: nowrap; }
+:where(.rb-field-xl) { display: none; }
+/* narrow (the chat column): the picture keeps the width; the bar lies under it, the side words go below */
+:where(.rb-field.rb-narrow .rb-field-y) { min-width: 3.4em; }
+:where(.rb-field.rb-narrow .rb-field-side) { grid-column: 3; writing-mode: horizontal-tb; transform: none; padding: 4px 0 0; }
+:where(.rb-field.rb-narrow .rb-field-side.left) { grid-row: 6; text-align: left; }
+:where(.rb-field.rb-narrow .rb-field-side.right) { grid-row: 7; text-align: right; }
+:where(.rb-field.rb-narrow .rb-field-bar) { grid-column: 3; grid-row: 5; flex-direction: row; margin: 6px 0 0; gap: 8px; }
+:where(.rb-field.rb-narrow .rb-field-bar > canvas) { width: 0; height: 10px; flex: 1 1 0; }
+:where(.rb-field.rb-narrow .rb-field-bar > span:nth-child(2)) { order: 3; }
+:where(.rb-field.rb-narrow .rb-field-bar > .rb-field-bt) { order: 4; }
+:where(.rb-field.rb-narrow .rb-field-bar > span:last-child) { order: 1; }
+:where(.rb-field.rb-narrow .rb-field-bar > canvas) { order: 2; }
 :where(rb-slider .hint) { font-size: 12px; color: var(--kit-muted); margin-top: 2px; }
 :where(rb-toggle) { display: inline-flex; align-items: center; gap: 10px; cursor: pointer; font-size: 14px; color: var(--kit-fg); }
 :where(rb-tabs) { display: block; }

@@ -474,3 +474,199 @@ def test_a_page_that_asks_for_its_canvas_every_time_it_draws_keeps_its_drawing(p
     assert fr.evaluate("document.getElementById('cv').getBoundingClientRect().height") == 320
     assert fr.evaluate(INK) > 300
     assert not page.errors, page.errors
+
+
+# ---------------------------------------------------------------- a model computed in the page (static/pagekit/kit.js)
+# What a page that runs a real model needs from the kit: a choice from a list, Play / Reset / One step wired to a run
+# loop, a field (heat map) with its colour bar, ticks and the words around it, stat tiles that show a state, and
+# controls three across. The page also tries the network: the kit changes nothing about the sealed frame.
+MODEL = """<!doctype html><html><head><title>A model</title></head><body><main class="page">
+<h1>A model</h1><p class="lede">Counts up, live.</p><div id="map"></div>
+<div class="controls">
+<rb-slider name="k" label="Gain" min="1" max="5" value="2" step="1"></rb-slider>
+<rb-select name="n" label="Grid" options="4:4 x 3, 8:8 x 6" value="8" resets></rb-select>
+<rb-select name="mode" label="Mode"><option value="lin">Linear</option><option value="sq" selected>Squared</option></rb-select>
+</div>
+<rb-transport></rb-transport>
+<div class="stats"><rb-stat id="steps" label="Steps"></rb-stat><rb-stat id="pe" label="Peclet" ok="0,2" hint="wiggles above 2"></rb-stat>
+<rb-stat id="co" label="Courant" ok="0,1" warn="0,3"></rb-stat><rb-stat id="dd" label="Diag. dominance"></rb-stat></div>
+<rb-tabs><section data-tab="One"><p id="t1">first</p></section><section data-tab="Two"><p id="t2">second</p></section></rb-tabs>
+<p id="net">net: ?</p><p id="log" style="overflow-wrap:anywhere"></p>
+<script>
+let g, resets = 0, draws = 0, flagged = -1;
+const f = rb.field('#map', {x: [0, 10], y: [-1, 1], xlabel: 'x', ylabel: 'y', map: 'inferno', range: [0, 1], flag: true, bar: 'T',
+  labels: {top: 'top wall: insulated', topRight: 'outlet', bottom: 'bottom wall: cold'}});
+window.run = rb.run({
+  reset(p) { resets++; g = rb.grid(p.n, p.n === 8 ? 6 : 3); g.fill((i, j) => 1 - i / (g.nx - 1)); g.set(g.nx - 1, 0, 7); },
+  step(p) { return 0.5; },
+  draw(p, run) { draws++; flagged = f.draw(g); f.label('bottomRight', 't = ' + run.t.toFixed(1));
+    rb.set('steps', run.steps); rb.set('pe', p.k); rb.set('co', p.k);
+    rb.set('dd', p.mode === 'sq' ? 'yes' : 'no', {state: p.mode === 'sq' ? 'ok' : 'bad'});
+    log.textContent = JSON.stringify({resets, n: p.n, k: p.k, mode: p.mode, nx: g.nx, flagged, t: run.t}); }
+});
+fetch('/api/notes').then((r) => { net.textContent = 'net: ' + r.status; }, () => { net.textContent = 'net: blocked'; });
+</script></main></body></html>"""
+PIXEL = """([fx, fy]) => { const c = document.querySelector('.rb-field-box canvas');
+  return [...c.getContext('2d').getImageData(Math.floor(c.width * fx), Math.floor(c.height * fy), 1, 1).data].slice(0, 3); }"""
+
+
+def _log(f):
+    return json.loads(f.locator("#log").inner_text())
+
+
+def test_a_model_has_play_reset_and_one_step(page):
+    """rb.run: the buttons are there (Play filled), One step takes one step, Play runs until Pause, Reset starts
+    again, a control marked resets starts again when it changes and another one only draws again."""
+    _answer(page, "```page\n" + MODEL + "\n```")
+    f = _frame(page)
+    bar = f.locator("rb-transport")
+    expect(bar.locator("button")).to_have_text(["Play", "Reset", "One step"])
+    assert "primary" in bar.locator("button").first.get_attribute("class")
+    fr = _page_frame(page)
+    # the filled button is the accent colour, and its words can be read on it (dark on a light accent, white on a dark one)
+    bg, fg = fr.evaluate("""() => { const b = document.querySelector('rb-transport button.primary'), cs = getComputedStyle(b);
+      const lum = (c) => { const m = c.match(/[\\d.]+/g).map(Number); return (0.2126 * m[0] + 0.7152 * m[1] + 0.0722 * m[2]) / 255; };
+      return [lum(cs.backgroundColor), lum(cs.color)]; }""")
+    assert abs(bg - fg) > 0.4, (bg, fg)
+    expect(f.locator("#steps .value")).to_have_text("0")
+    assert _log(f)["resets"] == 1
+    bar.get_by_role("button", name="One step").click()
+    bar.get_by_role("button", name="One step").click()
+    expect(f.locator("#steps .value")).to_have_text("2")
+    expect(f.locator(".rb-field-row.bottom span").last).to_have_text("t = 1.0")  # step returned its time step
+    bar.get_by_role("button", name="Play").click()
+    expect(bar.locator("button").first).to_have_text("Pause")
+    fr.wait_for_function("() => window.run.steps > 8")
+    bar.get_by_role("button", name="Pause").click()
+    expect(bar.locator("button").first).to_have_text("Play")
+    n = fr.evaluate("window.run.steps")
+    page.wait_for_timeout(300)
+    assert fr.evaluate("window.run.steps") == n and not fr.evaluate("window.run.playing")
+    bar.get_by_role("button", name="Reset").click()
+    expect(f.locator("#steps .value")).to_have_text("0")
+    assert _log(f)["resets"] == 2
+    # the slider does not reset: it draws again with the new value
+    f.locator("rb-slider input").evaluate("e => { e.value = 4; e.dispatchEvent(new Event('input', {bubbles: true})); }")
+    expect(f.locator("#pe .value")).to_have_text("4")
+    assert _log(f)["resets"] == 2
+    # the grid choice says it resets, and does
+    expect(f.locator("rb-select[name=n] .resets")).to_have_text("(resets)")
+    f.locator("rb-select[name=n] select").select_option("4")
+    expect(f.locator("#log")).to_contain_text('"nx":4')
+    assert _log(f)["resets"] == 3 and _log(f)["n"] == 4  # a number, as a slider's value is
+    expect(f.locator("#net")).to_have_text("net: blocked")  # a page with a model is as sealed as any other
+    assert page.evaluate("window.__csp") == [] and not page.errors, page.errors
+
+
+def test_a_select_stat_states_and_tabs(page):
+    """A choice written as options="value:label" or as <option> children is read by name; a stat tile is green in
+    its range, amber or red outside it, and shows words; tabs written in the page's HTML get their tab bar (they
+    were built before their sections existed: no bar, every section shown)."""
+    _answer(page, "```page\n" + MODEL + "\n```")
+    f = _frame(page)
+    expect(f.locator("rb-select[name=n] option")).to_have_text(["4 x 3", "8 x 6"])
+    expect(f.locator("rb-select[name=mode] option")).to_have_text(["Linear", "Squared"])
+    assert _log(f)["mode"] == "sq" and _log(f)["n"] == 8
+    expect(f.locator("#dd .value")).to_have_text("yes")
+    assert f.locator("#dd").get_attribute("data-state") == "ok"
+    f.locator("rb-select[name=mode] select").select_option("lin")
+    expect(f.locator("#dd .value")).to_have_text("no")
+    assert f.locator("#dd").get_attribute("data-state") == "bad"
+    assert _log(f)["resets"] == 1  # this choice does not reset
+    # Peclet is fine up to 2; Courant is fine up to 1 and tolerable up to 3. k = 2: green and amber
+    assert f.locator("#pe").get_attribute("data-state") == "ok" and f.locator("#co").get_attribute("data-state") == "warn"
+    f.locator("rb-slider input").evaluate("e => { e.value = 1; e.dispatchEvent(new Event('input', {bubbles: true})); }")
+    expect(f.locator("#co")).to_have_attribute("data-state", "ok")
+    f.locator("rb-slider input").evaluate("e => { e.value = 5; e.dispatchEvent(new Event('input', {bubbles: true})); }")
+    expect(f.locator("#co")).to_have_attribute("data-state", "bad")
+    expect(f.locator("#pe")).to_have_attribute("data-state", "bad")
+    expect(f.locator("#pe .sub")).to_have_text("wiggles above 2")
+    fr = _page_frame(page)
+    red, ink = fr.evaluate("""() => [getComputedStyle(document.querySelector('#pe .value')).color,
+                                     getComputedStyle(document.querySelector('#steps .value')).color]""")
+    assert red != ink
+    # the slider's value stands on a line of its own above the track
+    top, val, track = fr.evaluate("""() => ['.name', '.val', 'input'].map((s) => document.querySelector('rb-slider ' + s).getBoundingClientRect())
+                                         .map((r) => [r.top, r.bottom])""")
+    assert top[1] <= val[0] + 1 and val[1] <= track[0] + 1, (top, val, track)
+    # tabs
+    expect(f.locator("rb-tabs .tabbar button")).to_have_text(["One", "Two"])
+    expect(f.locator("#t1")).to_be_visible()
+    expect(f.locator("#t2")).to_be_hidden()
+    f.locator("rb-tabs .tabbar button").nth(1).click()
+    expect(f.locator("#t2")).to_be_visible()
+    expect(f.locator("#t1")).to_be_hidden()
+    assert not page.errors, page.errors
+
+
+def test_a_field_is_drawn_with_its_colour_bar_ticks_and_labels(page):
+    """rb.field: hot on the left and cold on the right in the colour map, a value outside the range in the flag
+    colour (and counted), the colour bar with its ends, x and y ticks, the words around the frame, and the picture
+    still there after the frame has settled."""
+    _answer(page, "```page\n" + MODEL + "\n```")
+    f = _frame(page)
+    expect(f.locator(".rb-field-box canvas")).to_be_visible()
+    fr = _page_frame(page)
+    page.wait_for_timeout(1200)  # resize watchers have had their say (the kit's canvas rule: the drawing stays)
+    hot, cold = fr.evaluate(PIXEL, [0.02, 0.3]), fr.evaluate(PIXEL, [0.6, 0.3])
+    assert sum(hot) > 500 and hot[0] > 200, hot  # inferno's top: pale yellow
+    assert sum(cold) < sum(hot) - 200, (hot, cold)
+    flag = fr.evaluate(PIXEL, [0.995, 0.99])  # the bottom right value is 7, outside 0..1: cyan
+    assert flag[2] > 180 and flag[0] < 120, flag
+    assert _log(f)["flagged"] == 1
+    expect(f.locator(".rb-field-row.top span").first).to_have_text("top wall: insulated")
+    expect(f.locator(".rb-field-row.top span").last).to_have_text("outlet")
+    expect(f.locator(".rb-field-row.bottom span").first).to_have_text("bottom wall: cold")
+    expect(f.locator(".rb-field-row.bottom span").last).to_have_text("t = 0.0")
+    xt = f.locator(".rb-field-x span").all_inner_texts()
+    assert xt[0] == "x = 0" and xt[-1] == "10" and len(xt) >= 2, xt
+    yt = f.locator(".rb-field-y span").all_inner_texts()
+    assert yt[0] == "-1" and yt[-1] == "y = 1", yt
+    assert f.locator(".rb-field-bar span").all_inner_texts() == ["T", "1", "0"]
+    assert fr.evaluate("document.querySelector('.rb-field-bar canvas').getBoundingClientRect().width") > 60  # in the chat column it lies under the picture
+    # the other maps and a range that follows the data
+    assert fr.evaluate("rb.maps.join()") == "inferno,viridis,magma,plasma,diverging,gray"
+    assert fr.evaluate("rb.colormap('viridis')(0)") == [68, 1, 84] and min(fr.evaluate("rb.colormap('diverging')(0.5)")) > 240
+    assert fr.evaluate("""() => { const d = document.createElement('div'); document.querySelector('main').append(d);
+      const f2 = rb.field(d, {map: 'diverging'}); f2.draw([[-2, 0, 1], [0, 0, 0]]); return f2.range(); }""") == [-2, 2]
+    assert fr.evaluate("rb.ticks(0, 10, 5)") == [0, 2, 4, 6, 8, 10]
+    g = fr.evaluate("(() => { const g = rb.grid(3, 2); g.set(2, 1, 5); return [g.get(2, 1), g.a[5], g.sum(), g.max(), g.min(), g.copy().a.length]; })()")
+    assert g == [5, 5, 5, 5, 0, 6]
+    assert not page.errors, page.errors
+
+
+def test_controls_are_three_across_when_wide_and_stacked_in_the_chat(page):
+    page.set_viewport_size({"width": 1400, "height": 900})
+    _answer(page, "```page\n" + MODEL + "\n```")
+    expect(_frame(page).locator("rb-transport button")).to_have_count(3)
+    fr = _page_frame(page)
+    cols = "getComputedStyle(document.querySelector('.controls')).gridTemplateColumns.split(' ').length"
+    assert fr.evaluate("document.documentElement.clientWidth") < 480 and fr.evaluate(cols) == 1
+    assert fr.evaluate("document.documentElement.scrollWidth <= document.documentElement.clientWidth + 1")  # nothing cut off
+    page.locator("#chat-log .md-visual-page").get_by_role("button", name="Open larger").click()
+    expect(page.frame_locator(".pg-big iframe.pg-frame").locator("rb-transport button")).to_have_count(3)
+    big = [x for x in page.frames if "pageframe" in (x.url or "")][-1]
+    assert big.evaluate("document.documentElement.clientWidth") > 760 and big.evaluate(cols) == 3
+    # the field keeps its width in the chat (bar under it), and has the bar beside it when there is room
+    bar = "(() => { const b = document.querySelector('.rb-field-bar canvas').getBoundingClientRect(); return b.width > b.height; })()"
+    assert fr.evaluate("document.querySelector('.rb-field').classList.contains('rb-narrow')") and fr.evaluate(bar)
+    assert not big.evaluate("document.querySelector('.rb-field').classList.contains('rb-narrow')") and not big.evaluate(bar)
+    assert fr.evaluate("document.querySelector('.rb-field-box').clientWidth") > 220
+    assert not page.errors, page.errors
+
+
+def test_the_example_every_ai_is_shown_runs(page):
+    """The page in the brief (app/formats.py PAGE_EXAMPLE_RICH) is a small running model on the kit: it must work
+    as written, since every AI copies from it."""
+    from app import formats
+    _answer(page, "```page\n" + formats.PAGE_EXAMPLE_RICH + "\n```")
+    f = _frame(page)
+    expect(f.locator("rb-transport button").first).to_have_text("Pause")  # it starts running
+    fr = _page_frame(page)
+    fr.wait_for_function("() => Number(document.querySelector('#n .value').textContent.replace(/\\D/g, '')) > 40")
+    assert f.locator("#r").get_attribute("data-state") == "ok"
+    assert fr.evaluate(PIXEL, [0.02, 0.5])[0] > 200  # the hot wall
+    f.locator("rb-slider[name=r] input").evaluate("e => { e.value = 0.3; e.dispatchEvent(new Event('input', {bubbles: true})); }")
+    expect(f.locator("#r")).to_have_attribute("data-state", "bad")  # past 1/4: the tile says so
+    page.wait_for_timeout(600)
+    assert page.locator("#chat-log .pg-err:not([hidden])").count() == 0 and not page.errors, page.errors

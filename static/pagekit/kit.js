@@ -7,7 +7,13 @@
  *   <rb-tabs><section data-tab="Thrust">…</section><section data-tab="Isp">…</section></rb-tabs>
  *   <rb-toggle name="efield" label="Electric field"></rb-toggle>
  *   <rb-eq>\lambda_D = \sqrt{\varepsilon_0 k T_e / n e^2}</rb-eq>   (needs KaTeX: pages that use math get it)
- *   rb.params()            every slider and toggle value by name; rb.on(fn) calls fn(params) now and on every change
+ *   <rb-select name="grid" label="Grid" options="26:26 x 11, 51:51 x 21" value="51" resets></rb-select>
+ *   <rb-stat id="pe" label="Cell Peclet" ok="0,2" hint="central differences wiggle above 2"></rb-stat>   red when out of range
+ *   <div class="controls">…</div>  controls three across;  <div class="stats">…</div>  stat tiles in a row
+ *   rb.params()            every slider, select and toggle value by name; rb.on(fn) calls fn(params) now and on every change
+ *   rb.run({reset, step, draw})   a model that steps in time: Play/Pause, Reset and One step buttons (<rb-transport>)
+ *   rb.field(el, opts)     a heat map of a 2D array: colour maps, colour bar, ticks, labels around the frame
+ *   rb.grid(nx, ny)        a 2D array on a Float64Array: get(i, j), set(i, j, v), a[j * nx + i]
  *   rb.chart(el, config)   Chart.js with the app's look (fonts, colours, gridlines, tooltips)
  *   rb.stage(el)           a Three.js scene sized to el: {scene, camera, renderer, three, add(), start(fn)} + orbit controls
  *   rb.loop(fn)            an animation loop fn(dt, t); returns stop()
@@ -111,9 +117,9 @@
   var listeners = [];
   rb.params = function () {
     var out = {};
-    document.querySelectorAll('rb-slider[name], rb-toggle[name], input[name], select[name]').forEach(function (el) {
+    document.querySelectorAll('rb-slider[name], rb-toggle[name], rb-select[name], input[name], select[name]').forEach(function (el) {
       var n = el.getAttribute('name');
-      if (el.tagName === 'RB-SLIDER') out[n] = el.value;
+      if (el.tagName === 'RB-SLIDER' || el.tagName === 'RB-SELECT') out[n] = el.value;
       else if (el.tagName === 'RB-TOGGLE') out[n] = el.checked;
       else if (el.type === 'checkbox') out[n] = el.checked;
       else if (el.type === 'range' || el.type === 'number') out[n] = parseFloat(el.value);
@@ -134,11 +140,21 @@
   rb.on = function (fn) { listeners.push(fn); if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', function () { fn(rb.params()); }); else fn(rb.params()); };
   document.addEventListener('input', changed, true);
   document.addEventListener('change', changed, true);
-  /** Show a value in an <rb-stat id> or any element by id (numbers get rb.fmt with the element's unit). */
+  /** Show a value in an <rb-stat id> or any element by id (numbers get rb.fmt with the element's unit). The third
+   *  argument is a unit, or {unit, state: 'ok' | 'warn' | 'bad' | '', hint}: a stat tile shows the state in colour
+   *  (a stat with ok="lo,hi" works its state out itself). A value may be words ("yes"). */
   rb.set = function (id, value, unit) {
     var el = typeof id === 'string' ? document.getElementById(id) : id;
     if (!el) return;
-    if (el.tagName === 'RB-STAT') { el.value = value; if (unit != null) el.setAttribute('unit', unit); return; }
+    var o = unit && typeof unit === 'object' ? unit : null;
+    if (o) unit = o.unit;
+    if (el.tagName === 'RB-STAT') {
+      if (unit != null) el.setAttribute('unit', unit);
+      if (o && o.hint != null) el.setAttribute('hint', o.hint);
+      if (o && o.state !== undefined) { el._state = o.state || ''; }
+      el.value = value;
+      return;
+    }
     var txt = typeof value === 'number' ? rb.fmt(value, unit || el.getAttribute('data-unit') || '') : value;
     if (el.textContent !== String(txt)) { el.textContent = txt; rb.pulse(el); }
   };
@@ -160,6 +176,13 @@
   function define(name, cls) { if (!customElements.get(name)) customElements.define(name, cls); }
   function attr(el, n, d) { var v = el.getAttribute(n); return v == null ? d : v; }
 
+  // a control marked "resets" starts the model again when it changes (rb.run), and says so beside its name
+  function resetsMark(el) { return el.hasAttribute('resets') && !/reset/i.test(attr(el, 'label', '')) ? ' <span class="resets">(resets)</span>' : ''; }
+  function inRange(v, spec) {  // "0,2", ",2" or "0.5," (an open end has no limit)
+    var p = String(spec).split(','), lo = parseFloat(p[0]), hi = parseFloat(p[1]);
+    return !(isFinite(lo) && v < lo) && !(isFinite(hi) && v > hi);
+  }
+
   define('rb-slider', class extends HTMLElement {
     connectedCallback() {
       if (this._r) return;
@@ -172,7 +195,7 @@
       else { r.min = min; r.max = max; r.step = attr(this, 'step', 'any'); r.value = v0; }
       r.setAttribute('aria-label', attr(this, 'label', attr(this, 'name', 'value')));
       var top = document.createElement('div'); top.className = 'top';
-      var nm = document.createElement('span'); nm.className = 'name'; nm.innerHTML = rb.label(attr(this, 'label', attr(this, 'name', '')));
+      var nm = document.createElement('span'); nm.className = 'name'; nm.innerHTML = rb.label(attr(this, 'label', attr(this, 'name', ''))) + resetsMark(this);
       var val = this._v = document.createElement('span'); val.className = 'val';
       top.append(nm, val);
       var hint = this.getAttribute('hint');
@@ -205,11 +228,16 @@
   });
 
   define('rb-stat', class extends HTMLElement {
-    static get observedAttributes() { return ['value', 'unit', 'label', 'sub']; }
+    static get observedAttributes() { return ['value', 'unit', 'label', 'sub', 'hint', 'state', 'ok', 'warn']; }
     connectedCallback() { this._draw(); }
     attributeChangedCallback() { if (this.isConnected) this._draw(); }
     get value() { return this._val; }
-    set value(v) { var was = this._val; this._val = v; this._draw(); if (was !== undefined && was !== v) rb.pulse(this.querySelector('.value') || this); }
+    set value(v) {
+      var was = this._val, now = performance.now(), quick = this._at && now - this._at < 600;
+      this._val = v; this._draw();
+      // the glow marks a change you made; a value that changes all the time (a model running) would only flicker
+      if (was !== undefined && was !== v) { this._at = now; if (!quick) rb.pulse(this.querySelector('.value') || this); }
+    }
     _draw() {
       if (!this._built) {
         this._built = true;
@@ -224,13 +252,35 @@
         out.innerHTML = '';
         out.append(document.createTextNode(sp > 0 && u ? s.slice(0, sp) : s));
         if (sp > 0 && u) { var us = document.createElement('span'); us.className = 'unit'; us.textContent = s.slice(sp + 1); out.append(us); }
-      } else out.textContent = v == null ? 'n/a' : String(v);
-      var sub = this.querySelector('.sub'); sub.textContent = attr(this, 'sub', ''); sub.hidden = !sub.textContent;
+        out.classList.remove('words');
+      } else {
+        // words ("yes", "n/a (no refill)"): typeset like a label, and smaller when they are long
+        var w = v == null ? 'n/a' : String(v);
+        out.innerHTML = rb.label(w.replace(/&/g, '&amp;').replace(/</g, '&lt;'));
+        out.classList.toggle('words', w.length > 6 && /[A-Za-z]{2}/.test(w));
+      }
+      var sub = this.querySelector('.sub'), ht = attr(this, 'hint', attr(this, 'sub', ''));
+      if (sub._t !== ht) { sub._t = ht; sub.innerHTML = rb.label(ht.replace(/&/g, '&amp;').replace(/</g, '&lt;')); }
+      sub.hidden = !ht;
+      // its state, in colour: said outright (state="bad", rb.set(id, v, {state})), or from the range it should stay
+      // in (ok="0,2": green inside, red outside; with warn="0,5" amber between the two)
+      var st = this._state != null ? this._state : attr(this, 'state', ''), okR = this.getAttribute('ok'), warnR = this.getAttribute('warn');
+      if (this._state == null && !this.hasAttribute('state') && (okR != null || warnR != null) && isFinite(num)) {
+        st = okR != null ? (inRange(num, okR) ? 'ok' : warnR != null && inRange(num, warnR) ? 'warn' : 'bad') : (inRange(num, warnR) ? '' : 'warn');
+      }
+      st = { good: 'ok', yes: 'ok', error: 'bad', danger: 'bad', warning: 'warn' }[st] || st;
+      if (st === 'ok' || st === 'warn' || st === 'bad') this.setAttribute('data-state', st); else this.removeAttribute('data-state');
     }
   });
 
+  // An element written in the page's HTML is made as soon as its opening tag is read, before its children exist:
+  // one that is built from its children (the tabs' sections, a select's options) waits until the page is read.
+  // (Tabs built at once found no sections: no tab bar, and every section shown one under the other.)
+  function whenParsed(fn) { if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', fn); else fn(); }
+
   define('rb-tabs', class extends HTMLElement {
-    connectedCallback() {
+    connectedCallback() { var self = this; whenParsed(function () { if (self.isConnected) self._build(); }); }
+    _build() {
       if (this._bar) return;
       var self = this, secs = [].slice.call(this.children).filter(function (c) { return c.hasAttribute('data-tab'); });
       var bar = this._bar = document.createElement('div'); bar.className = 'tabbar'; bar.setAttribute('role', 'tablist');
@@ -244,6 +294,7 @@
       this.select(0);
     }
     select(i) {
+      if (!this._bar) this._build();
       var bs = this._bar.children;
       this._secs.forEach(function (s, j) { s.hidden = j !== i; bs[j].setAttribute('aria-selected', String(j === i)); });
       this.dispatchEvent(new CustomEvent('tab', { detail: i, bubbles: true }));
@@ -382,6 +433,19 @@
     return out;
   };
 
+  /** A label for text drawn on a canvas (a chart's legend, an axis title), where there is no markup: n_i and
+   *  10^-3 written with the small letters and digits Unicode has (nᵢ, 10⁻³); left as written when it has none. */
+  var SUBS = { 0: '₀', 1: '₁', 2: '₂', 3: '₃', 4: '₄', 5: '₅', 6: '₆', 7: '₇', 8: '₈', 9: '₉', a: 'ₐ', e: 'ₑ', h: 'ₕ', i: 'ᵢ', j: 'ⱼ', k: 'ₖ', l: 'ₗ', m: 'ₘ',
+    n: 'ₙ', o: 'ₒ', p: 'ₚ', r: 'ᵣ', s: 'ₛ', t: 'ₜ', u: 'ᵤ', v: 'ᵥ', x: 'ₓ', '+': '₊', '-': '₋' };
+  rb.plain = function (t) {
+    if (typeof t !== 'string' || t.indexOf('$') >= 0) return t;
+    return t.replace(/([A-Za-z\u0370-\u03ff])_\{([^}]{1,8})\}|([A-Za-z\u0370-\u03ff])_([A-Za-z0-9]{1,4})(?![A-Za-z0-9_])/g, function (m, a, b, c, d) {
+      var sub = b || d, out = '';
+      for (var i = 0; i < sub.length; i++) { if (!SUBS[sub[i]]) return m; out += SUBS[sub[i]]; }
+      return (a || c) + out;
+    }).replace(/\^\{?(-?[0-9]{1,3})\}?/g, function (_, n) { return n.replace(/[-0-9]/g, function (ch) { return '⁻⁰¹²³⁴⁵⁶⁷⁸⁹'['-0123456789'.indexOf(ch)]; }); });
+  };
+
   // ---------- Chart.js with the app's look
   rb.chart = function (el, config) {
     if (!window.Chart) throw new Error('Chart.js is not loaded: use new Chart(...) or rb.chart in a page that mentions Chart');
@@ -411,6 +475,7 @@
       padding: 10, cornerRadius: 8, boxPadding: 4, usePointStyle: true }, o.plugins.tooltip || {});
     (config.data && config.data.datasets || []).forEach(function (ds, i) {
       var col = ds.color || rb.color(i);
+      if (typeof ds.label === 'string') ds.label = rb.plain(ds.label);
       if (ds.borderColor == null) ds.borderColor = col;
       if (ds.backgroundColor == null) ds.backgroundColor = config.type === 'line' || ds.type === 'line' ? rb.alpha(col, 0.12) : rb.alpha(col, 0.8);
       if (config.type === 'line' || ds.type === 'line') {
@@ -441,6 +506,7 @@
           ? function (v) { var l = Math.log10(Math.abs(+v)); return Math.abs(l - Math.round(l)) < 1e-9 ? rb.sig(+v, 2) : ''; }
           : function (v) { return typeof v === 'number' ? rb.sig(v, 3) : v; };
       }
+      if (s.title && typeof s.title.text === 'string') s.title.text = rb.plain(s.title.text);
       if (s.title && s.title.text && s.title.display == null) s.title.display = true;
     });
     return new C(canvas, config);
@@ -559,6 +625,341 @@
     return new T.ArrowHelper(new T.Vector3().fromArray(dir).normalize(), new T.Vector3().fromArray(origin || [0, 0, 0]), length || 1, color || rb.color(1), (length || 1) * 0.2, (length || 1) * 0.1);
   };
 
+  // ---------- a choice from a list: <rb-select name="grid" label="Grid" options="26:26 x 11, 51:51 x 21" value="51">
+  // (or <option> children). Its value is a number when it reads as one. In rb.params and rb.on like a slider.
+  define('rb-select', class extends HTMLElement {
+    connectedCallback() {
+      var self = this;
+      if (this.hasAttribute('options')) this._build(); else whenParsed(function () { if (self.isConnected) self._build(); });
+    }
+    _build() {
+      if (this._s) return;
+      var self = this, s = this._s = document.createElement('select');
+      var own = [].slice.call(this.querySelectorAll('option'));
+      if (own.length) own.forEach(function (o) { s.append(o); });
+      else attr(this, 'options', '').split(/\s*[,;|]\s*/).filter(Boolean).forEach(function (it) {
+        var k = it.indexOf(':'), o = document.createElement('option');
+        o.value = (k > 0 ? it.slice(0, k) : it).trim(); o.textContent = (k > 0 ? it.slice(k + 1) : it).trim();
+        s.append(o);
+      });
+      var v0 = this.getAttribute('value');
+      if (v0 != null) { s.value = v0; if (s.selectedIndex < 0) s.selectedIndex = 0; }
+      s.setAttribute('aria-label', attr(this, 'label', attr(this, 'name', 'choice')));
+      var nm = document.createElement('span'); nm.className = 'name'; nm.innerHTML = rb.label(attr(this, 'label', attr(this, 'name', ''))) + resetsMark(this);
+      this.replaceChildren(nm, s);
+      var hint = this.getAttribute('hint');
+      if (hint) { var h = document.createElement('div'); h.className = 'hint'; h.textContent = hint; this.append(h); }
+      s.addEventListener('change', function () { self.dispatchEvent(new CustomEvent('rb-change', { bubbles: true })); });
+    }
+    get text() { var o = this._s && this._s.options[this._s.selectedIndex]; return o ? o.textContent : ''; }
+    get value() {
+      var v = this._s ? this._s.value : attr(this, 'value', ''), n = Number(v);
+      return v !== '' && isFinite(n) && String(v).trim() !== '' ? n : v;
+    }
+    set value(v) { if (!this._s) { this.setAttribute('value', v); return; } this._s.value = String(v); }
+  });
+
+  // ---------- a small 2D array for a solver: values at (i, j), i across (0..nx-1), j up (0..ny-1), kept in one
+  // Float64Array (g.a[j * nx + i]) so a sweep over it is fast
+  rb.grid = function (nx, ny, fill) {
+    nx = Math.max(1, nx | 0); ny = Math.max(1, ny | 0);
+    var a = new Float64Array(nx * ny), g = { nx: nx, ny: ny, a: a };
+    if (fill) a.fill(fill);
+    g.get = function (i, j) { return a[j * nx + i]; };
+    g.set = function (i, j, v) { a[j * nx + i] = v; return g; };
+    g.fill = function (v) { if (typeof v === 'function') { for (var j = 0; j < ny; j++) for (var i = 0; i < nx; i++) a[j * nx + i] = v(i, j); } else a.fill(v); return g; };
+    g.copy = function () { var c = rb.grid(nx, ny); c.a.set(a); return c; };
+    g.min = function () { var m = Infinity; for (var k = 0; k < a.length; k++) if (a[k] < m) m = a[k]; return m; };
+    g.max = function () { var m = -Infinity; for (var k = 0; k < a.length; k++) if (a[k] > m) m = a[k]; return m; };
+    g.sum = function () { var t = 0; for (var k = 0; k < a.length; k++) t += a[k]; return t; };
+    return g;
+  };
+
+  // ---------- colour maps for fields: perceptually even ones (inferno, viridis, magma, plasma), one that diverges
+  // from a middle (diverging: blue, white, red) and gray. rb.colormap(name)(t) gives [r, g, b] for t in 0..1.
+  var MAPS = {
+    inferno: '000004 1b0c41 4a0c6b 781c6d a52c60 cf4446 ed6925 fb9b06 f7d13d fcffa4',
+    viridis: '440154 482878 3e4989 31688e 26828e 1f9e89 35b779 6ece58 b5de2b fde725',
+    magma: '000004 180f3d 440f76 721f81 9e2f7f cd4071 f1605d fd9668 feca8d fcfdbf',
+    plasma: '0d0887 46039f 7201a8 9c179e bd3786 d8576b ed7953 fb9f3a fdca26 f0f921',
+    diverging: '2166ac 4393c3 92c5de d1e5f0 f7f7f7 fddbc7 f4a582 d6604d b2182b',
+    gray: '000000 ffffff',
+  };
+  var MAP_ALIAS = { rdbu: 'diverging', coolwarm: 'diverging', bwr: 'diverging', grey: 'gray', greys: 'gray', grays: 'gray', heat: 'inferno', hot: 'inferno' };
+  var luts = {};
+  function lut(name) {
+    name = String(name || 'inferno').toLowerCase(); name = MAPS[name] ? name : (MAP_ALIAS[name] || 'inferno');
+    if (luts[name]) return luts[name];
+    var stops = MAPS[name].split(' ').map(function (h) { var n = parseInt(h, 16); return [(n >> 16) & 255, (n >> 8) & 255, n & 255]; });
+    var out = new Uint8Array(256 * 3);
+    for (var k = 0; k < 256; k++) {
+      var x = k / 255 * (stops.length - 1), i = Math.min(stops.length - 2, Math.floor(x)), f = x - i;
+      for (var c = 0; c < 3; c++) out[k * 3 + c] = Math.round(stops[i][c] + (stops[i + 1][c] - stops[i][c]) * f);
+    }
+    return (luts[name] = out);
+  }
+  rb.maps = Object.keys(MAPS);
+  rb.colormap = function (name) {
+    var L = lut(name);
+    return function (t) { var k = Math.max(0, Math.min(255, Math.round((+t || 0) * 255))) * 3; return [L[k], L[k + 1], L[k + 2]]; };
+  };
+  function rgbOf(c) {  // a colour as [r, g, b]: #rgb, #rrggbb, or anything a canvas understands
+    var m = /^#([0-9a-f]{6})$/i.exec(c || '');
+    if (m) { var n = parseInt(m[1], 16); return [(n >> 16) & 255, (n >> 8) & 255, n & 255]; }
+    try { var x = document.createElement('canvas').getContext('2d'); x.fillStyle = c; x.fillRect(0, 0, 1, 1); var d = x.getImageData(0, 0, 1, 1).data; return [d[0], d[1], d[2]]; }
+    catch (e) { return [34, 211, 238]; }
+  }
+  /** Round tick values from lo to hi, about n of them: 0, 2, 4, 6, 8, 10. */
+  rb.ticks = function (lo, hi, n) {
+    if (!(hi > lo) || !isFinite(lo) || !isFinite(hi)) return [lo];
+    var raw = (hi - lo) / Math.max(1, n || 5), p = Math.pow(10, Math.floor(Math.log10(raw))), f = raw / p;
+    var step = (f < 1.5 ? 1 : f < 3 ? 2 : f < 7 ? 5 : 10) * p, out = [];
+    for (var v = Math.ceil(lo / step - 1e-9) * step; v <= hi + step * 1e-9; v += step) out.push(Math.abs(v) < step * 1e-9 ? 0 : Number(v.toPrecision(12)));
+    return out;
+  };
+
+  // ---------- a field (heat map) of a 2D array, drawn as a figure: the colour map, a colour bar, x and y ticks,
+  // and words around the frame (the boundary conditions, the time).
+  //   var f = rb.field('#map', {x: [0, 10], y: [-1, 1], map: 'inferno', range: [0, 1], flag: true, bar: 'T',
+  //     xlabel: 'x', ylabel: 'y', labels: {top: 'top wall: insulated', topRight: 'outlet', bottom: 'bottom wall: T = 0'}});
+  //   f.draw(T)                      T: an rb.grid, rows of numbers, or a flat array with {nx, ny}
+  //   f.label('bottomRight', 't = 5.25')
+  // range fixed, or left out to follow the data. flag: values outside the range (and NaN) in a colour of their own
+  // (true: cyan), so an unphysical result is seen; draw() returns how many were flagged. smooth: false shows cells.
+  rb.field = function (el, o) {
+    el = typeof el === 'string' ? document.querySelector(el) : el;
+    if (!el) throw new Error('rb.field: no element to draw in');
+    o = Object.assign({ map: 'inferno', smooth: true, bar: true, labels: {} }, o || {});
+    o.labels = Object.assign({}, o.labels);
+    var mk = function (tag, cls, parent) { var n = document.createElement(tag); if (cls) n.className = cls; if (parent) parent.append(n); return n; };
+    var root = el.tagName === 'CANVAS' ? mk('div', '') : el;
+    if (el.tagName === 'CANVAS') { el.replaceWith(root); if (el.id) root.id = el.id; }
+    root.classList.add('rb-field'); root.replaceChildren();
+    var top = mk('div', 'rb-field-row top', root), mid = mk('div', 'rb-field-mid', root);
+    var yl = mk('div', 'rb-field-side left', mid), yax = mk('div', 'rb-field-y', mid), box = mk('div', 'rb-field-box', mid);
+    var cv = mk('canvas', '', box), tip = mk('div', 'rb-tip', box); tip.hidden = true;
+    var yr = mk('div', 'rb-field-side right', mid), bar = mk('div', 'rb-field-bar', mid);
+    var bot = mk('div', 'rb-field-row bottom', root), xax = mk('div', 'rb-field-x', root), xl = mk('div', 'rb-field-xl', root);
+    var spans = { top: mk('span', '', top), topRight: mk('span', '', top), bottom: mk('span', '', bot), bottomRight: mk('span', '', bot), left: mk('span', '', yl), right: mk('span', '', yr) };
+    var bt = mk('span', 'rb-field-bt', bar), bhi = mk('span', '', bar), bcv = mk('canvas', '', bar), blo = mk('span', '', bar);
+    var off = document.createElement('canvas'), ctx = cv.getContext('2d'), last = null, lo = 0, hi = 1, flagged = 0;
+    var api = { el: root, canvas: cv, opts: o };
+
+    function words() {
+      var L = o.labels, alias = { topLeft: 'top', bottomLeft: 'bottom', time: 'bottomRight', corner: 'bottomRight' };
+      Object.keys(alias).forEach(function (k) { if (L[k] != null && L[alias[k]] == null) L[alias[k]] = L[k]; });
+      Object.keys(spans).forEach(function (k) { var t = L[k] == null ? '' : String(L[k]); if (spans[k].textContent !== t) spans[k].innerHTML = rb.label(t); });
+      top.hidden = !(L.top || L.topRight); bot.hidden = !(L.bottom || L.bottomRight);
+      yl.hidden = !L.left; yr.hidden = !L.right;
+      xl.textContent = ''; xl.hidden = true;
+    }
+    function axes() {
+      xax.replaceChildren(); yax.replaceChildren();
+      var X = o.x, Y = o.y;
+      xax.hidden = !X; yax.hidden = !Y;
+      var bw = box.clientWidth || 600, bh = box.clientHeight || 240;  // fewer ticks in a small frame: they never run together
+      if (X) rb.ticks(X[0], X[1], Math.max(2, Math.min(6, Math.floor(bw / 110)))).forEach(function (v, i, all) {
+        var s = mk('span', '', xax), f = (v - X[0]) / (X[1] - X[0]);
+        s.textContent = (i === 0 && o.xlabel ? o.xlabel + ' = ' : '') + rb.sig(v, 3);
+        s.style.left = (100 * f) + '%';
+        s.style.transform = f < 0.04 ? 'none' : f > 0.96 ? 'translateX(-100%)' : 'translateX(-50%)';
+      });
+      if (Y) rb.ticks(Y[0], Y[1], Math.max(1, Math.min(5, Math.floor(bh / 64)))).forEach(function (v, i, all) {
+        var s = mk('span', '', yax), f = (v - Y[0]) / (Y[1] - Y[0]);
+        s.textContent = (i === all.length - 1 && o.ylabel ? o.ylabel + ' = ' : '') + rb.sig(v, 3);
+        s.style.top = (100 * (1 - f)) + '%';
+        s.style.transform = f < 0.06 ? 'translateY(-100%)' : f > 0.94 ? 'none' : 'translateY(-50%)';
+      });
+    }
+    function size() {
+      // in a narrow frame (the chat column) the picture keeps the width: the colour bar lies under it and the
+      // words for the left and right sides go below, instead of standing in gutters beside it
+      var nar = (root.clientWidth || 600) < 520;
+      if (nar !== root.classList.contains('rb-narrow')) { root.classList.toggle('rb-narrow', nar); paintBar(); }
+      var w = box.clientWidth, d = window.devicePixelRatio || 1;
+      if (!w) return false;
+      var asp = o.aspect || (o.x && o.y ? Math.abs((o.y[1] - o.y[0]) / (o.x[1] - o.x[0])) : last ? last.ny / last.nx : 0.4);
+      var h = o.height || Math.round(Math.max(150, Math.min(460, w * asp)));
+      box.style.height = h + 'px';
+      if (box._w !== w || box._h !== h) { box._w = w; box._h = h; axes(); }
+      var pw = Math.round(w * d), ph = Math.round(h * d);
+      if (cv.width !== pw || cv.height !== ph) { cv.width = pw; cv.height = ph; return true; }
+      return false;
+    }
+    function paintBar() {
+      bar.hidden = !o.bar;
+      if (!o.bar) return;
+      bt.innerHTML = typeof o.bar === 'string' ? rb.label(o.bar) : ''; bt.hidden = !bt.textContent;
+      bhi.textContent = rb.sig(hi, 3); blo.textContent = rb.sig(lo, 3);
+      var L = lut(o.map);
+      var flat = root.classList.contains('rb-narrow'), key = o.map + (flat ? '-' : '|');
+      if (bcv._map === key) return;
+      bcv._map = key; bcv.width = flat ? 128 : 1; bcv.height = flat ? 1 : 128;
+      var c = bcv.getContext('2d'), im = c.createImageData(bcv.width, bcv.height);
+      for (var k = 0; k < 128; k++) { var q = Math.round((flat ? k / 127 : 1 - k / 127) * 255) * 3; im.data[k * 4] = L[q]; im.data[k * 4 + 1] = L[q + 1]; im.data[k * 4 + 2] = L[q + 2]; im.data[k * 4 + 3] = 255; }
+      c.putImageData(im, 0, 0);
+    }
+    function shape(data, extra) {
+      var nx, ny, a;
+      if (data && data.a && data.nx) { nx = data.nx; ny = data.ny; a = data.a; }
+      else if (data && data.length && (Array.isArray(data[0]) || ArrayBuffer.isView(data[0]))) {
+        ny = data.length; nx = data[0].length; a = new Float64Array(nx * ny);
+        for (var j = 0; j < ny; j++) for (var i = 0; i < nx; i++) a[j * nx + i] = data[j][i];
+      } else if (data && data.length) {
+        nx = (extra && extra.nx) || o.nx; ny = (extra && extra.ny) || o.ny; a = data;
+        if (!nx || !ny || nx * ny !== a.length) throw new Error('rb.field: a flat array needs nx and ny with nx * ny = its length (' + a.length + ')');
+      } else throw new Error('rb.field: nothing to draw (give an rb.grid, rows of numbers, or a flat array with nx and ny)');
+      return { nx: nx, ny: ny, a: a };
+    }
+    function paint() {
+      if (!last) return;
+      size();
+      var nx = last.nx, ny = last.ny, a = last.a, k, v;
+      if (o.range) { lo = +o.range[0]; hi = +o.range[1]; }
+      else {
+        lo = Infinity; hi = -Infinity;
+        for (k = 0; k < a.length; k++) { v = a[k]; if (v === v && v !== Infinity && v !== -Infinity) { if (v < lo) lo = v; if (v > hi) hi = v; } }
+        if (!(lo <= hi)) { lo = 0; hi = 1; }
+        if (o.symmetric || MAP_ALIAS[String(o.map).toLowerCase()] === 'diverging' || o.map === 'diverging') { var m = Math.max(Math.abs(lo), Math.abs(hi)) || 1; if (lo < 0) { lo = -m; hi = m; } }
+        if (hi === lo) hi = lo + (Math.abs(lo) || 1) * 1e-9 + 1e-300;
+      }
+      if (off.width !== nx || off.height !== ny) { off.width = nx; off.height = ny; }
+      var oc = off.getContext('2d'), im = oc.createImageData(nx, ny), d = im.data, L = lut(o.map), span = (hi - lo) || 1;
+      var fl = o.flag ? rgbOf(o.flag === true ? '#22d3ee' : o.flag) : null, tol = (o.tol != null ? o.tol : 1e-6) * span;
+      flagged = 0;
+      for (var j = 0; j < ny; j++) {
+        var row = (ny - 1 - j) * nx * 4;  // j = 0 is the bottom row
+        for (var i = 0; i < nx; i++) {
+          v = a[j * nx + i]; var q = row + i * 4, bad = !(v === v) || v < lo - tol || v > hi + tol;
+          if (bad) flagged++;
+          if (bad && fl) { d[q] = fl[0]; d[q + 1] = fl[1]; d[q + 2] = fl[2]; }
+          else { var t = (v - lo) / span; k = (t <= 0 || !(t === t) ? 0 : t >= 1 ? 255 : Math.round(t * 255)) * 3; d[q] = L[k]; d[q + 1] = L[k + 1]; d[q + 2] = L[k + 2]; }
+          d[q + 3] = 255;
+        }
+      }
+      oc.putImageData(im, 0, 0);
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
+      ctx.imageSmoothingEnabled = !!o.smooth; ctx.imageSmoothingQuality = 'high';
+      // smoothed, the values sit at the grid's nodes and the first and last are on the frame; as cells, each fills its box
+      if (o.smooth && nx > 1 && ny > 1) ctx.drawImage(off, 0.5, 0.5, nx - 1, ny - 1, 0, 0, cv.width, cv.height);
+      else ctx.drawImage(off, 0, 0, nx, ny, 0, 0, cv.width, cv.height);
+      paintBar();
+    }
+    /** Draw the array. extra: {nx, ny} for a flat array, and any option to change (range, map, flag, labels). */
+    api.draw = function (data, extra) {
+      if (extra) api.set(extra, true);
+      if (data != null) last = shape(data, extra);
+      paint();
+      return flagged;
+    };
+    api.set = function (more, quiet) {
+      if (!more) return api;
+      if (more.labels) Object.assign(o.labels, more.labels);
+      Object.keys(more).forEach(function (k) { if (k !== 'labels' && k !== 'nx' && k !== 'ny') o[k] = more[k]; });
+      if (more.nx) o.nx = more.nx; if (more.ny) o.ny = more.ny;
+      words(); if (more.x || more.y || more.xlabel || more.ylabel) axes();
+      if (!quiet) paint();
+      return api;
+    };
+    api.label = function (where, text) { o.labels[where] = text; words(); return api; };
+    api.range = function () { return [lo, hi]; };
+    Object.defineProperty(api, 'flagged', { get: function () { return flagged; } });
+    // the value under the pointer
+    box.addEventListener('pointermove', function (e) {
+      if (!last) return;
+      var r = box.getBoundingClientRect(), fx = (e.clientX - r.left) / r.width, fy = 1 - (e.clientY - r.top) / r.height;
+      if (fx < 0 || fx > 1 || fy < 0 || fy > 1) { tip.hidden = true; return; }
+      var i = Math.min(last.nx - 1, Math.round(fx * (last.nx - 1))), j = Math.min(last.ny - 1, Math.round(fy * (last.ny - 1)));
+      var at = (o.x ? (o.xlabel || 'x') + ' = ' + rb.sig(o.x[0] + fx * (o.x[1] - o.x[0]), 3) + ', ' : '') + (o.y ? (o.ylabel || 'y') + ' = ' + rb.sig(o.y[0] + fy * (o.y[1] - o.y[0]), 3) + ': ' : '');
+      tip.textContent = at + rb.sig(last.a[j * last.nx + i], 3) + (o.unit ? ' ' + rb.unit(o.unit) : '');
+      tip.hidden = false;
+      tip.style.left = Math.max(4, Math.min(r.width - tip.offsetWidth - 4, e.clientX - r.left + 12)) + 'px';
+      tip.style.top = Math.max(4, e.clientY - r.top - tip.offsetHeight - 8) + 'px';
+    });
+    box.addEventListener('pointerleave', function () { tip.hidden = true; });
+    words(); axes(); size(); paintBar();
+    requestAnimationFrame(function () { if (size()) paint(); });  // its box has its real width once the page is laid out
+    if (window.ResizeObserver) new ResizeObserver(function () { if (size()) paint(); }).observe(box);
+    return api;
+  };
+
+  // ---------- a model that steps in time, with its buttons: Play (Pause while it runs), Reset, One step.
+  //   var run = rb.run({ reset(p) { ...start again... }, step(p) { ...one time step... }, draw(p) { ...show it... } });
+  // p is rb.params(). reset then draw run at once; Play calls step (perFrame times) then draw on every frame; a
+  // control change draws again, and one marked "resets" (<rb-select resets>, <rb-slider resets>) starts again first.
+  // The buttons go in the page's <rb-transport> (one is added after the controls when the page has none).
+  define('rb-transport', class extends HTMLElement {
+    connectedCallback() {
+      if (this._b) return;
+      var self = this, b = this._b = {};
+      [['play', 'Play'], ['reset', 'Reset'], ['step', 'One step']].forEach(function (x) {
+        var n = b[x[0]] = document.createElement('button'); n.type = 'button'; n.textContent = x[1]; n.setAttribute('data-act', x[0]);
+        if (x[0] === 'play') n.className = 'primary';
+        n.addEventListener('click', function () { if (self._run) self._run[x[0] === 'play' ? 'toggle' : x[0] === 'step' ? 'stepOnce' : 'reset'](); });
+        self.append(n);
+      });
+      var st = this._st = document.createElement('span'); st.className = 'status'; this.append(st);
+    }
+  });
+  rb.run = function (o) {
+    o = o || {};
+    var api = { playing: false, steps: 0, t: 0, perFrame: o.perFrame || o.stepsPerFrame || 1 }, stop = null, started = false;
+    var host = null;
+    function bar() {
+      if (host) return host;
+      host = (o.transport && (typeof o.transport === 'string' ? document.querySelector(o.transport) : o.transport)) || document.querySelector('rb-transport');
+      if (!host) {
+        host = document.createElement('rb-transport');
+        var all = document.querySelectorAll('.controls'), after = all.length ? all[all.length - 1] : null;
+        if (after) after.after(host); else (document.querySelector('main') || document.body).append(host);
+      }
+      host._run = api;
+      return host;
+    }
+    function sync() {
+      var h = bar();
+      if (!h._b) return;
+      h._b.play.textContent = api.playing ? 'Pause' : 'Play';
+      h._b.play.setAttribute('aria-pressed', String(api.playing));
+      h._b.step.hidden = !o.step; h._b.play.hidden = !o.step;
+      if (o.status) { try { h._st.textContent = String(o.status(rb.params(), api) || ''); } catch (e) { h._st.textContent = ''; } }
+    }
+    function draw() { if (o.draw) o.draw(rb.params(), api); if (o.status) sync(); }
+    function advance(n) {
+      var p = rb.params();
+      for (var i = 0; i < n; i++) { var dt = o.step(p, api); api.steps++; if (typeof dt === 'number' && isFinite(dt)) api.t += dt; }
+    }
+    api.draw = draw;
+    api.pause = function () { if (stop) stop(); stop = null; api.playing = false; sync(); };
+    api.play = function () {
+      if (api.playing || !o.step) return;
+      api.playing = true; sync();
+      stop = rb.loop(function () {
+        var n = typeof api.perFrame === 'function' ? api.perFrame(rb.params()) : api.perFrame;
+        try { advance(Math.max(1, Math.round(n) || 1)); draw(); } catch (e) { api.pause(); throw e; }  // a step that fails stops the run and is reported
+      });
+    };
+    api.toggle = function () { if (api.playing) api.pause(); else api.play(); };
+    api.stepOnce = function () { if (!o.step) return; api.pause(); advance(1); draw(); };
+    api.reset = function () { api.steps = 0; api.t = 0; if (o.reset) o.reset(rb.params(), api); draw(); sync(); };
+    // a control changed: a new start when it says it resets, and the picture drawn again either way
+    var want = 0, queued = false;
+    function onChange(e) {
+      if (!started) return;
+      var t = e.target;
+      if (t && t.closest && t.closest('rb-transport')) return;
+      want = Math.max(want, t && t.closest && t.closest('[resets]') ? 2 : 1);
+      if (queued) return;
+      queued = true;
+      requestAnimationFrame(function () { queued = false; var w = want; want = 0; if (w === 2) api.reset(); else if (!api.playing) draw(); });
+    }
+    document.addEventListener('input', onChange, true);
+    document.addEventListener('change', onChange, true);
+    function start() { started = true; bar(); api.reset(); if (o.autoplay) api.play(); }
+    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start); else start();
+    return api;
+  };
+
   // ---------- narrow frames: the page reflows instead of being cut off on the right
   // A page is often written for a wide window (a 320 px sidebar beside the content, four stat cards in a row, a wide
   // table), then shown in the chat column, about 360 px wide, where its right side was clipped. When the page is
@@ -625,9 +1026,18 @@
 
   // ---------- on load: maths typeset, sliders filled, the page fitted to its frame
   function ready() {
+    // words on the accent colour (a filled button) are dark on a light accent and white on a dark one
+    try {
+      var probe = document.createElement('i'); probe.style.color = 'var(--kit-accent)'; document.body.append(probe);
+      var pm = /(\d+)[, ]+(\d+)[, ]+(\d+)/.exec(getComputedStyle(probe).color); probe.remove();
+      if (pm && (0.2126 * pm[1] + 0.7152 * pm[2] + 0.0722 * pm[3]) / 255 > 0.6) document.documentElement.style.setProperty('--kit-on-accent', '#14181c');
+    } catch (e) { /* white stays */ }
     rb.math(document.body);
     requestAnimationFrame(function () { rb.fitMath(document); rb.fitWidth(); });
     document.querySelectorAll('input[type="range"]').forEach(fill);
+    // "(resets)" marks the odd control that starts the model again; when most of them do, the mark says nothing
+    var marks = document.querySelectorAll('rb-slider .resets, rb-select .resets');
+    if (marks.length > 2) marks.forEach(function (m) { m.remove(); });
     // charts, 3D stages and late content change the width after load
     [300, 1200, 2500].forEach(function (ms) { setTimeout(function () { rb.fitWidth(); }, ms); });
     if (window.ResizeObserver) new ResizeObserver(fitSoon).observe(document.body);

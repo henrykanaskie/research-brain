@@ -63,8 +63,8 @@ def test_every_agent_is_told_about_pages(server):
     # capable models get the full brief (the page kit, a design brief, an example); small local models a shorter,
     # spec-first version, so a modest model still produces a polished page
     rich, lite = formats.prompt("rich"), formats.prompt("lite")
-    assert "rb-slider" in rich and "MAKE IT EXCEPTIONAL" in rich and "JSON page spec" in rich
-    assert "JSON page spec" in lite and "MAKE IT EXCEPTIONAL" not in lite and len(lite) < len(rich)
+    assert "rb-slider" in rich and "COMPUTE THE REAL THING" in rich and "JSON page spec" in rich
+    assert "JSON page spec" in lite and "COMPUTE THE REAL THING" not in lite and len(lite) < len(rich)
     # the chat's instructions carry it for every backend (not only Claude)
     from types import SimpleNamespace
     making = SimpleNamespace(voice=False, question="Make an interactive page", make="page", history=[])
@@ -119,7 +119,7 @@ def test_small_local_models_get_the_short_spec_first_guidance(server):
     lite = srv._extras(making)
     srv._ai_agent = lambda: SimpleNamespace(kind="cli", id="claude")
     rich = srv._extras(making)
-    assert "MAKE IT EXCEPTIONAL" in rich and "MAKE IT EXCEPTIONAL" not in lite and "JSON page spec" in lite
+    assert "COMPUTE THE REAL THING" in rich and "COMPUTE THE REAL THING" not in lite and "JSON page spec" in lite
     assert "JSON page spec" in formats.repair_instruction("page", "lite")
 
 
@@ -129,3 +129,39 @@ def test_katex_reaches_the_sealed_frame_with_its_fonts_inside(server):
     r = c.get("/api/pagekit/katex.css")
     assert r.status_code == 200 and r.headers["content-type"].startswith("text/css")
     assert "url(fonts/" not in r.text and r.text.count("data:font/woff2;base64,") == 20
+
+
+def test_the_brief_asks_for_a_real_model_and_names_the_kit_parts_for_one():
+    """What every capable AI is told about a page: compute the real thing, speak to the user's own project, say
+    what the page is and is not, put the boundary conditions and units on the visual, show the diagnostics with a
+    state colour, and use the library's content. The kit parts that make that short to write are named, the example
+    is a small running model that uses them, and the kit really has each one."""
+    from app import formats
+    rich = formats.get("page")["tiers"]["rich"]
+    how, example = rich["how"], rich["example"]
+    for said in ("COMPUTE THE REAL THING", "coarse enough to step live", "what the page is and is not",
+                 "boundary conditions", "diagnostics", "valid range", "Play, Reset and One step",
+                 "USE THE USER'S MATERIAL", "library text"):
+        assert said in how, said
+    kit = (Path(__file__).parents[1] / "static" / "pagekit" / "kit.js").read_text(encoding="utf-8")
+    css = (Path(__file__).parents[1] / "static" / "pagekit" / "kit.css").read_text(encoding="utf-8")
+    for part, made in (("rb-select", "define('rb-select'"), ("rb-transport", "define('rb-transport'"),
+                       ("rb.run(", "rb.run = function"), ("rb.field(", "rb.field = function"),
+                       ("rb.grid(", "rb.grid = function"), ("rb-stat", "define('rb-stat'")):
+        assert part in how and made in kit, part
+    for cls in (".controls", ".stats"):
+        assert cls in how and f":where({cls})" in css, cls
+    for m in ("inferno", "viridis", "magma", "plasma", "diverging"):
+        assert m in how and f"    {m}: '" in kit, m
+    for used in ("rb.run(", "rb.field(", "rb.grid(", "<rb-transport>", "<rb-select", 'class="controls"', 'class="stats"',
+                 ' ok="', "resets", "autoplay"):
+        assert used in example, used
+    assert "rb.on(" not in example and "Debye" not in example  # a running model, not a formula calculator
+    # every chat request that makes something carries the brief: it stays within a known size
+    assert len(how) + len(example) < 8200, len(how) + len(example)
+    assert len(formats.prompt("rich")) < 20500
+    for text in (how, example, formats.get("page")["tiers"]["lite"]["how"]):
+        assert "\u2014" not in text and "\u2013" not in text
+    # small local models keep the short, spec-first guidance, untouched by the model brief
+    lite = formats.get("page")["tiers"]["lite"]
+    assert "rb.run" not in lite["how"] and "JSON page spec" in lite["how"] and lite["example"].lstrip().startswith("{")

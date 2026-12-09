@@ -383,30 +383,52 @@ register(
 
 # --- interactive pages (static/pages.js, static/pagekit/) ---
 PAGE_KIT = (
-    "THE PAGE KIT is already in the page (no imports, nothing to load): a design system that makes plain HTML look "
-    "crafted, in the app's colours, light and dark. Layout classes: main.page, header.hero (with .kicker, h1, .lede), "
-    ".split (controls left, results right), .grid-2, .grid-3, .card, .chart (a card for a chart, with .title), .stage "
-    "(a box for a canvas or 3D), .callout, .badge, .seg (a segmented switch of buttons, aria-pressed), .eq. Components: "
-    '<rb-slider name="Te" label="Electron temperature" min="1" max="50" value="5" unit="eV" [log] [hint="..."]>, '
-    '<rb-stat id="ld" label="Debye length" unit="m">, <rb-toggle name="on" label="...">, <rb-tabs> with '
-    '<section data-tab="Name"> children, <rb-eq>TeX</rb-eq>, <rb-legend items="a,b">. Helpers: rb.on(p => ...) runs '
-    "now and whenever any control changes, with every control's value by name; rb.set('ld', number) shows a value "
-    "with an SI prefix; rb.fmt(x, unit); rb.chart(canvas, chartjsConfig) is Chart.js styled to match; "
-    "rb.stage(div) is a lit Three.js scene with orbit controls ({scene, start(fn(dt, t)), add}) that frames "
-    "your solid objects itself (pass {camera:[x,y,z]} only for a specific view); "
-    "rb.line3(points, color), rb.arrow3(dir, origin, len, color); rb.loop(fn(dt, t)) animates; rb.canvas(el) gives a "
-    "crisp 2D canvas {ctx, w, h}; rb.color(i) the palette; rb.const has SI constants (kB, e, me, mp, eps0, mu0, c, h). "
-    "Also there when used: d3, THREE, Chart, katex, and preact (const {html, render, useState} = preact; htm, no JSX). "
-    "Maths: write $...$ and $$...$$ in the HTML, it is typeset.")
+    "THE PAGE KIT is already in the page (no imports, nothing to load): it makes plain HTML look finished in the "
+    "app's colours, light and dark, so write no CSS for the basics. Layout: main.page, an h1 and p.lede (a .kicker "
+    "above if wanted), .controls (controls three across), .stats (a row of stat tiles), .grid-2, .grid-3, .split "
+    "(controls left, results right), .card, .chart (a card for a chart, with .title), .callout, .badge, .seg. "
+    'Controls, read by name: <rb-slider name="dt" label="Time step" min="0.01" max="0.5" value="0.1" step="0.01" '
+    'unit="s" [log] [hint="..."]>, <rb-select name="n" label="Grid" options="26:26 x 11, 51:51 x 21" value="51">, '
+    '<rb-toggle name="on" label="...">; the attribute resets on a control means changing it starts the model again. '
+    'Results: <rb-stat id="pe" label="Cell Peclet number" ok="0,2" hint="wiggles above 2" [unit]> filled by '
+    "rb.set('pe', value): green inside ok, red outside (warn=\"lo,hi\" for amber between); a value may be words, "
+    "rb.set('dd', 'yes', {state: 'ok'}) (ok, warn or bad). A model that steps in time: rb.run({reset(p), step(p), "
+    "draw(p), perFrame: 2, autoplay: true}) with <rb-transport></rb-transport> where the Play, Reset and One step "
+    "buttons go; p is every control's value by name; reset then draw run at once and whenever a resets control "
+    "changes, any other change draws again. A 2D field: const f = rb.field('#map', {x: [0, 10], y: [-1, 1], xlabel: "
+    "'x', ylabel: 'y', map: 'inferno' (or viridis, magma, plasma, diverging), range: [0, 1], flag: true (values "
+    "outside the range in cyan), bar: 'T', labels: {top, topRight, bottom, bottomRight, left, right}}); f.draw(g); "
+    "f.label('bottomRight', 't = 1.2'): it draws the colour bar, the ticks and the words around the frame. "
+    "rb.grid(nx, ny) is a 2D array: g.get(i, j), g.set(i, j, v), g.a[j * nx + i] (a Float64Array, j = 0 the bottom "
+    "row), g.sum(), g.min(), g.max(), g.copy(). Also: rb.on(p => ...) runs now and on every control change (a page "
+    "with no time stepping); rb.chart(canvas, chartjsConfig) is Chart.js styled to match (later: ch.data = ...; "
+    "ch.update('none')); rb.canvas(el) gives a crisp 2D canvas {ctx, w, h}; rb.stage(div) is a lit Three.js scene "
+    "with orbit controls ({scene, start(fn(dt, t)), add}) that frames your solid objects itself, with rb.line3(points, "
+    "color) and rb.arrow3(dir, origin, len, color); rb.loop(fn(dt, t)) animates; rb.fmt(x, unit); rb.color(i) the "
+    "palette; rb.const has SI constants (kB, e, me, mp, eps0, mu0, c, h); <rb-tabs> with <section data-tab=\"Name\"> "
+    "children, <rb-eq>TeX</rb-eq>, <rb-legend items=\"a,b\">. Also there when used: d3, THREE, Chart, katex, and "
+    "preact (const {html, render, useState} = preact; htm, no JSX). Maths: write $...$ and $$...$$ in the HTML, it "
+    "is typeset.")
 PAGE_RICH = (
-    "Write one complete HTML document (inline <style> and <script>, no imports, no files or network) or, for a "
-    "calculator or a sweep of formulas, a JSON page spec (below). " + PAGE_KIT + " MAKE IT EXCEPTIONAL, like a "
-    "beautifully designed interactive figure from a great textbook or Distill article: a hero that says what it shows, "
-    "controls with real units and sensible ranges, results that update live and smoothly, at least one rich visual "
-    "(an animation, a Chart.js or D3 plot, a 3D scene) with a marker for where you are now, the governing equations "
-    "typeset, and a short insight for each control (what changes and why). Get the physics and numbers right (SI units, "
-    "check magnitudes). Keep the code clean and robust: no errors in the console, handle edge values. Use the kit "
-    "instead of hand-styling basics; add your own CSS only for what is distinctive.")
+    "Write one complete HTML document (inline <style> and <script>, no imports, no files or network) or, for a plain "
+    "calculator of formulas, a JSON page spec (below). " + PAGE_KIT + " WHAT MAKES A PAGE GOOD. COMPUTE THE REAL "
+    "THING in the page: run the actual scheme, model or data the user asked about (their solver's own "
+    "discretisation, their paper's own equations and numbers) on a grid coarse enough to step live; not a picture of "
+    "the answer, not formulas alone. Open with an h1 that says what it is and a lede of two or three sentences that "
+    "speaks to the user's own project or paper and says honestly what the page is and is not (\"this runs the same "
+    "Crank-Nicolson and SOR scheme your project asks for, live in your browser, on a coarse grid\"). Then the visual, "
+    "first and large: axes with units, the boundary conditions and the time written on it, a colour bar. Then "
+    "controls for the parameters that matter (4 to 8, real units, ranges wide enough to reach the interesting "
+    "failure), and Play, Reset and One step when it steps in time. Then the diagnostics a person studying the method "
+    "would check (stability numbers, conserved quantities, residuals, iteration counts, error against a known "
+    "solution) as stat tiles that turn red when a number leaves its valid range. After that, briefly: the equations "
+    "typeset, what each control changes and why, things to try. No wall of theory before anything moves, and no "
+    "longer than it needs to be. USE THE USER'S MATERIAL: when the request is about their paper, notes or project, "
+    "take the equations, boundary conditions, parameter values and names from the library text you were given and "
+    "say what it follows; if that text is not in what you were given, say so in one line and state what you assumed. "
+    "Get the physics and numbers right (check magnitudes); an unstable setting shows as a red diagnostic and a "
+    "flagged field, never as an error in the console. Use the kit for everything it covers and add CSS only for "
+    "what is distinctive.")
 PAGE_SPEC = (
     'A JSON page spec (the app builds a polished page from it): {"title", "kicker", "intro" (Markdown with $math$), '
     '"constants": {"name": number}, "params": [{"id", "label", "min", "max", "value", "unit", "log": bool}], '
@@ -418,21 +440,30 @@ PAGE_SPEC = (
     "Expressions use + - * / ^, sqrt, exp, log, sin, ..., the params, constants and earlier outputs, and pi, kB, e "
     "(electron charge), me, mp, eps0, mu0, c, h.")
 PAGE_EXAMPLE_RICH = (
-    '<!doctype html><html><head><title>Debye shielding</title></head><body><main class="page">\n'
-    '<header class="hero"><div class="kicker">Plasma physics</div><h1>Debye shielding</h1>\n'
-    '<p class="lede">A charge in a plasma is screened within a few Debye lengths, $\\lambda_D = '
-    '\\sqrt{\\varepsilon_0 k_B T_e / n_e e^2}$.</p></header>\n<div class="split"><aside class="card">\n'
-    '<rb-slider name="Te" label="Electron temperature" min="0.5" max="100" value="5" unit="eV" log></rb-slider>\n'
-    '<rb-slider name="ne" label="Density" min="1e14" max="1e20" value="1e17" unit="m⁻³" log></rb-slider></aside>\n'
-    '<div class="stack"><div class="grid-3"><rb-stat id="ld" label="Debye length" unit="m"></rb-stat></div>\n'
-    '<div class="chart"><div class="title">Potential around a test charge</div><canvas id="c"></canvas></div></div></div>\n'
-    '<script>const {eps0, e} = rb.const; let ch;\n'
-    'rb.on(({Te, ne}) => { const ld = Math.sqrt(eps0 * Te / (ne * e)); rb.set("ld", ld, "m");\n'
-    '  const xs = Array.from({length: 120}, (_, i) => (i + 1) * ld / 20);\n'
-    '  const data = {datasets: [{label: "screened", data: xs.map(x => ({x: x * 1e6, y: Math.exp(-x / ld) / x}))}]};\n'
-    '  if (!ch) ch = rb.chart(c, {type: "line", data, options: {parsing: true, scales: {x: {type: "linear", '
-    'title: {text: "r (µm)"}}, y: {type: "logarithmic", title: {text: "φ (a.u.)"}}}}});\n'
-    '  else { ch.data = data; ch.update("none"); } });</script></main></body></html>')
+    '<!doctype html><html><head><title>Heat spreading in a plate</title></head><body><main class="page">\n'
+    '<h1>Heat spreading in a plate, one explicit step at a time</h1>\n'
+    '<p class="lede">The explicit scheme from your notes, run live in your browser on a coarse grid. It is the real '
+    'scheme, not a recording: take $r$ past 1/4 and watch it fail.</p>\n'
+    '<div id="map"></div>\n<div class="controls">\n'
+    '<rb-slider name="r" label="Diffusion number r = αΔt/Δx²" min="0.05" max="0.3" value="0.2" step="0.01"></rb-slider>\n'
+    '<rb-slider name="Th" label="Left wall" min="0" max="100" value="100" unit="°C"></rb-slider>\n'
+    '<rb-select name="nx" label="Grid" options="31:31 x 21, 61:61 x 41" value="61" resets></rb-select></div>\n'
+    '<rb-transport></rb-transport>\n<div class="stats">\n'
+    '<rb-stat id="r" label="r" ok="0,0.25" hint="stable up to 1/4"></rb-stat>\n'
+    '<rb-stat id="mean" label="Mean temperature" unit="°C"></rb-stat><rb-stat id="n" label="Steps"></rb-stat></div>\n'
+    '<script>let T, n = 0;\n'
+    "const map = rb.field('#map', {x: [0, 3], y: [0, 2], xlabel: 'x', ylabel: 'y', map: 'inferno', range: [0, 100],\n"
+    "  flag: true, bar: 'T (°C)', labels: {top: 'top and bottom walls: insulated', left: 'held hot', right: 'held at 0 °C'}});\n"
+    'rb.run({perFrame: 4, autoplay: true,\n'
+    '  reset(p) { T = rb.grid(p.nx, Math.round(p.nx * 2 / 3) + 1); n = 0; },\n'
+    '  step(p) { const {nx, ny, a} = T, b = a.slice(); n++;\n'
+    '    for (let j = 0; j < ny; j++) for (let i = 1; i < nx - 1; i++) {\n'
+    '      const k = j * nx + i, N = j < ny - 1 ? k + nx : k - nx, S = j ? k - nx : k + nx;\n'
+    '      a[k] = b[k] + p.r * (b[k + 1] + b[k - 1] + b[N] + b[S] - 4 * b[k]); }\n'
+    '    for (let j = 0; j < ny; j++) { a[j * nx] = p.Th; a[j * nx + nx - 1] = 0; } },\n'
+    "  draw(p) { map.draw(T); map.label('bottomRight', 'step ' + n);\n"
+    "    rb.set('r', p.r); rb.set('mean', T.sum() / T.a.length); rb.set('n', n); }});\n"
+    '</script></main></body></html>')
 PAGE_EXAMPLE_LITE = (
     '{"title": "Debye length", "kicker": "Plasma physics", "intro": "How far a charge is screened in a plasma.",\n'
     ' "params": [{"id": "Te", "label": "Electron temperature", "min": 0.5, "max": 100, "value": 5, "unit": "eV", "log": true},\n'
