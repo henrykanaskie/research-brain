@@ -205,3 +205,27 @@ def test_a_viewer_in_the_background_moves_to_the_cited_place(srv, engine):
         assert v.evaluate("document.title") == title
         b.close()
     assert not errors, errors
+
+
+@pytest.mark.parametrize("engine", ENGINES)
+def test_a_cited_passage_keeps_its_highlight_when_the_page_is_drawn_again(srv, engine):
+    # the page drawn again while the passage shows (a zoom; the window resized or brought to the front, as a viewer
+    # moved in the background is when you look at it) has a new text layer: the highlight went with the old one
+    with sync_playwright() as pw:
+        b, ctx, page, errors = _app(pw, engine, srv)
+        v = ctx.new_page()
+        v.goto(srv.base + f"/viewer/{srv.b}#page=1")
+        _viewer_ready(v)
+        v.evaluate("location.hash = 'page=2&hl=' + encodeURIComponent('Body text continues below the figure, far from it.')")
+        mark = "document.querySelectorAll('#pages .page[data-page=\"2\"] .rb-cite').length > 0"
+        assert _wait(v, mark, 10000)
+        layer = v.evaluate("document.querySelector('#pages .page[data-page=\"2\"] .textLayer') !== null")
+        v.evaluate("window.__oldLayer = document.querySelector('#pages .page[data-page=\"2\"] .textLayer')")
+        v.locator("#zIn").click()
+        assert layer and _wait(v, "(() => { const t = document.querySelector('#pages .page[data-page=\"2\"] .textLayer'); return t && t !== window.__oldLayer; })()", 10000)
+        assert v.evaluate(mark)  # drawn again, and still highlighted
+        assert v.evaluate("document.querySelectorAll('#pages .page[data-page=\"2\"] .rb-cite-bar').length") == 1
+        v.wait_for_timeout(4500)  # and it ends when it would have
+        assert v.evaluate("document.querySelectorAll('#pages .rb-cite, #pages .rb-cite-bar').length") == 0
+        b.close()
+    assert not errors, errors

@@ -747,6 +747,10 @@ async function renderPage(p) {
     p.renderedScale = scale;
     applyHighlights(p);
     if (typeof refocusPage === "function") refocusPage(p); // Focus marks survive a re-render (zoom, resize)
+    if (p.citeFlash && performance.now() < p.citeFlash.until) {  // so does a cited passage still being shown
+      const sp = findSpans(p, p.citeFlash.quote);
+      if (sp && sp.length) citeMarks(p, sp, p.citeFlash.near);
+    }
     const w = p.waiters; p.waiters = []; w.forEach((f) => f());
   } catch (e) {
     if (!e || e.name !== "RenderingCancelledException") console.error(`page ${p.num}:`, e);
@@ -820,6 +824,26 @@ function applyHash(initial) {
   if (pg && hl) { history.replaceState(null, "", `#page=${pg}`); flashQuote(pg, hl, h.get("near") === "1"); }
   else if (pg) { jumpSeq(); goPage(pg); } else if (initial) setCurrent(1);
 }
+function clearCiteMarks(p) {
+  p.tl && p.tl.querySelectorAll(".rb-cite, .rb-cite-near").forEach((s) => s.classList.remove("rb-cite", "rb-cite-near"));
+  p.div.querySelectorAll(".rb-cite-bar").forEach((b) => b.remove());
+}
+function citeMarks(p, sp, near) {
+  clearCiteMarks(p);
+  const cls = near ? "rb-cite-near" : "rb-cite";
+  sp.forEach((s) => { void s.offsetWidth; s.classList.add(cls); });
+  // a bar in the margin beside the passage: for a rough location it's the main cue, the wash is faint
+  const pr = p.div.getBoundingClientRect();
+  let top = Infinity, bot = -Infinity;
+  for (const s of sp) { const b = s.getBoundingClientRect(); if (b.height) { top = Math.min(top, b.top); bot = Math.max(bot, b.bottom); } }
+  if (top < bot) {
+    const bar = document.createElement("div");
+    bar.className = "rb-cite-bar" + (near ? " near" : "");
+    bar.style.top = `${top - pr.top - 4}px`; bar.style.height = `${bot - top + 8}px`;
+    bar.title = near ? "Roughly where the answer drew this from" : "The cited passage";
+    p.div.appendChild(bar);
+  }
+}
 /* A cited passage: go to its page, scroll it into view and highlight it for a few seconds. Falls back to
    flashing the page when the text layer doesn't contain it (a scanned page, say). */
 async function flashQuote(num, quote, near = false) {
@@ -832,26 +856,14 @@ async function flashQuote(num, quote, near = false) {
   if (sp && sp.length) {
     const r = sp[0].getBoundingClientRect(), vr = viewer.getBoundingClientRect();
     viewer.scrollBy({ top: r.top - vr.top - viewer.clientHeight * 0.3, behavior: "smooth" });
-    p.tl.querySelectorAll(".rb-cite, .rb-cite-near").forEach((s) => s.classList.remove("rb-cite", "rb-cite-near"));
-    p.div.querySelectorAll(".rb-cite-bar").forEach((b) => b.remove());
-    const cls = near ? "rb-cite-near" : "rb-cite";
-    sp.forEach((s) => { void s.offsetWidth; s.classList.add(cls); });
-    // a bar in the margin beside the passage: for a rough location it's the main cue, the wash is faint
-    const pr = p.div.getBoundingClientRect();
-    let top = Infinity, bot = -Infinity;
-    for (const s of sp) { const b = s.getBoundingClientRect(); if (b.height) { top = Math.min(top, b.top); bot = Math.max(bot, b.bottom); } }
-    if (top < bot) {
-      const bar = document.createElement("div");
-      bar.className = "rb-cite-bar" + (near ? " near" : "");
-      bar.style.top = `${top - pr.top - 4}px`; bar.style.height = `${bot - top + 8}px`;
-      bar.title = near ? "Roughly where the answer drew this from" : "The cited passage";
-      p.div.appendChild(bar);
-    }
+    const ms = near ? 5200 : 3400;
+    // kept with the page while it shows: the page drawn again meanwhile (a zoom, the window resized or brought to
+    // the front) has a new text layer, and the highlight went with the old one (renderPage puts it back)
+    for (const q of S.pages) q.citeFlash = null;
+    p.citeFlash = { quote, near, until: performance.now() + ms };
+    citeMarks(p, sp, near);
     clearTimeout(flashQuote.t);
-    flashQuote.t = setTimeout(() => {
-      p.tl && p.tl.querySelectorAll(".rb-cite, .rb-cite-near").forEach((s) => s.classList.remove("rb-cite", "rb-cite-near"));
-      p.div.querySelectorAll(".rb-cite-bar").forEach((b) => b.remove());
-    }, near ? 5200 : 3400);
+    flashQuote.t = setTimeout(() => { p.citeFlash = null; clearCiteMarks(p); }, ms);
     return true;
   }
   p.div.classList.remove("flash"); void p.div.offsetWidth; p.div.classList.add("flash");
