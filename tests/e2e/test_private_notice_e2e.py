@@ -4,6 +4,9 @@ to share one. The line stays when the conversation is opened again, and an answe
 
 The fake AI answers with the Markdown the question carries (FAKE-ANSWER, app/claude_cli.py _fake).
 
+Chromium and WebKit. Also: "my notes" with nothing that matches says the notes are private (and names none), and the
+conversation written out for another AI (Hand off) carries no title or id of a private note.
+
 Run:  python -m pytest -q tests/e2e/test_private_notice_e2e.py   (RB_E2E_SHOTS=<dir> saves screenshots)
 """
 from __future__ import annotations
@@ -20,10 +23,23 @@ from playwright.sync_api import expect  # noqa: E402
 
 SHOTS = os.environ.get("RB_E2E_SHOTS")
 TITLE = "Wombat lattice solver notes"
+_made: dict = {}  # the server's base -> the private note (both browsers use one library)
 
 
-def _post(server, path, body):
-    req = urllib.request.Request(server["base"] + path, method="POST", data=json.dumps(body).encode(),
+@pytest.fixture(scope="module", params=["chromium", "webkit"])
+def browser(request):
+    from playwright.sync_api import sync_playwright
+    with sync_playwright() as pw:
+        try:
+            b = getattr(pw, request.param).launch()
+        except Exception as e:  # noqa: BLE001
+            pytest.skip(f"no {request.param} for Playwright: {str(e).splitlines()[0]}")
+        yield b
+        b.close()
+
+
+def _post(server, path, body, method="POST"):
+    req = urllib.request.Request(server["base"] + path, method=method, data=json.dumps(body).encode(),
                                  headers={"Content-Type": "application/json"})
     with urllib.request.urlopen(req, timeout=30) as r:
         return json.load(r)
@@ -34,9 +50,13 @@ def _ask(q: str, md: str) -> str:
 
 
 def test_the_answer_says_which_private_notes_were_not_sent(ctx, server):
-    note = _post(server, "/api/notes", {"type": "note", "title": TITLE,
-                                        "body": "The wombat lattice solver uses a staggered grid and a pressure correction step."})
+    note = _made.get(server["base"]) or _post(server, "/api/notes", {
+        "type": "note", "title": TITLE, "body": "The wombat lattice solver uses a staggered grid and a pressure correction step."})
     assert note.get("private") is True  # notes are private by default
+    if server["base"] in _made:  # the second browser: the first one's conversation is not this one's
+        _post(server, "/api/chats/library", {}, method="DELETE")
+    _made[server["base"]] = note
+    name = ctx.browser.browser_type.name
     page = ctx.new_page()
     errors = []
     page.on("pageerror", lambda e: errors.append(str(e)))
@@ -55,7 +75,7 @@ def test_the_answer_says_which_private_notes_were_not_sent(ctx, server):
     assert "click the lock in its header" in text
     expect(line.locator("button", has_text=TITLE)).to_be_visible()
     if SHOTS:
-        page.screenshot(path=os.path.join(SHOTS, "private-notice.png"))
+        page.screenshot(path=os.path.join(SHOTS, f"private-notice-{name}.png"))
 
     # an answer nothing private matched has no such line
     page.locator("#chat-input").fill(_ask("What is the capital of France?", "Paris."))
@@ -65,14 +85,30 @@ def test_the_answer_says_which_private_notes_were_not_sent(ctx, server):
     expect(last.locator(".msg-body.md:not(.chat-live)")).to_contain_text("Paris", timeout=20000)
     expect(last.locator(".msg-withheld")).to_have_count(0)
 
+    # "my notes" and nothing that matches: the notes are private, and none is named
+    page.locator("#chat-input").fill(_ask("Summarise my notes on medieval bread prices.", "A general answer."))
+    page.locator("#btn-chat-send").click()
+    expect(page.locator("#chat-log .msg.assistant")).to_have_count(3, timeout=20000)
+    none = page.locator("#chat-log .msg.assistant").last.locator(".msg-withheld")
+    expect(none).to_contain_text("Your notes are private, so none were sent to", timeout=20000)
+    expect(none.locator("button")).to_have_count(0)
+    if SHOTS:
+        page.screenshot(path=os.path.join(SHOTS, f"private-notice-none-{name}.png"))
+
     # the line is kept with the conversation
     page.wait_for_timeout(1200)
     page.reload()
     page.wait_for_function("window.__rb && window.__rb.S && window.__rbPrivacy")
     page.locator("#btn-chat").click()
     kept = page.locator("#chat-log .msg.assistant .msg-withheld")
-    expect(kept).to_have_count(1, timeout=20000)
+    expect(kept).to_have_count(2, timeout=20000)
+    saved = json.load(urllib.request.urlopen(server["base"] + "/api/chats/library", timeout=30))
+    assert [m.get("withheld") for m in saved["messages"] if m["role"] == "assistant"] == \
+        [{"n": 1, "ids": [note["id"]]}, None, {"n": 0, "ids": []}]
+    # written out for another AI: no title and no id of the private note
+    out = _post(server, "/api/chats/library/handoff", {"messages": saved["messages"]})
+    assert note["id"] not in out["text"] and "ombat lattice solver notes" not in out["text"] and "withheld" not in out["text"]
     # its button opens the note
-    kept.locator("button", has_text=TITLE).click()
+    kept.first.locator("button", has_text=TITLE).click()
     page.wait_for_function("(id) => window.__rb.S.selected === id || document.body.innerText.includes('Wombat lattice')", arg=note["id"])
-    assert errors == []
+    assert [e for e in errors if "access control checks" not in e] == []  # (WebKit: a request the reload cut short)

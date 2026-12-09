@@ -41,7 +41,8 @@ def test_a_hosted_ai_is_told_matching_notes_are_private_and_nothing_of_them(serv
         _nothing_private(p, idea, secret)
         assert d["withheld"]["n"] >= 1 and idea["id"] in d["withheld"]["ids"]
         # the notice is the same fixed words whatever matched: no number, no title
-        assert not any(ch.isdigit() for ch in private_notice.NOTICE_OWN + private_notice.NOTICE_MATCH)
+        assert not any(ch.isdigit() for ch in "".join(private_notice.NOTICES)) and len(private_notice.NOTICES) == 3
+        assert all("lock in its header" in n and "Private to Shareable" in n for n in private_notice.NOTICES)
         assert "lock in its header" in private_notice.NOTICE_OWN and "Shareable" in private_notice.NOTICE_OWN
         # named by its title, without "my": the closing-sentence form
         d = _ask(c, "What does Pulsed cathode idea imply for thruster lifetime?")
@@ -74,9 +75,16 @@ def test_my_notes_with_only_unrelated_private_notes_still_says_they_are_private(
     fb = _use(srv, FakeBackend(script=["An answer."] * 4))
     try:
         d = _ask(c, "Build a page from my notes on protein folding kinetics")
-        assert private_notice.NOTICE_OWN in fb.prompts[-1]
+        # told that the notes are private, and not that any of them matches: none did
+        assert private_notice.NOTICE_NONE in fb.prompts[-1] and "that match" not in private_notice.NOTICE_NONE
+        assert private_notice.NOTICE_OWN not in fb.prompts[-1] and private_notice.NOTICE_MATCH not in fb.prompts[-1]
         assert d["withheld"] == {"n": 0, "ids": []}
         _nothing_private(fb.prompts[-1], idea, secret)
+        # "my homework", "our lab": not a request for the notes, so nothing is said when nothing matched
+        for q in ("Help me with my homework on protein folding kinetics",
+                  "In our lab we use a spectrometer; how does a diffraction grating work?"):
+            d = _ask(c, q)
+            assert "PRIVATE NOTES" not in fb.prompts[-1] and "withheld" not in d, q
         # once the notes are shareable they are sent, and there is no notice
         assert c.post(f"/api/notes/{idea['id']}/privacy", json={"private": False}).status_code == 200
         assert c.post(f"/api/notes/{secret['id']}/privacy", json={"private": False}).status_code == 200
@@ -121,7 +129,7 @@ def test_a_local_model_without_the_setting_is_treated_like_a_hosted_one(server):
 def test_what_counts_as_the_users_own_writing_and_a_failure_is_silent(capsys):
     from app import private_notice as pn
     for q in ("from my notes", "use my project report", "My CFD lab report on the cavity", "what I wrote about sheaths",
-              "our draft", "the notes I took in class"):
+              "our draft", "the notes I took in class", "What did I write about electron transport?"):
         assert pn.refers_to_own(q), q
     for q in ("What is a note in music?", "Explain the report by Smith", "notes on plasma sheaths", "myopia"):
         assert not pn.refers_to_own(q), q
@@ -142,3 +150,26 @@ def test_a_saved_conversation_keeps_the_count_and_ids_only():
     assert out["withheld"] == {"n": 2, "ids": ["a", "b"]}
     assert "withheld" not in clean({"role": "user", "content": "q", "withheld": {"n": 2, "ids": []}})
     assert "withheld" not in clean({"role": "assistant", "content": "a", "withheld": "x"})
+
+
+def test_what_is_a_match_decided_on_this_computer(monkeypatch):
+    """matches() with a hand-made library: nothing private means nothing to say, whatever the question; a title of
+    everyday words is not "named"; highlights are not counted; and a note of the user's that was sent stops the
+    "your notes are private" line."""
+    from app import private_notice as pn, privacy
+    by_id = {"todo": {"type": "note", "title": "To do"}, "cav": {"type": "note", "title": "Cavity solver"},
+             "hl": {"type": "fragment", "title": "Cavity solver"}, "open": {"type": "note", "title": "Shared plan"},
+             "p1": {"type": "paper", "title": "A paper"}}
+    idx = {"by_id": by_id}
+    monkeypatch.setattr(privacy, "private_ids", lambda: frozenset())
+    for q in ("Summarise my notes", "What does Cavity solver do?", "what I wrote about To do"):
+        assert pn.matches(q, idx, None) is None, q  # nothing is private: never a notice
+    monkeypatch.setattr(privacy, "private_ids", lambda: frozenset({"hl"}))
+    assert pn.matches("Summarise my notes on the Cavity solver", idx, None) is None  # only a highlight is private
+    monkeypatch.setattr(privacy, "private_ids", lambda: frozenset({"todo", "cav", "hl", "gone"}))
+    assert pn.matches("What should I do next to do well in the exam?", idx, None) is None
+    assert pn.matches("How does the cavity solver converge?", idx, None) == {"n": 1, "ids": ["cav"], "own": False}
+    assert pn.matches("Summarise my notes on turbulence", idx, None) == {"n": 0, "ids": [], "own": True}
+    assert pn.matches("Summarise my notes on turbulence", idx, None, ["p1"]) == {"n": 0, "ids": [], "own": True}
+    assert pn.matches("Summarise my notes on turbulence", idx, None, ["open"]) is None  # a note of theirs was sent
+    assert pn.matches("Help with my project on turbulence", idx, None) is None  # their own work, not their notes
