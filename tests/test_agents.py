@@ -466,6 +466,40 @@ def test_server_uses_active_backend(server):
         agents.unregister("guarded")
 
 
+def test_settings_can_test_an_agent_and_show_its_setup_steps(server):
+    """Settings, AI agent: Test asks that agent one small question and reports the answer and the time, or the
+    agent's own reason in plain words; an unknown id is 404. Antigravity comes with its setup steps."""
+    srv, c = server
+    from app import agents
+    from app.agents import AgentError
+    fb = FakeBackend("fake", script=["ready"])
+    agents.register(fb)
+
+    class Broken(FakeBackend):
+        def ask_stream(self, prompt, *, system="", timeout=180):
+            raise AgentError("Fake broken isn't signed in. Run it once and sign in.")
+            yield ""
+    agents.register(Broken("broken"))
+    try:
+        r = c.post("/api/agents/test", json={"id": "fake"}).json()
+        assert r["ok"] is True and r["answer"] == "ready" and r["seconds"] >= 0
+        assert "single word" in fb.prompts[-1][0]
+        r = c.post("/api/agents/test", json={"id": "broken"}).json()
+        assert r["ok"] is False and "isn't signed in" in r["error"]
+        assert c.post("/api/agents/test", json={"id": "nope"}).status_code == 404
+        c.put("/api/agents/active", json={"id": "fake"})
+        fb.script.append("ready")
+        assert c.post("/api/agents/test", json={}).json()["ok"] is True  # no id: the one in use
+        rows = {a["id"]: a for a in c.get("/api/agents").json()["agents"]}
+        steps = rows["antigravity"]["setup"]
+        assert len(steps) == 6 and "install" in steps[0] and "`agy models`" in steps[4] and "Check again" in steps[5]
+        assert "Google OAuth" in steps[2] and "setup" not in rows["fake"]
+        assert rows["antigravity"]["name"] == "Antigravity CLI" and "weekly" in rows["antigravity"]["cost_note"]
+    finally:
+        agents.unregister("fake")
+        agents.unregister("broken")
+
+
 def test_server_research_universal_loop(server):
     """Research through the server with any backend: step labels, the cited source, the tool count, and at the
     step cap a fallback answer written by the same backend under the no-tools system prompt."""
@@ -523,7 +557,7 @@ def test_status_without_any_agent_and_the_status_text(server, monkeypatch):
     agents.forget_detection()
     st = c.get("/api/status").json()
     assert st["claude"]["available"] is False and "No AI is set up yet" in st["claude"]["detail"]
-    assert "Gemini is free" in st["claude"]["detail"]
+    assert "Antigravity has a free plan" in st["claude"]["detail"]
     # Claude is only the stand-in: the app shows "No AI set up", not an AI you don't have
     assert st["agent"]["id"] == "claude" and st["agent"]["none"] is True
     # an AI you picked that isn't there is named (it's your choice, and it says why it can't run)

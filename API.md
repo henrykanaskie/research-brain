@@ -139,8 +139,12 @@ own origin, trades a one-time code from `POST /api/pair/start` for its key, sent
   old shape but now describes the **active** agent, whichever it is.
 - `GET /api/agents[?fresh=true]` → `{"agents": [{"id", "name", "kind": "cli"|"local-server", "home",
   "cost_note", "detection": {"available", "version", "path", "signed_in": bool|null, "note"},
-  "model"?, "models"?, "url"?}], "active": id, "chosen": id|""}`. Detection is cached for 30 s;
-  `fresh=true` checks again. `model`/`models`/`url` only for local servers.
+  "model"?, "models"?, "url"?, "setup"?: [str]}], "active": id, "chosen": id|""}`. Detection is cached for 30 s;
+  `fresh=true` checks again. `model`/`models`/`url` only for local servers. `setup`: the steps from nothing to
+  a working agent, where the adapter has them (Antigravity); text in backticks is something to type.
+- `POST /api/agents/test` body `{"id"?: str}` (the active agent when left out) → `{"ok": bool, "answer"?: str,
+  "error"?: str, "seconds": number}`. One small question to that agent, the way every request goes (the same
+  lockdown and privacy check); `error` is the agent's own reason in plain words. 404 unknown id.
 - `PUT /api/agents/active` body `{"id": str, "model"?: str, "url"?: str}` → `{"active": id, "agent": {...}}`.
   Saved as `agent` (plus `agent_models` / `agent_urls`) in the settings file. `model: ""` / `url: ""`
   go back to the default. 404 unknown id; 400 for a URL that isn't on this computer (loopback only).

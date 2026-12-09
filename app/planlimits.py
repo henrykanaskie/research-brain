@@ -49,7 +49,7 @@ WINDOWS = {  # id: (label, length in seconds)
     "day": ("Daily", 86400),
     "month": ("Monthly", 30 * 86400),
 }
-PROVIDER_NAMES = {"claude": "Claude", "codex": "Codex", "gemini": "Gemini", "copilot": "Copilot",
+PROVIDER_NAMES = {"claude": "Claude", "codex": "Codex", "antigravity": "Antigravity", "gemini": "Gemini", "copilot": "Copilot",
                   "opencode": "OpenCode", "qwen": "Qwen", "cursor": "Cursor", "ollama": "Ollama",
                   "openai-local": "the local model"}
 SOURCES = {"claude": "reported by Claude Code", "codex": "reported by Codex"}
@@ -71,6 +71,11 @@ PLANS: dict[str, list[dict]] = {
         {"id": "pro", "name": "ChatGPT Pro", "limits": None},
         {"id": "business", "name": "ChatGPT Business or Edu", "limits": None},
         {"id": "api", "name": "API key (pay per use)", "limits": None, "spend": True},
+    ],
+    "antigravity": [  # Google publishes no numbers: free and Plus refresh weekly, Pro and Ultra every five hours
+        {"id": "free", "name": "Free (Google account)", "limits": None},
+        {"id": "pro", "name": "Google AI Pro", "limits": None},
+        {"id": "ultra", "name": "Google AI Ultra", "limits": None},
     ],
     "gemini": [
         {"id": "free", "name": "Free (Google account)", "limits": {"day": (1000, "requests")}},

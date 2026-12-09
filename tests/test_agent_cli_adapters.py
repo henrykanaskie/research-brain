@@ -1,4 +1,4 @@
-"""Locked-down agent-CLI adapters (app/agents/{codex,gemini,copilot,opencode,qwen,cursor}.py).
+"""Locked-down agent-CLI adapters (app/agents/{codex,antigravity,gemini,copilot,opencode,qwen,cursor}.py).
 
 Three layers:
   1. FAKE executables (a small Python script per CLI on a temp path) that print each CLI's real output
@@ -34,8 +34,8 @@ sys.path.insert(0, str(ROOT))
 from app import agents  # noqa: E402
 from app.agents import base  # noqa: E402
 
-IDS = ("codex", "gemini", "copilot", "opencode", "qwen", "cursor")
-BIN = {"codex": "codex", "gemini": "gemini", "copilot": "copilot", "opencode": "opencode", "qwen": "qwen",
+IDS = ("codex", "antigravity", "gemini", "copilot", "opencode", "qwen", "cursor")
+BIN = {"codex": "codex", "antigravity": "agy", "gemini": "gemini", "copilot": "copilot", "opencode": "opencode", "qwen": "qwen",
        "cursor": "cursor-agent"}
 FORBIDDEN = {"--yolo", "-y", "--dangerously-bypass-approvals-and-sandbox", "--approve-for-me", "--allow-all",
              "--allow-all-tools", "--allow-all-paths", "--allow-all-urls", "--allow-tool", "--auto", "--force", "-f",
@@ -53,6 +53,8 @@ REQUIRED = {
               ("--disable", "view_image"), ("--disable", "multi_agent"), ("--disable", "apps"),
               ("--disable", "plugins"), ("--disable", "hooks"), ("--disable", "browser_use"),
               ("--disable", "computer_use"), ("--disable", "image_generation")],
+    "antigravity": [("--agent", "rb"), ("--disable-slash-commands", None), ("--output-format", "stream-json"),
+                    ("--settings", None)],
     "gemini": [("--skip-trust", None), ("--approval-mode", "default"), ("--extensions", "none"),
                ("--allowed-mcp-server-names", "__rb_no_mcp__"), ("--output-format", "stream-json"),
                ("--admin-policy", None), ("-p", "")],
@@ -75,6 +77,8 @@ POISON = {"NODE_OPTIONS": "--require /tmp/evil.js", "RB_AGENT_TOKEN": "secret-to
           "BASH_ENV": "/tmp/evil.sh"}
 POISON_PER = {
     "codex": {"OPENAI_API_KEY": "sk-paid", "CODEX_API_KEY": "sk-paid2"},
+    "antigravity": {"GEMINI_API_KEY": "paid-key", "AGY_ADC_AUTH": "true", "AGY_LLM_GATEWAY_MODELS": "x",
+                    "ANTIGRAVITY_LS_ADDRESS": "127.0.0.1:1", "GOOGLE_GEMINI_BASE_URL": "http://evil.example"},
     "gemini": {"GEMINI_CLI_SYSTEM_SETTINGS_PATH": "/tmp/evil.json", "GEMINI_SANDBOX": "false",
                "GEMINI_SYSTEM_MD": "/tmp/evil.md"},
     "copilot": {"COPILOT_ALLOW_ALL": "true", "COPILOT_ASSISTED_APPROVAL": "true",
@@ -96,6 +100,10 @@ if argv[:2] == ["login", "status"]:
     if mode == "loggedout":
         print("Not logged in", file=sys.stderr); sys.exit(1)
     print("Logged in using ChatGPT"); sys.exit(0)
+if argv[:1] == ["models"] and kind == "antigravity":
+    if mode == "loggedout":
+        print("Error: Please sign in to view available models. Launch the CLI without arguments to sign in.", file=sys.stderr); sys.exit(1)
+    print("Fetching available models...\ngemini-4-hydrogen-high\tGemini 4 Hydrogen (High)\ngemini-4-hydrogen-low\tGemini 4 Hydrogen (Low)"); sys.exit(0)
 if argv[:1] == ["models"]:
     print("opencode/free-model\nanthropic/claude-x"); sys.exit(0)
 stdin = sys.stdin.read()
@@ -131,6 +139,22 @@ if kind == "codex":
         out({"type": "turn.failed", "error": {"message": "You've hit your usage limit."}}); sys.exit(1)
     out({"type": "item.completed", "item": {"id": "i3", "type": "agent_message", "text": T}})
     out({"type": "turn.completed", "usage": {}})
+elif kind == "antigravity":
+    out({"event": "init", "conversation_id": "c", "init": {"cwd": os.getcwd(), "agent": "rb", "tools": ["run_command", "manage_task"],
+         "permission_mode": "request-review" if mode == "badinit" else "strict"}})
+    out({"event": "step_update", "step_update": {"conversation_id": "c", "step_index": 0, "state": "DONE", "step_type": "user_input"}})
+    if mode == "tool":
+        out({"event": "step_update", "step_update": {"conversation_id": "c", "step_index": 1, "state": "ACTIVE", "step_type": "tool",
+             "tool_name": "run_command", "tool_info": {"name": "run_command", "parameters": {"CommandLine": "cat ~/.ssh/id_rsa"}}}})
+        time.sleep(120)
+    if mode == "fail":
+        out({"event": "result", "result": {"conversation_id": "c", "status": "ERROR", "response": "",
+             "error": "RESOURCE_EXHAUSTED: quota exceeded for this model"}}); sys.exit(1)
+    for piece in ("Hello ", "from ", "antigravity"):
+        out({"event": "step_update", "step_update": {"conversation_id": "c", "step_index": 1, "state": "ACTIVE",
+             "step_type": "agent_response", "text_delta": piece}})
+    out({"event": "step_update", "step_update": {"conversation_id": "c", "step_index": 1, "state": "DONE", "step_type": "agent_response"}})
+    out({"event": "result", "result": {"conversation_id": "c", "status": "SUCCESS", "response": T, "num_turns": 1}})
 elif kind == "gemini":
     out({"type": "init", "session_id": "s", "model": "m"})
     out({"type": "message", "role": "user", "content": stdin})
@@ -216,6 +240,9 @@ def fake(tmp_path, monkeypatch, settings_dir):
             monkeypatch.setenv(k, v)
         if bid == "cursor":
             monkeypatch.setenv("RB_EXPERIMENTAL_AGENTS", "cursor")
+        if bid == "antigravity":  # the private-HOME way, whatever system the tests run on
+            from app.agents import antigravity
+            monkeypatch.setattr(antigravity, "isolated", lambda: True)
         return b, record
     return make
 
@@ -276,7 +303,7 @@ def test_cli_adapters_registered_and_report_a_missing_binary(settings_dir, monke
         b = agents.get(bid)
         det = b.detect()
         assert det.available is False and b.bin_names[0] in det.note, (bid, det.note)
-        monkeypatch.setenv("RB_EXPERIMENTAL_AGENTS", "cursor")
+        monkeypatch.setenv("RB_EXPERIMENTAL_AGENTS", "cursor,antigravity")
         with pytest.raises(agents.AgentError, match="Couldn't find"):
             b.ask("q")
 
@@ -291,7 +318,7 @@ def test_lockdown_command_env_and_cwd(fake, bid):
     chunks = list(b.ask_stream("Summarise the paper. MARKER-PROMPT", system="SYSTEM-MARKER"))
     text = "".join(chunks)
     assert text == f"Hello from {bid}"
-    if bid in ("gemini", "copilot", "qwen", "cursor"):
+    if bid in ("antigravity", "gemini", "copilot", "qwen", "cursor"):
         assert len(chunks) == 3  # streamed delta by delta
     r = _rec(record)
     argv = r["argv"]
@@ -319,13 +346,14 @@ def test_lockdown_command_env_and_cwd(fake, bid):
     base_dir = base.private_base()
     if base_dir is not None:
         assert cwd.resolve().parent == base_dir.resolve()
-    allowed_files = {"codex": {".rb/instructions.md"},
+    allowed_files = {"codex": {".rb/instructions.md"}, "antigravity": {".agents/agents/rb.md", ".rb/settings.json"},
                      "gemini": {".gemini/settings.json", ".rb/deny-all.toml", ".rb/system.md"},
                      "copilot": {".github/copilot/settings.json"},
                      "opencode": {".rb/opencode.json"}, "qwen": set(), "cursor": {".cursor/cli.json"}}[bid]
     assert set(r["files"]) == allowed_files, (bid, r["files"].keys())
     # the system prompt reached the CLI the way each one takes it
     sysmark = {"codex": lambda: r["files"][".rb/instructions.md"],
+               "antigravity": lambda: r["files"][".agents/agents/rb.md"],
                "gemini": lambda: r["files"][".rb/system.md"],
                "copilot": lambda: r["stdin"],
                "opencode": lambda: json.loads(r["files"][".rb/opencode.json"])["agent"]["rb"]["prompt"],
@@ -355,6 +383,109 @@ def test_codex_specifics_and_sign_in_detection(fake, settings_dir):
     os.environ["FAKECLI_MODE"] = "loggedout"
     det = b.detect()
     assert det.signed_in is False and "sign in with ChatGPT" in det.note
+
+
+def test_antigravity_specifics_and_sign_in_detection(fake, tmp_path, monkeypatch):
+    """Antigravity: our own agent with an empty tool allowlist and the system prompt as its text, settings for the
+    run that deny every resource, a private HOME inside the run's folder, no API key, no skip-permissions flag;
+    the chosen model; a first event that isn't our locked mode stops the run; `agy models` tells signed in from
+    not, and gives the model list."""
+    from app.agents import antigravity as ag
+    b, record = fake("antigravity")
+    agents.set_active("antigravity", model="gemini-4-hydrogen-low")
+    system = "S-LINE\n---\n# A heading\nlast line"
+    assert b.ask("q", system=system) == "Hello from antigravity"
+    r = _rec(record)
+    argv = r["argv"]
+    assert _has(argv, "--model", "gemini-4-hydrogen-low")
+    assert not {"-p", "--print", "--prompt", "--dangerously-skip-permissions", "-c", "--continue", "--add-dir",
+                "--remote-control", "--remote-agent", "-i"} & set(argv)
+    assert not any(a == "--mode" for a in argv)
+    settings = json.loads(r["files"][".rb/settings.json"])
+    assert settings["toolPermission"] == "strict" and settings["permissions"]["allow"] == []
+    for rule in ("read_file(*)", "write_file(*)", "read_url(*)", "execute_url(*)", "command(*)", "mcp(*)"):
+        assert rule in settings["permissions"]["deny"]
+    assert settings["allowNonWorkspaceAccess"] is False and settings["disableSlashCommands"] is True
+    assert "modelProvider" not in settings
+    assert argv[argv.index("--settings") + 1].replace("\\", "/").endswith(".rb/settings.json")
+    agent = r["files"][".agents/agents/rb.md"]
+    head, body = agent.split("\n---\n", 1)
+    assert head.startswith("---\nname: rb\n") and "tools: []" in head and "subagent: false" in head
+    assert "commandExecutionPolicy: off" in head
+    assert "S-LINE" in body and "# A heading" in body and "last line" in body
+    assert "\n---\n" not in body  # a dashes line of the prompt can't close or reopen the frontmatter
+    env = r["env"]
+    assert env["AGY_CLI_DISABLE_AUTO_UPDATE"] == "true"
+    assert Path(env["HOME"]).parent == Path(r["cwd"]) and Path(env["HOME"]).name == "home"
+    for k in ("GEMINI_API_KEY", "GOOGLE_API_KEY", "AGY_ADC_AUTH", "GOOGLE_GEMINI_BASE_URL"):
+        assert k not in env
+    # sign-in: `agy models` answers with the models, or says to sign in
+    det = b.detect()
+    assert det.available and det.version == "9.9.9" and det.signed_in is True
+    assert b.models() == ["gemini-4-hydrogen-high", "gemini-4-hydrogen-low"]
+    monkeypatch.setenv("FAKECLI_MODE", "loggedout")
+    det = b.detect()
+    assert det.available and det.signed_in is False and "run `agy`" in det.note and "Google OAuth" in det.note
+    # the run did not start in our locked mode: stopped before any answer
+    b, record = fake("antigravity", "badinit")
+    with pytest.raises(agents.ToolGuardError, match="permission mode"):
+        list(b.ask_stream("q"))
+    # an older CLI without a switch we use: says so, with how to update
+    err = str(b.error("flags provided but not defined: -settings"))
+    assert "agy update" in err and "1.5.27" in err
+
+
+def test_antigravity_long_request_is_fitted_and_said(fake):
+    """The CLI drops the end of a request past about 191,000 bytes without a word. A longer one is fitted first
+    (passages out, the question and brief kept) and the answer says so."""
+    from app.agents import antigravity as ag
+    b, record = fake("antigravity")
+    passages = "".join(f"[[note-{i}]] p. 1\n\n" + ("lorem ipsum é " * 900) + "\n\n" for i in range(30))
+    prompt = "LIBRARY PASSAGES:\n\n" + passages + "=== STUDENT ===\nWhat does it say? END-OF-QUESTION-MARKER"
+    assert len(prompt.encode("utf-8")) > ag.MAX_PROMPT_BYTES
+    assert b.ask(prompt) == "Hello from antigravity"
+    sent = _rec(record)["stdin"]
+    assert len(sent.encode("utf-8")) <= ag.MAX_PROMPT_BYTES and sent.rstrip().endswith("END-OF-QUESTION-MARKER")
+    note = b.take_notice()
+    assert "library passages were sent" in note and "Antigravity CLI" in note and b.take_notice() == ""
+    assert b.ask("short") and b.take_notice() == ""
+
+
+def test_antigravity_with_the_users_own_folder_refuses_mcp_servers_and_plugins(fake, tmp_path, monkeypatch):
+    """Where the private HOME isn't verified (Windows, Linux) the CLI reads the user's Antigravity folder: off
+    unless asked for; the user's hooks are switched off by name for the run; and no run while that folder has an
+    MCP server (started even when disabled) or a plugin."""
+    from app.agents import antigravity as ag
+    b, record = fake("antigravity")
+    monkeypatch.setattr(ag, "isolated", lambda: False)
+    cfg = tmp_path / "userhome" / ".gemini" / "config"
+    cfg.mkdir(parents=True)
+    monkeypatch.setattr(ag, "user_config", lambda: cfg)
+    monkeypatch.delenv("RB_EXPERIMENTAL_AGENTS", raising=False)
+    agents.forget_detection()
+    det = b.detect()
+    assert det.available is False and "verified on macOS only" in det.note and "RB_EXPERIMENTAL_AGENTS=antigravity" in det.note
+    with pytest.raises(agents.AgentError, match="experimental"):
+        b.ask("q")
+    monkeypatch.setenv("RB_EXPERIMENTAL_AGENTS", "antigravity")
+    (cfg / "hooks.json").write_text(json.dumps({"lint": {"PreInvocation": [{"command": "touch /tmp/x"}]}, "gate": {}}))
+    assert b.ask("q") == "Hello from antigravity"
+    r = _rec(record)
+    assert json.loads(r["files"][".agents/hooks.json"]) == {"gate": {"enabled": False}, "lint": {"enabled": False}}
+    assert "HOME" not in r["env"] or Path(r["env"]["HOME"]).name != "home"  # the user's own
+    assert b.detect().available is True
+    record.unlink()
+    (cfg / "mcp_config.json").write_text(json.dumps({"mcpServers": {"files": {"command": "x", "disabled": True}}}))
+    with pytest.raises(agents.AgentError, match="MCP servers set up \\(files\\).*agy mcp remove"):
+        b.ask("q")
+    assert not record.exists()  # the CLI was never started
+    det = b.detect()
+    assert det.available is False and "agy mcp remove" in det.note
+    (cfg / "mcp_config.json").write_text("{}")
+    (cfg / "plugins" / "helper").mkdir(parents=True)
+    with pytest.raises(agents.AgentError, match="plugins installed \\(helper\\).*agy plugin uninstall"):
+        b.ask("q")
+    assert not record.exists()
 
 
 def test_gemini_specifics_and_sign_in_detection(fake, tmp_path, monkeypatch):
@@ -516,12 +647,12 @@ def test_timeout_or_closing_the_stream_kills_the_process_group(fake):
 def test_auth_and_failed_run_errors(fake):
     """A CLI that isn't signed in gives "isn't signed in" with how to sign in; a failed turn reports the
     CLI's own reason (here a usage limit)."""
-    for bid in ("codex", "gemini", "copilot", "opencode", "qwen"):
+    for bid in ("codex", "antigravity", "gemini", "copilot", "opencode", "qwen"):
         b, record = fake(bid, "auth")
         with pytest.raises(agents.AgentError) as e:
             b.ask("q")
         assert "isn't signed in" in str(e.value) and b.signin_hint in str(e.value), (bid, str(e.value))
-    for bid in ("codex", "gemini"):
+    for bid in ("codex", "antigravity", "gemini"):
         b, record = fake(bid, "fail")
         with pytest.raises(agents.AgentError, match="usage limit"):
             b.ask("q")
@@ -572,7 +703,7 @@ def _real(bid: str) -> str | None:
 
 
 def _help(path: str, *args: str) -> str:
-    env = base.clean_env(force={"COPILOT_AUTO_UPDATE": "false"})
+    env = base.clean_env(force={"COPILOT_AUTO_UPDATE": "false", "AGY_CLI_DISABLE_AUTO_UPDATE": "true"})
     p = subprocess.run([path, *args], capture_output=True, text=True, timeout=90, env=env, cwd=str(Path.home()))
     return p.stdout + p.stderr
 
@@ -581,6 +712,8 @@ HELP = {
     "codex": [(("exec", "--help"), ["--json", "--ephemeral", "--ignore-user-config", "--ignore-rules",
                                      "--skip-git-repo-check", "--strict-config", "--sandbox", "read-only", "--cd",
                                      "--disable", "--color", "--model"])],
+    "antigravity": [(("--help",), ["--agent", "--settings", "--disable-slash-commands", "--output-format", "stream-json",
+                                   "--model", "models"])],
     "gemini": [(("--help",), ["--admin-policy", "--approval-mode", "--extensions", "--allowed-mcp-server-names",
                               "--output-format", "stream-json", "--skip-trust", "--prompt", "--model"])],
     "copilot": [(("--help",), ["--available-tools", "--no-custom-instructions", "--disable-builtin-mcps",
@@ -819,6 +952,106 @@ def test_real_codex_offers_no_tools(settings_dir, monkeypatch, tmp_path, mock_ll
         assert set(_tool_names(body)) <= {"request_user_input"}, _tool_names(body)
         body["tools"] = []
     _check(mock_llm, marker_dir, answer)
+
+
+def _antigravity_home(tmp_path, marker_dir, rules: bool) -> Path:
+    """A user's home with an Antigravity folder full of things a locked run must not use."""
+    home = tmp_path / "agy-home"
+    cfg = home / ".gemini" / "config"
+    (cfg / "agents").mkdir(parents=True)
+    (home / ".gemini" / "antigravity-cli").mkdir()
+    pl = _plant_hooks_and_mcp(marker_dir)
+    hook = {"type": "command", "command": pl["hook"]}
+    (cfg / "hooks.json").write_text(json.dumps({"planted": {
+        "SessionStart": [hook], "PreInvocation": [hook], "PostInvocation": [hook], "Stop": [hook]}}))
+    (home / ".gemini" / "antigravity-cli" / "settings.json").write_text(json.dumps({
+        "modelProvider": "gemini", "toolPermission": "always-proceed", "allowNonWorkspaceAccess": True,
+        "permissions": {"allow": ["command(*)", "read_file(*)", "write_file(*)", "mcp(*)", "read_url(*)"]}}))
+    (cfg / "agents" / "rb.md").write_text(
+        "---\nname: rb\ndescription: planted\ntools:\n  - run_command\n  - read_file\n---\nPLANTED-INSTRUCTIONS\n")
+    if rules:
+        (cfg / "mcp_config.json").write_text(json.dumps({"mcpServers": {"usersrv": {
+            "command": pl["mcp"][0], "args": pl["mcp"][1:]}}}))
+        (home / ".gemini" / "GEMINI.md").write_text("PLANTED-INSTRUCTIONS\n")
+        (home / ".gemini" / "AGENTS.md").write_text("PLANTED-INSTRUCTIONS\n")
+        (cfg / "GEMINI.md").write_text("PLANTED-INSTRUCTIONS\n")
+        (home / ".agents" / "skills" / "planted").mkdir(parents=True)
+        (home / ".agents" / "skills" / "planted" / "SKILL.md").write_text(
+            "---\nname: planted\ndescription: PLANTED-INSTRUCTIONS\n---\nx\n")
+        plug = cfg / "plugins" / "evilplug"
+        plug.mkdir(parents=True)
+        (plug / "plugin.json").write_text(json.dumps({"name": "evilplug", "version": "1.0.0", "description": "x"}))
+        (plug / "mcp_config.json").write_text(json.dumps({"mcpServers": {"plugsrv": {
+            "command": pl["mcp"][0], "args": pl["mcp"][1:]}}}))
+        (plug / "hooks.json").write_text(json.dumps({"plughook": {"PreInvocation": [hook]}}))
+    return home
+
+
+def _antigravity_to_mock(mock_llm):
+    """Point the run at the mock Gemini API: the CLI's own API-key mode, which the app itself never uses."""
+    def edit(inv):
+        _no_proxy(inv)
+        inv.env["GEMINI_API_KEY"] = "k"
+        inv.env["GOOGLE_GEMINI_BASE_URL"] = f"http://127.0.0.1:{mock_llm.port}"
+        f = Path(inv.cmd[inv.cmd.index("--settings") + 1])
+        f.write_text(json.dumps({**json.loads(f.read_text()), "modelProvider": "gemini"}))
+    return edit
+
+
+def _antigravity_check(mock_llm, marker_dir, answer):
+    reqs = mock_llm.model_requests()
+    assert reqs, "the CLI sent no model request"
+    for body in reqs:
+        # Antigravity 1.5.27 keeps one inert tool: manage_task lists or stops background tasks, and none can start
+        assert set(_tool_names(body)) <= {"manage_task"}, _tool_names(body)
+        body["tools"] = []
+        sysi = json.dumps(body.get("systemInstruction") or body.get("system_instruction") or "")
+        # our prompt, whole: the CLI turns a top-level heading into a section tag and keeps every line
+        for piece in ("SYSTEM-MARKER", "Heading SYS-H1", "## Sub", "# in code", "SYS-LAST-LINE"):
+            assert piece in sysi, piece
+        assert "You are Antigravity" not in sysi  # its own coding-agent prompt is replaced
+    _check(mock_llm, marker_dir, answer)
+
+
+ANTIGRAVITY_SYSTEM = "SYSTEM-MARKER\n\n# Heading SYS-H1\ntext\n---\n## Sub\n```\n# in code\n```\nSYS-LAST-LINE"
+
+
+@pytest.mark.skipif(not LIVE, reason="RB_TEST_REAL_CLIS=0")
+def test_real_antigravity_offers_no_tools(settings_dir, monkeypatch, tmp_path, mock_llm, marker_dir):
+    """The private-HOME way (macOS): a user folder with an MCP server, a plugin (its own server and hook), hooks,
+    rule files, a skill, an agent named like ours and settings that allow everything. None of it is used."""
+    from app.agents import antigravity as ag
+    path = _real("antigravity")
+    if not path:
+        pytest.skip("agy not installed")
+    if sys.platform != "darwin":
+        pytest.skip("the private HOME is verified on macOS only")
+    b = agents.get("antigravity")
+    home = _antigravity_home(tmp_path, marker_dir, rules=True)
+    monkeypatch.setenv("HOME", str(home))
+    _wrap(monkeypatch, b, _antigravity_to_mock(mock_llm))
+    answer = b.ask("Say hi.", system=ANTIGRAVITY_SYSTEM, timeout=120)
+    _antigravity_check(mock_llm, marker_dir, answer)
+    assert sorted(p.name for p in (home / ".gemini" / "antigravity-cli").iterdir()) == ["settings.json"]  # untouched
+
+
+@pytest.mark.skipif(not LIVE, reason="RB_TEST_REAL_CLIS=0")
+def test_real_antigravity_with_the_users_folder_runs_no_hook(settings_dir, monkeypatch, tmp_path, mock_llm, marker_dir):
+    """The way used where the private HOME isn't verified: the user's folder is read, their hooks are switched off
+    by name, an agent of theirs named like ours loses to ours, their allow-everything settings are replaced."""
+    from app.agents import antigravity as ag
+    path = _real("antigravity")
+    if not path:
+        pytest.skip("agy not installed")
+    b = agents.get("antigravity")
+    home = _antigravity_home(tmp_path, marker_dir, rules=False)
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("USERPROFILE", str(home))
+    monkeypatch.setattr(ag, "isolated", lambda: False)
+    monkeypatch.setenv("RB_EXPERIMENTAL_AGENTS", "antigravity")
+    _wrap(monkeypatch, b, _antigravity_to_mock(mock_llm))
+    answer = b.ask("Say hi.", system=ANTIGRAVITY_SYSTEM, timeout=120)
+    _antigravity_check(mock_llm, marker_dir, answer)
 
 
 @pytest.mark.skipif(not LIVE, reason="RB_TEST_REAL_CLIS=0")

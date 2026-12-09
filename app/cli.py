@@ -49,12 +49,12 @@ def _port_in_use(host: str, port: int) -> bool:
 
 def _claude_hint() -> None:
     if os.environ.get("RB_CLAUDE_BIN") or os.environ.get("RB_AGENT") or \
-            any(shutil.which(n) for n in ("claude", "codex", "gemini", "copilot", "opencode", "cursor-agent", "ollama")) or \
+            any(shutil.which(n) for n in ("claude", "codex", "agy", "gemini", "copilot", "opencode", "cursor-agent", "ollama")) or \
             (Path.home() / ".local/bin/claude").exists() or (Path.home() / ".claude/local/claude").exists():
         return
     print("Note: no AI agent CLI was found on your PATH. Your library, PDFs, search, graph, review and the browser\n"
           "extension all work without one; critiques and Ask/Research need an AI tool you already have (Claude Code,\n"
-          "Codex, Gemini, Copilot, OpenCode, Cursor) or a local model server (Ollama, LM Studio). No API key needed.\n"
+          "Codex, Antigravity, Gemini, Copilot, OpenCode, Cursor) or a local model server (Ollama, LM Studio). No API key needed.\n"
           "Pick one in View > Library settings > AI agent.")
 
 

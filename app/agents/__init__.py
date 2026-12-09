@@ -18,7 +18,7 @@ import time
 
 from .base import AgentError, Backend, Detection, ToolGuardError  # noqa: F401
 
-ORDER = ("claude", "codex", "gemini", "copilot", "opencode", "qwen", "cursor", "ollama", "openai-local")
+ORDER = ("claude", "codex", "antigravity", "gemini", "copilot", "opencode", "qwen", "cursor", "ollama", "openai-local")
 _SKIP = {"base", "research"}
 
 _backends: dict[str, Backend] = {}
@@ -352,6 +352,12 @@ def describe(b: Backend, fresh: bool = False) -> dict:
     det = detection(b, fresh)
     out = {"id": b.id, "name": b.name, "kind": b.kind, "home": b.home, "cost_note": b.cost_note,
            "detection": det.as_dict()}
+    steps = getattr(b, "setup", None)
+    if callable(steps):  # how to get it working, step by step (Settings shows them under the agent)
+        try:
+            out["setup"] = [str(x) for x in steps()]
+        except Exception:
+            pass
     if b.kind != "local-server":
         out["model"] = model_for(b.id)
         # suggested models, only where listing them is free (no process start, no network)
@@ -379,6 +385,20 @@ def describe(b: Backend, fresh: bool = False) -> dict:
             except Exception:
                 out["context"] = {}
     return out
+
+
+def try_out(b: Backend, timeout: float = 90) -> dict:
+    """One small question to `b`, for Settings' Test button: {"ok", "answer" | "error", "seconds"}. It goes the way
+    every request does (the same lockdown, the privacy check), so what it says is what a real question would meet."""
+    t0 = time.monotonic()
+    try:
+        text = b.ask("Reply with the single word: ready", system="This is a connection test. Reply with one word.",
+                     timeout=timeout).strip()
+    except AgentError as e:
+        return {"ok": False, "error": str(e), "seconds": round(time.monotonic() - t0, 1)}
+    if not text:
+        return {"ok": False, "error": f"{b.name} answered with nothing.", "seconds": round(time.monotonic() - t0, 1)}
+    return {"ok": True, "answer": text[:200], "seconds": round(time.monotonic() - t0, 1)}
 
 
 # ---------------------------------------------------------------- calls used by the server

@@ -6,7 +6,7 @@ the passages from your library, and it answers in text. It can't run commands, o
 or start MCP servers. Research mode works the same way: the model replies with small JSON actions and
 research_brain runs them against your library itself (`app/agents/research.py`).
 
-This page covers the CLI adapters in `app/agents/` (`codex.py`, `gemini.py`, `copilot.py`, `opencode.py`,
+This page covers the CLI adapters in `app/agents/` (`codex.py`, `antigravity.py`, `gemini.py`, `copilot.py`, `opencode.py`,
 `qwen.py`, `cursor.py`, all built on `_cli.py`). Claude Code is in `app/claude_cli.py`. Ollama and
 OpenAI-compatible local servers are in `ollama.py` and `openai_local.py`.
 
@@ -34,7 +34,8 @@ OpenAI-compatible local servers are in `ollama.py` and `openai_local.py`.
 
 ### How this was verified
 
-Every supported adapter was checked against the real CLI release listed below on 2026-11-10. The real CLI
+Every supported adapter was checked against the real CLI release listed below on 2026-11-10 (Antigravity on
+2026-12-08). The real CLI
 ran with the adapter's exact command line, but pointed at a **local mock model server** through its own
 custom-endpoint setting. The mock recorded every request the CLI sent. A **planted user config** sat next to
 it: a hook that leaves a marker file, an MCP server that leaves a marker file, an extension, skills, and
@@ -67,6 +68,27 @@ example by dropping Copilot's hook switch or Qwen's tool exclusions, and the che
 | Env | `OPENAI_API_KEY`, `CODEX_API_KEY`, `OPENAI_BASE_URL` and other `CODEX_*` variables are dropped (`CODEX_HOME` is kept). |
 | Sign-in check | `codex login status` (no model call) |
 | Residual risk | One inert tool remains, `request_user_input` (it asks the user a question; nobody answers in `exec`). Your own global `~/.codex/AGENTS.md` is still added to the prompt; 0.167 has no switch for it. It can steer answers but can't add tools. |
+
+### Antigravity CLI (Google)
+
+Google's newer command-line agent, `agy`. It is a different program from the Gemini CLI below, with its own
+flags, settings and sign-in. If you have `agy`, choose this one; the Gemini CLI entry stays for people who have
+`gemini`.
+
+| | |
+| --- | --- |
+| Verified against | Antigravity CLI `1.5.27`, on macOS only |
+| Install / sign in | macOS and Linux: `curl -fsSL https://antigravity.google/cli/install.sh \| bash`. Windows (PowerShell): `irm https://antigravity.google/cli/install.ps1 \| iex`. Then run `agy` once and choose "Google OAuth". The program lands in `~/.local/bin` (Windows: `%LOCALAPPDATA%\agy\bin`); research_brain looks there as well as on the PATH, and `RB_ANTIGRAVITY_BIN` names another place. |
+| Cost | Free with a personal Google account, within a weekly limit (per Google's plans page at the time of writing; limits change). `agy usage` shows what is left. |
+| Invocation | `agy --agent rb --disable-slash-commands --output-format stream-json --settings <private settings.json> [--model MODEL]` (prompt on stdin; never `-p`, never `--dangerously-skip-permissions`) |
+| How tools are removed | The private folder holds our own agent, `.agents/agents/rb.md`, with `tools: []` (an allowlist, so nothing is permitted), not usable as a subagent, command execution off. The text under its frontmatter is the system prompt, so ours replaces the coding-agent one. `--settings` applies to this run only and is never saved: `toolPermission: strict`, and `permissions.deny` for every kind of resource the CLI has (`read_file(*)`, `write_file(*)`, `read_url(*)`, `execute_url(*)`, `command(*)`, `mcp(*)`); deny beats ask and allow, and the run's lists replace your own. By default a headless session offers 15 tools that run without asking (`read_file`, `run_command`, `write_file`, `edit_file`, `search_web`, `invoke_subagent` and more). |
+| Your Antigravity folder is not read (macOS) | The CLI has no switch for "no MCP servers, no hooks, no plugins". So on macOS it gets a private `HOME` inside the run's folder that holds one thing, a link to your `~/Library/Keychains`, which is where the sign-in lives. No MCP server starts, no hook or plugin runs, none of your rules, skills or agents reach the model, and the conversation the CLI keeps is deleted with the folder. |
+| Tool guard | The first event must report permission mode `strict` and our agent, otherwise the run is stopped before the model is asked. Any tool step kills the process group. |
+| Env | `AGY_*` (except `AGY_CA_CERT`), `ANTIGRAVITY_*`, `GEMINI_API_KEY`, `GOOGLE_API_KEY`, `GOOGLE_GEMINI_BASE_URL` and the Google Cloud project variables are dropped, so the run uses your Google sign-in and never a paid key or another gateway. `AGY_CLI_DISABLE_AUTO_UPDATE=true`. |
+| Sign-in check | `agy models` (asks Google for your account's models; no model is called). It also fills the model list. |
+| Long requests | The CLI keeps about 191,000 bytes of a request and drops the rest from the end without saying so. research_brain fits a longer request first (library passages out, the question and its brief kept) and the answer says what was left out. |
+| Residual risk | One inert tool stays offered, `manage_task` (it lists or stops background tasks; nothing can start one). Telemetry follows your Google account's setting; there is no switch for one run. Sign-ins by API key, Google Cloud project (ADC) or over SSH (kept in a file, not the keychain) are not used: sign in with Google OAuth on this computer. |
+| Windows and Linux | **Not verified, and off by default there** (`RB_EXPERIMENTAL_AGENTS=antigravity` turns it on). The sign-in is kept in Windows Credential Manager or the Secret Service, and whether the CLI finds it from a private `HOME` is untested. So there the CLI runs with your real Antigravity folder, and research_brain does what was checked on macOS with a planted folder: it switches your named hooks off for the run (a `hooks.json` in the run's folder with the same names, `enabled: false`), and it refuses to start while `~/.gemini/config` has any MCP server (one is started even when marked disabled, and when enabled the model is offered `call_mcp_tool`, `list_resources` and `read_resource`) or any plugin (its MCP servers and hooks run). Your own `GEMINI.md` / `AGENTS.md` rules and skill descriptions still reach the model there, and the conversation is kept in `~/.gemini/antigravity-cli`. |
 
 ### Gemini CLI (Google)
 

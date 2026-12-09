@@ -105,6 +105,14 @@
   .ls-agents .st { font-size: 11.5px; }
   .ls-agents .st.ok { color: var(--moss); }
   .ls-agents .st.warn { color: var(--ochre); }
+  .ls-agents .ag-setup summary { cursor: pointer; color: var(--ink); }
+  .ls-agents .ag-setup ol { margin: 6px 0 2px; padding-left: 20px; }
+  .ls-agents .ag-setup ol li { padding: 3px 0; border: 0; box-shadow: none; background: none; font: inherit; }
+  .ls-agents .ag-setup code { font: 12px/1.4 var(--mono); background: color-mix(in srgb, var(--ink) 7%, transparent); padding: 1px 4px; border-radius: 3px; user-select: all; -webkit-user-select: all; overflow-wrap: anywhere; }
+  .ls-agents .ag-test { align-items: center; }
+  .ls-agents .ag-test-out { font-size: 12.5px; color: var(--ink-2); overflow-wrap: anywhere; }
+  .ls-agents .ag-test-out.ok { color: var(--moss); }
+  .ls-agents .ag-test-out.bad { color: var(--ochre); }
   .ls-agents .st.no { color: var(--ink-3); }
   .ls-agents .sub { color: var(--ink-2); font-size: 12px; margin: 2px 0 0 22px; }
   .ls-agents .sub a { color: var(--machine); }
@@ -886,6 +894,29 @@
       if (!d.available && a.home) {
         li.append(el('div', { class: 'sub' }, el('a', { href: a.home, target: '_blank', rel: 'noopener noreferrer', text: a.kind === 'local-server' ? 'How to get it' : 'How to install' })));
       }
+      if ((a.setup || []).length) {
+        // from nothing to working, step by step; open while it isn't ready. `text in backticks` is something to type
+        const code = (t) => t.split('`').map((part, i) => (i % 2 ? el('code', { text: part }) : document.createTextNode(part)));
+        li.append(el('details', Object.assign({ class: 'sub ag-setup' }, (d.available && d.signed_in === true) ? {} : { open: '' }),
+          el('summary', { text: 'Set it up, step by step' }),
+          el('ol', null, ...a.setup.map((t) => el('li', null, ...code(t))))));
+      }
+      if (d.available) {
+        const out = el('span', { class: 'ag-test-out', role: 'status' });
+        const test = el('button', { class: 'btn', type: 'button', text: 'Test', 'aria-label': `Test ${a.name}` });
+        test.addEventListener('click', async () => {
+          test.disabled = true;
+          out.className = 'ag-test-out';
+          out.textContent = `Asking ${a.name} one small question…`;
+          try {
+            const r = await api('/api/agents/test', json('POST', { id: a.id }));
+            out.classList.add(r.ok ? 'ok' : 'bad');
+            out.textContent = r.ok ? `It works: answered “${r.answer}” in ${r.seconds} s.` : r.error;
+          } catch (e) { out.classList.add('bad'); out.textContent = e.message; }
+          test.disabled = false;
+        });
+        li.append(el('div', { class: 'row ag-test' }, test, out));
+      }
       if (a.kind === 'local-server' && a.context && a.context.window) {
         // the chosen model's context window, and what a small model is good for here (measured with llama3.1:8b)
         const k = (n) => (n >= 1000 ? `${Math.round(n / 1000)}k` : String(n));
@@ -1151,8 +1182,8 @@
       description: 'Profile, where your library is saved, open-access PDFs, export and import.',
       aliases: ['settings', 'preferences', 'profile', 'unpaywall', 'email', 'storage', 'data folder', 'vault'], run: () => openSettings() });
     C.register({ id: 'agent.choose', title: 'Choose AI agent', group: 'General',
-      description: 'Pick which AI tool on this computer research_brain uses: Claude Code, Codex, Gemini, Copilot, Ollama and more. No API key.',
-      aliases: ['ai', 'agent', 'model', 'claude', 'codex', 'gemini', 'copilot', 'ollama', 'lm studio', 'llm', 'backend'], run: () => openSettings('agent') });
+      description: 'Pick which AI tool on this computer research_brain uses: Claude Code, Codex, Antigravity, Gemini, Copilot, Ollama and more. No API key.',
+      aliases: ['ai', 'agent', 'model', 'claude', 'codex', 'antigravity', 'agy', 'gemini', 'copilot', 'ollama', 'lm studio', 'llm', 'backend'], run: () => openSettings('agent') });
     C.register({ id: 'library.switchProfile', title: 'Switch profile', group: 'Library',
       description: 'Open another library on this computer, or create one.',
       aliases: ['profile', 'library', 'account', 'user'], run: () => openSettings('profiles') });

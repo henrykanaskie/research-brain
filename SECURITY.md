@@ -340,7 +340,7 @@ question (still subject to the memory rules below). So no agent ever gets tools,
 **What each agent sends to its provider.** The prompt research_brain builds: the instruction, the
 paper text, summaries, notes, passages or lookup results needed for that one request, and (for chat)
 the recent conversation. A CLI agent sends that to its own provider under the user's account (Claude
-Code to Anthropic, Codex CLI to OpenAI, Gemini CLI to Google, Copilot CLI to GitHub, OpenCode and
+Code to Anthropic, Codex CLI to OpenAI, Antigravity and Gemini CLI to Google, Copilot CLI to GitHub, OpenCode and
 Cursor to the provider the user set up), plus whatever the CLI itself reports (see each tool's own
 privacy terms). Ollama and local OpenAI-compatible servers keep everything on this computer.
 
@@ -748,4 +748,4 @@ private items), every AI path refusing or filtering private items, the agent too
 exception, the audit log and its rotation, and exports.
 
 
-The exact command line, lockdown method, version verified and remaining risk for each command-line agent (Codex, Gemini, Copilot, OpenCode, Qwen Code, Cursor) are in [docs/agents.md](docs/agents.md).
+The exact command line, lockdown method, version verified and remaining risk for each command-line agent (Codex, Antigravity, Gemini, Copilot, OpenCode, Qwen Code, Cursor) are in [docs/agents.md](docs/agents.md).

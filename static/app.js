@@ -818,7 +818,7 @@
       const noAI = !st.agent || !!st.agent.none;  // nothing chosen and nothing installed: don't name an AI they don't have
       const agentName = noAI ? 'No AI set up' : (st.agent.name || 'No AI set up');
       S.agentName = agentName;
-      const SHORT = { claude: 'Claude', codex: 'Codex', gemini: 'Gemini', copilot: 'Copilot', opencode: 'OpenCode', cursor: 'Cursor', qwen: 'Qwen', ollama: 'Your local model', 'openai-local': 'Your local model' };
+      const SHORT = { claude: 'Claude', codex: 'Codex', antigravity: 'Antigravity', gemini: 'Gemini', copilot: 'Copilot', opencode: 'OpenCode', cursor: 'Cursor', qwen: 'Qwen', ollama: 'Your local model', 'openai-local': 'Your local model' };
       window.RB_AI = noAI ? 'your AI' : (SHORT[st.agent.id] || st.agent.name || 'your AI');
       const rn = document.querySelector('.rs-notice');
       if (rn && window.__rbResearch) rn.textContent = window.__rbResearch.NOTICE;

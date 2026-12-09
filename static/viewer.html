@@ -1792,7 +1792,7 @@ $("#focusOut").addEventListener("click", (e) => {
 async function loadAgent() {
   try {
     const st = await api("/api/status");
-    const SHORT = { claude: "Claude", codex: "Codex", gemini: "Gemini", copilot: "Copilot", opencode: "OpenCode", cursor: "Cursor", qwen: "Qwen", ollama: "your local model", "openai-local": "your local model" };
+    const SHORT = { claude: "Claude", codex: "Codex", antigravity: "Antigravity", gemini: "Gemini", copilot: "Copilot", opencode: "OpenCode", cursor: "Cursor", qwen: "Qwen", ollama: "your local model", "openai-local": "your local model" };
     ASK.ai = (st.agent && (SHORT[st.agent.id] || st.agent.name)) || "your AI";
     window.RB_AI = ASK.ai;  // RB.aiName() in commands.js
     ASK.ok = !!(st.claude && st.claude.available);

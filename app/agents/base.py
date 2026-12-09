@@ -1,8 +1,8 @@
 """The interface every AI backend implements, plus the shared helpers CLI adapters use.
 
 research_brain never needs an API key. Each backend is something the user already has on this computer:
-an agent CLI they are signed in to (Claude Code, Codex CLI, Gemini CLI, GitHub Copilot CLI, OpenCode,
-Cursor agent, ...) or a model server running on this machine (Ollama, LM Studio, any OpenAI-compatible
+an agent CLI they are signed in to (Claude Code, Codex CLI, Antigravity CLI, Gemini CLI, GitHub Copilot CLI,
+OpenCode, Cursor agent, ...) or a model server running on this machine (Ollama, LM Studio, any OpenAI-compatible
 server on localhost).
 
 Rules every backend must follow
@@ -69,7 +69,7 @@ class ToolGuardError(AgentError):
 
 
 class Backend:
-    id: str = ""             # "claude", "codex", "gemini", "copilot", "opencode", "cursor", "ollama", "openai-local"
+    id: str = ""             # "claude", "codex", "antigravity", "gemini", "copilot", "opencode", "cursor", "ollama", "openai-local"
     name: str = ""           # "Claude Code", "Codex CLI", ...
     kind: str = "cli"        # "cli" or "local-server"
     home: str = ""           # URL for install instructions

@@ -131,6 +131,6 @@
   if (C && C.register) {
     C.register({ id: 'agent.menu', title: 'Switch AI agent or model', group: 'General',
       description: 'Opens the agent menu in the top bar to pick an agent and its model.',
-      aliases: ['model', 'agent', 'claude', 'codex', 'gemini', 'ollama'], run: () => open() });
+      aliases: ['model', 'agent', 'claude', 'codex', 'antigravity', 'agy', 'gemini', 'ollama'], run: () => open() });
   }
 })();

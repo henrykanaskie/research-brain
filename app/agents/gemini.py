@@ -1,4 +1,6 @@
-"""Google Gemini CLI (`gemini`, npm @google/gemini-cli), on the user's Google sign-in.
+"""Google Gemini CLI (`gemini`, npm @google/gemini-cli), on the user's Google sign-in. Google's newer CLI is
+Antigravity (`agy`), a different program with its own adapter (app/agents/antigravity.py); this one stays for
+people who have `gemini`.
 
 Verified against Gemini CLI 0.68.0 (2026-11-10) by running the real CLI against a local mock Gemini API
 with a planted user config (an MCP server, hooks, an extension with its own MCP server, GEMINI.md files)

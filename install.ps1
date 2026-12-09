@@ -205,9 +205,9 @@ Write-Host "  To update later: run a newer version's installer the same way. You
 # minutes after its window closes (research-brain open). Nothing runs at login.
 Native { & $Cmd.Source install-app 2>&1 | ForEach-Object { Write-Host "  $_" } }
 
-$Agents = @("claude", "codex", "gemini", "copilot", "opencode", "ollama") | Where-Object { Get-Command $_ -ErrorAction SilentlyContinue }
+$Agents = @("claude", "codex", "agy", "gemini", "copilot", "opencode", "ollama") | Where-Object { Get-Command $_ -ErrorAction SilentlyContinue }
 if (-not $Agents) {
   Write-Host "  No AI set up yet. That's fine: everything works without one except asking questions, critiques and"
-  Write-Host "  explanations. The free option is Gemini: README, 'Add an AI' (or click the AI name at the top of the app)."
+  Write-Host "  explanations. A free option is Google's Antigravity: README, 'Add an AI' (or click the AI name at the top of the app)."
 }
 Write-Host "  Start it with: research-brain        (or 'research brain' in the Start menu)"

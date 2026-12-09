@@ -378,9 +378,10 @@ An AI adds summary critiques, explanations of links, and **Ask your library**. E
 
 | Option | Cost |
 | --- | --- |
-| **Gemini CLI** (recommended) | free with a Google account, within a daily limit |
+| **Antigravity CLI** (recommended on a Mac) | free with a Google account, within a weekly limit |
 | **Ollama** or **LM Studio** | free and offline, but needs a powerful computer |
 | **GitHub Copilot CLI** | small free monthly allowance (version 1.0.109 or newer) |
+| **Gemini CLI** | only if you already have it (the `gemini` command); free with a Google account, within a limit |
 | Claude Code, Codex CLI, Cursor | your existing Claude, ChatGPT or Cursor plan |
 
 <details>
@@ -389,31 +390,66 @@ An AI adds summary critiques, explanations of links, and **Ask your library**. E
 - Without an AI you still get your library and its map, PDFs and highlights, notes, links, tags and regions,
   search, similar papers, citations and bibliographies.
 - research brain doesn't sell or include an AI: it uses one you install and sign in to yourself.
-- Gemini's free limit was about 1,000 requests a day per Google's docs at the time of writing. It's the easiest
-  free option, with good answers.
+- Antigravity CLI is Google's newer command-line AI. Per Google's plans page it is free with a personal Google
+  account, with a limit that refreshes weekly. Paid Google AI plans (Pro, Ultra) have higher limits. Limits
+  change, and `agy usage` shows how much you have left.
+- The older Gemini CLI entry still works for people who have the `gemini` command.
 - Ollama and LM Studio models take several GB each, and their answers are weaker.
 - Free plans and their limits change; check the provider's current terms.
 - To keep usage low, research brain sends only the passages a question needs (*Balanced* in **Library settings ›
   AI usage**), and never calls the AI in the background.
 </details>
 
-### Setting up Gemini (free)
+### Setting up Antigravity (free)
 
-1. Install the **LTS** version of Node.js from [nodejs.org](https://nodejs.org).
-2. In a terminal, run `npm install -g @google/gemini-cli`.
-3. Run `gemini`, choose **Sign in with Google**, then type `/quit` when it's ready.
-4. In research brain, click the AI name in the top bar and pick **Gemini CLI**.
+1. Install it. You don't need Node.js or npm. Open a terminal (see the help below), then paste one line and press
+   Enter:
+   - Mac or Linux: `curl -fsSL https://antigravity.google/cli/install.sh | bash`
+   - Windows (in PowerShell): `irm https://antigravity.google/cli/install.ps1 | iex`
+2. Check it worked: run `agy --version`. It should print a version number. If the terminal says the command is
+   not found, open a new terminal window and try again.
+3. Sign in: run `agy`. It may first ask about a colour scheme and a display mode; any choice works. When it
+   offers ways to sign in, choose **Google OAuth** (your personal Google account) and finish in the browser
+   window that opens.
+4. Leave the program by typing `/exit` (or press Ctrl+D twice).
+5. Check the sign-in: run `agy models`. If you are signed in, it prints a list of models.
+6. In research brain, open **Settings › Library settings › AI agent** and click **Check again**. "Antigravity CLI"
+   should say *installed, signed in*.
+7. Choose it with its round button (it then says *In use*), then press **Test**. It asks one small question and
+   shows the answer, or the reason it failed.
 
 <details>
 <summary>Help with these steps</summary>
 
 - **Opening a terminal:** Windows: Start menu › *Terminal* or *PowerShell*. Mac: Finder › Applications › Utilities ›
   Terminal.
-- **Mac, *permission denied*:** put `sudo ` in front of the npm line and enter your Mac password (nothing shows
-  while you type it).
-- Signing in opens a browser page; follow it.
-- The AI choice is also in **Settings › Library settings › AI agent**. A green dot means it's ready.
+- **Command not found:** if a new terminal window doesn't help, type the full path instead, for example
+  `~/.local/bin/agy --version` on a Mac. research brain also looks in that folder itself.
+- Antigravity updates itself. To update it by hand, run `agy update`.
+- research brain uses your Antigravity sign-in (on a Mac it is kept in the keychain). It does not use a Gemini
+  API key.
+- research brain never lets Antigravity use tools: it can't run commands, read or change files, or browse.
+- The AI choice is also in the top bar: click the AI name. A green dot means it's ready.
 </details>
+
+**If something goes wrong**
+
+- *Not found* or *Couldn't find `agy`*: it isn't installed, or it is somewhere unusual. Install it, then click
+  **Check again**.
+- *Installed, not signed in*, or *Antigravity CLI isn't signed in*: run `agy`, choose Google OAuth, finish in the
+  browser, type `/exit`, then click **Check again**.
+- *Couldn't reach Google to check the sign-in*: there was no internet connection just then. Try again later.
+- *Antigravity CLI usage limit reached*: your plan's limit is used up. `agy usage` shows when it resets.
+- *Antigravity CLI here is too old or too new for research brain*: run `agy update`, and update research brain.
+- *Couldn't read its sign-in from the system keychain*: run `agy` once in Terminal, and allow keychain access if the
+  Mac asks.
+
+**Windows and Linux:** Antigravity is off by default in research brain there, because the way research brain keeps
+it from using tools was only checked on a Mac (Settings says so under "Antigravity CLI"). You can turn it on by
+setting the environment variable `RB_EXPERIMENTAL_AGENTS=antigravity` before you start research brain. It then
+refuses to run while Antigravity has any MCP server or plugin set up, and tells you which, and how to remove them.
+The free choices that are checked on those systems are Gemini CLI (if you still have `gemini`), GitHub Copilot
+CLI and Ollama.
 
 ## Updating
 
@@ -471,9 +507,10 @@ own documentation says how to remove them. `uv cache clean` frees the installer'
 | The update *didn't take* | Close research brain, wait a minute, and run the installer again. |
 | The app doesn't open, or closes at once | Read the end of the log (see [Reporting a problem](#reporting-a-problem)). |
 | The first start is slow | Normal once; later starts take about a second. |
-| The AI shows a red dot | In Terminal, run the AI's name (`gemini`, `claude`…), sign in, and pick it again. |
+| Antigravity CLI is installed but research brain says not signed in | Run `agy` in Terminal, choose **Google OAuth**, finish in the browser, type `/exit`, then click **Check again** in Settings. |
+| The AI shows a red dot | In Terminal, run the AI's name (`agy`, `gemini`, `claude`…), sign in, and pick it again. |
 | *Copilot … is too old* | Run `copilot update`. |
-| Not much disk space | Run `uv cache clean`, and prefer Gemini over Ollama. |
+| Not much disk space | Run `uv cache clean`, and prefer Antigravity over Ollama. |
 | *Rate limited* or *couldn't reach* when adding papers | Add [free keys](#free-keys-for-looking-papers-up-recommended). |
 | Where is my library? | **Documents › research brain**. |
 
@@ -523,8 +560,9 @@ including how a library-format change is handled: [docs/releasing.md](docs/relea
 
 **Settings → Library settings → AI agent** (or the command palette: "Choose AI agent") lists every AI tool
 research_brain knows, whether it is installed and signed in, and how to install the ones that aren't.
-Pick one; the top bar then says "<agent> ready". Without a choice, the first one found is used, in this
-order: Claude Code, Codex CLI, Gemini CLI, GitHub Copilot CLI, OpenCode, Cursor agent, Ollama, LM Studio.
+Pick one; the top bar then says "<agent> ready". Each installed agent has a **Test** button that asks one small
+question and shows the answer, or the reason it failed. Without a choice, the first one found is used, in this
+order: Claude Code, Codex CLI, Antigravity CLI, Gemini CLI, GitHub Copilot CLI, OpenCode, Cursor agent, Ollama, LM Studio.
 
 research_brain never asks for an API key. It runs the tool you already use, signed in with your own
 account, so what it costs is whatever that tool costs you. Roughly (check each provider's current terms;
@@ -534,6 +572,7 @@ plans and free tiers change):
 | --- | --- |
 | Claude Code | your Claude plan |
 | Codex CLI | your ChatGPT plan |
+| Antigravity CLI | your Google account (free within a weekly limit, per Google's plans page; limits change) |
 | Gemini CLI | your Google account (it has had a free tier for personal accounts) |
 | GitHub Copilot CLI | your GitHub Copilot plan (GitHub has offered a limited free plan) |
 | OpenCode, Cursor agent | the account or plan you signed them in with |

@@ -1548,8 +1548,8 @@ def _agent_status() -> dict:
         detail = f"{b.name} {det.version}".strip() + (f". {det.note}" if det.note else "")
     elif none:
         detail = ("No AI is set up yet. Everything works without one except asking questions, critiques and "
-                  "explanations. research brain uses an AI you install yourself (Gemini is free; Claude Code, Codex, "
-                  "Copilot or Ollama work too): click here to choose one, or see the README, \"Add an AI\".")
+                  "explanations. research brain uses an AI you install yourself (Google's Antigravity has a free plan; Claude Code, "
+                  "Codex, Copilot or Ollama work too): click here to choose one, or see the README, \"Add an AI\".")
     return {"claude": {"available": det.available, "path": det.path or None, "detail": detail},
             "agent": {"id": b.id, "name": b.name, "kind": b.kind, "model": agents.model_for(b.id) or "", "none": none,
                       "reads_images": bool(getattr(b, "reads_images", False)),
@@ -1676,6 +1676,22 @@ def api_agents_active(body: AgentChoiceIn):
     except agents.AgentError as e:
         raise HTTPException(400 if agents.get(body.id) else 404, str(e))
     return {"active": b.id, "agent": agents.describe(b, fresh=True)}
+
+
+class AgentTestIn(BaseModel):
+    id: str = ""
+
+
+@app.post("/api/agents/test")
+def api_agents_test(body: AgentTestIn):
+    """Settings, AI agent, Test: one small question to that agent (the active one when no id), and what came back."""
+    b = agents.get(body.id[:40]) if body.id else None
+    if body.id and b is None:
+        raise HTTPException(404, "No such AI agent")
+    try:
+        return agents.try_out(b or agents.active())
+    except agents.AgentError as e:
+        return {"ok": False, "error": str(e), "seconds": 0}
 
 
 def _graph_data(name_regions: bool = False) -> dict:
