@@ -77,7 +77,9 @@ def leftovers(dirs) -> list[str]:
     for p in sorted((dirs / "tmp").iterdir()):
         if p.is_dir() and p.name.startswith("research_brain_claude_"):
             out += [f"{p.name}/{q.name}" for q in sorted(p.iterdir())]
-        else:
+        elif not (p.name.startswith("rb_pdf_") and p.suffix == ".json"):
+            # (on Windows a PDF being read in the background, by an earlier test's library, has its child's answer
+            # file here for a moment, app/pdftext.py run_limited: not an export's either)
             out.append(p.name)
     return out
 
