@@ -69,6 +69,9 @@ def _open(ctx, server, width=420):
     page.evaluate("document.querySelector('#btn-chat').click()")
     expect(page.locator("#btn-chat-scope")).to_be_visible()
     page.evaluate(f"document.querySelector('#chat').style.width = '{width}px'")
+    # the chat slides in as it opens (panelIn): measured while it still moved, on a busy machine, the bar and what it
+    # draws were read at different points of the slide (the send icon "outside the bar")
+    page.evaluate("Promise.all(document.querySelector('#chat').getAnimations().map((a) => a.finished)).then(() => 0)")
     _fitted(page)
     return page
 
@@ -208,6 +211,10 @@ def test_at_320_px_the_globe_folds_behind_plus_and_nothing_overlaps(ctx, server,
 
 
 def test_the_question_goes_with_web_search_after_the_one_time_confirmation(ctx, server, browser, library, settings):
+    # no remembered conversations (the other browser's run of this test left them with the server): one still loading
+    # as the test began came back after it had cleared the chat, went along as history, and was drawn as an answer
+    for key in ("library", f"topics-{library['topic']}", f"paper-{library['paper']}", f"paper-{library['question']}"):
+        api(server, "PUT", f"/api/chats/{key}", {"messages": []})
     page = _open(ctx, server, 560)
     page.wait_for_function("window.__rb.S.webAllowed === true")
     sent = []

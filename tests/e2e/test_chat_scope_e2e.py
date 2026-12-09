@@ -336,3 +336,29 @@ def test_the_scope_menu_opens_from_the_bar_and_stays_in_the_chat(ctx, server, li
     expect(menu).to_be_hidden()
     expect(chip).to_be_focused()
     page.close()
+
+
+def test_a_remembered_conversation_drawn_before_the_library_loads_gets_its_citations_once_it_does(ctx, server, library):
+    # the chat opening with a remembered conversation while the library is still on its way: its citations showed as
+    # notes not made yet ("click to create it"), and stayed so; they are drawn again as links once the library is in
+    api(server, "PUT", "/api/chats/library", {"title": "Whole library", "messages": [
+        {"role": "user", "content": "What sets the sheath edge?"},
+        {"role": "assistant", "content": f"The ions reach the sound speed there [[{library['paper']}]]."}]})
+    page = ctx.new_page()
+    # the library's map (/api/graph) waits until the test lets it through
+    page.add_init_script("""(() => { const f = window.fetch.bind(window); let go; const gate = new Promise((r) => { go = r; });
+      window.__rbLetGraph = go; window.__rbGraphAsked = 0;
+      window.fetch = (u, o) => (String(u).split('?')[0].endsWith('/api/graph') ? (window.__rbGraphAsked++, gate.then(() => f(u, o))) : f(u, o)); })()""")
+    try:
+        page.goto(server["base"] + "/")
+        page.wait_for_function("window.__rb && window.__rb.S && window.__rbChatScope")
+        page.evaluate("document.querySelector('#btn-chat').click()")
+        msg = page.locator("#chat .msg.assistant")
+        expect(msg.locator(".cite.unresolved")).to_have_count(1)  # drawn before the library is in
+        assert page.evaluate("window.__rbGraphAsked") and not page.evaluate("window.__rb.S.nodes.size")
+        page.evaluate("window.__rbLetGraph()")
+        expect(msg.locator(f".cite[data-open='{library['paper']}']")).to_have_count(1)
+        expect(msg.locator(".cite.unresolved")).to_have_count(0)
+    finally:
+        page.close()
+        api(server, "PUT", "/api/chats/library", {"messages": []})

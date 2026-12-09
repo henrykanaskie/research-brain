@@ -7832,6 +7832,15 @@
   // finished message is never rebuilt or typeset again. A message still being answered, a novelty check (its
   // report lives in static/novelty.js) and anything chatEpoch says changed (papers On deck) are drawn afresh.
   const chatCache = new WeakMap();
+  // an answer drawn before the library had loaded (a remembered conversation as the chat opens, a first question asked
+  // quickly) showed its citations as notes not made yet, and kept them so: drawn again once the library is in
+  // (its blocks are kept rendered by their text, mdCacheMap: those with such a citation are rendered again too)
+  window.addEventListener('rb:graph', () => {
+    const log = $('#chat-log');
+    if (!log || !log.querySelector('.cite.unresolved')) return;
+    for (const [k, v] of mdCacheMap) if (v.includes('cite unresolved')) mdCacheMap.delete(k);
+    if (!S.chatBusy) renderChat();  // (an answer being written is drawn again as it finishes)
+  });
   let chatEpoch = 0;
   function chatSig(m, i) {
     if (m.pending || m.mode === 'novelty' || m.novelty) return '';
