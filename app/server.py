@@ -735,6 +735,7 @@ class ChatIn(_HistoryIn):
     long_ok: bool = False             # past the hard limit you chose "send anyway" (app/compaction.py)
     make: str = ""                    # the format picked in the composer (static/makepicker.js; app/intent.py make_kind)
     mode: str = ""                    # the mode bar (quick, research, novelty, deep): how much a make reads (app/intent.py make_level)
+    mimic: str = ""                   # an old slide deck to mimic (its template id; app/slides_mimic.py)
     views: list[dict] = []            # pages or figures the AI asked to see ([{paper, kind, n}], app/pdfvision.py)
     reads: list[dict] = []            # text the AI asked to read ([{paper, page, to, part}], app/libctx.py)
     searches: list[str] = []          # the AI asked to search more of the library ([[search: ...]], app/libctx.py)
@@ -3592,7 +3593,7 @@ def _extras(body) -> str:
     return CHAT_EXTRAS + remember + formats.prompt(tier)
 
 
-def _routed(question: str, context: str, extra: dict, make: str = "") -> str:
+def _routed(question: str, context: str, extra: dict, make: str = "", mimic: str = "") -> str:
     """The question's context with this turn's format hint after the question (app/intent.py): when the user
     clearly asks for a chart, a diagram, a page, slides or code, the model is told which block, with a template for
     small local models. It goes with the question (the last part of the context), so a live session sends it with
@@ -3600,6 +3601,12 @@ def _routed(question: str, context: str, extra: dict, make: str = "") -> str:
     from . import formats, intent, private_notice
     extra["_question"] = question  # _chat_out: slides learn their length and purpose from it
     context = private_notice.apply(context, question, extra, index, embedder, _ai_agent())  # matching private notes were withheld
+    mimic_note = ""
+    try:  # an old deck to mimic (given in the composer, or named in the question) counts as picking Slides
+        from . import slides_mimic
+        make, mimic_note = slides_mimic.route(question, make, mimic, extra, formats.tier_for(_ai_agent()))
+    except Exception as e:
+        print(f"[research_brain] mimic a deck: {e!r}")
     chosen = intent.forced(question, make)  # picked in the composer (static/makepicker.js): it wins over the guess
     if not chosen and intent.slides_asked(question):  # "make this chart into a slide": as good as picking Slides
         chosen = intent.forced(question, "slides")
@@ -3622,7 +3629,7 @@ def _routed(question: str, context: str, extra: dict, make: str = "") -> str:
             return context + note
         extra["intent"] = found["kind"]
         reuse = intent.SLIDES_REUSE if found["kind"] == "slides" and intent.REFERS_BACK.search(question) else ""
-        return context + intent.hint(question, formats.tier_for(_ai_agent()), found) + reuse + note
+        return context + intent.hint(question, formats.tier_for(_ai_agent()), found) + reuse + (mimic_note if found["kind"] == "slides" else "") + note
     except Exception as e:  # a hint is never worth a failed answer
         print(f"[research_brain] intent hint: {e!r}")
         return context
@@ -4091,10 +4098,12 @@ def _chat_out(text: str, extra: dict) -> dict:
     clean = formats.promote_blocks(clean, extra.get("intent"))  # a ```json chart spec is drawn as the chart it is
     clean = _limit_diagrams(clean, extra)
     question = extra.pop("_question", "")
+    mimicked = extra.pop("_mimic", "")
     if question:
         try:  # "Give me 8 slides for a journal club": the deck keeps that, whichever model wrote it
-            from . import slides as slides_mod
+            from . import slides as slides_mod, slides_mimic
             clean = slides_mod.annotate_answer(clean, question)
+            clean = slides_mimic.annotate(clean, mimicked)  # the deck is drawn in the old deck's look
         except Exception as e:
             print(f"[research_brain] slides from the question: {e!r}")
     fitted = agents.take_notice()  # a small local model's window: what was left out of the prompt to fit it
@@ -4110,7 +4119,7 @@ def api_chat(body: ChatIn):
     instruction, context, extra = _chat_prompt(body)
     instruction += _show_instruction()
     extra["_thread"] = _memory_conversation(body.thread or "library", body.history)
-    context = _routed(body.question, context, extra, body.make)
+    context = _routed(body.question, context, extra, body.make, body.mimic)
     mine = len(images)
     vis = _vision(body, extra, first=mine + 1)
     context += vis["note"]
@@ -5614,6 +5623,7 @@ class GeneralIn(_HistoryIn):
     images: list[dict] = []  # pasted or attached images (see _chat_images)
     make: str = ""           # the format picked in the composer (static/makepicker.js; app/intent.py make_kind)
     mode: str = ""           # the mode bar: how much a make reads (app/intent.py make_level)
+    mimic: str = ""          # an old slide deck to mimic (its template id; app/slides_mimic.py)
     views: list[dict] = []   # pages or figures the AI asked to see ([{paper, kind, n}], app/pdfvision.py)
     reads: list[dict] = []   # text the AI asked to read ([{paper, page, to, part}], app/libctx.py)
     searches: list[str] = []        # the AI asked to search more of the library ([[search: ...]], app/libctx.py)
@@ -5741,7 +5751,7 @@ def api_general_stream(body: GeneralIn, request: Request):
         extra["_web_ok"] = True
     note += _more_note(body, web=web_ok)
     note += _extras(body)
-    context = _routed(q, _memory_block() + context, extra, body.make)
+    context = _routed(q, _memory_block() + context, extra, body.make, body.mimic)
     extra["_thread"] = _memory_conversation("general", body.history)
     conv = _conv_status("general", body.history, note + context, q)
     if conv["over_hard"] and body.history and not body.long_ok:  # app/compaction.py: never silently past what the AI holds
@@ -5953,7 +5963,7 @@ def api_chat_stream(body: ChatIn, request: Request):
         extra["_read_round"] = True  # it has researched: no second look after it (a deep research offer stays)
     instruction += _show_instruction()
     extra["_thread"] = _memory_conversation(body.thread or "library", body.history)
-    context = _routed(body.question, context, extra, body.make)
+    context = _routed(body.question, context, extra, body.make, body.mimic)
     if no_web:  # no web search of its own: research brain searches published papers instead (app/litsearch.py)
         from . import litsearch
         no_web, context = litsearch.apply(body.question, body.history, _ai_agent(), context, extra, no_web)

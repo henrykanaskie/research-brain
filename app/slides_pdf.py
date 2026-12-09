@@ -1250,8 +1250,13 @@ class Drawer:
             asc, desc = _vmetrics(font)
             rh = heights[r_i]
             tx = x
+            row_fill, row_color, row_font = fill, color, font
             for c_i in range(n):
                 cw = widths[c_i] * w
+                own = (p.get("cells") or {}).get(f"{r_i}_{c_i}") or {}  # a priority cell: its level's colour
+                fill = _rgb(own.get("fill")) or row_fill
+                color = _rgb(own.get("color")) or row_color
+                font = self.fonts.face(p.get("font") or _family(p.get("css") or ""), True, False) if own else row_font
                 if fill:
                     c.setFillColorRGB(*fill)
                     c.rect(tx, self.Y(ty + rh), cw + 0.05, rh, stroke=0, fill=1)

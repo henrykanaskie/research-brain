@@ -877,6 +877,8 @@
             td.style.background = i === 0 ? p.head_fill : strong ? (p.emph_fill || p.stripe) : (i % 2 === 0 ? p.stripe : (p.base || '#FFFFFF'));
             td.style.color = i === 0 ? p.head_color : p.ink;
             td.style.fontWeight = i === 0 || strong ? '700' : '400';
+            const own = (p.cells || {})[`${i}_${ci}`];  // a priority cell (app/slides_gantt.py): its level's colour
+            if (own) { td.style.background = own.fill; td.style.color = own.color; td.style.fontWeight = '700'; }
             td.style.borderBottom = `${0.75 * PT}cqw solid ${p.rule}`;
             tr.append(td);
           });

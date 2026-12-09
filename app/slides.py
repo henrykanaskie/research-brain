@@ -549,6 +549,9 @@ def normalize(src) -> tuple[dict, list[str]]:
     t = data.get("template")
     if isinstance(t, str) and re.fullmatch(r"@?[A-Za-z0-9_-]{1,64}(\+you)?", t):  # "@lab": a built-in theme; "+you": in your style
         outline["template"] = t
+    mi = data.get("mimic")
+    if isinstance(mi, str) and re.fullmatch(r"[A-Za-z0-9_-]{1,64}", mi):  # the old deck these slides mimic (app/slides_mimic.py)
+        outline["mimic"] = mi
     try:  # how many slides the question asked for (the page reads it from the question), and whether the AI was
         # already asked once for the missing ones (app/slides_design.py _fill_to, static/slides.js expandOnce)
         n = int(data.get("asked") or 0)
@@ -593,7 +596,10 @@ def _events(raw) -> list[dict]:
     out = []
     for e in raw if isinstance(raw, (list, tuple)) else []:
         if isinstance(e, dict):
-            date = _text(e.get("date") or e.get("when") or e.get("time") or e.get("day") or e.get("year"), 40, math="plain")
+            date = _text(e.get("date") or e.get("start") or e.get("from") or e.get("when") or e.get("time") or e.get("day") or e.get("year"), 40, math="plain")
+            # a bar of a gantt chart: when it ends, and the line it is on (app/slides_gantt.py)
+            end = _text(e.get("end") or e.get("until") or e.get("to") or e.get("finish"), 40, math="plain")
+            row = _text(e.get("row") or e.get("lane") or e.get("track") or e.get("group"), 60)
             title = _text(e.get("title") or e.get("event") or e.get("name") or e.get("label") or e.get("what"), 80)
             text = _text(e.get("text") or e.get("detail") or e.get("description") or e.get("note"), 160)
         elif isinstance(e, str) and _text(e):
@@ -603,10 +609,11 @@ def _events(raw) -> list[dict]:
                 m = re.match(r"^(.{2,28}?)\s*(?::|\s[-\u2013\u2014]\s)\s*(.+)$", line)
                 parts = [m.group(1), m.group(2)] if m else ["", line]
             date, title, text = _clip(parts[0], 40), _clip(parts[1] if len(parts) > 1 else "", 80), _clip(" ".join(parts[2:]), 160)
+            end = row = ""
         else:
             continue
         if date or title:
-            out.append({"date": date, "title": title, "text": text})
+            out.append({"date": date, "title": title, "text": text, **({"end": end} if end else {}), **({"row": row} if row else {})})
         if len(out) >= MAX_EVENTS:
             break
     return out
@@ -862,7 +869,9 @@ def _check_unpacked(raw: bytes) -> None:
         raise OutlineError("that template unpacks to too much data (it may be damaged or built to crash the app)")
 
 
-def add_template(name: str, raw: bytes) -> dict:
+def add_template(name: str, raw: bytes, mimic: bool = False) -> dict:
+    """mimic: an old deck given to be mimicked (app/slides_mimic.py). It joins your templates and is never made the
+    default for new decks."""
     if len(raw) > MAX_TEMPLATE:
         raise OutlineError("that template is too large (60 MB at most)")
     if not raw.startswith(b"PK"):
@@ -878,9 +887,12 @@ def add_template(name: str, raw: bytes) -> dict:
     names = _names(strict=True)
     names[tid] = Path(name).stem[:80] or tid
     _save_names(names)
-    if not default_id():
+    if not default_id() and not mimic:
         paths.save_settings({"slides_template": tid})
     out = {"id": tid, "name": names[tid], "size": len(raw), "layouts": [l.name for l in prs.slide_layouts]}
+    if mimic:
+        from . import slides_mimic as Mi
+        out["mimic"] = Mi.summary(tid)
     try:  # its fonts: one missing here is shown in a stand-in, and the page says so
         from . import slides_ooxml as X
         deck = X.Deck(prs)
@@ -915,6 +927,8 @@ def remove_template(tid: str) -> None:
     names = _names(strict=True)
     names.pop(tid, None)
     _save_names(names)
+    from . import slides_mimic as Mi
+    Mi.forget(tid)
     if paths.load_settings().get("slides_template") == tid:
         paths.save_settings({"slides_template": ""})
 
@@ -1933,16 +1947,17 @@ def _draw(slide, prims: list[dict], sw: int, sh: int, figs: dict) -> list:
                     cell.vertical_anchor = MSO_ANCHOR.MIDDLE
                     cell.fill.solid()
                     strong = bool(emph) and r_i == emph
-                    cell.fill.fore_color.rgb = _rgb(pr["head_fill"] if r_i == 0 else pr.get("emph_fill") or pr["stripe"] if strong
-                                                    else (pr["stripe"] if r_i % 2 == 0 else pr.get("base") or "#FFFFFF"))
+                    own = (pr.get("cells") or {}).get(f"{r_i}_{c_i}") or {}  # a priority cell: its level's colour
+                    cell.fill.fore_color.rgb = _rgb(own.get("fill") or (pr["head_fill"] if r_i == 0 else pr.get("emph_fill") or pr["stripe"] if strong
+                                                    else (pr["stripe"] if r_i % 2 == 0 else pr.get("base") or "#FFFFFF")))
                     _cell_rules(cell, pr.get("rule"))
                     for p in cell.text_frame.paragraphs:
                         if c_i < len(aligns) and aligns[c_i] == "r":
                             p.alignment = PP_ALIGN.RIGHT
                         for run in p.runs:
                             run.font.size = Pz(pr["size"])
-                            run.font.bold = r_i == 0 or strong
-                            run.font.color.rgb = _rgb(pr["head_color"] if r_i == 0 else pr["ink"])
+                            run.font.bold = r_i == 0 or strong or bool(own)
+                            run.font.color.rgb = _rgb(own.get("color") or (pr["head_color"] if r_i == 0 else pr["ink"]))
             _math_shape(gf._element, tmaths, table=True)
     return made
 
@@ -2612,6 +2627,10 @@ def template_deck(outline: dict, which: str, figs: dict, label, typ: dict | None
     outline = _math_flat(outline)
     prs, _used = _load(which)
     hints = sample_hints(prs)
+    # a deck that mimics this old deck (app/slides_mimic.py): its pasted logo, moved boxes, table style, picture place
+    from . import slides_mimic as Mi
+    mim = Mi.for_outline(outline) if outline.get("mimic") == which else None
+    pasted = Mi.stamps(prs, mim)
     _clear_slides(prs)
     master = hints.get("master") or prs.slide_master
     layouts = choose_layouts(prs, master, hints)
@@ -2658,6 +2677,7 @@ def template_deck(outline: dict, which: str, figs: dict, label, typ: dict | None
             elif t in K["picture"]:
                 pic_ph = ph
         bodies.sort(key=lambda p: ((p.left or 0), (p.top or 0)))
+        Mi.place(mim, layout, title_ph, bodies)
         used = set()
         fitted = []  # (placeholder, items): shrunk to fit at the template's sizes, unless your type sized it
 
@@ -2690,6 +2710,7 @@ def template_deck(outline: dict, which: str, figs: dict, label, typ: dict | None
         if app_draws:
             top = title_bottom / sh + 0.03
             prims = D.render(s, "", {"theme": tdesign, "content_top": top, "has_figure": has_fig, "type": typ})
+            Mi.restyle(prims, mim)
             _draw(slide, prims, sw, sh, figs)
         elif kind in ("title", "section", "closing"):
             if s.get("subtitle"):
@@ -2729,7 +2750,7 @@ def template_deck(outline: dict, which: str, figs: dict, label, typ: dict | None
         elif kind == "figure":
             n_fig = s.get("figure")
             blob = _decode_figure(figs.get(str(n_fig or ""), "")) if n_fig else None
-            area = content
+            area = (Mi.picture_area(mim, sw, sh, bool(s.get("caption"))) if pic_ph is None and not s.get("bullets") else None) or content
             if s.get("bullets"):  # a few points beside the figure
                 side = int(content[2] * 0.36)
                 tf = body_or_box(0, (content[0] + content[2] - side, content[1], side, content[3]))
@@ -2867,6 +2888,7 @@ def template_deck(outline: dict, which: str, figs: dict, label, typ: dict | None
         for ph, items in fitted:  # what your type didn't size is shrunk to fit, from the template's own sizes
             if ph.has_text_frame and not _typed(ph.text_frame):
                 _fit_template_text(prs, slide, ph, items, deck)
+        Mi.stamp(slide, pasted, kind)
         _notes(slide, s, label)
     _reset_doc_props(prs, outline.get("title") or "")
     return prs, planned
@@ -2991,7 +3013,9 @@ def api_templates():
 
 
 @router.post("/api/slides/templates")
-async def api_add_template(file: UploadFile = File(...)):
+async def api_add_template(file: UploadFile = File(...), mimic: int = 0):
+    """mimic=1: an old deck to mimic (given in the chat or in a deck's Look): kept with your templates, not made
+    the default."""
     raw = await file.read(MAX_TEMPLATE + 1)
     name = file.filename or "template.pptx"
     low = name.lower()
@@ -3004,10 +3028,34 @@ async def api_add_template(file: UploadFile = File(...)):
     if not low.endswith(TEMPLATE_EXTS):
         raise HTTPException(400, "Choose a PowerPoint file (.pptx) or template (.potx).")
     try:
-        t = add_template(name, raw)
+        t = add_template(name, raw, mimic=bool(mimic))
     except OutlineError as e:
         raise HTTPException(400, str(e))
     return t
+
+
+class ShareIn(BaseModel):
+    on: bool = False
+
+
+@router.get("/api/slides/templates/{tid}/profile")
+def api_profile(tid: str):
+    """What the app read from an old deck to mimic it (app/slides_mimic.py): counts and kinds, no text of it."""
+    from . import slides_mimic as Mi
+    got = Mi.summary(tid) if _path(tid) else None
+    if got is None:
+        raise HTTPException(404, "That deck isn't here any more")
+    return {**got, "name": _names().get(tid) or tid}
+
+
+@router.put("/api/slides/templates/{tid}/share")
+def api_share(tid: str, body: ShareIn):
+    """Your choice for one old deck: also share its slide titles and table headings with the AI (off by default)."""
+    from . import slides_mimic as Mi
+    try:
+        return {"id": tid, "share": Mi.set_share(tid, body.on)}
+    except KeyError:
+        raise HTTPException(404, "That deck isn't here any more")
 
 
 @router.get("/api/slides/asset/{key}")

@@ -335,6 +335,9 @@ def plan(outline: dict, cite_label=None, auto_structure: bool = True) -> list[di
     sk = Sk.get(Sk.named(outline.get("skeleton")))
     if not auto_structure or not out:
         return L.finish(Sk.enforce(out, back, divider, outline))
+    # a deck that mimics an old one (app/slides_mimic.py): an outline or a closing slide only when the old deck has one
+    from . import slides_mimic as Mi
+    old = Mi.structure(outline)
     # a deck needs a beginning and an end; weaker models often leave them out
     if out[0]["layout"] != "title" and outline.get("title"):
         out.insert(0, {"layout": "title", "title": outline["title"], "subtitle": "", "src": None, "auto": "title",
@@ -342,9 +345,10 @@ def plan(outline: dict, cite_label=None, auto_structure: bool = True) -> list[di
     has = {p["layout"] for p in out}
     sections = [p for p in out if p["layout"] == "section"]
     content = [p for p in out if p["layout"] not in ("title", "section", "closing", "agenda", "references")]
-    if "agenda" not in has and len(sections) >= 2 and len(content) >= 5 and not (sk and sk.get("no_agenda")):
+    want_agenda = (len(sections) >= 2 and len(content) >= 5) if old is None else (old["outline"] and len(content) >= 3)
+    if "agenda" not in has and want_agenda and not (sk and sk.get("no_agenda")):
         at = 1 if out[0]["layout"] == "title" else 0
-        out.insert(at, {"layout": "agenda", "title": "Outline", "bullets": [p.get("title", "") for p in sections],
+        out.insert(at, {"layout": "agenda", "title": "Outline", "bullets": [p.get("title", "") for p in (sections if len(sections) >= 2 else content[:7])],
                         "src": None, "auto": "agenda", "notes": ""})
     cites: list[str] = []
     # a paper whose figure a slide shows is in the references with its full reference (app/slides_paperfig.py)
@@ -363,7 +367,7 @@ def plan(outline: dict, cite_label=None, auto_structure: bool = True) -> list[di
             have_refs = " ".join(str(b) for b in p.get("bullets") or [])
             p["bullets"] = list(p.get("bullets") or []) + [r for r in full.values() if r not in have_refs]
     end_at = len(out)
-    if out[-1]["layout"] != "closing" and len(out) >= 4:
+    if out[-1]["layout"] != "closing" and (len(out) >= 4 if old is None else old["closing"]):
         out.append({"layout": "closing", "title": "Questions?", "subtitle": outline.get("title", ""), "src": None,
                     "auto": "closing", "notes": ""})
     else:
@@ -371,10 +375,13 @@ def plan(outline: dict, cite_label=None, auto_structure: bool = True) -> list[di
     if "references" not in has and (len(cites) >= 2 or (full and cites)):
         out[end_at:end_at] = L.split_refs({"layout": "references", "title": "References", "bullets": cites, "src": None,
                                            "auto": "references", "notes": ""})
-    _fill_to(out, outline, agenda=not (sk and sk.get("no_agenda")))
+    _fill_to(out, outline, agenda=not (sk and sk.get("no_agenda")) and (old is None or old["outline"]))
     out = Sk.enforce(out, back, divider, outline)
     Sk.review(out, outline)
-    return L.finish(out)
+    out = L.finish(out)
+    if old is not None:
+        Mi.lint(out, outline)  # a slide much fuller than the old deck's usual one is flagged
+    return out
 
 
 def _fill_to(out: list[dict], outline: dict, agenda: bool = True) -> None:
@@ -1725,7 +1732,9 @@ def _table(prims, s, t, ctx):
     h = min(room, lay["total"] / H)
     top = _middle(y, G.BOTTOM, h + cap_h)  # the table and its caption in the middle of the space under the title
     head_fill = t.get("dark", t["accent"]) if t["header"] == "band" else t["accent"]
-    prims.append({"type": "table", "x": x, "y": top, "w": w, "h": h, "columns": cols, "rows": rows,
+    from . import slides_gantt as Gn
+    marked = Gn.priority_cells(cols, rows, s.get("priority"))  # a column of High, Medium, Low: each cell in its level's colour
+    prims.append({"type": "table", **({"cells": marked} if marked else {}), "x": x, "y": top, "w": w, "h": h, "columns": cols, "rows": rows,
                   "size": lay["size"], "font": t["body"][0], "css": t["body"][1], "head_fill": head_fill,
                   "head_color": t.get("on_accent", "#FFFFFF") if t.get("card") == "board" else "#FFFFFF", "stripe": t["surface"],
                   "ink": t["ink"], "rule": t["rule"], "base": t["bg"],
@@ -2175,6 +2184,9 @@ def _timeline(prims, s, t, ctx):
     _content_bg(prims, t)
     y = _header(prims, s, t)
     events = [e for e in (s.get("events") or []) if isinstance(e, dict)][:MAX_EVENTS]
+    from . import slides_gantt as Gn
+    if Gn.is_gantt(events):  # events that last (a start and an end): a gantt chart, bars under the same ruler
+        return Gn.draw(prims, s, t, ctx, events, y)
     x, w = G.span(1, 12)
     cap = s.get("caption") or ""
     cp = [_para(cap, G.LABEL, t, color=t["muted"], italic=True)] if cap else []
