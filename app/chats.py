@@ -155,6 +155,10 @@ def _clean(m: dict) -> dict | None:
         check = clean_check(m["citecheck"])
         if check:
             out["citecheck"] = check
+    wh = m.get("withheld")  # private notes that matched and were not sent (app/private_notice.py): shown, never sent
+    if isinstance(wh, dict) and m["role"] == "assistant" and isinstance(wh.get("n"), int) and 0 <= wh["n"] <= 100000:
+        out["withheld"] = {"n": wh["n"], "ids": [str(i)[:200] for i in (wh.get("ids") or [])[:5] if isinstance(i, str)]
+                           if isinstance(wh.get("ids"), list) else []}
     if m.get("cut") is True:  # voice mode: you talked over it, so the answer stops there
         out["cut"] = True
     if m.get("stopped") is True and m["role"] == "assistant":  # you pressed Stop: what was written so far

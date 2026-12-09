@@ -7699,7 +7699,7 @@
     const keep = thread.filter((m, i, a) => !m.pending && !m.error && !m.failed && !(a[i + 1] && a[i + 1].error)).slice(-PAPER_THREAD_MAX)
       .map((m) => ({ role: m.role, content: m.content, ...(m.sel ? { sel: m.sel } : {}), ...(m.sources ? { sources: m.sources } : {}), ...(m.views ? { views: m.views } : {}),
         ...(m.regionEdit ? { regionEdit: m.regionEdit } : {}), ...(m.citecheck ? { citecheck: m.citecheck } : {}),
-        ...(m.cut ? { cut: true } : {}), ...(m.stopped ? { stopped: true } : {}), ...((m.notes || []).length ? { notes: m.notes } : {}),
+        ...(m.cut ? { cut: true } : {}), ...(m.stopped ? { stopped: true } : {}), ...((m.notes || []).length ? { notes: m.notes } : {}), ...(m.withheld ? { withheld: m.withheld } : {}),
         ...((m.images || []).length || m.imagesDropped ? { imagesDropped: (m.images || []).length || m.imagesDropped } : {}) }));  // images: only how many
     try { keep.length ? localStorage.setItem(`rb.paperChat.${id}`, JSON.stringify(keep)) : localStorage.removeItem(`rb.paperChat.${id}`); } catch { /* storage unavailable */ }
   }
@@ -7727,7 +7727,7 @@
       ...(m.regionEdit ? { regionEdit: m.regionEdit } : {}),  // Apply or Dismiss on its region changes (static/regionedit.js)
       ...(m.deep ? { deep: m.deep } : {}),  // a deep research run it suggests (deepOffer)
       ...(m.citecheck ? { citecheck: m.citecheck } : {}),  // citations that could not be confirmed (static/citecheck.js)
-      ...(m.cut ? { cut: true } : {}), ...(m.stopped ? { stopped: true } : {}), ...((m.notes || []).length ? { notes: m.notes } : {}),
+      ...(m.cut ? { cut: true } : {}), ...(m.stopped ? { stopped: true } : {}), ...((m.notes || []).length ? { notes: m.notes } : {}), ...(m.withheld ? { withheld: m.withheld } : {}),
       ...((m.images || []).length || m.imagesDropped ? { imagesDropped: (m.images || []).length || m.imagesDropped } : {}) }));
   // images aren't kept with a saved conversation (only how many there were): "[2 images attached]"
   function imagesNote(n) { return `${n} image${n === 1 ? '' : 's'} attached`; }
@@ -8094,7 +8094,7 @@
           askNotes(m),
           h('div', { class: 'msg-body md', html: renderAnswerMD(noRegionBlock(noMemoryTag(noAskMarkers(m.content)))) }),
           m.stopped ? h('div', { class: 'msg-stopped', text: 'Stopped' }) : null,
-          window.__rbRegionEdit ? window.__rbRegionEdit.card(m) : null, src, window.__rbVision ? window.__rbVision.footer(m) : null, chatPassages(m), chatPapers(m), deepOffer(m),
+          window.__rbRegionEdit ? window.__rbRegionEdit.card(m) : null, src, window.__rbPrivacy && window.__rbPrivacy.withheldLine ? window.__rbPrivacy.withheldLine(m) : null, window.__rbVision ? window.__rbVision.footer(m) : null, chatPassages(m), chatPapers(m), deepOffer(m),
           (m.remembered || []).length ? h('div', { class: 'msg-remembered', title: 'Saved to Memory › About you, which every chat uses. Edit or delete it there.' },
             h('span', { class: 'lbl', text: 'Remembered' }), ' ', m.remembered.join(' '), ' ',
             h('button', { class: 'btn btn-text btn-sm', type: 'button', text: 'Memory', onclick: () => { const mm = window.__rbMemory; if (mm && mm.open) mm.open(); } })) : null)));
@@ -8445,6 +8445,7 @@
         ...(r.papers && (r.papers.items || []).length ? { papers: r.papers.items } : {}),
         ...(r.intent ? { intent: r.intent } : {}), ...((r.views || []).length ? { views: r.views } : {}),
         ...(r.more && r.more.deep ? { deep: r.more.deep } : {}),
+        ...(!keep && r.withheld ? { withheld: r.withheld } : {}),  // private notes that matched and were not sent (static/privacy.js)
         ...(!keep && r.citecheck ? { citecheck: r.citecheck } : {}) });  // (static/citecheck.js) what was asked for (app/intent.py): static/harness.js offers it if missing
       if (!r.cut) {
         // the AI asked to see a page or figure it wasn't shown: asked again once, with it (app/pdfvision.py)

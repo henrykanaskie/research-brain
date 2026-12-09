@@ -3380,8 +3380,9 @@ def _routed(question: str, context: str, extra: dict, make: str = "") -> str:
     clearly asks for a chart, a diagram, a page, slides or code, the model is told which block, with a template for
     small local models. It goes with the question (the last part of the context), so a live session sends it with
     the question and the cached beginning of the conversation stays the same. extra["intent"] tells _chat_out."""
-    from . import formats, intent
+    from . import formats, intent, private_notice
     extra["_question"] = question  # _chat_out: slides learn their length and purpose from it
+    context = private_notice.apply(context, question, extra, index, embedder, _ai_agent())  # matching private notes were withheld
     chosen = intent.forced(question, make)  # picked in the composer (static/makepicker.js): it wins over the guess
     if not chosen and intent.slides_asked(question):  # "make this chart into a slide": as good as picking Slides
         chosen = intent.forced(question, "slides")

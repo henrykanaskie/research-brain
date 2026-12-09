@@ -26,6 +26,7 @@
   .pv-log .pv-liblist ul { margin: 4px 0 0; padding-left: 16px; max-height: 220px; overflow: auto; }
   .pv-log-wrap { max-height: 240px; overflow: auto; }
   .pv-kinds { display: flex; flex-wrap: wrap; gap: 4px 14px; }
+  .msg-withheld .btn { text-decoration: underline; text-decoration-color: var(--rule); }
   `;
   const style = document.createElement('style');
   style.textContent = CSS;
@@ -179,5 +180,23 @@
     return sec;
   }
 
-  window.__rbPrivacy = { settingsSection, renderLock };
+  /** Under an answer written without private notes that matched the question (app/private_notice.py; the
+   *  message's `withheld`: {n, ids}): how many, which (they open the note), and how to share one. The titles come
+   *  from this page's own library; they are never sent anywhere. */
+  function withheldLine(m) {
+    const w = m && m.withheld;
+    if (!w || typeof w !== 'object') return null;
+    const R = rb(), who = window.RB && window.RB.aiName ? window.RB.aiName() : 'the AI';
+    const n = Number(w.n) || 0;
+    const ids = (Array.isArray(w.ids) ? w.ids : []).filter((id) => R && R.S && R.S.nodes && R.S.nodes.get(id));
+    const said = n === 0 ? `Your notes are private, so none were sent to ${who}.`
+      : n === 1 ? `1 private note that matches this question was not sent to ${who}.`
+        : `${n} private notes that match this question were not sent to ${who}.`;
+    return el('div', { class: 'msg-remembered msg-withheld' }, el('span', { class: 'lbl', text: 'Not shared' }), ' ', said, ' ',
+      ...ids.map((id) => el('button', { class: 'btn btn-text btn-sm', type: 'button', title: 'Open this note',
+        text: String((R.S.nodes.get(id) || {}).title || 'A note').slice(0, 60), onclick: () => R.openNote(id, { center: true }) })),
+      ' To share one, open it and click the lock in its header.');
+  }
+
+  window.__rbPrivacy = { settingsSection, renderLock, withheldLine };
 })();
