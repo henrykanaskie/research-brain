@@ -30,6 +30,7 @@
     const S = app.S;
     const cur = S && S.cur;
     if (!cur || !ids.has(cur.id)) return;
+    if (S.opening && S.opening !== cur.id) return;  // you are already on your way to another note
     if (hasUnsaved(S)) {
       // keep the user's typing; try again shortly in case the save is about to land
       ids.forEach((i) => pending.add(i));

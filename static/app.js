@@ -5432,7 +5432,13 @@
     if (reopenTab) { reopenTab.remove(); reopenTab = null; }
   }
 
-  async function openNote(id, { center = false, focusTitle = false } = {}) {
+  // the note being opened (its own fetch can take a moment): a live reload of the note still shown (static/live.js)
+  // then doesn't take over (it reopened a paper just joined into another one, and showed "No note with id")
+  async function openNote(id, opts) {
+    S.opening = id;
+    try { return await openNoteNow(id, opts); } finally { if (S.opening === id) S.opening = null; }
+  }
+  async function openNoteNow(id, { center = false, focusTitle = false } = {}) {
     if (!id) return;
     if (S.onOpenNote) { try { S.onOpenNote(id); } catch (e) { console.warn(e); } } // static/shortcuts.js: back/forward history
     const seq = ++openSeq;

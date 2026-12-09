@@ -76,6 +76,29 @@ def test_this_is_the_pdf_of(ctx, server):
     assert not page.errors, page.errors
 
 
+def test_the_joined_paper_opens_even_when_the_removed_copy_is_reported_changed_first(ctx, server):
+    # the copy's removal comes back as a live update ("notes changed") while the joined paper is still being fetched:
+    # the update reopened the copy, which was gone ("No note with id ..."), in place of the joined paper
+    a, b, hl = _two_papers(server)
+    ctx.add_init_script("""(() => { const f = window.fetch.bind(window); let go; const gate = new Promise((r) => { go = r; });
+      window.__rbLetA = go;
+      window.fetch = (u, o) => (window.__rbHoldA && String(u).split('?')[0] === window.__rbHoldA ? gate.then(() => f(u, o)) : f(u, o)); })()""")
+    page = open_app(ctx, server)
+    page.evaluate("(id) => window.__rb.openNote(id)", b["id"])
+    page.locator("#panel [data-act='pdf-of']").click()
+    page.locator("#pdf-merge-picker li[data-id='%s']" % a["id"]).click()
+    expect(page.locator("#modal-text")).to_contain_text("Kajita 2025 gets this PDF")
+    page.evaluate("(id) => { window.__rbHoldA = '/api/notes/' + encodeURIComponent(id); }", a["id"])
+    page.locator("#modal-ok").click()
+    page.wait_for_function("(b) => !window.__rb.S.nodes.has(b)", arg=b["id"])  # the copy is gone (the update is in)
+    page.wait_for_timeout(1000)  # and the live reload has had its moment (it waits 150 ms)
+    page.evaluate("window.__rbLetA()")
+    page.wait_for_function("(id) => window.__rb.S.cur && window.__rb.S.cur.id === id && window.__rb.S.cur.has_pdf",
+                           arg=a["id"], timeout=TIMEOUT)
+    expect(page.locator("#panel-body")).not_to_contain_text("No note with id")
+    assert not page.errors, page.errors
+
+
 def test_use_a_pdf_already_in_your_library(ctx, server):
     a, b, hl = _two_papers(server)
     page = open_app(ctx, server)
