@@ -181,6 +181,23 @@ class Links:
             if x:
                 self.save(d)
 
+    def relink(self, nid: str, fid: str, rel: str, size: int = 0) -> bool:
+        """Take back unlink(ignore=True) (a deleted paper brought back, app/server.py api_restore_note): the file is
+        that paper's PDF again and is no longer left out. Only a place this library was leaving out, in a folder it
+        still follows, that no paper has."""
+        with self.lock:
+            d = self.data()
+            left_out = d["ignored"].get(fid) or []
+            if not self.folder(fid) or not _inside(rel) or rel not in left_out or nid in d["files"] \
+                    or (fid, rel) in self.by_place():
+                return False
+            left_out.remove(rel)
+            if not left_out:
+                d["ignored"].pop(fid, None)
+            d["files"][nid] = {"f": fid, "rel": rel, "size": int(size or 0)}
+            self.save(d)
+            return True
+
     def ignored(self, fid: str) -> set[str]:
         return set(self.data()["ignored"].get(fid, []))
 

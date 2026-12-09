@@ -85,7 +85,7 @@
   };
 
   if (RB.commands) {
-    const what = 'a dot or a region you dragged, Clean up, Let every dot move freely, a paper moved to another region, a link made or removed, a note you just made';
+    const what = 'a dot or a region you dragged, Clean up, Let every dot move freely, a paper moved to another region, a link made or removed, a new note, a deleted note, paper or fragment';
     RB.commands.register({ id: 'general.undo', title: 'Undo', group: 'General', keys: 'Mod+Z', noRecent: true,
       aliases: ['undo', 'take back', 'revert', 'go back', 'oops'],
       description: `Takes back your last action: ${what}. Your last 50 actions in this window; in a text field it undoes typing instead.`,

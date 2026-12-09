@@ -90,7 +90,7 @@ def test_search_ranking_shape_and_deletes(small):
     n = server.store.create({"type": "note", "title": "Perihelion precession notes", "body": "mercury orbit"})
     f = server.store.create({"type": "fragment", "parent": n["id"], "quote": "precession of the perihelion"})
     assert client.get("/api/search", params={"q": "perihelion", "fragments": 1}).json()
-    assert client.delete(f"/api/notes/{n['id']}").json() == {"ok": True}
+    assert client.delete(f"/api/notes/{n['id']}").json()["ok"] is True  # and a restore token (tests/test_note_restore.py)
     assert client.get("/api/search", params={"q": "perihelion", "fragments": 1}).json() == []
     with sqlite3.connect(server.store.index_dir / "meta.sqlite") as c:
         assert c.execute("SELECT count(*) FROM notes_fts WHERE notes_fts MATCH 'perihelion'").fetchone()[0] == 0

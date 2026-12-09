@@ -625,6 +625,22 @@ class CardStore:
                 self.rev += 1
                 self._ids = None
 
+    def restore(self, pid: str, file: Path) -> bool:
+        """Put a restored paper's cards back from where trash() moved them (the file it made), unless the paper
+        has cards again."""
+        with self.lock:
+            try:
+                p = self.path(pid)
+            except KeyError:
+                return False
+            if p.exists() or not Path(file).is_file():
+                return False
+            self.dir.mkdir(parents=True, exist_ok=True)
+            Path(file).replace(p)
+            self.rev += 1
+            self._ids = None
+            return True
+
 
 # ====================================================================== extraction
 SYSTEM = ("You extract the key ideas of a scientific paper for a researcher's personal knowledge base. You have no "

@@ -4454,6 +4454,10 @@
   }
   const hostOf = (id) => (S.foldInto && S.foldInto.get(id)) || id;
 
+  /** Where a deleted dot sat (id -> its region and its spot in it, as whereDotsSit gives it), set just before Undo
+   *  brings its note back: mergeGraph puts the dot there again instead of finding it a new place. A dot you had
+   *  placed yourself comes back to its place anyway (rb.pinsRel keeps it). */
+  const cameFrom = new Map();
   function mergeGraph(g) {
     const was = whereDotsSit();  // before anything changes: each dot's region and its spot in it
     g = foldAttached(g);
@@ -4609,7 +4613,8 @@
           if (Array.isArray(s)) from = s[0];
           if (Array.isArray(s) && s[0] === rk && Number.isFinite(s[1]) && Number.isFinite(s[2])) hold.set(n, [s[1], s[2]]);
         } else {
-          const w = was.get(n.id);
+          const w = was.get(n.id) || cameFrom.get(n.id);  // back from a delete (Undo): where it was then
+          cameFrom.delete(n.id);
           if (w) from = w.rk;
           if (w && w.rk === rk) hold.set(n, w.rel);
         }
@@ -4892,6 +4897,7 @@
   /** A note you just made goes on the undo list. Undo moves it to the library's .trash, as Delete does: at once
    *  while it is still as it was made (same title, nothing written, no fragments), otherwise it asks first. */
   function undoableCreate(id, title0) {
+    let token = null, spot = null;
     return undoable({ label: `made the note “${truncate(title0, 40)}”`,
       undo: async () => {
         const e = encodeURIComponent(id), open = () => S.cur && S.cur.id === id;
@@ -4901,10 +4907,45 @@
         if (written && !(await confirmDialog(`Delete “${truncate(tt(n.title) || id, 60)}”?`,
           'Undo takes back making this note, and you have written in it since. It will be moved to the library\'s .trash folder, so you can still recover it from disk.'))) return false;
         if (open()) { clearTimeout(S.saveTimer); S.saveTimer = null; S.patch = {}; S.cur = null; S.selected = null; setPanelOpen(false); }
-        await api('DELETE', `/api/notes/${e}`);
+        spot = whereDotsSit().get(id) || null;
+        token = ((await api('DELETE', `/api/notes/${e}`)).restore || {}).token || null;
         await refreshGraph();
         return true;
+      },
+      redo: async () => {
+        if (!token) throw new Error('nothing to bring back');
+        await api('POST', '/api/notes/restore', { token });
+        if (spot) cameFrom.set(id, spot);
+        await refreshGraph();
+        if (S.nodes.has(id)) openNote(id);
       } });
+  }
+  /** A note, paper or fragment you deleted goes on the undo list when the server can bring it back (it gave a
+   *  token: always, except for a paper whose PDF went to the computer's Trash). Undo restores it whole (app/server.py
+   *  api_restore_note) and its dot returns to where it was; Redo deletes it again the same way (`q`: what was
+   *  chosen for its PDF). Call it before the map is refreshed, while the dot is still there. */
+  function undoableDelete(n, token, q) {
+    const id = n.id, parent = n.type === 'fragment' ? n.parent : null;
+    let tok = token, spot = whereDotsSit().get(id) || null;
+    const entry = { label: `deleted “${truncate(tt(n.title) || id, 40)}”`,
+      undo: async () => {
+        if (entry.said && entry.said.isConnected) entry.said.remove();  // the "Moved to trash" message, with its own Undo
+        if (!tok) throw new Error('no way back');
+        const r = await api('POST', '/api/notes/restore', { token: tok });
+        if (spot) cameFrom.set(id, spot);
+        await refreshGraph();
+        if (parent) { if (S.cur && S.cur.id === parent) reloadCur(); } else if (S.nodes.has(id)) openNote(id);
+        if (r && (r.missing || []).includes('pdf')) toast('Its PDF is no longer where it was, so the paper is back without it.', 'info', { ms: 9000 });
+      },
+      redo: async () => {
+        if (S.cur && S.cur.id === id) { await flushSave(); clearTimeout(S.saveTimer); S.saveTimer = null; S.patch = {}; S.cur = null; S.selected = null; setPanelOpen(false); }
+        spot = whereDotsSit().get(id) || spot;
+        const r = await api('DELETE', `/api/notes/${encodeURIComponent(id)}${q || ''}`);
+        tok = (r.restore || {}).token || null;  // none: the next Undo says it can't be undone any more
+        await refreshGraph();
+        if (parent && S.cur && S.cur.id === parent) reloadCur();
+      } };
+    return undoable(entry);
   }
   /** The map just before dot n began to be dragged (asked at its first move, when only n has moved). */
   let dragBefore = null;
@@ -7020,9 +7061,12 @@
       try {
         clearTimeout(S.saveTimer); S.saveTimer = null; S.patch = {};
         const r = await api('DELETE', `/api/notes/${encodeURIComponent(n.id)}${q}`);
-        toast(r.pdf === 'kept' ? 'Removed from your library. The PDF is in your papers folder under “Removed from library”.'
-          : r.pdf === 'trash' ? 'Deleted, and the PDF is in your computer’s Trash.'
-          : r.pdf === 'library-trash' ? 'Deleted. There’s no system Trash here, so the PDF is in the library’s .trash.' : 'Moved to trash', 'ok');
+        const entry = r.restore && r.restore.token ? undoableDelete(n, r.restore.token, q) : null;
+        const said = toast(r.pdf === 'kept' ? 'Removed from your library. The PDF is in your papers folder under “Removed from library”.'
+          : r.pdf === 'trash' ? 'Deleted, and the PDF is in your computer’s Trash. Undo can’t bring this one back: take the PDF out of the Trash and add it again.'
+          : r.pdf === 'library-trash' ? 'Deleted. There’s no system Trash here, so the PDF is in the library’s .trash.' : 'Moved to trash', 'ok',
+          entry ? { ms: 8000, action: { label: 'Undo', fn: () => window.RB.undo.take(entry) } } : {});
+        if (entry) entry.said = said;
         const parent = n.type === 'fragment' ? n.parent : null;
         S.cur = null; S.selected = null;
         setPanelOpen(false);

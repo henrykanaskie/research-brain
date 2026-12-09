@@ -420,6 +420,16 @@ def test_a_new_note_is_taken_back_at_once_while_empty_and_asks_once_you_have_wri
     assert page.locator("#modal").is_hidden()
     assert page.evaluate("() => !window.__rb.S.cur")  # its panel closed with it
     assert (server["vault"] / ".trash").is_dir() and any(server["vault"].joinpath(".trash").rglob(f"{nid}.md"))  # recoverable, as a delete
+    # and Cmd+Shift+Z makes it again: the same note, open in the panel
+    page.keyboard.press(f"{MOD}+Shift+z")
+    page.wait_for_function("() => window.RB.undo.size().undo === 1")
+    assert _exists(server, nid)
+    page.wait_for_function("(id) => window.__rb.S.cur && window.__rb.S.cur.id === id", arg=nid)
+    page.evaluate("() => document.activeElement && document.activeElement.blur()")
+    page.keyboard.press(f"{MOD}+z")
+    page.wait_for_function("() => window.RB.undo.size().undo === 0")
+    assert not _exists(server, nid)
+    page.evaluate("() => window.RB.undo.clear()")
 
     # ---- written in since: it asks first, and No leaves the note and the list as they were
     nid = new_note()
@@ -437,6 +447,195 @@ def test_a_new_note_is_taken_back_at_once_while_empty_and_asks_once_you_have_wri
     page.locator("#modal-ok").click()
     page.wait_for_function("() => window.RB.undo.size().undo === 0")
     assert not _exists(server, nid)
+    assert not page.errors, page.errors
+
+
+def test_a_deleted_note_comes_back_with_its_text_highlight_link_and_region(ctx, server):
+    clear_vault(server)
+    for t in api(server, "GET", "/api/topics"):
+        api(server, "DELETE", f"/api/topics/{t['slug']}")
+    nid = api(server, "POST", "/api/notes", {"type": "note", "title": "Sheath entry condition", "body": "Ions reach the sound speed at the sheath edge."})["id"]
+    other = api(server, "POST", "/api/notes", {"type": "paper", "title": "Hall thruster wall erosion", "abstract": "A study."})["id"]
+    fid = api(server, "POST", "/api/notes", {"type": "fragment", "parent": nid, "title": "Bohm", "quote": "the Bohm criterion"})["id"]
+    api(server, "POST", f"/api/notes/{other}/link", {"target": nid})
+    slug = api(server, "POST", "/api/topics", {"name": "Sheaths", "members": [nid, other]})["slug"]
+
+    def state():
+        n = api(server, "GET", f"/api/notes/{nid}")
+        return ({k: n[k] for k in ("id", "title", "body", "created", "updated")}, sorted(f["id"] for f in n["fragments"]),
+                nid in _links(server, other), _regions(server, nid)[0])
+
+    before = state()
+    assert before[1:] == ([fid], True, [slug])
+    page = ctx.new_page()
+    page.errors = []
+    page.on("pageerror", lambda e: page.errors.append(str(e)))
+    page.goto(server["base"] + "/")
+    page.wait_for_function("() => window.__rb && window.__rb.fg && window.__rb.S.nodes.size >= 2 && window.RB && window.RB.undo")
+    _still(page)
+    page.evaluate("(id) => window.__rb.openNote(id)", nid)
+    page.wait_for_selector("#panel .danger-zone .btn-danger")
+    page.locator("#panel .danger-zone .btn-danger").click()
+    page.wait_for_selector("#modal:not([hidden])")
+    page.locator("#modal-ok").click()
+    page.wait_for_function("() => window.RB.undo.size().undo === 1")
+    assert not _exists(server, nid) and not _exists(server, fid)
+    assert nid not in _links(server, other)
+    page.evaluate("() => document.activeElement && document.activeElement.blur()")
+
+    page.keyboard.press(f"{MOD}+z")
+    page.wait_for_function("() => window.RB.undo.size().redo === 1")
+    assert state() == before, "Cmd+Z did not bring the note back as it was"
+    assert page.evaluate(TOASTS)[-1] == "Undid: deleted “Sheath entry condition”"
+    page.wait_for_function("(id) => window.__rb.S.cur && window.__rb.S.cur.id === id && window.__rb.S.nodes.has(id)", arg=nid)  # on the map and open again
+    page.evaluate("() => document.activeElement && document.activeElement.blur()")
+    page.keyboard.press(f"{MOD}+Shift+z")
+    page.wait_for_function("() => window.RB.undo.size().undo === 1")
+    assert not _exists(server, nid)
+    page.keyboard.press(f"{MOD}+z")
+    page.wait_for_function("() => window.RB.undo.size().redo === 1")
+    assert state() == before
+    # restored elsewhere meanwhile is not the case here, but a note with that id made again is: nothing is overwritten
+    page.keyboard.press(f"{MOD}+Shift+z")
+    page.wait_for_function("() => window.RB.undo.size().undo === 1")
+    api(server, "POST", "/api/notes", {"type": "note", "title": "Sheath entry condition", "body": "a different note"})
+    page.keyboard.press(f"{MOD}+z")
+    page.wait_for_function("() => window.RB.undo.size().undo === 0")
+    assert page.evaluate(TOASTS)[-1] == "That can’t be undone any more"
+    assert api(server, "GET", f"/api/notes/{nid}")["body"] == "a different note"
+    assert not page.errors, page.errors
+
+
+
+# The same three regions, set in the page itself. In Playwright's WebKit a page.route() answer is used for the first
+# request to an address only: every later GET /api/graph goes to the server untouched, so the three regions of _open
+# became the test library's automatic ones at the first refresh, and every dot moved.
+THREE_REGIONS = """(() => {
+  const REGIONS = %s, real = window.fetch.bind(window);
+  const of = {};
+  Object.values(REGIONS).forEach((titles, i) => titles.forEach((t) => { of[t] = i; }));
+  window.fetch = async (u, o) => {
+    const r = await real(u, o);
+    if (!String(u).endsWith('/api/graph') || (o && o.method && o.method !== 'GET') || !r.ok) return r;
+    const g = await r.json();
+    for (const n of g.nodes) { n.cluster = n.title in of ? of[n.title] : -1; n.sub = -1; }
+    g.clusters = Object.entries(REGIONS).map(([label, ts], id) => ({ id, label, size: ts.length, topic: null, near: [] }));
+    return new Response(JSON.stringify(g), { status: 200, headers: { 'Content-Type': 'application/json' } });
+  };
+})()""" % json.dumps(REGIONS)
+
+
+def _delete_open_note(page, ok="#modal-ok"):
+    page.wait_for_selector("#panel .danger-zone .btn-danger")
+    page.locator("#panel .danger-zone .btn-danger").click()
+    page.wait_for_selector("#modal:not([hidden])")
+    page.locator(ok).click()
+
+
+def test_a_deleted_papers_dot_comes_back_where_it_was_and_the_message_has_undo(ctx, server):
+    """Undo of a delete puts the dot back on its spot (one the layout gave it, and one you gave it), with no other
+    dot moved. The "Moved to trash" message has an Undo button that takes the same entry off the list."""
+    page, ids = _open(ctx, server, init=THREE_REGIONS)
+    free, placed = ids["Magnetic nozzle detachment"], ids["Dopamine reward prediction"]
+    _drag_dot(page, placed, 30, -24)
+    _still(page)
+    page.evaluate("() => window.RB.undo.clear()")
+    pos0, pins0 = page.evaluate(POS), page.evaluate(PINS)
+    assert placed in pins0 and free not in pins0
+
+    for nid in (free, placed):
+        page.evaluate("(id) => window.__rb.openNote(id)", nid)
+        page.wait_for_function("(id) => window.__rb.S.cur && window.__rb.S.cur.id === id", arg=nid)
+        _delete_open_note(page)
+        page.wait_for_function("(id) => !window.__rb.S.nodes.has(id) && window.RB.undo.size().undo === 1", arg=nid)
+        assert not _exists(server, nid)
+        _still(page)
+        page.evaluate("() => document.activeElement && document.activeElement.blur()")
+        if nid == free:
+            _key(page, f"{MOD}+z")
+        else:  # from the message's own button
+            toast = page.locator("#toasts .toast", has_text="Moved to trash")
+            toast.locator("button", has_text="Undo").click()  # the one message: the first went when Cmd+Z took its entry
+        page.wait_for_function("(id) => window.__rb.S.nodes.has(id) && window.RB.undo.size().undo === 0", arg=nid)
+        _still(page)
+        page.wait_for_timeout(600)
+        assert _exists(server, nid)
+        assert page.evaluate(SIZE) == {"undo": 0, "redo": 1}
+        moved = _moved(pos0, page.evaluate(POS))
+        assert sorted(page.evaluate(POS)) == sorted(pos0) and not moved, f"dots moved after the delete of {nid} was undone: {moved[:5]}"
+        assert _pins_match(page.evaluate(PINS), pins0)
+        page.evaluate("() => { window.RB.undo.clear(); window.__rb.S.cur && window.__rb.closePanel && window.__rb.closePanel(); }")
+    assert not page.errors, page.errors
+
+
+def test_a_fragment_deleted_in_the_panel_comes_back_and_a_pdf_in_the_computers_trash_is_not_offered(ctx, server):
+    clear_vault(server)
+    pid = api(server, "POST", "/api/notes", {"type": "paper", "title": "Hall thruster wall erosion", "abstract": "A study."})["id"]
+    other = api(server, "POST", "/api/notes", {"type": "note", "title": "Erosion thoughts"})["id"]
+    fid = api(server, "POST", "/api/notes", {"type": "fragment", "parent": pid, "title": "Rate", "quote": "erosion rate of 1 micron per hour", "body": "check this"})["id"]
+    api(server, "POST", f"/api/notes/{other}/link", {"target": fid})
+    frag0 = api(server, "GET", f"/api/notes/{fid}")
+    page = ctx.new_page()
+    page.errors = []
+    page.on("pageerror", lambda e: page.errors.append(str(e)))
+    page.goto(server["base"] + "/")
+    page.wait_for_function("() => window.__rb && window.__rb.fg && window.__rb.S.nodes.size >= 2 && window.RB && window.RB.undo")
+    _still(page)
+
+    # ---- the fragment, opened in the panel and deleted there
+    page.evaluate("(id) => window.__rb.openNote(id)", fid)
+    page.wait_for_function("(id) => window.__rb.S.cur && window.__rb.S.cur.id === id", arg=fid)
+    assert page.locator("#panel .danger-zone .btn-danger").inner_text() == "Delete fragment"
+    _delete_open_note(page)
+    page.wait_for_function("() => window.RB.undo.size().undo === 1")
+    assert not _exists(server, fid) and fid not in _links(server, other)
+    page.wait_for_function("(id) => window.__rb.S.cur && window.__rb.S.cur.id === id", arg=pid)  # its paper is shown
+    page.evaluate("() => document.activeElement && document.activeElement.blur()")
+    page.keyboard.press(f"{MOD}+z")
+    page.wait_for_function("() => window.RB.undo.size().redo === 1")
+    assert page.evaluate(TOASTS) == ["Undid: deleted “Rate”"]  # "Moved to trash" went with it
+    assert api(server, "GET", f"/api/notes/{fid}") == frag0 and fid in _links(server, other)
+    page.wait_for_function("(id) => (window.__rb.S.cur.fragments || []).some((f) => f.id === id)", arg=fid)  # listed under its paper again
+    page.evaluate("() => document.activeElement && document.activeElement.blur()")
+    page.keyboard.press(f"{MOD}+Shift+z")
+    page.wait_for_function("() => window.RB.undo.size().undo === 1")
+    assert not _exists(server, fid)
+    page.keyboard.press(f"{MOD}+z")
+    page.wait_for_function("() => window.RB.undo.size().redo === 1")
+    assert api(server, "GET", f"/api/notes/{fid}") == frag0
+    page.evaluate("() => window.RB.undo.clear()")
+
+    # ---- a paper whose PDF goes to the computer's Trash: nothing on the list, and the message says why. (The
+    # answers are stood in for: the test server has no PDF here, and a real one would land in this Mac's Trash.)
+    page.evaluate("""(pid) => {
+      const real = window.fetch.bind(window);
+      window.__asked = [];
+      window.fetch = async (u, o) => {
+        const m = (o && o.method) || 'GET';
+        if (m === 'DELETE' && String(u).includes('/api/notes/' + pid)) {
+          window.__asked.push(String(u));
+          return new Response(JSON.stringify({ ok: true, pdf: 'trash' }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+        }
+        const r = await real(u, o);
+        if (m !== 'GET' || !String(u).endsWith('/api/notes/' + pid)) return r;
+        return new Response(JSON.stringify({ ...(await r.json()), has_pdf: true }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+      };
+    }""", pid)
+    page.evaluate("(id) => window.__rb.openNote(id)", other)
+    page.wait_for_function("(id) => window.__rb.S.cur && window.__rb.S.cur.id === id", arg=other)
+    page.evaluate("(id) => window.__rb.openNote(id)", pid)
+    page.wait_for_function("(id) => window.__rb.S.cur && window.__rb.S.cur.id === id && window.__rb.S.cur.has_pdf", arg=pid)
+    _delete_open_note(page)  # "Delete the PDF too"
+    page.wait_for_function("() => [...document.querySelectorAll('#toasts .toast .t-msg')].some((t) => t.textContent.startsWith('Deleted, and the PDF is in your computer'))")
+    asked = page.evaluate("() => window.__asked")
+    assert len(asked) == 1 and asked[0].endswith("?pdf=trash")
+    msg = [t for t in page.evaluate(TOASTS) if t.startswith("Deleted, and the PDF")][-1]
+    assert "Undo can’t bring this one back" in msg
+    assert page.locator("#toasts .toast", has_text="Deleted, and the PDF").locator("button").count() == 0
+    assert page.evaluate(SIZE) == {"undo": 0, "redo": 0}
+    page.evaluate("() => document.activeElement && document.activeElement.blur()")
+    page.keyboard.press(f"{MOD}+z")
+    page.wait_for_function("() => [...document.querySelectorAll('#toasts .toast .t-msg')].some((t) => t.textContent === 'Nothing to undo')")
     assert not page.errors, page.errors
 
 

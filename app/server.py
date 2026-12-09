@@ -1940,19 +1940,52 @@ def api_update_note(nid: str, body: dict):
 @app.delete("/api/notes/{nid}")
 def api_delete_note(nid: str, pdf: str = ""):
     """?pdf=keep: the PDF moves to <papers folder>/Removed from library/; ?pdf=trash: to the computer's Trash.
-    Without it (older clients), the PDF goes to the library's .trash with the note, as before."""
-    _get(nid)
-    gone = {nid, *(k["id"] for k in store.children(nid))}
+    Without it (older clients), the PDF goes to the library's .trash with the note, as before.
+
+    Returns restore: {token} when POST /api/notes/restore can bring it back whole (Undo, static/undo.js): what the
+    files in its trash folder don't say is written beside them in restore.json (its highlights' own trash folders,
+    the notes it was linked with, its regions and subsections, idea cards, AI summary, a question's evidence, open
+    counts, where a kept PDF went, which file in one of your own folders of papers was its PDF). Not when its PDF
+    went to the computer's Trash (the app can't take a file back out of it)."""
+    note = _get(nid)
+    kids = store.children(nid)
+    gone = {nid, *(k["id"] for k in kids)}
+    info = {"id": nid, "type": note["type"], "links": [x for x in note["links"] if store.exists(x)], "children": [],
+            "regions": [t["slug"] for t in topics_mod.topics_for(store, nid)],
+            "subsections": [s["id"] for s in subsections_mod.load(store) if nid in s["members"]],
+            "engagement": {k: v for k, v in _engagement().items() if k in gone}}
+    if store.is_linked(nid):  # its PDF is a file of yours that stays where it is: which one (app/linked.py)
+        x = store.links.data()["files"].get(nid) or {}
+        info["linked"] = {"f": x.get("f"), "rel": x.get("rel"), "size": x.get("size") or 0}
+    try:  # its AI summary is deleted with it (the store listener below): kept for Undo
+        sp = ai_summary_mod._path(store.root, nid)
+        if sp.is_file():
+            info["ai_summary"] = sp.read_text(encoding="utf-8")
+    except (OSError, KeyError, ValueError):
+        pass
     pdf_out = {}
     if pdf:
         try:
             pdf_out = papers_mod.remove_pdf(store, nid, pdf)
         except ValueError as e:
             raise HTTPException(400, str(e))
-    store.delete(nid)
+    if pdf_out.get("pdf") == "kept":
+        info["pdf_kept"] = pdf_out.get("path")
+    for k in kids:  # each highlight to its own trash folder, remembered (store.delete would do the same, unnamed)
+        k_links = [x for x in k["links"] if x != nid and store.exists(x)]
+        info["children"].append({"id": k["id"], "folder": store.delete(k["id"]).name, "links": k_links})
+    ev_before = {f.name for f in store.trash_dir.glob(f"question-evidence-{nid}-*.json")}
+    dest = store.delete(nid)
+    ev_new = sorted(f.name for f in store.trash_dir.glob(f"question-evidence-{nid}-*.json") if f.name not in ev_before)
+    if ev_new:  # a question's evidence went to the trash with it (app/questions.py drop, a store listener)
+        info["evidence"] = ev_new[-1]
     try:  # a paper's idea cards go to the trash with it (app/cards.py)
         from . import cards as _cards
+        before = {f.name for f in store.trash_dir.glob(f"{nid}-cards-*.json")}
         _cards.card_store().trash(nid, store.trash_dir)
+        new = sorted(f.name for f in store.trash_dir.glob(f"{nid}-cards-*.json") if f.name not in before)
+        if new:
+            info["cards"] = new[-1]
     except Exception as e:
         print(f"[research_brain] couldn't move the cards of {nid} to the trash: {e!r}")
     with _eng_lock:  # a later note that reuses this id must not inherit its open count
@@ -1960,7 +1993,190 @@ def api_delete_note(nid: str, pdf: str = ""):
         if gone & set(data):
             store.save_json("engagement.json", {k: v for k, v in data.items() if k not in gone})
             _eng_rev[0] += 1
-    return {"ok": True, **pdf_out}
+    out = {"ok": True, **pdf_out}
+    if pdf_out.get("pdf") != "trash":
+        try:
+            (dest / "restore.json").write_text(json.dumps(info), encoding="utf-8")
+            out["restore"] = {"token": dest.name}
+        except OSError as e:
+            print(f"[research_brain] no undo for the deleted {nid}: {e!r}")
+    return out
+
+
+class NoteRestoreIn(BaseModel):
+    token: str
+
+
+_NOTE_ID = r"[a-z0-9][a-z0-9-]*"   # as Store.note_path takes
+_TRASH_STAMP = r"\d{8}-\d{6}(?:-\d+)?"  # as Store.delete names a trash folder: <id>-<date>-<time>[-n]
+
+
+def _trash_folder(name: str, nid: str | None = None) -> Path | None:
+    """The folder Store.delete made in this library's .trash under that name (for note `nid`, when given), or None:
+    a real folder right inside .trash, named <id>-<date>-<time>. Never a path, a link, or anything elsewhere."""
+    m = re.fullmatch(rf"({_NOTE_ID})-{_TRASH_STAMP}", name or "")
+    if not m or (nid is not None and name[:len(nid) + 1] != nid + "-") or \
+            (nid is not None and not re.fullmatch(_TRASH_STAMP, name[len(nid) + 1:])):
+        return None
+    d = store.trash_dir / name
+    try:
+        if d.is_symlink() or not d.is_dir() or d.resolve().parent != store.trash_dir.resolve():
+            return None
+    except OSError:
+        return None
+    return d
+
+
+@app.post("/api/notes/restore", status_code=201)
+def api_restore_note(body: NoteRestoreIn):
+    """Undo a deleted note or paper (the token DELETE /api/notes/{id} gave): its file comes back from the library's
+    .trash unchanged (same id, text, tags, regions, times), with its PDF and the text read from it, its highlights,
+    the links other notes had to it, its regions and subsections, idea cards, AI summary and, for a question, its
+    evidence. A highlight's token is restored as POST /api/fragments/restore does. 400: not a token; 404: no longer
+    in the trash (or restored already); 409: a note with that id exists again.
+
+    The token only ever names a folder Store.delete made right inside this library's .trash, and everything goes
+    back to the one place it came from (the note's own id), never over a file that is there."""
+    tok = body.token or ""
+    if not re.fullmatch(rf"{_NOTE_ID}-{_TRASH_STAMP}", tok):
+        raise HTTPException(400, "Unknown undo token")
+    gone = HTTPException(404, "That note is no longer in the trash")
+    text_back = False
+    with store.lock:
+        d = _trash_folder(tok)
+        meta_file = d / "restore.json" if d else None
+        if not d or meta_file.is_symlink() or not meta_file.is_file():
+            raise gone
+        try:
+            info = json.loads(meta_file.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            raise gone
+        nid = str(info.get("id") or "") if isinstance(info, dict) else ""
+        # the folder must be this very note's: <id>-<stamp>, so what restore.json says can't point anywhere else
+        if not re.fullmatch(_NOTE_ID, nid) or _trash_folder(tok, nid) is None:
+            raise gone
+        src = d / f"{nid}.md"
+        if src.is_symlink() or not src.is_file():
+            raise gone
+        if store.exists(nid):
+            raise HTTPException(409, "A note with that id exists again")
+        note = store._parse(nid, src.read_text(encoding="utf-8"))
+        if note["type"] == "fragment":
+            return api_restore_fragment(FragmentRestoreIn(token=tok))
+        if note.get("_yaml_error"):  # saving it would erase its properties: it stays in the trash, nothing moved
+            raise HTTPException(409, "That note's file has properties that can't be read. It is still in the library's .trash folder.")
+        # its PDF (from its trash folder, or from "Removed from library" if it was kept) and what was read from it
+        missing = []
+        kept, kp = info.get("pdf_kept"), None
+        if kept:  # only ever a PDF right under "Removed from library", where a kept one was put
+            kp = Path(str(kept))
+            removed = Path(store.pdf_dir) / papers_mod.REMOVED
+            if kp.suffix.lower() != ".pdf" or kp.is_symlink() or kp.parent.resolve() != removed.resolve() \
+                    or not re.fullmatch(rf"{re.escape(nid)}(?: \(\d+\))?\.pdf", kp.name):
+                kept, kp = None, None
+        pdf_src = kp if kept else d / f"{nid}.pdf"
+        lk = info.get("linked") if isinstance(info.get("linked"), dict) else None
+        if lk:  # a file in one of your own folders: its PDF again if it is still there (never moved, never copied)
+            from . import linked as linked_mod
+            folder = store.links.folder(str(lk.get("f") or ""))
+            rel = lk.get("rel")
+            there = bool(folder) and linked_mod._inside(rel) and str(rel).lower().endswith(".pdf") \
+                and (Path(folder["path"]) / rel).is_file()
+            if not (there and store.links.relink(nid, folder["id"], rel, lk.get("size") or 0)):
+                missing.append("pdf")
+        elif pdf_src.is_file() and not pdf_src.is_symlink() and not store.pdf_path(nid).exists():
+            store.pdf_path(nid).parent.mkdir(parents=True, exist_ok=True)
+            shutil.move(str(pdf_src), str(store.pdf_path(nid)))
+        elif kept:
+            missing.append("pdf")
+        for ext in ("txt", "ocr.json", "items.json", "figs.json"):  # the text read from it, and what was found in it
+            name, to = f"{nid}.{ext}", store.text_path(nid).with_name(f"{nid}.{ext}")
+            if (d / name).is_file() and not (d / name).is_symlink() and not to.exists():
+                to.parent.mkdir(parents=True, exist_ok=True)
+                shutil.move(str(d / name), str(to))
+                text_back = text_back or ext == "txt"
+        # the note itself, once its PDF is in place (a paper's file says whether it has one)
+        store.save(store._parse(nid, src.read_text(encoding="utf-8")), touch=False)
+        # its highlights, each from its own trash folder, with their links to other notes
+        back = 0
+        for k in info.get("children") or []:
+            kid = str(k.get("id") or "") if isinstance(k, dict) else ""
+            kd = _trash_folder(str(k.get("folder") or ""), kid) if re.fullmatch(_NOTE_ID, kid) else None
+            if kd is None or not (kd / f"{kid}.md").is_file() or (kd / f"{kid}.md").is_symlink() or store.exists(kid):
+                continue
+            kn = store._parse(kid, (kd / f"{kid}.md").read_text(encoding="utf-8"))
+            if kn["type"] != "fragment" or kn.get("parent") != nid or kn.get("_yaml_error"):
+                continue  # not one of its highlights: left in the trash
+            store.save(kn, touch=False)
+            back += 1
+            for other in k.get("links") or []:
+                _link_back(str(other), kid)
+            shutil.rmtree(kd, ignore_errors=True)
+        for other in info.get("links") or []:  # store.delete() took it out of their links
+            _link_back(str(other), nid)
+        for slug in info.get("regions") or []:  # a region keeps its list while a member is in the trash: only if not
+            try:
+                if nid not in topics_mod.get_topic(store, str(slug))["members"]:
+                    topics_mod.add_notes(store, str(slug), [nid])
+            except (KeyError, ValueError):
+                pass  # that region is gone
+        for sid in info.get("subsections") or []:
+            try:
+                subsections_mod.add(store, str(sid), [nid])
+            except (KeyError, ValueError):
+                pass  # that subsection is gone
+        try:
+            from . import cards as _cards
+            name = str(info.get("cards") or "")
+            cards_file = store.trash_dir / name
+            if re.fullmatch(rf"{re.escape(nid)}-cards-\d{{8}}-\d{{6}}\.json", name) and cards_file.is_file() \
+                    and not cards_file.is_symlink():
+                _cards.card_store().restore(nid, cards_file)
+        except Exception as e:
+            print(f"[research_brain] couldn't bring back the cards of {nid}: {e!r}")
+        try:  # a question's evidence (app/questions.py moved it to the trash when the question went)
+            name = str(info.get("evidence") or "")
+            ev = store.trash_dir / name
+            if re.fullmatch(rf"question-evidence-{re.escape(nid)}-\d{{8}}-\d{{6}}\.json", name) and ev.is_file() \
+                    and not ev.is_symlink():
+                to = questions_mod._path(store, nid)
+                if not to.exists():
+                    to.parent.mkdir(parents=True, exist_ok=True)
+                    shutil.move(str(ev), str(to))
+                    questions_mod.REV[0] += 1
+        except Exception as e:
+            print(f"[research_brain] couldn't bring back the evidence of {nid}: {e!r}")
+        if isinstance(info.get("ai_summary"), str) and info["ai_summary"]:
+            try:
+                sp = ai_summary_mod._path(store.root, nid)
+                if not sp.exists():
+                    sp.parent.mkdir(parents=True, exist_ok=True)
+                    sp.write_text(info["ai_summary"], encoding="utf-8")
+            except OSError:
+                pass
+        shutil.rmtree(d, ignore_errors=True)
+    eng = {k: v for k, v in (info.get("engagement") or {}).items() if store.exists(k)}
+    if eng:
+        with _eng_lock:
+            store.save_json("engagement.json", {**_engagement(), **eng})
+            _eng_rev[0] += 1
+    if text_back:
+        store._notify("text", nid)
+    for k in info.get("children") or []:
+        if isinstance(k, dict) and store.exists(str(k.get("id") or "")):
+            _fragments_changed(nid, str(k["id"]))
+    out = _with_extras(store.get(nid))
+    return {"id": nid, "title": out.get("title"), "type": out.get("type"), "has_pdf": out.get("has_pdf"),
+            "fragments": back, "missing": missing}
+
+
+def _link_back(other: str, nid: str) -> None:
+    """Note `other` links to `nid` again (a restored note: deleting it took the link out)."""
+    if store.exists(other):
+        o = store.get(other)
+        if not o.get("_yaml_error") and nid not in o["links"]:
+            o["links"].append(nid)
+            store.save(o)
 
 
 # ---------------------------------------------------------------- the papers folder (app/papers.py)

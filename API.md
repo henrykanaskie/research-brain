@@ -95,7 +95,21 @@ own origin, trades a one-time code from `POST /api/pair/start` for its key, sent
 - `GET /api/offline` → `{offline, env, covers: [...], not_covered}`; `PUT /api/offline` body `{"on": bool}` → the
   same. With Offline on, the app sends no request to the internet (`app/netgate.py`; the AI you chose is
   separate), and the endpoints that need one answer 503 or go on with what is on this computer.
-- `DELETE /api/notes/{id}` → `{"ok": true}` (moved to `vault/.trash/`).
+- `DELETE /api/notes/{id}` → `{"ok": true}` (moved to `vault/.trash/`). With `?pdf=keep` the PDF moves to
+  `<papers folder>/Removed from library/` (`"pdf": "kept", "path"`), with `?pdf=trash` to the computer's Trash
+  (`"pdf": "trash"`). The answer carries `"restore": {"token"}` when the note can be brought back whole: always,
+  except when its PDF went to the computer's Trash.
+- `POST /api/notes/restore` `{"token"}` → 201 `{"id","title","type","has_pdf","fragments": n,"missing": []}`. Undo of
+  a delete (Cmd+Z in the app): the note's file comes back from `.trash` unchanged (same id, text, tags, times, main
+  region), with its PDF and the text, scanned pages, tables and equations read from it, its highlights with their
+  links, the links other notes had to it, its regions and subsections, idea cards, AI summary, open count and, for
+  a question, its evidence; search and the map have it again. A PDF that is a file in one of your own folders of
+  papers is its PDF again. `missing: ["pdf"]` when a kept PDF is no longer under `Removed from library`, or that
+  file of yours is gone. A highlight's token (from `DELETE /api/notes/{id}` or
+  `DELETE /api/fragments/{id}`) is restored as `POST /api/fragments/restore` does. The token is the name of the
+  folder the delete made in `.trash` (`<id>-<date>-<time>`), works once, and reaches nothing outside that folder.
+  400: not a token; 404: no longer in the trash, or restored already; 409: a note with that id exists again
+  (nothing is overwritten), or the file's properties can't be read.
 - `POST /api/notes/{id}/link` body `{"target": "id"}` → Note (adds manual link both ways).
 - `DELETE /api/notes/{id}/link/{target}` → Note.
 - `POST /api/notes/{id}/opened` → `{"opens": int}`. Counts a visit (the panel calls it when you open a note).
