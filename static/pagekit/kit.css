@@ -266,6 +266,12 @@
 /* sections arrive gently as the page opens */
 :where(.card, .stat, rb-stat, .hero) { animation: kit-rise .5s var(--kit-ease, ease-out) both; }
 
+/* the method, folded at the end of a page (<details><summary>The method</summary>…): one quiet disclosure */
+:where(details:not(.quiet-note)) { margin: var(--s5) 0 0; padding: var(--s3) var(--s4); border: 1px solid var(--kit-rule); border-radius: var(--kit-r-sm); background: var(--kit-card); }
+:where(details:not(.quiet-note)) > summary { cursor: pointer; font-weight: 600; color: var(--kit-fg); }
+:where(details:not(.quiet-note))[open] > summary { margin-bottom: var(--s3); }
+:where(details:not(.quiet-note)) > :last-child { margin-bottom: 0; }
+
 /* what the app filled in or couldn't build in a page made from a spec: one quiet line, details folded (spec.js) */
 :where(.quiet-note) { margin: var(--s4) 0 0; font-size: 0.85em; color: var(--kit-muted, #6b7280); }
 :where(.quiet-note) summary { cursor: pointer; list-style: none; }

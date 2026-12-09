@@ -433,7 +433,9 @@
     if (!root) return;
     injectCSS();
     for (const code of root.querySelectorAll(codeSel())) {
-      // a long block (an interactive page, slides) takes a while to write: the line says how far it has got
+      // a page being written shows itself being built (static/pages.js liveCard)
+      if (langOf(code) === 'page' && window.RBPages && window.RBPages.liveCard) { code.parentElement.replaceWith(window.RBPages.liveCard(code.textContent)); continue; }
+      // a long block (slides) takes a while to write: the line says how far it has got
       const n = code.textContent.split('\n').filter((l) => l.trim()).length;
       const dots = el('span', { class: 'mvp-dots', 'aria-hidden': 'true' }, el('i'), el('i'), el('i'));
       const line = el('div', { class: 'md-visual-pending' }, dots,

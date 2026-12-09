@@ -418,17 +418,24 @@ PAGE_RICH = (
     "speaks to the user's own project or paper and says honestly what the page is and is not (\"this runs the same "
     "Crank-Nicolson and SOR scheme your project asks for, live in your browser, on a coarse grid\"). Then the visual, "
     "first and large: axes with units, the boundary conditions and the time written on it, a colour bar. Then "
-    "controls for the parameters that matter (4 to 8, real units, ranges wide enough to reach the interesting "
+    "controls for the parameters that matter (4 to 6, real units, ranges wide enough to reach the interesting "
     "failure), and Play, Reset and One step when it steps in time. Then the diagnostics a person studying the method "
     "would check (stability numbers, conserved quantities, residuals, iteration counts, error against a known "
-    "solution) as stat tiles that turn red when a number leaves its valid range. After that, briefly: the equations "
-    "typeset, what each control changes and why, things to try. No wall of theory before anything moves, and no "
-    "longer than it needs to be. USE THE USER'S MATERIAL: when the request is about their paper, notes or project, "
+    "solution) as stat tiles that turn red when a number leaves its valid range: the four to six that matter. "
+    "ONE SCREEN, WRITTEN FAST: the user watches the page being written, and a page twice as long takes twice as "
+    "long and is no better. So: ONE main visual, its controls, that handful of tiles, and everything else (the "
+    "equations typeset, what each control changes, two or three things to try) in ONE <details><summary>The "
+    "method</summary>...</details> at the end, a few lines. No tabs, no second chart, no row of snapshots, no "
+    "table, no wall of theory, unless the user asked for that. Let the kit do the work: rb.field, rb.run, "
+    "<rb-stat>, <rb-slider> and the layout classes replace hand-written canvas drawing, colour maps, buttons and "
+    "CSS, so write no <style> at all unless something is truly distinctive, and keep the script to the model "
+    "itself (about 60 to 120 lines). Write the markup first and ONE <script> last, so the page appears as you "
+    "write it. USE THE USER'S MATERIAL: when the request is about their paper, notes or project, "
     "take the equations, boundary conditions, parameter values and names from the library text you were given and "
     "say what it follows; if that text is not in what you were given, say so in one line and state what you assumed. "
     "Get the physics and numbers right (check magnitudes); an unstable setting shows as a red diagnostic and a "
-    "flagged field, never as an error in the console. Use the kit for everything it covers and add CSS only for "
-    "what is distinctive.")
+    "flagged field, never as an error in the console. Say a sentence at most before the block and nothing after "
+    "it: the page speaks for itself.")
 PAGE_SPEC = (
     'A JSON page spec (the app builds a polished page from it): {"title", "kicker", "intro" (Markdown with $math$), '
     '"constants": {"name": number}, "params": [{"id", "label", "min", "max", "value", "unit", "log": bool}], '

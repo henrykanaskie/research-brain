@@ -90,6 +90,20 @@ def answer_effort() -> str:
     return DEPTHS[answer_depth()]
 
 
+# Something the AI makes (an interactive page) is mostly writing: a short plan is enough. At the chat's own effort
+# Claude thought for minutes before the first line of a page appeared (measured in December 2026 on one request,
+# Claude Code with Opus: 219 s of thinking in a 276 s answer, 23,600 of its 31,500 output tokens, with nothing on
+# screen but a timer; at "low" the same request thought for 8 s and was finished in 31 s). Standard depth writes
+# a page at "low"; Thorough, which asks for longer thinking, keeps "high". Only the effort changes: the model is
+# the one the user chose.
+MAKE_EFFORTS = {"page": {"standard": "low", "thorough": "high"}}
+
+
+def make_effort(kind: str | None) -> str | None:
+    """The CLI effort level for an answer that is a `kind` block (app/intent.py), or None for the chat's own."""
+    return (MAKE_EFFORTS.get(kind or "") or {}).get(answer_depth())
+
+
 def light_model_on() -> bool:
     v = _settings().get("light_model_small_jobs")
     return True if v is None else bool(v)

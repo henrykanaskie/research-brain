@@ -11,7 +11,10 @@
  *     back (its height, its errors) is accepted only from that frame and with the token given to it.
  *
  * Under it: Open larger, Save as .html (the saved file keeps a no-network policy), Reload, Show code. While the
- * answer is still being written the block is a placeholder (static/visuals.js), so half a document never runs.
+ * answer is still being written, half a document never runs: the block shows what is being written (how much,
+ * which part, the code so far behind a disclosure) and, once enough has arrived, the page so far in the same kind
+ * of sealed frame WITHOUT any of the page's own scripts (liveCard, below): its heading, controls and tiles appear
+ * as they are written, and the working page takes its place when the answer is finished.
  * An error while the page starts is sent to the AI once to be fixed (static/blocks.js repair), and the fixed
  * page replaces it in the answer; a later error (after you click something) shows with a Fix it button.
  * Registered with static/blocks.js; drawn by static/visuals.js.
@@ -34,6 +37,17 @@
 .pg-big-bar button:hover{background:color-mix(in srgb,var(--ink,#15181B) 8%,transparent)}
 .pg-big .pg-frame{flex:1;height:auto;border-radius:0}
 @media (max-width:700px){.pg-big-card{margin:0;border-radius:0}}
+.pg-live{margin:4px 0 10px}
+.pg-live .md-visual-pending{margin:0 0 6px;height:auto;min-height:22px;flex-wrap:wrap;row-gap:0;white-space:normal;overflow:visible}
+.pg-live .mvp-t{flex:none}
+.pg-live-view{position:relative;border:1px solid var(--rule,#D5D7D1);border-radius:4px;overflow:hidden;background:var(--sheet,#F7F7F4);margin:0 0 6px}
+.pg-live-view[hidden]{display:none}
+.pg-live-frame{display:block;width:100%;height:120px;border:0;pointer-events:none;color-scheme:light dark;transition:height .25s ease}
+.pg-live-tag{position:absolute;top:6px;right:8px;padding:1px 7px;border-radius:9px;font:500 11px/16px var(--sans,system-ui,sans-serif);color:var(--ink-2,#61676C);background:var(--sheet,#F7F7F4);border:1px solid var(--rule,#D5D7D1)}
+.pg-live-code{font:12.5px/1.4 var(--sans,system-ui,sans-serif);color:var(--ink-2,#61676C)}
+.pg-live-code summary{cursor:pointer;width:max-content;max-width:100%}
+.pg-live-code pre{margin:4px 0 0;max-height:200px;overflow:auto;font:11.5px/1.45 var(--mono,ui-monospace,Menlo,monospace);white-space:pre-wrap;word-break:break-word;color:var(--ink,#15181B);background:var(--ground,#EEEFEB);border-radius:3px;padding:6px 8px}
+@media (prefers-reduced-motion:reduce){.pg-live-frame{transition:none}}
 `;
   let cssDone = false;
   function injectCSS() {
@@ -166,7 +180,7 @@
         if (f.iframe.contentWindow !== e.source || f.sent) continue;
         f.sent = true;
         const src = e.source;
-        prepare(f.src).then((p) => {
+        (f.prep ? f.prep(t) : prepare(f.src)).then((p) => {
           // the frame may have been redrawn while the kit was being put together: send only to one still there
           const win = f.iframe.isConnected ? (f.iframe.contentWindow || src) : null;
           if (win) win.postMessage({ type: 'rb-page-load', html: p.html, kit: p.kit, token: t, theme: themeCSS() }, '*');
@@ -293,7 +307,7 @@
         // as tall as the page, so it never scrolls inside itself (with a thick scrollbar on Windows): long pages
         // (5000 px) were stopped at 2400 and scrolled in their own frame; the chat scrolls instead
         onHeight: (h) => { ifr.style.height = `${Math.min(h, 20000)}px`; },
-        onReady: () => { st.loadedAt = performance.now(); },
+        onReady: () => { st.loadedAt = performance.now(); ifr.style.minHeight = ''; },
         onError: (raw) => {
           // WebKit (the Mac window) hides the details of a sealed frame's errors ("Script error."): say so, so the
           // AI looks for the mistake in the code instead of trusting the message
@@ -305,6 +319,10 @@
           else showError(message, !st.tried.has(st.src));
         },
       });
+      // a page shown while it was written (liveCard): the working page starts at that height, so the answer
+      // doesn't shrink to a strip and grow again as it takes the preview's place
+      const h0 = liveHeight();
+      if (h0) ifr.style.minHeight = `${h0}px`;
       err.hidden = true;
       const old = wrap.querySelector('.pg-frame');
       if (old) old.replaceWith(ifr); else wrap.prepend(ifr);
@@ -315,6 +333,163 @@
     if (later) setTimeout(() => fix(later), 0);
     return wrap;
   }
+  // ---------- a page being written (the answer is still streaming)
+  // What the user sees instead of a bare timer: one line saying how far it has got and which part is being
+  // written, the code so far behind a disclosure, and the page so far in a sealed frame. The frame is the same
+  // /pageframe as a finished page (sandbox="allow-scripts" only, its own no-network policy, app/pages_api.py),
+  // and it gets LESS than a finished page does: the kit, and the document's markup with every <script> of the
+  // page's own taken out (and it is put in with innerHTML, which never runs scripts). So half-written code never
+  // runs, and nothing a preview holds can do more than the finished page could.
+  const LIVE_MIN = 160;        // characters of body markup before a preview is worth showing
+  const LIVE_EVERY = 350;      // ms between preview updates
+  const kb = (n) => (n < 1024 ? `${n} B` : `${(n / 1024).toFixed(n < 10240 ? 1 : 0)} KB`);
+  /** {title, css, body, stage} of a document that is still being written. No script survives. */
+  function liveParts(src) {
+    let s = String(src || '');
+    const low = s.toLowerCase();
+    const inScript = low.lastIndexOf('<script') > low.lastIndexOf('</script');
+    const closed = /<\/html\s*>\s*$/i.test(s);
+    const tm = /<title[^>]*>([^<]{1,120})<\/title>/i.exec(s);
+    s = s.replace(/<script\b[\s\S]*?<\/script\s*>/gi, '').replace(/<script\b[\s\S]*$/i, '');
+    let css = '';
+    s = s.replace(/<style\b[^>]*>([\s\S]*?)<\/style\s*>/gi, (_, c) => { css += c + '\n'; return ''; }).replace(/<style\b[\s\S]*$/i, '');
+    s = s.replace(/<!--[\s\S]*?-->/g, '').replace(/<!--[\s\S]*$/, '');
+    s = s.replace(/<[^>]*$/, '').replace(/&[#\w]*$/, '');  // a tag or an entity cut off at the end
+    // code in an attribute (onclick="...", href="javascript:...") is code of the page's own too: taken out
+    s = s.replace(/<[a-z][^>]*>/gi, (tag) => tag.replace(/\s+on[a-z]+\s*=\s*("[^"]*"|'[^']*'|[^\s>]*)/gi, '')
+      .replace(/\s+(href|src|action|formaction|xlink:href)\s*=\s*("\s*javascript:[^"]*"|'\s*javascript:[^']*'|javascript:[^\s>]*)/gi, ''));
+    const b = /<body[^>]*>/i.exec(s);
+    let body = b ? s.slice(b.index + b[0].length) : /<\/head\s*>/i.test(s) ? s.replace(/^[\s\S]*<\/head\s*>/i, '')
+      : /<head[\s>]/i.test(s) ? '' : s.replace(/<!doctype[^>]*>/i, '').replace(/<html[^>]*>/i, '');
+    body = body.replace(/<\/(body|html)\s*>/gi, '')
+      .replace(/<\/?(meta|link|base|iframe|object|embed|form|title)\b[^>]*>/gi, '');
+    // maths still open at the end ("$\alpha \Delta") would show as raw TeX until it closes: held back
+    const dollars = (body.match(/\$/g) || []).length;
+    if (dollars % 2) body = body.slice(0, body.lastIndexOf('$'));
+    const h1 = /<h1[^>]*>([\s\S]*?)<\/h1>/i.exec(body);
+    const title = (tm ? tm[1] : h1 ? h1[1].replace(/<[^>]*>/g, '') : '').replace(/\s+/g, ' ').trim();
+    const stage = closed ? 'done' : inScript ? 'code' : body.trim() ? 'layout' : 'start';
+    return { title, css, body, stage };
+  }
+  const LIVE_SAYS = { start: 'starting', layout: 'laying out the page', code: 'writing its code', done: 'finishing' };
+  // the updater that runs inside the preview frame: it takes markup from its parent only, with the frame's token
+  const LIVE_UPDATER = `(function () { var T = %TOKEN%, css = null;
+  window.addEventListener('message', function (e) {
+    var d = e.data;
+    if (e.source !== window.parent || !d || d.type !== 'rb-page-preview' || d.token !== T) return;
+    if (!css) {
+      // drawn again as it grows: nothing rises, fades or pulses each time, and it can't be clicked yet
+      var still = document.createElement('style');
+      still.textContent = '*,*::before,*::after{animation:none!important;transition:none!important}body{pointer-events:none}';
+      document.head.appendChild(still);
+      css = document.createElement('style'); document.head.appendChild(css);
+    }
+    if (css.textContent !== d.css) css.textContent = String(d.css || '');
+    var b = document.body; if (!b) return;
+    b.innerHTML = String(d.body || '');
+    try { if (window.rb && window.rb.math) window.rb.math(b); } catch (err) {}
+  });
+})();`;
+  const LIVE_SHELL = '<!doctype html><html><head><meta charset="utf-8"><title>The page so far</title></head><body><!-- uses: katex --></body></html>';
+  let liveSeen = { h: 0, at: 0 };
+  /** The height of the page shown while it was written, for the working page that replaces it (once, and only
+   *  just after). */
+  function liveHeight() {
+    const ok = liveSeen.h > 0 && performance.now() - liveSeen.at < 4000;
+    const h = ok ? liveSeen.h : 0;
+    liveSeen = { h: 0, at: 0 };
+    return h;
+  }
+  /** The block shown for a page that is being written. `card.__rbLive.update(src, closed)` brings it up to date
+   *  in place (static/app.js paintLiveMD calls liveKeep), so the preview frame is made once and never reloads. */
+  function liveCard(src0) {
+    injectCSS();
+    const dots = el('span', { class: 'mvp-dots', 'aria-hidden': 'true' }, el('i'), el('i'), el('i'));
+    const label = el('span', { class: 'mvp-t', text: 'Building interactive page…' });
+    const count = el('span', { class: 'mvp-n' });
+    const head = el('div', { class: 'md-visual-pending', role: 'status' }, dots, label, count);
+    const tag = el('span', { class: 'pg-live-tag', text: 'Preview: it works when finished' });
+    const view = el('div', { class: 'pg-live-view', hidden: true }, tag);
+    const pre = el('pre');
+    const code = el('details', { class: 'pg-live-code' }, el('summary', { text: 'Code so far' }), pre);
+    const after = el('div', { class: 'pg-live-after' });
+    const card = el('div', { class: 'pg-live' }, head, view, code);
+    const wrap = el('div', { class: 'pg-live-wrap' }, card, after);
+    const L = { src: '', prefix: null, updates: 0, frame: null, tok: '', ready: false, sent: '', timer: 0, lastSent: 0, after: '' };
+    const showCode = () => { if (code.open) { pre.textContent = L.src; pre.scrollTop = pre.scrollHeight; } };
+    code.addEventListener('toggle', showCode);
+    function send() {
+      L.timer = 0;
+      if (!L.frame || !L.ready || !L.frame.isConnected) return;
+      const p = liveParts(L.src), key = p.css + '\u0000' + p.body;
+      if (key === L.sent) return;
+      L.sent = key; L.lastSent = performance.now();
+      const win = L.frame.contentWindow;
+      if (win) win.postMessage({ type: 'rb-page-preview', token: L.tok, css: p.css, body: p.body }, '*');
+    }
+    function preview(p) {
+      if (!L.frame) {
+        if (p.body.length < LIVE_MIN || !/<(h1|main|section|div|p)\b/i.test(p.body)) return;
+        L.tok = token();
+        L.frame = el('iframe', { class: 'pg-live-frame', sandbox: 'allow-scripts', src: '/pageframe', title: 'The page so far',
+          referrerpolicy: 'no-referrer', allow: '', loading: 'eager', tabindex: '-1', 'aria-hidden': 'true' });
+        const t = L.tok;
+        frames.set(t, { iframe: L.frame, src: '',
+          prep: async () => ({ html: LIVE_SHELL, kit: (await prepare(LIVE_SHELL)).kit + inlineScript(LIVE_UPDATER.replace('%TOKEN%', JSON.stringify(t))) }),
+          onHeight: (h) => { const px = Math.min(h, 4000); L.frame.style.height = `${px}px`; liveSeen = { h: px, at: performance.now() }; },
+          onReady: () => { L.ready = true; send(); } });
+        setTimeout(() => { const f = frames.get(t); if (f) f.placed = true; }, 0);
+        view.prepend(L.frame);
+        view.hidden = false;
+        return;
+      }
+      if (L.timer) return;
+      L.timer = setTimeout(send, Math.max(0, LIVE_EVERY - (performance.now() - L.lastSent)));
+    }
+    L.update = (src, closed, kept) => {
+      L.src = String(src || '');
+      const p = liveParts(L.src);
+      const lines = L.src.split('\n').filter((l) => l.trim()).length;
+      count.textContent = lines > 2 ? `${lines} lines so far, ${kb(L.src.length)}: ${closed ? 'written, it starts when the answer is finished' : LIVE_SAYS[p.stage]}` : '';
+      showCode();
+      if (liveSeen.h) liveSeen.at = performance.now();
+      // the frame is made only for a card that is being kept up to date in place: one that is drawn again on
+      // every repaint (a block the page can't follow in place) would load a new frame each time
+      if (kept) { L.updates++; preview(p); }
+    };
+    wrap.__rbLive = L;
+    L.update(src0, false, false);
+    return wrap;
+  }
+  const FENCE_PAGE = /(^|\n)[ \t]*(`{3,})page[ \t]*\n/;
+  /** The live answer in `root` shows a page being written and `md` (the answer so far) only adds to that page,
+   *  or to the words after it: brought up to date in place, true. False: draw the answer as usual. */
+  function liveKeep(root, md) {
+    const wrap = root && root.querySelector ? root.querySelector(':scope > .pg-live-wrap') : null;
+    const L = wrap && wrap.__rbLive;
+    if (!L) return false;
+    const s = String(md || '');
+    if (L.prefix == null) {
+      const m = FENCE_PAGE.exec(s);
+      if (!m) return false;
+      L.prefix = s.slice(0, m.index + m[0].length);
+      L.ticks = m[2];
+    }
+    if (!s.startsWith(L.prefix)) return false;
+    const rest = s.slice(L.prefix.length);
+    const close = new RegExp('(^|\\n)[ \\t]*' + L.ticks + '`*[ \\t]*(\\n|$)').exec(rest);
+    const src = close ? rest.slice(0, close.index) : rest;
+    const after = close ? rest.slice(close.index + close[0].length) : '';
+    if (/(^|\n)[ \t]*(`{3,}|~{3,})/.test(after)) return false;  // another block after it: the usual way
+    L.update(src, !!close, true);
+    if (after !== L.after) {
+      L.after = after;
+      const rb = window.__rb, box = wrap.querySelector('.pg-live-after');
+      if (after.trim() && rb && rb.partialMD) { box.className = 'pg-live-after md'; box.innerHTML = rb.partialMD(after); } else box.replaceChildren();
+    }
+    return true;
+  }
+
   const stateOf = (fig) => { const w = fig && fig.querySelector('.pg-wrap'); return w && w.__rbPage; };
   const current = (src, fig) => { const s = stateOf(fig); return (s && s.src) || src; };
 
@@ -327,5 +502,5 @@
       { label: 'Reload', run: (src, fig) => { const w = fig && fig.querySelector('.pg-wrap'); if (w && w.__rbReload) w.__rbReload(); } },
     ],
   });
-  window.RBPages = { check, themeCSS, saveHtml, openLarger };
+  window.RBPages = { check, themeCSS, saveHtml, openLarger, liveCard, liveKeep, liveParts };
 })();

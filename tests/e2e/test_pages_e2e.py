@@ -670,3 +670,127 @@ def test_the_example_every_ai_is_shown_runs(page):
     expect(f.locator("#r")).to_have_attribute("data-state", "bad")  # past 1/4: the tile says so
     page.wait_for_timeout(600)
     assert page.locator("#chat-log .pg-err:not([hidden])").count() == 0 and not page.errors, page.errors
+
+
+# ---------------------------------------------------------------- a page being written (static/pages.js liveCard)
+WRITING = """<!doctype html><html><head><title>Duct</title><style>h1{letter-spacing:0}</style></head><body><main class="page">
+<h1 id="h">Hot fluid in a duct</h1>
+<p class="lede" onclick="parent.postMessage({type: 'ran'}, '*')">Energy $E = mc^2$, live.</p>
+<img src="data:image/png;base64,AAAA" onerror="parent.postMessage({type: 'ran'}, '*')" alt="">
+<a id="lnk" href="javascript:parent.postMessage({type: 'ran'}, '*')">a link</a>
+<script>parent.postMessage({type: 'ran'}, '*')</script>
+<div class="controls"><rb-slider name="dt" label="Time step" min="0" max="1" value="0.5"></rb-slider></div>
+<div class="stats"><rb-stat id="s" label="Sweeps"></rb-stat></div>
+<script>
+parent.postMessage({type: 'ran'}, '*');
+rb.on(p => rb.set('s', p.dt * 2));
+</script></main></body></html>"""
+
+
+def _write(page, md):
+    """One live repaint of the answer being written, as the chat does for every piece that arrives."""
+    page.evaluate("(md) => window.__rb.paintLiveMD(document.querySelector('#chat-log .chat-live'), md)", md)
+
+
+def _preview(page):
+    return [x for x in page.frames if x.parent_frame and "pageframe" in (x.url or "")
+            and x.frame_element().get_attribute("class") == "pg-live-frame"]
+
+
+def test_a_page_shows_itself_being_built_and_none_of_its_code_runs(page):
+    """While it is written the block says how far it has got and which part, keeps the code so far behind a
+    disclosure, and shows the page so far in a sealed frame of the same kind, with the page's scripts, handler
+    attributes and javascript: addresses taken out. The frame is made once; the working page replaces it."""
+    page.evaluate("window.__ran = 0; window.addEventListener('message', (e) => { if (e.data && e.data.type === 'ran') window.__ran++; })")
+    head = "Here it is.\n\n```page\n"
+    cut = WRITING.index('<div class="controls">')
+    _answer(page, head + WRITING[:60], pending=True)
+    card = page.locator("#chat-log .pg-live")
+    expect(card).to_have_count(1)
+    expect(card).to_contain_text("Building interactive page")
+    expect(page.locator("#chat-log iframe")).to_have_count(0)  # nothing worth showing yet
+    # written piece by piece
+    for end in range(100, cut, 90):
+        _write(page, head + WRITING[:end])
+    _write(page, head + WRITING[:cut])
+    expect(card).to_have_count(1)
+    expect(card.locator(".md-visual-pending")).to_contain_text("lines so far")
+    expect(card.locator(".md-visual-pending")).to_contain_text("laying out the page")
+    ifr = page.locator("#chat-log iframe.pg-live-frame")
+    expect(ifr).to_have_count(1)
+    assert ifr.get_attribute("sandbox") == "allow-scripts" and ifr.get_attribute("src") == "/pageframe"
+    f = page.frame_locator("#chat-log iframe.pg-live-frame")
+    expect(f.locator("#h")).to_have_text("Hot fluid in a duct")
+    expect(f.locator(".katex").first).to_be_visible()  # maths is typeset in the preview
+    expect(page.locator("#chat-log .pg-live-tag")).to_contain_text("Preview")
+    ifr.evaluate("e => { e.__same = 1; }")
+    # the rest arrives: the controls and tiles appear in the same frame, the line says it is writing code
+    for end in range(cut, len(WRITING) - 40, 120):
+        _write(page, head + WRITING[:end])
+    expect(f.locator("rb-slider[name=dt]")).to_be_visible()
+    expect(f.locator("rb-stat#s")).to_be_visible()
+    expect(card.locator(".md-visual-pending")).to_contain_text("writing its code")
+    assert ifr.evaluate("e => e.__same") == 1  # brought up to date in place, never loaded again
+    fr = _preview(page)[0]
+    assert fr.evaluate("document.querySelectorAll('body script').length") == 0
+    assert fr.evaluate("document.querySelector('.lede').getAttribute('onclick')") is None
+    assert fr.evaluate("document.querySelector('img').getAttribute('onerror')") is None
+    assert fr.evaluate("document.querySelector('#lnk').getAttribute('href')") is None
+    # the code so far, when asked for
+    code = card.locator("details.pg-live-code")
+    code.locator("summary").click()
+    expect(code.locator("pre")).to_contain_text("rb.on(p =>")
+    # words after the block are shown under it, and the card is still the same one
+    _write(page, head + WRITING + "\n```\n\nA caption under it.")
+    expect(page.locator("#chat-log .pg-live-after")).to_contain_text("A caption under it.")
+    expect(card.locator(".md-visual-pending")).to_contain_text("it starts when the answer is finished")
+    assert ifr.evaluate("e => e.__same") == 1
+    page.wait_for_timeout(700)
+    assert page.evaluate("window.__ran") == 0  # nothing of the page ran while it was written
+    expect(page.locator("#chat-log iframe.pg-frame")).to_have_count(0)
+    assert page.evaluate("window.__csp") == []
+    # finished: the working page takes its place, and now its code runs
+    _answer(page, head + WRITING + "\n```\n\nA caption under it.")
+    expect(page.locator("#chat-log .pg-live")).to_have_count(0)
+    expect(_frame(page).locator("rb-stat#s .value")).to_have_text("1")
+    page.wait_for_function("window.__ran >= 2")
+    assert not page.errors, page.errors
+
+
+def test_what_a_preview_is_given_holds_no_code(page):
+    parts = page.evaluate("(src) => window.RBPages.liveParts(src)", WRITING)
+    low = parts["body"].lower()
+    assert "<script" not in low and "onclick" not in low and "onerror" not in low and "javascript:" not in low
+    assert "postmessage" not in low and parts["stage"] == "done" and "letter-spacing" in parts["css"]
+    assert "Hot fluid in a duct" in parts["body"] and "<rb-slider" in parts["body"]
+    cases = {
+        "<!doctype html><html><head><title>T</title>": "start",
+        "<!doctype html><html><body><h1>A</h1><p>text <b": "layout",
+        "<!doctype html><html><body><h1>A</h1><script>let a = '<p>'; fetch(": "code",
+        "<body><h1>A</h1><script>1</script><p>more": "layout",
+    }
+    for src, stage in cases.items():
+        p = page.evaluate("(src) => window.RBPages.liveParts(src)", src)
+        assert p["stage"] == stage, (src, p)
+        assert "<script" not in p["body"] and "fetch(" not in p["body"] and "<b" not in p["body"].replace("<body", "")
+    # frames, forms and things that load are never part of a preview; maths left open at the end is held back
+    p = page.evaluate("(src) => window.RBPages.liveParts(src)",
+                      '<body><h1>A</h1><iframe src="http://x.test/"></iframe><form action="/api/notes"><object data="x"></object>'
+                      '<link rel="stylesheet" href="http://x.test/a.css"><meta http-equiv="refresh" content="0;url=http://x.test/">'
+                      '<p>done $a$ and open $\\alpha \\Delta')
+    for bad in ("<iframe", "<form", "<object", "<link", "<meta", "\\alpha"):
+        assert bad not in p["body"], bad
+    assert "$a$" in p["body"]
+
+
+def test_the_wait_says_the_page_is_being_planned(page):
+    """Before the first word of a page the server says what is happening (app/makefast.py), and the chat shows it."""
+    page.evaluate("""() => {
+      const S = window.__rb.S;
+      S.chat = [{ role: 'user', content: 'Make me a page' }, { role: 'assistant', pending: true, start: Date.now() }];
+      window.__rb.renderChat();
+      window.dispatchEvent(new CustomEvent('rb:stream-status', { detail: { text: 'Planning the page…' } }));
+    }""")
+    w = page.locator("#chat-log .msg.assistant .working")
+    expect(w).to_contain_text("Planning the page")
+    expect(w.locator(".elapsed")).to_be_visible()

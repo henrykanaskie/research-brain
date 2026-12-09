@@ -3627,6 +3627,13 @@ def _routed(question: str, context: str, extra: dict, make: str = "") -> str:
         return context
 
 
+def _make_kw(extra: dict) -> dict:
+    """For _claude_sse when the answer is something the AI makes that is mostly writing (an interactive page): its
+    own effort (app/budget.py make_effort) and what the page says while nothing has been written yet. {} otherwise."""
+    from . import makefast
+    return makefast.stream_kw(extra.get("intent"), _ai_agent())
+
+
 # ---------------------------------------------------------------- blocks the app draws (static/blocks.js)
 class BlockRepairIn(BaseModel):
     lang: str
@@ -5374,7 +5381,8 @@ def _waiting_status() -> str:
     return f"Reading {n} passage{'s' if n != 1 else ''}…" if n else "Reading your question…"
 
 
-def _claude_sse(instruction: str, context: str, finish, purpose: str = "ask", sources=None, typed: int = 0):
+def _claude_sse(instruction: str, context: str, finish, purpose: str = "ask", sources=None, typed: int = 0,
+                effort: str | None = None, status: str = ""):
     """Sync generator of SSE text: deltas from the active agent's stream, then finish(full_text) as `done`.
     Starlette runs it in a worker thread, so the blocking CLI read doesn't stall the event loop; if the
     client disconnects, the generator is closed and the agent's process is killed."""
@@ -5382,8 +5390,10 @@ def _claude_sse(instruction: str, context: str, finish, purpose: str = "ask", so
     try:
         local = getattr(_ai_agent(), "kind", "") == "local-server"  # says what it is waiting for (_waiting_status)
         said = ""
+        if status:  # what it is doing before the first word (a page: "planning the page")
+            yield live.sse("status", {"text": status})
         for piece in agents.stream_parts(instruction, context, SYSTEM, heartbeat=2.0 if local else STREAM_HEARTBEAT,
-                                         purpose=purpose, sources=sources, typed=typed):
+                                         purpose=purpose, sources=sources, typed=typed, effort=effort):
             if piece:
                 parts.append(piece)
                 yield live.sse("delta", {"text": piece})
@@ -5704,7 +5714,7 @@ def api_general_stream(body: GeneralIn, request: Request):
                                     typed=_typed(body)), request)
         return _sse(_with_conversation(conv, _claude_sse(instruction, context,
                                                          lambda text: _chat_out(no_web + text, {"web": False, **extra}),
-                                                         "general", typed=_typed(body))), request)
+                                                         "general", typed=_typed(body), **_make_kw(extra))), request)
     if not privacy.settings().get("web_search"):
         raise HTTPException(403, "Web search is off. Turn it on in Settings › Library settings › AI and privacy.")
     agent = _ai_agent()
@@ -5895,11 +5905,12 @@ def api_chat_stream(body: ChatIn, request: Request):
                                 _memory_block() + context, images, lambda text: _chat_out(no_web + text, extra),
                                 "chat", extra.get("paper") and [extra["paper"]], typed=_typed(body)), request)
     finish = lambda text: _chat_out(no_web + text, extra)  # noqa: E731
-    if live_ok:
+    make_kw = _make_kw(extra)  # a page is written at its own effort, which a live session (one effort) can't change
+    if live_ok and not make_kw:
         return _sse(_with_conversation(conv, _live_sse(body, instruction + _extras(body), _memory_block() + context, finish)),
                     request)
     return _sse(_with_conversation(conv, _claude_sse(instruction + _extras(body), _memory_block() + context, finish, "chat",
-                                                     typed=_typed(body))), request)
+                                                     typed=_typed(body), **make_kw)), request)
 
 
 # ---------------------------------------------------------------- live chat sessions (app/chat_session.py)

@@ -7649,6 +7649,8 @@
    *  and swapped in; the log is measured only when something at or above what you're reading changed. */
   function paintLiveMD(el, md) {
     const a = chatFollow || chatPinning ? null : chatAnchor();
+    // a page being written is brought up to date in place (static/pages.js liveKeep): its preview is never rebuilt
+    if (window.RBPages && window.RBPages.liveKeep && window.RBPages.liveKeep(el, md)) { if (chatFollow) chatGlide(); else if (a) chatToAnchor(a); chatJumpSoon(); return; }
     const blocks = mdBlocks(md);
     let st = el.__md;
     if (!st) { el.replaceChildren(); st = el.__md = []; }

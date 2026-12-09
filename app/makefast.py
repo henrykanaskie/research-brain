@@ -1,0 +1,31 @@
+"""An interactive page shows life at once and is written sooner (the chat streams call stream_kw()).
+
+Measured on one request for a page (December 2026, Claude Code, Opus as the user chose, the chat's usual effort
+"high"): the app's own work before the AI starts took 0.16 s and the AI process answered in under a second, then
+the model thought for 219 s before the first word, with only a timer on screen, and wrote the page in 55 s
+(276 s in all). So a page is written at a lower effort (app/budget.py make_effort: a page is mostly writing, a
+short plan is enough; the same request: 8 s of thinking, 31 s in all), the page says what is happening from the
+first moment ("Planning the page…"), and static/pages.js shows the page being built while it is written.
+
+Only the effort and the words on screen change here. The model stays the one the user chose, and the command
+line keeps every lockdown flag (app/claude_cli.py: no tools, no MCP, no settings, no session, the init guard).
+A page is one stateless call: a live chat session (app/chat_session.py) is started at one effort and keeps it,
+so the next ordinary question of the conversation starts its session again, with the page in its history.
+"""
+from __future__ import annotations
+
+from . import budget
+
+WAITING = {"page": "Planning the page…"}
+
+
+def stream_kw(kind: str | None, agent) -> dict:
+    """Keyword arguments for the server's _claude_sse when the answer is a `kind` block (app/intent.py) that has
+    its own effort: {"effort", "status"}. {} when it has none, or the agent takes no effort level."""
+    try:
+        effort = budget.make_effort(kind)
+    except Exception:  # noqa: BLE001  (a setting is never worth a failed answer)
+        effort = None
+    if not effort or agent is None or not getattr(agent, "takes_effort", False):
+        return {}
+    return {"effort": effort, "status": WAITING.get(kind, "")}
