@@ -25,7 +25,10 @@ from fastapi import APIRouter
 from pydantic import BaseModel
 
 STALE_AFTER = float(os.environ.get("RB_VIEWER_STALE") or 25.0)  # seconds without a hello: the tab is gone (viewers say hello every 8 s)
-CONFIRM_WITHIN = 2.0  # seconds a tab has to confirm it followed a citation
+# seconds a tab has to confirm it followed a citation. A busy computer delivers the goto to a tab that is drawing pages
+# a second or two late (up to 1.4 s measured with many browsers at once), and a tab that misses the window gets a
+# second tab opened beside it, so the window is generous: only a tab whose browser quit without a goodbye costs it
+CONFIRM_WITHIN = 5.0
 _ID = re.compile(r"^[A-Za-z0-9_.:-]{1,200}$")
 _TAB = re.compile(r"^[A-Za-z0-9_-]{6,64}$")
 
