@@ -159,6 +159,21 @@ def _clean(m: dict) -> dict | None:
     if isinstance(wh, dict) and m["role"] == "assistant" and isinstance(wh.get("n"), int) and 0 <= wh["n"] <= 100000:
         out["withheld"] = {"n": wh["n"], "ids": [str(i)[:200] for i in (wh.get("ids") or [])[:5] if isinstance(i, str)]
                            if isinstance(wh.get("ids"), list) else []}
+    wk = m.get("week")  # the weekly memory that went along (app/weeks_api.py): shown under the answer, never sent
+    if isinstance(wk, dict) and m["role"] == "assistant":
+        keep_wk = {}
+        if isinstance(wk.get("used"), list):
+            keep_wk["used"] = [{"week": str(u.get("week", ""))[:8], "label": str(u.get("label", ""))[:40], "lines": int(u.get("lines") or 0)}
+                               for u in wk["used"][:8] if isinstance(u, dict) and isinstance(u.get("lines", 0), int)]
+            keep_wk["private"] = int(wk["private"]) if isinstance(wk.get("private"), int) and 0 <= wk["private"] <= 100000 else 0
+        if isinstance(wk.get("added"), dict):
+            a = wk["added"]
+            keep_wk["added"] = {"week": str(a.get("week", ""))[:8], "id": str(a.get("id", ""))[:20], "label": str(a.get("label", ""))[:40],
+                                **({"undone": True} if a.get("undone") is True else {})}
+        if keep_wk:
+            out["week"] = keep_wk
+    if isinstance(m.get("weeks"), list) and m["weeks"] and m["role"] == "user":  # the weeks your question carried
+        out["weeks"] = [str(k)[:8] for k in m["weeks"][:8] if isinstance(k, str)]
     if m.get("cut") is True:  # voice mode: you talked over it, so the answer stops there
         out["cut"] = True
     if m.get("stopped") is True and m["role"] == "assistant":  # you pressed Stop: what was written so far

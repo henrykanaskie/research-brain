@@ -91,6 +91,8 @@ def save_file(body: SaveIn):
         while _files and sum(len(v[3]) for v in _files.values()) + len(raw) > MAX_TOTAL:
             _files.pop(min(_files, key=lambda k: _files[k][0]), None)  # the oldest goes first
         _files[token] = (now + TTL, _safe_name(body.name), body.mime, raw)
+    from . import weeks  # the weekly memory's log: the file's name and type, only while that option is on
+    weeks.log("saved", name=_safe_name(body.name), type=body.mime)
     return {"url": f"/api/save-file/{token}"}
 
 

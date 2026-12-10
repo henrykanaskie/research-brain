@@ -736,6 +736,8 @@ class ChatIn(_HistoryIn):
     make: str = ""                    # the format picked in the composer (static/makepicker.js; app/intent.py make_kind)
     mode: str = ""                    # the mode bar (quick, research, novelty, deep): how much a make reads (app/intent.py make_level)
     mimic: str = ""                   # an old slide deck to mimic (its template id; app/slides_mimic.py)
+    weeks: list[str] = []             # weeks of your weekly memory that go along (["2026-W50"]; app/weeks_api.py route)
+    weeks_ok: bool = False            # the page showed what of them would be sent and you chose Send
     views: list[dict] = []            # pages or figures the AI asked to see ([{paper, kind, n}], app/pdfvision.py)
     reads: list[dict] = []            # text the AI asked to read ([{paper, page, to, part}], app/libctx.py)
     searches: list[str] = []          # the AI asked to search more of the library ([[search: ...]], app/libctx.py)
@@ -1930,6 +1932,7 @@ def api_update_note(nid: str, body: dict):
             if isinstance(e, FrontmatterError):
                 raise
             raise HTTPException(400, str(e))
+        weeks_api.status_changed(old, note)  # read, reading, answered: the weekly memory's log, while it is on
         rewritten = []
         if before is not None and note["title"] != old["title"]:
             rewritten = _rewrite_title_links(nid, old["title"], note["title"], before, idx0["by_id"])
@@ -3593,7 +3596,7 @@ def _extras(body) -> str:
     return CHAT_EXTRAS + remember + formats.prompt(tier)
 
 
-def _routed(question: str, context: str, extra: dict, make: str = "", mimic: str = "") -> str:
+def _routed(question: str, context: str, extra: dict, make: str = "", mimic: str = "", weeks=None) -> str:
     """The question's context with this turn's format hint after the question (app/intent.py): when the user
     clearly asks for a chart, a diagram, a page, slides or code, the model is told which block, with a template for
     small local models. It goes with the question (the last part of the context), so a live session sends it with
@@ -3607,6 +3610,10 @@ def _routed(question: str, context: str, extra: dict, make: str = "", mimic: str
         make, mimic_note = slides_mimic.route(question, make, mimic, extra, formats.tier_for(_ai_agent()))
     except Exception as e:
         print(f"[research_brain] mimic a deck: {e!r}")
+    try:  # weeks of the weekly memory this request carries (app/weeks_api.py): the work log, before the format hint
+        context += weeks_api.route(question, make, weeks, extra, _ai_agent())
+    except Exception as e:
+        print(f"[research_brain] weekly memory: {e!r}")
     chosen = intent.forced(question, make)  # picked in the composer (static/makepicker.js): it wins over the guess
     if not chosen and intent.slides_asked(question):  # "make this chart into a slide": as good as picking Slides
         chosen = intent.forced(question, "slides")
@@ -4094,6 +4101,7 @@ def _chat_out(text: str, extra: dict) -> dict:
             extra["show"] = show
         text = pdfvision.SHOW_RE.sub("", text).rstrip()
     text = libctx.strip_markers(text)  # a request the patterns above couldn't use is still never shown
+    weeks_api.asked(extra, text)  # the weekly memory's log, only while that option is on (app/weeks.py)
     clean, saved = _take_memory(text, extra.pop("_thread", None))
     clean = formats.promote_blocks(clean, extra.get("intent"))  # a ```json chart spec is drawn as the chart it is
     clean = _limit_diagrams(clean, extra)
@@ -4115,11 +4123,14 @@ def _chat_out(text: str, extra: dict) -> dict:
 
 @app.post("/api/chat")
 def api_chat(body: ChatIn):
+    added = weeks_api.chat_add(body.question)  # "add to this week: ...": kept as your entry, with no AI call
+    if added:
+        return added
     images = _chat_images(body.images)
     instruction, context, extra = _chat_prompt(body)
     instruction += _show_instruction()
     extra["_thread"] = _memory_conversation(body.thread or "library", body.history)
-    context = _routed(body.question, context, extra, body.make, body.mimic)
+    context = _routed(body.question, context, extra, body.make, body.mimic, (body.weeks, body.weeks_ok))
     mine = len(images)
     vis = _vision(body, extra, first=mine + 1)
     context += vis["note"]
@@ -5624,6 +5635,8 @@ class GeneralIn(_HistoryIn):
     make: str = ""           # the format picked in the composer (static/makepicker.js; app/intent.py make_kind)
     mode: str = ""           # the mode bar: how much a make reads (app/intent.py make_level)
     mimic: str = ""          # an old slide deck to mimic (its template id; app/slides_mimic.py)
+    weeks: list[str] = []    # weeks of your weekly memory that go along (app/weeks_api.py route)
+    weeks_ok: bool = False   # the page showed what of them would be sent and you chose Send
     views: list[dict] = []   # pages or figures the AI asked to see ([{paper, kind, n}], app/pdfvision.py)
     reads: list[dict] = []   # text the AI asked to read ([{paper, page, to, part}], app/libctx.py)
     searches: list[str] = []        # the AI asked to search more of the library ([[search: ...]], app/libctx.py)
@@ -5698,6 +5711,9 @@ def api_general_stream(body: GeneralIn, request: Request):
     q = body.question.strip()
     if not q:
         raise HTTPException(400, "Ask a question")
+    added = weeks_api.chat_add(q)  # "add to this week: ...": kept as your entry, with no AI call
+    if added:
+        return _sse((ev for ev in [live.sse("done", added)]), request)
     images = _chat_images(body.images)
     first_agent = _ai_agent()
     if images and not (body.web and (not first_agent or first_agent.id != "claude")):
@@ -5751,7 +5767,7 @@ def api_general_stream(body: GeneralIn, request: Request):
         extra["_web_ok"] = True
     note += _more_note(body, web=web_ok)
     note += _extras(body)
-    context = _routed(q, _memory_block() + context, extra, body.make, body.mimic)
+    context = _routed(q, _memory_block() + context, extra, body.make, body.mimic, (body.weeks, body.weeks_ok))
     extra["_thread"] = _memory_conversation("general", body.history)
     conv = _conv_status("general", body.history, note + context, q)
     if conv["over_hard"] and body.history and not body.long_ok:  # app/compaction.py: never silently past what the AI holds
@@ -5942,6 +5958,9 @@ def _library_web_sse(body, instruction: str, context: str, images, extra: dict):
 
 @app.post("/api/chat/stream")
 def api_chat_stream(body: ChatIn, request: Request):
+    added = weeks_api.chat_add(body.question)  # "add to this week: ...": kept as your entry, with no AI call
+    if added:
+        return _sse((ev for ev in [live.sse("done", added)]), request)
     images = _chat_images(body.images)
     if images:
         _images_ok()
@@ -5963,7 +5982,7 @@ def api_chat_stream(body: ChatIn, request: Request):
         extra["_read_round"] = True  # it has researched: no second look after it (a deep research offer stays)
     instruction += _show_instruction()
     extra["_thread"] = _memory_conversation(body.thread or "library", body.history)
-    context = _routed(body.question, context, extra, body.make, body.mimic)
+    context = _routed(body.question, context, extra, body.make, body.mimic, (body.weeks, body.weeks_ok))
     if no_web:  # no web search of its own: research brain searches published papers instead (app/litsearch.py)
         from . import litsearch
         no_web, context = litsearch.apply(body.question, body.history, _ai_agent(), context, extra, no_web)
@@ -6280,6 +6299,7 @@ def api_opened(nid: str):
         data[nid] = int(data.get(nid, 0)) + 1
         store.save_json("engagement.json", data)
         _eng_rev[0] += 1
+    weeks_api.weeks.log("opened", nid)  # once a day per note, only while the weekly memory is on
     return {"opens": data[nid]}
 
 
@@ -8026,6 +8046,8 @@ pdfitems_api.install(app, store=store)
 # saving files the page made (figures, chart data, pages, slides) the same way in every window (app/savefile_api.py)
 from . import savefile_api  # noqa: E402
 savefile_api.install(app)
+from . import weeks_api  # noqa: E402  (the weekly memory, an option that is off until turned on: app/weeks.py)
+weeks_api.install(app, store=store, index_fn=lambda: index()["by_id"], agent_fn=lambda: _ai_agent())
 # figures as vector PDF (app/figpdf.py: the figure editor's PDF export)
 from . import figpdf  # noqa: E402
 figpdf.install(app)
