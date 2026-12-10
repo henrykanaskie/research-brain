@@ -180,6 +180,17 @@ own origin, trades a one-time code from `POST /api/pair/start` for its key, sent
 - `PUT /api/agents/active` body `{"id": str, "model"?: str, "url"?: str}` → `{"active": id, "agent": {...}}`.
   Saved as `agent` (plus `agent_models` / `agent_urls`) in the settings file. `model: ""` / `url: ""`
   go back to the default. 404 unknown id; 400 for a URL that isn't on this computer (loopback only).
+- `GET /api/agents/mode` → `{"mode": "secure"|"normal", "modes": ["secure", "normal"], "normal_adds": [id]}`.
+  What the AI may do (app/agents/policy.py, docs/agents.md "Security mode"). `secure` (the default) is the
+  lockdown with nothing changed; `normal` adds an AI's own web search for the agents in `normal_adds` (today
+  `antigravity`), only for an answer asked with `web: true`. Saved as `ai_mode` in the app's settings file, never
+  in a library; anything but the exact word `normal` there reads as `secure`.
+- `PUT /api/agents/mode` body `{"mode": "secure"|"normal"}` → the same object. 400 for any other value (nothing
+  changes). The only way the mode is changed.
+- A chat answered with an AI's own web search in normal mode (`/api/general/stream`, `/api/chat/stream` with
+  `web: true`) sends a `status` event `{"text": "Searching the web: <words>", "search": "<words>", "n": int}` for
+  each search as it starts, and its `done` carries `"web": true`, `"searches": [str]` and a line in `notes`
+  naming them. A run that tries anything but a search ends with an `error` event that says so.
 - Every AI call below (critique, explain, chat, review check, Research) goes to the active agent; the
   request and response formats are the same for all of them. Errors from the agent are 502s (or SSE
   `error` events) with a plain-language `detail`.
@@ -1153,7 +1164,7 @@ Paired devices get `403 Available on your computer` from: `/api/pair/*`, `/api/d
 `/api/vault/export|import|passphrase`, `/api/library/move-legacy`, `/api/zotero/*`, `/api/export`, `/api/backfill/*`,
 `/api/pick-folder`, `/api/documents-folder/reveal`, `/api/papers/scan|trash-copies|import-files`,
 `/api/update/install`, `/api/quit`, `/api/pyrun/install`, `/api/voice/install`, `/api/slides/open`, and
-writes to `/api/profiles*`, `/api/settings`, `/api/agents/active`, `/api/privacy/settings`, `/api/linked-folders*`,
+writes to `/api/profiles*`, `/api/settings`, `/api/agents/active`, `/api/agents/mode`, `/api/privacy/settings`, `/api/linked-folders*`,
 `/api/papers-folder*`, `/api/lookup-keys`.
 
 ## ADDED: Writing and importing notes (app/noteimport.py, static/notes-editor.js, static/noteimport.js)

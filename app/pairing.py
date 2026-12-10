@@ -71,7 +71,7 @@ COMPUTER_ONLY = [
     (re.compile(r"^/api/library/move-legacy$"), None),
     (re.compile(r"^/api/profiles.*$"), "write"),
     (re.compile(r"^/api/settings$"), "write"),
-    (re.compile(r"^/api/agents/active$"), "write"),
+    (re.compile(r"^/api/agents/(active|mode)$"), "write"),  # which AI, and what it may do (app/agents/policy.py)
     (re.compile(r"^/api/privacy/settings$"), "write"),
     (re.compile(r"^/api/zotero/.*$"), None),
     (re.compile(r"^/api/export$"), None),

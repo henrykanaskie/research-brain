@@ -6,6 +6,10 @@ the passages from your library, and it answers in text. It can't run commands, o
 or start MCP servers. Research mode works the same way: the model replies with small JSON actions and
 research_brain runs them against your library itself (`app/agents/research.py`).
 
+There are two modes, **secure** (the default) and **normal**; see [Security mode](#security-mode-secure-and-normal).
+Everything on this page describes secure mode unless it says otherwise. Normal mode adds one thing, an AI's own
+web search where it was checked to come alone (today: Antigravity), and loosens nothing else.
+
 This page covers the CLI adapters in `app/agents/` (`codex.py`, `antigravity.py`, `gemini.py`, `copilot.py`, `opencode.py`,
 `qwen.py`, `cursor.py`, all built on `_cli.py`). Claude Code is in `app/claude_cli.py`. Ollama and
 OpenAI-compatible local servers are in `ollama.py` and `openai_local.py`.
@@ -31,6 +35,73 @@ OpenAI-compatible local servers are in `ollama.py` and `openai_local.py`.
   (Qwen Code, and Copilot's MCP server list), that report is checked before any output.
 - **A hard timeout.** The process group is also killed when the call times out or when the consumer goes
   away, for example when the browser tab closes.
+
+## Security mode: secure and normal
+
+One choice for the whole app, in **Library settings › AI and privacy › AI agent › What the AI may do**
+(`app/agents/policy.py`, `PUT /api/agents/mode`).
+
+**Secure** (the default, for a new install and after an update) is the lockdown described on this page, with
+nothing changed: the same command lines, files, environment and guards. The model only writes text. Its own web
+search exists only where the app can read the run's tool list before the model is asked (Claude Code:
+`WebSearch` and `WebFetch`, checked on every run). With any other AI the globe makes research_brain itself
+search published papers (`app/litsearch.py`) and the model keeps no tool.
+
+**Normal** is secure, plus an AI's **own web search** where a check with the real CLI showed that the search tool
+comes alone and that every step is reported while it runs. Today the table has one such row:
+
+| AI | Secure, globe on | Normal, globe on |
+| --- | --- | --- |
+| Claude Code | `WebSearch`, `WebFetch` (tool list checked per run) | the same |
+| Antigravity CLI | none; the app's paper search | `search_web` (each step checked) |
+| Codex, Gemini, Copilot, OpenCode, Qwen, Ollama, local servers | none; the app's paper search | the same as secure |
+
+What normal mode does **not** unlock, for any AI, and what no setting unlocks: reading or writing files, running
+commands, fetching a web address (Antigravity's `read_url` stays denied), your MCP servers, plugins, hooks and
+skills, and sub-agents. The line: a mistake in normal mode may cost a search query that the AI's own provider
+sees, never a file read, changed or sent. A backend gets a row only after the check Antigravity had (real CLI,
+mock model server, planted user folder). Codex has none because its web search exists only inside code mode,
+which runs local JavaScript.
+
+**Antigravity in normal mode.** Only a web answer (the globe on, web search allowed in Settings, and the one-time
+confirmation before your own writing goes along) differs from a secure run, and by one line: the agent file's
+allowlist is `tools: [search_web]` instead of `tools: []`. The settings file (`toolPermission: strict` and the six
+deny rules), the flags, the private home and the environment are the same bytes. The CLI cannot list a run's
+tools (its first event names every tool it knows, whatever the run allows), so the proof on each run is the steps:
+
+- the first event must say permission mode `strict` and our agent, and must list `search_web` among the known tools;
+- every tool step must be named `search_web` (in `tool_name`, and in `tool_info.name` when that is present);
+- any other tool, a sub-agent, a step that does not name its tool, or a tool step before the first event kills
+  the process group, and the answer says why in plain words;
+- more than 20 searches for one answer stops the run too.
+
+Checked on 2026-12-09 with Antigravity CLI `1.5.27` on macOS: against the mock model server with the planted
+folder the request offers exactly `search_web` and the inert `manage_task`, and nothing planted is used; when the
+mock "model" calls `run_command`, `read_file`, `write_file`, `read_url` or `invoke_subagent` by name, the CLI
+reports the step and the guard kills the run before anything happens (no file appears, the secret file's text
+reaches no request, the address gets no visit). Against Google's service a web answer ran its searches with no
+prompt, each announced before it finished.
+
+**What you see.** A "Normal mode" chip above the globe while the mode is normal. Each search is shown with its
+words while it runs, and the answer keeps a line listing them. Antigravity's search can hand the model Google
+redirect links named for the site (`vertexaisearch.cloud.google.com/grounding-api-redirect/...`); such a link is
+shown under that name marked "(search result)", never as the page's address, and research_brain does not open the
+links of such an answer: an On deck card comes only from a DOI or arXiv id written in the answer and found in
+the registry (`app/ownweb.py`).
+
+**How the mode is stored and changed.** `ai_mode` in the app's own `settings.json` (the app data folder), never in
+a library: a library can be imported, restored or synced, so no file in it may say what the AI is allowed to do.
+`policy.mode()` answers `normal` only for exactly that saved word; a missing or broken file, another type or
+spelling, or any error answers `secure`. The one writer is `PUT /api/agents/mode`, behind the same security
+middleware as every route (this app's own pages on this computer, a JSON body). No environment variable, command
+line switch, chat directive, agent tool, palette command or model output reads or writes it. Going to normal asks
+first; going back to secure takes effect at once.
+
+**Tests.** `tests/test_ai_mode.py` (every error path answers secure; what cannot set the mode; the route with a
+foreign Origin and Host; the server's web paths in each mode), `tests/test_agent_cli_adapters.py` (for every CLI:
+an ordinary run in normal mode is started with the same bytes as in secure mode; the Antigravity web run's one
+line of difference; the step guard; the real CLI with the planted folder and a "model" that calls other tools),
+`tests/e2e/test_ai_mode_e2e.py` (the Settings choice, the confirmation, the chip, the search steps).
 
 ### How this was verified
 
@@ -86,6 +157,7 @@ flags, settings and sign-in. If you have `agy`, choose this one; the Gemini CLI 
 | Your Antigravity folder is not read (every system) | The CLI has no switch for "no MCP servers, no hooks, no plugins", and it keeps everything of yours under the home folder (`~/.gemini`). So its home folder for the run is a private, empty one inside the run's folder: `HOME`, on Windows also `USERPROFILE`, `APPDATA`, `LOCALAPPDATA`, `HOMEDRIVE` and `HOMEPATH`; the `XDG_*_HOME` variables are dropped. No MCP server starts, no hook or plugin runs, none of your rules, skills or agents reach the model, and the conversation the CLI keeps is deleted with the folder. The test runs the real CLI with a planted folder (MCP server, plugin, hooks, rules, a skill, an agent named like ours, allow-everything settings) twice: locked, where none of it is used, and unlocked, where the planted server starts, the hook runs and the model is offered the tools, so the first result is the lockdown's doing. |
 | The sign-in | The one thing of yours the run can reach. macOS: the private home holds a link to `~/Library/Keychains`. Windows: Credential Manager belongs to the Windows account, not to a folder. Linux: the Secret Service (GNOME Keyring, KWallet) is reached over the session's D-Bus. Anywhere the CLI keeps the sign-in in a file instead (no keyring: no desktop session, WSL, SSH, a locked keychain), that one file, `~/.gemini/antigravity-cli/antigravity-oauth-token`, is linked into the private home (a hard link or a private copy where Windows refuses links). With an account this was checked on macOS only; if a sign-in were not found elsewhere the CLI would say "not signed in", and the lockdown does not depend on it. |
 | Tool guard | The first event must report permission mode `strict` and our agent, otherwise the run is stopped before the model is asked. Any tool step kills the process group. |
+| Normal mode | A web answer's agent file allows `search_web` and nothing else differs; every step is checked. See [Security mode](#security-mode-secure-and-normal). |
 | Env | `AGY_*` (except `AGY_CA_CERT`), `ANTIGRAVITY_*`, `GEMINI_API_KEY`, `GOOGLE_API_KEY`, `GOOGLE_GEMINI_BASE_URL` and the Google Cloud project variables are dropped, so the run uses your Google sign-in and never a paid key or another gateway. `AGY_CLI_DISABLE_AUTO_UPDATE=true`. |
 | Sign-in check | `agy models` (asks Google for your account's models; no model is called). It also fills the model list. |
 | Long requests | The CLI keeps about 191,000 bytes of a request and drops the rest from the end without saying so. research_brain fits a longer request first (library passages out, the question and its brief kept) and the answer says what was left out. |

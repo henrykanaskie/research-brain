@@ -654,6 +654,23 @@ write the summary or notes, **C** critique, **Alt+C** cite papers, **Shift+L** l
 - **Attach…** in a General chat adds papers, notes, questions or regions for it to read. Nothing else goes along.
 - Conversations are kept in your library and come back next time; **New conversation** starts over.
 
+**Secure and normal mode** (Library settings › AI and privacy › AI agent › What the AI may do):
+
+| | Secure (the default) | Normal |
+| --- | --- | --- |
+| Write text from what research brain sends it | yes | yes |
+| Search the web itself, globe on | Claude Code only (its tools are checked before each answer) | also Antigravity, with Google search (each step is watched) |
+| Other AIs, globe on | research brain searches published papers | the same |
+| Open, change or send your files | never | never |
+| Run programs, open a web address, use add-ons, start other agents | never | never |
+| Private notes to an AI on the internet | never | never |
+
+Secure is how the app has always worked, and stays the setting after an update. Normal adds one thing: with the
+globe on, Antigravity may search the web itself. The app cannot check Antigravity's tools before it starts, so
+it watches every step and stops the answer if the AI tries anything but a web search. Switching to normal asks
+first; switching back takes effect at once. While normal is on, a "Normal mode" chip stands above the globe and
+each search is shown with its words.
+
 <details>
 <summary>How it's locked down</summary>
 

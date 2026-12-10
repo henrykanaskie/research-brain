@@ -332,8 +332,9 @@
       el('div', { class: 'ls-h', text: 'AI agent' }),
       el('p', { class: 'ls-p', text: 'research brain uses the AI tool you already have on this computer. It never needs an API key.' }));
     const agentList = el('ul', { class: 'ls-agents' });
-    agentSec.append(agentList, el('p', { class: 'ls-p', text: 'Whatever you pick gets no tools: it can’t run commands, open files or browse. It only reads the text research_brain sends it and writes an answer.' }));
+    agentSec.append(agentList, el('p', { class: 'ls-p', text: 'Whatever you pick can’t run commands or open your files. It reads the text research_brain sends it and writes an answer. Whether an AI may search the web itself is the choice below.' }));
     renderAgents(agentList, say);
+    if (window.__rbAiMode) agentSec.append(window.__rbAiMode.settingsSection(say));  // secure or normal (static/aimode.js)
     const usageHead = renderUsage(agentSec, say);
 
     // Citations (static/cite.js): default style, copy format, your .csl styles, auto-updating .bib files
