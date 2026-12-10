@@ -33,7 +33,7 @@ def note(c, **kw):
 
 # ---------------------------------------------------------------- scheduling math
 def test_sm2_schedule():
-    from app import review
+    from research_brain import review
     s = review.schedule(None, 4)
     assert s == {"reps": 1, "ease": 2.5, "interval": 1}
     s2 = review.schedule(s, 4)
@@ -123,7 +123,7 @@ def test_grading_and_persistence(env, tmp_path):
     assert st["history"][0]["grade"] == 4 and st["history"][0]["recalled"] == "something like aaa"
     # survives a fresh process
     purge_app()
-    server2 = importlib.import_module("app.server")
+    server2 = importlib.import_module("research_brain.server")
     server2.review_mod._today = lambda: dt.date(2026, 11, 16)
     from fastapi.testclient import TestClient
     c2 = TestClient(server2.app)

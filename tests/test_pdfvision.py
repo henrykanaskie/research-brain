@@ -20,7 +20,7 @@ from pdfvision_fixture import make_paper
 @pytest.fixture()
 def V(tmp_path, monkeypatch):
     monkeypatch.setenv("RB_DATA_DIR", str(tmp_path / "data"))
-    from app import pdfvision
+    from research_brain import pdfvision
     return pdfvision
 
 

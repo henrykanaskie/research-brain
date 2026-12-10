@@ -160,7 +160,7 @@ def test_the_preview_is_drawn_in_the_apps_own_fonts_and_nothing_leaves_this_comp
     the computed font of every text is one of them, a line is as wide as the server measured it, and no request
     goes anywhere but this app."""
     from urllib.parse import urlparse
-    from app import slides_fonts as Fo
+    from research_brain import slides_fonts as Fo
     urls = []
     page.on("request", lambda r: urls.append(r.url))
     wanted = {"minimal": {"Source Serif 4", "Source Sans 3"}, "blueprint": {"Source Sans 3", "Source Code Pro"},

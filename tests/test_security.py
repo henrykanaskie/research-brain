@@ -120,7 +120,7 @@ def test_cross_site_requests_are_refused(live):
                    f"http://evil.example:{port}", "chrome-extension://abcdefghijklmnopabcdefghijklmnop",
                    f"http://127.0.0.1:{port}.evil.example", "file://"]
     for o in ok_origins:
-        r = requests.post(b + "/api/notes", json={"title": "from app"}, headers={"Origin": o}, timeout=10)
+        r = requests.post(b + "/api/notes", json={"title": "from research_brain"}, headers={"Origin": o}, timeout=10)
         assert r.status_code == 201, o
     for o in bad_origins:
         for method, path in (("post", "/api/notes"), ("get", "/api/graph"), ("options", "/api/notes")):
@@ -185,7 +185,7 @@ def test_security_headers_csp_and_revalidation(live):
         status, headers, _ = raw_request(live.port, f"GET {path} HTTP/1.1\nHost: 127.0.0.1:{live.port}\nConnection: close\n")
         assert status == 200 and headers.get("cache-control") == "no-cache", (path, headers)
     # and the page asks for this version's scripts by name, so a script saved from an older version is never run
-    from app import __version__
+    from research_brain import __version__
     _, _, body = raw_request(live.port, f"GET / HTTP/1.1\nHost: 127.0.0.1:{live.port}\nConnection: close\n")
     body = body.decode() if isinstance(body, bytes) else body
     assert f'src="/static/app.js?v={__version__}"' in body and f'href="/static/style.css?v={__version__}"' in body
@@ -281,7 +281,7 @@ def test_untrusted_note_files_and_pdf_uploads(app_env):
 # ---------------------------------------------------------------- untrusted PDFs
 def test_pdf_parser_runs_in_a_limited_child(tmp_path, monkeypatch):
     """PDF text comes from a child process that is killed at its time limit (and, on Linux, its memory limit)."""
-    from app import pdftext
+    from research_brain import pdftext
     good = tmp_path / "good.pdf"
     good.write_bytes(_pdf_bytes())
     text, _ = pdftext.extract(good)
@@ -321,7 +321,7 @@ class _Resp:
 def test_urlfetch_checks_addresses_types_and_time(monkeypatch):
     """URL import resolves a host once and connects to the checked address (no DNS rebinding), checks every
     redirect hop again, refuses non-PDF content types and compressed bodies, and stops at its total time limit."""
-    from app import urlfetch
+    from research_brain import urlfetch
     answers = iter([["93.184.216.34"], ["127.0.0.1"], ["127.0.0.1"]])  # a rebinding DNS server
     lookups, opened = [], []
 
@@ -368,7 +368,7 @@ def test_urlfetch_checks_addresses_types_and_time(monkeypatch):
 def test_urlfetch_real_open_pins_ip_and_keeps_host_header(monkeypatch):
     """The real _open against a local server: it connects to the given address, sends the URL's host name
     as Host, no proxy, identity encoding; and the peer check refuses non-public peers."""
-    from app import urlfetch
+    from research_brain import urlfetch
     seen = {}
 
     class H(http.server.BaseHTTPRequestHandler):
@@ -415,7 +415,7 @@ FAKE_CLI = textwrap.dedent('''\
 def test_claude_cli_is_locked_down_in_a_private_folder(tmp_path, monkeypatch):
     """The Claude CLI gets no settings, hooks, tools or CLAUDE.md, a scrubbed environment, and an empty private
     working folder; a working folder under a folder other users can write to is refused."""
-    from app import claude_cli
+    from research_brain import claude_cli
     exe = tmp_path / "claude"
     exe.write_text(FAKE_CLI.format(py=sys.executable))
     exe.chmod(0o755)
@@ -461,7 +461,7 @@ def test_claude_cli_is_locked_down_in_a_private_folder(tmp_path, monkeypatch):
 def test_agent_tool_input_is_validated(tmp_path):
     """Agent tool arguments are checked (types, sizes, unknown keys) before a tool runs; over HTTP a bad call is
     a tool error, a good one works, and no token is a 403."""
-    from app import agent
+    from research_brain import agent
     assert agent.validate_args("search", {"queries": ["a", "b"], "k": "3"}) == {"queries": ["a", "b"], "k": 3}
     bad = [("search", {"queries": ["x"] * 9}), ("search", {"queries": ["x" * 5000]}), ("search", {"cmd": "rm"}),
            ("read_pages", {"id": "a", "start": "1e99999"}), ("read_pages", {"id": "a", "start": True}),

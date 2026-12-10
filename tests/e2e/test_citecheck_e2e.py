@@ -148,7 +148,7 @@ def test_the_viewers_ask_panel_marks_them_too(ctx, server, paper):
 
 
 def test_a_deep_research_report_marks_an_unknown_handle_and_an_unsupported_number(ctx, server):
-    from app import citecheck
+    from research_brain import citecheck
     from test_deep_research_e2e import DONE, PLAN, RUNNING
     report = ("## Overview\nThe breathing mode was measured at 20 kHz [P1]. Others put it at 35 kHz [P1], "
               "and one study disagrees [P99].\n\n## Where to start reading\n- Start with [P3].")

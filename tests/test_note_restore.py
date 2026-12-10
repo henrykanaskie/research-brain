@@ -54,13 +54,13 @@ def _full_paper(client, server):
     r = client.post(f"/api/papers/{nid}/cards", json={"kind": "claim", "text": "Ions reach the sound speed at the sheath edge."})
     assert r.status_code == 201, r.text
     assert client.post(f"/api/notes/{nid}/opened").status_code == 200
-    from app import ai_summary
+    from research_brain import ai_summary
     ai_summary.save(server.store.root, nid, "An AI summary of the sheath paper.", agent="test", paper_chars=100, source="pdf")
     return nid, other, third, fid, slug
 
 
 def test_a_deleted_paper_comes_back_whole(client, home):  # noqa: F811
-    from app import ai_summary, server
+    from research_brain import ai_summary, server
     nid, other, third, fid, slug = _full_paper(client, server)
     before = _state(client, server, nid)
     assert before["pdf"] and before["text"] and before["found"] and before["passage"] and before["opens"]
@@ -91,7 +91,7 @@ def test_a_deleted_paper_comes_back_whole(client, home):  # noqa: F811
 
 
 def test_tokens_that_cannot_be_used_are_refused(client, home):  # noqa: F811
-    from app import server
+    from research_brain import server
     for bad in ("", "..", "../x", "a/b", "a b"):
         assert client.post("/api/notes/restore", json={"token": bad}).status_code == 400, bad
     assert client.post("/api/notes/restore", json={"token": "no-such-note-20260101-000000"}).status_code == 404
@@ -117,7 +117,7 @@ def test_tokens_that_cannot_be_used_are_refused(client, home):  # noqa: F811
 
 
 def test_a_kept_pdf_comes_back_and_one_sent_to_the_trash_cannot(client, home):  # noqa: F811
-    from app import server
+    from research_brain import server
     h, trashed = home
     # "Keep the PDF": it went to Removed from library, and comes back to the papers folder with the paper
     nid = _paper(client)
@@ -162,7 +162,7 @@ def test_the_notes_own_file_and_what_stays_beside_it_are_as_before(client, home)
     """The file on disk is the same bytes after a restore, a paper's figure list (kept beside its text, in the trash
     folder with the rest while the paper is deleted) is back and the earlier versions of its text are still there,
     and a region or subsection that lost it in the meantime has it again."""
-    from app import server, versions
+    from research_brain import server, versions
     nid, other, third, fid, slug = _full_paper(client, server)
     assert client.put(f"/api/notes/{nid}", json={"body": "A first thought."}).status_code == 200
     assert client.put(f"/api/notes/{nid}", json={"body": "A second thought."}).status_code == 200
@@ -180,7 +180,7 @@ def test_the_notes_own_file_and_what_stays_beside_it_are_as_before(client, home)
     assert not figs.exists() and not list(figs.parent.glob(f"{nid}.*"))
     assert (server.store.trash_dir / token / figs.name).read_text(encoding="utf-8") == '{"figures": []}'
     # while it is in the trash its region and its subsection drop it (a clean-up, an edit by hand)
-    from app import subsections, topics
+    from research_brain import subsections, topics
     topics._write(server.store, {**topics.get_topic(server.store, slug), "members": [other]})
     for s in subsections.load(server.store):
         subsections.remove(server.store, s["id"], [nid])
@@ -194,7 +194,7 @@ def test_the_notes_own_file_and_what_stays_beside_it_are_as_before(client, home)
 
 
 def test_a_question_comes_back_with_its_evidence(client, home):  # noqa: F811
-    from app import questions, server
+    from research_brain import questions, server
     r = client.post("/api/notes", json={"type": "question", "title": "Does the Bohm criterion hold in a magnetized sheath?"})
     assert r.status_code == 201, r.text
     qid = r.json()["id"]
@@ -214,7 +214,7 @@ def test_a_token_reaches_nothing_but_its_own_trash_folder(client, home, tmp_path
     library" brings nothing in from there and writes over nothing."""
     import json
     import os
-    from app import server
+    from research_brain import server
     store = server.store
     a = client.post("/api/notes", json={"type": "note", "title": "Sheath ideas", "body": "mine"}).json()["id"]
     b = client.post("/api/notes", json={"type": "note", "title": "Presheath ideas", "body": "other"}).json()["id"]
@@ -290,7 +290,7 @@ def test_a_paper_whose_pdf_is_a_file_of_yours_comes_back_linked_to_it(client, ho
     it; Undo makes that file its PDF again (never moved or copied), and the folder's list is as it was."""
     import copy
     import time
-    from app import server
+    from research_brain import server
     root = tmp_path / "Papers of mine"
     (root / "Sheaths").mkdir(parents=True)
     pdf = make_pdf("Kinetic theory of the plasma sheath", PHRASE + ".")
@@ -343,7 +343,7 @@ def test_a_figure_list_left_behind_by_an_older_delete_does_no_harm(client, home)
     file stays where it is: a restore of that paper keeps it (and puts nothing over it), deleting the paper again
     takes it to the trash, and a different PDF that gets the same id never uses it (app/slides_paperfig.py checks
     whose figures they are)."""
-    from app import pdfitems, server, slides_paperfig
+    from research_brain import pdfitems, server, slides_paperfig
     nid = _paper(client)
     figs = slides_paperfig.sidecar_path(server.store, nid)
     sig = pdfitems.pdf_sig(server.store.pdf_path(nid))

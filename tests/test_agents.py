@@ -28,13 +28,13 @@ def data_dir(tmp_path, monkeypatch):
     """A private settings file per test, and a clean registry/detection cache."""
     monkeypatch.setenv("RB_DATA_DIR", str(tmp_path / "data"))
     monkeypatch.delenv("RB_AGENT", raising=False)
-    from app import agents
+    from research_brain import agents
     agents.forget_detection()
     yield tmp_path / "data"
     agents.forget_detection()
 
 
-from app.agents.base import Backend as _Backend, Detection as _Detection  # noqa: E402
+from research_brain.agents.base import Backend as _Backend, Detection as _Detection  # noqa: E402
 
 
 class FakeBackend(_Backend):
@@ -64,7 +64,7 @@ class FakeBackend(_Backend):
 
 @pytest.fixture()
 def registry(data_dir):
-    from app import agents
+    from research_brain import agents
     added: list[str] = []
 
     def add(b):
@@ -81,7 +81,7 @@ def test_registry_order_default_choice_and_saved_choice(registry, data_dir, monk
     """The built-in adapters are registered in order with a name, kind and cost note; with nothing available the
     active AI is Claude; otherwise the first available one; an explicit choice (and its model) is saved and wins;
     an unknown id is refused; RB_AGENT overrides."""
-    from app import agents, paths
+    from research_brain import agents, paths
     ids = [b.id for b in agents.all_backends()]
     for need in ("claude", "ollama", "openai-local"):
         assert need in ids, need
@@ -117,7 +117,7 @@ def test_registry_order_default_choice_and_saved_choice(registry, data_dir, monk
 
 def test_broken_adapter_module_is_skipped(tmp_path, monkeypatch, caplog):
     """An adapter module that fails to import is logged and skipped; the others still load."""
-    from app import agents
+    from research_brain import agents
     bad = Path(agents.__file__).with_name("zz_broken_for_test.py")
     bad.write_text("raise RuntimeError('boom')\n")
     try:
@@ -128,13 +128,13 @@ def test_broken_adapter_module_is_skipped(tmp_path, monkeypatch, caplog):
         assert "zz_broken_for_test" in caplog.text
     finally:
         bad.unlink()
-        sys.modules.pop("app.agents.zz_broken_for_test", None)
+        sys.modules.pop("research_brain.agents.zz_broken_for_test", None)
 
 
 def test_base_helpers_kill_and_timeout(tmp_path):
     """The shared helpers: a private empty work folder, stdin to a process, a timeout that kills it, a scrubbed
     environment, and the system prompt first in a combined prompt."""
-    from app.agents import base
+    from research_brain.agents import base
     wd = base.private_workdir("t_")
     assert wd.is_dir() and not any(wd.iterdir()) and (os.name == "nt" or (wd.stat().st_mode & 0o077) == 0)
     code, out, err = base.run_process([sys.executable, "-c", "import sys; print(sys.stdin.read().upper())"], stdin="hi")
@@ -151,7 +151,7 @@ def test_base_helpers_kill_and_timeout(tmp_path):
 
 # ---------------------------------------------------------------- the research loop
 def _lib(tmp_path, notes, pages=None):
-    from app.memory import Memory
+    from research_brain.memory import Memory
     by_id = {n["id"]: {"type": "paper", "authors": [], "tags": [], "cites": [], "links": [], "parent": "",
                        "abstract": "", "summary": "", "body": "", **n} for n in notes}
     pages = pages or {}
@@ -167,8 +167,8 @@ def _lib(tmp_path, notes, pages=None):
 
 
 def _run(backend, tmp_path, **kw):
-    from app import agent as agent_mod
-    from app.agents import research
+    from research_brain import agent as agent_mod
+    from research_brain.agents import research
     lib = _lib(tmp_path, [{"id": "kr-cr", "title": "Krypton CR model"}],
                {"kr-cr": {1: "intro", 2: "The 811 nm line.", 3: "T_e = 4.2 eV from the ratio."}})
     tools = agent_mod.Tools(lib)
@@ -262,7 +262,7 @@ def test_research_rejects_bad_actions_and_validates_remember(tmp_path):
     assert len(entries) == 1 and entries[0]["sources"][0]["id"] == "kr-cr"
     assert evs[-1]["reason"] == "done"
     # at most MAX_REMEMBER findings per question
-    from app.agents import research
+    from research_brain.agents import research
     fb = FakeBackend(script=[f'{{"action":"remember","text":"Finding number {i} about krypton lines.","sources":["kr-cr"]}}'
                              for i in range(4)] + ['{"action":"answer","text":"ok"}'])
     evs, _, lib = _run(fb, tmp_path / "b", max_steps=8)
@@ -274,7 +274,7 @@ def test_extract_action_finds_the_action_and_keeps_single_backslash_latex():
     """The JSON action is found in a code fence, after other JSON, or with a raw newline inside. Agents often
     write LaTeX in a JSON answer with one backslash: "\\alpha" is invalid JSON and "\\frac", "\\theta",
     "\\nabla" would silently decode as a form feed, a tab and a newline; the answer keeps them as written."""
-    from app.agents.research import extract_action
+    from research_brain.agents.research import extract_action
     assert extract_action('```json\n{"action":"search","query":"x"}\n```')["query"] == "x"
     assert extract_action('Here: {"note": 1} then {"action":"answer","text":"a {b} c"} bye')["text"] == "a {b} c"
     assert extract_action('{"action": "answer", "text": "line one\nline two"}')["text"] == "line one\nline two"
@@ -344,7 +344,7 @@ def test_local_servers_detect_list_models_and_stream_without_tools(data_dir, fak
     """Ollama and an OpenAI-compatible server on loopback (a proxy setting is ignored): detection, the model
     list, streamed answers with our system prompt and the chosen model, no tools or functions offered, no
     Authorization header, and a reply that tries to call a tool is stopped."""
-    from app import agents
+    from research_brain import agents
     monkeypatch.setenv("HTTP_PROXY", "http://127.0.0.1:9")  # must be ignored for local servers
     b = agents.get("ollama")
     agents.set_active("ollama", url=fake_http.replace("127.0.0.1", "localhost"))
@@ -376,7 +376,7 @@ def test_local_servers_detect_list_models_and_stream_without_tools(data_dir, fak
 def test_local_servers_refuse_non_loopback_and_report_a_server_that_is_down(data_dir):
     """A local server URL must be plain http(s) on loopback: anything else is refused for both adapters.
     A loopback server that isn't running shows as unavailable with a reason and asking it fails clearly."""
-    from app import agents
+    from research_brain import agents
     for url in ("http://192.168.1.5:11434", "http://example.com", "http://127.0.0.1.nip.io:1234",
                 "file:///etc/passwd", "http://user:pw@127.0.0.1:1234", "http://0.0.0.0:11434",
                 "http://[::2]:1234", "ftp://127.0.0.1"):
@@ -384,7 +384,7 @@ def test_local_servers_refuse_non_loopback_and_report_a_server_that_is_down(data
             with pytest.raises(agents.AgentError):
                 agents.set_active(bid, url=url)
                 pytest.fail(f"{bid} accepted {url}")
-    from app.agents.localhttp import check_loopback
+    from research_brain.agents.localhttp import check_loopback
     assert check_loopback("http://[::1]:1234/v1/") == "http://[::1]:1234/v1"
     agents.set_active("ollama", url="http://127.0.0.1:1")
     det = agents.get("ollama").detect()
@@ -420,7 +420,7 @@ def test_server_uses_active_backend(server):
     """Choosing a backend over the API makes status, chat and streamed chat use it; unknown ids are 404 and
     non-loopback local URLs 400; a backend that tries to call a tool is stopped in research and chat."""
     srv, c = server
-    from app import agents
+    from research_brain import agents
     fb = FakeBackend("fake", script=["A plain chat answer about plasma.", "Streamed answer.",
                                      "- Nothing important missing."] * 3)
     agents.register(fb)
@@ -448,7 +448,7 @@ def test_server_uses_active_backend(server):
     finally:
         agents.unregister("fake")
     # a backend that tries to call a tool: research ends with a guard error, chat with a 502 naming the tool
-    from app.agents.base import ToolGuardError
+    from research_brain.agents.base import ToolGuardError
 
     class Guarded(FakeBackend):
         def ask_stream(self, prompt, *, system="", timeout=180):
@@ -470,8 +470,8 @@ def test_settings_can_test_an_agent_and_show_its_setup_steps(server):
     """Settings, AI agent: Test asks that agent one small question and reports the answer and the time, or the
     agent's own reason in plain words; an unknown id is 404. Antigravity comes with its setup steps."""
     srv, c = server
-    from app import agents
-    from app.agents import AgentError
+    from research_brain import agents
+    from research_brain.agents import AgentError
     fb = FakeBackend("fake", script=["ready"])
     agents.register(fb)
 
@@ -539,7 +539,7 @@ def test_server_research_universal_loop(server):
     """Research through the server with any backend: step labels, the cited source, the tool count, and at the
     step cap a fallback answer written by the same backend under the no-tools system prompt."""
     srv, c = server
-    from app import agents
+    from research_brain import agents
     nid = c.post("/api/notes", json={"type": "note", "title": "Sheath notes",
                                      "body": "Ions enter the sheath at the Bohm speed."}).json()["id"]
     fb = FakeBackend("fake", script=[
@@ -562,7 +562,7 @@ def test_server_research_universal_loop(server):
         assert done["timing"]["tool_calls"] == 2
         # step cap: the fallback (no-tools) answer is written by the same backend
         fb.script = ['{"action":"search","query":"x"}'] * 20 + ["Best effort answer [[%s]]." % nid]
-        from app.agents import research
+        from research_brain.agents import research
         old = research.MAX_STEPS
         research.MAX_STEPS = 2
         try:
@@ -586,7 +586,7 @@ def test_status_without_any_agent_and_the_status_text(server, monkeypatch):
     assert "'Claude ready'" not in js and "st-model" in js  # name (+ model) only; the dot shows ready
     s = (ROOT / "static" / "settings.js").read_text(encoding="utf-8")
     assert "id: 'agent.choose'" in s and "It never needs an API key." in s
-    from app import agents
+    from research_brain import agents
     for b in agents.all_backends():
         monkeypatch.setattr(type(b), "detect", lambda self: agents.Detection(False, note="missing"))
     agents.forget_detection()
@@ -606,7 +606,7 @@ def test_chat_about_one_paper(server, monkeypatch):
     not the rest of the library; private notes on it stay out; a private paper is refused; related is opt-in.
     A paper too long to send whole goes as its best passages, plus the full page the student is on."""
     srv, c = server
-    from app import agents
+    from research_brain import agents
     fb = FakeBackend("fake", script=["About the focus paper."] * 6 + ["ok"] * 3)
     agents.register(fb)
     try:
@@ -673,7 +673,7 @@ def test_budget_levels_history_trim_light_model_and_usage(data_dir):
     history is trimmed to fit but keeps the latest exchange whole and the end of each cut message; the light
     model is used only inside small jobs, for AIs that have one, and can be turned off; the usage estimate
     counts the last days by purpose."""
-    from app import agents, budget
+    from research_brain import agents, budget
     assert budget.small_model("claude") == ""
     with budget.small_job():
         assert agents.model_for("claude") == "haiku"
@@ -736,7 +736,7 @@ def test_paper_chat_and_critique_respect_the_level(server):
     passages near the summary and the end; the same critique again is cached unless refreshed or the summary
     changed; the usage endpoint reports the level and the requests; an unknown level is a 400."""
     srv, c = server
-    from app import agents
+    from research_brain import agents
     fb = FakeBackend("fake", script=["ok"] * 10)
     agents.register(fb)
     try:
@@ -812,8 +812,8 @@ class _FakeOllama(_Fake):
 
 @pytest.fixture()
 def fake_ollama(data_dir, monkeypatch):
-    from app import agents
-    from app.agents import ollama
+    from research_brain import agents
+    from research_brain.agents import ollama
     _FakeOllama.seen = []
     _FakeOllama.show = {"model_info": {"llama.context_length": 131072}, "parameters": 'stop "<|eot_id|>"'}
     _FakeOllama.count, _FakeOllama.tags_delay, _FakeOllama.first_delay = None, 0.0, 0.0
@@ -853,7 +853,7 @@ def test_ollama_sizes_the_window_to_the_request_and_never_past_the_model_or_the_
     monkeypatch.setenv("RB_OLLAMA_CTX_MAX", "32768")
     b.ask("y " * 60000)
     assert _FakeOllama.seen[-1][1]["options"]["num_ctx"] == 32768
-    from app.agents import ollama
+    from research_brain.agents import ollama
     monkeypatch.setattr(ollama.OllamaBackend, "_limits", {})
     monkeypatch.setattr(ollama.OllamaBackend, "_given", {})
     _FakeOllama.show = {"model_info": {"gemma.context_length": 8192}, "parameters": ""}
@@ -866,8 +866,8 @@ def test_ollama_fits_a_long_prompt_to_the_window_and_says_what_was_left_out(fake
     """A prompt longer than the largest window allowed loses its lowest ranked passages first, keeps the question
     and the brief at the end whole, fits the window by the estimate, and the user is told how many passages fit,
     once. A prompt that fits is sent untouched and says nothing."""
-    from app import agents
-    from app.agents import fit
+    from research_brain import agents
+    from research_brain.agents import fit
     b = fake_ollama
     tail = "\n\n---\nTASK: Answer the QUESTION-MARKER. OUTPUT BRIEF: reply in JSON, BRIEF-MARKER."
     prompt = "RELEVANT PASSAGES (most relevant first; each heading is how to cite it):\n\n" + _passages(30) + tail
@@ -887,7 +887,7 @@ def test_ollama_fits_a_long_prompt_to_the_window_and_says_what_was_left_out(fake
 
 
 def test_fit_drops_old_turns_passages_then_old_exchanges_and_never_the_question():
-    from app.agents import fit
+    from research_brain.agents import fit
     turn = lambda q, n: f"=== STUDENT ===\nPASSAGES:\n\n{_passages(n, 1200)}\n\nQUESTION: {q}\n\n=== YOU ===\n"  # noqa: E731
     prompt = "HEAD\n\n" + turn("first", 4) + "An answer one. " * 40 + "\n\n" + turn("second", 4) + "An answer two. " * 40 + "\n\n" + turn("the last question", 4)
     out, info = fit.fit(prompt, len(prompt) - 3000)  # a little too long: only earlier turns' passages go
@@ -904,8 +904,8 @@ def test_fit_drops_old_turns_passages_then_old_exchanges_and_never_the_question(
 def test_ollama_says_when_the_server_cut_the_prompt_anyway(fake_ollama):
     """prompt_eval_count at the window's size for a prompt that is longer than the window: the answer came from a
     cut prompt, and the user is told instead of getting a confused answer with no explanation."""
-    from app import agents
-    from app.agents import fit
+    from research_brain import agents
+    from research_brain.agents import fit
     b = fake_ollama
     _FakeOllama.count = 16384
     old = fit.CHARS_PER_TOKEN
@@ -924,8 +924,8 @@ def test_ollama_that_is_slow_is_busy_not_missing_and_a_slow_first_piece_is_waite
     """A model list that doesn't come in time, from a server whose /api/version answers, is a busy server: still
     available. A first piece that takes longer than the answer's time limit is waited for (the limit counts from
     the first piece); a server that sends nothing at all within the first wait is stopped with a plain message."""
-    from app import agents
-    from app.agents import localhttp, ollama
+    from research_brain import agents
+    from research_brain.agents import localhttp, ollama
     b = fake_ollama
     real = localhttp.get_json
     monkeypatch.setattr(ollama, "get_json", lambda url, timeout=3.0: real(url, timeout=0.3 if url.endswith("/api/tags") else timeout))
@@ -946,7 +946,7 @@ def test_a_local_model_says_it_is_loading_then_reading_before_its_first_words(se
     """Before the first piece, the adapter says what the wait is: "loading" while Ollama doesn't list the model as
     in memory when the request begins (/api/ps), "reading" with the number of library passages when it is, nothing once the answer has
     begun. The streamed chat sends it as a `status` event before the first delta, each text once."""
-    from app import agents
+    from research_brain import agents
     b = fake_ollama
     assert agents.waiting() == {}
     _FakeOllama.first_delay = 1.2
@@ -983,10 +983,10 @@ def test_a_local_model_says_it_is_loading_then_reading_before_its_first_words(se
 def test_settings_are_told_the_local_models_window(fake_ollama):
     """The agent list carries, for a local model that is running, the window it gets and the model's own limit
     (Settings shows both): the memory ceiling here, since the model allows more."""
-    from app import agents
+    from research_brain import agents
     d = agents.describe(fake_ollama, fresh=True)
     assert d["context"] == {"model": "llama3.1:8b", "model_limit": 131072, "window": 16384, "ceiling": 16384}
-    from app import compaction
+    from research_brain import compaction
     assert compaction.window_for(fake_ollama) == 16384  # the chat's "getting long" notice counts against this
     _FakeOllama.show = {"model_info": {"llama.context_length": 8192}}
     fake_ollama._limits.clear()

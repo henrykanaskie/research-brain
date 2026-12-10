@@ -31,8 +31,8 @@ import pytest
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
-from app import agents  # noqa: E402
-from app.agents import base  # noqa: E402
+from research_brain import agents  # noqa: E402
+from research_brain.agents import base  # noqa: E402
 
 IDS = ("codex", "antigravity", "gemini", "copilot", "opencode", "qwen", "cursor")
 BIN = {"codex": "codex", "antigravity": "agy", "gemini": "gemini", "copilot": "copilot", "opencode": "opencode", "qwen": "qwen",
@@ -345,7 +345,7 @@ def test_cli_adapters_registered_and_report_a_missing_binary(settings_dir, monke
     assert agents.get("cursor").experimental is True
     for bid in ("codex", "antigravity", "gemini", "copilot", "opencode", "qwen"):
         assert agents.get(bid).experimental is False, bid
-    from app.agents import _cli
+    from research_brain.agents import _cli
     monkeypatch.setattr(_cli, "find_executable", lambda names, extra=(), env_var="": None)
     for bid in IDS:
         monkeypatch.delenv("RB_EXPERIMENTAL_AGENTS", raising=False)
@@ -422,7 +422,7 @@ def test_codex_specifics_and_sign_in_detection(fake, settings_dir):
     assert _has(argv, "-m", "gpt-test") and argv[-1] == "-"
     instr = [a for a in argv if a.startswith("model_instructions_file=")]
     assert len(instr) == 1 and json.loads(instr[0].split("=", 1)[1]).replace("\\", "/").endswith(".rb/instructions.md")
-    from app.agents.codex import FEATURES_OFF
+    from research_brain.agents.codex import FEATURES_OFF
     for f in FEATURES_OFF:
         assert _has(argv, "--disable", f)
     assert _has(argv, "--cd", r["cwd"])
@@ -438,7 +438,7 @@ def test_codex_gets_a_model_list_with_no_tools_in_it(fake, tmp_path, monkeypatch
     """Codex's saved model list switches tools on by itself (apply_patch, sub-agents, a clock, code mode), so each
     run gets its own list: the saved entries cut down to fields that say nothing about tools. With no saved list the
     run is refused before Codex starts, and Codex's notice that code mode is in use stops a run."""
-    from app.agents import codex as cx
+    from research_brain.agents import codex as cx
     b, record = fake("codex")
     assert b.ask("q", system="S") == "Hello from codex"
     r = _rec(record)
@@ -495,7 +495,7 @@ def test_antigravity_specifics_and_sign_in_detection(fake, tmp_path, monkeypatch
     run that deny every resource, a private HOME inside the run's folder, no API key, no skip-permissions flag;
     the chosen model; a first event that isn't our locked mode stops the run; `agy models` tells signed in from
     not, and gives the model list."""
-    from app.agents import antigravity as ag
+    from research_brain.agents import antigravity as ag
     b, record = fake("antigravity")
     agents.set_active("antigravity", model="gemini-4-hydrogen-low")
     system = "S-LINE\n---\n# A heading\nlast line"
@@ -624,7 +624,7 @@ def test_normal_mode_without_web_search_starts_the_cli_exactly_as_secure_mode_do
     until a web answer is asked of an AI that has a row in the policy's table. For every CLI: the command line,
     stdin, environment and files of an ordinary run in normal mode are the same bytes as in secure mode (and as a
     second secure run, so the comparison can tell). An environment variable does not switch anything."""
-    from app.agents import policy
+    from research_brain.agents import policy
     b, record = fake(bid)
     assert policy.mode() == "secure"
     secure = _run_as_text(b, record)
@@ -660,8 +660,8 @@ def test_only_the_antigravity_adapter_and_no_lockdown_file_reads_the_mode():
         assert not reads.search(text), f.name
     for name in ("claude_cli.py", "security.py", "privacy.py", "urlfetch.py"):
         assert not reads.search((root.parent / name).read_text(encoding="utf-8")), name
-    from app import claude_cli
-    from app.agents import policy
+    from research_brain import claude_cli
+    from research_brain.agents import policy
     assert policy._WEB_TOOLS["secure"] == {"claude": tuple(claude_cli.WEB_TOOLS)}   # secure adds nothing to today
     assert policy._WEB_TOOLS["normal"] == {"claude": tuple(claude_cli.WEB_TOOLS), "antigravity": ("search_web",)}
 
@@ -673,8 +673,8 @@ def test_antigravity_web_search_needs_normal_mode_and_is_the_one_tool(fake, monk
     resource, the same flags, the private home, no API key); each search is reported once with its query. The
     run is killed at once when it uses any other tool (also after a search), starts a second agent, runs a step
     that does not name its tool, runs a tool before saying its mode, or did not start in the locked mode."""
-    from app.agents import antigravity as ag
-    from app.agents import policy
+    from research_brain.agents import antigravity as ag
+    from research_brain.agents import policy
     b, record = fake("antigravity", "websearch")
     assert policy.mode() == "secure" and b.web_search() is False
     monkeypatch.setenv("RB_ANTIGRAVITY_WEB", "1")    # the earlier draft's variable: it switches nothing
@@ -774,7 +774,7 @@ def test_antigravity_web_search_needs_normal_mode_and_is_the_one_tool(fake, monk
 def test_antigravity_long_request_is_fitted_and_said(fake):
     """The CLI drops the end of a request past about 191,000 bytes without a word. A longer one is fitted first
     (passages out, the question and brief kept) and the answer says so."""
-    from app.agents import antigravity as ag
+    from research_brain.agents import antigravity as ag
     b, record = fake("antigravity")
     passages = "".join(f"[[note-{i}]] p. 1\n\n" + ("lorem ipsum é " * 900) + "\n\n" for i in range(30))
     prompt = "LIBRARY PASSAGES:\n\n" + passages + "=== STUDENT ===\nWhat does it say? END-OF-QUESTION-MARKER"
@@ -792,7 +792,7 @@ def test_antigravity_gets_a_private_home_on_every_system(fake, tmp_path, monkeyp
     private one inside the run's folder (every variable that names the user's folders points into it or is
     gone), so the user's MCP servers, plugins and hooks are never read and never stop a run; the one thing of
     the user's it can reach is the sign-in (the Keychains link on macOS, the sign-in file where there is one)."""
-    from app.agents import antigravity as ag
+    from research_brain.agents import antigravity as ag
     user = tmp_path / "user home"   # a home folder with a space in its name
     cfg = user / ".gemini" / "config"
     (cfg / "plugins" / "helper").mkdir(parents=True)
@@ -855,7 +855,7 @@ def test_antigravity_is_found_where_googles_installer_puts_it(tmp_path, monkeypa
     (macOS, Linux) and in %LOCALAPPDATA%\\agy\\bin\\agy.exe (Windows, also when AppData is not under the home
     folder and when the path has a space in it); RB_ANTIGRAVITY_BIN wins; nowhere: a message that says how to
     install it."""
-    from app import procs
+    from research_brain import procs
     b = agents.get("antigravity")
     home = tmp_path / "a user"
     monkeypatch.setattr(Path, "home", classmethod(lambda cls: home))
@@ -975,7 +975,7 @@ def test_copilot_specifics_mcp_stop_and_sign_in_detection(fake, tmp_path, monkey
     (tmp_path / "ch").mkdir()
     (tmp_path / "ch" / "config.json").write_text('{"logged_in_users": [{"login": "x"}]}')
     assert b.detect().signed_in is True
-    from app.agents import copilot as cp
+    from research_brain.agents import copilot as cp
     monkeypatch.setattr(cp, "inside_git_repo", lambda p: Path("/some/repo"))
     with pytest.raises(agents.AgentError, match="git repository"):
         b.ask("q")
@@ -1104,7 +1104,7 @@ def test_cursor_off_by_default_and_a_too_old_cli_says_how_to_update(fake, monkey
     assert b.detect().available is True
     with pytest.raises(agents.AgentError, match="too long"):
         b.ask("x" * 200_000)
-    from app.agents import _cli, copilot
+    from research_brain.agents import _cli, copilot
     b = copilot.CopilotBackend()
     monkeypatch.setattr(b, "find", lambda: "/usr/local/bin/copilot")
     monkeypatch.setattr(b, "signed_in", lambda path: (True, ""))
@@ -1128,7 +1128,7 @@ def _real(bid: str) -> str | None:
     if not path and bid == "antigravity":   # not on the PATH (Windows, a desktop start): where its installer put it
         path = b.find()
     if path and getattr(b, "min_version", ""):  # too old for the lockdown: the app says so instead (detect)
-        from app.agents import _cli
+        from research_brain.agents import _cli
         ok, ver = _cli.version_of(path, b.version_args)
         if ok and b.too_old(ver):
             pytest.skip(f"{bid} {ver.splitlines()[0]} is older than {b.min_version}, which research brain needs")
@@ -1177,7 +1177,7 @@ def test_real_codex_features_still_exist():
     path = _real("codex")
     if not path:
         pytest.skip("codex not installed")
-    from app.agents.codex import FEATURES_OFF
+    from research_brain.agents.codex import FEATURES_OFF
     text = _help(path, "features", "list")
     names = {ln.split()[0] for ln in text.splitlines() if ln.strip()}
     missing = [f for f in FEATURES_OFF if f not in names]
@@ -1629,7 +1629,7 @@ def test_real_antigravity_offers_no_tools(settings_dir, monkeypatch, tmp_path, m
     """The real CLI, on whatever system this runs on (macOS, Linux, Windows): a user folder with an MCP server, a
     plugin (its own server and hook), hooks, rule files, a skill, an agent named like ours and settings that allow
     everything. None of it is used. The request holds text outside ASCII and arrives whole."""
-    from app.agents import antigravity as ag
+    from research_brain.agents import antigravity as ag
     path = _real_agy()
     monkeypatch.setenv("RB_ANTIGRAVITY_BIN", path)   # found before the home folder is changed
     b = agents.get("antigravity")
@@ -1657,7 +1657,7 @@ def test_real_antigravity_web_offers_only_the_search_tool(settings_dir, monkeypa
     read_file, settings that allow everything): the model is offered search_web and the inert manage_task, and
     nothing else; no planted server starts, no hook runs, no planted text reaches the model. A planted config
     cannot widen it."""
-    from app.agents import policy
+    from research_brain.agents import policy
     path = _real_agy()
     monkeypatch.setenv("RB_ANTIGRAVITY_BIN", path)
     policy.set_mode("normal")
@@ -1692,7 +1692,7 @@ def test_real_antigravity_web_run_cannot_use_another_tool(settings_dir, monkeypa
     write, a fetch of an address, a second agent) instead of searching: the tool does not run. Either the CLI
     refuses the call itself and the answer comes, or it reports a step and the guard kills the run; in both
     cases no file appears, the secret file's text reaches no request, and the address gets no visit."""
-    from app.agents import policy
+    from research_brain.agents import policy
     path = _real_agy()
     monkeypatch.setenv("RB_ANTIGRAVITY_BIN", path)
     policy.set_mode("normal")
@@ -1767,7 +1767,7 @@ def test_real_antigravity_flags_sign_in_file_and_signed_out(settings_dir, monkey
     """The real CLI on this system: `--help` lists every switch the adapter passes, and with no sign-in the check
     says "not signed in" with what to do (no model is called). The second half runs where the run is told the
     machine has no sign-in of anyone's (CI): a developer's keyring may hold a real one."""
-    from app.agents import antigravity as ag
+    from research_brain.agents import antigravity as ag
     path = _real_agy()
     code, out, err = base.run_process([path, "--help"], timeout=60)
     text = out + err

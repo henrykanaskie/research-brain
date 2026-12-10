@@ -118,12 +118,12 @@ def _start_server(a, url: str) -> bool:
         time.sleep(0.1)
     log = paths.user_data_dir() / "app.log"
     log.parent.mkdir(parents=True, exist_ok=True)
-    args = [sys.executable, "-m", f"{__package__ or 'app'}.cli", "serve", "--no-open", "--port", str(a.port), "--quit-when-closed"]
+    args = [sys.executable, "-m", "research_brain.cli", "serve", "--no-open", "--port", str(a.port), "--quit-when-closed"]
     if a.profile:
         args += ["--profile", a.profile]
     with open(log, "ab") as out:
         proc = subprocess.Popen(args, stdout=out, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
-                                cwd=str(paths.PKG_DIR.parent), **_detached())
+                                cwd=str(paths.app_root()), **_detached())
     for _ in range(480):
         if _status_ok(url, 0.5):
             return True
@@ -178,7 +178,7 @@ def cmd_open(a) -> int:
     if macwindow.available():  # a Mac: research brain's own window, no title bar (app/macwindow.py)
         from . import updates
         if updates.wait_while_updating():  # its files are being replaced: wait, then run the new ones, not half of each
-            os.execv(sys.executable, [sys.executable, "-m", f"{__package__ or 'app'}.cli", *sys.argv[1:]])
+            os.execv(sys.executable, [sys.executable, "-m", "research_brain.cli", *sys.argv[1:]])
         # start the server now, while the window is made (about half a second each), not after it
         import threading
         box: dict = {}
@@ -597,7 +597,7 @@ def _windows_shortcut(remove: bool) -> str:
         target, args = (str(pyw), f'"{shim}" open') if pyw.exists() else (_command(), "open")
     else:
         pyw = Path(sys.executable).with_name("pythonw.exe")
-        target, args = (str(pyw), f"-m {__package__ or 'app'}.cli open") if pyw.exists() else (_command(), "open")
+        target, args = (str(pyw), "-m research_brain.cli open") if pyw.exists() else (_command(), "open")
     if _unicode_shortcut(lnk, target, args, icon):
         from . import winshell
         winshell.set_shortcut_app_id(lnk)

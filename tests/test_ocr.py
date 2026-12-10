@@ -33,7 +33,7 @@ PAGE2 = "Section two describes the vacuum chamber and the turbomolecular pumps t
 
 # ---------------------------------------------------------------- A. which pages have no usable text
 def test_usable_text_is_told_from_none_and_from_a_broken_layer():
-    from app import ocr
+    from research_brain import ocr
     assert ocr.usable("The crossed beam apparatus used a hemispherical analyser.")
     assert ocr.usable("σ = 4.2 × 10⁻¹⁶ cm² at 30 eV; Table 2: 12.5 13.1 14.8 15.2 16.0")  # numbers and symbols of a paper
     assert ocr.usable("电子碰撞激发氙原子的微分截面在十到八十电子伏特的入射能量下测量")       # not only Latin text
@@ -49,7 +49,7 @@ def test_usable_text_is_told_from_none_and_from_a_broken_layer():
 
 
 def test_scanned_garbled_and_partly_scanned_pdfs_are_detected(tmp_path):
-    from app import ocr, pdftext
+    from research_brain import ocr, pdftext
     text = pdftext.extract(make_text_pdf(tmp_path / "text.pdf"))[0]
     assert ocr.missing_pages(text) == [] and not ocr.is_scan(2, 0)
     scan = pdftext.extract(make_scanned_pdf(tmp_path / "scan.pdf"))[0]
@@ -63,7 +63,7 @@ def test_scanned_garbled_and_partly_scanned_pdfs_are_detected(tmp_path):
 
 
 def test_merge_puts_recognised_pages_in_and_keeps_real_text():
-    from app import ocr
+    from research_brain import ocr
     stored = "[[page 1]]\n\n\n[[page 2]]\nThis page has a text layer of its own, long enough to count.\n\n[[page 3]]\n"
     out = ocr.merge(stored, {1: "Recognised words of the first page, long enough.", 2: "must not replace real text",
                              3: ""})
@@ -79,7 +79,7 @@ def _line(text, x0, y0, x1, conf=1.0):
 
 
 def test_two_columns_are_read_one_after_the_other():
-    from app import ocr
+    from research_brain import ocr
     lines = [_line("TITLE OVER BOTH COLUMNS", 0.2, 0.05, 0.8)]
     for i in range(8):  # as a recogniser that goes across the page gives them: left, right, left, right
         lines.append(_line(f"L{i}", 0.08, 0.10 + i * 0.02, 0.46))
@@ -93,7 +93,7 @@ def test_two_columns_are_read_one_after_the_other():
 
 
 def test_one_column_stays_top_to_bottom():
-    from app import ocr
+    from research_brain import ocr
     lines = [_line(f"line {i}", 0.1, 0.1 + i * 0.02, 0.9 if i % 4 else 0.35) for i in range(12)]
     lines.insert(3, _line("    an indented formula", 0.55, 0.275, 0.8))   # one line that starts late is no column
     got = [r["text"] for r in ocr.order_lines(list(reversed(lines)))]
@@ -101,7 +101,7 @@ def test_one_column_stays_top_to_bottom():
 
 
 def test_page_confidence_and_the_low_flag():
-    from app import ocr
+    from research_brain import ocr
     res = ocr.page_result([_line("a long line of sure text, forty characters", 0.1, 0.1, 0.9, 1.0), _line("unsure", 0.1, 0.2, 0.3, 0.3)])
     assert res["text"] == "a long line of sure text, forty characters\nunsure" and 0.85 < res["conf"] < 1.0
     assert not ocr.low(res["text"], res["conf"]) and ocr.low("some smudged words", 0.41)
@@ -113,7 +113,7 @@ def test_page_confidence_and_the_low_flag():
 
 
 def test_languages_setting_and_tesseract_plumbing():
-    from app import ocr
+    from research_brain import ocr
     assert ocr.clean_languages("en, de_DE  fr-CA") == ["en", "de-DE", "fr-CA"]
     assert ocr.clean_languages(["en", "EN", "x", "../etc", "zh-Hant-TW"]) == ["en", "zh-Hant-TW"]
     assert ocr._match_langs(["de", "en-GB", "xx"], ["en-US", "fr-FR", "de-DE", "en-GB"]) == ["de-DE", "en-GB"]
@@ -156,7 +156,7 @@ def _import(srv, pdf: Path) -> dict:
 
 
 def _jobs(srv):
-    from app import ocr_api
+    from research_brain import ocr_api
     return ocr_api.ctx.jobs
 
 
@@ -181,7 +181,7 @@ def test_a_scan_is_recognised_once_and_its_text_reaches_passages_and_citations(t
     assert sorted(_read_log(srv)) == [1, 2]
 
     # kept beside the paper's text, with the confidence; the PDF itself is not touched
-    from app import ocr
+    from research_brain import ocr
     side = json.loads(ocr.sidecar_path(srv.store, nid).read_text())
     assert side["pages"]["1"]["conf"] == 0.97 and side["pages"]["1"]["low"] is False and side["pages"]["2"]["low"] is True
     assert side["pages"]["1"]["engine"] == "fake" and side["pdf_size"] == len(before)
@@ -217,7 +217,7 @@ def test_a_scan_is_recognised_once_and_its_text_reaches_passages_and_citations(t
     assert body["passages"][0]["id"] == nid and body["passages"][0]["page"] == 1
 
     # the citation check: a quotation that is on the recognised page verifies, exactly as for extracted text
-    from app import citecheck
+    from research_brain import citecheck
     by_id = srv.index()["by_id"]
     good = f'They report that "A quokka resonance near 23.7 kHz appeared whenever the cathode heater current was modulated" [[{nid}]] p. 1.'
     assert citecheck.for_answer(good, body["passages"], by_id, srv._fulltext)["citecheck"] == {"checked": 1, "cites": []}
@@ -237,7 +237,7 @@ def test_a_paper_with_real_text_is_never_marked_as_recognised(tmp_path, monkeypa
     st = srv.client.get(f"/api/ocr/paper/{paper['id']}").json()
     assert st["missing"] == [] and not st["scan"] and st["recognised"] == []
     assert srv.client.post(f"/api/ocr/paper/{paper['id']}").status_code == 400
-    from app import citecheck
+    from research_brain import citecheck
     bad = f'They say "the wombat resonance vanished whenever the anode cooled down overnight" [[{paper["id"]}]] p. 1.'
     res = citecheck.for_answer(bad, [], srv.index()["by_id"], srv._fulltext)["citecheck"]["cites"]
     assert res[0]["quote"] == "unverified" and "ocr" not in res[0]
@@ -252,7 +252,7 @@ def test_a_partly_scanned_pdf_keeps_its_own_text_and_gets_the_missing_page(tmp_p
     assert st["missing"] == [1] and st["pages"] == 4 and not st["scan"]
     own = srv._fulltext(nid)
     assert srv.client.post(f"/api/ocr/paper/{nid}").status_code == 202 and _jobs(srv).wait(60)
-    from app import ocr
+    from research_brain import ocr
     assert _read_log(srv) == [1]
     after = dict(ocr.pages_of(srv._fulltext(nid)))
     assert after[1].startswith(TITLE) and all(after[p] == dict(ocr.pages_of(own))[p] for p in (2, 3, 4))
@@ -275,7 +275,7 @@ def test_stopping_keeps_what_was_read_and_carrying_on_reads_only_the_rest(tmp_pa
     done = st["recognised"]
     assert 2 <= len(done) < 6 and st["missing"] == [p for p in range(1, 7) if p not in done]
     assert sorted(_read_log(srv)) == done                      # the page that was stopped midway was not read
-    from app import ocr
+    from research_brain import ocr
     text = dict(ocr.pages_of(srv._fulltext(nid)))
     assert all("Recognised words of page" in text[p] for p in done) and text[6] == ""   # what was read is usable now
 
@@ -292,7 +292,7 @@ def test_a_new_server_carries_on_from_the_pages_kept(tmp_path, monkeypatch):
     """Resumable across a restart: the pages are in the file beside the paper, not in memory."""
     srv = _fake(tmp_path, monkeypatch)
     nid = _import(srv, make_scanned_pdf(tmp_path / "scan.pdf"))["id"]
-    from app import ocr
+    from research_brain import ocr
     data = ocr.load(srv.store, nid)
     data["pages"]["1"] = {"text": PAGE1, "conf": 0.9, "low": False, "engine": "fake"}
     ocr.save(srv.store, nid, data)
@@ -315,7 +315,7 @@ def test_the_setting_is_off_by_default_and_on_recognises_scans_as_they_are_added
 
     s = c.put("/api/ocr", json={"auto": True, "languages": "en, de-DE"}).json()
     assert s["auto"] is True and s["languages"] == ["en", "de-DE"]
-    from app import paths
+    from research_brain import paths
     assert paths.load_settings()["ocr_auto"] is True and paths.load_settings()["ocr_languages"] == ["en", "de-DE"]
     # the scan already in the library is found...
     deadline = time.time() + 30
@@ -353,7 +353,7 @@ def test_with_no_recogniser_it_says_so_and_stays_off(tmp_path, monkeypatch):
     assert st["scan"] and st["engine"] == "" and st["why"]
     assert c.post(f"/api/ocr/paper/{nid}").status_code == 400
     # and on a computer with nothing installed, the reason is a sentence about that computer
-    from app import ocr
+    from research_brain import ocr
     monkeypatch.delenv("RB_OCR_ENGINE")
     monkeypatch.setattr(ocr, "engines", lambda: [{"id": "tesseract", "name": "Tesseract", "available": False, "why": "x"}])
     monkeypatch.setattr(ocr.sys, "platform", "linux")
@@ -374,14 +374,14 @@ def test_nothing_is_sent_anywhere(tmp_path, monkeypatch):
     monkeypatch.setattr(socket.socket, "connect_ex", refuse)
     monkeypatch.setattr(socket, "create_connection", refuse)
     monkeypatch.setattr(socket, "getaddrinfo", refuse)
-    from app import netgate
+    from research_brain import netgate
     asked = []
     monkeypatch.setattr(netgate, "offline", lambda: asked.append(1) or False)
     jobs = _jobs(srv)
     jobs.start(nid)
     assert jobs.wait(60)
     assert jobs.job(nid)["state"] == "done" and not tried and not asked
-    from app import ocr
+    from research_brain import ocr
     assert ocr.state(srv.store, nid)["recognised"] == [1, 2]
 
 
@@ -402,7 +402,7 @@ def test_recognised_pages_follow_the_paper_to_the_trash_and_not_to_another_pdf(t
     nid = _import(srv, make_scanned_pdf(tmp_path / "scan.pdf"))["id"]
     c.post(f"/api/ocr/paper/{nid}")
     assert _jobs(srv).wait(60)
-    from app import ocr
+    from research_brain import ocr
     side = ocr.sidecar_path(srv.store, nid)
     assert side.is_file() and ocr.recognised_pages(srv.store, nid) == {1: False, 2: True}
     # another PDF for the same paper: the old one's recognised pages are not its pages
@@ -414,7 +414,7 @@ def test_recognised_pages_follow_the_paper_to_the_trash_and_not_to_another_pdf(t
 
 
 def test_the_limited_child_can_be_stopped(tmp_path):
-    from app import pdftext
+    from research_brain import pdftext
     script = tmp_path / "spins.py"
     script.write_text("import time\nwhile True:\n    time.sleep(0.05)\n")
     stop = threading.Event()
@@ -430,7 +430,7 @@ def test_an_ai_that_cannot_see_images_is_given_the_recognised_page(tmp_path, mon
     nid = _import(srv, make_scanned_pdf(tmp_path / "scan.pdf"))["id"]
     srv.client.post(f"/api/ocr/paper/{nid}")
     assert _jobs(srv).wait(60)
-    from app import pdfvision
+    from research_brain import pdfvision
     n = srv.store.get(nid)
     out = pdfvision.gather("what is on page 2?", [{"id": nid, "title": n["title"]}], lambda i: srv.store.pdf_path(i), sees=False, page=2)
     said = json.dumps(out, default=str)
@@ -439,7 +439,7 @@ def test_an_ai_that_cannot_see_images_is_given_the_recognised_page(tmp_path, mon
 
 # ---------------------------------------------------------------- the real recogniser of this computer
 def _real_engine() -> str:
-    from app import ocr
+    from research_brain import ocr
     saved = os.environ.pop("RB_OCR_ENGINE", None)
     try:
         return ocr.pick()
@@ -454,7 +454,7 @@ def test_the_real_recogniser_reads_a_scanned_two_column_page(tmp_path, monkeypat
     engine = _real_engine()
     if not engine:
         pytest.skip("no text recogniser on this computer")
-    from app import ocr
+    from research_brain import ocr
     monkeypatch.delenv("RB_OCR_ENGINE", raising=False)
     pdf = make_scanned_pdf(tmp_path / "scan.pdf")
     res = ocr.recognise_page(pdf, 1, engine, ["en"])

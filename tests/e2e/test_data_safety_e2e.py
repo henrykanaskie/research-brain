@@ -181,7 +181,7 @@ def test_a_proposed_finding_waits_in_memory_for_keep_or_discard(ctx, server):
     base = server["base"]
     paper = _call(base, "POST", "/api/notes", {"type": "paper", "title": "Krypton collisional radiative model",
                                                "authors": ["Dressler"], "year": 2021, "abstract": "Line ratios."})[1]["id"]
-    from app import memory as M
+    from research_brain import memory as M
     mem = M.Memory(server["vault"] / "memory", note_exists=lambda i: i == paper)
     mem.propose("Krypton line ratios gave an electron temperature of 4.2 eV near the plume.", [paper])
     mem.propose("The 811 to 826 nm ratio is the most temperature sensitive of the krypton lines.", [paper])

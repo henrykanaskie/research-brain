@@ -18,7 +18,7 @@ import pytest
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
-from app import bibexport, cite  # noqa: E402
+from research_brain import bibexport, cite  # noqa: E402
 from rb_app import load_server  # noqa: E402
 
 # ---------------------------------------------------------------------------------------------- items
@@ -443,7 +443,7 @@ def test_auto_export_validates_paths_and_rewrites_on_change(server, tmp_path):
     changes (also by the background thread), a topic export follows the topic, and a file swapped for a
     symlink is refused."""
     client, srv = server
-    from app import cite_api
+    from research_brain import cite_api
     good = tmp_path / "thesis" / "refs.bib"
     good.parent.mkdir()
     assert cite_api.validate_path(str(good), srv.VAULT) == good.resolve()
@@ -533,7 +533,7 @@ def test_auto_export_validates_paths_and_rewrites_on_change(server, tmp_path):
 def test_an_export_file_that_is_busy_is_written_soon_after(tmp_path, monkeypatch):
     """The .bib file is open in another program (Windows won't replace it then): it isn't left out of date until the
     next change to the library."""
-    from app import cite_api
+    from research_brain import cite_api
     class Busy(cite_api.AutoExporter):
         INTERVAL = 0.05
     runs = []
@@ -563,7 +563,7 @@ def test_the_reference_list_says_which_details_a_registry_confirmed(server, monk
     keeps): confirmed by a registry, Zotero's, read from the article's page, read from the PDF, or unconfirmed. The
     unconfirmed ones can be listed alone and looked up (the Refresh metadata path, behind the Offline gate); the
     exported bibliography is the same whatever the details' source."""
-    from app import metadata, netgate, provenance
+    from research_brain import metadata, netgate, provenance
     client, srv = server
     reg = add(srv, title="Kinetic simulations of Hall thrusters", authors=["Jean-Pierre Boeuf"], year=2018, doi="10.1000/kinetic")
     metadata.apply(srv.store, reg["id"], {"csl": CROSSREF_RECORD, "source": "crossref"})

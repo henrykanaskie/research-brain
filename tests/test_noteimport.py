@@ -14,7 +14,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
 from rb_app import load_server  # noqa: E402
-from app import noteimport as ni  # noqa: E402
+from research_brain import noteimport as ni  # noqa: E402
 
 
 # ---------------------------------------------------------------- HTML (paste)
@@ -167,7 +167,7 @@ def test_handwritten_photos_kept_as_pdf_then_transcribed(client):
     n = r.json()
     assert n["title"] == "Lab notebook" and n["has_pdf"] and n["body"] == "" and "handwritten" in n["tags"]
     import pypdfium2 as pdfium
-    srvmod = sys.modules["app.server"]
+    srvmod = sys.modules["research_brain.server"]
     doc = pdfium.PdfDocument(str(srvmod.store.pdf_path(n["id"])))
     assert len(doc) == 2
     doc.close()

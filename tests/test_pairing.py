@@ -82,7 +82,7 @@ def test_pairing_codes_work_once_are_rate_limited_and_expire(env, monkeypatch):
     devs = laptop.get("/api/devices").json()["devices"]
     assert [d["name"] for d in devs] == ["Pixel"]
     assert "hash" not in devs[0]
-    from app import pairing, paths
+    from research_brain import pairing, paths
     raw = json.dumps(paths.load_settings())
     token = phone.cookies.get("rb_device")
     assert token and token not in raw
@@ -159,7 +159,7 @@ def test_what_counts_as_this_computer(tmp_path):
     """is_local: a loopback peer with a loopback Host, or the server's own address, is this computer; a ts.net
     Host or proxy headers are not. On a real socket loopback works unpaired, and the same socket with a proxy's
     Host and headers needs pairing."""
-    from app.pairing import is_local
+    from research_brain.pairing import is_local
     loop = {"client": ("127.0.0.1", 1), "server": ("127.0.0.1", 8765)}
     assert is_local(loop, {"host": "127.0.0.1:8765"})
     assert is_local(loop, {"host": "localhost:8765"})
@@ -259,7 +259,7 @@ def test_a_phones_cookie_lasts_30_days_from_its_last_use(env):
     laptop, phone, other, server = env
     import datetime as dt
     from fastapi.testclient import TestClient
-    from app import pairing, paths
+    from research_brain import pairing, paths
     pair(laptop, phone, "Pixel")
     token = phone.cookies.get("rb_device")
     pairing._renewed.clear()

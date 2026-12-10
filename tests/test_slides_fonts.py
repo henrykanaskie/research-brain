@@ -17,11 +17,11 @@ import pytest
 pytest.importorskip("pptx")
 from pptx import Presentation  # noqa: E402
 
-from app import paths  # noqa: E402
-from app import slides as S  # noqa: E402
-from app import slides_design as D  # noqa: E402
-from app import slides_fonts as Fo  # noqa: E402
-from app import slides_system as G  # noqa: E402
+from research_brain import paths  # noqa: E402
+from research_brain import slides as S  # noqa: E402
+from research_brain import slides_design as D  # noqa: E402
+from research_brain import slides_fonts as Fo  # noqa: E402
+from research_brain import slides_system as G  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 P_NS = "{http://schemas.openxmlformats.org/presentationml/2006/main}"

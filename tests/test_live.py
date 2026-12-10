@@ -137,7 +137,7 @@ def test_streams_match_the_plain_endpoints(srv):
 
 def test_stream_line_parser():
     """Claude CLI stream-json lines become text (the result tops up missed deltas), and a login error is caught."""
-    from app.claude_cli import parse_stream_line
+    from research_brain.claude_cli import parse_stream_line
     st = {}
     lines = [
         '{"type":"system","subtype":"init"}',
@@ -181,7 +181,7 @@ def test_event_stream_ends_when_bus_closes():
     it with server-stopped, which the stream sends before it ends, so the app's window closes itself instead of
     staying open on a dead map (static/live.js)."""
     import asyncio
-    from app import live
+    from research_brain import live
 
     class Req:
         async def is_disconnected(self):

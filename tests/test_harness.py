@@ -55,7 +55,7 @@ CASES = [
 def test_two_formats_that_fit_about_equally_are_both_named():
     """A request a chart or a page could answer gets a hint naming both, so the model picks rather than being
     pushed into the wrong one."""
-    from app import intent
+    from research_brain import intent
     q = "Visualize how these values change over time and let me adjust the smoothing window: 3, 5, 4, 6, 8, 7."
     d = intent.detect(q)
     assert d and d.get("alt") and {d["kind"], d["alt"]} == {"page", "chart"}, d
@@ -66,13 +66,13 @@ def test_two_formats_that_fit_about_equally_are_both_named():
 
 @pytest.mark.parametrize("q,kind", CASES)
 def test_the_question_says_what_to_make(q, kind):
-    from app import intent
+    from research_brain import intent
     d = intent.detect(q)
     assert (d and d["kind"]) == kind, (q, d)
 
 
 def test_the_hint_names_the_block_and_gives_small_models_a_template():
-    from app import intent
+    from research_brain import intent
     q = "Make a chart of thrust by propellant: Xe 10, Kr 8"
     rich, lite = intent.hint(q, "rich"), intent.hint(q, "lite")
     assert "```chart" in rich and "template" not in rich.lower() and len(rich) < 400
@@ -83,7 +83,7 @@ def test_the_hint_names_the_block_and_gives_small_models_a_template():
 
 
 def test_blocks_in_the_wrong_fence_are_relabelled_by_their_shape():
-    from app import formats as F
+    from research_brain import formats as F
     chart = '```json\n{"kind": "bar", "data": [{"a": 1}], "x": "a", "y": "a"}\n```'
     vega = '```vega-lite\n{"mark": "bar", "encoding": {}}\n```'
     diagram = '```mermaid\n{"nodes": [{"id": "a"}], "edges": []}\n```'
@@ -105,7 +105,7 @@ def test_blocks_in_the_wrong_fence_are_relabelled_by_their_shape():
 def test_a_spec_written_with_no_fence_at_all_gets_its_fence():
     """A small model asked for a chart often answers with the JSON alone, or after a line of prose: it is drawn.
     JSON that isn't one of the app's blocks, JSON inside a code block, a cut-off object and a `{` in a sentence stay."""
-    from app import formats as F
+    from research_brain import formats as F
     spec = '{"kind": "bar", "title": "Isp", "data": [{"name": "Hall", "value": 900}], "x": "name", "y": "value"}'
     assert F.promote_blocks(spec) == "```chart\n" + spec + "\n```"
     out = F.promote_blocks("Here is the chart:\n" + spec + "\nIt shows one bar.")
@@ -119,7 +119,7 @@ def test_a_spec_written_with_no_fence_at_all_gets_its_fence():
 
 def test_the_chat_sends_the_hint_with_the_question(server):
     srv, c = server
-    from app import agents
+    from research_brain import agents
     fb = FakeBackend("fake-small", script=["```chart\n{\"kind\": \"bar\"}\n```"] * 3)
     fb.kind = "local-server"  # a model on this computer: the template
     agents.register(fb)
@@ -152,7 +152,7 @@ POLISHED = '{"kind": "bar", "title": "Ion current by propellant", "data": [{"g":
 
 def test_polish_shows_the_agent_its_figure_and_goes_through_the_privacy_log(server):
     srv, c = server
-    from app import agents
+    from research_brain import agents
     see = SeeingBackend("fake-eyes", script=[f"Better:\n```chart\n{POLISHED}\n```"])
     blind = FakeBackend("fake-blind")
     agents.register(see); agents.register(blind)
@@ -201,7 +201,7 @@ def test_polish_shows_the_agent_its_figure_and_goes_through_the_privacy_log(serv
 ])
 def test_natural_phrasings_without_format_words(q, kind):
     """Requests typed without naming a format still route (the round-5 judge found 5 of 13 new phrasings missed)."""
-    from app import intent
+    from research_brain import intent
     d = intent.detect(q)
     if kind is None:  # not forced: the model decides (a diagram only when it really helps)
         assert d is None or d["kind"] != "diagram", (q, d)
@@ -210,7 +210,7 @@ def test_natural_phrasings_without_format_words(q, kind):
 
 
 def test_slide_the_verb_is_not_slides():
-    from app import intent
+    from research_brain import intent
     d = intent.detect("Give my students a thing where they slide the damping and watch resonance appear.")
     assert d and d["kind"] != "slides"
 
@@ -223,7 +223,7 @@ def test_slide_the_verb_is_not_slides():
 ])
 def test_a_diagram_is_not_forced_on_ordinary_questions(q):
     """Diagrams only when asked for (or picked in Make): ordinary questions about steps or mechanisms get prose."""
-    from app import intent
+    from research_brain import intent
     d = intent.detect(q)
     assert not d or d["kind"] != "diagram", (q, d)
 
@@ -231,7 +231,7 @@ def test_a_diagram_is_not_forced_on_ordinary_questions(q):
 @pytest.mark.parametrize("q", ["Draw the extraction protocol as a flowchart.", "Diagram how the pipeline handles missing values.",
                                "Lay out the architecture of the rig."])
 def test_a_diagram_asked_for_is_still_made(q):
-    from app import intent
+    from research_brain import intent
     d = intent.detect(q)
     assert d and d["kind"] == "diagram", (q, d)
 
@@ -253,7 +253,7 @@ def test_web_search_with_another_agent_still_answers_and_says_why(server):
     """Web search runs through Claude Code's tools. Another agent still answers the question (with your images if it
     can see), says in one line that it didn't search the web, and never drops the images silently."""
     srv, c = server
-    from app import agents
+    from research_brain import agents
     see = SeeingBackend("fake-eyes", script=["It is a bar chart of ion current."])
     blind = FakeBackend("fake-blind", script=["From the words alone: probably a plot."])
     agents.register(see); agents.register(blind)

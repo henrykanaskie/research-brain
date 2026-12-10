@@ -1,6 +1,6 @@
 name: release
 
-# Push a tag like v0.7.0 (matching __version__ in app/__init__.py) to publish a release:
+# Push a tag like v0.7.0 (matching __version__ in src/research_brain/__init__.py) to publish a release:
 #   git tag v0.7.0 && git push origin v0.7.0
 # The full test suite runs first on Linux, Windows and macOS. The release gets the wheel, the install
 # scripts, constraints.txt, the browser extension as a zip and latest.json, the file `research-brain
@@ -33,9 +33,9 @@ jobs:
           python-version: "3.12"
       - name: Check the tag matches the app's version
         run: |
-          V=$(python -c "import re;print(re.search(r'__version__ = \"([^\"]+)\"', open('app/__init__.py').read()).group(1))")
+          V=$(python -c "import re;print(re.search(r'__version__ = \"([^\"]+)\"', open('src/research_brain/__init__.py').read()).group(1))")
           if [ "v$V" != "$GITHUB_REF_NAME" ]; then
-            echo "::error::Tag $GITHUB_REF_NAME doesn't match __version__ $V in app/__init__.py"; exit 1
+            echo "::error::Tag $GITHUB_REF_NAME doesn't match __version__ $V in src/research_brain/__init__.py"; exit 1
           fi
           echo "VERSION=$V" >> "$GITHUB_ENV"
       - name: Build the wheel and source archive

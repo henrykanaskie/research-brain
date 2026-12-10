@@ -25,7 +25,7 @@ $Here = Split-Path -Parent $MyInvocation.MyCommand.Path
 $Src = $env:RB_SOURCE
 if (-not $Src) {
   if (Test-Path (Join-Path $Here "latest.json")) { $Src = $Here }
-  elseif ((Test-Path (Join-Path $Here "pyproject.toml")) -and (Test-Path (Join-Path $Here "app"))) { $Src = $Here }
+  elseif ((Test-Path (Join-Path $Here "pyproject.toml")) -and (Test-Path (Join-Path $Here "src\research_brain"))) { $Src = $Here }
   else { Fail "Set RB_SOURCE to a research_brain wheel or release folder." }
 }
 

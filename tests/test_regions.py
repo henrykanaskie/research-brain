@@ -14,7 +14,7 @@ from types import SimpleNamespace
 
 import numpy as np
 
-from app import regions, topics
+from research_brain import regions, topics
 from rb_app import load_server
 from test_questions import Recorder, server  # noqa: F401
 
@@ -287,7 +287,7 @@ def test_ai_names_regions_from_titles_without_private_ones(tmp_path, monkeypatch
 def test_region_changes_from_the_chat_preview_apply_and_undo(server):
     """The chat proposes changes as JSON; nothing changes until Apply. Apply moves, adds, takes out, renames, makes a
     new region for a new name and sets main regions; Undo puts every region and main region back."""
-    from app import region_edit
+    from research_brain import region_edit
     srv, c = server
     mk = lambda t: c.post("/api/notes", json={"type": "paper", "title": t, "abstract": t}).json()["id"]
     a, b, d = mk("Krypton cross sections"), mk("Xenon cross sections"), mk("Hall thruster erosion")
@@ -382,7 +382,7 @@ def test_subsections_group_papers_inside_their_region_and_live_only_in_the_app(s
 
 
 def test_the_chat_structures_a_region_into_subsections_and_undo_puts_them_back(server):
-    from app import region_edit
+    from research_brain import region_edit
     srv, c = server
     kr, ha = _krypton_and_hall(c)
     old = c.post("/api/subsections", json={"name": "Old split", "ids": kr[:4]}).json()
@@ -431,7 +431,7 @@ def test_every_chat_asked_to_sort_a_region_gets_its_papers(server):
     """Organize with AI once went to the General chat, which got only the question ("I can't see the contents of
     the region"). The library chat, the General chat and Research all get the regions, their papers and their
     subsections when asked to change them."""
-    from app import agents
+    from research_brain import agents
     from test_questions import Recorder
     srv, c = server
     kr, ha = _krypton_and_hall(c)
@@ -598,7 +598,7 @@ def test_section_or_group_words_alone_dont_bring_in_region_editing():
     """The region-edit instructions go only with a region word or a change to papers, notes or the library: a page
     where you "switch sections on and off", "group the data by site" or "which sections of the paper ..." isn't a
     request to change regions (a small model wrote a stray "Region changes" section for one)."""
-    from app import region_edit
+    from research_brain import region_edit
     for q in ["Move the krypton papers into Cross sections", "Rename Downloads to Probe diagnostics",
               "split this into subsections", "sort my notes into groups", "put these papers in the main region",
               "reorganize my library"]:

@@ -5,7 +5,7 @@ import time
 
 import pytest
 
-from app import libraryget
+from research_brain import libraryget
 from test_api import client, make_pdf  # noqa: F401  (fixture)
 
 
@@ -31,7 +31,7 @@ def test_the_library_link():
 
 
 def test_its_pdf_is_found_in_downloads_and_attached(client, tmp_path, monkeypatch):
-    from app import server
+    from research_brain import server
     store = server.store
     dl = tmp_path / "Downloads"
     dl.mkdir()

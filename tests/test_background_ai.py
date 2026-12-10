@@ -25,7 +25,7 @@ FIXED = '{"data": {"values": [{"a": 1}]}, "mark": "bar", "encoding": {"x": {"fie
 @pytest.fixture()
 def fake(server):  # noqa: F811
     srv, c = server
-    from app import agents
+    from research_brain import agents
     fb = FakeBackend("fake-bg")
     agents.register(fb)
     assert c.put("/api/agents/active", json={"id": "fake-bg"}).status_code == 200
@@ -47,14 +47,14 @@ def test_the_buffer_is_yours_from_off_to_half_a_window(server):  # noqa: F811
     assert c.get("/api/plan-usage").json()["settings"]["buffer"] == 0.5  # a refused value changes nothing
     assert put("lots").status_code in (400, 422)
     # a value saved by hand out of range is read as the nearest allowed one
-    from app import paths, planlimits
+    from research_brain import paths, planlimits
     paths.save_settings({"plan_usage": {"buffer": 0.9}})
     assert planlimits.settings_out()["buffer"] == 0.5
 
 
 def test_the_buffer_holds_back_at_the_level_you_set(tmp_path, monkeypatch):
     monkeypatch.setenv("RB_DATA_DIR", str(tmp_path / "data"))
-    from app import planlimits as pl
+    from research_brain import planlimits as pl
     pl.reset_for_tests()
     import time
     pl.observe({"type": "rate_limit_event", "rate_limit_info": {"unifiedWindows": {
@@ -70,7 +70,7 @@ def test_the_buffer_holds_back_at_the_level_you_set(tmp_path, monkeypatch):
 # ---------------------------------------------------------------- the last request, and answers counted under their own purpose
 def test_the_last_request_and_each_answer_under_its_own_purpose(fake):
     srv, c, fb = fake
-    from app import agents, privacy
+    from research_brain import agents, privacy
     assert c.get("/api/ai-usage").json()["usage"]["last"] is None
 
     def answer(prompt):
@@ -123,7 +123,7 @@ def test_the_details_queue_knows_who_asked(tmp_path, monkeypatch):
     """later() outside no_ai() may use the AI (an import you started); inside (a linked folder's own check) not; a
     paper queued both ways gets the AI."""
     monkeypatch.setenv("RB_DETAILS_AUTO", "1")
-    from app import details as dm
+    from research_brain import details as dm
     monkeypatch.setattr(dm, "_queue", [])
 
     class Alive:  # a worker "running": nothing is started, the queue is only looked at
@@ -143,7 +143,7 @@ def test_the_details_queue_knows_who_asked(tmp_path, monkeypatch):
 
 def test_a_linked_folders_own_check_adds_papers_without_the_ai(tmp_path, monkeypatch):
     srv = load_server(monkeypatch, tmp_path, RB_MEMORY_WATCH="0", RB_WATCH="0")
-    from app import details, linked_api
+    from research_brain import details, linked_api
     seen = []
     ran = []
 
@@ -280,7 +280,7 @@ def test_automatic_polish_only_when_turned_on_and_logged_as_automatic(fake):
 # ---------------------------------------------------------------- input is what you typed; context what research brain added
 def test_input_is_what_you_typed_and_context_what_research_brain_added(fake):
     srv, c, fb = fake
-    from app import budget, privacy
+    from research_brain import budget, privacy
     for t in ("Hall thruster breathing mode", "Anomalous transport in Hall thrusters"):
         c.post("/api/notes", json={"type": "paper", "title": t, "abstract": t + ". " + "Ionization fronts oscillate. " * 40})
     q = "Why does the breathing mode happen? Here is what I pasted: ionization fronts move at 10 to 30 kHz."

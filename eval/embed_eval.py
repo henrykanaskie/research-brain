@@ -32,8 +32,8 @@ import numpy as np
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
-from app.embed import _chunks, note_text  # noqa: E402
-from app.store import Store  # noqa: E402
+from research_brain.embed import _chunks, note_text  # noqa: E402
+from research_brain.store import Store  # noqa: E402
 
 DEFAULT_MODELS = ["tfidf", "sentence-transformers/all-MiniLM-L6-v2", "allenai/specter2_base"]
 
@@ -74,7 +74,7 @@ def load_pairs(path: Path, notes: dict) -> tuple[list[tuple[str, str, int]], lis
 
 # ---------------------------------------------------------------- models
 def embed_tfidf(ids: list[str], docs: dict[str, str]) -> np.ndarray:
-    from app.textvec import TfidfVectorizer
+    from research_brain.textvec import TfidfVectorizer
     vec = TfidfVectorizer(stop_words="english", sublinear_tf=True, ngram_range=(1, 2), min_df=1,
                           max_df=0.9 if len(ids) > 5 else 1.0)
     return vec.fit_transform([docs[i] or i for i in ids]).toarray().astype(np.float32)

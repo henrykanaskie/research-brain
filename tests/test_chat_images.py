@@ -91,7 +91,7 @@ def test_images_go_along_with_web_search(client):
 def test_claude_web_call_with_images_sends_both(monkeypatch):
     """The command line has exactly the web tools (pre-approved, init guard told), and stdin is one stream-json
     user message with the image block and the text."""
-    from app import claude_cli
+    from research_brain import claude_cli
     monkeypatch.delenv("RB_FAKE_CLAUDE", raising=False)
     monkeypatch.setattr(claude_cli, "find_claude", lambda: "/usr/bin/claude")
     seen = {}

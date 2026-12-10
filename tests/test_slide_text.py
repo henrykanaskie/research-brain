@@ -10,7 +10,7 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from test_agents import data_dir  # noqa: E402,F401  (fixture)
 
-from app import slides as S, slides_convert as C, slidetype as T  # noqa: E402
+from research_brain import slides as S, slides_convert as C, slidetype as T  # noqa: E402
 
 CHART = '```chart\n{"title": "Thrust vs power", "data": {"values": [{"p": 1, "t": 50}, {"p": 2, "t": 90}]}, "mark": "line", "encoding": {"x": {"field": "p"}, "y": {"field": "t"}}}\n```'
 TABLE = "### Yields by method\n\n| Method | Yield | n |\n|---|---|---|\n| Flow | 82% | 3 |\n| Batch | 64% | 3 |\n"

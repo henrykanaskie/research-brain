@@ -2,7 +2,7 @@
 import socket
 from pathlib import Path
 
-from app import serverwatch
+from research_brain import serverwatch
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -29,6 +29,6 @@ def test_a_stopped_server_is_gone():
 
 def test_both_windows_check_before_restarting_or_reloading():
     for name in ("winwindow.py", "macwindow.py"):
-        src = (ROOT / "app" / name).read_text(encoding="utf-8")
+        src = (ROOT / "src" / "research_brain" / name).read_text(encoding="utf-8")
         loop = src[src.index("misses, "):]  # the watcher: misses and what else it keeps, then its loop
         assert loop.index("serverwatch.gone(url") < loop.index("misses += 1") < loop.index("start()"), name

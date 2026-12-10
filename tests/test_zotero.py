@@ -385,7 +385,7 @@ def test_import_everything_with_fragments_then_reimport(env, zdir):
     assert sum(1 for l in g["links"] if l["kind"] == "part") == 4
 
     # the HTML to Markdown conversion used for notes
-    from app.zotero import html_to_markdown
+    from research_brain.zotero import html_to_markdown
     assert html_to_markdown("<p>a &amp; b</p><p>c<br>d</p>") == "a & b\n\nc\nd"
     assert html_to_markdown("<ul><li>x<ul><li>y</li></ul></li><li>z</li></ul>") == "- x\n  - y\n- z"
     assert html_to_markdown("<blockquote><p>quoted</p></blockquote>") == "> quoted"
@@ -453,7 +453,7 @@ def test_reads_wal_while_zotero_is_open(tmp_path, monkeypatch):
     assert (zdir / "zotero.sqlite-wal").stat().st_size > 0
     monkeypatch.setenv("RB_ZOTERO_DIR", str(zdir))
     purge_app()
-    zotero = importlib.import_module("app.zotero")
+    zotero = importlib.import_module("research_brain.zotero")
     lib = zotero.read_library(zdir)
     assert "Only in the WAL" in [it["title"] for it in lib["items"]]
     live.close()

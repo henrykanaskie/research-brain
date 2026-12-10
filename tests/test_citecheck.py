@@ -17,7 +17,7 @@ import pytest
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
-from app import citecheck  # noqa: E402
+from research_brain import citecheck  # noqa: E402
 
 P4 = ("We measured a breathing mode resonance at 23.7 kHz in the zirconium lined channel, caused by cathode "
       "coupling to the discharge current.")
@@ -129,7 +129,7 @@ def test_quotations_without_a_page_short_ones_and_block_quotes():
 
 def test_the_quote_check_is_the_idea_cards_lookup():
     """find_quote calls app/cards.py PaperText.locate (the validation idea cards use), without its fuzzy step."""
-    from app import cards
+    from research_brain import cards
     pt = cards.PaperText(FULL)
     assert citecheck.find_quote("resonance at 23.7 kHz", pt)["page"] == 4
     assert citecheck.find_quote("resonance at 23.7 kHz in the zirconium coated channel, caused by", pt) is None
@@ -193,7 +193,7 @@ def test_wording_that_is_nowhere_in_the_cited_paper_is_flagged_and_nothing_is_re
 
 
 def test_a_deep_run_keeps_its_report_check(monkeypatch):
-    from app import novelty
+    from research_brain import novelty
     texts = citecheck.paper_texts(PAPERS)
     assert novelty._report_check("It hit 35 kHz [P1], says [P42].", PAPERS) == \
         citecheck.check_report("It hit 35 kHz [P1], says [P42].", texts)
@@ -207,7 +207,7 @@ REAL = {"papers": [{"paper": "P1", "rel": "no", "aspects": []}, {"paper": "P2", 
 
 
 def test_json_obj_without_a_wanted_key_is_the_first_object_as_before():
-    from app.novelty import _json_obj
+    from research_brain.novelty import _json_obj
     assert _json_obj('Sure: {"parts": [{"name": "a"}]} done') == {"parts": [{"name": "a"}]}
     assert _json_obj('{"a": "$\\alpha$"}') == {"a": "$\\alpha$"}
     assert _json_obj("no json here {P1, P2}") is None
@@ -216,7 +216,7 @@ def test_json_obj_without_a_wanted_key_is_the_first_object_as_before():
 def test_json_obj_takes_the_reply_not_an_example_or_another_object():
     """Before: the first object won, so a quoted example of the format marked P1 "high" though the reply said
     "no", and a different object written first hid the whole reply."""
-    from app.novelty import _json_obj
+    from research_brain.novelty import _json_obj
     example = 'The format is {"papers": [{"paper": "P1", "rel": "high", "aspects": [1, 3]}]}. My answer:\n```json\n'
     assert _json_obj(example + json.dumps(REAL) + "\n```", "papers") == REAL
     assert _json_obj('{"note": "thinking"} ' + json.dumps(REAL), "papers") == REAL
@@ -227,7 +227,7 @@ def test_json_obj_takes_the_reply_not_an_example_or_another_object():
 
 
 def test_json_obj_keeps_the_complete_entries_of_a_reply_that_was_cut_off():
-    from app.novelty import _json_obj
+    from research_brain.novelty import _json_obj
     cut = json.dumps(REAL)[:-30]
     assert _json_obj(cut) == REAL["papers"][0]  # without the key: an entry was taken for the whole reply
     assert _json_obj(cut, "papers") == {"papers": [REAL["papers"][0]]}
@@ -237,7 +237,7 @@ def test_json_obj_keeps_the_complete_entries_of_a_reply_that_was_cut_off():
 
 def test_screening_follows_the_reply_when_an_example_comes_first():
     """Through the deep search itself: P1 is screened "no" (the reply), not "high" (the example before it)."""
-    from app import deepsearch
+    from research_brain import deepsearch
     reply = ('For example {"papers": [{"paper": "P1", "rel": "high", "aspects": [1]}]}.\n'
              + json.dumps({"papers": [{"paper": "P1", "rel": "no", "aspects": []}, {"paper": "P2", "rel": "some", "aspects": [1]}]}))
     assert deepsearch._json_obj(reply, "papers")["papers"][0]["rel"] == "no"

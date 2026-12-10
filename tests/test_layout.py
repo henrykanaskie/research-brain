@@ -19,7 +19,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 @pytest.fixture()
 def store(tmp_path, monkeypatch):
     monkeypatch.setenv("RB_DATA_DIR", str(tmp_path / "data"))
-    from app.store import Store
+    from research_brain.store import Store
     return Store(tmp_path / "lib")
 
 
@@ -44,7 +44,7 @@ def test_each_kind_has_its_folder_and_a_readable_file(store):
     assert "links:" not in text and "doi:" not in text and "abstract:" not in text  # empty fields left out
     got = store.get(p["id"])
     assert got["links"] == [] and got["doi"] == "" and got["authors"] == ["A. One", "B. Two"]
-    from app.layout import safe_name
+    from research_brain.layout import safe_name
     assert safe_name('a/b\\c:d*e?f"g<h>i|j#k^l[m]') == "a b c d e f g h i j k l m"
     assert safe_name("  ...  ") == "Untitled" and safe_name("CON") == "CON note"
     long = safe_name("word " * 40)
@@ -56,8 +56,8 @@ def test_a_note_s_whole_path_stays_under_windows_limit(tmp_path, monkeypatch):
     for the save's temporary name), or a Windows PC without long paths couldn't write it and research brain didn't
     start. Names are shortened only as much as needed."""
     monkeypatch.setenv("RB_DATA_DIR", str(tmp_path / "data"))
-    from app.layout import PATH_MAX
-    from app.store import Store
+    from research_brain.layout import PATH_MAX
+    from research_brain.store import Store
     import tempfile
     base = Path(tempfile.mkdtemp(dir="/tmp" if os.path.isdir("/tmp") and os.name != "nt" else None))  # a short start
     root = base / "OneDrive - A University With A Long Name"
@@ -123,7 +123,7 @@ def test_files_made_outside_the_app(store):
 
 
 def test_the_documents_folder(tmp_path, monkeypatch):
-    from app import paths
+    from research_brain import paths
     home = tmp_path / "home"
     (home / "Documents").mkdir(parents=True)
     monkeypatch.setattr(Path, "home", lambda: home)
@@ -170,7 +170,7 @@ def test_migration_keeps_every_file_and_its_text_and_resumes_when_interrupted(tm
     migration took files for their own copies and deleted them. A migration cut off part way resumes on the
     next run without duplicates."""
     monkeypatch.setenv("RB_DATA_DIR", str(tmp_path / "data"))
-    from app import migrate
+    from research_brain import migrate
     v = tmp_path / "lib"
     files = _old_library(v)
     res = migrate.run(v, log=lambda m: None)
@@ -184,7 +184,7 @@ def test_migration_keeps_every_file_and_its_text_and_resumes_when_interrupted(tm
     assert got["Notes/broken.md"].read_text() == "---\nid: broken\n" + files["notes/broken.md"][4:]
     assert got["PDFs/plasma-paper-1996.pdf"].read_text() == "%PDF-1.4 x" and got["Notes/figure.png"].read_text() == "an image"
     assert not any(n in os.listdir(v) for n in ("notes", "topics", "pdfs", ".v1-notes", ".v1-topics", ".v1-pdfs"))
-    from app.store import Store
+    from research_brain.store import Store
     s = Store(v)
     assert {n["id"] for n in s.all()} == {"plasma-paper-1996", "plasma-paper-1996-p-2", "an-idea", "a-question", "broken"}
     assert s.get("an-idea")["links"] == ["plasma-paper-1996"] and s.get("plasma-paper-1996")["has_pdf"]
@@ -218,7 +218,7 @@ def test_migration_never_overwrites_or_drops_a_pdf_so_its_zip_can_leave_pdfs_out
     import hashlib
     import zipfile
 
-    from app import migrate
+    from research_brain import migrate
     monkeypatch.setenv("RB_DATA_DIR", str(tmp_path / "data"))
     v = tmp_path / "lib"
     _old_library(v)
@@ -281,8 +281,8 @@ def test_backup_covers_the_documents_folder(tmp_path, monkeypatch):
     import subprocess
     monkeypatch.setenv("RB_DATA_DIR", str(tmp_path / "data"))
     monkeypatch.setenv("RB_DOCUMENTS_DIR", str(tmp_path / "docs"))
-    from app import backup
-    from app.store import Store
+    from research_brain import backup
+    from research_brain.store import Store
     s = Store(tmp_path / "lib")
     s.create({"type": "note", "title": "Backed up"})
     (s.docs / "PDFs" / "big.pdf").write_bytes(b"%PDF")
@@ -312,7 +312,7 @@ def test_deleted_notes_go_at_once_but_files_vanishing_for_a_moment_dont_empty_th
 
     # gone for real: removed once a later look still misses them
     clock = [1000.0]
-    monkeypatch.setattr("app.meta.time.monotonic", lambda: clock[0])
+    monkeypatch.setattr("research_brain.meta.time.monotonic", lambda: clock[0])
     shutil.rmtree(notes)
     assert len(store.all()) == 8
     clock[0] += 10
@@ -324,7 +324,7 @@ def test_an_outside_edit_is_always_seen_at_once(tmp_path):
     the very next look, however quickly one follows the other (on Windows the folder's own listing is used, which must
     not lag behind the files)."""
     import time
-    from app.store import Store
+    from research_brain.store import Store
     s = Store(tmp_path / "vault")
     ids = [s.create({"type": "paper", "title": f"Paper number {i}"})["id"] for i in range(5)]
     s.all()

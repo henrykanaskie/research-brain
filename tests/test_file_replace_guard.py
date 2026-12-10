@@ -3,7 +3,7 @@ reader holds the file. A raw os.replace / Path.replace failed releases with "Acc
 import re
 from pathlib import Path
 
-APP = Path(__file__).resolve().parent.parent / "app"
+APP = Path(__file__).resolve().parent.parent / "src" / "research_brain"
 RAW = re.compile(r"\bos\.replace\(|\b\w+\.replace\(\s*\w+\s*\)\s*(?:#.*)?$")
 ALLOWED = {("paths.py", "tmp.replace(dst)"), ("paths.py", "src.replace(old)"),  # paths.py: its fallbacks when loaded outside the package
            # update_run.py runs by itself while the package is being replaced (standard library only, it must not

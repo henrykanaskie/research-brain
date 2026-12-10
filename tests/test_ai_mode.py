@@ -35,7 +35,7 @@ def data_dir(tmp_path, monkeypatch):
 
 
 def _policy():
-    from app.agents import policy
+    from research_brain.agents import policy
     return policy
 
 
@@ -74,7 +74,7 @@ def test_a_settings_file_that_cannot_be_read_as_settings_is_secure(data_dir, con
 def test_every_error_on_the_way_to_the_mode_is_secure(data_dir, monkeypatch):
     """An unreadable file, a folder where the file should be, and any exception at all while reading."""
     policy = _policy()
-    from app import paths
+    from research_brain import paths
     f = data_dir / "settings.json"
     f.write_text(json.dumps({"ai_mode": "normal"}))
     assert policy.mode() == "normal"
@@ -106,7 +106,7 @@ def test_the_table_is_fixed_and_names_one_tool_for_one_ai(data_dir):
     """Secure: Claude Code's two web tools and nothing for anyone else. Normal: the same plus search_web for
     Antigravity. Every other AI the app knows has no tool in either mode, and odd ids answer nothing."""
     policy = _policy()
-    from app import agents, claude_cli
+    from research_brain import agents, claude_cli
     ids = [b.id for b in agents.all_backends()]
     assert {"claude", "antigravity", "codex", "gemini", "copilot", "opencode", "qwen", "ollama"} <= set(ids)
     for mode in ("secure", "normal"):
@@ -158,12 +158,12 @@ def test_an_environment_variable_or_a_library_file_cannot_set_the_mode(data_dir,
 def test_one_writer_and_one_reader_of_the_mode_in_the_whole_app():
     """In the app's code the saved value is written by policy.set_mode alone, that function is called by the one
     route alone, and no page script but the Settings one knows the route (no palette command, no chat code)."""
-    app_dir = ROOT / "app"
+    app_dir = ROOT / "src" / "research_brain"
     key = [f.relative_to(ROOT).as_posix() for f in app_dir.rglob("*.py") if "ai_mode" in f.read_text(encoding="utf-8")]
-    assert key == ["app/agents/policy.py"], key
+    assert key == ["src/research_brain/agents/policy.py"], key
     setters = [f.relative_to(ROOT).as_posix() for f in app_dir.rglob("*.py") if "set_mode(" in f.read_text(encoding="utf-8")
                and f.name != "policy.py"]
-    assert setters == ["app/server.py"], setters
+    assert setters == ["src/research_brain/server.py"], setters
     server = (app_dir / "server.py").read_text(encoding="utf-8")
     assert server.count("policy.set_mode(") == 1 and server.count('"/api/agents/mode"') == 2   # GET and PUT
     for name in ("agent.py", "research_tools.py", "mcp_server.py", "weeks_api.py", "cli.py", "privacy_api.py",
@@ -339,7 +339,7 @@ def agy(app_env, tmp_path, monkeypatch):
     server.agents.forget_detection()
     server.agents.set_active("antigravity")
     assert server._ai_agent().id == "antigravity"
-    from app import finder, litsearch
+    from research_brain import finder, litsearch
     monkeypatch.setattr(finder, "from_answer", lambda *a, **k: None)
     calls = []
     real_apply = litsearch.apply
@@ -457,7 +457,7 @@ def test_a_search_redirect_is_shown_as_a_search_result_and_never_opened(monkeypa
     """Antigravity's search hands the model Google redirect links named for the site. In the answer such a link
     keeps the name it came with, marked "(search result)"; its address is never shown as the page's. The app does
     not open links of a web answer, so an On deck card comes only from a DOI or arXiv id the answer writes."""
-    from app import finder, ownweb, paperlink
+    from research_brain import finder, ownweb, paperlink
     red = "https://vertexaisearch.cloud.google.com/grounding-api-redirect/AUZIYQH-abc_123"
     text = (f"Sheaths form at walls [nature.com]({red}) and [aps.org]({red}2). See also {red}3. "
             f"Bare in a list: <{red}4> and [{red}5]({red}5) and []({red}6). "
@@ -486,7 +486,7 @@ def test_a_search_redirect_is_shown_as_a_search_result_and_never_opened(monkeypa
         return {"title": "A theory of the sheath", "doi": "10.1000/bohm.1949", "year": 1949, "authors": ["D. Bohm"]} \
             if kw.get("doi") == "10.1000/bohm.1949" else None
     monkeypatch.setattr(finder.scout, "lookup_work", lookup_work)
-    from app import metadata
+    from research_brain import metadata
     monkeypatch.setattr(metadata, "enabled", lambda: True)
     seen = {}
     real = finder.from_answer

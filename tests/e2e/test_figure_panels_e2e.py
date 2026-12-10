@@ -440,7 +440,7 @@ def test_figure_numbers_follow_the_order_of_the_figures(page_in, srv):
     text = p.evaluate("() => window.RBCopyText.fromMarkdown(window.__rb.S.chat[1].content)")
     assert "Figure 1. A plasma, sketched" in text and "Figure 2. Thrust at 400 W by propellant." in text and "Figure 3. The analysis in three steps." in text
     # the app and the note export read a block's caption the same way
-    from app import figcaptions
+    from research_brain import figcaptions
     assert figcaptions.number(f"{c}\n\n{a}\n\n{b}")[0].count("**Figure") == 3
     for lang, src in (("chart", json.dumps(CHART)), ("diagram", json.dumps({**DIAGRAM, "caption": "x  y"})), ("mermaid", SEQUENCE)):
         assert p.evaluate("([l, s]) => window.RBFigures.captionOf(l, s)", [lang, src]) == figcaptions.caption_of(lang, src)

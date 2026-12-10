@@ -9,7 +9,7 @@ import pytest
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
-from app import figcaptions  # noqa: E402
+from research_brain import figcaptions  # noqa: E402
 from rb_app import load_server  # noqa: E402
 
 CHART = {"kind": "bar", "title": "Thrust by gas", "caption": "Thrust at 400 W for each propellant.",

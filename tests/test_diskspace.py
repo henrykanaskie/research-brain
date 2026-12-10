@@ -9,7 +9,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from app import acquire, diskspace, paths
+from research_brain import acquire, diskspace, paths
 
 from test_api import client, make_pdf  # noqa: F401  (fixture)
 
@@ -101,10 +101,10 @@ def test_hash_index_never_reads_an_online_only_pdf(tmp_path, monkeypatch):
 def test_a_full_disk_answers_507_keeps_the_note_whole_and_refuses_a_pdf(client, monkeypatch):
     """A disk that fills mid-save answers 507 with disk_full, keeps the note's old text and leaves no temp file;
     with too little room a PDF import is refused with 507 and nothing stored, and the status says the disk is low."""
-    from app import server
+    from research_brain import server
     nid = client.post("/api/notes", json={"type": "note", "title": "Kept whole", "body": "before"}).json()["id"]
     before = server.store.get(nid)["body"]
-    from app import fsio  # a note is written beside itself, flushed, then swapped in (fsio.write_atomic)
+    from research_brain import fsio  # a note is written beside itself, flushed, then swapped in (fsio.write_atomic)
     real = fsio.os.fsync
 
     def full(fd):  # the disk fills while the temporary file (half written by then) is flushed
@@ -128,7 +128,7 @@ def test_a_full_disk_answers_507_keeps_the_note_whole_and_refuses_a_pdf(client, 
 
 
 def test_keep_new_pdfs_online_only(client, monkeypatch):
-    from app import server
+    from research_brain import server
     ds = server.diskspace  # the client fixture reloads the app's modules
     asked = []
     monkeypatch.setattr(ds, "keep_online_only", lambda p, recursive=False: asked.append((Path(p).name, recursive)) or True)

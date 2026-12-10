@@ -84,7 +84,7 @@ def _pictures(slide) -> int:
 
 # ---------------------------------------------------------------- reading an outline
 def test_normalize_is_lenient_and_says_plainly_what_is_wrong(data_dir):
-    from app import slides as S
+    from research_brain import slides as S
     o, warnings = S.normalize(json.dumps(OUTLINE))
     assert [s["layout"] for s in o["slides"]] == ["title", "bullets", "two-column", "figure", "quote", "section", "closing"]
     assert o["slides"][1]["bullets"] == ["Oscillates at 10 to 30 kHz", ["sub point"], "Limits efficiency"]
@@ -103,7 +103,7 @@ def test_normalize_is_lenient_and_says_plainly_what_is_wrong(data_dir):
 
 
 def test_layouts_are_chosen_from_the_templates_own(data_dir, tmp_path):
-    from app import slides as S
+    from research_brain import slides as S
     prs = Presentation(io.BytesIO(_template()))
     chosen = {k: l.name for k, l in S.choose_layouts(prs).items()}
     assert chosen["title"] == "Title Slide" and chosen["bullets"] == "Title and Content"
@@ -112,7 +112,7 @@ def test_layouts_are_chosen_from_the_templates_own(data_dir, tmp_path):
 
 
 def test_the_templates_look_for_the_preview(data_dir, tmp_path):
-    from app import slides as S
+    from research_brain import slides as S
     t = S.add_template("Lab template.pptx", _template())
     th = S.theme(t["id"])
     assert th["template"] == t["id"] and th["name"] == "Lab template"
@@ -127,7 +127,7 @@ def test_the_templates_look_for_the_preview(data_dir, tmp_path):
 
 # ---------------------------------------------------------------- the file
 def test_export_fills_the_templates_layouts(data_dir):
-    from app import slides as S
+    from research_brain import slides as S
     t = S.add_template("Lab.pptx", _template(sample_slides=3))
     o, _ = S.normalize(OUTLINE)
     label = S.cite_labeller(lambda nid: {"p1": {"authors": ["Bray, J.", "Ng, K."], "year": 2002}}.get(nid))
@@ -162,7 +162,7 @@ def test_export_fills_the_templates_layouts(data_dir):
 def test_export_without_a_template_and_with_a_missing_figure(data_dir):
     """Without a template the Lab theme is used, on a 16:9 slide; a deck without a title slide gets one; a figure
     that can't be read (not PNG or JPEG) leaves a plain slide with its points, not an empty frame."""
-    from app import slides as S
+    from research_brain import slides as S
     o, _ = S.normalize({"title": "No template", "slides": [{"layout": "figure", "title": "F", "figure": 2},
                                                             {"layout": "bullets", "title": "B", "bullets": ["x"]}]})
     raw, _ = S.export(o, "", {"1": _png(), "2": "data:image/gif;base64,R0lGOD"})  # not PNG or JPEG: left out
@@ -174,7 +174,7 @@ def test_export_without_a_template_and_with_a_missing_figure(data_dir):
 
 
 def test_templates_are_kept_and_one_is_the_default(data_dir):
-    from app import slides as S
+    from research_brain import slides as S
     assert S.list_templates() == {"templates": [], "default": ""}
     a = S.add_template("A.pptx", _template())
     b = S.add_template("A.pptx", _template(wide=False))  # the same name twice: both kept
@@ -226,7 +226,7 @@ def test_endpoints_preview_export_templates(server):
 
 
 def test_revise_and_repair_with_any_agent(server, registry):
-    from app import agents, formats
+    from research_brain import agents, formats
     _srv, c = server
     revised = {"title": "Shorter", "slides": [{"layout": "title", "title": "Shorter"}, {"layout": "bullets", "title": "One", "bullets": ["a"]}]}
     fb = registry(FakeBackend("gemini-ish", script=[
@@ -250,7 +250,7 @@ def test_revise_and_repair_with_any_agent(server, registry):
 def test_preview_uses_the_masters_own_title_style_and_figure_slides_without_a_figure_are_plain(data_dir):
     """What the click-through found: a template's preview showed navy bold titles while the file has black plain
     ones (the master's title style), and a figure slide with no figure came out as an empty picture box."""
-    from app import slides as S
+    from research_brain import slides as S
     tid = S.add_template("Lab.pptx", _template())["id"]
     th = S.theme(tid)
     assert th["title_style"].get("font") == th["fonts"]["major"]
@@ -279,7 +279,7 @@ def test_preview_uses_the_masters_own_title_style_and_figure_slides_without_a_fi
 def _raw_citations(monkeypatch):
     """The server installs its citation labeller into app/slides.py (labels from the library); these tests read the
     raw citations, whatever ran before."""
-    from app import slides as S
+    from research_brain import slides as S
     monkeypatch.setattr(S.ctx, "cite_label", None)
 
 
@@ -304,7 +304,7 @@ def test_the_deck_is_planned_from_its_content(data_dir):
     """A bullets slide whose content says what it is becomes that (steps under a process title, one key number, two
     lists, rows of cells); a long list is set in two columns; the deck gets an agenda (two sections), references
     (two sources) and a closing slide; a slide's notes are the outline's own, never written by the app."""
-    from app import slides as S, slides_design as D
+    from research_brain import slides as S, slides_design as D
     o, w = S.normalize(RICH)
     assert w == []
     assert [s["layout"] for s in o["slides"]][8:11] == ["stat", "table", "process"]
@@ -331,7 +331,7 @@ def test_the_deck_is_planned_from_its_content(data_dir):
 
 def test_every_theme_makes_a_real_pptx_and_the_preview_has_its_drawing(data_dir):
     from pptx.util import Pt
-    from app import slides as S, slides_design as D
+    from research_brain import slides as S, slides_design as D
     o, _ = S.normalize(RICH)
     for key in D.THEMES:
         raw, name = S.export(o, "@" + key)
@@ -374,7 +374,7 @@ def test_every_theme_makes_a_real_pptx_and_the_preview_has_its_drawing(data_dir)
 
 
 def test_text_is_fitted_then_split_never_tiny(data_dir):
-    from app import slides_design as D
+    from research_brain import slides_design as D
     t = D.THEMES["lab"]
     short = D._bullet_paras(["One short point"], 28, t)
     assert D.text_height(short, D.W * 0.8) < D.H * 0.2
@@ -396,7 +396,7 @@ def test_text_is_fitted_then_split_never_tiny(data_dir):
 def test_new_kinds_on_an_uploaded_template(data_dir):
     """On your own template the new kinds keep the template's title layout and the app draws the rest in the
     template's colours."""
-    from app import slides as S
+    from research_brain import slides as S
     tid = S.add_template("Lab.pptx", _template())["id"]
     o, _ = S.normalize({"title": "T", "slides": [
         {"layout": "title", "title": "T"},
@@ -422,7 +422,7 @@ def test_new_kinds_on_an_uploaded_template(data_dir):
 def test_a_small_models_outline_is_dressed_up(data_dir):
     """What a small local model tends to write (bullets everywhere, no title or closing, a numbered process) still
     becomes a designed deck."""
-    from app import slides as S, slides_design as D
+    from research_brain import slides as S, slides_design as D
     o, _ = S.normalize({"title": "Thesis progress", "slides": [
         {"layout": "bullets", "title": "Key progress", "bullets": ["40 operating points measured", "1 paper published"]},
         {"layout": "bullets", "title": "Method", "bullets": ["1.5 kW xenon thruster at 300 V", "Piezo valve"]},
@@ -440,7 +440,7 @@ def test_a_small_models_outline_is_dressed_up(data_dir):
 
 
 def test_a_result_hidden_in_a_sentence_becomes_the_big_number(data_dir):
-    from app import slides_design as D
+    from research_brain import slides_design as D
     s = D.upgrade({"layout": "bullets", "title": "Main results",
                    "bullets": ["Oscillation amplitude reduced by 75% at 18% duty", "Efficiency up from 51.2% to 54.8%"]})
     assert s["layout"] == "stat" and s["stat"] == "75%" and s["bullets"] == ["Efficiency up from 51.2% to 54.8%"]
@@ -451,7 +451,7 @@ def test_the_deck_kind_picks_a_theme_and_the_bold_compositions_reach_the_file(tm
     """A talk is dark (Conference), a journal club warm (Paper), a thesis review editorial (Minimal), a group meeting
     clean (Lab), when the outline names no look; title slides sit on a gradient field with soft translucent circles,
     one big number gets a field of colour, and a tall figure a full-height column, in the file as in the preview."""
-    from app import slides, slides_design as D
+    from research_brain import slides, slides_design as D
     assert D.theme_for({"title": "Breathing mode, AIAA Propulsion talk"}) == "conference"
     assert D.theme_for({"title": "Journal club: Bray et al."}) == "paper"
     assert D.theme_for({"title": "Year 3 thesis progress review"}) == "minimal"
@@ -484,7 +484,7 @@ def test_the_deck_kind_picks_a_theme_and_the_bold_compositions_reach_the_file(tm
 def test_a_short_outline_gets_the_structure_its_asked_length_has():
     """Asked for 10 slides with three (small models stop early): an outline after the title and key takeaways
     before the end, from the slides' own first points; nothing when the deck already has its length."""
-    from app import slides as S, slides_design as D
+    from research_brain import slides as S, slides_design as D
     o, _ = S.normalize({"title": "Breathing mode", "asked": 10, "slides": [
         {"layout": "bullets", "title": "Background", "bullets": ["Hall thrusters oscillate", "x"]},
         {"layout": "bullets", "title": "Method", "bullets": ["PIC runs", "y"]},
@@ -503,7 +503,7 @@ def test_a_short_outline_gets_the_structure_its_asked_length_has():
 def test_template_placeholders_never_reach_a_slide():
     """"Your Name, Conference name, Date" or "[Authors], [Affiliation]" left by a model are dropped; a real subtitle
     (with a name, a meeting, a date) stays as written."""
-    from app import slides as S
+    from research_brain import slides as S
     o, _ = S.normalize({"title": "Sensors", "slides": [
         {"layout": "title", "title": "Low-cost sensors", "subtitle": "Your Name, Conference name, Date"},
         {"layout": "title", "title": "Again", "subtitle": "[Authors], [Affiliation], [Conference, Date]"},
@@ -517,7 +517,7 @@ def test_template_placeholders_never_reach_a_slide():
 def test_the_question_gives_the_deck_its_length_and_purpose():
     """"Give me 8 slides" and "a conference talk" in the question reach the outline (the AI's own values win), so a
     small model's deck gets the talk's look and is filled out to the length asked, wherever it is drawn."""
-    from app import slides as S, slides_design as D
+    from research_brain import slides as S, slides_design as D
     o, _ = S.normalize({"title": "Air quality", "slides": [{"layout": "title", "title": "Air quality"}]})
     q = "I have a 12-minute conference talk on low-cost air sensors. Give me 8 slides."
     o2 = S.from_question(o, q)
@@ -558,7 +558,7 @@ def _xml(prs):
 def test_newer_themes_are_designed_systems_in_the_file(data_dir, key):
     """Each newer theme writes its own look into the .pptx: its fonts, its colours, its drawn accents (freeform
     shapes for icons and chalk strokes), its numbered figure callouts, and table rows in its own colours."""
-    from app import slides as S, slides_design as D
+    from research_brain import slides as S, slides_design as D
     o, _ = S.normalize(SHOWCASE)
     raw, _ = S.export(o, "@" + key, figures={"1": _png()})
     prs = Presentation(io.BytesIO(raw))
@@ -590,7 +590,7 @@ def test_newer_themes_are_designed_systems_in_the_file(data_dir, key):
 def test_preview_and_file_have_the_same_drawing(data_dir):
     """The preview's primitives and the file's shapes come from the same plan: every poly is a freeform shape with
     the same number of points, in every theme."""
-    from app import slides as S, slides_design as D
+    from research_brain import slides as S, slides_design as D
     o, _ = S.normalize(SHOWCASE)
     for key in D.THEMES:
         pv = S.preview(o, "@" + key)
@@ -603,7 +603,7 @@ def test_preview_and_file_have_the_same_drawing(data_dir):
 
 
 def test_icons_are_native_shapes_for_common_concepts():
-    from app import slides_design as D
+    from research_brain import slides_design as D
     assert D.icon_for("Limitations") == "warning" and D.icon_for("Key takeaways") == "check"
     assert D.icon_for("Results") == "chart" and D.icon_for("Methods") == "flask" and D.icon_for("Next steps") == "arrow"
     assert D.icon_for("Dataset") == "database" and D.icon_for("Zebra") is None
@@ -620,7 +620,7 @@ def test_icons_are_native_shapes_for_common_concepts():
 
 def test_hand_drawn_strokes_repeat_exactly():
     """Chalk's wobbly lines are the same every time (the preview and the file, and every redraw, agree)."""
-    from app import slides_design as D
+    from research_brain import slides_design as D
     a, b = [], []
     D._scribble(a, 0.1, 0.5, 0.3, "#fff", seed=D._seed("Results"))
     D._scribble(b, 0.1, 0.5, 0.3, "#fff", seed=D._seed("Results"))
@@ -633,8 +633,8 @@ def test_the_app_picks_the_newer_themes_for_their_kind_of_deck(title, key, data_
     """Each kind of deck gets its theme in the Expressive style. Under the default style (Presentation, app/looks.py:
     clean and professional) the novelty themes (Chalk, Blueprint, Gradient) give way to Lab; a theme you pick
     yourself is always used."""
-    from app import paths, slides as S
-    from app import slides_design as D
+    from research_brain import paths, slides as S
+    from research_brain import slides_design as D
     deck = {"title": title, "slides": []}
     paths.save_settings({"look": "expressive"})
     assert D.theme_for(deck) == key
@@ -662,7 +662,7 @@ def _png_bytes(w=320, h=96, color=(10, 127, 90, 255)):
 
 
 def test_your_style_is_checked_and_kept_in_the_data_folder(data_dir):
-    from app import slides as S
+    from research_brain import slides as S
     st = S.save_style({"accent": "#0a7f5a", "head": "Georgia", "footer": "  A. Person,\n Lab  ", "default": True})
     assert st["accent"] == "#0A7F5A" and st["head"] == "Georgia" and st["footer"] == "A. Person, Lab" and st["default"]
     assert (data_dir / "slides" / "style.json").is_file()
@@ -682,7 +682,7 @@ def test_your_style_is_checked_and_kept_in_the_data_folder(data_dir):
 
 
 def test_your_style_goes_on_any_theme_in_the_preview_and_the_file(data_dir):
-    from app import slides as S
+    from research_brain import slides as S
     S.save_style({"accent": "#0A7F5A", "head": "Georgia", "body": "Verdana", "footer": "A. Person, Space Lab"})
     S.set_logo(_png_bytes())
     o, _w = S.normalize(TALK)
@@ -708,7 +708,7 @@ def test_your_style_goes_on_any_theme_in_the_preview_and_the_file(data_dir):
 
 
 def test_the_footer_line_is_light_on_a_dark_slide(data_dir):
-    from app import slides as S
+    from research_brain import slides as S
     S.save_style({"footer": "A. Person, Space Lab"})
     o, _w = S.normalize(TALK)
     pv = S.preview(o, "@lab+you")
@@ -719,8 +719,8 @@ def test_the_footer_line_is_light_on_a_dark_slide(data_dir):
 
 
 def test_your_style_on_new_decks_and_the_gallery(data_dir):
-    from app import slides as S
-    from app import slides_design as D
+    from research_brain import slides as S
+    from research_brain import slides_design as D
     o, _w = S.normalize(TALK)
     g = S.preview(o, "")["gallery"]
     assert [x["id"] for x in g] == ["@" + k for k in D.THEMES]  # no style yet: the built-in themes, each once
@@ -738,7 +738,7 @@ def test_your_style_on_new_decks_and_the_gallery(data_dir):
 def test_tables_have_only_the_previews_rules_in_powerpoint(data_dir):
     """No default table style (PowerPoint draws its white grid otherwise): a thin rule under each row, no sides,
     in the order the schema wants, so PowerPoint opens the file."""
-    from app import slides as S
+    from research_brain import slides as S
     o, _w = S.normalize(TALK)
     raw, _n = S.export(o, "@chalk")
     prs = Presentation(io.BytesIO(raw))
@@ -754,7 +754,7 @@ def test_tables_have_only_the_previews_rules_in_powerpoint(data_dir):
 def test_a_template_gets_the_smart_layouts_in_its_own_look(data_dir, tmp_path):
     """A template without a two-text-area layout: comparisons, big numbers, processes and a figure with points are
     drawn by the app under the template's own title; its title and section slides stay its own."""
-    from app import slides as S
+    from research_brain import slides as S
     from pptx import Presentation as P
     prs = P()  # python-pptx's default template has a two-content layout: remove it to test the fallback
     keep = [l for l in prs.slide_layouts if l.name not in ("Two Content", "Comparison")]
@@ -791,7 +791,7 @@ def test_a_template_gets_the_smart_layouts_in_its_own_look(data_dir, tmp_path):
     ("linux", {"/usr/bin/soffice"}, {}, None),
 ])
 def test_powerpoint_is_found_on_each_os(platform, files, reg, want):
-    from app import slides as S
+    from research_brain import slides as S
     def fake_reg(root, key, value=""):
         k = "app" if key.endswith("POWERPNT.EXE") else key
         return reg.get((root, k), "")
@@ -800,7 +800,7 @@ def test_powerpoint_is_found_on_each_os(platform, files, reg, want):
 
 
 def test_open_saves_the_deck_and_starts_powerpoint_only(data_dir, tmp_path, monkeypatch):
-    from app import slides as S
+    from research_brain import slides as S
     from fastapi import FastAPI
     from fastapi.testclient import TestClient
     import subprocess
@@ -829,7 +829,7 @@ def _drawn_texts(prims):
 
 
 def test_long_text_is_cut_after_a_word_and_says_so(data_dir):
-    from app import slides as S
+    from research_brain import slides as S
     long_ = " ".join(["oscillation"] * 80)  # 959 characters
     o, _ = S.normalize({"slides": [{"layout": "bullets", "title": "T", "bullets": [long_]},
                                    {"layout": "process", "title": "P", "steps": ["Calibrate: " + long_]},
@@ -845,7 +845,7 @@ def test_long_text_is_cut_after_a_word_and_says_so(data_dir):
 
 
 def test_a_subtitle_keeps_its_lines(data_dir):
-    from app import slides as S, slides_design as D
+    from research_brain import slides as S, slides_design as D
     o, _ = S.normalize({"title": "Deck", "slides": [
         {"layout": "title", "title": "Deck", "subtitle": "A. Person\nSpace Lab\n\n4 December"},
         {"layout": "title", "title": "Deck", "subtitle": ["A. Person", "Space Lab"]},
@@ -863,7 +863,7 @@ def test_a_subtitle_keeps_its_lines(data_dir):
 
 
 def test_title_slides_print_nothing_the_deck_does_not_say(data_dir):
-    from app import slides as S, slides_design as D
+    from research_brain import slides as S, slides_design as D
     o, _ = S.normalize(SHOWCASE)
     said = json.dumps(o).lower()
     for key in D.THEMES:
@@ -893,7 +893,7 @@ SECTIONED = {"title": "Sections", "slides": [
 
 
 def test_section_numbers_are_the_agendas_and_the_kicker_stops_with_the_section(data_dir):
-    from app import slides as S, slides_design as D
+    from research_brain import slides as S, slides_design as D
     o, _ = S.normalize(SECTIONED)
     planned = D.plan(o)
     assert D.section_numbers(planned) == {3: 2, 5: 3}  # "Method" is 02 in the outline slide, "Results" 03
@@ -916,7 +916,7 @@ def test_section_numbers_are_the_agendas_and_the_kicker_stops_with_the_section(d
 
 def test_a_theme_deck_is_widescreen_and_its_slide_numbers_are_fields(data_dir):
     import zipfile
-    from app import slides as S, slides_design as D
+    from research_brain import slides as S, slides_design as D
     o, _ = S.normalize(SECTIONED)
     for key in ("blueprint", "lab"):
         raw, _n = S.export(o, "@" + key)
@@ -952,7 +952,7 @@ def _contrast(a: str, b: str) -> float:
 
 
 def test_a_citation_on_the_big_number_panel_can_be_read(data_dir):
-    from app import slides as S, slides_design as D
+    from research_brain import slides as S, slides_design as D
     fields = [k for k, t in D.THEMES.items() if t.get("stat_field")]
     assert fields
     for key in fields:
@@ -974,7 +974,7 @@ def test_a_citation_on_the_big_number_panel_can_be_read(data_dir):
 
 
 def test_no_speaker_notes_are_made_up(data_dir):
-    from app import slides as S, slides_design as D
+    from research_brain import slides as S, slides_design as D
     o, _ = S.normalize(SECTIONED | {"slides": SECTIONED["slides"] + []})
     o["slides"][4]["notes"] = "Say how the probe was calibrated."
     planned = D.plan(o)
@@ -988,7 +988,7 @@ def test_no_speaker_notes_are_made_up(data_dir):
 
 
 def test_icons_are_on_every_row_or_on_none(data_dir):
-    from app import slides_design as D
+    from research_brain import slides_design as D
 
     def icons(prims):  # the freeform strokes on a slide (icons are drawn from them)
         return [p for p in prims if p.get("type") == "poly"]

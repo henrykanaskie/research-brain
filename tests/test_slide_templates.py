@@ -17,7 +17,7 @@ from rb_app import load_server  # noqa: E402
 
 def _as_potx(raw: bytes) -> bytes:
     """A .pptx saved as a PowerPoint template: the main part's content type is the template one."""
-    from app import slides as S
+    from research_brain import slides as S
     zin = zipfile.ZipFile(io.BytesIO(raw))
     out = io.BytesIO()
     with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as zout:
@@ -30,7 +30,7 @@ def _as_potx(raw: bytes) -> bytes:
 
 
 def test_a_potx_becomes_a_template_python_pptx_can_open(data_dir):
-    from app import slides as S
+    from research_brain import slides as S
     potx = _as_potx(_template())
     with pytest.raises(Exception):
         Presentation(io.BytesIO(potx))  # what used to happen: python-pptx refuses a template
@@ -44,7 +44,7 @@ def test_a_potx_becomes_a_template_python_pptx_can_open(data_dir):
 
 
 def test_rename_a_template(data_dir):
-    from app import slides as S
+    from research_brain import slides as S
     t = S.add_template("Lab.pptx", _template())
     assert S.rename_template(t["id"], "  Lab   2026  ")["name"] == "Lab 2026"
     assert [x["name"] for x in S.list_templates()["templates"]] == ["Lab 2026"]
@@ -58,7 +58,7 @@ def test_a_names_file_that_cannot_be_opened_is_not_written_over(data_dir, monkey
     """On Windows a file being saved this instant refuses to open for a moment. A rename that met that used to read
     "no names yet" and save its one name over everyone else's; listing showed the file name. Now the read is the
     patient one (fsio.read_text), and a save that still can't read fails instead of wiping."""
-    from app import fsio, slides as S
+    from research_brain import fsio, slides as S
     a = S.add_template("Lab.pptx", _template())
     b = S.add_template("Group.pptx", _template())
     S.rename_template(a["id"], "Lab 2026")
@@ -85,7 +85,7 @@ def server(tmp_path, monkeypatch, data_dir):
 
 
 def test_endpoints_potx_rename_and_the_template_beats_the_style(server):
-    from app import paths
+    from research_brain import paths
     _srv, c = server
     r = c.post("/api/slides/templates", files={"file": ("Group.potx", _as_potx(_template()), "application/octet-stream")})
     assert r.status_code == 200, r.text
@@ -113,8 +113,8 @@ def test_endpoints_potx_rename_and_the_template_beats_the_style(server):
 
 
 def test_auto_is_the_styles_theme_even_with_a_default_template(data_dir):
-    from app import paths
-    from app import slides as S
+    from research_brain import paths
+    from research_brain import slides as S
     S.add_template("Lab.pptx", _template())
     paths.save_settings({"look": "paper"})
     assert S.resolve("", OUTLINE)[0] == "template"

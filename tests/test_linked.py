@@ -129,14 +129,14 @@ def test_import_linked_validation_caps_and_origin(env, monkeypatch):
     r = c.post("/api/import/linked", content=json.dumps(ARTICLE), headers={"Content-Type": "text/plain"})
     assert r.status_code == 415
     # and the request size limit applies (16 MB JSON by default)
-    from app.security import Policy
+    from research_brain.security import Policy
     assert Policy().limit_for("/api/import/linked") == Policy().max_json
     # only the research_brain extension may post from a browser
     r = c.post("/api/import/linked", json=ARTICLE, headers={"Origin": "https://evil.example"})
     assert r.status_code == 403
     r = c.post("/api/import/linked", json=ARTICLE, headers={"Origin": "chrome-extension://" + "a" * 32})
     assert r.status_code == 403  # another extension
-    from app.security import Policy
+    from research_brain.security import Policy
     ext = sorted(Policy().extension_ids)[0]
     r = c.post("/api/import/linked", json=ARTICLE, headers={"Origin": f"chrome-extension://{ext}"})
     assert r.status_code == 201
@@ -227,7 +227,7 @@ def test_references_become_cites(env):
 def test_section_markers_become_passages_with_section_labels_and_article_links():
     """Section headings get short labels and split the text into passages (PDF text keeps its pages); article_url
     links a passage into the article by page or by its first words (or the heading when they are symbols)."""
-    from app.chunks import chunk_note, passage_where, section_label, split_sections
+    from research_brain.chunks import chunk_note, passage_where, section_label, split_sections
     assert section_label("3.2 Frequency scaling") == "3.2"
     assert section_label("1. Introduction") == "1"
     assert section_label("A.1 Proofs") == "A.1"
@@ -248,7 +248,7 @@ def test_section_markers_become_passages_with_section_labels_and_article_links()
     assert [(r["page"], "section" in r) for r in pdf_rows] == [(1, False), (2, False)]
     # a heading carries over a page break when a text has both
     assert split_sections("[[section 2 Theory]]\nA\n[[page 5]]\nB") == [(None, "2 Theory", "\nA\n"), (5, "2 Theory", "\nB")]
-    from app.server import article_url
+    from research_brain.server import article_url
     assert article_url("https://x.example/a#top", 3, "whatever") == "https://x.example/a#page=3"
     assert article_url("https://x.example/a", None, "The ion-acoustic speed sets everything here") == \
         "https://x.example/a#:~:text=The%20ion%2Dacoustic%20speed%20sets%20everything%20here"

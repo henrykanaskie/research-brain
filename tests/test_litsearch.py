@@ -78,7 +78,7 @@ class Net:
 
 @pytest.fixture()
 def lit(monkeypatch):
-    from app import litsearch, netgate, urlfetch
+    from research_brain import litsearch, netgate, urlfetch
     monkeypatch.setenv("RB_METADATA", "1")
     monkeypatch.delenv("RB_OFFLINE", raising=False)
     monkeypatch.setattr(netgate, "allowed", lambda: True)
@@ -99,7 +99,7 @@ def lit(monkeypatch):
 
 # ---------------------------------------------------------------- the search words
 def test_the_query_is_content_words_of_the_question_only():
-    from app import litsearch
+    from research_brain import litsearch
     q = litsearch.query_for("Can you find recent papers on thermal conductivity of graphene? See https://x.org/a, "
                             "mail me at someone@example.com, file /Users/me/secret.pdf and [[my-note-id]] $k=1$")
     assert q == "thermal conductivity graphene See mail file"
@@ -115,7 +115,7 @@ def test_the_query_is_content_words_of_the_question_only():
 
 
 def test_private_text_or_a_private_title_in_the_words_stops_the_search(monkeypatch):
-    from app import litsearch, privacy
+    from research_brain import litsearch, privacy
     idx = {"private": frozenset({"n-quokka"}), "titles": {"quokka resonance trick": "n-quokka", "todo": "n-2"},
            "failed": False}
     monkeypatch.setattr(privacy, "_fresh_index", lambda: idx)
@@ -163,7 +163,7 @@ def test_a_redirect_to_another_host_is_refused(lit):
 
 
 def test_a_registry_only_reaches_its_own_host(lit, monkeypatch):
-    from app import urlfetch
+    from research_brain import urlfetch
     seen = []
     real = urlfetch.fetch
     monkeypatch.setattr(urlfetch, "fetch", lambda url, **k: seen.append((url, k)) or real(url, **k))
@@ -254,7 +254,7 @@ def test_requests_to_one_registry_are_spaced_and_repeats_are_cached(lit):
 
 
 def test_offline_sends_nothing(lit, monkeypatch):
-    from app import netgate
+    from research_brain import netgate
     monkeypatch.setattr(netgate, "lookups_on", lambda: False)
     monkeypatch.setattr(netgate, "allowed", lambda: False)
     out = lit.fallback("thermal conductivity of graphene", [], "Ollama")
@@ -291,7 +291,7 @@ def test_the_fallback_lead_and_notes_name_the_registries_that_answered(lit):
 def server(tmp_path, monkeypatch):
     srv = load_server(monkeypatch, tmp_path, RB_CITES_ON_IMPORT="0", RB_RECS_AUTO="0", RB_METADATA="1", RB_LIVE_CHAT="0")
     monkeypatch.setattr(srv.scholar, "lookup", lambda q: None)
-    from app import finder
+    from research_brain import finder
     monkeypatch.setattr(finder, "from_answer", lambda *a, **k: None)  # On deck cards: tested in test_finder.py
     return srv
 
@@ -309,7 +309,7 @@ def _sse(text):
 def test_a_chat_with_another_ai_gets_registry_papers_and_nothing_of_the_library_goes_out(server, monkeypatch):
     from fastapi.testclient import TestClient
     from test_privacy import FakeBackend, _use
-    from app import agents, litsearch, netgate, urlfetch
+    from research_brain import agents, litsearch, netgate, urlfetch
     client = TestClient(server.app)
     monkeypatch.setattr(netgate, "allowed", lambda: True)
     monkeypatch.setattr(netgate, "lookups_on", lambda: True)

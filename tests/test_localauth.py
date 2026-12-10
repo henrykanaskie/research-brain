@@ -49,7 +49,7 @@ def env(tmp_path, monkeypatch):
     owner = TestClient(server.app)
     stranger = TestClient(server.app)
     stranger.rb_no_token = True
-    from app import localauth
+    from research_brain import localauth
     yield owner, stranger, server, localauth
     purge_app()
 
@@ -81,7 +81,7 @@ def test_every_route_needs_the_token_except_the_listed_public_ones(env):
     for each of its methods and as a WebSocket; with the token header, or the browser's cookie, the middleware
     lets it through. The only exceptions are the public paths, and that list is exactly the expected one."""
     owner, stranger, server, localauth = env
-    from app.security import SecurityMiddleware
+    from research_brain.security import SecurityMiddleware
     mw = SecurityMiddleware(server.app)
     table = routes(server.app)
     assert len(table) > 250 and any(p == "/api/vault/export" for p, _, _ in table), "the route walk lost routes"
@@ -152,7 +152,7 @@ def test_token_file_is_private_made_once_and_shared_between_processes(tmp_path, 
     read; a file left open to others is closed again; two processes asking at once agree on one token."""
     monkeypatch.setenv("RB_DATA_DIR", str(tmp_path / "data"))
     purge_app()
-    from app import localauth
+    from research_brain import localauth
     p = localauth.token_path()
     assert p == tmp_path / "data" / "local-token" and not p.exists()
     tok = localauth.token()
@@ -171,7 +171,7 @@ def test_token_file_is_private_made_once_and_shared_between_processes(tmp_path, 
     assert localauth.token() != "short" and len(localauth.token()) == 43
     # a race: several processes with a fresh data folder
     fresh = tmp_path / "race"
-    code = "from app import localauth; print(localauth.token())"
+    code = "from research_brain import localauth; print(localauth.token())"
     procs = [subprocess.Popen([sys.executable, "-c", code], cwd=str(ROOT), stdout=subprocess.PIPE, text=True,
                               env={**os.environ, "RB_DATA_DIR": str(fresh)}) for _ in range(6)]
     got = {pr.communicate(timeout=60)[0].strip() for pr in procs}
@@ -199,7 +199,7 @@ def test_secrets_are_compared_in_constant_time(env, monkeypatch):
     seen.clear()
     assert not localauth.redeem(f"{int(time.time()) + 30}.abc.deadbeef")
     assert seen and seen[0][0] == b"deadbeef"
-    src = (ROOT / "app" / "localauth.py").read_text(encoding="utf-8")
+    src = (ROOT / "src" / "research_brain" / "localauth.py").read_text(encoding="utf-8")
     assert "== token()" not in src and "== cookie_value()" not in src
 
 
@@ -282,11 +282,11 @@ def test_a_used_ticket_stays_used_when_research_brain_restarts(tmp_path, monkeyp
     update) inside its 90 seconds."""
     monkeypatch.setenv("RB_DATA_DIR", str(tmp_path / "data"))
     purge_app()
-    from app import localauth
+    from research_brain import localauth
     used, unused = localauth.make_ticket(), localauth.make_ticket()
     assert localauth.redeem(used) and not localauth.redeem(used)
     purge_app()  # the server starts again: nothing in memory
-    from app import localauth as again
+    from research_brain import localauth as again
     assert again is not localauth and not again._used
     assert not again.redeem(used), "a used ticket worked again after a restart"
     assert again.redeem(unused) and not again.redeem(unused)  # one made before the restart and never used still works, once
@@ -296,7 +296,7 @@ def test_a_used_ticket_stays_used_when_research_brain_restarts(tmp_path, monkeyp
     # old entries are dropped, so the file stays a few lines long
     kept.write_text("".join(f"{int(time.time()) - 5} old{i}\n" for i in range(500)))
     purge_app()
-    from app import localauth as third
+    from research_brain import localauth as third
     assert third.redeem(third.make_ticket())
     assert len(kept.read_text().splitlines()) == 1
     purge_app()
@@ -384,7 +384,7 @@ def test_the_extension_trades_a_code_for_its_own_key(env):
     devs = owner.get("/api/devices").json()["devices"]
     assert [(d["name"], d["kind"]) for d in devs] == [("Browser extension", "extension")]
     import json as _json
-    from app import paths
+    from research_brain import paths
     assert key not in _json.dumps(paths.load_settings())  # only its hash is kept
     # a page for a tab: a one-time address, for the app's pages only
     r = stranger.post("/api/extension/open", json={"next": "/viewer/n1"}, headers=auth)
@@ -408,7 +408,7 @@ def test_the_extension_trades_a_code_for_its_own_key(env):
 def test_the_command_line_prints_a_one_time_address(tmp_path, monkeypatch, capsys):
     monkeypatch.setenv("RB_DATA_DIR", str(tmp_path / "data"))
     purge_app()
-    from app import cli, localauth
+    from research_brain import cli, localauth
     assert cli.main(["link", "--port", "8799", "--path", "/viewer/n1"]) == 0
     # the address is the line that starts with http (a background task of the app may print a line of its own)
     out = next((ln for ln in capsys.readouterr().out.splitlines() if ln.startswith("http")), "")
@@ -424,7 +424,7 @@ def test_the_launcher_and_scripts_send_the_token(tmp_path, monkeypatch):
     and the Windows installer's all carry the token from the file."""
     monkeypatch.setenv("RB_DATA_DIR", str(tmp_path / "data"))
     purge_app()
-    from app import cloudfetch, launcher, localauth, macwindow
+    from research_brain import cloudfetch, launcher, localauth, macwindow
     sent = []
 
     class Resp:
@@ -468,7 +468,7 @@ def test_the_dock_applets_quit_never_shows_the_token_to_other_accounts(tmp_path,
     import threading
     monkeypatch.setenv("RB_DATA_DIR", str(tmp_path / "data dir"))  # a space: the path is quoted on its way
     purge_app()
-    from app import launcher, localauth
+    from research_brain import launcher, localauth
     token = localauth.token()
     got = []
 

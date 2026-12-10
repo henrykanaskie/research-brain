@@ -29,7 +29,7 @@ def server(tmp_path, monkeypatch):
 
 
 def _clock(monkeypatch, *at):
-    from app import weeks
+    from research_brain import weeks
     monkeypatch.setattr(weeks, "_now", lambda: dt.datetime(*at))
     return weeks
 
@@ -47,7 +47,7 @@ def _log_file(srv) -> Path:
 
 
 def test_week_names_bounds_and_the_weeks_a_question_means(monkeypatch):
-    from app import weeks
+    from research_brain import weeks
     monkeypatch.setattr(weeks, "_now", lambda: dt.datetime(2026, 12, 9, 12, 0))
     assert weeks.week_key(dt.datetime(2026, 12, 13, 23, 59)) == WEEK        # Sunday night is still this week
     assert weeks.week_key(dt.datetime(2026, 12, 14, 0, 0)) == "2026-W51"    # Monday 00:00 is the next
@@ -279,7 +279,7 @@ def test_a_week_is_frozen_two_days_after_it_ends_and_keeps_a_deleted_notes_line(
 
 
 def test_a_long_title_is_cut_at_a_word_and_says_so():
-    from app import weeks
+    from research_brain import weeks
     long = "The dependence of the breathing mode frequency on discharge voltage, magnetic field and anode mass flow rate, part 31, with more"
     full = long + " words after it that do not fit in a line"
     t = weeks._title({"title": full})

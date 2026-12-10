@@ -304,7 +304,7 @@ SLIDE_FIG = """() => { const t = document.querySelectorAll('#chat-log .md-visual
 
 @pytest.mark.parametrize("theme", ["nature", "chalk"])
 def test_a_new_deck_uses_the_projects_theme_and_its_figure_matches(page, srv, theme):
-    from app import slides_design as D
+    from research_brain import slides_design as D
     t = D.THEMES[theme]
     _lock(page, "presentation", None, theme)
     page.evaluate("""(a) => { const rb = window.__rb; if (document.querySelector('#chat').hidden) rb.openChat();
@@ -472,7 +472,7 @@ def _python_ok() -> bool:
     if (CACHE / "pyodide.js").exists() or any(CACHE.glob("*/pyodide.js")):
         return True
     try:
-        from app import pyrun
+        from research_brain import pyrun
         urllib.request.urlopen(urllib.request.Request(pyrun.BASE + "pyodide-lock.json", method="HEAD"), timeout=8).close()
         return True
     except Exception:  # noqa: BLE001

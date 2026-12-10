@@ -41,7 +41,7 @@ def srv(tmp_path, monkeypatch):
     monkeypatch.setenv("RB_DATA_DIR", str(tmp_path / "data"))
     monkeypatch.delenv("RB_AGENT", raising=False)
     server = load_server(monkeypatch, tmp_path, fake_claude=False, RB_MEMORY_WATCH="0", RB_WATCH="0")
-    from app import agents
+    from research_brain import agents
     agents.forget_detection()
     return server
 
@@ -54,8 +54,8 @@ def client(srv):
 
 
 def _ollama(st, model="small-model:1b"):
-    from app import agents
-    from app.agents import ollama
+    from research_brain import agents
+    from research_brain.agents import ollama
     ollama.OllamaBackend._limits = {}
     agents.set_active("ollama", url=st.url, model=model)
     agents.forget_detection()
@@ -71,7 +71,7 @@ def _wait(cap, seconds=20.0):
 
 # ---------------------------------------------------------------- scoring
 def test_the_exact_shape_is_scored_rule_by_rule():
-    from app import capability as c
+    from research_brain import capability as c
     assert c.score_brief(GOOD_BRIEF) == {"rules": 5, "of": 5, "missed": [], "json": True}
     assert c.score_brief(GOOD_BRIEF.replace("[[s1]]", "[[s1]].")) ["rules"] == 5      # a full stop after the marker is fine
     weak = c.score_brief(WEAK_BRIEF)                # chatter before and after, the block called json
@@ -95,7 +95,7 @@ def test_the_exact_shape_is_scored_rule_by_rule():
 
 
 def test_the_page_is_read_for_the_kit_pieces_and_a_script_that_could_run():
-    from app import capability as c
+    from research_brain import capability as c
     assert c.score_page(GOOD_PAGE) == {"ok": True, "missed": []}
     weak = c.score_page(WEAK_PAGE)   # plain HTML, no kit, one bracket short
     assert weak["ok"] is False and {"sliders", "tiles", "logic", "balanced"} <= set(weak["missed"])
@@ -123,7 +123,7 @@ def test_the_page_is_read_for_the_kit_pieces_and_a_script_that_could_run():
 def test_the_scoring_holds_for_what_real_models_answered():
     """Opus and a 14B coder model did everything asked; an 8B model wrote the right script but a piece of a page in
     a block with another name, which is exactly the kind of slip the full brief cannot afford."""
-    from app import capability as c
+    from research_brain import capability as c
     assert c.score_brief(CLAUDE_OPUS_BRIEF) == {"rules": 5, "of": 5, "missed": [], "json": True}
     assert c.score_brief(QWEN_14B_BRIEF) == {"rules": 5, "of": 5, "missed": [], "json": True}
     assert c.score_page(CLAUDE_OPUS_PAGE) == {"ok": True, "missed": []}
@@ -132,7 +132,7 @@ def test_the_scoring_holds_for_what_real_models_answered():
 
 
 def test_the_long_text_and_the_picture():
-    from app import capability as c
+    from research_brain import capability as c
     p = c.context_prompt()
     assert p.startswith(f"The check word is {c.NEEDLE}.") and p.count(c.NEEDLE) == 1 and 23000 < len(p) < 26000
     assert p == c.context_prompt()   # the same every time
@@ -146,7 +146,7 @@ def test_the_long_text_and_the_picture():
 
 # ---------------------------------------------------------------- the brief, from what is known and from a check
 def test_unchecked_models_get_what_their_kind_always_got_and_bad_records_are_ignored(srv):
-    from app import agents, capability as c, formats, paths
+    from research_brain import agents, capability as c, formats, paths
     for b in agents.all_backends():
         t = formats.tier_for(b)
         want = "lite" if b.kind == "local-server" else "rich"
@@ -179,7 +179,7 @@ def test_a_finished_check_decides_for_a_local_model_and_for_a_hosted_one_alike(s
     """The same record gives the same brief whether the model runs here or at a provider: the full one only with
     brief, json and context all passed, the full page brief only with the page on top; anything missing or not
     checked counts as "cannot"."""
-    from app import agents, capability as c, formats, paths
+    from research_brain import agents, capability as c, formats, paths
     rec = {"v": c.VERSION, "can": can, "at": "2026-12-09T10:00:00"}
     paths.save_settings({c.KEY: {c.key_of(agents.get(bid)): rec for bid in ("ollama", "claude")}})
     for bid in ("ollama", "claude"):
@@ -196,7 +196,7 @@ def test_a_finished_check_decides_for_a_local_model_and_for_a_hosted_one_alike(s
 def test_the_page_brief_follows_its_own_part_of_the_check(srv):
     """A model that follows instructions but did not write a working page gets the full brief for charts, diagrams
     and slides and the JSON page spec for pages: in the formats text, the hint, and a repair."""
-    from app import agents, capability as c, formats, intent, paths
+    from research_brain import agents, capability as c, formats, intent, paths
     b = agents.get("claude")
     rich_page = formats.get("page")["tiers"]["rich"]["how"][:80]
     lite_page = formats.get("page")["tiers"]["lite"]["how"][:80]
@@ -225,7 +225,7 @@ def test_the_page_brief_follows_its_own_part_of_the_check(srv):
 def test_memory_and_make_level_stay_tied_to_running_on_this_computer(srv, monkeypatch):
     """A local model that earned the full brief still does not write to memory unless that was turned on, and its
     makes stay quick (it reads slowly); a hosted model that failed the check keeps its memory rule."""
-    from app import agents, capability as c, formats, paths
+    from research_brain import agents, capability as c, formats, paths
     b = agents.get("ollama")
     paths.save_settings({"agent": "ollama", c.KEY: {c.key_of(b): {"v": c.VERSION, "can": {k: True for k in c.PARTS}}}})
     assert formats.tier_for(b) == "rich" and formats.known_tier(b) == "lite"
@@ -243,7 +243,7 @@ def test_memory_and_make_level_stay_tied_to_running_on_this_computer(srv, monkey
 
 # ---------------------------------------------------------------- the check itself, against a stand-in server
 def test_a_capable_local_model_earns_the_full_brief_and_a_weak_one_keeps_the_short_one(srv):
-    from app import capability as c, formats
+    from research_brain import capability as c, formats
     with standin("good") as st:
         b = _ollama(st)
         assert formats.tier_for(b) == "lite"                       # before any check
@@ -281,7 +281,7 @@ def test_a_capable_local_model_earns_the_full_brief_and_a_weak_one_keeps_the_sho
 
 def test_facts_that_cost_nothing_replace_a_request(srv):
     """A server that says its model takes no pictures is not shown one; one that says it does, is."""
-    from app import capability as c
+    from research_brain import capability as c
     with standin("good") as st:
         st.vision = False
         b = _ollama(st)
@@ -295,7 +295,7 @@ def test_facts_that_cost_nothing_replace_a_request(srv):
 
 
 def test_the_record_is_per_model_and_per_address(srv):
-    from app import agents, capability as c, formats
+    from research_brain import agents, capability as c, formats
     with standin("good") as st:
         st.models = ["small-model:1b", "other-model:7b"]
         b = _ollama(st)
@@ -316,7 +316,7 @@ def test_the_record_is_per_model_and_per_address(srv):
 
 
 def test_a_check_that_cannot_run_changes_nothing_and_says_why(srv):
-    from app import agents, capability as c, formats
+    from research_brain import agents, capability as c, formats
     with standin("good") as st:
         b = _ollama(st)
         c.check(b)
@@ -333,7 +333,7 @@ def test_a_check_that_cannot_run_changes_nothing_and_says_why(srv):
 
 
 def test_a_model_that_reaches_for_a_tool_is_stopped_and_counts_as_cannot(srv):
-    from app import capability as c, formats
+    from research_brain import capability as c, formats
     with standin("tool") as st:
         b = _ollama(st)
         rec = c.check(b)
@@ -342,8 +342,8 @@ def test_a_model_that_reaches_for_a_tool_is_stopped_and_counts_as_cannot(srv):
 
 
 def test_a_later_request_that_fails_leaves_that_part_unchecked_and_the_brief_short(srv):
-    from app import agents, capability as c, formats
-    from app.agents.base import AgentError, Backend, Detection
+    from research_brain import agents, capability as c, formats
+    from research_brain.agents.base import AgentError, Backend, Detection
 
     class Flaky(Backend):
         id, name, kind = "flaky", "Flaky", "cli"
@@ -377,8 +377,8 @@ def test_a_later_request_that_fails_leaves_that_part_unchecked_and_the_brief_sho
 def test_the_requests_go_the_way_every_request_goes(srv, monkeypatch):
     """Through the backend's own calls, after the privacy check and the send log (purpose "model check"); an AI that
     takes an effort is asked at "low"; a refusal by the privacy check stops the check before anything is sent."""
-    from app import agents, capability as c, privacy
-    from app.agents.base import Backend, Detection
+    from research_brain import agents, capability as c, privacy
+    from research_brain.agents.base import Backend, Detection
     calls = []
 
     class Effort(Backend):
@@ -429,7 +429,7 @@ def test_a_check_that_ends_while_settings_asks_is_never_shown_as_not_checked(srv
     page stopped asking and showed the model as not checked (the Windows build: 'known' where 'check' was expected).
     Here the check ends exactly there: the answer says it is running still (the page asks again), or it is the
     result, never neither."""
-    from app import capability as c
+    from research_brain import capability as c
     with standin("good") as st:
         b = _ollama(st)
         key = c.key_of(b)
@@ -455,7 +455,7 @@ def test_a_check_that_ends_while_settings_asks_is_never_shown_as_not_checked(srv
 
 # ---------------------------------------------------------------- the routes
 def test_settings_can_read_what_a_model_can_do_and_start_a_check(srv, client):
-    from app import capability as c
+    from research_brain import capability as c
     with standin("good") as st:
         st.delay = 0.15
         _ollama(st)
@@ -485,7 +485,7 @@ def test_settings_can_read_what_a_model_can_do_and_start_a_check(srv, client):
         r = client.post("/api/agents/capability/check", json={"id": "ollama", "only_new": True}).json()
         assert r["started"] is False and r["running"] is None and len(st.seen) == n
     # an AI that is not ready: the button says so, the automatic check on choosing stays silent
-    from app import agents
+    from research_brain import agents
     agents.forget_detection()
     assert client.post("/api/agents/capability/check", json={"id": "ollama"}).status_code == 409
     r = client.post("/api/agents/capability/check", json={"id": "ollama", "only_new": True})
@@ -493,7 +493,7 @@ def test_settings_can_read_what_a_model_can_do_and_start_a_check(srv, client):
 
 
 def test_asking_a_question_never_starts_a_check_and_sends_no_check_request(srv, client):
-    from app import capability as c
+    from research_brain import capability as c
     with standin("good") as st:
         _ollama(st)
         add_paper(client, "Debye shielding in plasmas", "Charges in a plasma are shielded over a Debye length.")
@@ -507,12 +507,12 @@ def test_asking_a_question_never_starts_a_check_and_sends_no_check_request(srv, 
 
 
 def c_agent():
-    from app import agents
+    from research_brain import agents
     return agents.get("ollama")
 
 
 def test_only_the_settings_route_starts_a_check_and_the_check_builds_no_request_of_its_own():
-    app_dir = ROOT / "app"
+    app_dir = ROOT / "src" / "research_brain"
     starters = sorted(f.name for f in app_dir.rglob("*.py")
                       if re.search(r"capability\.(start|check)\(", f.read_text(encoding="utf-8")))
     assert starters == ["capability_api.py"], starters

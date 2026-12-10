@@ -3,7 +3,7 @@ question names, and the pages it asks to read. A real chat in the general chat a
 sections paper" four times and the AI never got a word of it."""
 from pathlib import Path
 
-from app import libctx
+from research_brain import libctx
 
 PAPERS = [
     {"id": "khakoo-1", "title": "Differential cross sections for electron impact excitation of Xe: I. Excitation of "
@@ -79,19 +79,19 @@ def test_reading_a_page_a_section_and_captions():
 
 
 def test_every_chat_tells_the_ai_it_can_read_the_library():
-    from app import server
+    from research_brain import server
     assert "[[read:" in libctx.INSTRUCTION and "Never tell the student to paste text" in libctx.INSTRUCTION
     for name in ("CHAT_INSTRUCTION", "TOPIC_CHAT_INSTRUCTION", "GENERAL_INSTRUCTION"):
         assert hasattr(server, name)
 
 
 def test_the_catalog_is_sent_again_when_it_changes_in_a_live_session():
-    from app import chat_session
+    from research_brain import chat_session
     assert any("THE STUDENT'S LIBRARY".startswith(a) for a in chat_session.ALWAYS)
 
 
 def test_before_question_and_read_block(monkeypatch):
-    from app import server
+    from research_brain import server
     ctx = "A\n\n---\nEARLIER CONVERSATION:\nhi\n\n---\nQUESTION: why?"
     out = server._before_question(ctx, "WHAT YOU ASKED TO READ")
     assert out.endswith("WHAT YOU ASKED TO READ\n\n---\nQUESTION: why?")
@@ -115,7 +115,7 @@ def test_figure_and_table_references_and_described_papers():
 
 
 def test_named_figure_pages_and_papers_without_pdf_text(monkeypatch):
-    from app import server
+    from research_brain import server
     monkeypatch.setattr(server._chunk_index, "figure_page", lambda pid, kind, n: 4 if (pid, kind, n) == ("chiu-1", "fig", 1) else None)
     monkeypatch.setattr(server, "_has_text", lambda nid: nid != "karab-2")
     vis = {p["id"]: dict(p, type="paper") for p in PAPERS}
@@ -134,11 +134,11 @@ def test_named_figure_pages_and_papers_without_pdf_text(monkeypatch):
 
 
 def test_paper_details_are_labelled_as_having_no_pdf_text():
-    from app import agent
+    from research_brain import agent
     line = agent.Tools.fmt_passage({"id": "x", "title": "T", "text": "Title. Authors.", "src": "details"}) \
         if hasattr(agent, "Tools") else None
     import inspect
-    from app import server
+    from research_brain import server
     assert "paper details (no PDF text)" in inspect.getsource(server._chat_context)
     assert line is None or "paper details (no PDF text)" in line
 
@@ -151,7 +151,7 @@ def test_with_series_adds_the_other_parts():
 def test_a_paper_described_by_its_method(monkeypatch):
     """"the EELS paper": app/chunks.py papers_for ranks the papers whose own work is that method; only the
     AI-visible ones count; a clear winner comes alone (with its series), close ones come as the top few."""
-    from app import server
+    from research_brain import server
     by = {p["id"]: dict(p, type="paper") for p in PAPERS}
     monkeypatch.setattr(server, "index", lambda: {"by_id": by})
     seen = {}
@@ -182,7 +182,7 @@ def test_the_users_sentence_names_khakoo():
 
 def test_a_section_request_finds_roman_numbered_headings():
     """APS/AIP papers number sections "IV. EXPERIMENT": asking for the methods must not fall back to the introduction."""
-    from app import libctx
+    from research_brain import libctx
     text = ("[[page 1]]\nI. INTRODUCTION\nWhy it matters.\n[[page 4]]\nIII. THEORY\nB-spline R-matrix.\n"
             "IV. EXPERIMENT\nDouble hemispherical selectors, 12-inch diffusion pump.\n[[page 6]]\nV. RESULTS AND DISCUSSION\nRatios.")
     where, body = libctx.read(text, part="methods")
@@ -193,7 +193,7 @@ def test_a_section_request_finds_roman_numbered_headings():
 
 
 def test_a_section_request_reads_long_headings_and_lists_sections_when_none_match():
-    from app import libctx
+    from research_brain import libctx
     text = ("[[page 1]]\n1. Introduction\nWhy.\n[[page 3]]\n2. Experimental methods and procedures\nThree spectrometers.\n"
             "[[page 7]]\n3. Experimental results\nDCSs.\n")
     where, body = libctx.read(text, part="methods")
@@ -204,7 +204,7 @@ def test_a_section_request_reads_long_headings_and_lists_sections_when_none_matc
 
 
 def test_running_text_starting_with_a_section_word_is_not_a_heading():
-    from app import libctx
+    from research_brain import libctx
     text = ("[[page 1]]\nI. INTRODUCTION\nWhy.\nexperimental and theoretical physics for Xe, which matters\n"
             "[[page 4]]\nIV. EXPERIMENT\nThe apparatus.\n")
     where, body = libctx.read(text, part="methods")

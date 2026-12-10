@@ -50,7 +50,7 @@ THEMES = ("lab", "blueprint", "nature", "chalk")
 def _overflow(prims) -> list[str]:
     """Every text box whose text is taller than the box (measured as the app fits text), or that was left to
     PowerPoint to shrink; a table taller than the slide's content area."""
-    from app import slides_design as D
+    from research_brain import slides_design as D
     bad = []
     for p in prims:
         if p.get("fit"):
@@ -74,7 +74,7 @@ def _says(prims) -> str:
 
 # ---------------------------------------------------------------- each repair
 def test_junk_points_are_dropped(data_dir):
-    from app import slides as S, slides_lint as L
+    from research_brain import slides as S, slides_lint as L
     for junk in ("None", "none", "N/A", "n/a", "null", "NULL", "nil", "NaN", "-", "--", "...", "", "  ", "\u2014", "undefined"):
         assert L.is_junk(junk), junk
     for real in ("No change", "0", "Nothing moved", "N", "A"):
@@ -97,7 +97,7 @@ def test_junk_points_are_dropped(data_dir):
 
 
 def test_a_sentence_is_not_a_big_number(data_dir):
-    from app import slides as S, slides_design as D, slides_lint as L
+    from research_brain import slides as S, slides_design as D, slides_lint as L
     for n in ("4x", "27 %", "10 to 30 kHz", "p < 0.001", "Half", "$1.2 billion", "1 in 5"):
         assert L.number_like(n), n
     for n in ("We saw a large drop in amplitude", "Amplitude fell by a large amount overall", "", "x" * 30):
@@ -118,7 +118,7 @@ def test_a_sentence_is_not_a_big_number(data_dir):
 
 
 def test_a_long_point_is_shortened_and_kept_whole_in_the_notes(data_dir):
-    from app import slides as S, slides_design as D, slides_lint as L
+    from research_brain import slides as S, slides_design as D, slides_lint as L
     assert L.tighten("A short point") == ("A short point", False)
     # whole sentences when the first ones fit
     two = "The valve opens in forty microseconds. " + "It was built in the lab from a piezo stack and a steel seat, and it has run for two hundred hours without a fault so far."
@@ -147,7 +147,7 @@ def test_a_long_point_is_shortened_and_kept_whole_in_the_notes(data_dir):
 
 
 def test_a_long_list_is_condensed_before_it_is_split(data_dir):
-    from app import slides_design as D
+    from research_brain import slides_design as D
     plan = lambda bullets: D.plan({"title": "T", "slides": [{"layout": "bullets", "title": "Results", "bullets": bullets}]}, auto_structure=False)
     # eight points that fit: one column, as written
     p = plan([f"Point {i} in a few words" for i in range(8)])
@@ -169,7 +169,7 @@ def test_a_long_list_is_condensed_before_it_is_split(data_dir):
 
 
 def test_a_one_point_slide_joins_its_neighbour(data_dir):
-    from app import slides as S, slides_design as D
+    from research_brain import slides as S, slides_design as D
     o, _ = S.normalize({"title": "T", "slides": [
         {"layout": "title", "title": "T"},
         {"layout": "bullets", "title": "Intro", "bullets": ["Why it matters", "What is known"]},
@@ -197,7 +197,7 @@ def test_a_one_point_slide_joins_its_neighbour(data_dir):
 
 
 def test_no_empty_slide_reaches_the_deck(data_dir):
-    from app import slides as S, slides_design as D
+    from research_brain import slides as S, slides_design as D
     o, _ = S.normalize({"title": "", "slides": [
         {"layout": "bullets", "title": "Kept", "bullets": ["a", "b"]},
         {},
@@ -225,7 +225,7 @@ def test_no_empty_slide_reaches_the_deck(data_dir):
 
 
 def test_a_tables_header_is_cut_to_its_rows_and_one_row_is_emphasised(data_dir):
-    from app import slides as S, slides_design as D
+    from research_brain import slides as S, slides_design as D
     o, w = S.normalize({"slides": [
         {"layout": "table", "title": "Runs", "columns": ["Run", "Duty", "Amplitude", "Thrust", "Notes", "Extra"],
          "rows": [["A", "0%", "42", "82 mN"], ["B", "18%", "11", "82 mN"]]},
@@ -246,7 +246,7 @@ def test_a_tables_header_is_cut_to_its_rows_and_one_row_is_emphasised(data_dir):
 
 
 def test_tables_are_measured_and_numbers_sit_flush_right(data_dir):
-    from app import slides as S, slides_design as D
+    from research_brain import slides as S, slides_design as D
     assert D.numeric_columns([["A", "0%", "42", "82 mN", "ok"], ["B", "18.5 %", "-", "81.2 mN", "1 valve stuck open"],
                               ["C", "n/a", "1,200", "3.1 ± 0.2", "fine"]], 5) == [False, True, True, True, False]
     assert D.numeric_columns([["-", "x"], ["", "y"]], 2) == [False, False]  # blanks alone are not numbers
@@ -284,7 +284,7 @@ def test_tables_are_measured_and_numbers_sit_flush_right(data_dir):
 
 
 def test_every_slide_has_a_score_with_its_reasons(data_dir, monkeypatch):
-    from app import slides as S, slides_design as D, slides_lint as L
+    from research_brain import slides as S, slides_design as D, slides_lint as L
     o, w = S.normalize(BAD)
     p = D.plan(o)
     D.render_deck(p, "lab")
@@ -327,7 +327,7 @@ def test_every_slide_has_a_score_with_its_reasons(data_dir, monkeypatch):
 # ---------------------------------------------------------------- the bad outline, all the way
 @pytest.mark.parametrize("key", THEMES)
 def test_the_bad_outline_becomes_a_deck_without_blanks_or_overflow(data_dir, key):
-    from app import slides as S, slides_design as D
+    from research_brain import slides as S, slides_design as D
     o, w = S.normalize(BAD)
     assert len(o["slides"]) == len(BAD["slides"])
     p = D.plan(o)

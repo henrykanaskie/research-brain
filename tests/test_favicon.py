@@ -18,7 +18,7 @@ def _shapes(svg: str) -> list[str]:
 
 
 def _pages() -> dict[str, str]:
-    from app import pairing
+    from research_brain import pairing
     pages = {p.name: p.read_text(encoding="utf-8") for p in STATIC.glob("*.html")}
     pages["pairing"] = pairing._PAGE
     return pages
@@ -65,6 +65,6 @@ def test_png_fallback_is_a_32px_image():
 
 
 def test_unpaired_devices_may_load_the_tab_icon():
-    from app import pairing
+    from research_brain import pairing
     assert pairing.UNPAIRED_OK.match("/static/favicon.svg")
     assert pairing.UNPAIRED_OK.match("/static/icons/favicon-32.png")

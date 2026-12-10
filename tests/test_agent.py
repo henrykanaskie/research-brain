@@ -20,9 +20,9 @@ import requests
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
-from app import claude_cli  # noqa: E402
+from research_brain import claude_cli  # noqa: E402
 from rb_testserver import run_server  # noqa: E402
-from app import memory as M  # noqa: E402
+from research_brain import memory as M  # noqa: E402
 
 ALLOWED = ["mcp__rb__search", "mcp__rb__read_pages", "mcp__rb__remember"]
 
@@ -399,7 +399,7 @@ class Bridge:
     def __init__(self, base, tools=""):
         env = dict(os.environ, RB_AGENT_URL=base, RB_AGENT_TOKEN="dev-token-for-tests", RB_AGENT_TOOLS=tools)
         self.t0 = time.perf_counter()
-        self.p = subprocess.Popen([sys.executable, "-I", str(ROOT / "app" / "agent_mcp.py")], stdin=subprocess.PIPE,
+        self.p = subprocess.Popen([sys.executable, "-I", str(ROOT / "src" / "research_brain" / "agent_mcp.py")], stdin=subprocess.PIPE,
                                   stdout=subprocess.PIPE, text=True, env=env)
         self.n = 0
 

@@ -14,7 +14,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from app import textvec as tv  # noqa: E402
+from research_brain import textvec as tv  # noqa: E402
 
 DOCS = ["Helium line ratios in a plasma", "machine learning for helium line emission",
         "the plasma electron density", "stochastic parrots and language models"]
@@ -66,7 +66,7 @@ def test_same_as_scikit_learn():
     """Scores (and the thresholds tuned on them) didn't move: same numbers as scikit-learn, where it's
     installed (it no longer is a dependency)."""
     sk = pytest.importorskip("sklearn.feature_extraction.text")
-    from app.chunks import BM25_TOKENS
+    from research_brain.chunks import BM25_TOKENS
     docs = DOCS * 3 + ["T_e = 811.3 eV and \\nabla n_e", "Ünïcödé café", ""]
     for kw in (dict(stop_words="english", sublinear_tf=True, ngram_range=(1, 2), max_df=0.9),
                dict(stop_words="english", ngram_range=(1, 2), sublinear_tf=True,
@@ -82,9 +82,9 @@ def test_same_as_scikit_learn():
 # ---------------------------------------------------------------- hybrid passage retrieval
 def _index(root, monkeypatch, docs):
     monkeypatch.setenv("RB_EMBEDDER", "tfidf")
-    from app.chunks import ChunkIndex
-    from app.embed import Embedder
-    from app.store import Store
+    from research_brain.chunks import ChunkIndex
+    from research_brain.embed import Embedder
+    from research_brain.store import Store
     s = Store(root)
     for title, body in docs:
         s.create({"type": "note", "title": title, "body": body})

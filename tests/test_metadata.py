@@ -83,7 +83,7 @@ class FakeNet:
 
 @pytest.fixture()
 def net(monkeypatch):
-    from app import urlfetch
+    from research_brain import urlfetch
     n = FakeNet({})
     monkeypatch.setattr(urlfetch, "resolve", lambda host: ["93.184.216.34"])  # a public address
     monkeypatch.setattr(urlfetch, "_request", n.request)
@@ -93,7 +93,7 @@ def net(monkeypatch):
 
 @pytest.fixture()
 def resolver(tmp_path):
-    from app import metadata as md
+    from research_brain import metadata as md
     return md.Resolver(md.Cache(tmp_path / "metadata_cache.json"), md.RateLimiter({}, default=0.0),
                        email="me@example.org", ts_port=0)
 
@@ -122,7 +122,7 @@ def test_doi_sources_crossref_journal_conference_and_datacite(net, resolver):
         {"family": "Berg", "given": "Johannes D.", "non-dropping-particle": "van der"},
         {"family": "King", "given": "Martin", "suffix": "Jr."},
         {"family": "Boeuf", "given": "J.-P."}]
-    from app.metadata import legacy_from_csl
+    from research_brain.metadata import legacy_from_csl
     leg = legacy_from_csl(c)
     assert leg["authors"] == ["Johannes D. van der Berg", "Martin King Jr.", "J.-P. Boeuf"]
     assert (leg["year"], leg["venue"], leg["doi"]) == (2020, "Physical Review E", "10.1103/physreve.101.063204")
@@ -165,7 +165,7 @@ def test_arxiv_published_record_preferred_and_preprint_mapped(net, resolver):
     assert c["container-title"] == "Physics of Plasmas" and c["page"] == "063505" and c["issued"] == {"date-parts": [[2020, 6]]}
     assert c["custom"]["arxiv"] == "2001.01234"
     assert "Bohm criterion $c_s=\\sqrt{kT_e/m_i}$" in c["abstract"]  # the abstract Crossref lacked, from arXiv
-    from app.metadata import legacy_from_csl
+    from research_brain.metadata import legacy_from_csl
     leg = legacy_from_csl(c)
     assert (leg["doi"], leg["arxiv"], leg["venue"]) == ("10.1063/5.0012345", "2001.01234", "Physics of Plasmas")
 
@@ -202,7 +202,7 @@ def test_pubmed_openlibrary_osti_and_ntrs_sources(net, resolver):
     assert c["title"] == "Introduction to Plasma Physics and Controlled Fusion: Volume 1: Plasma Physics"
     assert c["author"] == [{"family": "Chen", "given": "Francis F."}]
     assert (c["publisher"], c["publisher-place"], c["ISBN"]) == ("Plenum Press", "New York", "9780306307515, 0306307510")
-    from app.metadata import legacy_from_csl
+    from research_brain.metadata import legacy_from_csl
     assert legacy_from_csl(c)["venue"] == "Plenum Press"
 
     # reports from OSTI and NASA NTRS
@@ -242,14 +242,14 @@ def test_title_search_needs_a_near_exact_match_and_semantic_scholar_is_the_last_
     assert any("503" in e for e in res["errors"])
     # an S2 result the import already has is used as is (not fetched again)
     n0 = len(net.calls)
-    from app.metadata import Resolver, Cache, RateLimiter
+    from research_brain.metadata import Resolver, Cache, RateLimiter
     r2 = Resolver(Cache(None), RateLimiter({}, default=0), email="", ts_port=0)
     res2 = r2.resolve({}, s2={"title": "A paper", "authors": ["A B"], "year": 2001, "venue": "Nature", "doi": ""})
     assert res2["source"] == "s2" and res2["csl"]["container-title"] == "Nature" and len(net.calls) == n0
 
 
 def test_translation_server_for_a_url_without_identifiers(net, tmp_path):
-    from app import metadata as md
+    from research_brain import metadata as md
     r = md.Resolver(md.Cache(None), md.RateLimiter({}, default=0), email="", ts_port=1969)
     url = "https://www.cambridge.org/core/journals/journal-of-plasma-physics/article/x"
     net.local = (200, fx("translation_server.json"))
@@ -274,7 +274,7 @@ def test_translation_server_for_a_url_without_identifiers(net, tmp_path):
 def test_page_record_is_the_last_resort_and_fills_gaps(net, resolver):
     page = {"title": "A page-only article", "authors": ["Smith, John"], "year": 2022, "venue": "Open Plasma Letters",
             "volume": "3", "issue": "1", "pages": "12-19", "issn": ["1234-5678"], "url": "https://example.org/a"}
-    from app.metadata import csl_from_page
+    from research_brain.metadata import csl_from_page
     res = resolver.resolve({}, page=csl_from_page(page))
     assert res["source"] == "page"
     c = res["csl"]
@@ -308,11 +308,11 @@ NAMES = [
 def test_normalisation_of_names_titles_dates_types_and_identifiers():
     """Names split into particles, suffixes, initials and corporate literals; titles keep their case and TeX but
     lose markup; dates, Crossref types, DOIs, ISBNs and identifiers in URLs are normalised."""
-    from app.metadata import norm_name
+    from research_brain.metadata import norm_name
     for raw, want in NAMES:
         got = norm_name(raw)
         assert got == want, f"norm_name({raw!r}) gave {got!r}, expected {want!r}"
-    from app.metadata import clean_markup, clean_abstract
+    from research_brain.metadata import clean_markup, clean_abstract
     assert clean_markup("The <i>pH</i> of H<sub>2</sub>O in a DC <b>Glow</b>") == "The pH of H2O in a DC Glow"
     assert clean_markup('Drift of <math alttext="\\nabla B"><mi>∇</mi><mi>B</mi></math> and $\\beta$ &amp; more') == \
         "Drift of $\\nabla B$ and $\\beta$ & more"
@@ -320,7 +320,7 @@ def test_normalisation_of_names_titles_dates_types_and_identifiers():
     assert clean_markup("<mml:math><mml:mi>T</mml:mi><mml:mi>e</mml:mi></mml:math> scaling") == "Te scaling"
     assert clean_markup("eBay and iPhone and LaTeX") == "eBay and iPhone and LaTeX"  # never re-cased
     assert clean_abstract("<jats:title>Abstract</jats:title><jats:p>One.</jats:p><jats:p>Two.</jats:p>") == "One.\n\nTwo."
-    from app import metadata as md
+    from research_brain import metadata as md
     assert md.date_parts("2020/06/04") == {"date-parts": [[2020, 6, 4]]}
     assert md.date_parts("2019 Nov 12") == {"date-parts": [[2019, 11, 12]]}
     assert md.date_parts({"date-parts": [[None]]}, "2001") == {"date-parts": [[2001]]}
@@ -340,7 +340,7 @@ def test_normalisation_of_names_titles_dates_types_and_identifiers():
 def test_cache_serves_repeats_and_expires_and_rate_limiter_spaces_requests_per_host(net, tmp_path):
     """The cache answers repeats (also from disk), keeps "not found" for an hour, never keeps errors and expires;
     the rate limiter spaces requests to one host without making other hosts wait."""
-    from app import metadata as md
+    from research_brain import metadata as md
     clock = [1000.0]
     cache = md.Cache(tmp_path / "c.json", days=1, neg_hours=1, clock=lambda: clock[0])
     r = md.Resolver(cache, md.RateLimiter({}, default=0), email="", ts_port=0)
@@ -362,7 +362,7 @@ def test_cache_serves_repeats_and_expires_and_rate_limiter_spaces_requests_per_h
     assert r.crossref("10.1063/5.0012345") and len(net.calls) == 5  # expired: asked again
 
     # the rate limiter
-    from app.metadata import RateLimiter
+    from research_brain.metadata import RateLimiter
     t = [0.0]
     slept = []
 
@@ -382,7 +382,7 @@ def test_only_allowed_hosts_public_addresses_and_plain_small_answers(net, resolv
     """Compressed or oversized answers are refused; redirects to other hosts aren't followed; every request goes
     over https to an allowed API host; a private address is refused before connecting; the local fetch only
     takes 127.0.0.1, a port and a path."""
-    from app import metadata as md, urlfetch
+    from research_brain import metadata as md, urlfetch
     net.routes["https://api.crossref.org/works/10.1/gz"] = FakeResp(200, b"x", {"Content-Encoding": "gzip"})
     net.routes["https://api.crossref.org/works/10.1/big"] = FakeResp(200, b"x" * 5000)
     with pytest.raises(urlfetch.FetchError):
@@ -419,7 +419,7 @@ class MiniStore:
     """Enough of app/store.Store for apply()."""
 
     def __init__(self, tmp):
-        from app.store import Store
+        from research_brain.store import Store
         self.s = Store(tmp / "vault")
 
     def __getattr__(self, k):
@@ -430,7 +430,7 @@ def test_merge_rules_source_priority_zotero_data_and_your_edits(tmp_path):
     """Crossref replaces a page record but a later page never replaces Crossref; Zotero data is never overwritten,
     only its gaps filled; an old paper without a record only gets gaps filled unless refreshed; your edits flow into
     the record and survive refreshes unless you ask to replace them. Each case on its own vault."""
-    from app import metadata as md
+    from research_brain import metadata as md
     st = MiniStore(tmp_path / "priority")
     n = st.create({"type": "paper", "title": "breathing mode osc. (scraped)", "authors": ["A. Physicist"], "year": 2015})
     cr = md.csl_from_crossref(json.loads(fx("crossref_aps.json"))["message"])
@@ -496,8 +496,8 @@ def test_merge_rules_source_priority_zotero_data_and_your_edits(tmp_path):
 
 def test_cite_reads_the_record(tmp_path):
     """The citations side (app/cite.py csl_for) uses the stored record."""
-    cite = pytest.importorskip("app.cite")
-    from app import metadata as md
+    cite = pytest.importorskip("research_brain.cite")
+    from research_brain import metadata as md
     st = MiniStore(tmp_path)
     n = st.create({"type": "paper", "title": "x", "doi": "10.1103/PhysRevE.101.063204"})
     md.apply(st, n["id"], {"csl": md.csl_from_crossref(json.loads(fx("crossref_aps.json"))["message"]), "source": "crossref"},
@@ -510,7 +510,7 @@ def test_cite_reads_the_record(tmp_path):
 def test_pdf_xmp_and_info_doi(tmp_path):
     from pypdf import PdfWriter
     from pypdf.generic import NameObject, StreamObject
-    from app import metadata as md, pdftext
+    from research_brain import metadata as md, pdftext
     w = PdfWriter()
     w.add_blank_page(612, 792)
     w.add_metadata({"/Title": "A paper", "/Subject": "Phys. Plasmas 27, 063505 (2020); doi: 10.1063/5.0099999"})
@@ -536,7 +536,7 @@ def test_pdf_xmp_and_info_doi(tmp_path):
 def app_env(tmp_path, monkeypatch, net):
     server = load_server(monkeypatch, tmp_path, RB_DATA_DIR=tmp_path / "data", RB_CITES_ON_IMPORT="0",
                          RB_PDF_INPROCESS="1", RB_METADATA="1", RB_TRANSLATION_SERVER_PORT="0")
-    import app.urlfetch as uf  # the re-imported module: patch it again
+    import research_brain.urlfetch as uf  # the re-imported module: patch it again
     monkeypatch.setattr(uf, "resolve", lambda host: ["93.184.216.34"])
     monkeypatch.setattr(uf, "_request", net.request)
     monkeypatch.setattr(uf, "_request_local", net.request_local)

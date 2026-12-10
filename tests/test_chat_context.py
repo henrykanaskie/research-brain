@@ -8,8 +8,8 @@ from test_cards import FakeAgent, server, paper  # noqa: F401  (fixture)
 
 
 def _set_private(srv, nid, private):
-    from app import privacy
-    from app.store import set_private
+    from research_brain import privacy
+    from research_brain.store import set_private
     n = srv.store.get(nid)
     set_private(n, private)
     srv.store.save(n)
@@ -85,7 +85,7 @@ def test_memory_items_can_be_edited_deleted_are_capped_and_never_private(server)
     """Memory keeps at most ABOUT_MAX items (the newest), items can be edited and deleted, long text is refused
     or cut, and text copied from a private note is refused."""
     srv, c, use = server
-    from app import memory as memory_mod
+    from research_brain import memory as memory_mod
     for i in range(memory_mod.ABOUT_MAX + 5):
         assert c.post("/api/memory/about", json={"text": f"Fact number {i} about the research."}).status_code == 201
     items = c.get("/api/memory/about").json()["items"]
@@ -99,7 +99,7 @@ def test_memory_items_can_be_edited_deleted_are_capped_and_never_private(server)
     # copied from a private note: refused
     secret = "My unpublished result is that the anomalous transport coefficient doubles at forty volts."
     nid = c.post("/api/notes", json={"type": "note", "title": "Secret", "body": secret}).json()["id"]
-    from app import privacy
+    from research_brain import privacy
     privacy.refresh()
     assert privacy.is_private_id(nid)
     assert c.post("/api/memory/about", json={"text": secret}).status_code == 400

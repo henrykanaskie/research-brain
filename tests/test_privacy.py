@@ -16,7 +16,7 @@ import pytest
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
-from app.agents.base import Backend as _Backend, Detection as _Detection  # noqa: E402
+from research_brain.agents.base import Backend as _Backend, Detection as _Detection  # noqa: E402
 from rb_app import load_server  # noqa: E402
 
 IDEA = ("My novel idea is to drive the hollow cathode with a pulsed radio frequency waveform so the plume "
@@ -41,8 +41,8 @@ class FakeBackend(_Backend):
 # ---------------------------------------------------------------- unit: a bare store
 @pytest.fixture()
 def lib(tmp_path):
-    from app import privacy
-    from app.store import Store
+    from research_brain import privacy
+    from research_brain.store import Store
     s = Store(tmp_path / "vault")
     privacy.configure(s)
     yield s, privacy
@@ -127,7 +127,7 @@ def test_allow_ai_local_exception_and_private_idea_cards(lib):
     P.guard_prompt(f"[[{note['id']}]] {IDEA}", local)  # the exception: no refusal
     with pytest.raises(P.PrivacyError):
         P.guard_prompt(f"[[{note['id']}]]", cloud)
-    from app import cards
+    from research_brain import cards
     shareable = s.create({"type": "paper", "title": "Shareable paper", "abstract": "Hall thruster plume.", "private": False})
     cards.configure(s)
     mine = cards.card_store().add(shareable["id"], {"kind": "claim", "text": IDEA}, origin="user", private=True)
@@ -260,7 +260,7 @@ def test_backend_wrapper_is_the_choke_point(lib):
     """Every backend call goes through the guard, even one bypassing the server: private text or ids are
     refused, private links scrubbed, nothing reaches the model on a refusal, and each send is logged once."""
     s, P = lib
-    from app import agents
+    from research_brain import agents
     idea = s.create({"type": "note", "title": "Idea", "body": IDEA})
     s.create({"type": "note", "title": "Pulsed cathode idea x"})
     P.refresh()
@@ -294,7 +294,7 @@ def server(tmp_path, monkeypatch):
 
 
 def _use(srv, fb):
-    from app import agents
+    from research_brain import agents
     agents.register(fb)
     agents.set_active(fb.id)
     return fb
@@ -401,7 +401,7 @@ def test_ai_paths_refuse_or_filter_private(server):
         assert log["entries"][0]["purpose"] == "chat" and all("text" not in e for e in log["entries"])
         assert any(paper["id"] in e["items"] for e in log["entries"]) and log["titles"]
     finally:
-        from app import agents
+        from research_brain import agents
         agents.unregister(fb.id)
 
 
@@ -438,7 +438,7 @@ def test_research_and_tools_never_see_private(server):
         assert srv.memory.findings()[0] == []
         srv.agent_mod.close_run(run)
     finally:
-        from app import agents
+        from research_brain import agents
         agents.unregister(fb.id)
 
 
@@ -458,5 +458,5 @@ def test_local_ai_exception(server):
         entries = c.get("/api/privacy/log").json()["entries"]
         assert entries[0]["private_items"] and entries[0]["kind"] == "local-server"
     finally:
-        from app import agents
+        from research_brain import agents
         agents.unregister(fb.id)

@@ -13,7 +13,7 @@ from test_api import client  # noqa: F401  (fixture)
 
 @pytest.fixture()
 def upd(monkeypatch, tmp_path):
-    from app import updates
+    from research_brain import updates
     monkeypatch.setenv("RB_DATA_DIR", str(tmp_path / "data"))
     monkeypatch.setenv("RB_METADATA", "1")
     monkeypatch.delenv("RB_UPDATE_CHECK", raising=False)
@@ -36,7 +36,7 @@ def _folder(tmp_path, version="9.0.0"):
 
 
 def test_version_comparison_and_how_this_copy_was_installed():
-    from app.updates import how_installed, newer, parse
+    from research_brain.updates import how_installed, newer, parse
     assert parse("v1.2.3") == (1, 2, 3) and parse("0.10.0") == (0, 10, 0) and parse("nonsense") is None
     assert newer("0.10.0", "0.9.9") and not newer("0.7.0", "0.7.0") and not newer("0.6.9", "0.7.0")
     assert not newer("garbage", "0.7.0")
@@ -134,7 +134,7 @@ class _Resp:
 
 
 def test_cli_update_check_and_source(upd, tmp_path, capsys):
-    from app import cli
+    from research_brain import cli
     lab = _folder(tmp_path)
     assert cli.main(["update", "--source", str(lab)]) == 0
     assert str(lab.resolve()) in capsys.readouterr().out
@@ -214,7 +214,7 @@ def test_update_api_from_a_checkout(client):  # noqa: F811
 
 
 def test_the_mac_window_leaves_the_page_to_reload_itself_after_an_update():
-    from app import macwindow
+    from research_brain import macwindow
     class _W:
         def __init__(self, ans):
             self._ans = ans

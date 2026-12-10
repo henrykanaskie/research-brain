@@ -5,7 +5,7 @@ import time
 
 import pytest
 
-from app import privacy
+from research_brain import privacy
 
 pytestmark = pytest.mark.timing  # measures speed: runs alone, after the parallel tests (scripts/run_tests.py)
 

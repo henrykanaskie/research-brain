@@ -62,7 +62,7 @@ def test_new_papers_go_into_their_region_or_you_are_asked(server):
 
 
 def test_close_to_two_regions_asks():
-    from app.placing import decide
+    from research_brain.placing import decide
     go, options = decide([{"slug": "a", "name": "A", "z": 1.2}, {"slug": "b", "name": "B", "z": 0.9}, {"slug": "c", "name": "C", "z": 0.1}])
     assert go is None and [o["slug"] for o in options] == ["a", "b"]
     go, options = decide([{"slug": "a", "name": "A", "z": 1.6}, {"slug": "b", "name": "B", "z": 0.3}])

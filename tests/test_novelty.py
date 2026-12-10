@@ -34,7 +34,7 @@ def test_check_finds_close_work_follows_citations_compares_runs_and_ai_labels_wi
     """A check searches each query, bands papers by closeness, follows citations both ways, and a second check
     marks what is new; when the AI reads the closest papers, its labels and verdict win."""
     srv, c = server
-    from app import novelty
+    from research_brain import novelty
     q = add_question(c)
     calls, ccalls = [], []
     kw = dict(note_id=q["id"], title=IDEA_T, idea=IDEA_B,
@@ -91,7 +91,7 @@ def test_check_finds_close_work_follows_citations_compares_runs_and_ai_labels_wi
 
 
 def test_plan_parses_the_agent_and_falls_back():
-    from app import novelty
+    from research_brain import novelty
     p = novelty.plan(IDEA_T, IDEA_B, lambda i, c: 'Sure: {"parts": [{"name": "Problem", "text": "contact maps"}, '
                                                     '{"name": "Method", "text": "sparse attention"}], '
                                                     '"queries": ["sparse attention contact map", "contact map", "contact map"]}')
@@ -115,7 +115,7 @@ def test_api_private_note_typed_idea_and_shareable_note(server, monkeypatch):
     run can be listed and deleted; an idea typed in Ask is planned by the agent, searched, and its run id is
     kept with the chat message; a shareable note is searched with the edited queries and read by the agent."""
     srv, c = server
-    from app import agents, novelty_api
+    from research_brain import agents, novelty_api
     monkeypatch.setattr(novelty_api.metadata, "enabled", lambda: True)
 
     def boom(q, since):
@@ -183,7 +183,7 @@ def test_api_private_note_typed_idea_and_shareable_note(server, monkeypatch):
 
 def test_private_library_papers_are_compared_but_never_sent_to_the_ai(server):
     srv, c = server
-    from app import novelty
+    from research_brain import novelty
     secret = c.post("/api/notes", json={"type": "paper", "title": "Sparse attention for protein contact maps, our draft",
                                         "abstract": "SECRET sparse attention protein residue contact maps without alignments."}).json()
     c.post(f"/api/notes/{secret['id']}/privacy", json={"private": True})
@@ -201,7 +201,7 @@ def test_a_check_that_ends_while_it_is_read_is_not_reported_as_stopped(tmp_path,
     as done after the read) looked "running" in the file but not running, so it read as stopped by a restart,
     an error, at the moment it finished (seen on a CI runner). RUNNING is now looked at before the read."""
     from types import SimpleNamespace
-    from app import novelty
+    from research_brain import novelty
     store = SimpleNamespace(root=str(tmp_path))
     rid = "r-race"
     novelty._save(store, {"runs": [{"id": rid, "note_id": "n", "status": "running", "error": ""}]})

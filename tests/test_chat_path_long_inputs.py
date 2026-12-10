@@ -6,7 +6,7 @@ import time
 
 import pytest
 
-from app import compaction, formats, intent, server
+from research_brain import compaction, formats, intent, server
 
 pytestmark = pytest.mark.timing  # measures speed: runs alone, after the parallel tests (scripts/run_tests.py)
 

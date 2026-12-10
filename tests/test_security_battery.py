@@ -38,10 +38,10 @@ def world(tmp_path, monkeypatch):
     monkeypatch.setenv("RB_PORT", str(PORT))
     monkeypatch.delenv("RB_HOST", raising=False)
     purge_app()
-    security = importlib.import_module("app.security")
-    pairing = importlib.import_module("app.pairing")
+    security = importlib.import_module("research_brain.security")
+    pairing = importlib.import_module("research_brain.pairing")
     try:
-        localauth = importlib.import_module("app.localauth")
+        localauth = importlib.import_module("research_brain.localauth")
     except ImportError:  # the code from before the token
         localauth = None
     mw = security.SecurityMiddleware(None)
@@ -245,7 +245,7 @@ def test_a_phone_not_seen_for_thirty_days_is_forgotten(world):
     pairing = world["pairing"]
     if not hasattr(pairing, "COOKIE_AGE"):
         pytest.skip("the code from before the 30-day cookie")
-    from app import paths
+    from research_brain import paths
     devs = paths.load_settings()[pairing.SETTINGS_KEY]
     old = (datetime.now(timezone.utc) - timedelta(days=31)).replace(microsecond=0).isoformat()
     for d in devs:
@@ -285,8 +285,8 @@ def test_path_traversal_shapes_reach_nothing(tmp_path, monkeypatch):
     server = load_server(monkeypatch, tmp_path, RB_DATA_DIR=tmp_path / "data", RB_MEMORY_WATCH="0", RB_WATCH="0")
     from fastapi.testclient import TestClient
     client = TestClient(server.app)
-    if "app.localauth" in sys.modules:  # this computer's own program (tests/conftest.py does the same)
-        client.headers["X-RB-Token"] = sys.modules["app.localauth"].token()
+    if "research_brain.localauth" in sys.modules:  # this computer's own program (tests/conftest.py does the same)
+        client.headers["X-RB-Token"] = sys.modules["research_brain.localauth"].token()
     (tmp_path / "secret.txt").write_text("TOP SECRET")
     try:
         for p in ["/api/notes/..%2F..%2Fsecret", "/api/notes/..%2Fnotes%2Fx", "/pdf/..%2F..%2Fsecret",

@@ -1,6 +1,6 @@
 """A slide deck costs a lot of the user's AI usage: it is made only when they pick Slides (Make menu or /slides) or ask
 outright for slides in words. A deck that is only talked about is not made."""
-from app import formats, intent, server
+from research_brain import formats, intent, server
 
 
 def test_talking_about_slides_does_not_build_a_deck():

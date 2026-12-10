@@ -8,7 +8,7 @@ from test_questions import Recorder, fake_sources, library, paper, server  # noq
 
 def test_find_papers_puts_proposals_on_deck(server):
     srv, c = server
-    from app import finder
+    from research_brain import finder
     ids = library(srv, c)
     lib_title = srv.store.get(ids["breathing"])["title"]
     found = [paper("Breathing-mode oscillations: a review", "A review of ionization oscillations.", doi="10.1/rev"),
@@ -65,7 +65,7 @@ def test_find_papers_validates_records_failures_announces_and_ties_to_a_question
     recorded; a finished search calls on_done and is announced on the live-update bus; a search is tied to
     the open question it is about."""
     srv, c = server
-    from app import finder, finder_api
+    from research_brain import finder, finder_api
     import pytest
     for topic, since in (("x", "any"), ("plasma", "forever")):
         with pytest.raises(finder.FinderError):
@@ -113,7 +113,7 @@ def test_find_papers_validates_records_failures_announces_and_ties_to_a_question
 
 def test_paywalled_papers_get_a_free_copy_and_a_note(server):
     srv, c = server
-    from app import finder, freecopy
+    from research_brain import finder, freecopy
     closed = paper("Paywalled sheath paper with a long enough title", "About sheaths.", doi="10.1/pay")
     closed["access"] = "closed"
     asked = []

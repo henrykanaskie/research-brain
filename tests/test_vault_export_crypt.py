@@ -33,7 +33,7 @@ TOKEN_HASH, LOCAL_TOKEN = "paired-device-HASH-9ab4d1c7", "local-access-TOKEN-e81
 SECRETS = (S2_KEY, OA_KEY, TOKEN_HASH, LOCAL_TOKEN)
 
 
-def fresh(prefix="app"):
+def fresh(prefix="research_brain"):
     rb_app.purge_app(prefix)  # the server imported before is stopped first
 
 
@@ -56,7 +56,7 @@ def client(monkeypatch, vault=None):
     if vault is not None:
         monkeypatch.setenv("RB_VAULT", str(vault))
     fresh()
-    server = importlib.import_module("app.server")
+    server = importlib.import_module("research_brain.server")
     from fastapi.testclient import TestClient
     c = TestClient(server.app)
     urls = []
@@ -88,7 +88,7 @@ def leftovers(dirs) -> list[str]:
 # ================================================================ the warning
 def test_warning_comes_from_the_server_and_says_what_is_true(dirs, monkeypatch):
     c, _ = client(monkeypatch, vault=dirs / "v")
-    from app import vaultcrypt, vaultzip
+    from research_brain import vaultcrypt, vaultzip
     w = c.get("/api/vault/export/plan?pdfs=true").json()["warning"]
     assert w == vaultzip.export_warning(True)
     for word in ("papers", "notes", "questions", "highlights", "private", "PDFs", "chats", "memory", "regions",
@@ -143,7 +143,7 @@ def test_keys_paired_devices_and_the_local_token_are_never_in_an_export(dirs, mo
         "paired_devices": [{"id": "d1", "name": "Phone", "token_hash": TOKEN_HASH}]}), encoding="utf-8")
     (data / "local-token").write_text(LOCAL_TOKEN, encoding="utf-8")
     c, _ = client(monkeypatch)  # the library at its default place: <data>/profiles/default
-    from app import paths
+    from research_brain import paths
     lib = Path(c.get("/api/library").json()["vault"])
     assert data.resolve() in lib.resolve().parents and paths.user_data_dir() == data
     assert c.post("/api/notes", json={"title": "My idea", "type": "note"}).status_code < 300
@@ -163,7 +163,7 @@ def test_keys_paired_devices_and_the_local_token_are_never_in_an_export(dirs, mo
     (data / "paper.pdf").write_bytes(b"%PDF-1.4 a paper kept beside the settings")
     (lib / "state").mkdir(exist_ok=True)
     (lib / "state" / "papers.json").write_text(json.dumps({"folder": str(data)}), encoding="utf-8")
-    from app import vaultzip
+    from research_brain import vaultzip
     rels = {rel for _p, rel in vaultzip.iter_files(lib)}
     assert "PDFs/paper.pdf" in rels
     assert not {"PDFs/settings.json", "PDFs/local-token", "PDFs/storage.log"} & rels
@@ -179,7 +179,7 @@ def test_keys_paired_devices_and_the_local_token_are_never_in_an_export(dirs, mo
 
 # ================================================================ the encrypted file itself
 def _sealed(tmp_path, size=5000, chunk=1024):
-    from app import vaultcrypt
+    from research_brain import vaultcrypt
     plain = tmp_path / "plain.bin"
     plain.write_bytes(os.urandom(size))
     enc = tmp_path / "enc.rbvault"
@@ -188,7 +188,7 @@ def _sealed(tmp_path, size=5000, chunk=1024):
 
 
 def test_round_trip_sizes_and_format(tmp_path):
-    from app import vaultcrypt
+    from research_brain import vaultcrypt
     for size in (0, 1, 1023, 1024, 1025, 4096, 5000):
         vc, plain, enc = _sealed(tmp_path, size)
         raw = enc.read_bytes()
@@ -300,7 +300,7 @@ def test_header_numbers_out_of_range_are_refused_before_any_work(tmp_path, monke
 # ================================================================ through the real endpoints
 def test_encrypted_export_and_import_round_trip_through_the_api(dirs, monkeypatch):
     c, urls = client(monkeypatch, vault=dirs / "v")
-    from app import paths, vaultcrypt
+    from research_brain import paths, vaultcrypt
     c.post("/api/notes", json={"title": "My idea", "type": "note", "body": "The sheath forms at the wall."})
     c.post("/api/notes", json={"title": "Second thought", "type": "note", "body": "Bohm criterion."})
     before = {p.name: p.read_bytes() for p in (dirs / "v" / "Notes").glob("*.md")}
@@ -377,7 +377,7 @@ def test_plain_zip_still_imports_and_the_passphrase_endpoint_is_strict(dirs, mon
                  headers={"Content-Type": "application/octet-stream"})
     assert res.status_code == 415
     # an encrypted file that holds something other than a library zip is refused after decrypting
-    from app import vaultcrypt
+    from research_brain import vaultcrypt
     (dirs / "junk").write_bytes(b"PK but not a zip at all")
     vaultcrypt.encrypt_file(dirs / "junk", dirs / "junk.rbvault", PASS, log2n=14)
     res = c.post(f"/api/vault/import?profile=junk&pass_id={hold(c)}", content=(dirs / "junk.rbvault").read_bytes(),
@@ -392,7 +392,7 @@ def test_plain_zip_still_imports_and_the_passphrase_endpoint_is_strict(dirs, mon
     ok = c.post("/api/vault/passphrase", json={"passphrase": "x"})
     assert ok.status_code == 201 and set(ok.json()) == {"id", "expires_in"} and len(ok.json()["id"]) >= 24
     # held for two minutes, and only so many at once
-    from app import storage_api
+    from research_brain import storage_api
     assert storage_api.PASS_TTL <= 180
     pid = hold(c)
     storage_api._pass[pid] = (PASS, 0.0)  # too old
@@ -404,12 +404,12 @@ def test_plain_zip_still_imports_and_the_passphrase_endpoint_is_strict(dirs, mon
 
 # ================================================================ the command line
 def _cli(*args, stdin=None):
-    return subprocess.run([sys.executable, "-m", "app.cli", *args], capture_output=True, text=True, cwd=str(ROOT),
+    return subprocess.run([sys.executable, "-m", "research_brain.cli", *args], capture_output=True, text=True, cwd=str(ROOT),
                           env=dict(os.environ), input=stdin, timeout=120)
 
 
 def test_cli_export_warns_and_encrypts_and_import_asks(dirs):
-    from app import vaultcrypt, vaultzip
+    from research_brain import vaultcrypt, vaultzip
     assert _cli("profiles", "create", "thesis").returncode == 0
     assert _cli("profiles", "use", "thesis").returncode == 0
     (dirs / "data" / "profiles" / "thesis" / "Notes" / "a.md").write_text("---\ntitle: A\n---\nbody\n")

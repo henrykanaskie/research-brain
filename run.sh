@@ -54,12 +54,12 @@ fi
 # open_app HOST: research brain's own window when it can be used here (a Mac with pywebview, the server on
 # this computer, RB_APP_WINDOW not 0), else a browser tab. Closing the window leaves this server running.
 open_app() {
-  if [ "$1" = "127.0.0.1" ] && "$VENV/bin/python" -c 'import sys; from app import macwindow; sys.exit(0 if macwindow.available() else 1)' 2>/dev/null; then
-    nohup "$VENV/bin/python" -m app.cli open --port "$PORT" >/dev/null 2>&1 &
+  if [ "$1" = "127.0.0.1" ] && "$VENV/bin/python" -c 'import sys; from research_brain import macwindow; sys.exit(0 if macwindow.available() else 1)' 2>/dev/null; then
+    nohup "$VENV/bin/python" -m research_brain.cli open --port "$PORT" >/dev/null 2>&1 &
     return
   fi
   local url
-  url="$("$VENV/bin/python" -m app.cli link --host "$1" --port "$PORT")" || return 0
+  url="$("$VENV/bin/python" -m research_brain.cli link --host "$1" --port "$PORT")" || return 0
   open "$url" 2>/dev/null || xdg-open "$url" 2>/dev/null || true
 }
 
@@ -92,4 +92,4 @@ fi
 # app/cli.py supervises the server: it restarts it when you switch profile in the app, and prints which
 # library (vault) it uses. Your data lives in the per-user data folder, not here (see
 # docs/storage-and-distribution.md); an older ./vault with notes keeps working in place.
-exec "$VENV/bin/python" -m app.cli serve --host "$HOST" --port "$PORT" --no-open
+exec "$VENV/bin/python" -m research_brain.cli serve --host "$HOST" --port "$PORT" --no-open

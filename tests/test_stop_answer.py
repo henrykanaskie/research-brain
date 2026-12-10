@@ -61,7 +61,7 @@ def cli(tmp_path, monkeypatch):
     srv = load_server(monkeypatch, tmp_path, fake_claude=False, RB_CLAUDE_BIN=str(FAKE), FAKECLI_LOG=str(tmp_path / "cli.log"),
                       FAKECLI_DELAY="0.05", RB_DATA_DIR=tmp_path / "data", RB_MEMORY_WATCH="0", RB_WATCH="0",
                       RB_AUTO_EXPORT="0", RB_AGENT="claude", RB_LIVE_CHAT=None)
-    from app import cancel, chat_session
+    from research_brain import cancel, chat_session
     chat_session.close_all()
     yield srv, cancel, chat_session, tmp_path / "cli.log"
     chat_session.close_all()
@@ -246,7 +246,7 @@ def test_a_session_that_ignores_the_interrupt_is_closed(cli, monkeypatch):
 
 def test_stopping_a_stateless_answer_kills_its_process_and_any_later_one(cli):
     srv, cancel, chat_session, logf = cli
-    from app import claude_cli
+    from research_brain import claude_cli
     got: list[str] = []
     st = cancel.begin("plain-1")
     errors: list = []

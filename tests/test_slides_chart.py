@@ -28,9 +28,9 @@ from pptx import Presentation  # noqa: E402
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from test_agents import data_dir  # noqa: E402,F401  (fixture)
 
-from app import slides as S  # noqa: E402
-from app import slides_chart as C  # noqa: E402
-from app import slides_design as D  # noqa: E402
+from research_brain import slides as S  # noqa: E402
+from research_brain import slides_chart as C  # noqa: E402
+from research_brain import slides_design as D  # noqa: E402
 
 CN = "{http://schemas.openxmlformats.org/drawingml/2006/chart}"
 AN = "{http://schemas.openxmlformats.org/drawingml/2006/main}"
@@ -432,4 +432,4 @@ def test_xlsxwriter_comes_with_python_pptx():
     import importlib.metadata as md
     reqs = " ".join(md.requires("python-pptx") or []).lower()
     assert "xlsxwriter" in reqs
-    assert "python-pptx" in (Path(__file__).resolve().parents[1] / "requirements.txt").read_text()
+    assert "python-pptx" in (Path(__file__).resolve().parents[1] / "pyproject.toml").read_text()

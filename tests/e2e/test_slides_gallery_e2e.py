@@ -86,7 +86,7 @@ def test_the_gallery_shows_each_look_and_picks_with_the_keyboard(engine, server)
     gal = box.locator(".sl-gal")
     expect(gal).to_be_visible()
     cards = gal.locator(".sl-gc[role=radio]")
-    from app import slides_design as D
+    from research_brain import slides_design as D
     expect(cards).to_have_count(len(D.THEMES))  # every built-in theme once (no style yet, no templates)
     chosen = gal.locator(".sl-gc[aria-checked=true]")
     expect(chosen).to_have_count(1)
@@ -260,7 +260,7 @@ def test_the_gallery_works_in_the_pdf_viewer_under_the_apps_csp(engine, server):
     page.keyboard.press("ArrowDown")
     picked = page.evaluate("document.activeElement.dataset.id")
     page.keyboard.press("Enter")
-    from app import slides_design as D
+    from research_brain import slides_design as D
     expect(look).to_contain_text(D.THEMES[picked[1:]]["name"])
     assert page.evaluate("window.__csp") == [], page.evaluate("window.__csp")
     assert not errors, errors

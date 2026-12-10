@@ -14,12 +14,12 @@ from test_agents import FakeBackend, data_dir, server  # noqa: F401  (fixtures)
                                        ("python", "python"), ("py", "python"), ("", ""), ("answer", ""), (None, ""),
                                        ("rm -rf", "")])
 def test_the_picked_name_is_one_of_the_formats(make, kind):
-    from app import intent
+    from research_brain import intent
     assert intent.make_kind(make) == kind
 
 
 def test_the_choice_wins_over_the_question():
-    from app import intent
+    from research_brain import intent
     q = "Make a chart of the yields by catalyst"  # the question says chart, you picked a diagram
     assert intent.detect(q)["kind"] == "chart"
     d = intent.forced(q, "diagram")
@@ -31,7 +31,7 @@ def test_the_choice_wins_over_the_question():
 
 
 def test_the_hint_says_the_user_chose_it_with_a_template_for_small_models():
-    from app import intent
+    from research_brain import intent
     q = "the breathing mode across thrusters"
     d = intent.forced(q, "chart")
     rich, lite = intent.hint(q, "rich", d), intent.hint(q, "lite", d)
@@ -43,7 +43,7 @@ def test_the_hint_says_the_user_chose_it_with_a_template_for_small_models():
 
 def _fake(server, name="fake-small", kind="local-server"):
     srv, c = server
-    from app import agents
+    from research_brain import agents
     fb = FakeBackend(name, script=["Here is the answer in prose."] * 6)
     fb.kind = kind
     agents.register(fb)
@@ -54,7 +54,7 @@ def _fake(server, name="fake-small", kind="local-server"):
 
 def test_the_library_chat_sends_the_choice(server):
     c, fb = _fake(server)
-    from app import agents
+    from research_brain import agents
     try:
         r = c.post("/api/chat", json={"question": "What did they measure?", "history": [], "make": "chart"})
         assert r.status_code == 200 and r.json().get("intent") == "chart"  # harness.js offers "Make a chart"
@@ -73,7 +73,7 @@ def test_the_library_chat_sends_the_choice(server):
 
 def test_a_rich_model_gets_the_short_instruction(server, monkeypatch):
     c, fb = _fake(server, "fake-rich", kind="cli")
-    from app import agents, formats
+    from research_brain import agents, formats
     monkeypatch.setattr(formats, "tier_for", lambda agent: "rich")
     try:
         r = c.post("/api/chat", json={"question": "Tell me about the sheath", "history": [], "make": "python"})
@@ -86,7 +86,7 @@ def test_a_rich_model_gets_the_short_instruction(server, monkeypatch):
 
 def test_general_chat_and_the_stream_send_it_too(server):
     c, fb = _fake(server)
-    from app import agents
+    from research_brain import agents
     try:
         r = c.post("/api/general/stream", json={"question": "How do Hall thrusters work?", "history": [], "make": "page"})
         assert r.status_code == 200
@@ -101,7 +101,7 @@ def test_general_chat_and_the_stream_send_it_too(server):
 
 
 def test_the_choice_is_kept_with_the_conversation():
-    from app import chats
+    from research_brain import chats
     assert chats._clean({"role": "user", "content": "q", "make": "chart"}).get("make") == "chart"
     assert "make" not in chats._clean({"role": "user", "content": "q", "make": "<script>"})
 
@@ -135,7 +135,7 @@ NOT_ASKED = ["the chart in Fig. 2 is wrong", "I'm giving a presentation on sheat
 
 
 def test_asking_outright_for_a_format_counts_as_picking_it_and_talking_about_one_does_not():
-    from app import intent
+    from research_brain import intent
     for kind, qs in ASKED.items():
         for q in qs:
             assert intent.asked(q) == kind, (kind, q)
@@ -144,7 +144,7 @@ def test_asking_outright_for_a_format_counts_as_picking_it_and_talking_about_one
 
 
 def test_a_format_asked_for_in_words_gets_the_picked_hint():
-    from app import server
+    from research_brain import server
     for kind, q in (("page", "make an interactive page on sheath formation"), ("chart", "make a chart of the yields by year"),
                     ("diagram", "draw a diagram of the pipeline"), ("slides", "make slides for my talk on sheaths"),
                     ("python", "write a python script to fit these data")):

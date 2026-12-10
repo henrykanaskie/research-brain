@@ -64,8 +64,8 @@ _log_lock = threading.Lock()
 
 # ---------------------------------------------------------------- paths
 def _real_data_dir() -> Path:
-    sys.path.insert(0, str(ROOT))
-    from app import paths  # noqa: E402
+    sys.path.insert(0, str(ROOT / "src"))
+    from research_brain import paths  # noqa: E402
     return paths.user_data_dir()
 
 
@@ -139,9 +139,9 @@ def _privacy(out: Path):
     """app/privacy.py on the copy, in this process (it reads only)."""
     d = _data(out)
     os.environ.update(RB_DATA_DIR=str(d["datadir"]), RB_VAULT=str(d["vault"]), RB_DOCUMENTS_DIR=str(d["docs"]))
-    sys.path.insert(0, str(ROOT))
-    from app import privacy  # noqa: E402
-    from app.store import Store  # noqa: E402
+    sys.path.insert(0, str(ROOT / "src"))
+    from research_brain import privacy  # noqa: E402
+    from research_brain.store import Store  # noqa: E402
     store = Store(d["vault"])
     privacy.configure(store)
     privacy.refresh()
@@ -472,7 +472,7 @@ def _start_server(out: Path, code: Path, wrapper: Path, arm: str, port: int):
         sys.exit("use a port other than 8765 (the app you use every day)")
     log = (out / f"server-{arm}.log").open("w", encoding="utf-8")
     py = os.environ.get("EVAL_PYTHON") or sys.executable
-    proc = subprocess.Popen([py, "-m", "app.cli", "serve", "--host", "127.0.0.1", "--port", str(port), "--no-open"],
+    proc = subprocess.Popen([py, "-m", "research_brain.cli", "serve", "--host", "127.0.0.1", "--port", str(port), "--no-open"],
                             cwd=str(code), env=_server_env(out, wrapper, arm, port), stdout=log, stderr=subprocess.STDOUT,
                             start_new_session=True)
     for _ in range(240):

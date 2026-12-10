@@ -55,7 +55,7 @@ def test_unparseable_frontmatter_is_not_overwritten(tmp_path, monkeypatch):
 
 
 def test_state_files_live_outside_index_and_migrate(tmp_path):
-    from app.store import Store
+    from research_brain.store import Store
     s = Store(tmp_path)
     (s.index_dir / "review.json").write_text('{"items": {"x": 1}}')  # older layout
     assert s.load_json("review.json") == {"items": {"x": 1}}

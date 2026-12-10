@@ -1,4 +1,4 @@
-from app import formats
+from research_brain import formats
 
 
 def test_every_tier_tells_the_ai_to_keep_the_users_figure_style():

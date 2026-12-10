@@ -25,10 +25,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import slidefile  # noqa: E402
 from test_agents import data_dir  # noqa: E402,F401  (fixture)
 
-from app import slides as S  # noqa: E402
-from app import slides_design as D  # noqa: E402
-from app import slides_fonts as Fo  # noqa: E402
-from app import slides_master as M  # noqa: E402
+from research_brain import slides as S  # noqa: E402
+from research_brain import slides_design as D  # noqa: E402
+from research_brain import slides_fonts as Fo  # noqa: E402
+from research_brain import slides_master as M  # noqa: E402
 
 A = slidefile.A
 P = slidefile.P

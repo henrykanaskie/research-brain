@@ -1,7 +1,7 @@
 """A link to a paper on its publisher's site, paywalled or not, turned into the paper (app/paperlink.py): from the
 link itself, Crossref, OpenAlex, the page's citation tags or the title the link spells out. Nothing is guessed.
 Typed into Add, dropped on the window, or linked in a web-search answer (app/finder.py)."""
-from app import finder, paperlink
+from research_brain import finder, paperlink
 from test_api import client  # noqa: F401  (fixture)
 
 
@@ -82,7 +82,7 @@ def test_a_paywalled_link_is_found_without_its_page(monkeypatch):
 
 
 def test_add_and_drop_a_paywalled_link(client, monkeypatch):
-    from app import server
+    from research_brain import server
     sd = "https://www.sciencedirect.com/science/article/pii/S0010465500002319"
     monkeypatch.setattr(server.paperlink, "find", lambda u, **k: {"doi": "10.1063/1.4945558", "how": "Crossref"}
                         if "S0010465500002319" in u else {})

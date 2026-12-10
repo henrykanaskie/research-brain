@@ -25,7 +25,7 @@ import slides_paperfig_fixture as F  # noqa: E402
 from test_agents import data_dir  # noqa: E402,F401  (fixture)
 from rb_app import load_server  # noqa: E402
 
-from app import slides_paperfig as P  # noqa: E402
+from research_brain import slides_paperfig as P  # noqa: E402
 
 PAPER = {"type": "paper", "title": "Thrust of a Hall thruster on three propellants", "authors": ["Bray, A.", "Ng, K.", "Osei, R."],
          "year": 2002, "venue": "Journal of Propulsion"}
@@ -133,7 +133,7 @@ def test_the_credit_line_and_the_reference():
     assert P.credit({"title": "Untitled thing", "authors": ["Ada Bray"]}, "") == "From Bray."
     parts = P.cite_parts(PAPER)
     assert parts["reference"] == REFERENCE and parts["who"] == "Bray et al." and parts["year"] == "2002"
-    from app import cite
+    from research_brain import cite
     assert parts["key"] == cite.base_key(cite.csl_for(PAPER)), "the paper's key is the Cite list's"
 
 
@@ -141,8 +141,8 @@ def test_the_credit_line_and_the_reference():
 def lib(tmp_path, monkeypatch, data_dir):
     """A library with the paper and its PDF, and the slides module standing on it."""
     monkeypatch.setenv("RB_PDF_INPROCESS", "1")
-    from app import slides as S
-    from app.store import Store
+    from research_brain import slides as S
+    from research_brain.store import Store
     F.build(tmp_path / "paper.pdf")
     st = Store(tmp_path / "vault")
     n = st.create(dict(PAPER))
@@ -196,7 +196,7 @@ def test_the_slide_shows_the_figure_with_its_credit_and_the_deck_its_reference(l
     made = P.built
     assert S.preview(o, "@lab")["paper_figs"]["101"]["status"] == "ok" and P.built == made, "the PDF is not read again"
     # a PDF of the deck has it too
-    from app import slides_pdf  # noqa: F401
+    from research_brain import slides_pdf  # noqa: F401
     o2, pinfo = S.with_paper_figures(o)
     assert list(S._paper_pictures(pinfo)) == ["101"]
 

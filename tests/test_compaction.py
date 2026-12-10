@@ -31,7 +31,7 @@ def _agent(srv, monkeypatch):
 
 
 def test_thresholds_follow_the_context_window_and_the_setting(live):
-    from app import compaction as cp
+    from research_brain import compaction as cp
     st = cp.status(150_000, 200_000)
     assert st["soft"] == 150_000 and st["hard"] == 180_000 and st["over_soft"] and not st["over_hard"]
     assert cp.status(185_000, 200_000)["over_hard"]
@@ -52,7 +52,7 @@ def test_thresholds_follow_the_context_window_and_the_setting(live):
 
 def test_review_compact_and_what_the_ai_is_sent_afterwards_with_any_agent(live, monkeypatch):
     srv, c, cs = live
-    from app import agents, privacy
+    from research_brain import agents, privacy
     agent = _agent(srv, monkeypatch)
     try:
         _library(srv, c)
@@ -85,7 +85,7 @@ def test_review_compact_and_what_the_ai_is_sent_afterwards_with_any_agent(live, 
 
 def test_nothing_older_to_compact_and_an_empty_summary_are_refused(live, monkeypatch):
     srv, c, _ = live
-    from app import agents
+    from research_brain import agents
     agent = _agent(srv, monkeypatch)
     try:
         r = c.post("/api/chats/library/compact/draft", json={"history": _history(3)})
@@ -98,7 +98,7 @@ def test_nothing_older_to_compact_and_an_empty_summary_are_refused(live, monkeyp
 
 def test_undo_before_a_message_uses_it_and_a_second_compaction_keeps_the_first(live, monkeypatch):
     srv, c, _ = live
-    from app import agents
+    from research_brain import agents
     agent = _agent(srv, monkeypatch)
     try:
         hist = _history(5)
@@ -122,7 +122,7 @@ def test_undo_before_a_message_uses_it_and_a_second_compaction_keeps_the_first(l
 
 def test_kept_with_the_conversation_after_saves_and_in_past_chats(live, monkeypatch):
     srv, c, _ = live
-    from app import agents
+    from research_brain import agents
     agent = _agent(srv, monkeypatch)
     try:
         hist = _history(5)
@@ -165,7 +165,7 @@ def test_locate_says_how_full_the_conversation_is_and_whether_it_can_be_compacte
     """The chat's header shows a Compact button any time, and a thin bar of how much of the AI's context the
     conversation uses: /compact/locate says both, for any conversation (not only one near the limit)."""
     srv, c, _ = live
-    from app import agents
+    from research_brain import agents
     agent = _agent(srv, monkeypatch)
     try:
         short = c.post("/api/chats/library/compact/locate", json={"history": _history(3)}).json()

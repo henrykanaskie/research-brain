@@ -13,7 +13,7 @@ from pathlib import Path
 
 import pytest
 
-from app import texplain as T
+from research_brain import texplain as T
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -74,7 +74,7 @@ def test_text_converts_only_its_math():
 def test_slide_text_and_speaker_notes_read_as_unicode_in_the_pptx():
     from pptx import Presentation
 
-    from app import slides as S
+    from research_brain import slides as S
     o, _ = S.normalize({"title": r"EELS: $d\sigma_j/d\Omega$", "slides": [
         {"layout": "bullets", "title": r"Ratio to the elastic peak", "bullets": [r"$N_j/N_0$ times $T(0)/T(\Delta E_j)$"],
          "notes": r"Say: $\sigma_j \approx 10^{-17}\,\text{cm}^2$ at $E_0 = 20$ eV."}]})

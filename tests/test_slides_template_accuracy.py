@@ -38,7 +38,7 @@ _made: dict = {}
 
 def _make(name: str, long: bool = False):
     """(S, template, the exported .pptx, the preview) of the fixtures' deck on one template."""
-    from app import slides as S
+    from research_brain import slides as S
     t = S.add_template(f"{name}.pptx", FX.build(name))
     deck = {**FX.DECK, "slides": FX.DECK["slides"] + ([FX.LONG_SLIDE] if long else [])}
     o, _w = S.normalize(deck)
@@ -101,7 +101,7 @@ def test_titles_and_text_are_in_the_templates_fonts_sizes_and_colours(data_dir, 
 
 
 def test_the_masters_picture_background_logo_and_bar_are_on_every_slide(data_dir):
-    from app import slides_ooxml as X
+    from research_brain import slides_ooxml as X
     _S, _t, _out, pv = _make("photo")
     for prims in pv["prims"]:
         bg = prims[0]
@@ -158,7 +158,7 @@ def test_text_shrunk_by_autofit_is_set_as_powerpoint_sets_it(data_dir):
     """A text area that shrinks its text: sizes are whole points (PowerPoint rounds a shrunk size), the lines are as
     far apart as the unrounded size says, and the space before a paragraph is not shrunk. The title's drop shadow
     comes with it."""
-    from app import slides_ooxml as X
+    from research_brain import slides_ooxml as X
     S, t, out, pv = _make("shrink", long=True)
     prs = Presentation(io.BytesIO(out))
     body_ph = next(ph for ph in prs.slides[-1].placeholders if ph.placeholder_format.idx == 1)
@@ -181,7 +181,7 @@ def test_text_shrunk_by_autofit_is_set_as_powerpoint_sets_it(data_dir):
 
 def test_a_space_in_points_is_not_shrunk_with_the_text():
     from lxml import etree
-    from app import slides_ooxml as X
+    from research_brain import slides_ooxml as X
     xml = (f'<p:txBody xmlns:p="{X.P[1:-1]}" xmlns:a="{X.A[1:-1]}"><a:bodyPr><a:normAutofit fontScale="77500" lnSpcReduction="20000"/></a:bodyPr>'
            '<a:p><a:r><a:rPr sz="2000"/><a:t>One</a:t></a:r></a:p>'
            '<a:p><a:pPr><a:spcBef><a:spcPts val="1000"/></a:spcBef></a:pPr><a:r><a:rPr sz="2000"/><a:t>Two</a:t></a:r></a:p></p:txBody>')
@@ -200,7 +200,7 @@ def test_a_space_in_points_is_not_shrunk_with_the_text():
 
 def test_tints_and_shades_are_mixed_in_linear_light():
     from lxml import etree
-    from app import slides_ooxml as X
+    from research_brain import slides_ooxml as X
     def mod(base, tag, val):
         el = etree.fromstring(f'<a:c xmlns:a="{X.A[1:-1]}"><a:{tag} val="{val}"/></a:c>')
         return X._mods(base, el)[0]
@@ -211,7 +211,7 @@ def test_tints_and_shades_are_mixed_in_linear_light():
 
 
 def test_symbol_font_bullets_are_the_characters_powerpoint_draws():
-    from app import slides_ooxml as X
+    from research_brain import slides_ooxml as X
     assert X._bullet_char("§", "Wingdings") == "▪"
     assert X._bullet_char("", "Wingdings") == "▪"        # as PowerPoint writes it (the font's private codes)
     assert X._bullet_char("}", "Wingdings 3") == "▶" and X._bullet_char("", "Wingdings 3") == "▶"
@@ -223,7 +223,7 @@ def test_symbol_font_bullets_are_the_characters_powerpoint_draws():
 
 def test_a_path_gradient_starts_at_its_focus():
     from lxml import etree
-    from app import slides_ooxml as X
+    from research_brain import slides_ooxml as X
     def grad(rect, tile=""):
         el = etree.fromstring(f'<a:path xmlns:a="{X.A[1:-1]}" path="circle"><a:fillToRect {rect}/></a:path>')
         return X._path_gradient(el, None)
@@ -234,7 +234,7 @@ def test_a_path_gradient_starts_at_its_focus():
 
 def test_a_recoloured_and_a_tiled_picture():
     from PIL import Image
-    from app import slides_ooxml as X
+    from research_brain import slides_ooxml as X
     buf = io.BytesIO()
     im = Image.new("RGB", (96, 48), (0, 0, 0))
     im.paste((255, 255, 255), (48, 0, 96, 48))
@@ -252,7 +252,7 @@ def test_a_recoloured_and_a_tiled_picture():
 
 def test_the_short_date_is_as_this_computers_powerpoint_writes_it(monkeypatch):
     import datetime as dt
-    from app import slides_ooxml as X
+    from research_brain import slides_ooxml as X
     day = dt.date(2026, 12, 5)
     monkeypatch.setattr(sys, "platform", "darwin")
     assert X.date_text("datetime1", day) == "12/5/26"
@@ -264,7 +264,7 @@ def test_the_short_date_is_as_this_computers_powerpoint_writes_it(monkeypatch):
 @pytest.fixture()
 def office_fonts(tmp_path, monkeypatch):
     """A folder of fonts as Microsoft Office keeps for itself: a font the system doesn't list, under another name."""
-    from app import slides_fonts as F
+    from research_brain import slides_fonts as F
     d = tmp_path / "DFonts"
     d.mkdir()
     for src, dst in (("SourceSerif4-Regular.ttf", "Ofc-Regular.ttf"), ("SourceSerif4-Bold.ttf", "Ofc-Bold.ttf"),
@@ -284,7 +284,7 @@ def office_fonts(tmp_path, monkeypatch):
 def test_fonts_only_office_has_are_loaded_by_the_page(data_dir, office_fonts):
     """Calibri, Aptos, Century Gothic ... live inside Microsoft Office on a Mac: PowerPoint sets text in them, a
     browser can't find them by name. The preview is given the font files themselves, so it is set in the same font."""
-    from app import slides as S, slides_fonts as F, slides_ooxml as X
+    from research_brain import slides as S, slides_fonts as F, slides_ooxml as X
     faces = F.web_faces("Offyce Serif 9")
     assert sorted((f["weight"], f["style"]) for f in faces) == [(400, "italic"), (400, "normal"), (700, "normal")]
     assert F.web_faces("Source Serif 4") == [] and F.web_faces("No Such Font") == []  # the app's own; not here
@@ -316,7 +316,7 @@ def test_fonts_that_are_nowhere_are_said_so_and_shown_in_a_plain_font(data_dir):
 
 def test_a_template_deck_with_a_corner_gradient_and_shadows_makes_a_pdf(data_dir):
     pytest.importorskip("reportlab")
-    from app import slides_pdf as P
+    from research_brain import slides_pdf as P
     for name in ("dark43", "shrink"):
         _S, _t, _out, pv = _make(name)
         raw, _notes = P.deck_pdf(pv, {})
@@ -327,7 +327,7 @@ def test_a_table_on_a_template_with_its_title_at_the_bottom_still_has_room(data_
     """What the app draws itself (a table) goes under the title: a template whose title sits at the bottom of the
     slide left no room there, the deck could not be made and the preview fell back to a rough drawing. Now the title
     of such a slide goes to the top, and the preview is read back from the file."""
-    from app import slides as S
+    from research_brain import slides as S
     t = S.add_template("odd.pptx", FX.build("odd"))
     deck = {"title": "T", "as_is": True, "slides": [
         {"layout": "table", "title": "Voltage and current", "columns": ["Case", "V", "I"],

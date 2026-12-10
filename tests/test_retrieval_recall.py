@@ -14,7 +14,7 @@ import pytest
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
-from app import chunks  # noqa: E402
+from research_brain import chunks  # noqa: E402
 
 FILL = ("The apparatus was evacuated to a base pressure below ten micropascal and the electron gun was baked overnight. "
         "Count rates were corrected for dead time and the detector efficiency was checked against a reference source. ")

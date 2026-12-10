@@ -85,7 +85,7 @@ class AI:
 
 def test_deep_research_searches_screens_refines_follows_citations_reads_and_reports(server):
     srv, c = server
-    from app import deepsearch, novelty
+    from research_brain import deepsearch, novelty
     calls, ccalls, ai = [], [], AI()
     r = novelty.start(srv.store, note_id="", title=TOPIC_T, idea=TOPIC_B, kind="topic", depth="thorough",
                       parts=[{"name": "Mechanism", "text": "what drives it"}, {"name": "Control", "text": "suppression"}],
@@ -124,7 +124,7 @@ def test_deep_research_searches_screens_refines_follows_citations_reads_and_repo
 
 def test_deep_novelty_check_judges_with_full_text_and_writes_a_verdict(server):
     srv, c = server
-    from app import novelty
+    from research_brain import novelty
     ai = AI()
     r = novelty.start(srv.store, note_id="", title="Feedback suppression of the breathing mode",
                       idea="Suppress Hall thruster breathing mode oscillations with plume feedback control.",
@@ -142,7 +142,7 @@ def test_deep_novelty_check_judges_with_full_text_and_writes_a_verdict(server):
 
 def test_stop_writes_up_what_was_gathered_and_quick_checks_are_unchanged(server):
     srv, c = server
-    from app import novelty
+    from research_brain import novelty
     gate = threading.Event()
     started = threading.Event()
 
@@ -176,7 +176,7 @@ def test_stop_writes_up_what_was_gathered_and_quick_checks_are_unchanged(server)
 
 def test_plan_and_start_over_http_take_kind_and_depth(server):
     srv, c = server
-    from app import novelty_api
+    from research_brain import novelty_api
     novelty_api.ctx.sources = {"F": lambda q, s, limit=25: list(ON)}
     novelty_api.ctx.cites = lambda p, d, limit=10: []
     novelty_api.ctx.read = lambda p, store=None: ("", "no free copy found")
@@ -206,7 +206,7 @@ def test_a_finished_report_is_checked_for_unknown_handles_and_unsupported_number
     of the paper it is cited for. Both are kept in the report and listed in report_check; a deep novelty check's
     "what none of them does" is checked the same way."""
     srv, c = server
-    from app import novelty
+    from research_brain import novelty
 
     class Sloppy(AI):
         def __call__(self, instr, ctx):
@@ -254,8 +254,8 @@ def test_a_deep_run_keeps_a_record_and_its_export_carries_the_stored_numbers(ser
     import datetime as dt
     import io
 
-    import app
-    from app import deepsearch, novelty, runrecord
+    import research_brain
+    from research_brain import deepsearch, novelty, runrecord
     srv, c = server
     calls, cited, ai = [], [], AI()
     r = novelty.start(srv.store, note_id="", title=TOPIC_T, idea=TOPIC_B, kind="topic", depth="thorough",
@@ -357,7 +357,7 @@ def test_a_deep_run_keeps_a_record_and_its_export_carries_the_stored_numbers(ser
 def test_the_record_of_an_older_run_says_what_was_not_recorded_and_invents_no_count(server):
     """A deep run made before records were kept has its searches and its funnel, and nothing else: the export shows
     those and says "not recorded" for the rest. A quick check has no record at all."""
-    from app import novelty, runrecord
+    from research_brain import novelty, runrecord
     srv, c = server
     old = {"id": "old1", "kind": "topic", "depth": "thorough", "note_id": "", "status": "done", "online": True, "ai": True,
            "title": "", "idea": "Breathing mode in Hall thrusters", "started_at": "2026-11-03T10:00:00+00:00",
@@ -408,7 +408,7 @@ def test_the_record_of_an_older_run_says_what_was_not_recorded_and_invents_no_co
 
 
 def test_the_record_names_the_agent_and_says_when_no_ai_screened(server):
-    from app import novelty, runrecord
+    from research_brain import novelty, runrecord
 
     class Agent:
         id, name = "nosuch-agent", "Some Agent"

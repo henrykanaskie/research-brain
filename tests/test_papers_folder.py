@@ -35,7 +35,7 @@ def test_same_file_is_never_stored_twice(client, home):
     assert a["downloads_copy"] == str(h / "Downloads" / "sheath.pdf")  # the copy it came from, offered for the Trash
     b = client.post("/api/import/pdf", files={"file": ("renamed.pdf", pdf, "application/pdf")}).json()
     assert b["id"] == a["id"] and b["duplicate"] and b["same_file"]
-    from app import server
+    from research_brain import server
     assert len(list(server.store.pdf_dir.glob("*.pdf"))) == 1
     r = client.post("/api/papers/trash-copies", json={"paths": [a["downloads_copy"]]}).json()
     assert r["trashed"] == [a["downloads_copy"]] and not (h / "Downloads" / "sheath.pdf").exists()
@@ -50,7 +50,7 @@ def test_move_the_papers_folder(client, home, tmp_path):
     own state folder are refused. Your own PDFs in either folder stay where they are; the plan says beforehand
     what will move; a folder of papers you follow (or one inside or around it) can't become the papers folder."""
     h, trashed = home
-    from app import server
+    from research_brain import server
     a = client.post("/api/import/pdf", files={"file": ("a.pdf", _pdf(), "application/pdf")}).json()
     f = client.get("/api/papers-folder").json()
     assert f["default"] and f["pdfs"] == 1
@@ -60,7 +60,7 @@ def test_move_the_papers_folder(client, home, tmp_path):
     assert (dest / f"{a['id']}.pdf").is_file() and server.store.pdf_path(a["id"]).parent == dest.resolve()
     assert client.get(f"/api/notes/{a['id']}").json()["has_pdf"]
     # the choice survives a restart: a new Store reads it
-    from app.store import Store
+    from research_brain.store import Store
     assert Store(server.store.root).pdf_dir == dest.resolve()
     assert client.put("/api/papers-folder", json={"folder": "relative/path"}).status_code == 400
     assert client.put("/api/papers-folder", json={"folder": str(server.store.root / "state")}).status_code == 400
@@ -93,7 +93,7 @@ def test_move_the_papers_folder(client, home, tmp_path):
 
 def test_delete_keeps_or_trashes_the_pdf(client, home):
     h, trashed = home
-    from app import server
+    from research_brain import server
     a = client.post("/api/import/pdf", files={"file": ("a.pdf", _pdf("Paper one"), "application/pdf")}).json()
     b = client.post("/api/import/pdf", files={"file": ("b.pdf", _pdf("Paper two"), "application/pdf")}).json()
     r = client.delete(f"/api/notes/{a['id']}?pdf=keep").json()
@@ -110,7 +110,7 @@ def test_check_a_folder_and_add_what_is_missing(client, home, monkeypatch):
     """Checking a folder sorts its PDFs into already in the library and new (deeper with recursive), only inside
     your home folder; adding never trashes the original and skips copies of what you have; and the check never
     opens (so never downloads) an online-only PDF."""
-    from app import acquire, papers
+    from research_brain import acquire, papers
     h, trashed = home
     known, new1, new2 = _pdf("Known paper"), _pdf("New paper one"), _pdf("New paper two")
     client.post("/api/import/pdf", files={"file": ("k.pdf", known, "application/pdf")})
@@ -133,7 +133,7 @@ def test_check_a_folder_and_add_what_is_missing(client, home, monkeypatch):
     # adding a copy of something you have adds nothing
     a = client.post("/api/papers/import-files", json={"paths": [str(d / "known copy.pdf")], "mode": "copy"}).json()
     assert a["added"] == [] and len(a["duplicates"]) == 1
-    from app import server
+    from research_brain import server
     assert len(list(server.store.pdf_dir.glob("*.pdf"))) == 3
 
     # an online-only PDF is listed as online, never read
@@ -155,7 +155,7 @@ def test_export_takes_pdfs_from_the_papers_folder_leaves_out_online_only_ones_an
     folder setting; online-only PDFs can be left out; with no room it is refused before anything is written."""
     h, _ = home
     import zipfile
-    from app import acquire, diskspace, server, vaultzip
+    from research_brain import acquire, diskspace, server, vaultzip
     a = client.post("/api/import/pdf", files={"file": ("a.pdf", _pdf(), "application/pdf")}).json()
     client.put("/api/papers-folder", json={"folder": str(h / "Papers")})
     client.delete(f"/api/notes/{a['id']}?pdf=keep")
@@ -188,7 +188,7 @@ def test_export_takes_pdfs_from_the_papers_folder_leaves_out_online_only_ones_an
 
 
 def test_quick_import_into_a_topic_and_bookmarks(client, home):
-    from app import server, topics as T
+    from research_brain import server, topics as T
     a = client.post("/api/import/pdf?quick=1&topic=Plasma%20sheaths", files={"file": ("a.pdf", _pdf("Sheath one"), "application/pdf")}).json()
     b = client.post("/api/import/pdf?quick=1&topic=plasma%20SHEATHS", files={"file": ("b.pdf", _pdf("Sheath two"), "application/pdf")}).json()
     tops = T.list_topics(server.store)
@@ -231,9 +231,9 @@ def test_pdf_with_highlights_has_real_annotations(client, home):
     assert all(len(x["/QuadPoints"]) % 8 == 0 for x in hl)
     assert any(x["/Subtype"] == "/FreeText" and "couldn't be placed" in x.get("/Contents", "") for x in annots)
     # the library's copy is untouched
-    from app import server
+    from research_brain import server
     assert "/Annots" not in PdfReader(str(server.store.pdf_path(a["id"]))).pages[0]
-    from app.annotate_pdf import find_range
+    from research_brain.annotate_pdf import find_range
     page = "The breathing mode is an ioniza-\r\ntion instability whose frequency\r\nscales with the neutral velocity."
     a, b = find_range(page, "an ionization instability whose frequency scales")
     assert page[a:b].startswith("an ioniza") and page[a:b].endswith("scales")
@@ -244,7 +244,7 @@ def test_pdfs_in_a_followed_folder_are_never_trashed_or_counted_as_copies(client
     """A folder of papers you follow (often in OneDrive) holds the library's own copies: the check of a folder
     lists them as followed, and nothing will send one to the Trash, whatever is asked."""
     h, trashed = home
-    from app import server, acquire
+    from research_brain import server, acquire
     followed = h / "OneDrive" / "Papers"
     followed.mkdir(parents=True)
     pdf = _pdf("Followed paper")

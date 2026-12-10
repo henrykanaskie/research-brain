@@ -22,7 +22,7 @@ def close_app(server=None) -> None:
     never shuts down, so each freshly imported server used to leave its background threads behind for the rest of
     the test run: some 600 by the end of the serial run, and a test process that took 40 s to 9 minutes to end.
     The app can still be used afterwards (what it needs starts again when asked)."""
-    server = server if server is not None else sys.modules.get("app.server")
+    server = server if server is not None else sys.modules.get("research_brain.server")
     app = getattr(server, "app", None)
     router = getattr(app, "router", None)
     for stop in list(getattr(router, "on_shutdown", None) or []):
@@ -39,7 +39,7 @@ def close_app(server=None) -> None:
         thread.join(5)
 
 
-def purge_app(prefix: str = "app") -> None:
+def purge_app(prefix: str = "research_brain") -> None:
     """Forget every imported app module, so the next import reads the environment again. The server that was
     imported is stopped first (close_app)."""
     close_app(sys.modules.get(prefix + ".server"))
@@ -62,7 +62,7 @@ def load_server(monkeypatch, tmp_path, *, fake_claude: bool = True, vault=None, 
         else:
             monkeypatch.setenv(k, str(v))
     purge_app()
-    srv = importlib.import_module("app.server")
+    srv = importlib.import_module("research_brain.server")
     if offline_scholar:
         monkeypatch.setattr(srv.scholar, "lookup", lambda q: None)
         monkeypatch.setattr(srv.scholar, "s2_paper", lambda pid: None)

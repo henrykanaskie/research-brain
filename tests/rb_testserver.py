@@ -188,7 +188,7 @@ def known_server(port: int, data_dir):
 
 
 @contextlib.contextmanager
-def run_server(vault, *, env: dict | None = None, app: str = "app.server:app", cwd=None, log_path=None,
+def run_server(vault, *, env: dict | None = None, app: str = "research_brain.server:app", cwd=None, log_path=None,
                offline: bool = True, startup_timeout: float = 45.0, graceful_timeout: int | None = 3):
     vault = Path(vault)
     log_path = Path(log_path or (vault.parent / f"server-{vault.name}.log"))

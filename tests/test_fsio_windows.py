@@ -3,7 +3,7 @@ import json
 
 import pytest
 
-from app import fsio, paths
+from research_brain import fsio, paths
 
 
 def test_replace_retries_a_held_target_on_windows(monkeypatch, tmp_path):

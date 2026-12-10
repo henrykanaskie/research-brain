@@ -21,11 +21,11 @@ from pptx import Presentation  # noqa: E402
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from test_agents import data_dir  # noqa: E402,F401  (fixture)
 
-from app import slides as S  # noqa: E402
-from app import slides_design as D  # noqa: E402
-from app import slides_master as M  # noqa: E402
-from app import slides_skeleton as Sk  # noqa: E402
-from app import slides_system as G  # noqa: E402
+from research_brain import slides as S  # noqa: E402
+from research_brain import slides_design as D  # noqa: E402
+from research_brain import slides_master as M  # noqa: E402
+from research_brain import slides_skeleton as Sk  # noqa: E402
+from research_brain import slides_system as G  # noqa: E402
 
 THEMES = sorted(D.THEMES)
 B = lambda title, *pts: {"layout": "bullets", "title": title, "bullets": list(pts) or ["One point here", "Another point here"]}  # noqa: E731

@@ -16,7 +16,7 @@ import rb_app
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
-from app.agents.base import Backend as _Backend, Detection as _Detection  # noqa: E402
+from research_brain.agents.base import Backend as _Backend, Detection as _Detection  # noqa: E402
 
 
 class FakeBackend(_Backend):
@@ -49,14 +49,14 @@ def server(tmp_path, monkeypatch):
     monkeypatch.setenv("RB_WATCH", "0")
     monkeypatch.delenv("RB_FAKE_CLAUDE", raising=False)
     rb_app.purge_app()  # the server imported before is stopped first
-    srv = importlib.import_module("app.server")
+    srv = importlib.import_module("research_brain.server")
     from fastapi.testclient import TestClient
     with TestClient(srv.app) as c:
         yield srv, c
 
 
 def _use(srv, fb):
-    from app import agents
+    from research_brain import agents
     agents.register(fb)
     agents.set_active(fb.id)
     return fb
@@ -100,7 +100,7 @@ def _file(srv, nid):
 
 # ---------------------------------------------------------------- unit: prompt text and digest
 def test_instruction_diagrams_and_abstract():
-    from app import ai_summary as A
+    from research_brain import ai_summary as A
     with_d = A.instruction(True, False)
     without = A.instruction(False, False)
     assert "```mermaid" in with_d and "DIAGRAMS:" in with_d and A.NO_DIAGRAMS not in with_d
@@ -113,7 +113,7 @@ def test_instruction_diagrams_and_abstract():
 
 
 def test_digest_keeps_head_and_tail_and_stays_near_cap():
-    from app import ai_summary as A
+    from research_brain import ai_summary as A
     head_mark, tail_mark = "HEADSTART" + "h" * 50, "t" * 50 + "TAILEND"
     text = head_mark + "".join(f"[[page {i}]] middle passage {i}. " * 20 for i in range(1, 400)) + tail_mark
     cap = 20_000
@@ -132,7 +132,7 @@ def test_digest_keeps_head_and_tail_and_stays_near_cap():
 
 
 def test_store_roundtrip(tmp_path):
-    from app import ai_summary as A
+    from research_brain import ai_summary as A
     assert A.load(tmp_path, "p1") is None
     rec = A.save(tmp_path, "p1", "Hello", agent="Fake", paper_chars=5, source="full")
     assert A.load(tmp_path, "p1") == rec and rec["source"] == "full" and rec["at"]

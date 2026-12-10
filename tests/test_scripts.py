@@ -175,7 +175,7 @@ def test_install_sh_from_a_shared_folder_with_spaces(tmp_path):
     with zipfile.ZipFile(whl, "w") as zf:
         zf.writestr("research_brain/__init__.py", '__version__ = "9.9.9"\n')
         for mod in ("paths.py", "fsio.py", "slots.py"):
-            zf.write(root / "app" / mod, f"research_brain/{mod}")
+            zf.write(root / "src" / "research_brain" / mod, f"research_brain/{mod}")
         zf.writestr("research_brain/cli.py", "import sys; print('research_brain 9.9.9'); sys.exit(0)\n")
         zf.writestr("research_brain-9.9.9.dist-info/METADATA", "Metadata-Version: 2.1\nName: research-brain\nVersion: 9.9.9\n")
     (lab / "latest.json").write_text('{"version": "9.9.9", "wheel": "research_brain-9.9.9-py3-none-any.whl"}', encoding="utf-8")

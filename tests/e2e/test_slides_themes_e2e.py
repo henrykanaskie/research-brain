@@ -129,7 +129,7 @@ def test_the_menu_names_the_theme_the_app_chose_and_a_short_deck_is_filled_out(e
     first.click()
     gal = box.locator(".sl-gal")
     names = gal.locator(".sl-gc[role=radio] .gn").all_inner_texts()
-    from app import slides_design as D
+    from research_brain import slides_design as D
     assert sorted(names) == sorted(v["name"] for v in D.THEMES.values()), names
     expect(gal.locator(".sl-gc[aria-checked=true]")).to_contain_text("Minimal")
     expect(gal.locator(".sl-gc[aria-checked=true]")).to_contain_text("Chosen for a thesis or committee review")
@@ -187,7 +187,7 @@ def test_newer_themes_draw_the_same_in_the_preview_and_the_file(engine, server, 
     """Blueprint, Nature, Gradient and Chalk: the preview draws every icon and hand-drawn stroke the file has (as many
     SVG shapes as freeform shapes, slide by slide), the chart is drawn again in the theme's colours with no background
     of its own (it sits on the slide, Chalk's board too), and the table's header keeps the slide's type size."""
-    from app import slides_design as D
+    from research_brain import slides_design as D
     t = D.THEMES[key]
     ctx = engine.new_context(viewport={"width": 1400, "height": 1000}, accept_downloads=True, service_workers="block")
     page = ctx.new_page()

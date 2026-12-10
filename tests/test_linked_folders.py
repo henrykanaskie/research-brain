@@ -39,7 +39,7 @@ def test_folders_of_papers_stay_where_they_are(client, tmp_path, monkeypatch):
     """A followed folder's subfolders become topics (named after the folders, or by AI from folder and file names
     only); the files are never moved, copied or changed; moved, new and deleted PDFs are followed; deleting a paper
     or no longer following the folder leaves the files alone."""
-    from app import linked_api, server
+    from research_brain import linked_api, server
     root = tmp_path / "OneDrive" / "Research"
     files = _tree(root)
 
@@ -114,7 +114,7 @@ def test_folders_of_papers_stay_where_they_are(client, tmp_path, monkeypatch):
 def test_the_same_pdf_twice_is_one_paper_and_unsafe_folders_are_refused(client, tmp_path):
     """The same PDF in two subfolders is one paper in both topics; a folder overlapping a followed one, the
     library's own documents folder and a missing folder are refused."""
-    from app import server
+    from research_brain import server
     root = tmp_path / "Papers"
     data = make_pdf("One paper in two folders", "Same bytes.")
     for d in ("Reading", "Thesis"):
@@ -148,7 +148,7 @@ def _cloud_tree(tmp_path):
 def test_online_only_pdfs_are_read_one_at_a_time_and_sent_back(client, tmp_path, monkeypatch):
     """Online-only PDFs (OneDrive, space freed up) are each downloaded, read and sent straight back online, so every
     paper has its full text and only the text stays on the computer."""
-    from app import acquire, diskspace, server
+    from research_brain import acquire, diskspace, server
     root = _cloud_tree(tmp_path)
     monkeypatch.setattr(acquire, "cloud_only", lambda st: True)
     events = []
@@ -169,7 +169,7 @@ def test_online_only_pdfs_are_read_one_at_a_time_and_sent_back(client, tmp_path,
 
 
 def test_with_no_room_a_paper_waits_and_is_read_when_needed(client, tmp_path, monkeypatch):
-    from app import acquire, diskspace, server
+    from research_brain import acquire, diskspace, server
     root = _cloud_tree(tmp_path)
     monkeypatch.setattr(acquire, "cloud_only", lambda st: True)
     monkeypatch.setattr(diskspace, "give_back", lambda p, confirm=4.0: True)
@@ -200,7 +200,7 @@ def test_with_no_room_a_paper_waits_and_is_read_when_needed(client, tmp_path, mo
 def test_a_mac_that_cannot_send_pdfs_back_pauses_then_goes_on(client, tmp_path, monkeypatch):
     """If sending a read PDF back online doesn't take, research brain stops downloading once a little is held, says
     so, and goes on by itself when you free space on the folder."""
-    from app import acquire, diskspace, linked_api, server
+    from research_brain import acquire, diskspace, linked_api, server
     root = _cloud_tree(tmp_path)
     downloaded = set()  # inodes read (so now on the computer) until the user frees space
     monkeypatch.setattr(acquire, "cloud_only", lambda st: st.st_ino not in downloaded)
@@ -231,7 +231,7 @@ def test_the_background_checks_run_only_while_the_app_does(client):
 
     from fastapi.testclient import TestClient
 
-    from app import server
+    from research_brain import server
 
     def running():
         return {t for t in threading.enumerate()
@@ -259,7 +259,7 @@ def test_the_question_matcher_stays_stopped_when_a_note_changes_after_the_app_st
 
     from fastapi.testclient import TestClient
 
-    from app import server
+    from research_brain import server
 
     def running():
         return [t for t in threading.enumerate() if t.is_alive() and t.name == "rb-questions"]

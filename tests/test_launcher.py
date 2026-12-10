@@ -34,7 +34,7 @@ class _Stopped:
 def test_open_when_the_server_stops_while_starting(monkeypatch, tmp_path):
     """The server stopped while starting: say so at once instead of waiting minutes for an answer that can't
     come, unless another research brain holds the port and is still starting there: that one is waited for."""
-    from app import launcher
+    from research_brain import launcher
     monkeypatch.setenv("RB_DATA_DIR", str(tmp_path))
     monkeypatch.setattr(launcher.subprocess, "Popen", lambda args, **k: _Stopped())
     monkeypatch.setattr(launcher.time, "sleep", lambda s: None)
@@ -52,7 +52,7 @@ def test_open_when_the_server_stops_while_starting(monkeypatch, tmp_path):
 def test_serve_hands_its_output_to_the_server_on_windows(monkeypatch):
     """Opened from the Start menu (pythonw), the server gets serve's output (app.log) explicitly, or it has
     none and stops while starting, saying nothing."""
-    from app import cli
+    from research_brain import cli
     kw = cli._quiet_child()
     assert kw["creationflags"] == 0x08000000 and kw["stdin"] == cli.subprocess.DEVNULL
     assert kw["stdout"] == sys.stdout.fileno() or kw["stdout"] == cli.subprocess.DEVNULL
@@ -67,7 +67,7 @@ def test_open_reuses_a_running_server_or_starts_one_that_quits_when_closed(monke
     --quit-when-closed --no-open` (with the profile) and waits for it; it starts one only after a stopping
     server has let go of the port; nothing answering means not running; and that server is told to quit
     by itself once idle."""
-    from app import launcher
+    from research_brain import launcher
     opened, started = [], []
     monkeypatch.setattr(launcher, "_status_ok", lambda url, timeout=1.0: True)
     monkeypatch.setattr(launcher, "open_window", lambda url: opened.append(url) or "app")
@@ -134,7 +134,7 @@ def test_open_reuses_a_running_server_or_starts_one_that_quits_when_closed(monke
         httpd.server_close()
 
     # the server started that way quits on its own once its windows are gone (RB_IDLE_EXIT, unless already set)
-    from app import cli
+    from research_brain import cli
     children = []
 
     class Child:
@@ -162,7 +162,7 @@ def test_open_reuses_a_running_server_or_starts_one_that_quits_when_closed(monke
 def test_the_window_is_the_native_mac_one_a_chromium_app_or_the_browser(monkeypatch):
     """RB_APP_WINDOW=browser (the fixture) switches the native window off; open_window prefers a Chromium app
     window and falls back to the browser with RB_APP_WINDOW=0; cmd_open uses the native Mac window when it can."""
-    from app import launcher, macwindow
+    from research_brain import launcher, macwindow
     assert not macwindow.available()  # RB_APP_WINDOW=browser (the fixture) switches it off
     runs = []
     monkeypatch.setattr(launcher, "_chromium", lambda: "/usr/bin/chromium")
@@ -183,7 +183,7 @@ def test_the_window_is_the_native_mac_one_a_chromium_app_or_the_browser(monkeypa
 @pytest.mark.skipif(sys.platform == "win32", reason="pretends to be Linux (os.name), which pathlib can't do on Windows")
 def test_a_failed_start_says_so_without_a_terminal(monkeypatch, tmp_path):
     """From the Start menu or app menu there's no terminal: a failed start shows a dialog instead of nothing."""
-    from app import launcher
+    from research_brain import launcher
     monkeypatch.setenv("RB_DATA_DIR", str(tmp_path))
     monkeypatch.delenv("RB_NO_ALERT", raising=False)
     monkeypatch.setattr(launcher, "_status_ok", lambda url, timeout=1.0: False)
@@ -203,7 +203,7 @@ def test_install_app_entries(monkeypatch, tmp_path):
     """With the native window the Mac app's executable becomes `research-brain open` (exec): one Dock icon, which
     is the window itself. Linux gets an app-menu entry; without the native window the Mac app bundle shows errors
     instead of doing nothing; removing touches only RB_MAC_APP_DIR."""
-    from app import launcher, macwindow
+    from research_brain import launcher, macwindow
     monkeypatch.setattr(launcher, "_command", lambda: "/opt/rb/bin/research-brain")
     # native window: the executable is the window
     real_available = macwindow.available
@@ -274,7 +274,7 @@ def test_server_stops_after_its_windows_close(tmp_path):
     port = _free_port()
     env = dict(os.environ, RB_IDLE_EXIT="3", RB_VAULT=str(tmp_path / "v"), RB_DATA_DIR=str(tmp_path / "d"),
                RB_METADATA="0", RB_EMBEDDER="tfidf", RB_FAKE_CLAUDE="1")
-    p = subprocess.Popen([sys.executable, "-m", "uvicorn", "app.server:app", "--port", str(port), "--log-level", "warning"],
+    p = subprocess.Popen([sys.executable, "-m", "uvicorn", "research_brain.server:app", "--port", str(port), "--log-level", "warning"],
                          env=env, cwd=os.path.dirname(os.path.dirname(__file__)), stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
     try:
         up = False
@@ -315,7 +315,7 @@ def test_quit_stops_the_server_and_a_stopping_server_says_so(client, monkeypatch
     assert hits == [signal.SIGINT]
     # not as a form post (what another website could send without asking)
     assert client.post("/api/quit", data={"x": "1"}).status_code in (400, 403, 415, 422)
-    from app import server
+    from research_brain import server
     server.STOPPING[0] = True
     try:
         r = client.get("/api/status")
@@ -327,7 +327,7 @@ def test_quit_stops_the_server_and_a_stopping_server_says_so(client, monkeypatch
 def test_mac_applet_starts_in_background_quits_with_the_server_and_really_compiles(tmp_path, monkeypatch):
     """The AppleScript applet source (quoting, reopen/idle/quit handlers, /api/quit); on macOS, osacompile builds
     an applet that stays open with the brain icon (RB_APP_WINDOW=browser: the AppleScript app, used without pywebview)."""
-    from app import launcher
+    from research_brain import launcher
     src = launcher._mac_applet_source('/opt/my "rb"/research-brain', 8765)
     assert 'property rbCmd : "/opt/my \\"rb\\"/research-brain"' in src
     assert "on reopen" in src and "on idle" in src and "continue quit" in src
@@ -352,13 +352,13 @@ def test_mac_applet_starts_in_background_quits_with_the_server_and_really_compil
 
 
 def test_the_package_imports_only_relatively_and_under_its_installed_name(tmp_path):
-    """Installed, app/ is the research_brain package, so `from app import x` inside it only works from a
+    """Installed, app/ is the research_brain package, so `from research_brain import x` inside it only works from a
     checkout: the server the Mac app starts died on import and the app never opened. Also runs what
     `research-brain open` runs: research_brain.server, with no `app` package around."""
     import ast
     import shutil
     from pathlib import Path
-    root = Path(__file__).resolve().parent.parent / "app"
+    root = Path(__file__).resolve().parent.parent / "src" / "research_brain"
     bad = []
     for f in root.rglob("*.py"):
         for node in ast.walk(ast.parse(f.read_text(encoding="utf-8"))):
@@ -368,7 +368,7 @@ def test_the_package_imports_only_relatively_and_under_its_installed_name(tmp_pa
     assert bad == []
     repo = Path(__file__).resolve().parent.parent
     pkg = tmp_path / "research_brain"
-    shutil.copytree(repo / "app", pkg, ignore=shutil.ignore_patterns("__pycache__"))
+    shutil.copytree(repo / "src" / "research_brain", pkg, ignore=shutil.ignore_patterns("__pycache__"))
     for extra in ("static", "extension", "scripts"):  # what the wheel adds (pyproject.toml: force-include)
         shutil.copytree(repo / extra, pkg / extra)
     code = ("import sys; sys.path.insert(0, sys.argv[1]); sys.modules['app'] = None; "
@@ -380,7 +380,7 @@ def test_the_package_imports_only_relatively_and_under_its_installed_name(tmp_pa
 
 def test_windows_shortcut_has_the_brain_icon_and_no_console(monkeypatch, tmp_path):
     """The Start-menu entry: pythonw (no console window), `open`, and static/icons/icon.ico."""
-    from app import launcher
+    from research_brain import launcher
     env = tmp_path / "it's here" / "Scripts"  # an apostrophe must not break the PowerShell string
     env.mkdir(parents=True)
     (env / "pythonw.exe").write_bytes(b"")
@@ -429,7 +429,7 @@ def test_window_messages_from_the_page_and_text_selection(monkeypatch):
     and closing with unsaved edits only once the page says so. pywebview blocks text selection on the whole page
     unless the window asks for it."""
     from pathlib import Path
-    from app import macwindow
+    from research_brain import macwindow
     opened = []
     monkeypatch.setattr(macwindow.webbrowser, "open", lambda u: opened.append(u))
     h = macwindow._Header()
@@ -461,7 +461,7 @@ def test_window_messages_from_the_page_and_text_selection(monkeypatch):
             break
         time.sleep(0.01)
     assert h.may_close and destroyed == [1]
-    src = (Path(__file__).resolve().parent.parent / "app" / "macwindow.py").read_text()
+    src = (Path(__file__).resolve().parent.parent / "src" / "research_brain" / "macwindow.py").read_text()
     call = src[src.index("webview.create_window("):]
     call = call[:call.index(")\n")]
     assert "text_select=True" in call
@@ -470,7 +470,7 @@ def test_window_messages_from_the_page_and_text_selection(monkeypatch):
 def test_window_header_drags_except_on_its_buttons(monkeypatch):
     """A press on an empty part of research brain's header drags the window (a double-click zooms it);
     its buttons and fields, the window's own buttons and everything below the header work as usual."""
-    from app import macwindow
+    from research_brain import macwindow
     did = []
     monkeypatch.setattr(macwindow, "_drag", lambda w, e: did.append("drag"))
     monkeypatch.setattr(macwindow, "_zoom", lambda w: did.append("zoom"))

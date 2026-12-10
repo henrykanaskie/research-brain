@@ -9,14 +9,14 @@ from fastapi.testclient import TestClient
 @pytest.fixture()
 def data(tmp_path, monkeypatch):
     monkeypatch.setenv("RB_DATA_DIR", str(tmp_path / "data"))
-    from app import paths
+    from research_brain import paths
     if hasattr(paths, "_settings_cache"):
         paths._settings_cache = None
     return tmp_path
 
 
 def test_presets_and_default(data):
-    from app import looks
+    from research_brain import looks
     assert set(looks.LOOKS) == {"presentation", "paper", "minimal", "expressive"}
     assert looks.DEFAULT == "presentation" and looks.current() == "presentation"
     assert looks.valid("paper") == "paper" and looks.valid("neon") is None
@@ -39,7 +39,7 @@ def test_presets_and_default(data):
     ("make it more colourful", "expressive", "this"),
 ])
 def test_style_requests_are_read_locally(data, text, look, scope):
-    from app import intent
+    from research_brain import intent
     assert intent.style(text) == {"look": look, "scope": scope}
 
 
@@ -54,12 +54,12 @@ def test_style_requests_are_read_locally(data, text, look, scope):
     "",
 ])
 def test_other_messages_go_to_the_ai(data, text):
-    from app import intent
+    from research_brain import intent
     assert intent.style(text) is None
 
 
 def test_every_ai_is_told_the_look(data):
-    from app import formats, paths
+    from research_brain import formats, paths
     for tier in ("rich", "local", "small"):
         p = formats.prompt(tier)
         if p:
@@ -71,7 +71,7 @@ def test_every_ai_is_told_the_look(data):
 
 
 def test_settings_api_keeps_the_look(data):
-    from app import storage_api
+    from research_brain import storage_api
     from fastapi import FastAPI
     app = FastAPI()
     app.include_router(storage_api.router)
@@ -85,8 +85,8 @@ def test_settings_api_keeps_the_look(data):
 
 
 def test_slides_stay_within_the_look(data):
-    from app import paths, slides
-    from app import slides_design as D
+    from research_brain import paths, slides
+    from research_brain import slides_design as D
     pitch = {"title": "Pitch to investors", "slides": [{"title": "Hello"}]}
     assert D.theme_for(pitch) == "lab"  # Presentation (the default) never picks Gradient
     assert D.theme_reason(pitch) == "your style"
@@ -109,7 +109,7 @@ def _lock(data, **kw):
     """A project style in the library's state/ui.json, as static/looks.js keeps it."""
     import json
 
-    from app import paths
+    from research_brain import paths
     state = paths.resolve().vault / "state"
     state.mkdir(parents=True, exist_ok=True)
     rec = {"look": "paper", "target": {"venue": "nature", "col": "single"}, "theme": "nature", "locked": True} | kw
@@ -122,7 +122,7 @@ def test_the_style_descriptions_say_what_the_app_draws(data):
     import re
     from pathlib import Path
 
-    from app import looks
+    from research_brain import looks
     for k in looks.LOOKS:
         said = looks.prompt(k) + " " + looks.LOOKS[k]["about"]
         for wrong in ("greyscale plus", "Greyscale and one accent", "one accent colour", "few strong colours", "only to mark the one thing"):
@@ -133,7 +133,7 @@ def test_the_style_descriptions_say_what_the_app_draws(data):
     js = (Path(__file__).parents[1] / "static" / "looks.js").read_text(encoding="utf-8")
     for k, v in looks.LOOKS.items():
         assert f"{k}: {{ name: '{v['name']}', about: '{v['about']}'" in js, k
-    from app import slides_design as D
+    from research_brain import slides_design as D
     names = {k: v["name"] for k, v in D.THEMES.items()}
     assert looks.THEME_NAMES == names
     listed = re.search(r"const THEMES = \{([^}]*)\}", js).group(1)
@@ -141,7 +141,7 @@ def test_the_style_descriptions_say_what_the_app_draws(data):
 
 
 def test_the_ai_is_told_the_locked_project_style(data):
-    from app import formats, looks, paths
+    from research_brain import formats, looks, paths
     paths.save_settings({"look": "expressive"})  # this device's default: not what a locked project uses
     assert looks.project() is None and "PROJECT STYLE" not in formats.prompt("rich")
     _lock(data)
@@ -169,8 +169,8 @@ def test_the_ai_is_told_the_locked_project_style(data):
 
 
 def test_a_locked_project_style_names_the_theme_of_new_decks(data):
-    from app import paths, slides
-    from app import slides_design as D
+    from research_brain import paths, slides
+    from research_brain import slides_design as D
     talk = {"title": "Conference talk", "slides": [{"title": "Hello"}]}
     assert D.theme_for(talk) == "conference" and slides.resolve("", talk) == ("theme", "conference")
     _lock(data, look="presentation", theme="chalk")

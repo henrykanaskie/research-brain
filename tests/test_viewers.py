@@ -1,5 +1,5 @@
 """Open viewer tabs (app/viewers.py): a citation reuses the tab already showing the paper."""
-from app import viewers
+from research_brain import viewers
 from test_api import client  # noqa: F401  (fixture)
 
 
@@ -117,7 +117,7 @@ def test_closing_the_app_window_leaves_the_server_to_open_viewers(client, monkey
     import signal
     import time
 
-    from app import server
+    from research_brain import server
     hits = []
     monkeypatch.setattr(signal, "raise_signal", lambda s: hits.append(s))
     monkeypatch.setattr(server.viewers_mod, "registry", viewers.Registry())

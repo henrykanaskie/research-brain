@@ -658,7 +658,7 @@ def test_controls_are_three_across_when_wide_and_stacked_in_the_chat(page):
 def test_the_example_every_ai_is_shown_runs(page):
     """The page in the brief (app/formats.py PAGE_EXAMPLE_RICH) is a small running model on the kit: it must work
     as written, since every AI copies from it."""
-    from app import formats
+    from research_brain import formats
     _answer(page, "```page\n" + formats.PAGE_EXAMPLE_RICH + "\n```")
     f = _frame(page)
     expect(f.locator("rb-transport button").first).to_have_text("Pause")  # it starts running

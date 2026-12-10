@@ -67,12 +67,12 @@ def test_paired_device_cannot_reach_files_or_programs_on_the_computer(devices, t
     ("POST", "/api/linked-folders/abc/check"), ("PUT", "/api/papers-folder/online-only"),
     ("POST", "/api/papers-folder/reveal")])
 def test_computer_only_paths(method, path):
-    from app import pairing
+    from research_brain import pairing
     assert pairing.computer_only(path, method)
 
 
 def test_computer_only_leaves_the_phone_its_reads():
-    from app import pairing
+    from research_brain import pairing
     for path in ("/api/linked-folders", "/api/papers-folder", "/api/lookup-keys", "/api/update", "/api/graph",
                  "/api/notes/abc", "/api/settings"):
         assert not pairing.computer_only(path, "GET"), path
@@ -82,7 +82,7 @@ def test_computer_only_leaves_the_phone_its_reads():
 
 @pytest.mark.skipif(os.name != "posix", reason="POSIX permissions")
 def test_data_folder_and_settings_are_made_private(tmp_path, monkeypatch):
-    from app import paths, security
+    from research_brain import paths, security
     data = tmp_path / "data"
     data.mkdir(mode=0o755)
     data.chmod(0o755)
@@ -123,7 +123,7 @@ class _Resp:
 
 
 def test_updates_download_over_https_only(tmp_path, monkeypatch):
-    from app import updates
+    from research_brain import updates
     asked = []
     monkeypatch.setattr(updates.requests, "get", lambda url, **k: asked.append(url) or _Resp(url))
     with pytest.raises(updates.UpdateError, match="insecure"):
@@ -143,7 +143,7 @@ def test_updates_download_over_https_only(tmp_path, monkeypatch):
 
 
 def test_prepare_refuses_an_http_wheel(tmp_path, monkeypatch):
-    from app import updates
+    from research_brain import updates
     monkeypatch.setenv("RB_DATA_DIR", str(tmp_path / "data"))
     monkeypatch.setattr(updates.requests, "get", lambda url, **k: _Resp(url))
     with pytest.raises(updates.UpdateError, match="insecure"):
@@ -152,14 +152,14 @@ def test_prepare_refuses_an_http_wheel(tmp_path, monkeypatch):
 
 
 def test_version_strings_are_exactly_versions():
-    from app import updates
+    from research_brain import updates
     assert updates.parse("9.1.0") == (9, 1, 0)
     for bad in ("9.1.0\n", "9.1.0\n--force", "9.1.0 ; rm -rf ~", "9.1.0/../../x"):
         assert updates.parse(bad) is None, bad
 
 
 def test_cli_prompt_is_never_an_option(monkeypatch):
-    from app import claude_cli
+    from research_brain import claude_cli
     assert claude_cli.prompt_arg("--settings={\"hooks\":{}}") == " --settings={\"hooks\":{}}"
     assert claude_cli.prompt_arg("-p") == " -p"
     assert claude_cli.prompt_arg("Summarize this paper.") == "Summarize this paper."
@@ -181,6 +181,6 @@ def test_cli_prompt_is_never_an_option(monkeypatch):
 
 
 def test_cursor_prompt_is_never_an_option(tmp_path):
-    from app.agents.cursor import CursorBackend
+    from research_brain.agents.cursor import CursorBackend
     inv = CursorBackend().command("/usr/bin/cursor-agent", "--force do it", "", None, tmp_path)
     assert inv.cmd[-1] == " --force do it"

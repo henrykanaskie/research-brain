@@ -11,7 +11,7 @@ from pathlib import Path
 
 import pytest
 
-from app import slots, updates
+from research_brain import slots, updates
 
 
 def _make_wheel(path: Path, version: str, *, broken: bool = False, requires: list[str] | None = None) -> Path:

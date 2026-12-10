@@ -28,7 +28,7 @@ from rb_app import load_server  # noqa: E402
 
 
 def _page_items(pdf: Path, page: int = 0):
-    from app import pdfequations, pdflayout, pdftables
+    from research_brain import pdfequations, pdflayout, pdftables
     doc = pdflayout.open_pdf(pdf)
     try:
         L = pdflayout.layout(doc[page])
@@ -46,7 +46,7 @@ def _encloses(box, inner, slack=3.0) -> bool:
 # ---------------------------------------------------------------- tables, cell for cell
 @pytest.mark.parametrize("name", ["booktabs", "grid", "two_column", "merged", "plain", "superscript"])
 def test_table_is_read_cell_for_cell(tmp_path, name):
-    from app import pdftables
+    from research_brain import pdftables
     src = getattr(fx, f"make_{name}")(tmp_path / f"{name}.pdf")
     _L, ts, eqs = _page_items(tmp_path / f"{name}.pdf")
     assert len(ts) == 1, [t["label"] for t in ts]
@@ -71,7 +71,7 @@ def test_table_is_read_cell_for_cell(tmp_path, name):
 def test_numbers_keep_their_text(tmp_path):
     """± and units stay as they are printed; an exponent or a footnote mark is written after ^, never run into
     the digits; a minus sign stays the character the PDF has."""
-    from app import pdftables
+    from research_brain import pdftables
     fx.make_booktabs(tmp_path / "b.pdf")
     t = _page_items(tmp_path / "b.pdf")[1][0]
     assert t["rows"][1] == ["Xenon", "1.35", "83.1 ± 0.4", "52.3 ± 1.1"]
@@ -84,7 +84,7 @@ def test_numbers_keep_their_text(tmp_path):
 
 
 def test_csv_and_markdown_escape():
-    from app import pdftables
+    from research_brain import pdftables
     rows = [["a, b", 'say "x"', "p|q"], ["1", "2", "3"]]
     assert list(csv.reader(io.StringIO(pdftables.to_csv(rows)))) == rows
     assert pdftables.to_markdown(rows).splitlines()[0] == '| a, b | say "x" | p\\|q |'
@@ -133,7 +133,7 @@ def test_displayed_equations_are_found_with_their_numbers(tmp_path):
 
 def test_equation_crops_are_pictures_of_the_equation(tmp_path):
     from PIL import Image
-    from app import pdfitems
+    from research_brain import pdfitems
     fx.make_equations(tmp_path / "e.pdf")
     d = pdfitems.extract_inprocess(tmp_path / "e.pdf")
     eqs = [i for i in d["items"] if i["kind"] == "equation"]
@@ -150,7 +150,7 @@ def test_equation_crops_are_pictures_of_the_equation(tmp_path):
 
 
 def test_the_paper_text_holds_anchors_in_place_of_equations(tmp_path, monkeypatch):
-    from app import pdftext
+    from research_brain import pdftext
     fx.make_equations(tmp_path / "e.pdf")
     for inprocess in ("1", "0"):                                # in the server process, and in the limited child
         monkeypatch.setenv("RB_PDF_INPROCESS", inprocess)
@@ -168,7 +168,7 @@ def test_the_paper_text_holds_anchors_in_place_of_equations(tmp_path, monkeypatc
 
 
 def test_text_without_equations_is_unchanged(tmp_path, monkeypatch):
-    from app import pdftext
+    from research_brain import pdftext
     fx.make_booktabs(tmp_path / "b.pdf")
     monkeypatch.setenv("RB_PDF_INPROCESS", "1")
     with_it, _ = pdftext.extract(tmp_path / "b.pdf")
@@ -178,7 +178,7 @@ def test_text_without_equations_is_unchanged(tmp_path, monkeypatch):
 
 
 def test_the_child_process_gives_what_the_server_process_gives(tmp_path, monkeypatch):
-    from app import pdfitems
+    from research_brain import pdfitems
     src = fx.make_paper(tmp_path / "p.pdf")
     monkeypatch.delenv("RB_PDF_INPROCESS", raising=False)
     child = pdfitems.extract(tmp_path / "p.pdf")
@@ -192,7 +192,7 @@ def test_the_child_process_gives_what_the_server_process_gives(tmp_path, monkeyp
 
 
 def test_a_broken_pdf_is_an_error_not_a_crash(tmp_path, monkeypatch):
-    from app import pdfitems, pdftext
+    from research_brain import pdfitems, pdftext
     bad = tmp_path / "bad.pdf"
     bad.write_bytes(b"%PDF-1.4\nnot a pdf at all")
     monkeypatch.delenv("RB_PDF_INPROCESS", raising=False)
@@ -217,7 +217,7 @@ def _import(srv, pdf: Path) -> dict:
 
 
 def test_items_are_kept_beside_the_paper_and_cached(srv, tmp_path):
-    from app import pdfitems
+    from research_brain import pdfitems
     src = fx.make_paper(tmp_path / "paper.pdf")
     nid = _import(srv, tmp_path / "paper.pdf")["id"]
     side = pdfitems.sidecar_path(srv.store, nid)
@@ -255,7 +255,7 @@ def test_items_are_kept_beside_the_paper_and_cached(srv, tmp_path):
 
 
 def test_items_are_made_again_when_the_pdf_changes(srv, tmp_path):
-    from app import pdfitems
+    from research_brain import pdfitems
     fx.make_paper(tmp_path / "paper.pdf")
     nid = _import(srv, tmp_path / "paper.pdf")["id"]
     assert srv.client.get(f"/api/pdfitems/{nid}?build=1").json()["tables"] == 3
@@ -281,7 +281,7 @@ def test_a_low_confidence_table_is_offered_as_its_picture(srv, tmp_path):
 
 
 def test_items_go_with_the_paper_and_into_backups_and_exports(srv, tmp_path):
-    from app import pdfitems, snapshots, vaultzip
+    from research_brain import pdfitems, snapshots, vaultzip
     fx.make_paper(tmp_path / "paper.pdf")
     nid = _import(srv, tmp_path / "paper.pdf")["id"]
     srv.client.get(f"/api/pdfitems/{nid}?build=1")
@@ -313,7 +313,7 @@ def test_scanned_pages_are_not_searched(srv, tmp_path):
 def test_recognised_lines_keep_their_boxes(tmp_path, monkeypatch):
     """The recognised text's lines keep where they are on the page (.ocr.json "boxes", in the text's order), for
     tables and equations on scanned pages later; what was stored before is unchanged."""
-    from app import ocr
+    from research_brain import ocr
     lines = [{"text": "second line", "box": [0.1, 0.30, 0.9, 0.34], "conf": 0.9},
              {"text": "first line", "box": [0.1, 0.10, 0.9, 0.14], "conf": 0.9}]
     res = ocr.page_result(lines)
@@ -327,7 +327,7 @@ def test_recognised_lines_keep_their_boxes(tmp_path, monkeypatch):
                       RB_DATA_DIR=str(tmp_path / "data"))
     from fastapi.testclient import TestClient
     from ocr_fixture import make_scanned_pdf
-    from app import ocr_api
+    from research_brain import ocr_api
     c = TestClient(srv.app)
     nid = c.post("/api/notes", json={"type": "paper", "title": "A scanned paper"}).json()["id"]
     srv.store.put_pdf(nid, make_scanned_pdf(tmp_path / "scan.pdf"), copy=True)
@@ -340,7 +340,7 @@ def test_recognised_lines_keep_their_boxes(tmp_path, monkeypatch):
 
 # ---------------------------------------------------------------- three papers in other layouts
 def _paper_items(pdf: Path) -> dict:
-    from app import pdfitems
+    from research_brain import pdfitems
     return pdfitems.extract_inprocess(pdf)
 
 
@@ -362,7 +362,7 @@ def test_a_two_column_journal_page(tmp_path):
     assert by["Eq. (2)"]["box"][1] >= by["Eq. (3)"]["box"][3] - 4          # the pair is cut between its two lines
     assert by["Eq. (4)"]["box"][3] - by["Eq. (4)"]["box"][1] > 24          # the whole fraction
     assert by["Eq. #1"]["box"][0] > 300                                    # in the right column, not across the page
-    from app import pdftext
+    from research_brain import pdftext
     text, _ = pdftext.extract_inprocess(pdf)
     assert re.findall(r"\[Eq\. [^\]]+\]", text) == ["[Eq. (1), p. 1]", "[Eq. (2), p. 1]", "[Eq. (3), p. 1]",
                                                     "[Eq. #1, p. 1]", "[Eq. (4), p. 2]"]

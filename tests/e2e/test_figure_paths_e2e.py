@@ -355,7 +355,7 @@ def _cdn_ok() -> bool:
     if (CACHE / "pyodide.js").exists() or any(CACHE.glob("*/pyodide.js")):
         return True
     try:
-        from app import pyrun
+        from research_brain import pyrun
         urllib.request.urlopen(urllib.request.Request(pyrun.BASE + "pyodide-lock.json", method="HEAD"), timeout=8).close()
         return True
     except Exception:

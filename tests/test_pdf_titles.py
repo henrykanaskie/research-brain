@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import pytest
 
-from app import pdftext as P
+from research_brain import pdftext as P
 
 
 @pytest.mark.parametrize("line", [

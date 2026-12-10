@@ -18,7 +18,7 @@ ALLOWED = {"paths.py"}  # the one place that knows both layouts
 def test_no_module_reaches_static_extension_or_scripts_from_its_own_folder():
     bad = []
     pat = re.compile(r"Path\(__file__\)[^\n]*parent\.parent[^\n]*[\"'](static|extension|scripts)[\"']")
-    for f in sorted((ROOT / "app").rglob("*.py")):
+    for f in sorted((ROOT / "src" / "research_brain").rglob("*.py")):
         if f.name in ALLOWED:
             continue
         for n, line in enumerate(f.read_text(encoding="utf-8").splitlines(), 1):
@@ -29,6 +29,6 @@ def test_no_module_reaches_static_extension_or_scripts_from_its_own_folder():
 
 def test_the_python_sandbox_is_found_where_the_app_keeps_its_static_files(monkeypatch, tmp_path):
     """Installed layout: the package folder holds static/ and there is none beside it."""
-    from app import paths, pyrun
+    from research_brain import paths, pyrun
     assert pyrun.SANDBOX_DIR == paths.static_dir() / "runcode"
     assert all((pyrun.SANDBOX_DIR / n).is_file() for n in pyrun.SANDBOX_FILES)

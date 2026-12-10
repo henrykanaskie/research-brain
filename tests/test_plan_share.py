@@ -1,5 +1,5 @@
 """Research brain's share of the plan isn't inflated by other use of the same plan (Claude Code, claude.ai)."""
-from app import planlimits
+from research_brain import planlimits
 
 
 def test_the_share_uses_the_cleanest_calibration_not_the_median():

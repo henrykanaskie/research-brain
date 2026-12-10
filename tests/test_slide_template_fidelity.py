@@ -240,7 +240,7 @@ def _texts_of(prims, role=None) -> list[str]:
 
 
 def _make(name):
-    from app import slides as S
+    from research_brain import slides as S
     raw = build_template(**TEMPLATES[name])
     t = S.add_template(f"{name}.pptx", raw)
     o, _w = S.normalize(DECK)
@@ -250,7 +250,7 @@ def _make(name):
 
 @pytest.mark.parametrize("name", list(TEMPLATES))
 def test_a_deck_made_from_a_template_is_the_template(data_dir, name):
-    from app import slides_ooxml as X
+    from research_brain import slides_ooxml as X
     spec = TEMPLATES[name]
     S, t, raw, tpl, prs, out = _make(name)
     slides = list(prs.slides)
@@ -359,7 +359,7 @@ def test_a_deck_made_from_a_template_is_the_template(data_dir, name):
 
 def test_your_text_settings_go_on_top_of_the_template(data_dir):
     """"Titles bigger", "Garamond for the body": only what you asked changes, the rest stays the template's."""
-    from app import slides as S
+    from research_brain import slides as S
     t = S.add_template("Lab.pptx", build_template(**TEMPLATES["wide-hf"]))
     o, _w = S.normalize({**DECK, "type": {"heading": {"scale": 1.25}, "body": {"font": "Garamond"}}})
     prs = Presentation(io.BytesIO(S.export(o, t["id"])[0]))
@@ -380,7 +380,7 @@ def test_your_text_settings_go_on_top_of_the_template(data_dir):
 
 
 def test_long_text_shrinks_as_powerpoint_does_from_the_templates_sizes(data_dir):
-    from app import slides as S
+    from research_brain import slides as S
     # a template with big body text (40 pt): what fits the app's own plan overflows the template's box
     t = S.add_template("Lab.pptx", build_template(**{**TEMPLATES["wide-hf"], "body_size": 40}))
     long = [f"Point number {i}, which runs well past the end of its first line" for i in range(5)]
@@ -396,7 +396,7 @@ def test_long_text_shrinks_as_powerpoint_does_from_the_templates_sizes(data_dir)
 
 
 def test_fonts_missing_here_are_named_with_their_stand_in(data_dir, monkeypatch):
-    from app import slides as S, slides_fonts as F
+    from research_brain import slides as S, slides_fonts as F
     monkeypatch.setattr(F, "_installed", {"carlito", "arial", "georgia"})
     t = S.add_template("Corp.pptx", build_template(**{**TEMPLATES["wide-hf"], "heading": "Calibri", "body": "Aptos"}))
     rep = {r["font"]: r for r in t["font_report"]}
@@ -413,7 +413,7 @@ def test_fonts_missing_here_are_named_with_their_stand_in(data_dir, monkeypatch)
 def test_embedded_fonts_are_read_for_the_preview(data_dir):
     """A font embedded in the .pptx (an EOT without compression, as PowerPoint embeds them) reaches the page."""
     import struct
-    from app import slides as S, slides_fonts as F
+    from research_brain import slides as S, slides_fonts as F
     ttf = b"\x00\x01\x00\x00" + b"\x00" * 60
     eot = struct.pack("<IIII", 0, len(ttf), 0x00020001, 0) + b"\x00" * 64
     eot = struct.pack("<IIII", len(eot) + len(ttf), len(ttf), 0x00020001, 0) + eot[16:] + ttf
@@ -438,7 +438,7 @@ def test_embedded_fonts_are_read_for_the_preview(data_dir):
     t = S.add_template("Embedded.pptx", buf.getvalue())
     faces = S.font_info(t["id"], ["Lab Sans"])["faces"]
     assert faces and faces[0]["family"] == "Lab Sans" and faces[0]["url"].startswith("/api/slides/asset/")
-    from app import slides_ooxml as X
+    from research_brain import slides_ooxml as X
     assert X.asset(faces[0]["url"].rsplit("/", 1)[1])[1] == ttf
     # the deck keeps the embedded font
     out = Presentation(io.BytesIO(S.export(S.normalize(DECK)[0], t["id"])[0]))
@@ -446,7 +446,7 @@ def test_embedded_fonts_are_read_for_the_preview(data_dir):
 
 
 def test_other_powerpoint_kinds_are_read_and_others_say_what_to_do(data_dir):
-    from app import slides as S
+    from research_brain import slides as S
     raw = build_template(**TEMPLATES["wide-hf"])
     import zipfile
     zin = zipfile.ZipFile(io.BytesIO(raw))
@@ -523,7 +523,7 @@ def test_a_generated_slide_looks_like_the_templates_own(data_dir, tmp_path):
     """The template's sample content slide and a generated content slide, both rendered by LibreOffice: the same
     background, bar, logo and footer (the pixels outside the title and text differ little)."""
     from PIL import Image, ImageChops
-    from app import slides as S
+    from research_brain import slides as S
     raw = build_template(**TEMPLATES["standard-samples"])
     t = S.add_template("Seminar.pptx", raw)
     o, _w = S.normalize(DECK)

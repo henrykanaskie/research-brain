@@ -38,7 +38,7 @@ def _setup(client):
 
 
 def test_take_pdf_moves_everything_and_removes_the_copy(client):
-    from app import server
+    from research_brain import server
     a, b, other, third, hl, topic = _setup(client)
     pdf_bytes = client.get(f"/pdf/{b}").content
     assert pdf_bytes.startswith(b"%PDF")
@@ -125,7 +125,7 @@ def test_import_attaches_a_pdf_to_the_paper_with_its_title(client):
 def test_followed_folder_pdf_matches_by_title_and_merges(client, tmp_path):
     """A PDF in a folder of papers you follow goes to the paper with its title; and taking a followed PDF keeps
     following that file, as the other paper's."""
-    from app import server
+    from research_brain import server
     a = client.post("/api/notes", json={"type": "paper", "title": TITLE}).json()["id"]
     root = tmp_path / "Research"
     root.mkdir()
@@ -163,7 +163,7 @@ def test_followed_folder_pdf_matches_by_title_and_merges(client, tmp_path):
 def test_take_pdf_moves_side_tables(client):
     """Idea cards, chats, open-question evidence, AI connections and open counts of the PDF's paper follow it."""
     import json
-    from app import cards, chats, connect_api, questions, server
+    from research_brain import cards, chats, connect_api, questions, server
     a, b, other, third, hl, topic = _setup(client)
     card = cards.card_store().add(b, {"kind": "claim", "text": "Waves grow near the wall."})
     chats.save(server.store, f"paper-{b}", [{"role": "user", "content": "What does it find?"}], title="About it")

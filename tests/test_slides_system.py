@@ -15,13 +15,13 @@ import pytest
 pytest.importorskip("pptx")
 from pptx import Presentation  # noqa: E402
 
-from app import paths  # noqa: E402
+from research_brain import paths  # noqa: E402
 
-from app import slides as S  # noqa: E402
-from app import slides_design as D  # noqa: E402
-from app import slides_lint as L  # noqa: E402
-from app import slides_system as G  # noqa: E402
-from app import slidetype  # noqa: E402
+from research_brain import slides as S  # noqa: E402
+from research_brain import slides_design as D  # noqa: E402
+from research_brain import slides_lint as L  # noqa: E402
+from research_brain import slides_system as G  # noqa: E402
+from research_brain import slidetype  # noqa: E402
 
 LONG = ("Discharge current oscillates at 10 to 30 kHz with amplitudes that can reach the mean current itself "
         "in the worst operating points")
@@ -209,7 +209,7 @@ def test_measured_text_fits_its_box_for_a_long_deck(key):
 
 
 def test_lines_are_measured_with_the_font_and_estimated_without_it(monkeypatch):
-    from app import slides_fonts as Fo
+    from research_brain import slides_fonts as Fo
     css = D.THEMES["conference"]["body"][1]
     text = "Illicit will-o'-the-wisp " * 6
     if G.measured(css):  # a font of the stack is on this computer: narrow letters take fewer lines than the estimate
@@ -439,7 +439,7 @@ def test_a_figures_alternative_text_is_its_caption(data_dir):
 def test_the_files_line_pitch_is_the_previews(data_dir):
     """The layout measures a line as its size times its spacing, and the preview draws it so. PowerPoint's spacing
     is a multiple of the font's own line height, so the file says the spacing divided by that."""
-    from app import slides_fonts as Fo
+    from research_brain import slides_fonts as Fo
     o, _ = S.normalize({"title": "L", "slides": [{"layout": "bullets", "title": "Lines of text", "bullets": ["one point here", "another point"]}]})
     raw, _ = S.export({**o, "as_is": True}, "@conference")
     import slidefile

@@ -19,7 +19,7 @@ def test_directions_for_questions_and_topics_preview_controls_and_safeguards(ser
     sources and the answer left out unless ticked, logged like every AI call. For a topic: private members
     are left out and an unknown topic is 404."""
     srv, c = server
-    from app import agents, topics as T
+    from research_brain import agents, topics as T
     ids = library(srv, c)
     q = add_question(c)
     c.put(f"/api/notes/{q['id']}", json={"answer": Q_ANSWER})
@@ -73,7 +73,7 @@ def test_directions_for_questions_and_topics_preview_controls_and_safeguards(ser
 
 def test_focus_finds_the_passages_for_a_question_without_ai(server, monkeypatch):
     srv, c = server
-    from app import agents
+    from research_brain import agents
     ids = library(srv, c)
     q = add_question(c)  # private: Focus still works, it's local
     called = []
@@ -90,7 +90,7 @@ def test_focus_finds_the_passages_for_a_question_without_ai(server, monkeypatch)
 
 def test_writing_help_sends_only_what_you_tick(server):
     srv, c = server
-    from app import agents
+    from research_brain import agents
     ids = library(srv, c)
     secret = c.post("/api/notes", json={"type": "note", "title": "Lab secret", "body": "Zanzibar quokka trick for thrusters"}).json()
     draft = c.post("/api/notes", json={"type": "note", "title": "Chapter 2 draft",

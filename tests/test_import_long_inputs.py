@@ -14,9 +14,9 @@ import urllib.request
 
 import pytest
 
-from app import bibexport, cards, chunks, connect_api, details, metadata, noteimport, pdftext, slides_design, textscan
-from app import units, zotero
-from app.agents import _cli
+from research_brain import bibexport, cards, chunks, connect_api, details, metadata, noteimport, pdftext, slides_design, textscan
+from research_brain import units, zotero
+from research_brain.agents import _cli
 
 pytestmark = pytest.mark.timing  # measures speed: runs alone, after the parallel tests (scripts/run_tests.py)
 
@@ -231,7 +231,7 @@ def test_wiki_links_are_the_same():
 
 
 def test_code_spans_are_the_same():
-    from app.server import _CODE_RE
+    from research_brain.server import _CODE_RE
     _fuzz(["`", "``", "```", "~~~", "~", "\n", " ", "\t", "a", "\n```\n", "````"],
           lambda s: _same([m.span() for m in _CODE_RE.finditer(s)], textscan.code_spans(s), s), most=18)
     _quick(textscan.code_spans, *RUNS, "`a" * (BIG // 2), "```\n" * (BIG // 4))
@@ -241,7 +241,7 @@ def test_a_block_in_a_reply_is_found_the_same():
     old = re.compile(r"```[^\n]*\n(.*?)\n?```", re.S)
     new = re.compile(r"(?<!`)```[^\n]*\n(.*?)\n?```", re.S)
     import inspect
-    from app import server
+    from research_brain import server
     assert new.pattern in inspect.getsource(server)
     _fuzz(["`", "```", "````", "\n", "a", " ", "py"], lambda s: _same(old.search(s) and old.search(s).group(1),
                                                                     new.search(s) and new.search(s).group(1), s))

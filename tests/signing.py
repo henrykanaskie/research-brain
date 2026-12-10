@@ -12,7 +12,7 @@ sys.path.insert(0, str(ROOT / "scripts"))
 sys.path.insert(0, str(ROOT))
 
 import sign_release  # noqa: E402
-from app import ed25519  # noqa: E402
+from research_brain import ed25519  # noqa: E402
 
 TEST_SEED = hashlib.sha256(b"research brain tests: not a secret").digest()
 TEST_KEY = TEST_SEED.hex()                      # as $UPDATE_SIGNING_KEY holds it
@@ -31,4 +31,4 @@ def accept_test_key(monkeypatch) -> None:
 
 def set_keys(monkeypatch, *public: str) -> None:
     import importlib  # the module as loaded now: tests load the app afresh, and the package keeps the old one as an attribute
-    monkeypatch.setattr(importlib.import_module("app.update_keys"), "KEYS", tuple(public))
+    monkeypatch.setattr(importlib.import_module("research_brain.update_keys"), "KEYS", tuple(public))

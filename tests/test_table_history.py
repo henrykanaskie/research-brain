@@ -43,7 +43,7 @@ def check(sent: str):
 
 def test_the_conversation_sent_to_the_ai_holds_three_rows_of_a_pasted_table():
     purge_app()
-    from app import budget, compaction
+    from research_brain import budget, compaction
     h = history()
     before = copy.deepcopy(h)
     out = budget.trim_history(h)

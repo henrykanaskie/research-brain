@@ -44,13 +44,14 @@ PKG_DIR = Path(__file__).resolve().parent
 def app_root() -> Path:
     """The folder holding static/, extension/ and scripts/: the repo root in a source checkout, the
     package folder itself when installed from a wheel (pyproject.toml copies them in)."""
-    if (PKG_DIR.parent / "static" / "index.html").is_file():
-        return PKG_DIR.parent
+    for candidate in (PKG_DIR.parent, PKG_DIR.parent.parent):
+        if (candidate / "static" / "index.html").is_file():
+            return candidate
     return PKG_DIR
 
 
 def is_source_checkout() -> bool:
-    return app_root() == PKG_DIR.parent
+    return app_root() != PKG_DIR
 
 
 def static_dir() -> Path:
@@ -61,7 +62,7 @@ def legacy_vault() -> Path:
     """The pre-0.6 location: ./vault next to the app code (source checkouts only). RB_LEGACY_VAULT
     overrides it (tests)."""
     env = os.environ.get("RB_LEGACY_VAULT", "").strip()
-    return Path(env).expanduser() if env else PKG_DIR.parent / "vault"
+    return Path(env).expanduser() if env else app_root() / "vault"
 
 
 def user_data_dir() -> Path:

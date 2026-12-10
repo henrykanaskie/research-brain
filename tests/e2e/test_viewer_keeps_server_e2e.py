@@ -108,7 +108,7 @@ def test_a_viewer_keeps_the_server_after_the_window_closes_and_finds_it_again_af
             log = open(log_path, "w")
 
             def start():
-                return subprocess.Popen([sys.executable, "-m", "uvicorn", "app.server:app", "--host", "127.0.0.1", "--port",
+                return subprocess.Popen([sys.executable, "-m", "uvicorn", "research_brain.server:app", "--host", "127.0.0.1", "--port",
                                          str(port), "--log-level", "warning", "--timeout-graceful-shutdown", "3"],
                                         cwd=str(ROOT), env=full, stdout=log, stderr=subprocess.STDOUT)
             # the old server's port can take a moment to be free again (Linux: "address already in use", and the

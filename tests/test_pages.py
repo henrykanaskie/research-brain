@@ -55,7 +55,7 @@ def test_requests_from_a_sandboxed_page_are_refused(server):
 
 def test_every_agent_is_told_about_pages(server):
     srv, _c = server
-    from app import formats
+    from research_brain import formats
     f = formats.get("page")
     assert f and "inline" in f["how"] and "network" in f["how"]
     p = formats.prompt()
@@ -78,7 +78,7 @@ def test_a_broken_page_is_fixed_by_any_agent(server):
     """POST /api/blocks/repair with a page that threw: the connected agent (a non-Claude one here) gets the page,
     the error and what a page must be, and its corrected block comes back without the fence."""
     srv, c = server
-    from app import agents
+    from research_brain import agents
     fixed = "<!doctype html><html><body><p id=ok>fixed</p></body></html>"
     fb = FakeBackend("local-fake", script=[f"Here you go:\n```page\n{fixed}\n```\n"])
     agents.register(fb)
@@ -99,7 +99,7 @@ def test_a_broken_page_is_fixed_by_any_agent(server):
 
 def test_maths_in_a_page_is_typeset_and_the_guidance_says_so():
     """KaTeX comes with the page kit now (static/pages.js hands it to the frame), so $...$ in a page is typeset."""
-    from app import formats
+    from research_brain import formats
     for tier in ("rich", "lite"):
         how = formats.get("page")["tiers"][tier]["how"]
         assert "$" in how and "—" not in how and "–" not in how
@@ -111,7 +111,7 @@ def test_small_local_models_get_the_short_spec_first_guidance(server):
     gets "lite" (page specs, short), a hosted one the full brief; the repair request follows the same tier."""
     srv, _c = server
     from types import SimpleNamespace
-    from app import formats
+    from research_brain import formats
     assert formats.tier_for(SimpleNamespace(kind="local-server")) == "lite"
     assert formats.tier_for(SimpleNamespace(kind="cli")) == "rich" and formats.tier_for(None) == "rich"
     making = SimpleNamespace(voice=False, question="Make an interactive page", make="page", history=[])
@@ -136,7 +136,7 @@ def test_the_brief_asks_for_a_real_model_and_names_the_kit_parts_for_one():
     what the page is and is not, put the boundary conditions and units on the visual, show the diagnostics with a
     state colour, and use the library's content. The kit parts that make that short to write are named, the example
     is a small running model that uses them, and the kit really has each one."""
-    from app import formats
+    from research_brain import formats
     rich = formats.get("page")["tiers"]["rich"]
     how, example = rich["how"], rich["example"]
     for said in ("COMPUTE THE REAL THING", "coarse enough to step live", "what the page is and is not",

@@ -15,10 +15,10 @@ import pytest
 pytest.importorskip("pptx")
 from lxml import etree  # noqa: E402
 
-from app import slides as S  # noqa: E402
-from app import slides_design as D  # noqa: E402
-from app import slides_math as M  # noqa: E402
-from app import slides_system as G  # noqa: E402
+from research_brain import slides as S  # noqa: E402
+from research_brain import slides_design as D  # noqa: E402
+from research_brain import slides_math as M  # noqa: E402
+from research_brain import slides_system as G  # noqa: E402
 from test_slides_system import THEMES, _deck, _overflow  # noqa: E402
 
 MN = "{%s}" % M.M_NS
@@ -253,7 +253,7 @@ def test_text_is_never_cut_inside_an_equation():
     out = S._text(long, 170)
     assert out.endswith("…") and "$" not in out  # the equation the cut fell in is left out whole
     assert S._text(long, 400) == long.strip()
-    from app import slides_lint as L
+    from research_brain import slides_lint as L
     point = "The rate " + "really " * 30 + "is $\\frac{a}{b}$"
     assert L.tighten(point) == (point, False)  # a point with an equation is not shortened
 

@@ -39,15 +39,10 @@ dev = ["pytest>=8.0", "httpx>=0.27", "reportlab>=4.0", "playwright>=1.44", "pyte
 research-brain = "research_brain.cli:main"
 
 [tool.hatch.version]
-path = "app/__init__.py"
+path = "src/research_brain/__init__.py"
 
-# The source folder is app/ (tests and run.sh import it as `app`); installed, it is the `research_brain`
-# package, with the web UI, the browser extension and the scripts inside it (app/paths.py: app_root()).
 [tool.hatch.build.targets.wheel]
-packages = ["app"]
-
-[tool.hatch.build.targets.wheel.sources]
-"app" = "research_brain"
+packages = ["src/research_brain"]
 
 [tool.hatch.build.targets.wheel.force-include]
 "static" = "research_brain/static"
@@ -55,6 +50,9 @@ packages = ["app"]
 "scripts" = "research_brain/scripts"
 
 [tool.hatch.build.targets.sdist]
-include = ["app", "static", "extension", "scripts", "docs", "README.md", "API.md", "SECURITY.md",
+include = ["src/research_brain", "static", "extension", "scripts", "docs", "README.md", "API.md", "SECURITY.md",
            "requirements.txt", "constraints.txt", "run.sh", "install.sh", "pyproject.toml"]
 exclude = ["**/__pycache__"]
+
+[tool.pytest.ini_options]
+pythonpath = ["src"]

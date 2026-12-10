@@ -423,7 +423,8 @@ def how_installed() -> str:
     from . import slots
     if slots.is_slot_install():
         return "slot"
-    if (paths.PKG_DIR.parent / ".git").exists() and (paths.PKG_DIR.parent / "pyproject.toml").exists():
+    root = paths.app_root()
+    if (root / ".git").exists() and (root / "pyproject.toml").exists():
         return "checkout"
     return "legacy"
 

@@ -17,7 +17,7 @@ import pytest
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
-from app.agents.base import Backend as _Backend, Detection as _Detection  # noqa: E402
+from research_brain.agents.base import Backend as _Backend, Detection as _Detection  # noqa: E402
 from rb_app import load_server  # noqa: E402
 
 PAPER_A = """[[page 1]]
@@ -84,7 +84,7 @@ def server(tmp_path, monkeypatch):
     added = []
 
     def use(agent):
-        from app import agents
+        from research_brain import agents
         agents.register(agent)
         added.append(agent.id)
         monkeypatch.setenv("RB_AGENT", agent.id)
@@ -92,7 +92,7 @@ def server(tmp_path, monkeypatch):
         return agent
     with TestClient(srv.app) as c:
         yield srv, c, use
-    from app import agents
+    from research_brain import agents
     for i in added:
         agents.unregister(i)
 
@@ -123,7 +123,7 @@ def extract(c, pid):
 def test_reply_parsing_quote_locator_and_value_check():
     """The AI's reply is parsed from plain JSON, a fenced block or a bare list; quotes are found in the paper
     exactly, loosely (hyphenation, ligatures, punctuation) or not at all; a quantity's value must be in its quote."""
-    from app.cards import PaperText, parse_cards_reply, value_in_quote
+    from research_brain.cards import PaperText, parse_cards_reply, value_in_quote
     one = {"kind": "claim", "text": "x", "quote": "y"}
     assert parse_cards_reply(json.dumps({"cards": [one]})) == [one]
     assert parse_cards_reply("Here you go:\n```json\n" + json.dumps({"cards": [one]}) + "\n```\nDone.") == [one]
@@ -153,7 +153,7 @@ def test_reply_parsing_quote_locator_and_value_check():
 def test_extraction_drops_hallucinated_dedups_and_caps(tmp_path, monkeypatch):
     """Extraction keeps only cards whose quote is in the paper, drops bad kinds and duplicates, stores them as
     suggested AI cards with a verified page, finds only duplicates the second time, and caps AI cards per paper."""
-    from app import cards
+    from research_brain import cards
     cs = cards.CardStore(tmp_path)
     note = {"id": "hall-2020", "abstract": ""}
     good_q = "The electron temperature was 20 eV at the channel exit for the 300 V operating condition."
@@ -195,7 +195,7 @@ def test_extraction_drops_hallucinated_dedups_and_caps(tmp_path, monkeypatch):
 def test_extraction_reads_results_first_skips_references_and_retries_bad_json(tmp_path, monkeypatch):
     """The reference list is cut, the Results window is picked first, and a reply that isn't JSON is asked
     for once more with a reminder to answer in valid JSON."""
-    from app import cards
+    from research_brain import cards
     monkeypatch.setattr(cards, "WINDOW_CHARS", 300)
     intro = "[[page 1]]\nIntroduction\n" + "Background words about history. " * 12
     body = intro + "\n\n[[page 2]]\n3. Results\n" + "The measured value was 12 eV. " * 8 + \
@@ -220,8 +220,8 @@ def test_extraction_reads_results_first_skips_references_and_retries_bad_json(tm
 def test_units_normalise_and_quantity_conflicts():
     """Plasma quantities convert to SI (eV to K, cm-3, mTorr, G, mN, sccm, °C) and numbers parse from text;
     two values of one quantity conflict only when comparable and apart beyond their uncertainty (or 30%)."""
-    from app import units
-    from app.cards import quantity_conflict
+    from research_brain import units
+    from research_brain.cards import quantity_conflict
     a = units.canonical(20, "eV", "electron temperature", "T_e")
     b = units.canonical(2.3e5, "K", "electron temperature", "T_e")
     assert a["unit"] == b["unit"] == "K" and abs(a["value"] - 232090.36) < 0.1
@@ -272,8 +272,8 @@ def test_extract_endpoint_privacy_log_and_refusals(server):
     # a private paper is never sent
     agent.prompts.clear()
     pid2 = paper(srv, c, "Private paper", PAPER_B)
-    from app import privacy
-    from app.store import set_private
+    from research_brain import privacy
+    from research_brain.store import set_private
     n = srv.store.get(pid2)
     set_private(n, True)
     srv.store.save(n)
@@ -338,9 +338,9 @@ def test_review_endpoints_vault_zip_and_trash(server):
     zpid = paper(srv, c, "Zip paper", PAPER_A)
     r = c.post(f"/api/papers/{zpid}/cards", json={"kind": "claim", "text": "Kept in the zip."})
     assert r.status_code == 201, r.text
-    from app import cards as cards_mod
+    from research_brain import cards as cards_mod
     assert cards_mod.card_store().path(zpid).exists(), (str(cards_mod.card_store().dir), str(srv.store.root))
-    from app import vaultzip
+    from research_brain import vaultzip
     assert "cards" in vaultzip.TOP_DIRS
     r = c.get("/api/vault/export", params={"pdfs": "false"})
     assert r.status_code == 200
@@ -451,7 +451,7 @@ def test_module_api_agent_tool_and_research_action(server):
     the Research action maps to it."""
     srv, c, use = server
     a, b, cc = _three_papers(srv, c, use)
-    from app import cards
+    from research_brain import cards
     assert "cards_search" not in srv.agent_tools.available()       # nothing confirmed yet
     assert cards.for_paper(a) == []
     assert len(cards.for_paper(a, confirmed_only=False)) == 2
@@ -461,8 +461,8 @@ def test_module_api_agent_tool_and_research_action(server):
     hits = cards.search("electron temperature", k=5)
     assert all(h["status"] in ("confirmed", "edited") for h in hits) and "score" in (hits[0] if hits else {"score": 0})
 
-    from app import agent as agent_mod
-    from app.agents import research
+    from research_brain import agent as agent_mod
+    from research_brain.agents import research
     run = agent_mod.open_run("q")
     try:
         got = c.get("/api/cards", params={"kind": "quantity"}).json()["cards"]
@@ -480,8 +480,8 @@ def test_module_api_agent_tool_and_research_action(server):
         assert (name, args) == ("cards_search", {"query": "electron temperature", "kind": "quantity"})
         # a card from a private paper is never shown either
         c.patch(f"/api/cards/{by_paper[b]['id']}", json={"private": False})
-        from app import privacy
-        from app.store import set_private
+        from research_brain import privacy
+        from research_brain.store import set_private
         n = srv.store.get(b)
         set_private(n, True)
         srv.store.save(n)
@@ -531,7 +531,7 @@ def test_features_that_read_cards_cope_when_cards_are_not_set_up(tmp_path, monke
     monkeypatch.setenv("RB_VAULT", str(tmp_path / "vault"))
     monkeypatch.setenv("RB_EMBEDDER", "tfidf")
     purge_app()
-    from app import cards, privacy, questions
+    from research_brain import cards, privacy, questions
     assert cards._cs is None
     with pytest.raises(RuntimeError, match="not configured"):
         cards.card_store()

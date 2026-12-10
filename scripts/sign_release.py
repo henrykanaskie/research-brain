@@ -29,9 +29,9 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT))
+sys.path.insert(0, str(ROOT / "src"))
 
-from app import ed25519  # noqa: E402
+from research_brain import ed25519  # noqa: E402
 
 _PKCS8 = bytes.fromhex("302e020100300506032b657004220420")  # what comes before the 32 bytes in an Ed25519 key file
 SKIP = ("latest.json", "latest.json.sig")
@@ -102,7 +102,7 @@ def sign_folder(dist: Path, keys: list[str]) -> list[str]:
 
 def verify_folder(dist: Path) -> str:
     """"" when the app would install from dist, else why not."""
-    from app import updates
+    from research_brain import updates
     try:
         info = updates.signed_info((dist / "latest.json").read_bytes(), updates.read_signature(dist / "latest.json.sig"))
         if not info.get("signed"):

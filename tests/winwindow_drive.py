@@ -248,7 +248,7 @@ def drive(out: Path, rep: Report):
         script = textwrap.dedent(f"""
             import sys
             sys.path.insert(0, {str(ROOT)!r})
-            from app import winwindow
+            from research_brain import winwindow
             sys.exit(winwindow.run({srv.base!r}, lambda: True) or 0)
         """)
         env = {**os.environ, "RB_DATA_DIR": str(data), "RB_APP_WINDOW": "1", "RB_WIN_DEBUG": "1"}
@@ -270,7 +270,7 @@ def drive(out: Path, rep: Report):
 
 
 def steps(proc, rep: Report, out: Path):
-    from app import winwindow
+    from research_brain import winwindow
     rep.info("webview2 installed", winwindow._webview2_installed())
     rep.info("winwindow.available()", winwindow.available())
     hwnd = find_window(proc)

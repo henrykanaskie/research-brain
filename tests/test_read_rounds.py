@@ -20,7 +20,7 @@ from rb_app import load_server  # noqa: E402
 
 
 def test_markers_are_stripped_whatever_they_say():
-    from app import libctx
+    from research_brain import libctx
     text = ("The apparatus is a crossed beam.\n\n[[read: Khakoo 1996 p. 2]]\n[[show: [[abc-123]] figure 2]]\n"
             "[[read: some paper section 2.3 results, the long bit]]")
     assert libctx.strip_markers(text) == "The apparatus is a crossed beam."
@@ -28,7 +28,7 @@ def test_markers_are_stripped_whatever_they_say():
 
 
 def test_old_follow_up_turns_are_tidied_away():
-    from app import chats
+    from research_brain import chats
     msgs = [{"role": "user", "content": "How did they measure it?"},
             {"role": "assistant", "content": "I need the apparatus.\n\n[[read: Khakoo 1996 p. 2]]"},
             {"role": "user", "content": "Here is what you asked to read: Differential cross sections, p. 2."},
@@ -51,7 +51,7 @@ def test_old_follow_up_turns_are_tidied_away():
 def test_saved_and_listed_conversations_have_no_follow_up_turn(tmp_path, monkeypatch):
     srv = load_server(monkeypatch, tmp_path, RB_DATA_DIR=tmp_path / "data", RB_MEMORY_WATCH="0", RB_WATCH="0",
                       RB_AUTO_EXPORT="0")
-    from app import chats
+    from research_brain import chats
     old = [{"role": "user", "content": "Q1"}, {"role": "assistant", "content": "A1 [[read: X p. 2]]"},
            {"role": "user", "content": "Here is what you asked to read: X, p. 2."}, {"role": "assistant", "content": "A2"}]
     p = Path(srv.store.root) / "state" / "chats"
@@ -73,7 +73,7 @@ def live(tmp_path, monkeypatch):
     srv = load_server(monkeypatch, tmp_path, fake_claude=True, RB_DATA_DIR=tmp_path / "data", RB_MEMORY_WATCH="0",
                       RB_WATCH="0", RB_AUTO_EXPORT="0", RB_AGENT="claude", RB_FAKE_STREAM_DELAY="0", RB_LIVE_CHAT=None)
     from fastapi.testclient import TestClient
-    from app import chat_session
+    from research_brain import chat_session
     chat_session.close_all()
     chat_session.FakeSession.log.clear()
     with TestClient(srv.app) as c:

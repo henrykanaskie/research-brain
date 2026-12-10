@@ -22,7 +22,7 @@ def _diagrams(text):
 
 
 def test_extra_diagrams_beyond_the_first_are_dropped():
-    from app import formats
+    from research_brain import formats
     out, dropped = formats.limit_diagrams(FOUR, 1)
     assert dropped == 3 and _diagrams(out) == 1
     assert "Step 1" in out and "Step 2" not in out and "Step 4" not in out and "flowchart" not in out
@@ -34,7 +34,7 @@ def test_extra_diagrams_beyond_the_first_are_dropped():
 
 
 def test_no_limit_when_several_are_asked_for_and_slides_keep_their_figures():
-    from app import formats
+    from research_brain import formats
     assert formats.limit_diagrams(FOUR, None) == (FOUR, 0)
     # a deck's figure slides point at the figures above it by number: dropping one would shift them
     deck = FOUR + '\n\n```slides\n{"title": "T", "slides": [{"layout": "figure", "figure": 3}]}\n```'
@@ -43,7 +43,7 @@ def test_no_limit_when_several_are_asked_for_and_slides_keep_their_figures():
 
 
 def test_none_beside_a_picked_format_but_never_the_only_figure():
-    from app import formats
+    from research_brain import formats
     out, dropped = formats.limit_diagrams(FOUR, 0, "chart")
     assert dropped == 4 and _diagrams(out) == 0 and "```chart" in out
     # picked a chart and the model drew a diagram instead: that one figure stays
@@ -67,7 +67,7 @@ def test_none_beside_a_picked_format_but_never_the_only_figure():
     ("Why does the breathing mode oscillate?", None, 1, ""),
 ])
 def test_the_rule_for_representative_requests(q, kind, keep, says):
-    from app import intent
+    from research_brain import intent
     found = intent.detect(q)
     assert (found or {}).get("kind") == kind
     note, k = intent.diagram_rule(q, found)
@@ -77,7 +77,7 @@ def test_the_rule_for_representative_requests(q, kind, keep, says):
 
 
 def test_showing_and_layout_no_longer_ask_for_a_diagram():
-    from app import intent
+    from research_brain import intent
     # "show" without a word boundary matched "showing": a figure showing numbers was a diagram request
     assert intent.diagrams_asked("make a figure showing the yields per catalyst") == "figure"
     assert intent.diagrams_asked("the layout of the room shows it") == ""
@@ -88,7 +88,7 @@ def test_showing_and_layout_no_longer_ask_for_a_diagram():
 
 def _fake(server, answer, name="fake-diagrams"):
     srv, c = server
-    from app import agents
+    from research_brain import agents
     fb = FakeBackend(name, script=[answer] * 8)
     fb.kind = "cli"
     agents.register(fb)
@@ -99,7 +99,7 @@ def _fake(server, answer, name="fake-diagrams"):
 
 def test_the_chat_says_the_rule_and_drops_extra_diagrams(server, capsys):
     c, fb = _fake(server, FOUR)
-    from app import agents
+    from research_brain import agents
     try:
         r = c.post("/api/chat", json={"question": "Make a summary of these papers", "history": []})
         assert r.status_code == 200
@@ -127,7 +127,7 @@ def test_the_chat_says_the_rule_and_drops_extra_diagrams(server, capsys):
 
 def test_the_stream_drops_them_in_the_finished_answer(server):
     c, fb = _fake(server, FOUR, "fake-diagrams-stream")
-    from app import agents
+    from research_brain import agents
     try:
         r = c.post("/api/chat/stream", json={"question": "Make a table comparing the thrusters", "history": []})
         assert r.status_code == 200

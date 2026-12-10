@@ -1,7 +1,7 @@
 """Settings saved from many requests at once keep every update (requests run on a thread pool)."""
 import threading
 
-from app import paths
+from research_brain import paths
 
 
 def test_concurrent_saves_lose_nothing(tmp_path, monkeypatch):

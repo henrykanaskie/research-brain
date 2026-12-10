@@ -40,7 +40,7 @@ def result_event(tokens: int, sid: str = "s1", cost: float = 0.015) -> dict:
 @pytest.fixture()
 def pl(tmp_path, monkeypatch):
     monkeypatch.setenv("RB_DATA_DIR", str(tmp_path / "data"))
-    from app import planlimits
+    from research_brain import planlimits
     planlimits.reset_for_tests()
     yield planlimits
     planlimits.reset_for_tests()
@@ -48,7 +48,7 @@ def pl(tmp_path, monkeypatch):
 
 def test_claude_code_readings_become_windows_that_persist_go_stale_and_expire(pl):
     # what Claude Code printed, line by line, through the same parser every Claude call uses
-    from app import claude_cli
+    from research_brain import claude_cli
     claude_cli.parse_stream_line(json.dumps(rate_event(0.12)), {})
     st = pl.status("claude")
     w = {x["window"]: x for x in st["windows"]}
@@ -160,8 +160,8 @@ def test_the_buffer_asks_once_per_window_until_it_resets(pl):
 
 
 def test_guard_send_holds_back_any_agent(pl, monkeypatch):
-    from app import agents
-    from app.agents.base import Backend
+    from research_brain import agents
+    from research_brain.agents.base import Backend
 
     class B(Backend):
         id, name = "claude", "Claude"
@@ -176,7 +176,7 @@ def server(tmp_path, monkeypatch):
     srv = load_server(monkeypatch, tmp_path, fake_claude=True, RB_DATA_DIR=tmp_path / "data", RB_MEMORY_WATCH="0",
                       RB_WATCH="0", RB_AUTO_EXPORT="0", RB_AGENT="claude", RB_FAKE_STREAM_DELAY="0")
     from fastapi.testclient import TestClient
-    from app import planlimits
+    from research_brain import planlimits
     planlimits.reset_for_tests()
     with TestClient(srv.app) as c:
         yield c, planlimits

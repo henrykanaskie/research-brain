@@ -87,13 +87,13 @@ CASES = [
 
 @pytest.mark.parametrize("q,kind,scope,hist,mode,tier,usage,level,rule", CASES)
 def test_make_level_table(q, kind, scope, hist, mode, tier, usage, level, rule):
-    from app import intent
+    from research_brain import intent
     assert intent.make_choice(q, kind, scope, hist, mode, tier, usage) == (level, rule)
     assert intent.make_level(q, kind, scope, hist, mode, tier, usage) == level
 
 
 def test_rule_order_and_the_rest():
-    from app import intent
+    from research_brain import intent
     span = "Make slides comparing all my papers on Hall thrusters"
     # quick wins over research and reading: voice, images
     assert intent.make_choice(span, "slides", voice=True) == ("quick", "voice")
@@ -168,7 +168,7 @@ def _no_private(prompt, ids):
 
 
 def test_quick_reading_and_research_send_what_they_should(lib):
-    from app import budget, private_notice
+    from research_brain import budget, private_notice
     srv, c, ids = lib
     fb = _use(srv, FakeBackend(script=[]))
     try:
@@ -233,7 +233,7 @@ def test_quick_reading_and_research_send_what_they_should(lib):
         assert all(ids["idea"]["id"] not in e["items"] and ids["hidden"]["id"] not in e["items"] for e in log["entries"])
         assert budget.TABLE["make_passages"][1] > budget.TABLE["chat_passages"][1]
     finally:
-        from app import agents
+        from research_brain import agents
         agents.unregister(fb.id)
 
 
@@ -248,7 +248,7 @@ def test_reading_asks_for_more_passages(lib, monkeypatch):
         return real(query, k=k, **kw)
     monkeypatch.setattr(srv._chunk_index, "search", search)
     try:
-        from app import budget
+        from research_brain import budget
         fb.script = [CHART_ANSWER]
         _ask(c, "A chart of the breathing mode frequency against voltage", make="chart")
         assert budget.get("chat_passages") in seen and budget.TABLE["make_passages"][1] not in seen
@@ -258,7 +258,7 @@ def test_reading_asks_for_more_passages(lib, monkeypatch):
         assert budget.TABLE["make_passages"][1] in seen
         assert budget.get("chat_passages") == budget.TABLE["chat_passages"][1]  # only within the make
     finally:
-        from app import agents
+        from research_brain import agents
         agents.unregister(fb.id)
 
 
@@ -276,14 +276,14 @@ def test_general_with_nothing_attached_is_quick_and_attached_reads(lib):
         assert names[1] == "level" and ev[1][1]["level"] == "reading" and "step" not in names
         _no_private(fb.prompts[-1], ids)
     finally:
-        from app import agents
+        from research_brain import agents
         agents.unregister(fb.id)
 
 
 def test_stop_while_gathering_makes_nothing(lib, monkeypatch):
     srv, c, ids = lib
     fb = _use(srv, FakeBackend(script=['{"action": "answer", "text": "- notes"}', CHART_ANSWER]))
-    from app import cancel
+    from research_brain import cancel
     calls = {"n": 0}
 
     def stopped():
@@ -297,7 +297,7 @@ def test_stop_while_gathering_makes_nothing(lib, monkeypatch):
         assert "done" not in names and calls["n"] >= 1
         assert len(fb.prompts) <= 1  # the make call never went
     finally:
-        from app import agents
+        from research_brain import agents
         agents.unregister(fb.id)
 
 
@@ -331,7 +331,7 @@ def test_every_level_asks_at_the_same_effort(tmp_path, monkeypatch):
 
 
 def test_whole_texts_are_the_visible_sources_drawn_on_most():
-    from app import makelevel
+    from research_brain import makelevel
     vis = {"p1": {"id": "p1", "type": "paper", "title": "One"}, "p2": {"id": "p2", "type": "paper", "title": "Two"},
            "n1": {"id": "n1", "type": "note", "title": "Mine"}, "q1": {"id": "q1", "type": "question", "title": "Q"}}
     passages = [{"id": "p2"}, {"id": "f1", "pdf": "p1"}, {"id": "p1"}, {"id": "n1"}, {"id": "secret"}, {"id": "q1"},

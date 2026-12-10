@@ -61,7 +61,7 @@ def cli(tmp_path, monkeypatch):
                       RB_DATA_DIR=tmp_path / "data", RB_MEMORY_WATCH="0", RB_WATCH="0", RB_AUTO_EXPORT="0",
                       RB_AGENT="claude", RB_LIVE_CHAT=None, RB_CLAUDE_MODEL=None)
     from fastapi.testclient import TestClient
-    from app import chat_session
+    from research_brain import chat_session
     chat_session.close_all()
     with TestClient(srv.app) as c:
         r = c.post("/api/notes", json={"type": "paper", "title": "Breathing mode", "summary": "It oscillates at 17.4 kHz."})
@@ -107,7 +107,7 @@ def test_an_answer_without_thinking_says_nothing_of_it(cli, monkeypatch):
 
 
 def test_the_thinking_note_is_an_empty_piece_to_everything_else(cli):
-    from app import claude_cli
+    from research_brain import claude_cli
     note = claude_cli.Phase("thinking")
     assert note == "" and not note and note.phase == "thinking" and isinstance(note, str)
     assert "".join(["a", note, "b"]) == "ab"
@@ -124,7 +124,7 @@ def test_the_thinking_note_is_an_empty_piece_to_everything_else(cli):
 
 def test_an_ordinary_question_runs_at_the_depth_chosen_and_stays_locked_down(cli):
     srv, c, calls = cli
-    from app import chat_session
+    from research_brain import chat_session
     for depth, effort in (("fast", "low"), ("standard", "medium"), ("deep", "medium")):
         assert c.put("/api/ai-usage", json={"answer_depth": depth}).status_code == 200
         chat_session.close_all()  # (a live session keeps the effort it started with)
@@ -139,7 +139,7 @@ def test_an_ordinary_question_runs_at_the_depth_chosen_and_stays_locked_down(cli
 
 def test_slides_are_made_at_medium(cli):
     srv, c, calls = cli
-    from app import budget, makefast
+    from research_brain import budget, makefast
 
     class Takes:
         takes_effort = True
@@ -154,7 +154,7 @@ def test_slides_are_made_at_medium(cli):
 def test_a_library_saved_with_the_old_depths_still_loads(cli):
     """Standard, Careful and Thorough (before December 2026) load as Standard, Standard and Deep."""
     srv, c, calls = cli
-    from app import budget, paths
+    from research_brain import budget, paths
     for old, now in (("standard", "standard"), ("careful", "standard"), ("thorough", "deep"), ("nonsense", "standard"),
                      ("", "standard"), (None, "standard")):
         paths.save_settings({"answer_depth": old})
@@ -170,7 +170,7 @@ def test_a_library_saved_with_the_old_depths_still_loads(cli):
 
 
 def test_nothing_is_asked_for_at_high_effort_any_more(cli):
-    from app import budget
+    from research_brain import budget
     assert budget.DEPTHS == {"fast": "low", "standard": "medium", "deep": "medium"} and budget.DEFAULT_DEPTH == "standard"
     every = set(budget.DEPTHS.values()) | {budget.DEEP_EFFORT}
     for levels in budget.MAKE_EFFORTS.values():
@@ -180,7 +180,7 @@ def test_nothing_is_asked_for_at_high_effort_any_more(cli):
 
 def test_deep_reads_more_of_the_library_than_standard(cli, monkeypatch):
     """Deep thinks as long as Standard: what it changes is how many passages a chat answer gets."""
-    from app import budget
+    from research_brain import budget
     for level in budget.LEVELS:
         monkeypatch.setattr(budget, "level", lambda lv=level: lv)
         col = budget.LEVELS.index(level)
@@ -198,7 +198,7 @@ def test_deep_reads_more_of_the_library_than_standard(cli, monkeypatch):
 
 def test_research_deep_research_and_novelty_think_at_medium(cli, monkeypatch):
     srv, c, calls = cli
-    from app import agents, budget, claude_cli
+    from research_brain import agents, budget, claude_cli
     claude = agents.get("claude")
 
     class Plain:  # an agent with no effort level (most of them)

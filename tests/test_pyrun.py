@@ -43,7 +43,7 @@ def sha(b: bytes) -> str:
 
 @pytest.fixture()
 def pyrun(tmp_path, monkeypatch):
-    from app import pyrun as P
+    from research_brain import pyrun as P
     monkeypatch.setenv("RB_PYODIDE_DIR", str(tmp_path / "pyodide"))
     monkeypatch.setattr(P, "TRIES", 2)
     monkeypatch.setattr(P.time, "sleep", lambda s: None)
@@ -138,6 +138,6 @@ def test_the_route_serves_the_sandbox_and_nothing_else_of_the_app(tmp_path, monk
 
 
 def test_every_ai_is_told_python_blocks_can_run():
-    from app import formats
+    from research_brain import formats
     p = formats.prompt()
     assert "```python" in p and "matplotlib" in p and "No network" in p

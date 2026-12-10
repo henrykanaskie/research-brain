@@ -34,7 +34,7 @@ RFC8032 = [
 
 
 def test_ed25519_matches_the_rfc_8032_vectors_and_refuses_anything_changed():
-    from app import ed25519 as ed
+    from research_brain import ed25519 as ed
     for sk, pk, msg, sig in RFC8032:
         sk, pk, msg, sig = (bytes.fromhex(x) for x in (sk, pk, msg, sig))
         assert ed.public_key(sk) == pk and ed.sign(sk, msg) == sig
@@ -60,7 +60,7 @@ def test_ed25519_agrees_with_the_cryptography_package():
     from cryptography.exceptions import InvalidSignature
     from cryptography.hazmat.primitives import serialization
     from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey, Ed25519PublicKey
-    from app import ed25519 as ed
+    from research_brain import ed25519 as ed
     for i in range(12):
         seed = hashlib.sha256(b"seed %d" % i).digest()
         msg = hashlib.sha512(b"msg %d" % i).digest() * i
@@ -75,11 +75,11 @@ def test_ed25519_agrees_with_the_cryptography_package():
 def test_the_app_accepts_only_the_keys_it_ships_and_never_the_tests_key(monkeypatch):
     """The list is app/update_keys.py and nothing else: no setting or environment variable adds a key."""
     import importlib
-    from app import updates
-    update_keys = importlib.import_module("app.update_keys")
+    from research_brain import updates
+    update_keys = importlib.import_module("research_brain.update_keys")
     assert update_keys.KEYS and all(len(bytes.fromhex(k)) == 32 for k in update_keys.KEYS)
     assert signing.TEST_PUBLIC not in update_keys.KEYS
-    assert "KEYS +=" not in (ROOT / "app" / "update_keys.py").read_text(encoding="utf-8")  # (tests/fake_releases.py adds it to its builds)
+    assert "KEYS +=" not in (ROOT / "src" / "research_brain" / "update_keys.py").read_text(encoding="utf-8")  # (tests/fake_releases.py adds it to its builds)
     for name in ("RB_UPDATE_KEYS", "RB_UPDATE_KEY", "UPDATE_SIGNING_KEY", "RB_ALLOW_UNSIGNED_UPDATES"):
         monkeypatch.setenv(name, signing.TEST_PUBLIC)
     assert updates.accepted_keys() == tuple(bytes.fromhex(k) for k in update_keys.KEYS)
@@ -87,13 +87,13 @@ def test_the_app_accepts_only_the_keys_it_ships_and_never_the_tests_key(monkeypa
     private = Path.home() / ".config" / "research-brain-signing" / "update-signing-key.pem"
     if private.is_file():
         body = [ln for ln in private.read_text().splitlines() if ln and not ln.startswith("-----")][0]
-        for f in [ROOT / "app" / "update_keys.py", ROOT / "scripts" / "sign_release.py", *ROOT.glob(".github/workflows/*.yml"), ROOT / "SECURITY.md"]:
+        for f in [ROOT / "src" / "research_brain" / "update_keys.py", ROOT / "scripts" / "sign_release.py", *ROOT.glob(".github/workflows/*.yml"), ROOT / "SECURITY.md"]:
             assert body not in f.read_text(encoding="utf-8"), f
 
 
 def _arm(monkeypatch, tmp_path):
     """The updates module as loaded now, on a data folder of its own, accepting the tests' key."""
-    from app import updates
+    from research_brain import updates
     monkeypatch.setenv("RB_DATA_DIR", str(tmp_path / "data"))
     monkeypatch.setenv("RB_METADATA", "1")
     for k in ("RB_UPDATE_CHECK", "RB_UPDATE_SOURCE", "RB_ALLOW_UNSIGNED_UPDATES", "RB_OFFLINE"):
@@ -172,7 +172,7 @@ def test_anything_not_as_signed_is_refused_and_nothing_is_changed(upd, tmp_path,
         info = json.loads((lab / "latest.json").read_text())
         del info["sha256"][WHEEL]
         (lab / "latest.json").write_text(json.dumps(info))
-        from app import ed25519
+        from research_brain import ed25519
         raw = (lab / "latest.json").read_bytes()
         (lab / "latest.json.sig").write_text(f"{signing.TEST_PUBLIC} {ed25519.sign(signing.TEST_SEED, raw).hex()}\n")
     upd.set_source(str(lab))
@@ -196,7 +196,7 @@ def test_anything_not_as_signed_is_refused_and_nothing_is_changed(upd, tmp_path,
 def test_an_unsigned_folder_is_refused_unless_the_override_is_on(upd, tmp_path, monkeypatch, capsys):
     """Off by default; RB_ALLOW_UNSIGNED_UPDATES=1 or the setting (research-brain update --allow-unsigned on) allows it,
     and the message says how."""
-    from app.cli import main
+    from research_brain.cli import main
     lab = _release(tmp_path)
     upd.set_source(str(lab))
     assert not upd.allow_unsigned()
@@ -243,7 +243,7 @@ def test_the_app_says_why_and_installs_nothing(client, tmp_path, monkeypatch):  
     started = []
     monkeypatch.setattr(upd, "stage", lambda info: {"version": info["version"], "deps_hash": "aabbccddeeff"})
     monkeypatch.setattr(upd, "start_install", lambda info, **k: started.append(info) or {"from": upd.__version__, "to": info["version"]})
-    from app import updates_api
+    from research_brain import updates_api
     monkeypatch.setattr(updates_api.ctx, "stop", None)
     lab = _release(tmp_path)
     upd.set_source(str(lab))
@@ -266,7 +266,7 @@ def test_the_app_says_why_and_installs_nothing(client, tmp_path, monkeypatch):  
 
 def test_research_brain_update_checks_before_it_installs(upd, tmp_path, monkeypatch, capsys):
     """`research-brain update`: the same checks, then staging runs on the checked copies in the data folder."""
-    from app import cli, slots
+    from research_brain import cli, slots
     monkeypatch.setattr(upd, "how_installed", lambda: "slot")
     staged_wheels = []
     monkeypatch.setattr(upd, "stage", lambda info: staged_wheels.append(info["wheel"]) or {"version": info["version"], "deps_hash": "aabbccddeeff"})
@@ -289,7 +289,7 @@ def test_research_brain_update_checks_before_it_installs(upd, tmp_path, monkeypa
 def test_a_key_can_be_replaced(upd, tmp_path, monkeypatch):
     """While both keys are listed, a release signed with either is accepted; a release signed with both is accepted by an
     app that knows only the old one or only the new one; once the old key is off the list, its releases are refused."""
-    from app import ed25519
+    from research_brain import ed25519
     new_public = ed25519.public_key(bytes.fromhex(signing.OTHER_KEY)).hex()
     old, new, both = (_release(tmp_path, *k, name=n) for k, n in (((signing.TEST_KEY,), "old"), ((signing.OTHER_KEY,), "new"),
                                                                     ((signing.OTHER_KEY, signing.TEST_KEY), "both")))
@@ -413,7 +413,7 @@ def yaml_steps():
 def test_signing_gives_the_same_bytes_with_and_without_the_cryptography_package(tmp_path, monkeypatch):
     pytest.importorskip("cryptography")
     import sign_release
-    from app import ed25519
+    from research_brain import ed25519
     pub, sig = sign_release._sign(signing.TEST_SEED, b"latest.json")
     assert pub.hex() == signing.TEST_PUBLIC and sig == ed25519.sign(signing.TEST_SEED, b"latest.json")
     monkeypatch.setitem(sys.modules, "cryptography.hazmat.primitives.asymmetric.ed25519", None)  # as if it weren't installed

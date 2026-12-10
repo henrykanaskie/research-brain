@@ -11,7 +11,7 @@ from pathlib import Path
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-from app import cloudfetch as cf  # noqa: E402
+from research_brain import cloudfetch as cf  # noqa: E402
 
 T = "https://contoso-my.sharepoint.com"
 PATH = "/personal/ann_contoso_edu/Documents/Papers/Bohm criterion.pdf"

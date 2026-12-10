@@ -68,7 +68,7 @@ def test_a_plain_question_gets_no_drawing_rules_and_a_short_library_list(server)
         p = fb.prompts[-1]
         assert "THE STUDENT'S LIBRARY (40 papers" in p and "more; ask for one by title" not in p
     finally:
-        from app import agents
+        from research_brain import agents
         agents.unregister(fb.id)
 
 
@@ -99,7 +99,7 @@ def test_a_question_about_one_paper_gets_it_whole_and_private_ones_never(server)
         for e in c.get("/api/privacy/log").json()["entries"]:
             assert secret["id"] not in e["items"] and not e["private_items"]
     finally:
-        from app import agents
+        from research_brain import agents
         agents.unregister(fb.id)
 
 
@@ -116,12 +116,12 @@ def test_a_region_chat_sends_the_overview_only_for_a_question_about_the_group(se
         c.post("/api/chat/stream", json={"question": "Compare the papers in this region", "history": [], "topics": [slug]})
         assert "PAPERS IN SCOPE (" in fb.prompts[-1]
     finally:
-        from app import agents
+        from research_brain import agents
         agents.unregister(fb.id)
 
 
 def test_wants_formats():
-    from app import intent
+    from research_brain import intent
     assert not intent.wants_formats("what is the difference between forbidden and optically forbidden")
     assert not intent.wants_formats("why are they so accurate?")
     assert intent.wants_formats("draw the CRM pipeline")
@@ -142,7 +142,7 @@ def fake_cli(tmp_path, monkeypatch):
     monkeypatch.setenv("RB_CLAUDE_BIN", str(exe))
     monkeypatch.delenv("RB_FAKE_CLAUDE", raising=False)
     monkeypatch.setenv("FAKE_OUT", str(out))
-    from app import claude_cli
+    from research_brain import claude_cli
     monkeypatch.setattr(claude_cli, "_stream_strict_ok", None)
     return lambda: json.loads(out.read_text(encoding="utf-8"))["argv"]
 
@@ -161,7 +161,7 @@ def _effort(argv):
 
 def test_chat_answers_run_at_the_chosen_depth(server, fake_cli, monkeypatch):  # noqa: F811
     srv, c = server
-    from app import agents, budget, claude_cli
+    from research_brain import agents, budget, claude_cli
     agents.set_active("claude")
     _general(c, "Why is the sky blue?")
     # Standard, the default: thinks a little before answering (app/budget.py DEPTHS)
@@ -210,5 +210,5 @@ def test_a_follow_up_on_an_answer_built_on_one_paper_gets_that_paper(server):  #
         c.post("/api/general/stream", json={"question": "What would be a good figure for this slide?", "history": private})
         assert "SECRET-MARKER" not in fb.prompts[-1] and "FULL TEXT of" not in fb.prompts[-1]
     finally:
-        from app import agents
+        from research_brain import agents
         agents.unregister(fb.id)

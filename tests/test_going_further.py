@@ -53,14 +53,14 @@ def test_the_ai_answers_at_once_or_asks_once_for_more_of_the_library_and_says_wh
         assert d.get("more") == {"deep": "cathode plume mode"}, d
         assert "[[" not in d["answer"]
     finally:
-        from app import agents
+        from research_brain import agents
         agents.unregister(fb.id)
 
 
 def test_published_papers_are_looked_up_only_with_online_lookups_and_cited_ones_become_cards(server, monkeypatch):  # noqa: F811
     srv, c = server
     _lib(c)
-    from app import metadata, scout, finder
+    from research_brain import metadata, scout, finder
     monkeypatch.setattr(metadata, "enabled", lambda: True)
     found = [{"title": "Plume mode onset in hollow cathodes", "abstract": "We map plume mode onset.", "year": 2022,
               "authors": ["C. Author"], "venue": "J. Prop.", "doi": "10.9/plume", "arxiv": "", "url": "https://doi.org/10.9/plume"}]
@@ -88,7 +88,7 @@ def test_published_papers_are_looked_up_only_with_online_lookups_and_cited_ones_
         assert asked and asked[-1][0] == "Has anyone mapped plume mode onset?"
         assert d["papers"]["items"][0]["title"] == "Plume mode onset in hollow cathodes"
     finally:
-        from app import agents
+        from research_brain import agents
         agents.unregister(fb.id)
 
 
@@ -106,13 +106,13 @@ def test_general_chat_may_ask_for_the_web_only_when_settings_allow_it(server):  
         assert "[[web:" not in fb.prompts[-1] and "more" not in d
     finally:
         c.put("/api/privacy/settings", json={"web_search": False})
-        from app import agents
+        from research_brain import agents
         agents.unregister(fb.id)
 
 
 def test_web_requests_pass_through_for_claude_and_the_instruction_lists_only_open_ways():
-    from app import libctx
-    from app import server as S
+    from research_brain import libctx
+    from research_brain import server as S
     assert S._more_wanted("x [[web: news]]", False, web_ok=True) == {"web": "news"}
     assert S._more_wanted("x [[web: news]]", False, web_ok=False) == {}
     assert S._more_wanted("x [[web: news]] [[deep research: y]]", True, web_ok=True) == {"deep": "y"}

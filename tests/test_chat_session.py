@@ -21,7 +21,7 @@ def live(tmp_path, monkeypatch):
     srv = load_server(monkeypatch, tmp_path, fake_claude=True, RB_DATA_DIR=tmp_path / "data", RB_MEMORY_WATCH="0",
                       RB_WATCH="0", RB_AUTO_EXPORT="0", RB_AGENT="claude", RB_FAKE_STREAM_DELAY="0", RB_LIVE_CHAT=None)
     from fastapi.testclient import TestClient
-    from app import chat_session
+    from research_brain import chat_session
     chat_session.close_all()
     chat_session.FakeSession.log.clear()
     with TestClient(srv.app) as c:
@@ -139,8 +139,8 @@ def test_a_session_that_fails_falls_back_to_the_usual_call(live, monkeypatch):
 
 def test_live_turns_are_privacy_checked_logged_and_counted(live):
     srv, c, cs = live
-    from app import privacy
-    from app.store import set_private
+    from research_brain import privacy
+    from research_brain.store import set_private
     _library(srv, c)
     secret = c.post("/api/notes", json={"type": "note", "title": "Iodine line ratio idea",
                                          "body": "My unpublished idea: iodine line ratios track the sheath potential "
@@ -168,7 +168,7 @@ def test_off_or_another_agent_uses_the_usual_call(live, monkeypatch):
 
 
 def test_plan_unit():
-    from app import chat_session as cs
+    from research_brain import chat_session as cs
     s = cs.FakeSession("k", "claude", "", "sys")
     ctx = ("WHAT YOU REMEMBER ABOUT THE USER (x):\nlikes plasma"
            "\n\n---\nRELEVANT PASSAGES (most relevant first):\n\n### [[a]] p. 1\nalpha\n\n### [[b]] p. 2\nbeta"
@@ -189,7 +189,7 @@ def test_plan_unit():
 
 # ---------------------------------------------------------------- any other agent: a stable prefix
 def _use(srv, monkeypatch, agent):
-    from app import agents
+    from research_brain import agents
     agents.register(agent)
     monkeypatch.setenv("RB_AGENT", agent.id)
     agents.forget_detection()
@@ -201,7 +201,7 @@ def test_another_agent_gets_a_stable_prefix_and_a_follow_up_adds_only_the_questi
     the turn before (the library material that went with turn 1 isn't retrieved again or reordered), and a
     conversational follow-up adds only its question. Sent, logged and counted once per turn."""
     srv, c, cs = live
-    from app import agents, privacy
+    from research_brain import agents, privacy
     agent = _use(srv, monkeypatch, FakeAgent(lambda p: "Answer %d." % p.count("=== STUDENT ==="), id="fakegeneric"))
     try:
         _library(srv, c)
@@ -236,7 +236,7 @@ def test_a_conversation_past_the_agents_context_asks_then_starts_fresh(live, mon
     question isn't sent silently: the server asks first (409 compact_required, app/compaction.py). Sent anyway,
     it starts a new conversation, the usual way: the summary and recent messages plus fresh library context."""
     srv, c, cs = live
-    from app import agents
+    from research_brain import agents
     agent = _use(srv, monkeypatch, FakeAgent("A long answer. " * 40, id="fakelocal", kind="local-server"))
     try:
         _library(srv, c)
@@ -260,7 +260,7 @@ def test_the_claude_session_gets_a_real_model_not_the_session_key(monkeypatch, t
     """The server keys a session by "model@url"; only the model goes to the CLI. Passing the whole key gave the
     CLI `--model "@"` with the default settings, the CLI refused it, and every turn fell back to resending
     everything (found clicking through with real Claude)."""
-    from app import chat_session as cs, claude_cli
+    from research_brain import chat_session as cs, claude_cli
     seen = []
 
     class P:

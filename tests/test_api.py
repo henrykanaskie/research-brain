@@ -192,7 +192,7 @@ def test_full_flow(client):
 
     # origin guard
     assert client.post("/api/notes", json={"title": "x"}, headers={"Origin": "https://evil.example"}).status_code == 403
-    from app.security import Policy
+    from research_brain.security import Policy
     ext_id = sorted(Policy().extension_ids)[0]  # the research_brain extension (pinned by its manifest key)
     assert client.post("/api/notes", json={"title": "ok"},
                        headers={"Origin": f"chrome-extension://{ext_id}"}).status_code == 201
@@ -212,7 +212,7 @@ def test_full_flow(client):
 
 def test_identifier_parsing():
     sys.path.insert(0, str(ROOT))
-    from app.scholar import find_ids_in_text, parse_identifier
+    from research_brain.scholar import find_ids_in_text, parse_identifier
     assert parse_identifier("https://arxiv.org/abs/2301.01234v3") == ("arxiv", "2301.01234")
     assert parse_identifier("https://arxiv.org/pdf/2301.01234v3.pdf") == ("arxiv", "2301.01234")
     assert parse_identifier("arXiv:hep-th/9901001") == ("arxiv", "hep-th/9901001")
@@ -225,7 +225,7 @@ def test_identifier_parsing():
 
 
 def test_store_roundtrip(tmp_path):
-    from app.store import Store
+    from research_brain.store import Store
     s = Store(tmp_path)
     n = s.create({"type": "paper", "title": "A --- tricky: title\n", "year": 2020,
                   "body": "line1\n---\nline after a hr", "summary": "has: colons and 'quotes'"})
@@ -241,7 +241,7 @@ def test_odd_field_types_from_files_or_requests_do_not_break_the_library(client)
     """A note file edited outside the app (e.g. Obsidian) with odd or broken YAML must not take
     down /api/graph, search, or note creation (regression: `tags: foo` / `authors: 5` raised TypeError),
     and a PUT with fields of the wrong type is coerced instead of refused."""
-    from app.server import store
+    from research_brain.server import store
     ok = client.post("/api/notes", json={"type": "note", "title": "Plasma notes", "body": "plasma"}).json()
     nd = store.notes_dir  # the Notes folder, where notes made outside the app go
     (nd / "broken-yaml.md").write_text("---\ntitle: [unclosed\ntags: {a: \n---\nbody text\n")

@@ -72,7 +72,7 @@ def client(server):
 def test_passages_carry_pages_into_chat(server, client, monkeypatch):
     """The chunker keeps each passage's page (summary has none, a fragment its own page) and caps chunk length;
     a chat question about a fact on page 9 of a long PDF gets that page as context and as the first passage."""
-    from app import chunks
+    from research_brain import chunks
     text = "\n\n".join(f"[[page {i}]]\nPage {i} first paragraph is here and long enough.\n\n"
                        f"Second paragraph of page {i}, also long enough to keep." for i in range(1, 4))
     out = chunks.chunk_note({"type": "paper", "title": "T", "summary": "Mine: a short summary of the paper."}, text)
@@ -120,7 +120,7 @@ def test_passage_cache_is_incremental(server, client, monkeypatch, tmp_path):
     b = client.post("/api/notes", json={"type": "note", "title": "B", "body": "Gradient descent with momentum."}).json()
     ci = server._chunk_index
     calls = []
-    from app import chunks
+    from research_brain import chunks
     orig = chunks.chunk_note
     monkeypatch.setattr(chunks, "chunk_note", lambda n, t="": calls.append(n["id"]) or orig(n, t))
     ci.search("plasma waves")
@@ -311,7 +311,7 @@ def test_embed_eval_tfidf(tmp_path, capsys):
     and suggests pairs to label."""
     sys.path.insert(0, str(ROOT / "eval"))
     import embed_eval
-    from app.store import Store
+    from research_brain.store import Store
     st = Store(tmp_path / "v")
     topics = {
         "plasma": "Hall thruster plasma breathing mode oscillation xenon ionization discharge",

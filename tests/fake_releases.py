@@ -23,11 +23,11 @@ def make(name, version=None, change=None):
     with tempfile.TemporaryDirectory() as t:
         src = Path(t) / "src"
         shutil.copytree(ROOT, src, ignore=shutil.ignore_patterns(".git", ".venv", "__pycache__", "dist", "node_modules", "tests"))
-        init = src / "app" / "__init__.py"
+        init = src / "src" / "research_brain" / "__init__.py"
         s = init.read_text(encoding="utf-8")
         version = version or re.search(r'__version__ = "([^"]+)"', s).group(1)
         init.write_text(re.sub(r'__version__ = "[^"]+"', f'__version__ = "{version}"', s), encoding="utf-8")
-        keys = src / "app" / "update_keys.py"
+        keys = src / "src" / "research_brain" / "update_keys.py"
         keys.write_text(keys.read_text(encoding="utf-8") + f'\nKEYS += ("{signing.TEST_PUBLIC}",)  # tests/fake_releases.py\n', encoding="utf-8")
         if change:
             change(src)
@@ -50,7 +50,7 @@ def cant(src):
 
 
 def dies(src):
-    p = src / "app" / "server.py"
+    p = src / "src" / "research_brain" / "server.py"
     p.write_text("raise RuntimeError('this made-up release does not start')\n" + p.read_text(encoding="utf-8"), encoding="utf-8")
 
 

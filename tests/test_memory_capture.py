@@ -19,7 +19,7 @@ from test_agents import FakeBackend, data_dir, server  # noqa: F401  (fixtures)
     "User wants answers with Python examples.",
 ])
 def test_facts_about_the_user_are_kept(text):
-    from app import memory
+    from research_brain import memory
     assert memory.about_fact_ok(text) == ""
 
 
@@ -34,12 +34,12 @@ def test_facts_about_the_user_are_kept(text):
     "ok",
 ])
 def test_facts_about_the_material_are_not(text):
-    from app import memory
+    from research_brain import memory
     assert memory.about_fact_ok(text) != ""
 
 
 def test_near_duplicates_and_a_full_memory_are_refused_for_the_ai_but_not_for_you(data_dir, tmp_path):
-    from app import memory as M
+    from research_brain import memory as M
     mem = M.Memory(tmp_path / "mem")
     mem.ensure_layout()
     mem.add_about("The user is a PhD student working on Hall thrusters.", auto=True)
@@ -57,7 +57,7 @@ def test_near_duplicates_and_a_full_memory_are_refused_for_the_ai_but_not_for_yo
 
 def test_one_line_per_conversation_and_never_about_papers(server):
     srv, c = server
-    from app import agents
+    from research_brain import agents
     fb = FakeBackend("fake-big", script=[
         "Answer one.\n<remember>The breathing mode oscillates at 20 kHz.</remember>",
         "Answer two.\n<remember>The user is a PhD student working on Hall thruster oscillations.</remember>",
@@ -89,7 +89,7 @@ def test_one_line_per_conversation_and_never_about_papers(server):
 
 def test_models_on_this_computer_add_nothing_unless_allowed(server):
     srv, c = server
-    from app import agents
+    from research_brain import agents
     fb = FakeBackend("fake-local", script=["A.\n<remember>The user studies iodine Hall thrusters.</remember>"] * 3)
     fb.kind = "local-server"
     agents.register(fb)

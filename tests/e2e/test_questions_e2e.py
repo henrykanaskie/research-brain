@@ -23,7 +23,7 @@ import pytest
 
 from rb_testserver import run_server
 
-from app import fsio
+from research_brain import fsio
 
 ROOT = Path(__file__).resolve().parents[2]
 FIXTURE = json.loads((ROOT / "tests" / "fixtures" / "questions" / "plasma_corpus.json").read_text(encoding="utf-8"))

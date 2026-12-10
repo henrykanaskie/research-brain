@@ -16,7 +16,7 @@ FIXED = '{"data": {"values": [{"a": 1}]}, "mark": "bar", "encoding": {"x": {"fie
 def test_formats_prompt_names_chart_and_diagram():
     """Every agent is told about charts and diagrams; capable models get the full brief (the simple spec the app
     designs from, and full Vega-Lite when the kinds don't fit), small local models a short version."""
-    from app import formats
+    from research_brain import formats
     rich, lite = formats.prompt("rich"), formats.prompt("lite")
     for text in (rich, lite):
         assert "```chart" in text and "```diagram" in text and '"kind"' in text
@@ -33,7 +33,7 @@ def test_formats_prompt_names_chart_and_diagram():
 
 def test_repair_uses_the_connected_agent_whatever_it_is(server):
     srv, c = server
-    from app import agents
+    from research_brain import agents
     fb = FakeBackend("fake-local", script=[f"Here is the fix:\n```chart\n{FIXED}\n```\nIt was the mark."])
     agents.register(fb)
     try:
@@ -72,7 +72,7 @@ def test_save_file_is_an_attachment_fetched_once(server):
 
 @pytest.mark.parametrize("name", ["", "...", "a" * 300])
 def test_save_file_names_are_made_safe(name):
-    from app.savefile_api import _safe_name
+    from research_brain.savefile_api import _safe_name
     n = _safe_name(name)
     assert n and len(n) <= 120 and not n.startswith(".")
 
@@ -89,5 +89,5 @@ def test_the_page_can_tell_whether_a_save_really_started(server):
 
 def test_the_windows_window_allows_its_own_saves_in_a_row():
     from pathlib import Path
-    src = (Path(__file__).resolve().parent.parent / "app" / "winwindow.py").read_text(encoding="utf-8")
+    src = (Path(__file__).resolve().parent.parent / "src" / "research_brain" / "winwindow.py").read_text(encoding="utf-8")
     assert "MultipleAutomaticDownloads" in src

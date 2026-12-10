@@ -29,8 +29,8 @@ jobs:
           python-version: "3.12"
           cache: pip
           cache-dependency-path: |
-            requirements.txt
-            requirements-dev.txt
+            pyproject.toml
+            constraints.txt
       - name: Install dependencies
         run: |
           python -m pip install --upgrade pip
@@ -51,8 +51,8 @@ jobs:
           python-version: "3.12"
           cache: pip
           cache-dependency-path: |
-            requirements.txt
-            requirements-dev.txt
+            pyproject.toml
+            constraints.txt
       - name: Install dependencies
         run: |
           python -m pip install --upgrade pip
@@ -75,8 +75,8 @@ jobs:
           python-version: "3.12"
           cache: pip
           cache-dependency-path: |
-            requirements.txt
-            requirements-dev.txt
+            pyproject.toml
+            constraints.txt
       - name: Install dependencies and Chromium
         run: |
           python -m pip install --upgrade pip
@@ -108,7 +108,7 @@ jobs:
         run: |
           python -m pip install --upgrade build
           python -m build --wheel
-          V=$(python -c "import re;print(re.search(r'__version__ = \"([^\"]+)\"', open('app/__init__.py').read()).group(1))")
+          V=$(python -c "import re;print(re.search(r'__version__ = \"([^\"]+)\"', open('src/research_brain/__init__.py').read()).group(1))")
           W=$(basename dist/*.whl)
           mkdir -p "/tmp/rb release"
           cp dist/*.whl install.sh constraints.txt "/tmp/rb release/"
@@ -133,8 +133,8 @@ jobs:
           python-version: "3.12"
           cache: pip
           cache-dependency-path: |
-            requirements.txt
-            requirements-dev.txt
+            pyproject.toml
+            constraints.txt
       - name: Install dependencies
         run: |
           python -m pip install --upgrade pip
@@ -172,8 +172,8 @@ jobs:
           python-version: ${{ matrix.python }}
           cache: pip
           cache-dependency-path: |
-            requirements.txt
-            requirements-dev.txt
+            pyproject.toml
+            constraints.txt
       - name: Install dependencies
         run: |
           python -m pip install --upgrade pip
@@ -198,7 +198,7 @@ jobs:
         run: |
           python -m pip install --upgrade build
           python -m build --wheel
-          V=$(python -c "import re;print(re.search(r'__version__ = \"([^\"]+)\"', open('app/__init__.py').read()).group(1))")
+          V=$(python -c "import re;print(re.search(r'__version__ = \"([^\"]+)\"', open('src/research_brain/__init__.py').read()).group(1))")
           W=$(basename dist/*.whl)
           mkdir -p "/c/rb test/research-brain-$V"
           cp dist/*.whl install.ps1 constraints.txt Install-research-brain.cmd "/c/rb test/research-brain-$V/"

@@ -17,7 +17,7 @@ import pytest
 pytest.importorskip("reportlab")
 from pypdf import PdfReader  # noqa: E402
 
-from app import figpdf  # noqa: E402
+from research_brain import figpdf  # noqa: E402
 
 SVG = """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 300" width="89mm" height="66.75mm">
   <rect x="0" y="0" width="400" height="300" fill="#ffffff"/>

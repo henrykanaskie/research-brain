@@ -18,7 +18,7 @@ from rb_app import load_server
 @pytest.fixture()
 def voice(tmp_path, monkeypatch):
     monkeypatch.setenv("RB_VOICE_DIR", str(tmp_path / "voice"))
-    from app import voice as v
+    from research_brain import voice as v
     v._state.update(state="", progress=0.0, error="", step="")
     v._dstate.update(state="", progress=0.0, error="", step="")
     return v
@@ -118,7 +118,7 @@ def test_the_endpoint_prompts_with_the_library_and_the_box(tmp_path, monkeypatch
     from fastapi.testclient import TestClient
     c = TestClient(server.app)
     assert c.post("/api/notes", json={"type": "paper", "title": "Breathing mode in Hall thrusters"}).status_code in (200, 201)
-    from app import voice as v
+    from research_brain import voice as v
     got = {}
     monkeypatch.setattr(v, "hear", lambda wav, purpose="voice", prompt="": got.update(purpose=purpose, prompt=prompt, n=len(wav)) or "the Bohm criterion")
     r = c.post("/api/voice/stt?purpose=dictate&before=" + "we%20derived", content=_wav(), headers={"Content-Type": "audio/wav"})
@@ -138,7 +138,7 @@ def test_the_worker_starts_without_the_voice_installed(tmp_path):
     """A dictation-only setup has no kokoro_onnx: the worker must still start and answer."""
     import subprocess
     from pathlib import Path
-    script = Path(__file__).resolve().parents[1] / "app" / "voice_worker.py"
+    script = Path(__file__).resolve().parents[1] / "src" / "research_brain" / "voice_worker.py"
     try:
         import soundfile  # noqa: F401
     except ImportError:
@@ -156,7 +156,7 @@ def test_what_the_voice_packages_need_is_pinned_in_time(monkeypatch, tmp_path):
     and with a pip that can; an older pip installs as before."""
     import re
     import types
-    from app import voice
+    from research_brain import voice
     assert all(re.fullmatch(r"[a-z-]+==[\d.]+", p) for p in voice.PACKAGES + voice.HEAR_PACKAGES)
     assert re.fullmatch(r"20\d\d-\d\d-\d\dT00:00:00Z", voice.NOT_NEWER)
     monkeypatch.setattr(voice, "_python", lambda: tmp_path / "env" / "python")

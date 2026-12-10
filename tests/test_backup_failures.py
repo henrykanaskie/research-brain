@@ -25,7 +25,7 @@ from pathlib import Path
 
 import pytest
 
-from app import snapshots as S
+from research_brain import snapshots as S
 
 ROOT = Path(__file__).resolve().parents[1]
 PDF = b"%PDF-1.4\n" + bytes(range(256)) * 9000  # about 2.3 MB
@@ -143,7 +143,7 @@ def test_a_file_that_cannot_be_read_is_counted_and_keeps_its_last_copy(lib, tmp_
 KILLED = """
 import os, sys
 from pathlib import Path
-from app import snapshots as S
+from research_brain import snapshots as S
 lib = S.library_of(Path(sys.argv[1]))
 real = S._finish
 def finish(store, work, *a, **k):

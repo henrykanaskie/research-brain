@@ -132,7 +132,7 @@ def test_paste_google_docs_and_an_image(ctx, server):
 
 
 def _png() -> bytes:
-    from app.noteimport import _png as enc
+    from research_brain.noteimport import _png as enc
     import numpy as np
     a = np.zeros((20, 30, 3), dtype=np.uint8)
     a[:, :, 0] = 200

@@ -3,7 +3,7 @@ title (math and punctuation set aside), authors in any order and year; adding it
 have; the paper's panel offers Merge, which keeps this one's PDF and puts the other aside; or Not the same."""
 from pathlib import Path
 
-from app import duplicates
+from research_brain import duplicates
 from test_api import client, make_pdf  # noqa: F401  (fixture)
 
 PRE = r"Cross-field chaotic transport of electrons by $\vec E \times \vec B$ electron drift instability in Hall thrusters"
@@ -44,7 +44,7 @@ def _ids(store, nid, **ids):
 
 
 def test_adding_it_again_finds_it_and_merge_keeps_one_paper(client, tmp_path):
-    from app import server
+    from research_brain import server
     store = server.store
     pre = client.post("/api/import/pdf", files={"file": ("pre.pdf", make_pdf(PRE, "Electron drift instability."), "application/pdf")}).json()
     pre = pre["id"]
@@ -80,6 +80,6 @@ def test_adding_it_again_finds_it_and_merge_keeps_one_paper(client, tmp_path):
     assert client.get(f"/api/notes/{pub}").json()["doi"] == "10.1063/1.5134148"
 
     # adding the preprint again by its details gives the paper you have, not a second one
-    from app import server as srv
+    from research_brain import server as srv
     n = srv._import_meta({"title": PRE, "authors": AUTHORS, "year": 2019, "arxiv": "1907.08407x"})
     assert n["id"] == pub and n["duplicate"] is True

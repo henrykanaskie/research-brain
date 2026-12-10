@@ -27,8 +27,8 @@ SHOTS = os.environ.get("RB_E2E_SHOTS")
 MOCK = '''
 import sys
 sys.path.insert(0, {root!r})
-from app.server import app, store  # noqa: E402,F401
-from app import metadata  # noqa: E402
+from research_brain.server import app, store  # noqa: E402,F401
+from research_brain import metadata  # noqa: E402
 
 KNOWN = {{"10.1000/kinetic": "Kinetic simulations of Hall thrusters", "10.1000/typed": "Typed by hand with a DOI"}}
 

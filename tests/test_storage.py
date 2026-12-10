@@ -46,7 +46,7 @@ def make_pdf(title="Sheath physics", line="The Bohm criterion holds.", extra="")
     return buf.getvalue()
 
 
-def fresh(prefix="app"):
+def fresh(prefix="research_brain"):
     rb_app.purge_app(prefix)  # the server imported before is stopped first
 
 
@@ -68,7 +68,7 @@ def load_server(monkeypatch, vault=None):
     if vault is not None:
         monkeypatch.setenv("RB_VAULT", str(vault))
     fresh()
-    server = importlib.import_module("app.server")
+    server = importlib.import_module("research_brain.server")
     sch = server.scholar
 
     def lookup(q):
@@ -88,10 +88,10 @@ def test_data_folder_per_platform_and_library_resolution_order(dirs, monkeypatch
     """app/paths.py run as a script prints the default vault; the vault comes from (weakest first) the default
     profile, settings, RB_PROFILE, --profile, RB_VAULT, --vault, with bad profile names refused and per-profile
     paths honoured; without RB_DATA_DIR the data folder follows each platform's convention."""
-    out = subprocess.run([sys.executable, str(ROOT / "app" / "paths.py")], capture_output=True, text=True,
+    out = subprocess.run([sys.executable, str(ROOT / "src" / "research_brain" / "paths.py")], capture_output=True, text=True,
                          env=dict(os.environ))
     assert out.returncode == 0 and out.stdout.strip() == str(dirs / "data" / "profiles" / "default")
-    from app import paths
+    from research_brain import paths
     data = dirs / "data"
     r = paths.resolve()
     assert r.vault == data / "profiles" / "default" and r.profile == "default" and not r.pinned
@@ -129,7 +129,7 @@ def test_data_folder_per_platform_and_library_resolution_order(dirs, monkeypatch
 def test_legacy_vault_kept_then_moved_safely(dirs, monkeypatch):
     """A legacy ./vault is used (with a hint to move it) until moved; the move copies, renames the old folder
     instead of deleting it, logs, and refuses when there's nothing to move or the destination holds files."""
-    from app import paths
+    from research_brain import paths
     legacy = dirs / "legacy-vault"
     (legacy / "notes").mkdir(parents=True)
     (legacy / "notes" / "a.md").write_text("---\ntitle: A\n---\n")
@@ -163,7 +163,7 @@ def test_legacy_vault_kept_then_moved_safely(dirs, monkeypatch):
 def test_schema_migrations_new_old_and_newer_vaults(tmp_path, monkeypatch):
     """Every schema step is registered; a new vault gets the current schema without a backup; an old one is backed
     up (notes only) then migrated once; a vault from a newer research_brain refuses to start."""
-    from app import migrate
+    from research_brain import migrate
     assert sorted(migrate.MIGRATIONS) == list(range(1, migrate.SCHEMA_VERSION + 1))
     v = tmp_path / "new"
     res = migrate.run(v, log=lambda m: None)
@@ -198,13 +198,13 @@ def test_schema_migrations_new_old_and_newer_vaults(tmp_path, monkeypatch):
     monkeypatch.setenv("RB_VAULT", str(v))
     fresh()
     with pytest.raises(Exception, match="newer research_brain"):
-        importlib.import_module("app.server")
+        importlib.import_module("research_brain.server")
     fresh()
 
 
 # ================================================================ profiles + API
 def test_profiles_api_and_switch(dirs, monkeypatch):
-    from app import migrate
+    from research_brain import migrate
     c, server = load_server(monkeypatch)
     lib = c.get("/api/library").json()
     assert lib["profile"] == "default" and not lib["pinned"] and lib["schema"] == migrate.SCHEMA_VERSION
@@ -216,7 +216,7 @@ def test_profiles_api_and_switch(dirs, monkeypatch):
     assert c.post("/api/profiles/switch", json={"name": "nope"}).status_code == 404
     r = c.post("/api/profiles/switch", json={"name": "thesis"}).json()
     assert r["restart_required"] and not r["restarting"]  # plain uvicorn: applies on next start
-    from app import paths
+    from research_brain import paths
     assert paths.load_settings()["active_profile"] == "thesis"
     # under `research-brain serve` the server asks for a restart instead
     restart = dirs / "restart.json"
@@ -305,8 +305,8 @@ def test_acquisition_sources_fallbacks_and_ssrf_guard(dirs, monkeypatch):
     then Unpaywall's (only with an email); with nothing found the paper stays metadata-only with a hint; an
     existing PDF is never replaced and the same bytes aren't stored twice."""
     fresh()
-    from app import acquire, urlfetch
-    from app.store import Store
+    from research_brain import acquire, urlfetch
+    from research_brain.store import Store
     # the SSRF guard, with the real download path
     guarded = Store(dirs / "guarded")
     with monkeypatch.context() as mp:
@@ -411,7 +411,7 @@ def _vault(v: Path):
 def test_zip_round_trip_with_and_without_pdfs_and_photo_attachments(tmp_path):
     """Export keeps the library (not caches, exports or backups), optionally without PDFs; import restores it into
     an empty folder only; photos in attachments/ survive the round trip."""
-    from app import vaultzip
+    from research_brain import vaultzip
     v = tmp_path / "v"
     _vault(v)
     m = vaultzip.export_zip(v, tmp_path / "lib.zip")
@@ -452,7 +452,7 @@ def _zip(path, entries, symlink=None):
 def test_zip_import_refuses_slip_symlinks_and_bombs_and_unwraps_a_folder(tmp_path):
     """Import refuses entries that escape the target (zip slip), symbolic links, archives with no library in
     them and zip bombs; a library wrapped in one folder is unwrapped, skipping caches and code."""
-    from app import vaultzip
+    from research_brain import vaultzip
     for i, bad in enumerate(["../evil.md", "notes/../../evil.md", "/abs/notes/a.md", "C:/x/notes/a.md",
                              "notes\\..\\..\\evil.md"]):
         z = _zip(tmp_path / f"bad{i}.zip", [("notes/a.md", "x"), (bad, "pwned")])
@@ -495,12 +495,12 @@ def test_zip_api_export_and_import_into_new_profile(dirs, monkeypatch):
 
 # ================================================================ CLI
 def _cli(*args, env=None):
-    return subprocess.run([sys.executable, "-m", "app.cli", *args], capture_output=True, text=True, cwd=str(ROOT),
+    return subprocess.run([sys.executable, "-m", "research_brain.cli", *args], capture_output=True, text=True, cwd=str(ROOT),
                           env=dict(os.environ, **(env or {})), timeout=60)
 
 
 def test_cli_version_where_profiles_export_import(dirs):
-    from app import __version__
+    from research_brain import __version__
     r = _cli("--version")
     assert r.returncode == 0 and r.stdout.strip() == f"research_brain {__version__}"
     w = json.loads(_cli("where", "--profile", "thesis").stdout)
@@ -540,7 +540,7 @@ def test_serve_supervisor_restarts_into_the_selected_profile(dirs):
                HTTP_PROXY="http://127.0.0.1:9", HTTPS_PROXY="http://127.0.0.1:9", NO_PROXY="127.0.0.1,localhost")
     env.pop("RB_VAULT", None)
     log = open(dirs / "serve.log", "w")
-    proc = subprocess.Popen([sys.executable, "-m", "app.cli", "serve", "--port", str(port), "--no-open"],
+    proc = subprocess.Popen([sys.executable, "-m", "research_brain.cli", "serve", "--port", str(port), "--no-open"],
                             cwd=str(ROOT), env=env, stdout=log, stderr=subprocess.STDOUT)
     base = f"http://127.0.0.1:{port}"
     import rb_testserver
@@ -598,8 +598,8 @@ def test_pdf_hash_index_survives_imports_at_the_same_time(tmp_path, monkeypatch)
     and one of them failed with FileNotFoundError (an Internal Server Error for that PDF)."""
     import threading
     monkeypatch.setenv("RB_DATA_DIR", str(tmp_path / "data"))
-    from app.store import Store
-    from app import acquire
+    from research_brain.store import Store
+    from research_brain import acquire
     store = Store(tmp_path / "lib")
     Path(store.pdf_dir).mkdir(parents=True, exist_ok=True)
     errors = []

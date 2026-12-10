@@ -1,18 +1,3 @@
-fastapi>=0.110
-uvicorn[standard]>=0.29
-python-multipart>=0.0.9
-pyyaml>=6.0
-requests>=2.31
-numpy>=1.26
-pypdf>=4.0
-pypdfium2>=4.30
-watchdog>=4.0
-mcp>=2.3,<3   # Research mode's MCP server can also run on the SDK (RB_AGENT_MCP_SDK=1); 2.x API (mcp.server.mcpserver)
-citeproc-py>=0.12  # citation styles (CSL) for formatted citations and bibliographies (app/cite.py)
-defusedxml>=0.7    # safe parsing of user-added .csl style files (no DTDs, entities or network)
-cryptography>=42   # the optional passphrase on a library export (app/vaultcrypt.py: scrypt, AES-256-GCM); mcp already needs it
-pint>=0.24          # unit normalisation for measured quantities on idea cards (app/units.py)
-send2trash>=1.8
-python-pptx>=1.0    # slides from your PowerPoint template (app/slides.py); pure Python, needs no Office
-reportlab>=4.0      # figures as vector PDF with embedded fonts (app/figpdf.py); pure Python, needs only Pillow
-pywebview>=5.0; sys_platform == "darwin" or sys_platform == "win32"  # its own window (app/macwindow.py, app/winwindow.py)
+# Runtime dependencies live in pyproject.toml (single source of truth).
+# This file installs the package in editable mode for dev checkouts and CI.
+-e .

@@ -20,7 +20,7 @@ from pathlib import Path
 
 import pytest
 
-from app import snapshots as S
+from research_brain import snapshots as S
 
 PDF = b"%PDF-1.4\n" + bytes(range(256)) * 9000  # about 2.3 MB: over the size where an unchanged file is not read
 
@@ -309,7 +309,7 @@ def test_restore_into_a_new_folder_is_byte_for_byte_and_never_touches_the_live_l
     # the restored library points at its own folders, not the live ones
     assert json.loads((into / "library/state/library.json").read_text()) == {"documents": str(into / "documents")}
     assert json.loads((into / "documents/.research-brain.json").read_text())["library"] == str(into / "library")
-    from app import paths
+    from research_brain import paths
     assert paths.documents_dir(into / "library") == into / "documents"
     # the live library: not one byte, not one time changed
     assert _tree(tmp_path / "lib") == live
@@ -338,7 +338,7 @@ def test_restore_repoints_a_papers_folder_and_a_library_that_holds_its_documents
     assert rep["ok"] and (into / "papers" / "a.pdf").read_bytes() == b"%PDF a"
     assert json.loads((into / "library/state/library.json").read_text()) == {"documents": str(into / "library")}
     assert json.loads((into / "library/state/papers.json").read_text()) == {"folder": str(into / "papers"), "online_only": False}
-    from app import papers
+    from research_brain import papers
     assert papers.folder_for(into / "library") == into / "papers"
 
 

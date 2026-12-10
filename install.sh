@@ -23,7 +23,7 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")" 2>/dev/null && pwd || pwd)"
 SRC="${RB_SOURCE:-}"
 if [ -z "$SRC" ]; then
   if [ -f "$HERE/latest.json" ]; then SRC="$HERE"
-  elif [ -f "$HERE/pyproject.toml" ] && [ -d "$HERE/app" ]; then SRC="$HERE"
+  elif [ -f "$HERE/pyproject.toml" ] && [ -d "$HERE/src/research_brain" ]; then SRC="$HERE"
   else echo "Set RB_SOURCE to a research_brain wheel or release folder." >&2; exit 2; fi
 fi
 

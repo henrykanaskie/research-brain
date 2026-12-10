@@ -132,7 +132,7 @@ def test_window_hands_the_pdf_to_the_server(server, monkeypatch):
     import rb_testserver
     # the window runs beside its server and shares its data folder, where the access token is (app/localauth.py)
     monkeypatch.setenv("RB_DATA_DIR", rb_testserver.LIVE[int(server["base"].rsplit(":", 1)[1])].data_dir)
-    from app import cloudfetch
+    from research_brain import cloudfetch
     note = cloudfetch.import_pdf(server["base"], "Ion acoustic waves.pdf", _pdf("Ion acoustic waves from OneDrive"))
     assert note["has_pdf"] and "Ion acoustic" in note["title"]
     with pytest.raises(cloudfetch.CloudError, match="isn't a PDF"):

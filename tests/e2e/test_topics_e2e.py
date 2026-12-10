@@ -27,7 +27,7 @@ except ImportError:  # pragma: no cover
 MOCK = '''
 import sys
 sys.path.insert(0, {root!r})
-from app import server as srv
+from research_brain import server as srv
 
 def rec(s2, title, abstract):
     return {{"s2_id": s2, "title": title, "year": 2022, "authors": ["J. Boeuf"], "abstract": abstract,

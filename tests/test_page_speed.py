@@ -74,7 +74,7 @@ def cli(tmp_path, monkeypatch):
                       RB_DATA_DIR=tmp_path / "data", RB_MEMORY_WATCH="0", RB_WATCH="0", RB_AUTO_EXPORT="0",
                       RB_AGENT="claude", RB_LIVE_CHAT=None, RB_CLAUDE_MODEL=None)
     from fastapi.testclient import TestClient
-    from app import chat_session
+    from research_brain import chat_session
     chat_session.close_all()
     with TestClient(srv.app) as c:
         r = c.post("/api/notes", json={"type": "paper", "title": "Heat in a duct", "summary": "Crank-Nicolson and SOR."})
@@ -99,7 +99,7 @@ def _locked_down(argv):
 
 
 def test_a_page_is_asked_for_at_low_effort_with_the_same_lockdown(cli):
-    from app import claude_cli
+    from research_brain import claude_cli
     srv, c, calls = cli
     # the lists here are the ones the code passes: a change to either shows up in this test
     assert claude_cli.DYNAMIC_DENY == DENIED[1:] and claude_cli.NO_DYNAMIC == ["--no-chrome"]
@@ -130,7 +130,7 @@ def test_a_page_is_asked_for_at_low_effort_with_the_same_lockdown(cli):
 
 def test_a_page_keeps_the_model_the_user_chose(cli, monkeypatch):
     srv, c, calls = cli
-    from app import agents
+    from research_brain import agents
     monkeypatch.setattr(agents, "model_for", lambda bid: "opus")
     r = c.post("/api/general/stream", json={"question": "Make an interactive page about the heat equation", "history": []})
     assert r.status_code == 200, r.text
@@ -142,7 +142,7 @@ def test_a_page_keeps_the_model_the_user_chose(cli, monkeypatch):
 
 def test_only_a_page_at_standard_depth_gets_its_own_effort(tmp_path, monkeypatch):
     load_server(monkeypatch, tmp_path, RB_DATA_DIR=tmp_path / "data")
-    from app import budget, claude_cli, makefast
+    from research_brain import budget, claude_cli, makefast
     assert budget.make_effort("page") == "low"
     for kind in ("chart", "diagram", "python", "", None, "nonsense"):
         assert budget.make_effort(kind) is None
@@ -169,7 +169,7 @@ def test_only_a_page_at_standard_depth_gets_its_own_effort(tmp_path, monkeypatch
 
 
 def test_the_sealed_frame_still_allows_no_network():
-    from app import pages_api
+    from research_brain import pages_api
     csp = dict(p.strip().split(" ", 1) for p in pages_api.PAGE_CSP.split(";"))
     assert csp["default-src"] == "'none'" and csp["connect-src"] == "'none'"
     assert csp["img-src"] == "data: blob:" and csp["font-src"] == "data:" and csp["media-src"] == "data: blob:"

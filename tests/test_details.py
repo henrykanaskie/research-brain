@@ -4,7 +4,7 @@ page is used, a good title is never touched, and a private paper is never sent."
 import base64
 import json
 
-from app import details
+from research_brain import details
 from test_api import client, make_pdf  # noqa: F401  (fixture)
 
 
@@ -47,7 +47,7 @@ def _ask_for(answer: dict) -> str:
 
 
 def test_check_fixes_a_paper_from_its_first_page(client):
-    from app import server
+    from research_brain import server
     store = server.store
     title = "Electron impact excitation of krypton metastable levels"
     answer = {"title": title, "authors": ["Oleg Zatsarinny", "Klaus Bartschat"], "year": 2010, "doi": None}
@@ -129,7 +129,7 @@ def _pdf_with_info(title_on_page: str, body: str, author: str, meta_title: str =
 def test_the_pdfs_own_authors_fill_in_without_an_ai_and_the_library_is_checked_once(client, monkeypatch):
     """A paper with no authors gets the authors its PDF declares, when they're printed on its first pages, with no AI.
     Papers already in the library are checked too, once each: what was checked is remembered by title and authors."""
-    from app import server
+    from research_brain import server
     store, dm = server.store, server.details_mod
     title = "Electron impact excitation of krypton metastable levels"
     body = "Oleg Zatsarinny and Klaus Bartschat\nDepartment of Physics, Drake University\n2010 some text about krypton"
@@ -174,7 +174,7 @@ def test_the_pdfs_own_authors_fill_in_without_an_ai_and_the_library_is_checked_o
 
 
 def test_a_title_cut_short_is_completed_and_a_misprinted_doi_is_looked_up_as_it_should_read(client, monkeypatch):
-    from app import server
+    from research_brain import server
     store, dm = server.store, server.details_mod
     full = "Fast Optical Emission Spectroscopy for Studying Plasma Behavior in Hall Thrusters"
     answer = {"title": full, "authors": ["Jane Doe"]}

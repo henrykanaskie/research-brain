@@ -32,7 +32,7 @@ def _states(m):
 
 
 def test_a_capable_model_gets_the_menu_as_it_is_with_nothing_added():
-    from app import capability as c
+    from research_brain import capability as c
     m = c.make_menu(OPUS, "rich", "rich", "check")
     assert set(m["choices"]) == {"", "chart", "diagram", "page", "slides", "python"}
     assert set(_states(m).values()) == {"ok"} and m["lines"] == []
@@ -40,7 +40,7 @@ def test_a_capable_model_gets_the_menu_as_it_is_with_nothing_added():
 
 
 def test_a_capable_local_model_has_its_pages_built_by_the_app_and_nothing_else_marked():
-    from app import capability as c
+    from research_brain import capability as c
     m = c.make_menu(QWEN_14B, "rich", "lite", "check", local=True)
     assert [k for k, s in _states(m).items() if s != "ok"] == ["page"]
     page = m["choices"]["page"]
@@ -49,7 +49,7 @@ def test_a_capable_local_model_has_its_pages_built_by_the_app_and_nothing_else_m
 
 
 def test_a_weak_model_keeps_every_choice_and_says_which_are_simpler():
-    from app import capability as c
+    from research_brain import capability as c
     m = c.make_menu(LLAMA_8B, "lite", "lite", "check", local=True)
     assert _states(m) == {"": "ok", "chart": "simpler", "diagram": "simpler", "page": "simpler", "slides": "simpler", "python": "ok"}
     assert "Fewer kinds of chart" in m["choices"]["chart"]["note"]
@@ -60,7 +60,7 @@ def test_a_weak_model_keeps_every_choice_and_says_which_are_simpler():
 
 
 def test_a_hosted_model_that_did_not_write_a_page():
-    from app import capability as c
+    from research_brain import capability as c
     m = c.make_menu({**ALL, "page": False}, "rich", "lite", "check")
     assert [k for k, s in _states(m).items() if s != "ok"] == ["page"] and m["lines"] == []
     m = c.make_menu({**ALL, "context": False}, "lite", "lite", "check")   # lost a long request: the short brief
@@ -69,14 +69,14 @@ def test_a_hosted_model_that_did_not_write_a_page():
 
 @pytest.mark.parametrize("tier", ["rich", "lite"])
 def test_an_unchecked_model_gets_the_menu_as_it_is_and_one_quiet_line(tier):
-    from app import capability as c
+    from research_brain import capability as c
     m = c.make_menu({k: None for k in c.PARTS}, tier, tier, "known", local=tier == "lite")
     assert set(_states(m).values()) == {"ok"}
     assert [l["key"] for l in m["lines"]] == ["unchecked"]
 
 
 def test_the_notes_are_plain_words():
-    from app import capability as c
+    from research_brain import capability as c
     for args in ((LLAMA_8B, "lite", "lite", "check", True), (QWEN_14B, "rich", "lite", "check", True),
                  ({}, "rich", "rich", "known", False)):
         m = c.make_menu(*args)
@@ -90,7 +90,7 @@ def srv(tmp_path, monkeypatch):
     monkeypatch.setenv("RB_DATA_DIR", str(tmp_path / "data"))
     monkeypatch.delenv("RB_AGENT", raising=False)
     server = load_server(monkeypatch, tmp_path, fake_claude=False, RB_MEMORY_WATCH="0", RB_WATCH="0")
-    from app import agents
+    from research_brain import agents
     agents.forget_detection()
     return server
 
@@ -100,8 +100,8 @@ def test_the_menu_reads_the_saved_record_of_the_chosen_ai_and_model_and_sends_no
     a check, never a request to any AI."""
     from fastapi.testclient import TestClient
 
-    from app import agents, capability as c, paths
-    from app.agents.base import Backend
+    from research_brain import agents, capability as c, paths
+    from research_brain.agents.base import Backend
 
     def no(*a, **k):
         raise AssertionError("the Make menu sent something to an AI")

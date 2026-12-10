@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import pytest
 
-from app.savefile_api import _safe_name, tidy_name
+from research_brain.savefile_api import _safe_name, tidy_name
 from test_agents import data_dir  # noqa: F401  (a private app data folder per test)
 
 
@@ -25,7 +25,7 @@ def test_titles_become_tidy_file_names(title, want):
 
 def test_the_save_endpoint_and_slides_use_it(data_dir):
     assert _safe_name("Results: run 2.png") == "Results run 2.png"
-    from app import slides as S
+    from research_brain import slides as S
     _, name = S.export({"title": "Communication through plasma sheaths: making the blackout shorter",
                         "slides": [{"layout": "title", "title": "Communication through plasma sheaths"}]}, "", {})
     assert name == "Communication through plasma sheaths making the blackout shorter.pptx"

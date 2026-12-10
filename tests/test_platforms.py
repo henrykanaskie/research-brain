@@ -39,7 +39,7 @@ endLocal & goto #_undefined_# 2>NUL || title %COMSPEC% & "%_prog%"  "%dp0%\node_
 
 @pytest.fixture()
 def win(monkeypatch):
-    from app import procs
+    from research_brain import procs
     monkeypatch.setattr(procs, "WINDOWS", True)
     return procs
 
@@ -74,7 +74,7 @@ def test_commands_resolve_safely_on_windows(tmp_path, win, monkeypatch):
 def test_windows_names_and_install_folders(win, monkeypatch, tmp_path):
     """Windows executable names come .exe first, the install folders include npm's and the native .local/bin,
     and an agent installed as an npm .cmd shim is found by its Windows name."""
-    from app.agents import base
+    from research_brain.agents import base
     monkeypatch.setenv("APPDATA", str(tmp_path / "Roaming"))
     monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "Local"))
     assert win.exe_names("claude")[:2] == ["claude.exe", "claude.cmd"]
@@ -91,7 +91,7 @@ def test_windows_names_and_install_folders(win, monkeypatch, tmp_path):
 
 def test_note_files_are_windows_safe(tmp_path):
     """Reserved Windows names (CON, NUL, COM1) get a suffix in their slug, and note files use LF line endings."""
-    from app.store import Store, slugify
+    from research_brain.store import Store, slugify
     assert slugify("CON") == "con-note" and slugify("nul") == "nul-note" and slugify("COM1") == "com1-note"
     assert slugify("Console output") == "console-output"
     s = Store(tmp_path / "vault")
@@ -105,8 +105,8 @@ def test_reading_a_note_windows_has_locked_for_a_moment_waits_instead_of_failing
     violation for a few milliseconds. The store retries rather than failing the request (CI saw a 500 while a
     paper's citations were saved in the background), and settings files aren't read as empty, then saved over."""
     from pathlib import Path
-    from app import fsio
-    from app.store import Store
+    from research_brain import fsio
+    from research_brain.store import Store
     s = Store(tmp_path / "vault")
     n = s.create({"type": "note", "title": "Locked a moment", "body": "still here"})
     s.save_json("prefs", {"kept": True})
@@ -132,7 +132,7 @@ def test_reading_a_note_windows_has_locked_for_a_moment_waits_instead_of_failing
 @pytest.mark.skipif(not __import__("shutil").which("git"), reason="git not installed")
 def test_backup_snapshot(tmp_path):
     """`research-brain backup` commits the library once (PDFs ignored), and says so when nothing changed."""
-    from app import backup
+    from research_brain import backup
     lib = tmp_path / "lib"
     (lib / "pdfs").mkdir(parents=True)
     (lib / "a.md").write_text("first", encoding="utf-8")
@@ -145,7 +145,7 @@ def test_backup_snapshot(tmp_path):
 
 def test_kill_tree_stops_a_process():
     """kill_tree ends a child started with popen_kwargs."""
-    from app import procs
+    from research_brain import procs
     p = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"], **procs.popen_kwargs())
     procs.kill_tree(p)
     p.wait(timeout=10)
@@ -156,7 +156,7 @@ def test_kill_tree_stops_a_process():
 def test_winshell_off_windows_and_the_start_menu_path(monkeypatch, tmp_path):
     """Off Windows every winshell call quietly says no; on any OS a missing shortcut is left alone, and the
     Start menu entry lives in APPDATA under the app's name."""
-    from app import launcher, winshell
+    from research_brain import launcher, winshell
     if os.name != "nt":
         lnk = tmp_path / "x.lnk"
         lnk.write_bytes(b"")
@@ -188,7 +188,7 @@ def _make_lnk(path):
 def test_shortcuts_and_the_process_carry_the_app_id(monkeypatch, tmp_path):
     """A shortcut gets the app's ID set on it; ensure_shortcut fixes an older Start menu entry and leaves a right
     one alone; and the process itself takes the app's ID."""
-    from app import launcher, winshell
+    from research_brain import launcher, winshell
     lnk = tmp_path / "rb test's entry.lnk"
     _make_lnk(lnk)
     assert winshell.shortcut_app_id(lnk) is None
@@ -203,7 +203,7 @@ def test_shortcuts_and_the_process_carry_the_app_id(monkeypatch, tmp_path):
     assert winshell.shortcut_app_id(lnk) == winshell.APP_ID
     assert winshell.ensure_shortcut() is True  # already right: left as it is
 
-    code = ("import ctypes,sys;from app import winshell;assert winshell.set_app_id();"
+    code = ("import ctypes,sys;from research_brain import winshell;assert winshell.set_app_id();"
             "p=ctypes.c_wchar_p();ctypes.windll.shell32.GetCurrentProcessExplicitAppUserModelID(ctypes.byref(p));"
             "sys.stdout.write(p.value)")
     out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, cwd=str(ROOT))
@@ -215,7 +215,7 @@ def test_shortcuts_and_the_process_carry_the_app_id(monkeypatch, tmp_path):
 def test_winwindow_rules(monkeypatch):
     """The window is not used off Windows or when RB_APP_WINDOW says browser or 0; only its own page (loopback)
     gets the microphone; and the window fits the screen, buttons included, centred."""
-    from app import winwindow
+    from research_brain import winwindow
     monkeypatch.setenv("RB_APP_WINDOW", "1")
     if os.name != "nt":
         assert winwindow.available() is False
@@ -238,7 +238,7 @@ def test_winwindow_rules(monkeypatch):
 
 def test_messages_from_the_page(monkeypatch):
     """The page's messages open web links only, track unsaved work, and close the window when asked."""
-    from app import winwindow
+    from research_brain import winwindow
     opened, destroyed = [], []
     monkeypatch.setattr(winwindow.webbrowser, "open", opened.append)
     page = winwindow._Page()
@@ -256,7 +256,7 @@ def test_messages_from_the_page(monkeypatch):
 def test_open_uses_the_window_or_falls_back_to_chrome(monkeypatch):
     """`open` runs the app in its own window when it is available; when the window can't come up (no WebView2,
     pythonnet won't load) it opens the Chrome/Edge window, as before."""
-    from app import launcher, winwindow
+    from research_brain import launcher, winwindow
     seen = []
     monkeypatch.setattr(winwindow, "available", lambda: True)
     monkeypatch.setattr(launcher, "_start_server", lambda a, url: True)
@@ -279,7 +279,7 @@ def test_open_uses_the_window_or_falls_back_to_chrome(monkeypatch):
 def test_a_real_window_opens_loads_and_closes(tmp_path):
     """A real WebView2 window comes up with the app's title, records its pid, stays up while it loads, closes
     cleanly on WM_CLOSE with nothing in its log, and removes its window.json."""
-    from app import winwindow
+    from research_brain import winwindow
     if not winwindow._webview2_installed():
         pytest.skip("no WebView2 runtime on this machine")
     import ctypes
@@ -290,7 +290,7 @@ def test_a_real_window_opens_loads_and_closes(tmp_path):
         script = textwrap.dedent(f"""
             import sys
             sys.path.insert(0, {str(ROOT)!r})
-            from app import winwindow
+            from research_brain import winwindow
             sys.exit(winwindow.run({srv.base!r}, lambda: True) or 0)
         """)
         env = {**os.environ, "RB_DATA_DIR": str(data), "RB_APP_WINDOW": "1"}

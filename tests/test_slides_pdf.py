@@ -24,10 +24,10 @@ pypdf = pytest.importorskip("pypdf")
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from test_agents import data_dir  # noqa: E402,F401  (fixture)
 
-from app import slides as S  # noqa: E402
-from app import slides_design as D  # noqa: E402
-from app import slides_fonts as Fo  # noqa: E402
-from app import slides_pdf as P  # noqa: E402
+from research_brain import slides as S  # noqa: E402
+from research_brain import slides_design as D  # noqa: E402
+from research_brain import slides_fonts as Fo  # noqa: E402
+from research_brain import slides_pdf as P  # noqa: E402
 
 FIG = ('<svg xmlns="http://www.w3.org/2000/svg" width="600" height="400" viewBox="0 0 600 400">'
        '<rect x="60" y="20" width="520" height="330" fill="none" stroke="#5B6777"/>'
@@ -257,7 +257,7 @@ def test_paper_follows_the_choice_then_the_locale():
 def test_the_endpoint_saves_a_pdf_and_asks_for_a_picture_when_a_drawing_cannot_be_vectors(data_dir):  # noqa: F811
     from fastapi import FastAPI
     from fastapi.testclient import TestClient
-    from app import savefile_api
+    from research_brain import savefile_api
     app = FastAPI()
     S.install(app)
     savefile_api.install(app)

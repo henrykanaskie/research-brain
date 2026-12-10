@@ -236,7 +236,7 @@ def test_connection_analysis_links_the_pairs_the_ai_keeps_and_remembers_what_it_
 
     # a new run's connection: remove it (never suggested again), or keep it as your own link
     monkeypatch.setattr(server, "_ask", lambda *a, **k: json.dumps({"links": [{"a": ids[1], "b": ids[3], "why": "x"}]}))
-    from app import connect_api
+    from research_brain import connect_api
     cache = connect_api._load_cache()
     for k in [k for k in cache if ids[1] in k]:
         del cache[k]
@@ -254,7 +254,7 @@ def test_links_an_older_version_made_turn_into_ai_connections_and_back(client, s
     """An earlier version wrote the AI's answers as your own links. Those (and only those) can be turned into AI
     connections, and back."""
     ids, _a, _b = library(client)
-    from app import connect_api
+    from research_brain import connect_api
     client.post(f"/api/notes/{ids[0]}/link", json={"target": ids[2]})  # made by the old analysis
     client.post(f"/api/notes/{ids[1]}/link", json={"target": ids[3]})  # one you drew yourself
     connect_api._save_cache({connect_api._key(ids[0], ids[2]): {"v": 1, "at": 1, "why": "old"}})

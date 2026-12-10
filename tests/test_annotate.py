@@ -381,6 +381,6 @@ def test_extension_manifest_permissions_are_minimal():
     assert set(directives["connect-src"]) <= {"'self'", "http://127.0.0.1:*", "http://localhost:*"}
     assert "externally_connectable" not in m  # no web page can message the extension
     # the id is pinned by the public key, so the server can allow exactly this extension's origin
-    from app.security import extension_id_from_key, Policy
+    from research_brain.security import extension_id_from_key, Policy
     assert extension_id_from_key(m["key"]) in Policy().extension_ids
 

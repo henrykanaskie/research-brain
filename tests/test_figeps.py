@@ -19,7 +19,7 @@ import pytest
 pytest.importorskip("reportlab")
 np = pytest.importorskip("numpy")
 
-from app import figpdf  # noqa: E402
+from research_brain import figpdf  # noqa: E402
 import ps_mini  # noqa: E402
 from test_figpdf import SVG  # noqa: E402  (a line chart: axes, a dashed curve, two labels with Greek and subscripts)
 

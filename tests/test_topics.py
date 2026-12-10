@@ -29,7 +29,7 @@ def paper(client, title, abstract="", s2_id="", **kw):
     nid = add_paper(client, title, abstract, **kw)
     if s2_id:
         # s2_id isn't user-editable through PUT; set it like an import would (on the fixture's fresh module)
-        sys.modules["app.server"].store.set_fields(nid, s2_id=s2_id)
+        sys.modules["research_brain.server"].store.set_fields(nid, s2_id=s2_id)
     return nid
 
 
@@ -71,7 +71,7 @@ def test_status_defaults_validation_park_and_meta_index(client, server):
     meta = server.store.meta
     assert meta.ok
     meta.conn.execute("UPDATE info SET v='old' WHERE k='fields'")
-    from app.meta import MetaIndex
+    from research_brain.meta import MetaIndex
     m2 = MetaIndex(server.store)
     assert m2.ok and m2.rebuilds >= 1
 

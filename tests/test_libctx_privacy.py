@@ -53,7 +53,7 @@ def test_private_papers_stay_out_of_the_list_names_and_reads_for_a_cloud_ai(serv
         assert first["items"] == [] and first["library_list"] == [paper["id"]]  # titles only: not an item
         assert log["titles"][paper["id"]] == "Hall thruster oscillations"
     finally:
-        from app import agents
+        from research_brain import agents
         agents.unregister(fb.id)
 
 
@@ -70,13 +70,13 @@ def test_a_local_model_with_the_exception_sees_private_papers(server):  # noqa: 
         log = c.get("/api/privacy/log").json()
         assert secret["id"] in log["entries"][0]["private_items"]  # the log says a private item went
     finally:
-        from app import agents
+        from research_brain import agents
         agents.unregister(fb.id)
         c.put("/api/privacy/settings", json={"private_ok_for_local_ai": False})
 
 
 def test_the_split_keeps_the_list_out_of_the_items():
-    from app import privacy
+    from research_brain import privacy
     text = ("WHAT YOU REMEMBER\n\n---\nTHE STUDENT'S LIBRARY (2 papers; ...):\n- [[a]] A\n- [[b]] B\n\n---\n"
             "RELEVANT PASSAGES\n### [[a]] p. 2\ntext\n\n---\nQUESTION: q")
     listed, rest = privacy.split_library_list(text)

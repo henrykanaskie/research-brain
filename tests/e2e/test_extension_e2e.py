@@ -456,7 +456,7 @@ def test_popup_for_page_and_quick_clip(env):
     note count, Annotate this page (which turns annotate mode on) and the no-AI footer; the quick-clip form saves
     a quote and a note; the server address can only be this computer."""
     # Chrome derives the unpacked extension's id from manifest "key"; the server allows exactly that origin
-    from app.security import Policy, extension_id_from_key
+    from research_brain.security import Policy, extension_id_from_key
     key = json.loads((EXT_SRC / "manifest.json").read_text(encoding="utf-8"))["key"]
     assert env["ext_id"] == extension_id_from_key(key)
     assert env["ext_id"] in Policy().extension_ids

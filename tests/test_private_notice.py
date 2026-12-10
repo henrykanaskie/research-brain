@@ -15,7 +15,7 @@ def _ask(c, q, url="/api/general/stream", **more):
 
 
 def _nothing_private(prompt, idea, secret):
-    from app import private_notice
+    from research_brain import private_notice
     rest = prompt
     for n in private_notice.NOTICES:
         rest = rest.replace(n, "")
@@ -28,7 +28,7 @@ def _nothing_private(prompt, idea, secret):
 
 
 def test_a_hosted_ai_is_told_matching_notes_are_private_and_nothing_of_them(server):  # noqa: F811
-    from app import private_notice
+    from research_brain import private_notice
     srv, c = server
     paper, idea, secret = _library(c)
     fb = _use(srv, FakeBackend(script=["An answer."] * 8))
@@ -64,12 +64,12 @@ def test_a_hosted_ai_is_told_matching_notes_are_private_and_nothing_of_them(serv
         assert log["entries"] and all(not e["private_items"] for e in log["entries"])
         assert all(idea["id"] not in e["items"] and secret["id"] not in e["items"] for e in log["entries"])
     finally:
-        from app import agents
+        from research_brain import agents
         agents.unregister(fb.id)
 
 
 def test_my_notes_with_only_unrelated_private_notes_still_says_they_are_private(server):  # noqa: F811
-    from app import private_notice
+    from research_brain import private_notice
     srv, c = server
     paper, idea, secret = _library(c)
     fb = _use(srv, FakeBackend(script=["An answer."] * 4))
@@ -92,7 +92,7 @@ def test_my_notes_with_only_unrelated_private_notes_still_says_they_are_private(
         assert "PRIVATE NOTES" not in fb.prompts[-1] and "withheld" not in d
         assert idea["id"] in fb.prompts[-1]
     finally:
-        from app import agents
+        from research_brain import agents
         agents.unregister(fb.id)
 
 
@@ -107,13 +107,13 @@ def test_a_local_model_that_may_read_private_notes_gets_them_and_no_notice(serve
         assert "PRIVATE NOTES" not in p and "withheld" not in d
         assert idea["id"] in p and IDEA[:40] in p
     finally:
-        from app import agents
+        from research_brain import agents
         agents.unregister(fb.id)
         c.put("/api/privacy/settings", json={"private_ok_for_local_ai": False})
 
 
 def test_a_local_model_without_the_setting_is_treated_like_a_hosted_one(server):  # noqa: F811
-    from app import private_notice
+    from research_brain import private_notice
     srv, c = server
     paper, idea, secret = _library(c)
     fb = _use(srv, FakeBackend(id="plocal3", kind="local-server", script=["An answer."] * 2))
@@ -122,12 +122,12 @@ def test_a_local_model_without_the_setting_is_treated_like_a_hosted_one(server):
         assert private_notice.NOTICE_OWN in fb.prompts[-1] and d["withheld"]["n"] >= 1
         _nothing_private(fb.prompts[-1], idea, secret)
     finally:
-        from app import agents
+        from research_brain import agents
         agents.unregister(fb.id)
 
 
 def test_what_counts_as_the_users_own_writing_and_a_failure_is_silent(capsys):
-    from app import private_notice as pn
+    from research_brain import private_notice as pn
     for q in ("from my notes", "use my project report", "My CFD lab report on the cavity", "what I wrote about sheaths",
               "our draft", "the notes I took in class", "What did I write about electron transport?"):
         assert pn.refers_to_own(q), q
@@ -144,7 +144,7 @@ def test_what_counts_as_the_users_own_writing_and_a_failure_is_silent(capsys):
 
 
 def test_a_saved_conversation_keeps_the_count_and_ids_only():
-    from app import chats
+    from research_brain import chats
     clean = next(getattr(chats, n) for n in ("_clean_message", "clean_message", "_clean") if hasattr(chats, n))
     out = clean({"role": "assistant", "content": "An answer.", "withheld": {"n": 2, "ids": ["a", "b", 3], "title": "T"}})
     assert out["withheld"] == {"n": 2, "ids": ["a", "b"]}
@@ -156,7 +156,7 @@ def test_what_is_a_match_decided_on_this_computer(monkeypatch):
     """matches() with a hand-made library: nothing private means nothing to say, whatever the question; a title of
     everyday words is not "named"; highlights are not counted; and a note of the user's that was sent stops the
     "your notes are private" line."""
-    from app import private_notice as pn, privacy
+    from research_brain import private_notice as pn, privacy
     by_id = {"todo": {"type": "note", "title": "To do"}, "cav": {"type": "note", "title": "Cavity solver"},
              "hl": {"type": "fragment", "title": "Cavity solver"}, "open": {"type": "note", "title": "Shared plan"},
              "p1": {"type": "paper", "title": "A paper"}}

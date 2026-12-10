@@ -25,7 +25,7 @@ DECK = "Here.\n\n```slides\n" + json.dumps({"title": "Status", "slides": [{"titl
 
 
 def _clock(monkeypatch, *at):
-    from app import weeks
+    from research_brain import weeks
     monkeypatch.setattr(weeks, "_now", lambda: dt.datetime(*at))
     return weeks
 
@@ -97,7 +97,7 @@ def test_what_a_hosted_ai_is_given_of_a_week(server, monkeypatch):  # noqa: F811
     assert info["private"] >= 10 and f"{info['private']} " not in block.replace("run 14", "")
     assert info["used"] == [{"week": WEEK, "label": "Week of 7 Dec", "lines": block.count("\n- ")}]
     # the whole block passes the check every prompt passes
-    from app import privacy
+    from research_brain import privacy
     privacy.guard_prompt(block, hosted)
     assert privacy.find_leaks(block, 1) == []
     # what this computer's page shows keeps everything, with the private lines marked
@@ -198,7 +198,7 @@ def test_a_week_is_sent_only_on_a_request_that_carries_it_and_after_the_dialog(s
         d = _ask(c, "Make my status slides for this week", make="slides", weeks=[WEEK], weeks_ok=True)
         assert "WORK LOG" not in fb.prompts[-1] and "week" not in d
     finally:
-        from app import agents
+        from research_brain import agents
         agents.unregister(fb.id)
 
 
@@ -227,7 +227,7 @@ def test_add_to_this_week_is_stored_and_calls_no_agent(server, monkeypatch):  # 
         d = _ask(c, "add to this week: something")
         assert "week" not in d and len(fb.prompts) == 1
     finally:
-        from app import agents
+        from research_brain import agents
         agents.unregister(fb.id)
 
 
@@ -245,5 +245,5 @@ def test_nothing_of_a_week_is_in_a_reading_list_export_or_sent_in_the_background
         for w in ("KOOKABURRA", "AXOLOTL", "salary", "heron committee", "how does the breathing mode scale"):
             assert w not in text, w
     finally:
-        from app import agents
+        from research_brain import agents
         agents.unregister(fb.id)

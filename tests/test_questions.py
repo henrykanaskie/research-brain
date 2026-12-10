@@ -124,7 +124,7 @@ def test_matching_finds_the_right_passages_and_never_calls_an_agent(server, monk
     """Rescans find exactly the relevant passages and note for each question, with snippets, page and source;
     neither the rescan nor the background matcher ever calls an AI agent."""
     srv, c = server
-    from app import agents
+    from research_brain import agents
 
     def boom(*a, **k):
         raise AssertionError("an AI agent was called while matching evidence")
@@ -157,7 +157,7 @@ def test_thresholds_separate_relevant_from_unrelated_and_are_settings(server):
     """The TF-IDF threshold sits with a margin between relevant passages and unrelated papers; sentence
     transformers use the dense threshold; both are settings, validated by the API."""
     srv, c = server
-    from app import questions as Q
+    from research_brain import questions as Q
     ids = library(srv, c)
     q = add_question(c)
     ctx = matcher(srv).ctx
@@ -243,7 +243,7 @@ def test_daily_cap(server):
 
 def test_triggers_new_paper_note_and_card(server, monkeypatch):
     srv, c = server
-    from app import questions as Q
+    from research_brain import questions as Q
     for k in ("tokamak", "sheath"):
         add_paper(srv, c, k)
     q = add_question(c)
@@ -352,7 +352,7 @@ def test_questions_are_not_sources_for_each_other_or_the_passage_index(server):
 
 
 # ---------------------------------------------------------------- privacy
-from app.agents.base import Backend as _Backend, Detection as _Detection  # noqa: E402
+from research_brain.agents.base import Backend as _Backend, Detection as _Detection  # noqa: E402
 
 
 class Recorder(_Backend):
@@ -388,7 +388,7 @@ def _sse(text):
 
 def test_privacy_question_never_reaches_an_agent(server):
     srv, c = server
-    from app import agents
+    from research_brain import agents
     ids = library(srv, c)
     c.put(f"/api/notes/{ids['breathing']}", json={"summary": "Breathing mode: an ionization instability at 10-30 kHz."})
     q = add_question(c)
@@ -467,7 +467,7 @@ def test_reach_defaults_private_scout_errors_are_kept_and_privacy_wins(server):
     """A question starts private; set to scout, a failing source is reported and the searched-to date stays
     empty; the privacy lock still wins over the reach, and an unknown reach is refused."""
     srv, c = server
-    from app import questions as Q, scout
+    from research_brain import questions as Q, scout
     q = add_question(c)
     assert evidence(c, q["id"])["question"]["reach"] == "private"
     r = c.put(f"/api/questions/{q['id']}/reach", json={"reach": "scout"})
@@ -488,7 +488,7 @@ def test_reach_defaults_private_scout_errors_are_kept_and_privacy_wins(server):
 
 def test_scout_adds_close_new_papers_and_skips_the_library(server):
     srv, c = server
-    from app import questions as Q
+    from research_brain import questions as Q
     ids = library(srv, c)
     lib_title = srv.store.get(ids["breathing"])["title"]
     q = add_question(c)
@@ -521,7 +521,7 @@ def test_scout_adds_close_new_papers_and_skips_the_library(server):
 
 def test_private_and_library_questions_never_leave_the_computer(server, monkeypatch):
     srv, c = server
-    from app import questions as Q, scout
+    from research_brain import questions as Q, scout
     monkeypatch.setenv("RB_METADATA", "1")
     calls = []
     monkeypatch.setattr(scout, "SOURCES", fake_sources([], calls))
@@ -543,8 +543,8 @@ def test_private_and_library_questions_never_leave_the_computer(server, monkeypa
 def test_scout_query_and_openalex_and_arxiv_parsing(monkeypatch):
     """The scout's query is the question's words, never its answer, links or LaTeX; OpenAlex and arXiv
     replies are parsed into papers (old arXiv entries dropped)."""
-    from app import scout
-    from app.scout import query_for
+    from research_brain import scout
+    from research_brain.scout import query_for
     q = {"title": "Does the breathing mode frequency track $T_e$ in Hall thrusters?",
          "body": "Using krypton CRM line ratios. Electron temperature from CRM; see [[some-note]] https://x.y",
          "answer": "SECRET answer text"}
@@ -577,7 +577,7 @@ def test_scout_query_and_openalex_and_arxiv_parsing(monkeypatch):
 # ---------------------------------------------------------------- agent search (reach "agent")
 def test_agent_search_proposes_papers_with_reasons(server):
     srv, c = server
-    from app import agents, questions as Q
+    from research_brain import agents, questions as Q
     ids = library(srv, c)
     lib_title = srv.store.get(ids["breathing"])["title"]
     q = add_question(c)
@@ -622,7 +622,7 @@ def test_agent_search_proposes_papers_with_reasons(server):
 
 def test_agent_search_needs_agent_reach_and_stops_on_turns(server):
     srv, c = server
-    from app import questions as Q, agent_scout
+    from research_brain import questions as Q, agent_scout
     q = add_question(c)
     assert "Agent search is off" in Q.agent_scan(matcher(srv).ctx, q["id"], backend=Recorder())["error"]
     assert c.post(f"/api/questions/{q['id']}/agent-search").status_code == 400

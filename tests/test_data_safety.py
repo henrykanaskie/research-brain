@@ -70,7 +70,7 @@ def _is_dir(fd) -> bool:
 
 
 def test_a_note_and_a_state_file_are_flushed_before_they_are_swapped_in(srv, monkeypatch):
-    from app import fsio
+    from research_brain import fsio
     note = srv.store.create({"type": "note", "title": "Durable", "body": "first"})
     calls = _record(monkeypatch, fsio)
     srv.store.update(note["id"], {"body": "second"})
@@ -88,7 +88,7 @@ def test_a_note_and_a_state_file_are_flushed_before_they_are_swapped_in(srv, mon
 
 
 def test_settings_are_flushed_and_a_failed_write_leaves_the_old_file(monkeypatch, tmp_path):
-    from app import fsio, paths
+    from research_brain import fsio, paths
     calls = _record(monkeypatch, fsio)
     p = tmp_path / "settings.json"
     paths.write_json_atomic(p, {"a": 1})
@@ -106,7 +106,7 @@ def test_settings_are_flushed_and_a_failed_write_leaves_the_old_file(monkeypatch
 
 
 def test_windows_flushes_the_file_but_never_opens_the_folder(monkeypatch, tmp_path):
-    from app import fsio
+    from research_brain import fsio
     monkeypatch.setattr(fsio, "_NT", True)
     opened = []
     monkeypatch.setattr(fsio.os, "open", lambda *a, **k: opened.append(a) or (_ for _ in ()).throw(AssertionError("opened a folder")))
@@ -167,7 +167,7 @@ def test_a_change_made_outside_the_app_also_counts(client, srv):
 
 # ---------------------------------------------------------------- 3. versions
 def test_versions_are_kept_spaced_pruned_and_restored(client, srv, monkeypatch):
-    from app import versions
+    from research_brain import versions
     nid = client.post("/api/notes", json={"type": "note", "title": "History", "body": "v0", "tags": ["a"]}).json()["id"]
     assert client.get(f"/api/notes/{nid}/versions").json() == {"versions": [], "keep": versions.KEEP}
 
@@ -203,7 +203,7 @@ def test_versions_are_kept_spaced_pruned_and_restored(client, srv, monkeypatch):
 
 
 def test_a_version_that_cannot_be_written_never_stops_a_save(client, srv, monkeypatch):
-    from app import versions
+    from research_brain import versions
     nid = client.post("/api/notes", json={"type": "note", "title": "Safe", "body": "one"}).json()["id"]
     monkeypatch.setattr(versions, "keep", lambda *a, **k: (_ for _ in ()).throw(OSError("disk full")))
     assert client.put(f"/api/notes/{nid}", json={"body": "two"}).status_code == 200
@@ -237,7 +237,7 @@ def net(monkeypatch, tmp_path):
 
     import requests
 
-    from app import urlfetch
+    from research_brain import urlfetch
     n = _Net()
     for name in ("get", "post", "request", "head"):
         monkeypatch.setattr(requests, name, n(f"requests.{name}"))
@@ -251,7 +251,7 @@ def net(monkeypatch, tmp_path):
 
 def _callers(tmp_path):
     """(name, call) for every place the app sends a request out."""
-    from app import acquire, citations, deepsearch, metadata, openalex, paperlink, pyrun, scholar, scout, updates
+    from research_brain import acquire, citations, deepsearch, metadata, openalex, paperlink, pyrun, scholar, scout, updates
     since = dt.date(2020, 1, 1)
     return [
         ("scholar._get", lambda: scholar._get("https://api.semanticscholar.org/graph/v1/paper/x")),
@@ -275,7 +275,7 @@ def _callers(tmp_path):
 
 
 def _deep_read(deepsearch):
-    from app import freecopy
+    from research_brain import freecopy
     fn = next(v for k, v in vars(deepsearch).items() if callable(v) and getattr(v, "__code__", None)
               and "download_pdf" in v.__code__.co_names)
     orig = freecopy.find
@@ -287,7 +287,7 @@ def _deep_read(deepsearch):
 
 
 def test_with_offline_on_no_caller_reaches_the_network(net, monkeypatch, tmp_path):
-    from app import acquire, metadata, netgate, updates
+    from research_brain import acquire, metadata, netgate, updates
     # first: the callers really do go out when Offline is off (so the test would notice a missing gate)
     assert netgate.allowed() and metadata.enabled()
     reached = 0
@@ -329,7 +329,7 @@ def test_with_offline_on_no_caller_reaches_the_network(net, monkeypatch, tmp_pat
 
 
 def test_rb_metadata_0_still_turns_lookups_off_but_is_not_offline(monkeypatch, tmp_path):
-    from app import metadata, netgate
+    from research_brain import metadata, netgate
     monkeypatch.setenv("RB_DATA_DIR", str(tmp_path / "data"))
     monkeypatch.delenv("RB_OFFLINE", raising=False)
     monkeypatch.setenv("RB_METADATA", "0")
@@ -346,7 +346,7 @@ def test_offline_setting_over_http_and_the_endpoints_it_stops(srv, client, net):
     r = client.post("/api/import/url", json={"url": "https://example.org/paper.pdf"})
     assert r.status_code == 503 and "Offline is on" in r.json()["detail"]
 
-    from app import topics
+    from research_brain import topics
     a = client.post("/api/notes", json={"type": "paper", "title": "Hall thruster plume", "doi": "10.1/a"}).json()["id"]
     b = client.post("/api/notes", json={"type": "paper", "title": "Hall thruster erosion", "doi": "10.1/b"}).json()["id"]
     t = topics.create_topic(srv.store, "Thrusters")
@@ -360,7 +360,7 @@ def test_offline_setting_over_http_and_the_endpoints_it_stops(srv, client, net):
 
 
 def _settings():
-    from app import paths
+    from research_brain import paths
     return paths.settings_path()
 
 
@@ -381,7 +381,7 @@ class _Upload:
 def test_an_upload_is_written_to_disk_piece_by_piece_and_the_limit_holds(monkeypatch, tmp_path):
     from fastapi import HTTPException
 
-    from app import uploads
+    from research_brain import uploads
     total = 48 << 20
     up = _Upload(total)
     tracemalloc.start()
@@ -444,7 +444,7 @@ def test_a_pdf_import_that_fails_midway_leaves_no_temporary_folder(client, srv, 
 
 
 def test_notes_are_imported_from_an_uploaded_zip_read_from_disk(client, srv, monkeypatch):
-    from app import noteimport
+    from research_brain import noteimport
     seen = []
     real = noteimport.notes_from_file
     monkeypatch.setattr(noteimport, "notes_from_file", lambda name, data: seen.append(data) or real(name, data))
@@ -475,7 +475,7 @@ TEXT = "Krypton line ratios gave an electron temperature of 4.2 eV near the plum
 
 
 def test_a_proposed_finding_is_not_in_memory_until_you_keep_it(tmp_path):
-    from app import memory as M
+    from research_brain import memory as M
     mem = M.Memory(tmp_path / "memory", note_exists=lambda i: i in ("kr-cr-2021", "bohm-2009"), page_count=lambda i: 9)
     mem.ensure_layout()
     e = mem.propose(TEXT, ["[[kr-cr-2021]] p. 7"])

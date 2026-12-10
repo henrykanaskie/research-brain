@@ -15,7 +15,7 @@ import sys
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
-from app.store import Store  # noqa: E402
+from research_brain.store import Store  # noqa: E402
 
 PLAIN = re.compile(r"^[A-Za-z][A-Za-z0-9 ._/-]*$")
 TIMESTAMP = re.compile(r"^\d{4}-\d{2}-\d{2}(T\d{2}:\d{2}(:\d{2})?([+-]\d{2}:\d{2}|Z)?)?$")

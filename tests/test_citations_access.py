@@ -13,7 +13,7 @@ We measured anomalous electron transport using laser-induced fluorescence. The B
 
 
 def test_access_states_and_cache(client, monkeypatch):
-    from app import access, server
+    from research_brain import access, server
     calls = []
 
     def fake(doi):
@@ -36,7 +36,7 @@ def test_access_states_and_cache(client, monkeypatch):
 
 
 def test_related_papers_fall_back_to_openalex_when_semantic_scholar_is_busy(client, monkeypatch):
-    from app import openalex, scholar, server
+    from research_brain import openalex, scholar, server
 
     def busy(pid):
         raise scholar.RateLimited("Semantic Scholar is rate-limiting requests right now.")
@@ -57,7 +57,7 @@ def test_related_papers_fall_back_to_openalex_when_semantic_scholar_is_busy(clie
 
 
 def test_openalex_work_parsing(monkeypatch):
-    from app import openalex
+    from research_brain import openalex
     monkeypatch.setenv("RB_METADATA", "1")
     pages = {
         "/works/doi:10.1/x": {"id": "https://openalex.org/W9", "referenced_works": ["https://openalex.org/W1"], "related_works": []},
@@ -84,7 +84,7 @@ def test_lookup_keys_are_saved_masked_and_validated(client):
     assert client.put("/api/lookup-keys", json={"service": "s2", "key": "not a key!"}).status_code == 400
     out = client.put("/api/lookup-keys", json={"service": "s2", "key": "abcDEF1234567890"}).json()
     assert out["s2"]["set"] and out["s2"]["hint"] == "…7890" and "abcDEF" not in str(out)
-    from app import apikeys
+    from research_brain import apikeys
     assert apikeys.get("s2") == "abcDEF1234567890"
     assert not client.put("/api/lookup-keys", json={"service": "s2", "key": ""}).json()["s2"]["set"]
 
@@ -101,7 +101,7 @@ def test_citations_point_at_their_sentence_or_a_rough_stretch(client):
     """locate() finds the cited sentence (moving to the next page when the citation's page is one off), gives a
     rough stretch when only neighbouring sentences together say it, falls back to the page with no confident match,
     and POST /api/locate does the same for stored papers (None for a missing one)."""
-    from app.locate import locate
+    from research_brain.locate import locate
     r = locate(TEXT, 2, "The breathing-mode oscillation frequency lies between 10 and 30 kHz.")
     assert r["page"] == 2 and r["quote"] == "The breathing mode oscillates at 10-30 kHz." and not r["moved"]
     r = locate(TEXT, 2, "Anomalous transport was measured with laser-induced fluorescence (Bohm coefficient 1/16).")
@@ -116,7 +116,7 @@ def test_citations_point_at_their_sentence_or_a_rough_stretch(client):
     r = locate(ROUGH, 4, "Chamber pressure, beam-dump carbon, channel widening and magnetic shielding interact in facility tests.")
     assert r["precision"] == "rough" and r["page"] == 4 and "data acquisition" not in r["quote"]
     assert locate(ROUGH, 4, "Quantum gravity")["precision"] == "page"
-    from app import server
+    from research_brain import server
     n = client.post("/api/notes", json={"type": "paper", "title": "Hall thruster notes"}).json()
     server.store.text_path(n["id"]).write_text(TEXT, encoding="utf-8")
     out = client.post("/api/locate", json={"items": [

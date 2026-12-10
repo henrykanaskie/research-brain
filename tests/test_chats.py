@@ -25,7 +25,7 @@ def client(server):
 def test_a_conversation_is_remembered_older_turns_condensed_and_past_chats_kept(client, server):
     """A long conversation keeps the last KEEP messages (trimmed) plus a summary that goes to the agent; a new
     conversation forgets it; earlier conversations are kept under a stamped key, with long abstracts cut."""
-    from app import chats
+    from research_brain import chats
     msgs = []
     for i in range(30):
         msgs += [{"role": "user", "content": f"Question number {i} about sheaths?"},
@@ -74,7 +74,7 @@ def test_conversation_names_are_checked_and_space_is_capped(client, server, monk
     assert client.get("/api/chats/paper-..").status_code in (400, 404)
     assert client.put("/api/chats/general~BAD", json={"messages": [{"role": "user", "content": "q"}]}).status_code == 400
 
-    from app import chats
+    from research_brain import chats
     monkeypatch.setattr(chats, "MAX_THREADS", 3)
     for i in range(5):
         client.put(f"/api/chats/paper-p{i}", json={"messages": [{"role": "user", "content": f"q{i}"}]})
@@ -148,7 +148,7 @@ def test_general_chat_leaves_out_the_library_and_web_search_is_off_until_turned_
 def test_web_calls_get_exactly_the_web_tools(monkeypatch):
     """A web call passes only WebSearch and WebFetch to Claude Code and the session guard allows only those;
     an ordinary call has no tools at all."""
-    from app import claude_cli
+    from research_brain import claude_cli
     seen = {}
 
     def fake_run(cmd, stdin, env, state, heartbeat):
@@ -227,7 +227,7 @@ def _row(title, doi="", arxiv=""):
 def test_papers_named_in_a_web_answer_go_on_deck(client, server):
     """DOIs and arXiv ids are found in an answer's text (deduplicated); the papers named go On deck, linked to the
     library copy when there is one; dismissed ones aren't shown again and a repeat makes no new search."""
-    from app import finder
+    from research_brain import finder
     text = ("See [Bray](https://doi.org/10.1103/PhysRevA.65.042708), arXiv:2401.01234v2, "
             "https://arxiv.org/abs/2401.01234 again, iopscience.iop.org/article/10.1088/1361-6455/ab1234/pdf, "
             "and https://doi.org/10.48550/arXiv.2312.00001.")
@@ -260,7 +260,7 @@ def test_choose_folder_uses_the_computers_own_dialog(client, server, monkeypatch
     without one, and a paired phone can never open it."""
     import subprocess
     import sys
-    from app import pairing
+    from research_brain import pairing
     assert any(rx.match("/api/pick-folder") for rx, _ in pairing.COMPUTER_ONLY)
     if sys.platform == "darwin":
         cmd = server.pick_folder_command('Pick "this"')
@@ -307,7 +307,7 @@ def test_continue_on_phone_writes_one_prompt_without_private_notes_and_condenses
     # nothing to continue
     assert client.post("/api/chats/library/handoff", json={"messages": []}).status_code == 400
 
-    from app import chats
+    from research_brain import chats
     msgs = []
     for i in range(40):
         msgs += [{"role": "user", "content": f"Question {i}?"}, {"role": "assistant", "content": f"Answer {i}. " + "word " * 800}]
@@ -319,7 +319,7 @@ def test_continue_on_phone_writes_one_prompt_without_private_notes_and_condenses
 def test_what_was_asked_for_is_kept_with_the_answer(tmp_path):
     """The format a question asked for (app/intent.py) is saved with its answer, so "Show as chart" is still offered
     after a restart; anything else in that field is dropped."""
-    from app import chats
+    from research_brain import chats
     assert chats._clean({"role": "assistant", "content": "x", "intent": "chart"})["intent"] == "chart"
     assert "intent" not in chats._clean({"role": "assistant", "content": "x", "intent": "<script>"})
 
@@ -328,7 +328,7 @@ def test_a_dismissed_region_change_stays_dismissed(client, server):
     """Dismiss (or Apply) on the chat's region changes (static/regionedit.js) is kept with the answer, so after a
     reload or a restart the card says what you chose instead of proposing the same changes again; anything else in
     that field is dropped."""
-    from app import chats
+    from research_brain import chats
     block = '```rb-regions\n{"changes": [{"op": "move", "ids": ["a"], "to": "Hall thrusters"}]}\n```'
     msgs = [{"role": "user", "content": "Move it"},
             {"role": "assistant", "content": "I'd move it.\n\n" + block, "regionEdit": {"state": "dismissed"}}]
@@ -347,7 +347,7 @@ def test_a_web_answers_paper_cards_say_what_the_answer_said_about_each_paper(ser
     """The reason on a paper's card is the answer's own sentence or list item about it (links, DOIs and Markdown
     taken out), found by its id, its link or its first author and year; a paper the answer only cites gets the
     gist of its abstract instead."""
-    from app import finder
+    from research_brain import finder
     known = {("doi", "10.1063/5.0001234"): {**_row("Magnetic shielding of breathing modes", doi="10.1063/5.0001234"),
                                            "authors": ["A. Smith"], "year": 2021},
              ("doi", "10.1063/1.99999"): {**_row("Anomalous transport near the anode", doi="10.1063/1.99999"),

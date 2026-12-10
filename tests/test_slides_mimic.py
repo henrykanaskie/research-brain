@@ -16,7 +16,7 @@ import slides_mimic_fixture as F  # noqa: E402
 
 
 def _add(mimic: bool = True, **kw) -> dict:
-    from app import slides as S
+    from research_brain import slides as S
     return S.add_template(f"{F.FILE_CANARY} status.pptx", F.build(**kw), mimic=mimic)
 
 
@@ -30,7 +30,7 @@ def test_the_fixture_holds_the_canary_where_powerpoint_keeps_text():
 
 
 def test_a_deck_from_a_template_keeps_no_title_slide_titles_or_thumbnail_of_the_old_file(data_dir):
-    from app import slides as S
+    from research_brain import slides as S
     t = S.add_template("Old.pptx", F.build())
     raw, _name = S.export(dict(F.NEW), t["id"])
     assert F.parts_with(raw, F.CANARY) == []
@@ -48,7 +48,7 @@ def test_a_deck_from_a_template_keeps_no_title_slide_titles_or_thumbnail_of_the_
 
 # ---------------------------------------------------------------- what is read from the old deck, by code
 def test_the_profile_reads_kinds_order_amounts_and_the_look(data_dir):
-    from app import slides as S, slides_mimic as M
+    from research_brain import slides as S, slides_mimic as M
     t = _add()
     assert S.default_id() == ""  # given to be mimicked: never the default for new decks
     prof = M.profile(t["id"])
@@ -81,7 +81,7 @@ def test_the_profile_reads_kinds_order_amounts_and_the_look(data_dir):
 
 
 def test_a_deck_without_outline_closing_or_logo_reads_as_such(data_dir):
-    from app import slides_mimic as M
+    from research_brain import slides_mimic as M
     t = _add(logo=False, closing=False, outline=False)
     prof = M.profile(t["id"])
     assert not prof["deck"]["outline"] and not prof["deck"]["closing"] and "stamps" not in prof["look"]
@@ -107,7 +107,7 @@ def _deck(build) -> bytes:
 def test_a_gantt_chart_drawn_with_shapes_backup_slides_text_boxes_and_a_strip(data_dir):
     from pptx.enum.shapes import MSO_SHAPE
     from pptx.util import Inches
-    from app import slides as S, slides_mimic as M
+    from research_brain import slides as S, slides_mimic as M
 
     def build(prs, add):
         add(0, "Review")
@@ -161,7 +161,7 @@ def test_a_gantt_chart_drawn_with_shapes_backup_slides_text_boxes_and_a_strip(da
 
 
 def test_time_units_and_priority_words():
-    from app import slides_mimic as M
+    from research_brain import slides_mimic as M
     for text, unit in (("Jan", "monthly"), ("March 2026", "monthly"), ("Sep '25", "monthly"), ("W12", "weekly"), ("Week 3", "weekly"),
                        ("CW 40", "weekly"), ("Q3", "quarterly"), ("Q1 2027", "quarterly"), ("2027", "yearly"), ("FY2026", "yearly"),
                        ("3/14", "dated"), ("14 Mar", "dated"), ("2026-03-14", "dated")):
@@ -173,7 +173,7 @@ def test_time_units_and_priority_words():
 
 
 def test_a_hostile_or_broken_deck_is_refused_or_read_within_bounds(data_dir):
-    from app import slides as S, slides_mimic as M
+    from research_brain import slides as S, slides_mimic as M
     for raw in (b"not a zip", b"PK\x03\x04 broken"):
         with pytest.raises(S.OutlineError):
             S.add_template("bad.pptx", raw, mimic=True)
@@ -193,7 +193,7 @@ def _no_old_words(text: str) -> None:
 
 
 def test_the_note_holds_kinds_and_counts_and_no_word_of_the_old_deck(data_dir):
-    from app import slides_mimic as M
+    from research_brain import slides_mimic as M
     t = _add()
     prof = M.profile(t["id"])
     note = M.note(prof)
@@ -212,7 +212,7 @@ def test_the_note_holds_kinds_and_counts_and_no_word_of_the_old_deck(data_dir):
 
 
 def test_a_long_old_deck_is_followed_for_twenty_content_slides(data_dir):
-    from app import slides_mimic as M
+    from research_brain import slides_mimic as M
     prof = {"slides": [{"kind": "title", "title": ""}] + [{"kind": "bullets", "points": 3, "title": ""}] * 30 + [{"kind": "closing", "title": ""}]
             + [{"kind": "backup", "title": ""}, {"kind": "bullets", "backup": True, "title": ""}],
             "deck": {"title_words": 3, "points": 3, "point_words": 6}}
@@ -222,7 +222,7 @@ def test_a_long_old_deck_is_followed_for_twenty_content_slides(data_dir):
 
 
 def test_a_deck_is_meant_by_its_name_only_when_the_question_asks_to_mimic(data_dir):
-    from app import slides as S, slides_mimic as M
+    from research_brain import slides as S, slides_mimic as M
     t = S.add_template("Q3 review.pptx", F.build(), mimic=True)
     other = S.add_template("Lab.pptx", F.build(), mimic=True)
     assert M.named("mimic my Q3 review deck with our new results") == t["id"]
@@ -331,14 +331,14 @@ def test_shared_titles_that_copy_a_private_note_are_stopped_by_the_privacy_check
 
 # ---------------------------------------------------------------- the new deck
 def _made(tid: str, outline: dict | None = None):
-    from app import slides as S
+    from research_brain import slides as S
     o, _w = S.normalize({**(outline or F.NEW), "template": tid, "mimic": tid})
     raw, _name = S.export(o, "")
     return o, raw, Presentation(io.BytesIO(raw))
 
 
 def test_the_new_deck_has_the_old_order_logo_table_style_and_none_of_its_words(data_dir):
-    from app import slides as S, slides_design as D
+    from research_brain import slides as S, slides_design as D
     t = _add()
     o, raw, prs = _made(t["id"])
     assert F.parts_with(raw, F.CANARY) == [] and F.parts_with(raw, F.YEAR) == []
@@ -364,7 +364,7 @@ def test_the_new_deck_has_the_old_order_logo_table_style_and_none_of_its_words(d
 
 
 def test_without_an_outline_or_closing_slide_in_the_old_deck_none_is_added(data_dir):
-    from app import slides_design as D
+    from research_brain import slides_design as D
     t = _add(closing=False, outline=False)
     o, _raw, prs = _made(t["id"])
     assert [p["layout"] for p in D.plan(o)] == ["title", "section", "bullets", "timeline", "table", "section", "bullets"]
@@ -375,7 +375,7 @@ def test_without_an_outline_or_closing_slide_in_the_old_deck_none_is_added(data_
 
 
 def test_a_slide_much_fuller_than_the_old_decks_is_flagged_not_cut(data_dir):
-    from app import slides as S, slides_design as D
+    from research_brain import slides as S, slides_design as D
     t = _add()
     long = {"layout": "bullets", "title": "Too much", "bullets": [f"point {i} " + "word " * 12 for i in range(6)]}
     o, _w = S.normalize({"title": "T", "template": t["id"], "mimic": t["id"], "slides": [F.NEW["slides"][0], long, F.NEW["slides"][2]]})
@@ -389,7 +389,7 @@ def test_a_slide_much_fuller_than_the_old_decks_is_flagged_not_cut(data_dir):
 
 # ---------------------------------------------------------------- gantt bars and the priority column, in any theme
 def test_gantt_bars_are_as_long_as_their_dates():
-    from app import slides as S, slides_design as D
+    from research_brain import slides as S, slides_design as D
     o, w = S.normalize({"title": "Plan", "as_is": True, "slides": [{"layout": "gantt", "title": "Schedule", "events": [
         {"title": "Build", "start": "2026-01-01", "end": "2026-01-31"},
         {"title": "Test", "date": "2026-02-01", "end": "2026-03-31"},
@@ -420,7 +420,7 @@ def test_gantt_bars_are_as_long_as_their_dates():
 
 
 def test_today_is_marked_on_a_gantt_chart():
-    from app import slides as S, slides_design as D
+    from research_brain import slides as S, slides_design as D
     o, _ = S.normalize({"title": "Plan", "as_is": True, "slides": [{"layout": "timeline", "title": "S", "today": "2026-02-10", "events": [
         {"title": "Build", "date": "2026-01-01", "end": "2026-01-31"}, {"title": "Test", "date": "2026-02-01", "end": "2026-03-31"}]}]})
     prims = D.render(D.plan(o, auto_structure=False)[0], "lab")
@@ -431,7 +431,7 @@ def test_today_is_marked_on_a_gantt_chart():
 
 
 def test_a_priority_column_is_coloured_by_level():
-    from app import slides_gantt as Gn, slides as S, slides_design as D
+    from research_brain import slides_gantt as Gn, slides as S, slides_design as D
     cols, rows = ["Item", "Priority", "Owner"], [["a", "High", "x"], ["b", "medium", "y"], ["c", "P3", "z"]]
     assert Gn.priority_column(cols, rows) == 1
     cells = Gn.priority_cells(cols, rows)
@@ -448,13 +448,13 @@ def test_a_priority_column_is_coloured_by_level():
     raw, _name = S.export(o, "@lab")
     tb = next(s for s in Presentation(io.BytesIO(raw)).slides[0].shapes if s.has_table).table
     assert [str(tb.cell(r, 1).fill.fore_color.rgb) for r in (1, 2, 3)] == ["C62828", "F2A900", "2E7D32"]
-    from app import slides_pdf as P
+    from research_brain import slides_pdf as P
     pdf, _notes = P.deck_pdf(S.preview(o, "@lab", 0, [], ""))
     assert pdf.startswith(b"%PDF")
 
 
 def test_points_stay_points_when_the_old_deck_has_no_such_kind(data_dir):
-    from app import slides as S, slides_design as D
+    from research_brain import slides as S, slides_design as D
     steps = {"layout": "bullets", "title": "Next steps", "bullets": ["Fix the gauge", "Fit the probe tip", "Add the tests"]}
     plain, _w = S.normalize({"title": "T", "slides": [steps]})
     assert [p["layout"] for p in D.plan(plain, auto_structure=False)] == ["process"]

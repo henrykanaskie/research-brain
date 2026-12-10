@@ -8,8 +8,8 @@ import subprocess
 import sys
 from pathlib import Path
 
-import app.pdftext as pdftext
-from app.pdftext import guess_abstract
+import research_brain.pdftext as pdftext
+from research_brain.pdftext import guess_abstract
 
 from test_api import client, make_pdf  # noqa: F401  (fixture)
 
@@ -65,7 +65,7 @@ def _aps_pdf() -> bytes:
 def test_imported_and_already_stored_papers_get_their_abstract_from_the_pdf(client):
     """An imported PDF gets its abstract at once; a stored paper without one gets it from fill_missing_abstracts
     at startup, and a second run has nothing left to do."""
-    from app import server
+    from research_brain import server
     r = client.post("/api/import/pdf", files={"file": ("bethe.pdf", _aps_pdf(), "application/pdf")})
     assert r.status_code == 201, r.text
     nid = r.json()["id"]
@@ -118,7 +118,7 @@ def test_child_output_survives_a_cp1252_stdout(tmp_path):
 
 
 def test_why_a_pdf_cant_be_read_in_plain_words(tmp_path):
-    from app.pdftext import why_unreadable
+    from research_brain.pdftext import why_unreadable
 
     def why(name, data, err=Exception("PdfStreamError: Stream has ended unexpectedly")):
         p = tmp_path / name

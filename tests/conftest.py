@@ -47,7 +47,7 @@ def _token_for_testclient():
     real = TestClient.send
 
     def send(self, request, *a, **kw):
-        mod = sys.modules.get("app.localauth")
+        mod = sys.modules.get("research_brain.localauth")
         peer = getattr(getattr(self, "_transport", None), "client", ("testclient", 50000))
         if (mod is not None and not getattr(self, "rb_no_token", False) and (peer or ("",))[0] == "testclient"
                 and "x-rb-token" not in request.headers):
@@ -169,11 +169,11 @@ def _app_modules_restored():
     workers in any order) keeps the modules it imported: an emptied registry of AI adapters made the adapter
     tests fail only when they ran after such a file."""
     def app_mods():
-        return {k: v for k, v in sys.modules.items() if k == "app" or k.startswith("app.")}
+        return {k: v for k, v in sys.modules.items() if k == "research_brain" or k.startswith("research_brain.")}
     before = app_mods()
     yield
-    last = sys.modules.get("app.server")
-    if last is not None and last is not before.get("app.server"):
+    last = sys.modules.get("research_brain.server")
+    if last is not None and last is not before.get("research_brain.server"):
         import rb_app
         rb_app.close_app(last)  # the file's last server: its background threads end with the file (tests/rb_app.py)
     for k in app_mods():

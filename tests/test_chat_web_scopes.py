@@ -116,7 +116,7 @@ def test_with_the_globe_on_the_library_goes_along_with_the_web_tools_and_private
     L = _library(client)
     sent.fake.cite = L["a"]
     client.put("/api/privacy/settings", json={"web_search": True, "web_with_attachments": True})
-    from app import citecheck
+    from research_brain import citecheck
     checked, real_check = [], citecheck.for_answer
     monkeypatch.setattr(citecheck, "for_answer", lambda answer, passages, *a: checked.append((answer, passages)) or real_check(answer, passages, *a))
     for name, (url, scope) in _scopes(L).items():
@@ -185,5 +185,5 @@ def test_another_agent_answers_without_searching_and_says_so(client, server, mon
             assert done["answer"].startswith("*Fake pfake has no web search of its own") and not done.get("web"), name
             assert SECRET not in fb.prompts[-1], name
     finally:
-        from app import agents
+        from research_brain import agents
         agents.unregister(fb.id)

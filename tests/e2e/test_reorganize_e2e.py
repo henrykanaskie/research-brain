@@ -28,7 +28,7 @@ except ImportError:  # pragma: no cover
 MOCK = '''
 import json, re, sys
 sys.path.insert(0, {root!r})
-from app import server as srv
+from research_brain import server as srv
 
 def fake_ask(instruction, context, purpose="ask", sources=None):
     papers = re.findall(r"^\\[\\[([a-z0-9-]+)\\]\\] (.*)$", context, re.M)
