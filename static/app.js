@@ -4412,10 +4412,16 @@
     openExplain(a, b);
   }
 
-  /** Fetch /api/graph and merge into the live graph, preserving node positions. */
-  let graphReq = null, graphAgain = false;
+  /** Fetch /api/graph and merge into the live graph, preserving node positions. Resolves once a fetch made after
+   *  the call is merged: one already under way read the library before whatever the caller just changed (Undo of
+   *  a delete brought the note back, then found it missing from the older answer and didn't open it), so a call
+   *  made during it waits for the one after it, which all such calls share. */
+  let graphReq = null, graphNext = null;
   async function refreshGraph() {
-    if (graphReq) { graphAgain = true; return graphReq; }
+    if (graphReq) {
+      if (!graphNext) graphNext = graphReq.then(() => { graphNext = null; return refreshGraph(); });
+      return graphNext;
+    }
     graphReq = (async () => {
       try {
         let g = await api('GET', '/api/graph');
@@ -4430,7 +4436,6 @@
         toastErr(e, 'Could not load the graph');
       } finally {
         graphReq = null;
-        if (graphAgain) { graphAgain = false; refreshGraph(); }
       }
     })();
     return graphReq;

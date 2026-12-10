@@ -389,6 +389,11 @@ class LiveSession(_Base):
                         return
         finally:
             unhook()
+            if not finished and not self.interrupted and not self.dead and cancel.cancelled():
+                # Stopped, and closed by the stop before its hook (self.interrupt) ran: cancel.stop sets the answer
+                # stopped first and runs its hooks after, and the answer's thread can see it and close this turn in
+                # between. Interrupt here, as the hook would have: the session is kept, not killed.
+                self.interrupt()
             if not finished and self.interrupted and not self.dead:
                 finished = self._finish_interrupted()  # closed mid-answer after Stop: read on to the turn's end
             self._turn_over.set()
@@ -399,8 +404,8 @@ class LiveSession(_Base):
     def interrupt(self) -> None:
         """Stop the turn being answered and keep the conversation: the CLI's stream-json control request (what the
         Agent SDK's interrupt() sends). Killed after all if the turn hasn't ended INTERRUPT_GRACE seconds later."""
-        if self.dead or self.proc.poll() is not None:
-            return
+        if self.dead or self.proc.poll() is not None or self.interrupted:
+            return  # (already interrupted: this turn's stop came twice, from its hook and from the closed turn)
         self.interrupts += 1
         self.interrupted = True
         req = json.dumps({"type": "control_request", "request_id": f"rb-stop-{os.getpid()}-{self.interrupts}",

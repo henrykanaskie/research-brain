@@ -139,6 +139,14 @@ def _until(page, text):
 def test_find_in_chat_steps_through_table_code_math_and_closes(browser, srv):
     page = _app(browser, srv)
     _chat(page)
+    # Find starts at the first match in view. The log glides to its end, where the last question is just above the
+    # top: the test found it in view only while the glide was still under way (Linux build of 0063388: "2 of 5", and
+    # on a Mac with the CPU slowed 16 times). It waits for the log to stop, then puts the question at the top.
+    assert _wait(page, """(() => { const L = document.querySelector('#chat-log'), t = L.scrollTop;
+        if (window.__logAt !== t) { window.__logAt = t; window.__logSince = performance.now(); }
+        return performance.now() - window.__logSince > 400; })()""", 10000)
+    page.evaluate("[...document.querySelectorAll('#chat-log .msg.user')].pop().scrollIntoView({ block: 'start' })")
+    page.locator("#chat-input").focus()
     bar = page.locator(".rbf-bar")
     page.keyboard.press(FIND)
     expect(bar).to_be_visible()

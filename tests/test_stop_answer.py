@@ -102,6 +102,38 @@ def test_stopping_a_live_session_interrupts_the_turn_and_keeps_the_session(cli):
     assert _wait(lambda: not _alive(pid), 5)
 
 
+def test_a_turn_closed_by_the_stop_before_its_hook_ran_is_interrupted_not_killed(cli):
+    """cancel.stop marks the answer stopped, then runs its hooks (the session's interrupt). The answer's thread
+    (server._sse) can see the mark in between and close the turn: the turn interrupts the session itself then, and
+    the session is kept, as when the hook runs first (Linux build of 0063388: the live session was killed)."""
+    srv, cancel, chat_session, logf = cli
+    s = chat_session.LiveSession("library", "claude", "", "system")
+    pid = s.proc.pid
+    st = cancel.begin("early-close")
+    got: list[str] = []
+    with cancel.bound(st):
+        gen = s.turn("FAKE-SLOW tell me everything", heartbeat=0.2)
+        for piece in gen:
+            got.append(piece)
+            if len("".join(got)) > 30:
+                break
+    with cancel._lock:
+        st.event.set()  # what cancel.stop does first; its hooks have not run yet
+    with cancel.bound(st):
+        gen.close()  # what server._sse does on seeing the answer stopped
+    assert _wait(lambda: any(e["event"] == "interrupt" and e["pid"] == pid for e in _events(logf))), _events(logf)
+    assert not s.dead and s.proc.poll() is None
+    cancel.stop(st)  # the hook runs late, now: nothing more is sent to the session (it was interrupted once)
+    want = "Second answer, complete."
+    b64 = base64.urlsafe_b64encode(want.encode()).decode().rstrip("=")
+    with cancel.bound(cancel.begin("early-close-2")):
+        text = "".join(s.turn(f"next FAKE-ANSWER:{b64}", heartbeat=0.2))
+    assert text == want
+    assert [e["pid"] for e in _events(logf) if e["event"] == "turn"] == [pid, pid]
+    assert sum(e["event"] == "interrupt-asked" for e in _events(logf)) == 1
+    s.close()
+
+
 def test_a_session_that_ignores_the_interrupt_is_closed(cli, monkeypatch):
     srv, cancel, chat_session, logf = cli
     monkeypatch.setattr(chat_session, "INTERRUPT_GRACE", 0.5)

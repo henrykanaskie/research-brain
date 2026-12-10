@@ -532,6 +532,41 @@ def _delete_open_note(page, ok="#modal-ok"):
     page.locator(ok).click()
 
 
+def test_undo_of_a_delete_opens_the_note_while_a_map_refresh_is_under_way(ctx, server):
+    """The map refreshes itself after a change (a second or so after the library's live event). A refresh asked for
+    while one is under way used to be answered by that one, which read the library before the note came back: Undo
+    brought it back but didn't open it (Linux build of 0063388: the wait for the note open again ran out)."""
+    clear_vault(server)
+    nid = api(server, "POST", "/api/notes", {"type": "note", "title": "Sheath entry condition", "body": "Ions at the sound speed."})["id"]
+    api(server, "POST", "/api/notes", {"type": "paper", "title": "Hall thruster wall erosion", "abstract": "A study."})
+    page = ctx.new_page()
+    page.errors = []
+    page.on("pageerror", lambda e: page.errors.append(str(e)))
+    page.goto(server["base"] + "/")
+    page.wait_for_function("() => window.__rb && window.__rb.fg && window.__rb.S.nodes.size >= 2 && window.RB && window.RB.undo")
+    _still(page)
+    page.evaluate("(id) => window.__rb.openNote(id)", nid)
+    page.wait_for_selector("#panel .danger-zone .btn-danger")
+    page.locator("#panel .danger-zone .btn-danger").click()
+    page.wait_for_selector("#modal:not([hidden])")
+    page.locator("#modal-ok").click()
+    page.wait_for_function("() => window.RB.undo.size().undo === 1")
+    page.wait_for_function("(id) => !window.__rb.S.nodes.has(id)", arg=nid)
+    # a refresh of the map is under way, its answer (read now, without the note) slow to arrive
+    page.evaluate("""() => { const f = window.fetch; window.__graphReads = 0;
+      window.fetch = async (u, o) => { const r = await f(u, o);
+        if (String(u).includes('/api/graph')) { window.__graphReads++; await new Promise((ok) => setTimeout(ok, 1500)); }
+        return r; };
+      window.__rb.refreshGraph(); }""")
+    page.wait_for_function("() => window.__graphReads === 1")
+    page.evaluate("() => document.activeElement && document.activeElement.blur()")
+    page.keyboard.press(f"{MOD}+z")
+    page.wait_for_function("() => window.RB.undo.size().redo === 1")
+    assert _exists(server, nid)
+    page.wait_for_function("(id) => window.__rb.S.cur && window.__rb.S.cur.id === id && window.__rb.S.nodes.has(id)", arg=nid, timeout=15_000)
+    assert not page.errors, page.errors
+
+
 def test_a_deleted_papers_dot_comes_back_where_it_was_and_the_message_has_undo(ctx, server):
     """Undo of a delete puts the dot back on its spot (one the layout gave it, and one you gave it), with no other
     dot moved. The "Moved to trash" message has an Undo button that takes the same entry off the list."""

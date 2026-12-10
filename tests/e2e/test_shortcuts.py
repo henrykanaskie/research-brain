@@ -7,6 +7,7 @@ isn't available. Set RB_SHOT_DIR=/some/dir to save screenshots of the sheet, the
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 
 import pytest
@@ -390,8 +391,16 @@ def test_viewer_side_panel_keys_ask_tab_focus_directions_and_writing_help(ctx, s
     expect(v.locator("#askLog .am.ai .txt")).to_contain_text("sound speed")
     assert sent and sent[0]["paper"] == nid and sent[0]["page"] == 1 and "Bohm criterion" in sent[0]["selection"]
     expect(v.locator("#askCtx")).to_contain_text("Reading page 1")  # the selection was used once, then cleared
-    v.locator("#askLog .cite[data-page='2']").click()
-    v.wait_for_function("document.querySelector('#pageIn').value === '2'", timeout=60_000)  # a busy machine: the viewer redraws slowly
+    # The answer says p. 2, but what it cites ("ions must reach the sound speed") is on p. 1 of this PDF: the viewer
+    # finds the passage (/api/locate: page 1, moved), says so on the citation and shows it on page 1. The test used to
+    # wait for the page number to read 2, which it does only between the click and the passage being found (one
+    # frame or two): missed, it waited out its 60 s (Linux build of 0063388).
+    cite = v.locator("#askLog .cite[data-page='2']")
+    cite.click()
+    expect(cite).to_have_class(re.compile(r"\bcite-moved\b"), timeout=30_000)
+    expect(cite).to_contain_text("p. 1")
+    v.wait_for_function("document.querySelectorAll(\".page[data-page='1'] .rb-cite\").length > 0", polling="raf", timeout=30_000)
+    assert v.evaluate("document.querySelector('#pageIn').value") == "1"
     page.locator('[data-act="ask-paper"]').click()
     page.wait_for_function("window.__rb.S.chatPaper && window.__rb.S.chat.length === 2")
     expect(page.locator("#chat-log .msg-sel")).to_contain_text("Bohm criterion")
