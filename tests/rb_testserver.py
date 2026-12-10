@@ -215,6 +215,12 @@ def run_server(vault, *, env: dict | None = None, app: str = "app.server:app", c
         args = [sys.executable, "-m", "uvicorn", app, "--host", "127.0.0.1", "--port", str(port), "--log-level", "warning"]
     else:
         args = [sys.executable, "-m", "uvicorn", app, "--fd", str(sock.fileno()), "--log-level", "warning"]
+    # A connection left open for the next request is kept for 5 s by default. Playwright's own requests
+    # (page.request, one set of connections for all of a test file's pages) use such a connection again, and when
+    # that falls just as the 5 s run out the server has closed it under the request: "socket hang up (ECONNRESET)"
+    # (the Linux build of 2e23100, a test's clean-up; made to happen here 3 times in 30 with two requests 4.986 to
+    # 4.993 s apart). Kept for longer than a test leaves it alone; a browser asks again by itself, so no user sees it.
+    args += ["--timeout-keep-alive", "120"]
     if graceful_timeout is not None:  # a backstop: open responses can't hold up teardown for longer
         args += ["--timeout-graceful-shutdown", str(graceful_timeout)]
     try:
