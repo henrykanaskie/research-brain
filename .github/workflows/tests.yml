@@ -39,8 +39,17 @@ jobs:
           pip install -r requirements.txt -r requirements-dev.txt
       - name: Install Chromium and WebKit for Playwright
         # WebKit is the engine of the Mac app's window: the tests that run in both engines need it here, or they
-        # are skipped (a Mac with its display asleep can't run them either)
-        run: python -m playwright install --with-deps chromium webkit
+        # are skipped (a Mac with its display asleep can't run them either). The system packages come from Ubuntu's
+        # servers, which now and then answer without their package lists (December 2026: "Unable to locate package",
+        # and the job failed before a test ran): tried up to three times, the lists fetched again in between.
+        run: |
+          for try in 1 2 3; do
+            if python -m playwright install --with-deps chromium webkit; then exit 0; fi
+            echo "::warning::Installing the browsers failed (try $try of 3)"
+            sleep 20
+            sudo apt-get update || true
+          done
+          exit 1
       - name: Run tests (API, offline, scripts, export, end-to-end browser)
         env:
           RB_FAKE_CLAUDE: "1"
