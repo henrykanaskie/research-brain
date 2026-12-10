@@ -78,6 +78,8 @@ def get(name: str) -> int:
     swap = _instead.get()
     if swap and name in swap:
         name = swap[name]
+    elif name == "chat_passages" and answer_depth() == "deep":  # Deep reads more of the library (DEPTHS below)
+        name = "make_passages"
     return TABLE[name][LEVELS.index(level())]
 
 
@@ -92,23 +94,38 @@ def make_material(make_level: str):
         _instead.reset(tok)
 
 
-# Answer depth (Library settings, AI usage): how hard the AI thinks about a chat answer before it writes. Standard
-# answers at once and thinks first only when the question needs it ("low"); Careful thinks every answer through, as
-# every chat answer did until December 2026 ("high", Claude Code's usual effort); Thorough thinks longer ("xhigh").
+# Answer depth (Library settings, AI usage): how long the AI thinks before it answers, and how much of the library a
+# chat answer reads. Claude Code's --effort; other agents take none and think as they always do.
+#   fast      "low": answers at once, and thinks first only when the question needs it
+#   standard  "medium", the default: thinks a little before answering
+#   deep      "medium" too, but reads more of the library first: make_passages where the chat gets chat_passages
+#             (the reading level of a make, app/makelevel.py), so twice the passages at Balanced
+# Nothing is asked for at "high" or "xhigh" (the owner, December 2026: "the standard setting should be medium effort,
+# fast should be low, and then deep should also be medium").
 # Measured on three ordinary questions in one conversation (Claude Code, Opus, a library of three papers), seconds
 # from Enter to the first word of the answer at high / medium / low: a fact from a paper 5.4 / 3.5 / 1.1, "why does
 # the model get the frequency right but not the amplitude" 23.9 / 10.5 / 8.4, a table with equations 7.8 / 9.0 / 1.8
-# (to the end: 9.6 / 7.4 / 4.8, 41.8 / 29.5 / 22.1, 24.3 / 23.4 / 14.3). At "low" the model still thought for 7 s
-# about the hard one, and its answers gave the same facts with the same citations; "high" added one more check of
-# its own to the hard one. "medium" was no quicker than "high" on the easy ones, so it is not a level here.
-# Research's faster model stays the user's explicit choice.
-DEPTHS = {"standard": "low", "careful": "high", "thorough": "xhigh"}
+# (to the end: 9.6 / 7.4 / 4.8, 41.8 / 29.5 / 22.1, 24.3 / 23.4 / 14.3). Research's faster model stays the user's
+# explicit choice.
+DEPTHS = {"fast": "low", "standard": "medium", "deep": "medium"}
 DEFAULT_DEPTH = "standard"
+# A library saved before these three: Standard ("low" then), Careful ("high") and Thorough ("xhigh"). Careful has no
+# equal now and Standard is the nearest; Thorough, the deepest, becomes Deep.
+OLD_DEPTHS = {"careful": "standard", "thorough": "deep"}
+# The deep modes of the mode bar (Research, Deep research, a novelty check) think at this effort, at every depth
+# (Research's Fast switch keeps "low").
+DEEP_EFFORT = "medium"
+DEEP_PURPOSES = frozenset({"research", "deep research", "novelty check", "deep novelty check"})
+
+
+def _depth_of(value) -> str:
+    d = str(value or DEFAULT_DEPTH)
+    d = OLD_DEPTHS.get(d, d)
+    return d if d in DEPTHS else DEFAULT_DEPTH
 
 
 def answer_depth() -> str:
-    d = str(_settings().get("answer_depth") or DEFAULT_DEPTH)
-    return d if d in DEPTHS else DEFAULT_DEPTH
+    return _depth_of(_settings().get("answer_depth"))
 
 
 def answer_effort() -> str:
@@ -116,16 +133,14 @@ def answer_effort() -> str:
     return DEPTHS[answer_depth()]
 
 
-# Something the AI makes (an interactive page) is mostly writing: a short plan is enough. At the chat's own effort
-# Claude thought for minutes before the first line of a page appeared (measured in December 2026 on one request,
-# Claude Code with Opus: 219 s of thinking in a 276 s answer, 23,600 of its 31,500 output tokens, with nothing on
-# screen but a timer; at "low" the same request thought for 8 s and was finished in 31 s). Standard depth writes
-# a page at "low"; Thorough, which asks for longer thinking, keeps "high". Only the effort changes: the model is
-# the one the user chose.
-# A slide deck is planned as a whole (what goes on which slide): it keeps the effort it was made at before the
-# chat's Standard became "low".
-MAKE_EFFORTS = {"page": {"standard": "low", "careful": "high", "thorough": "high"},
-                "slides": {"standard": "high", "careful": "high", "thorough": "xhigh"}}
+# Something the AI makes (an interactive page) is mostly writing: a short plan is enough. At "high" Claude thought
+# for minutes before the first line of a page appeared (measured in December 2026 on one request, Claude Code with
+# Opus: 219 s of thinking in a 276 s answer, 23,600 of its 31,500 output tokens, with nothing on screen but a timer;
+# at "low" the same request was finished in 31 s, at "medium" in 59 s). So a page stays at "low" at Fast and Standard
+# and is written at "medium" at Deep. A slide deck is planned as a whole (what goes on which slide): "medium" at
+# every depth. Only the effort changes: the model is the one the user chose.
+MAKE_EFFORTS = {"page": {"fast": "low", "standard": "low", "deep": "medium"},
+                "slides": {"fast": "medium", "standard": "medium", "deep": "medium"}}
 
 
 def make_effort(kind: str | None) -> str | None:
@@ -251,9 +266,9 @@ def save(level_: str | None = None, light_model: bool | None = None, depth: str 
     from . import paths
     upd: dict = {}
     if depth is not None:
-        if depth not in DEPTHS:
+        if depth not in DEPTHS and depth not in OLD_DEPTHS:
             raise ValueError(f"Answer depth must be one of {', '.join(DEPTHS)}")
-        upd["answer_depth"] = depth
+        upd["answer_depth"] = _depth_of(depth)
     if level_ is not None:
         if level_ not in LEVELS:
             raise ValueError(f"AI usage must be one of {', '.join(LEVELS)}")

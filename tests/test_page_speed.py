@@ -1,6 +1,7 @@
 """An interactive page is written sooner and shows life at once (app/makefast.py, app/budget.py make_effort):
 
-- a page is asked for at a lower effort than a chat answer, at Standard depth only, and nothing else is;
+- a page is asked for at "low" at Fast and Standard depth ("medium" at Deep), a slide deck at "medium", and
+  nothing else gets an effort of its own;
 - the request for a page starts the Claude CLI with every lockdown flag it always had, plus that effort, and as
   one stateless call (no live session); an ordinary question is started as before;
 - the stream says what is happening ("Planning the page") before the AI's first word;
@@ -118,13 +119,13 @@ def test_a_page_is_asked_for_at_low_effort_with_the_same_lockdown(cli):
     assert "--input-format" not in argv  # one stateless call: a live session keeps the effort it started with
     assert "--model" not in argv  # the model is whatever the user chose (none here): a page does not pick one
 
-    # an ordinary question: the chat's effort (Standard: "low"), the thread's live session, and no page status
+    # an ordinary question: the chat's effort (Standard: "medium"), the thread's live session, and no page status
     r = c.post("/api/chat/stream", json={"question": "What is this paper about?", "history": [], "thread": "library"})
     ev = _sse(r.text)
     assert ev[-1][0] == "done" and not [d for e, d in ev if e == "status"]
     argv = calls()[-1]
     _locked_down(argv)
-    assert argv[argv.index("--effort") + 1] == "low" and "--input-format" in argv
+    assert argv[argv.index("--effort") + 1] == "medium" and "--input-format" in argv
 
 
 def test_a_page_keeps_the_model_the_user_chose(cli, monkeypatch):
@@ -145,13 +146,15 @@ def test_only_a_page_at_standard_depth_gets_its_own_effort(tmp_path, monkeypatch
     assert budget.make_effort("page") == "low"
     for kind in ("chart", "diagram", "python", "", None, "nonsense"):
         assert budget.make_effort(kind) is None
-    # a slide deck keeps the effort it had before the chat's Standard depth became "low"
-    assert budget.answer_effort() == "low" and budget.make_effort("slides") == "high"
-    monkeypatch.setattr(budget, "answer_depth", lambda: "careful")
-    assert budget.make_effort("page") == "high" and budget.make_effort("slides") == "high" and budget.answer_effort() == "high"
-    monkeypatch.setattr(budget, "answer_depth", lambda: "thorough")
-    assert budget.make_effort("page") == "high" and budget.make_effort("slides") == "xhigh" and budget.answer_effort() == "xhigh"
+    # a page stays at "low" at Fast and Standard and gets "medium" at Deep; a slide deck is "medium" at every depth
+    assert budget.answer_effort() == "medium" and budget.make_effort("slides") == "medium"
+    monkeypatch.setattr(budget, "answer_depth", lambda: "fast")
+    assert budget.make_effort("page") == "low" and budget.make_effort("slides") == "medium" and budget.answer_effort() == "low"
+    monkeypatch.setattr(budget, "answer_depth", lambda: "deep")
+    assert budget.make_effort("page") == "medium" and budget.make_effort("slides") == "medium" and budget.answer_effort() == "medium"
     monkeypatch.setattr(budget, "answer_depth", lambda: "standard")
+    for levels in budget.MAKE_EFFORTS.values():  # nothing is made at "high" or "xhigh" any more
+        assert not set(levels.values()) & {"high", "xhigh", "max"}
     for levels in budget.MAKE_EFFORTS.values():  # only levels the CLI knows are ever passed
         assert set(levels.values()) <= set(claude_cli.EFFORTS) and set(levels) == set(budget.DEPTHS)
 

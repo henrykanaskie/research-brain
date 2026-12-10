@@ -420,17 +420,20 @@ def join_parts(instruction: str, context: str = "") -> str:
 
 
 # A chat answer (the library, region, paper and General chats) runs at the effort the user chose (Library settings,
-# AI usage: Answer depth), on agents that take one (Claude Code's --effort). Other jobs keep the CLI's default.
+# AI usage: Answer depth), on agents that take one (Claude Code's --effort). The deep modes (Research, Deep
+# research, a novelty check: app/budget.py DEEP_PURPOSES) run at DEEP_EFFORT. Other jobs keep the CLI's default.
 ANSWER_PURPOSES = frozenset({"chat", "general"})
 
 
 def answer_kw(b, purpose: str, effort: str | None = None) -> dict:
     """`effort`: this answer's own level (an interactive page is written with less thinking first: app/budget.py
     make_effort) instead of the chat's. It changes the effort only, never what the agent may do."""
-    if not getattr(b, "takes_effort", False) or purpose not in ANSWER_PURPOSES:
-        return {}
     from .. import budget
+    if not getattr(b, "takes_effort", False) or purpose not in ANSWER_PURPOSES | budget.DEEP_PURPOSES:
+        return {}
     try:
+        if purpose in budget.DEEP_PURPOSES:
+            return {"effort": effort or budget.DEEP_EFFORT}
         return {"effort": effort or budget.answer_effort()}
     except Exception:  # noqa: BLE001 (a setting is never worth a failed answer)
         return {}

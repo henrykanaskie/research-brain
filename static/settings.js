@@ -809,11 +809,11 @@
         lm.checked ? 'Small jobs use the lighter model.' : 'Small jobs use your chosen model.'));
       box.append(el('label', { class: 'ls-check', for: 'ls-light-model' }, lm,
         el('span', { text: 'Use a lighter model for small jobs: explaining a link, checking a review answer, suggesting idea cards (Claude: Haiku, Gemini: Flash).' })));
-      // app/budget.py DEPTHS: how hard the AI thinks about a chat answer (Claude Code's --effort)
+      // app/budget.py DEPTHS: how long the AI thinks before a chat answer (Claude Code's --effort), and how much it reads
       box.append(el('div', { class: 'ls-h', text: 'Answer depth', style: 'margin-top:12px' }));
-      for (const [id, name, desc] of [['standard', 'Standard', 'answers at once, and thinks first only when the question needs it'],
-        ['careful', 'Careful', 'thinks every chat answer through before writing: the first words take several times longer'],
-        ['thorough', 'Thorough', 'thinks longest about each chat answer: slowest, and uses more of your plan']]) {
+      for (const [id, name, desc] of [['fast', 'Fast', 'quickest, with the least thinking: answers at once unless the question needs more'],
+        ['standard', 'Standard', 'thinks a little before answering'],
+        ['deep', 'Deep', 'reads more of your library first: more passages for each answer, and an interactive page gets more thought, so it takes longer']]) {
         const r = el('input', { type: 'radio', name: 'ls-answer-depth', value: id, id: `ls-answer-depth-${id}` });
         r.checked = (cur.answer_depth || 'standard') === id;
         r.addEventListener('change', () => { if (r.checked) save({ answer_depth: id }, `Answer depth: ${name}.`); });

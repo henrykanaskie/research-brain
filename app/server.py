@@ -555,7 +555,7 @@ PASSAGE_HEAD_RE = re.compile(r"(?m)^\[\[")  # (a backslash can't sit inside an f
 class AIUsageIn(BaseModel):
     level: str | None = None              # light | balanced | thorough
     light_model_small_jobs: bool | None = None
-    answer_depth: str | None = None       # standard | careful | thorough (app/budget.py DEPTHS: the CLI effort for answers)
+    answer_depth: str | None = None       # fast | standard | deep (app/budget.py DEPTHS; careful and thorough still load)
 
 
 def _usage(days: int = 7) -> dict:
@@ -7280,7 +7280,7 @@ def _research_sse(body: ResearchIn, gather: str = ""):
             events = claude_cli.run_agent(agent_mod.AGENT_INSTRUCTION, context, agent_mod.SYSTEM, cfg,
                                           agent_mod.allowed_tools(names), max_turns=agent_mod.max_turns(),
                                           budget=agent_mod.BUDGET, model=model,
-                                          effort=agent_mod.EFFORT or ("low" if body.fast else None))
+                                          effort=agent_mod.EFFORT or ("low" if body.fast else budget.DEEP_EFFORT))
         ended = {"reason": "done", "text": "", "tool_calls": 0, "turns": 0}
         last_beat = _time.monotonic()
         for ev in events:
@@ -7346,7 +7346,8 @@ def _research_sse(body: ResearchIn, gather: str = ""):
                 (gathered,) = agents.guard_send(backend, "research", gathered)
                 pieces = claude_cli.ask_stream(agent_mod.FALLBACK_INSTRUCTION, gathered, agent_mod.SYSTEM,
                                                heartbeat=STREAM_HEARTBEAT,
-                                               model=agent_mod.FAST_MODEL if body.fast else None)
+                                               model=agent_mod.FAST_MODEL if body.fast else None,
+                                               effort=agent_mod.EFFORT or ("low" if body.fast else budget.DEEP_EFFORT))
             else:
                 pieces = agents.stream_parts(agent_mod.FALLBACK_INSTRUCTION, gathered, agent_mod.FALLBACK_SYSTEM,
                                              backend=backend, heartbeat=STREAM_HEARTBEAT)

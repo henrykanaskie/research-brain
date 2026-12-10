@@ -181,8 +181,17 @@ def commit(sess, question: str, asked: bool = True) -> None:
 
 
 # ---------------------------------------------------------------- sessions
+def _effort_now() -> str | None:
+    try:
+        from . import budget
+        return budget.answer_effort()
+    except Exception:  # noqa: BLE001 (a setting is never worth a failed answer)
+        return None
+
+
 class _Base:
     counts_reply = True  # the server counts the answer (privacy.log_reply); GenericSession's backend wrapper does
+    effort = None  # the answer depth's effort the session was started at (LiveSession), None for one that has none
 
     def __init__(self, key: str, agent_id: str, model: str, system: str):
         self.key, self.agent_id, self.model, self.system, self.system_h = key, agent_id, model, system, _h(system)
@@ -201,6 +210,8 @@ class _Base:
 
     def matches(self, agent_id: str, model: str, system: str, history_questions: list[str]) -> bool:
         if self.dead or self.agent_id != agent_id or self.model != model or self.system_h != _h(system):
+            return False
+        if self.effort is not None and self.effort != _effort_now():  # Answer depth changed: start again at the new one
             return False
         return [q.strip() for q in history_questions] == self.asked
 
@@ -255,11 +266,8 @@ class LiveSession(_Base):
         cli_model = model_of(model)
         if cli_model:
             cmd += ["--model", cli_model]
-        try:  # a chat: the answer depth the user chose (app/budget.py), as a stateless chat answer gets it
-            from . import budget
-            cmd += claude_cli.effort_flags(budget.answer_effort())
-        except Exception:  # noqa: BLE001
-            pass
+        self.effort = _effort_now()  # a chat: the answer depth the user chose (app/budget.py), as a stateless answer gets it
+        cmd += claude_cli.effort_flags(self.effort)
         if system:
             cmd += ["--system-prompt", system]
         from . import procs

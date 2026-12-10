@@ -164,26 +164,27 @@ def test_chat_answers_run_at_the_chosen_depth(server, fake_cli, monkeypatch):  #
     from app import agents, budget, claude_cli
     agents.set_active("claude")
     _general(c, "Why is the sky blue?")
-    # Standard: answers at once, thinking first only when the question needs it (measured: app/budget.py DEPTHS)
+    # Standard, the default: thinks a little before answering (app/budget.py DEPTHS)
+    assert _effort(fake_cli()) == "medium"
+    _locked_down(fake_cli())
+    r = c.put("/api/ai-usage", json={"answer_depth": "fast"})  # answers at once unless the question needs more
+    assert r.status_code == 200 and r.json()["answer_depth"] == "fast"
+    _general(c, "Why is the sky blue?")
     assert _effort(fake_cli()) == "low"
     _locked_down(fake_cli())
-    r = c.put("/api/ai-usage", json={"answer_depth": "careful"})  # every answer thought through, as before
-    assert r.status_code == 200 and r.json()["answer_depth"] == "careful"
+    r = c.put("/api/ai-usage", json={"answer_depth": "deep"})  # the same effort, more of the library read
+    assert r.status_code == 200 and r.json()["answer_depth"] == "deep"
     _general(c, "Why is the sky blue?")
-    assert _effort(fake_cli()) == "high"
+    assert _effort(fake_cli()) == "medium"
     _locked_down(fake_cli())
-    r = c.put("/api/ai-usage", json={"answer_depth": "thorough"})
-    assert r.status_code == 200 and r.json()["answer_depth"] == "thorough"
-    _general(c, "Why is the sky blue?")
-    assert _effort(fake_cli()) == "xhigh"
-    assert c.put("/api/ai-usage", json={"answer_depth": "deep"}).status_code == 400
+    assert c.put("/api/ai-usage", json={"answer_depth": "max"}).status_code == 400
     # other jobs keep the CLI's default; an unknown level is never passed on
     assert claude_cli.ask("q", "ctx") == "hello" and _effort(fake_cli()) is None
     assert claude_cli.effort_flags("ultra") == [] and claude_cli.effort_flags("low") == ["--effort", "low"]
     assert agents.answer_kw(agents.get("claude"), "explain") == {}
     c.put("/api/ai-usage", json={"answer_depth": "standard"})
-    assert budget.answer_effort() == "low"
-    assert budget.DEPTHS == {"standard": "low", "careful": "high", "thorough": "xhigh"}
+    assert budget.answer_effort() == "medium"
+    assert budget.DEPTHS == {"fast": "low", "standard": "medium", "deep": "medium"}
 
 
 def test_a_follow_up_on_an_answer_built_on_one_paper_gets_that_paper(server):  # noqa: F811
