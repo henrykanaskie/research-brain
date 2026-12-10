@@ -170,11 +170,14 @@ def test_export_with_a_passphrase_and_import_it_back(engine, srv, tmp_path):
 
             # ---- importing the encrypted file asks for the passphrase; a wrong one says so and asks again
             profile = f"back-{engine}"
-            page.on("dialog", lambda d: d.accept(profile))  # the profile name (window.prompt)
             with page.expect_file_chooser() as fc:
                 _press(page.get_by_role("button", name="Import a library file…"))
             assert ".rbvault" in (fc.value.element.get_attribute("accept") or "")
             fc.value.set_files(str(sealed))
+            name_box = page.locator(".rb-prompt input")  # the profile name (the app's own prompt dialog)
+            expect(name_box).to_be_focused()
+            name_box.fill(profile)
+            page.keyboard.press("Enter")
             dlg = page.locator("#vault-dialog")
             expect(dlg).to_be_visible()
             expect(dlg).to_contain_text("encrypted with a passphrase")

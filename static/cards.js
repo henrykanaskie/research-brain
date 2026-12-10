@@ -268,7 +268,7 @@
   }
 
   async function del(c) {
-    const ok = rb.confirmDialog ? await rb.confirmDialog('Delete this card?', 'It is removed from this paper’s ideas.', 'Delete') : window.confirm('Delete this card?');
+    const ok = await rb.confirmDialog('Delete this card?', 'It is removed from this paper’s ideas.', 'Delete');
     if (!ok) return;
     try { await api('DELETE', `/api/cards/${enc(c.id)}`); await load(P.pid, false); } catch (e) { toastErr(e, 'Could not delete the card'); }
   }

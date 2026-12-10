@@ -436,7 +436,7 @@
     } catch { return file; }
   }
   async function savePhoto(file) {
-    const title = window.prompt ? (window.prompt('Title for this photo', 'Whiteboard') || 'Photo') : 'Photo';
+    const title = (await rb.promptDialog('Title for this photo', { value: 'Whiteboard', okLabel: 'Save' })) || 'Photo';
     const t = toast('Saving the photo…', 'info', { ms: 60000 });
     try {
       const blob = await shrink(file);

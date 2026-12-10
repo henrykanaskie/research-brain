@@ -216,8 +216,7 @@
   }
 
   async function del(f) {
-    const ok = rb.confirmDialog ? await rb.confirmDialog('Delete this finding?', `${RB.AIName()} saved it during Research. Deleting removes it from memory for good.`, 'Delete')
-      : window.confirm('Delete this finding?');
+    const ok = await rb.confirmDialog('Delete this finding?', `${RB.AIName()} saved it during Research. Deleting removes it from memory for good.`, 'Delete');
     if (!ok) return;
     try { await api('DELETE', `/api/memory/findings/${encodeURIComponent(f.id)}`); toast('Finding deleted', 'info'); load(); }
     catch (e) { toastErr(e, "Couldn't delete"); }

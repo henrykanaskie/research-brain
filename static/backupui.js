@@ -299,7 +299,7 @@
       const change = el('button', { type: 'button', class: 'btn', id: 'bk-change', text: 'Change folder…', onclick: () => { more.hidden = !more.hidden; } });
       const off = el('button', { type: 'button', class: 'btn btn-text', id: 'bk-off', text: 'Turn backups off', onclick: async () => {
         const r = rb();
-        const ok = r && r.confirmDialog ? await r.confirmDialog('Turn backups off?', 'No more backups are made. The ones already in the folder stay there.', 'Turn off') : window.confirm('Turn backups off? The backups already made stay in the folder.');
+        const ok = r && r.confirmDialog ? await r.confirmDialog('Turn backups off?', 'No more backups are made. The ones already in the folder stay there.', 'Turn off') : false;
         if (!ok) return;
         try { paint(await call('PUT', '/api/backup', { choice: 'off' })); say('Backups are off. The ones already made stay in the folder.'); } catch (e) { say(e.message, true); }
       } });

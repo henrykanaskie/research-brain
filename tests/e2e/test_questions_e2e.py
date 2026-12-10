@@ -373,7 +373,6 @@ def test_question_reach_and_scouted_papers(server, browser):
     page = browser.new_page(viewport={"width": 1400, "height": 900}, bypass_csp=True)
     errors = []
     page.on("pageerror", lambda e: errors.append(str(e)))
-    page.on("dialog", lambda d: d.accept())  # the Scout confirmation
     page.set_default_timeout(15_000)
 
     def with_external(route):
@@ -397,6 +396,7 @@ def test_question_reach_and_scouted_papers(server, browser):
     expect(page.locator("#oq-reach-say")).to_contain_text("AI features may read it")
     expect(page.locator("#oq-ai button").first).to_be_enabled()
     reach.locator("[data-reach=scout]").click()
+    page.click("#modal-ok")  # the Scout confirmation (the app's own dialog)
     expect(page.locator(".oq-scout-line")).to_contain_text("Scouting published papers for")
     assert "erosion" in page.locator(".oq-scout-line q").inner_text().lower()
     row = page.locator(".oq-ev[data-kind=external]")
@@ -404,6 +404,7 @@ def test_question_reach_and_scouted_papers(server, browser):
     expect(row.locator(".oq-ext button")).to_have_text("Add to library")
     expect(row).to_contain_text("A. B et al. · 2025 · J. Prop.")
     reach.locator("[data-reach=agent]").click()
+    page.click("#modal-ok")  # the Agent search confirmation
     expect(page.locator("#oq-agent")).to_have_text("Run agent search")
     expect(page.locator(".oq-scout-line").nth(1)).to_contain_text("AI agent search, weekly")
     n = _call(base, "GET", f"/api/notes/{q['id']}")

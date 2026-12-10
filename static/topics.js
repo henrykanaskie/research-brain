@@ -508,7 +508,7 @@
       return h('div', { class: 'g-sec' }, headEl, rows);
     });
     const del = h('button', { class: 'btn btn-danger btn-sm', text: 'Delete region', title: 'Remove the region. Its papers stay in your library.', onclick: async () => {
-      if (!window.confirm(`Delete the region “${d.name}”? Its papers stay in your library.`)) return;
+      if (!await rb.confirmDialog(`Delete the region “${d.name}”?`, 'Its papers stay in your library.', 'Delete region')) return;
       try { await api('DELETE', `/api/topics/${enc(slug)}`); T.sets.delete(slug); if (graphTopic() === slug) showOnGraph(null); T.view = null; render(); if (S.cur) rb.reloadCur(); }
       catch (e) { toastErr(e); }
     } });

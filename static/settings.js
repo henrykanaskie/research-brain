@@ -522,7 +522,7 @@
         try {
           const r = await api('/api/pick-folder', json('POST', { prompt: 'Choose where research brain should save PDFs' }));
           to = r && r.path;
-        } catch { to = window.prompt('Paste the folder where research brain should save PDFs:', f.folder); }
+        } catch { to = await rb().promptDialog('Paste the folder where research brain should save PDFs:', { value: f.folder, okLabel: 'Use this folder' }); }
         to = (to || '').trim();
         if (!to) return;
         // first say what will happen, then do it only on your say-so (app/papers.py plan_move)
@@ -1080,7 +1080,7 @@
       const f = input.files && input.files[0];
       if (!f) return;
       const suggested = (f.name.replace(/\.(zip|rbvault)$/i, '').toLowerCase().replace(/[^a-z0-9_-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40)) || 'imported';
-      const name = (window.prompt('Name for the imported library (a new profile):', suggested) || '').trim().toLowerCase();
+      const name = ((await rb().promptDialog('Name for the imported library (a new profile):', { value: suggested, okLabel: 'Import' })) || '').trim().toLowerCase();
       if (!name) return;
       const encrypted = await isEncrypted(f);
       let why = '';

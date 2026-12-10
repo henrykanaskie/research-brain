@@ -614,13 +614,13 @@
   }
 
   /** Resolves true (OK), false (Cancel) or 'alt' when altLabel gives a third choice. */
-  function confirmDialog(title, text, okLabel = 'Delete', altLabel = '') {
+  function confirmDialog(title, text, okLabel = 'Delete', altLabel = '', opts = {}) {  // opts.danger false: a plain "yes" button
     return new Promise((resolve) => {
       const m = $('#modal');
       $('#modal-title').textContent = title;
       $('#modal-text').textContent = text;
       const ok = $('#modal-ok'), cancel = $('#modal-cancel'), alt = $('#modal-alt');
-      ok.textContent = okLabel;
+      ok.textContent = okLabel; ok.className = opts.danger === false ? 'btn btn-primary' : 'btn btn-danger';
       alt.hidden = !altLabel; alt.textContent = altLabel || '';
       m.hidden = false;
       const prevFocus = document.activeElement;

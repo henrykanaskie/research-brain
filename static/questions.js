@@ -151,8 +151,8 @@
     };
     async function setReach(qid, v) {
       if (v === cur) return;
-      if (v === 'scout' && cur !== 'agent' && !confirm('Scout sends this question’s key words to OpenAlex and arXiv once a day to look for new papers. Nothing goes to an AI agent. Fine for a question you’d ask in public; keep an unpublished idea Private or Library. Turn on Scout?')) return;
-      if (v === 'agent' && !confirm('Agent search sends this question’s title and description to your AI agent about once a week; the agent searches OpenAlex and arXiv (so the words also go there) and proposes papers. Each run uses about as much of your AI plan as one Research question. Your answer and notes are never sent. Turn on Agent search?')) return;
+      if (v === 'scout' && cur !== 'agent' && !await rb.confirmDialog('Turn on Scout?', 'Scout sends this question’s key words to OpenAlex and arXiv once a day to look for new papers. Nothing goes to an AI agent. Fine for a question you’d ask in public; keep an unpublished idea Private or Library.', 'Turn on Scout', '', { danger: false })) return;
+      if (v === 'agent' && !await rb.confirmDialog('Turn on Agent search?', 'Agent search sends this question’s title and description to your AI agent about once a week; the agent searches OpenAlex and arXiv (so the words also go there) and proposes papers. Each run uses about as much of your AI plan as one Research question. Your answer and notes are never sent.', 'Turn on Agent search', '', { danger: false })) return;
       try {
         await api('PUT', `/api/questions/${enc(qid)}/reach`, { reach: v });
         cur = v; draw();

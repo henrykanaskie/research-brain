@@ -451,7 +451,7 @@
   const pick = h('select', { class: 'vb-voice', 'aria-label': 'Voice', title: 'Which voice answers' });
   pick.addEventListener('change', async () => {
     if (pick.value === '__remove') {
-      const ok = rb.confirmDialog ? await rb.confirmDialog('Remove the natural voice?', 'It frees about 480 MB. Answers are read in the computer’s built-in voice instead, and you can download it again any time.', 'Remove') : window.confirm('Remove the natural voice?');
+      const ok = await rb.confirmDialog('Remove the natural voice?', 'It frees about 480 MB. Answers are read in the computer’s built-in voice instead, and you can download it again any time.', 'Remove');
       if (ok === true || ok === 'ok') {
         try { const st = await api('DELETE', '/api/voice'); neural = st; toast('Removed the natural voice.', 'ok'); } catch (e) { toast(e.message || 'Could not remove it', 'error'); }
       }
