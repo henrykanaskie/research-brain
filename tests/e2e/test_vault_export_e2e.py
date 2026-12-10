@@ -26,6 +26,7 @@ ENGINES = ["chromium", "webkit"]
 SHOTS = os.environ.get("RB_E2E_SHOTS")
 PASS = "plasma sheath 42 é"
 MAGIC = b"RBVAULT\x00"
+IMPORT_WAIT = 90000  # ms: one import of the encrypted file, key derivation included, on a very busy computer
 
 
 @pytest.fixture(scope="module")
@@ -185,19 +186,22 @@ def test_export_with_a_passphrase_and_import_it_back(engine, srv, tmp_path):
             _shot(page, f"import-passphrase-dark-{engine}")
             _theme(page, "light")
             box.fill("not the passphrase")
-            page.keyboard.press("Enter")
+            # each try derives the key from the passphrase (scrypt, slow by design): with the Mac's load average at
+            # 120 to 140 the key alone took 1 to 4 s and the whole try 9 to 11 s, against the 5 s this step had. The
+            # test waits for the import's answer itself, and the dialog that follows is then there at once
+            with page.expect_response(lambda r: "/api/vault/import?" in r.url, timeout=IMPORT_WAIT) as tried:
+                page.keyboard.press("Enter")
+            assert tried.value.status == 400
             dlg = page.locator("#vault-dialog")
             expect(dlg.locator("#vx-err")).to_contain_text("Wrong passphrase, or the file is damaged")
             expect(dlg.locator("#vx-err")).to_contain_text("Nothing was imported")
             _shot(page, f"import-passphrase-wrong-light-{engine}")
             assert profile not in _profiles(srv)
             dlg.locator("input[type=password]").fill(PASS)
-            page.keyboard.press("Enter")
+            with page.expect_response(lambda r: "/api/vault/import?" in r.url, timeout=IMPORT_WAIT) as done:
+                page.keyboard.press("Enter")
+            assert done.value.status == 201, done.value.text()
             expect(page.locator("#vault-dialog")).to_have_count(0)
-            for _ in range(200):
-                if profile in _profiles(srv):
-                    break
-                page.wait_for_timeout(100)
             got = _profiles(srv)
             assert got[profile]["notes"] == 1
             assert os.path.exists(os.path.join(got[profile]["path"], "state", "meta.json"))
