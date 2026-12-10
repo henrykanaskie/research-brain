@@ -419,6 +419,7 @@ def hint(question: str, tier: str = "rich", found: dict | None = None) -> str:
     if not d:
         return ""
     kind, alt = d["kind"], d.get("alt")
+    tier = str((getattr(tier, "per", None) or {}).get(BLOCK.get(kind, kind)) or tier)  # a checked model: per format
     if alt:  # two formats fit about equally: name both, the model picks the one that serves the request
         if tier != "lite":
             return (f"\n\n(The user wants {WHAT[kind]} or {WHAT[alt]}, whichever serves the request better: answer "

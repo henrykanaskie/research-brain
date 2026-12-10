@@ -3605,11 +3605,12 @@ def _extras(body) -> str:
     if getattr(body, "voice", False):
         return VOICE_EXTRAS
     from . import formats, intent
-    try:  # small models on this computer get the short guidance (and page specs); hosted ones the full brief
+    try:  # the short guidance (and page specs) or the full brief, by what the model can do (app/capability.py)
         tier = formats.tier_for(_ai_agent())
     except Exception:
         tier = "rich"
-    remember = REMEMBER_RULE if _remember_allowed(tier) else ""
+    # memory by a model on this computer stays its own switch (Memory, About you), whatever brief a check earned it
+    remember = REMEMBER_RULE if _remember_allowed(formats.known_tier(_ai_agent())) else ""
     try:
         making = intent.wants_formats(getattr(body, "question", ""), getattr(body, "make", ""),
                                       getattr(body, "history", None))
@@ -3686,7 +3687,9 @@ def _make_level(body, scope: str) -> dict:
     def named() -> bool:
         vis = _ai_visible(index()["by_id"])
         return bool(_named_papers(q, hist, _lib_papers(vis)))
-    level, rule = intent.make_choice(q, kind, scope, hist, getattr(body, "mode", ""), formats.tier_for(_ai_agent()),
+    # a model on this computer reads slowly: its makes stay quick, whatever brief a check earned it (app/capability.py)
+    level, rule = intent.make_choice(q, kind, scope, hist, getattr(body, "mode", ""),
+                                     "lite" if formats.known_tier(_ai_agent()) == "lite" else formats.tier_for(_ai_agent()),
                                      budget.level(), voice=bool(getattr(body, "voice", False)),
                                      images=len(getattr(body, "images", None) or []), named=named)
     return {"level": level, "rule": rule, "kind": kind, "line": intent.level_line(level, rule, kind)}
@@ -3942,7 +3945,7 @@ def _remember_allowed(tier: str | None = None) -> bool:
             return False
         if tier is None:
             from . import formats
-            tier = formats.tier_for(_ai_agent())
+            tier = formats.known_tier(_ai_agent())
         return tier != "lite" or bool(_paths.load_settings().get("memory_local_models"))
     except Exception:
         return False
@@ -5568,8 +5571,9 @@ def _ai_summary_prompt(n: dict) -> tuple[str, str, str]:
     else:
         raise HTTPException(400, "This paper has no text or abstract to summarise yet. Attach its PDF first.")
     agent = _ai_agent()
-    # a small local model rarely writes diagram code that draws; the big hosted agents do
-    diagrams = not (agent is not None and getattr(agent, "kind", "") == "local-server")
+    # a model on the short brief rarely writes diagram code that draws; one on the full brief does (app/capability.py)
+    from . import formats as _formats
+    diagrams = agent is None or _formats.tier_for(agent) != "lite"
     context = (f"PAPER: {n['title']}\nAuthors: {', '.join(n['authors'][:12])} {n['year'] or ''}\n"
                + (f"Venue: {n['venue']}\n" if n.get("venue") else "") + f"\n{body}")
     return ai_summary_mod.instruction(diagrams, source == "abstract"), context, source
@@ -8103,6 +8107,9 @@ from . import savefile_api  # noqa: E402
 savefile_api.install(app)
 from . import weeks_api  # noqa: E402  (the weekly memory, an option that is off until turned on: app/weeks.py)
 weeks_api.install(app, store=store, index_fn=lambda: index()["by_id"], agent_fn=lambda: _ai_agent())
+
+from . import capability_api  # noqa: E402  (what each AI model can do here, and the check that finds out: app/capability.py)
+capability_api.install(app)
 # figures as vector PDF (app/figpdf.py: the figure editor's PDF export)
 from . import figpdf  # noqa: E402
 figpdf.install(app)

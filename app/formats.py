@@ -14,7 +14,7 @@ import re
 FORMATS: list[dict] = []
 
 
-TIERS = ("rich", "lite")  # rich: capable hosted models get a full brief; lite: small local models get the short version
+TIERS = ("rich", "lite")  # rich: capable models get a full brief; lite: small or unchecked local models get the short version
 
 
 def register(lang: str, when: str, how: str, example: str = "", tiers: dict | None = None) -> None:
@@ -31,12 +31,29 @@ def register(lang: str, when: str, how: str, example: str = "", tiers: dict | No
 
 
 def tier_for(agent) -> str:
-    """Which guidance an AI agent gets: "lite" for models running on this computer (small, short context), "rich"
-    for the rest. Unknown: rich."""
+    """Which guidance an AI agent gets: "rich" (the full brief) or "lite" (the short one). A model that was checked
+    (app/capability.py) gets what the check found, per model, with a part of its own for pages; one that was not
+    gets what is known of its kind: "lite" for a model server on this computer (small, short context), "rich" for
+    the rest. The answer is a str, so callers compare it as before."""
+    try:
+        from . import capability
+        return capability.tier(agent)
+    except Exception:
+        return known_tier(agent)
+
+
+def known_tier(agent) -> str:
+    """What is assumed of an AI nobody has checked, from its kind alone: a model server on this computer gets the
+    short brief (small models, short windows), an agent CLI the full one (they run their makers' large models)."""
     try:
         return "lite" if getattr(agent, "kind", "") == "local-server" else "rich"
     except Exception:
         return "rich"
+
+
+def _tier(tier, lang: str) -> str:
+    """The tier for one format: a checked model can have the full brief and still the short one for pages."""
+    return str((getattr(tier, "per", None) or {}).get(lang) or tier)
 
 
 def get(lang: str) -> dict | None:
@@ -50,7 +67,7 @@ def prompt(tier: str = "rich") -> str:
         return ""
     rows = []
     for f in FORMATS:
-        t = (f.get("tiers") or {}).get(tier) or {}
+        t = (f.get("tiers") or {}).get(_tier(tier, f["lang"])) or {}
         how, example = t.get("how", f["how"]), t.get("example", f["example"])
         row = f"- ```{f['lang']}: {f['when']} {how}"
         if example:
@@ -243,7 +260,7 @@ def limit_diagrams(text: str, keep: int | None, need: str | None = None) -> tupl
 
 def repair_instruction(lang: str, tier: str = "rich") -> str:
     f = get(lang)
-    t = ((f or {}).get("tiers") or {}).get(tier) or {}
+    t = ((f or {}).get("tiers") or {}).get(_tier(tier, lang)) or {}
     rules = f"{f['when']} {t.get('how', f['how'])}" if f else ""
     if lang == "mermaid":
         rules = ("A Mermaid diagram (flowchart, sequenceDiagram, timeline, mindmap, pie, xychart-beta). Every label "
@@ -275,7 +292,7 @@ POLISH_CHECK = {
 def polish_instruction(lang: str, tier: str = "rich") -> str:
     """For POST /api/blocks/polish: the model sees a picture of how its block was drawn and edits it for clarity."""
     f = get(lang)
-    t = ((f or {}).get("tiers") or {}).get(tier) or {}
+    t = ((f or {}).get("tiers") or {}).get(_tier(tier, lang)) or {}
     rules = f"{f['when']} {t.get('how', f['how'])}" if f else ""
     check = POLISH_CHECK.get(lang, "Is it clear, correct and readable, with nothing clipped, crowded or overlapping?")
     return ("The picture shows how the app drew a ```" + lang + " block you wrote (BLOCK, below). Edit it the way a "
