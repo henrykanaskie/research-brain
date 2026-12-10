@@ -124,6 +124,62 @@ example by dropping Copilot's hook switch or Qwen's tool exclusions, and the che
   them). These check that every flag we rely on still appears in `--help` (`codex features list` too), and
   they run the mock-server checks above. A CLI update that drops or renames a switch fails these tests.
 
+## What each model can do: the check
+
+research brain sends every AI the same kinds of request, but not every model can follow the same instructions.
+A capable model gets the app's full brief for charts, diagrams, slides and pages; a small one does better with a
+short brief, and with a page the app builds from a short description. Which one a model gets used to be decided
+by one question, "is it a model server on this computer". It is now decided per model, from a small check
+(`app/capability.py`).
+
+**What the check sends.** Three short requests with fixed, made-up content, and a fourth with a small made-up
+picture when the AI can be handed one:
+
+| Part | The request | How the answer is scored |
+| --- | --- | --- |
+| Exact instructions, and data | Four sensor readings; answer in an exact shape (one sentence with a marker, a `chart` block of JSON with the sum, the word END) | Five rules about the shape; the JSON must parse and hold the right numbers |
+| A page | A small page with four pieces of the page kit described in the request (two sliders, two result tiles) | Read as text: one block named `page`, a complete document, the names and ranges asked for, one script that fills both tiles, nothing loaded from elsewhere, brackets that match. The page is not run |
+| A long request | About 4,000 words of a made-up stock list with a check word at the very start, asked for at the end | The check word comes back (a server that cuts the front of a long prompt loses it) |
+| Pictures | A plain orange square: "which colour" | The word orange |
+
+Facts that cost nothing are read first: Ollama says whether a model takes pictures, so a model that does not is
+not shown one.
+
+**What it costs.** Three or four small requests, once per model: about 6 seconds in all with Claude Opus, about
+two and a half minutes with a 14B model on a Mac (most of it reading the long request). It runs when you press
+**Check what it can do** in Library settings › AI and privacy › AI agent, and once by itself when you choose an AI
+or model there that has not been checked. It never runs when you ask a question.
+
+**What it never does.** It sends nothing from a library: the requests are constants in the file. It adds no flag
+and no tool: each request goes through the adapter's own `ask`, `ask_parts` or `ask_images`, so the lockdown
+above, the privacy check, the send log (purpose "model check") and the usage buffer are the ones every question
+meets. Claude is asked at effort "low".
+
+**What follows from it.** The record is kept in the app's `settings.json` (`agent_capabilities`), one entry per
+AI, saved model and saved address, on this computer. `formats.tier_for(agent)` reads it:
+
+- A finished check: the full brief only when the model kept all five rules, wrote data that parsed with the
+  right numbers and kept the start of the long request; otherwise the short brief. The full page brief only when
+  the page part passed as well; otherwise the JSON page spec, which the app turns into the page.
+- No finished check: what is known of the kind of AI, which is what the app did before: an agent CLI gets the
+  full brief, a model server on this computer the short one.
+- A check that could not run (not signed in, the server is off, the plan's buffer) changes nothing and says why.
+  A part that failed later in a check counts as "cannot".
+
+Three things stay tied to "runs on this computer", whatever a check found: a local model's pages are still built
+by the app from a JSON page spec (`LOCAL_WRITES_PAGES` in `app/capability.py`: the check cannot run a page, and
+the full page brief has not been tried with a local model), its makes stay at the quick reading level (it reads
+slowly), and it writes to memory only when you turned that on.
+
+Settings shows the result under each AI in plain words, one line per part. Other features can ask
+`capability.view(agent)`: `can` holds `brief`, `json`, `page`, `context` and `images` as true, false or null (not
+checked), `tier` and `page` the briefs chosen.
+
+Checked for real on 2026-12-09: Claude Code with Opus passed all five parts; Ollama's qwen2.5-coder:14b passed
+the four it could be given (it takes no pictures); llama3.1:8b, asked only for the page, wrote the right script
+but a piece of a page in a block of another name, so it keeps the short brief. Their answers are kept word for
+word in `tests/test_capability.py`.
+
 ## Supported agents
 
 ### Codex CLI (OpenAI)

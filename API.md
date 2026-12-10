@@ -187,6 +187,16 @@ own origin, trades a one-time code from `POST /api/pair/start` for its key, sent
   in a library; anything but the exact word `normal` there reads as `secure`.
 - `PUT /api/agents/mode` body `{"mode": "secure"|"normal"}` → the same object. 400 for any other value (nothing
   changes). The only way the mode is changed.
+- `GET /api/agents/capability[?id=]` (the active agent when left out) → what that AI's model can do here
+  (`app/capability.py`, docs/agents.md "What each model can do"): `{"id", "name", "model", "tier": "rich"|"lite",
+  "page": "rich"|"lite", "source": "check"|"known", "can": {"brief", "json", "page", "context", "images": true |
+  false | null}, "lines": [{"key", "ok": true|false|null, "text"}], "summary", "checked": ISO time or "",
+  "requests", "seconds", "running": {"step", "of", "label"} | null, "error", "busy"?}`. `source` "known" means no
+  check has finished for this model, and `tier` is the one its kind of AI always got. Reading it sends nothing.
+- `POST /api/agents/capability/check` body `{"id"?: str, "only_new"?: bool}` → the same object plus `"started":
+  bool`. Starts the check in the background (three or four short requests with made-up content, through the
+  agent's usual path); poll the GET for `running`. One check at a time. With `only_new` nothing starts when the
+  model already has a record or the agent is not ready; without it an agent that is not ready answers 409.
 - A chat answered with an AI's own web search in normal mode (`/api/general/stream`, `/api/chat/stream` with
   `web: true`) sends a `status` event `{"text": "Searching the web: <words>", "search": "<words>", "n": int}` for
   each search as it starts, and its `done` carries `"web": true`, `"searches": [str]` and a line in `notes`

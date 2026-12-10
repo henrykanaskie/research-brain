@@ -655,6 +655,14 @@ write the summary or notes, **C** critique, **Alt+C** cite papers, **Shift+L** l
 - **Attach…** in a General chat adds papers, notes, questions or regions for it to read. Nothing else goes along.
 - Conversations are kept in your library and come back next time; **New conversation** starts over.
 
+**What your AI can do here** (Library settings › AI and privacy › AI agent, under each AI that is ready):
+research brain can check a model with three or four short made-up requests (nothing from your library) and then
+says in plain words whether it follows exact instructions, writes data the app can read, writes an interactive
+page, holds a long request and reads pictures. A model that passes gets the app's full instructions; one that does
+not gets shorter ones and the app does more of the design itself, so a small model on your computer still makes
+charts, diagrams, slides and pages. The check runs on **Check what it can do** and once when you choose an AI or
+model that has not been checked; it never runs when you ask a question. Details: [docs/agents.md](docs/agents.md).
+
 **Secure and normal mode** (Library settings › AI and privacy › AI agent › What the AI may do):
 
 | | Secure (the default) | Normal |

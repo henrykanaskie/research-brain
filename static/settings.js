@@ -885,6 +885,7 @@
           const ok = r.agent && r.agent.detection && r.agent.detection.available;
           say(ok ? `research_brain now uses ${a.name}.` : `Saved: ${a.name}. It isn’t ready yet. ${(r.agent.detection || {}).note || ''}`, !ok);
           const app = rb(); if (app && app.loadStatus) app.loadStatus();
+          if (ok && window.__rbCapability) await window.__rbCapability.chosen(a.id);  // a model new here is checked once (static/capability.js)
           renderAgents(list, say);
         } catch (e) { say(e.message, true); renderAgents(list, say); }
       };
@@ -924,14 +925,15 @@
           test.disabled = false;
         });
         li.append(el('div', { class: 'row ag-test' }, test, out));
+        if (d.signed_in !== false && window.__rbCapability) li.append(window.__rbCapability.block(a));  // what this model can do here
       }
       if (a.kind === 'local-server' && a.context && a.context.window) {
-        // the chosen model's context window, and what a small model is good for here (measured with llama3.1:8b)
+        // the chosen model's context window (what the model is good for here: static/capability.js, above)
         const k = (n) => (n >= 1000 ? `${Math.round(n / 1000)}k` : String(n));
         const c = a.context;
         li.append(el('div', { class: 'sub', text: `${c.model}: reads up to ${k(c.window)} tokens at once`
           + (c.model_limit > c.window ? `; the model itself allows ${k(c.model_limit)}, a larger window needs more memory.` : '.') }));
-        li.append(el('div', { class: 'sub', text: 'Works with a small model: questions about your library with citations, charts, diagrams, slides and idea cards. The first answer after a pause takes longer (the model loads).' }));
+        li.append(el('div', { class: 'sub', text: 'The first answer after a pause takes longer (the model loads).' }));
       }
       if (a.kind === 'local-server') {
         const row = el('div', { class: 'row' });
