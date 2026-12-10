@@ -147,6 +147,23 @@ own origin, trades a one-time code from `POST /api/pair/start` for its key, sent
   `{"answer": "markdown (cites notes as [[note-id]] or [[note-id]] p. N)", "sources": [{"id","title","score"}],
    "passages": [{"id","title","page","src","text","score","pdf"}]}` — see "Passage retrieval" below.
 
+### Mimicking an old slide deck (app/slides_mimic.py, app/slides_gantt.py)
+- `POST /api/slides/templates?mimic=1` (multipart `file`, a .pptx or .potx) adds the deck to the slide templates
+  without making it the default; the answer has `mimic`: what was read (`slides`, the count of each kind,
+  `shared_titles`). The deck is read by the app itself, never by an AI: no macro is run, no outside link followed.
+- `GET /api/slides/templates/{id}/profile` gives that summary again. `PUT /api/slides/templates/{id}/share` body
+  `{"on": bool}` is the per-deck choice "also share its slide titles and table headings" (off by default).
+- `POST /api/chat`, `/api/chat/stream` and `/api/general/stream` take `"mimic": "<template id>"`. It counts as
+  picking Slides. A question can also name one of your decks ("mimic my Q3 review deck"). The AI is told the
+  structure only, in a note after the question: the kinds of slide in order, counts, the usual amount on a slide.
+  No title, text, cell, date, speaker note, file name or layout name of the old deck is sent, unless the deck's
+  share choice is on (then slide titles and table headings, through the same privacy check as the rest).
+- The answer's `slides` block gets `"template"` and `"mimic"` (the deck's id). Such a deck is made from the old
+  file, has an outline and a closing slide only when the old deck has one, its tables in the old style, and a
+  logo or strip pasted on every old slide on every new one. No other picture or text of the old deck is kept.
+- In a `timeline` slide, events with `"date"` (or `"start"`) and `"end"` are drawn as a gantt chart (optional
+  `"row"`); a table column of High, Medium, Low is coloured by level.
+
 ### AI agents (app/agents; any AI tool on this computer, never an API key)
 - `GET /api/status` → `{"claude": {"available", "path", "detail"}, "agent": {"id", "name", "kind",
   "available", "version", "path", "signed_in", "note"}, "embedder", "notes", "vault"}`. `claude` keeps its

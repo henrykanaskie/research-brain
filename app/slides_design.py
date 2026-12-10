@@ -324,7 +324,8 @@ def plan(outline: dict, cite_label=None, auto_structure: bool = True) -> list[di
     # one-point slide joins its neighbour, and a long list is tightened, then set in two columns, and only then
     # continued on as few slides as it needs
     from . import slides_lint as L
-    out = L.repair(srcs, upgrade, CAP_LINES)
+    from . import slides_mimic as Mi
+    out = L.repair(srcs, Mi.same_kind(outline, upgrade), CAP_LINES)  # (a deck that mimics an old one keeps to its kinds)
     for p in out:  # how each figure slide is arranged: what the outline says, else from what the slide holds
         if p.get("layout") == "figure":
             p["figure_layout"] = figure_layout(p)
@@ -336,7 +337,6 @@ def plan(outline: dict, cite_label=None, auto_structure: bool = True) -> list[di
     if not auto_structure or not out:
         return L.finish(Sk.enforce(out, back, divider, outline))
     # a deck that mimics an old one (app/slides_mimic.py): an outline or a closing slide only when the old deck has one
-    from . import slides_mimic as Mi
     old = Mi.structure(outline)
     # a deck needs a beginning and an end; weaker models often leave them out
     if out[0]["layout"] != "title" and outline.get("title"):

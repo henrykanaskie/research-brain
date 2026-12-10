@@ -73,6 +73,9 @@ def test_the_profile_reads_kinds_order_amounts_and_the_look(data_dir):
     # kept beside the file, and read again only when the file changes
     assert M.profile_path(t["id"]).is_file()
     assert M.profile(t["id"]) == prof
+    S._path(t["id"]).write_bytes(F.build(closing=False, logo=False))
+    again = M.profile(t["id"])
+    assert not again["deck"]["closing"] and "stamps" not in again["look"] and again["deck"]["n"] == 9
     S.remove_template(t["id"])
     assert not M.profile_path(t["id"]).exists() and M.profile(t["id"]) is None
 
@@ -448,3 +451,13 @@ def test_a_priority_column_is_coloured_by_level():
     from app import slides_pdf as P
     pdf, _notes = P.deck_pdf(S.preview(o, "@lab", 0, [], ""))
     assert pdf.startswith(b"%PDF")
+
+
+def test_points_stay_points_when_the_old_deck_has_no_such_kind(data_dir):
+    from app import slides as S, slides_design as D
+    steps = {"layout": "bullets", "title": "Next steps", "bullets": ["Fix the gauge", "Fit the probe tip", "Add the tests"]}
+    plain, _w = S.normalize({"title": "T", "slides": [steps]})
+    assert [p["layout"] for p in D.plan(plain, auto_structure=False)] == ["process"]
+    t = S.add_template("Old status.pptx", F.build(), mimic=True)
+    o, _w = S.normalize({"title": "T", "template": t["id"], "mimic": t["id"], "slides": [steps]})
+    assert [p["layout"] for p in D.plan(o, auto_structure=False)] == ["bullets"]

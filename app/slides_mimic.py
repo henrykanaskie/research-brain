@@ -536,10 +536,14 @@ def profile(tid: str) -> dict | None:
         return None
     st = p.stat()
     stamp = [int(st.st_size), int(st.st_mtime_ns)]
+    key = (str(p), *stamp)
+    if key in _seen:  # a deck is planned and drawn many times while it is on the page
+        return _seen[key]
     pp = profile_path(tid)
     try:
         got = json.loads(pp.read_text(encoding="utf-8"))
         if isinstance(got, dict) and got.get("version") == VERSION and got.get("file") == stamp:
+            _remember(key, got)
             return got
     except (OSError, ValueError):
         pass
@@ -554,7 +558,17 @@ def profile(tid: str) -> dict | None:
         paths.write_json_atomic(pp, got)
     except Exception:
         pass
+    _remember(key, got)
     return got
+
+
+_seen: dict = {}
+
+
+def _remember(key: tuple, got: dict) -> None:
+    if len(_seen) >= 16:
+        _seen.clear()
+    _seen[key] = got
 
 
 def forget(tid: str) -> None:
@@ -779,6 +793,21 @@ def structure(outline: dict | None) -> dict | None:
     if prof is None:
         return None
     return {"outline": bool(prof["deck"].get("outline")), "closing": bool(prof["deck"].get("closing"))}
+
+
+def same_kind(outline: dict | None, upgrade):
+    """For a deck that mimics an old one: a slide of points becomes another kind (two columns, a table) only when the
+    old deck has slides of that kind; a big number or a row of steps is no part of the old deck's look."""
+    prof = for_outline(outline)
+    if prof is None:
+        return upgrade
+    has = {s.get("kind") for s in prof.get("slides") or []}
+    ok = {k for k, old in (("two-column", ("two-column",)), ("table", ("table", "priority"))) if has & set(old)}
+
+    def up(s: dict) -> dict:
+        got = upgrade(s)
+        return got if got.get("layout") == s.get("layout") or got.get("layout") in ok else s
+    return up
 
 
 def lint(planned: list[dict], outline: dict | None) -> None:
