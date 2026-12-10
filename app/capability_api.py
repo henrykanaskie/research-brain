@@ -44,7 +44,8 @@ class CheckIn(BaseModel):
 @router.post("/api/agents/capability/check")
 def api_capability_check(body: CheckIn):
     b = _backend(body.id)
-    det = agents.detection(b)
+    # looked at again on the button: an AI without a sign-in is never started (it may open a sign-in page and wait)
+    det = agents.detection(b, fresh=not body.only_new)
     if not det.available or det.signed_in is False:
         if body.only_new:
             return {**capability.view(b), "started": False}
