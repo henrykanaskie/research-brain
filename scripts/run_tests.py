@@ -17,7 +17,8 @@ first minutes too.
 
 THE RULE FOR UNRELIABLE BROWSER TESTS (on GitHub Actions, or anywhere with RB_RERUN_BROWSER=1; RB_RERUN_BROWSER=0
 turns it off): when the parallel run failed only on browser tests (tests/e2e), at most RERUN_MAX of them, those tests
-are run again once, at the end, in a fresh pytest process. If every one of them passes the second time, the run
+are run again once, at the end, in a fresh pytest process, each with the whole of its file in the file's order (a
+test may need what the tests before it in its file did). If every one of them passes the second time, the run
 passes and each is reported loudly: the line "INTERMITTENT: <test> failed once, passed on rerun" in the log, the
 GitHub annotation "::warning::INTERMITTENT: <test> - <first line of its first failure>" (the form
 scripts/failure_history.py reads from the logs, counting it as a failure of its file for the order of a full run),
@@ -165,8 +166,12 @@ def rerun(failed: dict[str, str], extra: list[str], say=_say, call=subprocess.ca
     os.close(fd)
     path = Path(name)
     ids = list(failed)
-    cmd = [sys.executable, "-m", "pytest", "-q", *ids, *extra]
-    say(f"\nRunning again, once, in a fresh process, the {len(ids)} browser test(s) that failed:")
+    # Whole files, in their own order: a browser test file shares one server and one browser, and a test may need
+    # what the tests before it did (tests/e2e/test_backup_e2e.py's last test fails every time when run alone). Only
+    # the tests that failed are judged by this second run.
+    files = list(dict.fromkeys(t.split("::", 1)[0] for t in ids))
+    cmd = [sys.executable, "-m", "pytest", "-q", *files, *extra]
+    say(f"\nRunning again, once, in a fresh process, the file(s) of the {len(ids)} browser test(s) that failed:")
     for t in ids:
         say(f"  {t}")
     say("$ pytest " + " ".join(cmd[3:]))

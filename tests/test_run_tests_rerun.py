@@ -143,3 +143,26 @@ def test_when_a_failure_is_not_run_again():
                                                                   "longrepr": "E x"},
            {"nodeid": "b", "when": "call", "outcome": "passed"}]
     assert rt.passed_tests(res) == {"b"} and rt.failed_tests(res) == {"a": "E x"}
+
+
+ORDERED = '''
+from pathlib import Path
+STATE = []
+def test_first():
+    STATE.append("set up by the first test")
+def test_second_needs_the_first():
+    assert STATE, "run alone, this test always fails: it needs test_first"
+    mark = Path(__file__).with_name("ran-once")
+    if not mark.exists():
+        mark.write_text("1")
+        raise AssertionError("the first run fails on purpose")
+'''
+
+
+def test_a_failed_test_is_run_again_with_its_whole_file_in_order(project, capfd):
+    rt, root = project
+    (root / "tests" / "e2e" / "test_ordered_e2e.py").write_text(ORDERED, encoding="utf-8")
+    code, out, _ = _run(rt, root, capfd)
+    assert code == 0, out
+    assert "INTERMITTENT: tests/e2e/test_ordered_e2e.py::test_second_needs_the_first failed once, passed on rerun" in out
+    assert "INTERMITTENT: tests/e2e/test_ordered_e2e.py::test_first" not in out  # only the failed tests are judged

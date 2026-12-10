@@ -973,7 +973,8 @@ python scripts/main_status.py --tag              # exit 0 only when that commit 
   only for a release or a run of everything. `TAG: ALLOWED` needs a finished run of everything on the commit and
   every job a release runs passed on it, so none of them is first run inside a release.
 - **Unreliable browser tests.** In CI a browser test (`tests/e2e`) that fails is run once more at the end of its job,
-  in a fresh process (`scripts/run_tests.py`; at most 5 tests, and only when nothing else failed). Passing then, the
+  in a fresh process, with the rest of its file in order (`scripts/run_tests.py`; at most 5 tests, and only when
+  nothing else failed). Passing then, the
   job passes and the test is reported loudly: `INTERMITTENT: <test> failed once, passed on rerun` in the log, the
   warning `INTERMITTENT: <test> - <first line of the error>` on the run's page, and its first failure in full in the
   job's summary. Failing twice, the job fails. The non-browser tests and the timing tests are never run again.
