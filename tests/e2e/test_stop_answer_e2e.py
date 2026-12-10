@@ -60,6 +60,19 @@ def _alive(pid: int) -> bool:
     return bool(st) and not st.startswith("Z")  # a zombie (never reaped) counts as left behind: it fails below
 
 
+def _story(server, n0):
+    """What the agent processes and the server did since n0, for a failure message: which processes started (live
+    or not), each turn's start, the stops, and the server's lines about live chat."""
+    t0 = None
+    out = []
+    for e in _events(server["log"])[n0:]:
+        t0 = t0 or e.get("t", 0)
+        out.append(f"{e.get('t', 0) - t0:7.3f} {e['pid']} {e['event']} " + " ".join(
+            f"{k}={str(v)[:60]!r}" for k, v in e.items() if k not in ("pid", "event", "t")))
+    log = [x for x in server["srv"].log().splitlines() if "live" in x or "session" in x or "stopp" in x]
+    return "\n".join(out + ["server:"] + log[-20:])
+
+
 def _wait(cond, timeout=10.0):
     end = time.monotonic() + timeout
     while time.monotonic() < end:
@@ -178,7 +191,7 @@ def test_stop_a_library_answer_keeps_the_live_session(ctx, server):
     assert _alive(pid)
     _next_question_works(page)
     turns = [e["pid"] for e in _events(server["log"])[n0:] if e["event"] == "turn"]
-    assert turns == [pid, pid], turns
+    assert turns == [pid, pid], f"turns by {turns}, not all by {pid}:\n{_story(server, n0)}"
     took, pid2, text2 = _stop_mid_answer(page, server, "button")
     _check_stopped(page, text2, took)
     assert pid2 == pid and _alive(pid)

@@ -421,7 +421,7 @@ class LiveSession(_Base):
 
         def watchdog():
             if not over.wait(INTERRUPT_GRACE):
-                print("[research_brain] the live session didn't stop when asked: closed")
+                print("[research_brain] the live session didn't stop when asked: closed", flush=True)
                 self.close()
         threading.Thread(target=watchdog, daemon=True, name="rb-chat-interrupt").start()
 
@@ -577,6 +577,10 @@ def session_for(key: str, backend, model: str, system: str, history_questions: l
             s.used = time.monotonic()
             return s
         if s is not None:
+            why = ("it had ended" if s.dead else "it was still busy with a turn" if s.lock.locked()
+                   else "it was over its limit" if limit is not None and held(s) > limit
+                   else "the conversation or the AI's settings changed")
+            print(f"[research_brain] live chat: a new session for this conversation ({why})", flush=True)
             _live.pop(key, None)
             s.close()
         while len(_live) >= MAX_LIVE:
