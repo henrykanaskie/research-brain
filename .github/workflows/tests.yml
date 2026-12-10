@@ -85,6 +85,61 @@ jobs:
           if [ "$RB_FULL" = "true" ]; then python scripts/run_tests.py -- -rfEs -p no:cacheprovider
           else python scripts/test_changed.py -- -rfEs -p no:cacheprovider; fi
 
+  # The real Antigravity CLI on Linux and Windows (no account: a mock API stands in for Google's). It installs
+  # `agy` with Google's own installer, as a user would, and runs the adapter's tests, which must find the program
+  # where the installer put it and then prove the lockdown on that system: a planted user folder (MCP server,
+  # plugin, hooks, rules) is not used when research brain starts the CLI, and is used when the CLI is started
+  # without the lockdown. On main, weekly and by hand, not for releases: it downloads a large program from Google.
+  antigravity:
+    if: github.ref == 'refs/heads/main' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: |
+            requirements.txt
+            requirements-dev.txt
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt -r requirements-dev.txt
+      - name: Install the Antigravity CLI with Google's installer (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          curl -fsSL https://antigravity.google/cli/install.sh | bash
+          ls -l ~/.local/bin/agy
+      - name: Install the Antigravity CLI with Google's installer (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          irm https://antigravity.google/cli/install.ps1 | iex
+          Get-Item "$env:LOCALAPPDATA\agy\bin\agy.exe"
+      - name: What the program says about itself here
+        shell: bash
+        env:
+          AGY_CLI_DISABLE_AUTO_UPDATE: "true"
+        run: |
+          AGY="$HOME/.local/bin/agy"; [ -x "$AGY" ] || AGY="$LOCALAPPDATA/agy/bin/agy.exe"
+          "$AGY" --version
+          "$AGY" --help 2>&1 | head -60
+          "$AGY" models 2>&1 | head -5 || true
+          python -c "from app.agents import antigravity, get; b = get('antigravity'); print('found at', b.find()); print(b.detect())"
+      - name: The adapter's tests with the real program
+        env:
+          RB_FAKE_CLAUDE: "1"
+          RB_EMBEDDER: tfidf
+          PYTHONUTF8: "0"
+          RB_REQUIRE_REAL_AGY: "1"
+        run: python -m pytest -q tests/test_agent_cli_adapters.py -k antigravity -rfEs -p no:cacheprovider
+
   # The app's own code on macOS, and on the oldest Python it supports: releases and manual runs.
   platforms:
     if: startsWith(github.ref, 'refs/tags/') || github.event_name == 'workflow_dispatch'

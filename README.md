@@ -378,7 +378,7 @@ An AI adds summary critiques, explanations of links, and **Ask your library**. E
 
 | Option | Cost |
 | --- | --- |
-| **Antigravity CLI** (recommended on a Mac) | free with a Google account, within a weekly limit |
+| **Antigravity CLI** (recommended; Windows, Mac, Linux) | free with a Google account, within a weekly limit |
 | **Ollama** or **LM Studio** | free and offline, but needs a powerful computer |
 | **GitHub Copilot CLI** | small free monthly allowance (version 1.0.109 or newer) |
 | **Gemini CLI** | only if you already have it (the `gemini` command); free with a Google account, within a limit |
@@ -402,54 +402,74 @@ An AI adds summary critiques, explanations of links, and **Ask your library**. E
 
 ### Setting up Antigravity (free)
 
-1. Install it. You don't need Node.js or npm. Open a terminal (see the help below), then paste one line and press
-   Enter:
-   - Mac or Linux: `curl -fsSL https://antigravity.google/cli/install.sh | bash`
-   - Windows (in PowerShell): `irm https://antigravity.google/cli/install.ps1 | iex`
-2. Check it worked: run `agy --version`. It should print a version number. If the terminal says the command is
-   not found, open a new terminal window and try again.
-3. Sign in: run `agy`. It may first ask about a colour scheme and a display mode; any choice works. When it
-   offers ways to sign in, choose **Google OAuth** (your personal Google account) and finish in the browser
-   window that opens.
-4. Leave the program by typing `/exit` (or press Ctrl+D twice).
-5. Check the sign-in: run `agy models`. If you are signed in, it prints a list of models.
-6. In research brain, open **Settings › Library settings › AI agent** and click **Check again**. "Antigravity CLI"
+It works the same on Windows, Mac and Linux. The steps differ only in the window you type into and the install
+line. The same steps, for your system, are in research brain under **Settings › Library settings › AI agent ›
+Antigravity CLI › Set it up, step by step**.
+
+**Windows**
+
+1. Open PowerShell: press the Windows key, type `PowerShell`, press Enter.
+2. Paste this line and press Enter: `irm https://antigravity.google/cli/install.ps1 | iex`
+   (You don't need Node.js or npm. It puts one program, `agy.exe`, in `%LOCALAPPDATA%\agy\bin`.)
+3. Close that window and open a new PowerShell window. Type `agy --version`. It prints a version number.
+   If it says agy is not recognized, type `& "$env:LOCALAPPDATA\agy\bin\agy.exe" --version` instead.
+
+**Mac or Linux**
+
+1. Open Terminal (Mac: Finder › Applications › Utilities › Terminal).
+2. Paste this line and press Enter: `curl -fsSL https://antigravity.google/cli/install.sh | bash`
+   (You don't need Node.js or npm. It puts one program, `agy`, in `~/.local/bin`.)
+3. Close that window and open a new Terminal window. Type `agy --version`. It prints a version number.
+   If it says the command is not found, type `~/.local/bin/agy --version` instead.
+
+**Then, on every system**
+
+4. Sign in: type `agy`. It may first ask about a colour scheme and a display mode; any choice works. When it
+   offers ways to sign in, choose **Google OAuth**. A browser window opens: pick your Google account, allow the
+   sign-in, and go back to the window you typed in.
+   On a computer with no browser (a Linux server, or over SSH), `agy` prints a web address instead: open it in a
+   browser on any computer, sign in, and paste the code the page shows back into the terminal.
+5. Leave the program by typing `/exit`.
+6. Check the sign-in: type `agy models`. A list of models means you are signed in. *Please sign in* means the
+   browser step did not finish: do step 4 again.
+7. In research brain, open **Settings › Library settings › AI agent** and click **Check again**. "Antigravity CLI"
    should say *installed, signed in*.
-7. Choose it with its round button (it then says *In use*), then press **Test**. It asks one small question and
+8. Choose it with its round button (it then says *In use*), then press **Test**. It asks one small question and
    shows the answer, or the reason it failed.
 
 <details>
-<summary>Help with these steps</summary>
+<summary>Good to know</summary>
 
-- **Opening a terminal:** Windows: Start menu › *Terminal* or *PowerShell*. Mac: Finder › Applications › Utilities ›
-  Terminal.
-- **Command not found:** if a new terminal window doesn't help, type the full path instead, for example
-  `~/.local/bin/agy --version` on a Mac. research brain also looks in that folder itself.
-- Antigravity updates itself. To update it by hand, run `agy update`.
-- research brain uses your Antigravity sign-in (on a Mac it is kept in the keychain). It does not use a Gemini
-  API key.
-- research brain never lets Antigravity use tools: it can't run commands, read or change files, or browse.
+- research brain finds `agy` by itself in the folder the installer uses (`~/.local/bin`, on Windows
+  `%LOCALAPPDATA%\agy\bin`), also when the command is "not found" in a terminal. If you installed it somewhere
+  else, set the environment variable `RB_ANTIGRAVITY_BIN` to the full path of the program before you start
+  research brain.
+- Antigravity updates itself. To update it by hand, type `agy update`.
+- research brain uses your Antigravity sign-in. Antigravity keeps it in the Mac's keychain, in Windows Credential
+  Manager, or in the Linux desktop's keyring; on a computer without one, in a file in your home folder. It
+  does not use a Gemini API key.
+- research brain never lets Antigravity use tools, on any system: it can't run commands, read or change files, or
+  browse, and the MCP servers, plugins and hooks you may have set up in Antigravity are not used for research
+  brain's questions (they stay as they are for your own use of `agy`).
 - The AI choice is also in the top bar: click the AI name. A green dot means it's ready.
 </details>
 
-**If something goes wrong**
+**If something goes wrong** (the same list is in Settings, under *If it does not work*)
 
-- *Not found* or *Couldn't find `agy`*: it isn't installed, or it is somewhere unusual. Install it, then click
-  **Check again**.
-- *Installed, not signed in*, or *Antigravity CLI isn't signed in*: run `agy`, choose Google OAuth, finish in the
-  browser, type `/exit`, then click **Check again**.
-- *Couldn't reach Google to check the sign-in*: there was no internet connection just then. Try again later.
-- *Antigravity CLI usage limit reached*: your plan's limit is used up. `agy usage` shows when it resets.
-- *Antigravity CLI here is too old or too new for research brain*: run `agy update`, and update research brain.
-- *Couldn't read its sign-in from the system keychain*: run `agy` once in Terminal, and allow keychain access if the
-  Mac asks.
+| What you see | What it means | What to do |
+| --- | --- | --- |
+| *Couldn't find `agy`* | The program is not installed, or it is in a folder research brain does not look in. | Do steps 1 to 3, then click **Check again**. Installed somewhere else: see *Good to know*. |
+| *installed, not signed in*, or *Antigravity CLI isn't signed in* | The program is there but has no Google sign-in (or the sign-in ran out). | Type `agy`, choose Google OAuth, finish in the browser, type `/exit`, then click **Check again**. |
+| *Couldn't reach Google to check the sign-in* | Google did not answer just then. | Check the internet connection and click **Check again**. `agy models` shows the same check. |
+| Signed in, but **Test** shows an error | The words after *error:* or *It said:* are Antigravity's own. | Type `agy` and ask it anything. If that fails too, the trouble is with the Google account or Google's service. If it works there, type `agy update` and press **Test** again. |
+| *Antigravity CLI usage limit reached* | The account's limit for now is used up. | `agy usage` shows what is left and when it starts again. Wait, or choose another AI. |
+| *too old or too new for research brain* | The program's switches differ from the version research brain was checked with. | Type `agy update`, and update research brain. |
+| *couldn't read its sign-in from the system keychain* | The system's keychain or keyring refused. | Type `agy` once and allow it to use the keychain if the computer asks. |
+| *Stopped Antigravity CLI: it tried to use a tool* | Antigravity tried to run a command or read a file; research brain stopped it. Nothing was run. | Ask again. If it keeps happening, update research brain. |
 
-**Windows and Linux:** Antigravity is off by default in research brain there, because the way research brain keeps
-it from using tools was only checked on a Mac (Settings says so under "Antigravity CLI"). You can turn it on by
-setting the environment variable `RB_EXPERIMENTAL_AGENTS=antigravity` before you start research brain. It then
-refuses to run while Antigravity has any MCP server or plugin set up, and tells you which, and how to remove them.
-The free choices that are checked on those systems are Gemini CLI (if you still have `gemini`), GitHub Copilot
-CLI and Ollama.
+What was checked where: with a signed-in Google account, on a Mac. On Windows and Linux the program, the way
+research brain starts it and the way it is kept from using tools were checked with the real `agy` and a made-up
+answer service, without a Google account; signing in there follows Google's own instructions.
 
 ## Updating
 
@@ -507,8 +527,8 @@ own documentation says how to remove them. `uv cache clean` frees the installer'
 | The update *didn't take* | Close research brain, wait a minute, and run the installer again. |
 | The app doesn't open, or closes at once | Read the end of the log (see [Reporting a problem](#reporting-a-problem)). |
 | The first start is slow | Normal once; later starts take about a second. |
-| Antigravity CLI is installed but research brain says not signed in | Run `agy` in Terminal, choose **Google OAuth**, finish in the browser, type `/exit`, then click **Check again** in Settings. |
-| The AI shows a red dot | In Terminal, run the AI's name (`agy`, `gemini`, `claude`…), sign in, and pick it again. |
+| Antigravity CLI is installed but research brain says not signed in | Run `agy` in Terminal (Windows: PowerShell), choose **Google OAuth**, finish in the browser, type `/exit`, then click **Check again** in Settings. |
+| The AI shows a red dot | In Terminal (Windows: PowerShell), run the AI's name (`agy`, `gemini`, `claude`…), sign in, and pick it again. |
 | *Copilot … is too old* | Run `copilot update`. |
 | Not much disk space | Run `uv cache clean`, and prefer Antigravity over Ollama. |
 | *Rate limited* or *couldn't reach* when adding papers | Add [free keys](#free-keys-for-looking-papers-up-recommended). |

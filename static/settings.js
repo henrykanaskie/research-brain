@@ -106,8 +106,9 @@
   .ls-agents .st.ok { color: var(--moss); }
   .ls-agents .st.warn { color: var(--ochre); }
   .ls-agents .ag-setup summary { cursor: pointer; color: var(--ink); }
-  .ls-agents .ag-setup ol { margin: 6px 0 2px; padding-left: 20px; }
-  .ls-agents .ag-setup ol li { padding: 3px 0; border: 0; box-shadow: none; background: none; font: inherit; }
+  .ls-agents .ag-setup ol, .ls-agents .ag-setup ul { margin: 6px 0 2px; padding-left: 20px; }
+  .ls-agents .ag-setup ul { list-style: disc; }
+  .ls-agents .ag-setup ol li, .ls-agents .ag-setup ul li { padding: 3px 0; border: 0; box-shadow: none; background: none; font: inherit; }
   .ls-agents .ag-setup code { font: 12px/1.4 var(--mono); background: color-mix(in srgb, var(--ink) 7%, transparent); padding: 1px 4px; border-radius: 3px; user-select: all; -webkit-user-select: all; overflow-wrap: anywhere; }
   .ls-agents .ag-test { align-items: center; }
   .ls-agents .ag-test-out { font-size: 12.5px; color: var(--ink-2); overflow-wrap: anywhere; }
@@ -900,6 +901,11 @@
         li.append(el('details', Object.assign({ class: 'sub ag-setup' }, (d.available && d.signed_in === true) ? {} : { open: '' }),
           el('summary', { text: 'Set it up, step by step' }),
           el('ol', null, ...a.setup.map((t) => el('li', null, ...code(t))))));
+        if ((a.trouble || []).length) {  // what each message means and what to do about it
+          li.append(el('details', { class: 'sub ag-setup ag-trouble' },
+            el('summary', { text: 'If it does not work' }),
+            el('ul', null, ...a.trouble.map(([see, fix]) => el('li', null, el('b', null, ...code(see)), document.createTextNode(': '), ...code(fix))))));
+        }
       }
       if (d.available) {
         const out = el('span', { class: 'ag-test-out', role: 'status' });

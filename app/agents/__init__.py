@@ -358,6 +358,12 @@ def describe(b: Backend, fresh: bool = False) -> dict:
             out["setup"] = [str(x) for x in steps()]
         except Exception:
             pass
+    trouble = getattr(b, "trouble", None)
+    if callable(trouble):  # what each message means and what to do: [[what you see, what to do], ...]
+        try:
+            out["trouble"] = [[str(x) for x in row[:2]] for row in trouble()]
+        except Exception:
+            pass
     if b.kind != "local-server":
         out["model"] = model_for(b.id)
         # suggested models, only where listing them is free (no process start, no network)

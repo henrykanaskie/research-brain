@@ -1,10 +1,14 @@
 """Google Antigravity CLI (`agy`), on the user's Google sign-in. Google's successor to the Gemini CLI: a
 separate program with its own flags, settings and sign-in (the Gemini CLI adapter is app/agents/gemini.py).
 
-Verified against Antigravity CLI 1.5.27 on macOS (2026-12-08) by running the real CLI against a local mock
-Gemini API (`modelProvider: gemini`, injected by the test only) with a planted user folder (an MCP server,
-a plugin with its own MCP server and hook, hooks, GEMINI.md / AGENTS.md files, a skill, an agent file named
-like ours, settings that allow everything) and reading the requests, and once against Google's service.
+The lockdown is the same on macOS, Windows and Linux: the same command line, the same files and a private
+home folder. Verified against Antigravity CLI 1.5.27 by running the real CLI against a local mock Gemini API
+(`modelProvider: gemini`, injected by the test only) with a planted user folder (an MCP server, a plugin
+with its own MCP server and hook, hooks, GEMINI.md / AGENTS.md files, a skill, an agent file named like
+ours, settings that allow everything) and reading the requests: on macOS (2026-12-08, and once against
+Google's service), and on Linux and Windows on GitHub's machines (the `antigravity` job of
+.github/workflows/tests.yml, which also runs the CLI unlocked with the same planted folder to show that the
+hook and the server do run there without the lockdown).
 A default headless session offers the model 15 tools that run without confirmation (read_file,
 run_command, write_file, edit_file, search_web, invoke_subagent, ...). With the lockdown below it is
 offered one inert tool, `manage_task` (lists or stops background tasks; there are none, since nothing can
@@ -19,32 +23,40 @@ start one), the system prompt is ours, and nothing from the user's folder is rea
         resource the CLI knows: read_file(*), write_file(*), read_url(*), execute_url(*), command(*),
         mcp(*). Deny rules beat ask and allow, and the run's permissions replace the user's own lists.
         No access outside the workspace, terminal sandbox on, slash commands off.
-  The user's Antigravity folder is not read (macOS): HOME for the CLI is a private folder inside the run's
-        own, holding nothing but a link to the user's Keychains folder, which is where the sign-in lives.
-        So no MCP server starts, no hook or plugin runs, no rules, skills or agents of the user's reach the
-        model, and the conversation the CLI keeps is deleted with the run's folder.
+  The user's Antigravity folder is not read: the CLI keeps everything of the user's under the home folder
+        (~/.gemini: MCP servers, hooks, plugins, rules, skills, agents, settings, conversations), and its
+        home for the run is a private folder inside the run's own (HOME; on Windows also USERPROFILE,
+        APPDATA, LOCALAPPDATA, HOMEDRIVE and HOMEPATH; the XDG_*_HOME variables are dropped). So no MCP
+        server starts, no hook or plugin runs, no rules, skills or agents of the user's reach the model,
+        and the conversation the CLI keeps is deleted with the run's folder.
+  The sign-in, and nothing else of the user's, still reaches the CLI:
+        macOS    the private home holds a link to the user's Keychains folder (the sign-in is a Keychain item)
+        Windows  Credential Manager belongs to the Windows account, not to a folder: nothing to do
+        Linux    the Secret Service (GNOME Keyring, KWallet) is reached over the session's D-Bus, not
+                 through the home folder: nothing to do
+        any      where the CLI keeps the sign-in in a file instead (no keyring: a computer without a
+                 desktop session, WSL, SSH, a locked Keychain), that one file,
+                 ~/.gemini/antigravity-cli/antigravity-oauth-token, is linked into the private home
   env   AGY_*, ANTIGRAVITY_* and API keys are dropped (the run uses the Google sign-in, never a paid key or
         another gateway); AGY_CA_CERT is kept; the CLI's auto-update is off.
   Tool guard: the first event must report permission mode "strict" and our agent, and any tool step kills
         the process group (ToolGuardError).
 
-Why a private HOME and not flags: the CLI has no switch for "no MCP servers, no hooks, no plugins". Checked
+Why a private home and not flags: the CLI has no switch for "no MCP servers, no hooks, no plugins". Checked
 on 1.5.27 with the user's real folder in place: an MCP server listed in ~/.gemini/config/mcp_config.json is
 started even when it is marked disabled, and when enabled the model is offered call_mcp_tool,
 list_resources and read_resource; hooks from ~/.gemini/config/hooks.json run; a plugin's MCP server and
-hooks run. A hooks.json in the run's folder can switch a named hook off, but nothing switches the servers
-off.
+hooks run.
 
-Windows and Linux: NOT verified (the sign-in is kept in Windows Credential Manager or the Secret Service,
-and whether the CLI finds it from a private HOME there is untested). There the CLI runs with the user's
-real folder: research_brain switches the user's named hooks off for the run and refuses to start while
-that folder has any MCP server or plugin, and the adapter is off unless RB_EXPERIMENTAL_AGENTS names it.
+What was proven with an account and where: the run against Google's service was made on macOS only. On
+Windows and Linux the lockdown is proven with the real CLI and a mock API (no account). That a sign-in kept
+in Credential Manager or the Secret Service is found from the private home follows from how those stores
+work and is not tested with an account. If it were not found, the CLI would say "not signed in": the
+lockdown does not depend on it.
 
 Residual risk: one inert tool stays offered (manage_task). The CLI cuts a request longer than about 191,000
 bytes from the END without saying so; longer prompts are fitted first (app/agents/fit.py) and the user is
-told. Telemetry follows the user's Google account setting (there is no switch for one run). In the
-Windows/Linux mode the user's own GEMINI.md / AGENTS.md rules and skill descriptions reach the model and
-the conversation is kept in ~/.gemini/antigravity-cli.
+told. Telemetry follows the user's Google account setting (there is no switch for one run).
 """
 from __future__ import annotations
 
@@ -78,37 +90,62 @@ AGENT_HEAD = ("---\n"
               "subagent: false\n"
               "commandExecutionPolicy: off\n"
               "---\n\n")
+TERM = "PowerShell" if os.name == "nt" else "Terminal"   # what the user opens to type a command
 MAX_PROMPT_BYTES = 180_000   # the CLI keeps about 191,500 bytes of a request and drops the rest, from the end
 
 
-def isolated() -> bool:
-    """Whether the CLI runs with a private HOME (verified on macOS only, see the module docstring)."""
-    return sys.platform == "darwin"
+TOKEN_FILE = (".gemini", "antigravity-cli", "antigravity-oauth-token")   # the sign-in, where no keyring holds it
+HOME_VARS = ("HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "HOMEDRIVE", "HOMEPATH", "XDG_CONFIG_HOME",
+             "XDG_DATA_HOME", "XDG_CACHE_HOME", "XDG_STATE_HOME")
 
 
-def user_config() -> Path:
-    """The user's Antigravity customization folder (MCP servers, hooks, plugins)."""
-    return Path.home() / ".gemini" / "config"
-
-
-def _json(path: Path) -> dict:
+def _link(target: Path, link: Path, folder: bool = False) -> bool:
+    """Make `link` stand for `target`: a symbolic link, or for a file where those need a privilege (Windows) a
+    hard link, or a copy only this user can read (it is deleted with the run's folder)."""
+    link.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
     try:
-        data = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return {}
-    return data if isinstance(data, dict) else {}
-
-
-def user_extras() -> tuple[list[str], list[str], list[str]]:
-    """(MCP server names, plugin names, hook names) in the user's folder. An unreadable file counts as empty."""
-    cfg = user_config()
-    servers = _json(cfg / "mcp_config.json").get("mcpServers")
-    servers = sorted(servers) if isinstance(servers, dict) else []
-    try:
-        plugins = sorted(p.name for p in (cfg / "plugins").iterdir() if p.is_dir())
+        os.symlink(target, link, target_is_directory=folder)
+        return True
     except OSError:
-        plugins = []
-    return servers, plugins, sorted(_json(cfg / "hooks.json"))
+        if folder:
+            return False
+    try:
+        os.link(target, link)
+        return True
+    except OSError:
+        pass
+    try:
+        fd = os.open(str(link), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        with os.fdopen(fd, "wb") as f:
+            f.write(target.read_bytes())
+        return True
+    except OSError:
+        return False
+
+
+def private_home(workdir: Path) -> dict:
+    """The home folder the CLI gets for one run, as environment variables: an empty private folder holding
+    only the way to the user's sign-in (see the module docstring). The same on every system."""
+    home = workdir / "home"
+    home.mkdir(parents=True, exist_ok=True, mode=0o700)
+    env = {"HOME": str(home)}
+    if os.name == "nt":
+        roaming, local = home / "AppData" / "Roaming", home / "AppData" / "Local"
+        roaming.mkdir(parents=True, exist_ok=True)
+        local.mkdir(parents=True, exist_ok=True)
+        drive, tail = os.path.splitdrive(str(home))
+        env.update({"USERPROFILE": str(home), "APPDATA": str(roaming), "LOCALAPPDATA": str(local),
+                    "HOMEDRIVE": drive, "HOMEPATH": tail or "\\"})
+    elif sys.platform == "darwin":
+        keys = Path.home() / "Library" / "Keychains"
+        link = home / "Library" / "Keychains"
+        if keys.is_dir() and not link.exists():
+            _link(keys, link, folder=True)
+    token = Path.home().joinpath(*TOKEN_FILE)
+    mine = home.joinpath(*TOKEN_FILE)
+    if token.is_file() and not mine.exists():
+        _link(token, mine)
+    return env
 
 
 def agent_file(system: str) -> str:
@@ -125,42 +162,87 @@ class AntigravityBackend(CliBackend):
     name = "Antigravity CLI"
     home = "https://antigravity.google/docs/getting-started"
     cost_note = ("Free with a personal Google account, within a weekly limit (per Google's plans page at the time "
-                 "of writing; limits change). Paid Google AI plans raise it. `agy usage` in Terminal shows what "
+                 "of writing; limits change). Paid Google AI plans raise it. `agy usage` shows what "
                  "is left.")
     bin_names = ("agy",)
     bin_env = "RB_ANTIGRAVITY_BIN"
     extra_paths = ("~/AppData/Local/agy/bin/agy",)
     verified_version = "1.5.27"
-    update_hint = "Open Terminal and run `agy update`."
+    update_hint = f"Open {TERM} and run `agy update`."
     install_hint = ("Install it from https://antigravity.google/docs/getting-started (the Antigravity CLI), then "
-                    "open Terminal, run `agy` once and sign in with Google.")
-    signin_hint = ("Open Terminal, run `agy`, choose “Google OAuth” and finish in the browser; then type `/exit` "
+                    f"open {TERM}, run `agy` once and sign in with Google.")
+    signin_hint = (f"Open {TERM}, run `agy`, choose “Google OAuth” and finish in the browser; then type `/exit` "
                    "and press Check again here.")
 
     lists_models_cheaply = True   # models() only hands back what the last sign-in check read
 
     def setup(self) -> list[str]:
-        """The steps from nothing to a working Antigravity, for Settings (text in `backticks` is something to type)."""
+        """The steps from nothing to a working Antigravity on this system, for Settings (text in `backticks` is
+        something to type). The install commands and folders are the ones in Google's own install scripts."""
         if os.name == "nt":
-            install = "Open PowerShell and paste: `irm https://antigravity.google/cli/install.ps1 | iex`"
-            where = "`%LOCALAPPDATA%\\agy\\bin\\agy --version`"
-            term = "PowerShell"
+            steps = [
+                "Open PowerShell (press the Windows key, type PowerShell, press Enter) and paste: "
+                "`irm https://antigravity.google/cli/install.ps1 | iex`",
+                "Close that window, open a new PowerShell window and type `agy --version`. It prints a number such "
+                f"as {self.verified_version}. If it says agy is not recognized, type "
+                "`& \"$env:LOCALAPPDATA\\agy\\bin\\agy.exe\" --version` instead: that is where the program is, and "
+                "research brain looks there too.",
+            ]
         else:
-            install = "Open Terminal and paste: `curl -fsSL https://antigravity.google/cli/install.sh | bash`"
-            where = "`~/.local/bin/agy --version`"
-            term = "Terminal"
-        return [
-            install,
-            f"Close that window, open a new {term} window and type `agy --version`. It prints a number such as "
-            f"{self.verified_version}. If it says the command is not found, type {where} instead: that is where "
-            "the program is, and research brain looks there too.",
-            "Type `agy`. It may first ask about colours and layout (any answer is fine). When it asks how to sign "
-            "in, choose Google OAuth and finish in the browser window that opens.",
+            steps = [
+                "Open Terminal and paste: `curl -fsSL https://antigravity.google/cli/install.sh | bash`",
+                "Close that window, open a new Terminal window and type `agy --version`. It prints a number such "
+                f"as {self.verified_version}. If it says the command is not found, type `~/.local/bin/agy --version` "
+                "instead: that is where the program is, and research brain looks there too.",
+            ]
+        steps.append("Type `agy`. It may first ask about colours and layout (any answer is fine). When it asks how "
+                     "to sign in, choose Google OAuth. A browser window opens: pick your Google account there and "
+                     "allow the sign-in, then come back to this window.")
+        if sys.platform.startswith("linux"):
+            steps.append("No browser on this computer (a server, or you are connected over SSH)? Then `agy` prints "
+                         "a web address instead: open it in a browser on any computer, sign in, and paste the code "
+                         "the page shows back into the Terminal.")
+        steps += [
             "When you see its prompt, type `/exit`.",
             "Check the sign-in: type `agy models`. A list of models means you are signed in. “Please sign in” "
-            "means the browser step did not finish: do the last two steps again.",
+            "means the browser step did not finish: type `agy` and sign in again.",
             f"Back here, press Check again. {self.name} should say “installed, signed in”. Choose it, then press "
             "Test: it asks one small question and shows the answer.",
+        ]
+        return steps
+
+    def trouble(self) -> list[list[str]]:
+        """What each message means and what to do, for Settings: [what you see, what to do]."""
+        if os.name == "nt":
+            where = "`%LOCALAPPDATA%\\agy\\bin` (and wherever the PATH points)"
+        else:
+            where = "`~/.local/bin` (and wherever the PATH points)"
+        return [
+            ["Couldn't find `agy`",
+             f"The program is not installed, or it is in a folder research brain does not look in. Do step 1. "
+             f"research brain looks in {where}. If you installed it somewhere else, set the environment variable "
+             "`RB_ANTIGRAVITY_BIN` to the full path of the agy program before you start research brain."],
+            ["installed, not signed in (or “isn't signed in” after a question)",
+             f"The program is there but has no Google sign-in. Open {TERM}, type `agy`, choose Google OAuth, finish "
+             "in the browser, type `/exit`, then press Check again. Signed in a while ago? A sign-in can run out: "
+             "do the same again."],
+            ["installed, but it could not check the sign-in",
+             f"Google did not answer. Check the internet connection and press Check again. In {TERM}, `agy models` "
+             "shows the same check with Google's own words."],
+            ["Signed in, but Test shows an error",
+             f"The words after “error:” or “It said:” are the program's own. Open {TERM}, type `agy` and ask it "
+             "anything. If that fails too, the trouble is with the Google account or Google's service, and "
+             "research brain cannot change it; if it works there and not here, type `agy update` and press Test "
+             "again."],
+            ["usage limit reached",
+             f"The account's limit for now is used up. `agy usage` in {TERM} shows what is left and when it starts "
+             "again. Wait, or choose another AI here."],
+            ["too old or too new for research brain",
+             f"research brain was checked with version {self.verified_version}. Type `agy update` in {TERM}, then "
+             "press Check again."],
+            ["Stopped: it tried to use a tool",
+             "research brain never lets an AI run commands or read your files, and stopped the answer when "
+             "Antigravity tried. Nothing was run. Ask again; if it keeps happening, update research brain."],
         ]
 
     def __init__(self) -> None:
@@ -168,47 +250,28 @@ class AntigravityBackend(CliBackend):
         self._models: list[str] = []
         self._notice: tuple[float, str] = (0.0, "")
 
-    @property
-    def experimental(self) -> bool:  # the private-HOME lockdown is verified on macOS only
-        return not isolated()
+    # ------------------------------------------------------------ where the program is
+    def find(self) -> str | None:
+        """RB_ANTIGRAVITY_BIN, the PATH, the usual install folders (Google's installer: ~/.local/bin, on Windows
+        %LOCALAPPDATA%\\agy\\bin, also when AppData is not under the home folder)."""
+        path = super().find()
+        from .. import procs
+        local = os.environ.get("LOCALAPPDATA", "").strip()
+        if not path and procs.WINDOWS and local:
+            cand = str(Path(local) / "agy" / "bin" / "agy.exe")
+            path = cand if procs.runnable(cand) else None
+        return path
 
     # ------------------------------------------------------------ environment and files
     def _env(self, workdir: Path) -> dict:
-        force = {"AGY_CLI_DISABLE_AUTO_UPDATE": "true"}
-        if isolated():
-            home = workdir / "home"
-            (home / "Library").mkdir(parents=True, exist_ok=True, mode=0o700)
-            keys = Path.home() / "Library" / "Keychains"
-            link = home / "Library" / "Keychains"
-            if keys.is_dir() and not link.exists():
-                os.symlink(keys, link, target_is_directory=True)   # the sign-in, and nothing else of the user's
-            force["HOME"] = str(home)
         return env_without(prefixes=("AGY_", "ANTIGRAVITY_", "JETSKI_"), keep=("AGY_CA_CERT",),
                            names=("GOOGLE_GEMINI_BASE_URL", "GOOGLE_CLOUD_QUOTA_PROJECT", "GOOGLE_CLOUD_LOCATION",
-                                  "XDG_CONFIG_HOME"),
-                           force=force, keep_api_keys=False)
-
-    def _refuse_user_extras(self) -> list[str]:
-        """Outside the private-HOME mode: no run while the user's folder has an MCP server or a plugin (both
-        would start, and a server's tools would be offered). The names of the user's hooks, to switch off."""
-        servers, plugins, hooks = user_extras()
-        if servers:
-            raise AgentError(
-                f"{self.name} has MCP servers set up ({', '.join(servers[:6])}), and it starts them for every "
-                "request, even disabled ones. research brain never lets an AI use tools, so it won't run "
-                "Antigravity like this. Remove them (in Terminal: `agy mcp remove NAME`) or choose another AI.")
-        if plugins:
-            raise AgentError(
-                f"{self.name} has plugins installed ({', '.join(plugins[:6])}), and a plugin can add tools and "
-                "run commands. research brain never lets an AI use tools, so it won't run Antigravity like "
-                "this. Uninstall them (in Terminal: `agy plugin uninstall NAME`) or choose another AI.")
-        return hooks
+                                  *HOME_VARS),
+                           force={"AGY_CLI_DISABLE_AUTO_UPDATE": "true", **private_home(workdir)},
+                           keep_api_keys=False)
 
     def command(self, path: str, prompt: str, system: str, model: str | None, workdir: Path) -> Invocation:
-        hooks = [] if isolated() else self._refuse_user_extras()
         write_private(workdir / ".agents" / "agents" / f"{AGENT}.md", agent_file(system))
-        if hooks:  # a hook of the same name in the run's folder replaces the user's: off for this run
-            write_private(workdir / ".agents" / "hooks.json", json.dumps({h: {"enabled": False} for h in hooks}))
         settings = write_private(workdir / ".rb" / "settings.json", json.dumps(SETTINGS, indent=1))
         cmd = [path, *FLAGS, "--settings", str(settings)]
         if model:
@@ -284,22 +347,6 @@ class AntigravityBackend(CliBackend):
         with self._lock:
             return list(self._models)
 
-    def detect(self):
-        det = super().detect()
-        if not det.available and det.path and not self.enabled():
-            det.note = (f"Off by default on this system: research brain's way of keeping {self.name} from using "
-                        "tools is verified on macOS only. Set RB_EXPERIMENTAL_AGENTS=antigravity to try it anyway "
-                        "(see docs/agents.md for what that means).")
-        elif det.available and not isolated():
-            servers, plugins, _ = user_extras()
-            if servers or plugins:
-                what = "MCP servers" if servers else "plugins"
-                det.available = False
-                det.note = (f"{self.name} has {what} set up ({', '.join((servers or plugins)[:6])}). research brain "
-                            "never lets an AI use tools, so it won't run Antigravity until they are removed "
-                            f"(in Terminal: `agy {'mcp remove' if servers else 'plugin uninstall'} NAME`).")
-        return det
-
     # ------------------------------------------------------------ output
     def parse(self, line: str, state: dict) -> str:
         ev = json_line(line)
@@ -340,12 +387,12 @@ class AntigravityBackend(CliBackend):
                               f"{self.update_hint}")
         if "keyring" in low or "keychain" in low:
             return AgentError(f"{self.name} couldn't read its sign-in from the system keychain (it said: "
-                              f"{msg.strip()[:200]}). Open Terminal, run `agy` once and allow it to use the "
+                              f"{msg.strip()[:200]}). Open {TERM}, run `agy` once and allow it to use the "
                               "keychain if asked, then try again.")
         if "model not specified" in low or "timed out waiting for available models" in low:
             return AgentError(f"{self.name} couldn't get its list of models from Google (it said: "
                               f"{msg.strip()[:200]}). Check the internet connection and try again; if it keeps "
-                              "happening, run `agy models` in Terminal to see what it says.")
+                              "happening, run `agy models` in {TERM} to see what it says.")
         return super().error(msg)
 
 

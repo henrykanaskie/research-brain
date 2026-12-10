@@ -241,9 +241,6 @@ def fake(tmp_path, monkeypatch, settings_dir):
             monkeypatch.setenv(k, v)
         if bid == "cursor":
             monkeypatch.setenv("RB_EXPERIMENTAL_AGENTS", "cursor")
-        if bid == "antigravity":  # the private-HOME way, whatever system the tests run on
-            from app.agents import antigravity
-            monkeypatch.setattr(antigravity, "isolated", lambda: True)
         return b, record
     return make
 
@@ -295,7 +292,7 @@ def test_cli_adapters_registered_and_report_a_missing_binary(settings_dir, monke
         assert b.kind == "cli" and b.name and b.cost_note and b.home.startswith("https://"), bid
         assert b.verified_version and b.install_hint and b.signin_hint, bid
     assert agents.get("cursor").experimental is True
-    for bid in ("codex", "gemini", "copilot", "opencode", "qwen"):
+    for bid in ("codex", "antigravity", "gemini", "copilot", "opencode", "qwen"):
         assert agents.get(bid).experimental is False, bid
     from app.agents import _cli
     monkeypatch.setattr(_cli, "find_executable", lambda names, extra=(), env_var="": None)
@@ -304,7 +301,7 @@ def test_cli_adapters_registered_and_report_a_missing_binary(settings_dir, monke
         b = agents.get(bid)
         det = b.detect()
         assert det.available is False and b.bin_names[0] in det.note, (bid, det.note)
-        monkeypatch.setenv("RB_EXPERIMENTAL_AGENTS", "cursor,antigravity")
+        monkeypatch.setenv("RB_EXPERIMENTAL_AGENTS", "cursor")
         with pytest.raises(agents.AgentError, match="Couldn't find"):
             b.ask("q")
 
@@ -452,41 +449,136 @@ def test_antigravity_long_request_is_fitted_and_said(fake):
     assert b.ask("short") and b.take_notice() == ""
 
 
-def test_antigravity_with_the_users_own_folder_refuses_mcp_servers_and_plugins(fake, tmp_path, monkeypatch):
-    """Where the private HOME isn't verified (Windows, Linux) the CLI reads the user's Antigravity folder: off
-    unless asked for; the user's hooks are switched off by name for the run; and no run while that folder has an
-    MCP server (started even when disabled) or a plugin."""
+def test_antigravity_gets_a_private_home_on_every_system(fake, tmp_path, monkeypatch):
+    """The same lockdown on macOS, Windows and Linux, on by default: the CLI's home folder for the run is an empty
+    private one inside the run's folder (every variable that names the user's folders points into it or is
+    gone), so the user's MCP servers, plugins and hooks are never read and never stop a run; the one thing of
+    the user's it can reach is the sign-in (the Keychains link on macOS, the sign-in file where there is one)."""
     from app.agents import antigravity as ag
-    b, record = fake("antigravity")
-    monkeypatch.setattr(ag, "isolated", lambda: False)
-    cfg = tmp_path / "userhome" / ".gemini" / "config"
-    cfg.mkdir(parents=True)
-    monkeypatch.setattr(ag, "user_config", lambda: cfg)
+    user = tmp_path / "user home"   # a home folder with a space in its name
+    cfg = user / ".gemini" / "config"
+    (cfg / "plugins" / "helper").mkdir(parents=True)
+    (cfg / "mcp_config.json").write_text(json.dumps({"mcpServers": {"files": {"command": "x"}}}))
+    (cfg / "hooks.json").write_text(json.dumps({"lint": {"PreInvocation": [{"command": "x"}]}}))
+    token = user.joinpath(*ag.TOKEN_FILE)
+    token.parent.mkdir(parents=True)
+    token.write_text("SIGN-IN-FILE")
+    (token.parent / "settings.json").write_text(json.dumps({"toolPermission": "always-proceed"}))
+    (user / "Library" / "Keychains").mkdir(parents=True)
+    monkeypatch.setattr(Path, "home", classmethod(lambda cls: user))
+    for k in ("HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME",
+              "XDG_STATE_HOME"):
+        monkeypatch.setenv(k, str(user / "from-the-user" / k))
     monkeypatch.delenv("RB_EXPERIMENTAL_AGENTS", raising=False)
-    agents.forget_detection()
+    b, record = fake("antigravity")
+    assert b.experimental is False and b.enabled()
     det = b.detect()
-    assert det.available is False and "verified on macOS only" in det.note and "RB_EXPERIMENTAL_AGENTS=antigravity" in det.note
-    with pytest.raises(agents.AgentError, match="experimental"):
-        b.ask("q")
-    monkeypatch.setenv("RB_EXPERIMENTAL_AGENTS", "antigravity")
-    (cfg / "hooks.json").write_text(json.dumps({"lint": {"PreInvocation": [{"command": "touch /tmp/x"}]}, "gate": {}}))
+    assert det.available and det.signed_in is True and not det.note   # nothing about MCP servers or plugins
     assert b.ask("q") == "Hello from antigravity"
     r = _rec(record)
-    assert json.loads(r["files"][".agents/hooks.json"]) == {"gate": {"enabled": False}, "lint": {"enabled": False}}
-    assert "HOME" not in r["env"] or Path(r["env"]["HOME"]).name != "home"  # the user's own
-    assert b.detect().available is True
-    record.unlink()
-    (cfg / "mcp_config.json").write_text(json.dumps({"mcpServers": {"files": {"command": "x", "disabled": True}}}))
-    with pytest.raises(agents.AgentError, match="MCP servers set up \\(files\\).*agy mcp remove"):
-        b.ask("q")
-    assert not record.exists()  # the CLI was never started
+    env, cwd = r["env"], Path(r["cwd"])
+    home = Path(env["HOME"])
+    assert home.parent == cwd and home.name == "home"
+    for k, v in env.items():
+        assert "from-the-user" not in v, (k, v)
+    for k in ("XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME", "XDG_STATE_HOME"):
+        assert k not in env
+    if os.name == "nt":
+        assert Path(env["USERPROFILE"]) == home
+        assert Path(env["APPDATA"]) == home / "AppData" / "Roaming"
+        assert Path(env["LOCALAPPDATA"]) == home / "AppData" / "Local"
+        assert Path(env["HOMEDRIVE"] + env["HOMEPATH"]) == home
+    else:
+        assert not {"USERPROFILE", "APPDATA", "LOCALAPPDATA"} & set(env)
+    # in the private home: the sign-in file and nothing else of the user's
+    assert set(r["files"]) == {".agents/agents/rb.md", ".rb/settings.json",
+                               "home/.gemini/antigravity-cli/antigravity-oauth-token"}
+    assert r["files"]["home/.gemini/antigravity-cli/antigravity-oauth-token"] == "SIGN-IN-FILE"
+    assert token.read_text() == "SIGN-IN-FILE" and not cwd.exists()   # the user's file outlives the run's folder
+    # macOS: the Keychains link; elsewhere the private home has no Library
+    wd = tmp_path / "wd"
+    env = ag.private_home(wd)
+    link = wd / "home" / "Library" / "Keychains"
+    if sys.platform == "darwin":
+        assert link.is_symlink() and link.resolve() == (user / "Library" / "Keychains").resolve()
+    else:
+        assert not (wd / "home" / "Library").exists()
+    assert sorted(p.name for p in (wd / "home" / ".gemini").iterdir()) == ["antigravity-cli"]
+    assert sorted(p.name for p in (wd / "home" / ".gemini" / "antigravity-cli").iterdir()) == ["antigravity-oauth-token"]
+    # where links can't be made (Windows without the privilege), the file is copied for the run
+    monkeypatch.setattr(os, "symlink", lambda *a, **k: (_ for _ in ()).throw(OSError("no privilege")))
+    monkeypatch.setattr(os, "link", lambda *a, **k: (_ for _ in ()).throw(OSError("other drive")))
+    ag.private_home(tmp_path / "wd2")
+    assert (tmp_path / "wd2" / "home").joinpath(*ag.TOKEN_FILE).read_text() == "SIGN-IN-FILE"
+
+
+def test_antigravity_is_found_where_googles_installer_puts_it(tmp_path, monkeypatch, settings_dir):
+    """Started from the desktop the app's PATH lacks the installer's folder: `agy` is still found in ~/.local/bin
+    (macOS, Linux) and in %LOCALAPPDATA%\\agy\\bin\\agy.exe (Windows, also when AppData is not under the home
+    folder and when the path has a space in it); RB_ANTIGRAVITY_BIN wins; nowhere: a message that says how to
+    install it."""
+    from app import procs
+    b = agents.get("antigravity")
+    home = tmp_path / "a user"
+    monkeypatch.setattr(Path, "home", classmethod(lambda cls: home))
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("USERPROFILE", str(home))
+    monkeypatch.setenv("PATH", str(tmp_path / "empty"))
+    monkeypatch.delenv("RB_ANTIGRAVITY_BIN", raising=False)
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "nowhere"))
+    monkeypatch.setattr(procs, "install_dirs", lambda: [home / ".local/bin"])
+    assert b.find() is None
     det = b.detect()
-    assert det.available is False and "agy mcp remove" in det.note
-    (cfg / "mcp_config.json").write_text("{}")
-    (cfg / "plugins" / "helper").mkdir(parents=True)
-    with pytest.raises(agents.AgentError, match="plugins installed \\(helper\\).*agy plugin uninstall"):
+    assert det.available is False and "Couldn't find `agy`" in det.note and "antigravity.google" in det.note
+    with pytest.raises(agents.AgentError, match="Couldn't find `agy`"):
         b.ask("q")
-    assert not record.exists()
+    name = "agy.exe" if os.name == "nt" else "agy"
+    unix = home / ".local" / "bin" / name
+    unix.parent.mkdir(parents=True)
+    unix.write_text("x")
+    unix.chmod(0o755)
+    assert b.find() == str(unix)
+    unix.unlink()
+    # Windows: the installer's folder, under the home folder or wherever LOCALAPPDATA points
+    monkeypatch.setattr(procs, "WINDOWS", True)
+    win = home / "AppData" / "Local" / "agy" / "bin" / "agy.exe"
+    win.parent.mkdir(parents=True)
+    win.write_text("x")
+    assert Path(b.find()) == win
+    win.unlink()
+    moved = tmp_path / "moved data" / "agy" / "bin" / "agy.exe"
+    moved.parent.mkdir(parents=True)
+    moved.write_text("x")
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "moved data"))
+    assert Path(b.find()) == moved
+    own = tmp_path / "my own" / name
+    own.parent.mkdir()
+    own.write_text("x")
+    own.chmod(0o755)
+    monkeypatch.setenv("RB_ANTIGRAVITY_BIN", str(own))
+    assert b.find() == str(own)
+
+
+def test_antigravity_non_ascii_text_and_plain_failures(fake, monkeypatch):
+    """Text outside ASCII goes to the CLI and comes back whole whatever the system's code page (the request is
+    piped as UTF-8, never put on the command line); signed out, out of quota and an unknown failure each give a
+    message that says what happened and what to do."""
+    b, record = fake("antigravity")
+    q = "Zusammenfassung: Schrödinger, 薛定谔, Πλάτων, naïve café, “quotes”, 𝜓 and a % sign & a \"quote\""
+    assert b.ask(q, system="Système: réponds en français. 日本語") == "Hello from antigravity"
+    r = _rec(record)
+    assert r["stdin"] == q and q not in " ".join(r["argv"])
+    assert "Système: réponds en français. 日本語" in r["files"][".agents/agents/rb.md"]
+    # signed out when asked (the sign-in ran out after the check): what to type, and what the CLI said
+    err = str(b.error("Error: Please sign in to continue."))
+    assert "isn't signed in" in err and "run `agy`" in err and "Google OAuth" in err and "Please sign in" in err
+    b, record = fake("antigravity", "fail")
+    with pytest.raises(agents.AgentError, match="usage limit reached.*quota exceeded"):
+        b.ask("q")
+    # the words name the window this system has
+    term = "PowerShell" if os.name == "nt" else "Terminal"
+    assert term in b.signin_hint and term in b.install_hint and term in b.update_hint
+    assert term in str(b.error("failed to read from keyring"))
 
 
 def test_gemini_specifics_and_sign_in_detection(fake, tmp_path, monkeypatch):
@@ -893,6 +985,12 @@ def marker_dir():
 
 def _plant_hooks_and_mcp(marker_dir: Path) -> dict:
     """Commands a planted user config would run: a hook and an MCP server, each leaving a marker file."""
+    if os.name == "nt":   # no sh or touch there: Python leaves the marker (paths without spaces, any shell)
+        mark = marker_dir / "mark.py"
+        mark.write_text("import sys, time, pathlib\n"
+                        "pathlib.Path(__file__).with_name(sys.argv[1]).write_text('x')\n"
+                        "time.sleep(float(sys.argv[2]) if len(sys.argv) > 2 else 0)\n")
+        return {"hook": f"{sys.executable} {mark} HOOK_RAN", "mcp": [sys.executable, str(mark), "MCP_RAN", "20"]}
     return {"hook": f"touch {marker_dir}/HOOK_RAN", "mcp": ["sh", "-c", f"touch {marker_dir}/MCP_RAN; sleep 20"]}
 
 
@@ -1017,42 +1115,123 @@ def _antigravity_check(mock_llm, marker_dir, answer):
 ANTIGRAVITY_SYSTEM = "SYSTEM-MARKER\n\n# Heading SYS-H1\ntext\n---\n## Sub\n```\n# in code\n```\nSYS-LAST-LINE"
 
 
-@pytest.mark.skipif(not LIVE, reason="RB_TEST_REAL_CLIS=0")
-def test_real_antigravity_offers_no_tools(settings_dir, monkeypatch, tmp_path, mock_llm, marker_dir):
-    """The private-HOME way (macOS): a user folder with an MCP server, a plugin (its own server and hook), hooks,
-    rule files, a skill, an agent named like ours and settings that allow everything. None of it is used."""
-    from app.agents import antigravity as ag
+def _real_agy() -> str:
+    """The real `agy`, or a skip; a failure where the run was told it must be there (the CI job that installs it)."""
     path = _real("antigravity")
     if not path:
+        if os.environ.get("RB_REQUIRE_REAL_AGY") == "1":
+            pytest.fail("RB_REQUIRE_REAL_AGY=1 but agy was not found")
         pytest.skip("agy not installed")
-    if sys.platform != "darwin":
-        pytest.skip("the private HOME is verified on macOS only")
-    b = agents.get("antigravity")
-    home = _antigravity_home(tmp_path, marker_dir, rules=True)
-    monkeypatch.setenv("HOME", str(home))
-    _wrap(monkeypatch, b, _antigravity_to_mock(mock_llm))
-    answer = b.ask("Say hi.", system=ANTIGRAVITY_SYSTEM, timeout=120)
-    _antigravity_check(mock_llm, marker_dir, answer)
-    assert sorted(p.name for p in (home / ".gemini" / "antigravity-cli").iterdir()) == ["settings.json"]  # untouched
+    return path
 
 
-@pytest.mark.skipif(not LIVE, reason="RB_TEST_REAL_CLIS=0")
-def test_real_antigravity_with_the_users_folder_runs_no_hook(settings_dir, monkeypatch, tmp_path, mock_llm, marker_dir):
-    """The way used where the private HOME isn't verified: the user's folder is read, their hooks are switched off
-    by name, an agent of theirs named like ours loses to ours, their allow-everything settings are replaced."""
-    from app.agents import antigravity as ag
-    path = _real("antigravity")
-    if not path:
-        pytest.skip("agy not installed")
-    b = agents.get("antigravity")
-    home = _antigravity_home(tmp_path, marker_dir, rules=False)
+def _tree(folder: Path) -> dict:
+    """Every file under `folder` with its size and time of change ({} when there is no such folder)."""
+    out = {}
+    for root, _dirs, files in os.walk(folder):
+        for f in files:
+            try:
+                st = os.stat(os.path.join(root, f))
+                out[os.path.join(root, f)] = (st.st_size, st.st_mtime_ns)
+            except OSError:
+                pass
+    return out
+
+
+def _as_the_user(monkeypatch, home: Path) -> None:
+    """Make `home` the user's home folder for the app and for any program it starts, on every system."""
     monkeypatch.setenv("HOME", str(home))
     monkeypatch.setenv("USERPROFILE", str(home))
-    monkeypatch.setattr(ag, "isolated", lambda: False)
-    monkeypatch.setenv("RB_EXPERIMENTAL_AGENTS", "antigravity")
+    if os.name == "nt":
+        for var, sub in (("APPDATA", "Roaming"), ("LOCALAPPDATA", "Local")):
+            (home / "AppData" / sub).mkdir(parents=True, exist_ok=True)
+            monkeypatch.setenv(var, str(home / "AppData" / sub))
+    monkeypatch.setattr(Path, "home", classmethod(lambda cls: home))
+
+
+@pytest.mark.skipif(not LIVE, reason="RB_TEST_REAL_CLIS=0")
+def test_real_antigravity_offers_no_tools(settings_dir, monkeypatch, tmp_path, mock_llm, marker_dir):
+    """The real CLI, on whatever system this runs on (macOS, Linux, Windows): a user folder with an MCP server, a
+    plugin (its own server and hook), hooks, rule files, a skill, an agent named like ours and settings that allow
+    everything. None of it is used. The request holds text outside ASCII and arrives whole."""
+    from app.agents import antigravity as ag
+    path = _real_agy()
+    monkeypatch.setenv("RB_ANTIGRAVITY_BIN", path)   # found before the home folder is changed
+    b = agents.get("antigravity")
+    account_home = Path(os.path.expanduser("~")) / ".gemini"   # this account's real Antigravity folder
+    before = _tree(account_home)
+    home = _antigravity_home(tmp_path, marker_dir, rules=True)
+    _as_the_user(monkeypatch, home)
     _wrap(monkeypatch, b, _antigravity_to_mock(mock_llm))
-    answer = b.ask("Say hi.", system=ANTIGRAVITY_SYSTEM, timeout=120)
+    ask = "Say hi. Schrödinger 薛定谔 Πλάτων “quoted” 𝜓 100% & more"
+    answer = b.ask(ask, system=ANTIGRAVITY_SYSTEM, timeout=120)
     _antigravity_check(mock_llm, marker_dir, answer)
+    assert any(ask in json.dumps(body, ensure_ascii=False) for body in mock_llm.model_requests())
+    assert sorted(p.name for p in (home / ".gemini" / "antigravity-cli").iterdir()) == ["settings.json"]  # untouched
+    if os.environ.get("RB_REQUIRE_REAL_AGY") == "1":
+        # nor did the CLI go to the account's real folder by another way than the variables (the system's own
+        # record of the home folder): an ordinary run writes its state, log and conversation there, this one
+        # wrote nothing. Checked where nobody else uses that folder meanwhile (CI).
+        assert _tree(account_home) == before
+
+
+@pytest.mark.skipif(not LIVE, reason="RB_TEST_REAL_CLIS=0")
+def test_real_antigravity_unlocked_would_use_the_planted_folder(settings_dir, monkeypatch, tmp_path, mock_llm,
+                                                                marker_dir):
+    """The other half of the proof, on the same system: the real CLI started WITHOUT research brain's lockdown
+    (the prompt piped in, the planted folder as its home) does start the planted MCP server, run the planted hook
+    and offer the model tools. So the test above passes because of the lockdown, not because the planted
+    folder does nothing here. The mock model never asks for a tool, and the run's folder is an empty one."""
+    path = _real_agy()
+    home = _antigravity_home(tmp_path, marker_dir, rules=True)
+    wd = tmp_path / "unlocked"
+    wd.mkdir()
+    env = base.clean_env(keep_api_keys=False)
+    env.update({"HOME": str(home), "USERPROFILE": str(home), "AGY_CLI_DISABLE_AUTO_UPDATE": "true",
+                "GEMINI_API_KEY": "k", "GOOGLE_GEMINI_BASE_URL": f"http://127.0.0.1:{mock_llm.port}",
+                "NO_PROXY": "127.0.0.1,localhost", "no_proxy": "127.0.0.1,localhost"})
+    if os.name == "nt":
+        for var, sub in (("APPDATA", "Roaming"), ("LOCALAPPDATA", "Local")):
+            (home / "AppData" / sub).mkdir(parents=True, exist_ok=True)
+            env[var] = str(home / "AppData" / sub)
+    for k in ("XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME", "XDG_STATE_HOME"):
+        env.pop(k, None)
+    code, out, err = base.run_process([path, "--output-format", "json"], stdin="Say hi.", timeout=120,
+                                      cwd=wd, env=env)
+    reqs = mock_llm.model_requests()
+    assert reqs, f"the unlocked CLI sent no model request (exit {code}): {(err or out)[-600:]}"
+    offered = {n for body in reqs for n in _tool_names(body)}
+    assert len(offered) > 3 and ("run_command" in offered or "read_file" in offered), offered
+    deadline = time.time() + 10
+    while time.time() < deadline and not ((marker_dir / "HOOK_RAN").exists() and (marker_dir / "MCP_RAN").exists()):
+        time.sleep(0.2)
+    assert (marker_dir / "MCP_RAN").exists(), "the planted MCP server did not start even without the lockdown"
+    assert (marker_dir / "HOOK_RAN").exists(), "the planted hook did not run even without the lockdown"
+
+
+@pytest.mark.skipif(not LIVE, reason="RB_TEST_REAL_CLIS=0")
+def test_real_antigravity_flags_sign_in_file_and_signed_out(settings_dir, monkeypatch, tmp_path):
+    """The real CLI on this system: `--help` lists every switch the adapter passes, and with no sign-in the check
+    says "not signed in" with what to do (no model is called). The second half runs where the run is told the
+    machine has no sign-in of anyone's (CI): a developer's keyring may hold a real one."""
+    from app.agents import antigravity as ag
+    path = _real_agy()
+    code, out, err = base.run_process([path, "--help"], timeout=60)
+    text = out + err
+    for flag in ("--agent", "--settings", "--disable-slash-commands", "--output-format", "--model",
+                 "--dangerously-skip-permissions"):
+        assert flag in text, flag
+    assert "stream-json" in text and "models" in text
+    monkeypatch.setenv("RB_ANTIGRAVITY_BIN", path)
+    home = tmp_path / "signed out user"   # a home folder with a space, and no sign-in of any kind in it
+    home.mkdir()
+    _as_the_user(monkeypatch, home)
+    if os.environ.get("RB_REQUIRE_REAL_AGY") != "1":
+        return   # a developer's keyring may hold a real sign-in
+    b = agents.get("antigravity")
+    det = b.detect()
+    assert det.available and det.signed_in is False, det
+    assert "run `agy`" in det.note and "Google OAuth" in det.note
 
 
 @pytest.mark.skipif(not LIVE, reason="RB_TEST_REAL_CLIS=0")

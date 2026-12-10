@@ -492,8 +492,27 @@ def test_settings_can_test_an_agent_and_show_its_setup_steps(server):
         assert c.post("/api/agents/test", json={}).json()["ok"] is True  # no id: the one in use
         rows = {a["id"]: a for a in c.get("/api/agents").json()["agents"]}
         steps = rows["antigravity"]["setup"]
-        assert len(steps) == 6 and "install" in steps[0] and "`agy models`" in steps[4] and "Check again" in steps[5]
-        assert "Google OAuth" in steps[2] and "setup" not in rows["fake"]
+        # the steps for this system: its own install command, window and folder; Linux adds the no-browser step
+        linux = sys.platform.startswith("linux")
+        assert len(steps) == (7 if linux else 6) and "install" in steps[0]
+        assert "`agy models`" in steps[-2] and "Check again" in steps[-1] and "Test" in steps[-1]
+        assert "Google OAuth" in steps[2] and "browser" in steps[2] and "setup" not in rows["fake"]
+        if os.name == "nt":
+            assert "PowerShell" in steps[0] and "install.ps1 | iex" in steps[0] and "LOCALAPPDATA" in steps[1]
+        else:
+            assert "Terminal" in steps[0] and "install.sh | bash" in steps[0] and "~/.local/bin/agy" in steps[1]
+        assert linux == any("SSH" in s for s in steps)
+        assert not any("Terminal" in s for s in steps) if os.name == "nt" else not any("PowerShell" in s for s in steps)
+        # what each message means and what to do: not found, not signed in, signed in but refused, and the rest
+        trouble = rows["antigravity"]["trouble"]
+        seen = " | ".join(t[0] for t in trouble)
+        for words in ("Couldn't find `agy`", "not signed in", "Signed in, but Test shows an error", "usage limit",
+                      "too old", "tried to use a tool"):
+            assert words in seen, words
+        assert all(len(t) == 2 and t[1] for t in trouble) and "trouble" not in rows["fake"]
+        assert "RB_ANTIGRAVITY_BIN" in trouble[0][1] and "Google OAuth" in trouble[1][1]
+        assert "experimental" not in json.dumps(rows["antigravity"]).lower()
+        assert "macOS only" not in json.dumps(rows["antigravity"])
         assert rows["antigravity"]["name"] == "Antigravity CLI" and "weekly" in rows["antigravity"]["cost_note"]
     finally:
         agents.unregister("fake")
