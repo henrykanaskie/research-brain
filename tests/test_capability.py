@@ -423,6 +423,36 @@ def test_the_requests_go_the_way_every_request_goes(srv, monkeypatch):
         agents.unregister("effort")
 
 
+def test_a_check_that_ends_while_settings_asks_is_never_shown_as_not_checked(srv, client, monkeypatch):
+    """Settings asks until the check is over. A check that ended between the two things one answer is made of (what
+    is known of the model, whether a check is running) gave "not running" with what was known before the check: the
+    page stopped asking and showed the model as not checked (the Windows build: 'known' where 'check' was expected).
+    Here the check ends exactly there: the answer says it is running still (the page asks again), or it is the
+    result, never neither."""
+    from app import capability as c
+    with standin("good") as st:
+        b = _ollama(st)
+        key = c.key_of(b)
+        real = c.tier
+
+        def tier_then_the_check_ends(x):
+            t = real(x)
+            if c._run:
+                c._save(key, {"v": c.VERSION, "agent": "ollama", "model": "small-model:1b", "at": "2026-12-10T00:00:00",
+                              "can": {k: True for k in c.PARTS}, "detail": {}, "errors": {}, "requests": 4, "seconds": 1.0})
+                c._run.clear()
+            return t
+        monkeypatch.setattr(c, "tier", tier_then_the_check_ends)
+        c._run.update({"id": "ollama", "key": key, "step": 3, "of": 4, "label": "Reading a long request", "since": time.time()})
+        try:
+            v = client.get("/api/agents/capability", params={"id": "ollama"}).json()
+        finally:
+            c._run.clear()
+        assert v["running"] or v["source"] == "check", v
+        v = client.get("/api/agents/capability", params={"id": "ollama"}).json()   # the page asks again: the result
+        assert v["running"] is None and v["source"] == "check" and v["requests"] == 4
+
+
 # ---------------------------------------------------------------- the routes
 def test_settings_can_read_what_a_model_can_do_and_start_a_check(srv, client):
     from app import capability as c

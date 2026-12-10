@@ -291,6 +291,32 @@ def test_turning_on_scout_and_agent_search_asks_in_the_apps_dialog(ctx, server):
     page.close()
 
 
+def test_the_reach_buttons_keep_the_keyboards_place_when_they_are_drawn_again(ctx, server):
+    """Private / Library / Scout / Agent search are drawn again whenever the server answers (the evidence after a
+    change, the agent's progress). The button the keyboard is on stays the one in focus, so Enter still chooses it.
+    Before, the focus fell to the page: on a slow machine the answer after "Agent search" came in between the focus
+    and the Enter of the test above (WebKit, Linux build: Private stayed unchecked), and for someone using the
+    keyboard the choice they had tabbed to did nothing."""
+    q = _call(server, "POST", "/api/notes", {"type": "question", "title": "Is the presheath collisional here?", "body": "Probe data."})
+    page = _open(ctx, server)
+    page.wait_for_function("window.__rbQuestions")
+    page.evaluate("(id) => window.__rb.openNote(id)", q["id"])
+    reach = page.locator("#oq-status .oq-reach")
+    expect(reach.locator("[data-reach=private]")).to_have_attribute("aria-checked", "true")
+    page.wait_for_timeout(500)  # the evidence asked for on opening has come
+    reach.locator("[data-reach=library]").focus()
+    # an answer of the server comes in now: the buttons are drawn again, as they are
+    page.evaluate("() => document.querySelector('#oq-status .oq-reach').__set('private')")
+    assert page.evaluate("() => document.activeElement && document.activeElement.dataset.reach") == "library", "the focus left the button when the buttons were drawn again"
+    page.keyboard.press("Enter")
+    expect(reach.locator("[data-reach=library]")).to_have_attribute("aria-checked", "true")
+    assert _call(server, "GET", f"/api/questions/{q['id']}/evidence")["question"].get("reach") == "library"
+    # and the button stays in focus after its own change is drawn
+    assert page.evaluate("() => document.activeElement && document.activeElement.dataset.reach") == "library"
+    assert not page.errors, page.errors
+    page.close()
+
+
 def test_the_prompt_dialog_answers_cancels_and_gives_focus_back(ctx, server):
     page = _open(ctx, server)
     native = []

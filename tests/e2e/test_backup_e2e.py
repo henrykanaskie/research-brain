@@ -42,14 +42,26 @@ def _call(base, method, path, body=None):
         return json.load(r)
 
 
-def _until(server, ok, timeout=60):
-    """Poll GET /api/backup until ok(state); the state."""
+def _until(server, ok, timeout=60, page=None):
+    """Poll GET /api/backup until ok(state); the state. When it never comes: the whole state, and for `page` what it
+    asked of /api/backup and what became of each request, its loads, its console and its errors. (Twice on the Linux
+    build something done in the page, Esc on the question and a second "Back up now", never showed in the state,
+    and nothing said whether the page had sent it: the page swallows a failed save of "not now" by design.)"""
     end = time.monotonic() + timeout
     while True:
         st = _call(server["base"], "GET", "/api/backup")
         if ok(st):
             return st
-        assert time.monotonic() < end, st
+        if time.monotonic() >= end:
+            said = f"the state never came. It is: {json.dumps(st)}"
+            if page is not None:
+                page.wait_for_timeout(300)  # what the page has reported meanwhile reaches its list
+                log = server["tmp"] / "server.log"
+                tail = log.read_text(encoding="utf-8", errors="replace")[-1500:] if log.exists() else "(no server log)"
+                said += (f"\nthe page: {page.seen[-40:]}\nits errors: {page.errors}\non screen: the question {page.locator(ASK).count()}, "
+                         f"Back up now {page.locator('#bk-now').evaluate_all('(b) => b.map((x) => [x.disabled, x.textContent])')}, "
+                         f"its message {page.locator('#ls-backup .bk-msg').all_inner_texts()}\nthe server's log ends: {tail}")
+            raise AssertionError(said)
         time.sleep(0.2)
 
 
@@ -63,6 +75,12 @@ def _page(ctx, server):
     page = ctx.new_page()
     page.errors = []
     page.on("pageerror", lambda e: page.errors.append(str(e)))
+    seen = page.seen = []  # for _until's message
+    page.on("request", lambda r: seen.append(f"{r.method} {r.url.split('/api/')[-1]} asked") if "/api/backup" in r.url else None)
+    page.on("requestfailed", lambda r: seen.append(f"{r.method} {r.url.split('/api/')[-1]} failed: {r.failure}") if "/api/backup" in r.url else None)
+    page.on("response", lambda r: seen.append(f"{r.request.method} {r.url.split('/api/')[-1]} HTTP {r.status}") if "/api/backup" in r.url else None)
+    page.on("framenavigated", lambda f: seen.append("page loaded") if f == page.main_frame else None)
+    page.on("console", lambda m: seen.append(f"console {m.type}: {m.text[:200]}") if m.type in ("error", "warning") else None)
     page.goto(server["base"] + "/")
     page.wait_for_function("window.__rb && window.__rb.openNote && window.__rbBackup && window.__rbSettings")
     return page
@@ -113,7 +131,7 @@ def test_question_waits_for_a_library_then_not_now_puts_it_off_for_a_week(ctx, s
     expect(page.locator(ASK)).to_be_visible()
     page.keyboard.press("Escape")                                  # Esc is "not now" too
     expect(page.locator(ASK)).to_have_count(0)
-    _until(server, lambda s: s["choice"] == "later" and not s["ask"])
+    _until(server, lambda s: s["choice"] == "later" and not s["ask"], page=page)
     assert not page.errors, page.errors
 
 
@@ -171,7 +189,7 @@ def test_settings_shows_the_state_and_back_up_now_makes_a_snapshot_and_restore_c
     assert (snap / "files" / "library" / "PDFs" / "a-paper.pdf").read_bytes() == PDF
     # a second one copies no PDF again
     sec.locator("#bk-now").click()
-    st2 = _until(server, lambda s: s["last"]["id"] != st["last"]["id"] and not s["running"])
+    st2 = _until(server, lambda s: s["last"]["id"] != st["last"]["id"] and not s["running"], page=page)
     assert st2["last"]["copied_bytes"] < len(PDF) and st2["last"]["files"] == st["last"]["files"]
     # Restore: into a new folder, with the report
     sec.locator("#bk-restore").click()

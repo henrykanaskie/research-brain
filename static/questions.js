@@ -143,10 +143,17 @@
     const cur0 = (Q.evidence.get(n.id) || {}).question;
     let cur = (cur0 && cur0.reach) || (n.private === false ? 'library' : 'private');
     const draw = () => {
+      // drawn again after every change and every answer of the server (the evidence, the agent's progress): the
+      // button the keyboard is on is a new one each time, so its place is given to the new one. Without this the
+      // focus fell to the page whenever an answer came in, and Enter or Space on the choice you had tabbed to did
+      // nothing.
+      const at = seg.contains(document.activeElement) ? document.activeElement.dataset.reach : null;
       seg.replaceChildren(...REACH.map(([v, label, tip]) => h('button', {
         type: 'button', role: 'radio', 'aria-checked': String(cur === v), class: cur === v ? 'on' : '', 'data-reach': v, text: label, title: tip,
         onclick: () => setReach(n.id, v),
       })));
+      const again = at && seg.querySelector(`[data-reach="${at}"]`);
+      if (again) again.focus({ preventScroll: true });
       say.textContent = { private: 'Only on this computer; no AI sees it', library: 'Your library; AI features may read it', scout: 'Your library, and new published papers daily', agent: 'Scout, plus a weekly AI search' }[cur];
     };
     async function setReach(qid, v) {

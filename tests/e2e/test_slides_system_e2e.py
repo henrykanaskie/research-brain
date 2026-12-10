@@ -8,6 +8,7 @@ Run:  python -m pytest -q tests/e2e/test_slides_system_e2e.py     (RB_SHOTS=<fol
 from __future__ import annotations
 
 import json
+import re
 import os
 import sys
 from pathlib import Path
@@ -66,10 +67,26 @@ def _show(page, outline):
       rb.renderChat(); }""", answer)
     box = page.locator("#chat-log .msg.assistant .md-visual-slides")
     expect(box.locator(".sl-th").first).to_be_visible()
-    more = box.locator(".sl-more")
-    if more.count():
-        more.first.click()
+    # A deck of more than seven slides shows its first six and "Show all N slides". That button is pressed by its
+    # name, and waited for: looked for once, right after the first slide was drawn, it could be missed (then the
+    # strip kept its six slides: "assert 6 >= 13", about five times in 1300 cases on the Linux build, any theme,
+    # both engines; whether it was missed or the box was built again after the press was never seen).
+    show_all = box.get_by_role("button", name=re.compile(r"^Show all \d+ slides$"))
+    if len(outline.get("slides") or []) > 7:
+        expect(show_all.or_(box.locator(".sl-th").nth(7)).first).to_be_visible()
+        if show_all.count():
+            show_all.first.click()
+    else:
+        more = box.locator(".sl-more")
+        if more.count():
+            more.first.click()
     return box
+
+
+def _strip(page, box):
+    """For a failure's message: what the strip of slides holds now."""
+    return (f"{box.locator('.sl-th').count()} slides in the strip, its buttons {box.locator('.sl-more').all_inner_texts()}, "
+            f"{page.locator('#chat-log .md-visual-slides').count()} deck(s) in the chat")
 
 
 @pytest.mark.parametrize("key", ["lab", "conference", "minimal", "paper", "blueprint", "nature", "gradient", "chalk"])
@@ -78,7 +95,7 @@ def test_what_was_measured_is_what_is_drawn(page, key):
     box = _show(page, dict(LONG_DECK, template="@" + key))
     th = box.locator(".sl-th")
     n = th.count()
-    assert n >= len(LONG_DECK["slides"])
+    assert n >= len(LONG_DECK["slides"]), f"{key}: {n} slides drawn of {len(LONG_DECK['slides'])}: {_strip(page, box)}"
     for i in range(n):
         th.nth(i).locator(".sl-slide").click()
         expect(box.locator(".sl-big .sl-slide")).to_be_visible()

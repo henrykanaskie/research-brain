@@ -44,10 +44,21 @@ def settle(srv):
 
 
 def add_paper(srv, c, key):
+    """A paper and its text, as one thing to the matcher: a paper is made here in two steps (the note, then the
+    file of its text), and with this server's 0.05 s wait a scan could run in between on a busy machine and take the
+    paper by its abstract alone, an item without a page that stays beside the passage found afterwards (seen in a
+    full run: [(paper, 3), (paper, None)] where one item on page 3 was expected). So nothing is pending when the
+    note is made, the matcher hears of the paper only at the save after its text exists, and scans then."""
     p = FX["papers"][key]
-    n = c.post("/api/notes", json={"type": "paper", "title": p["title"], "abstract": p["abstract"],
-                                   "authors": p["authors"], "year": p["year"]}).json()
-    srv.store.text_path(n["id"]).write_text("".join(f"[[page {i + 1}]]\n{t}\n\n" for i, t in enumerate(p["pages"])))
+    m = matcher(srv)
+    settle(srv)
+    was, m.enabled = m.enabled, False
+    try:
+        n = c.post("/api/notes", json={"type": "paper", "title": p["title"], "abstract": p["abstract"],
+                                       "authors": p["authors"], "year": p["year"]}).json()
+        srv.store.text_path(n["id"]).write_text("".join(f"[[page {i + 1}]]\n{t}\n\n" for i, t in enumerate(p["pages"])))
+    finally:
+        m.enabled = was
     c.put(f"/api/notes/{n['id']}", json={"venue": "Test venue"})  # a save after the text exists
     return n["id"]
 

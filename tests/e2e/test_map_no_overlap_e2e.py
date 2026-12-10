@@ -95,7 +95,10 @@ def _open(ctx, server, graph=None, storage=None, want=None):
     page.set_default_timeout(WAIT)
     page.errors = []
     # (WebKit reports a request that was under way when the page was left for the next load as an error of the page)
-    page.on("pageerror", lambda e: None if "due to access control checks" in str(e) else page.errors.append(str(e)))
+    # with where it was thrown: "The provided value is non-finite" once in a full run on a Mac (WebKit, after a
+    # second Clean up) named no line, and no call of the map's own code that refuses such a number was found
+    page.on("pageerror", lambda e: None if "due to access control checks" in str(e)
+            else page.errors.append(f"{e} (thrown at: {str(getattr(e, 'stack', '') or 'no stack given')[:1500]})"))
     if graph is not None:
         # answered in the page itself: a route isn't asked in WebKit once the app's service worker is there (the
         # second load), and the real, empty library came through

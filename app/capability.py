@@ -526,6 +526,10 @@ def _lines(rec: dict, local: bool = False) -> list[dict]:
 
 def view(b) -> dict:
     """Everything Settings shows for one AI, and what other features may ask (`can`, `tier`, `page`)."""
+    # whether a check is running is read before its record: read after it, a check that ended in between gave
+    # "not running" with the record from before it (not checked yet), and the page, which asks until the check is
+    # over, kept showing that
+    run = running()
     t = tier(b)
     rec = record(b)
     key = key_of(b)
@@ -533,7 +537,6 @@ def view(b) -> dict:
     out = {"id": str(getattr(b, "id", "")), "name": name, "model": (rec or {}).get("model") or "", "tier": str(t),
            "page": t.per.get("page", str(t)), "source": t.source, "can": dict((rec or {}).get("can") or {k: None for k in PARTS}),
            "lines": [], "checked": "", "requests": 0, "seconds": 0, "running": None, "error": _failed.get(key, "")}
-    run = running()
     if run and run.get("key") == key:
         out["running"] = {"step": run.get("step", 0), "of": run.get("of", 0), "label": run.get("label", "")}
     elif run:

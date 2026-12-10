@@ -12,7 +12,9 @@ Run:  python -m pytest -q tests/e2e/test_stream_perf_e2e.py
 from __future__ import annotations
 
 import json
+import os
 import urllib.request
+import warnings
 
 import pytest
 
@@ -128,6 +130,9 @@ def test_a_long_answer_streams_without_redoing_the_whole_answer(srv, engine):
     assert forced < 60, f"{forced} measurements of the log right after it changed"
     # a generous frame budget (CI runners are slow): the stutter was most frames long
     p95 = f[int(len(f) * 0.95)]
+    if os.environ.get("CI"):   # (kept in the build's log also when it passes: what the limit is judged by)
+        warnings.warn(f"streaming, {engine}: {len(f)} frames, median {f[len(f) // 2]:.0f} ms, 90th percentile "
+                      f"{f[int(len(f) * 0.9)]:.0f}, 95th {p95:.0f}, longest {f[-1]:.0f}", stacklevel=1)
     assert p95 < (60 if engine == "chromium" else 90), f"95th percentile frame {p95:.0f} ms"
 
 
@@ -216,8 +221,13 @@ def _long_chat():
 
 RPROBE = """() => {
   window.__f = []; let last = performance.now(); window.__stop = false;
-  const tick = (now) => { window.__f.push(now - last); last = now; if (!window.__stop) requestAnimationFrame(tick); };
+  // each frame: how long it took and when it ended, and when the edge was pressed and let go (to tell the steps of
+  // the drag from the one frame at its start and the ones after its end)
+  window.__ft = []; window.__press = null; window.__release = null;
+  const tick = (now) => { window.__f.push(now - last); last = now; window.__ft.push(performance.now()); if (!window.__stop) requestAnimationFrame(tick); };
   requestAnimationFrame(tick);
+  window.addEventListener('pointerdown', () => { if (window.__press === null) window.__press = performance.now(); }, true);
+  window.addEventListener('pointerup', () => { window.__release = performance.now(); }, true);
   // the page's root restyled (a variable set on it): every element of the page was restyled each step
   window.__rootW = 0;
   new MutationObserver(() => { window.__rootW++; }).observe(document.documentElement, { attributes: true, attributeFilter: ['style'] });
@@ -231,6 +241,17 @@ RPROBE = """() => {
   const fitted = '#chat-log .katex-display .katex, #chat-log .md-table table';
   Object.defineProperty(Element.prototype, 'scrollWidth', { configurable: true, get() { if (this.matches(fitted)) window.__sw++; return d.get.call(this); } });
 }"""
+
+
+# The whole chat laid out at another width and drawn, twice (wider, and back): the shorter of the two, in ms, and
+# never under two frames of a 60 Hz screen (a fast computer waits for the screen, not for the work).
+WHOLE = """async () => { const chat = document.getElementById('chat'), took = [];
+  const frame = () => new Promise((r) => requestAnimationFrame(r));
+  for (const wider of [30, 0]) { await frame(); const t0 = performance.now();
+    chat.style.width = wider ? (chat.getBoundingClientRect().width + wider) + 'px' : ''; chat.getBoundingClientRect();
+    await frame(); await frame(); took.push(performance.now() - t0);
+    await new Promise((r) => setTimeout(r, 700)); }
+  return Math.max(34, Math.min(...took)); }"""
 
 
 @pytest.mark.parametrize("engine", ["chromium", "webkit"])
@@ -249,6 +270,11 @@ def test_dragging_the_chat_wider_with_a_long_chat_stays_smooth(srv, engine):
         page.wait_for_timeout(500)
         # a narrow chat is marked as one (it was a container query): the default 420 px is narrow
         assert page.evaluate("document.getElementById('chat').classList.contains('chat-narrow')")
+        # what this computer and this browser need to lay the whole chat out at another width and draw it, with no
+        # drag: the measure the drag's frames are held against (a build computer that draws WebKit in software
+        # takes two to three times as long for everything, and a limit in milliseconds measured the computer)
+        whole = page.evaluate(WHOLE)
+        page.wait_for_timeout(700)
         # scrolled up to read: the paragraph you're reading stays where it is through the resize
         anchor = page.evaluate("""() => { const log = document.getElementById('chat-log');
           const el = log.querySelectorAll(':scope > .msg.assistant')[6].querySelector('.msg-body > p');
@@ -266,7 +292,7 @@ def test_dragging_the_chat_wider_with_a_long_chat_stays_smooth(srv, engine):
         page.wait_for_timeout(600)
         page.evaluate("window.__stop = true")
         root_w, ctm, sw = page.evaluate("[window.__rootW, window.__ctm, window.__sw]")
-        f = sorted(page.evaluate("window.__f")[3:])
+        ft, press, release = page.evaluate("[window.__ft, window.__press, window.__release]")
         after = page.evaluate("""() => { const log = document.getElementById('chat-log');
           return document.getElementById('rb-anchor-under-test').getBoundingClientRect().top - log.getBoundingClientRect().top; }""")
         wide = page.evaluate("[parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--chat-w')), document.getElementById('chat').classList.contains('chat-narrow')]")
@@ -279,5 +305,22 @@ def test_dragging_the_chat_wider_with_a_long_chat_stays_smooth(srv, engine):
     assert sw < 60, f"{sw} scrollWidth reads during the drag"
     assert abs(after - anchor) < 4, f"what you were reading moved from {anchor:.0f} to {after:.0f} px"
     assert wide[0] >= 700 and wide[1] is False, wide  # dragged wider: no longer narrow
-    p95 = f[int(len(f) * 0.95)]
-    assert p95 < (60 if engine == "chromium" else 250), f"95th percentile frame {p95:.0f} ms during the drag"
+    # The frames, by when they ended: the first after the press (the messages off screen are set aside, once), the
+    # steps of the drag, and the frames after the release (everything is laid out at the new width and the figures in
+    # view are drawn again, once). The old check took the 95th percentile of all of them together: with the 15 to 30
+    # frames a WebKit drag has, that is the third longest frame, so one of the frames at the start and the end, never
+    # a step (on a Mac: steps of 33 ms, 136 ms at the start, 210 and 105 ms at the end, "95th percentile 111 ms").
+    assert press is not None and release is not None and release > press, (press, release)
+    took = [(ft[i], ft[i] - ft[i - 1]) for i in range(1, len(ft))]
+    dragging = [d for t, d in took if press < t <= release]
+    steps, once = sorted(dragging[1:]), dragging[:1] + [d for t, d in took if release < t <= release + 600]
+    said = (f"steps {[round(x) for x in steps]}, at the start and the end {[round(x) for x in once]}, "
+            f"the whole chat laid out once {whole:.0f} ms")
+    if os.environ.get("CI"):   # (kept in the build's log also when it passes: the numbers the limits are judged by)
+        warnings.warn(f"chat drag, {engine}: {said}", stacklevel=1)
+    # a step of the drag: under the old limit, or at least cheaper than laying the whole chat out once
+    if steps:
+        p95 = steps[int(len(steps) * 0.95)]
+        assert p95 < (60 if engine == "chromium" else 250) or p95 < whole, f"95th percentile step {p95:.0f} ms during the drag: {said}"
+    # the frames at the start and the end do their work once: none costs more than laying the whole chat out three times
+    assert once and max(once) < 3 * whole, f"a frame of {max(once):.0f} ms at the start or the end of the drag: {said}"

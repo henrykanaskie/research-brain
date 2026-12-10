@@ -5,7 +5,10 @@ from pathlib import Path
 
 APP = Path(__file__).resolve().parent.parent / "app"
 RAW = re.compile(r"\bos\.replace\(|\b\w+\.replace\(\s*\w+\s*\)\s*(?:#.*)?$")
-ALLOWED = {("paths.py", "tmp.replace(dst)"), ("paths.py", "src.replace(old)")}  # paths.py: its fallbacks when loaded outside the package
+ALLOWED = {("paths.py", "tmp.replace(dst)"), ("paths.py", "src.replace(old)"),  # paths.py: its fallbacks when loaded outside the package
+           # update_run.py runs by itself while the package is being replaced (standard library only, it must not
+           # import the package), and its write_json tries the swap again for three seconds itself
+           ("update_run.py", "os.replace(tmp, path)")}
 
 
 def test_no_raw_file_replace_outside_fsio():

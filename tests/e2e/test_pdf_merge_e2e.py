@@ -55,6 +55,11 @@ def _join(page, server, a, b, hl, pick):
     page.locator("#pdf-merge-picker li[data-id='%s']" % pick["id"]).click()
     expect(page.locator("#modal-text")).to_contain_text("Kajita 2025 gets this PDF")
     page.locator("#modal-ok").click()
+    # the app says so when the server has finished joining them. The open paper showing a PDF is not that moment:
+    # the server gives the paper the file first and removes the other paper last, and a page that read the paper
+    # again in between (the library's watcher saw the file move) already showed the PDF while the other paper was
+    # still there (the Linux build: "assert _gone" false right after this wait).
+    expect(page.locator("#toasts .toast", has_text="has its PDF now")).to_be_visible(timeout=TIMEOUT)
     page.wait_for_function("(id) => window.__rb.S.cur && window.__rb.S.cur.id === id && window.__rb.S.cur.has_pdf",
                            arg=a["id"], timeout=TIMEOUT)
     assert api(server, "GET", f"/api/notes/{a['id']}")["has_pdf"]

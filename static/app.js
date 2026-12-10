@@ -523,6 +523,7 @@
     let shown = 0, raf = 0, prev = 0, hurry = false, done = null, painted = -1;
     const frame = (now) => {
       raf = 0;
+      if (prev) liveFrame(now - prev);
       const dt = Math.min(64, prev ? now - prev : 16); prev = now;
       const behind = latest.length - shown;
       if (behind > 0) {
@@ -7589,16 +7590,23 @@
     applySpace();
     cancelAnimationFrame(pinRAF);
     chatPinning = true;
+    // by the clock, not by the frame: a frame covers what a 60 a second screen would have covered in the time since
+    // the last one (0.22 of the way left each 1/60 s, at least a pixel), so the glide takes the same half second
+    // on a computer that draws slowly. Counted in frames it took as many frames there as anywhere (25 or so: 3 s
+    // at 8 frames a second), and was still moving the log when the answer's first words were written.
+    let pinAt = performance.now();
     const step = () => {
       pinRAF = 0;
       if (!chatPinning) return;
+      const now = performance.now(), f = Math.max(1, (now - pinAt) / (1000 / 60));
+      pinAt = now;
       const el = chatLog.querySelector(`:scope > [data-mi="${ui}"]`);
       if (!el) { chatPinning = false; return; }
       const want = Math.min(chatLog.scrollHeight - chatLog.clientHeight,
         chatLog.scrollTop + el.getBoundingClientRect().top - chatLog.getBoundingClientRect().top - padT);
       const d = want - chatLog.scrollTop;
       if (Math.abs(d) <= 0.5) { chatPinning = false; chatTop = chatLog.scrollTop; chatJumpShow(); return; }
-      chatScroll(chatLog.scrollTop + Math.sign(d) * Math.min(Math.abs(d), Math.max(1, Math.abs(d) * 0.22)));
+      chatScroll(chatLog.scrollTop + Math.sign(d) * Math.min(Math.abs(d), Math.max(f, Math.abs(d) * (1 - Math.pow(0.78, f)))));
       chatTop = chatLog.scrollTop;
       chatJumpShow();
       pinRAF = requestAnimationFrame(step);
@@ -7700,6 +7708,16 @@
    *  Nothing is wrapped with reduced motion, and nothing runs once the answer is finished (it is drawn plain). */
   const SOFT_MS = 300;
   const calmQ = window.matchMedia ? window.matchMedia('(prefers-reduced-motion: reduce)') : null;
+  // How long the frames of an answer being written take on this computer (a running mean of the last few). Where
+  // they take over 50 ms (a computer that draws slowly, or a busy one), new words are shown plain: a 0.3 s fade is
+  // three or four such frames, not a fade, and wrapping every stretch of new text and animating it was more work
+  // for each of them (frames of 110 to 116 ms where they were under 90, on the Linux build's WebKit, which draws
+  // without a graphics card). It comes back when frames are under 34 ms again.
+  let liveMs = 16, liveSlow = false;
+  function liveFrame(ms) {
+    liveMs += (Math.min(ms, 400) - liveMs) * 0.25;
+    liveSlow = liveSlow ? liveMs > 34 : liveMs > 50;
+  }
   function softNew(root, f, now) {
     if (calmQ && calmQ.matches) return null;
     f = f || { len: 0, marks: [] };
@@ -7715,6 +7733,7 @@
       }
     };
     visit(root);
+    if (liveSlow) return { len, marks: [] };  // plain, and what is there now is not new when the fade comes back
     if (len > f.len) f.marks.push([f.len, len, now]);
     f.len = len;
     f.marks = f.marks.filter((m) => now - m[2] < SOFT_MS);

@@ -5,6 +5,8 @@ in both. Each frame, the share of each line that's drawn is recorded as the line
 """
 from __future__ import annotations
 
+import time
+
 import pytest
 
 from test_e2e import api, clear_vault, open_app
@@ -48,6 +50,16 @@ def frames(page):
     return [by[f] for f in sorted(by)]
 
 
+def _wait_share(page, cond, ms=8000):
+    """Wait (at most ms) until the last frame drawn had the dot's lines at a share `g` for which `cond` holds."""
+    end = time.monotonic() + ms / 1000
+    while time.monotonic() < end:
+        if page.evaluate("() => { const w = window.__grow; if (!w.length) return false; const f = w[w.length - 1][1];"
+                         " const g = Math.min(...w.filter((r) => r[1] === f).map((r) => r[2])); return %s; }" % cond):
+            return
+        page.wait_for_timeout(50)
+
+
 # every frame takes `ms` to draw (busy in the first line drawn), as Linux WebKit drawing in software on a busy CI runner
 SLOW_DRAW = """(ms) => { const S = window.__rb.S, probe = S.probeLink; let last = -1;
   S.probeLink = (l, g) => { if (S.frame !== last) { last = S.frame; const t = performance.now(); while (performance.now() - t < ms) {} }
@@ -87,9 +99,14 @@ def test_lines_travel_out_and_back(ctx, server, slow, request):
     if slow == "draw":
         page.evaluate(SLOW_DRAW, 90)
     page.mouse.move(box["x"] + sx, box["y"] + sy)
+    # until the lines are there (or 8 s: then they stopped on the way, the fault this test is for), not for a fixed
+    # time: the Linux build's WebKit needs about 200 ms a frame, and 800 ms ended after the fourth of five frames
+    # (0.13, 0.36, 0.59, 0.82 and the test over, with the fifth frame still to come)
+    _wait_share(page, "g > 0.99")
     page.wait_for_timeout(800 * (1 if slow == 1 else 2))
     out = frames(page)
     page.mouse.move(box["x"] + 5, box["y"] + 5)
+    _wait_share(page, "g < 0.01")
     page.wait_for_timeout(1000 * (1 if slow == 1 else 2))
     back = frames(page)
     print("out", [round(r[2], 2) for r in out])
@@ -98,7 +115,12 @@ def test_lines_travel_out_and_back(ctx, server, slow, request):
     assert len(part) >= 4, f"the lines were there at once: {[round(r[2], 2) for r in out[:12]]}"
     assert out[-1][2] > 0.99
     spread = max(r[0] for r in part) - min(r[0] for r in part)
-    assert 120 < spread < 600, spread
+    # The travel takes a quarter of a second. Where frames are slower than the app lets a frame count for (34 ms of
+    # travel for the first, 60 ms after: 0.13, 0.36, 0.59, 0.82), it takes four frames on the way, however long the
+    # machine needs for each: 688 and 728 ms on the Linux build's WebKit (about 200 ms a frame), with the lines
+    # arriving as they should. So: within 600 ms, or in no more frames than that. (When every frame counted for
+    # 34 ms at most, frames of 60 to 80 ms made it eight frames and more than 600 ms: that still fails.)
+    assert spread > 120 and (spread < 600 or len(part) <= 5), (spread, [round(r[2], 2) for r in out[:12]])
     gone = [r for r in back if 0.02 < r[2] < 0.98]
     assert len(gone) >= 4, f"the lines went at once: {[round(r[2], 2) for r in back[:12]]}"
     assert not page.errors

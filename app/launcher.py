@@ -470,7 +470,8 @@ def renew_mac_apps(apps: list[Path] | None = None) -> list[Path]:
             tmp = exe.with_name(".research-brain.new")
             tmp.write_text(new, encoding="utf-8", newline="\n")
             tmp.chmod(0o755)
-            os.replace(tmp, exe)
+            from . import fsio as _fsio
+            _fsio.replace(tmp, exe)
             out.append(app)
         except (OSError, ValueError):
             continue

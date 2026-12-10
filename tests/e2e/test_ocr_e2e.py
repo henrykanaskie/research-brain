@@ -234,6 +234,9 @@ def test_adding_a_scan_offers_to_recognise_it(srv, engine):
         expect(toast).to_contain_text("Recognise its text on this computer?")
         _clean(toast.inner_text())
         _shot(page, f"ocr-import-offer-{engine}")
+        # the paper is opened after the library has been read again, the offer is made as soon as the server has
+        # said it is a scan: on a slow machine the offer was there first, and no paper was open yet (None here)
+        page.wait_for_function("!!(window.__rb.S.cur && window.__rb.S.cur.id)", timeout=30000)
         nid = page.evaluate("window.__rb.S.cur && window.__rb.S.cur.id")
         toast.locator("button", has_text="Recognise text").click()
         assert nid
