@@ -1763,7 +1763,7 @@ def _graph_data(name_regions: bool = False) -> dict:
     for i, c in cluster_of.items():
         if c >= 0 and by_id[i]["type"] != "fragment":
             _mem.setdefault(c, []).append(i)
-    clusters = regions_mod.apply(store, clusters, _mem)
+    clusters = regions_mod.apply(store, clusters, _mem, papers={i for i, n in by_id.items() if n["type"] == "paper"})
     if name_regions:  # research-area names from your AI agent, in the background, once per set of papers
         _region_namer.maybe(clusters, _mem, by_id)
     private = privacy.private_ids()  # the panel and graph show a lock; nothing private leaves via AI or export

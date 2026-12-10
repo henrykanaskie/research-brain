@@ -1637,7 +1637,7 @@
       if (!info || !info.label) continue;
       if (mem.length < 2 && !info.topic) continue;  // a region you made is named even with one paper drawn
       const b = sectionSpan(mem, rf && rf.regionAt ? rf.regionAt(cid) : null);
-      // count: the region's papers, as the Regions menu counts them (a paper shared with another region is drawn there)
+      // count: the papers drawn in this region (app/regions.py apply), not its notes or a shared paper drawn elsewhere
       S.regionLabels.push({ cid, ...b, label: info.label, size: mem.length, count: info.count != null ? info.count : mem.length });
     }
     S.regionLabels.sort((a, b) => b.size - a.size);
@@ -1788,7 +1788,7 @@
       ctx.scale(sc, sc);  // everything below is in the names' own pixels
       for (const r of S.regionLabels) {
         r.box = null;
-        const key = r.label + '|' + r.count;  // the region's papers, as the Regions menu counts them, not only those drawn here
+        const key = r.label + '|' + r.count;  // the papers drawn in this region (app/regions.py apply)
         let t = plan.titles.get(r.cid);
         if (!t || t.key !== key) plan.titles.set(r.cid, t = { ...titleText(r.label, r.count), minK: t ? t.minK : 0, a: t ? t.a : 1 });
         t.shown = k >= t.minK * (t.shown ? 0.97 : 1);

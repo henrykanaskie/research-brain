@@ -514,11 +514,38 @@ def test_every_region_is_on_the_map_under_its_own_name_even_where_regions_overla
     for i in xs + hs:  # every paper's main region is the umbrella: the others would vanish but must not
         assert c.put(f"/api/notes/{i}/main-region", json={"slug": talk["slug"]}).status_code == 200
     on_map, drawer = _regions_seen(c)
-    assert on_map == drawer, (on_map, drawer)
+    assert set(on_map) == set(drawer), (on_map, drawer)
     assert set(drawer) == {"Long talk", "Cross sections", "Thrusters", "Tiny"}
     g = c.get("/api/graph").json()
     assert all(x.get("topic") for x in g["clusters"])  # nothing on the map pretends to be a region it isn't
+    drawn = lambda cid: sum(1 for n in g["nodes"] if n["cluster"] == cid and n["type"] == "paper")
+    assert all(x["count"] == drawn(x["id"]) for x in g["clusters"])  # the number by each name: the papers drawn there
+    assert sum(x["count"] for x in g["clusters"]) == len(xs + hs)  # each paper counted once, where it is drawn
     assert c.get("/api/topics/suggest").json() == []
+
+
+def test_the_number_by_a_region_on_the_map_is_the_papers_drawn_there(server):
+    """The owner saw a bigger number by a region than the papers in it: it counted the region's notes, its papers
+    drawn in another region and notes deleted since. It is now the papers you see there, for every region."""
+    srv, c = server
+    mk = lambda t, a, k="paper": c.post("/api/notes", json={"type": k, "title": t, "abstract": a, "body": a}).json()["id"]
+    xs = [mk(f"Electron impact cross sections of argon {i}", "electron impact excitation ionization cross section argon") for i in range(5)]
+    hs = [mk(f"Hall thruster breathing mode {i}", "hall thruster breathing mode discharge oscillation xenon") for i in range(4)]
+    note = mk("My notes on argon cross sections", "electron impact excitation ionization cross section argon", "note")
+    gone = mk("Electron impact cross sections of argon, old", "electron impact excitation ionization cross section argon")
+    shared = hs[0]
+    a = c.post("/api/topics", json={"name": "Cross sections", "members": xs + [note, gone, shared]}).json()
+    b = c.post("/api/topics", json={"name": "Thrusters", "members": hs}).json()
+    assert c.put(f"/api/notes/{shared}/main-region", json={"slug": b["slug"]}).status_code == 200
+    assert c.delete(f"/api/notes/{gone}").status_code == 200
+    g = c.get("/api/graph").json()
+    by = {(x.get("topic") or {}).get("slug"): x for x in g["clusters"]}
+    drawn = lambda cid: [n["id"] for n in g["nodes"] if n["cluster"] == cid and n["type"] == "paper"]
+    ra, rb = by[a["slug"]], by[b["slug"]]
+    assert sorted(drawn(ra["id"])) == sorted(xs) and ra["count"] == 5, ra   # not 8: no note, no deleted one, no shared one
+    assert sorted(drawn(rb["id"])) == sorted(hs) and rb["count"] == 4, rb
+    assert all(x["count"] == len(drawn(x["id"])) for x in g["clusters"])
+    assert {t["name"]: t["count"] for t in c.get("/api/topics").json()}["Cross sections"] == 7  # the drawer lists all it holds
 
 
 def test_renaming_a_region_from_anywhere_renames_the_one_region(server):

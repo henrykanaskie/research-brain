@@ -120,9 +120,11 @@ def _best(groups: dict[int, set], cands: list[set], measure=_jaccard) -> dict[in
     return out
 
 
-def apply(store, clusters: list[dict], members: dict[int, list[str]]) -> list[dict]:
+def apply(store, clusters: list[dict], members: dict[int, list[str]], papers: set | None = None) -> list[dict]:
     """New cluster dicts with their names: label (what to show), auto_label, name_source
-    ("custom" | "topic" | "ai" | "auto"), and topic {slug, name} when a topic has the same papers."""
+    ("custom" | "topic" | "ai" | "auto"), and topic {slug, name} when a topic has the same papers.
+    With `papers` (the ids of the library's papers), `count` is the number of papers drawn in that region: not its
+    notes, not a paper shared with another region and drawn there, not a deleted note still listed in the topic."""
     groups = {c["id"]: set(members.get(c["id"], [])) for c in clusters}
     topics = _topics(store)
     slug_at = {t["slug"]: k for k, t in enumerate(topics)}
@@ -152,8 +154,9 @@ def apply(store, clusters: list[dict], members: dict[int, list[str]]) -> list[di
         d["auto_label"] = c.get("label") or ""
         t = topics[by_topic[c["id"]]] if c["id"] in by_topic else None
         d["topic"] = {"slug": t["slug"], "name": t["name"]} if t else None
-        if t:  # the same counts everywhere: the region's papers, wherever a shared one is drawn
-            d["count"] = len(t["members"])
+        if papers is not None:  # the number by its name on the map: the papers you see there
+            d["count"] = len(groups[c["id"]] & papers)
+        if t:
             d["members"] = sorted(t["members"])  # focusing it lights them all up, a shared one drawn elsewhere too
         if t and (c["id"] in linked or not (c["id"] in by_custom and custom[by_custom[c["id"]]].get("own"))):
             d["label"], d["name_source"] = t["name"], "topic"
