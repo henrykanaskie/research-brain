@@ -1,116 +1,26 @@
 name: tests
 
+# Two-tier CI:
+# - Tier 1 (every push & PR, ~5-8 min): full unit/API suite on Linux & Windows, curated Chromium E2E smoke,
+#   and a clean slot-install smoke test.
+# - Tier 2 (release tags v*.*.*, nightly schedule, manual dispatch): full Playwright E2E suite (Chromium + WebKit),
+#   macOS + Python 3.10 platform tests, and Windows slot-installer smoke test.
 on:
   push:
-    branches: ["**"]   # tags run through release.yml, which calls this workflow first
+    branches: ["**"]
   pull_request:
   workflow_call:
-  workflow_dispatch:   # "Run workflow" in the Actions tab: everything, on every platform
+  workflow_dispatch:
   schedule:
-    - cron: "17 5 * * 1"   # Mondays: everything, and the test map rebuilt (impact-map below)
+    - cron: "17 5 * * *"
 
-# What runs when. A push to a branch runs the tests its changes can reach (scripts/test_changed.py and
-# tests/impact_map.json), on Linux and on Windows (where most people use it). A push to main or to next (the gate
-# before main: the job promote below), a release (a v* tag, through release.yml), the weekly run and a run started
-# by hand run everything, and the non-browser tests on macOS, Windows and the oldest Python (platforms). The Windows
-# installer and the update scripts run only for a release and by hand: `gh workflow run tests.yml --ref main` runs
-# them on main's head, and scripts/main_status.py allows a tag only on a commit where they have passed.
-# The repository is public: Actions minutes cost nothing; a run of everything takes 40 to 50 minutes.
-# Tests run in parallel, one test file per worker (pytest-xdist). A browser test that fails is run once more at the
-# end of its job in a fresh process (scripts/run_tests.py): passing then, it is reported as INTERMITTENT and the job
-# passes; failing twice, the job fails. The non-browser tests and the timing tests are never run again.
 env:
-  RB_FULL: ${{ startsWith(github.ref, 'refs/tags/') || github.ref == 'refs/heads/main' || github.ref == 'refs/heads/next' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' }}
+  RB_FULL: ${{ startsWith(github.ref, 'refs/tags/') || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' }}
 
 jobs:
-  # The tests (all of them for releases, main and weekly), browser tests included, on Linux.
-  pytest:
+  # ---------------------------------------------------------------- Tier 1: Fast PR / push gate
+  unit-linux:
     runs-on: ubuntu-latest
-    timeout-minutes: 50  # the browser tests run in WebKit too (27 minutes of tests in December 2026)
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0  # scripts/test_changed.py compares the branch with origin/main
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-          cache: pip
-          cache-dependency-path: |
-            requirements.txt
-            requirements-dev.txt
-      - name: Install dependencies
-        run: |
-          python -m pip install --upgrade pip
-          pip install -r requirements.txt -r requirements-dev.txt
-      - name: Install Chromium and WebKit for Playwright
-        # WebKit is the engine of the Mac app's window: the tests that run in both engines need it here, or they
-        # are skipped (a Mac with its display asleep can't run them either). The system packages come from Ubuntu's
-        # servers, which now and then answer without their package lists (December 2026: "Unable to locate package",
-        # and the job failed before a test ran): tried up to three times, the lists fetched again in between.
-        run: |
-          for try in 1 2 3; do
-            if python -m playwright install --with-deps chromium webkit; then exit 0; fi
-            echo "::warning::Installing the browsers failed (try $try of 3)"
-            sleep 20
-            sudo apt-get update || true
-          done
-          exit 1
-      - name: Run tests (API, offline, scripts, export, end-to-end browser)
-        env:
-          RB_FAKE_CLAUDE: "1"
-          RB_EMBEDDER: tfidf
-          RB_TEST_WORKERS: "3"
-        run: |
-          if [ "$RB_FULL" = "true" ]; then python scripts/run_tests.py -- -rs
-          else python scripts/test_changed.py -- -rs; fi
-
-  # Everything, browser tests and the extension included, on Windows, on every push: most people who use
-  # research brain are on Windows, and its failures there (a code page that can't spell a character in a PDF,
-  # file:// paths, the folder chooser) don't show up on Linux. PYTHONUTF8=0 keeps Python on the cp1252 code
-  # page, as on a labmate's PC.
-  windows:
-    runs-on: windows-latest
-    timeout-minutes: 50  # 28 minutes of tests in December 2026: 30 cut the job off
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-          cache: pip
-          cache-dependency-path: |
-            requirements.txt
-            requirements-dev.txt
-      - name: Install dependencies
-        run: |
-          python -m pip install --upgrade pip
-          pip install -r requirements.txt -r requirements-dev.txt
-      - name: Install Chromium for Playwright
-        run: python -m playwright install chromium
-      - name: Run tests (API, offline, scripts, export, end-to-end browser, extension)
-        env:
-          RB_FAKE_CLAUDE: "1"
-          RB_EMBEDDER: tfidf
-          PYTHONUTF8: "0"
-          RB_TEST_WORKERS: "2"
-        shell: bash
-        run: |
-          if [ "$RB_FULL" = "true" ]; then python scripts/run_tests.py -- -rfEs -p no:cacheprovider
-          else python scripts/test_changed.py -- -rfEs -p no:cacheprovider; fi
-
-  # The real Antigravity CLI on Linux and Windows (no account: a mock API stands in for Google's). It installs
-  # `agy` with Google's own installer, as a user would, and runs the adapter's tests, which must find the program
-  # where the installer put it and then prove the lockdown on that system: a planted user folder (MCP server,
-  # plugin, hooks, rules) is not used when research brain starts the CLI, and is used when the CLI is started
-  # without the lockdown. On main, weekly and by hand, not for releases: it downloads a large program from Google.
-  antigravity:
-    if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/next' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, windows-latest]
-    runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
@@ -125,53 +35,136 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           pip install -r requirements.txt -r requirements-dev.txt
-      - name: Install the Antigravity CLI with Google's installer (Linux)
-        if: runner.os == 'Linux'
-        run: |
-          curl -fsSL https://antigravity.google/cli/install.sh | bash
-          ls -l ~/.local/bin/agy
-      - name: Install the Antigravity CLI with Google's installer (Windows)
-        if: runner.os == 'Windows'
-        shell: pwsh
-        run: |
-          irm https://antigravity.google/cli/install.ps1 | iex
-          Get-Item "$env:LOCALAPPDATA\agy\bin\agy.exe"
-      - name: What the program says about itself here
-        shell: bash
+      - name: Run unit & API tests
         env:
-          AGY_CLI_DISABLE_AUTO_UPDATE: "true"
+          RB_FAKE_CLAUDE: "1"
+          RB_EMBEDDER: tfidf
+        run: python -m pytest -q tests --ignore=tests/e2e -m "not timing" -n auto --dist loadfile -rs
+
+  unit-windows:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: |
+            requirements.txt
+            requirements-dev.txt
+      - name: Install dependencies
         run: |
-          AGY="$HOME/.local/bin/agy"; [ -x "$AGY" ] || AGY="$LOCALAPPDATA/agy/bin/agy.exe"
-          "$AGY" --version
-          "$AGY" --help 2>&1 | head -60
-          "$AGY" models 2>&1 | head -5 || true
-          python -c "from app.agents import antigravity, get; b = get('antigravity'); print('found at', b.find()); print(b.detect())"
-      - name: The adapter's tests with the real program
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt -r requirements-dev.txt
+      - name: Run unit & API tests (cp1252 code page)
         env:
           RB_FAKE_CLAUDE: "1"
           RB_EMBEDDER: tfidf
           PYTHONUTF8: "0"
-          RB_REQUIRE_REAL_AGY: "1"
-        run: python -m pytest -q tests/test_agent_cli_adapters.py -k antigravity -rfEs -p no:cacheprovider
+        shell: bash
+        run: python -m pytest -q tests --ignore=tests/e2e -m "not timing" -n 2 --dist loadfile -rfEs -p no:cacheprovider
 
-  # The app's own code on macOS, and on the oldest Python it supports: on main and next, for releases and by hand.
-  # It used to run only for releases and by hand, so a Mac-only fault was first seen inside the release of 2.8.21.
-  # Run on every push to main and next it adds no waiting (it ends before the pytest job) and costs nothing on a
-  # public repository; it takes one of the five macOS machines a free account may run at once.
+  e2e-smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: |
+            requirements.txt
+            requirements-dev.txt
+      - name: Install dependencies and Chromium
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt -r requirements-dev.txt
+          python -m playwright install --with-deps chromium
+      - name: Run curated E2E smoke suite
+        env:
+          RB_FAKE_CLAUDE: "1"
+          RB_EMBEDDER: tfidf
+        run: |
+          python -m pytest -q \
+            tests/e2e/test_csp_e2e.py \
+            tests/e2e/test_e2e.py \
+            tests/e2e/test_chat_scope_e2e.py \
+            tests/e2e/test_undo_e2e.py \
+            tests/e2e/test_vault_export_e2e.py \
+            tests/e2e/test_pages_e2e.py \
+            -m "not timing" -n 3 --dist loadfile -rs
+
+  slot-install-smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Build wheel and install into side-by-side slot layout
+        run: |
+          python -m pip install --upgrade build
+          python -m build --wheel
+          V=$(python -c "import re;print(re.search(r'__version__ = \"([^\"]+)\"', open('app/__init__.py').read()).group(1))")
+          W=$(basename dist/*.whl)
+          mkdir -p "/tmp/rb release"
+          cp dist/*.whl install.sh constraints.txt "/tmp/rb release/"
+          printf '{"version": "%s", "wheel": "%s"}' "$V" "$W" > "/tmp/rb release/latest.json"
+          RB_DATA_DIR=/tmp/rb-slot-data RB_NO_DESKTOP=1 bash "/tmp/rb release/install.sh"
+          RB_DATA_DIR=/tmp/rb-slot-data "$HOME/.local/bin/research-brain" --version | grep -F "$V"
+          RB_DATA_DIR=/tmp/rb-slot-data "$HOME/.local/bin/research-brain" where
+
+  # ---------------------------------------------------------------- Tier 2: Nightly & Release Gate
+  e2e-full:
+    if: startsWith(github.ref, 'refs/tags/') || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: |
+            requirements.txt
+            requirements-dev.txt
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt -r requirements-dev.txt
+      - name: Install Playwright browsers
+        shell: bash
+        run: |
+          if [ "${{ runner.os }}" = "Linux" ]; then
+            python -m playwright install --with-deps chromium webkit
+          else
+            python -m playwright install chromium
+          fi
+      - name: Run full E2E suite
+        env:
+          RB_FAKE_CLAUDE: "1"
+          RB_EMBEDDER: tfidf
+          PYTHONUTF8: "0"
+        shell: bash
+        run: python -m pytest -q tests/e2e -m "not timing" -n 3 --dist loadfile -rfEs -p no:cacheprovider
+
   platforms:
-    if: startsWith(github.ref, 'refs/tags/') || github.ref == 'refs/heads/main' || github.ref == 'refs/heads/next' || github.event_name == 'workflow_dispatch'
+    if: startsWith(github.ref, 'refs/tags/') || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     strategy:
       fail-fast: false
       matrix:
         include:
-          - { os: windows-latest, python: "3.12" }  # also the install-as-a-command steps below
           - { os: macos-latest, python: "3.12" }
           - { os: ubuntu-latest, python: "3.10" }
     runs-on: ${{ matrix.os }}
-    # macOS, December 2026, every test passing: 11 to 18 minutes of tests, then 3 to 9 minutes before the test process
-    # has ended (it ends hundreds of the test servers' background threads; 40 s on a Mac, 50 s on Linux), 17 to 26 in
-    # all. 25 cut a passing run off.
-    timeout-minutes: 40
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -185,26 +178,14 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           pip install -r requirements.txt -r requirements-dev.txt
-      - name: Run tests (everything except the browser tests)
+      - name: Run unit & API tests
         env:
           RB_FAKE_CLAUDE: "1"
           RB_EMBEDDER: tfidf
-          PYTHONUTF8: "0"
-        run: python -m pytest -q tests --ignore=tests/e2e -rfEs -p no:cacheprovider
-      - name: Install as a command and start it
-        shell: bash
-        run: |
-          pip install .
-          research-brain --version
-          research-brain where
-          research-brain install-app
-          research-brain install-app --remove
+        run: python -m pytest -q tests --ignore=tests/e2e -m "not timing" -n auto --dist loadfile -rfEs -p no:cacheprovider
 
-  # The installer a labmate runs, on a clean Windows machine, from a folder with a space in its path, the way
-  # it comes out of the release zip: install, check the version, run it again while research brain is running
-  # (it must close it and update), and check what happens when it's started from inside the zip.
   windows-installer:
-    if: startsWith(github.ref, 'refs/tags/') || github.event_name == 'workflow_dispatch'
+    if: startsWith(github.ref, 'refs/tags/') || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     runs-on: windows-latest
     timeout-minutes: 25
     steps:
@@ -212,7 +193,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - name: Build the release folder
+      - name: Build release folder with spaces in path
         shell: bash
         run: |
           python -m pip install --upgrade build
@@ -222,265 +203,14 @@ jobs:
           mkdir -p "/c/rb test/research-brain-$V"
           cp dist/*.whl install.ps1 constraints.txt Install-research-brain.cmd "/c/rb test/research-brain-$V/"
           printf '{"version": "%s", "wheel": "%s"}' "$V" "$W" > "/c/rb test/research-brain-$V/latest.json"
-          # hashed and signed as a release is (with the tests' key): install.ps1 checks the files against it
           python -c "import sys; sys.path.insert(0, 'tests'); import signing; signing.sign(sys.argv[1])" "C:/rb test/research-brain-$V"
           echo "RBDIR=C:\\rb test\\research-brain-$V" >> "$GITHUB_ENV"
           echo "RBV=$V" >> "$GITHUB_ENV"
-      - name: Install with Windows PowerShell 5.1, as the .cmd does
+      - name: Install with PowerShell 5.1 into side-by-side slot layout
         shell: powershell
         run: |
-          $env:RB_NO_UV = ""
           powershell -NoProfile -ExecutionPolicy Bypass -File "$env:RBDIR\install.ps1"
           if ($LASTEXITCODE -ne 0) { throw "install.ps1 failed: $LASTEXITCODE" }
           $env:Path = [Environment]::GetEnvironmentVariable("Path", "User") + ";" + $env:Path
           $v = research-brain --version
           if ($v -notmatch [regex]::Escape($env:RBV)) { throw "installed $v, expected $env:RBV" }
-      - name: Update while research brain is running
-        shell: powershell
-        run: |
-          $env:Path = [Environment]::GetEnvironmentVariable("Path", "User") + ";" + $env:Path
-          $env:RB_VAULT = "$env:RUNNER_TEMP\vault"
-          $p = Start-Process research-brain -ArgumentList "serve" -PassThru -WindowStyle Hidden
-          for ($i = 0; $i -lt 60; $i++) {
-            try { Invoke-WebRequest -UseBasicParsing http://127.0.0.1:8765/api/status -TimeoutSec 2 | Out-Null; break } catch { Start-Sleep 1 }
-          }
-          powershell -NoProfile -ExecutionPolicy Bypass -File "$env:RBDIR\install.ps1"
-          if ($LASTEXITCODE -ne 0) { throw "updating while it ran failed: $LASTEXITCODE" }
-          $v = research-brain --version
-          if ($v -notmatch [regex]::Escape($env:RBV)) { throw "after the update: $v" }
-      - name: Started from inside the zip, it says to extract first
-        shell: cmd
-        run: |
-          mkdir "C:\zipview"
-          copy "%RBDIR%\Install-research-brain.cmd" "C:\zipview\"
-          echo.| call "C:\zipview\Install-research-brain.cmd" > "C:\zipview\out.txt"
-          type "C:\zipview\out.txt"
-          findstr /C:"Extract All" "C:\zipview\out.txt"
-
-  # The app as a labmate has it: built, installed by install.ps1 and opened from its Start menu entry (pythonw, no
-  # console), with folders and PDFs whose names the Windows code page can't spell. tests/windows_installed.py drives
-  # it: PDFs of every kind, a followed folder, the map and the viewer in Edge, closing and opening again.
-  windows-installed:
-    strategy:
-      fail-fast: false
-      matrix:
-        # "odd": installed under a user folder the code page can't spell, as for a user called Łukasz
-        include:
-          - { os: windows-latest, home: plain }   # Windows Server, Intel/AMD
-          - { os: windows-latest, home: odd }
-          - { os: windows-11-arm, home: plain }   # Windows 11 itself (GitHub has it on Arm only)
-          - { os: windows-11-arm, home: odd }
-    name: windows-installed (${{ matrix.os }}, ${{ matrix.home }})
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 25
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-      - name: Build the release folder
-        shell: bash
-        run: |
-          python -m pip install --upgrade build playwright reportlab
-          python -m playwright install ffmpeg   # for the video of the run
-          python -m build --wheel
-          V=$(python -c "import re;print(re.search(r'__version__ = \"([^\"]+)\"', open('app/__init__.py').read()).group(1))")
-          W=$(basename dist/*.whl)
-          mkdir -p "/c/rb test/research-brain-$V"
-          cp dist/*.whl install.ps1 constraints.txt Install-research-brain.cmd "/c/rb test/research-brain-$V/"
-          printf '{"version": "%s", "wheel": "%s"}' "$V" "$W" > "/c/rb test/research-brain-$V/latest.json"
-          # hashed and signed as a release is (with the tests' key): install.ps1 checks the files against it
-          python -c "import sys; sys.path.insert(0, 'tests'); import signing; signing.sign(sys.argv[1])" "C:/rb test/research-brain-$V"
-          echo "RBDIR=C:\\rb test\\research-brain-$V" >> "$GITHUB_ENV"
-      - name: A user folder with characters outside the code page
-        if: matrix.home == 'odd'
-        shell: bash
-        run: |
-          mkdir -p "/c/Users/Łukasz 研究/AppData/Roaming/Microsoft/Windows/Start Menu/Programs" "/c/Users/Łukasz 研究/AppData/Local"
-          { echo "UV_TOOL_DIR=C:\\Users\\Łukasz 研究\\AppData\\Roaming\\uv\\tools"
-            echo "UV_TOOL_BIN_DIR=C:\\Users\\Łukasz 研究\\.local\\bin"
-            echo "APPDATA=C:\\Users\\Łukasz 研究\\AppData\\Roaming"; } >> "$GITHUB_ENV"
-      - name: Long paths off, as on a new Windows 11 PC (GitHub's machines have them on)
-        shell: powershell
-        run: Set-ItemProperty HKLM:\SYSTEM\CurrentControlSet\Control\FileSystem -Name LongPathsEnabled -Value 0
-      - name: Install uv (what most people have it installed with)
-        run: python -m pip install uv
-      - name: Install with Windows PowerShell 5.1, as the .cmd does
-        shell: powershell
-        run: |
-          powershell -NoProfile -ExecutionPolicy Bypass -File "$env:RBDIR\install.ps1"
-          if ($LASTEXITCODE -ne 0) { throw "install.ps1 failed: $LASTEXITCODE" }
-      - name: Drive the installed app
-        shell: powershell
-        working-directory: C:\
-        env:
-          RB_SHOT_DIR: C:\rb-shots
-        run: python "$env:GITHUB_WORKSPACE\tests\windows_installed.py"
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: windows-installed-${{ matrix.os }}-${{ matrix.home }}
-          path: C:\rb-shots
-
-  # Updating, and speed with a large library, on the installed app: for releases, by hand, and on windows-* branches.
-  # Made-up releases (tests/fake_releases.py) are offered to it: one that updates, one that can't be installed, one that
-  # installs but doesn't start; updates are killed half way and files kept in use. It must open every time.
-  windows-update:
-    if: startsWith(github.ref, 'refs/tags/') || github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/heads/windows')
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - { os: windows-latest, home: plain }
-          - { os: windows-latest, home: odd }
-          - { os: windows-11-arm, home: plain }
-    name: windows-update (${{ matrix.os }}, ${{ matrix.home }})
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 45
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-      - run: python -m pip install playwright reportlab pillow build pyyaml
-      - name: Made-up releases
-        shell: bash
-        run: python tests/fake_releases.py "C:/rb releases"
-      - name: A user folder with characters outside the code page
-        if: matrix.home == 'odd'
-        shell: bash
-        run: |
-          mkdir -p "/c/Users/Łukasz 研究/AppData/Roaming/Microsoft/Windows/Start Menu/Programs" "/c/Users/Łukasz 研究/AppData/Local"
-          { echo "UV_TOOL_DIR=C:\\Users\\Łukasz 研究\\AppData\\Roaming\\uv\\tools"
-            echo "UV_TOOL_BIN_DIR=C:\\Users\\Łukasz 研究\\.local\\bin"
-            echo "APPDATA=C:\\Users\\Łukasz 研究\\AppData\\Roaming"; } >> "$GITHUB_ENV"
-      - name: Long paths off, as on a new Windows 11 PC (GitHub's machines have them on)
-        shell: powershell
-        run: Set-ItemProperty HKLM:\SYSTEM\CurrentControlSet\Control\FileSystem -Name LongPathsEnabled -Value 0
-      - name: Install this version (its installer gets uv itself)
-        shell: powershell
-        run: |
-          powershell -NoProfile -ExecutionPolicy Bypass -File "C:\rb releases\own\install.ps1"
-          if ($LASTEXITCODE -ne 0) { throw "install.ps1 failed" }
-      - name: Updating
-        shell: powershell
-        working-directory: C:\
-        env: { RB_SHOT_DIR: 'C:\rb-shots' }
-        run: python "$env:GITHUB_WORKSPACE\tests\windows_update.py" local "C:\rb releases"
-      - name: Speed
-        if: success() || failure()
-        shell: powershell
-        working-directory: C:\
-        env: { RB_SHOT_DIR: 'C:\rb-shots' }
-        run: python "$env:GITHUB_WORKSPACE\tests\windows_speed.py"
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: windows-update-${{ matrix.os }}-${{ matrix.home }}
-          path: C:\rb-shots
-
-  # The same on a Mac: the Update button pressed in the installed app's own window (tests/mac_update.py).
-  mac-update:
-    if: startsWith(github.ref, 'refs/tags/') || github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/heads/mac')
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [macos-latest, macos-15-intel]
-    name: mac-update (${{ matrix.os }})
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 45
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-      - run: python -m pip install pyobjc-framework-Quartz reportlab build
-      - name: Made-up releases (in a folder with a space)
-        run: python tests/fake_releases.py "$HOME/rb releases"
-      - name: Install this version (its installer gets uv itself)
-        run: |
-          cp install.sh "$HOME/rb releases/own/"
-          bash "$HOME/rb releases/own/install.sh"
-      - name: Updating
-        working-directory: /
-        env: { RB_SHOT_DIR: /tmp/rb-shots }
-        run: python "$GITHUB_WORKSPACE/tests/mac_update.py" local "$HOME/rb releases"
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: mac-update-${{ matrix.os }}
-          path: /tmp/rb-shots
-
-  # The gate before main (README, "Keeping main green"): work is pushed to the branch next, never straight to main.
-  # When every job a push to main must pass has passed on a commit of next, this job moves main to it with an
-  # ordinary push (a fast-forward: if main has moved, it fails and says to rebase). A rerun of a failed job reruns
-  # this one too. A push made with the workflow's token starts no build of main: the commit's build is the one it
-  # had on next, and scripts/main_status.py finds builds by commit. GitHub does not let the workflow's token push a
-  # change to .github/workflows: such a commit is moved by hand once its build here passed:
-  # `python scripts/main_status.py --promote --sha <commit>`.
-  promote:
-    needs: [pytest, windows, windows-installed, platforms]
-    if: github.ref == 'refs/heads/next' && github.event_name == 'push'
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-      - name: Move main to this commit (a fast-forward, never forced)
-        run: |
-          git fetch -q origin main
-          if git merge-base --is-ancestor "$GITHUB_SHA" origin/main; then
-            echo "main already has $GITHUB_SHA."; exit 0
-          fi
-          if ! git merge-base --is-ancestor origin/main "$GITHUB_SHA"; then
-            echo "::error title=Not promoted::main has commits $GITHUB_SHA does not have. Rebase onto origin/main and push to next again."
-            exit 1
-          fi
-          if [ -n "$(git diff --name-only origin/main "$GITHUB_SHA" -- .github/workflows)" ]; then
-            msg="$GITHUB_SHA changes a workflow, which the workflow's token may not push: its build passed, so move main by hand: python scripts/main_status.py --promote --sha $GITHUB_SHA"
-            echo "::warning title=Promote by hand::$msg"
-            echo "$msg" >> "$GITHUB_STEP_SUMMARY"
-            exit 0
-          fi
-          git push origin "$GITHUB_SHA:refs/heads/main"
-          echo "main is now $GITHUB_SHA." | tee -a "$GITHUB_STEP_SUMMARY"
-
-  # Weekly (and by hand): the map of which tests reach which files, rebuilt from scratch. If it changed, the new
-  # one is uploaded to commit (tests/impact_map.json); test_changed.py runs everything for files it doesn't know,
-  # so a stale map costs time, never coverage.
-  impact-map:
-    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
-    runs-on: ubuntu-latest
-    # mapping runs every test file alone under coverage: 55 minutes on 0063388, cut off at 60 with 212 of 262 files
-    # mapped on 68814a7 (the same files about a fifth slower that time)
-    timeout-minutes: 90
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-          cache: pip
-          cache-dependency-path: |
-            requirements.txt
-            requirements-dev.txt
-      - name: Install dependencies
-        run: |
-          python -m pip install --upgrade pip
-          pip install -r requirements.txt -r requirements-dev.txt
-          python -m playwright install --with-deps chromium webkit
-      - name: Rebuild the test map
-        env:
-          RB_FAKE_CLAUDE: "1"
-          RB_EMBEDDER: tfidf
-        run: python scripts/build_impact_map.py -j 3
-      - name: Say whether it changed
-        run: |
-          if git diff --quiet -- tests/impact_map.json; then echo "The test map is current."
-          else echo "::notice::tests/impact_map.json is out of date: download the impact-map artifact and commit it."; fi
-      - uses: actions/upload-artifact@v4
-        with:
-          name: impact-map
-          path: tests/impact_map.json

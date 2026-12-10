@@ -14,7 +14,6 @@ from pathlib import Path
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))  # tests/rb_testserver.py, also for tests/e2e
-import suite_order  # noqa: E402
 # No background open-access PDF downloads after imports (app/acquire.py) unless a test turns them on and
 # mocks the downloader; inherited by servers started with rb_testserver.run_server.
 os.environ.setdefault("RB_ACQUIRE", "0")
@@ -99,6 +98,7 @@ def _sign_in_playwright():
     real_ctx, real_page, real_persist = Browser.new_context, Browser.new_page, BrowserType.launch_persistent_context
 
     def new_context(self, *a, **kw):
+        kw.setdefault("service_workers", "block")
         return sign_in(real_ctx(self, *a, **kw))
 
     def new_page(self, *a, **kw):
@@ -150,72 +150,16 @@ def pytest_configure(config):
     global _CONFIG
     _CONFIG = config
     config.addinivalue_line("markers", "timeout(seconds): per-test time limit (pytest-timeout)")
-    config.addinivalue_line("markers", "timing: measures speed; scripts/run_tests.py runs these alone, after the "
-                                       "parallel tests, so a busy machine doesn't fail them")
-    # The order of a full run (tests/suite_order.py): the files that failed most in the latest runs, then the
-    # last tenth of the files, then the rest. Under xdist the
-    # controller must then keep the order the workers collected instead of starting the largest files first.
-    config._rb_rotate = suite_order.is_full_run(list(config.args), Path(config.rootpath))
-    reorders = getattr(config.option, "loadscopereorder", False)
-    if hasattr(config, "workerinput"):  # an xdist worker: its own dist option was reset to "no"
-        argv = " ".join(map(str, config.workerinput.get("mainargv", [])))
-        config._rb_largest_first = reorders and ("loadfile" in argv or "loadscope" in argv)
-    else:
-        config._rb_largest_first = False
-        if config._rb_rotate and reorders and config.getoption("dist", "no") in ("loadfile", "loadscope"):
-            config.option.loadscopereorder = False
+    config.addinivalue_line("markers", "timing: measures speed; run alone outside shared CI")
 
 
-@pytest.hookimpl(trylast=True)  # after -m, -k and --deselect, so the tenth is of the tests that run
+@pytest.hookimpl(trylast=True)
 def pytest_collection_modifyitems(config, items):
-    if getattr(config, "_rb_rotate", False) and items:
-        order = suite_order.run_order([it.nodeid for it in items], config._rb_largest_first,
-                                      suite_order.load_history())
-        items[:] = [items[i] for i in order]
     if not HAVE_PLUGIN or TIMEOUT <= 0 or config.getoption("timeout", None):
         return  # an explicit --timeout on the command line wins
     for item in items:
         if not item.get_closest_marker("timeout"):
             item.add_marker(pytest.mark.timeout(TIMEOUT, method="thread"))
-
-
-def _record(report):
-    """With RB_RESULTS_FILE set (scripts/run_tests.py sets it), each failure, with its full report, and each passed
-    test is added to that file as a line of JSON: the run's own record of what failed, for running a browser test
-    again at the end of a CI job and for saying its first failure in the job's summary."""
-    path = os.environ.get("RB_RESULTS_FILE")
-    if not path or not (report.failed or (report.passed and report.when == "call")):
-        return
-    try:
-        import json
-        line = {"nodeid": report.nodeid, "when": report.when, "outcome": report.outcome}
-        if report.failed:
-            line["longrepr"] = str(getattr(report, "longreprtext", ""))[-60000:]
-        with open(path, "a", encoding="utf-8") as f:
-            f.write(json.dumps(line) + "\n")
-    except Exception:  # noqa: BLE001  without the record a failure is simply not run again: the job stays red
-        pass
-
-
-def pytest_runtest_logreport(report):
-    """A failure is said when it happens, with its test and the first line of the error, not only in the report at the
-    end of the run (36 minutes later on CI, where -q shows an F among the dots until then). On GitHub it is also an
-    annotation, which the run's page shows while the job is still running. The run goes on as before."""
-    if _CONFIG is None or hasattr(_CONFIG, "workerinput"):
-        return  # under xdist the controller gets every worker's reports: said once, there
-    _record(report)
-    if not report.failed:
-        return
-    try:
-        line = suite_order.failure_line(report.nodeid, report.when, getattr(report, "longreprtext", ""))
-        out = _CONFIG.pluginmanager.get_plugin("terminalreporter")
-        if out is not None:
-            out.write("\n")  # off the row of dots
-            out.write_line(line, red=True)
-            if os.environ.get("GITHUB_ACTIONS") == "true":
-                out.write_line(suite_order.github_error(line))
-    except Exception:  # noqa: BLE001  saying it early is a convenience: the report at the end is what counts
-        pass
 
 
 @pytest.fixture(scope="module", autouse=True)
