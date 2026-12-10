@@ -1897,7 +1897,9 @@
       if (!gallery.some((g) => g.kind === 'brand')) {
         grid.append(extraCard('✎', 'Your style…', 'Your colours, fonts, logo and a footer line, on any theme', () => { closeGallery(); openStyle(); }));
       } else grid.append(extraCard('✎', 'Edit your style…', 'Colours, fonts, logo, footer line', () => { closeGallery(); openStyle(); }));
-      grid.append(extraCard('+', 'Add a template…', 'Your own PowerPoint file (.pptx)', () => { closeGallery(); file.click(); }));
+      grid.append(extraCard('+', 'Add a template…', 'Your own PowerPoint file (.pptx)', () => { closeGallery(); mimicNext = false; file.click(); }));
+      // an old deck to mimic (app/slides_mimic.py): its look, table style and pasted logo; it is not made your default
+      grid.append(extraCard('≈', 'Mimic an old deck…', 'An old PowerPoint file: these slides take its look, its table style and its logo', () => { closeGallery(); mimicNext = true; file.click(); }));
       const close = el('button', { class: 'sl-btn', type: 'button', text: 'Close' });
       close.addEventListener('click', () => closeGallery(true));
       const auto = outline.template ? el('button', { class: 'sl-btn', type: 'button', text: 'Let the app choose',
@@ -2014,8 +2016,10 @@
         finally { save.disabled = false; }
       });
     }
-    async function useTemplate(tid) {
+    let mimicNext = false;  // the file being picked is an old deck to mimic, not a template to add
+    async function useTemplate(tid, mimic) {
       if (tid) outline.template = tid; else delete outline.template;
+      if (mimic) outline.mimic = tid; else if (outline.mimic && outline.mimic !== tid) delete outline.mimic;  // another look: no longer that deck's
       say('');
       await refresh(0);
       persist(true);
@@ -2024,6 +2028,19 @@
       const f = file.files && file.files[0];
       file.value = '';
       if (!f) return;
+      const mimic = mimicNext;
+      mimicNext = false;
+      if (mimic) {
+        say('Reading the old deck…');
+        try {
+          const fd = new FormData(); fd.append('file', f, f.name);
+          const t = await api('POST', '/api/slides/templates?mimic=1', fd);
+          await templates(true);
+          await useTemplate(t.id, true);
+          toast(`These slides now mimic “${t.name}”: its look, its table style${t.mimic && t.mimic.logo ? ', its logo' : ''}. To rebuild them in its order of slides, give the deck with a question in the chat.`, 'ok');
+        } catch (e) { say(e.message, true); }
+        return;
+      }
       say('Adding the template…');
       try {
         const fd = new FormData(); fd.append('file', f, f.name);

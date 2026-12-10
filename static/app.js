@@ -8404,6 +8404,8 @@
     }
     const at = round ? S.chat.indexOf(round) : -1;
     const asked = round ? S.chat[at - 1] : null;  // your question the round answers
+    // an old slide deck given to mimic (static/mimic.js: its chip in the composer), sent as `mimic`; it picks Slides
+    const mimic = round ? (asked && asked.mimic) || '' : (!opts.voice && opts.make == null && window.__rbMimic ? window.__rbMimic.take() : '');
     // the format picked in the composer (static/makepicker.js: Chart, Diagram, Page, Slides, Python), sent as `make`
     const make = round ? (asked && asked.make) || '' : opts.make != null ? opts.make : (!opts.voice && window.__rbMake ? window.__rbMake.take() || (window.__rbMake.asked ? window.__rbMake.asked(question) : '') : '');
     if (!round) {
@@ -8423,7 +8425,7 @@
     // a round is sent the conversation before your question, and the question again, with what was asked for
     const history = round ? chatHistory(false, at - 1) : chatHistory();
     // shown in the log as small copies; what goes to the agent is the full image (sent once, not kept)
-    const userMsg = round ? asked : { role: 'user', content: question, ...(images.length ? { images: images.map((im) => im.thumb) } : {}), ...(make ? { make } : {}) };
+    const userMsg = round ? asked : { role: 'user', content: question, ...(images.length ? { images: images.map((im) => im.thumb) } : {}), ...(make ? { make } : {}), ...(mimic ? { mimic } : {}) };
     const before = round ? { content: round.content, sources: round.sources, passages: round.passages } : null;
     const pending = round || { role: 'assistant', pending: true, start: Date.now(), web: !!(S.chatWeb && S.webAllowed && (S.chatGeneral || !($('#btn-chat-web') || {}).hidden)) };  // the globe, in any scope where it shows
     // a second look the AI asked for may search the web (General, when Settings allow it: app/libctx.py [[web:]])
@@ -8456,6 +8458,7 @@
         if (opts.voice) body.voice = true;  // asked out loud (static/voice.js): answered as spoken conversation
         if (make) body.make = make;  // picked in the composer: the server tells the AI that format (app/intent.py)
         if (make && window.__rbResearch) body.mode = opts.mode || window.__rbResearch.mode;  // the mode bar: how much it reads first
+        if (mimic) body.mimic = mimic;  // the old deck whose structure the AI is told (app/slides_mimic.py)
         if (opts.longOk) body.long_ok = true;  // past what the AI holds, you chose to send anyway (static/compact.js)
         if (images.length) body.images = images.map((im) => ({ media_type: im.media_type, data: im.data }));
         if (ownFig) body.own_figure = true;
@@ -8612,6 +8615,7 @@
     const hasImages = !!(CI && CI.count());
     if (!ta.value.trim() && !hasImages) return;
     if (!S.claudeOK) { claudeBlocked(); return; }
+    if (window.__rbMimic && window.__rbMimic.busy()) { toast('Still reading the old deck…', 'info'); return; }
     if (hasImages && S.chatBusy) { toast(`Images go with the next question once ${ai()} has finished this answer.`, 'info'); return; }
     if (hasImages && CI.busy()) { toast('Still preparing your image…', 'info'); return; }
     const images = hasImages ? CI.take() : [];
@@ -8648,6 +8652,7 @@
     // images waiting in the question box went with the last one
     S.chatAttach = []; saveAttach(); renderAttachChips();
     if (window.__rbChatImages && window.__rbChatImages.clear) window.__rbChatImages.clear();
+    if (window.__rbMimic) window.__rbMimic.clear();
     renderChatScope(); renderChat();
     if (had) toast('Started a new conversation. The last one is in Past chats.', 'ok', { action: { label: 'Past chats', fn: openPastChats } });
   });

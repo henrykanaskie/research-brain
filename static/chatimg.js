@@ -31,14 +31,14 @@
 
   // ---- the paperclip
   const pick = document.createElement('input');
-  pick.type = 'file'; pick.accept = TYPES.join(','); pick.multiple = true; pick.hidden = true;
+  pick.type = 'file'; pick.accept = TYPES.join(',') + ',.pptx,.potx'; pick.multiple = true; pick.hidden = true;
   pick.id = 'chat-image-file';
   const clip = document.createElement('button');
   clip.type = 'button';
   clip.id = 'btn-chat-image';
   clip.className = 'btn btn-icon ch-icon cmp-clip';
-  clip.title = 'Add images (or paste or drop them here)';
-  clip.setAttribute('aria-label', 'Add images');
+  clip.title = 'Add images, or an old slide deck (.pptx) to mimic (or paste or drop them here)';
+  clip.setAttribute('aria-label', 'Add images or a slide deck to mimic');
   clip.innerHTML = '<svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15.5 9.6 9.9 15.2a3.6 3.6 0 0 1-5.1-5.1l6.4-6.4a2.4 2.4 0 0 1 3.4 3.4L8.2 13.5a1.2 1.2 0 0 1-1.7-1.7l5.6-5.6"/></svg>';
   clip.addEventListener('mousedown', (e) => e.preventDefault());  // keep the question focused
   clip.addEventListener('click', () => pick.click());
@@ -126,6 +126,14 @@
   }
 
   async function add(files) {
+    // an old slide deck (.pptx, .potx) is given to be mimicked: its chip, not a thumbnail (static/mimic.js)
+    const M = window.__rbMimic;
+    const decks = M ? files.filter((f) => f && M.isDeck(f)) : [];
+    if (decks.length) {
+      M.give(decks[0]);
+      files = files.filter((f) => !decks.includes(f));
+      if (!files.length) return;
+    }
     const imgs = files.filter((f) => f && TYPES.includes(f.type));
     if (files.length && !imgs.length) { toast('Only images can go with a question (PNG, JPEG, GIF or WebP).', 'error'); return; }
     if (files.length > imgs.length) toast('Only the images were added (PNG, JPEG, GIF or WebP).', 'info');

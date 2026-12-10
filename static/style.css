@@ -1639,6 +1639,23 @@ html .mk-item[aria-checked="true"] svg, html .mk-chip-lbl svg { color: var(--red
   background: var(--sheet); color: var(--ink); font: 13px/1 var(--sans); cursor: pointer; display: flex; align-items: center; justify-content: center; }
 .cmp-images .cmp-img-x:hover { border-color: var(--ink-2); }
 .chat-v2 .cmp-left .cmp-clip { width: 32px; height: 32px; border-radius: 8px; flex: none; color: var(--ink-2); }
+/* an old slide deck to mimic (static/mimic.js): its chip above the question, and what the chip opens */
+.composer .cmp-mimic { position: relative; padding: 2px 0 8px; }
+.cmp-mimic .cmp-mimic-chip { display: inline-flex; align-items: center; max-width: 100%; border: 1px solid var(--rule); border-radius: 8px; background: var(--ground); }
+.cmp-mimic .cmp-mimic-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 5px 4px 5px 10px; border: 0; background: none;
+  color: var(--ink); font: 500 12.5px/1.2 var(--sans); cursor: pointer; border-radius: 8px 0 0 8px; }
+.cmp-mimic .cmp-mimic-name::after { content: "\25BE"; margin-left: 6px; color: var(--ink-2); }
+.cmp-mimic.pending .cmp-mimic-name { color: var(--ink-2); cursor: default; animation: cmpPulse 1s ease-in-out infinite alternate; }
+.cmp-mimic.pending .cmp-mimic-name::after { content: ""; margin: 0; }
+.cmp-mimic .cmp-mimic-x { width: 26px; height: 26px; padding: 0; border: 0; background: none; color: var(--ink-2); font: 15px/1 var(--sans); cursor: pointer; border-radius: 0 8px 8px 0; }
+.cmp-mimic .cmp-mimic-x:hover, .cmp-mimic .cmp-mimic-name:hover { color: var(--ink); background: color-mix(in srgb, var(--ink) 7%, transparent); }
+.cmp-mimic .cmp-mimic-name:focus-visible, .cmp-mimic .cmp-mimic-x:focus-visible { outline: 2px solid var(--ink-2); outline-offset: 1px; }
+.cmp-mimic .cmp-mimic-menu { margin-top: 6px; padding: 10px 12px; border: 1px solid var(--rule); border-radius: 8px; background: var(--sheet); max-width: 520px;
+  font: 400 12.5px/1.45 var(--sans); color: var(--ink); }
+.cmp-mimic .cmp-mimic-menu p { margin: 0; }
+.cmp-mimic .cmp-mimic-share { display: flex; align-items: flex-start; gap: 8px; margin: 8px 0 4px; cursor: pointer; font-weight: 500; }
+.cmp-mimic .cmp-mimic-share input { margin: 2px 0 0; flex: none; }
+.cmp-mimic .cmp-mimic-note { color: var(--ink-2); font-size: 11.5px; }
 .chat-v2 .cmp-left .cmp-clip:hover { background: color-mix(in srgb, var(--ink) 7%, transparent); color: var(--ink); }
 .chat-v2 .composer.drop { border-color: var(--machine); box-shadow: 0 0 0 3px color-mix(in srgb, var(--machine) 22%, transparent); }
 .chat .msg-images { display: flex; flex-wrap: wrap; gap: 6px; margin: 4px 0 6px; }

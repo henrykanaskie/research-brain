@@ -184,8 +184,9 @@ def draw(prims: list, s: dict, t: dict, ctx: dict, events: list[dict], y: float)
         if i % 2 == 0:
             prims.append(D._rect(x, ry + i * row_h, w, row_h, None if outline else t["surface"], line=t["rule"] if outline else None,
                                  lw=0.5, role="gantt-row"))
+        long = G.width(nm, size, css, False) / W > label_w - 12.0 / W + 0.0005 or size * 1.5 / H > row_h  # only then is it shrunk
         prims.append(D._text(x + 6.0 / W, ry + i * row_h, label_w - 12.0 / W, row_h, [D._para(nm, size, t, line=1.1)], valign="m",
-                             role="gantt-label", fit=True))
+                             role="gantt-label", **({"fit": True} if long else {})))
     # the ruler: the finest unit whose labels fit beside each other, its ticks drawn down through the lines
     prims.append(D._rect(gx, top, gw, band, None if outline else t["surface"], line=t["rule"], lw=0.75, role="axis"))
     tz = G.LABEL
