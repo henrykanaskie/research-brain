@@ -8,6 +8,9 @@ its tests), then the few timing tests on their own, since they measure speed and
 RB_TEST_WORKERS sets the default number of workers ("auto": half the CPUs, at most 8: each runs a server and a
 browser). scripts/test_changed.py
 runs only the tests a change can reach, the same way.
+
+A full run starts with the files that used to run in its last tenth, then the rest in their old order
+(tests/suite_order.py, applied by tests/conftest.py). The timing tests stay last; TIMING_FIRST runs them first.
 """
 from __future__ import annotations
 
@@ -18,6 +21,7 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
+TIMING_FIRST = False  # True: the timing tests (alone) before the parallel tests instead of after them
 
 
 def workers(n: str) -> str:
@@ -37,15 +41,16 @@ def run(targets: list[str], n: str = "auto", extra: list[str] | None = None) -> 
     except ImportError:
         par = []
     base = [sys.executable, "-m", "pytest", "-q", *targets]
-    first = base + ["-m", "not timing", *par, *extra] if par else base + extra
-    print("$ pytest " + " ".join(first[3:]), flush=True)
-    code = subprocess.call(first, cwd=ROOT)
     if not par:
-        return code
-    second = base + ["-m", "timing", *extra]
-    print("$ pytest " + " ".join(second[3:]) + "   (timing tests, alone)", flush=True)
-    code2 = subprocess.call(second, cwd=ROOT)
-    codes = [c for c in (code, code2) if c not in (0, 5)]
+        print("$ pytest " + " ".join(base[3:] + extra), flush=True)
+        return subprocess.call(base + extra, cwd=ROOT)
+    parallel = (base + ["-m", "not timing", *par, *extra], "")
+    timing = (base + ["-m", "timing", *extra], "   (timing tests, alone)")
+    codes = []
+    for cmd, note in (timing, parallel) if TIMING_FIRST else (parallel, timing):
+        print("$ pytest " + " ".join(cmd[3:]) + note, flush=True)
+        codes.append(subprocess.call(cmd, cwd=ROOT))
+    codes = [c for c in codes if c not in (0, 5)]
     return codes[0] if codes else 0
 
 

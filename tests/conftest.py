@@ -14,6 +14,7 @@ from pathlib import Path
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))  # tests/rb_testserver.py, also for tests/e2e
+import suite_order  # noqa: E402
 # No background open-access PDF downloads after imports (app/acquire.py) unless a test turns them on and
 # mocks the downloader; inherited by servers started with rb_testserver.run_server.
 os.environ.setdefault("RB_ACQUIRE", "0")
@@ -112,9 +113,24 @@ def pytest_configure(config):
     config.addinivalue_line("markers", "timeout(seconds): per-test time limit (pytest-timeout)")
     config.addinivalue_line("markers", "timing: measures speed; scripts/run_tests.py runs these alone, after the "
                                        "parallel tests, so a busy machine doesn't fail them")
+    # The order of a full run (tests/suite_order.py): the last tenth of the files goes first. Under xdist the
+    # controller must then keep the order the workers collected instead of starting the largest files first.
+    config._rb_rotate = suite_order.is_full_run(list(config.args), Path(config.rootpath))
+    reorders = getattr(config.option, "loadscopereorder", False)
+    if hasattr(config, "workerinput"):  # an xdist worker: its own dist option was reset to "no"
+        argv = " ".join(map(str, config.workerinput.get("mainargv", [])))
+        config._rb_largest_first = reorders and ("loadfile" in argv or "loadscope" in argv)
+    else:
+        config._rb_largest_first = False
+        if config._rb_rotate and reorders and config.getoption("dist", "no") in ("loadfile", "loadscope"):
+            config.option.loadscopereorder = False
 
 
+@pytest.hookimpl(trylast=True)  # after -m, -k and --deselect, so the tenth is of the tests that run
 def pytest_collection_modifyitems(config, items):
+    if getattr(config, "_rb_rotate", False) and items:
+        order = suite_order.run_order([it.nodeid for it in items], config._rb_largest_first)
+        items[:] = [items[i] for i in order]
     if not HAVE_PLUGIN or TIMEOUT <= 0 or config.getoption("timeout", None):
         return  # an explicit --timeout on the command line wins
     for item in items:
