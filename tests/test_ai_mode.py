@@ -159,9 +159,9 @@ def test_one_writer_and_one_reader_of_the_mode_in_the_whole_app():
     """In the app's code the saved value is written by policy.set_mode alone, that function is called by the one
     route alone, and no page script but the Settings one knows the route (no palette command, no chat code)."""
     app_dir = ROOT / "app"
-    key = [str(f.relative_to(ROOT)) for f in app_dir.rglob("*.py") if "ai_mode" in f.read_text(encoding="utf-8")]
+    key = [f.relative_to(ROOT).as_posix() for f in app_dir.rglob("*.py") if "ai_mode" in f.read_text(encoding="utf-8")]
     assert key == ["app/agents/policy.py"], key
-    setters = [str(f.relative_to(ROOT)) for f in app_dir.rglob("*.py") if "set_mode(" in f.read_text(encoding="utf-8")
+    setters = [f.relative_to(ROOT).as_posix() for f in app_dir.rglob("*.py") if "set_mode(" in f.read_text(encoding="utf-8")
                and f.name != "policy.py"]
     assert setters == ["app/server.py"], setters
     server = (app_dir / "server.py").read_text(encoding="utf-8")
