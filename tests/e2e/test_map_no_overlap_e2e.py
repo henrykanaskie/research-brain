@@ -223,23 +223,23 @@ def test_a_region_lying_in_another_ones_disc_keeps_its_papers_apart_also_after_c
     # the big region is about 67 map units across its radius: 7 and 5 well inside it, side by side; 3 on its rim
     storage = {"regionPos": {keys[0]: [0, 0], keys[1]: [-17, 40], keys[2]: [23, 38], keys[3]: [70, 0]}}
     page = _open(ctx, server, g, storage)
-    # (three regions over each other is a crowd: a dot that steps off a line it isn't part of may end a little past
-    # its region's edge, so here only "near its region" is asked)
-    first = _check(page, "regions dragged together", inside=20)
+    # every paper inside its own region, as everywhere else: the step that moves a dot off a line it isn't part of
+    # used to move it out of its region too, by up to 20 map units here (how far depended on how fast the computer was)
+    first = _check(page, "regions dragged together")
     for cid in (1, 2, 3):
         assert _spread(first, cid) > 12, f"region {cid}'s papers are bunched together ({_spread(first, cid):.1f} map units)"
     page.click("#btn-cleanup")
     _settled(page, 75)
-    tidy = _check(page, "after Clean up", inside=20)
+    tidy = _check(page, "after Clean up")
     for cid in (1, 2, 3):
         assert _spread(tidy, cid) > 12, f"Clean up bunched region {cid}'s papers together ({_spread(tidy, cid):.1f} map units)"
     assert _regions_over(page) == [], "Clean up left regions over each other"
     page.click("#btn-cleanup")
     _settled(page, 75)
-    assert _moved(tidy, _check(page, "after a second Clean up", inside=20), 1e-6) == [], "a second Clean up moved dots"
+    assert _moved(tidy, _check(page, "after a second Clean up"), 1e-6) == [], "a second Clean up moved dots"
     _reload(page, server)
     _settled(page, 75)
-    assert _moved(tidy, _check(page, "after a reload", inside=20)) == [], "the tidied map came back different after a reload"
+    assert _moved(tidy, _check(page, "after a reload")) == [], "the tidied map came back different after a reload"
 
 
 REGIONS = """() => { const rb = window.__rb, rf = rb.fg.d3Force('regions');

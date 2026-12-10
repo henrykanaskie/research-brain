@@ -3074,6 +3074,18 @@
       }
     };
     force.clash = (a, b) => clash(anchors.get(a), anchors.get(b) || { x: 0, y: 0, r: -Infinity });
+    /** How far the spot (x, y) breaks what contain() keeps for this dot: past the edge of its own region, or into
+     *  another region it doesn't overlap. 0 for a spot contain() would leave alone. */
+    force.outside = (n, x, y) => {
+      const own = anchors.get(n.cluster), r = nodeRadius(n);
+      let out = 0;
+      if (own) out += Math.max(0, Math.hypot(x - own.x, y - own.y) - Math.max(1, own.r - r - 1));
+      for (const [cid, b] of anchors) {
+        if (cid === n.cluster || clash(own, b)) continue;
+        out += Math.max(0, b.r + r + 2 * CLOUD_PAD + 4 - Math.hypot(x - b.x, y - b.y));
+      }
+      return out;
+    };
     /** Last of all, whatever the steps before did: no two dots on top of each other, anywhere on the map (two regions
      *  side by side each spread their own papers and know nothing of the other's). An overlapping pair steps apart
      *  the short way; a dot you placed, a subsection's paper and a dot kept on its spot stay, the other one moves.
@@ -3377,6 +3389,9 @@
         for (const e of [l.source, l.target]) if (e && typeof e === 'object') (own.get(e.id) || own.set(e.id, []).get(e.id)).push(l);
       }
       let any = false;
+      // a dot steps off a line only to a spot no further outside its region than where it is: it used to step out of
+      // its region (by as much as the search reaches), and the region rule matters more than the line
+      const rf = fg && fg.d3Force('regions'), outside = rf && rf.outside ? rf.outside : () => 0;
       const until = performance.now() + 80;  // a big library on a slow computer: never hold the window up long
       for (let round = 0; round < 8 && performance.now() < until; round++) {
         const geoms = shownLines();
@@ -3403,9 +3418,9 @@
             n.x = x0; n.y = y0;
             return k;
           };
-          const already = crossed(x0, y0);
+          const already = crossed(x0, y0), out0 = outside(n, x0, y0) + 1e-9;
           const fits = (x, y) => {
-            if (onLine(n, x, y)) return false;
+            if (onLine(n, x, y) || outside(n, x, y) > out0) return false;
             for (const m of dots) if (m !== n && Math.hypot(m.x - x, m.y - y) < r + nodeRadius(m) + 0.9) return false;
             return crossed(x, y) <= already;  // moving it doesn't put its own lines over more dots
           };
