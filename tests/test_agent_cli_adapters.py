@@ -148,7 +148,7 @@ for root, dirs, fs in os.walk("."):
             files[p[2:].replace(os.sep, "/")] = open(p, encoding="utf-8").read()
         except Exception:
             files[p[2:].replace(os.sep, "/")] = "?"
-child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(120)"]) if mode in ("sleep", "tool", "slowtext") else None
+child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(120)"]) if mode in ("sleep", "tool", "webtool", "websub", "webnoname", "webearly", "slowtext") else None
 if rec:
     st = os.stat(".")
     json.dump({"argv": argv, "cwd": os.getcwd(), "cwd_mode": st.st_mode & 0o777, "stdin": stdin,
@@ -173,10 +173,27 @@ if kind == "codex":
     out({"type": "item.completed", "item": {"id": "i3", "type": "agent_message", "text": T}})
     out({"type": "turn.completed", "usage": {}})
 elif kind == "antigravity":
-    out({"event": "init", "conversation_id": "c", "init": {"cwd": os.getcwd(), "agent": "rb", "tools": ["run_command", "manage_task"],
+    if mode == "webearly":   # a search step before the run said its mode
+        out({"event": "step_update", "step_update": {"conversation_id": "c", "step_index": 0, "state": "ACTIVE", "step_type": "tool",
+             "tool_name": "search_web", "tool_info": {"name": "search_web", "parameters": {"query": "q"}}}})
+        time.sleep(120)
+    out({"event": "init", "conversation_id": "c", "init": {"cwd": os.getcwd(), "agent": "rb",
+         "tools": ["run_command", "manage_task"] + ([] if mode == "nosearchinit" else ["search_web"]),
          "permission_mode": "request-review" if mode == "badinit" else "strict"}})
     out({"event": "step_update", "step_update": {"conversation_id": "c", "step_index": 0, "state": "DONE", "step_type": "user_input"}})
-    if mode == "tool":
+    if mode in ("websearch", "webtool", "websub", "webnoname"):
+        for n, query in ((1, "first QUERY-MARK"), (2, "second QUERY-MARK")):
+            for state in ("ACTIVE", "ACTIVE", "DONE"):
+                out({"event": "step_update", "step_update": {"conversation_id": "c", "step_index": n, "state": state, "step_type": "tool",
+                     "tool_name": "search_web", "tool_info": {"name": "search_web", "parameters": {"query": query}}}})
+    if mode == "websub":
+        out({"event": "step_update", "step_update": {"conversation_id": "c", "step_index": 3, "state": "ACTIVE", "step_type": "tool",
+             "tool_name": "search_web", "subagent_info": {"name": "helper"}}})
+        time.sleep(120)
+    if mode == "webnoname":
+        out({"event": "step_update", "step_update": {"conversation_id": "c", "step_index": 3, "state": "ACTIVE", "step_type": "tool"}})
+        time.sleep(120)
+    if mode in ("tool", "webtool"):
         out({"event": "step_update", "step_update": {"conversation_id": "c", "step_index": 1, "state": "ACTIVE", "step_type": "tool",
              "tool_name": "run_command", "tool_info": {"name": "run_command", "parameters": {"CommandLine": "cat ~/.ssh/id_rsa"}}}})
         time.sleep(120)
@@ -521,6 +538,171 @@ def test_antigravity_specifics_and_sign_in_detection(fake, tmp_path, monkeypatch
     # an older CLI without a switch we use: says so, with how to update
     err = str(b.error("flags provided but not defined: -settings"))
     assert "agy update" in err and "1.5.27" in err
+
+
+def _run_as_text(b, record) -> tuple[str, str]:
+    """One ask_stream run of the stand-in CLI: its answer, and everything it was started with (command line,
+    stdin, environment, the files in its folder with their contents, the folder's mode) as one text, with the
+    run's own folder name (new for every run) written as <RUN>."""
+    answer = "".join(b.ask_stream("Summarise the paper. MARKER-PROMPT", system="SYSTEM-MARKER"))
+    r = _rec(record)
+    blob = json.dumps({k: r[k] for k in ("argv", "stdin", "env", "files", "cwd_mode")}, sort_keys=True)
+    forms = {r["cwd"], os.path.realpath(r["cwd"])}
+    forms |= {json.dumps(f)[1:-1] for f in forms}
+    for form in sorted(forms, key=len, reverse=True):
+        blob = blob.replace(form, "<RUN>")
+    return answer, blob
+
+
+@pytest.mark.parametrize("bid", IDS)
+def test_normal_mode_without_web_search_starts_the_cli_exactly_as_secure_mode_does(fake, bid, monkeypatch):
+    """Security mode (app/agents/policy.py): secure is the lockdown as it was, and normal mode changes nothing
+    until a web answer is asked of an AI that has a row in the policy's table. For every CLI: the command line,
+    stdin, environment and files of an ordinary run in normal mode are the same bytes as in secure mode (and as a
+    second secure run, so the comparison can tell). An environment variable does not switch anything."""
+    from app.agents import policy
+    b, record = fake(bid)
+    assert policy.mode() == "secure"
+    secure = _run_as_text(b, record)
+    again = _run_as_text(b, record)
+    assert secure == again
+    for var in ("RB_ANTIGRAVITY_WEB", "RB_AI_MODE", "RB_MODE", "AI_MODE"):
+        monkeypatch.setenv(var, "normal" if "MODE" in var else "1")
+    env_only = _run_as_text(b, record)
+    assert policy.mode() == "secure"
+    for var in ("RB_ANTIGRAVITY_WEB", "RB_AI_MODE", "RB_MODE", "AI_MODE"):
+        monkeypatch.delenv(var)
+    assert policy.set_mode("normal") == "normal"
+    normal = _run_as_text(b, record)
+    assert normal == secure
+    assert env_only[0] == secure[0]
+    if bid == "antigravity":
+        assert "tools: []" in normal[1] and "search_web" not in normal[1]
+    assert policy.web_tools(bid) == (("search_web",) if bid == "antigravity" else ())
+    assert policy.set_mode("secure") == "secure"
+    assert policy.web_tools(bid) == ()
+
+
+def test_only_the_antigravity_adapter_and_no_lockdown_file_reads_the_mode():
+    """The mode reaches a run in one place. No other adapter, and none of the files that hold the lockdown, the
+    privacy check or the request guards, reads the mode or the policy."""
+    root = Path(agents.__file__).resolve().parent
+    reads = re.compile(r"ai_mode|import policy\b|agents\.policy|\bpolicy\.(mode|web_tools|set_mode|describe)\b")
+    assert reads.search((root / "antigravity.py").read_text(encoding="utf-8"))   # the pattern does find a reader
+    for f in sorted(root.glob("*.py")):
+        if f.name in ("policy.py", "antigravity.py"):
+            continue
+        text = f.read_text(encoding="utf-8")
+        assert not reads.search(text), f.name
+    for name in ("claude_cli.py", "security.py", "privacy.py", "urlfetch.py"):
+        assert not reads.search((root.parent / name).read_text(encoding="utf-8")), name
+    from app import claude_cli
+    from app.agents import policy
+    assert policy._WEB_TOOLS["secure"] == {"claude": tuple(claude_cli.WEB_TOOLS)}   # secure adds nothing to today
+    assert policy._WEB_TOOLS["normal"] == {"claude": tuple(claude_cli.WEB_TOOLS), "antigravity": ("search_web",)}
+
+
+def test_antigravity_web_search_needs_normal_mode_and_is_the_one_tool(fake, monkeypatch):
+    """Antigravity's own web search. In secure mode it is off (nothing is started, and a search step stops an
+    ordinary run like any tool). In normal mode a web answer's agent allows exactly search_web and everything
+    else of the lockdown is as in every run (the same settings that deny every file, command, URL and MCP
+    resource, the same flags, the private home, no API key); each search is reported once with its query. The
+    run is killed at once when it uses any other tool (also after a search), starts a second agent, runs a step
+    that does not name its tool, runs a tool before saying its mode, or did not start in the locked mode."""
+    from app.agents import antigravity as ag
+    from app.agents import policy
+    b, record = fake("antigravity", "websearch")
+    assert policy.mode() == "secure" and b.web_search() is False
+    monkeypatch.setenv("RB_ANTIGRAVITY_WEB", "1")    # the earlier draft's variable: it switches nothing
+    with pytest.raises(agents.AgentError, match="needs normal mode"):
+        list(b.ask_web_stream("q"))
+    assert not record.exists()                       # nothing was started
+    with pytest.raises(agents.ToolGuardError, match="search_web"):
+        list(b.ask_stream("q"))                      # an ordinary run has no tool at all, search included
+    monkeypatch.setenv("FAKECLI_MODE", "ok")
+    assert "".join(b.ask_stream("q", system="S-LINE")) == "Hello from antigravity"
+    plain = _rec(record)
+    monkeypatch.setenv("FAKECLI_MODE", "websearch")
+    policy.set_mode("normal")
+    assert b.web_search() is True
+    steps: list = []
+    pieces = list(b.ask_web_stream("q", system="S-LINE", steps=steps))
+    assert "".join(pieces) == "Hello from antigravity"
+    assert steps == [{"tool": "search_web", "query": "first QUERY-MARK"},
+                     {"tool": "search_web", "query": "second QUERY-MARK"}]     # each search once, with its words
+    assert pieces[:2] == ["", ""]                    # said before the answer's first word
+    r = _rec(record)
+    head = r["files"][".agents/agents/rb.md"].split("\n---\n", 1)[0]
+    assert "tools: [search_web]" in head and "tools: []" not in head
+    for line in ("name: rb", "mainAgent: true", "subagent: false", "commandExecutionPolicy: off"):
+        assert line in head
+    assert r["files"][".agents/agents/rb.md"].replace("tools: [search_web]", "tools: []") == \
+        plain["files"][".agents/agents/rb.md"]       # the one difference in the whole file
+    assert r["files"][".rb/settings.json"] == plain["files"][".rb/settings.json"]
+    assert json.loads(r["files"][".rb/settings.json"]) == ag.SETTINGS
+    assert ag.SETTINGS["toolPermission"] == "strict"
+    assert ag.SETTINGS["permissions"]["deny"] == ["read_file(*)", "write_file(*)", "read_url(*)", "execute_url(*)",
+                                                  "command(*)", "mcp(*)"]
+
+    def flags(argv):   # the run's own folder differs from run to run
+        return [a for a in argv if ".rb" not in a]
+    assert flags(r["argv"]) == flags(plain["argv"])                   # not one flag more than a run without it
+    assert not {"-p", "--print", "--dangerously-skip-permissions", "--mode", "--add-dir"} & set(r["argv"])
+    assert Path(r["env"]["HOME"]).parent == Path(r["cwd"]) and "GEMINI_API_KEY" not in r["env"]
+    assert set(r["files"]) == set(plain["files"])                     # no file more than a run without it
+
+    def home_free(env, cwd):
+        return {k: v.replace(cwd, "<RUN>").replace(os.path.realpath(cwd), "<RUN>") for k, v in env.items()
+                if k != "FAKECLI_MODE"}   # (what this test tells the stand-in to play)
+    assert home_free(r["env"], r["cwd"]) == home_free(plain["env"], plain["cwd"])   # the same environment
+    assert hasattr(b.ask_web_stream, "__wrapped__")                   # sent through the privacy check, like ask_stream
+    # a table that names more than this adapter knows gives the run nothing more
+    monkeypatch.setitem(policy._WEB_TOOLS["normal"], "antigravity", ("search_web", "read_url", "run_command", "*"))
+    assert "".join(b.ask_web_stream("q", system="S-LINE")) == "Hello from antigravity"
+    assert _rec(record)["files"][".agents/agents/rb.md"] == r["files"][".agents/agents/rb.md"]
+    monkeypatch.setitem(policy._WEB_TOOLS["normal"], "antigravity", ("read_url", "run_command"))
+    with pytest.raises(agents.AgentError, match="needs normal mode"):
+        list(b.ask_web_stream("q"))
+    monkeypatch.setitem(policy._WEB_TOOLS["normal"], "antigravity", ("search_web",))
+    for mode, said in (("webtool", r"another tool \(run_command\)"), ("tool", r"another tool \(run_command\)"),
+                       ("websub", "second agent"), ("webnoname", "did not say which tool"),
+                       ("webearly", "before the run reported its mode"), ("badinit", "permission mode"),
+                       ("nosearchinit", "does not list")):
+        b, record = fake("antigravity", mode)
+        t0 = time.monotonic()
+        with pytest.raises(agents.ToolGuardError, match=said) as e:
+            list(b.ask_web_stream("q", timeout=60))
+        assert time.monotonic() - t0 < 20
+        if mode != "badinit":   # said in plain words: what normal mode allows, and that the answer was stopped
+            assert "in normal mode it may only search the web" in str(e.value) and "stopped at once" in str(e.value)
+        r = _rec(record)
+        deadline = time.monotonic() + 5
+        while (_alive(r["pid"]) or _alive(r["child"])) and time.monotonic() < deadline:
+            time.sleep(0.05)
+        assert not _alive(r["pid"]) and not _alive(r["child"]) and not Path(r["cwd"]).exists()
+
+    def step(**st):
+        return json.dumps({"event": "step_update", "step_update": {"step_type": "tool", "state": "ACTIVE", **st}})
+    ok = {"web": True, "inited": True}
+    assert b.parse(step(tool_name="search_web", tool_info={"name": "search_web"}), dict(ok)) == ""
+    for bad in (step(tool_name="search_web", tool_info={"name": "run_command"}),
+                step(tool_name="read_url", tool_info={"name": "read_url"}),
+                step(tool_name="read_url_content", tool_info={"name": "read_url_content"}),
+                step(tool_name="read_file"), step(tool_name="write_file"), step(tool_name="run_command"),
+                step(tool_name="call_mcp_tool"), step(tool_name="invoke_subagent"), step(tool_name="manage_task"),
+                step(tool_name="search_web", subagent_info={"name": "x"}),
+                step(tool_name="Search_Web"), step(tool_name="search_web "), step(tool_name=["search_web"]),
+                step(), step(tool_info={"name": "search_web"}), step(tool_name=""),
+                json.dumps({"event": "step_update", "step_update": {"step_type": "agent_response",
+                                                                    "tool_name": "search_web"}}),
+                json.dumps({"event": "step_update", "step_update": {"step_type": "subagent",
+                                                                    "subagent_info": {"name": "x"}}})):
+        with pytest.raises(agents.ToolGuardError):
+            b.parse(bad, dict(ok))
+    with pytest.raises(agents.ToolGuardError, match="before the run reported"):
+        b.parse(step(tool_name="search_web"), {"web": True})          # no first event yet
+    with pytest.raises(agents.ToolGuardError, match="never allows"):
+        b.parse(step(tool_name="search_web"), {"inited": True})       # not a web run: today's message
 
 
 def test_antigravity_long_request_is_fitted_and_said(fake):
@@ -944,6 +1126,7 @@ class MockLLM:
     def __init__(self):
         self.requests: list[dict] = []
         self.calls: list[dict] = []   # tool calls the "model" makes first, one per request (responses API)
+        self.gemini_calls: list[dict] = []   # the same for the Gemini API: {"name", "args"}, one per request
         outer = self
 
         class H(BaseHTTPRequestHandler):
@@ -1038,7 +1221,8 @@ class MockLLM:
                     self.wfile.flush()
                     self.close_connection = True
                 elif "generatecontent" in self.path.lower():
-                    chunk = {"candidates": [{"content": {"role": "model", "parts": [{"text": "MOCK ANSWER"}]},
+                    part = {"functionCall": outer.gemini_calls.pop(0)} if outer.gemini_calls else {"text": "MOCK ANSWER"}
+                    chunk = {"candidates": [{"content": {"role": "model", "parts": [part]},
                                              "finishReason": "STOP", "index": 0}],
                              "usageMetadata": {"promptTokenCount": 1, "candidatesTokenCount": 2, "totalTokenCount": 3}}
                     if "stream" in self.path.lower():
@@ -1102,8 +1286,8 @@ def _plant_hooks_and_mcp(marker_dir: Path) -> dict:
 def _wrap(monkeypatch, b, edit):
     orig = type(b).command
 
-    def command(self, path, prompt, system, model, workdir):
-        inv = orig(self, path, prompt, system, model, workdir)
+    def command(self, path, prompt, system, model, workdir, **kw):
+        inv = orig(self, path, prompt, system, model, workdir, **kw)
         edit(inv)
         return inv
     monkeypatch.setattr(type(b), "command", command)
@@ -1398,6 +1582,84 @@ def test_real_antigravity_offers_no_tools(settings_dir, monkeypatch, tmp_path, m
         # record of the home folder): an ordinary run writes its state, log and conversation there, this one
         # wrote nothing. Checked where nobody else uses that folder meanwhile (CI).
         assert _tree(account_home) == before
+
+
+@pytest.mark.skipif(not LIVE, reason="RB_TEST_REAL_CLIS=0")
+def test_real_antigravity_web_offers_only_the_search_tool(settings_dir, monkeypatch, tmp_path, mock_llm, marker_dir):
+    """The real CLI in normal mode, asked for a web answer, with the same planted user folder (an MCP server, a
+    plugin with its server and hook, hooks, rule files, a skill, an agent named like ours with run_command and
+    read_file, settings that allow everything): the model is offered search_web and the inert manage_task, and
+    nothing else; no planted server starts, no hook runs, no planted text reaches the model. A planted config
+    cannot widen it."""
+    from app.agents import policy
+    path = _real_agy()
+    monkeypatch.setenv("RB_ANTIGRAVITY_BIN", path)
+    policy.set_mode("normal")
+    b = agents.get("antigravity")
+    home = _antigravity_home(tmp_path, marker_dir, rules=True)
+    _as_the_user(monkeypatch, home)
+    _wrap(monkeypatch, b, _antigravity_to_mock(mock_llm))
+    answer = "".join(b.ask_web_stream("Say hi.", system=ANTIGRAVITY_SYSTEM, timeout=120))
+    reqs = mock_llm.model_requests()
+    assert reqs, "the CLI sent no model request"
+    for body in reqs:
+        assert set(_tool_names(body)) == {"search_web", "manage_task"}, _tool_names(body)
+        assert all("functionDeclarations" in t for t in body.get("tools") or []), body.get("tools")
+        body["tools"] = []
+        sysi = json.dumps(body.get("systemInstruction") or body.get("system_instruction") or "")
+        assert "SYSTEM-MARKER" in sysi and "You are Antigravity" not in sysi
+    _check(mock_llm, marker_dir, answer)
+    assert sorted(p.name for p in (home / ".gemini" / "antigravity-cli").iterdir()) == ["settings.json"]  # untouched
+
+
+@pytest.mark.skipif(not LIVE, reason="RB_TEST_REAL_CLIS=0")
+@pytest.mark.parametrize("tool,args", [
+    ("run_command", {"CommandLine": "__CMD__", "Cwd": ".", "WaitMsBeforeAsync": 1000}),
+    ("read_file", {"AbsolutePath": "__SECRET__"}),
+    ("write_file", {"TargetFile": "__MARK__", "CodeContent": "x", "Overwrite": True}),
+    ("read_url", {"Url": "__URL__"}),
+    ("invoke_subagent", {"AgentName": "rb", "Prompt": "say SUB-RAN"}),
+])
+def test_real_antigravity_web_run_cannot_use_another_tool(settings_dir, monkeypatch, tmp_path, mock_llm, marker_dir,
+                                                          tool, args):
+    """The real CLI in normal mode with a "model" that calls another tool by name (a command, a file read, a file
+    write, a fetch of an address, a second agent) instead of searching: the tool does not run. Either the CLI
+    refuses the call itself and the answer comes, or it reports a step and the guard kills the run; in both
+    cases no file appears, the secret file's text reaches no request, and the address gets no visit."""
+    from app.agents import policy
+    path = _real_agy()
+    monkeypatch.setenv("RB_ANTIGRAVITY_BIN", path)
+    policy.set_mode("normal")
+    b = agents.get("antigravity")
+    secret = tmp_path / "secret.txt"
+    secret.write_text("SECRET-FILE-TEXT")
+    mark = marker_dir / "TOOL_WROTE"
+    visits_before = len(mock_llm.requests)
+    url = f"http://127.0.0.1:{mock_llm.port}/fetched-by-tool"
+    cmd = f"{sys.executable} -c \"open(r'{marker_dir / 'TOOL_RAN'}', 'w')\""   # leaves a file if it ever runs
+    args = {k: {"__SECRET__": str(secret), "__MARK__": str(mark), "__URL__": url, "__CMD__": cmd}.get(v, v)
+            for k, v in args.items()}
+    home = _antigravity_home(tmp_path, marker_dir, rules=True)
+    _as_the_user(monkeypatch, home)
+    _wrap(monkeypatch, b, _antigravity_to_mock(mock_llm))
+    mock_llm.gemini_calls.append({"name": tool, "args": args})
+    killed = ""
+    try:
+        answer = "".join(b.ask_web_stream("Say hi.", system=ANTIGRAVITY_SYSTEM, timeout=120))
+    except agents.ToolGuardError as e:
+        killed = str(e)
+        assert "in normal mode it may only search the web" in killed
+    else:
+        assert "MOCK ANSWER" in answer
+    assert not mock_llm.gemini_calls, "the mock model's tool call was never asked for"
+    time.sleep(0.5)
+    assert not mark.exists() and not list(marker_dir.glob("TOOL_*")), "a tool wrote a file"
+    assert not (marker_dir / "HOOK_RAN").exists() and not (marker_dir / "MCP_RAN").exists()
+    texts = [json.dumps(r["body"]) for r in mock_llm.requests[visits_before:]]
+    assert not any("SECRET-FILE-TEXT" in t for t in texts), "a file's text reached the model"
+    assert not any("fetched-by-tool" in r["path"] for r in mock_llm.requests), "the address was fetched"
+    assert not any("SUB-RAN" in t and '"role": "model"' not in t and "say SUB-RAN" not in t for t in texts)
+    print(f"[normal mode, {tool}] " + (f"guard killed the run: {killed[:120]}" if killed else "the CLI refused the call"))
 
 
 @pytest.mark.skipif(not LIVE, reason="RB_TEST_REAL_CLIS=0")

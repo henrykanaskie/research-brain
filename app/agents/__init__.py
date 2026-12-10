@@ -172,7 +172,8 @@ def _guard_backend(b: Backend) -> None:
             return _counted_stream(b, iter(fn(prompt, images, *a, **kw)), _take_purpose())
         return stream_images
 
-    for name, wrap in (("ask", wrap_plain), ("ask_stream", wrap_stream), ("ask_parts", wrap_parts),
+    for name, wrap in (("ask", wrap_plain), ("ask_stream", wrap_stream), ("ask_web_stream", wrap_stream),
+                       ("ask_parts", wrap_parts),
                        ("stream_parts", wrap_stream_parts), ("ask_images", wrap_images),
                        ("stream_images", wrap_stream_images)):
         fn = getattr(b, name, None)

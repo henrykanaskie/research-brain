@@ -42,6 +42,20 @@ start one), the system prompt is ours, and nothing from the user's folder is rea
   Tool guard: the first event must report permission mode "strict" and our agent, and any tool step kills
         the process group (ToolGuardError).
 
+Web search (normal mode only; app/agents/policy.py is the one switch, secure mode is everything above with
+nothing changed). A web answer (ask_web_stream: the globe, with web search allowed in Settings) differs from
+every other run by one line: the agent file says `tools: [search_web]`. The settings file with `strict` and the
+six deny rules, the flags, the private home and the environment are the same. The CLI cannot list a run's
+tools (its first event names every tool it knows, the same list whatever the run allows), so each run is
+checked by its steps: the first event must say `strict` and our agent, every tool step must be named
+search_web, and any other tool, a subagent, a step without a name, a tool step before the first event or
+more than WEB_MAX_SEARCHES searches kills the process group; the answer says why in plain words. Checked on
+1.5.27 (2026-12-09, macOS): against the mock API with the planted folder the request offers search_web and
+manage_task and nothing planted is used; a mock "model" that calls run_command, read_file, write_file,
+read_url or invoke_subagent gets its step reported and the run killed with nothing done; against Google's
+service the searches ran without a prompt, each announced before it finished. read_url stays denied: an
+address can carry text to any server, a search query only to the company that already has the prompt.
+
 Why a private home and not flags: the CLI has no switch for "no MCP servers, no hooks, no plugins". Checked
 on 1.5.27 with the user's real folder in place: an MCP server listed in ~/.gemini/config/mcp_config.json is
 started even when it is marked disabled, and when enabled the model is offered call_mcp_tool,
@@ -66,6 +80,7 @@ import sys
 import threading
 import time
 from pathlib import Path
+from typing import Iterator
 
 from . import fit, register
 from ._cli import CliBackend, Invocation, env_without, json_line, tool_guard, write_private
@@ -90,6 +105,12 @@ AGENT_HEAD = ("---\n"
               "subagent: false\n"
               "commandExecutionPolicy: off\n"
               "---\n\n")
+# Web search (normal mode only, app/agents/policy.py; see "Security mode" in docs/agents.md): the one tool a web
+# answer may use, Google's own search. The agent's allowlist becomes [search_web] and nothing else changes: the
+# same settings (strict, every file, command, URL and MCP resource denied), the same private home, the same flags.
+WEB_TOOL = "search_web"
+WEB_MAX_SEARCHES = 20   # one answer's searches; a run that goes on searching is stopped (seen: 60 in four minutes)
+AGENT_HEAD_WEB = AGENT_HEAD.replace("tools: []\n", f"tools: [{WEB_TOOL}]\n")
 TERM = "PowerShell" if os.name == "nt" else "Terminal"   # what the user opens to type a command
 MAX_PROMPT_BYTES = 180_000   # the CLI keeps about 191,500 bytes of a request and drops the rest, from the end
 
@@ -148,13 +169,14 @@ def private_home(workdir: Path) -> dict:
     return env
 
 
-def agent_file(system: str) -> str:
+def agent_file(system: str, web: bool = False) -> str:
     """Our agent: the frontmatter, then the system prompt as its text. The CLI hands that text to the model in
     named sections: what comes before the first top-level `# heading` as <System Prompt>, then one section per
     such heading with the heading as its tag (checked: every line arrives, `##` headings and code fences as
-    written). A line of only dashes gets a leading space, so it can't be read as a second frontmatter divider."""
+    written). A line of only dashes gets a leading space, so it can't be read as a second frontmatter divider.
+    With `web`, the allowlist holds the one search tool instead of nothing."""
     lines = [(" " + ln) if ln.startswith("---") and set(ln.strip()) == {"-"} else ln for ln in system.splitlines()]
-    return AGENT_HEAD + "\n".join(lines).strip() + "\n"
+    return (AGENT_HEAD_WEB if web else AGENT_HEAD) + "\n".join(lines).strip() + "\n"
 
 
 class AntigravityBackend(CliBackend):
@@ -270,13 +292,72 @@ class AntigravityBackend(CliBackend):
                            force={"AGY_CLI_DISABLE_AUTO_UPDATE": "true", **private_home(workdir)},
                            keep_api_keys=False)
 
-    def command(self, path: str, prompt: str, system: str, model: str | None, workdir: Path) -> Invocation:
-        write_private(workdir / ".agents" / "agents" / f"{AGENT}.md", agent_file(system))
+    def command(self, path: str, prompt: str, system: str, model: str | None, workdir: Path,
+                tools: tuple = ()) -> Invocation:
+        """`tools`: what app/agents/policy.py allows this run (ask_web_stream passes it). Only this file's own
+        WEB_TOOL is ever taken from it; any other name is ignored, and () is the run with no tool at all."""
+        write_private(workdir / ".agents" / "agents" / f"{AGENT}.md", agent_file(system, WEB_TOOL in tuple(tools)))
         settings = write_private(workdir / ".rb" / "settings.json", json.dumps(SETTINGS, indent=1))
         cmd = [path, *FLAGS, "--settings", str(settings)]
         if model:
             cmd += ["--model", model]
         return Invocation(cmd, self._fitted(prompt), self._env(workdir))
+
+    # ------------------------------------------------------------ web search (the one tool, normal mode only)
+    def web_search(self) -> bool:
+        """This backend may answer with its own web search now: only in normal mode (app/agents/policy.py, the
+        one switch; no environment variable). Not in secure mode because the CLI does not report which tools a
+        run has (its first event lists every tool it knows, the same list whatever the run may use), so the
+        check on each run is the tool steps, not a tool list: see ask_web_stream."""
+        from . import policy
+        return WEB_TOOL in policy.web_tools(self.id)
+
+    def ask_web_stream(self, prompt: str, *, system: str = "", timeout: float = 180,
+                       steps: list | None = None) -> Iterator[str]:
+        """ask_stream() with Google's web search as the one tool the model may use. The same lockdown as every
+        run, except that our agent's allowlist is [search_web]. Checked on every run: the first event (permission
+        mode "strict", our agent) and every tool step, which must be a search_web step and nothing else (any
+        other tool, a subagent, a step without a name or a step before the first event kills the process group).
+        Like ask_stream it goes through the privacy check every send goes through (app/agents/__init__.py wraps
+        it). `steps`: a list that gets {"tool", "query"} for each search as it starts; an empty piece is yielded
+        then, so the caller can show it before the answer's first word."""
+        from .. import fsio
+        from . import policy
+        from ._cli import DEFAULT_SYSTEM
+        from .base import StreamProcess
+        tools = policy.web_tools(self.id)
+        if WEB_TOOL not in tools:
+            raise AgentError(f"Web search with {self.name} is off: it needs normal mode (Settings, AI agent).")
+        path = self.find()
+        if not path:
+            raise AgentError(f"Couldn't find `{self.bin_names[0]}`. {self.install_hint}".strip())
+        workdir = private_workdir(f"{self.id}_")
+        try:
+            inv = self.command(path, prompt, system or DEFAULT_SYSTEM, self.model(), workdir, tools=tools)
+            state: dict = {"emitted": "", "web": True, "queries": []}
+            seen = 0
+            with StreamProcess(inv.cmd, stdin=inv.stdin, timeout=timeout, cwd=workdir, env=inv.env,
+                               label=self.name) as sp:
+                for line in sp.lines():
+                    piece = self.parse(line, state)   # raises ToolGuardError -> group killed on exit
+                    if len(state["queries"]) > seen:
+                        if steps is not None:
+                            steps.extend({"tool": WEB_TOOL, "query": q} for q in state["queries"][seen:])
+                        seen = len(state["queries"])
+                        yield ""
+                    if piece:
+                        state["emitted"] += piece
+                        yield piece
+            self.finish(state, sp.returncode, sp.stderr)
+        finally:
+            fsio.remove_tree(workdir)
+
+    def _web_guard(self, what: str) -> Exception:
+        """A web answer did something other than search: said in plain words (the run is killed by the caller)."""
+        from .base import ToolGuardError
+        return ToolGuardError(f"Stopped {self.name}: in normal mode it may only search the web, and {what}. "
+                              "The answer was stopped at once and nothing else was run. Ask again; if it keeps "
+                              "happening, switch back to secure mode in Settings.")
 
     # ------------------------------------------------------------ a request longer than the CLI keeps
     def _fitted(self, prompt: str) -> str:
@@ -359,13 +440,38 @@ class AntigravityBackend(CliBackend):
             if mode != "strict" or agent != AGENT:   # the lockdown did not take: stop before the model is asked
                 raise tool_guard(self.name, f"started with permission mode {mode!r} and agent {agent!r}, "
                                             "not research brain's locked ones")
+            if state.get("web") and WEB_TOOL not in (init.get("tools") if isinstance(init.get("tools"), list) else []):
+                raise self._web_guard(f"this version does not list {WEB_TOOL} among the tools it knows")
+            state["inited"] = True
             return ""
         if kind == "step_update":
             st = ev.get("step_update") if isinstance(ev.get("step_update"), dict) else {}
             step = str(st.get("step_type") or "")
             if step == "tool" or st.get("tool_name") or st.get("tool_info") or st.get("subagent_info"):
                 info = st.get("tool_info") if isinstance(st.get("tool_info"), dict) else {}
-                raise tool_guard(self.name, str(st.get("tool_name") or info.get("name") or step or "tool"))
+                name = str(st.get("tool_name") or info.get("name") or "")
+                if not state.get("web"):
+                    raise tool_guard(self.name, name or step or "tool")
+                # a web answer (ask_web_stream): its one tool is Google's search, and every step is checked
+                if not state.get("inited"):   # a tool before the locked start was confirmed
+                    raise self._web_guard("it used a tool before the run reported its mode")
+                if st.get("subagent_info"):
+                    raise self._web_guard("it tried to start a second agent")
+                if step != "tool" or not st.get("tool_name"):
+                    raise self._web_guard("it ran a step that did not say which tool it was"
+                                          + (f" ({name})" if name else ""))
+                if st.get("tool_name") != WEB_TOOL or info.get("name", WEB_TOOL) != WEB_TOOL:
+                    other = next((n for n in (st.get("tool_name"), info.get("name")) if n != WEB_TOOL), name)
+                    raise self._web_guard(f"it tried to use another tool ({str(other)[:80]})")
+                at = st.get("step_index")
+                if at not in state.setdefault("search_steps", []):   # one search, however often it reports
+                    state["search_steps"].append(at)
+                    args = info.get("parameters") if isinstance(info.get("parameters"), dict) else {}
+                    query = args.get("query")
+                    state.setdefault("queries", []).append(str(query)[:300] if isinstance(query, str) else "")
+                    if len(state["search_steps"]) > WEB_MAX_SEARCHES:
+                        raise self._web_guard(f"it searched more than {WEB_MAX_SEARCHES} times for one answer")
+                return ""
             return str(st.get("text_delta") or "") if step == "agent_response" else ""
         if kind == "result":
             res = ev.get("result") if isinstance(ev.get("result"), dict) else {}
