@@ -71,7 +71,23 @@ def _sign_in_playwright():
         return
     import rb_testserver
 
+    def page_error(err):
+        """An error thrown in a page, with where it was thrown, on the test's stderr (shown when the test fails). The
+        tests keep the message only, and "The provided value is non-finite" (WebKit, now and then, in four files that
+        have nothing in common but the map behind them) says nothing without its place."""
+        try:
+            e = err.error
+            where = err.page.url if err.page else "(no page)"
+            print(f"[page error] {where}: {getattr(e, 'name', '')}: {getattr(e, 'message', e)}\n{getattr(e, 'stack', '') or '(no stack)'}",
+                  file=sys.stderr, flush=True)
+        except Exception:  # noqa: BLE001  never the reason a test fails
+            pass
+
     def sign_in(context):
+        try:
+            context.on("weberror", page_error)
+        except Exception:  # noqa: BLE001  a Playwright without the event
+            pass
         for srv in list(rb_testserver.LIVE.values()):
             try:
                 if srv.token:

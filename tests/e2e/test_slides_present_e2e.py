@@ -84,7 +84,19 @@ def _show(page):
         page.wait_for_timeout(150)
     expect(box.locator(".sl-th")).to_have_count(N)
     expect(box.locator(".sl-th").nth(3).locator(".sp-pic img")).to_be_visible()  # the chart is on its slide
+    _still(page)
     return box
+
+
+def _still(page):
+    """Wait until the chat log has stopped moving. A drawn or narrowed chat goes to its end a little later (its
+    height has changed), some 1,800 px here: a click made just then was pressed on one thing and let go on another,
+    so nothing was clicked (Linux WebKit, the release run of 2.8.21: the Export menu's Presenter view was pressed,
+    the menu stayed open and no view came; made to happen on a Mac by moving the log one menu row between the
+    press and the release)."""
+    page.wait_for_function("""() => { const L = document.querySelector('#chat-log'), now = `${L.scrollTop}/${L.scrollHeight}`;
+        if (window.__logAt !== now) { window.__logAt = now; window.__logSince = performance.now(); }
+        return performance.now() - window.__logSince > 500; }""", timeout=15_000, polling=50)
 
 
 def _pdf(download):
@@ -321,14 +333,14 @@ def test_the_narrowest_toolbar_keeps_the_presenter_view_in_the_export_menu(page)
     page.evaluate("document.querySelector('#chat').style.width = '340px'")
     try:
         expect(box.locator(".sl-presbtn")).to_be_hidden()
+        _still(page)  # narrower, the answer is taller: the log goes to its end once more
         bar = box.locator(".sl-bar")
         assert bar.evaluate("(b) => b.scrollWidth <= b.clientWidth + 1")
         box.locator(".sl-exportbtn").click()
         expect(box.locator(".sl-menu [role=menuitem]")).to_have_count(4)
         _shot(box, page, "toolbar-narrow-menu")
-        # (Linux WebKit, once, in the release run of 2.8.21: after this click the menu was still open and no view
-        # came; cause not found. What the click reached is recorded, so the next failure says whether the menu's
-        # button got it, what the toolbar said, and whether a second window opened.)
+        # (What the click reached is recorded: a failure says whether the menu's button got it, what the toolbar
+        # said, and whether a second window opened.)
         page.evaluate("""() => { window.__seen = [];
           const what = (e) => { const t = e.target; window.__seen.push(`${e.type}:${t.tagName}.${String(t.className).slice(0, 40)}:${(t.textContent || '').slice(0, 24)}`); };
           for (const k of ['pointerdown', 'mousedown', 'mouseup', 'click']) document.addEventListener(k, what, { capture: true, once: false }); }""")
