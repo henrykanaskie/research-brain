@@ -14,6 +14,7 @@ What it writes is chosen by the prompt: FAKE-ANSWER:<base64 of UTF-8 Markdown> (
 word; FAKE-SLOW makes it a long answer written slowly (FAKECLI_DELAY seconds a word, default 0.1); else a short
 stock answer. With FAKECLI_LOG set, each event is a JSON line in that file: {"pid", "event": "start" | "turn" |
 "interrupt" | "done" | "exit", ...}, so a test can see which process answered and whether it was stopped.
+With FAKECLI_PROMPTS set, the whole of each turn's prompt is appended to that file as a JSON line {"prompt"}.
 """
 from __future__ import annotations
 
@@ -83,6 +84,9 @@ def turn(prompt: str, stop: threading.Event | None = None) -> bool:
     """Write one answer as stream events. False when it was interrupted."""
     words, delay = answer_for(prompt)
     log("turn", prompt=prompt[-300:], read=("WHAT YOU ASKED TO READ" in prompt), size=len(prompt))
+    if os.environ.get("FAKECLI_PROMPTS"):  # the whole of what it was sent, one JSON line a turn (a test of what goes out)
+        with open(os.environ["FAKECLI_PROMPTS"], "a", encoding="utf-8") as f:
+            f.write(json.dumps({"prompt": prompt}) + "\n")
     out(init_event())
     out({"type": "stream_event", "event": {"type": "message_start"}})
     said = ""

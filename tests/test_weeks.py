@@ -276,3 +276,13 @@ def test_a_week_is_frozen_two_days_after_it_ends_and_keeps_a_deleted_notes_line(
     assert c.get("/api/weeks/2026-W51").json()["lines"][0]["id"] == f"added:{ids['late']}"
     c.delete(f"/api/notes/{ids['late']}")
     assert c.get("/api/weeks/2026-W51").json()["lines"] == []
+
+
+def test_a_long_title_is_cut_at_a_word_and_says_so():
+    from app import weeks
+    long = "The dependence of the breathing mode frequency on discharge voltage, magnetic field and anode mass flow rate, part 31, with more"
+    full = long + " words after it that do not fit in a line"
+    t = weeks._title({"title": full})
+    assert len(full) > 140 and len(t) <= 140 and t.endswith("…")
+    assert full.startswith(t[:-1]) and full[len(t) - 1] == " " and not t[:-1].endswith((" ", ","))  # whole words only
+    assert weeks._title({"title": "  Short   title "}) == "Short title" and weeks._title({}) == "Untitled"

@@ -55,7 +55,7 @@ def _week(srv, c, monkeypatch):
     # chat questions as the log keeps them: an ordinary one, one about the private paper, one that quotes the private
     # note past the part that is kept, one that names its title in plain words
     weeks.log("asked", "library", text="how does the breathing mode scale with voltage?", make="slides")
-    weeks.log("asked", draft, text="what is missing from this draft?")
+    weeks.log("asked", f"paper-{draft}", text="what is missing from this draft?")  # the key the page sends for a paper's chat
     weeks.log("asked", "general", text="Check my reasoning. " + "Really. " * 14 + SECRET)
     weeks.log("asked", "general~1", text=f"what should go in the {SECRET_TITLE.lower()}?")
     e = {}
@@ -103,7 +103,7 @@ def test_what_a_hosted_ai_is_given_of_a_week(server, monkeypatch):  # noqa: F811
     # what this computer's page shows keeps everything, with the private lines marked
     v = c.get(f"/api/weeks/{WEEK}").json()
     marked = {ln["id"] for ln in v["lines"] if ln.get("private")}
-    assert {f"note:{ids['secret']}", f"read:{ids['secret']}", f"added:{ids['draft']}", f"chat:{ids['draft']}", "chat:general",
+    assert {f"note:{ids['secret']}", f"read:{ids['secret']}", f"added:{ids['draft']}", f"chat:paper-{ids['draft']}", "chat:general",
             "chat:general~1"} <= marked and f"read:{ids['paper']}" not in marked and "chat:library" not in marked
     assert len(v["entries"]) == 5
     # a week with nothing but private work says only the fixed sentence

@@ -625,6 +625,7 @@ looks it up and sends back what it found, and the model never gets tools.
 | Research mode | Switch **Quick** to **Research** for a deeper, multi-step search of your library. |
 | Idea cards | **Ideas** on a paper: claims, equations, values and methods, checked against the paper's text. |
 | Open questions | **Q** writes down a question; matching evidence from your library collects under it. |
+| Weekly memory | **Settings** › **This week**, then **Keep a weekly memory** (off until you turn it on). Each week lists what you wrote, read, asked and made; add lines of your own, then **Make status slides**. Private notes never go to the AI. |
 | Cite | **Alt+C**: copy `\cite{}`, BibTeX or a formatted bibliography in any CSL style. |
 
 Math works everywhere: `$...$` inline and `$$...$$` display.

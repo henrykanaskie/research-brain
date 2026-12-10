@@ -310,7 +310,8 @@ def forget_activity() -> None:
 
 # ---------------------------------------------------------------- gathering a week (no AI)
 def _title(n: dict) -> str:
-    return " ".join(str(n.get("title") or "Untitled").split())[:140]
+    t = " ".join(str(n.get("title") or "Untitled").split())
+    return t if len(t) <= 140 else t[:137].rsplit(" ", 1)[0].rstrip(" ,;:") + "…"  # cut at a word, and said to be cut
 
 
 def _line(kind: str, id: str, group: str, text: str, at: str = "", ref: str = "", **more) -> dict:
@@ -398,6 +399,8 @@ def gather(key: str, by_id: dict | None = None) -> list[dict]:
                 seen.add(e.get("text"))
                 qs.append(e)
         base = ck.split("~", 1)[0]
+        if base.startswith("paper-") and base[6:] in by_id:  # the page's key for a chat about one paper is paper-<id>
+            base = base[6:]
         about = by_id.get(base)
         where = f"Chat about “{_title(about)}”" if about else "General chat" if base == "general" else \
             "Chat about a region" if base.startswith(("topic", "region")) else "Library chat"
@@ -408,7 +411,7 @@ def gather(key: str, by_id: dict | None = None) -> list[dict]:
             if e.get("make") in MAKES:
                 mid = hashlib.sha1((str(e.get("at")) + ck + str(e.get("text"))).encode("utf-8")).hexdigest()[:10]
                 lines.append(_line("made", mid, "Made", f"Made {MAKES[e['make']]}: “{e.get('text', '')}”", e.get("at") or "",
-                                   base if about else "", **({"p": 1} if e.get("p") else {})))
+                                   base if about else "", chat=ck, **({"p": 1} if e.get("p") else {})))  # chat: the page opens it
     try:
         from . import novelty
         for r in novelty.load(_store).get("runs", []):

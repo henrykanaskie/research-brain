@@ -167,6 +167,7 @@
     view = h('section', { class: 'mm', 'aria-label': 'Memory', tabindex: '-1' });
     document.body.appendChild(view);
     view.focus();
+    fresh = true;
     paint();
     load();
   }
@@ -226,6 +227,7 @@
   function mapForView(md) {
     return String(md).replace(/^(- \[\[[a-z0-9][a-z0-9-]*\]\]) [^\n]*?( \([^()\n]*\))?$/gm, '$1$2');
   }
+  let fresh = false;  // the view was just opened: the week section (static/weeks.js) starts at this week again
   function paint() {
     if (!view) return;
     const d = data;
@@ -244,8 +246,9 @@
       (d.summary || []).length ? h('div', { class: 'mm-summary' }, h('h2', { text: 'Earlier findings, summarised' }),
         h('ul', {}, d.summary.map((s) => h('li', { html: renderMD(s, { inline: true }) })))) : null);
     const top = view.scrollTop;
-    view.replaceChildren(h('div', { class: 'mm-col' }, head, lede, pendingSection(), aboutSection(), h('div', { class: 'mm-grid' }, mapSec, findSec)));
+    view.replaceChildren(h('div', { class: 'mm-col' }, head, lede, window.__rbWeeks ? window.__rbWeeks.section(fresh) : null, pendingSection(), aboutSection(), h('div', { class: 'mm-grid' }, mapSec, findSec)));
     view.scrollTop = top;
+    fresh = false;
   }
 
   // entry points: a "Memory" button in the chat header, Esc to close, and commands

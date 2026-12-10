@@ -1253,3 +1253,53 @@ writes to `/api/profiles*`, `/api/settings`, `/api/agents/active`, `/api/agents/
   `POST /api/links/ai-connect/legacy` body `{"undo"?}` → `{"converted"}`: turn those into AI connections (or back).
 - `/api/graph` `similar` entries with `"tree": true` join every section's papers into one maximum spanning tree
   (by distinctive similarity); the map always shows them while similarity lines are on.
+
+## ADDED: Weekly memory (app/weeks.py, app/weeks_api.py, static/weeks.js)
+
+An option, off until `PUT /api/weeks/settings {"on": true}` (the switch in the Memory view). While off nothing is
+logged and no request adds a week to a prompt. A week is `YYYY-Www` (ISO, Monday to Sunday, this computer's time).
+Files: `<library>/state/weeks/settings.json`, `activity.jsonl` (one line per event: `{at, kind, id}`, never a note's
+text) and one `<week>.json` per week you changed or that has ended (your entries, removed and rewritten lines, and,
+two days after the week ends, its recorded lines as they were).
+
+- `GET /api/weeks` → `{"on", "hosted_ok", "current": week, "hosted": bool, "agent": name, "week"?: <a week>}`
+  (`week` only while on: the current one). `hosted`: the AI in use is not on this computer.
+- `PUT /api/weeks/settings` body `{"on"?: bool, "hosted_ok"?: bool}` → the same as `GET /api/weeks`. `hosted_ok` is
+  "Send, and don't ask again": weeks may go to a hosted AI without the page showing them first.
+- `GET /api/weeks/{week}` → a week: `{"week", "label": "Week of 7 Dec", "span": "7 to 13 Dec 2026", "from", "to",
+  "prev", "next", "current", "future", "frozen", "groups": [group name], "entries": [{id, text, at, locked}],
+  "lines": [{id, kind, group, text, at, ref?, chat?, private?, edited?, was?, missing?}], "removed": [line]}`.
+  `entries` are your own words. `lines` are gathered by code, with no AI, each time: `id` is `kind:id` and stays the
+  same; `ref` is the note the line is about, `chat` the conversation's key; `private` marks a line that is never
+  given to a hosted AI; `edited` with `was` is a line you rewrote. 404 for a name that is not a week; 409 while off
+  (all routes below too).
+- `POST /api/weeks/{week}/entries` body `{"text", "locked"?}` → `{"entry", "week"}` (2000 characters at most; 400).
+  `PUT /api/weeks/{week}/entries/{id}` body `{"text"?, "locked"?}` → `{"entry", "week"}`.
+  `DELETE /api/weeks/{week}/entries/{id}` → the week. A locked entry goes to no AI.
+- `PUT /api/weeks/{week}/lines` body `{"id", "text"}` → the week, with that recorded line in your words (`""` takes
+  the rewrite back). `POST /api/weeks/{week}/lines/remove` body `{"id"}` → the week without the line (it stays out
+  when gathered again). `POST /api/weeks/{week}/restore` body `{"id"?}` → the week with that line, or all, back.
+- `GET /api/weeks/{week}/markdown` → `{"markdown"}`: the whole week for the clipboard (no file is written).
+- `GET /api/weeks/preview?weeks=a,b` → `{"text", "used": [{week, label, lines}], "private": n, "hosted",
+  "hosted_ok", "needs_ok", "agent"}`: `text` is exactly what a request carrying those weeks adds to the prompt for
+  the AI in use; `private` counts the lines left out (shown only here, never sent).
+- `DELETE /api/weeks/activity` → as `GET /api/weeks`: deletes what the log recorded; your entries stay.
+- `POST /api/weeks/chat-add` body `{"question"}` → `{"added": {...}|null}`: what the chat does with "add to this
+  week: ..." (below), without the chat.
+
+In a chat request (`POST /api/chat`, `/api/chat/stream`, `/api/general/stream`):
+- `"weeks": [week]` (8 at most) and `"weeks_ok": true` add a WORK LOG block for those weeks before the format hint:
+  your entries first, then the recorded lines by group with `[[id]]` links, 6000 characters a week (the oldest
+  recorded lines are dropped first, never yours). For a hosted AI the block is added only with `weeks_ok` (the page
+  showed `preview` and you chose Send) or once `hosted_ok` is set; otherwise the answer has `"week": {"needs_ok":
+  true}` and nothing of the week was sent. Without `weeks`, a question that asks for slides and names a week in
+  words ("this week", "last 3 weeks", "status update") gets the block once `hosted_ok` is set (or the AI runs on
+  this computer).
+- Left out for a hosted AI, with no title, id or count: every line about a private note, question or highlight, a
+  chat about one, a locked entry, novelty and Deep research lines, and any line or entry that quotes or names a
+  private note. The block says at most one fixed sentence that some work is in private notes. It passes the same
+  privacy check as the rest of the prompt.
+- The answer's `"week"`: `{"used": [{week, label, lines}], "private": n}` (what went along, for the line under the
+  answer) or `{"added": {week, id, label}}`. Both are kept with the conversation (`PUT /api/chats/{key}`), never sent.
+- A question that starts "add to this week: ..." (or "last week") is stored as your entry and answered by the app
+  with `"no_ai": true` and `"week": {"added": ...}`; no AI is called. With the option off it is an ordinary question.

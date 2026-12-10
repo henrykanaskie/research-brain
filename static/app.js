@@ -7850,7 +7850,7 @@
     const keep = thread.filter((m, i, a) => !m.pending && !m.error && !m.failed && !(a[i + 1] && a[i + 1].error)).slice(-PAPER_THREAD_MAX)
       .map((m) => ({ role: m.role, content: m.content, ...(m.sel ? { sel: m.sel } : {}), ...(m.sources ? { sources: m.sources } : {}), ...(m.views ? { views: m.views } : {}),
         ...(m.regionEdit ? { regionEdit: m.regionEdit } : {}), ...(m.citecheck ? { citecheck: m.citecheck } : {}),
-        ...(m.cut ? { cut: true } : {}), ...(m.stopped ? { stopped: true } : {}), ...((m.notes || []).length ? { notes: m.notes } : {}), ...(m.withheld ? { withheld: m.withheld } : {}),
+        ...(m.cut ? { cut: true } : {}), ...(m.stopped ? { stopped: true } : {}), ...((m.notes || []).length ? { notes: m.notes } : {}), ...(m.withheld ? { withheld: m.withheld } : {}), ...(m.week ? { week: m.week } : {}), ...(m.weeks ? { weeks: m.weeks } : {}),
         ...((m.images || []).length || m.imagesDropped ? { imagesDropped: (m.images || []).length || m.imagesDropped } : {}) }));  // images: only how many
     try { keep.length ? localStorage.setItem(`rb.paperChat.${id}`, JSON.stringify(keep)) : localStorage.removeItem(`rb.paperChat.${id}`); } catch { /* storage unavailable */ }
   }
@@ -7878,7 +7878,7 @@
       ...(m.regionEdit ? { regionEdit: m.regionEdit } : {}),  // Apply or Dismiss on its region changes (static/regionedit.js)
       ...(m.deep ? { deep: m.deep } : {}),  // a deep research run it suggests (deepOffer)
       ...(m.citecheck ? { citecheck: m.citecheck } : {}),  // citations that could not be confirmed (static/citecheck.js)
-      ...(m.cut ? { cut: true } : {}), ...(m.stopped ? { stopped: true } : {}), ...((m.notes || []).length ? { notes: m.notes } : {}), ...(m.withheld ? { withheld: m.withheld } : {}),
+      ...(m.cut ? { cut: true } : {}), ...(m.stopped ? { stopped: true } : {}), ...((m.notes || []).length ? { notes: m.notes } : {}), ...(m.withheld ? { withheld: m.withheld } : {}), ...(m.week ? { week: m.week } : {}), ...(m.weeks ? { weeks: m.weeks } : {}),
       ...((m.images || []).length || m.imagesDropped ? { imagesDropped: (m.images || []).length || m.imagesDropped } : {}) }));
   // images aren't kept with a saved conversation (only how many there were): "[2 images attached]"
   function imagesNote(n) { return `${n} image${n === 1 ? '' : 's'} attached`; }
@@ -8249,7 +8249,7 @@
           askNotes(m),
           h('div', { class: 'msg-body md', html: renderAnswerMD(noRegionBlock(noMemoryTag(noAskMarkers(m.content)))) }),
           m.stopped ? h('div', { class: 'msg-stopped', text: 'Stopped' }) : null,
-          window.__rbRegionEdit ? window.__rbRegionEdit.card(m) : null, src, window.__rbPrivacy && window.__rbPrivacy.withheldLine ? window.__rbPrivacy.withheldLine(m) : null, window.__rbVision ? window.__rbVision.footer(m) : null, chatPassages(m), chatPapers(m), deepOffer(m),
+          window.__rbRegionEdit ? window.__rbRegionEdit.card(m) : null, src, window.__rbPrivacy && window.__rbPrivacy.withheldLine ? window.__rbPrivacy.withheldLine(m) : null, window.__rbWeeks ? window.__rbWeeks.footer(m) : null, window.__rbVision ? window.__rbVision.footer(m) : null, chatPassages(m), chatPapers(m), deepOffer(m),
           (m.remembered || []).length ? h('div', { class: 'msg-remembered', title: 'Saved to Memory › About you, which every chat uses. Edit or delete it there.' },
             h('span', { class: 'lbl', text: 'Remembered' }), ' ', m.remembered.join(' '), ' ',
             h('button', { class: 'btn btn-text btn-sm', type: 'button', text: 'Memory', onclick: () => { const mm = window.__rbMemory; if (mm && mm.open) mm.open(); } })) : null)));
@@ -8487,6 +8487,10 @@
     S.chatGen = (S.chatGen || 0) + 1;  // restoreChat: a send started (it checks a few things before showing it)
     question = question.trim();
     if (!question) return;
+    // weeks of your weekly memory on this question (static/weeks.js: the chip above it), sent as `weeks`; the first
+    // time one would go to an AI that is not on this computer, a dialog shows what is sent, and Cancel sends nothing
+    const wkSent = round || opts.voice || !window.__rbWeeks || !window.__rbWeeks.chips().length ? null : await window.__rbWeeks.take(question);
+    if (wkSent && wkSent.cancel) return;
     if (!round) {
       // "turn this chart into a slide": a figure or table already here, made into a slide with no AI; "titles in
       // Georgia 36 pt": the newest deck's fonts and sizes (static/slidetext.js). Not with images or in voice mode.
@@ -8533,7 +8537,7 @@
     // a round is sent the conversation before your question, and the question again, with what was asked for
     const history = round ? chatHistory(false, at - 1) : chatHistory();
     // shown in the log as small copies; what goes to the agent is the full image (sent once, not kept)
-    const userMsg = round ? asked : { role: 'user', content: question, ...(images.length ? { images: images.map((im) => im.thumb) } : {}), ...(make ? { make } : {}), ...(mimic ? { mimic } : {}) };
+    const userMsg = round ? asked : { role: 'user', content: question, ...(images.length ? { images: images.map((im) => im.thumb) } : {}), ...(make ? { make } : {}), ...(mimic ? { mimic } : {}), ...(wkSent ? { weeks: wkSent.keys } : {}) };
     const before = round ? { content: round.content, sources: round.sources, passages: round.passages } : null;
     const pending = round || { role: 'assistant', pending: true, start: Date.now(), web: !!(S.chatWeb && S.webAllowed && (S.chatGeneral || !($('#btn-chat-web') || {}).hidden)) };  // the globe, in any scope where it shows
     // a second look the AI asked for may search the web (General, when Settings allow it: app/libctx.py [[web:]])
@@ -8567,6 +8571,8 @@
         if (make) body.make = make;  // picked in the composer: the server tells the AI that format (app/intent.py)
         if (make && window.__rbResearch) body.mode = opts.mode || window.__rbResearch.mode;  // the mode bar: how much it reads first
         if (mimic) body.mimic = mimic;  // the old deck whose structure the AI is told (app/slides_mimic.py)
+        const weeks = round ? (asked && asked.weeks) || null : wkSent && wkSent.keys;  // (a round sends them again: you agreed when you asked)
+        if (weeks && weeks.length) { body.weeks = weeks; body.weeks_ok = true; }
         if (opts.longOk) body.long_ok = true;  // past what the AI holds, you chose to send anyway (static/compact.js)
         if (images.length) body.images = images.map((im) => ({ media_type: im.media_type, data: im.data }));
         if (ownFig) body.own_figure = true;
@@ -8606,7 +8612,7 @@
         ...(r.papers && (r.papers.items || []).length ? { papers: r.papers.items } : {}),
         ...(r.intent ? { intent: r.intent } : {}), ...((r.views || []).length ? { views: r.views } : {}),
         ...(r.more && r.more.deep ? { deep: r.more.deep } : {}),
-        ...(!keep && r.withheld ? { withheld: r.withheld } : {}),
+        ...(!keep && r.withheld ? { withheld: r.withheld } : {}), ...(!keep && r.week ? { week: r.week } : {}),
         ...(!keep && (r.notes || []).length ? { notes: [...(pending.notes || []), ...r.notes].slice(0, 6) } : {}),  // papers searched in place of web search (app/litsearch.py)  // private notes that matched and were not sent (static/privacy.js)
         ...(!keep && r.citecheck ? { citecheck: r.citecheck } : {}) });  // (static/citecheck.js) what was asked for (app/intent.py): static/harness.js offers it if missing
       if (!r.cut) {
