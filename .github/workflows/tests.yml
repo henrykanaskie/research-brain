@@ -26,7 +26,10 @@ jobs:
   # The tests (all of them for releases, main and weekly), browser tests included, on Linux.
   pytest:
     runs-on: ubuntu-latest
-    timeout-minutes: 50  # the browser tests run in WebKit too (27 minutes of tests in December 2026)
+    # The tests have their own limit (their step, below). The job's limit leaves room for installing the browsers'
+    # system packages, which took 24 minutes on 2026-12-10 (Ubuntu's mirror answered minutes apart): twice the job
+    # was then cut off at 50 minutes with its tests passing (runs 48654379294 and 48654812652 of the branch next).
+    timeout-minutes: 85
     steps:
       - uses: actions/checkout@v4
         with:
@@ -56,6 +59,7 @@ jobs:
           done
           exit 1
       - name: Run tests (API, offline, scripts, export, end-to-end browser)
+        timeout-minutes: 50  # the browser tests run in WebKit too (27 to 40 minutes of tests in December 2026)
         env:
           RB_FAKE_CLAUDE: "1"
           RB_EMBEDDER: tfidf
