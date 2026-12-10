@@ -540,18 +540,82 @@ def test_antigravity_specifics_and_sign_in_detection(fake, tmp_path, monkeypatch
     assert "agy update" in err and "1.5.27" in err
 
 
+def _run_forms(cwd: str, path=os.path) -> list[str]:
+    """Every way the run's own folder (new for every run) is written in what a CLI is started with, longest
+    first: as given and resolved (on Windows one may be the short 8.3 form, the other the long one), each also
+    without its drive (Windows: HOMEPATH of the private home is the folder without the drive, its drive is in
+    HOMEDRIVE), and each escaped once and twice as in JSON (Windows: a path written as a JSON string inside a
+    command line argument, as Codex's `-c model_instructions_file="C:\\..."`, is escaped twice once the
+    command line is itself written as JSON). On macOS and Linux the escaped forms are the plain ones. Only
+    the run's folder is replaced, so anything else that differs between runs still shows."""
+    forms = {cwd, path.realpath(cwd)}
+    forms |= {path.splitdrive(f)[1] for f in forms if path.splitdrive(f)[0]}
+    once = {json.dumps(f)[1:-1] for f in forms}
+    forms |= once | {json.dumps(f)[1:-1] for f in once}
+    return sorted((f for f in forms if len(f) > 3), key=len, reverse=True)
+
+
+def _without_run(text: str, cwd: str, path=os.path) -> str:
+    for form in _run_forms(cwd, path):
+        text = text.replace(form, "<RUN>")
+    return text
+
+
+def _what_differs(a: tuple[str, str], b: tuple[str, str]) -> str:
+    """For an assertion message: which parts of two _run_as_text results differ, with both values, so a CI log
+    names the key even when pytest's own diff of the long text is cut off."""
+    if a[0] != b[0]:
+        return f"answers differ: {a[0]!r} != {b[0]!r}"
+    x, y = json.loads(a[1]), json.loads(b[1])
+    out = []
+    for part in sorted(set(x) | set(y)):
+        u, v = x.get(part), y.get(part)
+        if isinstance(u, dict) and isinstance(v, dict):
+            out += [f"{part}[{k!r}]: {u.get(k, '<absent>')!r} != {v.get(k, '<absent>')!r}"
+                    for k in sorted(set(u) | set(v)) if u.get(k, "<absent>") != v.get(k, "<absent>")]
+        elif isinstance(u, list) and isinstance(v, list) and len(u) == len(v):
+            out += [f"{part}[{i}]: {s!r} != {t!r}" for i, (s, t) in enumerate(zip(u, v)) if s != t]
+        elif u != v:
+            out.append(f"{part}: {u!r} != {v!r}")
+    return "what differs: " + "; ".join(out)
+
+
 def _run_as_text(b, record) -> tuple[str, str]:
     """One ask_stream run of the stand-in CLI: its answer, and everything it was started with (command line,
     stdin, environment, the files in its folder with their contents, the folder's mode) as one text, with the
-    run's own folder name (new for every run) written as <RUN>."""
+    run's own folder name (new for every run) written as <RUN>, in every form it is written in (_run_forms)."""
     answer = "".join(b.ask_stream("Summarise the paper. MARKER-PROMPT", system="SYSTEM-MARKER"))
     r = _rec(record)
     blob = json.dumps({k: r[k] for k in ("argv", "stdin", "env", "files", "cwd_mode")}, sort_keys=True)
-    forms = {r["cwd"], os.path.realpath(r["cwd"])}
-    forms |= {json.dumps(f)[1:-1] for f in forms}
-    for form in sorted(forms, key=len, reverse=True):
-        blob = blob.replace(form, "<RUN>")
-    return answer, blob
+    return answer, _without_run(blob, r["cwd"])
+
+
+def test_the_run_folder_is_written_as_run_in_every_windows_form_and_nothing_else_is():
+    """The comparison below on Windows (CI, from 13a9a40 on): two runs' folders differ, and a folder is written
+    there also without its drive (Antigravity's HOMEPATH) and escaped twice (Codex's -c NAME="C:\\..." in the
+    command line written as JSON). Each such form becomes <RUN>; a flag, a variable or a file that differs
+    still shows."""
+    import ntpath
+
+    def started(run, extra_flag=None, extra_env=None):
+        home = run + "\\home"
+        drive, tail = ntpath.splitdrive(home)
+        argv = ["exec", "--cd", run, "-c", f"model_instructions_file={json.dumps(run + chr(92) + 'i.md')}", "-"]
+        env = {"HOME": home, "USERPROFILE": home, "HOMEDRIVE": drive, "HOMEPATH": tail, "PATH": "C:\\bin"}
+        if extra_flag:
+            argv.insert(1, extra_flag)
+        env.update(extra_env or {})
+        blob = json.dumps({"argv": argv, "env": env, "files": {"a": "x"}}, sort_keys=True)
+        return _without_run(blob, run, ntpath)
+
+    one = "C:\\Users\\RUNNER~1\\AppData\\Local\\Temp\\research_brain_antigravity_r_8bcu2f"
+    two = "C:\\Users\\RUNNER~1\\AppData\\Local\\Temp\\research_brain_antigravity_epiylj3f"
+    assert started(one) == started(two)
+    assert "RUNNER~1" not in started(one) and "8bcu2f" not in started(one)
+    assert started(one, extra_flag="--search") != started(two)
+    assert started(one, extra_env={"RB_MODE": "normal"}) != started(two)
+    assert started(one, extra_env={"PATH": "C:\\other"}) != started(two)
+    assert started(one, extra_env={"HOMEPATH": "\\Users\\someone"}) != started(two)
 
 
 @pytest.mark.parametrize("bid", IDS)
@@ -565,7 +629,7 @@ def test_normal_mode_without_web_search_starts_the_cli_exactly_as_secure_mode_do
     assert policy.mode() == "secure"
     secure = _run_as_text(b, record)
     again = _run_as_text(b, record)
-    assert secure == again
+    assert secure == again, _what_differs(secure, again)
     for var in ("RB_ANTIGRAVITY_WEB", "RB_AI_MODE", "RB_MODE", "AI_MODE"):
         monkeypatch.setenv(var, "normal" if "MODE" in var else "1")
     env_only = _run_as_text(b, record)
@@ -574,7 +638,7 @@ def test_normal_mode_without_web_search_starts_the_cli_exactly_as_secure_mode_do
         monkeypatch.delenv(var)
     assert policy.set_mode("normal") == "normal"
     normal = _run_as_text(b, record)
-    assert normal == secure
+    assert normal == secure, _what_differs(normal, secure)
     assert env_only[0] == secure[0]
     if bid == "antigravity":
         assert "tools: []" in normal[1] and "search_web" not in normal[1]
@@ -652,9 +716,11 @@ def test_antigravity_web_search_needs_normal_mode_and_is_the_one_tool(fake, monk
     assert set(r["files"]) == set(plain["files"])                     # no file more than a run without it
 
     def home_free(env, cwd):
-        return {k: v.replace(cwd, "<RUN>").replace(os.path.realpath(cwd), "<RUN>") for k, v in env.items()
+        return {k: _without_run(v, cwd) for k, v in env.items()
                 if k != "FAKECLI_MODE"}   # (what this test tells the stand-in to play)
-    assert home_free(r["env"], r["cwd"]) == home_free(plain["env"], plain["cwd"])   # the same environment
+    web_env, plain_env = home_free(r["env"], r["cwd"]), home_free(plain["env"], plain["cwd"])
+    assert web_env == plain_env, {k: (web_env.get(k), plain_env.get(k))                   # the same environment
+                                  for k in set(web_env) | set(plain_env) if web_env.get(k) != plain_env.get(k)}
     assert hasattr(b.ask_web_stream, "__wrapped__")                   # sent through the privacy check, like ask_stream
     # a table that names more than this adapter knows gives the run nothing more
     monkeypatch.setitem(policy._WEB_TOOLS["normal"], "antigravity", ("search_web", "read_url", "run_command", "*"))
