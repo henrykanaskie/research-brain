@@ -55,7 +55,8 @@ FAKE = r"""
     let i = 0, seed = 3;
     const rnd = () => { seed = (seed * 16807) %% 2147483647; return seed / 2147483647; };
     const body = new ReadableStream({ async pull(c) {
-      if (i >= full.length) { c.enqueue(enc.encode('event: done\ndata: ' + JSON.stringify({ answer: full }) + '\n\n')); c.close(); return; }
+      if (i === 0) window.__firstAt = performance.now();
+      if (i >= full.length) { window.__doneAt = performance.now(); c.enqueue(enc.encode('event: done\ndata: ' + JSON.stringify({ answer: full }) + '\n\n')); c.close(); return; }
       await new Promise((r) => setTimeout(r, 12 + rnd() * 20));
       const n = 12 + Math.floor(rnd() * 30);
       c.enqueue(enc.encode('event: delta\ndata: ' + JSON.stringify({ text: full.slice(i, i + n) }) + '\n\n')); i += n;
@@ -66,8 +67,8 @@ FAKE = r"""
 """ % json.dumps(ANSWER)
 
 PROBE = """() => {
-  window.__f = []; let last = performance.now();
-  const tick = (now) => { window.__f.push(now - last); last = now; if (!window.__stop) requestAnimationFrame(tick); };
+  window.__f = []; window.__ft = []; let last = performance.now();
+  const tick = (now) => { window.__f.push(now - last); window.__ft.push(now); last = now; if (!window.__stop) requestAnimationFrame(tick); };
   requestAnimationFrame(tick);
   // typesetting: every equation the page renders while the answer streams
   window.__tex = 0;
@@ -143,6 +144,10 @@ def test_a_long_answer_streams_without_redoing_the_whole_answer(srv, engine):
         page.evaluate("window.__stop = true")
         tex, forced = page.evaluate("window.__tex"), page.evaluate("window.__forced")
         f = sorted(page.evaluate("window.__f")[5:])
+        # the frames while the answer was being written: from its first words to its last (not the final drawing
+        # of the finished answer, which is done once, and not the frames before the first words)
+        ft, first, done = page.evaluate("[window.__f.map((d, i) => [window.__ft[i], d]), window.__firstAt, window.__doneAt]")
+        live = sorted(d for t, d in ft if first < t - d and t <= done)
         base, redo = page.evaluate(REDO, ANSWER)
         b.close()
     # each equation is typeset about once while it streams (its block re-renders only while being written), plus
@@ -150,16 +155,23 @@ def test_a_long_answer_streams_without_redoing_the_whole_answer(srv, engine):
     assert tex < EQUATIONS * 12, f"{tex} typesetting calls for {EQUATIONS} equations"
     # the log isn't measured right after every repaint (that forced a layout of the whole log per frame)
     assert forced < 60, f"{forced} measurements of the log right after it changed"
-    # the frames: under a generous budget, or, on a computer where every frame is slow, no more than a frame that
-    # changes a few words costs there plus half of redoing the whole answer once (the old way paid all of it on every
-    # frame). A limit in ms alone measured the computer: 43 to 116 ms for WebKit on GitHub's Linux machines.
+    # the frames: under a generous budget; or, on a computer where every frame is slow, the frames while the answer
+    # was written cost no more than a frame that changes a few words costs there plus half of redoing the whole answer
+    # once (the old way paid all of it on most of those frames). A limit in ms alone measured the computer: 43 to 116 ms
+    # for WebKit on GitHub's Linux machines from one build to the next with the same app. There, 58 frames in all, so the
+    # 95th percentile is the third longest: one hiccup of the machine (607 ms) or the final drawing, not the stream;
+    # the 90th percentile of the frames while it was written is what the old way made slow (shown with Chromium slowed
+    # 4 to 16 times on a Mac: redrawing every block on every frame fails, the app as it is passes).
     p95 = f[int(len(f) * 0.95)]
+    p90 = live[int(len(live) * 0.9)] if live else float("inf")
     said = (f"{len(f)} frames, median {f[len(f) // 2]:.0f} ms, 90th percentile {f[int(len(f) * 0.9)]:.0f}, 95th {p95:.0f}, "
-            f"longest {f[-1]:.0f}; a frame of a few words here {base:.0f} ms (95th percentile), the whole answer redone "
-            f"once {redo:.0f} ms")
+            f"longest {f[-1]:.0f}; while it was written {len(live)} frames, median "
+            f"{live[len(live) // 2] if live else 0:.0f}, 90th percentile {p90:.0f}, longest {live[-1] if live else 0:.0f}; "
+            f"a frame of a few words here {base:.0f} ms (95th percentile), the whole answer redone once {redo:.0f} ms")
     if os.environ.get("CI"):   # (kept in the build's log also when it passes: what the limit is judged by)
         warnings.warn(f"streaming, {engine}: {said}", stacklevel=1)
-    assert p95 < (60 if engine == "chromium" else 90) or p95 < base + redo / 2, f"95th percentile frame {p95:.0f} ms: {said}"
+    assert len(live) >= 10, said
+    assert p95 < (60 if engine == "chromium" else 90) or p90 < base + redo / 2, f"95th percentile frame {p95:.0f} ms: {said}"
 
 
 CHART_JSON = '{"kind": "bar", "x": "k", "y": "v", "data": [{"k": "a", "v": 1}, {"k": "b", "v": 2}]}'

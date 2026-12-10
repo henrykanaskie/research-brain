@@ -160,7 +160,10 @@ jobs:
           - { os: macos-latest, python: "3.12" }
           - { os: ubuntu-latest, python: "3.10" }
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 25
+    # macOS, December 2026, every test passing: 11 to 18 minutes of tests, then 3 to 9 minutes before the test process
+    # has ended (it ends hundreds of the test servers' background threads; 40 s on a Mac, 50 s on Linux), 17 to 26 in
+    # all. 25 cut a passing run off.
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5

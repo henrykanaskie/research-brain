@@ -630,6 +630,11 @@ def test_resizing_the_window_and_changing_screens_keep_the_map_whole(ctx, server
         page.set_viewport_size({"width": W - step * 40, "height": H - step * 25}); page.wait_for_timeout(10)
     page.set_viewport_size({"width": W, "height": H})
     page.wait_for_timeout(1500)
+    # and the refit after the last step has come to rest: on a slow computer its glide was still under way after
+    # 1.5 s (Windows build of df3e77d: zoom 6.1 on its way back to 8.0). A map still moving after 10 s fails here.
+    page.wait_for_function("""() => { const z = window.__rb.fg.zoom(), now = performance.now(), w = window.__rbZoomRest;
+      if (!w || Math.abs(w.z - z) > 1e-6) { window.__rbZoomRest = { z, t: now }; return false; }
+      return now - w.t > 800; }""", polling=100, timeout=10_000)
     k1 = page.evaluate("window.__rb.fg.zoom()")
     assert abs(k1 - k0) / k0 < 0.05, (k0, k1)
     assert page.evaluate(inside)

@@ -355,7 +355,10 @@ def test_a_remembered_conversation_drawn_before_the_library_loads_gets_its_citat
         page.evaluate("document.querySelector('#btn-chat').click()")
         msg = page.locator("#chat .msg.assistant")
         expect(msg.locator(".cite.unresolved")).to_have_count(1)  # drawn before the library is in
-        assert page.evaluate("window.__rbGraphAsked") and not page.evaluate("window.__rb.S.nodes.size")
+        # the page has asked for the library by now or soon after (on the Windows build of df3e77d it had not yet when
+        # the chat was drawn: "assert 0"); the gate holds the answer either way
+        page.wait_for_function("window.__rbGraphAsked > 0")
+        assert not page.evaluate("window.__rb.S.nodes.size")
         page.evaluate("window.__rbLetGraph()")
         expect(msg.locator(f".cite[data-open='{library['paper']}']")).to_have_count(1)
         expect(msg.locator(".cite.unresolved")).to_have_count(0)
