@@ -734,6 +734,7 @@ class ChatIn(_HistoryIn):
     images: list[dict] = []           # pasted or attached images: [{media_type, data (base64)}], see _chat_images
     long_ok: bool = False             # past the hard limit you chose "send anyway" (app/compaction.py)
     make: str = ""                    # the format picked in the composer (static/makepicker.js; app/intent.py make_kind)
+    mode: str = ""                    # the mode bar (quick, research, novelty, deep): how much a make reads (app/intent.py make_level)
     views: list[dict] = []            # pages or figures the AI asked to see ([{paper, kind, n}], app/pdfvision.py)
     reads: list[dict] = []            # text the AI asked to read ([{paper, page, to, part}], app/libctx.py)
     searches: list[str] = []          # the AI asked to search more of the library ([[search: ...]], app/libctx.py)
@@ -3634,6 +3635,65 @@ def _make_kw(extra: dict) -> dict:
     return makefast.stream_kw(extra.get("intent"), _ai_agent())
 
 
+def _make_level(body, scope: str) -> dict:
+    """How much this turn reads before it makes something (app/intent.py make_level): {"level", "rule", "kind",
+    "line"}. quick for a turn that makes nothing, and for a round of an answer (it keeps what it was sent)."""
+    from . import formats, intent
+    q = str(getattr(body, "question", "") or "")
+    kind = intent.make_kind(getattr(body, "make", "")) or ("slides" if intent.slides_asked(q) else intent.asked(q))
+    if not kind or _round_of(body):
+        return {"level": "quick", "rule": "none", "kind": kind, "line": ""}
+    hist = getattr(body, "history", None) or []
+
+    def named() -> bool:
+        vis = _ai_visible(index()["by_id"])
+        return bool(_named_papers(q, hist, _lib_papers(vis)))
+    level, rule = intent.make_choice(q, kind, scope, hist, getattr(body, "mode", ""), formats.tier_for(_ai_agent()),
+                                     budget.level(), voice=bool(getattr(body, "voice", False)),
+                                     images=len(getattr(body, "images", None) or []), named=named)
+    return {"level": level, "rule": rule, "kind": kind, "line": intent.level_line(level, rule, kind)}
+
+
+def _make_reading(context: str, extra: dict, lvl: dict) -> str:
+    """At the reading and research levels: the papers or notes the passages come from most, whole, before the
+    question (app/makelevel.py). Only from what the chat retrieved from the notes the AI may see."""
+    from . import makelevel
+    if lvl["level"] == "quick":
+        return context
+    extra["make_level"] = {"level": lvl["level"], "line": lvl["line"], "whole": []}
+    if extra.get("paper"):
+        return context  # a paper chat already has its paper whole
+    vis = _ai_visible(index()["by_id"])
+    block, ids = makelevel.whole_block(context, extra.get("passages") or [], vis, _fulltext_needed,
+                                       lambda n: _describe(n), budget.get("paper_full_chars"))
+    extra["make_level"]["whole"] = ids
+    return _before_question(context, block)
+
+
+def _made_sse(lvl: dict, body, context: str, make_call):
+    """The make's stream: its level first (the page shows the line), then at the research level the Research
+    run's steps while it gathers, then the make call (make_call(context)) with the notes before the question."""
+    from . import makelevel
+    if lvl["level"] == "quick":
+        yield from make_call(context)
+        return
+    yield live.sse("level", {"level": lvl["level"], "line": lvl["line"]})
+    if lvl["level"] == "research":
+        got: dict = {}
+        q = str(body.question).strip()
+        yield from makelevel.gather(_research_sse(ResearchIn(question=q, history=body.history),
+                                                  gather=makelevel.gather_note(lvl["kind"])), got)
+        if cancel_mod.cancelled():  # Stop while it gathered: nothing is made
+            return
+        if got.get("error"):
+            yield live.sse("step", {"id": "gather-error", "label": "Gathering stopped; building from the passages found",
+                                    "tool": "finish", "ids": [], "status": "error", "note": got["error"][:140]})
+        context = _before_question(context, makelevel.notes_block(got.get("notes", "")))
+        yield live.sse("step", {"id": "make", "label": "Building it from what was found", "tool": "finish", "ids": [],
+                                "status": "done"})
+    yield from make_call(context)
+
+
 # ---------------------------------------------------------------- blocks the app draws (static/blocks.js)
 class BlockRepairIn(BaseModel):
     lang: str
@@ -5553,6 +5613,7 @@ class GeneralIn(_HistoryIn):
     long_ok: bool = False    # past the hard limit you chose "send anyway" (app/compaction.py)
     images: list[dict] = []  # pasted or attached images (see _chat_images)
     make: str = ""           # the format picked in the composer (static/makepicker.js; app/intent.py make_kind)
+    mode: str = ""           # the mode bar: how much a make reads (app/intent.py make_level)
     views: list[dict] = []   # pages or figures the AI asked to see ([{paper, kind, n}], app/pdfvision.py)
     reads: list[dict] = []   # text the AI asked to read ([{paper, page, to, part}], app/libctx.py)
     searches: list[str] = []        # the AI asked to search more of the library ([[search: ...]], app/libctx.py)
@@ -5636,6 +5697,7 @@ def api_general_stream(body: GeneralIn, request: Request):
         raise HTTPException(403, "Web search is off. Turn it on in Settings › Library settings › AI and privacy.")
     summary, gen_history, gen_upto = _conversation("general", body.history)
     attached = bool(body.attach or body.topics)
+    lvl = _make_level(body, "attached" if attached else "general")  # how much a make reads (nothing attached: quick)
     extra: dict = {}
     if attached:
         idx = index()
@@ -5651,9 +5713,11 @@ def api_general_stream(body: GeneralIn, request: Request):
             public_only = not privacy.settings().get("web_with_attachments")
             if public_only:
                 allowed, overview, _ = _general_attached(idx, body.attach, body.topics, public_only=True)
-        context, sources, passages = _chat_context(idx, q, gen_history, summary=summary, allowed=allowed,
-                                                   overview=overview, public_only=public_only)
+        with budget.make_material(lvl["level"]):
+            context, sources, passages = _chat_context(idx, q, gen_history, summary=summary, allowed=allowed,
+                                                       overview=overview, public_only=public_only)
         extra = {"sources": sources, "passages": passages}
+        context = _make_reading(context, extra, lvl)
     else:  # nothing attached: the papers the question names or is clearly about still come along (app/libctx.py)
         public_only = bool(body.web) and not privacy.settings().get("web_with_attachments")
         context, extra = _general_library(index(), q, gen_history, summary, public_only)
@@ -5712,9 +5776,9 @@ def api_general_stream(body: GeneralIn, request: Request):
             return _sse(_images_sse(instruction + img_note, context, images,
                                     lambda text: _chat_out(no_web + text, {"web": False, **extra}), "general",
                                     typed=_typed(body)), request)
-        return _sse(_with_conversation(conv, _claude_sse(instruction, context,
-                                                         lambda text: _chat_out(no_web + text, {"web": False, **extra}),
-                                                         "general", typed=_typed(body), **_make_kw(extra))), request)
+        return _sse(_with_conversation(conv, _made_sse(lvl, body, context, lambda ctx: _claude_sse(
+            instruction, ctx, lambda text: _chat_out(no_web + text, {"web": False, **extra}), "general",
+            typed=_typed(body), **_make_kw(extra)))), request)
     if not privacy.settings().get("web_search"):
         raise HTTPException(403, "Web search is off. Turn it on in Settings › Library settings › AI and privacy.")
     agent = _ai_agent()
@@ -5872,13 +5936,21 @@ def api_chat_stream(body: ChatIn, request: Request):
     if images:
         _images_ok()
     web, no_web = _library_web(body)
-    live_ok = not web and not images and not _vision_wanted(body) and _live_chat_ok(body)
-    if live_ok:  # a session is sent the conversation once, when it starts: as much of it as the model holds
-        agent = _ai_agent()
-        with budget.history_allowance(100_000, int(_session_limit(agent, body.thread) * 0.8 * compaction_mod.CHARS_PER_TOKEN)):
+    lvl = _make_level(body, "paper" if body.paper else "region" if body.topics else "library")  # how much a make reads
+    if web and lvl["level"] == "research":  # with the globe on it reads more of the library, no research run
+        from . import intent
+        lvl.update(level="reading", line=intent.level_line("reading", "web", lvl["kind"]))
+    live_ok = not web and not images and not _vision_wanted(body) and _live_chat_ok(body) and lvl["level"] == "quick"
+    with budget.make_material(lvl["level"]):  # reading, research: more passages (app/makelevel.py)
+        if live_ok:  # a session is sent the conversation once, when it starts: as much of it as the model holds
+            agent = _ai_agent()
+            with budget.history_allowance(100_000, int(_session_limit(agent, body.thread) * 0.8 * compaction_mod.CHARS_PER_TOKEN)):
+                instruction, context, extra = _chat_prompt(body)
+        else:
             instruction, context, extra = _chat_prompt(body)
-    else:
-        instruction, context, extra = _chat_prompt(body)
+    context = _make_reading(context, extra, lvl)  # ...and the sources it draws on most, whole
+    if lvl["level"] == "research":
+        extra["_read_round"] = True  # it has researched: no second look after it (a deep research offer stays)
     instruction += _show_instruction()
     extra["_thread"] = _memory_conversation(body.thread or "library", body.history)
     context = _routed(body.question, context, extra, body.make)
@@ -5909,8 +5981,8 @@ def api_chat_stream(body: ChatIn, request: Request):
     if live_ok and not make_kw:
         return _sse(_with_conversation(conv, _live_sse(body, instruction + _extras(body), _memory_block() + context, finish)),
                     request)
-    return _sse(_with_conversation(conv, _claude_sse(instruction + _extras(body), _memory_block() + context, finish, "chat",
-                                                     typed=_typed(body), **make_kw)), request)
+    return _sse(_with_conversation(conv, _made_sse(lvl, body, _memory_block() + context, lambda ctx: _claude_sse(
+        instruction + _extras(body), ctx, finish, "chat", typed=_typed(body), **make_kw))), request)
 
 
 # ---------------------------------------------------------------- live chat sessions (app/chat_session.py)
@@ -7131,7 +7203,7 @@ def _fake_agent(run, seed_hits):
     yield {"type": "end", "reason": "done", "text": answer, "turns": len(plan) + 1, "tool_calls": len(plan)}
 
 
-def _research_sse(body: ResearchIn):
+def _research_sse(body: ResearchIn, gather: str = ""):
     q = body.question.strip()
     t0 = _time.monotonic()
     run = agent_mod.open_run(q)
@@ -7151,6 +7223,7 @@ def _research_sse(body: ResearchIn):
     try:
         yield live.sse("step", step("Searching your library: " + agent_mod._short(q, 70), "seed"))
         context, seed_hits = _research_seed(q, body.history, run)
+        context += gather  # gathering for a make (app/makelevel.py): notes, not the thing itself
         if region_edit.wants_regions(q):  # asked to change your regions: it sees them, and may propose (a card)
             regions = region_edit.context(store, _ai_visible(index()["by_id"]), q)
             context = regions + "\n\n" + region_edit.INSTRUCTION.strip() + "\n\n" + context

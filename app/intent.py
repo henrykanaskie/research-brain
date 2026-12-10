@@ -473,3 +473,119 @@ def wants_formats(question: str, make: str | None = None, history: list[dict] | 
         return True
     last = next((h for h in reversed(history or []) if isinstance(h, dict) and h.get("role") == "assistant"), None)
     return bool(last and FIGURE_BLOCK.search(str(last.get("content") or "")) and REFERS_BACK.search(q))
+
+
+# ---------------------------------------------------------------- how much to read before making something
+# Something you ask the AI to make (a chart, a diagram, a page, slides, code) used to be one call with the chat's
+# usual material, whatever the mode bar said: a deck on "all my papers about X" was built from 12 passages. Now each
+# make gets the level that fits the request, read from its words (no AI call):
+#   quick     the chat's usual material, one call (as before)
+#   reading   the same one call with more of the library: more passages, and the papers or notes it draws on most
+#             sent whole (app/makelevel.py)
+#   research  first the Research loop gathers notes from the library (searches, pages read, capped in time), then
+#             the call as in reading, with those notes
+# The first rule that fits wins. Deep research is never started here: it stays an offer. Only the material and a
+# gathering stage change: every call keeps its model and effort.
+LEVELS = ("quick", "reading", "research")
+QUICK_WORDS = re.compile(r"\b(quick(?:ly)?|rough(?:ly)?|simple|just an?|short)\b", re.I)
+SPAN_WORDS = re.compile(r"\b((?:all|every|each) (?:of )?(?:my|our|the) \w+|all my|across (?:my|our|the)|"
+                        r"compar(?:e|es|ing|ison)|review|survey|literature|state of the art|everything (?:on|about|in)|"
+                        r"in[- ]depth|thorough(?:ly)?|detailed)\b", re.I)
+OWN_WORK = re.compile(r"\b(?:my|our) (?:own )?(?:project|notes?|report|thesis|results?|data|experiments?|work|draft)\b",
+                      re.I)
+NAMES_PAPER = re.compile(r"\b(?:the|this|that|their|his|her) (?:[\w-]+ ){0,4}(?:paper|article|preprint|study)\b|"
+                         r"\bet al\b|\[\[[^\]\n]+\]\]|\b(?:the|this|that|my|our) (?:[\w-]+ ){0,3}region\b", re.I)
+TABLE_LINE = re.compile(r"^\s*\|.*\|\s*$\n^\s*\|[\s:|-]+\|\s*$", re.M)
+RESEARCH_MODES = ("research", "novelty", "deep")
+DEFAULT_READING = ("page", "slides")  # a page or a deck is built from the library by default; the rest quick
+
+# the one line above an answer that read more (none for quick)
+LEVEL_LINE = {
+    "reading": "Read more of your library first: {why}.",
+    "research": "Researched your library first: {why}.",
+}
+WHY = {
+    "mode": "Research is on in the mode bar",
+    "novelty": "Novelty is on in the mode bar, so it researched your library and built this, with no novelty check",
+    "deep": "Deep research is on in the mode bar, so it researched your library and built this, with no deep research run",
+    "span": "the request spans your library",
+    "default": "{what} is built from your library",
+    "named": "the request names a paper, a region or your own work",
+    "light": "AI usage is set to light, so it read more passages instead of researching",
+    "scope": "{what} is built from what this chat is about",
+    "web": "web search is on, so it read more of your library instead of researching it",
+}
+
+
+def _last_answer(history) -> str:
+    last = next((h for h in reversed(history or []) if isinstance(h, dict) and h.get("role") == "assistant"), None)
+    return str((last or {}).get("content") or "")
+
+
+def make_choice(question: str, kind: str, scope: str = "library", history=None, mode: str = "", tier: str = "rich",
+                usage_level: str = "balanced", voice: bool = False, images: int = 0, named=None) -> tuple[str, str]:
+    """(level, rule) for a make of `kind` ("" when nothing is made: always quick). scope is "general" (General,
+    nothing attached), "attached" (General with something attached), "library", "region" or "paper". mode is the
+    mode bar ("quick", "research", "novelty", "deep"; Quick means: choose for the request). named: a callable
+    saying whether the request names a paper of the library, asked only when the words alone don't settle it."""
+    q = " ".join(str(question or "").split())
+    kind = make_kind(kind)
+    mode = str(mode or "").strip().lower()
+    if not kind:
+        return "quick", "none"
+    # 1. quick
+    if voice:
+        return "quick", "voice"
+    if images:
+        return "quick", "images"
+    if tier != "rich":  # a small model on this computer: a short brief, the usual material
+        return "quick", "small model"
+    if scope == "general":
+        return "quick", "general"
+    last = _last_answer(history)
+    if REFERS_BACK.search(q) and (FIGURE_BLOCK.search(last) or TABLE_LINE.search(last)):
+        return "quick", "reuses"  # "turn this chart into a slide", "make it blue", "add a slider"
+    if _numbers(q) >= 4:
+        return "quick", "data"  # the data is in the question
+    if QUICK_WORDS.search(q):
+        return "quick", "asked quick"
+    # 2. research
+    wide = scope in ("library", "region")
+    why = ""
+    if mode in RESEARCH_MODES:
+        why = "mode" if mode == "research" else mode
+    elif wide and SPAN_WORDS.search(q):
+        why = "span"
+    if why:
+        if usage_level == "light":
+            return "reading", "light"
+        if wide:
+            return "research", why
+        return "reading", "scope"  # a paper chat, or General with something attached: what it is about, whole
+    # 3. reading
+    if kind in DEFAULT_READING:
+        return "reading", "default"
+    if scope == "paper" or OWN_WORK.search(q) or NAMES_PAPER.search(q):
+        return "reading", "named"
+    if named is not None:
+        try:
+            if named():
+                return "reading", "named"
+        except Exception:  # noqa: BLE001  (a guess is never worth a failed answer)
+            pass
+    # 4. otherwise quick
+    return "quick", "default"
+
+
+def make_level(question: str, kind: str, scope: str = "library", history=None, mode: str = "", tier: str = "rich",
+               usage_level: str = "balanced", **kw) -> str:
+    """quick, reading or research for a make (see make_choice)."""
+    return make_choice(question, kind, scope, history, mode, tier, usage_level, **kw)[0]
+
+
+def level_line(level: str, rule: str, kind: str) -> str:
+    """The line above an answer that read more ("" for quick)."""
+    if level not in LEVEL_LINE:
+        return ""
+    what = WHAT.get(make_kind(kind), "it")
+    return LEVEL_LINE[level].format(why=WHY.get(rule, rule).format(what=what[:1].upper() + what[1:]))

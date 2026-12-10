@@ -1,7 +1,7 @@
 """The composer's Make picker (static/makepicker.js) in Chromium and WebKit: the menu by mouse and keyboard, the
 "Making: Chart" chip and its x, /chart and friends at the start of the question, back to Answer after sending
 unless kept, `make` in the request, "asked for a chart" on the sent question, the "Show as chart" chip when the
-answer is prose, the palette commands, and Research mode answering a picked format in Quick mode. The AI is the
+answer is prose, the palette commands, and Research mode sending a picked format with its mode. The AI is the
 test server's stand-in (RB_FAKE_CLAUDE)."""
 from __future__ import annotations
 
@@ -192,7 +192,7 @@ def test_palette_commands(ctx, server):
     page.evaluate("window.__rbMake.set('')")
 
 
-def test_research_mode_answers_a_picked_format_in_quick_mode(ctx, server):
+def test_research_mode_researches_then_makes_a_picked_format(ctx, server):
     page = _open(ctx, server)
     _ensure_note(page, server)
     res = page.locator(".cmp-bar .rs-seg button", has_text=re.compile(r"^Research"))
@@ -203,7 +203,8 @@ def test_research_mode_answers_a_picked_format_in_quick_mode(ctx, server):
     page.evaluate("window.__rbMake.set('chart')")
     sent = _send(page, "Compare the oscillation frequencies")
     assert sent["url"].startswith("/api/chat") and sent["body"]["make"] == "chart"
-    expect(page.locator(".toast", has_text="Quick mode")).to_have_count(1)
+    assert sent["body"]["mode"] == "research"  # it researches first, then makes it (tests/e2e/test_make_level_e2e.py)
+    expect(page.locator(".toast", has_text="Quick mode")).to_have_count(0)
     page.locator("#btn-chat-mode").click()
     page.locator(".cmp-bar .rs-seg button", has_text="Quick").click()
 

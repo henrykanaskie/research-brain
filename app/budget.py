@@ -38,6 +38,7 @@ TABLE: dict[str, tuple[int, int, int]] = {
     "paper_passages":       (8,      12,      18),       # ...else this many of its best passages
     "related_papers":       (2,      3,       4),        # "also use similar papers"
     "chat_passages":        (8,      12,      12),       # library chat
+    "make_passages":        (16,     24,      32),       # ...when it makes something at the reading level (app/makelevel.py)
     "history_messages":     (12,     20,      40),       # earlier messages a chat resends
     "history_chars":        (20_000, 60_000,  160_000),  # all of them together (the latest exchange always in full)
     "critique_full_chars":  (24_000, 48_000,  180_000),  # critique: the whole paper up to this size...
@@ -70,8 +71,25 @@ def level() -> str:
     return lv if lv in LEVELS else DEFAULT_LEVEL
 
 
+_instead = contextvars.ContextVar("rb_budget_instead", default=None)
+
+
 def get(name: str) -> int:
+    swap = _instead.get()
+    if swap and name in swap:
+        name = swap[name]
     return TABLE[name][LEVELS.index(level())]
+
+
+@contextlib.contextmanager
+def make_material(make_level: str):
+    """Within this block, a make at the reading or research level (app/intent.py make_level) gets make_passages
+    where the chat would get chat_passages. Nothing changes at the quick level."""
+    tok = _instead.set({"chat_passages": "make_passages"} if make_level in ("reading", "research") else None)
+    try:
+        yield
+    finally:
+        _instead.reset(tok)
 
 
 # Answer depth (Library settings, AI usage): how hard the AI thinks about a chat answer. Standard is Claude Code's

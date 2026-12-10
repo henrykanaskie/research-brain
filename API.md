@@ -452,6 +452,17 @@ sent Claude's stream-json interrupt instead and is kept for the next question), 
 what came back before the stop. The page's Stop button (and Esc in the chat box) aborts its request and sends
 the cancel; the answer so far stays in the chat, saved with `"stopped": true`.
 
+### How much a make reads first (app/intent.py make_level, app/makelevel.py)
+A request that makes something (`make`, a /slash, or asked for in words) on `POST /api/chat/stream` or
+`/api/general/stream` gets a level from its words, the scope and the optional `mode` (the mode bar: `quick`,
+`research`, `novelty`, `deep`; quick means choose): `quick` (as before), `reading` (`make_passages` instead of
+`chat_passages`, and the two papers or notes the passages come from most sent whole, one stateless call) or
+`research` (library or region scope only: the Research run gathers first, its `event: step` events are streamed
+as on `/api/research/stream`, its notes go into the make call as RESEARCH NOTES, and no second look follows).
+Above quick the stream starts with `event: level` / `data: {"level", "line"}` and `done` carries
+`make_level: {"level", "line", "whole": [ids sent whole]}`. Novelty and Deep research never run for a make, and
+every call keeps its model and effort.
+
 ### Follow-up rounds ([[read: ...]], [[show: ...]])
 When an answer asks to read library text or see a page (`done` carries `read` or `show`), the page sends the
 same question again with `reads` or `views` and the history before that question: a round of the same answer.

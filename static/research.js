@@ -312,5 +312,6 @@
   }
   register();
 
-  window.__rbResearch = { wants, send, renderMsg, setMode, get mode() { return R.mode; }, get NOTICE() { return NOTICE(); } };
+  // trail: the steps of a research run, also drawn above a make that researched first (static/makelevel.js)
+  window.__rbResearch = { wants, send, renderMsg, setMode, trail, get mode() { return R.mode; }, get NOTICE() { return NOTICE(); } };
 })();

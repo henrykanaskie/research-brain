@@ -220,6 +220,7 @@
       else if (ev === 'meta') window.dispatchEvent(new CustomEvent('rb:stream-meta', { detail: d }));  // app/chat_session.py
       else if (ev === 'conversation') window.dispatchEvent(new CustomEvent('rb:conversation', { detail: d }));  // app/compaction.py
       else if (ev === 'status') window.dispatchEvent(new CustomEvent('rb:stream-status', { detail: d }));  // a local model loading or reading
+      else if (ev === 'level' || ev === 'step') window.dispatchEvent(new CustomEvent(`rb:stream-${ev}`, { detail: d }));  // how much a make read (static/makelevel.js)
       else if (ev === 'done') done = d;
       else if (ev === 'error') { const e = new Error(d.detail || `${AI()} failed`); e.claude = true; throw e; }
     };
@@ -8111,7 +8112,7 @@
         const reading = (m.notes || []).length ? m.notes[m.notes.length - 1].replace(/^Read /, 'reading ').replace(/^Looked at /, 'looking at ')
           .replace(/^Searched your library for /, 'searching your library for ').replace(/^Looked up published papers on /, 'looking up published papers on ')
           .replace(/^Searched the web for /, 'searching the web for ') : '';
-        kids.push(h('div', { class: 'msg assistant' }, h('div', { class: 'machine' }, working(m.waiting ? m.waiting : reading ? `${AI()} is ${reading}` : S.chatGeneral ? (m.web ? `${AI()} is searching the web` : `${AI()} is thinking`) : m.thinking ? `${AI()} is thinking` : (S.chatPaper ? `${AI()} is reading the paper` : S.chatTopics ? `${AI()} is reading the papers in your regions` : `${AI()} is reading your library`) + (m.web ? ' and searching the web' : ''), m.start, { think: true }))));
+        kids.push(h('div', { class: 'msg assistant' }, h('div', { class: 'machine' }, window.__rbMakeLevel ? window.__rbMakeLevel.head(m) : null, working(m.waiting ? m.waiting : reading ? `${AI()} is ${reading}` : S.chatGeneral ? (m.web ? `${AI()} is searching the web` : `${AI()} is thinking`) : m.thinking ? `${AI()} is thinking` : (S.chatPaper ? `${AI()} is reading the paper` : S.chatTopics ? `${AI()} is reading the papers in your regions` : `${AI()} is reading your library`) + (m.web ? ' and searching the web' : ''), m.start, { think: true }))));
       } else if (m.error) {
         kids.push(h('div', { class: 'msg error' }, h('div', { class: 'msg-role', text: `${AI()} couldn't answer` }), h('div', { class: 'msg-body', text: m.content }),
           h('div', { class: 'actions' }, h('button', { class: 'btn btn-sm needs-claude', type: 'button', text: 'Retry', onclick: () => retryChat(i) }))));
@@ -8214,9 +8215,10 @@
   /** What the answer read or looked at to be written ("Read page 2 of Khakoo et al."): small notes, like a tool
    *  use, with the answer (never a message of yours). */
   function askNotes(m) {
+    const lv = window.__rbMakeLevel ? window.__rbMakeLevel.head(m) : null;  // how much a make read first (static/makelevel.js)
     const ns = m.notes || [];
-    if (!ns.length) return null;
-    return h('div', { class: 'msg-notes' }, ns.map((n) => h('span', { class: 'msg-note', text: n })));
+    if (!ns.length) return lv;
+    return [lv, h('div', { class: 'msg-notes' }, ns.map((n) => h('span', { class: 'msg-note', text: n })))];
   }
   /** The AI thought the question needs a full literature review ([[deep research: ...]]): a button that starts
    *  Deep research on it (static/novelty.js; you see its searches and choose how deep before anything runs). */
@@ -8407,7 +8409,8 @@
     if (!round) {
       const otherMode = (window.__rbNovelty && window.__rbNovelty.wants(opts)) || (!S.chatGeneral && !S.chatPaper && !S.chatTopics && window.__rbResearch && window.__rbResearch.wants(opts));
       if (images.length && !opts.voice && otherMode) toast('Images go with Quick answers, so this one is answered in Quick mode.', 'info');
-      else if (make && !opts.voice && otherMode) toast(`${window.__rbMake ? window.__rbMake.name(make) : 'That'} is made in a Quick answer (Research and Novelty write reports), so this one is answered in Quick mode.`, 'info');
+      // a make chooses how much to read itself (app/intent.py make_level); Novelty and Deep research don't run for it
+      else if (make && !opts.voice && window.__rbNovelty && window.__rbNovelty.wants(opts)) toast(`${window.__rbMake ? window.__rbMake.name(make) : 'That'} is built from your library, with no ${window.__rbResearch && window.__rbResearch.mode === 'deep' ? 'deep research run' : 'novelty check'}.`, 'info');
       // Novelty mode: what you typed is an idea to check against the literature (static/novelty.js), in any scope
       if (!images.length && !make && !opts.voice && window.__rbNovelty && window.__rbNovelty.wants(opts)) return window.__rbNovelty.send(question, opts);
       // Research mode searches the whole library; a chat about one paper always answers from that paper
@@ -8452,6 +8455,7 @@
           topics: S.chatAttach.filter((a) => a.kind === 'topic').map((a) => a.key) } : { question, history, ...scope, ...(pending.web ? { web: true } : {}) };
         if (opts.voice) body.voice = true;  // asked out loud (static/voice.js): answered as spoken conversation
         if (make) body.make = make;  // picked in the composer: the server tells the AI that format (app/intent.py)
+        if (make && window.__rbResearch) body.mode = opts.mode || window.__rbResearch.mode;  // the mode bar: how much it reads first
         if (opts.longOk) body.long_ok = true;  // past what the AI holds, you chose to send anyway (static/compact.js)
         if (images.length) body.images = images.map((im) => ({ media_type: im.media_type, data: im.data }));
         if (ownFig) body.own_figure = true;
