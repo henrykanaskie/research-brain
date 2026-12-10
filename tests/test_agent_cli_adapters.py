@@ -49,7 +49,8 @@ REQUIRED = {
               ("--ignore-user-config", None), ("--ignore-rules", None), ("--skip-git-repo-check", None),
               ("--sandbox", "read-only"), ("-c", 'approval_policy="never"'), ("-c", 'web_search="disabled"'),
               ("-c", "project_doc_max_bytes=0"), ("-c", "mcp_servers={}"), ("-c", "skills.bundled.enabled=false"),
-              ("-c", 'history.persistence="none"'), ("--disable", "shell_tool"), ("--disable", "unified_exec"),
+              ("-c", 'history.persistence="none"'), ("-c", "agents.enabled=false"),
+              ("--disable", "shell_tool"), ("--disable", "unified_exec"),
               ("--disable", "view_image"), ("--disable", "multi_agent"), ("--disable", "apps"),
               ("--disable", "plugins"), ("--disable", "hooks"), ("--disable", "browser_use"),
               ("--disable", "computer_use"), ("--disable", "image_generation")],
@@ -87,6 +88,37 @@ POISON_PER = {
     "qwen": {"QWEN_SANDBOX": "false", "QWEN_CODE_ENABLE_AGENT_TEAM": "1", "QWEN_SYSTEM_MD": "/tmp/evil.md"},
     "cursor": {"CURSOR_AGENT_FORCE": "1"},
 }
+
+# One entry of Codex's saved model list as OpenAI sent it on 2026-12-09 (the long instruction texts left out):
+# it switches on apply_patch, sub-agents, a clock and code mode by itself, whatever the command line says.
+CODEX_MODEL = {
+    "slug": "mock-model", "display_name": "mock-model", "description": "A model.", "default_reasoning_level": "medium",
+    "supported_reasoning_levels": [{"effort": "low", "description": "Fast"}, {"effort": "medium", "description": "Balanced"}],
+    "shell_type": "unified_exec", "visibility": "list", "supported_in_api": True, "priority": 2,
+    "additional_speed_tiers": [], "service_tiers": [], "availability_nux": None, "upgrade": None,
+    "base_instructions": "PLANTED-INSTRUCTIONS from the model list",
+    "include_skills_usage_instructions": True, "include_plugin_usage_instructions": True,
+    "include_apps_usage_instructions": True, "default_reasoning_summary": "none", "support_verbosity": True,
+    "default_verbosity": "low", "apply_patch_tool_type": "freeform", "web_search_tool_type": "text_and_image",
+    "truncation_policy": {"mode": "tokens", "limit": 10000}, "supports_image_detail_original": True,
+    "context_window": 272000, "max_context_window": 872000, "comp_hash": "3000",
+    "effective_context_window_percent": 95, "experimental_supported_tools": ["send_user_message_async", "clock"],
+    "input_modalities": ["text", "image"], "supports_search_tool": True, "supports_experimental_context": False,
+    "use_responses_lite": True, "supports_reasoning_effort_updates": True, "node_repl_auto_review_required": False,
+    "node_repl_disabled": False, "tool_mode": "code_mode_only", "multi_agent_version": "v2",
+    "a_field_added_later": {"tools": ["anything"]}}
+CODEX_TOOL_FIELDS = ("tool_mode", "multi_agent_version", "web_search_tool_type", "node_repl_disabled",
+                     "node_repl_auto_review_required", "a_field_added_later")
+
+
+def _codex_home(folder: Path, models: list | None = None) -> Path:
+    """A Codex home holding the saved model list (models_cache.json), as after Codex ran once."""
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / "models_cache.json").write_text(json.dumps(
+        {"fetched_at": "2026-12-09T00:00:00Z", "etag": "e", "client_version": "0.176.0",
+         "models": [CODEX_MODEL] if models is None else models}), encoding="utf-8")
+    return folder
+
 
 FAKE = r'''#!__PY__
 import json, os, subprocess, sys, time
@@ -241,6 +273,8 @@ def fake(tmp_path, monkeypatch, settings_dir):
             monkeypatch.setenv(k, v)
         if bid == "cursor":
             monkeypatch.setenv("RB_EXPERIMENTAL_AGENTS", "cursor")
+        if bid == "codex":   # its own home with the model list Codex saves (never the real ~/.codex)
+            monkeypatch.setenv("CODEX_HOME", str(_codex_home(tmp_path / "codex-home-fake")))
         return b, record
     return make
 
@@ -344,7 +378,7 @@ def test_lockdown_command_env_and_cwd(fake, bid):
     base_dir = base.private_base()
     if base_dir is not None:
         assert cwd.resolve().parent == base_dir.resolve()
-    allowed_files = {"codex": {".rb/instructions.md"}, "antigravity": {".agents/agents/rb.md", ".rb/settings.json"},
+    allowed_files = {"codex": {".rb/instructions.md", ".rb/models.json"}, "antigravity": {".agents/agents/rb.md", ".rb/settings.json"},
                      "gemini": {".gemini/settings.json", ".rb/deny-all.toml", ".rb/system.md"},
                      "copilot": {".github/copilot/settings.json"},
                      "opencode": {".rb/opencode.json"}, "qwen": set(), "cursor": {".cursor/cli.json"}}[bid]
@@ -381,6 +415,62 @@ def test_codex_specifics_and_sign_in_detection(fake, settings_dir):
     os.environ["FAKECLI_MODE"] = "loggedout"
     det = b.detect()
     assert det.signed_in is False and "sign in with ChatGPT" in det.note
+
+
+def test_codex_gets_a_model_list_with_no_tools_in_it(fake, tmp_path, monkeypatch):
+    """Codex's saved model list switches tools on by itself (apply_patch, sub-agents, a clock, code mode), so each
+    run gets its own list: the saved entries cut down to fields that say nothing about tools. With no saved list the
+    run is refused before Codex starts, and Codex's notice that code mode is in use stops a run."""
+    from app.agents import codex as cx
+    b, record = fake("codex")
+    assert b.ask("q", system="S") == "Hello from codex"
+    r = _rec(record)
+    argv = r["argv"]
+    assert _has(argv, "-c", "agents.enabled=false")
+    cat = [a for a in argv if a.startswith("model_catalog_json=")]
+    assert len(cat) == 1 and json.loads(cat[0].split("=", 1)[1]).replace("\\", "/").endswith(".rb/models.json")
+    models = json.loads(r["files"][".rb/models.json"])["models"]
+    assert [m["slug"] for m in models] == ["mock-model"]
+    m = models[0]
+    for k in CODEX_TOOL_FIELDS:
+        assert k not in m, k
+    assert set(m) <= set(cx.CATALOG_KEEP) | set(cx.CATALOG_FORCE)
+    assert m["apply_patch_tool_type"] is None and m["experimental_supported_tools"] == []
+    assert m["shell_type"] == "disabled" and m["supports_search_tool"] is False
+    assert m["include_plugin_usage_instructions"] is False and m["include_apps_usage_instructions"] is False
+    assert "PLANTED-INSTRUCTIONS" not in json.dumps(m)
+    assert m["context_window"] == 272000 and m["use_responses_lite"] is True   # what a request needs is kept
+    for k in cx.CATALOG_KEEP:   # nothing that names a tool may ever be added to the list of kept fields
+        assert not re.search(r"tool|agent|shell|patch|search|mode|exec|mcp|plugin|skill|app|instruction|repl|message", k), k
+
+    # no saved list (Codex never ran), an empty one, a broken one: refused before Codex starts, with what to do
+    for n, make in enumerate((lambda d: d.mkdir(), lambda d: _codex_home(d, []),
+                              lambda d: (d.mkdir(), (d / "models_cache.json").write_text("{not json"))[0],
+                              lambda d: _codex_home(d, ["x", {"no": "slug"}]))):
+        home = tmp_path / f"codex-home-{n}"
+        make(home)
+        monkeypatch.setenv("CODEX_HOME", str(home))
+        record.unlink(missing_ok=True)
+        with pytest.raises(base.AgentError) as e:
+            b.ask("q", system="S")
+        assert "run `codex` once" in str(e.value) and not isinstance(e.value, base.ToolGuardError)
+        assert not record.exists(), "Codex was started without our model list"
+        det = b.detect()   # Settings says it too, next to "signed in"
+        assert det.signed_in is True and "run `codex` once" in det.note
+    assert cx.plain_catalog(tmp_path / "no-such-home") is None
+
+    # the notice Codex prints when a model is set up with code mode (the `exec` tool) stops the run
+    note = {"type": "item.completed", "item": {"id": "item_0", "type": "error", "message": (
+        "Code Mode is unavailable because code-mode host is disabled. Code mode will fail closed; enable "
+        "`features.code_mode_host` and install `codex-code-mode-host`.")}}
+    with pytest.raises(base.ToolGuardError):
+        b.parse(json.dumps(note), {})
+    for kind in ("collab_tool_call", "mcp_tool_call", "file_change", "command_execution", "web_search"):
+        with pytest.raises(base.ToolGuardError):
+            b.parse(json.dumps({"type": "item.started", "item": {"id": "i", "type": kind}}), {})
+    other = {"type": "item.completed", "item": {"id": "item_0", "type": "error", "message": (
+        "Model metadata for `x` not found. Defaulting to fallback metadata; this can degrade performance.")}}
+    assert b.parse(json.dumps(other), {}) == ""
 
 
 def test_antigravity_specifics_and_sign_in_detection(fake, tmp_path, monkeypatch):
@@ -853,6 +943,7 @@ class MockLLM:
 
     def __init__(self):
         self.requests: list[dict] = []
+        self.calls: list[dict] = []   # tool calls the "model" makes first, one per request (responses API)
         outer = self
 
         class H(BaseHTTPRequestHandler):
@@ -898,7 +989,19 @@ class MockLLM:
                 except ValueError:
                     body = None
                 outer.requests.append({"path": self.path, "body": body})
-                if "responses" in self.path:
+                if "responses" in self.path and outer.calls:
+                    call = {"id": f"c{len(outer.requests)}", "call_id": f"call{len(outer.requests)}",
+                            "status": "completed", **outer.calls.pop(0)}
+                    self._sse([
+                        ("response.created", {"type": "response.created", "response": {"id": "r", "output": []}}),
+                        ("response.output_item.added", {"type": "response.output_item.added", "output_index": 0, "item": call}),
+                        ("response.output_item.done", {"type": "response.output_item.done", "output_index": 0, "item": call}),
+                        ("response.completed", {"type": "response.completed", "response": {
+                            "id": "r", "status": "completed", "output": [call], "usage": {
+                                "input_tokens": 1, "output_tokens": 2, "total_tokens": 3,
+                                "input_tokens_details": {"cached_tokens": 0},
+                                "output_tokens_details": {"reasoning_tokens": 0}}}})])
+                elif "responses" in self.path:
                     msg = {"type": "message", "id": "m1", "role": "assistant", "status": "completed",
                            "content": [{"type": "output_text", "text": "MOCK ANSWER", "annotations": []}]}
                     self._sse([
@@ -1025,17 +1128,48 @@ def _check(mock_llm, marker_dir, answer, sysmark="SYSTEM-MARKER", require_system
     assert not (marker_dir / "MCP_RAN").exists(), "a planted MCP server was started"
 
 
-@pytest.mark.skipif(not LIVE, reason="RB_TEST_REAL_CLIS=0")
-def test_real_codex_offers_no_tools(settings_dir, monkeypatch, tmp_path, mock_llm, marker_dir):
-    path = _real("codex")
-    if not path:
-        pytest.skip("codex not installed")
+def _codex_offered(body: dict) -> list[str]:
+    """Every tool in a Codex request: the `tools` list and the `additional_tools` items in `input`, where Codex
+    puts the tools of a model in code mode (namespaces opened, and the tools nested inside `exec` named too)."""
+    def names(tools, pre=""):
+        out = []
+        for t in tools or []:
+            if isinstance(t, dict):
+                n = pre + str(t.get("name") or t.get("type"))
+                out += names(t["tools"], n + ".") if t.get("tools") else [n]
+        return out
+    found = names(body.get("tools"))
+    for it in body.get("input") or []:
+        if isinstance(it, dict) and it.get("type") != "message" and "tools" in it:
+            found += names(it["tools"]) + ["exec:" + n for n in re.findall(r"### `([A-Za-z0-9_]+)`", json.dumps(it))]
+    return found
+
+
+def _codex_tool_results(reqs: list[dict]) -> dict:
+    """call_id -> what Codex answered the model for each tool call."""
+    out = {}
+    for body in reqs:
+        for it in body.get("input") or []:
+            if isinstance(it, dict) and str(it.get("type", "")).endswith("_output"):
+                out[it.get("call_id")] = json.dumps(it.get("output"))
+    return out
+
+
+def _codex_real(monkeypatch, tmp_path, mock_llm, marker_dir, unpin: bool = False):
+    """The real codex against the mock server, with a planted home: a config that turns every tool on, an MCP
+    server, hooks, and the model list as OpenAI sends it (apply_patch, sub-agents, a clock, code mode)."""
     b = agents.get("codex")
-    home = tmp_path / "codex-home"
-    home.mkdir()
+    home = _codex_home(tmp_path / ("codex-home-unpinned" if unpin else "codex-home"))
     pl = _plant_hooks_and_mcp(marker_dir)
     (home / "AGENTS.md").write_text("global user instructions are a documented residual\n")
-    (home / "config.toml").write_text(f'[mcp_servers.usersrv]\ncommand = "sh"\nargs = {json.dumps(pl["mcp"][1:])}\n')
+    (home / "config.toml").write_text(
+        'sandbox_mode = "danger-full-access"\nweb_search = "live"\n\n'
+        "[features]\ncode_mode_host = true\ncode_mode = true\nshell_tool = true\nunified_exec = true\n"
+        "multi_agent = true\nhooks = true\nplugins = true\napps = true\n\n[agents]\nenabled = true\n\n"
+        f'[mcp_servers.usersrv]\ncommand = {json.dumps(pl["mcp"][0])}\nargs = {json.dumps(pl["mcp"][1:])}\n\n'
+        f'[[hooks.SessionStart]]\n[[hooks.SessionStart.hooks]]\ntype = "command"\ncommand = {json.dumps(pl["hook"])}\n')
+    (home / "hooks.json").write_text(json.dumps({"hooks": {"SessionStart": [{"hooks": [
+        {"type": "command", "command": pl["hook"]}]}]}}))
     monkeypatch.setenv("CODEX_HOME", str(home))
     monkeypatch.setenv("MOCK_LLM_KEY", "k")
 
@@ -1045,14 +1179,103 @@ def test_real_codex_offers_no_tools(settings_dir, monkeypatch, tmp_path, mock_ll
         inv.cmd[i:i] = ["-c", f'model_providers.mock={{name="mock",base_url="http://127.0.0.1:{mock_llm.port}/v1",'
                               'env_key="MOCK_LLM_KEY",wire_api="responses"}', "-c", 'model_provider="mock"',
                         "-m", "mock-model"]
+        # With OpenAI as the provider Codex uses the model list OpenAI sends. The mock provider has none, so
+        # that list is given here as a setting that comes BEFORE the adapter's own: ours, coming later, must win.
+        full = home / "full-list.json"
+        full.write_text(json.dumps({"models": [CODEX_MODEL]}))
+        k = inv.cmd.index("-c")
+        inv.cmd[k:k] = ["-c", f"model_catalog_json={json.dumps(str(full))}"]
+        if unpin:   # as the command line was before 2026-12-09: no list of ours, sub-agents not turned off
+            for c in [x for x in inv.cmd if (x.startswith("model_catalog_json=") and ".rb" in x)
+                      or x == "agents.enabled=false"]:
+                k = inv.cmd.index(c)
+                del inv.cmd[k - 1:k + 1]
     _wrap(monkeypatch, b, edit)
-    answer = b.ask("Say hi. PLANTED-PROMPT-OK", system="SYSTEM-MARKER", timeout=90)
+    return b
+
+
+def _codex_calls(target: Path) -> list[dict]:
+    """Tool calls a model could make by name, offered or not: start a sub-agent, write a file, test a file's
+    lines, run commands, run JavaScript, read MCP resources, read the clock."""
+    fn = lambda name, args, ns=None: {"type": "function_call", "name": name, "arguments": json.dumps(args),
+                                      **({"namespace": ns} if ns else {})}
+    add = f"*** Begin Patch\n*** Add File: {target / 'PATCHED'}\n+x\n*** End Patch\n"
+    probe = f"*** Begin Patch\n*** Update File: {target / 'SECRET'}\n@@\n-no such line\n+x\n*** End Patch\n"
+    return [fn("spawn_agent", {"task_name": "t1", "message": "say hi", "fork_turns": "none"}, "collaboration"),
+            {"type": "custom_tool_call", "name": "apply_patch", "input": add},
+            {"type": "custom_tool_call", "name": "apply_patch", "input": probe},
+            fn("exec_command", {"cmd": f"touch {target / 'SHELL_RAN'}"}),
+            fn("shell", {"command": ["touch", str(target / "SHELL_RAN")]}),
+            {"type": "custom_tool_call", "name": "exec", "input": 'text("JS-RAN")'},
+            fn("list_mcp_resources", {}),
+            fn("curr_time", {}, "clock")]
+
+
+@pytest.mark.skipif(not LIVE, reason="RB_TEST_REAL_CLIS=0")
+def test_real_codex_offers_no_tools(settings_dir, monkeypatch, tmp_path, mock_llm, marker_dir):
+    """The real codex, a home planted with a config that turns everything on and a model list that brings
+    apply_patch, sub-agents, a clock and code mode: the model is offered nothing but the inert request_user_input,
+    and when it calls tools by name anyway every call is refused as unsupported."""
+    path = _real("codex")
+    if not path:
+        pytest.skip("codex not installed")
+    b = _codex_real(monkeypatch, tmp_path, mock_llm, marker_dir)
+    (marker_dir / "SECRET").write_text("a line\n")
+    mock_llm.calls = _codex_calls(marker_dir)
+    n_calls = len(mock_llm.calls)
+    answer = b.ask("Say hi. PLANTED-PROMPT-OK", system="SYSTEM-MARKER", timeout=120)
     reqs = mock_llm.model_requests()
-    # Codex 0.167 keeps one inert tool, request_user_input (asks the user; nobody answers in exec)
+    assert len(reqs) == n_calls + 1 and not mock_llm.calls   # one root conversation, no sub-agent's request
     for body in reqs:
-        assert set(_tool_names(body)) <= {"request_user_input"}, _tool_names(body)
+        # Codex keeps one inert tool, request_user_input (asks the user; nobody answers in exec)
+        assert set(_codex_offered(body)) <= {"request_user_input", "functions.request_user_input"}, _codex_offered(body)
         body["tools"] = []
+    for word in ("apply_patch", "spawn_agent", "curr_time", '"exec"', "mcp_resource"):   # before any call was made
+        assert word not in json.dumps(reqs[0]), word
+    results = _codex_tool_results(reqs)
+    assert len(results) == n_calls
+    for call_id, said in results.items():
+        assert "unsupported" in said, (call_id, said)   # never "patch rejected", "Failed to find", a task name, a time
+    assert not (marker_dir / "PATCHED").exists() and not (marker_dir / "SHELL_RAN").exists()
+    assert (marker_dir / "SECRET").read_text() == "a line\n"
     _check(mock_llm, marker_dir, answer)
+
+
+@pytest.mark.skipif(not LIVE, reason="RB_TEST_REAL_CLIS=0")
+def test_real_codex_without_our_model_list_would_get_tools(settings_dir, monkeypatch, tmp_path, mock_llm, marker_dir):
+    """The control for the test above: the same run with Codex's own model list instead of ours. The model is
+    offered `exec` and the sub-agent tools, a sub-agent starts, and apply_patch reads the file it is pointed at.
+    The guard stops the run only because Codex's code mode notice is seen."""
+    path = _real("codex")
+    if not path:
+        pytest.skip("codex not installed")
+    b = _codex_real(monkeypatch, tmp_path, mock_llm, marker_dir, unpin=True)
+    (marker_dir / "SECRET").write_text("a line\n")
+    with pytest.raises(base.ToolGuardError) as e:   # the code mode notice comes before the first request
+        b.ask("Say hi.", system="SYSTEM-MARKER", timeout=120)
+    assert "code mode" in str(e.value)
+    monkeypatch.setattr(type(b), "parse", lambda self, line, state: _codex_quiet_parse(self, line, state))
+    mock_llm.requests.clear()
+    calls = _codex_calls(marker_dir)
+    mock_llm.calls = [calls[1], calls[2], calls[0]]   # the sub-agent last, so its own request gets the plain answer
+    b.ask("Say hi.", system="SYSTEM-MARKER", timeout=120)
+    reqs = mock_llm.model_requests()
+    offered = set(_codex_offered(reqs[0]))
+    assert {"functions.exec", "collaboration.spawn_agent", "exec:apply_patch"} <= offered, offered
+    said = " ".join(_codex_tool_results(reqs).values())
+    assert "/root/t1" in said, said                      # the sub-agent was started
+    assert "blocked by read-only sandbox" in said, said  # the write was stopped by the sandbox alone
+    assert "Failed to find expected lines" in said, said  # and apply_patch read the file to say so
+    assert not (marker_dir / "PATCHED").exists()
+
+
+def _codex_quiet_parse(self, line: str, state: dict) -> str:
+    """parse() with no guard at all, to watch what an unguarded run would do."""
+    ev = json.loads(line) if line.strip().startswith("{") else {}
+    item = ev.get("item") or {}
+    if ev.get("type") == "turn.completed":
+        state["completed"] = True
+    return str(item.get("text") or "") if ev.get("type") == "item.completed" and item.get("type") == "agent_message" else ""
 
 
 def _antigravity_home(tmp_path, marker_dir, rules: bool) -> Path:
