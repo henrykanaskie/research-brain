@@ -150,12 +150,30 @@ def pytest_configure(config):
             config.option.loadscopereorder = False
 
 
+def _say_order(config, ids: list[str]) -> None:
+    """One line at the start of a full run: the job and platform the order was made for, and its first files."""
+    out = config.pluginmanager.get_plugin("terminalreporter")
+    if out is not None and not getattr(config, "_rb_order_said", False):
+        config._rb_order_said = True
+        out.write_line(f"Order of this run (tests/suite_order.py; job {suite_order.job_here() or '-'}, platform "
+                       f"{suite_order.platform_here()}): first " + ", ".join(suite_order.first_files(ids, range(len(ids)), 5)))
+
+
+@pytest.hookimpl(optionalhook=True)
+def pytest_xdist_node_collection_finished(node, ids):
+    """Under xdist the workers order the tests (below) and the controller starts them in that order: said once."""
+    if getattr(_CONFIG, "_rb_rotate", False) and ids:
+        _say_order(_CONFIG, list(ids))
+
+
 @pytest.hookimpl(trylast=True)  # after -m, -k and --deselect, so the tenth is of the tests that run
 def pytest_collection_modifyitems(config, items):
     if getattr(config, "_rb_rotate", False) and items:
-        order = suite_order.run_order([it.nodeid for it in items], config._rb_largest_first,
-                                      suite_order.load_history())
+        ids = [it.nodeid for it in items]
+        order = suite_order.run_order(ids, config._rb_largest_first, suite_order.load_history())
         items[:] = [items[i] for i in order]
+        if not hasattr(config, "workerinput"):  # a worker's output is not shown: xdist's controller says it below
+            _say_order(config, [ids[i] for i in order])
     if not HAVE_PLUGIN or TIMEOUT <= 0 or config.getoption("timeout", None):
         return  # an explicit --timeout on the command line wins
     for item in items:
