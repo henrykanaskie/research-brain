@@ -811,8 +811,9 @@
         el('span', { text: 'Use a lighter model for small jobs: explaining a link, checking a review answer, suggesting idea cards (Claude: Haiku, Gemini: Flash).' })));
       // app/budget.py DEPTHS: how hard the AI thinks about a chat answer (Claude Code's --effort)
       box.append(el('div', { class: 'ls-h', text: 'Answer depth', style: 'margin-top:12px' }));
-      for (const [id, name, desc] of [['standard', 'Standard', 'thinks as hard as Claude Code usually does'],
-        ['thorough', 'Thorough', 'thinks longer about each chat answer: slower, and uses more of your plan']]) {
+      for (const [id, name, desc] of [['standard', 'Standard', 'answers at once, and thinks first only when the question needs it'],
+        ['careful', 'Careful', 'thinks every chat answer through before writing: the first words take several times longer'],
+        ['thorough', 'Thorough', 'thinks longest about each chat answer: slowest, and uses more of your plan']]) {
         const r = el('input', { type: 'radio', name: 'ls-answer-depth', value: id, id: `ls-answer-depth-${id}` });
         r.checked = (cur.answer_depth || 'standard') === id;
         r.addEventListener('change', () => { if (r.checked) save({ answer_depth: id }, `Answer depth: ${name}.`); });

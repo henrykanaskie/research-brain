@@ -366,6 +366,8 @@ class LiveSession(_Base):
                     if piece:
                         got = True
                         yield piece
+                    elif heartbeat and state.pop("phase", None) == "thinking":
+                        yield claude_cli.Phase("thinking")  # it began to think: the chat says so
                     if isinstance(ev, dict) and ev.get("type") == "result":
                         if state.get("error"):
                             if not got:

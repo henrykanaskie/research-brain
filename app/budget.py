@@ -92,9 +92,17 @@ def make_material(make_level: str):
         _instead.reset(tok)
 
 
-# Answer depth (Library settings, AI usage): how hard the AI thinks about a chat answer. Standard is Claude Code's
-# usual effort ("high"); Thorough thinks longer ("xhigh"). Research's faster model stays the user's explicit choice.
-DEPTHS = {"standard": "high", "thorough": "xhigh"}
+# Answer depth (Library settings, AI usage): how hard the AI thinks about a chat answer before it writes. Standard
+# answers at once and thinks first only when the question needs it ("low"); Careful thinks every answer through, as
+# every chat answer did until December 2026 ("high", Claude Code's usual effort); Thorough thinks longer ("xhigh").
+# Measured on three ordinary questions in one conversation (Claude Code, Opus, a library of three papers), seconds
+# from Enter to the first word of the answer at high / medium / low: a fact from a paper 5.4 / 3.5 / 1.1, "why does
+# the model get the frequency right but not the amplitude" 23.9 / 10.5 / 8.4, a table with equations 7.8 / 9.0 / 1.8
+# (to the end: 9.6 / 7.4 / 4.8, 41.8 / 29.5 / 22.1, 24.3 / 23.4 / 14.3). At "low" the model still thought for 7 s
+# about the hard one, and its answers gave the same facts with the same citations; "high" added one more check of
+# its own to the hard one. "medium" was no quicker than "high" on the easy ones, so it is not a level here.
+# Research's faster model stays the user's explicit choice.
+DEPTHS = {"standard": "low", "careful": "high", "thorough": "xhigh"}
 DEFAULT_DEPTH = "standard"
 
 
@@ -114,7 +122,10 @@ def answer_effort() -> str:
 # screen but a timer; at "low" the same request thought for 8 s and was finished in 31 s). Standard depth writes
 # a page at "low"; Thorough, which asks for longer thinking, keeps "high". Only the effort changes: the model is
 # the one the user chose.
-MAKE_EFFORTS = {"page": {"standard": "low", "thorough": "high"}}
+# A slide deck is planned as a whole (what goes on which slide): it keeps the effort it was made at before the
+# chat's Standard became "low".
+MAKE_EFFORTS = {"page": {"standard": "low", "careful": "high", "thorough": "high"},
+                "slides": {"standard": "high", "careful": "high", "thorough": "xhigh"}}
 
 
 def make_effort(kind: str | None) -> str | None:

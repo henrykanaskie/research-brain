@@ -325,7 +325,7 @@ def test_every_level_asks_at_the_same_effort(tmp_path, monkeypatch):
         _ask(c, "A chart of the breathing mode against voltage", make="chart")
         quick = effort()
         ev = _ask(c, "A chart of the voltages in the breathing mode paper", make="chart")
-        assert ev[1][1]["level"] == "reading" and effort() == quick == "high"
+        assert ev[1][1]["level"] == "reading" and effort() == quick == "low"  # the chat's own at Standard (app/budget.py DEPTHS)
         ev = _ask(c, "Make an interactive page about the breathing mode", make="page")
         assert ev[1][1]["level"] == "reading" and effort() == "low"  # a page keeps its own (app/makefast.py)
 

@@ -251,6 +251,17 @@ def _plan_usage(ev: dict) -> None:
             pass
 
 
+class Phase(str):
+    """An empty piece of a stream that says what the model has begun to do ("thinking": it thinks before it
+    writes). It is "" to everything that joins or tests the pieces; a chat reads .phase and says so on screen."""
+    phase = ""
+
+    def __new__(cls, phase: str):
+        self = super().__new__(cls, "")
+        self.phase = phase
+        return self
+
+
 def parse_stream_line(line: str, state: dict) -> str:
     """One line of `claude -p --output-format stream-json --verbose --include-partial-messages` output.
     Returns the new text it contributes ("" for none) and updates `state`:
@@ -278,6 +289,8 @@ def parse_stream_line(line: str, state: dict) -> str:
         state["no_init"] = True  # output before the tool list: the guard fails closed
     if t == "stream_event":
         e = ev.get("event") or {}
+        if e.get("type") == "content_block_start" and (e.get("content_block") or {}).get("type") == "thinking":
+            state["phase"] = "thinking"  # (its thinking is not sent as text: only that it began)
         if e.get("type") == "content_block_delta":
             d = e.get("delta") or {}
             if d.get("type") == "text_delta" and d.get("text"):
@@ -557,6 +570,8 @@ def _run_stream(cmd: list[str], stdin: str, env: dict, state: dict, heartbeat: f
                                      "research_brain couldn't check them. Update Claude Code and try again.")
             if piece:
                 yield piece
+            elif heartbeat and state.pop("phase", None) == "thinking":
+                yield Phase("thinking")
         proc.wait(timeout=10)
         for w in workers[1:]:
             w.join(timeout=5)

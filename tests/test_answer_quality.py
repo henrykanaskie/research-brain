@@ -147,6 +147,14 @@ def fake_cli(tmp_path, monkeypatch):
     return lambda: json.loads(out.read_text(encoding="utf-8"))["argv"]
 
 
+def _locked_down(argv):
+    """The effort is the only thing a depth changes: the command line keeps every lockdown flag."""
+    assert argv[argv.index("--tools") + 1] == "" and "--allowedTools" not in argv
+    assert "--strict-mcp-config" in argv and argv[argv.index("--disallowedTools") + 1] == "mcp__*"
+    assert argv[argv.index("--permission-mode") + 1] == "dontAsk" and argv[argv.index("--setting-sources") + 1] == ""
+    assert "--no-session-persistence" in argv and "--disable-slash-commands" in argv
+
+
 def _effort(argv):
     return argv[argv.index("--effort") + 1] if "--effort" in argv else None
 
@@ -156,7 +164,14 @@ def test_chat_answers_run_at_the_chosen_depth(server, fake_cli, monkeypatch):  #
     from app import agents, budget, claude_cli
     agents.set_active("claude")
     _general(c, "Why is the sky blue?")
-    assert _effort(fake_cli()) == "high"  # Standard: Claude Code's usual effort, said outright
+    # Standard: answers at once, thinking first only when the question needs it (measured: app/budget.py DEPTHS)
+    assert _effort(fake_cli()) == "low"
+    _locked_down(fake_cli())
+    r = c.put("/api/ai-usage", json={"answer_depth": "careful"})  # every answer thought through, as before
+    assert r.status_code == 200 and r.json()["answer_depth"] == "careful"
+    _general(c, "Why is the sky blue?")
+    assert _effort(fake_cli()) == "high"
+    _locked_down(fake_cli())
     r = c.put("/api/ai-usage", json={"answer_depth": "thorough"})
     assert r.status_code == 200 and r.json()["answer_depth"] == "thorough"
     _general(c, "Why is the sky blue?")
@@ -167,7 +182,8 @@ def test_chat_answers_run_at_the_chosen_depth(server, fake_cli, monkeypatch):  #
     assert claude_cli.effort_flags("ultra") == [] and claude_cli.effort_flags("low") == ["--effort", "low"]
     assert agents.answer_kw(agents.get("claude"), "explain") == {}
     c.put("/api/ai-usage", json={"answer_depth": "standard"})
-    assert budget.answer_effort() == "high"
+    assert budget.answer_effort() == "low"
+    assert budget.DEPTHS == {"standard": "low", "careful": "high", "thorough": "xhigh"}
 
 
 def test_a_follow_up_on_an_answer_built_on_one_paper_gets_that_paper(server):  # noqa: F811

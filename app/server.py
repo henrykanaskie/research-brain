@@ -555,7 +555,7 @@ PASSAGE_HEAD_RE = re.compile(r"(?m)^\[\[")  # (a backslash can't sit inside an f
 class AIUsageIn(BaseModel):
     level: str | None = None              # light | balanced | thorough
     light_model_small_jobs: bool | None = None
-    answer_depth: str | None = None       # standard | thorough (app/budget.py DEPTHS: the CLI effort for answers)
+    answer_depth: str | None = None       # standard | careful | thorough (app/budget.py DEPTHS: the CLI effort for answers)
 
 
 def _usage(days: int = 7) -> dict:
@@ -5477,6 +5477,8 @@ def _claude_sse(instruction: str, context: str, finish, purpose: str = "ask", so
             if piece:
                 parts.append(piece)
                 yield live.sse("delta", {"text": piece})
+            elif getattr(piece, "phase", "") == "thinking" and not parts:
+                yield live.sse("status", {"phase": "thinking"})  # the model has the question and thinks
             else:
                 text = _waiting_status() if local and not parts else ""
                 if text and text != said:
@@ -6235,6 +6237,8 @@ def _live_sse(body, instruction: str, context: str, finish):
                 if piece:
                     parts.append(piece)
                     yield live.sse("delta", {"text": piece})
+                elif getattr(piece, "phase", "") == "thinking" and not parts:
+                    yield live.sse("status", {"phase": "thinking"})  # the model has the question and thinks
                 else:
                     text = _waiting_status() if local and not parts else ""
                     if text and text != said:

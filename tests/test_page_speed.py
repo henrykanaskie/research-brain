@@ -118,13 +118,13 @@ def test_a_page_is_asked_for_at_low_effort_with_the_same_lockdown(cli):
     assert "--input-format" not in argv  # one stateless call: a live session keeps the effort it started with
     assert "--model" not in argv  # the model is whatever the user chose (none here): a page does not pick one
 
-    # an ordinary question: as before (the chat's effort, the thread's live session), and no page status
+    # an ordinary question: the chat's effort (Standard: "low"), the thread's live session, and no page status
     r = c.post("/api/chat/stream", json={"question": "What is this paper about?", "history": [], "thread": "library"})
     ev = _sse(r.text)
     assert ev[-1][0] == "done" and not [d for e, d in ev if e == "status"]
     argv = calls()[-1]
     _locked_down(argv)
-    assert argv[argv.index("--effort") + 1] == "high" and "--input-format" in argv
+    assert argv[argv.index("--effort") + 1] == "low" and "--input-format" in argv
 
 
 def test_a_page_keeps_the_model_the_user_chose(cli, monkeypatch):
@@ -143,10 +143,14 @@ def test_only_a_page_at_standard_depth_gets_its_own_effort(tmp_path, monkeypatch
     load_server(monkeypatch, tmp_path, RB_DATA_DIR=tmp_path / "data")
     from app import budget, claude_cli, makefast
     assert budget.make_effort("page") == "low"
-    for kind in ("chart", "diagram", "slides", "python", "", None, "nonsense"):
+    for kind in ("chart", "diagram", "python", "", None, "nonsense"):
         assert budget.make_effort(kind) is None
+    # a slide deck keeps the effort it had before the chat's Standard depth became "low"
+    assert budget.answer_effort() == "low" and budget.make_effort("slides") == "high"
+    monkeypatch.setattr(budget, "answer_depth", lambda: "careful")
+    assert budget.make_effort("page") == "high" and budget.make_effort("slides") == "high" and budget.answer_effort() == "high"
     monkeypatch.setattr(budget, "answer_depth", lambda: "thorough")
-    assert budget.make_effort("page") == "high" and budget.answer_effort() == "xhigh"
+    assert budget.make_effort("page") == "high" and budget.make_effort("slides") == "xhigh" and budget.answer_effort() == "xhigh"
     monkeypatch.setattr(budget, "answer_depth", lambda: "standard")
     for levels in budget.MAKE_EFFORTS.values():  # only levels the CLI knows are ever passed
         assert set(levels.values()) <= set(claude_cli.EFFORTS) and set(levels) == set(budget.DEPTHS)
