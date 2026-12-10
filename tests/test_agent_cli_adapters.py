@@ -787,6 +787,8 @@ def _real(bid: str) -> str | None:
         if os.environ.get(k):
             return None
     path = shutil.which(BIN[bid])
+    if not path and bid == "antigravity":   # not on the PATH (Windows, a desktop start): where its installer put it
+        path = b.find()
     if path and getattr(b, "min_version", ""):  # too old for the lockdown: the app says so instead (detect)
         from app.agents import _cli
         ok, ver = _cli.version_of(path, b.version_args)
