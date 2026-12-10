@@ -121,12 +121,20 @@ def test_the_tooltip_on_hover_focus_and_its_name(ctx, server):
     expect(page.locator("#word-b")).to_be_focused()
     expect(tip).to_be_visible(timeout=3000)
     expect(tip).to_have_text("Name this region")
-    assert page.evaluate(REAL_TITLE % "#word-b") is False
-    assert "rb-tip" in (page.get_attribute("#word-b", "aria-describedby") or "")
+    # focus never shows the plain tooltip, so the title stays where it is (and is the description, as before)
+    assert page.evaluate(REAL_TITLE % "#word-b") is True
     expect(page.get_by_role("button", name="Rename")).to_have_count(1)
     page.keyboard.press("Escape")
     expect(tip).to_be_hidden()
-    page.keyboard.press(tab)  # leaving: the title comes back
+    page.keyboard.press(tab)
+    expect(page.locator("#word-b")).not_to_be_focused()
+    # the mouse on it: the title is off while the card shows and is the description meanwhile
+    page.hover("#word-b")
+    expect(tip).to_be_visible(timeout=3000)
+    assert page.evaluate(REAL_TITLE % "#word-b") is False
+    assert "rb-tip" in (page.get_attribute("#word-b", "aria-describedby") or "")
+    expect(page.get_by_role("button", name="Rename")).to_have_count(1)
+    page.mouse.move(5, 600)
     assert page.evaluate(REAL_TITLE % "#word-b") is True
     assert page.get_attribute("#word-b", "aria-describedby") is None
 

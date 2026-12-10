@@ -3,12 +3,13 @@
  * the keyboard. One listener on the page, so elements added later have it too, inside dialogs and menus as well.
  *
  * How the plain tooltip is kept away without losing anything:
- * - while the mouse or keyboard is on the element ("armed"), its title attribute is taken off (the plain tooltip
- *   shows only for an element that has one) and put back when you leave;
+ * - while the mouse is on the element, its title attribute (and a titled parent's) is taken off (the plain tooltip
+ *   shows only for an element that has one) and put back when you leave or press; keyboard focus shows the card
+ *   and leaves the title alone (the plain tooltip never shows for focus);
  * - meanwhile the element's own title, getAttribute('title'), setAttribute('title') and removeAttribute('title') read
  *   and write the words kept here, so code that changes a title on the fly (a button that becomes "Stop") works as
  *   before and the shown card follows it;
- * - screen readers lose nothing: an element named only by its title gets that name as aria-label while armed;
+ * - screen readers lose nothing: an element named only by its title gets that name as aria-label meanwhile;
  *   one with a name of its own gets the words as its description (aria-describedby the card).
  * Hidden on scroll, on a press and on Escape (Escape is not swallowed: the menu or dialog under it closes as before).
  * Touch does nothing (no hover there). It never reaches inside the sealed page frames (another document) and leaves
@@ -90,16 +91,13 @@
     kept.clear();
   }
 
-  function arm(el, why) {
-    if (cur === el) { if (why === 'focus') how = 'focus'; return; }
-    disarm();
-    mount();
-    cur = el; how = why; quiet = false;
-    text = wordsOf(el);
+  /** The mouse is on it: the plain tooltip would show, so the titles go (kept here), and the name stays. Not for
+   *  keyboard focus: the plain tooltip never shows for focus, so a focused element keeps its title as it is. */
+  function takeTitles(el) {
     for (let a = el; a && a !== document.body && a !== document.documentElement; a = a.parentElement) {
       if (P.hasAttribute.call(a, 'title')) strip(a);
     }
-    tip.textContent = text;
+    if (!kept.has(el)) return;
     setLabel = !named(el);
     if (setLabel) P.setAttribute.call(el, 'aria-label', text);
     else {
@@ -107,6 +105,19 @@
       setDesc = !d.includes(tip.id);
       if (setDesc) P.setAttribute.call(el, 'aria-describedby', d.concat(tip.id).join(' '));
     }
+  }
+
+  function arm(el, why) {
+    if (cur === el) {
+      if (why === 'pointer' && how === 'focus') { how = 'pointer'; takeTitles(el); }
+      return;
+    }
+    disarm();
+    mount();
+    cur = el; how = why; quiet = false;
+    text = wordsOf(el);
+    tip.textContent = text;
+    if (why === 'pointer') takeTitles(el);
     clearTimeout(timer);
     timer = setTimeout(show, Date.now() - lastShown < WARM_FOR ? WARM : DELAY);
   }
@@ -141,6 +152,7 @@
   }
 
   function show() {
+    if (cur && !kept.has(cur)) text = wordsOf(cur);  // focus: the title as it is now
     if (!cur || quiet || !text.trim()) return;
     if (!cur.isConnected) { disarm(); return; }
     const r = cur.getBoundingClientRect();
