@@ -209,7 +209,9 @@ def browser(request):
 
 
 def _page(browser, server, theme, width=1400, path="/", before=None):
-    c = browser.new_context(viewport={"width": width, "height": 900}, color_scheme=theme, bypass_csp=True)
+    # (no service worker: once the app's has taken a page over, WebKit sends the page's requests through it and a
+    # stand-in answer set with page.route is never asked: the real server answers instead)
+    c = browser.new_context(viewport={"width": width, "height": 900}, color_scheme=theme, bypass_csp=True, service_workers="block")
     c.set_default_timeout(20_000)
     c.route("**/*", lambda r: r.continue_() if r.request.url.startswith((server["base"], "data:", "blob:")) else r.abort())
     page = c.new_page()
