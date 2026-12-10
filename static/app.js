@@ -865,7 +865,7 @@
       el.title = 'Cannot reach the research_brain server.\n' + e.message;
     }
     applyClaude();
-    emit('status', { ai: S.claudeOK });
+    emit('status', { ai: S.claudeOK, agent: S.online && S.status && S.status.agent ? `${S.status.agent.id}|${S.status.agent.model || ''}` : '' });
   }
 
   /** Disable/enable every Claude-dependent control, keeping a hover tooltip explaining why. */

@@ -10,7 +10,10 @@
  *   - typing /chart, /diagram, /page, /slides or /python at the start of the question picks it (a slash menu lists
  *     them as you type "/");
  *   - after a question is sent it goes back to Answer, unless "Keep for the next questions" is ticked;
- *   - the command palette has "Make a chart" and the others.
+ *   - the command palette has "Make a chart" and the others;
+ *   - per model: where the chosen AI's model was checked (Settings, AI agent) and makes a choice in a simpler form,
+ *     the choice says so in a few words, with why on hover; a model not checked yet gets one quiet line with a link
+ *     to Settings. Nothing is hidden or turned off (app/capability.py make_menu).
  * static/app.js sendChat calls window.__rbMake.take(); Research and Novelty write reports, so a picked format is
  * answered in Quick mode (sendChat says so).
  */
@@ -45,6 +48,28 @@
   let keep = !!LS.get('keep', false);  // the choice itself is never remembered across loads; only "keep" is
   let btn = null, chip = null, clear = null, menu = null, slash = null, ta = null;
 
+  // What the chosen AI's model does with each choice (app/capability.py make_menu, from the saved record of its check:
+  // the same facts its instructions are chosen from). Read from GET /api/agents/capability, which only reads the
+  // record: it never starts a check or asks the AI anything. Read again when the menu opens and when the AI or model
+  // changes (app.js loadStatus says which in rb:status).
+  let cap = null, capAgent = null, capSeq = 0;
+  function loadCap() {
+    const n = ++capSeq;
+    return fetch('/api/agents/capability').then((r) => (r.ok ? r.json() : null)).catch(() => null).then((v) => {
+      if (n !== capSeq) return;  // an older answer, for the AI chosen before
+      const next = v && v.make ? v.make : null;
+      if (JSON.stringify(next) === JSON.stringify(cap)) return;  // nothing new: the open menu is left as it is
+      cap = next;
+      if (menu && !menu.hidden) fillMenu(true);
+    });
+  }
+  window.addEventListener('rb:status', (e) => {
+    const a = (e.detail && e.detail.agent) || '';
+    if (a === capAgent) return;
+    capAgent = a;
+    loadCap();
+  });
+
   function set(id, { focus = false } = {}) {
     cur = kindOf(id).id;
     paint();
@@ -73,7 +98,8 @@
     }
     if (menu && !menu.hidden) fillMenu();
   }
-  function fillMenu() {
+  function fillMenu(again = false) {
+    const had = again && menu.contains(document.activeElement) ? document.activeElement.dataset.make : null;
     menu.replaceChildren();
     for (const k of KINDS) {
       const it = document.createElement('button');
@@ -82,8 +108,28 @@
       it.innerHTML = `${k.icon}<span class="mk-txt"><span class="mk-name"></span><span class="mk-about"></span></span>`;
       it.querySelector('.mk-name').textContent = k.label + (k.id ? `  /${k.id}` : '');
       it.querySelector('.mk-about').textContent = k.about;
+      const c = cap && cap.choices && cap.choices[k.id];
+      if (c && c.state === 'simpler' && c.note) {  // it works with this model, in a simpler form: say how, and why on hover
+        it.dataset.state = 'simpler';
+        const note = document.createElement('span');
+        note.className = 'mk-note'; note.textContent = c.note;
+        it.querySelector('.mk-txt').appendChild(note);
+        if (c.tip) it.dataset.tip = c.tip;  // the app's own tooltip (static/tooltip.js), never the plain one
+      }
       it.addEventListener('click', () => { set(k.id, { focus: true }); closeMenu(); });
       menu.appendChild(it);
+    }
+    for (const l of (cap && cap.lines) || []) {
+      const line = document.createElement('div');
+      line.className = 'mk-line'; line.dataset.line = l.key;
+      line.textContent = l.text;
+      if (l.key === 'unchecked' && window.__rbSettings) {  // the check runs in Settings, on its button, never from here
+        const go = document.createElement('button');
+        go.type = 'button'; go.className = 'mk-go'; go.textContent = 'Check it in Settings';
+        go.addEventListener('click', () => { closeMenu(); window.__rbSettings.open('agent'); });
+        line.append(' ', go);
+      }
+      menu.appendChild(line);
     }
     const lab = document.createElement('label');
     lab.className = 'mk-keep';
@@ -92,6 +138,17 @@
     cb.addEventListener('change', () => { keep = cb.checked; LS.set('keep', keep); });
     lab.append(cb, document.createTextNode(' Keep for the next questions'));
     menu.appendChild(lab);
+    if (again) {  // the model's answer came while the menu was open: it may have grown, and keeps the focused choice
+      place();
+      const back = had != null && menu.querySelector(`.mk-item[data-make="${had}"]`);
+      if (back) back.focus({ preventScroll: true });
+    }
+  }
+  function place() {
+    const r = btn.getBoundingClientRect(), mh = menu.offsetHeight, mw = menu.offsetWidth;
+    const left = Math.max(8, Math.min(window.innerWidth - mw - 8, r.left));
+    const top = r.top - mh - 6 >= 8 ? r.top - mh - 6 : Math.min(window.innerHeight - mh - 8, r.bottom + 6);
+    menu.style.left = `${Math.round(left)}px`; menu.style.top = `${Math.round(top)}px`;
   }
   function openMenu() {
     if (!menu) {
@@ -101,7 +158,7 @@
       menu.setAttribute('aria-label', 'What to make');
       menu.hidden = true;
       menu.addEventListener('keydown', (e) => {
-        const items = [...menu.querySelectorAll('.mk-item')];
+        const items = [...menu.querySelectorAll('.mk-item, .mk-go')];
         const i = items.indexOf(document.activeElement);
         if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
           e.preventDefault();
@@ -116,10 +173,8 @@
     fillMenu();
     menu.hidden = false;
     btn.setAttribute('aria-expanded', 'true');
-    const r = btn.getBoundingClientRect(), mh = menu.offsetHeight, mw = menu.offsetWidth;
-    const left = Math.max(8, Math.min(window.innerWidth - mw - 8, r.left));
-    const top = r.top - mh - 6 >= 8 ? r.top - mh - 6 : Math.min(window.innerHeight - mh - 8, r.bottom + 6);
-    menu.style.left = `${Math.round(left)}px`; menu.style.top = `${Math.round(top)}px`;
+    place();
+    loadCap();  // a check finished in Settings since: the menu follows (it shows what it knew meanwhile)
     const on = menu.querySelector('.mk-item[aria-checked="true"]') || menu.querySelector('.mk-item');
     if (on) on.focus({ preventScroll: true });
   }

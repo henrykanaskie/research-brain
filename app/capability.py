@@ -556,4 +556,52 @@ def view(b) -> dict:
         out["summary"] = ("Not checked yet. Until it is, it gets the app's short instructions, the safe choice for a "
                           "model on this computer. A model that passes the check gets the full ones for charts, "
                           "diagrams and slides.")
+    out["make"] = make_menu(out["can"], out["tier"], out["page"], out["source"], getattr(b, "kind", "") == "local-server")
     return out
+
+
+# ---------------------------------------------------------------- the Make menu (static/makepicker.js)
+MAKE_KINDS = ("", "chart", "diagram", "page", "slides", "python")
+
+
+def make_menu(can: dict, tier: str, page: str, source: str, local: bool = False) -> dict:
+    """What the composer's Make menu says for each choice with this model, read from the same record and briefs as
+    above (no list of its own): {"choices": {kind: {"state", "note", "tip"}}, "lines": [{"key", "text"}]}.
+
+    "state" is "ok" (offered as always) or "simpler" (it works, in a reduced form: "note" says how in a few words,
+    "tip" says why). Nothing is "off": every choice works with every AI, since the app draws what a model writes and
+    repairs what it can. An AI nobody has checked gets the menu as it always was, plus one line offering the check
+    in Settings (the menu never starts one)."""
+    out = {k: {"state": "ok", "note": "", "tip": ""} for k in MAKE_KINDS}
+    lines: list[dict] = []
+    if source != "check":
+        lines.append({"key": "unchecked", "text": "Not checked yet what this model does well."})
+        return {"choices": out, "lines": lines}
+    can = can or {}
+    bad_data = can.get("json") is not True
+    data_tip = (" In the check its block of data could not be read or had wrong numbers; the app repairs such blocks "
+                "where it can." if bad_data else "")
+
+    def simpler(kind: str, note: str, tip: str) -> None:
+        out[kind] = {"state": "simpler", "note": note, "tip": tip}
+    if str(tier) == "lite":
+        simpler("chart", "Fewer kinds of chart with this model",
+                "This model gets the app's short instructions: bar, line, scatter and a few more, without stacked or "
+                "grouped bars. The app still designs the chart." + data_tip)
+        simpler("diagram", "Plain boxes and arrows with this model",
+                "This model gets the app's short instructions: boxes, arrows and groups, which the app lays out and "
+                "colours. Shapes, second lines and a highlighted step need a model that passes the check." + data_tip)
+        simpler("slides", "A short outline that the app designs",
+                "This model writes a short outline (4 to 8 slides of short points) and the app designs the deck."
+                + data_tip)
+    if str(page) == "lite":
+        if local and can.get("page") is True and not LOCAL_WRITES_PAGES:
+            tip = ("On this computer the model describes the page (its controls and formulas) and the app builds it: "
+                   "that is quicker there. Free-form pages with drawing of their own need an AI that writes pages itself.")
+        else:
+            tip = ("This model describes the page (its controls and formulas) and the app builds it. Free-form pages "
+                   "with drawing of their own need an AI that writes pages itself, as one that passes the check does.")
+        simpler("page", "Built by the app from a description, so simpler", tip)
+    if can.get("images") is False:
+        lines.append({"key": "images", "text": "This model does not read pictures you attach."})
+    return {"choices": out, "lines": lines}

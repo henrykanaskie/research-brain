@@ -191,8 +191,11 @@ own origin, trades a one-time code from `POST /api/pair/start` for its key, sent
   (`app/capability.py`, docs/agents.md "What each model can do"): `{"id", "name", "model", "tier": "rich"|"lite",
   "page": "rich"|"lite", "source": "check"|"known", "can": {"brief", "json", "page", "context", "images": true |
   false | null}, "lines": [{"key", "ok": true|false|null, "text"}], "summary", "checked": ISO time or "",
-  "requests", "seconds", "running": {"step", "of", "label"} | null, "error", "busy"?}`. `source` "known" means no
-  check has finished for this model, and `tier` is the one its kind of AI always got. Reading it sends nothing.
+  "requests", "seconds", "running": {"step", "of", "label"} | null, "error", "busy"?, "make": {"choices": {"" |
+  "chart" | "diagram" | "page" | "slides" | "python": {"state": "ok"|"simpler", "note", "tip"}}, "lines": [{"key":
+  "unchecked"|"images", "text"}]}}`. `source` "known" means no check has finished for this model, and `tier` is the
+  one its kind of AI always got. `make` is what the composer's Make menu shows for this model
+  (`capability.make_menu`, read from the same record and briefs). Reading it sends nothing.
 - `POST /api/agents/capability/check` body `{"id"?: str, "only_new"?: bool}` → the same object plus `"started":
   bool`. Starts the check in the background (three or four short requests with made-up content, through the
   agent's usual path); poll the GET for `running`. One check at a time. With `only_new` nothing starts when the

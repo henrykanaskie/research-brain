@@ -491,4 +491,5 @@ def test_only_the_settings_route_starts_a_check_and_the_check_builds_no_request_
         assert word not in src, word
     assert '"tools"' not in src and "store." not in src and "chunks" not in src     # no tools field, no library
     users = sorted(f.name for f in (ROOT / "static").rglob("*.js") if "/api/agents/capability" in f.read_text(encoding="utf-8"))
-    assert set(users) <= {"capability.js"}, users
+    assert set(users) <= {"capability.js", "makepicker.js"}, users
+    assert "capability/check" not in (ROOT / "static" / "makepicker.js").read_text(encoding="utf-8")  # the Make menu only reads

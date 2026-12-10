@@ -175,6 +175,14 @@ Settings shows the result under each AI in plain words, one line per part. Other
 `capability.view(agent)`: `can` holds `brief`, `json`, `page`, `context` and `images` as true, false or null (not
 checked), `tier` and `page` the briefs chosen.
 
+The composer's **Make** menu reads the same record (`capability.make_menu`, `static/makepicker.js`). With a model
+that passed the check it is the menu as always. With one on the short brief every choice stays, and the ones it
+makes in a simpler form say so in a few words, with why on hover: fewer kinds of chart, plain boxes and arrows, a
+short outline the app designs, and a page the app builds from a description (also for a capable model on this
+computer, since its pages are built by the app). A model that takes no pictures gets one line saying so. A model
+not checked yet gets the menu as it was and one quiet line with a link to Settings. Nothing is hidden or turned
+off, since every choice works with every AI. The menu follows a change of AI or model and never starts a check.
+
 Checked for real on 2026-12-09: Claude Code with Opus passed all five parts; Ollama's qwen2.5-coder:14b passed
 the four it could be given (it takes no pictures); llama3.1:8b, asked only for the page, wrote the right script
 but a piece of a page in a block of another name, so it keeps the short brief. Their answers are kept word for

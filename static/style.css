@@ -1866,6 +1866,12 @@ html .mk-item[aria-checked="true"] svg, html .mk-chip-lbl svg { color: var(--red
 .mk-about { font: 400 12px/1.3 var(--sans); color: var(--ink-2); }
 .mk-keep { display: flex; align-items: center; gap: 6px; margin-top: 4px; padding: 7px 8px 3px; border-top: 1px solid var(--rule);
   font: 400 12px/1.2 var(--sans); color: var(--ink-2); cursor: pointer; }
+.mk-note { font: 400 11.5px/1.3 var(--sans); color: var(--ink-2); font-style: italic; }
+.mk-line { padding: 6px 8px 2px; font: 400 11.5px/1.4 var(--sans); color: var(--ink-2); }
+.mk-line + .mk-line { padding-top: 2px; }
+.mk-line .mk-go { all: unset; cursor: pointer; color: var(--ink); text-decoration: underline; text-underline-offset: 2px;
+  text-decoration-color: var(--rule); }
+.mk-line .mk-go:hover, .mk-line .mk-go:focus-visible { text-decoration-color: currentColor; outline: none; }
 .mk-slash { width: 260px; }
 .mk-sl { display: flex; align-items: center; gap: 8px; padding: 6px 8px; border-radius: 5px; cursor: pointer; color: var(--ink); }
 .mk-sl svg { flex: none; color: var(--ink-2); }
