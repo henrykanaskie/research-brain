@@ -221,3 +221,32 @@ def test_a_mac_that_cannot_send_pdfs_back_pauses_then_goes_on(client, tmp_path, 
     downloaded.clear()  # Finder › Free up space: the read PDF is online only again
     job = _wait(client, job)
     assert job["state"] == "done" and job["added"] == 2, job
+
+
+def test_the_background_checks_run_only_while_the_app_does(client):
+    """The regular check of the followed folders and the wait before the first OCR sweep start with the app and end
+    when it stops. They used to start when the server was imported and never end: every server a test imported
+    left a thread behind (hundreds by the end of a run), and a stopped app could still start a sweep."""
+    import threading
+
+    from fastapi.testclient import TestClient
+
+    from app import server
+
+    def running():
+        return {t for t in threading.enumerate()
+                if t.is_alive() and (t.name == "rb-linked-folders" or isinstance(t, threading.Timer))}
+    before = running()  # importing the server (the client fixture) started none of its own
+    with TestClient(server.app):
+        mine = running() - before
+        assert sorted(t.name for t in mine if t.name == "rb-linked-folders") == ["rb-linked-folders"]
+        assert any(isinstance(t, threading.Timer) for t in mine)  # the OCR sweep, 45 s after the start
+    for t in mine:
+        t.join(5)
+    assert not [t.name for t in mine if t.is_alive()]
+    with TestClient(server.app):  # started again, it checks again
+        again = running() - before
+        assert len([t for t in again if t.name == "rb-linked-folders"]) == 1
+    for t in again:
+        t.join(5)
+    assert not [t.name for t in again if t.is_alive()]

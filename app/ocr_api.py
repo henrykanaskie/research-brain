@@ -269,11 +269,19 @@ def install(app, *, store, publish=None) -> None:
         if auto_on():
             ctx.jobs.sweep()
 
+    waiting = []
+
     def startup():
         t = threading.Timer(float(os.environ.get("RB_OCR_SWEEP_AFTER", "45")), later)
         t.daemon = True
         t.start()
+        waiting.append(t)
+
+    def shutdown():  # an app that stopped before the sweep was due doesn't start one afterwards
+        while waiting:
+            waiting.pop().cancel()
     app.on_event("startup")(startup)
+    app.on_event("shutdown")(shutdown)
 
 
 @router.get("/api/ocr")

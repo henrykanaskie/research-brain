@@ -21,6 +21,8 @@
     ranges: new Map(),       // frag id -> Range (anchored)
     activeId: null,
     sel: null,               // {range, selector, quote, locator} while the toolbar is shown
+    pending: new Set(),      // the ranges of highlights being saved (drawn until the answer comes)
+    saveSeq: 0,              // counts the highlights made: the answer for the last one made selects it
     note: null,              // {token, range, frame}
     sideOpen: false,
     observer: null, reanchorT: null, reanchorTries: 0,
@@ -255,7 +257,7 @@
       groups[hlName(c, id === S.activeId, inner, base)].push(r);
     }
     if (S.note && S.note.range) groups[hlName("", true, false, base)].push(S.note.range);
-    if (S.pending) groups[hlName("", true, false, base)].push(S.pending);  // being saved
+    for (const r of S.pending) groups[hlName("", true, false, base)].push(r);  // being saved
     for (const [name, rs] of Object.entries(groups)) {
       if (!rs.length) { CSS.highlights.delete(name); continue; }
       const h = new Highlight(...rs);
@@ -515,26 +517,32 @@ button{font:inherit;color:inherit}
     hideBar();
     // drawn and deselected at once (not after the save): the reader can go straight on to the next passage
     // (a drag starting inside a still-selected passage would move that text instead of selecting)
-    S.pending = sel.range; paint();
+    // each passage being saved stays drawn until its own answer comes: the answer for an earlier one used to
+    // undraw a later one that was still on its way
+    const seq = ++S.saveSeq;
+    S.pending.add(sel.range); paint();
     window.getSelection().removeAllRanges();
     const r = await api("/api/clip", "POST", clipBody(sel, ""));
-    S.pending = null;
+    S.pending.delete(sel.range);
     if (!r.ok) {
       paint();
       try { const s2 = window.getSelection(); if (s2.isCollapsed) s2.addRange(sel.range); } catch { }
       say(r.offline ? r.error : `Couldn't save: ${r.error}`, true);
       return;
     }
-    await afterSave(r.data, sel.range);
+    await afterSave(r.data, sel.range, seq === S.saveSeq);
     say(r.data.created_parent ? `Highlighted. Added “${trim(r.data.parent.title, 60)}” to your library.` : "Highlighted");
   }
-  async function afterSave(data, range) {
+  // latest: no passage was highlighted after this one (it is the one shown as selected)
+  async function afterSave(data, range, latest = true) {
     const f = data && data.fragment;
     if (data && data.parent) S.paper = S.paper && S.paper.id === data.parent.id ? S.paper : { id: data.parent.id, title: data.parent.title };
     if (f) {
-      S.frags.push({ id: f.id, title: f.title, quote: f.quote, body: f.body, locator: f.locator, parent: f.parent, selector: f.selector, created: f.created, color: f.color || "" });
+      // the page's notes may have been read meanwhile (after the save of another passage) and hold this one
+      // already: it is listed once
+      if (!S.frags.some((x) => x.id === f.id)) S.frags.push({ id: f.id, title: f.title, quote: f.quote, body: f.body, locator: f.locator, parent: f.parent, selector: f.selector, created: f.created, color: f.color || "" });
       if (range) S.ranges.set(f.id, range);
-      S.activeId = f.id;
+      if (latest) S.activeId = f.id;
     }
     paint(); renderSide();
     await refresh(false); // pick up the paper's citation metadata
@@ -832,11 +840,12 @@ button{font:inherit;color:inherit}
       if (lastParent && S.papers[lastParent]) S.paper = S.papers[lastParent];
     }
     const known = new Map(S.frags.map((f) => [f.id, f]));
-    for (const f of d.fragments || []) { const k = known.get(f.id); if (!k) S.frags.push(f); else Object.assign(k, { body: f.body, color: f.color || "" }); }
+    let found = 0;  // notes this page didn't know of (made in the app, or saved from here and not answered yet)
+    for (const f of d.fragments || []) { const k = known.get(f.id); if (!k) { S.frags.push(f); found++; } else Object.assign(k, { body: f.body, color: f.color || "" }); }
     const live = new Set((d.fragments || []).map((f) => f.id));
     S.frags = S.frags.filter((f) => live.has(f.id) || !reanchor); // deleted in the app → gone here
     for (const id of [...S.ranges.keys()]) if (!S.frags.some((f) => f.id === id)) S.ranges.delete(id);
-    if (reanchor) anchorAll(); else renderSide();
+    if (reanchor || found) anchorAll(); else renderSide();  // a note found is drawn at once, not listed as missing
     return true;
   }
   function watchForLateContent() {

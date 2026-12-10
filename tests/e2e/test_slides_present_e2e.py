@@ -326,9 +326,23 @@ def test_the_narrowest_toolbar_keeps_the_presenter_view_in_the_export_menu(page)
         box.locator(".sl-exportbtn").click()
         expect(box.locator(".sl-menu [role=menuitem]")).to_have_count(4)
         _shot(box, page, "toolbar-narrow-menu")
+        # (Linux WebKit, once, in the release run of 2.8.21: after this click the menu was still open and no view
+        # came; cause not found. What the click reached is recorded, so the next failure says whether the menu's
+        # button got it, what the toolbar said, and whether a second window opened.)
+        page.evaluate("""() => { window.__seen = [];
+          const what = (e) => { const t = e.target; window.__seen.push(`${e.type}:${t.tagName}.${String(t.className).slice(0, 40)}:${(t.textContent || '').slice(0, 24)}`); };
+          for (const k of ['pointerdown', 'mousedown', 'mouseup', 'click']) document.addEventListener(k, what, { capture: true, once: false }); }""")
         box.locator(".sl-menu").get_by_role("menuitem", name="Presenter view").click()
         with_view = page.locator(".sl-pv, .sl-present")
-        expect(with_view.first).to_be_visible()
+        try:
+            expect(with_view.first).to_be_visible()
+        except AssertionError as e:
+            state = page.evaluate("""() => ({ seen: window.__seen, menuHidden: document.querySelector('.sl-menu').hidden,
+              said: [...document.querySelectorAll('.sl-msg')].map((m) => m.textContent), presenter: !!window.__rbPresenter,
+              presDisplay: getComputedStyle(document.querySelector('.sl-presbtn')).display, chat: document.querySelector('#chat').offsetWidth,
+              boxes: document.querySelectorAll('.md-visual-slides').length, active: document.activeElement && document.activeElement.className })""")
+            raise AssertionError(f"no presenter view after the menu's Presenter view: {state}; windows {[p.url for p in page.context.pages]}; "
+                                 f"page errors {page.errors}") from e
         for p in page.context.pages[1:]:
             p.close()
         if page.locator(".sl-present").count():

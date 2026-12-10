@@ -315,16 +315,19 @@ class LiveSession(_Base):
             raise SessionError("the live session isn't running")
         message = guard(message)
         line = json.dumps({"type": "user", "message": {"role": "user", "content": [{"type": "text", "text": message}]}})
-        self.interrupted = False
-        self._turn_over = threading.Event()
         try:
-            with self._write:
+            with self._write:  # (with the turn's marks: an interrupt meant for the turn before can't land in this one)
+                self.interrupted = False
+                over = self._turn_over = threading.Event()
                 self.proc.stdin.write(line + "\n")
                 self.proc.stdin.flush()
         except (BrokenPipeError, OSError, ValueError):
             self.close()
             raise SessionError("the live session stopped")
-        unhook = cancel.on_cancel(self.interrupt)  # Stop (app/cancel.py): interrupt, don't kill
+        # Stop (app/cancel.py): interrupt, don't kill. The stop is this turn's: cancel.stop runs its hooks after
+        # it has marked the answer stopped, and one that runs late (the turn over, the next question being
+        # answered) used to interrupt that next answer
+        unhook = cancel.on_cancel(lambda: self.interrupt(over))
         state: dict = {"init": True} if self.init_ok else {}
         got = False
         # stopped only after a silence of claude_cli.TIMEOUT, or past MAX_TIME in all (a long page takes minutes)
@@ -393,31 +396,35 @@ class LiveSession(_Base):
                 # Stopped, and closed by the stop before its hook (self.interrupt) ran: cancel.stop sets the answer
                 # stopped first and runs its hooks after, and the answer's thread can see it and close this turn in
                 # between. Interrupt here, as the hook would have: the session is kept, not killed.
-                self.interrupt()
+                self.interrupt(over)
             if not finished and self.interrupted and not self.dead:
                 finished = self._finish_interrupted()  # closed mid-answer after Stop: read on to the turn's end
-            self._turn_over.set()
+            over.set()
             self.used = time.monotonic()
             if not finished:
                 self.close()
 
-    def interrupt(self) -> None:
+    def interrupt(self, turn: threading.Event | None = None) -> None:
         """Stop the turn being answered and keep the conversation: the CLI's stream-json control request (what the
-        Agent SDK's interrupt() sends). Killed after all if the turn hasn't ended INTERRUPT_GRACE seconds later."""
-        if self.dead or self.proc.poll() is not None or self.interrupted:
-            return  # (already interrupted: this turn's stop came twice, from its hook and from the closed turn)
-        self.interrupts += 1
-        self.interrupted = True
-        req = json.dumps({"type": "control_request", "request_id": f"rb-stop-{os.getpid()}-{self.interrupts}",
-                          "request": {"subtype": "interrupt"}})
+        Agent SDK's interrupt() sends). Killed after all if the turn hasn't ended INTERRUPT_GRACE seconds later.
+        `turn` (a turn's own mark, set when it is over) makes it that turn's stop: nothing is sent once that turn
+        has ended or another has begun."""
         try:
             with self._write:
+                if self.dead or self.proc.poll() is not None or self.interrupted:
+                    return  # (already interrupted: this turn's stop came twice, from its hook and from the closed turn)
+                over = self._turn_over
+                if turn is not None and (turn is not over or turn.is_set()):
+                    return  # a stop of an earlier turn, come late: the answer being written now is not its
+                self.interrupts += 1
+                self.interrupted = True
+                req = json.dumps({"type": "control_request", "request_id": f"rb-stop-{os.getpid()}-{self.interrupts}",
+                                  "request": {"subtype": "interrupt"}})
                 self.proc.stdin.write(req + "\n")
                 self.proc.stdin.flush()
         except (BrokenPipeError, OSError, ValueError):
             self.close()
             return
-        over = self._turn_over
 
         def watchdog():
             if not over.wait(INTERRUPT_GRACE):
@@ -610,6 +617,7 @@ def close_all() -> None:
         _live.clear()
     for s in ss:
         s.close()
+    _reaper_wake.set()  # nothing left to watch: the reaper ends now (the next session starts another)
 
 
 def _reap_locked() -> None:
@@ -621,13 +629,21 @@ def _reap_locked() -> None:
 
 
 def _reaper() -> None:
+    """Closes idle sessions, once a minute, for as long as there are any (it used to run for ever, one for each
+    time the app's modules were imported)."""
+    global _reaper_started
     while True:
-        time.sleep(60)
+        _reaper_wake.wait(60)
         with _lock:
+            _reaper_wake.clear()
             _reap_locked()
+            if not _live:
+                _reaper_started = False
+                return
 
 
 _reaper_started = False
+_reaper_wake = threading.Event()
 
 
 def _start_reaper() -> None:
@@ -637,4 +653,5 @@ def _start_reaper() -> None:
     if _reaper_started:
         return
     _reaper_started = True
+    _reaper_wake.clear()
     threading.Thread(target=_reaper, daemon=True, name="rb-chat-sessions").start()

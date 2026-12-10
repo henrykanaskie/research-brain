@@ -11,6 +11,8 @@ from pathlib import Path
 
 import pytest
 
+import rb_app
+
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
@@ -46,8 +48,7 @@ def server(tmp_path, monkeypatch):
     monkeypatch.setenv("RB_MEMORY_WATCH", "0")
     monkeypatch.setenv("RB_WATCH", "0")
     monkeypatch.delenv("RB_FAKE_CLAUDE", raising=False)
-    for m in [m for m in sys.modules if m.startswith("app")]:
-        del sys.modules[m]
+    rb_app.purge_app()  # the server imported before is stopped first
     srv = importlib.import_module("app.server")
     from fastapi.testclient import TestClient
     with TestClient(srv.app) as c:

@@ -7,6 +7,10 @@ the connection, stops that answer (server._sse):
   * hooks registered for it run: a live chat session (app/chat_session.py) is sent an interrupt instead, which
     ends the turn and keeps the conversation for the next question; the heartbeat thread stops waiting;
   * the stream yields nothing more and its generators are closed (their finally blocks count what came back).
+    They are closed by the stop itself (Stream.closers), not only by whoever was reading the stream: a reader that
+    went away leaves the stream where it was, and it used to be closed only when Python came to free it. Until
+    then a live session's turn was not over: the session stayed busy, and 3 s later it was closed as one that
+    had not stopped, so the next question started a new session with everything sent again.
 
 Which answer a process belongs to: the thread working on the stream is bound to it (bound()) while it advances
 the answer's generator, and threads started for it (agents.with_heartbeat) bind themselves too, so track() and
@@ -35,6 +39,7 @@ class Stream:
         self.event = threading.Event()
         self.procs: list = []
         self.hooks: list = []
+        self.closers: list = []  # run after the hooks and the kills, in a thread of their own (server._sse)
 
     @property
     def cancelled(self) -> bool:
@@ -60,6 +65,7 @@ def end(st: Stream) -> None:
             del _streams[st.id]
         st.procs.clear()
         st.hooks.clear()
+        st.closers.clear()
 
 
 def current() -> Stream | None:
@@ -150,11 +156,13 @@ def stop(st: Stream) -> None:
         if st.cancelled:
             return
         st.event.set()
-        hooks, procs = list(st.hooks), list(st.procs)
+        hooks, procs, closers = list(st.hooks), list(st.procs), list(st.closers)
     for fn in hooks:
         _run(fn)
     for p in procs:
         kill(p)
+    if closers:  # they wait for the answer's thread to finish its step: not in the caller's time
+        threading.Thread(target=lambda: [_run(fn) for fn in closers], daemon=True, name="rb-stop-answer-close").start()
 
 
 def cancel(sid: str) -> bool:

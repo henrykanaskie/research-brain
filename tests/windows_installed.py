@@ -265,6 +265,40 @@ def window_picture(hwnd):
     return Image.frombuffer("RGB", (w, h), buf, "raw", "BGRX", 0, 1)
 
 
+def windows_titled(title: str = "research brain") -> list[dict]:
+    """Every top-level window with this title, as Windows has it: whose it is, whether it is shown (WS_VISIBLE),
+    minimised, or hidden by the desktop (DWM's "cloaked": on another desktop, or not presented yet), its class and
+    where it is. For the message of a failed check: "a window exists but is not visible" says which and why."""
+    import ctypes
+    from ctypes import wintypes
+    u = ctypes.windll.user32
+    out = []
+
+    def each(hwnd, _):
+        buf = ctypes.create_unicode_buffer(256)
+        u.GetWindowTextW(hwnd, buf, 256)
+        if buf.value != title:
+            return True
+        cls = ctypes.create_unicode_buffer(256)
+        u.GetClassNameW(hwnd, cls, 256)
+        pid = wintypes.DWORD()
+        u.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+        r = wintypes.RECT()
+        u.GetWindowRect(hwnd, ctypes.byref(r))
+        cloaked = wintypes.DWORD()
+        try:
+            ctypes.windll.dwmapi.DwmGetWindowAttribute(wintypes.HWND(hwnd), 14, ctypes.byref(cloaked), ctypes.sizeof(cloaked))
+        except Exception:  # noqa: BLE001
+            pass
+        out.append({"hwnd": hwnd, "pid": pid.value, "class": cls.value, "visible": bool(u.IsWindowVisible(hwnd)),
+                    "minimised": bool(u.IsIconic(hwnd)), "cloaked": cloaked.value, "owner": u.GetWindow(hwnd, 4) or 0,
+                    "style": hex(u.GetWindowLongW(hwnd, -16) & 0xFFFFFFFF), "rect": [r.left, r.top, r.right, r.bottom]})
+        return True
+    proc = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)(each)
+    u.EnumWindows(proc, 0)
+    return out
+
+
 def processes() -> list[dict]:
     r = subprocess.run(["powershell", "-NoProfile", "-Command",
                         "[Console]::OutputEncoding=[Text.Encoding]::UTF8; Get-CimInstance Win32_Process | ? { $_.Name -like 'python*' -or $_.Name -like 'conhost*' } | Select Name,ProcessId,ParentProcessId,CommandLine | ConvertTo-Json -Compress"],
@@ -286,13 +320,31 @@ def main():
         import ctypes
         u = ctypes.windll.user32
         hwnd = 0
+        t_open = time.time()
         for _ in range(60):
             hwnd = u.FindWindowW(None, "research brain")
             if hwnd and u.IsWindowVisible(hwnd):
                 break
             time.sleep(0.5)
+        took = time.time() - t_open
         seen = DATA / "window.log"
-        assert hwnd and u.IsWindowVisible(hwnd), ("no visible window titled research brain", bool(hwnd), seen.read_text(encoding="utf-8", errors="replace")[-1500:] if seen.exists() else "")
+        if not (hwnd and u.IsWindowVisible(hwnd)):
+            # Not there in 30 s (windows-11-arm, four times: a window with the title existed, never visible, and
+            # window.log was empty). Said with what is needed to tell why: every window with the title as Windows
+            # has it, the app's processes, the end of its logs, and whether it came later (60 s more) and when.
+            found = windows_titled()
+            procs = [(p.get("Name"), p.get("ProcessId"), p.get("ParentProcessId"), str(p.get("CommandLine"))[-90:]) for p in processes()]
+            later = None
+            while time.time() - t_open < 90:
+                vis = [w for w in windows_titled() if w["visible"]]
+                if vis:
+                    later = (round(time.time() - t_open, 1), vis)
+                    break
+                time.sleep(0.5)
+            logs = {n: (DATA / n).read_text(encoding="utf-8", errors="replace")[-1500:] for n in ("window.log", "app.log") if (DATA / n).exists()}
+            raise AssertionError(("no visible window titled research brain within 30 s of the server answering",
+                                  {"windows then": found, "processes then": procs,
+                                   "visible later (s after the wait began, window)": later, "logs": logs}))
         # a new Windows 11 account's first-run screen covers everything on GitHub's machines
         subprocess.run(["taskkill", "/F", "/IM", "WWAHost.exe", "/IM", "UserOOBEBroker.exe", "/IM", "CloudExperienceHostBroker.exe"], capture_output=True)
         t0, before, middle = time.time(), None, 0
@@ -312,7 +364,7 @@ def main():
         from PIL import ImageGrab
         ImageGrab.grab(all_screens=True).save(SHOTS / "desktop.png")
         assert middle > 40, f"the window never showed the new library's greeting ({middle} colours in the middle of it)"
-        return f"{w}x{h}, settled after {time.time() - t0:.0f} s"
+        return f"{w}x{h}, visible after {took:.1f} s, settled after {time.time() - t0:.0f} s"
 
     @check("runs under pythonw, as installed")
     def _():

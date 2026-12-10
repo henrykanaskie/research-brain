@@ -159,7 +159,20 @@ def test_at_the_hard_limit_the_question_waits_for_your_choice(page, srv):
     expect(card).to_contain_text("nearly as long as the AI can hold")
     assert page.evaluate("window.__rb.S.chat.length") == 12  # the question wasn't added (nothing went out)
     card.get_by_role("button", name="Send anyway").click()
-    page.wait_for_function("() => !window.__rb.S.chatBusy && window.__rb.S.chat.length === 14", timeout=20_000)
+    try:
+        page.wait_for_function("() => !window.__rb.S.chatBusy && window.__rb.S.chat.length === 14", timeout=20_000)
+    except Exception as e:  # noqa: BLE001  (WebKit, once, in a full run on a busy Mac: not answered; cause not found)
+        # what the page and the requests were doing, so the next failure says why: was the question sent (calls),
+        # is an answer still being written (busy, the last messages), did the page say something (toasts, errors)
+        state = page.evaluate("""() => { const S = window.__rb.S; return { busy: S.chatBusy, length: S.chat.length,
+          last: S.chat.slice(-3).map((m) => ({ role: m.role, pending: !!m.pending, error: !!m.error, failed: !!m.failed,
+            live: (m.live || '').length, content: String(m.content || '').slice(0, 120) })),
+          toasts: [...document.querySelectorAll('.toast')].map((t) => t.textContent.slice(0, 160)),
+          card: !!document.querySelector('.cmp-card'), queued: (S.chatQueue || []).length,
+          input: document.querySelector('#chat-input').value }; }""")
+        raise AssertionError(f"Send anyway was not answered in 20 s: {state}; requests to /api/chat/stream: "
+                             f"{[(c.get('question'), c.get('long_ok'), len(c.get('history') or [])) for c in calls]}; "
+                             f"page errors {page.errors}") from e
     assert calls[-1]["long_ok"] is True and calls[-1]["question"] == "One more question"
     # Cancel puts the question back in the box
     page.locator("#chat-input").fill("Another one")

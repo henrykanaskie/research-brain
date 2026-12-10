@@ -20,6 +20,8 @@ from pathlib import Path
 
 import pytest
 
+import rb_app
+
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
@@ -45,8 +47,7 @@ def make_pdf(title="Sheath physics", line="The Bohm criterion holds.", extra="")
 
 
 def fresh(prefix="app"):
-    for m in [m for m in sys.modules if m == prefix or m.startswith(prefix + ".")]:
-        del sys.modules[m]
+    rb_app.purge_app(prefix)  # the server imported before is stopped first
 
 
 @pytest.fixture()

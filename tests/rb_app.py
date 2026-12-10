@@ -9,12 +9,40 @@ For a real server process (a port, a browser), use rb_testserver.run_server inst
 """
 from __future__ import annotations
 
+import asyncio
 import importlib
+import inspect
 import sys
+import threading
+
+
+def close_app(server=None) -> None:
+    """Stop what an imported app.server left running, the way quitting the app does: its shutdown handlers (the
+    question matcher, the watchers, the live chat sessions, ...). An app made with TestClient(app) and no `with`
+    never shuts down, so each freshly imported server used to leave its background threads behind for the rest of
+    the test run: some 600 by the end of the serial run, and a test process that took 40 s to 9 minutes to end.
+    The app can still be used afterwards (what it needs starts again when asked)."""
+    server = server if server is not None else sys.modules.get("app.server")
+    app = getattr(server, "app", None)
+    router = getattr(app, "router", None)
+    for stop in list(getattr(router, "on_shutdown", None) or []):
+        try:
+            done = stop()
+            if inspect.iscoroutine(done):
+                asyncio.run(done)
+        except Exception:  # noqa: BLE001  a part that was never started has nothing to stop
+            pass
+    # the matcher's thread ends at its next look: wait for that, so asking it again starts a new one
+    matcher = getattr(getattr(getattr(server, "questions_api", None), "ctx", None), "matcher", None)
+    thread = getattr(matcher, "_thread", None)
+    if thread is not None and thread is not threading.current_thread():
+        thread.join(5)
 
 
 def purge_app(prefix: str = "app") -> None:
-    """Forget every imported app module, so the next import reads the environment again."""
+    """Forget every imported app module, so the next import reads the environment again. The server that was
+    imported is stopped first (close_app)."""
+    close_app(sys.modules.get(prefix + ".server"))
     for m in [m for m in sys.modules if m == prefix or m.startswith(prefix + ".")]:
         del sys.modules[m]
 

@@ -2,7 +2,9 @@
 
 Run:  .venv/bin/python -m pytest -q tests/test_scale.py
 Latency budgets (warm, measured on the dev machine): GET /api/graph < 150 ms, GET /api/search < 30 ms.
-Set RB_SCALE_SLACK=2 to loosen them on a slow CI box.
+Set RB_SCALE_SLACK=2 to loosen them on a slow CI box. The search budget is also held against what the machine can
+do at that moment (_machine_factor: a fixed piece of SQLite and Python work timed in the same run), so a computer
+busy with something else doesn't fail it; a search that reads the files instead of the index still does.
 """
 import os
 import sqlite3
@@ -54,18 +56,58 @@ def _best_ms(client, path, n=5, **kw):
     return best
 
 
+MACHINE_REF_MS = 4.6   # _machine_ms() on the dev machine with nothing else running (best of 5)
+MACHINE_MAX = 8.0      # however busy the machine, the budget is never stretched further than this
+
+
+def _machine_ms(n=5, _db=[]):
+    """Milliseconds this machine takes now for a fixed piece of work of the kind a search does (a full-text query
+    over 2,000 rows in SQLite, its rows sorted and counted in Python): the best of n, as _best_ms. Nothing of the
+    app is in it, so a slower search can't hide behind it."""
+    if not _db:
+        db = sqlite3.connect(":memory:")
+        db.execute("CREATE VIRTUAL TABLE t USING fts5(title, body)")
+        words = ["plasma", "thruster", "sheath", "attention", "study", "probe", "flux", "mode", "wave", "ion"]
+        db.executemany("INSERT INTO t VALUES (?, ?)",
+                       [(f"{words[i % 10]} study {i}", " ".join(words[(i + k) % 10] for k in range(40))) for i in range(2000)])
+        _db.append(db)
+    best = 1e9
+    for _ in range(n):
+        t = time.perf_counter()
+        for q in ("plasma*", "thrus*", "attention study"):
+            rows = _db[0].execute("SELECT rowid, title, bm25(t) FROM t WHERE t MATCH ? ORDER BY bm25(t) LIMIT 200", (q,)).fetchall()
+            sorted(((r[2], r[1].lower().split()) for r in rows), key=lambda r: r[0])
+        best = min(best, (time.perf_counter() - t) * 1000)
+    return best
+
+
+def _machine_factor():
+    """How many times slower than the dev machine at rest this machine is right now (1 to MACHINE_MAX)."""
+    return min(MACHINE_MAX, max(1.0, _machine_ms() / MACHINE_REF_MS))
+
+
 def test_latency_at_2000_notes(big_vault, monkeypatch):
     client, server = _load(big_vault, monkeypatch)
     g = client.get("/api/graph").json()  # cold: builds the index
     assert len(g["nodes"]) == 2300 and sum(1 for l in g["links"] if l["kind"] == "part") == 300
     graph_ms = _best_ms(client, "/api/graph", n=3)
+    before = _machine_factor()
     search_ms = max(_best_ms(client, "/api/search", params={"q": q}) for q in ("plasma", "thrus", "attention study"))
     empty_ms = _best_ms(client, "/api/search")
+    # the machine's speed while the searches were timed: measured before and after them, the slower of the two
+    factor = max(before, _machine_factor())
+    limit = 30 * max(SLACK, factor)  # 30 ms on the dev machine at rest; more only as far as this machine is slower now
     note_ms = _best_ms(client, "/api/notes/syn-00010")
-    print(f"\n[scale] graph {graph_ms:.1f} ms, search {search_ms:.1f} ms, recent {empty_ms:.1f} ms, note {note_ms:.1f} ms")
+    print(f"\n[scale] graph {graph_ms:.1f} ms, search {search_ms:.1f} ms, recent {empty_ms:.1f} ms, note {note_ms:.1f} ms; "
+          f"this machine now {factor:.1f} times the dev machine at rest, so the search limit is {limit:.0f} ms")
     assert graph_ms < 150 * SLACK, f"warm /api/graph took {graph_ms:.0f} ms"
-    assert search_ms < 30 * SLACK, f"/api/search took {search_ms:.0f} ms"
-    assert empty_ms < 30 * SLACK
+    assert search_ms < limit, f"/api/search took {search_ms:.0f} ms (limit {limit:.0f})"
+    assert empty_ms < limit, f"/api/search with no words took {empty_ms:.0f} ms (limit {limit:.0f})"
+    # the limit still means something at its most stretched: a search that reads the 2,300 files instead of the
+    # index (SQLite unusable) is slower than the budget of the busiest machine allowed
+    server.store.meta.ok = False
+    slow_ms = _best_ms(client, "/api/search", n=1, params={"q": "plasma"})
+    assert slow_ms > 30 * max(SLACK, MACHINE_MAX), f"a search without the index took only {slow_ms:.0f} ms: the limit would pass it"
 
 
 def test_search_ranking_shape_and_deletes(small):

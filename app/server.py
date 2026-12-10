@@ -5382,31 +5382,48 @@ def _sse(gen, request: Request | None = None) -> StreamingResponse:
     event ends the stream) and the generator is closed, which counts what came back (AI usage)."""
     from starlette.concurrency import iterate_in_threadpool
     st = cancel_mod.begin(_stream_id(request))
+    run = threading.Lock()  # one thread at a time advances the answer's generator or closes it
+    closed = [False]
 
-    def steps():
-        try:
-            while not st.cancelled:
-                with cancel_mod.bound(st):
-                    try:
-                        piece = next(gen)
-                    except StopIteration:
-                        break
-                    except Exception:
-                        if st.cancelled:
-                            break
-                        raise
-                if st.cancelled:
-                    break
-                yield piece
-            if st.cancelled:
-                yield live.sse("stopped", {})
-        finally:
+    def close_answer():
+        """Close the answer's generator, once: when the stream ends, and by the stop itself (cancel.Stream.closers).
+        A stopped answer whose reader went away is left where it was, and was closed only when Python freed it:
+        until then a live session's turn was not over (see app/cancel.py)."""
+        with run:
+            if closed[0]:
+                return
+            closed[0] = True
             with cancel_mod.bound(st):
                 try:
                     gen.close()
                 except Exception as e:  # noqa: BLE001
                     print(f"[research_brain] closing a stopped answer: {e!r}")
             cancel_mod.end(st)
+
+    def steps():
+        try:
+            while not st.cancelled:
+                with run:
+                    if closed[0]:
+                        break
+                    with cancel_mod.bound(st):
+                        try:
+                            piece = next(gen)
+                        except StopIteration:
+                            break
+                        except Exception:
+                            if st.cancelled:
+                                break
+                            raise
+                if st.cancelled:
+                    break
+                yield piece
+            if st.cancelled:
+                yield live.sse("stopped", {})
+        finally:
+            close_answer()
+    with cancel_mod._lock:
+        st.closers.append(close_answer)  # (a stream stopped before it began has nothing started: steps() says so)
 
     async def gone():  # the page went away (closed, reloaded, its request aborted): the answer is stopped
         import asyncio

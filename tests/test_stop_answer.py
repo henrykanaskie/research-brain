@@ -134,6 +134,92 @@ def test_a_turn_closed_by_the_stop_before_its_hook_ran_is_interrupted_not_killed
     s.close()
 
 
+def test_a_stop_that_comes_late_does_not_interrupt_the_next_answer(cli):
+    """cancel.stop runs its hooks after it has marked the answer stopped, in a thread of its own. The turn can be
+    over by then (it interrupts itself, the test above) and the next question on its way: the late hook is the
+    stopped turn's, and the answer being written now is left alone (it used to be interrupted: an answer after a
+    Stop that ended by itself after a few words)."""
+    srv, cancel, chat_session, logf = cli
+    s = chat_session.LiveSession("library", "claude", "", "system")
+    pid = s.proc.pid
+    st = cancel.begin("late-1")
+    got: list[str] = []
+    with cancel.bound(st):
+        gen = s.turn("FAKE-SLOW tell me everything", heartbeat=0.2)
+        for piece in gen:
+            got.append(piece)
+            if len("".join(got)) > 30:
+                break
+    with cancel._lock:
+        st.event.set()  # cancel.stop: marked stopped,
+        late = list(st.hooks)  # its hooks taken, not yet run
+    assert late
+    with cancel.bound(st):
+        gen.close()
+    assert _wait(lambda: any(e["event"] == "interrupt" and e["pid"] == pid for e in _events(logf))), _events(logf)
+    # the next question, a long answer: the late hooks run while it is being written
+    second: list[str] = []
+    with cancel.bound(cancel.begin("late-2")):
+        for piece in s.turn("again FAKE-SLOW the whole of it", heartbeat=0.2):
+            second.append(piece)
+            if late and len("".join(second)) > 30:
+                for fn in late:
+                    fn()
+                late = []
+    text = "".join(second)
+    assert text.startswith("word0 word1") and text.rstrip().endswith("word399"), text[-80:]
+    assert sum(e["event"] == "interrupt-asked" for e in _events(logf)) == 1
+    assert [e["pid"] for e in _events(logf) if e["event"] == "turn"] == [pid, pid]
+    assert not s.dead and s.proc.poll() is None
+    s.close()
+
+
+def test_a_stopped_answer_whose_reader_has_gone_is_closed_by_the_stop(cli, monkeypatch):
+    """The page aborts its request when you press Stop. If a piece of the answer was on its way to it just then, the
+    stream is left where it was, and nobody advances it again. The stop closes it: the turn ends, and the session
+    answers the next question. (It was closed only when Python came to free the stream; if that took longer than
+    INTERRUPT_GRACE the session was closed as one that didn't stop, and the next question went to a new process
+    with the whole conversation sent again: the Linux run of everything on a23f666, turns by [65441, 65473].)"""
+    import asyncio
+    srv, cancel, chat_session, logf = cli
+    monkeypatch.setattr(chat_session, "INTERRUPT_GRACE", 1.0)
+    s = chat_session.LiveSession("library", "claude", "", "system")
+    pid = s.proc.pid
+
+    class Reader:  # the page's request, as server._sse sees it
+        headers = {"x-rb-stream": "gone-1"}
+
+        async def is_disconnected(self):
+            return False
+
+    def answer():
+        for piece in s.turn("FAKE-SLOW tell me everything", heartbeat=0.2):
+            if piece:
+                yield "data: " + json.dumps({"text": piece}) + "\n\n"
+    body = srv._sse(answer(), Reader()).body_iterator
+    loop = asyncio.new_event_loop()
+    try:
+        assert "word0" in loop.run_until_complete(body.__anext__())  # one piece is read, and then no more:
+        over = s._turn_over
+        assert cancel.cancel("gone-1") is True                        # stopped, with the stream left as it is
+        assert _wait(lambda: over.is_set(), 0.9), "the stopped turn was not ended by the stop"
+        time.sleep(1.2)  # past INTERRUPT_GRACE: a turn still open would have had its session closed
+        assert not s.dead and s.proc.poll() is None
+        assert not cancel.running()
+        want = "Second answer, complete."
+        b64 = base64.urlsafe_b64encode(want.encode()).decode().rstrip("=")
+        with cancel.bound(cancel.begin("gone-2")):
+            assert "".join(s.turn(f"next FAKE-ANSWER:{b64}", heartbeat=0.2)) == want
+        assert [e["pid"] for e in _events(logf) if e["event"] == "turn"] == [pid, pid]
+        # the reader, had it stayed, is told the answer was stopped, and nothing more
+        assert "event: stopped" in loop.run_until_complete(body.__anext__())
+        with pytest.raises(StopAsyncIteration):
+            loop.run_until_complete(body.__anext__())
+    finally:
+        loop.close()
+        s.close()
+
+
 def test_a_session_that_ignores_the_interrupt_is_closed(cli, monkeypatch):
     srv, cancel, chat_session, logf = cli
     monkeypatch.setattr(chat_session, "INTERRUPT_GRACE", 0.5)

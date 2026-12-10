@@ -63,7 +63,9 @@ def _until(fn, timeout):
 
 def _open_paper(base):
     try:
-        return _api(base, "GET", "/api/viewers", timeout=2)["papers"]
+        # (10 s: a server that isn't running refuses at once; one that is may take seconds on a busy machine, and
+        # with 2 s a slow answer read as "not running")
+        return _api(base, "GET", "/api/viewers", timeout=10)["papers"]
     except OSError:
         return None
 

@@ -212,6 +212,10 @@ def _app_modules_restored():
         return {k: v for k, v in sys.modules.items() if k == "app" or k.startswith("app.")}
     before = app_mods()
     yield
+    last = sys.modules.get("app.server")
+    if last is not None and last is not before.get("app.server"):
+        import rb_app
+        rb_app.close_app(last)  # the file's last server: its background threads end with the file (tests/rb_app.py)
     for k in app_mods():
         if k not in before:
             del sys.modules[k]

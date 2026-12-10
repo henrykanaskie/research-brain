@@ -973,6 +973,9 @@ def test_annotate_survives_rewrites_and_handles_nesting_dark_pages_and_keys(env)
         expect(bar).to_be_visible()
         page.keyboard.press("h")  # straight on to the next one, without waiting for the save
     expect(page.locator("#rb-annotate-host .tab .n")).to_have_text("4")
+    # the last one made is the one selected, once its save is answered (the count can be there before that: the
+    # page's notes are read again after each save, and the server may have the last one already)
+    page.wait_for_function("CSS.highlights.get('rb-dk-hl-in-active')?.size === 1")
     # a dark page: the brighter set of colours (from its background, not the system's setting)
     names = page.evaluate("[...CSS.highlights.keys()]")
     assert names and all(n.startswith("rb-dk-hl") for n in names), names
@@ -1034,6 +1037,71 @@ def test_annotate_survives_rewrites_and_handles_nesting_dark_pages_and_keys(env)
 
 
 OFFLINE_WORDS = "Can't reach research brain: is it running? Open it again, then try again."
+
+
+def test_a_highlight_whose_save_is_slow_stays_drawn_and_is_listed_once(env):
+    """Highlights made one after another without waiting: the answer to a later save can come before the answer to
+    an earlier one, and the page's notes are read again after each. The passage still being saved stays drawn, and
+    when its answer comes it is not listed a second time. (It used to be undrawn by the next save, and to count
+    twice; on a slow machine test_annotate_survives_rewrites... then found no inner highlight.)"""
+    ctx, site, sw = env["ctx"], env["site"], env["sw"]
+    url = site.base + "/slowsave.html"
+    site.html("/slowsave.html", REWRITE_HTML.replace("{bg}", "#ffffff").replace("{fg}", "#111111"))
+    page = ctx.new_page()
+    errors = []
+    page.on("pageerror", lambda e: errors.append(str(e)))
+    page.goto(url)
+    tid = annotate(env, url)
+    bar = page.locator("#rb-annotate-host .bar")
+    count = page.locator("#rb-annotate-host .tab .n")
+    drawn = ("[...CSS.highlights.keys()].filter((k) => k.startsWith('rb-hl')).flatMap((k) => [...CSS.highlights.get(k)])"
+             ".filter((r) => r.startContainer.isConnected).map(String)")
+    # the extension's requests to the app go through its service worker: the answer to the save of "fast gyration"
+    # is held there (the app has saved it) until the test lets it go
+    sw.evaluate("""() => { self.__rbFetch = self.__rbFetch || self.fetch; self.__rbHeld = [];
+      self.fetch = async (u, o) => {
+        const r = await self.__rbFetch(u, o);
+        if (String(u).endsWith('/api/clip') && o && String(o.body || '').includes('"quote":"fast gyration"'))
+          await new Promise((go) => self.__rbHeld.push(go));
+        return r;
+      }; }""")
+    try:
+        _drag_text(page, "#r3", "Averages over", "#r3", "field lines")
+        expect(bar).to_be_visible()
+        page.keyboard.press("h")
+        expect(count).to_have_text("1")
+        _drag_text(page, "#r3", "fast gyration", "#r3", "fast gyration")
+        expect(bar).to_be_visible()
+        page.keyboard.press("h")
+        sw.evaluate("""() => new Promise((res) => { const t = setInterval(() => { if (self.__rbHeld.length) { clearInterval(t); res(1); } }, 20); })""")
+        assert "fast gyration" in page.evaluate(drawn)  # drawn while it is being saved
+        # the next highlight is saved and answered, and the page's notes are read again: three now
+        _drag_text(page, "#r2", "kinetic Bohm", "#r2", "collisionless")
+        expect(bar).to_be_visible()
+        page.keyboard.press("h")
+        expect(count).to_have_text("3")
+        assert sw.evaluate("self.__rbHeld.length") == 1  # still not answered
+        now = page.evaluate(drawn)
+        assert "fast gyration" in now and len(set(now)) == 3, now  # all three are drawn
+        assert iso(env, tid, "window.__rbAnnotate.state().anchored") == 3
+        # its answer comes: listed once, drawn once as the inner highlight, and the one made last stays selected
+        sw.evaluate("self.__rbHeld.splice(0).forEach((go) => go())")
+        page.wait_for_function("(CSS.highlights.get('rb-hl-in')?.size || 0) === 1 && [...CSS.highlights.get('rb-hl-in')].map(String)[0] === 'fast gyration'")
+        expect(page.locator("#rb-annotate-host .toast")).to_contain_text("Highlighted")
+        expect(count).to_have_text("3")
+        assert sorted(page.evaluate(drawn)) == sorted(set(now)), page.evaluate(drawn)  # each drawn once
+        assert page.evaluate("[...(CSS.highlights.get('rb-hl-active') || [])].map(String)") == [now_kinetic(page)]
+        assert iso(env, tid, "window.__rbAnnotate.state()") == {"on": True, "count": 3, "anchored": 3}
+    finally:
+        sw.evaluate("() => { (self.__rbHeld || []).splice(0).forEach((go) => go()); if (self.__rbFetch) self.fetch = self.__rbFetch; }")
+    assert len(api(env, "GET", f"/api/fragments?url={urllib.request.quote(url, safe='')}")["fragments"]) == 3
+    assert not errors, errors
+    page.close()
+
+
+def now_kinetic(page):
+    return page.evaluate("(() => { const t = document.querySelector('#r2').textContent; "
+                         "return t.slice(t.indexOf('kinetic Bohm'), t.indexOf('collisionless') + 'collisionless'.length); })()")
 
 
 def test_viewer_ask_names_your_ai_survives_slow_answers_and_says_when_research_brain_is_down(env, tmp_path):

@@ -24,6 +24,7 @@ from pydantic import BaseModel
 from . import diskspace, fsio, linked, topics as topics_mod
 
 CHECK_EVERY = 600   # seconds between checks of every folder while the app runs
+FIRST_CHECK = 20    # seconds after the app starts before the first of them
 HOLD_LIMIT = 500 << 20  # PDFs downloaded to read that couldn't be sent back online: pause past this much
 SUGGEST_INSTRUCTION = (
     "A researcher keeps PDFs of papers in the FOLDERS below; each folder is listed with the file names in it. "
@@ -52,6 +53,7 @@ ctx = Ctx()
 _jobs: dict[str, dict] = {}
 _running: dict[str, str] = {}   # folder id -> job id
 _lock = threading.Lock()
+_keep: dict = {"stop": None}   # set when the app stops: ends the regular check (_keep_up)
 
 
 def install(app, *, store, import_one, file_in_topic, ask, publish, read_later=None, held=None):
@@ -167,7 +169,18 @@ def install(app, *, store, import_one, file_in_topic, ask, publish, read_later=N
         _publish(gone)
         return {"ok": True, "papers": len(gone)}
 
-    threading.Thread(target=_keep_up, daemon=True, name="rb-linked-folders").start()
+    # the regular check runs while the app does: from its start to its shutdown, and not for a server that was only
+    # imported (it used to start here and never end, also after the app had stopped)
+    @app.on_event("startup")
+    def _start_keep_up():
+        _stop_keep_up()
+        _keep["stop"] = stop = threading.Event()
+        threading.Thread(target=_keep_up, args=(stop,), daemon=True, name="rb-linked-folders").start()
+
+    @app.on_event("shutdown")
+    def _stop_keep_up():
+        if _keep["stop"] is not None:
+            _keep["stop"].set()
 
 
 def _valid(path: str) -> Path:
@@ -347,13 +360,15 @@ def _leave_topic(nid: str, name: str) -> None:
             pass
 
 
-def _keep_up() -> None:
-    """Check every folder a little after the app starts, then every CHECK_EVERY seconds."""
-    time.sleep(20)
+def _keep_up(stop: threading.Event) -> None:
+    """Check every folder a little after the app starts, then every CHECK_EVERY seconds, until the app stops."""
+    if stop.wait(FIRST_CHECK):
+        return
     while True:
         try:
             for f in ctx.store.links.folders():
                 start(f["id"], auto=True)
         except Exception:
             traceback.print_exc()
-        time.sleep(CHECK_EVERY)
+        if stop.wait(CHECK_EVERY):
+            return
