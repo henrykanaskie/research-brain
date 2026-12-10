@@ -2084,26 +2084,29 @@ html .chat-v2 .cmp-scope-menu #chat-scope .cs-related { display: flex; gap: 6px;
 /* How an AI answer reads in the chat: headings larger than the text (they were smaller: 15 and 14 px beside 16 px
    text), air between paragraphs and list items, and text lines no longer than a comfortable measure when the chat
    is dragged wide (tables, figures and code keep the whole width). Sizes are in em of the answer's own text. */
+/* None of this reaches into a drawn block (.md-visual: slides, figures, cards): a slide's paragraphs and equations
+   are laid out by the server to the pixel, and a paragraph margin or an equation margin from here made their text
+   taller than its box. */
 .chat-v2 .msg.assistant .msg-body.md { line-height: 1.62; }
 .chat-v2 .msg.assistant .msg-body.md > :is(p, ul, ol, h1, h2, h3, h4, blockquote) { max-width: 46em; }
-.chat-v2 .msg.assistant .msg-body.md p { margin: 0 0 .85em; }
-.chat-v2 .msg.assistant .msg-body.md :is(h1, h2, h3, h4) { margin: 1.45em 0 .5em; line-height: 1.3; letter-spacing: -.005em; }
-.chat-v2 .msg.assistant .msg-body.md h1 { font-size: 1.3em; }
-.chat-v2 .msg.assistant .msg-body.md h2 { font-size: 1.18em; }
-.chat-v2 .msg.assistant .msg-body.md h3 { font-size: 1.06em; }
-.chat-v2 .msg.assistant .msg-body.md h4 { font-size: 1em; }
-.chat-v2 .msg.assistant .msg-body.md :is(ul, ol) { margin: 0 0 .85em; }
-.chat-v2 .msg.assistant .msg-body.md li { margin: .32em 0; }
-.chat-v2 .msg.assistant .msg-body.md li > p { margin-bottom: .4em; }
-.chat-v2 .msg.assistant .msg-body.md li > :is(ul, ol) { margin-bottom: .2em; }
-.chat-v2 .msg.assistant .msg-body.md :is(h1, h2, h3) + :is(ul, ol) { margin-top: 0; }
-.chat-v2 .msg.assistant .msg-body.md blockquote { margin: 0 0 .85em; }
-.chat-v2 .msg.assistant .msg-body.md .md-table { margin: .2em 0 1em; }
-.chat-v2 .msg.assistant .msg-body.md table { font-size: .9em; line-height: 1.45; }
-.chat-v2 .msg.assistant .msg-body.md :is(th, td) { padding: 6px 10px; }
-.chat-v2 .msg.assistant .msg-body.md th { font-size: .92em; }
-.chat-v2 .msg.assistant .msg-body.md .katex-display { margin: .75em 0 .9em; }
-.chat-v2 .msg.assistant .msg-body.md hr { margin: 1.3em 0; }
+.chat-v2 .msg.assistant .msg-body.md p:not(:where(.md-visual *)) { margin: 0 0 .85em; }
+.chat-v2 .msg.assistant .msg-body.md :is(h1, h2, h3, h4):not(:where(.md-visual *)) { margin: 1.45em 0 .5em; line-height: 1.3; letter-spacing: -.005em; }
+.chat-v2 .msg.assistant .msg-body.md h1:not(:where(.md-visual *)) { font-size: 1.3em; }
+.chat-v2 .msg.assistant .msg-body.md h2:not(:where(.md-visual *)) { font-size: 1.18em; }
+.chat-v2 .msg.assistant .msg-body.md h3:not(:where(.md-visual *)) { font-size: 1.06em; }
+.chat-v2 .msg.assistant .msg-body.md h4:not(:where(.md-visual *)) { font-size: 1em; }
+.chat-v2 .msg.assistant .msg-body.md :is(ul, ol):not(:where(.md-visual *)) { margin: 0 0 .85em; }
+.chat-v2 .msg.assistant .msg-body.md li:not(:where(.md-visual *)) { margin: .32em 0; }
+.chat-v2 .msg.assistant .msg-body.md li > p:not(:where(.md-visual *)) { margin-bottom: .4em; }
+.chat-v2 .msg.assistant .msg-body.md li > :is(ul, ol):not(:where(.md-visual *)) { margin-bottom: .2em; }
+.chat-v2 .msg.assistant .msg-body.md :is(h1, h2, h3) + :is(ul, ol):not(:where(.md-visual *)) { margin-top: 0; }
+.chat-v2 .msg.assistant .msg-body.md blockquote:not(:where(.md-visual *)) { margin: 0 0 .85em; }
+.chat-v2 .msg.assistant .msg-body.md .md-table:not(:where(.md-visual *)) { margin: .2em 0 1em; }
+.chat-v2 .msg.assistant .msg-body.md table:not(:where(.md-visual *)) { font-size: .9em; line-height: 1.45; }
+.chat-v2 .msg.assistant .msg-body.md :is(th, td):not(:where(.md-visual *)) { padding: 6px 10px; }
+.chat-v2 .msg.assistant .msg-body.md th:not(:where(.md-visual *)) { font-size: .92em; }
+.chat-v2 .msg.assistant .msg-body.md .katex-display:not(:where(.md-visual *)) { margin: .75em 0 .9em; }
+.chat-v2 .msg.assistant .msg-body.md hr:not(:where(.md-visual *)) { margin: 1.3em 0; }
 .chat-v2 .msg.assistant .msg-body.md > :first-child { margin-top: 0; }
 .chat-v2 .msg.assistant .msg-body.md > :last-child { margin-bottom: 0; }
 /* Words of an answer being written come in softly (static/app.js softNew: each stretch of new text carries the
