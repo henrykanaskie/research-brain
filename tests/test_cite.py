@@ -505,8 +505,11 @@ def test_auto_export_validates_paths_and_rewrites_on_change(server, tmp_path):
     try:
         add(srv, title="Gamma paper", authors=["Gus Gamma"], year=2003)
         for _ in range(100):
-            if "gamma2003gamma" in target.read_text(encoding="utf-8"):
-                break
+            try:
+                if "gamma2003gamma" in target.read_text(encoding="utf-8"):
+                    break
+            except PermissionError:  # Windows: read just as the thread swaps the file in (platforms build of 68814a7)
+                pass
             time.sleep(0.05)
         assert "gamma2003gamma" in target.read_text(encoding="utf-8")
     finally:

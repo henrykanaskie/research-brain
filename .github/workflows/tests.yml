@@ -409,7 +409,9 @@ jobs:
   impact-map:
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    # mapping runs every test file alone under coverage: 55 minutes on 0063388, cut off at 60 with 212 of 262 files
+    # mapped on 68814a7 (the same files about a fifth slower that time)
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
