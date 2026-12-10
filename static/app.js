@@ -428,7 +428,10 @@
 
   /** Markdown for a half-written answer: hold back an unclosed trailing $…$, $$…$$, \(…\) or \[…\] so
    *  KaTeX only ever sees balanced math (the open segment shows as plain text until it closes). */
-  function partialMD(src) {
+  function partialMD(src) { return renderMD(heldMD(src)); }
+  /** The Markdown partialMD draws: the answer so far without its unfinished end (also what is kept of an answer
+   *  you stopped: what was on screen, not a table's bare header line or half an equation as raw text). */
+  function heldMD(src) {
     const s = String(src || '');
     let i = 0, open = -1, openLen = 0;
     while (i < s.length) {
@@ -458,7 +461,7 @@
     // unfinished math is held back until it closes (shown as raw TeX it wrapped over lines, then collapsed into
     // the typeset equation: the answer jumped), and so is the rest of the markdown that changes shape once
     // complete (holdTail)
-    return renderMD(holdTail(open === -1 ? s : s.slice(0, open)));
+    return holdTail(open === -1 ? s : s.slice(0, open));
   }
   /** The end of a streaming answer without what would draw differently a moment later: a last line that is
    *  only a marker ("-", "1.", "#", "---" turns the paragraph above into a heading for a moment), a table
@@ -481,9 +484,16 @@
     if (start < end) {
       const done = end - start - (open ? 1 : 0);  // finished table lines
       if (done < 2 || !/^\s*\|?\s*:?-{2,}/.test(lines[start + 1])) lines.length = start;
-      else if (open) lines.pop();
+      // the row being written fills in cell by cell (the cells it has not reached yet are empty): held back whole,
+      // a table of long rows stood still for seconds and then grew by a row at once
+      else if (open && !/^\s*\|[^|]*[^|\s]/.test(lines[lines.length - 1])) lines.pop();
     }
     let out = lines.join('\n');
+    // a [[link]] still being written: its name is not shown as text first (a citation's long id ran across the
+    // line, then shrank into the paper's title)
+    const lk = out.lastIndexOf('[[');
+    if (lk >= 0 && out.indexOf(']]', lk) < 0 && out.indexOf('\n', lk) < 0) out = out.slice(0, lk).replace(/[ \t]+$/, '');
+    else if (out.endsWith('[') && !out.endsWith('[[')) out = out.slice(0, -1);
     const para = out.slice(out.lastIndexOf('\n\n') + 1);
     const cut = (mark) => { const i = out.lastIndexOf(mark); if (i >= 0) out = out.slice(0, i) + out.slice(i + mark.length); };
     if ((para.match(/\*\*/g) || []).length % 2) cut('**');
@@ -522,6 +532,10 @@
         // never stop inside a word: words appear whole
         const sp = latest.slice(shown).search(/[\s]/);
         if (shown < latest.length && sp > 0 && sp < 24) shown += sp;
+        // a [[link]] that has arrived whole is shown at once: while its name is being revealed nothing new is on
+        // screen (holdTail), which read as a pause before every citation
+        const lk = latest.lastIndexOf('[[', shown - 1), end = lk < 0 ? -1 : latest.indexOf(']]', lk);
+        if (end >= shown - 1 && end - lk < 200) shown = Math.min(latest.length, end + 2);
       }
       if (shown !== painted && now - last >= 30) { last = now; painted = shown; paint(latest.slice(0, shown)); }
       if (shown < latest.length || painted !== shown) raf = requestAnimationFrame(frame);
@@ -7292,6 +7306,7 @@
    *  shrunk to half its size had 6 px labels until a reload. Those on screen when a resize stops, the rest as they
    *  come into view; never during the drag. What you were reading stays where it was once they're drawn. */
   const figRoom = () => Math.max(300, Math.min(760, Math.round((chatLog.clientWidth || 0) - 64)));
+  let figHold = null;  // the hold on your place while figures are drawn again (refigure)
   function refigure(msgs) {
     if (!window.RBVisuals || $('#chat').hidden || !chatLog.clientWidth) return;
     const room = figRoom(), redo = [];
@@ -7303,7 +7318,15 @@
       if (boxes.length) redo.push([m, boxes]);
     }
     if (!redo.length) return;
-    const a = !chatFollow ? chatAnchor() : null, since = chatUserAt;
+    // One hold at a time. Figures of another message asked to be drawn again while a hold is on (a message coming
+    // into view as the log settles) join it and its place: a second hold took its own place from the log as it
+    // stood at that moment, which could be between a figure above growing and the first hold putting the view
+    // back, and the two then pulled against each other until the first gave up (the view ended a figure's height
+    // away from what you were reading, about one resize in seven with the chat's line heights of late 2026).
+    const joined = figHold && figHold.since === chatUserAt ? figHold : null;
+    const hold = joined || { a: !chatFollow ? chatAnchor() : null, since: chatUserAt, redo: [], still: 0, until: 0 };
+    hold.until = performance.now() + 3000; hold.still = 0;
+    hold.redo.push(...redo);
     for (const [m, boxes] of redo) {
       for (const box of boxes) {
         // a mermaid flowchart the app drew as a diagram is drawn again from the mermaid the answer holds
@@ -7319,17 +7342,20 @@
     }
     // the figures draw a moment later (a task each, and a chart's drawing replaces its placeholder a frame after
     // that): your place is held each frame until the log has stayed still for a while, unless you scroll meanwhile
-    const until = performance.now() + 3000;
-    let still = 0, lastH = -1;
+    if (joined) return;
+    figHold = hold;
+    let lastH = -1;
     const settle = () => {
-      if (chatUserAt !== since || !chatLog.isConnected) return;
+      if (figHold !== hold) return;
+      if (chatUserAt !== hold.since || !chatLog.isConnected) { figHold = null; return; }
       if (chatFollow) chatScroll(chatLog.scrollHeight);
-      else if (a) chatToAnchor(a);
-      const busy = redo.some(([m]) => m.querySelector('.md-visual-wait, pre > code.language-chart, pre > code.language-diagram, pre > code.language-mermaid'));
+      else if (hold.a) chatToAnchor(hold.a);
+      const busy = hold.redo.some(([m]) => m.querySelector('.md-visual-wait, pre > code.language-chart, pre > code.language-diagram, pre > code.language-mermaid'));
       const hgt = chatLog.scrollHeight;
-      still = !busy && hgt === lastH ? still + 1 : 0;
+      hold.still = !busy && hgt === lastH ? hold.still + 1 : 0;
       lastH = hgt;
-      if (still < 12 && performance.now() < until) requestAnimationFrame(settle);
+      if (hold.still < 12 && performance.now() < hold.until) requestAnimationFrame(settle);
+      else figHold = null;
     };
     requestAnimationFrame(settle);
   }
@@ -7661,6 +7687,54 @@
   function renderAnswerMD(src) {
     return mdBlocks(src).map(mdCached).join('\n');
   }
+  /** Words just written come in softly (style.css .rb-new, a short fade): the block being written is drawn again
+   *  on every repaint, so each stretch of new text is wrapped with the moment it first showed and its fade carries
+   *  on from there (a negative animation-delay) instead of starting over. `f` is what the block showed before
+   *  ({len, marks: [from, to, when]}, counted in characters of text; an equation or a drawing counts as one).
+   *  Nothing is wrapped with reduced motion, and nothing runs once the answer is finished (it is drawn plain). */
+  const SOFT_MS = 300;
+  const calmQ = window.matchMedia ? window.matchMedia('(prefers-reduced-motion: reduce)') : null;
+  function softNew(root, f, now) {
+    if (calmQ && calmQ.matches) return null;
+    f = f || { len: 0, marks: [] };
+    const parts = [];
+    let len = 0;
+    const visit = (n) => {
+      for (let c = n.firstChild; c; c = c.nextSibling) {
+        if (c.nodeType === 3) { if (/\S/.test(c.data)) parts.push([c, len]); len += c.data.length; }
+        else if (c.nodeType === 1) {
+          if (c.classList.contains('katex') || c.localName === 'svg' || c.localName === 'img') { parts.push([c, len]); len += 1; }
+          else visit(c);
+        }
+      }
+    };
+    visit(root);
+    if (len > f.len) f.marks.push([f.len, len, now]);
+    f.len = len;
+    f.marks = f.marks.filter((m) => now - m[2] < SOFT_MS);
+    if (!f.marks.length) return f;
+    const soft = (t) => { const sp = document.createElement('span'); sp.className = 'rb-new'; sp.style.animationDelay = `-${Math.round(now - t)}ms`; return sp; };
+    for (const [node, start] of parts) {
+      if (node.nodeType === 1) {
+        const m = f.marks.find((x) => start >= x[0] && start < x[1]);
+        if (m) { node.classList.add('rb-new'); node.style.animationDelay = `-${Math.round(now - m[2])}ms`; }
+        continue;
+      }
+      const L = node.data.length;
+      for (let c = f.marks.length - 1; c >= 0; c--) {  // from the end, so the offsets before it still hold
+        const a = Math.max(f.marks[c][0], start) - start, b = Math.min(f.marks[c][1], start + L) - start;
+        if (a >= b) continue;
+        const mid = a ? node.splitText(a) : node;
+        if (b - a < mid.data.length) mid.splitText(b - a);
+        if (!/\S/.test(mid.data)) continue;
+        const sp = soft(f.marks[c][2]);
+        mid.replaceWith(sp);
+        sp.append(mid);
+        if (!a) break;  // the node itself went into the span: nothing is left before it
+      }
+    }
+    return f;
+  }
   /** One live repaint from the answer's Markdown: only the blocks that changed (normally the last) are rendered
    *  and swapped in; the log is measured only when something at or above what you're reading changed. */
   function paintLiveMD(el, md) {
@@ -7674,8 +7748,14 @@
     while (k < st.length && k < blocks.length - 1 && !st[k].tail && st[k].src === blocks[k]) k++;
     let kept = 0;
     for (let i = 0; i < k; i++) kept += st[i].els;
-    for (let i = st.length - 1; i >= k; i--) for (const n of st[i].nodes) n.remove();
+    // a table being written that is already as small as it gets keeps that size as it grows (its width only grows):
+    // not measured again at full size on every repaint
+    const was = st.length && st[st.length - 1].tail ? st[st.length - 1].nodes.find((n) => n.nodeType === 1 && n.classList.contains('md-table')) : null;
+    const wasT = was && was.querySelector('table'), small = wasT && wasT.style.fontSize === '75%' ? wasT.__natW : undefined, wasAt = st.length - 1;
+    const fades = [], now = performance.now();
+    for (let i = st.length - 1; i >= k; i--) { fades[i] = st[i].fade; for (const n of st[i].nodes) n.remove(); }
     st.length = k;
+    let wide = false;
     for (let i = k; i < blocks.length; i++) {
       const tail = i === blocks.length - 1;
       const tpl = document.createElement('template');
@@ -7684,10 +7764,19 @@
       // the place of the <pre> the block's record held, so the next repaint removed only that detached <pre> and a
       // figure being written left one more placeholder behind on every repaint (dozens of boxes for two figures)
       if (tpl.content.querySelector('pre')) drawLater(tpl.content);
+      if (!wide && tpl.content.querySelector('table, .katex-display')) wide = true;
+      const fade = softNew(tpl.content, fades[i], now);
       const nodes = [...tpl.content.childNodes];
+      if (tail && small !== undefined && i === wasAt) {
+        const box = nodes.find((n) => n.nodeType === 1 && n.classList.contains('md-table')), t = box && box.querySelector('table');
+        if (t) { t.__natW = small; t.style.fontSize = '75%'; }
+      }
       el.append(...nodes);
-      st.push({ src: blocks[i], nodes, tail, els: nodes.filter((n) => n.nodeType === 1).length });
+      st.push({ src: blocks[i], nodes, tail, fade, els: nodes.filter((n) => n.nodeType === 1).length });
     }
+    // a wide table or equation is fitted to the chat as it is written (fitted only once the answer was finished, or
+    // when a font happened to arrive, it shrank then and everything under it moved up)
+    if (wide) fitWide(el);
     if (chatFollow) chatGlide();
     else if (a) {
       // what you're reading moves only if something above it changed: a paragraph of this answer at or after
@@ -8030,6 +8119,8 @@
   window.addEventListener('rb:stream-status', (e) => {
     const m = S.chat[S.chat.length - 1];
     if (m && m.pending && !m.live && e.detail && e.detail.text && m.waiting !== e.detail.text) { m.waiting = String(e.detail.text).slice(0, 120); renderChat(); }
+    // the AI has what was sent and thinks before it writes: the line says so (it said "reading your library" until the first word)
+    else if (m && m.pending && !m.live && e.detail && e.detail.phase === 'thinking' && !m.thinking) { m.thinking = true; renderChat(); }
   });
   // Messages already drawn are kept (chatCache) and reused while they and what they show are unchanged: a
   // finished message is never rebuilt or typeset again. A message still being answered, a novelty check (its
@@ -8496,7 +8587,7 @@
         live.cancel();
         if (ctl && ctl.signal.aborted) {
           const said = noAskMarkers(noMemoryTag(soFar)).trim();
-          r = { answer: S.chatStopped ? closeCutBlock(said) : said, cut: true, stopped: !!S.chatStopped };
+          r = { answer: S.chatStopped ? closeCutBlock(heldMD(said).trim()) : said, cut: true, stopped: !!S.chatStopped };
         } else if (e.claude || S.chatGeneral || round || pending.web) throw e;
         else {
           console.warn('chat streaming failed, retrying without streaming:', e);
