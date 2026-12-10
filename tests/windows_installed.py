@@ -52,6 +52,48 @@ def check(name):
     return wrap
 
 
+class Parts:
+    """Checks that don't depend on each other: run() starts with those that failed most in the latest CI and
+    release runs (tests/failure_history.json, through tests/suite_order.py), then the rest in the order they were
+    written. A check given with_previous=True needs what the one before it left behind and stays right behind it,
+    wherever that one goes; `then` is called after the check. Every check runs once, as with @check. Without a
+    readable history the order is the written one."""
+
+    def __init__(self, script: str):
+        self.script, self.units = script, []
+
+    def check(self, name, with_previous=False, then=None):
+        def wrap(fn):
+            if with_previous and self.units:
+                self.units[-1].append((name, fn, then))
+            else:
+                self.units.append([(name, fn, then)])
+            return fn
+        return wrap
+
+    def order(self) -> list:
+        units = list(self.units)
+        try:
+            import suite_order
+            history = suite_order.check_history(self.script)
+            worst = {}
+            for i, unit in enumerate(units):
+                hit = [history[name] for name, _, _ in unit if name in history]
+                if hit:
+                    worst[i] = (max(c for c, _ in hit), max(d for _, d in hit))
+            return [units[i] for i in suite_order.most_failing_first(list(range(len(units))), worst)]
+        except Exception:  # noqa: BLE001  the order is a convenience: never a reason not to run the checks
+            return units
+
+    def run(self) -> None:
+        units, self.units = self.order(), []
+        for unit in units:
+            for name, fn, then in unit:
+                check(name)(fn)
+                if then:
+                    then()
+
+
 def token_headers(extra=None):
     """The app's local access token, from its data folder, as any program run by the owner sends it (app/localauth.py).
     A version from before the token has no file: no header."""

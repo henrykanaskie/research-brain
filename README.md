@@ -920,6 +920,19 @@ Tests that measure speed (marked `timing`) run alone after the parallel ones. CI
 pushes and everything on main, on releases and every Monday, when it also rebuilds the map
 (`python scripts/build_impact_map.py`).
 
+A full run starts with the test files that failed most in the latest CI and release runs, the most failures first,
+so a likely failure shows in the first minutes instead of after the whole run; then come the files that used to run
+in the last tenth, then the rest in their usual order (`tests/suite_order.py`; a run of some files keeps its own
+order, and `RB_TEST_ORDER=natural` turns the rule off). The tests that measure speed then run first instead of
+last when one of their files is among the ten that failed most. The counts are in `tests/failure_history.json`. To refresh
+them, run `python scripts/failure_history.py` (it reads the logs of the last 200 runs of the tests and release
+workflows with the GitHub command line, `gh`, signed in; `--runs N` for a longer window, `--report` to only print
+the table) and commit the file. It writes file names, test names, counts and dates only. Nothing in CI rewrites it.
+The file also counts the checks of the scripts that drive the installed app (`tests/windows_update.py` and the
+like): the update script runs the checks that do not depend on each other in the same order of failures. And a
+test that fails is named in the output when it fails (`FAILED so far: ...`, on GitHub also as an annotation on the
+run's page), not only in the report at the end.
+
 ## Answer quality evaluation (for contributors)
 
 `scripts/eval_quality.py` checks that answers through research brain are at least as good as asking the same model

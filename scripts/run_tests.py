@@ -9,8 +9,11 @@ RB_TEST_WORKERS sets the default number of workers ("auto": half the CPUs, at mo
 browser). scripts/test_changed.py
 runs only the tests a change can reach, the same way.
 
-A full run starts with the files that used to run in its last tenth, then the rest in their old order
-(tests/suite_order.py, applied by tests/conftest.py). The timing tests stay last; TIMING_FIRST runs them first.
+A full run starts with the files that failed most in the latest CI and release runs (tests/failure_history.json,
+rebuilt by scripts/failure_history.py), then the files that used to run in its last tenth, then the rest in their
+old order (tests/suite_order.py, applied by tests/conftest.py). The timing tests run last, unless one of their
+files is among the ten that failed most: then they run first (as with TIMING_FIRST), so its result comes in the
+first minutes too.
 """
 from __future__ import annotations
 
@@ -21,7 +24,27 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-TIMING_FIRST = False  # True: the timing tests (alone) before the parallel tests instead of after them
+TIMING_FIRST = False  # True: the timing tests (alone) always before the parallel tests instead of after them
+TIMING_TOP = 10  # a timing file among this many most-failing files: the timing tests run first
+
+
+def timing_first(targets: list[str]) -> bool:
+    """The timing tests go before the parallel ones when TIMING_FIRST says so, or when this is a full run and one of
+    the TIMING_TOP files that failed most in the latest runs (tests/failure_history.json) is a timing file."""
+    if TIMING_FIRST:
+        return True
+    try:
+        if str(ROOT / "tests") not in sys.path:
+            sys.path.insert(0, str(ROOT / "tests"))
+        import suite_order
+        if not suite_order.is_full_run(list(targets), ROOT, ROOT / "tests"):
+            return False
+        history = suite_order.load_history()
+        top = suite_order.most_failing_first(list(history), history)
+        top = [f for f in top if (ROOT / f).is_file()][:TIMING_TOP]
+        return any("pytest.mark.timing" in (ROOT / f).read_text(encoding="utf-8") for f in top)
+    except Exception:  # noqa: BLE001  the order is a convenience: never a reason not to run the tests
+        return False
 
 
 def workers(n: str) -> str:
@@ -47,7 +70,7 @@ def run(targets: list[str], n: str = "auto", extra: list[str] | None = None) -> 
     parallel = (base + ["-m", "not timing", *par, *extra], "")
     timing = (base + ["-m", "timing", *extra], "   (timing tests, alone)")
     codes = []
-    for cmd, note in (timing, parallel) if TIMING_FIRST else (parallel, timing):
+    for cmd, note in (timing, parallel) if timing_first(targets) else (parallel, timing):
         print("$ pytest " + " ".join(cmd[3:]) + note, flush=True)
         codes.append(subprocess.call(cmd, cwd=ROOT))
     codes = [c for c in codes if c not in (0, 5)]

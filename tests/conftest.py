@@ -109,11 +109,17 @@ except ImportError:  # pragma: no cover
     HAVE_PLUGIN = False
 
 
+_CONFIG = None
+
+
 def pytest_configure(config):
+    global _CONFIG
+    _CONFIG = config
     config.addinivalue_line("markers", "timeout(seconds): per-test time limit (pytest-timeout)")
     config.addinivalue_line("markers", "timing: measures speed; scripts/run_tests.py runs these alone, after the "
                                        "parallel tests, so a busy machine doesn't fail them")
-    # The order of a full run (tests/suite_order.py): the last tenth of the files goes first. Under xdist the
+    # The order of a full run (tests/suite_order.py): the files that failed most in the latest runs, then the
+    # last tenth of the files, then the rest. Under xdist the
     # controller must then keep the order the workers collected instead of starting the largest files first.
     config._rb_rotate = suite_order.is_full_run(list(config.args), Path(config.rootpath))
     reorders = getattr(config.option, "loadscopereorder", False)
@@ -129,13 +135,32 @@ def pytest_configure(config):
 @pytest.hookimpl(trylast=True)  # after -m, -k and --deselect, so the tenth is of the tests that run
 def pytest_collection_modifyitems(config, items):
     if getattr(config, "_rb_rotate", False) and items:
-        order = suite_order.run_order([it.nodeid for it in items], config._rb_largest_first)
+        order = suite_order.run_order([it.nodeid for it in items], config._rb_largest_first,
+                                      suite_order.load_history())
         items[:] = [items[i] for i in order]
     if not HAVE_PLUGIN or TIMEOUT <= 0 or config.getoption("timeout", None):
         return  # an explicit --timeout on the command line wins
     for item in items:
         if not item.get_closest_marker("timeout"):
             item.add_marker(pytest.mark.timeout(TIMEOUT, method="thread"))
+
+
+def pytest_runtest_logreport(report):
+    """A failure is said when it happens, with its test and the first line of the error, not only in the report at the
+    end of the run (36 minutes later on CI, where -q shows an F among the dots until then). On GitHub it is also an
+    annotation, which the run's page shows while the job is still running. The run goes on as before."""
+    if _CONFIG is None or hasattr(_CONFIG, "workerinput") or not report.failed:
+        return  # under xdist the controller gets every worker's reports: said once, there
+    try:
+        line = suite_order.failure_line(report.nodeid, report.when, getattr(report, "longreprtext", ""))
+        out = _CONFIG.pluginmanager.get_plugin("terminalreporter")
+        if out is not None:
+            out.write("\n")  # off the row of dots
+            out.write_line(line, red=True)
+            if os.environ.get("GITHUB_ACTIONS") == "true":
+                out.write_line(suite_order.github_error(line))
+    except Exception:  # noqa: BLE001  saying it early is a convenience: the report at the end is what counts
+        pass
 
 
 @pytest.fixture(scope="module", autouse=True)

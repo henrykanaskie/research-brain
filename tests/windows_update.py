@@ -18,7 +18,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import windows_installed as W  # noqa: E402
-from windows_installed import DATA, SHOTS, api, check, failed, log_tail, open_app, processes, pdf, upload  # noqa: E402
+from windows_installed import DATA, SHOTS, Parts, api, check, failed, log_tail, open_app, processes, pdf, upload  # noqa: E402
 
 UPD = DATA / "update"
 
@@ -271,8 +271,13 @@ def real() -> None:
 
 def local(root: Path) -> None:
     """root holds made-up releases: good (9.9.9), good2 (9.9.12), cant (9.9.10, needs a package that doesn't exist),
-    dies (9.9.11, installs but its server doesn't start), and this version's own wheel in own/."""
+    dies (9.9.11, installs but its server doesn't start), and this version's own wheel in own/.
+
+    The order: the first check (it opens the app and adds the papers the others count), then the five checks that
+    leave this version installed, those that failed most in the latest runs first (Parts: tests/failure_history.json),
+    then the two updates, which change the version and so stay last, in their order."""
     first: list = []
+    part = Parts("windows_update.py")
 
     @check("opens while a newer release is out")
     def _():
@@ -286,7 +291,7 @@ def local(root: Path) -> None:
             upload(f"u{i}.pdf", pdf(f"A paper from before the update number {i}", [f"marker before{i}"]))
         return t
 
-    @check("opens as quickly when the update source can't be reached (no internet, a firewall)")
+    @part.check("opens as quickly when the update source can't be reached (no internet, a firewall)")
     def _():
         offer("https://10.255.255.1/latest.json")  # nobody answers there
         t = opened()
@@ -294,7 +299,7 @@ def local(root: Path) -> None:
         assert hwnd() and api("GET", "/api/status", timeout=5)
         return t
 
-    @check("a release that can't be installed here: refused with a reason, and nothing was stopped")
+    @part.check("a release that can't be installed here: refused with a reason, and nothing was stopped")
     def _():
         offer(str(root / "cant"))
         opened()
@@ -308,7 +313,7 @@ def local(root: Path) -> None:
         assert version() == first[0] and hwnd() and pid & {p["ProcessId"] for p in mine()}
         assert not (UPD / "updating.json").exists()
 
-    @check("a release whose server doesn't start: this version is put back, and opens")
+    @part.check("a release whose server doesn't start: this version is put back, and opens", then=lambda: dump("after-dies"))
     def _():
         import shutil
         UPD.mkdir(parents=True, exist_ok=True)
@@ -336,9 +341,9 @@ def local(root: Path) -> None:
         r = r or result() or api("GET", "/api/update", timeout=20).get("shown_result")  # shown and acknowledged by now
         assert r and not r["ok"] and r.get("to") == "9.9.11", r
         return f"{time.time() - t0:.0f} s"
-    dump("after-dies")
 
-    @check("an update killed before it got anywhere (switched off, antivirus): opens at once, on this version")
+    # with_previous: this one acknowledges the put-back update's result first, in the app that check left open
+    @part.check("an update killed before it got anywhere (switched off, antivirus): opens at once, on this version", with_previous=True)
     def _():
         api("POST", "/api/update/ack", {})
         offer(str(root / "good"))
@@ -354,7 +359,8 @@ def local(root: Path) -> None:
         assert hwnd(), "the window closed itself"
         return f"{t}, version {version()}, {time.time() - t0:.0f} s in all"
 
-    @check("a leftover marker from an older version's dead update: opens at once")
+    # with_previous: it ends with the app closed, which the check above could not start from
+    @part.check("a leftover marker from an older version's dead update: opens at once", with_previous=True)
     def _():
         start_fresh()
         now = dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds")
@@ -369,6 +375,7 @@ def local(root: Path) -> None:
         (UPD / "pending.json").unlink(missing_ok=True)
         return t
 
+    part.run()
     seen: dict = {}
 
     @check("updates with its window open and one of its programs left running (an AI's tools server)")
