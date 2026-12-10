@@ -442,6 +442,41 @@ def _mac_native() -> str:
     return f'[ -x {py} ] && /usr/bin/arch -{arch} {py} -c "" 2>/dev/null && exec /usr/bin/arch -{arch} {py} "$RB" open >>"$LOG" 2>&1 </dev/null\n'
 
 
+def _mac_recover_line(update_dir: str) -> str:
+    """The app's script line for an update that was cut short (the power went while it installed, so nothing of the
+    update runs any more): recover.sh is there only while an update is unfinished, and puts the version from before
+    back in its place (app/update_run.py --recover), which needs no network. Then the app opens as always."""
+    return f'[ -f "{update_dir}/recover.sh" ] && /bin/sh "{update_dir}/recover.sh" >/dev/null 2>&1  # an update cut short: the version from before goes back first'
+
+
+def renew_mac_apps(apps: list[Path] | None = None) -> list[Path]:
+    """Give the app in /Applications (or ~/Applications) the line above, if it was made by a version from before it:
+    an update doesn't remake the app, only the installer does. Only an app that opens this very install is touched,
+    and only that one line is added. Returns the apps changed."""
+    import re
+    out = []
+    for app in apps if apps is not None else [Path("/Applications") / f"{APP_NAME}.app", Path.home() / "Applications" / f"{APP_NAME}.app"]:
+        exe = app / "Contents" / "MacOS" / "research-brain"
+        try:
+            text = exe.read_text(encoding="utf-8")
+            rb = re.search(r'^RB="(.+)"$', text, re.M)
+            log = re.search(r'^LOG="(.+)/app\.log"$', text, re.M)  # the data folder the app was made for
+            at = text.find('if [ ! -x "$RB" ]; then\n')
+            if not rb or not log or at < 0 or "recover.sh" in text or 'exec "$RB" open' not in text:
+                continue
+            if not Path(rb.group(1)).resolve().is_relative_to(Path(sys.prefix).resolve()):
+                continue  # another install's app (a checkout run beside the installed one): not this one's to change
+            new = text[:at] + _mac_recover_line(log.group(1) + "/update") + "\n" + text[at:]
+            tmp = exe.with_name(".research-brain.new")
+            tmp.write_text(new, encoding="utf-8", newline="\n")
+            tmp.chmod(0o755)
+            os.replace(tmp, exe)
+            out.append(app)
+        except (OSError, ValueError):
+            continue
+    return out
+
+
 def _mac_window_script(cmd: str) -> str:
     """The native-window app's executable: it becomes `research-brain open` (exec), so the app in the Dock is
     the window itself (app/macwindow.py): it answers macOS at once, and Quit closes it."""
@@ -453,6 +488,7 @@ LOG="{log}"
 mkdir -p "$(dirname "$LOG")"
 # clicked while an update replaces it: wait for that (its window, or this one, then opens on the new version)
 n=0; while [ -f "{marker}" ] && pgrep -f update_run.py >/dev/null 2>&1 && [ $n -lt 1200 ]; do sleep 0.5; n=$((n+1)); done
+{_mac_recover_line(str(marker.parent))}
 if [ ! -x "$RB" ]; then
   [ -n "$RB_NO_ALERT" ] || /usr/bin/osascript -e 'display alert "research brain is not installed where this app expects it" message "Run ./install.sh again (it remakes this app), or run: research-brain install-app"' >/dev/null 2>&1
   exit 1

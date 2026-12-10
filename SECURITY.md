@@ -607,6 +607,12 @@ private items. Anyone who can run programs as you can read the vault (see below)
   by computer, so it is pinned in time: nothing published after the date in `app/voice.py` (`NOT_NEWER`) is
   installed (uv's `--exclude-newer`; pip's `--uploaded-prior-to` from pip 26). The voice and Whisper models
   themselves are checked against SHA-256 values in the app.
+- **An update that is cut short.** The installed version is moved aside whole before the installer runs and moved back
+  if the update doesn't finish (`docs/releasing.md`, "An update that is cut short"). What does that when the updating
+  process is gone runs the same `update/update_run.py`, as you, from your own data folder: a guard process, on Windows
+  a RunOnce entry of your account that exists only while an update runs, on a Mac a line in the app's own script. None
+  of it downloads or installs anything, and none of it changes where updates come from or what is checked before one
+  is installed. Whoever can write to your data folder could already run programs as you.
 
 ## What goes over the network
 

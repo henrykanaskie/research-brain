@@ -487,6 +487,10 @@ a day, on its GitHub releases page (no account needed). `RB_UPDATE_CHECK=0` turn
 by running a newer installer the same way as the first time, or with `research-brain update` in a terminal.
 Every release is signed: the app installs an update only when it was published by this project and each file is
 the one that was signed, and says so when it isn't (SECURITY.md, "Updates").
+
+If an update from the Update button is cut short (the power goes, the computer is shut down), research brain keeps
+working: the version you had is put back as it was, and the next time it opens it says the update was interrupted.
+On Windows that happens when you next sign in; on a Mac when you open the app. Then update again when you like.
 </details>
 
 ## Uninstalling

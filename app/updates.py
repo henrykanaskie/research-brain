@@ -622,8 +622,55 @@ def last_result() -> dict | None:
             tail = []
         out["log"] = "\n".join(tail)
         out["error"] = ("The update didn't finish (it may have been stopped)." if code is None else
+                        INTERRUPTED.format(to=pend.get("to"), version=__version__) if code == 94 else
                         f"The installer stopped with an error (code {code}). You're still on {__version__}.")
     return out
+
+
+# exit-code 94 (app/update_run.py): the update was cut short, and the version from before was put back
+INTERRUPTED = ("The update to {to} was interrupted (the computer was switched off, or something stopped it), so research brain "
+               "put {version} back as it was. Nothing in your library changed. You can update again when you like.")
+
+
+def kept_dir() -> Path | None:
+    """Where the installed version is set aside, whole, while an update replaces it (app/update_run.py keep): beside
+    uv's folder of tools, so moving it there and back is one rename each. None when this isn't a uv install: pipx and
+    a private virtualenv are updated in place, as before."""
+    env = Path(sys.prefix)
+    if how_installed() != "uv" or sys.prefix == sys.base_prefix or len(env.parents) < 2:
+        return None
+    return env.parent.parent / f"{env.name}-kept"
+
+
+def settle(wait: float = 20.0) -> str:
+    """Called a little after this version has started (app/updates_api.py). If an update was cut short and nothing put
+    the kept version back (the guard went with it, and nobody has signed in since), then this version, which does run,
+    is the installed one: say so, and let the kept copy go. Does nothing while an update runs (it holds the lock) and
+    nothing when none was cut short. Returns what it did, for tests: "", "running", "settled"."""
+    import time
+    from . import update_run
+    d = update_dir()
+    job = update_run.read_json(str(d / "job.json"))
+    if not job or not (update_run.kept(job) or (d / "recover.json").exists()):
+        return ""
+    time.sleep(wait)
+    lock = update_run.Lock(str(d))
+    if not lock.take():
+        return "running"
+    try:
+        if not (update_run.kept(job) or (d / "recover.json").exists()):
+            return ""
+        code = 0 if __version__ == job.get("to") else 94
+        if update_run.kept(job):
+            update_run._drop(job["keep"], lambda m: None)
+        if not (d / "exit-code").exists() and (d / "pending.json").exists():
+            (d / "exit-code").write_text(f"{code}\n", encoding="ascii")
+        _marker().unlink(missing_ok=True)
+        update_run.unwatch(job, str(d))
+    finally:
+        lock.free()
+    update_run.sweep(job)
+    return "settled"
 
 
 def acknowledge() -> None:
@@ -929,6 +976,18 @@ def _keep_icon(d: Path) -> str:
         return ""
 
 
+def _hold(d: Path) -> str:
+    """For tests of an update that is cut short: update/hold names the stage at which the next update waits (five
+    minutes at most, or until update/go is there), so that a test ends it at a known point and not by the clock. The
+    file is read once and removed: one update, never the next."""
+    try:
+        name = (d / "hold").read_text(encoding="utf-8").strip()
+        (d / "hold").unlink()
+    except OSError:
+        return ""
+    return name if name in ("start", "stopped", "kept", "installing", "installed", "started") else ""
+
+
 def start_install(info: dict, *, port: int, pids: list[int]) -> dict:
     """Start the update script on its own (it outlives this process) and mark the update as running. The
     caller then stops research brain. info: from prepare()."""
@@ -955,16 +1014,21 @@ def start_install(info: dict, *, port: int, pids: list[int]) -> dict:
         pids = [*pids, win] if win not in pids else pids
         reopen = reopen_command(port)
     env = {k: v for k, v in os.environ.items() if k not in ("RB_RESTART_FILE", "RB_PORT")}
-    (d / "update.log").unlink(missing_ok=True)
+    for n in ("update.log", "stage.json", "go"):
+        (d / n).unlink(missing_ok=True)
     try:
         pins = _pin_installed()
+        keep = kept_dir()
         job = {"from": __version__, "to": info["version"], "pids": pids, "port": port, "install": cmd, "cwd": install_cwd(info),
                "folder": sys.prefix if sys.prefix != sys.base_prefix else "", "marker": str(_marker()),
                "applog": str(paths.user_data_dir() / "app.log"), "home": str(Path.home()),
                "check": [_console_python(), "-m", f"{__package__ or 'app'}.cli", "--version"],
                "serve": relaunch_command(port), "open": reopen, "window": str(_window_file()) if reopen else "",
                "icon": _keep_icon(d) if reopen else "", "previous": previous_command(how, pins),
-               "previous_cwd": pins or None, "previous_unpinned": previous_command(how)}
+               "previous_cwd": pins or None, "previous_unpinned": previous_command(how),
+               # an update cut short (app/update_run.py): the installed version is set aside whole until the new one
+               # has answered, and a guard puts it back; "hold" is for tests, which end the update at a known stage (_hold)
+               "keep": str(keep) if keep else "", "watch": True, "hold": _hold(d)}
         paths.write_json_atomic(d / "job.json", job)
         run = d / "update_run.py"
         shutil.copyfile(Path(__file__).with_name("update_run.py"), run)

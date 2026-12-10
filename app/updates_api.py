@@ -86,3 +86,16 @@ def api_update_install(body: dict):
 def install(app, *, stop) -> None:
     ctx.stop = stop
     app.include_router(router)
+    import threading
+    # an update that was cut short and that nothing undid: this version runs, so it is the installed one (updates.settle)
+    threading.Thread(target=_settle, daemon=True, name="update-settle").start()
+
+
+def _settle() -> None:
+    try:
+        updates.settle()
+        if platform.system() == "Darwin":
+            from . import launcher
+            launcher.renew_mac_apps()
+    except Exception:  # noqa: BLE001  (never in the way of starting)
+        pass

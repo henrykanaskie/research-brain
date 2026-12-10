@@ -153,3 +153,27 @@ its process, so an update that died blocks nothing. `update/update.log` in the d
 `window.log` what went wrong with the Windows window. A release is published only after `tests/windows_update.py` and
 `tests/windows_speed.py` pass on Windows Server and Windows 11 (the windows-update job), and `tests/mac_update.py` on Apple Silicon and Intel
 Macs (mac-update: it presses the button in the app's own window).
+
+### An update that is cut short
+
+The installer takes the installed version away before it puts the new one in, so an update cut off in the middle (the
+power goes, the computer is shut down, an antivirus ends the installer) used to leave nothing that starts. Now, for an
+install made with uv (what the installers make):
+
+- Before the installer runs, the folder of the installed version is moved aside whole (one rename, to
+  `research-brain-kept` beside uv's folder of tools) and stays there until the new version has started and answered.
+  Putting it back is throwing away what is in its place and moving the folder back: no network, nothing reinstalled.
+  The same is done when the new version doesn't install or doesn't start.
+- A second small process (the guard) waits for the updating process. If that one goes before it has finished, the
+  guard puts the kept version back and opens research brain, which says "The update to X was interrupted ... so
+  research brain put Y back as it was".
+- After a power cut nothing of the update runs. On Windows a RunOnce entry (there only while an update runs) does the
+  same at the next sign-in; on a Mac the app does it when it is clicked (a line in the app's own script, added to an
+  app made by an older version the first time the new version starts). A version that does start settles what nothing
+  undid.
+- `update/stage.json` says how far an update got. The tests end an update at a known stage: they write the stage's name
+  to `update/hold` before pressing Update, and the updater waits there (`tests/windows_update.py`, `tests/mac_update.py`,
+  `tests/test_update_cut_short.py`).
+
+Not covered: `research-brain update` in a terminal (it runs the installer directly), pipx and private-virtualenv
+installs (updated in place, as before), and Linux after a power cut (the guard covers an installer that was ended).

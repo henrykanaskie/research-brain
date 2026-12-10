@@ -17,6 +17,20 @@ the window has to close (it runs from the files being replaced), so this shows a
  2. install, trying again if a file was still in use (antivirus looks at new files for a moment);
  3. the new version must run; if it doesn't, or never answers once started, put the old one back;
  4. whatever happens: say how it went (exit-code), clear updating.json, start research brain (its window, if it was open).
+
+An update that is cut short (the power goes, the computer is shut down, an antivirus ends the installer) must not leave
+a computer without research brain. The installer takes the installed version away before it puts the new one in, so:
+
+ - before it runs, the folder of the installed version is moved aside whole (keep; one rename, nothing copied) and
+   stays there until the new version has started and answered (commit). While it is there the update is not finished;
+ - put back (restore) is: throw away what is in its place, move the folder back. No network, nothing reinstalled. It
+   is what happens when the new version doesn't install or doesn't start, and when the update was cut short;
+ - who does it when this process is gone: a second small process started with it (`--guard`: it waits for this one
+   to end, puts the kept version back and opens research brain, saying what happened); after a power cut, Windows at
+   the next sign-in (`--recover`, a RunOnce entry that exists only while an update runs), the Mac app when it is
+   clicked (app/launcher.py), and `research-brain open` of a version that does start (app/updates.py unfinished()).
+   This process holds update/run.lock for as long as it lives: the others act only once they have it.
+ - stage.json says how far it got. A test can hold it at a stage (job "hold", from the file update/hold) and end it there.
 """
 import json
 import os
@@ -50,25 +64,35 @@ def main(path):
             pass
 
     code = 1
+    lock = Lock(d)
+    lock.take()  # held until this process is gone, however it goes: whoever gets it next knows that
+    at = Stage(job, d, say)
     splash = Splash.open(job, say)
     step = splash.step if splash else (lambda *a: None)
     try:
         say("updating %s to %s" % (job["from"], job["to"]))
+        watch(job, path, d, say, at)
+        at("start")
         step(1, "Closing research brain\u2026")
         stop_all(job, say, each=splash.watch if splash else None)
+        at("stopped")
         step(1, "Installing %s\u2026" % job["to"])
-        code = install(job, job["install"], log, say)
+        keep(job, say)
+        at("kept")
+        code = install(job, job["install"], log, say, at)
+        at("installed")
         if code == 0:
             step(1, "Checking %s\u2026" % job["to"])
         if code == 0 and not runs(job, say):
             say("the new version doesn't run")
             code = 97
-        if code and not runs(job, say):
+        if code and (kept(job) or not runs(job, say)):
             step(1, "%s didn't install here. Putting %s back\u2026" % (job["to"], job["from"]))
             put_back(job, log, say)
         finish(code, installed=True)
         step(2, "Starting %s\u2026" % (job["to"] if code == 0 else job["from"]))
         new = start(job, say, splash)
+        at("started", new=getattr(new, "pid", None))
         if not answers(job, 120, new):
             say("it stopped, or didn't answer within 2 minutes")
             if code == 0:
@@ -81,17 +105,461 @@ def main(path):
                 step(2, "Starting %s\u2026" % job["from"])
                 new = start(job, say, splash)
                 answers(job, 120, new)
+        if code == 0:
+            commit(job, say)  # the new version has answered: from here on it is the installed one
         finish(code)
+        at("done", code=code)
         say("done (%d)" % code)
     except BaseException as e:  # noqa: BLE001  (whatever happened, research brain must open again)
         import traceback
         say("it stopped: %r\n%s" % (e, traceback.format_exc()))
+        if kept(job):
+            try:
+                stop_all(job, say, patience=2)
+                restore(job, say)
+            except Exception as e2:  # noqa: BLE001
+                say("couldn't put %s back: %r" % (job["from"], e2))
+            code = code or 99
         finish(code or 99)
+        if not kept(job):
+            at("done", code=code or 99)
         if not answers(job, 3):
             start(job, say, splash)
     finally:
+        if at.state.get("stage") == "done" and kept(job):  # finished, and the kept copy couldn't be moved off: it isn't a way back any more
+            _drop(job["keep"], say, 5)
+        if not kept(job):
+            unwatch(job, d)
         if splash:
             splash.close(wait=30)  # once the new window is on the screen
+        sweep(job)
+
+
+# ---------------------------------------------------------------- an update that is cut short
+INTERRUPTED = 94  # exit-code: the update was cut short and the version from before is in place (app/updates.py says so)
+RUN_ONCE = r"Software\Microsoft\Windows\CurrentVersion\RunOnce"
+RUN_ONCE_NAME = "ResearchBrainFinishUpdate"
+
+
+class Lock:
+    """update/run.lock, held by the updating process for as long as it lives (the system lets go of it when the
+    process ends, however it ends). The guard, the sign-in step and the launcher act only once they hold it, so none
+    of them puts a version back under an update that is still running, or under each other."""
+
+    def __init__(self, d):
+        self.path, self.f = os.path.join(d, "run.lock"), None
+
+    def take(self):
+        try:
+            f = open(self.path, "a+b")
+        except OSError:
+            return False
+        try:
+            if os.name == "nt":
+                import msvcrt
+                f.seek(0)
+                msvcrt.locking(f.fileno(), msvcrt.LK_NBLCK, 1)
+            else:
+                import fcntl
+                fcntl.flock(f.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            f.close()
+            return False
+        self.f = f
+        return True
+
+    def wait(self, limit):
+        t0 = time.time()
+        while not self.take():
+            if time.time() - t0 > limit:
+                return False
+            time.sleep(0.3)
+        return True
+
+    def free(self):
+        if self.f is not None:
+            self.f.close()
+            self.f = None
+
+
+class Stage:
+    """How far the update has got, in update/stage.json, with the processes it started. A job with "hold" (a test:
+    the file update/hold when Update was pressed) stops at that stage until update/go is there, five minutes at most."""
+
+    def __init__(self, job, d, say):
+        self.job, self.d, self.say, self.state = job, d, say, {"stage": "", "pid": os.getpid()}
+
+    def __call__(self, name=None, **more):
+        self.state.update(more)
+        if name:
+            self.state["stage"] = name
+        write_json(os.path.join(self.d, "stage.json"), self.state)
+        if name and name == self.job.get("hold"):
+            self.say("held at '%s' until update/go is there (a test asked for it)" % name)
+            t0 = time.time()
+            while not os.path.exists(os.path.join(self.d, "go")) and time.time() - t0 < 300:
+                time.sleep(0.1)
+
+
+def write_json(path, data):
+    tmp = "%s.%d.tmp" % (path, os.getpid())
+    try:
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(data, f)
+    except OSError:
+        return
+    for _ in range(60):  # Windows: not while somebody is reading the file (a scanner, a test looking at the stage)
+        try:
+            os.replace(tmp, path)
+            return
+        except OSError:
+            time.sleep(0.05)
+    try:
+        os.unlink(tmp)
+    except OSError:
+        pass
+
+
+def read_json(path):
+    try:
+        with open(path, encoding="utf-8") as f:
+            got = json.load(f)
+        return got if isinstance(got, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def kept(job):
+    """Is the version from before still set aside (the update has not finished)?"""
+    return bool(job.get("keep")) and os.path.isdir(job["keep"])
+
+
+def _rename(src, dst, say, limit=20):
+    t0, err = time.time(), None
+    while True:
+        try:
+            os.rename(src, dst)
+            return True
+        except OSError as e:  # Windows: a scanner or the search index has a file of it open for a moment
+            err = e
+        if time.time() - t0 > limit:
+            say("couldn't move %s: %r" % (src, err))
+            return False
+        time.sleep(0.5)
+
+
+def _remove(folder, limit=60):
+    """Delete a folder, whatever is in it; True once it is gone."""
+    import shutil
+    import stat
+
+    def again(fn, p, _exc):
+        try:
+            os.chmod(p, stat.S_IWRITE | stat.S_IREAD | stat.S_IEXEC)
+            fn(p)
+        except OSError:
+            pass
+    t0 = time.time()
+    while os.path.lexists(folder):
+        if os.path.islink(folder) or not os.path.isdir(folder):
+            try:
+                os.unlink(folder)
+            except OSError:
+                pass
+        else:
+            shutil.rmtree(folder, onerror=again)
+        if not os.path.lexists(folder):
+            break
+        if time.time() - t0 > limit:
+            return False
+        time.sleep(0.5)
+    return True
+
+
+def _commands(folder):
+    """The commands uv put on the PATH for this install (uv-receipt.toml: `install-path`)."""
+    import re
+    try:
+        with open(os.path.join(folder, "uv-receipt.toml"), encoding="utf-8") as f:
+            text = f.read()
+    except OSError:
+        return []
+    try:
+        import tomllib
+        got = [e.get("install-path") for e in tomllib.loads(text).get("tool", {}).get("entrypoints", [])]
+    except Exception:  # noqa: BLE001  (a Python before 3.11, or a receipt written another way)
+        got = re.findall(r'install-path\s*=\s*"([^"\\]+)"', text)
+    return [os.path.normpath(p) for p in got if p]
+
+
+BIN = ".rb-kept-commands"
+
+
+def _keep_commands(folder):
+    """A copy of each command inside the folder that is set aside: an installer cut short may have removed them."""
+    import shutil
+    d, out = os.path.join(folder, BIN), []
+    try:
+        os.makedirs(d, exist_ok=True)
+        for i, p in enumerate(_commands(folder)):
+            if os.path.islink(p):
+                out.append({"path": p, "link": os.readlink(p)})
+            elif os.path.isfile(p):
+                shutil.copy2(p, os.path.join(d, str(i)))
+                out.append({"path": p, "file": str(i)})
+        write_json(os.path.join(d, "list.json"), {"commands": out})
+    except OSError:
+        pass
+
+
+def _restore_commands(folder):
+    import filecmp
+    import shutil
+    d = os.path.join(folder, BIN)
+    for c in read_json(os.path.join(d, "list.json")).get("commands") or []:
+        p = c.get("path") or ""
+        try:
+            if c.get("link"):
+                if not (os.path.islink(p) and os.readlink(p) == c["link"]):
+                    if os.path.lexists(p):
+                        os.unlink(p)
+                    os.symlink(c["link"], p)
+            elif c.get("file"):
+                src = os.path.join(d, c["file"])
+                if not (os.path.isfile(p) and filecmp.cmp(src, p, shallow=False)):
+                    shutil.copy2(src, p)
+        except OSError:
+            pass
+    _remove(d, 5)
+
+
+def keep(job, say):
+    """Move the installed version aside, whole, before the installer takes it away. True if it is kept."""
+    env, to = job.get("folder"), job.get("keep")
+    if not env or not to or not os.path.isdir(env):
+        return False
+    if os.path.isdir(to):  # left by an update that was cut short and came through: this one is the installed one now
+        if not _drop(to, say, 5):
+            return False
+    _keep_commands(env)
+    if not _rename(env, to, say):
+        say("the installed version couldn't be set aside: installing over it, as before")
+        return False
+    say("kept %s whole in %s until %s has started" % (job["from"], to, job["to"]))
+    return True
+
+
+def restore(job, say):
+    """Put the kept version back in its place, as it was. True if it is there again."""
+    env, to = job.get("folder"), job.get("keep")
+    if not kept(job):
+        return False
+    if not _remove(env):
+        say("couldn't clear what the installer left in %s" % env)
+        return False
+    if not _rename(to, env, say):
+        return False
+    _restore_commands(env)
+    say("put %s back as it was" % job["from"])
+    return True
+
+
+def _drop(folder, say, limit=10):
+    """Move a kept copy out of the way for good (one rename; sweep deletes it): from then on it is not a way back."""
+    to = folder + "-old"
+    if os.path.lexists(to):  # one that an earlier update couldn't delete in time
+        to = "%s-old-%d" % (folder, int(time.time()))
+    return _rename(folder, to, say, limit)
+
+
+def commit(job, say):
+    """The new version has started and answered: the kept one is no longer the way back."""
+    if kept(job) and _drop(job["keep"], say):
+        say("%s is in place; the kept %s goes" % (job["to"], job["from"]))
+
+
+def sweep(job):
+    keep = job.get("keep") or ""
+    try:
+        names = os.listdir(os.path.dirname(keep)) if keep else []
+    except OSError:
+        names = []
+    for n in names:
+        if n.startswith(os.path.basename(keep) + "-old"):
+            _remove(os.path.join(os.path.dirname(keep), n), 120)
+
+
+def me():
+    """This file's own path, and the Python that runs it."""
+    return os.path.abspath(__file__), sys.executable
+
+
+def watch(job, path, d, say, at):
+    """Start the guard, and on Windows ask for `--recover` at the next sign-in (for a power cut: nothing of this runs
+    then). Only for a job that says so (app/updates.py start_install)."""
+    if not job.get("watch"):
+        return
+    script, py = me()
+    try:
+        own = {"creationflags": 0x00000200 | 0x00000008 | NO_WINDOW} if os.name == "nt" else {"start_new_session": True}
+        g = subprocess.Popen([py, "-I", "-S", script, "--guard", path], cwd=d, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                             stderr=subprocess.DEVNULL, close_fds=True, **own)
+        at(guard=g.pid)
+    except OSError as e:
+        say("no guard: %r" % e)
+    argv = [py, "-I", "-S", script, "--recover", path]
+    write_json(os.path.join(d, "recover.json"), {"argv": argv})  # the same step, for tests
+    if os.name == "nt":
+        beside = os.path.normcase(os.path.abspath(path)) == os.path.normcase(os.path.join(os.path.dirname(script), "job.json"))
+        say(at_sign_in(argv[:-1] if beside else argv, job.get("run_once") or RUN_ONCE))  # shorter: the job beside the script is the default
+    else:  # the Mac app runs this when it is clicked (app/launcher.py)
+        import shlex
+        try:
+            with open(os.path.join(d, "recover.sh"), "w", encoding="utf-8") as f:
+                f.write("#!/bin/sh\nexec " + " ".join(shlex.quote(a) for a in argv) + "\n")
+        except OSError:
+            pass
+
+
+def at_sign_in(argv, key=RUN_ONCE):
+    """Windows runs a RunOnce entry once, at the next sign-in, and forgets it. At most 259 characters. (key: tests
+    name another, so that no test leaves an entry Windows would run.)"""
+    import ctypes
+    import winreg
+
+    def short(p):
+        buf = ctypes.create_unicode_buffer(1024)
+        return buf.value if ctypes.windll.kernel32.GetShortPathNameW(p, buf, 1024) else p
+    for names in (lambda p: p, short):
+        line = subprocess.list2cmdline([names(a) if os.path.exists(a) else a for a in argv])
+        if len(line) <= 259:
+            try:
+                with winreg.CreateKey(winreg.HKEY_CURRENT_USER, key) as k:
+                    winreg.SetValueEx(k, RUN_ONCE_NAME, 0, winreg.REG_SZ, line)
+                return "if the computer goes off now, Windows finishes this at the next sign-in"
+            except OSError as e:
+                return "couldn't ask Windows to finish this at the next sign-in: %r" % e
+    return "the path of this folder is too long to ask Windows to finish this at the next sign-in"
+
+
+def unwatch(job, d):
+    for n in ("recover.json", "recover.sh"):
+        try:
+            os.unlink(os.path.join(d, n))
+        except OSError:
+            pass
+    if os.name == "nt" and job.get("watch"):
+        try:
+            import winreg
+            with winreg.OpenKey(winreg.HKEY_CURRENT_USER, job.get("run_once") or RUN_ONCE, 0, winreg.KEY_SET_VALUE) as k:
+                winreg.DeleteValue(k, RUN_ONCE_NAME)
+        except OSError:
+            pass
+
+
+def program(pid):
+    """The file name of the program a process runs, lower case; "" if it can't be told."""
+    if not pid or not alive(pid):
+        return ""
+    if os.name != "nt":
+        try:
+            out = subprocess.run(["ps", "-o", "comm=", "-p", str(pid)], capture_output=True, timeout=5).stdout
+            return os.path.basename(out.decode("utf-8", "replace").strip()).lower()
+        except (OSError, subprocess.SubprocessError):
+            return ""
+    import ctypes
+    k = ctypes.windll.kernel32
+    k.OpenProcess.restype = ctypes.c_void_p
+    h = k.OpenProcess(0x1000, False, pid)
+    if not h:
+        return ""
+    buf, n = ctypes.create_unicode_buffer(4096), ctypes.c_ulong(4096)
+    ok = k.QueryFullProcessImageNameW(ctypes.c_void_p(h), 0, buf, ctypes.byref(n))
+    k.CloseHandle(ctypes.c_void_p(h))
+    return os.path.basename(buf.value).lower() if ok else ""
+
+
+def finish_for(path, reopen, pids=()):
+    """The update of job `path` is over, one way or the other: if the process that ran it went before it finished, put
+    the kept version back, say so (exit-code 94) and, with `reopen`, open research brain. Run by the guard (which
+    waits for the updating process to go), by Windows at sign-in and by the launchers; safe to run at any time, any
+    number of times: it does nothing while an update runs and nothing once one has finished."""
+    job = read_json(path)
+    if not job:
+        return 0
+    d = os.path.dirname(os.path.abspath(path))
+    lock = Lock(d)
+    if not lock.wait(2 * 3600 if reopen else 2):
+        return 0  # an update is running: it looks after itself
+    try:
+        marker = os.path.exists(job.get("marker") or "")
+        if not kept(job) and not marker:
+            unwatch(job, d)
+            sweep(job)
+            return 0
+        log = open(os.path.join(d, "update.log"), "a", encoding="utf-8", errors="backslashreplace", buffering=1)
+
+        def say(msg):
+            log.write(time.strftime("%Y-%m-%d %H:%M:%S  ") + str(msg) + "\n")
+        st = read_json(os.path.join(d, "stage.json"))
+        if st.get("stage") == "done":  # it finished and said so; only the kept copy was still in the way
+            if kept(job):
+                _drop(job["keep"], lambda m: None, 20)
+            if not kept(job):
+                try:
+                    os.unlink(job["marker"])
+                except OSError:
+                    pass
+                unwatch(job, d)
+                sweep(job)
+            return 0
+        say("the update to %s was cut short at '%s'" % (job.get("to"), st.get("stage") or "the start"))
+        inst = st.get("installer")
+        if inst and program(inst).split(".")[0] in ("uv", "pipx", "pip", "python", "python3", "pythonw"):
+            say("ending its installer (%s)" % inst)
+            kill(inst)
+        new = st.get("new")
+        if new and os.name != "nt" and program(new).startswith("python"):
+            import signal
+            try:
+                os.killpg(new, signal.SIGKILL)
+            except OSError:
+                pass
+        code = INTERRUPTED
+        if kept(job):
+            stop_all(dict(job, pids=[p for p in list(pids) + [inst or 0] if p]), say, patience=10)
+            if not restore(job, say):
+                put_back(job, log, say, quick=False)
+        elif st.get("stage") not in (None, "", "start", "stopped"):
+            # nothing kept: it had finished but for saying so, or the version couldn't be set aside (the old way)
+            said = says(job)
+            if said is None:
+                put_back(job, log, say, quick=False)
+            elif str(job.get("to")) in said.split():
+                code = 0
+        with open(os.path.join(d, "exit-code"), "w", encoding="ascii") as f:
+            f.write("%d\n" % code)
+        try:
+            os.unlink(job["marker"])
+        except OSError:
+            pass
+        unwatch(job, d)
+        sweep(job)
+        say("done (%d)" % code)
+        if reopen and not answers(job, 2):
+            start(job, say)
+        return code
+    finally:
+        lock.free()
+
+
+def says(job):
+    """What the installed version answers to --version, or None if it doesn't run."""
+    try:
+        r = subprocess.run(job["check"], stdin=subprocess.DEVNULL, capture_output=True, creationflags=NO_WINDOW, timeout=120, cwd=job.get("home") or None)
+    except (OSError, subprocess.SubprocessError, KeyError):
+        return None
+    return (r.stdout or b"").decode("utf-8", "replace") if r.returncode == 0 else None
 
 
 # ---------------------------------------------------------------- processes
@@ -204,15 +672,20 @@ def stop_all(job, say, patience=25, strays=4, each=None):
 
 
 # ---------------------------------------------------------------- installing
-def install(job, cmd, log, say):
+def install(job, cmd, log, say, at=None):
     code = 1
     for turn in range(4):
         say("installing: " + " ".join(cmd))
-        at = log.tell()
+        proc = None
         try:
-            code = subprocess.run(cmd, cwd=job.get("cwd") or None, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT,
-                                  creationflags=NO_WINDOW, timeout=1200).returncode
+            proc = subprocess.Popen(cmd, cwd=job.get("cwd") or None, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT,
+                                    creationflags=NO_WINDOW)
+            if at is not None:
+                at("installing", installer=proc.pid)  # whoever finds this update cut short ends its installer first
+            code = proc.wait(timeout=1200)
         except subprocess.TimeoutExpired:
+            proc.kill()
+            proc.wait()
             say("the install took longer than 20 minutes")
             code = 96
         except OSError as e:
@@ -244,12 +717,17 @@ def runs(job, say):
     return r.returncode == 0
 
 
-def put_back(job, log, say):
+def put_back(job, log, say, quick=True):
+    """The version from before, in place again: the kept folder moved back (restore), else installed again."""
+    if quick and restore(job, say):
+        return
     if job.get("previous"):
         say("putting %s back" % job["from"])
         code = install(dict(job, cwd=job.get("previous_cwd") or job.get("home")), job["previous"], log, say)
         if code and job.get("previous_unpinned") not in (None, job["previous"]):
             install(dict(job, cwd=job.get("home")), job["previous_unpinned"], log, say)
+    if kept(job) and runs(job, say):  # it couldn't be moved back, and was installed again instead: no longer needed
+        _drop(job["keep"], say, 5)
 
 
 # ---------------------------------------------------------------- starting
@@ -670,5 +1148,15 @@ class Splash:
         self.gone.set()
 
 
+def command_line(argv):
+    """update_run.py job.json | --guard job.json [--pids 1,2] | --recover [job.json]"""
+    if argv and argv[0] in ("--guard", "--recover"):
+        rest = argv[1:]
+        path = rest[0] if rest and not rest[0].startswith("--") else os.path.join(os.path.dirname(os.path.abspath(__file__)), "job.json")
+        pids = [int(p) for p in rest[rest.index("--pids") + 1].split(",") if p.isdigit()] if "--pids" in rest else []
+        return finish_for(path, reopen=argv[0] == "--guard", pids=pids)
+    return main(argv[0])
+
+
 if __name__ == "__main__":
-    main(sys.argv[1])
+    command_line(sys.argv[1:])
