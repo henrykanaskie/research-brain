@@ -15,6 +15,7 @@ import pytest
 
 import app.update_run as ur
 
+WEB_STANDIN = str(Path(__file__).with_name("web_standin.py"))  # what the updater starts in place of research brain
 STAGES = ("start", "stopped", "kept", "installing", "installed", "started")
 
 # takes the installed version away, puts half of the new one in, waits, then the rest: what `uv tool install --force` does
@@ -54,7 +55,7 @@ def _install(tmp_path, **kw):
            "marker": str(d / "updating.json"), "applog": str(tmp_path / "app.log"), "open": None, "previous": None,
            "install": [sys.executable, "-c", INSTALLER, str(env), "1.5"],
            "check": [sys.executable, "-c", f"import sys; sys.exit(0 if open({str(env / 'version.txt')!r}).read() in ('old', 'new') else 1)"],
-           "serve": [sys.executable, "-m", "http.server", str(port), "--bind", "127.0.0.1", "--directory", str(web)], **kw}
+           "serve": [sys.executable, WEB_STANDIN, str(port), str(web)], **kw}
     (d / "job.json").write_text(json.dumps(job))
     return d, job, env, cmd
 
@@ -93,7 +94,18 @@ def _stop(job, *procs):
     if os.name == "nt":
         subprocess.run(["powershell", "-NoProfile", "-Command", f"Get-NetTCPConnection -LocalPort {job['port']} -State Listen -ErrorAction SilentlyContinue | % {{ Stop-Process -Id $_.OwningProcess -Force }}"], check=False)
     else:
-        subprocess.run(["pkill", "-f", f"http.server {job['port']}"], check=False)
+        subprocess.run(["pkill", "-f", f"web_standin.py {job['port']}"], check=False)
+
+
+def _logs(tmp_path, d):
+    """What the updater, its guard and what they started wrote: said when research brain wasn't opened again."""
+    out = []
+    for f in (d / "update.log", tmp_path / "app.log", d / "stage.json"):
+        try:
+            out.append("--- %s:\n%s" % (f.name, f.read_text(encoding="utf-8", errors="replace")[-3000:]))
+        except OSError as e:
+            out.append("--- %s: %r" % (f.name, e))
+    return "\n".join(out)
 
 
 def _as_before(d, job, env, cmd):
@@ -137,7 +149,7 @@ def test_the_updater_ended_at_any_stage_leaves_the_old_version_whole_and_open(tm
         p.kill()
         _until("the guard has finished", lambda: (d / "exit-code").exists() and "done (94)" in (d / "update.log").read_text(), 90)
         _as_before(d, job, env, cmd)
-        assert ur.answers(job, 30), "research brain was not opened again"
+        assert ur.answers(job, 30), "research brain was not opened again\n" + _logs(tmp_path, d)
         assert "cut short at '%s'" % stage in (d / "update.log").read_text()
     finally:
         _stop(job, p)

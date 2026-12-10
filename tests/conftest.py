@@ -98,8 +98,26 @@ def _sign_in_playwright():
     BrowserType.launch_persistent_context = launch_persistent_context
 
 
+def _no_name_lookup_in_test_servers():
+    """The stand-in servers tests start in this process (http.server.HTTPServer: a fake Ollama, a fake update site)
+    look up the name of their address (socket.getfqdn) when they are made: 35 s each on GitHub's macOS machines.
+    Nothing reads that name. The servers started as programs use tests/web_standin.py for the same reason."""
+    import http.server
+    import socketserver
+    if getattr(http.server.HTTPServer.server_bind, "_rb_no_lookup", False):
+        return
+
+    def server_bind(self):
+        socketserver.TCPServer.server_bind(self)
+        self.server_name, self.server_port = str(self.server_address[0]), self.server_address[1]
+
+    server_bind._rb_no_lookup = True
+    http.server.HTTPServer.server_bind = server_bind
+
+
 _token_for_testclient()
 _sign_in_playwright()
+_no_name_lookup_in_test_servers()
 
 TIMEOUT = float(os.environ.get("RB_TEST_TIMEOUT", "240"))
 try:

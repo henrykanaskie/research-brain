@@ -91,6 +91,27 @@ PROBE = """() => {
 }"""
 
 
+# The two things a frame of the stream is judged by, measured in the same run, on this computer and in this browser,
+# once the answer is finished:
+# - a frame that changes a few words at the end of the answer (a word added to its last paragraph, 60 frames): the
+#   95th percentile, in ms. What drawing costs here whatever the app does (GitHub's Linux machines draw WebKit in
+#   software: 43 to 116 ms a frame from one build to the next with the same app);
+# - redoing the whole answer: the finished answer drawn again from its Markdown in a live answer's place (paintLiveMD
+#   with nothing kept) and laid out, three times, the shortest, in ms. The old way did that on every frame.
+REDO = """async (md) => { const frame = () => new Promise((r) => requestAnimationFrame(r)), work = [], base = [];
+  const host = [...document.querySelectorAll('#chat-log .msg.assistant .msg-body')].pop();
+  const last = [...host.querySelectorAll('p')].pop() || host, word = document.createTextNode('');
+  last.append(word); await frame(); let t = performance.now();
+  for (let n = 0; n < 60; n++) { word.data += ' word'; await frame(); const now = performance.now(); base.push(now - t); t = now; }
+  word.remove();
+  for (let n = 0; n < 3; n++) { await frame(); await new Promise((r) => setTimeout(r, 150)); await frame();
+    const el = document.createElement('div'); el.className = 'msg-body md chat-live'; host.after(el);
+    const t0 = performance.now(); window.__rb.paintLiveMD(el, md); el.getBoundingClientRect();
+    work.push(performance.now() - t0); await frame(); el.remove(); }
+  base.sort((a, b) => a - b);
+  return [base[Math.floor(base.length * 0.95)], Math.min(...work)]; }"""
+
+
 @pytest.fixture(scope="module")
 def srv(tmp_path_factory):
     vault = tmp_path_factory.mktemp("perf") / "vault"
@@ -122,18 +143,23 @@ def test_a_long_answer_streams_without_redoing_the_whole_answer(srv, engine):
         page.evaluate("window.__stop = true")
         tex, forced = page.evaluate("window.__tex"), page.evaluate("window.__forced")
         f = sorted(page.evaluate("window.__f")[5:])
+        base, redo = page.evaluate(REDO, ANSWER)
         b.close()
     # each equation is typeset about once while it streams (its block re-renders only while being written), plus
     # the final drawing; redrawing the whole answer on every paint typeset each of them hundreds of times
     assert tex < EQUATIONS * 12, f"{tex} typesetting calls for {EQUATIONS} equations"
     # the log isn't measured right after every repaint (that forced a layout of the whole log per frame)
     assert forced < 60, f"{forced} measurements of the log right after it changed"
-    # a generous frame budget (CI runners are slow): the stutter was most frames long
+    # the frames: under a generous budget, or, on a computer where every frame is slow, no more than a frame that
+    # changes a few words costs there plus half of redoing the whole answer once (the old way paid all of it on every
+    # frame). A limit in ms alone measured the computer: 43 to 116 ms for WebKit on GitHub's Linux machines.
     p95 = f[int(len(f) * 0.95)]
+    said = (f"{len(f)} frames, median {f[len(f) // 2]:.0f} ms, 90th percentile {f[int(len(f) * 0.9)]:.0f}, 95th {p95:.0f}, "
+            f"longest {f[-1]:.0f}; a frame of a few words here {base:.0f} ms (95th percentile), the whole answer redone "
+            f"once {redo:.0f} ms")
     if os.environ.get("CI"):   # (kept in the build's log also when it passes: what the limit is judged by)
-        warnings.warn(f"streaming, {engine}: {len(f)} frames, median {f[len(f) // 2]:.0f} ms, 90th percentile "
-                      f"{f[int(len(f) * 0.9)]:.0f}, 95th {p95:.0f}, longest {f[-1]:.0f}", stacklevel=1)
-    assert p95 < (60 if engine == "chromium" else 90), f"95th percentile frame {p95:.0f} ms"
+        warnings.warn(f"streaming, {engine}: {said}", stacklevel=1)
+    assert p95 < (60 if engine == "chromium" else 90) or p95 < base + redo / 2, f"95th percentile frame {p95:.0f} ms: {said}"
 
 
 CHART_JSON = '{"kind": "bar", "x": "k", "y": "v", "data": [{"k": "a", "v": 1}, {"k": "b", "v": 2}]}'

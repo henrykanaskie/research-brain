@@ -9,6 +9,8 @@ import pytest
 import signing
 from test_api import client  # noqa: F401  (fixture)
 
+WEB_STANDIN = str(Path(__file__).with_name("web_standin.py"))  # what the updater starts in place of research brain
+
 
 @pytest.fixture()
 def upd(monkeypatch, tmp_path):
@@ -233,7 +235,7 @@ def _job(tmp_path, **kw):
            "marker": str(d / "updating.json"), "applog": str(tmp_path / "app.log"), "open": None, "previous": None,
            "install": [sys.executable, "-c", f"open({str(tmp_path / 'installed')!r}, 'a').write('new '); print('installing')"],
            "check": [sys.executable, "-c", "pass"],
-           "serve": [sys.executable, "-m", "http.server", str(port), "--bind", "127.0.0.1", "--directory", str(web)], **kw}
+           "serve": [sys.executable, WEB_STANDIN, str(port), str(web)], **kw}
     (d / "job.json").write_text(json.dumps(job))
     return d, job
 
@@ -251,7 +253,7 @@ def _stop(job):
     if os.name == "nt":
         subprocess.run(["powershell", "-NoProfile", "-Command", f"Get-NetTCPConnection -LocalPort {job['port']} -State Listen -ErrorAction SilentlyContinue | % {{ Stop-Process -Id $_.OwningProcess -Force }}"], check=False)
     else:
-        subprocess.run(["pkill", "-f", f"http.server {job['port']}"], check=False)
+        subprocess.run(["pkill", "-f", f"web_standin.py {job['port']}"], check=False)
 
 
 def test_the_updater_waits_installs_starts_and_clears_the_marker(tmp_path):
