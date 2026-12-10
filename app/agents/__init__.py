@@ -398,6 +398,11 @@ def try_out(b: Backend, timeout: float = 90) -> dict:
     """One small question to `b`, for Settings' Test button: {"ok", "answer" | "error", "seconds"}. It goes the way
     every request does (the same lockdown, the privacy check), so what it says is what a real question would meet."""
     t0 = time.monotonic()
+    # No sign-in: say so, and ask nothing. A CLI started without one may open the browser's sign-in page by itself
+    # and wait (Antigravity 1.5.27 on Windows did, for a minute, before Test said the same words).
+    d = detection(b, fresh=True)
+    if d.available and d.signed_in is False:
+        return {"ok": False, "error": f"{b.name} is installed, but not signed in. {d.note}".strip(), "seconds": 0}
     try:
         text = b.ask("Reply with the single word: ready", system="This is a connection test. Reply with one word.",
                      timeout=timeout).strip()

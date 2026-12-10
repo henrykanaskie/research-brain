@@ -480,6 +480,22 @@ def test_settings_can_test_an_agent_and_show_its_setup_steps(server):
             raise AgentError("Fake broken isn't signed in. Run it once and sign in.")
             yield ""
     agents.register(Broken("broken"))
+
+    class SignedOut(FakeBackend):
+        """Installed, no sign-in (what the check of the sign-in says): Test must not start it at all. The real
+        Antigravity on Windows opened the browser's sign-in page and waited a minute when it was asked."""
+        def detect(self):
+            return _Detection(True, version="1.0", path="/fake", signed_in=False,
+                              note="Open a terminal, run it and sign in; then press Check again here.")
+    out = SignedOut("signedout")
+    agents.register(out)
+    try:
+        r = c.post("/api/agents/test", json={"id": "signedout"}).json()
+        assert r == {"ok": False, "seconds": 0, "error": "Fake signedout is installed, but not signed in. Open a terminal, "
+                                                         "run it and sign in; then press Check again here."}, r
+        assert out.prompts == []  # nothing was asked
+    finally:
+        agents.unregister("signedout")
     try:
         r = c.post("/api/agents/test", json={"id": "fake"}).json()
         assert r["ok"] is True and r["answer"] == "ready" and r["seconds"] >= 0
