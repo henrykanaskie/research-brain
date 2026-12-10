@@ -367,8 +367,8 @@ def render(d: dict) -> str:
         base = k.split(" (")[0]
         if base not in GATE_TAG + SHOWN:
             continue
-        if e["state"] == "skipped" and any(o.split(" (")[0] == base and o != k for o in d["jobs"]):
-            continue  # the same job's line of a run that skipped it, when another run ran it
+        if e["state"] == "skipped" and ("${{" in k or any(o.split(" (")[0] == base and o != k for o in d["jobs"])):
+            continue  # a job a run skipped (GitHub names it with its unfilled matrix), or that another run ran
         note = ""
         if e["state"] == MIXED:
             ff, p = e["first_failed"], e["passed_in"]
