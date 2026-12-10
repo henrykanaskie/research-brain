@@ -74,8 +74,8 @@ def api_update_install(body: dict):
         pids.append(os.getppid())
     try:
         local = updates.prepare(info)
-        updates.try_out(local, updates.how_installed())
-        state = updates.start_install(local, port=int(os.environ.get("RB_PORT", "8765") or 8765), pids=pids)
+        staged = updates.stage(local)
+        state = updates.start_install(local, staged=staged, port=int(os.environ.get("RB_PORT", "8765") or 8765), pids=pids)
     except updates.UpdateError as e:
         raise HTTPException(502, str(e)) from e
     if ctx.stop:
@@ -87,15 +87,12 @@ def install(app, *, stop) -> None:
     ctx.stop = stop
     app.include_router(router)
     import threading
-    # an update that was cut short and that nothing undid: this version runs, so it is the installed one (updates.settle)
-    threading.Thread(target=_settle, daemon=True, name="update-settle").start()
+    threading.Thread(target=_cleanup, daemon=True, name="slot-cleanup").start()
 
 
-def _settle() -> None:
+def _cleanup() -> None:
     try:
-        updates.settle()
-        if platform.system() == "Darwin":
-            from . import launcher
-            launcher.renew_mac_apps()
-    except Exception:  # noqa: BLE001  (never in the way of starting)
+        from . import slots
+        slots.cleanup_old()
+    except Exception:  # noqa: BLE001
         pass

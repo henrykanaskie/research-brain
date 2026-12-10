@@ -417,39 +417,20 @@ def _merge(out: dict, kept: dict) -> dict:
     return out
 
 
-# ---------------------------------------------------------------- installing
+# ---------------------------------------------------------------- installing (immutable side-by-side slots)
 def how_installed() -> str:
-    """"checkout", "uv", "pipx", "venv" (install.sh's private virtualenv) or "pip"."""
+    """"slot" (side-by-side version slots under <data_dir>/app/), "checkout", or "legacy"."""
+    from . import slots
+    if slots.is_slot_install():
+        return "slot"
     if (paths.PKG_DIR.parent / ".git").exists() and (paths.PKG_DIR.parent / "pyproject.toml").exists():
         return "checkout"
-    env = Path(sys.prefix)
-    prefix = env.as_posix().lower()
-    if (env / "uv-receipt.toml").is_file() or "/uv/tools/" in prefix:  # uv's record of a `uv tool install`
-        return "uv"
-    if (env / "pipx_metadata.json").is_file() or "/pipx/venvs/" in prefix:
-        return "pipx"
-    if prefix.endswith("/app-venv"):
-        return "venv"
-    return "pip"
-
-
-def install_spec(info: dict, extras: str = "") -> str:
-    """What to hand the installer: the release's wheel (a path or URL), else the git tag."""
-    wheel = info.get("wheel") or ""
-    name = f"research-brain{extras}"
-    if wheel:
-        if extras:
-            uri = Path(wheel).as_uri() if "://" not in wheel else wheel
-            return f"{name} @ {uri}"
-        return wheel
-    tag = info.get("tag") or f"v{info['version']}"
-    return f"{name} @ git+https://github.com/{REPO}.git@{tag}"
+    return "legacy"
 
 
 def uv_python() -> str:
-    """The Python uv installs research brain with. On an Arm Windows PC it's the Intel/AMD one, which Windows 11 runs as it
-    is: some of what research brain needs has no Windows-on-Arm build, and compiling it there fails. install.ps1 does
-    the same. (Asked of the registry: a program run that way is told the machine is AMD64.)"""
+    """The Python uv creates runtimes with. On an Arm Windows PC it's the Intel/AMD one, which Windows 11 runs
+    as it is: some of what research brain needs has no Windows-on-Arm build, and compiling it there fails."""
     if _windows() and _machine_arch() == "ARM64":
         return "cpython-3.12-windows-x86_64-none"
     return "3.12"
@@ -464,39 +445,6 @@ def _machine_arch() -> str:
         return ""
 
 
-def install_command(info: dict, how: str | None = None) -> list[str] | None:
-    how = how or how_installed()
-    spec = install_spec(info, "[embeddings]" if _has_embeddings() else "")
-    cons = []
-    folder = info.get("source") or ""
-    pinned_ok = how == "uv" or sys.version_info >= (3, 12)  # constraints.txt pins wheels built for 3.12+
-    if pinned_ok and folder and Path(folder).is_dir() and (Path(folder) / "constraints.txt").is_file():
-        cons = ["-c", str(Path(folder) / "constraints.txt")]
-    if how == "uv":
-        if cons and _spaced(cons[1]):
-            cons[1] = "constraints.txt"  # uv splits a -c path at spaces: run it from that folder (install_cwd)
-        return ["uv", "tool", "install", "--force", "--python", uv_python(), *cons, spec]
-    if how == "pipx":
-        return ["pipx", "install", "--force", *(["--pip-args", f'-c "{cons[1]}"'] if cons else []), spec]
-    if how in ("venv", "pip"):
-        return [sys.executable, "-m", "pip", "install", "--upgrade", *cons, spec]
-    return None
-
-
-def _spaced(path: str) -> bool:
-    return any(c.isspace() for c in path)
-
-
-def install_cwd(info: dict) -> str | None:
-    """Where to run install_command from: the folder holding constraints.txt when its path has a space
-    (~/Library/Application Support on a Mac, a shared "OneDrive - Company" folder), which uv 0.12 splits
-    when it's given to -c, so the command names it relatively. None: anywhere."""
-    folder = info.get("source") or ""
-    if folder and Path(folder).is_dir() and (Path(folder) / "constraints.txt").is_file() and _spaced(folder):
-        return str(Path(folder))
-    return None
-
-
 def _has_embeddings() -> bool:
     try:
         import importlib.util
@@ -507,10 +455,10 @@ def _has_embeddings() -> bool:
 
 # ---------------------------------------------------------------- installing from the app
 class UpdateError(Exception):
-    """Something a person can act on: no internet, no installer found, a broken download."""
+    """Something a person can act on: no internet, a broken download, or a failed startup check."""
 
 
-STALE = dt.timedelta(minutes=15)  # an update that hasn't finished by then has died: stop waiting for it
+STALE = dt.timedelta(minutes=5)  # a slot restart takes ~2 s; anything older than 5 min has died
 
 
 def update_dir() -> Path:
@@ -522,7 +470,7 @@ def _marker() -> Path:
 
 
 def in_progress() -> dict | None:
-    """{"from", "to", "started"} while an update is installing, else None."""
+    """{"from", "to", "started"} while an update restart is running, else None."""
     try:
         m = json.loads(_marker().read_text(encoding="utf-8"))
         started = dt.datetime.fromisoformat(m["started"])
@@ -533,13 +481,13 @@ def in_progress() -> dict | None:
     pid = m.get("pid")
     if isinstance(pid, int) and pid > 0:
         return m if _is_installer(pid, started) else None
-    if pid is None and m.get("starting"):  # its installer is being started right now
+    if pid is None and m.get("starting"):
         return m if dt.datetime.now(dt.timezone.utc) - started < dt.timedelta(seconds=30) else None
-    return m if _old_script_running() else None  # left by a version that didn't say which process
+    return None
 
 
 def _is_installer(pid: int, started: dt.datetime) -> bool:
-    """Is the installer that wrote the marker still running (and not another program given its number since)?"""
+    """Is the restarter that wrote the marker still running (and not a reused PID)?"""
     if not _alive(pid):
         return False
     if os.name == "nt":
@@ -547,7 +495,7 @@ def _is_installer(pid: int, started: dt.datetime) -> bool:
         return born is None or abs((born - started).total_seconds()) < 300
     try:
         out = subprocess.run(["ps", "-o", "command=", "-p", str(pid)], capture_output=True, text=True, errors="replace", timeout=5).stdout
-        return "update_run" in out or "run-update" in out or not out  # run-update.sh: 1.0.68 and before
+        return "update_run" in out or not out
     except (OSError, subprocess.SubprocessError):
         return True
 
@@ -568,34 +516,13 @@ def _born(pid: int) -> dt.datetime | None:
         k.CloseHandle(ctypes.c_void_p(h))
 
 
-_old_script: list = [0.0, False]  # when last asked, and the answer: asking Windows takes a second
-
-
-def _old_script_running() -> bool:
-    import time
-    if time.monotonic() - _old_script[0] < 5 and _old_script[0]:
-        return _old_script[1]
-    try:
-        if os.name == "nt":
-            r = subprocess.run(["powershell", "-NoProfile", "-Command",
-                                "@(Get-CimInstance Win32_Process -Filter \"Name='cmd.exe'\" | ? { $_.CommandLine -match 'run-update' }).Count"],
-                               capture_output=True, text=True, errors="replace", timeout=20, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
-            found = r.stdout.strip() not in ("", "0")
-        else:
-            found = subprocess.run(["pgrep", "-f", "run-update.sh"], capture_output=True, timeout=5).returncode == 0
-    except (OSError, subprocess.SubprocessError):
-        found = True  # can't tell: wait, as before
-    _old_script[:] = [time.monotonic(), found]
-    return found
-
-
 def wait_while_updating(limit: float = STALE.total_seconds()) -> bool:
-    """Block while an update installs (app/launcher.py, before starting the server). True if one was running."""
+    """Block while an update restarts the server. True if one was running."""
     import time
     t0, waited = time.monotonic(), False
     while in_progress() and time.monotonic() - t0 < limit:
         waited = True
-        time.sleep(0.5)
+        time.sleep(0.25)
     return waited
 
 
@@ -622,55 +549,9 @@ def last_result() -> dict | None:
             tail = []
         out["log"] = "\n".join(tail)
         out["error"] = ("The update didn't finish (it may have been stopped)." if code is None else
-                        INTERRUPTED.format(to=pend.get("to"), version=__version__) if code == 94 else
-                        f"The installer stopped with an error (code {code}). You're still on {__version__}.")
+                        f"{pend.get('to')} didn't start, so research brain stayed on {__version__}." if code == 98 else
+                        f"The update stopped with an error (code {code}). You're still on {__version__}.")
     return out
-
-
-# exit-code 94 (app/update_run.py): the update was cut short, and the version from before was put back
-INTERRUPTED = ("The update to {to} was interrupted (the computer was switched off, or something stopped it), so research brain "
-               "put {version} back as it was. Nothing in your library changed. You can update again when you like.")
-
-
-def kept_dir() -> Path | None:
-    """Where the installed version is set aside, whole, while an update replaces it (app/update_run.py keep): beside
-    uv's folder of tools, so moving it there and back is one rename each. None when this isn't a uv install: pipx and
-    a private virtualenv are updated in place, as before."""
-    env = Path(sys.prefix)
-    if how_installed() != "uv" or sys.prefix == sys.base_prefix or len(env.parents) < 2:
-        return None
-    return env.parent.parent / f"{env.name}-kept"
-
-
-def settle(wait: float = 20.0) -> str:
-    """Called a little after this version has started (app/updates_api.py). If an update was cut short and nothing put
-    the kept version back (the guard went with it, and nobody has signed in since), then this version, which does run,
-    is the installed one: say so, and let the kept copy go. Does nothing while an update runs (it holds the lock) and
-    nothing when none was cut short. Returns what it did, for tests: "", "running", "settled"."""
-    import time
-    from . import update_run
-    d = update_dir()
-    job = update_run.read_json(str(d / "job.json"))
-    if not job or not (update_run.kept(job) or (d / "recover.json").exists()):
-        return ""
-    time.sleep(wait)
-    lock = update_run.Lock(str(d))
-    if not lock.take():
-        return "running"
-    try:
-        if not (update_run.kept(job) or (d / "recover.json").exists()):
-            return ""
-        code = 0 if __version__ == job.get("to") else 94
-        if update_run.kept(job):
-            update_run._drop(job["keep"], lambda m: None)
-        if not (d / "exit-code").exists() and (d / "pending.json").exists():
-            (d / "exit-code").write_text(f"{code}\n", encoding="ascii")
-        _marker().unlink(missing_ok=True)
-        update_run.unwatch(job, str(d))
-    finally:
-        lock.free()
-    update_run.sweep(job)
-    return "settled"
 
 
 def acknowledge() -> None:
@@ -694,7 +575,7 @@ def shown_result() -> dict | None:
 
 
 def find_program(name: str) -> str | None:
-    """uv or pipx, also where their installers put them: an app opened from the Dock or the Start menu
+    """uv, also where its installer puts it: an app opened from the Dock or the Start menu
     doesn't have the PATH a terminal has."""
     p = shutil.which(name)
     if p:
@@ -712,8 +593,8 @@ def can_install(how: str | None = None) -> tuple[bool, str]:
     how = how or how_installed()
     if how == "checkout":
         return False, "This copy runs from a source checkout: update it with git pull."
-    if how in ("uv", "pipx") and not find_program(how):
-        return False, f"Couldn't find {how}, which installed research brain. Run the newer installer instead."
+    if how != "slot":
+        return False, "This install uses the older layout. Run the newer installer once to switch to fast updates."
     return True, ""
 
 
@@ -736,21 +617,16 @@ def _download(url: str, dest: Path) -> None:
             with open(tmp, "wb") as f:
                 for chunk in r.iter_content(1 << 16):
                     f.write(chunk)
-        from . import fsio as _fsio  # Windows: retried while a scanner or sync client holds the file
+        from . import fsio as _fsio
         _fsio.replace(tmp, dest)
     except requests.RequestException as e:
         tmp.unlink(missing_ok=True)
         raise UpdateError("Couldn't download the update. Check the internet connection and try again.") from e
 
 
-def prepare(info: dict, keep_previous: bool = True) -> dict:
-    """Put the release's wheel (and constraints.txt) in update/, so the install itself needs no network for
-    research brain's own files and a bad download is found while the app is still running. Returns info
-    pointing at those local files.
-
-    Nothing gets there unchecked: info must be signed (signed_info, from fetch) unless the override is on, and the
-    wheel and constraints.txt must have the SHA-256 the signed latest.json gives them. Otherwise UpdateError says
-    why, update/ holds neither file, and the installed version is as it was."""
+def prepare(info: dict) -> dict:
+    """Download and verify the release's wheel (and constraints.txt) into update/ while the app stays running.
+    Verifies Ed25519 signature (unless allow_unsigned) and SHA-256 hashes before returning."""
     why = refusal(info)
     if why:
         raise UpdateError(why)
@@ -759,12 +635,11 @@ def prepare(info: dict, keep_previous: bool = True) -> dict:
     wheel = info.get("wheel") or ""
     if not wheel:
         raise UpdateError("This release has no installable file. Run the newer installer instead.")
-    name = wheel.rsplit("/", 1)[-1] if "://" in wheel else Path(wheel).name  # a Windows path has backslashes
+    name = wheel.rsplit("/", 1)[-1] if "://" in wheel else Path(wheel).name
     if not re.fullmatch(r"research_brain-[\w.+-]+\.whl", name):
         raise UpdateError(f"Unexpected file name in latest.json: {name}")
     for old in d.glob("*.whl"):
-        if not old.name.startswith(f"research_brain-{__version__}-"):  # this version's is kept, to put it back if need be
-            old.unlink(missing_ok=True)
+        old.unlink(missing_ok=True)
     local = d / name
     if "://" in wheel:
         _download(wheel, local)
@@ -772,7 +647,7 @@ def prepare(info: dict, keep_previous: bool = True) -> dict:
         shutil.copyfile(wheel, local)
     with open(local, "rb") as f:
         magic = f.read(2)
-    if magic != b"PK":  # closed first: Windows can't delete an open file
+    if magic != b"PK":
         local.unlink(missing_ok=True)
         raise UpdateError("The downloaded update is damaged. Try again later.")
     try:
@@ -790,55 +665,42 @@ def prepare(info: dict, keep_previous: bool = True) -> dict:
         elif folder and (Path(folder) / "constraints.txt").is_file():
             shutil.copyfile(Path(folder) / "constraints.txt", cons)
     except UpdateError:
-        cons.unlink(missing_ok=True)  # the install still works without the pins
+        cons.unlink(missing_ok=True)
     if cons.is_file():
         try:
-            check_hash(cons, info, "constraints.txt")  # it decides which versions of everything else get installed
+            check_hash(cons, info, "constraints.txt")
         except UpdateError:
             cons.unlink(missing_ok=True)
             local.unlink(missing_ok=True)
             raise
-    if keep_previous:
-        _keep_this_version(d)
-    return {**info, "wheel": str(local), "source": str(d)}
+    return {**info, "wheel": str(local), "source": str(d), "constraints_file": str(cons) if cons.is_file() else ""}
 
 
-def _keep_this_version(d: Path) -> None:
-    """The wheel of the version running now, checked against its own signed latest.json and kept in update/: if the
-    new version doesn't run, this one is put back from that file (previous_command) and not from a download nobody
-    checked. Tried once, quietly: without it the old way stands (the release's wheel over https). Only when updates
-    come from GitHub: a folder or address of your own is not made to wait for GitHub, which it may not reach."""
-    name = f"research_brain-{__version__}-py3-none-any.whl"
-    if (d / name).is_file() or source() or not enabled():
-        return
+def stage(info: dict) -> dict:
+    """Unpack the verified wheel into an immutable version slot, build a new runtime only if deps changed,
+    and smoke-test it — all while the current app stays running. Returns {"version", "deps_hash"}."""
+    from . import slots
+    cons = Path(info["constraints_file"]) if info.get("constraints_file") else None
     try:
-        info = fetch_version(__version__)
-        if not info or info.get("signed") is not True or "://" not in (info.get("wheel") or "") or name not in (info.get("sha256") or {}):
-            return
-        _download(info["wheel"], d / name)
-        check_hash(d / name, info, name)
-    except (UpdateError, OSError, ValueError):
-        (d / name).unlink(missing_ok=True)
+        return slots.stage_update(Path(info["wheel"]), info["version"], cons,
+                                  uv_bin=find_program("uv"), uv_python=uv_python(), embeddings=_has_embeddings())
+    except slots.SlotError as e:
+        raise UpdateError(str(e)) from e
 
 
-def relaunch_command(port: int) -> list[str]:
-    """How to start research brain again after the install: like `research-brain open` starts it."""
-    cmd = [sys.executable, "-m", f"{__package__ or 'app'}.cli", "serve", "--no-open", "--port", str(port)]
+def _serve_args(port: int) -> list[str]:
+    args = ["serve", "--no-open", "--port", str(port)]
     if int(os.environ.get("RB_IDLE_EXIT", "0") or 0) > 0:
-        cmd.append("--quit-when-closed")
+        args.append("--quit-when-closed")
     if os.environ.get("RB_VAULT"):
-        cmd += ["--vault", os.environ["RB_VAULT"]]
+        args += ["--vault", os.environ["RB_VAULT"]]
     elif os.environ.get("RB_PROFILE"):
-        cmd += ["--profile", os.environ["RB_PROFILE"]]
-    return cmd
+        args += ["--profile", os.environ["RB_PROFILE"]]
+    return args
 
 
 def _windows() -> bool:
     return os.name == "nt"
-
-
-def _window_file() -> Path:
-    return paths.user_data_dir() / "window.json"
 
 
 def _alive(pid: int) -> bool:
@@ -848,12 +710,12 @@ def _alive(pid: int) -> bool:
     if os.name == "nt":
         import ctypes
         k32 = ctypes.windll.kernel32
-        h = k32.OpenProcess(0x1000, False, pid)  # PROCESS_QUERY_LIMITED_INFORMATION
+        h = k32.OpenProcess(0x1000, False, pid)
         if not h:
             return False
         try:
             code = ctypes.c_ulong()
-            return bool(k32.GetExitCodeProcess(h, ctypes.byref(code))) and code.value == 259  # STILL_ACTIVE
+            return bool(k32.GetExitCodeProcess(h, ctypes.byref(code))) and code.value == 259
         finally:
             k32.CloseHandle(h)
     try:
@@ -867,176 +729,68 @@ def _alive(pid: int) -> bool:
     return True
 
 
-def window_pid() -> int | None:
-    """The process of research brain's own Windows window (app/winwindow.py writes window.json while it's
-    open), if it's still running. The update waits for it too: Windows can't replace the install it runs from."""
-    try:
-        pid = int(json.loads(_window_file().read_text(encoding="utf-8")).get("pid") or 0)
-    except (OSError, ValueError, TypeError, AttributeError):
-        return None
-    return pid if pid != os.getpid() and _alive(pid) else None
-
-
-def reopen_command(port: int) -> list[str]:
-    """How to open the window again after the install: what the Start menu entry runs."""
-    cmd = [sys.executable, "-m", f"{__package__ or 'app'}.cli", "open", "--port", str(port)]
-    if os.environ.get("RB_PROFILE") and not os.environ.get("RB_VAULT"):
-        cmd += ["--profile", os.environ["RB_PROFILE"]]
-    return cmd
-
-
-def _console_python() -> str:
-    exe = Path(sys.executable)
-    c = exe.with_name("python.exe")
-    return str(c) if exe.name.lower() == "pythonw.exe" and c.exists() else str(exe)
-
-
 def _base_python() -> str:
-    """The Python research brain's environment was made from: the update doesn't touch it."""
+    """The base Python beneath the runtime venv: never touched by updates."""
     real = Path(getattr(sys, "_base_executable", "") or "")
     bin_ = Path(sys.base_prefix) / "bin"
     for p in ([Path(sys.base_prefix) / "pythonw.exe", Path(sys.base_prefix) / "python.exe", real] if os.name == "nt" else
               [bin_ / f"python{sys.version_info[0]}.{sys.version_info[1]}", bin_ / "python3", real]):
         if p.name and p.is_file():
             return str(p)
-    raise UpdateError("Couldn't find Python to run the update with. Run the newer installer instead.")
+    return sys.executable
 
 
-def _previous_dir() -> Path:
-    return update_dir() / "previous"
-
-
-def _pin_installed() -> str:
-    """The folder with a constraints.txt of exactly what is installed now: putting this version back then needs nothing
-    newer than it had (which might not work with it, or have to be compiled), and mostly nothing downloaded. "" if not."""
-    import importlib.metadata as md
-    pins = {}
-    try:
-        for x in md.distributions():
-            name = (x.metadata["Name"] or "").strip()
-            if re.fullmatch(r"[A-Za-z0-9._-]+", name) and x.version and name.lower().replace("_", "-") not in ("research-brain", "pip"):
-                pins[name.lower()] = f"{name}=={x.version}"
-        _previous_dir().mkdir(parents=True, exist_ok=True)
-        (_previous_dir() / "constraints.txt").write_text("".join(f"{p}\n" for _, p in sorted(pins.items())), encoding="utf-8")
-    except (OSError, KeyError, TypeError, ValueError):
-        return ""
-    return str(_previous_dir()) if pins else ""
-
-
-def previous_command(how: str, pins: str = "") -> list[str] | None:
-    """Puts this version back, from its GitHub release, if the new one turns out not to run. pins: _pin_installed()."""
-    if not parse(__version__):
-        return None
-    name = f"research_brain-{__version__}-py3-none-any.whl"
-    kept = update_dir() / name
-    wheel = str(kept) if kept.is_file() else release_file(__version__, name)
-    cmd = install_command({"version": __version__, "wheel": wheel, "source": pins}, how)
-    if cmd and how in ("uv", "pipx"):
-        cmd[0] = find_program(how) or cmd[0]
-    return cmd
-
-
-def try_out(info: dict, how: str) -> None:
-    """Install the new version beside this one and ask it its version, before anything is stopped or replaced. uv keeps
-    what it downloads, so the update itself is then quick and needs no internet. Raises UpdateError when it clearly
-    can't be installed here; anything unclear doesn't stand in the way of updating."""
-    uv = find_program("uv") if how == "uv" else None
-    if not uv:
-        return
-    cons = ["-c", "constraints.txt"] if (Path(info.get("source") or "") / "constraints.txt").is_file() and Path(info["source"]).is_dir() else []
-    cmd = [uv, "tool", "run", "--isolated", "--python", uv_python(), *cons, "--from", info["wheel"], "research-brain", "--version"]
-    try:
-        r = subprocess.run(cmd, cwd=info["source"] if cons else None, stdin=subprocess.DEVNULL, capture_output=True, text=True,
-                           encoding="utf-8", errors="replace", timeout=600, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
-    except subprocess.TimeoutExpired as e:
-        raise UpdateError("Downloading the update took longer than 10 minutes. Try again with a better connection.") from e
-    except OSError:
-        return
-    said = (r.stderr or "") + (r.stdout or "")
-    if r.returncode == 0 and info["version"] in said:
-        return
-    try:
-        (update_dir() / "try-out.log").write_text(said, encoding="utf-8")
-    except OSError:
-        pass
-    if re.search(r"error sending request|Failed to (download|fetch)|dns error|timed out|Connect", said):
-        raise UpdateError("Couldn't download what the update needs. Check the internet connection and try again.")
-    if re.search(r"No solution found|Failed to build|Failed to install|Traceback \(most recent", said):
-        last = next((ln.strip() for ln in reversed(said.splitlines()) if ln.strip()), "")
-        raise UpdateError(f"{info['version']} can't be installed on this computer, so nothing was changed. {last[:300]}")
-
-
-def _keep_icon(d: Path) -> str:
-    """The app's icon, copied where the update can read it while the install replaces the original (its own window)."""
-    try:
-        src = paths.app_root() / "static" / "icons" / "icon.ico"
-        shutil.copyfile(src, d / "icon.ico")
-        return str(d / "icon.ico")
-    except OSError:
-        return ""
-
-
-def _hold(d: Path) -> str:
-    """For tests of an update that is cut short: update/hold names the stage at which the next update waits (five
-    minutes at most, or until update/go is there), so that a test ends it at a known point and not by the clock. The
-    file is read once and removed: one update, never the next."""
-    try:
-        name = (d / "hold").read_text(encoding="utf-8").strip()
-        (d / "hold").unlink()
-    except OSError:
-        return ""
-    return name if name in ("start", "stopped", "kept", "installing", "installed", "started") else ""
-
-
-def start_install(info: dict, *, port: int, pids: list[int]) -> dict:
-    """Start the update script on its own (it outlives this process) and mark the update as running. The
-    caller then stops research brain. info: from prepare()."""
+def start_install(info: dict, *, staged: dict, port: int, pids: list[int]) -> dict:
+    """Atomically activate the staged slot in current.json and launch the tiny restarter process.
+    The caller then stops this server. info: from prepare(); staged: from stage()."""
+    from . import slots
     how = how_installed()
     ok, why = can_install(how)
     if not ok:
         raise UpdateError(why)
-    cmd = install_command(info, how)
-    if not cmd:
-        raise UpdateError("Couldn't work out how research brain was installed. Run the newer installer instead.")
-    if how in ("uv", "pipx"):
-        cmd[0] = find_program(how) or cmd[0]
+    prev = slots.read_current() or {}
+    prev_ver = prev.get("version") or __version__
+    prev_hash = prev.get("deps_hash") or ""
+    new_ver, new_hash = staged["version"], staged["deps_hash"]
+    slots.activate(new_ver, new_hash)
     d = update_dir()
     d.mkdir(parents=True, exist_ok=True)
     (d / "exit-code").unlink(missing_ok=True)
+    (d / "update.log").unlink(missing_ok=True)
     now = dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds")
-    state = {"from": __version__, "to": info["version"], "started": now}
+    state = {"from": __version__, "to": new_ver, "started": now}
     paths.write_json_atomic(d / "pending.json", state)
     paths.write_json_atomic(_marker(), {**state, "starting": True})
-    windows = _windows()
-    reopen = None
-    win = window_pid() if windows else None
-    if win is not None:  # the window closes itself for the update (it watches in_progress()) and comes back after
-        pids = [*pids, win] if win not in pids else pids
-        reopen = reopen_command(port)
+    sargs = _serve_args(port)
+    prev_serve = slots.slot_command(prev_ver, prev_hash, sargs) if prev_hash else None
+    prev_vdir = str(slots.version_dir(prev_ver)) if prev_hash else ""
     env = {k: v for k, v in os.environ.items() if k not in ("RB_RESTART_FILE", "RB_PORT")}
-    for n in ("update.log", "stage.json", "go"):
-        (d / n).unlink(missing_ok=True)
     try:
-        pins = _pin_installed()
-        keep = kept_dir()
-        job = {"from": __version__, "to": info["version"], "pids": pids, "port": port, "install": cmd, "cwd": install_cwd(info),
-               "folder": sys.prefix if sys.prefix != sys.base_prefix else "", "marker": str(_marker()),
-               "applog": str(paths.user_data_dir() / "app.log"), "home": str(Path.home()),
-               "check": [_console_python(), "-m", f"{__package__ or 'app'}.cli", "--version"],
-               "serve": relaunch_command(port), "open": reopen, "window": str(_window_file()) if reopen else "",
-               "icon": _keep_icon(d) if reopen else "", "previous": previous_command(how, pins),
-               "previous_cwd": pins or None, "previous_unpinned": previous_command(how),
-               # an update cut short (app/update_run.py): the installed version is set aside whole until the new one
-               # has answered, and a guard puts it back; "hold" is for tests, which end the update at a known stage (_hold)
-               "keep": str(keep) if keep else "", "watch": True, "hold": _hold(d)}
+        job = {
+            "from": prev_ver,
+            "to": new_ver,
+            "pids": pids,
+            "port": port,
+            "serve": slots.slot_command(new_ver, new_hash, sargs),
+            "version_dir": str(slots.version_dir(new_ver)),
+            "previous_serve": prev_serve,
+            "previous_version_dir": prev_vdir,
+            "previous_deps_hash": prev_hash,
+            "current_file": str(slots.current_file()),
+            "marker": str(_marker()),
+            "applog": str(paths.user_data_dir() / "app.log"),
+            "home": str(Path.home()),
+        }
         paths.write_json_atomic(d / "job.json", job)
         run = d / "update_run.py"
         shutil.copyfile(Path(__file__).with_name("update_run.py"), run)
-        own = {"creationflags": 0x00000200 | 0x08000000} if windows else {"start_new_session": True}
+        own = {"creationflags": 0x00000200 | 0x08000000} if _windows() else {"start_new_session": True}
         proc = subprocess.Popen([_base_python(), "-I", "-S", str(run), str(d / "job.json")], env=env, cwd=str(d),
-                                stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, close_fds=True, **own)
+                                stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                close_fds=True, **own)
         paths.write_json_atomic(_marker(), {**state, "pid": int(getattr(proc, "pid", 0) or 0) or None, "starting": True})
     except OSError as e:
+        slots.rollback()
         _marker().unlink(missing_ok=True)
         (d / "pending.json").unlink(missing_ok=True)
         raise UpdateError(f"Couldn't start the update: {e}") from e

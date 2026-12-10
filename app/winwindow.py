@@ -44,7 +44,6 @@ from .macwindow import APP_NAME, HEADER_H, LOADING, _quit_server, _status
 
 WEBVIEW2_KEY = "{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}"  # the Evergreen WebView2 Runtime's EdgeUpdate client
 MUTEX = "Local\\research-brain-window"
-SPLASH_TITLE = "research brain: updating"  # app/update_run.py's window while an update installs (the same text there)
 APP_REGION_MIN = 123  # the first WebView2 runtime with CSS app-region (draggable regions)
 
 # window messages and hit-test codes (winuser.h)
@@ -905,20 +904,6 @@ def _put_at(win, place: dict) -> None:
         print(f"[research_brain] couldn't put the window back where it was: {e!r}", file=sys.stderr)
 
 
-def _splash_up(limit: float = 3.0) -> bool:
-    """Wait (up to `limit` s) for the update's own window (app/update_run.py) to be on the screen, so this one never
-    closes onto nothing."""
-    import ctypes
-    u = ctypes.windll.user32
-    t0 = time.monotonic()
-    while time.monotonic() - t0 < limit:
-        h = u.FindWindowW(None, SPLASH_TITLE)
-        if h and u.IsWindowVisible(h):
-            return True
-        time.sleep(0.1)
-    return False
-
-
 def _identity() -> None:
     """One taskbar button of its own (not grouped with other Python programs as pythonw), which the Start menu
     entry and a pinned icon share (app/winshell.py); older Start menu entries get the ID here."""
@@ -1110,13 +1095,9 @@ def run(url: str, start) -> int | None:
             if now and now != placed:  # where the window is (window.json): an update opens the next one there
                 placed = now
                 _write_window_file(pid_file, url, now)
-            if updates.in_progress():  # the update replaces the files this window runs from; it reopens it
-                state["updating"] = True
-                # its own window ("Updating research brain", app/update_run.py) comes up in this one's place first
-                if not _splash_up():
-                    print("[research_brain] the update's window didn't come up within 3 s", file=sys.stderr)
-                win.destroy()
-                return
+            if updates.in_progress():  # slot updates never overwrite this window's files; wait for the new server
+                misses = 0
+                continue
             tick += 1
             if tick % 3:  # how research brain is: every 3 s
                 continue

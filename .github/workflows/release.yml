@@ -55,9 +55,12 @@ jobs:
           if [ -n "$PREV" ]; then RANGE="$PREV..$GITHUB_REF_NAME"; else RANGE="$GITHUB_REF_NAME"; fi
           git log --no-merges --pretty='- %s' $RANGE > notes.md
           python - <<'PY'
-          import datetime, glob, json, os
+          import datetime, glob, hashlib, json, os
+          from pathlib import Path
           wheel = os.path.basename(glob.glob("dist/*.whl")[0])
-          json.dump({"version": os.environ["VERSION"], "wheel": wheel,
+          lines = sorted(ln.split("#", 1)[0].strip() for ln in Path("constraints.txt").read_text(encoding="utf-8").splitlines() if ln.split("#", 1)[0].strip())
+          deps_hash = hashlib.sha256("\n".join(lines).encode("utf-8")).hexdigest()[:12]
+          json.dump({"version": os.environ["VERSION"], "wheel": wheel, "deps_hash": deps_hash,
                      "notes": open("notes.md", encoding="utf-8").read().strip(),
                      "published": datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds")},
                     open("dist/latest.json", "w", encoding="utf-8"), indent=1)

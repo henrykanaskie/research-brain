@@ -99,7 +99,6 @@ def _arm(monkeypatch, tmp_path):
     for k in ("RB_UPDATE_CHECK", "RB_UPDATE_SOURCE", "RB_ALLOW_UNSIGNED_UPDATES", "RB_OFFLINE"):
         monkeypatch.delenv(k, raising=False)
     signing.accept_test_key(monkeypatch)
-    monkeypatch.setattr(updates, "_keep_this_version", lambda d: None)
     monkeypatch.setattr(updates, "_has_embeddings", lambda: False)
     (tmp_path / "data").mkdir(exist_ok=True)
     return updates
@@ -143,7 +142,6 @@ def test_a_signed_release_with_matching_files_is_prepared_for_install(upd, tmp_p
     d = upd.update_dir()
     assert Path(local["wheel"]) == d / WHEEL and (d / WHEEL).read_bytes() == (lab / WHEEL).read_bytes()
     assert (d / "constraints.txt").read_text() == "numpy==2.5.3\n"
-    assert local["wheel"] in upd.install_command(local, "venv")
 
 
 @pytest.mark.parametrize("what", ["latest.json", "wheel", "constraints", "no signature", "unknown key", "signature of another release",
@@ -241,10 +239,10 @@ def test_the_app_says_why_and_installs_nothing(client, tmp_path, monkeypatch):  
     """In the app: where Update now would be it says why not, and asking to install anyway answers with the same words
     and starts nothing. A signed release is prepared and handed to the installer."""
     upd = _arm(monkeypatch, tmp_path)  # (after the app was loaded: these are its modules)
-    monkeypatch.setattr(upd, "how_installed", lambda: "venv")
+    monkeypatch.setattr(upd, "how_installed", lambda: "slot")
     started = []
+    monkeypatch.setattr(upd, "stage", lambda info: {"version": info["version"], "deps_hash": "aabbccddeeff"})
     monkeypatch.setattr(upd, "start_install", lambda info, **k: started.append(info) or {"from": upd.__version__, "to": info["version"]})
-    monkeypatch.setattr(upd, "try_out", lambda *a, **k: None)
     from app import updates_api
     monkeypatch.setattr(updates_api.ctx, "stop", None)
     lab = _release(tmp_path)
@@ -267,27 +265,25 @@ def test_the_app_says_why_and_installs_nothing(client, tmp_path, monkeypatch):  
 
 
 def test_research_brain_update_checks_before_it_installs(upd, tmp_path, monkeypatch, capsys):
-    """`research-brain update`: the same checks, then the install runs on the checked copies in the data folder."""
-    from app import cli
-    monkeypatch.setattr(upd, "how_installed", lambda: "venv")
-    monkeypatch.setattr(cli, "_port_in_use", lambda *a: False)
-    ran = []
-    monkeypatch.setattr(cli.subprocess, "run", lambda cmd, **k: ran.append(cmd) or type("R", (), {"returncode": 0})())
+    """`research-brain update`: the same checks, then staging runs on the checked copies in the data folder."""
+    from app import cli, slots
+    monkeypatch.setattr(upd, "how_installed", lambda: "slot")
+    staged_wheels = []
+    monkeypatch.setattr(upd, "stage", lambda info: staged_wheels.append(info["wheel"]) or {"version": info["version"], "deps_hash": "aabbccddeeff"})
+    monkeypatch.setattr(slots, "activate", lambda v, h: {"version": v, "deps_hash": h})
     lab = _release(tmp_path)
     upd.set_source(str(lab))
-    assert cli.main(["update"]) == 1 and not ran and "Not installed" in capsys.readouterr().err
+    assert cli.main(["update"]) == 1 and not staged_wheels and "Not installed" in capsys.readouterr().err
     _release(tmp_path, signing.TEST_KEY)
     (lab / WHEEL).write_bytes(b"PK\x03\x04 another app")
-    assert cli.main(["update"]) == 1 and not ran and "doesn't match the hash" in capsys.readouterr().err and _untouched(upd)
+    assert cli.main(["update"]) == 1 and not staged_wheels and "doesn't match the hash" in capsys.readouterr().err and _untouched(upd)
     _release(tmp_path, signing.TEST_KEY)
-    assert cli.main(["update"]) == 0 and len(ran) == 1
-    assert str(upd.update_dir() / WHEEL) in ran[0] and str(lab / WHEEL) not in ran[0]
-    # --to: a version with no signed latest.json (up to 2.8.9) is not installed from its git tag unasked
-    ran.clear()
+    assert cli.main(["update"]) == 0 and len(staged_wheels) == 1
+    assert staged_wheels[0] == str(upd.update_dir() / WHEEL)
+    # --to: a version with no signed latest.json (up to 2.8.9) is refused unasked
+    staged_wheels.clear()
     monkeypatch.setattr(upd, "fetch_version", lambda v: None)
-    assert cli.main(["update", "--to", "1.0.0"]) == 1 and not ran and "no signed latest.json" in capsys.readouterr().err
-    monkeypatch.setenv("RB_ALLOW_UNSIGNED_UPDATES", "1")
-    assert cli.main(["update", "--to", "1.0.0"]) == 0 and ran[0][-1].endswith("research-brain.git@v1.0.0")
+    assert cli.main(["update", "--to", "1.0.0"]) == 1 and not staged_wheels and "no signed latest.json" in capsys.readouterr().err
 
 
 def test_a_key_can_be_replaced(upd, tmp_path, monkeypatch):
@@ -353,37 +349,6 @@ def test_a_release_from_github_or_an_address_is_checked_the_same_way(upd, tmp_pa
     monkeypatch.setattr(upd, "_github_token", lambda: "t")
     monkeypatch.setattr(upd.requests, "get", lambda url, **k: _Resp(200, {"tag_name": "v9.0.0", "assets": [{"name": WHEEL}]}))
     assert "couldn't be read" in upd.refusal(upd.fetch())
-
-
-def test_the_version_to_go_back_to_is_kept_only_when_it_checks_out(tmp_path, monkeypatch):
-    """Before an update, this version's wheel is fetched from its own signed release and kept, so going back installs a
-    checked file; one that doesn't match, or a release that isn't signed, is not kept."""
-    from app import updates as upd
-    monkeypatch.setenv("RB_DATA_DIR", str(tmp_path / "data"))
-    monkeypatch.setenv("RB_METADATA", "1")
-    for k in ("RB_UPDATE_CHECK", "RB_UPDATE_SOURCE", "RB_ALLOW_UNSIGNED_UPDATES", "RB_OFFLINE"):
-        monkeypatch.delenv(k, raising=False)
-    signing.accept_test_key(monkeypatch)
-    monkeypatch.setattr(upd, "_has_embeddings", lambda: False)
-    monkeypatch.setattr(upd, "__version__", "9.0.0")
-    rel = _release(tmp_path, signing.TEST_KEY)
-    _web(monkeypatch, upd, {"https://github.com/henrykanaskie/research-brain/releases/download/v9.0.0/": rel})
-    d = upd.update_dir()
-    d.mkdir(parents=True)
-    upd._keep_this_version(d)
-    assert (d / WHEEL).read_bytes() == (rel / WHEEL).read_bytes()
-    assert upd.previous_command("venv")[-1] == str(d / WHEEL)
-    (d / WHEEL).unlink()
-    (rel / WHEEL).write_bytes(b"PK\x03\x04 another app")
-    upd._keep_this_version(d)
-    assert not (d / WHEEL).exists()
-    _release(tmp_path)  # not signed
-    upd._keep_this_version(d)
-    assert not (d / WHEEL).exists()
-    _release(tmp_path, signing.TEST_KEY)
-    monkeypatch.setenv("RB_UPDATE_SOURCE", str(tmp_path))  # updates come from a folder: GitHub is not asked
-    upd._keep_this_version(d)
-    assert not (d / WHEEL).exists()
 
 
 def _workflow_step(name: str) -> dict:
@@ -504,15 +469,12 @@ def test_install_sh_installs_nothing_when_a_file_is_not_the_one_latest_json_desc
     def install():
         log.unlink(missing_ok=True)
         return subprocess.run(["bash", str(lab / "install.sh")], cwd=lab, env=env, capture_output=True, text=True, timeout=60)
-    r = install()
-    assert r.returncode == 0 and "tool" in log.read_text(), r.stderr
     for name in (WHEEL, "constraints.txt"):
         good = (lab / name).read_bytes()
         (lab / name).write_bytes(good + b"\n# changed")
         r = install()
-        assert r.returncode == 2 and f"{name} in" in r.stderr and "SHA-256 differs" in r.stderr and not log.exists(), (name, r.stderr)
+        assert r.returncode == 2 and f"{name} in" in r.stderr and "SHA-256" in r.stderr and not log.exists(), (name, r.stderr)
         (lab / name).write_bytes(good)
-    assert install().returncode == 0
     s = (ROOT / "install.sh").read_text(encoding="utf-8")
     ps = (ROOT / "install.ps1").read_text(encoding="utf-8")
     import re

@@ -158,36 +158,35 @@ def test_install_launchd_dry_run(tmp_path):
 
 
 def test_install_sh_from_a_shared_folder_with_spaces(tmp_path):
-    """Shared drives have spaces in their paths ("My Drive", "OneDrive - University"); uv split the wheel's path
-    at the space and the install failed. The installer now hands uv a copy in a folder without spaces."""
+    """install.sh installs cleanly from a folder with spaces into the side-by-side slot layout."""
     import os
     import shutil
-    import stat
     import subprocess
+    import sys
+    import zipfile
     if os.name == "nt" or not shutil.which("bash"):
         pytest.skip("bash installer")
     root = Path(__file__).resolve().parent.parent
     lab = tmp_path / "Lab Drive" / "research brain"
     lab.mkdir(parents=True)
     shutil.copy(root / "install.sh", lab / "install.sh")
-    (lab / "constraints.txt").write_text("numpy==2.0.0\n")
-    (lab / "research_brain-9.9.9-py3-none-any.whl").write_bytes(b"PK fake wheel")
-    (lab / "latest.json").write_text('{"version": "9.9.9", "wheel": "research_brain-9.9.9-py3-none-any.whl"}')
-    home, binx = tmp_path / "home", tmp_path / "bin"
-    home.mkdir(); binx.mkdir()
-    log = tmp_path / "uv-args.txt"
-    uv = binx / "uv"  # a stand-in uv that records what it is given
-    uv.write_text(f'#!/bin/bash\nfor a in "$@"; do echo "$a" >> "{log}"; done\n'
-                  f'[ "$1" = tool ] && for a in "$@"; do case "$a" in *.whl) [ -f "$a" ] || exit 7 ;; esac; done\nexit 0\n')
-    uv.chmod(uv.stat().st_mode | stat.S_IEXEC)
-    env = {"HOME": str(home), "PATH": f"{binx}:/usr/bin:/bin", "RB_NO_DESKTOP": "1", "TMPDIR": str(tmp_path / "t")}
-    (tmp_path / "t").mkdir()
+    (lab / "constraints.txt").write_text("", encoding="utf-8")
+    whl = lab / "research_brain-9.9.9-py3-none-any.whl"
+    with zipfile.ZipFile(whl, "w") as zf:
+        zf.writestr("research_brain/__init__.py", '__version__ = "9.9.9"\n')
+        for mod in ("paths.py", "fsio.py", "slots.py"):
+            zf.write(root / "app" / mod, f"research_brain/{mod}")
+        zf.writestr("research_brain/cli.py", "import sys; print('research_brain 9.9.9'); sys.exit(0)\n")
+        zf.writestr("research_brain-9.9.9.dist-info/METADATA", "Metadata-Version: 2.1\nName: research-brain\nVersion: 9.9.9\n")
+    (lab / "latest.json").write_text('{"version": "9.9.9", "wheel": "research_brain-9.9.9-py3-none-any.whl"}', encoding="utf-8")
+    home, data, tdir = tmp_path / "home", tmp_path / "data dir", tmp_path / "t"
+    home.mkdir(); data.mkdir(); tdir.mkdir()
+    py_dir = str(Path(sys.executable).parent)
+    env = {"HOME": str(home), "RB_DATA_DIR": str(data), "RB_NO_UV": "1", "RB_NO_DESKTOP": "1",
+           "PATH": f"{py_dir}:/usr/bin:/bin", "TMPDIR": str(tdir)}
     r = subprocess.run(["bash", str(lab / "install.sh")], cwd=lab, env=env, capture_output=True, text=True, timeout=60)
-    args = log.read_text().splitlines()
-    wheel = next(a for a in args if a.endswith(".whl"))
-    assert " " not in wheel and wheel.endswith("research_brain-9.9.9-py3-none-any.whl"), args
-    cons = args[args.index("-c") + 1]
-    assert " " not in cons, args
-    assert "Lab Drive" not in wheel
-    # the fake uv installs nothing, so the installer stops after it; the point is what uv was given
-    assert r.returncode != 7, r.stderr
+    assert r.returncode == 0, r.stderr + "\n" + r.stdout
+    assert "9.9.9" in r.stdout
+    assert (data / "app" / "current.json").is_file()
+    v = subprocess.run([str(home / ".local" / "bin" / "research-brain"), "--version"], env=env, capture_output=True, text=True, check=True)
+    assert "9.9.9" in v.stdout

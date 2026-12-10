@@ -414,37 +414,28 @@ def cmd_update(a) -> int:
     if how == "checkout":
         print("This is a source checkout: update it with `git pull` (then restart the app).")
         return 0
+    ok, why_how = updates.can_install(how)
+    if not ok:
+        print(f"Not installed: {why_how}", file=sys.stderr)
+        return 1
     # the signature of latest.json, then the hash of each file, before anything is installed (app/updates.py)
     why = updates.refusal(info)
     if why:
         print(f"Not installed: {why}", file=sys.stderr)
         return 1
-    if info.get("wheel"):
-        try:
-            info = updates.prepare(info, keep_previous=False)
-        except updates.UpdateError as e:
-            print(f"Not installed: {e}", file=sys.stderr)
-            return 1
-    cmd = updates.install_command(info, how)
-    if cmd is None or not shutil.which(cmd[0]) and cmd[0] != sys.executable:
-        print(f"Couldn't find {cmd[0] if cmd else 'an installer'}. Reinstall with install.sh / install.ps1.", file=sys.stderr)
+    if not info.get("wheel"):
+        print("Not installed: this release has no installable wheel.", file=sys.stderr)
         return 1
-    if _port_in_use("127.0.0.1", int(os.environ.get("RB_PORT", "8765"))):
-        print("research brain is running. Quit it first (Ctrl+C in its window), then run this again.", file=sys.stderr)
+    try:
+        local = updates.prepare(info)
+        staged = updates.stage(local)
+    except updates.UpdateError as e:
+        print(f"Not installed: {e}", file=sys.stderr)
         return 1
-    print("→ " + " ".join(f'"{c}"' if " " in c else c for c in cmd))
-    if os.name == "nt" and how in ("uv", "pipx"):
-        # Windows can't replace research-brain.exe while it's the program running this: hand the install
-        # to a new window that starts after this one exits.
-        line = subprocess.list2cmdline(cmd)
-        subprocess.Popen(["cmd", "/c", f"timeout /t 2 /nobreak >nul & {line} & echo. & echo Done. Start it with: research-brain & pause"],
-                         cwd=updates.install_cwd(info), creationflags=getattr(subprocess, "CREATE_NEW_CONSOLE", 0x10))
-        print("Updating in a new window…")
-        return 0
-    r = subprocess.run(cmd, cwd=updates.install_cwd(info))
-    if r.returncode == 0:
-        print(f"Updated to {info['version']}. Start it with: research-brain")
-    return r.returncode
+    from . import slots
+    slots.activate(staged["version"], staged["deps_hash"])
+    print(f"Updated to {staged['version']}. Start it with: research-brain")
+    return 0
 
 
 def build_parser() -> argparse.ArgumentParser:
