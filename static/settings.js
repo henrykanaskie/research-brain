@@ -1130,6 +1130,18 @@
     return out;
   };
   let pushed = null;
+  // A key another script saves by itself (the project style, static/looks.js) says what the library now holds, so
+  // the value is not sent a second time from here later, over what another window saved in between. Said before
+  // the library's state was read at the start: kept, and laid over it.
+  const known = {};
+  window.addEventListener('rb:ui-state-known', (e) => {
+    const d = e.detail || {};
+    if (typeof d.key !== 'string' || !SYNC.test(d.key)) return;
+    const v = d.value === undefined ? null : JSON.parse(JSON.stringify(d.value));
+    known[d.key] = v;
+    if (pushed === null) return;
+    if (v === null) delete pushed[d.key]; else pushed[d.key] = v;
+  });
   async function push() {
     const now = snapshot();
     if (pushed === null) return;
@@ -1144,7 +1156,8 @@
     let srv;
     try { srv = await api('/api/ui-state'); } catch { return; }
     const state = (srv && srv.state) || {};
-    pushed = state;
+    pushed = Object.assign({}, state);
+    for (const [k, v] of Object.entries(known)) { if (v === null) delete pushed[k]; else pushed[k] = v; }
     if (srv.restore === false) return;
     let hasLocal = false;
     try { for (let i = 0; i < localStorage.length; i++) if ((localStorage.key(i) || '').startsWith('rb.')) { hasLocal = true; break; } } catch { return; }

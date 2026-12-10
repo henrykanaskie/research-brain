@@ -384,6 +384,47 @@ def test_the_project_style_follows_to_a_second_browser_through_the_library(page,
         other.context.close()
 
 
+def test_a_window_does_not_put_back_the_style_another_window_changed(page, srv, browser):
+    """Each window sends what changed in its own settings to the library every three seconds and when it is hidden.
+    The style a window had saved itself was sent once more that way, over what another window saved in between:
+    the library went back to the old style and the two windows kept different ones (on a slow build computer the
+    three seconds ended just there, and the test above failed)."""
+    want = {"look": "minimal", "target": {"venue": "agu", "col": "double"}, "theme": "conference", "locked": True}
+    other = _open(browser, srv)
+    try:
+        _lock(page, "minimal", want["target"], "conference")
+        assert _server_project(srv, want) == want
+        other.evaluate("(p) => window.RBLooks.setProject(p)", dict(want, look="paper"))
+        assert _server_project(srv, {"look": "paper"}) == dict(want, look="paper")
+    finally:
+        other.context.close()                                                  # (it says nothing more to the library)
+
+    def sends_now(n):
+        """The first window sends its settings now, as it does when it is hidden: one of them changed, so something
+        is sent, and the test knows when it has arrived."""
+        page.evaluate("""(n) => { localStorage.setItem('rb.threshold.sent-now', String(n));
+          Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'hidden' });
+          document.dispatchEvent(new Event('visibilitychange')); }""", n)
+        end = time.monotonic() + 30
+        while _call(srv, "GET", "/api/ui-state")["state"].get("threshold.sent-now") != n:
+            assert time.monotonic() < end, "the window never sent its settings"
+            page.wait_for_timeout(100)
+
+    try:
+        sends_now(7)
+        assert _server_project(srv) == dict(want, look="paper"), "the first window put its old style back"
+        # looked at again, it takes the other window's change
+        page.evaluate("() => { delete document.visibilityState; document.dispatchEvent(new Event('visibilitychange')); }")
+        _wait(page, "window.RBLooks.current() === 'paper'")
+        # and what it took is not sent back as a change of its own (the library would be told what it already holds,
+        # over whatever a third window saved meanwhile)
+        _call(srv, "PUT", "/api/ui-state", {"state": {"projStyle": dict(want, look="expressive")}})
+        sends_now(8)
+        assert _server_project(srv) == dict(want, look="expressive"), "the first window sent the style it had only read"
+    finally:
+        _call(srv, "PUT", "/api/ui-state", {"state": {"threshold.sent-now": None}})
+
+
 def test_unlocking_gives_each_figure_its_own_choice_again(page, srv):
     _lock(page, "paper", {"venue": "nature", "col": "single"}, "nature")
     own = dict(CHART, rbStyle={"look": "expressive"})

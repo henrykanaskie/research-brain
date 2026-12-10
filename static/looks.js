@@ -92,11 +92,16 @@
     next = cleanProject(next);
     if (!next || JSON.stringify(next) === JSON.stringify(proj)) return !!next;
     proj = next; keepProject();
-    try { await fetch('/api/ui-state', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ state: { projStyle: proj } }) }); }
+    try { const sent = proj, r = await fetch('/api/ui-state', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ state: { projStyle: sent } }) }); if (r.ok) libraryHas(sent); }
     catch { /* offline: it is kept here, and sent with the rest of this browser's state (static/settings.js) */ }
     projectChanged();
     return true;
   }
+  // What the library is known to hold, said to the mirror of this browser's state (static/settings.js). The mirror
+  // sends what differs from what it last saw there, and it saw the style of when the page opened: three seconds
+  // after a change made here, or after one taken from the library, it sent this window's style once more, and a
+  // change another window had saved in between was put back to the old one.
+  const libraryHas = (p) => { try { window.dispatchEvent(new CustomEvent('rb:ui-state-known', { detail: { key: 'projStyle', value: p } })); } catch { /* old browser */ } };
   // the library's copy (another device may have locked, changed or unlocked it): at the start and when the window
   // comes back. A library with none keeps this browser's (and is given it).
   let pulling = false;
@@ -107,9 +112,11 @@
       if (!d || !d.state) return;
       const theirs = cleanProject(d.state.projStyle);
       if (!theirs) {
-        if (proj) fetch('/api/ui-state', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ state: { projStyle: proj } }) }).catch(() => {});
+        const ours = proj;
+        if (ours) fetch('/api/ui-state', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ state: { projStyle: ours } }) }).then((r) => { if (r.ok) libraryHas(ours); }).catch(() => {});
         return;
       }
+      libraryHas(theirs);
       if (JSON.stringify(theirs) !== JSON.stringify(proj)) { proj = theirs; keepProject(); projectChanged(); }
     }).catch(() => {}).finally(() => { pulling = false; });
   }
