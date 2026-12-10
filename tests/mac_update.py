@@ -444,25 +444,7 @@ def local(root: Path) -> None:
         return f"{t:.0f} s"
     dump("after-dies")
 
-    @check("an update killed before it got anywhere: opens at once, on a version that works")
-    def _():
-        offer(str(root / "good"))
-        open_app()
-        api("POST", "/api/update/ack", {})
-        api("POST", "/api/update/install", {}, timeout=300)
-
-        def kill():
-            got = [p for p, _, c in processes() if "run-update" in c or "update_run" in c]
-            for p in got:
-                os.kill(p, 9)
-            return got
-        wait("the updater", kill, 20)
-        start_fresh()
-        assert (UPD / "updating.json").exists(), "the update finished before it could be killed"
-        t = open_app()
-        time.sleep(8)
-        assert window()
-        return f"{t}, version {version()}"
+    cut_short(root, first, open_app)
 
     @check("a leftover marker from an older version's dead update: opens at once")
     def _():
@@ -523,6 +505,121 @@ def local(root: Path) -> None:
         return opens_after("9.9.12")
 
 
+def stage_now() -> dict:
+    """How far the running update has got (update/stage.json: app/update_run.py)."""
+    try:
+        return json.loads((UPD / "stage.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+
+
+def held(stage: str, opens) -> dict:
+    """Open research brain and press Update, with the updater told to wait at `stage` (the file update/hold, read once:
+    app/updates.py), and wait until it is there: the update is then ended at a known point, not by the clock."""
+    opens()
+    api("POST", "/api/update/ack", {})
+    UPD.mkdir(parents=True, exist_ok=True)
+    (UPD / "hold").write_text(stage, encoding="utf-8")
+    api("POST", "/api/update/install", {}, timeout=300)
+    return wait(f"the update held at '{stage}'", lambda: stage_now() if stage_now().get("stage") == stage else None, 300)
+
+
+def whole(root: Path, want: str) -> None:
+    """A known good install of this version before a check that ends an update half way, and after it whatever
+    happened: if what is installed isn't `want` or doesn't start, it is installed again, so that one failed check
+    doesn't fail every check after it."""
+    start_fresh()
+    try:
+        r = subprocess.run([str(TOOL / "bin" / "python"), "-c", "import research_brain, research_brain.server; print(research_brain.__version__)"],
+                           capture_output=True, text=True, errors="replace", timeout=300)
+        if r.returncode == 0 and r.stdout.strip().splitlines()[-1:] == [want]:
+            return
+    except (OSError, subprocess.SubprocessError):
+        pass
+    try:
+        keep = json.loads((UPD / "job.json").read_text(encoding="utf-8")).get("keep")
+    except (OSError, ValueError):
+        keep = None
+    for extra in ([keep, keep + "-old"] if keep else []):
+        shutil.rmtree(extra, ignore_errors=True)
+    for n in ("updating.json", "pending.json", "exit-code", "hold", "go", "recover.json", "recover.sh", "stage.json"):
+        (UPD / n).unlink(missing_ok=True)
+    uv = shutil.which("uv") or str(Path.home() / ".local" / "bin" / "uv")
+    subprocess.run([uv, "tool", "install", "--force", "--python", "3.12", "-c", "constraints.txt", str(next((root / "own").glob("*.whl")))],
+                   cwd=str(root / "own"), check=True, capture_output=True)
+    print(f"      (installed {want} again: what was there didn't start)", flush=True)
+
+
+def interrupted() -> str:
+    """The app says the update was interrupted and which version it put back (shown by the page, or about to be)."""
+    def said():
+        s = api("GET", "/api/update", timeout=20)
+        r = s.get("result") or s.get("shown_result") or {}
+        return r["error"][:60] + "..." if r.get("to") == "9.9.9" and "interrupted" in (r.get("error") or "") else None
+    return wait("it says the update was interrupted", said, 40)
+
+
+def cut_short(root: Path, first: list, opens, clicked=None) -> None:
+    """An update ended at known points (held there, not killed by the clock): research brain opens afterwards every
+    time, on the version from before, and says what happened. opens(): start it; clicked(): start it as a click on the
+    app does after everything went off (default: opens, the app itself; the isolated run has no app in /Applications,
+    so it runs the app's own script line first: update/recover.sh when it is there)."""
+    clicked = clicked or opens
+
+    def said() -> str:
+        text = interrupted()
+        api("POST", "/api/update/ack", {})  # as Dismiss in the window: the next check starts with nothing to tell
+        return text
+
+    def power_cut() -> None:
+        start_fresh()  # everything of it ends at once: the updater, its guard, the installer, research brain
+
+    def body(stage: str, kept: bool) -> str:
+        whole(root, first[0])
+        try:
+            offer(str(root / "good"))
+            held(stage, opens)
+            t0 = time.time()
+            power_cut()
+            assert (UPD / "updating.json").exists(), "the update finished before it could be ended"
+            job = json.loads((UPD / "job.json").read_text(encoding="utf-8"))
+            assert Path(job["keep"]).is_dir() == kept, f"set aside: {Path(job['keep']).is_dir()}"
+            if stage == "kept":
+                assert not (TOOL / "uv-receipt.toml").exists(), "something whole is installed: this is not the middle of an install"
+            t = clicked()
+            wait("one window, on the version from before", lambda: window() == 1 and version() == first[0], 60)
+            assert not Path(job["keep"]).exists(), "the set-aside copy was left behind"
+            return f"opened in {t}, {time.time() - t0:.0f} s in all; it says: {said()}"
+        finally:
+            whole(root, first[0])
+
+    @check("an update killed before it got anywhere: opens at once, on a version that works")
+    def _():
+        return body("start", False)
+
+    @check("the power goes in the middle of the install: the version from before is back when the app is clicked, and opens")
+    def _():
+        return body("kept", True)  # the installed version is set aside and nothing is in its place: as far from whole as it gets
+
+    @check("the power goes after the install, before the new version has answered: back on the version from before, and opens")
+    def _():
+        return body("installed", True)
+
+    @check("only the installer is ended half way: the version from before comes back by itself, in the window that was open")
+    def _():
+        whole(root, first[0])
+        try:
+            offer(str(root / "good"))
+            st = held("installing", opens)  # the installed version is set aside and the installer has just been started
+            t0 = time.time()
+            os.kill(int(st["pid"]), 9)  # the updating process alone: its guard lives, and ends the installer
+            wait("back on this version", lambda: not (UPD / "updating.json").exists() and version() == first[0], 300)
+            wait("one window", lambda: window() == 1, 60)
+            return f"back in {time.time() - t0:.0f} s; it says: {said()}"
+        finally:
+            whole(root, first[0])
+
+
 def isolated(root: Path) -> None:
     """The Update button in the window, with research brain installed into a temporary folder of its own (uv's tool folder),
     its own data folder and port: safe on a developer's Mac, where the real app, its library and port 8765 are left alone."""
@@ -547,6 +644,12 @@ def isolated(root: Path) -> None:
             subprocess.run([uv, "tool", "install", "--force", "--python", "3.12", "-c", "constraints.txt", str(wheel)], cwd=str(root / "own"),
                            check=True, capture_output=True)
             assert (TOOL / "bin" / "python").exists()
+
+        def clicked() -> str:
+            if (UPD / "recover.sh").exists():  # the line in the app's own script (app/launcher.py _mac_recover_line)
+                subprocess.run(["/bin/sh", str(UPD / "recover.sh")], capture_output=True, timeout=600)
+            return open_driven()
+        cut_short(root, [json.loads((root / "own" / "latest.json").read_text(encoding="utf-8"))["version"]], open_driven, clicked)
 
         @check("updates from the button in its window, which says what's happening all the while and comes back by itself")
         def _():

@@ -199,18 +199,19 @@ def test_the_windows_update_script_runs_the_same_checks_with_the_most_failing_in
     monkeypatch.setenv("RB_TEST_HISTORY", str(tmp_path / "none.json"))
     wu.local(tmp_path)
     names = [n for n in ran if not n.startswith("(dump")]
-    assert names == written and len(names) == 12  # no history: the order the file has
+    assert names == written and len(names) == 15  # no history: the order the file has
     assert ran[ran.index(written[3]) + 1] == "(dump after-dies)"
     hist = tmp_path / "h.json"
     hist.write_text(json.dumps({"checks": [{"script": "tests/windows_update.py", "check": written[3], "count": 4, "last": "x"},
-                                           {"script": "tests/windows_update.py", "check": written[9], "count": 9, "last": "x"}]}),
+                                           {"script": "tests/windows_update.py", "check": written[12], "count": 9, "last": "x"}]}),
                     encoding="utf-8")
     monkeypatch.setenv("RB_TEST_HISTORY", str(hist))
     del ran[:]
     wu.local(tmp_path)
     names = [n for n in ran if not n.startswith("(dump")]
-    assert sorted(names) == sorted(written) and len(set(names)) == 12  # the same checks, each once
-    # the first stays first; the one that failed most with the two that need what it leaves; the two before it after
-    # them; the updates (which change the version) last and in their order, however often they failed
-    assert names == [written[0], written[3], written[4], written[5], written[1], written[2]] + written[6:]
+    assert sorted(names) == sorted(written) and len(set(names)) == 15  # the same checks, each once
+    # the first stays first; then the one that failed most; the others that leave this version installed after it in
+    # their order (the four that end an update half way each start from a known good install, so they stand alone);
+    # the updates (which change the version) last and in their order, however often they failed
+    assert names == [written[0], written[3], written[1], written[2]] + written[4:9] + written[9:]
     assert ran[ran.index(written[3]) + 1] == "(dump after-dies)"

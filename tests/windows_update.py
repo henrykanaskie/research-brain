@@ -273,7 +273,7 @@ def local(root: Path) -> None:
     """root holds made-up releases: good (9.9.9), good2 (9.9.12), cant (9.9.10, needs a package that doesn't exist),
     dies (9.9.11, installs but its server doesn't start), and this version's own wheel in own/.
 
-    The order: the first check (it opens the app and adds the papers the others count), then the five checks that
+    The order: the first check (it opens the app and adds the papers the others count), then the eight checks that
     leave this version installed, those that failed most in the latest runs first (Parts: tests/failure_history.json),
     then the two updates, which change the version and so stay last, in their order."""
     first: list = []
@@ -342,25 +342,89 @@ def local(root: Path) -> None:
         assert r and not r["ok"] and r.get("to") == "9.9.11", r
         return f"{time.time() - t0:.0f} s"
 
-    # with_previous: this one acknowledges the put-back update's result first, in the app that check left open
-    @part.check("an update killed before it got anywhere (switched off, antivirus): opens at once, on this version", with_previous=True)
+    # this one and the three after it each start and end with a known good install of this version (whole), so they
+    # stand alone, in any order
+    @part.check("an update killed before it got anywhere (switched off, antivirus): opens at once, on this version")
     def _():
-        api("POST", "/api/update/ack", {})
-        offer(str(root / "good"))
-        opened()
-        api("POST", "/api/update/install", {}, timeout=300)
-        kill_updater()
-        t0 = time.time()
-        start_fresh()
-        assert (UPD / "updating.json").exists(), "the update finished before it could be killed"
-        t = open_app(timeout=60, updates=True)
-        wait_window()
-        time.sleep(8)
-        assert hwnd(), "the window closed itself"
-        return f"{t}, version {version()}, {time.time() - t0:.0f} s in all"
+        whole(root, first[0])
+        try:
+            offer(str(root / "good"))
+            st = held("start")  # the updater has started and touched nothing yet: ended there, not by the clock
+            t0 = time.time()
+            power_cut(st)
+            assert (UPD / "updating.json").exists(), "the update finished before it could be killed"
+            how = next_sign_in()
+            t = open_app(timeout=60, updates=True)
+            wait_window()
+            time.sleep(8)
+            assert hwnd(), "the window closed itself"
+            assert version() == first[0], version()
+            return f"{t}, version {version()}, {time.time() - t0:.0f} s in all; {how}; it says: {interrupted()}"
+        finally:
+            whole(root, first[0])
 
-    # with_previous: it ends with the app closed, which the check above could not start from
-    @part.check("a leftover marker from an older version's dead update: opens at once", with_previous=True)
+    @part.check("the power goes in the middle of the install: the version from before is back at the next sign-in, and opens")
+    def _():
+        whole(root, first[0])
+        try:
+            offer(str(root / "good"))
+            st = held("kept")  # the installed version is set aside and nothing is in its place: as far from whole as it gets
+            t0 = time.time()
+            power_cut(st)
+            job = json.loads((UPD / "job.json").read_text(encoding="utf-8"))
+            assert Path(job["keep"]).is_dir(), f"the installed version was not set aside: {log_end()}"
+            assert not Path(job["folder"]).exists(), "something is installed in its place: this is not the middle of an install"
+            how = next_sign_in()
+            t = open_app(timeout=120, updates=True)
+            wait_window()
+            assert version() == first[0], version()
+            assert not Path(job["keep"]).exists(), "the set-aside copy was left behind"
+            return f"{how}; opened in {t}, {time.time() - t0:.0f} s in all; it says: {interrupted()}"
+        finally:
+            whole(root, first[0])
+
+    @part.check("the power goes after the install, before the new version has answered: back on the version from before, and opens")
+    def _():
+        whole(root, first[0])
+        try:
+            offer(str(root / "good"))
+            st = held("installed")
+            t0 = time.time()
+            power_cut(st)
+            job = json.loads((UPD / "job.json").read_text(encoding="utf-8"))
+            assert Path(job["keep"]).is_dir(), f"the installed version was not set aside: {log_end()}"
+            how = next_sign_in()
+            t = open_app(timeout=120, updates=True)
+            wait_window()
+            assert version() == first[0], version()
+            assert not Path(job["keep"]).exists(), "the set-aside copy was left behind"
+            return f"{how}; opened in {t}, {time.time() - t0:.0f} s in all; it says: {interrupted()}"
+        finally:
+            whole(root, first[0])
+
+    @part.check("only the installer is ended half way (an antivirus): the version from before comes back by itself, with its window")
+    def _():
+        whole(root, first[0])
+        try:
+            offer(str(root / "good"))
+            st = held("installing")  # the installed version is set aside and the installer has just been started
+            t0 = time.time()
+            end_process(st["pid"])  # the updating process alone: its guard lives, and ends the installer
+            while time.time() - t0 < 300:
+                try:
+                    if version() == first[0]:
+                        break
+                except (OSError, AssertionError):
+                    pass
+                time.sleep(1)
+            else:
+                raise AssertionError(f"it didn't come back: {log_end()}")
+            wait_window(90)
+            return f"back in {time.time() - t0:.0f} s; it says: {interrupted()}"
+        finally:
+            whole(root, first[0])
+
+    @part.check("a leftover marker from an older version's dead update: opens at once")
     def _():
         start_fresh()
         now = dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds")
@@ -450,15 +514,114 @@ def local(root: Path) -> None:
         return t
 
 
-def kill_updater() -> None:
-    for _ in range(200):
-        got = [p for p in processes() if "update_run" in (p.get("CommandLine") or "")]
-        if got:
-            for p in got:
-                subprocess.run(["taskkill", "/F", "/PID", str(p["ProcessId"])], capture_output=True)
-            return
+def stage_now() -> dict:
+    """How far the running update has got (update/stage.json: app/update_run.py)."""
+    try:
+        return json.loads((UPD / "stage.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+
+
+def log_end() -> str:
+    try:
+        return (UPD / "update.log").read_text(encoding="utf-8", errors="replace")[-1200:]
+    except OSError:
+        return "(no update.log)"
+
+
+def held(stage: str) -> dict:
+    """Open research brain and press Update, with the updater told to wait at `stage` (the file update/hold, read once:
+    app/updates.py), and wait until it is there. The update is then ended at a known point, not by the clock (a kill
+    that depended on arriving within three seconds landed in the middle of the install on a busy machine)."""
+    opened()
+    UPD.mkdir(parents=True, exist_ok=True)
+    (UPD / "hold").write_text(stage, encoding="utf-8")
+    api("POST", "/api/update/install", {}, timeout=300)
+    t0, st = time.time(), {}
+    while time.time() - t0 < 300:
+        st = stage_now()
+        if st.get("stage") == stage:
+            return st
         time.sleep(0.1)
-    raise AssertionError("no updater was running")
+    raise AssertionError(f"the update never got to '{stage}' (it is at {st}): {log_end()}")
+
+
+def end_process(pid) -> None:
+    import ctypes
+    k = ctypes.windll.kernel32
+    k.OpenProcess.restype = ctypes.c_void_p
+    h = k.OpenProcess(0x0001, False, int(pid or 0))
+    if h:
+        k.TerminateProcess(ctypes.c_void_p(h), 1)
+        k.CloseHandle(ctypes.c_void_p(h))
+
+
+def power_cut(st: dict) -> None:
+    """Everything of the update and of research brain ends at once, as when the power goes: no handler runs. The guard
+    first, so that it is not it that mends things here."""
+    for p in (st.get("guard"), st.get("installer"), st.get("pid")):
+        if p:
+            end_process(p)
+    start_fresh()
+
+
+def next_sign_in() -> str:
+    """What Windows does at the next sign-in after that: it runs the RunOnce entry the update left (and forgets it)."""
+    import winreg
+    line = None
+    try:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Software\Microsoft\Windows\CurrentVersion\RunOnce", 0, winreg.KEY_READ | winreg.KEY_SET_VALUE) as k:
+            line = winreg.QueryValueEx(k, "ResearchBrainFinishUpdate")[0]
+            winreg.DeleteValue(k, "ResearchBrainFinishUpdate")
+    except OSError:
+        pass
+    argv = json.loads((UPD / "recover.json").read_text(encoding="utf-8"))["argv"]
+    t0 = time.time()
+    r = subprocess.run(line or argv, capture_output=True, timeout=600)
+    assert r.returncode in (0, 94), f"the step for the next sign-in stopped with {r.returncode}: {log_end()}"
+    how = "Windows' own entry for the next sign-in" if line else "the step run by hand (this folder's path is too long for Windows' entry)"
+    return f"{how}, {time.time() - t0:.0f} s"
+
+
+def interrupted() -> str:
+    """The app says the update was interrupted and which version it put back (shown by the page, or about to be)."""
+    t0, r = time.time(), {}
+    while time.time() - t0 < 40:
+        s = api("GET", "/api/update", timeout=20)
+        r = s.get("result") or s.get("shown_result") or {}
+        if r.get("to") == "9.9.9" and "interrupted" in (r.get("error") or ""):
+            api("POST", "/api/update/ack", {})  # as Dismiss in the window: the next check starts with nothing to tell
+            return r["error"][:60] + "..."
+        time.sleep(2)
+    raise AssertionError(f"it doesn't say the update was interrupted: {r}")
+
+
+def whole(root: Path, want: str) -> str:
+    """A known good install of this version before a check that ends an update half way, and after it whatever
+    happened: if what is installed isn't `want` or doesn't start, it is installed again with its installer, so that
+    one failed check doesn't fail every check after it."""
+    start_fresh()
+    try:
+        r = subprocess.run([run_console_python(), "-c", "import research_brain, research_brain.server; print(research_brain.__version__)"],
+                           capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=300)
+        if r.returncode == 0 and r.stdout.strip().splitlines()[-1:] == [want]:
+            return ""
+    except (OSError, AssertionError, subprocess.SubprocessError):
+        pass
+    import shutil
+    try:
+        keep = json.loads((UPD / "job.json").read_text(encoding="utf-8")).get("keep")
+    except (OSError, ValueError):
+        keep = None
+    for extra in ([keep, keep + "-old"] if keep else []):
+        shutil.rmtree(extra, ignore_errors=True)
+    for n in ("updating.json", "pending.json", "exit-code", "hold", "go", "recover.json", "stage.json"):
+        (UPD / n).unlink(missing_ok=True)
+    r = subprocess.run(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(root / "own" / "install.ps1")],
+                       capture_output=True, text=True, encoding="utf-8", errors="replace")
+    assert r.returncode == 0, f"this version couldn't be installed again: {r.stdout[-800:]}"
+    print(f"      (installed {want} again: what was there didn't start)", flush=True)
+    return "installed again"
 
 
 def main() -> int:
