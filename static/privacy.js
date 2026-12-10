@@ -188,11 +188,14 @@
     if (!w || typeof w !== 'object') return null;
     const R = rb(), who = window.RB && window.RB.aiName ? window.RB.aiName() : 'the AI';
     const n = Number(w.n) || 0;
-    const ids = (Array.isArray(w.ids) ? w.ids : []).filter((id) => R && R.S && R.S.nodes && R.S.nodes.get(id));
+    const all = Array.isArray(w.ids) ? w.ids : [];
+    const ids = all.filter((id) => R && R.S && R.S.nodes && R.S.nodes.get(id));
     const said = n === 0 ? `Your notes are private, so none were sent to ${who}.`
       : n === 1 ? `1 private note that matches this question was not sent to ${who}.`
         : `${n} private notes that match this question were not sent to ${who}.`;
-    return el('div', { class: 'msg-remembered msg-withheld' }, el('span', { class: 'lbl', text: 'Not shared' }), ' ', said, ' ',
+    // data-missing: a note it names is not in this page's library (yet: the conversation can be drawn before the
+    // library has loaded); the chat draws the line again when the library comes in (static/app.js, rb:graph)
+    return el('div', { class: 'msg-remembered msg-withheld', 'data-missing': ids.length < all.length }, el('span', { class: 'lbl', text: 'Not shared' }), ' ', said, ' ',
       ...ids.map((id) => el('button', { class: 'btn btn-text btn-sm', type: 'button', title: 'Open this note',
         text: String((R.S.nodes.get(id) || {}).title || 'A note').slice(0, 60), onclick: () => R.openNote(id, { center: true }) })),
       ' To share one, open it and click the lock in its header.');

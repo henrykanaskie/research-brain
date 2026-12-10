@@ -45,6 +45,22 @@ def _post(server, path, body, method="POST"):
         return json.load(r)
 
 
+# /api/graph (the library) answers the page only once the conversation's "Not shared" lines are drawn; what the page
+# had then (notes in the library, title buttons in the lines) is kept in <html data-drawn-without>
+LIBRARY_AFTER_CHAT = """(() => {
+  const f = window.fetch;
+  const drawn = () => new Promise((ok) => { const t0 = Date.now(); (function look() {
+    if (document.querySelectorAll('#chat-log .msg-withheld').length >= 2 || Date.now() - t0 > 20000) {
+      document.documentElement.dataset.drawnWithout = `${window.__rb.S.nodes.size} notes, ${document.querySelectorAll('#chat-log .msg-withheld button').length} buttons`;
+      ok();
+    } else setTimeout(look, 50); })(); });
+  window.fetch = function (u) {
+    const p = f.apply(this, arguments);
+    return String(u).includes('/api/graph') ? p.then((r) => drawn().then(() => r)) : p;
+  };
+})()"""
+
+
 def _ask(q: str, md: str) -> str:
     return q + " FAKE-ANSWER:" + base64.urlsafe_b64encode(md.encode()).decode()
 
@@ -95,13 +111,17 @@ def test_the_answer_says_which_private_notes_were_not_sent(ctx, server):
     if SHOTS:
         page.screenshot(path=os.path.join(SHOTS, f"private-notice-none-{name}.png"))
 
-    # the line is kept with the conversation
+    # the line is kept with the conversation. This time the library comes in only after the conversation is drawn
+    # (as on a busy computer, where this test failed about every other run): the line names the note once it is in
     page.wait_for_timeout(1200)
+    page.add_init_script(LIBRARY_AFTER_CHAT)
     page.reload()
     page.wait_for_function("window.__rb && window.__rb.S && window.__rbPrivacy")
     page.locator("#btn-chat").click()
     kept = page.locator("#chat-log .msg.assistant .msg-withheld")
     expect(kept).to_have_count(2, timeout=20000)
+    # (drawn before the library was in, the line had no title: what the page showed as the library was let in)
+    expect(page.locator("html")).to_have_attribute("data-drawn-without", "0 notes, 0 buttons")
     saved = json.load(urllib.request.urlopen(server["base"] + "/api/chats/library", timeout=30))
     assert [m.get("withheld") for m in saved["messages"] if m["role"] == "assistant"] == \
         [{"n": 1, "ids": [note["id"]]}, None, {"n": 0, "ids": []}]

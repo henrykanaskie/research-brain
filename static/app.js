@@ -8022,10 +8022,12 @@
   const chatCache = new WeakMap();
   // an answer drawn before the library had loaded (a remembered conversation as the chat opens, a first question asked
   // quickly) showed its citations as notes not made yet, and kept them so: drawn again once the library is in
-  // (its blocks are kept rendered by their text, mdCacheMap: those with such a citation are rendered again too)
+  // (its blocks are kept rendered by their text, mdCacheMap: those with such a citation are rendered again too).
+  // The same for the line naming private notes that were not sent (static/privacy.js): drawn before the library
+  // was in, it said how many but named none (its sig changes with S.nodes.size, so it is built again)
   window.addEventListener('rb:graph', () => {
     const log = $('#chat-log');
-    if (!log || !log.querySelector('.cite.unresolved')) return;
+    if (!log || !log.querySelector('.cite.unresolved, .msg-withheld[data-missing]')) return;
     for (const [k, v] of mdCacheMap) if (v.includes('cite unresolved')) mdCacheMap.delete(k);
     if (!S.chatBusy) renderChat();  // (an answer being written is drawn again as it finishes)
   });
