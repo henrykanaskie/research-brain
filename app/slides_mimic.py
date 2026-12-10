@@ -37,6 +37,7 @@ MAX_SHAPES = 300
 MAX_CELLS = 60          # rows and columns of a table that are looked at
 MAX_PARAS = 200
 MAX_CONTENT = 20        # a mimicked deck has at most this many content slides
+MEDIUM_STYLE_2 = "{5C22544A-7EE6-4342-B048-85BDC9FD1C3A}"  # the table style PowerPoint gives a new table
 KINDS = ("title", "outline", "section", "bullets", "two-column", "figure", "table", "chart", "gantt", "priority",
          "quote", "closing", "backup")
 # the old deck's kinds as the app's outline says them (app/slides.py)
@@ -179,6 +180,17 @@ def _table(gf, colors: dict) -> dict | None:
         rule = next((c for c in (_cell_rule(tc, colors) for tc in grid[1]) if c), None)
         if rule:
             style["rule"] = rule
+    if "head_fill" not in style and "row1" not in style:
+        # no fill of its own: PowerPoint's usual table style ("Medium Style 2, Accent 1": the accent as the header, white
+        # words, rows in two tints of it), read from the table's own switches. Other built-in styles keep the app's.
+        pr = tbl.find(f"{A}tblPr")
+        sid = pr.find(f"{A}tableStyleId") if pr is not None else None
+        accent = colors.get("accent1")
+        if sid is not None and (sid.text or "").strip().upper() == MEDIUM_STYLE_2 and accent and pr.get("firstRow") in ("1", "true"):
+            style = {"head_fill": accent.upper(), "head_color": "#FFFFFF", "builtin": True}
+            if out["kind"] != "gantt":
+                banded = pr.get("bandRow") in ("1", "true")
+                style.update(row1=_mix(accent, "#FFFFFF", 0.4 if banded else 0.2), row2=_mix(accent, "#FFFFFF", 0.2), banded=banded)
     if style:
         out["style"] = style
     return out
@@ -211,7 +223,8 @@ def _ph_type(el) -> str | None:
 
 def _paras(el) -> list[tuple[int, str]]:
     out = []
-    for p in list(el.iter(f"{A}p"))[:MAX_PARAS]:
+    from itertools import islice
+    for p in islice(el.iter(f"{A}p"), MAX_PARAS):
         t = " ".join("".join(x.text or "" for x in p.iter(f"{A}t")).split())
         if not t:
             continue
@@ -268,8 +281,6 @@ def _slide_raw(slide, sw: int, sh: int, colors: dict) -> dict:
                 key = hashlib.sha1(f"{geom.get('prst') if geom is not None else ''}|{fill}".encode()).hexdigest()[:16]
                 if not linked:
                     raw["plain"].append({"key": key, "box": box, "z": z})
-                if box[2] > box[3]:
-                    raw["bars"].append(box)
         elif tag == "pic" and box:
             sha = ""
             try:
@@ -287,6 +298,12 @@ def _slide_raw(slide, sw: int, sh: int, colors: dict) -> dict:
                 raw["tables"].append(t)
             elif el.find(f".//{{http://schemas.openxmlformats.org/drawingml/2006/chart}}chart") is not None:
                 raw["charts"] += 1
+    if not raw["bodies"]:  # a deck written in text boxes, not in its layouts' own: the fullest box is the slide's points
+        boxes = [t for t in raw["texts"] if len(t["paras"]) >= 2]
+        if boxes:
+            big = max(boxes, key=lambda t: len(t["paras"]))
+            raw["texts"].remove(big)
+            raw["bodies"].append({"paras": big["paras"], "x": big["box"][0] if big["box"] else None})
     return raw
 
 
@@ -320,7 +337,7 @@ def _find_stamps(raws: list[dict], sw: int, sh: int) -> list[dict]:
     return out[:6]
 
 
-def _bar_gantt(raw: dict, sh: int) -> dict | None:
+def _bar_gantt(raw: dict, sw: int, sh: int, stamp_keys: set) -> dict | None:
     """A gantt chart drawn with shapes: three or more words that read as months, weeks or quarters side by side,
     and two or more bars under them."""
     labels = []
@@ -334,7 +351,9 @@ def _bar_gantt(raw: dict, sh: int) -> dict | None:
     row = [(b, u) for b, u in labels if abs(b[1] - mid) <= 0.03 * sh]
     if len(row) < 3:
         return None
-    under = [b for b in raw["bars"] if b[1] > mid]
+    # (a strip that repeats on every slide is no bar, nor is a tall panel)
+    under = [p["box"] for p in raw["plain"] if p["box"][2] > p["box"][3] and p["box"][1] > mid and p["box"][3] <= 0.15 * sh
+             and ("shape", p["key"], _spot(p["box"], sw, sh)) not in stamp_keys]
     if len(under) < 2:
         return None
     units = [u for _b, u in row]
@@ -351,7 +370,7 @@ def _kind(raw: dict, i: int, n: int, stamp_keys: set, sw: int, sh: int) -> tuple
     pics = [p for p in raw["pics"] if ("pic", p["key"], _spot(p["box"], sw, sh)) not in stamp_keys and p["area"] >= 0.05]
     if i == 0 and (lt in ("title", "titleOnly") or not points):
         return "title", extra
-    gantt = next((t for t in raw["tables"] if t["kind"] == "gantt"), None) or _bar_gantt(raw, sh)
+    gantt = next((t for t in raw["tables"] if t["kind"] == "gantt"), None) or _bar_gantt(raw, sw, sh, stamp_keys)
     if gantt:
         return "gantt", {"table": gantt}
     prio = next((t for t in raw["tables"] if t["kind"] == "priority"), None)
@@ -460,7 +479,7 @@ def read(path) -> dict:
     styles = [s["table_style"] for s in out_slides if s.get("table_style") and s["kind"] != "gantt"] or \
              [s["table_style"] for s in out_slides if s.get("table_style")]
     if styles:
-        full = [st for st in styles if "row1" in st] or styles
+        full = [st for st in styles if "row1" in st and not st.get("builtin")] or [st for st in styles if "row1" in st] or styles
         look["table"] = full[0]
     pics = [s["picture"] for s in out_slides if s.get("picture")]
     if pics:
@@ -674,9 +693,11 @@ def note(prof: dict, tier: str = "rich", share: bool = False, question: str = ""
 
 
 # ---------------------------------------------------------------- which deck a question means
+# said outright ("mimic", "in the style of"); or everyday words ("like my", "match", "based on") in a question about slides
 _MIMIC_WORDS = re.compile(r"\b(mimic(?:k?ing)?|imitat(?:e|ing)|in the (?:same )?style of|(?:same|similar) (?:style|look|format|structure|layout) "
-                          r"(?:as|to)|styled? (?:like|after)|looks? like|model(?:l?ed)? (?:on|after)|match(?:es|ing)?|based on|"
-                          r"just like|like (?:my|the|our))\b", re.I)
+                          r"(?:as|to)|styled? (?:like|after)|model(?:l?ed)? (?:on|after))\b", re.I)
+_LIKE_WORDS = re.compile(r"\b(looks? like|match(?:es|ing)?|based on|just like|like (?:my|the|our)|follow(?:s|ing)?)\b", re.I)
+_DECK_WORDS = re.compile(r"\b(slides?|decks?|presentations?|powerpoint|pptx|templates?)\b", re.I)
 
 
 def _norm(text: str) -> str:
@@ -687,7 +708,7 @@ def named(question: str) -> str:
     """The id of the deck a question asks to mimic by its name ("mimic my Q3 review deck"), else "". The name is
     matched in code against your own decks' names; the longest match wins."""
     q = str(question or "")
-    if len(q) > 2000 or not _MIMIC_WORDS.search(q):
+    if len(q) > 2000 or not (_MIMIC_WORDS.search(q) or (_LIKE_WORDS.search(q) and _DECK_WORDS.search(q))):
         return ""
     from . import slides as S
     nq = f" {_norm(q)} "

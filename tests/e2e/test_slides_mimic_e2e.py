@@ -165,6 +165,20 @@ def test_pick_with_the_paperclip_and_take_it_off_again(ctx, server):
     page.wait_for_function("window.__sent.length > 0")
     page.wait_for_function("!window.__rb.S.chatBusy", timeout=30000)
     assert "mimic" not in page.evaluate("window.__sent[window.__sent.length - 1]")["body"]
+    # by its name, in words: the deck already with your templates is mimicked with no chip
+    answer = "Here it is.\n\n```slides\n" + json.dumps(F.NEW) + "\n```\n"
+    ta.fill("Mimic my Old review deck for this month's update FAKE-ANSWER:" + base64.urlsafe_b64encode(answer.encode()).decode())
+    ta.press("Enter")
+    page.wait_for_function("window.__sent.length > 1")
+    page.wait_for_function("!window.__rb.S.chatBusy", timeout=30000)
+    page.wait_for_function("""() => { const last = [...document.querySelectorAll('#chat-log .msg.assistant')].pop();
+      const n = last ? last.querySelectorAll('.md-visual-slides .sl-n') : [];
+      return n.length === 1 && n[0].textContent === '9 slides'; }""")
+    kept = page.evaluate("window.__rb.S.chat[window.__rb.S.chat.length - 1].content")
+    assert '"mimic": "old-review"' in kept and '"template": "old-review"' in kept
+    page.wait_for_function("""() => { const last = [...document.querySelectorAll('#chat-log .msg.assistant')].pop();
+      const t = [...last.querySelectorAll('.md-visual-slides .sl-th')];
+      return t.length >= 6 && t.every((x) => x.querySelector('img')); }""")
     # a file that is no deck is refused in plain words, and no chip stays
     page.locator("#chat-image-file").set_input_files({"name": "broken.pptx", "mimeType": "application/octet-stream", "buffer": b"not a deck"})
     expect(page.locator(".toast, .toasts, #toasts").filter(has_text="PowerPoint").first).to_be_visible()

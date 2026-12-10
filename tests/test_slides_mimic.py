@@ -85,6 +85,78 @@ def test_a_deck_without_outline_closing_or_logo_reads_as_such(data_dir):
     assert [s["kind"] for s in prof["slides"]] == [k for k in F.KINDS if k not in ("outline", "closing")]
 
 
+def _deck(build) -> bytes:
+    """A small old deck: build(prs, add) adds its slides (add(layout index, title) gives a slide)."""
+    from pptx.util import Inches
+    prs = Presentation()
+    prs.slide_width, prs.slide_height = Inches(13.333), Inches(7.5)
+
+    def add(layout, title):
+        s = prs.slides.add_slide(prs.slide_layouts[layout])
+        s.shapes.title.text = title
+        return s
+    build(prs, add)
+    buf = io.BytesIO()
+    prs.save(buf)
+    return buf.getvalue()
+
+
+def test_a_gantt_chart_drawn_with_shapes_backup_slides_text_boxes_and_a_strip(data_dir):
+    from pptx.enum.shapes import MSO_SHAPE
+    from pptx.util import Inches
+    from app import slides as S, slides_mimic as M
+
+    def build(prs, add):
+        add(0, "Review")
+        s = add(5, "Plan")  # months as words side by side, bars under them
+        for j, m in enumerate(("Q1 2030", "Q2 2030", "Q3 2030", "Q4 2030")):
+            s.shapes.add_textbox(Inches(3 + 2.4 * j), Inches(1.8), Inches(2.2), Inches(0.4)).text_frame.text = m
+        for i in range(3):
+            s.shapes.add_shape(MSO_SHAPE.RECTANGLE, Inches(3 + i), Inches(2.6 + 0.8 * i), Inches(3), Inches(0.4))
+        s = add(5, "Notes in a box")  # written in a text box, not in the layout's own
+        tf = s.shapes.add_textbox(Inches(1), Inches(2), Inches(8), Inches(3)).text_frame
+        tf.text = "first point of the box"
+        for t in ("second point of the box", "third point of the box"):
+            tf.add_paragraph().text = t
+        s = add(1, "A table as PowerPoint makes it")
+        s.shapes.add_table(3, 3, Inches(1), Inches(4), Inches(8), Inches(2)).table.cell(0, 0).text = "Head"
+        add(5, "Thank you")
+        add(5, "Backup")
+        s = add(1, "Extra numbers")
+        s.placeholders[1].text = "a detail kept for questions"
+        for s in prs.slides:  # a plain strip along the bottom of every slide
+            s.shapes.add_shape(MSO_SHAPE.RECTANGLE, 0, Inches(7.2), prs.slide_width, Inches(0.3))
+
+    t = S.add_template("Shapes.pptx", _deck(build), mimic=True)
+    prof = M.profile(t["id"])
+    kinds = [s["kind"] for s in prof["slides"]]
+    assert kinds == ["title", "gantt", "bullets", "table", "closing", "backup", "bullets"]
+    g = prof["slides"][1]["table"]
+    assert g["unit"] == "quarterly" and g["time_cols"] == 4 and g["rows"] == 3
+    assert prof["slides"][2]["points"] == 3
+    d = prof["deck"]
+    assert d["closing"] and d["backup"] == 1 and d["order"] == kinds[:6] and d["talk"] == 5
+    note = M.note(prof)
+    listed = note.split("Its slides, in order:")[1].split(".")[0]
+    assert "gantt chart (3 rows, 4 columns of quarterly steps)" in note and "5 closing" in listed and "backup" not in listed
+    assert "2030" not in note
+    # PowerPoint's own table style, read from the table's switches: the accent as the header, rows in two tints
+    st = prof["look"]["table"]
+    assert st["builtin"] and st["head_color"] == "#FFFFFF" and st["head_fill"] not in (st["row1"], st["row2"]) and st["row1"] != st["row2"]
+    # the strip: a plain shape at the same place on every slide, kept on the new slides
+    (strip,) = prof["look"]["stamps"]
+    assert strip["type"] == "shape"
+    o, _w = S.normalize({**F.NEW, "template": t["id"], "mimic": t["id"]})
+    raw, _name = S.export(o, "")
+    prs = Presentation(io.BytesIO(raw))
+    for slide in prs.slides:
+        strips = [x for x in slide.shapes if x.name == "Strip"]
+        assert len(strips) == 1 and abs(strips[0].top - Inches(7.2)) < 2000 and not strips[0].text_frame.text
+        assert len({x.shape_id for x in slide.shapes}) == len(list(slide.shapes))
+    for word in ("Notes in a box", "Thank you", "Extra numbers", "Q1 2030", "point of the box", "PowerPoint makes it"):
+        assert F.parts_with(raw, word) == [], word
+
+
 def test_time_units_and_priority_words():
     from app import slides_mimic as M
     for text, unit in (("Jan", "monthly"), ("March 2026", "monthly"), ("Sep '25", "monthly"), ("W12", "weekly"), ("Week 3", "weekly"),
@@ -152,8 +224,9 @@ def test_a_deck_is_meant_by_its_name_only_when_the_question_asks_to_mimic(data_d
     other = S.add_template("Lab.pptx", F.build(), mimic=True)
     assert M.named("mimic my Q3 review deck with our new results") == t["id"]
     assert M.named("a status update in the style of the q3 review") == t["id"]
-    assert M.named("make it look like Lab") == other["id"]
-    for q in ("what did the Q3 review say about the seal?", "our lab works on thrusters", "mimic the reviewer's tone", ""):
+    assert M.named("make the slides look like Lab") == other["id"]
+    for q in ("what did the Q3 review say about the seal?", "our lab works on thrusters", "mimic the reviewer's tone", "",
+              "does this match the Q3 review numbers?", "based on the Q3 review, what is late?"):
         assert M.named(q) == "", q
 
 
