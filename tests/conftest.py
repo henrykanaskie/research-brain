@@ -163,12 +163,33 @@ def pytest_collection_modifyitems(config, items):
             item.add_marker(pytest.mark.timeout(TIMEOUT, method="thread"))
 
 
+def _record(report):
+    """With RB_RESULTS_FILE set (scripts/run_tests.py sets it), each failure, with its full report, and each passed
+    test is added to that file as a line of JSON: the run's own record of what failed, for running a browser test
+    again at the end of a CI job and for saying its first failure in the job's summary."""
+    path = os.environ.get("RB_RESULTS_FILE")
+    if not path or not (report.failed or (report.passed and report.when == "call")):
+        return
+    try:
+        import json
+        line = {"nodeid": report.nodeid, "when": report.when, "outcome": report.outcome}
+        if report.failed:
+            line["longrepr"] = str(getattr(report, "longreprtext", ""))[-60000:]
+        with open(path, "a", encoding="utf-8") as f:
+            f.write(json.dumps(line) + "\n")
+    except Exception:  # noqa: BLE001  without the record a failure is simply not run again: the job stays red
+        pass
+
+
 def pytest_runtest_logreport(report):
     """A failure is said when it happens, with its test and the first line of the error, not only in the report at the
     end of the run (36 minutes later on CI, where -q shows an F among the dots until then). On GitHub it is also an
     annotation, which the run's page shows while the job is still running. The run goes on as before."""
-    if _CONFIG is None or hasattr(_CONFIG, "workerinput") or not report.failed:
+    if _CONFIG is None or hasattr(_CONFIG, "workerinput"):
         return  # under xdist the controller gets every worker's reports: said once, there
+    _record(report)
+    if not report.failed:
+        return
     try:
         line = suite_order.failure_line(report.nodeid, report.when, getattr(report, "longreprtext", ""))
         out = _CONFIG.pluginmanager.get_plugin("terminalreporter")

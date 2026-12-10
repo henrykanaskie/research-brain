@@ -945,6 +945,44 @@ like): the update script runs the checks that do not depend on each other in the
 test that fails is named in the output when it fails (`FAILED so far: ...`, on GitHub also as an annotation on the
 run's page), not only in the report at the end.
 
+### Keeping main green (for contributors)
+
+Nothing is built on a broken build, and nothing is tagged that has not passed everything. The rules, and what
+enforces each:
+
+```
+python scripts/main_status.py                    # may main be built on? may its head be tagged? (exit 0: green)
+git push origin HEAD:next                        # push work here, never straight to main and never forced
+python scripts/main_status.py --branch next --wait   # your push's build, until it has a verdict
+gh workflow run tests.yml --ref main             # before a tag: everything, on main's head
+python scripts/main_status.py --tag              # exit 0 only when that commit may be tagged
+```
+
+- **Start only on green.** `main_status.py` reads every run on the commit (the build of the push, a run of
+  everything, a release run), counts a job as passed when any attempt of it passed there (and says when not every
+  attempt did), lists the tests that failed the first time, and ends with `MAIN: GREEN / RED / NOT KNOWN YET` and
+  `TAG: ALLOWED / NOT ALLOWED`, each with its reason. While MAIN is not green, only fixes are worked on.
+- **The gate before main.** Work goes to the branch `next`, whose build is the whole suite on Linux and Windows,
+  the installed app on Windows, and the non-browser tests on macOS, Windows and the oldest Python. When all of them
+  have passed, the job `promote` of `.github/workflows/tests.yml` moves main to that commit (an ordinary push: only a
+  fast-forward). A push rejected by `next`: fetch, rebase onto `origin/next`, push again. A red build on `next`
+  blocks everything behind it: its author pushes the fix, or `git revert`, on top. GitHub does not let a workflow
+  move a commit that changes `.github/workflows`; once its build on `next` has passed, move it by hand with
+  `python scripts/main_status.py --promote --sha <commit>`, which pushes only a green commit.
+- **Tag only what has passed everything.** The Windows installer and the update scripts on Windows and macOS run
+  only for a release or a run of everything. `TAG: ALLOWED` needs a finished run of everything on the commit and
+  every job a release runs passed on it, so none of them is first run inside a release.
+- **Unreliable browser tests.** In CI a browser test (`tests/e2e`) that fails is run once more at the end of its job,
+  in a fresh process (`scripts/run_tests.py`; at most 5 tests, and only when nothing else failed). Passing then, the
+  job passes and the test is reported loudly: `INTERMITTENT: <test> failed once, passed on rerun` in the log, the
+  warning `INTERMITTENT: <test> - <first line of the error>` on the run's page, and its first failure in full in the
+  job's summary. Failing twice, the job fails. The non-browser tests and the timing tests are never run again.
+  `scripts/failure_history.py` reads those warnings from the logs and counts them as failures for the order of a
+  full run, and `main_status.py` shows the intermittent tests of a commit, and as "needs fixing" a test counted
+  intermittent more than twice. `tests/UNRELIABLE.md` lists the tests known to fail now and then, with what is known
+  of each; `main_status.py` marks their failures. Being listed excuses nothing: each entry is a fault to fix, and
+  the commit that fixes it removes it.
+
 ## Answer quality evaluation (for contributors)
 
 `scripts/eval_quality.py` checks that answers through research brain are at least as good as asking the same model

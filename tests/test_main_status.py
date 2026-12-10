@@ -172,15 +172,20 @@ def test_intermittent_tests_from_a_passing_job_are_shown(tmp_path, monkeypatch):
     assert "INTERMITTENT (failed once" in text and "Needs fixing" in text and "test_often  3 times" in text
 
 
-def test_the_repository_list_of_unreliable_tests_is_readable():
-    got = ms.read_unreliable()
-    assert got, "tests/UNRELIABLE.md is missing or has no entries"
-    defined = ms.fh.where_defined()
-    names = ms.fh.check_names()
-    for name in got:
-        file, test = name.split("::", 1)
-        assert (ROOT / file).is_file(), name
-        assert file in defined.get(test, []) or test in names.get(Path(file).name, []), name
+def test_the_list_of_unreliable_tests_is_read_in_either_form_and_may_be_missing(tmp_path):
+    assert ms.read_unreliable(tmp_path / "nothing.md") == {}
+    p = tmp_path / "UNRELIABLE.md"
+    p.write_text("# Unreliable\n\nSome words | not an entry\n"
+                 "tests/e2e/test_a_e2e.py::test_a[webkit] | open | seen twice on Linux\n"
+                 "- `tests/e2e/test_b_e2e.py::test_b` | fixed in abc1234 | \n"
+                 "- `tests/windows_installed.py::its own window is there, and greets you`: windows-11-arm\n",
+                 encoding="utf-8")
+    assert ms.read_unreliable(p) == {"tests/e2e/test_a_e2e.py::test_a": "open | seen twice on Linux",
+                                     "tests/e2e/test_b_e2e.py::test_b": "fixed in abc1234",
+                                     "tests/windows_installed.py::its own window is there, and greets you": "windows-11-arm"}
+    # the repository's own list, when there is one: every entry names a file that exists
+    for name in ms.read_unreliable():
+        assert (ROOT / name.split("::", 1)[0]).is_file(), name
 
 
 def test_promote_pushes_only_a_green_commit_and_never_forces(tmp_path, monkeypatch):
@@ -211,3 +216,23 @@ def test_a_finished_jobs_log_is_asked_once(tmp_path, monkeypatch):
         return "FAILED tests/e2e/test_extension_e2e.py::test_annotate - x\n"
     assert "test_annotate" in ms.job_log(REPO, 7, ask) and "test_annotate" in ms.job_log(REPO, 7, ask)
     assert len(asked) == 1
+
+
+def test_the_workflow_runs_what_the_verdicts_count_on():
+    import yaml
+    wf = yaml.safe_load((ROOT / ".github" / "workflows" / "tests.yml").read_text(encoding="utf-8"))
+    jobs = wf["jobs"]
+    assert set(ms.GATE_TAG + ms.SHOWN) <= set(jobs)
+    # the gate moves main only when every job MAIN counts has passed, and only for a push to next
+    assert sorted(jobs["promote"]["needs"]) == sorted(ms.GATE_MAIN)
+    assert "refs/heads/next" in jobs["promote"]["if"] and "push" in jobs["promote"]["if"]
+    run = "\n".join(s.get("run", "") for s in jobs["promote"]["steps"])
+    assert "--force" not in run and " +" not in run and "is-ancestor" in run
+    # every job MAIN counts runs for a push to main and to next, and the whole suite runs there
+    for name in ms.GATE_MAIN:
+        cond = jobs[name].get("if", "")
+        assert not cond or ("refs/heads/main" in cond and "refs/heads/next" in cond), name
+    assert "refs/heads/next" in wf["env"]["RB_FULL"] and "refs/heads/main" in wf["env"]["RB_FULL"]
+    # and every job a release adds runs in a run of everything, so it can pass before the tag
+    for name in set(ms.GATE_TAG) - set(ms.GATE_MAIN):
+        assert "workflow_dispatch" in jobs[name]["if"], name

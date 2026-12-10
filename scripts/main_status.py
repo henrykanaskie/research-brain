@@ -58,7 +58,9 @@ NEEDS_FIXING = 2  # intermittent more than this many times in tests/failure_hist
 HISTORY = ROOT / "tests" / "failure_history.json"
 UNRELIABLE = ROOT / "tests" / "UNRELIABLE.md"
 MIXED = "passed, not every time"  # a job that passed in one attempt on the commit and failed in another
-INTERMITTENT = re.compile(r"INTERMITTENT: (tests[/\\][\w/\\.\-]+\.py)::(\S+) failed once, passed on rerun")
+# scripts/run_tests.py: "INTERMITTENT: <test> failed once, passed on rerun" in the log, and the annotation
+# "::warning::INTERMITTENT: <test> - <first line of the first failure>"
+INTERMITTENT = re.compile(r"INTERMITTENT: (tests[/\\][\w/\\.\-]+\.py)::(\S+)(?: failed once| - |$)")
 
 
 def job_key(name: str) -> str:
@@ -180,14 +182,32 @@ def verdicts(results: dict[str, dict], runs: list[dict]) -> dict:
 
 def read_unreliable(path: Path = UNRELIABLE) -> dict[str, str]:
     """'tests/x.py::test_name' (or a check of an installed-app script, 'tests/windows_installed.py::its own window
-    is there') -> why, from the list's lines "- `name`: why"."""
+    is there') -> what is said of it. One line per test, "<nodeid> | <state> | <note>" (a leading "- " and
+    backticks around the id are allowed), or "- `nodeid`: note". A browser test's engine in brackets is dropped.
+    A missing file, and any other line, is no entry."""
     try:
         text = path.read_text(encoding="utf-8")
     except OSError:
         return {}
     out = {}
-    for m in re.finditer(r"^- `([^`]+)`:?\s*(.*)$", text, re.M):
-        out[m.group(1).strip()] = m.group(2).strip()
+    for ln in text.splitlines():
+        ln = ln.strip()
+        if ln.startswith(("- ", "* ")):
+            ln = ln[2:].strip()
+        if "|" in ln:
+            node, rest = ln.split("|", 1)
+            why = " | ".join(p.strip() for p in rest.split("|") if p.strip())
+        else:
+            m = re.match(r"^`([^`]+)`:?\s*(.*)$", ln)
+            if not m:
+                continue
+            node, why = m.group(1), m.group(2)
+        node = node.strip().strip("`").strip()
+        if not re.match(r"^tests[/\\][^:]+\.py::\S", node):
+            continue
+        file, test = node.split("::", 1)
+        test = test if "[" not in test or " " in test else fh.bare(test)
+        out[f"{file.replace(chr(92), '/')}::{test}"] = why.strip()
     return out
 
 

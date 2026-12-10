@@ -9,13 +9,18 @@ on:
   schedule:
     - cron: "17 5 * * 1"   # Mondays: everything, and the test map rebuilt (impact-map below)
 
-# Minutes: GitHub counts Windows minutes double and macOS minutes ten times on a private repository. A push to a
-# branch runs the tests its changes can reach (scripts/test_changed.py and tests/impact_map.json), on Linux and on
-# Windows (where most people use it). Everything runs for a release (a v* tag, through release.yml), on main,
-# weekly and when started by hand; macOS, the oldest Python and the Windows installer run for releases and by hand.
-# Tests run in parallel, one test file per worker (pytest-xdist).
+# What runs when. A push to a branch runs the tests its changes can reach (scripts/test_changed.py and
+# tests/impact_map.json), on Linux and on Windows (where most people use it). A push to main or to next (the gate
+# before main: the job promote below), a release (a v* tag, through release.yml), the weekly run and a run started
+# by hand run everything, and the non-browser tests on macOS, Windows and the oldest Python (platforms). The Windows
+# installer and the update scripts run only for a release and by hand: `gh workflow run tests.yml --ref main` runs
+# them on main's head, and scripts/main_status.py allows a tag only on a commit where they have passed.
+# The repository is public: Actions minutes cost nothing; a run of everything takes 40 to 50 minutes.
+# Tests run in parallel, one test file per worker (pytest-xdist). A browser test that fails is run once more at the
+# end of its job in a fresh process (scripts/run_tests.py): passing then, it is reported as INTERMITTENT and the job
+# passes; failing twice, the job fails. The non-browser tests and the timing tests are never run again.
 env:
-  RB_FULL: ${{ startsWith(github.ref, 'refs/tags/') || github.ref == 'refs/heads/main' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' }}
+  RB_FULL: ${{ startsWith(github.ref, 'refs/tags/') || github.ref == 'refs/heads/main' || github.ref == 'refs/heads/next' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' }}
 
 jobs:
   # The tests (all of them for releases, main and weekly), browser tests included, on Linux.
@@ -100,7 +105,7 @@ jobs:
   # plugin, hooks, rules) is not used when research brain starts the CLI, and is used when the CLI is started
   # without the lockdown. On main, weekly and by hand, not for releases: it downloads a large program from Google.
   antigravity:
-    if: github.ref == 'refs/heads/main' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/next' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     strategy:
       fail-fast: false
       matrix:
@@ -149,9 +154,12 @@ jobs:
           RB_REQUIRE_REAL_AGY: "1"
         run: python -m pytest -q tests/test_agent_cli_adapters.py -k antigravity -rfEs -p no:cacheprovider
 
-  # The app's own code on macOS, and on the oldest Python it supports: releases and manual runs.
+  # The app's own code on macOS, and on the oldest Python it supports: on main and next, for releases and by hand.
+  # It used to run only for releases and by hand, so a Mac-only fault was first seen inside the release of 2.8.21.
+  # Run on every push to main and next it adds no waiting (it ends before the pytest job) and costs nothing on a
+  # public repository; it takes one of the five macOS machines a free account may run at once.
   platforms:
-    if: startsWith(github.ref, 'refs/tags/') || github.event_name == 'workflow_dispatch'
+    if: startsWith(github.ref, 'refs/tags/') || github.ref == 'refs/heads/main' || github.ref == 'refs/heads/next' || github.event_name == 'workflow_dispatch'
     strategy:
       fail-fast: false
       matrix:
@@ -402,6 +410,43 @@ jobs:
         with:
           name: mac-update-${{ matrix.os }}
           path: /tmp/rb-shots
+
+  # The gate before main (README, "Keeping main green"): work is pushed to the branch next, never straight to main.
+  # When every job a push to main must pass has passed on a commit of next, this job moves main to it with an
+  # ordinary push (a fast-forward: if main has moved, it fails and says to rebase). A rerun of a failed job reruns
+  # this one too. A push made with the workflow's token starts no build of main: the commit's build is the one it
+  # had on next, and scripts/main_status.py finds builds by commit. GitHub does not let the workflow's token push a
+  # change to .github/workflows: such a commit is moved by hand once its build here passed:
+  # `python scripts/main_status.py --promote --sha <commit>`.
+  promote:
+    needs: [pytest, windows, windows-installed, platforms]
+    if: github.ref == 'refs/heads/next' && github.event_name == 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Move main to this commit (a fast-forward, never forced)
+        run: |
+          git fetch -q origin main
+          if git merge-base --is-ancestor "$GITHUB_SHA" origin/main; then
+            echo "main already has $GITHUB_SHA."; exit 0
+          fi
+          if ! git merge-base --is-ancestor origin/main "$GITHUB_SHA"; then
+            echo "::error title=Not promoted::main has commits $GITHUB_SHA does not have. Rebase onto origin/main and push to next again."
+            exit 1
+          fi
+          if [ -n "$(git diff --name-only origin/main "$GITHUB_SHA" -- .github/workflows)" ]; then
+            msg="$GITHUB_SHA changes a workflow, which the workflow's token may not push: its build passed, so move main by hand: python scripts/main_status.py --promote --sha $GITHUB_SHA"
+            echo "::warning title=Promote by hand::$msg"
+            echo "$msg" >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          git push origin "$GITHUB_SHA:refs/heads/main"
+          echo "main is now $GITHUB_SHA." | tee -a "$GITHUB_STEP_SUMMARY"
 
   # Weekly (and by hand): the map of which tests reach which files, rebuilt from scratch. If it changed, the new
   # one is uploaded to commit (tests/impact_map.json); test_changed.py runs everything for files it doesn't know,
