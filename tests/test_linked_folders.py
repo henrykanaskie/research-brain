@@ -250,3 +250,29 @@ def test_the_background_checks_run_only_while_the_app_does(client):
     for t in again:
         t.join(5)
     assert not [t.name for t in again if t.is_alive()]
+
+
+def test_the_question_matcher_stays_stopped_when_a_note_changes_after_the_app_stopped(client):
+    """The thread that matches open questions ends with the app. A note saved after that (an import still
+    finishing) used to start it again, and nothing ended that one."""
+    import threading
+
+    from fastapi.testclient import TestClient
+
+    from app import server
+
+    def running():
+        return [t for t in threading.enumerate() if t.is_alive() and t.name == "rb-questions"]
+    before = running()
+    matcher = server.questions_api.ctx.matcher
+    with TestClient(server.app):
+        assert len(running()) == len(before) + 1
+    matcher._thread.join(5)
+    assert len(running()) == len(before)
+    matcher.on_store("saved", "n1")  # what the store tells it when a note is written
+    matcher.poke()
+    assert len(running()) == len(before), "the matcher's thread was started again after the app had stopped"
+    assert matcher.wait_idle(1)  # and nothing is left waiting for a thread that will not come
+    with TestClient(server.app):  # the app started again: it matches again
+        assert len(running()) == len(before) + 1
+    matcher._thread.join(5)

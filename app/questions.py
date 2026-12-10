@@ -898,6 +898,7 @@ class Matcher:
         self._done: dict[str, tuple] = {}
         self._thread: threading.Thread | None = None
         self._stop = False
+        self._closed = False  # stop() was called: the app is closing, a later change must not start the thread again
         self._tlock = threading.Lock()
         self.runs = 0
         self.last_error = ""
@@ -905,7 +906,7 @@ class Matcher:
 
     # -- triggers
     def poke(self, qid: str | None = None, force: bool = False, delay: float | None = None) -> None:
-        if not self.enabled:
+        if not self.enabled or self._closed:
             return
         with self._tlock:
             if qid and force:
@@ -929,19 +930,26 @@ class Matcher:
     # -- thread
     def _ensure_thread(self) -> None:
         with self._tlock:
-            if self._thread is not None and self._thread.is_alive():
+            if self._closed or (self._thread is not None and self._thread.is_alive()):
                 return
             self._stop = False
             self._thread = threading.Thread(target=self._loop, name="rb-questions", daemon=True)
             self._thread.start()
 
     def start(self) -> None:
+        self._closed = False
         if self.enabled:
             self._ensure_thread()
             self.poke(delay=self.debounce)
 
     def stop(self) -> None:
-        self._stop = True
+        """End the thread, for good: a note saved while the app closes (an import still finishing) used to start
+        it again, and nothing ended that one."""
+        with self._tlock:
+            self._closed = True
+            self._stop = True
+            self._due = 0.0  # what was still waiting to be matched will not be: nobody should wait for it
+            self._idle.set()
         self._wake.set()
 
     def _loop(self) -> None:

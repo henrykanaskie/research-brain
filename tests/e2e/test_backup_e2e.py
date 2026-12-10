@@ -86,7 +86,19 @@ def _page(ctx, server):
     return page
 
 
+def _library(server):
+    """A note and a PDF in the library, once: the question is only asked of a library with something in it. (Each
+    test after the first counted on the first one having put them there, and failed when run alone.)"""
+    if not server.get("filled"):
+        _call(server["base"], "POST", "/api/notes", {"type": "note", "title": "Sheath notes", "body": "worth keeping"})
+        (server["vault"] / "PDFs").mkdir(exist_ok=True)
+        (server["vault"] / "PDFs" / "a-paper.pdf").write_bytes(PDF)
+        server["filled"] = True
+
+
 def _forget(server):
+    """the choice forgotten, in a library that has something in it"""
+    _library(server)
     cfg = server["vault"] / "state" / "backup.json"
     if cfg.exists():
         cfg.unlink()
@@ -99,9 +111,7 @@ def test_question_waits_for_a_library_then_not_now_puts_it_off_for_a_week(ctx, s
     page = _page(ctx, server)
     page.wait_for_timeout(3500)
     expect(page.locator(ASK)).to_have_count(0)                     # an empty library: nothing to ask yet
-    _call(server["base"], "POST", "/api/notes", {"type": "note", "title": "Sheath notes", "body": "worth keeping"})
-    (server["vault"] / "PDFs").mkdir(exist_ok=True)
-    (server["vault"] / "PDFs" / "a-paper.pdf").write_bytes(PDF)
+    _library(server)
     page.reload()
     card = page.locator(ASK)
     expect(card).to_be_visible()
