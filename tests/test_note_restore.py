@@ -1,5 +1,7 @@
 """Undo a deleted note or paper: DELETE /api/notes/{id} gives a token, POST /api/notes/restore brings it back whole
 (what Cmd+Z uses, static/undo.js). Before, a deleted note went to the library's .trash with no way back in the app."""
+import json
+
 import pytest
 
 from test_api import client, make_pdf  # noqa: F401  (fixture)
@@ -157,9 +159,9 @@ def test_a_highlights_token_restores_the_highlight(client, home):  # noqa: F811
 
 
 def test_the_notes_own_file_and_what_stays_beside_it_are_as_before(client, home):  # noqa: F811
-    """The file on disk is the same bytes after a restore, a paper's figure list (kept beside its text, never moved
-    by a delete) and the earlier versions of its text are still there, and a region or subsection that lost it in
-    the meantime has it again."""
+    """The file on disk is the same bytes after a restore, a paper's figure list (kept beside its text, in the trash
+    folder with the rest while the paper is deleted) is back and the earlier versions of its text are still there,
+    and a region or subsection that lost it in the meantime has it again."""
     from app import server, versions
     nid, other, third, fid, slug = _full_paper(client, server)
     assert client.put(f"/api/notes/{nid}", json={"body": "A first thought."}).status_code == 200
@@ -174,6 +176,9 @@ def test_the_notes_own_file_and_what_stays_beside_it_are_as_before(client, home)
     raw = path.read_bytes()
 
     token = client.delete(f"/api/notes/{nid}").json()["restore"]["token"]
+    # nothing of the paper stays beside the other papers' text: its figure list is in the trash folder too
+    assert not figs.exists() and not list(figs.parent.glob(f"{nid}.*"))
+    assert (server.store.trash_dir / token / figs.name).read_text(encoding="utf-8") == '{"figures": []}'
     # while it is in the trash its region and its subsection drop it (a clean-up, an edit by hand)
     from app import subsections, topics
     topics._write(server.store, {**topics.get_topic(server.store, slug), "members": [other]})
@@ -182,7 +187,7 @@ def test_the_notes_own_file_and_what_stays_beside_it_are_as_before(client, home)
     assert client.post("/api/notes/restore", json={"token": token}).status_code == 201
     assert server.store.note_path(nid) == path and path.read_bytes() == raw
     assert server.store.note_path(fid).read_bytes() == frag_raw
-    assert figs.read_text(encoding="utf-8") == '{"figures": []}'
+    assert figs.read_text(encoding="utf-8") == '{"figures": []}' and not (server.store.trash_dir / token / figs.name).exists()
     assert client.get(f"/api/notes/{nid}/regions").json() == {"id": nid, "topics": [{"slug": slug, "name": "Sheaths"}], "main_region": slug}
     assert [s["name"] for s in client.get("/api/subsections").json() if nid in s["members"]] == ["Bohm criterion"]
     assert len(versions.listing(server.store, nid)) == kept and kept >= 1
@@ -331,3 +336,37 @@ def test_a_paper_whose_pdf_is_a_file_of_yours_comes_back_linked_to_it(client, ho
     out = client.post("/api/notes/restore", json={"token": r["restore"]["token"]}).json()
     assert out["missing"] == ["pdf"] and nid not in links.linked_ids()
     assert links.linked_ids()[by_rel["loose.pdf"]].samefile(root / "loose.pdf")
+
+
+def test_a_figure_list_left_behind_by_an_older_delete_does_no_harm(client, home):  # noqa: F811
+    """Versions before this one left <id>.figs.json beside the other papers' text when a paper was deleted. Such a
+    file stays where it is: a restore of that paper keeps it (and puts nothing over it), deleting the paper again
+    takes it to the trash, and a different PDF that gets the same id never uses it (app/slides_paperfig.py checks
+    whose figures they are)."""
+    from app import pdfitems, server, slides_paperfig
+    nid = _paper(client)
+    figs = slides_paperfig.sidecar_path(server.store, nid)
+    sig = pdfitems.pdf_sig(server.store.pdf_path(nid))
+    mine = {"v": slides_paperfig.VERSION, "pdf": sig, "pages": 1, "sizes": [], "figures": [{"page": 1, "n": "1"}], "images": {}}
+    figs.write_text(json.dumps(mine), encoding="utf-8")
+    assert slides_paperfig._load(server.store, nid)["figures"] == mine["figures"]
+
+    token = client.delete(f"/api/notes/{nid}").json()["restore"]["token"]
+    in_trash = server.store.trash_dir / token / figs.name
+    # as an older version left it: beside the text, not in the trash folder
+    in_trash.replace(figs)
+    assert client.post("/api/notes/restore", json={"token": token}).status_code == 201
+    assert json.loads(figs.read_text(encoding="utf-8")) == mine and slides_paperfig._load(server.store, nid)["figures"] == mine["figures"]
+
+    # one left behind and one in the trash folder: the one in place is not written over (a restore puts nothing over
+    # a file that is there), and the other goes with the trash folder
+    token = client.delete(f"/api/notes/{nid}").json()["restore"]["token"]
+    in_trash = server.store.trash_dir / token / figs.name
+    assert in_trash.is_file() and not figs.exists()
+    left = {**mine, "pdf": {"size": 1, "sig": "of another PDF"}, "figures": [{"page": 9, "n": "9"}]}
+    figs.write_text(json.dumps(left), encoding="utf-8")
+    assert client.post("/api/notes/restore", json={"token": token}).status_code == 201
+    assert json.loads(figs.read_text(encoding="utf-8")) == left and not in_trash.exists()
+    # it is another PDF's list, so it is not used for this paper (the figures are read from the PDF again when asked)
+    assert slides_paperfig._load(server.store, nid) is None
+    assert client.get(f"/api/notes/{nid}").json()["has_pdf"] is True
