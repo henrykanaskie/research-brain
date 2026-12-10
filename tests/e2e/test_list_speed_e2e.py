@@ -149,7 +149,15 @@ def test_the_search_over_a_large_map_shows_each_letter_at_once_and_marks_matches
         expect(count).not_to_have_text("")
         page.evaluate("() => { const i = document.querySelector('#search-input'); i.value = ''; i.dispatchEvent(new InputEvent('input', { bubbles: true })); }")
         expect(count).to_have_text("")
+        # the letters are timed with the map at rest. Just opened, it glides into place and then floats for about
+        # nine seconds, drawing all 3,200 dots every frame; each letter then waits for the next two of those frames
+        # whatever the search does (on CI's Linux WebKit, drawing in software, 450 to 750 ms each: medians of 906 ms
+        # in release run 48463984407). That is the opening animation's cost, not the letter's.
+        page.wait_for_function("() => { const m = window.__rb.motionState; return !m.tween && !m.floating && m.animUntilIn < 0; }",
+                               timeout=60_000)
+        f0 = page.evaluate("window.__rb.S.frame || 0")
         keys = page.evaluate(KEYS, ["#search-input", "plasma sheath"])
+        typing_frames = page.evaluate("window.__rb.S.frame || 0") - f0
         expect(count).not_to_have_text("")
         n = int(count.inner_text())
         assert 0 < n < NOTES and page.evaluate("window.__rb.S.matches.size") == n
@@ -160,4 +168,5 @@ def test_the_search_over_a_large_map_shows_each_letter_at_once_and_marks_matches
         assert page.evaluate("window.__rb.S.ranked.length") > 0
         b.close()
     assert max(k[0] for k in keys) < 250 * SLACK, f"a letter spent {max(k[0] for k in keys):.0f} ms in the search itself"
-    assert _median([k[1] for k in keys]) < 300 * SLACK, f"a letter took {_median([k[1] for k in keys]):.0f} ms to the next frame"
+    assert _median([k[1] for k in keys]) < 300 * SLACK, (f"a letter took {_median([k[1] for k in keys]):.0f} ms to the next frame "
+                                                         f"({[round(k[1]) for k in keys]}; the map drew {typing_frames} frames meanwhile)")

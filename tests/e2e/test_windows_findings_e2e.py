@@ -142,9 +142,18 @@ def test_charts_are_drawn_again_when_the_chat_gets_narrower(srv, engine):
           el.id = 'rb-reading'; }""")
         page.wait_for_timeout(300)
         before = page.evaluate("document.getElementById('rb-reading').getBoundingClientRect().top - document.getElementById('chat-log').getBoundingClientRect().top")
+        page.evaluate("document.querySelectorAll('#chat-log .md-visual-chart svg').forEach((s) => { s.__wide = 1; })")
         page.locator("#chat-resizer").focus()
         for _ in range(6):
             page.keyboard.press("Shift+ArrowRight")  # narrower by 80 px each
+        # the charts on screen are drawn again once the resize stops (250 ms after the last step, then a task each):
+        # wait for that, not just for charts to be there (the wide ones still were, and on a slow runner the view was
+        # measured while those on screen were mid-redraw, with none drawn: [] in release run 48463984407). If they
+        # are never drawn again this gives up, and the check below says so.
+        _wait(page, """() => { const log = document.getElementById('chat-log'), l = log.getBoundingClientRect();
+          if (log.classList.contains('chat-resizing') || log.querySelector('.md-visual-wait, pre > code.language-chart')) return false;
+          return [...log.querySelectorAll('.md-visual-chart svg')].some((s) => { const r = s.getBoundingClientRect();
+            return !s.__wide && r.bottom > l.top && r.top < l.bottom; }); }""")
         assert _wait(page, "() => { const s = [...document.querySelectorAll('#chat-log .md-visual-chart svg')]; "
                            "return s.length >= 6 && !document.querySelector('#chat-log .md-visual-wait'); }")
         page.wait_for_timeout(800)

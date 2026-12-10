@@ -1098,6 +1098,7 @@
 
   // ---------- redraw control: only animate while something is moving ----------
   let animUntil = 0;
+  let frameMoving = false;  // something was still on its way when this frame started (onRenderFramePre)
   // ---------- motion: the layout is worked out out of sight, then shown as one smooth glide ----------
   // The live physics engine never runs (cooldownTicks 0). Whatever changes (the first load, a new paper, a dot you
   // drop, a setting), solveLayout() runs the forces to rest without drawing, and every dot glides from where it is
@@ -3562,7 +3563,8 @@
         // names get new places only when the map has changed and is at rest (a layout in motion planned them already)
         if (!motion.tween && !S.dragging && S.dragRegion == null && planStale()) planLabels();
         const moving = stepAlphas();
-        if (stepCards(ctx, k) || moving) kick(60);
+        frameMoving = stepCards(ctx, k) || moving;
+        if (frameMoving) kick(60);
         applyFloat();
         updateCentroids();
         drawDots(ctx, k);
@@ -3582,6 +3584,10 @@
           removeFloat();
           removeShift(); shiftLifted = false;  // dots moved aside for a card are back where they really are
         }
+        // a frame that took longer to draw than the 60 ms kicked at its start (a slow computer: Linux WebKit drawing in
+        // software on a busy CI runner) must not stop the map while something is still on its way: the lines of a dot
+        // stopped at 82% of their travel, until the pointer moved again
+        if (frameMoving) kick(60);
         if (performance.now() > animUntil && !pulses.length) fg.autoPauseRedraw(true);
       })
       .onEngineTick(restoreShiftAfterTick)

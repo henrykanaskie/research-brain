@@ -48,12 +48,23 @@ def frames(page):
     return [by[f] for f in sorted(by)]
 
 
-@pytest.mark.parametrize("slow", [1, 6])
+# every frame takes `ms` to draw (busy in the first line drawn), as Linux WebKit drawing in software on a busy CI runner
+SLOW_DRAW = """(ms) => { const S = window.__rb.S, probe = S.probeLink; let last = -1;
+  S.probeLink = (l, g) => { if (S.frame !== last) { last = S.frame; const t = performance.now(); while (performance.now() - t < ms) {} }
+    probe(l, g); }; }"""
+
+
+@pytest.mark.parametrize("slow", [1, 6, "draw"])
 def test_lines_travel_out_and_back(ctx, server, slow, request):
     """slow=6: Chromium with the CPU throttled 6 times (frames of 60 to 80 ms, as a busy CI runner's WebKit draws):
     the lines still travel in steps, and take about as long as on a fast machine (every frame's step was capped at
-    34 ms, so slow frames stretched a quarter-second animation past 600 ms)."""
-    if slow > 1 and "webkit" in request.node.name:
+    34 ms, so slow frames stretched a quarter-second animation past 600 ms).
+
+    slow="draw": each frame takes 90 ms to draw and nothing else on the map moves (no float, no region name fading
+    in). The map stopped drawing when the 60 ms it kept itself going for at the start of a frame had run out by the
+    frame's end, so the lines stopped at 82% of their way (0.13, 0.36, 0.59, 0.82: CI's Linux WebKit, release run
+    48463984407) until the pointer moved again. On a fast machine the frame ends well within the 60 ms."""
+    if slow == 6 and "webkit" in request.node.name:
         pytest.skip("CPU throttling is Chromium's (CDP)")
     clear_vault(server)
     main = api(server, "POST", "/api/notes", {"type": "paper", "title": "Hollow cathode plume oscillations"})["id"]
@@ -63,19 +74,23 @@ def test_lines_travel_out_and_back(ctx, server, slow, request):
     page = open_app(ctx, server)
     _wait(page, "window.__rb.S.nodes.size >= 5")
     _wait(page, "(window.__rb.S.stops || 0) >= 1", 30000)
+    if slow == "draw":  # the float and a region's name would keep the map drawing by themselves: take them away
+        page.evaluate("() => { window.__rb.S.ambient = false; window.__rb.S.clusters = []; }")
     page.wait_for_timeout(1500)
-    if slow > 1:
+    if slow == 6:
         page.context.new_cdp_session(page).send("Emulation.setCPUThrottlingRate", {"rate": slow})
     box = page.locator("#graph").bounding_box()
     sx, sy = page.evaluate(f"() => {{ const n = window.__rb.S.nodes.get('{main}'), p = window.__rb.fg.graph2ScreenCoords(n.x, n.y); return [p.x, p.y]; }}")
     page.mouse.move(box["x"] + 5, box["y"] + 5)
     page.wait_for_timeout(1500)  # the map is still: the first frame after this comes late
     page.evaluate(RECORD, main)
+    if slow == "draw":
+        page.evaluate(SLOW_DRAW, 90)
     page.mouse.move(box["x"] + sx, box["y"] + sy)
-    page.wait_for_timeout(800 * (2 if slow > 1 else 1))
+    page.wait_for_timeout(800 * (1 if slow == 1 else 2))
     out = frames(page)
     page.mouse.move(box["x"] + 5, box["y"] + 5)
-    page.wait_for_timeout(1000 * (2 if slow > 1 else 1))
+    page.wait_for_timeout(1000 * (1 if slow == 1 else 2))
     back = frames(page)
     print("out", [round(r[2], 2) for r in out])
     print("back", [round(r[2], 2) for r in back])
