@@ -44,12 +44,14 @@ def install(app, *, store, chunk_index, embedder, index_fn, event_bus=None, pass
     def _unreadable(_request, exc):  # a busy file: say so and let the page try again; nothing was changed
         return JSONResponse({"detail": str(exc)}, status_code=503)
 
-    @app.on_event("startup")
+    on = getattr(app.state, "on_event", app.on_event)
+
+    @on("startup")
     def _start_questions():
         if os.environ.get("RB_QUESTIONS_MATCH", "1") != "0":
             ctx.matcher.start()
 
-    @app.on_event("shutdown")
+    @on("shutdown")
     def _stop_questions():
         ctx.matcher.stop()
     return ctx.matcher

@@ -33,7 +33,9 @@ def install(app, *, store, with_extras, publish=None) -> None:
     ctx.store, ctx.with_extras, ctx.publish = store, with_extras, publish
     app.include_router(router)
 
-    @app.on_event("startup")
+    on = getattr(app.state, "on_event", app.on_event)
+
+    @on("startup")
     def _warm_privacy():  # build the private-items index in the background, so the first AI call doesn't wait
         import threading
         threading.Thread(target=privacy.private_ids, daemon=True, name="rb-privacy").start()

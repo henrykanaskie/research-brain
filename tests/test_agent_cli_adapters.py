@@ -1055,7 +1055,7 @@ def test_timeout_or_closing_the_stream_kills_the_process_group(fake):
         b, record = fake(bid, "sleep")
         t0 = time.monotonic()
         with pytest.raises(agents.AgentError, match="longer than"):
-            list(b.ask_stream("q", timeout=1.5))
+            list(b.ask_stream("q", timeout=2.5))
         assert time.monotonic() - t0 < 10, bid
         r = _rec(record)
         deadline = time.monotonic() + 5

@@ -38,8 +38,9 @@ def install(app, *, store) -> None:
     ctx.store = store
     ctx.scheduler = snapshots.Scheduler(_lib)
     app.include_router(router)
-    app.on_event("startup")(ctx.scheduler.start)
-    app.on_event("shutdown")(ctx.scheduler.stop)
+    on = getattr(app.state, "on_event", app.on_event)
+    on("startup")(ctx.scheduler.start)
+    on("shutdown")(ctx.scheduler.stop)
 
 
 def _status() -> dict:

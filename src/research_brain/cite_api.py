@@ -58,12 +58,14 @@ def install(app, *, store, vault, note_refs=None, watcher=None) -> None:
         watcher.on_change = on_change
     app.include_router(router)
 
-    @app.on_event("startup")
+    on = getattr(app.state, "on_event", app.on_event)
+
+    @on("startup")
     def _start_auto_export():
         if os.environ.get("RB_AUTO_EXPORT", "1") != "0":
             ctx.exporter.start()
 
-    @app.on_event("shutdown")
+    @on("shutdown")
     def _stop_auto_export():
         ctx.exporter.stop()
 

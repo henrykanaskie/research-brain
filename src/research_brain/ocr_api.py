@@ -280,8 +280,9 @@ def install(app, *, store, publish=None) -> None:
     def shutdown():  # an app that stopped before the sweep was due doesn't start one afterwards
         while waiting:
             waiting.pop().cancel()
-    app.on_event("startup")(startup)
-    app.on_event("shutdown")(shutdown)
+    on = getattr(app.state, "on_event", app.on_event)
+    on("startup")(startup)
+    on("shutdown")(shutdown)
 
 
 @router.get("/api/ocr")

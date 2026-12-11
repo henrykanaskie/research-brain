@@ -171,13 +171,15 @@ def install(app, *, store, import_one, file_in_topic, ask, publish, read_later=N
 
     # the regular check runs while the app does: from its start to its shutdown, and not for a server that was only
     # imported (it used to start here and never end, also after the app had stopped)
-    @app.on_event("startup")
+    on = getattr(app.state, "on_event", app.on_event)
+
+    @on("startup")
     def _start_keep_up():
         _stop_keep_up()
         _keep["stop"] = stop = threading.Event()
         threading.Thread(target=_keep_up, args=(stop,), daemon=True, name="rb-linked-folders").start()
 
-    @app.on_event("shutdown")
+    @on("shutdown")
     def _stop_keep_up():
         if _keep["stop"] is not None:
             _keep["stop"].set()

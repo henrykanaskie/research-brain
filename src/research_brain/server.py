@@ -73,7 +73,38 @@ privacy.configure(store)
 embedder = Embedder(store.index_dir)
 # No Swagger page: FastAPI's loads its scripts from a CDN (a request off this machine, and blocked by our CSP).
 # The schema is still at /openapi.json; API.md documents every endpoint.
-app = FastAPI(title="research_brain", docs_url=None, redoc_url=None)
+from contextlib import asynccontextmanager
+import inspect
+
+_on_startup: list = []
+_on_shutdown: list = []
+
+
+@asynccontextmanager
+async def _lifespan(_app):
+    for fn in list(_on_startup):
+        res = fn()
+        if inspect.isawaitable(res):
+            await res
+    try:
+        yield
+    finally:
+        for fn in reversed(list(_on_shutdown)):
+            res = fn()
+            if inspect.isawaitable(res):
+                await res
+
+
+def _on_life(event: str):
+    bucket = _on_startup if event == "startup" else _on_shutdown
+    def _dec(fn):
+        bucket.append(fn)
+        return fn
+    return _dec
+
+
+app = FastAPI(title="research_brain", docs_url=None, redoc_url=None, lifespan=_lifespan)
+app.state.on_event = _on_life
 
 # ---------------------------------------------------------------- security
 # RB_HOST (opt-in, see docs/mobile-capture.md): when bound to a specific address such as a Tailscale IP,
@@ -4688,7 +4719,7 @@ def article_url(url: str, page: int | None, text: str, heading: str = "") -> str
     return f"{base}#:~:text={enc}"
 
 
-@app.on_event("startup")
+@_on_life("startup")
 def _warm_index():
     # load the embedding model and index existing notes in the background so the first page load is quick
     # papers stored before abstracts were read from PDFs get theirs first (app/store.py fill_missing_abstracts)
@@ -4869,7 +4900,7 @@ def api_backfill_citations():
     return {"job_id": job_id, "already_running": running}
 
 
-@app.on_event("startup")
+@_on_life("startup")
 async def _quiet_dropped_connections():
     """On Windows a page that went away (a window closed or ended, a browser tab shut) makes asyncio log a traceback,
     ConnectionResetError in _call_connection_lost, though nothing is wrong: keep it out of app.log."""
@@ -4886,7 +4917,7 @@ async def _quiet_dropped_connections():
     loop.set_exception_handler(handler)
 
 
-@app.on_event("startup")
+@_on_life("startup")
 def _warm_passages():
     # build/refresh the chat passage index in the background so the first question doesn't wait for it
     if not os.environ.get("RB_FAKE_CLAUDE"):
@@ -5022,18 +5053,18 @@ event_bus = live.EventBus()
 _watcher = live.VaultWatcher(store, event_bus)
 
 
-@app.on_event("startup")
+@_on_life("startup")
 def _start_watcher():
     if os.environ.get("RB_WATCH", "1") != "0":
         _watcher.start()
 
 
-@app.on_event("shutdown")
+@_on_life("shutdown")
 def _stop_watcher():
     _watcher.stop()
 
 
-@app.on_event("startup")
+@_on_life("startup")
 def _end_streams_on_exit():
     """uvicorn waits for every open response to finish before it shuts down, and an /api/events stream never
     finishes by itself, so with the app open in a tab Ctrl+C or SIGTERM (launchd, tests) would hang forever.
@@ -5919,7 +5950,7 @@ def _live_sse(body, instruction: str, context: str, finish):
         sess.lock.release()
 
 
-@app.on_event("shutdown")
+@_on_life("shutdown")
 def _close_chat_sessions():
     # only if it was loaded: importing a module during shutdown (tests re-import the app's modules) hung in its
     # import machinery on CI, and an unloaded module has no sessions to close
@@ -6396,13 +6427,13 @@ def _refresh_core() -> None:
         print(f"[research_brain] memory map failed: {e!r}")
 
 
-@app.on_event("startup")
+@_on_life("startup")
 def _start_memory():
     if os.environ.get("RB_MEMORY_WATCH", "1") != "0":
         memory.start_watch(_memory_key, _build_core)
 
 
-@app.on_event("shutdown")
+@_on_life("shutdown")
 def _stop_memory():
     memory.stop_watch()
 
