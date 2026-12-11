@@ -18,14 +18,16 @@
 (function () {
   'use strict';
   const SKIP = 'iframe, canvas, option, [data-notip]';
-  const GAP = 6, EDGE = 6, DELAY = 500, WARM = 80, WARM_FOR = 600;
+  const GAP = 8, EDGE = 6, DELAY = 950, WARM = 320, WARM_FOR = 350;
 
   const css = document.createElement('style');
   css.textContent = `
   #rb-tip { position: fixed; left: 0; top: 0; z-index: 2147483000; max-width: min(320px, calc(100vw - 12px)); box-sizing: border-box;
-    padding: 5px 9px 6px; border-radius: 3px; background: var(--ink, #15181B); color: var(--sheet, #F7F7F4);
+    padding: 6px 10px; border-radius: 8px; background: var(--sheet, #F7F7F4); color: var(--ink, #15181B);
+    border: 1px solid var(--rule, #D5D7D1);
     font: 12px/1.45 var(--sans, -apple-system, sans-serif); letter-spacing: .005em; white-space: pre-line; overflow-wrap: anywhere;
-    box-shadow: 0 2px 10px rgba(0, 0, 0, .18); pointer-events: none; opacity: 0; transition: opacity .12s ease-out; }
+    box-shadow: 0 4px 16px rgba(0, 0, 0, .10), 0 1px 3px rgba(0, 0, 0, .06);
+    pointer-events: none; opacity: 0; transition: opacity .15s ease-out; }
   #rb-tip.on { opacity: 1; }
   #rb-tip[hidden] { display: none; }
   @media (prefers-reduced-motion: reduce) { #rb-tip { transition: none; } }`;
@@ -186,11 +188,16 @@
     const to = e.relatedTarget;
     if (!to || !cur.contains(to)) { if (!to || !target(to)) disarm(); }
   }, true);
-  // the mouse moving onto a titled element (or on it again after a press) arms it
+  // the mouse moving onto a titled element (or on it again after a press) arms it;
+  // moving while still waiting resets the timer so popups only appear once the cursor rests
   document.addEventListener('pointermove', (e) => {
     if (e.pointerType === 'touch') return;
     const el = target(e.target);
     if (el && el !== cur) { arm(el, 'pointer'); }
+    else if (el && el === cur && how === 'pointer' && tip.hidden && !quiet) {
+      clearTimeout(timer);
+      timer = setTimeout(show, Date.now() - lastShown < WARM_FOR ? WARM : DELAY);
+    }
   }, { capture: true, passive: true });
   // a press: the card goes and the title is given back at once (code that changes a button's title as it is pressed,
   // "Stop (Esc)", then sets the real one); moving on the element again takes it away again
