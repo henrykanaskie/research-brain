@@ -23,10 +23,10 @@
   const css = document.createElement('style');
   css.textContent = `
   #rb-tip { position: fixed; left: 0; top: 0; z-index: 2147483000; max-width: min(320px, calc(100vw - 12px)); box-sizing: border-box;
-    padding: 6px 10px; border-radius: 8px; background: var(--sheet, #F7F7F4); color: var(--ink, #15181B);
-    border: 1px solid var(--rule, #D5D7D1);
+    padding: 6px 10px; border-radius: var(--r-md, 10px); background: var(--sheet, #F7F7F4); color: var(--ink, #15181B);
+    border: 1px solid color-mix(in srgb, var(--ink, #15181B) 12%, var(--rule, #D5D7D1));
     font: 12px/1.45 var(--sans, -apple-system, sans-serif); letter-spacing: .005em; white-space: pre-line; overflow-wrap: anywhere;
-    box-shadow: 0 4px 16px rgba(0, 0, 0, .10), 0 1px 3px rgba(0, 0, 0, .06);
+    box-shadow: var(--elev-shadow, 0 8px 24px rgba(0, 0, 0, .10), 0 1px 3px rgba(0, 0, 0, .06));
     pointer-events: none; opacity: 0; transition: opacity .15s ease-out; }
   #rb-tip.on { opacity: 1; }
   #rb-tip[hidden] { display: none; }

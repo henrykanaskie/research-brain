@@ -8433,7 +8433,11 @@
     const lv = window.__rbMakeLevel ? window.__rbMakeLevel.head(m) : null;  // how much a make read first (static/makelevel.js)
     const ns = m.notes || [];
     if (!ns.length) return lv;
-    return [lv, h('div', { class: 'msg-notes' }, ns.map((n) => h('span', { class: 'msg-note', text: n })))];
+    const list = h('div', { class: 'msg-notes' }, ns.map((n) => h('span', { class: 'msg-note', text: n })));
+    if (!m.pending && ns.length > 1) {
+      return [lv, h('details', { class: 'msg-notes-fold' }, h('summary', { class: 'msg-notes-sum', text: `${ns.length} steps` }), list)];
+    }
+    return [lv, list];
   }
   /** The AI thought the question needs a full literature review ([[deep research: ...]]): a button that starts
    *  Deep research on it (static/novelty.js; you see its searches and choose how deep before anything runs). */
@@ -9584,7 +9588,19 @@
     CMD.register({ id: 'library.addById', title: 'Add paper by DOI, arXiv id or title…', group: 'Library', keys: ['Mod+Shift+A', 'G then A'], allowInInput: true,
       aliases: ['doi', 'arxiv', 'import', 'lookup', 'new paper', 'semantic scholar'],
       description: 'Looks the paper up on Semantic Scholar and adds it, with its abstract.', run: addById });
+    CMD.register({ id: 'view.focus', title: 'Reading focus mode', group: 'View', keys: 'Mod+.', allowInInput: true,
+      aliases: ['focus', 'zen', 'reading', 'centered', 'dim graph'],
+      description: 'Dims the map and centers chat and notes for distraction-free reading.', run: () => toggleReadingFocus() });
   }
+  function toggleReadingFocus(force) {
+    const on = typeof force === 'boolean' ? force : !document.body.classList.contains('focus-mode');
+    document.body.classList.toggle('focus-mode', on);
+    const btn = $('#btn-reading-focus');
+    if (btn) { btn.classList.toggle('on', on); btn.setAttribute('aria-pressed', String(on)); }
+    if (on && $('#chat').hidden && $('#panel').hidden) openChat();
+  }
+  const focusBtn = $('#btn-reading-focus');
+  if (focusBtn) focusBtn.addEventListener('click', () => toggleReadingFocus());
 
   // drag & drop PDFs, and links to PDFs (a paper dragged from OneDrive on the web is only a link: dropLink)
   let dragDepth = 0, dragInside = false;
