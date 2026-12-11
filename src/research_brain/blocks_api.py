@@ -1,0 +1,155 @@
+"""Figure block polish (/api/blocks/polish) and self-repair (/api/blocks/repair) routes, mounted by server.py."""
+from __future__ import annotations
+
+import base64
+import binascii
+import hashlib
+import json
+import re
+import threading
+from pathlib import Path
+
+from fastapi import FastAPI, HTTPException, Request
+from pydantic import BaseModel
+
+from . import agents, budget, cancel as cancel_mod, formats, fsio, paths as _paths, privacy
+
+POLISH_LANGS = {"chart", "diagram", "mermaid", "svg"}
+REPAIRS_FILE = "block-repairs.json"
+REPAIRS_KEEP = 300
+
+
+class BlockRepairIn(BaseModel):
+    lang: str
+    src: str
+    error: str = ""
+
+
+class BlockPolishIn(BaseModel):
+    lang: str
+    src: str
+    image: str
+    auto: bool = False
+
+
+class PolishSettingIn(BaseModel):
+    auto: bool | None = None
+
+
+def install(app: FastAPI, *, store, ai_agent, system_prompt: str, ai_errors: tuple, stream_id) -> None:
+    """Mount /api/blocks/polish and /api/blocks/repair routes on `app`."""
+    repairs_lock = threading.Lock()
+    repairs_state: dict = {"cache": None, "at": None, "failed": set()}
+
+    def _repairs_path() -> Path:
+        return Path(store.root) / "state" / REPAIRS_FILE
+
+    def _repairs_load() -> dict:
+        with repairs_lock:
+            p = _repairs_path()
+            if repairs_state["cache"] is None or repairs_state["at"] != p:
+                repairs_state["at"] = p
+                try:
+                    got = json.loads(p.read_text(encoding="utf-8"))
+                    repairs_state["cache"] = got if isinstance(got, dict) else {}
+                except (OSError, ValueError):
+                    repairs_state["cache"] = {}
+            return repairs_state["cache"]
+
+    def _repairs_save(key: str, fixed: str) -> None:
+        d = _repairs_load()
+        with repairs_lock:
+            d.pop(key, None)
+            d[key] = fixed
+            while len(d) > REPAIRS_KEEP:
+                d.pop(next(iter(d)))
+            try:
+                p = _repairs_path()
+                p.parent.mkdir(parents=True, exist_ok=True)
+                tmp = p.with_suffix(".json.tmp")
+                tmp.write_text(json.dumps(d, ensure_ascii=False), encoding="utf-8")
+                fsio.replace(tmp, p)
+            except OSError as e:
+                print(f"[research_brain] couldn't save a block repair: {e!r}")
+
+    def _polish_setting() -> dict:
+        agent = ai_agent()
+        sees = bool(agent is not None and getattr(agent, "reads_images", False))
+        saved = _paths.load_settings().get("auto_polish")
+        default = False
+        return {"auto": bool(default if saved is None else saved) and sees, "saved": saved, "default": default,
+                "available": sees, "agent": getattr(agent, "name", "") if agent is not None else ""}
+
+    @app.get("/api/blocks/polish")
+    def api_block_polish_get():
+        return _polish_setting()
+
+    @app.put("/api/blocks/polish")
+    def api_block_polish_set(body: PolishSettingIn):
+        _paths.save_settings({"auto_polish": body.auto})
+        return _polish_setting()
+
+    @app.post("/api/blocks/polish")
+    def api_block_polish(body: BlockPolishIn):
+        lang = re.sub(r"[^a-z0-9_+-]", "", (body.lang or "").lower())[:32]
+        src = (body.src or "")[:60000]
+        if lang not in POLISH_LANGS or not src.strip():
+            raise HTTPException(400, "That can't be polished")
+        if body.auto and not _polish_setting()["auto"]:
+            raise HTTPException(409, "Polishing figures automatically is off.")
+        agent = ai_agent()
+        if agent is None or not getattr(agent, "reads_images", False):
+            raise HTTPException(409, f"Your AI agent ({getattr(agent, 'name', 'none')}) can't see images, so it can't polish a figure.")
+        data = body.image.split(",", 1)[1] if body.image.startswith("data:") else body.image
+        try:
+            raw = base64.b64decode(data, validate=True)
+        except (binascii.Error, ValueError):
+            raise HTTPException(400, "The picture isn't valid")
+        if not raw.startswith(b"\x89PNG") or len(raw) > 6_000_000:
+            raise HTTPException(400, "The picture must be a PNG under 6 MB")
+        context = f"BLOCK:\n```{lang}\n{src}\n```"
+        try:
+            text = "".join(agents.stream_images(formats.polish_instruction(lang, formats.tier_for(agent)), context,
+                                                [("image/png", data)], system_prompt,
+                                                purpose="auto polish" if body.auto else "polish")).strip()
+        except privacy.PrivacyError as e:
+            raise HTTPException(403, str(e))
+        except ai_errors as e:
+            raise HTTPException(502, str(e))
+        want = "diagram" if lang == "mermaid" and "```diagram" in text else lang
+        m = re.search(r"```[ \t]*" + re.escape(want) + r"[^\n]*\n(.*?)\n?```", text, re.S | re.I)
+        return {"src": (m.group(1).strip() if m else ""), "lang": want}
+
+    @app.post("/api/blocks/repair")
+    def api_block_repair(body: BlockRepairIn, request: Request):
+        lang = re.sub(r"[^a-z0-9_+-]", "", (body.lang or "").lower())[:32]
+        src = (body.src or "")[:60000]
+        if not lang or not src.strip():
+            raise HTTPException(400, "Nothing to fix")
+        key = hashlib.sha1(f"{lang}\0{src}".encode("utf-8")).hexdigest()[:20]
+        done = _repairs_load()
+        if key in done:
+            return {"src": done[key], "cached": True}
+        if key in repairs_state["failed"]:
+            return {"src": "", "error": "Couldn't fix it a moment ago."}
+        context = f"BLOCK:\n```{lang}\n{src}\n```\n\nERROR (from the app that draws it):\n{(body.error or 'it could not be drawn')[:2000]}"
+        st = cancel_mod.begin(stream_id(request))
+        try:
+            with budget.small_job(), cancel_mod.bound(st):
+                text = agents.ask_parts(formats.repair_instruction(lang, formats.tier_for(ai_agent())), context, system_prompt, purpose="block repair")
+        except privacy.PrivacyError as e:
+            raise HTTPException(403, str(e))
+        except ai_errors as e:
+            if st.cancelled:
+                return {"src": "", "stopped": True}
+            repairs_state["failed"].add(key)
+            return {"src": "", "error": str(e)}
+        finally:
+            cancel_mod.end(st)
+        if st.cancelled:
+            return {"src": "", "stopped": True}
+        m = re.search(r"```[ \t]*" + re.escape(lang) + r"[^\n]*\n(.*?)\n?```", text or "", re.S | re.I) or \
+            re.search(r"(?<!`)```[^\n]*\n(.*?)\n?```", text or "", re.S)
+        fixed = (m.group(1) if m else (text or "")).strip()
+        _repairs_save(key, fixed)
+        return {"src": fixed}
