@@ -288,7 +288,7 @@ def test_a_deep_run_keeps_a_record_and_its_export_carries_the_stored_numbers(ser
     assert [x["stage"] for x in cov["screens"]][:2] == ["your searches", "the field's own words"]
     assert sum(x["records"] for x in cov["rounds"]) == len(cited) and all(dt.datetime.fromisoformat(x["at"]) for x in cov["rounds"])
     assert cov["full_text"]["sought"] == f["read_in_full"] + cov["full_text"]["not_retrieved"] and cov["full_text"]["not_retrieved"] == 1
-    assert run["record"]["app_version"] == app.__version__ and run["record"]["screening"]["model"]["model"] == "screener-1"
+    assert run["record"]["app_version"] == research_brain.__version__ and run["record"]["screening"]["model"]["model"] == "screener-1"
     assert run["record"]["filters"]["since"] == deepsearch.SINCE.isoformat() and set(run["record"]["filters"]["by_source"]) == {"FakeIndex", "OtherIndex"}
 
     # ---- the record: nothing counted again, nothing missing
@@ -313,7 +313,7 @@ def test_a_deep_run_keeps_a_record_and_its_export_carries_the_stored_numbers(ser
 
     # ---- the paragraph says those numbers, in words a methods section can use
     text = runrecord.methods(rec)
-    for want in (f"research brain {app.__version__} (Deep research, Thorough depth)",
+    for want in (f"research brain {research_brain.__version__} (Deep research, Thorough depth)",
                  "3 search queries (2 given by the researcher and 1 proposed by the AI model",
                  "sent to FakeIndex and OtherIndex, 6 searches in all, asking for up to 50 results each",
                  f"The searches returned {searched} records, {library} came from the researcher's own library and {len(cited)} from following citations: "

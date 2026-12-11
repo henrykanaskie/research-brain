@@ -162,12 +162,16 @@ def _free_port() -> int:
 def _standin_server_script(tmp_path: Path, name: str, port: int, version: str) -> Path:
     p = tmp_path / f"{name}.py"
     p.write_text(
-        "import http.server, json, sys\n"
+        "import http.server, json, os, threading\n"
         f"PORT = {port}\n"
         "class H(http.server.BaseHTTPRequestHandler):\n"
         "    def do_GET(self):\n"
         "        self.send_response(200)\n"
         "        self.end_headers()\n"
+        "        if self.path == '/shutdown':\n"
+        "            self.wfile.write(b'ok')\n"
+        "            threading.Thread(target=lambda: os._exit(0), daemon=True).start()\n"
+        "            return\n"
         f"        self.wfile.write(json.dumps({{'version': '{version}'}}).encode())\n"
         "    def log_message(self, *a): pass\n"
         "class S(http.server.HTTPServer):\n"
@@ -175,10 +179,19 @@ def _standin_server_script(tmp_path: Path, name: str, port: int, version: str) -
         "    def server_bind(self):\n"
         "        http.server.socketserver.TCPServer.server_bind(self)\n"
         "        self.server_name, self.server_port = '127.0.0.1', self.server_address[1]\n"
+        "threading.Timer(30, lambda: os._exit(0)).start()\n"
         "S(('127.0.0.1', PORT), H).serve_forever()\n",
         encoding="utf-8",
     )
     return p
+
+
+def _stop_standin(port: int) -> None:
+    import urllib.request
+    try:
+        urllib.request.urlopen(f"http://127.0.0.1:{port}/shutdown", timeout=2).close()
+    except OSError:
+        pass
 
 
 def test_update_run_switches_to_new_slot_and_rolls_back_if_new_slot_dies(slot_env):
@@ -210,8 +223,7 @@ def test_update_run_switches_to_new_slot_and_rolls_back_if_new_slot_dies(slot_en
         assert not marker.exists()
         assert slots.read_current()["version"] == "2.9.1"
     finally:
-        # Clean up the spawned stand-in server
-        subprocess.run(["pkill", "-f", str(srv_new)], capture_output=True)
+        _stop_standin(port)
 
     # 2. Failure path: new slot exits immediately -> flips current.json back to 2.9.0 and starts previous
     port2 = _free_port()
@@ -232,4 +244,4 @@ def test_update_run_switches_to_new_slot_and_rolls_back_if_new_slot_dies(slot_en
         assert not marker.exists()
         assert slots.read_current()["version"] == "2.9.0"
     finally:
-        subprocess.run(["pkill", "-f", str(srv_old)], capture_output=True)
+        _stop_standin(port2)

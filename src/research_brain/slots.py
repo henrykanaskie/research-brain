@@ -28,7 +28,7 @@ import tempfile
 import zipfile
 from pathlib import Path
 
-from . import paths
+from . import fsio, paths
 
 NO_WINDOW = 0x08000000 if os.name == "nt" else 0
 _SAFE_VER = re.compile(r"^[0-9A-Za-z][0-9A-Za-z._+-]{0,63}$")
@@ -196,7 +196,7 @@ def extract_wheel(wheel_path: Path, version: str) -> Path:
             raise SlotError("Wheel does not contain the research_brain package.")
         if dest.exists():
             shutil.rmtree(dest, ignore_errors=True)
-        os.replace(str(tmp), str(dest))
+        fsio.replace(tmp, dest)
         return dest
     except Exception as e:
         shutil.rmtree(tmp, ignore_errors=True)
@@ -276,7 +276,7 @@ def ensure_runtime(dhash: str, wheel_path: Path, constraints_path: Path | None =
                     raise SlotError(f"Couldn't install dependencies: {(r.stderr or r.stdout)[-400:]}")
         if rdir.exists():
             shutil.rmtree(rdir, ignore_errors=True)
-        os.replace(str(venv_dir), str(rdir))
+        fsio.replace(venv_dir, rdir)
         return rdir
     except subprocess.TimeoutExpired as e:
         raise SlotError("Installing dependencies timed out. Check your internet connection and try again.") from e
