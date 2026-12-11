@@ -45,13 +45,18 @@ WINDOWS = {  # id: (label, length in seconds)
     "seven_day": ("Weekly", 7 * 86400),
     "seven_day_opus": ("Weekly (Opus)", 7 * 86400),
     "seven_day_sonnet": ("Weekly (Sonnet)", 7 * 86400),
+    "gemini_five_hour": ("Gemini · 5-hour", 5 * 3600),
+    "gemini_seven_day": ("Gemini · Weekly", 7 * 86400),
+    "claude_gpt_five_hour": ("Claude & GPT · 5-hour", 5 * 3600),
+    "claude_gpt_seven_day": ("Claude & GPT · Weekly", 7 * 86400),
     "day": ("Daily", 86400),
     "month": ("Monthly", 30 * 86400),
 }
 PROVIDER_NAMES = {"claude": "Claude", "codex": "Codex", "antigravity": "Antigravity", "gemini": "Gemini", "copilot": "Copilot",
                   "opencode": "OpenCode", "qwen": "Qwen", "cursor": "Cursor", "ollama": "Ollama",
                   "openai-local": "the local model"}
-SOURCES = {"claude": "reported by Claude Code", "codex": "reported by Codex"}
+SOURCES = {"claude": "reported by Claude Code", "codex": "reported by Codex", "antigravity": "reported by Antigravity CLI"}
+POLL_TTL = 60  # seconds between automatic CLI usage polls (e.g. `agy usage`)
 LOCAL = ("ollama", "openai-local")
 
 # The plans you can pick, per agent, with the limit assumed for an estimate when the agent reports nothing.
@@ -100,6 +105,8 @@ PRICES = {
 _lock = threading.RLock()
 _state: dict | None = None
 _seen_rate: dict[str, float] = {}  # session_id -> time a rate_limit_event came with it (subscription, not API key)
+_last_poll: dict[str, float] = {}  # provider -> monotonic time of last CLI usage poll
+_polling: set[str] = set()         # providers currently polling in a background thread
 
 
 class UsageBufferError(Exception):
@@ -155,6 +162,8 @@ def reset_for_tests() -> None:
     with _lock:
         _state = None
         _seen_rate.clear()
+        _last_poll.clear()
+        _polling.clear()
 
 
 def _settings() -> dict:
@@ -247,10 +256,10 @@ def observe(ev, provider: str = "claude") -> None:
     try:
         if not isinstance(ev, dict):
             return
-        t = ev.get("type")
+        t = ev.get("type") or ev.get("event")
         if t == "rate_limit_event":
             _rate_event(ev, provider)
-        elif t == "result":
+        elif t in ("result", "step_finish"):
             _result_event(ev, provider)
         elif provider == "codex":
             _codex_event(ev)
@@ -324,16 +333,36 @@ def _rate_event(ev: dict, provider: str) -> None:
 def _tokens_of(usage: dict) -> float:
     """What a request costs against a plan, roughly: new input, output, cache writes, and a tenth of cache reads."""
     g = lambda k: _num(usage.get(k)) or 0.0  # noqa: E731
-    return g("input_tokens") + g("output_tokens") + g("cache_creation_input_tokens") + 0.1 * (
-        g("cache_read_input_tokens") + g("cached_input_tokens"))
+    inp = g("input_tokens") or g("prompt_tokens") or g("input")
+    out = g("output_tokens") or g("completion_tokens") or g("output")
+    cache_w = g("cache_creation_input_tokens")
+    cache_r = g("cache_read_input_tokens") + g("cached_input_tokens") + g("cached")
+    return inp + out + cache_w + 0.1 * cache_r
 
 
 def _result_event(ev: dict, provider: str) -> None:
     usage = ev.get("usage") if isinstance(ev.get("usage"), dict) else {}
+    if not usage and isinstance(ev.get("part"), dict) and isinstance(ev["part"].get("tokens"), dict):
+        usage = ev["part"]["tokens"]
+    if not usage and isinstance(ev.get("stats"), dict):
+        # Gemini CLI stream-json `result.stats.models.<name>.tokens`
+        models = ev["stats"].get("models")
+        if isinstance(models, dict):
+            acc = {"input": 0.0, "output": 0.0, "cached": 0.0}
+            for mv in models.values():
+                tk = mv.get("tokens") if isinstance(mv, dict) and isinstance(mv.get("tokens"), dict) else {}
+                for k in acc:
+                    acc[k] += _num(tk.get(k)) or 0.0
+            if acc["input"] or acc["output"]:
+                usage = acc
     toks = _tokens_of(usage)
     sid = str(ev.get("session_id") or "")
     subscription = sid in _seen_rate
     cost = _num(ev.get("total_cost_usd"))
+    if cost is None:
+        cost = _num(ev.get("cost_usd")) or _num(ev.get("cost"))
+    if cost is None and isinstance(ev.get("part"), dict):
+        cost = _num(ev["part"].get("cost"))
     with _lock:
         st = _load()
         if toks > 0:
@@ -463,12 +492,77 @@ def _rb_tokens_since(provider: str, since: float) -> float:
     return float(sum(t for at, t in rows if at >= since))
 
 
+def _pollable(provider: str) -> bool:
+    try:
+        from . import agents
+        b = agents.get(provider)
+        return bool(b and callable(getattr(b, "poll_usage", None)))
+    except Exception:
+        return False
+
+
+def refresh(provider: str, force: bool = False) -> bool:
+    """Poll live usage from a CLI that reports quota via a subcommand (e.g. `agy usage`). Returns True if updated."""
+    if not provider or provider in LOCAL:
+        return False
+    from . import agents
+    b = agents.get(provider)
+    poll = getattr(b, "poll_usage", None) if b else None
+    if not callable(poll):
+        return False
+    now_m = time.monotonic()
+    with _lock:
+        if not force and now_m - _last_poll.get(provider, 0.0) < POLL_TTL:
+            return False
+        if provider in _polling:
+            return False
+        _polling.add(provider)
+    try:
+        rows = poll()
+        with _lock:
+            _last_poll[provider] = time.monotonic()
+            if not rows:
+                return False
+            src = SOURCES.get(provider, "reported by the agent")
+            for r in rows:
+                if not isinstance(r, dict) or not r.get("window"):
+                    continue
+                u = _frac(r.get("used"))
+                if u is None:
+                    continue
+                _record(provider, str(r["window"]), u, _num(r.get("resets_at")),
+                        str(r.get("status") or ("rejected" if u >= 1.0 else "allowed")),
+                        str(r.get("source") or src))
+            _save()
+            return True
+    except Exception as e:
+        print(f"[research_brain] plan usage: couldn't poll {provider}: {e!r}")
+        return False
+    finally:
+        with _lock:
+            _polling.discard(provider)
+
+
+def refresh_async(provider: str, force: bool = False) -> None:
+    """Non-blocking refresh() in a daemon thread (safe to call from request handlers and after replies)."""
+    if not provider or not _pollable(provider):
+        return
+    with _lock:
+        if provider in _polling:
+            return
+        if not force and time.monotonic() - _last_poll.get(provider, 0.0) < POLL_TTL:
+            return
+    threading.Thread(target=refresh, args=(provider, force), daemon=True).start()
+
+
 def status(provider: str) -> dict:
     """What to show for one agent: {provider, name, local, windows: [...], spend, plan, plans, note}."""
     now = time.time()
     name = PROVIDER_NAMES.get(provider, provider)
-    out = {"provider": provider, "name": name, "local": provider in LOCAL, "windows": [], "spend": None,
-           "plan": _plan(provider).get("id", ""), "plans": [{"id": p["id"], "name": p["name"]} for p in plans_for(provider)]}
+    refreshable = _pollable(provider)
+    out = {"provider": provider, "name": name, "local": provider in LOCAL, "refreshable": refreshable, "windows": [],
+           "spend": None, "plan": _plan(provider).get("id", ""),
+           "plans": [{"id": p["id"], "name": p["name"]} for p in plans_for(provider)]}
     if out["local"]:
         out["note"] = "No limit: it runs on this computer."
         return out
@@ -531,9 +625,11 @@ def status(provider: str) -> dict:
             week = _agent_rows(provider, week0)[0] * (pr[0] + pr[1]) / 2 / 1e6
         out["spend"] = {"today": round(today, 4), "week": round(week, 4), "estimate": est}
     if not out["windows"] and not out["spend"]:
-        out["note"] = (f"{name} doesn't report how much of your plan is left. Pick your plan below for an estimate."
-                       if provider not in SOURCES else
-                       f"Nothing reported yet: {name} reports your plan's use with each request (with a subscription).")
+        out["note"] = (
+            f"Press Refresh to fetch live quota from {name}." if refreshable else
+            f"{name} doesn't report how much of your plan is left. Pick your plan below for an estimate."
+            if provider not in SOURCES else
+            f"Nothing reported yet: {name} reports your plan's use with each request (with a subscription).")
     return out
 
 

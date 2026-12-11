@@ -209,3 +209,64 @@ def test_api_409_before_a_stream_starts_then_keep_going(server):
     assert c.put("/api/plan-usage/settings", json={"buffer": 2}).status_code == 400
     out = c.put("/api/plan-usage/settings", json={"provider": "claude", "plan": "max5"}).json()
     assert out["agents"][0]["plan"] == "max5"
+
+
+def test_antigravity_usage_output_parsing_and_refresh(pl, monkeypatch):
+    from research_brain import agents
+    from research_brain.agents import antigravity
+
+    raw = (
+        "\r⠋ Fetching usage...\r⠙ Fetching usage...\rQuota:\n"
+        "Gemini Models          Weekly Limit Remaining     68%   2099-12-17 09:30 PST\n"
+        "Gemini Models          Five Hour Limit Remaining  98%   2099-12-11 13:54 PST\n"
+        "Claude and GPT models  Weekly Limit Remaining     100%  \n"
+        "Claude and GPT models  Five Hour Limit Remaining  100%  \n"
+    )
+    rows = antigravity.parse_usage_output(raw)
+    by_win = {r["window"]: r for r in rows}
+    assert set(by_win) == {"gemini_seven_day", "gemini_five_hour", "claude_gpt_seven_day", "claude_gpt_five_hour"}
+    assert by_win["gemini_seven_day"]["used"] == 0.32
+    assert by_win["gemini_five_hour"]["used"] == 0.02
+    assert by_win["gemini_seven_day"]["resets_at"] is not None
+    assert by_win["claude_gpt_five_hour"]["used"] == 0.0
+    assert by_win["claude_gpt_five_hour"]["resets_at"] is None
+
+    # Non-TTY piped TSV format with ISO-8601 UTC timestamps
+    tsv = (
+        "Gemini Models\tWeekly Limit Remaining\t67%\t2099-12-17T17:30:05Z\n"
+        "Gemini Models\tFive Hour Limit Remaining\t93%\t2099-12-11T21:54:19Z\n"
+        "Claude and GPT models\tWeekly Limit Remaining\t100%\t\n"
+        "Claude and GPT models\tFive Hour Limit Remaining\t100%\t\n"
+    )
+    tsv_rows = {r["window"]: r for r in antigravity.parse_usage_output(tsv)}
+    assert tsv_rows["gemini_seven_day"]["used"] == 0.33
+    assert tsv_rows["gemini_five_hour"]["used"] == 0.07
+    assert tsv_rows["gemini_five_hour"]["resets_at"] is not None
+    assert tsv_rows["claude_gpt_seven_day"]["used"] == 0.0
+
+    backend = agents.get("antigravity")
+    monkeypatch.setattr(backend, "poll_usage", lambda: rows)
+    assert pl.refresh("antigravity", force=True) is True
+    st = pl.status("antigravity")
+    assert st["refreshable"] is True
+    wins = {w["window"]: w for w in st["windows"]}
+    assert wins["gemini_five_hour"]["label"] == "Gemini · 5-hour"
+    assert wins["gemini_five_hour"]["used"] == 0.02
+    assert wins["gemini_seven_day"]["used"] == 0.32
+    assert wins["claude_gpt_seven_day"]["label"] == "Claude & GPT · Weekly"
+
+
+def test_generic_cli_usage_events_for_gemini_and_opencode(pl):
+    pl.observe({
+        "type": "result",
+        "stats": {"models": {"gemini-2.5-pro": {"tokens": {"input": 1200, "output": 400, "cached": 500}}}},
+    }, "gemini")
+    assert pl._rb_tokens_since("gemini", 0) == 1650.0
+
+    pl.observe({
+        "type": "step_finish",
+        "part": {"tokens": {"input": 800, "output": 200}, "cost": 0.0042},
+    }, "opencode")
+    assert pl._rb_tokens_since("opencode", 0) == 1000.0
+    st = pl.status("opencode")
+    assert st["spend"] and st["spend"]["today"] == pytest.approx(0.0042, abs=1e-5)

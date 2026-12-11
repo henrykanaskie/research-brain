@@ -86,8 +86,10 @@ def _count_reply(b: Backend, n: int, purpose: str | None = None) -> None:
     if n <= 0:
         return
     try:
-        from .. import privacy
+        from .. import planlimits, privacy
         privacy.log_reply(b, n, purpose)
+        if not os.environ.get("PYTEST_CURRENT_TEST") and callable(getattr(b, "poll_usage", None)):
+            planlimits.refresh_async(getattr(b, "id", ""), force=True)
     except Exception:  # counting never breaks an answer
         pass
 

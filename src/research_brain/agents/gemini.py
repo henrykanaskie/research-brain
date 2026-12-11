@@ -133,9 +133,15 @@ class GeminiBackend(CliBackend):
             return text[len(em):] if text.startswith(em) else text
         if t == "error" and ev.get("severity") == "error":
             state["error"] = str(ev.get("message") or "error")
-        elif t == "result" and ev.get("status") not in (None, "success"):
-            err = ev.get("error") or {}
-            state["error"] = str(err.get("message") if isinstance(err, dict) else err) or "the run failed"
+        elif t == "result":
+            try:
+                from .. import planlimits
+                planlimits.observe(ev, self.id)
+            except Exception:
+                pass
+            if ev.get("status") not in (None, "success"):
+                err = ev.get("error") or {}
+                state["error"] = str(err.get("message") if isinstance(err, dict) else err) or "the run failed"
         return ""
 
     def finish(self, state: dict, returncode: int | None, stderr: str) -> None:

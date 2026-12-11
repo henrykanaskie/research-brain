@@ -106,6 +106,22 @@ def install(app: FastAPI, *, store, root_of, fulltext, pick_folder_cmd=None) -> 
 
     @app.get("/api/plan-usage")
     def api_plan_usage():
+        out = planlimits.overview()
+        active = out.get("active") or ""
+        if active and not os.environ.get("PYTEST_CURRENT_TEST"):
+            cur = next((a for a in out.get("agents") or [] if a.get("provider") == active), None)
+            if cur and cur.get("refreshable") and (not cur.get("windows") or any(w.get("stale") for w in cur["windows"])):
+                planlimits.refresh_async(active)
+        return out
+
+    @app.post("/api/plan-usage/refresh")
+    def api_plan_usage_refresh():
+        try:
+            active = agents.active().id
+        except Exception:
+            active = ""
+        if active:
+            planlimits.refresh(active, force=True)
         return planlimits.overview()
 
     @app.put("/api/plan-usage/settings")

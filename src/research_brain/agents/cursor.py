@@ -75,6 +75,11 @@ class CursorBackend(CliBackend):
                 return ""                        # a flush that repeats the deltas
             return text
         if t == "result":
+            try:
+                from .. import planlimits
+                planlimits.observe(ev, self.id)
+            except Exception:
+                pass
             if ev.get("is_error") or ev.get("subtype") not in (None, "success"):
                 state["error"] = str(ev.get("result") or ev.get("subtype") or "error")
             elif isinstance(ev.get("result"), str) and not state.get("emitted"):

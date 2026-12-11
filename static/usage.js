@@ -55,7 +55,7 @@
   const fresh = () => (window.AbortSignal && AbortSignal.timeout ? { signal: AbortSignal.timeout(30000) } : {});
 
   // ---------- your plan (app/planlimits.py, GET /api/plan-usage): what's left of the session and the week
-  let plan = null, planLoading = null;
+  let plan = null, planLoading = null, planRefreshing = false;
   const typingBuffer = () => document.activeElement && document.activeElement.id === 'up-buffer';
   function loadPlan() {
     if (planLoading) return planLoading;
@@ -63,6 +63,16 @@
       .then((r) => (r.ok ? r.json() : null)).then((d) => { if (d) plan = d; }).catch(() => {})
       .finally(() => { planLoading = null; ring(); if (!pop.hidden && !typingBuffer()) paint(); });
     return planLoading;
+  }
+  async function refreshLivePlan() {
+    if (planRefreshing) return;
+    planRefreshing = true;
+    if (!pop.hidden && !typingBuffer()) paint();
+    try {
+      const r = await fetch('/api/plan-usage/refresh', { method: 'POST', headers: { Accept: 'application/json' }, cache: 'no-store', ...fresh() });
+      if (r.ok) plan = await r.json();
+    } catch { /* keep last known reading */ }
+    finally { planRefreshing = false; ring(); if (!pop.hidden && !typingBuffer()) paint(); }
   }
   const activePlan = () => (plan && (plan.agents || []).find((a) => a.provider === plan.active)) || null;
   const pctOf = (u) => Math.min(100, Math.round((u || 0) * 100));
@@ -84,7 +94,7 @@
     const a = activePlan();
     const ws = (a && a.windows) || [];
     const most = ws.reduce((m, w) => (!m || w.used > m.used ? w : m), null);
-    const top = ws.find((w) => w.window === 'five_hour') || most;
+    const top = ws.find((w) => w.window === 'five_hour' || w.window === 'gemini_five_hour') || most;
     const buf = (plan && plan.settings && plan.settings.buffer) || 0;
     const tight = ws.some((w) => w.status === 'rejected' || (buf > 0 && w.used >= 1 - buf));
     btn.classList.toggle('has-ring', !!top);
@@ -177,14 +187,20 @@
     const a = activePlan();
     if (!plan) return [el('div', { class: 'up-sec', text: 'Your plan' }), el('p', { class: 'up-p', text: 'Loading…' })];
     if (!a) return [el('div', { class: 'up-sec', text: 'Your plan' }), el('p', { class: 'up-p', text: 'No AI agent is connected.' })];
-    const out = [el('div', { class: 'up-sec' }, `Your plan · ${a.name}`)];
+    const refreshBtn = a.refreshable ? el('button', {
+      type: 'button', class: 'btn btn-text btn-sm up-refresh',
+      text: planRefreshing ? 'Checking…' : 'Refresh', disabled: planRefreshing,
+      title: `Fetch live usage from ${a.name}`,
+      onclick: () => refreshLivePlan(),
+    }) : null;
+    const out = [el('div', { class: 'up-sec' }, el('span', { text: `Your plan · ${a.name}` }), refreshBtn)];
     const buf = (plan.settings && plan.settings.buffer) || 0;
     for (const w of a.windows || []) {
       const p = pctOf(w.used), near = w.status === 'rejected' || (buf > 0 && w.used >= 1 - buf);
       const fill = el('span', {}); fill.style.width = `${p}%`;
       const when = [w.resets_at ? resetsIn(w.resets_at) : 'rolling window',
         w.kind === 'estimate' ? 'estimate' : (w.stale ? `as of ${clock(w.as_of)}` : 'just now')].join(' · ');
-      out.push(el('div', { class: 'up-win' + (near ? ' near' : '') },
+      out.push(el('div', { class: 'up-win' + (near ? ' near' : ''), 'data-provider': a.provider },
         el('div', { class: 'up-win-top' }, el('span', { text: w.label }), el('b', { text: `${w.kind === 'estimate' ? '~' : ''}${p}%` })),
         el('div', { class: 'up-meter', role: 'img', 'aria-label': `${p}% of the ${w.label.toLowerCase()} used` }, fill),
         el('div', { class: 'up-win-meta', text: when, title: w.source || '' }),
@@ -286,7 +302,10 @@
     pop.hidden = false;
     btn.setAttribute('aria-expanded', 'true');
     pop.focus({ preventScroll: true });
-    load(); loadPlan();
+    load(); loadPlan().then(() => {
+      const a = activePlan();
+      if (a && a.refreshable && (!(a.windows || []).length || a.windows.some((w) => w.stale))) refreshLivePlan();
+    });
   }
   function close(refocus) {
     if (pop.hidden) return;

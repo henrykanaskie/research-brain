@@ -74,8 +74,10 @@ told. Telemetry follows the user's Google account setting (there is no switch fo
 """
 from __future__ import annotations
 
+import datetime as _dt
 import json
 import os
+import re
 import sys
 import threading
 import time
@@ -428,6 +430,24 @@ class AntigravityBackend(CliBackend):
         with self._lock:
             return list(self._models)
 
+    def poll_usage(self) -> list[dict] | None:
+        """Read live quota windows from `agy usage` inside a private home (same isolation as `signed_in`)."""
+        path = self.find()
+        if not path:
+            return None
+        wd = private_workdir("antigravity_usage_")
+        try:
+            code, out, _err = run_process([path, "usage"], timeout=15, cwd=wd, env=self._env(wd))
+        except AgentError:
+            return None
+        finally:
+            from .. import fsio
+            fsio.remove_tree(wd)
+        if code != 0 or not out:
+            return None
+        rows = parse_usage_output(out)
+        return rows or None
+
     # ------------------------------------------------------------ output
     def parse(self, line: str, state: dict) -> str:
         ev = json_line(line)
@@ -474,6 +494,11 @@ class AntigravityBackend(CliBackend):
                 return ""
             return str(st.get("text_delta") or "") if step == "agent_response" else ""
         if kind == "result":
+            try:
+                from .. import planlimits
+                planlimits.observe(ev, self.id)
+            except Exception:
+                pass
             res = ev.get("result") if isinstance(ev.get("result"), dict) else {}
             if res.get("status") not in (None, "SUCCESS"):
                 state["error"] = str(res.get("error") or res.get("status") or "the run failed")
@@ -500,6 +525,84 @@ class AntigravityBackend(CliBackend):
                               f"{msg.strip()[:200]}). Check the internet connection and try again; if it keeps "
                               "happening, run `agy models` in {TERM} to see what it says.")
         return super().error(msg)
+
+
+_ANSI_RE = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
+_USAGE_LINE_RE = re.compile(
+    r"^(?P<group>.+?)(?:\t+|\s{2,})(?P<win>Five Hour|Weekly|Daily|Monthly)\s+Limit\s+"
+    r"(?P<dir>Remaining|Used)(?:\t+|\s+)(?P<pct>\d+(?:\.\d+)?)%"
+    r"(?:(?:\t+|\s+)(?P<reset>\d{4}-\d{2}-\d{2}(?:T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:?\d{2})?|\s+\d{2}:\d{2}(?:\s+[A-Z]{2,5})?)))?\s*$",
+    re.IGNORECASE,
+)
+_TZ_OFFSETS = {
+    "UTC": 0, "GMT": 0, "EST": -5, "EDT": -4, "CST": -6, "CDT": -5,
+    "MST": -7, "MDT": -6, "PST": -8, "PDT": -7, "AKST": -9, "AKDT": -8,
+    "HST": -10, "CET": 1, "CEST": 2, "BST": 1, "IST": 5.5, "JST": 9,
+    "KST": 9, "AEST": 10, "AEDT": 11,
+}
+_GROUP_SLUGS = {
+    "gemini models": "gemini",
+    "claude and gpt models": "claude_gpt",
+}
+_WIN_SLUGS = {
+    "five hour": "five_hour",
+    "weekly": "seven_day",
+    "daily": "day",
+    "monthly": "month",
+}
+
+
+def _parse_reset_ts(raw: str | None) -> float | None:
+    if not raw or not raw.strip():
+        return None
+    s = raw.strip()
+    if "T" in s.split()[0]:  # non-TTY TSV emits ISO-8601 UTC (e.g. 2026-12-17T17:30:05Z)
+        try:
+            d = _dt.datetime.fromisoformat(s.replace("Z", "+00:00"))
+            return (d if d.tzinfo else d.astimezone()).timestamp()
+        except ValueError:
+            return None
+    parts = s.split()
+    if len(parts) < 2:
+        return None
+    try:
+        dt = _dt.datetime.strptime(f"{parts[0]} {parts[1]}", "%Y-%m-%d %H:%M")
+    except ValueError:
+        return None
+    tz_abbr = parts[2].upper() if len(parts) >= 3 else ""
+    if tz_abbr in _TZ_OFFSETS:
+        tz = _dt.timezone(_dt.timedelta(hours=_TZ_OFFSETS[tz_abbr]))
+        return dt.replace(tzinfo=tz).timestamp()
+    return dt.astimezone().timestamp()
+
+
+def parse_usage_output(text: str) -> list[dict]:
+    """Parse `agy usage` table lines into planlimits window dicts:
+    [{window, used, resets_at, status, source}]."""
+    out: list[dict] = []
+    for raw_line in (text or "").splitlines():
+        # Strip spinner carriage-return updates and ANSI codes
+        line = _ANSI_RE.sub("", raw_line.split("\r")[-1]).strip()
+        if not line:
+            continue
+        m = _USAGE_LINE_RE.match(line)
+        if not m:
+            continue
+        group_raw = m.group("group").strip()
+        gslug = _GROUP_SLUGS.get(group_raw.lower()) or re.sub(r"[^a-z0-9]+", "_", group_raw.lower()).strip("_")
+        wslug = _WIN_SLUGS.get(m.group("win").lower(), "seven_day")
+        pct = float(m.group("pct"))
+        used = (100.0 - pct) / 100.0 if m.group("dir").lower() == "remaining" else pct / 100.0
+        used = round(max(0.0, min(1.0, used)), 4)
+        resets_at = _parse_reset_ts(m.group("reset"))
+        out.append({
+            "window": f"{gslug}_{wslug}",
+            "used": used,
+            "resets_at": resets_at,
+            "status": "rejected" if used >= 1.0 else "allowed",
+            "source": "reported by Antigravity CLI",
+        })
+    return out
 
 
 register(AntigravityBackend())
