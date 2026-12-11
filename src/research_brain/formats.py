@@ -595,10 +595,10 @@ register(
 )
 
 # --- runnable code (static/runcode.js) ---
-register("python", "Runnable browser Python (Pyodide: numpy, pandas, scipy, matplotlib; offline).",
+register("python", "Runnable browser Python (Pyodide: numpy, pandas, scipy, matplotlib; No network).",
          "plt.show() plots, trailing DataFrame renders, print() shows.")
 
 # --- interactive physics/math slider explorer (static/explore.js) ---
-register("explore", "Compact JSON slider+curve widget (cheaper than ```page).",
+register("explore", "Compact JSON slider+curve widget.",
          '{"title","equation","params":[{id,label,min,max,step,value,unit}],"x":{id,label,min,max},'
          '"curves":[{label,expr,fill}],"readout":[{label,expr|integral,unit}]}', "")

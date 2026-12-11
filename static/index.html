@@ -100,7 +100,6 @@
 
       <button id="btn-review" class="btn" title="Recall your own summaries and fragment notes from memory" hidden>Review <span class="review-n tnum"></span></button>
       <button id="btn-chat" class="btn btn-primary needs-claude" title="Ask a question across all your papers and notes">Ask your library</button>
-      <button id="btn-reading-focus" class="btn btn-icon tb-focus" type="button" aria-pressed="false" aria-label="Reading focus mode" title="Focus mode: dim the map and center chat &amp; notes (⌘.)"><svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 5.5V3.5a1 1 0 0 1 1-1h2M10.5 2.5h2a1 1 0 0 1 1 1v2M13.5 10.5v2a1 1 0 0 1-1 1h-2M5.5 13.5h-2a1 1 0 0 1-1-1v-2"/></svg></button>
       <span class="tb-sep" aria-hidden="true"></span>
       <div id="status" class="status" tabindex="0"><span class="dot"></span><span class="status-text">Checking</span></div>
       <div class="menu-wrap">
@@ -109,6 +108,7 @@
           <div id="settings-slot"></div>
           <div class="menu-sep"></div>
           <span class="menu-label">View</span>
+          <button id="btn-reading-focus" class="menu-item" type="button" aria-pressed="false">Reading focus mode<span class="menu-hint">dim the map and center chat &amp; notes (⌘.)</span></button>
           <label class="menu-check" title="Show links that were found by text similarity"><input id="sim-toggle" type="checkbox" checked> Show similarity links</label>
           <label class="menu-check" title="Show which papers cite which (from Semantic Scholar references)"><input id="cites-toggle" type="checkbox" checked> Show citation links</label>
           <label class="menu-check" title="Quiet signals travel along random connections"><input id="ambient-toggle" type="checkbox" checked> Ambient activity</label>
