@@ -378,7 +378,6 @@
       { id: 'ai', name: 'AI and privacy', secs: [agentSec, privSec, offSec, qSec] },
       { id: 'citations', name: 'Citations', secs: [citeSec] },
       { id: 'creations', name: 'Creations', secs: [crSec, tplSec, cpSec] },
-      { id: 'devices', name: 'Devices', secs: [pairSec] },
       { id: 'help', name: 'Tutorials', secs: [tutSec] },
       { id: 'about', name: 'About', secs: [aboutSec] },
     ].map((t) => ({ ...t, secs: t.secs.filter(Boolean) })).filter((t) => t.secs.length);
