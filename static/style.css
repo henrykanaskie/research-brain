@@ -492,8 +492,8 @@ a.cite { text-decoration: none; }
 .chat .msg-body .cite:has(.cite-page) .cite-t { display: none; }
 #chat-log .msg.assistant .msg-body .cite[data-fn] {
   display: inline-block; font: 600 9.5px/1 var(--sans); font-variant-numeric: tabular-nums;
-  padding: 0 1.5px; margin: 0 0 0 1px; min-width: 0;
-  background: none; border: none; border-radius: 0; vertical-align: super; top: -0.15em;
+  padding: 0; margin: 0 1px 0 -3px; min-width: 0;
+  background: none; border: none; border-radius: 0; vertical-align: super; top: -0.18em;
   color: var(--ink-2); text-decoration: none;
 }
 #chat-log .msg.assistant .msg-body .cite[data-fn]:hover {
@@ -1256,7 +1256,12 @@ body.chat-scoped .rs-mode, body.chat-scoped .cmp-mode-note { display: none; }
    is drawn from data-flag, so it is never part of the answer's text */
 .cite-flag::before { content: attr(data-flag); }
 .cite-flag, .nv-flag { display: inline-block; line-height: 1.35; text-decoration: none; }
-.cite-flag { margin-left: 5px; padding: 0 5px; border: 1px solid currentColor; border-radius: 8px; font: 500 10.5px var(--sans); color: var(--warn, #a9590c); white-space: nowrap; cursor: help; vertical-align: 1px; }
+.cite-flag {
+  display: inline-block; width: 4.5px; height: 4.5px; overflow: hidden; margin-left: 1.5px; padding: 0;
+  border: none; border-radius: 50%; background: var(--ochre, #A9761F); color: transparent;
+  vertical-align: super; position: relative; top: -0.32em; opacity: .72; cursor: help;
+}
+.cite-flag:hover { opacity: 1; }
 .nv-flag::before { content: attr(data-flag); }
 .nv-flag { margin: 0 2px 0 3px; padding: 0 5px; border: 1px solid currentColor; border-radius: 8px; font: 500 10.5px var(--sans); color: var(--warn, #a9590c); white-space: nowrap; cursor: help; vertical-align: 1px; }
 .nv-cite-unknown { color: var(--warn, #a9590c); text-decoration: underline wavy; text-decoration-thickness: 1px; text-underline-offset: 3px; }
