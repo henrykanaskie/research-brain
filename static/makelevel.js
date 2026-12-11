@@ -49,7 +49,8 @@
     const R = window.__rbResearch;
     if (!steps.length || !R || !R.trail) return line;
     const gathering = !!m.pending && !m.live;
-    const t = R.trail({ steps, pending: gathering, start: m.start, trailOpen: gathering, elapsed: m.makeGathered || 0 });
+    const t = R.trail({ steps, pending: gathering, start: m.start, trailOpen: !!m.trailOpen, elapsed: m.makeGathered || 0 });
+    t.addEventListener('toggle', () => { m.trailOpen = t.open; });
     return h('div', { class: 'msg-level-wrap' }, line, t);
   }
   window.__rbMakeLevel = { head };

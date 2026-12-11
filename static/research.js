@@ -237,8 +237,8 @@
   }
   function trail(m) {
     const d = h('details', { class: 'rs-trail' });
-    d.open = !!m.pending || !!m.trailOpen;
-    d.addEventListener('toggle', () => { if (!m.pending) m.trailOpen = d.open; });
+    d.open = !!m.trailOpen;
+    d.addEventListener('toggle', () => { m.trailOpen = d.open; });
     const sum = h('summary', {}, m.pending ? h('span', {}, 'Researching ', h('span', { class: 'rs-time', 'data-start': m.start, text: '0 s' })) : h('span', { text: summaryText(m) }));
     d.append(sum, h('ol', { class: 'rs-steps' }, (m.steps || []).map(stepRow)));
     return d;
