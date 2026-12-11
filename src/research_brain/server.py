@@ -1422,8 +1422,17 @@ async def _touch(request, call_next):
     return await call_next(request)
 
 
+_desktop_seen = [0.0]
+
+
+def desktop_active() -> bool:
+    return _desktop_seen[0] > 0 and (time.monotonic() - _desktop_seen[0]) < 95.0
+
+
 @app.get("/api/heartbeat")
-def api_heartbeat():
+def api_heartbeat(desktop: int = 0):
+    if desktop:
+        _desktop_seen[0] = time.monotonic()
     return {"ok": True, "idle_exit": IDLE_EXIT}
 
 
@@ -2547,6 +2556,8 @@ def api_import_bookmark(body: BookmarkIn):
             prefix, _, rest = doi.partition("/")
             doi = f"{prefix}/{rest.split('/')[0]}"
     dup = store.find_duplicate(doi, arxiv, "") if (doi or arxiv) else _match_url(url)
+    if not dup and title:
+        dup = duplicates.match(store, {"title": title, "doi": doi, "arxiv": arxiv})
     if dup:
         n = store.get(dup["id"])
         out = {"id": n["id"], "title": n["title"], "duplicate": True}
@@ -3130,6 +3141,7 @@ def api_clip(body: ClipIn):
                 meta = None
             if meta:
                 dup = store.find_duplicate(meta.get("doi", ""), meta.get("arxiv", ""), meta.get("s2_id", ""))
+                dup = dup or duplicates.match(store, meta)
                 parent = dup or _create_paper(meta)
                 created_parent = not dup
     if not parent:

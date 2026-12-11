@@ -58,6 +58,25 @@
     const on = shared ? shared.on : (type, fn) => es.addEventListener(type, fn);
     on('hello', () => { retryMs = 2000; });
     on('server-stopped', () => stopped());
+    const _macBridge = () => window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.rb;
+    const _isDesktop = () => !!(_macBridge() || (window.chrome && window.chrome.webview));
+    if (_isDesktop()) {
+      const pingDesktop = () => fetch('/api/heartbeat?desktop=1', { cache: 'no-store' }).catch(() => {});
+      pingDesktop();
+      setInterval(pingDesktop, 45000);
+    }
+    on('desktop-open', (e) => {
+      if (!_isDesktop()) return;
+      let data = null;
+      try { data = JSON.parse(e.data); } catch { return; }
+      const nxt = String((data && data.next) || '/');
+      const m = /#note=([^&]+)/.exec(nxt);
+      if (m && window.__rb && window.__rb.openNote) {
+        window.__rb.openNote(decodeURIComponent(m[1]), { center: true });
+      }
+      const mb = _macBridge();
+      if (mb) try { mb.postMessage(JSON.stringify({ focus: true })); } catch {}
+    });
     // a Find papers search finished (app/finder_api.py): static/finder.js tells you to come back
     on('finder-done', (e) => {
       let data = null;

@@ -121,5 +121,14 @@ def extension_open(body: OpenIn, request: Request):
     nxt = localauth.safe_next(body.next)
     if nxt.startswith(("/api/", "/pdf/", "/attachments/", "/enter", "/static/")):
         nxt = "/"
-    return JSONResponse({"url": localauth.entry_url(_own_base(request), nxt)},
+    opened_in_app = False
+    if not nxt.startswith("/viewer/"):
+        try:
+            from . import server as _srv
+            if _srv.desktop_active():
+                _srv.event_bus.publish({"type": "desktop-open", "next": nxt})
+                opened_in_app = True
+        except Exception:
+            pass
+    return JSONResponse({"url": localauth.entry_url(_own_base(request), nxt), "opened_in_app": opened_in_app},
                         headers={"Cache-Control": "no-store"})

@@ -672,7 +672,14 @@ function hideErr() { $("#err").hidden = true; }
 
 const signed = (url) => (url.startsWith(st.server + "/") ? appUrl(url.slice(st.server.length)) : url);  // a new tab is signed in on the way
 async function openUrl(url) {
-  // Reuse an existing research_brain tab if there is one.
+  // If the native desktop app is open (and this isn't a PDF viewer tab), focus it directly instead of opening Chrome.
+  if (url.startsWith(st.server + "/") && !/\/viewer\//.test(url)) {
+    try {
+      const d = await api("/api/extension/open", { method: "POST", body: JSON.stringify({ next: url.slice(st.server.length) }) }, 4000);
+      if (d && d.opened_in_app) { window.close(); return; }
+    } catch { }
+  }
+  // Otherwise reuse an existing research_brain tab if there is one, or open a signed-in tab.
   try {
     const tabs = await chrome.tabs.query({ url: [`${st.server}/*`] });
     const t = tabs.find((x) => !/\/viewer\//.test(x.url || ""));

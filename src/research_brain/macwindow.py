@@ -246,6 +246,11 @@ def _on_message(header: _Header, body: str) -> None:
         _dictate(bool(msg["dictate"]))
     if "unsaved" in msg:
         header.unsaved = bool(msg["unsaved"])
+    if msg.get("focus"):  # extension "Open in research brain": bring the native app window to front
+        import AppKit
+        AppKit.NSApplication.sharedApplication().activateIgnoringOtherApps_(True)
+        for w in AppKit.NSApplication.sharedApplication().windows() or []:
+            w.makeKeyAndOrderFront_(None)
     if msg.get("close") and header.win is not None:  # the page's dialog said close: now it may
         header.may_close = True
         win = header.win
