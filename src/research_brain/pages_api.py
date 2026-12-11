@@ -40,7 +40,8 @@ REPORTER = r"""<script>(function () {
   var T = %TOKEN%, P = window.parent, last = 0;
   function post(m) { try { m.token = T; P.postMessage(m, '*'); } catch (e) {} }
   window.addEventListener('error', function (e) {
-    post({ type: 'rb-page-error', message: String((e && e.message) || 'error') + (e && e.lineno ? ' (line ' + e.lineno + ')' : '') });
+    var st = e && e.error && e.error.stack ? ' — ' + String(e.error.stack).split('\n')[0].slice(0, 140) : '';
+    post({ type: 'rb-page-error', message: String((e && e.message) || 'error') + (e && e.lineno ? ' (line ' + e.lineno + ')' : '') + st });
   });
   // Esc inside the page (focus is in the frame after a click) still closes the app's big view of it
   window.addEventListener('keydown', function (e) { if (e.key === 'Escape') post({ type: 'rb-page-escape' }); });

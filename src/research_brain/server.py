@@ -5078,8 +5078,11 @@ def _claude_sse(instruction: str, context: str, finish, purpose: str = "ask", so
     client disconnects, the generator is closed and the agent's process is killed."""
     parts: list[str] = []
     try:
-        local = getattr(_ai_agent(), "kind", "") == "local-server"  # says what it is waiting for (_waiting_status)
+        agent = _ai_agent()
+        local = getattr(agent, "kind", "") == "local-server"  # says what it is waiting for (_waiting_status)
+        non_claude_cli = not local and getattr(agent, "id", "") not in ("", "claude")
         said = ""
+        sent_thinking = False
         if status:  # what it is doing before the first word (a page: "planning the page")
             yield live.sse("status", {"text": status})
         for piece in agents.stream_parts(instruction, context, SYSTEM, heartbeat=2.0 if local else STREAM_HEARTBEAT,
@@ -5088,12 +5091,16 @@ def _claude_sse(instruction: str, context: str, finish, purpose: str = "ask", so
                 parts.append(piece)
                 yield live.sse("delta", {"text": piece})
             elif getattr(piece, "phase", "") == "thinking" and not parts:
+                sent_thinking = True
                 yield live.sse("status", {"phase": "thinking"})  # the model has the question and thinks
             else:
                 text = _waiting_status() if local and not parts else ""
                 if text and text != said:
                     said = text
                     yield live.sse("status", {"text": text})
+                elif non_claude_cli and not parts and not status and not sent_thinking:
+                    sent_thinking = True
+                    yield live.sse("status", {"phase": "thinking"})
                 else:
                     yield ": keep-alive\n\n"
         if cancel_mod.cancelled():  # stopped (app/cancel.py): no `done`, nothing saved from a part of an answer

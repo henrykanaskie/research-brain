@@ -244,7 +244,9 @@ class OllamaBackend(Backend):
                 self._wait = {}
 
     def _read(self, body: dict, timeout: float, num_ctx: int, msgs: list[dict]) -> Iterator[str]:
+        from ..claude_cli import Phase
         got = False
+        thought = False
         for line in post_lines(self.base_url() + "/api/chat", body, timeout, first_wait=FIRST_WAIT):
             self._wait = {}  # the first piece is here
             try:
@@ -258,6 +260,9 @@ class OllamaBackend(Backend):
             msg = ev.get("message") or {}
             if msg.get("tool_calls"):
                 raise ToolGuardError("Stopped the local model: it tried to call a tool, which research_brain doesn't allow.")
+            if not got and not thought and msg.get("thinking"):
+                thought = True
+                yield Phase("thinking")
             text = msg.get("content") or ""
             if text:
                 got = True
