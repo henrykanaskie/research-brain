@@ -1,6 +1,6 @@
 """research_brain: a local knowledge graph for papers and notes."""
 
-__version__ = "2.9.2"
+__version__ = "2.9.3"
 
 
 def _safe_output() -> None:
