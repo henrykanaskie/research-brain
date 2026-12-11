@@ -660,20 +660,83 @@
     const now = Date.now();
     for (const el of $$('.elapsed[data-start]')) el.textContent = Math.floor((now - Number(el.dataset.start)) / 1000) + 's';
   }, 500);
-  /** The chat's mark while the AI reads, thinks or writes: three small drawings that turn into one another (a burst,
-   *  three points in orbit, three joined points like the map). Its place in the cycle comes from the clock, so a
-   *  chat that is drawn again mid-answer does not start it over. Still, with reduced motion. */
+  /** The chat's morphing mark while any AI reads, thinks or writes: three shapes that turn smoothly into one another,
+   *  with a distinct set per AI agent (Claude, Codex, Gemini, Antigravity, local/other) and per mode (research,
+   *  novelty, deep, make). Its place in the cycle comes from the clock, so a redraw never resets it. */
   const THINK_MS = 7500;
-  function thinkMark() {
-    const el = h('span', { class: 'think', 'aria-hidden': 'true', html: '<svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round">'
-      + '<g class="t1"><path d="M10 2.5v3"/><path d="M15.3 4.7l-2.1 2.1"/><path d="M17.5 10h-3"/><path d="M15.3 15.3l-2.1-2.1"/><path d="M10 17.5v-3"/><path d="M4.7 15.3l2.1-2.1"/><path d="M2.5 10h3"/><path d="M4.7 4.7l2.1 2.1"/></g>'
-      + '<g class="t2"><circle cx="10" cy="10" r="6.2" stroke-width="1" opacity=".35"/><circle cx="10" cy="3.8" r="1.7" fill="currentColor" stroke="none"/><circle cx="15.4" cy="13.1" r="1.3" fill="currentColor" stroke="none"/><circle cx="4.6" cy="13.1" r="1" fill="currentColor" stroke="none"/></g>'
-      + '<g class="t3"><path d="M5 14.5 10 4.5l5.5 8.5z" stroke-width="1.1" stroke-linejoin="round"/><circle cx="5" cy="14.5" r="1.8" fill="currentColor" stroke="none"/><circle cx="10" cy="4.5" r="1.8" fill="currentColor" stroke="none"/><circle cx="15.5" cy="13" r="1.8" fill="currentColor" stroke="none"/></g></svg>' });
+  const THINK_SHAPES = {
+    // per-agent morphing sets
+    claude: [
+      '<path d="M10 2.5v3.2M15.3 4.7l-2.2 2.2M17.5 10h-3.2M15.3 15.3l-2.2-2.2M10 17.5v-3.2M4.7 15.3l2.2-2.2M2.5 10h3.2M4.7 4.7l2.2 2.2"/>',
+      '<path d="M10 3C11.6 6.2 13.8 8.4 17 10c-3.2 1.6-5.4 3.8-7 7-1.6-3.2-3.8-5.4-7-7 3.2-1.6 5.4-3.8 7-7z" stroke-width="1.4" stroke-linejoin="round"/>',
+      '<circle cx="10" cy="10" r="2.2" fill="currentColor" stroke="none"/><circle cx="10" cy="10" r="6.4" stroke-width="1.2" stroke-dasharray="3 3"/>',
+    ],
+    codex: [
+      '<polygon points="10,2.8 16.2,6.4 16.2,13.6 10,17.2 3.8,13.6 3.8,6.4" stroke-width="1.4" stroke-linejoin="round"/>',
+      '<circle cx="8" cy="10" r="4.5" stroke-width="1.3"/><circle cx="12" cy="10" r="4.5" stroke-width="1.3"/>',
+      '<path d="M10 3v14M3 10h14" stroke-width="1.2" opacity=".55"/><rect x="6.5" y="6.5" width="7" height="7" rx="1.4" transform="rotate(45 10 10)" stroke-width="1.4"/>',
+    ],
+    gemini: [
+      '<path d="M10 2.4Q10.8 9.2 17.6 10Q10.8 10.8 10 17.6Q9.2 10.8 2.4 10Q9.2 9.2 10 2.4Z" stroke-width="1.4" stroke-linejoin="round"/>',
+      '<path d="M7.5 3.5Q8 7.5 12 8Q8 8.5 7.5 12.5Q7 8.5 3 8Q7 7.5 7.5 3.5Z" stroke-width="1.3"/><path d="M14.2 10.5Q14.6 13.4 17.5 13.8Q14.6 14.2 14.2 17.1Q13.8 14.2 10.9 13.8Q13.8 13.4 14.2 10.5Z" stroke-width="1.2"/>',
+      '<polygon points="10,3 16.5,10 10,17 3.5,10" stroke-width="1.4" stroke-linejoin="round"/><circle cx="10" cy="10" r="1.8" fill="currentColor" stroke="none"/>',
+    ],
+    antigravity: [
+      '<ellipse cx="10" cy="10" rx="7.2" ry="3.2" transform="rotate(-24 10 10)" stroke-width="1.3"/><circle cx="10" cy="10" r="2.2" fill="currentColor" stroke="none"/>',
+      '<path d="M4.5 13.8 10 4.5l5.5 9.3M6.8 11.5h6.4" stroke-width="1.5" stroke-linejoin="round"/>',
+      '<circle cx="10" cy="10" r="6.8" stroke-width="1.1" opacity=".45"/><circle cx="10" cy="10" r="4" stroke-width="1.3"/><circle cx="10" cy="3.2" r="1.5" fill="currentColor" stroke="none"/>',
+    ],
+    code: [
+      '<path d="M7.5 6 3.5 10l4 4M12.5 6l4 4-4 4" stroke-width="1.5" stroke-linejoin="round"/>',
+      '<path d="M6 5v10M6 10h6M12 10l3-3.5M12 10l3 3.5" stroke-width="1.4"/><circle cx="15.5" cy="6.2" r="1.4" fill="currentColor" stroke="none"/><circle cx="15.5" cy="13.8" r="1.4" fill="currentColor" stroke="none"/>',
+      '<rect x="5" y="5" width="10" height="10" rx="2.2" stroke-width="1.4"/><circle cx="10" cy="10" r="1.7" fill="currentColor" stroke="none"/>',
+    ],
+    default: [
+      '<circle cx="10" cy="10" r="6.2" stroke-width="1.1" opacity=".4"/><circle cx="10" cy="3.8" r="1.7" fill="currentColor" stroke="none"/><circle cx="15.4" cy="13.1" r="1.4" fill="currentColor" stroke="none"/><circle cx="4.6" cy="13.1" r="1.2" fill="currentColor" stroke="none"/>',
+      '<path d="M3 10c1.8-4.5 3.6-4.5 5.4 0s3.6 4.5 5.4 0 2.4-2.2 3.2 0" stroke-width="1.5"/>',
+      '<path d="M5 14.5 10 4.5l5.5 8.5z" stroke-width="1.2" stroke-linejoin="round"/><circle cx="5" cy="14.5" r="1.7" fill="currentColor" stroke="none"/><circle cx="10" cy="4.5" r="1.7" fill="currentColor" stroke="none"/><circle cx="15.5" cy="13" r="1.7" fill="currentColor" stroke="none"/>',
+    ],
+    // per-mode morphing sets
+    research: [
+      '<circle cx="10" cy="10" r="6.6" stroke-width="1.2" opacity=".45"/><path d="M10 10 14.8 5.2" stroke-width="1.6"/><circle cx="10" cy="10" r="1.7" fill="currentColor" stroke="none"/>',
+      '<circle cx="9" cy="9" r="4.8" stroke-width="1.4"/><path d="M12.6 12.6 16.8 16.8" stroke-width="1.6"/>',
+      '<path d="M5 6.5 14.5 5.5 15 14.5 5.5 14Z" stroke-width="1.1" opacity=".6"/><circle cx="5" cy="6.5" r="1.6" fill="currentColor" stroke="none"/><circle cx="14.5" cy="5.5" r="1.6" fill="currentColor" stroke="none"/><circle cx="15" cy="14.5" r="1.6" fill="currentColor" stroke="none"/><circle cx="5.5" cy="14" r="1.6" fill="currentColor" stroke="none"/>',
+    ],
+    novelty: [
+      '<polygon points="10,3 17,15.5 3,15.5" stroke-width="1.4" stroke-linejoin="round"/><path d="M10 8.5v3.2" stroke-width="1.4"/>',
+      '<path d="M10 2.5 11.7 8.3 17.5 10 11.7 11.7 10 17.5 8.3 11.7 2.5 10 8.3 8.3Z" stroke-width="1.3" stroke-linejoin="round"/>',
+      '<circle cx="10" cy="10" r="5.5" stroke-width="1.2" stroke-dasharray="2.5 2.5"/><circle cx="10" cy="10" r="2" fill="currentColor" stroke="none"/>',
+    ],
+    deep: [
+      '<circle cx="10" cy="10" r="7" stroke-width="1.1" opacity=".35"/><circle cx="10" cy="10" r="4.4" stroke-width="1.3" opacity=".7"/><circle cx="10" cy="10" r="1.8" fill="currentColor" stroke="none"/>',
+      '<path d="M3.5 10c2.2-4.2 4.3-4.2 6.5 0s4.3 4.2 6.5 0M3.5 10c2.2 4.2 4.3 4.2 6.5 0s4.3-4.2 6.5 0" stroke-width="1.3"/>',
+      '<path d="M4 13 8.5 6 13 13.5 16.5 7" stroke-width="1.2"/><circle cx="4" cy="13" r="1.5" fill="currentColor" stroke="none"/><circle cx="8.5" cy="6" r="1.5" fill="currentColor" stroke="none"/><circle cx="13" cy="13.5" r="1.5" fill="currentColor" stroke="none"/><circle cx="16.5" cy="7" r="1.5" fill="currentColor" stroke="none"/>',
+    ],
+    make: [
+      '<path d="M10 3 16.5 6.8v6.4L10 17 3.5 13.2V6.8Z" stroke-width="1.3" stroke-linejoin="round"/><path d="M10 10 16.5 6.8M10 10 3.5 6.8M10 10v7" stroke-width="1.1" opacity=".65"/>',
+      '<path d="M4 15.5 10 4l6 11.5M6.5 12.2a5.5 5.5 0 0 0 7 0" stroke-width="1.4" stroke-linejoin="round"/>',
+      '<rect x="4" y="4" width="5" height="5" rx="1" stroke-width="1.3"/><rect x="11" y="4" width="5" height="5" rx="1" stroke-width="1.3"/><rect x="4" y="11" width="5" height="5" rx="1" stroke-width="1.3"/><circle cx="13.5" cy="13.5" r="2.5" stroke-width="1.3"/>',
+    ],
+  };
+  function thinkVariant(opts = {}) {
+    const mode = String(opts.mode || '').toLowerCase();
+    if (mode && THINK_SHAPES[mode]) return mode;
+    const aid = String(opts.agent || S.agentId || '').toLowerCase();
+    if (THINK_SHAPES[aid]) return aid;
+    if (/^(copilot|opencode|cursor|qwen)$/.test(aid)) return 'code';
+    return 'default';
+  }
+  function thinkMark(opts = {}) {
+    const v = thinkVariant(opts);
+    const s = THINK_SHAPES[v] || THINK_SHAPES.default;
+    const el = h('span', { class: `think think-${v}`, 'data-think': v, 'aria-hidden': 'true',
+      html: '<svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round">'
+        + `<g class="t1">${s[0]}</g><g class="t2">${s[1]}</g><g class="t3">${s[2]}</g></svg>` });
     el.style.setProperty('--think-at', `-${Date.now() % THINK_MS}ms`);
     return el;
   }
   function working(label, start = Date.now(), opts = {}) {
-    return h('div', { class: 'working' + (opts.think ? ' thinking' : '') }, opts.think ? thinkMark() : h('span', { class: 'spin' }), h('span', { class: opts.think ? 'think-lbl' : null, text: label }),
+    return h('div', { class: 'working' + (opts.think ? ' thinking' : '') }, opts.think ? thinkMark(opts) : h('span', { class: 'spin' }), h('span', { class: opts.think ? 'think-lbl' : null, text: label }),
       h('span', { class: 'elapsed', dataset: { start: String(start) }, text: Math.floor((Date.now() - start) / 1000) + 's' }));
   }
 
@@ -834,6 +897,7 @@
       const noAI = !st.agent || !!st.agent.none;  // nothing chosen and nothing installed: don't name an AI they don't have
       const agentName = noAI ? 'No AI set up' : (st.agent.name || 'No AI set up');
       S.agentName = agentName;
+      S.agentId = noAI ? '' : (st.agent.id || '');
       const SHORT = { claude: 'Claude', codex: 'Codex', antigravity: 'Antigravity', gemini: 'Gemini', copilot: 'Copilot', opencode: 'OpenCode', cursor: 'Cursor', qwen: 'Qwen', ollama: 'Your local model', 'openai-local': 'Your local model' };
       window.RB_AI = noAI ? 'your AI' : (SHORT[st.agent.id] || st.agent.name || 'your AI');
       const rn = document.querySelector('.rs-notice');
@@ -6183,7 +6247,7 @@
         h('div', { class: 'machine-head' }, h('span', { text: `${AI()}'s summary, writing…` })),
         h('div', { class: 'md ai-sum-live', html: partialMD(op.live) })));
     } else if (op) {
-      kids.push(h('div', { class: 'machine' }, working(`${AI()} is reading the paper`, op.start)));
+      kids.push(h('div', { class: 'machine' }, working(`${AI()} is reading the paper`, op.start, { think: true })));
     } else if (rec && rec.text) {
       const note = rec.source === 'abstract' ? 'from the abstract only' : rec.source === 'digest' ? 'from the main parts of a long paper' : '';
       // readable text (math as Unicode; static/copytext.js), or Markdown when Settings › Creations › Copying says LaTeX
@@ -6260,7 +6324,7 @@
       kids.push(h('div', { class: 'machine streaming', 'aria-live': 'polite' },
         h('div', { class: 'machine-head' }, h('span', { text: `${AI()}'s critique, writing…` })),
         h('div', { class: 'md crit-live', html: partialMD(op.live) })));
-    } else if (op) kids.push(h('div', { class: 'machine' }, working(`${AI()} is reading your summary`, op.start)));
+    } else if (op) kids.push(h('div', { class: 'machine' }, working(`${AI()} is reading your summary`, op.start, { think: true })));
     const c = op && op.live ? null : n.critique;
     if (c && c.text) {
       const stale = (liveSummary ?? n.summary ?? '') !== (c.summary_snapshot ?? '');
@@ -7265,10 +7329,10 @@
       applyClaude(box); return;
     }
     const opKey = 'explain:' + key;
-    if (S.ops.has(opKey)) { body.replaceChildren(h('div', { class: 'machine' }, working(`${AI()} is comparing the two`, S.ops.get(opKey).start))); return; }
+    if (S.ops.has(opKey)) { body.replaceChildren(h('div', { class: 'machine' }, working(`${AI()} is comparing the two`, S.ops.get(opKey).start, { think: true }))); return; }
     const start = Date.now();
     S.ops.set(opKey, { start });
-    body.replaceChildren(h('div', { class: 'machine' }, working(`${AI()} is comparing the two`, start)));
+    body.replaceChildren(h('div', { class: 'machine' }, working(`${AI()} is comparing the two`, start, { think: true })));
     const rb = $('#btn-explain-refresh'); rb.classList.add('busy'); applyClaude(box);
     try {
       const r = await api('POST', '/api/explain', { a, b, refresh: !!refresh });
@@ -8242,8 +8306,9 @@
           h('div', { class: 'msg-body md', html: renderMD(m.content) }),
           m.make && window.__rbMake ? h('div', { class: 'msg-make', text: `asked for ${window.__rbMake.article(m.make)}` }) : null));
       } else if (m.pending && m.live) { // streaming: the answer so far (re-rendered by sendChat)
+        const mkMode = m.make ? 'make' : (m.mode || '');
         kids.push(h('div', { class: 'msg assistant' }, h('div', { class: 'machine streaming', 'aria-live': 'polite' },
-          h('div', { class: 'machine-head' }, h('span', { class: 'think-lbl', text: `${AI()}, writing…` }), thinkMark()),
+          h('div', { class: 'machine-head' }, h('span', { class: 'think-lbl', text: `${AI()}, writing…` }), thinkMark({ mode: mkMode })),
           askNotes(m),
           h('div', { class: 'msg-body md chat-live', html: partialMD(noRegionBlock(noMemoryTag(noAskMarkers(m.live)))) }))));
       } else if (m.pending) {
@@ -8251,7 +8316,8 @@
         const reading = (m.notes || []).length ? m.notes[m.notes.length - 1].replace(/^Read /, 'reading ').replace(/^Looked at /, 'looking at ')
           .replace(/^Searched your library for /, 'searching your library for ').replace(/^Looked up published papers on /, 'looking up published papers on ')
           .replace(/^Searched the web for /, 'searching the web for ') : '';
-        kids.push(h('div', { class: 'msg assistant' }, h('div', { class: 'machine' }, window.__rbMakeLevel ? window.__rbMakeLevel.head(m) : null, working(m.waiting ? m.waiting : reading ? `${AI()} is ${reading}` : S.chatGeneral ? (m.web ? `${AI()} is searching the web` : `${AI()} is thinking`) : m.thinking ? `${AI()} is thinking` : (S.chatPaper ? `${AI()} is reading the paper` : S.chatTopics ? `${AI()} is reading the papers in your regions` : `${AI()} is reading your library`) + (m.web ? ' and searching the web' : ''), m.start, { think: true }))));
+        const mkMode = m.make ? 'make' : (m.mode || '');
+        kids.push(h('div', { class: 'msg assistant' }, h('div', { class: 'machine' }, window.__rbMakeLevel ? window.__rbMakeLevel.head(m) : null, working(m.waiting ? m.waiting : reading ? `${AI()} is ${reading}` : S.chatGeneral ? (m.web ? `${AI()} is searching the web` : `${AI()} is thinking`) : m.thinking ? `${AI()} is thinking` : (S.chatPaper ? `${AI()} is reading the paper` : S.chatTopics ? `${AI()} is reading the papers in your regions` : `${AI()} is reading your library`) + (m.web ? ' and searching the web' : ''), m.start, { think: true, mode: mkMode }))));
       } else if (m.error) {
         kids.push(h('div', { class: 'msg error' }, h('div', { class: 'msg-role', text: `${AI()} couldn't answer` }), h('div', { class: 'msg-body', text: m.content }),
           h('div', { class: 'actions' }, h('button', { class: 'btn btn-sm needs-claude', type: 'button', text: 'Retry', onclick: () => retryChat(i) }))));
@@ -9745,7 +9811,7 @@
     chooseSection, intoSection, renderChat, chatFollowing: () => chatFollow, usageHeld, usageNote, paintLive, paintLiveMD, chatKeep, chatSent, partialMD, streamRenderer, chatPassages, apiStream, openChat, sendChat,
     // where you're reading in the chat (static/mobile.js: kept when the window narrows into the phone layout)
     chatPlace: () => (!$('#chat').hidden && !chatFollow ? (chatLastPlace || chatAnchor()) : null),
-    chatDone, chatAboutPaper, chatAboutTopics, chatGeneral, setChatScope, nodeType, working, claudeBlocked, confirmDialog, saveNow, unsaved, askBeforeClose, errText,
+    chatDone, chatAboutPaper, chatAboutTopics, chatGeneral, setChatScope, nodeType, working, thinkMark, claudeBlocked, confirmDialog, saveNow, unsaved, askBeforeClose, errText,
     rerenderCritique() { const s = S.cur && $('#summary-sec', pbody); if (s && s.__refresh) s.__refresh(); },
     // static/topics.js: run fn(note, panelBody) after every panel render; queueSave patches the open note
     onPanelRender(fn) { (S.panelHooks || (S.panelHooks = [])).push(fn); if (S.cur && !panel.hidden) fn(S.cur, pbody); },

@@ -1522,6 +1522,10 @@ html #chat.chat-v2 .cmp-scope-menu .chat-modes button.on .cmp-scope-item-ic { co
 /* While the AI reads, thinks or writes: a red mark that turns from a burst into three points in orbit into three joined
    points and back (static/app.js thinkMark), and a light that passes over the words beside it. */
 .think { display: inline-flex; flex: none; width: 18px; height: 18px; color: var(--red); }
+.think.think-research { color: var(--machine, var(--red)); }
+.think.think-novelty { color: var(--ochre, var(--red)); }
+.think.think-deep { color: var(--violet, var(--red)); }
+.think.think-make { color: var(--moss, var(--red)); }
 .think svg { display: block; overflow: visible; }
 .think g { opacity: 0; transform-box: view-box; transform-origin: 10px 10px; animation: thinkTurn 7.5s cubic-bezier(.5, 0, .3, 1) infinite; animation-delay: var(--think-at, 0ms); }
 .think .t2 { animation-delay: calc(var(--think-at, 0ms) + 2.5s); }

@@ -237,7 +237,7 @@
   function fillCard(card, m) {
     const head = (t) => h('div', { class: 'machine-head' }, h('span', { text: t }));
     const name = isTopic(m) ? 'Deep research' : 'Novelty check';
-    if (m.stage === 'plan') { card.replaceChildren(head(name), rb.working(isTopic(m) ? 'Planning the search: the subject’s aspects and the searches' : 'Splitting your idea into parts', m.start)); return; }
+    if (m.stage === 'plan') { card.replaceChildren(head(name), rb.working(isTopic(m) ? 'Planning the search: the subject’s aspects and the searches' : 'Splitting your idea into parts', m.start, { think: true, mode: isTopic(m) ? 'deep' : 'novelty' })); return; }
     if (m.stage === 'error') { card.replaceChildren(head(name), h('div', { class: 'nv-err', text: m.problem || 'Something went wrong.' })); return; }
     if (m.stage === 'preview' && m.plan) { card.replaceChildren(head(isTopic(m) ? 'Deep research: what will be searched' : 'Novelty check: what will be checked'), ...previewKids(m)); return; }
     const r = m.novelty && RUNS.get(m.novelty);
@@ -310,7 +310,7 @@
     const deep = isDeep(r);
     const st = (deep ? DEEP_STAGE : STAGE)[r.stage] || 'Working';
     const label = r.stage === 'citations' && r.round ? `${st} (round ${r.round})` : st;
-    const kids = [rb.working(deep ? label : `${label}${r.examined ? ` · ${r.examined} papers so far` : ''}`, Date.parse(r.started_at) || Date.now())];
+    const kids = [rb.working(deep ? label : `${label}${r.examined ? ` · ${r.examined} papers so far` : ''}`, Date.parse(r.started_at) || Date.now(), { think: true, mode: isTopic(m) ? 'deep' : 'novelty' })];
     if (deep) {
       const bits = [r.examined ? `${plural(r.examined, 'paper')} found` : '', r.screened ? `${r.screened.toLocaleString()} screened` : '',
         r.relevant ? `${r.relevant.toLocaleString()} relevant` : '', r.read ? `${r.read.toLocaleString()} read in full` : ''].filter(Boolean);
