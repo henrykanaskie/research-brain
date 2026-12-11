@@ -5685,11 +5685,12 @@
 
   async function reloadCur({ keepScroll = true } = {}) {
     if (!S.cur) return;
-    const id = S.cur.id;
+    const id = S.cur.id, seq = openSeq;
     await flushSave();
+    if (seq !== openSeq || !S.cur || S.cur.id !== id) return;
     try {
       const note = await api('GET', `/api/notes/${encodeURIComponent(id)}`);
-      if (!S.cur || S.cur.id !== id) return;
+      if (seq !== openSeq || !S.cur || S.cur.id !== id) return;
       indexNote(note);
       const top = pbody.scrollTop;
       S.cur = note;
