@@ -370,6 +370,35 @@
       wrap.append(csvBtn);
     }
   }
+  /** Assign compact sequential footnote numbers (1, 2, 3...) to inline .cite badges in an assistant message,
+   *  keeping full title + page + quote in the hover tooltip and DOM for accessibility and citecheck. */
+  function numberCitations(root, msg) {
+    if (!root) return;
+    const body = root.querySelector('.msg-body');
+    if (!body) return;
+    const map = new Map();
+    let next = 1;
+    for (const s of (msg && msg.sources) || []) {
+      if (s && s.id && !map.has(s.id)) map.set(s.id, next++);
+    }
+    const idOf = (c) => {
+      if (c.dataset.open) return c.dataset.open;
+      if (c.dataset.cid) return c.dataset.cid;
+      const href = c.getAttribute('href') || '';
+      const m = href.match(/^\/viewer\/([^#?]+)/);
+      if (m) return decodeURIComponent(m[1]);
+      return (c.getAttribute('title') || c.textContent || '').trim();
+    };
+    for (const c of body.querySelectorAll('.cite')) {
+      const k = idOf(c);
+      if (!map.has(k)) map.set(k, next++);
+      c.dataset.fn = String(map.get(k));
+    }
+    for (const b of root.querySelectorAll('.sources .src[data-sid]')) {
+      const n = map.get(b.dataset.sid);
+      if (n && !b.querySelector('.src-num')) b.prepend(h('span', { class: 'src-num', text: String(n) }));
+    }
+  }
   function drawVisuals(root) { if (window.RBVisuals) window.RBVisuals.draw(root, VISUAL_IN); enhanceTables(root); }
   function drawLater(root) { if (window.RBVisuals) window.RBVisuals.pending(root); }
 
@@ -8409,7 +8438,7 @@
         kids.push(h('div', { class: 'msg error' }, h('div', { class: 'msg-role', text: `${AI()} couldn't answer` }), h('div', { class: 'msg-body', text: m.content }),
           h('div', { class: 'actions' }, h('button', { class: 'btn btn-sm needs-claude', type: 'button', text: 'Retry', onclick: () => retryChat(i) }))));
       } else {
-        const srcRow = (s) => h('button', { type: 'button', class: 'src', title: s.score != null ? `${tt(s.title)} (match ${Number(s.score).toFixed(2)})` : tt(s.title), onclick: () => openNote(s.id, { center: true }) },
+        const srcRow = (s) => h('button', { type: 'button', class: 'src', 'data-sid': s.id, title: s.score != null ? `${tt(s.title)} (match ${Number(s.score).toFixed(2)})` : tt(s.title), onclick: () => openNote(s.id, { center: true }) },
           h('span', { class: 'tdot ' + nodeType(s.id) }), h('span', { class: 't', html: th(s.title || s.id) }),
           s.score != null ? h('span', { class: 's', text: Number(s.score).toFixed(2) }) : null);
         let src = null;
@@ -8472,7 +8501,7 @@
     // (the live answer drawn here is rebuilt block by block from its Markdown on the next repaint: paintLiveMD)
     // typeset, diagrams, paper links and fitting: only for what was drawn now (each pass over the whole log cost
     // a few ms per earlier message, so sending in a long chat took up to a second before the request went out)
-    for (const el of fresh) { drawVisuals(el); linkMentions(el); fitWide(el); }
+    for (const el of fresh) { drawVisuals(el); linkMentions(el); fitWide(el); const mi = Number(el.dataset.mi); if (!Number.isNaN(mi) && S.chat[mi]) numberCitations(el, S.chat[mi]); }
     chatWatch();
     for (const lv of $$('.chat-live', chatLog)) drawLater(lv);
     if (chatPinNext) { chatPinNext = false; chatScroll(keepTop); chatStartPin(); }
