@@ -14,11 +14,18 @@
   const state = { mode: 'secure', adds: [] };
 
   const TEXT = {
-    secure: ['Secure (recommended)',
+    secure: ['Secure (recommended) · Barebones',
       'The AI only writes text. It cannot open, change or send your files, run programs or use add-ons. It searches the web only where the app can check its tools first (Claude Code). For other AIs the app searches published papers.'],
-    normal: ['Normal',
-      'The same, and an AI with its own web search may use it when you turn on the globe (now: Antigravity). The app cannot check its tools first, so it watches each step and stops the answer if the AI tries anything but a web search.'],
+    normal: ['Normal · Advanced',
+      'The same, and an AI with its own web search may use it when you turn on the globe (now: Antigravity), plus full creative artifact freedom. The app cannot check its tools first, so it watches each step and stops the answer if the AI tries anything but a web search.'],
   };
+  const COMPARE = [
+    ['Files, shell, MCP, plugins, subagents', 'Locked off', 'Locked off'],
+    ['Private notes to cloud AIs', 'Never sent', 'Never sent'],
+    ['Pre-flight tool verification', 'Strict (always)', 'Per-step guard (Antigravity)'],
+    ['Native live web search (globe)', 'Claude only', 'Claude + Antigravity'],
+    ['Rich artifacts & physics explainers', 'Standard', 'Full creative craft'],
+  ];
   const CONFIRM_TITLE = 'Switch to normal mode?';
   const CONFIRM_TEXT = 'What changes: with the globe on, Antigravity may search the web itself with Google search. The words it searches for go to Google, the company that already gets your question.\n\n'
     + 'The app cannot check Antigravity’s tools before it starts. It watches each step and stops the answer if the AI tries anything but a web search.\n\n'
@@ -31,6 +38,16 @@
   .ai-mode .ls-check { align-items: flex-start; }
   .ai-mode .am-name { font-weight: 600; color: var(--ink); }
   .ai-mode .am-what { display: block; color: var(--ink-2); font-size: 12.5px; line-height: 1.5; margin-top: 1px; }
+  .ai-mode .am-cmp { margin-top: 10px; border: 1px solid var(--rule); border-radius: var(--r-sm, 6px); padding: 6px 10px; background: color-mix(in srgb, var(--ink) 2.5%, var(--sheet)); }
+  .ai-mode .am-cmp > summary { cursor: pointer; font: 500 12px var(--sans); color: var(--ink-2); list-style: none; user-select: none; }
+  .ai-mode .am-cmp > summary::-webkit-details-marker { display: none; }
+  .ai-mode .am-cmp > summary::before { content: "▸ "; opacity: .7; }
+  .ai-mode .am-cmp[open] > summary::before { content: "▾ "; }
+  .ai-mode .am-tbl { width: 100%; border-collapse: collapse; margin-top: 8px; font: 11.5px/1.4 var(--sans); }
+  .ai-mode .am-tbl th, .ai-mode .am-tbl td { text-align: left; padding: 4px 6px; border-top: 1px solid var(--rule); vertical-align: top; }
+  .ai-mode .am-tbl th { color: var(--ink-3); font-weight: 600; border-top: 0; font-size: 10.5px; text-transform: uppercase; letter-spacing: .04em; }
+  .ai-mode .am-tbl td:first-child { color: var(--ink); font-weight: 500; }
+  .ai-mode .am-tbl td:not(:first-child) { color: var(--ink-2); }
   .ai-mode-row { display: flex; padding: 0 0 3px; }
   .ai-mode-row[hidden] { display: none; }
   .ai-mode-chip { display: inline-flex; align-items: center; height: 18px; padding: 0 7px; border-radius: 999px;
@@ -128,6 +145,17 @@
       box.append(label);
       radios[m] = input;
     }
+    const cmp = document.createElement('details');
+    cmp.className = 'am-cmp';
+    const sum = document.createElement('summary');
+    sum.textContent = 'Compare Barebones vs. Advanced tradeoffs';
+    const tbl = document.createElement('table');
+    tbl.className = 'am-tbl';
+    tbl.innerHTML = '<thead><tr><th>Capability / Guard</th><th>Barebones</th><th>Advanced</th></tr></thead><tbody>'
+      + COMPARE.map(([k, a, b]) => `<tr><td>${k}</td><td>${a}</td><td>${b}</td></tr>`).join('')
+      + '</tbody>';
+    cmp.append(sum, tbl);
+    box.append(cmp);
     const show = () => { radios.secure.checked = state.mode !== 'normal'; radios.normal.checked = state.mode === 'normal'; };
     const set = async (mode) => {
       try { take(await call('PUT', { mode })); tell(mode === 'normal' ? 'Normal mode is on.' : 'Secure mode is on.'); }
