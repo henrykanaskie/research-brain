@@ -36,7 +36,8 @@ class PolishSettingIn(BaseModel):
     auto: bool | None = None
 
 
-def install(app: FastAPI, *, store, ai_agent, system_prompt: str, ai_errors: tuple, stream_id) -> None:
+def install(app: FastAPI, *, store, ai_agent, system_prompt: str, ai_errors: tuple, stream_id,
+            cache_host=None) -> set:
     """Mount /api/blocks/polish and /api/blocks/repair routes on `app`."""
     repairs_lock = threading.Lock()
     repairs_state: dict = {"cache": None, "at": None, "failed": set()}
@@ -47,14 +48,18 @@ def install(app: FastAPI, *, store, ai_agent, system_prompt: str, ai_errors: tup
     def _repairs_load() -> dict:
         with repairs_lock:
             p = _repairs_path()
-            if repairs_state["cache"] is None or repairs_state["at"] != p:
+            cur = getattr(cache_host, "_repairs", None) if cache_host is not None else repairs_state["cache"]
+            if cur is None or repairs_state["at"] != p:
                 repairs_state["at"] = p
                 try:
                     got = json.loads(p.read_text(encoding="utf-8"))
-                    repairs_state["cache"] = got if isinstance(got, dict) else {}
+                    cur = got if isinstance(got, dict) else {}
                 except (OSError, ValueError):
-                    repairs_state["cache"] = {}
-            return repairs_state["cache"]
+                    cur = {}
+                repairs_state["cache"] = cur
+                if cache_host is not None:
+                    cache_host._repairs = cur
+            return cur
 
     def _repairs_save(key: str, fixed: str) -> None:
         d = _repairs_load()
@@ -153,3 +158,5 @@ def install(app: FastAPI, *, store, ai_agent, system_prompt: str, ai_errors: tup
         fixed = (m.group(1) if m else (text or "")).strip()
         _repairs_save(key, fixed)
         return {"src": fixed}
+
+    return repairs_state["failed"]

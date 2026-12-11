@@ -378,8 +378,7 @@ DIAGRAM_RICH = (
     "(feedback loops, branches, what flows along each edge), not a list in boxes. Edge labels of two to four words. "
     "No colours, fonts, emoji or \"rbStyle\": the user's Look draws it (scientific boxes and lines in the "
     "professional looks). Optional \"caption\": a sentence under the diagram saying what it shows. "
-    "Use this for box-and-arrow workflows, pipelines and architectures; for physical apparatus, optics, orbits, "
-    "geometry, circuits or multi-panel scientific schematics, use a ```svg block instead.")
+    "Use this for box-and-arrow flows/architectures; for apparatus, optics, orbits or multi-panel scientific schematics, use a ```svg block.")
 DIAGRAM_EXAMPLE = (
     '{"nodes": [{"id": "d", "label": "Langmuir probe traces", "icon": "sensor"},\n'
     ' {"id": "f", "label": "I-V curve fit", "sub": "T_e, n_e"}, {"id": "ok", "label": "Residual small?"},\n'
@@ -404,42 +403,12 @@ register(
                                '"to": "c"}, {"from": "c", "to": "b", "label": "no"}]}'}})
 
 # --- scientific schematics (static/visuals.js, static/figexport.js) ---
-SVG_RICH = (
-    "Write clean, self-contained XML SVG with xmlns=\"http://www.w3.org/2000/svg\", an explicit viewBox=\"0 0 W H\" "
-    "(e.g. 760x320 for a 3-panel figure or 680x360 for an apparatus drawing) and a white background "
-    "<rect width=\"100%\" height=\"100%\" fill=\"#ffffff\"/>. Escape & as &amp; and < as &lt;. No <script>, no "
-    "external URLs, no <foreignObject> (pure SVG <text> and <tspan> so it exports cleanly to SVG, PNG and PowerPoint). "
-    "Typography: font-family=\"Helvetica Neue, Helvetica, Arial, sans-serif\"; dark ink #15181B for primary labels, "
-    "muted slate #61676C for sub-labels/units; use Unicode math (θ, φ, λ, ν, Δ, →, −, ×, ±, ℏ, α, β, γ, ω, ε, π) and "
-    "<tspan dy=\"-4\" font-size=\"75%\"> / <tspan dy=\"4\"> for super/subscripts (e⁻, A*, hν, E₀, n = 1). Leave clear "
-    "padding around every label so text never overlaps lines, arcs or boxes. Visual craft: define reusable <defs> "
-    "arrowheads (<marker>), use muted scientific fills (#EAF0F7/#3E6FA8 blue, #FBEEE4/#D8763A amber, #E8F3EE/#3D9673 "
-    "sage, #FBEAEA/#C24D5E crimson, #F2F4F7/#4A5568 slate), 1.5 to 2 px strokes for apparatus/beams and 1 px dashed "
-    "strokes for orbits, rays and angle arcs. For multi-panel mechanisms, lay out equal-width panels (a), (b), (c) "
-    "with bold panel headers, centered reaction or physics equations underneath, and an optional bottom time arrow; "
-    "draw wavy photons with smooth cubic Beziers, orbits with concentric dashed circles, and collision events with "
-    "clean starbursts. Never write an rbStyle comment of your own.")
-SVG_LITE = (
-    "Valid XML <svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 640 320\"> with a white background <rect>, "
-    "simple shapes (rect, circle, line, path), <defs> arrow markers, and <text> labels using Unicode math (θ, hν, e⁻). "
-    "No scripts, no <foreignObject>, escape & as &amp;.")
-SVG_EXAMPLE = (
-    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 420 180">\n'
-    '  <rect width="100%" height="100%" fill="#ffffff"/>\n'
-    '  <defs><marker id="arr" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto">'
-    '<path d="M0 1L10 5L0 9z" fill="#15181B"/></marker></defs>\n'
-    '  <rect x="24" y="64" width="96" height="52" rx="6" fill="#EAF0F7" stroke="#3E6FA8" stroke-width="1.6"/>\n'
-    '  <text x="72" y="94" text-anchor="middle" font-family="Helvetica,Arial,sans-serif" font-size="13" fill="#15181B">Electron gun</text>\n'
-    '  <line x1="120" y1="90" x2="218" y2="90" stroke="#3E6FA8" stroke-width="2" marker-end="url(#arr)"/>\n'
-    '  <circle cx="236" cy="90" r="14" fill="#FBEEE4" stroke="#D8763A" stroke-width="1.6"/>\n'
-    '  <path d="M250 86 A72 72 0 0 1 312 42" fill="none" stroke="#61676C" stroke-dasharray="4 3"/>\n'
-    '  <text x="292" y="76" font-family="Helvetica,Arial,sans-serif" font-size="13" font-style="italic" fill="#15181B">θ</text>\n'
-    '</svg>')
+SVG_RICH = "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 W H\">, white bg, <text>/<tspan> math, wavy photons, panels."
+SVG_LITE = "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 640 320\">, white bg, shapes, <text> math."
+SVG_EXAMPLE = ""
 register(
     "svg",
-    "For free-form scientific schematics, apparatus drawings, optical/beam setups, atomic/orbital/molecular/circuit "
-    "figures, geometry and multi-panel physical mechanisms (orbits, nuclei, wavy photons, dashed arcs, angles, "
-    "detectors, lenses, equations under panels) where a box-and-arrow ```diagram block would not fit.",
+    "Schematics, apparatus, optics, orbits, multi-panel figures.",
     SVG_RICH,
     SVG_EXAMPLE,
     tiers={"rich": {"how": SVG_RICH, "example": SVG_EXAMPLE},
@@ -459,11 +428,7 @@ PAGE_KIT = (
     "rb.set('dd', 'yes', {state: 'ok'}) (ok, warn or bad). A model that steps in time: rb.run({reset(p), step(p), "
     "draw(p), perFrame: 2, autoplay: true}) with <rb-transport></rb-transport> where the Play, Reset and One step "
     "buttons go; p is every control's value by name; reset then draw run at once and whenever a resets control "
-    "changes, any other change draws again. A staged animated explainer of a paper or mechanism: place <rb-stages></rb-stages> "
-    "under the main canvas/SVG and call rb.stages({stages: [{title, text, eq, duration}], draw(s, p), autoplay: true}); "
-    "the kit renders numbered stage pills, Play/Pause, Prev/Next, a timeline scrubber, speed toggle and synchronized "
-    "narration + KaTeX equation, calling draw(s, p) with s = {index, u (0..1 in stage), progress (0..1 overall), t, stage} "
-    "and p = rb.params(). A 2D field: const f = rb.field('#map', {x: [0, 10], y: [-1, 1], xlabel: "
+    "changes, any other change draws again. <rb-stages> + rb.stages({stages,draw}). A 2D field: const f = rb.field('#map', {x: [0, 10], y: [-1, 1], xlabel: "
     "'x', ylabel: 'y', map: 'inferno' (or viridis, magma, plasma, diverging), range: [0, 1], flag: true (values "
     "outside the range in cyan), bar: 'T', labels: {top, topRight, bottom, bottomRight, left, right}}); f.draw(g); "
     "f.label('bottomRight', 't = 1.2'): it draws the colour bar, the ticks and the words around the frame. "

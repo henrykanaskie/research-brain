@@ -3467,8 +3467,10 @@ def _made_sse(lvl: dict, body, context: str, make_call):
 # ---------------------------------------------------------------- blocks the app draws (blocks_api.py, static/blocks.js)
 from . import blocks_api  # noqa: E402
 from .blocks_api import POLISH_LANGS  # noqa: E402, F401
-blocks_api.install(app, store=store, ai_agent=_ai_agent, system_prompt=SYSTEM, ai_errors=AI_ERRORS,
-                   stream_id=lambda req: _stream_id(req))
+_repairs: dict | None = None
+_repairs_failed = blocks_api.install(
+    app, store=store, ai_agent=_ai_agent, system_prompt=SYSTEM, ai_errors=AI_ERRORS,
+    stream_id=lambda req: _stream_id(req), cache_host=sys.modules[__name__])
 
 
 # Linear on any answer: the leading spaces are taken only from their first one (not again at each), and a tag holds
@@ -6846,8 +6848,8 @@ def api_memory_delete(entry_id: str):
 
 # ---------------------------------------------------------------- browser extension: web annotations + PDF-by-URL (fragments_api.py)
 from . import cloudfetch, fragments_api, urlfetch  # noqa: E402, F401
-from .fragments_api import (FRAG_COLORS, FRAGMENT_NOTE_MAX, _citation, _frag_color, _page_key,  # noqa: E402, F401
-                            _paper_ref, urlsplit_path)
+from .fragments_api import (FRAG_COLORS, FRAGMENT_NOTE_MAX, FragmentRestoreIn, _citation, _frag_color,  # noqa: E402, F401
+                            _page_key, _paper_ref, urlsplit_path)
 
 
 def _fragments_changed(parent: str, fid: str) -> None:
@@ -6858,7 +6860,7 @@ def _fragments_changed(parent: str, fid: str) -> None:
         print(f"[research_brain] couldn't publish a highlight change: {e!r}")
 
 
-fragments_api.install(
+api_restore_fragment = fragments_api.install(
     app, store=store, get_note=_get, with_extras=_with_extras, match_url=_match_url,
     engagement=_engagement, eng_lock=_eng_lock, eng_rev=_eng_rev, fragments_changed=_fragments_changed,
     add_by_link_or_query=_add_by_link_or_query, same_file=_same_file, store_pdf=_store_pdf,

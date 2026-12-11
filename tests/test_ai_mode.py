@@ -163,9 +163,9 @@ def test_one_writer_and_one_reader_of_the_mode_in_the_whole_app():
     assert key == ["src/research_brain/agents/policy.py"], key
     setters = [f.relative_to(ROOT).as_posix() for f in app_dir.rglob("*.py") if "set_mode(" in f.read_text(encoding="utf-8")
                and f.name != "policy.py"]
-    assert setters == ["src/research_brain/server.py"], setters
-    server = (app_dir / "server.py").read_text(encoding="utf-8")
-    assert server.count("policy.set_mode(") == 1 and server.count('"/api/agents/mode"') == 2   # GET and PUT
+    assert setters == ["src/research_brain/agents_api.py"], setters
+    agents_api = (app_dir / "agents_api.py").read_text(encoding="utf-8")
+    assert agents_api.count("policy.set_mode(") == 1 and agents_api.count('"/api/agents/mode"') == 2   # GET and PUT
     for name in ("agent.py", "research_tools.py", "mcp_server.py", "weeks_api.py", "cli.py", "privacy_api.py",
                  "storage_api.py", "backup_api.py", "zotero.py"):
         f = app_dir / name

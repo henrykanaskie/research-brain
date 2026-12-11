@@ -278,3 +278,5 @@ def install(app: FastAPI, *, store, get_note, with_extras, match_url, engagement
         note = create_paper(meta, meta_hint={"url": url}, wait=metadata.WAIT_ON_IMPORT)
         store_pdf(note["id"], tmp, text)
         return _viewer_out(note["id"])
+
+    return api_restore_fragment
