@@ -294,6 +294,19 @@ class AntigravityBackend(CliBackend):
                            force={"AGY_CLI_DISABLE_AUTO_UPDATE": "true", **private_home(workdir)},
                            keep_api_keys=False)
 
+    def _default_gemini_model(self) -> str:
+        """When the user leaves Model on Default, prefer a Gemini model from `agy models` so Antigravity uses
+        Google's Gemini quota pool rather than silently burning the Claude & GPT pool."""
+        with self._lock:
+            ms = list(self._models)
+        if not ms:
+            return ""
+        gems = [m for m in ms if m.lower().startswith("gemini") and "orchestrator" not in m.lower()]
+        for pref in ("gemini-4-neon-medium", "gemini-4-carbon-medium", "gemini-4-hydrogen-medium"):
+            if pref in gems:
+                return pref
+        return gems[0] if gems else ""
+
     def command(self, path: str, prompt: str, system: str, model: str | None, workdir: Path,
                 tools: tuple = ()) -> Invocation:
         """`tools`: what app/agents/policy.py allows this run (ask_web_stream passes it). Only this file's own
@@ -301,8 +314,9 @@ class AntigravityBackend(CliBackend):
         write_private(workdir / ".agents" / "agents" / f"{AGENT}.md", agent_file(system, WEB_TOOL in tuple(tools)))
         settings = write_private(workdir / ".rb" / "settings.json", json.dumps(SETTINGS, indent=1))
         cmd = [path, *FLAGS, "--settings", str(settings)]
-        if model:
-            cmd += ["--model", model]
+        chosen = model or self._default_gemini_model()
+        if chosen:
+            cmd += ["--model", chosen]
         return Invocation(cmd, self._fitted(prompt), self._env(workdir))
 
     # ------------------------------------------------------------ web search (the one tool, normal mode only)

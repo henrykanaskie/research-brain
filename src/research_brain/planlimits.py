@@ -555,14 +555,32 @@ def refresh_async(provider: str, force: bool = False) -> None:
     threading.Thread(target=refresh, args=(provider, force), daemon=True).start()
 
 
+def _active_pool(provider: str) -> str:
+    """For providers with separate model quota pools (Antigravity: Gemini vs Claude/GPT), return the active pool
+    prefix ('gemini' or 'claude_gpt') based on the selected model; '' for single-pool providers."""
+    if provider != "antigravity":
+        return ""
+    try:
+        from . import agents
+        m = (agents.model_for("antigravity") or "").strip().lower()
+    except Exception:
+        m = ""
+    if m.startswith(("claude", "gpt", "o1", "o3", "o4")):
+        return "claude_gpt"
+    return "gemini"
+
+
 def status(provider: str) -> dict:
     """What to show for one agent: {provider, name, local, windows: [...], spend, plan, plans, note}."""
     now = time.time()
     name = PROVIDER_NAMES.get(provider, provider)
     refreshable = _pollable(provider)
+    pool = _active_pool(provider)
     out = {"provider": provider, "name": name, "local": provider in LOCAL, "refreshable": refreshable, "windows": [],
            "spend": None, "plan": _plan(provider).get("id", ""),
            "plans": [{"id": p["id"], "name": p["name"]} for p in plans_for(provider)]}
+    if pool:
+        out["active_pool"] = pool
     if out["local"]:
         out["note"] = "No limit: it runs on this computer."
         return out
@@ -655,9 +673,15 @@ def check(provider: str) -> dict | None:
     """The 409 body when a request to `provider` should be held back, else None."""
     buf = settings_out()["buffer"]
     st = status(provider)
+    pool = st.get("active_pool") or ""
+    wins = st["windows"]
+    if pool:
+        matching = [w for w in wins if str(w.get("window") or "").startswith(pool + "_")]
+        if matching:
+            wins = matching
     now = time.time()
     acks = _load()["acks"]
-    for w in st["windows"]:
+    for w in wins:
         if w.get("status") == "rejected":  # reached: nothing to ask, it says when it resets
             return {"code": "usage_buffer", "reached": True, "provider": provider, "name": st["name"], "window": w["window"],
                     "label": w["label"], "used": w["used"], "resets_at": w.get("resets_at"), "source": w["source"],

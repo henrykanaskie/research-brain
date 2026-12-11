@@ -92,9 +92,12 @@
    *  without a session reading, the most-used window. It turns red when ANY window (the week too) is in the buffer. */
   function ring() {
     const a = activePlan();
-    const ws = (a && a.windows) || [];
+    const allWs = (a && a.windows) || [];
+    const pool = a && a.active_pool;
+    const poolWs = pool ? allWs.filter((w) => String(w.window || '').startsWith(pool + '_')) : [];
+    const ws = poolWs.length ? poolWs : allWs;
     const most = ws.reduce((m, w) => (!m || w.used > m.used ? w : m), null);
-    const top = ws.find((w) => w.window === 'five_hour' || w.window === 'gemini_five_hour') || most;
+    const top = ws.find((w) => w.window === 'five_hour' || (pool && w.window === pool + '_five_hour') || w.window === 'gemini_five_hour') || most;
     const buf = (plan && plan.settings && plan.settings.buffer) || 0;
     const tight = ws.some((w) => w.status === 'rejected' || (buf > 0 && w.used >= 1 - buf));
     btn.classList.toggle('has-ring', !!top);

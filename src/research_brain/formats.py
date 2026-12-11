@@ -62,13 +62,21 @@ def get(lang: str) -> dict | None:
 
 
 ARTIFACT_CRAFT = (
-    "\nARTIFACT CRAFT & GROUNDING: Every number, equation, parameter, and claim in your artifact, figure, or diagram "
-    "must be grounded in the provided papers/library (never invent experimental results). For interactive ```page "
-    "artifacts, you are free to use standard HTML5, CSS Grid/Flexbox, Canvas 2D, SVG, and vanilla JavaScript (plus "
-    "KaTeX) that you know deeply — the optional <rb-*> kit components are available if helpful, never mandatory. "
+    "\nARTIFACT CRAFT & GROUNDING: Every number, equation, parameter, and claim in your artifact, "
+    "figure, or diagram must be grounded in the provided papers/library (never invent experimental results). For "
+    "interactive ```page artifacts, use standard HTML5, CSS Grid/Flexbox, Canvas 2D, SVG, and vanilla JavaScript "
+    "(plus KaTeX) that you know deeply — the optional <rb-*> kit components are available if helpful, never mandatory. "
     "Do NOT apply any brevity or conciseness limit to the artifact, figure, or diagram block itself — invest full "
-    "detail, visual hierarchy, crisp labels/units, intricacy where helpful, and real interactivity inside the block; "
-    "keep only the surrounding chat prose brief.")
+    "detail, intricacy, and real interactivity inside the block; keep only the surrounding chat prose brief. "
+    "BEFORE emitting the block, do a visual editor's polish pass on your own design: "
+    "(1) Hierarchy: state the key finding in the title and conditions in the subtitle; use one deliberate accent on the "
+    "focal result and calm muted tones for supporting structure. "
+    "(2) Clearance & layout: give generous margins, balanced proportions, and explicit bounds/viewBox so no label, "
+    "tick, arrow, or callout ever overlaps, crowds, or clips at an edge; for ```page/```explore, fit cleanly at chat "
+    "width with zero horizontal overflow. "
+    "(3) Precision: include units on every axis, slider, and readout, use tabular numbers and clean Unicode/KaTeX math "
+    "notation, sensible significant figures, and direct labels instead of a legend when there are <=4 series. "
+    "(4) Clean signal: strip decorative clutter, redundant legends, and filler labels so every element earns its space.")
 
 
 def prompt(tier: str = "rich", only=None) -> str:
@@ -292,22 +300,25 @@ def repair_instruction(lang: str, tier: str = "rich") -> str:
 # icons and the figures came back busier (mean 7.17 -> 7.42). A good edit usually removes things; this asks for that.
 POLISH_CHECK = {
     "chart": "Check, in this order: (1) one message: does the title state the finding in a few words, the subtitle the "
-             "conditions? (2) is it the simplest chart kind that shows it? (3) direct labels instead of a legend where "
-             "there are few series; axis titles with units; years without commas; sensible precision. (4) what can go: "
-             "redundant annotations, mean or reference lines nobody needs, notes that repeat the title, a legend for one "
-             "series, gridlines on bars. At most ONE annotation, on the point the title is about. (5) readable when the "
-             "figure is one journal column wide (about 9 cm): nothing crowded, clipped or overlapping.",
+             "conditions? (2) is it the simplest chart kind that shows it, with strong visual hierarchy and one clear "
+             "focal accent? (3) direct labels instead of a legend where there are <=4 series; axis titles with units; "
+             "years without commas; sensible precision and crisp contrast. (4) what can go: redundant annotations, "
+             "unneeded reference lines, notes that repeat the title, a legend for one series, gridlines on bars. At "
+             "most ONE annotation, on the point the title is about. (5) readable when the figure is one journal column "
+             "wide (about 9 cm): generous margins, nothing crowded, clipped or overlapping.",
     "diagram": "Check, in this order: (1) does it show the real structure (branches, loops, what flows on each edge), "
-               "or a list in boxes? (2) are labels short (two to four words), with any detail in a node's \"sub\" "
-               "line? (3) what can go: decorative icons that say nothing, edge labels that repeat the node names, "
-               "groups of one node, emphasis on more than one thing. (4) is the reading order obvious and the shape "
-               "compact (not one long column of many steps, not far wider than tall)?",
-    "mermaid": "Is this the clearest diagram for it, with short quoted labels and nothing overlapping? A flowchart or "
-               "pipeline is usually clearer as a ```diagram block (then reply with that); otherwise simplify it.",
-    "svg": "Check, in this order: (1) is every label crisp, readable and clear of lines, arcs, arrows and boxes "
+               "or a list in boxes? (2) are labels short (two to four words) with crisp typographic hierarchy and any "
+               "detail in a node's \"sub\" line? (3) what can go: decorative icons that say nothing, edge labels that "
+               "repeat node names, groups of one node, emphasis on more than one thing. (4) is the reading order "
+               "obvious, aligned cleanly, and compact (balanced aspect ratio, generous clearance on every edge label)?",
+    "mermaid": "Is this the clearest diagram for it, with short quoted labels, balanced proportions, and nothing "
+               "overlapping or clipped? A flowchart or pipeline is usually clearer as a ```diagram block (then reply "
+               "with that); otherwise simplify and clean up alignment.",
+    "svg": "Check, in this order: (1) is every label crisp, readable, and well clear of lines, arcs, arrows, and boxes "
            "(nothing clipped at the viewBox edge or overlapping)? (2) are math symbols and super/subscripts rendered "
-           "cleanly with Unicode and <tspan>? (3) are panels aligned with balanced whitespace, consistent stroke "
-           "weights, and muted scientific colours? (4) remove any clutter or redundant text.",
+           "cleanly with Unicode and <tspan>? (3) are panels aligned on a clean grid with generous whitespace, "
+           "consistent stroke weights, strong figure-ground contrast, and muted scientific colours with one focal "
+           "accent? (4) remove any clutter or redundant text.",
 }
 
 

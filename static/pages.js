@@ -137,11 +137,19 @@
     for (const k of ['d3', 'three', 'chart']) if (libs.has(k)) parts.push(text(KIT[k]).then(inlineScript));
     parts.push(text(KIT.kit).then(inlineScript));
     if (spec) parts.push(text(KIT.spec).then(inlineScript));
-    // the page's style (static/looks.js: its own, else the default): after the kit, so its tokens win
+    // the page's style (static/looks.js: its own, else the default): injected both after the kit AND at the end of
+    // the page's head/body so switching Style visibly overrides any custom <style> block the AI wrote.
     const LK = window.RBLooks, lookCss = LK ? LK.pageCSS(LK.lookOf('page', src)) : '';
-    if (lookCss) parts.push(Promise.resolve(inlineStyle(lookCss)));
+    const lookTag = lookCss ? inlineStyle(lookCss) : '';
+    if (lookTag) parts.push(Promise.resolve(lookTag));
     const kit = (await Promise.all(parts)).join('');
-    return { html, kit };
+    let outHtml = html;
+    if (lookTag) {
+      if (/<\/head\s*>/i.test(outHtml)) outHtml = outHtml.replace(/<\/head\s*>/i, lookTag + '</head>');
+      else if (/<\/body\s*>/i.test(outHtml)) outHtml = outHtml.replace(/<\/body\s*>/i, lookTag + '</body>');
+      else outHtml += lookTag;
+    }
+    return { html: outHtml, kit };
   }
 
   // ---------- the theme, so a page can match the app (light or dark): CSS variables plus quiet defaults
