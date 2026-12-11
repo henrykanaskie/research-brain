@@ -934,18 +934,27 @@
   // ======================================================================
   // Status / Claude availability
   // ======================================================================
-  // Crisp 16x16 monochrome top-bar marks for each AI agent (Settings / agent picker keep full names).
+  // Canonical 16x16 monochrome brand marks for the top-bar status indicator (Settings / agent picker keep full names).
   const AGENT_LOGOS = {
-    claude: '<svg width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round"><path d="M10 2.5v15M2.5 10h15M4.7 4.7l10.6 10.6M15.3 4.7 4.7 15.3"/></svg>',
-    antigravity: '<svg width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M10 3.2 15.2 15.6H12.7l-1.1-2.8H8.4l-1.1 2.8H4.8L10 3.2Z"/><ellipse cx="10" cy="11.2" rx="7.6" ry="2.6" transform="rotate(-18 10 11.2)" stroke-width="1.2"/></svg>',
-    gemini: '<svg width="16" height="16" viewBox="0 0 20 20" fill="currentColor"><path d="M10 2c.7 4.5 3.5 7.3 8 8-4.5.7-7.3 3.5-8 8-.7-4.5-3.5-7.3-8-8 4.5-.7 7.3-3.5 8-8Z"/></svg>',
-    codex: '<svg width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"><polygon points="10,2.5 16.5,6.2 16.5,13.8 10,17.5 3.5,13.8 3.5,6.2"/><circle cx="10" cy="10" r="2.7"/></svg>',
-    copilot: '<svg width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M7 6.5 3 10l4 3.5M13 6.5 17 10l-4 3.5M11.2 5.2 8.8 14.8"/></svg>',
-    opencode: '<svg width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M7 6.5 3 10l4 3.5M13 6.5 17 10l-4 3.5"/></svg>',
-    cursor: '<svg width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"><path d="M4.5 3.5 16 9.5l-5.2 1.7-1.7 5.3-4.6-13Z"/></svg>',
-    qwen: '<svg width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"><polygon points="10,2.5 17,10 10,17.5 3,10"/><circle cx="10" cy="10" r="2.2" fill="currentColor" stroke="none"/></svg>',
-    ollama: '<svg width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="4.5" width="12" height="11" rx="2.5"/><circle cx="8" cy="10" r="1" fill="currentColor" stroke="none"/><circle cx="12" cy="10" r="1" fill="currentColor" stroke="none"/></svg>',
-    'openai-local': '<svg width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="4.5" width="12" height="11" rx="2.5"/><path d="M7.5 10h5"/></svg>',
+    // Claude (12-ray organic Claude starburst)
+    claude: '<svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><path d="M12 1.8a.9.9 0 0 1 .9.9l.35 6.4 4.8-4.3a.9.9 0 0 1 1.27 1.27l-4.3 4.8 6.4.35a.9.9 0 0 1 0 1.8l-6.4.35 4.3 4.8a.9.9 0 0 1-1.27 1.27l-4.8-4.3-.35 6.4a.9.9 0 0 1-1.8 0l-.35-6.4-4.8 4.3a.9.9 0 0 1-1.27-1.27l4.3-4.8-6.4-.35a.9.9 0 0 1 0-1.8l6.4-.35-4.3-4.8A.9.9 0 0 1 5.95 4.8l4.8 4.3.35-6.4a.9.9 0 0 1 .9-.9Z"/></svg>',
+    // Antigravity (sweeping A-arch mark)
+    antigravity: '<svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><path d="M12 2.4c-1.15 0-2.1.68-2.62 1.85L3.35 18.9c-.42 1.02.32 2.1 1.42 2.1.66 0 1.24-.39 1.52-1.01 1.55-3.45 3.4-5.15 5.71-5.15s4.16 1.7 5.71 5.15c.28.62.86 1.01 1.52 1.01 1.1 0 1.84-1.08 1.42-2.1L14.62 4.25C14.1 3.08 13.15 2.4 12 2.4Zm0 4.35 2.75 6.65a8.6 8.6 0 0 0-5.5 0L12 6.75Z"/></svg>',
+    // Gemini (Google Gemini 4-point astroid)
+    gemini: '<svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><path d="M12 1.5C12 7.3 16.7 12 22.5 12 16.7 12 12 16.7 12 22.5 12 16.7 7.3 12 1.5 12 7.3 12 12 7.3 12 1.5Z"/></svg>',
+    // Codex / OpenAI (6-petal OpenAI blossom)
+    codex: '<svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><path d="M22.28 9.82a5.98 5.98 0 0 0-.52-4.91 6.05 6.05 0 0 0-6.51-2.9A6.07 6.07 0 0 0 4.98 4.18a5.98 5.98 0 0 0-4 2.9 6.05 6.05 0 0 0 .74 7.1 5.98 5.98 0 0 0 .51 4.91 6.05 6.05 0 0 0 6.51 2.9A5.98 5.98 0 0 0 13.26 24a6.06 6.06 0 0 0 5.77-4.2 5.99 5.99 0 0 0 4-2.9 6.06 6.06 0 0 0-.75-7.08ZM13.26 22.43a4.48 4.48 0 0 1-2.88-1.04l.14-.08 4.78-2.76a.8.8 0 0 0 .39-.68v-6.74l2.02 1.17a.07.07 0 0 1 .04.05v5.58a4.5 4.5 0 0 1-4.49 4.5ZM3.6 18.3a4.47 4.47 0 0 1-.54-3.01l.14.08 4.78 2.76a.77.77 0 0 0 .78 0l5.84-3.37v2.33a.08.08 0 0 1-.03.06l-4.84 2.79a4.5 4.5 0 0 1-6.13-1.64ZM2.34 7.9a4.49 4.49 0 0 1 2.37-1.97V11.6a.77.77 0 0 0 .39.68l5.81 3.35-2.02 1.17a.08.08 0 0 1-.07 0l-4.83-2.79A4.5 4.5 0 0 1 2.34 7.9Zm16.6 3.86-5.84-3.37 2.02-1.16a.08.08 0 0 1 .07 0l4.83 2.79a4.49 4.49 0 0 1-.68 8.1v-5.68a.79.79 0 0 0-.4-.68Zm2.01-3.02-.14-.09-4.77-2.78a.78.78 0 0 0-.79 0L9.41 9.23V6.9a.07.07 0 0 1 .03-.06l4.83-2.79a4.5 4.5 0 0 1 6.68 4.69ZM8.31 12.86l-2.02-1.16a.08.08 0 0 1-.04-.06V6.07a4.5 4.5 0 0 1 7.38-3.45l-.14.08L8.7 5.46a.8.8 0 0 0-.39.68v6.72Zm1.1-2.37 2.6-1.5 2.6 1.5v3l-2.6 1.5-2.6-1.5v-3Z"/></svg>',
+    // GitHub Copilot (visor goggles)
+    copilot: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 10.5C5 6.8 8 4.5 12 4.5s7 2.3 7 6v5.2c0 1.8-1.4 3.3-3.2 3.3H8.2C6.4 19 5 17.5 5 15.7v-5.2Z"/><path d="M2.5 12.5v2.5M21.5 12.5v2.5M9.5 12.5v2M14.5 12.5v2"/></svg>',
+    // Cursor (3D cube with arrow)
+    cursor: '<svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><path d="M12 2 3 7v10l9 5 9-5V7l-9-5Zm0 2.3 6.7 3.7L12 11.7 5.3 8 12 4.3ZM5 9.8l6 3.3v6.5L5 16.3V9.8Zm8 9.8v-6.5l6-3.3v6.5l-6 3.3Z"/></svg>',
+    // Ollama (minimalist llama head)
+    ollama: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8.5 9.5V4.8c0-1 .8-1.8 1.8-1.8.8 0 1.4.5 1.7 1.2.3-.7.9-1.2 1.7-1.2 1 0 1.8.8 1.8 1.8v4.7"/><rect x="6" y="9" width="12" height="11" rx="5"/><circle cx="10" cy="14" r="1" fill="currentColor" stroke="none"/><circle cx="14" cy="14" r="1" fill="currentColor" stroke="none"/><path d="M11 16.8h2"/></svg>',
+    // Qwen (6-point Tongyi star)
+    qwen: '<svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><path d="M12 2 14.6 8.2 21 7l-3.8 5 3.8 5-6.4-1.2L12 22l-2.6-6.2L3 17l3.8-5L3 7l6.4 1.2L12 2Z"/></svg>',
+    // OpenCode / Local
+    opencode: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="m8 9.5 3 2.5-3 2.5M13 14.5h3.5"/></svg>',
+    'openai-local': '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="4.5" width="17" height="15" rx="3"/><path d="M7.5 12h9M12 8.5v7"/></svg>',
   };
 
   async function loadStatus() {
