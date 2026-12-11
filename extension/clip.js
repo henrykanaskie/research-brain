@@ -74,7 +74,7 @@ async function api(path, opts = {}, timeoutMs = 20000) {
   } finally { clearTimeout(t); }
   let data = null; try { data = await r.json(); } catch { }
   if (r.status === 401) {  // research brain is running but doesn't know this browser (no key, or it was revoked)
-    const e = new Error("Connect this browser to research brain first: paste the code from Library settings, Devices.");
+    const e = new Error("Connect this browser to research brain first: paste the code from Settings › Adding papers › Connect the Chrome extension.");
     e.status = 401; e.locked = true; showConnect(); throw e;
   }
   if (!r.ok) { const e = new Error((data && data.detail) || `HTTP ${r.status}`); e.status = r.status; throw e; }
@@ -557,9 +557,13 @@ function clearDraft() { try { sess.remove(draftKey()); } catch { } }
 async function checkServer() {
   $("#targets").innerHTML = `<div class="opt msg">Connecting to ${esc(st.server)}</div>`;
   try {
-    await api("/api/status", {}, 3000);
-    st.online = true;
-    $("#connect").hidden = true;
+    const info = await api("/api/status", {}, 3000);
+    if (info && info.running && info.notes == null) {
+      showConnect();
+    } else {
+      st.online = true;
+      $("#connect").hidden = true;
+    }
   } catch (e) {
     st.online = false;
   }
