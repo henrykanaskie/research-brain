@@ -43,10 +43,6 @@ def _cell(words) -> str:
     return " ".join(w.marked for w in words).strip()
 
 
-def _join_rows(lines) -> str:
-    return " ".join(" ".join(w.text for w in ln.words) for ln in lines).strip()
-
-
 # ---------------------------------------------------------------- captions
 def captions(L) -> list[dict]:
     """The "Table N" captions of a page: {"n", "text", "box", "line": index of its first line}."""

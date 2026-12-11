@@ -108,10 +108,6 @@ class PlanIn(BaseModel):
     depth: str = "quick"
 
 
-def _what(kind: str) -> str:
-    return "the topic" if kind == "topic" else "the idea"
-
-
 def _purpose(kind: str, depth: str) -> str:
     return "deep research" if kind == "topic" else ("deep novelty check" if depth in ("thorough", "exhaustive") else "novelty check")
 

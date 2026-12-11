@@ -196,11 +196,6 @@ def theme_info(key: str) -> dict:
 
 
 # ---------------------------------------------------------------- text measurement (app/slides_system.py)
-def _avg(css: str, bold: bool = False) -> float:
-    """Average character width as a fraction of the type size: the estimate used when a font can't be measured."""
-    return G.estimate(css, bold)
-
-
 def lines_for(text: str, size: float, width_pt: float, css: str, bold: bool = False) -> int:
     """The lines text wraps to in width_pt, measured with the font itself (estimated when it isn't on this computer)."""
     return G.lines(text, size, width_pt, css, bold)

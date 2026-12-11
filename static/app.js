@@ -9758,7 +9758,7 @@
     upload, task,
     zoomFit: () => fg && smoothFit(T(700), 70), mapLabel,
     smoothFit,
-    focusRegion, unfocusRegion, chooseRegion,
+    chooseRegion,
   });
   boot();
   // when started from the app icon, the server stops a few minutes after the last window closes: say we're here

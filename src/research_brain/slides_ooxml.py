@@ -1641,20 +1641,6 @@ def render_slide(prs, slide, number: int | None = None, deck: Deck | None = None
     return r.out
 
 
-def render_layout(prs, layout, deck: Deck | None = None) -> list[dict]:
-    """A layout as an empty slide made from it shows it: its background and artwork (placeholders are not drawn)."""
-    deck = deck or Deck(prs)
-    master = layout.slide_master
-    cx = _ctx_for(deck, master, layout, None, 0, layout.part)
-    r = Renderer(deck, 0)
-    r.out.append(_bg_prim(background(deck, master, layout, None, cx)))
-    if layout.element.get("showMasterSp") not in ("0", "false"):
-        r.tree(master.element.find(f"{P}cSld/{P}spTree"), Ctx(deck, master, cx.clrmap, 0, master.part), master.part,
-               _chain(deck, master, None), True)
-    r.tree(layout.element.find(f"{P}cSld/{P}spTree"), cx, layout.part, _chain(deck, master, None), True)
-    return r.out
-
-
 def _gap(v, size: float) -> float:
     """Space before or after a paragraph in points (a percentage is of a line)."""
     if not v:

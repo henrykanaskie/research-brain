@@ -32,13 +32,13 @@ from starlette.concurrency import run_in_threadpool
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, field_validator
 
-from . import access as access_mod, agents, papers as papers_mod, pdfmerge, apikeys, budget, citations, claude_cli, diskspace, locate as locate_mod, metadata, openalex, scholar, security
+from . import access as access_mod, agents, papers as papers_mod, pdfmerge, budget, citations, claude_cli, diskspace, metadata, openalex, scholar, security
 from .chunks import ChunkIndex, passage_where
 from .embed import Embedder, note_text
 from .meta import one_look
 from .pdftext import extract, guess_title, why_unreadable
 from . import placing
-from . import netgate, safety_api
+from . import safety_api
 from . import region_edit
 from . import subsections as subsections_mod
 from . import duplicates
@@ -932,60 +932,6 @@ def _drawn(label: dict[str, int], tops_of: list[dict]) -> dict[str, int]:
         if votes:
             drawn[t["slug"]] = max(sorted(votes), key=lambda k: (votes[k], size[k]))
     return drawn
-
-
-def _follow_names(label: dict[str, int], tops_of: list[dict], by_id: dict) -> bool:
-    """A paper is drawn in the group the map names after its region. The map names each group after the topic whose
-    papers match it best (app/regions.py apply), which isn't always the topic's own home where topics overlap, so a
-    paper dropped into the region you see (its main one, or its only one) could be drawn in another, or make a new
-    region with another such paper. Same matching here: a paper in a matched group of none of its regions moves to
-    its main region's group, else the biggest of its regions' groups. Changes `label` in place; whether any moved."""
-    from collections import Counter
-    size = Counter(label.values())
-    groups: dict[int, set] = {}
-    for i, k in label.items():
-        if size[k] >= 2:
-            groups.setdefault(k, set()).add(i)
-    match = regions_mod._best(groups, [t["members"] for t in tops_of])  # group -> topic index
-    group_of = {tops_of[ti]["slug"]: g for g, ti in match.items()}
-    moved = False
-    def main_of(i):  # the region a paper was put in for sure: its main one, else its only one
-        n = by_id.get(i) or {}
-        extra = n.get("_extra") if isinstance(n.get("_extra"), dict) else {}
-        ins = [t["slug"] for t in tops_of if i in t["members"]]
-        return extra.get("main_region") if extra.get("main_region") in ins else ins[0] if len(ins) == 1 else None
-    sure = {i: main_of(i) for i in label}
-    # a region the map names after no group (its papers scattered): its sure papers gather where most of them are
-    # (in a group no other region is named after, or a new one: never inside another region)
-    gather: dict[str, int] = {}
-    named = set(group_of.values())
-    fresh = max(label.values(), default=0) + 1
-    for slug in sorted({v for v in sure.values() if v and v not in group_of}):
-        votes = Counter(label[i] for i, v in sure.items() if v == slug and label[i] not in named)
-        if votes:
-            gather[slug] = max(sorted(votes), key=lambda k: (votes[k], size[k]))
-        else:
-            gather[slug], fresh = fresh, fresh + 1
-        named.add(gather[slug])
-    for i in sorted(label):
-        mine = [t["slug"] for t in tops_of if i in t["members"] and t["slug"] in group_of]
-        main = sure[i]
-        if main in gather:
-            to = gather[main]
-        elif not mine:
-            continue
-        elif main in mine:
-            to = group_of[main]
-        elif label[i] in {group_of[s] for s in mine}:
-            continue
-        else:
-            to = max((group_of[s] for s in mine), key=lambda g: (size[g], -g))
-        if to != label[i]:
-            size[label[i]] -= 1
-            label[i] = to
-            size[to] += 1
-            moved = True
-    return moved
 
 
 def _no_strays(label: dict[str, int], tops_of: list[dict], by_id: dict, subs: list[dict]) -> None:
