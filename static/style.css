@@ -1621,14 +1621,25 @@ html #chat.chat-v2 .cmp-scope-menu .chat-modes button.on .cmp-scope-item-ic { co
 .think.think-deep { color: var(--violet, var(--red)); }
 .think.think-make { color: var(--moss, var(--red)); }
 .think svg { display: block; overflow: visible; }
-.think g { opacity: 0; transform-box: view-box; transform-origin: 10px 10px; animation: thinkTurn 7.5s cubic-bezier(.5, 0, .3, 1) infinite; }
+.think g { opacity: 0; transform-box: view-box; transform-origin: 10px 10px; animation: thinkTurn 7.5s cubic-bezier(.45, 0, .25, 1) infinite; }
+.think .tk-core { transform-box: view-box; transform-origin: 10px 10px; animation: tkBreathe 1.4s ease-in-out infinite; }
+.think .tk-a { transform-box: view-box; transform-origin: 10px 10px; animation: tkPulseA 1.6s ease-in-out infinite; }
+.think .tk-b { transform-box: view-box; transform-origin: 10px 10px; animation: tkPulseB 1.6s ease-in-out infinite; }
+.think .tk-c { transform-box: view-box; transform-origin: 10px 10px; animation: tkPulseA 1.6s ease-in-out -0.55s infinite; }
+.think .tk-ring { transform-box: view-box; transform-origin: 10px 10px; animation: tkSpin 3.4s linear infinite; }
+.think .tk-ring2 { transform-box: view-box; transform-origin: 10px 10px; animation: tkSpinRev 2.6s linear infinite; }
 @keyframes thinkTurn {
-  0% { opacity: 0; transform: scale(.35) rotate(-120deg); }
-  7% { opacity: 1; transform: scale(1) rotate(0deg); }
-  17% { transform: scale(.86) rotate(40deg); }
-  27% { opacity: 1; transform: scale(1) rotate(90deg); }
-  34%, 100% { opacity: 0; transform: scale(.35) rotate(210deg); }
+  0% { opacity: 0; transform: scale(.42) rotate(-90deg); }
+  8% { opacity: 1; transform: scale(1) rotate(0deg); }
+  17% { opacity: 1; transform: scale(.92) rotate(32deg); }
+  26% { opacity: 1; transform: scale(1.04) rotate(72deg); }
+  34%, 100% { opacity: 0; transform: scale(.42) rotate(170deg); }
 }
+@keyframes tkBreathe { 0%, 100% { transform: scale(.82); opacity: .75; } 50% { transform: scale(1.22); opacity: 1; } }
+@keyframes tkPulseA { 0%, 100% { transform: scale(.84) rotate(0deg); } 50% { transform: scale(1.14) rotate(14deg); } }
+@keyframes tkPulseB { 0%, 100% { transform: scale(1.12) rotate(0deg); opacity: .65; } 50% { transform: scale(.82) rotate(-14deg); opacity: 1; } }
+@keyframes tkSpin { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
+@keyframes tkSpinRev { from { transform: rotate(360deg); } to { transform: rotate(0deg); } }
 .think-lbl { background: linear-gradient(100deg, var(--ink-2) 0 42%, var(--ink) 50%, var(--ink-2) 58% 100%) 0 0 / 300% 100%; -webkit-background-clip: text; background-clip: text;
   -webkit-text-fill-color: transparent; animation: thinkLight 2.4s linear infinite; }
 @keyframes thinkLight { from { background-position: 100% 0; } to { background-position: 0 0; } }
