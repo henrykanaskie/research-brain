@@ -693,7 +693,7 @@ $("#retryBtn").addEventListener("click", checkServer);
 async function connect() {
   const code = $("#connectIn").value.trim();
   const say = (t) => { $("#connectMsg").textContent = t; };
-  if (!code) { say("Paste the code research brain shows in Library settings, Devices."); return; }
+  if (!code) { say("Paste the code from Settings › Adding papers › Connect the Chrome extension."); return; }
   $("#connectBtn").disabled = true; say("Connecting");
   try {
     const d = await api("/api/extension/connect", { method: "POST", body: JSON.stringify({ code }) });

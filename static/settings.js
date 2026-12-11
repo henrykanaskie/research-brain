@@ -315,6 +315,34 @@
     }
     modeSec.append(el('p', { class: 'ls-p', text: 'The research_brain browser extension reads the page you are looking at, in your own browser session, one paper per click. research_brain never uses your logins.' }));
 
+    // Browser extension setup + one-time connect code (replaces burying it under Phone pairing)
+    const extSec = el('section', { class: 'ls-sec', id: 'ls-extension' },
+      el('div', { class: 'ls-h', text: 'Connect the Chrome extension' }),
+      el('ol', { class: 'ls-p', style: 'margin:4px 0 10px;padding-left:18px;display:flex;flex-direction:column;gap:4px' },
+        el('li', { text: 'Open chrome://extensions in Chrome and turn on Developer mode (top right).' }),
+        el('li', { text: 'Click Load unpacked and select the unzipped research-brain-extension folder (from the installer zip or your repo\'s extension/ folder).' }),
+        el('li', { text: 'Click Get connect code below, then click the Research Brain icon in Chrome\'s toolbar and paste the code.' })));
+    const extCodeBox = el('div', { class: 'ls-row', hidden: true, style: 'margin-top:8px;flex-wrap:wrap;align-items:center' });
+    const extBtn = el('button', { type: 'button', class: 'btn btn-sm', text: 'Get connect code' });
+    extBtn.addEventListener('click', async () => {
+      extBtn.disabled = true;
+      try {
+        const d = await api('/api/pair/start', { method: 'POST' });
+        const codeEl = el('code', { class: 'ls-path', text: d.code, style: 'font-weight:600;letter-spacing:.08em;padding:4px 10px' });
+        extCodeBox.hidden = false;
+        extCodeBox.replaceChildren(
+          codeEl,
+          el('button', { type: 'button', class: 'btn btn-sm', text: 'Copy code', onclick: async () => {
+            try { await navigator.clipboard.writeText(d.code); say('Code copied. Paste it into the Chrome extension popup.'); }
+            catch { say('Select the code and copy it.', true); }
+          } }),
+          el('span', { class: 'ls-p', style: 'margin:0', text: 'Works once, valid for 10 minutes.' }),
+        );
+      } catch (e) { say(e.message || 'Could not make a connect code.', true); }
+      finally { extBtn.disabled = false; }
+    });
+    extSec.append(el('div', { class: 'ls-row' }, extBtn), extCodeBox);
+
     // Export / import
     const withPdfs = el('input', { type: 'checkbox' }); withPdfs.checked = true;
     const exp = el('button', { class: 'btn', type: 'button', text: 'Export library…' });
@@ -374,7 +402,7 @@
     // Tabs keep each kind of setting together; the search box looks through all of them at once.
     const TABS = [
       { id: 'library', name: 'Library', secs: [papSec, docSec, bkSec, profSec, ioSec, advSec] },
-      { id: 'papers', name: 'Adding papers', secs: [keySec, modeSec, oaSec, libSecAccess, ocrSec] },
+      { id: 'papers', name: 'Adding papers', secs: [extSec, keySec, modeSec, oaSec, libSecAccess, ocrSec] },
       { id: 'ai', name: 'AI and privacy', secs: [agentSec, privSec, offSec, qSec] },
       { id: 'citations', name: 'Citations', secs: [citeSec] },
       { id: 'creations', name: 'Creations', secs: [crSec, tplSec, cpSec] },
