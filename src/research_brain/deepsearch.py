@@ -213,7 +213,7 @@ class Search:
 
     def __init__(self, *, topic: str, aspects: list[dict], queries: list[str], depth: dict, pool, published,
                  ask=None, sim=None, rel_floor: float = 0.14, sources=None, cites=None, read=None,
-                 progress=None, stopped=None, online: bool = True):
+                 progress=None, stopped=None, online: bool = True, checkpoint=None, resume: dict | None = None):
         self.topic, self.aspects, self.queries, self.d = topic, aspects, list(queries), depth
         self.pool, self.published, self.ask = pool, published, ask
         self.sim = sim or (lambda text, texts: scout.similarity(text, texts))
@@ -224,6 +224,8 @@ class Search:
         self.progress = progress or (lambda **kw: None)
         self.stopped = stopped or (lambda: False)
         self.online = online
+        self._checkpoint = checkpoint
+        self._resume = resume
         self.log = {"searches": [], "rounds": [], "refined": [], "saturated": False, "errors": [],
                     "screened_by_ai": 0, "screened_locally": 0, "read": [], "unread": [], "ai_screening": ask is not None,
                     # for the run record (app/runrecord.py): records as they arrived, before one entry per paper
@@ -503,24 +505,75 @@ class Search:
                     p["note"] = note
         return notes
 
+    # ---- checkpoint & resume
+    PHASES = ("search", "screen", "refine", "snowball", "read_full")
+
+    def snapshot(self, step: str) -> dict:
+        """Serializable mid-run state so an interrupted deep search resumes from `step` instead of restarting."""
+        return {"step": step, "items": list(self.pool.items),
+                "expanded": [i for i, p in enumerate(self.pool.items) if id(p) in self.expanded],
+                "log": self.log, "sent": self.sent, "queries": list(self.queries)}
+
+    def restore(self, snap: dict) -> str:
+        """Load a prior snapshot into this search and return the last completed phase name."""
+        if not isinstance(snap, dict) or snap.get("step") not in self.PHASES:
+            return ""
+        self.pool.items.clear()
+        self.pool.by_key.clear()
+        for raw in snap.get("items") or []:
+            if not isinstance(raw, dict):
+                continue
+            item = dict(raw)
+            self.pool.items.append(item)
+            for k in scout.paper_keys(item):
+                self.pool.by_key[k] = item
+        if isinstance(snap.get("log"), dict):
+            self.log.update(snap["log"])
+        self.sent = int(snap.get("sent") or 0)
+        if isinstance(snap.get("queries"), list) and snap["queries"]:
+            self.queries = list(snap["queries"])
+        self.expanded = {id(self.pool.items[i]) for i in (snap.get("expanded") or [])
+                         if isinstance(i, int) and 0 <= i < len(self.pool.items)}
+        self._score()
+        return str(snap["step"])
+
+    def _save(self, step: str) -> None:
+        if self._checkpoint is not None:
+            try:
+                self._checkpoint(self.snapshot(step))
+            except Exception as e:
+                print(f"[research_brain] deepsearch checkpoint ({step}): {e!r}")
+
     # ---- all of it
     def gather(self, store=None):
-        self.progress(stage="searching")
-        self.search(self.queries, "your searches")
-        self._check()
-        self.progress(stage="screening", examined=len(self.pool.items))
-        self.screen(self._budget(), "your searches")
-        self._check()
-        new = self.refine()
-        if new:
+        done = self.restore(self._resume) if self._resume else ""
+        done_at = self.PHASES.index(done) if done in self.PHASES else -1
+        if done_at < 0:
             self.progress(stage="searching")
-            self.search(new, "the field's own words")
+            self.search(self.queries, "your searches")
+            self._save("search")
+        self._check()
+        if done_at < 1:
             self.progress(stage="screening", examined=len(self.pool.items))
-            self.screen(self._budget(), "the field's own words")
+            self.screen(self._budget(), "your searches")
+            self._save("screen")
         self._check()
-        self.snowball()
+        if done_at < 2:
+            new = self.refine()
+            if new:
+                self.progress(stage="searching")
+                self.search(new, "the field's own words")
+                self.progress(stage="screening", examined=len(self.pool.items))
+                self.screen(self._budget(), "the field's own words")
+            self._save("refine")
         self._check()
-        self.read_full(store)
+        if done_at < 3:
+            self.snowball()
+            self._save("snowball")
+        self._check()
+        if done_at < 4:
+            self.read_full(store)
+            self._save("read_full")
 
     def coverage(self) -> dict:
         rel = self.relevant()

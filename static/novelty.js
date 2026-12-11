@@ -327,9 +327,20 @@
     return kids;
   }
 
+  function resumeBtn(r) {
+    if (!r || !r.resumable) return null;
+    return h('button', { class: 'btn btn-sm', type: 'button', text: 'Resume from checkpoint', onclick: async (e) => {
+      const b = e.currentTarget; b.disabled = true; b.textContent = 'Resuming…';
+      try {
+        const res = await api('POST', `/api/novelty/runs/${enc(r.id)}/resume`);
+        if (res && res.run) { RUNS.set(res.run.id, res.run); N.told.delete(res.run.id); paintRun(res.run); pollRun(res.run.id); }
+      } catch (err) { toastErr(err, 'Could not resume'); b.disabled = false; b.textContent = 'Resume from checkpoint'; }
+    } });
+  }
+
   function reportKids(r) {
     if (running(r)) return progressKids(r);
-    if (r.status === 'error') return [h('div', { class: 'nv-err', text: r.error || 'The check failed.' })];
+    if (r.status === 'error') return [h('div', { class: 'nv-err', text: r.error || 'The check failed.' }), resumeBtn(r)].filter(Boolean);
     if (isTopic(r)) return topicKids(r);
     const c = r.counts || {};
     const kids = [h('div', { class: 'nv-meta' }, h('span', { text: isDeep(r) ? examinedLine(r) : `${c.examined || r.examined || 0} papers examined, from abstracts${r.online ? '' : ', your library only'}` })),
@@ -606,6 +617,8 @@
     kids.push(h('div', { class: 'nv-meta' }, ...meta.map((m) => h('span', { text: m })), h('span', { class: 'sp' }), forget));
     if (r.status === 'error') {
       kids.push(h('div', { class: 'nv-err', text: r.error || 'The check failed.' }));
+      const rbBtn = resumeBtn(r);
+      if (rbBtn) kids.push(rbBtn);
       put(...kids);
       return;
     }

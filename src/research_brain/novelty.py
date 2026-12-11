@@ -598,6 +598,35 @@ def _report_check(text: str, papers: list[dict]) -> dict:
         return {}
 
 
+def _ckpt_path(store, rid: str) -> Path:
+    return Path(store.root) / "state" / "novelty-ckpt" / f"{rid}.json"
+
+
+def _save_ckpt(store, rid: str, snap: dict) -> None:
+    from . import fsio as _fsio
+    p = _ckpt_path(store, rid)
+    p.parent.mkdir(parents=True, exist_ok=True)
+    tmp = p.with_suffix(".json.tmp")
+    tmp.write_text(json.dumps(snap, ensure_ascii=False), encoding="utf-8")
+    _fsio.replace(tmp, p)
+
+
+def _load_ckpt(store, rid: str) -> dict | None:
+    p = _ckpt_path(store, rid)
+    try:
+        data = json.loads(p.read_text(encoding="utf-8"))
+        return data if isinstance(data, dict) else None
+    except (OSError, ValueError):
+        return None
+
+
+def _clear_ckpt(store, rid: str) -> None:
+    try:
+        _ckpt_path(store, rid).unlink(missing_ok=True)
+    except OSError:
+        pass
+
+
 def stop(rid: str) -> bool:
     """Stop a deep run: it writes up what it has gathered. False when it isn't running."""
     if rid not in RUNNING:
@@ -606,7 +635,42 @@ def stop(rid: str) -> bool:
     return True
 
 
-def run_deep(store, rid: str, *, ask=None, sources=None, cites=None, sim=None, read=None) -> dict:
+def resume(store, rid: str, *, ask=None, sim=None, on_done=None, wait: bool = False,
+           sources=None, cites=None, read=None) -> dict:
+    """Resume an interrupted deep run from its last saved phase checkpoint."""
+    r = get(store, rid)
+    if r is None:
+        raise KeyError(rid)
+    if rid in RUNNING:
+        raise NoveltyError("That run is already in progress.")
+    snap = _load_ckpt(store, rid)
+    if not snap:
+        raise NoveltyError("No saved checkpoint to resume from.")
+    _update(store, rid, status="running", error="", finished_at="", stage=snap.get("step") or "searching")
+    RUNNING.add(rid)
+
+    def work():
+        try:
+            run_deep(store, rid, ask=ask, sim=sim, sources=sources, cites=cites, read=read, resume=snap)
+        except Exception as e:
+            _update(store, rid, status="error", finished_at=now_iso(), error=str(e)[:400] or e.__class__.__name__)
+        finally:
+            RUNNING.discard(rid)
+            STOP.discard(rid)
+            if on_done is not None:
+                try:
+                    on_done(get(store, rid) or {"id": rid})
+                except Exception as e:
+                    print(f"[research_brain] novelty: couldn't announce the resumed check: {e!r}")
+    if wait:
+        work()
+    else:
+        threading.Thread(target=work, daemon=True, name=f"rb-novelty-resume-{rid}").start()
+    return get(store, rid) or r
+
+
+def run_deep(store, rid: str, *, ask=None, sources=None, cites=None, sim=None, read=None,
+             resume: dict | None = None) -> dict:
     """A Thorough or Exhaustive run (app/deepsearch.py): Deep research's report, or a deep novelty check."""
     from . import deepsearch
     r = get(store, rid)
@@ -633,7 +697,8 @@ def run_deep(store, rid: str, *, ask=None, sources=None, cites=None, sim=None, r
 
     srch = deepsearch.Search(topic=topic, aspects=parts, queries=r["queries"], depth=d, pool=pool, published=published,
                              ask=ask, sim=sim, rel_floor=f_rel, sources=sources, cites=cites, read=read,
-                             progress=progress, stopped=lambda: rid in STOP, online=r["online"])
+                             progress=progress, stopped=lambda: rid in STOP, online=r["online"],
+                             checkpoint=lambda snap: _save_ckpt(store, rid, snap), resume=resume)
     stopped = False
     try:
         srch.gather(store)
@@ -679,6 +744,7 @@ def run_deep(store, rid: str, *, ask=None, sources=None, cites=None, sim=None, r
                 years=dict(sorted(years.items())), report=report[:60000], report_check=report_check, errors=errors,
                 chars_sent=srch.sent,
                 coverage=srch.coverage(), stopped=stopped, papers=[_paper_out(p) for p in rel[:DEEP_KEEP]])
+        _clear_ckpt(store, rid)
         return get(store, rid)
 
     # a deep novelty check: local bands for every paper, then the AI judges the closest against the idea's parts
@@ -766,6 +832,7 @@ def run_deep(store, rid: str, *, ask=None, sources=None, cites=None, sim=None, r
             years=dict(sorted(years.items())), verdict=verdict, uncovered=uncovered,
             uncovered_check=_report_check(uncovered, near), errors=errors, chars_sent=srch.sent,
             coverage=srch.coverage(), stopped=stopped, papers=[_paper_out(p) for p in kept[:DEEP_KEEP]])
+    _clear_ckpt(store, rid)
     return get(store, rid)
 
 
@@ -773,10 +840,10 @@ def run_deep(store, rid: str, *, ask=None, sources=None, cites=None, sim=None, r
 def get(store, rid: str) -> dict | None:
     alive = set(RUNNING)  # before reading: a check that ends between the two would read as "running", not running
     r = next((x for x in load(store)["runs"] if x["id"] == rid), None)
-    return _out(r, alive) if r else None
+    return _out(r, alive, store) if r else None
 
 
-def _out(r: dict, alive: set | None = None) -> dict:
+def _out(r: dict, alive: set | None = None, store=None) -> dict:
     """A run as the API shows it. `alive` is RUNNING as it was *before* the run was read from the file: a check
     that finished in between was saved as done after that read, so with RUNNING read afterwards a run still
     "running" in the file looked stopped by a restart (seen as a check that errored the moment it finished)."""
@@ -784,17 +851,19 @@ def _out(r: dict, alive: set | None = None) -> dict:
     out = {**r, "running": r["id"] in (RUNNING if alive is None else alive), "tokens": budget.tokens(r.get("chars_sent") or 0)}
     if out["status"] == "running" and not out["running"]:  # left "running" by a restart
         out["status"], out["error"] = "error", out.get("error") or "Stopped when the app closed. Check again."
+    if store is not None:
+        out["resumable"] = bool(out["status"] == "error" and not out["running"] and _ckpt_path(store, out["id"]).is_file())
     return out
 
 
 def all_runs(store) -> list[dict]:
     alive = set(RUNNING)
-    return [_out(r, alive) for r in load(store)["runs"]]
+    return [_out(r, alive, store) for r in load(store)["runs"]]
 
 
 def runs_for(store, note_id: str) -> list[dict]:
     alive = set(RUNNING)
-    return [_out(r, alive) for r in load(store)["runs"] if r.get("note_id") == note_id]
+    return [_out(r, alive, store) for r in load(store)["runs"] if r.get("note_id") == note_id]
 
 
 def delete(store, rid: str) -> None:
@@ -804,3 +873,4 @@ def delete(store, rid: str) -> None:
             raise KeyError(rid)
         data["runs"] = [r for r in data["runs"] if r["id"] != rid]
         _save(store, data)
+    _clear_ckpt(store, rid)

@@ -218,6 +218,27 @@ def api_novelty_stop(rid: str):
     return {"stopping": novelty.stop(rid)}
 
 
+@router.post("/api/novelty/runs/{rid}/resume", status_code=202)
+def api_novelty_resume(rid: str):
+    """Resume an interrupted deep research / novelty run from its last saved checkpoint."""
+    r = novelty.get(ctx.store, rid)
+    if r is None:
+        raise HTTPException(404, "No such novelty check")
+    nid = r.get("note_id") or ""
+    n = _note(nid) if nid else None
+    acc = _access(n)
+    use_ai = bool(acc["ai"])
+    try:
+        row = novelty.resume(
+            ctx.store, rid,
+            ask=_asker(nid, _purpose(r.get("kind") or "novelty", r.get("depth") or "thorough")) if use_ai else None,
+            sim=_sim(), on_done=_announce, sources=ctx.sources, cites=ctx.cites, read=ctx.read,
+        )
+    except novelty.NoveltyError as e:
+        raise HTTPException(409, str(e))
+    return {"run": {**row, "running": True}, **acc}
+
+
 @router.delete("/api/novelty/runs/{rid}")
 def api_novelty_delete(rid: str):
     try:
