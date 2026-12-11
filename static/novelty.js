@@ -310,7 +310,7 @@
     const deep = isDeep(r);
     const st = (deep ? DEEP_STAGE : STAGE)[r.stage] || 'Working';
     const label = r.stage === 'citations' && r.round ? `${st} (round ${r.round})` : st;
-    const kids = [rb.working(deep ? label : `${label}${r.examined ? ` · ${r.examined} papers so far` : ''}`, Date.parse(r.started_at) || Date.now(), { think: true, mode: isTopic(m) ? 'deep' : 'novelty' })];
+    const kids = [rb.working(deep ? label : `${label}${r.examined ? ` · ${r.examined} papers so far` : ''}`, Date.parse(r.started_at) || Date.now(), { think: true, mode: isTopic(r) ? 'deep' : 'novelty' })];
     if (deep) {
       const bits = [r.examined ? `${plural(r.examined, 'paper')} found` : '', r.screened ? `${r.screened.toLocaleString()} screened` : '',
         r.relevant ? `${r.relevant.toLocaleString()} relevant` : '', r.read ? `${r.read.toLocaleString()} read in full` : ''].filter(Boolean);

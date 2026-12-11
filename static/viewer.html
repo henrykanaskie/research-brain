@@ -272,9 +272,9 @@ body.ask-tab #title{opacity:1}
 .am.wait .txt{color:var(--ink-2);font:italic 14px var(--serif)}
 .am.err .txt{color:var(--red);border-left-color:var(--red);font:13px/1.5 var(--sans)}
 .am.err .retry{margin-top:6px;height:26px;line-height:24px;padding:0 10px;border-color:var(--rule)}
-.cite{font:500 12px var(--sans);color:var(--machine);background:none;border:0;padding:0 1px;cursor:pointer;text-decoration:none;white-space:nowrap}
-.cite:hover{text-decoration:underline}
-a.cite{color:var(--machine)}
+.cite{font:500 11.5px/1.4 var(--sans);color:var(--ink-2);background:color-mix(in srgb,var(--ink) 5.5%,transparent);border:1px solid color-mix(in srgb,var(--ink) 11%,transparent);border-radius:5px;padding:1px 6px;margin:0 1px;cursor:pointer;text-decoration:none;white-space:nowrap;transition:background .12s,border-color .12s,color .12s}
+.cite:hover{color:var(--red);background:color-mix(in srgb,var(--red) 9%,transparent);border-color:color-mix(in srgb,var(--red) 35%,transparent);text-decoration:none}
+a.cite{color:var(--ink-2)}
 /* citations the app could not confirm (static/citecheck.js): the mark is drawn, never part of the text */
 .cite-flag::before{content:attr(data-flag)}
 .cite-flag{display:inline-block;line-height:1.35;text-decoration:none}

@@ -787,8 +787,8 @@
     // a page or section citation into a linked article (no PDF file) opens the article on its own site
     const root = n && (page || sec) && (n.type === 'fragment' ? S.nodes.get(n.parent) : n);
     if (root && !root.has_pdf && root.source === 'linked' && httpUrl(root.url)) {
-      const where = page ? `p.&nbsp;${esc(page)}` : `§${esc(truncate(sec, 24))}`;
-      const lbl = `${esc(truncate(alias || n.title, 48))}<span class="cite-page">${where}</span>`;
+      const where = page ? `p.&nbsp;${esc(page)}` : `§${esc(truncate(sec, 20))}`;
+      const lbl = `${esc(truncate(alias || n.title, 26))}<span class="cite-page">${where}</span>`;
       const a = `<a class="cite linked" data-cid="${esc(root.id)}" data-cpage="${esc(page || '')}" href="${esc(linkedHref(root, page, sec))}" target="_blank" rel="noopener noreferrer" title="${esc(`${root.title}, ${page ? 'page ' + page : '§' + sec} (opens the article)`)}">`;
       if (put && /(LEPH|KXPH)\d+X[LK]/.test(alias)) return put(a) + alias + put(`<span class="cite-page">${where}</span></a>`);
       return put ? put(a + lbl + '</a>') : a + lbl + '</a>';
@@ -797,7 +797,7 @@
     // a page citation into a paper with a PDF opens the viewer at that page (fragments: their parent's PDF)
     const pdfNode = n && page && (n.type === 'fragment' ? S.nodes.get(n.parent) : n);
     if (pdfNode && pdfNode.has_pdf) {
-      const lbl = `${esc(truncate(alias || n.title, 48))}<span class="cite-page">p.&nbsp;${esc(page)}</span>`;
+      const lbl = `${esc(truncate(alias || n.title, 26))}<span class="cite-page">p.&nbsp;${esc(page)}</span>`;
       const a = `<a class="cite" href="/viewer/${encodeURIComponent(pdfNode.id)}#page=${esc(page)}" target="_blank" rel="noopener" title="${esc(`${pdfNode.title}, page ${page} (opens the PDF)`)}">`;
       if (put && /(LEPH|KXPH)\d+X[LK]/.test(alias)) return put(a) + alias + put(`<span class="cite-page">p.&nbsp;${esc(page)}</span></a>`);
       return put ? put(a + lbl + '</a>') : a + lbl + '</a>';
@@ -809,7 +809,7 @@
     const open = n ? `<span role="button" tabindex="0" class="cite" data-open="${esc(n.id)}" data-cpage="${esc(page || '')}" title="${esc(n.title)}">`
       : `<span role="button" tabindex="0" class="cite unresolved" data-create="${esc(id)}" title="${esc(`No note called “${id}” yet. Click to create it.`)}">`;
     if (put && /(LEPH|KXPH)\d+X[LK]/.test(label)) return put(open) + label + put('</span>');
-    const html = open + esc(truncate(label, 48)) + '</span>';
+    const html = open + esc(truncate(label, 26)) + '</span>';
     return put ? put(html) : html;
   }
 
@@ -8322,10 +8322,20 @@
         kids.push(h('div', { class: 'msg error' }, h('div', { class: 'msg-role', text: `${AI()} couldn't answer` }), h('div', { class: 'msg-body', text: m.content }),
           h('div', { class: 'actions' }, h('button', { class: 'btn btn-sm needs-claude', type: 'button', text: 'Retry', onclick: () => retryChat(i) }))));
       } else {
-        const src = (m.sources || []).length ? h('div', { class: 'sources' }, h('span', { class: 'lbl', text: 'Sources' }),
-          m.sources.map((s) => h('button', { type: 'button', class: 'src', title: tt(s.title), onclick: () => openNote(s.id, { center: true }) },
-            h('span', { class: 'tdot ' + nodeType(s.id) }), h('span', { class: 't', html: th(s.title || s.id) }),
-            s.score != null ? h('span', { class: 's', text: Number(s.score).toFixed(2) }) : null))) : null;
+        const srcRow = (s) => h('button', { type: 'button', class: 'src', title: s.score != null ? `${tt(s.title)} (match ${Number(s.score).toFixed(2)})` : tt(s.title), onclick: () => openNote(s.id, { center: true }) },
+          h('span', { class: 'tdot ' + nodeType(s.id) }), h('span', { class: 't', html: th(s.title || s.id) }),
+          s.score != null ? h('span', { class: 's', text: Number(s.score).toFixed(2) }) : null);
+        const SRC_SHOW = 4;
+        let src = null;
+        if ((m.sources || []).length) {
+          src = h('div', { class: 'sources' }, h('span', { class: 'lbl', text: 'Sources' }),
+            m.sources.slice(0, SRC_SHOW).map(srcRow));
+          if (m.sources.length > SRC_SHOW) {
+            const more = h('button', { type: 'button', class: 'src-more', text: `+${m.sources.length - SRC_SHOW} more`,
+              onclick: () => { more.replaceWith(...m.sources.slice(SRC_SHOW).map(srcRow)); } });
+            src.append(more);
+          }
+        }
         const ICO_COPY = '<svg width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" aria-hidden="true"><rect x="6.5" y="6.5" width="10" height="10" rx="2"/><path d="M13.5 6.5V5a1.5 1.5 0 0 0-1.5-1.5H5A1.5 1.5 0 0 0 3.5 5v7A1.5 1.5 0 0 0 5 13.5h1.5"/></svg>';
         const ICO_OK = '<svg width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.5 10.5l3.5 3.5 7.5-8"/></svg>';
         // the whole answer in one click, labelled so it's plain to see (static/codeblocks.js; it used to be a faint icon)
@@ -8493,13 +8503,15 @@
       if (p.linked && httpUrl(p.url) && p.src === 'text') return h('a', { ...attrs, href: httpUrl(p.url), target: '_blank', rel: 'noopener noreferrer' }, ...kids);
       return h('button', { ...attrs, type: 'button', onclick: () => openNote(p.id, { center: true }) }, ...kids);
     };
-    const box = h('div', { class: 'passages' }, h('span', { class: 'lbl', text: `Passages ${ai()} read` }), ps.slice(0, SHOW).map(row));
+    const list = h('div', { class: 'psg-list' }, ps.slice(0, SHOW).map(row));
     if (ps.length > SHOW) {
       const more = h('button', { type: 'button', class: 'psg-more', text: `Show ${ps.length - SHOW} more`,
         onclick: () => { more.replaceWith(...ps.slice(SHOW).map(row)); } });
-      box.append(more);
+      list.append(more);
     }
-    return box;
+    return h('details', { class: 'passages' },
+      h('summary', { class: 'lbl' }, `Passages ${ai()} read `, h('span', { class: 'psg-count', text: String(ps.length) })),
+      list);
   }
 
   /** The conversation as the agent is sent it (each message as it is fingerprinted for compacting,
