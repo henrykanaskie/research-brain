@@ -1630,7 +1630,7 @@ html #chat.chat-v2 .msg.assistant .machine.streaming .machine-head > span.think-
 @media (prefers-reduced-motion: reduce) { .think g { animation: none; } .think .t1 { opacity: 1; } .think-lbl { animation: none; -webkit-text-fill-color: currentColor; background: none; } }
 /* the row of tools under the question: every icon is red, a tool pointed at or open turns red, and a choice that
    is on (a format to make, an answer mode other than Quick) is red on a red wash where it was ochre */
-#chat.chat-v2 { --red-soft: color-mix(in srgb, var(--red) 45%, var(--ink-2)); }  /* the resting icons and words: a relaxed red, so the full red stays with the question box's edge, the send button and what is pointed at or on */
+#chat.chat-v2 { --red-soft: var(--ink-2); }  /* resting icons and words stay calm graphite; full carmine is reserved for hover, active choices, focus, and send */
 html #chat.chat-v2 .cmp-bar :is(.ch-icon, .mk-btn, .chat-mic, .chat-voice, .cmp-sym, .cmp-plus-btn, .cmp-clip) svg:not(.cmp-chev) { color: var(--red-soft); }  /* every tool's icon is red; its word stays ink */
 html #chat.chat-v2 .cmp-bar :is(.ch-icon, .mk-btn, .chat-mic, .chat-voice, .cmp-sym, .cmp-plus-btn, .cmp-clip):is(:hover, [aria-expanded="true"]) { color: var(--red); }
 html #chat.chat-v2 .ch-tools .ch-icon:not(#btn-chat-close) > svg { color: var(--red-soft); }  /* and the icons beside the chat's title, all but Close */
