@@ -443,7 +443,7 @@ def test_library_settings_tabs_search_folders_and_no_update_ui(ctx, server, tmp_
     page.locator("#ls-advanced summary").click()
     page.locator("#ls-advanced").get_by_role("button", name="Choose folder…").click()  # check a folder for duplicates
     expect(page.locator("#ls-scan-folder")).to_have_value(str(folder))
-    expect(page.locator("#library-settings .ls-tab", has_text="Devices")).to_have_text("Devices")
+    assert page.locator("#library-settings .ls-tab", has_text="Devices").count() == 0
     assert page.locator("#ls-updates").count() == 0
     page.wait_for_timeout(4500)  # the old update check ran after 4 s
     assert page.locator("#rb-update-chip").count() == 0

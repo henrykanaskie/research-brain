@@ -337,17 +337,10 @@ def test_pairing_a_phone(browser, pw, server):
     assert r.status == 401
     expect(p.locator("h1")).to_have_text("Pair this device from your computer")
     assert p.evaluate("fetch('/api/graph').then(r => r.status)") == 401
-    # the computer makes a code (Library settings, Phones and tablets) and shows a QR code
-    laptop = context(browser, pw, server, viewport={"width": 1280, "height": 800})
-    lp = open_app(laptop, server)
-    lp.evaluate("RB.commands.run('library.settings')")
-    lp.locator("#library-settings .ls-tab", has_text="Devices").click()
-    sec = lp.locator("#ls-devices")
-    expect(sec).to_contain_text("No paired devices")
-    sec.locator("button", has_text="Pair a phone").click()
-    expect(sec.locator(".m-qr svg")).to_be_visible()
-    url = sec.locator(".m-pair-url").text_content()
-    assert url.startswith(server["phone"] + "/pair?code=")
+    # the computer makes a one-time pairing code via the local API
+    assert call(server["base"], "GET", "/api/devices")["devices"] == []
+    started = call(server["base"], "POST", "/api/pair/start", {})
+    url = f"{server['phone']}/pair?code={started['code']}"
     # the phone opens it and pairs
     p.goto(url)
     p.fill("#name", "Test iPhone")
@@ -363,19 +356,17 @@ def test_pairing_a_phone(browser, pw, server):
     expect(o.locator("#msg")).to_contain_text("expired or was already used")
     assert o.evaluate("fetch('/api/graph').then(r => r.status)") == 401
     # lite: computer-only things are hidden or refused on the phone
-    p.evaluate("RB.commands.run('library.settings')")
-    expect(p.locator("#ls-devices")).to_contain_text("is paired with your computer")
     assert p.evaluate("fetch('/api/pair/start', {method: 'POST'}).then(r => r.status)") == 403
     assert p.evaluate("fetch('/api/devices').then(r => r.status)") == 403
     expect(p.locator("#btn-zotero")).to_be_hidden()
     # revoke from the computer: the phone is locked out at once
-    expect(sec.locator("li", has_text="Test iPhone")).to_be_visible(timeout=10_000)
-    lp.locator("#ls-devices li", has_text="Test iPhone").locator("button", has_text="Revoke").click()
-    lp.locator("#modal-ok").click()
-    expect(sec).to_contain_text("No paired devices")
+    devs = call(server["base"], "GET", "/api/devices")["devices"]
+    assert len(devs) == 1 and devs[0]["name"] == "Test iPhone"
+    call(server["base"], "DELETE", f"/api/devices/{devs[0]['id']}")
+    assert call(server["base"], "GET", "/api/devices")["devices"] == []
     r = p.goto(server["phone"] + "/")
     assert r.status == 401
     # this computer never needed any of it
     assert call(server["base"], "GET", "/api/device")["local"] is True
-    for c in (phone, laptop, other):
+    for c in (phone, other):
         c.close()
