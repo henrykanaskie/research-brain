@@ -6316,6 +6316,11 @@
       acts.push(h('button', { class: 'btn' + (busy ? ' busy' : ''), disabled: busy, 'data-act': 'discover',
         title: have ? 'Jump to the related papers below' : 'References, citations and recommendations from Semantic Scholar',
         onclick: (e) => (have ? showDiscover(n.id) : runDiscover(n.id, e.currentTarget)) }, have ? 'Show related papers' : 'Find related papers'));
+      if (window.__rbRefExplorer) {
+        acts.push(h('button', { class: 'btn btn-text', 'data-act': 'ref-explorer',
+          title: 'Explore references, see why this paper cited each one, and trace backward or forward',
+          onclick: () => window.__rbRefExplorer.openLineage({ nid: n.id, title: n.title }) }, 'Explore references'));
+      }
     }
     if (n.type === 'paper') {
       acts.unshift(h('button', { class: 'btn btn-ask-paper needs-claude', 'data-act': 'ask-paper', title: `Talk with ${ai()} about this paper: it reads the paper and your notes on it`, onclick: () => chatAboutPaper(n.id) }, 'Ask about this paper'));

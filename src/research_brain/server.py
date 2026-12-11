@@ -585,10 +585,11 @@ PASSAGE_HEAD_RE = re.compile(r"(?m)^\[\[")  # (a backslash can't sit inside an f
 
 
 # ---------------------------------------------------------------- AI agents, usage, folder picker, lookup keys, locate (agents_api.py)
-from . import agents_api  # noqa: E402
+from . import agents_api, refexplorer  # noqa: E402
 from .agents_api import AIUsageIn, pick_folder_command  # noqa: E402, F401
 agents_api.install(app, store=store, root_of=_root, fulltext=_fulltext,
                    pick_folder_cmd=lambda prompt: pick_folder_command(prompt))
+refexplorer.install(app, store=store, root_of=_root, fulltext=_fulltext_needed)
 
 
 class _HistoryIn(BaseModel):
