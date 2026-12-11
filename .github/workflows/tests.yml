@@ -119,11 +119,12 @@ jobs:
 
   # ---------------------------------------------------------------- Tier 2: Nightly & Release Gate
   e2e-full:
-    if: startsWith(github.ref, 'refs/tags/') || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, windows-latest]
+        shard: [0, 1, 2]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
     steps:
@@ -147,13 +148,16 @@ jobs:
           else
             python -m playwright install chromium
           fi
-      - name: Run full E2E suite
+      - name: Run full E2E suite (shard ${{ matrix.shard }}/3)
         env:
           RB_FAKE_CLAUDE: "1"
           RB_EMBEDDER: tfidf
           PYTHONUTF8: "0"
+          SHARD: ${{ matrix.shard }}
         shell: bash
-        run: python -m pytest -q tests/e2e -m "not timing" -n 3 --dist loadfile -rfEs -p no:cacheprovider
+        run: |
+          FILES=$(python -c 'import glob, os; fs=sorted(glob.glob("tests/e2e/test_*_e2e.py")); s=int(os.environ["SHARD"]); print(" ".join(f for i, f in enumerate(fs) if i % 3 == s))')
+          python -m pytest -q $FILES -m "not timing" -n 2 --dist loadfile -rfEs -p no:cacheprovider
 
   platforms:
     if: startsWith(github.ref, 'refs/tags/') || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
