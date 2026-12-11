@@ -960,6 +960,160 @@
     return api;
   };
 
+  // ---------- staged animated explainer (<rb-stages> + rb.stages): Play/Pause, Prev/Next, scrubber, stage pills,
+  //            and synchronized narration + KaTeX equation, driving a canvas/SVG draw(state, params) callback.
+  define('rb-stages', class extends HTMLElement {
+    connectedCallback() {
+      if (this._built) return;
+      this._built = true;
+      this.innerHTML =
+        '<div class="rb-st-pills" role="tablist" aria-label="Stages"></div>' +
+        '<div class="rb-st-card">' +
+          '<div class="rb-st-head"><span class="rb-st-num"></span><span class="rb-st-title"></span></div>' +
+          '<p class="rb-st-text"></p>' +
+          '<div class="rb-st-eq" hidden></div>' +
+        '</div>' +
+        '<div class="rb-st-bar">' +
+          '<button type="button" class="primary" data-st="play" aria-pressed="false">Play</button>' +
+          '<button type="button" data-st="prev" aria-label="Previous stage">Prev</button>' +
+          '<button type="button" data-st="next" aria-label="Next stage">Next</button>' +
+          '<input type="range" class="rb-st-scrub" min="0" max="1" step="0.001" value="0" aria-label="Timeline progress">' +
+          '<button type="button" class="rb-st-speed" data-st="speed" title="Playback speed">1x</button>' +
+        '</div>';
+    }
+  });
+  rb.stages = function (o) {
+    o = o || {};
+    var stages = Array.isArray(o.stages) && o.stages.length ? o.stages : [{ title: 'Overview', text: '', duration: 4 }];
+    var durs = stages.map(function (s) { return Math.max(0.5, Number(s && s.duration) || 4); });
+    var starts = [], total = 0;
+    for (var i = 0; i < durs.length; i++) { starts.push(total); total += durs[i]; }
+    var SPEEDS = [0.5, 1, 1.5, 2], speedIdx = 1;
+    var reduced = typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
+    var api = { playing: false, t: 0, total: total, index: 0, u: 0, progress: 0, stage: stages[0], speed: 1 };
+    var stop = null, host = null, lastIdx = -1, loop = o.loop !== false;
+
+    function getHost() {
+      if (host) return host;
+      host = (o.el && (typeof o.el === 'string' ? document.querySelector(o.el) : o.el)) || document.querySelector('rb-stages');
+      if (!host) {
+        host = document.createElement('rb-stages');
+        (document.querySelector('main') || document.body).append(host);
+      }
+      if (!host._built && host.connectedCallback) host.connectedCallback();
+      return host;
+    }
+    function stateAt(t) {
+      t = Math.max(0, Math.min(total, t));
+      var idx = stages.length - 1;
+      for (var k = 0; k < stages.length; k++) {
+        if (t < starts[k] + durs[k] || k === stages.length - 1) { idx = k; break; }
+      }
+      var u = Math.max(0, Math.min(1, (t - starts[idx]) / durs[idx]));
+      api.t = t; api.index = idx; api.u = u; api.progress = total ? t / total : 0; api.stage = stages[idx];
+      return api;
+    }
+    function renderMeta() {
+      var h = getHost();
+      var playBtn = h.querySelector('[data-st="play"]');
+      var prevBtn = h.querySelector('[data-st="prev"]');
+      var nextBtn = h.querySelector('[data-st="next"]');
+      var scrub = h.querySelector('.rb-st-scrub');
+      var spdBtn = h.querySelector('[data-st="speed"]');
+      if (playBtn) { playBtn.textContent = api.playing ? 'Pause' : 'Play'; playBtn.setAttribute('aria-pressed', String(api.playing)); }
+      if (prevBtn) prevBtn.disabled = api.index <= 0 && api.u < 0.05;
+      if (nextBtn) nextBtn.disabled = !loop && api.index >= stages.length - 1;
+      if (scrub) { scrub.value = String(api.progress); fill(scrub); }
+      if (spdBtn) spdBtn.textContent = api.speed + 'x';
+      if (api.index !== lastIdx) {
+        lastIdx = api.index;
+        var pills = h.querySelectorAll('.rb-st-pills button');
+        pills.forEach(function (b, j) { b.setAttribute('aria-selected', String(j === api.index)); });
+        var st = api.stage || {};
+        var numEl = h.querySelector('.rb-st-num');
+        var titEl = h.querySelector('.rb-st-title');
+        var txtEl = h.querySelector('.rb-st-text');
+        var eqEl = h.querySelector('.rb-st-eq');
+        if (numEl) numEl.textContent = 'Step ' + (api.index + 1) + ' of ' + stages.length;
+        if (titEl) titEl.innerHTML = rb.label(st.title || ('Stage ' + (api.index + 1)));
+        if (txtEl) { txtEl.textContent = st.text || ''; txtEl.hidden = !st.text; rb.math(txtEl); }
+        if (eqEl) {
+          if (st.eq) {
+            eqEl.hidden = false;
+            if (window.katex) {
+              try { eqEl.innerHTML = window.katex.renderToString(String(st.eq), { displayMode: true, throwOnError: false, strict: 'ignore' }); }
+              catch (e) { eqEl.textContent = String(st.eq); }
+            } else { eqEl.textContent = String(st.eq); }
+          } else { eqEl.hidden = true; eqEl.textContent = ''; }
+        }
+      }
+    }
+    function draw() {
+      renderMeta();
+      if (o.draw) o.draw(api, rb.params());
+    }
+    api.pause = function () { if (stop) stop(); stop = null; api.playing = false; renderMeta(); };
+    api.play = function () {
+      if (api.playing) return;
+      if (api.t >= total - 1e-4) stateAt(0);
+      api.playing = true; renderMeta();
+      stop = rb.loop(function (dt) {
+        var nextT = api.t + Math.min(dt, 0.1) * api.speed;
+        if (nextT >= total) {
+          if (loop) nextT = nextT % total;
+          else { stateAt(total); draw(); api.pause(); return; }
+        }
+        stateAt(nextT);
+        draw();
+      });
+    };
+    api.toggle = function () { if (api.playing) api.pause(); else api.play(); };
+    api.go = function (idx) {
+      var k = Math.max(0, Math.min(stages.length - 1, Math.round(idx)));
+      stateAt(starts[k]); draw();
+    };
+    api.next = function () { api.go(api.index < stages.length - 1 ? api.index + 1 : (loop ? 0 : stages.length - 1)); };
+    api.prev = function () { api.go(api.u > 0.25 ? api.index : Math.max(0, api.index - 1)); };
+    api.seek = function (p) { stateAt(Math.max(0, Math.min(1, Number(p) || 0)) * total); draw(); };
+
+    function wire() {
+      var h = getHost();
+      var pills = h.querySelector('.rb-st-pills');
+      if (pills) {
+        pills.replaceChildren();
+        stages.forEach(function (st, k) {
+          var b = document.createElement('button');
+          b.type = 'button'; b.setAttribute('role', 'tab'); b.setAttribute('aria-selected', String(k === 0));
+          b.innerHTML = '<span class="rb-st-k">' + (k + 1) + '</span><span>' + rb.label(st.title || ('Stage ' + (k + 1))) + '</span>';
+          b.addEventListener('click', function () { api.go(k); });
+          pills.append(b);
+        });
+      }
+      var playBtn = h.querySelector('[data-st="play"]');
+      var prevBtn = h.querySelector('[data-st="prev"]');
+      var nextBtn = h.querySelector('[data-st="next"]');
+      var scrub = h.querySelector('.rb-st-scrub');
+      var spdBtn = h.querySelector('[data-st="speed"]');
+      if (playBtn) playBtn.addEventListener('click', function () { api.toggle(); });
+      if (prevBtn) prevBtn.addEventListener('click', function () { api.pause(); api.prev(); });
+      if (nextBtn) nextBtn.addEventListener('click', function () { api.pause(); api.next(); });
+      if (scrub) scrub.addEventListener('input', function () { api.pause(); api.seek(parseFloat(scrub.value)); });
+      if (spdBtn) spdBtn.addEventListener('click', function () { speedIdx = (speedIdx + 1) % SPEEDS.length; api.speed = SPEEDS[speedIdx]; renderMeta(); });
+      h.addEventListener('keydown', function (e) {
+        if (e.target && /^(INPUT|SELECT|TEXTAREA)$/.test(e.target.tagName) && e.target !== scrub) return;
+        if (e.key === 'ArrowRight') { e.preventDefault(); api.pause(); api.next(); }
+        else if (e.key === 'ArrowLeft') { e.preventDefault(); api.pause(); api.prev(); }
+        else if (e.key === ' ' && e.target !== playBtn) { e.preventDefault(); api.toggle(); }
+      });
+      rb.on(function () { if (!api.playing) draw(); });
+      stateAt(reduced && o.autoplay ? starts[0] + durs[0] * 0.5 : 0);
+      draw();
+      if (o.autoplay && !reduced) api.play();
+    }
+    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', wire); else wire();
+    return api;
+  };
+
   // ---------- narrow frames: the page reflows instead of being cut off on the right
   // A page is often written for a wide window (a 320 px sidebar beside the content, four stat cards in a row, a wide
   // table), then shown in the chat column, about 360 px wide, where its right side was clipped. When the page is

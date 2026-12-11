@@ -13,10 +13,11 @@
  "kinds": {
   "page": [
    "^/page\\b",
-   "^(?:(?:can|could|would) you\\s+|please\\s+)?(?:an?\\s+|one\\s+|another\\s+)?(?:interactive|explorable)\\s+(?:[\\w-]+\\s+){0,3}?(?:page|web ?page|explainer|demo|demonstration|simulation|simulator|sim|tool|widget|visuali[sz]ation|visual|app|calculator|playground|dashboard|figure|diagram|chart|plot|graph|model|version|explorer|walk-?through|tutorial|lesson|quiz|thing|one)s?\\b",
-   "\\b(?:make|build|create|generate|give|show|want|need|like|love|design|write|draft|produce|prepare|code|turn|put|convert)\\b[^.?!\\n]{0,80}?\\b(?:interactive|explorable)\\s+(?:[\\w-]+\\s+){0,3}?(?:page|web ?page|explainer|demo|demonstration|simulation|simulator|sim|tool|widget|visuali[sz]ation|visual|app|calculator|playground|dashboard|figure|diagram|chart|plot|graph|model|version|explorer|walk-?through|tutorial|lesson|quiz|thing|one)s?\\b",
-   "\\b(?:make|turn)\\s+(?:it|this|that|these|those|them)\\s+(?:[\\w-]+\\s+){0,2}?(?:interactive|explorable)\\b",
-   "\\b(?:as|into|in)\\s+an?\\s+(?:interactive|explorable)\\s+(?:[\\w-]+\\s+){0,3}?(?:page|web ?page|explainer|demo|demonstration|simulation|simulator|sim|tool|widget|visuali[sz]ation|visual|app|calculator|playground|dashboard|figure|diagram|chart|plot|graph|model|version|explorer|walk-?through|tutorial|lesson|quiz|thing|one)s?\\b"
+   "^(?:(?:can|could|would) you\\s+|please\\s+)?(?:an?\\s+|one\\s+|another\\s+)?(?:interactive|explorable|animated)\\s+(?:[\\w-]+\\s+){0,3}?(?:page|web ?page|explainer|demo|demonstration|simulation|simulator|sim|tool|widget|visuali[sz]ation|visual|app|calculator|playground|dashboard|figure|diagram|chart|plot|graph|model|version|explorer|walk-?through|tutorial|lesson|quiz|thing|one)s?\\b",
+   "\\b(?:make|build|create|generate|give|show|want|need|like|love|design|write|draft|produce|prepare|code|turn|put|convert)\\b[^.?!\\n]{0,80}?\\b(?:interactive|explorable|animated)\\s+(?:[\\w-]+\\s+){0,3}?(?:page|web ?page|explainer|demo|demonstration|simulation|simulator|sim|tool|widget|visuali[sz]ation|visual|app|calculator|playground|dashboard|figure|diagram|chart|plot|graph|model|version|explorer|walk-?through|tutorial|lesson|quiz|thing|one)s?\\b",
+   "\\b(?:make|turn)\\s+(?:it|this|that|these|those|them)\\s+(?:[\\w-]+\\s+){0,2}?(?:interactive|explorable|animated)\\b",
+   "\\b(?:as|into|in)\\s+an?\\s+(?:interactive|explorable|animated)\\s+(?:[\\w-]+\\s+){0,3}?(?:page|web ?page|explainer|demo|demonstration|simulation|simulator|sim|tool|widget|visuali[sz]ation|visual|app|calculator|playground|dashboard|figure|diagram|chart|plot|graph|model|version|explorer|walk-?through|tutorial|lesson|quiz|thing|one)s?\\b",
+   "^(?:(?:can|could|would) you\\s+|please\\s+)?animate\\s+(?:how|the|this|that|what)\\b"
   ],
   "slides": [
    "^/slides?\\b",
@@ -65,6 +66,6 @@
   "python": "\\b(?:don'?t|do not|not|non|without|no|never|isn'?t|aren'?t|instead of|rather than)\\b[\\s-]*(?:[\\w-]+\\s+){0,4}?(?:python|code|scripts?)\\b",
   "diagram": "\\b(?:don'?t|do not|not|non|without|no|never|isn'?t|aren'?t|instead of|rather than)\\b[\\s-]*(?:[\\w-]+\\s+){0,4}?(?:diagrams?|flow ?charts?|schematics?|mind ?maps?)\\b",
   "chart": "\\b(?:don'?t|do not|not|non|without|no|never|isn'?t|aren'?t|instead of|rather than)\\b[\\s-]*(?:[\\w-]+\\s+){0,4}?(?:charts?|plots?|graphs?|histograms?|heat ?maps?)\\b",
-  "page": "\\b(?:don'?t|do not|not|non|without|no|never|isn'?t|aren'?t|instead of|rather than)\\b[\\s-]*(?:[\\w-]+\\s+){0,4}?(?:interactive|explorable)\\b"
+  "page": "\\b(?:don'?t|do not|not|non|without|no|never|isn'?t|aren'?t|instead of|rather than)\\b[\\s-]*(?:[\\w-]+\\s+){0,4}?(?:interactive|explorable|animat(?:e|ed|ion))\\b"
  }
 }

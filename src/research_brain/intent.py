@@ -429,6 +429,16 @@ def is_schematic(question: str) -> bool:
     return bool(SCHEMATIC_WORDS.search(str(question or "")))
 
 
+ANIMATED_EXPLAINER_WORDS = re.compile(
+    r"\b(animated\s+(?:explainer|walk-?through|visual(?:i[sz]ation)?|demo|guide|summary|overview|paper|story|figure)|"
+    r"animate\s+(?:how|the|this|that|what)|step-by-step\s+animation|animation\s+(?:of|explaining|showing))\b", re.I)
+
+
+def is_animated_explainer(question: str) -> bool:
+    """True when the request asks for a staged animated explainer of a paper or mechanism."""
+    return bool(ANIMATED_EXPLAINER_WORDS.search(str(question or "")))
+
+
 def hint(question: str, tier: str = "rich", found: dict | None = None) -> str:
     """The hint that goes after the question for this turn ("" when the question asks for nothing in particular)."""
     d = found if found is not None else detect(question)
@@ -436,6 +446,12 @@ def hint(question: str, tier: str = "rich", found: dict | None = None) -> str:
         return ""
     kind, alt = d["kind"], d.get("alt")
     tier = str((getattr(tier, "per", None) or {}).get(BLOCK.get(kind, kind)) or tier)  # a checked model: per format
+    if kind == "page" and not alt and tier != "lite" and is_animated_explainer(question):
+        return ("\n\n(The user wants an animated explainer as a ```page block. Build one complete HTML document using "
+                "the page kit's <rb-stages></rb-stages> and rb.stages({stages: [{title, text, eq, duration}], "
+                "draw(s, p), autoplay: true}) driving a crisp animated <canvas> (rb.canvas) or SVG of the paper's actual "
+                "mechanism, equations and numbers, with 4 to 6 named stages, synchronized narration/equations and 2 to 3 "
+                "interactive sliders.)")
     if kind == "diagram" and not alt and tier != "lite" and is_schematic(question):
         lead = "The user chose a diagram/schematic for this answer in the app." if d.get("chosen") else "The user wants a scientific schematic."
         return (f"\n\n({lead} For physical apparatus, geometry, optics, orbits or multi-panel scientific figures, "
