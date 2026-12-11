@@ -595,6 +595,8 @@ def status(provider: str) -> dict:
                 changed = True
         if changed:
             _save()
+            if refreshable and not os.environ.get("PYTEST_CURRENT_TEST"):
+                refresh_async(provider, force=True)
         for w, s in sorted(snaps.items(), key=lambda kv: (list(WINDOWS).index(kv[0]) if kv[0] in WINDOWS else 99)):
             label, length = WINDOWS.get(w, (w.replace("_", " ").capitalize(), 7 * 86400))
             row = {"window": w, "label": label, "used": s["used"], "resets_at": s.get("resets_at"), "status": s.get("status"),
