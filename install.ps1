@@ -111,11 +111,16 @@ try {
 
   Write-Host "-> Installing into side-by-side slot layout"
   $StageDir = Join-Path $RbTmp "unpacked"
-  $EmbFlag = if ($env:RB_EMBEDDINGS -eq "1") { "1" } else { "0" }
-  $PyCode = @"
-import sys, zipfile
+  $BootScript = Join-Path $RbTmp "bootstrap.py"
+  $PyCode = @'
+import os, sys, zipfile
 from pathlib import Path
-wheel, stage, cons, uv_bin, uv_py, emb = Path(sys.argv[1]), Path(sys.argv[2]), sys.argv[3], sys.argv[4], sys.argv[5], sys.argv[6] == "1"
+wheel = Path(os.environ["RB_INST_WHEEL"])
+stage = Path(os.environ["RB_INST_STAGE"])
+cons = os.environ.get("RB_INST_CONS", "")
+uv_bin = os.environ.get("RB_INST_UV", "")
+uv_py = os.environ.get("RB_INST_UVPY", "3.12")
+emb = os.environ.get("RB_INST_EMB", "0") == "1"
 with zipfile.ZipFile(wheel, "r") as zf:
     zf.extractall(stage)
 sys.path.insert(0, str(stage))
@@ -125,8 +130,15 @@ staged = slots.stage_update(wheel, __version__, cons_path, uv_bin=uv_bin or None
 slots.activate(staged["version"], staged["deps_hash"])
 slots.write_shim()
 slots.cleanup_old()
-"@
-  Native { & $BootPy -c $PyCode $Wheel $StageDir $Constraints $UvBin $UvPython $EmbFlag }
+'@
+  [System.IO.File]::WriteAllText($BootScript, $PyCode, [System.Text.Encoding]::ASCII)
+  $env:RB_INST_WHEEL = $Wheel
+  $env:RB_INST_STAGE = $StageDir
+  $env:RB_INST_CONS = $Constraints
+  $env:RB_INST_UV = $UvBin
+  $env:RB_INST_UVPY = $UvPython
+  $env:RB_INST_EMB = if ($env:RB_EMBEDDINGS -eq "1") { "1" } else { "0" }
+  Native { & $BootPy $BootScript }
   if ($LASTEXITCODE -ne 0) { Fail "Installing didn't finish (what went wrong is above)." }
 } finally {
   Remove-Item -LiteralPath $RbTmp -Recurse -Force -ErrorAction SilentlyContinue
