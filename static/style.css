@@ -2195,10 +2195,11 @@ html .chat-v2 .cmp-scope-menu #chat-scope .cs-related { display: flex; gap: 6px;
 .chat-v2 .msg.assistant .msg-body.md { line-height: 1.62; }
 .chat-v2 .msg.assistant .msg-body.md > :is(p, ul, ol, h1, h2, h3, h4, blockquote) { max-width: 46em; }
 .chat-v2 .msg.assistant .msg-body.md p:not(:where(.md-visual *)) { margin: 0 0 .85em; }
-.chat-v2 .msg.assistant .msg-body.md :is(h1, h2, h3, h4):not(:where(.md-visual *)) { margin: 1.45em 0 .5em; line-height: 1.3; letter-spacing: -.005em; }
-.chat-v2 .msg.assistant .msg-body.md h1:not(:where(.md-visual *)) { font-size: 1.3em; }
-.chat-v2 .msg.assistant .msg-body.md h2:not(:where(.md-visual *)) { font-size: 1.18em; }
-.chat-v2 .msg.assistant .msg-body.md h3:not(:where(.md-visual *)) { font-size: 1.06em; }
+.chat-v2 .msg.assistant .msg-body.md :is(h1, h2, h3, h4):not(:where(.md-visual *)) { margin: 1.45em 0 .5em; line-height: 1.26; letter-spacing: -.012em; }
+.chat-v2 .msg.assistant .msg-body.md :is(h1, h2, h3):not(:where(.md-visual *)) { font-family: var(--display); font-weight: 500; font-variation-settings: "opsz" 24; }
+.chat-v2 .msg.assistant .msg-body.md h1:not(:where(.md-visual *)) { font-size: 1.38em; }
+.chat-v2 .msg.assistant .msg-body.md h2:not(:where(.md-visual *)) { font-size: 1.24em; }
+.chat-v2 .msg.assistant .msg-body.md h3:not(:where(.md-visual *)) { font-size: 1.1em; }
 .chat-v2 .msg.assistant .msg-body.md h4:not(:where(.md-visual *)) { font-size: 1em; }
 .chat-v2 .msg.assistant .msg-body.md :is(ul, ol):not(:where(.md-visual *)) { margin: 0 0 .85em; }
 .chat-v2 .msg.assistant .msg-body.md li:not(:where(.md-visual *)) { margin: .32em 0; }
