@@ -286,6 +286,10 @@ POLISH_CHECK = {
                "compact (not one long column of many steps, not far wider than tall)?",
     "mermaid": "Is this the clearest diagram for it, with short quoted labels and nothing overlapping? A flowchart or "
                "pipeline is usually clearer as a ```diagram block (then reply with that); otherwise simplify it.",
+    "svg": "Check, in this order: (1) is every label crisp, readable and clear of lines, arcs, arrows and boxes "
+           "(nothing clipped at the viewBox edge or overlapping)? (2) are math symbols and super/subscripts rendered "
+           "cleanly with Unicode and <tspan>? (3) are panels aligned with balanced whitespace, consistent stroke "
+           "weights, and muted scientific colours? (4) remove any clutter or redundant text.",
 }
 
 
@@ -374,7 +378,8 @@ DIAGRAM_RICH = (
     "(feedback loops, branches, what flows along each edge), not a list in boxes. Edge labels of two to four words. "
     "No colours, fonts, emoji or \"rbStyle\": the user's Look draws it (scientific boxes and lines in the "
     "professional looks). Optional \"caption\": a sentence under the diagram saying what it shows. "
-    "Use this for any schematic of boxes and arrows instead of hand-written SVG.")
+    "Use this for box-and-arrow workflows, pipelines and architectures; for physical apparatus, optics, orbits, "
+    "geometry, circuits or multi-panel scientific schematics, use a ```svg block instead.")
 DIAGRAM_EXAMPLE = (
     '{"nodes": [{"id": "d", "label": "Langmuir probe traces", "icon": "sensor"},\n'
     ' {"id": "f", "label": "I-V curve fit", "sub": "T_e, n_e"}, {"id": "ok", "label": "Residual small?"},\n'
@@ -397,6 +402,48 @@ register(
                     "example": '{"nodes": [{"id": "a", "label": "Raw data"}, {"id": "b", "label": "Fit model"}, '
                                '{"id": "c", "label": "Good fit?"}], "edges": [{"from": "a", "to": "b"}, {"from": "b", '
                                '"to": "c"}, {"from": "c", "to": "b", "label": "no"}]}'}})
+
+# --- scientific schematics (static/visuals.js, static/figexport.js) ---
+SVG_RICH = (
+    "Write clean, self-contained XML SVG with xmlns=\"http://www.w3.org/2000/svg\", an explicit viewBox=\"0 0 W H\" "
+    "(e.g. 760x320 for a 3-panel figure or 680x360 for an apparatus drawing) and a white background "
+    "<rect width=\"100%\" height=\"100%\" fill=\"#ffffff\"/>. Escape & as &amp; and < as &lt;. No <script>, no "
+    "external URLs, no <foreignObject> (pure SVG <text> and <tspan> so it exports cleanly to SVG, PNG and PowerPoint). "
+    "Typography: font-family=\"Helvetica Neue, Helvetica, Arial, sans-serif\"; dark ink #15181B for primary labels, "
+    "muted slate #61676C for sub-labels/units; use Unicode math (θ, φ, λ, ν, Δ, →, −, ×, ±, ℏ, α, β, γ, ω, ε, π) and "
+    "<tspan dy=\"-4\" font-size=\"75%\"> / <tspan dy=\"4\"> for super/subscripts (e⁻, A*, hν, E₀, n = 1). Leave clear "
+    "padding around every label so text never overlaps lines, arcs or boxes. Visual craft: define reusable <defs> "
+    "arrowheads (<marker>), use muted scientific fills (#EAF0F7/#3E6FA8 blue, #FBEEE4/#D8763A amber, #E8F3EE/#3D9673 "
+    "sage, #FBEAEA/#C24D5E crimson, #F2F4F7/#4A5568 slate), 1.5 to 2 px strokes for apparatus/beams and 1 px dashed "
+    "strokes for orbits, rays and angle arcs. For multi-panel mechanisms, lay out equal-width panels (a), (b), (c) "
+    "with bold panel headers, centered reaction or physics equations underneath, and an optional bottom time arrow; "
+    "draw wavy photons with smooth cubic Beziers, orbits with concentric dashed circles, and collision events with "
+    "clean starbursts. Never write an rbStyle comment of your own.")
+SVG_LITE = (
+    "Valid XML <svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 640 320\"> with a white background <rect>, "
+    "simple shapes (rect, circle, line, path), <defs> arrow markers, and <text> labels using Unicode math (θ, hν, e⁻). "
+    "No scripts, no <foreignObject>, escape & as &amp;.")
+SVG_EXAMPLE = (
+    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 420 180">\n'
+    '  <rect width="100%" height="100%" fill="#ffffff"/>\n'
+    '  <defs><marker id="arr" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto">'
+    '<path d="M0 1L10 5L0 9z" fill="#15181B"/></marker></defs>\n'
+    '  <rect x="24" y="64" width="96" height="52" rx="6" fill="#EAF0F7" stroke="#3E6FA8" stroke-width="1.6"/>\n'
+    '  <text x="72" y="94" text-anchor="middle" font-family="Helvetica,Arial,sans-serif" font-size="13" fill="#15181B">Electron gun</text>\n'
+    '  <line x1="120" y1="90" x2="218" y2="90" stroke="#3E6FA8" stroke-width="2" marker-end="url(#arr)"/>\n'
+    '  <circle cx="236" cy="90" r="14" fill="#FBEEE4" stroke="#D8763A" stroke-width="1.6"/>\n'
+    '  <path d="M250 86 A72 72 0 0 1 312 42" fill="none" stroke="#61676C" stroke-dasharray="4 3"/>\n'
+    '  <text x="292" y="76" font-family="Helvetica,Arial,sans-serif" font-size="13" font-style="italic" fill="#15181B">θ</text>\n'
+    '</svg>')
+register(
+    "svg",
+    "For free-form scientific schematics, apparatus drawings, optical/beam setups, atomic/orbital/molecular/circuit "
+    "figures, geometry and multi-panel physical mechanisms (orbits, nuclei, wavy photons, dashed arcs, angles, "
+    "detectors, lenses, equations under panels) where a box-and-arrow ```diagram block would not fit.",
+    SVG_RICH,
+    SVG_EXAMPLE,
+    tiers={"rich": {"how": SVG_RICH, "example": SVG_EXAMPLE},
+           "lite": {"how": SVG_LITE, "example": SVG_EXAMPLE}})
 
 # --- interactive pages (static/pages.js, static/pagekit/) ---
 PAGE_KIT = (
@@ -524,7 +571,7 @@ SLIDES_RICH = (
     '(title); "bullets" (bullets; an inner list is sub-points); "two-column" (left_title, left, right_title, right) '
     'to compare; "stat" (stat: the number with its unit, label: what it means, bullets: up to 3 context points) for '
     'one key number; "table" (columns, rows) for small comparisons; "process" (steps: [{"title", "text"}]) for '
-    'methods, pipelines and timelines; "figure" (figure: 1 for the first ```chart, ```diagram or ```mermaid block '
+    'methods, pipelines and timelines; "figure" (figure: 1 for the first ```chart, ```diagram, ```svg or ```mermaid block '
     'earlier in your answer, or "Fig. 3 in [[note-id]]" for a paper\'s figure; caption; up to 3 bullets). A figure slide is figure first: with no bullets the figure fills '
     'the slide, with one bullet or a "takeaway" sentence it stands beside the figure, and a full-sentence title '
     'makes the figure its evidence; "figure_layout": "full" | "takeaway" | "assertion" | "callouts" picks one; "image" '

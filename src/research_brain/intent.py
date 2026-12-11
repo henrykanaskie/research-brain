@@ -62,9 +62,10 @@ SIGNS: list[tuple[str, int, str]] = [
     ("python", 2, r"\btest (?:it|this|that|whether|for|properly)\b|\bthe right test\b|\bcorrelat(?:ed|ion) test\b"),
     # diagram: processes, structures, mechanisms
     ("diagram", 5, r"\b(diagram|flow ?chart|flow diagram|schematic|block diagram|mind ?map|concept map|state machine|"
-                   r"decision tree|as a flow|org chart)\b"),
+                   r"decision tree|as a flow|org chart|ray diagram|free[- ]body|energy[- ]level)\b"),
     ("diagram", 3, r"\b(architecture|pipeline|workflow|protocol|procedure|life ?-?cycle|lay (?:it )?out|layout of|map (?:out|the)|"
-                   r"feedback loops?|signall?ing|cascade|pathway|mechanism)\b"),
+                   r"feedback loops?|signall?ing|cascade|pathway|mechanism|cross[- ]section|apparatus|experimental setup|"
+                   r"optical setup|multi[- ]panel)\b"),
     ("diagram", 4, r"\b(?:is|are|gets?) (?:wired|connected|hooked up|plugged|set up|put together|laid out|organi[sz]ed|"
                    r"structured|built)\b|\b(?:hangs?|fits?) together\b|\bchain of (?:command|events|custody)\b|"
                    r"\bwho (?:calls|contacts|reports to|informs|tells|hands off to) (?:whom|who)\b|"
@@ -301,7 +302,8 @@ WHAT = {"chart": "a chart", "diagram": "a diagram", "page": "an interactive page
 BLOCK = {"chart": "chart", "diagram": "diagram", "page": "page", "slides": "slides", "python": "python"}
 AVOID = {
     "chart": "Not a table, not Python, not a mermaid chart: the app draws the ```chart block and designs it.",
-    "diagram": "Not a mermaid sequence diagram, not a bullet list: the app lays out and styles the ```diagram block.",
+    "diagram": "Not a mermaid sequence diagram, not a bullet list: use ```diagram for box-and-arrow structures, "
+               "or ```svg for physical apparatus, geometry, optics, orbits or multi-panel scientific schematics.",
     "page": "Not a description of a page: the ```page block itself (a JSON page spec, or one complete HTML document).",
     "slides": "Not a list of slides in prose: the ```slides block (the app fills the user's PowerPoint template).",
     "python": "Self-contained, quick, numpy/pandas/scipy/matplotlib only; it runs in the app.",
@@ -413,6 +415,20 @@ def forced(question: str, make: str | None) -> dict | None:
     return {"kind": kind, "subject": subject(q) if q else "Figure", "alt": None, "chosen": True}
 
 
+# Physical / scientific schematics that need free-form geometry (```svg) rather than a box-and-arrow graph (```diagram)
+SCHEMATIC_WORDS = re.compile(
+    r"\b(apparatus|experimental setup|beam ?line|electron gun|faraday cup|analyzer|analyser|spectrometer|"
+    r"interferometer|optical setup|ray diagram|lenses?|mirrors?|prisms?|laser|chamber|cavity|coil|solenoid|"
+    r"thruster|nozzle|electrode|cathode|anode|bohr|orbitals?|orbits?|nucleus|nuclei|photon|excitation|"
+    r"de-?excitation|energy[- ]level|band structure|feynman|crystal|lattice|unit cell|cross[- ]section|"
+    r"free[- ]body|circuit|schematic|multi[- ]panel|scattering|diffraction|refraction|sheath profile)\b", re.I)
+
+
+def is_schematic(question: str) -> bool:
+    """True when the request describes a physical, geometric or multi-panel scientific schematic best drawn as ```svg."""
+    return bool(SCHEMATIC_WORDS.search(str(question or "")))
+
+
 def hint(question: str, tier: str = "rich", found: dict | None = None) -> str:
     """The hint that goes after the question for this turn ("" when the question asks for nothing in particular)."""
     d = found if found is not None else detect(question)
@@ -420,6 +436,12 @@ def hint(question: str, tier: str = "rich", found: dict | None = None) -> str:
         return ""
     kind, alt = d["kind"], d.get("alt")
     tier = str((getattr(tier, "per", None) or {}).get(BLOCK.get(kind, kind)) or tier)  # a checked model: per format
+    if kind == "diagram" and not alt and tier != "lite" and is_schematic(question):
+        lead = "The user chose a diagram/schematic for this answer in the app." if d.get("chosen") else "The user wants a scientific schematic."
+        return (f"\n\n({lead} For physical apparatus, geometry, optics, orbits or multi-panel scientific figures, "
+                "answer with one clean ```svg block (valid XML with xmlns, explicit viewBox, white background, pure "
+                "SVG <text>/<tspan> math labels and clear spacing), plus a short caption; use ```diagram only if it "
+                "is purely a box-and-arrow workflow.)")
     if alt:  # two formats fit about equally: name both, the model picks the one that serves the request
         if tier != "lite":
             return (f"\n\n(The user wants {WHAT[kind]} or {WHAT[alt]}, whichever serves the request better: answer "

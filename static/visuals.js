@@ -383,6 +383,62 @@
     pre.replaceWith(box);
   }
 
+  // ---------- SVG schematics: light XML fix, validation and repair ----------
+  function cleanSvg(src) {
+    let s = String(src || '').trim();
+    // add standard SVG namespace if the model forgot it (required for <img src="data:image/svg+xml...">)
+    if (!/\bxmlns\s*=/i.test(s)) s = s.replace(/<svg\b/i, '<svg xmlns="http://www.w3.org/2000/svg"');
+    // escape bare ampersands that aren't valid XML entities (e.g. "A & B")
+    s = s.replace(/&(?!(?:amp|lt|gt|quot|apos|#\d+|#x[0-9a-fA-F]+);)/g, '&amp;');
+    // synthesize viewBox when width & height are plain numbers but viewBox is absent
+    if (!/\bviewBox\s*=/i.test(s)) {
+      const wm = /<svg\b[^>]*\bwidth\s*=\s*["'](\d+(?:\.\d+)?)(?:px)?["']/i.exec(s);
+      const hm = /<svg\b[^>]*\bheight\s*=\s*["'](\d+(?:\.\d+)?)(?:px)?["']/i.exec(s);
+      if (wm && hm) s = s.replace(/<svg\b/i, `<svg viewBox="0 0 ${wm[1]} ${hm[1]}"`);
+    }
+    return s;
+  }
+  function parseSvgError(src) {
+    try {
+      const doc = new DOMParser().parseFromString(src, 'image/svg+xml');
+      const err = doc.querySelector('parsererror');
+      if (err) return (err.textContent || 'invalid SVG XML').trim().split('\n')[0].slice(0, 200);
+      if (!doc.documentElement || doc.documentElement.nodeName.toLowerCase() !== 'svg') return 'root element is not <svg>';
+      return '';
+    } catch (e) {
+      return (e && e.message) || 'invalid SVG XML';
+    }
+  }
+  function drawSvg(pre, src) {
+    pre.replaceWith(visualBox('svg', src, (fig, t) => {
+      const show = (raw) => {
+        const shown = cleanSvg(window.RBFigEdit ? window.RBFigEdit.svgSource(raw) : raw);
+        const err = parseSvgError(shown);
+        if (err) return err;
+        busy(fig, false);
+        fig.replaceChildren(el('img', { src: 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(shown), alt: 'Figure' }));
+        t.code.firstChild.textContent = raw;
+        return '';
+      };
+      const fail = (why) => {
+        busy(fig, false);
+        fig.replaceChildren(el('div', { class: 'md-visual-err', title: why || '',
+          text: 'Couldn’t draw this figure: its SVG has a syntax error. Here is the code instead.' }));
+        t.code.hidden = false; t.show.textContent = 'Hide code'; t.save.hidden = true;
+      };
+      const err = show(src);
+      if (!err) return;
+      if (!B()) { fail(err); return; }
+      busy(fig, 'Fixing the figure…');
+      B().repair('svg', src, err, fig).then((fixed) => {
+        if (!fixed) { fail(err); return; }
+        const err2 = show(fixed);
+        if (err2) fail(err2);
+        else B().repaired('svg', src, fixed);
+      }, () => fail(err));
+    }));
+  }
+
   /** Draws every ```mermaid and ```svg block, and every registered block, inside `containers` (a selector) under root. */
   function draw(root, containers) {
     if (!root) return;
@@ -407,11 +463,8 @@
         continue;
       }
       if (code.classList.contains('language-svg')) {
-        if (!/^(<\?xml[^>]*>\s*)?<svg[\s>]/i.test(src)) continue;
-        pre.replaceWith(visualBox('svg', src, (fig) => {
-          const shown = window.RBFigEdit ? window.RBFigEdit.svgSource(src) : src;
-          fig.appendChild(el('img', { src: 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(shown), alt: 'Figure' }));
-        }));
+        if (!/^(?:<\?xml[^>]*>\s*|<!--[\s\S]*?-->\s*)*<svg[\s>]/i.test(src)) continue;
+        drawSvg(pre, src);
         continue;
       }
       drawMermaid(pre, src);
@@ -445,5 +498,5 @@
     }
   }
 
-  window.RBVisuals = { draw, pending, mermaidSvg, fixMermaid, darkTheme };
+  window.RBVisuals = { draw, pending, mermaidSvg, fixMermaid, cleanSvg, darkTheme };
 })();
