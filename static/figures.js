@@ -4870,10 +4870,49 @@
     tools.insertBefore(btn, after ? after.nextSibling : tools.children[1] || null);
     if (kind === 'mermaid') mermaidSaves(box);
     tidyTools(box);
-    // the box joins the page (and is told which block it came from) just after this: its caption and number then
+    // the box joins the page (and is told which block it came from) just after this: its caption, series sources and number then
     Promise.resolve().then(() => {
-      cap = captionOf(blockOfBox(box, kind).lang, blockOfBox(box, kind).src);
+      const blk = blockOfBox(box, kind);
+      cap = captionOf(blk.lang, blk.src);
       show();
+      // Source-linked plot series: optional `sources: { "Series": "[[id p. N]]" }` in a ```chart spec
+      if (kind === 'chart' && blk.src && !box.querySelector('.rb-fig-sources')) {
+        const sp = parseJSON(blk.src);
+        const srcs = sp && typeof sp.sources === 'object' && !Array.isArray(sp.sources) ? sp.sources : null;
+        if (srcs && Object.keys(srcs).length) {
+          const srow = document.createElement('div');
+          srow.className = 'rb-fig-sources';
+          for (const [series, ref] of Object.entries(srcs)) {
+            const chip = document.createElement('span');
+            chip.className = 'rb-fig-src';
+            const nm = document.createElement('span');
+            nm.className = 'rb-fig-src-name';
+            nm.textContent = String(series);
+            const raw = String(ref || '').trim();
+            const m = raw.match(/\[\[([^\[\]\n|]+?)(?:\|[^\[\]\n]*)?\]\](?:,?\s*pp?\.\s*(\d+))?/);
+            if (m && window.__rb && window.__rb.openNote) {
+              const btnS = document.createElement('button');
+              btnS.type = 'button';
+              btnS.className = 'cite';
+              btnS.textContent = m[2] ? `${m[1].slice(0, 22)} p. ${m[2]}` : m[1].slice(0, 26);
+              btnS.title = `Open source for ${series}`;
+              btnS.addEventListener('click', () => {
+                const n = window.__rb.S && window.__rb.S.nodes && window.__rb.S.nodes.get(m[1]);
+                if (n && n.has_pdf && m[2]) window.open(`/viewer/${encodeURIComponent(n.id)}#page=${encodeURIComponent(m[2])}`, '_blank', 'noopener');
+                else window.__rb.openNote(m[1], { center: true });
+              });
+              chip.append(nm, ' ', btnS);
+            } else {
+              const txtS = document.createElement('span');
+              txtS.className = 'rb-fig-src-ref';
+              txtS.textContent = raw;
+              chip.append(nm, ': ', txtS);
+            }
+            srow.append(chip);
+          }
+          (row.hidden ? fig : row).after(srow);
+        }
+      }
       const doc = docOf(box);
       if (doc) numberFigures(doc);
     });

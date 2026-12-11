@@ -51,7 +51,7 @@ def _cap(name: str) -> int:
     return budget.get(name)
 CHUNK = 48                 # answer text is sent to the page in pieces of this size
 
-ACTIONS = ("search", "read", "citations", "similar", "memory", "cards", "remember", "answer")
+ACTIONS = ("search", "read", "citations", "similar", "memory", "cards", "card", "remember", "answer")
 
 SYSTEM = (
     "You are a research assistant inside research_brain, a researcher's local library of papers and notes. "
@@ -187,7 +187,7 @@ def to_tool(action: dict) -> tuple[str, dict]:
         return "similar", {"id": nid}
     if a == "memory":
         return "memory_search", {"query": action.get("query")}
-    if a == "cards":
+    if a in ("cards", "card"):
         args = {"query": action.get("query")}
         if action.get("kind") is not None:
             args["kind"] = action["kind"]
@@ -272,6 +272,12 @@ def run(backend: Backend, context: str, tools, run_state, *, system: str = SYSTE
     budget = BUDGET if budget is None else budget
     t0 = clock()
     available = set(tools.available())
+    if "cards_search" not in available:
+        system = "\n".join(ln for ln in system.splitlines() if '{"action": "cards"' not in ln)
+    if "memory_search" not in available:
+        system = "\n".join(ln for ln in system.splitlines() if '{"action": "memory"' not in ln)
+    if "remember" not in available:
+        system = "\n".join(ln for ln in system.splitlines() if '{"action": "remember"' not in ln)
     yield {"type": "init", "tools": sorted(available), "server_ok": True}
     transcript: list[str] = []
     calls = 0
@@ -337,6 +343,12 @@ def run(backend: Backend, context: str, tools, run_state, *, system: str = SYSTE
                     raise ValueError("the answer text was empty")
                 name, args = to_tool(action)
                 if name not in available:
+                    if name == "cards_search":
+                        yield {"type": "tool_use", "id": tid, "name": "cards_search", "input": args}
+                        msg = "No confirmed idea cards in this library yet; use search or read instead."
+                        yield {"type": "tool_result", "id": tid, "is_error": False, "text": msg}
+                        transcript.append(f"### you asked: {shown}\n{msg}")
+                        continue
                     raise ValueError(f"{action.get('action')} isn't available in this library")
                 if name == "remember":
                     if remembered >= MAX_REMEMBER:

@@ -262,14 +262,19 @@
         h('div', { class: 'actions' }, h('button', { class: 'btn btn-sm needs-claude', type: 'button', text: 'Retry', onclick: () => retry(i) })));
     }
     if (m.pending) {
+      const lbl = m.live ? `${RB.AIName()}, writing…` : `${RB.AIName()}, researching…`;
+      const hd = h('div', { class: 'machine-head' },
+        h('span', { class: 'think-lbl', text: lbl }),
+        rb.thinkMark ? rb.thinkMark({ mode: 'research' }) : null);
       return h('div', { class: 'msg assistant' }, h('div', { class: 'machine streaming', 'aria-live': 'polite' },
-        head(m.live ? `${RB.AIName()}, writing…` : `${RB.AIName()}, researching…`), trail(m),
+        hd, trail(m),
         m.live ? h('div', { class: 'msg-body md rs-live', html: rb.partialMD(m.live) }) : null));
     }
-    const src = (m.sources || []).length ? h('div', { class: 'sources' }, h('span', { class: 'lbl', text: 'Sources' }),
-      m.sources.map((s) => h('button', { type: 'button', class: 'src', title: s.title, onclick: () => rb.openNote(s.id, { center: true }) },
+    const src = (m.sources || []).length ? h('details', { class: 'sources' },
+      h('summary', { class: 'lbl' }, 'Sources ', h('span', { class: 'psg-count', text: String(m.sources.length) })),
+      h('div', { class: 'src-list' }, m.sources.map((s) => h('button', { type: 'button', class: 'src', title: s.title, onclick: () => rb.openNote(s.id, { center: true }) },
         h('span', { class: 'tdot ' + rb.nodeType(s.id) }), h('span', { class: 't', text: s.title || s.id }),
-        s.cited ? h('span', { class: 's', text: 'cited' }) : null))) : null;
+        s.cited ? h('span', { class: 's', text: 'cited' }) : null)))) : null;
     const hd = head(`${RB.AIName()}, researched`);
     if (window.RBCopy) hd.append(window.RBCopy.button(() => (window.__rbRegionEdit ? window.__rbRegionEdit.strip(m.content || '') : (m.content || '')).trim(), { cls: 'msg-act msg-copy' }));  // static/codeblocks.js
     return h('div', { class: 'msg assistant' + (m.stopped ? ' stopped' : '') }, h('div', { class: 'machine' },

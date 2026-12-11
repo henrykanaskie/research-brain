@@ -248,6 +248,7 @@ def test_the_chats_red_accents_are_few_and_readable(browser, server, theme):
     page.evaluate("""(ids) => { const rb = window.__rb; rb.S.chat = [{ role: 'user', content: 'How does the sheath scale with the bias?' },
       { role: 'assistant', content: 'As the Child law predicts [[' + ids[0] + ']].', sources: ids.slice(0, 3).map((id, i) => ({ id, title: 'Source ' + i, score: .8 })), passages: [] }];
       rb.renderChat(); }""", ids)
+    page.locator("#chat-log .sources > summary").first.click()
     expect(page.locator("#chat-log .src").first).to_be_visible()
     c = page.evaluate(COLORS)
     assert c["title"]["red"] and c["title"]["ratio"] >= 3, c

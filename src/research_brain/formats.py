@@ -595,7 +595,10 @@ register(
 )
 
 # --- runnable code (static/runcode.js) ---
-register("python", "Python code: the user can press Run on it in the app.",
-         "It runs in the browser (Pyodide, Python 3.14) with numpy, pandas, scipy and matplotlib; plt.show() or an "
-         "open figure is displayed, a pandas table on the last line is shown as a table, print() output shows. No "
-         "network, files or other packages; keep it self-contained and quick (under a minute).")
+register("python", "Runnable browser Python (Pyodide: numpy, pandas, scipy, matplotlib; offline).",
+         "plt.show() plots, trailing DataFrame renders, print() shows.")
+
+# --- interactive physics/math slider explorer (static/explore.js) ---
+register("explore", "Compact JSON slider+curve widget (cheaper than ```page).",
+         '{"title","equation","params":[{id,label,min,max,step,value,unit}],"x":{id,label,min,max},'
+         '"curves":[{label,expr,fill}],"readout":[{label,expr|integral,unit}]}', "")

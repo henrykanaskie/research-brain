@@ -184,21 +184,45 @@
    *  message's `withheld`: {n, ids}): how many, which (they open the note), and how to share one. The titles come
    *  from this page's own library; they are never sent anywhere. */
   function withheldLine(m) {
-    const w = m && m.withheld;
-    if (!w || typeof w !== 'object') return null;
     const R = rb(), who = window.RB && window.RB.aiName ? window.RB.aiName() : 'the AI';
-    const n = Number(w.n) || 0;
-    const all = Array.isArray(w.ids) ? w.ids : [];
-    const ids = all.filter((id) => R && R.S && R.S.nodes && R.S.nodes.get(id));
-    const said = n === 0 ? `Your notes are private, so none were sent to ${who}.`
-      : n === 1 ? `1 private note that matches this question was not sent to ${who}.`
-        : `${n} private notes that match this question were not sent to ${who}.`;
-    // data-missing: a note it names is not in this page's library (yet: the conversation can be drawn before the
-    // library has loaded); the chat draws the line again when the library comes in (static/app.js, rb:graph)
-    return el('div', { class: 'msg-remembered msg-withheld', 'data-missing': ids.length < all.length }, el('span', { class: 'lbl', text: 'Not shared' }), ' ', said, ' ',
-      ...ids.map((id) => el('button', { class: 'btn btn-text btn-sm', type: 'button', title: 'Open this note',
-        text: String((R.S.nodes.get(id) || {}).title || 'A note').slice(0, 60), onclick: () => R.openNote(id, { center: true }) })),
-      ' To share one, open it and click the lock in its header.');
+    const w = m && m.withheld && typeof m.withheld === 'object' ? m.withheld : null;
+    const nodes = R && R.S && R.S.nodes;
+    const seen = new Set();
+    let papers = 0, fragments = 0, notes = 0;
+    for (const s of [...(m && m.sources || []), ...(m && m.passages || [])]) {
+      const id = s && s.id;
+      if (!id || seen.has(id)) continue;
+      seen.add(id);
+      const t = (nodes && nodes.get(id) && nodes.get(id).type) || '';
+      if (t === 'paper') papers++;
+      else if (t === 'fragment') fragments++;
+      else notes++;
+    }
+    const sentParts = [];
+    if (papers) sentParts.push(`${papers} ${papers === 1 ? 'paper' : 'papers'}`);
+    if (fragments) sentParts.push(`${fragments} ${fragments === 1 ? 'fragment' : 'fragments'}`);
+    if (notes) sentParts.push(`${notes} ${notes === 1 ? 'note' : 'notes'}`);
+    const sentSummary = sentParts.length ? `Sent: ${sentParts.join(', ')}` : (R && R.S && R.S.chatGeneral ? 'Library not sent' : '');
+
+    if (w) {
+      const n = Number(w.n) || 0;
+      const all = Array.isArray(w.ids) ? w.ids : [];
+      const ids = all.filter((id) => nodes && nodes.get(id));
+      const said = n === 0 ? `Your notes are private, so none were sent to ${who}.`
+        : n === 1 ? `1 private note that matches this question was not sent to ${who}.`
+          : `${n} private notes that match this question were not sent to ${who}.`;
+      return el('div', { class: 'msg-remembered msg-withheld', 'data-missing': ids.length < all.length },
+        sentSummary ? el('span', { class: 'priv-sent', text: sentSummary + ' · ' }) : null,
+        el('span', { class: 'lbl', text: 'Not shared' }), ' ', said, ' ',
+        ...ids.map((id) => el('button', { class: 'btn btn-text btn-sm', type: 'button', title: 'Open this note',
+          text: String((nodes.get(id) || {}).title || 'A note').slice(0, 60), onclick: () => R.openNote(id, { center: true }) })),
+        ' To share one, open it and click the lock in its header.');
+    }
+    if (!sentSummary) return null;
+    const lockIco = '<svg width="11" height="11" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" aria-hidden="true"><rect x="3" y="6.2" width="8" height="5.8" rx="1.5"/><path d="M5 6.2V4.5a2 2 0 0 1 4 0v1.7"/></svg>';
+    return el('div', { class: 'msg-privacy', title: `What was sent to ${who} for this answer. Private notes are never sent unless you unlock them.` },
+      el('span', { class: 'priv-ic', html: lockIco }),
+      el('span', { text: `${sentSummary} · Private notes stayed local` }));
   }
 
   window.__rbPrivacy = { settingsSection, renderLock, withheldLine };

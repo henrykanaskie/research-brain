@@ -3215,15 +3215,18 @@ def _critique_prompt(n: dict) -> tuple[str, str]:
                f"{source}\n\n---\nSTUDENT'S SUMMARY:\n{n['summary']}\n\n"
                f"STUDENT'S OTHER NOTES (context only):\n{n['body'][:4000]}")
     instruction = (
-        "Critique the student's summary (on stdin) against the paper. Do NOT rewrite the summary for them. "
+        "Critique the student's summary (on stdin) against the paper. Do NOT rewrite the summary for them, and NEVER "
+        "give generic praise (no 'great summary' or filler). Every gap or error MUST be grounded in the paper by citing "
+        f"the exact passage/page using [[{nid}]] p. N.\n"
         "Use exactly these sections:\n"
-        "**Verdict** — one line: accurate / partly accurate / misleading, and why.\n"
-        "**Errors** — anything stated wrongly or overstated (quote their words, give the correction with a page).\n"
-        "**Missing** — the 1–3 most important things a good summary must contain that theirs lacks "
-        "(core problem, key method idea, main quantitative result, key assumption/limitation).\n"
-        "**Vague** — phrases too generic to be useful; say what specific claim would replace them.\n"
-        "**Check yourself** — 2–3 pointed questions they should be able to answer if they understood the paper.\n"
-        "Skip a section with 'None' if nothing applies. Keep the whole critique under 300 words."
+        "**Verdict** — one blunt line: accurate / partly accurate / misleading, and why.\n"
+        "**Errors** — anything stated wrongly or overstated: quote their words, state the correction, and cite the "
+        f"contradicting passage ([[{nid}]] p. N).\n"
+        "**Missing** — the 1–3 most important things a strong summary must contain that theirs lacks "
+        f"(core problem, key method, main quantitative result, key assumption/limitation), each with [[{nid}]] p. N.\n"
+        "**Vague** — phrases too generic to be useful; give the specific claim from the paper that replaces each.\n"
+        "**Check yourself** — 2–3 pointed quiz questions grounded in the paper's evidence they should be able to answer.\n"
+        "Skip a section with 'None' if nothing applies. Keep the whole critique under 320 words."
         + ("" if text else " Note that only the abstract is available, so say which judgements that limits."))
     return instruction, context
 

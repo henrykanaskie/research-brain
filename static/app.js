@@ -320,7 +320,57 @@
   // ```mermaid and ```svg blocks in finished answers and AI summaries are drawn by static/visuals.js (shared
   // with the PDF viewer); while an answer is still being written they show as a placeholder (drawLater).
   const VISUAL_IN = '.msg-body:not(.chat-live), .ai-sum-body';
-  function drawVisuals(root) { if (window.RBVisuals) window.RBVisuals.draw(root, VISUAL_IN); }
+  /** Make comparison tables in chat sortable by column (scientific-number aware) and add a quiet Copy CSV button. */
+  function enhanceTables(root) {
+    if (!root) return;
+    const numOf = (s) => {
+      const m = String(s || '').trim().match(/^[-+]?\d+(?:\.\d+)?(?:[eE][-+]?\d+)?/);
+      return m ? parseFloat(m[0]) : NaN;
+    };
+    const csvCell = (s) => {
+      const t = String(s || '').replace(/\s+/g, ' ').trim();
+      return /[",\n]/.test(t) ? '"' + t.replace(/"/g, '""') + '"' : t;
+    };
+    for (const wrap of root.querySelectorAll('.md-table')) {
+      if (wrap.dataset.enhanced || wrap.closest('.md-visual')) continue;
+      const table = wrap.querySelector('table');
+      const tbody = table && table.tBodies && table.tBodies[0];
+      const ths = table ? Array.from(table.querySelectorAll('thead th')) : [];
+      if (!tbody || tbody.rows.length < 2 || !ths.length) continue;
+      wrap.dataset.enhanced = '1';
+      ths.forEach((th, col) => {
+        th.classList.add('tbl-sort');
+        th.setAttribute('tabindex', '0');
+        th.setAttribute('aria-sort', 'none');
+        th.title = 'Click to sort by this column';
+        const doSort = () => {
+          const asc = th.getAttribute('aria-sort') !== 'ascending';
+          ths.forEach((x) => x.setAttribute('aria-sort', x === th ? (asc ? 'ascending' : 'descending') : 'none'));
+          const rows = Array.from(tbody.rows);
+          rows.sort((a, b) => {
+            const ta = (a.cells[col] && a.cells[col].innerText || '').trim();
+            const tb = (b.cells[col] && b.cells[col].innerText || '').trim();
+            const na = numOf(ta), nb = numOf(tb);
+            const d = (!Number.isNaN(na) && !Number.isNaN(nb)) ? (na - nb) : ta.localeCompare(tb, undefined, { numeric: true, sensitivity: 'base' });
+            return asc ? d : -d;
+          });
+          tbody.append(...rows);
+        };
+        th.addEventListener('click', doSort);
+        th.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); doSort(); } });
+      });
+      const csvBtn = h('button', { type: 'button', class: 'tbl-csv', text: 'CSV', title: 'Copy this table as CSV',
+        onclick: () => {
+          const all = Array.from(table.querySelectorAll('tr')).map((r) => Array.from(r.cells).map((c) => csvCell(c.innerText)).join(',')).join('\n');
+          copyText(all).then((ok) => {
+            csvBtn.textContent = ok ? 'Copied' : 'CSV';
+            if (ok) setTimeout(() => { csvBtn.textContent = 'CSV'; }, 1500);
+          });
+        } });
+      wrap.append(csvBtn);
+    }
+  }
+  function drawVisuals(root) { if (window.RBVisuals) window.RBVisuals.draw(root, VISUAL_IN); enhanceTables(root); }
   function drawLater(root) { if (window.RBVisuals) window.RBVisuals.pending(root); }
 
   // ---------- wide equations and tables fit the chat's width ----------
@@ -729,10 +779,14 @@
   function thinkMark(opts = {}) {
     const v = thinkVariant(opts);
     const s = THINK_SHAPES[v] || THINK_SHAPES.default;
+    const at = Date.now() % THINK_MS;
+    const d1 = -at, d2 = -(at + 5000) % THINK_MS, d3 = -(at + 2500) % THINK_MS;
     const el = h('span', { class: `think think-${v}`, 'data-think': v, 'aria-hidden': 'true',
       html: '<svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round">'
-        + `<g class="t1">${s[0]}</g><g class="t2">${s[1]}</g><g class="t3">${s[2]}</g></svg>` });
-    el.style.setProperty('--think-at', `-${Date.now() % THINK_MS}ms`);
+        + `<g class="t1" style="animation-delay:${d1}ms">${s[0]}</g>`
+        + `<g class="t2" style="animation-delay:${d2}ms">${s[1]}</g>`
+        + `<g class="t3" style="animation-delay:${d3}ms">${s[2]}</g></svg>` });
+    el.style.setProperty('--think-at', `-${at}ms`);
     return el;
   }
   function working(label, start = Date.now(), opts = {}) {
@@ -787,8 +841,8 @@
     // a page or section citation into a linked article (no PDF file) opens the article on its own site
     const root = n && (page || sec) && (n.type === 'fragment' ? S.nodes.get(n.parent) : n);
     if (root && !root.has_pdf && root.source === 'linked' && httpUrl(root.url)) {
-      const where = page ? `p.&nbsp;${esc(page)}` : `§${esc(truncate(sec, 20))}`;
-      const lbl = `${esc(truncate(alias || n.title, 26))}<span class="cite-page">${where}</span>`;
+      const where = page ? `p.&nbsp;${esc(page)}` : `§${esc(truncate(sec, 18))}`;
+      const lbl = `<span class="cite-t">${esc(truncate(alias || n.title, 18))}</span><span class="cite-page">${where}</span>`;
       const a = `<a class="cite linked" data-cid="${esc(root.id)}" data-cpage="${esc(page || '')}" href="${esc(linkedHref(root, page, sec))}" target="_blank" rel="noopener noreferrer" title="${esc(`${root.title}, ${page ? 'page ' + page : '§' + sec} (opens the article)`)}">`;
       if (put && /(LEPH|KXPH)\d+X[LK]/.test(alias)) return put(a) + alias + put(`<span class="cite-page">${where}</span></a>`);
       return put ? put(a + lbl + '</a>') : a + lbl + '</a>';
@@ -797,7 +851,7 @@
     // a page citation into a paper with a PDF opens the viewer at that page (fragments: their parent's PDF)
     const pdfNode = n && page && (n.type === 'fragment' ? S.nodes.get(n.parent) : n);
     if (pdfNode && pdfNode.has_pdf) {
-      const lbl = `${esc(truncate(alias || n.title, 26))}<span class="cite-page">p.&nbsp;${esc(page)}</span>`;
+      const lbl = `<span class="cite-t">${esc(truncate(alias || n.title, 18))}</span><span class="cite-page">p.&nbsp;${esc(page)}</span>`;
       const a = `<a class="cite" href="/viewer/${encodeURIComponent(pdfNode.id)}#page=${esc(page)}" target="_blank" rel="noopener" title="${esc(`${pdfNode.title}, page ${page} (opens the PDF)`)}">`;
       if (put && /(LEPH|KXPH)\d+X[LK]/.test(alias)) return put(a) + alias + put(`<span class="cite-page">p.&nbsp;${esc(page)}</span></a>`);
       return put ? put(a + lbl + '</a>') : a + lbl + '</a>';
@@ -809,7 +863,7 @@
     const open = n ? `<span role="button" tabindex="0" class="cite" data-open="${esc(n.id)}" data-cpage="${esc(page || '')}" title="${esc(n.title)}">`
       : `<span role="button" tabindex="0" class="cite unresolved" data-create="${esc(id)}" title="${esc(`No note called “${id}” yet. Click to create it.`)}">`;
     if (put && /(LEPH|KXPH)\d+X[LK]/.test(label)) return put(open) + label + put('</span>');
-    const html = open + esc(truncate(label, 26)) + '</span>';
+    const html = open + esc(truncate(label, 16)) + '</span>';
     return put ? put(html) : html;
   }
 
@@ -8325,16 +8379,12 @@
         const srcRow = (s) => h('button', { type: 'button', class: 'src', title: s.score != null ? `${tt(s.title)} (match ${Number(s.score).toFixed(2)})` : tt(s.title), onclick: () => openNote(s.id, { center: true }) },
           h('span', { class: 'tdot ' + nodeType(s.id) }), h('span', { class: 't', html: th(s.title || s.id) }),
           s.score != null ? h('span', { class: 's', text: Number(s.score).toFixed(2) }) : null);
-        const SRC_SHOW = 4;
         let src = null;
         if ((m.sources || []).length) {
-          src = h('div', { class: 'sources' }, h('span', { class: 'lbl', text: 'Sources' }),
-            m.sources.slice(0, SRC_SHOW).map(srcRow));
-          if (m.sources.length > SRC_SHOW) {
-            const more = h('button', { type: 'button', class: 'src-more', text: `+${m.sources.length - SRC_SHOW} more`,
-              onclick: () => { more.replaceWith(...m.sources.slice(SRC_SHOW).map(srcRow)); } });
-            src.append(more);
-          }
+          const list = h('div', { class: 'src-list' }, m.sources.map(srcRow));
+          src = h('details', { class: 'sources' },
+            h('summary', { class: 'lbl' }, 'Sources ', h('span', { class: 'psg-count', text: String(m.sources.length) })),
+            list);
         }
         const ICO_COPY = '<svg width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" aria-hidden="true"><rect x="6.5" y="6.5" width="10" height="10" rx="2"/><path d="M13.5 6.5V5a1.5 1.5 0 0 0-1.5-1.5H5A1.5 1.5 0 0 0 3.5 5v7A1.5 1.5 0 0 0 5 13.5h1.5"/></svg>';
         const ICO_OK = '<svg width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.5 10.5l3.5 3.5 7.5-8"/></svg>';
@@ -8356,7 +8406,7 @@
           askNotes(m),
           h('div', { class: 'msg-body md', html: renderAnswerMD(noRegionBlock(noMemoryTag(noAskMarkers(m.content)))) }),
           m.stopped ? h('div', { class: 'msg-stopped', text: 'Stopped' }) : null,
-          window.__rbRegionEdit ? window.__rbRegionEdit.card(m) : null, src, window.__rbPrivacy && window.__rbPrivacy.withheldLine ? window.__rbPrivacy.withheldLine(m) : null, window.__rbWeeks ? window.__rbWeeks.footer(m) : null, window.__rbVision ? window.__rbVision.footer(m) : null, chatPassages(m), chatPapers(m), deepOffer(m),
+          window.__rbRegionEdit ? window.__rbRegionEdit.card(m) : null, src, window.__rbPrivacy && window.__rbPrivacy.withheldLine ? window.__rbPrivacy.withheldLine(m) : null, window.__rbWeeks ? window.__rbWeeks.footer(m) : null, window.__rbVision ? window.__rbVision.footer(m) : null, chatPassages(m), chatPapers(m), gradedHelpBar(m, i), deepOffer(m),
           (m.remembered || []).length ? h('div', { class: 'msg-remembered', title: 'Saved to Memory › About you, which every chat uses. Edit or delete it there.' },
             h('span', { class: 'lbl', text: 'Remembered' }), ' ', m.remembered.join(' '), ' ',
             h('button', { class: 'btn btn-text btn-sm', type: 'button', text: 'Memory', onclick: () => { const mm = window.__rbMemory; if (mm && mm.open) mm.open(); } })) : null)));
@@ -8438,6 +8488,28 @@
       return [lv, h('details', { class: 'msg-notes-fold' }, h('summary', { class: 'msg-notes-sum', text: `${ns.length} steps` }), list)];
     }
     return [lv, list];
+  }
+  /** Graded help (Hint -> Nudge -> Full answer) bar shown on study/hint turns so learning progresses without spoiling. */
+  function gradedHelpBar(m, i) {
+    if (!m || m.pending || m.error) return null;
+    const prev = i > 0 ? S.chat[i - 1] : null;
+    const prevTxt = String((prev && prev.content) || '');
+    const isHint = /\b(give me a socratic hint|give me a hint first|step 1\/3)\b/i.test(prevTxt);
+    const isNudge = /\b(give me a stronger nudge|step 2\/3)\b/i.test(prevTxt);
+    if (!isHint && !isNudge) return null;
+    const sendFollow = (text) => {
+      if (S.chatBusy) return;
+      const ta = $('#chat-input');
+      if (!ta) return;
+      ta.value = text; ta.dispatchEvent(new Event('input'));
+      sendChat();
+    };
+    return h('div', { class: 'msg-graded' },
+      h('span', { class: 'lbl', text: isHint ? 'Graded help · Step 1/3 (Hint)' : 'Graded help · Step 2/3 (Nudge)' }),
+      isHint ? h('button', { type: 'button', class: 'btn btn-sm', text: 'Next: Nudge →',
+        onclick: () => sendFollow('Give me a stronger nudge (step 2/3): point to the exact passage or equation without giving the full answer yet.') }) : null,
+      h('button', { type: 'button', class: 'btn btn-sm', text: 'Reveal full answer',
+        onclick: () => sendFollow('Give the full grounded answer now (step 3/3), citing the exact passages and equations.') }));
   }
   /** The AI thought the question needs a full literature review ([[deep research: ...]]): a button that starts
    *  Deep research on it (static/novelty.js; you see its searches and choose how deep before anything runs). */
@@ -9591,6 +9663,30 @@
     CMD.register({ id: 'view.focus', title: 'Reading focus mode', group: 'View', keys: 'Mod+.', allowInInput: true,
       aliases: ['focus', 'zen', 'reading', 'centered', 'dim graph'],
       description: 'Dims the map and centers chat and notes for distraction-free reading.', run: () => toggleReadingFocus() });
+    CMD.register({ id: 'study.hint', title: 'Ask with graded help (Hint → Nudge → Answer)', group: 'Research',
+      aliases: ['hint', 'socratic', 'graded help', 'nudge', 'learn', 'study'],
+      description: 'Starts a 3-step graded help question: Socratic hint first, then nudge, then full grounded answer.',
+      run: () => {
+        openChat();
+        const ta = $('#chat-input');
+        if (ta) {
+          const cur = ta.value.trim();
+          ta.value = cur ? `Give me a Socratic hint (step 1/3, do not spoil the full answer yet) for: ${cur}`
+            : 'Give me a Socratic hint (step 1/3, do not spoil the full answer yet) for: ';
+          ta.dispatchEvent(new Event('input')); ta.focus();
+        }
+      } });
+    CMD.register({ id: 'study.quiz', title: 'Quiz me on the current paper or library', group: 'Research',
+      aliases: ['quiz', 'test me', 'flashcards', 'check understanding', 'questions'],
+      description: 'Generates 3 grounded conceptual/quantitative quiz questions from your current scope, one at a time.',
+      run: () => {
+        openChat();
+        const ta = $('#chat-input');
+        if (ta) {
+          ta.value = 'Quiz me with 3 grounded questions from these papers (mix conceptual and quantitative). Ask question 1 first, wait for my answer, and cite exact pages when grading me.';
+          ta.dispatchEvent(new Event('input')); ta.focus();
+        }
+      } });
   }
   function toggleReadingFocus(force) {
     const on = typeof force === 'boolean' ? force : !document.body.classList.contains('focus-mode');

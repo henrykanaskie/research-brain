@@ -570,5 +570,16 @@
   const menuBtn = $('#btn-week');
   if (menuBtn) menuBtn.addEventListener('click', () => { if (rb.closeMenus) rb.closeMenus(); openWeek(''); });
 
+  if (window.RB && window.RB.commands && window.RB.commands.register) {
+    window.RB.commands.register({
+      id: 'weeks.statusDeck', title: 'Make weekly status deck', group: 'Research',
+      aliases: ['status slides', 'weekly deck', 'group meeting', 'wrg slides', 'progress slides'],
+      description: 'Opens chat with this week attached and Slides selected to build a status deck in your template.',
+      run: () => {
+        const goDeck = () => { if (wk && (wk.entries || []).length + (wk.lines || []).length) statusSlides(); else openWeek(); };
+        if (wk) goDeck(); else load().then(goDeck);
+      },
+    });
+  }
   window.__rbWeeks = { section, take, footer, open: openWeek, reload, chips: () => chips.map((c) => c.week), attach: addChip, clear: clearChips };
 })();
