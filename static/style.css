@@ -1537,9 +1537,10 @@ html.win-inactive .win-caption button:not(:hover) { opacity: .45; }
 .chat-v2 > .chat-modes { flex: none; }
 /* the conversation */
 .chat-v2 .chat-log { padding: 18px var(--cg) 22px; gap: 22px; border-top: 1px solid var(--rule); }
-.chat-v2 .msg.user { align-self: flex-end; max-width: 86%; }
+.chat-v2 .msg.user { align-self: flex-start; max-width: 86%; margin-top: 4px; }
+.chat-v2 .msg.assistant + .msg.user { margin-top: 12px; padding-top: 16px; border-top: 1px solid color-mix(in srgb, var(--rule) 65%, transparent); }
 .chat-v2 .msg.user .msg-role { display: none; }
-.chat-v2 .msg.user .msg-body { border: 0; padding: 9px 14px; border-radius: 16px 16px 5px 16px; background: color-mix(in srgb, var(--ink) 6.5%, var(--sheet)); font: 15.5px/1.5 var(--serif); }
+.chat-v2 .msg.user .msg-body { border: 0; border-left: 2.5px solid var(--red); padding: 8px 14px; border-radius: 0 var(--r-sm) var(--r-sm) 0; background: color-mix(in srgb, var(--ink) 5%, var(--sheet)); font: 16px/1.52 var(--serif); }
 .chat-v2 .msg.user .msg-sel { margin: 0 0 6px; }
 .chat-v2 .msg.assistant .machine { background: none; border: 0; padding: 0; margin: 0; display: flex; flex-direction: column; }
 .chat-v2 .msg.assistant .machine-head { order: 10; margin: 6px 0 0 -6px; gap: 0; align-items: center; min-height: 28px; }
@@ -1552,15 +1553,24 @@ html.win-inactive .win-caption button:not(:hover) { opacity: .45; }
 .chat-v2 .msg-act:hover { color: var(--ink); background: color-mix(in srgb, var(--ink) 7%, transparent); }
 .chat-v2 .msg-act.on, .chat-v2 .msg-act.done { color: var(--machine); }
 .chat-v2 .msg.assistant .msg-body { font-size: 16px; }
+.chat-v2 .msg.assistant .msg-meta-bar {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px;
+  margin-top: 10px; padding-top: 8px; border-top: 1px solid color-mix(in srgb, var(--rule) 75%, transparent);
+}
+.chat-v2 .msg.assistant .msg-meta-bar > .sources,
+.chat-v2 .msg.assistant .msg-meta-bar > .passages { margin-top: 0; padding-top: 0; border-top: 0; }
+.chat-v2 .msg.assistant .msg-meta-bar > details[open] { flex-basis: 100%; }
+.chat-v2 .msg.assistant .msg-meta-bar > .msg-privacy { margin-top: 0; margin-left: auto; }
+.chat-v2 .msg.assistant .msg-meta-bar > .msg-withheld { flex-basis: 100%; margin-top: 4px; }
 .chat-v2 .msg.assistant .sources, .chat-v2 .msg.assistant .passages, .chat-v2 .msg.assistant .chat-papers { margin-top: 10px; padding-top: 8px; border-top: 1px solid var(--rule); }
 .chat-v2 .msg.assistant .sources + .passages { border-top: 0; padding-top: 0; margin-top: 6px; }
 .chat-v2 .sources > summary.lbl, .chat-v2 .sources .lbl, .chat-v2 .passages > summary.lbl, .chat-v2 .chat-papers > .lbl { font: 600 11px var(--sans); letter-spacing: .04em; text-transform: uppercase; color: var(--ink-3, var(--ink-2)); }
 .chat-v2 .msg-remembered { margin-top: 8px; }
-.chat-v2 .msg.error .msg-body { border-radius: 10px; padding: 8px 12px; background: var(--red-wash, transparent); }
-/* the composer */
-.chat-v2 .chat-form { padding: 10px var(--cg) 16px; border-top: 0; }
-.chat-v2 .composer { border: 1px solid var(--rule); border-radius: var(--r-lg); background: var(--sheet); padding: 10px 10px 8px 14px; box-shadow: 0 1px 3px rgba(0,0,0,.05); transition: border-color .15s, box-shadow .15s; }
-.chat-v2 .composer.focus { border-color: color-mix(in srgb, var(--ink) 35%, var(--rule)); box-shadow: 0 1px 6px rgba(0,0,0,.08); }
+.chat-v2 .msg.error .msg-body { border-radius: var(--r-sm); padding: 8px 12px; background: var(--red-wash, transparent); }
+/* the composer — grounded architectural paper input */
+.chat-v2 .chat-form { padding: 10px var(--cg) 14px; border-top: 1px solid color-mix(in srgb, var(--rule) 75%, transparent); background: color-mix(in srgb, var(--ground) 38%, var(--sheet)); }
+.chat-v2 .composer { border: 1px solid var(--rule); border-left: 2.5px solid var(--rule); border-radius: var(--r-sm); background: var(--sheet); padding: 8px 10px 7px 12px; box-shadow: none; transition: border-color .15s, box-shadow .15s; }
+.chat-v2 .composer.focus { border-color: color-mix(in srgb, var(--ink) 35%, var(--rule)); border-left-color: var(--red); box-shadow: 0 0 0 3px var(--red-wash); }
 .chat-v2 .composer textarea { display: block; width: 100%; box-sizing: border-box; border: 0; outline: 0; background: transparent; padding: 2px 0 6px; min-height: 44px; max-height: 200px; resize: none; font: 15.5px/1.45 var(--serif); color: var(--ink); box-shadow: none; }
 .chat-v2 .composer textarea:focus { box-shadow: none; outline: 0; }
 .chat-v2 .cmp-bar { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
@@ -1585,8 +1595,8 @@ html #chat.chat-v2 .cmp-mode-menu .rs-seg button[aria-pressed="true"]::before { 
 html #chat.chat-v2 .cmp-scope-menu .chat-modes button.on .cmp-scope-item-ic { color: var(--red); }
 .chat-v2 .src:hover .t { text-decoration-color: var(--red); }
 /* and three that show at rest: what you wrote sits on a red wash with a red edge, and the box you write in has a red edge while you are in it */
-.chat-v2 .msg.user:not(.queued) .msg-body { background: color-mix(in srgb, var(--red) 10%, var(--sheet)); box-shadow: inset -2px 0 0 var(--red); }
-.chat-v2 .composer.focus { border-color: color-mix(in srgb, var(--red) 60%, var(--rule)); box-shadow: 0 0 0 3px var(--red-wash); }
+.chat-v2 .msg.user:not(.queued) .msg-body { background: color-mix(in srgb, var(--red) 10%, var(--sheet)); border-left: 2.5px solid var(--red); box-shadow: none; }
+.chat-v2 .composer.focus { border-color: color-mix(in srgb, var(--red) 45%, var(--rule)); border-left-color: var(--red); box-shadow: 0 0 0 3px var(--red-wash); }
 /* What you sent fits its box: a message with code, a display equation or a table gets the chat's whole width where
    other messages stop at 86%, a long word or link breaks, and anything still wider scrolls inside the box. */
 .chat-v2 .msg.user:has(.msg-body :is(pre, table, .katex-display, math[display="block"], .md-code, img, svg.fig)) { max-width: 100%; }

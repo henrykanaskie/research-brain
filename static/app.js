@@ -8425,12 +8425,16 @@
           html: reading ? '<svg width="16" height="16" viewBox="0 0 20 20" aria-hidden="true"><rect x="5.5" y="5.5" width="9" height="9" rx="1.5" fill="currentColor"/></svg>'
             : '<svg width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.5 8v4h3l4 3.5v-11l-4 3.5z"/><path d="M13.5 7.5a3.5 3.5 0 0 1 0 5M15.5 5a7 7 0 0 1 0 10"/></svg>',
           onclick: () => V.readAloud(m) }) : null;
+        const privEl = window.__rbPrivacy && window.__rbPrivacy.withheldLine ? window.__rbPrivacy.withheldLine(m) : null;
+        const psgEl = chatPassages(m);
+        const metaItems = [src, psgEl, privEl].filter(Boolean);
+        const metaBar = metaItems.length ? h('div', { class: 'msg-meta-bar' }, ...metaItems) : null;
         kids.push(h('div', { class: 'msg assistant' + (m.stopped ? ' stopped' : ''), 'data-intent': m.intent || null }, h('div', { class: 'machine' },
           h('div', { class: 'machine-head' }, h('span', { text: ai() }), readBtn, copyBtn),
           askNotes(m),
           h('div', { class: 'msg-body md', html: renderAnswerMD(noRegionBlock(noMemoryTag(noAskMarkers(m.content)))) }),
           m.stopped ? h('div', { class: 'msg-stopped', text: 'Stopped' }) : null,
-          window.__rbRegionEdit ? window.__rbRegionEdit.card(m) : null, src, window.__rbPrivacy && window.__rbPrivacy.withheldLine ? window.__rbPrivacy.withheldLine(m) : null, window.__rbWeeks ? window.__rbWeeks.footer(m) : null, window.__rbVision ? window.__rbVision.footer(m) : null, chatPassages(m), chatPapers(m), gradedHelpBar(m, i), deepOffer(m),
+          window.__rbRegionEdit ? window.__rbRegionEdit.card(m) : null, metaBar, window.__rbWeeks ? window.__rbWeeks.footer(m) : null, window.__rbVision ? window.__rbVision.footer(m) : null, chatPapers(m), gradedHelpBar(m, i), deepOffer(m),
           (m.remembered || []).length ? h('div', { class: 'msg-remembered', title: 'Saved to Memory › About you, which every chat uses. Edit or delete it there.' },
             h('span', { class: 'lbl', text: 'Remembered' }), ' ', m.remembered.join(' '), ' ',
             h('button', { class: 'btn btn-text btn-sm', type: 'button', text: 'Memory', onclick: () => { const mm = window.__rbMemory; if (mm && mm.open) mm.open(); } })) : null)));
