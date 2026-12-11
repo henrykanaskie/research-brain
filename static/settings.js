@@ -826,10 +826,10 @@
       const polNote = el('span', { text: 'Polish figures automatically: after an answer, your AI looks at a picture of each chart or diagram it made and improves it. One extra request per figure.' });
       box.append(el('label', { class: 'ls-check', for: 'ls-auto-polish' }, pol, polNote));
       api('/api/blocks/polish').then((p) => {
-        pol.checked = !!p.auto; pol.disabled = !p.available;
-        if (!p.available) polNote.textContent += ` (${p.agent || 'Your AI'} can't see images, so this is off.)`;
+        pol.checked = !!(p.saved != null ? p.saved : p.auto); pol.disabled = false;
+        if (!p.available) polNote.textContent += ` (${p.agent || 'Your current AI'} doesn't accept image input in locked mode; this will run automatically whenever you use Claude Code or a local vision model.)`;
         pol.addEventListener('change', () => api('/api/blocks/polish', json('PUT', { auto: pol.checked }))
-          .then(() => { say(pol.checked ? 'New figures will be polished automatically.' : 'Figures are polished only when you press Polish.'); if (window.RBHarness) window.RBHarness.loadSetting(); })
+          .then(() => { say(pol.checked ? 'New figures will be polished automatically when your AI supports images.' : 'Figures are polished only when you press Polish.'); if (window.RBHarness) window.RBHarness.loadSetting(); })
           .catch((e) => say(e.message, true)));
       }).catch(() => {});
       const u = cur.usage || {};
