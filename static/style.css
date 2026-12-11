@@ -203,6 +203,10 @@ input[type=range]::-moz-range-thumb { width: 11px; height: 11px; border-radius: 
 .threshold-row input[type=range] { flex: 1; width: auto; }
 
 .status { display: flex; align-items: center; gap: 6px; color: var(--ink-2); font-size: 12px; white-space: nowrap; cursor: default; padding: 0 2px; }
+.status.has-logo { gap: 5px; padding: 4px 7px; border-radius: var(--r-sm); cursor: pointer; transition: background .12s, color .12s; }
+.status.has-logo:hover { background: var(--ground); color: var(--ink); }
+.status .status-logo { display: inline-flex; align-items: center; justify-content: center; width: 16px; height: 16px; flex: none; }
+.status.has-logo .status-text { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .status .dot { width: 6px; height: 6px; border-radius: 50%; background: var(--rule); }
 .status.ok .dot { background: var(--ink-2); }
 .status.bad .dot, .status.down .dot { background: var(--red); }

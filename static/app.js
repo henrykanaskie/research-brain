@@ -934,6 +934,20 @@
   // ======================================================================
   // Status / Claude availability
   // ======================================================================
+  // Crisp 16x16 monochrome top-bar marks for each AI agent (Settings / agent picker keep full names).
+  const AGENT_LOGOS = {
+    claude: '<svg width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round"><path d="M10 2.5v15M2.5 10h15M4.7 4.7l10.6 10.6M15.3 4.7 4.7 15.3"/></svg>',
+    antigravity: '<svg width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M10 3.2 15.2 15.6H12.7l-1.1-2.8H8.4l-1.1 2.8H4.8L10 3.2Z"/><ellipse cx="10" cy="11.2" rx="7.6" ry="2.6" transform="rotate(-18 10 11.2)" stroke-width="1.2"/></svg>',
+    gemini: '<svg width="16" height="16" viewBox="0 0 20 20" fill="currentColor"><path d="M10 2c.7 4.5 3.5 7.3 8 8-4.5.7-7.3 3.5-8 8-.7-4.5-3.5-7.3-8-8 4.5-.7 7.3-3.5 8-8Z"/></svg>',
+    codex: '<svg width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"><polygon points="10,2.5 16.5,6.2 16.5,13.8 10,17.5 3.5,13.8 3.5,6.2"/><circle cx="10" cy="10" r="2.7"/></svg>',
+    copilot: '<svg width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M7 6.5 3 10l4 3.5M13 6.5 17 10l-4 3.5M11.2 5.2 8.8 14.8"/></svg>',
+    opencode: '<svg width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M7 6.5 3 10l4 3.5M13 6.5 17 10l-4 3.5"/></svg>',
+    cursor: '<svg width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"><path d="M4.5 3.5 16 9.5l-5.2 1.7-1.7 5.3-4.6-13Z"/></svg>',
+    qwen: '<svg width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"><polygon points="10,2.5 17,10 10,17.5 3,10"/><circle cx="10" cy="10" r="2.2" fill="currentColor" stroke="none"/></svg>',
+    ollama: '<svg width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="4.5" width="12" height="11" rx="2.5"/><circle cx="8" cy="10" r="1" fill="currentColor" stroke="none"/><circle cx="12" cy="10" r="1" fill="currentColor" stroke="none"/></svg>',
+    'openai-local': '<svg width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="4.5" width="12" height="11" rx="2.5"/><path d="M7.5 10h5"/></svg>',
+  };
+
   async function loadStatus() {
     const el = $('#status');
     try {
@@ -957,7 +971,15 @@
       const rn = document.querySelector('.rs-notice');
       if (rn && window.__rbResearch) rn.textContent = window.__rbResearch.NOTICE;
       S.claudeWhy = c.available ? '' : (c.detail || 'No AI agent found on this computer.');
-      el.className = 'status ' + (S.claudeOK ? 'ok' : 'bad');
+      const logoSvg = !noAI ? (AGENT_LOGOS[S.agentId] || '') : '';
+      el.className = 'status ' + (S.claudeOK ? 'ok' : 'bad') + (logoSvg ? ' has-logo' : '');
+      let logoEl = $('.status-logo', el);
+      if (logoSvg) {
+        if (!logoEl) { logoEl = h('span', { class: 'status-logo', 'aria-hidden': 'true' }); el.insertBefore(logoEl, $('.status-text', el)); }
+        logoEl.innerHTML = logoSvg;
+      } else if (logoEl) {
+        logoEl.remove();
+      }
       // just the agent (and model) with a green or red dot; the dot carries ready/unavailable
       const stText = $('.status-text', el);
       stText.textContent = noAI ? 'No AI set up' : window.RB_AI === 'Your local model' ? agentName : window.RB_AI;
@@ -966,7 +988,7 @@
       el.setAttribute('aria-label', `${agentName}${mdl ? ' ' + mdl : ''}, ${S.claudeOK ? 'ready' : 'unavailable'}. Click to switch agent or model.`);
       const emb = st.embedder || '';
       el.title = [
-        S.claudeOK ? `${agentName} available${c.path ? ' — ' + c.path : ''}${c.detail ? '\n' + c.detail : ''}` : noAI ? S.claudeWhy : `${agentName} unavailable — ${S.claudeWhy}`,
+        S.claudeOK ? `${agentName}${mdl ? ' · ' + mdl : ''} available${c.path ? ' — ' + c.path : ''}${c.detail ? '\n' + c.detail : ''}` : noAI ? S.claudeWhy : `${agentName} unavailable — ${S.claudeWhy}`,
         `Embedder: ${emb || 'unknown'}`,
         `Notes: ${st.notes ?? '?'}`,
         st.vault ? `Vault: ${st.vault}` : '',
@@ -980,6 +1002,8 @@
     } catch (e) {
       S.online = false; S.claudeOK = false; S.claudeWhy = "research brain isn't responding. Close this window and open research brain again.";
       el.className = 'status down';
+      const logoEl = $('.status-logo', el);
+      if (logoEl) logoEl.remove();
       $('.status-text', el).textContent = 'Server offline';
       el.title = 'Cannot reach the research_brain server.\n' + e.message;
     }
