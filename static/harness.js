@@ -12,7 +12,7 @@
  */
 (() => {
   'use strict';
-  const POLISHABLE = new Set(['chart', 'diagram', 'mermaid']);
+  const POLISHABLE = new Set(['chart', 'diagram', 'mermaid', 'svg']);
   const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
   const el = (tag, attrs = {}, ...kids) => {
     const n = document.createElement(tag);
@@ -77,6 +77,20 @@
         return canvas.toDataURL('image/png');
       }
     } catch { /* the drawn picture below */ }
+    if (lang === 'svg') {
+      const fig = box.querySelector('.md-visual-fig');
+      const img = fig && fig.querySelector('img');
+      const X = window.RBFigExport;
+      let file = '';
+      if (X) { try { file = await X.figureSvg('svg', src, fig); } catch { /* fallback below */ } }
+      if (!file) file = (window.RBVisuals && window.RBVisuals.cleanSvg) ? window.RBVisuals.cleanSvg(src) : src;
+      const head = (/<svg[^>]*>/i.exec(file) || [''])[0];
+      const dim = (a) => +((new RegExp(`\\b${a}="([\\d.]+)`, 'i').exec(head) || [])[1] || 0);
+      const vb = /\bviewBox="[^"]*?\s([\d.]+)\s+([\d.]+)"/i.exec(head);
+      const w = dim('width') || (vb && +vb[1]) || (img && img.naturalWidth) || 640;
+      const h = dim('height') || (vb && +vb[2]) || (img && img.naturalHeight) || 360;
+      return await svgPng(file, w, h, 2);
+    }
     const svg = box.querySelector('.md-visual-fig svg');
     if (!svg) throw new Error('nothing drawn yet');
     const r = svg.getBoundingClientRect();
