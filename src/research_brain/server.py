@@ -553,162 +553,11 @@ class ExplainIn(BaseModel):
 PASSAGE_HEAD_RE = re.compile(r"(?m)^\[\[")  # (a backslash can't sit inside an f-string before Python 3.12)
 
 
-class AIUsageIn(BaseModel):
-    level: str | None = None              # light | balanced | thorough
-    light_model_small_jobs: bool | None = None
-    answer_depth: str | None = None       # fast | standard | deep (app/budget.py DEPTHS; careful and thorough still load)
-
-
-def _usage(days: int = 7) -> dict:
-    return budget.usage(privacy.read_log(5000), days=days, replies=privacy.read_replies(5000))
-
-
-@app.get("/api/ai-usage")
-def api_ai_usage(days: int = 7):
-    """The AI usage level, its limits, and an estimate of what was sent to the agent and what it wrote back over
-    the last `days` (1-30; from the AI log and the replies log, which hold sizes, never content)."""
-    return {**budget.settings_out(), "usage": _usage(max(1, min(int(days or 7), 30)))}
-
-
-class PlanUsageIn(BaseModel):
-    buffer: float | None = None   # 0 (off) .. 0.5: ask before using the last of a window (checked in planlimits)
-    provider: str | None = None   # the agent these are for (claude, codex, gemini, copilot, ...)
-    plan: str | None = None       # one of its plans (planlimits.PLANS), "" for none
-    limits: dict | None = None    # your own limits for an estimate: {window: amount, "unit": "tokens" | "requests"}
-
-
-class PlanContinueIn(BaseModel):
-    provider: str
-    window: str
-    resets_at: float | None = None
-
-
-@app.get("/api/plan-usage")
-def api_plan_usage():
-    """How much of each agent's plan is used: reported by the agent, else an estimate from the plan you picked."""
-    return planlimits.overview()
-
-
-@app.put("/api/plan-usage/settings")
-def api_plan_usage_settings(body: PlanUsageIn):
-    try:
-        planlimits.save_settings(body.buffer, body.provider, body.plan, body.limits)
-    except (TypeError, ValueError) as e:
-        raise HTTPException(400, str(e))
-    return planlimits.overview()
-
-
-@app.post("/api/plan-usage/continue")
-def api_plan_usage_continue(body: PlanContinueIn):
-    """Keep going: no more asking about this window until it resets."""
-    if not re.fullmatch(r"[a-z0-9_]{1,40}", body.window or "") or not re.fullmatch(r"[a-z0-9_-]{1,40}", body.provider or ""):
-        raise HTTPException(400, "Unknown window")
-    planlimits.acknowledge(body.provider, body.window, body.resets_at)
-    return {"ok": True}
-
-
-@app.put("/api/ai-usage")
-def api_ai_usage_set(body: AIUsageIn):
-    try:
-        out = budget.save(body.level, body.light_model_small_jobs, body.answer_depth)
-    except ValueError as e:
-        raise HTTPException(400, str(e))
-    return {**out, "usage": _usage(7)}
-
-
-class PickFolderIn(BaseModel):
-    prompt: str = "Choose a folder"
-
-
-def pick_folder_command(prompt: str) -> list[str] | None:
-    """The command that shows this computer's own folder chooser and prints the chosen path (None: none here)."""
-    import sys
-    prompt = " ".join(str(prompt or "Choose a folder").split())[:120].replace('"', "'")
-    if sys.platform == "darwin":
-        # "activate" brings the dialog to the front, over research brain's window
-        return ["/usr/bin/osascript", "-e", "activate", "-e", f'POSIX path of (choose folder with prompt "{prompt}")']
-    if os.name == "nt":
-        # UTF-8 out, decoded as UTF-8 below: the console's own code page mangles names it can't spell
-        ps = ("[Console]::OutputEncoding = New-Object System.Text.UTF8Encoding $false;"
-              "Add-Type -AssemblyName System.Windows.Forms;"
-              "$f = New-Object System.Windows.Forms.FolderBrowserDialog;"
-              f'$f.Description = "{prompt}"; $f.ShowNewFolderButton = $false;'
-              "if ($f.ShowDialog() -eq 'OK') { [Console]::Out.Write($f.SelectedPath) }")
-        return ["powershell", "-NoProfile", "-STA", "-Command", ps]
-    for cmd in (["zenity", "--file-selection", "--directory", f"--title={prompt}"],
-                ["kdialog", "--getexistingdirectory", os.path.expanduser("~"), "--title", prompt]):
-        if shutil.which(cmd[0]):
-            return cmd
-    return None
-
-
-@app.post("/api/pick-folder")
-def api_pick_folder(body: PickFolderIn):
-    """This computer's folder chooser (Finder, File Explorer, ...), for settings that take a folder: a web page
-    can't learn a folder's real path itself. {"path": "/the/folder"} or {"path": null} if cancelled."""
-    import subprocess
-    cmd = pick_folder_command(body.prompt)
-    if not cmd:
-        raise HTTPException(501, "No folder chooser on this computer. Paste the folder's path instead.")
-    try:
-        r = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=600)
-    except (OSError, subprocess.TimeoutExpired) as e:
-        raise HTTPException(500, f"The folder chooser didn't open ({e.__class__.__name__}). Paste the folder's path instead.")
-    path = (r.stdout or "").lstrip("\ufeff").strip()
-    if r.returncode != 0 or not path:
-        return {"path": None}  # cancelled
-    path = path.rstrip("/\\") or path
-    if not os.path.isdir(path):
-        raise HTTPException(400, "That isn't a folder this computer can open.")
-    return {"path": path}
-
-
-class LookupKeyIn(BaseModel):
-    service: str
-    key: str | None = None
-
-
-@app.get("/api/lookup-keys")
-def api_lookup_keys():
-    """Which free paper-database keys are saved (never the keys themselves, only their last 4 characters)."""
-    return apikeys.status()
-
-
-@app.put("/api/lookup-keys")
-def api_lookup_keys_set(body: LookupKeyIn):
-    try:
-        return apikeys.save(body.service, body.key)
-    except ValueError as e:
-        raise HTTPException(400, str(e))
-
-
-class LocateItem(BaseModel):
-    id: str
-    page: int | None = None
-    claim: str = ""
-
-
-class LocateIn(BaseModel):
-    items: list[LocateItem]
-
-
-@app.post("/api/locate")
-def api_locate(body: LocateIn):
-    """For citations in an answer: the sentence on the cited page (or the page beside it) that best supports
-    the claim the citation ends, so the viewer can highlight it. Local text matching only; no AI."""
-    out, texts = [], {}
-    for it in body.items[:60]:
-        try:
-            n = store.get(it.id)
-        except KeyError:
-            out.append(None)
-            continue
-        root = _root(n)
-        if root not in texts:
-            texts[root] = _fulltext(root)
-        r = locate_mod.locate(texts[root], it.page, it.claim[:1200])
-        out.append({**r, "pdf": root})
-    return {"items": out}
+# ---------------------------------------------------------------- AI agents, usage, folder picker, lookup keys, locate (agents_api.py)
+from . import agents_api  # noqa: E402
+from .agents_api import AIUsageIn, pick_folder_command  # noqa: E402, F401
+agents_api.install(app, store=store, root_of=_root, fulltext=_fulltext,
+                   pick_folder_cmd=lambda prompt: pick_folder_command(prompt))
 
 
 class _HistoryIn(BaseModel):
@@ -1576,14 +1425,7 @@ def api_status(request: Request):
             "disk": diskspace.status(Path(store.pdf_dir), store.docs, VAULT)}  # free space: the app warns when low
 
 
-# ---------------------------------------------------------------- AI agents (app/agents)
-#   GET /api/agents            {agents: [{id, name, kind, home, cost_note, detection, model?, models?, url?}],
-#                               active, chosen}
-#   PUT /api/agents/active     {id, model?, url?}  choose the agent (and a local server's model / address)
-class AgentChoiceIn(BaseModel):
-    id: str
-    model: str | None = None
-    url: str | None = None
+# (AI agent choice models and routes are in agents_api.py)
 
 
 # ---------------------------------------------------------------- quitting when the windows close
@@ -1660,66 +1502,7 @@ def api_quit(body: dict):
     return {"ok": True, "stopping": True}
 
 
-@app.get("/api/agents")
-def api_agents(fresh: bool = False):
-    if fresh:
-        agents.forget_detection()
-    rows = [agents.describe(b) for b in agents.all_backends()]
-    try:
-        act = agents.active().id
-    except agents.AgentError:
-        act = ""
-    return {"agents": rows, "active": act, "chosen": agents.chosen_id()}
-
-
-@app.put("/api/agents/active")
-def api_agents_active(body: AgentChoiceIn):
-    if len(body.id) > 40 or (body.model and len(body.model) > 200) or (body.url and len(body.url) > 300):
-        raise HTTPException(400, "Value too long")
-    try:
-        b = agents.set_active(body.id, model=body.model, url=body.url)
-    except agents.AgentError as e:
-        raise HTTPException(400 if agents.get(body.id) else 404, str(e))
-    return {"active": b.id, "agent": agents.describe(b, fresh=True)}
-
-
-class AgentModeIn(BaseModel):
-    mode: str
-
-
-@app.get("/api/agents/mode")
-def api_agents_mode():
-    """What the AI may do (app/agents/policy.py): {mode: "secure" | "normal", modes, normal_adds: [agent ids]}."""
-    from .agents import policy
-    return policy.describe()
-
-
-@app.put("/api/agents/mode")
-def api_agents_mode_set(body: AgentModeIn):
-    """Settings, AI agent, "What the AI may do": the one place the mode is changed. Like every route it is behind
-    the security middleware (this app's own pages on this computer, a JSON body). Anything but the two words is
-    refused and changes nothing."""
-    from .agents import policy
-    if body.mode not in policy.MODES:
-        raise HTTPException(400, 'The mode is "secure" or "normal".')
-    policy.set_mode(body.mode)
-    return policy.describe()
-
-
-class AgentTestIn(BaseModel):
-    id: str = ""
-
-
-@app.post("/api/agents/test")
-def api_agents_test(body: AgentTestIn):
-    """Settings, AI agent, Test: one small question to that agent (the active one when no id), and what came back."""
-    b = agents.get(body.id[:40]) if body.id else None
-    if body.id and b is None:
-        raise HTTPException(404, "No such AI agent")
-    try:
-        return agents.try_out(b or agents.active())
-    except agents.AgentError as e:
-        return {"ok": False, "error": str(e), "seconds": 0}
+# (/api/agents* routes are mounted by agents_api.py)
 
 
 def _graph_data(name_regions: bool = False) -> dict:
