@@ -309,7 +309,7 @@ def setting(key: str, default=None):
 
 
 # ---------------------------------------------------------------- detection cache
-DETECT_TTL = float(os.environ.get("RB_AGENT_DETECT_TTL", "30"))
+DETECT_TTL = float(os.environ.get("RB_AGENT_DETECT_TTL", "180"))
 _det_cache: dict[str, tuple[float, Detection]] = {}
 
 

@@ -58,12 +58,28 @@
   const toast = (m, k) => (window.__rb && window.__rb.toast ? window.__rb.toast(m, k) : null);
 
   async function choose(id, model) {
+    close();
+    const prevActive = data ? data.active : null;
+    const target = data && (data.agents || []).find((a) => a.id === id);
+    const prevModel = target ? target.model : undefined;
+    if (data) {
+      data.active = id;
+      if (target && model !== undefined) target.model = model;
+    }
     try {
-      await api('PUT', '/api/agents/active', model === undefined ? { id } : { id, model });
-      close();
-      fetchAgents().catch(() => {});
+      const res = await api('PUT', '/api/agents/active', model === undefined ? { id } : { id, model });
+      if (data && res && res.agent) {
+        const idx = (data.agents || []).findIndex((a) => a.id === res.agent.id);
+        if (idx >= 0) data.agents[idx] = res.agent;
+      }
       if (window.__rb && window.__rb.loadStatus) await window.__rb.loadStatus();
-    } catch (e) { toast(`Couldn't switch: ${e.message}`, 'error'); }
+    } catch (e) {
+      if (data) {
+        data.active = prevActive;
+        if (target && model !== undefined) target.model = prevModel;
+      }
+      toast(`Couldn't switch: ${e.message}`, 'error');
+    }
   }
 
   function render() {

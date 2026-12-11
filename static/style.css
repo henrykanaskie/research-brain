@@ -491,13 +491,18 @@ details.abstract .md { margin-top: 8px; }
 a.cite { text-decoration: none; }
 .chat .msg-body .cite:has(.cite-page) .cite-t { display: none; }
 #chat-log .msg.assistant .msg-body .cite[data-fn] {
-  font-size: 0; line-height: 0; padding: 1px 4px; min-width: 12px; text-align: center;
-  border-radius: 3px; vertical-align: super; top: -0.15em;
+  display: inline-block; font: 600 9.5px/1 var(--sans); font-variant-numeric: tabular-nums;
+  padding: 0 1.5px; margin: 0 0 0 1px; min-width: 0;
+  background: none; border: none; border-radius: 0; vertical-align: super; top: -0.15em;
+  color: var(--ink-2); text-decoration: none;
+}
+#chat-log .msg.assistant .msg-body .cite[data-fn]:hover {
+  color: var(--red); background: none; border: none; text-decoration: none;
 }
 #chat-log .msg.assistant .msg-body .cite[data-fn]::before {
-  content: attr(data-fn); font: 600 9.5px/1.1 var(--sans); font-variant-numeric: tabular-nums;
+  content: attr(data-fn);
 }
-#chat-log .msg.assistant .msg-body .cite[data-fn] > * { font-size: 0; }
+#chat-log .msg.assistant .msg-body .cite[data-fn] > * { display: none; }
 .src .src-num { font: 600 10px/1 var(--sans); color: var(--ink-3); font-variant-numeric: tabular-nums; flex: none; }
 .cite .cite-page { margin-left: 0; color: inherit; font-variant-numeric: tabular-nums; font-weight: 600; }
 .cite:not(:has(.cite-t:empty)) .cite-page { margin-left: 3px; }

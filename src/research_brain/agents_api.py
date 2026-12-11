@@ -187,7 +187,14 @@ def install(app: FastAPI, *, store, root_of, fulltext, pick_folder_cmd=None) -> 
     def api_agents(fresh: bool = False):
         if fresh:
             agents.forget_detection()
-        rows = [agents.describe(b) for b in agents.all_backends()]
+        backends = list(agents.all_backends())
+        # Probe backends concurrently when the detection cache is cold so opening the switcher never blocks sequentially.
+        if len(backends) > 1:
+            from concurrent.futures import ThreadPoolExecutor
+            with ThreadPoolExecutor(max_workers=min(len(backends), 10)) as pool:
+                rows = list(pool.map(agents.describe, backends))
+        else:
+            rows = [agents.describe(b) for b in backends]
         try:
             act = agents.active().id
         except agents.AgentError:
@@ -202,7 +209,7 @@ def install(app: FastAPI, *, store, root_of, fulltext, pick_folder_cmd=None) -> 
             b = agents.set_active(body.id, model=body.model, url=body.url)
         except agents.AgentError as e:
             raise HTTPException(400 if agents.get(body.id) else 404, str(e))
-        return {"active": b.id, "agent": agents.describe(b, fresh=True)}
+        return {"active": b.id, "agent": agents.describe(b, fresh=body.url is not None)}
 
     @app.get("/api/agents/mode")
     def api_agents_mode():
