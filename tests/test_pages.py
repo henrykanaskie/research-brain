@@ -160,6 +160,11 @@ def test_the_brief_asks_for_a_real_model_and_names_the_kit_parts_for_one():
     # every chat request that makes something carries the brief: it stays within a known size
     assert len(how) + len(example) < 8200, len(how) + len(example)
     assert len(formats.prompt("rich")) < 20500
+    scoped = formats.prompt("rich", only=("page", "explore"))
+    assert "```page" in scoped and "```explore" in scoped
+    assert "```slides" not in scoped and "```chart" not in scoped
+    assert "ARTIFACT CRAFT & GROUNDING" in scoped and "Canvas 2D" in scoped
+    assert len(scoped) < len(formats.prompt("rich")) * 0.6
     for text in (how, example, formats.get("page")["tiers"]["lite"]["how"]):
         assert "\u2014" not in text and "\u2013" not in text
     # small local models keep the short, spec-first guidance, untouched by the model brief

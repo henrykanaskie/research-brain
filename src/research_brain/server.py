@@ -3381,7 +3381,25 @@ def _extras(body) -> str:
         making = True
     if not making:
         return FIGURES_ON_REQUEST + remember
-    return CHAT_EXTRAS + remember + formats.prompt(tier)
+    # Scope the format brief to the requested artifact kind so the model isn't diluted by 15KB of unrelated rules
+    only = None
+    try:
+        q, mk = getattr(body, "question", ""), getattr(body, "make", "")
+        hit = intent.forced(q, mk) or intent.detect(q)
+        kind = (hit or {}).get("kind") or ""
+        scoped = {
+            "page": ("page", "explore"),
+            "explore": ("explore", "page"),
+            "chart": ("chart", "explore"),
+            "diagram": ("diagram", "svg"),
+            "svg": ("svg", "diagram"),
+            "slides": ("slides", "chart", "diagram", "svg"),
+            "python": ("python", "chart"),
+        }
+        only = scoped.get(kind)
+    except Exception:
+        only = None
+    return CHAT_EXTRAS + remember + formats.prompt(tier, only=only)
 
 
 def _routed(question: str, context: str, extra: dict, make: str = "", mimic: str = "", weeks=None) -> str:

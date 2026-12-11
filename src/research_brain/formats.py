@@ -61,20 +61,38 @@ def get(lang: str) -> dict | None:
     return next((f for f in FORMATS if f["lang"] == lang), None)
 
 
-def prompt(tier: str = "rich") -> str:
-    """The formats, as instructions for the chat ('' when none are registered), in the guidance for `tier`."""
+ARTIFACT_CRAFT = (
+    "\nARTIFACT CRAFT & GROUNDING: Every number, equation, parameter, and claim in your artifact, figure, or diagram "
+    "must be grounded in the provided papers/library (never invent experimental results). For interactive ```page "
+    "artifacts, you are free to use standard HTML5, CSS Grid/Flexbox, Canvas 2D, SVG, and vanilla JavaScript (plus "
+    "KaTeX) that you know deeply — the optional <rb-*> kit components are available if helpful, never mandatory. "
+    "Do NOT apply any brevity or conciseness limit to the artifact, figure, or diagram block itself — invest full "
+    "detail, visual hierarchy, crisp labels/units, intricacy where helpful, and real interactivity inside the block; "
+    "keep only the surrounding chat prose brief.")
+
+
+def prompt(tier: str = "rich", only=None) -> str:
+    """The formats, as instructions for the chat ('' when none are registered), in the guidance for `tier`.
+    When `only` is given (e.g. {'page', 'explore'}), include only those formats plus focused artifact craft guidance,
+    cutting 60-80% of irrelevant format rules so the model's attention stays sharp."""
     if not FORMATS:
         return ""
+    allow = {str(x).strip().lower() for x in only} if only else None
     rows = []
     for f in FORMATS:
+        if allow is not None and f["lang"] not in allow:
+            continue
         t = (f.get("tiers") or {}).get(_tier(tier, f["lang"])) or {}
         how, example = t.get("how", f["how"]), t.get("example", f["example"])
         row = f"- ```{f['lang']}: {f['when']} {how}"
         if example:
             row += f"\n```{f['lang']}\n{example.strip()}\n```"
         rows.append(row)
+    if not rows:
+        return ""
+    craft = ARTIFACT_CRAFT if (allow and allow & {"page", "svg", "chart", "diagram", "explore"}) else ""
     return ("\n\nMORE THINGS THE APP CAN MAKE FROM A BLOCK YOU WRITE (it draws and checks them; use one only when it "
-            "clearly helps or the user asks):\n" + "\n".join(rows) + STYLE_RULE + _look_line())
+            "clearly helps or the user asks):\n" + "\n".join(rows) + STYLE_RULE + craft + _look_line())
 
 
 def _look_line() -> str:
