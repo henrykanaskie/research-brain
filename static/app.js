@@ -739,86 +739,165 @@
     const now = Date.now();
     for (const el of $$('.elapsed[data-start]')) el.textContent = Math.floor((now - Number(el.dataset.start)) / 1000) + 's';
   }, 500);
-  /** The chat's morphing mark while any AI reads, thinks or writes: three shapes that turn smoothly into one another,
-   *  with a distinct set per AI agent (Claude, Codex, Gemini, Antigravity, local/other) and per mode (research,
-   *  novelty, deep, make). Its place in the cycle comes from the clock, so a redraw never resets it. */
-  const THINK_MS = 7500;
-  const THINK_SHAPES = {
-    // Claude / default: living organic starburst (breathing alternating rays -> orbiting satellites -> breathing prism)
-    default: [
-      '<path class="tk-a" d="M10 2.4v15.2M2.4 10h15.2"/><path class="tk-b" d="M4.6 4.6l10.8 10.8M15.4 4.6 4.6 15.4"/><circle class="tk-core" cx="10" cy="10" r="2.2" fill="currentColor" stroke="none"/>',
-      '<circle class="tk-ring" cx="10" cy="10" r="5.6" stroke-width="1.2" stroke-dasharray="9 6" opacity=".6"/><circle class="tk-a" cx="10" cy="4.4" r="1.9" fill="currentColor" stroke="none"/><circle class="tk-b" cx="14.8" cy="12.8" r="1.9" fill="currentColor" stroke="none"/><circle class="tk-c" cx="5.2" cy="12.8" r="1.9" fill="currentColor" stroke="none"/>',
-      '<path class="tk-ring" d="M10 4 15.2 13.2H4.8Z" stroke-width="1.3" stroke-linejoin="round" opacity=".55"/><circle class="tk-core" cx="10" cy="10" r="2.1" fill="currentColor" stroke="none"/><circle class="tk-a" cx="10" cy="4" r="1.7" fill="currentColor" stroke="none"/><circle class="tk-b" cx="15.2" cy="13.2" r="1.7" fill="currentColor" stroke="none"/><circle class="tk-c" cx="4.8" cy="13.2" r="1.7" fill="currentColor" stroke="none"/>',
-    ],
-    // Antigravity: levitating A-arch + counter-precessing orbital gyroscope rings
-    antigravity: [
-      '<ellipse class="tk-ring" cx="10" cy="10" rx="7.6" ry="3.2" transform="rotate(-24 10 10)" stroke-width="1.3"/><ellipse class="tk-ring2" cx="10" cy="10" rx="7.6" ry="3.2" transform="rotate(24 10 10)" stroke-width="1.2" opacity=".65"/><circle class="tk-core" cx="10" cy="10" r="2.2" fill="currentColor" stroke="none"/>',
-      '<path class="tk-a" d="M10 3.2 15.6 15.8H12.8l-1.1-2.8H8.3l-1.1 2.8H4.4L10 3.2Z" stroke-width="1.4" stroke-linejoin="round"/><ellipse class="tk-ring" cx="10" cy="11.2" rx="7.8" ry="2.6" transform="rotate(-16 10 11.2)" stroke-width="1.2"/>',
-      '<path class="tk-a" d="M10 2.6 16.4 10 10 17.4 3.6 10Z" stroke-width="1.35" stroke-linejoin="round"/><circle class="tk-ring2" cx="10" cy="10" r="6.6" stroke-width="1.1" stroke-dasharray="5 5" opacity=".6"/><circle class="tk-core" cx="10" cy="10" r="2" fill="currentColor" stroke="none"/>',
-    ],
-    // Gemini: counter-twinkling 4-point astroid sparkles
-    gemini: [
-      '<path class="tk-a" d="M10 2.2c.6 4.4 3.4 7.2 7.8 7.8-4.4.6-7.2 3.4-7.8 7.8-.6-4.4-3.4-7.2-7.8-7.8 4.4-.6 7.2-3.4 7.8-7.8Z" fill="currentColor" stroke="none"/>',
-      '<path class="tk-a" d="M8.4 3.2c.4 3.2 2.4 5.2 5.6 5.6-3.2.4-5.2 2.4-5.6 5.6-.4-3.2-2.4-5.2-5.6-5.6 3.2-.4 5.2-2.4 5.6-5.6Z" fill="currentColor" stroke="none"/><path class="tk-b" d="M15.4 12.2c.25 1.7 1.3 2.75 3 3-1.7.25-2.75 1.3-3 3-.25-1.7-1.3-2.75-3-3 1.7-.25 2.75-1.3 3-3Z" fill="currentColor" stroke="none"/>',
-      '<circle class="tk-ring" cx="10" cy="10" r="6.4" stroke-width="1.2" stroke-dasharray="8 6"/><path class="tk-core" d="M10 4.8c.4 2.9 2.3 4.8 5.2 5.2-2.9.4-4.8 2.3-5.2 5.2-.4-2.9-2.3-4.8-5.2-5.2 2.9-.4 4.8-2.3 5.2-5.2Z" fill="currentColor" stroke="none"/>',
-    ],
-    // Codex: breathing hexagonal aperture + counter-rotating iris
-    codex: [
-      '<polygon class="tk-ring" points="10,2.5 16.5,6.2 16.5,13.8 10,17.5 3.5,13.8 3.5,6.2" stroke-width="1.4" stroke-linejoin="round"/><circle class="tk-core" cx="10" cy="10" r="2.6" stroke-width="1.4"/>',
-      '<circle class="tk-ring" cx="10" cy="10" r="6.8" stroke-width="1.3" stroke-dasharray="7 5"/><circle class="tk-ring2" cx="10" cy="10" r="3.6" stroke-width="1.3" stroke-dasharray="5 4"/><circle class="tk-core" cx="10" cy="10" r="1.4" fill="currentColor" stroke="none"/>',
-      '<path class="tk-a" d="M7.2 6.5 3.5 10l3.7 3.5"/><path class="tk-b" d="M12.8 6.5 16.5 10l-3.7 3.5"/><circle class="tk-core" cx="10" cy="10" r="1.6" fill="currentColor" stroke="none"/>',
-    ],
-    // Coding CLIs (Copilot, OpenCode, Cursor, Qwen)
-    code: [
-      '<path class="tk-a" d="M7 6 3 10l4 4"/><path class="tk-b" d="M13 6 17 10l-4 4"/><path class="tk-core" d="M11.2 4.8 8.8 15.2" stroke-width="1.4"/>',
-      '<rect class="tk-a" x="4" y="4" width="4.6" height="4.6" rx="1.1"/><rect class="tk-b" x="11.4" y="4" width="4.6" height="4.6" rx="1.1"/><rect class="tk-b" x="4" y="11.4" width="4.6" height="4.6" rx="1.1"/><rect class="tk-a" x="11.4" y="11.4" width="4.6" height="4.6" rx="1.1"/>',
-      '<circle class="tk-ring" cx="10" cy="10" r="6.4" stroke-width="1.3" stroke-dasharray="10 6"/><circle class="tk-core" cx="10" cy="10" r="2.2" fill="currentColor" stroke="none"/>',
-    ],
-    // Research mode: cobalt sweeping radar & citation network
-    research: [
-      '<circle class="tk-ring" cx="10" cy="10" r="6.8" stroke-width="1.25" stroke-dasharray="11 5"/><circle class="tk-ring2" cx="10" cy="10" r="3.4" stroke-width="1.2" opacity=".7"/><circle class="tk-core" cx="10" cy="10" r="1.5" fill="currentColor" stroke="none"/>',
-      '<path class="tk-ring" d="M10 3.2v13.6M3.2 10h13.6" stroke-width="1.1" opacity=".45"/><circle class="tk-a" cx="10" cy="4" r="1.8" fill="currentColor" stroke="none"/><circle class="tk-b" cx="16" cy="10" r="1.8" fill="currentColor" stroke="none"/><circle class="tk-c" cx="4" cy="10" r="1.8" fill="currentColor" stroke="none"/>',
-      '<circle class="tk-a" cx="9" cy="9" r="5" stroke-width="1.5"/><path class="tk-b" d="m12.8 12.8 4 4" stroke-width="1.8"/><circle class="tk-core" cx="9" cy="9" r="1.6" fill="currentColor" stroke="none"/>',
-    ],
-    // Novelty mode: ochre radiant spark & cross-check prism
-    novelty: [
-      '<path class="tk-a" d="M10 2.6v14.8M2.6 10h14.8"/><path class="tk-b" d="M4.8 4.8l10.4 10.4M15.2 4.8 4.8 15.2" opacity=".7"/><circle class="tk-core" cx="10" cy="10" r="2.2" fill="currentColor" stroke="none"/>',
-      '<polygon class="tk-ring" points="10,2.8 17,10 10,17.2 3,10" stroke-width="1.4" stroke-linejoin="round"/><circle class="tk-core" cx="10" cy="10" r="2.3" fill="currentColor" stroke="none"/>',
-      '<circle class="tk-ring" cx="10" cy="10" r="6.8" stroke-width="1.25" stroke-dasharray="6 4"/><circle class="tk-ring2" cx="10" cy="10" r="3.6" stroke-width="1.25"/><circle class="tk-core" cx="10" cy="10" r="1.3" fill="currentColor" stroke="none"/>',
-    ],
-    // Deep research mode: violet counter-rotating synthesis field
-    deep: [
-      '<circle class="tk-ring" cx="10" cy="10" r="7" stroke-width="1.3" stroke-dasharray="14 6"/><circle class="tk-ring2" cx="10" cy="10" r="4.2" stroke-width="1.3" stroke-dasharray="8 5"/><circle class="tk-core" cx="10" cy="10" r="1.8" fill="currentColor" stroke="none"/>',
-      '<ellipse class="tk-ring" cx="10" cy="10" rx="7.2" ry="3.2" stroke-width="1.25"/><ellipse class="tk-ring2" cx="10" cy="10" rx="3.2" ry="7.2" stroke-width="1.25"/><circle class="tk-core" cx="10" cy="10" r="2" fill="currentColor" stroke="none"/>',
-      '<path class="tk-a" d="M3.5 7.5 10 4l6.5 3.5L10 11Z" stroke-width="1.3" stroke-linejoin="round"/><path class="tk-b" d="M3.5 12.5 10 16l6.5-3.5" stroke-width="1.3" stroke-linejoin="round"/>',
-    ],
-    // Make mode: moss precision drafting & geometric build
-    make: [
-      '<path class="tk-ring" d="M10 3 16.5 6.8v6.4L10 17 3.5 13.2V6.8Z" stroke-width="1.35" stroke-linejoin="round"/><path class="tk-a" d="M10 10 16.5 6.8M10 10 3.5 6.8M10 10v7" stroke-width="1.15" opacity=".7"/>',
-      '<rect class="tk-a" x="4" y="4" width="5" height="5" rx="1.1" stroke-width="1.35"/><rect class="tk-b" x="11" y="4" width="5" height="5" rx="1.1" stroke-width="1.35"/><rect class="tk-b" x="4" y="11" width="5" height="5" rx="1.1" stroke-width="1.35"/><circle class="tk-core" cx="13.5" cy="13.5" r="2.5" stroke-width="1.35"/>',
-      '<path class="tk-a" d="M4 15.5 10 4l6 11.5" stroke-width="1.4" stroke-linejoin="round"/><circle class="tk-core" cx="10" cy="11.5" r="2" fill="currentColor" stroke="none"/>',
-    ],
+  /** The chat's living ferrofluid hub mark while any AI reads, thinks or writes: spring-physics beads connected by
+   *  tapered liquid threads, rotating continuously while arms breathe, sway, and transition arm-by-arm across 14 hub
+   *  poses. State is persisted per variant so chat redraws during streaming never jump or reset the motion. */
+  const THINK_HUBS = {"seed":{"nodes":[[12,12,2.5],[12.0,10.1,1.25],[13.65,11.05,1.25],[13.65,12.95,1.25],[12.0,13.9,1.25],[10.35,12.95,1.25],[10.35,11.05,1.25]],"edges":[[0,1],[0,2],[0,3],[0,4],[0,5],[0,6]]},"hub":{"nodes":[[12.8,12.2,2.75],[4.0,12.4,1.8],[8.6,7.8,1.7],[12.2,4.2,1.85],[18.4,7.4,1.7],[18.0,17.4,1.8],[10.6,18.8,1.75]],"edges":[[0,1],[0,2],[0,3],[0,4],[0,5],[0,6]]},"hub_turn":{"nodes":[[11.6,11.8,2.75],[6.67,4.76,1.8],[13.45,6.73,1.65],[19.52,9.68,1.85],[15.56,15.76,1.7],[10.14,20.07,1.8],[6.0,13.3,1.7]],"edges":[[0,1],[0,2],[0,3],[0,4],[0,5],[0,6]]},"hub_burst":{"nodes":[[12.0,12.0,2.7],[12.0,3.2,1.85],[16.68,9.3,1.6],[19.62,16.4,1.85],[12.0,17.4,1.6],[4.38,16.4,1.85],[7.32,9.3,1.6]],"edges":[[0,1],[0,2],[0,3],[0,4],[0,5],[0,6]]},"hub_five":{"nodes":[[12.4,12.0,2.8],[10.94,3.73,1.85],[17.84,9.46,1.7],[18.62,18.22,1.85],[9.5,17.02,1.7],[4.43,11.3,1.8],[12.4,12.0,1.0]],"edges":[[0,1],[0,2],[0,3],[0,4],[0,5]]},"hub_tri":{"nodes":[[12.0,12.0,2.75],[12.0,3.0,1.9],[16.16,9.6,1.55],[19.79,16.5,1.9],[12.0,16.8,1.55],[4.21,16.5,1.9],[7.84,9.6,1.55]],"edges":[[0,1],[0,2],[0,3],[0,4],[0,5],[0,6]]},"hub_reach":{"nodes":[[10.8,13.0,2.8],[17.23,5.34,1.9],[7.8,7.8,1.7],[5.42,13.47,1.65],[7.7,18.37,1.7],[13.6,17.85,1.65],[17.77,13.61,1.75]],"edges":[[0,1],[0,2],[0,3],[0,4],[0,5],[0,6]]},"hub_cross":{"nodes":[[12.0,12.0,2.75],[12.0,3.0,1.85],[21.0,12.0,1.85],[12.0,21.0,1.85],[3.0,12.0,1.85],[15.54,8.46,1.55],[8.46,15.54,1.55]],"edges":[[0,1],[0,2],[0,3],[0,4],[0,5],[0,6]]},"hub_mirror":{"nodes":[[11.2,12.2,2.75],[20.0,12.4,1.8],[15.4,7.8,1.7],[11.8,4.2,1.85],[5.6,7.4,1.7],[6.0,17.4,1.8],[13.4,18.8,1.75]],"edges":[[0,1],[0,2],[0,3],[0,4],[0,5],[0,6]]},"hub_asterisk":{"nodes":[[12,12,2.6],[12.0,4.0,2.05],[18.93,8.0,2.05],[18.93,16.0,2.05],[12.0,20.0,2.05],[5.07,16.0,2.05],[5.07,8.0,2.05]],"edges":[[0,1],[0,2],[0,3],[0,4],[0,5],[0,6]]},"hub_four":{"nodes":[[12,12,2.8],[5.92,5.92,1.9],[16.9,7.89,1.75],[18.22,18.22,1.9],[7.25,15.99,1.75],[12,12,1.0],[12,12,1.0]],"edges":[[0,1],[0,2],[0,3],[0,4]]},"hub_y":{"nodes":[[12,12.8,2.9],[12.0,3.4,1.95],[19.79,17.3,1.95],[4.21,17.3,1.95],[12,12.8,1.0],[12,12.8,1.0],[12,12.8,1.0]],"edges":[[0,1],[0,2],[0,3]]},"hub_bar":{"nodes":[[12,12,2.75],[21.02,8.72,1.9],[2.98,15.28,1.9],[12.0,7.4,1.55],[14.96,15.52,1.5],[12.0,16.6,1.55],[9.04,8.48,1.5]],"edges":[[0,1],[0,2],[0,3],[0,4],[0,5],[0,6]]},"hub_spiral":{"nodes":[[12,12,2.7],[12.0,7.8,1.45],[16.55,9.38,1.54],[17.46,15.15,1.63],[12.0,19.35,1.72],[4.73,16.2,1.81],[3.82,7.27,1.9]],"edges":[[0,1],[0,2],[0,3],[0,4],[0,5],[0,6]]},"hub_stubby":{"nodes":[[12,12,3.4],[14.6,7.5,1.75],[17.2,12.0,1.75],[14.6,16.5,1.75],[9.4,16.5,1.75],[6.8,12.0,1.75],[9.4,7.5,1.75]],"edges":[[0,1],[0,2],[0,3],[0,4],[0,5],[0,6]]}};
+  const THINK_SEQS = {
+    default:     ['hub', 'hub_asterisk', 'hub_five', 'hub_spiral', 'hub_burst', 'hub_reach'],
+    claude:      ['hub', 'hub_asterisk', 'hub_five', 'hub_spiral', 'hub_burst', 'hub_reach'],
+    antigravity: ['hub_turn', 'hub_y', 'hub', 'hub_bar', 'hub_tri', 'hub_cross'],
+    gemini:      ['hub_asterisk', 'hub_mirror', 'hub_four', 'hub', 'hub_spiral', 'hub_five'],
+    codex:       ['hub_cross', 'hub', 'hub_stubby', 'hub_tri', 'hub_y', 'hub_turn'],
+    code:        ['hub_cross', 'hub', 'hub_stubby', 'hub_tri', 'hub_y', 'hub_turn'],
+    research:    ['hub_reach', 'hub_four', 'hub_turn', 'hub_asterisk', 'hub_mirror', 'hub'],
+    deep:        ['hub_spiral', 'hub_tri', 'hub', 'hub_bar', 'hub_five', 'hub_burst'],
+    novelty:     ['hub_mirror', 'hub_y', 'hub_cross', 'hub_stubby', 'hub_reach', 'hub'],
+    make:        ['hub_five', 'hub_bar', 'hub', 'hub_four', 'hub_turn', 'hub_stubby'],
   };
-  THINK_SHAPES.claude = THINK_SHAPES.default;
+  const THINK_EDGES = Object.fromEntries(Object.keys(THINK_HUBS).map((k) => {
+    const s = new Set();
+    for (const [a, b] of THINK_HUBS[k].edges) if (a !== b) s.add(a < b ? `${a}-${b}` : `${b}-${a}`);
+    return [k, s];
+  }));
+  function _ferroThread(x1, y1, r1, x2, y2, r2, w, bend = 0) {
+    const dx = x2 - x1, dy = y2 - y1, d = Math.hypot(dx, dy);
+    if (d < 0.01 || w < 0.03) return '';
+    const ux = dx / d, uy = dy / d, nx = -uy, ny = ux;
+    const e1 = Math.min(r1 * 0.82, w * 2.4), e2 = Math.min(r2 * 0.82, w * 2.4);
+    const s1 = Math.sqrt(Math.max(r1 * r1 - e1 * e1, 0)), s2 = Math.sqrt(Math.max(r2 * r2 - e2 * e2, 0));
+    const ax = x1 + ux * s1, ay = y1 + uy * s1, bx = x2 - ux * s2, by = y2 - uy * s2;
+    const L = Math.max(Math.hypot(bx - ax, by - ay), 0.01), h = L * 0.42, bx1 = nx * bend, by1 = ny * bend;
+    const f = (n) => n.toFixed(2);
+    return `M${f(ax + nx * e1)},${f(ay + ny * e1)}C${f(ax + ux * h + nx * w + bx1)},${f(ay + uy * h + ny * w + by1)} ${f(bx - ux * h + nx * w + bx1)},${f(by - uy * h + ny * w + by1)} ${f(bx + nx * e2)},${f(by + ny * e2)}L${f(bx - nx * e2)},${f(by - ny * e2)}C${f(bx - ux * h - nx * w + bx1)},${f(by - uy * h - ny * w + by1)} ${f(ax + ux * h - nx * w + bx1)},${f(ay + uy * h - ny * w + by1)} ${f(ax - nx * e1)},${f(ay - ny * e1)}Z`;
+  }
+  const _thinkStates = new Map();
+  const _thinkLive = new Set();
+  let _thinkRaf = 0, _thinkLast = 0;
+  function _getThinkState(v) {
+    let st = _thinkStates.get(v);
+    if (st) return st;
+    const seq = THINK_SEQS[v] || THINK_SEQS.default;
+    const s0 = THINK_HUBS[seq[0]].nodes;
+    const str = {};
+    for (const key of THINK_EDGES[seq[0]]) str[key] = { v: 1, vel: 0 };
+    st = {
+      v, seq, i: 0, prev: seq[0], cur: seq[0], off: Math.random() * 6.28,
+      ra: [], ea: [], coreAt: 0, nextSwitch: null, nextTwitch: 0, twArm: 0, twAt: -9, twSign: 1,
+      n: s0.map(([x, y, r], k) => ({ x, y, r, vx: 0, vy: 0, vr: 0, k: 54 + k * 3.2, seed: Math.random() * 6.28 })),
+      str, d: '',
+    };
+    _thinkStates.set(v, st);
+    return st;
+  }
+  function _stepThinkState(st, dt, now) {
+    if (st.nextSwitch == null) { st.nextSwitch = now + 1.4 + Math.random() * 0.8; }
+    if (now > st.nextSwitch) {
+      st.prev = st.cur; st.i = (st.i + 1) % st.seq.length; st.cur = st.seq[st.i];
+      for (let k = 1; k < 7; k++) { st.ra[k] = now + Math.random() * 0.75; st.ea[k] = st.ra[k] + 0.12 + Math.random() * 0.32; }
+      st.coreAt = now + 0.4; st.nextSwitch = now + 2.0 + Math.random() * 0.8;
+    }
+    if (now > st.nextTwitch) {
+      st.twArm = 1 + Math.floor(Math.random() * 6); st.twAt = now; st.twSign = Math.random() < 0.4 ? -1.6 : 1;
+      st.nextTwitch = now + 0.5 + Math.random() * 0.9;
+    }
+    const shapeOf = (k) => (k === 0 ? (now < st.coreAt ? st.prev : st.cur) : (now < (st.ra[k] ?? -1) ? st.prev : st.cur));
+    const pulled = (k) => k > 0 && now >= (st.ra[k] ?? -1) && now < (st.ea[k] ?? -1);
+    const core = THINK_HUBS[shapeOf(0)].nodes[0], [cx, cy] = core;
+    const rot = now * 0.78 + st.off; // continuous gentle rotation
+    const tgt = [0, 1, 2, 3, 4, 5, 6].map((k) => {
+      const [x, y, r] = THINK_HUBS[shapeOf(k)].nodes[k];
+      if (k === 0) return [x, y, r * (1 + 0.07 * Math.sin(now * 2.2 + st.off))];
+      const sx = THINK_HUBS[shapeOf(k)].nodes[0][0], sy = THINK_HUBS[shapeOf(k)].nodes[0][1], L0 = Math.hypot(x - sx, y - sy);
+      if (L0 < 0.5) return [cx, cy, 1.0];
+      const tw = k === st.twArm ? 0.30 * st.twSign * Math.exp(-(now - st.twAt) * 5.5) : 0;
+      let L = L0 * (1 + 0.14 * Math.sin(now * 1.6 + k * 2.1 + st.off) + tw), R = r * (1 + 0.10 * Math.sin(now * 2.0 + k * 1.3));
+      if (pulled(k)) { L = L0 * 0.32; R = r * 0.8; }
+      const ang = Math.atan2(y - sy, x - sx) + rot + 0.17 * Math.sin(now * 1.1 + k * 1.7 + st.off);
+      return [cx + L * Math.cos(ang), cy + L * Math.sin(ang), R];
+    });
+    const live = new Set();
+    for (let k = 1; k < 7; k++) if (THINK_EDGES[shapeOf(k)].has('0-' + k)) live.add('0-' + k);
+    st.n.forEach((p, k) => {
+      const [tx, ty, tr] = tgt[k];
+      const wob = 0.16 * Math.sin(now * 1.9 + p.seed), wob2 = 0.16 * Math.cos(now * 1.6 + p.seed * 1.3);
+      const c = 2 * 0.42 * Math.sqrt(p.k);
+      p.vx += ((tx + wob - p.x) * p.k - p.vx * c) * dt;
+      p.vy += ((ty + wob2 - p.y) * p.k - p.vy * c) * dt;
+      p.vr += ((tr * (1 + 0.05 * Math.sin(now * 2.3 + p.seed)) - p.r) * 70 - p.vr * 9) * dt;
+      p.x += p.vx * dt; p.y += p.vy * dt; p.r = Math.max(0.4, p.r + p.vr * dt);
+    });
+    for (const key of live) if (!st.str[key]) st.str[key] = { v: 0, vel: 0 };
+    let d = '';
+    for (const key in st.str) {
+      const s = st.str[key], want = live.has(key) ? 1 : 0;
+      s.vel += ((want - s.v) * (want ? 38 : 60) - s.vel * (want ? 8 : 13)) * dt;
+      s.v = Math.min(1.08, Math.max(0, s.v + s.vel * dt));
+      if (!want && s.v < 0.02) { delete st.str[key]; continue; }
+      const [a, b] = key.split('-').map(Number), A = st.n[a], B = st.n[b];
+      const [ax, ay] = tgt[a], [bx, by] = tgt[b], rest = Math.max(Math.hypot(bx - ax, by - ay), 1);
+      const len = Math.hypot(B.x - A.x, B.y - A.y), stretch = Math.min(1.25, Math.sqrt(rest / Math.max(len, 0.5)));
+      const ux = (B.x - A.x) / Math.max(len, 0.01), uy = (B.y - A.y) / Math.max(len, 0.01);
+      const side = (B.vx - A.vx) * -uy + (B.vy - A.vy) * ux, bend = Math.max(-1.4, Math.min(1.4, -side * 0.06));
+      d += _ferroThread(A.x, A.y, A.r, B.x, B.y, B.r, 0.36 * Math.min(s.v, 1) * stretch, bend);
+    }
+    st.d = d;
+  }
+  function _paintThinkEl(el, st) {
+    if (!el._thPath) return;
+    el._thPath.setAttribute('d', st.d);
+    st.n.forEach((p, k) => {
+      const sp = Math.hypot(p.vx, p.vy), stretch = Math.min(sp * 0.013, 0.26), ang = Math.atan2(p.vy, p.vx) * 57.2958;
+      const e = el._thBeads[k];
+      e.setAttribute('rx', (p.r * (1 + stretch)).toFixed(2));
+      e.setAttribute('ry', (p.r / (1 + stretch * 0.8)).toFixed(2));
+      e.setAttribute('transform', `translate(${p.x.toFixed(2)} ${p.y.toFixed(2)}) rotate(${ang.toFixed(1)})`);
+    });
+  }
+  function _thinkFrame(t) {
+    _thinkRaf = 0;
+    const dt = _thinkLast ? Math.min((t - _thinkLast) / 1000, 1 / 30) : 1 / 60;
+    _thinkLast = t;
+    const reduce = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const stepped = new Set();
+    for (const el of Array.from(_thinkLive)) {
+      if (!el.isConnected) { _thinkLive.delete(el); continue; }
+      const st = _getThinkState(el.dataset.think || 'default');
+      if (!stepped.has(st)) { _stepThinkState(st, reduce ? 0 : dt, t / 1000); stepped.add(st); }
+      _paintThinkEl(el, st);
+    }
+    if (_thinkLive.size) _thinkRaf = requestAnimationFrame(_thinkFrame);
+    else _thinkLast = 0;
+  }
   function thinkVariant(opts = {}) {
     const mode = String(opts.mode || '').toLowerCase();
-    if (mode && THINK_SHAPES[mode]) return mode;
+    if (mode && THINK_SEQS[mode]) return mode;
     const aid = String(opts.agent || S.agentId || '').toLowerCase();
-    if (THINK_SHAPES[aid]) return aid;
+    if (THINK_SEQS[aid]) return aid;
     if (/^(copilot|opencode|cursor|qwen)$/.test(aid)) return 'code';
     return 'default';
   }
   function thinkMark(opts = {}) {
     const v = thinkVariant(opts);
-    const s = THINK_SHAPES[v] || THINK_SHAPES.default;
-    const at = Date.now() % THINK_MS;
-    const d1 = -at, d2 = -(at + 5000) % THINK_MS, d3 = -(at + 2500) % THINK_MS;
-    const el = h('span', { class: `think think-${v}`, 'data-think': v, 'aria-hidden': 'true',
-      html: '<svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round">'
-        + `<g class="t1" style="animation-delay:${d1}ms">${s[0]}</g>`
-        + `<g class="t2" style="animation-delay:${d2}ms">${s[1]}</g>`
-        + `<g class="t3" style="animation-delay:${d3}ms">${s[2]}</g></svg>` });
-    el.style.setProperty('--think-at', `-${at}ms`);
+    const st = _getThinkState(v);
+    if (!st.d) _stepThinkState(st, 0, performance.now() / 1000);
+    const NS = 'http://www.w3.org/2000/svg';
+    const svg = document.createElementNS(NS, 'svg');
+    svg.setAttribute('width', '20'); svg.setAttribute('height', '20'); svg.setAttribute('viewBox', '-1 -1 26 26');
+    const path = document.createElementNS(NS, 'path');
+    path.setAttribute('fill', 'currentColor');
+    svg.appendChild(path);
+    const beads = st.n.map(() => {
+      const e = document.createElementNS(NS, 'ellipse');
+      e.setAttribute('fill', 'currentColor');
+      svg.appendChild(e);
+      return e;
+    });
+    const el = h('span', { class: `think think-${v}`, 'data-think': v, 'aria-hidden': 'true' }, svg);
+    el._thPath = path; el._thBeads = beads;
+    _paintThinkEl(el, st);
+    _thinkLive.add(el);
+    if (!_thinkRaf) _thinkRaf = requestAnimationFrame(_thinkFrame);
     return el;
   }
   function working(label, start = Date.now(), opts = {}) {
@@ -966,27 +1045,18 @@
   // ======================================================================
   // Status / Claude availability
   // ======================================================================
-  // Canonical 16x16 monochrome brand marks for the top-bar status indicator (Settings / agent picker keep full names).
+  // Official full-color 16x16 brand logos for the top-bar status indicator (Settings / agent picker keep full names).
   const AGENT_LOGOS = {
-    // Claude (12-ray organic Claude starburst)
-    claude: '<svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><path d="M12 1.8a.9.9 0 0 1 .9.9l.35 6.4 4.8-4.3a.9.9 0 0 1 1.27 1.27l-4.3 4.8 6.4.35a.9.9 0 0 1 0 1.8l-6.4.35 4.3 4.8a.9.9 0 0 1-1.27 1.27l-4.8-4.3-.35 6.4a.9.9 0 0 1-1.8 0l-.35-6.4-4.8 4.3a.9.9 0 0 1-1.27-1.27l4.3-4.8-6.4-.35a.9.9 0 0 1 0-1.8l6.4-.35-4.3-4.8A.9.9 0 0 1 5.95 4.8l4.8 4.3.35-6.4a.9.9 0 0 1 .9-.9Z"/></svg>',
-    // Antigravity (sweeping A-arch mark)
-    antigravity: '<svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><path d="M12 2.4c-1.15 0-2.1.68-2.62 1.85L3.35 18.9c-.42 1.02.32 2.1 1.42 2.1.66 0 1.24-.39 1.52-1.01 1.55-3.45 3.4-5.15 5.71-5.15s4.16 1.7 5.71 5.15c.28.62.86 1.01 1.52 1.01 1.1 0 1.84-1.08 1.42-2.1L14.62 4.25C14.1 3.08 13.15 2.4 12 2.4Zm0 4.35 2.75 6.65a8.6 8.6 0 0 0-5.5 0L12 6.75Z"/></svg>',
-    // Gemini (Google Gemini 4-point astroid)
-    gemini: '<svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><path d="M12 1.5C12 7.3 16.7 12 22.5 12 16.7 12 12 16.7 12 22.5 12 16.7 7.3 12 1.5 12 7.3 12 12 7.3 12 1.5Z"/></svg>',
-    // Codex / OpenAI (6-petal OpenAI blossom)
-    codex: '<svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><path d="M22.28 9.82a5.98 5.98 0 0 0-.52-4.91 6.05 6.05 0 0 0-6.51-2.9A6.07 6.07 0 0 0 4.98 4.18a5.98 5.98 0 0 0-4 2.9 6.05 6.05 0 0 0 .74 7.1 5.98 5.98 0 0 0 .51 4.91 6.05 6.05 0 0 0 6.51 2.9A5.98 5.98 0 0 0 13.26 24a6.06 6.06 0 0 0 5.77-4.2 5.99 5.99 0 0 0 4-2.9 6.06 6.06 0 0 0-.75-7.08ZM13.26 22.43a4.48 4.48 0 0 1-2.88-1.04l.14-.08 4.78-2.76a.8.8 0 0 0 .39-.68v-6.74l2.02 1.17a.07.07 0 0 1 .04.05v5.58a4.5 4.5 0 0 1-4.49 4.5ZM3.6 18.3a4.47 4.47 0 0 1-.54-3.01l.14.08 4.78 2.76a.77.77 0 0 0 .78 0l5.84-3.37v2.33a.08.08 0 0 1-.03.06l-4.84 2.79a4.5 4.5 0 0 1-6.13-1.64ZM2.34 7.9a4.49 4.49 0 0 1 2.37-1.97V11.6a.77.77 0 0 0 .39.68l5.81 3.35-2.02 1.17a.08.08 0 0 1-.07 0l-4.83-2.79A4.5 4.5 0 0 1 2.34 7.9Zm16.6 3.86-5.84-3.37 2.02-1.16a.08.08 0 0 1 .07 0l4.83 2.79a4.49 4.49 0 0 1-.68 8.1v-5.68a.79.79 0 0 0-.4-.68Zm2.01-3.02-.14-.09-4.77-2.78a.78.78 0 0 0-.79 0L9.41 9.23V6.9a.07.07 0 0 1 .03-.06l4.83-2.79a4.5 4.5 0 0 1 6.68 4.69ZM8.31 12.86l-2.02-1.16a.08.08 0 0 1-.04-.06V6.07a4.5 4.5 0 0 1 7.38-3.45l-.14.08L8.7 5.46a.8.8 0 0 0-.39.68v6.72Zm1.1-2.37 2.6-1.5 2.6 1.5v3l-2.6 1.5-2.6-1.5v-3Z"/></svg>',
-    // GitHub Copilot (visor goggles)
-    copilot: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 10.5C5 6.8 8 4.5 12 4.5s7 2.3 7 6v5.2c0 1.8-1.4 3.3-3.2 3.3H8.2C6.4 19 5 17.5 5 15.7v-5.2Z"/><path d="M2.5 12.5v2.5M21.5 12.5v2.5M9.5 12.5v2M14.5 12.5v2"/></svg>',
-    // Cursor (3D cube with arrow)
-    cursor: '<svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><path d="M12 2 3 7v10l9 5 9-5V7l-9-5Zm0 2.3 6.7 3.7L12 11.7 5.3 8 12 4.3ZM5 9.8l6 3.3v6.5L5 16.3V9.8Zm8 9.8v-6.5l6-3.3v6.5l-6 3.3Z"/></svg>',
-    // Ollama (minimalist llama head)
-    ollama: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8.5 9.5V4.8c0-1 .8-1.8 1.8-1.8.8 0 1.4.5 1.7 1.2.3-.7.9-1.2 1.7-1.2 1 0 1.8.8 1.8 1.8v4.7"/><rect x="6" y="9" width="12" height="11" rx="5"/><circle cx="10" cy="14" r="1" fill="currentColor" stroke="none"/><circle cx="14" cy="14" r="1" fill="currentColor" stroke="none"/><path d="M11 16.8h2"/></svg>',
-    // Qwen (6-point Tongyi star)
-    qwen: '<svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><path d="M12 2 14.6 8.2 21 7l-3.8 5 3.8 5-6.4-1.2L12 22l-2.6-6.2L3 17l3.8-5L3 7l6.4 1.2L12 2Z"/></svg>',
-    // OpenCode / Local
-    opencode: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="m8 9.5 3 2.5-3 2.5M13 14.5h3.5"/></svg>',
-    'openai-local': '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="4.5" width="17" height="15" rx="3"/><path d="M7.5 12h9M12 8.5v7"/></svg>',
+    claude: "<svg height=\"1em\" style=\"flex:none;line-height:1\" viewBox=\"0 0 24 24\" width=\"1em\" xmlns=\"http://www.w3.org/2000/svg\"><path d=\"M4.709 15.955l4.72-2.647.08-.23-.08-.128H9.2l-.79-.048-2.698-.073-2.339-.097-2.266-.122-.571-.121L0 11.784l.055-.352.48-.321.686.06 1.52.103 2.278.158 1.652.097 2.449.255h.389l.055-.157-.134-.098-.103-.097-2.358-1.596-2.552-1.688-1.336-.972-.724-.491-.364-.462-.158-1.008.656-.722.881.06.225.061.893.686 1.908 1.476 2.491 1.833.365.304.145-.103.019-.073-.164-.274-1.355-2.446-1.446-2.49-.644-1.032-.17-.619a2.97 2.97 0 01-.104-.729L6.283.134 6.696 0l.996.134.42.364.62 1.414 1.002 2.229 1.555 3.03.456.898.243.832.091.255h.158V9.01l.128-1.706.237-2.095.23-2.695.08-.76.376-.91.747-.492.584.28.48.685-.067.444-.286 1.851-.559 2.903-.364 1.942h.212l.243-.242.985-1.306 1.652-2.064.73-.82.85-.904.547-.431h1.033l.76 1.129-.34 1.166-1.064 1.347-.881 1.142-1.264 1.7-.79 1.36.073.11.188-.02 2.856-.606 1.543-.28 1.841-.315.833.388.091.395-.328.807-1.969.486-2.309.462-3.439.813-.042.03.049.061 1.549.146.662.036h1.622l3.02.225.79.522.474.638-.079.485-1.215.62-1.64-.389-3.829-.91-1.312-.329h-.182v.11l1.093 1.068 2.006 1.81 2.509 2.33.127.578-.322.455-.34-.049-2.205-1.657-.851-.747-1.926-1.62h-.128v.17l.444.649 2.345 3.521.122 1.08-.17.353-.608.213-.668-.122-1.374-1.925-1.415-2.167-1.143-1.943-.14.08-.674 7.254-.316.37-.729.28-.607-.461-.322-.747.322-1.476.389-1.924.315-1.53.286-1.9.17-.632-.012-.042-.14.018-1.434 1.967-2.18 2.945-1.726 1.845-.414.164-.717-.37.067-.662.401-.589 2.388-3.036 1.44-1.882.93-1.086-.006-.158h-.055L4.132 18.56l-1.13.146-.487-.456.061-.746.231-.243 1.908-1.312-.006.006z\" fill=\"#D97757\" fill-rule=\"nonzero\"></path></svg>",
+    gemini: "<svg height=\"1em\" style=\"flex:none;line-height:1\" viewBox=\"0 0 24 24\" width=\"1em\" xmlns=\"http://www.w3.org/2000/svg\"><path d=\"M20.616 10.835a14.147 14.147 0 01-4.45-3.001 14.111 14.111 0 01-3.678-6.452.503.503 0 00-.975 0 14.134 14.134 0 01-3.679 6.452 14.155 14.155 0 01-4.45 3.001c-.65.28-1.318.505-2.002.678a.502.502 0 000 .975c.684.172 1.35.397 2.002.677a14.147 14.147 0 014.45 3.001 14.112 14.112 0 013.679 6.453.502.502 0 00.975 0c.172-.685.397-1.351.677-2.003a14.145 14.145 0 013.001-4.45 14.113 14.113 0 016.453-3.678.503.503 0 000-.975 13.245 13.245 0 01-2.003-.678z\" fill=\"#3186FF\"></path><path d=\"M20.616 10.835a14.147 14.147 0 01-4.45-3.001 14.111 14.111 0 01-3.678-6.452.503.503 0 00-.975 0 14.134 14.134 0 01-3.679 6.452 14.155 14.155 0 01-4.45 3.001c-.65.28-1.318.505-2.002.678a.502.502 0 000 .975c.684.172 1.35.397 2.002.677a14.147 14.147 0 014.45 3.001 14.112 14.112 0 013.679 6.453.502.502 0 00.975 0c.172-.685.397-1.351.677-2.003a14.145 14.145 0 013.001-4.45 14.113 14.113 0 016.453-3.678.503.503 0 000-.975 13.245 13.245 0 01-2.003-.678z\" fill=\"url(#rb-logo-gem-0)\"></path><path d=\"M20.616 10.835a14.147 14.147 0 01-4.45-3.001 14.111 14.111 0 01-3.678-6.452.503.503 0 00-.975 0 14.134 14.134 0 01-3.679 6.452 14.155 14.155 0 01-4.45 3.001c-.65.28-1.318.505-2.002.678a.502.502 0 000 .975c.684.172 1.35.397 2.002.677a14.147 14.147 0 014.45 3.001 14.112 14.112 0 013.679 6.453.502.502 0 00.975 0c.172-.685.397-1.351.677-2.003a14.145 14.145 0 013.001-4.45 14.113 14.113 0 016.453-3.678.503.503 0 000-.975 13.245 13.245 0 01-2.003-.678z\" fill=\"url(#rb-logo-gem-1)\"></path><path d=\"M20.616 10.835a14.147 14.147 0 01-4.45-3.001 14.111 14.111 0 01-3.678-6.452.503.503 0 00-.975 0 14.134 14.134 0 01-3.679 6.452 14.155 14.155 0 01-4.45 3.001c-.65.28-1.318.505-2.002.678a.502.502 0 000 .975c.684.172 1.35.397 2.002.677a14.147 14.147 0 014.45 3.001 14.112 14.112 0 013.679 6.453.502.502 0 00.975 0c.172-.685.397-1.351.677-2.003a14.145 14.145 0 013.001-4.45 14.113 14.113 0 016.453-3.678.503.503 0 000-.975 13.245 13.245 0 01-2.003-.678z\" fill=\"url(#rb-logo-gem-2)\"></path><defs><linearGradient gradientUnits=\"userSpaceOnUse\" id=\"rb-logo-gem-0\" x1=\"7\" x2=\"11\" y1=\"15.5\" y2=\"12\"><stop stop-color=\"#08B962\"></stop><stop offset=\"1\" stop-color=\"#08B962\" stop-opacity=\"0\"></stop></linearGradient><linearGradient gradientUnits=\"userSpaceOnUse\" id=\"rb-logo-gem-1\" x1=\"8\" x2=\"11.5\" y1=\"5.5\" y2=\"11\"><stop stop-color=\"#F94543\"></stop><stop offset=\"1\" stop-color=\"#F94543\" stop-opacity=\"0\"></stop></linearGradient><linearGradient gradientUnits=\"userSpaceOnUse\" id=\"rb-logo-gem-2\" x1=\"3.5\" x2=\"17.5\" y1=\"13.5\" y2=\"12\"><stop stop-color=\"#FABC12\"></stop><stop offset=\".46\" stop-color=\"#FABC12\" stop-opacity=\"0\"></stop></linearGradient></defs></svg>",
+    codex: "<svg fill=\"currentColor\" fill-rule=\"evenodd\" height=\"1em\" style=\"flex:none;line-height:1\" viewBox=\"0 0 24 24\" width=\"1em\" xmlns=\"http://www.w3.org/2000/svg\"><path d=\"M9.205 8.658v-2.26c0-.19.072-.333.238-.428l4.543-2.616c.619-.357 1.356-.523 2.117-.523 2.854 0 4.662 2.212 4.662 4.566 0 .167 0 .357-.024.547l-4.71-2.759a.797.797 0 00-.856 0l-5.97 3.473zm10.609 8.8V12.06c0-.333-.143-.57-.429-.737l-5.97-3.473 1.95-1.118a.433.433 0 01.476 0l4.543 2.617c1.309.76 2.189 2.378 2.189 3.948 0 1.808-1.07 3.473-2.76 4.163zM7.802 12.703l-1.95-1.142c-.167-.095-.239-.238-.239-.428V5.899c0-2.545 1.95-4.472 4.591-4.472 1 0 1.927.333 2.712.928L8.23 5.067c-.285.166-.428.404-.428.737v6.898zM12 15.128l-2.795-1.57v-3.33L12 8.658l2.795 1.57v3.33L12 15.128zm1.796 7.23c-1 0-1.927-.332-2.712-.927l4.686-2.712c.285-.166.428-.404.428-.737v-6.898l1.974 1.142c.167.095.238.238.238.428v5.233c0 2.545-1.974 4.472-4.614 4.472zm-5.637-5.303l-4.544-2.617c-1.308-.761-2.188-2.378-2.188-3.948A4.482 4.482 0 014.21 6.327v5.423c0 .333.143.571.428.738l5.947 3.449-1.95 1.118a.432.432 0 01-.476 0zm-.262 3.9c-2.688 0-4.662-2.021-4.662-4.519 0-.19.024-.38.047-.57l4.686 2.71c.286.167.571.167.856 0l5.97-3.448v2.26c0 .19-.07.333-.237.428l-4.543 2.616c-.619.357-1.356.523-2.117.523zm5.899 2.83a5.947 5.947 0 005.827-4.756C22.287 18.339 24 15.84 24 13.296c0-1.665-.713-3.282-1.998-4.448.119-.5.19-.999.19-1.498 0-3.401-2.759-5.947-5.946-5.947-.642 0-1.26.095-1.88.31A5.962 5.962 0 0010.205 0a5.947 5.947 0 00-5.827 4.757C1.713 5.447 0 7.945 0 10.49c0 1.666.713 3.283 1.998 4.448-.119.5-.19 1-.19 1.499 0 3.401 2.759 5.946 5.946 5.946.642 0 1.26-.095 1.88-.309a5.96 5.96 0 004.162 1.713z\"></path></svg>",
+    copilot: "<svg fill=\"currentColor\" fill-rule=\"evenodd\" height=\"1em\" style=\"flex:none;line-height:1\" viewBox=\"0 0 24 24\" width=\"1em\" xmlns=\"http://www.w3.org/2000/svg\"><path d=\"M19.245 5.364c1.322 1.36 1.877 3.216 2.11 5.817.622 0 1.2.135 1.592.654l.73.964c.21.278.323.61.323.955v2.62c0 .339-.173.669-.453.868C20.239 19.602 16.157 21.5 12 21.5c-4.6 0-9.205-2.583-11.547-4.258-.28-.2-.452-.53-.453-.868v-2.62c0-.345.113-.679.321-.956l.73-.963c.392-.517.974-.654 1.593-.654l.029-.297c.25-2.446.81-4.213 2.082-5.52 2.461-2.54 5.71-2.851 7.146-2.864h.198c1.436.013 4.685.323 7.146 2.864zm-7.244 4.328c-.284 0-.613.016-.962.05-.123.447-.305.85-.57 1.108-1.05 1.023-2.316 1.18-2.994 1.18-.638 0-1.306-.13-1.851-.464-.516.165-1.012.403-1.044.996a65.882 65.882 0 00-.063 2.884l-.002.48c-.002.563-.005 1.126-.013 1.69.002.326.204.63.51.765 2.482 1.102 4.83 1.657 6.99 1.657 2.156 0 4.504-.555 6.985-1.657a.854.854 0 00.51-.766c.03-1.682.006-3.372-.076-5.053-.031-.596-.528-.83-1.046-.996-.546.333-1.212.464-1.85.464-.677 0-1.942-.157-2.993-1.18-.266-.258-.447-.661-.57-1.108-.32-.032-.64-.049-.96-.05zm-2.525 4.013c.539 0 .976.426.976.95v1.753c0 .525-.437.95-.976.95a.964.964 0 01-.976-.95v-1.752c0-.525.437-.951.976-.951zm5 0c.539 0 .976.426.976.95v1.753c0 .525-.437.95-.976.95a.964.964 0 01-.976-.95v-1.752c0-.525.437-.951.976-.951zM7.635 5.087c-1.05.102-1.935.438-2.385.906-.975 1.037-.765 3.668-.21 4.224.405.394 1.17.657 1.995.657h.09c.649-.013 1.785-.176 2.73-1.11.435-.41.705-1.433.675-2.47-.03-.834-.27-1.52-.63-1.813-.39-.336-1.275-.482-2.265-.394zm6.465.394c-.36.292-.6.98-.63 1.813-.03 1.037.24 2.06.675 2.47.968.957 2.136 1.104 2.776 1.11h.044c.825 0 1.59-.263 1.995-.657.555-.556.765-3.187-.21-4.224-.45-.468-1.335-.804-2.385-.906-.99-.088-1.875.058-2.265.394zM12 7.615c-.24 0-.525.015-.84.044.03.16.045.336.06.526l-.001.159a2.94 2.94 0 01-.014.25c.225-.022.425-.027.612-.028h.366c.187 0 .387.006.612.028-.015-.146-.015-.277-.015-.409.015-.19.03-.365.06-.526a9.29 9.29 0 00-.84-.044z\"></path></svg>",
+    cursor: "<svg fill=\"currentColor\" fill-rule=\"evenodd\" height=\"1em\" style=\"flex:none;line-height:1\" viewBox=\"0 0 24 24\" width=\"1em\" xmlns=\"http://www.w3.org/2000/svg\"><path d=\"M22.106 5.68L12.5.135a.998.998 0 00-.998 0L1.893 5.68a.84.84 0 00-.419.726v11.186c0 .3.16.577.42.727l9.607 5.547a.999.999 0 00.998 0l9.608-5.547a.84.84 0 00.42-.727V6.407a.84.84 0 00-.42-.726zm-.603 1.176L12.228 22.92c-.063.108-.228.064-.228-.061V12.34a.59.59 0 00-.295-.51l-9.11-5.26c-.107-.062-.063-.228.062-.228h18.55c.264 0 .428.286.296.514z\"></path></svg>",
+    ollama: "<svg fill=\"currentColor\" fill-rule=\"evenodd\" height=\"1em\" style=\"flex:none;line-height:1\" viewBox=\"0 0 24 24\" width=\"1em\" xmlns=\"http://www.w3.org/2000/svg\"><path d=\"M7.905 1.09c.216.085.411.225.588.41.295.306.544.744.734 1.263.191.522.315 1.1.362 1.68a5.054 5.054 0 012.049-.636l.051-.004c.87-.07 1.73.087 2.48.474.101.053.2.11.297.17.05-.569.172-1.134.36-1.644.19-.52.439-.957.733-1.264a1.67 1.67 0 01.589-.41c.257-.1.53-.118.796-.042.401.114.745.368 1.016.737.248.337.434.769.561 1.287.23.934.27 2.163.115 3.645l.053.04.026.019c.757.576 1.284 1.397 1.563 2.35.435 1.487.216 3.155-.534 4.088l-.018.021.002.003c.417.762.67 1.567.724 2.4l.002.03c.064 1.065-.2 2.137-.814 3.19l-.007.01.01.024c.472 1.157.62 2.322.438 3.486l-.006.039a.651.651 0 01-.747.536.648.648 0 01-.54-.742c.167-1.033.01-2.069-.48-3.123a.643.643 0 01.04-.617l.004-.006c.604-.924.854-1.83.8-2.72-.046-.779-.325-1.544-.8-2.273a.644.644 0 01.18-.886l.009-.006c.243-.159.467-.565.58-1.12a4.229 4.229 0 00-.095-1.974c-.205-.7-.58-1.284-1.105-1.683-.595-.454-1.383-.673-2.38-.61a.653.653 0 01-.632-.371c-.314-.665-.772-1.141-1.343-1.436a3.288 3.288 0 00-1.772-.332c-1.245.099-2.343.801-2.67 1.686a.652.652 0 01-.61.425c-1.067.002-1.893.252-2.497.703-.522.39-.878.935-1.066 1.588a4.07 4.07 0 00-.068 1.886c.112.558.331 1.02.582 1.269l.008.007c.212.207.257.53.109.785-.36.622-.629 1.549-.673 2.44-.05 1.018.186 1.902.719 2.536l.016.019a.643.643 0 01.095.69c-.576 1.236-.753 2.252-.562 3.052a.652.652 0 01-1.269.298c-.243-1.018-.078-2.184.473-3.498l.014-.035-.008-.012a4.339 4.339 0 01-.598-1.309l-.005-.019a5.764 5.764 0 01-.177-1.785c.044-.91.278-1.842.622-2.59l.012-.026-.002-.002c-.293-.418-.51-.953-.63-1.545l-.005-.024a5.352 5.352 0 01.093-2.49c.262-.915.777-1.701 1.536-2.269.06-.045.123-.09.186-.132-.159-1.493-.119-2.73.112-3.67.127-.518.314-.95.562-1.287.27-.368.614-.622 1.015-.737.266-.076.54-.059.797.042zm4.116 9.09c.936 0 1.8.313 2.446.855.63.527 1.005 1.235 1.005 1.94 0 .888-.406 1.58-1.133 2.022-.62.375-1.451.557-2.403.557-1.009 0-1.871-.259-2.493-.734-.617-.47-.963-1.13-.963-1.845 0-.707.398-1.417 1.056-1.946.668-.537 1.55-.849 2.485-.849zm0 .896a3.07 3.07 0 00-1.916.65c-.461.37-.722.835-.722 1.25 0 .428.21.829.61 1.134.455.347 1.124.548 1.943.548.799 0 1.473-.147 1.932-.426.463-.28.7-.686.7-1.257 0-.423-.246-.89-.683-1.256-.484-.405-1.14-.643-1.864-.643zm.662 1.21l.004.004c.12.151.095.37-.056.49l-.292.23v.446a.375.375 0 01-.376.373.375.375 0 01-.376-.373v-.46l-.271-.218a.347.347 0 01-.052-.49.353.353 0 01.494-.051l.215.172.22-.174a.353.353 0 01.49.051zm-5.04-1.919c.478 0 .867.39.867.871a.87.87 0 01-.868.871.87.87 0 01-.867-.87.87.87 0 01.867-.872zm8.706 0c.48 0 .868.39.868.871a.87.87 0 01-.868.871.87.87 0 01-.867-.87.87.87 0 01.867-.872zM7.44 2.3l-.003.002a.659.659 0 00-.285.238l-.005.006c-.138.189-.258.467-.348.832-.17.692-.216 1.631-.124 2.782.43-.128.899-.208 1.404-.237l.01-.001.019-.034c.046-.082.095-.161.148-.239.123-.771.022-1.692-.253-2.444-.134-.364-.297-.65-.453-.813a.628.628 0 00-.107-.09L7.44 2.3zm9.174.04l-.002.001a.628.628 0 00-.107.09c-.156.163-.32.45-.453.814-.29.794-.387 1.776-.23 2.572l.058.097.008.014h.03a5.184 5.184 0 011.466.212c.086-1.124.038-2.043-.128-2.722-.09-.365-.21-.643-.349-.832l-.004-.006a.659.659 0 00-.285-.239h-.004z\"></path></svg>",
+    qwen: "<svg height=\"1em\" style=\"flex:none;line-height:1\" viewBox=\"0 0 24 24\" width=\"1em\" xmlns=\"http://www.w3.org/2000/svg\"><path d=\"M19.713 2.825h-5.907c0-.251-.066-.503-.196-.728L12.819.728A1.46 1.46 0 0 0 11.559 0h-1.58c-.52 0-1 .275-1.26.728l-2.42 4.19a1.45 1.45 0 0 0 0 1.453l.791 1.37c.26.448.74.727 1.26.727h11.36c.52 0 1-.275 1.26-.728l.79-1.37a1.45 1.45 0 0 0 0-1.451l-.79-1.37a1.46 1.46 0 0 0-1.26-.728zM.195 9.905l2.951 5.115a1.46 1.46 0 0 0-.531.531l-.791 1.37a1.45 1.45 0 0 0 0 1.452l.79 1.37c.26.448.74.727 1.26.727h4.84c.52 0 1-.275 1.26-.728l.79-1.37a1.45 1.45 0 0 0 0-1.451L5.086 7.083a1.46 1.46 0 0 0-1.26-.728h-1.58c-.52 0-1 .276-1.26.728l-.79 1.37a1.45 1.45 0 0 0 0 1.452m15.888 13.367 2.951-5.115c.217.125.469.196.728.196h1.582c.52 0 1-.275 1.26-.728l.79-1.37a1.45 1.45 0 0 0 0-1.451l-2.42-4.191a1.46 1.46 0 0 0-1.259-.728h-1.582c-.52 0-1 .276-1.259.728l-5.678 9.838a1.45 1.45 0 0 0 0 1.452l.79 1.37c.26.448.74.727 1.26.727h1.582c.52 0 1-.275 1.26-.728z\" fill=\"#082dff\"></path></svg>",
+    antigravity: "<svg width=\"16\" height=\"16\" viewBox=\"0 0 16 15\" fill=\"none\" xmlns=\"http://www.w3.org/2000/svg\"><defs><linearGradient id=\"rb-logo-ag\" x1=\"0\" y1=\"14\" x2=\"15\" y2=\"1\" gradientUnits=\"userSpaceOnUse\"><stop offset=\"0%\" stop-color=\"#34A853\"/><stop offset=\"35%\" stop-color=\"#4285F4\"/><stop offset=\"70%\" stop-color=\"#FBBC05\"/><stop offset=\"100%\" stop-color=\"#EA4335\"/></linearGradient></defs><path d=\"M14.0777 13.984C14.945 14.6345 16.2458 14.2008 15.0533 13.0084C11.476 9.53949 12.2349 0 7.79033 0C3.34579 0 4.10461 9.53949 0.527295 13.0084C-0.773543 14.3092 0.635692 14.6345 1.50293 13.984C4.86344 11.7076 4.64663 7.69664 7.79033 7.69664C10.934 7.69664 10.7172 11.7076 14.0777 13.984Z\" fill=\"url(#rb-logo-ag)\"/></svg>",
+    opencode: "<svg width=\"16\" height=\"16\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.9\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><rect x=\"3\" y=\"4\" width=\"18\" height=\"16\" rx=\"3\"/><path d=\"m8 9.5 3 2.5-3 2.5M13 14.5h3.5\"/></svg>",
+    'openai-local': "<svg width=\"16\" height=\"16\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.8\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><rect x=\"3.5\" y=\"4.5\" width=\"17\" height=\"15\" rx=\"3\"/><path d=\"M7.5 12h9M12 8.5v7\"/></svg>",
   };
 
   async function loadStatus() {

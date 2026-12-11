@@ -1613,33 +1613,14 @@ html #chat.chat-v2 .cmp-scope-menu .chat-modes button.on .cmp-scope-item-ic { co
 .chat-v2 .msg.user .msg-body :is(.katex-display, math[display="block"], table, pre) { max-width: 100%; overflow-x: auto; overflow-y: hidden; }
 .chat-v2 .msg.user .msg-body :is(.katex-display, math[display="block"]) { display: block; padding-bottom: 2px; }
 .chat-v2 .msg.user .msg-body table { display: block; }
-/* While the AI reads, thinks or writes: a red mark that turns from a burst into three points in orbit into three joined
-   points and back (static/app.js thinkMark), and a light that passes over the words beside it. */
-.think { display: inline-flex; flex: none; width: 18px; height: 18px; color: var(--red); }
+/* While the AI reads, thinks or writes: a spring-physics ferrofluid hub that rotates and morphs arm-by-arm across
+   14 poses (static/app.js thinkMark), beside a light that passes over the status words. */
+.think { display: inline-flex; flex: none; width: 20px; height: 20px; color: var(--red); }
 .think.think-research { color: var(--machine, var(--red)); }
 .think.think-novelty { color: var(--ochre, var(--red)); }
 .think.think-deep { color: var(--violet, var(--red)); }
 .think.think-make { color: var(--moss, var(--red)); }
 .think svg { display: block; overflow: visible; }
-.think g { opacity: 0; transform-box: view-box; transform-origin: 10px 10px; animation: thinkTurn 7.5s cubic-bezier(.45, 0, .25, 1) infinite; }
-.think .tk-core { transform-box: view-box; transform-origin: 10px 10px; animation: tkBreathe 1.4s ease-in-out infinite; }
-.think .tk-a { transform-box: view-box; transform-origin: 10px 10px; animation: tkPulseA 1.6s ease-in-out infinite; }
-.think .tk-b { transform-box: view-box; transform-origin: 10px 10px; animation: tkPulseB 1.6s ease-in-out infinite; }
-.think .tk-c { transform-box: view-box; transform-origin: 10px 10px; animation: tkPulseA 1.6s ease-in-out -0.55s infinite; }
-.think .tk-ring { transform-box: view-box; transform-origin: 10px 10px; animation: tkSpin 3.4s linear infinite; }
-.think .tk-ring2 { transform-box: view-box; transform-origin: 10px 10px; animation: tkSpinRev 2.6s linear infinite; }
-@keyframes thinkTurn {
-  0% { opacity: 0; transform: scale(.42) rotate(-90deg); }
-  8% { opacity: 1; transform: scale(1) rotate(0deg); }
-  17% { opacity: 1; transform: scale(.92) rotate(32deg); }
-  26% { opacity: 1; transform: scale(1.04) rotate(72deg); }
-  34%, 100% { opacity: 0; transform: scale(.42) rotate(170deg); }
-}
-@keyframes tkBreathe { 0%, 100% { transform: scale(.82); opacity: .75; } 50% { transform: scale(1.22); opacity: 1; } }
-@keyframes tkPulseA { 0%, 100% { transform: scale(.84) rotate(0deg); } 50% { transform: scale(1.14) rotate(14deg); } }
-@keyframes tkPulseB { 0%, 100% { transform: scale(1.12) rotate(0deg); opacity: .65; } 50% { transform: scale(.82) rotate(-14deg); opacity: 1; } }
-@keyframes tkSpin { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
-@keyframes tkSpinRev { from { transform: rotate(360deg); } to { transform: rotate(0deg); } }
 .think-lbl { background: linear-gradient(100deg, var(--ink-2) 0 42%, var(--ink) 50%, var(--ink-2) 58% 100%) 0 0 / 300% 100%; -webkit-background-clip: text; background-clip: text;
   -webkit-text-fill-color: transparent; animation: thinkLight 2.4s linear infinite; }
 @keyframes thinkLight { from { background-position: 100% 0; } to { background-position: 0 0; } }
@@ -1647,7 +1628,7 @@ html #chat.chat-v2 .cmp-scope-menu .chat-modes button.on .cmp-scope-item-ic { co
 .chat-v2 .msg.assistant .machine.streaming .machine-head { gap: 8px; }
 .chat-v2 .msg.assistant .machine.streaming .machine-head .think { order: -1; }
 html #chat.chat-v2 .msg.assistant .machine.streaming .machine-head > span.think-lbl { color: var(--ink-2); }
-@media (prefers-reduced-motion: reduce) { .think g { animation: none; } .think .t1 { opacity: 1; } .think-lbl { animation: none; -webkit-text-fill-color: currentColor; background: none; } }
+@media (prefers-reduced-motion: reduce) { .think-lbl { animation: none; -webkit-text-fill-color: currentColor; background: none; } }
 /* the row of tools under the question: every icon is red, a tool pointed at or open turns red, and a choice that
    is on (a format to make, an answer mode other than Quick) is red on a red wash where it was ochre */
 #chat.chat-v2 { --red-soft: var(--ink-2); }  /* resting icons and words stay calm graphite; full carmine is reserved for hover, active choices, focus, and send */
