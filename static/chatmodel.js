@@ -9,16 +9,19 @@
 
   const CSS = `
   .cmp-model-wrap { position: relative; display: inline-flex; }
-  .cmp-model-btn { all: unset; cursor: pointer; display: inline-flex; align-items: center; gap: 4px;
-    height: 30px; padding: 0 8px 0 9px; border-radius: 8px; font: 500 12px/1 var(--sans);
-    color: var(--ink-2); max-width: 170px; white-space: nowrap; transition: background-color .15s, color .15s; }
+  .cmp-model-btn { all: unset; box-sizing: border-box; cursor: pointer; display: inline-flex; align-items: center; gap: 4px;
+    height: 30px; padding: 0 7px 0 8px; border-radius: 8px; font: 500 12px/1 var(--sans);
+    color: var(--ink-2); white-space: nowrap; transition: background-color .15s, color .15s; }
   .cmp-model-btn:hover, .cmp-model-btn[aria-expanded="true"] { background: color-mix(in srgb, var(--ink) 7%, transparent); color: var(--ink); }
   .cmp-model-btn:focus-visible { outline: 2px solid var(--ink); outline-offset: -2px; }
-  .cmp-model-lbl { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .cmp-model-ico { display: none; flex: none; }
+  .cmp-model-lbl { white-space: nowrap; }
   .cmp-model-btn .cmp-chev { flex: none; color: var(--ink-3); transition: transform .15s ease-out; }
   .cmp-model-btn[aria-expanded="true"] .cmp-chev { transform: rotate(180deg); }
-  .chat-v2 .cmp-bar.cmp-tight .cmp-model-btn { height: 28px; padding: 0 5px 0 6px; max-width: 118px; }
-  .chat-v2 .cmp-bar.cmp-bare .cmp-model-btn { max-width: 84px; }
+  .chat-v2 .cmp-bar:not(.cmp-roomy) .cmp-model-btn { width: 28px; min-width: 28px; height: 28px; padding: 0; justify-content: center; }
+  .chat-v2 .cmp-bar:not(.cmp-roomy) .cmp-model-lbl,
+  .chat-v2 .cmp-bar:not(.cmp-roomy) .cmp-model-btn .cmp-chev { display: none; }
+  .chat-v2 .cmp-bar:not(.cmp-roomy) .cmp-model-ico { display: block; }
   .cmp-model-menu { position: absolute; right: 0; bottom: calc(100% + 6px); z-index: 70; width: 280px;
     max-width: calc(100vw - 24px); max-height: min(420px, calc(100vh - 140px)); overflow-y: auto;
     overscroll-behavior: contain; background: var(--sheet); border: 1px solid var(--rule); border-radius: 10px;
@@ -76,13 +79,13 @@
   let wrap = null, btn = null, lbl = null, menu = null;
 
   const DEPTHS = [
-    { id: 'fast', label: 'Low', title: 'Fast answers (low thinking effort)' },
-    { id: 'standard', label: 'Medium', title: 'Balanced answers (medium thinking effort)' },
-    { id: 'deep', label: 'High', title: 'Thorough answers (higher thinking effort)' },
+    { id: 'fast', label: 'Low', short: 'Low', title: 'Fast answers (low thinking effort)' },
+    { id: 'standard', label: 'Medium', short: 'Med', title: 'Balanced answers (medium thinking effort)' },
+    { id: 'deep', label: 'High', short: 'High', title: 'Thorough answers (higher thinking effort)' },
   ];
 
   function shortModel(m) {
-    if (!m) return 'Default';
+    if (!m) return 'Auto';
     let s = String(m).trim();
     s = s.replace(/^gemini-[0-9.]+-/, '').replace(/^claude-/, '');
     s = s.replace(/-medium$/i, ' · Med').replace(/-high$/i, ' · High').replace(/-xhigh$/i, ' · XHigh').replace(/-low$/i, ' · Low');
@@ -103,11 +106,13 @@
       return;
     }
     const m = act.model || '';
-    const depthLbl = (DEPTHS.find((d) => d.id === depth) || DEPTHS[1]).label;
+    const dObj = DEPTHS.find((d) => d.id === depth) || DEPTHS[1];
     const showEffort = act.id === 'claude';
     const base = shortModel(m);
-    lbl.textContent = showEffort ? `${base} · ${depthLbl}` : base;
-    btn.title = `${act.name}: ${m || 'Default (auto)'}${showEffort ? ` (${depthLbl} effort)` : ''}. Remembered for future chats.`;
+    const nonDefaultEffort = showEffort && depth !== 'standard';
+    lbl.textContent = nonDefaultEffort ? `${base} · ${dObj.short}` : base;
+    btn.title = `${act.name}: ${m || 'Default (auto)'}${showEffort ? ` (${dObj.label} effort)` : ''}. Remembered for future chats.`;
+    btn.setAttribute('aria-label', `Model: ${lbl.textContent}`);
   }
 
   async function loadData(force = false) {
@@ -227,13 +232,20 @@
     const right = form && form.querySelector('.cmp-bar .cmp-right');
     if (!right || document.getElementById('btn-chat-model')) return !!right;
     wrap = el('div', { class: 'cmp-model-wrap' });
-    lbl = el('span', { class: 'cmp-model-lbl', text: 'Default' });
+    lbl = el('span', { class: 'cmp-model-lbl', text: 'Auto' });
     btn = el('button', {
       type: 'button', id: 'btn-chat-model', class: 'cmp-model-btn',
       'aria-haspopup': 'menu', 'aria-expanded': 'false',
+      'aria-label': 'Model: Auto',
       title: 'Choose AI model and effort (remembered for future chats)',
       onclick: (e) => { e.stopPropagation(); toggleMenu(); },
     }, lbl);
+    btn.insertAdjacentHTML('afterbegin',
+      '<svg class="cmp-model-ico" width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" aria-hidden="true">'
+      + '<path d="M2.5 4.5h11M2.5 8h11M2.5 11.5h11"/>'
+      + '<circle cx="5.5" cy="4.5" r="1.4" fill="var(--sheet)"/>'
+      + '<circle cx="10.5" cy="8" r="1.4" fill="var(--sheet)"/>'
+      + '<circle cx="6.5" cy="11.5" r="1.4" fill="var(--sheet)"/></svg>');
     btn.insertAdjacentHTML('beforeend',
       '<svg class="cmp-chev" width="10" height="10" viewBox="0 0 10 10" aria-hidden="true">'
       + '<path d="M2.5 6.2 5 3.7l2.5 2.5" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>');
