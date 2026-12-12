@@ -98,9 +98,19 @@ def prompt(tier: str = "rich", only=None) -> str:
             try:
                 from . import manim_api
                 if not manim_api.has_latex():
-                    how += " No LaTeX installed: use Text(...) with Unicode math (not MathTex/Tex)."
+                    how += (
+                        " LaTeX is NOT installed: do NOT use MathTex or Tex, and NEVER put raw LaTeX (`$...$`, "
+                        "`\\int`, `T_e`) inside Text(...); use clean Unicode math symbols (ε, σ, ∫, →, ², ³, √, Δ, λ, "
+                        "Tₑ, ≈, ±) inside Text(...)."
+                    )
                 else:
-                    how += " LaTeX is installed (MathTex/Tex available)."
+                    how += (
+                        " LaTeX IS installed: ALWAYS typeset EVERY equation, variable, symbol, and math axis label "
+                        "with MathTex(r'...') (or Tex(r'...') for mixed words+math) using raw strings r'...'. NEVER "
+                        "put raw LaTeX, `$...$`, or unformatted underscores like `T_e` or `sigma(E)` inside Text(...). "
+                        "Use `substrings_to_isolate=[...]` + `.set_color_by_tex(...)` to color-code variables consistently "
+                        "between equations and plotted curves, and `TransformMatchingTex` to morph equations smoothly."
+                    )
             except Exception:
                 pass
         row = f"- ```{f['lang']}: {f['when']} {how}"
@@ -645,14 +655,27 @@ register("explore", "Compact JSON slider+curve widget.",
 
 # --- Manim animated explainer video (static/manim.js + manim_api.py) ---
 MANIM_RICH = (
-    "One self-contained Manim Community Edition (v0.18+) Python script defining a single `Scene` subclass "
-    "(e.g. `class PaperExplainer(Scene):`). Use only `from manim import *` plus `numpy`/`math`/`scipy` if needed "
-    "(no filesystem, shell, or network calls). Structure into 3-5 clear visual beats (20-45s total): "
-    "(1) title + paper finding, (2) core equation/mechanism animated with ValueTracker + always_redraw or Axes.plot, "
-    "(3) quantitative comparison/insight grounded in the paper's actual numbers, (4) concise takeaway. "
-    "Use a calm dark-slate background (`self.camera.background_color = '#0F141B'`), crisp high-contrast accent colors "
-    "(`#E06C53`, `#5BA4CF`, `#89C27B`, `#E6C07B`), generous margins (`buff=0.4+`), `FadeOut` between beats so elements "
-    "never overlap, and `self.wait(1.2)` after key reveals.")
+    "One self-contained Manim Community Edition (v0.18+) Python script defining a single `Scene` (or "
+    "`MovingCameraScene`) subclass (e.g. `class PaperExplainer(MovingCameraScene):`). Use only `from manim import *` "
+    "plus `numpy`/`math`/`scipy` if needed (no filesystem, shell, or network calls). "
+    "3BLUE1BROWN VISUAL CRAFT (make it eye-popping, fluid, and deeply intuitive, NOT a slide deck): "
+    "(1) Visual-first storytelling: NEVER put bullet lists or prose paragraphs on screen; keep text to crisp 4-7 word "
+    "headers and let animated geometry, curves, particles, vectors, and equations carry the intuition. "
+    "(2) Continuous morphing instead of cuts: evolve objects with `TransformMatchingTex`, `TransformFromCopy`, and "
+    "`ReplacementTransform` (e.g., shrink title to the top edge while axes draw in below; morph an equation into its "
+    "next form) instead of `FadeOut`+`Write` slide changes; use `Indicate`, `Circumscribe`, or `SurroundingRectangle` "
+    "to spotlight the active term. "
+    "(3) Color-coded variables everywhere: lock each physical quantity to one signature color across the entire video "
+    "(canvas `#0B101A`, crisp white `#F4EFE6`, cyan `#58C4DD`, coral `#F26D5B`, gold `#F5B756`, green `#83C167`, "
+    "violet `#B589D6`) so each symbol in the equation matches its curve, vector, and shaded region. "
+    "(4) Live mathematical motion: drive curves, shaded overlap regions (`axes.get_area(...)`), moving dots/tangents, "
+    "and live `DecimalNumber` readouts with `ValueTracker` + `always_redraw` using smooth easing (`smooth`, "
+    "`there_and_back`), `LaggedStart(..., lag_ratio=0.12)`, and `AnimationGroup` for simultaneous motion; add a subtle "
+    "faint `NumberPlane(background_line_style={'stroke_opacity': 0.12})` for depth and optional `self.camera.frame` "
+    "zoom-in on key regions. "
+    "(5) Clean staging & grounding: ground every number, equation, and curve in the paper; check layout bounds "
+    "(`to_edge`, `next_to(..., buff=0.35)`, `scale_to_fit_width` when wide) so zero labels overlap or clip, run "
+    "25-50s across 3-5 flowing beats, and end with a memorable visual takeaway.")
 MANIM_LITE = (
     "Self-contained Manim CE `class PaperExplainer(Scene):` (`from manim import *`, optional `numpy`/`math`/`scipy`); "
     "2-4 clean beats with `FadeOut` between beats.")
