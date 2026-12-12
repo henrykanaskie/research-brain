@@ -105,3 +105,13 @@ def test_manim_routes_status_validation_and_video_serve(tmp_path: Path):
         assert r_ni.status_code == 200
         assert r_ni.json()["ok"] is False
         assert r_ni.json().get("not_installed") is True
+
+
+def test_server_manim_render_wiring():
+    """Verify server.app wires root_of=lambda: store.root without TypeError."""
+    from research_brain import server as srv
+    client = TestClient(srv.app)
+    with patch.object(manim_api, "detect_env", return_value={"ready": False, "has_manim": False, "has_ffmpeg": False, "has_latex": False}):
+        r = client.post("/api/manim/render", json={"code": VALID_SCENE, "quality": "low"})
+        assert r.status_code == 200
+        assert r.json().get("not_installed") is True
