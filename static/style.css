@@ -1319,13 +1319,15 @@ html.win-window :is(.modal, .drop-overlay, .tasks, .toasts, .rf-chooser, .node-m
 html.win-inactive .win-caption button:not(:hover) { opacity: .45; }
 /* the buttons take 138px of the header: it gives way earlier than in a browser (the 960 and 760 rules above),
    so nothing of it ever sits under them (tests/e2e/test_e2e.py checks the widths a laptop opens at) */
-@media (max-width: 1240px) {
-  html.win-window #topbar { gap: 12px; padding-left: 14px; }
+@media (max-width: 1320px) {
+  html.win-window #topbar { gap: 10px; padding-left: 14px; }
+  html.win-window .tb-group { gap: 4px; }
   html.win-window .status-text { display: none; }
 }
-@media (max-width: 1080px) {
+@media (max-width: 1180px) {
   html.win-window .brand-name { display: none; }
-  html.win-window .tb-sep { margin: 0 2px; }
+  html.win-window .tb-sep { display: none; }
+  html.win-window #topbar .btn { padding-left: 8px; padding-right: 8px; }
 }
 @media (max-width: 900px) {
   html.win-window #topbar { overflow-x: auto; overflow-y: hidden; }
@@ -1333,18 +1335,24 @@ html.win-inactive .win-caption button:not(:hover) { opacity: .45; }
 /* the header at its fullest (papers due for review, new evidence on a question): the search gives up more of its
    width and the groups sit closer, so the settings button never slides under minimize (seen at 970px) */
 @media (max-width: 1240px) {
-  html.win-window .tb-group.grow { min-width: 120px; }
-  html.win-window #topbar:has(#btn-review:not([hidden])) { gap: 8px; }
+  html.win-window .tb-group.grow { min-width: 100px; }
+  html.win-window #topbar:has(#btn-review:not([hidden])) { gap: 6px; }
   html.win-window #topbar:has(#btn-review:not([hidden])) .tb-sep { display: none; }
 }
 @media (max-width: 1120px) {  /* room to spare for wider fonts (Linux needed 9px more than a Mac at 940px) */
-  html.win-window .tb-group.grow { min-width: 76px; }
+  html.win-window .tb-group.grow { min-width: 64px; }
 }
 /* narrower still, the AI usage button (static/usage.js) leaves the header to the window buttons: it is in the
    command palette (AI usage) and Settings › Library settings › AI usage. With it there, Review and Questions
    showing, the settings button went under minimize at 940px on Linux's wider fonts */
-@media (max-width: 1000px) {
+@media (max-width: 1060px) {
   html.win-window .tb-usage { display: none; }
+}
+@media (max-width: 980px) {
+  html.win-window #topbar { gap: 5px; }
+  html.win-window .tb-group { gap: 2px; }
+  html.win-window .tb-group.grow { min-width: 48px; }
+  html.win-window #topbar .btn { padding-left: 6px; padding-right: 6px; font-size: 12px; }
 }
 
 /* Ask about topics (app.js chooseChatTopics): a small sheet of checkboxes */
