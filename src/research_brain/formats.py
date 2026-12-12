@@ -679,7 +679,13 @@ MANIM_RICH = (
     "with `Brace`/`CurvedArrow` callouts on the threshold or key region before pulling back. "
     "(5) Clean staging & grounding: ground every number, equation, and curve in the paper; keep every group inside "
     "frame bounds (`width <= 13.0`, `height <= 6.8`, `buff >= 0.35`, `scale_to_fit_width` when wide) so zero labels "
-    "ever overlap or clip; run 30-55s across 3-5 flowing beats.")
+    "ever overlap or clip; run 30-55s across 3-5 flowing beats. "
+    "(6) STRICT EQUATION & PHYSICS VERIFICATION (non-negotiable): NEVER animate a guessed, self-contradicted, or "
+    "unverified fundamental equation (never punt 'check Eq. X on p. Y' to an uncertainty footnote). If a paper page "
+    "defines a core equation, read that exact page first; ALWAYS verify every equation by dimensional analysis and "
+    "limiting-case physics (check signs, exponents, numerator/denominator ratios, and exact symbol definitions such as "
+    "molar flow vs. mass flow) before writing it into MathTex. Never invent measured values — if an illustrative curve "
+    "or value is shown, label it explicitly as 'illustrative' on screen.")
 MANIM_LITE = (
     "Self-contained Manim CE `class PaperExplainer(Scene):` (`from manim import *`, optional `numpy`/`math`/`scipy`); "
     "2-4 clean beats with `FadeOut` between beats.")

@@ -745,6 +745,52 @@ class ElevateRequest(BaseModel):
     note: str = ""
 
 
+class VerifyRequest(BaseModel):
+    code: str
+
+
+def extract_equations(code: str) -> list[str]:
+    """Extract MathTex / Tex string literals from a Manim script for physics/equation verification."""
+    try:
+        tree = ast.parse(code or "")
+    except SyntaxError:
+        return []
+    eqs: list[str] = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Call):
+            fn = node.func
+            name = fn.id if isinstance(fn, ast.Name) else (fn.attr if isinstance(fn, ast.Attribute) else "")
+            if name in ("MathTex", "Tex"):
+                parts = []
+                for arg in node.args:
+                    if isinstance(arg, ast.Constant) and isinstance(arg.value, str):
+                        parts.append(arg.value)
+                if parts:
+                    eqs.append(" ".join(parts))
+    return eqs
+
+
+def _verify_prompt(eqs: list[str]) -> str:
+    eq_block = "\n".join(f"  {i + 1}. {e}" for i, e in enumerate(eqs)) if eqs else "  (check all equations/formulas in the script)"
+    return (
+        "You are an independent, fresh-context physics and mathematics verifier auditing a Manim explainer script "
+        "BEFORE it is rendered or taught. Do NOT rubber-stamp it.\n"
+        "Check EVERY equation, scaling relation, and numerical formula in the script:\n"
+        f"{eq_block}\n"
+        "For each core equation:\n"
+        "1. Perform dimensional analysis (units on LHS vs RHS).\n"
+        "2. Check limiting-case physics and ratio direction (e.g., whether a mass ratio like sqrt(m_1/m_2) is inverted "
+        "given the exact definition of flow rate / velocity / cross section used in the script).\n"
+        "3. Check for garbled PDF characters (e.g. '¿' instead of '\\gg'), undefined symbols, or contradictory steps "
+        "between beats.\n"
+        "4. Check whether any illustrative numbers are falsely presented as measured experimental values.\n\n"
+        "Reply with ONLY a JSON object (no prose outside JSON):\n"
+        '{"verified": true|false, "summary": "one short sentence", '
+        '"issues": ["specific issue with exact equation and why it is wrong or ambiguous"], '
+        '"fixed_code": "if verified is false, the complete corrected Python script with the equations fixed; else empty string"}'
+    )
+
+
 def extract_keyframes(vid: str, vault_root: Path, count: int = 4) -> list[tuple[str, str]]:
     """Extract evenly-spaced PNG keyframes (as base64 data) from a rendered video using ffmpeg."""
     if not _VID_RE.match(vid or ""):
@@ -829,6 +875,51 @@ def install(app, *, root_of, ask=None, ai_agent=None, system_prompt: str = "") -
     @router.post("/api/manim/render")
     def api_manim_render(body: RenderRequest):
         return render_scene(body.code, body.quality, Path(root_of()), scene=body.scene, force=body.force)
+
+    @router.post("/api/manim/verify")
+    def api_manim_verify(body: VerifyRequest):
+        src = (body.code or "").strip()[:60000]
+        if not src:
+            raise HTTPException(400, "No Manim script to verify.")
+        if not callable(ask):
+            raise HTTPException(503, "No AI agent is connected.")
+        eqs = extract_equations(src)
+        prompt = _verify_prompt(eqs)
+        context = f"MANIM SCRIPT TO AUDIT:\n```manim\n{src}\n```"
+        try:
+            text = str(ask(prompt, context, "verify manim physics", "manim") or "").strip()
+        except Exception as e:
+            raise HTTPException(502, f"Could not verify script: {e}")
+        # Extract JSON object from response (handles ```json fences or bare JSON)
+        m = re.search(r"```(?:json)?\s*\n(\{.*?\})\s*\n?```", text, re.S | re.I)
+        raw_json = m.group(1) if m else text
+        if not raw_json.startswith("{"):
+            i, j = raw_json.find("{"), raw_json.rfind("}")
+            if i != -1 and j > i:
+                raw_json = raw_json[i : j + 1]
+        try:
+            parsed = json.loads(raw_json)
+        except Exception:
+            return {"ok": False, "error": "Verifier returned an unreadable response. Try again."}
+        verified = bool(parsed.get("verified"))
+        issues = [str(x).strip() for x in (parsed.get("issues") or []) if str(x).strip()]
+        summary = str(parsed.get("summary") or "").strip()
+        fixed_code = str(parsed.get("fixed_code") or "").strip()
+        if fixed_code:
+            fm = re.search(r"```[ \t]*(?:manim|python)[^\n]*\n(.*?)\n?```", fixed_code, re.S | re.I)
+            if fm:
+                fixed_code = fm.group(1).strip()
+            _, ferrs = check_script(fixed_code)
+            if ferrs:
+                fixed_code = ""
+        return {
+            "ok": True,
+            "verified": verified and not issues,
+            "summary": summary or ("All equations passed dimensional and limiting-case checks." if (verified and not issues) else "Found equation issues to review."),
+            "issues": issues,
+            "equations_checked": len(eqs),
+            "fixed_code": fixed_code,
+        }
 
     @router.post("/api/manim/elevate")
     def api_manim_elevate(body: ElevateRequest):

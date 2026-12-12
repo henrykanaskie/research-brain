@@ -32,6 +32,13 @@
     color: var(--ink); font-size: 12.5px; display: flex; flex-direction: column; gap: 8px; }
   .mn-err pre { margin: 0; font: 11.5px/1.4 var(--mono); white-space: pre-wrap; word-break: break-word;
     max-height: 180px; overflow-y: auto; color: var(--ink-2); }
+  .mn-ver { padding: 10px 12px; border-radius: var(--r-sm, 6px); font-size: 12.5px; display: flex; flex-direction: column; gap: 6px;
+    border: 1px solid var(--rule); background: var(--ground); color: var(--ink); }
+  .mn-ver.ok { border-color: color-mix(in srgb, var(--moss, #4F7A55) 40%, var(--rule));
+    background: color-mix(in srgb, var(--moss, #4F7A55) 8%, var(--sheet)); }
+  .mn-ver.warn { border-color: color-mix(in srgb, var(--red) 40%, var(--rule));
+    background: color-mix(in srgb, var(--red) 7%, var(--sheet)); }
+  .mn-ver ul { margin: 0; padding-left: 18px; color: var(--ink-2); font-size: 12px; }
   .mn-editor { width: 100%; min-height: 200px; max-height: 360px; box-sizing: border-box; resize: vertical;
     padding: 10px 12px; border-radius: var(--r-sm, 6px); border: 1px solid var(--rule);
     background: var(--ground); color: var(--ink); font: 12px/1.45 var(--mono); tab-size: 4; }
@@ -84,6 +91,8 @@
     let quality = 'low';
     let rendering = false;
     let elevating = false;
+    let verifying = false;
+    let verifyRes = null;
     let showEditor = false;
     let status = null;
     let pollTimer = null;
@@ -153,6 +162,34 @@
         rendering = false;
         render();
       }
+    }
+
+    async function verifyPhysics() {
+      if (rendering || elevating || verifying) return;
+      verifying = true;
+      verifyRes = null;
+      render();
+      try {
+        const res = await apiJson('POST', '/api/manim/verify', { code });
+        verifyRes = res;
+      } catch (e) {
+        verifyRes = { ok: false, error: e.message || String(e) };
+      } finally {
+        verifying = false;
+        render();
+      }
+    }
+
+    async function applyVerifiedFix() {
+      if (!verifyRes || !verifyRes.fixed_code) return;
+      const before = code;
+      code = verifyRes.fixed_code;
+      verifyRes = { ok: true, verified: true, summary: 'Applied verified equation fix.' };
+      if (window.RBBlocks && window.RBBlocks.repaired) {
+        window.RBBlocks.repaired('manim', before, code, card);
+      }
+      render();
+      if (status && status.ready) await runRender({ force: true });
     }
 
     async function elevateWithAI() {
@@ -234,10 +271,19 @@
         onclick: () => { showEditor = !showEditor; render(); },
       });
 
+      const verifyBtn = el('button', {
+        type: 'button', class: 'btn btn-sm btn-text',
+        disabled: rendering || elevating || verifying,
+        title: 'Run an independent fresh-context dimensional analysis and physics check on every equation in this script',
+        text: verifying ? 'Verifying…' : 'Verify physics',
+        onclick: verifyPhysics,
+      });
+
       const head = el('div', { class: 'mn-head' },
         el('span', { class: 'mn-title' }, el('span', { class: 'mn-dot', 'aria-hidden': 'true' }), `Manim video: ${sceneName}`),
         el('span', { class: 'mn-spacer' }),
         qualSel,
+        verifyBtn,
         editBtn,
         renderBtn);
 
@@ -279,6 +325,27 @@
             onclick: installLatex,
           }),
           lLog ? el('div', { class: 'mn-setup-log', text: lLog, title: lLog }) : null));
+      }
+
+      if (verifyRes) {
+        if (verifyRes.ok && verifyRes.verified) {
+          bodyKids.push(el('div', { class: 'mn-ver ok' },
+            el('div', { text: `Physics verified: ${verifyRes.summary}` })));
+        } else if (verifyRes.ok) {
+          bodyKids.push(el('div', { class: 'mn-ver warn' },
+            el('div', { text: `Equation check flagged issues: ${verifyRes.summary}` }),
+            (verifyRes.issues && verifyRes.issues.length)
+              ? el('ul', {}, ...verifyRes.issues.map((it) => el('li', { text: it })))
+              : null,
+            verifyRes.fixed_code ? el('div', { style: 'display:flex;gap:8px;align-items:center' },
+              el('button', {
+                type: 'button', class: 'btn btn-sm btn-primary', disabled: rendering,
+                text: 'Apply verified fix & render', onclick: applyVerifiedFix,
+              })) : null));
+        } else {
+          bodyKids.push(el('div', { class: 'mn-ver warn' },
+            el('div', { text: verifyRes.error || 'Could not verify equations.' })));
+        }
       }
 
       if (errObj) {

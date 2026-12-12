@@ -107,6 +107,30 @@ def test_manim_routes_status_validation_and_video_serve(tmp_path: Path):
         assert r_ni.json().get("not_installed") is True
 
 
+def test_manim_verify_endpoint(tmp_path: Path):
+    import json
+    script = VALID_SCENE.replace("Text('Kr excitation cross section', font_size=32)",
+                                 "MathTex(r'n \\propto \\dot{F}\\sqrt{m}')")
+    eqs = manim_api.extract_equations(script)
+    assert eqs and "sqrt" in eqs[0]
+
+    app = FastAPI()
+    fixed = script.replace("\\sqrt{m}", "/ \\sqrt{m}")
+    reply = json.dumps({
+        "verified": False,
+        "summary": "Mass factor inverted for mass flow rate.",
+        "issues": ["For mass flow rate F_dot = m * N_dot, n scales as F_dot / sqrt(m), not F_dot * sqrt(m)."],
+        "fixed_code": fixed,
+    })
+    manim_api.install(app, root_of=lambda: tmp_path, ask=lambda i, c, p, s: reply)
+    client = TestClient(app)
+    r = client.post("/api/manim/verify", json={"code": script})
+    assert r.status_code == 200
+    d = r.json()
+    assert d["ok"] is True and d["verified"] is False
+    assert d["issues"] and "/ \\sqrt{m}" in d["fixed_code"]
+
+
 def test_manim_elevate_endpoint(tmp_path: Path):
     app = FastAPI()
     upgraded = VALID_SCENE.replace("Kr excitation cross section", "Kr excitation (elevated)")
