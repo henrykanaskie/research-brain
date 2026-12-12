@@ -144,7 +144,7 @@ def test_slides_are_made_at_medium(cli):
     class Takes:
         takes_effort = True
     assert budget.answer_effort() == "medium"
-    assert makefast.stream_kw("slides", Takes()) == {"effort": "medium", "status": ""}
+    assert makefast.stream_kw("slides", Takes()) == {"heavy": True, "effort": "medium"}
     _ask(c, thread="library", make="slides")
     argv = calls()[-1]
     _locked_down(argv)
