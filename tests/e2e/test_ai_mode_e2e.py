@@ -191,19 +191,15 @@ def test_settings_choice_confirmation_chip_and_search_steps(ctx, server, browser
     page.keyboard.press("Escape")
     expect(dlg).to_be_hidden()
 
-    # ---- the chip by the globe, and a web answer with its searches
+    # ---- the globe tooltip reflects normal/advanced mode, with no floating pill cluttering the composer
     page.evaluate("window.__rb.chatGeneral()")
     globe = page.locator("#btn-chat-web")
     expect(globe).to_be_visible()
-    chip = page.locator("#chat-mode-chip")
-    expect(chip).to_be_visible()
-    expect(chip).to_have_text("Normal mode")
+    assert page.locator("#chat-mode-chip").count() == 0
     if globe.get_attribute("aria-pressed") != "true":
         globe.click()
     expect(globe).to_have_attribute("aria-pressed", "true")
-    assert "may search the web" in chip.get_attribute("title") and "Settings" in chip.get_attribute("title")
-    gb, cb = globe.bounding_box(), chip.bounding_box()
-    assert abs(cb["x"] - gb["x"]) <= 2 and 0 <= gb["y"] - (cb["y"] + cb["height"]) <= 16, (gb, cb)   # just above the globe
+    assert "may search the web" in (globe.get_attribute("title") or "") and "Settings" in (globe.get_attribute("title") or "")
     _shot(page.locator("#chat-form"), "chip", engine)
     _ask(page, "How fast are ions at the sheath edge?")
     log = page.locator("#chat-log")
@@ -228,7 +224,7 @@ def test_settings_choice_confirmation_chip_and_search_steps(ctx, server, browser
     assert api(server, "GET", "/api/agents/mode")["mode"] == "secure"
     page.keyboard.press("Escape")
     expect(dlg).to_be_hidden()
-    expect(chip).to_be_hidden()
+    assert page.locator("#chat-mode-chip").count() == 0
     _ask(page, "And at a floating wall?")
     answer = log.locator(".msg.assistant").last
     expect(answer).to_contain_text("Answered without a search of its own.", timeout=60_000)

@@ -80,29 +80,14 @@
   let chip = null, row = null;
   function paintChip() {
     const globe = document.getElementById('btn-chat-web');
-    const bar = globe && globe.closest('.cmp-bar');
-    if (!globe || !bar) return;
-    if (!chip) {
-      row = document.createElement('div');
-      row.className = 'ai-mode-row';
-      chip = document.createElement('span');
-      chip.id = 'chat-mode-chip'; chip.className = 'ai-mode-chip'; chip.textContent = 'Normal mode';
-      chip.setAttribute('role', 'note');
-      row.append(chip);
-    }
-    if (row.nextElementSibling !== bar) bar.insertAdjacentElement('beforebegin', row);
+    if (!globe) return;
+    if (row) row.hidden = true;
     const on = globe.classList.contains('on') || globe.getAttribute('aria-pressed') === 'true';
-    row.hidden = state.mode !== 'normal' || globe.hidden;
-    if (!row.hidden) {  // above the globe where it shows; at the bar's left edge while it is folded behind "+"
-      const folded = getComputedStyle(globe).visibility === 'hidden';
-      const x = folded ? 0 : globe.getBoundingClientRect().left - bar.getBoundingClientRect().left;
-      const at = Math.max(0, Math.min(Math.round(x), Math.max(0, bar.clientWidth - chip.offsetWidth)));
-      if (chip.style.marginLeft !== at + 'px') chip.style.marginLeft = at + 'px';
+    if (state.mode === 'normal') {
+      globe.title = on
+        ? 'Web search on (Advanced mode): an AI with its own web search may search the web for this answer. Change in Settings › AI and privacy.'
+        : 'Search the web for this answer (Advanced mode). Change in Settings › AI and privacy.';
     }
-    chip.classList.toggle('idle', !on);
-    chip.title = on
-      ? 'Normal mode: for this answer an AI with its own web search (now: Antigravity) may search the web. Nothing else is allowed. Change it in Settings › AI agent.'
-      : 'Normal mode: when you turn on the globe, an AI with its own web search (now: Antigravity) may search the web. Change it in Settings › AI agent.';
   }
   function watchGlobe() {
     const globe = document.getElementById('btn-chat-web');
