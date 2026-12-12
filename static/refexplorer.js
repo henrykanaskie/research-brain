@@ -58,6 +58,20 @@
   .rx-empty { padding: 28px 16px; text-align: center; color: var(--ink-2); font-size: 13px; border: 1px dashed var(--rule); border-radius: var(--r-md, 10px); }
   .rx-fold { margin-top: 22px; }
   .rx-fold > summary { cursor: pointer; font: 600 13px var(--sans); color: var(--ink-2); padding: 6px 0; }
+  .rx-pick-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(340px, 1fr)); gap: 16px; margin-top: 20px; }
+  .rx-pick-card { border: 1px solid var(--rule); border-radius: var(--r-md, 10px); padding: 16px 18px; background: var(--sheet);
+    display: flex; flex-direction: column; gap: 10px; }
+  .rx-pick-h { font: 600 15.5px/1.3 var(--sans); margin: 0; color: var(--ink); }
+  .rx-pick-sub { font-size: 12.5px; color: var(--ink-2); margin: 0; }
+  .rx-pick-search { height: 32px; padding: 0 10px; border-radius: var(--r-sm, 6px); border: 1px solid var(--rule);
+    background: var(--ground); color: var(--ink); font: 13px var(--sans); width: 100%; box-sizing: border-box; }
+  .rx-pick-search:focus { outline: none; border-color: var(--ink-2); background: var(--sheet); }
+  .rx-pick-list { display: flex; flex-direction: column; gap: 4px; max-height: 360px; overflow-y: auto; margin-top: 2px; }
+  .rx-pick-item { all: unset; cursor: pointer; display: flex; align-items: baseline; justify-content: space-between; gap: 10px;
+    padding: 8px 10px; border-radius: var(--r-sm, 6px); border: 1px solid transparent; transition: background .1s, border-color .1s; }
+  .rx-pick-item:hover { background: var(--ground); border-color: var(--rule); }
+  .rx-pick-item-t { font: 500 13px/1.35 var(--sans); color: var(--ink); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .rx-pick-item-m { flex: none; font: 500 11.5px var(--sans); color: var(--ink-3); }
   `;
   const stEl = document.createElement('style');
   stEl.textContent = CSS;
@@ -93,8 +107,10 @@
 
   let ov = null;
   const state = {
-    tab: 'foundations',     // 'foundations' | 'lineage'
+    tab: 'pick',            // 'pick' | 'foundations' | 'lineage'
     region: '',
+    regions: [],            // [{ slug, name, count }]
+    pickQuery: '',
     foundData: null,
     foundBusy: false,
     foundErr: '',
@@ -105,6 +121,13 @@
     linErr: '',
     ctxCache: new Map(),    // key -> { loading, hits, has_text, pdf, err }
   };
+
+  async function ensureRegions() {
+    try {
+      const list = await api('GET', '/api/topics');
+      if (Array.isArray(list)) state.regions = list;
+    } catch { /* ignore */ }
+  }
 
   function close() {
     if (!ov) return;
@@ -358,7 +381,21 @@
     }
     const cur = state.trail[state.trail.length - 1];
     if (!cur) {
-      out.push(el('div', { class: 'rx-empty', text: 'Pick any paper from your library or click "Explore lineage" on a foundation to trace its roots and follow-on work.' }));
+      const papers = ((rb() && rb().S && rb().S.nodes) || [])
+        .filter((n) => n.type === 'paper' && (n.doi || n.arxiv || n.s2_id))
+        .sort((a, b) => (a.title || '').localeCompare(b.title || ''));
+      if (papers.length) {
+        const picker = el('select', {
+          class: 'rx-select', 'aria-label': 'Pick a paper to trace',
+          onchange: (e) => {
+            const p = papers.find((x) => x.id === e.target.value);
+            if (p) loadLineage({ nid: p.id, title: p.title }, { reset: true });
+          },
+        }, el('option', { value: '', text: 'Choose a paper from your library…' }),
+          ...papers.map((p) => el('option', { value: p.id, text: `${trunc(p.title || p.id, 72)}${p.year ? ` (${p.year})` : ''}` })));
+        out.push(el('div', { class: 'rx-bar' }, el('span', { class: 'rx-muted', text: 'Start from a paper:' }), picker));
+      }
+      out.push(el('div', { class: 'rx-empty', text: 'Pick a paper above, or click "Explore lineage" on any foundation to trace its roots and follow-on work.' }));
       return out;
     }
 
@@ -400,6 +437,92 @@
     return out;
   }
 
+  function renderPicker() {
+    const curNode = rb() && rb().S && rb().S.cur;
+    const allPapers = ((rb() && rb().S && rb().S.nodes) || [])
+      .filter((n) => n.type === 'paper' && (n.doi || n.arxiv || n.s2_id));
+    const q = (state.pickQuery || '').trim().toLowerCase();
+    let papers = q
+      ? allPapers.filter((p) => (p.title || '').toLowerCase().includes(q)
+          || (Array.isArray(p.authors) ? p.authors.join(' ') : String(p.authors || '')).toLowerCase().includes(q)
+          || String(p.year || '').includes(q))
+      : allPapers.slice();
+    papers.sort((a, b) => {
+      if (curNode && a.id === curNode.id) return -1;
+      if (curNode && b.id === curNode.id) return 1;
+      return (a.title || '').localeCompare(b.title || '');
+    });
+
+    const paperList = el('div', { class: 'rx-pick-list' });
+    const fillPapers = (items) => {
+      if (!items.length) {
+        paperList.replaceChildren(el('div', { class: 'rx-empty',
+          text: allPapers.length ? 'No matching papers.' : 'No papers with a DOI or arXiv ID in your library yet.' }));
+        return;
+      }
+      paperList.replaceChildren(...items.slice(0, 80).map((p) => {
+        const isCur = curNode && p.id === curNode.id;
+        return el('button', {
+          type: 'button', class: 'rx-pick-item', title: p.title || p.id,
+          onclick: () => loadLineage({ nid: p.id, title: p.title }, { reset: true }),
+        },
+          el('span', { class: 'rx-pick-item-t', text: p.title || p.id }),
+          el('span', { class: 'rx-pick-item-m', text: isCur ? 'Open now' : (p.year ? String(p.year) : '') }));
+      }));
+    };
+    fillPapers(papers);
+
+    const searchIn = el('input', {
+      type: 'search', class: 'rx-pick-search', placeholder: 'Filter your papers…',
+      'aria-label': 'Filter papers', value: state.pickQuery,
+      oninput: (e) => {
+        state.pickQuery = e.target.value;
+        const term = state.pickQuery.trim().toLowerCase();
+        const filtered = term
+          ? allPapers.filter((p) => (p.title || '').toLowerCase().includes(term)
+              || (Array.isArray(p.authors) ? p.authors.join(' ') : String(p.authors || '')).toLowerCase().includes(term)
+              || String(p.year || '').includes(term))
+          : allPapers.slice();
+        filtered.sort((a, b) => {
+          if (curNode && a.id === curNode.id) return -1;
+          if (curNode && b.id === curNode.id) return 1;
+          return (a.title || '').localeCompare(b.title || '');
+        });
+        fillPapers(filtered);
+      },
+    });
+
+    const paperCard = el('div', { class: 'rx-pick-card' },
+      el('h3', { class: 'rx-pick-h', text: 'Pick a paper' }),
+      el('p', { class: 'rx-pick-sub', text: 'See every paper it cites, why it cited each one, and what built on it.' }),
+      searchIn,
+      paperList);
+
+    const activeRegion = (rb() && rb().views && rb().views.filter && rb().views.filter.topic) || '';
+    const regs = (state.regions || []).filter((r) => (r.count || 0) > 0);
+    const regionItems = [
+      el('button', {
+        type: 'button', class: 'rx-pick-item',
+        onclick: () => loadFoundations(''),
+      },
+        el('span', { class: 'rx-pick-item-t', text: 'Whole library' }),
+        el('span', { class: 'rx-pick-item-m', text: `${allPapers.length} paper${allPapers.length === 1 ? '' : 's'}` })),
+      ...regs.map((r) => el('button', {
+        type: 'button', class: 'rx-pick-item',
+        onclick: () => loadFoundations(r.slug),
+      },
+        el('span', { class: 'rx-pick-item-t', text: r.name }),
+        el('span', { class: 'rx-pick-item-m', text: activeRegion === r.slug ? `${r.count} · active` : String(r.count) }))),
+    ];
+
+    const regionCard = el('div', { class: 'rx-pick-card' },
+      el('h3', { class: 'rx-pick-h', text: 'Pick a region' }),
+      el('p', { class: 'rx-pick-sub', text: 'Find the foundational external papers cited most often across a region or your whole library.' }),
+      el('div', { class: 'rx-pick-list' }, ...regionItems));
+
+    return [el('div', { class: 'rx-pick-grid' }, paperCard, regionCard)];
+  }
+
   function render() {
     if (!ov) return;
     const head = el('div', { class: 'rx-head' },
@@ -408,6 +531,11 @@
         el('div', { class: 'rx-sub', text: 'Find foundational papers your library cites most, see why a paper cited them, and trace backward or forward.' })),
       el('div', { class: 'rx-tabs', role: 'tablist' },
         el('button', {
+          type: 'button', role: 'tab', class: 'rx-tab' + (state.tab === 'pick' ? ' on' : ''),
+          text: 'Choose',
+          onclick: () => { state.tab = 'pick'; render(); ensureRegions().then(() => { if (ov && state.tab === 'pick') render(); }); },
+        }),
+        el('button', {
           type: 'button', role: 'tab', class: 'rx-tab' + (state.tab === 'foundations' ? ' on' : ''),
           text: 'Missing foundations',
           onclick: () => { state.tab = 'foundations'; if (!state.foundData) loadFoundations(state.region); else render(); },
@@ -415,12 +543,30 @@
         el('button', {
           type: 'button', role: 'tab', class: 'rx-tab' + (state.tab === 'lineage' ? ' on' : ''),
           text: 'Lineage',
-          onclick: () => { state.tab = 'lineage'; render(); },
+          onclick: () => {
+            state.tab = 'lineage';
+            const cur = rb() && rb().S && rb().S.cur;
+            if (!state.trail.length && cur && cur.type === 'paper' && (cur.doi || cur.arxiv || cur.s2_id)) {
+              loadLineage({ nid: cur.id, title: cur.title }, { reset: true });
+            } else {
+              render();
+            }
+          },
         })),
       el('button', { type: 'button', class: 'btn btn-sm btn-text', text: 'Close', onclick: close }));
 
-    const body = state.tab === 'foundations' ? renderFoundations() : renderLineage();
+    const body = state.tab === 'pick' ? renderPicker()
+      : state.tab === 'foundations' ? renderFoundations()
+      : renderLineage();
     ov.replaceChildren(el('div', { class: 'rx-wrap' }, head, ...body));
+  }
+
+  function openPicker() {
+    ensureOpen();
+    state.tab = 'pick';
+    state.pickQuery = '';
+    render();
+    ensureRegions().then(() => { if (ov && state.tab === 'pick') render(); });
   }
 
   function openFoundations(regionSlug = '') {
@@ -455,5 +601,19 @@
     });
   }
 
-  window.__rbRefExplorer = { openFoundations, openLineage, close };
+  const topBtn = el('button', {
+    id: 'btn-references', class: 'btn btn-text', type: 'button',
+    title: 'Find references: pick a paper or region to trace citations and missing foundations',
+    text: 'Find references',
+    onclick: () => openPicker(),
+  });
+  const anchor = document.querySelector('#btn-finder') || document.querySelector('#btn-questions') || document.querySelector('#btn-topics');
+  if (anchor) anchor.after(topBtn);
+  else {
+    const fallback = document.querySelector('#btn-review') || document.querySelector('#btn-chat');
+    if (fallback) fallback.before(topBtn);
+  }
+  if (cmd && cmd.tooltip) cmd.tooltip(topBtn, 'references.foundations', 'Pick a paper or region to explore references');
+
+  window.__rbRefExplorer = { openPicker, openFoundations, openLineage, close };
 })();
