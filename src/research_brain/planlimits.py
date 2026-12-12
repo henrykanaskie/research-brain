@@ -279,7 +279,11 @@ def _record(provider: str, window: str, used: float, resets_at: float | None, st
     prev = snaps.get(window)
     # calibration: tokens research brain used between two readings of the same window, per 1% it rose
     pend = _load()["pending"].setdefault(provider, {})
-    if prev and resets_at and prev.get("resets_at") == resets_at:
+    same_win = bool(
+        prev and resets_at and prev.get("resets_at")
+        and abs(float(prev["resets_at"]) - float(resets_at)) < 600
+    )
+    if same_win:
         rise = used - float(prev.get("used") or 0)
         if rise > 0.0:
             toks = float(pend.get(window) or 0)
@@ -603,16 +607,25 @@ def status(provider: str) -> dict:
                    "as_of": s.get("as_of"), "stale": now - (s.get("as_of") or now) > STALE_AFTER, "kind": "reported",
                    "source": s.get("source") or "reported by the agent"}
             cal = (st["calib"].get(provider) or {}).get(w) or []
-            if len(cal) >= 3 and s.get("resets_at"):
+            win_start = (float(s["resets_at"]) - length) if s.get("resets_at") else (now - length)
+            mine = _rb_tokens_since(provider, win_start)
+            if mine <= 0:
+                row["share"] = 0.0
+            elif len(cal) >= 1:
                 # Each sample is a lower bound: anything else using the same plan between two readings (Claude
-                # Code, claude.ai) adds to the rise, so it makes the tokens per 1% look smaller. The median of
-                # such samples credited research brain with other use (5 to 10 times too much); the top of the
-                # range is the cleanest reading. The 90th percentile, not the maximum: a 1% rise is rounded.
+                # Code, claude.ai, Antigravity IDE, Codex CLI) adds to the rise, so it makes tokens per 1% look
+                # smaller. The 90th percentile is the cleanest reading.
                 per_pct = _upper(cal)
                 if per_pct > 0:
-                    mine = _rb_tokens_since(provider, float(s["resets_at"]) - length)
                     row["share"] = round(min(row["used"], mine / per_pct / 100.0), 4)
                     row["tokens_per_pct"] = round(per_pct)
+            else:
+                lim_map, lim_unit = _limits(provider)
+                lim_amt = float(lim_map.get(w) or 0)
+                if lim_unit == "tokens" and lim_amt > 0:
+                    row["share"] = round(min(row["used"], mine / lim_amt), 4)
+                else:
+                    row["rb_tokens"] = round(mine)
             out["windows"].append(row)
     if not out["windows"]:  # nothing reported: an estimate from your plan, if it has a limit
         lim, unit = _limits(provider)

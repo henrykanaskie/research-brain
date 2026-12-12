@@ -208,7 +208,9 @@
         el('div', { class: 'up-meter', role: 'img', 'aria-label': `${p}% of the ${w.label.toLowerCase()} used` }, fill),
         el('div', { class: 'up-win-meta', text: when, title: w.source || '' }),
         w.share != null ? el('div', { class: 'up-win-meta', text: `Research brain: about ${pctOf(w.share)}% · other use of your plan: ${pctOf(Math.max(0, w.used - w.share))}%`,
-          title: 'Your plan is shared with everything else on your Claude account (Claude Code, claude.ai, other apps). Research brain counts only its own input and output; the rest is other use. An estimate.' }) : null));
+          title: `Your plan is shared with everything else on your ${a.name || 'AI'} account. Research brain counts only its own input and output; the rest is other use.` })
+          : (w.rb_tokens > 0 ? el('div', { class: 'up-win-meta', text: `Research brain: ${fmt(w.rb_tokens)} tokens in this window · calibrating share`,
+            title: `Research brain counts its own tokens and calibrates its share of your ${a.name || 'AI'} plan once usage rises.` }) : null)));
     }
     if (a.spend) {
       out.push(el('div', { class: 'up-win' }, el('div', { class: 'up-win-top' }, el('span', { text: 'Spent' }),
