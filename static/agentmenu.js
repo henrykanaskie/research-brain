@@ -96,22 +96,6 @@
         sub ? el('span', { class: 'am-sub', text: sub }) : null,
         a.id === data.active ? el('span', { class: 'am-check', text: '✓' }) : null));
     }
-    if (act && (act.detection || {}).available) {
-      kids.push(el('div', { class: 'am-sep' }), el('h4', { text: `Model for ${act.name}` }));
-      const cur = act.model || '';
-      const opts = [''].concat(act.models || []);
-      if (cur && !opts.includes(cur)) opts.push(cur);
-      for (const m of opts) {
-        kids.push(el('button', { class: 'am-row', type: 'button', role: 'menuitemradio', 'aria-checked': String(m === cur),
-          onclick: () => choose(act.id, m) },
-          el('span', { text: m || 'Default' }), m === cur ? el('span', { class: 'am-check', text: '✓' }) : null));
-      }
-      if (act.kind !== 'local-server') {
-        const inp = el('input', { type: 'text', placeholder: 'Other model name', 'aria-label': 'Other model name', maxlength: '120' });
-        inp.addEventListener('keydown', (e) => { if (e.key === 'Enter' && inp.value.trim()) choose(act.id, inp.value.trim()); });
-        kids.push(el('div', { class: 'am-other' }, inp));
-      }
-    }
     kids.push(el('div', { class: 'am-sep' }), el('button', { class: 'am-row', type: 'button', text: 'Library settings…',
       onclick: () => { close(); if (C && C.run) C.run('library.settings'); } }));
     menu.replaceChildren(...kids);

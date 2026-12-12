@@ -239,10 +239,15 @@ def _pick_flagship_from_list(backend_id: str, models: list[str], current: str) -
 
 
 def flagship_model(backend_id: str) -> str:
-    """The provider's flagship (Opus-equivalent) model while inside heavy_job(), or '' to keep the user's choice."""
+    """The provider's Opus-level model while inside heavy_job(), or '' to keep the user's explicit choice."""
     if not _heavy.get() or _small.get():
         return ""
     if backend_id in ("ollama", "openai_local"):
+        return ""
+    cur = str((_settings().get("agent_models") or {}).get(backend_id) or "").strip()
+    cl = cur.lower()
+    # If the user explicitly chose a flagship/Opus/Neon/Hydrogen model (including -high/-xhigh), respect it.
+    if cur and any(k in cl for k in ("opus", "neon", "hydrogen", "pro")) and not any(w in cl for w in ("flash", "lite", "mini", "-low")):
         return ""
     if backend_id in FLAGSHIP_MODELS:
         return FLAGSHIP_MODELS[backend_id]
@@ -251,7 +256,6 @@ def flagship_model(backend_id: str) -> str:
         b = agents.get(backend_id)
         if b is None or getattr(b, "kind", "") == "local-server":
             return ""
-        cur = str((_settings().get("agent_models") or {}).get(backend_id) or "")
         ms = list(b.models() or []) if callable(getattr(b, "models", None)) else []
         return _pick_flagship_from_list(backend_id, ms, cur)
     except Exception:
