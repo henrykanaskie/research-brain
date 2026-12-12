@@ -24,7 +24,9 @@ from __future__ import annotations
 
 import ast
 import hashlib
+import json
 import os
+import platform
 import re
 import shutil
 import signal
@@ -94,7 +96,7 @@ _latex_state: dict = {
     "done": False,
 }
 
-_TINYTEX_BASE = "https://github.com/rstudio/tinytex-releases/releases/latest/download/"
+_TINYTEX_API = "https://api.github.com/repos/rstudio/tinytex-releases/releases/latest"
 _MANIM_TEX_PKGS = ("dvisvgm", "standalone", "preview", "xcolor", "amsmath", "babel-english", "cm-super")
 
 
@@ -104,6 +106,37 @@ def managed_venv_dir() -> Path:
 
 def managed_tinytex_dir() -> Path:
     return paths.user_data_dir() / "tinytex"
+
+
+def _mac_brew_prefix() -> Path | None:
+    """Return the native Homebrew prefix matching this Mac's CPU architecture."""
+    if sys.platform != "darwin":
+        return None
+    arch = platform.machine().lower()
+    order = [Path("/opt/homebrew"), Path("/usr/local")] if arch in ("arm64", "aarch64") else [Path("/usr/local"), Path("/opt/homebrew")]
+    for p in order:
+        if (p / "bin" / "brew").exists():
+            return p
+    return None
+
+
+def _augmented_env() -> dict[str, str]:
+    """Environment with native Homebrew bin & pkgconfig paths so GUI-launched macOS apps find cairo/pango/brew."""
+    env = dict(os.environ)
+    if sys.platform == "darwin":
+        extra_bin = []
+        extra_pc = []
+        pref = _mac_brew_prefix()
+        for p in ([pref] if pref else [Path("/opt/homebrew"), Path("/usr/local")]):
+            if (p / "bin").exists():
+                extra_bin.append(str(p / "bin"))
+            if (p / "lib" / "pkgconfig").exists():
+                extra_pc.append(str(p / "lib" / "pkgconfig"))
+        if extra_bin:
+            env["PATH"] = os.pathsep.join(extra_bin + ([env["PATH"]] if env.get("PATH") else []))
+        if extra_pc:
+            env["PKG_CONFIG_PATH"] = os.pathsep.join(extra_pc + ([env["PKG_CONFIG_PATH"]] if env.get("PKG_CONFIG_PATH") else []))
+    return env
 
 
 def _venv_python(venv_dir: Path) -> Path:
@@ -163,7 +196,7 @@ def detect_env() -> dict:
     ffmpeg_exe = ""
 
     if vpy.exists():
-        ok, out = _run_probe([str(vpy), "-m", "manim", "--version"], timeout=10.0)
+        ok, out = _run_probe([str(vpy), "-m", "manim", "--version"], timeout=30.0)
         if ok:
             manim_py = str(vpy)
             manim_cmd = [str(vpy), "-m", "manim"]
@@ -174,7 +207,7 @@ def detect_env() -> dict:
     if not manim_cmd:
         sys_manim = shutil.which("manim")
         if sys_manim:
-            ok, out = _run_probe([sys_manim, "--version"], timeout=10.0)
+            ok, out = _run_probe([sys_manim, "--version"], timeout=30.0)
             if ok:
                 manim_cmd = [sys_manim]
                 manim_version = out.splitlines()[0].strip() if out else "installed"
@@ -290,30 +323,74 @@ def _set_stage(stage: str) -> None:
 def _run_install_worker() -> None:
     vdir = managed_venv_dir()
     vpy = _venv_python(vdir)
+    env = _augmented_env()
     try:
+        if sys.platform == "darwin":
+            # pycairo builds from source on macOS and MUST link against native-arch cairo/pango/pkg-config
+            # (a dual-Homebrew arm64 Mac can have x86_64 cairo in /usr/local, which produces an unimportable .so).
+            pref = _mac_brew_prefix()
+            native_ok = bool(
+                pref
+                and (pref / "bin" / "pkg-config").exists()
+                and (pref / "opt" / "cairo" / "lib" / "libcairo.dylib").exists()
+                and (pref / "opt" / "pango" / "lib" / "libpango-1.0.dylib").exists()
+            )
+            if not native_ok:
+                brew = str(pref / "bin" / "brew") if pref else ""
+                if not brew:
+                    raise RuntimeError(
+                        "Manim needs Cairo and Pango on macOS. Install Homebrew (https://brew.sh), "
+                        "run 'brew install cairo pango pkg-config', then click Install Manim again."
+                    )
+                _set_stage("Installing Cairo & Pango via Homebrew (one-time)…")
+                _append_log(f"Running {brew} install cairo pango pkg-config")
+                bproc = subprocess.Popen(
+                    [brew, "install", "cairo", "pango", "pkg-config"],
+                    env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+                )
+                assert bproc.stdout is not None
+                for line in bproc.stdout:
+                    _append_log(line)
+                brc = bproc.wait(timeout=600)
+                if brc != 0:
+                    raise RuntimeError("Homebrew could not install cairo/pango/pkg-config. Check your network or run 'brew install cairo pango pkg-config' in Terminal.")
+                env = _augmented_env()
+            if pref:
+                env["PKG_CONFIG_PATH"] = os.pathsep.join([
+                    str(pref / "opt" / "cairo" / "lib" / "pkgconfig"),
+                    str(pref / "opt" / "pango" / "lib" / "pkgconfig"),
+                    str(pref / "lib" / "pkgconfig"),
+                ])
+                env["PKG_CONFIG"] = str(pref / "bin" / "pkg-config")
+
         _set_stage("Creating isolated Manim environment…")
         _append_log(f"Creating venv at {vdir}")
         vdir.parent.mkdir(parents=True, exist_ok=True)
         r = subprocess.run([sys.executable, "-m", "venv", "--clear", str(vdir)],
-                           capture_output=True, text=True, timeout=120)
+                           env=env, capture_output=True, text=True, timeout=120)
         if r.returncode != 0 or not vpy.exists():
             raise RuntimeError((r.stderr or r.stdout or "Failed to create venv").strip())
 
         _set_stage("Installing Manim and FFmpeg (~250 MB, one-time)…")
         _append_log("Installing manim and imageio-ffmpeg via pip…")
         proc = subprocess.Popen(
-            [str(vpy), "-m", "pip", "install", "--no-input", "--upgrade", "pip", "manim", "imageio-ffmpeg"],
-            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+            [str(vpy), "-m", "pip", "install", "--no-input", "--no-cache-dir", "--upgrade", "pip", "manim", "imageio-ffmpeg"],
+            env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
         )
         assert proc.stdout is not None
+        err_lines: list[str] = []
         for line in proc.stdout:
             _append_log(line)
+            s = line.strip()
+            if s and ("error" in s.lower() or "failed" in s.lower() or "could not" in s.lower()):
+                err_lines.append(s)
         rc = proc.wait(timeout=900)
         if rc != 0:
-            raise RuntimeError(f"pip install exited with status {rc}")
+            detail = err_lines[-1] if err_lines else f"pip install exited with status {rc}"
+            raise RuntimeError(detail[:300])
 
         _set_stage("Verifying Manim and FFmpeg…")
-        ok, ver = _run_probe([str(vpy), "-m", "manim", "--version"], timeout=15.0)
+        ok, ver = _run_probe([str(vpy), "-m", "manim", "--version"], timeout=45.0)
         if not ok:
             raise RuntimeError("Manim installed but failed to start.")
         _append_log(f"Ready: {ver.splitlines()[0] if ver else 'manim'}")
@@ -359,12 +436,33 @@ def _set_latex_stage(stage: str) -> None:
         _latex_state["stage"] = stage
 
 
-def _tinytex_asset_name() -> str:
+def _resolve_tinytex_asset() -> tuple[str, str]:
+    """Query rstudio/tinytex-releases latest release and return (asset_name, download_url)."""
+    req = urllib.request.Request(
+        _TINYTEX_API,
+        headers={"User-Agent": "research-brain", "Accept": "application/vnd.github+json"},
+    )
+    with urllib.request.urlopen(req, timeout=30) as resp:
+        rel = json.loads(resp.read().decode("utf-8"))
+    assets = rel.get("assets") or []
+    arch = platform.machine().lower()
     if sys.platform == "darwin":
-        return "TinyTeX-1.tgz"
-    if sys.platform == "win32":
-        return "TinyTeX-1.zip"
-    return "TinyTeX-1.tar.gz"
+        patterns = (r"^TinyTeX-1-darwin-.*\.tar\.xz$", r"^TinyTeX-v.*\.tgz$")
+    elif sys.platform == "win32":
+        patterns = (r"^TinyTeX-v.*\.zip$", r"^TinyTeX-1-v.*\.zip$")
+    else:
+        if arch in ("arm64", "aarch64"):
+            patterns = (r"^TinyTeX-1-linux-arm64-.*\.tar\.xz$", r"^TinyTeX-linux-arm64-.*\.tar\.xz$")
+        else:
+            patterns = (r"^TinyTeX-1-linux-x86_64-.*\.tar\.xz$", r"^TinyTeX-v.*\.tar\.gz$")
+    for pat in patterns:
+        rx = re.compile(pat)
+        for a in assets:
+            name = a.get("name") or ""
+            dl = a.get("browser_download_url") or ""
+            if dl and rx.match(name):
+                return name, dl
+    raise RuntimeError(f"No matching TinyTeX release asset found for {sys.platform}/{arch}.")
 
 
 def _safe_extract_tar(archive: Path, dest: Path) -> None:
@@ -389,11 +487,11 @@ def _safe_extract_zip(archive: Path, dest: Path) -> None:
 
 def _run_latex_install_worker() -> None:
     tdir = managed_tinytex_dir()
-    asset = _tinytex_asset_name()
-    url = _TINYTEX_BASE + asset
     try:
+        _set_latex_stage("Finding latest TinyTeX release…")
+        asset, url = _resolve_tinytex_asset()
         _set_latex_stage("Downloading TinyTeX (~100 MB, one-time)…")
-        _append_latex_log(f"Downloading {url}")
+        _append_latex_log(f"Downloading {asset}")
         tdir.parent.mkdir(parents=True, exist_ok=True)
         with tempfile.TemporaryDirectory(prefix="rb-tinytex-") as td:
             tpath = Path(td)
