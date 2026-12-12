@@ -189,25 +189,37 @@ def heavy_job():
 
 
 def _pick_flagship_from_list(backend_id: str, models: list[str], current: str) -> str:
-    """Pick the strongest model in the user's current quota pool from a provider's model list."""
+    """Pick the Opus-level model (medium effort, avoiding -high/-xhigh over-thinking) in the user's current pool."""
     if not models:
         return ""
     cur = (current or "").lower()
     if backend_id == "antigravity":
         if "claude" in cur:
             pool = [m for m in models if "claude" in m.lower()]
-        elif "gpt" in cur or "o3" in cur or "o4" in cur:
+            for pred in (
+                lambda m: "opus" in m.lower() and m.lower().endswith("-medium"),
+                lambda m: "opus" in m.lower() and not m.lower().endswith(("-high", "-xhigh")),
+                lambda m: "opus" in m.lower(),
+            ):
+                hit = next((m for m in pool if pred(m)), "")
+                if hit:
+                    return hit
+            return pool[0] if pool else ""
+        if "gpt" in cur or "o3" in cur or "o4" in cur:
             pool = [m for m in models if any(k in m.lower() for k in ("gpt", "o3", "o4"))]
-        else:
-            pool = [m for m in models if "gemini" in m.lower() and "orchestrator" not in m.lower()]
-        pool = pool or list(models)
-        # Prefer Opus / High / Pro (never low / flash / lite / mini)
+            hit = next((m for m in pool if not any(w in m.lower() for w in ("mini", "nano", "-high", "-xhigh"))), "")
+            return hit or (pool[0] if pool else "")
+        # Gemini pool: prefer neon (medium), then hydrogen (medium), then pro — never -high/-xhigh/-flash/-lite
+        pool = [m for m in models if "gemini" in m.lower() and "orchestrator" not in m.lower()] or list(models)
         for pred in (
-            lambda m: "opus" in m.lower() and "high" in m.lower(),
-            lambda m: "opus" in m.lower(),
-            lambda m: m.lower().endswith("-high") and "flash" not in m.lower() and "lite" not in m.lower(),
-            lambda m: "pro" in m.lower() and "flash" not in m.lower() and "lite" not in m.lower(),
-            lambda m: "high" in m.lower(),
+            lambda m: "neon" in m.lower() and m.lower().endswith("-medium"),
+            lambda m: "neon" in m.lower() and not m.lower().endswith(("-high", "-xhigh", "-low")),
+            lambda m: "neon" in m.lower() and not m.lower().endswith(("-high", "-xhigh")),
+            lambda m: "hydrogen" in m.lower() and m.lower().endswith("-medium"),
+            lambda m: "hydrogen" in m.lower() and not m.lower().endswith(("-high", "-xhigh", "-low")),
+            lambda m: "hydrogen" in m.lower() and not m.lower().endswith(("-high", "-xhigh")),
+            lambda m: "pro" in m.lower() and not any(w in m.lower() for w in ("flash", "lite", "-high", "-xhigh")),
+            lambda m: m.lower().endswith("-medium"),
         ):
             hit = next((m for m in pool if pred(m)), "")
             if hit:
@@ -215,9 +227,10 @@ def _pick_flagship_from_list(backend_id: str, models: list[str], current: str) -
         return pool[0]
     # Generic CLI providers (codex, copilot, cursor, opencode, qwen): pick strongest non-mini/flash/haiku model
     for pred in (
+        lambda m: "opus" in m.lower() and not m.lower().endswith(("-high", "-xhigh")),
         lambda m: "opus" in m.lower(),
-        lambda m: "pro" in m.lower() and "flash" not in m.lower() and "lite" not in m.lower(),
-        lambda m: not any(w in m.lower() for w in ("mini", "nano", "haiku", "flash", "lite", "small")),
+        lambda m: "pro" in m.lower() and not any(w in m.lower() for w in ("flash", "lite", "-high", "-xhigh")),
+        lambda m: not any(w in m.lower() for w in ("mini", "nano", "haiku", "flash", "lite", "small", "-high", "-xhigh")),
     ):
         hit = next((m for m in models if pred(m)), "")
         if hit:

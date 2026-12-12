@@ -120,16 +120,22 @@ def test_find_untypeset_math_and_flagship_model_routing():
         assert budget.flagship_model("ollama") == ""
         picked = budget._pick_flagship_from_list(
             "antigravity",
-            ["gemini-4-neon-low", "gemini-4-neon-high", "claude-opus-5-5-high"],
+            ["gemini-4-neon-low", "gemini-4-neon-medium", "gemini-4-neon-high", "gemini-4-hydrogen-medium", "claude-opus-5-5-medium"],
             "gemini-4-neon-low",
         )
-        assert picked == "gemini-4-neon-high"
+        assert picked == "gemini-4-neon-medium"
+        picked_h = budget._pick_flagship_from_list(
+            "antigravity",
+            ["gemini-4-carbon-medium", "gemini-4-hydrogen-medium", "gemini-4-hydrogen-high"],
+            "gemini-4-carbon-medium",
+        )
+        assert picked_h == "gemini-4-hydrogen-medium"
         picked_cl = budget._pick_flagship_from_list(
             "antigravity",
-            ["gemini-4-neon-high", "claude-sonnet-5-5-medium", "claude-opus-5-5-high"],
+            ["gemini-4-neon-medium", "claude-sonnet-5-5-medium", "claude-opus-5-5-medium", "claude-opus-5-5-high"],
             "claude-sonnet-5-5-medium",
         )
-        assert picked_cl == "claude-opus-5-5-high"
+        assert picked_cl == "claude-opus-5-5-medium"
 
 
 def test_manim_verify_endpoint(tmp_path: Path):
