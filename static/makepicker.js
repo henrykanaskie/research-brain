@@ -34,11 +34,13 @@
       icon: svg('<rect x="3" y="4" width="14" height="9.5" rx="1.5"/><path d="M10 13.5v3M7.5 16.5h5"/>') },
     { id: 'python', label: 'Python', about: 'Code you can run here, with its plots', art: 'Python code',
       icon: svg('<path d="M7.5 6.5 4 10l3.5 3.5M12.5 6.5 16 10l-3.5 3.5"/>') },
+    { id: 'manim', label: 'Video (Manim)', short: 'Video', about: 'A 3Blue1Brown-style animated video rendered locally', art: 'a Manim video',
+      icon: svg('<rect x="3" y="4.5" width="14" height="11" rx="2"/><path d="M8.5 7.8 13 10l-4.5 2.2z" fill="currentColor" stroke="none"/>') },
   ];
   const ALIAS = { chart: 'chart', plot: 'chart', graph: 'chart', diagram: 'diagram', flow: 'diagram', flowchart: 'diagram',
     page: 'page', interactive: 'page', explainer: 'page', slides: 'slides', deck: 'slides', slide: 'slides',
-    python: 'python', py: 'python', code: 'python' };
-  const SLASH = ['chart', 'diagram', 'page', 'slides', 'python'];
+    python: 'python', py: 'python', code: 'python', manim: 'manim', video: 'manim', animation: 'manim' };
+  const SLASH = ['chart', 'diagram', 'page', 'slides', 'python', 'manim'];
   const MAKE_ICON = svg('<path d="M10 3v3M10 14v3M3 10h3M14 10h3M5.2 5.2l2 2M12.8 12.8l2 2M5.2 14.8l2-2M12.8 7.2l2-2"/>');
   const kindOf = (id) => KINDS.find((k) => k.id === id) || KINDS[0];
   const LS = { get(k, d) { try { const v = localStorage.getItem('rb.make.' + k); return v == null ? d : JSON.parse(v); } catch { return d; } },

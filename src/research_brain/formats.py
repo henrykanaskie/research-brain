@@ -92,13 +92,24 @@ def prompt(tier: str = "rich", only=None) -> str:
             continue
         t = (f.get("tiers") or {}).get(_tier(tier, f["lang"])) or {}
         how, example = t.get("how", f["how"]), t.get("example", f["example"])
+        if f["lang"] == "manim":
+            if allow is None:
+                continue
+            try:
+                from . import manim_api
+                if not manim_api.has_latex():
+                    how += " No LaTeX installed: use Text(...) with Unicode math (not MathTex/Tex)."
+                else:
+                    how += " LaTeX is installed (MathTex/Tex available)."
+            except Exception:
+                pass
         row = f"- ```{f['lang']}: {f['when']} {how}"
         if example:
             row += f"\n```{f['lang']}\n{example.strip()}\n```"
         rows.append(row)
     if not rows:
         return ""
-    craft = ARTIFACT_CRAFT if (allow and allow & {"page", "svg", "chart", "diagram", "explore"}) else ""
+    craft = ARTIFACT_CRAFT if (allow and allow & {"page", "svg", "chart", "diagram", "explore", "manim"}) else ""
     return ("\n\nMORE THINGS THE APP CAN MAKE FROM A BLOCK YOU WRITE (it draws and checks them; use one only when it "
             "clearly helps or the user asks):\n" + "\n".join(rows) + STYLE_RULE + craft + _look_line())
 
@@ -631,3 +642,27 @@ register("python", "Runnable browser Python (Pyodide: numpy, pandas, scipy, matp
 register("explore", "Compact JSON slider+curve widget.",
          '{"title","equation","params":[{id,label,min,max,step,value,unit}],"x":{id,label,min,max},'
          '"curves":[{label,expr,fill}],"readout":[{label,expr|integral,unit}]}', "")
+
+# --- Manim animated explainer video (static/manim.js + manim_api.py) ---
+MANIM_RICH = (
+    "One self-contained Manim Community Edition (v0.18+) Python script defining a single `Scene` subclass "
+    "(e.g. `class PaperExplainer(Scene):`). Use only `from manim import *` plus `numpy`/`math`/`scipy` if needed "
+    "(no filesystem, shell, or network calls). Structure into 3-5 clear visual beats (20-45s total): "
+    "(1) title + paper finding, (2) core equation/mechanism animated with ValueTracker + always_redraw or Axes.plot, "
+    "(3) quantitative comparison/insight grounded in the paper's actual numbers, (4) concise takeaway. "
+    "Use a calm dark-slate background (`self.camera.background_color = '#0F141B'`), crisp high-contrast accent colors "
+    "(`#E06C53`, `#5BA4CF`, `#89C27B`, `#E6C07B`), generous margins (`buff=0.4+`), `FadeOut` between beats so elements "
+    "never overlap, and `self.wait(1.2)` after key reveals.")
+MANIM_LITE = (
+    "Self-contained Manim CE `class PaperExplainer(Scene):` (`from manim import *`, optional `numpy`/`math`/`scipy`); "
+    "2-4 clean beats with `FadeOut` between beats.")
+register(
+    "manim",
+    "When the user asks for a video, Manim animation, or animated explainer video about a paper or concept.",
+    MANIM_RICH,
+    "from manim import *\nclass PaperExplainer(Scene):\n    def construct(self):\n"
+    "        self.camera.background_color = '#0F141B'\n"
+    "        t = Text('Key Finding', font_size=36, color='#F4EFE6')\n"
+    "        self.play(Write(t)); self.wait(1.2)",
+    tiers={"rich": {"how": MANIM_RICH}, "lite": {"how": MANIM_LITE}},
+)

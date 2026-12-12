@@ -21,10 +21,13 @@ from __future__ import annotations
 import json
 import re
 
-KINDS = ("slides", "page", "python", "diagram", "chart")  # also the order that breaks a tie
+KINDS = ("manim", "slides", "page", "python", "diagram", "chart")  # also the order that breaks a tie
 
 # (kind, weight, pattern). Weights: 5 an explicit request for that format, 3 a strong sign, 2 a usual sign, 1 a hint.
 SIGNS: list[tuple[str, int, str]] = [
+    # manim: animated explainer video
+    ("manim", 6, r"\b(manim|mp4|video(?: explainer| walkthrough| summary| about| of| on| for)?|3blue1brown|3b1b)\b"),
+    ("manim", 4, r"\b(animated? (?:video|explainer|walkthrough|movie|clip)|make a video|create a video|generate a video|render a video)\b"),
     # slides
     ("slides", 5, r"\b(slides|slide ?deck|deck|presentation|powerpoint|pptx|keynote)\b|\b(?:a|one|single|title|each|per|"
                   r"first|last|next) slide\b|\b\d+[- ]slides?\b"),
@@ -294,12 +297,17 @@ def _template(kind: str, subj: str) -> str:
                 '"bullets", "title": "Key point", "bullets": ["Short point"], "notes": "What to say."}]}\n```')
     if kind == "python":
         return "```python\nimport numpy as np\nimport matplotlib.pyplot as plt\n# ...\nplt.show()\n```"
+    if kind == "manim":
+        return ("```manim\nfrom manim import *\n\nclass PaperExplainer(Scene):\n    def construct(self):\n"
+                "        self.camera.background_color = '#0F141B'\n"
+                "        title = Text(" + t + ", font_size=34, color='#F4EFE6')\n"
+                "        self.play(Write(title))\n        self.wait(1.5)\n```")
     return ""
 
 
 WHAT = {"chart": "a chart", "diagram": "a diagram", "page": "an interactive page", "slides": "slides",
-        "python": "Python code they can run"}
-BLOCK = {"chart": "chart", "diagram": "diagram", "page": "page", "slides": "slides", "python": "python"}
+        "python": "Python code they can run", "manim": "a Manim animation video"}
+BLOCK = {"chart": "chart", "diagram": "diagram", "page": "page", "slides": "slides", "python": "python", "manim": "manim"}
 AVOID = {
     "chart": "Not a table, not Python, not a mermaid chart: the app draws the ```chart block and designs it.",
     "diagram": "Not a mermaid sequence diagram, not a bullet list: use ```diagram for box-and-arrow structures, "
@@ -307,6 +315,7 @@ AVOID = {
     "page": "Not a description of a page: the ```page block itself (a JSON page spec, or one complete HTML document).",
     "slides": "Not a list of slides in prose: the ```slides block (the app fills the user's PowerPoint template).",
     "python": "Self-contained, quick, numpy/pandas/scipy/matplotlib only; it runs in the app.",
+    "manim": "Write a complete, runnable ```manim Python Scene script (not a prose storyboard): the app renders it locally to an .mp4 video.",
 }
 
 
@@ -314,7 +323,8 @@ AVOID = {
 # Names the page may send for a format, including the composer's slash commands ("/page", "/py").
 MAKE_ALIASES = {"chart": "chart", "plot": "chart", "graph": "chart", "diagram": "diagram", "flowchart": "diagram",
                 "flow": "diagram", "page": "page", "interactive": "page", "explainer": "page", "slides": "slides",
-                "deck": "slides", "slide": "slides", "python": "python", "py": "python", "code": "python"}
+                "deck": "slides", "slide": "slides", "python": "python", "py": "python", "code": "python",
+                "manim": "manim", "video": "manim", "animation": "manim"}
 
 
 def make_kind(make: str | None) -> str:
