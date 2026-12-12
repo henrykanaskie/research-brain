@@ -2010,3 +2010,20 @@ def test_math_in_titles_reads_typeset_and_edits_as_latex(ctx, server):
     expect(page.locator("#panel-body textarea.title-input")).to_be_visible()
     expect(page.locator("#panel-body .title-view")).to_be_hidden()
     assert not page.errors
+
+
+def test_find_references_picker_opens_with_papers_and_regions(ctx, server):
+    """Clicking Find references in the top bar opens the paper/region picker cleanly (S.nodes is a Map)."""
+    clear_vault(server)
+    api(server, "POST", "/api/notes", {
+        "type": "paper", "title": "Electron cross sections in Kr",
+        "doi": "10.1000/kr-demo", "year": 2024,
+    })
+    page = open_app(ctx, server)
+    page.locator("#btn-references").click()
+    ov = page.locator(".rx-ov")
+    expect(ov).to_be_visible()
+    expect(ov).to_contain_text("Pick a paper")
+    expect(ov).to_contain_text("Pick a region")
+    expect(ov).to_contain_text("Electron cross sections in Kr")
+    assert not page.errors

@@ -103,6 +103,13 @@
     if (!xs.length) return '';
     return xs.length <= 2 ? xs.join(', ') : `${xs[0]} et al.`;
   };
+  const allNodes = () => {
+    const n = rb() && rb().S && rb().S.nodes;
+    if (!n) return [];
+    if (Array.isArray(n)) return n;
+    if (typeof n.values === 'function') return Array.from(n.values());
+    return Object.values(n);
+  };
   const trunc = (s, n = 64) => (s && s.length > n ? s.slice(0, n - 1) + '…' : (s || ''));
 
   let ov = null;
@@ -381,8 +388,8 @@
     }
     const cur = state.trail[state.trail.length - 1];
     if (!cur) {
-      const papers = ((rb() && rb().S && rb().S.nodes) || [])
-        .filter((n) => n.type === 'paper' && (n.doi || n.arxiv || n.s2_id))
+      const papers = allNodes()
+        .filter((n) => n.type === 'paper')
         .sort((a, b) => (a.title || '').localeCompare(b.title || ''));
       if (papers.length) {
         const picker = el('select', {
@@ -439,8 +446,7 @@
 
   function renderPicker() {
     const curNode = rb() && rb().S && rb().S.cur;
-    const allPapers = ((rb() && rb().S && rb().S.nodes) || [])
-      .filter((n) => n.type === 'paper' && (n.doi || n.arxiv || n.s2_id));
+    const allPapers = allNodes().filter((n) => n.type === 'paper');
     const q = (state.pickQuery || '').trim().toLowerCase();
     let papers = q
       ? allPapers.filter((p) => (p.title || '').toLowerCase().includes(q)
