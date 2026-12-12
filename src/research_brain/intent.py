@@ -316,7 +316,13 @@ AVOID = {
     "page": "Not a description of a page: the ```page block itself (a JSON page spec, or one complete HTML document).",
     "slides": "Not a list of slides in prose: the ```slides block (the app fills the user's PowerPoint template).",
     "python": "Self-contained, quick, numpy/pandas/scipy/matplotlib only; it runs in the app.",
-    "manim": "Write a complete, runnable ```manim Python Scene script (not a prose storyboard): the app renders it locally to an .mp4 video.",
+    "manim": "Choose the best video engine for the request (NEVER a prose storyboard): "
+             "(A) For physical/particle/material/3D/wave/fluid simulations (e.g. atom trajectories, collision cascades, "
+             "sputtering, plasma motion), write a cinematic HTML5 Canvas 2D / WebGL ```page animation with Play/Pause, "
+             "Replay, Speed/Slow-Mo, timeline scrubber, real physics dynamics, glowing trails, and crisp HUD labels "
+             "(the user can export it straight to .mp4/.webm with the card's Record video button). "
+             "(B) When the user asks for Manim or a 3Blue1Brown-style mathematical derivation/plot video, write a "
+             "complete, runnable ```manim Python Scene script (rendered locally to .mp4).",
 }
 
 

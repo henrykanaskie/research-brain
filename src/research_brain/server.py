@@ -3415,7 +3415,7 @@ def _extras(body) -> str:
             "svg": ("svg", "diagram"),
             "slides": ("slides", "chart", "diagram", "svg"),
             "python": ("python", "chart"),
-            "manim": ("manim",),
+            "manim": ("page", "manim"),
         }
         only = scoped.get(kind)
     except Exception:

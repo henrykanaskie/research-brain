@@ -58,6 +58,56 @@ REPORTER = r"""<script>(function () {
     if (window.ResizeObserver) new ResizeObserver(size).observe(document.documentElement);
     setInterval(size, 500);
   });
+  var rec = null, recChunks = [], recMime = '';
+  function bestCanvas() {
+    var cs = Array.prototype.slice.call(document.querySelectorAll('canvas'));
+    var best = null, area = 0;
+    for (var i = 0; i < cs.length; i++) {
+      var r = cs[i].getBoundingClientRect();
+      var a = r.width * r.height;
+      if (a > area) { area = a; best = cs[i]; }
+    }
+    return best;
+  }
+  window.addEventListener('message', function (e) {
+    if (e.source !== window.parent || !e.data || e.data.token !== T) return;
+    if (e.data.type === 'rb-page-rec-start') {
+      if (rec && rec.state === 'recording') return;
+      var c = bestCanvas();
+      if (!c || typeof c.captureStream !== 'function' || typeof window.MediaRecorder !== 'function') {
+        post({ type: 'rb-page-rec-err', message: 'No recordable <canvas> animation found in this page.' });
+        return;
+      }
+      var mimes = ['video/mp4;codecs=avc1', 'video/mp4', 'video/webm;codecs=vp9', 'video/webm;codecs=vp8', 'video/webm'];
+      recMime = '';
+      for (var i = 0; i < mimes.length; i++) {
+        if (MediaRecorder.isTypeSupported && MediaRecorder.isTypeSupported(mimes[i])) { recMime = mimes[i]; break; }
+      }
+      try {
+        var stream = c.captureStream(30);
+        recChunks = [];
+        rec = recMime ? new MediaRecorder(stream, { mimeType: recMime, videoBitsPerSecond: 6000000 }) : new MediaRecorder(stream);
+        rec.ondataavailable = function (ev) { if (ev.data && ev.data.size > 0) recChunks.push(ev.data); };
+        rec.onstop = function () {
+          var mime = recMime || (rec && rec.mimeType) || 'video/webm';
+          var blob = new Blob(recChunks, { type: mime });
+          recChunks = [];
+          blob.arrayBuffer().then(function (buf) {
+            try { window.parent.postMessage({ type: 'rb-page-rec-done', token: T, buf: buf, mime: mime }, '*', [buf]); }
+            catch (_) { post({ type: 'rb-page-rec-err', message: 'Could not transfer recorded video.' }); }
+          });
+        };
+        rec.start(250);
+        post({ type: 'rb-page-rec-state', recording: true, mime: recMime || 'video/webm' });
+      } catch (err) {
+        post({ type: 'rb-page-rec-err', message: String(err && err.message || err) });
+      }
+    } else if (e.data.type === 'rb-page-rec-stop') {
+      if (rec && rec.state === 'recording') {
+        try { rec.stop(); } catch (_) {}
+      }
+    }
+  });
 })();</script>"""
 
 SHELL = """<!doctype html>

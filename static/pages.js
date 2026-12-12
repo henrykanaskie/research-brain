@@ -202,12 +202,16 @@
     else if (d.type === 'rb-page-error') f.onError && f.onError(String(d.message || 'error').slice(0, 500));
     else if (d.type === 'rb-page-ready') f.onReady && f.onReady();
     else if (d.type === 'rb-page-escape') f.onEscape && f.onEscape();
+    else if (d.type === 'rb-page-rec-state') f.onRecState && f.onRecState(d);
+    else if (d.type === 'rb-page-rec-done') f.onRecDone && f.onRecDone(d);
+    else if (d.type === 'rb-page-rec-err') f.onRecErr && f.onRecErr(String(d.message || 'Recording failed'));
   });
   /** A sealed frame running src. hooks: onHeight(px), onError(msg), onReady(). Returns the iframe. */
   function frame(src, hooks = {}) {
     const t = token();
     const iframe = el('iframe', { class: 'pg-frame', sandbox: 'allow-scripts', src: '/pageframe', title: titleOf(src) || 'Interactive page',
       referrerpolicy: 'no-referrer', allow: '', loading: 'eager' });
+    iframe.__rbToken = t;
     frames.set(t, { iframe, src, ...hooks });
     // forget it once it's gone from the page (checked lazily: no observer needed)
     const sweep = () => { for (const [k, f] of frames) if (!f.iframe.isConnected && f.placed) frames.delete(k); };
@@ -235,6 +239,56 @@
     setTimeout(() => URL.revokeObjectURL(url), 4000);
   }
 
+  function saveVideoBlob(buf, mime, src) {
+    const ext = /mp4/i.test(mime || '') ? '.mp4' : '.webm';
+    const base = (titleOf(src).replace(/[\u2010-\u2015\u2212]/g, '-').replace(/[^\w\s-]/g, ' ').trim().replace(/\s+/g, '-')
+      .replace(/-{2,}/g, '-').replace(/^-|-$/g, '').slice(0, 60) || 'animation');
+    const url = URL.createObjectURL(new Blob([buf], { type: mime || 'video/webm' }));
+    const a = el('a', { href: url, download: base + ext });
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 6000);
+  }
+
+  function toggleRecord(iframe, src, btn) {
+    const t = iframe && iframe.__rbToken;
+    const entry = t && frames.get(t);
+    const win = iframe && iframe.contentWindow;
+    if (!entry || !win) return;
+    if (entry._recording) {
+      win.postMessage({ type: 'rb-page-rec-stop', token: t }, '*');
+      if (btn) btn.textContent = 'Saving video…';
+      return;
+    }
+    const resetBtn = () => {
+      entry._recording = false;
+      if (entry._recTimer) { clearInterval(entry._recTimer); entry._recTimer = null; }
+      if (btn) { btn.textContent = 'Record video'; btn.style.color = ''; }
+    };
+    entry.onRecState = (d) => {
+      if (d.recording) {
+        entry._recording = true;
+        const t0 = Date.now();
+        if (btn) { btn.style.color = 'var(--red)'; btn.textContent = 'Stop & save (0s)'; }
+        entry._recTimer = setInterval(() => {
+          const s = Math.floor((Date.now() - t0) / 1000);
+          if (btn && entry._recording) btn.textContent = `Stop & save (${s}s)`;
+        }, 500);
+      }
+    };
+    entry.onRecDone = (d) => {
+      resetBtn();
+      if (d && d.buf) {
+        saveVideoBlob(d.buf, d.mime, src);
+        if (window.__rb && window.__rb.toast) window.__rb.toast('Saved recorded video.', 'ok');
+      }
+    };
+    entry.onRecErr = (msg) => {
+      resetBtn();
+      if (window.__rb && window.__rb.toast) window.__rb.toast(msg || 'Could not record video.', 'error');
+    };
+    win.postMessage({ type: 'rb-page-rec-start', token: t }, '*');
+  }
+
   // ---------- Open larger: the page in a window-sized sheet (a fresh run of it: a browser reloads a frame that is
   // moved, and the chat panel is a size container, so the frame in the answer can't cover the window in place;
   // what you did in the small one doesn't carry over)
@@ -246,10 +300,13 @@
     ifr.style.height = '100%';
     const close = () => { sheet.remove(); window.removeEventListener('keydown', onKey, true); bigClose = null; };
     const onKey = (e) => { if (e.key === 'Escape') { e.preventDefault(); e.stopImmediatePropagation(); close(); } };
+    const recBtn = el('button', { type: 'button', text: 'Record video', title: 'Record the live canvas animation to a video file',
+      onclick: () => toggleRecord(ifr, src, recBtn) });
     const sheet = el('div', { class: 'pg-big', role: 'dialog', 'aria-modal': 'true', 'aria-label': titleOf(src) || 'Interactive page',
       onclick: (e) => { if (e.target === sheet) close(); } },
     el('div', { class: 'pg-big-card' },
       el('div', { class: 'pg-big-bar' }, el('span', { class: 't', text: titleOf(src) || 'Interactive page' }),
+        recBtn,
         el('button', { type: 'button', text: 'Save as .html', onclick: () => saveHtml(src) }),
         el('button', { type: 'button', text: 'Close', title: 'Close (Esc)', onclick: close })),
       ifr));
@@ -506,6 +563,10 @@
     draw,
     save: [
       { label: 'Open larger', run: (src, fig) => openLarger(current(src, fig)) },
+      { label: 'Record video', run: (src, fig, btn) => {
+        const ifr = fig && fig.querySelector('iframe.pg-frame');
+        if (ifr) toggleRecord(ifr, current(src, fig), btn);
+      } },
       { label: 'Save as .html', run: (src, fig) => saveHtml(current(src, fig)) },
       { label: 'Reload', run: (src, fig) => { const w = fig && fig.querySelector('.pg-wrap'); if (w && w.__rbReload) w.__rbReload(); } },
     ],

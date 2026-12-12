@@ -355,7 +355,7 @@
     const box = visualBox(spec.lang, src, (fig, t) => {
       for (const s of spec.save || []) {
         t.save.parentElement.insertBefore(el('button', { class: 'btn btn-text btn-sm', type: 'button', text: s.label,
-          onclick: () => s.run(t.src || src, fig) }), t.save);
+          onclick: (e) => s.run(t.src || src, fig, e.currentTarget) }), t.save);
       }
       t.save.hidden = !spec.saveSvg;
       busy(fig, spec.lang === 'diagram' ? 'Drawing diagram…' : spec.lang === 'slides' ? 'Building slides…' : `Building ${spec.label}…`);
