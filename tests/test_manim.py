@@ -107,6 +107,18 @@ def test_manim_routes_status_validation_and_video_serve(tmp_path: Path):
         assert r_ni.json().get("not_installed") is True
 
 
+def test_manim_elevate_endpoint(tmp_path: Path):
+    app = FastAPI()
+    upgraded = VALID_SCENE.replace("Kr excitation cross section", "Kr excitation (elevated)")
+    manim_api.install(app, root_of=lambda: tmp_path, ask=lambda i, c, p, s: f"```manim\n{upgraded}\n```")
+    client = TestClient(app)
+    r = client.post("/api/manim/elevate", json={"code": VALID_SCENE, "vid": ""})
+    assert r.status_code == 200
+    data = r.json()
+    assert data["ok"] is True
+    assert "elevated" in data["code"]
+
+
 def test_server_manim_render_wiring():
     """Verify server.app wires root_of=lambda: store.root without TypeError."""
     from research_brain import server as srv

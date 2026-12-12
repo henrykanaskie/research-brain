@@ -590,7 +590,13 @@ from .agents_api import AIUsageIn, pick_folder_command  # noqa: E402, F401
 agents_api.install(app, store=store, root_of=_root, fulltext=_fulltext,
                    pick_folder_cmd=lambda prompt: pick_folder_command(prompt))
 refexplorer.install(app, store=store, root_of=_root, fulltext=_fulltext_needed)
-manim_api.install(app, root_of=lambda: store.root)
+manim_api.install(
+    app,
+    root_of=lambda: store.root,
+    ask=lambda i, c, p, src: _ask(i, c, p, src),
+    ai_agent=_ai_agent,
+    system_prompt="You are a 3Blue1Brown-level Manim animation director and scientific explainer.",
+)
 
 
 class _HistoryIn(BaseModel):

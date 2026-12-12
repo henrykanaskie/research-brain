@@ -23,6 +23,7 @@ Zero-friction installation:
 from __future__ import annotations
 
 import ast
+import base64
 import hashlib
 import json
 import os
@@ -738,7 +739,79 @@ class RenderRequest(BaseModel):
     force: bool = False
 
 
-def install(app, *, root_of) -> None:
+class ElevateRequest(BaseModel):
+    code: str
+    vid: str = ""
+    note: str = ""
+
+
+def extract_keyframes(vid: str, vault_root: Path, count: int = 4) -> list[tuple[str, str]]:
+    """Extract evenly-spaced PNG keyframes (as base64 data) from a rendered video using ffmpeg."""
+    if not _VID_RE.match(vid or ""):
+        return []
+    mp4 = _video_dir(vault_root) / f"{vid}.mp4"
+    if not mp4.exists():
+        return []
+    env_info = detect_env()
+    ffmpeg = env_info.get("ffmpeg_exe") or shutil.which("ffmpeg") or ""
+    if not ffmpeg:
+        return []
+    try:
+        probe = subprocess.run([ffmpeg, "-i", str(mp4)], capture_output=True, text=True, timeout=10)
+        m = re.search(r"Duration:\s*(\d+):(\d+):(\d+(?:\.\d+)?)", probe.stderr or "")
+        dur = (int(m.group(1)) * 3600 + int(m.group(2)) * 60 + float(m.group(3))) if m else 12.0
+        dur = max(1.0, dur)
+    except Exception:
+        dur = 12.0
+
+    fracs = [0.15, 0.40, 0.65, 0.88] if count >= 4 else [0.25, 0.65]
+    frames: list[tuple[str, str]] = []
+    with tempfile.TemporaryDirectory(prefix="rb-manim-kf-") as td:
+        for i, fr in enumerate(fracs[:count]):
+            t = max(0.1, min(dur - 0.1, dur * fr))
+            out_png = Path(td) / f"f{i}.png"
+            try:
+                r = subprocess.run(
+                    [ffmpeg, "-y", "-ss", f"{t:.2f}", "-i", str(mp4), "-vframes", "1", "-vf", "scale=640:-2", str(out_png)],
+                    capture_output=True, timeout=15,
+                )
+                if r.returncode == 0 and out_png.exists() and out_png.stat().st_size > 100:
+                    frames.append(("image/png", base64.b64encode(out_png.read_bytes()).decode("ascii")))
+            except Exception:
+                continue
+    return frames
+
+
+def _elevate_prompt(has_images: bool, latex_ok: bool, note: str) -> str:
+    see = ("Look closely at the 4 rendered keyframes from the current video (at 15%, 40%, 65%, 88% of its runtime) "
+           "and spot every visual weakness: overlapping or clipped labels, un-typeset math, wasted black space, "
+           "static slide-like beats, or plain unstyled curves. " if has_images else
+           "Critique the Manim script below like a 3Blue1Brown visual director. ")
+    tex = (
+        "LaTeX IS installed: EVERY equation, variable, symbol, and math axis label MUST use MathTex(r'...') or "
+        "Tex(r'...') with raw strings r'...'; NEVER leave raw LaTeX (`$...$`, `T_e`, `\\int`) inside Text(...)."
+        if latex_ok else
+        "LaTeX is NOT installed: use clean Unicode math inside Text(...) (never MathTex/Tex and never raw `$...$`)."
+    )
+    extra = f" User request: {note.strip()[:300]}." if (note or "").strip() else ""
+    return (
+        see +
+        "Rewrite and elevate this Manim Community Edition script into a genuinely eye-popping, intricate 3Blue1Brown-"
+        "style animation while keeping every number and physical claim grounded in the original script: "
+        "(1) Add layered neon glow on hero curves/dots (2 wider low-opacity strokes underneath the crisp core stroke). "
+        "(2) Replace static FadeOut/Write slide cuts with continuous morphing (`TransformMatchingTex`, "
+        "`ReplacementTransform`, `TransformFromCopy`) and persistent split-screen staging (color-coded equation pinned "
+        "left/top with glowing `SurroundingRectangle` while live `ValueTracker` + `always_redraw` curves, coarse-to-fine "
+        "`get_riemann_rectangles`/shaded overlap areas, particle ensembles, or vector fields react on the right). "
+        "(3) Add subtle `NumberPlane` depth and a smooth `MovingCameraScene` zoom-in + `Brace`/`CurvedArrow` callout on "
+        "the key physical insight. "
+        "(4) Fix any overlapping or clipped labels (`width <= 13.0`, `height <= 6.8`, `buff >= 0.35`). "
+        + tex + extra +
+        " Return ONLY the complete upgraded Python script inside a single ```manim fenced block."
+    )
+
+
+def install(app, *, root_of, ask=None, ai_agent=None, system_prompt: str = "") -> None:
     router = APIRouter()
 
     @router.get("/api/manim/status")
@@ -756,6 +829,38 @@ def install(app, *, root_of) -> None:
     @router.post("/api/manim/render")
     def api_manim_render(body: RenderRequest):
         return render_scene(body.code, body.quality, Path(root_of()), scene=body.scene, force=body.force)
+
+    @router.post("/api/manim/elevate")
+    def api_manim_elevate(body: ElevateRequest):
+        src = (body.code or "").strip()[:60000]
+        if not src:
+            raise HTTPException(400, "No Manim script to elevate.")
+        agent = ai_agent() if callable(ai_agent) else None
+        if agent is None and not callable(ask):
+            raise HTTPException(503, "No AI agent is connected.")
+        sees = bool(agent is not None and getattr(agent, "reads_images", False))
+        frames = extract_keyframes(body.vid, Path(root_of()), count=4) if (sees and body.vid) else []
+        prompt = _elevate_prompt(bool(frames), has_latex(), body.note)
+        context = f"CURRENT MANIM SCRIPT:\n```manim\n{src}\n```"
+        try:
+            if frames:
+                from . import agents as agents_mod
+                text = "".join(agents_mod.stream_images(prompt, context, frames, system_prompt,
+                                                        purpose="elevate manim")).strip()
+            elif callable(ask):
+                text = str(ask(prompt, context, "elevate manim", "manim") or "").strip()
+            else:
+                raise HTTPException(503, "No AI agent is connected.")
+        except HTTPException:
+            raise
+        except Exception as e:
+            raise HTTPException(502, f"Could not elevate script: {e}")
+        m = re.search(r"```[ \t]*(?:manim|python)[^\n]*\n(.*?)\n?```", text, re.S | re.I)
+        upgraded = (m.group(1) if m else text).strip()
+        _, errs = check_script(upgraded)
+        if errs:
+            return {"ok": False, "error": "\n".join(errs), "used_vision": bool(frames)}
+        return {"ok": True, "code": upgraded, "used_vision": bool(frames)}
 
     @router.get("/api/manim/video/{vid}.mp4")
     def api_manim_video(vid: str):

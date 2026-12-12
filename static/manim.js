@@ -83,6 +83,7 @@
     let code = String(initialSrc || '').trim();
     let quality = 'low';
     let rendering = false;
+    let elevating = false;
     let showEditor = false;
     let status = null;
     let pollTimer = null;
@@ -154,6 +155,35 @@
       }
     }
 
+    async function elevateWithAI() {
+      if (rendering || elevating) return;
+      const before = code;
+      elevating = true;
+      errObj = null;
+      render();
+      try {
+        const res = await apiJson('POST', '/api/manim/elevate', {
+          code: before,
+          vid: (result && result.id) || '',
+        });
+        if (res && res.ok && res.code && res.code !== before) {
+          code = res.code;
+          if (window.RBBlocks && window.RBBlocks.repaired) {
+            window.RBBlocks.repaired('manim', before, code, card);
+          }
+          elevating = false;
+          await runRender({ force: true });
+          return;
+        }
+        errObj = { error: (res && res.error) || 'Could not elevate script.', latex_hint: '' };
+      } catch (e) {
+        errObj = { error: e.message || String(e), latex_hint: '' };
+      } finally {
+        elevating = false;
+        render();
+      }
+    }
+
     async function fixWithAI() {
       if (!window.RBBlocks || !window.RBBlocks.repair || !errObj) return;
       const before = code;
@@ -193,8 +223,8 @@
 
       const renderBtn = el('button', {
         type: 'button', class: 'btn btn-sm btn-primary',
-        disabled: rendering || installing || (status !== null && !ready),
-        text: rendering ? 'Rendering…' : (result ? 'Re-render' : 'Render video'),
+        disabled: rendering || elevating || installing || (status !== null && !ready),
+        text: elevating ? 'Elevating…' : (rendering ? 'Rendering…' : (result ? 'Re-render' : 'Render video')),
         onclick: () => runRender({ force: !!result }),
       });
 
@@ -279,11 +309,20 @@
           el('div', { class: 'mn-meta' },
             el('span', { text: `${qLabel} · ${fmtBytes(result.size_bytes)}${result.cached ? ' · cached' : ` · rendered in ${result.duration_s}s`}` }),
             el('span', { class: 'mn-spacer' }),
+            el('button', {
+              type: 'button', class: 'btn btn-sm btn-text',
+              disabled: rendering || elevating,
+              title: 'Inspect rendered frames with AI and upgrade choreography, glow, MathTex, and visual depth to 3Blue1Brown style',
+              text: elevating ? 'Elevating…' : 'Elevate (3B1B)',
+              onclick: elevateWithAI,
+            }),
             el('a', { class: 'btn btn-sm btn-text', href: result.url, download: `${sceneName}.mp4`, text: 'Download .mp4' })));
-      } else if (!rendering && (!status || ready)) {
+      } else if (!rendering && !elevating && (!status || ready)) {
         const lineCount = code.split('\n').length;
         bodyKids.push(el('div', { class: 'mn-idle',
           text: `${sceneName} (${lineCount} lines of Manim Python). Click "Render video" to render locally as an .mp4.` }));
+      } else if (elevating) {
+        bodyKids.push(el('div', { class: 'mn-idle', text: `Inspecting keyframes and elevating ${sceneName} to 3Blue1Brown style…` }));
       } else if (rendering) {
         bodyKids.push(el('div', { class: 'mn-idle', text: `Rendering ${sceneName} locally with Manim…` }));
       }
