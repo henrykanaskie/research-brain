@@ -30,9 +30,12 @@ import shutil
 import signal
 import subprocess
 import sys
+import tarfile
 import tempfile
 import threading
 import time
+import urllib.request
+import zipfile
 from pathlib import Path
 
 from fastapi import APIRouter, HTTPException
@@ -82,9 +85,25 @@ _install_state: dict = {
     "done": False,
 }
 
+_latex_lock = threading.Lock()
+_latex_state: dict = {
+    "installing": False,
+    "stage": "",
+    "log": [],
+    "error": "",
+    "done": False,
+}
+
+_TINYTEX_BASE = "https://github.com/rstudio/tinytex-releases/releases/latest/download/"
+_MANIM_TEX_PKGS = ("dvisvgm", "standalone", "preview", "xcolor", "amsmath", "babel-english", "cm-super")
+
 
 def managed_venv_dir() -> Path:
     return paths.user_data_dir() / "manim-venv"
+
+
+def managed_tinytex_dir() -> Path:
+    return paths.user_data_dir() / "tinytex"
 
 
 def _venv_python(venv_dir: Path) -> Path:
@@ -111,8 +130,26 @@ def _imageio_ffmpeg_exe(py: Path) -> str:
     return ""
 
 
+def _find_latex_bin_dir() -> tuple[str, str]:
+    """Return (bin_dir, source) for LaTeX (managed TinyTeX first, then system PATH)."""
+    tdir = managed_tinytex_dir()
+    bin_root = tdir / "bin"
+    exe_names = ("pdflatex.exe", "xelatex.exe", "latex.exe") if sys.platform == "win32" else ("pdflatex", "xelatex", "latex")
+    if bin_root.exists():
+        for sub in bin_root.iterdir():
+            if sub.is_dir():
+                for name in exe_names:
+                    if (sub / name).exists():
+                        return str(sub), "managed"
+    for cmd in ("pdflatex", "xelatex", "latex"):
+        found = shutil.which(cmd)
+        if found:
+            return str(Path(found).parent), "system"
+    return "", ""
+
+
 def has_latex() -> bool:
-    return bool(shutil.which("pdflatex") or shutil.which("xelatex") or shutil.which("latex"))
+    return bool(_find_latex_bin_dir()[0])
 
 
 def detect_env() -> dict:
@@ -148,32 +185,42 @@ def detect_env() -> dict:
         if not ffmpeg_exe and vpy.exists():
             ffmpeg_exe = _imageio_ffmpeg_exe(vpy)
 
-    latex_ok = has_latex()
+    latex_bin_dir, latex_source = _find_latex_bin_dir()
+    latex_ok = bool(latex_bin_dir)
     has_manim = bool(manim_cmd)
     has_ffmpeg = bool(ffmpeg_exe)
     with _install_lock:
         inst = dict(_install_state)
         inst["log"] = list(_install_state["log"][-25:])
+    with _latex_lock:
+        linst = dict(_latex_state)
+        linst["log"] = list(_latex_state["log"][-25:])
     return {
         "ready": has_manim and has_ffmpeg,
         "has_manim": has_manim,
         "has_ffmpeg": has_ffmpeg,
         "has_latex": latex_ok,
+        "latex_source": latex_source,
         "manim_version": manim_version,
         "source": source,
         "manim_cmd": manim_cmd,
         "manim_py": manim_py,
         "ffmpeg_exe": ffmpeg_exe,
+        "latex_bin_dir": latex_bin_dir,
         "installing": inst["installing"],
         "install_stage": inst["stage"],
         "install_log": inst["log"],
         "install_error": inst["error"],
+        "installing_latex": linst["installing"],
+        "latex_install_stage": linst["stage"],
+        "latex_install_log": linst["log"],
+        "latex_install_error": linst["error"],
     }
 
 
 def public_status() -> dict:
     env = detect_env()
-    return {k: v for k, v in env.items() if k not in ("manim_cmd", "manim_py", "ffmpeg_exe")}
+    return {k: v for k, v in env.items() if k not in ("manim_cmd", "manim_py", "ffmpeg_exe", "latex_bin_dir")}
 
 
 def check_script(code: str, preferred_scene: str = "") -> tuple[str, list[str]]:
@@ -297,6 +344,136 @@ def start_install() -> dict:
     return public_status()
 
 
+def _append_latex_log(line: str) -> None:
+    line = line.strip()
+    if not line:
+        return
+    with _latex_lock:
+        _latex_state["log"].append(line)
+        if len(_latex_state["log"]) > 80:
+            _latex_state["log"] = _latex_state["log"][-80:]
+
+
+def _set_latex_stage(stage: str) -> None:
+    with _latex_lock:
+        _latex_state["stage"] = stage
+
+
+def _tinytex_asset_name() -> str:
+    if sys.platform == "darwin":
+        return "TinyTeX-1.tgz"
+    if sys.platform == "win32":
+        return "TinyTeX-1.zip"
+    return "TinyTeX-1.tar.gz"
+
+
+def _safe_extract_tar(archive: Path, dest: Path) -> None:
+    dest_res = dest.resolve()
+    with tarfile.open(archive, "r:*") as tf:
+        for member in tf.getmembers():
+            target = (dest / member.name).resolve()
+            if not str(target).startswith(str(dest_res)):
+                raise RuntimeError(f"Unsafe archive entry: {member.name}")
+        tf.extractall(dest)
+
+
+def _safe_extract_zip(archive: Path, dest: Path) -> None:
+    dest_res = dest.resolve()
+    with zipfile.ZipFile(archive, "r") as zf:
+        for name in zf.namelist():
+            target = (dest / name).resolve()
+            if not str(target).startswith(str(dest_res)):
+                raise RuntimeError(f"Unsafe archive entry: {name}")
+        zf.extractall(dest)
+
+
+def _run_latex_install_worker() -> None:
+    tdir = managed_tinytex_dir()
+    asset = _tinytex_asset_name()
+    url = _TINYTEX_BASE + asset
+    try:
+        _set_latex_stage("Downloading TinyTeX (~100 MB, one-time)…")
+        _append_latex_log(f"Downloading {url}")
+        tdir.parent.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(prefix="rb-tinytex-") as td:
+            tpath = Path(td)
+            arch = tpath / asset
+            req = urllib.request.Request(url, headers={"User-Agent": "research-brain"})
+            with urllib.request.urlopen(req, timeout=300) as resp, open(arch, "wb") as out:
+                total = int(resp.headers.get("Content-Length") or 0)
+                done = 0
+                while True:
+                    chunk = resp.read(256 * 1024)
+                    if not chunk:
+                        break
+                    out.write(chunk)
+                    done += len(chunk)
+                    if total and done % (8 * 1024 * 1024) < 256 * 1024:
+                        pct = min(100, int(done * 100 / total))
+                        _set_latex_stage(f"Downloading TinyTeX ({pct}%)…")
+
+            _set_latex_stage("Unpacking TinyTeX…")
+            _append_latex_log("Extracting archive…")
+            extract_dir = tpath / "extracted"
+            extract_dir.mkdir()
+            if asset.endswith(".zip"):
+                _safe_extract_zip(arch, extract_dir)
+            else:
+                _safe_extract_tar(arch, extract_dir)
+
+            # TinyTeX archives unpack as `.TinyTeX` or `TinyTeX` inside extract_dir
+            inner = next((p for p in extract_dir.iterdir() if p.is_dir() and "tinytex" in p.name.lower()), None)
+            if not inner:
+                raise RuntimeError("Unexpected TinyTeX archive layout.")
+            if tdir.exists():
+                shutil.rmtree(tdir, ignore_errors=True)
+            shutil.move(str(inner), str(tdir))
+
+        bin_dir, _ = _find_latex_bin_dir()
+        if not bin_dir:
+            raise RuntimeError("TinyTeX unpacked but pdflatex was not found.")
+
+        tlmgr = Path(bin_dir) / ("tlmgr.bat" if sys.platform == "win32" else "tlmgr")
+        if tlmgr.exists():
+            _set_latex_stage("Installing Manim LaTeX packages (dvisvgm, standalone, preview)…")
+            _append_latex_log("Running tlmgr install " + " ".join(_MANIM_TEX_PKGS))
+            proc = subprocess.Popen(
+                [str(tlmgr), "install", *_MANIM_TEX_PKGS],
+                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+            )
+            assert proc.stdout is not None
+            for line in proc.stdout:
+                _append_latex_log(line)
+            proc.wait(timeout=300)
+
+        _set_latex_stage("Ready")
+        _append_latex_log("TinyTeX ready for Manim MathTex.")
+        with _latex_lock:
+            _latex_state["done"] = True
+            _latex_state["error"] = ""
+    except Exception as e:
+        with _latex_lock:
+            _latex_state["error"] = str(e)
+            _latex_state["stage"] = "Failed"
+    finally:
+        with _latex_lock:
+            _latex_state["installing"] = False
+
+
+def start_latex_install() -> dict:
+    with _latex_lock:
+        if _latex_state["installing"]:
+            return public_status()
+        _latex_state["installing"] = True
+        _latex_state["stage"] = "Starting…"
+        _latex_state["log"] = []
+        _latex_state["error"] = ""
+        _latex_state["done"] = False
+    t = threading.Thread(target=_run_latex_install_worker, name="rb-tinytex-install", daemon=True)
+    t.start()
+    return public_status()
+
+
 def _video_dir(vault_root: Path) -> Path:
     d = vault_root / ".rb" / "manim"
     d.mkdir(parents=True, exist_ok=True)
@@ -382,8 +559,15 @@ def render_scene(code: str, quality: str, vault_root: Path, *, scene: str = "", 
         bin_dir = tpath / "bin"
         _prepare_ffmpeg_shim(env_info["ffmpeg_exe"], bin_dir)
 
+        path_parts = []
+        if bin_dir.exists():
+            path_parts.append(str(bin_dir))
+        if env_info.get("latex_bin_dir"):
+            path_parts.append(env_info["latex_bin_dir"])
+        if os.environ.get("PATH"):
+            path_parts.append(os.environ["PATH"])
         run_env = {
-            "PATH": (f"{bin_dir}{os.pathsep}" if bin_dir.exists() else "") + os.environ.get("PATH", ""),
+            "PATH": os.pathsep.join(path_parts),
             "HOME": str(tpath),
             "TMPDIR": str(tpath),
             "TEMP": str(tpath),
@@ -466,6 +650,10 @@ def install(app, *, root_of) -> None:
     @router.post("/api/manim/install")
     def api_manim_install():
         return start_install()
+
+    @router.post("/api/manim/install-latex")
+    def api_manim_install_latex():
+        return start_latex_install()
 
     @router.post("/api/manim/render")
     def api_manim_render(body: RenderRequest):

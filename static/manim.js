@@ -100,7 +100,7 @@
         status = { ready: false, installing: false, install_error: e.message || String(e) };
       }
       render();
-      if (status && status.installing && card.isConnected) {
+      if (status && (status.installing || status.installing_latex) && card.isConnected) {
         stopPoll();
         pollTimer = setTimeout(refreshStatus, 1500);
       } else {
@@ -111,6 +111,18 @@
     async function installManim() {
       try {
         status = await apiJson('POST', '/api/manim/install', {});
+        render();
+        stopPoll();
+        pollTimer = setTimeout(refreshStatus, 1500);
+      } catch (e) {
+        errObj = { error: e.message || String(e) };
+        render();
+      }
+    }
+
+    async function installLatex() {
+      try {
+        status = await apiJson('POST', '/api/manim/install-latex', {});
         render();
         stopPoll();
         pollTimer = setTimeout(refreshStatus, 1500);
@@ -168,6 +180,8 @@
       const sceneName = parseSceneName(code);
       const ready = !!(status && status.ready);
       const installing = !!(status && status.installing);
+      const hasLatex = !!(status && status.has_latex);
+      const installingLatex = !!(status && status.installing_latex);
       const qualSel = el('select', {
         class: 'mn-qual', 'aria-label': 'Video quality',
         disabled: rendering,
@@ -220,14 +234,35 @@
           logLine ? el('div', { class: 'mn-setup-log', text: logLine, title: logLine }) : null));
       }
 
+      if (status && !hasLatex) {
+        const lLog = (status.latex_install_log && status.latex_install_log.length)
+          ? status.latex_install_log[status.latex_install_log.length - 1]
+          : '';
+        bodyKids.push(el('div', { class: 'mn-setup' },
+          el('div', { class: 'mn-setup-text', text: installingLatex
+            ? (status.latex_install_stage || 'Installing TinyTeX…')
+            : (status.latex_install_error
+              ? `LaTeX install failed: ${status.latex_install_error}`
+              : 'Optional: install LaTeX (TinyTeX, ~150 MB) for full MathTex equations. Without it, animations use Unicode math.') }),
+          installingLatex ? null : el('button', {
+            type: 'button', class: 'btn btn-sm btn-text', text: 'Install LaTeX',
+            onclick: installLatex,
+          }),
+          lLog ? el('div', { class: 'mn-setup-log', text: lLog, title: lLog }) : null));
+      }
+
       if (errObj) {
         bodyKids.push(el('div', { class: 'mn-err' },
           el('div', { text: errObj.latex_hint || 'Manim could not render this scene.' }),
           el('pre', { text: errObj.error }),
-          el('div', { style: 'display:flex;gap:8px;align-items:center' },
+          el('div', { style: 'display:flex;gap:8px;align-items:center;flex-wrap:wrap' },
             window.RBBlocks && window.RBBlocks.repair ? el('button', {
               type: 'button', class: 'btn btn-sm btn-primary', disabled: rendering,
               text: 'Fix with AI', onclick: fixWithAI,
+            }) : null,
+            (errObj.latex_hint && !hasLatex && !installingLatex) ? el('button', {
+              type: 'button', class: 'btn btn-sm btn-text', text: 'Install LaTeX',
+              onclick: installLatex,
             }) : null,
             el('button', {
               type: 'button', class: 'btn btn-sm btn-text', text: 'Edit script',

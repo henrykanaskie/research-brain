@@ -70,7 +70,15 @@ def test_manim_routes_status_validation_and_video_serve(tmp_path: Path):
     r = client.get("/api/manim/status")
     assert r.status_code == 200
     data = r.json()
-    assert "ready" in data and "has_latex" in data and "installing" in data
+    assert "ready" in data and "has_latex" in data and "installing" in data and "installing_latex" in data
+
+    # Managed TinyTeX detection finds pdflatex in managed_tinytex_dir/bin/<arch>/
+    fake_bin = tmp_path / "tinytex" / "bin" / "universal-darwin"
+    fake_bin.mkdir(parents=True, exist_ok=True)
+    (fake_bin / ("pdflatex.exe" if manim_api.sys.platform == "win32" else "pdflatex")).write_text("", encoding="utf-8")
+    with patch.object(manim_api, "managed_tinytex_dir", return_value=tmp_path / "tinytex"):
+        bdir, src = manim_api._find_latex_bin_dir()
+        assert bdir == str(fake_bin) and src == "managed"
 
     # Unsafe script is rejected cleanly before invoking Manim
     r_bad = client.post("/api/manim/render", json={"code": "import os\nclass S(Scene): pass"})
