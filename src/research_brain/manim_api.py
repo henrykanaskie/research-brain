@@ -42,7 +42,7 @@ from fastapi import APIRouter, HTTPException
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
 
-from . import paths
+from . import fsio, paths
 
 QUALITY_FLAGS = {
     "low": ("-ql", "480p15", 180),
@@ -619,7 +619,7 @@ def render_scene(code: str, quality: str, vault_root: Path, *, scene: str = "", 
 
         tmp_out = out_dir / f".{vid}.tmp.mp4"
         shutil.copy2(candidates[0], tmp_out)
-        tmp_out.replace(out_mp4)
+        fsio.replace(tmp_out, out_mp4)
         elapsed = time.monotonic() - t0
         return {
             "ok": True,
