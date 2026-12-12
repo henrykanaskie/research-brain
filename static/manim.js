@@ -364,7 +364,12 @@
             el('button', {
               type: 'button', class: 'btn btn-sm btn-text', text: 'Edit script',
               onclick: () => { showEditor = true; render(); },
-            }))));
+            }),
+            window.__rbVideoStudio ? el('button', {
+              type: 'button', class: 'btn btn-sm btn-text', text: 'Render with agent',
+              title: 'Open Agent Video Studio to render this video using your CLI agent tools in an isolated folder',
+              onclick: () => window.__rbVideoStudio.open(`Create a high-craft animated MP4 video for scene "${sceneName}"`, code),
+            }) : null)));
       }
 
       if (result && result.url) {
@@ -383,6 +388,12 @@
               text: elevating ? 'Elevating…' : 'Elevate (3B1B)',
               onclick: elevateWithAI,
             }),
+            window.__rbVideoStudio ? el('button', {
+              type: 'button', class: 'btn btn-sm btn-text',
+              title: 'Render an upgraded MP4 using your CLI agent tools in an isolated folder',
+              text: 'Render with agent',
+              onclick: () => window.__rbVideoStudio.open(`Render a high-craft animated MP4 video based on scene "${sceneName}"`, code),
+            }) : null,
             el('a', { class: 'btn btn-sm btn-text', href: result.url, download: `${sceneName}.mp4`, text: 'Download .mp4' })));
       } else if (!rendering && !elevating && (!status || ready)) {
         const lineCount = code.split('\n').length;

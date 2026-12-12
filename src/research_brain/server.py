@@ -585,7 +585,7 @@ PASSAGE_HEAD_RE = re.compile(r"(?m)^\[\[")  # (a backslash can't sit inside an f
 
 
 # ---------------------------------------------------------------- AI agents, usage, folder picker, lookup keys, locate (agents_api.py)
-from . import agents_api, manim_api, refexplorer  # noqa: E402
+from . import agent_video, agents_api, manim_api, refexplorer  # noqa: E402
 from .agents_api import AIUsageIn, pick_folder_command  # noqa: E402, F401
 agents_api.install(app, store=store, root_of=_root, fulltext=_fulltext,
                    pick_folder_cmd=lambda prompt: pick_folder_command(prompt))
@@ -597,6 +597,7 @@ manim_api.install(
     ai_agent=_ai_agent,
     system_prompt="You are a 3Blue1Brown-level Manim animation director and scientific explainer.",
 )
+agent_video.install(app, root_of=lambda: store.root)
 
 
 class _HistoryIn(BaseModel):

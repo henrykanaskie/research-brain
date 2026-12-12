@@ -1,0 +1,279 @@
+/* research brain: Agent Video Studio modal (opt-in sandboxed CLI video rendering).
+ *
+ * Lets the user explicitly run their active CLI agent (Claude Code, Antigravity, or Codex)
+ * inside an isolated temporary scratch folder to generate a local MP4 video with local tools
+ * (Python, matplotlib, Pillow, Manim, ffmpeg, etc.). Never touches the library or other folders.
+ */
+(() => {
+  'use strict';
+
+  const CSS = `
+  .vs-backdrop { position: fixed; inset: 0; z-index: 950; background: color-mix(in srgb, #000 48%, transparent);
+    display: flex; align-items: center; justify-content: center; padding: 20px; }
+  .vs-backdrop[hidden] { display: none; }
+  .vs-sheet { width: min(680px, 100%); max-height: calc(100vh - 40px); overflow-y: auto;
+    background: var(--sheet); color: var(--ink); border: 1px solid var(--rule); border-radius: 14px;
+    box-shadow: 0 24px 64px -16px color-mix(in srgb, #000 42%, transparent);
+    padding: 18px 20px 20px; font: 13.5px/1.45 var(--sans); display: flex; flex-direction: column; gap: 14px; }
+  .vs-head { display: flex; align-items: center; gap: 10px; }
+  .vs-title { font: 600 16px/1.2 var(--sans); margin: 0; }
+  .vs-badge { font: 500 11.5px/1 var(--sans); color: var(--ink-2); background: var(--ground);
+    border: 1px solid var(--rule); border-radius: 999px; padding: 4px 9px; }
+  .vs-close { margin-left: auto; border: 0; background: none; color: var(--ink-2); cursor: pointer;
+    width: 28px; height: 28px; border-radius: 7px; font-size: 18px; line-height: 1; display: grid; place-items: center; }
+  .vs-close:hover { background: var(--ground); color: var(--ink); }
+  .vs-optin { display: flex; align-items: flex-start; gap: 10px; padding: 10px 12px;
+    border: 1px solid var(--rule); border-radius: 10px; background: var(--ground); }
+  .vs-optin input[type="checkbox"] { margin-top: 2px; width: 15px; height: 15px; accent-color: var(--ochre, var(--red)); cursor: pointer; }
+  .vs-optin-title { font-weight: 600; font-size: 13px; color: var(--ink); display: block; cursor: pointer; }
+  .vs-optin-sub { font-size: 12px; color: var(--ink-3); margin-top: 2px; }
+  .vs-label { font: 600 12px/1.2 var(--sans); color: var(--ink-2); margin-bottom: 5px; display: block; }
+  .vs-ta { width: 100%; box-sizing: border-box; min-height: 92px; resize: vertical; padding: 10px 12px;
+    border: 1px solid var(--rule); border-radius: 10px; background: var(--ground); color: var(--ink);
+    font: 13.5px/1.45 var(--sans); }
+  .vs-ta:focus { outline: 2px solid color-mix(in srgb, var(--ochre, var(--red)) 45%, transparent); border-color: var(--ochre, var(--red)); }
+  .vs-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .vs-btn { border: 1px solid var(--rule); background: var(--ground); color: var(--ink); border-radius: 8px;
+    padding: 7px 14px; font: 500 13px/1.2 var(--sans); cursor: pointer; text-decoration: none; display: inline-flex; align-items: center; gap: 6px; }
+  .vs-btn:hover:not(:disabled) { background: color-mix(in srgb, var(--ink) 8%, var(--ground)); }
+  .vs-btn:disabled { opacity: .48; cursor: not-allowed; }
+  .vs-btn-primary { background: var(--ink); color: var(--sheet); border-color: var(--ink); }
+  .vs-btn-primary:hover:not(:disabled) { opacity: .9; background: var(--ink); }
+  .vs-status { font-size: 12.5px; color: var(--ink-2); margin-left: auto; }
+  .vs-err { color: var(--red, #c53030); font-size: 12.5px; padding: 8px 10px; border-radius: 8px;
+    background: color-mix(in srgb, var(--red, #c53030) 10%, transparent); }
+  .vs-log { max-height: 150px; overflow-y: auto; padding: 8px 10px; border-radius: 8px;
+    background: var(--ground); border: 1px solid var(--rule); font: 11.5px/1.45 ui-monospace, SFMono-Regular, Menlo, monospace;
+    color: var(--ink-2); white-space: pre-wrap; word-break: break-word; }
+  .vs-video-wrap { display: flex; flex-direction: column; gap: 8px; }
+  .vs-video { width: 100%; max-height: 360px; border-radius: 10px; background: #090d16; border: 1px solid var(--rule); }
+  .mk-studio-item { all: unset; box-sizing: border-box; display: flex; align-items: flex-start; gap: 10px; width: 100%;
+    padding: 7px 8px; border-radius: 7px; cursor: pointer; margin-top: 4px; border-top: 1px solid var(--rule); padding-top: 9px; }
+  .mk-studio-item svg { margin-top: 1px; flex: none; color: var(--ink-2); }
+  .mk-studio-item:hover, .mk-studio-item:focus-visible { background: var(--ground); outline: none; }
+  `;
+  const st = document.createElement('style');
+  st.textContent = CSS;
+  document.head.appendChild(st);
+
+  const el = (tag, attrs = {}, ...kids) => {
+    const n = document.createElement(tag);
+    for (const [k, v] of Object.entries(attrs)) {
+      if (v == null || v === false) continue;
+      if (k === 'class') n.className = v;
+      else if (k === 'text') n.textContent = v;
+      else if (k.startsWith('on')) n.addEventListener(k.slice(2), v);
+      else n.setAttribute(k, v === true ? '' : String(v));
+    }
+    for (const c of kids.flat()) if (c != null) n.append(c);
+    return n;
+  };
+
+  async function api(method, path, body) {
+    const r = await fetch(path, {
+      method,
+      headers: { 'Content-Type': 'application/json' },
+      body: body !== undefined ? JSON.stringify(body) : undefined,
+    });
+    const d = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(d.detail || `HTTP ${r.status}`);
+    return d;
+  }
+
+  let backdrop = null, badge = null, optChk = null, ta = null, runBtn = null, cancelBtn = null;
+  let statusEl = null, errEl = null, logEl = null, videoWrap = null, videoEl = null, dlLink = null;
+  let pollTimer = null;
+  let curContext = '';
+  let state = null;
+
+  function ensureDom() {
+    if (backdrop) return;
+    badge = el('span', { class: 'vs-badge', text: 'CLI agent' });
+    const closeBtn = el('button', {
+      type: 'button', class: 'vs-close', 'aria-label': 'Close Agent Video Studio',
+      text: '×', onclick: close,
+    });
+    const head = el('div', { class: 'vs-head' },
+      el('h2', { class: 'vs-title', text: 'Agent Video Studio' }),
+      badge,
+      closeBtn);
+
+    optChk = el('input', {
+      type: 'checkbox', id: 'vs-optin-chk',
+      onchange: async () => {
+        try {
+          state = await api('PUT', '/api/video/studio/settings', { enabled: optChk.checked });
+          renderState();
+        } catch (e) {
+          showError(e.message);
+          optChk.checked = !optChk.checked;
+        }
+      },
+    });
+    const optin = el('div', { class: 'vs-optin' },
+      optChk,
+      el('div', {},
+        el('label', { class: 'vs-optin-title', for: 'vs-optin-chk', text: 'Allow CLI tools in an isolated scratch folder' }),
+        el('div', { class: 'vs-optin-sub', text: 'Runs your CLI agent inside a temporary folder with no access to your library or other files. The folder is deleted after the MP4 is saved.' })));
+
+    ta = el('textarea', {
+      class: 'vs-ta', id: 'vs-prompt',
+      placeholder: 'Describe the video (e.g., "Animate a single ion trajectory entering a crystal lattice, triggering a damage cascade, and ending with a sputtered atom exiting the surface")...',
+    });
+
+    runBtn = el('button', { type: 'button', class: 'vs-btn vs-btn-primary', text: 'Generate video', onclick: startRender });
+    cancelBtn = el('button', { type: 'button', class: 'vs-btn', text: 'Cancel', hidden: true, onclick: cancelRender });
+    statusEl = el('span', { class: 'vs-status' });
+    const actions = el('div', { class: 'vs-actions' }, runBtn, cancelBtn, statusEl);
+
+    errEl = el('div', { class: 'vs-err', hidden: true });
+    logEl = el('div', { class: 'vs-log', hidden: true });
+
+    videoEl = el('video', { class: 'vs-video', controls: true, loop: true, playsinline: true });
+    dlLink = el('a', { class: 'vs-btn', download: 'agent-video.mp4', text: 'Download MP4' });
+    videoWrap = el('div', { class: 'vs-video-wrap', hidden: true }, videoEl, el('div', { class: 'vs-actions' }, dlLink));
+
+    const sheet = el('div', { class: 'vs-sheet', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Agent Video Studio' },
+      head,
+      optin,
+      el('div', {}, el('label', { class: 'vs-label', for: 'vs-prompt', text: 'Video prompt' }), ta),
+      actions,
+      errEl,
+      logEl,
+      videoWrap);
+
+    backdrop = el('div', {
+      class: 'vs-backdrop', hidden: true,
+      onclick: (e) => { if (e.target === backdrop) close(); },
+    }, sheet);
+    document.body.appendChild(backdrop);
+
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape' && backdrop && !backdrop.hidden) {
+        e.stopPropagation();
+        close();
+      }
+    });
+  }
+
+  function showError(msg) {
+    if (!errEl) return;
+    if (msg) {
+      errEl.textContent = msg;
+      errEl.hidden = false;
+    } else {
+      errEl.textContent = '';
+      errEl.hidden = true;
+    }
+  }
+
+  function renderState() {
+    if (!state || !backdrop) return;
+    const name = state.active_name || state.active_agent || 'No CLI';
+    badge.textContent = state.model ? `${name} · ${state.model}` : name;
+    optChk.checked = !!state.enabled;
+
+    const job = state.job || {};
+    const running = !!job.running;
+    runBtn.disabled = running || !state.enabled || !state.supported;
+    runBtn.textContent = running ? 'Rendering...' : 'Generate video';
+    cancelBtn.hidden = !running;
+
+    if (!state.supported) {
+      statusEl.textContent = 'Switch to Claude Code, Antigravity, or Codex CLI in the top bar.';
+    } else if (running) {
+      statusEl.textContent = `${job.stage || 'Working...'} (${job.elapsed || 0}s)`;
+    } else if (job.done && job.url) {
+      statusEl.textContent = `Done in ${job.elapsed || 0}s`;
+    } else {
+      statusEl.textContent = '';
+    }
+
+    showError(job.error || '');
+
+    if (Array.isArray(job.log) && job.log.length) {
+      logEl.hidden = false;
+      logEl.textContent = job.log.join('\n');
+      logEl.scrollTop = logEl.scrollHeight;
+    } else {
+      logEl.hidden = true;
+    }
+
+    if (job.url) {
+      videoWrap.hidden = false;
+      if (videoEl.getAttribute('src') !== job.url) {
+        videoEl.setAttribute('src', job.url);
+        videoEl.load();
+      }
+      dlLink.setAttribute('href', job.url);
+      dlLink.setAttribute('download', `research-brain-${job.vid || 'video'}.mp4`);
+    } else {
+      videoWrap.hidden = true;
+    }
+
+    if (running && !pollTimer) {
+      pollTimer = setInterval(refresh, 1500);
+    } else if (!running && pollTimer) {
+      clearInterval(pollTimer);
+      pollTimer = null;
+    }
+  }
+
+  async function refresh() {
+    try {
+      state = await api('GET', '/api/video/studio/status');
+      renderState();
+    } catch (e) {
+      showError(e.message);
+    }
+  }
+
+  async function startRender() {
+    const prompt = (ta.value || '').trim();
+    if (!prompt) {
+      showError('Enter a video prompt first.');
+      ta.focus();
+      return;
+    }
+    showError('');
+    try {
+      state = await api('POST', '/api/video/studio/render', { prompt, context: curContext });
+      renderState();
+    } catch (e) {
+      showError(e.message);
+    }
+  }
+
+  async function cancelRender() {
+    try {
+      state = await api('POST', '/api/video/studio/cancel', {});
+      renderState();
+    } catch (e) {
+      showError(e.message);
+    }
+  }
+
+  function open(prefill = '', context = '') {
+    ensureDom();
+    curContext = context || '';
+    if (prefill) {
+      ta.value = prefill;
+    } else if (!ta.value.trim()) {
+      const chatInp = document.getElementById('chat-input');
+      if (chatInp && chatInp.value.trim()) ta.value = chatInp.value.trim();
+    }
+    backdrop.hidden = false;
+    refresh();
+    setTimeout(() => ta.focus(), 20);
+  }
+
+  function close() {
+    if (backdrop) backdrop.hidden = true;
+    if (pollTimer) {
+      clearInterval(pollTimer);
+      pollTimer = null;
+    }
+  }
+
+  window.__rbVideoStudio = { open, close };
+})();
