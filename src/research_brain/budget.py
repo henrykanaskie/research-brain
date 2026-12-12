@@ -56,6 +56,10 @@ LIGHT_MODELS = {"claude": "haiku", "gemini": "gemini-2.5-flash"}
 SMALL_JOBS = ("explain", "review check", "card-extraction", "question summary", "region names")
 
 _small = contextvars.ContextVar("rb_small_job", default=False)
+_heavy = contextvars.ContextVar("rb_heavy_job", default=False)
+
+HEAVY_KINDS = frozenset({"manim", "page", "explore", "svg", "diagram", "chart", "slides"})
+FLAGSHIP_MODELS = {"claude": "opus", "gemini": "gemini-2.5-pro"}
 
 
 def _settings() -> dict:
@@ -140,7 +144,8 @@ def answer_effort() -> str:
 # and is written at "medium" at Deep. A slide deck is planned as a whole (what goes on which slide): "medium" at
 # every depth. Only the effort changes: the model is the one the user chose.
 MAKE_EFFORTS = {"page": {"fast": "low", "standard": "low", "deep": "medium"},
-                "slides": {"fast": "medium", "standard": "medium", "deep": "medium"}}
+                "slides": {"fast": "medium", "standard": "medium", "deep": "medium"},
+                "manim": {"fast": "medium", "standard": "medium", "deep": "medium"}}
 
 
 def make_effort(kind: str | None) -> str | None:
@@ -167,6 +172,77 @@ def small_model(backend_id: str) -> str:
     if not _small.get() or not light_model_on():
         return ""
     return LIGHT_MODELS.get(backend_id, "")
+
+
+@contextlib.contextmanager
+def heavy_job():
+    """Within this block, agents.model_for() upgrades to the provider's flagship (Opus-equivalent) model
+    for artifact, figure, interactive page, slide, and Manim video generation."""
+    tok = _heavy.set(True)
+    try:
+        yield
+    finally:
+        try:
+            _heavy.reset(tok)
+        except ValueError:
+            _heavy.set(False)
+
+
+def _pick_flagship_from_list(backend_id: str, models: list[str], current: str) -> str:
+    """Pick the strongest model in the user's current quota pool from a provider's model list."""
+    if not models:
+        return ""
+    cur = (current or "").lower()
+    if backend_id == "antigravity":
+        if "claude" in cur:
+            pool = [m for m in models if "claude" in m.lower()]
+        elif "gpt" in cur or "o3" in cur or "o4" in cur:
+            pool = [m for m in models if any(k in m.lower() for k in ("gpt", "o3", "o4"))]
+        else:
+            pool = [m for m in models if "gemini" in m.lower() and "orchestrator" not in m.lower()]
+        pool = pool or list(models)
+        # Prefer Opus / High / Pro (never low / flash / lite / mini)
+        for pred in (
+            lambda m: "opus" in m.lower() and "high" in m.lower(),
+            lambda m: "opus" in m.lower(),
+            lambda m: m.lower().endswith("-high") and "flash" not in m.lower() and "lite" not in m.lower(),
+            lambda m: "pro" in m.lower() and "flash" not in m.lower() and "lite" not in m.lower(),
+            lambda m: "high" in m.lower(),
+        ):
+            hit = next((m for m in pool if pred(m)), "")
+            if hit:
+                return hit
+        return pool[0]
+    # Generic CLI providers (codex, copilot, cursor, opencode, qwen): pick strongest non-mini/flash/haiku model
+    for pred in (
+        lambda m: "opus" in m.lower(),
+        lambda m: "pro" in m.lower() and "flash" not in m.lower() and "lite" not in m.lower(),
+        lambda m: not any(w in m.lower() for w in ("mini", "nano", "haiku", "flash", "lite", "small")),
+    ):
+        hit = next((m for m in models if pred(m)), "")
+        if hit:
+            return hit
+    return ""
+
+
+def flagship_model(backend_id: str) -> str:
+    """The provider's flagship (Opus-equivalent) model while inside heavy_job(), or '' to keep the user's choice."""
+    if not _heavy.get() or _small.get():
+        return ""
+    if backend_id in ("ollama", "openai_local"):
+        return ""
+    if backend_id in FLAGSHIP_MODELS:
+        return FLAGSHIP_MODELS[backend_id]
+    try:
+        from . import agents
+        b = agents.get(backend_id)
+        if b is None or getattr(b, "kind", "") == "local-server":
+            return ""
+        cur = str((_settings().get("agent_models") or {}).get(backend_id) or "")
+        ms = list(b.models() or []) if callable(getattr(b, "models", None)) else []
+        return _pick_flagship_from_list(backend_id, ms, cur)
+    except Exception:
+        return ""
 
 
 LAST_EXCHANGE_CHARS = 40_000  # the latest question and answer go in full, up to this each

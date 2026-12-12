@@ -16,16 +16,25 @@ from __future__ import annotations
 
 from . import budget
 
-WAITING = {"page": "Planning the page…"}
+WAITING = {"page": "Planning the page…", "manim": "Designing the animation…"}
 
 
 def stream_kw(kind: str | None, agent) -> dict:
-    """Keyword arguments for the server's _claude_sse when the answer is a `kind` block (app/intent.py) that has
-    its own effort: {"effort", "status"}. {} when it has none, or the agent takes no effort level."""
+    """Keyword arguments for the server's _claude_sse when the answer is a `kind` block (app/intent.py):
+    upgrades artifact/figure/video turns to the flagship (Opus-equivalent) model via `heavy=True` and sets effort."""
+    if agent is None:
+        return {}
+    out: dict = {}
+    if kind in budget.HEAVY_KINDS:
+        out["heavy"] = True
+        if kind in WAITING:
+            out["status"] = WAITING[kind]
     try:
         effort = budget.make_effort(kind)
     except Exception:  # noqa: BLE001  (a setting is never worth a failed answer)
         effort = None
-    if not effort or agent is None or not getattr(agent, "takes_effort", False):
-        return {}
-    return {"effort": effort, "status": WAITING.get(kind, "")}
+    if effort and getattr(agent, "takes_effort", False):
+        out["effort"] = effort
+        if kind in WAITING:
+            out["status"] = WAITING[kind]
+    return out

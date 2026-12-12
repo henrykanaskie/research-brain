@@ -107,6 +107,31 @@ def test_manim_routes_status_validation_and_video_serve(tmp_path: Path):
         assert r_ni.json().get("not_installed") is True
 
 
+def test_find_untypeset_math_and_flagship_model_routing():
+    from research_brain import budget
+    bad = "from manim import *\nclass S(Scene):\n    def construct(self):\n        t = Text('I_e / e')\n"
+    assert manim_api.find_untypeset_math(bad) == ["I_e / e"]
+    assert manim_api.find_untypeset_math(VALID_SCENE) == []
+
+    assert budget.flagship_model("claude") == ""
+    with budget.heavy_job():
+        assert budget.flagship_model("claude") == "opus"
+        assert budget.flagship_model("gemini") == "gemini-2.5-pro"
+        assert budget.flagship_model("ollama") == ""
+        picked = budget._pick_flagship_from_list(
+            "antigravity",
+            ["gemini-4-neon-low", "gemini-4-neon-high", "claude-opus-5-5-high"],
+            "gemini-4-neon-low",
+        )
+        assert picked == "gemini-4-neon-high"
+        picked_cl = budget._pick_flagship_from_list(
+            "antigravity",
+            ["gemini-4-neon-high", "claude-sonnet-5-5-medium", "claude-opus-5-5-high"],
+            "claude-sonnet-5-5-medium",
+        )
+        assert picked_cl == "claude-opus-5-5-high"
+
+
 def test_manim_verify_endpoint(tmp_path: Path):
     import json
     script = VALID_SCENE.replace("Text('Kr excitation cross section', font_size=32)",

@@ -749,6 +749,27 @@ class VerifyRequest(BaseModel):
     code: str
 
 
+_UNTYPESET_MATH_RE = re.compile(r"(\$[^$]+\$|\\[a-zA-Z]+|[A-Za-z\u0370-\u03ff\u0307]_[A-Za-z0-9{])")
+
+
+def find_untypeset_math(code: str) -> list[str]:
+    """Find Text(...) calls that contain raw math subscripts (e.g. I_e, L_eff, E_R) or LaTeX syntax."""
+    try:
+        tree = ast.parse(code or "")
+    except SyntaxError:
+        return []
+    bad: list[str] = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Call):
+            fn = node.func
+            name = fn.id if isinstance(fn, ast.Name) else (fn.attr if isinstance(fn, ast.Attribute) else "")
+            if name == "Text" and node.args and isinstance(node.args[0], ast.Constant) and isinstance(node.args[0].value, str):
+                s = node.args[0].value
+                if _UNTYPESET_MATH_RE.search(s):
+                    bad.append(s[:80])
+    return bad
+
+
 def extract_equations(code: str) -> list[str]:
     """Extract MathTex / Tex string literals from a Manim script for physics/equation verification."""
     try:
@@ -884,10 +905,20 @@ def install(app, *, root_of, ask=None, ai_agent=None, system_prompt: str = "") -
         if not callable(ask):
             raise HTTPException(503, "No AI agent is connected.")
         eqs = extract_equations(src)
+        untypeset = find_untypeset_math(src) if has_latex() else []
         prompt = _verify_prompt(eqs)
+        if untypeset:
+            prompt += (
+                "\n\nIMPORTANT TYPESETTING ERROR DETECTED: LaTeX IS installed, yet these Text(...) calls contain "
+                "raw un-typeset math subscripts/syntax instead of MathTex(r'...'): "
+                + "; ".join(repr(s) for s in untypeset[:8])
+                + ". Mark verified=false, list this in issues, and convert ALL of them to proper MathTex(r'...') in fixed_code."
+            )
         context = f"MANIM SCRIPT TO AUDIT:\n```manim\n{src}\n```"
         try:
-            text = str(ask(prompt, context, "verify manim physics", "manim") or "").strip()
+            from . import budget as budget_mod
+            with budget_mod.heavy_job():
+                text = str(ask(prompt, context, "verify manim physics", "manim") or "").strip()
         except Exception as e:
             raise HTTPException(502, f"Could not verify script: {e}")
         # Extract JSON object from response (handles ```json fences or bare JSON)
@@ -934,14 +965,16 @@ def install(app, *, root_of, ask=None, ai_agent=None, system_prompt: str = "") -
         prompt = _elevate_prompt(bool(frames), has_latex(), body.note)
         context = f"CURRENT MANIM SCRIPT:\n```manim\n{src}\n```"
         try:
-            if frames:
-                from . import agents as agents_mod
-                text = "".join(agents_mod.stream_images(prompt, context, frames, system_prompt,
-                                                        purpose="elevate manim")).strip()
-            elif callable(ask):
-                text = str(ask(prompt, context, "elevate manim", "manim") or "").strip()
-            else:
-                raise HTTPException(503, "No AI agent is connected.")
+            from . import budget as budget_mod
+            with budget_mod.heavy_job():
+                if frames:
+                    from . import agents as agents_mod
+                    text = "".join(agents_mod.stream_images(prompt, context, frames, system_prompt,
+                                                            purpose="elevate manim")).strip()
+                elif callable(ask):
+                    text = str(ask(prompt, context, "elevate manim", "manim") or "").strip()
+                else:
+                    raise HTTPException(503, "No AI agent is connected.")
         except HTTPException:
             raise
         except Exception as e:

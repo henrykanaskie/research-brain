@@ -107,9 +107,18 @@ def prompt(tier: str = "rich", only=None) -> str:
                     how += (
                         " LaTeX IS installed: ALWAYS typeset EVERY equation, variable, symbol, and math axis label "
                         "with MathTex(r'...') (or Tex(r'...') for mixed words+math) using raw strings r'...'. NEVER "
-                        "put raw LaTeX, `$...$`, or unformatted underscores like `T_e` or `sigma(E)` inside Text(...). "
-                        "Use `substrings_to_isolate=[...]` + `.set_color_by_tex(...)` to color-code variables consistently "
-                        "between equations and plotted curves, and `TransformMatchingTex` to morph equations smoothly."
+                        "put raw LaTeX, `$...$`, or unformatted underscores like `T_e`, `I_e`, `L_eff`, `E_R`, `N_n` "
+                        "inside Text(...). Use `substrings_to_isolate=[...]` + `.set_color_by_tex(...)` to color-code "
+                        "variables consistently between equations and plotted curves, and `TransformMatchingTex` to "
+                        "morph equations smoothly."
+                    )
+                    example = (
+                        "from manim import *\nclass PaperExplainer(MovingCameraScene):\n    def construct(self):\n"
+                        "        self.camera.background_color = '#0B101A'\n"
+                        "        eq = MathTex(r'\\dot{N}_n(\\theta)', r'=', r'\\sigma_n(E_0,\\theta)', r'\\frac{I_e}{e}', "
+                        "r'n L_{\\mathrm{eff}}(\\theta)', r'\\Delta\\Omega', r'\\varepsilon(E_R)')\n"
+                        "        eq[0].set_color('#83C167'); eq[4].set_color('#F26D5B'); eq[6].set_color('#F5B756')\n"
+                        "        self.play(Write(eq)); self.wait(1.2)"
                     )
             except Exception:
                 pass

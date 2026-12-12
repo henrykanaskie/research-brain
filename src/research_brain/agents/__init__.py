@@ -294,9 +294,13 @@ def set_active(backend_id: str, model: str | None = None, url: str | None = None
 
 def model_for(backend_id: str) -> str:
     """The model saved for a backend ("" = the backend's default). Inside budget.small_job() it is the
-    provider's small model instead, when "lighter model for small jobs" is on and one is known."""
+    provider's small model; inside budget.heavy_job() (artifacts, figures, Manim videos) it is the flagship model."""
     from .. import budget
-    return budget.small_model(backend_id) or str((_settings().get("agent_models") or {}).get(backend_id) or "")
+    return (
+        budget.small_model(backend_id)
+        or budget.flagship_model(backend_id)
+        or str((_settings().get("agent_models") or {}).get(backend_id) or "")
+    )
 
 
 def url_for(backend_id: str) -> str:
@@ -500,14 +504,15 @@ def with_heartbeat(gen, heartbeat: float | None):
         yield from gen
         return
     import queue as _queue
-    from .. import cancel
+    from .. import budget, cancel
     q: _queue.Queue = _queue.Queue()
     stop = threading.Event()
     END = object()
     st = cancel.current()  # the answer this is for: the worker's processes belong to it (app/cancel.py)
+    is_heavy = budget._heavy.get()
 
     def work():
-        with cancel.bound(st):
+        with cancel.bound(st), (budget.heavy_job() if is_heavy else contextlib.nullcontext()):
             try:
                 for item in gen:
                     if stop.is_set():

@@ -117,7 +117,7 @@ def test_a_page_is_asked_for_at_low_effort_with_the_same_lockdown(cli):
     _locked_down(argv)
     assert argv[argv.index("--effort") + 1] == "low"
     assert "--input-format" not in argv  # one stateless call: a live session keeps the effort it started with
-    assert "--model" not in argv  # the model is whatever the user chose (none here): a page does not pick one
+    assert argv[argv.index("--model") + 1] == "opus"  # artifacts upgrade to the provider's flagship (Opus-equivalent) model
 
     # an ordinary question: the chat's effort (Standard: "medium"), the thread's live session, and no page status
     r = c.post("/api/chat/stream", json={"question": "What is this paper about?", "history": [], "thread": "library"})
@@ -163,9 +163,9 @@ def test_only_a_page_at_standard_depth_gets_its_own_effort(tmp_path, monkeypatch
 
     class Takes:
         takes_effort = True
-    assert makefast.stream_kw("page", Plain()) == {} and makefast.stream_kw("page", None) == {}
-    assert makefast.stream_kw("chart", Takes()) == {} and makefast.stream_kw(None, Takes()) == {}
-    assert makefast.stream_kw("page", Takes()) == {"effort": "low", "status": "Planning the page…"}
+    assert makefast.stream_kw("page", Plain()) == {"heavy": True, "status": "Planning the page…"} and makefast.stream_kw("page", None) == {}
+    assert makefast.stream_kw("chart", Takes()) == {"heavy": True} and makefast.stream_kw(None, Takes()) == {}
+    assert makefast.stream_kw("page", Takes()) == {"heavy": True, "effort": "low", "status": "Planning the page…"}
 
 
 def test_the_sealed_frame_still_allows_no_network():

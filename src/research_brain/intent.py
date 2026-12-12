@@ -298,10 +298,11 @@ def _template(kind: str, subj: str) -> str:
     if kind == "python":
         return "```python\nimport numpy as np\nimport matplotlib.pyplot as plt\n# ...\nplt.show()\n```"
     if kind == "manim":
-        return ("```manim\nfrom manim import *\n\nclass PaperExplainer(Scene):\n    def construct(self):\n"
-                "        self.camera.background_color = '#0F141B'\n"
-                "        title = Text(" + t + ", font_size=34, color='#F4EFE6')\n"
-                "        self.play(Write(title))\n        self.wait(1.5)\n```")
+        return ("```manim\nfrom manim import *\n\nclass PaperExplainer(MovingCameraScene):\n    def construct(self):\n"
+                "        self.camera.background_color = '#0B101A'\n"
+                "        title = Text(" + t + ", font_size=34, color='#F4EFE6').to_edge(UP)\n"
+                "        eq = MathTex(r'k(T_e) = \\int_0^\\infty \\sigma(\\varepsilon) v(\\varepsilon) f(\\varepsilon; T_e)\\,d\\varepsilon')\n"
+                "        self.play(Write(title), Write(eq))\n        self.wait(1.5)\n```")
     return ""
 
 
