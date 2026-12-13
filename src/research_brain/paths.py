@@ -25,6 +25,7 @@ RB_DATA_DIR overrides the data directory itself (tests use it; also handy for a 
 """
 from __future__ import annotations
 
+import errno
 import json
 import os
 import re
@@ -128,11 +129,66 @@ def write_json_atomic(path: Path, data) -> None:
 # One writer at a time: requests run on a thread pool, and two saves at once (the citation style while the page
 # saved something else) each read the file, then the later write put back the other's old value. A lost update.
 _SETTINGS_LOCK = threading.RLock()
+_settings_depth = 0
+
+
+class settings_writer:
+    """One writer of settings.json at a time, in this program and across programs: the app and the
+    `research-brain` command share the file, and a lock in memory is one program's only. The lock is on
+    settings.json.lock beside it (flock; on Windows a locked byte). A save inside a save does not wait for itself.
+    If the lock file cannot be opened the save goes on under the lock in memory."""
+
+    def __enter__(self):
+        global _settings_depth
+        _SETTINGS_LOCK.acquire()
+        _settings_depth += 1
+        self.fh = None
+        if _settings_depth == 1:
+            try:
+                p = settings_path()
+                p.parent.mkdir(parents=True, exist_ok=True)
+                self.fh = open(p.with_name(p.name + ".lock"), "a+")
+                if os.name == "nt":
+                    import msvcrt
+                    self.fh.seek(0)
+                    while True:
+                        try:
+                            msvcrt.locking(self.fh.fileno(), msvcrt.LK_LOCK, 1)   # waits 10 s, then raises
+                            break
+                        except OSError as e:
+                            if e.errno not in (errno.EDEADLK, errno.EACCES):
+                                raise
+                else:
+                    import fcntl
+                    fcntl.flock(self.fh, fcntl.LOCK_EX)
+            except (OSError, ImportError):
+                if self.fh is not None:
+                    self.fh.close()
+                self.fh = None
+        return self
+
+    def __exit__(self, *exc):
+        global _settings_depth
+        _settings_depth -= 1
+        if self.fh is not None:
+            try:
+                if os.name == "nt":
+                    import msvcrt
+                    self.fh.seek(0)
+                    msvcrt.locking(self.fh.fileno(), msvcrt.LK_UNLCK, 1)
+                else:
+                    import fcntl
+                    fcntl.flock(self.fh, fcntl.LOCK_UN)
+            except OSError:
+                pass
+            finally:
+                self.fh.close()
+        _SETTINGS_LOCK.release()
 
 
 def save_settings(updates: dict) -> dict:
     """Merge `updates` into settings.json (None deletes a key) and write it atomically."""
-    with _SETTINGS_LOCK:
+    with settings_writer():
         data = load_settings(strict=True)
         for k, v in updates.items():
             if v is None:
