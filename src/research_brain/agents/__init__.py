@@ -341,6 +341,16 @@ def detection(b: Backend, fresh: bool = False) -> Detection:
         return det
 
 
+def detect_all() -> None:
+    """Check every AI that has no fresh answer, all at the same time: the wait is the slowest one's (a program's
+    `--version` takes about a second, a sign-in check that asks the maker's server two or three), not the sum."""
+    from concurrent.futures import ThreadPoolExecutor
+    todo = all_backends()
+    if len(todo) > 1:
+        with ThreadPoolExecutor(max_workers=min(len(todo), 10)) as pool:
+            list(pool.map(detection, todo))
+
+
 def take_notice() -> str:
     """What the active agent left out of its last request to fit a small model's window, once ("" for none)."""
     try:

@@ -56,6 +56,7 @@ def pick_file_command(prompt: str) -> list[str] | None:
 
 def _agent_rows() -> list[dict]:
     rows = []
+    agents.detect_all()
     for b in agents.all_backends():
         names = list(getattr(b, "bin_names", ()) or ())
         if b.id == "claude":

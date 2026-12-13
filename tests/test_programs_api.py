@@ -135,3 +135,29 @@ def test_requests_that_arrive_together_start_an_ais_program_once(client, monkeyp
     assert len(calls) == 1
     agents.detection(b, fresh=True)           # asked to look again, after the last probe ended: it does
     assert len(calls) == 2
+
+
+def test_the_setup_check_asks_every_ai_at_the_same_time(client, monkeypatch):
+    """Setup check asked one AI after another, so Check again took the sum of them (5.7 s on the owner's Mac,
+    3 s of it Antigravity's sign-in check). They are asked together: the wait is the slowest one's."""
+    import threading
+    import time
+    from research_brain.agents.base import Detection
+    running, most = [0], [0]
+    lock = threading.Lock()
+
+    def slow_detect():
+        with lock:
+            running[0] += 1
+            most[0] = max(most[0], running[0])
+        time.sleep(0.3)
+        with lock:
+            running[0] -= 1
+        return Detection(False, note="not here")
+    several = agents.all_backends()[:4]
+    for b in several:
+        monkeypatch.setattr(b, "detect", slow_detect)
+    agents.forget_detection()
+    t = time.monotonic()
+    assert client.get("/api/programs").status_code == 200
+    assert most[0] == len(several) and time.monotonic() - t < 0.3 * len(several)
