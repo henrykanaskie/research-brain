@@ -194,9 +194,9 @@
       () => { const c = document.getElementById('btn-chat-image'); if (c) c.click(); });
     if (symBtn) item('Symbols', small(ICON.sigma), () => symBtn.click());
     plus.append(btn, menu);
-    // the narrowest chat (.cmp-min, fitBar): web search, the faster model and Make fold in here too, as items that
-    // work the real buttons (rebuilt on each opening, so they show what is on and only what applies)
-    const FOLD = ['#btn-chat-web', '#btn-chat-fast', '#btn-chat-make'];
+    // the narrowest chat (.cmp-min, fitBar): web search, the faster model, Make and the model picker fold in here
+    // too, as items that work the real buttons (rebuilt on each opening, so they show what is on and only what applies)
+    const FOLD = ['#btn-chat-web', '#btn-chat-fast', '#btn-chat-make', '#btn-chat-model'];
     btn.addEventListener('click', () => {
       if (!menu.hidden) return;  // closing
       for (const it of menu.querySelectorAll('.cmp-min-item')) it.remove();
@@ -225,12 +225,13 @@
     const { close } = popMenu(btn, menu, () => [...menu.querySelectorAll('.cmp-pop-item')]);
   }
 
-  // fit the bar to the chat's width without cutting anything short: Make's label too when there is room; then without it;
-  // then attach and Symbols fold behind "+"; then the buttons tighten; then the scope and the faster model are their
-  // icons alone (their names stay in the tooltip and aria-label); then web search, the faster model and Make fold
-  // behind "+" too. Tried in that order after each width change.
+  // fit the bar to the chat's width without cutting anything short: Make's label and the model's name too when there
+  // is room; then without them; then the buttons tighten (the chat's own width, 420 px, keeps attach and Symbols
+  // in the bar this way); then attach and Symbols fold behind "+"; then the scope and the faster model are their
+  // icons alone (their names stay in the tooltip and aria-label); then web search, the faster model, Make and the
+  // model picker fold behind "+" too. Tried in that order after each width change.
   function fitBar(bar, left, right) {
-    const LEVELS = ['cmp-roomy', '', 'cmp-fold', 'cmp-fold cmp-tight', 'cmp-fold cmp-tight cmp-bare', 'cmp-fold cmp-tight cmp-bare cmp-min'];
+    const LEVELS = ['cmp-roomy', '', 'cmp-tight', 'cmp-fold cmp-tight', 'cmp-fold cmp-tight cmp-bare', 'cmp-fold cmp-tight cmp-bare cmp-min'];
     let level = -1, raf = 0, lastW = -1;
     // each group's natural width: its controls at their content widths plus the gaps. A group's own scrollWidth isn't
     // enough: WebKit on Linux squeezed a control below its label (flex shrink) and reported a fit while they overlapped

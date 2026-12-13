@@ -1,7 +1,8 @@
 """The chat composer's bar (static/chatui.js fitBar, dressMode, dressPlus) in Chromium and WebKit: at every chat width
 from the narrowest (320 px) to wide, every control shows whole (no label cut short), inside the bar, none on top of
-another, with the longest mode and a picked format; a narrow bar folds attach and Symbols behind "+", whose menu
-adds images or opens the Symbols palette, and the narrowest folds web search, the faster model and Make there too;
+another, with the longest mode and a picked format; the chat's own width (420 px) keeps attach and Symbols in the
+bar beside the model picker; a narrow bar folds attach and Symbols behind "+", whose menu adds images or opens the
+Symbols palette, and the narrowest folds web search, the faster model, Make and the model picker there too;
 the answer mode is one button naming the mode, its menu stays inside the chat and works by mouse and keyboard
 (arrows, Enter, Esc back to the button); the scope and Research's faster model sit in the bar's bottom row with the
 other icons, and the faster model is a toggle that keeps its state across loads."""
@@ -72,7 +73,7 @@ def test_every_control_fits_whole_at_every_width(ctx, server, state):
             _width(page, w)
             got = page.evaluate(LAYOUT)
             els = got["els"]
-            want = {"btn-chat-scope", "btn-chat-mode", "btn-chat-send"} | (set() if got["min"] else {"btn-chat-make"})
+            want = {"btn-chat-scope", "btn-chat-mode", "btn-chat-send"} | (set() if got["min"] else {"btn-chat-make", "btn-chat-model"})
             if state == "longest" and not got["min"]:
                 want.add("btn-chat-fast")
             assert {e["id"] for e in els} >= want, (w, els)
@@ -93,6 +94,7 @@ def test_every_control_fits_whole_at_every_width(ctx, server, state):
                 expect(menu.get_by_role("menuitem", name="Making: Diagram" if state == "longest" else "Make…")).to_be_visible()
                 if state == "longest":
                     expect(menu.get_by_role("menuitemcheckbox", name="Faster model")).to_have_attribute("aria-checked", "true")
+                expect(menu.get_by_role("menuitem", name=re.compile("^Model: "))).to_be_visible()
                 page.keyboard.press("Escape")
                 expect(menu).to_be_hidden()
     finally:
@@ -129,6 +131,30 @@ def test_the_plus_menu_adds_images_and_opens_symbols(ctx, server):
     _width(page, 520)
     expect(plus).to_be_hidden()
     expect(page.locator("#btn-chat-image")).to_be_visible()
+    page.close()
+
+
+def test_the_narrowest_chat_picks_the_model_from_the_plus_menu(ctx, server):
+    page = _open(ctx, server, 320)
+    assert page.evaluate("document.querySelector('#chat-form .cmp-bar').classList.contains('cmp-min')")
+    expect(page.locator("#btn-chat-model")).to_be_hidden()
+    page.locator("#btn-chat-plus").click()
+    page.locator(".cmp-plus-menu").get_by_role("menuitem", name=re.compile("^Model: ")).click()
+    expect(page.locator(".cmp-plus-menu")).to_be_hidden()
+    models = page.locator(".cmp-model-menu")
+    expect(models).to_be_visible()
+    m, chat = models.bounding_box(), page.locator("#chat").bounding_box()
+    assert m["x"] >= chat["x"] - 1 and m["x"] + m["width"] <= chat["x"] + chat["width"] + 1, (m, chat)  # inside the chat
+    assert m["y"] + m["height"] <= page.locator("#chat-form .cmp-bar").bounding_box()["y"] + 1  # above the bar
+    page.locator("#chat-log").click(position={"x": 10, "y": 10})  # a press elsewhere closes it
+    expect(models).to_be_hidden()
+    # wide again: the picker is back in the bar and opens its menu itself
+    _width(page, 520)
+    expect(page.locator("#btn-chat-model")).to_be_visible()
+    page.locator("#btn-chat-model").click()
+    expect(models).to_be_visible()
+    page.keyboard.press("Escape")
+    expect(models).to_be_hidden()
     page.close()
 
 

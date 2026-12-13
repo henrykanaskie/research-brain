@@ -22,6 +22,10 @@
   .chat-v2 .cmp-bar:not(.cmp-roomy) .cmp-model-lbl,
   .chat-v2 .cmp-bar:not(.cmp-roomy) .cmp-model-btn .cmp-chev { display: none; }
   .chat-v2 .cmp-bar:not(.cmp-roomy) .cmp-model-ico { display: block; }
+  /* the narrowest chat (static/chatui.js fitBar .cmp-min): the picker folds behind "+", kept in place unseen so its
+     menu still opens above the bar */
+  .chat-v2 .cmp-bar.cmp-min .cmp-model-wrap { position: absolute !important; right: 0; top: 0; }
+  .chat-v2 .cmp-bar.cmp-min .cmp-model-btn { visibility: hidden; pointer-events: none; }
   .cmp-model-menu { position: absolute; right: 0; bottom: calc(100% + 6px); z-index: 70; width: 280px;
     max-width: calc(100vw - 24px); max-height: min(420px, calc(100vh - 140px)); overflow-y: auto;
     overscroll-behavior: contain; background: var(--sheet); border: 1px solid var(--rule); border-radius: 10px;
@@ -241,7 +245,7 @@
       onclick: (e) => { e.stopPropagation(); toggleMenu(); },
     }, lbl);
     btn.insertAdjacentHTML('afterbegin',
-      '<svg class="cmp-model-ico" width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" aria-hidden="true">'
+      '<svg class="cmp-model-ico" width="18" height="18" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" aria-hidden="true">'
       + '<path d="M2.5 4.5h11M2.5 8h11M2.5 11.5h11"/>'
       + '<circle cx="5.5" cy="4.5" r="1.4" fill="var(--sheet)"/>'
       + '<circle cx="10.5" cy="8" r="1.4" fill="var(--sheet)"/>'
@@ -255,7 +259,8 @@
     if (modeWrap) modeWrap.before(wrap);
     else right.prepend(wrap);
 
-    document.addEventListener('click', (e) => {
+    // a press outside closes it (a press, not a click: the "+" menu's item opens it from its own click)
+    document.addEventListener('pointerdown', (e) => {
       if (menu && !menu.hidden && !wrap.contains(e.target)) closeMenu();
     });
     document.addEventListener('keydown', (e) => {

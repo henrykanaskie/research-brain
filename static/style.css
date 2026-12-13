@@ -2045,6 +2045,8 @@ html .chat-v2 .cmp-mode-menu .rs-seg button[aria-pressed="true"]::before { conte
 /* tight: the smallest chats */
 .chat-v2 .cmp-bar.cmp-tight { gap: 4px; }
 .chat-v2 .cmp-bar.cmp-tight .cmp-left, .chat-v2 .cmp-bar.cmp-tight .cmp-right { gap: 2px; }
+.chat-v2 .cmp-bar.cmp-tight .cmp-left .cmp-clip, .chat-v2 .cmp-bar.cmp-tight .cmp-left .le-sym-btn.cmp-sym { width: 28px; height: 28px; }
+.chat-v2 .cmp-bar.cmp-tight .cmp-plus { gap: 2px; }
 .chat-v2 .cmp-bar.cmp-tight .cmp-plus-btn, .chat-v2 .cmp-bar.cmp-tight .cmp-right .chat-mic, .chat-v2 .cmp-bar.cmp-tight .cmp-right .chat-voice { width: 28px; height: 28px; }
 .chat-v2 .cmp-bar.cmp-tight .cmp-mode { padding: 0 5px 0 7px; }
 .chat-v2 .cmp-bar.cmp-tight .cmp-send { width: 32px !important; height: 32px !important; }
