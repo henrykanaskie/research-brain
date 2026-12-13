@@ -308,10 +308,11 @@ def test_ipad_layout_and_desktop_layout_unchanged_at_1440(browser, pw, server):
 
 
 def test_service_worker_caches_only_the_app_shell(browser, pw, server):
-    c = context(browser, pw, server, viewport={"width": 1280, "height": 800})
+    # every other test's context blocks service workers (tests/conftest.py): this one is about the worker, and
+    # with it blocked `serviceWorker.ready` never settles (the test hung until the job's time ran out)
+    c = context(browser, pw, server, viewport={"width": 1280, "height": 800}, service_workers="allow")
     page = open_app(c, server)
-    page.wait_for_function("navigator.serviceWorker && navigator.serviceWorker.controller || (navigator.serviceWorker.ready.then(() => 0), false)", timeout=1000) if False else None
-    page.evaluate("navigator.serviceWorker.ready")
+    page.evaluate("navigator.serviceWorker.ready.then(() => true)")
     page.reload()
     page.wait_for_function("navigator.serviceWorker.controller !== null")
     page.wait_for_function("window.__rb && window.__rb.S.nodes.size > 0")
