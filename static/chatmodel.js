@@ -1,7 +1,7 @@
 /* research brain: model & effort picker inside the chat composer bar (like Claude Desktop / Antigravity).
  *
  * Sits in .cmp-right right beside the answer mode picker (Research/Quick). Shows the active model (and effort
- * when supported), persists any selection to PUT /api/agents/active and PUT /api/budget so future chats remember
+ * when supported), persists any selection to PUT /api/agents/active and PUT /api/ai-usage so future chats remember
  * it until changed, and keeps the top-bar brand dropdown focused on switching AI providers.
  */
 (() => {
@@ -119,7 +119,7 @@
     try {
       const [ag, bg] = await Promise.all([
         (!agentsData || force) ? api('GET', '/api/agents').catch(() => agentsData) : Promise.resolve(agentsData),
-        api('GET', '/api/budget').catch(() => null),
+        api('GET', '/api/ai-usage').catch(() => null),
       ]);
       if (ag) agentsData = ag;
       if (bg && bg.answer_depth) depth = bg.answer_depth;
@@ -153,7 +153,7 @@
     updateLabel();
     if (menu && !menu.hidden) fillMenu();
     try {
-      await api('PUT', '/api/budget', { answer_depth: nextDepth });
+      await api('PUT', '/api/ai-usage', { answer_depth: nextDepth });
     } catch (e) {
       toast(`Could not update effort: ${e.message}`, 'error');
     }
