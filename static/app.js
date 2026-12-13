@@ -1074,6 +1074,10 @@
     'openai-local': "<svg width=\"22\" height=\"22\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.8\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><rect x=\"3.5\" y=\"4.5\" width=\"17\" height=\"15\" rx=\"3\"/><path d=\"M7.5 12h9M12 8.5v7\"/></svg>",
   };
 
+  // Whether an AI is there is not known until the first status has come (S.claudeOK starts false). A question sent
+  // in that moment was refused as "no AI" and left in the box: it waits for the status and is sent then.
+  let statusKnown = false, statusSeen = () => {};
+  const firstStatus = new Promise((r) => { statusSeen = () => { statusKnown = true; r(); }; });
   async function loadStatus() {
     const el = $('#status');
     try {
@@ -1133,6 +1137,7 @@
       $('.status-text', el).textContent = 'Server offline';
       el.title = 'Cannot reach the research_brain server.\n' + e.message;
     }
+    statusSeen();
     applyClaude();
     emit('status', { ai: S.claudeOK, agent: S.online && S.status && S.status.agent ? `${S.status.agent.id}|${S.status.agent.model || ''}` : '' });
   }
@@ -9072,6 +9077,7 @@
     const CI = window.__rbChatImages;  // pasted, dropped or attached images (static/chatimg.js)
     const hasImages = !!(CI && CI.count());
     if (!ta.value.trim() && !hasImages) return;
+    if (!statusKnown) { const f = e.target; firstStatus.then(() => f.requestSubmit()); return; }  // not known yet
     if (!S.claudeOK) { claudeBlocked(); return; }
     if (window.__rbMimic && window.__rbMimic.busy()) { toast('Still reading the old deck…', 'info'); return; }
     if (hasImages && S.chatBusy) { toast(`Images go with the next question once ${ai()} has finished this answer.`, 'info'); return; }

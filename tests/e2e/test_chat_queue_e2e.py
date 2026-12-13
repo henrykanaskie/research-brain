@@ -91,3 +91,28 @@ def test_a_failed_answer_puts_the_queue_back_in_the_box(ctx, server):
     expect(page.locator("#chat-input")).to_have_value("Queued behind it")
     asked = page.evaluate("window.__rb.S.chat.filter(m => m.role === 'user').map(m => m.content)")
     assert asked[-1] == "This one fails" and "Queued behind it" not in asked  # (the thread before it is the last test's)
+
+
+def test_a_question_sent_before_the_first_status_has_come_is_sent_when_it_does(ctx, server):
+    """The page is usable before it has heard whether an AI is there (the first GET /api/status, slow on a busy
+    Windows computer). A question sent in that moment was refused as "no AI" and stayed in the box, with a message
+    that was gone seconds later. Twice that was a Windows test whose question was never sent."""
+    held = []
+    page = ctx.new_page()
+    page.route("**/api/status", lambda route: held.append(route))   # (answered below: a handler that waits would stop the test too)
+    try:
+        page.goto(server["base"] + "/", wait_until="commit")
+        page.wait_for_function("window.__rb && window.__rb.S && document.querySelector('#btn-chat')")
+        page.locator("#btn-chat").click()
+        page.locator("#chat-input").fill("Asked at once")
+        page.locator("#chat-input").press("Enter")
+        page.wait_for_timeout(300)
+        assert held and page.evaluate("window.__rb.S.status") is None
+        assert page.locator("#chat-input").input_value() == "Asked at once" and page.locator(".toast.error").count() == 0
+        assert not page.evaluate("window.__rb.S.chat.some((m) => m.content === 'Asked at once')")   # waiting, not refused
+    finally:
+        for route in held:
+            route.continue_()
+        page.unroute("**/api/status")
+    page.wait_for_function("window.__rb.S.chat.some((m) => m.role === 'user' && m.content === 'Asked at once')", timeout=20000)
+    assert page.locator("#chat-input").input_value() == ""
