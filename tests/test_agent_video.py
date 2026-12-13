@@ -7,6 +7,7 @@ import sys
 import time
 from pathlib import Path
 
+import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
@@ -50,6 +51,10 @@ def test_build_cmd_isolation_flags(tmp_path):
     scratch.mkdir()
 
     for bid in ("claude", "antigravity", "codex"):
+        if bid == "claude" and os.name == "nt":  # no command sandbox on Windows: Claude is refused there
+            with pytest.raises(ValueError, match="macOS or Linux"):
+                agent_video._build_cmd(bid, f"/usr/bin/{bid}", "test-model", scratch, "brief")
+            continue
         cmd, env, stdin_text = agent_video._build_cmd(bid, f"/usr/bin/{bid}", "test-model", scratch, "brief")
         joined = " ".join(cmd)
         assert "--dangerously-skip-permissions" not in cmd
@@ -57,9 +62,18 @@ def test_build_cmd_isolation_flags(tmp_path):
 
         if bid == "claude":
             assert "--no-session-persistence" in cmd
-            assert "--setting-sources" in cmd
-            assert "--permission-mode" in cmd
-            assert "acceptEdits" in cmd
+            assert cmd[cmd.index("--setting-sources") + 1] == ""
+            assert cmd[cmd.index("--permission-mode") + 1] == "dontAsk"  # nothing can prompt or be approved
+            assert "acceptEdits" not in cmd
+            assert cmd[cmd.index("--tools") + 1] == "Bash,Read,Write,Edit,Glob,Grep"
+            assert "--strict-mcp-config" in cmd
+            s = json.loads(cmd[cmd.index("--settings") + 1])
+            assert s["sandbox"]["enabled"] is True
+            assert s["sandbox"]["failIfUnavailable"] is True
+            assert s["sandbox"]["allowUnsandboxedCommands"] is False
+            assert s["sandbox"]["network"] == {"allowedDomains": [], "strictAllowlist": True}
+            assert s["permissions"] == {"blockReadsOutsideWorkingDirectories": True,
+                                        "blockWritesOutsideWorkingDirectories": True}
             assert "ANTHROPIC_API_KEY" not in env
         elif bid == "antigravity":
             assert "--disable-slash-commands" in cmd
@@ -97,8 +111,8 @@ def test_end_to_end_render_copies_mp4_and_cleans_scratch(tmp_path, monkeypatch):
     )
 
     class _FakeBackend:
-        id = "claude"
-        name = "Claude Code"
+        id = "codex"
+        name = "Codex CLI"
 
     monkeypatch.setattr(agent_video.agents_mod, "active", lambda: _FakeBackend())
     monkeypatch.setattr(agent_video, "_find_cli_binary", lambda bid: str(fake_cli))
@@ -150,8 +164,8 @@ def _studio(tmp_path, monkeypatch, script: str) -> TestClient:
     fake_cli.write_text(script, encoding="utf-8")
 
     class _FakeBackend:
-        id = "claude"
-        name = "Claude Code"
+        id = "codex"
+        name = "Codex CLI"
 
     monkeypatch.setattr(agent_video.agents_mod, "active", lambda: _FakeBackend())
     monkeypatch.setattr(agent_video, "_find_cli_binary", lambda bid: str(fake_cli))
@@ -223,8 +237,8 @@ def test_a_video_about_a_paper_gets_a_copy_of_its_text_and_a_longer_brief(tmp_pa
     )
 
     class _FakeBackend:
-        id = "claude"
-        name = "Claude Code"
+        id = "codex"
+        name = "Codex CLI"
 
     monkeypatch.setattr(agent_video.agents_mod, "active", lambda: _FakeBackend())
     monkeypatch.setattr(agent_video, "_find_cli_binary", lambda bid: str(fake_cli))
@@ -262,3 +276,99 @@ def test_a_video_about_a_paper_gets_a_copy_of_its_text_and_a_longer_brief(tmp_pa
     assert "60 to 150 seconds" in got["brief"] and "Never invent" in got["brief"]
     assert json.loads((manim_api._video_dir(vault) / f"{st['job']['vid']}.json").read_text())["paper"] == "p1"
     assert list((tmp_path / "studio_tmp").iterdir()) == []
+
+
+# ---------------------------------------------------------------- Claude: the OS sandbox, the environment, the guards
+def test_claude_gets_none_of_the_shells_secrets(tmp_path, monkeypatch):
+    monkeypatch.setattr(agent_video, "claude_sandbox_missing", lambda: "")
+    for k in ("GITHUB_TOKEN", "AWS_SECRET_ACCESS_KEY", "ANTHROPIC_API_KEY", "MY_OWN_SECRET", "NODE_OPTIONS"):
+        monkeypatch.setenv(k, "secret-value")
+    _cmd, env, _stdin = agent_video._build_cmd("claude", "/usr/bin/claude", "", tmp_path, "brief")
+    assert "secret-value" not in env.values()
+    assert set(env) <= set(agent_video.CLAUDE_ENV_KEEP) | set(agent_video.claude_cli.ENV_FORCE) | {
+        "MPLBACKEND", "MPLCONFIGDIR", "PYTHONUTF8"}
+
+
+def test_only_tool_folders_under_home_are_readable_in_the_sandbox(tmp_path, monkeypatch):
+    home = tmp_path / "home"
+    venv = home / "data" / "manim-venv"
+    base = home / "pythons" / "3.12"
+    (base / "bin").mkdir(parents=True)
+    venv.mkdir(parents=True)
+    (venv / "pyvenv.cfg").write_text(f"home = {base / 'bin'}\nversion = 3.12\n", encoding="utf-8")
+    monkeypatch.setattr(agent_video.Path, "home", classmethod(lambda cls: home))
+    monkeypatch.setattr(manim_api, "managed_venv_dir", lambda: venv)
+    monkeypatch.setattr(manim_api, "managed_tinytex_dir", lambda: home / "data" / "tinytex")  # not installed
+    assert agent_video._tool_dirs() == sorted([str(venv.resolve()), str(base.resolve())])
+
+    # a venv made from a system Python, or from one in the home folder itself, opens nothing more
+    (venv / "pyvenv.cfg").write_text(f"home = {home}\n", encoding="utf-8")
+    assert agent_video._tool_dirs() == [str(venv.resolve())]
+
+
+def test_a_claude_session_with_any_other_tool_is_stopped_at_its_first_event(tmp_path, monkeypatch):
+    init = {"type": "system", "subtype": "init", "tools": ["Bash", "Read", "Write", "Edit", "Glob", "Grep", "WebFetch"]}
+    client = _studio(tmp_path, monkeypatch, "import json, time\n"
+                     f"print(json.dumps({init!r}), flush=True)\n" + MP4 + "time.sleep(30)\n")
+    monkeypatch.setattr(agent_video.agents_mod, "active", lambda: type("B", (), {"id": "claude", "name": "Claude Code"})())
+    monkeypatch.setattr(agent_video, "claude_sandbox_missing", lambda: "")
+    assert client.post("/api/video/studio/render", json={"prompt": "x"}).status_code == 200
+    job = _finished(client)
+    assert "WebFetch" in job["error"] and job["url"] == "", job
+
+    ok = json.dumps({"type": "system", "subtype": "init", "tools": ["Bash", "Edit", "Glob", "Grep", "Read", "Write"]})
+    assert agent_video._guard_stopped("claude", ok) == ""
+    assert "didn't report" in agent_video._guard_stopped("claude", json.dumps({"type": "system", "subtype": "init"}))
+    assert agent_video._guard_stopped("codex", json.dumps(init)) == ""  # Codex and Antigravity have their own sandbox
+
+
+def test_claude_is_refused_where_it_has_no_sandbox(tmp_path, monkeypatch):
+    client = _studio(tmp_path, monkeypatch, MP4)
+    monkeypatch.setattr(agent_video.agents_mod, "active", lambda: type("B", (), {"id": "claude", "name": "Claude Code"})())
+    monkeypatch.setattr(agent_video, "claude_sandbox_missing", lambda: "needs macOS or Linux")
+    r = client.post("/api/video/studio/render", json={"prompt": "x"})
+    assert r.status_code == 400 and "macOS or Linux" in r.json()["detail"]
+
+
+def test_a_render_passes_the_privacy_check_and_a_private_paper_is_refused(tmp_path, monkeypatch):
+    client = _studio(tmp_path, monkeypatch, "import pathlib\n" + MP4)
+    papers = {"open": {"id": "open", "title": "Open", "text": "Public text."},
+              "mine": {"id": "mine", "title": "Internal report", "text": "Secret text."}}
+    app = FastAPI()
+    vault = tmp_path / "vault"
+    manim_api.install(app, root_of=lambda: vault)
+    agent_video.install(app, root_of=lambda: vault, paper_of=papers.get)
+    client = TestClient(app)
+    sends = []
+
+    def guard(backend, purpose, *parts, sources=None, approve=(), typed=0):
+        sends.append({"purpose": purpose, "parts": parts, "sources": sources, "typed": typed})
+        if "leak" in parts[0]:
+            raise agent_video.privacy.PrivacyError("This includes private notes, so nothing was sent.")
+        return [p.replace("Public", "Checked") for p in parts]
+
+    monkeypatch.setattr(agent_video.agents_mod, "guard_send", guard)
+    monkeypatch.setattr(agent_video.privacy, "configured", lambda: True)
+    monkeypatch.setattr(agent_video.privacy, "is_private_id", lambda nid: nid == "mine")
+    seen = {}
+    real = agent_video._run_studio_job
+
+    def job(root, bid, bin_path, model, prompt, brief, paper=None):
+        seen.update(brief=brief, paper=paper)
+        return real(root, bid, bin_path, model, prompt, brief, paper)
+
+    monkeypatch.setattr(agent_video, "_run_studio_job", job)
+
+    r = client.post("/api/video/studio/render", json={"prompt": "Explain", "paper": "mine"})
+    assert r.status_code == 403 and "private" in r.json()["detail"] and sends == []  # refused before anything is built
+
+    r = client.post("/api/video/studio/render", json={"prompt": "a leak", "context": "x"})
+    assert r.status_code == 403 and "nothing was sent" in r.json()["detail"]
+    assert client.get("/api/video/studio/status").json()["job"]["running"] is False
+
+    assert client.post("/api/video/studio/render", json={"prompt": "Explain", "paper": "open"}).status_code == 200
+    assert _finished(client)["error"] == ""
+    last = sends[-1]
+    assert last["purpose"] == "video-studio" and last["sources"] == ["open"] and last["typed"] == len("Explain")
+    assert "Explain" in last["parts"][0] and last["parts"][1] == "Public text."
+    assert seen["paper"]["text"] == "Checked text."  # what the agent gets is what the check returned

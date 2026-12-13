@@ -11,9 +11,18 @@ Security & isolation model:
   - Runs inside a fresh 0o700 temporary directory outside the user's library and home
     project folders, with no access to non-workspace files (Antigravity sets
     allowNonWorkspaceAccess=False, enableTerminalSandbox=True, and a private home with
-    only sign-in linked; Codex uses --sandbox workspace-write --cd <scratch>; Claude uses
-    --setting-sources "" --no-session-persistence --permission-mode acceptEdits scoped to
-    <scratch>).
+    only sign-in linked; Codex uses --sandbox workspace-write --cd <scratch>).
+  - Claude runs with Claude Code's own OS sandbox (macOS Seatbelt, Linux bubblewrap), see
+    _claude_settings: every command it starts can write only in <scratch>, read nothing under
+    the user's home but <scratch> and the rendering tools, and reach no network host. Its file
+    tools are held to <scratch> the same way, nothing can prompt or be approved (dontAsk), a
+    sandbox that cannot start ends the run (failIfUnavailable), the environment is a short
+    allowlist (_claude_env), and the session's tool list is checked on its first event
+    (claude_cli.check_init) like every other Claude call. Windows has no such sandbox, so
+    there the studio refuses Claude.
+  - What goes to the agent (the brief, the paper's text) passes the privacy check and is
+    written to the send log first (agents.guard_send, purpose "video-studio"); a private
+    paper is refused.
   - Process-group kill on user cancel, or when the agent has stalled (no output and no file written
     in its folder for STALL_TIMEOUT seconds).
   - A video about a paper (render body `paper`) gets a copy of that one paper's text in the scratch
@@ -39,7 +48,7 @@ from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 
 from . import agents as agents_mod
-from . import budget, claude_cli, fsio, manim_api, paths
+from . import budget, claude_cli, fsio, manim_api, paths, privacy
 from .agents import antigravity as agy_mod
 
 SETTING_KEY = "agent_video_studio"
@@ -118,6 +127,88 @@ def _studio_env(base_env: dict[str, str] | None = None) -> dict[str, str]:
     if extra_bins:
         cur = env.get("PATH", "")
         env["PATH"] = os.pathsep.join(extra_bins + ([cur] if cur else []))
+    return env
+
+
+# The built-in tools a Claude studio run has: a shell and the file tools, all held to the scratch folder by
+# _claude_settings. No web tool, no sub-agent, no MCP.
+CLAUDE_TOOLS = ("Bash", "Read", "Write", "Edit", "Glob", "Grep")
+# What a Claude studio run inherits of the app's environment: enough to start, sign in and reach its provider
+# through the user's proxy. No token, key or other secret of the user's shell goes along.
+CLAUDE_ENV_KEEP = ("PATH", "HOME", "USER", "LOGNAME", "SHELL", "LANG", "LC_ALL", "LC_CTYPE", "TZ", "TMPDIR",
+                   "CLAUDE_CONFIG_DIR", "HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "http_proxy", "https_proxy",
+                   "no_proxy", "SSL_CERT_FILE", "NODE_EXTRA_CA_CERTS", "PKG_CONFIG_PATH", "IMAGEIO_FFMPEG_EXE",
+                   "FFMPEG_BINARY")
+
+
+def claude_sandbox_missing() -> str:
+    """Why Claude cannot run the studio on this computer ("" when it can). Claude Code's command sandbox exists on
+    macOS and Linux only; without it a shell would run as the user, so the studio does not start one."""
+    if os.name == "nt":
+        return ("Agent Video Studio with Claude Code needs macOS or Linux: Claude Code has no command sandbox on "
+                "Windows, and research brain does not give an AI an unsandboxed shell. Switch to Codex or "
+                "Antigravity in the top bar for this.")
+    return ""
+
+
+def _under_home(p: Path) -> bool:
+    try:
+        home = Path.home().resolve()
+        r = p.resolve()
+        return r != home and home in r.parents
+    except (OSError, RuntimeError):
+        return False
+
+
+def _tool_dirs() -> list[str]:
+    """The rendering tools that live under the user's home (the managed Manim venv, the Python it was made from,
+    TinyTeX): the only folders there, besides the scratch folder, that a sandboxed command may read."""
+    dirs: list[Path] = []
+    venv = manim_api.managed_venv_dir()
+    if venv.exists():
+        dirs.append(venv)
+        try:  # the interpreter the venv points at (pyvenv.cfg, "home = <its bin folder>")
+            for line in (venv / "pyvenv.cfg").read_text(encoding="utf-8", errors="replace").splitlines():
+                key, _, val = line.partition("=")
+                if key.strip() == "home" and val.strip():
+                    dirs.append(Path(val.strip()).parent)
+        except OSError:
+            pass
+    tex = manim_api.managed_tinytex_dir()
+    if tex.exists():
+        dirs.append(tex)
+    return sorted({str(d.resolve()) for d in dirs if _under_home(d)})
+
+
+def _claude_settings() -> dict:
+    """Claude Code settings for a studio run (passed with --settings; no user, project or local settings load).
+    Checked with Claude Code 2.1.346 on macOS: a command reading ~/.zshrc, writing ~/x or /tmp/x, or calling
+    curl was refused, as were the Read and Write tools outside the scratch folder; the venv's Python ran."""
+    return {
+        "sandbox": {
+            "enabled": True,
+            "failIfUnavailable": True,          # no sandbox on this computer: the run ends, nothing runs outside one
+            "allowUnsandboxedCommands": False,  # the model cannot ask for a command to skip the sandbox
+            "network": {"allowedDomains": [], "strictAllowlist": True},  # commands reach no host at all
+            "filesystem": {"allowRead": _tool_dirs()},
+        },
+        "permissions": {
+            "blockReadsOutsideWorkingDirectories": True,   # file tools and commands: nothing of the user's home
+            "blockWritesOutsideWorkingDirectories": True,
+        },
+    }
+
+
+def _claude_env(scratch_dir: Path) -> dict[str, str]:
+    full = _studio_env()
+    env = {k: full[k] for k in CLAUDE_ENV_KEEP if full.get(k)}
+    env.update(claude_cli.ENV_FORCE)
+    env.update({
+        "MPLBACKEND": "Agg",
+        "MPLCONFIGDIR": str(scratch_dir / ".mpl"),
+        "PYTHONUTF8": "1",
+    })
+    env.setdefault("PATH", "/usr/bin:/bin")
     return env
 
 
@@ -217,22 +308,27 @@ def _build_cmd(backend_id: str, bin_path: str, model: str, scratch_dir: Path, br
         "Work strictly inside the current directory."
     )
     if backend_id == "claude":
-        env = _studio_env()
-        for k in ("ANTHROPIC_API_KEY", "CLAUDECODE"):
-            env.pop(k, None)
+        missing = claude_sandbox_missing()
+        if missing:
+            raise ValueError(missing)
         cmd = [
             bin_path,
-            "-p", prompt_line,
+            "-p", claude_cli.prompt_arg(prompt_line),
             "--output-format", "stream-json",
             "--verbose",
-            "--permission-mode", "acceptEdits",
-            "--allowedTools", "Bash,Read,Write,Edit,Glob,Grep",
+            "--permission-mode", "dontAsk",
+            "--tools", ",".join(CLAUDE_TOOLS),
+            "--allowedTools", *CLAUDE_TOOLS,
+            "--disallowedTools", "mcp__*", *claude_cli.DYNAMIC_DENY,
+            "--strict-mcp-config", *claude_cli.NO_DYNAMIC,
+            "--disable-slash-commands",
             "--setting-sources", "",
+            "--settings", json.dumps(_claude_settings()),
             "--no-session-persistence",
         ]
         if model:
             cmd += ["--model", model]
-        return cmd, env, ""
+        return cmd, _claude_env(scratch_dir), ""
 
     if backend_id == "antigravity":
         base_env = _studio_env()
@@ -412,8 +508,28 @@ def _last_write(scratch_dir: Path) -> float:
     return latest
 
 
-def _run_studio_job(root: Path, backend_id: str, bin_path: str, model: str, prompt: str, context: str,
+def _guard_stopped(backend_id: str, raw: str) -> str:
+    """Why a Claude session must be stopped at its first event ("" when it is fine): the tools it reports are not
+    exactly the studio's (claude_cli.check_init, the check every other Claude call gets)."""
+    s = raw.strip()
+    if backend_id != "claude" or not s.startswith("{"):
+        return ""
+    try:
+        ev = json.loads(s)
+    except ValueError:
+        return ""
+    if not isinstance(ev, dict) or ev.get("type") != "system" or ev.get("subtype") != "init":
+        return ""
+    try:
+        claude_cli.check_init(ev, allowed=frozenset(CLAUDE_TOOLS))
+    except claude_cli.ToolGuardError as e:
+        return str(e)
+    return ""
+
+
+def _run_studio_job(root: Path, backend_id: str, bin_path: str, model: str, prompt: str, brief_text: str,
                     paper: dict | None = None) -> None:
+    """brief_text and the paper's text are what studio_render checked and logged (agents.guard_send)."""
     global _active_proc
     scratch_dir = Path(tempfile.mkdtemp(prefix="studio_", dir=_studio_tmp_base()))
     try:
@@ -423,7 +539,6 @@ def _run_studio_job(root: Path, backend_id: str, bin_path: str, model: str, prom
 
     t0 = time.monotonic()
     try:
-        brief_text = _build_brief(prompt, context, paper)
         if paper:
             (scratch_dir / PAPER_FILE).write_text(str(paper.get("text") or "")[:PAPER_CHARS], encoding="utf-8")
         (scratch_dir / "brief.md").write_text(brief_text, encoding="utf-8")
@@ -483,6 +598,11 @@ def _run_studio_job(root: Path, backend_id: str, bin_path: str, model: str, prom
         if proc.stdout is not None:
             for line in proc.stdout:
                 heard = time.monotonic()
+                guard = _guard_stopped(backend_id, line)
+                if guard:
+                    stopped = guard
+                    _kill_proc(proc)
+                    break
                 msg, stg = _summarize_stream_line(line)
                 if msg or stg:
                     _append_log(msg or "", stg)
@@ -624,13 +744,32 @@ def install(app, root_of, paper_of=None) -> None:
         if not bin_path:
             raise HTTPException(400, f"{active.name} CLI was not found on this machine.")
 
+        if active.id == "claude" and claude_sandbox_missing():
+            raise HTTPException(400, claude_sandbox_missing())
+
         paper = None
         if body.paper:
             paper = paper_of(body.paper) if paper_of else None
             if paper is None:
                 raise HTTPException(404, "That paper is not in this library.")
+            if privacy.configured() and privacy.is_private_id(body.paper):
+                raise HTTPException(403, "This paper is private, so it stays on this computer and no video can be "
+                                         "made from it. Mark it shareable (the lock in its header) to use it here.")
             if not str(paper.get("text") or "").strip():
                 raise HTTPException(400, "This paper has no readable text yet, so a video can't be made from it.")
+
+        # the same privacy check and "What was sent to AI" log as every other send: the brief (your prompt and any
+        # library context) and the paper's text are scrubbed, refused if they copy a private item, and logged
+        brief_text = _build_brief(prompt, body.context or "", paper)
+        try:
+            parts = agents_mod.guard_send(active, "video-studio", brief_text,
+                                          str((paper or {}).get("text") or "")[:PAPER_CHARS],
+                                          sources=[body.paper] if paper else None, typed=len(prompt))
+        except privacy.PrivacyError as e:
+            raise HTTPException(403, str(e))
+        brief_text = parts[0]
+        if paper:
+            paper = {**paper, "text": parts[1]}
 
         model = _resolved_model(active.id)
         root = Path(root_of())
@@ -655,7 +794,7 @@ def install(app, root_of, paper_of=None) -> None:
 
         t = threading.Thread(
             target=_run_studio_job,
-            args=(root, active.id, bin_path, model, prompt, body.context or "", paper),
+            args=(root, active.id, bin_path, model, prompt, brief_text, paper),
             daemon=True,
         )
         t.start()

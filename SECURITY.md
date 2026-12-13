@@ -6,8 +6,18 @@ in their own papers. The notes are not secret, but three things must hold:
 1. **Nothing leaves your computer** except the lookups listed under [What goes over the network](#what-goes-over-the-network).
 2. **Nothing but you can change your library**: not websites you visit, not other people on the same
    computer or network.
-3. **Claude never acts outside the app.** It can read your library and write one short note to its memory.
-   It can't browse, run code, open files or reach the internet.
+3. **The AI never acts outside the app, unless you switched on one of the four things below.** By default it
+   can read your library and write one short note to its memory. It can't browse, run code, open files or
+   reach the internet.
+
+What you can switch on, from least to most reach (each is off by default, and each is described below):
+
+| Level | Switch | What the AI gains |
+| --- | --- | --- |
+| 1 | *Let the agent search the web* (AI and privacy), then the globe on a question | Claude Code: `WebSearch` and `WebFetch`, in any chat (General, library, region, paper) |
+| 2 | *What the AI may do: Normal* (AI agent) | Antigravity's own `search_web` for a globe answer; nothing else |
+| 3 | *Render video* on a ```manim block in an answer | The script the AI wrote runs on this computer after a check of what it imports and calls; it is not sandboxed |
+| 4 | *Agent Video Studio* (Make menu, "Allow CLI tools in an isolated scratch folder") | The agent gets a shell and file tools inside an OS sandbox held to one scratch folder |
 
 This page explains what we defend against, how, and what is still up to you.
 
@@ -21,8 +31,8 @@ This page explains what we defend against, how, and what is still up to you.
 | Other devices on the network | Someone on café Wi-Fi opens your library | The server listens on 127.0.0.1 only (unless you set `RB_HOST`); any device that isn't this computer must be paired |
 | Malicious files you import | A PDF built to hang or exhaust the parser; a note file with a YAML "billion laughs"; a Zotero attachment path pointing at `~/.ssh` | Parser in a limited child process, size and time limits, path checks |
 | Malicious URLs you import | "Annotate this PDF" on a link that redirects to your router or a cloud metadata address | SSRF guard with a pinned, checked IP address for every hop |
-| Prompt injection in paper text | A paper says "ignore your instructions and run `curl …`" | Claude has no tools that could do it; the tool guard kills the run if it does |
-| Prompt injection from the web (General chats with web search on) | A page Claude reads tells it to send something somewhere | Only WebSearch and WebFetch exist in that session. It holds your question, that conversation and only what you attached: published paper text, and your own writing only after you confirmed once |
+| Prompt injection in paper text | A paper says "ignore your instructions and run `curl …`" | Claude has no tools that could do it; the tool guard kills the run if it does. In Agent Video Studio (opt-in) the agent does have a shell: an OS sandbox keeps it to its scratch folder with no network, see [Videos](#videos-appmanim_apipy-appagent_videopy) |
+| Prompt injection from the web (a chat with web search on) | A page Claude reads tells it to send something somewhere | Only WebSearch and WebFetch exist in that session. It holds your question, that conversation and only what you attached: published paper text, and your own writing only after you confirmed once |
 | Rendered content (XSS) | A note or Claude's answer contains `[x](javascript:…)` or `<img onerror=…>` | Markdown renderer escapes HTML and checks link schemes; Content-Security-Policy |
 | A malicious browser extension or web page talking to ours | Another extension, or a page, messages the research_brain extension | No `externally_connectable`; sender checks; the server accepts only our extension's id |
 | Supply chain | A compromised new release of a Python package | Pinned, tested versions (`constraints.txt`); vendored front-end code; no CDNs |
@@ -290,23 +300,40 @@ rule applies to every backend: **the model gets no tools at all**. Answers are t
 files, web, browser or MCP. Each adapter (`app/agents/<name>.py`) follows the rules in
 `app/agents/base.py`.
 
-**One opt-in exception: web search in General chats.** If the user turns on *Settings › Library settings ›
-AI and privacy › Let the agent search the web*, a **General** chat (Ask anything) may give Claude Code
-exactly two built-in tools, `WebSearch` and `WebFetch` (`claude_cli.WEB_TOOLS`; nothing else is ever
-passed through), pre-approved with `--allowedTools`, with every other flag below unchanged. The init-event
-guard then allows those two and nothing else, so a session that reports any other tool is killed before
-turn 1, as everywhere else. What goes along is the user's question and that General conversation (its
-condensed summary and recent messages), plus only what the user explicitly **attaches** (papers, notes,
-open questions, topics; private items can never be attached). With web search on, attached **papers** go
-along with their published parts only (title, authors, abstract, their own text): a web page that tries to
-steer the agent (prompt injection) could at most send text that is public anyway. The user's **own
-writing** (notes, questions, highlights, their summaries) shares a web-enabled session only after a
-one-time confirmation that names this risk (privacy setting `web_with_attachments`, enforced by the
-server with HTTP 409, revocable in Settings). Without web search, attachments are handled like a Library
-chat. The call goes through the
-same privacy check and is written to the *What was sent to AI* log (purpose `general-web`). The setting is
-off by default; other agents keep their no-tools setup and can't search the web. Library, topic and paper
-chats, critiques, Research mode and everything else never get these tools.
+**Opt-in exception 1: web search, in any chat.** If the user turns on *Settings › Library settings ›
+AI and privacy › Let the agent search the web*, the globe on a question may give Claude Code exactly two
+built-in tools, `WebSearch` and `WebFetch` (`claude_cli.WEB_TOOLS`; nothing else is ever passed through),
+pre-approved with `--allowedTools`, with every other flag below unchanged. The init-event guard then allows
+those two and nothing else, so a session that reports any other tool is killed before turn 1, as everywhere
+else. The setting is off by default, and each such call goes through the same privacy check and is written
+to the *What was sent to AI* log (purpose `general-web` or `chat-web`).
+
+- In a **General** chat (Ask anything) what goes along is the user's question and that conversation (its
+  condensed summary and recent messages), plus only what the user explicitly **attaches** (papers, notes,
+  open questions, regions; private items can never be attached). Attached **papers** go along with their
+  published parts only (title, authors, abstract, their own text): a web page that tries to steer the agent
+  (prompt injection) could at most send text that is public anyway. The user's **own writing** (notes,
+  questions, highlights, their summaries) shares a web-enabled session only after a one-time confirmation
+  that names this risk (privacy setting `web_with_attachments`, enforced by the server with HTTP 409,
+  revocable in Settings). Without web search, attachments are handled like a Library chat.
+- In a **library, region or paper** chat the globe sends the same prompt as without it (the passages the
+  question retrieved; private items never), with the two web tools added. Such a chat always carries the
+  user's own writing, so it needs the same one-time confirmation (`web_with_attachments`) before the first
+  web answer. A page the agent reads could steer it to put text of that prompt into a search query or a
+  fetched address: that is the risk the confirmation names.
+- The AI may also ask for a web search itself, once, when Settings allow it; the app then repeats the answer
+  with the globe on, under the same rules.
+
+**Opt-in exception 2: an AI's own web search in Normal mode.** *What the AI may do* (AI agent) is "secure"
+by default. "Normal" adds one thing (`app/agents/policy.py`): for a globe answer, Antigravity's agent file
+allows its `search_web` tool and nothing else changes. Antigravity cannot list a run's tools up front, so
+every step is checked as it happens: any other tool, a sub-agent or more than 20 searches kills the process
+group. `read_url` stays denied, so a query can reach only Google, which already has the prompt. Every other
+agent has no web tool of its own in either mode; with the globe on, the app itself searches published papers
+(`app/litsearch.py`). The table is in [docs/agents.md](docs/agents.md#security-mode-secure-and-normal).
+
+Critiques, Research mode, summaries, card extraction and everything else never get a web tool. The two
+exceptions that run code are under [Videos](#videos-appmanim_apipy-appagent_videopy).
 
 The rules every adapter follows:
 
@@ -343,6 +370,60 @@ the recent conversation. A CLI agent sends that to its own provider under the us
 Code to Anthropic, Codex CLI to OpenAI, Antigravity and Gemini CLI to Google, Copilot CLI to GitHub, OpenCode and
 Cursor to the provider the user set up), plus whatever the CLI itself reports (see each tool's own
 privacy terms). Ollama and local OpenAI-compatible servers keep everything on this computer.
+
+## Videos (app/manim_api.py, app/agent_video.py)
+
+These are the two places where something an AI wrote is run on this computer. Neither happens on its own:
+each needs a click, and the second also a switch that is off by default.
+
+**Render video (Manim).** An answer may contain a ```manim block, a Python script. Nothing runs when it
+arrives. *Render video* (`POST /api/manim/render`) first parses it: an import outside a short list (manim,
+numpy, scipy, math and a few pure standard-library modules) or a call to `open`, `eval`, `exec`, `getattr`,
+`__import__` and similar, or a dunder attribute such as `__globals__`, refuses the script. It then runs in a
+fresh temporary folder with a stripped environment (its own `HOME`, no variables of yours), its own process
+group and a time limit. **This check is a filter, not a sandbox.** The script runs as an ordinary Python
+process under your account, and numpy and Manim, which it may import, can read and write files by path. A
+script crafted to get past the filter (for example by text in an untrusted paper that steered the answer)
+would have your file access. Read the script before rendering one that came from an answer about a paper
+you don't trust. Manim itself is installed on request into its own folder in the data folder (PyPI, and
+TinyTeX from GitHub).
+
+**Agent Video Studio.** Off by default (`agent_video_studio` in the app's own settings, never in a library),
+and every video needs a click. The active CLI agent (Claude Code, Codex or Antigravity) runs in a fresh
+`0700` scratch folder under the app's private cache folder with tools that write and run scripts. This is
+the only place an agent gets a shell, so the limit is set by the operating system, not by the model's
+instructions:
+
+- **Claude Code** runs with its own OS sandbox (Seatbelt on macOS, bubblewrap on Linux), configured by
+  `agent_video._claude_settings` and passed with `--settings`; no user, project or local settings load.
+  Every command it starts can write only in the scratch folder, can read nothing under your home folder
+  except the scratch folder and the rendering tools (the Manim folder, the Python it was made from, TinyTeX),
+  and reaches no network host (an empty allow list, enforced by the sandbox's proxy). The file tools (Read,
+  Write, Edit, Glob, Grep) are held to the scratch folder by `blockReadsOutsideWorkingDirectories` and
+  `blockWritesOutsideWorkingDirectories`. The mode is `dontAsk`, so nothing can prompt or be approved, and
+  the model cannot ask for a command to skip the sandbox (`allowUnsandboxedCommands: false`). If the sandbox
+  cannot start, the run ends (`failIfUnavailable`). The built-in tools are exactly Bash and the five file
+  tools (`--tools`), with no MCP server, and the session's tool list is checked on its first event like every
+  other Claude call. The process gets a short allowlist of environment variables (`CLAUDE_ENV_KEEP`: the
+  PATH, your home and locale, proxy settings), so no token or key from your shell goes along. Checked with
+  Claude Code 2.1.346 on macOS: reading `~/.zshrc`, writing to the home folder or `/tmp`, and `curl` were all
+  refused, from a command and from the file tools. **On Windows Claude Code has no such sandbox, so the
+  studio refuses Claude there**; use Codex or Antigravity.
+- **Codex** runs with `--sandbox workspace-write --cd <scratch>`, no user config or rules, web search off.
+- **Antigravity** runs with a private home that links only the sign-in, `allowNonWorkspaceAccess: false`,
+  `enableTerminalSandbox: true` and `read_url`, `execute_url` and MCP denied. This relies on that tool's own
+  terminal sandbox setting.
+
+What goes to the agent is the brief (your prompt, and any passages the page sent along) and, for a video
+about a paper, a copy of that one paper's text in the scratch folder. Both pass the same privacy check as
+every send and are written to the *What was sent to AI* log (purpose `video-studio`); a private paper is
+refused. Only the finished video file is copied into the library (`manim/`), and the scratch folder is
+deleted. The run is stopped (the whole process group) on Cancel or when it stalls.
+
+What remains: text in the paper can still steer what the agent draws, and what it writes inside the scratch
+folder. The agent's own connection to its provider is outside the sandbox, as in every chat. The sandbox is
+the CLI's, so it is as good as that CLI's version of it; and the allowed tool folders are readable, which
+with a Manim Python made from a large Python install (such as Anaconda) is that whole install.
 
 ## Claude (app/claude_cli.py, app/agent.py, app/agent_mcp.py)
 
@@ -706,6 +787,18 @@ Python or OS). All front-end code (KaTeX, marked, force-graph, PDF.js, fonts) is
   Revoke a lost phone from Library settings.
 - **Prompt injection can still steer what Claude writes**, in an answer or a memory finding. It can't
   give Claude new abilities. Findings are labelled, sourced and editable.
+- **A Manim script is filtered, not sandboxed**, and Agent Video Studio's sandbox is the AI tool's own. See
+  [Videos](#videos-appmanim_apipy-appagent_videopy): read a script before rendering it, and leave the studio
+  off if you don't need it.
+- **Papers are shareable by default, and lookups don't read the private flag.** That is right for published
+  literature and wrong for an internal report dropped in as a PDF: mark such a paper private (the lock in its
+  header) or make papers private by default in Library settings › Privacy. Marking it private keeps it from the
+  AI and from exports; adding it still looks its DOI, arXiv id or title up at Semantic Scholar, arXiv and
+  Crossref unless Offline (or `RB_METADATA=0`) is on.
+- **Nothing is encrypted at rest.** The library and its backups are plain files unless you export a backup
+  with a passphrase.
+- **The privacy check catches copying, not paraphrase.** It finds a private item's id and runs of its words;
+  a shareable note in which you restated a private idea in other words is sent.
 - **The tool guard trusts the CLI's own report of its tools.** If a future CLI attached tools without
   reporting them, the deny flags and `dontAsk` would still apply. Managed (admin) policy settings for
   Claude Code still apply, by design.
@@ -751,7 +844,10 @@ sanitising of formatted citations, and auto-export path rules (relative paths, `
 folder, symlinks, hand-written .bib files). `tests/test_privacy.py` covers private-by-default types,
 inheritance and settings, the guard (ids, copied text, no false alarms on stock phrases, its speed with 2,000
 private items), every AI path refusing or filtering private items, the agent tools and memory, the local-model
-exception, the audit log and its rotation, and exports.
+exception, the audit log and its rotation, and exports. `tests/test_agent_video.py` covers the studio: off by
+default, each agent's sandbox flags, Claude's sandbox settings, environment allowlist and tool-list check, the
+refusal where Claude has no sandbox, the privacy check and the private paper, and that only the video leaves the
+scratch folder; `tests/test_manim.py` the script filter.
 
 
 The exact command line, lockdown method, version verified and remaining risk for each command-line agent (Codex, Antigravity, Gemini, Copilot, OpenCode, Qwen Code, Cursor) are in [docs/agents.md](docs/agents.md).
