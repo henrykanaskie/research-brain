@@ -241,8 +241,8 @@ def test_a_block_in_a_reply_is_found_the_same():
     old = re.compile(r"```[^\n]*\n(.*?)\n?```", re.S)
     new = re.compile(r"(?<!`)```[^\n]*\n(.*?)\n?```", re.S)
     import inspect
-    from research_brain import server
-    assert new.pattern in inspect.getsource(server)
+    from research_brain import blocks_api
+    assert new.pattern in inspect.getsource(blocks_api)
     _fuzz(["`", "```", "````", "\n", "a", " ", "py"], lambda s: _same(old.search(s) and old.search(s).group(1),
                                                                     new.search(s) and new.search(s).group(1), s))
     _quick(new.search, *RUNS)
