@@ -37,6 +37,9 @@ start one), the system prompt is ours, and nothing from the user's folder is rea
         any      where the CLI keeps the sign-in in a file instead (no keyring: a computer without a
                  desktop session, WSL, SSH, a locked Keychain), that one file,
                  ~/.gemini/antigravity-cli/antigravity-oauth-token, is linked into the private home
+        any      since 1.5.30 the CLI reads a keyring sign-in only when the empty file
+                 ~/.gemini/antigravity-unified-session stands beside it (without it `agy models` says
+                 "Please sign in" although the Keychain holds the sign-in): it is linked in too
   env   AGY_*, ANTIGRAVITY_* and API keys are dropped (the run uses the Google sign-in, never a paid key or
         another gateway); AGY_CA_CERT is kept; the CLI's auto-update is off.
   Tool guard: the first event must report permission mode "strict" and our agent, and any tool step kills
@@ -141,6 +144,7 @@ MAX_PROMPT_BYTES = 180_000   # the CLI keeps about 191,500 bytes of a request an
 
 
 TOKEN_FILE = (".gemini", "antigravity-cli", "antigravity-oauth-token")   # the sign-in, where no keyring holds it
+SESSION_MARK = (".gemini", "antigravity-unified-session")   # empty; says "the keyring holds a sign-in" (1.5.30)
 USER_SETTINGS = (".gemini", "antigravity-cli", "settings.json")   # the user's settings: in a private home, ours
 ACP_INIT, ACP_NEW, ACP_MODEL, ACP_PROMPT = 1, 2, 3, 4   # the ids of the four requests of a run with pictures
 HOME_VARS = ("HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "HOMEDRIVE", "HOMEPATH", "XDG_CONFIG_HOME",
@@ -189,10 +193,10 @@ def private_home(workdir: Path) -> dict:
         link = home / "Library" / "Keychains"
         if keys.is_dir() and not link.exists():
             _link(keys, link, folder=True)
-    token = Path.home().joinpath(*TOKEN_FILE)
-    mine = home.joinpath(*TOKEN_FILE)
-    if token.is_file() and not mine.exists():
-        _link(token, mine)
+    for part in (TOKEN_FILE, SESSION_MARK):
+        theirs, mine = Path.home().joinpath(*part), home.joinpath(*part)
+        if theirs.is_file() and not mine.exists():
+            _link(theirs, mine)
     return env
 
 

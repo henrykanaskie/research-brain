@@ -448,7 +448,9 @@ def test_lockdown_command_env_and_cwd(fake, bid):
                      "gemini": {".gemini/settings.json", ".rb/deny-all.toml", ".rb/system.md"},
                      "copilot": {".github/copilot/settings.json"},
                      "opencode": {".rb/opencode.json"}, "qwen": set(), "cursor": {".cursor/cli.json"}}[bid]
-    assert set(r["files"]) == allowed_files, (bid, r["files"].keys())
+    # the two pointers to the user's own sign-in go along when this computer has them (app/agents/antigravity.py)
+    sign_in = {"home/.gemini/antigravity-cli/antigravity-oauth-token", "home/.gemini/antigravity-unified-session"}
+    assert set(r["files"]) - sign_in == allowed_files, (bid, r["files"].keys())
     # the system prompt reached the CLI the way each one takes it
     sysmark = {"codex": lambda: r["files"][".rb/instructions.md"],
                "antigravity": lambda: r["files"][".agents/agents/rb.md"],
@@ -615,7 +617,8 @@ def test_antigravity_reads_pictures_beside_the_text_with_no_tool(fake, monkeypat
     assert settings == ag.SETTINGS and settings["toolPermission"] == "strict" and settings["permissions"]["allow"] == []
     assert "modelProvider" not in settings
     assert set(r["files"]) <= {".agents/agents/rb.md", "home/.gemini/antigravity-cli/settings.json",
-                               "home/.gemini/antigravity-cli/antigravity-oauth-token"}
+                               "home/.gemini/antigravity-cli/antigravity-oauth-token",
+                               "home/.gemini/antigravity-unified-session"}
     by = {m["method"]: m for m in r["requests"]}
     assert [m["method"] for m in r["requests"]] == ["initialize", "session/new", "session/set_model", "session/prompt"]
     caps = by["initialize"]["params"]["clientCapabilities"]
@@ -962,6 +965,24 @@ def test_antigravity_gets_a_private_home_on_every_system(fake, tmp_path, monkeyp
     monkeypatch.setattr(os, "link", lambda *a, **k: (_ for _ in ()).throw(OSError("other drive")))
     ag.private_home(tmp_path / "wd2")
     assert (tmp_path / "wd2" / "home").joinpath(*ag.TOKEN_FILE).read_text() == "SIGN-IN-FILE"
+
+
+def test_antigravity_private_home_gets_the_keyring_sign_in_marker(tmp_path, monkeypatch):
+    """Since 1.5.30 the CLI reads a sign-in from the keyring only when the empty file
+    ~/.gemini/antigravity-unified-session exists: without it in the run's private home, `agy models` answered
+    "Please sign in" for a signed-in user and Settings said "installed, not signed in" (seen with the real CLI).
+    The marker goes along when the user has one, and only then."""
+    from research_brain.agents import antigravity as ag
+    user = tmp_path / "user"
+    (user / ".gemini").mkdir(parents=True)
+    monkeypatch.setattr(Path, "home", classmethod(lambda cls: user))
+    ag.private_home(tmp_path / "none")
+    assert not (tmp_path / "none" / "home").joinpath(*ag.SESSION_MARK).exists()
+    user.joinpath(*ag.SESSION_MARK).write_bytes(b"")
+    ag.private_home(tmp_path / "wd")
+    mark = (tmp_path / "wd" / "home").joinpath(*ag.SESSION_MARK)
+    assert mark.is_file() and mark.read_bytes() == b""
+    assert sorted(p.name for p in (tmp_path / "wd" / "home" / ".gemini").iterdir()) == ["antigravity-unified-session"]
 
 
 def test_antigravity_is_found_where_googles_installer_puts_it(tmp_path, monkeypatch, settings_dir):
