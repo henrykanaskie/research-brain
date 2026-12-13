@@ -648,6 +648,17 @@ body.panel-open .chat { right: var(--panel-w); }
 /* LaTeX tools placement */
 .le-tools { margin-top: 2px; }
 
+/* the top bar's buttons need about 1100px beside the name and the search box: below that the name and the
+   rules between groups go, then the buttons close up, so Settings never leaves the window before the phone
+   layout takes over at 900 (tests/e2e/test_dialogs_fit_e2e.py opens the menus at 1024) */
+@media (max-width: 1120px) {
+  .brand-name, #topbar .tb-sep { display: none; }
+}
+@media (max-width: 1010px) {
+  #topbar { gap: 8px; }
+  #topbar .tb-group { gap: 4px; }
+  #topbar .btn { padding-left: 8px; padding-right: 8px; }
+}
 @media (max-width: 960px) {
   .legend { display: none; }
   .status-text { display: none; }
