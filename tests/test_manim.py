@@ -116,7 +116,6 @@ def test_find_untypeset_math_and_flagship_model_routing():
     assert budget.flagship_model("claude") == ""
     with budget.heavy_job():
         assert budget.flagship_model("claude") == "opus"
-        assert budget.flagship_model("gemini") == "gemini-2.5-pro"
         assert budget.flagship_model("ollama") == ""
         picked = budget._pick_flagship_from_list(
             "antigravity",

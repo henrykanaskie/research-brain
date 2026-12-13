@@ -18,7 +18,7 @@ import time
 
 from .base import AgentError, Backend, Detection, ToolGuardError  # noqa: F401
 
-ORDER = ("claude", "codex", "antigravity", "gemini", "copilot", "opencode", "qwen", "cursor", "ollama", "openai-local")
+ORDER = ("claude", "codex", "antigravity", "copilot", "opencode", "qwen", "cursor", "ollama", "openai-local")
 _SKIP = {"base", "research"}
 
 _backends: dict[str, Backend] = {}

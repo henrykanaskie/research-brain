@@ -840,7 +840,7 @@
       lm.addEventListener('change', () => save({ light_model_small_jobs: lm.checked },
         lm.checked ? 'Small jobs use the lighter model.' : 'Small jobs use your chosen model.'));
       box.append(el('label', { class: 'ls-check', for: 'ls-light-model' }, lm,
-        el('span', { text: 'Use a lighter model for small jobs: explaining a link, checking a review answer, suggesting idea cards (Claude: Haiku, Gemini: Flash).' })));
+        el('span', { text: 'Use a lighter model for small jobs: explaining a link, checking a review answer, suggesting idea cards (Claude: Haiku).' })));
       // app/budget.py DEPTHS: how long the AI thinks before a chat answer (Claude Code's --effort), and how much it reads
       box.append(el('div', { class: 'ls-h', text: 'Answer depth', style: 'margin-top:12px' }));
       for (const [id, name, desc] of [['fast', 'Fast', 'quickest, with the least thinking: answers at once unless the question needs more'],
@@ -1244,7 +1244,7 @@
       description: 'Profile, where your library is saved, open-access PDFs, export and import.',
       aliases: ['settings', 'preferences', 'profile', 'unpaywall', 'email', 'storage', 'data folder', 'vault'], run: () => openSettings() });
     C.register({ id: 'agent.choose', title: 'Choose AI agent', group: 'General',
-      description: 'Pick which AI tool on this computer research_brain uses: Claude Code, Codex, Antigravity, Gemini, Copilot, Ollama and more. No API key.',
+      description: 'Pick which AI tool on this computer research_brain uses: Claude Code, Codex, Antigravity, Copilot, Ollama and more. No API key.',
       aliases: ['ai', 'agent', 'model', 'claude', 'codex', 'antigravity', 'agy', 'gemini', 'copilot', 'ollama', 'lm studio', 'llm', 'backend'], run: () => openSettings('agent') });
     C.register({ id: 'library.switchProfile', title: 'Switch profile', group: 'Library',
       description: 'Open another library on this computer, or create one.',

@@ -1,5 +1,5 @@
 """Google Antigravity CLI (`agy`), on the user's Google sign-in. Google's successor to the Gemini CLI: a
-separate program with its own flags, settings and sign-in (the Gemini CLI adapter is app/agents/gemini.py).
+separate program with its own flags, settings and sign-in (the Gemini CLI itself is gone, and so is its adapter).
 
 The lockdown is the same on macOS, Windows and Linux: the same command line, the same files and a private
 home folder. Verified against Antigravity CLI 1.5.27 by running the real CLI against a local mock Gemini API

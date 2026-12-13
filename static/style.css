@@ -1883,7 +1883,6 @@ html .mk-item[aria-checked="true"] svg, html .mk-chip-lbl svg { color: var(--red
 .usage-pop .up-meter > span { display: block; height: 100%; background: var(--ink-2); border-radius: 4px; transition: width .2s ease; }
 .usage-pop .up-win[data-provider="antigravity"] .up-meter > span { background: var(--violet); }
 .usage-pop .up-win[data-provider="codex"] .up-meter > span { background: var(--moss); }
-.usage-pop .up-win[data-provider="gemini"] .up-meter > span { background: var(--machine); }
 .usage-pop .up-win.near .up-meter > span { background: var(--red); }
 .usage-pop .up-refresh { font-size: 11px; text-transform: none; letter-spacing: 0; padding: 1px 6px; }
 .usage-pop .up-win.near .up-win-top b { color: var(--red); }

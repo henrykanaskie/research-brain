@@ -381,7 +381,6 @@ An AI adds summary critiques, explanations of links, and **Ask your library**. E
 | **Antigravity CLI** (recommended; Windows, Mac, Linux) | free with a Google account, within a weekly limit |
 | **Ollama** or **LM Studio** | free and offline, but needs a powerful computer |
 | **GitHub Copilot CLI** | small free monthly allowance (version 1.0.109 or newer) |
-| **Gemini CLI** | only if you already have it (the `gemini` command); free with a Google account, within a limit |
 | Claude Code, Codex CLI, Cursor | your existing Claude, ChatGPT or Cursor plan |
 
 <details>
@@ -393,7 +392,6 @@ An AI adds summary critiques, explanations of links, and **Ask your library**. E
 - Antigravity CLI is Google's newer command-line AI. Per Google's plans page it is free with a personal Google
   account, with a limit that refreshes weekly. Paid Google AI plans (Pro, Ultra) have higher limits. Limits
   change, and `agy usage` shows how much you have left.
-- The older Gemini CLI entry still works for people who have the `gemini` command.
 - Ollama and LM Studio models take several GB each, and their answers are weaker.
 - Free plans and their limits change; check the provider's current terms.
 - To keep usage low, research brain sends only the passages a question needs (*Balanced* in **Library settings ›
@@ -532,7 +530,7 @@ own documentation says how to remove them. `uv cache clean` frees the installer'
 | The app doesn't open, or closes at once | Read the end of the log (see [Reporting a problem](#reporting-a-problem)). |
 | The first start is slow | Normal once; later starts take about a second. |
 | Antigravity CLI is installed but research brain says not signed in | Run `agy` in Terminal (Windows: PowerShell), choose **Google OAuth**, finish in the browser, type `/exit`, then click **Check again** in Settings. |
-| The AI shows a red dot | In Terminal (Windows: PowerShell), run the AI's name (`agy`, `gemini`, `claude`…), sign in, and pick it again. |
+| The AI shows a red dot | In Terminal (Windows: PowerShell), run the AI's name (`agy`, `claude`…), sign in, and pick it again. |
 | *Copilot … is too old* | Run `copilot update`. |
 | Not much disk space | Run `uv cache clean`, and prefer Antigravity over Ollama. |
 | *Rate limited* or *couldn't reach* when adding papers | Add [free keys](#free-keys-for-looking-papers-up-recommended). |
@@ -586,7 +584,7 @@ including how a library-format change is handled: [docs/releasing.md](docs/relea
 research_brain knows, whether it is installed and signed in, and how to install the ones that aren't.
 Pick one; the top bar then says "<agent> ready". Each installed agent has a **Test** button that asks one small
 question and shows the answer, or the reason it failed. Without a choice, the first one found is used, in this
-order: Claude Code, Codex CLI, Antigravity CLI, Gemini CLI, GitHub Copilot CLI, OpenCode, Cursor agent, Ollama, LM Studio.
+order: Claude Code, Codex CLI, Antigravity CLI, GitHub Copilot CLI, OpenCode, Cursor agent, Ollama, LM Studio.
 
 research_brain never asks for an API key. It runs the tool you already use, signed in with your own
 account, so what it costs is whatever that tool costs you. Roughly (check each provider's current terms;
@@ -597,7 +595,6 @@ plans and free tiers change):
 | Claude Code | your Claude plan |
 | Codex CLI | your ChatGPT plan |
 | Antigravity CLI | your Google account (free within a weekly limit, per Google's plans page; limits change) |
-| Gemini CLI | your Google account (it has had a free tier for personal accounts) |
 | GitHub Copilot CLI | your GitHub Copilot plan (GitHub has offered a limited free plan) |
 | OpenCode, Cursor agent | the account or plan you signed them in with |
 | Ollama, LM Studio (or any OpenAI-compatible server on this computer) | free and offline; needs a capable machine, and answers are weaker than the big hosted agents |
@@ -652,7 +649,7 @@ write the summary or notes, **C** critique, **Alt+C** cite papers, **Shift+L** l
 - Private notes are never sent (see [Private notes](#private-notes-your-own-ideas-stay-on-your-computer)).
 - **Web search** is the one exception: off by default, allowed in **Library settings › Permissions**, and only
   in a General chat with Claude Code.
-- With another AI (a model on your computer, Codex, Gemini), turning on the globe searches **published papers
+- With another AI (a model on your computer, Codex, Copilot), turning on the globe searches **published papers
   only**: research brain itself sends the question's key words (nothing from your library, never anything private,
   no key or e-mail address) to OpenAlex, arXiv and Crossref, and gives the AI the titles and abstracts it found.
   The answer says which registries answered; these are search results, not checked sources. Offline stops it.

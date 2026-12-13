@@ -1107,7 +1107,7 @@ def now_kinetic(page):
 def test_viewer_ask_names_your_ai_survives_slow_answers_and_says_when_research_brain_is_down(env, tmp_path):
     """The extension opens PDFs in research brain's viewer, and its Ask tab is the AI the extension leads to (the
     extension itself has none). Against a server of its own whose fake AI writes slowly (about 50 s an answer):
-    a slow answer arrives whole; labels name the configured AI ("Claude" for Claude Code, "Gemini" when Gemini is
+    a slow answer arrives whole; labels name the configured AI ("Claude" for Claude Code, "Copilot" when Copilot is
     chosen, never "Claude" then); research brain stopping mid-answer, and research brain not running at all, are
     said in words, never the browser's "Failed to fetch" under the AI's name. The extension's own relay says the
     same kind of thing for a server that is down."""
@@ -1172,30 +1172,30 @@ def test_viewer_ask_names_your_ai_survives_slow_answers_and_says_when_research_b
             sw.evaluate(f"chrome.storage.local.set({{server: {json.dumps(env['base'])}}})")
         assert got["ok"] is False and got["offline"] and "research brain isn't open" in got["error"], got
 
-    # Gemini chosen in Settings: every label says Gemini, none says Claude (the module's server, its status
-    # reporting Gemini as the active agent)
-    r = requests.post(env["base"] + "/api/import/pdf", files={"file": ("gem.pdf", _pdf_bytes("Gemini label zqg paper"), "application/pdf")},
+    # Copilot chosen in Settings: every label says Copilot, none says Claude (the module's server, its status
+    # reporting Copilot as the active agent)
+    r = requests.post(env["base"] + "/api/import/pdf", files={"file": ("cop.pdf", _pdf_bytes("Copilot label zqg paper"), "application/pdf")},
                       timeout=60)
     assert r.status_code == 201, r.text
     nid = r.json()["id"]
     viewer = ctx.new_page()
 
-    def as_gemini(route):
+    def as_copilot(route):
         resp = route.fetch()
         st = resp.json()
-        st["agent"] = {**(st.get("agent") or {}), "id": "gemini", "name": "Gemini CLI"}
+        st["agent"] = {**(st.get("agent") or {}), "id": "copilot", "name": "GitHub Copilot CLI"}
         route.fulfill(response=resp, json=st)
-    viewer.route(f"{env['base']}/api/status", as_gemini)
+    viewer.route(f"{env['base']}/api/status", as_copilot)
     viewer.goto(f"{env['base']}/viewer/{nid}")
-    expect(viewer.locator("#askAgent")).to_have_text("Gemini")
+    expect(viewer.locator("#askAgent")).to_have_text("Copilot")
     viewer.locator("#tabAsk").click()
-    expect(viewer.locator("#askLog .ask-empty")).to_contain_text("Ask Gemini anything about")
-    assert viewer.locator("#tabAsk").get_attribute("title") == "Ask Gemini about this paper (A)"
-    assert viewer.locator("#askSelBtn").get_attribute("title").startswith("Ask Gemini about this passage")
+    expect(viewer.locator("#askLog .ask-empty")).to_contain_text("Ask Copilot anything about")
+    assert viewer.locator("#tabAsk").get_attribute("title") == "Ask Copilot about this paper (A)"
+    assert viewer.locator("#askSelBtn").get_attribute("title").startswith("Ask Copilot about this passage")
     viewer.locator("#askInput").fill("One line?")
     viewer.locator("#askInput").press("Enter")
     expect(viewer.locator("#askLog .am.ai:not(.wait) .txt:not(.live)").last).to_be_visible(timeout=30_000)
-    expect(viewer.locator("#askLog .am.ai .who").last).to_have_text("Gemini")
+    expect(viewer.locator("#askLog .am.ai .who").last).to_have_text("Copilot")
     labels = viewer.evaluate("""() => [...document.querySelectorAll('#askPane .who, #askPane .ask-empty, #tabAsk, #askSelBtn, #askSend, #askNew')]
         .map((e) => [e.textContent, e.title || '', e.getAttribute('aria-label') || ''].join(' '))""")
     assert not any("Claude" in t for t in labels), labels

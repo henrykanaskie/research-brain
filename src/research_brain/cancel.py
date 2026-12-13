@@ -2,7 +2,7 @@
 
 The page names each answer it streams (the X-RB-Stream header). POST /api/stream/cancel {id}, or the page dropping
 the connection, stops that answer (server._sse):
-  * every agent process started for it (claude -p, codex, gemini, ...) is killed with its children, and one that
+  * every agent process started for it (claude -p, codex, agy, ...) is killed with its children, and one that
     starts after the stop (a later round of a loop) is killed as it starts, so nothing goes on costing tokens;
   * hooks registered for it run: a live chat session (app/chat_session.py) is sent an interrupt instead, which
     ends the turn and keeps the conversation for the next question; the heartbeat thread stops waiting;

@@ -51,7 +51,7 @@ TABLE: dict[str, tuple[int, int, int]] = {
 
 # The provider's small model, used for short mechanical jobs when "lighter model for small jobs" is on.
 # Only for agents whose CLI takes a stable alias; others keep the model the user picked.
-LIGHT_MODELS = {"claude": "haiku", "gemini": "gemini-2.5-flash"}
+LIGHT_MODELS = {"claude": "haiku"}
 
 SMALL_JOBS = ("explain", "review check", "card-extraction", "question summary", "region names")
 
@@ -59,7 +59,7 @@ _small = contextvars.ContextVar("rb_small_job", default=False)
 _heavy = contextvars.ContextVar("rb_heavy_job", default=False)
 
 HEAVY_KINDS = frozenset({"manim", "page", "explore", "svg", "diagram", "chart", "slides"})
-FLAGSHIP_MODELS = {"claude": "opus", "gemini": "gemini-2.5-pro"}
+FLAGSHIP_MODELS = {"claude": "opus"}
 
 
 def _settings() -> dict:

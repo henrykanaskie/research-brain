@@ -1,4 +1,4 @@
-"""Shared machinery for the locked-down agent-CLI adapters (codex, antigravity, gemini, copilot, opencode, qwen,
+"""Shared machinery for the locked-down agent-CLI adapters (codex, antigravity, copilot, opencode, qwen,
 cursor).
 
 Not an adapter itself (the leading underscore keeps the registry from treating it as one). Each adapter

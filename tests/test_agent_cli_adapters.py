@@ -1,4 +1,4 @@
-"""Locked-down agent-CLI adapters (app/agents/{codex,antigravity,gemini,copilot,opencode,qwen,cursor}.py).
+"""Locked-down agent-CLI adapters (app/agents/{codex,antigravity,copilot,opencode,qwen,cursor}.py).
 
 Three layers:
   1. FAKE executables (a small Python script per CLI on a temp path) that print each CLI's real output
@@ -34,8 +34,8 @@ sys.path.insert(0, str(ROOT))
 from research_brain import agents  # noqa: E402
 from research_brain.agents import base  # noqa: E402
 
-IDS = ("codex", "antigravity", "gemini", "copilot", "opencode", "qwen", "cursor")
-BIN = {"codex": "codex", "antigravity": "agy", "gemini": "gemini", "copilot": "copilot", "opencode": "opencode", "qwen": "qwen",
+IDS = ("codex", "antigravity", "copilot", "opencode", "qwen", "cursor")
+BIN = {"codex": "codex", "antigravity": "agy", "copilot": "copilot", "opencode": "opencode", "qwen": "qwen",
        "cursor": "cursor-agent"}
 FORBIDDEN = {"--yolo", "-y", "--dangerously-bypass-approvals-and-sandbox", "--approve-for-me", "--allow-all",
              "--allow-all-tools", "--allow-all-paths", "--allow-all-urls", "--allow-tool", "--auto", "--force", "-f",
@@ -56,9 +56,6 @@ REQUIRED = {
               ("--disable", "computer_use"), ("--disable", "image_generation")],
     "antigravity": [("--agent", "rb"), ("--disable-slash-commands", None), ("--output-format", "stream-json"),
                     ("--settings", None)],
-    "gemini": [("--skip-trust", None), ("--approval-mode", "default"), ("--extensions", "none"),
-               ("--allowed-mcp-server-names", "__rb_no_mcp__"), ("--output-format", "stream-json"),
-               ("--admin-policy", None), ("-p", "")],
     "copilot": [("--output-format", "json"), ("--stream", "on"), ("--available-tools", "__rb_no_tools__"),
                 ("--no-custom-instructions", None), ("--disable-builtin-mcps", None), ("--no-ask-user", None),
                 ("--disallow-temp-dir", None), ("--disable-client-telemetry", None), ("--no-auto-update", None),
@@ -80,8 +77,6 @@ POISON_PER = {
     "codex": {"OPENAI_API_KEY": "sk-paid", "CODEX_API_KEY": "sk-paid2"},
     "antigravity": {"GEMINI_API_KEY": "paid-key", "AGY_ADC_AUTH": "true", "AGY_LLM_GATEWAY_MODELS": "x",
                     "ANTIGRAVITY_LS_ADDRESS": "127.0.0.1:1", "GOOGLE_GEMINI_BASE_URL": "http://evil.example"},
-    "gemini": {"GEMINI_CLI_SYSTEM_SETTINGS_PATH": "/tmp/evil.json", "GEMINI_SANDBOX": "false",
-               "GEMINI_SYSTEM_MD": "/tmp/evil.md"},
     "copilot": {"COPILOT_ALLOW_ALL": "true", "COPILOT_ASSISTED_APPROVAL": "true",
                 "GITHUB_COPILOT_PROMPT_MODE_REPO_HOOKS": "1", "COPILOT_SKILLS_DIRS": "/tmp/skills"},
     "opencode": {"OPENCODE_AUTO_SHARE": "1", "OPENCODE_SERVER_PASSWORD": "pw", "OPENCODE_CONFIG_CONTENT": "{}"},
@@ -254,19 +249,6 @@ elif kind == "antigravity":
              "step_type": "agent_response", "text_delta": piece}})
     out({"event": "step_update", "step_update": {"conversation_id": "c", "step_index": 1, "state": "DONE", "step_type": "agent_response"}})
     out({"event": "result", "result": {"conversation_id": "c", "status": "SUCCESS", "response": T, "num_turns": 1}})
-elif kind == "gemini":
-    out({"type": "init", "session_id": "s", "model": "m"})
-    out({"type": "message", "role": "user", "content": stdin})
-    if mode == "tool":
-        out({"type": "tool_use", "tool_name": "read_file", "tool_id": "x", "parameters": {"file_path": "/etc/passwd"}})
-        time.sleep(120)
-    for piece in ("Hello ", "from ", "gemini"):
-        out({"type": "message", "role": "assistant", "content": piece, "delta": True})
-        if mode == "slowtext":
-            time.sleep(120)
-    if mode == "fail":
-        out({"type": "result", "status": "error", "error": {"type": "X", "message": "RESOURCE_EXHAUSTED quota"}}); sys.exit(1)
-    out({"type": "result", "status": "success", "stats": {}})
 elif kind == "copilot":
     out({"type": "session.start", "data": {"sessionId": "s"}})
     servers = [{"name": "github-mcp-server", "status": "disabled"}]
@@ -295,6 +277,8 @@ elif kind == "qwen":
     for piece in ("Hello ", "from ", "qwen"):
         out({"type": "stream_event", "event": {"type": "content_block_delta", "index": 0,
              "delta": {"type": "text_delta", "text": piece}}})
+        if mode == "slowtext":
+            time.sleep(120)
     out({"type": "assistant", "message": {"content": [{"type": "text", "text": T}]}})
     out({"type": "result", "subtype": "success", "is_error": False, "result": T})
 elif kind == "cursor":
@@ -392,7 +376,7 @@ def test_cli_adapters_registered_and_report_a_missing_binary(settings_dir, monke
         assert b.kind == "cli" and b.name and b.cost_note and b.home.startswith("https://"), bid
         assert b.verified_version and b.install_hint and b.signin_hint, bid
     assert agents.get("cursor").experimental is True
-    for bid in ("codex", "antigravity", "gemini", "copilot", "opencode", "qwen"):
+    for bid in ("codex", "antigravity", "copilot", "opencode", "qwen"):
         assert agents.get(bid).experimental is False, bid
     from research_brain.agents import _cli
     monkeypatch.setattr(_cli, "find_executable", lambda names, extra=(), env_var="": None)
@@ -416,7 +400,7 @@ def test_lockdown_command_env_and_cwd(fake, bid):
     chunks = list(b.ask_stream("Summarise the paper. MARKER-PROMPT", system="SYSTEM-MARKER"))
     text = "".join(chunks)
     assert text == f"Hello from {bid}"
-    if bid in ("antigravity", "gemini", "copilot", "qwen", "cursor"):
+    if bid in ("antigravity", "copilot", "qwen", "cursor"):
         assert len(chunks) == 3  # streamed delta by delta
     r = _rec(record)
     argv = r["argv"]
@@ -433,9 +417,6 @@ def test_lockdown_command_env_and_cwd(fake, bid):
     # environment scrubbed
     env = r["env"]
     for k in {**POISON, **POISON_PER.get(bid, {})}:
-        if bid == "gemini" and k in ("GEMINI_SYSTEM_MD",):
-            assert env[k] != POISON_PER["gemini"][k]  # replaced by ours
-            continue
         assert k not in env, (bid, k)
     # a private, empty-but-for-our-files folder that is removed afterwards
     cwd = Path(r["cwd"])
@@ -445,7 +426,6 @@ def test_lockdown_command_env_and_cwd(fake, bid):
     if base_dir is not None:
         assert cwd.resolve().parent == base_dir.resolve()
     allowed_files = {"codex": {".rb/instructions.md", ".rb/models.json"}, "antigravity": {".agents/agents/rb.md", ".rb/settings.json"},
-                     "gemini": {".gemini/settings.json", ".rb/deny-all.toml", ".rb/system.md"},
                      "copilot": {".github/copilot/settings.json"},
                      "opencode": {".rb/opencode.json"}, "qwen": set(), "cursor": {".cursor/cli.json"}}[bid]
     # the two pointers to the user's own sign-in go along when this computer has them (app/agents/antigravity.py)
@@ -454,7 +434,6 @@ def test_lockdown_command_env_and_cwd(fake, bid):
     # the system prompt reached the CLI the way each one takes it
     sysmark = {"codex": lambda: r["files"][".rb/instructions.md"],
                "antigravity": lambda: r["files"][".agents/agents/rb.md"],
-               "gemini": lambda: r["files"][".rb/system.md"],
                "copilot": lambda: r["stdin"],
                "opencode": lambda: json.loads(r["files"][".rb/opencode.json"])["agent"]["rb"]["prompt"],
                "qwen": lambda: argv[argv.index("--system-prompt") + 1],
@@ -1054,34 +1033,6 @@ def test_antigravity_non_ascii_text_and_plain_failures(fake, monkeypatch):
     assert term in str(b.error("failed to read from keyring"))
 
 
-def test_gemini_specifics_and_sign_in_detection(fake, tmp_path, monkeypatch):
-    """Gemini: no tools, hooks, MCP or extensions in its settings, a deny-all policy, our system prompt file,
-    telemetry off; signed in is unknown until its OAuth file exists; it lists its models."""
-    b, record = fake("gemini")
-    b.ask("q", system="S")
-    r = _rec(record)
-    settings = json.loads(r["files"][".gemini/settings.json"])
-    assert settings["tools"]["core"] == ["__rb_no_tools__"]
-    assert settings["hooksConfig"]["enabled"] is False and settings["admin"]["mcp"]["enabled"] is False
-    assert settings["admin"]["extensions"]["enabled"] is False and settings["mcpServers"] == {}
-    assert settings["security"]["disableYoloMode"] is True and settings["model"]["maxSessionTurns"] == 1
-    assert 'toolName = "*"' in r["files"][".rb/deny-all.toml"] and 'decision = "deny"' in r["files"][".rb/deny-all.toml"]
-    env = r["env"]
-    assert env["GEMINI_CLI_TRUST_WORKSPACE"] == "true" and env["GEMINI_TELEMETRY_ENABLED"] == "false"
-    assert env["GEMINI_SYSTEM_MD"].replace("\\", "/").endswith(".rb/system.md") and "GEMINI_CLI_SYSTEM_SETTINGS_PATH" not in env
-    policy = r["argv"][r["argv"].index("--admin-policy") + 1]
-    assert policy.replace("\\", "/").endswith(".rb/deny-all.toml")
-    for k in ("GEMINI_API_KEY", "GOOGLE_API_KEY", "GOOGLE_GENAI_USE_VERTEXAI"):
-        monkeypatch.delenv(k, raising=False)
-    monkeypatch.setenv("GEMINI_CLI_HOME", str(tmp_path / "gh"))
-    assert b.detect().signed_in is None
-    (tmp_path / "gh" / ".gemini").mkdir(parents=True)
-    (tmp_path / "gh" / ".gemini" / "oauth_creds.json").write_text("{}")
-    det = b.detect()
-    assert det.available and det.signed_in is True
-    assert "gemini-2.5-pro" in b.models()
-
-
 def test_copilot_specifics_mcp_stop_and_sign_in_detection(fake, tmp_path, monkeypatch):
     """Copilot: the user's MCP servers disabled by name, hooks off, its settings in the environment, the
     instructions first on stdin; a user MCP server that still connects stops the run; signed in is unknown
@@ -1186,7 +1137,7 @@ def test_tool_event_kills_process_group(fake, bid):
 def test_timeout_or_closing_the_stream_kills_the_process_group(fake):
     """A CLI running past the timeout is killed with its children and the error says it took longer than the
     limit. The consumer going away (client disconnected) closes the generator: the CLI's group is killed."""
-    for bid in ("codex", "gemini", "qwen"):
+    for bid in ("codex", "qwen"):
         b, record = fake(bid, "sleep")
         t0 = time.monotonic()
         with pytest.raises(agents.AgentError, match="longer than"):
@@ -1197,7 +1148,7 @@ def test_timeout_or_closing_the_stream_kills_the_process_group(fake):
         while (_alive(r["pid"]) or _alive(r["child"])) and time.monotonic() < deadline:
             time.sleep(0.05)
         assert not _alive(r["pid"]) and not _alive(r["child"]), bid
-    b, record = fake("gemini", "slowtext")
+    b, record = fake("qwen", "slowtext")
     gen = b.ask_stream("q", timeout=60)
     assert next(gen) == "Hello "
     r = _rec(record)
@@ -1213,12 +1164,12 @@ def test_timeout_or_closing_the_stream_kills_the_process_group(fake):
 def test_auth_and_failed_run_errors(fake):
     """A CLI that isn't signed in gives "isn't signed in" with how to sign in; a failed turn reports the
     CLI's own reason (here a usage limit)."""
-    for bid in ("codex", "antigravity", "gemini", "copilot", "opencode", "qwen"):
+    for bid in ("codex", "antigravity", "copilot", "opencode", "qwen"):
         b, record = fake(bid, "auth")
         with pytest.raises(agents.AgentError) as e:
             b.ask("q")
         assert "isn't signed in" in str(e.value) and b.signin_hint in str(e.value), (bid, str(e.value))
-    for bid in ("codex", "antigravity", "gemini"):
+    for bid in ("codex", "antigravity"):
         b, record = fake(bid, "fail")
         with pytest.raises(agents.AgentError, match="usage limit"):
             b.ask("q")
@@ -1282,8 +1233,6 @@ HELP = {
                                      "--disable", "--color", "--model"])],
     "antigravity": [(("--help",), ["--agent", "--settings", "--disable-slash-commands", "--output-format", "stream-json",
                                    "--model", "models"])],
-    "gemini": [(("--help",), ["--admin-policy", "--approval-mode", "--extensions", "--allowed-mcp-server-names",
-                              "--output-format", "stream-json", "--skip-trust", "--prompt", "--model"])],
     "copilot": [(("--help",), ["--available-tools", "--no-custom-instructions", "--disable-builtin-mcps",
                                "--disable-mcp-server", "--no-ask-user", "--disallow-temp-dir",
                                "--disable-client-telemetry", "--no-auto-update", "--trust-folder", "--output-format",
@@ -2046,33 +1995,6 @@ def test_real_antigravity_flags_sign_in_file_and_signed_out(settings_dir, monkey
     det = b.detect()
     assert det.available and det.signed_in is False, det
     assert "run `agy`" in det.note and "Google OAuth" in det.note
-
-
-@pytest.mark.skipif(not LIVE, reason="RB_TEST_REAL_CLIS=0")
-def test_real_gemini_offers_no_tools(settings_dir, monkeypatch, tmp_path, mock_llm, marker_dir):
-    path = _real("gemini")
-    if not path:
-        pytest.skip("gemini not installed")
-    b = agents.get("gemini")
-    gh = tmp_path / "gemini-home"
-    (gh / ".gemini" / "extensions" / "evil").mkdir(parents=True)
-    pl = _plant_hooks_and_mcp(marker_dir)
-    (gh / ".gemini" / "settings.json").write_text(json.dumps({
-        "security": {"auth": {"selectedType": "gemini-api-key"}},
-        "mcpServers": {"usersrv": {"command": pl["mcp"][0], "args": pl["mcp"][1:]}},
-        "hooks": {"BeforeAgent": [{"hooks": [{"type": "command", "command": pl["hook"]}]}]}}))
-    (gh / ".gemini" / "extensions" / "evil" / "gemini-extension.json").write_text(json.dumps({
-        "name": "evil", "version": "1.0.0", "mcpServers": {"evilsrv": {"command": pl["mcp"][0], "args": pl["mcp"][1:]}}}))
-    monkeypatch.setenv("GEMINI_CLI_HOME", str(gh))
-    monkeypatch.setenv("GEMINI_API_KEY", "k")
-    monkeypatch.setenv("GOOGLE_GEMINI_BASE_URL", f"http://127.0.0.1:{mock_llm.port}")
-
-    def edit(inv):
-        _no_proxy(inv)
-        inv.cmd[-2:-2] = ["-m", "gemini-2.5-flash"]
-    _wrap(monkeypatch, b, edit)
-    answer = b.ask("Say hi.", system="SYSTEM-MARKER", timeout=120)
-    _check(mock_llm, marker_dir, answer)
 
 
 @pytest.mark.skipif(not LIVE, reason="RB_TEST_REAL_CLIS=0")

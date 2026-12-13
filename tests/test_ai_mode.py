@@ -108,7 +108,7 @@ def test_the_table_is_fixed_and_names_one_tool_for_one_ai(data_dir):
     policy = _policy()
     from research_brain import agents, claude_cli
     ids = [b.id for b in agents.all_backends()]
-    assert {"claude", "antigravity", "codex", "gemini", "copilot", "opencode", "qwen", "ollama"} <= set(ids)
+    assert {"claude", "antigravity", "codex", "copilot", "opencode", "qwen", "ollama"} <= set(ids)
     for mode in ("secure", "normal"):
         policy.set_mode(mode)
         for bid in ids:

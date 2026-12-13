@@ -10,7 +10,7 @@ Where the numbers come from, best first (each window is labelled with its source
              rate limits (primary/secondary used_percent); its shape can't be verified here, so a missing or
              different shape is simply ignored. These are your whole plan, research brain's share and
              everything else you use it for.
-  estimate   The agent reports nothing (Gemini, Copilot, other CLIs): you pick your plan in Settings › AI usage
+  estimate   The agent reports nothing (Copilot, other CLIs): you pick your plan in Settings › AI usage
              and research brain counts what it sent and received against an assumed limit you can edit. It
              only sees its own requests, so the real figure is higher if you use the same plan elsewhere.
              With Claude, consecutive real readings calibrate how many tokens are about 1% of a window
@@ -52,7 +52,7 @@ WINDOWS = {  # id: (label, length in seconds)
     "day": ("Daily", 86400),
     "month": ("Monthly", 30 * 86400),
 }
-PROVIDER_NAMES = {"claude": "Claude", "codex": "Codex", "antigravity": "Antigravity", "gemini": "Gemini", "copilot": "Copilot",
+PROVIDER_NAMES = {"claude": "Claude", "codex": "Codex", "antigravity": "Antigravity", "copilot": "Copilot",
                   "opencode": "OpenCode", "qwen": "Qwen", "cursor": "Cursor", "ollama": "Ollama",
                   "openai-local": "the local model"}
 SOURCES = {"claude": "reported by Claude Code", "codex": "reported by Codex", "antigravity": "reported by Antigravity CLI"}
@@ -81,11 +81,6 @@ PLANS: dict[str, list[dict]] = {
         {"id": "pro", "name": "Google AI Pro", "limits": None},
         {"id": "ultra", "name": "Google AI Ultra", "limits": None},
     ],
-    "gemini": [
-        {"id": "free", "name": "Free (Google account)", "limits": {"day": (1000, "requests")}},
-        {"id": "paid", "name": "Gemini Code Assist (paid)", "limits": None},
-        {"id": "api", "name": "API key (pay per use)", "limits": None, "spend": True},
-    ],
     "copilot": [
         {"id": "free", "name": "Copilot Free", "limits": {"month": (50, "requests")}},
         {"id": "pro", "name": "Copilot Pro", "limits": {"month": (300, "requests")}},
@@ -99,7 +94,6 @@ OTHER_PLAN = {"id": "other", "name": "Other or not sure", "limits": None}
 PRICES = {
     "claude": {"haiku": (1.0, 5.0), "sonnet": (3.0, 15.0), "opus": (15.0, 75.0), "default": (3.0, 15.0)},
     "codex": {"default": (1.25, 10.0)},
-    "gemini": {"flash": (0.3, 2.5), "default": (1.25, 10.0)},
 }
 
 _lock = threading.RLock()
@@ -348,17 +342,6 @@ def _result_event(ev: dict, provider: str) -> None:
     usage = ev.get("usage") if isinstance(ev.get("usage"), dict) else {}
     if not usage and isinstance(ev.get("part"), dict) and isinstance(ev["part"].get("tokens"), dict):
         usage = ev["part"]["tokens"]
-    if not usage and isinstance(ev.get("stats"), dict):
-        # Gemini CLI stream-json `result.stats.models.<name>.tokens`
-        models = ev["stats"].get("models")
-        if isinstance(models, dict):
-            acc = {"input": 0.0, "output": 0.0, "cached": 0.0}
-            for mv in models.values():
-                tk = mv.get("tokens") if isinstance(mv, dict) and isinstance(mv.get("tokens"), dict) else {}
-                for k in acc:
-                    acc[k] += _num(tk.get(k)) or 0.0
-            if acc["input"] or acc["output"]:
-                usage = acc
     toks = _tokens_of(usage)
     sid = str(ev.get("session_id") or "")
     subscription = sid in _seen_rate

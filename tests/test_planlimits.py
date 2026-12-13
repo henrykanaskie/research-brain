@@ -117,20 +117,20 @@ def test_codex_rate_limits_are_read_when_present(pl):
 
 
 def test_an_agent_that_reports_nothing_gets_an_estimate_from_your_plan(pl, monkeypatch):
-    assert pl.status("gemini")["windows"] == [] and "doesn't report" in pl.status("gemini")["note"]
-    pl.save_settings(provider="gemini", plan="free")  # 1,000 requests a day
-    monkeypatch.setattr(pl, "_agent_rows", lambda provider, since: (50_000.0, 930))
-    w = pl.status("gemini")["windows"][0]
-    assert w["window"] == "day" and w["kind"] == "estimate" and w["used"] == 0.93 and "estimate" in w["source"]
-    assert "elsewhere" in pl.status("gemini")["note"]
-    info = pl.check("gemini")
+    assert pl.status("copilot")["windows"] == [] and "doesn't report" in pl.status("copilot")["note"]
+    pl.save_settings(provider="copilot", plan="pro")  # 300 requests a month
+    monkeypatch.setattr(pl, "_agent_rows", lambda provider, since: (50_000.0, 279))
+    w = pl.status("copilot")["windows"][0]
+    assert w["window"] == "month" and w["kind"] == "estimate" and w["used"] == 0.93 and "estimate" in w["source"]
+    assert "elsewhere" in pl.status("copilot")["note"]
+    info = pl.check("copilot")
     assert info["kind"] == "estimate" and "about 93%" in info["message"]
     # your own limit wins over the plan's
-    pl.save_settings(provider="gemini", limits={"unit": "tokens", "five_hour": 100_000})
-    w = pl.status("gemini")["windows"][0]
+    pl.save_settings(provider="copilot", limits={"unit": "tokens", "five_hour": 100_000})
+    w = pl.status("copilot")["windows"][0]
     assert w["window"] == "five_hour" and w["used"] == 0.5
     with pytest.raises(ValueError):
-        pl.save_settings(provider="gemini", plan="nonsense")
+        pl.save_settings(provider="copilot", plan="nonsense")
     with pytest.raises(ValueError):
         pl.save_settings(buffer=0.9)
 
@@ -256,13 +256,7 @@ def test_antigravity_usage_output_parsing_and_refresh(pl, monkeypatch):
     assert wins["claude_gpt_seven_day"]["label"] == "Claude & GPT · Weekly"
 
 
-def test_generic_cli_usage_events_for_gemini_and_opencode(pl):
-    pl.observe({
-        "type": "result",
-        "stats": {"models": {"gemini-2.5-pro": {"tokens": {"input": 1200, "output": 400, "cached": 500}}}},
-    }, "gemini")
-    assert pl._rb_tokens_since("gemini", 0) == 1650.0
-
+def test_generic_cli_usage_events_for_opencode(pl):
     pl.observe({
         "type": "step_finish",
         "part": {"tokens": {"input": 800, "output": 200}, "cost": 0.0042},

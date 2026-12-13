@@ -367,7 +367,7 @@ question (still subject to the memory rules below). So no agent ever gets tools,
 **What each agent sends to its provider.** The prompt research_brain builds: the instruction, the
 paper text, summaries, notes, passages or lookup results needed for that one request, and (for chat)
 the recent conversation. A CLI agent sends that to its own provider under the user's account (Claude
-Code to Anthropic, Codex CLI to OpenAI, Antigravity and Gemini CLI to Google, Copilot CLI to GitHub, OpenCode and
+Code to Anthropic, Codex CLI to OpenAI, Antigravity to Google, Copilot CLI to GitHub, OpenCode and
 Cursor to the provider the user set up), plus whatever the CLI itself reports (see each tool's own
 privacy terms). Ollama and local OpenAI-compatible servers keep everything on this computer.
 
@@ -542,7 +542,7 @@ folded into a summary.
 ## Privacy of your own ideas (app/privacy.py)
 
 *"What if I don't want my novel ideas getting out?"* Your library leaves this computer in exactly two ways:
-through the **AI agent** you picked (a CLI such as Claude Code, Codex or Gemini talks to its provider's cloud;
+through the **AI agent** you picked (a CLI such as Claude Code, Codex or Antigravity talks to its provider's cloud;
 Ollama or LM Studio don't) and through **exports you make**. GitHub never sees the vault: the code is on
 GitHub, your library lives in your data folder. research_brain lets you mark items **private**, and then they
 take neither way out.
@@ -760,7 +760,7 @@ older switch: it turns the paper lookups off, not the rest.
   (`RB_TRANSLATION_SERVER_PORT`): the URL of a page that had no identifier. That server then fetches the page
   itself.
 - **Your AI agent's provider**, through the CLI you picked (Anthropic for Claude Code, OpenAI for Codex,
-  Google for Gemini, GitHub for Copilot, ...): the paper text and notes needed for the question you asked,
+  Google for Antigravity, GitHub for Copilot, ...): the paper text and notes needed for the question you asked,
   never private items ([Privacy of your own ideas](#privacy-of-your-own-ideas-appprivacypy)); each send is
   listed in `state/ai_log.jsonl`. Nothing, if you use Ollama or another local model server.
   **Suggest ideas** (idea cards, `app/cards.py`) sends only the paper's own text and abstract, never your
@@ -878,4 +878,4 @@ another host; and it fails if any other module starts a model CLI outside the ad
 covers the script filter.
 
 
-The exact command line, lockdown method, version verified and remaining risk for each command-line agent (Codex, Antigravity, Gemini, Copilot, OpenCode, Qwen Code, Cursor) are in [docs/agents.md](docs/agents.md).
+The exact command line, lockdown method, version verified and remaining risk for each command-line agent (Codex, Antigravity, Copilot, OpenCode, Qwen Code, Cursor) are in [docs/agents.md](docs/agents.md).

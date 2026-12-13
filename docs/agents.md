@@ -10,7 +10,7 @@ There are two modes, **secure** (the default) and **normal**; see [Security mode
 Everything on this page describes secure mode unless it says otherwise. Normal mode adds one thing, an AI's own
 web search where it was checked to come alone (today: Antigravity), and loosens nothing else.
 
-This page covers the CLI adapters in `app/agents/` (`codex.py`, `antigravity.py`, `gemini.py`, `copilot.py`, `opencode.py`,
+This page covers the CLI adapters in `app/agents/` (`codex.py`, `antigravity.py`, `copilot.py`, `opencode.py`,
 `qwen.py`, `cursor.py`, all built on `_cli.py`). Claude Code is in `app/claude_cli.py`. Ollama and
 OpenAI-compatible local servers are in `ollama.py` and `openai_local.py`.
 
@@ -59,7 +59,7 @@ comes alone and that every step is reported while it runs. Today the table has o
 | --- | --- | --- |
 | Claude Code | `WebSearch`, `WebFetch` (tool list checked per run) | the same |
 | Antigravity CLI | none; the app's paper search | `search_web` (each step checked) |
-| Codex, Gemini, Copilot, OpenCode, Qwen, Ollama, local servers | none; the app's paper search | the same as secure |
+| Codex, Copilot, OpenCode, Qwen, Ollama, local servers | none; the app's paper search | the same as secure |
 
 What normal mode does **not** unlock, for any AI, and what no setting unlocks in a chat, critique, summary or
 Research run: reading or writing files, running
@@ -219,9 +219,8 @@ word in `tests/test_capability.py`.
 
 ### Antigravity CLI (Google)
 
-Google's newer command-line agent, `agy`. It is a different program from the Gemini CLI below, with its own
-flags, settings and sign-in. If you have `agy`, choose this one; the Gemini CLI entry stays for people who have
-`gemini`.
+Google's command-line agent, `agy`, the successor to the Gemini CLI (which Google has retired; its entry
+here is gone).
 
 | | |
 | --- | --- |
@@ -240,21 +239,6 @@ flags, settings and sign-in. If you have `agy`, choose this one; the Gemini CLI 
 | Long requests | The CLI keeps about 191,000 bytes of a request and drops the rest from the end without saying so. research_brain fits a longer request first (library passages out, the question and its brief kept) and the answer says what was left out. |
 | Residual risk | One inert tool stays offered, `manage_task` (it lists or stops background tasks; nothing can start one). Telemetry follows your Google account's setting; there is no switch for one run. Sign-ins by API key or Google Cloud project (ADC) are not used: sign in with Google OAuth. |
 | Windows and Linux | On by default, with the same command line, files and private home as on macOS. Finding the program: `RB_ANTIGRAVITY_BIN`, the PATH, `~/.local/bin`, and on Windows `%LOCALAPPDATA%\agy\bin\agy.exe` (the installer's folder; it is a real `.exe`, not a `.cmd` shim, so no argument passes through `cmd.exe`). The request is piped as UTF-8 whatever the code page. |
-
-### Gemini CLI (Google)
-
-| | |
-| --- | --- |
-| Verified against | Gemini CLI `0.68.0` |
-| Install / sign in | `npm i -g @google/gemini-cli`, then run `gemini` once and choose "Sign in with Google" |
-| Cost | Free with a personal Google account, within a daily request limit (about 1,000 a day per Google's Gemini CLI docs at the time of writing; limits change). |
-| Invocation | `gemini --skip-trust --approval-mode default --extensions none --allowed-mcp-server-names __rb_no_mcp__ --output-format stream-json --admin-policy <private deny-all.toml> [-m MODEL] -p ""` (prompt on stdin) |
-| How tools are removed | An admin-tier policy denies `toolName = "*"`, so the model sees no tools. By default a headless session offers `read_file`, `list_directory`, `grep_search`, `glob` and `google_web_search`, and runs them without asking. `<private>/.gemini/settings.json` holds workspace settings, which override your user settings; only this private folder is trusted, through `GEMINI_CLI_TRUST_WORKSPACE=true`. They set: a sentinel `tools.core` allowlist, `mcp.allowed` sentinel, `mcpServers` empty, admin MCP/extensions/skills off, `hooksConfig.enabled=false`, skills off, telemetry and usage statistics off, auto-update off, checkpointing off, sub-agents and auto-memory off, `model.maxSessionTurns=1`, `advanced.ignoreLocalEnv`. `GEMINI_SYSTEM_MD` holds our system prompt. |
-| Tool guard | Any `tool_use` or `tool_result` event kills the process group. |
-| Env | `GEMINI_CLI_SYSTEM_SETTINGS_PATH`, `GEMINI_CLI_SYSTEM_DEFAULTS_PATH`, `GEMINI_SYSTEM_MD`, `GEMINI_WRITE_SYSTEM_MD`, `GEMINI_SANDBOX`, `SEATBELT_PROFILE`, `GEMINI_CLI_TRUST*`, `GEMINI_CLI_IDE*` and `GEMINI_TELEMETRY_*` are dropped or replaced. |
-| Sign-in check | `~/.gemini/oauth_creds.json` or a Gemini/Vertex key in the environment; otherwise "unknown" (the credentials may be in the keychain). |
-| Residual risk | Gemini always loads `GEMINI.md` context files: your own `~/.gemini/GEMINI.md`, and any `GEMINI.md` in your home folders above the private folder. The CLI only ever *adds* context file names, so there's no way to switch this off. Chats may be kept in `~/.gemini/tmp`. Your `~/.env` and `~/.gemini/.env` are still read. None of this can add tools. |
-| Why not system settings | Gemini accepts `GEMINI_CLI_SYSTEM_SETTINGS_PATH` only if the file and every folder above it are owned by root. For a normal user the file is skipped, and then your hooks run. Verified: with the flags alone, a planted user hook still ran. With the workspace settings it didn't. |
 
 ### GitHub Copilot CLI
 
