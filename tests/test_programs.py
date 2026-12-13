@@ -143,3 +143,33 @@ def test_tests_never_start_the_developers_shell():
     startup files, and no test waits for them."""
     assert os.environ.get("RB_SHELL_PATH") == "0"
     assert sys.modules["research_brain.programs"]._ask_shell() == ([], "not asked (RB_SHELL_PATH=0)")
+
+
+def test_a_hidden_program_is_not_looked_for_but_a_named_one_is_used(desktop, tmp_path, monkeypatch):
+    """A test run started the owner's own `agy` several hundred times, each one asking Google for the account's
+    models. The tests hide every AI program (tests/conftest.py): the finder does not look for a hidden one on the
+    PATH or in an install folder, and still uses a path that an environment variable or the user names."""
+    real = _program(tmp_path / "shellbin", "agy")
+    monkeypatch.setattr(procs, "install_dirs", lambda: [tmp_path / "shellbin"])
+    monkeypatch.delenv("RB_HIDE_PROGRAMS")
+    assert programs.find("agy", "RB_ANTIGRAVITY_BIN") == str(real)            # looked for, as the app does
+    monkeypatch.setenv("RB_HIDE_PROGRAMS", "claude, agy")
+    assert programs.find("agy", "RB_ANTIGRAVITY_BIN") == ""
+    assert programs.find(["agy-preview", "agy"]) == ""                         # under any of its names
+    tool = _program(tmp_path / "shellbin", "rbtool")
+    assert programs.find("rbtool") == str(tool)                                # other programs are untouched
+    stand_in = _program(tmp_path / "standins", "agy")
+    monkeypatch.setenv("RB_ANTIGRAVITY_BIN", str(stand_in))
+    assert programs.find("agy", "RB_ANTIGRAVITY_BIN") == str(stand_in)
+    monkeypatch.delenv("RB_ANTIGRAVITY_BIN")
+    programs.set_path("agy", str(stand_in))
+    assert programs.find("agy") == str(stand_in)
+
+
+def test_the_tests_hide_every_ai_program_the_app_knows():
+    """A new AI's program must be added to RB_HIDE_PROGRAMS in tests/conftest.py, or the tests would start the
+    owner's copy of it."""
+    from research_brain import agents
+    hidden = {n.strip() for n in os.environ["RB_HIDE_PROGRAMS"].split(",")}
+    names = {n for b in agents.all_backends() for n in (getattr(b, "bin_names", ()) or ())} | {"claude"}
+    assert names <= hidden, sorted(names - hidden)

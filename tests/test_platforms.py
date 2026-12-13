@@ -86,6 +86,7 @@ def test_windows_names_and_install_folders(win, monkeypatch, tmp_path):
     npm.mkdir(parents=True)
     (npm / "copilot.cmd").write_text(NPM_SHIM, encoding="utf-8")
     monkeypatch.setenv("PATH", str(tmp_path / "empty"))   # on no PATH: found in npm's folder (app/programs.py)
+    monkeypatch.delenv("RB_HIDE_PROGRAMS", raising=False)   # the stand-ins here are found by looking, as real ones are
     assert base.find_executable(["copilot"]) == str(npm / "copilot.cmd")
 
 

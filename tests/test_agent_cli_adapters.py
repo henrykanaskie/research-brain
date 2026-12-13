@@ -988,6 +988,7 @@ def test_antigravity_is_found_where_googles_installer_puts_it(tmp_path, monkeypa
     monkeypatch.setenv("HOME", str(home))
     monkeypatch.setenv("USERPROFILE", str(home))
     monkeypatch.setenv("PATH", str(tmp_path / "empty"))
+    monkeypatch.delenv("RB_HIDE_PROGRAMS", raising=False)   # the stand-ins here are found by looking, as real ones are
     monkeypatch.delenv("RB_ANTIGRAVITY_BIN", raising=False)
     monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "nowhere"))
     monkeypatch.setattr(procs, "install_dirs", lambda: [home / ".local/bin"])

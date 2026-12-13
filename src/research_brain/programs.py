@@ -129,6 +129,14 @@ def set_path(name: str, path: str) -> None:
         paths.save_settings({SETTING: all_})
 
 
+def _hidden() -> set[str]:
+    """Programs that are not looked for on this computer ($RB_HIDE_PROGRAMS, names with commas between): for
+    them only a path you chose or an environment variable names counts. The tests set it to every AI program
+    (tests/conftest.py), so no test starts an AI the owner has installed and signed in to: a test run once
+    asked Google for the owner's Antigravity models several hundred times."""
+    return {n.strip() for n in os.environ.get("RB_HIDE_PROGRAMS", "").split(",") if n.strip()}
+
+
 def _candidates(names: list[str], env_var: str, extra: Iterable[str]) -> list[tuple[str, str]]:
     """Every place to try, in order, as (path, how it was found)."""
     home = Path.home()
@@ -139,6 +147,8 @@ def _candidates(names: list[str], env_var: str, extra: Iterable[str]) -> list[tu
             out.append((picked[n], "chosen by you"))
     if env_var and os.environ.get(env_var, "").strip():
         out.append((os.path.expanduser(os.environ[env_var].strip()), f"${env_var}"))
+    if _hidden() & set(names):   # not looked for: only a path that was named counts (the tests, see _hidden)
+        return [(p, how) for p, how in out if p]
     spelled = [nm for n in names for nm in procs.exe_names(n)]
     # every folder of the PATH in its order, not only the first hit: `accept` may turn that one down
     for d in os.environ.get("PATH", "").split(os.pathsep):

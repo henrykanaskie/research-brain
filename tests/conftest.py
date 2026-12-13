@@ -27,6 +27,11 @@ os.environ.setdefault("RB_DETAILS_AUTO", "0")
 # Never read or write the real per-user data folder (settings.json, profiles, storage.log) from tests.
 os.environ.setdefault("RB_DATA_DIR", tempfile.mkdtemp(prefix="rb-test-data-"))
 os.environ.setdefault("RB_LEGACY_VAULT", os.path.join(os.environ["RB_DATA_DIR"], "no-legacy-vault"))
+# Never start an AI program the owner has installed and signed in to (app/programs.py): the finder does not look
+# for these. A test that needs one names a stand-in by its environment variable, or clears this and sets PATH.
+os.environ.setdefault("RB_HIDE_PROGRAMS", "claude,agy,codex,copilot,opencode,qwen,cursor-agent")
+# The work folders of AI runs (app/claude_cli.py) go under the test data folder, not into the owner's cache.
+os.environ.setdefault("RB_CLAUDE_WORKDIR", os.path.join(os.path.realpath(os.environ["RB_DATA_DIR"]), "work"))
 
 
 

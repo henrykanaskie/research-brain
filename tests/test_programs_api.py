@@ -26,6 +26,7 @@ def _program(folder: Path, name: str, body: str = "exit 0") -> Path:
 def client(tmp_path, monkeypatch):
     monkeypatch.setenv("RB_DATA_DIR", str(tmp_path / "data"))
     monkeypatch.setenv("PATH", f"{tmp_path / 'bin'}:/usr/bin:/bin")
+    monkeypatch.delenv("RB_HIDE_PROGRAMS", raising=False)   # the stand-ins here are found by looking, as real ones are
     monkeypatch.setattr("research_brain.procs.install_dirs", lambda: [])
     monkeypatch.setattr(programs, "_state", {"adopted": True, "shell": [], "shell_note": "", "base": os.environ["PATH"]})
     agents.forget_detection()
