@@ -329,6 +329,18 @@ def fake(tmp_path, monkeypatch, settings_dir):
     return make
 
 
+def _proc(pid: int | None) -> str:
+    """What Linux says about a process that should be gone (its state, parent, group and session), for the message
+    of the assertion: this failed once in the Python 3.10 build with the stand-in dead and its child alive."""
+    try:
+        with open(f"/proc/{pid}/stat") as f:
+            st = f.read()
+        state, ppid, pgrp, sid = st.split(")")[-1].split()[:4]
+        return f"pid {pid}: state {state}, parent {ppid}, group {pgrp}, session {sid}"
+    except (OSError, ValueError):
+        return f"pid {pid}: no /proc entry"
+
+
 def _rec(path: Path) -> dict:
     return json.loads(path.read_text(encoding="utf-8"))
 
@@ -622,7 +634,7 @@ def test_antigravity_reads_pictures_beside_the_text_with_no_tool(fake, monkeypat
         deadline = time.monotonic() + 10
         while (_alive(r["pid"]) or _alive(r["child"])) and time.monotonic() < deadline:
             time.sleep(0.05)
-        assert not _alive(r["pid"]) and not _alive(r["child"]), mode   # the whole process group
+        assert not _alive(r["pid"]) and not _alive(r["child"]), (mode, _proc(r["pid"]), _proc(r["child"]))   # the whole process group
         assert not Path(r["cwd"]).exists()
     # not signed in, a model it does not know, an answer it cut short: said, with the server's own words
     b, _ = fake("antigravity", "acpauth")
