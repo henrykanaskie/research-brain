@@ -189,7 +189,7 @@ def test_a_new_library_has_the_option_off_and_says_what_it_would_keep(ctx, serve
     _shot(page, "week-off")
     # the palette knows it, by its name and by other words
     names = page.evaluate("window.RB.commands.list().filter((c) => c.id.startsWith('weeks.')).map((c) => c.title)")
-    assert sorted(names) == ["Add to this week", "Open this week", "Put this week on your next question"]
+    assert sorted(names) == ["Add to this week", "Make weekly status deck", "Open this week", "Put this week on your next question"]
     # on: this week, empty, and nothing to make slides from yet
     sec.locator(".wk-turn").click()
     expect(sec).to_have_attribute("data-state", "on")
