@@ -583,3 +583,43 @@ def test_exported_site_is_escaped_and_vault_files_are_private(app_env):
         assert stat.S_IMODE(vault.stat().st_mode) == 0o700
         assert stat.S_IMODE(server.store.note_path(n["id"]).stat().st_mode) & 0o077 == 0
 
+
+
+def test_work_folders_left_by_runs_that_were_cut_off_are_removed_and_nothing_else(tmp_path, monkeypatch):
+    """A run makes a private folder and deletes it at its end, but not when the app is closed or killed in the
+    middle; and Claude Code's own folder was made anew on every start. 116,000 folders (7 GB) had gathered in the
+    owner's cache. The app removes the ones a day old when it starts, and uses one folder for Claude Code."""
+    import time
+    from research_brain import claude_cli
+    tmp_path.chmod(0o700)
+    base = tmp_path / "rb"
+    monkeypatch.setenv("RB_CLAUDE_WORKDIR", str(base))
+    if claude_cli._private_base() is None:   # a temp folder under one that others can write (Linux /tmp)
+        pytest.skip("no private base here")
+    assert claude_cli._make_workdir() == base / "claude" == claude_cli._make_workdir()   # one, however often
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "keep.txt").write_text("the owner's")
+    old = time.time() - 2 * 24 * 3600
+
+    def folder(path, aged=True, link=False):
+        path.mkdir(parents=True)
+        (path / "f").write_text("x")
+        if link:
+            (path / "Keychains").symlink_to(outside, target_is_directory=True)
+        if aged:
+            os.utime(path, (old, old))
+        return path
+    left = [folder(base / "antigravity_check_ab12cd34", link=True), folder(base / "run_zxg_2sb6"),
+            folder(base / "claude____jkw90"), folder(base / "claude" / "rb_agent_q1w2e3r4"),
+            folder(base / "video_studio" / "studio_a1b2c3d4")]
+    kept = [folder(base / "run_abcd1234", aged=False),             # a run that is going now
+            folder(base / "models"), folder(base / "Some_Folder1")]  # not named the way the app names a work folder
+    (base / "note_ab12cd34").write_text("a file")
+    os.utime(base / "note_ab12cd34", (old, old))
+    os.utime(base / "claude", (old, old))
+    os.utime(base / "video_studio", (old, old))
+    assert claude_cli.sweep_workdirs() == len(left)
+    assert not any(p.exists() for p in left) and all(p.exists() for p in kept)
+    assert (base / "claude").is_dir() and (base / "video_studio").is_dir() and (base / "note_ab12cd34").is_file()
+    assert (outside / "keep.txt").read_text() == "the owner's"      # a link in a work folder is removed, not followed

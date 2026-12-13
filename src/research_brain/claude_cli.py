@@ -17,6 +17,7 @@ from __future__ import annotations
 import json
 import os
 import queue
+import re
 import shutil
 import subprocess
 import sys
@@ -64,10 +65,45 @@ def _private_base() -> Path | None:
 
 
 def _make_workdir() -> Path:
+    """The empty folder Claude Code is started in: one folder for every start of the app. (A new one was made
+    on each start and never removed: 106,000 of them had gathered in the owner's cache.)"""
     base = _private_base()
     if base is None:  # e.g. an unusual HOME: still private (mkdtemp is 0700), and --setting-sources "" applies
         return Path(tempfile.mkdtemp(prefix="research_brain_claude_"))
-    return Path(tempfile.mkdtemp(prefix="claude_", dir=base))
+    d = base / "claude"
+    d.mkdir(mode=0o700, exist_ok=True)
+    return d
+
+
+LEFT_AFTER = 24 * 3600   # a work folder this long untouched belongs to no run that is still going
+_WORK_FOLDER = re.compile(r"^[a-z0-9_]+_[a-z0-9_]{8}$")   # what tempfile.mkdtemp(prefix="..._") names a folder
+
+
+def sweep_workdirs(now: float | None = None) -> int:
+    """Remove the work folders of runs that never got to remove their own: an AI's run, a sign-in check or a
+    video render makes a private folder and deletes it at its end, but not when the app is closed or killed in
+    the middle. Only folders named the way the app names them, in its own private cache, untouched for a day."""
+    base = _private_base()
+    if base is None:
+        return 0
+    now = time.time() if now is None else now
+    gone = 0
+    for folder in (base, base / "claude", base / "video_studio"):
+        try:
+            entries = list(os.scandir(folder))
+        except OSError:
+            continue
+        for e in entries:
+            try:
+                if e.name in ("claude", "video_studio") or not _WORK_FOLDER.match(e.name) or not e.is_dir(follow_symlinks=False):
+                    continue
+                if now - e.stat(follow_symlinks=False).st_mtime < LEFT_AFTER:
+                    continue
+            except OSError:
+                continue
+            shutil.rmtree(e.path, ignore_errors=True)   # never follows a link out of the folder
+            gone += 1
+    return gone
 
 
 _workdir = _make_workdir()

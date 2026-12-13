@@ -85,6 +85,8 @@ _on_shutdown: list = []
 async def _lifespan(_app):
     from . import programs
     programs.adopt_in_background()   # the PATH Terminal has, for every program the app looks for or starts
+    # work folders left by runs that were cut off when the app was last closed or killed (app/claude_cli.py)
+    threading.Thread(target=claude_cli.sweep_workdirs, name="rb-sweep-workdirs", daemon=True).start()
     for fn in list(_on_startup):
         res = fn()
         if inspect.isawaitable(res):
