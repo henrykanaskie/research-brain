@@ -905,7 +905,7 @@
   async function renderAgents(list, say, fresh) {
     list.replaceChildren(el('li', { class: 'sub', text: 'Checking which AI tools are on this computer…' }));
     let data;
-    try { data = await api('/api/agents' + (fresh ? '?fresh=true' : '')); }
+    try { data = await (window.__rbAgents ? window.__rbAgents(fresh ? 'probe' : true) : api('/api/agents' + (fresh ? '?fresh=true' : ''))); }
     catch (e) { list.replaceChildren(el('li', { class: 'sub', text: `Couldn’t check. ${e.message}` })); return; }
     list.replaceChildren();
     const anyReady = data.agents.some((x) => (x.detection || {}).available);

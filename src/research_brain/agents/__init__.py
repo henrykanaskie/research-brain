@@ -315,21 +315,30 @@ def setting(key: str, default=None):
 # ---------------------------------------------------------------- detection cache
 DETECT_TTL = float(os.environ.get("RB_AGENT_DETECT_TTL", "180"))
 _det_cache: dict[str, tuple[float, Detection]] = {}
+_det_locks: dict[str, threading.Lock] = {}
 
 
 def detection(b: Backend, fresh: bool = False) -> Detection:
     """b.detect(), cached for DETECT_TTL seconds (CLIs are probed with `--version`). Never raises."""
     import time
-    now = time.monotonic()
+    asked = time.monotonic()
     hit = _det_cache.get(b.id)
-    if hit and not fresh and now - hit[0] < DETECT_TTL:
+    if hit and not fresh and asked - hit[0] < DETECT_TTL:
         return hit[1]
-    try:
-        det = b.detect()
-    except Exception as e:
-        det = Detection(False, note=f"Couldn't check: {e}")
-    _det_cache[b.id] = (now, det)
-    return det
+    # one probe of an AI at a time: several requests that arrive together (the page asks as it opens, and so
+    # does Settings) wait for the one that is running and take its answer, not start the program once each
+    with _lock:
+        probing = _det_locks.setdefault(b.id, threading.Lock())
+    with probing:
+        hit = _det_cache.get(b.id)
+        if hit and (hit[0] >= asked or (not fresh and time.monotonic() - hit[0] < DETECT_TTL)):
+            return hit[1]
+        try:
+            det = b.detect()
+        except Exception as e:
+            det = Detection(False, note=f"Couldn't check: {e}")
+        _det_cache[b.id] = (time.monotonic(), det)
+        return det
 
 
 def take_notice() -> str:

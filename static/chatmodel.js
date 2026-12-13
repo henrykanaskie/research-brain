@@ -122,7 +122,7 @@
   async function loadData(force = false) {
     try {
       const [ag, bg] = await Promise.all([
-        (!agentsData || force) ? api('GET', '/api/agents').catch(() => agentsData) : Promise.resolve(agentsData),
+        (!agentsData || force) ? (window.__rbAgents ? window.__rbAgents(force === true) : api('GET', '/api/agents')).catch(() => agentsData) : Promise.resolve(agentsData),
         api('GET', '/api/ai-usage').catch(() => null),
       ]);
       if (ag) agentsData = ag;
@@ -266,11 +266,12 @@
     document.addEventListener('keydown', (e) => {
       if (e.key === 'Escape' && menu && !menu.hidden) { e.stopPropagation(); closeMenu(); btn.focus(); }
     });
-    loadData(true);
+    loadData('shared');
     return true;
   }
 
-  window.addEventListener('rb:status', () => { loadData(true); });
+  // the status changed: read the list again, sharing a request already on its way (static/app.js agentsInfo)
+  window.addEventListener('rb:status', () => { loadData('shared'); });
 
   if (!mount()) {
     const mo = new MutationObserver(() => { if (mount()) mo.disconnect(); });

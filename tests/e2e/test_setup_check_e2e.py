@@ -120,3 +120,32 @@ def test_video_studio_offers_check_again_and_locate_when_the_sandbox_is_missing(
     expect(sheet.get_by_role("button", name="Generate video")).to_be_enabled()
     expect(sheet.get_by_role("button", name="Check again")).to_be_hidden()
     expect(sheet.get_by_role("button", name="Locate…")).to_be_hidden()
+
+
+def test_the_page_asks_for_the_list_of_ais_once_as_it_opens(ctx, server):
+    """The list of AIs takes seconds (each AI's program is started). The model picker, the AI menu and Directions
+    each asked for it as the page opened and each held one of the browser's six connections until it came, so
+    the first clicks in the Mac window waited behind them (a switch pressed in Settings looked unpressed for
+    seconds). While the list is on its way there is one request, and a click is answered at once."""
+    import threading
+    release = threading.Event()
+    asked = []
+
+    def slow(route):
+        asked.append(route.request.url)
+        resp = route.fetch()
+        release.wait(20)
+        route.fulfill(response=resp)
+    ctx.route("**/api/agents", slow)
+    page = ctx.new_page()
+    page.goto(server["base"])
+    page.wait_for_function("window.__rb && window.__rb.S && window.__rbSettings")
+    page.wait_for_timeout(2500)               # past the AI menu's own delayed start
+    try:
+        assert len(asked) == 1, asked
+        t = page.evaluate("(async () => { const t = performance.now(); await fetch('/api/status'); return performance.now() - t; })()")
+        assert t < 1500, t                    # not queued behind the list
+    finally:
+        release.set()
+    page.wait_for_timeout(300)
+    assert len(asked) == 1, asked

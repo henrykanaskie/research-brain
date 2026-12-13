@@ -164,6 +164,23 @@
     return data;
   }
   /**
+   * The list of AIs (GET /api/agents), asked for once and shared: the server starts each AI's program to see
+   * whether it is there and signed in, which takes seconds, and the browser has six connections to the app.
+   * Three parts of the page wanted the list as it opened and each held a connection until it came, so in the
+   * Mac window the first clicks after a start waited in a queue behind them. With no argument a request
+   * already under way is shared; `true` asks anew (after a change); 'probe' has the server look again.
+   */
+  let agentsAsk = null;
+  function agentsInfo(again) {
+    if (agentsAsk && !again) return agentsAsk;
+    const p = api('GET', '/api/agents' + (again === 'probe' ? '?fresh=true' : ''));
+    const done = () => { if (agentsAsk === p) agentsAsk = null; };
+    p.then(done, done);
+    agentsAsk = p;
+    return p;
+  }
+  window.__rbAgents = agentsInfo;   // here, not on window.__rb: that appears only once the library is drawn
+  /**
    * POST to a text/event-stream endpoint (the /stream twins of critique and chat) and read it with
    * fetch + ReadableStream. Calls onDelta(fullTextSoFar) as text arrives; resolves with the `done`
    * JSON (same shape as the plain endpoint). Errors carry .claude = true when Claude itself failed

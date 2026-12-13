@@ -106,3 +106,32 @@ def test_no_sign_in_seen_says_what_was_seen_and_whose_fault_a_newer_version_make
     _program(tmp_path / "bin", "agy", 'case "$1" in --version) echo "1.5.27";; *) echo "Error: Please sign in." >&2; exit 1;; esac')
     det = agents.detection(b, fresh=True)
     assert det.signed_in is False and det.newer is False and "saw none" in det.note and "is newer than" not in det.note
+
+
+def test_requests_that_arrive_together_start_an_ais_program_once(client, monkeypatch):
+    """The page asked for the list of AIs several times as it opened, and each request probed every AI again:
+    four `agy models` at once, four connections held for as long. One probe runs; the others take its answer.
+    A fresh look that is asked for while one runs is answered by that one too, and a later one probes again."""
+    import threading
+    import time
+    from research_brain.agents.base import Detection
+    b = agents.get("antigravity")
+    calls = []
+
+    def slow_detect():
+        calls.append(time.monotonic())
+        time.sleep(0.4)
+        return Detection(True, version="1.5.27", path="/x/agy", signed_in=True)
+    monkeypatch.setattr(b, "detect", slow_detect)
+    agents.forget_detection()
+    got = []
+    ts = [threading.Thread(target=lambda fresh=fresh: got.append(agents.detection(b, fresh=fresh))) for fresh in (False, False, True, True, False)]
+    for t in ts:
+        t.start()
+    for t in ts:
+        t.join()
+    assert len(calls) == 1 and len(got) == 5 and all(d.available for d in got)
+    agents.detection(b)                       # kept: no new probe
+    assert len(calls) == 1
+    agents.detection(b, fresh=True)           # asked to look again, after the last probe ended: it does
+    assert len(calls) == 2

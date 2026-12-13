@@ -104,7 +104,7 @@
   // detection runs each CLI's --version, which takes a few seconds; fetch it once in the background so
   // the menu opens instantly, and refresh it whenever the menu is opened
   let pending = null;
-  const fetchAgents = () => (pending = pending || api('GET', '/api/agents').then((d) => { data = d; return d; }).finally(() => { pending = null; }));
+  const fetchAgents = () => (pending = pending || (window.__rbAgents ? window.__rbAgents() : api('GET', '/api/agents')).then((d) => { data = d; return d; }).finally(() => { pending = null; }));
   setTimeout(() => fetchAgents().catch(() => {}), 1500);
 
   async function open() {

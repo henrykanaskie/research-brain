@@ -40,7 +40,7 @@
   ` }));
 
   let agentName = 'your AI agent';
-  api('GET', '/api/agents').then((a) => { const cur = a && (a.agents || []).find((x) => x.id === a.active); if (cur && cur.name) agentName = cur.name; }).catch(() => {});
+  (window.__rbAgents ? window.__rbAgents() : api('GET', '/api/agents')).then((a) => { const cur = a && (a.agents || []).find((x) => x.id === a.active); if (cur && cur.name) agentName = cur.name; }).catch(() => {});
 
   /** kind: 'question' | 'topic'; id: question id or topic slug */
   function open(kind, id, title) {
