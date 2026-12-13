@@ -339,6 +339,27 @@ def test_srt_is_the_sandbox_runtime_not_another_program_of_that_name(tmp_path, m
         assert agent_video._which("srt") == str(link / "srt")
 
 
+@pytest.mark.skipif(os.name == "nt", reason="symbolic links to a Homebrew-style node folder")
+def test_the_sandbox_runtime_is_found_beside_a_node_that_is_only_in_an_install_folder(tmp_path, monkeypatch):
+    """Started from the desktop the app's PATH has no /usr/local/bin. A Homebrew node there is a link into its own
+    folder, where `npm install -g` puts srt: the studio said the sandbox runtime was missing right after it was
+    installed, because node was looked for on the PATH alone (seen on a Mac with node in /usr/local/Cellar)."""
+    cellar = tmp_path / "Cellar" / "node" / "bin"
+    real = tmp_path / "Cellar" / "node" / "lib" / "node_modules" / "@anthropic-ai" / "sandbox-runtime" / "dist"
+    local = tmp_path / "usr-local-bin"
+    for d in (cellar, real, local, tmp_path / "bin"):
+        d.mkdir(parents=True)
+    for f in (cellar / "node", real / "cli.js"):
+        f.write_text("#!/bin/sh\n", encoding="utf-8")
+        f.chmod(0o755)
+    (cellar / "srt").symlink_to(real / "cli.js")
+    (local / "node").symlink_to(cellar / "node")
+    monkeypatch.delenv("RB_SRT_BIN", raising=False)
+    monkeypatch.setattr(agent_video, "_studio_env", lambda base_env=None: {"PATH": str(tmp_path / "bin")})
+    monkeypatch.setattr("research_brain.procs.install_dirs", lambda: [local])
+    assert Path(agent_video._which("srt")).resolve() == (real / "cli.js").resolve()
+
+
 def test_on_windows_claude_runs_unwrapped_and_the_status_says_it_is_not_sandboxed(tmp_path, monkeypatch):
     client = _studio(tmp_path, monkeypatch, MP4)
     claude = type("B", (), {"id": "claude", "name": "Claude Code"})()

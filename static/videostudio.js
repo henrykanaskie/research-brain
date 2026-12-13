@@ -89,7 +89,7 @@
 
   const toast = (m, k, o) => (window.__rb && window.__rb.toast ? window.__rb.toast(m, k, o) : null);
 
-  let backdrop = null, badge = null, optChk = null, ta = null, runBtn = null, cancelBtn = null, bgBtn = null;
+  let backdrop = null, badge = null, optChk = null, ta = null, runBtn = null, cancelBtn = null, bgBtn = null, recheckBtn = null;
   let optTitle = null, optSub = null;
   let wasRunning = false;
   let paperRow = null, paperChk = null, paperName = null, curPaper = null;
@@ -153,7 +153,10 @@
     cancelBtn = el('button', { type: 'button', class: 'vs-btn', text: 'Cancel', hidden: true, onclick: cancelRender });
     bgBtn = el('button', { type: 'button', class: 'vs-btn', text: 'Run in background', hidden: true, onclick: runInBackground });
     statusEl = el('span', { class: 'vs-status' });
-    const actions = el('div', { class: 'vs-actions' }, runBtn, bgBtn, cancelBtn, statusEl);
+    // what is installed is looked up again on every status request: this asks now, after you installed something
+    recheckBtn = el('button', { type: 'button', class: 'vs-btn', id: 'vs-recheck', text: 'Check again', hidden: true,
+      onclick: async () => { recheckBtn.disabled = true; await refresh(); recheckBtn.disabled = false; } });
+    const actions = el('div', { class: 'vs-actions' }, runBtn, bgBtn, cancelBtn, recheckBtn, statusEl);
 
     errEl = el('div', { class: 'vs-err', hidden: true });
     logEl = el('div', { class: 'vs-log', hidden: true });
@@ -232,11 +235,12 @@
     runBtn.textContent = running ? 'Rendering...' : 'Generate video';
     cancelBtn.hidden = !running;
     bgBtn.hidden = !running;
+    recheckBtn.hidden = running || (state.supported && !missing.length);
 
     if (!state.supported) {
       statusEl.textContent = 'Switch to Claude Code, Antigravity, or Codex CLI in the top bar.';
     } else if (missing.length && !running) {
-      statusEl.textContent = `Claude Code runs here only inside a sandbox. Install ${missing.join(' and ')}, then open this again.`;
+      statusEl.textContent = `Claude Code runs here only inside a sandbox. Install ${missing.join(' and ')}, then press Check again.`;
     } else if (running) {
       statusEl.textContent = `${job.stage || 'Working...'} (${job.elapsed || 0}s)`;
     } else if (job.done && job.url) {

@@ -172,7 +172,9 @@ def _which(name: str) -> str:
     from . import procs
     path = _studio_env().get("PATH", "")
     dirs = [Path(d) for d in path.split(os.pathsep) if d] + list(procs.install_dirs())
-    node = shutil.which("node", path=path)
+    # the real node, wherever the app finds it: started from the desktop, /usr/local/bin is on no PATH, and a
+    # Homebrew node there is a link into its own folder, which is where `npm install -g` put srt
+    node = next((str(d / "node") for d in dirs if procs.runnable(str(d / "node"))), "")
     if node:
         dirs.append(Path(node).resolve().parent)
     found = [str(d / name) for d in dirs]
