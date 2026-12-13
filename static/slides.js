@@ -1056,6 +1056,15 @@
     if (i >= 0) selMemo.set(k, i);
     while (selMemo.size > 40) selMemo.delete(selMemo.keys().next().value);
   };
+  // "Show all N slides", by the block's text too: pressed, it stays pressed when the chat draws the answer again
+  // (any redraw of the chat builds the box anew, and the strip went back to its first six slides)
+  const allMemo = new Set();
+  const rememberAll = (text, on) => {
+    const k = String(text || '').trim();
+    allMemo.delete(k);
+    if (on) allMemo.add(k);
+    while (allMemo.size > 40) allMemo.delete(allMemo.values().next().value);
+  };
   // the toolbar's icons: drawn like the app's others (static/chatui.js): 18 px, a 1.5 stroke, in 32 px buttons
   const ico = (paths) => `<svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${paths}</svg>`;
   const ICON = {
@@ -1161,8 +1170,10 @@
         const next = JSON.stringify(outline, null, 2);
         if (next === cur) return;
         B().repaired('slides', cur, next, bx);  // this answer only
+        rememberAll(cur, false);
         cur = next;
         remember(cur, sel);
+        rememberAll(cur, allSlides);
         const vis = bx.closest('.md-visual');
         const code = vis && vis.querySelector('.md-visual-code code');
         if (code) code.textContent = next;
@@ -1311,7 +1322,7 @@
     // the strip grows with the deck instead of scrolling inside itself (a thick inner scrollbar on Windows): the first
     // FEW slides, then "Show all N slides", which stays open, and opens by itself when the slide being edited is further down
     const FEW = 6;
-    let allSlides = false;
+    let allSlides = allMemo.has(String(cur || '').trim());
     function paintStrip() {
       const f = drawFigs();
       const n = view.planned.length, at = sel >= 0 ? view.planned.findIndex((q) => comesFrom(q, sel)) : -1;
@@ -1320,7 +1331,7 @@
       const upto = allSlides || n <= FEW + 1 ? n : FEW;
       const more = n > upto || (allSlides && n > FEW + 1) ? el('button', { type: 'button', class: 'sl-more',
         text: n > upto ? `Show all ${n} slides` : 'Show fewer slides',
-        onclick: () => { allSlides = n > upto; paintStrip(); } }) : null;
+        onclick: () => { allSlides = n > upto; rememberAll(cur, allSlides); paintStrip(); } }) : null;
       strip.replaceChildren(...view.planned.slice(0, upto).map((p, j) => {
         const on = comesFrom(p, sel);
         const t = el('div', { class: 'sl-th' + (on ? ' on' : '') + (p.backup ? ' bk' : ''), role: 'listitem', tabindex: '0',

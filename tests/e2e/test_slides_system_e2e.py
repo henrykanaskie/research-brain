@@ -83,6 +83,26 @@ def _show(page, outline):
     return box
 
 
+# the same conversation, drawn from the start (what opening it again, or the end of an answer's streaming, does)
+AGAIN = "(() => { const rb = window.__rb; rb.S.chat = rb.S.chat.map((m) => ({ ...m })); document.getElementById('chat-log').replaceChildren(); rb.renderChat(); })()"
+
+
+def test_show_all_slides_stays_pressed_when_the_chat_is_drawn_again(page):
+    """Anything that draws the chat again builds a deck's box anew, and the strip went back to its first six slides
+    with "Show all" unpressed: for a user in the middle of a long deck. (The test below failed that way about five
+    times in 1300, "6 slides drawn of 13" with the button back; that a redraw was the cause there was not seen.)"""
+    box = _show(page, dict(LONG_DECK, template="@lab"))
+    n = len(LONG_DECK["slides"])
+    expect(box.locator(".sl-th").nth(n - 1)).to_be_visible()
+    page.evaluate(AGAIN)
+    box = page.locator("#chat-log .msg.assistant .md-visual-slides")
+    expect(box.locator(".sl-th").nth(n - 1)).to_be_visible()
+    box.get_by_role("button", name="Show fewer slides").click()
+    page.evaluate(AGAIN)
+    expect(box.get_by_role("button", name=re.compile(r"^Show all \d+ slides$"))).to_be_visible()
+    expect(box.locator(".sl-th")).to_have_count(6)
+
+
 def _strip(page, box):
     """For a failure's message: what the strip of slides holds now."""
     return (f"{box.locator('.sl-th').count()} slides in the strip, its buttons {box.locator('.sl-more').all_inner_texts()}, "
