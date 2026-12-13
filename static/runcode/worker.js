@@ -193,7 +193,7 @@ self.onmessage = async (e) => {
       messageCallback: (m) => { if (/^Loading /.test(m)) send({ type: 'status', text: m.replace(/, .*$/, '') }); },
       errorCallback: (m) => out('stderr', m + '\n'),
     });
-    send({ type: 'status', text: 'Running' });
+    send({ type: 'status', text: 'Running', running: true });  // from here the run's own time limit counts (static/runcode.js)
     const res = JSON.parse(await pyodide.globals.get('_rb_run')(d.code, d.look ? JSON.stringify(d.look) : null));
     if (res.value != null) send({ type: 'value', text: res.value });
     send({ type: 'done', ok: !!res.ok, error: res.error || '', detail: res.detail || '' });

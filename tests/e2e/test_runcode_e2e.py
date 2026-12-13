@@ -188,6 +188,31 @@ def test_stop_ends_a_run_and_the_next_run_works(chat):
 
 
 @needs_pyodide
+def test_the_time_limit_counts_the_code_not_getting_python_ready(chat):
+    """Starting Python and loading the libraries a block imports was counted against the run's limit: on a slow
+    computer (and once in the Linux WebKit build) code that imports SciPy was "stopped: it ran longer than 120 s"
+    before its first line. Here getting ready takes longer than the limit and the code still runs; code that
+    itself runs too long is stopped with the limit named."""
+    import time
+    page = chat
+    _answer(page, "print('ran after a slow start')", LOOP)
+    page.evaluate("window.RBRunCode.stop()")          # (a new sandbox for this run: Python starts again)
+    page.route("**/api/pyodide/**", lambda r: (time.sleep(0.4), r.continue_()))
+    page.evaluate("window.__lim = window.RBRunCode.limits.run; window.RBRunCode.limits.run = 1000")
+    try:
+        t0 = time.monotonic()
+        page.locator("#chat-log .code-run").nth(0).click()
+        _wait_done(page, 1)
+        assert time.monotonic() - t0 > 1.0            # getting ready took longer than the limit
+        expect(_out(page, 0)).to_contain_text("ran after a slow start")
+        page.locator("#chat-log .code-run").nth(1).click()
+        expect(_out(page, 1)).to_contain_text("Stopped: it ran longer than 1 s.", timeout=60_000)
+    finally:
+        page.unroute("**/api/pyodide/**")
+        page.evaluate("window.RBRunCode.limits.run = window.__lim")
+
+
+@needs_pyodide
 def test_a_failing_run_can_be_sent_to_the_ai_to_fix(chat):
     page = chat
     page.evaluate("localStorage.setItem('rb.chatMode', JSON.stringify('quick'))")

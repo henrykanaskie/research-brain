@@ -6,13 +6,17 @@
  * pandas, scipy and matplotlib are there (each is fetched once, the first time code imports it, and kept).
  * What it prints, its figures (plt.show() or any figure left open), a pandas table it ends with, the value of
  * its last line, and errors (the traceback from the code itself) show under the block. Stop ends a run at once
- * (the sandbox is thrown away); a run stops on its own after RUN_LIMIT_MS. When a run fails, "Ask the AI to fix
+ * (the sandbox is thrown away); a run stops on its own after LIMITS.run of running (getting ready has LIMITS.load). When a run fails, "Ask the AI to fix
  * it" sends the code and the error to the chat, whichever AI is connected.
  * The first Run fetches Python itself (about 13 MB, once, checked against pinned checksums).
  */
 (() => {
   'use strict';
-  const RUN_LIMIT_MS = 120000;
+  const LIMITS = { run: 120000, load: 600000 };  // ms: the code itself; getting Python and its libraries ready
+  // Getting ready is not running: Python is started and the libraries the code imports are loaded first (SciPy is
+  // tens of megabytes, compiled by the browser). That time was counted against the run, so on a slow computer the
+  // code was "stopped: it ran longer than 120 s" before its first line. The run's limit starts when the sandbox
+  // says Running; getting ready has its own, longer one.
   const FRAME_URL = '/api/pyodide/files/sandbox.html';
   const isPython = (code) => !!code && /(?:^|\s)language-(python|py|python3)(?:\s|$)/i.test(code.className);
   const h = (tag, attrs = {}, ...kids) => {
@@ -119,7 +123,15 @@
     return h('figure', { class: 'rc-fig' }, h('img', { src, alt: 'Figure from the code' }), save);
   }
   function show(run, d) {
-    if (d.type === 'status') status(run, d.text);
+    if (d.type === 'status') {
+      status(run, d.text);
+      if (d.running === true && !run.running) {  // the libraries are in: the code starts now, and so does its limit
+        run.running = true;
+        run.t0 = performance.now();
+        clearTimeout(run.timer);
+        run.timer = setTimeout(() => stop(`Stopped: it ran longer than ${LIMITS.run / 1000} s.`), LIMITS.run);
+      }
+    }
     else if (d.type === 'stdout' || d.type === 'stderr') stream(run, d.type, d.text);
     else if (d.type === 'image' && /^[A-Za-z0-9+/=]+$/.test(d.png || '')) run.out.append(image(d.png));
     else if (d.type === 'table' && d.table && Array.isArray(d.table.rows)) run.out.append(table(d.table));
@@ -191,7 +203,7 @@
       const f = await sandbox();
       if (run.stopped) return;
       run.t0 = performance.now();
-      run.timer = setTimeout(() => stop(`Stopped: it ran longer than ${RUN_LIMIT_MS / 1000} s.`), RUN_LIMIT_MS);
+      run.timer = setTimeout(() => stop(`Stopped: Python and the libraries this code uses did not load in ${LIMITS.load / 60000} minutes.`), LIMITS.load);
       // the default style of what the app makes (static/looks.js): matplotlib settings for this run's plots
       const look = window.RBLooks ? window.RBLooks.mplLook() : null;
       f.contentWindow.postMessage({ type: 'run', id: run.id, code, ...(look ? { look } : {}) }, '*');
@@ -225,5 +237,5 @@
   const go = () => { addButtons(document); mo.observe(document.body, { childList: true, subtree: true }); };
   if (document.body) go(); else document.addEventListener('DOMContentLoaded', go);
 
-  window.RBRunCode = { run: runBlock, stop, isRunning: () => !!current };
+  window.RBRunCode = { run: runBlock, stop, isRunning: () => !!current, limits: LIMITS };
 })();
