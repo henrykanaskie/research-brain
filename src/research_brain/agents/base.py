@@ -31,10 +31,8 @@ Adapters live in app/agents/<name>.py and call app.agents.register(Backend()) at
 from __future__ import annotations
 
 from .. import fsio
-import glob
 import os
 import queue
-import shutil
 import signal
 import subprocess
 import tempfile
@@ -55,6 +53,8 @@ class Detection:
     path: str = ""
     signed_in: bool | None = None   # None = can't tell cheaply
     note: str = ""           # plain-language hint, e.g. "Run `agy` once and sign in."
+    verified: str = ""       # the version the lockdown was checked with ("" for none)
+    newer: bool = False      # the installed program is newer than that: it may have changed under the app
 
     def as_dict(self) -> dict:
         return asdict(self)
@@ -118,27 +118,10 @@ def combine(prompt: str, system: str = "") -> str:
 
 # ---------------------------------------------------------------- finding executables
 def find_executable(names: Iterable[str], extra: Iterable[str] = (), env_var: str = "") -> str | None:
-    """First runnable match: $env_var, then each name on PATH, then common install folders (+ `extra`,
-    which may contain globs and ~)."""
-    home = Path.home()
-    names = list(names)
-    cands: list[str] = []
-    if env_var and os.environ.get(env_var, "").strip():
-        cands.append(os.path.expanduser(os.environ[env_var].strip()))
-    from .. import procs
-    cands += [shutil.which(n) or "" for n in names]
-    dirs = procs.install_dirs()
-    for n in names:
-        for nm in procs.exe_names(n):
-            cands += [str(d / nm) for d in dirs]
-            cands += sorted(glob.glob(str(home / f".nvm/versions/node/*/bin/{nm}")), reverse=True)
-    for e in extra:
-        for x in procs.exe_names(os.path.expanduser(e)):
-            cands += sorted(glob.glob(x), reverse=True)
-    for p in cands:
-        if procs.runnable(p):
-            return p
-    return None
+    """First of `names` that can be started (app/programs.py, the one finder: a path you chose, $env_var,
+    your PATH as Terminal has it, the usual install folders, `extra` globs), or None."""
+    from .. import programs
+    return programs.find(list(names), env_var, extra) or None
 
 
 def version_of(path: str, args: Iterable[str] = ("--version",), timeout: float = 20) -> tuple[bool, str]:

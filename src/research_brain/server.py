@@ -38,6 +38,7 @@ from .embed import Embedder, note_text
 from .meta import one_look
 from .pdftext import extract, guess_title, why_unreadable
 from . import placing
+from . import programs_api
 from . import safety_api
 from . import region_edit
 from . import subsections as subsections_mod
@@ -82,6 +83,8 @@ _on_shutdown: list = []
 
 @asynccontextmanager
 async def _lifespan(_app):
+    from . import programs
+    programs.adopt_in_background()   # the PATH Terminal has, for every program the app looks for or starts
     for fn in list(_on_startup):
         res = fn()
         if inspect.isawaitable(res):
@@ -590,6 +593,7 @@ from .agents_api import AIUsageIn, pick_folder_command  # noqa: E402, F401
 agents_api.install(app, store=store, root_of=_root, fulltext=_fulltext,
                    pick_folder_cmd=lambda prompt: pick_folder_command(prompt))
 refexplorer.install(app, store=store, root_of=_root, fulltext=_fulltext_needed)
+programs_api.install(app)   # Setup check: where each program was found (app/programs.py)
 manim_api.install(
     app,
     root_of=lambda: store.root,

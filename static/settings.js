@@ -383,6 +383,8 @@
     const pairSec = window.__rbPair ? window.__rbPair.settingsSection(say) : null;
     // Version and updates (static/updates.js): the version, Check now, Update now
     const aboutSec = window.__rbUpdates ? window.__rbUpdates.settingsSection(say) : null;
+    // Setup check (static/setupcheck.js): every program the app starts, where it was found, Check again, Locate
+    const setupSec = window.__rbSetup ? window.__rbSetup.settingsSection(say) : null;
 
     // Tutorials (static/shortcuts.js): the two tours and the guide, whenever you want them again
     const T = window.__rb && window.__rb.tour;
@@ -411,10 +413,10 @@
       { id: 'citations', name: 'Citations', secs: [citeSec] },
       { id: 'creations', name: 'Creations', secs: [crSec, tplSec, cpSec] },
       { id: 'help', name: 'Tutorials', secs: [tutSec] },
-      { id: 'about', name: 'About', secs: [aboutSec] },
+      { id: 'about', name: 'About', secs: [aboutSec, setupSec] },
     ].map((t) => ({ ...t, secs: t.secs.filter(Boolean) })).filter((t) => t.secs.length);
-    const FOCUS_TAB = { backup: 'library', creations: 'creations', style: 'creations', tutorials: 'help', devices: 'devices', about: 'about', profiles: 'library', papers: 'library', agent: 'ai', usage: 'usage', permissions: 'privacy', privacy: 'privacy', offline: 'privacy', questions: 'library', lookup: 'papers', library: 'papers', scans: 'papers', citations: 'citations' };
-    const FOCUS_SEC = { backup: bkSec, tutorials: tutSec, devices: pairSec, about: aboutSec, profiles: profSec, papers: papSec, agent: agentSec, usage: usageSec, permissions: permSec, questions: qSec, privacy: privSec, offline: offSec, lookup: keySec, library: libSecAccess, scans: ocrSec, citations: citeSec };
+    const FOCUS_TAB = { backup: 'library', creations: 'creations', style: 'creations', tutorials: 'help', devices: 'devices', about: 'about', setup: 'about', profiles: 'library', papers: 'library', agent: 'ai', usage: 'usage', permissions: 'privacy', privacy: 'privacy', offline: 'privacy', questions: 'library', lookup: 'papers', library: 'papers', scans: 'papers', citations: 'citations' };
+    const FOCUS_SEC = { backup: bkSec, tutorials: tutSec, devices: pairSec, about: aboutSec, setup: setupSec, profiles: profSec, papers: papSec, agent: agentSec, usage: usageSec, permissions: permSec, questions: qSec, privacy: privSec, offline: offSec, lookup: keySec, library: libSecAccess, scans: ocrSec, citations: citeSec };
     let cur = FOCUS_TAB[focus] || (() => { try { return localStorage.getItem('rb.settings-tab'); } catch { return null; } })();
     if (!TABS.some((t) => t.id === cur)) cur = TABS[0].id;
     const tabBtns = TABS.map((t) => el('button', { type: 'button', class: 'ls-tab', role: 'tab', 'data-tab': t.id,
@@ -894,7 +896,7 @@
   function agentStatus(a) {
     const d = a.detection || {};
     if (!d.available) return ['no', a.kind === 'local-server' ? 'not running' : 'not found'];
-    if (d.signed_in === false) return ['warn', 'installed, not signed in'];
+    if (d.signed_in === false) return ['warn', 'installed, no sign-in seen'];
     if (d.signed_in === true) return ['ok', a.kind === 'local-server' ? 'running' : 'installed, signed in'];
     return ['ok', 'installed'];
   }

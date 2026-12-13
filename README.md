@@ -456,8 +456,8 @@ Antigravity CLI › Set it up, step by step**.
 
 | What you see | What it means | What to do |
 | --- | --- | --- |
-| *Couldn't find `agy`* | The program is not installed, or it is in a folder research brain does not look in. | Do steps 1 to 3, then click **Check again**. Installed somewhere else: see *Good to know*. |
-| *installed, not signed in*, or *Antigravity CLI isn't signed in* | The program is there but has no Google sign-in (or the sign-in ran out). | Type `agy`, choose Google OAuth, finish in the browser, type `/exit`, then click **Check again**. |
+| *Couldn't find `agy`* | The program is not installed, or it is in a folder research brain does not look in. | Do steps 1 to 3, then click **Check again**. Installed already: **Library settings › About › Setup check** shows where research brain looked, and **Locate** points at the file. |
+| *installed, no sign-in seen*, or *Antigravity CLI isn't signed in* | research brain saw no Google sign-in from inside its locked setup. | If `agy models` lists models in Terminal you are signed in and the fault is research brain's: update it. Otherwise type `agy`, choose Google OAuth, finish in the browser, type `/exit`, then click **Check again**. |
 | *Couldn't reach Google to check the sign-in* | Google did not answer just then. | Check the internet connection and click **Check again**. `agy models` shows the same check. |
 | Signed in, but **Test** shows an error | The words after *error:* or *It said:* are Antigravity's own. | Type `agy` and ask it anything. If that fails too, the trouble is with the Google account or Google's service. If it works there, type `agy update` and press **Test** again. |
 | *Antigravity CLI usage limit reached* | The account's limit for now is used up. | `agy usage` shows what is left and when it starts again. Wait, or choose another AI. |

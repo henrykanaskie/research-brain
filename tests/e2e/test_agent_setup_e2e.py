@@ -71,7 +71,7 @@ def test_antigravity_setup_steps_messages_check_again_and_test(ctx, server, stan
     dlg = page.locator("#library-settings")
     dlg.locator("#ls-tab-ai").click()
     row = dlg.locator(".ls-agents li", has=page.locator(".nm", has_text="Antigravity CLI")).first
-    expect(row.locator(".st")).to_contain_text("installed, not signed in", timeout=60_000)   # every AI is looked for
+    expect(row.locator(".st")).to_contain_text("installed, no sign-in seen", timeout=60_000)   # every AI is looked for
     expect(row.locator(".st")).to_contain_text("1.5.27")
     expect(row).not_to_contain_text("xperimental")
     expect(row).not_to_contain_text("macOS only")
@@ -99,7 +99,7 @@ def test_antigravity_setup_steps_messages_check_again_and_test(ctx, server, stan
     expect(trouble.locator("summary")).to_have_text("If it does not work")
     trouble.locator("summary").click()
     expect(trouble.locator("ul > li")).to_have_count(7)
-    for words in ("Couldn't find agy", "not signed in", "Signed in, but Test shows an error", "usage limit reached"):
+    for words in ("Couldn't find agy", "no sign-in seen", "Signed in, but Test shows an error", "usage limit reached"):
         expect(trouble).to_contain_text(words)
     box = trouble.bounding_box()
     assert box and box["width"] <= dlg.bounding_box()["width"]   # the list stays inside the dialog

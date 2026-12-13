@@ -274,10 +274,10 @@ class AntigravityBackend(CliBackend):
         return [
             ["Couldn't find `agy`",
              f"The program is not installed, or it is in a folder research brain does not look in. Do step 1. "
-             f"research brain looks in {where}. If you installed it somewhere else, set the environment variable "
-             "`RB_ANTIGRAVITY_BIN` to the full path of the agy program before you start research brain."],
-            ["installed, not signed in (or “isn't signed in” after a question)",
-             f"The program is there but has no Google sign-in. Open {TERM}, type `agy`, choose Google OAuth, finish "
+             f"research brain looks in {where}. If it is installed and still not found, Settings, About, Setup check shows "
+             "where research brain looked: press Locate there and point at the agy program."],
+            ["installed, no sign-in seen (or “isn't signed in” after a question)",
+             f"research brain saw no Google sign-in from inside its locked setup. If `agy models` lists models in {TERM}, you are signed in and the fault is research brain's: update it. Otherwise open {TERM}, type `agy`, choose Google OAuth, finish "
              "in the browser, type `/exit`, then press Check again. Signed in a while ago? A sign-in can run out: "
              "do the same again."],
             ["installed, but it could not check the sign-in",

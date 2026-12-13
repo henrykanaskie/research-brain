@@ -45,7 +45,7 @@ from fastapi import APIRouter, HTTPException
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
 
-from . import fsio, paths
+from . import fsio, paths, programs
 
 QUALITY_FLAGS = {
     "low": ("-ql", "480p15", 180),
@@ -176,7 +176,7 @@ def _find_latex_bin_dir() -> tuple[str, str]:
                     if (sub / name).exists():
                         return str(sub), "managed"
     for cmd in ("pdflatex", "xelatex", "latex"):
-        found = shutil.which(cmd)
+        found = programs.find(cmd)
         if found:
             return str(Path(found).parent), "system"
     return "", ""
@@ -206,7 +206,7 @@ def detect_env() -> dict:
             ffmpeg_exe = _imageio_ffmpeg_exe(vpy)
 
     if not manim_cmd:
-        sys_manim = shutil.which("manim")
+        sys_manim = programs.find("manim")
         if sys_manim:
             ok, out = _run_probe([sys_manim, "--version"], timeout=30.0)
             if ok:
@@ -215,7 +215,7 @@ def detect_env() -> dict:
                 source = "system"
 
     if not ffmpeg_exe:
-        ffmpeg_exe = shutil.which("ffmpeg") or ""
+        ffmpeg_exe = programs.find("ffmpeg")
         if not ffmpeg_exe and vpy.exists():
             ffmpeg_exe = _imageio_ffmpeg_exe(vpy)
 
@@ -820,7 +820,7 @@ def extract_keyframes(vid: str, vault_root: Path, count: int = 4) -> list[tuple[
     if not mp4.exists():
         return []
     env_info = detect_env()
-    ffmpeg = env_info.get("ffmpeg_exe") or shutil.which("ffmpeg") or ""
+    ffmpeg = env_info.get("ffmpeg_exe") or programs.find("ffmpeg")
     if not ffmpeg:
         return []
     try:

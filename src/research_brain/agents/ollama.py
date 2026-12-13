@@ -17,7 +17,6 @@ from __future__ import annotations
 
 import json
 import os
-import shutil
 import threading
 import time
 from typing import Iterator
@@ -78,7 +77,8 @@ class OllamaBackend(Backend):
         return names[0]
 
     def detect(self) -> Detection:
-        exe = shutil.which("ollama") or ""
+        from .. import programs
+        exe = programs.find("ollama")
         names = None
         for _ in range(2):  # a server that is loading a model can miss one check
             try:

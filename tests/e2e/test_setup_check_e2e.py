@@ -1,0 +1,122 @@
+"""Setup check in the page (static/setupcheck.js, app/programs_api.py): Settings, About lists the programs the app
+starts with where each was found; Check again looks anew; Locate points at a file (pasted where the computer has
+no file chooser) and Stop using this file goes back to looking. Agent Video Studio, when the sandbox runtime is
+missing, offers Check again and Locate instead of "open this again"."""
+from __future__ import annotations
+
+import pytest
+
+pytest.importorskip("playwright.sync_api")
+from playwright.sync_api import expect  # noqa: E402
+
+
+def _listing(srt="", chosen=""):
+    row = lambda i, n, path="", how="", **k: {"id": i, "name": n, "kind": "tool", "what": f"What {n} is for.", "get": "",  # noqa: E731
+                                              "path": path, "how": how, "refused": [], "chosen": "", "version": "",
+                                              "verified": "", "newer": False, **k}
+    return {"shell": "zsh", "shell_note": "", "searched": ["/usr/bin", "/Users/me/.local/bin"], "programs": [
+        row("agy", "Antigravity CLI", "/Users/me/.local/bin/agy", "on your PATH", kind="ai", version="1.5.30", verified="1.5.27", newer=True),
+        row("srt", "Sandbox runtime", srt, "chosen by you" if chosen else ("on your PATH" if srt else ""), chosen=chosen,
+            get="npm install -g @anthropic-ai/sandbox-runtime"),
+    ]}
+
+
+def test_settings_lists_programs_and_locate_check_again_and_stop_work(ctx, server):
+    state = {"now": _listing(), "puts": [], "refreshed": 0}
+    ctx.route("**/api/programs", lambda r: r.fulfill(json=state["now"]))
+
+    def refresh(r):
+        state["refreshed"] += 1
+        r.fulfill(json=state["now"])
+    ctx.route("**/api/programs/refresh", refresh)
+    ctx.route("**/api/programs/pick-file", lambda r: r.fulfill(status=501, json={"detail": "No file chooser on this computer."}))
+
+    def put(r):
+        path = r.request.post_data_json["path"]
+        state["puts"].append(path)
+        if path == "/nope":
+            return r.fulfill(status=400, json={"detail": "There is no file at /nope."})
+        state["now"] = _listing(srt=path, chosen=path)
+        r.fulfill(json=state["now"])
+    ctx.route("**/api/programs/srt", put)
+
+    page = ctx.new_page()
+    errors = []
+    page.on("pageerror", lambda e: errors.append(str(e)))
+    page.goto(server["base"])
+    page.wait_for_function("window.__rb && window.__rbSettings && window.__rbSetup")
+    page.evaluate("window.__rbSettings.open('setup')")
+    sec = page.locator("#library-settings #ls-setup")
+    expect(sec).to_be_visible()
+    expect(page.locator("#ls-tab-about")).to_have_class("ls-tab on")
+    agy, srt = sec.locator("li[data-id=agy]"), sec.locator("li[data-id=srt]")
+    expect(agy.locator(".su-st")).to_have_text("found")
+    expect(agy).to_contain_text("/Users/me/.local/bin/agy (on your PATH)")
+    expect(agy).to_contain_text("Version 1.5.30: newer than 1.5.27, the version research brain was checked with")
+    expect(srt.locator(".su-st")).to_have_text("not found")           # what was seen, not "not installed"
+    expect(srt).to_contain_text("npm install -g @anthropic-ai/sandbox-runtime")
+    sec.locator("#su-where summary").click()
+    expect(sec.locator("#su-where")).to_contain_text("The folders your shell (zsh) lists, as Terminal has them")
+    expect(sec.locator("#su-where li")).to_have_count(2)
+    for bad in ("—", "–", "not installed"):
+        assert bad not in sec.inner_text()
+
+    sec.get_by_role("button", name="Check again").click()
+    page.wait_for_function("true")
+    expect(page.locator("#library-settings")).to_contain_text("Looked again.")
+    assert state["refreshed"] == 1
+
+    # no file chooser here: Locate opens a box to paste the path into; a wrong path says why and changes nothing
+    srt.get_by_role("button", name="Locate Sandbox runtime").click()
+    box = sec.locator("li[data-id=srt] .su-paste input")
+    expect(box).to_be_visible()
+    box.fill("/nope")
+    box.press("Enter")
+    expect(page.locator("#library-settings")).to_contain_text("There is no file at /nope.")
+    expect(sec.locator("li[data-id=srt] .su-st")).to_have_text("not found")
+    box = sec.locator("li[data-id=srt] .su-paste input")
+    box.fill("/odd/place/srt")
+    sec.locator("li[data-id=srt]").get_by_role("button", name="Use this file").click()
+    row = sec.locator("li[data-id=srt]")
+    expect(row.locator(".su-st")).to_have_text("found")
+    expect(row).to_contain_text("/odd/place/srt (chosen by you)")
+    expect(row.locator(".su-paste")).to_have_count(0)
+    state["now"] = _listing()
+    ctx.unroute("**/api/programs/srt")
+    ctx.route("**/api/programs/srt", lambda r: (state["puts"].append(r.request.post_data_json["path"]), r.fulfill(json=state["now"]))[1])
+    row.get_by_role("button", name="Stop using the chosen file for Sandbox runtime").click()
+    expect(sec.locator("li[data-id=srt] .su-st")).to_have_text("not found")
+    assert state["puts"] == ["/nope", "/odd/place/srt", ""]
+    assert not errors, errors
+
+
+def test_video_studio_offers_check_again_and_locate_when_the_sandbox_is_missing(ctx, server):
+    job = {"running": False, "done": False, "stage": "", "elapsed": 0, "error": "", "log": [], "url": "", "vid": ""}
+    st = {"enabled": True, "active_agent": "claude", "active_name": "Claude Code", "supported": True, "sandboxed": True,
+          "supported_backends": ["claude"], "model": "opus", "job": job,
+          "sandbox_missing": ["the sandbox runtime (`npm install -g @anthropic-ai/sandbox-runtime`)"]}
+    now = {"s": st, "asked": 0}
+
+    def status(r):
+        now["asked"] += 1
+        r.fulfill(json=now["s"])
+    ctx.route("**/api/video/studio/status", status)
+    ctx.route("**/api/programs/pick-file", lambda r: r.fulfill(json={"path": "/odd/place/srt"}))
+    ctx.route("**/api/programs/srt", lambda r: r.fulfill(json=_listing(srt="/odd/place/srt", chosen="/odd/place/srt")))
+    page = ctx.new_page()
+    page.goto(server["base"])
+    page.wait_for_function("!!window.__rbVideoStudio && !!window.__rbSetup")
+    page.evaluate("window.__rbVideoStudio.open('A bouncing ball')")
+    sheet = page.get_by_role("dialog", name="Agent Video Studio")
+    expect(sheet).to_contain_text("then press Check again. Installed already? Locate points at it.")
+    expect(sheet.get_by_role("button", name="Generate video")).to_be_disabled()
+    before = now["asked"]
+    sheet.get_by_role("button", name="Check again").click()
+    page.wait_for_function("true")
+    expect(sheet.get_by_role("button", name="Check again")).to_be_enabled()
+    assert now["asked"] == before + 1                              # asked the server now, not at the next opening
+    now["s"] = {**st, "sandbox_missing": []}                       # what the server says once the file is chosen
+    sheet.get_by_role("button", name="Locate…").click()
+    expect(sheet.get_by_role("button", name="Generate video")).to_be_enabled()
+    expect(sheet.get_by_role("button", name="Check again")).to_be_hidden()
+    expect(sheet.get_by_role("button", name="Locate…")).to_be_hidden()

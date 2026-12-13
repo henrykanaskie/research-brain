@@ -84,9 +84,9 @@ def test_windows_names_and_install_folders(win, monkeypatch, tmp_path):
 
     npm = tmp_path / "Roaming" / "npm"
     npm.mkdir(parents=True)
-    (npm / "gemini.cmd").write_text(NPM_SHIM, encoding="utf-8")
-    monkeypatch.setattr(base.shutil, "which", lambda n: None)
-    assert base.find_executable(["gemini"]) == str(npm / "gemini.cmd")
+    (npm / "copilot.cmd").write_text(NPM_SHIM, encoding="utf-8")
+    monkeypatch.setenv("PATH", str(tmp_path / "empty"))   # on no PATH: found in npm's folder (app/programs.py)
+    assert base.find_executable(["copilot"]) == str(npm / "copilot.cmd")
 
 
 def test_note_files_are_windows_safe(tmp_path):

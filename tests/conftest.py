@@ -17,6 +17,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))  # tests/rb_testserver.
 # No background open-access PDF downloads after imports (app/acquire.py) unless a test turns them on and
 # mocks the downloader; inherited by servers started with rb_testserver.run_server.
 os.environ.setdefault("RB_ACQUIRE", "0")
+# the app asks the login shell for its PATH (app/programs.py): never this computer's startup files in a test
+os.environ.setdefault("RB_SHELL_PATH", "0")
 # No background metadata lookups (app/metadata.py: Crossref, arXiv, ...) unless a test turns them on and
 # replaces the network (tests/test_metadata.py); also inherited by the test servers.
 os.environ.setdefault("RB_METADATA", "0")

@@ -166,24 +166,12 @@ def claude_sandboxed() -> bool:
 
 
 def _which(name: str) -> str:
-    """A program of the sandbox, looked for on the PATH, where the app looks for agent CLIs, and next to the real
-    `node` (a Homebrew node keeps `npm install -g` programs in its own folder, which is on no PATH of a desktop
-    app). `srt` is taken only when it is the sandbox runtime's: Manim's Python has a subtitle tool of that name."""
-    from . import procs
-    path = _studio_env().get("PATH", "")
-    dirs = [Path(d) for d in path.split(os.pathsep) if d] + list(procs.install_dirs())
-    # the real node, wherever the app finds it: started from the desktop, /usr/local/bin is on no PATH, and a
-    # Homebrew node there is a link into its own folder, which is where `npm install -g` put srt
-    node = next((str(d / "node") for d in dirs if procs.runnable(str(d / "node"))), "")
-    if node:
-        dirs.append(Path(node).resolve().parent)
-    found = [str(d / name) for d in dirs]
+    """A program of the sandbox (app/programs.py, the one finder). `srt` is taken only when it is the sandbox
+    runtime's: Manim's Python has a subtitle tool of that name."""
+    from . import programs
     if name == "srt":
-        found.insert(0, os.environ.get("RB_SRT_BIN", "").strip())
-    for f in found:
-        if f and procs.runnable(f) and (name != "srt" or "sandbox-runtime" in str(Path(f).resolve())):
-            return f
-    return ""
+        return programs.find("srt", "RB_SRT_BIN", accept=lambda p: "sandbox-runtime" in str(Path(p).resolve()))
+    return programs.find(name)
 
 
 def sandbox_missing() -> list[str]:
@@ -358,12 +346,13 @@ def _build_brief(prompt: str, context: str = "", paper: dict | None = None) -> s
 def _find_cli_binary(backend_id: str) -> str:
     if backend_id == "claude":
         st = claude_cli.status()
-        return str(st.get("path") or shutil.which("claude") or "")
+        return str(st.get("path") or "")
     b = agents_mod.get(backend_id)
     if b is not None and hasattr(b, "find_binary"):
         return str(b.find_binary() or "")
     names = {"antigravity": "agy", "codex": "codex"}
-    return str(shutil.which(names.get(backend_id, backend_id)) or "")
+    from . import programs
+    return programs.find(names.get(backend_id, backend_id))
 
 
 def _resolved_model(backend_id: str) -> str:

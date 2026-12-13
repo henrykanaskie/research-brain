@@ -300,7 +300,8 @@ def _winocr_ok() -> str:
 
 
 def _tesseract_ok() -> str:
-    return "" if shutil.which("tesseract") else "Tesseract is not installed (it is used once it is on the PATH)"
+    from . import programs
+    return "" if programs.find("tesseract") else "Tesseract is not installed (it is used once it is on the PATH)"
 
 
 def engines() -> list[dict]:
@@ -485,7 +486,8 @@ def _system_langs() -> list[str]:
 
 
 def _tesseract(img, langs: list[str]) -> list[dict]:
-    exe = shutil.which("tesseract")
+    from . import programs
+    exe = programs.find("tesseract")
     if not exe:
         raise OcrError("Tesseract is not installed")
     try:

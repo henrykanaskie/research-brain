@@ -14,7 +14,6 @@ with --strict-mcp-config.
 """
 from __future__ import annotations
 
-import glob
 import json
 import os
 import queue
@@ -79,22 +78,9 @@ class ClaudeError(RuntimeError):
     pass
 
 
-def _candidates() -> list[str]:
-    from . import procs
-    home = Path.home()
-    paths = [os.environ.get("RB_CLAUDE_BIN", ""), shutil.which("claude") or ""]
-    for nm in procs.exe_names("claude"):
-        paths += [str(home / ".claude/local" / nm)] + [str(d / nm) for d in procs.install_dirs()]
-        paths += sorted(glob.glob(str(home / f".nvm/versions/node/*/bin/{nm}")), reverse=True)
-    return [p for p in paths if p]
-
-
 def find_claude() -> str | None:
-    from . import procs
-    for p in _candidates():
-        if procs.runnable(p):
-            return p
-    return None
+    from . import programs
+    return programs.find("claude", "RB_CLAUDE_BIN", [str(Path.home() / ".claude/local/claude")]) or None
 
 
 def status() -> dict:

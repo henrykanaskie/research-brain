@@ -1,0 +1,108 @@
+"""Setup check (app/programs_api.py) and what an AI's row says when no sign-in was seen (app/agents/_cli.py)."""
+from __future__ import annotations
+
+import os
+import sys
+from pathlib import Path
+
+import pytest
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+
+from research_brain import agents, programs, programs_api
+
+pytestmark = pytest.mark.skipif(os.name == "nt", reason="the stand-in programs are scripts with a #! line")
+
+
+def _program(folder: Path, name: str, body: str = "exit 0") -> Path:
+    folder.mkdir(parents=True, exist_ok=True)
+    f = folder / name
+    f.write_text(f"#!/bin/sh\n{body}\n", encoding="utf-8")
+    f.chmod(0o755)
+    return f
+
+
+@pytest.fixture
+def client(tmp_path, monkeypatch):
+    monkeypatch.setenv("RB_DATA_DIR", str(tmp_path / "data"))
+    monkeypatch.setenv("PATH", f"{tmp_path / 'bin'}:/usr/bin:/bin")
+    monkeypatch.setattr("research_brain.procs.install_dirs", lambda: [])
+    monkeypatch.setattr(programs, "_state", {"adopted": True, "shell": [], "shell_note": "", "base": os.environ["PATH"]})
+    agents.forget_detection()
+    app = FastAPI()
+    picked = {"path": ""}
+    programs_api.install(app, pick_file_cmd=lambda prompt: [sys.executable, "-c", f"print({picked['path']!r}, end='')"] if picked["path"] != "none" else None)
+    c = TestClient(app)
+    c.picked = picked
+    yield c
+    agents.forget_detection()
+
+
+def _row(data: dict, pid: str) -> dict:
+    return next(r for r in data["programs"] if r["id"] == pid)
+
+
+def test_the_list_says_where_each_program_is_and_where_it_looked(client, tmp_path):
+    node = _program(tmp_path / "bin", "node")
+    data = client.get("/api/programs").json()
+    ids = [r["id"] for r in data["programs"]]
+    assert {"claude", "agy", "codex", "copilot", "node", "srt", "ffmpeg", "tesseract", "git"} <= set(ids)
+    assert "gemini" not in ids and "ollama" not in ids          # retired; and a server reached over HTTP
+    row = _row(data, "node")
+    assert row["path"] == str(node) and row["how"] == "on your PATH" and row["chosen"] == ""
+    missing = _row(data, "srt")
+    assert missing["path"] == "" and "sandbox-runtime" in missing["get"] and missing["what"]
+    assert str(tmp_path / "bin") in data["searched"]
+
+
+def test_another_program_called_srt_is_named_and_not_used(client, tmp_path):
+    other = _program(tmp_path / "bin", "srt")
+    row = _row(client.get("/api/programs").json(), "srt")
+    assert row["path"] == "" and row["refused"] == [str(other)]
+
+
+def test_locate_points_at_a_file_and_stop_goes_back_to_looking(client, tmp_path):
+    mine = _program(tmp_path / "odd place" / "lib" / "sandbox-runtime", "cli.js")
+    client.picked["path"] = str(mine)
+    assert client.post("/api/programs/pick-file").json() == {"path": str(mine)}
+    data = client.put("/api/programs/srt", json={"path": str(mine)}).json()
+    row = _row(data, "srt")
+    assert row["path"] == str(mine) and row["how"] == "chosen by you" and row["chosen"] == str(mine)
+    from research_brain import agent_video
+    assert agent_video._which("srt") == str(mine)               # the studio starts the same file
+    r = client.put("/api/programs/srt", json={"path": str(tmp_path / "nothing")})
+    assert r.status_code == 400 and "no file" in r.json()["detail"]
+    assert client.put("/api/programs/rm", json={"path": "/bin/rm"}).status_code == 404   # only programs the app uses
+    row = _row(client.put("/api/programs/srt", json={"path": ""}).json(), "srt")
+    assert row["path"] == "" and row["chosen"] == ""
+    client.picked["path"] = ""                                   # the chooser was cancelled
+    assert client.post("/api/programs/pick-file").json() == {"path": None}
+    client.picked["path"] = "none"                               # no chooser on this computer
+    assert client.post("/api/programs/pick-file").status_code == 501
+
+
+def test_check_again_finds_what_was_installed_meanwhile(client, tmp_path):
+    assert _row(client.get("/api/programs").json(), "agy")["path"] == ""
+    agy = _program(tmp_path / "bin", "agy", 'echo "1.5.27"')
+    row = _row(client.post("/api/programs/refresh").json(), "agy")
+    assert row["path"] == str(agy) and row["version"] == "1.5.27" and row["verified"] == "1.5.27" and row["newer"] is False
+
+
+def test_no_sign_in_seen_says_what_was_seen_and_whose_fault_a_newer_version_makes_it(client, tmp_path):
+    """The sign-in check runs inside the app's locked setup. "None seen" there is not "you are signed out":
+    Antigravity 1.5.30 kept its sign-in somewhere new and a signed-in user was told to sign in. The row now says
+    what was seen, and when the program is newer than the version the app was checked with, that the fault is
+    likely the app's."""
+    _program(tmp_path / "bin", "agy", 'case "$1" in --version) echo "1.5.30";; *) echo "Error: Please sign in to view available models." >&2; exit 1;; esac')
+    b = agents.get("antigravity")
+    det = agents.detection(b, fresh=True)
+    assert det.available and det.signed_in is False and det.newer is True and det.verified == "1.5.27"
+    assert "saw none" in det.note and "the fault is research brain's" in det.note
+    assert "1.5.30 is newer than 1.5.27" in det.note and "Update research brain" in det.note
+    assert b.signin_hint in det.note                             # and still how to sign in, if that is it
+    row = _row(client.get("/api/programs").json(), "agy")
+    assert row["newer"] is True and row["version"] == "1.5.30"
+    # the version it was checked with: no claim about whose fault it is
+    _program(tmp_path / "bin", "agy", 'case "$1" in --version) echo "1.5.27";; *) echo "Error: Please sign in." >&2; exit 1;; esac')
+    det = agents.detection(b, fresh=True)
+    assert det.signed_in is False and det.newer is False and "saw none" in det.note and "is newer than" not in det.note

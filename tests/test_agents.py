@@ -522,11 +522,11 @@ def test_settings_can_test_an_agent_and_show_its_setup_steps(server):
         # what each message means and what to do: not found, not signed in, signed in but refused, and the rest
         trouble = rows["antigravity"]["trouble"]
         seen = " | ".join(t[0] for t in trouble)
-        for words in ("Couldn't find `agy`", "not signed in", "Signed in, but Test shows an error", "usage limit",
+        for words in ("Couldn't find `agy`", "no sign-in seen", "Signed in, but Test shows an error", "usage limit",
                       "too old", "tried to use a tool"):
             assert words in seen, words
         assert all(len(t) == 2 and t[1] for t in trouble) and "trouble" not in rows["fake"]
-        assert "RB_ANTIGRAVITY_BIN" in trouble[0][1] and "Google OAuth" in trouble[1][1]
+        assert "Setup check" in trouble[0][1] and "Locate" in trouble[0][1] and "Google OAuth" in trouble[1][1]
         assert "experimental" not in json.dumps(rows["antigravity"]).lower()
         assert "macOS only" not in json.dumps(rows["antigravity"])
         assert rows["antigravity"]["name"] == "Antigravity CLI" and "weekly" in rows["antigravity"]["cost_note"]

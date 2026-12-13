@@ -168,7 +168,24 @@ class CliBackend(Backend):
             signed, note = self.signed_in(path)
         except Exception:  # a detection helper must never break the settings page
             signed, note = None, self.signin_hint
-        return Detection(True, version=ver, path=path, signed_in=signed, note=note)
+        have, checked = _version_tuple(ver), _version_tuple(self.verified_version)
+        newer = bool(have and checked) and have > checked
+        if signed is False:
+            note = f"{self.no_sign_in_seen(ver, newer)} {note}".strip()
+        return Detection(True, version=ver, path=path, signed_in=signed, note=note,
+                         verified=self.verified_version if checked else "", newer=newer)
+
+    def no_sign_in_seen(self, version_text: str, newer: bool) -> str:
+        """What the app saw, not what it concludes: the check ran inside the app's locked setup, so "no sign-in"
+        there can be the app's own fault, most of all when the program is newer than the one it was checked with."""
+        cmd = self.bin_names[0]
+        said = (f"research brain looked for a sign-in from inside its locked setup for `{cmd}` and saw none. "
+                f"If `{cmd}` works when you type it in Terminal, you are signed in and the fault is research brain's.")
+        if newer:
+            have = ".".join(map(str, _version_tuple(version_text)))
+            said += (f" That is likely here: {self.name} {have} is newer than {self.verified_version}, the version "
+                     "research brain was checked with. Update research brain (Settings, About).")
+        return said
 
     def too_old(self, version_text: str) -> bool:
         """The installed CLI is older than min_version (False when either can't be read)."""
