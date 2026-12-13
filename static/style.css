@@ -499,6 +499,11 @@ a.cite { text-decoration: none; }
 #chat-log .msg.assistant .msg-body .cite[data-fn]:hover {
   color: var(--red); background: none; border: none; text-decoration: none;
 }
+/* a citation the app could not confirm (static/citecheck.js): a dotted line under its number, nothing beside it */
+#chat-log .msg.assistant .msg-body .cite[data-fn]:is(.cite-unverified, .cite-quote-unverified),
+#chat-log .msg.assistant .msg-body .cite[data-fn]:is(.cite-unverified, .cite-quote-unverified):hover {
+  text-decoration: underline dotted; text-decoration-thickness: 1px; text-underline-offset: 2px; cursor: help;
+}
 #chat-log .msg.assistant .msg-body .cite[data-fn]::before {
   content: attr(data-fn);
 }
@@ -1263,16 +1268,10 @@ body.chat-scoped .rs-mode, body.chat-scoped .cmp-mode-note { display: none; }
 .disc-src { font: 12px var(--sans); color: var(--ink-3); margin: 4px 0 2px; }
 .ls-key { margin-top: 10px; }
 .cite.cite-rough .cite-page::before { content: "≈\00a0"; opacity: .7; } /* roughly located: no single sentence says it */
-/* citations the app could not confirm against what the AI read (static/citecheck.js, app/citecheck.py): the mark
-   is drawn from data-flag, so it is never part of the answer's text */
-.cite-flag::before { content: attr(data-flag); }
-.cite-flag, .nv-flag { display: inline-block; line-height: 1.35; text-decoration: none; }
-.cite-flag {
-  display: inline-block; width: 4.5px; height: 4.5px; overflow: hidden; margin-left: 1.5px; padding: 0;
-  border: none; border-radius: 50%; background: var(--ochre, #A9761F); color: transparent;
-  vertical-align: super; position: relative; top: -0.32em; opacity: .72; cursor: help;
-}
-.cite-flag:hover { opacity: 1; }
+/* citations the app could not confirm against what the AI read (static/citecheck.js, app/citecheck.py): a dotted
+   line under the citation itself, the reason in its tooltip. No mark beside it. */
+.cite.cite-unverified, .cite.cite-quote-unverified { text-decoration: underline dotted; text-decoration-thickness: 1px; text-underline-offset: 2px; cursor: help; }
+.nv-flag { display: inline-block; line-height: 1.35; text-decoration: none; }
 .nv-flag::before { content: attr(data-flag); }
 .nv-flag { margin: 0 2px 0 3px; padding: 0 5px; border: 1px solid currentColor; border-radius: 8px; font: 500 10.5px var(--sans); color: var(--warn, #a9590c); white-space: nowrap; cursor: help; vertical-align: 1px; }
 .nv-cite-unknown { color: var(--warn, #a9590c); text-decoration: underline wavy; text-decoration-thickness: 1px; text-underline-offset: 3px; }

@@ -73,16 +73,18 @@ def test_a_wrong_page_shows_unverified_and_a_right_one_does_not(ctx, server, pap
     cites = msg.locator(".msg-body .cite")
     expect(cites).to_have_count(4)
     # 1: the page that was read: no mark
-    after = "(el) => (el.nextElementSibling && el.nextElementSibling.matches('.cite-flag') && el.nextElementSibling.dataset.flag) || ''"
-    assert cites.nth(0).evaluate(after) == ""
-    # 2: a page nothing supports: "page unverified" beside it, drawn (not text, so the answer copies as written)
+    after = "(el) => el.dataset.ccNote || ''"
+    line = "(el) => getComputedStyle(el).textDecorationLine + ' ' + getComputedStyle(el).textDecorationStyle"
+    assert cites.nth(0).evaluate(after) == "" and "dotted" not in cites.nth(0).evaluate(line)
+    # 2: a page nothing supports: a dotted line under the citation, which says why when pointed at or read aloud.
+    # Nothing stands beside it (it was an ochre dot the owner did not want), and the answer copies as written
     assert cites.nth(1).evaluate(after) == "page unverified"
-    flags = msg.locator(".msg-body .cite-flag")
-    expect(flags).to_have_count(2)
-    flag = flags.nth(0)
-    expect(flag).to_be_visible()
-    assert "Page 40 could not be confirmed" in flag.get_attribute("title")
-    assert page.evaluate("(el) => getComputedStyle(el, '::before').content", flag.element_handle()) == '"page unverified"'
+    assert cites.nth(1).evaluate(line) == "underline dotted"
+    assert "Page 40 could not be confirmed" in cites.nth(1).get_attribute("title")
+    assert "Page 40 could not be confirmed" in cites.nth(1).get_attribute("aria-description")
+    expect(msg.locator(".msg-body [data-cc-note]")).to_have_count(2)
+    expect(msg.locator(".cite-flag")).to_have_count(0)
+    assert cites.nth(1).evaluate("(el) => el.nextElementSibling === null || !el.nextElementSibling.matches('[role=note]')")
     assert "unverified" not in msg.locator(".msg-body").inner_text()
     # 3: the wrong page of a passage the AI did read: moved to that page, and the link opens it
     expect(cites.nth(2)).to_have_class(__import__("re").compile(r"\bcite-snapped\b"))
@@ -104,7 +106,7 @@ def test_a_wrong_page_shows_unverified_and_a_right_one_does_not(ctx, server, pap
     expect(msg.locator(".cite")).to_have_count(1)
     expect(msg.locator(".cite .cite-page")).to_have_text("p. 9")
     expect(msg).to_have_attribute("data-cc-seen", "1")
-    expect(msg.locator(".cite-flag")).to_have_count(0)
+    expect(msg.locator("[data-cc-note]")).to_have_count(0)
     assert page.evaluate("window.__rb.S.chat[window.__rb.S.chat.length - 1].citecheck.cites.length") == 0
     if SHOTS:
         page.evaluate("document.getElementById('chat-log').scrollTop = 1e6")
@@ -117,8 +119,8 @@ def test_a_wrong_page_shows_unverified_and_a_right_one_does_not(ctx, server, pap
     page.wait_for_function("window.__rb && window.__rb.S && window.RBCiteCheck")
     page.locator("#btn-chat").click()
     again = page.locator("#chat-log .msg.assistant").nth(0)
-    expect(again.locator(".cite-flag[data-flag='page unverified']")).to_have_count(1, timeout=15000)
-    expect(again.locator(".cite-flag[data-flag='quote unverified']")).to_have_count(1)
+    expect(again.locator(".cite[data-cc-note='page unverified']")).to_have_count(1, timeout=15000)
+    expect(again.locator(".cite[data-cc-note='quote unverified']")).to_have_count(1)
     expect(again.locator(".cite.cite-snapped .cite-page")).to_have_text("p. 9")
     assert not page.errors, page.errors
 
@@ -137,10 +139,10 @@ def test_the_viewers_ask_panel_marks_them_too(ctx, server, paper):
     ans = page.locator("#askLog .am.ai .txt:not(.live)").last
     cites = ans.locator(".cite")
     expect(cites).to_have_count(2, timeout=20000)
-    expect(ans.locator(".cite-flag")).to_have_count(1)
-    expect(ans.locator(".cite-flag")).to_have_attribute("data-flag", "page unverified")
-    expect(ans.locator(".cite-flag")).to_be_visible()
-    assert cites.nth(1).evaluate("(el) => el.nextElementSibling.className") == "cite-flag"
+    expect(ans.locator("[data-cc-note]")).to_have_count(1)
+    expect(cites.nth(1)).to_have_attribute("data-cc-note", "page unverified")
+    assert cites.nth(1).evaluate("(el) => getComputedStyle(el).textDecorationStyle") == "dotted"
+    assert "Page 40 could not be confirmed" in cites.nth(1).get_attribute("title")
     if SHOTS:
         page.wait_for_timeout(400)
         page.screenshot(path=f"{SHOTS}/citecheck-viewer.png")

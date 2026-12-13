@@ -1,11 +1,12 @@
 /* Citations the app could not confirm, marked in a finished answer (app/citecheck.py checks them on this
  * computer once the answer is written: no AI).
  *   - "[[paper]] p. 9" whose page was not among the passages read, and whose text does not say it:
- *     "page unverified" beside the citation;
+ *     the citation gets a dotted line under it, and says "page unverified" and why when pointed at;
  *   - a page that a passage the AI did read clearly says instead: the citation is moved to that page (dotted
  *     underline, the page it said in the tooltip);
- *   - a quotation that is not in the cited paper word for word: "quote unverified", and the quoted words underlined.
- * The marks are drawn with CSS (data-flag), so they are never part of the answer's text: copying an answer, or
+ *   - a quotation that is not in the cited paper word for word: the same on the citation, and the quoted words
+ *     underlined.
+ * The marks are classes and attributes, so they are never part of the answer's text: copying an answer, or
  * reading the sentence before a citation (static/app.js pinCitations), is unchanged.
  *
  * The server sends only the citations that are not simply fine: {id, page, n, status, to?, why, quote?,
@@ -16,15 +17,12 @@
   'use strict';
   const NBSP = ' ';
 
-  function flag(el, text, why, cls) {
-    const f = document.createElement('span');
-    f.className = 'cite-flag' + (cls ? ' ' + cls : '');
-    f.dataset.flag = text;
-    f.setAttribute('role', 'note');
-    f.setAttribute('aria-label', text);
-    f.title = why;
-    el.insertAdjacentElement('afterend', f);  // beside the citation, so a long citation can still wrap before it
-    return f;
+  /** Say on the citation itself what could not be confirmed: a dotted line under it (CSS, by class), and the
+   *  reason when it is pointed at or read aloud. Nothing is added beside it, and nothing to the answer's text. */
+  function note(el, text, why) {
+    el.dataset.ccNote = el.dataset.ccNote ? `${el.dataset.ccNote}, ${text}` : text;
+    el.title = el.title ? `${el.title} ${why}` : why;
+    el.setAttribute('aria-description', el.title);
   }
 
   /** {id, page} of a rendered citation: the paper whose pages it means, and the page it names ('' if none). */
@@ -97,12 +95,12 @@
       if (c.status === 'moved' && c.to) move(el, c.page, c.to, c.why);
       else if (c.status === 'unverified') {
         el.classList.add('cite-unverified');
-        flag(el, 'page unverified', `Page ${c.page} could not be confirmed: ${c.why || 'it was not among the passages read'}.${scanned(c)} Check it in the paper.`);
+        note(el, 'page unverified', `Page ${c.page} could not be confirmed: ${c.why || 'it was not among the passages read'}.${scanned(c)} Check it in the paper.`);
       }
       if (c.quote === 'unverified') {
         const why = `These quoted words were not found word for word in the cited paper.${scanned(c)} Check the paper before using them as a quotation.`;
         el.classList.add('cite-quote-unverified');
-        flag(el, 'quote unverified', why);
+        note(el, 'quote unverified', why);
         underline(el, c.quote_text, why);
       }
     }

@@ -276,9 +276,7 @@ body.ask-tab #title{opacity:1}
 .cite:hover{color:var(--red);background:color-mix(in srgb,var(--red) 9%,transparent);border-color:color-mix(in srgb,var(--red) 35%,transparent);text-decoration:none}
 a.cite{color:var(--ink-2)}
 /* citations the app could not confirm (static/citecheck.js): the mark is drawn, never part of the text */
-.cite-flag::before{content:attr(data-flag)}
-.cite-flag{display:inline-block;line-height:1.35;text-decoration:none}
-.cite-flag{margin-left:4px;padding:0 5px;border:1px solid currentColor;border-radius:8px;font:500 10.5px var(--sans);color:#a9590c;white-space:nowrap;cursor:help}
+.cite.cite-unverified,.cite.cite-quote-unverified{text-decoration:underline dotted;text-decoration-thickness:1px;text-underline-offset:2px;cursor:help}
 .cite.cite-moved{text-decoration:underline dotted;text-underline-offset:2px}
 .quote-unverified{text-decoration:underline wavy #c9781f;text-decoration-thickness:1px;text-underline-offset:3px;cursor:help}
 .ask-empty{color:var(--ink-2);line-height:1.6}
