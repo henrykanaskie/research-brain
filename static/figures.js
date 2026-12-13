@@ -4877,7 +4877,8 @@
       show();
       // Source-linked plot series: optional `sources: { "Series": "[[id p. N]]" }` in a ```chart spec
       if (kind === 'chart' && blk.src && !box.querySelector('.rb-fig-sources')) {
-        const sp = parseJSON(blk.src);
+        let sp = null;
+        try { sp = parseJSON(blk.src, 'chart'); } catch { /* a chart shown as its code (it didn't parse) names no sources */ }
         const srcs = sp && typeof sp.sources === 'object' && !Array.isArray(sp.sources) ? sp.sources : null;
         if (srcs && Object.keys(srcs).length) {
           const srow = document.createElement('div');
