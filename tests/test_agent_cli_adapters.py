@@ -1190,14 +1190,17 @@ def test_cursor_off_by_default_and_a_too_old_cli_says_how_to_update(fake, monkey
     assert b.detect().available is True
     with pytest.raises(agents.AgentError, match="too long"):
         b.ask("x" * 200_000)
-    from research_brain.agents import _cli, copilot
+    from research_brain.agents import copilot
     b = copilot.CopilotBackend()
     monkeypatch.setattr(b, "find", lambda: "/usr/local/bin/copilot")
     monkeypatch.setattr(b, "signed_in", lambda path: (True, ""))
-    monkeypatch.setattr(_cli, "version_of", lambda path, args: (True, "GitHub Copilot CLI 1.0.40.\nRun 'copilot update'"))
+    # the module detect() itself reads version_of from: another test file reloads the adapters, and then the
+    # `_cli` imported here is not the one this class was built on (the test failed when run after tests/test_agents.py)
+    used = type(b).detect.__globals__
+    monkeypatch.setitem(used, "version_of", lambda path, args: (True, "GitHub Copilot CLI 1.0.40.\nRun 'copilot update'"))
     d = b.detect()
     assert not d.available and "1.0.40 is too old" in d.note and "copilot update" in d.note
-    monkeypatch.setattr(_cli, "version_of", lambda path, args: (True, "GitHub Copilot CLI 1.0.109."))
+    monkeypatch.setitem(used, "version_of", lambda path, args: (True, "GitHub Copilot CLI 1.0.109."))
     assert b.detect().available
     err = str(b.error("error: unknown option '--disable-client-telemetry'"))
     assert "too old" in err and "copilot update" in err
