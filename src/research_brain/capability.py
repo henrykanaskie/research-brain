@@ -316,6 +316,12 @@ def record(b) -> dict | None:
         return None
     if not isinstance(rec, dict) or rec.get("v") != VERSION or not isinstance(rec.get("can"), dict):
         return None
+    known = rec.get("facts") if isinstance(rec.get("facts"), dict) else {}
+    if (rec["can"].get("images") is False and known.get("vision") is False and getattr(b, "id", "") != "ollama"
+            and getattr(b, "reads_images", False)):
+        # "no pictures" was never asked of the model: the adapter had no way to hand it one, and now it has
+        # (Antigravity, since it reads pictures through its ACP server). Not known until the check runs again.
+        rec = {**rec, "can": {**rec["can"], "images": None}}
     return rec
 
 

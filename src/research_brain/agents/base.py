@@ -244,8 +244,9 @@ class StreamProcess:
     directory is created (and removed afterwards) unless `cwd` is given."""
 
     def __init__(self, cmd: list[str], *, stdin: str = "", timeout: float = 180, cwd: Path | str | None = None,
-                 env: dict | None = None, label: str = ""):
+                 env: dict | None = None, label: str = "", keep_stdin: bool = False):
         self.cmd, self.stdin, self.timeout, self.env = cmd, stdin, float(timeout), env
+        self.keep_stdin = keep_stdin   # a program that is talked with (send()): its stdin stays open after `stdin`
         self.label = label or (os.path.basename(cmd[0]) if cmd else "agent")
         self._own_cwd = cwd is None
         self.cwd = Path(cwd) if cwd else None
@@ -270,10 +271,12 @@ class StreamProcess:
             except (BrokenPipeError, OSError, ValueError):
                 pass
             finally:
-                try:
-                    p.stdin.close()
-                except (BrokenPipeError, OSError, ValueError):
-                    pass
+                if not self.keep_stdin:
+                    try:
+                        p.stdin.close()
+                    except (BrokenPipeError, OSError, ValueError):
+                        pass
+                self._fed.set()
 
         def pump():
             try:
@@ -290,6 +293,7 @@ class StreamProcess:
             except (OSError, ValueError):
                 pass
 
+        self._fed = threading.Event()
         self._threads = [threading.Thread(target=f, daemon=True) for f in (feed, pump, drain)]
         for t in self._threads:
             t.start()
@@ -319,6 +323,15 @@ class StreamProcess:
             self._deadline = time.monotonic() + self.timeout  # still talking: the silence clock starts again
             yield line.rstrip("\r\n")
         self._finish()
+
+    def send(self, text: str) -> None:
+        """One more piece for a program started with keep_stdin, after what it was started with."""
+        self._fed.wait(timeout=30)
+        try:
+            self.proc.stdin.write(text)
+            self.proc.stdin.flush()
+        except (BrokenPipeError, OSError, ValueError):
+            raise AgentError(f"{self.label} stopped before it was asked.")
 
     def _finish(self) -> None:
         p = self.proc

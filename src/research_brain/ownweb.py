@@ -17,7 +17,8 @@ What differs:
   name it came with, marked "(search result)". The app never opens such a link itself, so On deck cards come
   only from a DOI or an arXiv id written in the answer and found in the registry (app/finder.from_answer with
   link reading off);
-- no pictures: Antigravity does not read images, and the answer says so when some were attached.
+- no pictures: Antigravity's search run takes text only (it reads pictures in a run of their own, without the
+  search: app/agents/antigravity.py stream_images), and the answer says so when some were attached.
 """
 from __future__ import annotations
 

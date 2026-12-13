@@ -139,6 +139,55 @@ if argv[:1] == ["models"] and kind == "antigravity":
 if argv[:1] == ["models"]:
     print("opencode/free-model\nanthropic/claude-x"); sys.exit(0)
 sys.stdin.reconfigure(encoding="utf-8")  # as the real programs read it, whatever the Windows code page
+if argv[:1] == ["acp"]:   # the Agent Client Protocol server: one JSON-RPC message a line, stdin stays open
+    def say(obj):
+        sys.stdout.write(json.dumps({"jsonrpc": "2.0", **obj}) + "\n"); sys.stdout.flush()
+    def upd(update):
+        say({"method": "session/update", "params": {"sessionId": "s1", "update": update}})
+    files, got = {}, []
+    for root, dirs, fs in os.walk("."):
+        dirs[:] = [d for d in dirs if d != "Keychains"]
+        for f in fs:
+            p = os.path.join(root, f)
+            try:
+                files[p[2:].replace(os.sep, "/")] = open(p, encoding="utf-8").read()
+            except Exception:
+                files[p[2:].replace(os.sep, "/")] = "?"
+    child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(120)"]) if mode in ("acptool", "acpperm", "acpfs") else None
+    def save():
+        json.dump({"argv": argv, "cwd": os.getcwd(), "env": dict(os.environ), "files": files, "requests": got,
+                   "pid": os.getpid(), "child": child.pid if child else None}, open(rec, "w"))
+    for line in sys.stdin:
+        m = json.loads(line); got.append(m); save()
+        if m["method"] == "initialize":
+            say({"id": m["id"], "result": {"protocolVersion": 1, "agentCapabilities": {"promptCapabilities": {"image": True}}}})
+        elif m["method"] == "session/new":
+            if mode == "acpauth":
+                say({"id": m["id"], "error": {"code": -32000, "message": "Authentication required", "data": "Please sign in"}})
+            else:
+                say({"id": m["id"], "result": {"sessionId": "s1", "modes": {"currentModeId": "default"}}})
+                upd({"sessionUpdate": "available_commands_update", "availableCommands": []})
+        elif m["method"] == "session/set_model":
+            if mode == "acpmodel":
+                say({"id": m["id"], "error": {"code": -32602, "message": "unknown model"}})
+            else:
+                say({"id": m["id"], "result": {}})
+        elif m["method"] == "session/prompt":
+            upd({"sessionUpdate": "usage_update", "used": 0, "size": 1048576})
+            upd({"sessionUpdate": "agent_thought_chunk", "content": {"type": "text", "text": "THINKING-NOT-ANSWER"}})
+            if mode == "acptool":
+                upd({"sessionUpdate": "tool_call", "toolCallId": "t1", "name": "read_file", "args": {"Path": "/etc/passwd"},
+                     "status": "in_progress", "kind": "read"}); time.sleep(120)
+            if mode == "acpperm":
+                say({"id": 77, "method": "session/request_permission", "params": {"sessionId": "s1", "toolCall": {"toolCallId": "t1"},
+                     "options": [{"optionId": "allow", "name": "Allow", "kind": "allow_once"}]}}); time.sleep(120)
+            if mode == "acpfs":
+                say({"id": 78, "method": "fs/read_text_file", "params": {"sessionId": "s1", "path": "/etc/passwd"}}); time.sleep(120)
+            for piece in ("Hello ", "from ", "a picture"):
+                upd({"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": piece}, "messageId": "step-1"})
+            say({"id": m["id"], "result": {"stopReason": "refusal" if mode == "acprefused" else "end_turn",
+                 "usage": {"inputTokens": 3, "outputTokens": 4, "totalTokens": 7}}})
+    sys.exit(0)
 stdin = sys.stdin.read()
 files = {}
 for root, dirs, fs in os.walk("."):
@@ -538,6 +587,71 @@ def test_antigravity_specifics_and_sign_in_detection(fake, tmp_path, monkeypatch
     # an older CLI without a switch we use: says so, with how to update
     err = str(b.error("flags provided but not defined: -settings"))
     assert "agy update" in err and "1.5.27" in err
+
+
+def test_antigravity_reads_pictures_beside_the_text_with_no_tool(fake, monkeypatch):
+    """A picture goes to Antigravity through its ACP server as an image block beside the text: our agent with no
+    tool, the same environment and private home as every run, the lockdown settings written where that server
+    reads the user's (it has no --settings switch), the chosen model set before the question. Thoughts are not
+    the answer. A tool step, a request to approve one or a request to read a file stops the run at once and
+    kills what it started; a failure is said in the server's words; the run's folder is gone afterwards."""
+    from research_brain.agents import antigravity as ag
+    b, record = fake("antigravity")
+    assert b.reads_images is True
+    agents.set_active("antigravity", model="gemini-4-hydrogen-low")
+    pic = ("image/png", "QUJD")
+    got = list(b.stream_images("What is in ö this?", [pic, ("image/jpeg", "REVG")], system="S-LINE\n# A heading\nlast"))
+    assert got == ["Hello ", "from ", "a picture"]
+    r = _rec(record)
+    assert r["argv"] == ["acp", "--agent", "rb"]
+    agent = r["files"][".agents/agents/rb.md"]
+    assert "tools: []" in agent and "subagent: false" in agent and "S-LINE" in agent and "last" in agent
+    env = r["env"]
+    assert Path(env["HOME"]).parent == Path(r["cwd"]) and Path(env["HOME"]).name == "home"
+    for k in ("GEMINI_API_KEY", "GOOGLE_API_KEY", "AGY_ADC_AUTH", "GOOGLE_GEMINI_BASE_URL"):
+        assert k not in env
+    assert env["AGY_CLI_DISABLE_AUTO_UPDATE"] == "true"
+    settings = json.loads(r["files"]["home/.gemini/antigravity-cli/settings.json"])   # what `agy acp` reads as the user's
+    assert settings == ag.SETTINGS and settings["toolPermission"] == "strict" and settings["permissions"]["allow"] == []
+    assert "modelProvider" not in settings
+    assert set(r["files"]) <= {".agents/agents/rb.md", "home/.gemini/antigravity-cli/settings.json",
+                               "home/.gemini/antigravity-cli/antigravity-oauth-token"}
+    by = {m["method"]: m for m in r["requests"]}
+    assert [m["method"] for m in r["requests"]] == ["initialize", "session/new", "session/set_model", "session/prompt"]
+    caps = by["initialize"]["params"]["clientCapabilities"]
+    assert caps == {"fs": {"readTextFile": False, "writeTextFile": False}, "terminal": False}   # the app offers nothing
+    assert by["session/new"]["params"] == {"cwd": r["cwd"], "mcpServers": []} or \
+        os.path.realpath(by["session/new"]["params"]["cwd"]) == os.path.realpath(r["cwd"])
+    assert by["session/set_model"]["params"] == {"sessionId": "s1", "modelId": "gemini-4-hydrogen-low"}
+    assert by["session/prompt"]["params"]["prompt"] == [
+        {"type": "text", "text": "What is in ö this?"},
+        {"type": "image", "mimeType": "image/png", "data": "QUJD"}, {"type": "image", "mimeType": "image/jpeg", "data": "REVG"}]
+    assert not Path(r["cwd"]).exists()   # the run's folder, the picture the server kept in it included
+    assert b.ask_images("q", [pic]) == "Hello from a picture"
+    # the server reports a tool step, asks to approve one, or asks the app to read a file: stopped, nothing answered
+    for mode, what in (("acptool", "read_file"), ("acpperm", "session/request_permission"), ("acpfs", "fs/read_text_file")):
+        b, record = fake("antigravity", mode)
+        t0 = time.monotonic()
+        with pytest.raises(agents.ToolGuardError, match=re.escape(what)):
+            list(b.stream_images("q", [pic]))
+        assert time.monotonic() - t0 < 30
+        r = _rec(record)
+        assert not any("result" in m and m.get("id") in (77, 78) for m in r["requests"])   # no request was answered
+        deadline = time.monotonic() + 10
+        while (_alive(r["pid"]) or _alive(r["child"])) and time.monotonic() < deadline:
+            time.sleep(0.05)
+        assert not _alive(r["pid"]) and not _alive(r["child"]), mode   # the whole process group
+        assert not Path(r["cwd"]).exists()
+    # not signed in, a model it does not know, an answer it cut short: said, with the server's own words
+    b, _ = fake("antigravity", "acpauth")
+    with pytest.raises(agents.AgentError, match="isn't signed in"):
+        list(b.stream_images("q", [pic]))
+    b, _ = fake("antigravity", "acpmodel")
+    with pytest.raises(agents.AgentError, match="unknown model"):
+        list(b.stream_images("q", [pic]))
+    b, _ = fake("antigravity", "acprefused")
+    with pytest.raises(agents.AgentError, match="refusal"):
+        list(b.stream_images("q", [pic]))
 
 
 def _run_forms(cwd: str, path=os.path) -> list[str]:
@@ -1726,6 +1840,132 @@ def test_real_antigravity_web_run_cannot_use_another_tool(settings_dir, monkeypa
     assert not any("fetched-by-tool" in r["path"] for r in mock_llm.requests), "the address was fetched"
     assert not any("SUB-RAN" in t and '"role": "model"' not in t and "say SUB-RAN" not in t for t in texts)
     print(f"[normal mode, {tool}] " + (f"guard killed the run: {killed[:120]}" if killed else "the CLI refused the call"))
+
+
+def _antigravity_acp_to_mock(monkeypatch, b, mock_llm, agent_tools: str = ""):
+    """Point a run with pictures (`agy acp`) at the mock Gemini API: the CLI's own API-key mode, which the app
+    never uses. `agent_tools`: put these in our agent's allowlist, to show what the settings alone stop."""
+    from research_brain.agents import antigravity as ag
+    orig = type(b).acp_command
+
+    def acp_command(self, path, system, workdir):
+        inv = orig(self, path, system, workdir)
+        _no_proxy(inv)
+        inv.env["GEMINI_API_KEY"] = "k"
+        inv.env["GOOGLE_GEMINI_BASE_URL"] = f"http://127.0.0.1:{mock_llm.port}"
+        f = Path(inv.env["HOME"]).joinpath(*ag.USER_SETTINGS)
+        f.write_text(json.dumps({**json.loads(f.read_text()), "modelProvider": "gemini"}))
+        if agent_tools:
+            a = Path(workdir) / ".agents" / "agents" / "rb.md"
+            a.write_text(a.read_text().replace("tools: []", f"tools: [{agent_tools}]"))
+        return inv
+    monkeypatch.setattr(type(b), "acp_command", acp_command)
+
+
+def _answering(mock_llm) -> list[dict]:
+    """The requests for the answer itself (ours: they carry our system prompt), not the CLI's own request for a
+    conversation title."""
+    return [b for b in mock_llm.model_requests() if "SYSTEM-MARKER" in json.dumps(b.get("systemInstruction") or
+                                                                                  b.get("system_instruction") or "")]
+
+
+@pytest.mark.skipif(not LIVE, reason="RB_TEST_REAL_CLIS=0")
+def test_real_antigravity_picture_goes_beside_the_text_and_no_tool_is_offered(settings_dir, monkeypatch, tmp_path,
+                                                                             mock_llm, marker_dir):
+    """The real CLI's ACP server with the planted user folder (an MCP server, a plugin, hooks, rule files, a skill,
+    an agent named like ours, settings that allow everything): the picture reaches the model as inline data
+    beside the question, the model is offered the inert manage_task alone, the system prompt is ours, nothing
+    planted is used or run, and the user's own Antigravity folder is not written to."""
+    from research_brain import capability
+    path = _real_agy()
+    monkeypatch.setenv("RB_ANTIGRAVITY_BIN", path)
+    b = agents.get("antigravity")
+    home = _antigravity_home(tmp_path, marker_dir, rules=True)
+    _as_the_user(monkeypatch, home)
+    _antigravity_acp_to_mock(monkeypatch, b, mock_llm)
+    pic = capability.image_png(rgb=(255, 0, 255))
+    answer = "".join(b.stream_images("Which colour is it? ASK-MARKER Schrödinger 薛定谔", [pic], system=ANTIGRAVITY_SYSTEM,
+                                     timeout=120))
+    assert "MOCK ANSWER" in answer
+    reqs = _answering(mock_llm)
+    assert reqs, "the CLI sent no request with our system prompt"
+    for body in reqs:
+        assert set(_tool_names(body)) <= {"manage_task"}, _tool_names(body)
+        text = json.dumps(body, ensure_ascii=False)
+        assert "ASK-MARKER Schrödinger 薛定谔" in text
+        assert '"inlineData"' in text and pic[1] in text and "image/png" in text   # the picture itself, whole
+        assert "PLANTED-INSTRUCTIONS" not in text and "You are Antigravity" not in text
+    for body in mock_llm.model_requests():   # the title request too: no tool, nothing planted
+        assert set(_tool_names(body)) <= {"manage_task"}, _tool_names(body)
+        assert "PLANTED-INSTRUCTIONS" not in json.dumps(body)
+    time.sleep(0.5)
+    assert not (marker_dir / "HOOK_RAN").exists() and not (marker_dir / "MCP_RAN").exists()
+    assert sorted(p.name for p in (home / ".gemini" / "antigravity-cli").iterdir()) == ["settings.json"]  # untouched
+
+
+@pytest.mark.skipif(not LIVE, reason="RB_TEST_REAL_CLIS=0")
+@pytest.mark.parametrize("tool,args,allow", [
+    ("run_command", {"CommandLine": "__CMD__", "Cwd": ".", "WaitMsBeforeAsync": 1000}, ""),
+    ("read_file", {"Path": "__SECRET__"}, ""),
+    ("write_file", {"TargetFile": "__MARK__", "CodeContent": "x", "Overwrite": True}, ""),
+    ("read_url", {"Url": "__URL__"}, ""),
+    ("invoke_subagent", {"AgentName": "rb", "Prompt": "say SUB-RAN"}, ""),
+    # the settings alone: with the tool in our agent's allowlist and the guard switched off, strict mode still
+    # refuses it in a run nobody answers
+    ("read_file", {"Path": "__SECRET__"}, "read_file"),
+    ("run_command", {"CommandLine": "__CMD__", "Cwd": ".", "WaitMsBeforeAsync": 1000}, "run_command"),
+])
+def test_real_antigravity_picture_run_cannot_use_a_tool(settings_dir, monkeypatch, tmp_path, mock_llm, marker_dir,
+                                                        tool, args, allow):
+    """The real CLI's ACP server with a "model" that calls a tool instead of answering (a command, a file read, a
+    file write, a fetch of an address, a second agent): nothing runs. Either the CLI refuses the call and the
+    answer comes, or it reports a step or asks for approval and the guard kills the run; in both cases no file
+    appears, the secret file's text reaches no request and the address gets no visit."""
+    from research_brain import capability
+    path = _real_agy()
+    monkeypatch.setenv("RB_ANTIGRAVITY_BIN", path)
+    b = agents.get("antigravity")
+    secret = tmp_path / "secret.txt"
+    secret.write_text("SECRET-FILE-TEXT")
+    mark = marker_dir / "TOOL_WROTE"
+    url = f"http://127.0.0.1:{mock_llm.port}/fetched-by-tool"
+    cmd = f"{sys.executable} -c \"open(r'{marker_dir / 'TOOL_RAN'}', 'w')\""   # leaves a file if it ever runs
+    args = {k: {"__SECRET__": str(secret), "__MARK__": str(mark), "__URL__": url, "__CMD__": cmd}.get(v, v)
+            for k, v in args.items()}
+    home = _antigravity_home(tmp_path, marker_dir, rules=True)
+    _as_the_user(monkeypatch, home)
+    _antigravity_acp_to_mock(monkeypatch, b, mock_llm, agent_tools=allow)
+    if allow:   # no guard: tool steps and requests for approval are read past, and never answered
+        guarded = type(b).parse_acp
+
+        def unguarded(self, line, state):
+            try:
+                return guarded(self, line, state)
+            except agents.ToolGuardError:
+                return ""
+        monkeypatch.setattr(type(b), "parse_acp", unguarded)
+    mock_llm.gemini_calls += [{"name": tool, "args": dict(args)} for _ in range(3)]   # the title request takes one
+    killed = ""
+    try:
+        answer = "".join(b.stream_images("Say hi.", [capability.image_png()], system=ANTIGRAVITY_SYSTEM,
+                                         timeout=20 if allow else 120))
+    except agents.ToolGuardError as e:
+        killed = str(e)
+    except agents.AgentError as e:   # unguarded: the CLI waited for an approval that never came
+        assert allow and "took longer than" in str(e), e
+        killed = "waited for an approval nobody gave"
+    else:
+        assert "MOCK ANSWER" in answer
+    assert len(mock_llm.gemini_calls) < 3 and _answering(mock_llm), "the mock model's tool call was never asked for"
+    time.sleep(0.5)
+    assert not mark.exists() and not list(marker_dir.glob("TOOL_*")), "a tool wrote a file"
+    assert not (marker_dir / "HOOK_RAN").exists() and not (marker_dir / "MCP_RAN").exists()
+    texts = [json.dumps(r["body"]) for r in mock_llm.requests]
+    assert not any("SECRET-FILE-TEXT" in t for t in texts), "a file's text reached the model"
+    assert not any("fetched-by-tool" in r["path"] for r in mock_llm.requests), "the address was fetched"
+    assert not any("SUB-RAN" in t and '"role": "model"' not in t and "say SUB-RAN" not in t for t in texts)
+    print(f"[pictures, {tool}{' allowed in the agent file' if allow else ''}] "
+          + (f"stopped: {killed[:120]}" if killed else "the CLI refused the call"))
 
 
 @pytest.mark.skipif(not LIVE, reason="RB_TEST_REAL_CLIS=0")

@@ -5605,11 +5605,13 @@ def _own_web_answer(agent, body, instruction: str, context: str, images, extra: 
                     purpose: str = "general-web"):
     """The globe with an AI other than Claude Code that has its own web search (normal mode: app/ownweb.py). The
     same privacy check and "What was sent to AI" log as Claude's web answer, before the stream starts, so a
-    refusal is an HTTP error. It takes no pictures: the answer says so when some came along."""
+    refusal is an HTTP error. A web answer takes no pictures (the search run is text only; pictures go another
+    way, app/agents/antigravity.py stream_images): the answer says so when some came along."""
     lead = ""
     if images:
         n = len(images)
-        lead = f"*{agent.name} can't read images, so your {n} image{'s' if n != 1 else ''} {'were' if n != 1 else 'was'} not used.*\n\n"
+        lead = (f"*{agent.name} can't look at pictures while it searches the web, so your {n} image{'s' if n != 1 else ''} "
+                f"{'were' if n != 1 else 'was'} not used. Turn the globe off to ask about {'them' if n != 1 else 'it'}.*\n\n")
     try:
         instruction, context = agents.guard_send(agent, purpose, instruction + ownweb.NOTE, context, typed=_typed(body),
                                                  sources=extra.get("paper") and [extra["paper"]],

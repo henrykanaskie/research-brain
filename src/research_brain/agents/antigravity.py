@@ -68,6 +68,29 @@ in Credential Manager or the Secret Service is found from the private home follo
 work and is not tested with an account. If it were not found, the CLI would say "not signed in": the
 lockdown does not depend on it.
 
+Pictures (stream_images). Print mode takes text only (its stream-json input refuses every content block but
+text), and the CLI's own way to see a picture there is its read_file tool, which cannot be narrowed to one
+file: with toolPermission "strict" every read is refused in a headless run whatever permissions.allow says,
+and with any other value read_file opens any file on the computer without asking (checked on 1.5.30: a file
+outside the workspace was read and sent to the model). So a picture never goes through a tool. It goes
+through the CLI's Agent Client Protocol server instead, which takes a picture beside the text:
+
+    agy acp --agent rb        (JSON-RPC on stdin and stdout: initialize, session/new, session/set_model,
+                               session/prompt with the text and each picture as an image block)
+
+The lockdown is the same one: our agent file with `tools: []` in the run's folder, the same environment and
+private home. `agy acp` has no --settings switch, so the same SETTINGS are written where the CLI reads the
+user's own, which in the private home is ours: <home>/.gemini/antigravity-cli/settings.json. The app answers
+no request the server makes (it offers no file or terminal ability, and a permission request stops the run),
+and any tool step the server reports kills the process group. Checked on 1.5.30 (2026-12-12, macOS) with the
+real CLI against the mock Gemini API and the planted user folder: the picture reaches the model as inline
+data, the model is offered manage_task alone, the system prompt is ours, nothing planted is used; a mock
+"model" that calls read_file or run_command gets "unknown tool" and the run is killed with nothing read or
+run. The CLI keeps the picture in the private home (deleted with the run's folder) and, before the answer,
+asks a small Google model for a conversation title with the same text and picture: the same company, the
+same sign-in. Not checked with a Google account: that the sign-in is found by `agy acp` as it is by print
+mode.
+
 Residual risk: one inert tool stays offered (manage_task). The CLI cuts a request longer than about 191,000
 bytes from the END without saying so; longer prompts are fitted first (app/agents/fit.py) and the user is
 told. Telemetry follows the user's Google account setting (there is no switch for one run).
@@ -118,6 +141,8 @@ MAX_PROMPT_BYTES = 180_000   # the CLI keeps about 191,500 bytes of a request an
 
 
 TOKEN_FILE = (".gemini", "antigravity-cli", "antigravity-oauth-token")   # the sign-in, where no keyring holds it
+USER_SETTINGS = (".gemini", "antigravity-cli", "settings.json")   # the user's settings: in a private home, ours
+ACP_INIT, ACP_NEW, ACP_MODEL, ACP_PROMPT = 1, 2, 3, 4   # the ids of the four requests of a run with pictures
 HOME_VARS = ("HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "HOMEDRIVE", "HOMEPATH", "XDG_CONFIG_HOME",
              "XDG_DATA_HOME", "XDG_CACHE_HOME", "XDG_STATE_HOME")
 
@@ -199,6 +224,7 @@ class AntigravityBackend(CliBackend):
                    "and press Check again here.")
 
     lists_models_cheaply = True   # models() only hands back what the last sign-in check read
+    reads_images = True           # beside the text, through the CLI's ACP server (stream_images): no tool
 
     def setup(self) -> list[str]:
         """The steps from nothing to a working Antigravity on this system, for Settings (text in `backticks` is
@@ -367,6 +393,117 @@ class AntigravityBackend(CliBackend):
             self.finish(state, sp.returncode, sp.stderr)
         finally:
             fsio.remove_tree(workdir)
+
+    # ------------------------------------------------------------ pictures (the CLI's ACP server, no tool)
+    def ask_images(self, prompt: str, images: list[tuple[str, str]], *, system: str = "", timeout: float = 300) -> str:
+        return "".join(self.stream_images(prompt, images, system=system, timeout=timeout)).strip()
+
+    def stream_images(self, prompt: str, images: list[tuple[str, str]], *, system: str = "",
+                      heartbeat: float | None = None, timeout: float = 300) -> Iterator[str]:
+        """An answer about `images` ([(media type, base64)]) and the text, as it arrives. The pictures go beside
+        the text as image blocks of one ACP prompt (see "Pictures" in the module docstring): the model gets no
+        tool, and any tool step, permission request or other request from the server kills the process group."""
+        from .. import fsio
+        from ._cli import DEFAULT_SYSTEM
+        from .base import StreamProcess
+        path = self.find()
+        if not path:
+            raise AgentError(f"Couldn't find `{self.bin_names[0]}`. {self.install_hint}".strip())
+        workdir = private_workdir(f"{self.id}_")
+        try:
+            inv = self.acp_command(path, system or DEFAULT_SYSTEM, workdir)
+            model = self.model() or self._default_gemini_model()
+            blocks = [{"type": "text", "text": self._fitted(prompt)}]
+            blocks += [{"type": "image", "mimeType": kind, "data": data} for kind, data in images]
+            state: dict = {"emitted": "", "session": "", "ready": False, "done": False}
+            step = "open"   # open -> (model ->) asked
+
+            def msg(n: int, method: str, params: dict) -> str:
+                return json.dumps({"jsonrpc": "2.0", "id": n, "method": method, "params": params}) + "\n"
+            start = msg(ACP_INIT, "initialize", {"protocolVersion": 1, "clientCapabilities": {
+                "fs": {"readTextFile": False, "writeTextFile": False}, "terminal": False}})
+            start += msg(ACP_NEW, "session/new", {"cwd": str(workdir), "mcpServers": []})
+            with StreamProcess(inv.cmd, stdin=start, timeout=timeout, cwd=workdir, env=inv.env, label=self.name,
+                               keep_stdin=True) as sp:
+                for line in sp.lines(heartbeat=heartbeat):
+                    if not line:
+                        if heartbeat:
+                            yield ""
+                        continue
+                    piece = self.parse_acp(line, state)   # raises ToolGuardError -> group killed on exit
+                    if step == "open" and state["session"]:   # the session is there: choose the model first
+                        step = "model"
+                        if model:
+                            sp.send(msg(ACP_MODEL, "session/set_model", {"sessionId": state["session"], "modelId": model}))
+                        else:
+                            state["ready"] = True
+                    if step == "model" and state["ready"]:    # then ask, once
+                        step = "asked"
+                        sp.send(msg(ACP_PROMPT, "session/prompt", {"sessionId": state["session"], "prompt": blocks}))
+                    if piece:
+                        state["emitted"] += piece
+                        yield piece
+                    if state["done"] or state.get("error"):
+                        break
+            self.finish(state, None, sp.stderr)
+        finally:
+            fsio.remove_tree(workdir)
+
+    def acp_command(self, path: str, system: str, workdir: Path) -> Invocation:
+        """`agy acp` locked like every run: our agent with no tool, the run's private home, and SETTINGS written
+        where the server reads the user's own settings (it has no --settings switch), which there is our file."""
+        write_private(workdir / ".agents" / "agents" / f"{AGENT}.md", agent_file(system))
+        env = self._env(workdir)
+        write_private(Path(env["HOME"]).joinpath(*USER_SETTINGS), json.dumps(SETTINGS, indent=1))
+        return Invocation([path, "acp", "--agent", AGENT], "", env)
+
+    def parse_acp(self, line: str, state: dict) -> str:
+        """One line from the ACP server: the answer's next piece, or "". Sets state["session"] when the session
+        opens, state["done"] when the answer ends and state["error"] when the server reports a failure."""
+        ev = json_line(line)
+        if not isinstance(ev, dict):
+            return ""
+        method = ev.get("method")
+        if method and method != "session/update":
+            # a request to us: to approve a tool, read or write a file, open a terminal. None is ever answered.
+            raise tool_guard(self.name, str(method)[:80])
+        if method == "session/update":
+            params = ev.get("params") if isinstance(ev.get("params"), dict) else {}
+            up = params.get("update") if isinstance(params.get("update"), dict) else {}
+            kind = str(up.get("sessionUpdate") or "")
+            if kind.startswith("tool_call") or up.get("toolCallId"):
+                raise tool_guard(self.name, str(up.get("name") or up.get("kind") or kind)[:80])
+            if kind == "agent_message_chunk":
+                content = up.get("content") if isinstance(up.get("content"), dict) else {}
+                return str(content.get("text") or "") if content.get("type") == "text" else ""
+            return ""
+        err = ev.get("error")
+        if err:
+            said = err.get("message") if isinstance(err, dict) else err
+            data = err.get("data") if isinstance(err, dict) else ""
+            state["error"] = (str(said or "the run failed") + (f" ({str(data)[:200]})" if data else ""))[:400]
+            return ""
+        res = ev.get("result") if isinstance(ev.get("result"), dict) else {}
+        if ev.get("id") == ACP_NEW:
+            state["session"] = str(res.get("sessionId") or "")
+            if not state["session"]:
+                state["error"] = "it opened no session"
+        elif ev.get("id") == ACP_MODEL:
+            state["ready"] = True
+        elif ev.get("id") == ACP_PROMPT:
+            state["done"] = True
+            use = res.get("usage") if isinstance(res.get("usage"), dict) else {}
+            try:   # the same record a print-mode run leaves (app/planlimits.py), from the server's own names
+                from .. import planlimits
+                planlimits.observe({"event": "result", "result": {"status": "SUCCESS", "usage": {
+                    "input_tokens": use.get("inputTokens", 0), "output_tokens": use.get("outputTokens", 0),
+                    "thinking_tokens": use.get("thoughtTokens", 0), "cache_read_tokens": use.get("cachedReadTokens", 0),
+                    "total_tokens": use.get("totalTokens", 0)}}}, self.id)
+            except Exception:
+                pass
+            if res.get("stopReason") not in (None, "end_turn", "max_tokens"):
+                state["error"] = f"it stopped early ({res.get('stopReason')})"
+        return ""
 
     def _web_guard(self, what: str) -> Exception:
         """A web answer did something other than search: said in plain words (the run is killed by the caller)."""

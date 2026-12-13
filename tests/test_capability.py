@@ -523,3 +523,27 @@ def test_only_the_settings_route_starts_a_check_and_the_check_builds_no_request_
     users = sorted(f.name for f in (ROOT / "static").rglob("*.js") if "/api/agents/capability" in f.read_text(encoding="utf-8"))
     assert set(users) <= {"capability.js", "makepicker.js"}, users
     assert "capability/check" not in (ROOT / "static" / "makepicker.js").read_text(encoding="utf-8")  # the Make menu only reads
+
+
+def test_no_pictures_that_was_never_asked_is_unknown_once_the_adapter_can_show_one(tmp_path, monkeypatch):
+    """A record made while the adapter could hand its AI no picture says "does not read pictures" without the
+    model ever having been shown one. Once the adapter can (Antigravity, through its ACP server), that is not
+    known any more, so the Make menu stops saying it; a "no" the model itself gave to a picture stays."""
+    from research_brain import capability, paths
+    monkeypatch.setenv("RB_DATA_DIR", str(tmp_path / "data"))
+
+    class B:
+        id, name, kind, reads_images = "antigravity", "Antigravity CLI", "cli", True
+    b = B()
+    can = {"brief": True, "json": True, "page": True, "context": True, "images": False}
+    old = {"v": capability.VERSION, "agent": "antigravity", "model": "", "at": "2026-12-10T10:00:00", "can": can,
+           "facts": {"kind": "cli", "vision": False}}
+    paths.save_settings({capability.KEY: {capability.key_of(b): old}})
+    assert capability.record(b)["can"]["images"] is None
+    assert capability.record(b)["can"]["page"] is True
+    asked = {**old, "facts": {"kind": "cli"}}   # shown a picture and got it wrong: the model's own answer
+    paths.save_settings({capability.KEY: {capability.key_of(b): asked}})
+    assert capability.record(b)["can"]["images"] is False
+    B.reads_images = False                       # an adapter that still cannot: the fact holds
+    paths.save_settings({capability.KEY: {capability.key_of(b): old}})
+    assert capability.record(b)["can"]["images"] is False
