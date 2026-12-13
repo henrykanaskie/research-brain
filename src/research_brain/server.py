@@ -597,7 +597,17 @@ manim_api.install(
     ai_agent=_ai_agent,
     system_prompt="You are a 3Blue1Brown-level Manim animation director and scientific explainer.",
 )
-agent_video.install(app, root_of=lambda: store.root)
+def _video_paper(nid: str) -> dict | None:
+    try:
+        note = store.get(nid)
+    except KeyError:
+        return None
+    if note.get("type") != "paper":
+        return None
+    return {"id": nid, "title": note.get("title") or "", "text": _fulltext_needed(nid)}
+
+
+agent_video.install(app, root_of=lambda: store.root, paper_of=_video_paper)
 
 
 class _HistoryIn(BaseModel):

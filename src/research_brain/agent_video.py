@@ -14,7 +14,10 @@ Security & isolation model:
     only sign-in linked; Codex uses --sandbox workspace-write --cd <scratch>; Claude uses
     --setting-sources "" --no-session-persistence --permission-mode acceptEdits scoped to
     <scratch>).
-  - Hard timeout + process-group kill on timeout or user cancel.
+  - Process-group kill on user cancel, or when the agent has stalled (no output and no file written
+    in its folder for STALL_TIMEOUT seconds).
+  - A video about a paper (render body `paper`) gets a copy of that one paper's text in the scratch
+    folder as paper.md, nothing else of the library.
   - Copies only the resulting video file (.mp4/.webm) atomically into <library>/manim/
     and deletes the entire scratch directory in `finally`.
 """
@@ -41,7 +44,12 @@ from .agents import antigravity as agy_mod
 
 SETTING_KEY = "agent_video_studio"
 SUPPORTED_BACKENDS = ("claude", "antigravity", "codex")
-DEFAULT_TIMEOUT = int(os.environ.get("RB_VIDEO_STUDIO_TIMEOUT", "360"))
+# A render is never stopped for taking long, only for having stalled: the agent said nothing and no file in its
+# folder changed for STALL_TIMEOUT seconds. MAX_RUNTIME is the ceiling for one that keeps busy without ever finishing.
+STALL_TIMEOUT = int(os.environ.get("RB_VIDEO_STUDIO_STALL", "600"))
+MAX_RUNTIME = int(os.environ.get("RB_VIDEO_STUDIO_TIMEOUT", "10800"))
+PAPER_FILE = "paper.md"
+PAPER_CHARS = 400_000
 MAX_LOG_LINES = 120
 
 _job_lock = threading.Lock()
@@ -113,7 +121,47 @@ def _studio_env(base_env: dict[str, str] | None = None) -> dict[str, str]:
     return env
 
 
-def _build_brief(prompt: str, context: str = "") -> str:
+def _paper_brief(prompt: str, title: str) -> str:
+    """The brief for a video about one paper. Its text is in the scratch folder as PAPER_FILE: a copy, the only
+    thing of the library the agent gets."""
+    return (
+        "# Video Production Brief: explain a research paper\n\n"
+        "You are running inside an isolated temporary scratch directory. Your ONLY job is to create an\n"
+        "intricate, advanced, scientifically accurate explainer video about one research paper, saved as:\n\n"
+        "    ./output.mp4\n\n"
+        f"## The paper\n{title.strip() or 'Untitled paper'}\n\n"
+        f"Its full text is in `./{PAPER_FILE}`. Read all of it before you plan anything.\n\n"
+        "## Request\n"
+        f"{prompt.strip()}\n\n"
+        "## How to work\n"
+        "1. Read the paper. Write `./storyboard.md`: 5 to 8 scenes that together tell what the paper is about:\n"
+        "   the problem and why it matters, the key idea, how the method works step by step, the main results,\n"
+        "   and what follows from them. For each scene: what is shown, what moves, the on-screen text, its length.\n"
+        "2. Everything on screen comes from the paper: its own equations, symbols, quantities, numbers and\n"
+        "   terms. Never invent a result or a figure. If the paper gives no number for something, show none.\n"
+        "3. Show the mechanism, not slides of text: animate the actual system, architecture, derivation or\n"
+        "   data the paper describes (simulations, geometry, building diagrams piece by piece, plots that draw\n"
+        "   themselves with the paper's real values). A few words of on-screen text per scene carry the story.\n"
+        "4. Render each scene to its own file, look at a few frames of each (export PNG stills and check them)\n"
+        "   and fix overlapping text, clipped labels or empty frames, then join the scenes with ffmpeg.\n\n"
+        "## Production Requirements\n"
+        "1. Work ONLY inside the current working directory. Do not read or modify files outside it.\n"
+        "2. Use the best local tools in PATH: Python with numpy/scipy + matplotlib/Pillow/cairo + ffmpeg (or\n"
+        "   imageio) for simulations and data; `manim`, if installed, for derivations and geometry. Mix them\n"
+        "   scene by scene if that serves the paper.\n"
+        "3. Encode `./output.mp4` as standard H.264 (`-c:v libx264 -pix_fmt yuv420p`) at 1920x1080 and 30 fps.\n"
+        "4. Length: 60 to 150 seconds in total, paced so each idea can be read and followed.\n"
+        "5. Visual quality bar: one consistent look for all scenes: dark editorial background (e.g. #0b101b),\n"
+        "   crisp anti-aliased graphics, clear hierarchy, glowing highlights on what is active, smooth easing,\n"
+        "   transitions between scenes, a title card with the paper's title, and zero overlapping text.\n"
+        "6. Self-check before finishing: `./output.mp4` exists, has valid frames and is the planned length.\n"
+        "7. When it is ready, reply with a concise 1-2 sentence summary of what you rendered.\n"
+    )
+
+
+def _build_brief(prompt: str, context: str = "", paper: dict | None = None) -> str:
+    if paper:
+        return _paper_brief(prompt, str(paper.get("title") or ""))
     ctx_block = ""
     if context.strip():
         ctx_block = (
@@ -352,7 +400,20 @@ def _find_output_video(scratch_dir: Path) -> Path | None:
     return candidates[0]
 
 
-def _run_studio_job(root: Path, backend_id: str, bin_path: str, model: str, prompt: str, context: str, timeout: int) -> None:
+def _last_write(scratch_dir: Path) -> float:
+    """When anything in the scratch folder was last written (wall clock), the folder itself included."""
+    latest = 0.0
+    for d, _dirs, files in os.walk(scratch_dir):
+        for name in [""] + files:
+            try:
+                latest = max(latest, os.stat(os.path.join(d, name)).st_mtime)
+            except OSError:
+                continue
+    return latest
+
+
+def _run_studio_job(root: Path, backend_id: str, bin_path: str, model: str, prompt: str, context: str,
+                    paper: dict | None = None) -> None:
     global _active_proc
     scratch_dir = Path(tempfile.mkdtemp(prefix="studio_", dir=_studio_tmp_base()))
     try:
@@ -362,7 +423,9 @@ def _run_studio_job(root: Path, backend_id: str, bin_path: str, model: str, prom
 
     t0 = time.monotonic()
     try:
-        brief_text = _build_brief(prompt, context)
+        brief_text = _build_brief(prompt, context, paper)
+        if paper:
+            (scratch_dir / PAPER_FILE).write_text(str(paper.get("text") or "")[:PAPER_CHARS], encoding="utf-8")
         (scratch_dir / "brief.md").write_text(brief_text, encoding="utf-8")
         cmd, env, stdin_text = _build_cmd(backend_id, bin_path, model, scratch_dir, brief_text)
         _append_log(f"Starting {backend_id} ({model or 'default'}) in isolated scratch folder...", "Starting agent...")
@@ -392,16 +455,24 @@ def _run_studio_job(root: Path, backend_id: str, bin_path: str, model: str, prom
             except OSError:
                 pass
 
-        timed_out = False
+        stopped = ""  # why the watchdog stopped the agent, if it did
+        heard = time.monotonic()  # when the agent last said anything
 
         def _watchdog() -> None:
-            nonlocal timed_out
+            nonlocal stopped
+            checked = 0.0
             while proc.poll() is None:
+                now = time.monotonic()
                 if _job_cancel.is_set():
                     _kill_proc(proc)
                     return
-                if time.monotonic() - t0 > timeout:
-                    timed_out = True
+                if now - t0 > MAX_RUNTIME:
+                    stopped = f"Stopped after {MAX_RUNTIME // 60} minutes without a finished video."
+                elif now - heard > STALL_TIMEOUT and now - checked > 5:
+                    checked = now  # quiet for long: a render in progress still writes files
+                    if time.time() - _last_write(scratch_dir) > STALL_TIMEOUT:
+                        stopped = f"The agent stalled: no output and no file written for {STALL_TIMEOUT // 60} minutes."
+                if stopped:
                     _kill_proc(proc)
                     return
                 time.sleep(0.25)
@@ -411,6 +482,7 @@ def _run_studio_job(root: Path, backend_id: str, bin_path: str, model: str, prom
 
         if proc.stdout is not None:
             for line in proc.stdout:
+                heard = time.monotonic()
                 msg, stg = _summarize_stream_line(line)
                 if msg or stg:
                     _append_log(msg or "", stg)
@@ -427,14 +499,15 @@ def _run_studio_job(root: Path, backend_id: str, bin_path: str, model: str, prom
                 _job["done"] = True
             return
 
-        if timed_out:
+        finished = scratch_dir / "output.mp4"
+        if stopped and not (finished.is_file() and finished.stat().st_size > 1024):  # a finished video is kept
             with _job_lock:
-                _job["error"] = f"Timed out after {timeout}s before finishing output.mp4."
-                _job["stage"] = "Timed out"
+                _job["error"] = stopped
+                _job["stage"] = "Stopped"
                 _job["done"] = True
             return
 
-        vid_src = _find_output_video(scratch_dir)
+        vid_src = finished if stopped else _find_output_video(scratch_dir)
         if vid_src is None:
             tail = ""
             with _job_lock:
@@ -458,6 +531,7 @@ def _run_studio_job(root: Path, backend_id: str, bin_path: str, model: str, prom
             "backend": backend_id,
             "model": model,
             "prompt": prompt[:2000],
+            "paper": str((paper or {}).get("id") or ""),
             "created_at": time.time(),
             "elapsed": round(time.monotonic() - t0, 2),
         }
@@ -513,9 +587,11 @@ class StudioSettingsBody(BaseModel):
 class StudioRenderBody(BaseModel):
     prompt: str
     context: str = ""
+    paper: str = ""  # a paper's id: the video is about it, made from a copy of its text
 
 
-def install(app, root_of) -> None:
+def install(app, root_of, paper_of=None) -> None:
+    """paper_of(id) -> {"id", "title", "text"} for a paper of the library, or None when there is no such paper."""
     router = APIRouter(prefix="/api/video/studio", tags=["video-studio"])
 
     @router.get("/status")
@@ -548,6 +624,14 @@ def install(app, root_of) -> None:
         if not bin_path:
             raise HTTPException(400, f"{active.name} CLI was not found on this machine.")
 
+        paper = None
+        if body.paper:
+            paper = paper_of(body.paper) if paper_of else None
+            if paper is None:
+                raise HTTPException(404, "That paper is not in this library.")
+            if not str(paper.get("text") or "").strip():
+                raise HTTPException(400, "This paper has no readable text yet, so a video can't be made from it.")
+
         model = _resolved_model(active.id)
         root = Path(root_of())
 
@@ -571,7 +655,7 @@ def install(app, root_of) -> None:
 
         t = threading.Thread(
             target=_run_studio_job,
-            args=(root, active.id, bin_path, model, prompt, body.context or "", DEFAULT_TIMEOUT),
+            args=(root, active.id, bin_path, model, prompt, body.context or "", paper),
             daemon=True,
         )
         t.start()

@@ -80,7 +80,12 @@
     return d;
   }
 
-  let backdrop = null, badge = null, optChk = null, ta = null, runBtn = null, cancelBtn = null;
+  const toast = (m, k, o) => (window.__rb && window.__rb.toast ? window.__rb.toast(m, k, o) : null);
+
+  let backdrop = null, badge = null, optChk = null, ta = null, runBtn = null, cancelBtn = null, bgBtn = null;
+  let wasRunning = false;
+  let paperRow = null, paperChk = null, paperName = null, curPaper = null;
+  const PAPER_PROMPT = 'Explain what this paper is about: the problem, the key idea, how the method works, and the main results. Make it an intricate, advanced video.';
   let statusEl = null, errEl = null, logEl = null, videoWrap = null, videoEl = null, dlLink = null;
   let pollTimer = null;
   let curContext = '';
@@ -116,6 +121,20 @@
         el('label', { class: 'vs-optin-title', for: 'vs-optin-chk', text: 'Allow CLI tools in an isolated scratch folder' }),
         el('div', { class: 'vs-optin-sub', text: 'Runs your CLI agent inside a temporary folder with no access to your library or other files. The folder is deleted after the MP4 is saved.' })));
 
+    paperChk = el('input', {
+      type: 'checkbox', id: 'vs-paper-chk',
+      onchange: () => {
+        if (paperChk.checked && !ta.value.trim()) ta.value = PAPER_PROMPT;
+        else if (!paperChk.checked && ta.value === PAPER_PROMPT) ta.value = '';
+      },
+    });
+    paperName = el('label', { class: 'vs-optin-title', for: 'vs-paper-chk' });
+    paperRow = el('div', { class: 'vs-optin', hidden: true },
+      paperChk,
+      el('div', {},
+        paperName,
+        el('div', { class: 'vs-optin-sub', text: 'The agent gets a copy of this paper\'s text, nothing else from your library, and builds a longer video scene by scene. This can take 10 to 25 minutes: run it in the background.' })));
+
     ta = el('textarea', {
       class: 'vs-ta', id: 'vs-prompt',
       placeholder: 'Describe the video (e.g., "Animate a single ion trajectory entering a crystal lattice, triggering a damage cascade, and ending with a sputtered atom exiting the surface")...',
@@ -123,8 +142,9 @@
 
     runBtn = el('button', { type: 'button', class: 'vs-btn vs-btn-primary', text: 'Generate video', onclick: startRender });
     cancelBtn = el('button', { type: 'button', class: 'vs-btn', text: 'Cancel', hidden: true, onclick: cancelRender });
+    bgBtn = el('button', { type: 'button', class: 'vs-btn', text: 'Run in background', hidden: true, onclick: runInBackground });
     statusEl = el('span', { class: 'vs-status' });
-    const actions = el('div', { class: 'vs-actions' }, runBtn, cancelBtn, statusEl);
+    const actions = el('div', { class: 'vs-actions' }, runBtn, bgBtn, cancelBtn, statusEl);
 
     errEl = el('div', { class: 'vs-err', hidden: true });
     logEl = el('div', { class: 'vs-log', hidden: true });
@@ -136,6 +156,7 @@
     const sheet = el('div', { class: 'vs-sheet', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Agent Video Studio' },
       head,
       optin,
+      paperRow,
       el('div', {}, el('label', { class: 'vs-label', for: 'vs-prompt', text: 'Video prompt' }), ta),
       actions,
       errEl,
@@ -167,7 +188,26 @@
     }
   }
 
+  /** The render runs on the server, so it goes on with this window closed. The page keeps asking how it is going
+   *  for as long as it runs, and says so when it ends while the window is closed. */
+  function watch() {
+    const job = (state && state.job) || {};
+    const running = !!job.running;
+    if (running && !pollTimer) {
+      pollTimer = setInterval(refresh, 1500);
+    } else if (!running && pollTimer) {
+      clearInterval(pollTimer);
+      pollTimer = null;
+    }
+    if (wasRunning && !running && job.done && (!backdrop || backdrop.hidden)) {
+      if (job.url) toast('Your video is ready.', 'ok', { ms: 15000, action: { label: 'Open', fn: () => open() } });
+      else if (job.error) toast(`The video was not made: ${job.error}`, 'error', { action: { label: 'Open', fn: () => open() } });
+    }
+    wasRunning = running;
+  }
+
   function renderState() {
+    watch();
     if (!state || !backdrop) return;
     const name = state.active_name || state.active_agent || 'No CLI';
     badge.textContent = state.model ? `${name} · ${state.model}` : name;
@@ -178,6 +218,7 @@
     runBtn.disabled = running || !state.enabled || !state.supported;
     runBtn.textContent = running ? 'Rendering...' : 'Generate video';
     cancelBtn.hidden = !running;
+    bgBtn.hidden = !running;
 
     if (!state.supported) {
       statusEl.textContent = 'Switch to Claude Code, Antigravity, or Codex CLI in the top bar.';
@@ -210,13 +251,6 @@
     } else {
       videoWrap.hidden = true;
     }
-
-    if (running && !pollTimer) {
-      pollTimer = setInterval(refresh, 1500);
-    } else if (!running && pollTimer) {
-      clearInterval(pollTimer);
-      pollTimer = null;
-    }
   }
 
   async function refresh() {
@@ -224,8 +258,13 @@
       state = await api('GET', '/api/video/studio/status');
       renderState();
     } catch (e) {
-      showError(e.message);
+      if (backdrop && !backdrop.hidden) showError(e.message);
     }
+  }
+
+  function runInBackground() {
+    close();
+    toast('The video is rendering in the background. You will be told when it is ready.', 'info');
   }
 
   async function startRender() {
@@ -237,7 +276,8 @@
     }
     showError('');
     try {
-      state = await api('POST', '/api/video/studio/render', { prompt, context: curContext });
+      const paper = curPaper && paperChk.checked ? curPaper.id : '';
+      state = await api('POST', '/api/video/studio/render', { prompt, context: curContext, paper });
       renderState();
     } catch (e) {
       showError(e.message);
@@ -256,11 +296,22 @@
   function open(prefill = '', context = '') {
     ensureDom();
     curContext = context || '';
+    // the paper open in the panel: the video can be about it
+    const cur = window.__rb && window.__rb.S && window.__rb.S.cur;
+    const paper = cur && cur.type === 'paper' ? { id: cur.id, title: cur.title || 'Untitled paper' } : null;
+    if ((paper && paper.id) !== (curPaper && curPaper.id)) {
+      if (ta.value === PAPER_PROMPT) ta.value = '';
+      paperChk.checked = !!paper && !prefill;
+    }
+    curPaper = paper;
+    paperRow.hidden = !paper;
+    if (paper) paperName.textContent = `Make it about this paper: ${paper.title}`;
     if (prefill) {
       ta.value = prefill;
     } else if (!ta.value.trim()) {
       const chatInp = document.getElementById('chat-input');
       if (chatInp && chatInp.value.trim()) ta.value = chatInp.value.trim();
+      else if (paper && paperChk.checked) ta.value = PAPER_PROMPT;
     }
     backdrop.hidden = false;
     refresh();
@@ -268,12 +319,10 @@
   }
 
   function close() {
-    if (backdrop) backdrop.hidden = true;
-    if (pollTimer) {
-      clearInterval(pollTimer);
-      pollTimer = null;
-    }
+    if (backdrop) backdrop.hidden = true;  // a render in progress carries on, and watch() keeps following it
   }
+
+  refresh();  // a render started before this page was loaded is followed too
 
   window.__rbVideoStudio = { open, close };
 })();
