@@ -11,7 +11,11 @@ NORMAL is secure, plus an AI's OWN web search where a check with the real CLI sh
 comes alone and that every tool step is reported while it runs. Today that is one row: Antigravity's
 search_web (app/agents/antigravity.py, "Web search"). Nothing else changes in normal mode: files, commands,
 fetching an address, the user's MCP servers, plugins, hooks and sub-agents stay locked in both modes, and no
-setting unlocks them.
+setting unlocks them in any chat, critique, summary or Research run.
+
+One feature outside this table does give an agent files and commands: Agent Video Studio (app/agent_video.py),
+its own opt-in switch, off by default. It never goes through these adapters: the agent runs in a scratch folder
+inside an OS sandbox (Claude Code on Windows has none, and the page says so). See SECURITY.md, "Videos".
 
 The mode is one value for the whole app, "ai_mode" in the app's own settings.json (app/paths.py), never in a
 library: a library can be imported, restored from a backup or synced from another computer, so no file in

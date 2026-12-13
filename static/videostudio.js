@@ -1,11 +1,18 @@
-/* research brain: Agent Video Studio modal (opt-in sandboxed CLI video rendering).
+/* research brain: Agent Video Studio modal (opt-in CLI video rendering in a scratch folder, sandboxed where the
+ * system can: status.sandboxed is false for Claude Code on Windows, and the panel then says so).
  *
  * Lets the user explicitly run their active CLI agent (Claude Code, Antigravity, or Codex)
- * inside an isolated temporary scratch folder to generate a local MP4 video with local tools
- * (Python, matplotlib, Pillow, Manim, ffmpeg, etc.). Never touches the library or other folders.
+ * inside a temporary scratch folder to generate a local MP4 video with local tools
+ * (Python, matplotlib, Pillow, Manim, ffmpeg, etc.).
  */
 (() => {
   'use strict';
+
+  // The opt-in's words: what is true where the agent runs in a sandbox, and what is true where it does not.
+  const OPT_SANDBOXED = ['Allow CLI tools in a sandboxed scratch folder',
+    'Runs your CLI agent inside a sandbox held to one temporary folder: it cannot read your library or your other files. The folder is deleted after the MP4 is saved.'];
+  const OPT_OPEN = ['Allow CLI tools in a scratch folder (not sandboxed on Windows)',
+    'On Windows, Claude Code has no sandbox. The agent starts in a temporary folder but is not held to it: it can read your files and reach the internet, the same as running Claude yourself. Switch to Codex or Antigravity in the top bar for a sandboxed run.'];
 
   const CSS = `
   .vs-backdrop { position: fixed; inset: 0; z-index: 950; background: color-mix(in srgb, #000 48%, transparent);
@@ -83,6 +90,7 @@
   const toast = (m, k, o) => (window.__rb && window.__rb.toast ? window.__rb.toast(m, k, o) : null);
 
   let backdrop = null, badge = null, optChk = null, ta = null, runBtn = null, cancelBtn = null, bgBtn = null;
+  let optTitle = null, optSub = null;
   let wasRunning = false;
   let paperRow = null, paperChk = null, paperName = null, curPaper = null;
   const PAPER_PROMPT = 'Explain what this paper is about: the problem, the key idea, how the method works, and the main results. Make it an intricate, advanced video.';
@@ -118,8 +126,8 @@
     const optin = el('div', { class: 'vs-optin' },
       optChk,
       el('div', {},
-        el('label', { class: 'vs-optin-title', for: 'vs-optin-chk', text: 'Allow CLI tools in an isolated scratch folder' }),
-        el('div', { class: 'vs-optin-sub', text: 'Runs your CLI agent inside a temporary folder with no access to your library or other files. The folder is deleted after the MP4 is saved.' })));
+        optTitle = el('label', { class: 'vs-optin-title', for: 'vs-optin-chk', text: OPT_SANDBOXED[0] }),
+        optSub = el('div', { class: 'vs-optin-sub', text: OPT_SANDBOXED[1] })));
 
     paperChk = el('input', {
       type: 'checkbox', id: 'vs-paper-chk',
@@ -212,16 +220,22 @@
     const name = state.active_name || state.active_agent || 'No CLI';
     badge.textContent = state.model ? `${name} · ${state.model}` : name;
     optChk.checked = !!state.enabled;
+    const opt = state.sandboxed === false ? OPT_OPEN : OPT_SANDBOXED;   // Claude Code on Windows: no sandbox
+    optTitle.textContent = opt[0];
+    optSub.textContent = opt[1];
+    const missing = Array.isArray(state.sandbox_missing) ? state.sandbox_missing : [];
 
     const job = state.job || {};
     const running = !!job.running;
-    runBtn.disabled = running || !state.enabled || !state.supported;
+    runBtn.disabled = running || !state.enabled || !state.supported || missing.length > 0;
     runBtn.textContent = running ? 'Rendering...' : 'Generate video';
     cancelBtn.hidden = !running;
     bgBtn.hidden = !running;
 
     if (!state.supported) {
       statusEl.textContent = 'Switch to Claude Code, Antigravity, or Codex CLI in the top bar.';
+    } else if (missing.length && !running) {
+      statusEl.textContent = `Claude Code runs here only inside a sandbox. Install ${missing.join(' and ')}, then open this again.`;
     } else if (running) {
       statusEl.textContent = `${job.stage || 'Working...'} (${job.elapsed || 0}s)`;
     } else if (job.done && job.url) {

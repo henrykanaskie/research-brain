@@ -143,7 +143,7 @@
       studioBtn.className = 'mk-go mk-studio-item';
       studioBtn.setAttribute('role', 'menuitem');
       studioBtn.innerHTML = `<span class="mk-ic">${svg('<rect x="3" y="4.5" width="14" height="11" rx="2"/><path d="M7.5 8.5l2.5 1.5-2.5 1.5z" fill="currentColor" stroke="none"/><path d="M12.5 8.5v3M14 10h-3"/>')}</span>`
-        + '<span class="mk-body"><span class="mk-t">Agent Video Studio...</span><span class="mk-d">Run Claude, Antigravity, or Codex tools in an isolated folder to render an MP4</span></span>';
+        + '<span class="mk-body"><span class="mk-t">Agent Video Studio...</span><span class="mk-d">Run Claude, Antigravity, or Codex tools in a scratch folder to render an MP4</span></span>';
       studioBtn.addEventListener('click', () => { closeMenu(); window.__rbVideoStudio.open(); });
       menu.appendChild(studioBtn);
     }

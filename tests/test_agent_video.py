@@ -46,34 +46,41 @@ def test_opt_in_default_and_toggle(tmp_path, monkeypatch):
     assert r.json()["enabled"] is False
 
 
-def test_build_cmd_isolation_flags(tmp_path):
+def test_build_cmd_isolation_flags(tmp_path, monkeypatch):
     scratch = tmp_path / "scratch"
     scratch.mkdir()
 
+    monkeypatch.setattr(agent_video, "claude_sandboxed", lambda: True)
+    monkeypatch.setattr(agent_video, "_which", lambda name: f"/opt/sandbox/bin/{name}")
     for bid in ("claude", "antigravity", "codex"):
-        if bid == "claude" and os.name == "nt":  # no command sandbox on Windows: Claude is refused there
-            with pytest.raises(ValueError, match="macOS or Linux"):
-                agent_video._build_cmd(bid, f"/usr/bin/{bid}", "test-model", scratch, "brief")
-            continue
-        cmd, env, stdin_text = agent_video._build_cmd(bid, f"/usr/bin/{bid}", "test-model", scratch, "brief")
+        cmd, env, stdin_text = agent_video._build_cmd(bid, f"/usr/bin/{bid}", "test-model", scratch, "brief",
+                                                      ["/lib/vault", "/lib/papers"])
         joined = " ".join(cmd)
         assert "--dangerously-skip-permissions" not in cmd
+        assert "bypassPermissions" not in cmd
         assert "danger-full-access" not in joined
 
         if bid == "claude":
+            # the whole process is started by the sandbox runtime, always with a settings file of ours
+            settings_file = scratch / agent_video.SRT_SETTINGS
+            assert cmd[:5] == ["/opt/sandbox/bin/srt", "--settings", str(settings_file), "--", "/usr/bin/claude"]
+            s = json.loads(settings_file.read_text(encoding="utf-8"))
+            assert s["network"]["allowedDomains"] == ["api.anthropic.com", "claude.ai", "platform.claude.com"]
+            fs = s["filesystem"]
+            home = str(Path.home())
+            assert home in fs["denyRead"] and "/lib/vault" in fs["denyRead"] and "/lib/papers" in fs["denyRead"]
+            assert str(paths.user_data_dir()) in fs["denyRead"]  # the access token and settings
+            assert str(Path.home() / ".claude" / "projects") in fs["denyRead"]  # earlier conversations
+            assert str(scratch.resolve()) in fs["allowRead"]
+            # nothing of Claude's own configuration is writable: it would load in the user's later sessions
+            assert fs["allowWrite"][0] == str(scratch.resolve())
+            assert not any(w in (home, str(Path.home() / ".claude"), str(Path.home() / ".claude.json"))
+                           for w in fs["allowWrite"])
             assert "--no-session-persistence" in cmd
             assert cmd[cmd.index("--setting-sources") + 1] == ""
             assert cmd[cmd.index("--permission-mode") + 1] == "dontAsk"  # nothing can prompt or be approved
-            assert "acceptEdits" not in cmd
             assert cmd[cmd.index("--tools") + 1] == "Bash,Read,Write,Edit,Glob,Grep"
             assert "--strict-mcp-config" in cmd
-            s = json.loads(cmd[cmd.index("--settings") + 1])
-            assert s["sandbox"]["enabled"] is True
-            assert s["sandbox"]["failIfUnavailable"] is True
-            assert s["sandbox"]["allowUnsandboxedCommands"] is False
-            assert s["sandbox"]["network"] == {"allowedDomains": [], "strictAllowlist": True}
-            assert s["permissions"] == {"blockReadsOutsideWorkingDirectories": True,
-                                        "blockWritesOutsideWorkingDirectories": True}
             assert "ANTHROPIC_API_KEY" not in env
         elif bid == "antigravity":
             assert "--disable-slash-commands" in cmd
@@ -120,7 +127,7 @@ def test_end_to_end_render_copies_mp4_and_cleans_scratch(tmp_path, monkeypatch):
 
     orig_build = agent_video._build_cmd
 
-    def _patched_build(bid, bin_path, model, scratch_dir, brief_text):
+    def _patched_build(bid, bin_path, model, scratch_dir, brief_text, protect=()):
         _cmd, env, stdin_text = orig_build(bid, bin_path, model, scratch_dir, brief_text)
         return [sys.executable, str(fake_cli)], env, ""
 
@@ -278,15 +285,78 @@ def test_a_video_about_a_paper_gets_a_copy_of_its_text_and_a_longer_brief(tmp_pa
     assert list((tmp_path / "studio_tmp").iterdir()) == []
 
 
-# ---------------------------------------------------------------- Claude: the OS sandbox, the environment, the guards
+# ---------------------------------------------------------------- Claude: the sandbox, the environment, the guards
 def test_claude_gets_none_of_the_shells_secrets(tmp_path, monkeypatch):
-    monkeypatch.setattr(agent_video, "claude_sandbox_missing", lambda: "")
+    monkeypatch.setattr(agent_video, "_which", lambda name: f"/opt/sandbox/bin/{name}")
     for k in ("GITHUB_TOKEN", "AWS_SECRET_ACCESS_KEY", "ANTHROPIC_API_KEY", "MY_OWN_SECRET", "NODE_OPTIONS"):
         monkeypatch.setenv(k, "secret-value")
     _cmd, env, _stdin = agent_video._build_cmd("claude", "/usr/bin/claude", "", tmp_path, "brief")
     assert "secret-value" not in env.values()
-    assert set(env) <= set(agent_video.CLAUDE_ENV_KEEP) | set(agent_video.claude_cli.ENV_FORCE) | {
-        "MPLBACKEND", "MPLCONFIGDIR", "PYTHONUTF8"}
+    assert set(env) <= (set(agent_video.CLAUDE_ENV_KEEP) | set(agent_video.CLAUDE_ENV_KEEP_WINDOWS)
+                        | set(agent_video.claude_cli.ENV_FORCE)
+                        | {"CLAUDE_CODE_TMPDIR", "MPLBACKEND", "MPLCONFIGDIR", "PYTHONUTF8"})
+    assert env["CLAUDE_CODE_TMPDIR"].startswith(str(tmp_path))  # Claude's temp files stay in the scratch folder
+
+
+def test_without_the_sandbox_there_is_no_render(tmp_path, monkeypatch):
+    client = _studio(tmp_path, monkeypatch, MP4)
+    claude = type("B", (), {"id": "claude", "name": "Claude Code"})()
+    monkeypatch.setattr(agent_video.agents_mod, "active", lambda: claude)
+    monkeypatch.setattr(agent_video, "claude_sandboxed", lambda: True)
+    monkeypatch.setattr(agent_video, "_which", lambda name: "")  # nothing of the sandbox is installed
+    r = client.post("/api/video/studio/render", json={"prompt": "x"})
+    assert r.status_code == 400
+    assert "npm install -g @anthropic-ai/sandbox-runtime" in r.json()["detail"] and "Nothing was run" in r.json()["detail"]
+    st = client.get("/api/video/studio/status").json()
+    assert st["job"]["running"] is False and st["sandboxed"] is True and st["sandbox_missing"]
+
+
+def test_the_claude_command_cannot_be_built_without_the_sandbox(tmp_path, monkeypatch):
+    monkeypatch.setattr(agent_video, "claude_sandboxed", lambda: True)
+    monkeypatch.setattr(agent_video, "_which", lambda name: "")
+    with pytest.raises(ValueError, match="sandbox-runtime"):
+        agent_video._build_cmd("claude", "/usr/bin/claude", "", tmp_path, "brief")
+
+
+def test_srt_is_the_sandbox_runtime_not_another_program_of_that_name(tmp_path, monkeypatch):
+    """Manim's Python has a subtitle tool called srt: it must never be taken for the sandbox."""
+    other = tmp_path / "venv" / "bin"
+    real = tmp_path / "node" / "lib" / "node_modules" / "@anthropic-ai" / "sandbox-runtime" / "dist"
+    link = tmp_path / "node" / "bin"
+    for d in (other, real, link):
+        d.mkdir(parents=True)
+    (other / "srt").write_text("#!/bin/sh\n", encoding="utf-8")
+    (other / "srt").chmod(0o755)
+    monkeypatch.delenv("RB_SRT_BIN", raising=False)
+    monkeypatch.setattr(agent_video, "_studio_env", lambda base_env=None: {"PATH": str(other)})
+    monkeypatch.setattr("research_brain.procs.install_dirs", lambda: [])
+    assert agent_video._which("srt") == ""
+    if os.name != "nt":
+        (real / "cli.js").write_text("#!/bin/sh\n", encoding="utf-8")
+        (real / "cli.js").chmod(0o755)
+        (link / "srt").symlink_to(real / "cli.js")
+        monkeypatch.setattr(agent_video, "_studio_env", lambda base_env=None: {"PATH": os.pathsep.join([str(other), str(link)])})
+        assert agent_video._which("srt") == str(link / "srt")
+
+
+def test_on_windows_claude_runs_unwrapped_and_the_status_says_it_is_not_sandboxed(tmp_path, monkeypatch):
+    client = _studio(tmp_path, monkeypatch, MP4)
+    claude = type("B", (), {"id": "claude", "name": "Claude Code"})()
+    monkeypatch.setattr(agent_video.agents_mod, "active", lambda: claude)
+    monkeypatch.setattr(agent_video, "claude_sandboxed", lambda: False)
+    st = client.get("/api/video/studio/status").json()
+    assert st["sandboxed"] is False and st["sandbox_missing"] == []
+    monkeypatch.undo()
+    monkeypatch.setattr(agent_video, "claude_sandboxed", lambda: False)
+    cmd, _env, _stdin = agent_video._build_cmd("claude", "/usr/bin/claude", "", tmp_path, "brief")
+    assert cmd[0] == "/usr/bin/claude" and not (tmp_path / agent_video.SRT_SETTINGS).exists()
+
+
+def test_other_agents_report_their_own_sandbox(tmp_path, monkeypatch):
+    client = _studio(tmp_path, monkeypatch, MP4)  # Codex
+    monkeypatch.setattr(agent_video, "claude_sandboxed", lambda: False)
+    st = client.get("/api/video/studio/status").json()
+    assert st["sandboxed"] is True and st["sandbox_missing"] == []
 
 
 def test_only_tool_folders_under_home_are_readable_in_the_sandbox(tmp_path, monkeypatch):
@@ -311,7 +381,7 @@ def test_a_claude_session_with_any_other_tool_is_stopped_at_its_first_event(tmp_
     client = _studio(tmp_path, monkeypatch, "import json, time\n"
                      f"print(json.dumps({init!r}), flush=True)\n" + MP4 + "time.sleep(30)\n")
     monkeypatch.setattr(agent_video.agents_mod, "active", lambda: type("B", (), {"id": "claude", "name": "Claude Code"})())
-    monkeypatch.setattr(agent_video, "claude_sandbox_missing", lambda: "")
+    monkeypatch.setattr(agent_video, "sandbox_missing", lambda: [])
     assert client.post("/api/video/studio/render", json={"prompt": "x"}).status_code == 200
     job = _finished(client)
     assert "WebFetch" in job["error"] and job["url"] == "", job
@@ -322,22 +392,13 @@ def test_a_claude_session_with_any_other_tool_is_stopped_at_its_first_event(tmp_
     assert agent_video._guard_stopped("codex", json.dumps(init)) == ""  # Codex and Antigravity have their own sandbox
 
 
-def test_claude_is_refused_where_it_has_no_sandbox(tmp_path, monkeypatch):
-    client = _studio(tmp_path, monkeypatch, MP4)
-    monkeypatch.setattr(agent_video.agents_mod, "active", lambda: type("B", (), {"id": "claude", "name": "Claude Code"})())
-    monkeypatch.setattr(agent_video, "claude_sandbox_missing", lambda: "needs macOS or Linux")
-    r = client.post("/api/video/studio/render", json={"prompt": "x"})
-    assert r.status_code == 400 and "macOS or Linux" in r.json()["detail"]
-
-
-def test_a_render_passes_the_privacy_check_and_a_private_paper_is_refused(tmp_path, monkeypatch):
-    client = _studio(tmp_path, monkeypatch, "import pathlib\n" + MP4)
-    papers = {"open": {"id": "open", "title": "Open", "text": "Public text."},
-              "mine": {"id": "mine", "title": "Internal report", "text": "Secret text."}}
+def test_a_render_passes_the_privacy_check_and_gets_what_the_check_returned(tmp_path, monkeypatch):
+    _studio(tmp_path, monkeypatch, "import pathlib\n" + MP4)
+    papers = {"open": {"id": "open", "title": "Open", "text": "Public text."}}
     app = FastAPI()
     vault = tmp_path / "vault"
     manim_api.install(app, root_of=lambda: vault)
-    agent_video.install(app, root_of=lambda: vault, paper_of=papers.get)
+    agent_video.install(app, root_of=lambda: vault, paper_of=papers.get, protect_of=lambda: ["/lib/papers"])
     client = TestClient(app)
     sends = []
 
@@ -348,19 +409,14 @@ def test_a_render_passes_the_privacy_check_and_a_private_paper_is_refused(tmp_pa
         return [p.replace("Public", "Checked") for p in parts]
 
     monkeypatch.setattr(agent_video.agents_mod, "guard_send", guard)
-    monkeypatch.setattr(agent_video.privacy, "configured", lambda: True)
-    monkeypatch.setattr(agent_video.privacy, "is_private_id", lambda nid: nid == "mine")
     seen = {}
     real = agent_video._run_studio_job
 
-    def job(root, bid, bin_path, model, prompt, brief, paper=None):
-        seen.update(brief=brief, paper=paper)
-        return real(root, bid, bin_path, model, prompt, brief, paper)
+    def job(root, bid, bin_path, model, prompt, brief, paper=None, protect=()):
+        seen.update(brief=brief, paper=paper, protect=list(protect))
+        return real(root, bid, bin_path, model, prompt, brief, paper, protect)
 
     monkeypatch.setattr(agent_video, "_run_studio_job", job)
-
-    r = client.post("/api/video/studio/render", json={"prompt": "Explain", "paper": "mine"})
-    assert r.status_code == 403 and "private" in r.json()["detail"] and sends == []  # refused before anything is built
 
     r = client.post("/api/video/studio/render", json={"prompt": "a leak", "context": "x"})
     assert r.status_code == 403 and "nothing was sent" in r.json()["detail"]
@@ -372,3 +428,4 @@ def test_a_render_passes_the_privacy_check_and_a_private_paper_is_refused(tmp_pa
     assert last["purpose"] == "video-studio" and last["sources"] == ["open"] and last["typed"] == len("Explain")
     assert "Explain" in last["parts"][0] and last["parts"][1] == "Public text."
     assert seen["paper"]["text"] == "Checked text."  # what the agent gets is what the check returned
+    assert seen["protect"] == [str(vault), "/lib/papers"]  # the library and its folders, for the sandbox to deny

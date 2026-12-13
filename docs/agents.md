@@ -56,12 +56,19 @@ comes alone and that every step is reported while it runs. Today the table has o
 | Antigravity CLI | none; the app's paper search | `search_web` (each step checked) |
 | Codex, Gemini, Copilot, OpenCode, Qwen, Ollama, local servers | none; the app's paper search | the same as secure |
 
-What normal mode does **not** unlock, for any AI, and what no setting unlocks: reading or writing files, running
+What normal mode does **not** unlock, for any AI, and what no setting unlocks in a chat, critique, summary or
+Research run: reading or writing files, running
 commands, fetching a web address (Antigravity's `read_url` stays denied), your MCP servers, plugins, hooks and
 skills, and sub-agents. The line: a mistake in normal mode may cost a search query that the AI's own provider
 sees, never a file read, changed or sent. A backend gets a row only after the check Antigravity had (real CLI,
 mock model server, planted user folder). Codex has none because its web search exists only inside code mode,
 which runs local JavaScript.
+
+The one exception is not a mode and not a chat: **Agent Video Studio** (`app/agent_video.py`), a separate opt-in
+switch that is off by default. There the agent does get a shell and file tools, in a scratch folder inside an OS
+sandbox (Claude Code inside Anthropic's sandbox runtime on macOS and Linux; on Windows Claude Code has no sandbox
+and is not confined, which the page states). It uses none of the adapters on this page. See
+[SECURITY.md](../SECURITY.md#videos-appmanim_apipy-appagent_videopy).
 
 **Antigravity in normal mode.** Only a web answer (the globe on, web search allowed in Settings, and the one-time
 confirmation before your own writing goes along) differs from a secure run, and by one line: the agent file's

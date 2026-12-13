@@ -367,7 +367,7 @@
             }),
             window.__rbVideoStudio ? el('button', {
               type: 'button', class: 'btn btn-sm btn-text', text: 'Render with agent',
-              title: 'Open Agent Video Studio to render this video using your CLI agent tools in an isolated folder',
+              title: 'Open Agent Video Studio to render this video using your CLI agent tools in a scratch folder',
               onclick: () => window.__rbVideoStudio.open(`Create a high-craft animated MP4 video for scene "${sceneName}"`, code),
             }) : null)));
       }
@@ -390,7 +390,7 @@
             }),
             window.__rbVideoStudio ? el('button', {
               type: 'button', class: 'btn btn-sm btn-text',
-              title: 'Render an upgraded MP4 using your CLI agent tools in an isolated folder',
+              title: 'Render an upgraded MP4 using your CLI agent tools in a scratch folder',
               text: 'Render with agent',
               onclick: () => window.__rbVideoStudio.open(`Render a high-craft animated MP4 video based on scene "${sceneName}"`, code),
             }) : null,

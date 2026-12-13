@@ -1,34 +1,28 @@
-"""Opt-in Agent Video Studio: runs the active CLI agent (Claude, Antigravity, or Codex)
-inside a fresh, isolated temporary scratch folder to generate a local MP4 video using
-local scripting tools (Python, matplotlib, Pillow, Manim, ffmpeg, etc.).
+"""Opt-in Agent Video Studio: runs the active CLI agent (Claude, Antigravity, or Codex) in a fresh temporary
+scratch folder to generate a local MP4 video using local scripting tools (Python, matplotlib, Pillow, Manim,
+ffmpeg, etc.). This is the one place in the app where an AI gets a shell.
 
-Security & isolation model:
-  - Completely separate from chat/research/web adapters (agents/policy.py, agents/claude.py,
-    agents/antigravity.py, agents/codex.py stay 100% locked down).
-  - Strictly opt-in: disabled by default (stored in app-level settings.json as
-    `agent_video_studio`, never inside a library). Every render requires an explicit user
-    POST /api/video/studio/render click.
-  - Runs inside a fresh 0o700 temporary directory outside the user's library and home
-    project folders, with no access to non-workspace files (Antigravity sets
-    allowNonWorkspaceAccess=False, enableTerminalSandbox=True, and a private home with
-    only sign-in linked; Codex uses --sandbox workspace-write --cd <scratch>).
-  - Claude runs with Claude Code's own OS sandbox (macOS Seatbelt, Linux bubblewrap), see
-    _claude_settings: every command it starts can write only in <scratch>, read nothing under
-    the user's home but <scratch> and the rendering tools, and reach no network host. Its file
-    tools are held to <scratch> the same way, nothing can prompt or be approved (dontAsk), a
-    sandbox that cannot start ends the run (failIfUnavailable), the environment is a short
-    allowlist (_claude_env), and the session's tool list is checked on its first event
-    (claude_cli.check_init) like every other Claude call. Windows has no such sandbox, so
-    there the studio refuses Claude.
-  - What goes to the agent (the brief, the paper's text) passes the privacy check and is
-    written to the send log first (agents.guard_send, purpose "video-studio"); a private
-    paper is refused.
-  - Process-group kill on user cancel, or when the agent has stalled (no output and no file written
-    in its folder for STALL_TIMEOUT seconds).
-  - A video about a paper (render body `paper`) gets a copy of that one paper's text in the scratch
-    folder as paper.md, nothing else of the library.
-  - Copies only the resulting video file (.mp4/.webm) atomically into <library>/manim/
-    and deletes the entire scratch directory in `finally`.
+Security model:
+  - Separate from the chat, research and web adapters (agents/policy.py, agents/claude.py,
+    agents/antigravity.py, agents/codex.py keep their no-tools lockdown).
+  - Opt-in: off by default (app-level settings.json, `agent_video_studio`, never inside a library). Every render
+    needs an explicit POST /api/video/studio/render.
+  - A fresh 0o700 scratch folder outside the library, deleted in `finally`; only the finished video file
+    (.mp4/.webm) is copied into <library>/manim/.
+  - Claude on macOS, Linux and WSL2: the whole `claude` process runs inside Anthropic's sandbox runtime (`srt`,
+    see srt_settings): it and every command it starts can write only in the scratch folder, cannot read the
+    user's home folder, the library, its documents, papers and linked folders or the app's data folder, and
+    reach only Anthropic's API and sign-in hosts. If the sandbox cannot start there is no render
+    (sandbox_missing); nothing falls back to running outside it. The session's tools are checked on its first
+    event (claude_cli.check_init), and the environment is a short allowlist (_claude_env).
+  - Claude on native Windows: there is no supported sandbox. The run is NOT confined (status "sandboxed": false)
+    and the page says so in plain words; the same command line and environment otherwise.
+  - Codex uses --sandbox workspace-write --cd <scratch>. Antigravity sets allowNonWorkspaceAccess=False,
+    enableTerminalSandbox=True and a private home with only the sign-in linked.
+  - What goes to the agent (the brief, the paper's text) passes the privacy check and is written to the send
+    log first (agents.guard_send, purpose "video-studio"); a private paper is refused.
+  - Process-group kill on cancel, or when the agent has stalled (no output and no file written in its folder
+    for STALL_TIMEOUT seconds).
 """
 from __future__ import annotations
 
@@ -130,8 +124,7 @@ def _studio_env(base_env: dict[str, str] | None = None) -> dict[str, str]:
     return env
 
 
-# The built-in tools a Claude studio run has: a shell and the file tools, all held to the scratch folder by
-# _claude_settings. No web tool, no sub-agent, no MCP.
+# The built-in tools a Claude studio run has: a shell and the file tools. No web tool, no sub-agent, no MCP.
 CLAUDE_TOOLS = ("Bash", "Read", "Write", "Edit", "Glob", "Grep")
 # What a Claude studio run inherits of the app's environment: enough to start, sign in and reach its provider
 # through the user's proxy. No token, key or other secret of the user's shell goes along.
@@ -139,16 +132,70 @@ CLAUDE_ENV_KEEP = ("PATH", "HOME", "USER", "LOGNAME", "SHELL", "LANG", "LC_ALL",
                    "CLAUDE_CONFIG_DIR", "HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "http_proxy", "https_proxy",
                    "no_proxy", "SSL_CERT_FILE", "NODE_EXTRA_CA_CERTS", "PKG_CONFIG_PATH", "IMAGEIO_FFMPEG_EXE",
                    "FFMPEG_BINARY")
+# Windows keeps what a program needs to start at all there.
+CLAUDE_ENV_KEEP_WINDOWS = ("SystemRoot", "SystemDrive", "COMSPEC", "PATHEXT", "USERPROFILE", "USERNAME", "APPDATA",
+                           "LOCALAPPDATA", "ProgramData", "ProgramFiles", "ProgramFiles(x86)", "TEMP", "TMP",
+                           "HOMEDRIVE", "HOMEPATH", "NUMBER_OF_PROCESSORS", "PROCESSOR_ARCHITECTURE", "windir")
+
+# ---------------------------------------------------------------- the sandbox around Claude (macOS, Linux)
+# The whole `claude` process, and so every command it starts and every file tool it has, runs inside Anthropic's
+# sandbox runtime (`srt`, npm @anthropic-ai/sandbox-runtime: Seatbelt on macOS, bubblewrap on Linux and WSL2).
+# Without it there is no render: no fallback runs Claude outside a sandbox on these systems. Native Windows has no
+# supported sandbox; there the run is not sandboxed and the page says so (claude_sandboxed, status "sandboxed").
+SRT_PACKAGE = "@anthropic-ai/sandbox-runtime"
+SRT_SETTINGS = ".rb-srt-settings.json"
+# The hosts the sandboxed process may reach: the model API and the two hosts sign-in refresh needs. Nothing else.
+SRT_DOMAINS = ("api.anthropic.com", "claude.ai", "platform.claude.com")
+# What of Claude's own folder (~/.claude) stays unreadable inside the sandbox: everything that holds earlier
+# conversations, pasted text, logs or keys. The rest of it (settings, skills, plugins, caches) has to be readable:
+# without it Claude Code 2.1.346 refuses every write, even inside the scratch folder.
+CLAUDE_PRIVATE = ("projects", "history.jsonl", "file-history", "paste-cache", "sessions", "session-env", "tasks",
+                  "jobs", "child-logs", "debug", "backups", "downloads", "shell-snapshots", "daemon.log", "ssh",
+                  "telemetry", "todos", "plans", "transcripts")
+_INSTALL = {
+    "srt": f"the sandbox runtime (`npm install -g {SRT_PACKAGE}`)",
+    "bwrap": "bubblewrap (`sudo apt-get install bubblewrap`)",
+    "socat": "socat (`sudo apt-get install socat`)",
+    "rg": "ripgrep (`sudo apt-get install ripgrep`)",
+}
 
 
-def claude_sandbox_missing() -> str:
-    """Why Claude cannot run the studio on this computer ("" when it can). Claude Code's command sandbox exists on
-    macOS and Linux only; without it a shell would run as the user, so the studio does not start one."""
-    if os.name == "nt":
-        return ("Agent Video Studio with Claude Code needs macOS or Linux: Claude Code has no command sandbox on "
-                "Windows, and research brain does not give an AI an unsandboxed shell. Switch to Codex or "
-                "Antigravity in the top bar for this.")
+def claude_sandboxed() -> bool:
+    """Whether a Claude studio run is inside an OS sandbox on this computer: everywhere but native Windows."""
+    return os.name != "nt"
+
+
+def _which(name: str) -> str:
+    """A program of the sandbox, looked for on the PATH, where the app looks for agent CLIs, and next to the real
+    `node` (a Homebrew node keeps `npm install -g` programs in its own folder, which is on no PATH of a desktop
+    app). `srt` is taken only when it is the sandbox runtime's: Manim's Python has a subtitle tool of that name."""
+    from . import procs
+    path = _studio_env().get("PATH", "")
+    dirs = [Path(d) for d in path.split(os.pathsep) if d] + list(procs.install_dirs())
+    node = shutil.which("node", path=path)
+    if node:
+        dirs.append(Path(node).resolve().parent)
+    found = [str(d / name) for d in dirs]
+    if name == "srt":
+        found.insert(0, os.environ.get("RB_SRT_BIN", "").strip())
+    for f in found:
+        if f and procs.runnable(f) and (name != "srt" or "sandbox-runtime" in str(Path(f).resolve())):
+            return f
     return ""
+
+
+def sandbox_missing() -> list[str]:
+    """What has to be installed before Claude can run in its sandbox here, in words ([] when nothing, and on
+    Windows, where there is no sandbox to start)."""
+    if not claude_sandboxed():
+        return []
+    need = ["srt"] + (["bwrap", "socat", "rg"] if sys.platform.startswith("linux") else [])
+    return [_INSTALL[n] for n in need if not _which(n)]
+
+
+def _sandbox_error(missing: list[str]) -> str:
+    return ("Agent Video Studio runs Claude Code only inside a sandbox, and this computer is missing "
+            + " and ".join(missing) + ". Install it, then press Generate again. Nothing was run.")
 
 
 def _under_home(p: Path) -> bool:
@@ -162,7 +209,7 @@ def _under_home(p: Path) -> bool:
 
 def _tool_dirs() -> list[str]:
     """The rendering tools that live under the user's home (the managed Manim venv, the Python it was made from,
-    TinyTeX): the only folders there, besides the scratch folder, that a sandboxed command may read."""
+    TinyTeX): they stay readable inside the sandbox."""
     dirs: list[Path] = []
     venv = manim_api.managed_venv_dir()
     if venv.exists():
@@ -180,30 +227,51 @@ def _tool_dirs() -> list[str]:
     return sorted({str(d.resolve()) for d in dirs if _under_home(d)})
 
 
-def _claude_settings() -> dict:
-    """Claude Code settings for a studio run (passed with --settings; no user, project or local settings load).
-    Checked with Claude Code 2.1.346 on macOS: a command reading ~/.zshrc, writing ~/x or /tmp/x, or calling
-    curl was refused, as were the Read and Write tools outside the scratch folder; the venv's Python ran."""
+def srt_settings(scratch_dir: Path, claude_bin: str, protect: list[str] | tuple = ()) -> dict:
+    """The sandbox runtime's settings for one run (its README, version 0.0.83; the format is a research preview).
+
+    Reads: the user's whole home folder is denied, and so are the app's data folder (the access token, settings)
+    and `protect` (the library, its documents and papers folders and every linked folder, wherever they are).
+    Re-opened beneath that: the scratch folder, the rendering tools, the `claude` program, Claude's own folder
+    without CLAUDE_PRIVATE, and what Claude needs to be signed in (~/.claude.json; the Keychain folder on macOS,
+    the credentials file on Linux). The Keychain folder is the weak point of wrapping the whole process: a command
+    the agent runs can read from it what Claude itself can (checked: its own sign-in).
+    Writes: the scratch folder, and on Linux the credentials file (a refreshed sign-in is saved there). Not
+    ~/.claude and not ~/.claude.json: both hold configuration that loads in the user's later Claude sessions
+    (settings, hooks, commands, agents, MCP servers), which a run steered by a paper must not be able to plant.
+    Network: SRT_DOMAINS only."""
+    home = Path.home()
+    cfg = Path(os.environ.get("CLAUDE_CONFIG_DIR", "").strip() or home / ".claude")
+    scratch = str(scratch_dir.resolve())
+    deny_read = [str(home), str(paths.user_data_dir()), *[str(p) for p in protect if str(p).strip()]]
+    deny_read += [str(cfg / name) for name in CLAUDE_PRIVATE]
+    allow_read = [scratch, *_tool_dirs(), str(cfg), str(home / ".claude.json"), str(cfg / ".claude.json")]
+    if claude_bin:
+        allow_read += [claude_bin, str(Path(claude_bin).resolve())]
+    allow_write = [scratch]
+    if sys.platform == "darwin":
+        allow_read.append(str(home / "Library" / "Keychains"))
+    else:
+        allow_read.append(str(cfg / ".credentials.json"))
+        allow_write.append(str(cfg / ".credentials.json"))
     return {
-        "sandbox": {
-            "enabled": True,
-            "failIfUnavailable": True,          # no sandbox on this computer: the run ends, nothing runs outside one
-            "allowUnsandboxedCommands": False,  # the model cannot ask for a command to skip the sandbox
-            "network": {"allowedDomains": [], "strictAllowlist": True},  # commands reach no host at all
-            "filesystem": {"allowRead": _tool_dirs()},
-        },
-        "permissions": {
-            "blockReadsOutsideWorkingDirectories": True,   # file tools and commands: nothing of the user's home
-            "blockWritesOutsideWorkingDirectories": True,
+        "network": {"allowedDomains": list(SRT_DOMAINS), "deniedDomains": []},
+        "filesystem": {
+            "denyRead": list(dict.fromkeys(deny_read)),
+            "allowRead": list(dict.fromkeys(allow_read)),
+            "allowWrite": allow_write,
+            "denyWrite": [],
         },
     }
 
 
 def _claude_env(scratch_dir: Path) -> dict[str, str]:
     full = _studio_env()
-    env = {k: full[k] for k in CLAUDE_ENV_KEEP if full.get(k)}
+    keep = CLAUDE_ENV_KEEP + (CLAUDE_ENV_KEEP_WINDOWS if os.name == "nt" else ())
+    env = {k: full[k] for k in keep if full.get(k)}
     env.update(claude_cli.ENV_FORCE)
     env.update({
+        "CLAUDE_CODE_TMPDIR": str(scratch_dir / ".tmp"),  # Claude's own temp files stay in the scratch folder
         "MPLBACKEND": "Agg",
         "MPLCONFIGDIR": str(scratch_dir / ".mpl"),
         "PYTHONUTF8": "1",
@@ -217,7 +285,7 @@ def _paper_brief(prompt: str, title: str) -> str:
     thing of the library the agent gets."""
     return (
         "# Video Production Brief: explain a research paper\n\n"
-        "You are running inside an isolated temporary scratch directory. Your ONLY job is to create an\n"
+        "You are running inside a temporary scratch directory. Your ONLY job is to create an\n"
         "intricate, advanced, scientifically accurate explainer video about one research paper, saved as:\n\n"
         "    ./output.mp4\n\n"
         f"## The paper\n{title.strip() or 'Untitled paper'}\n\n"
@@ -262,7 +330,7 @@ def _build_brief(prompt: str, context: str = "", paper: dict | None = None) -> s
         )
     return (
         "# Video Production Brief\n\n"
-        "You are running inside an isolated temporary scratch directory. Your ONLY job is to create a\n"
+        "You are running inside a temporary scratch directory. Your ONLY job is to create a\n"
         "high-craft, visually compelling, scientifically accurate MP4 video saved as:\n\n"
         "    ./output.mp4\n\n"
         "## Request\n"
@@ -301,16 +369,14 @@ def _resolved_model(backend_id: str) -> str:
     return budget.flagship_model(backend_id) or user_m
 
 
-def _build_cmd(backend_id: str, bin_path: str, model: str, scratch_dir: Path, brief_text: str) -> tuple[list[str], dict[str, str], str]:
+def _build_cmd(backend_id: str, bin_path: str, model: str, scratch_dir: Path, brief_text: str,
+               protect: list[str] | tuple = ()) -> tuple[list[str], dict[str, str], str]:
     """Return (argv, env, stdin_text) for the given CLI backend scoped strictly to scratch_dir."""
     prompt_line = (
         "Read ./brief.md in the current working directory and execute all steps to render ./output.mp4. "
         "Work strictly inside the current directory."
     )
     if backend_id == "claude":
-        missing = claude_sandbox_missing()
-        if missing:
-            raise ValueError(missing)
         cmd = [
             bin_path,
             "-p", claude_cli.prompt_arg(prompt_line),
@@ -323,12 +389,24 @@ def _build_cmd(backend_id: str, bin_path: str, model: str, scratch_dir: Path, br
             "--strict-mcp-config", *claude_cli.NO_DYNAMIC,
             "--disable-slash-commands",
             "--setting-sources", "",
-            "--settings", json.dumps(_claude_settings()),
             "--no-session-persistence",
         ]
         if model:
             cmd += ["--model", model]
-        return cmd, _claude_env(scratch_dir), ""
+        (scratch_dir / ".tmp").mkdir(exist_ok=True)
+        if claude_sandboxed():
+            missing = sandbox_missing()
+            if missing:
+                raise ValueError(_sandbox_error(missing))
+            settings_path = scratch_dir / SRT_SETTINGS
+            settings_path.write_text(json.dumps(srt_settings(scratch_dir, bin_path, protect)), encoding="utf-8")
+            # always --settings: with no file srt would start on its defaults, which must never happen silently
+            cmd = [_which("srt"), "--settings", str(settings_path), "--", *cmd]
+        env = _claude_env(scratch_dir)
+        node = _which("node")  # srt is a node program: its interpreter must be findable from the short PATH
+        if node:
+            env["PATH"] = os.pathsep.join([str(Path(node).parent), env["PATH"]])
+        return cmd, env, ""
 
     if backend_id == "antigravity":
         base_env = _studio_env()
@@ -528,7 +606,7 @@ def _guard_stopped(backend_id: str, raw: str) -> str:
 
 
 def _run_studio_job(root: Path, backend_id: str, bin_path: str, model: str, prompt: str, brief_text: str,
-                    paper: dict | None = None) -> None:
+                    paper: dict | None = None, protect: list[str] | tuple = ()) -> None:
     """brief_text and the paper's text are what studio_render checked and logged (agents.guard_send)."""
     global _active_proc
     scratch_dir = Path(tempfile.mkdtemp(prefix="studio_", dir=_studio_tmp_base()))
@@ -542,8 +620,8 @@ def _run_studio_job(root: Path, backend_id: str, bin_path: str, model: str, prom
         if paper:
             (scratch_dir / PAPER_FILE).write_text(str(paper.get("text") or "")[:PAPER_CHARS], encoding="utf-8")
         (scratch_dir / "brief.md").write_text(brief_text, encoding="utf-8")
-        cmd, env, stdin_text = _build_cmd(backend_id, bin_path, model, scratch_dir, brief_text)
-        _append_log(f"Starting {backend_id} ({model or 'default'}) in isolated scratch folder...", "Starting agent...")
+        cmd, env, stdin_text = _build_cmd(backend_id, bin_path, model, scratch_dir, brief_text, protect)
+        _append_log(f"Starting {backend_id} ({model or 'default'}) in a scratch folder...", "Starting agent...")
 
         popen_kw: dict = {
             "cwd": str(scratch_dir),
@@ -694,6 +772,9 @@ def current_status() -> dict:
         "active_agent": bid,
         "active_name": bname,
         "supported": supported and bool(bin_path),
+        # False only for Claude on Windows, which has no sandbox: the page then says the agent is not confined
+        "sandboxed": not (bid == "claude" and not claude_sandboxed()),
+        "sandbox_missing": sandbox_missing() if bid == "claude" else [],
         "supported_backends": list(SUPPORTED_BACKENDS),
         "model": model,
         "job": job_copy,
@@ -710,8 +791,10 @@ class StudioRenderBody(BaseModel):
     paper: str = ""  # a paper's id: the video is about it, made from a copy of its text
 
 
-def install(app, root_of, paper_of=None) -> None:
-    """paper_of(id) -> {"id", "title", "text"} for a paper of the library, or None when there is no such paper."""
+def install(app, root_of, paper_of=None, protect_of=None) -> None:
+    """paper_of(id) -> {"id", "title", "text"} for a paper of the library, or None when there is no such paper.
+    protect_of() -> the folders, besides the library, that a sandboxed agent must not read (its documents and
+    papers folders, linked folders)."""
     router = APIRouter(prefix="/api/video/studio", tags=["video-studio"])
 
     @router.get("/status")
@@ -728,7 +811,7 @@ def install(app, root_of, paper_of=None) -> None:
         if not is_enabled():
             raise HTTPException(
                 403,
-                "Agent Video Studio is off. Turn on 'Allow CLI tools in an isolated scratch folder' first.",
+                "Agent Video Studio is off. Turn it on in the Agent Video Studio window first.",
             )
         prompt = (body.prompt or "").strip()
         if not prompt:
@@ -744,17 +827,14 @@ def install(app, root_of, paper_of=None) -> None:
         if not bin_path:
             raise HTTPException(400, f"{active.name} CLI was not found on this machine.")
 
-        if active.id == "claude" and claude_sandbox_missing():
-            raise HTTPException(400, claude_sandbox_missing())
+        if active.id == "claude" and sandbox_missing():  # no sandbox, no render: never outside one where one exists
+            raise HTTPException(400, _sandbox_error(sandbox_missing()))
 
         paper = None
         if body.paper:
             paper = paper_of(body.paper) if paper_of else None
             if paper is None:
                 raise HTTPException(404, "That paper is not in this library.")
-            if privacy.configured() and privacy.is_private_id(body.paper):
-                raise HTTPException(403, "This paper is private, so it stays on this computer and no video can be "
-                                         "made from it. Mark it shareable (the lock in its header) to use it here.")
             if not str(paper.get("text") or "").strip():
                 raise HTTPException(400, "This paper has no readable text yet, so a video can't be made from it.")
 
@@ -794,7 +874,8 @@ def install(app, root_of, paper_of=None) -> None:
 
         t = threading.Thread(
             target=_run_studio_job,
-            args=(root, active.id, bin_path, model, prompt, brief_text, paper),
+            args=(root, active.id, bin_path, model, prompt, brief_text, paper,
+                  [str(root), *(protect_of() if protect_of else [])]),
             daemon=True,
         )
         t.start()

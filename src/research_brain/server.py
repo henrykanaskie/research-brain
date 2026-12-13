@@ -604,10 +604,13 @@ def _video_paper(nid: str) -> dict | None:
         return None
     if note.get("type") != "paper":
         return None
+    _refuse_private(note)  # 403, in the words every AI feature uses for a private item
     return {"id": nid, "title": note.get("title") or "", "text": _fulltext_needed(nid)}
 
 
-agent_video.install(app, root_of=lambda: store.root, paper_of=_video_paper)
+agent_video.install(app, root_of=lambda: store.root, paper_of=_video_paper,
+                    # what a sandboxed agent must not read, wherever it is kept: documents, papers, linked folders
+                    protect_of=lambda: [str(store.docs), str(store.pdf_dir), *[str(f["path"]) for f in store.links.folders()]])
 
 
 class _HistoryIn(BaseModel):
