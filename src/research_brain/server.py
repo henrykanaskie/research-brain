@@ -5429,7 +5429,7 @@ def api_general_stream(body: GeneralIn, request: Request):
         _images_ok()  # with web search too: the images go to Claude with the web tools (below); another agent
         # asked to search the web answers without it and says why, about the images too (no_web below)
     if body.web and not privacy.settings().get("web_search"):
-        raise HTTPException(403, "Web search is off. Turn it on in Settings › Library settings › AI and privacy.")
+        raise HTTPException(403, "Web search is off. Turn it on in Settings › Library settings › Permissions.")
     summary, gen_history, gen_upto = _conversation("general", body.history)
     attached = bool(body.attach or body.topics)
     lvl = _make_level(body, "attached" if attached else "general")  # how much a make reads (nothing attached: quick)
@@ -5515,7 +5515,7 @@ def api_general_stream(body: GeneralIn, request: Request):
             instruction, ctx, lambda text: _chat_out(no_web + text, {"web": False, **extra}), "general",
             typed=_typed(body), **_make_kw(extra)))), request)
     if not privacy.settings().get("web_search"):
-        raise HTTPException(403, "Web search is off. Turn it on in Settings › Library settings › AI and privacy.")
+        raise HTTPException(403, "Web search is off. Turn it on in Settings › Library settings › Permissions.")
     agent = _ai_agent()
     if not ownweb.has(agent):
         raise HTTPException(400, f"Web search works with Claude Code for now (your agent is {agent.name if agent else 'not set'}).")
@@ -5633,7 +5633,7 @@ def _library_web(body) -> tuple[bool, str]:
     if not getattr(body, "web", False):
         return False, ""
     if not privacy.settings().get("web_search"):
-        raise HTTPException(403, "Web search is off. Turn it on in Settings › Library settings › AI and privacy.")
+        raise HTTPException(403, "Web search is off. Turn it on in Settings › Library settings › Permissions.")
     agent = _ai_agent()
     if not ownweb.has(agent):  # as in General: another agent still answers, and says it didn't search
         return False, (f"*Web search works with Claude Code only, so {agent.name if agent else 'your agent'} answered "

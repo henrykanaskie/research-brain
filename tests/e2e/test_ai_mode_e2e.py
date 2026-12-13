@@ -1,6 +1,6 @@
 """Security mode in the page, in Chromium and WebKit (static/aimode.js, app/agents/policy.py).
 
-Settings, AI and privacy, "What the AI may do": two choices, Secure (chosen on a new install) and Normal, each
+Settings, Permissions, "What the AI may do": three presets read off three switches, Barebones on a new install, each
 saying what it can and cannot do. Choosing Normal asks first, in the app's own dialog, which starts on Cancel
 and says what changes; Cancel leaves secure. After "Switch to normal mode" a "Normal mode" chip stands by the
 globe in the chat box, a web answer shows each search with its words while it runs and keeps them under the
@@ -104,7 +104,7 @@ def _shot(target, name, engine):
 def _settings(page):
     page.evaluate("window.__rbSettings.open()")
     dlg = page.locator("#library-settings")
-    dlg.locator(".ls-tab", has_text="AI and privacy").click()
+    dlg.locator("#ls-tab-privacy").click()
     box = dlg.locator("#ls-ai-mode")
     expect(box).to_be_visible()
     return dlg, box
@@ -120,7 +120,8 @@ def _ask(page, text):
 def test_settings_choice_confirmation_chip_and_search_steps(ctx, server, browser):
     engine = getattr(browser, "engine", "chromium")
     api(server, "PUT", "/api/agents/mode", {"mode": "secure"})
-    api(server, "PUT", "/api/privacy/settings", {"web_search": True, "web_with_attachments": True})
+    api(server, "PUT", "/api/privacy/settings", {"web_search": False, "web_with_attachments": True})
+    api(server, "PUT", "/api/video/studio/settings", {"enabled": False})
     assert api(server, "GET", "/api/agents")["active"] == "antigravity"
     page = ctx.new_page()
     page.set_viewport_size({"width": 1180, "height": 860})
@@ -129,40 +130,53 @@ def test_settings_choice_confirmation_chip_and_search_steps(ctx, server, browser
     page.goto(server["base"] + "/")
     page.wait_for_function("window.__rb && window.__rb.S && window.__rbAiMode && window.__rbSettings")
 
-    # ---- Settings: two choices in plain words, secure chosen
+    # ---- Settings, Permissions: three presets and the three switches they are read from; Barebones on a new install
     dlg, box = _settings(page)
     expect(box.locator(".ls-h")).to_have_text("What the AI may do")
-    secure, normal = box.locator("input[value=secure]"), box.locator("input[value=normal]")
-    expect(secure).to_be_checked()
-    expect(normal).not_to_be_checked()
+    bare, adv, custom = (box.locator(f"input[value={v}]") for v in ("barebones", "advanced", "custom"))
+    web, own, studio = (box.locator(f"#am-{k}") for k in ("web", "own", "studio"))
+    expect(bare).to_be_checked()
+    for c in (web, own, studio):
+        expect(c).not_to_be_checked()
     labels = box.locator("label.ls-check")
-    expect(labels).to_have_count(2)
-    expect(labels.nth(0)).to_contain_text("Secure (recommended)")
+    expect(labels).to_have_count(6)
+    expect(labels.nth(0)).to_contain_text("Barebones (recommended)")
     expect(labels.nth(0)).to_contain_text("The AI only writes text. It cannot open, change or send your files, run programs or use add-ons.")
-    expect(labels.nth(0)).to_contain_text("For other AIs the app searches published papers.")
-    expect(labels.nth(1)).to_contain_text("Normal")
-    expect(labels.nth(1)).to_contain_text("an AI with its own web search may use it when you turn on the globe (now: Antigravity)")
-    expect(labels.nth(1)).to_contain_text("stops the answer if the AI tries anything but a web search")
-    for bad in ("\u2014", "\u2013", "topic"):
+    expect(labels.nth(1)).to_contain_text("Advanced")
+    expect(labels.nth(2)).to_contain_text("Custom")
+    expect(labels.nth(3)).to_contain_text("For other AIs the app searches published papers.")
+    expect(labels.nth(4)).to_contain_text("Antigravity searches the web itself")
+    expect(labels.nth(4)).to_contain_text("stops the answer if the AI tries anything but a web search")
+    expect(labels.nth(5)).to_contain_text("inside a sandbox held to one temporary folder")
+    for bad in ("\u2014", "\u2013", "topic", "artifact"):
         assert bad not in box.inner_text()
+    expect(own).to_be_disabled()                                  # nothing to search with until the globe may be used
     box.scroll_into_view_if_needed()
     _shot(dlg, "settings-secure", engine)
 
-    # ---- choosing Normal asks first; the dialog starts on Cancel and says what changes
-    normal.click()
+    # ---- a mix of your own: web search is switched on at once, and the choice reads Custom
+    web.check()
+    expect(custom).to_be_checked()
+    expect(own).to_be_enabled()
+    page.wait_for_function("window.__rbAiMode.on.web === true")
+    assert api(server, "GET", "/api/privacy")["settings"]["web_search"] is True
+    assert api(server, "GET", "/api/agents/mode")["mode"] == "secure"
+
+    # ---- Antigravity's own search asks first; the dialog starts on Cancel and says what changes
+    own.click()
     modal = page.locator("#modal")
     expect(modal).to_be_visible()
-    expect(page.locator("#modal-title")).to_have_text("Switch to normal mode?")
+    expect(page.locator("#modal-title")).to_have_text("Let Antigravity search the web itself?")
     said = page.locator("#modal-text").inner_text()
     for words in ("What changes: with the globe on, Antigravity may search the web itself",
                   "stops the answer if the AI tries anything but a web search",
                   "What stays the same: no AI can open, change or send your files, run programs, open a web address, "
-                  "use add-ons or start other agents", "Private notes are never sent", "switch back to secure at any time"):
+                  "use add-ons or start other agents", "Private notes are never sent", "switch it off at any time"):
         assert words in said, words
     assert "\u2014" not in said and "\u2013" not in said
-    expect(page.locator("#modal-ok")).to_have_text("Switch to normal mode")
+    expect(page.locator("#modal-ok")).to_have_text("Let it search")
     page.wait_for_function("document.activeElement && document.activeElement.id === 'modal-cancel'")
-    expect(secure).to_be_checked()                                # nothing has changed yet
+    expect(own).not_to_be_checked()                               # nothing has changed yet
     assert api(server, "GET", "/api/agents/mode")["mode"] == "secure"
     card = modal.locator(".modal-card")
     vb, cb = page.viewport_size, card.bounding_box()
@@ -170,21 +184,21 @@ def test_settings_choice_confirmation_chip_and_search_steps(ctx, server, browser
     _shot(page, "confirm", engine)
     page.keyboard.press("Enter")                                  # Enter on the focused button: Cancel
     expect(modal).to_be_hidden()
-    expect(secure).to_be_checked()
-    expect(normal).not_to_be_checked()
+    expect(own).not_to_be_checked()
     assert api(server, "GET", "/api/agents/mode")["mode"] == "secure"
-    normal.click()                                                # Escape cancels too
+    own.click()                                                   # Escape cancels too
     expect(modal).to_be_visible()
     page.keyboard.press("Escape")
     expect(modal).to_be_hidden()
     assert api(server, "GET", "/api/agents/mode")["mode"] == "secure"
 
-    # ---- yes: normal mode
-    normal.click()
+    # ---- yes: Antigravity may search (the app's normal mode)
+    own.click()
     expect(modal).to_be_visible()
     page.locator("#modal-ok").click()
     expect(modal).to_be_hidden()
-    expect(normal).to_be_checked()
+    expect(own).to_be_checked()
+    expect(custom).to_be_checked()
     page.wait_for_function("window.__rbAiMode.mode === 'normal'")
     assert api(server, "GET", "/api/agents/mode")["mode"] == "normal"
     _shot(dlg, "settings-normal", engine)
@@ -216,9 +230,9 @@ def test_settings_choice_confirmation_chip_and_search_steps(ctx, server, browser
     expect(answer).to_contain_text("Bohm criterion review")
     _shot(page, "answer", engine)
 
-    # ---- back to secure: no question asked, at once
+    # ---- switched off again: no question asked, at once
     dlg, box = _settings(page)
-    box.locator("input[value=secure]").click()
+    box.locator("#am-own").click()
     page.wait_for_function("window.__rbAiMode.mode === 'secure'")
     expect(page.locator("#modal")).to_be_hidden()
     assert api(server, "GET", "/api/agents/mode")["mode"] == "secure"
@@ -229,4 +243,86 @@ def test_settings_choice_confirmation_chip_and_search_steps(ctx, server, browser
     answer = log.locator(".msg.assistant").last
     expect(answer).to_contain_text("Answered without a search of its own.", timeout=60_000)
     expect(answer).not_to_contain_text("searched the web")
+    assert not errors, errors
+
+
+@pytest.mark.skipif(os.name == "nt", reason="the stand-in CLI is a script with a #! line")
+def test_presets_switch_everything_and_the_globe_asks_on_first_use(ctx, server, browser):
+    """Advanced asks once and turns all three switches on, Barebones turns them all off at once, and a switch
+    changed by hand reads Custom. With web search off, pressing the globe asks instead of sending you to Settings:
+    Cancel changes nothing, yes switches web search on and turns the globe on for the question."""
+    api(server, "PUT", "/api/agents/mode", {"mode": "secure"})
+    api(server, "PUT", "/api/privacy/settings", {"web_search": False})
+    api(server, "PUT", "/api/video/studio/settings", {"enabled": False})
+    page = ctx.new_page()
+    page.set_viewport_size({"width": 1180, "height": 860})
+    errors = []
+    page.on("pageerror", lambda e: "EvalError" in str(e) or errors.append(str(e)))
+    page.goto(server["base"] + "/")
+    page.wait_for_function("window.__rb && window.__rb.S && window.__rbAiMode && window.__rbSettings")
+    on = lambda: (api(server, "GET", "/api/privacy")["settings"]["web_search"],            # noqa: E731
+                  api(server, "GET", "/api/agents/mode")["mode"] == "normal",
+                  api(server, "GET", "/api/video/studio/status")["enabled"])
+    modal = page.locator("#modal")
+
+    # ---- the globe, first use
+    page.evaluate("window.__rb.chatGeneral()")
+    globe = page.locator("#btn-chat-web")
+    expect(globe).to_be_visible()
+    globe.click()
+    expect(modal).to_be_visible()
+    expect(page.locator("#modal-title")).to_have_text("Let the AI search the web?")
+    assert "Private items never go along" in page.locator("#modal-text").inner_text()
+    page.wait_for_function("document.activeElement && document.activeElement.id === 'modal-cancel'")
+    page.keyboard.press("Enter")
+    expect(modal).to_be_hidden()
+    expect(globe).to_have_attribute("aria-pressed", "false")
+    assert on() == (False, False, False)
+    globe.click()
+    page.locator("#modal-ok").click()
+    expect(modal).to_be_hidden()
+    expect(globe).to_have_attribute("aria-pressed", "true")
+    assert on() == (True, False, False)
+    globe.click()                                                 # allowed now: no question, it just turns off
+    expect(modal).to_be_hidden()
+    expect(globe).to_have_attribute("aria-pressed", "false")
+
+    # ---- Settings shows that as a mix; Advanced asks, then everything is on
+    dlg, box = _settings(page)
+    bare, adv, custom = (box.locator(f"input[value={v}]") for v in ("barebones", "advanced", "custom"))
+    expect(custom).to_be_checked()
+    expect(box.locator("#am-web")).to_be_checked()
+    adv.click()
+    expect(modal).to_be_visible()
+    expect(page.locator("#modal-title")).to_have_text("Switch everything on?")
+    expect(custom).to_be_checked()                                # nothing has changed yet
+    page.keyboard.press("Escape")
+    expect(modal).to_be_hidden()
+    assert on() == (True, False, False)
+    adv.click()
+    page.locator("#modal-ok").click()
+    expect(modal).to_be_hidden()
+    expect(adv).to_be_checked()
+    for k in ("web", "own", "studio"):
+        expect(box.locator(f"#am-{k}")).to_be_checked()
+    assert on() == (True, True, True)
+
+    # ---- one switch off by hand: Custom; web search off takes Antigravity's own search with it
+    box.locator("#am-studio").uncheck()
+    expect(custom).to_be_checked()
+    assert on() == (True, True, False)
+    box.locator("#am-web").uncheck()
+    expect(bare).to_be_checked()
+    expect(box.locator("#am-own")).not_to_be_checked()
+    expect(box.locator("#am-own")).to_be_disabled()
+    assert on() == (False, False, False)
+
+    # ---- Barebones from a mix: at once, no question
+    box.locator("#am-studio").check()
+    expect(custom).to_be_checked()
+    bare.click()
+    expect(modal).to_be_hidden()
+    expect(bare).to_be_checked()
+    expect(box.locator("#am-studio")).not_to_be_checked()
+    assert on() == (False, False, False)
     assert not errors, errors

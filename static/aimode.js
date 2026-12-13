@@ -1,36 +1,56 @@
-/* research brain: what the AI may do. One choice for the whole app, secure or normal (app/agents/policy.py).
+/* research brain: what the AI may do. One panel in Settings (Permissions), a preset or your own mix.
  *
- * Secure (the default): the AI only writes text, as it always has here.
- * Normal: the same, and an AI that has its own web search may use it while the globe is on (today: Antigravity).
+ * By default the AI only writes text. Three things can be switched on, each kept where it always was on the server:
+ *   web     the globe: Claude Code's own two web tools (privacy setting web_search, PUT /api/privacy/settings)
+ *   own     Antigravity's own web search with the globe (the app's mode "normal", PUT /api/agents/mode,
+ *           app/agents/policy.py); it only does anything with `web` on, so it is offered only then
+ *   studio  Agent Video Studio: the AI's command-line tools in a scratch folder, sandboxed except Claude on Windows
+ *           (PUT /api/video/studio/settings, app/agent_video.py)
+ * Barebones is none of them, Advanced all of them, Custom any mix: the preset is read off the three switches, it
+ * is not a setting of its own. Nothing here lets an AI open, change or send your files in a chat.
  *
- * This file draws the choice in Settings, AI agent (settings.js asks for settingsSection), asks before switching
- * to normal (the app's own confirm dialog, which starts on Cancel), switches back to secure at once, and shows a
- * "Normal mode" chip by the globe in the chat box while the mode is normal.
- * Endpoints: GET and PUT /api/agents/mode (see API.md). Nothing else changes the mode.
+ * This file draws the panel (settings.js asks for settingsSection), asks before Antigravity's own search or the
+ * whole Advanced preset is switched on (the app's own confirm dialog, which starts on Cancel), switches things
+ * off at once, and asks the first time you press the globe with web search off (askWeb), instead of sending
+ * you to Settings.
  */
 (() => {
   'use strict';
   const rb = () => window.__rb || null;
-  const state = { mode: 'secure', adds: [] };
+  const state = { mode: 'secure', web: false, studio: false };
+  const own = () => state.mode === 'normal';
+  const preset = () => (!state.web && !own() && !state.studio ? 'barebones' : state.web && own() && state.studio ? 'advanced' : 'custom');
 
-  const TEXT = {
-    secure: ['Secure (recommended) · Barebones',
-      'The AI only writes text. It cannot open, change or send your files, run programs or use add-ons. It searches the web only where the app can check its tools first (Claude Code). For other AIs the app searches published papers.'],
-    normal: ['Normal · Advanced',
-      'The same, and an AI with its own web search may use it when you turn on the globe (now: Antigravity), plus full creative artifact freedom. The app cannot check its tools first, so it watches each step and stops the answer if the AI tries anything but a web search.'],
+  const PRESETS = {
+    barebones: ['Barebones (recommended)',
+      'Nothing below is on. The AI only writes text. It cannot open, change or send your files, run programs or use add-ons. With the globe on, research brain itself searches published papers.'],
+    advanced: ['Advanced', 'Everything below is on.'],
+    custom: ['Custom', 'Your own mix: tick what you want below.'],
   };
-  const COMPARE = [
-    ['Files, shell, MCP, plugins, subagents', 'Locked off', 'Locked off'],
-    ['Private notes to cloud AIs', 'Never sent', 'Never sent'],
-    ['Pre-flight tool verification', 'Strict (always)', 'Per-step guard (Antigravity)'],
-    ['Native live web search (globe)', 'Claude only', 'Claude + Antigravity'],
-    ['Rich artifacts & physics explainers', 'Standard', 'Full creative craft'],
-  ];
-  const CONFIRM_TITLE = 'Switch to normal mode?';
-  const CONFIRM_TEXT = 'What changes: with the globe on, Antigravity may search the web itself with Google search. The words it searches for go to Google, the company that already gets your question.\n\n'
+  const PERMS = {
+    web: ['Web search with the globe',
+      'When you turn on the globe by a question, Claude Code may search the web and open pages with its own two web tools, which the app checks on every run. For other AIs the app searches published papers. Private items never go along, and your own writing goes along with web search only after you confirm it once.'],
+    own: ['Antigravity’s own Google search',
+      'With the globe on, Antigravity searches the web itself. The app cannot check its tools first, so it watches each step and stops the answer if the AI tries anything but a web search. Needs web search with the globe.'],
+    studio: ['Agent Video Studio',
+      'In the Make menu: your AI’s command-line tools render a video inside a sandbox held to one temporary folder. They cannot reach your library or your other files. On Windows, Claude Code has no sandbox: there its tools can read your files and reach the internet, the same as running Claude yourself. Each video starts only when you press Generate.'],
+  };
+  const OWN_TITLE = 'Let Antigravity search the web itself?';
+  const OWN_TEXT = 'What changes: with the globe on, Antigravity may search the web itself with Google search. The words it searches for go to Google, the company that already gets your question.\n\n'
     + 'The app cannot check Antigravity’s tools before it starts. It watches each step and stops the answer if the AI tries anything but a web search.\n\n'
     + 'What stays the same: no AI can open, change or send your files, run programs, open a web address, use add-ons or start other agents. Private notes are never sent to an AI on the internet. Every other AI works as before.\n\n'
-    + 'You can switch back to secure at any time, here in Settings.';
+    + 'You can switch it off at any time, here in Settings.';
+  const ADV_TITLE = 'Switch everything on?';
+  const ADV_TEXT = 'Advanced turns on all three:\n\n'
+    + '1. Web search with the globe. Claude Code may search the web and open pages when you turn on the globe by a question.\n\n'
+    + '2. Antigravity’s own Google search. With the globe on, Antigravity searches the web itself. The app cannot check its tools first, so it watches each step and stops the answer if the AI tries anything but a web search.\n\n'
+    + '3. Agent Video Studio. Your AI’s command-line tools render a video inside a sandbox held to one temporary folder (on Windows, Claude Code has no sandbox and is not held to it).\n\n'
+    + 'What stays the same: in a chat no AI can open, change or send your files, run programs or use add-ons. Private notes are never sent to an AI on the internet.\n\n'
+    + 'You can switch any of them off at any time, here in Settings.';
+  const WEB_TITLE = 'Let the AI search the web?';
+  const WEB_TEXT = 'Web search is off. Turn it on and the globe by a question lets Claude Code search the web and open pages for that answer; for other AIs research brain searches published papers.\n\n'
+    + 'Private items never go along, and your own writing goes along with web search only after you confirm it once.\n\n'
+    + 'You can switch it off at any time in Settings, Permissions.';
 
   const css = document.createElement('style');
   css.textContent = `
@@ -38,16 +58,10 @@
   .ai-mode .ls-check { align-items: flex-start; }
   .ai-mode .am-name { font-weight: 600; color: var(--ink); }
   .ai-mode .am-what { display: block; color: var(--ink-2); font-size: 12.5px; line-height: 1.5; margin-top: 1px; }
-  .ai-mode .am-cmp { margin-top: 10px; border: 1px solid var(--rule); border-radius: var(--r-sm, 6px); padding: 6px 10px; background: color-mix(in srgb, var(--ink) 2.5%, var(--sheet)); }
-  .ai-mode .am-cmp > summary { cursor: pointer; font: 500 12px var(--sans); color: var(--ink-2); list-style: none; user-select: none; }
-  .ai-mode .am-cmp > summary::-webkit-details-marker { display: none; }
-  .ai-mode .am-cmp > summary::before { content: "▸ "; opacity: .7; }
-  .ai-mode .am-cmp[open] > summary::before { content: "▾ "; }
-  .ai-mode .am-tbl { width: 100%; border-collapse: collapse; margin-top: 8px; font: 11.5px/1.4 var(--sans); }
-  .ai-mode .am-tbl th, .ai-mode .am-tbl td { text-align: left; padding: 4px 6px; border-top: 1px solid var(--rule); vertical-align: top; }
-  .ai-mode .am-tbl th { color: var(--ink-3); font-weight: 600; border-top: 0; font-size: 10.5px; text-transform: uppercase; letter-spacing: .04em; }
-  .ai-mode .am-tbl td:first-child { color: var(--ink); font-weight: 500; }
-  .ai-mode .am-tbl td:not(:first-child) { color: var(--ink-2); }
+  .ai-mode .am-perms { margin: 10px 0 0 2px; padding: 8px 10px 4px; border: 1px solid var(--rule); border-radius: var(--r-sm, 6px);
+    background: color-mix(in srgb, var(--ink) 2.5%, var(--sheet)); }
+  .ai-mode .am-perms-h { font: 600 10.5px/1.2 var(--sans); text-transform: uppercase; letter-spacing: .04em; color: var(--ink-3); margin: 0 0 4px; }
+  .ai-mode .am-perms label.off { opacity: .55; }
   .ai-mode-row { display: flex; padding: 0 0 3px; }
   .ai-mode-row[hidden] { display: none; }
   .ai-mode-chip { display: inline-flex; align-items: center; height: 18px; padding: 0 7px; border-radius: 999px;
@@ -58,20 +72,56 @@
   `;
   document.head.append(css);
 
-  async function call(method, body) {
+  async function call(method, path, body) {
     const app = rb();
-    if (app && app.api) return app.api(method, '/api/agents/mode', body);
-    const res = await fetch('/api/agents/mode', body ? { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) } : { method });
+    if (app && app.api) return app.api(method, path, body);
+    const res = await fetch(path, body ? { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) } : { method });
     const data = await res.json().catch(() => ({}));
     if (!res.ok) throw new Error(data.detail || `The request failed (${res.status})`);
     return data;
   }
+  const said = () => { paintChip(); for (const fn of painters) fn(); };
+  const painters = new Set();   // open Settings panels, repainted when a switch changes anywhere
 
   function take(d) {
     state.mode = d && d.mode === 'normal' ? 'normal' : 'secure';   // anything else is the locked mode
-    state.adds = (d && Array.isArray(d.normal_adds)) ? d.normal_adds : [];
-    paintChip();
+    said();
     window.dispatchEvent(new CustomEvent('rb:ai-mode', { detail: { mode: state.mode } }));
+  }
+  function takePrivacy(settings, tell) {
+    state.web = !!(settings && settings.web_search);
+    said();
+    if (tell) window.dispatchEvent(new CustomEvent('rb:privacy-settings', { detail: settings }));   // the globe (static/app.js)
+  }
+  const takeStudio = (d) => { state.studio = !!(d && d.enabled); said(); };
+  window.addEventListener('rb:privacy-settings', (e) => { state.web = !!(e.detail && e.detail.web_search); said(); });
+  window.addEventListener('rb:video-studio', (e) => { state.studio = !!(e.detail && e.detail.enabled); said(); });
+
+  async function load() {
+    await Promise.all([
+      call('GET', '/api/agents/mode').then(take).catch(() => {}),
+      call('GET', '/api/privacy').then((d) => takePrivacy(d && d.settings)).catch(() => {}),
+      call('GET', '/api/video/studio/status').then(takeStudio).catch(() => {}),
+    ]);
+  }
+  // each switch is saved where it lives; switching web search off takes Antigravity's own search with it
+  const setOwn = async (on) => take(await call('PUT', '/api/agents/mode', { mode: on ? 'normal' : 'secure' }));
+  const setStudio = async (on) => takeStudio(await call('PUT', '/api/video/studio/settings', { enabled: !!on }));
+  async function setWeb(on) {
+    if (!on && own()) await setOwn(false);
+    const d = await call('PUT', '/api/privacy/settings', { web_search: !!on });
+    takePrivacy(d && d.settings, true);
+  }
+  const askFirst = async (title, text, ok) => {
+    const app = rb();
+    return !!(app && app.confirmDialog) && (await app.confirmDialog(title, text, ok, '', { danger: false })) === true;
+  };
+  /** The globe was pressed with web search off: ask, and switch it on for a yes. True when it is on afterwards. */
+  async function askWeb() {
+    if (state.web) return true;
+    if (!(await askFirst(WEB_TITLE, WEB_TEXT, 'Turn on web search'))) return false;
+    try { await setWeb(true); } catch (e) { const t = rb() && rb().toast; if (t) t(`Could not turn on web search. ${e.message}`, 'error'); return false; }
+    return state.web;
   }
 
   // ---------------------------------------------------------------- the chip by the globe
@@ -85,8 +135,8 @@
     const on = globe.classList.contains('on') || globe.getAttribute('aria-pressed') === 'true';
     if (state.mode === 'normal') {
       globe.title = on
-        ? 'Web search on (Advanced mode): an AI with its own web search may search the web for this answer. Change in Settings › AI and privacy.'
-        : 'Search the web for this answer (Advanced mode). Change in Settings › AI and privacy.';
+        ? 'Web search on: an AI with its own web search may search the web for this answer. Change in Settings › Permissions.'
+        : 'Search the web for this answer. Change in Settings › Permissions.';
     }
   }
   function watchGlobe() {
@@ -106,62 +156,73 @@
     mo.observe(document.documentElement, { childList: true, subtree: true });
   }
 
-  // ---------------------------------------------------------------- Settings, AI agent
+  // ---------------------------------------------------------------- Settings, Permissions
   function settingsSection(say) {
     const tell = typeof say === 'function' ? say : () => {};
-    const box = document.createElement('div');
-    box.className = 'ai-mode'; box.id = 'ls-ai-mode';
-    const head = document.createElement('div');
-    head.className = 'ls-h'; head.textContent = 'What the AI may do';
-    box.append(head);
-    const radios = {};
-    for (const m of ['secure', 'normal']) {
-      const label = document.createElement('label');
-      label.className = 'ls-check';
-      const input = document.createElement('input');
-      input.type = 'radio'; input.name = 'rb-ai-mode'; input.value = m;
-      const words = document.createElement('span');
-      const name = document.createElement('span');
-      name.className = 'am-name'; name.textContent = TEXT[m][0];
-      const what = document.createElement('span');
-      what.className = 'am-what'; what.textContent = TEXT[m][1];
-      words.append(name, what);
+    const mk = (tag, cls, text) => { const n = document.createElement(tag); if (cls) n.className = cls; if (text != null) n.textContent = text; return n; };
+    const box = mk('section', 'ls-sec ai-mode'); box.id = 'ls-ai-mode';
+    box.append(mk('div', 'ls-h', 'What the AI may do'),
+      mk('p', 'ls-p', 'By default the AI only writes text. In a chat it can never open, change or send your files, run programs or use add-ons, whatever you choose here. Pick a preset, or tick what you want.'));
+    const row = (input, [name, what]) => {
+      const label = mk('label', 'ls-check');
+      const words = mk('span');
+      words.append(mk('span', 'am-name', name), mk('span', 'am-what', what));
       label.append(input, words);
-      box.append(label);
-      radios[m] = input;
+      return label;
+    };
+    const radios = {}, checks = {}, labels = {};
+    for (const p of ['barebones', 'advanced', 'custom']) {
+      const input = mk('input'); input.type = 'radio'; input.name = 'rb-ai-preset'; input.value = p;
+      radios[p] = input;
+      box.append(row(input, PRESETS[p]));
     }
-    const cmp = document.createElement('details');
-    cmp.className = 'am-cmp';
-    const sum = document.createElement('summary');
-    sum.textContent = 'Compare Barebones vs. Advanced tradeoffs';
-    const tbl = document.createElement('table');
-    tbl.className = 'am-tbl';
-    tbl.innerHTML = '<thead><tr><th>Capability / Guard</th><th>Barebones</th><th>Advanced</th></tr></thead><tbody>'
-      + COMPARE.map(([k, a, b]) => `<tr><td>${k}</td><td>${a}</td><td>${b}</td></tr>`).join('')
-      + '</tbody>';
-    cmp.append(sum, tbl);
-    box.append(cmp);
-    const show = () => { radios.secure.checked = state.mode !== 'normal'; radios.normal.checked = state.mode === 'normal'; };
-    const set = async (mode) => {
-      try { take(await call('PUT', { mode })); tell(mode === 'normal' ? 'Normal mode is on.' : 'Secure mode is on.'); }
-      catch (e) { tell(`Could not change the mode. ${e.message}`, true); }
+    const perms = mk('div', 'am-perms');
+    perms.append(mk('div', 'am-perms-h', 'What is switched on'));
+    for (const k of ['web', 'own', 'studio']) {
+      const input = mk('input'); input.type = 'checkbox'; input.id = `am-${k}`;
+      checks[k] = input;
+      labels[k] = row(input, PERMS[k]);
+      perms.append(labels[k]);
+    }
+    box.append(perms);
+    let picked = '';   // "custom", from choosing Custom itself while the switches still match a preset; a switch ends it
+    const show = () => {
+      const p = preset();
+      const shown = picked === 'custom' ? 'custom' : p;
+      for (const k of Object.keys(radios)) radios[k].checked = k === shown;
+      checks.web.checked = state.web; checks.own.checked = own(); checks.studio.checked = state.studio;
+      checks.own.disabled = !state.web && !own();   // nothing to search with until the globe may be used
+      labels.own.classList.toggle('off', checks.own.disabled);
+    };
+    const run = async (fn, done) => {
+      try { await fn(); if (done) tell(done); } catch (e) { tell(`Could not change it. ${e.message}`, true); }
       show();
     };
-    radios.secure.addEventListener('change', () => { if (radios.secure.checked && state.mode !== 'secure') set('secure'); });
-    radios.normal.addEventListener('change', async () => {
-      if (!radios.normal.checked || state.mode === 'normal') return;
-      show();  // stays on secure until you say yes
-      const app = rb();
-      const ok = app && app.confirmDialog
-        ? await app.confirmDialog(CONFIRM_TITLE, CONFIRM_TEXT, 'Switch to normal mode', '', { danger: false })
-        : false;
-      if (ok === true) await set('normal'); else show();
+    radios.barebones.addEventListener('change', () => { picked = ''; run(async () => { await setWeb(false); if (own()) await setOwn(false); await setStudio(false); }, 'Barebones: the AI only writes text.'); });
+    radios.advanced.addEventListener('change', async () => {
+      picked = ''; show();   // stays as it was until you say yes
+      if (!(await askFirst(ADV_TITLE, ADV_TEXT, 'Switch everything on'))) return;
+      run(async () => { await setWeb(true); await setOwn(true); await setStudio(true); }, 'Advanced: web search, Antigravity’s own search and Agent Video Studio are on.');
     });
+    radios.custom.addEventListener('change', () => { picked = 'custom'; show(); checks.web.focus(); });
+    checks.web.addEventListener('change', () => { picked = ''; run(() => setWeb(checks.web.checked),
+      checks.web.checked ? 'The AI may search the web when you turn on the globe by a question.' : 'The AI doesn’t search the web.'); });
+    checks.own.addEventListener('change', async () => {
+      picked = '';
+      if (!checks.own.checked) { run(() => setOwn(false), 'Antigravity uses research brain’s paper search again.'); return; }
+      show();   // stays off until you say yes
+      if (await askFirst(OWN_TITLE, OWN_TEXT, 'Let it search')) run(() => setOwn(true), 'Antigravity may search the web itself with the globe on.');
+    });
+    checks.studio.addEventListener('change', () => { picked = ''; run(() => setStudio(checks.studio.checked),
+      checks.studio.checked ? 'Agent Video Studio is on (Make menu).' : 'Agent Video Studio is off.'); });
+    painters.add(show);
+    new MutationObserver(() => { if (!box.isConnected) { painters.delete(show); } }).observe(document.body, { childList: true });
     show();
-    call('GET').then((d) => { take(d); show(); }).catch(() => show());
+    load().then(show);
     return box;
   }
 
-  call('GET').then(take).catch(() => {});
-  window.__rbAiMode = { settingsSection, get mode() { return state.mode; }, refresh: () => call('GET').then(take) };
+  load();
+  window.__rbAiMode = { settingsSection, askWeb, get mode() { return state.mode; }, get preset() { return preset(); },
+    get on() { return { web: state.web, own: own(), studio: state.studio }; }, refresh: load };
 })();

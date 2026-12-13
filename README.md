@@ -650,7 +650,7 @@ write the summary or notes, **C** critique, **Alt+C** cite papers, **Shift+L** l
 
 - It reads only the text research brain sends it. It can't browse, open files, run code or reach the internet.
 - Private notes are never sent (see [Private notes](#private-notes-your-own-ideas-stay-on-your-computer)).
-- **Web search** is the one exception: off by default, allowed in **Library settings › AI and privacy**, and only
+- **Web search** is the one exception: off by default, allowed in **Library settings › Permissions**, and only
   in a General chat with Claude Code.
 - With another AI (a model on your computer, Codex, Gemini), turning on the globe searches **published papers
   only**: research brain itself sends the question's key words (nothing from your library, never anything private,
@@ -659,7 +659,7 @@ write the summary or notes, **C** critique, **Alt+C** cite papers, **Shift+L** l
 - **Attach…** in a General chat adds papers, notes, questions or regions for it to read. Nothing else goes along.
 - Conversations are kept in your library and come back next time; **New conversation** starts over.
 
-**What your AI can do here** (Library settings › AI and privacy › AI agent, under each AI that is ready):
+**What your AI can do here** (Library settings › AI, under each AI that is ready):
 research brain can check a model with three or four short made-up requests (nothing from your library) and then
 says in plain words whether it follows exact instructions, writes data the app can read, writes an interactive
 page, holds a long request and reads pictures. A model that passes gets the app's full instructions; one that does
@@ -667,22 +667,19 @@ not gets shorter ones and the app does more of the design itself, so a small mod
 charts, diagrams, slides and pages. The check runs on **Check what it can do** and once when you choose an AI or
 model that has not been checked; it never runs when you ask a question. Details: [docs/agents.md](docs/agents.md).
 
-**Secure and normal mode** (Library settings › AI and privacy › AI agent › What the AI may do):
+**What the AI may do** (Library settings › Permissions): by default the AI only writes text. Three things can be
+switched on, one by one or with a preset. **Barebones** is none of them, **Advanced** all three, **Custom** your
+own mix.
 
-| | Secure (the default) | Normal |
-| --- | --- | --- |
-| Write text from what research brain sends it | yes | yes |
-| Search the web itself, globe on | Claude Code only (its tools are checked before each answer) | also Antigravity, with Google search (each step is watched) |
-| Other AIs, globe on | research brain searches published papers | the same |
-| Open, change or send your files | never | never |
-| Run programs, open a web address, use add-ons, start other agents | never | never |
-| Private notes to an AI on the internet | never | never |
+| Switch | What it adds |
+| --- | --- |
+| Web search with the globe | Claude Code may search the web for an answer when you turn on the globe (its tools are checked before each answer). For other AIs research brain searches published papers. Pressing the globe while this is off asks once. |
+| Antigravity's own Google search | With the globe on, Antigravity searches the web itself. The app cannot check its tools before it starts, so it watches every step and stops the answer if the AI tries anything but a web search. Asks before it is switched on. |
+| Agent Video Studio | Your AI's command-line tools render a video inside a sandbox held to one temporary folder. With Claude Code on a Mac or Linux this needs Anthropic's sandbox runtime (`npm install -g @anthropic-ai/sandbox-runtime`); without it no video is made. On Windows, Claude Code has no sandbox: there its tools can read your files and reach the internet, the same as running Claude yourself. |
 
-Secure is how the app has always worked, and stays the setting after an update. Normal adds one thing: with the
-globe on, Antigravity may search the web itself. The app cannot check Antigravity's tools before it starts, so
-it watches every step and stops the answer if the AI tries anything but a web search. Switching to normal asks
-first; switching back takes effect at once. While normal is on, a "Normal mode" chip stands above the globe and
-each search is shown with its words.
+Whatever is switched on, in a chat no AI can open, change or send your files, run programs, open a web address,
+use add-ons or start other agents, and private notes never go to an AI on the internet. Switching anything off
+takes effect at once.
 
 <details>
 <summary>How it's locked down</summary>
@@ -767,7 +764,7 @@ never the other way round; what you edit in the panel is kept (and a later looku
 Zotero keep Zotero's metadata**, only blanks are filled in. **Refresh metadata** (panel, or ⌘K) looks a paper up
 again. Answers are cached for 30 days in `vault/.index/metadata_cache.json`, and requests are spaced out per
 service. Only identifiers (and a title, for the title search) are sent; setting the contact email in Library
-settings adds it to the requests (Crossref's "polite pool"). `RB_METADATA=0` turns lookups off. **Offline** in Settings (AI and privacy), or `RB_OFFLINE=1`, turns off every request the app itself sends to the internet (lookups, free copies, Scout, deep research, update checks, model downloads); the AI you chose is separate.
+settings adds it to the requests (Crossref's "polite pool"). `RB_METADATA=0` turns lookups off. **Offline** in Settings (Permissions), or `RB_OFFLINE=1`, turns off every request the app itself sends to the internet (lookups, free copies, Scout, deep research, update checks, model downloads); the AI you chose is separate.
 
 **Optional: Zotero's translation-server.** For pages that carry no identifier at all, the app can ask Zotero's
 own site translators, if you run the translation-server on this computer:

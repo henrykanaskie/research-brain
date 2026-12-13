@@ -8364,7 +8364,7 @@
       if (title) title.textContent = 'Ask anything';
       const web = $('#cs-web'), wrap = $('#cs-web-wrap');
       if (web) { web.disabled = !S.webAllowed; web.checked = !!(S.webAllowed && S.chatWeb); }
-      if (wrap) wrap.title = S.webAllowed ? 'The agent may search the web for this answer (only your question and this conversation go along)' : 'Turn it on in Settings › Library settings › AI and privacy';
+      if (wrap) wrap.title = S.webAllowed ? 'The agent may search the web for this answer (only your question and this conversation go along)' : 'Turn it on in Settings › Library settings › Permissions';
       renderAttachChips();
       const n = S.chatAttach.length;
       if (ta) ta.placeholder = (n ? `Ask about what you attached${S.chatWeb && S.webAllowed ? ', and the web' : ''}` : S.chatWeb && S.webAllowed ? 'Ask anything; the agent can search the web' : 'Ask anything');
@@ -8455,7 +8455,7 @@
       ];
       kids.push(h('div', { class: 'chat-empty' },
         S.webAllowed ? `Ask ${ai()} anything. Turn on the globe by the question and it searches the web and links its sources. Your library isn’t sent.`
-          : `Ask ${ai()} anything. Your library isn’t sent. To let it search the web, turn that on in Settings › Library settings › AI and privacy.`,
+          : `Ask ${ai()} anything. Your library isn’t sent. To let it search the web, turn that on in Settings › Library settings › Permissions.`,
         examples.map((x) => h('button', { type: 'button', class: 'ex', text: x, onclick: () => { const ta = $('#chat-input'); ta.value = x; ta.dispatchEvent(new Event('input')); ta.focus(); } }))));
     } else if (!S.chat.length && !S.chatPaper && S.chatTopics && S.chatTopics.length) {
       const examples = [
@@ -8984,7 +8984,7 @@
         unqueueChat();
         renderChat();
         const ok = await confirmDialog('Send your own notes along with web search?',
-          'Published papers go along as they are. Your own writing (notes, open questions, highlights, your summaries) would share this session with web search, and a web page the agent reads could try to get it to send that text somewhere. Private items never go. You can change this later in Settings › Library settings › AI and privacy.',
+          'Published papers go along as they are. Your own writing (notes, open questions, highlights, your summaries) would share this session with web search, and a web page the agent reads could try to get it to send that text somewhere. Private items never go. You can change this later in Settings › Library settings › Permissions.',
           'Allow and ask');
         if (ok === true || ok === 'ok') {
           try { await api('PUT', '/api/privacy/settings', { web_with_attachments: true }); } catch (e2) { toastErr(e2, 'Could not save that'); return; }

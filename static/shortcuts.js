@@ -319,7 +319,7 @@
       ['Ask: Library', 'The agent answers from your papers and notes and cites the pages it used. Switch Quick to Research for harder questions.', ['library.ask']],
       ['Ask: Regions', 'Pick one or more regions: the agent reads every paper in them and the passages that best match. Also Ask about this region in the Regions drawer.', ['chat.aboutTopics']],
       ['Ask: General', 'Ask anything, without your library. Attach… adds papers, notes, questions or regions for it to read. Nothing of yours goes along unless you attach it.', ['chat.general']],
-      ['Web search', 'Off until you allow it in Settings › Library settings › AI and privacy. Then tick Search the web in a General chat. Attached papers go with their published parts only; your own notes go along only after you confirm once.', []],
+      ['Web search', 'Off until you allow it in Settings › Library settings › Permissions. Then tick Search the web in a General chat. Attached papers go with their published parts only; your own notes go along only after you confirm once.', []],
       ['Conversations', 'Every conversation (library, each paper, each set of regions, General) is kept and comes back next time. Older messages are condensed into a short summary to save space. New chat starts over and keeps the last one in Past chats, where you can go back to any earlier conversation.', []],
       ['Review', 'Your own summaries come back for recall. Write what you remember, reveal, grade yourself 1 to 4.', ['library.review']],
       ['Regions', 'Group papers under regions and keep a queue of what to read next.', ['topics.toggle', 'note.park']],
@@ -481,7 +481,7 @@
       actions: [{ label: 'Cite a paper', run: cmd('cite.pick') }, { label: 'Set up a .bib file', run: settings('citations') }] },
     { ch: 'Use it', sel: '#btn-view-menu', title: 'Clip from the browser', text: 'The Chrome extension saves papers and clips passages from any page while research brain is open.', keys: ['extension.clip'],
       actions: [] },
-    { ch: 'Use it', sel: '#btn-view-menu', title: 'Private by default', text: 'Your notes, questions and highlights stay on this computer: no AI reads them until you click the lock in a note’s header. Library settings › AI and privacy shows everything that was sent.', keys: [],
+    { ch: 'Use it', sel: '#btn-view-menu', title: 'Private by default', text: 'Your notes, questions and highlights stay on this computer: no AI reads them until you click the lock in a note’s header. Library settings › Permissions shows everything that was sent.', keys: [],
       actions: [{ label: 'See privacy settings', run: settings('privacy') }] },
     { ch: 'Use it', sel: '#btn-view-menu', title: 'You’re set up', text: 'The routine from here: add papers as you find them, write a summary for each one you read, ask when you’re stuck, and do Review when it shows a count. Find any action by name in the command palette, press ? for every shortcut, and Settings › Tutorials has both tours again.', keys: ['general.palette', 'general.shortcuts', 'help.guide'] },
   ];

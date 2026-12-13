@@ -69,7 +69,7 @@ def test_antigravity_setup_steps_messages_check_again_and_test(ctx, server, stan
     page.wait_for_function("window.__rb && window.__rb.fg !== undefined")
     page.evaluate("window.__rbSettings.open()")
     dlg = page.locator("#library-settings")
-    dlg.locator(".ls-tab", has_text="AI and privacy").click()
+    dlg.locator("#ls-tab-ai").click()
     row = dlg.locator(".ls-agents li", has=page.locator(".nm", has_text="Antigravity CLI")).first
     expect(row.locator(".st")).to_contain_text("installed, not signed in", timeout=60_000)   # every AI is looked for
     expect(row.locator(".st")).to_contain_text("1.5.27")

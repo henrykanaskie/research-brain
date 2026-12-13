@@ -606,7 +606,7 @@ def _download(url: str, dest: Path) -> None:
         raise UpdateError(f"Refused to download {dest.name} over an insecure connection ({url[:80]}).")
     from . import netgate
     if not netgate.allowed():
-        raise UpdateError("Offline is on (Settings, AI and privacy), so the update was not downloaded. Turn Offline off to update.")
+        raise UpdateError("Offline is on (Settings, Permissions), so the update was not downloaded. Turn Offline off to update.")
     tmp = dest.with_name(dest.name + ".part")
     try:
         with requests.get(url, timeout=30, stream=True) as r:

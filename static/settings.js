@@ -360,10 +360,12 @@
       el('div', { class: 'ls-h', text: 'AI agent' }),
       el('p', { class: 'ls-p', text: 'research brain uses the AI tool you already have on this computer. It never needs an API key.' }));
     const agentList = el('ul', { class: 'ls-agents' });
-    agentSec.append(agentList, el('p', { class: 'ls-p', text: 'Whatever you pick can’t run commands or open your files. It reads the text research_brain sends it and writes an answer. Whether an AI may search the web itself is the choice below.' }));
+    agentSec.append(agentList, el('p', { class: 'ls-p', text: 'Whatever you pick can’t run commands or open your files. It reads the text research_brain sends it and writes an answer. Anything more is yours to switch on, in Permissions.' }));
     renderAgents(agentList, say);
-    if (window.__rbAiMode) agentSec.append(window.__rbAiMode.settingsSection(say));  // secure or normal (static/aimode.js)
-    const usageHead = renderUsage(agentSec, say);
+    // what the AI may do: a preset or your own mix (static/aimode.js)
+    const permSec = window.__rbAiMode ? window.__rbAiMode.settingsSection(say) : null;
+    const usageSec = el('section', { class: 'ls-sec', id: 'ls-usage' });
+    renderUsage(usageSec, say);
 
     // Citations (static/cite.js): default style, copy format, your .csl styles, auto-updating .bib files
     const citeSec = window.__rbCite ? window.__rbCite.settingsSection(say) : null;
@@ -401,16 +403,18 @@
     const done = el('button', { class: 'btn btn-primary', type: 'button', text: 'Done', onclick: close });
     // Tabs keep each kind of setting together; the search box looks through all of them at once.
     const TABS = [
-      { id: 'library', name: 'Library', secs: [papSec, docSec, bkSec, profSec, ioSec, advSec] },
+      { id: 'library', name: 'Library', secs: [papSec, docSec, bkSec, profSec, qSec, ioSec, advSec] },
       { id: 'papers', name: 'Adding papers', secs: [extSec, keySec, modeSec, oaSec, libSecAccess, ocrSec] },
-      { id: 'ai', name: 'AI and privacy', secs: [agentSec, privSec, offSec, qSec] },
+      { id: 'ai', name: 'AI', secs: [agentSec] },
+      { id: 'usage', name: 'AI usage', secs: [usageSec] },
+      { id: 'privacy', name: 'Permissions', secs: [permSec, privSec, offSec] },
       { id: 'citations', name: 'Citations', secs: [citeSec] },
       { id: 'creations', name: 'Creations', secs: [crSec, tplSec, cpSec] },
       { id: 'help', name: 'Tutorials', secs: [tutSec] },
       { id: 'about', name: 'About', secs: [aboutSec] },
     ].map((t) => ({ ...t, secs: t.secs.filter(Boolean) })).filter((t) => t.secs.length);
-    const FOCUS_TAB = { backup: 'library', creations: 'creations', style: 'creations', tutorials: 'help', devices: 'devices', about: 'about', profiles: 'library', papers: 'library', agent: 'ai', usage: 'ai', privacy: 'ai', offline: 'ai', lookup: 'papers', library: 'papers', scans: 'papers', citations: 'citations' };
-    const FOCUS_SEC = { backup: bkSec, tutorials: tutSec, devices: pairSec, about: aboutSec, profiles: profSec, papers: papSec, agent: agentSec, usage: usageHead, privacy: privSec, offline: offSec, lookup: keySec, library: libSecAccess, scans: ocrSec, citations: citeSec };
+    const FOCUS_TAB = { backup: 'library', creations: 'creations', style: 'creations', tutorials: 'help', devices: 'devices', about: 'about', profiles: 'library', papers: 'library', agent: 'ai', usage: 'usage', permissions: 'privacy', privacy: 'privacy', offline: 'privacy', questions: 'library', lookup: 'papers', library: 'papers', scans: 'papers', citations: 'citations' };
+    const FOCUS_SEC = { backup: bkSec, tutorials: tutSec, devices: pairSec, about: aboutSec, profiles: profSec, papers: papSec, agent: agentSec, usage: usageSec, permissions: permSec, questions: qSec, privacy: privSec, offline: offSec, lookup: keySec, library: libSecAccess, scans: ocrSec, citations: citeSec };
     let cur = FOCUS_TAB[focus] || (() => { try { return localStorage.getItem('rb.settings-tab'); } catch { return null; } })();
     if (!TABS.some((t) => t.id === cur)) cur = TABS[0].id;
     const tabBtns = TABS.map((t) => el('button', { type: 'button', class: 'ls-tab', role: 'tab', 'data-tab': t.id,
@@ -758,7 +762,7 @@
     explain: 'Link explanations', 'review check': 'Review checks', 'card-extraction': 'Idea cards', 'question summary': 'Question summaries' };
   function renderUsage(sec, say) {
     const box = el('div', {});
-    const head = el('div', { class: 'ls-h', id: 'ls-ai-usage', text: 'AI usage', style: 'margin-top:14px' });
+    const head = el('div', { class: 'ls-h', id: 'ls-ai-usage', text: 'AI usage' });
     const planBox = el('div', { class: 'ls-plan' });
     sec.append(head,
       el('p', { class: 'ls-p', text: 'Every request uses your AI plan’s limits. Choose how much research brain may send each time. The AI only runs for something you do, or a feature you turned on; left open and idle, research brain sends nothing.' }), box, planBox);
@@ -895,12 +899,15 @@
     return ['ok', 'installed'];
   }
 
+  let showAllAgents = false;   // tools that are not set up stay folded away once one AI works, until you ask for them
   async function renderAgents(list, say, fresh) {
     list.replaceChildren(el('li', { class: 'sub', text: 'Checking which AI tools are on this computer…' }));
     let data;
     try { data = await api('/api/agents' + (fresh ? '?fresh=true' : '')); }
     catch (e) { list.replaceChildren(el('li', { class: 'sub', text: `Couldn’t check. ${e.message}` })); return; }
     list.replaceChildren();
+    const anyReady = data.agents.some((x) => (x.detection || {}).available);
+    const folded = [];
     for (const a of data.agents) {
       const d = a.detection || {};
       const [cls, label] = agentStatus(a);
@@ -977,11 +984,16 @@
         row.append(url, save);
         li.append(row);
       }
+      if (anyReady && !d.available && a.id !== data.active) { li.hidden = !showAllAgents; folded.push(li); }
       list.append(li);
     }
     const again = el('button', { class: 'btn', type: 'button', text: 'Check again' });
     again.addEventListener('click', () => renderAgents(list, say, true));
-    list.append(el('li', null, el('div', { class: 'ls-row' }, again)));
+    const more = el('button', { class: 'btn', type: 'button', id: 'ls-agents-more', hidden: !folded.length });
+    const label = () => { more.textContent = showAllAgents ? 'Hide the ones that are not set up' : `Show ${folded.length} more that ${folded.length === 1 ? 'is' : 'are'} not set up`; more.setAttribute('aria-expanded', String(showAllAgents)); };
+    more.addEventListener('click', () => { showAllAgents = !showAllAgents; for (const li of folded) li.hidden = !showAllAgents; label(); });
+    label();
+    list.append(el('li', null, el('div', { class: 'ls-row' }, again, more)));
   }
 
   /** A small dialog above everything else, built like the app's own confirm dialog (same card, same buttons).

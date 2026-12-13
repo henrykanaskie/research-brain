@@ -116,6 +116,7 @@
       onchange: async () => {
         try {
           state = await api('PUT', '/api/video/studio/settings', { enabled: optChk.checked });
+          window.dispatchEvent(new CustomEvent('rb:video-studio', { detail: state }));   // Settings, Permissions (static/aimode.js)
           renderState();
         } catch (e) {
           showError(e.message);

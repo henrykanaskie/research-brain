@@ -1,7 +1,7 @@
 """Data safety, as the page shows it (static/notesafe.js, static/memory.js; the server side is app/netgate.py,
 app/versions.py, app/safety_api.py, app/memory.py).
 
-Offline: the switch in Settings > AI and privacy says what it covers and what it does not (the AI), turns every
+Offline: the switch in Settings > Permissions says what it covers and what it does not (the AI), turns every
 outbound request off (a PDF from a link is then refused with the reason), and can be turned off again.
 Stale saves: a note changed somewhere else while it is open here is not overwritten: a dialog shows both texts;
 "Keep mine" saves mine and keeps theirs under Versions, "Take theirs" shows theirs and keeps mine under Versions.

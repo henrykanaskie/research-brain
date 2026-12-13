@@ -1,6 +1,6 @@
 """One gate for every request research brain itself sends to the internet.
 
-    offline()        Offline is on (Settings > AI and privacy, settings.json "offline": true; or RB_OFFLINE=1)
+    offline()        Offline is on (Settings > Permissions, settings.json "offline": true; or RB_OFFLINE=1)
     allowed()        research brain may send a request out now
     lookups_on()     online paper lookups are on: allowed(), and RB_METADATA is not 0 (the older off switch,
                      which app/metadata.enabled() answers with)
@@ -28,7 +28,7 @@ from __future__ import annotations
 import os
 import threading
 
-MESSAGE = "Offline is on (Settings, AI and privacy), so research brain sent nothing to the internet."
+MESSAGE = "Offline is on (Settings, Permissions), so research brain sent nothing to the internet."
 COVERS = ("Paper lookups: Semantic Scholar, OpenAlex, Crossref, DataCite, arXiv, PubMed, Open Library, OSTI, NTRS",
           "Free copies and PDF downloads: Unpaywall, arXiv, publisher and repository pages, a PDF from a link",
           "Scout, Find papers, deep research and novelty checks looking for published papers, and the paper search an AI without web search gets",

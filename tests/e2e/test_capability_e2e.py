@@ -68,7 +68,7 @@ def _shot(page, target, name, engine):
 def _row(page):
     page.evaluate("window.__rbSettings.open()")
     dlg = page.locator("#library-settings")
-    dlg.locator(".ls-tab", has_text="AI and privacy").click()
+    dlg.locator("#ls-tab-ai").click()
     row = dlg.locator(".ls-agents li", has=page.locator(".nm", has_text="Ollama")).first
     expect(row.locator(".st").first).to_contain_text("running", timeout=60_000)
     return dlg, row

@@ -5,7 +5,7 @@
  * brain sat idle can be told apart from other use of the plan at a glance). The buffer (ask before the last N% of a
  * window, 0 to 50, 0 off) is set right under the sentence that states it (PUT /api/plan-usage/settings). The numbers are estimates in tokens (characters ÷ 4) from the AI logs, which hold sizes only,
  * never content (GET /api/ai-usage, app/budget.py usage()). The level itself is chosen in Library settings ›
- * AI and privacy › AI usage. Refreshed when it opens, after each chat answer (rb:ai-done, static/app.js), every
+ * AI usage. Refreshed when it opens, after each chat answer (rb:ai-done, static/app.js), every
  * 2 minutes while it's open and when the window comes back to the front; a new day is never shown as the last one.
  */
 (() => {
@@ -176,7 +176,7 @@
   /** "Last AI request from research brain: 2:15 pm (Region names)", from the AI log (every request research brain
    *  sends is written there, with what it was for). */
   function lastLine(last) {
-    const tip = 'Every request research brain sends to your AI is in its AI log (Settings › AI and privacy). If your plan’s use rose after this, it came from something else on your account.';
+    const tip = 'Every request research brain sends to your AI is in its AI log (Settings › Permissions). If your plan’s use rose after this, it came from something else on your account.';
     if (!last) return el('p', { class: 'up-p up-last', id: 'up-last', title: tip, text: 'Last AI request from research brain: none yet.' });
     const d = new Date(last.ts * 1000), now = new Date();
     const old = now - d > 6 * 86400000;

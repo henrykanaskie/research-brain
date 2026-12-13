@@ -38,8 +38,13 @@ OpenAI-compatible local servers are in `ollama.py` and `openai_local.py`.
 
 ## Security mode: secure and normal
 
-One choice for the whole app, in **Library settings › AI and privacy › AI agent › What the AI may do**
-(`app/agents/policy.py`, `PUT /api/agents/mode`).
+One choice for the whole app, in **Library settings › Permissions › What the AI may do**
+(`app/agents/policy.py`, `PUT /api/agents/mode`). The panel shows it as one of three switches, beside web search
+with the globe (the privacy setting `web_search`) and Agent Video Studio (`app/agent_video.py`): **Barebones** is
+none of them, **Advanced** all three, **Custom** any mix. The preset is read off the switches; it is not a
+setting of its own, so each switch keeps its one home on the server. "Antigravity's own Google search" in the
+panel is normal mode below; switching it on asks first. Pressing the globe while web search is off asks once
+and switches it on for a yes (`static/aimode.js`).
 
 **Secure** (the default, for a new install and after an update) is the lockdown described on this page, with
 nothing changed: the same command lines, files, environment and guards. The model only writes text. Its own web
@@ -154,7 +159,7 @@ not shown one.
 
 **What it costs.** Three or four small requests, once per model: about 6 seconds in all with Claude Opus, about
 two and a half minutes with a 14B model on a Mac (most of it reading the long request). It runs when you press
-**Check what it can do** in Library settings › AI and privacy › AI agent, and once by itself when you choose an AI
+**Check what it can do** in Library settings › AI, and once by itself when you choose an AI
 or model there that has not been checked. It never runs when you ask a question.
 
 **What it never does.** It sends nothing from a library: the requests are constants in the file. It adds no flag

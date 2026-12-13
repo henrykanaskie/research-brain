@@ -1,5 +1,5 @@
 /* research_brain: data safety in the page (app/safety_api.py).
- * 1. Offline: window.__rbSafety.settingsSection(say) for Settings > AI and privacy (static/settings.js): one switch
+ * 1. Offline: window.__rbSafety.settingsSection(say) for Settings > Permissions (static/settings.js): one switch
  *    that stops every request research brain itself sends to the internet (app/netgate.py), with what it covers
  *    and what it does not (the AI you chose is separate). GET/PUT /api/offline.
  * 2. Stale saves: window.__rbSafety.staleChoice(note, info, mine) is called by app.js when a save is answered 409
@@ -183,7 +183,7 @@
       sw.disabled = !!s.env;
       state.textContent = s.env ? 'On (set with RB_OFFLINE, so it can’t be changed here).' : s.offline ? 'On.' : 'Off.';
       covers.replaceChildren(...(s.covers || []).map((t) => el('li', { text: t })));
-      not.replaceChildren(el('b', { text: 'Not covered: ' }), `${String(s.not_covered || '').replace(/^The AI/, 'the AI')} To send nothing at all, also choose a model that runs on this computer (above), or ask the AI nothing.`);
+      not.replaceChildren(el('b', { text: 'Not covered: ' }), `${String(s.not_covered || '').replace(/^The AI/, 'the AI')} To send nothing at all, also choose a model that runs on this computer (Settings, AI), or ask the AI nothing.`);
     }
     sw.addEventListener('change', async () => {
       try {

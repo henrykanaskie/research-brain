@@ -107,13 +107,13 @@
   web.type = 'button'; web.id = 'btn-chat-web'; web.className = 'btn btn-icon ch-icon cmp-web';
   web.innerHTML = ICON.globe; web.setAttribute('aria-pressed', 'false'); web.hidden = true;
   web.addEventListener('mousedown', (e) => e.preventDefault());
-  web.addEventListener('click', () => {
+  web.addEventListener('click', async () => {
     if (!cb) return;
     if (cb.disabled) {
-      const t = window.__rb && window.__rb.toast;
-      const msg = 'Web search is off. Turn it on in Settings › Library settings › AI and privacy.';
-      if (typeof t === 'function') t(msg); else web.title = msg;
-      return;
+      // web search is off: ask here, once, instead of sending you to Settings (static/aimode.js). A yes switches
+      // it on (the page hears rb:privacy-settings and frees the switch) and turns the globe on for this question.
+      const ask = window.__rbAiMode && window.__rbAiMode.askWeb;
+      if (!ask || !(await ask()) || cb.disabled) return;
     }
     cb.checked = !cb.checked;
     cb.dispatchEvent(new Event('change', { bubbles: true }));
@@ -214,7 +214,7 @@
     web.classList.toggle('on', onW);
     web.classList.toggle('off', !!(cb && cb.disabled));
     web.setAttribute('aria-label', 'Search the web');
-    web.title = cb && cb.disabled ? 'Web search is off: turn it on in Settings › Library settings › AI and privacy'
+    web.title = cb && cb.disabled ? 'Web search is off: turn it on in Settings › Library settings › Permissions'
       : onW ? (g ? 'Searching the web: on (only your question and this conversation go along). Click to turn off'
         : `Searching the web: on, along with ${m === 'paper' ? 'this paper' : m === 'topics' ? 'these regions' : 'your library'} (private items never go). Click to turn off`)
         : g ? 'Search the web for this answer' : `Also search the web for this answer (${m === 'paper' ? 'this paper' : m === 'topics' ? 'these regions' : 'your library'} is still used first)`;
