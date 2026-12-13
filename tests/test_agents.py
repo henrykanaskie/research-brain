@@ -149,6 +149,34 @@ def test_base_helpers_kill_and_timeout(tmp_path):
     shutil.rmtree(wd, ignore_errors=True)
 
 
+@pytest.mark.skipif(os.name == "nt", reason="reads the pid with a POSIX signal; on Windows the tree is killed by taskkill")
+def test_what_a_program_started_is_killed_when_the_program_itself_has_already_ended(tmp_path):
+    """A run's process group was killed at its end only if the program was still running. A program that had
+    ended by itself a moment before left what it had started running: seen in the builds as a stand-in CLI dead
+    and its child alive, about once in five full runs, whenever the stand-in won the race to exit."""
+    from research_brain.agents import base
+    rec = tmp_path / "child.pid"
+    prog = ("import subprocess, sys\n"
+            "c = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(120)'], stdin=subprocess.DEVNULL,\n"
+            "                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)\n"
+            f"open({str(rec)!r}, 'w').write(str(c.pid))\n"
+            "print('done', flush=True)\n")   # and it ends, leaving the child in its group
+    with base.StreamProcess([sys.executable, "-c", prog], timeout=30) as sp:
+        assert list(sp.lines()) == ["done"]
+        assert sp.proc.poll() is not None                # the program is gone before the block is left
+        child = int(rec.read_text())
+        os.kill(child, 0)                                # and what it started is still running
+    deadline = time.monotonic() + 5
+    while time.monotonic() < deadline:
+        try:
+            os.kill(child, 0)
+        except OSError:
+            break
+        time.sleep(0.05)
+    with pytest.raises(OSError):
+        os.kill(child, 0)
+
+
 # ---------------------------------------------------------------- the research loop
 def _lib(tmp_path, notes, pages=None):
     from research_brain.memory import Memory

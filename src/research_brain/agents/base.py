@@ -223,7 +223,7 @@ class StreamProcess:
 
     lines() yields "" every `heartbeat` seconds without output (when given). On timeout the process group
     is killed and lines() raises AgentError. Leaving the `with` block (normally, by exception, or because
-    the consumer closed its generator) kills the group if it is still running. A temporary working
+    the consumer closed its generator) kills the group, whether or not the program itself has ended. A temporary working
     directory is created (and removed afterwards) unless `cwd` is given."""
 
     def __init__(self, cmd: list[str], *, stdin: str = "", timeout: float = 180, cwd: Path | str | None = None,
@@ -332,7 +332,9 @@ class StreamProcess:
             kill_group(self.proc)
 
     def __exit__(self, *exc) -> None:
-        if self.proc is not None and self.proc.poll() is None:
+        # also when the program itself has ended: what it started may still run (its group outlives it), and a
+        # program that ended first, by a moment, once left its child behind
+        if self.proc is not None:
             self.kill()
         if self.proc is not None and self.returncode is None:
             self.returncode = self.proc.returncode
