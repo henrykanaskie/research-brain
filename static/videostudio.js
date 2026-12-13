@@ -53,6 +53,19 @@
     background: var(--ground); border: 1px solid var(--rule); font: 11.5px/1.45 ui-monospace, SFMono-Regular, Menlo, monospace;
     color: var(--ink-2); white-space: pre-wrap; word-break: break-word; }
   .vs-video-wrap { display: flex; flex-direction: column; gap: 8px; }
+  .vs-bar { height: 3px; border-radius: 2px; background: color-mix(in srgb, var(--ink) 12%, transparent); overflow: hidden; }
+  .vs-bar > i { display: block; height: 100%; background: var(--ink); border-radius: 2px; transition: width .4s ease; }
+  .vs-bar.vs-unknown > i { width: 30%; animation: vsSlide 1.6s ease-in-out infinite; }
+  @keyframes vsSlide { from { transform: translateX(-100%); } to { transform: translateX(340%); } }
+  @media (prefers-reduced-motion: reduce) { .vs-bar.vs-unknown > i { animation: none; width: 100%; opacity: .35; } }
+  .vs-chip { position: fixed; right: 16px; bottom: 16px; z-index: 85; display: grid; gap: 6px; width: 260px; text-align: left;
+    padding: 9px 12px; background: var(--sheet); color: var(--ink); border: 1px solid var(--rule); border-radius: 10px;
+    box-shadow: 0 6px 22px rgba(0, 0, 0, .16); cursor: pointer; font: 12.5px/1.35 var(--sans); }
+  .vs-chip:hover { border-color: var(--ink-2); }
+  .vs-chip-top { display: flex; gap: 8px; align-items: baseline; }
+  .vs-chip-top b { font-weight: 600; }
+  .vs-chip-time { margin-left: auto; color: var(--ink-2); font-variant-numeric: tabular-nums; }
+  .vs-chip-what { color: var(--ink-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .vs-video { width: 100%; max-height: 360px; border-radius: 10px; background: #090d16; border: 1px solid var(--rule); }
   .mk-studio-item { all: unset; box-sizing: border-box; display: flex; align-items: flex-start; gap: 10px; width: 100%;
     padding: 7px 8px; border-radius: 7px; cursor: pointer; margin-top: 4px; border-top: 1px solid var(--rule); padding-top: 9px; }
@@ -96,6 +109,7 @@
   const PAPER_PROMPT = 'Explain what this paper is about: the problem, the key idea, how the method works, and the main results. Make it an intricate, advanced video.';
   let statusEl = null, errEl = null, logEl = null, videoWrap = null, videoEl = null, dlLink = null;
   let pollTimer = null;
+  let chip = null, barEl = null;
   let curContext = '';
   let state = null;
 
@@ -166,6 +180,7 @@
       } });
     const actions = el('div', { class: 'vs-actions' }, runBtn, bgBtn, cancelBtn, recheckBtn, locateBtn, statusEl);
 
+    barEl = el('div', { hidden: true });
     errEl = el('div', { class: 'vs-err', hidden: true });
     logEl = el('div', { class: 'vs-log', hidden: true });
 
@@ -179,6 +194,7 @@
       paperRow,
       el('div', {}, el('label', { class: 'vs-label', for: 'vs-prompt', text: 'Video prompt' }), ta),
       actions,
+      barEl,
       errEl,
       logEl,
       videoWrap);
@@ -208,6 +224,43 @@
     }
   }
 
+  const clock = (s) => { const n = Math.max(0, Math.floor(s || 0)); return `${Math.floor(n / 60)}:${String(n % 60).padStart(2, '0')}`; };
+
+  /** How far a running render is, from what the agent has made in its folder (job.made, app/agent_video.py):
+   *  { text, part } with part 0..1, or null when nothing countable is there yet (no storyboard with numbered
+   *  scenes: a short video of one scene). The agent's own report (job.stage) is only the tool it is using. */
+  function progress(job) {
+    const m = job.made || {};
+    const n = m.planned || 0, k = n ? Math.min(m.clips || 0, n) : (m.clips || 0);
+    if (m.joined) return { text: 'Scenes joined. Checking the video', part: 0.95 };
+    if (k) return { text: n ? `${k} of ${n} scenes rendered` : `${k} ${k === 1 ? 'clip' : 'clips'} rendered`, part: n ? 0.1 + 0.8 * (k / n) : null };
+    if (m.storyboard) return { text: n ? `Storyboard written: ${n} scenes to render` : 'Storyboard written', part: n ? 0.1 : null };
+    return { text: job.stage || 'Working...', part: null };
+  }
+
+  function bar(part) {
+    const fill = el('i');
+    const b = el('div', { class: 'vs-bar' + (part == null ? ' vs-unknown' : ''), role: 'progressbar', 'aria-label': 'Video progress' }, fill);
+    if (part != null) { fill.style.width = `${Math.round(part * 100)}%`; b.setAttribute('aria-valuenow', String(Math.round(part * 100))); }
+    return b;
+  }
+
+  /** With the Studio's window closed, a render that is running shows in the corner of the page: what has been
+   *  made, how long it has run, and a click away from the window itself. */
+  function showChip(job) {
+    const show = !!job.running && (!backdrop || backdrop.hidden);
+    if (!show) { if (chip) { chip.remove(); chip = null; } return; }
+    if (!chip) {
+      chip = el('button', { type: 'button', class: 'vs-chip', id: 'vs-chip', title: 'Open Agent Video Studio', onclick: () => open() });
+      document.body.appendChild(chip);
+    }
+    const p = progress(job);
+    chip.replaceChildren(
+      el('div', { class: 'vs-chip-top' }, el('b', { text: 'Making your video' }), el('span', { class: 'vs-chip-time', text: clock(job.elapsed) })),
+      el('div', { class: 'vs-chip-what', text: p.text }),
+      bar(p.part));
+  }
+
   /** The render runs on the server, so it goes on with this window closed. The page keeps asking how it is going
    *  for as long as it runs, and says so when it ends while the window is closed. */
   function watch() {
@@ -224,6 +277,7 @@
       else if (job.error) toast(`The video was not made: ${job.error}`, 'error', { action: { label: 'Open', fn: () => open() } });
     }
     wasRunning = running;
+    showChip(job);
   }
 
   function renderState() {
@@ -251,13 +305,15 @@
     } else if (missing.length && !running) {
       statusEl.textContent = `Claude Code runs here only inside a sandbox. Install ${missing.join(' and ')}, then press Check again. Installed already? Locate points at it.`;
     } else if (running) {
-      statusEl.textContent = `${job.stage || 'Working...'} (${job.elapsed || 0}s)`;
+      statusEl.textContent = `${progress(job).text} (${clock(job.elapsed)})`;
     } else if (job.done && job.url) {
-      statusEl.textContent = `Done in ${job.elapsed || 0}s`;
+      statusEl.textContent = `Done in ${clock(job.elapsed)}`;
     } else {
       statusEl.textContent = '';
     }
 
+    barEl.replaceChildren(...(running ? [bar(progress(job).part)] : []));
+    barEl.hidden = !running;
     showError(job.error || '');
 
     if (Array.isArray(job.log) && job.log.length) {
@@ -292,7 +348,7 @@
 
   function runInBackground() {
     close();
-    toast('The video is rendering in the background. You will be told when it is ready.', 'info');
+    toast('The video is rendering in the background. Its progress is in the corner of the page.', 'info');
   }
 
   async function startRender() {
@@ -342,12 +398,14 @@
       else if (paper && paperChk.checked) ta.value = PAPER_PROMPT;
     }
     backdrop.hidden = false;
+    showChip({});
     refresh();
     setTimeout(() => ta.focus(), 20);
   }
 
   function close() {
     if (backdrop) backdrop.hidden = true;  // a render in progress carries on, and watch() keeps following it
+    showChip((state && state.job) || {});
   }
 
   refresh();  // a render started before this page was loaded is followed too

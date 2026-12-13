@@ -429,3 +429,32 @@ def test_a_render_passes_the_privacy_check_and_gets_what_the_check_returned(tmp_
     assert "Explain" in last["parts"][0] and last["parts"][1] == "Public text."
     assert seen["paper"]["text"] == "Checked text."  # what the agent gets is what the check returned
     assert seen["protect"] == [str(vault), "/lib/papers"]  # the library and its folders, for the sandbox to deny
+
+
+def test_a_running_render_says_what_has_been_made_so_far(tmp_path, monkeypatch):
+    """A render in the background showed only the tool the agent was using and a count of seconds. The agent's
+    folder says more: the storyboard and its scenes, each scene's clip as it is rendered, the joined video."""
+    client = _studio(tmp_path, monkeypatch,
+                     "import pathlib, time\n"
+                     "clip = b'\\x00\\x00\\x00\\x18ftypmp42' + b'A' * 4096\n"
+                     "pathlib.Path('storyboard.md').write_text('# Storyboard\\n\\n## Scene 1: the problem\\n\\n## Scene 2: the idea\\n\\n### Scene 3: results\\n')\n"
+                     "pathlib.Path('scenes').mkdir()\n"
+                     "pathlib.Path('scenes/scene1.mp4').write_bytes(clip)\n"
+                     "pathlib.Path('scenes/scene2.mp4').write_bytes(clip)\n"
+                     "pathlib.Path('scenes/low').mkdir()\n"
+                     "pathlib.Path('scenes/low/scene2.mp4').write_bytes(clip)\n"   # a draft of the same scene
+                     "pathlib.Path('go').write_text('')\n"
+                     "while not pathlib.Path('end').exists(): time.sleep(0.05)\n" + MP4)
+    assert client.post("/api/video/studio/render", json={"prompt": "Three scenes"}).status_code == 200
+    deadline = time.monotonic() + 20
+    scratch = None
+    while time.monotonic() < deadline and scratch is None:
+        scratch = next((d for d in (tmp_path / "studio_tmp").iterdir() if (d / "go").exists()), None)
+        time.sleep(0.05)
+    assert scratch is not None
+    job = client.get("/api/video/studio/status").json()["job"]
+    assert job["running"] and job["made"] == {"storyboard": True, "planned": 3, "clips": 2, "joined": False}, job
+    assert "scratch" not in job                   # where the agent works is not the page's business
+    (scratch / "end").write_text("")
+    done = _finished(client)
+    assert done["url"].endswith(".mp4") and "made" not in done and "scratch" not in done

@@ -40,12 +40,44 @@ def test_a_render_goes_on_in_the_background_and_says_when_it_is_ready(ctx, serve
     expect(sheet).to_be_hidden()
     expect(page.locator("#toasts")).to_contain_text("rendering in the background")
 
+    # with the window closed the render shows in the corner: what has been made so far and for how long it has run
+    chip = page.locator("#vs-chip")
+    expect(chip).to_contain_text("Writing the scene")          # nothing countable yet: what the agent says it is doing
+    expect(chip.get_by_role("progressbar")).not_to_have_attribute("aria-valuenow", re.compile("."))
+    now["s"] = _status(running=True, stage="Running Bash...", elapsed=125,
+                       made={"storyboard": True, "planned": 6, "clips": 0, "joined": False})
+    expect(chip).to_contain_text("Storyboard written: 6 scenes to render")
+    expect(chip).to_contain_text("2:05")
+    now["s"] = _status(running=True, stage="Running Bash...", elapsed=300,
+                       made={"storyboard": True, "planned": 6, "clips": 3, "joined": False})
+    expect(chip).to_contain_text("3 of 6 scenes rendered")
+    expect(chip.get_by_role("progressbar")).to_have_attribute("aria-valuenow", "50")
+    chip.click()                                               # a click away from the window, which shows the same
+    expect(sheet).to_be_visible()
+    expect(chip).to_have_count(0)
+    expect(sheet.locator(".vs-status")).to_contain_text("3 of 6 scenes rendered (5:00)")
+    expect(sheet.get_by_role("progressbar")).to_have_attribute("aria-valuenow", "50")
+    page.keyboard.press("Escape")
+    expect(chip).to_be_visible()
+
     now["s"] = _status(done=True, stage="Ready", elapsed=42, url="/api/manim/video/abc.mp4", vid="abc")
     ready = page.locator("#toasts .toast", has_text="Your video is ready.")
     expect(ready).to_be_visible()
     ready.get_by_role("button", name="Open").click()
     expect(sheet).to_be_visible()
     expect(sheet.locator("video")).to_have_attribute("src", "/api/manim/video/abc.mp4")
+    expect(chip).to_have_count(0)
+
+
+def test_a_render_found_running_when_the_page_opens_shows_its_progress(ctx, server):
+    """The app was closed and opened again while a video was being made: the corner shows it at once."""
+    ctx.route("**/api/video/studio/status", lambda r: r.fulfill(json=_status(
+        running=True, stage="Running Bash...", elapsed=61, made={"storyboard": True, "planned": 5, "clips": 5, "joined": True})))
+    page = ctx.new_page()
+    page.goto(server["base"])
+    chip = page.locator("#vs-chip")
+    expect(chip).to_contain_text("Scenes joined. Checking the video")
+    expect(chip).to_contain_text("1:01")
 
 
 def test_with_a_paper_open_the_video_is_about_that_paper(ctx, server):

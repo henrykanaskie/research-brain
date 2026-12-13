@@ -29,6 +29,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 import shutil
 import signal
 import subprocess
@@ -70,6 +71,7 @@ _job: dict = {
     "url": "",
     "error": "",
     "done": False,
+    "scratch": "",   # the folder the agent works in, while it runs (never sent to the page)
 }
 
 
@@ -565,6 +567,36 @@ def _find_output_video(scratch_dir: Path) -> Path | None:
     return candidates[0]
 
 
+def _made(scratch_dir: Path) -> dict:
+    """What the agent has made so far, read from its folder: facts to show while a render runs, since the agent
+    itself reports only the tool it is using. {"storyboard": is storyboard.md written, "planned": the scenes it
+    numbers there (0 when none can be read), "clips": video files rendered so far, "joined": is output.mp4 there}."""
+    out = {"storyboard": False, "planned": 0, "clips": 0, "joined": False}
+    try:
+        board = scratch_dir / "storyboard.md"
+        if board.is_file():
+            text = board.read_text(encoding="utf-8", errors="replace")[:200_000]
+            out["storyboard"] = bool(text.strip())
+            nums = {int(n) for n in re.findall(r"(?im)^[\s#>*_\-]*(?:\d+[.)]\s*)?[*_]*scene\s+(\d{1,2})\b", text)}
+            out["planned"] = len(nums) if 2 <= len(nums) <= 20 else 0
+        clips = set()
+        for ext in ("*.mp4", "*.webm", "*.mov"):
+            for p in scratch_dir.rglob(ext):
+                try:
+                    if p.is_file() and p.stat().st_size > 1024 and "partial_movie_files" not in p.parts:
+                        clips.add(p)
+                except OSError:
+                    continue
+        final = scratch_dir / "output.mp4"
+        out["joined"] = final in clips
+        clips.discard(final)
+        # the same scene rendered at two qualities, or under two folders, is one scene
+        out["clips"] = len({p.stem.lower() for p in clips})
+    except OSError:
+        pass
+    return out
+
+
 def _last_write(scratch_dir: Path) -> float:
     """When anything in the scratch folder was last written (wall clock), the folder itself included."""
     latest = 0.0
@@ -607,6 +639,8 @@ def _run_studio_job(root: Path, backend_id: str, bin_path: str, model: str, prom
         pass
 
     t0 = time.monotonic()
+    with _job_lock:
+        _job["scratch"] = str(scratch_dir)
     try:
         if paper:
             (scratch_dir / PAPER_FILE).write_text(str(paper.get("text") or "")[:PAPER_CHARS], encoding="utf-8")
@@ -741,6 +775,7 @@ def _run_studio_job(root: Path, backend_id: str, bin_path: str, model: str, prom
     finally:
         with _job_lock:
             _job["running"] = False
+            _job["scratch"] = ""
             _job["elapsed"] = round(time.monotonic() - t0, 1)
             _active_proc = None
         shutil.rmtree(scratch_dir, ignore_errors=True)
@@ -758,6 +793,9 @@ def current_status() -> dict:
         job_copy["log"] = list(_job["log"])
         if job_copy["running"] and job_copy["started_at"]:
             job_copy["elapsed"] = round(time.monotonic() - job_copy["started_at"], 1)
+        scratch = job_copy.pop("scratch", "")
+    if job_copy["running"] and scratch:
+        job_copy["made"] = _made(Path(scratch))
     return {
         "enabled": is_enabled(),
         "active_agent": bid,
