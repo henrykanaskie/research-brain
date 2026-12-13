@@ -2027,3 +2027,25 @@ def test_find_references_picker_opens_with_papers_and_regions(ctx, server):
     expect(ov).to_contain_text("Pick a region")
     expect(ov).to_contain_text("Electron cross sections in Kr")
     assert not page.errors
+
+
+def test_find_references_opened_before_the_library_has_loaded_lists_the_papers_when_it_does(ctx, server):
+    """Opened in the first moment after launch, the picker said "No papers with a DOI or arXiv ID in your library
+    yet" and stayed that way: it listed the papers once, as it opened."""
+    clear_vault(server)
+    api(server, "POST", "/api/notes", {"type": "paper", "title": "Electron cross sections in Kr",
+                                       "doi": "10.1000/kr-demo", "year": 2024})
+    held = []
+    ctx.route(re.compile(r"/api/graph(\?|$)"), lambda r: held.append(r))
+    page = ctx.new_page()
+    page.goto(server["base"] + "/")
+    page.wait_for_function("window.__rbRefs || document.getElementById('btn-references')")
+    page.locator("#btn-references").click()
+    ov = page.locator(".rx-ov")
+    expect(ov).to_contain_text("No papers with a DOI or arXiv ID")
+    page.wait_for_timeout(300)
+    assert held, "the library was not asked for"
+    ctx.unroute(re.compile(r"/api/graph(\?|$)"))
+    for r in held:
+        r.continue_()
+    expect(ov).to_contain_text("Electron cross sections in Kr")

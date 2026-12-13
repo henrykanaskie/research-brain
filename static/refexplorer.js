@@ -586,6 +586,9 @@
   }
 
   document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && ov) { e.stopPropagation(); close(); } });
+  // the picker lists the library's papers: opened before the library has loaded (or while a paper is being added),
+  // it is drawn again when the papers come, unless you are typing in its filter
+  window.addEventListener('rb:graph', () => { if (ov && state.tab === 'pick' && !state.pickQuery) render(); });
   const cmd = C();
   if (cmd && cmd.layer) cmd.layer({ id: 'ref-explorer', order: 65, isOpen: () => !!ov, close });
   if (cmd && cmd.register) {
