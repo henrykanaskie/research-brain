@@ -234,7 +234,8 @@ def test_a_finished_answer_has_a_type_scale_and_air(srv, engine):
         b.close()
     assert m["h2"] > m["h3"] > m["p"] >= 15, m  # headings were 15 and 14 px beside 16 px text
     assert m["pGap"] >= 0.8 * m["p"] and m["li"] >= 4 and m["firstTop"] == 0, m
-    assert int(m["h2w"]) >= 600 and 1.5 * m["p"] <= m["lh"] <= 1.75 * m["p"], m
+    # (headings are the display serif at weight 500 since 6f40151; they were the text face at 600)
+    assert int(m["h2w"]) >= 500 and 1.5 * m["p"] <= m["lh"] <= 1.75 * m["p"], m
     assert m["pw"] <= 46 * m["p"] + 1, m  # a line of text is never wider than the measure
 
 
@@ -466,3 +467,20 @@ def test_a_stopped_answer_keeps_what_was_on_screen(srv, engine):
             assert got["stopped"] and got["mark"], got
             assert " ".join(got["text"].split()) == " ".join(shown.split()) == want, (got, shown)
             assert "|" not in got["content"] and "$" not in got["content"], got["content"]
+
+
+@pytest.mark.parametrize("engine", ["chromium", "webkit"])
+def test_the_csv_button_of_a_wide_table_is_in_view_however_far_it_is_scrolled(srv, engine):
+    """The button was placed past the right edge of the table's box: with a table wider than the chat it could not
+    be seen until the table was scrolled to its end."""
+    with sync_playwright() as pw:
+        b, page = _page(pw, srv, engine)
+        _ask(page)
+        page.wait_for_timeout(600)
+        seen = page.evaluate("""() => { const box = [...document.querySelectorAll('#chat-log .msg.assistant .md-table')].pop();
+          const k = box.querySelector('.tbl-csv'); const out = [];
+          for (const x of [0, 300, 99999]) { box.scrollLeft = x; const a = box.getBoundingClientRect(), c = k.getBoundingClientRect();
+            out.push([box.scrollWidth > box.clientWidth, c.left >= a.left - 1 && c.right <= a.right + 1 && c.top >= a.top && c.bottom <= a.bottom + 1 && c.width > 20]); }
+          return out; }""")
+        b.close()
+    assert seen == [[True, True]] * 3, seen
