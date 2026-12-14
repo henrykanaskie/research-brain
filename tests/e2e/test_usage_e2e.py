@@ -49,8 +49,11 @@ def test_usage_popover_shows_input_and_output(ctx, server):
     expect(typed).to_have_text(str(u["today"]["typed"]))
     assert "what you typed" in pop.locator(".up-stat", has_text="input").get_attribute("title")
     expect(got).not_to_have_text("0")
-    big = got.evaluate("e => parseFloat(getComputedStyle(e).fontSize)")
-    small = typed.evaluate("e => parseFloat(getComputedStyle(e).fontSize)")
+    # both sizes read in one look at the popover as it is now: it draws itself again when fresh numbers arrive, and
+    # a number found before that and measured after it was no longer in the page ("nan > 16", the Linux job of the
+    # v2.11.21 release run)
+    big, small = pop.evaluate("""(p) => ['.up-stat.rcv.main .up-n', '.up-stat:not(.main) .up-n']
+      .map((q) => parseFloat(getComputedStyle(p.querySelector(q)).fontSize))""")
     assert big > small, (big, small)
     expect(pop.locator(".up-col")).to_have_count(7)
     expect(pop.locator(".up-bar.rcv").first).to_be_visible()
