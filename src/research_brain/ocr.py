@@ -390,44 +390,118 @@ def _match_langs(want: list[str], supported: list[str]) -> list[str]:
     return out
 
 
+def missed_regions(img, lines: list[dict], limit: int = 12) -> list[tuple[int, int, int, int]]:
+    """Places on the page image with ink in them that no recognised line covers and that are about the size of a line
+    of text, as (left, top, right, bottom) in pixels, top to bottom. macOS 27's recogniser leaves out a lone word on a
+    paragraph's last line; these are read again on their own (_vision). Figures, rules and specks are not returned."""
+    from PIL import Image, ImageDraw
+    W, H = img.size
+    heights = sorted((ln["box"][3] - ln["box"][1]) * H for ln in lines)
+    if not heights:
+        return []
+    lh = heights[len(heights) // 2]  # a line of text on this page, in pixels
+    if lh < 8:
+        return []
+    f = max(1, int(lh // 8))  # looked at small: a line is about 8 px tall
+    w, h = W // f, H // f
+    ink = img.convert("L").point(lambda v: 255 if v < 128 else 0).resize((w, h), Image.BOX)
+    draw = ImageDraw.Draw(ink)
+    for ln in lines:  # what was read is not looked at again, with a margin for a descender or a full stop
+        x0, y0, x1, y1 = ln["box"]
+        draw.rectangle([x0 * w - 4, y0 * h - 2, x1 * w + 4, y1 * h + 2], fill=0)
+    px = ink.load()
+    rows = [any(px[x, y] > 24 for x in range(w)) for y in range(h)]
+    out, y = [], 0
+    while y < h:
+        if not rows[y]:
+            y += 1
+            continue
+        top = y
+        while y < h and (rows[y] or (y + 1 < h and rows[y + 1])):
+            y += 1
+        if not 0.4 * lh <= (y - top) * f <= 2.5 * lh:  # not a line of text: a figure, a rule, a speck
+            continue
+        cols = [any(px[x, yy] > 24 for yy in range(top, y)) for x in range(w)]
+        x = 0
+        while x < w:
+            if not cols[x]:
+                x += 1
+                continue
+            left, gap = x, 0
+            right = x
+            while x < w and gap <= 6:  # words of one line are a few pixels apart, columns of a page far more
+                if cols[x]:
+                    right, gap = x, 0
+                else:
+                    gap += 1
+                x += 1
+            if (right + 1 - left) * f >= 0.8 * lh:
+                out.append((left * f, top * f, (right + 1) * f, y * f))
+    return out[:limit]
+
+
 def _vision(img, langs: list[str]) -> list[dict]:
     import io
 
     import objc
     from Foundation import NSData, NSDictionary, NSLocale
+    from PIL import Image
     g: dict = {}
     objc.loadBundle("Vision", g, bundle_path="/System/Library/Frameworks/Vision.framework")
-    buf = io.BytesIO()
-    img.save(buf, format="PNG")
-    raw = buf.getvalue()
-    req = g["VNRecognizeTextRequest"].alloc().init()
-    req.setRecognitionLevel_(0)  # accurate
-    req.setUsesLanguageCorrection_(True)
-    try:  # the languages asked for, else the system's own, among those this macOS can read
-        got = req.supportedRecognitionLanguagesAndReturnError_(None)
-        supported = [str(s) for s in (got[0] if isinstance(got, tuple) else got) or []]
-        chosen = _match_langs(langs or [str(x) for x in NSLocale.preferredLanguages()], supported)
-        if chosen:
-            req.setRecognitionLanguages_(chosen)
-    except Exception:  # noqa: BLE001  (an older macOS: its default language)
-        pass
-    # the options are a dictionary of the system's own: macOS 27 asks a Python one for a key it does not have and
-    # stops with "NSInvalidArgumentException - key does not exist", which no page survived
-    handler = g["VNImageRequestHandler"].alloc().initWithData_options_(NSData.dataWithBytes_length_(raw, len(raw)),
-                                                                       NSDictionary.dictionary())
-    done = handler.performRequests_error_([req], None)
-    if not (done[0] if isinstance(done, tuple) else done):
-        raise OcrError("macOS could not read this page")
-    out = []
-    for o in req.results() or []:
-        cands = o.topCandidates_(1)
-        if not cands:
+
+    def read(im) -> list[dict]:
+        buf = io.BytesIO()
+        im.save(buf, format="PNG")
+        raw = buf.getvalue()
+        req = g["VNRecognizeTextRequest"].alloc().init()
+        req.setRecognitionLevel_(0)  # accurate
+        req.setUsesLanguageCorrection_(True)
+        try:  # the languages asked for, else the system's own, among those this macOS can read
+            got = req.supportedRecognitionLanguagesAndReturnError_(None)
+            supported = [str(s) for s in (got[0] if isinstance(got, tuple) else got) or []]
+            chosen = _match_langs(langs or [str(x) for x in NSLocale.preferredLanguages()], supported)
+            if chosen:
+                req.setRecognitionLanguages_(chosen)
+        except Exception:  # noqa: BLE001  (an older macOS: its default language)
+            pass
+        # the options are a dictionary of the system's own: macOS 27 asks a Python one for a key it does not have and
+        # stops with "NSInvalidArgumentException - key does not exist", which no page survived
+        handler = g["VNImageRequestHandler"].alloc().initWithData_options_(NSData.dataWithBytes_length_(raw, len(raw)),
+                                                                           NSDictionary.dictionary())
+        done = handler.performRequests_error_([req], None)
+        if not (done[0] if isinstance(done, tuple) else done):
+            raise OcrError("macOS could not read this page")
+        out = []
+        for o in req.results() or []:
+            cands = o.topCandidates_(1)
+            if not cands:
+                continue
+            b = o.boundingBox()
+            x, y, w, h = b.origin.x, b.origin.y, b.size.width, b.size.height
+            out.append({"text": str(cands[0].string()), "conf": float(cands[0].confidence()),
+                        "box": [x, 1 - (y + h), x + w, 1 - y]})  # Vision measures from the bottom left
+        return out
+
+    lines = read(img)
+    # a second look at what the first left out: each missed place alone on a white sheet, with room around it
+    W, H = img.size
+    for left, top, right, bottom in missed_regions(img, lines):
+        e = max(4, int((bottom - top) * 0.35))  # the tops of its tall letters lie in the margin of the line above
+        left, top, right, bottom = max(0, left - e), max(0, top - e), min(W, right + e), min(H, bottom + e)
+        pad = max(24, (bottom - top) * 2)
+        sheet = Image.new("RGB", (right - left + 2 * pad, bottom - top + 2 * pad), "white")
+        sheet.paste(img.crop((left, top, right, bottom)), (pad, pad))
+        try:
+            again = read(sheet)
+        except OcrError:
             continue
-        b = o.boundingBox()
-        x, y, w, h = b.origin.x, b.origin.y, b.size.width, b.size.height
-        out.append({"text": str(cands[0].string()), "conf": float(cands[0].confidence()),
-                    "box": [x, 1 - (y + h), x + w, 1 - y]})  # Vision measures from the bottom left
-    return out
+        for ln in again:
+            if ln["conf"] < 0.3 or not any(c.isalnum() for c in ln["text"]):
+                continue
+            x0, y0, x1, y1 = ln["box"]
+            lines.append({**ln, "box": [(left - pad + x0 * sheet.width) / W, (top - pad + y0 * sheet.height) / H,
+                                        (left - pad + x1 * sheet.width) / W, (top - pad + y1 * sheet.height) / H]})
+    return lines
 
 
 TESS_LANGS = {"en": "eng", "de": "deu", "fr": "fra", "es": "spa", "it": "ita", "pt": "por", "nl": "nld", "ru": "rus",

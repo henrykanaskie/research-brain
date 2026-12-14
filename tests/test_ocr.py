@@ -471,3 +471,35 @@ def test_the_real_recogniser_reads_a_scanned_two_column_page(tmp_path, monkeypat
     assert text.find("quokka resonance") > right_start
     # a page of prose with a quotable sentence, word for word (what the citation check needs)
     assert "below threshold resonances the measured ratios depart from theory by nearly forty percent" in text
+
+
+def test_ink_the_recogniser_left_out_is_found_and_figures_are_not():
+    """macOS 27's recogniser leaves out a lone word on a paragraph's last line: what it left is found (and read again
+    on its own, ocr._vision). A figure, a rule across the page and a speck of dust are not places to read."""
+    pytest.importorskip("PIL")
+    from PIL import Image, ImageDraw
+
+    from research_brain import ocr
+    W, H = 1700, 2200
+    img = Image.new("RGB", (W, H), "white")
+    d = ImageDraw.Draw(img)
+    lines = []
+    for col in (150, 880):                                   # two columns of eight lines, each read by the recogniser
+        for i in range(8):
+            top = 300 + i * 34
+            for x in range(col, col + 600, 40):              # "words": blocks of ink with spaces between them
+                d.rectangle([x, top, x + 30, top + 20], fill="black")
+            lines.append({"text": "x", "conf": 1.0, "box": [col / W, top / H, (col + 590) / W, (top + 20) / H]})
+    for col, width in ((150, 80), (880, 130)):               # a lone word under each column, which was not read
+        d.rectangle([col, 572, col + width, 592], fill="black")
+    d.rectangle([150, 700, 1480, 703], fill="black")         # a rule
+    d.rectangle([300, 800, 1100, 1300], outline="black", width=6)   # a figure
+    d.rectangle([1600, 2000, 1603, 2003], fill="black")      # a speck
+    got = ocr.missed_regions(img, lines)
+    assert len(got) == 2, got
+    for (left, top, right, bottom), (col, width) in zip(sorted(got), ((150, 80), (880, 130))):
+        assert abs(left - col) <= 8 and abs(right - (col + width)) <= 8 and abs(top - 572) <= 8 and abs(bottom - 592) <= 8, got
+    assert ocr.missed_regions(img, []) == []                 # nothing was read: no line height to go by
+    # every line read: nothing is left to look at again
+    both = lines + [{"text": "x", "conf": 1.0, "box": [c / W, 572 / H, (c + w) / W, 592 / H]} for c, w in ((150, 80), (880, 130))]
+    assert ocr.missed_regions(img, both) == []
