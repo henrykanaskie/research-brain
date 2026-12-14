@@ -103,6 +103,30 @@ def test_show_all_slides_stays_pressed_when_the_chat_is_drawn_again(page):
     expect(box.locator(".sl-th")).to_have_count(6)
 
 
+def test_show_all_is_pressed_even_when_the_strip_is_drawn_again_under_the_click(page):
+    """The strip is drawn again whenever a plan comes back. Drawn again between the press and the release of a
+    click on "Show all N slides", it had a new button under the pointer, so no click happened and the strip kept
+    its six slides: the cause of "6 slides drawn of 13" in the builds. The button is the same one now."""
+    answer = f"```slides\n{json.dumps(dict(LONG_DECK, template='@lab'))}\n```\n"
+    page.evaluate("""(a) => { const rb = window.__rb;
+      rb.S.chat = [{ role: 'user', content: 'Slides' }, { role: 'assistant', content: a, sources: [], passages: [] }];
+      rb.renderChat(); }""", answer)
+    box = page.locator("#chat-log .msg.assistant .md-visual-slides")
+    btn = box.get_by_role("button", name=re.compile(r"^Show all \d+ slides$"))
+    expect(btn).to_be_visible()
+    btn.scroll_into_view_if_needed()
+    page.wait_for_timeout(300)  # the chat has stopped moving: the pointer goes where the button is
+    at = btn.bounding_box()
+    page.mouse.move(at["x"] + at["width"] / 2, at["y"] + at["height"] / 2)
+    page.mouse.down()
+    # the strip is drawn again while the button is held (a slide's quality note opened and closed: the same
+    # redraw, twice, and nothing has moved when the button is let go)
+    assert box.evaluate("(b) => { b.querySelector('.sl-th .sl-q').click(); b.querySelector('.sl-th .sl-q').click(); return !b.querySelector('.sl-qpop'); }")
+    page.mouse.up()
+    expect(box.get_by_role("button", name="Show fewer slides")).to_be_visible()
+    assert box.locator(".sl-th").count() >= len(LONG_DECK["slides"]), _strip(page, box)
+
+
 def _strip(page, box):
     """For a failure's message: what the strip of slides holds now."""
     return (f"{box.locator('.sl-th').count()} slides in the strip, its buttons {box.locator('.sl-more').all_inner_texts()}, "

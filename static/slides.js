@@ -1323,16 +1323,23 @@
     // FEW slides, then "Show all N slides", which stays open, and opens by itself when the slide being edited is further down
     const FEW = 6;
     let allSlides = allMemo.has(String(cur || '').trim());
+    // one button for the life of the box, left where it is when the strip is drawn again: the strip is drawn again
+    // whenever a plan comes back (a figure above the deck got its shape, say), and a new button put in between the
+    // press and the release of a click meant the click never happened (the strip stayed at six slides, or stayed
+    // open after "Show fewer": seen now and then in the builds, on any theme, in both engines)
+    const moreBtn = el('button', { type: 'button', class: 'sl-more',
+      onclick: () => { allSlides = moreBtn.dataset.all === '1'; rememberAll(cur, allSlides); paintStrip(); } });
     function paintStrip() {
       const f = drawFigs();
       const n = view.planned.length, at = sel >= 0 ? view.planned.findIndex((q) => comesFrom(q, sel)) : -1;
       if (qOpen >= n) qOpen = -1;
       if (at >= FEW || bigAt >= FEW) allSlides = true;
       const upto = allSlides || n <= FEW + 1 ? n : FEW;
-      const more = n > upto || (allSlides && n > FEW + 1) ? el('button', { type: 'button', class: 'sl-more',
-        text: n > upto ? `Show all ${n} slides` : 'Show fewer slides',
-        onclick: () => { allSlides = n > upto; rememberAll(cur, allSlides); paintStrip(); } }) : null;
-      strip.replaceChildren(...view.planned.slice(0, upto).map((p, j) => {
+      const more = n > upto || (allSlides && n > FEW + 1);
+      const moreText = n > upto ? `Show all ${n} slides` : 'Show fewer slides';
+      if (moreBtn.textContent !== moreText) moreBtn.textContent = moreText;  // (WebKit: new text under a held pointer loses the click too)
+      moreBtn.dataset.all = n > upto ? '1' : '0';
+      const thumbs = view.planned.slice(0, upto).map((p, j) => {
         const on = comesFrom(p, sel);
         const t = el('div', { class: 'sl-th' + (on ? ' on' : '') + (p.backup ? ' bk' : ''), role: 'listitem', tabindex: '0',
           title: p.src == null ? `Slide ${slideNo(p, j)}: added by the app (it follows the deck)` : `${p.backup ? 'Backup slide' : 'Slide'} ${slideNo(p, j)}: ${p.title || p.layout}. Click to edit`,
@@ -1341,7 +1348,10 @@
         drawSlide(p, view, j, f), numLabel(p, j));
         if (qOpen === j && p.quality) t.append(qualityBox(p));
         return t;
-      }), ...(more ? [more] : []));
+      });
+      for (const c of [...strip.children]) if (c !== moreBtn || !more) c.remove();
+      if (more && moreBtn.parentNode !== strip) strip.append(moreBtn);
+      if (more) moreBtn.before(...thumbs); else strip.append(...thumbs);
       const spare = view.planned.filter((q) => q.backup).length, shownN = view.planned.length - spare - (spare ? 1 : 0);
       count.textContent = `${shownN} slide${shownN === 1 ? '' : 's'}${spare ? ` + ${spare} backup` : ''}`;
       // a template font that isn't on this computer: said once, with what the preview shows instead
