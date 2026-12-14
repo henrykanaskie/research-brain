@@ -3353,6 +3353,16 @@ def api_chat_handoff(key: str, body: ChatHandoffIn):
     return _chat_call(chats_mod.handoff, store, key, body.messages, body.title)
 
 
+@app.post("/api/chats/{key}/put-away")
+def api_chat_put_away(key: str):
+    """A conversation left a while ago goes to Past chats, and the chat opens on a new one (app/chats.py put_away)."""
+    out = _chat_call(chats_mod.put_away, store, key)
+    if out["key"]:  # the next question starts a new live session (app/chat_session.py)
+        from . import chat_session
+        chat_session.drop(key)
+    return out
+
+
 @app.delete("/api/chats/{key}")
 def api_chat_thread_delete(key: str):
     from . import chat_session

@@ -8216,12 +8216,19 @@
       .then((d) => { if (d && key === chatKey()) S.chatSummarised = !!d.summary; })
       .catch((e) => console.warn('could not save the conversation', e));
   }
-  /** The remembered conversation for a key: this session's copy, else the one kept with the library. */
+  /** The remembered conversation for a key: this session's copy, else the one kept with the library when it was
+   *  used in the last hour (you closed the app and came back: it goes on). One left longer ago is put away in Past
+   *  chats and the chat opens on a new conversation (it opened on whatever was last asked, however long ago: "a
+   *  random chat"). One picked in Past chats opens however old it is (chatPicked). A paper keeps its conversation. */
+  const CHAT_RECENT_S = 3600;
+  let chatPicked = '';
   async function restoreChat(key) {
     if (S.chatThreads[key] && S.chatThreads[key].length) return;
     const gen = S.chatGen || 0;
     try {
       const d = await api('GET', `/api/chats/${encodeURIComponent(key)}`);
+      const stale = key !== chatPicked && !key.startsWith('paper-') && d.updated && Date.now() / 1000 - d.updated > CHAT_RECENT_S;
+      if (stale && d.messages && d.messages.length) { await api('POST', `/api/chats/${encodeURIComponent(key)}/put-away`); return; }
       // the conversation changed meanwhile (a question sent, New chat, the current one deleted or another opened):
       // it stays as it is. A question: sendChat checks a few things before it shows it, and the remembered
       // conversation landing in that moment took its place (the question then went on with the old history).
@@ -9250,6 +9257,7 @@
    *  there again (and the one that was current there is kept in Past chats). */
   async function openPastChat(t) {
     const [base, stamp] = t.key.split('~');
+    chatPicked = stamp ? '' : base;  // the current conversation of a scope, picked: it opens however old it is
     let ok;
     if (base === 'general') { ok = setChatScope(null, null, true); if (ok !== false) { try { const d = await api('GET', '/api/privacy'); S.webAllowed = !!(d && d.settings && d.settings.web_search); } catch { S.webAllowed = false; } } }
     else if (base === 'library') ok = setChatScope(null);

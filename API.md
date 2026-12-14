@@ -1206,6 +1206,12 @@ writes to `/api/profiles*`, `/api/settings`, `/api/agents/active`, `/api/agents/
   Cmd/Ctrl+B, I; Cmd/Ctrl+Shift+H highlight, Cmd/Ctrl+Shift+X checkbox. The note body has a formatting bar.
   Checkboxes tick in the reading view.
 
+## ADDED: The chat opens on the conversation just left, or on a new one (app/chats.py put_away)
+- `POST /api/chats/{key}/put-away` → `{"key": "<key>~<stamp>"}` (`""` when there was nothing to keep): the
+  conversation under `key` becomes an earlier one (Past chats), whole and with the time it was last used, and `key`
+  starts empty. The page calls it when the chat is opened on a conversation last used more than an hour ago; one
+  used since then goes on. A paper's conversation is never put away.
+
 ## ADDED: Continue on your phone (app/chats.py handoff)
 - `POST /api/chats/{key}/handoff` body `{"messages": [...], "title"}` (the chat's messages, as `PUT /api/chats/{key}`
   takes them; empty = the saved conversation) → `{"text", "messages", "left_out", "condensed"}`: the conversation

@@ -359,6 +359,35 @@ def delete(store, key: str) -> None:
             pass
 
 
+def put_away(store, key: str) -> dict:
+    """The conversation under `key` becomes an earlier one (Past chats), as it is and with the time it was last
+    used, and `key` starts empty: what opening the chat does with a conversation left a while ago (static/app.js
+    restoreChat). Returns {"key": the key it is kept under, or ""}."""
+    key = valid_key(key)
+    if "~" in key:
+        raise ChatError("That is already an earlier conversation")
+    with _lock:
+        p = _path(store, key)
+        try:
+            d = json.loads(p.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return {"key": ""}
+        if not d.get("messages"):
+            return {"key": ""}
+        ms, digits = int(float(d.get("updated") or time.time()) * 1000), "0123456789abcdefghijklmnopqrstuvwxyz"
+        while True:  # a stamp of its own (the time it was last used, in base 36, as the page names them)
+            n, stamp = ms, ""
+            while n:
+                n, r = divmod(n, 36)
+                stamp = digits[r] + stamp
+            kept = f"{key}~{stamp}"
+            if not _path(store, kept).exists():
+                break
+            ms += 1
+        fsio.replace(p, _path(store, kept))
+    return {"key": kept}
+
+
 def list_threads(store) -> list[dict]:
     out = []
     for p in _dir(store).glob("*.json"):

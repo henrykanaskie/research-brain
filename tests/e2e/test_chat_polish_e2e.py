@@ -75,3 +75,36 @@ def test_jump_to_latest_sits_at_the_right_edge(ctx, server):
     expect(jump).to_be_visible()
     lb, jb = log.bounding_box(), jump.bounding_box()
     assert jb["x"] + jb["width"] > lb["x"] + lb["width"] - 60  # at the right edge
+
+
+def test_the_chat_opens_on_the_conversation_just_left_or_on_a_new_one(ctx, server):
+    """The owner: "whenever i click ask your library, it takes me to a random chat. It should open a new one if
+    it's a new session on the brain. Or the one that just closed if it's a recent session". It opened on whatever
+    was last asked there, however long ago."""
+    import json
+    import urllib.request
+    msgs = [{"role": "user", "content": "What limits the sheath?"}, {"role": "assistant", "content": "The Bohm criterion."}]
+    req = urllib.request.Request(server["base"] + "/api/chats/library", method="PUT", headers={"Content-Type": "application/json"},
+                                 data=json.dumps({"messages": msgs, "title": "Whole library"}).encode())
+    urllib.request.urlopen(req, timeout=30).close()
+    # back soon after (the app was closed and opened again): the conversation goes on
+    page = _open(ctx, server)
+    expect(page.locator("#chat-log .msg.assistant")).to_contain_text("The Bohm criterion.")
+    page.close()
+    # back three hours later: a new conversation, and the old one is in Past chats with the time it was used
+    late = ctx.new_page()
+    late.add_init_script("(() => { const now = Date.now.bind(Date); Date.now = () => now() + 3 * 3600 * 1000; })()")
+    late.goto(server["base"] + "/")
+    late.wait_for_function("window.__rb && window.__rb.S")
+    late.locator("#btn-chat").click()
+    late.wait_for_function("fetch('/api/chats').then((r) => r.json()).then((t) => t.some((x) => x.key.startsWith('library~')))")
+    expect(late.locator("#chat-log .msg")).to_have_count(0)
+    threads = late.evaluate("fetch('/api/chats').then((r) => r.json())")
+    assert [(t["key"].split("~")[0], t["count"]) for t in threads] == [("library", 2)] and "~" in threads[0]["key"]
+    # closed and opened again in the same session: still the new one; and the old one opens from Past chats
+    late.keyboard.press("Escape")
+    late.locator("#btn-chat").click()
+    expect(late.locator("#chat-log .msg")).to_have_count(0)
+    late.locator("#btn-chat-history").click()
+    late.locator(".pc-sheet .pc-list").get_by_text("What limits the sheath?").first.click()
+    expect(late.locator("#chat-log .msg.assistant")).to_contain_text("The Bohm criterion.")

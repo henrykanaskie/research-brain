@@ -368,3 +368,27 @@ def test_a_web_answers_paper_cards_say_what_the_answer_said_about_each_paper(ser
     assert why["Anomalous transport near the anode"].startswith("The answer says: The second paper models anomalous transport"), why
     assert "Its abstract: We measure wall erosion in a Hall thruster over 2000 hours." in why["Wall erosion"], why
     assert "http" not in "".join(why.values()) and "10.1063" not in "".join(why.values())
+
+
+def test_a_conversation_left_a_while_ago_is_put_away_as_it_was(client, server):
+    """Opening the chat on a conversation left long ago starts a new one (static/app.js restoreChat): the old one
+    goes to Past chats whole, with the time it was last used (not "just now"), and the scope is empty."""
+    import json
+    import time
+    from research_brain import chats
+    msgs = [{"role": "user", "content": "What limits the sheath?"}, {"role": "assistant", "content": "The Bohm criterion."}]
+    client.put("/api/chats/library", json={"messages": msgs, "title": "Whole library"})
+    p = chats._path(server.store, "library")
+    d = json.loads(p.read_text(encoding="utf-8"))
+    d["updated"] = when = time.time() - 3 * 86400
+    p.write_text(json.dumps(d), encoding="utf-8")
+    kept = client.post("/api/chats/library/put-away").json()["key"]
+    assert kept.startswith("library~") and chats.valid_key(kept) == kept
+    assert client.get("/api/chats/library").json()["messages"] == []
+    old = client.get(f"/api/chats/{kept}").json()
+    assert [m["content"] for m in old["messages"]] == ["What limits the sheath?", "The Bohm criterion."]
+    assert old["updated"] == when and old["title"] == "Whole library"
+    assert [t["key"] for t in client.get("/api/chats").json()] == [kept]
+    # nothing to put away, and an earlier conversation is not put away again
+    assert client.post("/api/chats/library/put-away").json() == {"key": ""}
+    assert client.post(f"/api/chats/{kept}/put-away").status_code == 400
