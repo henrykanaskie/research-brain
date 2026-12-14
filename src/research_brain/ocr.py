@@ -394,7 +394,7 @@ def _vision(img, langs: list[str]) -> list[dict]:
     import io
 
     import objc
-    from Foundation import NSData, NSLocale
+    from Foundation import NSData, NSDictionary, NSLocale
     g: dict = {}
     objc.loadBundle("Vision", g, bundle_path="/System/Library/Frameworks/Vision.framework")
     buf = io.BytesIO()
@@ -411,7 +411,10 @@ def _vision(img, langs: list[str]) -> list[dict]:
             req.setRecognitionLanguages_(chosen)
     except Exception:  # noqa: BLE001  (an older macOS: its default language)
         pass
-    handler = g["VNImageRequestHandler"].alloc().initWithData_options_(NSData.dataWithBytes_length_(raw, len(raw)), {})
+    # the options are a dictionary of the system's own: macOS 27 asks a Python one for a key it does not have and
+    # stops with "NSInvalidArgumentException - key does not exist", which no page survived
+    handler = g["VNImageRequestHandler"].alloc().initWithData_options_(NSData.dataWithBytes_length_(raw, len(raw)),
+                                                                       NSDictionary.dictionary())
     done = handler.performRequests_error_([req], None)
     if not (done[0] if isinstance(done, tuple) else done):
         raise OcrError("macOS could not read this page")
