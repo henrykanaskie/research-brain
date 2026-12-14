@@ -8737,11 +8737,28 @@
   });
   // a figure the app made from what the answer already holds (static/harness.js: a table as a chart, steps as a
   // diagram): added to the answer, so it's kept, copied and saved with it
+  /** Where the `at.k`-th top-level list, table or paragraph of an answer ends in its Markdown (at: {type, k, total},
+   *  counted on the page by static/harness.js). -1 when the Markdown's blocks are not the ones on the page. */
+  function blockEnd(src, at) {
+    const lex = at && window.marked && window.marked.lexer;
+    if (!lex) return -1;
+    let toks;
+    try { toks = lex(src); } catch { return -1; }
+    let pos = 0, seen = 0, end = -1;
+    for (const t of toks) {
+      if (src.substr(pos, t.raw.length) !== t.raw) return -1;
+      pos += t.raw.length;
+      if (t.type === at.type && seen++ === at.k) end = pos;
+    }
+    return seen === at.total ? end : -1;
+  }
+  // a figure made from part of an answer (a list's diagram, a table's chart) goes in right after that part
   window.addEventListener('rb:answer-append', (e) => {
-    const { mi, text } = (e && e.detail) || {};
+    const { mi, text, after } = (e && e.detail) || {};
     const m = S.chat[mi];
     if (!m || m.role !== 'assistant' || m.pending || typeof text !== 'string' || !text.trim()) return;
-    m.content = String(m.content || '') + text;
+    const src = String(m.content || ''), end = blockEnd(src, after), rest = end < 0 ? '' : src.slice(end).replace(/^\s+/, '');
+    m.content = end < 0 ? src + text : src.slice(0, end).replace(/\s+$/, '') + text + (rest ? '\n\n' + rest : '');
     if (S.chatPaper) savePaperThread(S.chatPaper.id, S.chat);
     persistChat();
     renderChat();

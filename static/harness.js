@@ -7,7 +7,8 @@
  *                   answer's figures are polished once, right after it is written.
  *   Rescue          what a weaker model wrote instead of a figure becomes one, here, with no AI: a table of numbers
  *                   gets "Make a chart", a numbered list of steps "Make a diagram", a Python plot of inline numbers
- *                   "Show as chart". The block is added to the answer (rb:answer-append, static/app.js).
+ *                   "Show as chart". The block is put into the answer right after what it was made from
+ *                   (rb:answer-append, static/app.js).
  * window.RBHarness has the pure conversions (tests use them).
  */
 (() => {
@@ -248,7 +249,7 @@
       // plate", "cross-link") is part of the label, so only a colon or a dash with a space before it splits
       const m = /^(.{2,48}?)(?::|\s[–—-])\s*(.+)$/.exec(t);
       const id = 'n' + (++n);
-      nodes.push({ id, label: (m ? m[1] : t).slice(0, 48).trim(), ...(m ? { sub: m[2].slice(0, 60).trim() } : {}), ...(group ? { group } : {}),
+      nodes.push({ id, label: clip(m ? m[1] : t, 64), ...(m ? { sub: brief(m[2], 96) } : {}), ...(group ? { group } : {}),
         ...(/\?\s*$/.test(t) ? { shape: 'diamond' } : {}) });
       if (prev) edges.push({ from: prev, to: id });
       prev = id;
@@ -257,7 +258,7 @@
     items.forEach((it, i) => {
       if (it.kids && it.kids.length) {
         const g = 'g' + (i + 1);
-        groups.push({ id: g, label: clean(it.text).slice(0, 40) });
+        groups.push({ id: g, label: clip(clean(it.text), 40) });
         for (const k of it.kids) node(k.text || k, g);
       } else node(it.text);
     });
@@ -297,7 +298,7 @@
       return { kind: 'timeline', items: hs.map((h, i) => years[i] && { date: years[i][1], label: (years[i][2] || years[i][1]).slice(0, 60), detail: first(h) }).filter(Boolean) };
     const steps = hs.map((h) => /^\s*(?:step\s*)?\d+\s*[.):]\s*(.+)$/i.exec(h.textContent.trim()));
     if (steps.filter(Boolean).length >= 3)
-      return { kind: 'diagram', items: hs.map((h, i) => steps[i] && { label: steps[i][1].replace(/(?::|\s[–—-]).*$/, '').trim().slice(0, 48), detail: first(h) }).filter(Boolean) };
+      return { kind: 'diagram', items: hs.map((h, i) => steps[i] && { label: clip(steps[i][1].replace(/(?::|\s[–—-]).*$/, ''), 48), detail: first(h) }).filter(Boolean) };
     return null;
   }
   /** A series written inline: "48% (2010), 52% (2013), 55% (2016)" or "Xe: 4.1, Kr: 3.2, Ar: 2.1" (3 or more). */
@@ -333,15 +334,31 @@
     return (cut || t.slice(0, max - 1)).replace(/[,;:\s]+$/, '') + '…';
   }
 
+  /** A box's second line from a sentence: the sentence if it fits, else its first clause, else cut at a word. */
+  function brief(t, max) {
+    t = String(t || '').trim().replace(/[.!?;:,]+$/, '');
+    if (t.length <= max) return t;
+    const m = /^(.{12,}?)(?:[,;:]\s|\s\(|\s[–—-]\s|,?\s(?:which|that|where|while|so that|because)\s)/.exec(t);
+    return m && m[1].length <= max ? m[1] : clip(t, max);
+  }
+
   const USED = 'rb.rescued';
   function used(k) { return store.get(USED, []).includes(k); }
   function markUsed(k) { const u = store.get(USED, []); u.push(k); store.set(USED, u.slice(-500)); }
-  function append(msg, lang, obj, key) {
+  /** Which of the answer's top-level lists, tables or paragraphs `elm` is, so the figure made from it goes in right
+   *  after it (static/app.js finds the same block in the answer's Markdown). null: the figure goes at the end. */
+  const KINDS = { list: ':scope > ol, :scope > ul', table: ':scope > .md-table, :scope > table', paragraph: ':scope > p' };
+  function place(msg, type, elm) {
+    const body = msg.querySelector('.msg-body'), all = body && KINDS[type] ? $$(KINDS[type], body) : [];
+    const k = all.indexOf(elm);
+    return k < 0 ? null : { type, k, total: all.length };
+  }
+  function append(msg, lang, obj, key, after) {
     const mi = msg && msg.dataset.mi;
     if (mi == null) return;
     markUsed(key);
     const text = '\n\n```' + lang + '\n' + JSON.stringify(obj, null, 1).replace(/\n\s*/g, ' ') + '\n```';
-    window.dispatchEvent(new CustomEvent('rb:answer-append', { detail: { mi: Number(mi), text } }));
+    window.dispatchEvent(new CustomEvent('rb:answer-append', { detail: { mi: Number(mi), text, after: after || null } }));
   }
   function captionFor(elm) {
     let p = elm.previousElementSibling;
@@ -367,7 +384,7 @@
       const key = 't' + hash(JSON.stringify(rows));
       if (used(key)) continue;
       const anchor = table.closest('.md-table') || table;
-      anchor.after(el('div', { class: 'hx-chips' }, chip('Make a chart', 'Draw this table as a chart (made here, no AI)', () => append(msg, 'chart', spec, key))));
+      anchor.after(el('div', { class: 'hx-chips' }, chip('Make a chart', 'Draw this table as a chart (made here, no AI)', () => append(msg, 'chart', spec, key, place(msg, 'table', anchor)))));
     }
     for (const list of $$(':scope > ol, :scope > ul', body)) {
       const lis = $$(':scope > li', list);
@@ -384,7 +401,7 @@
       if (!d) continue;
       const key = 'l' + hash(JSON.stringify(items));
       if (used(key)) continue;
-      list.after(el('div', { class: 'hx-chips' }, chip('Make a diagram', 'Draw these steps as a diagram (made here, no AI)', () => append(msg, 'diagram', d, key))));
+      list.after(el('div', { class: 'hx-chips' }, chip('Make a diagram', 'Draw these steps as a diagram (made here, no AI)', () => append(msg, 'diagram', d, key, place(msg, 'list', list)))));
     }
     // a run of numbered or dated headings (how small models often lay out steps and timelines)
     const hs = $$(':scope > h2, :scope > h3, :scope > h4', body);
@@ -395,7 +412,7 @@
         const title = (body.querySelector(':scope > h1, :scope > p > strong') || {}).textContent || '';
         const block = run.kind === 'timeline'
           ? ['chart', { kind: 'timeline', title: title.slice(0, 80) || 'Timeline', events: run.items.map((i) => ({ date: i.date, label: i.label, detail: i.detail })) }]
-          : ['diagram', { ...(title ? { title: title.slice(0, 80) } : {}), nodes: run.items.map((i, k) => ({ id: 'n' + (k + 1), label: i.label, ...(i.detail ? { sub: clip(i.detail.replace(/[.!?]$/, ''), 60) } : {}) })),
+          : ['diagram', { ...(title ? { title: title.slice(0, 80) } : {}), nodes: run.items.map((i, k) => ({ id: 'n' + (k + 1), label: i.label, ...(i.detail ? { sub: brief(i.detail, 96) } : {}) })),
             edges: run.items.slice(1).map((_, k) => ({ from: 'n' + (k + 1), to: 'n' + (k + 2) })) }];
         hs[hs.length - 1].parentElement.append(el('div', { class: 'hx-chips' },
           chip(run.kind === 'timeline' ? 'Make a timeline' : 'Make a diagram', 'Draw these as a figure (made here, no AI)', () => append(msg, block[0], block[1], key))));
@@ -411,7 +428,7 @@
       const cap = (lead && lead[1]) || captionFor(p) || (p.previousElementSibling && seen(p.previousElementSibling).replace(/[:.]\s*$/, '')) || '';
       spec.title = clip(cap.replace(/\s+trend$/i, ' over time'), 80) || 'Figure';
       if (lead && spec.y.title === 'Value') spec.y.title = clip(lead[1].replace(/\s+(trend|over (the )?years|by year)$/i, ''), 40);
-      p.after(el('div', { class: 'hx-chips' }, chip('Make a chart', 'Draw these numbers as a chart (made here, no AI)', () => append(msg, 'chart', spec, key))));
+      p.after(el('div', { class: 'hx-chips' }, chip('Make a chart', 'Draw these numbers as a chart (made here, no AI)', () => append(msg, 'chart', spec, key, place(msg, 'paragraph', p)))));
     }
     for (const code of $$('pre code', body)) {
       if (!/language-(python|py)\b/.test(code.className) && !/\bplt\./.test(code.textContent)) continue;

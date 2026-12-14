@@ -241,3 +241,39 @@ def test_a_dose_table_charts_on_a_log_axis_named_by_its_columns(ctx, server):
     spec = json.loads(re.search(r"```chart\n(.*?)\n```", _content(page), re.S).group(1))
     assert spec["x"]["log"] is True and spec["x"]["unit"] == "µM"
     assert spec["title"] == "Viability by dose"
+
+
+def test_a_made_figure_goes_in_where_its_button_is_and_no_word_is_cut(ctx, server):
+    """The owner: "it should also insert it at the point of the button". The diagram was added at the end of the
+    answer, far from its list; and a long step was cut in the middle of a word ("travel upstream t")."""
+    answer = ("The stages:\n\n"
+              "1. **Electron emission**: the cathode emits electrons, some of which travel upstream toward the anode.\n"
+              "2. **Magnetic trapping**: a radial magnetic field traps the electrons in an azimuthal drift, which slows their motion to the anode.\n"
+              "3. **Ionization**: neutral xenon injected through the anode collides with the trapped electrons and is ionized in the channel over a short distance.\n\n"
+              "The efficiency depends on step 2.\n\nTo set one up:\n\n"
+              "1. Pump the chamber down below 1e-5 torr\n2. Heat the cathode for ten minutes\n"
+              "3. Ramp the anode voltage slowly while you watch the current and the oscillations on the scope\n\nThe end.\n")
+    page = _open(ctx, server, answer)
+    log = page.locator("#chat-log .msg.assistant").last
+    expect(log.locator(".hx-chip", has_text="Make a diagram")).to_have_count(2)
+    log.locator(".hx-chip", has_text="Make a diagram").first.click()
+    expect(log.locator(".md-visual-diagram")).to_have_count(1)
+    src = _content(page)
+    assert src.index("ionized in the channel") < src.index("```diagram") < src.index("The efficiency depends"), src
+    # on the page: right after the first list, before the paragraph that follows it
+    assert log.locator(".msg-body").evaluate(
+        "(b) => { const k = [...b.children], d = k.findIndex((e) => e.matches('.md-visual, .md-visual-diagram') || e.querySelector('.md-visual-diagram'));"
+        " return k[d - 1].tagName === 'OL' && /efficiency/.test(k[d + 1].textContent); }")
+    d = json.loads(re.search(r"```diagram\n(.*?)\n```", src, re.S).group(1))
+    subs = [n["sub"] for n in d["nodes"]]
+    assert subs[0] == "the cathode emits electrons, some of which travel upstream toward the anode"
+    assert subs[1] == "a radial magnetic field traps the electrons in an azimuthal drift"   # its first clause
+    assert subs[2].endswith("…") and answer.find(subs[2][:-1] + " ") > 0, subs[2]             # cut at a word
+    # the second list's diagram goes after the second list, and the first stays where it is
+    log = page.locator("#chat-log .msg.assistant").last
+    log.locator(".hx-chip", has_text="Make a diagram").click()
+    expect(log.locator(".md-visual-diagram")).to_have_count(2)
+    src = _content(page)
+    a, b = [m.start() for m in re.finditer(r"```diagram", src)]
+    assert a < src.index("The efficiency depends") < src.index("on the scope") < b < src.index("The end."), src
+    assert "watch the current and…" in src
