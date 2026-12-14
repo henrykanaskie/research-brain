@@ -320,6 +320,11 @@ def run_limited(script: Path, args: list[str], stop=None) -> bytes:
         died = proc.returncode < 0 or (os.name == "nt" and (proc.returncode in _WIN_OUT_OF_QUOTA
                                                             or proc.returncode >= 0x80000000))
         if died or "MemoryError" in tail[0]:
+            # how it ended, for the log: the person is told "time or memory", and the two could not be told apart
+            # from a crash when the Mac build machine's reader was killed once in the 2.11.23 release
+            import logging
+            logging.getLogger(__name__).warning("the limited child ended with %s (a negative number is the signal that "
+                                                "killed it); its last line: %s", proc.returncode, tail[0][:300])
             raise PdfError("the PDF parser ran out of time or memory")
         if "not been decrypted" in tail[0] or "password" in tail[0].lower():
             raise PdfError("it needs a password. Open it, save a copy without one (print to PDF), and add that")
