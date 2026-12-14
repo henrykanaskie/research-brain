@@ -211,3 +211,43 @@ def test_a_deep_research_report_marks_an_unknown_handle_and_an_unsupported_numbe
         page.wait_for_timeout(500)
         page.screenshot(path=f"{SHOTS}/citecheck-report-sheet.png")
     assert not errors, errors
+
+
+def test_a_citation_is_a_small_raised_number_at_the_end_of_what_it_cites(ctx, server, paper):
+    """The owner: "simple numbers right on the end of the cited statement, that take you to the place of citation
+    when clicked. Nothing more than that." No box, no space before it, the same while the answer is written."""
+    pid = paper["id"]
+    page = _open_chat(ctx, server)
+    md = (f"They measured a peculiar quokka resonance at 23.7 kHz caused by cathode coupling [[{pid}]] p. 9. "
+          f"It is also in the channel [[{pid}]] p. 9, [[{pid}]] p. 3.")
+    msg = _send(page, md)
+    cites = msg.locator(".msg-body .cite")
+    expect(cites).to_have_count(3)
+    look = """(el) => { const s = getComputedStyle(el), b = getComputedStyle(el, '::before'), p = getComputedStyle(el.parentElement);
+      return { shown: b.content, border: s.borderTopWidth, pad: s.paddingLeft, margin: s.marginLeft, bg: s.backgroundColor,
+               align: s.verticalAlign, weight: s.fontWeight === p.fontWeight, small: parseFloat(s.fontSize) < 0.75 * parseFloat(p.fontSize),
+               before: getComputedStyle(el.previousSibling).display }; }"""
+    first = cites.nth(0).evaluate(look)
+    assert first == {"shown": '"1"', "border": "0px", "pad": "0px", "margin": "0px", "bg": "rgba(0, 0, 0, 0)",
+                     "align": "super", "weight": True, "small": True, "before": "none"}, first
+    # two in a row are told apart by a comma, never read as one number
+    assert [cites.nth(i).evaluate(look)["shown"] for i in (1, 2)] == ['"1"', '",1"']
+    # the space the answer wrote before it is not shown, and is still in the text (read aloud, found, kept on Stop)
+    para = msg.locator(".msg-body p").first
+    assert "coupling. It" in para.evaluate("(el) => el.innerText") and "coupling " in para.evaluate("(el) => el.textContent")
+    # a line with a citation in it is no taller than one without
+    tall = msg.locator(".msg-body p").first.evaluate(
+        "(p) => { const c = p.querySelector('.cite').getBoundingClientRect();"
+        " return c.height <= parseFloat(getComputedStyle(p).lineHeight); }")
+    assert tall
+    # clicking it opens the cited page
+    assert f"/viewer/{pid}#page=9" in cites.nth(0).get_attribute("href")
+    # while the answer is being written it is the same number, not a box that turns into one
+    live = page.evaluate("""(md) => { const b = document.querySelector('#chat-log .msg.assistant:last-of-type .msg-body');
+      window.__rb.paintLiveMD(b, md); const c = b.querySelector('.cite');
+      return [c.dataset.fn, getComputedStyle(c).borderTopWidth, getComputedStyle(c, '::before').content]; }""", md)
+    assert live == ["1", "0px", '"1"'], live
+    assert msg.locator(".msg-body .cite").nth(2).evaluate("(el) => getComputedStyle(el, '::before').content") == '",1"'
+    if SHOTS:
+        page.screenshot(path=f"{SHOTS}/cite-number.png")
+    assert not page.errors, page.errors

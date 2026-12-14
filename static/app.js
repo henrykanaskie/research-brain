@@ -387,11 +387,11 @@
       wrap.append(csvBtn);
     }
   }
-  /** Assign compact sequential footnote numbers (1, 2, 3...) to inline .cite badges in an assistant message,
-   *  keeping full title + page + quote in the hover tooltip and DOM for accessibility and citecheck. */
+  /** A citation in an answer is a small raised number right at the end of what it cites (1, 2, 3... by source), and
+   *  nothing else: the space the answer wrote before it is not shown, and two in a row are told apart by a comma.
+   *  The title, page and quote stay in the tooltip and the DOM (static/citecheck.js reads them). */
   function numberCitations(root, msg) {
-    if (!root) return;
-    const body = root.querySelector('.msg-body');
+    const body = root && root.querySelector('.msg-body');
     if (!body) return;
     const map = new Map();
     let next = 1;
@@ -406,10 +406,24 @@
       if (m) return decodeURIComponent(m[1]);
       return (c.getAttribute('title') || c.textContent || '').trim();
     };
+    const isCite = (n) => !!n && n.nodeType === 1 && n.classList.contains('cite');
     for (const c of body.querySelectorAll('.cite')) {
       const k = idOf(c);
       if (!map.has(k)) map.set(k, next++);
       c.dataset.fn = String(map.get(k));
+      // the space before it is hidden, not removed: the answer's text stays as written (read aloud, found, copied)
+      const prev = c.previousSibling;
+      if (prev && prev.nodeType === 1 && prev.classList.contains('cite-gap')) continue;
+      let t = prev;
+      while (t && t.nodeType === 1 && t.classList.contains('rb-new') && !isCite(t)) t = t.lastChild;  // a live answer's new words
+      if (t && t.nodeType !== 3) t = null;
+      const between = !!t && /^[\s,;]*$/.test(t.data) && isCite(prev.previousSibling);
+      if (isCite(prev) || between) c.classList.add('cite-next');
+      const at = !t || !t.data ? -1 : between ? 0 : t.data.search(/\s+$/);
+      if (at < 0) continue;
+      const tail = at ? t.splitText(at) : t, gap = h('span', { class: 'cite-gap' });
+      tail.replaceWith(gap);
+      gap.append(tail);
     }
     for (const b of root.querySelectorAll('.sources .src[data-sid]')) {
       const n = map.get(b.dataset.sid);
@@ -8083,6 +8097,9 @@
       el.append(...nodes);
       st.push({ src: blocks[i], nodes, tail, fade, els: nodes.filter((n) => n.nodeType === 1).length });
     }
+    // citations are numbers from the first word (not boxes that turn into numbers when the answer ends)
+    const lm = el.closest('[data-mi]');
+    if (lm) numberCitations(lm, S.chat[Number(lm.dataset.mi)]);
     // a wide table or equation is fitted to the chat as it is written (fitted only once the answer was finished, or
     // when a font happened to arrive, it shrank then and everything under it moved up)
     if (wide) fitWide(el);

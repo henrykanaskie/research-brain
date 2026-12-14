@@ -490,23 +490,22 @@ details.abstract .md { margin-top: 8px; }
 .cite.missing { cursor: default; color: var(--ink-2); border-style: dotted; opacity: .8; }
 a.cite { text-decoration: none; }
 .chat .msg-body .cite:has(.cite-page) .cite-t { display: none; }
+/* a citation in an answer: a small raised number at the end of what it cites, which opens the cited place.
+   No box, no weight, no room of its own in the line (static/app.js numberCitations) */
 #chat-log .msg.assistant .msg-body .cite[data-fn] {
-  display: inline-block; font: 600 9.5px/1 var(--sans); font-variant-numeric: tabular-nums;
-  padding: 0; margin: 0 1px 0 -3px; min-width: 0;
-  background: none; border: none; border-radius: 0; vertical-align: super; top: -0.18em;
-  color: var(--ink-2); text-decoration: none;
+  display: inline; position: static; font: inherit; font-size: .68em; line-height: 0; vertical-align: super;
+  padding: 0; margin: 0; background: none; border: 0; border-radius: 0; transition: none;
+  color: var(--ink-2); text-decoration: none; opacity: 1;
 }
-#chat-log .msg.assistant .msg-body .cite[data-fn]:hover {
-  color: var(--red); background: none; border: none; text-decoration: none;
-}
+#chat-log .msg.assistant .msg-body .cite[data-fn]:hover { color: var(--red); background: none; border: 0; }
 /* a citation the app could not confirm (static/citecheck.js): a dotted line under its number, nothing beside it */
 #chat-log .msg.assistant .msg-body .cite[data-fn]:is(.cite-unverified, .cite-quote-unverified),
 #chat-log .msg.assistant .msg-body .cite[data-fn]:is(.cite-unverified, .cite-quote-unverified):hover {
   text-decoration: underline dotted; text-decoration-thickness: 1px; text-underline-offset: 2px; cursor: help;
 }
-#chat-log .msg.assistant .msg-body .cite[data-fn]::before {
-  content: attr(data-fn);
-}
+#chat-log .msg.assistant .msg-body .cite[data-fn]::before { content: attr(data-fn); }
+#chat-log .msg.assistant .msg-body .cite[data-fn].cite-next::before { content: "," attr(data-fn); }
+#chat-log .msg.assistant .msg-body .cite-gap { display: none; }
 #chat-log .msg.assistant .msg-body .cite[data-fn] > * { display: none; }
 .src .src-num { font: 600 10px/1 var(--sans); color: var(--ink-3); font-variant-numeric: tabular-nums; flex: none; }
 .cite .cite-page { margin-left: 0; color: inherit; font-variant-numeric: tabular-nums; font-weight: 600; }
