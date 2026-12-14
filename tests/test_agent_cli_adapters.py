@@ -853,7 +853,8 @@ def test_antigravity_web_search_needs_normal_mode_and_is_the_one_tool(fake, monk
         deadline = time.monotonic() + 5
         while (_alive(r["pid"]) or _alive(r["child"])) and time.monotonic() < deadline:
             time.sleep(0.05)
-        assert not _alive(r["pid"]) and not _alive(r["child"]) and not Path(r["cwd"]).exists()
+        assert not _alive(r["pid"]) and not _alive(r["child"]), (mode, _proc(r["pid"]), _proc(r["child"]))
+        assert not Path(r["cwd"]).exists()
 
     def step(**st):
         return json.dumps({"event": "step_update", "step_update": {"step_type": "tool", "state": "ACTIVE", **st}})
@@ -1143,7 +1144,7 @@ def test_tool_event_kills_process_group(fake, bid):
     deadline = time.monotonic() + 5
     while (_alive(r["pid"]) or _alive(r["child"])) and time.monotonic() < deadline:
         time.sleep(0.05)
-    assert not _alive(r["pid"]) and not _alive(r["child"])  # the whole process group
+    assert not _alive(r["pid"]) and not _alive(r["child"]), (_proc(r["pid"]), _proc(r["child"]))  # the whole process group
     assert not Path(r["cwd"]).exists()
 
 
@@ -1160,7 +1161,7 @@ def test_timeout_or_closing_the_stream_kills_the_process_group(fake):
         deadline = time.monotonic() + 5
         while (_alive(r["pid"]) or _alive(r["child"])) and time.monotonic() < deadline:
             time.sleep(0.05)
-        assert not _alive(r["pid"]) and not _alive(r["child"]), bid
+        assert not _alive(r["pid"]) and not _alive(r["child"]), (bid, _proc(r["pid"]), _proc(r["child"]))
     b, record = fake("qwen", "slowtext")
     gen = b.ask_stream("q", timeout=60)
     assert next(gen) == "Hello "
@@ -1170,7 +1171,7 @@ def test_timeout_or_closing_the_stream_kills_the_process_group(fake):
     deadline = time.monotonic() + 5
     while (_alive(r["pid"]) or _alive(r["child"])) and time.monotonic() < deadline:
         time.sleep(0.05)
-    assert not _alive(r["pid"]) and not _alive(r["child"])
+    assert not _alive(r["pid"]) and not _alive(r["child"]), (_proc(r["pid"]), _proc(r["child"]))
     assert not Path(r["cwd"]).exists()
 
 
