@@ -140,9 +140,11 @@ def test_drawings_it_cannot_read_are_refused_and_a_large_one_is_quick():
             figpdf.to_eps(bad)
     rows = "".join(f'<rect x="{i % 50 * 8}" y="{i // 50 * 8}" width="6" height="6" fill="#336699"/>'
                    f'<text x="{i % 50 * 8}" y="{i // 50 * 8 + 6}" font-size="5">{i}</text>' for i in range(2500))
-    t = time.monotonic()
+    # the work this takes (the process's own time, 0.2 s on a Mac), not the clock on the wall: beside the other
+    # test processes of a build it once waited 8.4 s for its turn (the Mac job of the v2.11.21 release run)
+    t = time.process_time()
     eps, _ = figpdf.to_eps(f'<svg xmlns="http://www.w3.org/2000/svg" width="400" height="400">{rows}</svg>')
-    assert time.monotonic() - t < 8 and eps.startswith(b"%!PS-Adobe-3.0 EPSF-3.0")
+    assert time.process_time() - t < 8 and eps.startswith(b"%!PS-Adobe-3.0 EPSF-3.0")
     assert len(re.findall(rb"^/g\d+\{", eps, re.M)) == 10  # ten digits: ten glyph outlines, however often they are used
 
 

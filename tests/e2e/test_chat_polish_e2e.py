@@ -97,9 +97,17 @@ def test_the_chat_opens_on_the_conversation_just_left_or_on_a_new_one(ctx, serve
     late.goto(server["base"] + "/")
     late.wait_for_function("window.__rb && window.__rb.S")
     late.locator("#btn-chat").click()
-    late.wait_for_function("fetch('/api/chats').then((r) => r.json()).then((t) => t.some((x) => x.key.startsWith('library~')))")
+    # (asked of the server until it is there: a promise handed to wait_for_function counts as true at once, so the
+    # list was read before the old conversation had been put away, on the Linux build of the v2.11.21 release run)
+    import time
+    end = time.time() + 20
+    while True:
+        with urllib.request.urlopen(server["base"] + "/api/chats", timeout=30) as r:
+            threads = json.load(r)
+        if any("~" in t["key"] for t in threads) or time.time() > end:
+            break
+        time.sleep(0.1)
     expect(late.locator("#chat-log .msg")).to_have_count(0)
-    threads = late.evaluate("fetch('/api/chats').then((r) => r.json())")
     assert [(t["key"].split("~")[0], t["count"]) for t in threads] == [("library", 2)] and "~" in threads[0]["key"]
     # closed and opened again in the same session: still the new one; and the old one opens from Past chats
     late.keyboard.press("Escape")
