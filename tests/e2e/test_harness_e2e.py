@@ -1,5 +1,5 @@
 """The harness in the page (static/harness.js): what a weaker model wrote instead of a figure becomes one with a
-click and no AI (a table of numbers: Make a chart; numbered steps: Make a diagram; a Python plot of inline numbers:
+click and no AI (a table of numbers: Make a chart; dated headings: Make a timeline; a Python plot of inline numbers:
 Show as chart), kept in the answer; and Polish sends a picture of a figure to the AI and swaps in its better block,
 with Show original to compare. The polish request is answered by a stand-in here (no AI)."""
 from __future__ import annotations
@@ -105,12 +105,11 @@ def test_a_table_steps_and_a_python_plot_become_figures(ctx, server):
     # made once: the chip doesn't come back for the same table
     expect(page.locator("#chat-log .msg.assistant").last.locator(".hx-chip", has_text="Make a chart")).to_have_count(0)
     log = page.locator("#chat-log .msg.assistant").last
-    log.locator(".hx-chip", has_text="Make a diagram").click()
-    expect(log.locator(".md-visual-diagram")).to_have_count(1)
-    d = json.loads(re.search(r"```diagram\n(.*?)\n```", _content(page), re.S).group(1))
-    assert [n["label"] for n in d["nodes"]][:2] == ["Raw spectra", "Dark subtraction"] and len(d["edges"]) == 4
-    assert d["nodes"][0]["sub"] == "from the spectrometer"
-    log = page.locator("#chat-log .msg.assistant").last
+    # numbered steps get no button: boxes in a row only repeat the list (the owner: "they won't really add anything")
+    expect(log.locator(".hx-chip", has_text="diagram")).to_have_count(0)
+    # the chart went in right after its table, where the button was: not at the end of the answer
+    src = _content(page)
+    assert src.index("| I2 |") < src.index("```chart") < src.index("The reduction goes like this"), src
     log.locator(".hx-chip", has_text="Show as chart").click()
     # the conversion is done when the answer holds its second chart block; drawing it (Vega, async) comes after,
     # and on a busy WebKit runner that took longer than expect's default 5 s
@@ -159,12 +158,8 @@ Efficiency trend: 48% (2010), 52% (2013), 55% (2016), 58% (2019).
 def test_numbered_headings_and_an_inline_series_become_figures(ctx, server):
     page = _open(ctx, server, HEADINGS)
     log = page.locator("#chat-log .msg.assistant").last
-    log.locator(".hx-chip", has_text="Make a diagram").click()
-    expect(page.locator("#chat-log .msg.assistant").last.locator(".md-visual-diagram")).to_have_count(1)
-    d = json.loads(re.search(r"```diagram\n(.*?)\n```", _content(page), re.S).group(1))
-    assert [n["label"] for n in d["nodes"]] == ["Raw spectra", "Dark subtraction", "Wavelength calibration"]
-    assert d["nodes"][0]["sub"] == "Collected from the spectrometer at 10 Hz"
-    assert "sub" not in d["nodes"][1]  # a formula isn't a detail line
+    expect(log.locator(".hx-chip", has_text="Make a chart")).to_have_count(1)
+    expect(log.locator(".hx-chip", has_text="diagram")).to_have_count(0)  # numbered headings get no button
     page.locator("#chat-log .msg.assistant").last.locator(".hx-chip", has_text="Make a chart").click()
     expect(page.locator("#chat-log .msg.assistant").last.locator(".md-visual-chart")).to_have_count(1)
     c = json.loads(re.search(r"```chart\n(.*?)\n```", _content(page), re.S).group(1))
@@ -207,18 +202,6 @@ def test_asked_for_a_page_and_given_prose_one_click_asks_for_it(ctx, server):
     assert page2.locator(".hx-wanted").count() == 0
 
 
-def test_hyphenated_words_stay_whole_in_a_made_diagram(ctx, server):
-    """Make a diagram splits "Label: detail" and "Label - detail", never a word with a hyphen in it ("96-well")."""
-    page = _open(ctx, server, "The assay:\n\n1. Seed cells in a 96-well plate\n2. Treat: drug for 24 h\n3. Wash - three times in PBS\n"
-                              "4. Read the cross-linked signal\n")
-    log = page.locator("#chat-log .msg.assistant").last
-    log.locator(".hx-chip", has_text="Make a diagram").click()
-    expect(log.locator(".md-visual-diagram")).to_have_count(1)
-    d = json.loads(re.search(r"```diagram\n(.*?)\n```", _content(page), re.S).group(1))
-    assert [n["label"] for n in d["nodes"]] == ["Seed cells in a 96-well plate", "Treat", "Wash", "Read the cross-linked signal"]
-    assert [n.get("sub") for n in d["nodes"]] == [None, "drug for 24 h", "three times in PBS", None]
-
-
 DOSES = """Here are the results:
 
 | Dose (µM) | Viability (%) |
@@ -243,37 +226,14 @@ def test_a_dose_table_charts_on_a_log_axis_named_by_its_columns(ctx, server):
     assert spec["title"] == "Viability by dose"
 
 
-def test_a_made_figure_goes_in_where_its_button_is_and_no_word_is_cut(ctx, server):
-    """The owner: "it should also insert it at the point of the button". The diagram was added at the end of the
-    answer, far from its list; and a long step was cut in the middle of a word ("travel upstream t")."""
-    answer = ("The stages:\n\n"
-              "1. **Electron emission**: the cathode emits electrons, some of which travel upstream toward the anode.\n"
-              "2. **Magnetic trapping**: a radial magnetic field traps the electrons in an azimuthal drift, which slows their motion to the anode.\n"
-              "3. **Ionization**: neutral xenon injected through the anode collides with the trapped electrons and is ionized in the channel over a short distance.\n\n"
-              "The efficiency depends on step 2.\n\nTo set one up:\n\n"
-              "1. Pump the chamber down below 1e-5 torr\n2. Heat the cathode for ten minutes\n"
-              "3. Ramp the anode voltage slowly while you watch the current and the oscillations on the scope\n\nThe end.\n")
-    page = _open(ctx, server, answer)
+def test_asked_for_a_diagram_and_given_steps_the_ai_is_asked_for_it(ctx, server):
+    """A list of steps is not turned into boxes here. When a diagram was asked for and the answer has none, one click
+    asks the AI for a real one."""
+    page = _open_intent(ctx, server, STEPS, "diagram")
+    page.evaluate("() => { window.__asked = []; window.__rb.sendChat = (q) => { window.__asked.push(String(q)); }; }")
     log = page.locator("#chat-log .msg.assistant").last
-    expect(log.locator(".hx-chip", has_text="Make a diagram")).to_have_count(2)
-    log.locator(".hx-chip", has_text="Make a diagram").first.click()
-    expect(log.locator(".md-visual-diagram")).to_have_count(1)
-    src = _content(page)
-    assert src.index("ionized in the channel") < src.index("```diagram") < src.index("The efficiency depends"), src
-    # on the page: right after the first list, before the paragraph that follows it
-    assert log.locator(".msg-body").evaluate(
-        "(b) => { const k = [...b.children], d = k.findIndex((e) => e.matches('.md-visual, .md-visual-diagram') || e.querySelector('.md-visual-diagram'));"
-        " return k[d - 1].tagName === 'OL' && /efficiency/.test(k[d + 1].textContent); }")
-    d = json.loads(re.search(r"```diagram\n(.*?)\n```", src, re.S).group(1))
-    subs = [n["sub"] for n in d["nodes"]]
-    assert subs[0] == "the cathode emits electrons, some of which travel upstream toward the anode"
-    assert subs[1] == "a radial magnetic field traps the electrons in an azimuthal drift"   # its first clause
-    assert subs[2].endswith("…") and answer.find(subs[2][:-1] + " ") > 0, subs[2]             # cut at a word
-    # the second list's diagram goes after the second list, and the first stays where it is
-    log = page.locator("#chat-log .msg.assistant").last
-    log.locator(".hx-chip", has_text="Make a diagram").click()
-    expect(log.locator(".md-visual-diagram")).to_have_count(2)
-    src = _content(page)
-    a, b = [m.start() for m in re.finditer(r"```diagram", src)]
-    assert a < src.index("The efficiency depends") < src.index("on the scope") < b < src.index("The end."), src
-    assert "watch the current and…" in src
+    chip = log.locator(".hx-wanted .hx-chip")
+    expect(chip).to_have_text("Show as diagram")
+    expect(log.locator(".hx-chip")).to_have_count(1)
+    chip.click()
+    assert page.evaluate("window.__asked") == ["Show that as a diagram."]

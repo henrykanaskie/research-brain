@@ -6,7 +6,7 @@
  *                   "Show original" swaps back. With "Polish figures automatically" (Settings › AI usage) each new
  *                   answer's figures are polished once, right after it is written.
  *   Rescue          what a weaker model wrote instead of a figure becomes one, here, with no AI: a table of numbers
- *                   gets "Make a chart", a numbered list of steps "Make a diagram", a Python plot of inline numbers
+ *                   gets "Make a chart", dated headings "Make a timeline", a Python plot of inline numbers
  *                   "Show as chart". The block is put into the answer right after what it was made from
  *                   (rb:answer-append, static/app.js).
  * window.RBHarness has the pure conversions (tests use them).
@@ -238,33 +238,6 @@
     spec.series = 'series';
     return spec;
   }
-  /** A diagram spec from list items: [{text, kids: [...]}] (top-level items with sub-items become groups). */
-  function listToDiagram(items, title) {
-    const clean = (s) => String(s).replace(/\*\*|__|`/g, '').replace(/^\s*(step\s*)?\d+[.):]\s*/i, '').trim();
-    const nodes = [], edges = [], groups = [];
-    let prev = null, n = 0;
-    const node = (text, group) => {
-      const t = clean(text);
-      // "Label: detail" or "Label - detail" keeps the detail as the second line; a hyphen inside a word ("96-well
-      // plate", "cross-link") is part of the label, so only a colon or a dash with a space before it splits
-      const m = /^(.{2,48}?)(?::|\s[–—-])\s*(.+)$/.exec(t);
-      const id = 'n' + (++n);
-      nodes.push({ id, label: clip(m ? m[1] : t, 64), ...(m ? { sub: brief(m[2], 96) } : {}), ...(group ? { group } : {}),
-        ...(/\?\s*$/.test(t) ? { shape: 'diamond' } : {}) });
-      if (prev) edges.push({ from: prev, to: id });
-      prev = id;
-      return id;
-    };
-    items.forEach((it, i) => {
-      if (it.kids && it.kids.length) {
-        const g = 'g' + (i + 1);
-        groups.push({ id: g, label: clip(clean(it.text), 40) });
-        for (const k of it.kids) node(k.text || k, g);
-      } else node(it.text);
-    });
-    if (nodes.length < 3) return null;
-    return { ...(title ? { title } : {}), nodes, edges, ...(groups.length ? { groups } : {}) };
-  }
   /** A chart spec from a Python plot of inline numbers (x = [..], y = [..], plt.plot/scatter/bar(x, y)). */
   function pythonToChart(code) {
     const lists = {};
@@ -283,8 +256,8 @@
       x: { field: 'x', title: lab('xlabel') || call[2] }, y: { field: 'y', title: lab('ylabel') || call[3] } };
   }
 
-  /** Steps or a timeline from a run of headings: "1. Raw spectra", "Step 2: Fit", or "1964 SERT-1" (with the first
-   *  sentence of the text under each as its detail). Returns {kind: 'diagram'|'timeline', items: [{label, detail}]}. */
+  /** A timeline from a run of dated headings: "1964 SERT-1" (with the first sentence of the text under each as its
+   *  detail). Returns {kind: 'timeline', items: [{date, label, detail}]} or null. */
   function headingRun(hs) {
     const first = (h) => {
       let n = h.nextElementSibling, t = '';
@@ -296,9 +269,6 @@
     const years = hs.map((h) => /^\s*((?:1[5-9]|20)\d\d)s?\b\s*[:.–—-]?\s*(.*)$/.exec(h.textContent.trim()));
     if (years.filter(Boolean).length >= 3)
       return { kind: 'timeline', items: hs.map((h, i) => years[i] && { date: years[i][1], label: (years[i][2] || years[i][1]).slice(0, 60), detail: first(h) }).filter(Boolean) };
-    const steps = hs.map((h) => /^\s*(?:step\s*)?\d+\s*[.):]\s*(.+)$/i.exec(h.textContent.trim()));
-    if (steps.filter(Boolean).length >= 3)
-      return { kind: 'diagram', items: hs.map((h, i) => steps[i] && { label: clip(steps[i][1].replace(/(?::|\s[–—-]).*$/, ''), 48), detail: first(h) }).filter(Boolean) };
     return null;
   }
   /** A series written inline: "48% (2010), 52% (2013), 55% (2016)" or "Xe: 4.1, Kr: 3.2, Ar: 2.1" (3 or more). */
@@ -334,20 +304,12 @@
     return (cut || t.slice(0, max - 1)).replace(/[,;:\s]+$/, '') + '…';
   }
 
-  /** A box's second line from a sentence: the sentence if it fits, else its first clause, else cut at a word. */
-  function brief(t, max) {
-    t = String(t || '').trim().replace(/[.!?;:,]+$/, '');
-    if (t.length <= max) return t;
-    const m = /^(.{12,}?)(?:[,;:]\s|\s\(|\s[–—-]\s|,?\s(?:which|that|where|while|so that|because)\s)/.exec(t);
-    return m && m[1].length <= max ? m[1] : clip(t, max);
-  }
-
   const USED = 'rb.rescued';
   function used(k) { return store.get(USED, []).includes(k); }
   function markUsed(k) { const u = store.get(USED, []); u.push(k); store.set(USED, u.slice(-500)); }
-  /** Which of the answer's top-level lists, tables or paragraphs `elm` is, so the figure made from it goes in right
+  /** Which of the answer's top-level tables or paragraphs `elm` is, so the figure made from it goes in right
    *  after it (static/app.js finds the same block in the answer's Markdown). null: the figure goes at the end. */
-  const KINDS = { list: ':scope > ol, :scope > ul', table: ':scope > .md-table, :scope > table', paragraph: ':scope > p' };
+  const KINDS = { table: ':scope > .md-table, :scope > table', paragraph: ':scope > p' };
   function place(msg, type, elm) {
     const body = msg.querySelector('.msg-body'), all = body && KINDS[type] ? $$(KINDS[type], body) : [];
     const k = all.indexOf(elm);
@@ -386,36 +348,18 @@
       const anchor = table.closest('.md-table') || table;
       anchor.after(el('div', { class: 'hx-chips' }, chip('Make a chart', 'Draw this table as a chart (made here, no AI)', () => append(msg, 'chart', spec, key, place(msg, 'table', anchor)))));
     }
-    for (const list of $$(':scope > ol, :scope > ul', body)) {
-      const lis = $$(':scope > li', list);
-      if (lis.length < 3) continue;
-      const intro = captionFor(list);
-      const steps = list.tagName === 'OL' || /\b(steps?|stages?|pipeline|process|workflow|procedure|phases?|cycle|mechanism|how it works)\b/i.test(intro);
-      if (!steps || lis.some((li) => li.textContent.length > 220)) continue;
-      const items = lis.map((li) => {
-        const sub = li.querySelector('ol, ul');
-        const text = [...li.childNodes].filter((n) => n !== sub).map((n) => n.textContent).join('').trim();
-        return { text, kids: sub ? $$(':scope > li', sub).map((k) => ({ text: k.textContent.trim() })) : [] };
-      });
-      const d = listToDiagram(items, intro);
-      if (!d) continue;
-      const key = 'l' + hash(JSON.stringify(items));
-      if (used(key)) continue;
-      list.after(el('div', { class: 'hx-chips' }, chip('Make a diagram', 'Draw these steps as a diagram (made here, no AI)', () => append(msg, 'diagram', d, key, place(msg, 'list', list)))));
-    }
-    // a run of numbered or dated headings (how small models often lay out steps and timelines)
+    // a run of dated headings (how small models often lay out a timeline). A list or a run of steps gets no
+    // button: boxes in a row made here only repeat the words, they do not show the steps (the owner: "they won't
+    // really add anything"). A diagram that was asked for is asked of the AI (wanted, below)
     const hs = $$(':scope > h2, :scope > h3, :scope > h4', body);
     const run = hs.length >= 3 && headingRun(hs);
     if (run) {
       const key = 'h' + hash(run.items.map((i) => i.label).join('|'));
       if (!used(key)) {
         const title = (body.querySelector(':scope > h1, :scope > p > strong') || {}).textContent || '';
-        const block = run.kind === 'timeline'
-          ? ['chart', { kind: 'timeline', title: title.slice(0, 80) || 'Timeline', events: run.items.map((i) => ({ date: i.date, label: i.label, detail: i.detail })) }]
-          : ['diagram', { ...(title ? { title: title.slice(0, 80) } : {}), nodes: run.items.map((i, k) => ({ id: 'n' + (k + 1), label: i.label, ...(i.detail ? { sub: brief(i.detail, 96) } : {}) })),
-            edges: run.items.slice(1).map((_, k) => ({ from: 'n' + (k + 1), to: 'n' + (k + 2) })) }];
+        const spec = { kind: 'timeline', title: title.slice(0, 80) || 'Timeline', events: run.items.map((i) => ({ date: i.date, label: i.label, detail: i.detail })) };
         hs[hs.length - 1].parentElement.append(el('div', { class: 'hx-chips' },
-          chip(run.kind === 'timeline' ? 'Make a timeline' : 'Make a diagram', 'Draw these as a figure (made here, no AI)', () => append(msg, block[0], block[1], key))));
+          chip('Make a timeline', 'Draw these as a figure (made here, no AI)', () => append(msg, 'chart', spec, key))));
       }
     }
     // a series of numbers written in a sentence
@@ -456,7 +400,7 @@
     const kind = msg.dataset.intent;
     if (!kind || !NAMES[kind] || msg.dataset.hxw || hasKind(body, kind)) return;
     msg.dataset.hxw = '1';
-    const made = $$('.hx-chip', body).find((b) => (kind === 'chart' && /chart|timeline/i.test(b.textContent)) || (kind === 'diagram' && /diagram/i.test(b.textContent)));
+    const made = $$('.hx-chip', body).find((b) => (kind === 'chart' && /chart|timeline/i.test(b.textContent)) );
     if (made) { made.classList.add('hx-want'); made.title += ' (what you asked for)'; return; }
     const rb = window.__rb;
     if (!rb || !rb.sendChat) return;
@@ -478,5 +422,5 @@
   window.addEventListener('rb:status', loadSetting);
   loadSetting();
 
-  window.RBHarness = { tableToChart, listToDiagram, pythonToChart, headingRun, inlineSeries, polish, pictureOf, loadSetting, hasKind };
+  window.RBHarness = { tableToChart, pythonToChart, headingRun, inlineSeries, polish, pictureOf, loadSetting, hasKind };
 })();
