@@ -8166,8 +8166,11 @@
     chatInstant = !place; chatFollow = !place; chatPinning = false;
     renderChat();
     if (place) { chatHold(place); chatLastPlace = place; resizingAnchor = resizingAnchor && place; }  // held while it draws
+    fitChatInput();  // a question kept from last time was put in the box while the chat was closed
     setTimeout(() => $('#chat-input').focus({ preventScroll: true }), 0);
   }
+  /** the question box is as tall as what is in it, up to 160 px */
+  function fitChatInput() { const t = $('#chat-input'); if (!t.value) return; t.style.height = 'auto'; t.style.height = Math.min(160, t.scrollHeight + 2) + 'px'; }
   function closeChat() { $('#chat').hidden = true; document.body.classList.remove('chat-open'); }
   /** Switch the chat to talk about one paper (id) or back to the whole library (null). Each scope keeps its
    *  own conversation. */
@@ -9159,6 +9162,7 @@
     if (hasImages && CI.busy()) { toast('Still preparing your image…', 'info'); return; }
     const images = hasImages ? CI.take() : [];
     const q = ta.value.trim() ? ta.value : 'Look at the image' + (images.length === 1 ? '' : 's') + ' I attached.'; ta.value = ''; ta.style.height = '';
+    LS.set('draft.chat', '');  // sent: no longer a question being typed
     $('#chat-preview').innerHTML = '';
     if (S.chatBusy) {  // still answering: queue it, sent once the answer finishes (chatDone)
       S.chatQueue.push(q.trim());
@@ -9181,6 +9185,10 @@
   }, true);
   void chatLE;
   $('#chat-input').addEventListener('input', (e) => { const t = e.target; t.style.height = 'auto'; t.style.height = Math.min(160, t.scrollHeight + 2) + 'px'; });
+  // A question being typed is kept at every keystroke, so closing the app, a crash or an update never loses it:
+  // it is back in the box the next time the app opens, until it is sent or deleted.
+  $('#chat-input').addEventListener('input', (e) => LS.set('draft.chat', e.target.value));
+  { const ta = $('#chat-input'), kept = LS.get('draft.chat', ''); if (kept && typeof kept === 'string' && !ta.value) { ta.value = kept; ta.dispatchEvent(new Event('input')); } }
   $('#btn-chat-clear').addEventListener('click', async () => {
     if (S.chatBusy) { toast('Wait for the current answer to finish first.', 'info'); return; }
     S.chatGen = (S.chatGen || 0) + 1;  // a remembered conversation still loading (restoreChat) doesn't come back

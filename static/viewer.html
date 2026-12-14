@@ -2005,12 +2005,19 @@ $("#askForm").addEventListener("submit", (e) => {
   if (ASK.busy) { toast(`${ASK.ai} is still answering`); return; }
   const q = askInput.value; if (!q.trim()) return;
   askInput.value = ""; askInput.style.height = "";
+  keepAskDraft();
   send(q);
 });
 askInput.addEventListener("keydown", (e) => {
   if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); $("#askForm").requestSubmit(); }
 });
+/* a question being typed about this paper is kept at every keystroke (closing the window, a crash or an update never
+   loses it) and is back in the box when the paper is opened again, until it is sent or deleted */
+const ASK_DRAFT = `rb.draft.ask.${ID}`;
+function keepAskDraft() { try { askInput.value ? localStorage.setItem(ASK_DRAFT, askInput.value) : localStorage.removeItem(ASK_DRAFT); } catch { /* storage full or off */ } }
 askInput.addEventListener("input", () => { askInput.style.height = "auto"; askInput.style.height = Math.min(160, askInput.scrollHeight + 2) + "px"; });
+askInput.addEventListener("input", keepAskDraft);
+try { const kept = localStorage.getItem(ASK_DRAFT); if (kept && !askInput.value) { askInput.value = kept; askInput.dispatchEvent(new Event("input")); } } catch { /* storage off */ }
 $("#askRelated").addEventListener("change", (e) => { ASK.related = e.target.checked; });
 $("#askNew").onclick = () => {
   if (ASK.busy) { toast(`Wait for ${ASK.ai} to finish first`); return; }
