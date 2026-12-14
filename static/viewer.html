@@ -1804,7 +1804,7 @@ async function loadAgent() {
 }
 
 /* answers cite "[[id]] p. N": this paper's pages jump here; other papers open in a new viewer tab */
-const CITE_RE = /\[\[([^\[\]\n|]+?)(?:\|([^\[\]\n]*))?\]\](?:,?[  ](?:pp?\.[  ]?(\d{1,4})|\(pp?\.[  ]?(\d{1,4})\)))?/g;
+const CITE_RE = /\[\[([^\[\]\n|]+?)(?:\|([^\[\]\n]*))?\]\](?:,?[  ](?:pp?\.[  ]?(\d{1,4})(?:[-–—]\d{1,4}|[  ][–—][  ]\d{1,4})?|\(pp?\.[  ]?(\d{1,4})(?:[-–—]\d{1,4}|[  ][–—][  ]\d{1,4})?\)))?/g;
 function citeSub(src, put, sources) {
   return src.replace(CITE_RE, (m, id, alias, p1, p2) => {
     id = id.trim(); const page = p1 || p2;

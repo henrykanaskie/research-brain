@@ -248,6 +248,10 @@ def test_a_citation_is_a_small_raised_number_at_the_end_of_what_it_cites(ctx, se
       return [c.dataset.fn, getComputedStyle(c).borderTopWidth, getComputedStyle(c, '::before').content]; }""", md)
     assert live == ["1", "0px", '"1"'], live
     assert msg.locator(".msg-body .cite").nth(2).evaluate("(el) => getComputedStyle(el, '::before').content") == '",1"'
+    # a range of pages is one citation, to its first page: the owner saw "-20" and "-6" left after the number
+    msg = _send(page, f"The resonance is described [[{pid}]] pp. 9-20. And again [[{pid}]] (p. 3–6).")
+    assert msg.locator(".msg-body").inner_text().strip() == "The resonance is described. And again."
+    assert f"/viewer/{pid}#page=9" in msg.locator(".msg-body .cite").first.get_attribute("href")
     if SHOTS:
         page.screenshot(path=f"{SHOTS}/cite-number.png")
     assert not page.errors, page.errors

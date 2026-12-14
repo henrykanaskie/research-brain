@@ -954,10 +954,11 @@
   }
   /** Chip for [[id]], [[Title]] or [[target|alias]]. With `put`, returns placeholder tokens; an alias
    *  holding math placeholders ($…$) stays outside them so the renderer can restore the math. */
-  /** [[id]], optionally followed by a page: "[[id]] p. 9", "[[id]], p. 9" or "[[id]] (p. 9)", or by a section of a
+  /** A range of pages ("[[id]] pp. 14-20") is one citation, to its first page: the "-20" is not left in the text.
+   *  [[id]], optionally followed by a page: "[[id]] p. 9", "[[id]], p. 9" or "[[id]] (p. 9)", or by a section of a
    *  linked article (link + text, no PDF): "[[id]] §3.2", "[[id]] (§3.2)", "[[id]] §"Results"". */
   const SEC_PAT = String.raw`(\d{1,3}(?:\.\d{1,3})*|[A-Z](?:\.\d{1,3})*(?![\w])|[IVX]{1,6}(?![\w])|"[^"\n]{1,60}"|“[^”\n]{1,60}”)`;
-  const CITE_RE = new RegExp(String.raw`\[\[([^\[\]\n|]+?)(?:\|([^\[\]\n]*))?\]\](?:,?[  ](?:pp?\.[  ]?(\d{1,4})|\(pp?\.[  ]?(\d{1,4})\)|§[  ]?` + SEC_PAT + String.raw`|\(§[  ]?` + SEC_PAT + String.raw`\)))?`, 'g');
+  const CITE_RE = new RegExp(String.raw`\[\[([^\[\]\n|]+?)(?:\|([^\[\]\n]*))?\]\](?:,?[  ](?:pp?\.[  ]?(\d{1,4})(?:[-–—]\d{1,4}|[  ][–—][  ]\d{1,4})?|\(pp?\.[  ]?(\d{1,4})(?:[-–—]\d{1,4}|[  ][–—][  ]\d{1,4})?\)|§[  ]?` + SEC_PAT + String.raw`|\(§[  ]?` + SEC_PAT + String.raw`\)))?`, 'g');
   const citeSub = (s, put) => s.replace(CITE_RE, (m, id, alias, p1, p2, s1, s2) => citeHtml(id.trim(), alias, put, p1 || p2, (s1 || s2 || '').replace(/^["“]|["”]$/g, '')));
   /** linked articles (link + text, no PDF file): a small link glyph, and citations that open the article */
   const LINK_SVG = '<svg class="ico-link" viewBox="0 0 16 16" width="12" height="12" aria-hidden="true"><path d="M6.6 9.4a2.6 2.6 0 0 0 3.7 0l2.4-2.4a2.6 2.6 0 0 0-3.7-3.7l-.9.9M9.4 6.6a2.6 2.6 0 0 0-3.7 0L3.3 9a2.6 2.6 0 0 0 3.7 3.7l.9-.9" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>';
