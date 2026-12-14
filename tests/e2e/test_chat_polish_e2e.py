@@ -97,16 +97,17 @@ def test_the_chat_opens_on_the_conversation_just_left_or_on_a_new_one(ctx, serve
     late.goto(server["base"] + "/")
     late.wait_for_function("window.__rb && window.__rb.S")
     late.locator("#btn-chat").click()
-    # (asked of the server until it is there: a promise handed to wait_for_function counts as true at once, so the
-    # list was read before the old conversation had been put away, on the Linux build of the v2.11.21 release run)
-    import time
-    end = time.time() + 20
-    while True:
-        with urllib.request.urlopen(server["base"] + "/api/chats", timeout=30) as r:
-            threads = json.load(r)
-        if any("~" in t["key"] for t in threads) or time.time() > end:
-            break
-        time.sleep(0.1)
+    # (asked of the server, in the page, until it is there: a promise handed to wait_for_function counts as true at
+    # once, so the list was read before the old conversation had been put away, on the Linux build of the v2.11.21
+    # release run. Asked from here in a loop, the page's own requests would wait: this test answers them, conftest)
+    threads = late.evaluate("""async () => {
+      for (let i = 0; i < 200; i++) {
+        const t = await (await fetch('/api/chats')).json();
+        if (t.some((x) => x.key.includes('~'))) return t;
+        await new Promise((r) => setTimeout(r, 100));
+      }
+      return [];
+    }""")
     expect(late.locator("#chat-log .msg")).to_have_count(0)
     assert [(t["key"].split("~")[0], t["count"]) for t in threads] == [("library", 2)] and "~" in threads[0]["key"]
     # closed and opened again in the same session: still the new one; and the old one opens from Past chats
