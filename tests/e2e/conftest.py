@@ -80,10 +80,19 @@ def ctx(browser, server):
     assert not external, f"the app tried to reach the network: {external}"
 
 
-# ---------------------------------------------------------------- WebKit and the app's CSP
-# Playwright's wait_for_function evaluates its string with eval. The app's CSP refuses eval, and bypass_csp only
-# lifts that reliably in Chromium: in WebKit it is sometimes refused anyway (after a reload, say), which made WebKit
-# tests fail at random. When that happens, wait the same way by polling page.evaluate, which the CSP doesn't affect.
+# ---------------------------------------------------------------- waiting for something in the page
+# Two things Playwright's wait_for_function does not do by itself, put right here for every test in this folder:
+#
+# A promise is not waited for. A check that asks the server ("fetch('/api/x').then((d) => d.done)") hands back a
+# promise, and Playwright takes the promise itself as "true": it asks once and goes on whatever the answer, even
+# false (measured in Chromium and WebKit: "() => Promise.resolve(false)" returns at once). Eighteen waits in this
+# folder were written that way, so each of those tests went on before the server had what it waited for, and
+# failed now and then on a slow build machine. A wait whose answer comes back false is asked again until it is
+# true or the time is up.
+#
+# Its string is evaluated with eval. The app's CSP refuses eval, and bypass_csp only lifts that reliably in
+# Chromium: in WebKit it is sometimes refused anyway (after a reload, say), which made WebKit tests fail at random.
+# When that happens, wait the same way by polling page.evaluate, which the CSP doesn't affect.
 def _patch_wait_for_function():
     try:
         from playwright.sync_api import Error as PwError, Page
@@ -94,21 +103,31 @@ def _patch_wait_for_function():
     real = Page.wait_for_function
 
     def wait_for_function(self, expression, *, arg=None, timeout=None, polling=None):
-        try:
-            return real(self, expression, arg=arg, timeout=timeout, polling=polling)
-        except PwError as e:
-            if "unsafe-eval" not in str(e):
-                raise
         import time
+        total = (timeout if timeout is not None else TIMEOUT) / 1000
+        end = time.monotonic() + total
         expr = expression.strip()
         fn = expr if expr.startswith(("(", "function", "async")) and "=>" in expr or expr.startswith("function") else f"() => ({expr})"
-        end = time.monotonic() + (timeout if timeout is not None else 30_000) / 1000
+        polled = False  # WebKit refused eval: asked with page.evaluate from here on
         while True:
-            value = self.evaluate(fn, arg) if arg is not None else self.evaluate(fn)
-            if value:
-                return value
+            left = max(1.0, (end - time.monotonic()) * 1000)
+            if not polled:
+                try:
+                    handle = real(self, expression, arg=arg, timeout=left, polling=polling)
+                    # true or false as the page sees it (a function or an element is true, and has no plain value)
+                    if handle.evaluate("(v) => !!v"):
+                        return handle
+                except PwError as e:
+                    if "unsafe-eval" not in str(e):
+                        raise
+                    polled = True
+                    continue
+            else:
+                value = self.evaluate(fn, arg) if arg is not None else self.evaluate(fn)
+                if value:
+                    return value
             if time.monotonic() > end:
-                raise TimeoutError(f"wait_for_function (polled after WebKit refused eval) timed out: {expr[:120]}")
+                raise TimeoutError(f"wait_for_function: not true after {total:.0f} s: {expr[:160]}")
             self.wait_for_timeout(100)
 
     wait_for_function._rb_polling = True
