@@ -80,11 +80,12 @@ def test_add_a_potx_in_settings_rename_it_and_remove_it(ctx, server, tmp_path):
         rows.first.locator(".sl-tpl-pick").click()
         expect(rows.first.locator(".sl-tpl-pick")).to_have_attribute("aria-checked", "true")
         assert page.request.get(server["base"] + "/api/slides/templates").json()["default"] == ""
-        page.once("dialog", lambda d: d.accept())
         sec.get_by_role("button", name="Remove Lab meeting").click()
+        # the app's own question, waited for: looked for once, right after the click, it was sometimes not there
+        # yet, so Remove was never pressed and the template stayed (2 rows; the v2.11.19 release run, WebKit)
         dlg = page.locator(".rb-confirm, [role=alertdialog], [role=dialog]").filter(has_text="Remove the template").last
-        if dlg.count():
-            dlg.get_by_role("button", name="Remove").click()
+        expect(dlg).to_be_visible()
+        dlg.get_by_role("button", name="Remove").click()
         expect(rows).to_have_count(1)
         assert page.request.get(server["base"] + "/api/slides/templates").json()["templates"] == []
     finally:
