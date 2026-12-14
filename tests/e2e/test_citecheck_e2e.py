@@ -252,6 +252,16 @@ def test_a_citation_is_a_small_raised_number_at_the_end_of_what_it_cites(ctx, se
     msg = _send(page, f"The resonance is described [[{pid}]] pp. 9-20. And again [[{pid}]] (p. 3–6).")
     assert msg.locator(".msg-body").inner_text().strip() == "The resonance is described. And again."
     assert f"/viewer/{pid}#page=9" in msg.locator(".msg-body .cite").first.get_attribute("href")
+    # brackets around a citation and its further pages are not shown: the owner saw "(5, p. 7)."
+    msg = _send(page, f"It is a quokka resonance ([[{pid}]] p. 9, p. 7). Seen twice ([[{pid}]] p. 3, Fig. 2; [[{pid}]]). "
+                      f"And once more [[{pid}]] pp. 3, 7 and 9. Not a citation's (own brackets), and [[{pid}]], 2019.")
+    assert msg.locator(".msg-body").inner_text().strip() == (
+        "It is a quokka resonance. Seen twice. And once more. Not a citation's (own brackets), and, 2019.")
+    assert "([" not in msg.locator(".msg-body").evaluate("(el) => el.textContent") and \
+        "p. 7)" in msg.locator(".msg-body").evaluate("(el) => el.textContent")
+    shown = msg.locator(".msg-body .cite").evaluate_all("(els) => els.map((el) => getComputedStyle(el, '::before').content)")
+    assert shown == ['"1"', '"1"', '",1"', '"1"', '"1"'], shown
+    assert f"/viewer/{pid}#page=9" in msg.locator(".msg-body .cite").first.get_attribute("href")
     if SHOTS:
         page.screenshot(path=f"{SHOTS}/cite-number.png")
     assert not page.errors, page.errors

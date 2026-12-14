@@ -411,13 +411,17 @@
       const k = idOf(c);
       if (!map.has(k)) map.set(k, next++);
       c.dataset.fn = String(map.get(k));
+      // a citation with no page carries its paper's title as bare text: kept, inside an element, so it is not shown
+      for (const w of Array.from(c.childNodes)) if (w.nodeType === 3) { const sp = h('span', { class: 'cite-t' }); w.replaceWith(sp); sp.append(w); }
       // the space before it is hidden, not removed: the answer's text stays as written (read aloud, found, copied)
-      const prev = c.previousSibling;
+      // its brackets and further pages (.cite-wrap, not shown) are looked past: what counts is the text before them
+      const back = (n) => { while (n && n.nodeType === 1 && n.classList.contains('cite-wrap')) n = n.previousSibling; return n; };
+      const prev = back(c.previousSibling);
       if (prev && prev.nodeType === 1 && prev.classList.contains('cite-gap')) continue;
       let t = prev;
       while (t && t.nodeType === 1 && t.classList.contains('rb-new') && !isCite(t)) t = t.lastChild;  // a live answer's new words
       if (t && t.nodeType !== 3) t = null;
-      const between = !!t && /^[\s,;]*$/.test(t.data) && isCite(prev.previousSibling);
+      const between = !!t && /^[\s,;]*$/.test(t.data) && isCite(back(prev.previousSibling));
       if (isCite(prev) || between) c.classList.add('cite-next');
       const at = !t || !t.data ? -1 : between ? 0 : t.data.search(/\s+$/);
       if (at < 0) continue;
@@ -959,7 +963,36 @@
    *  linked article (link + text, no PDF): "[[id]] §3.2", "[[id]] (§3.2)", "[[id]] §"Results"". */
   const SEC_PAT = String.raw`(\d{1,3}(?:\.\d{1,3})*|[A-Z](?:\.\d{1,3})*(?![\w])|[IVX]{1,6}(?![\w])|"[^"\n]{1,60}"|“[^”\n]{1,60}”)`;
   const CITE_RE = new RegExp(String.raw`\[\[([^\[\]\n|]+?)(?:\|([^\[\]\n]*))?\]\](?:,?[  ](?:pp?\.[  ]?(\d{1,4})(?:[-–—]\d{1,4}|[  ][–—][  ]\d{1,4})?|\(pp?\.[  ]?(\d{1,4})(?:[-–—]\d{1,4}|[  ][–—][  ]\d{1,4})?\)|§[  ]?` + SEC_PAT + String.raw`|\(§[  ]?` + SEC_PAT + String.raw`\)))?`, 'g');
-  const citeSub = (s, put) => s.replace(CITE_RE, (m, id, alias, p1, p2, s1, s2) => citeHtml(id.trim(), alias, put, p1 || p2, (s1 || s2 || '').replace(/^["“]|["”]$/g, '')));
+  const citeOne = (id, alias, put, p1, p2, s1, s2) => citeHtml(id.trim(), alias, put, p1 || p2, (s1 || s2 || '').replace(/^["“]|["”]$/g, ''));
+  /** What an answer writes around a citation only to say where in the paper: the brackets of "([[id]] p. 5)", and
+   *  the further pages and figures of "[[id]] p. 5, p. 7" or "([[id]] p. 5, Fig. 2)". It stays in the text, inside
+   *  .cite-wrap, which a chat answer does not show (style.css): there the citation is its number and nothing else. */
+  const MORE_PAGES = String.raw`((?:(?:,|;|,?[  ]and|[  ]&)[  ]?(?:pp?\.[  ]?)?\d{1,4}(?:[-–—]\d{1,4})?)+)(?=[  ]?[).,;:]|[  ]?$|\n)`;
+  const CITE_MORE_RE = new RegExp(CITE_RE.source + `(?:${MORE_PAGES})?`, 'g');
+  const CITE_GROUP_RE = /\((\[\[[^\[\]\n]+\]\][^()\[\]\n]{0,60}(?:\[\[[^\[\]\n]+\]\][^()\[\]\n]{0,60})*)\)/g;
+  const LOC_PIECE = /^(?:[\s ,;.&–—-]|and\b|(?:pp?\.|pages?|figs?\.?|figures?|tables?|eqs?\.?|equations?|secs?\.?|sections?|§|abstract|appendix|chapters?|ch\.|lines?|footnotes?)(?![a-z])|[A-Z]?\d+(?:\.\d+)*[a-z]?\b)*$/i;
+  const citeWrap = (t, put) => put(`<span class="cite-wrap">${esc(t)}</span>`);
+  function citeSub(s, put) {
+    if (!put) return s.replace(CITE_RE, (m, ...a) => citeOne(a[0], a[1], put, a[2], a[3], a[4], a[5]));
+    s = s.replace(CITE_GROUP_RE, (m, inner) => {
+      const parts = [];
+      let at = 0;
+      for (const c of inner.matchAll(CITE_RE)) {
+        const gap = inner.slice(at, c.index);
+        if (!LOC_PIECE.test(gap)) return m;
+        if (gap) parts.push(citeWrap(gap, put));
+        parts.push(citeOne(c[1], c[2], put, c[3], c[4], c[5], c[6]));
+        at = c.index + c[0].length;
+      }
+      const tail = inner.slice(at);
+      if (!LOC_PIECE.test(tail)) return m;
+      return citeWrap('(', put) + parts.join('') + citeWrap(tail + ')', put);
+    });
+    return s.replace(CITE_MORE_RE, (m, id, alias, p1, p2, s1, s2, more) => {
+      const c = citeOne(id, alias, put, p1, p2, s1, s2);
+      return !more ? c : (p1 || p2) ? c + citeWrap(more, put) : c + more;  // ", 2019" after a bare citation is the answer's own
+    });
+  }
   /** linked articles (link + text, no PDF file): a small link glyph, and citations that open the article */
   const LINK_SVG = '<svg class="ico-link" viewBox="0 0 16 16" width="12" height="12" aria-hidden="true"><path d="M6.6 9.4a2.6 2.6 0 0 0 3.7 0l2.4-2.4a2.6 2.6 0 0 0-3.7-3.7l-.9.9M9.4 6.6a2.6 2.6 0 0 0-3.7 0L3.3 9a2.6 2.6 0 0 0 3.7 3.7l.9-.9" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>';
   const httpUrl = (u) => (/^https?:\/\//i.test(String(u || '')) ? String(u) : '');

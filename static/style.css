@@ -505,7 +505,7 @@ a.cite { text-decoration: none; }
 }
 #chat-log .msg.assistant .msg-body .cite[data-fn]::before { content: attr(data-fn); }
 #chat-log .msg.assistant .msg-body .cite[data-fn].cite-next::before { content: "," attr(data-fn); }
-#chat-log .msg.assistant .msg-body .cite-gap { display: none; }
+#chat-log .msg.assistant .msg-body :is(.cite-gap, .cite-wrap) { display: none; }
 #chat-log .msg.assistant .msg-body .cite[data-fn] > * { display: none; }
 .src .src-num { font: 600 10px/1 var(--sans); color: var(--ink-3); font-variant-numeric: tabular-nums; flex: none; }
 .cite .cite-page { margin-left: 0; color: inherit; font-variant-numeric: tabular-nums; font-weight: 600; }
