@@ -943,3 +943,47 @@ def test_a_new_answers_page_is_looked_over_once_and_what_is_wrong_goes_to_the_ai
     page.wait_for_timeout(4500)
     assert len(asked) == 1
     assert page.errors == []
+
+
+def test_polish_sends_a_picture_of_the_page_as_it_stands_and_swaps_in_the_better_page(page):
+    """The owner, 2026-12-15, asked whether the AI should review a page from a screenshot: "yes i want that review
+    pass". Nothing outside a sealed page can picture it, so the page draws itself (its canvases as they are now,
+    its controls at their present values) and Polish sends that picture with the page's code. The better page takes
+    its place in the answer, and Show original brings the first one back."""
+    import base64
+    import io
+    from PIL import Image
+    better = SOUND.replace("<h1>Sound page</h1>", "<h1 id=\"ok\">Sound page, polished</h1>")
+    asked = []
+
+    def polish(route):
+        if route.request.method == "GET":
+            return route.fulfill(status=200, content_type="application/json", body='{"available": true, "auto": false}')
+        asked.append(json.loads(route.request.post_data))
+        route.fulfill(status=200, content_type="application/json", body=json.dumps({"src": better, "lang": "page"}))
+    page.route("**/api/blocks/polish", polish)
+    page.evaluate("window.dispatchEvent(new CustomEvent('rb:status'))")
+    _answer(page, "```page\n" + SOUND + "\n```")
+    f = _frame(page)
+    expect(f.locator("h1")).to_have_text("Sound page")
+    # the slider moved: the picture must show the page as it is now, not as it started
+    f.locator("#rate").evaluate("(r) => { r.value = '10'; r.dispatchEvent(new Event('input', { bubbles: true })); }")
+    expect(f.locator("#v")).to_have_text("10")
+    btn = page.locator("#chat-log .md-visual-page .hx-polish")
+    expect(btn).to_be_visible()
+    btn.click()
+    expect(_frame(page).locator("#ok")).to_have_text("Sound page, polished", timeout=20000)
+    assert len(asked) == 1 and asked[0]["lang"] == "page" and asked[0]["src"].strip() == SOUND
+    img = Image.open(io.BytesIO(base64.b64decode(asked[0]["image"].split(",", 1)[1]))).convert("RGB")
+    assert img.width >= 300 and img.height >= 200, img.size
+    px = img.load()
+    blue = sum(1 for x in range(0, img.width, 3) for y in range(0, img.height, 3)
+               if abs(px[x, y][0] - 0x22) < 30 and abs(px[x, y][1] - 0x55) < 30 and abs(px[x, y][2] - 0xAA) < 30)
+    dark = sum(1 for x in range(0, img.width, 3) for y in range(0, img.height, 3) if sum(px[x, y]) < 200)
+    # the bar the canvas shows at rate 10 (300 by 100 px: far more than the 60 px wide bar it started with), and text
+    assert blue * 9 > 300 * 100 * 0.6, blue
+    assert dark > 40, dark
+    page.wait_for_function("window.__rb.S.chat[1].content.includes('Sound page, polished')")
+    page.locator("#chat-log .md-visual-page .hx-swap", has_text="Show original").click()
+    expect(_frame(page).locator("h1")).to_have_text("Sound page")
+    assert page.errors == []

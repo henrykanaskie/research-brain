@@ -13,7 +13,7 @@
  */
 (() => {
   'use strict';
-  const POLISHABLE = new Set(['chart', 'diagram', 'mermaid', 'svg']);
+  const POLISHABLE = new Set(['chart', 'diagram', 'mermaid', 'svg', 'page']);
   const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
   const el = (tag, attrs = {}, ...kids) => {
     const n = document.createElement(tag);
@@ -66,6 +66,8 @@
   /** A PNG (data URL) of a figure as the app draws it, on paper white (what a reader of a paper would see). */
   async function pictureOf(box, lang, src) {
     const F = window.RBFigures;
+    // a page draws its own picture, as it stands now (static/pages.js picture): nothing outside can picture it
+    if (lang === 'page') return window.RBPages.picture(box.querySelector('.pg-wrap'));
     try {
       if (lang === 'diagram' && F && F.diagramText) {
         const r = await F.diagramText(src, F.paper(), 900);
@@ -124,7 +126,7 @@
     if (!POLISHABLE.has(lang) || !src || busy.has(src)) return false;
     busy.add(src);
     const btn = box.querySelector('.hx-polish');
-    if (btn) { btn.disabled = true; btn.textContent = 'Polishing…'; }
+    if (btn) { btn.disabled = true; btn.textContent = lang === 'page' ? 'Polishing (a few minutes)…' : 'Polishing…'; }
     try {
       const image = await pictureOf(box, lang, src);
       const r = await fetch('/api/blocks/polish', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ lang, src, image, auto }) });
@@ -134,7 +136,9 @@
       // the look you gave it (Edit figure, static/figedit.js) stays on the polished figure
       if (out && window.RBFigEdit) out = window.RBFigEdit.carry(lang, d.lang || lang, src, out);
       if (!out || out === src) { if (!auto) say('It looked fine as it was: nothing to change.', 'info'); return false; }
-      if (window.RBBlocks && window.RBBlocks.get(d.lang || lang) && window.RBBlocks.get(d.lang || lang).draw) {
+      if (lang === 'page') {
+        try { window.RBPages.check(out); } catch (e) { throw new Error('the polished page could not be shown (' + (e.message || e) + '), so the original stays'); }
+      } else if (window.RBBlocks && window.RBBlocks.get(d.lang || lang) && window.RBBlocks.get(d.lang || lang).draw) {
         try { await window.RBBlocks.get(d.lang || lang).draw(out, { dark: false, lang: d.lang || lang }); } catch (e) { throw new Error('the polished version did not draw (' + (e.message || e) + '), so the original stays'); }
       }
       remember(src, out);
@@ -156,7 +160,8 @@
     if (!tools) return;
     box.dataset.hx = '1';
     const btn = el('button', { type: 'button', class: 'btn btn-text btn-sm hx-polish', text: 'Polish',
-      title: 'Your AI looks at a picture of this figure and improves it (one request to your AI plan)',
+      title: lang === 'page' ? 'Your AI looks at a picture of this page as it is now and improves it (one longer request to your AI plan)'
+        : 'Your AI looks at a picture of this figure and improves it (one request to your AI plan)',
       onclick: () => polish(box) });
     btn.hidden = !(setting && setting.available);
     tools.prepend(btn);
@@ -176,9 +181,17 @@
     const last = msgs[msgs.length - 1];
     if (!last) return;
     await new Promise((r) => setTimeout(r, 1500));  // drawn when the answer is finished
+    // a page is looked over first (static/pages.js: its faults fixed, which may redraw the answer), then polished
+    // from a picture of the page that came out of that
+    if ($$('.pg-wrap', last).length) await new Promise((r) => setTimeout(r, 2000));  // (a page that fails as it starts is being fixed by then)
+    await Promise.all($$('.pg-wrap', last).map((w) => (w.__rbLook ? w.__rbLook() : null)));
+    for (const box of $$('.md-visual-page', last)) {
+      const src = srcOf(box);
+      if (src && !pairOf(src) && box.querySelector('.pg-frame')) await polish(box, { auto: true });
+    }
     for (const box of $$('.md-visual', last)) {
       const src = srcOf(box);
-      if (!POLISHABLE.has(langOf(box)) || !src || pairOf(src)) continue;
+      if (langOf(box) === 'page' || !POLISHABLE.has(langOf(box)) || !src || pairOf(src)) continue;
       for (let i = 0; i < 20 && !box.querySelector('.md-visual-fig svg'); i++) await new Promise((r) => setTimeout(r, 300));
       if (box.isConnected && box.querySelector('.md-visual-fig svg')) await polish(box, { auto: true });
     }

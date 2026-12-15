@@ -14,7 +14,7 @@ from pydantic import BaseModel
 
 from . import agents, budget, cancel as cancel_mod, formats, fsio, paths as _paths, privacy
 
-POLISH_LANGS = {"chart", "diagram", "mermaid", "svg"}
+POLISH_LANGS = {"chart", "diagram", "mermaid", "svg", "page"}
 REPAIRS_FILE = "block-repairs.json"
 REPAIRS_KEEP = 300
 

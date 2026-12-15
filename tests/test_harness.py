@@ -174,8 +174,18 @@ def test_polish_shows_the_agent_its_figure_and_goes_through_the_privacy_log(serv
         # not a PNG, or nothing to polish: refused before anything is sent
         n = len(see.prompts)
         assert c.post("/api/blocks/polish", json={"lang": "chart", "src": "{}", "image": "aGVsbG8="}).status_code == 400
-        assert c.post("/api/blocks/polish", json={"lang": "page", "src": "<p>", "image": PNG}).status_code == 400
+        assert c.post("/api/blocks/polish", json={"lang": "manim", "src": "<p>", "image": PNG}).status_code == 400
         assert len(see.prompts) == n
+        # a page is polished too, since the owner asked for it (2026-12-15: "yes i want that review pass"): the AI
+        # sees the picture the page drew of itself and is told to look at it as its designer, not to pare it down
+        c.put("/api/agents/active", json={"id": "fake-eyes"})
+        see.script.append("```page\n<!doctype html><html><body><h1>Better</h1></body></html>\n```")
+        r = c.post("/api/blocks/polish", json={"lang": "page", "src": "<!doctype html><html><body><h1>First</h1></body></html>",
+                                               "image": "data:image/png;base64," + PNG})
+        assert r.status_code == 200 and r.json() == {"src": "<!doctype html><html><body><h1>Better</h1></body></html>", "lang": "page"}
+        prompt = see.prompts[-1][0]
+        assert "<h1>First</h1>" in prompt and "as it is drawn right now" in prompt and "overlapping, clipped" in prompt
+        assert "Do not shrink it or cut features" in prompt and "FEWER elements" not in prompt
         # an agent that can't see images: never asked, and the setting says so
         c.put("/api/agents/active", json={"id": "fake-blind"})
         assert c.get("/api/blocks/polish").json()["available"] is False

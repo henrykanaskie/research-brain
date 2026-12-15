@@ -210,6 +210,7 @@
     else if (d.type === 'rb-page-error') f.onError && f.onError(String(d.message || 'error').slice(0, 500));
     else if (d.type === 'rb-page-ready') f.onReady && f.onReady();
     else if (d.type === 'rb-page-escape') f.onEscape && f.onEscape();
+    else if (d.type === 'rb-page-picture') { const w = f.onPicture; f.onPicture = null; if (w) w(typeof d.image === 'string' && d.image.startsWith('data:image/png;base64,') ? d.image : '', String(d.message || '')); }
     else if (d.type === 'rb-page-inspect') f.onInspect && f.onInspect((Array.isArray(d.findings) ? d.findings : []).filter((x) => typeof x === 'string' && x.trim()).slice(0, 8).map((x) => x.slice(0, 300)));
     else if (d.type === 'rb-page-rec-state') f.onRecState && f.onRecState(d);
     else if (d.type === 'rb-page-rec-done') f.onRecDone && f.onRecDone(d);
@@ -410,10 +411,9 @@
     // number belongs, a page wider than its room, a slider that changes nothing, an error it logged. Those go to
     // the AI once, as an error does, and the better page takes this one's place. The page you see is never touched
     // by the look itself (its sliders are moved in the copy).
-    wrap.__rbLook = () => new Promise((resolve) => {
+    wrap.__rbLook = () => st.look || (st.look = new Promise((resolve) => {
       const shown = wrap.querySelector('.pg-frame');
-      if (st.looked || !shown || !err.hidden || st.tried.has(st.src)) { resolve(null); return; }
-      st.looked = true;
+      if (!shown || !err.hidden || st.tried.has(st.src)) { resolve(null); return; }
       const src = st.src;
       let over = false;
       const twin = frame(src, {
@@ -438,7 +438,7 @@
         opacity: '0', pointerEvents: 'none', zIndex: '-1' });
       twin.setAttribute('aria-hidden', 'true'); twin.tabIndex = -1; twin.classList.add('pg-twin');
       wrap.append(twin);
-    });
+    }));
     wrap.__rbReload = () => { st.loadedAt = 0; load(); };
     load();
     const note = el('div', { class: 'pg-note', hidden: true, role: 'status', text: 'Looking the page over and improving it…' });
@@ -626,5 +626,17 @@
     if (!last) return;
     setTimeout(() => { for (const w of last.querySelectorAll('.pg-wrap')) if (w.__rbLook && w.isConnected) w.__rbLook(); }, STARTUP_MS + 500);
   });
-  window.RBPages = { check, themeCSS, saveHtml, openLarger, liveCard, liveKeep, liveParts };
+  /** A PNG (data URL) of a page as it stands now, drawn by the page itself (app/pages_api.py shoot). */
+  function picture(wrap) {
+    return new Promise((resolve, reject) => {
+      const ifr = wrap && wrap.querySelector('.pg-frame:not(.pg-twin)');
+      let hit = null;
+      for (const [t, f] of frames) if (f.iframe === ifr) hit = [t, f];
+      if (!hit || !ifr.contentWindow) { reject(new Error('the page is not showing')); return; }
+      const timer = setTimeout(() => { hit[1].onPicture = null; reject(new Error('the page did not answer')); }, 12000);
+      hit[1].onPicture = (image, message) => { clearTimeout(timer); if (image) resolve(image); else reject(new Error(message || 'the page could not be drawn as a picture')); };
+      ifr.contentWindow.postMessage({ type: 'rb-page-shoot', token: hit[0] }, '*');
+    });
+  }
+  window.RBPages = { check, picture, themeCSS, saveHtml, openLarger, liveCard, liveKeep, liveParts };
 })();

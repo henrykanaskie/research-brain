@@ -252,8 +252,61 @@ REPORTER = r"""<script>(function () {
     }
     return best;
   }
+  // ---- a picture of the page as it stands, for Polish (static/harness.js): the app cannot picture a sealed frame
+  // from outside, so the page draws itself. A copy of the document (its style sheets, each canvas as the image it
+  // shows now, each control at its present value, no scripts) is laid into an SVG and painted on a canvas. Checked
+  // in Chromium and WebKit: a data: SVG leaves the canvas readable. Pictures from the internet are left out.
+  function shoot() {
+    function fail(m) { post({ type: 'rb-page-picture', image: '', message: String(m).slice(0, 200) }); }
+    try {
+      var d = document.documentElement, b = document.body;
+      var w = Math.max(320, Math.min(d.clientWidth || window.innerWidth, 1400));
+      var h = Math.max(200, Math.min(Math.max(d.scrollHeight, b ? b.scrollHeight : 0), 2600));
+      var copy = d.cloneNode(true);
+      var from = d.querySelectorAll('canvas, input, textarea, select, img'), to = copy.querySelectorAll('canvas, input, textarea, select, img');
+      for (var i = 0; i < from.length && i < to.length; i++) {
+        var a = from[i], c = to[i], tag = a.tagName;
+        if (tag === 'CANVAS') {
+          var im = document.createElement('img'), box = a.getBoundingClientRect();
+          try { im.setAttribute('src', a.toDataURL('image/png')); } catch (e) {}
+          for (var k = 0; k < a.attributes.length; k++) if (/^(id|class|style)$/.test(a.attributes[k].name)) im.setAttribute(a.attributes[k].name, a.attributes[k].value);
+          im.style.width = box.width + 'px'; im.style.height = box.height + 'px';
+          c.parentNode.replaceChild(im, c);
+        } else if (tag === 'IMG') {
+          if (!/^data:/i.test(a.getAttribute('src') || '')) c.removeAttribute('src');
+          c.removeAttribute('srcset');
+        } else if (tag === 'TEXTAREA') { c.textContent = a.value;
+        } else if (tag === 'SELECT') {
+          for (var o = 0; o < c.options.length; o++) { if (o === a.selectedIndex) c.options[o].setAttribute('selected', ''); else c.options[o].removeAttribute('selected'); }
+        } else if (a.type === 'checkbox' || a.type === 'radio') { if (a.checked) c.setAttribute('checked', ''); else c.removeAttribute('checked');
+        } else if (a.type !== 'file' && a.type !== 'password') c.setAttribute('value', a.value);
+      }
+      var drop = copy.querySelectorAll('script, template, noscript, link, iframe, video, audio, object, embed, base, meta');
+      for (var j = 0; j < drop.length; j++) drop[j].parentNode.removeChild(drop[j]);
+      var css = copy.querySelectorAll('style');   // (a style sheet may not fetch anything either)
+      for (var q = 0; q < css.length; q++) css[q].textContent = css[q].textContent.replace(/@import[^;]*;/gi, '').replace(/url\(\s*(['"]?)(?!data:)[^)]*\1\s*\)/gi, 'none');
+      var bg = getComputedStyle(b).backgroundColor, bg2 = getComputedStyle(d).backgroundColor, clear = /^(transparent|rgba\(0, 0, 0, 0\))$/;
+      var paper = !clear.test(bg) ? bg : !clear.test(bg2) ? bg2 : '#FFFFFF';
+      var xml = new XMLSerializer().serializeToString(copy);
+      var svg = '<svg xmlns="http://www.w3.org/2000/svg" width="' + w + '" height="' + h + '"><foreignObject x="0" y="0" width="' + w + '" height="' + h + '">' + xml + '</foreignObject></svg>';
+      var img = new Image();
+      img.onerror = function () { fail('the page could not be drawn as a picture'); };
+      img.onload = function () {
+        try {
+          var k = Math.min(1.5, 1600 / w), cv = document.createElement('canvas');
+          cv.width = Math.round(w * k); cv.height = Math.round(h * k);
+          var g = cv.getContext('2d');
+          g.fillStyle = paper; g.fillRect(0, 0, cv.width, cv.height);
+          g.drawImage(img, 0, 0, cv.width, cv.height);
+          post({ type: 'rb-page-picture', image: cv.toDataURL('image/png'), w: w, h: h });
+        } catch (e) { fail(e && e.message || e); }
+      };
+      img.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg);
+    } catch (e) { fail(e && e.message || e); }
+  }
   window.addEventListener('message', function (e) {
     if (e.source !== window.parent || !e.data || e.data.token !== T) return;
+    if (e.data.type === 'rb-page-shoot') { shoot(); return; }
     if (e.data.type === 'rb-page-rec-start') {
       if (rec && rec.state === 'recording') return;
       var c = bestCanvas();

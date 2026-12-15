@@ -328,6 +328,15 @@ def repair_instruction(lang: str, tier: str = "rich") -> str:
 
 # Polish is an editor's pass, not a decorator's: the first version (round 2) asked for annotations, emphasis and
 # icons and the figures came back busier (mean 7.17 -> 7.42). A good edit usually removes things; this asks for that.
+PAGE_LOOK = ("(1) anything overlapping, clipped, cut off or running out of its box: labels on top of each other or on "
+             "top of lines in a drawing, text over a control, a legend over the data. (2) the centrepiece: is the "
+             "live picture of the system large, legible and the first thing seen, or small, cramped or mostly empty? "
+             "Give it the room and redraw it for this width (fewer or shorter labels, labels moved clear, a taller "
+             "drawing) instead of scaling it down. (3) hierarchy and spacing: one clear title, readouts that stand "
+             "out, even gaps, nothing floating or misaligned, no wall of grey text before the picture. (4) empty or "
+             "broken areas: a blank drawing, a chart with no curve, an axis without labels or units, a value that "
+             "reads NaN. (5) does it hold at this width AND when the frame is wide (use the room, lay out in "
+             "columns when there is space).")
 POLISH_CHECK = {
     "chart": "Check, in this order: (1) one message: does the title state the finding in a few words, the subtitle the "
              "conditions? (2) is it the simplest chart kind that shows it, with strong visual hierarchy and one clear "
@@ -360,6 +369,15 @@ def polish_instruction(lang: str, tier: str = "rich") -> str:
     t = ((f or {}).get("tiers") or {}).get(_tier(tier, lang)) or {}
     rules = f"{f['when']} {t.get('how', f['how'])}" if f else ""
     check = POLISH_CHECK.get(lang, "Is it clear, correct and readable, with nothing clipped, crowded or overlapping?")
+    if lang == "page":
+        # a page is not a figure to pare down: it is looked at as a designer would look at a screenshot of their
+        # own work (the owner, 2026-12-15: pages are "not super outstanding", and "yes i want that review pass")
+        return ("The picture shows an interactive ```page you wrote (BLOCK, below) as it is drawn right now, at the "
+                "width it has in the chat (often narrow, like a phone). Look at it the way its designer would look at "
+                "a screenshot of their own work, and fix what you see: " + PAGE_LOOK + " Keep what the page is about, "
+                "its model, numbers and facts, and every control that works. Do not shrink it or cut features. If "
+                "nothing needs fixing, return it unchanged. Reply with ONLY the whole page, one fenced ```page block, "
+                "nothing before or after it." + (f"\nWhat this block is: {rules}" if rules else ""))
     return ("The picture shows how the app drew a ```" + lang + " block you wrote (BLOCK, below). Edit it the way a "
             "journal's figure editor would: clarity first, and an improved figure usually has FEWER elements, not more. "
             + check + " Keep every number, name and fact in the block (never invent or drop data). If it is already "
