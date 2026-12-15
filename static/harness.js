@@ -145,7 +145,8 @@
       replaceBlock(lang, src, out, d.lang, box);
       return true;
     } catch (e) {
-      if (!auto) say(`Couldn’t polish it: ${e.message || e}`, 'error');
+      if (e && e.name === 'AbortError') { if (!auto) say('Polishing stopped. The figure is as it was.', 'info'); }
+      else if (!auto) say(`Couldn’t polish it: ${e.message || e}`, 'error');
       return false;
     } finally {
       busy.delete(src);

@@ -1,0 +1,105 @@
+"""Anything that takes time says so and can be stopped (static/slow.js). The owner, 2026-12-15: "for everything that
+takes time, there should be a stop/exit and also a progress indicator of some kind so the user can know if it's
+stuck or not".
+
+- a request to the app still unanswered after 2.5 s gets a row at the top: its name and a time that counts;
+- one that waits on the AI has a Stop: the server is told to stop that very request (the id it was sent with), the
+  page's wait ends with "Stopped.", the row goes;
+- one that changes something and is not the AI's has the row and the time, and no Stop (the server would finish it);
+- one that only reads has a Stop; a quick request never shows a row; a stream is left to the chat.
+
+Run:  python -m pytest -q tests/e2e/test_slow_requests_e2e.py
+"""
+from __future__ import annotations
+
+import json
+import re
+
+import pytest
+
+pytest.importorskip("playwright.sync_api")
+from playwright.sync_api import expect  # noqa: E402
+
+ASK = """([path, method]) => { window.__got = window.__got || {};
+  fetch(path, { method, headers: { 'Content-Type': 'application/json' }, body: method === 'GET' ? undefined : '{}' })
+    .then((r) => r.text()).then((t) => { window.__got[path] = 'answered: ' + t; }, (e) => { window.__got[path] = e.name + ': ' + e.message; }); }"""
+
+
+def test_a_slow_request_shows_its_time_and_stops_on_the_server(ctx, server):
+    held, cancelled, seen = {}, [], {}
+
+    def hold(route):
+        if route.request.method == "GET" and "slowread" not in route.request.url:
+            return route.fallback()             # (the app's own reads at startup)
+        path = route.request.url.split("?")[0].replace(server["base"], "")
+        seen[path] = route.request.headers.get("x-rb-stream", "")
+        held[path] = route                      # never answered by itself
+
+    def cancel(route):
+        cancelled.append(json.loads(route.request.post_data)["id"])
+        route.fulfill(content_type="application/json", body='{"stopped": true}')
+
+    page = ctx.new_page()
+    page.route(re.compile(r"/api/(blocks/polish|import/url|slowread|topics/auto-sort)$"), hold)
+    page.route("**/api/stream/cancel", cancel)
+    page.route("**/api/quickone", lambda r: r.fulfill(content_type="application/json", body='{"ok": true}'))
+    page.goto(server["base"] + "/")
+    page.wait_for_function("window.__rb && window.__rb.S && window.__rbSlow")
+    rows = page.locator("#tasks .task.slow")
+
+    # a quick request: no row, ever
+    page.evaluate(ASK, ["/api/quickone", "POST"])
+    page.wait_for_function("(window.__got['/api/quickone'] || '').startsWith('answered: ')")
+    page.wait_for_timeout(3000)
+    expect(rows).to_have_count(0)
+
+    # waits on the AI: nothing for the first two seconds, then its name, a time that counts, and Stop
+    page.evaluate(ASK, ["/api/blocks/polish", "POST"])
+    page.wait_for_timeout(1500)
+    expect(rows).to_have_count(0)
+    row = page.locator("#tasks .task.slow[data-path='/api/blocks/polish']")
+    expect(row).to_be_visible(timeout=5000)
+    expect(row.locator(".t-name")).to_have_text("Polishing")
+    first = row.locator(".t-state").inner_text()
+    assert re.fullmatch(r"\d+ s", first), first
+    page.wait_for_function("(t) => document.querySelector('#tasks .task.slow .t-state').textContent !== t", arg=first)
+    assert int(row.locator(".t-state").inner_text().split()[0]) > int(first.split()[0])    # it counts: not stuck
+    assert seen["/api/blocks/polish"] and len(seen["/api/blocks/polish"]) >= 16             # the request was named
+
+    # changes something and is not the AI's: the row and the time, no Stop
+    page.evaluate(ASK, ["/api/import/url", "POST"])
+    imp = page.locator("#tasks .task.slow[data-path='/api/import/url']")
+    expect(imp).to_be_visible(timeout=6000)
+    expect(imp.locator(".t-name")).to_have_text("Downloading")
+    assert imp.locator(".t-stop").count() == 0 and seen["/api/import/url"] == ""
+    # only reads: Stop ends the page's wait
+    page.evaluate(ASK, ["/api/slowread", "GET"])
+    rd = page.locator("#tasks .task.slow[data-path='/api/slowread']")
+    expect(rd).to_be_visible(timeout=6000)
+    expect(rd.locator(".t-name")).to_have_text("Working")
+    rd.get_by_role("button", name="Stop").click()
+    page.wait_for_function("window.__got['/api/slowread'] === 'AbortError: Stopped.'")
+    expect(rd).to_have_count(0)
+    assert cancelled == []                                   # (nothing on the server to stop for a read)
+
+    # Stop on the AI's: the server is told to stop that very request, the wait ends, the row goes
+    row.get_by_role("button", name="Stop").click()
+    page.wait_for_function("window.__got['/api/blocks/polish'] === 'AbortError: Stopped.'")
+    expect(row).to_have_count(0)
+    page.wait_for_function("true")
+    assert cancelled == [seen["/api/blocks/polish"]], (cancelled, seen)
+    expect(imp).to_be_visible()                              # the other one is still running, and says so
+
+    # a request the page itself gives up on (its own signal) is stopped on the server too
+    page.evaluate("""() => { window.__ctl = new AbortController();
+      fetch('/api/topics/auto-sort', { method: 'POST', body: '{}', headers: { 'Content-Type': 'application/json' }, signal: window.__ctl.signal }).catch((e) => { window.__sort = e.name; }); }""")
+    page.wait_for_timeout(400)
+    page.evaluate("window.__ctl.abort()")
+    page.wait_for_function("window.__sort === 'AbortError'")
+    page.wait_for_timeout(300)
+    assert cancelled[-1] == seen["/api/topics/auto-sort"] and len(cancelled) == 2
+
+    # answered at last: its row goes
+    held["/api/import/url"].fulfill(content_type="application/json", body='{"id": "n1"}')
+    page.wait_for_function("(window.__got['/api/import/url'] || '').startsWith('answered: ') && window.__got['/api/import/url'].includes('n1')")
+    expect(page.locator("#tasks .task.slow")).to_have_count(0)

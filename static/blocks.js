@@ -47,7 +47,8 @@
       try {
         const opt = { method: 'POST', headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ lang: norm(lang), src: String(src).slice(0, 60000), error: String(error || '').slice(0, 2000) }) };
-        if (ctl) { opt.signal = ctl.signal; inflight.add(ctl); if (window.__rb && window.__rb.stoppable) window.__rb.stoppable(opt, ctl.signal); }
+        // (static/slow.js names the request: aborting it, here or with its own Stop, stops the AI on the server too)
+        if (ctl) { opt.signal = ctl.signal; inflight.add(ctl); }
         const r = await fetch('/api/blocks/repair', opt);
         if (!r.ok) return '';
         const d = await r.json();

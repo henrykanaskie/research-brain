@@ -641,6 +641,10 @@ body.panel-open .chat { right: var(--panel-w); }
 .task .t-state { color: var(--ink-2); margin-left: auto; font-variant-numeric: tabular-nums; }
 .task .prog { position: relative; height: 2px; background: var(--rule); width: 72px; flex: none; }
 .task .prog i { position: absolute; inset: 0 auto 0 0; background: var(--ink-2); }
+/* a request that is taking time (static/slow.js): its name, how long it has run, and Stop. Over every dialog. */
+.tasks:has(.task.slow) { z-index: 1200; }
+.task.slow { min-width: 260px; }
+.task .t-stop { margin-left: 4px; }
 
 .toasts { position: fixed; left: 16px; bottom: 16px; z-index: 80; display: flex; flex-direction: column; gap: 6px; align-items: flex-start; max-width: min(440px, calc(100vw - 32px)); }
 .toast { display: flex; gap: 12px; align-items: center; font-size: 13px; line-height: 1.45; background: var(--sheet); border: 1px solid var(--rule); border-left: 2px solid var(--ink-2); padding: 9px 12px; cursor: pointer; animation: toastIn .15s ease-out; }
