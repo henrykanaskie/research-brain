@@ -547,3 +547,16 @@ def test_no_pictures_that_was_never_asked_is_unknown_once_the_adapter_can_show_o
     B.reads_images = False                       # an adapter that still cannot: the fact holds
     paths.save_settings({capability.KEY: {capability.key_of(b): old}})
     assert capability.record(b)["can"]["images"] is False
+
+
+def test_a_check_that_is_stopped_keeps_nothing(srv):
+    """Stopped from the page (the row of the running job, app/cancel.py job()): no half-made record is kept, which
+    would have chosen the short brief for an AI that was never asked the rest."""
+    from research_brain import cancel, capability as c
+    with standin("good") as st:
+        b = _ollama(st)
+        with cancel.job("capability-ollama", "Checking what Ollama can do"):
+            with pytest.raises(c.CheckError, match="You stopped the check"):
+                c.check(b, progress=lambda p: cancel.cancel("capability-ollama") if p["step"] == 2 else None)
+        assert c.record(b) is None and len(st.seen) == 1
+        assert c.check(b)["requests"] == 4          # asked again, it runs in full

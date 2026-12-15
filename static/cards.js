@@ -304,6 +304,7 @@
       if (j.state === 'running') { P.job.message = `${j.message || 'Suggesting ideas'}…`; paint(); P.poll = setTimeout(tick, 700); return; }
       P.poll = null; P.job = null;
       if (j.state === 'done') toast(j.message || 'Done', j.added ? 'ok' : 'info');
+      else if (j.state === 'stopped') toast(j.message || 'Stopped.', 'info');
       else toast(j.message || 'Suggesting ideas failed', 'error');
       await load(pid, false);
       if (window.__rb && rb.refreshGraph) rb.refreshGraph();

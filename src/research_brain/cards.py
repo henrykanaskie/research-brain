@@ -884,7 +884,9 @@ def extract(cs: CardStore, note: dict, fulltext: str, backend, *, job: dict | No
             clock=time.monotonic) -> dict:
     """Run one extraction for a paper (blocking). `ask(instruction, context)` -> reply text; defaults to the
     agents layer with purpose "card-extraction". Only the paper's own text (and its abstract) is sent.
-    Returns {"added": [cards], "dropped", "duplicates", "calls", "errors"}."""
+    Returns {"added": [cards], "dropped", "duplicates", "calls", "errors"}, and "stopped": True when it was
+    stopped part way (app/cancel.py): the ideas from the parts read before the stop are kept."""
+    from . import cancel
     pid = note["id"]
     jid = (job or {}).get("id")
     pt = PaperText(cut_references(fulltext or ""), note.get("abstract") or "")
@@ -926,11 +928,21 @@ def extract(cs: CardStore, note: dict, fulltext: str, backend, *, job: dict | No
         context = f"PAPER TEXT (part {n} of {len(wins)}; [[page N]] and [[section ...]] mark where pages and sections start):\n\n{w['text']}"
         reply, raw = None, ""
         for attempt in range(2):
-            raw = ask(instruction if not attempt else instruction + "\n\nYour last reply wasn't valid JSON. Reply with only the JSON object.", context)
+            if cancel.cancelled():  # stopped (app/cancel.py): what the parts before this one gave is kept
+                break
+            try:
+                raw = ask(instruction if not attempt else instruction + "\n\nYour last reply wasn't valid JSON. Reply with only the JSON object.", context)
+            except Exception:
+                if cancel.cancelled():
+                    break
+                raise
             res["calls"] += 1
             reply = parse_cards_reply(raw)
             if reply is not None:
                 break
+        if cancel.cancelled():
+            res["stopped"] = True
+            break
         if reply is None:
             res["errors"].append(f"Part {n}: the reply wasn't readable JSON.")
             reply = []

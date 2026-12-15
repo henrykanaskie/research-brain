@@ -407,6 +407,7 @@ def check(b, progress=None) -> dict:
     """Run the check on `b` and keep what it found. Returns the record. CheckError when the first request already
     fails (not installed, not signed in, the server is off, the plan's buffer): then nothing is kept or changed.
     A later request that fails counts as "could not be checked" for its part (None), which chooses the short brief."""
+    from . import cancel
     from .agents.base import AgentError, ToolGuardError
     key, model, known = key_of(b), model_name(b), facts(b)
     t0 = time.monotonic()
@@ -421,9 +422,15 @@ def check(b, progress=None) -> dict:
         if progress:
             progress({"step": i + 1, "of": len(steps), "label": label})
 
+    def stopped() -> None:
+        # stopped from the page (app/cancel.py): nothing is kept, so a half-made check never chooses the brief
+        if cancel.cancelled():
+            raise CheckError("You stopped the check. Nothing was changed.")
+
     for i, step in enumerate(steps):
         say(i, {"brief": "Asking for an answer in an exact shape", "page": "Asking for a small interactive page",
                 "context": "Asking it to recall the start of a long text", "images": "Showing it a plain picture"}[step])
+        stopped()
         try:
             requests += 1
             if step == "brief":
@@ -444,11 +451,13 @@ def check(b, progress=None) -> dict:
                 can["json"] = False
             errors[step] = str(e)[:300]
         except AgentError as e:
+            stopped()
             if i == 0:
                 raise CheckError(str(e)[:400] or f"{getattr(b, 'name', 'The AI')} did not answer.")
             if step == "images":      # a model that takes no pictures often answers with an error: it does not read them
                 can["images"] = False
             errors[step] = str(e)[:300]
+    stopped()
     if sees is False:
         can["images"] = False
     rec = {"v": VERSION, "agent": str(getattr(b, "id", "")), "model": model, "at": datetime.now().isoformat(timespec="seconds"),
@@ -481,8 +490,10 @@ def start(b, only_new: bool = False) -> bool:
         _failed.pop(key, None)
 
     def work() -> None:
+        from . import cancel
         try:
-            check(b, progress=lambda p: _run.update(p))
+            with cancel.job(f"capability-{getattr(b, 'id', '')}", f"Checking what {getattr(b, 'name', 'your AI')} can do"):
+                check(b, progress=lambda p: _run.update(p))
         except CheckError as e:
             _failed[key] = str(e)
         except Exception as e:  # noqa: BLE001 (a check never takes anything down)

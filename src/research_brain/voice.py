@@ -192,13 +192,15 @@ def install(part: str = "voice") -> dict:
             if _dstate["state"] == "installing" or dictate_ready():
                 return status()
             _dstate.update(state="installing", progress=0.0, error="", step="Preparing")
-        threading.Thread(target=_install_dictation, daemon=True, name="rb-dictation-install").start()
+        threading.Thread(target=_job, args=("dictation-setup", "Setting up dictation", _install_dictation), daemon=True,
+                         name="rb-dictation-install").start()
         return status()
     with _lock:
         if _state["state"] == "installing" or (ready() and hear_ready()):
             return status()
         _state.update(state="installing", progress=0.0, error="", step="Preparing")
-    threading.Thread(target=_install, daemon=True, name="rb-voice-install").start()
+    threading.Thread(target=_job, args=("voice-setup", "Setting up the natural voice", _install), daemon=True,
+                     name="rb-voice-install").start()
     return status()
 
 
@@ -216,16 +218,44 @@ def _make_env(step) -> None:
     step("Setting up the environment", 0.02)
     from . import updates
     if Path(_uv()).exists():
-        subprocess.run([_uv(), "venv", "-q", "-p", updates.uv_python(), str(env)], check=True, capture_output=True, timeout=600)
+        _sub([_uv(), "venv", "-q", "-p", updates.uv_python(), str(env)], 600)
     else:
-        subprocess.run([sys.executable, "-m", "venv", str(env)], check=True, capture_output=True, timeout=600)
+        _sub([sys.executable, "-m", "venv", str(env)], 600)
+
+
+STOPPED = "You stopped the setup. Start it again to carry on from where it was."
+
+
+def _stopped() -> None:
+    """Stopped from the page (app/cancel.py job()): the setup ends here. What is in place stays, so the next start
+    carries on from it."""
+    from . import cancel
+    if cancel.cancelled():
+        raise RuntimeError(STOPPED)
+
+
+def _sub(cmd: list[str], timeout: float) -> None:
+    """Run one step of the setup to its end (an error when it fails, like subprocess.run(check=True)). A Stop
+    kills it with its children."""
+    from . import cancel, procs
+    _stopped()
+    p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, **procs.popen_kwargs())
+    cancel.track(p)
+    try:
+        out, err = p.communicate(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        cancel.kill(p)
+        raise
+    _stopped()
+    if p.returncode:
+        raise subprocess.CalledProcessError(p.returncode, cmd, out, err)
 
 
 def _pip(packages, step, label: str, progress: float) -> None:
     step(label, progress)
     from . import netgate
     netgate.check(label)  # Offline is on: nothing is downloaded
-    subprocess.run(_pip_command(packages), check=True, capture_output=True, timeout=1200)
+    _sub(_pip_command(packages), 1200)
 
 
 def _pip_command(packages) -> list[str]:
@@ -245,8 +275,14 @@ def _fetch_whisper(model: str) -> None:
     """Download a Whisper model into voice/whisper (faster-whisper's own download, from Hugging Face)."""
     code = ("import sys; from faster_whisper import WhisperModel; "
             "WhisperModel(sys.argv[2], device='cpu', compute_type='int8', download_root=sys.argv[1])")
-    subprocess.run([str(_python()), "-c", code, str(root() / "whisper"), model], check=True, capture_output=True,
-                   timeout=3600)
+    _sub([str(_python()), "-c", code, str(root() / "whisper"), model], 3600)
+
+
+def _job(sid: str, name: str, fn) -> None:
+    """A setup is listed with its time and a Stop while it runs (app/cancel.py job())."""
+    from . import cancel
+    with cancel.job(sid, name):
+        fn()
 
 
 def _install_dictation() -> None:
@@ -284,7 +320,7 @@ def _install() -> None:
             _step("Installing the listening software", 0.08)
             from . import netgate
             netgate.check("the listening software")
-            subprocess.run(_pip_command(HEAR_PACKAGES), check=True, capture_output=True, timeout=1200)
+            _sub(_pip_command(HEAR_PACKAGES), 1200)
             (d / ".ok-whisper").write_text(time.strftime("%Y-%m-%d"), encoding="utf-8")
         total = sum(s for _, s in FILES.values())
         done = 0
@@ -305,6 +341,7 @@ def _install() -> None:
             with urllib.request.urlopen(req, timeout=60, context=_tls_context()) as r, open(part, "wb") as f:
                 while True:
                     chunk = r.read(1 << 20)
+                    _stopped()
                     if not chunk:
                         break
                     f.write(chunk)
@@ -321,7 +358,7 @@ def _install() -> None:
             _step("Downloading the listening model", 0.97)
             code = ("import sys; from faster_whisper import WhisperModel; "
                     f"WhisperModel({WHISPER_MODEL!r}, device='cpu', compute_type='int8', download_root=sys.argv[1])")
-            subprocess.run([str(_python()), "-c", code, str(d / "whisper")], check=True, capture_output=True, timeout=1800)
+            _sub([str(_python()), "-c", code, str(d / "whisper")], 1800)
             (d / ".ok-hear").write_text(time.strftime("%Y-%m-%d"), encoding="utf-8")
         _state.update(state="ready", progress=1.0, step="", error="")
     except subprocess.CalledProcessError as e:

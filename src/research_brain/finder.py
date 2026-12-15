@@ -129,8 +129,10 @@ def start(store, topic: str, detail: str = "", since: str = "any", *, backend=No
         RUNNING.add(sid)
 
     def work():
+        from . import cancel
         try:
-            run(store, sid, backend=backend, sources=sources, cites=cites, copies=copies)
+            with cancel.job(sid, "Finding papers"):  # listed with its time and a Stop while it runs (app/cancel.py)
+                run(store, sid, backend=backend, sources=sources, cites=cites, copies=copies)
         except Exception as e:  # never leave a search stuck on "running"
             _finish(store, sid, {"error": str(e)[:300] or e.__class__.__name__})
         finally:
@@ -167,6 +169,10 @@ def run(store, sid: str, *, backend=None, sources=None, cites=None, copies=None)
         err = ""
     except Exception as e:  # no agent, signed out: say so on the search
         r, err = {"proposals": [], "turns": 0, "lookups": 0, "chars_sent": 0, "note": ""}, str(e)[:300] or e.__class__.__name__
+    from . import cancel
+    stopped = cancel.cancelled()  # stopped from the page: what it had proposed is kept, and the search says so
+    if stopped:
+        err = "You stopped this search."
     in_lib = scout.library_keys(store.all())
     added = []
     with _lock:
@@ -185,7 +191,8 @@ def run(store, sid: str, *, backend=None, sources=None, cites=None, copies=None)
             have.add(key)
             added.append(item)
         _save(store, data)
-    look_for_free_copies(store, [i["id"] for i in added], copies)
+    if not stopped:
+        look_for_free_copies(store, [i["id"] for i in added], copies)
     _finish(store, sid, {"turns": r["turns"], "lookups": r["lookups"], "chars_sent": r["chars_sent"],
                          "proposed": len(r["proposals"]), "added": len(added), "note": r.get("note") or "", "error": err})
     return {"added": added, "error": err}

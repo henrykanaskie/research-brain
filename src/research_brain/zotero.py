@@ -908,9 +908,18 @@ def start_import(store, collection_key: str | None, include_pdfs: bool, include_
         JOBS[job["id"]] = job
 
     def run():
+        from . import cancel
+        with cancel.job(job["id"], "Importing from Zotero"):  # listed with its time and a Stop (app/cancel.py)
+            _run()
+
+    def _run():
+        from . import cancel
         try:
             lib = _Library(store)
             for it in items:
+                if cancel.cancelled():  # between two papers, so none is left half imported; the page says how
+                    job["state"], job["message"] = "error", "You stopped the import."   # many came in, and that
+                    return                                                               # running it again goes on
                 job["current"] = it["title"]
                 try:
                     r = import_item(store, lib, it, include_pdfs, include_annotations)

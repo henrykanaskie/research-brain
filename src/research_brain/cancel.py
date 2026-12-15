@@ -20,6 +20,9 @@ time, there should be a stop/exit"): the server binds every named request that i
 own for as long as its handler runs (server._stoppable_request, through request_stream below), so an AI process
 started anywhere under it is killed by the same POST /api/stream/cancel. That binding travels with the request's
 context into the worker thread that runs the handler; a thread bound by hand (bound()) comes first.
+Work the app does in a thread of its own (suggesting ideas, Find papers, an import) is stoppable the same way and
+is listed while it runs (job() and jobs() below): the page shows each one with its time and a Stop, wherever the
+user is (static/slow.js), so no job has to build a Stop of its own.
 A cancel that arrives before its stream has started (Stop pressed while the library is still being searched) is
 remembered for a minute, and the stream starts stopped.
 """
@@ -93,6 +96,42 @@ def request_stream(sid: str):
         except ValueError:  # left in another context than it was entered in: that context is gone with the request
             pass
         end(st)
+
+
+# the background jobs running now: id -> {"id", "name", "t0"}. `announce` (set by the server) is called when the
+# list changes, so the page hears of a job at once.
+_jobs: dict[str, dict] = {}
+announce = None
+
+
+def _told() -> None:
+    fn = announce
+    if fn is not None:
+        _run(fn)
+
+
+@contextmanager
+def job(sid: str, name: str):
+    """The work of this thread, for as long as the block lasts, is the background job `sid`: it can be stopped by
+    POST /api/stream/cancel {id: sid} (an AI process it started is killed, cancelled() turns true for its loop),
+    and it is listed in jobs() under `name`, a few plain words that say what it is doing ("Suggesting ideas")."""
+    with request_stream(sid) as st:
+        with _lock:
+            _jobs[sid] = {"id": sid, "name": name, "t0": time.monotonic()}
+        _told()
+        try:
+            yield st
+        finally:
+            with _lock:
+                _jobs.pop(sid, None)
+            _told()
+
+
+def jobs() -> list[dict]:
+    """The background jobs running now, oldest first: [{"id", "name", "seconds": how long it has run}]."""
+    now = time.monotonic()
+    with _lock:
+        return [{"id": j["id"], "name": j["name"], "seconds": int(now - j["t0"])} for j in _jobs.values()]
 
 
 @contextmanager

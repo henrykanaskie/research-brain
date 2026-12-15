@@ -266,7 +266,11 @@ def acquire(store, nid: str, meta: dict | None = None, *, email: str = "", hashe
     except Exception as e:  # Unpaywall down, odd data...
         cands = []
         tried.append({"source": "unpaywall", "error": str(e)[:200]})
+    from . import cancel
     for source, url in cands:
+        if cancel.cancelled():  # stopped from the page (app/cancel.py job()): no further source is tried
+            rec["message"] = "You stopped the search for a free copy."
+            break
         if time.monotonic() - started > DEADLINE:
             tried.append({"source": source, "url": url, "error": "skipped (time limit)"})
             continue
@@ -337,8 +341,10 @@ def schedule(store, nid: str, meta: dict | None = None, **kw) -> bool:
         _running.add(nid)
 
     def run():
+        from . import cancel
         try:
-            with _sem:
+            # listed with its time and a Stop from the moment it has a turn, not while it waits for one
+            with _sem, cancel.job(f"pdf-{nid}", "Looking for a free PDF"):
                 acquire(store, nid, meta, **kw)
         except Exception as e:
             print(f"[research_brain] open-access PDF for {nid} skipped: {e!r}")

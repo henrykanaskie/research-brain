@@ -140,11 +140,42 @@ def _connect(addr: str, port: int, timeout: tuple = TIMEOUT) -> socket.socket:
     return sock
 
 
+STOPPED = "Stopped."
+
+
+def _stopped() -> None:
+    """The work this download is for was stopped from the page (app/cancel.py): it ends here."""
+    from . import cancel
+    if cancel.cancelled():
+        raise FetchError(STOPPED, 499)
+
+
+def _shut(conn) -> None:
+    """End `conn` from another thread: a read that is waiting on a site that sends nothing fails at once."""
+    try:
+        if conn.sock is not None:
+            conn.sock.shutdown(socket.SHUT_RDWR)
+    except OSError:
+        pass
+
+
+def _answer(conn) -> "_Response":
+    """The response on `conn`, its request sent. A Stop of the work it is for shuts the connection, so a download
+    that hangs ends too, not only one that moves."""
+    from . import cancel
+    unhook = cancel.on_cancel(lambda: _shut(conn))
+    try:
+        return _Response(conn, conn.getresponse(), unhook)
+    except BaseException:
+        unhook()
+        raise
+
+
 class _Response:
     """The few bits of a requests.Response that download_pdf uses."""
 
-    def __init__(self, conn, resp):
-        self._conn, self._resp = conn, resp
+    def __init__(self, conn, resp, on_close=None):
+        self._conn, self._resp, self._on_close = conn, resp, on_close
         self.status_code = resp.status
         self.headers = {k: v for k, v in resp.getheaders()}
 
@@ -157,6 +188,8 @@ class _Response:
 
     def close(self):
         try:
+            if self._on_close:
+                self._on_close()
             self._resp.close()
         finally:
             self._conn.close()
@@ -179,7 +212,7 @@ def _open(url: str, addr: str | None = None):
                      ("Accept-Encoding", "identity"), ("Connection", "close")):
             conn.putheader(k, v)
         conn.endheaders()
-        return _Response(conn, conn.getresponse())
+        return _answer(conn)
     except BaseException:
         conn.close()
         raise
@@ -209,6 +242,7 @@ def download_pdf(url: str, max_bytes: int | None = None) -> tuple[Path, str]:
         addrs = check_url(cur)
         r, last = None, None
         for addr in _pick(addrs):
+            _stopped()
             try:
                 r = _open(cur, addr)
                 break
@@ -216,6 +250,7 @@ def download_pdf(url: str, max_bytes: int | None = None) -> tuple[Path, str]:
                 raise
             except Exception as e:  # ConnectionError, timeout, TLS failure: try the next checked address
                 last = e
+        _stopped()
         if r is None:
             raise FetchError(f"Couldn't download the PDF: {last}", 502)
         try:
@@ -244,6 +279,7 @@ def download_pdf(url: str, max_bytes: int | None = None) -> tuple[Path, str]:
             try:
                 with dest.open("wb") as f:
                     for chunk in r.iter_content(1 << 16):
+                        _stopped()
                         if time.monotonic() > deadline:
                             raise FetchError(f"The download took longer than {int(TOTAL_TIMEOUT)} s", 504)
                         if not chunk:
@@ -256,11 +292,14 @@ def download_pdf(url: str, max_bytes: int | None = None) -> tuple[Path, str]:
                             if len(head) >= 1024 and b"%PDF" not in head:
                                 raise FetchError("That link isn't a PDF", 415)
                         f.write(chunk)
+                _stopped()  # (a connection shut by a Stop reads as the end of the file)
                 if b"%PDF" not in head:
                     raise FetchError("That link isn't a PDF", 415)
             except BaseException as e:
                 import shutil
                 shutil.rmtree(tmpdir, ignore_errors=True)
+                if not isinstance(e, FetchError):
+                    _stopped()
                 if isinstance(e, (socket.timeout, TimeoutError)):
                     raise FetchError("The site stopped sending data", 504)
                 if isinstance(e, (OSError, http.client.HTTPException)) and not isinstance(e, FetchError):
@@ -309,7 +348,7 @@ def _request(url: str, addr: str, method: str, headers: dict, body: bytes | None
         for k, v in hdrs.items():
             conn.putheader(k, v)
         conn.endheaders(body)
-        return _Response(conn, conn.getresponse())
+        return _answer(conn)
     except BaseException:
         conn.close()
         raise
@@ -330,6 +369,7 @@ def _read_capped(r, max_bytes: int, deadline: float) -> bytes:
         if size > max_bytes:
             raise FetchError(f"The response is larger than {max_bytes} bytes", 413)
         out.append(chunk)
+    _stopped()  # (a connection shut by a Stop reads as the end of the answer)
     return b"".join(out)
 
 
@@ -396,7 +436,7 @@ def _request_local(port: int, path: str, method: str, headers: dict, body: bytes
     try:
         conn.request(method, path, body=body, headers={"User-Agent": UA, "Accept-Encoding": "identity",
                                                        "Connection": "close", **headers})
-        return _Response(conn, conn.getresponse())
+        return _answer(conn)
     except BaseException:
         conn.close()
         raise

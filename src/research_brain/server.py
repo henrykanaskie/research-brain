@@ -5182,6 +5182,17 @@ def _sse(gen, request: Request | None = None) -> StreamingResponse:
 
 
 event_bus = live.EventBus()
+
+
+# The background jobs running now (app/cancel.py job()): the page shows each with its time and a Stop
+# (static/slow.js), and hears at once when one starts or ends.
+#   GET /api/jobs -> {"jobs": [{"id", "name", "seconds"}]}        stop one: POST /api/stream/cancel {id}
+@app.get("/api/jobs")
+def api_jobs():
+    return {"jobs": cancel_mod.jobs()}
+
+
+cancel_mod.announce = lambda: event_bus.publish({"type": "jobs", "jobs": cancel_mod.jobs()})
 _watcher = live.VaultWatcher(store, event_bus)
 
 
@@ -7132,7 +7143,7 @@ finder_api.install(app, store=store, publish=event_bus.publish, match_question=_
 
 # ---------------------------------------------------------------- open viewer tabs: citations reuse them (app/viewers.py)
 from . import viewers as viewers_mod  # noqa: E402
-viewers_mod.install(app, publish=event_bus.publish)
+viewers_mod.install(app, publish=event_bus.publish, app_window=desktop_active)
 
 # ---------------------------------------------------------------- novelty check (app/novelty.py, app/novelty_api.py)
 from . import novelty_api  # noqa: E402

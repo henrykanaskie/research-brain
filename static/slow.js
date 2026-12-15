@@ -11,8 +11,12 @@
  *     ends it on the server (POST /api/stream/cancel with the name this file gave it: the AI process is killed,
  *     app/cancel.py request_stream) and ends the page's wait; whoever asked gets an AbortError that reads
  *     "Stopped.";
- *   - a request that changes something and is not the AI's (an import, a restore) has no Stop here, because the
- *     server would finish it anyway: it gets the row and the time only.
+ *   - a download from a link is stopped the same way (SERVER_STOPS), also one that hangs;
+ *   - any other request that changes something (a file import, a restore) has no Stop here, because the server
+ *     would finish it anyway: it gets the row and the time only;
+ *   - work the server does in the background, after its request was answered (suggesting ideas, Find papers, an
+ *     import from Zotero, a setup), is listed by the server and gets the same row with a Stop: see "background
+ *     jobs" below.
  *
  * Left alone: streams (an answer has its own Stop and timer in the chat), requests a caller already named
  * (X-RB-Stream), and the few with a screen of their own (QUIET). A row is not added while an upload's own row
@@ -44,10 +48,13 @@
     [/^\/api\/manim\/(verify|elevate)$/, 'Checking the animation'],
     [/^\/api\/papers-folder\/plan$/, 'Planning the folders'],
   ];
+  // not the AI's, and the server stops them too: a download ends at once, also one that hangs (app/urlfetch.py)
+  const SERVER_STOPS = [
+    [/^\/api\/import\/url$/, 'Downloading'],
+  ];
   // other slow requests, named (no Stop unless they only read)
   const NAMED = [
     [/^\/api\/chat\/file$/, 'Reading the PDF'],
-    [/^\/api\/import\/url$/, 'Downloading'],
     [/^\/api\/import\/lookup$/, 'Looking it up'],
     [/^\/api\/import\//, 'Importing'],
     [/^\/api\/manim\/render$/, 'Rendering the animation'],
@@ -61,7 +68,7 @@
     [/^\/api\/graph/, 'Loading the map'],
   ];
   // these have a screen of their own, or are this file's own
-  const QUIET = [/^\/api\/stream\/cancel$/, /^\/api\/update\/(install|cancel|state)$/, /^\/api\/heartbeat/, /^\/api\/events/, /^\/api\/quit$/];
+  const QUIET = [/^\/api\/stream\/cancel$/, /^\/api\/jobs$/, /^\/api\/update\/(install|cancel|state)$/, /^\/api\/heartbeat/, /^\/api\/events/, /^\/api\/quit$/];
 
   const find = (table, path) => { const hit = table.find(([re]) => re.test(path)); return hit ? hit[1] : ''; };
   const newId = () => ((window.crypto && crypto.randomUUID) ? crypto.randomUUID() : Date.now().toString(36) + Math.random().toString(36).slice(2)).slice(0, 64);
@@ -87,12 +94,12 @@
     if (r.stop) {
       const b = document.createElement('button');
       b.type = 'button'; b.className = 'btn btn-text btn-sm t-stop'; b.textContent = 'Stop';
-      b.title = r.ai ? 'Stop this. Your AI stops working on it too.' : 'Stop waiting for this.';
+      b.title = r.job ? 'Stop this. What it has done so far is kept.' : r.ai ? 'Stop this. Your AI stops working on it too.' : r.named ? 'Stop this.' : 'Stop waiting for this.';
       b.setAttribute('aria-label', `Stop: ${r.name}`);
       b.addEventListener('click', () => { b.disabled = true; r.stop(); });
       el.append(b);
     }
-    el.title = r.ai ? `${r.name}: waiting for your AI. It gives up by itself after about four minutes.` : r.name;
+    el.title = r.job ? `${r.name}: running in the background.` : r.ai ? `${r.name}: waiting for your AI. It gives up by itself after about four minutes.` : r.name;
     r.el = el;
     host.appendChild(el);
     if (!tick) tick = setInterval(paint, 1000);
@@ -119,12 +126,13 @@
     const method = String(opt.method || 'GET').toUpperCase();
     if (headers.has('X-RB-Stream') || /text\/event-stream/i.test(headers.get('Accept') || '') || /\/stream$/.test(path)) return real(input, init);
     const aiName = method === 'GET' ? '' : find(AI_WORK, path);
-    const r = { path, t0: Date.now(), ai: !!aiName, name: aiName || find(NAMED, path) || 'Working', over: false };
+    const stopName = aiName || (method === 'GET' ? '' : find(SERVER_STOPS, path));
+    const r = { path, t0: Date.now(), ai: !!aiName, named: !!stopName, name: stopName || find(NAMED, path) || 'Working', over: false };
     const ctl = new AbortController();
     const theirs = opt.signal;
     if (theirs) { if (theirs.aborted) ctl.abort(theirs.reason); else theirs.addEventListener('abort', () => ctl.abort(theirs.reason), { once: true }); }
     opt.signal = ctl.signal;
-    if (r.ai) {
+    if (r.named) {
       const id = newId();
       headers.set('X-RB-Stream', id);
       opt.headers = headers;
@@ -132,7 +140,7 @@
       const tell = () => { real('/api/stream/cancel', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id }), keepalive: true }).catch(() => {}); };
       ctl.signal.addEventListener('abort', tell, { once: true });
     }
-    if (r.ai || method === 'GET') r.stop = () => ctl.abort(new DOMException('Stopped.', 'AbortError'));
+    if (r.named || method === 'GET') r.stop = () => ctl.abort(new DOMException('Stopped.', 'AbortError'));
     rows.add(r);
     r.timer = setTimeout(() => show(r), AFTER_MS);
     // the row stays until the answer has been read, not only until its first bytes are here
@@ -144,5 +152,33 @@
       return res;
     }, (e) => { hide(r); throw e; });
   };
-  window.__rbSlow = { rows: () => [...rows].filter((r) => r.el).map((r) => ({ path: r.path, name: r.name, stop: !!r.stop })) };
+  // ---------- the background jobs the server is running (app/cancel.py job(), GET /api/jobs) ----------
+  // Work that goes on after its request was answered (suggesting ideas, Find papers, an import) is listed by the
+  // server. Each gets the same row, from its start: its name, how long it has run, and a Stop that stops it on the
+  // server. The server says at once when the list changes (the `jobs` event of the live stream).
+  const tellStop = (id) => real('/api/stream/cancel', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id }), keepalive: true }).catch(() => {});
+  const jobRows = new Map();  // id -> row
+  function jobs(list) {
+    const now = Date.now(), ids = new Set();
+    for (const j of Array.isArray(list) ? list : []) {
+      if (!j || !j.id) continue;
+      ids.add(j.id);
+      if (jobRows.has(j.id)) continue;
+      const r = { path: 'job:' + j.id, t0: now - (Number(j.seconds) || 0) * 1000, job: true, name: String(j.name || 'Working'), over: false };
+      r.stop = () => tellStop(j.id);
+      jobRows.set(j.id, r); rows.add(r);
+      show(r);
+    }
+    for (const [id, r] of [...jobRows]) if (!ids.has(id)) { jobRows.delete(id); hide(r); }
+  }
+  const askJobs = () => real('/api/jobs').then((r) => (r.ok ? r.json() : null)).then((d) => { if (d) jobs(d.jobs); }).catch(() => {});
+  function listen() {
+    const ev = window.RBEvents;
+    if (!ev) return;
+    ev.on('jobs', (e) => { try { jobs(JSON.parse(e.data).jobs); } catch { /* not ours */ } });
+    ev.onLive(askJobs);   // at the start, and again when the stream comes back: a job may have ended meanwhile
+  }
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', listen, { once: true }); else listen();
+
+  window.__rbSlow = { rows: () => [...rows].filter((r) => r.el).map((r) => ({ path: r.path, name: r.name, stop: !!r.stop })), jobs };
 })();

@@ -9533,6 +9533,7 @@
     }
     reset();
     if (st && st.state === 'no-space') { toast(st.message || 'Not enough disk space for the PDF.', 'error'); return; }
+    if (st && st.message && /^You stopped/.test(st.message)) { toast(st.message, 'info'); return; }
     hint();
     toast(`No free copy found. ${extHint}`, 'info');
   }

@@ -325,9 +325,22 @@ def api_extract(pid: str):
         raise HTTPException(429, "Ideas are already being suggested for other papers; try again in a minute.")
 
     def work():
+        from . import cancel
+        with cancel.job(job["id"], "Suggesting ideas"):
+            _work()
+
+    def _work():
         try:
             res = cards.extract(cards.card_store(), n, text, backend, job=job)
             added = len(res["added"])
+            if res.get("stopped"):
+                cards.jobs.update(job["id"], state="stopped", added=added, finished=time.time(),
+                                  cards=[c["id"] for c in res["added"]],
+                                  message="Stopped. " + (f"{added} idea{'s' if added != 1 else ''} from the part read so far "
+                                                         f"{'was' if added == 1 else 'were'} kept." if added else "No ideas were added."))
+                if added:
+                    _changed(pid)
+                return
             msg = (f"{added} idea{'s' if added != 1 else ''} suggested" if added else "No new ideas found") + \
                   (f"; {res['dropped']} without a matching quote in the paper {'was' if res['dropped'] == 1 else 'were'} left out"
                    if res["dropped"] else "")

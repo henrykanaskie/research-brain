@@ -102,8 +102,10 @@ def install(app, *, store, index, ask, visible, fulltext, pool, publish=None):
 
     @app.post("/api/links/ai-connect/jobs/{jid}/stop")
     def api_connect_stop(jid: str):
+        from . import cancel
         j = _job(jid)
         j["stop"] = True
+        cancel.cancel(jid)  # the AI's work on the batch it is on ends now, not when that batch is answered
         return _public(j)
 
     @app.post("/api/links/ai-connect/jobs/{jid}/undo")
@@ -405,15 +407,24 @@ def _context(by_id: dict, pairs: list[tuple[str, str, float]]) -> tuple[str, lis
 
 
 # ---------------------------------------------------------------- the job
+def _stopped(job: dict) -> bool:
+    """Stopped by its own route, or from the list of running jobs (app/cancel.py job())."""
+    from . import cancel
+    if cancel.cancelled():
+        job["stop"] = True
+    return bool(job.get("stop"))
+
+
 def _run(job: dict) -> None:
-    with _run_lock:
-        if job.get("stop"):
+    from . import cancel
+    with cancel.job(job["id"], "Looking for connections"), _run_lock:
+        if _stopped(job):
             job["state"] = "stopped"
             return
         job["state"] = "running"
         try:
             _work(job)
-            job["state"] = "stopped" if job.get("stop") else "done"
+            job["state"] = "stopped" if _stopped(job) else "done"
         except HTTPException as e:
             job["state"], job["message"] = "error", str(e.detail)
         except Exception as e:
@@ -438,12 +449,14 @@ def _work(job: dict) -> None:
         job["message"] = "Every likely pair has been checked already." if ids else "Nothing to check."
         return
     for batch in batches:
-        if job.get("stop"):
+        if _stopped(job):
             break
         context, papers = _context(by_id, batch)
         try:
             found = parse(ctx.ask(INSTRUCTION, context, "connection analysis", papers), set(papers))
         except HTTPException:
+            if _stopped(job):  # its AI process was stopped: what the batches before it found is kept
+                break
             if not job["done_batches"]:
                 raise  # no agent, or it refused: say so
             job["message"] = "The AI stopped answering part way; run it again to check the rest."

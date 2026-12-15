@@ -5,7 +5,8 @@ stuck or not".
 - a request to the app still unanswered after 2.5 s gets a row at the top: its name and a time that counts;
 - one that waits on the AI has a Stop: the server is told to stop that very request (the id it was sent with), the
   page's wait ends with "Stopped.", the row goes;
-- one that changes something and is not the AI's has the row and the time, and no Stop (the server would finish it);
+- a download from a link is stopped on the server the same way;
+- any other one that changes something has the row and the time, and no Stop (the server would finish it);
 - one that only reads has a Stop; a quick request never shows a row; a stream is left to the chat.
 
 Run:  python -m pytest -q tests/e2e/test_slow_requests_e2e.py
@@ -40,7 +41,7 @@ def test_a_slow_request_shows_its_time_and_stops_on_the_server(ctx, server):
         route.fulfill(content_type="application/json", body='{"stopped": true}')
 
     page = ctx.new_page()
-    page.route(re.compile(r"/api/(blocks/polish|import/url|slowread|topics/auto-sort)$"), hold)
+    page.route(re.compile(r"/api/(blocks/polish|import/url|import/lookup|slowread|topics/auto-sort)$"), hold)
     page.route("**/api/stream/cancel", cancel)
     page.route("**/api/quickone", lambda r: r.fulfill(content_type="application/json", body='{"ok": true}'))
     page.goto(server["base"] + "/")
@@ -67,11 +68,20 @@ def test_a_slow_request_shows_its_time_and_stops_on_the_server(ctx, server):
     assert seen["/api/blocks/polish"] and len(seen["/api/blocks/polish"]) >= 16             # the request was named
 
     # changes something and is not the AI's: the row and the time, no Stop
-    page.evaluate(ASK, ["/api/import/url", "POST"])
-    imp = page.locator("#tasks .task.slow[data-path='/api/import/url']")
+    page.evaluate(ASK, ["/api/import/lookup", "POST"])
+    imp = page.locator("#tasks .task.slow[data-path='/api/import/lookup']")
     expect(imp).to_be_visible(timeout=6000)
-    expect(imp.locator(".t-name")).to_have_text("Downloading")
-    assert imp.locator(".t-stop").count() == 0 and seen["/api/import/url"] == ""
+    expect(imp.locator(".t-name")).to_have_text("Looking it up")
+    assert imp.locator(".t-stop").count() == 0 and seen["/api/import/lookup"] == ""
+    # a download from a link: the server stops it too, so it is named and has a Stop
+    page.evaluate(ASK, ["/api/import/url", "POST"])
+    dl = page.locator("#tasks .task.slow[data-path='/api/import/url']")
+    expect(dl).to_be_visible(timeout=6000)
+    expect(dl.locator(".t-name")).to_have_text("Downloading")
+    dl.get_by_role("button", name="Stop").click()
+    page.wait_for_function("window.__got['/api/import/url'] === 'AbortError: Stopped.'")
+    assert cancelled == [seen["/api/import/url"]] and len(cancelled[0]) >= 16
+    cancelled.clear()
     # only reads: Stop ends the page's wait
     page.evaluate(ASK, ["/api/slowread", "GET"])
     rd = page.locator("#tasks .task.slow[data-path='/api/slowread']")
@@ -100,6 +110,46 @@ def test_a_slow_request_shows_its_time_and_stops_on_the_server(ctx, server):
     assert cancelled[-1] == seen["/api/topics/auto-sort"] and len(cancelled) == 2
 
     # answered at last: its row goes
-    held["/api/import/url"].fulfill(content_type="application/json", body='{"id": "n1"}')
-    page.wait_for_function("(window.__got['/api/import/url'] || '').startsWith('answered: ') && window.__got['/api/import/url'].includes('n1')")
+    held["/api/import/lookup"].fulfill(content_type="application/json", body='{"id": "n1"}')
+    page.wait_for_function("(window.__got['/api/import/lookup'] || '').startsWith('answered: ') && window.__got['/api/import/lookup'].includes('n1')")
+    expect(page.locator("#tasks .task.slow")).to_have_count(0)
+
+
+
+def test_a_background_job_has_a_row_with_its_time_and_a_stop(ctx, server):
+    """Work the server does in the background (app/cancel.py job(), tests/test_stop_jobs.py) is listed by it: the
+    page shows each job, wherever you are, with how long it has run and a Stop that stops it on the server. The row
+    goes when the server says the job has ended, not when Stop is pressed."""
+    cancelled = []
+
+    def cancel(route):
+        cancelled.append(json.loads(route.request.post_data)["id"])
+        route.fulfill(content_type="application/json", body='{"stopped": true}')
+    page = ctx.new_page()
+    # a job that was running before the page opened: asked for once the live stream is up
+    page.route("**/api/jobs", lambda r: r.fulfill(content_type="application/json",
+               body=json.dumps({"jobs": [{"id": "zot-1", "name": "Importing from Zotero", "seconds": 75}]})))
+    page.route("**/api/stream/cancel", cancel)
+    page.goto(server["base"] + "/")
+    page.wait_for_function("window.__rb && window.__rb.S && window.__rbSlow")
+    row = page.locator("#tasks .task.slow[data-path='job:zot-1']")
+    expect(row).to_be_visible(timeout=10000)
+    expect(row.locator(".t-name")).to_have_text("Importing from Zotero")
+    first = row.locator(".t-state").inner_text()
+    assert re.fullmatch(r"1 min \d\d s", first), first          # how long the job has run, not the page
+    page.wait_for_function("(t) => document.querySelector('#tasks .task.slow .t-state').textContent !== t", arg=first)
+    # the server says another started (the `jobs` event of the live stream carries the whole list)
+    page.evaluate("window.__rbSlow.jobs([{id: 'zot-1', name: 'Importing from Zotero', seconds: 80}, {id: 'find-1', name: 'Finding papers', seconds: 0}])")
+    expect(page.locator("#tasks .task.slow")).to_have_count(2)
+    expect(page.locator("#tasks .task.slow[data-path='job:find-1'] .t-name")).to_have_text("Finding papers")
+    # Stop: the server is told which job; the row stays, its Stop spent, until the server says the job is over
+    row.get_by_role("button", name="Stop").click()
+    page.wait_for_timeout(300)
+    assert cancelled == ["zot-1"]
+    expect(row).to_be_visible()
+    expect(row.locator(".t-stop")).to_be_disabled()
+    page.evaluate("window.__rbSlow.jobs([{id: 'find-1', name: 'Finding papers', seconds: 3}])")
+    expect(row).to_have_count(0)
+    expect(page.locator("#tasks .task.slow")).to_have_count(1)
+    page.evaluate("window.__rbSlow.jobs([])")
     expect(page.locator("#tasks .task.slow")).to_have_count(0)
