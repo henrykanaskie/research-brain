@@ -170,8 +170,19 @@
       sendT = setTimeout(() => {
         const bar = document.getElementById('topbar');
         if (!bar) return;
-        const rects = [...bar.querySelectorAll(CLICKABLE)].map((el) => el.getBoundingClientRect())
-          .filter((r) => r.width && r.height).map((r) => [r.left - 2, r.top - 2, r.width + 4, r.height + 4]);
+        // the header's own, and those of anything laid over the header (the bar of an interactive page opened
+        // larger, a tall dialog): its Close button sat in the band that drags the window and could not be pressed.
+        // Only what is on top where it is drawn counts: a header button under a sheet is not a button there
+        const band = bar.getBoundingClientRect().bottom;
+        const over = [...document.body.children].filter((c) => !c.contains(bar) && c.getBoundingClientRect().top < band);
+        const onTop = (el, r) => {
+          const hit = document.elementFromPoint(r.left + r.width / 2, Math.min(r.top + r.height / 2, band - 1));
+          return !!hit && (el === hit || el.contains(hit));
+        };
+        const rects = [bar, ...over].flatMap((c) => [...c.querySelectorAll(CLICKABLE)])
+          .map((el) => [el, el.getBoundingClientRect()])
+          .filter(([el, r]) => r.width && r.height && r.top < band && r.bottom > 0 && onTop(el, r))
+          .map(([, r]) => [r.left - 2, r.top - 2, r.width + 4, r.height + 4]);
         post({ keep_clear: rects });
       }, 60);
     };
@@ -182,6 +193,11 @@
       const bar = document.getElementById('topbar');
       if (!bar) return;
       new MutationObserver(send).observe(bar, { childList: true, subtree: true, attributes: true, attributeFilter: ['class', 'hidden', 'style'] });
+      // something is laid over the page, or taken away again (sheets and dialogs are children of the body)
+      new MutationObserver(send).observe(document.body, { childList: true, attributes: true, attributeFilter: ['class', 'hidden', 'style'] });
+      // and whatever changed without a sign: looked at again as the pointer comes up to the header
+      let near = false;
+      window.addEventListener('mousemove', (e) => { const now = e.clientY < bar.getBoundingClientRect().bottom + 24; if (now && !near) send(); near = now; }, { passive: true });
       send();
     };
     if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', watch); else watch();

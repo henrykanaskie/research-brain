@@ -794,3 +794,32 @@ def test_the_wait_says_the_page_is_being_planned(page):
     w = page.locator("#chat-log .msg.assistant .working")
     expect(w).to_contain_text("Planning the page")
     expect(w.locator(".elapsed")).to_be_visible()
+
+
+def test_close_of_open_larger_can_be_pressed_in_the_mac_window(engine, srv):
+    """The Mac window's top 52 px drag the window like a title bar, except where the page says there is a button
+    (static/live.js keep_clear, app/macwindow.py). It only named the header's own, and the bar of a page opened
+    larger lies in that band: pressing Close dragged the window, and the owner could not leave the page."""
+    ctx = engine.new_context(viewport={"width": 1300, "height": 900}, service_workers="block")
+    ctx.add_init_script("window.__kept = []; window.webkit = { messageHandlers: { rb: { postMessage(s) {"
+                        " const m = JSON.parse(s); if (m.keep_clear) window.__kept = m.keep_clear; } } } };")
+    p = ctx.new_page()
+    p.goto(srv.base + "/?app=mac")
+    p.wait_for_function("window.__rb && window.__rb.S && window.__kept.length > 0")
+    p.locator("#btn-chat").click()
+    _answer(p, "```page\n" + PROBE + "\n```")
+    inside = """(sel) => { const r = document.querySelector(sel).getBoundingClientRect(), x = r.left + r.width / 2, y = r.top + r.height / 2;
+      return { y, kept: window.__kept.some(([l, t, w, h]) => x >= l && x <= l + w && y >= t && y <= t + h) }; }"""
+    assert p.evaluate(inside, "#btn-chat")["kept"]            # a header button is a button
+    p.locator("#chat-log .md-visual-page").get_by_role("button", name="Open larger").click()
+    expect(p.locator(".pg-big")).to_be_visible()
+    close = ".pg-big-bar button:last-child"
+    assert p.evaluate(inside, close)["y"] < 52                # it lies in the band that drags the window
+    p.wait_for_function(f"({inside})('{close}').kept")         # and is named as a button, so a press reaches it
+    for b in range(3):                                        # Record video, Save as .html, Close
+        assert p.evaluate(inside, f".pg-big-bar button:nth-of-type({b + 1})")["kept"]
+    assert not p.evaluate(inside, "#btn-chat")["kept"]        # under the sheet the header's button is not one
+    p.locator(close).click()
+    expect(p.locator(".pg-big")).to_have_count(0)
+    p.wait_for_function(f"({inside})('#btn-chat').kept")       # the sheet is gone: the header's buttons are back
+    ctx.close()
