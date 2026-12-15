@@ -15,6 +15,11 @@ the connection, stops that answer (server._sse):
 Which answer a process belongs to: the thread working on the stream is bound to it (bound()) while it advances
 the answer's generator, and threads started for it (agents.with_heartbeat) bind themselves too, so track() and
 on_cancel() called anywhere below know the answer without it being passed down.
+Any other request the page names the same way can be stopped too (the owner, 2026-12-15: "for everything that takes
+time, there should be a stop/exit"): the server binds every named request that is not a stream to a Stream of its
+own for as long as its handler runs (server._stoppable_request, through request_stream below), so an AI process
+started anywhere under it is killed by the same POST /api/stream/cancel. That binding travels with the request's
+context into the worker thread that runs the handler; a thread bound by hand (bound()) comes first.
 A cancel that arrives before its stream has started (Stop pressed while the library is still being searched) is
 remembered for a minute, and the stream starts stopped.
 """
@@ -25,11 +30,13 @@ import signal
 import threading
 import time
 from contextlib import contextmanager
+from contextvars import ContextVar
 
 _lock = threading.Lock()
 _streams: dict[str, "Stream"] = {}
 _early: dict[str, float] = {}  # id -> when: cancelled before the stream began
 _local = threading.local()
+_request: ContextVar["Stream | None"] = ContextVar("rb_request_stream", default=None)
 EARLY_SECONDS = 60.0
 
 
@@ -69,7 +76,23 @@ def end(st: Stream) -> None:
 
 
 def current() -> Stream | None:
-    return getattr(_local, "stream", None)
+    return getattr(_local, "stream", None) or _request.get()
+
+
+@contextmanager
+def request_stream(sid: str):
+    """The request named `sid` is one stoppable piece of work, for as long as the block lasts. Entered in the
+    request's own context (an async dependency), so the handler sees it in whichever thread runs it."""
+    st = begin(sid)
+    token = _request.set(st)
+    try:
+        yield st
+    finally:
+        try:
+            _request.reset(token)
+        except ValueError:  # left in another context than it was entered in: that context is gone with the request
+            pass
+        end(st)
 
 
 @contextmanager

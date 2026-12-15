@@ -9,7 +9,7 @@ import re
 import threading
 from pathlib import Path
 
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel
 
 from . import agents, budget, cancel as cancel_mod, formats, fsio, paths as _paths, privacy
@@ -36,7 +36,7 @@ class PolishSettingIn(BaseModel):
     auto: bool | None = None
 
 
-def install(app: FastAPI, *, store, ai_agent, system_prompt: str, ai_errors: tuple, stream_id,
+def install(app: FastAPI, *, store, ai_agent, system_prompt: str, ai_errors: tuple,
             cache_host=None) -> set:
     """Mount /api/blocks/polish and /api/blocks/repair routes on `app`."""
     repairs_lock = threading.Lock()
@@ -120,13 +120,17 @@ def install(app: FastAPI, *, store, ai_agent, system_prompt: str, ai_errors: tup
         except privacy.PrivacyError as e:
             raise HTTPException(403, str(e))
         except ai_errors as e:
+            if cancel_mod.cancelled():   # Stop was pressed: not a failure
+                return {"src": "", "lang": lang, "stopped": True}
             raise HTTPException(502, str(e))
+        if cancel_mod.cancelled():
+            return {"src": "", "lang": lang, "stopped": True}
         want = "diagram" if lang == "mermaid" and "```diagram" in text else lang
         m = re.search(r"```[ \t]*" + re.escape(want) + r"[^\n]*\n(.*?)\n?```", text, re.S | re.I)
         return {"src": (m.group(1).strip() if m else ""), "lang": want}
 
     @app.post("/api/blocks/repair")
-    def api_block_repair(body: BlockRepairIn, request: Request):
+    def api_block_repair(body: BlockRepairIn):
         lang = re.sub(r"[^a-z0-9_+-]", "", (body.lang or "").lower())[:32]
         src = (body.src or "")[:60000]
         if not lang or not src.strip():
@@ -138,20 +142,18 @@ def install(app: FastAPI, *, store, ai_agent, system_prompt: str, ai_errors: tup
         if key in repairs_state["failed"]:
             return {"src": "", "error": "Couldn't fix it a moment ago."}
         context = f"BLOCK:\n```{lang}\n{src}\n```\n\nERROR (from the app that draws it):\n{(body.error or 'it could not be drawn')[:2000]}"
-        st = cancel_mod.begin(stream_id(request))
+        # stoppable like every named request (server._stoppable_request): a stopped repair is not a failed one
         try:
-            with budget.small_job(), cancel_mod.bound(st):
+            with budget.small_job():
                 text = agents.ask_parts(formats.repair_instruction(lang, formats.tier_for(ai_agent())), context, system_prompt, purpose="block repair")
         except privacy.PrivacyError as e:
             raise HTTPException(403, str(e))
         except ai_errors as e:
-            if st.cancelled:
+            if cancel_mod.cancelled():
                 return {"src": "", "stopped": True}
             repairs_state["failed"].add(key)
             return {"src": "", "error": str(e)}
-        finally:
-            cancel_mod.end(st)
-        if st.cancelled:
+        if cancel_mod.cancelled():
             return {"src": "", "stopped": True}
         m = re.search(r"```[ \t]*" + re.escape(lang) + r"[^\n]*\n(.*?)\n?```", text or "", re.S | re.I) or \
             re.search(r"(?<!`)```[^\n]*\n(.*?)\n?```", text or "", re.S)

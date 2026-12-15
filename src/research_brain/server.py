@@ -25,7 +25,7 @@ for _ext, _type in ((".mjs", "text/javascript"), (".js", "text/javascript"), (".
     mimetypes.add_type(_type, _ext)
 
 import numpy as np
-from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
+from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
 from starlette.concurrency import run_in_threadpool
@@ -108,7 +108,21 @@ def _on_life(event: str):
     return _dec
 
 
-app = FastAPI(title="research_brain", docs_url=None, redoc_url=None, lifespan=_lifespan)
+async def _stoppable_request(request: Request):
+    """Every request the page names (X-RB-Stream) and that is not a stream can be stopped by POST
+    /api/stream/cancel, like an answer: the AI process it started is killed (app/cancel.py request_stream). A
+    stream has its own, finer handling (_sse)."""
+    from . import cancel
+    sid = request.headers.get("x-rb-stream", "")[:100]
+    if not sid or "text/event-stream" in request.headers.get("accept", ""):
+        yield
+        return
+    with cancel.request_stream(sid):
+        yield
+
+
+app = FastAPI(title="research_brain", docs_url=None, redoc_url=None, lifespan=_lifespan,
+              dependencies=[Depends(_stoppable_request)])
 app.state.on_event = _on_life
 
 # ---------------------------------------------------------------- security
@@ -3619,7 +3633,7 @@ from .blocks_api import POLISH_LANGS  # noqa: E402, F401
 _repairs: dict | None = None
 _repairs_failed = blocks_api.install(
     app, store=store, ai_agent=_ai_agent, system_prompt=SYSTEM, ai_errors=AI_ERRORS,
-    stream_id=lambda req: _stream_id(req), cache_host=sys.modules[__name__])
+    cache_host=sys.modules[__name__])
 
 
 # Linear on any answer: the leading spaces are taken only from their first one (not again at each), and a tag holds

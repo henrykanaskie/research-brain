@@ -336,3 +336,43 @@ def test_a_general_answer_stops_its_process_through_the_endpoint(cli):
     assert "event: stopped" in out["text"] and "event: done" not in out["text"]
     assert _wait(lambda: not _alive(pid), 3)
     assert not [e for e in _events(logf) if e["event"] == "done"]
+
+
+def test_any_named_request_that_waits_on_the_ai_can_be_stopped(cli):
+    """The owner, 2026-12-15: "for everything that takes time, there should be a stop/exit". Not only a streamed
+    answer: every request the page names (X-RB-Stream) is stopped by the same POST /api/stream/cancel, and the AI
+    process working for it is killed. Here a block repair, which says it was stopped (and is not remembered as a
+    repair that failed), and the plain chat request, whose handler has no code about stopping at all."""
+    srv, cancel, chat_session, logf = cli
+    from fastapi.testclient import TestClient
+    with TestClient(srv.app) as c:
+        c.post("/api/notes", json={"type": "note", "title": "Hall thrusters", "body": "Breathing mode."})
+        for sid, path, body in (
+                ("rep-1", "/api/blocks/repair", {"lang": "chart", "src": '{"kind": "bar", "title": "FAKE-SLOW"}', "error": "no data"}),
+                ("plain-1", "/api/chat", {"question": "FAKE-SLOW explain", "history": []})):
+            before = len([e for e in _events(logf) if e["event"] == "start"])
+            out: dict = {}
+
+            def ask():
+                r = c.post(path, headers={"X-RB-Stream": sid}, json=body)
+                out["status"], out["text"] = r.status_code, r.text
+            th = threading.Thread(target=ask)
+            th.start()
+            assert _wait(lambda: len([e for e in _events(logf) if e["event"] == "start"]) > before, 15), path
+            time.sleep(0.4)
+            pid = [e["pid"] for e in _events(logf) if e["event"] == "start"][-1]
+            assert sid in cancel.running()
+            t0 = time.monotonic()
+            assert c.post("/api/stream/cancel", json={"id": sid}).json() == {"stopped": True}
+            th.join(10)
+            assert not th.is_alive() and time.monotonic() - t0 < 3, path
+            assert _wait(lambda: not _alive(pid), 3), path
+            assert sid not in cancel.running()
+            if path.endswith("repair"):
+                assert out["status"] == 200 and json.loads(out["text"]) == {"src": "", "stopped": True}
+            else:
+                assert out["status"] != 200       # no answer came back, and none is made up
+        # a request nobody named is left alone, and the stopped repair may be asked for again
+        assert cancel.running() == []
+        r = c.post("/api/blocks/repair", json={"lang": "chart", "src": '{"kind": "bar", "title": "x"}', "error": "no data"})
+        assert r.status_code == 200 and "error" not in r.json()
