@@ -444,3 +444,42 @@ def test_figure_numbers_follow_the_order_of_the_figures(page_in, srv):
     assert figcaptions.number(f"{c}\n\n{a}\n\n{b}")[0].count("**Figure") == 3
     for lang, src in (("chart", json.dumps(CHART)), ("diagram", json.dumps({**DIAGRAM, "caption": "x  y"})), ("mermaid", SEQUENCE)):
         assert p.evaluate("([l, s]) => window.RBFigures.captionOf(l, s)", [lang, src]) == figcaptions.caption_of(lang, src)
+
+
+# The owner's figure of 2026-12-15 ("see stuff like this is just bad"): four dot panels on log axes, sharing "x".
+LOG_DOTS = {"title": "The two routes", "kind": "dot", "x": {"field": "route", "title": "Route to the 2p6 level"}, "share": "x", "columns": 2,
+            "panels": [
+                {"title": "Atoms starting on that step", "y": {"field": "v", "title": "Fraction of atoms", "log": True},
+                 "data": [{"route": "Direct (from ground)", "v": 0.997}, {"route": "Two-step (from 1s5)", "v": 0.003}]},
+                {"title": "Electrons with enough energy", "y": {"field": "v", "title": "Fraction of electrons", "log": True},
+                 "data": [{"route": "Direct (from ground)", "v": 0.0074}, {"route": "Two-step (from 1s5)", "v": 0.47}]},
+                {"title": "Possible kicks", "y": {"field": "v", "title": "Relative kick rate", "log": True},
+                 "data": [{"route": "Direct (from ground)", "v": 0.0074}, {"route": "Two-step (from 1s5)", "v": 0.0014}]},
+                {"title": "Chance a kick succeeds", "y": {"field": "v", "title": "Relative 823 nm output", "log": True}, "lo": "lo", "hi": "hi",
+                 "data": [{"route": "Direct (from ground)", "v": 0.0074, "lo": 0.0074, "hi": 0.0074},
+                          {"route": "Two-step (from 1s5)", "v": 0.0106, "lo": 0.0071, "hi": 0.0142}]}]}
+
+
+def test_dot_panels_on_log_axes_place_their_values_and_keep_their_own_axes(page_in):
+    """Three faults in one figure. Every dot stood at the left edge with no ticks (a dot's stem was drawn to zero,
+    which a log axis does not have). The four value axes had become one, titled by the last panel ("share": "x"
+    names the categories, which a dot chart draws down the side). And each log axis carried a solid grey band (200
+    minor ticks asked for, which on a short log axis come back evenly spaced)."""
+    p = page_in()
+    m = p.evaluate("""async (spec) => {
+      const r = await window.RBFigEdit.renderFig('chart', JSON.stringify(spec));
+      const doc = new DOMParser().parseFromString(r.svg, 'image/svg+xml');
+      const xs = [...doc.querySelectorAll('.mark-symbol.role-mark path')].map((d) => +(/translate\\(([-\\d.]+)/.exec(d.getAttribute('transform')) || [0, NaN])[1]);
+      const texts = [...doc.querySelectorAll('text')].map((x) => x.textContent.trim());
+      const shown = [...doc.querySelectorAll('.role-axis-label text')].filter((x) => x.textContent.startsWith('Direct') && x.getAttribute('opacity') !== '0' && x.getAttribute('fill-opacity') !== '0').length;
+      return { xs, texts, ticks: doc.querySelectorAll('.role-axis-tick line').length, stems: doc.querySelectorAll('.mark-rule.role-mark line').length,
+               shown, all: texts.filter((x) => x.startsWith('Direct')).length };
+    }""", LOG_DOTS)
+    assert len(m["xs"]) == 8 and all(x == x for x in m["xs"]), m["xs"]
+    for a, b in zip(m["xs"][0::2], m["xs"][1::2]):
+        assert abs(a - b) > 8, m["xs"]            # the two routes of a panel are at different places: the values are drawn
+    assert m["xs"][0] - m["xs"][1] > 100, m["xs"]  # 0.997 far to the right of 0.003
+    for title in ("Fraction of atoms", "Fraction of electrons", "Relative kick rate", "Relative 823 nm output"):
+        assert title in m["texts"], (title, m["texts"])   # every panel says what it measures
+    assert m["shown"] == 2 and m["all"] == 2, m           # the routes are named once a row, on the left (not four times)
+    assert 8 < m["ticks"] < 160, m["ticks"]               # the 2 to 9 of a few decades, not a band of hundreds

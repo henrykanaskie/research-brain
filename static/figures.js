@@ -1071,7 +1071,10 @@
       if (series) { enc.color = colorEnc; if (kind !== 'stacked') enc[horiz ? 'yOffset' : 'xOffset'] = { field: series.field, sort: seriesOrder, scale: { paddingInner: 0.06 } }; }
       enc.tooltip = tip([{ ...x, type: 'nominal', title: xTitle }, series && { ...series, title: titleOf(series, human(series.field)) }, yTip && { ...yTip, field: y.field, type: 'quantitative' }, err && { field: err, type: 'quantitative', title: '±' }]);
       if (kind === 'dot') {
-        layers.push({ mark: { type: 'rule', color: t.rule, strokeWidth: 1.5 }, encoding: { y: catEnc, x: { field: y.field, type: 'quantitative' }, x2: { datum: 0 } } });
+        // the stem from zero to each dot. Not on a log axis: there is no zero on it, and a stem drawn to log(0) left
+        // the axis with no range at all, so every dot sat at the left edge with no ticks (the owner's figure of
+        // 2026-12-15: four log panels, "stuff like this is just bad"). On a log axis the dots stand on gridlines.
+        if (!y.log) layers.push({ mark: { type: 'rule', color: t.rule, strokeWidth: 1.5 }, encoding: { y: catEnc, x: { field: y.field, type: 'quantitative' }, x2: { datum: 0 } } });
         layers.push({ mark: { type: 'point', filled: true, size: 90, color: t.cat[0] }, encoding: { ...enc, ...fade }, ...(pick ? { params: [pick] } : {}) });
       } else {
         layers.push({ mark: { type: 'bar', ...(horiz ? { cornerRadiusEnd: 2 } : { cornerRadiusTopLeft: 2, cornerRadiusTopRight: 2 }), ...(series ? {} : { color: t.cat[0] }) },
@@ -1460,7 +1463,12 @@
   const PANEL_MIN = 150, PANEL_GAP = 22;
   function expandPanels(s, t, width) {
     const L = t.L || CHART_LOOKS.presentation;
-    const specs = panelSpecs(s), n = specs.length, share = panelShare(s);
+    const specs = panelSpecs(s), n = specs.length, asked0 = panelShare(s);
+    // "share" names the spec's axes, and a dot or horizontal bar chart draws its "x" (the categories) down the side:
+    // sharing "x" there is one set of category labels on the left, not one value axis for panels that each measure
+    // something else (the owner's figure of 2026-12-15: four panels' value axes became one, titled by the last).
+    const sideways = specs.every((p) => ['dot', 'hbar'].includes(KINDS[String((p && p.kind) || '').toLowerCase().trim()]));
+    const share = sideways ? { x: asked0.y, y: asked0.x } : asked0;
     const asked = Math.round(Number(s.columns || s.cols)) || (n <= 3 ? n : n === 4 ? 2 : 3);
     let cols = Math.max(1, Math.min(n, asked));
     // the room that is not plot: a column's own axis (labels and a title) takes about 58 px, one that shows no
@@ -2445,7 +2453,11 @@
           // every 2 to 9 of every decade (the scale's own ticks, asked for more than it has), while a decade is
           // 24 px or more: closer than that they would be a grey band
           const dq = `domain(${JSON.stringify(a.scale)})`, rq = `range(${JSON.stringify(a.scale)})`;
-          mine.tickCount = 200;
+          // (the count asked for is one more than the decades the axis touches: with fewer than that the scale gives
+          // only the powers of ten, and asked for many more than it has, 200 as this did, it gives up on decades and
+          // returns that many evenly spaced values, which on an axis of three decades was a solid grey band)
+          const lg = (e) => `(log(max(1e-300, ${e})) / LN10)`;
+          mine.tickCount = { signal: `ceil(${lg(`max(${dq}[0], ${dq}[1])`)}) - floor(${lg(`min(${dq}[0], ${dq}[1])`)}) + 1` };
           mine.tickOpacity = { signal: `abs(${rq}[1] - ${rq}[0]) / max(1e-9, abs(log(${dq}[1] / ${dq}[0]) / LN10)) >= 24 ? ${major ? 0.8 : 1} : 0` };
           add.push(mine); continue;
         }
