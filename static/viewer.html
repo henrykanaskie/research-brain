@@ -138,6 +138,11 @@ body.side-hidden #side{display:none}
 .textLayer span[role="img"]{user-select:none;cursor:default}
 .textLayer ::selection{background:rgba(30,80,160,.22)}
 .textLayer br::selection{background:transparent}
+/* The PDF's own links (web addresses, and jumps to a section, a reference or a figure), over the text */
+.linkLayer{position:absolute;inset:0;pointer-events:none;z-index:2}
+.linkLayer a{position:absolute;pointer-events:auto;cursor:pointer;border-radius:2px}
+.linkLayer a:hover,.linkLayer a:focus-visible{background:rgba(30,80,160,.12);box-shadow:0 1px 0 rgba(30,80,160,.7);outline:none}
+#sideTabs #sideClose{margin-left:auto;padding:14px 4px 12px;color:var(--ink-2)}
 .textLayer .endOfContent{display:block;position:absolute;inset:100% 0 0;z-index:0;cursor:default;user-select:none}
 .textLayer.selecting .endOfContent{top:0}
 /* Saved fragments: red wash + 1px red underline (always on white paper, so use the light red) */
@@ -438,6 +443,7 @@ a.cite{color:var(--ink-2)}
       <button type="button" role="tab" id="tabNotes" aria-selected="true" aria-controls="fragList">Notes</button>
       <button type="button" role="tab" id="tabFocus" aria-selected="false" aria-controls="focusPane" title="What in this paper matters for a question or region (F). Local, no AI.">Focus</button>
       <button type="button" role="tab" id="tabAsk" aria-selected="false" aria-controls="askPane">Ask<span id="askAgent">AI</span><i class="ag-dot" aria-hidden="true"></i></button>
+      <button type="button" id="sideClose" aria-label="Close the side panel" title="Close the side panel (the Notes button in the top bar opens it again)"><svg width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M5 5l10 10M15 5L5 15"/></svg></button>
     </div>
     <div id="fragList" role="tabpanel" aria-labelledby="tabNotes">
       <div id="paperHead"><h1 id="pTitle"></h1><div class="by" id="pBy"></div></div>
@@ -739,8 +745,9 @@ async function renderPage(p) {
     const eoc = document.createElement("div"); eoc.className = "endOfContent"; tl.appendChild(eoc);
     tl.addEventListener("mousedown", () => tl.classList.add("selecting"));
 
+    const ll = await linkLayer(page, vp);
     if (scale !== S.scale && !p.again) p.again = true;
-    p.div.replaceChildren(canvas, tl);
+    p.div.replaceChildren(canvas, tl, ...(ll ? [ll] : []));
     p.tl = tl; p.index = null;
     p.renderedScale = scale;
     applyHighlights(p);
@@ -756,6 +763,53 @@ async function renderPage(p) {
     p.busy = false;
     if (p.again && p.visible) renderPage(p);
   }
+}
+/* The PDF's own links. The viewer drew the page and its text and nothing else, so a web address, a section in the
+   contents, a citation or "Fig. 3" could not be pressed (the owner, 2026-12-15). Each link annotation is an <a> over
+   its place: a web address opens in a new tab, a place in the document is scrolled to (with a way back). */
+async function linkLayer(page, vp) {
+  let annots = [];
+  try { annots = await page.getAnnotations({ intent: "display" }); } catch { return null; }
+  const links = annots.filter((a) => a.subtype === "Link" && a.rect && (a.url || a.unsafeUrl || a.dest));
+  if (!links.length) return null;
+  const ll = document.createElement("div");
+  ll.className = "linkLayer";
+  for (const a of links) {
+    const [x1, y1, x2, y2] = vp.convertToViewportRectangle(a.rect);
+    const el = document.createElement("a");
+    el.draggable = false;
+    el.style.left = Math.min(x1, x2) + "px"; el.style.top = Math.min(y1, y2) + "px";
+    el.style.width = Math.abs(x2 - x1) + "px"; el.style.height = Math.abs(y2 - y1) + "px";
+    const url = a.url || a.unsafeUrl;
+    if (url && /^(https?:|mailto:)/i.test(url)) {
+      el.href = url; el.target = "_blank"; el.rel = "noopener noreferrer"; el.title = url;
+    } else if (a.dest) {
+      el.href = "#"; el.dataset.dest = "1"; el.title = "Go to this place in the paper";
+      el.addEventListener("click", (e) => { e.preventDefault(); goDest(a.dest); });
+    } else continue;
+    ll.append(el);
+  }
+  return ll.childElementCount ? ll : null;
+}
+/** Scroll to a destination of the PDF (a name, or [page, how, ...]), and offer the way back. */
+async function goDest(dest) {
+  try {
+    const d = typeof dest === "string" ? await S.pdf.getDestination(dest) : dest;
+    if (!Array.isArray(d) || d[0] == null) return;
+    const idx = typeof d[0] === "object" ? await S.pdf.getPageIndex(d[0]) : (d[0] | 0);
+    const p = S.pages[idx];
+    if (!p) return;
+    const how = d[1] && d[1].name, top = how === "XYZ" ? d[3] : how === "FitH" || how === "FitBH" ? d[2] : how === "FitR" ? d[5] : null;
+    let y = 0;
+    if (typeof top === "number") {
+      const vp = (await S.pdf.getPage(idx + 1)).getViewport({ scale: S.scale });
+      y = Math.max(0, vp.convertToViewportPoint(0, top)[1]);
+    }
+    const from = viewer.scrollTop, fromPage = S.current;
+    viewer.scrollTo({ top: p.div.offsetTop + y - 26, behavior: "auto" });
+    setCurrent(idx + 1);
+    if (Math.abs(viewer.scrollTop - from) > viewer.clientHeight / 2) toastUndo(`Page ${idx + 1}`, () => { viewer.scrollTo({ top: from }); setCurrent(fromPage); }, `Back to page ${fromPage}`);
+  } catch (e) { console.error("link:", e); }
 }
 document.addEventListener("mouseup", () => document.querySelectorAll(".textLayer.selecting").forEach((t) => t.classList.remove("selecting")));
 function whenRendered(p, ms = 5000) {
@@ -879,6 +933,7 @@ $("#pageIn").addEventListener("keydown", (e) => {
   if (e.key === "Escape") { e.preventDefault(); e.target.value = S.current; e.target.blur(); }
 });
 $("#pageIn").addEventListener("blur", (e) => (e.target.value = S.current));
+$("#sideClose").onclick = () => { $("#sideBtn").click(); $("#sideBtn").focus(); };
 $("#sideBtn").onclick = () => {
   document.body.classList.toggle("side-hidden");
   $("#sideBtn").classList.toggle("on", !document.body.classList.contains("side-hidden"));
@@ -1395,10 +1450,10 @@ async function restoreFrags(list) {
   if (back) toast(back === list.length ? "Restored" : `Restored ${back} of ${list.length}`);  // else the error stays shown
   settle();
 }
-function toastUndo(msg, undo) {
+function toastUndo(msg, undo, label = "Undo") {
   const t = $("#toast");
   t.innerHTML = ""; t.append(document.createTextNode(msg));
-  const b = document.createElement("button"); b.type = "button"; b.textContent = "Undo";
+  const b = document.createElement("button"); b.type = "button"; b.textContent = label;
   b.onclick = () => { clearTimeout(toast._t); t.className = ""; undo(); };
   t.append(b); t.className = "show act";
   clearTimeout(toast._t); toast._t = setTimeout(() => (t.className = ""), 6000);
