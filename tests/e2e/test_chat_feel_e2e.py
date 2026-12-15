@@ -222,7 +222,9 @@ def test_a_finished_answer_has_a_type_scale_and_air(srv, engine):
     with sync_playwright() as pw:
         b, page = _page(pw, srv, engine, stream={"step": 400, "gap": 1}, width=1700)
         _ask(page)
-        # the chat dragged wide: text keeps a comfortable measure, the table may use the width
+        # the chat dragged wide: the text fills it. (It kept a 46em measure until 2026-12-15, when the owner said:
+        # "when i widen the ai panel, the text doesn't fill it like it should, and the equations get all wonky":
+        # paragraphs stopped on the left while equations were centred in the whole panel.)
         page.evaluate("() => { const c = document.querySelector('#chat'); c.style.width = '1100px'; c.style.maxWidth = 'none'; window.dispatchEvent(new Event('resize')); }")
         page.wait_for_timeout(400)
         m = page.evaluate("""() => { const b = [...document.querySelectorAll('#chat-log .msg.assistant .msg-body')].pop();
@@ -236,7 +238,7 @@ def test_a_finished_answer_has_a_type_scale_and_air(srv, engine):
     assert m["pGap"] >= 0.8 * m["p"] and m["li"] >= 4 and m["firstTop"] == 0, m
     # (headings are the display serif at weight 500 since 6f40151; they were the text face at 600)
     assert int(m["h2w"]) >= 500 and 1.5 * m["p"] <= m["lh"] <= 1.75 * m["p"], m
-    assert m["pw"] <= 46 * m["p"] + 1, m  # a line of text is never wider than the measure
+    assert m["bw"] > 900 and m["pw"] >= m["bw"] - 1, m  # a paragraph is as wide as the answer, which fills the chat
 
 
 # ------------------------------------------------------------------------------------------ nothing drawn moves

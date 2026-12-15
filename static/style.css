@@ -2208,13 +2208,14 @@ html .chat-v2 .cmp-scope-menu #chat-scope .cs-related { display: flex; gap: 6px;
 .rb-copy-more { width: 24px; }  /* the caret half of Copy: wide enough to hit */
 
 /* How an AI answer reads in the chat: headings larger than the text (they were smaller: 15 and 14 px beside 16 px
-   text), air between paragraphs and list items, and text lines no longer than a comfortable measure when the chat
-   is dragged wide (tables, figures and code keep the whole width). Sizes are in em of the answer's own text. */
+   text), air between paragraphs and list items. Text fills the chat at whatever width it is dragged to (the owner,
+   2026-12-15: "when i widen the ai panel, the text doesn't fill it like it should, and the equations get all wonky":
+   paragraphs stopped at 46em on the left while equations were centred in the whole panel, their numbers at its far
+   edge). Sizes are in em of the answer's own text. */
 /* None of this reaches into a drawn block (.md-visual: slides, figures, cards): a slide's paragraphs and equations
    are laid out by the server to the pixel, and a paragraph margin or an equation margin from here made their text
    taller than its box. */
 .chat-v2 .msg.assistant .msg-body.md { line-height: 1.62; }
-.chat-v2 .msg.assistant .msg-body.md > :is(p, ul, ol, h1, h2, h3, h4, blockquote) { max-width: 46em; }
 .chat-v2 .msg.assistant .msg-body.md p:not(:where(.md-visual *)) { margin: 0 0 .85em; }
 .chat-v2 .msg.assistant .msg-body.md :is(h1, h2, h3, h4):not(:where(.md-visual *)) { margin: 1.45em 0 .5em; line-height: 1.26; letter-spacing: -.012em; }
 .chat-v2 .msg.assistant .msg-body.md :is(h1, h2, h3):not(:where(.md-visual *)) { font-family: var(--display); font-weight: 500; font-variation-settings: "opsz" 24; }
