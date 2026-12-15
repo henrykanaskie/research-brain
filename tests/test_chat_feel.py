@@ -172,10 +172,8 @@ def test_a_library_saved_with_the_old_depths_still_loads(cli):
 def test_nothing_is_asked_for_at_high_effort_any_more(cli):
     from research_brain import budget
     assert budget.DEPTHS == {"fast": "low", "standard": "medium", "deep": "medium"} and budget.DEFAULT_DEPTH == "standard"
-    every = set(budget.DEPTHS.values()) | {budget.DEEP_EFFORT}
-    for levels in budget.MAKE_EFFORTS.values():
-        every |= set(levels.values())
-    assert every == {"low", "medium"}
+    every = set(budget.DEPTHS.values()) | {budget.DEEP_EFFORT, budget.MAKE_EFFORT}
+    assert every == {"low", "medium"} and budget.MAKE_EFFORT == "medium"   # ("low": an ordinary answer at Fast only)
 
 
 def test_deep_reads_more_of_the_library_than_standard(cli, monkeypatch):

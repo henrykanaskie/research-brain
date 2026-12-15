@@ -137,20 +137,19 @@ def answer_effort() -> str:
     return DEPTHS[answer_depth()]
 
 
-# Something the AI makes (an interactive page) is mostly writing: a short plan is enough. At "high" Claude thought
-# for minutes before the first line of a page appeared (measured in December 2026 on one request, Claude Code with
-# Opus: 219 s of thinking in a 276 s answer, 23,600 of its 31,500 output tokens, with nothing on screen but a timer;
-# at "low" the same request was finished in 31 s, at "medium" in 59 s). So a page stays at "low" at Fast and Standard
-# and is written at "medium" at Deep. A slide deck is planned as a whole (what goes on which slide): "medium" at
-# every depth. Only the effort changes: the model is the one the user chose.
-MAKE_EFFORTS = {"page": {"fast": "low", "standard": "low", "deep": "medium"},
-                "slides": {"fast": "medium", "standard": "medium", "deep": "medium"},
-                "manim": {"fast": "medium", "standard": "medium", "deep": "medium"}}
+# Everything the AI makes (a page, a chart, a diagram, a drawing, slides, an animation: HEAVY_KINDS) is made at
+# "medium", at every Answer depth. The owner, 2026-12-15: "creating anything in this app should not use the low
+# level. Everything should be on medium". A page used to be written at "low" at Fast and Standard, for speed
+# (measured in December 2026 on one request, Claude Code with Opus: 276 s at "high", 59 s at "medium", 31 s at
+# "low"), and a chart or diagram followed the chat's own level, so "low" at Fast: both came out weaker than the same
+# request elsewhere. Never "high": 219 of those 276 s were thinking with nothing on screen. Only the effort is set
+# here: the model is the one the user chose.
+MAKE_EFFORT = "medium"
 
 
 def make_effort(kind: str | None) -> str | None:
     """The CLI effort level for an answer that is a `kind` block (app/intent.py), or None for the chat's own."""
-    return (MAKE_EFFORTS.get(kind or "") or {}).get(answer_depth())
+    return MAKE_EFFORT if kind in HEAVY_KINDS else None
 
 
 def light_model_on() -> bool:

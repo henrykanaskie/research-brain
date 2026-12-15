@@ -325,9 +325,10 @@ def test_every_level_asks_at_the_same_effort(tmp_path, monkeypatch):
         _ask(c, "A chart of the breathing mode against voltage", make="chart")
         quick = effort()
         ev = _ask(c, "A chart of the voltages in the breathing mode paper", make="chart")
-        assert ev[1][1]["level"] == "reading" and effort() == quick == "medium"  # the chat's own at Standard (app/budget.py DEPTHS)
+        assert ev[1][1]["level"] == "reading" and effort() == quick == "medium"  # everything made is (app/budget.py MAKE_EFFORT)
         ev = _ask(c, "Make an interactive page about the breathing mode", make="page")
-        assert ev[1][1]["level"] == "reading" and effort() == "low"  # a page keeps its own (app/makefast.py)
+        # a page too, since the owner's "creating anything in this app should not use the low level" (2026-12-15)
+        assert ev[1][1]["level"] == "reading" and effort() == "medium"
 
 
 def test_whole_texts_are_the_visible_sources_drawn_on_most():

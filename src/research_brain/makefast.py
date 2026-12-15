@@ -3,8 +3,9 @@
 Measured on one request for a page (December 2026, Claude Code, Opus as the user chose, the chat's usual effort
 "high"): the app's own work before the AI starts took 0.16 s and the AI process answered in under a second, then
 the model thought for 219 s before the first word, with only a timer on screen, and wrote the page in 55 s
-(276 s in all). So a page is written at a lower effort (app/budget.py make_effort: a page is mostly writing, a
-short plan is enough; the same request: 8 s of thinking, 31 s in all), the page says what is happening from the
+(276 s in all). So a page is not written at "high": everything the AI makes is asked for at "medium" (app/budget.py
+make_effort; the same request took 59 s there, and 31 s at "low", which the owner ruled out for anything made), the
+page says what is happening from the
 first moment ("Planning the page…"), and static/pages.js shows the page being built while it is written.
 
 Only the effort and the words on screen change here. The model stays the one the user chose, and the command
