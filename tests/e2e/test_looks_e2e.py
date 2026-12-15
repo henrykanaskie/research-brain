@@ -6,6 +6,7 @@ within the look; Settings > Creations shows the choice."""
 from __future__ import annotations
 
 import json
+import urllib.parse
 import re
 
 import pytest
@@ -185,3 +186,68 @@ def test_settings_creations_shows_and_sets_the_default(ctx, server):
     page.wait_for_function("window.RBLooks.current() === 'minimal'")
     expect(sec.locator('.lk-card[data-look="minimal"]')).to_have_attribute("aria-checked", "true")
     page.evaluate("window.RBLooks.setDefault('presentation')")
+
+
+DRAWING = ('<svg viewBox="0 0 400 200" xmlns="http://www.w3.org/2000/svg" font-family="Georgia" font-size="12">'
+           '<rect x="0" y="0" width="400" height="200" fill="#ffffff"/>'
+           '<rect id="panel" x="40" y="40" width="120" height="80" fill="#e8f0fb" stroke="#333333" stroke-width="2" rx="4"/>'
+           '<line id="beam" x1="20" y1="150" x2="380" y2="150" stroke="#1f6fbf" stroke-width="2"/>'
+           '<path id="thin" d="M200 40 L300 90" stroke="#222" fill="none"/>'
+           '<circle id="dot" cx="300" cy="80" r="10" style="fill:#c0392b;stroke:#222;stroke-width:1.5"/>'
+           '<text id="label" x="40" y="30" fill="#c0392b">photocathode</text></svg>')
+
+
+def test_each_style_redraws_a_drawing_and_not_only_its_type(ctx, server):
+    """The owner, 2026-12-14: "the changing of styles for figures still doesn't work". An AI's ```svg drawing only
+    changed its font (and went grey in Minimal), so picking a style showed the same picture. Each style now sets its
+    colours, its surfaces, its line weights and its corners."""
+    page = _open(ctx, server, "presentation")
+    made = page.evaluate("""(src) => {
+      const out = {};
+      for (const look of ['presentation', 'paper', 'minimal', 'expressive']) {
+        const text = window.RBFigEdit.svgSource(src.replace('</svg>', '<!-- rbStyle {"look":"' + look + '"} --></svg>'));
+        const doc = new DOMParser().parseFromString(text, 'image/svg+xml');
+        const q = (id) => doc.getElementById(id);
+        const css = (id, p) => { const m = new RegExp('(?:^|;)\\\\s*' + p + '\\\\s*:\\\\s*([^;]+)').exec(q(id).getAttribute('style') || ''); return m ? m[1].trim() : null; };
+        out[look] = { bad: doc.getElementsByTagName('parsererror').length, text,
+          panelFill: q('panel').getAttribute('fill'), panelStroke: q('panel').getAttribute('stroke'), panelW: +q('panel').getAttribute('stroke-width'),
+          rx: q('panel').getAttribute('rx'), beam: q('beam').getAttribute('stroke'), beamW: +q('beam').getAttribute('stroke-width'),
+          thinW: q('thin').getAttribute('stroke-width'), dotFill: css('dot', 'fill'), dotW: parseFloat(css('dot', 'stroke-width')),
+          label: q('label').getAttribute('fill'), sheet: doc.documentElement.children[1].getAttribute('fill') };
+      }
+      return out;
+    }""", DRAWING)
+    for look, m in made.items():
+        assert m["bad"] == 0, look
+        assert m["sheet"].lower() == "#ffffff", (look, m["sheet"])  # the sheet it lies on stays white
+    assert len({m["text"] for m in made.values()}) == 4  # no two styles give the same picture
+    pres, paper, mini, expr = (made[k] for k in ("presentation", "paper", "minimal", "expressive"))
+    # Presentation: the drawing as it was made
+    assert (pres["panelFill"], pres["beam"], pres["beamW"], pres["rx"], pres["thinW"]) == ("#e8f0fb", "#1f6fbf", 2, "4", None)
+    grey = lambda c: c[1:3] == c[3:5] == c[5:7]  # noqa: E731
+    lum = lambda c: sum(int(c[i:i + 2], 16) for i in (1, 3, 5)) / 765  # noqa: E731
+    # Paper: black rules a little thinner, colour kept but dark enough to print, square corners
+    assert paper["panelStroke"] == "#000000" and paper["rx"] is None
+    assert 1.5 <= paper["panelW"] < 2 and float(paper["thinW"]) < 1
+    assert not grey(paper["beam"]) and lum(paper["beam"]) < lum(pres["beam"])
+    assert not grey(paper["label"])
+    # Minimal: no colour anywhere, white surfaces, hairlines
+    for k in ("panelFill", "panelStroke", "beam", "dotFill", "label"):
+        assert grey(mini[k]), (k, mini[k])
+    assert mini["panelFill"] == "#ffffff" and mini["beamW"] < paper["beamW"] and mini["rx"] is None
+    assert mini["dotW"] < 1.5
+    # Expressive: heavier lines, colour kept, the panel still round
+    assert expr["beamW"] > 2.5 and expr["dotW"] > 1.5 and float(expr["thinW"]) > 1
+    assert not grey(expr["beam"]) and not grey(expr["panelFill"]) and expr["rx"] == "4"
+
+    # under the drawing in the chat: picking a style changes the picture that is shown
+    page.evaluate("(c) => { window.__rb.S.chat = [{ role: 'user', content: 'Draw it' }, { role: 'assistant', content: c }]; window.__rb.renderChat(); }",
+                  "```svg\n" + DRAWING + "\n```")
+    img = page.locator("#chat-log .md-visual-svg .md-visual-fig img")
+    expect(img).to_be_visible()
+    before = img.get_attribute("src")
+    page.locator("#chat-log .md-visual-svg .lk-btn").click()
+    page.locator('.lk-menu [data-look="minimal"]').click()
+    page.wait_for_function("(b) => { const i = document.querySelector('#chat-log .md-visual-svg .md-visual-fig img'); return i && i.src !== b && i.complete && i.naturalWidth > 0; }", arg=before)
+    shown = urllib.parse.unquote(img.get_attribute("src"))
+    assert "#1f6fbf" not in shown and 'data-rb-look="minimal"' in shown

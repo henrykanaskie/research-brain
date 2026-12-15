@@ -731,20 +731,100 @@
     const out = st ? finishSvg(bare(src, 'svg'), st) : src;
     return withSvgLook(out, (st && st.look) || (window.RBLooks ? window.RBLooks.current() : null), st);
   }
-  /* A hand-written SVG in the look: its type (the AI's own font-family is overruled: a style sheet beats an attribute)
-   * and, in Minimal, its colours turned to greys. The user's own font (Edit figure) wins. */
+  /* A hand-written SVG in the look. The owner, 2026-12-14: "the changing of styles for figures still doesn't work":
+   * a drawing only changed its font (and went grey in Minimal), so every style looked the same. Each look now redraws
+   * it: its inks, its surfaces, its line weights and its corners, as well as its type (the AI's own font-family is
+   * overruled: a style sheet beats an attribute; the user's own font, Edit figure, wins).
+   *   Presentation  the drawing as it was made, in the talk's type
+   *   Paper         journal line art: black rules a little thinner, colour only where the drawing had colour and
+   *                 darker (it prints), pale panels white, square corners
+   *   Minimal       greys and hairlines: no colour at all, white surfaces, lighter text
+   *   Expressive    stronger colour, heavier lines and type, rounded panels
+   * ink: what is drawn (lines, text, dark fills); surface: a pale fill behind them. */
   const SVG_LOOK = {
     presentation: { font: '"Helvetica Neue",Helvetica,Arial,sans-serif', css: '' },
-    paper: { font: 'Arial,Helvetica,sans-serif', css: '' },
-    minimal: { font: '"Helvetica Neue",Helvetica,Arial,sans-serif', css: 'svg{filter:grayscale(1)}' },
-    expressive: { font: '"Avenir Next",Avenir,"Segoe UI",system-ui,sans-serif', css: 'text{font-weight:600}' },
+    paper: { font: 'Arial,Helvetica,sans-serif', css: '', line: 0.8, square: true,
+      ink: (c) => (c.s < 0.2 ? (c.l < 0.62 ? hsl(0, 0, 0) : c) : hsl(c.h, Math.min(1, c.s * 1.05), Math.min(c.l, 0.36))),
+      surface: (c) => (c.s < 0.2 ? hsl(0, 0, 1) : hsl(c.h, c.s * 0.5, 0.97)) },
+    minimal: { font: '"Helvetica Neue",Helvetica,Arial,sans-serif', css: 'text{font-weight:400}', line: 0.6, square: true,
+      ink: (c) => hsl(0, 0, Math.min(0.62, 0.22 + c.l * 0.5)), surface: () => hsl(0, 0, 1) },
+    expressive: { font: '"Avenir Next",Avenir,"Segoe UI",system-ui,sans-serif', css: 'text{font-weight:600}', line: 1.45, round: 8,
+      ink: (c) => (c.s < 0.2 ? c : hsl(c.h, Math.min(1, c.s * 1.3 + 0.1), Math.min(c.l, 0.5))),
+      surface: (c) => (c.s < 0.2 ? c : hsl(c.h, Math.min(1, c.s * 1.4 + 0.15), Math.max(0.86, c.l - 0.05))) },
   };
+  const NAMED = { black: '#000000', white: '#ffffff', gray: '#808080', grey: '#808080', red: '#ff0000', blue: '#0000ff', green: '#008000',
+    orange: '#ffa500', purple: '#800080', navy: '#000080', teal: '#008080', silver: '#c0c0c0', lightgray: '#d3d3d3', lightgrey: '#d3d3d3',
+    darkgray: '#a9a9a9', darkgrey: '#a9a9a9', dimgray: '#696969', dimgrey: '#696969', crimson: '#dc143c', steelblue: '#4682b4', gold: '#ffd700' };
+  function hsl(h, sat, l) { return { h, s: sat, l }; }
+  /** "#rgb", "#rrggbb", "rgb(…)" or a common name as {h, s, l, a}; null for none, currentColor, url(#…) and what isn't a colour. */
+  function readColor(v) {
+    let t = String(v || '').trim().toLowerCase();
+    if (NAMED[t]) t = NAMED[t];
+    let r, g, b, a = 1, m;
+    if ((m = /^#([0-9a-f]{3,8})$/.exec(t))) {
+      const x = m[1];
+      if (x.length === 3 || x.length === 4) { r = parseInt(x[0] + x[0], 16); g = parseInt(x[1] + x[1], 16); b = parseInt(x[2] + x[2], 16); }
+      else if (x.length === 6 || x.length === 8) { r = parseInt(x.slice(0, 2), 16); g = parseInt(x.slice(2, 4), 16); b = parseInt(x.slice(4, 6), 16); }
+      else return null;
+    } else if ((m = /^rgba?\(\s*([\d.]+)[\s,]+([\d.]+)[\s,]+([\d.]+)(?:[\s,/]+([\d.]+%?))?\s*\)$/.exec(t))) {
+      r = +m[1]; g = +m[2]; b = +m[3];
+      if (m[4]) a = m[4].endsWith('%') ? parseFloat(m[4]) / 100 : +m[4];
+    } else return null;
+    r /= 255; g /= 255; b /= 255;
+    const mx = Math.max(r, g, b), mn = Math.min(r, g, b), l = (mx + mn) / 2, d = mx - mn;
+    let h = 0;
+    const sat = d ? d / (1 - Math.abs(2 * l - 1)) : 0;
+    if (d) h = mx === r ? ((g - b) / d + 6) % 6 : mx === g ? (b - r) / d + 2 : (r - g) / d + 4;
+    return { h: h * 60, s: Math.min(1, sat), l, a };
+  }
+  function writeColor(c, a) {
+    const k = (n) => { const q = (n + c.h / 30) % 12; return c.l - c.s * Math.min(c.l, 1 - c.l) * Math.max(-1, Math.min(q - 3, 9 - q, 1)); };
+    const hex = [k(0), k(8), k(4)].map((x) => Math.round(Math.max(0, Math.min(1, x)) * 255).toString(16).padStart(2, '0')).join('');
+    return a != null && a < 1 ? `rgba(${parseInt(hex.slice(0, 2), 16)},${parseInt(hex.slice(2, 4), 16)},${parseInt(hex.slice(4, 6), 16)},${a})` : '#' + hex;
+  }
+  /** A colour of the drawing in the look: a pale fill is a surface, everything else (and every line) is ink. */
+  function lookColor(L, v, line) {
+    const c = readColor(v);
+    if (!c) return v;
+    const fn = !line && c.l > 0.82 ? L.surface : L.ink;
+    return fn ? writeColor(fn(c), c.a) : v;
+  }
+  const PAINTS = ['fill', 'stroke', 'stop-color', 'color', 'flood-color'];
   function withSvgLook(svg, look, st) {
     const L = SVG_LOOK[look];
     if (!L || !/<svg[\s>]/i.test(svg)) return svg;
     const css = (st && st.font ? '' : `text,tspan{font-family:${L.font}}`) + L.css;
-    if (!css) return svg;
-    return svg.replace(/<svg\b[^>]*>/i, (m) => `${m}<style data-rb-look="${look}">${css}</style>`);
+    const sheet = css ? `<style data-rb-look="${look}">${css}</style>` : '';
+    const tagged = (text) => (sheet ? text.replace(/<svg\b[^>]*>/i, (m) => m + sheet) : text);
+    if (!L.ink && !L.line) return tagged(svg);
+    let doc;
+    try { doc = new DOMParser().parseFromString(String(svg), 'image/svg+xml'); } catch { return tagged(svg); }
+    const root = doc.documentElement;
+    if (!root || root.nodeName.toLowerCase() !== 'svg' || doc.getElementsByTagName('parsererror').length) return tagged(svg);
+    const decl = (text) => text.replace(/(^|[;{\s])(fill|stroke|stop-color|color|flood-color)\s*:\s*([^;}!]+)/gi,
+      (m, pre, prop, val) => `${pre}${prop}:${lookColor(L, val.trim(), /^stroke$/i.test(prop))}`)
+      .replace(/(^|[;{\s])stroke-width\s*:\s*([\d.]+)(px)?/gi, (m, pre, w, px) => `${pre}stroke-width:${Math.max(0.5, +(w * (L.line || 1)).toFixed(2))}${px || ''}`);
+    for (const el of root.querySelectorAll('*')) {
+      const tag = el.nodeName.toLowerCase();
+      if (tag === 'style') { if (!el.hasAttribute('data-rb-look')) el.textContent = decl(el.textContent || ''); continue; }
+      if (el.hasAttribute('data-rb-bg')) continue;  // the user's own background (Edit figure)
+      if (L.ink) for (const p of PAINTS) if (el.hasAttribute(p)) el.setAttribute(p, lookColor(L, el.getAttribute(p), p === 'stroke'));
+      if (el.hasAttribute('style')) el.setAttribute('style', decl(el.getAttribute('style')));
+      if (L.line) {
+        const own = el.getAttribute('stroke-width'), stroked = el.hasAttribute('stroke') && el.getAttribute('stroke') !== 'none';
+        // a line with no width of its own or of a group above it is 1 wide
+        if (own != null && Number.isFinite(parseFloat(own))) el.setAttribute('stroke-width', String(Math.max(0.5, +(parseFloat(own) * L.line).toFixed(2))));
+        else if (stroked && !(el.closest('[stroke-width]')) && !/stroke-width/i.test(el.getAttribute('style') || '')) el.setAttribute('stroke-width', String(L.line));
+      }
+      if (tag === 'rect') {
+        if (L.square) { el.removeAttribute('rx'); el.removeAttribute('ry'); }
+        const w = parseFloat(el.getAttribute('width')), h = parseFloat(el.getAttribute('height'));
+        // a panel or a box gets round corners, never the sheet the drawing lies on or a thin bar
+        if (L.round && !el.hasAttribute('rx') && Math.min(w, h) >= 24 && !(parseFloat(el.getAttribute('x') || 0) === 0 && parseFloat(el.getAttribute('y') || 0) === 0)) el.setAttribute('rx', String(Math.min(L.round, Math.min(w, h) / 4)));
+      }
+    }
+    if (sheet) { const holder = new DOMParser().parseFromString(`<svg xmlns="http://www.w3.org/2000/svg">${sheet}</svg>`, 'image/svg+xml').documentElement.firstChild; root.insertBefore(doc.importNode(holder, true), root.firstChild); }
+    return new XMLSerializer().serializeToString(root);
   }
 
   // ------------------------------------------------------------------ drawing a figure for the editor and exports
