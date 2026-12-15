@@ -337,6 +337,40 @@ PAGE_LOOK = ("(1) anything overlapping, clipped, cut off or running out of its b
              "broken areas: a blank drawing, a chart with no curve, an axis without labels or units, a value that "
              "reads NaN. (5) does it hold at this width AND when the frame is wide (use the room, lay out in "
              "columns when there is space).")
+# How a polished page comes back: the changes, not the page. Writing a 30 KB page out again to move a few labels
+# took 4.6 minutes on the first trial (the owner, 2026-12-15: "why does the polish take so long if it wouldn't in
+# claude app": there the model sends edits). app/blocks_api.py apply_edits puts them into the page.
+PAGE_EDITS = ("REPLY WITH EDITS, NOT THE PAGE. For each change write one block, exactly in this form:\n"
+              "<<<<<<< FIND\n(lines copied exactly from BLOCK, enough of them to occur only once)\n=======\n"
+              "(what replaces them)\n>>>>>>> END\n"
+              "The FIND text must match BLOCK character for character, indentation included, and must occur exactly "
+              "once: copy whole lines, and keep each FIND as short as that allows. Edits are applied in the order you "
+              "give them and must not overlap. Change as much as the fixes need (a whole function or a whole SVG, if "
+              "it has to be redrawn) and nothing else. No commentary before, between or after the blocks. If nothing "
+              "needs fixing, reply with the single word UNCHANGED.")
+EDIT_RE = re.compile(r"<{7} FIND\n(.*?)\n={7}\n(.*?)\n?>{7} END", re.S)
+
+
+def apply_edits(src: str, reply: str) -> tuple[str, int, int]:
+    """(the page with the reply's edits in it, how many were applied, how many were given). An edit whose FIND
+    text is not in the page exactly once is left out (the rest still apply): a wrong guess at the text must never
+    land in the wrong place."""
+    out, done, edits = src, 0, EDIT_RE.findall(reply or "")
+    for find, put in edits:
+        if find and out.count(find) == 1:
+            out = out.replace(find, put)
+            done += 1
+            continue
+        # the model often drops the trailing spaces of a line: the same lines without them, if that is unambiguous
+        lines = [re.escape(x.rstrip()) + r"[ \t]*" for x in find.split("\n")]
+        rx = re.compile("\n".join(lines))
+        hits = list(rx.finditer(out)) if find.strip() else []
+        if len(hits) == 1:
+            out = out[:hits[0].start()] + put + out[hits[0].end():]
+            done += 1
+    return out, done, len(edits)
+
+
 POLISH_CHECK = {
     "chart": "Check, in this order: (1) one message: does the title state the finding in a few words, the subtitle the "
              "conditions? (2) is it the simplest chart kind that shows it, with strong visual hierarchy and one clear "
@@ -375,9 +409,8 @@ def polish_instruction(lang: str, tier: str = "rich") -> str:
         return ("The picture shows an interactive ```page you wrote (BLOCK, below) as it is drawn right now, at the "
                 "width it has in the chat (often narrow, like a phone). Look at it the way its designer would look at "
                 "a screenshot of their own work, and fix what you see: " + PAGE_LOOK + " Keep what the page is about, "
-                "its model, numbers and facts, and every control that works. Do not shrink it or cut features. If "
-                "nothing needs fixing, return it unchanged. Reply with ONLY the whole page, one fenced ```page block, "
-                "nothing before or after it." + (f"\nWhat this block is: {rules}" if rules else ""))
+                "its model, numbers and facts, and every control that works. Do not shrink it or cut features.\n"
+                + PAGE_EDITS + (f"\nWhat this block is: {rules}" if rules else ""))
     return ("The picture shows how the app drew a ```" + lang + " block you wrote (BLOCK, below). Edit it the way a "
             "journal's figure editor would: clarity first, and an improved figure usually has FEWER elements, not more. "
             + check + " Keep every number, name and fact in the block (never invent or drop data). If it is already "

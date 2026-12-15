@@ -125,6 +125,14 @@ def install(app: FastAPI, *, store, ai_agent, system_prompt: str, ai_errors: tup
             raise HTTPException(502, str(e))
         if cancel_mod.cancelled():
             return {"src": "", "lang": lang, "stopped": True}
+        if lang == "page":
+            # edits, put into the page here (formats.PAGE_EDITS); a model that sent the whole page anyway is taken
+            # at its word below
+            fixed, done, given = formats.apply_edits(src.strip(), text)
+            if given:
+                return {"src": fixed if done else "", "lang": lang, "edits": done, "missed": given - done}
+            if re.fullmatch(r"\W*UNCHANGED\W*", text, re.I):
+                return {"src": "", "lang": lang, "edits": 0, "missed": 0}
         want = "diagram" if lang == "mermaid" and "```diagram" in text else lang
         m = re.search(r"```[ \t]*" + re.escape(want) + r"[^\n]*\n(.*?)\n?```", text, re.S | re.I)
         return {"src": (m.group(1).strip() if m else ""), "lang": want}

@@ -135,6 +135,8 @@
       let out = String(d.src || '').trim();
       // the look you gave it (Edit figure, static/figedit.js) stays on the polished figure
       if (out && window.RBFigEdit) out = window.RBFigEdit.carry(lang, d.lang || lang, src, out);
+      // (a page comes back as edits the server put in: app/formats.py apply_edits; ones that fitted nowhere are said)
+      if ((!out || out === src) && d.missed) { if (!auto) say('The AI’s changes didn’t fit the page, so it stays as it was. Polish again to retry.', 'info'); return false; }
       if (!out || out === src) { if (!auto) say('It looked fine as it was: nothing to change.', 'info'); return false; }
       if (lang === 'page') {
         try { window.RBPages.check(out); } catch (e) { throw new Error('the polished page could not be shown (' + (e.message || e) + '), so the original stays'); }

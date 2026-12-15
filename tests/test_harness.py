@@ -186,11 +186,27 @@ def test_polish_shows_the_agent_its_figure_and_goes_through_the_privacy_log(serv
         prompt = see.prompts[-1][0]
         assert "<h1>First</h1>" in prompt and "as it is drawn right now" in prompt and "overlapping, clipped" in prompt
         assert "Do not shrink it or cut features" in prompt and "FEWER elements" not in prompt
+        # ...and to send its changes, not the page again (the owner, 2026-12-15: "why does the polish take so long
+        # if it wouldn't in claude app"; writing a 30 KB page out again took 4.6 minutes). The app puts them in.
+        assert "REPLY WITH EDITS, NOT THE PAGE" in prompt and "<<<<<<< FIND" in prompt and "UNCHANGED" in prompt
+        page = "<!doctype html><html><body>\n<h1>First</h1>\n<p class=\"a\">one</p>   \n<p class=\"b\">two</p>\n</body></html>"
+        see.script.append("Here you go:\n<<<<<<< FIND\n<h1>First</h1>\n=======\n<h1>Better</h1>\n<h2>And a subtitle</h2>\n>>>>>>> END\n"
+                          "<<<<<<< FIND\n<p class=\"a\">one</p>\n<p class=\"b\">two</p>\n=======\n<p class=\"a\">ONE</p>\n<p class=\"b\">two</p>\n>>>>>>> END\n"  # (the page's first line ends in spaces the AI left off)
+                          "<<<<<<< FIND\n<p class=\"zzz\">not in the page</p>\n=======\nx\n>>>>>>> END\n")
+        r = c.post("/api/blocks/polish", json={"lang": "page", "src": page, "image": "data:image/png;base64," + PNG}).json()
+        assert r == {"src": "<!doctype html><html><body>\n<h1>Better</h1>\n<h2>And a subtitle</h2>\n<p class=\"a\">ONE</p>\n<p class=\"b\">two</p>\n</body></html>",
+                     "lang": "page", "edits": 2, "missed": 1}
+        # nothing to fix, said in one word: nothing changes; edits that fit nowhere: nothing changes either
+        see.script.append("UNCHANGED")
+        assert c.post("/api/blocks/polish", json={"lang": "page", "src": page, "image": PNG}).json() == {"src": "", "lang": "page", "edits": 0, "missed": 0}
+        see.script.append("<<<<<<< FIND\n<p>two</p>\n=======\nx\n>>>>>>> END")
+        assert c.post("/api/blocks/polish", json={"lang": "page", "src": page, "image": PNG}).json() == {"src": "", "lang": "page", "edits": 0, "missed": 1}
         # an agent that can't see images: never asked, and the setting says so
         c.put("/api/agents/active", json={"id": "fake-blind"})
         assert c.get("/api/blocks/polish").json()["available"] is False
         assert c.post("/api/blocks/polish", json={"lang": "chart", "src": "{}", "image": PNG}).status_code == 409
         assert not blind.prompts
+
     finally:
         agents.unregister("fake-eyes"); agents.unregister("fake-blind")
 
@@ -284,3 +300,18 @@ def test_web_search_with_another_agent_still_answers_and_says_why(server):
         assert "can't read images" in a and "1 image" in a and "probably a plot" in a  # still answered, said why
     finally:
         agents.unregister("fake-eyes"); agents.unregister("fake-blind")
+
+
+def test_an_edit_lands_only_where_its_text_is_exactly_once():
+    from research_brain import formats
+    src = "a = 1\nb = 2\na = 1\nc = 3\n"
+    one = "<<<<<<< FIND\nb = 2\n=======\nb = 20\n>>>>>>> END"
+    assert formats.apply_edits(src, one) == ("a = 1\nb = 20\na = 1\nc = 3\n", 1, 1)
+    twice = "<<<<<<< FIND\na = 1\n=======\na = 9\n>>>>>>> END"       # in the page twice: not guessed at
+    assert formats.apply_edits(src, twice) == (src, 0, 1)
+    # in order, each on the page as the one before left it; a replacement may be empty (a deletion)
+    both = one + "\n" + "<<<<<<< FIND\nb = 20\na = 1\n=======\n>>>>>>> END"
+    assert formats.apply_edits(src, both) == ("a = 1\n\nc = 3\n", 2, 2)
+    assert formats.apply_edits(src, "no edits here") == (src, 0, 0) and formats.apply_edits(src, "") == (src, 0, 0)
+    # special characters in a replacement are text, not a pattern
+    assert formats.apply_edits("x = 1\n", "<<<<<<< FIND\nx = 1\n=======\nx = '\\1 \\g<0> $&'\n>>>>>>> END")[0] == "x = '\\1 \\g<0> $&'\n"
