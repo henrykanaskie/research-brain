@@ -47,6 +47,7 @@
   .up-steps li.now { color: var(--ink); }
   .up-steps li.now::before { border-color: var(--moss); box-shadow: 0 0 0 3px color-mix(in srgb, var(--moss) 25%, transparent); }
   .up-cover .up-now { display: block; }
+  .up-cover .up-cancel { margin-top: 14px; }
   @keyframes up-spin { to { transform: rotate(360deg); } }
   @media (prefers-reduced-motion: reduce) { .up-cover .spin { animation: none; border-top-color: var(--rule); } }
   .ls-ver { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; font: 13px/1.4 var(--sans); color: var(--ink); }
@@ -175,15 +176,18 @@
   // page or a window that vanished: the page reloads only once the new version answers.
   const STEPS = [['download', 'Download'], ['install', 'Install'], ['restart', 'Restart']];
   let cover = null;
-  function showCover(title, text, step) {
+  function showCover(title, text, step, onCancel) {
     if (!cover) { cover = el('div', { class: 'up-cover', role: 'status', 'aria-live': 'polite' }); document.body.append(cover); }
     const at = STEPS.findIndex(([k]) => k === step);
     const steps = at < 0 ? null : el('ol', { class: 'up-steps', 'aria-label': 'Update steps' },
       ...STEPS.map(([k, label], i) => el('li', { class: i < at ? 'done' : i === at ? 'now' : '', 'data-step': k,
         'aria-current': i === at ? 'step' : false, text: label })));
     cover.dataset.step = step || '';
+    // Cancel, only while the new version is still being downloaded and tried out: nothing running has been touched
+    const stop = onCancel ? el('button', { class: 'btn up-cancel', type: 'button', text: 'Cancel',
+      title: 'Stop this update. research brain stays as it is, and you can update later.', onclick: onCancel }) : null;
     cover.replaceChildren(el('div', { class: 'box' }, el('div', { class: 'spin', 'aria-hidden': 'true' }), el('b', { text: title }),
-      steps, el('span', { class: 'up-now', text })));
+      steps, el('span', { class: 'up-now', text }), stop));
   }
   function hideCover() {
     if (cover) { cover.remove(); cover = null; }
@@ -201,15 +205,42 @@
     installing = true;
     togglePop(false);
     const to = (INFO && INFO.latest) || 'the new version';
-    showCover(`Updating to ${to}…`, `Downloading ${to} and trying it out. research brain keeps running meanwhile.`, 'download');
+    // The owner, 2026-12-15: "i also need a way to cancel a download if it's hanging". The cover says how far the
+    // download has got (so slow and stuck can be told apart) and has a Cancel; both end when the installer starts.
+    let cancelled = false, watching = true;
+    const mb = (n) => (n / 1048576).toFixed(n < 10485760 ? 1 : 0);
+    const cancel = () => {
+      if (cancelled) return;
+      cancelled = true;
+      showCover(`Updating to ${to}…`, 'Cancelling…', 'download');
+      post('/api/update/cancel').catch(() => {});
+    };
+    const say = (text) => { if (watching && !cancelled) showCover(`Updating to ${to}…`, text, 'download', cancel); };
+    say(`Downloading ${to} and trying it out. research brain keeps running meanwhile.`);
+    (async () => {
+      let last = -1, since = Date.now();
+      while (watching) {
+        await sleep(1000);
+        const d = watching ? await state() : null;
+        const p = d && d.progress;
+        if (!p || !watching) continue;
+        if (p.step === 'try') { say(`Downloaded. Trying ${to} out before anything is replaced…`); continue; }
+        if (p.done !== last) { last = p.done; since = Date.now(); }
+        const stuck = Date.now() - since > 15000 ? ' Nothing has arrived for a while: you can cancel and try again later.' : '';
+        say(p.total ? `Downloading ${to}: ${mb(p.done)} of ${mb(p.total)} MB.${stuck}` : `Downloading ${to}: ${mb(p.done)} MB so far.${stuck}`);
+      }
+    })();
     window.__rbUpdating = true;  // static/live.js: research brain stopping now is expected, keep this window
     let started;
     try {
       started = await post('/api/update/install');
+      watching = false;
     } catch (e) {
+      watching = false;
       window.__rbUpdating = false;
       installing = false;
       hideCover();
+      if (cancelled) { toast('Update cancelled. research brain is unchanged.', 'info'); changed(); return; }
       failed = { error: e.message };
       changed();
       togglePop(true);

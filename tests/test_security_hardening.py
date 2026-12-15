@@ -111,6 +111,7 @@ class _Hop:
 class _Resp:
     def __init__(self, url, history=()):
         self.url, self.history, self.status_code = url, list(history), 200
+        self.headers = {}
 
     def iter_content(self, n):
         yield b"PK\x03\x04 a wheel from an attacker"

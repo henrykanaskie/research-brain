@@ -599,6 +599,45 @@ def can_install(how: str | None = None) -> tuple[bool, str]:
     return True, ""
 
 
+class Cancelled(UpdateError):
+    """The owner cancelled the update before anything running was replaced."""
+
+
+# An update being fetched and tried out (POST /api/update/install, before the installer starts): what it is doing,
+# for the page to show, and the owner's Cancel. The owner, 2026-12-15: "i also need a way to cancel a download if
+# it's hanging". Up to the installer's start nothing of the running app has been touched, so cancelling is safe.
+_cancel = threading.Event()
+_progress: dict = {}
+
+
+def begin() -> None:
+    from . import slots
+    _cancel.clear()
+    slots.STOP.clear()
+    _progress.clear()
+    _progress.update({"step": "download", "done": 0, "total": 0})
+
+
+def cancel() -> None:
+    from . import slots
+    _cancel.set()
+    slots.STOP.set()
+
+
+def cancelled() -> bool:
+    return _cancel.is_set()
+
+
+def progress() -> dict | None:
+    """{"step": "download" | "try", "done": bytes, "total": bytes (0 when unknown)} while an update is being
+    fetched and tried out; None otherwise."""
+    return dict(_progress) if _progress else None
+
+
+def finish() -> None:
+    _progress.clear()
+
+
 def _download(url: str, dest: Path) -> None:
     """Fetch url into dest. https only, also for every redirect: what gets installed never crosses the network in
     the clear, where anyone on the same Wi-Fi could swap it."""
@@ -615,11 +654,22 @@ def _download(url: str, dest: Path) -> None:
                 raise UpdateError(f"Refused to download {dest.name}: it was redirected to an insecure address.")
             if r.status_code != 200:
                 raise UpdateError(f"Couldn't download {dest.name} (HTTP {r.status_code}).")
+            size = str(r.headers.get("content-length") or "")
+            total = int(size) if size.isdigit() else 0
+            done = 0
             with open(tmp, "wb") as f:
                 for chunk in r.iter_content(1 << 16):
+                    if _cancel.is_set():
+                        raise Cancelled("The update was cancelled.")
                     f.write(chunk)
+                    done += len(chunk)
+                    if _progress and dest.suffix == ".whl":
+                        _progress.update({"done": done, "total": total})
         from . import fsio as _fsio
         _fsio.replace(tmp, dest)
+    except Cancelled:
+        tmp.unlink(missing_ok=True)
+        raise
     except requests.RequestException as e:
         tmp.unlink(missing_ok=True)
         raise UpdateError("Couldn't download the update. Check the internet connection and try again.") from e
@@ -682,9 +732,13 @@ def stage(info: dict) -> dict:
     and smoke-test it — all while the current app stays running. Returns {"version", "deps_hash"}."""
     from . import slots
     cons = Path(info["constraints_file"]) if info.get("constraints_file") else None
+    if _progress:
+        _progress["step"] = "try"
     try:
         return slots.stage_update(Path(info["wheel"]), info["version"], cons,
                                   uv_bin=find_program("uv"), uv_python=uv_python(), embeddings=_has_embeddings())
+    except slots.Cancelled as e:
+        raise Cancelled(str(e)) from e
     except slots.SlotError as e:
         raise UpdateError(str(e)) from e
 

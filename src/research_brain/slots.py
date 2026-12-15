@@ -25,6 +25,8 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
+import time
 import zipfile
 from pathlib import Path
 
@@ -37,6 +39,37 @@ _SAFE_HASH = re.compile(r"^[0-9a-f]{8,64}$")
 
 class SlotError(Exception):
     """Staging or activating an app slot failed (the currently running version was not touched)."""
+
+
+class Cancelled(SlotError):
+    """The owner cancelled the update while it was being staged."""
+
+
+# Set to stop staging (app/updates.py cancel): the command that is running is ended and Cancelled is raised.
+STOP = threading.Event()
+
+
+def _run(cmd, *, timeout: float, cwd=None, env=None) -> subprocess.CompletedProcess:
+    """subprocess.run for staging (no window, no stdin, text captured), which also ends when STOP is set: an
+    install that hangs on a download can be cancelled instead of waited out for its 15 minutes."""
+    if STOP.is_set():
+        raise Cancelled("The update was cancelled.")
+    proc = subprocess.Popen(cmd, cwd=cwd, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                            text=True, encoding="utf-8", errors="replace", creationflags=NO_WINDOW)
+    end = time.monotonic() + timeout
+    while True:
+        try:
+            out, err = proc.communicate(timeout=0.3)
+            return subprocess.CompletedProcess(cmd, proc.returncode, out, err)
+        except subprocess.TimeoutExpired:
+            stopped = STOP.is_set()
+            if not stopped and time.monotonic() < end:
+                continue
+            proc.kill()
+            proc.communicate()
+            if stopped:
+                raise Cancelled("The update was cancelled.") from None
+            raise subprocess.TimeoutExpired(cmd, timeout) from None
 
 
 # ---------------------------------------------------------------- paths
@@ -246,9 +279,7 @@ def ensure_runtime(dhash: str, wheel_path: Path, constraints_path: Path | None =
             cons_args = ["-c", "_constraints.txt"]
             cons_cwd = str(tmp)
         if uv_bin:
-            r = subprocess.run([uv_bin, "venv", "--python", uv_python, str(tmp / "venv")],
-                               stdin=subprocess.DEVNULL, capture_output=True, text=True,
-                               encoding="utf-8", errors="replace", timeout=300, creationflags=NO_WINDOW)
+            r = _run([uv_bin, "venv", "--python", uv_python, str(tmp / "venv")], timeout=300)
             if r.returncode != 0:
                 raise SlotError(f"Couldn't create Python runtime: {(r.stderr or r.stdout)[-400:]}")
             venv_dir = tmp / "venv"
@@ -256,22 +287,18 @@ def ensure_runtime(dhash: str, wheel_path: Path, constraints_path: Path | None =
             if reqs:
                 cmd = [uv_bin, "pip", "install", "--python", str(vpy), "--compile-bytecode",
                        "-r", str(req_file), *cons_args]
-                r = subprocess.run(cmd, cwd=cons_cwd, stdin=subprocess.DEVNULL, capture_output=True,
-                                   text=True, encoding="utf-8", errors="replace", timeout=900, creationflags=NO_WINDOW)
+                r = _run(cmd, cwd=cons_cwd, timeout=900)
                 if r.returncode != 0:
                     raise SlotError(f"Couldn't install dependencies: {(r.stderr or r.stdout)[-400:]}")
         else:
             venv_dir = tmp / "venv"
-            r = subprocess.run([sys.executable, "-m", "venv", str(venv_dir)],
-                               stdin=subprocess.DEVNULL, capture_output=True, text=True,
-                               encoding="utf-8", errors="replace", timeout=180, creationflags=NO_WINDOW)
+            r = _run([sys.executable, "-m", "venv", str(venv_dir)], timeout=180)
             if r.returncode != 0:
                 raise SlotError(f"Couldn't create Python runtime: {(r.stderr or r.stdout)[-400:]}")
             vpy = venv_dir / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
             if reqs:
                 cmd = [str(vpy), "-m", "pip", "install", "-q", "-r", str(req_file), *cons_args]
-                r = subprocess.run(cmd, cwd=cons_cwd, stdin=subprocess.DEVNULL, capture_output=True,
-                                   text=True, encoding="utf-8", errors="replace", timeout=900, creationflags=NO_WINDOW)
+                r = _run(cmd, cwd=cons_cwd, timeout=900)
                 if r.returncode != 0:
                     raise SlotError(f"Couldn't install dependencies: {(r.stderr or r.stdout)[-400:]}")
         if rdir.exists():
@@ -288,8 +315,7 @@ def smoke_check(version: str, dhash: str, timeout: float = 60.0) -> None:
     """Verify the staged slot imports and prints its version before anything running is stopped."""
     cmd = slot_command(version, dhash, ["--version"])
     try:
-        r = subprocess.run(cmd, env=slot_env(version), stdin=subprocess.DEVNULL, capture_output=True,
-                           text=True, encoding="utf-8", errors="replace", timeout=timeout, creationflags=NO_WINDOW)
+        r = _run(cmd, env=slot_env(version), timeout=timeout)
     except (OSError, subprocess.SubprocessError) as e:
         raise SlotError(f"Couldn't run {version} to verify it: {e}") from e
     out = (r.stdout or "") + (r.stderr or "")

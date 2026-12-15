@@ -112,7 +112,7 @@ def test_updating_says_what_is_happening_throughout_and_reloads_in_place(ctx, se
     ctx.add_init_script(RECORD)
     page = ctx.new_page()
     page.route("**/*", srv.route_all)
-    page.route(re.compile(r"/api/update(/(install|ack|state))?(\?.*)?$"), srv.route_update)
+    page.route(re.compile(r"/api/update(/(install|ack|state|cancel))?(\?.*)?$"), srv.route_update)
     navigations = []
     page.on("framenavigated", lambda f: f == page.main_frame and navigations.append((time.monotonic(), srv.phase())))
     page.goto(server["base"] + "/")
@@ -167,7 +167,7 @@ def test_a_failed_update_comes_back_on_the_old_version_and_says_so(ctx, server):
     ctx.add_init_script(RECORD)
     page = ctx.new_page()
     page.route("**/*", srv.route_all)
-    page.route(re.compile(r"/api/update(/(install|ack|state))?(\?.*)?$"), srv.route_update)
+    page.route(re.compile(r"/api/update(/(install|ack|state|cancel))?(\?.*)?$"), srv.route_update)
     page.goto(server["base"] + "/")
     page.wait_for_function("() => window.__rbUpdates && window.__rb && window.__rb.toast")
     page.evaluate("window.__rbUpdates.check(true)")
@@ -178,3 +178,57 @@ def test_a_failed_update_comes_back_on_the_old_version_and_says_so(ctx, server):
     assert not srv.bad_loads, srv.bad_loads
     covers = [e for e in _log(page) if e["ev"] == "look" and e["cover"]]
     assert any(f"Back on {OLD}" in e["cover"] for e in covers), covers
+
+
+def test_a_download_that_hangs_says_so_and_can_be_cancelled(ctx, server):
+    """The owner, 2026-12-15: "i also need a way to cancel a download if it's hanging". While the new version is
+    downloading the cover says how much has arrived and has a Cancel. Cancelling stops the download on the server,
+    takes the cover away, says so without calling it a failure, and leaves Update now ready for another try."""
+    hang = {"cancelled": False, "installs": 0, "asked_cancel": 0}
+
+    def update(route):
+        path = route.request.url.split("?")[0]
+        if path.endswith("/api/update/install"):
+            hang["installs"] += 1
+            hang["held"] = route                      # the download never finishes: answered only when cancelled
+            return
+        if path.endswith("/api/update/cancel"):
+            hang["asked_cancel"] += 1
+            hang["cancelled"] = True
+            route.fulfill(content_type="application/json", body='{"ok": true, "cancelled": true}')
+            return hang.pop("held").fulfill(status=409, content_type="application/json",
+                                            body=json.dumps({"detail": {"cancelled": True, "message": "The update was cancelled."}}))
+        st = {"current": OLD, "installing": False, "result": None,
+              "progress": None if hang["cancelled"] or not hang["installs"] else {"step": "download", "done": 12 * 1048576, "total": 48 * 1048576}}
+        if path.endswith("/api/update/state"):
+            return route.fulfill(content_type="application/json", body=json.dumps(st))
+        info = {**st, "latest": NEW, "newer": True, "notes": "- Better updates", "enabled": True, "failed": False,
+                "checked": "2026-01-01T00:00:00+00:00", "can_install": True, "reason": "", "system": "test"}
+        return route.fulfill(content_type="application/json", body=json.dumps(info))
+
+    page = ctx.new_page()
+    page.route(re.compile(r"/api/update(/(install|ack|state|cancel))?(\?.*)?$"), update)
+    page.goto(server["base"] + "/")
+    page.wait_for_function("() => window.__rbUpdates && window.__rb && window.__rb.toast")
+    page.evaluate("window.__rbUpdates.check(true)")
+    page.locator(".up-pill").click()
+    page.get_by_role("button", name="Update now").click()
+    cover = page.locator(".up-cover")
+    expect(cover.locator(".up-now")).to_have_text(f"Downloading {NEW}: 12 of 48 MB.", timeout=10_000)
+    cancel = cover.get_by_role("button", name="Cancel")
+    expect(cancel).to_be_visible()
+    # nothing more arrives: said, so that slow and stuck can be told apart
+    expect(cover.locator(".up-now")).to_contain_text("Nothing has arrived for a while: you can cancel and try again later.", timeout=25_000)
+    cancel.click()
+    expect(page.locator(".toast", has_text="Update cancelled. research brain is unchanged.")).to_be_visible(timeout=10_000)
+    expect(cover).to_have_count(0)
+    assert hang["asked_cancel"] == 1 and hang["installs"] == 1
+    expect(page.locator(".up-err")).to_have_count(0)           # not shown as an update that failed
+    # and it can be tried again
+    hang["cancelled"] = False
+    page.locator(".up-pill").click()
+    page.get_by_role("button", name="Update now").click()
+    expect(cover.get_by_role("button", name="Cancel")).to_be_visible(timeout=10_000)
+    assert hang["installs"] == 2
+    cover.get_by_role("button", name="Cancel").click()
+    expect(cover).to_have_count(0, timeout=10_000)

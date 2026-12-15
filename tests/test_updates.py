@@ -1,6 +1,7 @@
 """Release updates (app/updates.py, app/updates_api.py, `research-brain update`)."""
 import datetime as dt
 import json
+import subprocess
 import os
 import sys
 from pathlib import Path
@@ -111,6 +112,7 @@ def test_it_checks_when_opened_and_hourly_and_a_failed_check_is_soon_tried_again
 class _Resp:
     def __init__(self, status, data=None, body=b""):
         self.status_code, self._data, self._body = status, data, body
+        self.headers = {"content-length": str(len(body))}
 
     def json(self):
         return self._data
@@ -224,3 +226,59 @@ def test_the_mac_window_leaves_the_page_to_reload_itself_after_an_update():
     assert macwindow._after_update(_W("waiting"), 25.0) == "reload"
     assert macwindow._after_update(_W("stopped"), 1.0) == "reload"
     assert macwindow._after_update(_W("ok"), 1.0) == "ok"
+
+
+def test_a_download_that_hangs_can_be_cancelled_and_says_how_far_it_got(upd, tmp_path, monkeypatch):
+    """The owner, 2026-12-15: "i also need a way to cancel a download if it's hanging". While the new version is
+    downloading the app says how much has arrived, and Cancel stops it between two pieces: the half file is
+    removed and nothing of the running app has been touched."""
+    lab = _folder(tmp_path)
+    seen = []
+
+    class Slow(_Resp):
+        def iter_content(self, n):
+            for i in range(50):
+                yield b"x" * 1000
+                seen.append(upd.progress())
+                if i == 3:
+                    upd.cancel()   # (the owner presses Cancel as the fourth piece arrives)
+
+    monkeypatch.setattr(upd.requests, "get", lambda url, **kw: Slow(200, body=b"x" * 50000))
+    info = {**json.loads((lab / "latest.json").read_text()), "wheel": "https://example.org/research_brain-9.0.0-py3-none-any.whl"}
+    monkeypatch.setattr(upd, "refusal", lambda info: "")
+    upd.begin()
+    assert upd.progress() == {"step": "download", "done": 0, "total": 0}
+    with pytest.raises(upd.Cancelled):
+        upd.prepare(info)
+    assert seen[0] == {"step": "download", "done": 1000, "total": 50000} and len(seen) == 4   # the fourth piece was the last one taken
+    assert not list(upd.update_dir().glob("*.part")) and not list(upd.update_dir().glob("*.whl"))
+    assert isinstance(upd.Cancelled("x"), upd.UpdateError)
+    upd.finish()
+    assert upd.progress() is None
+    # the next try starts clean
+    upd.begin()
+    assert upd.cancelled() is False
+    upd.finish()
+
+
+def test_trying_the_new_version_out_can_be_cancelled_too(upd):
+    """The step after the download installs what the new version needs, which is another download (up to 15
+    minutes allowed): the command that is running is ended at once."""
+    import sys
+    import time
+    from research_brain import slots
+    upd.begin()
+    t0 = time.monotonic()
+    import threading
+    threading.Timer(0.5, upd.cancel).start()
+    with pytest.raises(slots.Cancelled):
+        slots._run([sys.executable, "-c", "import time; time.sleep(60)"], timeout=120)
+    assert time.monotonic() - t0 < 10
+    with pytest.raises(slots.Cancelled):   # and nothing further starts
+        slots._run([sys.executable, "-c", "print(1)"], timeout=30)
+    upd.begin()
+    r = slots._run([sys.executable, "-c", "print('ran')"], timeout=30)
+    assert r.returncode == 0 and r.stdout.strip() == "ran"
+    with pytest.raises(subprocess.TimeoutExpired):
+        slots._run([sys.executable, "-c", "import time; time.sleep(60)"], timeout=1)
+    upd.finish()
