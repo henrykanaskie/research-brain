@@ -311,8 +311,10 @@ WHAT = {"chart": "a chart", "diagram": "a diagram", "page": "an interactive page
 BLOCK = {"chart": "chart", "diagram": "diagram", "page": "page", "slides": "slides", "python": "python", "manim": "manim"}
 AVOID = {
     "chart": "Not a table, not Python, not a mermaid chart: the app draws the ```chart block and designs it.",
-    "diagram": "Not a mermaid sequence diagram, not a bullet list: use ```diagram for box-and-arrow structures, "
-               "or ```svg for physical apparatus, geometry, optics, orbits or multi-panel scientific schematics.",
+    "diagram": "Not a mermaid sequence diagram, not a bullet list. First decide what is being shown. A physical "
+               "system (an experiment or its apparatus, an instrument, a device, a geometry, a beam path, energy "
+               "levels) is drawn as it is built, in one ```svg block: its parts shaped and placed as they are, never "
+               "named boxes. Only an abstract structure (a workflow, an algorithm, a decision) is a ```diagram block.",
     "page": "Not a description of a page: the ```page block itself (a JSON page spec, or one complete HTML document).",
     "slides": "Not a list of slides in prose: the ```slides block (the app fills the user's PowerPoint template).",
     "python": "Self-contained, quick, numpy/pandas/scipy/matplotlib only; it runs in the app.",
@@ -470,11 +472,12 @@ def hint(question: str, tier: str = "rich", found: dict | None = None) -> str:
                 "mechanism, equations and numbers, with 4 to 6 named stages, synchronized narration/equations and 2 to 3 "
                 "interactive sliders.)")
     if kind == "diagram" and not alt and tier != "lite" and is_schematic(question):
+        from . import formats
         lead = "The user chose a diagram/schematic for this answer in the app." if d.get("chosen") else "The user wants a scientific schematic."
         return (f"\n\n({lead} For physical apparatus, geometry, optics, orbits or multi-panel scientific figures, "
                 "answer with one clean ```svg block (valid XML with xmlns, explicit viewBox, white background, pure "
                 "SVG <text>/<tspan> math labels and clear spacing), plus a short caption; use ```diagram only if it "
-                "is purely a box-and-arrow workflow.)")
+                f"is purely a box-and-arrow workflow. {formats.SVG_CRAFT})")
     if alt:  # two formats fit about equally: name both, the model picks the one that serves the request
         if tier != "lite":
             return (f"\n\n(The user wants {WHAT[kind]} or {WHAT[alt]}, whichever serves the request better: answer "
@@ -483,6 +486,11 @@ def hint(question: str, tier: str = "rich", found: dict | None = None) -> str:
                 f"the request and write exactly one block of it, with one sentence before it. If {WHAT[kind]}: "
                 f"{AVOID[kind]} Template:\n{_template(kind, d['subject'])}\nIf {WHAT[alt]}: {AVOID[alt]} "
                 f"Template:\n{_template(alt, d['subject'])}")
+    if kind == "diagram" and tier != "lite":  # a drawing of the thing, or boxes and arrows: the model can tell which
+        lead = "The user chose a diagram for this answer in the app" if d.get("chosen") else "The user wants a diagram"
+        from . import formats
+        return (f"\n\n({lead}. Answer with one figure and a short caption; no other format. {AVOID[kind]} "
+                f"For a drawing: {formats.SVG_CRAFT})")
     if d.get("chosen"):  # picked in the app: stated as an instruction, not a guess
         if tier != "lite":
             return (f"\n\n(The user chose {WHAT[kind]} for this answer in the app. Answer with one ```{BLOCK[kind]} "

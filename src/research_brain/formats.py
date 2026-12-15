@@ -344,7 +344,9 @@ POLISH_CHECK = {
     "mermaid": "Is this the clearest diagram for it, with short quoted labels, balanced proportions, and nothing "
                "overlapping or clipped? A flowchart or pipeline is usually clearer as a ```diagram block (then reply "
                "with that); otherwise simplify and clean up alignment.",
-    "svg": "Check, in this order: (1) is every label crisp, readable, and well clear of lines, arcs, arrows, and boxes "
+    "svg": "Check, in this order: (0) does it look like the system it shows, each part drawn as the shape it has and "
+           "placed where it sits, or is it named rectangles joined by arrows? If the second, draw the object. "
+           "(1) is every label crisp, readable, and well clear of lines, arcs, arrows, and boxes "
            "(nothing clipped at the viewBox edge or overlapping)? (2) are math symbols and super/subscripts rendered "
            "cleanly with Unicode and <tspan>? (3) are panels aligned on a clean grid with generous whitespace, "
            "consistent stroke weights, strong figure-ground contrast, and muted scientific colours with one focal "
@@ -450,7 +452,8 @@ register(
     "clear: many connected parts with branches, loops or groups. Not for a simple list of steps, not as decoration, "
     "and not in an answer that explains it well in words. At most ONE per answer unless the user asks for several "
     "(never one per section), none that restates a list, table or text already in the answer, and none when the "
-    "user asked for another format (a chart, a table, slides, a page, code, a summary) and not for a diagram.",
+    "user asked for another format (a chart, a table, slides, a page, code, a summary) and not for a diagram. "
+    "Never for a physical system (apparatus, a device, energy levels): that is a ```svg drawing.",
     "Write JSON: \"nodes\" [{\"id\", \"label\", optional \"sub\", \"group\"}], \"edges\" [{\"from\", \"to\", optional "
     "\"label\", \"style\": \"dashed\"}], optional \"groups\" [{\"id\", \"label\"}]. The app lays it out and styles it. "
     "Use this, not a mermaid flowchart.",
@@ -462,12 +465,36 @@ register(
                                '"to": "c"}, {"from": "c", "to": "b", "label": "no"}]}'}})
 
 # --- scientific schematics (static/visuals.js, static/figexport.js) ---
-SVG_RICH = "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 W H\">, white bg, <text>/<tspan> math, wavy photons, panels."
+# The owner, 2026-12-14: "the response diagrams are bad... they don't actually resemble the system being talked about".
+# Asked how a swarm experiment measures, the answer drew labelled rectangles joined by arrows. A drawing is OF the
+# thing: its parts, shaped and placed as they are. SVG_CRAFT goes with a question that wants a diagram (app/intent.py);
+# SVG_RICH is the short form every chat carries.
+SVG_CRAFT = (
+    "DRAW THE THING ITSELF, so someone who has seen it would recognise it. First list its real parts and how they sit "
+    "in space (what is upstream of what, what surrounds what, rough proportions), then draw each part as the shape it "
+    "has: a filament and apertures for an electron gun, coaxial cylinders or plates with their gap for a drift tube, "
+    "loops for a coil, a lens as a lens, a cone for a gas jet, a housing for a detector, hatching for a wall; beams, "
+    "rays, field lines and particle paths as lines that go where they physically go (arrowheads for direction, wavy "
+    "for photons, dashed for fields and hidden edges); a side view or cut-away when the inside matters. An "
+    "energy-level scheme is horizontal level lines placed by their energy on a labelled vertical axis, in columns by "
+    "configuration, with transitions as arrows carrying their wavelength or energy (solid: radiative and allowed, "
+    "dashed: forbidden or collisional). Rectangles with the parts' names in them, joined by arrows, are NOT a "
+    "schematic: if that is what you are drawing, draw it again as the object. Label each part once, beside it, with "
+    "a thin leader line, and give the quantities the papers give (lengths, voltages, pressures, energies, with "
+    "units). Format: <svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 W H\"> about 900 wide, white "
+    "background, 1.5 to 2 px dark strokes, pale fills that tell materials apart and ONE accent colour for the beam "
+    "or whatever the answer is about, <text>/<tspan> with Unicode for maths, labels of 13 to 15 px, nothing "
+    "overlapping or cut off at the edge. Panels (a), (b), (c) only when each shows something different: the side "
+    "view, a cross-section, the potential along the axis.")
+SVG_RICH = (
+    "Draw the thing itself, each part as the shape it has, placed where it sits; never named boxes joined by arrows. "
+    "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 W H\">, white bg, <text>/<tspan> math, wavy photons, panels.")
 SVG_LITE = "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 640 320\">, white bg, shapes, <text> math."
 SVG_EXAMPLE = ""
 register(
     "svg",
-    "Schematics, apparatus, optics, orbits, multi-panel figures.",
+    "Whenever the figure is OF a physical thing (apparatus, a device, a geometry, a beam path, orbits, energy "
+    "levels, multi-panel figures): named boxes do not show it.",
     SVG_RICH,
     SVG_EXAMPLE,
     tiers={"rich": {"how": SVG_RICH, "example": SVG_EXAMPLE},

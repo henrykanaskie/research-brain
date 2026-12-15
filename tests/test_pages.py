@@ -159,7 +159,9 @@ def test_the_brief_asks_for_a_real_model_and_names_the_kit_parts_for_one():
     assert "rb.on(" not in example and "Debye" not in example  # a running model, not a formula calculator
     # every chat request that makes something carries the brief: it stays within a known size
     assert len(how) + len(example) < 8200, len(how) + len(example)
-    assert len(formats.prompt("rich")) < 20500
+    # (20500 until 2026-12-14: a physical system is drawn as the thing itself, not as named boxes, and saying so
+    # in the three places that decide it took 300 characters; the long drawing brief goes only with a diagram request)
+    assert len(formats.prompt("rich")) < 20800
     scoped = formats.prompt("rich", only=("page", "explore"))
     assert "```page" in scoped and "```explore" in scoped
     assert "```slides" not in scoped and "```chart" not in scoped
