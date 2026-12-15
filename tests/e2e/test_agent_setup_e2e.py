@@ -106,13 +106,19 @@ def test_antigravity_setup_steps_messages_check_again_and_test(ctx, server, stan
     if SHOTS:
         Path(SHOTS).mkdir(parents=True, exist_ok=True)
         dlg.screenshot(path=str(Path(SHOTS) / f"antigravity-setup-{sys.platform}.png"))
-    expect(row.locator("button", has_text="Test")).to_be_visible()   # it is installed: Test says why it fails
+    # choosing and setting up only: testing an AI is in the Checks tab (the owner, 2026-12-15: "Checks should be in a
+    # Checks tab")
+    expect(row.locator("button", has_text="Test")).to_have_count(0)
+    expect(dlg.locator("#ls-agent .ag-cap")).to_have_count(0)
     # the sign-in is done: Check again says so, and Test shows the answer
     (standin.parent / "signed-in").write_text("x")
     dlg.locator("button", has_text="Check again").first.click()
     row = dlg.locator(".ls-agents li", has=page.locator(".nm", has_text="Antigravity CLI")).first
     expect(row.locator(".st")).to_contain_text("installed, signed in", timeout=60_000)
     expect(row.locator("details.ag-setup:not(.ag-trouble)")).not_to_have_attribute("open", "")
+    dlg.locator("#ls-tab-checks").click()
+    row = dlg.locator(".ls-checks li", has=page.locator(".nm", has_text="Antigravity CLI")).first
+    expect(row.locator(".st")).to_contain_text("installed, signed in")
     row.locator("button", has_text="Test").click()
     expect(row.locator(".ag-test-out")).to_contain_text("It works: answered “ready”", timeout=60_000)
     if SHOTS:

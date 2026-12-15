@@ -16,7 +16,7 @@
   .ls-titlebar { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
   .ls-titlebar .modal-title { flex: 1; margin: 0; }
   .ls-search { width: min(220px, 100%); height: 30px; padding: 0 10px; font: 13px var(--sans); }
-  .ls-tabs { display: flex; gap: 18px; flex-wrap: wrap; border-bottom: 1px solid var(--rule); margin-top: 12px; }
+  .ls-tabs { display: flex; gap: 16px; flex-wrap: wrap; border-bottom: 1px solid var(--rule); margin-top: 12px; }
   .ls-tab { all: unset; cursor: pointer; font: 13px var(--sans); color: var(--ink-2); padding: 7px 0 6px; border-bottom: 2px solid transparent; margin-bottom: -1px; }
   .ls-tab:hover { color: var(--ink); }
   .ls-tab:focus-visible { outline: 2px solid color-mix(in srgb, var(--ink) 35%, transparent); outline-offset: 2px; }
@@ -111,6 +111,8 @@
   .ls-agents .ag-setup ol li, .ls-agents .ag-setup ul li { padding: 3px 0; border: 0; box-shadow: none; background: none; font: inherit; }
   .ls-agents .ag-setup code { font: 12px/1.4 var(--mono); background: color-mix(in srgb, var(--ink) 7%, transparent); padding: 1px 4px; border-radius: 3px; user-select: all; -webkit-user-select: all; overflow-wrap: anywhere; }
   .ls-agents .ag-test { align-items: center; }
+  .ls-checks .row, .ls-checks .ag-cap { margin-left: 0; }
+  .ls-checks .ck-use { font: 500 11.5px var(--sans); color: var(--ink); border: 1px solid var(--ink); border-radius: 3px; padding: 0 5px; }
   .ls-agents .ag-test-out { font-size: 12.5px; color: var(--ink-2); overflow-wrap: anywhere; }
   .ls-agents .ag-test-out.ok { color: var(--moss); }
   .ls-agents .ag-test-out.bad { color: var(--ochre); }
@@ -361,7 +363,15 @@
       el('p', { class: 'ls-p', text: 'research brain uses the AI tool you already have on this computer. It never needs an API key.' }));
     const agentList = el('ul', { class: 'ls-agents' });
     agentSec.append(agentList, el('p', { class: 'ls-p', text: 'Whatever you pick can’t run commands or open your files. It reads the text research_brain sends it and writes an answer. Anything more is yours to switch on, in Permissions.' }));
-    renderAgents(agentList, say);
+    // Checks (the owner, 2026-12-15: Settings "is getting really convoluted", "Checks should be in a Checks tab"):
+    // every test and check of the app's set-up lives in one tab, and the AI tab is only for choosing. Here: testing
+    // an AI and checking what it can do; with them, the version and update check and the setup check (below).
+    const agentChecks = el('ul', { class: 'ls-agents ls-checks' });
+    const aiCheckSec = el('section', { class: 'ls-sec', id: 'ls-ai-checks' },
+      el('div', { class: 'ls-h', text: 'Your AI' }),
+      el('p', { class: 'ls-p', text: 'Test that an AI answers, and check what it can do here. Choose which AI to use in the AI tab.' }),
+      agentChecks);
+    renderAgents(agentList, say, false, agentChecks);
     // what the AI may do: a preset or your own mix (static/aimode.js)
     const permSec = window.__rbAiMode ? window.__rbAiMode.settingsSection(say) : null;
     const usageSec = el('section', { class: 'ls-sec', id: 'ls-usage' });
@@ -413,9 +423,9 @@
       { id: 'citations', name: 'Citations', secs: [citeSec] },
       { id: 'creations', name: 'Creations', secs: [crSec, tplSec, cpSec] },
       { id: 'help', name: 'Tutorials', secs: [tutSec] },
-      { id: 'about', name: 'About', secs: [aboutSec, setupSec] },
+      { id: 'checks', name: 'Checks', secs: [aboutSec, aiCheckSec, setupSec] },
     ].map((t) => ({ ...t, secs: t.secs.filter(Boolean) })).filter((t) => t.secs.length);
-    const FOCUS_TAB = { backup: 'library', creations: 'creations', style: 'creations', tutorials: 'help', devices: 'devices', about: 'about', setup: 'about', profiles: 'library', papers: 'library', agent: 'ai', usage: 'usage', permissions: 'privacy', privacy: 'privacy', offline: 'privacy', questions: 'library', lookup: 'papers', library: 'papers', scans: 'papers', citations: 'citations' };
+    const FOCUS_TAB = { backup: 'library', creations: 'creations', style: 'creations', tutorials: 'help', devices: 'devices', about: 'checks', setup: 'checks', checks: 'checks', profiles: 'library', papers: 'library', agent: 'ai', usage: 'usage', permissions: 'privacy', privacy: 'privacy', offline: 'privacy', questions: 'library', lookup: 'papers', library: 'papers', scans: 'papers', citations: 'citations' };
     const FOCUS_SEC = { backup: bkSec, tutorials: tutSec, devices: pairSec, about: aboutSec, setup: setupSec, profiles: profSec, papers: papSec, agent: agentSec, usage: usageSec, permissions: permSec, questions: qSec, privacy: privSec, offline: offSec, lookup: keySec, library: libSecAccess, scans: ocrSec, citations: citeSec };
     let cur = FOCUS_TAB[focus] || (() => { try { return localStorage.getItem('rb.settings-tab'); } catch { return null; } })();
     if (!TABS.some((t) => t.id === cur)) cur = TABS[0].id;
@@ -902,12 +912,15 @@
   }
 
   let showAllAgents = false;   // tools that are not set up stay folded away once one AI works, until you ask for them
-  async function renderAgents(list, say, fresh) {
+  /** The AIs on this computer: `list` is for choosing one (the AI tab), `checks` for testing them (the Checks tab). */
+  async function renderAgents(list, say, fresh, checks) {
     list.replaceChildren(el('li', { class: 'sub', text: 'Checking which AI tools are on this computer…' }));
+    if (checks) checks.replaceChildren(el('li', { class: 'sub', text: 'Checking which AI tools are on this computer…' }));
     let data;
     try { data = await (window.__rbAgents ? window.__rbAgents(fresh ? 'probe' : true) : api('/api/agents' + (fresh ? '?fresh=true' : ''))); }
-    catch (e) { list.replaceChildren(el('li', { class: 'sub', text: `Couldn’t check. ${e.message}` })); return; }
+    catch (e) { for (const l of [list, checks]) if (l) l.replaceChildren(el('li', { class: 'sub', text: `Couldn’t check. ${e.message}` })); return; }
     list.replaceChildren();
+    if (checks) checks.replaceChildren();
     const anyReady = data.agents.some((x) => (x.detection || {}).available);
     const folded = [];
     for (const a of data.agents) {
@@ -922,8 +935,8 @@
           say(ok ? `research_brain now uses ${a.name}.` : `Saved: ${a.name}. It isn’t ready yet. ${(r.agent.detection || {}).note || ''}`, !ok);
           const app = rb(); if (app && app.loadStatus) app.loadStatus();
           if (ok && window.__rbCapability) await window.__rbCapability.chosen(a.id);  // a model new here is checked once (static/capability.js)
-          renderAgents(list, say);
-        } catch (e) { say(e.message, true); renderAgents(list, say); }
+          renderAgents(list, say, false, checks);
+        } catch (e) { say(e.message, true); renderAgents(list, say, false, checks); }
       };
       radio.addEventListener('change', () => { if (radio.checked) choose(); });
       const li = el('li', { class: d.available ? '' : 'off' },
@@ -960,8 +973,13 @@
           } catch (e) { out.classList.add('bad'); out.textContent = e.message; }
           test.disabled = false;
         });
-        li.append(el('div', { class: 'row ag-test' }, test, out));
-        if (d.signed_in !== false && window.__rbCapability) li.append(window.__rbCapability.block(a));  // what this model can do here
+        // (in the Checks tab, one entry for each AI that is ready)
+        const ck = el('li', { 'data-agent': a.id },
+          el('div', { class: 'top' }, el('span', { class: 'nm', text: a.name }), a.id === data.active ? el('span', { class: 'ck-use', text: 'In use' }) : null,
+            el('span', { class: `st ${cls}`, text: label + (d.version ? ` · ${d.version}` : '') })),
+          el('div', { class: 'row ag-test' }, test, out));
+        if (d.signed_in !== false && window.__rbCapability) ck.append(window.__rbCapability.block(a));  // what this model can do here
+        if (checks) checks.append(ck);
       }
       if (a.kind === 'local-server' && a.context && a.context.window) {
         // the chosen model's context window (what the model is good for here: static/capability.js, above)
@@ -989,13 +1007,20 @@
       if (anyReady && !d.available && a.id !== data.active) { li.hidden = !showAllAgents; folded.push(li); }
       list.append(li);
     }
-    const again = el('button', { class: 'btn', type: 'button', text: 'Check again' });
-    again.addEventListener('click', () => renderAgents(list, say, true));
+    const again = el('button', { class: 'btn', type: 'button', text: 'Check again', title: 'Look again for the AI tools on this computer' });
+    again.addEventListener('click', () => renderAgents(list, say, true, checks));
     const more = el('button', { class: 'btn', type: 'button', id: 'ls-agents-more', hidden: !folded.length });
     const label = () => { more.textContent = showAllAgents ? 'Hide the ones that are not set up' : `Show ${folded.length} more that ${folded.length === 1 ? 'is' : 'are'} not set up`; more.setAttribute('aria-expanded', String(showAllAgents)); };
     more.addEventListener('click', () => { showAllAgents = !showAllAgents; for (const li of folded) li.hidden = !showAllAgents; label(); });
     label();
+    // (looking again is how setting an AI up ends, so it stays under the list it is set up in, and is in Checks too)
     list.append(el('li', null, el('div', { class: 'ls-row' }, again, more)));
+    if (checks) {
+      if (!checks.childElementCount) checks.append(el('li', { class: 'sub', text: 'No AI is set up yet. The AI tab says how to set one up.' }));
+      const again2 = el('button', { class: 'btn', type: 'button', text: 'Check again', title: again.title });
+      again2.addEventListener('click', () => renderAgents(list, say, true, checks));
+      checks.append(el('li', null, el('div', { class: 'ls-row' }, again2)));
+    }
   }
 
   /** A small dialog above everything else, built like the app's own confirm dialog (same card, same buttons).

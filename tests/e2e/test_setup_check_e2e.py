@@ -48,7 +48,13 @@ def test_settings_lists_programs_and_locate_check_again_and_stop_work(ctx, serve
     page.evaluate("window.__rbSettings.open('setup')")
     sec = page.locator("#library-settings #ls-setup")
     expect(sec).to_be_visible()
-    expect(page.locator("#ls-tab-about")).to_have_class("ls-tab on")
+    expect(page.locator("#ls-tab-checks")).to_have_class("ls-tab on")
+    # every check is in this one tab (the owner, 2026-12-15: Settings "is getting really convoluted", "Checks should
+    # be in a Checks tab"): the version and update check, testing an AI, and the setup check; there is no About tab
+    dlg = page.locator("#library-settings")
+    assert page.locator(".ls-tab").all_inner_texts()[-1] == "Checks" and page.locator("#ls-tab-about").count() == 0
+    assert dlg.locator("#ls-panel section:not([hidden])").evaluate_all("(s) => s.map((x) => x.id)") == ["ls-about", "ls-ai-checks", "ls-setup"]
+    assert len(set(page.evaluate("[...document.querySelectorAll('.ls-tab')].map((t) => Math.round(t.getBoundingClientRect().top))"))) == 1  # one row of tabs
     agy, srt = sec.locator("li[data-id=agy]"), sec.locator("li[data-id=srt]")
     expect(agy.locator(".su-st")).to_have_text("found")
     expect(agy).to_contain_text("/Users/me/.local/bin/agy (on your PATH)")

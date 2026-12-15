@@ -70,7 +70,7 @@ open (sooner again after a check that failed), and when there's a newer version 
 data folder's `update/`, starts a small installer on its own and quits; the installer waits for research brain to
 stop, reinstalls with whatever installed it, and starts it again. The window stays open, says what's happening
 and reloads on the new version, which says "Updated to X" (or shows what went wrong, with the end of
-`update/update.log`). Settings › About shows the version, Check now and the same button. Details:
+`update/update.log`). Settings › Checks shows the version, Check now and the same button. Details:
 `app/updates.py`, `app/updates_api.py`, `static/updates.js`. So publishing a release is all it takes:
 the zip is only for first installs.
 

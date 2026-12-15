@@ -7,7 +7,7 @@
  * stops, an installer starts it again (app/updates.py), and this page says what's happening (Download, Install,
  * Restart), waits for the new version to answer, and reloads in place. The next start says "Updated to X" (or what
  * went wrong) at once. The Windows window is closed for the install: app/update_run.py shows the same in its place.
- * Settings › About: the version (with Copy, for problem reports), Check now, and the same Update button.
+ * Settings › Checks: the version (with Copy, for problem reports), Check now, and the same Update button.
  * window.__rbUpdates = { settingsSection(say), check(force) }.
  */
 (() => {
@@ -294,7 +294,7 @@
     return INFO;
   }
 
-  // ---------------------------------------------------------------- Settings › About
+  // ---------------------------------------------------------------- Settings › Checks
   function settingsSection(say) {
     const sec = el('section', { class: 'ls-sec', id: 'ls-about' }, el('div', { class: 'ls-h', text: 'Version and updates' }));
     const ver = el('div', { class: 'ls-ver' });

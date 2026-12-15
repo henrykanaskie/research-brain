@@ -1,4 +1,4 @@
-/* research brain: Setup check (Settings, About). Every program the app starts, where it was found and where it
+/* research brain: Setup check (Settings, Checks). Every program the app starts, where it was found and where it
  * was looked for (GET /api/programs, app/programs.py: the one finder).
  *
  * A row says only what was seen: "Found: <file> (on your PATH)" or "Not found", never a guess such as "not

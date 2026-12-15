@@ -456,7 +456,7 @@ Antigravity CLI › Set it up, step by step**.
 
 | What you see | What it means | What to do |
 | --- | --- | --- |
-| *Couldn't find `agy`* | The program is not installed, or it is in a folder research brain does not look in. | Do steps 1 to 3, then click **Check again**. Installed already: **Library settings › About › Setup check** shows where research brain looked, and **Locate** points at the file. |
+| *Couldn't find `agy`* | The program is not installed, or it is in a folder research brain does not look in. | Do steps 1 to 3, then click **Check again** (Library settings › Checks). Installed already: **Library settings › Checks › Setup check** shows where research brain looked, and **Locate** points at the file. |
 | *installed, no sign-in seen*, or *Antigravity CLI isn't signed in* | research brain saw no Google sign-in from inside its locked setup. | If `agy models` lists models in Terminal you are signed in and the fault is research brain's: update it. Otherwise type `agy`, choose Google OAuth, finish in the browser, type `/exit`, then click **Check again**. |
 | *Couldn't reach Google to check the sign-in* | Google did not answer just then. | Check the internet connection and click **Check again**. `agy models` shows the same check. |
 | Signed in, but **Test** shows an error | The words after *error:* or *It said:* are Antigravity's own. | Type `agy` and ask it anything. If that fails too, the trouble is with the Google account or Google's service. If it works there, type `agy update` and press **Test** again. |
@@ -475,7 +475,7 @@ When there's a new version, an **Update** button appears at the top of the windo
 then **Update now**: research brain downloads it, closes, and opens again by itself, usually within a minute.
 **Later** hides the button until the version after that.
 
-Your version is in Settings › About, with **Check now** and a **Copy** button for problem reports.
+Your version is in Settings › Checks, with **Check now** and a **Copy** button for problem reports.
 
 <details>
 <summary>More about updating</summary>

@@ -41,7 +41,7 @@ OpenAI-compatible local servers are in `ollama.py` and `openai_local.py`.
 One finder, `app/programs.py`, answers "where is this program" for every adapter and tool. At startup it asks the
 user's login shell for its PATH and adds those folders to the app's own, so the app sees what Terminal sees
 (started from the Dock it would otherwise have four system folders). A path chosen by hand in **Library settings
-› About › Setup check** wins over everything; `RB_<ID>_BIN` still works. The Setup check lists each program with
+› Checks › Setup check** wins over everything; `RB_<ID>_BIN` still works. The Setup check lists each program with
 where it was found and the folders that were looked in, and says when an installed CLI is newer than the
 `verified_version` of its adapter. A sign-in check that finds nothing says "no sign-in seen" and, for a newer
 CLI, that the fault is likely the app's: the check runs inside the lockdown, which a CLI update can outgrow.

@@ -175,7 +175,7 @@
       onclick: async () => {
         const S = window.__rbSetup;
         const got = S ? await S.locate('srt', (m, bad) => (bad ? showError(m) : null)) : undefined;
-        if (got === undefined) statusEl.textContent = 'Point at it in Settings › About › Setup check.';
+        if (got === undefined) statusEl.textContent = 'Point at it in Settings › Checks › Setup check.';
         else if (got) refresh();
       } });
     const actions = el('div', { class: 'vs-actions' }, runBtn, bgBtn, cancelBtn, recheckBtn, locateBtn, statusEl);

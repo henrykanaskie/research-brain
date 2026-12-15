@@ -65,11 +65,18 @@ def _shot(page, target, name, engine):
     page.emulate_media(color_scheme="light")
 
 
+def _pick_model(dlg, page, value):
+    """The model is chosen where the AI is chosen (the AI tab); what it can do is read in Checks."""
+    dlg.locator("#ls-tab-ai").click()
+    dlg.locator("#ls-agent .ls-agents li", has=page.locator(".nm", has_text="Ollama")).first.locator("select").select_option(value)
+    dlg.locator("#ls-tab-checks").click()
+
+
 def _row(page):
     page.evaluate("window.__rbSettings.open()")
     dlg = page.locator("#library-settings")
-    dlg.locator("#ls-tab-ai").click()
-    row = dlg.locator(".ls-agents li", has=page.locator(".nm", has_text="Ollama")).first
+    dlg.locator("#ls-tab-checks").click()   # every check is in the Checks tab
+    row = dlg.locator(".ls-checks li", has=page.locator(".nm", has_text="Ollama")).first
     expect(row.locator(".st").first).to_contain_text("running", timeout=60_000)
     return dlg, row
 
@@ -89,7 +96,7 @@ def test_a_model_is_checked_on_the_button_and_settings_says_what_it_can_do(ctx, 
     expect(cap.locator(".ag-cap-lines li")).to_have_count(0)
     assert st.seen == []                                          # opening Settings asked the model nothing
     # an AI nobody checked that runs at a provider keeps the full instructions
-    other = dlg.locator(".ls-agents li", has=page.locator(".nm", has_text="Claude Code")).first.locator(".ag-cap")
+    other = dlg.locator(".ls-checks li", has=page.locator(".nm", has_text="Claude Code")).first.locator(".ag-cap")
     expect(other.locator(".ag-cap-sum")).to_contain_text("Not checked yet. Until it is, it gets the app's full instructions")
     _shot(page, row, "unchecked", browser.engine)
 
@@ -124,8 +131,8 @@ def test_a_model_is_checked_on_the_button_and_settings_says_what_it_can_do(ctx, 
     _shot(page, row, "checked-able", browser.engine)
 
     # choosing the weak model: it has no record, so it is checked once without a click
-    row.locator("select").select_option("weak-model:1b")
-    row = dlg.locator(".ls-agents li", has=page.locator(".nm", has_text="Ollama")).first
+    _pick_model(dlg, page, "weak-model:1b")
+    row = dlg.locator(".ls-checks li", has=page.locator(".nm", has_text="Ollama")).first
     cap = row.locator(".ag-cap")
     expect(cap).to_have_attribute("data-state", "checked", timeout=30_000)
     expect(cap).to_have_attribute("data-tier", "lite")
@@ -139,8 +146,8 @@ def test_a_model_is_checked_on_the_button_and_settings_says_what_it_can_do(ctx, 
     _shot(page, row, "checked-weak", browser.engine)
 
     # back to the model that has a record (the server's default one): it is shown at once and nothing is sent
-    row.locator("select").select_option("")
-    cap = dlg.locator(".ls-agents li", has=page.locator(".nm", has_text="Ollama")).first.locator(".ag-cap")
+    _pick_model(dlg, page, "")
+    cap = dlg.locator(".ls-checks li", has=page.locator(".nm", has_text="Ollama")).first.locator(".ag-cap")
     expect(cap).to_have_attribute("data-state", "checked")
     expect(cap).to_have_attribute("data-tier", "rich")
     expect(cap.locator(".ag-cap-head .ag-cap-model")).to_have_text("able-model:14b")
