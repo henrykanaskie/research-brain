@@ -597,6 +597,14 @@ def test_antigravity_reads_pictures_beside_the_text_with_no_tool(fake, monkeypat
     assert got == ["Hello ", "from ", "a picture"]
     r = _rec(record)
     assert r["argv"] == ["acp", "--agent", "rb"]
+    # asked with an effort level (every answer of an agent that takes one is: agents.stream_images): accepted, and
+    # the ACP server, which has no flag for it, is started exactly as before
+    assert list(b.stream_images("Again", [pic], system="S", effort="medium")) == ["Hello ", "from ", "a picture"]
+    assert _rec(record)["argv"] == ["acp", "--agent", "rb"]
+    monkeypatch.setattr(agents, "active", lambda: b)
+    assert "".join(agents.stream_images("Polish it", "BLOCK", [pic], "S", backend=b, purpose="polish")) == "Hello from a picture"
+    list(b.stream_images("What is in ö this?", [pic, ("image/jpeg", "REVG")], system="S-LINE\n# A heading\nlast"))  # (the run looked at below)
+    r = _rec(record)
     agent = r["files"][".agents/agents/rb.md"]
     assert "tools: []" in agent and "subagent: false" in agent and "S-LINE" in agent and "last" in agent
     env = r["env"]
@@ -2114,8 +2122,10 @@ def test_the_effort_the_app_chooses_reaches_every_cli_that_has_a_flag_for_it(fak
         assert _has(_rec(record)["argv"], "--effort", "medium")
         assert "".join(agents.stream_parts("A question", "CONTEXT", "S", backend=b, purpose="chat")) == f"Hello from {bid}"
         assert _has(_rec(record)["argv"], "--effort", "low")            # an ordinary answer at Fast depth
-        # a job that is not an answer (a block repair) sets no level: the CLI's own default
+        # fixing or polishing something made is making it: "medium" too; a job that makes nothing sets no level
         assert "".join(agents.stream_parts("Fix it", "CONTEXT", "S", backend=b, purpose="block repair")) == f"Hello from {bid}"
+        assert _has(_rec(record)["argv"], "--effort", "medium")
+        assert "".join(agents.stream_parts("Name them", "CONTEXT", "S", backend=b, purpose="region names")) == f"Hello from {bid}"
         assert "--effort" not in _rec(record)["argv"]
     for bid in ("codex", "opencode", "qwen"):     # no effort flag known for these: nothing is added
         b, record = fake(bid)

@@ -454,13 +454,18 @@ def join_parts(instruction: str, context: str = "") -> str:
 # AI usage: Answer depth), on agents that take one (Claude Code's --effort). The deep modes (Research, Deep
 # research, a novelty check: app/budget.py DEEP_PURPOSES) run at DEEP_EFFORT. Other jobs keep the CLI's default.
 ANSWER_PURPOSES = frozenset({"chat", "general"})
+MAKE_PURPOSES = frozenset({"polish", "auto polish", "block repair"})
 
 
 def answer_kw(b, purpose: str, effort: str | None = None) -> dict:
     """`effort`: this answer's own level (an interactive page is written with less thinking first: app/budget.py
     make_effort) instead of the chat's. It changes the effort only, never what the agent may do."""
     from .. import budget
-    if not getattr(b, "takes_effort", False) or purpose not in ANSWER_PURPOSES | budget.DEEP_PURPOSES:
+    if not getattr(b, "takes_effort", False):
+        return {}
+    if purpose in MAKE_PURPOSES:  # a figure or page being fixed or polished is being made: "medium", like every make
+        return {"effort": effort or budget.MAKE_EFFORT}
+    if purpose not in ANSWER_PURPOSES | budget.DEEP_PURPOSES:
         return {}
     try:
         if purpose in budget.DEEP_PURPOSES:

@@ -407,7 +407,8 @@ class AntigravityBackend(CliBackend):
         return "".join(self.stream_images(prompt, images, system=system, timeout=timeout)).strip()
 
     def stream_images(self, prompt: str, images: list[tuple[str, str]], *, system: str = "",
-                      heartbeat: float | None = None, timeout: float = 300) -> Iterator[str]:
+                      heartbeat: float | None = None, timeout: float = 300,
+                      effort: str | None = None) -> Iterator[str]:
         """An answer about `images` ([(media type, base64)]) and the text, as it arrives. The pictures go beside
         the text as image blocks of one ACP prompt (see "Pictures" in the module docstring): the model gets no
         tool, and any tool step, permission request or other request from the server kills the process group."""
@@ -419,6 +420,8 @@ class AntigravityBackend(CliBackend):
             raise AgentError(f"Couldn't find `{self.bin_names[0]}`. {self.install_hint}".strip())
         workdir = private_workdir(f"{self.id}_")
         try:
+            # (`effort` is taken and not used: `agy acp` has no effort flag, its --help checked 2026-12-15; an
+            # answer about pictures runs at the model's own level)
             inv = self.acp_command(path, system or DEFAULT_SYSTEM, workdir)
             model = self.model() or self._default_gemini_model()
             blocks = [{"type": "text", "text": self._fitted(prompt)}]
