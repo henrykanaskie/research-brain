@@ -880,3 +880,66 @@ def test_a_page_loads_from_the_internet_only_with_the_owners_setting_on(page, sr
     page.wait_for_timeout(1500)
     assert page.locator("#chat-log iframe.pg-frame[src='/pageframe?net=1']").count() == 0
     assert inside() is None
+
+
+FAULTY = ("<!doctype html><html><head><title>Decay</title></head><body><h1>Decay</h1>"
+          "<label>Rate <input type=\"range\" id=\"rate\" min=\"0\" max=\"10\" value=\"2\"> <span id=\"rv\">2</span></label>"
+          "<label>Offset <input type=\"range\" id=\"off\" min=\"0\" max=\"10\" value=\"5\"></label>"
+          "<p>Half-life: <b id=\"hl\"></b> s</p><canvas id=\"plot\" width=\"400\" height=\"160\" style=\"width:400px;height:160px\"></canvas>"
+          "<p id=\"lift\"></p>"
+          "<script>const r = document.getElementById('rate');"
+          "function show() { document.getElementById('rv').textContent = r.value; document.getElementById('lift').textContent = 'Rate squared: ' + r.value * r.value; }"
+          "r.addEventListener('input', show); show();"
+          "document.getElementById('hl').textContent = String(Math.log(2) / undefined);</script></body></html>")
+LOOKED = FAULTY.replace("<h1>Decay</h1>", "<h1 id=\"ok\">Decay, looked over</h1>")
+SOUND = ("<!doctype html><html><head><title>Sound</title></head><body><h1>Sound page</h1>"
+         "<label>Rate <input type=\"range\" id=\"rate\" min=\"1\" max=\"10\" value=\"2\"></label><p>Value: <b id=\"v\"></b></p>"
+         "<canvas id=\"plot\" width=\"400\" height=\"160\" style=\"width:400px;height:160px\"></canvas>"
+         "<script>const r = document.getElementById('rate'), x = document.getElementById('plot').getContext('2d');"
+         "function show() { document.getElementById('v').textContent = r.value; x.clearRect(0, 0, 400, 160); x.fillStyle = '#2255aa'; x.fillRect(10, 10, 30 * r.value, 100); }"
+         "r.addEventListener('input', show); show();</script></body></html>")
+
+
+def test_a_new_answers_page_is_looked_over_once_and_what_is_wrong_goes_to_the_ai(page):
+    """The owner, 2026-12-15, on pages: "it really isn't super outstanding right now". The AI writes a page without
+    seeing it run. When an answer has been written, the app looks at a hidden copy of each page as it is drawn and
+    sends what a person would see at a glance back to the AI, once: here a canvas with nothing on it, "NaN" where a
+    number belongs and a slider that changes nothing. A slider that does change something is not named, the page
+    you see is not touched by the look, and a page with nothing wrong costs no request at all."""
+    asked = []
+
+    def repair(route):
+        asked.append(json.loads(route.request.post_data))
+        route.fulfill(status=200, content_type="application/json", body=json.dumps({"src": LOOKED}))
+    page.route("**/api/blocks/repair", repair)
+
+    # a page with nothing wrong: looked at, nothing asked
+    _answer(page, "```page\n" + SOUND + "\n```")
+    expect(_frame(page).locator("h1")).to_have_text("Sound page")
+    found = page.evaluate("document.querySelector('#chat-log .pg-wrap').__rbLook()")
+    assert found == [] and asked == [], (found, asked)
+    assert page.locator("#chat-log .pg-twin").count() == 0   # the copy is gone
+
+    # an old page (nobody asked for a look) is left alone: the look runs for an answer that has just been written
+    _answer(page, "```page\n" + FAULTY + "\n```")
+    expect(_frame(page).locator("h1")).to_have_text("Decay")
+    page.wait_for_timeout(1200)
+    assert asked == []
+    page.evaluate("window.dispatchEvent(new CustomEvent('rb:ai-done'))")
+    expect(_frame(page).locator("#ok")).to_have_text("Decay, looked over", timeout=20000)
+    assert len(asked) == 1 and asked[0]["lang"] == "page" and asked[0]["src"].strip() == FAULTY
+    said = asked[0]["error"]
+    assert said.startswith("The page runs, but looking at it as it is drawn found these:"), said
+    assert 'the page shows "NaN" where a value belongs: "Half-life: NaN s"' in said, said
+    assert 'a canvas has nothing drawn on it: <canvas id="plot">, ' in said and " by 160 px" in said, said
+    assert 'moving the slider "Offset" changes nothing the page shows' in said, said
+    assert 'slider "Rate' not in said, said               # this one changes a number on the page
+    assert "keep everything else as it is" in said
+    # the better page is kept in the answer, nothing red was shown, and it is not looked over a second time
+    page.wait_for_function("window.__rb.S.chat[1].content.includes('looked over')")
+    expect(page.locator("#chat-log .pg-err")).to_be_hidden()
+    expect(page.locator("#chat-log .pg-note")).to_be_hidden()
+    page.evaluate("window.dispatchEvent(new CustomEvent('rb:ai-done'))")
+    page.wait_for_timeout(4500)
+    assert len(asked) == 1
+    assert page.errors == []

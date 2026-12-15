@@ -28,6 +28,8 @@
 .pg-frame{display:block;width:100%;height:160px;border:0;border-radius:2px;background:var(--sheet,#F7F7F4);color-scheme:light dark}
 .pg-err{display:flex;gap:8px;align-items:center;justify-content:space-between;margin:6px 0 2px;padding:6px 8px;border-radius:3px;font:12.5px/1.4 var(--sans,system-ui,sans-serif);color:var(--red,#BD3A2C);background:var(--red-wash,rgba(189,58,44,.09))}
 .pg-err[hidden]{display:none}
+.pg-note{margin:6px 0 2px;font:12.5px/1.4 var(--sans,system-ui,sans-serif);color:var(--ink-2,#61676C)}
+.pg-note[hidden]{display:none}
 .pg-err button{font:inherit;color:inherit;background:none;border:1px solid currentColor;border-radius:3px;padding:2px 8px;cursor:pointer;flex:none}
 .pg-big{position:fixed;inset:0;z-index:2100;display:flex;flex-direction:column;background:rgba(0,0,0,.45)}
 .pg-big-card{margin:28px;flex:1;display:flex;flex-direction:column;min-height:0;background:var(--sheet,#F7F7F4);border:1px solid var(--rule,#D5D7D1);border-radius:6px;overflow:hidden;box-shadow:0 10px 40px rgba(0,0,0,.25)}
@@ -197,7 +199,7 @@
         (f.prep ? f.prep(t) : prepare(f.src)).then((p) => {
           // the frame may have been redrawn while the kit was being put together: send only to one still there
           const win = f.iframe.isConnected ? (f.iframe.contentWindow || src) : null;
-          if (win) win.postMessage({ type: 'rb-page-load', html: p.html, kit: p.kit, token: t, theme: themeCSS() }, '*');
+          if (win) win.postMessage({ type: 'rb-page-load', html: p.html, kit: p.kit, token: t, theme: themeCSS(), inspect: f.inspect === true }, '*');
         }, (err) => f.onError && f.onError(String(err && err.message || err)));
       }
       return;
@@ -208,6 +210,7 @@
     else if (d.type === 'rb-page-error') f.onError && f.onError(String(d.message || 'error').slice(0, 500));
     else if (d.type === 'rb-page-ready') f.onReady && f.onReady();
     else if (d.type === 'rb-page-escape') f.onEscape && f.onEscape();
+    else if (d.type === 'rb-page-inspect') f.onInspect && f.onInspect((Array.isArray(d.findings) ? d.findings : []).filter((x) => typeof x === 'string' && x.trim()).slice(0, 8).map((x) => x.slice(0, 300)));
     else if (d.type === 'rb-page-rec-state') f.onRecState && f.onRecState(d);
     else if (d.type === 'rb-page-rec-done') f.onRecDone && f.onRecDone(d);
     else if (d.type === 'rb-page-rec-err') f.onRecErr && f.onRecErr(String(d.message || 'Recording failed'));
@@ -397,12 +400,49 @@
       const h0 = liveHeight();
       if (h0) ifr.style.minHeight = `${h0}px`;
       err.hidden = true;
-      const old = wrap.querySelector('.pg-frame');
+      const old = wrap.querySelector('.pg-frame:not(.pg-twin)');
       if (old) old.replaceWith(ifr); else wrap.prepend(ifr);
     }
+    // A look at the page as it is drawn, once, for a page in an answer that has just been written (the owner,
+    // 2026-12-15, on pages: "it really isn't super outstanding right now"; the AI writes a page without ever seeing
+    // it run). A copy of the page runs out of sight in a frame of the same width, and the frame's own reporter
+    // (app/pages_api.py look) says what a person would see at a glance: nothing drawn on a canvas, "NaN" where a
+    // number belongs, a page wider than its room, a slider that changes nothing, an error it logged. Those go to
+    // the AI once, as an error does, and the better page takes this one's place. The page you see is never touched
+    // by the look itself (its sliders are moved in the copy).
+    wrap.__rbLook = () => new Promise((resolve) => {
+      const shown = wrap.querySelector('.pg-frame');
+      if (st.looked || !shown || !err.hidden || st.tried.has(st.src)) { resolve(null); return; }
+      st.looked = true;
+      const src = st.src;
+      let over = false;
+      const twin = frame(src, {
+        inspect: true,
+        onInspect: (findings) => end(findings),
+        onError: () => end(null),   // (an error is the visible page's to report and fix)
+      });
+      const end = async (findings) => {
+        if (over) return;
+        over = true; clearTimeout(timer); twin.remove();
+        wrap.__rbFound = findings || [];
+        if (!findings || !findings.length || st.src !== src || !wrap.isConnected) { resolve(findings || []); return; }
+        st.quiet = true;   // (the page works: nothing red beside it while the AI improves it)
+        note.hidden = false;
+        const ok = await fix(`The page runs, but looking at it as it is drawn found ${findings.length === 1 ? 'this' : 'these'}: ${findings.map((f, i) => `(${i + 1}) ${f}`).join('; ')}. Fix ${findings.length === 1 ? 'it' : 'them'} and return the whole page; keep everything else as it is.`);
+        note.hidden = true;
+        wrap.__rbImproved = ok;
+        resolve(findings);
+      };
+      const timer = setTimeout(() => end(null), 15000);
+      Object.assign(twin.style, { position: 'absolute', left: '0', top: '0', width: `${shown.clientWidth || 600}px`, height: `${Math.max(300, Math.min(shown.clientHeight || 600, 2400))}px`,
+        opacity: '0', pointerEvents: 'none', zIndex: '-1' });
+      twin.setAttribute('aria-hidden', 'true'); twin.tabIndex = -1; twin.classList.add('pg-twin');
+      wrap.append(twin);
+    });
     wrap.__rbReload = () => { st.loadedAt = 0; load(); };
     load();
-    wrap.append(err);
+    const note = el('div', { class: 'pg-note', hidden: true, role: 'status', text: 'Looking the page over and improving it…' });
+    wrap.append(err, note);
     if (later) setTimeout(() => fix(later), 0);
     return wrap;
   }
@@ -578,6 +618,13 @@
       { label: 'Save as .html', run: (src, fig) => saveHtml(current(src, fig)) },
       { label: 'Reload', run: (src, fig) => { const w = fig && fig.querySelector('.pg-wrap'); if (w && w.__rbReload) w.__rbReload(); } },
     ],
+  });
+  // after an answer is written: each page in it is looked over once it has drawn
+  window.addEventListener('rb:ai-done', () => {
+    const msgs = document.querySelectorAll('#chat-log .msg.assistant');
+    const last = msgs[msgs.length - 1];
+    if (!last) return;
+    setTimeout(() => { for (const w of last.querySelectorAll('.pg-wrap')) if (w.__rbLook && w.isConnected) w.__rbLook(); }, STARTUP_MS + 500);
   });
   window.RBPages = { check, themeCSS, saveHtml, openLarger, liveCard, liveKeep, liveParts };
 })();

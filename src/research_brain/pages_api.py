@@ -90,6 +90,157 @@ REPORTER = r"""<script>(function () {
     if (window.ResizeObserver) new ResizeObserver(size).observe(document.documentElement);
     setInterval(size, 500);
   });
+  // ---- a look at the page as it is drawn (only in the hidden copy the app makes for this: static/pages.js look()).
+  // What a person would see at a glance and an AI writing blind cannot: nothing drawn on a canvas, "NaN" where a
+  // number belongs, a page wider than its frame, a slider that changes nothing, an error it logged. The list goes
+  // back to the app, which asks the AI once to fix those things.
+  var LOOK = %INSPECT%, said = [];
+  if (LOOK) {
+    try {
+      var ce = console.error;
+      console.error = function () {
+        try { if (said.length < 3) said.push(Array.prototype.slice.call(arguments).map(String).join(' ').slice(0, 160)); } catch (e) {}
+        return ce.apply(console, arguments);
+      };
+    } catch (e) {}
+  }
+  function seen(el) {
+    var r = el.getBoundingClientRect();
+    if (r.width < 2 || r.height < 2) return false;
+    var cs = getComputedStyle(el);
+    return cs.visibility !== 'hidden' && cs.display !== 'none' && +cs.opacity !== 0;
+  }
+  function hash(t) { var h = 5381; for (var i = 0; i < t.length; i++) h = ((h << 5) + h + t.charCodeAt(i)) | 0; return h >>> 0; }
+  function named(el) {
+    var t = el.tagName.toLowerCase();
+    if (el.id) return '<' + t + ' id="' + el.id + '">';
+    var c = typeof el.className === 'string' && el.className.trim() ? ' class="' + el.className.trim().slice(0, 40) + '"' : '';
+    return '<' + t + c + '>';
+  }
+  // a 2D canvas read at 8 rows: {blank, sum}; null for one that cannot be read (WebGL) or has no drawing surface yet
+  function canvasSig(c) {
+    try {
+      if (!c.width || !c.height || c.__rbNo2d) return null;
+      var x = c.getContext('2d');
+      if (!x) { c.__rbNo2d = true; return null; }
+      var w = c.width, h = c.height, first = null, same = true, sum = 0, step = 4 * Math.max(1, Math.floor(w / 64));
+      for (var i = 0; i < 8; i++) {
+        var d = x.getImageData(0, Math.min(h - 1, Math.floor((i + 0.5) * h / 8)), w, 1).data;
+        for (var k = 0; k < d.length; k += step) {
+          var v = ((d[k] << 24) | (d[k + 1] << 16) | (d[k + 2] << 8) | d[k + 3]) >>> 0;
+          if (first === null) first = v; else if (v !== first) same = false;
+          sum = (sum * 31 + v) >>> 0;
+        }
+      }
+      return { blank: same, sum: sum };
+    } catch (e) { return null; }
+  }
+  function drawn() {
+    var a = [], cs = document.querySelectorAll('canvas'), sv = document.querySelectorAll('svg');
+    for (var i = 0; i < cs.length; i++) { var g = canvasSig(cs[i]); a.push(g ? g.sum : 'x'); }
+    for (var j = 0; j < sv.length; j++) a.push(hash(sv[j].innerHTML));
+    return a.join(',');
+  }
+  // the text the page shows, without what is inside `skip` (a control's own label and value)
+  function words(skip) {
+    var out = '', w = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT, null), n;
+    while ((n = w.nextNode())) {
+      var p = n.parentNode;
+      if (!p || /^(SCRIPT|STYLE|TEMPLATE|NOSCRIPT)$/.test(p.nodeName) || (skip && skip.contains(p))) continue;
+      out += n.nodeValue;
+      if (out.length > 40000) break;
+    }
+    return out;
+  }
+  // after ms and the next two frames (or 120 ms more, where a frame out of sight gets none)
+  function wait(ms, fn) {
+    setTimeout(function () {
+      var went = false;
+      function go() { if (!went) { went = true; fn(); } }
+      requestAnimationFrame(function () { requestAnimationFrame(go); });
+      setTimeout(go, 120);
+    }, ms);
+  }
+  function look() {
+    var out = [], d = document.documentElement, b = document.body;
+    function done() { post({ type: 'rb-page-inspect', findings: out.slice(0, 8) }); }
+    if (!b) return done();
+    try {
+      // wider than the room it has
+      var vw = window.innerWidth;
+      if (d.scrollWidth > vw + 6) {
+        var all = b.querySelectorAll('*'), worst = null, far = vw + 6;
+        for (var i = 0; i < all.length && i < 3000; i++) {
+          var r = all[i].getBoundingClientRect();
+          if (r.width > 1 && r.right > far && !all[i].querySelector('*')) { far = r.right; worst = all[i]; }
+        }
+        out.push('the page is wider than the room it is shown in (' + d.scrollWidth + ' px wide in ' + vw + ' px), so it scrolls sideways'
+          + (worst ? ': ' + named(worst) + ' reaches ' + Math.round(far) + ' px and does not shrink or wrap' : ''));
+      }
+      // a value that is not one
+      var w = document.createTreeWalker(b, NodeFilter.SHOW_TEXT, null), n, bad = 0;
+      while ((n = w.nextNode()) && bad < 3) {
+        var p = n.parentElement;
+        if (!p || /^(SCRIPT|STYLE|TEMPLATE|NOSCRIPT|CODE|PRE|TEXTAREA)$/.test(p.nodeName) || p.closest('code, pre, details:not([open])')) continue;
+        var m = /(^|[^A-Za-z])(NaN|undefined|-?Infinity)(?![A-Za-z])|\[object Object\]/.exec(n.nodeValue);
+        if (!m || !seen(p)) continue;
+        bad++;
+        // (with the words around it: "Half-life: NaN s", not a bare "NaN")
+        var near = p;
+        for (var up = 0; up < 3 && near.parentElement && near !== b && (near.textContent || '').trim().length < 16; up++) near = near.parentElement;
+        if (near === b) near = p;
+        out.push('the page shows "' + (m[2] || '[object Object]') + '" where a value belongs: "' + (near.textContent || '').replace(/\s+/g, ' ').trim().slice(0, 90) + '"');
+      }
+      // a canvas with nothing on it
+      var cs = document.querySelectorAll('canvas'), blank = 0;
+      for (var c = 0; c < cs.length && blank < 2; c++) {
+        var box = cs[c].getBoundingClientRect();
+        if (box.width < 40 || box.height < 40 || !seen(cs[c])) continue;
+        var g = canvasSig(cs[c]);
+        if (g && g.blank) { blank++; out.push('a canvas has nothing drawn on it: ' + named(cs[c]) + ', ' + Math.round(box.width) + ' by ' + Math.round(box.height) + ' px'); }
+      }
+      if ((b.innerText || '').replace(/\s+/g, '').length < 30 && !b.querySelector('canvas, svg, img')) out.push('the page shows almost nothing');
+      for (var e = 0; e < said.length; e++) out.push('it logged an error: ' + said[e]);
+    } catch (err) {}
+    // a slider that changes nothing. Not tried where the page moves by itself (nothing could be told apart), nor
+    // where it runs on Play, Step or Reset (a slider may rightly wait for the next run).
+    var ranges = [];
+    try {
+      var rs = document.querySelectorAll('input[type=range]'), bs = document.querySelectorAll('button, [role=button]'), runs = false;
+      for (var q = 0; q < bs.length; q++) if (/\b(play|pause|run|start|step|reset|restart|go)\b/i.test(bs[q].textContent || bs[q].getAttribute('aria-label') || '')) runs = true;
+      if (!runs) for (var k = 0; k < rs.length && ranges.length < 6; k++) if (seen(rs[k]) && !rs[k].disabled) ranges.push(rs[k]);
+    } catch (err) {}
+    if (!ranges.length) return done();
+    var before = drawn();
+    wait(260, function () {
+      if (drawn() !== before) return done();   // it animates
+      var i = 0;
+      function fire(r) { r.dispatchEvent(new Event('input', { bubbles: true })); r.dispatchEvent(new Event('change', { bubbles: true })); }
+      function next() {
+        if (i >= ranges.length) return done();
+        var r = ranges[i++], holder = r.closest('rb-slider, label, .ctl, .control, .field') || r.parentElement || r;
+        var lo = parseFloat(r.min), hi = parseFloat(r.max), old = r.value;
+        if (!isFinite(lo)) lo = 0; if (!isFinite(hi)) hi = 100;
+        if (!(hi > lo)) return next();
+        var pic = drawn(), txt = hash(words(holder));
+        var at = (parseFloat(old) - lo) / (hi - lo);
+        r.value = String(lo + (hi - lo) * (at > 0.5 ? 0.15 : 0.85));
+        if (r.value === old) return next();
+        fire(r);
+        wait(280, function () {
+          var dead = drawn() === pic && hash(words(holder)) === txt;
+          r.value = old; fire(r);
+          if (dead) {
+            var name = (r.getAttribute('aria-label') || (holder.textContent || '').replace(/\s+/g, ' ').trim().slice(0, 50) || named(r));
+            out.push('moving the slider "' + name + '" changes nothing the page shows (no drawing and no number changed)');
+          }
+          wait(40, next);
+        });
+      }
+      next();
+    });
+  }
+  if (LOOK) window.addEventListener('load', function () { setTimeout(look, 1500); });
   var rec = null, recChunks = [], recMime = '';
   function bestCanvas() {
     var cs = Array.prototype.slice.call(document.querySelectorAll('canvas'));
@@ -156,7 +307,7 @@ SHELL = """<!doctype html>
     done = true;
     // the page kit (design system, components, the libraries this page uses: static/pages.js) goes in after the theme
     // and before the page's own code; it arrives inline, so this frame's policy still allows no network at all
-    var head = REPORTER.replace('%TOKEN%', JSON.stringify(d.token)) + (typeof d.theme === 'string' ? d.theme : '') + (d.kit || '');
+    var head = REPORTER.replace('%TOKEN%', JSON.stringify(d.token)).replace('%INSPECT%', d.inspect === true ? 'true' : 'false') + (typeof d.theme === 'string' ? d.theme : '') + (d.kit || '');
     var html = d.html, m = /<head[^>]*>/i.exec(html);
     // the reporter and the theme go first, so they're there before any of the page's own scripts run
     html = m ? html.slice(0, m.index + m[0].length) + head + html.slice(m.index + m[0].length)
