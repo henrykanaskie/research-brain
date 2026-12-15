@@ -1759,6 +1759,15 @@ html .mk-item[aria-checked="true"] svg, html .mk-chip-lbl svg { color: var(--red
 .cmp-images .cmp-img-x { position: absolute; top: -6px; right: -6px; width: 18px; height: 18px; padding: 0; border-radius: 50%; border: 1px solid var(--rule);
   background: var(--sheet); color: var(--ink); font: 13px/1 var(--sans); cursor: pointer; display: flex; align-items: center; justify-content: center; }
 .cmp-images .cmp-img-x:hover { border-color: var(--ink-2); }
+/* a PDF given to the chat (static/chatimg.js): a chip with its name, beside the image thumbnails */
+.cmp-images .cmp-doc { position: relative; display: flex; flex-direction: column; justify-content: center; gap: 2px; height: 56px; min-width: 120px; max-width: 240px;
+  padding: 0 14px 0 12px; border-radius: 8px; border: 1px solid var(--rule); background: var(--ground); font: 12.5px/1.3 var(--sans); }
+.cmp-images .cmp-doc-name { color: var(--ink); font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.cmp-images .cmp-doc-meta { color: var(--ink-3); font-size: 11.5px; }
+.cmp-images .cmp-doc.pending { animation: cmpPulse 1s ease-in-out infinite alternate; }
+.cmp-images .cmp-doc.scanned .cmp-doc-meta { color: var(--accent, #B3261E); }
+.msg-files { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+.msg-file { font: 12px/1.3 var(--sans); color: var(--ink-2); border: 1px solid var(--rule); border-radius: 6px; padding: 3px 8px; max-width: 260px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .chat-v2 .cmp-left .cmp-clip { width: 32px; height: 32px; border-radius: 8px; flex: none; color: var(--ink-2); }
 /* an old slide deck to mimic (static/mimic.js): its chip above the question, and what the chip opens */
 .composer .cmp-mimic { position: relative; padding: 2px 0 8px; }

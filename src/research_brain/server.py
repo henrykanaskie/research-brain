@@ -641,6 +641,7 @@ class ChatIn(_HistoryIn):
     thread: str | None = None         # the remembered conversation (app/chats.py): its summary goes along
     voice: bool = False               # asked out loud in voice mode: answer as spoken conversation
     images: list[dict] = []           # pasted or attached images: [{media_type, data (base64)}], see _chat_images
+    files: list[str] = []             # PDFs given to this chat (ids from POST /api/chat/file; app/chatfiles.py)
     long_ok: bool = False             # past the hard limit you chose "send anyway" (app/compaction.py)
     make: str = ""                    # the format picked in the composer (static/makepicker.js; app/intent.py make_kind)
     mode: str = ""                    # the mode bar (quick, research, novelty, deep): how much a make reads (app/intent.py make_level)
@@ -699,6 +700,45 @@ def _chat_images(images) -> list[tuple[str, str]]:
             raise HTTPException(400, "That image isn't the kind of file it says it is")
         out.append((mt, base64.b64encode(raw).decode("ascii")))
     return out
+
+
+# ---------------------------------------------------------------- PDFs given to a chat (app/chatfiles.py)
+from . import chatfiles  # noqa: E402
+
+
+@app.post("/api/chat/file")
+async def api_chat_file(file: UploadFile = File(...)):
+    """A PDF for this chat only: its text is read and held in memory, the upload is deleted, nothing joins the
+    library. Returns {id, name, pages, chars, scanned}."""
+    tmp = await _save_upload(file)
+    try:
+        try:
+            text, _title = await run_in_threadpool(extract, tmp, 200)
+        except Exception as e:  # noqa: BLE001 (whatever the parser says, in words)
+            raise HTTPException(400, f"That PDF couldn't be read: {why_unreadable(tmp, e)}")
+    finally:
+        shutil.rmtree(tmp.parent, ignore_errors=True)
+    return chatfiles.add(file.filename or "", text)
+
+
+@app.delete("/api/chat/file/{fid}")
+def api_chat_file_forget(fid: str):
+    chatfiles.forget(fid)
+    return {"ok": True}
+
+
+def _with_files(context: str, extra: dict, ids) -> str:
+    """The context with the chat's attached PDFs just before the question (the instruction says how to use them:
+    chatfiles.note, in _extras)."""
+    try:
+        files = chatfiles.take(ids)
+    except chatfiles.Gone as e:
+        raise HTTPException(410, str(e))
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    if not files:
+        return context
+    return _before_question(context, chatfiles.block(files))
 
 
 def _image_note(n: int) -> str:
@@ -3412,6 +3452,11 @@ FIGURES_ON_REQUEST = (
 
 
 def _extras(body) -> str:
+    """Every extra instruction of a chat turn: the formats (below) and, with PDFs given to the chat, how to use them."""
+    return _format_extras(body) + chatfiles.note(len(getattr(body, "files", None) or []))
+
+
+def _format_extras(body) -> str:
     """The chat's extra instructions: what it may draw and make (CHAT_EXTRAS, plus every format registered in
     app/formats.py, the same for every AI agent) when this turn makes something, or, asked out loud, how to talk
     (VOICE_EXTRAS)."""
@@ -3827,7 +3872,7 @@ def api_chat(body: ChatIn):
     instruction, context, extra = _chat_prompt(body)
     instruction += _show_instruction()
     extra["_thread"] = _memory_conversation(body.thread or "library", body.history)
-    context = _routed(body.question, context, extra, body.make, body.mimic, (body.weeks, body.weeks_ok))
+    context = _routed(body.question, _with_files(context, extra, body.files), extra, body.make, body.mimic, (body.weeks, body.weeks_ok))
     mine = len(images)
     vis = _vision(body, extra, first=mine + 1)
     context += vis["note"]
@@ -5358,6 +5403,7 @@ class GeneralIn(_HistoryIn):
     voice: bool = False      # asked out loud in voice mode: answer as spoken conversation
     long_ok: bool = False    # past the hard limit you chose "send anyway" (app/compaction.py)
     images: list[dict] = []  # pasted or attached images (see _chat_images)
+    files: list[str] = []    # PDFs given to this chat (ids from POST /api/chat/file; app/chatfiles.py)
     make: str = ""           # the format picked in the composer (static/makepicker.js; app/intent.py make_kind)
     mode: str = ""           # the mode bar: how much a make reads (app/intent.py make_level)
     mimic: str = ""          # an old slide deck to mimic (its template id; app/slides_mimic.py)
@@ -5493,7 +5539,7 @@ def api_general_stream(body: GeneralIn, request: Request):
         extra["_web_ok"] = True
     note += _more_note(body, web=web_ok)
     note += _extras(body)
-    context = _routed(q, _memory_block() + context, extra, body.make, body.mimic, (body.weeks, body.weeks_ok))
+    context = _routed(q, _memory_block() + _with_files(context, extra, body.files), extra, body.make, body.mimic, (body.weeks, body.weeks_ok))
     extra["_thread"] = _memory_conversation("general", body.history)
     conv = _conv_status("general", body.history, note + context, q)
     if conv["over_hard"] and body.history and not body.long_ok:  # app/compaction.py: never silently past what the AI holds
@@ -5733,7 +5779,7 @@ def api_chat_stream(body: ChatIn, request: Request):
         extra["_read_round"] = True  # it has researched: no second look after it (a deep research offer stays)
     instruction += _show_instruction()
     extra["_thread"] = _memory_conversation(body.thread or "library", body.history)
-    context = _routed(body.question, context, extra, body.make, body.mimic, (body.weeks, body.weeks_ok))
+    context = _routed(body.question, _with_files(context, extra, body.files), extra, body.make, body.mimic, (body.weeks, body.weeks_ok))
     if no_web:  # no web search of its own: research brain searches published papers instead (app/litsearch.py)
         from . import litsearch
         no_web, context = litsearch.apply(body.question, body.history, _ai_agent(), context, extra, no_web)

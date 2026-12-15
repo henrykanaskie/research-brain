@@ -4,6 +4,10 @@
  * where the agent reads them: app/agents stream_images). Big images are made smaller here first (the longest side
  * at most 1568 px, which is as much as the model looks at), as JPEG unless they have transparent parts.
  * The log shows small copies; the images themselves aren't kept with the conversation, only how many there were.
+ * A PDF goes the same three ways (the owner, 2026-12-15: "i also need to be able to upload a pdf to a chat, not just
+ * images"). It is read for this chat only and never joins the library: the server reads its text and holds it
+ * (POST /api/chat/file, app/chatfiles.py), and a chip with its name sits above the question. Unlike an image, the
+ * chip stays for the questions after it too, until you take it off or start a new chat.
  * Loads after static/chatui.js, which builds the composer.
  */
 (() => {
@@ -21,6 +25,10 @@
   const TYPES = ['image/png', 'image/jpeg', 'image/gif', 'image/webp'];
   let items = [];   // { id, media_type, data (base64), thumb (data URL), name } or { id, pending: true, name }
   let seq = 0;
+  // PDFs given to this chat: { key, id (the server's), name, pages, scanned } or { key, pending: true, name }
+  const MAX_DOCS = 3;
+  let docs = [];
+  const isPdf = (f) => !!f && (f.type === 'application/pdf' || /\.pdf$/i.test(f.name || ''));
 
   // ---- the tray of thumbnails, above the question
   const tray = document.createElement('div');
@@ -31,14 +39,14 @@
 
   // ---- the paperclip
   const pick = document.createElement('input');
-  pick.type = 'file'; pick.accept = TYPES.join(',') + ',.pptx,.potx'; pick.multiple = true; pick.hidden = true;
+  pick.type = 'file'; pick.accept = TYPES.join(',') + ',application/pdf,.pdf,.pptx,.potx'; pick.multiple = true; pick.hidden = true;
   pick.id = 'chat-image-file';
   const clip = document.createElement('button');
   clip.type = 'button';
   clip.id = 'btn-chat-image';
   clip.className = 'btn btn-icon ch-icon cmp-clip';
-  clip.title = 'Add images, or an old slide deck (.pptx) to mimic (or paste or drop them here)';
-  clip.setAttribute('aria-label', 'Add images or a slide deck to mimic');
+  clip.title = 'Add images or a PDF to ask about, or an old slide deck (.pptx) to mimic (or paste or drop them here)';
+  clip.setAttribute('aria-label', 'Add images, a PDF or a slide deck to mimic');
   clip.innerHTML = '<svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15.5 9.6 9.9 15.2a3.6 3.6 0 0 1-5.1-5.1l6.4-6.4a2.4 2.4 0 0 1 3.4 3.4L8.2 13.5a1.2 1.2 0 0 1-1.7-1.7l5.6-5.6"/></svg>';
   clip.addEventListener('mousedown', (e) => e.preventDefault());  // keep the question focused
   clip.addEventListener('click', () => pick.click());
@@ -49,6 +57,24 @@
 
   function paint() {
     tray.replaceChildren();
+    for (const d of docs) {
+      const chip = document.createElement('div');
+      chip.className = 'cmp-doc' + (d.pending ? ' pending' : '') + (d.scanned ? ' scanned' : '');
+      chip.dataset.name = d.name;
+      const nm = document.createElement('span'); nm.className = 'cmp-doc-name'; nm.textContent = d.name;
+      const meta = document.createElement('span'); meta.className = 'cmp-doc-meta';
+      meta.textContent = d.pending ? 'Reading…' : d.scanned ? 'no readable text' : `PDF, ${d.pages} page${d.pages === 1 ? '' : 's'}`;
+      chip.title = d.pending ? `Reading ${d.name}` : d.scanned
+        ? `${d.name}: no text could be read from it (a scan with no text layer). Add it to your library to have it read as a scan.`
+        : `${d.name}: read for this chat only, not added to your library. It goes with every question until you take it off.`;
+      const x = document.createElement('button');
+      x.type = 'button'; x.className = 'cmp-img-x'; x.textContent = '×';
+      x.title = 'Take this PDF off'; x.setAttribute('aria-label', `Take ${d.name} off`);
+      x.addEventListener('mousedown', (e) => e.preventDefault());
+      x.addEventListener('click', () => { dropDoc(d); ta.focus(); });
+      chip.append(nm, meta, x);
+      tray.appendChild(chip);
+    }
     for (const it of items) {
       const cell = document.createElement('div');
       cell.className = 'cmp-img' + (it.pending ? ' pending' : '');
@@ -69,8 +95,38 @@
       cell.appendChild(x);
       tray.appendChild(cell);
     }
-    tray.hidden = !items.length;
-    box.classList.toggle('has-images', items.length > 0);
+    tray.hidden = !items.length && !docs.length;
+    box.classList.toggle('has-images', items.length + docs.length > 0);
+  }
+  function dropDoc(d) {
+    docs = docs.filter((y) => y !== d);
+    if (d.id) fetch(`/api/chat/file/${encodeURIComponent(d.id)}`, { method: 'DELETE' }).catch(() => {});
+    paint();
+  }
+  async function addDocs(files) {
+    const room = MAX_DOCS - docs.length;
+    if (room <= 0) { toast(`At most ${MAX_DOCS} PDFs in one chat: take one off first.`, 'info'); return; }
+    if (files.length > room) toast(`At most ${MAX_DOCS} PDFs in one chat: the first ${room} ${room === 1 ? 'was' : 'were'} added.`, 'info');
+    const todo = files.slice(0, room).map((f) => ({ key: ++seq, pending: true, name: f.name || 'Attached PDF', file: f }));
+    docs.push(...todo);
+    paint();
+    await Promise.all(todo.map(async (d) => {
+      try {
+        const fd = new FormData();
+        fd.append('file', d.file, d.name);
+        const r = await fetch('/api/chat/file', { method: 'POST', body: fd });
+        const out = await r.json().catch(() => ({}));
+        if (!r.ok) throw new Error(out.detail || 'That PDF couldn’t be read');
+        if (!docs.includes(d)) { fetch(`/api/chat/file/${encodeURIComponent(out.id)}`, { method: 'DELETE' }).catch(() => {}); return; }  // taken off meanwhile
+        Object.assign(d, { id: out.id, name: out.name, pages: out.pages, scanned: !!out.scanned, pending: false });
+        if (out.scanned) toast(`No text could be read from ${out.name}: it looks like a scan. Add it to your library to have it read as a scan.`, 'info', { ms: 9000 });
+      } catch (e) {
+        docs = docs.filter((y) => y !== d);
+        toast(e.message || 'That PDF couldn’t be read', 'error');
+      }
+      delete d.file;
+    }));
+    paint();
   }
 
   // ---- making an image ready to send
@@ -134,9 +190,15 @@
       files = files.filter((f) => !decks.includes(f));
       if (!files.length) return;
     }
+    const pdfs = files.filter(isPdf);
+    if (pdfs.length) {
+      addDocs(pdfs);
+      files = files.filter((f) => !pdfs.includes(f));
+      if (!files.length) return;
+    }
     const imgs = files.filter((f) => f && TYPES.includes(f.type));
-    if (files.length && !imgs.length) { toast('Only images can go with a question (PNG, JPEG, GIF or WebP).', 'error'); return; }
-    if (files.length > imgs.length) toast('Only the images were added (PNG, JPEG, GIF or WebP).', 'info');
+    if (files.length && !imgs.length) { toast('Images (PNG, JPEG, GIF or WebP) and PDFs can go with a question.', 'error'); return; }
+    if (files.length > imgs.length) toast('Only the images and PDFs were added.', 'info');
     const room = MAX - items.length;
     if (room <= 0) { toast(`At most ${MAX} images with one question.`, 'info'); return; }
     if (imgs.length > room) toast(`At most ${MAX} images with one question: the first ${room} were added.`, 'info');
@@ -159,10 +221,12 @@
   function fromClipboard(e) {
     const dt = e.clipboardData;
     if (!dt) return;
-    const files = [...(dt.items || [])].filter((i) => i.kind === 'file' && TYPES.includes(i.type)).map((i) => i.getAsFile()).filter(Boolean);
-    if (!files.length && dt.files && dt.files.length) files.push(...[...dt.files].filter((f) => TYPES.includes(f.type)));
+    const ok = (t) => TYPES.includes(t) || t === 'application/pdf';
+    const files = [...(dt.items || [])].filter((i) => i.kind === 'file' && ok(i.type)).map((i) => i.getAsFile()).filter(Boolean);
+    if (!files.length && dt.files && dt.files.length) files.push(...[...dt.files].filter((f) => ok(f.type)));
     if (!files.length) return;
     e.preventDefault();
+    if (files.every(isPdf)) { add(files); return; }
     const named = files.map((f, k) => (f.name && f.name !== 'image.png' ? f : new File([f], `Pasted image${files.length > 1 ? ' ' + (k + 1) : ''}.${(f.type.split('/')[1] || 'png').replace('jpeg', 'jpg')}`, { type: f.type })));
     add(named);
   }
@@ -201,6 +265,11 @@
     },
     add,
     /** Empty the tray (New chat). */
-    clear() { items = []; paint(); },
+    clear() { items = []; for (const d of [...docs]) dropDoc(d); paint(); },
+  };
+  window.__rbChatFiles = {
+    busy: () => docs.some((d) => d.pending),
+    /** The PDFs that go with a question: [{id, name}]. They stay for the next question too. */
+    list: () => docs.filter((d) => d.id).map((d) => ({ id: d.id, name: d.name })),
   };
 })();

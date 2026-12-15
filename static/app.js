@@ -8577,6 +8577,7 @@
         kids.push(h('div', { class: 'msg user' }, h('div', { class: 'msg-role', text: m.sel ? `You · selection on p. ${m.sel.page}` : 'You' }),
           m.sel ? h('div', { class: 'msg-sel', text: m.sel.text }) : null,
           (m.images || []).length ? h('div', { class: 'msg-images' }, m.images.map((src, k) => h('img', { src, alt: `Image ${k + 1} you attached`, loading: 'lazy' }))) : null,
+          (m.files || []).length ? h('div', { class: 'msg-files' }, m.files.map((name) => h('span', { class: 'msg-file', text: name, title: 'A PDF you gave this chat (read for the chat, not added to your library)' }))) : null,
           (m.imagesDropped && !(m.images || []).length) ? h('div', { class: 'msg-images-note', text: imagesNote(m.imagesDropped) }) : null,
           h('div', { class: 'msg-body md', html: renderMD(m.content) }),
           m.make && window.__rbMake ? h('div', { class: 'msg-make', text: `asked for ${window.__rbMake.article(m.make)}` }) : null));
@@ -8964,7 +8965,8 @@
     // a round is sent the conversation before your question, and the question again, with what was asked for
     const history = round ? chatHistory(false, at - 1) : chatHistory();
     // shown in the log as small copies; what goes to the agent is the full image (sent once, not kept)
-    const userMsg = round ? asked : { role: 'user', content: question, ...(images.length ? { images: images.map((im) => im.thumb) } : {}), ...(make ? { make } : {}), ...(mimic ? { mimic } : {}), ...(wkSent ? { weeks: wkSent.keys } : {}) };
+    const docs = window.__rbChatFiles ? window.__rbChatFiles.list() : [];  // PDFs given to this chat (static/chatimg.js)
+    const userMsg = round ? asked : { role: 'user', content: question, ...(docs.length ? { files: docs.map((d) => d.name) } : {}), ...(images.length ? { images: images.map((im) => im.thumb) } : {}), ...(make ? { make } : {}), ...(mimic ? { mimic } : {}), ...(wkSent ? { weeks: wkSent.keys } : {}) };
     const before = round ? { content: round.content, sources: round.sources, passages: round.passages } : null;
     const pending = round || { role: 'assistant', pending: true, start: Date.now(), web: !!(S.chatWeb && S.webAllowed && (S.chatGeneral || !($('#btn-chat-web') || {}).hidden)) };  // the globe, in any scope where it shows
     // a second look the AI asked for may search the web (General, when Settings allow it: app/libctx.py [[web:]])
@@ -9002,6 +9004,7 @@
         if (weeks && weeks.length) { body.weeks = weeks; body.weeks_ok = true; }
         if (opts.longOk) body.long_ok = true;  // past what the AI holds, you chose to send anyway (static/compact.js)
         if (images.length) body.images = images.map((im) => ({ media_type: im.media_type, data: im.data }));
+        if (docs.length) body.files = docs.map((d) => d.id);
         if (ownFig) body.own_figure = true;
         if (opts.views) body.views = opts.views;  // what the AI asked to see ([[show: ...]]), with web search too
         if (opts.reads) body.reads = opts.reads;  // what the AI asked to read ([[read: ...]], app/libctx.py)
@@ -9026,7 +9029,7 @@
           console.warn('chat streaming failed, retrying without streaming:', e);
           pending.live = '';
           renderChat();
-          r = await api('POST', '/api/chat', { question, history, ...scope, ...(make ? { make } : {}), ...(images.length ? { images: images.map((im) => ({ media_type: im.media_type, data: im.data })) } : {}) });
+          r = await api('POST', '/api/chat', { question, history, ...scope, ...(make ? { make } : {}), ...(docs.length ? { files: docs.map((d) => d.id) } : {}), ...(images.length ? { images: images.map((im) => ({ media_type: im.media_type, data: im.data })) } : {}) });
         }
       }
       delete pending.live;
@@ -9160,6 +9163,7 @@
     if (window.__rbMimic && window.__rbMimic.busy()) { toast('Still reading the old deck…', 'info'); return; }
     if (hasImages && S.chatBusy) { toast(`Images go with the next question once ${ai()} has finished this answer.`, 'info'); return; }
     if (hasImages && CI.busy()) { toast('Still preparing your image…', 'info'); return; }
+    if (window.__rbChatFiles && window.__rbChatFiles.busy()) { toast('Still reading your PDF…', 'info'); return; }
     const images = hasImages ? CI.take() : [];
     const q = ta.value.trim() ? ta.value : 'Look at the image' + (images.length === 1 ? '' : 's') + ' I attached.'; ta.value = ''; ta.style.height = '';
     LS.set('draft.chat', '');  // sent: no longer a question being typed
