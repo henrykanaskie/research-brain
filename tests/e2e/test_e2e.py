@@ -1070,8 +1070,9 @@ def test_ask_about_topics_select_all(ctx, server):
 
 def test_panels_can_be_made_wider(ctx, server):
     clear_vault(server)
-    nid = api(server, "POST", "/api/notes", {"type": "paper", "title": "Wide panel paper"})["id"]
+    nid = api(server, "POST", "/api/notes", {"type": "paper", "title": "Wide panel paper", "abstract": "A sentence of the abstract. " * 40})["id"]
     page = open_app(ctx, server)
+    page.set_viewport_size({"width": 1700, "height": 900})
     page.evaluate("localStorage.removeItem('rb.panelW'); localStorage.removeItem('rb.chatW')")
     page.evaluate(f"window.__rb.openNote('{nid}')")
     panel = page.locator("#panel")
@@ -1087,6 +1088,12 @@ def test_panels_can_be_made_wider(ctx, server):
     w1 = panel.bounding_box()["width"]
     assert w1 > w0 and w1 > vw * 0.75, (w0, w1, vw)  # wider than the old 75% limit
     assert w1 <= vw - 240 + 1  # but the map keeps some room
+    # what is in the panel fills it (the owner, 2026-12-15: "the whole side panel doesn't resize when widened": the
+    # abstract and the note's text stayed a 68ch column, 539 px in a panel of 1100)
+    ab = page.locator("#panel .abstract-text")
+    expect(ab).to_be_visible()
+    assert ab.bounding_box()["width"] > w1 - 90, (ab.bounding_box()["width"], w1)
+    assert w1 > 1000
     page.reload()
     page.wait_for_function("window.__rb && window.__rb.fg !== undefined")
     page.evaluate(f"window.__rb.openNote('{nid}')")

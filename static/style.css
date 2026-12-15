@@ -1482,7 +1482,9 @@ html.win-inactive .win-caption button:not(:hover) { opacity: .45; }
 
 /* The chat fits whatever width you give it: answers use the full width of the side window (no reading-width
    cap), and in a narrow chat the header's buttons go to a second row instead of squeezing the title */
-.chat .md, .chat .machine .md { max-width: none; }
+/* ...and so does the side panel (the owner, 2026-12-15: "the whole side panel doesn't resize when widened"): a note,
+   an abstract or a summary fills the panel at the width you dragged it to, not a 68ch column with empty room beside it */
+.chat .md, .chat .machine .md, #panel .md { max-width: none; }
 .chat .msg, .chat .machine, .chat .msg-body { min-width: 0; max-width: 100%; }
 /* While the window or the chat is being resized, messages off screen are skipped when the chat is laid out (each
    standing in at the height it last had): a long conversation was laid out whole, math, tables and figures, on
