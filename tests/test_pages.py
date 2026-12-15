@@ -158,10 +158,18 @@ def test_the_brief_asks_for_a_real_model_and_names_the_kit_parts_for_one():
         assert used in example, used
     assert "rb.on(" not in example and "Debye" not in example  # a running model, not a formula calculator
     # every chat request that makes something carries the brief: it stays within a known size
-    assert len(how) + len(example) < 8200, len(how) + len(example)
+    # (8200 until 2026-12-14, the owner: pages are "not claude artifact level and it should be". The brief capped a
+    # page at one visual, no styling and 60 to 120 lines; it now asks for a live picture of the system itself, tied to
+    # a chart, presets, a sentence that follows the state, and design, which took 550 characters more)
+    assert len(how) + len(example) < 8900, len(how) + len(example)
+    for said in ("A PICTURE OF THE SYSTEM ITSELF", "a calculator, not an explanation", "named presets",
+                 "words that change with the state", "never hand-built inputs"):
+        assert said in how, said
+    assert "ONE SCREEN, WRITTEN FAST" not in how and "60 to 120 lines" not in how
     # (20500 until 2026-12-14: a physical system is drawn as the thing itself, not as named boxes, and saying so
-    # in the three places that decide it took 300 characters; the long drawing brief goes only with a diagram request)
-    assert len(formats.prompt("rich")) < 20800
+    # in the three places that decide it took 300 characters, the page brief 550; the long drawing brief goes only with
+    # a diagram request)
+    assert len(formats.prompt("rich")) < 21500
     scoped = formats.prompt("rich", only=("page", "explore"))
     assert "```page" in scoped and "```explore" in scoped
     assert "```slides" not in scoped and "```chart" not in scoped
