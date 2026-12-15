@@ -337,6 +337,10 @@ class AntigravityBackend(CliBackend):
                 return pref
         return gems[0] if gems else ""
 
+    def effort_args(self, level: str) -> list[str]:
+        # `--effort <level>` (its --help, checked 2026-12-15): low, medium, high, xhigh
+        return ["--effort", level] if level in ("low", "medium", "high", "xhigh") else []
+
     def command(self, path: str, prompt: str, system: str, model: str | None, workdir: Path,
                 tools: tuple = ()) -> Invocation:
         """`tools`: what app/agents/policy.py allows this run (ask_web_stream passes it). Only this file's own

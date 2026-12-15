@@ -123,6 +123,17 @@ class CliBackend(Backend):
     def command(self, path: str, prompt: str, system: str, model: str | None, workdir: Path) -> Invocation:
         raise NotImplementedError
 
+    def effort_args(self, level: str) -> list[str]:
+        """The CLI's own arguments for a reasoning effort level ("low", "medium"), or [] when it has none. With
+        them, what the app decides about effort (app/budget.py: an answer's depth, and "medium" for everything the
+        AI makes) holds for this agent too, not only for Claude (the owner, 2026-12-15: "make sure that all of
+        this creation work is applied across all models, not just claude")."""
+        return []
+
+    @property
+    def takes_effort(self) -> bool:
+        return bool(self.effort_args("medium"))
+
     def parse(self, line: str, state: dict) -> str:
         raise NotImplementedError
 
@@ -210,7 +221,8 @@ class CliBackend(Backend):
             return AgentError(f"{self.name} isn't signed in. {self.signin_hint} (It said: {msg[:300]})")
         return AgentError(f"{self.name} error: {msg[:500]}")
 
-    def ask_stream(self, prompt: str, *, system: str = "", timeout: float = 180) -> Iterator[str]:
+    def ask_stream(self, prompt: str, *, system: str = "", timeout: float = 180,
+                   effort: str | None = None) -> Iterator[str]:
         if not self.enabled():
             raise AgentError(f"{self.name} is experimental and off by default. Set RB_EXPERIMENTAL_AGENTS={self.id} "
                              "to enable it (see docs/agents.md for what that means).")
@@ -223,6 +235,8 @@ class CliBackend(Backend):
         workdir = private_workdir(f"{self.id}_")
         try:
             inv = self.command(path, prompt, system or DEFAULT_SYSTEM, self.model(), workdir)
+            if effort:
+                inv.cmd += self.effort_args(effort)
             state: dict = {"emitted": ""}
             with StreamProcess(inv.cmd, stdin=inv.stdin, timeout=timeout, cwd=workdir, env=inv.env,
                                label=self.name) as sp:

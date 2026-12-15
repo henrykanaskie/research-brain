@@ -100,6 +100,10 @@ class CopilotBackend(CliBackend):
             return True, ""
         return None, self.signin_hint  # the token may be in the system keychain
 
+    def effort_args(self, level: str) -> list[str]:
+        # `--effort <level>` (its --help, checked 2026-12-15): low, medium, high, xhigh
+        return ["--effort", level] if level in ("low", "medium", "high", "xhigh") else []
+
     def command(self, path: str, prompt: str, system: str, model: str | None, workdir: Path) -> Invocation:
         repo = inside_git_repo(workdir)
         if repo is not None:

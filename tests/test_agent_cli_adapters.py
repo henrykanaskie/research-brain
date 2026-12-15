@@ -2090,3 +2090,35 @@ def test_real_qwen_offers_no_tools(settings_dir, monkeypatch, tmp_path, mock_llm
     _wrap(monkeypatch, b, _no_proxy)
     answer = b.ask("Say hi.", system="SYSTEM-MARKER", timeout=120)
     _check(mock_llm, marker_dir, answer)
+
+
+def test_the_effort_the_app_chooses_reaches_every_cli_that_has_a_flag_for_it(fake, monkeypatch):
+    """The owner, 2026-12-15: "creating anything in this app should not use the low level. Everything should be on
+    medium", and "make sure that all of this creation work is applied across all models, not just claude". The
+    level went to Claude only. GitHub Copilot CLI and Antigravity each have `--effort` (their --help): a page asked
+    of them is asked for at "medium" as well, through the same path every streamed answer takes; an agent whose CLI
+    has no such flag is started exactly as before."""
+    from research_brain import budget
+    for bid in ("copilot", "antigravity"):
+        b, record = fake(bid)
+        assert b.takes_effort is True and b.effort_args("medium") == ["--effort", "medium"] and b.effort_args("silly") == []
+        assert "".join(b.ask_stream("Make a page. MARKER-PROMPT", system="S", effort="medium")) == f"Hello from {bid}"
+        argv = _rec(record)["argv"]
+        assert _has(argv, "--effort", "medium"), argv
+        for flag, value in REQUIRED[bid]:        # with every lockdown flag still there
+            assert _has(argv, flag, value), (bid, flag, argv)
+        # the app's own path for a streamed answer: what it makes is asked for at "medium" at every depth
+        monkeypatch.setattr(budget, "answer_depth", lambda: "fast")
+        assert "".join(agents.stream_parts("Make a page", "CONTEXT", "S", backend=b, purpose="chat",
+                                           effort=budget.make_effort("page"))) == f"Hello from {bid}"
+        assert _has(_rec(record)["argv"], "--effort", "medium")
+        assert "".join(agents.stream_parts("A question", "CONTEXT", "S", backend=b, purpose="chat")) == f"Hello from {bid}"
+        assert _has(_rec(record)["argv"], "--effort", "low")            # an ordinary answer at Fast depth
+        # a job that is not an answer (a block repair) sets no level: the CLI's own default
+        assert "".join(agents.stream_parts("Fix it", "CONTEXT", "S", backend=b, purpose="block repair")) == f"Hello from {bid}"
+        assert "--effort" not in _rec(record)["argv"]
+    for bid in ("codex", "opencode", "qwen"):     # no effort flag known for these: nothing is added
+        b, record = fake(bid)
+        assert b.takes_effort is False and b.effort_args("medium") == []
+        assert "".join(b.ask_stream("Make a page. MARKER-PROMPT", system="S", effort="medium")) == f"Hello from {bid}"
+        assert "--effort" not in _rec(record)["argv"]

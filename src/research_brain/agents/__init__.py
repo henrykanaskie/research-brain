@@ -511,7 +511,9 @@ def stream_parts(instruction: str, context: str = "", system: str = "", backend:
     if hasattr(b, "stream_parts"):
         yield from b.stream_parts(instruction, context, system, heartbeat=heartbeat, **answer_kw(b, purpose, effort))
         return
-    gen = b.ask_stream(join_parts(instruction, context), system=system, timeout=TIMEOUT)
+    # (an agent that takes an effort level gets it here too: every command-line agent with such a flag, not only
+    # Claude, which has its own stream_parts above)
+    gen = b.ask_stream(join_parts(instruction, context), system=system, timeout=TIMEOUT, **answer_kw(b, purpose, effort))
     yield from with_heartbeat(gen, heartbeat)
 
 
