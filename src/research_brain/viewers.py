@@ -12,7 +12,8 @@ tab follows to the cited page. That works whichever window the click came from: 
   POST /api/viewers/bye              {tab}                     it closed
   POST /api/viewers/goto             {paper, hash, n}          -> {reused: bool, tab}  (reused once the tab confirms)
   POST /api/viewers/went             {tab, n}                  the tab followed goto n
-  POST /api/viewers/select           {paper}                   a viewer's citation: the app selects that paper
+  POST /api/viewers/select           {paper, show?}            a viewer's citation: the app selects that paper
+                                                               (show: its own window opens the note and comes forward)
 """
 from __future__ import annotations
 
@@ -20,6 +21,7 @@ import os
 import re
 import threading
 import time
+from urllib.parse import quote
 
 from fastapi import APIRouter
 from pydantic import BaseModel
@@ -102,10 +104,13 @@ class Registry:
 registry = Registry()
 router = APIRouter()
 _publish = [None]
+_window = [None]
 
 
-def install(app, *, publish) -> None:
+def install(app, *, publish, app_window=None) -> None:
+    """`app_window()`: research brain's own Mac or Windows window is open (server.desktop_active)."""
     _publish[0] = publish
+    _window[0] = app_window
     app.include_router(router)
 
 
@@ -132,6 +137,7 @@ class GotoIn(BaseModel):
 
 class SelectIn(BaseModel):
     paper: str
+    show: bool = False   # a link to the paper's note was clicked: the app's own window opens it and comes forward
 
 
 def _ok_paper(p: str) -> bool:
@@ -159,7 +165,15 @@ def api_viewers():
 def api_viewers_hello(body: HelloIn):
     if _TAB.match(body.tab) and _ok_paper(body.paper):
         registry.hello(body.tab, body.paper, body.focused)
-    return {"ok": True}
+    # "app": research brain's own window is open, so a link to a note is shown there and not in a browser tab
+    return {"ok": True, "app": _app_window()}
+
+
+def _app_window() -> bool:
+    try:
+        return bool(_window[0] and _window[0]())
+    except Exception:
+        return False
 
 
 @router.post("/api/viewers/bye")
@@ -198,6 +212,12 @@ def api_viewers_went(body: WentIn):
 
 @router.post("/api/viewers/select")
 def api_viewers_select(body: SelectIn):
+    shown = False
     if _ok_paper(body.paper) and _publish[0]:
-        _publish[0]({"type": "viewer-select", "paper": body.paper})
-    return {"ok": True}
+        if body.show and _app_window():
+            # the app's window opens the note, centres it on the map and comes to the front (static/live.js)
+            _publish[0]({"type": "desktop-open", "next": "/#note=" + quote(body.paper, safe="")})
+            shown = True
+        else:
+            _publish[0]({"type": "viewer-select", "paper": body.paper})
+    return {"ok": True, "shown": shown}

@@ -67,6 +67,23 @@ def test_the_endpoints(monkeypatch):
     assert events[-1]["hash"] == "" and events[-1]["n"] == ""  # nothing odd passes through
     c.post("/api/viewers/select", json={"paper": "p2"})
     assert events[-1] == {"type": "viewer-select", "paper": "p2"}
+    # a link to a paper's note clicked in a viewer (the owner, 2026-12-15: it "took me to the web browser when it
+    # should have taken me to the app"): with research brain's own window open, that window opens the note and
+    # comes forward; without it the viewer is told so, and opens the note where it is
+    from research_brain import viewers as V
+    monkeypatch.setattr(V, "_app_window", lambda: False)
+    assert c.post("/api/viewers/hello", json={"tab": "tab123456", "paper": "p1"}).json() == {"ok": True, "app": False}
+    assert c.post("/api/viewers/select", json={"paper": "p2", "show": True}).json() == {"ok": True, "shown": False}
+    assert events[-1] == {"type": "viewer-select", "paper": "p2"}
+    monkeypatch.setattr(V, "_app_window", lambda: True)
+    assert c.post("/api/viewers/hello", json={"tab": "tab123456", "paper": "p1"}).json() == {"ok": True, "app": True}
+    assert c.post("/api/viewers/select", json={"paper": "smith-2020"}).json() == {"ok": True, "shown": False}
+    assert events[-1] == {"type": "viewer-select", "paper": "smith-2020"}      # a citation with a page: as before
+    assert c.post("/api/viewers/select", json={"paper": "smith-2020", "show": True}).json() == {"ok": True, "shown": True}
+    assert events[-1] == {"type": "desktop-open", "next": "/#note=smith-2020"}
+    n = len(events)
+    assert c.post("/api/viewers/select", json={"paper": "../etc", "show": True}).json() == {"ok": True, "shown": False}
+    assert len(events) == n
     c.post("/api/viewers/bye", json={"tab": "tab123456"})
     assert c.get("/api/viewers").json() == {"papers": {}}
 

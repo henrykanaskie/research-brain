@@ -103,3 +103,41 @@ def test_the_side_panel_has_a_close_button_and_notes_opens_it_again(ctx, server,
     page.locator("#sideBtn").click()
     expect(side).to_be_visible()
     assert page.errors == []
+
+
+def test_a_link_to_a_paper_opens_in_the_app_window_when_it_is_open(ctx, server, paper):
+    """The owner, 2026-12-15: "i clicked a link to a paper in the ai extension and it took me to the web browser when
+    it should have taken me to the app". A paper the viewer's AI names without a page links to its note (/#note=):
+    with research brain's own Mac or Windows window open, that window opens the note and comes forward, and no
+    browser tab opens. Without that window the link opens in a tab, as before (tests/test_viewers.py: the server)."""
+    selected: list = []
+    app_open = {"v": True}
+    page = ctx.new_page()
+    page.route("**/api/viewers/hello", lambda r: r.fulfill(content_type="application/json",
+                                                           body=json.dumps({"ok": True, "app": app_open["v"]})))
+    page.route("**/api/viewers/select", lambda r: (selected.append(json.loads(r.request.post_data)),
+                                                   r.fulfill(content_type="application/json", body='{"ok": true, "shown": true}')))
+    page.goto(f"{server['base']}/viewer/{paper['id']}")
+    page.wait_for_selector(".page .textLayer", timeout=30000)
+    page.evaluate("window.dispatchEvent(new Event('focus'))")      # registers now (else within 8 s)
+    page.wait_for_timeout(600)
+    # a paper named in an answer, as static/viewer.html citeSub writes it
+    page.evaluate("""() => { const a = document.createElement('a'); a.className = 'cite'; a.id = 'other-paper';
+      a.href = '/#note=smith-2020'; a.target = '_blank'; a.rel = 'noopener'; a.textContent = 'Smith 2020';
+      a.style.cssText = 'position: fixed; left: 300px; top: 300px; z-index: 2147483647; background: #fff; padding: 8px';
+      document.body.append(a); }""")
+    pages = len(ctx.pages)
+    page.click("#other-paper")
+    page.wait_for_timeout(800)
+    assert selected == [{"paper": "smith-2020", "show": True}]
+    assert len(ctx.pages) == pages                                  # no browser tab
+    expect(page.locator("text=Opened in research brain.")).to_be_visible()
+    # no app window: the link opens in a tab, as before
+    app_open["v"] = False
+    page.evaluate("window.dispatchEvent(new Event('focus'))")
+    page.wait_for_timeout(600)
+    with ctx.expect_page(timeout=10000) as tab:
+        page.click("#other-paper")
+    assert tab.value.url.split("#")[1] == "note=smith-2020" or "note%3Dsmith-2020" in tab.value.url
+    assert len(selected) == 1
+    tab.value.close()

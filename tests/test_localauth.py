@@ -395,6 +395,17 @@ def test_the_extension_trades_a_code_for_its_own_key(env):
     stranger.cookies.clear()
     r = stranger.post("/api/extension/open", json={"next": "/api/vault/export"}, headers=auth)
     assert parse_qs(urlsplit(r.json()["url"]).query)["next"] == ["/"]
+    # a note, with research brain's own window open (its heartbeat): that window shows it, and says so, so the
+    # extension makes no tab (extension/background.js appPage); a PDF still opens in a tab, and with no window open
+    # everything does
+    assert stranger.post("/api/extension/open", json={"next": "/#note=n1"}, headers=auth).json()["opened_in_app"] is False
+    events: list = []
+    server.event_bus.listen(lambda e: events.append(e) if e.get("type") == "desktop-open" else None)
+    owner.get("/api/heartbeat?desktop=1")
+    r = stranger.post("/api/extension/open", json={"next": "/#note=n1"}, headers=auth).json()
+    assert r["opened_in_app"] is True and events == [{"type": "desktop-open", "next": "/#note=n1"}]
+    assert stranger.post("/api/extension/open", json={"next": "/viewer/n1"}, headers=auth).json()["opened_in_app"] is False
+    server._desktop_seen[0] = 0.0
     assert stranger.post("/api/extension/open", json={}, headers=ext).status_code == 401
     # a phone's key, used on this computer, can't make such an address
     tok = owner.post("/api/devices/token", json={"name": "Shortcut"}).json()["token"]

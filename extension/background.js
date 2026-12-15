@@ -34,11 +34,16 @@ async function authHeaders(h = {}) {
 }
 /** A research brain page for a tab: through its one-time /enter address, so the tab is signed in. */
 async function appUrl(base, path) {
+  return (await appPage(base, path)).url;
+}
+/** The same, and whether research brain's own window has already opened it (a note, with that window open: the
+ *  server sends it there, app/localauth_api.py extension_open). Then no tab is needed. */
+async function appPage(base, path) {
   try {
     const d = await postJson(base, "/api/extension/open", { next: path });
-    if (d && typeof d.url === "string" && d.url.startsWith(base + "/enter?")) return d.url;
+    if (d && typeof d.url === "string" && d.url.startsWith(base + "/enter?")) return { url: d.url, inApp: !!d.opened_in_app };
   } catch { }
-  return base + path;
+  return { url: base + path, inApp: false };
 }
 
 // Paths annotate.js / note.html may call. Everything else is refused here.
@@ -252,7 +257,9 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         const base = await server();
         const path = String(msg.path || "/");
         if (!/^\/(viewer\/[^/?#]+|#note=[^/]*|)?([#?].*)?$/.test(path)) return { ok: false };
-        await chrome.tabs.create({ url: await appUrl(base, path), index: sender.tab ? sender.tab.index + 1 : undefined });
+        const page = await appPage(base, path);
+        if (page.inApp) return { ok: true, inApp: true };  // shown in research brain's window, which came forward
+        await chrome.tabs.create({ url: page.url, index: sender.tab ? sender.tab.index + 1 : undefined });
         return { ok: true };
       }
     }

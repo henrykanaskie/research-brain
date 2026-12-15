@@ -217,6 +217,13 @@ def env(tmp_path_factory):
         tab.wait_for_url(base + "/#note=x")
         assert tab.evaluate("fetch('/api/library').then(r => r.status)") == 200
         tab.close()
+        # with research brain's own window open, a note the extension opens is shown there and no tab is made (the
+        # owner, 2026-12-15: a link "took me to the web browser when it should have taken me to the app")
+        assert sw.evaluate(f"appPage({json.dumps(base)}, '/#note=x').then(p => p.inApp)") is False
+        # (the server's half, which says so only with that window open, is tests/test_viewers.py's; here its answer)
+        assert sw.evaluate("""async (base) => { const real = postJson;
+            postJson = async () => ({ url: base + '/enter?t=abc', opened_in_app: true });
+            try { const p = await appPage(base, '/#note=x'); return [p.inApp, p.url]; } finally { postJson = real; } }""", base) == [True, base + "/enter?t=abc"]
         pop.close()
         with urllib.request.urlopen(base + "/api/devices", timeout=30) as r:
             assert [(d["name"], d["kind"]) for d in json.load(r)["devices"]] == [("Browser extension", "extension")]

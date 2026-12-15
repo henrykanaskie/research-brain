@@ -22,6 +22,7 @@
   const DESKTOP = (() => { try { return !!sessionStorage.getItem('rb.appWindow'); } catch { return false; } })();
   const ME = VIEWER ? decodeURIComponent(location.pathname.replace(/\/+$/, '').split('/').pop() || '') : '';
   const TAB = (Math.random().toString(36).slice(2) + Date.now().toString(36)).slice(0, 24);
+  let APP = false;  // research brain's own window is open (the server says so each time this viewer registers)
   const chan = typeof BroadcastChannel === 'function' ? new BroadcastChannel('rb-viewers') : null;
   const post = (path, body, keepalive) => fetch(path, {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), keepalive: !!keepalive,
@@ -39,7 +40,7 @@
     if (R) window.RBViewerEvents = { on: R.on };
     const hello = (focused) => {
       if (ES && !R.live) return;  // not listening yet: the stream's hello registers the tab
-      post('/api/viewers/hello', { tab: TAB, paper: ME, focused: !!focused });
+      post('/api/viewers/hello', { tab: TAB, paper: ME, focused: !!focused }).then((r) => { APP = !!(r && r.app); });
       if (chan) chan.postMessage({ t: 'here', tab: TAB, paper: ME });
     };
     setInterval(() => hello(!document.hidden && document.hasFocus()), 8000);
@@ -222,6 +223,24 @@
     const m = /^\/viewer\/([^/]+)\/?$/.exec(u.pathname);
     return m ? { paper: decodeURIComponent(m[1]), hash: u.hash.slice(1), url: u.pathname + u.hash } : null;
   };
+  // A link to a paper's note (/#note=<id>: a paper the AI names without a page, a highlight's Open, Back to the
+  // map) clicked in a viewer, while research brain's own window is open: the note opens there and that window
+  // comes forward. The owner, 2026-12-15: "i clicked a link to a paper in the ai extension and it took me to the web
+  // browser when it should have taken me to the app". Without that window, the browser is where the app is.
+  document.addEventListener('click', (e) => {
+    if (!VIEWER || !APP || e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+    const a = e.target && e.target.closest && e.target.closest('a[href^="/#note="]');
+    const m = a && /^\/#note=([^&]+)/.exec(a.getAttribute('href') || '');
+    if (!m) return;
+    e.preventDefault();
+    let paper = m[1];
+    try { paper = decodeURIComponent(paper); } catch { /* as written */ }
+    post('/api/viewers/select', { paper, show: true }).then((r) => {
+      if (r && r.shown) note('Opened in research brain.');
+      else window.location.assign(a.href);   // the app's window closed meanwhile: here, as before
+    });
+  }, true);
+
   document.addEventListener('click', (e) => {
     if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
     const a = e.target && e.target.closest && e.target.closest('a[href^="/viewer/"]');
