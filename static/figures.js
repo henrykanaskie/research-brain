@@ -3574,16 +3574,32 @@
       y += h;
     });
     const bottom = y;
-    out.push(`<line x1="${lineX}" y1="${top - 6}" x2="${lineX}" y2="${bottom + 6}" stroke="${t.rule}" stroke-width="2" stroke-linecap="round"/>`);
+    // The look (static/looks.js; the owner, 2026-12-14: "the changing of styles for figures still doesn't work": a
+    // timeline changed its corners and nothing else). Presentation: tinted cards on a rule. Paper: white cards ruled
+    // in black, solid black markers, a thin rule. Minimal: no cards at all, small grey markers on a hairline.
+    // Expressive: a heavy rule, large markers, cards in a stronger tint.
+    const look = t.sci === 'paper' || t.sci === 'minimal' ? t.sci : (t.flat ? 'presentation' : 'expressive');
+    const K = { presentation: { rail: 2, dot: 5.5, ring: 2.4, tint: 0.07, edge: 0.35, edgeW: 1 },
+      paper: { rail: 1, dot: 4, ring: 0, tint: 0, edge: 1, edgeW: 0.75 },
+      minimal: { rail: 0.75, dot: 3, ring: 0, tint: 0, edge: 0, edgeW: 0 },
+      expressive: { rail: 3.5, dot: 7, ring: 3.2, tint: 0.16, edge: 0.6, edgeW: 1.5 } }[look];
+    const line = look === 'paper' ? t.ink : t.rule;
+    out.push(`<line x1="${lineX}" y1="${top - 6}" x2="${lineX}" y2="${bottom + 6}" stroke="${line}" stroke-width="${K.rail}" stroke-linecap="round"/>`);
     for (const r of rows) {
-      const col = r.e.highlight ? t.cat[1] : t.cat[(r.e.group !== undefined ? Number(r.e.group) || 0 : 0) % t.cat.length];
+      const own = r.e.highlight ? t.cat[1] : t.cat[(r.e.group !== undefined ? Number(r.e.group) || 0 : 0) % t.cat.length];
+      const col = look === 'paper' ? (r.e.highlight ? own : t.ink) : look === 'minimal' ? (r.e.highlight ? t.ink : t.ink2) : own;
       const cy = r.y + Math.min(r.h / 2, 18);
       const dl = wrap(r.e.when, dateW - 6, 12.5, 700, 16);
       out.push(textBlock(lineX - 14, cy + 4 - (dl.height - 16) / 2, dl, col, t, 'end'));
-      out.push(`<circle cx="${lineX}" cy="${cy}" r="${r.e.highlight ? 7 : 5.5}" fill="${t.card}" stroke="${col}" stroke-width="2.4"/>`);
-      out.push(`<rect data-event="${r.i}" x="${cardX}" y="${r.y}" width="${cardW}" height="${r.h}" rx="${t.radius != null ? t.radius : 10}" fill="${mix(col, t.card, t.dark ? 0.16 : 0.07)}" stroke="${mix(col, t.card, t.dark ? 0.5 : 0.35)}" stroke-width="1"/>`);
-      out.push(`<path d="M${cardX},${cy - 6} L${cardX - 7},${cy} L${cardX},${cy + 6}" fill="${mix(col, t.card, t.dark ? 0.16 : 0.07)}" stroke="${mix(col, t.card, t.dark ? 0.5 : 0.35)}" stroke-width="1"/>`);
-      out.push(`<rect x="${cardX + 0.6}" y="${cy - 5}" width="2" height="10" fill="${mix(col, t.card, t.dark ? 0.16 : 0.07)}"/>`);
+      out.push(K.ring ? `<circle cx="${lineX}" cy="${cy}" r="${r.e.highlight ? K.dot + 1.5 : K.dot}" fill="${t.card}" stroke="${col}" stroke-width="${K.ring}"/>`
+        : `<circle cx="${lineX}" cy="${cy}" r="${r.e.highlight ? K.dot + 1.5 : K.dot}" fill="${col}"/>`);
+      const fill = K.tint ? mix(col, t.card, t.dark ? K.tint + 0.09 : K.tint) : t.card;
+      const edge = K.edge >= 1 ? col : mix(col, t.card, t.dark ? Math.min(1, K.edge + 0.15) : K.edge);
+      if (K.edgeW) {
+        out.push(`<rect data-event="${r.i}" x="${cardX}" y="${r.y}" width="${cardW}" height="${r.h}" rx="${t.radius != null ? t.radius : 10}" fill="${fill}" stroke="${edge}" stroke-width="${K.edgeW}"/>`);
+        out.push(`<path d="M${cardX},${cy - 6} L${cardX - 7},${cy} L${cardX},${cy + 6}" fill="${fill}" stroke="${edge}" stroke-width="${K.edgeW}"/>`);
+        out.push(`<rect x="${cardX + 0.6}" y="${cy - 5}" width="2" height="10" fill="${fill}"/>`);
+      } else out.push(`<rect data-event="${r.i}" x="${cardX}" y="${r.y}" width="${cardW}" height="${r.h}" fill="none" pointer-events="all"/>`);
       out.push(textBlock(cardX + 16, r.y + 13 + 13.5, r.lab, t.ink, t, 'start'));
       if (r.det) out.push(textBlock(cardX + 16, r.y + 13 + r.lab.height + 6 + 12, r.det, t.ink2, t, 'start'));
     }

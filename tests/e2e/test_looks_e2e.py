@@ -251,3 +251,28 @@ def test_each_style_redraws_a_drawing_and_not_only_its_type(ctx, server):
     page.wait_for_function("(b) => { const i = document.querySelector('#chat-log .md-visual-svg .md-visual-fig img'); return i && i.src !== b && i.complete && i.naturalWidth > 0; }", arg=before)
     shown = urllib.parse.unquote(img.get_attribute("src"))
     assert "#1f6fbf" not in shown and 'data-rb-look="minimal"' in shown
+
+
+def test_each_style_redraws_a_timeline(ctx, server):
+    """A timeline changed its corners with the style and nothing else (the owner, 2026-12-14: "the changing of styles
+    for figures still doesn't work"). Its rule, its markers and its cards now follow the style."""
+    page = _open(ctx, server, "presentation")
+    spec = {"type": "timeline", "title": "Methods", "events": [{"date": "1971", "label": "Bethe theory"}, {"date": "1997", "label": "CCC"}]}
+    made = page.evaluate("""(spec) => {
+      const out = {};
+      for (const look of ['presentation', 'paper', 'minimal', 'expressive']) {
+        const r = window.RBFigures.styledTimeline({ ...spec, rbStyle: { look } }, window.RBFigures.paper(), 640);
+        const doc = new DOMParser().parseFromString(r.svg, 'image/svg+xml');
+        const card = doc.querySelector('rect[data-event="0"]'), dot = doc.querySelector('circle'), rail = doc.querySelector('line');
+        out[look] = { svg: r.svg, cardFill: card.getAttribute('fill'), cardStroke: card.getAttribute('stroke'), rail: +rail.getAttribute('stroke-width'),
+          railInk: rail.getAttribute('stroke'), dotFill: dot.getAttribute('fill'), dotRing: dot.getAttribute('stroke'), cards: doc.querySelectorAll('rect[data-event]').length };
+      }
+      return out;
+    }""", spec)
+    assert len({m["svg"] for m in made.values()}) == 4
+    assert all(m["cards"] == 2 for m in made.values())  # an event can still be pressed in every style
+    pres, paper, mini, expr = (made[k] for k in ("presentation", "paper", "minimal", "expressive"))
+    assert pres["dotRing"] and pres["cardFill"] not in ("none", paper["cardFill"])           # tinted cards, ring markers
+    assert paper["cardStroke"] == paper["railInk"] == paper["dotFill"] and not paper["dotRing"]  # ruled in the ink, solid markers
+    assert mini["cardFill"] == "none" and mini["cardStroke"] is None and mini["rail"] < paper["rail"]  # no cards, a hairline
+    assert expr["rail"] > pres["rail"] and expr["cardFill"] != pres["cardFill"]              # a heavy rule, a stronger tint
