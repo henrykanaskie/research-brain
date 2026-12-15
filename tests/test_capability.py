@@ -376,7 +376,7 @@ def test_a_later_request_that_fails_leaves_that_part_unchecked_and_the_brief_sho
 
 def test_the_requests_go_the_way_every_request_goes(srv, monkeypatch):
     """Through the backend's own calls, after the privacy check and the send log (purpose "model check"); an AI that
-    takes an effort is asked at "low"; a refusal by the privacy check stops the check before anything is sent."""
+    takes an effort is asked at "medium", like every job of the app; a refusal by the privacy check stops the check before anything is sent."""
     from research_brain import agents, capability as c, privacy
     from research_brain.agents.base import Backend, Detection
     calls = []
@@ -406,7 +406,7 @@ def test_the_requests_go_the_way_every_request_goes(srv, monkeypatch):
         rec = c.check(b)
         assert all(rec["can"].values()) and rec["requests"] == 4
         assert [x[0] for x in calls] == ["ask_parts", "ask_parts", "ask_parts", "ask_images"]
-        assert all(x[1] == "Follow the request on stdin." and x[3] == c.SYSTEM and x[4] == "low" for x in calls[:3])
+        assert all(x[1] == "Follow the request on stdin." and x[3] == c.SYSTEM and x[4] == "medium" for x in calls[:3])
         assert [x[2] for x in calls[:3]] == [c.BRIEF_PROMPT, c.PAGE_PROMPT, c.context_prompt()]
         assert calls[3][1:] == ("ask_images", c.IMAGE_PROMPT, [c.image_png()], c.SYSTEM)[1:]
         named = [parts for purpose, parts in logged if purpose == "model check"]

@@ -232,8 +232,9 @@ def _call(backend: Backend, prompt: str, system: str, timeout: float, cancel: th
         bind.__enter__()
         try:
             from . import guard_send  # the privacy choke point (app/privacy.py), with this send's purpose
+            from . import answer_kw  # the level every job of the app runs at ("medium"), on each agent with one
             (sent,) = guard_send(backend, purpose, prompt, typed=typed)
-            gen = backend.ask_stream(sent, system=system, timeout=timeout)
+            gen = backend.ask_stream(sent, system=system, timeout=timeout, **answer_kw(backend, purpose))
             for piece in gen:
                 if cancel.is_set():
                     break

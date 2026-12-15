@@ -454,7 +454,6 @@ def join_parts(instruction: str, context: str = "") -> str:
 # AI usage: Answer depth), on agents that take one (Claude Code's --effort). The deep modes (Research, Deep
 # research, a novelty check: app/budget.py DEEP_PURPOSES) run at DEEP_EFFORT. Other jobs keep the CLI's default.
 ANSWER_PURPOSES = frozenset({"chat", "general"})
-MAKE_PURPOSES = frozenset({"polish", "auto polish", "block repair"})
 
 
 def answer_kw(b, purpose: str, effort: str | None = None) -> dict:
@@ -463,14 +462,16 @@ def answer_kw(b, purpose: str, effort: str | None = None) -> dict:
     from .. import budget
     if not getattr(b, "takes_effort", False):
         return {}
-    if purpose in MAKE_PURPOSES:  # a figure or page being fixed or polished is being made: "medium", like every make
-        return {"effort": effort or budget.MAKE_EFFORT}
-    if purpose not in ANSWER_PURPOSES | budget.DEEP_PURPOSES:
-        return {}
     try:
         if purpose in budget.DEEP_PURPOSES:
             return {"effort": effort or budget.DEEP_EFFORT}
-        return {"effort": effort or budget.answer_effort()}
+        if purpose in ANSWER_PURPOSES:
+            return {"effort": effort or budget.answer_effort()}
+        # every other job the AI does for the app (suggesting ideas, Find papers, a summary, sorting into regions,
+        # fixing or polishing a figure): "medium", never the CLI's own default, which differs by agent and by
+        # what the user set outside the app. The owner, 2026-12-15: "even the ai extension stuff should be medium
+        # effort".
+        return {"effort": effort or budget.MAKE_EFFORT}
     except Exception:  # noqa: BLE001 (a setting is never worth a failed answer)
         return {}
 

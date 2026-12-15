@@ -178,10 +178,13 @@ def test_chat_answers_run_at_the_chosen_depth(server, fake_cli, monkeypatch):  #
     assert _effort(fake_cli()) == "medium"
     _locked_down(fake_cli())
     assert c.put("/api/ai-usage", json={"answer_depth": "max"}).status_code == 400
-    # other jobs keep the CLI's default; an unknown level is never passed on
+    # every other job of the app runs at "medium" (the owner, 2026-12-15: "even the ai extension stuff should be
+    # medium effort"); the CLI called with no level (only the app's own plumbing does) keeps its default; an unknown
+    # level is never passed on
     assert claude_cli.ask("q", "ctx") == "hello" and _effort(fake_cli()) is None
     assert claude_cli.effort_flags("ultra") == [] and claude_cli.effort_flags("low") == ["--effort", "low"]
-    assert agents.answer_kw(agents.get("claude"), "explain") == {}
+    assert agents.answer_kw(agents.get("claude"), "explain") == {"effort": "medium"}
+    assert agents.answer_kw(agents.get("claude"), "find papers") == {"effort": "medium"}
     c.put("/api/ai-usage", json={"answer_depth": "standard"})
     assert budget.answer_effort() == "medium"
     assert budget.DEPTHS == {"fast": "low", "standard": "medium", "deep": "medium"}

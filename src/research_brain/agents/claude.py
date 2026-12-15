@@ -92,8 +92,9 @@ class ClaudeBackend(Backend):
     def ask(self, prompt: str, *, system: str = "", timeout: float = 180) -> str:
         return self.ask_parts("Follow the request on stdin.", prompt, system)
 
-    def ask_stream(self, prompt: str, *, system: str = "", timeout: float = 180) -> Iterator[str]:
-        yield from self.stream_parts("Follow the request on stdin.", prompt, system)
+    def ask_stream(self, prompt: str, *, system: str = "", timeout: float = 180,
+                   effort: str | None = None) -> Iterator[str]:
+        yield from self.stream_parts("Follow the request on stdin.", prompt, system, effort=effort)
 
 
 register(ClaudeBackend())

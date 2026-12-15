@@ -206,7 +206,9 @@ def test_research_deep_research_and_novelty_think_at_medium(cli, monkeypatch):
         for purpose in ("research", "deep research", "novelty check", "deep novelty check"):
             assert agents.answer_kw(claude, purpose) == {"effort": "medium"}, (depth, purpose)
             assert agents.answer_kw(Plain(), purpose) == {}
-        assert agents.answer_kw(claude, "explain") == {} and agents.answer_kw(claude, "ask") == {}
+        # every other job of the app too, at every depth (the owner, 2026-12-15: "even the ai extension stuff
+        # should be medium effort")
+        assert agents.answer_kw(claude, "explain") == {"effort": "medium"} and agents.answer_kw(claude, "ask") == {"effort": "medium"}
     monkeypatch.setattr(budget, "answer_depth", lambda: "fast")
     # a novelty check and a deep research run through the real command line: "medium", every lockdown flag as before
     for purpose in ("novelty check", "deep research"):

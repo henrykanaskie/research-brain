@@ -389,11 +389,12 @@ class CheckError(RuntimeError):
 
 def _ask(b, prompt: str) -> str:
     """One made-up request, sent the way every request is: the privacy check and the send log first (purpose
-    "model check"), then the backend's own call. An AI that takes an effort is asked at "low" (the check is small)."""
-    from . import agents
+    "model check"), then the backend's own call. An AI that takes an effort is asked at "medium", the level every
+    job of the app runs at (app/budget.py MAKE_EFFORT), so the check sees the AI as the app will use it."""
+    from . import agents, budget
     (prompt,) = agents.guard_send(b, "model check", prompt)
     if getattr(b, "takes_effort", False) and hasattr(b, "ask_parts"):
-        return b.ask_parts("Follow the request on stdin.", prompt, SYSTEM, effort="low")
+        return b.ask_parts("Follow the request on stdin.", prompt, SYSTEM, effort=budget.MAKE_EFFORT)
     return b.ask(prompt, system=SYSTEM, timeout=TIMEOUT)
 
 

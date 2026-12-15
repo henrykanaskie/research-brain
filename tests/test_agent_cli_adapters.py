@@ -2122,11 +2122,11 @@ def test_the_effort_the_app_chooses_reaches_every_cli_that_has_a_flag_for_it(fak
         assert _has(_rec(record)["argv"], "--effort", "medium")
         assert "".join(agents.stream_parts("A question", "CONTEXT", "S", backend=b, purpose="chat")) == f"Hello from {bid}"
         assert _has(_rec(record)["argv"], "--effort", "low")            # an ordinary answer at Fast depth
-        # fixing or polishing something made is making it: "medium" too; a job that makes nothing sets no level
-        assert "".join(agents.stream_parts("Fix it", "CONTEXT", "S", backend=b, purpose="block repair")) == f"Hello from {bid}"
-        assert _has(_rec(record)["argv"], "--effort", "medium")
-        assert "".join(agents.stream_parts("Name them", "CONTEXT", "S", backend=b, purpose="region names")) == f"Hello from {bid}"
-        assert "--effort" not in _rec(record)["argv"]
+        # every other job of the app (fixing a figure, naming regions, suggesting ideas...) runs at "medium" too,
+        # never at the CLI's own default
+        for purpose in ("block repair", "region names", "card-extraction", "find papers"):
+            assert "".join(agents.stream_parts("Do it", "CONTEXT", "S", backend=b, purpose=purpose)) == f"Hello from {bid}"
+            assert _has(_rec(record)["argv"], "--effort", "medium"), purpose
     for bid in ("codex", "opencode", "qwen"):     # no effort flag known for these: nothing is added
         b, record = fake(bid)
         assert b.takes_effort is False and b.effort_args("medium") == []
