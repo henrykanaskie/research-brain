@@ -3450,7 +3450,8 @@ def _extras(body) -> str:
         only = scoped.get(kind)
     except Exception:
         only = None
-    return CHAT_EXTRAS + remember + formats.prompt(tier, only=only)
+    net = formats.PAGE_NET if (only is None or "page" in only) and pages_api.net_allowed() else ""
+    return CHAT_EXTRAS + remember + formats.prompt(tier, only=only) + net
 
 
 def _routed(question: str, context: str, extra: dict, make: str = "", mimic: str = "", weeks=None) -> str:

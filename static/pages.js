@@ -73,6 +73,11 @@
   // ---------- checking what the AI wrote: a mistake it can fix gets a clear message (and is sent back to it)
   const REMOTE = /<(script|link|img|iframe|audio|video|source)\b[^>]*\b(src|href)\s*=\s*["']?\s*(https?:)?\/\//i;
   const isSpec = (s) => /^\s*\{/.test(String(s || ''));
+  // "Pages may use the internet" (Settings, Permissions; app/pages_api.py): off unless the owner switched it on.
+  // On, a page may load files over https and the frame gets the open policy; the three checks below are skipped.
+  let NET = false;
+  const netReady = fetch('/api/pages/settings').then((r) => (r.ok ? r.json() : null)).then((d) => { NET = !!(d && d.internet); }).catch(() => {});
+  window.addEventListener('rb:page-settings', (e) => { NET = !!(e.detail && e.detail.internet); });
   function check(src, lenient) {
     const s = String(src || '').trim();
     if (!s) throw new Error('the page is empty');
@@ -82,6 +87,7 @@
       return s;
     }
     if (!/<[a-z!]/i.test(s)) throw new Error('it is not HTML: write one complete HTML document, or a JSON page spec');
+    if (NET) { if (s.length > 1500000) throw new Error('the page is too large'); return s; }
     const m = REMOTE.exec(s);
     if (m) throw new Error(`it loads a file from the internet (a <${m[1].toLowerCase()}> with an external ${m[2]}), and pages run offline: put all the code and styles inline (D3, THREE, Chart, KaTeX and preact are already there, just use them)`);
     if (/<script[^>]*type=["']text\/(babel|jsx)["']/i.test(s) || /\bimport\s+React\b|from\s+['"]react['"]/.test(s))
@@ -209,7 +215,7 @@
   /** A sealed frame running src. hooks: onHeight(px), onError(msg), onReady(). Returns the iframe. */
   function frame(src, hooks = {}) {
     const t = token();
-    const iframe = el('iframe', { class: 'pg-frame', sandbox: 'allow-scripts', src: '/pageframe', title: titleOf(src) || 'Interactive page',
+    const iframe = el('iframe', { class: 'pg-frame', sandbox: 'allow-scripts', src: NET ? '/pageframe?net=1' : '/pageframe', title: titleOf(src) || 'Interactive page',
       referrerpolicy: 'no-referrer', allow: '', loading: 'eager' });
     iframe.__rbToken = t;
     frames.set(t, { iframe, src, ...hooks });
@@ -221,10 +227,12 @@
 
   // ---------- saving: an .html file that keeps running offline (the policy goes with it)
   const SAVED_CSP = "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; media-src data: blob:; font-src data:";
+  // a page that loads files from the internet (only made with "Pages may use the internet" on) keeps doing so when saved
+  const SAVED_NET_CSP = "default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval' https: blob:; style-src 'unsafe-inline' https:; img-src data: blob: https:; media-src data: blob: https:; font-src data: https:; connect-src https:; worker-src blob:";
   async function saveHtml(src) {
     const p = await prepare(src);
     let html = p.html;
-    const meta = `<meta http-equiv="Content-Security-Policy" content="${SAVED_CSP}">` + themeCSS() + p.kit;
+    const meta = `<meta http-equiv="Content-Security-Policy" content="${NET && /https:\/\//i.test(src) ? SAVED_NET_CSP : SAVED_CSP}">` + themeCSS() + p.kit;
     const m = /<head[^>]*>/i.exec(html);
     html = m ? html.slice(0, m.index + m[0].length) + meta + html.slice(m.index + m[0].length)
       : /<html[^>]*>/i.test(html) ? html.replace(/<html[^>]*>/i, (x) => `${x}<head>${meta}</head>`)
@@ -560,7 +568,7 @@
 
   window.RBBlocks.register('page', {
     label: 'interactive page',
-    draw,
+    draw: async (src, ctx) => { await netReady; return draw(src, ctx); },  // (the internet setting is known before a page is checked)
     save: [
       { label: 'Open larger', run: (src, fig) => openLarger(current(src, fig)) },
       { label: 'Record video', run: (src, fig, btn) => {

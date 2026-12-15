@@ -9,7 +9,8 @@ It runs here, never in the app's own page, sealed off by three independent locks
      can't read the app's page, cookies or storage, can't open windows, submit forms or navigate the app.
   2. This response's own Content-Security-Policy (below, not the app's): no network at all (connect-src, img-src
      and font-src allow only data: and blob:), no plugins, no forms, no frames inside it, and a `sandbox`
-     directive, so even opening /pageframe directly gives an opaque, scripts-only document.
+     directive, so even opening /pageframe directly gives an opaque, scripts-only document. (The owner can open
+     this one lock, and only to https, with "Pages may use the internet": NET_CSP below.)
   3. The server refuses requests from an opaque origin (Origin: null, app/security.py), so a page that slipped
      past the policy still couldn't reach the API.
 
@@ -28,12 +29,43 @@ from __future__ import annotations
 
 from fastapi import APIRouter
 from fastapi.responses import HTMLResponse
+from pydantic import BaseModel
 
 router = APIRouter()
 
 PAGE_CSP = ("default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; "
             "media-src data: blob:; font-src data:; connect-src 'none'; frame-src 'none'; worker-src 'none'; "
             "object-src 'none'; form-action 'none'; base-uri 'none'; frame-ancestors 'self'; sandbox allow-scripts")
+
+# "Pages may use the internet" (Settings, Permissions; off unless the owner switches it on, kept in the app's own
+# settings.json, never inside a library). The owner, 2026-12-15, on pages falling short of a Claude artifact: "there
+# should be a part of the user customization that is like do you want this to have full features, and assume the
+# same risk". With it on, a page may load libraries and data over https, as an artifact does (React with JSX,
+# Tailwind, Plotly, live data). Locks 1 and 3 above stay: the frame is still sandbox="allow-scripts" with an opaque
+# origin, so the page cannot read the app, its storage or its cookies, and the server still refuses it. Only https
+# is allowed, so nothing on this computer or the local network (http://127.0.0.1, a router) can be reached. What it
+# costs: a page could send what is written in it (which may quote your library) to a server on the internet.
+SETTING_NET = "page_internet"
+NET_CSP = ("default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval' https: blob:; style-src 'unsafe-inline' https:; "
+           "img-src data: blob: https:; media-src data: blob: https:; font-src data: https:; connect-src https:; "
+           "frame-src 'none'; worker-src blob:; object-src 'none'; form-action 'none'; base-uri 'none'; "
+           "frame-ancestors 'self'; sandbox allow-scripts")
+
+
+def net_allowed() -> bool:
+    """True only when the owner switched "Pages may use the internet" on."""
+    try:
+        from . import paths
+        return paths.load_settings().get(SETTING_NET) is True
+    except Exception:
+        return False
+
+
+def set_net(on: bool) -> bool:
+    from . import paths
+    paths.save_settings({SETTING_NET: True if on else None})
+    return net_allowed()
+
 
 # What runs before the page itself: errors and size go to the parent (with its token), nothing else
 REPORTER = r"""<script>(function () {
@@ -168,9 +200,25 @@ def pagekit_katex_css():
 
 
 @router.get("/pageframe")
-def pageframe():
-    return HTMLResponse(shell_html(), headers={"Content-Security-Policy": PAGE_CSP, "Cache-Control": "no-store",
+def pageframe(net: int = 0):
+    # the open policy only when the owner's setting is on: asking for it (?net=1) is never enough
+    csp = NET_CSP if net and net_allowed() else PAGE_CSP
+    return HTMLResponse(shell_html(), headers={"Content-Security-Policy": csp, "Cache-Control": "no-store",
                                                "X-Frame-Options": "SAMEORIGIN"})
+
+
+class PageSettingsIn(BaseModel):
+    internet: bool
+
+
+@router.get("/api/pages/settings")
+def page_settings():
+    return {"internet": net_allowed()}
+
+
+@router.put("/api/pages/settings")
+def put_page_settings(body: PageSettingsIn):
+    return {"internet": set_net(body.internet)}
 
 
 def install(app) -> None:

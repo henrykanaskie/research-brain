@@ -528,6 +528,16 @@ PAGE_KIT = (
     "children, <rb-eq>TeX</rb-eq>, <rb-legend items=\"a,b\">. Also there when used: d3, THREE, Chart, katex, and "
     "preact (const {html, render, useState} = preact; htm, no JSX). Maths: write $...$ and $$...$$ in the HTML, it "
     "is typeset.")
+# Sent after the page rules only when the owner switched "Pages may use the internet" on (app/pages_api.py)
+PAGE_NET = (
+    "\n\nPAGES MAY USE THE INTERNET HERE (this user switched it on, so the rule that a page loads nothing is lifted): a "
+    "```page may load libraries over https from a CDN with a version pinned in the URL (cdn.jsdelivr.net, unpkg.com, "
+    "esm.sh: React with JSX through Babel standalone, Tailwind's browser build, Plotly, anything the page is better "
+    "with) and may fetch public data over https. The built-in kit and its libraries (d3, THREE, Chart, katex, preact) "
+    "are still there, load at once and work offline: use them when they do the job, and reach for a CDN when it makes "
+    "the page clearly better. Only https; nothing on this computer can be reached."
+)
+
 PAGE_RICH = (
     "Write one complete HTML document (inline <style> and <script>, no imports, no files or network) or, for a plain "
     "calculator of formulas, a JSON page spec (below). " + PAGE_KIT + " WHAT MAKES A PAGE GOOD. COMPUTE THE REAL "

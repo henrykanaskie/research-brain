@@ -122,6 +122,7 @@ def test_settings_choice_confirmation_chip_and_search_steps(ctx, server, browser
     api(server, "PUT", "/api/agents/mode", {"mode": "secure"})
     api(server, "PUT", "/api/privacy/settings", {"web_search": False, "web_with_attachments": True})
     api(server, "PUT", "/api/video/studio/settings", {"enabled": False})
+    api(server, "PUT", "/api/pages/settings", {"internet": False})
     assert api(server, "GET", "/api/agents")["active"] == "antigravity"
     page = ctx.new_page()
     page.set_viewport_size({"width": 1180, "height": 860})
@@ -130,16 +131,16 @@ def test_settings_choice_confirmation_chip_and_search_steps(ctx, server, browser
     page.goto(server["base"] + "/")
     page.wait_for_function("window.__rb && window.__rb.S && window.__rbAiMode && window.__rbSettings")
 
-    # ---- Settings, Permissions: three presets and the three switches they are read from; Barebones on a new install
+    # ---- Settings, Permissions: three presets and the four switches they are read from; Barebones on a new install
     dlg, box = _settings(page)
     expect(box.locator(".ls-h")).to_have_text("What the AI may do")
     bare, adv, custom = (box.locator(f"input[value={v}]") for v in ("barebones", "advanced", "custom"))
-    web, own, studio = (box.locator(f"#am-{k}") for k in ("web", "own", "studio"))
+    web, own, studio, pagenet = (box.locator(f"#am-{k}") for k in ("web", "own", "studio", "pagenet"))
     expect(bare).to_be_checked()
-    for c in (web, own, studio):
+    for c in (web, own, studio, pagenet):
         expect(c).not_to_be_checked()
     labels = box.locator("label.ls-check")
-    expect(labels).to_have_count(6)
+    expect(labels).to_have_count(7)
     expect(labels.nth(0)).to_contain_text("Barebones (recommended)")
     expect(labels.nth(0)).to_contain_text("The AI only writes text. It cannot open, change or send your files, run programs or use add-ons.")
     expect(labels.nth(1)).to_contain_text("Advanced")
@@ -148,6 +149,10 @@ def test_settings_choice_confirmation_chip_and_search_steps(ctx, server, browser
     expect(labels.nth(4)).to_contain_text("Antigravity searches the web itself")
     expect(labels.nth(4)).to_contain_text("stops the answer if the AI tries anything but a web search")
     expect(labels.nth(5)).to_contain_text("inside a sandbox held to one temporary folder")
+    # (added 2026-12-15, the owner: a setting to "have full features, and assume the same risk")
+    expect(labels.nth(6)).to_contain_text("Interactive pages may use the internet")
+    expect(labels.nth(6)).to_contain_text("it cannot read your library, your files or this app")
+    expect(labels.nth(6)).to_contain_text("could send what is written in it")
     for bad in ("\u2014", "\u2013", "topic", "artifact"):
         assert bad not in box.inner_text()
     expect(own).to_be_disabled()                                  # nothing to search with until the globe may be used
@@ -248,12 +253,13 @@ def test_settings_choice_confirmation_chip_and_search_steps(ctx, server, browser
 
 @pytest.mark.skipif(os.name == "nt", reason="the stand-in CLI is a script with a #! line")
 def test_presets_switch_everything_and_the_globe_asks_on_first_use(ctx, server, browser):
-    """Advanced asks once and turns all three switches on, Barebones turns them all off at once, and a switch
+    """Advanced asks once and turns all four switches on, Barebones turns them all off at once, and a switch
     changed by hand reads Custom. With web search off, pressing the globe asks instead of sending you to Settings:
     Cancel changes nothing, yes switches web search on and turns the globe on for the question."""
     api(server, "PUT", "/api/agents/mode", {"mode": "secure"})
     api(server, "PUT", "/api/privacy/settings", {"web_search": False})
     api(server, "PUT", "/api/video/studio/settings", {"enabled": False})
+    api(server, "PUT", "/api/pages/settings", {"internet": False})
     page = ctx.new_page()
     page.set_viewport_size({"width": 1180, "height": 860})
     errors = []
@@ -262,7 +268,8 @@ def test_presets_switch_everything_and_the_globe_asks_on_first_use(ctx, server, 
     page.wait_for_function("window.__rb && window.__rb.S && window.__rbAiMode && window.__rbSettings")
     on = lambda: (api(server, "GET", "/api/privacy")["settings"]["web_search"],            # noqa: E731
                   api(server, "GET", "/api/agents/mode")["mode"] == "normal",
-                  api(server, "GET", "/api/video/studio/status")["enabled"])
+                  api(server, "GET", "/api/video/studio/status")["enabled"],
+                  api(server, "GET", "/api/pages/settings")["internet"])
     modal = page.locator("#modal")
 
     # ---- the globe, first use
@@ -277,12 +284,12 @@ def test_presets_switch_everything_and_the_globe_asks_on_first_use(ctx, server, 
     page.keyboard.press("Enter")
     expect(modal).to_be_hidden()
     expect(globe).to_have_attribute("aria-pressed", "false")
-    assert on() == (False, False, False)
+    assert on() == (False, False, False, False)
     globe.click()
     page.locator("#modal-ok").click()
     expect(modal).to_be_hidden()
     expect(globe).to_have_attribute("aria-pressed", "true")
-    assert on() == (True, False, False)
+    assert on() == (True, False, False, False)
     globe.click()                                                 # allowed now: no question, it just turns off
     expect(modal).to_be_hidden()
     expect(globe).to_have_attribute("aria-pressed", "false")
@@ -298,24 +305,44 @@ def test_presets_switch_everything_and_the_globe_asks_on_first_use(ctx, server, 
     expect(custom).to_be_checked()                                # nothing has changed yet
     page.keyboard.press("Escape")
     expect(modal).to_be_hidden()
-    assert on() == (True, False, False)
+    assert on() == (True, False, False, False)
     adv.click()
     page.locator("#modal-ok").click()
     expect(modal).to_be_hidden()
     expect(adv).to_be_checked()
-    for k in ("web", "own", "studio"):
+    for k in ("web", "own", "studio", "pagenet"):
         expect(box.locator(f"#am-{k}")).to_be_checked()
-    assert on() == (True, True, True)
+    assert on() == (True, True, True, True)
 
     # ---- one switch off by hand: Custom; web search off takes Antigravity's own search with it
     box.locator("#am-studio").uncheck()
     expect(custom).to_be_checked()
-    assert on() == (True, True, False)
+    assert on() == (True, True, False, True)
+    box.locator("#am-pagenet").uncheck()                         # off at once, no question
+    expect(modal).to_be_hidden()
+    assert on() == (True, True, False, False)
     box.locator("#am-web").uncheck()
     expect(bare).to_be_checked()
     expect(box.locator("#am-own")).not_to_be_checked()
     expect(box.locator("#am-own")).to_be_disabled()
-    assert on() == (False, False, False)
+    assert on() == (False, False, False, False)
+
+    # ---- pages on the internet asks first, and Cancel changes nothing
+    box.locator("#am-pagenet").click()
+    expect(modal).to_be_visible()
+    expect(page.locator("#modal-title")).to_have_text("Let interactive pages use the internet?")
+    said = page.locator("#modal-text").inner_text()
+    for words in ("could send what is written in it to a server on the internet",
+                  "It cannot read your library, your files, this app or anything else on this computer"):
+        assert words in said, words
+    page.keyboard.press("Escape")
+    expect(modal).to_be_hidden()
+    expect(box.locator("#am-pagenet")).not_to_be_checked()
+    assert on() == (False, False, False, False)
+    box.locator("#am-pagenet").click()
+    page.locator("#modal-ok").click()
+    expect(custom).to_be_checked()
+    assert on() == (False, False, False, True)
 
     # ---- Barebones from a mix: at once, no question
     box.locator("#am-studio").check()
@@ -324,5 +351,5 @@ def test_presets_switch_everything_and_the_globe_asks_on_first_use(ctx, server, 
     expect(modal).to_be_hidden()
     expect(bare).to_be_checked()
     expect(box.locator("#am-studio")).not_to_be_checked()
-    assert on() == (False, False, False)
+    assert on() == (False, False, False, False)
     assert not errors, errors

@@ -823,3 +823,60 @@ def test_close_of_open_larger_can_be_pressed_in_the_mac_window(engine, srv):
     expect(p.locator(".pg-big")).to_have_count(0)
     p.wait_for_function(f"({inside})('#btn-chat').kept")       # the sheet is gone: the header's buttons are back
     ctx.close()
+
+
+def test_a_page_loads_from_the_internet_only_with_the_owners_setting_on(page, srv):
+    """The owner, 2026-12-15: a setting to "have full features, and assume the same risk". With "Pages may use the
+    internet" on, a page that loads a library over https runs (it was refused and sent back to the AI); it still
+    cannot reach the app or this computer."""
+    import json as _json
+    import urllib.request
+
+    def put(on):
+        req = urllib.request.Request(srv.base + "/api/pages/settings", method="PUT", data=_json.dumps({"internet": on}).encode(),
+                                     headers={"Content-Type": "application/json"})
+        return _json.load(urllib.request.urlopen(req, timeout=20))
+
+    src = ("<!doctype html><html><head><title>Net</title><script src=\"https://cdn.example.org/lib@1.0.0/lib.js\"></script></head>"
+           "<body><h1>Net</h1><script>document.body.dataset.lib = String(window.LIB);"
+           "fetch('" + srv.base + "/api/status').then(() => 'reached', () => 'blocked').then((r) => { document.body.dataset.app = r; });"
+           "</script></body></html>")
+    page.context.route("https://cdn.example.org/**", lambda r: r.fulfill(status=200, content_type="text/javascript",
+                                                                         headers={"Access-Control-Allow-Origin": "*"}, body="window.LIB = 42;"))
+
+    def inside():
+        for f in page.frames:
+            try:
+                v = f.evaluate("document.body && document.body.dataset.lib ? [document.body.dataset.lib, document.body.dataset.app || ''] : null")
+            except Exception:  # noqa: BLE001
+                v = None
+            if v and v[1]:
+                return v
+        return None
+
+    try:
+        assert put(True) == {"internet": True}
+        page.reload()
+        page.wait_for_function("window.__rb && window.__rb.S && window.RBBlocks && window.RBBlocks.get('page')")
+        page.locator("#btn-chat").click()
+        _answer(page, "```page\n" + src + "\n```")
+        frame = page.locator("#chat-log iframe.pg-frame")
+        expect(frame).to_have_attribute("src", "/pageframe?net=1")
+        assert frame.get_attribute("sandbox") == "allow-scripts"
+        got = None
+        for _ in range(60):
+            got = inside()
+            if got:
+                break
+            page.wait_for_timeout(250)
+        assert got == ["42", "blocked"], got  # the library ran; the app on this computer could not be reached
+    finally:
+        assert put(False) == {"internet": False}
+    # off again: the same page is not run (it is sent back to be written without the file)
+    page.reload()
+    page.wait_for_function("window.__rb && window.__rb.S && window.RBBlocks && window.RBBlocks.get('page')")
+    page.locator("#btn-chat").click()
+    _answer(page, "```page\n" + src + "\n```")
+    page.wait_for_timeout(1500)
+    assert page.locator("#chat-log iframe.pg-frame[src='/pageframe?net=1']").count() == 0
+    assert inside() is None

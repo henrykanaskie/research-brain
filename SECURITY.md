@@ -193,6 +193,13 @@ gets anything until it is paired; this computer itself never needs pairing.
 
 AI answers are treated as untrusted, since text in a paper can steer them.
 
+- **Interactive pages** run in a sealed frame: an opaque origin with scripts only, a policy of its own that allows
+  no network at all, and a server that refuses an opaque origin. One setting, off by default, opens the network
+  half of that: *Settings, Permissions, Interactive pages may use the internet*. With it on a page may load
+  libraries and data over https (never http, so nothing on this computer or your network), and the AI is told it
+  may. The frame stays sealed from the app, your library and your files. What you accept by switching it on: a
+  page is code an AI wrote, and it could send what is written in it, which may quote your papers, to a server on
+  the internet.
 - **Charts** (Vega-Lite) get a sealed loader: they load nothing (no data URLs, no `lookup` sources) and their
   marks link nowhere (`href` encodings are refused), so a chart can't send data out on a click or fetch the
   app's own API.

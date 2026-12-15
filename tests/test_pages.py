@@ -180,3 +180,38 @@ def test_the_brief_asks_for_a_real_model_and_names_the_kit_parts_for_one():
     # small local models keep the short, spec-first guidance, untouched by the model brief
     lite = formats.get("page")["tiers"]["lite"]
     assert "rb.run" not in lite["how"] and "JSON page spec" in lite["how"] and lite["example"].lstrip().startswith("{")
+
+
+def test_pages_use_the_internet_only_when_the_owner_switched_it_on(server):
+    """The owner, 2026-12-15: a setting to "have full features, and assume the same risk". Off (the default), nothing
+    changes: the frame is sealed even when asked for the open one. On, the frame may load over https only; it is still
+    an opaque, scripts-only sandbox that cannot load from the app or this computer; and the AI is told it may."""
+    from research_brain import formats, pages_api
+    srv, c = server
+    assert c.get("/api/pages/settings").json() == {"internet": False}
+    for url in ("/pageframe", "/pageframe?net=1"):
+        assert c.get(url).headers["content-security-policy"] == pages_api.PAGE_CSP, url
+    body = type("B", (), {"question": "Make me an interactive page about drift tubes", "make": "page", "history": None})()
+    assert "MAY USE THE INTERNET" not in srv._extras(body)
+
+    assert c.put("/api/pages/settings", json={"internet": True}).json() == {"internet": True}
+    assert c.get("/pageframe").headers["content-security-policy"] == pages_api.PAGE_CSP  # only a page that asks
+    csp = c.get("/pageframe?net=1").headers["content-security-policy"]
+    assert csp == pages_api.NET_CSP
+    parts = dict(p.strip().split(" ", 1) for p in csp.split(";"))
+    assert parts["connect-src"] == "https:" and "https:" in parts["script-src"]
+    # still its own sealed document: nothing from the app, this computer or the local network (http), no frames, no forms
+    assert "http:" not in csp and "'self'" not in csp.replace("frame-ancestors 'self'", "") and "*" not in csp
+    assert "127.0.0.1" not in csp and "localhost" not in csp and "ws" not in parts["connect-src"]
+    for d in ("default-src 'none'", "frame-src 'none'", "form-action 'none'", "object-src 'none'", "base-uri 'none'",
+              "frame-ancestors 'self'", "sandbox allow-scripts"):
+        assert d in csp, d
+    assert pages_api.net_allowed() is True and "MAY USE THE INTERNET" in srv._extras(body)
+    body.question, body.make = "Draw me a chart of the drift velocity", "chart"
+    assert "MAY USE THE INTERNET" not in srv._extras(body)  # only where a page may be written
+    body.question, body.make = "Make me an interactive page about drift tubes", "page"
+    assert "MAY USE THE INTERNET" not in formats.prompt("rich")  # never in the rules everyone gets
+
+    assert c.put("/api/pages/settings", json={"internet": False}).json() == {"internet": False}
+    assert c.get("/pageframe?net=1").headers["content-security-policy"] == pages_api.PAGE_CSP
+    assert "MAY USE THE INTERNET" not in srv._extras(body)
