@@ -30,7 +30,6 @@ access to the private GitHub repository.
    | `install.sh`, `install.ps1` | the installers (they install the wheel `latest.json` names) |
    | `Install-research-brain.command`, `Install-research-brain.cmd` | double-click installers for macOS and Windows: they run the installer above, then open the app |
    | `constraints.txt` | the exact dependency versions the release was tested with |
-   | `research-brain-extension-X.Y.Z.zip` | the browser extension |
    | `research_brain-X.Y.Z.tar.gz` | the source archive |
 
    The notes are the commit subjects since the previous tag, so write commit subjects for people.
@@ -39,7 +38,7 @@ access to the private GitHub repository.
 
 Upload `research-brain-installer-X.Y.Z.zip` to a shared folder (OneDrive, SharePoint, Google Drive, Box:
 in the browser is fine) and tell people. It holds the installers (the Mac one with its executable bit kept: single
-files downloaded in a browser lose it), the wheel, `latest.json` and `latest.json.sig`, `constraints.txt`, the extension zip, README.md and
+files downloaded in a browser lose it), the wheel, `latest.json` and `latest.json.sig`, `constraints.txt`, README.md and
 `READ ME FIRST.txt`. People download it, unzip it and run the installer; running a newer one later updates them in
 place. To go back, they run an older installer.
 

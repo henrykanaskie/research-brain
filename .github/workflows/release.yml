@@ -48,9 +48,8 @@ jobs:
           /tmp/smoke/bin/pip install -q -c constraints.txt dist/*.whl
           /tmp/smoke/bin/research-brain --version
           /tmp/smoke/bin/python -c "import research_brain.paths as p; assert (p.app_root() / 'static' / 'index.html').is_file()"
-      - name: Package the extension, write latest.json and the notes
+      - name: Write latest.json and the notes
         run: |
-          (cd extension && zip -qr "../dist/research-brain-extension-$VERSION.zip" .)
           PREV=$(git describe --tags --abbrev=0 "$GITHUB_REF_NAME^" 2>/dev/null || true)
           if [ -n "$PREV" ]; then RANGE="$PREV..$GITHUB_REF_NAME"; else RANGE="$GITHUB_REF_NAME"; fi
           git log --no-merges --pretty='- %s' $RANGE > notes.md
@@ -81,7 +80,7 @@ jobs:
           PKG="pkg/research-brain-$VERSION"
           mkdir -p "$PKG"
           cp dist/install.sh dist/install.ps1 dist/constraints.txt dist/Install-research-brain.command \
-             dist/Install-research-brain.cmd dist/latest.json dist/latest.json.sig dist/*.whl "dist/research-brain-extension-$VERSION.zip" \
+             dist/Install-research-brain.cmd dist/latest.json dist/latest.json.sig dist/*.whl \
              README.md "packaging/READ ME FIRST.txt" "$PKG/"
           chmod 755 "$PKG/Install-research-brain.command" "$PKG/install.sh"
           (cd pkg && zip -qrX "../dist/research-brain-installer-$VERSION.zip" "research-brain-$VERSION")

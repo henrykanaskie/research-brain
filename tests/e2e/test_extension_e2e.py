@@ -1251,3 +1251,58 @@ def test_page_scripts_cannot_drive_annotate_with_fake_events(env):
     page.keyboard.press("h")
     expect(page.locator("#rb-annotate-host .tab .n")).to_have_text("1")
     page.close()
+
+
+def test_the_popup_says_when_research_brain_has_a_newer_extension(env):
+    """(the owner, 2026-12-15: "0.5.0 still", "and i reloaded".) The app keeps the extension in one folder and says
+    its version (app/extension_sync.py). The popup offers a reload when the app's is newer; when it was reloaded for
+    that version and is still behind, Chrome is loading another folder, and it says which one to load."""
+    ctx, site = env["ctx"], env["site"]
+    url = site.base + "/paper.html"
+    page = ctx.new_page()
+    page.goto(url)
+    tid = tab_id(env, url)
+    mine = json.loads((ROOT / "extension" / "manifest.json").read_text(encoding="utf-8"))["version"]
+
+    def popup():
+        pop = ctx.new_page()
+        pop.set_viewport_size({"width": 420, "height": 560})
+        pop.goto(f"chrome-extension://{env['ext_id']}/clip.html?tab={tid}")
+        expect(pop.locator("#home")).to_be_visible()
+        return pop
+
+    # the same version as the app's: nothing is said
+    pop = popup()
+    expect(pop.locator("#noteCount")).to_be_visible()  # (the app has answered: its status is in)
+    expect(pop.locator("#outdated")).to_be_hidden()
+    pop.close()
+
+    def newer(route):
+        r = route.fetch()
+        body = r.json()
+        assert body["extension"]["version"] == mine and body["extension"]["folder"].endswith("extension")
+        body["extension"] = {"version": "99.0.0", "folder": "/Users/me/Library/Application Support/research_brain/extension"}
+        route.fulfill(response=r, json=body)
+    ctx.route("**/api/status", newer)
+    try:
+        pop = popup()
+        box = pop.locator("#outdated")
+        expect(box).to_be_visible()
+        expect(box).to_contain_text(f"A newer version of this extension is ready (99.0.0; this is {mine}).")
+        expect(pop.locator("#outdatedBtn")).to_have_text("Reload the extension")
+        r = box.bounding_box()
+        assert r["x"] >= 0 and r["x"] + r["width"] <= 420
+        # reloaded for that version already, and still behind: where the current one is (no button: it cannot help)
+        pop.evaluate("() => chrome.storage.local.set({ reloadedFor: '99.0.0' })")
+        pop.close()
+        pop = popup()
+        expect(pop.locator("#outdated")).to_contain_text("Reloading did not update it, so Chrome is loading it from an old folder.")
+        expect(pop.locator("#outdated")).to_contain_text("Load unpacked and choose: /Users/me/Library/Application Support/research_brain/extension")
+        expect(pop.locator("#outdatedBtn")).to_be_hidden()
+        pop.close()
+    finally:
+        ctx.unroute("**/api/status", newer)
+    # up to date again: the notice goes, and so does the memory of the reload
+    pop = popup()
+    expect(pop.locator("#outdated")).to_be_hidden()
+    pop.wait_for_function("async () => !('reloadedFor' in await chrome.storage.local.get('reloadedFor'))")

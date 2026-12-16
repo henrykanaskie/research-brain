@@ -8,9 +8,9 @@ WINDOWS
 2. Double-click "Install-research-brain.cmd". If Windows says "Windows protected your PC",
    click "More info", then "Run anyway".
 3. When it says Done, research brain opens. Later, open it from the Start menu.
-4. Chrome extension (optional): extract research-brain-extension-....zip to a folder outside
-   OneDrive, such as C:\research brain extension. In Chrome, go to chrome://extensions, turn on
-   Developer mode, click "Load unpacked" and choose that folder.
+4. Chrome extension (optional): in research brain, open Library settings > Adding papers. It
+   shows the extension's folder. In Chrome, go to chrome://extensions, turn on Developer mode,
+   click "Load unpacked" and choose that folder.
 If it's blocked on a university PC, take a screenshot (see REPORTING A PROBLEM).
 
 MAC
@@ -19,15 +19,16 @@ MAC
    System Settings > Privacy & Security > "Open Anyway", then double-click it again.
    Still blocked? In Terminal, type  bash  and a space, drag the installer in, press Return.
 3. When it says Done, research brain opens. Later, open it from Launchpad or Applications.
-4. Chrome extension (optional): double-click research-brain-extension-....zip and move the folder
-   into your home folder. In Chrome, go to chrome://extensions, turn on Developer mode, click
-   "Load unpacked" and choose that folder.
+4. Chrome extension (optional): in research brain, open Library settings > Adding papers. It
+   shows the extension's folder. In Chrome, go to chrome://extensions, turn on Developer mode,
+   click "Load unpacked" and choose that folder.
 
 LINUX
 1. Unzip, open a terminal in the folder, and run:  bash install.sh
 2. Later, open it from your app menu.
-3. Chrome extension (optional): unzip research-brain-extension-....zip into your home folder, then
-   load it in chrome://extensions as above.
+3. Chrome extension (optional): in research brain, open Library settings > Adding papers. It
+   shows the extension's folder. In Chrome, go to chrome://extensions, turn on Developer mode,
+   click "Load unpacked" and choose that folder.
 
 AFTERWARDS
 - You can delete this folder and the zip. Your library is in Documents > research brain.

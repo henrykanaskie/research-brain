@@ -381,6 +381,12 @@ def test_the_extension_trades_a_code_for_its_own_key(env):
     assert stranger.post("/api/clip", json={"url": "https://example.org/a", "title": "A", "quote": "q"}, headers=auth).status_code in (200, 201)
     assert stranger.post("/api/pair/start", headers=auth).status_code == 403       # not the computer's own things
     assert stranger.get("/api/vault/export", headers=auth).status_code == 403
+    # the extension learns the version the app carries and the folder it is kept in (its popup says when it is
+    # behind, extension/clip.js); it cannot have that folder opened on the computer
+    from research_brain import extension_sync
+    st = stranger.get("/api/status", headers=auth).json()
+    assert st["extension"] == {"version": extension_sync.version(), "folder": str(extension_sync.folder())} and st["extension"]["version"]
+    assert stranger.post("/api/extension/reveal", headers=auth).status_code == 403
     devs = owner.get("/api/devices").json()["devices"]
     assert [(d["name"], d["kind"]) for d in devs] == [("Browser extension", "extension")]
     import json as _json

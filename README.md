@@ -45,13 +45,12 @@ Python or coding tools: the installer brings its own Python and keeps it separat
 <details>
 <summary>Add the Chrome extension (optional)</summary>
 
-1. Right-click **`research-brain-extension-….zip`** › **Extract All…**, into a folder outside OneDrive such as
-   `C:\research brain extension`.
+1. In research brain, open **Library settings › Adding papers**. Under **Connect the Chrome extension** it shows the
+   folder the extension is kept in (**Show folder** opens it).
 2. In Chrome, go to `chrome://extensions` and turn on **Developer mode**.
 3. Click **Load unpacked** and choose that folder.
 
-Keep the folder: Chrome loads it from there every time, and a synced folder may offload it. A university-managed
-Chrome may not allow Developer mode.
+research brain keeps that folder up to date. A university-managed Chrome may not allow Developer mode.
 </details>
 
 ### Mac
@@ -73,11 +72,12 @@ Chrome may not allow Developer mode.
 <details>
 <summary>Add the Chrome extension (optional)</summary>
 
-1. Double-click **`research-brain-extension-….zip`** and move the folder it makes into your home folder.
+1. In research brain, open **Library settings › Adding papers**. Under **Connect the Chrome extension** it shows the
+   folder the extension is kept in (**Show folder** opens it).
 2. In Chrome, go to `chrome://extensions` and turn on **Developer mode**.
 3. Click **Load unpacked** and choose that folder.
 
-Keep the folder: Chrome loads it from there every time. A university-managed Chrome may not allow Developer mode.
+research brain keeps that folder up to date. A university-managed Chrome may not allow Developer mode.
 </details>
 
 <details>
@@ -96,9 +96,12 @@ Keep the folder: Chrome loads it from there every time. A university-managed Chr
 <details>
 <summary>Add the Chrome extension (optional)</summary>
 
-1. Unzip **`research-brain-extension-….zip`** into your home folder.
+1. In research brain, open **Library settings › Adding papers**. Under **Connect the Chrome extension** it shows the
+   folder the extension is kept in (**Show folder** opens it).
 2. In Chrome, go to `chrome://extensions` and turn on **Developer mode**.
 3. Click **Load unpacked** and choose that folder.
+
+research brain keeps that folder up to date. A university-managed Chrome may not allow Developer mode.
 </details>
 
 ### After installing
@@ -111,8 +114,8 @@ Keep the folder: Chrome loads it from there every time. A university-managed Chr
 - Save a paper: on its page, click the button › **Save to research_brain**.
 - Clip a passage: select it, right-click › **Add to research_brain…**.
 - Highlight a page: **Alt+Shift+A**.
-- After updating research brain, unzip the new extension over the old folder and click reload on its card in
-  `chrome://extensions`.
+- After research brain updates, reload the extension (its popup says when a newer one is ready, with a button), or
+  click reload on its card in `chrome://extensions`.
 
 More in [Chrome extension](#chrome-extension-web-clipping).
 </details>

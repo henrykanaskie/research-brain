@@ -83,6 +83,7 @@ COMPUTER_ONLY = [
     (re.compile(r"^/api/linked-folders.*$"), "write"),
     (re.compile(r"^/api/papers-folder.*$"), "write"),
     (re.compile(r"^/api/documents-folder/reveal$"), None),
+    (re.compile(r"^/api/extension/reveal$"), None),
     (re.compile(r"^/api/papers/(scan|trash-copies|import-files)$"), None),
     # Programs on this computer: installing an update, stopping the server, installing Python or voice models,
     # opening PowerPoint, and the paper-database keys kept in settings.json.

@@ -326,7 +326,7 @@ its `.venv` and then runs `python -m app.cli serve`.
 4. From a checkout: `./run.sh`, as before.
 
 **Releases.** Tag `vX.Y.Z`. `.github/workflows/release.yml` runs the tests on every OS, builds and
-smoke-tests the wheel, and publishes it with the installers, `constraints.txt`, the extension zip and
+smoke-tests the wheel, and publishes it with the installers, `constraints.txt` and
 `latest.json` as a GitHub release, plus `research-brain-installer-X.Y.Z.zip` with all of it for sharing. Put
 that zip in a shared folder; people download it and run the installer, and run a newer one to update (the
 app doesn't check for updates itself). See [releasing.md](releasing.md).

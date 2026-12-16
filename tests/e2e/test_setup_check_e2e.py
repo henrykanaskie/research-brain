@@ -148,3 +148,32 @@ def test_the_page_asks_for_the_list_of_ais_once_as_it_opens(ctx, server):
         ctx.unroute("**/api/agents")
     page.wait_for_timeout(300)
     assert len(held) == 1, [r.request.url for r in held]
+
+
+def test_settings_shows_the_folder_the_extension_is_kept_in(ctx, server):
+    """(the owner, 2026-12-15: the extension was "0.5.0 still" after a reload.) Settings names the one folder the app
+    keeps the extension in (app/extension_sync.py), not a zip to unzip somewhere, and can open it."""
+    asked = []
+    ctx.route("**/api/extension/reveal", lambda r: (asked.append(r.request.method), r.fulfill(json={"ok": True, "folder": "x"})))
+    page = ctx.new_page()
+    page.goto(server["base"])
+    page.wait_for_function("window.__rb && window.__rbSettings")
+    page.evaluate("window.__rbSettings.open('lookup')")
+    sec = page.locator("#library-settings #ls-extension")
+    expect(sec).to_be_visible()
+    folder = page.evaluate("fetch('/api/status').then((r) => r.json()).then((s) => s.extension.folder)")
+    assert folder.replace("\\", "/").endswith("/extension")
+    expect(sec.locator("#ls-ext-folder")).to_have_text(folder)
+    expect(sec).to_contain_text("which research brain keeps up to date")
+    assert "unzip" not in sec.inner_text().lower().replace("unzipped from the installer", "")
+    # the folder is there, with the extension in it, as soon as the app is up
+    page.wait_for_function("""() => fetch('/api/status').then((r) => r.json()).then((s) => !!s.extension.version)""")
+    sec.locator("#ls-ext-show").click()
+    page.wait_for_function("() => true")
+    for _ in range(50):
+        if asked:
+            break
+        page.wait_for_timeout(100)
+    assert asked == ["POST"]
+    box, row = sec.bounding_box(), sec.locator("#ls-ext-folder").bounding_box()
+    assert row["x"] >= box["x"] and row["x"] + row["width"] <= box["x"] + box["width"] + 1  # a long path wraps inside

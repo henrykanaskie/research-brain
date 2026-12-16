@@ -553,6 +553,45 @@ function saveDraft() {
 function clearDraft() { try { sess.remove(draftKey()); } catch { } }
 ["#note", "#locator", "#quote"].forEach((s) => $(s).addEventListener("input", saveDraft));
 
+/* ── this extension against the one the app carries ──
+   The app keeps the extension current in one folder (app/extension_sync.py) and says its version with its status.
+   Chrome keeps running the code it loaded until the extension is reloaded: when the app's is newer, say so and
+   offer the reload. If it was reloaded for that version and is still behind, Chrome is loading it from another
+   folder (a copy unzipped long ago): then say where the current one is. */
+const RELOADED_KEY = "reloadedFor";
+function newer(a, b) {
+  const x = String(a || "").split(".").map(Number), y = String(b || "").split(".").map(Number);
+  for (let i = 0; i < Math.max(x.length, y.length); i++) {
+    const d = (x[i] || 0) - (y[i] || 0);
+    if (d) return d > 0;
+  }
+  return false;
+}
+async function checkVersion(ext) {
+  const mine = chrome.runtime.getManifest().version;
+  const box = $("#outdated"), btn = $("#outdatedBtn");
+  if (!ext || !ext.version || !newer(ext.version, mine)) {
+    box.hidden = true;
+    chrome.storage.local.remove(RELOADED_KEY).catch(() => {});
+    return;
+  }
+  let tried = "";
+  try { tried = (await chrome.storage.local.get(RELOADED_KEY))[RELOADED_KEY] || ""; } catch { }
+  if (tried === ext.version) {
+    $("#outdatedMsg").textContent = `This extension is version ${mine} and research brain has ${ext.version}. Reloading did not `
+      + `update it, so Chrome is loading it from an old folder. In chrome://extensions, remove it, click Load unpacked and choose: ${ext.folder}`;
+    btn.hidden = true;
+  } else {
+    $("#outdatedMsg").textContent = `A newer version of this extension is ready (${ext.version}; this is ${mine}). `;
+    btn.hidden = false;
+    btn.onclick = async () => {
+      try { await chrome.storage.local.set({ [RELOADED_KEY]: ext.version }); } catch { }
+      chrome.runtime.reload();
+    };
+  }
+  box.hidden = false;
+}
+
 /* ── server status, match, search ────────────────── */
 async function checkServer() {
   $("#targets").innerHTML = `<div class="opt msg">Connecting to ${esc(st.server)}</div>`;
@@ -563,6 +602,7 @@ async function checkServer() {
     } else {
       st.online = true;
       $("#connect").hidden = true;
+      checkVersion(info.extension);
     }
   } catch (e) {
     st.online = false;

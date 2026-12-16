@@ -326,12 +326,18 @@
     modeSec.append(el('p', { class: 'ls-p', text: 'The research_brain browser extension reads the page you are looking at, in your own browser session, one paper per click. research_brain never uses your logins.' }));
 
     // Browser extension setup + one-time connect code (replaces burying it under Phone pairing)
+    // the folder the app keeps the extension in (app/extension_sync.py): shown, and opened in Finder or Explorer
+    const extPath = el('code', { id: 'ls-ext-folder', style: 'overflow-wrap:anywhere;user-select:text;-webkit-user-select:text', text: '…' });
+    const extShow = el('button', { type: 'button', class: 'btn btn-text btn-sm', id: 'ls-ext-show', text: 'Show folder' });
+    extShow.addEventListener('click', async () => { try { await api('/api/extension/reveal', { method: 'POST' }); } catch (e) { say(e.message, true); } });
+    api('/api/status').then((s) => { if (s && s.extension) extPath.textContent = s.extension.folder; }).catch(() => {});
     const extSec = el('section', { class: 'ls-sec', id: 'ls-extension' },
       el('div', { class: 'ls-h', text: 'Connect the Chrome extension' }),
       el('ol', { class: 'ls-p', style: 'margin:4px 0 10px;padding-left:18px;display:flex;flex-direction:column;gap:4px' },
         el('li', { text: 'Open chrome://extensions in Chrome and turn on Developer mode (top right).' }),
-        el('li', { text: 'Click Load unpacked and select the unzipped research-brain-extension folder (from the installer zip or your repo\'s extension/ folder).' }),
-        el('li', { text: 'Click Get connect code below, then click the Research Brain icon in Chrome\'s toolbar and paste the code.' })));
+        el('li', null, 'Click Load unpacked and choose this folder, which research brain keeps up to date: ', extPath, ' ', extShow),
+        el('li', { text: 'Click Get connect code below, then click the Research Brain icon in Chrome\'s toolbar and paste the code.' })),
+      el('p', { class: 'ls-p', text: 'After research brain updates, reload the extension in chrome://extensions (its popup says when a newer one is ready). An extension loaded from another folder, such as one unzipped from the installer, never changes: remove it and load this folder.' }));
     const extCodeBox = el('div', { class: 'ls-row', hidden: true, style: 'margin-top:8px;flex-wrap:wrap;align-items:center' });
     const extBtn = el('button', { type: 'button', class: 'btn btn-sm', text: 'Get connect code' });
     extBtn.addEventListener('click', async () => {

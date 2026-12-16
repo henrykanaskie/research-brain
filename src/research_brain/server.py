@@ -82,11 +82,21 @@ _on_shutdown: list = []
 
 
 @asynccontextmanager
+def _sync_extension() -> None:
+    from . import extension_sync
+    try:
+        extension_sync.sync()
+    except OSError as e:
+        print(f"[research_brain] the extension folder could not be brought up to date: {e}", file=sys.stderr)
+
+
 async def _lifespan(_app):
     from . import programs
     programs.adopt_in_background()   # the PATH Terminal has, for every program the app looks for or starts
     # work folders left by runs that were cut off when the app was last closed or killed (app/claude_cli.py)
     threading.Thread(target=claude_cli.sweep_workdirs, name="rb-sweep-workdirs", daemon=True).start()
+    # the browser extension's folder brought up to date with this version (app/extension_sync.py)
+    threading.Thread(target=_sync_extension, name="rb-extension-sync", daemon=True).start()
     for fn in list(_on_startup):
         res = fn()
         if inspect.isawaitable(res):
@@ -1480,8 +1490,25 @@ def api_status(request: Request):
         return JSONResponse({"stopping": True}, status_code=503)
     if not localauth.signed_in(request.scope):  # asked without the access token (app/localauth.py): only that it runs
         return {"running": True}
+    from . import extension_sync
     return {**_agent_status(), "embedder": embedder.kind, "notes": store.count(), "vault": str(VAULT),
-            "disk": diskspace.status(Path(store.pdf_dir), store.docs, VAULT)}  # free space: the app warns when low
+            "disk": diskspace.status(Path(store.pdf_dir), store.docs, VAULT),  # free space: the app warns when low
+            # the extension the app carries and the folder Chrome loads it from: the extension's popup says when it
+            # is behind (extension/clip.js), Settings shows the folder (static/settings.js)
+            "extension": {"version": extension_sync.version(), "folder": str(extension_sync.folder())}}
+
+
+@app.post("/api/extension/reveal")
+def api_extension_reveal():
+    """Show the extension's folder in Finder or Explorer (to drag onto chrome://extensions, or to find it in Load
+    unpacked). Made now if the app has only just started."""
+    from . import extension_sync
+    try:
+        extension_sync.sync()
+        papers_mod.reveal(extension_sync.folder())
+    except OSError as e:
+        raise HTTPException(500, f"Couldn't open the folder: {e}")
+    return {"ok": True, "folder": str(extension_sync.folder())}
 
 
 # (AI agent choice models and routes are in agents_api.py)

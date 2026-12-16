@@ -6,7 +6,7 @@ citation. PDFs open in research_brain's own viewer, where the same highlight and
 
 ## Install
 
-It isn't in the Chrome Web Store; load it from this folder (from a release: unzip `research-brain-extension-….zip` into a folder you keep, and use that):
+It isn't in the Chrome Web Store. research brain keeps a current copy in its data folder and shows where (Library settings › Adding papers, Connect the Chrome extension): load that folder. From a source checkout you can load this folder instead:
 
 1. In Chrome, open `chrome://extensions` and turn on **Developer mode** (top right).
 2. Click **Load unpacked** and choose this `extension` folder.
