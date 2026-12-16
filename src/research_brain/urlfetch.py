@@ -152,8 +152,10 @@ def _stopped() -> None:
 
 def _shut(conn) -> None:
     """End `conn` from another thread: a read that is waiting on a site that sends nothing fails at once.
-    shutdown wakes a waiting read on Linux and macOS; on Windows only closing the socket does (closesocket cancels
-    the read). Elsewhere it is not closed here: its number could be handed to another file before the read ends."""
+    shutdown wakes a waiting read on Linux and macOS; on Windows only a real closesocket does, and the socket's own
+    close() waits while the response has a file open on it, so its handle is taken from it (detach) and closed
+    (found on a GitHub Windows machine, 2026-12-15). Elsewhere it is not closed here: its number could be handed to
+    another file before the read ends."""
     sock = conn.sock
     if sock is None:
         return
@@ -163,8 +165,8 @@ def _shut(conn) -> None:
         pass
     if os.name == "nt":
         try:
-            sock.close()
-        except OSError:
+            socket.socket(fileno=sock.detach()).close()
+        except (OSError, ValueError):
             pass
 
 
