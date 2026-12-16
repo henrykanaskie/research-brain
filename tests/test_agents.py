@@ -970,6 +970,21 @@ def test_ollama_that_is_slow_is_busy_not_missing_and_a_slow_first_piece_is_waite
         list(b.ask_stream("q", timeout=1))
 
 
+def _once_waiting():
+    """What a local model's request says it is waiting on, once it says it. The request first asks Ollama which
+    model, its limits and whether it is in memory, which took over the 0.4 s this slept for on a busy Windows
+    runner: then nothing was waiting yet. It is asked until it answers (the fake sends its first piece 1.2 s after
+    the request itself arrives, so the wait is still on)."""
+    from research_brain import agents
+    end = time.monotonic() + 10
+    while time.monotonic() < end:
+        w = agents.waiting()
+        if w:
+            return w
+        time.sleep(0.02)
+    return {}
+
+
 def test_a_local_model_says_it_is_loading_then_reading_before_its_first_words(server, fake_ollama, monkeypatch):
     """Before the first piece, the adapter says what the wait is: "loading" while Ollama doesn't list the model as
     in memory when the request begins (/api/ps), "reading" with the number of library passages when it is, nothing once the answer has
@@ -981,8 +996,7 @@ def test_a_local_model_says_it_is_loading_then_reading_before_its_first_words(se
     seen = []
     t = threading.Thread(target=lambda: seen.append("".join(b.ask_stream("Q\n\n" + _passages(3, 300) + "\n\n=== QUESTION ===\nwhy?"))))
     t.start()
-    time.sleep(0.4)
-    w = agents.waiting()
+    w = _once_waiting()
     assert w["state"] == "loading" and w["passages"] == 3 and w["model"] == "llama3.1:8b"
     t.join(10)
     assert seen == ["ok"] and agents.waiting() == {}
@@ -990,8 +1004,7 @@ def test_a_local_model_says_it_is_loading_then_reading_before_its_first_words(se
     lib = "RELEVANT PASSAGES:\n\n" + "\n\n".join(f"### [[n{i}]] p. {i}\nFrom: Paper {i} (paper text)\ntext {i}" for i in range(4))
     t = threading.Thread(target=lambda: seen.append("".join(b.ask_stream(lib + "\n\n=== QUESTION ===\nwhy?"))))
     t.start()
-    time.sleep(0.4)
-    w = agents.waiting()
+    w = _once_waiting()
     assert w["state"] == "reading" and w["passages"] == 4  # the library chat's own passage headings are counted
     t.join(10)
     # the streamed chat: a status event before the first words (the page shows it with the seconds)
