@@ -1,3 +1,22 @@
+## Engineering Principles
+
+    - Replace broken foundations; do not patch around them. If a fix requires adding retry loops,
+    guard processes, OS-specific hacks, or >150 lines of defensive scaffolding to work around an
+    existing design, STOP and propose a simpler architecture instead.
+    - Question expensive constraints. If preserving backward compatibility (e.g., an in-place
+    updater) is causing most of the complexity, explicitly ask whether a clean break (e.g., a one-time
+    reinstall) is acceptable before writing workarounds.
+    - Prefer deletion over addition. Measure progress by simplicity and lines removed as much as
+    features added. Never build meta-tooling (flake trackers, custom test-ordering scripts, impact maps,
+    retry harnesses) to manage symptoms of slow or flaky code/CI — fix the root cause or cut the
+    complexity.
+    - Diagnose flakes to their root cause. If a test times out or fails intermittently, inspect the
+    exact race (e.g., stale async callbacks, service workers, shared state) rather than retrying or
+    documenting it as unreliable.
+    - Keep one source of truth and a clean repo. One version definition, one dependency list,
+    standard package layout, no leftover worktrees or stale branches, and one cohesive change per commit
+    verified by tests.
+
 # Rules for AI coding tools in this repository
 
 This repository's history is authored by henrykanaskie only. An AI tool is never an author, committer,
