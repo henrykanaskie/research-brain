@@ -3204,10 +3204,29 @@ def api_discover(nid: str):
 
 
 # ---------------------------------------------------------------- browser clips
+_OWN_PAGE = re.compile(r"^https?://(?:127\.0\.0\.1|localhost|\[::1\])(?::\d+)?/(?:(?:viewer|pdf)/([^/?#]+)|[^#]*#(?:.*&)?note=([^&]+))")
+
+
+def _own_page_note(u: str) -> dict | None:
+    """The note a page of this app shows (the viewer or the PDF of a paper, opened in a browser): the paper itself,
+    not a web page still to be added to the library."""
+    m = _OWN_PAGE.match(u)
+    if not m:
+        return None
+    try:
+        n = store.get(unquote(m.group(1) or m.group(2)))
+    except KeyError:
+        return None
+    return store.get(n["parent"]) if n["type"] == "fragment" and n.get("parent") else n
+
+
 def _match_url(url: str) -> dict | None:
     if not url:
         return None
     u = unquote(url)
+    own = _own_page_note(url)
+    if own:
+        return own
     kind, value = scholar.parse_identifier(u) if ("arxiv.org" in u or "doi" in u.lower() or scholar.DOI_RE.search(u)) else ("", "")
     if store._meta_ok():  # indexed lookup (url / arxiv / doi columns in meta.sqlite)
         return store.meta.match_url(u, kind, value)

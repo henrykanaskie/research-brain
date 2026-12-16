@@ -179,6 +179,16 @@ def test_full_flow(client):
     m = client.get("/api/match", params={"url": "https://arxiv.org/abs/1706.03762v7"}).json()
     assert m["note"]["id"] == attn["id"]
     assert client.get("/api/match", params={"url": "https://example.com/blog"}).json()["note"] is None
+    # a paper open in the app's own viewer in a browser is that paper, not a page still to be added
+    for own in (f"http://127.0.0.1:8765/viewer/{attn['id']}", f"http://localhost:8765/pdf/{attn['id']}",
+                f"http://127.0.0.1:8765/#note={attn['id']}"):
+        assert client.get("/api/match", params={"url": own}).json()["note"]["id"] == attn["id"], own
+    assert client.get("/api/match", params={"url": "http://127.0.0.1:8765/viewer/no-such-note"}).json()["note"] is None
+    assert client.get("/api/match", params={"url": f"https://example.com/viewer/{attn['id']}"}).json()["note"] is None
+    own = client.post("/api/clip", json={"quote": "said in the app's viewer", "page_title": "x",
+                                         "url": f"http://127.0.0.1:8765/viewer/{attn['id']}"})
+    assert own.json()["parent"]["id"] == attn["id"] and not own.json()["created_parent"]
+    assert client.delete(f"/api/notes/{own.json()['fragment']['id']}").json()["ok"]
     c1 = client.post("/api/clip", json={"quote": "multi-head attention lets the model attend jointly",
                                         "url": "https://arxiv.org/pdf/1706.03762v7", "page_title": "x", "note": "nice"})
     assert c1.status_code == 201 and c1.json()["parent"]["id"] == attn["id"] and not c1.json()["created_parent"]
