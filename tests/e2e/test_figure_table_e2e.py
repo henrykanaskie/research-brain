@@ -111,9 +111,14 @@ def _show(page, block, lang="chart"):
     for _ in range(3):  # an editor a test before left open (Esc twice: once to be warned of changes, once to leave)
         if page.locator(".fe-sheet").count():
             page.keyboard.press("Escape")
+    # the chat is open before the answer is drawn: a chart drawn while the chat is closed has no width to go by, and
+    # is drawn a second time once the chat is open and laid out (static/app.js refigure), whenever that frame comes.
+    # On a busy machine it came after the test had saved the chart, and took the chart away as it was measured
+    page.evaluate("() => { if (document.querySelector('#chat').hidden) document.querySelector('#btn-chat').click(); }")
+    _wait(page, "document.querySelector('#chat-log').clientWidth > 0")
     page.evaluate("""([lang, src]) => { const S = window.__rb.S; S.chat = [{role: 'user', content: 'q'},
       {role: 'assistant', content: 'Here it is:\\n\\n```' + lang + '\\n' + src + '\\n```', sources: [], passages: []}];
-      window.__rb.renderChat(); if (document.querySelector('#chat').hidden) document.querySelector('#btn-chat').click(); }""", [lang, src])
+      window.__rb.renderChat(); }""", [lang, src])
     _wait(page, "document.querySelector('#chat-log .md-visual-chart .rb-chart svg')")
     page.wait_for_timeout(250)
 
