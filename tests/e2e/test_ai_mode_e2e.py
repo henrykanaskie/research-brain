@@ -272,6 +272,16 @@ def test_presets_switch_everything_and_the_globe_asks_on_first_use(ctx, server, 
                   api(server, "GET", "/api/pages/settings")["internet"])
     modal = page.locator("#modal")
 
+    def settled(want):
+        """The switches on the server, once the saves a click started have landed (a radio shows checked at once,
+        its saves take a moment), and still so a moment later (no save from before landing after them)."""
+        for _ in range(100):
+            if on() == want:
+                break
+            page.wait_for_timeout(100)
+        page.wait_for_timeout(300)
+        assert on() == want
+
     # ---- the globe, first use
     page.evaluate("window.__rb.chatGeneral()")
     globe = page.locator("#btn-chat-web")
@@ -284,12 +294,12 @@ def test_presets_switch_everything_and_the_globe_asks_on_first_use(ctx, server, 
     page.keyboard.press("Enter")
     expect(modal).to_be_hidden()
     expect(globe).to_have_attribute("aria-pressed", "false")
-    assert on() == (False, False, False, False)
+    settled((False, False, False, False))
     globe.click()
     page.locator("#modal-ok").click()
     expect(modal).to_be_hidden()
     expect(globe).to_have_attribute("aria-pressed", "true")
-    assert on() == (True, False, False, False)
+    settled((True, False, False, False))
     globe.click()                                                 # allowed now: no question, it just turns off
     expect(modal).to_be_hidden()
     expect(globe).to_have_attribute("aria-pressed", "false")
@@ -305,27 +315,27 @@ def test_presets_switch_everything_and_the_globe_asks_on_first_use(ctx, server, 
     expect(custom).to_be_checked()                                # nothing has changed yet
     page.keyboard.press("Escape")
     expect(modal).to_be_hidden()
-    assert on() == (True, False, False, False)
+    settled((True, False, False, False))
     adv.click()
     page.locator("#modal-ok").click()
     expect(modal).to_be_hidden()
     expect(adv).to_be_checked()
     for k in ("web", "own", "studio", "pagenet"):
         expect(box.locator(f"#am-{k}")).to_be_checked()
-    assert on() == (True, True, True, True)
+    settled((True, True, True, True))
 
     # ---- one switch off by hand: Custom; web search off takes Antigravity's own search with it
     box.locator("#am-studio").uncheck()
     expect(custom).to_be_checked()
-    assert on() == (True, True, False, True)
+    settled((True, True, False, True))
     box.locator("#am-pagenet").uncheck()                         # off at once, no question
     expect(modal).to_be_hidden()
-    assert on() == (True, True, False, False)
+    settled((True, True, False, False))
     box.locator("#am-web").uncheck()
     expect(bare).to_be_checked()
     expect(box.locator("#am-own")).not_to_be_checked()
     expect(box.locator("#am-own")).to_be_disabled()
-    assert on() == (False, False, False, False)
+    settled((False, False, False, False))
 
     # ---- pages on the internet asks first, and Cancel changes nothing
     box.locator("#am-pagenet").click()
@@ -338,11 +348,11 @@ def test_presets_switch_everything_and_the_globe_asks_on_first_use(ctx, server, 
     page.keyboard.press("Escape")
     expect(modal).to_be_hidden()
     expect(box.locator("#am-pagenet")).not_to_be_checked()
-    assert on() == (False, False, False, False)
+    settled((False, False, False, False))
     box.locator("#am-pagenet").click()
     page.locator("#modal-ok").click()
     expect(custom).to_be_checked()
-    assert on() == (False, False, False, True)
+    settled((False, False, False, True))
 
     # ---- Barebones from a mix: at once, no question
     box.locator("#am-studio").check()
@@ -351,5 +361,5 @@ def test_presets_switch_everything_and_the_globe_asks_on_first_use(ctx, server, 
     expect(modal).to_be_hidden()
     expect(bare).to_be_checked()
     expect(box.locator("#am-studio")).not_to_be_checked()
-    assert on() == (False, False, False, False)
+    settled((False, False, False, False))
     assert not errors, errors

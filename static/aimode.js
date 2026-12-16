@@ -207,9 +207,15 @@
       checks.own.disabled = !state.web && !own();   // nothing to search with until the globe may be used
       labels.own.classList.toggle('off', checks.own.disabled);
     };
-    const run = async (fn, done) => {
-      try { await fn(); if (done) tell(done); } catch (e) { tell(`Could not change it. ${e.message}`, true); }
-      show();
+    // one change after another: a switch's save still on its way when Barebones turned everything off could land
+    // after it and leave that switch on
+    let queue = Promise.resolve();
+    const run = (fn, done) => {
+      queue = queue.then(async () => {
+        try { await fn(); if (done) tell(done); } catch (e) { tell(`Could not change it. ${e.message}`, true); }
+        show();
+      });
+      return queue;
     };
     radios.barebones.addEventListener('change', () => { picked = ''; run(async () => { await setWeb(false); if (own()) await setOwn(false); await setStudio(false); await setPageNet(false); }, 'Barebones: the AI only writes text.'); });
     radios.advanced.addEventListener('change', async () => {
