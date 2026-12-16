@@ -96,6 +96,46 @@ def test_three_depths_standard_first_chosen_and_saved(engine, srv):
         _put(base, {"answer_depth": "standard"})
 
 
+def test_two_choices_in_quick_succession_keep_the_last(engine, srv):
+    """Deep, then Fast before Deep's save came back: Fast is kept, on the server and on screen. (The two saves went
+    out together and reached the server on two threads in either order; on GitHub's WebKit Deep was kept.) The first
+    save is held here until the second choice is made, the order that lost."""
+    base = srv.base
+    _put(base, {"answer_depth": "standard"})
+    ctx, page = _open(engine, base)
+    held: list = []
+
+    def hold_first(route):
+        if route.request.method == "PUT" and not held:
+            held.append(route)   # Deep's save, sent on when Fast has been picked
+            return
+        route.continue_()
+    try:
+        page.route("**/api/ai-usage", hold_first)
+        labels = {i: page.locator(f"label[for=ls-answer-depth-{i}]") for i in ("fast", "deep")}
+        labels["deep"].click()
+        for _ in range(100):
+            if held:
+                break
+            page.wait_for_timeout(50)
+        assert held, "the first save was not sent"
+        labels["fast"].click()
+        page.wait_for_timeout(300)   # (Fast's save, sent now if nothing orders them, would get there first)
+        held[0].continue_()
+        now = lambda: json.loads(urllib.request.urlopen(base + "/api/ai-usage", timeout=5).read())["answer_depth"]  # noqa: E731
+        for _ in range(50):
+            if now() == "fast":
+                break
+            page.wait_for_timeout(100)
+        page.wait_for_timeout(500)   # (and stays so: no late save after it)
+        assert now() == "fast"
+        expect(_choice(page, "fast")).to_be_checked()
+    finally:
+        page.unroute("**/api/ai-usage")
+        ctx.close()
+        _put(base, {"answer_depth": "standard"})
+
+
 @pytest.mark.parametrize("old,now", [("thorough", "deep"), ("careful", "standard")])
 def test_an_old_saved_depth_shows_what_it_now_means(engine, srv, old, now):
     base = srv.base

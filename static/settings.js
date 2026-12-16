@@ -834,9 +834,15 @@
     }
     api('/api/plan-usage').then(paintPlan).catch(() => {});
     let cur = null;
-    async function save(patch, msg) {
-      try { cur = await api('/api/ai-usage', json('PUT', patch)); paint(); say(msg); }
-      catch (e) { say(e.message, true); }
+    // one save after another: two sent at once (Deep, then Fast at once) reach the server on two threads in either
+    // order, and the earlier choice could be the one kept, and painted
+    let saving = Promise.resolve();
+    function save(patch, msg) {
+      saving = saving.then(async () => {
+        try { cur = await api('/api/ai-usage', json('PUT', patch)); paint(); say(msg); }
+        catch (e) { say(e.message, true); }
+      });
+      return saving;
     }
     function paint() {
       box.replaceChildren();
