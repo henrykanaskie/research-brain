@@ -95,8 +95,10 @@ async def _lifespan(_app):
     programs.adopt_in_background()   # the PATH Terminal has, for every program the app looks for or starts
     # work folders left by runs that were cut off when the app was last closed or killed (app/claude_cli.py)
     threading.Thread(target=claude_cli.sweep_workdirs, name="rb-sweep-workdirs", daemon=True).start()
-    # the browser extension's folder brought up to date with this version (app/extension_sync.py)
-    threading.Thread(target=_sync_extension, name="rb-extension-sync", daemon=True).start()
+    # the browser extension's folder brought up to date with this version (app/extension_sync.py), before the app
+    # answers: Settings and the extension's popup then never name a folder that is still being written. (It ran
+    # in a thread of its own at first, and its file swaps landed in the middle of whatever else was being saved.)
+    _sync_extension()
     for fn in list(_on_startup):
         res = fn()
         if inspect.isawaitable(res):

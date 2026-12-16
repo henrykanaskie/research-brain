@@ -52,9 +52,14 @@ def sync() -> bool:
         if rel in have and a.stat().st_size == b.stat().st_size and a.read_bytes() == b.read_bytes():
             continue
         b.parent.mkdir(parents=True, exist_ok=True)
-        fsio.write_atomic(b, a.read_bytes())  # (Chrome may be reading the old one: swapped whole, retried on Windows)
+        # swapped in whole (Chrome may be reading the old one; retried on Windows), and not flushed to the disk file
+        # by file as the library's own files are: this folder is a copy, made again at the next start if it is cut
+        # short, and flushing its fifty files would hold every start up for nothing
+        tmp = b.with_name(b.name + ".rb-new")
+        tmp.write_bytes(a.read_bytes())
+        fsio.replace(tmp, b)
         changed = True
-    for rel in set(have) - set(want):
+    for rel in set(have) - set(want):  # (a ".rb-new" left by a copy that was cut short is one of these)
         have[rel].unlink(missing_ok=True)
         changed = True
     return changed
