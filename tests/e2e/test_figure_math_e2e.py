@@ -86,3 +86,28 @@ def test_diagrams_and_charts_have_their_maths_typeset_in_the_answer_in_files_and
     assert got["slide"] == got["file"]
     assert got["shown"] >= 3 and not got["shownRaw"], got
     assert errors == []
+
+
+def test_words_and_maths_in_a_label_do_not_overlap_in_the_looks_font(ctx, server):
+    """(the owner, 2026-12-15: a slide's figure had "a lot of components overlapping".) A look gives a drawing its
+    font in a style sheet (static/figedit.js). The words of a label were measured in the default serif all the same,
+    which is narrower than the look's sans, so each formula after them was put on top of the words."""
+    svg = ('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 200">'
+           '<style data-rb-look="presentation">text,tspan{font-family:"Helvetica Neue",Helvetica,Arial,sans-serif}text{font-weight:600}</style>'
+           '<text x="40" y="60" font-size="15">$N$: gas atoms per cubic metre, $v$: electron speed, 1 Td $= 10^{-21}$ V m²</text>'
+           '<text x="450" y="140" font-size="15" text-anchor="middle">$e$: charge, $m$: mass, $v$: speed of one electron</text></svg>')
+    page = ctx.new_page()
+    page.goto(server["base"] + "/")
+    page.wait_for_function("window.RBFigMath")
+    out = page.evaluate("(s) => window.RBFigMath.svg(s)", svg)
+    rows = page.evaluate("""(s) => { const box = document.createElement('div'); box.style.cssText = 'all:initial;position:fixed;left:0;top:0;width:900px';
+      // read as the picture reads it (as XML), and kept apart from the app's own styles
+      box.attachShadow({ mode: 'open' }).append(document.adoptNode(new DOMParser().parseFromString(s, 'image/svg+xml').documentElement)); document.body.append(box);
+      const out = [...box.shadowRoot.querySelectorAll('g.rb-math-label')].map((g) => [...g.children].map((c) => { const r = c.getBoundingClientRect();
+        return { what: c.localName === 'svg' ? 'formula' : c.textContent, left: r.left, right: r.right - (c.localName === 'text' ? (c.textContent.length - c.textContent.trimEnd().length) * 3 : 0) }; }));
+      box.remove(); return out; }""", out)
+    assert len(rows) == 2 and [len(r) for r in rows] == [6, 6], rows
+    for row in rows:
+        for a, b in zip(row, row[1:]):
+            assert a["right"] <= b["left"] + 1.5, (a, b)      # nothing drawn over what comes before it
+            assert b["left"] - a["right"] < 12, (a, b)        # and no hole either: the pieces read as one line

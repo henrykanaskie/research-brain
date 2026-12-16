@@ -47,11 +47,38 @@
   }
 
   // ---------------------------------------------------------------- a label's own look, read up its ancestors
+  // The figure's own style sheets, as [{sel: [simple selectors], css}]: a look sets a drawing's font in one
+  // ("text,tspan{font-family:…}", static/figedit.js withSvgLook), and a sheet beats an attribute. Only the font was
+  // read from attributes, so the words of a label were measured in the default serif and drawn in the look's wider
+  // sans: every formula after them was put too early, on top of the words (the owner, 2026-12-15: "a lot of
+  // components overlapping"). Simple selectors are read (a tag, .class, #id, *), which is what figures use.
+  const sheets = new WeakMap();
+  function rulesOf(node) {
+    const root = node.ownerDocument && node.ownerDocument.documentElement && node.ownerDocument.documentElement.localName === 'svg'
+      ? node.ownerDocument.documentElement : node.closest('svg');
+    if (!root) return [];
+    if (!sheets.has(root)) {
+      const out = [];
+      for (const st of root.querySelectorAll('style')) {
+        const css = (st.textContent || '').replace(/\/\*[\s\S]*?\*\//g, '');
+        for (let m, re = /([^{}]+)\{([^{}]*)\}/g; (m = re.exec(css));) out.push({ sel: m[1].split(',').map((x) => x.trim()).filter(Boolean), css: m[2] });
+      }
+      sheets.set(root, out);
+    }
+    return sheets.get(root);
+  }
+  const matches = (n, sel) => sel === '*' || sel === n.localName || (sel[0] === '.' && (n.getAttribute('class') || '').split(/\s+/).includes(sel.slice(1)))
+    || (sel[0] === '#' && n.getAttribute('id') === sel.slice(1))
+    || (/^[a-z]+\.[\w-]+$/i.test(sel) && sel.split('.')[0] === n.localName && (n.getAttribute('class') || '').split(/\s+/).includes(sel.split('.')[1]));
   function styleOf(node, prop) {
+    const decl = new RegExp(`(?:^|;)\\s*${prop}\\s*:\\s*([^;]+)`, 'i');
     for (let n = node; n && n.nodeType === 1; n = n.parentNode) {
       const st = n.getAttribute('style') || '';
-      const m = new RegExp(`(?:^|;)\\s*${prop}\\s*:\\s*([^;]+)`, 'i').exec(st);
+      const m = decl.exec(st);
       if (m) return m[1].trim();
+      let sheet = '';
+      for (const r of rulesOf(n)) if (r.sel.some((x) => matches(n, x))) { const d = decl.exec(r.css); if (d) sheet = d[1].replace(/\s*!important\s*$/i, '').trim(); }
+      if (sheet) return sheet;
       const a = n.getAttribute(prop);
       if (a != null && a !== '') return a.trim();
       if (n.localName === 'svg' && !(n.parentNode && n.parentNode.namespaceURI === NS)) break;  // (not the page around it)
