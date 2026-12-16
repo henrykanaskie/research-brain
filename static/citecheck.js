@@ -5,7 +5,7 @@
  *   - a page that a passage the AI did read clearly says instead: the citation is moved to that page (dotted
  *     underline, the page it said in the tooltip);
  *   - a quotation that is not in the cited paper word for word: the same on the citation, and the quoted words
- *     underlined.
+ *     underlined. Clicking the underlined words (or Enter on them) says why, and offers the paper.
  * The marks are classes and attributes, so they are never part of the answer's text: copying an answer, or
  * reading the sentence before a citation (static/app.js pinCitations), is unchanged.
  *
@@ -67,11 +67,81 @@
       const s = document.createElement('span');
       s.className = 'quote-unverified';
       s.title = why;
+      s.tabIndex = 0;
+      s.setAttribute('role', 'button');
+      s.setAttribute('aria-haspopup', 'dialog');
+      cites.set(s, el);
       mid.replaceWith(s);
       s.appendChild(mid);
       return;
     }
   }
+
+  // ---- the underlined words answer a click: why they are underlined, and the paper they are cited from.
+  // (They show a question mark when pointed at; the reason was only in a tooltip, which a click never opened.)
+  const cites = new WeakMap();  // underlined words -> their citation
+  let pop = null, popFor = null;
+  function closeWhy(refocus) {
+    if (!pop) return;
+    pop.remove();
+    if (refocus && popFor && popFor.isConnected) popFor.focus();
+    pop = popFor = null;
+  }
+  function place() {
+    const r = popFor.getBoundingClientRect(), w = pop.offsetWidth, h = pop.offsetHeight;
+    const left = Math.max(8, Math.min(r.left, window.innerWidth - w - 8));
+    const top = r.bottom + 6 + h > window.innerHeight - 8 && r.top - 6 - h > 8 ? r.top - 6 - h : r.bottom + 6;
+    pop.style.left = `${left}px`;
+    pop.style.top = `${top}px`;
+  }
+  function openWhy(s) {
+    if (popFor === s) { closeWhy(); return; }
+    closeWhy();
+    if (!document.getElementById('cc-pop-style')) {
+      const st = document.createElement('style');
+      st.id = 'cc-pop-style';
+      st.textContent = '.cc-pop{position:fixed;z-index:10000;box-sizing:border-box;max-width:min(340px,calc(100vw - 16px));padding:10px 12px;'
+        + 'background:var(--sheet,#F7F7F4);color:var(--ink,#15181B);border:1px solid var(--rule,#D5D7D1);border-radius:8px;'
+        + 'box-shadow:0 10px 30px -8px rgba(0,0,0,.28);font:13px/1.45 var(--sans,system-ui,sans-serif);-webkit-app-region:no-drag}'
+        + '.cc-pop p{margin:0}'
+        + '.cc-pop button{margin-top:8px;padding:3px 10px;font:inherit;color:inherit;background:none;border:1px solid var(--rule,#D5D7D1);border-radius:6px;cursor:pointer}'
+        + '.cc-pop button:hover{border-color:currentColor}'
+        + '.quote-unverified:focus-visible{outline:2px solid var(--warn,#c9781f);outline-offset:2px;border-radius:2px}';
+      document.head.appendChild(st);
+    }
+    pop = document.createElement('div');
+    pop.className = 'cc-pop';
+    pop.setAttribute('role', 'dialog');
+    pop.setAttribute('aria-label', 'Quote unverified');
+    const p = document.createElement('p');
+    p.textContent = s.title;
+    pop.appendChild(p);
+    const cite = cites.get(s);
+    if (cite && cite.isConnected) {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.textContent = 'Open the paper';
+      b.addEventListener('click', () => { closeWhy(); cite.click(); });
+      pop.appendChild(b);
+    }
+    popFor = s;
+    document.body.appendChild(pop);
+    place();
+  }
+  document.addEventListener('click', (e) => {
+    const s = e.target.closest && e.target.closest('.quote-unverified');
+    if (s) {
+      const sel = window.getSelection();
+      if (sel && !sel.isCollapsed && String(sel).trim()) return;  // selecting the words to copy them is not a click
+      openWhy(s);
+    } else if (pop && !pop.contains(e.target)) closeWhy();
+  });
+  document.addEventListener('keydown', (e) => {
+    if (pop && e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); closeWhy(true); return; }
+    if ((e.key === 'Enter' || e.key === ' ') && e.target.matches && e.target.matches('.quote-unverified')) { e.preventDefault(); openWhy(e.target); }
+  }, true);
+  window.addEventListener('scroll', () => { if (pop) { if (popFor.isConnected) place(); else closeWhy(); } }, true);
+  window.addEventListener('resize', () => closeWhy());
 
   /** Mark what `check` (an answer's citecheck) could not confirm among the citations inside `body`. Once. */
   function mark(body, check, opts) {

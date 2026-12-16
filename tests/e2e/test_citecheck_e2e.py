@@ -94,6 +94,29 @@ def test_a_wrong_page_shows_unverified_and_a_right_one_does_not(ctx, server, pap
     # 4: a quotation that is not in the paper
     assert cites.nth(2).evaluate(after) == "" and cites.nth(3).evaluate(after) == "quote unverified"
     expect(msg.locator(".quote-unverified")).to_have_text("the quokka resonance vanished entirely under argon")
+    # the underlined words show a question mark when pointed at, so a click answers: why, and the paper
+    quote = msg.locator(".quote-unverified")
+    quote.click()
+    why = page.locator(".cc-pop")
+    expect(why).to_be_visible()
+    expect(why.locator("p")).to_contain_text("not found word for word in the cited paper")
+    box, qbox, view = why.bounding_box(), quote.bounding_box(), page.viewport_size
+    assert box["x"] >= 0 and box["x"] + box["width"] <= view["width"] and box["y"] + box["height"] <= view["height"]
+    assert box["y"] >= qbox["y"] + qbox["height"] or box["y"] + box["height"] <= qbox["y"]  # never over the words
+    page.keyboard.press("Escape")
+    expect(why).to_have_count(0)
+    expect(page.locator("#chat-log")).to_be_visible()  # Escape closed the note, not the chat
+    quote.focus()
+    page.keyboard.press("Enter")
+    expect(why).to_be_visible()
+    page.locator("#chat-input").click()  # a click elsewhere closes it
+    expect(why).to_have_count(0)
+    # its button is a click on the citation the words belong to (which opens the paper)
+    cites.nth(3).evaluate("(el) => el.addEventListener('click', (e) => { e.preventDefault(); e.stopPropagation(); window.__ccOpened = true; }, { capture: true, once: true })")
+    quote.click()
+    why.get_by_role("button", name="Open the paper").click()
+    expect(why).to_have_count(0)
+    assert page.evaluate("window.__ccOpened === true")
     if SHOTS:
         page.set_viewport_size({"width": 1400, "height": 1500})  # the long test question and the answer together
         page.evaluate("document.getElementById('chat-log').scrollTop = 1e6")
