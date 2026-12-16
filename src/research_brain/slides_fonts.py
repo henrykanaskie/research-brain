@@ -252,22 +252,29 @@ def _font_dirs() -> list[Path]:
     return [d for d in dirs + _office_font_dirs() if d.is_dir()]
 
 
-def _sfnt_names(data: bytes, base: int = 0) -> tuple[set[str], str]:
-    """(family names (name IDs 1 and 16), subfamily (ID 2, "regular", "bold" ...)) of one sfnt font at base."""
+def _sfnt_names(f, base: int = 0) -> tuple[set[str], str]:
+    """(family names (name IDs 1 and 16), subfamily (ID 2, "regular", "bold" ...)) of the sfnt font at base in the
+    open file f. Only the table list and the name table are read: a scan of a computer's fonts reads a few
+    megabytes, not every font file whole (about a gigabyte on a Mac: slow on a disk that hasn't read them yet)."""
     out: set[str] = set()
     sub = ""
     try:
-        num = struct.unpack_from(">H", data, base + 4)[0]
-        for i in range(min(num, 64)):
-            tag, _cs, off, length = struct.unpack_from(">4sIII", data, base + 12 + 16 * i)
+        f.seek(base)
+        num = struct.unpack(">H", f.read(6)[4:6])[0]
+        f.seek(base + 12)
+        tables = f.read(16 * min(num, 64))
+        for i in range(len(tables) // 16):
+            tag, _cs, off, length = struct.unpack_from(">4sIII", tables, 16 * i)
             if tag != b"name":
                 continue
-            _fmt, count, strings = struct.unpack_from(">HHH", data, off)
+            f.seek(off)
+            data = f.read(min(length, 1024 * 1024))
+            _fmt, count, strings = struct.unpack_from(">HHH", data, 0)
             for j in range(min(count, 512)):
-                pid, eid, lang, nid, ln, so = struct.unpack_from(">HHHHHH", data, off + 6 + 12 * j)
+                pid, eid, lang, nid, ln, so = struct.unpack_from(">HHHHHH", data, 6 + 12 * j)
                 if nid not in (1, 2, 16):
                     continue
-                raw = data[off + strings + so: off + strings + so + ln]
+                raw = data[strings + so: strings + so + ln]
                 if pid == 3 or pid == 0:
                     name = raw.decode("utf-16-be", "ignore")
                 elif pid == 1 and lang == 0:
@@ -289,16 +296,14 @@ def _file_faces(path: Path) -> list[tuple[set[str], str, int]]:
     """[(families, subfamily, index in a collection)] of a font file."""
     try:
         with open(path, "rb") as f:
-            head = f.read(4)
-            if head == b"ttcf":
-                f.seek(0)
-                data = f.read(4 * 1024 * 1024)
-                n = struct.unpack_from(">I", data, 8)[0]
-                return [(*_sfnt_names(data, struct.unpack_from(">I", data, 12 + 4 * i)[0]), i) for i in range(min(n, 32))]
-            if head not in (b"\x00\x01\x00\x00", b"OTTO", b"true"):
+            head = f.read(12)
+            if head[:4] == b"ttcf":
+                n = min(struct.unpack_from(">I", head, 8)[0], 32)
+                starts = struct.unpack(f">{n}I", f.read(4 * n))
+                return [(*_sfnt_names(f, at), i) for i, at in enumerate(starts)]
+            if head[:4] not in (b"\x00\x01\x00\x00", b"OTTO", b"true"):
                 return []
-            f.seek(0)
-            return [(*_sfnt_names(f.read(4 * 1024 * 1024)), 0)]
+            return [(*_sfnt_names(f), 0)]
     except (OSError, struct.error):
         return []
 

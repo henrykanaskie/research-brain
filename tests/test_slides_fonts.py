@@ -69,12 +69,53 @@ def test_the_bundled_fonts_are_here_with_their_licences_and_may_be_embedded():
             data = (d / fn).read_bytes()
             assert data[:4] == b"\x00\x01\x00\x00", fn  # TrueType outlines: the kind PowerPoint embeds
             assert Fo.embeddable(data), fn  # OS/2 fsType: installable embedding
-            names, sub = Fo._sfnt_names(data)
+            names, sub = Fo._sfnt_names(io.BytesIO(data))
             assert fam.lower() in names, (fn, names)  # the name the file is written with is the font's own
             assert ("bold" in sub) == key.lower().startswith("bold") and ("italic" in sub) == key.lower().endswith("italic")
     for lic in ("OFL-SourceSans3.txt", "OFL-SourceSerif4.txt", "OFL-SourceCodePro.txt", "OFL-Libertinus.txt"):
         assert "SIL Open Font License" in (d / lic).read_text(encoding="utf-8"), lic
     assert sum((d / f).stat().st_size for f in files) < 4.5 * 1024 * 1024  # what the fonts add to the app
+
+
+def test_a_font_is_named_from_its_name_table_alone():
+    """The scan of a computer's fonts (the first deck set in a font of the computer's own) reads each file's table
+    list and name table, not the file: a few megabytes over a whole font folder, where reading the files took
+    about a gigabyte."""
+    class Counted(io.BytesIO):
+        got = 0
+
+        def read(self, *a):
+            out = super().read(*a)
+            Counted.got += len(out)
+            return out
+
+    for f in Fo.bundled_faces():
+        data = (Fo.bundled_dir() / f["file"]).read_bytes()
+        Counted.got = 0
+        names, _sub = Fo._sfnt_names(Counted(data))
+        assert f["family"].lower() in names
+        assert Counted.got < 16 * 1024 < len(data), (f["file"], Counted.got)
+
+
+def test_every_font_of_a_collection_is_named(tmp_path):
+    """A .ttc holds several fonts, each with its own table list somewhere in the file."""
+    one = (Fo.bundled_dir() / Fo.BUNDLED["Source Sans 3"]["faces"]["regular"]).read_bytes()
+    two = (Fo.bundled_dir() / Fo.BUNDLED["Source Serif 4"]["faces"]["regular"]).read_bytes()
+
+    def moved(data: bytes, by: int) -> bytes:  # the font's tables, their offsets counted from the start of the file
+        num = struct.unpack_from(">H", data, 4)[0]
+        out = bytearray(data)
+        for i in range(num):
+            at = 12 + 16 * i + 8
+            struct.pack_into(">I", out, at, struct.unpack_from(">I", data, at)[0] + by)
+        return bytes(out)
+
+    head = 12 + 4 * 2
+    ttc = b"ttcf" + struct.pack(">II", 0x00010000, 2) + struct.pack(">II", head, head + len(one)) \
+        + moved(one, head) + moved(two, head + len(one))
+    (tmp_path / "both.ttc").write_bytes(ttc)
+    faces = Fo._file_faces(tmp_path / "both.ttc")
+    assert [(sorted(fams), i) for fams, _sub, i in faces] == [(["source sans 3"], 0), (["source serif 4"], 1)]
 
 
 def test_the_wheel_packs_the_whole_static_folder():
