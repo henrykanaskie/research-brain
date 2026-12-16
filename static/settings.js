@@ -856,8 +856,11 @@
     let saving = Promise.resolve();
     function save(patch, msg) {
       saving = saving.then(async () => {
-        try { cur = await api('/api/ai-usage', json('PUT', patch)); paint(); say(msg); }
-        catch (e) { say(e.message, true); }
+        // the controls already show what was chosen: they are drawn again only when it could not be saved. Drawn
+        // again after every save, they were replaced under a second click made straight after the first, and that
+        // click chose nothing (a release test once, and anyone quick with the mouse).
+        try { cur = await api('/api/ai-usage', json('PUT', patch)); say(msg); }
+        catch (e) { paint(); say(e.message, true); }
       });
       return saving;
     }

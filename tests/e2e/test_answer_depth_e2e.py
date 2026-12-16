@@ -86,9 +86,13 @@ def test_three_depths_standard_first_chosen_and_saved(engine, srv):
             box = page.locator("#ls-ai-usage").locator("xpath=..")
             box.screenshot(path=os.path.join(SHOTS, f"answer-depth-{engine.engine}.png"))
         # picking one is saved, and the server then asks at that depth
+        page.evaluate("window.__fast = document.querySelector('#ls-answer-depth-fast')")
         labels["deep"].click()
         expect(_choice(page, "deep")).to_be_checked()
         page.wait_for_function("fetch('/api/ai-usage').then(r => r.json()).then(j => j.answer_depth === 'deep')")
+        # the controls are not drawn again by a save: one replaced under the next click chose nothing
+        page.wait_for_timeout(300)  # (the page has its answer to the save by now)
+        assert page.evaluate("window.__fast === document.querySelector('#ls-answer-depth-fast') && window.__fast.isConnected")
         labels["fast"].click()
         page.wait_for_function("fetch('/api/ai-usage').then(r => r.json()).then(j => j.answer_depth === 'fast')")
     finally:
