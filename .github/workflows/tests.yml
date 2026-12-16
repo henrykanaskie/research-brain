@@ -1,10 +1,11 @@
 name: tests
 
-# Two-tier CI:
-# - Tier 1 (every push & PR, ~5-8 min): full unit/API suite on Linux & Windows, curated Chromium E2E smoke,
-#   and a clean slot-install smoke test.
-# - Tier 2 (release tags v*.*.*, nightly schedule, manual dispatch): full Playwright E2E suite (Chromium + WebKit),
-#   macOS + Python 3.10 platform tests, and Windows slot-installer smoke test.
+# Two-tier CI (sharded to fit within GitHub's 20-job public runner concurrency):
+# - Tier 1 (every push & PR, ~6-7 min): sharded unit/API suite on Linux (2) & Windows (3), curated Chromium
+#   E2E smoke (skipped when e2e-full runs), and a clean slot-install smoke test.
+# - Tier 2 (release tags v*.*.*, nightly schedule, manual dispatch, ~9-10 min): sharded Playwright E2E suite
+#   (5 Linux Chromium+WebKit + 4 Windows Chromium), sharded macOS + Python 3.10 platform tests, and Windows
+#   slot-installer smoke test.
 on:
   push:
     branches: ["**"]
@@ -20,6 +21,10 @@ env:
 jobs:
   # ---------------------------------------------------------------- Tier 1: Fast PR / push gate
   unit-linux:
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1]
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -35,13 +40,21 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           pip install -r requirements.txt -r requirements-dev.txt
-      - name: Run unit & API tests
+      - name: Run unit & API tests (shard ${{ matrix.shard }}/2)
         env:
           RB_FAKE_CLAUDE: "1"
           RB_EMBEDDER: tfidf
-        run: python -m pytest -q tests --ignore=tests/e2e -m "not timing" -n auto --dist loadfile -rs
+          SHARD: ${{ matrix.shard }}
+          SHARDS: "2"
+        run: |
+          FILES=$(python -c 'import glob, os; fs=sorted(glob.glob("tests/test_*.py")); s, n = int(os.environ["SHARD"]), int(os.environ["SHARDS"]); print(" ".join(f for i, f in enumerate(fs) if i % n == s))')
+          python -m pytest -q $FILES -m "not timing" -n auto --dist loadfile -rs
 
   unit-windows:
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2]
     runs-on: windows-latest
     timeout-minutes: 25
     steps:
@@ -57,15 +70,20 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           pip install -r requirements.txt -r requirements-dev.txt
-      - name: Run unit & API tests (cp1252 code page)
+      - name: Run unit & API tests (cp1252, shard ${{ matrix.shard }}/3)
         env:
           RB_FAKE_CLAUDE: "1"
           RB_EMBEDDER: tfidf
           PYTHONUTF8: "0"
+          SHARD: ${{ matrix.shard }}
+          SHARDS: "3"
         shell: bash
-        run: python -m pytest -q tests --ignore=tests/e2e -m "not timing" -n 2 --dist loadfile -rfEs -p no:cacheprovider
+        run: |
+          FILES=$(python -c 'import glob, os; fs=sorted(glob.glob("tests/test_*.py")); s, n = int(os.environ["SHARD"]), int(os.environ["SHARDS"]); print(" ".join(f for i, f in enumerate(fs) if i % n == s))')
+          python -m pytest -q $FILES -m "not timing" -n 2 --dist loadfile -rfEs -p no:cacheprovider
 
   e2e-smoke:
+    if: "!startsWith(github.ref, 'refs/tags/') && github.event_name != 'schedule' && github.event_name != 'workflow_dispatch'"
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -125,8 +143,16 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest]
-        shard: [0, 1, 2]
+        include:
+          - { os: ubuntu-latest, shard: 0, shards: 5 }
+          - { os: ubuntu-latest, shard: 1, shards: 5 }
+          - { os: ubuntu-latest, shard: 2, shards: 5 }
+          - { os: ubuntu-latest, shard: 3, shards: 5 }
+          - { os: ubuntu-latest, shard: 4, shards: 5 }
+          - { os: windows-latest, shard: 0, shards: 4 }
+          - { os: windows-latest, shard: 1, shards: 4 }
+          - { os: windows-latest, shard: 2, shards: 4 }
+          - { os: windows-latest, shard: 3, shards: 4 }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
     steps:
@@ -150,15 +176,16 @@ jobs:
           else
             python -m playwright install chromium
           fi
-      - name: Run full E2E suite (shard ${{ matrix.shard }}/3)
+      - name: Run full E2E suite (shard ${{ matrix.shard }}/${{ matrix.shards }})
         env:
           RB_FAKE_CLAUDE: "1"
           RB_EMBEDDER: tfidf
           PYTHONUTF8: "0"
           SHARD: ${{ matrix.shard }}
+          SHARDS: ${{ matrix.shards }}
         shell: bash
         run: |
-          FILES=$(python -c 'import glob, os; fs=sorted(glob.glob("tests/e2e/test_*_e2e.py")); s=int(os.environ["SHARD"]); print(" ".join(f for i, f in enumerate(fs) if i % 3 == s))')
+          FILES=$(python -c 'import glob, os; fs=sorted(glob.glob("tests/e2e/test_*.py")); s, n = int(os.environ["SHARD"]), int(os.environ["SHARDS"]); print(" ".join(f for i, f in enumerate(fs) if i % n == s))')
           python -m pytest -q $FILES -m "not timing" -n 2 --dist loadfile -rfEs -p no:cacheprovider
 
   platforms:
@@ -167,8 +194,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { os: macos-latest, python: "3.12" }
-          - { os: ubuntu-latest, python: "3.10" }
+          - { os: macos-latest, python: "3.12", shard: 0, shards: 2 }
+          - { os: macos-latest, python: "3.12", shard: 1, shards: 2 }
+          - { os: ubuntu-latest, python: "3.10", shard: 0, shards: 1 }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     steps:
@@ -184,11 +212,16 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           pip install -r requirements.txt -r requirements-dev.txt
-      - name: Run unit & API tests
+      - name: Run unit & API tests (shard ${{ matrix.shard }}/${{ matrix.shards }})
         env:
           RB_FAKE_CLAUDE: "1"
           RB_EMBEDDER: tfidf
-        run: python -m pytest -q tests --ignore=tests/e2e -m "not timing" -n auto --dist loadfile -rfEs -p no:cacheprovider
+          SHARD: ${{ matrix.shard }}
+          SHARDS: ${{ matrix.shards }}
+        shell: bash
+        run: |
+          FILES=$(python -c 'import glob, os; fs=sorted(glob.glob("tests/test_*.py")); s, n = int(os.environ["SHARD"]), int(os.environ["SHARDS"]); print(" ".join(f for i, f in enumerate(fs) if i % n == s))')
+          python -m pytest -q $FILES -m "not timing" -n auto --dist loadfile -rfEs -p no:cacheprovider
 
   windows-installer:
     if: startsWith(github.ref, 'refs/tags/') || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
