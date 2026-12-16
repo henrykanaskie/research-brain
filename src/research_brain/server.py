@@ -3517,7 +3517,6 @@ def _format_extras(body) -> str:
         making = True
     if not making:
         return FIGURES_ON_REQUEST + remember
-    net_on = pages_api.net_allowed()
     # Scope the format brief to the requested artifact kind so the model isn't diluted by 15KB of unrelated rules
     only = None
     try:
@@ -3527,17 +3526,17 @@ def _format_extras(body) -> str:
         scoped = {
             "page": ("page", "explore"),
             "explore": ("explore", "page"),
-            "chart": ("page", "python", "chart", "explore") if net_on else ("chart", "explore"),
-            "diagram": ("page", "svg", "diagram") if net_on else ("diagram", "svg"),
-            "svg": ("page", "svg", "diagram") if net_on else ("svg", "diagram"),
+            "chart": ("chart", "explore"),
+            "diagram": ("diagram", "svg"),
+            "svg": ("svg", "diagram"),
             "slides": ("slides", "chart", "diagram", "svg"),
-            "python": ("python", "page", "chart") if net_on else ("python", "chart"),
+            "python": ("python", "chart"),
             "manim": ("page", "manim"),
         }
         only = scoped.get(kind)
     except Exception:
         only = None
-    net = formats.PAGE_NET if net_on else ""
+    net = formats.PAGE_NET if (only is None or "page" in only) and pages_api.net_allowed() else ""
     return CHAT_EXTRAS + remember + formats.prompt(tier, only=only) + net
 
 

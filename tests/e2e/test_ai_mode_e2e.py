@@ -150,8 +150,8 @@ def test_settings_choice_confirmation_chip_and_search_steps(ctx, server, browser
     expect(labels.nth(4)).to_contain_text("stops the answer if the AI tries anything but a web search")
     expect(labels.nth(5)).to_contain_text("inside a sandbox held to one temporary folder")
     # (added 2026-12-15, the owner: a setting to "have full features, and assume the same risk")
-    expect(labels.nth(6)).to_contain_text("Creations may use the internet")
-    expect(labels.nth(6)).to_contain_text("they cannot read your library, your files or this app")
+    expect(labels.nth(6)).to_contain_text("Interactive pages may use the internet")
+    expect(labels.nth(6)).to_contain_text("it cannot read your library, your files or this app")
     expect(labels.nth(6)).to_contain_text("could send what is written in it")
     for bad in ("\u2014", "\u2013", "topic", "artifact"):
         assert bad not in box.inner_text()
@@ -340,7 +340,7 @@ def test_presets_switch_everything_and_the_globe_asks_on_first_use(ctx, server, 
     # ---- pages on the internet asks first, and Cancel changes nothing
     box.locator("#am-pagenet").click()
     expect(modal).to_be_visible()
-    expect(page.locator("#modal-title")).to_have_text("Let creations use the internet?")
+    expect(page.locator("#modal-title")).to_have_text("Let interactive pages use the internet?")
     said = page.locator("#modal-text").inner_text()
     for words in ("could send what is written in it to a server on the internet",
                   "It cannot read your library, your files, this app or anything else on this computer"):

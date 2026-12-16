@@ -583,17 +583,14 @@ PAGE_KIT = (
     "children, <rb-eq>TeX</rb-eq>, <rb-legend items=\"a,b\">. Also there when used: d3, THREE, Chart, katex, and "
     "preact (const {html, render, useState} = preact; htm, no JSX). Maths: write $...$ and $$...$$ in the HTML, it "
     "is typeset.")
-# Sent after the creation rules only when the owner switched "Creations may use the internet" on (app/pages_api.py)
+# Sent after the page rules only when the owner switched "Pages may use the internet" on (app/pages_api.py)
 PAGE_NET = (
-    "\n\nCREATIONS MAY USE THE INTERNET HERE (this user switched it on, so the offline restriction is lifted for "
-    "figures, charts, diagrams and interactive pages): a ```page may load libraries over https from a CDN with a "
-    "version pinned in the URL (cdn.jsdelivr.net, unpkg.com, esm.sh: Plotly, D3, Vega-Lite, Mermaid, Three.js, "
-    "React with JSX through Babel standalone, Tailwind's browser build, KaTeX, or anything that makes the creation "
-    "clearly better) and may fetch public data over https. For figures, charts and diagrams, prefer a rich ```page "
-    "(using Plotly, D3, SVG/Canvas, Tailwind, KaTeX) or ```python (matplotlib/scipy) over the minimal JSON "
-    "```chart / ```diagram DSLs whenever it produces a higher-quality, publication-grade visual. The built-in kit "
-    "and its libraries (d3, THREE, Chart, katex, preact) are still there and load immediately. Only https; nothing "
-    "on this computer can be reached."
+    "\n\nPAGES MAY USE THE INTERNET HERE (this user switched it on, so the rule that a page loads nothing is lifted): a "
+    "```page may load libraries over https from a CDN with a version pinned in the URL (cdn.jsdelivr.net, unpkg.com, "
+    "esm.sh: React with JSX through Babel standalone, Tailwind's browser build, Plotly, anything the page is better "
+    "with) and may fetch public data over https. The built-in kit and its libraries (d3, THREE, Chart, katex, preact) "
+    "are still there, load at once and work offline: use them when they do the job, and reach for a CDN when it makes "
+    "the page clearly better. Only https; nothing on this computer can be reached."
 )
 
 PAGE_RICH = (
