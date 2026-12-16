@@ -36,25 +36,25 @@
       'With the globe on, Antigravity searches the web itself. The app cannot check its tools first, so it watches each step and stops the answer if the AI tries anything but a web search. Needs web search with the globe.'],
     studio: ['Agent Video Studio',
       'In the Make menu: your AI’s command-line tools render a video inside a sandbox held to one temporary folder. They cannot reach your library or your other files. On Windows, Claude Code has no sandbox: there its tools can read your files and reach the internet, the same as running Claude yourself. Each video starts only when you press Generate.'],
-    pagenet: ['Interactive pages may use the internet',
-      'A page your AI makes may load libraries and data from the internet (React, Tailwind, Plotly, live data). The page still runs in its sealed frame: it cannot read your library, your files or this app. A page could send what is written in it, which may quote your papers and notes, to a server on the internet.'],
+    pagenet: ['Creations may use the internet',
+      'Figures, charts, diagrams and interactive pages your AI makes may load full libraries and data from the internet (Plotly, D3, Vega, Mermaid, Three.js, React, Tailwind, KaTeX) and use rich HTML/SVG or Python instead of the built-in minimal formats. They still run in a sealed frame: they cannot read your library, your files or this app. A creation could send what is written in it, which may quote your papers and notes, to a server on the internet.'],
   };
   const OWN_TITLE = 'Let Antigravity search the web itself?';
   const OWN_TEXT = 'What changes: with the globe on, Antigravity may search the web itself with Google search. The words it searches for go to Google, the company that already gets your question.\n\n'
     + 'The app cannot check Antigravity’s tools before it starts. It watches each step and stops the answer if the AI tries anything but a web search.\n\n'
     + 'What stays the same: no AI can open, change or send your files, run programs, open a web address, use add-ons or start other agents. Private notes are never sent to an AI on the internet. Every other AI works as before.\n\n'
     + 'You can switch it off at any time, here in Settings.';
-  const NET_TITLE = 'Let interactive pages use the internet?';
-  const NET_TEXT = 'What changes: a page your AI makes may load libraries and data from the internet over a secure connection. Your AI is told it may, so new pages can use more than what is built into the app.\n\n'
-    + 'The risk: a page is code your AI wrote. With this on, a page could send what is written in it to a server on the internet. A page about your papers may quote them.\n\n'
-    + 'What stays the same: a page runs in a sealed frame. It cannot read your library, your files, this app or anything else on this computer or your network.\n\n'
+  const NET_TITLE = 'Let creations use the internet?';
+  const NET_TEXT = 'What changes: figures, charts, diagrams and interactive pages your AI makes may load libraries and data from the internet over a secure connection (Plotly, D3, Vega, Mermaid, React, Tailwind, KaTeX). Your AI is told it may prefer these full libraries over the built-in minimal formats.\n\n'
+    + 'The risk: a creation is code your AI wrote. With this on, it could send what is written in it to a server on the internet. A creation about your papers may quote them.\n\n'
+    + 'What stays the same: it runs in a sealed frame. It cannot read your library, your files, this app or anything else on this computer or your network.\n\n'
     + 'You can switch it off at any time, here in Settings.';
   const ADV_TITLE = 'Switch everything on?';
   const ADV_TEXT = 'Advanced turns on all four:\n\n'
     + '1. Web search with the globe. Claude Code may search the web and open pages when you turn on the globe by a question.\n\n'
     + '2. Antigravity’s own Google search. With the globe on, Antigravity searches the web itself. The app cannot check its tools first, so it watches each step and stops the answer if the AI tries anything but a web search.\n\n'
     + '3. Agent Video Studio. Your AI’s command-line tools render a video inside a sandbox held to one temporary folder (on Windows, Claude Code has no sandbox and is not held to it).\n\n'
-    + '4. Interactive pages may use the internet. A page your AI makes may load libraries and data from the internet; it stays in its sealed frame, but could send what is written in it to a server on the internet.\n\n'
+    + '4. Creations may use the internet. Figures, charts, diagrams and interactive pages your AI makes may load libraries and data from the internet; they stay in a sealed frame, but could send what is written in them to a server on the internet.\n\n'
     + 'What stays the same: in a chat no AI can open, change or send your files, run programs or use add-ons. Private notes are never sent to an AI on the internet.\n\n'
     + 'You can switch any of them off at any time, here in Settings.';
   const WEB_TITLE = 'Let the AI search the web?';
@@ -221,7 +221,7 @@
     radios.advanced.addEventListener('change', async () => {
       picked = ''; show();   // stays as it was until you say yes
       if (!(await askFirst(ADV_TITLE, ADV_TEXT, 'Switch everything on'))) return;
-      run(async () => { await setWeb(true); await setOwn(true); await setStudio(true); await setPageNet(true); }, 'Advanced: web search, Antigravity’s own search, Agent Video Studio and pages on the internet are on.');
+      run(async () => { await setWeb(true); await setOwn(true); await setStudio(true); await setPageNet(true); }, 'Advanced: web search, Antigravity’s own search, Agent Video Studio and creations on the internet are on.');
     });
     radios.custom.addEventListener('change', () => { picked = 'custom'; show(); checks.web.focus(); });
     checks.web.addEventListener('change', () => { picked = ''; run(() => setWeb(checks.web.checked),
@@ -236,9 +236,9 @@
       checks.studio.checked ? 'Agent Video Studio is on (Make menu).' : 'Agent Video Studio is off.'); });
     checks.pagenet.addEventListener('change', async () => {
       picked = '';
-      if (!checks.pagenet.checked) { run(() => setPageNet(false), 'Interactive pages load nothing from the internet.'); return; }
+      if (!checks.pagenet.checked) { run(() => setPageNet(false), 'Creations load nothing from the internet.'); return; }
       show();   // stays off until you say yes
-      if (await askFirst(NET_TITLE, NET_TEXT, 'Let pages use the internet')) run(() => setPageNet(true), 'Interactive pages may load libraries and data from the internet.');
+      if (await askFirst(NET_TITLE, NET_TEXT, 'Let creations use the internet')) run(() => setPageNet(true), 'Creations may load libraries and data from the internet.');
     });
     painters.add(show);
     new MutationObserver(() => { if (!box.isConnected) { painters.delete(show); } }).observe(document.body, { childList: true });

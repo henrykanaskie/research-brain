@@ -208,7 +208,11 @@ def test_pages_use_the_internet_only_when_the_owner_switched_it_on(server):
         assert d in csp, d
     assert pages_api.net_allowed() is True and "MAY USE THE INTERNET" in srv._extras(body)
     body.question, body.make = "Draw me a chart of the drift velocity", "chart"
-    assert "MAY USE THE INTERNET" not in srv._extras(body)  # only where a page may be written
+    chart_extras = srv._extras(body)
+    assert "MAY USE THE INTERNET" in chart_extras and "```page" in chart_extras  # figures/charts also unlock full libraries
+    body.question, body.make = "Draw a diagram of the plasma thruster", "diagram"
+    diag_extras = srv._extras(body)
+    assert "MAY USE THE INTERNET" in diag_extras and "```page" in diag_extras
     body.question, body.make = "Make me an interactive page about drift tubes", "page"
     assert "MAY USE THE INTERNET" not in formats.prompt("rich")  # never in the rules everyone gets
 
