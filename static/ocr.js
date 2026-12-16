@@ -62,6 +62,9 @@
   }
 
   // ---------------------------------------------------------------- a paper's page
+  // what each paper's line last said: a page drawn again (the note changed, static/live.js) shows it at once
+  // and not after the next answer from the server (the line went away and came back as recognition finished)
+  const known = new Map();
   function slot(n) {
     const line = el('div', { class: 'ocr-line', id: 'ocr-line', hidden: true, 'data-paper': n.id });
     if (!n || n.type !== 'paper' || !n.has_pdf) return line;
@@ -76,6 +79,7 @@
       try { paint(await call(method, url(n.id))); } catch (e) { btn.disabled = false; const r = rb(); if (r) r.toast(e.message, 'error'); }
     }
     function paint(st) {
+      known.set(n.id, st);
       const kids = [];
       const say = (...parts) => el('span', { class: 'ocr-say', role: 'status' }, parts);
       const read = st.recognised || [], miss = st.missing || [], low = st.low || [];
@@ -119,7 +123,8 @@
       line.replaceChildren(...kids);
       line.hidden = !kids.length;
     }
-    setTimeout(load, 0);
+    if (known.has(n.id)) paint(known.get(n.id));
+    setTimeout(load, 0);  // and what it says now
     return line;
   }
 

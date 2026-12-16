@@ -192,6 +192,9 @@ def test_a_scanned_paper_offers_recognise_text_and_then_says_what_was_recognised
         expect(line.locator(".ocr-low")).to_have_text("Low confidence: p. 2.")
         expect(line.locator("[data-act=ocr-start]")).to_have_count(0)      # nothing left to recognise
         _clean(line.inner_text())
+        # the note changed, so its page is drawn again (static/live.js): the line is there from the first moment of
+        # the new page, not hidden until the server answers again (it went away and came back, and Windows caught it)
+        assert page.evaluate("async () => { await window.__rb.reloadCur(); const l = document.querySelector('#ocr-line'); return !l.hidden && l.textContent.includes('Recognised text.'); }")
         box = line.bounding_box()
         assert box["x"] >= 0 and box["x"] + box["width"] <= 1400
         _shot(page, f"ocr-paper-recognised-{engine}")
