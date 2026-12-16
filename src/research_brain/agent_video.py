@@ -773,12 +773,14 @@ def _run_studio_job(root: Path, backend_id: str, bin_path: str, model: str, prom
             _job["stage"] = "Failed"
             _job["done"] = True
     finally:
+        # its work folder is gone before the job says it has ended (it said so first, and the folder was still
+        # there for whoever looked at once); on Windows a process just stopped holds its folder for a moment
+        fsio.remove_tree(scratch_dir)
         with _job_lock:
             _job["running"] = False
             _job["scratch"] = ""
             _job["elapsed"] = round(time.monotonic() - t0, 1)
             _active_proc = None
-        shutil.rmtree(scratch_dir, ignore_errors=True)
 
 
 def current_status() -> dict:
