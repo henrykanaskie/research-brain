@@ -8,7 +8,7 @@ dynamic = ["version"]
 description = "A local research library: papers, PDFs and notes on your own computer, as a knowledge graph."
 readme = "README.md"
 requires-python = ">=3.10"
-license = { text = "Proprietary (lab internal)" }
+license = { file = "LICENSE" }
 dependencies = [
   "fastapi>=0.110",
   "uvicorn[standard]>=0.29",
@@ -50,7 +50,7 @@ packages = ["src/research_brain"]
 "scripts" = "research_brain/scripts"
 
 [tool.hatch.build.targets.sdist]
-include = ["src/research_brain", "static", "extension", "scripts", "docs", "README.md", "API.md", "SECURITY.md",
+include = ["src/research_brain", "static", "extension", "scripts", "docs", "README.md", "LICENSE", "API.md", "SECURITY.md",
            "requirements.txt", "constraints.txt", "run.sh", "install.sh", "pyproject.toml"]
 exclude = ["**/__pycache__"]
 

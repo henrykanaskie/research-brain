@@ -1,0 +1,62 @@
+research brain
+Copyright (c) 2026 henrykanaskie. All rights reserved.
+
+This software, its source code, its documentation and its other files (the
+"Software") are the property of the copyright holder. The Software is made
+available for viewing, and for the limited use described below. It is not
+open source.
+
+1. What you may do without asking
+
+   You may install and run an unmodified copy of the Software, obtained from
+   the official repository or its official releases, on computers you own or
+   control, for your own personal, non-commercial study and research.
+
+   You may read the source code to understand how the Software works and to
+   report problems with it.
+
+2. What needs written permission first
+
+   Everything else needs the prior written permission of the copyright holder.
+   Without it you may not:
+
+   a. copy, modify, adapt, translate or make derivative works of the Software
+      or any part of it;
+   b. distribute, publish, sublicense, sell, rent, lend or host the Software,
+      or any part or modified version of it, for anyone else;
+   c. use the Software, or any part of it, for a commercial purpose, in a
+      commercial product or service, or on behalf of a company or other
+      organization;
+   d. use the Software's source code, in whole or in part, in other software;
+   e. use the Software or its source code to train, tune or evaluate a machine
+      learning model;
+   f. remove or alter this notice or any copyright notice in the Software.
+
+   To ask for permission, contact the copyright holder through the official
+   repository: https://github.com/henrykanaskie/research-brain
+
+3. Your own work
+
+   The papers, notes, highlights, summaries, figures, slides and other files
+   you make or keep with the Software are yours. This license claims no rights
+   in them.
+
+4. Other people's software
+
+   The Software installs and uses components written by others. Each of those
+   stays under its own license, and nothing here changes that.
+
+5. Ending
+
+   Permission under section 1 ends automatically if you break these terms. The
+   copyright holder may also change or withdraw it for future versions.
+
+6. No warranty
+
+   THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+   IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+   FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+   COPYRIGHT HOLDER BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY,
+   WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
+   IN CONNECTION WITH THE SOFTWARE OR THE USE OF OR OTHER DEALINGS IN THE
+   SOFTWARE.

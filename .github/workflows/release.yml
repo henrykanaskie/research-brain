@@ -81,7 +81,7 @@ jobs:
           mkdir -p "$PKG"
           cp dist/install.sh dist/install.ps1 dist/constraints.txt dist/Install-research-brain.command \
              dist/Install-research-brain.cmd dist/latest.json dist/latest.json.sig dist/*.whl \
-             README.md "packaging/READ ME FIRST.txt" "$PKG/"
+             README.md LICENSE "packaging/READ ME FIRST.txt" "$PKG/"
           chmod 755 "$PKG/Install-research-brain.command" "$PKG/install.sh"
           (cd pkg && zip -qrX "../dist/research-brain-installer-$VERSION.zip" "research-brain-$VERSION")
       - name: Publish the release

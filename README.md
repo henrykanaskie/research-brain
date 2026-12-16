@@ -1006,3 +1006,8 @@ your real Claude plan, so it stops before a call once the 5-hour window passes `
 evaluation has used `--budget` of it (default 15%; the meter counts everything on the plan, other sessions too).
 Keep the output folder outside the repository: it holds your questions and answers. The script's docstring
 describes `questions.json`.
+
+## License
+
+research brain is free to install and use for your own study and research, but it is not open source. Copying,
+changing, redistributing or using it commercially needs written permission: see [LICENSE](LICENSE).
