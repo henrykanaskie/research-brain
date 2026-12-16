@@ -78,7 +78,6 @@ ROWS = [
     ("slides-paperfig", "paper figure of a slide", "#chat-log .md-visual-slides .sl-pfrow"),
     ("slides-presenter", "presenter view bar", ".sl-pv .sl-pv-top"),
     ("slides-presenter", "presenter notes size", ".sl-pv .sl-pv-h:has(button)"),
-    ("settings", "settings tabs", ".ls-tabs"),
     # Settings, Library, Backup with a folder set: Back up now, Restore, Change folder, Turn backups off (words, one line)
     ("settings-backup", "backup actions", "#ls-backup .ls-row:has(#bk-now)"),
     # Settings, Creations: the project style's row (Use for this project; locked: Unlock beside the lock)

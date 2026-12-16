@@ -11,23 +11,31 @@
   const rb = () => window.__rb || null;
 
   const CSS = `
-  .ls-card { width: min(640px, 100%); max-height: calc(100vh - 48px); overflow: auto; padding-top: 0; }
-  .ls-top { position: sticky; top: 0; z-index: 2; background: var(--sheet); padding-top: 18px; margin: 0 -2px; padding-left: 2px; padding-right: 2px; }
+  .ls-card { width: min(820px, 100%); height: min(680px, calc(100vh - 48px)); max-height: calc(100vh - 48px); display: flex; flex-direction: column; overflow: hidden; padding: 0; }
+  .ls-top { flex: none; background: var(--sheet); padding: 16px 22px 12px; border-bottom: 1px solid var(--rule); }
   .ls-titlebar { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
   .ls-titlebar .modal-title { flex: 1; margin: 0; }
   .ls-search { width: min(220px, 100%); height: 30px; padding: 0 10px; font: 13px var(--sans); }
-  .ls-tabs { display: flex; gap: 16px; flex-wrap: wrap; border-bottom: 1px solid var(--rule); margin-top: 12px; }
-  .ls-tab { all: unset; cursor: pointer; font: 13px var(--sans); color: var(--ink-2); padding: 7px 0 6px; border-bottom: 2px solid transparent; margin-bottom: -1px; }
-  .ls-tab:hover { color: var(--ink); }
-  .ls-tab:focus-visible { outline: 2px solid color-mix(in srgb, var(--ink) 35%, transparent); outline-offset: 2px; }
-  .ls-tab.on { color: var(--ink); border-bottom-color: var(--red); }
+  .ls-body { display: flex; flex: 1; min-height: 0; overflow: hidden; }
+  .ls-tabs { display: flex; flex-direction: column; gap: 2px; width: 172px; flex: none; padding: 12px 10px; border-right: 1px solid var(--rule); overflow-y: auto; }
+  .ls-tab { all: unset; box-sizing: border-box; cursor: pointer; font: 13px/1.35 var(--sans); color: var(--ink-2); padding: 7px 10px; border-radius: 5px; text-align: left; white-space: nowrap; }
+  .ls-tab:hover { color: var(--ink); background: color-mix(in srgb, var(--ink) 5%, transparent); }
+  .ls-tab:focus-visible { outline: 2px solid color-mix(in srgb, var(--ink) 35%, transparent); outline-offset: -2px; }
+  .ls-tab.on { color: var(--ink); font-weight: 500; background: color-mix(in srgb, var(--ink) 8%, transparent); box-shadow: inset 2px 0 0 var(--red); }
   .ls-tabs.searching .ls-tab { color: var(--ink-3); }
   .ls-tabs.searching .ls-tab.has-hits { color: var(--ink); }
-  .ls-panel { padding-top: 4px; }
+  .ls-main { flex: 1; min-width: 0; overflow-y: auto; padding: 14px 22px 18px; }
+  .ls-panel { padding-top: 0; }
   .ls-panel > .ls-sec:not([hidden]) ~ .ls-sec:not([hidden]) { border-top: 1px solid var(--rule); margin-top: 16px; padding-top: 14px; }
-  .ls-panel > .ls-sec { border-top: 0; margin-top: 14px; padding-top: 0; }
+  .ls-panel > .ls-sec { border-top: 0; margin-top: 0; padding-top: 0; }
   .ls-empty { color: var(--ink-2); font-size: 13px; margin: 18px 0; }
-  @media (max-width: 560px) { .ls-search { width: 100%; } .ls-tabs { gap: 12px; } }
+  @media (max-width: 640px) {
+    .ls-card { height: auto; }
+    .ls-search { width: 100%; }
+    .ls-body { flex-direction: column; }
+    .ls-tabs { flex-direction: row; width: auto; border-right: 0; border-bottom: 1px solid var(--rule); overflow-x: auto; overflow-y: hidden; padding: 8px 14px; gap: 4px; }
+    .ls-tab.on { box-shadow: inset 0 -2px 0 var(--red); }
+  }
   .ls-card .modal-title { font-family: var(--display, var(--serif)); }
   .ls-sec { border-top: 1px solid var(--rule); margin-top: 16px; padding-top: 14px; }
   .ls-sec:first-of-type { border-top: 0; margin-top: 8px; padding-top: 0; }
@@ -423,9 +431,10 @@
       { id: 'citations', name: 'Citations', secs: [citeSec] },
       { id: 'creations', name: 'Creations', secs: [crSec, tplSec, cpSec] },
       { id: 'help', name: 'Tutorials', secs: [tutSec] },
-      { id: 'checks', name: 'Checks', secs: [aboutSec, aiCheckSec, setupSec] },
+      { id: 'checks', name: 'Checks', secs: [aiCheckSec, setupSec] },
+      { id: 'about', name: 'About', secs: [aboutSec] },
     ].map((t) => ({ ...t, secs: t.secs.filter(Boolean) })).filter((t) => t.secs.length);
-    const FOCUS_TAB = { backup: 'library', creations: 'creations', style: 'creations', tutorials: 'help', devices: 'devices', about: 'checks', setup: 'checks', checks: 'checks', profiles: 'library', papers: 'library', agent: 'ai', usage: 'usage', permissions: 'privacy', privacy: 'privacy', offline: 'privacy', questions: 'library', lookup: 'papers', library: 'papers', scans: 'papers', citations: 'citations' };
+    const FOCUS_TAB = { backup: 'library', creations: 'creations', style: 'creations', tutorials: 'help', devices: 'devices', about: 'about', setup: 'checks', checks: 'checks', profiles: 'library', papers: 'library', agent: 'ai', usage: 'usage', permissions: 'privacy', privacy: 'privacy', offline: 'privacy', questions: 'library', lookup: 'papers', library: 'papers', scans: 'papers', citations: 'citations' };
     const FOCUS_SEC = { backup: bkSec, tutorials: tutSec, devices: pairSec, about: aboutSec, setup: setupSec, profiles: profSec, papers: papSec, agent: agentSec, usage: usageSec, permissions: permSec, questions: qSec, privacy: privSec, offline: offSec, lookup: keySec, library: libSecAccess, scans: ocrSec, citations: citeSec };
     let cur = FOCUS_TAB[focus] || (() => { try { return localStorage.getItem('rb.settings-tab'); } catch { return null; } })();
     if (!TABS.some((t) => t.id === cur)) cur = TABS[0].id;
@@ -434,7 +443,8 @@
     const search = el('input', { type: 'search', class: 'ls-search', placeholder: 'Search settings', 'aria-label': 'Search settings', spellcheck: false });
     const empty = el('p', { class: 'ls-empty', hidden: true });
     const panel = el('div', { class: 'ls-panel', id: 'ls-panel', role: 'tabpanel' }, ...TABS.flatMap((t) => t.secs), empty);
-    const tabsRow = el('div', { class: 'ls-tabs', role: 'tablist', 'aria-label': 'Settings sections' }, ...tabBtns);
+    const tabsRow = el('div', { class: 'ls-tabs', role: 'tablist', 'aria-label': 'Settings sections', 'aria-orientation': 'vertical' }, ...tabBtns);
+    const main = el('div', { class: 'ls-main' }, panel, msg);
     function show(id) {
       cur = id;
       try { localStorage.setItem('rb.settings-tab', id); } catch { /* fine */ }
@@ -443,6 +453,7 @@
       for (const t of TABS) for (const sec of t.secs) { sec.hidden = t.id !== id; sec.classList.remove('ls-hit'); }
       empty.hidden = true;
       tabsRow.classList.remove('searching');
+      main.scrollTop = 0;
     }
     function filter() {
       const words = search.value.toLowerCase().split(/\s+/).filter(Boolean);
@@ -471,9 +482,9 @@
     search.addEventListener('keydown', (e) => { if (e.key === 'Escape' && search.value) { e.preventDefault(); e.stopPropagation(); search.value = ''; filter(); } });
     const card = el('div', { class: 'modal-card ls-card', role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': 'ls-title' },
       el('div', { class: 'ls-top' },
-        el('div', { class: 'ls-titlebar' }, el('div', { class: 'modal-title', id: 'ls-title', text: 'Library settings' }), search),
-        tabsRow),
-      panel, msg, el('div', { class: 'modal-actions' }, done));
+        el('div', { class: 'ls-titlebar' }, el('div', { class: 'modal-title', id: 'ls-title', text: 'Library settings' }), search)),
+      el('div', { class: 'ls-body' }, tabsRow, main),
+      el('div', { class: 'modal-actions' }, done));
     const wrap = el('div', { class: 'modal', id: 'library-settings' }, card);
     wrap.addEventListener('mousedown', (e) => { if (e.target === wrap) close(); });
     document.body.appendChild(wrap);
