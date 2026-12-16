@@ -637,7 +637,8 @@ def test_the_app_picks_the_newer_themes_for_their_kind_of_deck(title, key, data_
     from research_brain import slides_design as D
     deck = {"title": title, "slides": []}
     paths.save_settings({"look": "expressive"})
-    assert D.theme_for(deck) == key
+    # (Nature is a theme of Presentation and Paper: a deck in Expressive never looks the same as one in Presentation)
+    assert D.theme_for(deck) == (key if key != "nature" else "gradient")
     assert D.theme_reason(deck)
     paths.save_settings({"look": "presentation"})
     assert D.theme_for(deck) == (key if key == "nature" else "lab")

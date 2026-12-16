@@ -97,6 +97,17 @@ def test_slides_stay_within_the_look(data):
     assert D.theme_for({"title": "Journal club"}) == "minimal"
     paths.save_settings({"look": "expressive"})
     assert D.theme_for(pitch) == "gradient"
+    # the owner, 2026-12-15: "the different styles STILL don't work". An ordinary deck was Lab in Expressive as in
+    # Presentation, so choosing the style changed nothing. Whatever the deck is about, no two styles give one theme.
+    from research_brain import looks
+    for title in ("Hello", "Group meeting", "Journal club", "Conference talk", "Thesis defense", "Lecture 2", "Results summary", "Design review"):
+        seen = {}
+        for look in looks.LOOKS:
+            paths.save_settings({"look": look})
+            seen[look] = D.theme_for({"title": title, "slides": [{"title": "x"}]})
+        assert seen["expressive"] != seen["presentation"], (title, seen)
+        assert seen["expressive"] not in (seen["paper"], seen["minimal"]), (title, seen)
+    paths.save_settings({"look": "expressive"})
     # a deck's own look (Style under it) wins over the default, and survives normalize
     outline, _ = slides.normalize({"title": "Pitch", "look": "paper", "slides": [{"title": "A"}, {"title": "B"}]})
     assert outline["look"] == "paper" and D.theme_for(outline) == "nature"

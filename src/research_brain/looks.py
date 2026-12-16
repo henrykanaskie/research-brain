@@ -35,11 +35,14 @@ LOOKS: dict[str, dict] = {
 DEFAULT = "presentation"
 
 # Slides: the built-in themes each look allows (app/slides_design.py), and the one it uses when the deck's own kind
-# (theme_for) picks one it doesn't. Expressive allows them all.
+# (theme_for) picks one it doesn't. No theme belongs to two looks that would then show the same deck: Expressive
+# allowed them all, so an ordinary deck was Lab in Expressive as in Presentation and choosing the style changed
+# nothing (the owner, 2026-12-15: "the different styles STILL don't work"). Its themes are the livelier ones.
 SLIDE_THEMES: dict[str, tuple[tuple[str, ...], str]] = {
     "presentation": (("lab", "conference", "minimal", "paper", "nature"), "lab"),
     "paper": (("nature", "paper", "minimal"), "nature"),
     "minimal": (("minimal",), "minimal"),
+    "expressive": (("gradient", "chalk", "blueprint"), "gradient"),
 }
 
 
