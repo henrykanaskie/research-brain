@@ -143,7 +143,10 @@
     a: 'ₐ', e: 'ₑ', h: 'ₕ', i: 'ᵢ', j: 'ⱼ', k: 'ₖ', l: 'ₗ', m: 'ₘ', n: 'ₙ', o: 'ₒ', p: 'ₚ', r: 'ᵣ', s: 'ₛ', t: 'ₜ', u: 'ᵤ', v: 'ᵥ', x: 'ₓ' };
   function uniText(s) {
     if (typeof s !== 'string' || !/[_^\\$]/.test(s)) return s;
-    const t = texLite(s);
+    // maths between dollar signs stays as written: the chart's picture has it typeset (static/figmath.js, mathSvg)
+    const keep = [];
+    if (window.RBFigMath) s = s.replace(/\$[^$\n]+\$/g, (m) => { keep.push(m); return `\u0004${keep.length - 1}\u0004`; });
+    const t = texLite(s).replace(/\u0004(\d+)\u0004/g, (x, i) => keep[+i]);
     return t.replace(/([\u0001\u0002])([^\u0003]*)\u0003/g, (m, k, body) => {
       const map = k === SUB ? SUBS : SUPS;
       return [...body].every((c) => map[c]) ? [...body].map((c) => map[c]).join('') : (k === SUB ? '_' : '^') + body;
@@ -2658,6 +2661,16 @@
     return t;
   }
   const plainOf = (s) => String(s).replace(/[\u0001\u0002\u0003]/g, '');
+  // A diagram's label keeps its maths between dollar signs as written: the finished diagram's maths is typeset
+  // (static/figmath.js, in diagramText). Measured, and wrapped, as the simple version of it (one formula is one word).
+  const MATH_RUN = /\$[^$\n]+\$/g;
+  function labelText(s) {
+    if (!window.RBFigMath) return texLite(s);
+    const keep = [];
+    const t = texLite(String(s == null ? '' : s).replace(MATH_RUN, (m) => { keep.push(m); return `\u0004${keep.length - 1}\u0004`; }));
+    return t.replace(/\u0004(\d+)\u0004/g, (x, i) => keep[+i]);
+  }
+  const mathWidthText = (s) => String(s).replace(MATH_RUN, (m) => plainOf(texLite(m)));
 
   // ---------------------------------------------------------------- ```diagram (a JSON graph, laid out by ELK)
   const SHAPES = new Set(['box', 'round', 'diamond', 'circle', 'note', 'data', 'database', 'start', 'end', 'pill', 'hexagon']);
@@ -2842,7 +2855,7 @@
     // a sub/superscript is drawn smaller
     let w = 0;
     let small = false;
-    for (const part of String(text).split(/([\u0001\u0002\u0003])/)) {
+    for (const part of mathWidthText(text).split(/([\u0001\u0002\u0003])/)) {
       if (part === SUB || part === SUP) { small = true; continue; }
       if (part === END) { small = false; continue; }
       w += measureCtx.measureText(part).width * (small ? 0.75 : 1);
@@ -2854,7 +2867,7 @@
     const lines = [];
     for (const para of String(text == null ? '' : text).split(/\n|<br\s*\/?>/i)) {
       let cur = '';
-      for (const w of para.split(/\s+/).filter(Boolean)) {
+      for (const w of para.match(/(?:\$[^$\n]+\$|[^\s$]+|\$)+/g) || []) {
         const next = cur ? cur + ' ' + w : w;
         if (cur && measure(next, size, weight) > max) { lines.push(cur); cur = w; } else cur = next;
       }
@@ -2896,7 +2909,7 @@
     const ins = new Map(), outs = new Map();
     for (const e of d.edges || []) { outs.set(String(e.from), (outs.get(String(e.from)) || 0) + 1); ins.set(String(e.to), (ins.get(String(e.to)) || 0) + 1); }
     const nodes = d.nodes.map((n) => {
-      const m = { ...n, _label: texLite(n.label != null ? n.label : n.id), _sub: n.sub != null && n.sub !== '' ? texLite(n.sub) : '' };
+      const m = { ...n, _label: labelText(n.label != null ? n.label : n.id), _sub: n.sub != null && n.sub !== '' ? labelText(n.sub) : '' };
       if (!m.shape) {
         const lab = String(n.label || '');
         if (/\?\s*$/.test(lab) || /^(is|are|does|do|can|should|if|whether)\b/i.test(lab)) m.shape = 'diamond';
@@ -2976,8 +2989,8 @@
     // a group is at least as wide as its title (wrapped past 240), and its top padding is the title's height, so a
     // long title never wraps onto the nodes below it
     const groups = (Array.isArray(d.groups) ? d.groups : []).map((g) => {
-      const gl = S ? wrap(texLite(g.label != null ? g.label : g.id), c ? 200 : 240, S.group[0], S.group[1], Math.round(S.group[0] * 1.3))
-        : wrap(texLite(g.label != null ? g.label : g.id), c ? 200 : 240, 11.5, 700, 15);
+      const gl = S ? wrap(labelText(g.label != null ? g.label : g.id), c ? 200 : 240, S.group[0], S.group[1], Math.round(S.group[0] * 1.3))
+        : wrap(labelText(g.label != null ? g.label : g.id), c ? 200 : 240, 11.5, 700, 15);
       const top = S ? Math.ceil(7 + gl.height + (c ? 9 : 12)) : Math.ceil(9 + gl.height + 6 + (c ? 10 : 14)), side = S ? (c ? 10 : 14) : c ? 12 : 18;
       return { id: String(g.id), _g: g, children: [], layoutOptions: { 'elk.padding': `[top=${top},left=${side},bottom=${side},right=${side}]`,
         // ELK reads a group's minimum size transposed in a top-down or bottom-up layout (measured: (300,80) came out
@@ -2998,7 +3011,7 @@
     const edges = (d.edges || []).map((e, i) => {
       const edge = { id: 'e' + i, sources: [String(e.from)], targets: [String(e.to)], _e: e };
       if (e.label) {
-        const t = S ? wrap(texLite(e.label), (c ? 112 : 150) * Math.max(1, S.edge[0] / 11), S.edge[0], S.edge[1], Math.round(S.edge[0] * 1.25)) : wrap(texLite(e.label), c ? 112 : 150, 11, 500, 14);
+        const t = S ? wrap(labelText(e.label), (c ? 112 : 150) * Math.max(1, S.edge[0] / 11), S.edge[0], S.edge[1], Math.round(S.edge[0] * 1.25)) : wrap(labelText(e.label), c ? 112 : 150, 11, 500, 14);
         edge.labels = [{ text: String(e.label), width: t.width + (S ? 6 : 14), height: t.height + (S ? 2 : 6), _t: t }];
       }
       return edge;
@@ -3166,7 +3179,7 @@
   function drawLegend(rows, x, y, t, out) {
     let cx = x;
     for (const r of rows) {
-      const tl = wrap(texLite(r.label), 200, 11.5, 500, 15);
+      const tl = wrap(labelText(r.label), 200, 11.5, 500, 15);
       if (r.style) out.push(`<line x1="${cx}" y1="${y}" x2="${cx + 22}" y2="${y}" ${edgeAttrs({ style: r.style }, t).attrs.replace(/marker-end="[^"]*"/, '')}/>`);
       else if (sciOf(t)) out.push(`<rect x="${cx}" y="${y - 6}" width="14" height="12" fill="${t.card}" stroke="${sciInk(t).line}" stroke-width="${sciOf(t).line}"/>`);
       else out.push(`<rect x="${cx}" y="${y - 6}" width="14" height="12" rx="3" fill="${mix(r.color, t.card, t.dark ? 0.3 : 0.16)}" stroke="${r.color}" stroke-width="1.2"/>`);
@@ -3193,14 +3206,14 @@
         const bandFill = uc ? mix(uc, t.card, t.dark ? 0.16 : 0.08) : K.band;
         groupsOut.push(S.band ? `<rect x="${c.x}" y="${c.y}" width="${c.width}" height="${c.height}" rx="${r}" fill="${bandFill}"${uc ? ` stroke="${uc}" stroke-width="${S.line}"` : ' stroke="none"'}/>`
           : `<rect x="${c.x}" y="${c.y}" width="${c.width}" height="${c.height}" rx="${r}" fill="none" stroke="${uc || K.frame}" stroke-width="${S.line}" stroke-dasharray="${S.frame === 'dotted' ? '1 2.5' : '4 3'}"/>`);
-        const gl = wrap(texLite(c._g.label != null ? c._g.label : c.id), Math.min(Math.max(80, c.width - 24), 240), S.group[0], S.group[1], Math.round(S.group[0] * 1.3));
+        const gl = wrap(labelText(c._g.label != null ? c._g.label : c.id), Math.min(Math.max(80, c.width - 24), 240), S.group[0], S.group[1], Math.round(S.group[0] * 1.3));
         // on a knockout of the band (or paper), so a connector entering the group never runs through its name
         titles.push(`<rect x="${(c.x + 6).toFixed(1)}" y="${(c.y + 4).toFixed(1)}" width="${(gl.width + 6).toFixed(1)}" height="${(gl.height + 4).toFixed(1)}" fill="${S.band ? bandFill : t.card}"/>`
           + textBlock(c.x + 9, c.y + 6 + gl.size, gl, t.ink, t, 'start'));
         continue;
       }
       groupsOut.push(`<rect x="${c.x}" y="${c.y}" width="${c.width}" height="${c.height}" rx="${t.radius != null ? t.radius + 2 : 14}" fill="${mix(col, t.card, t.dark ? 0.1 : 0.05)}" stroke="${mix(col, t.card, t.dark ? 0.45 : 0.35)}" stroke-width="1.1"/>`);
-      const gl = wrap(texLite(c._g.label != null ? c._g.label : c.id), Math.min(Math.max(80, c.width - 30), 240), 11.5, 700, 15);
+      const gl = wrap(labelText(c._g.label != null ? c._g.label : c.id), Math.min(Math.max(80, c.width - 30), 240), 11.5, 700, 15);
       titles.push(`<rect x="${(c.x + 10).toFixed(1)}" y="${(c.y + 9).toFixed(1)}" width="${(gl.width + 14).toFixed(1)}" height="${gl.height + 6}" rx="${(gl.height + 6) / 2}" fill="${mix(col, t.card, t.dark ? 0.24 : 0.13)}"/>`
         + textBlock(c.x + 17, c.y + 9 + 3 + gl.size, gl, mix(col, t.dark ? '#FFFFFF' : '#000000', t.dark ? 0.85 : 0.82), t, 'start').replace(/<text /g, '<text letter-spacing="0.2" '));
     }
@@ -3242,7 +3255,7 @@
     // the left or right side came over the name)
     const name = d.center || d.title;
     if (name) {
-      const nt = wrap(texLite(name), 200, 14, 700, 18), need = Math.max(54, nt.width / 2 + 22) + 12;
+      const nt = wrap(labelText(name), 200, 14, 700, 18), need = Math.max(54, nt.width / 2 + 22) + 12;
       boxes.forEach((x, i) => {
         const a = -Math.PI / 2 + (2 * Math.PI * i) / k;
         R = Math.max(R, Math.abs(Math.cos(a)) * x.b.w / 2 + Math.abs(Math.sin(a)) * x.b.h / 2 + need);
@@ -3269,7 +3282,7 @@
       const byId = new Map(pos.map((p) => [String(p.n.id), p]));
       const placed = [];
       // the circle in the middle, behind the cycle's name (labels keep off it)
-      ctl = center ? wrap(texLite(center), Math.min(200, R * 1.1), 14, sciOf(t) ? 500 : 700, 18) : null;
+      ctl = center ? wrap(labelText(center), Math.min(200, R * 1.1), 14, sciOf(t) ? 500 : 700, 18) : null;
       midR = ctl ? Math.min(R * 0.55, Math.max(54, ctl.width / 2 + 22)) : 0;
       for (const e of d.edges) {
         const a = byId.get(String(e.from)), b = byId.get(String(e.to));
@@ -3282,7 +3295,7 @@
         arrows.push(`<path data-edge="${esc(String(e.from))}>${esc(String(e.to))}" data-points="${p0.x.toFixed(1)},${p0.y.toFixed(1)} ${p1.x.toFixed(1)},${p1.y.toFixed(1)}" d="M${p0.x.toFixed(1)},${p0.y.toFixed(1)} A${R.toFixed(1)},${R.toFixed(1)} 0 ${large} 1 ${p1.x.toFixed(1)},${p1.y.toFixed(1)}" ${attrs}/>`);
         if (e.label) {
           const am = (a0 + a1) / 2;
-          const lt = wrap(texLite(e.label), 120, 11, 500, 14);
+          const lt = wrap(labelText(e.label), 120, 11, 500, 14);
           const lw = lt.width + 14, lh = lt.height + 6;
           // on the arc's middle, moved in or out along the radius (then along the arc) until it is clear of every
           // step's box and of the other labels: between two big boxes the middle of a short arc is a box's corner
@@ -3337,7 +3350,7 @@
     let titleH = 0;
     const center = d.center || d.title;
     if (center) {
-      const tl = wrap(texLite(center), x1 + colW - x0, 14, sciOf(t) ? 500 : 700, 18);
+      const tl = wrap(labelText(center), x1 + colW - x0, 14, sciOf(t) ? 500 : 700, 18);
       out.push(textBlock((x0 + x1 + colW) / 2, 14 + 13, tl, t.ink, t));
       titleH = tl.height + 16;
     }
@@ -3371,7 +3384,7 @@
       }
       arrows.push(`<path data-edge="${esc(String(e.from))}>${esc(String(e.to))}" data-points="${pts.map((p) => `${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(' ')}" d="${path}" ${attrs}/>`);
       if (e.label) {
-        const lt = wrap(texLite(e.label), 130, 11, 500, 14);
+        const lt = wrap(labelText(e.label), 130, 11, 500, 14);
         labelPill(lx, ly, { width: lt.width + 14, height: lt.height + 6, _t: lt }, t, labels);
       }
     }
@@ -3391,10 +3404,12 @@
     let raw = typeof src === 'string' ? parseJSON(src, 'diagram') : JSON.parse(JSON.stringify(src));
     const T = figTarget(FE ? FE.styleIn(raw) : null, null, opts && opts.venue);
     const st = FE ? FE.drawStyle(raw) : null;  // its look (static/looks.js) and its own edits
-    if (!st) return diagramText0(raw, t, room, T);
+    // its maths typeset (static/figmath.js): in the answer, saved, and on a slide
+    const typeset = async (r) => (window.RBFigMath && window.RBFigMath.has(r.svg) ? { ...r, svg: await window.RBFigMath.svg(r.svg) } : r);
+    if (!st) return typeset(await diagramText0(raw, t, room, T));
     raw = FE.restyleDiagram(FE.bare(raw), st);
     const r = await diagramText0(raw, { ...FE.theme(t, st), _dopts: FE.diagramOpts(st) }, room, T);
-    return { ...r, svg: FE.finishSvg(r.svg, st) };
+    return typeset({ ...r, svg: FE.finishSvg(r.svg, st) });
   }
   /** How many times the connectors of a laid-out diagram cross each other (two edges' segments cutting through one
    *  another; edges that only meet at a node, or run along each other, do not count). */
@@ -4298,6 +4313,8 @@
     B.saveFile(name + '.eps', 'application/postscript', FE.epsOf(pic.canvas, ps.w * 0.75, ps.h * 0.75));
     say(`Saved the EPS as a picture at ${Math.round(pic.dpi)} DPI: the figure couldn’t be drawn as vectors${vec.why ? ` (${vec.why})` : ''}.`, 'info');
   }
+  /** A chart's or diagram's SVG with its maths typeset (static/figmath.js); unchanged when it has none. */
+  const mathSvg = async (svg) => (window.RBFigMath && window.RBFigMath.has(svg) ? window.RBFigMath.svg(svg) : svg);
   const sized = (svg) => { const m = /<svg\b[^>]*>/i.exec(svg) || ['']; const a = (n) => parseFloat((new RegExp(`\\s${n}="([\\d.]+)`).exec(m[0]) || [0, '0'])[1]); return { w: a('width'), h: a('height') }; };
   /** A chart as a file in the paper colours: { svg, w, h, kind, target } (target: the journal it is for, or null). */
   async function paperChart(src) {
@@ -4305,10 +4322,11 @@
     if (isSimple(spec) && checkSimple(spec) === 'timeline') {
       const T = figTarget(window.RBFigEdit ? window.RBFigEdit.styleIn(spec) : null, spec.size, true);
       const r = styledTimeline(spec, paper(), T && !T.own ? Math.round(T.w) : 640);
-      return T && r.w > 0 ? { svg: r.svg, w: r.w, h: r.h, kind: 'timeline', target: { ...T, k: T.w / r.w } } : { svg: r.svg, w: r.w, h: r.h, kind: 'timeline', target: null };
+      const svg = await mathSvg(r.svg);
+      return T && r.w > 0 ? { svg, w: r.w, h: r.h, kind: 'timeline', target: { ...T, k: T.w / r.w } } : { svg, w: r.w, h: r.h, kind: 'timeline', target: null };
     }
     const view = await vegaView(spec, paper(), 'none', printWidth(spec), null, { venue: true });
-    try { const svg = await view.toSVG(), z = sized(svg); return { svg, w: z.w, h: z.h, kind: 'chart', target: view._rbTarget && z.w > 0 ? { ...view._rbTarget, k: view._rbTarget.w / z.w } : null }; } finally { view.finalize(); }
+    try { const svg = await mathSvg(await view.toSVG()), z = sized(svg); return { svg, w: z.w, h: z.h, kind: 'chart', target: view._rbTarget && z.w > 0 ? { ...view._rbTarget, k: view._rbTarget.w / z.w } : null }; } finally { view.finalize(); }
   }
 
   // ---------------------------------------------------------------- Open larger (charts and diagrams)
@@ -4425,6 +4443,8 @@
       const view = await vegaView(spec, t, 'svg', width, box, { venue: true });
       box._rbView = view;
       const svg = box.querySelector('svg');
+      // its maths typeset where it is drawn (the labels Vega wrote with the TeX in them)
+      if (svg && window.RBFigMath && window.RBFigMath.has(svg.outerHTML)) await window.RBFigMath.inPlace(svg).catch(() => {});
       if (svg) { svg.style.maxWidth = '100%'; svg.style.height = 'auto'; svg.setAttribute('role', 'img');
         svg.setAttribute('aria-label', slug(spec, 'chart').replace(/-/g, ' ')); }
       // what the figure check could not repair, as a small chip under the chart
@@ -4453,6 +4473,16 @@
         } else {
           const view = await vegaView(spec, paper(), 'none', printWidth(spec));
           view.background('#FFFFFF');
+          // with maths in its words: drawn from its typeset SVG (Vega's own picture has the TeX as written)
+          const svg = await mathSvg(await view.toSVG());
+          if (svg.includes('rb-math-label')) {
+            const z = sized(svg);
+            view.finalize();
+            blob = await pngBlob((scale) => pngOfSvg(svg, z.w, z.h, scale));
+            if (!blob) { say('This chart is too large to save as a picture. Try Save SVG.', 'error'); return; }
+            B.saveFile(slug(spec, 'chart') + '.png', 'image/png', blob);
+            return;
+          }
           // 3x for papers and slides; a canvas too big to encode gives no image (toBlob hands back null, and the
           // download went to the address "null"), so it steps down to 2x and 1x before giving up
           blob = await pngBlob(async (scale) => { const canvas = await view.toCanvas(scale); return new Promise((res) => canvas.toBlob(res, 'image/png')); });
@@ -4948,7 +4978,7 @@
   }
 
   window.RBFigures = { captionOf, withCaption, captionLine, attachCaption, numberFigures, FIGURE_LANGS, isPanels, paperChartSvg, paperDiagram, checkChart, checkDiagram, checkSimple, expandSimple, isSimple, fixVegaLite, diagramText, vegaView, parseJSON, slug, catOrder, safeArith, vlFor,
-    timelineSvg, styledTimeline, texLite, fromMermaid, toCSV, cleanRows, theme, paper, chartConfig, roomWidth, printWidth, pngOfSvg,
+    timelineSvg, styledTimeline, texLite, mathSvg, fromMermaid, toCSV, cleanRows, theme, paper, chartConfig, roomWidth, printWidth, pngOfSvg,
     parseTable, looksTabular, guessMap, saneMap, tableChart, tableBlock, tableOf, tableErrorFor: (tb, y) => { const c = tableCol(tb, y), e = c ? errorFor(tb, c) : null; return e ? e.key : null; }, tableBrief, mappingRequest, mapFromAnswer, askMapping, TABLE_KINDS, TABLE_ROWS,
     figureCheck, figureChecks: FIG_CHECKS, isPlaceholder, checkChip, palette: () => JSON.parse(JSON.stringify(PAL)), seriesDashes,
     VENUES, VENUE_IDS, COL_NAMES, OTHER_WIDTHS, venueTarget, venuePresets, presetTarget, figTarget, targetNow, paperChart, edgeCrossings,

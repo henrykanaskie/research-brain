@@ -81,7 +81,7 @@
 .sl-slide .sl-cap{position:absolute;font-size:1.9cqw;font-style:italic;text-align:center;z-index:2}
 .sl-slide .sl-cite{position:absolute;left:7%;right:7%;bottom:2%;font-size:1.5cqw;opacity:.7;z-index:2;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .sl-slide .sp{position:absolute;box-sizing:border-box;z-index:1}
-.sl-slide .sp-t{display:flex;flex-direction:column;overflow:hidden;z-index:1}
+.sl-slide .sp-t{display:flex;flex-direction:column;overflow:visible;z-index:1}
 .sl-slide .sp-t.m{justify-content:center}.sl-slide .sp-t.b{justify-content:flex-end}
 .sl-slide .sp-p{margin:0;white-space:pre-wrap;overflow-wrap:anywhere;font-kerning:normal;text-rendering:geometricPrecision}
 .sl-slide .sp-p.bul{display:grid;grid-template-columns:var(--hang) 1fr}
@@ -554,7 +554,7 @@
     // drawn at a slide's width (a chart in the chat is drawn at the chat's, often tall): its own proportions go to the plan
     const make = kind === 'diagram'
       ? Promise.resolve().then(() => F.diagramText(src, th, 960)).then((o) => o && o.svg)
-      : F.vegaView(src, th, 'none', 760).then(async (view) => { const svg = await view.toSVG(); view.finalize(); return svg; });
+      : F.vegaView(src, th, 'none', 760).then(async (view) => { const svg = await view.toSVG(); view.finalize(); return F.mathSvg ? F.mathSvg(svg) : svg; });
     const pr = make.then((svg) => {
       if (!svg) { per.set(key, null); return null; }
       const full = svg.includes('xmlns') ? svg : svg.replace('<svg', `<svg xmlns="${SVGNS}"`);

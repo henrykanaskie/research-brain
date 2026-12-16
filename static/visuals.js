@@ -416,8 +416,17 @@
         const err = parseSvgError(shown);
         if (err) return err;
         busy(fig, false);
-        fig.replaceChildren(el('img', { src: 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(shown), alt: 'Figure' }));
+        const img = el('img', { src: 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(shown), alt: 'Figure' });
+        fig.replaceChildren(img);
         t.code.firstChild.textContent = raw;
+        // its maths typeset (static/figmath.js): the picture is replaced once that is done, and slides, Save image
+        // and Polish take the typeset one (they read the picture); fig._rbMath says when it is there
+        const FM = window.RBFigMath;
+        if (FM && FM.has(shown)) {
+          fig._rbMath = FM.svg(shown).then((out) => {
+            if (out !== shown && img.isConnected) img.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(out);
+          }, () => {});
+        }
         return '';
       };
       const fail = (why) => {

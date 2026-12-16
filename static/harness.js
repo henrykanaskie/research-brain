@@ -75,6 +75,8 @@
       }
       if (lang === 'chart' && F && F.vegaView) {
         const view = await F.vegaView(src, F.paper(), 'none', 640);
+        const typeset = F.mathSvg ? await F.mathSvg(await view.toSVG()) : '';
+        if (typeset.includes('rb-math-label')) { view.finalize(); const sz = /<svg\b[^>]*\swidth="([\d.]+)"[^>]*\sheight="([\d.]+)"/.exec(typeset); if (sz) return await svgPng(typeset, +sz[1], +sz[2], 2); }
         const canvas = await view.toCanvas(2);
         if (canvas.width > 1600) { const c = document.createElement('canvas'); const k = 1600 / canvas.width; c.width = 1600; c.height = Math.round(canvas.height * k); c.getContext('2d').drawImage(canvas, 0, 0, c.width, c.height); return c.toDataURL('image/png'); }
         return canvas.toDataURL('image/png');

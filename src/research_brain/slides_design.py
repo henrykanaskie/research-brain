@@ -1494,8 +1494,18 @@ def _figure(prims, s, t, ctx):
         txw = tx + cw - G.PADX - txx
         hi, lo = _role(t, "note", kind="body")
         z = next((c for c in G.steps(hi, lo) if all(text_height([_para(txt, c, t, line=1.18)], W * txw) <= H * (ch - 0.03) for txt, _ in tops)), None)
+        # each card as tall as its text (at least its number), the text level with the number, and the cards
+        # together centred beside the figure: shared out evenly, a short point sat in the middle of a tall empty card
+        d = 0.034
+        pad = 0.018
+        need = [max(d * W / H, text_height([_para(txt, z or lo, t, line=1.18)], W * txw) / H + 0.012) + 2 * pad for txt, _ in tops]
+        sized = z is not None and sum(need) + gap_ * (n - 1) <= bottom - y
+        hs = need if sized else [ch] * n
+        tp = pad if sized else 0.012  # (shared out evenly: the text has the room its size was chosen for)
+        top0 = y + max(0.0, (bottom - y) - (sum(hs) + gap_ * (n - 1))) / 2
         for i, (txt, _sb) in enumerate(tops):
-            cy = y + i * (ch + gap_)
+            ch = hs[i]
+            cy = top0 + sum(hs[:i]) + gap_ * i
             col = t["accent"] if i % 2 == 0 else t["accent2"]
             card = t.get("card")
             if card == "rule":
@@ -1504,11 +1514,10 @@ def _figure(prims, s, t, ctx):
                 prims.append(_rect(tx, cy, cw, ch, None, line=t["rule"], lw=1, role="card"))
             else:
                 prims.append(_rect(tx, cy, cw, ch, t["surface"], radius=0.06 if card == "soft" else 0.03, role="card"))
-            d = 0.034
-            prims.append({"type": "oval", "x": tx + G.PADX, "y": cy + 0.018, "w": d, "h": d * W / H, "fill": col, "line": None})
-            prims.append(_text(tx + G.PADX, cy + 0.018, d, d * W / H, [_para(str(i + 1), G.LABEL, t, color=t.get("on_accent", "#FFFFFF"),
-                                                                             bold=True, align="c", line=1.0)], valign="m", role="badge"))
-            prims.append(_text(txx, cy + 0.012, txw, ch - 0.024, [_para(txt, z or lo, t, line=1.18)], valign="m", fit=z is None))
+            prims.append({"type": "oval", "x": tx + G.PADX, "y": cy + pad, "w": d, "h": d * W / H, "fill": col, "line": None})
+            prims.append(_text(tx + G.PADX, cy + pad, d, d * W / H, [_para(str(i + 1), G.LABEL, t, color=t.get("on_accent", "#FFFFFF"),
+                                                                           bold=True, align="c", line=1.0)], valign="m", role="badge"))
+            prims.append(_text(txx, cy + tp, txw, ch - 2 * tp, [_para(txt, z or lo, t, line=1.18)], valign="t" if sized else "m", fit=z is None))
     else:
         _list_box(prims, pts, t, tx, y, cw, bottom - y, hi=20, lo=12, valign="m")
     _figure_frame(prims, s, t, ctx, (fx, y, fw, bottom - y), have, lead=lead)
@@ -1927,7 +1936,7 @@ def _figure_frame(prims, s, t, ctx, box, have, align="l", lead="", alt=None):
     cap_h = 0.0
     if cap:
         cp = [_para(lead + cap, G.LABEL, t, color=t["muted"], italic=not lead, align=align, line=1.15)]
-        cap_h = min(0.09, text_height(cp, W * w) / H + 0.012)
+        cap_h = min(0.09, text_height(cp, W * w) / H + 0.02)  # (room for an italic line's descenders)
         prims.append(_text(x, y + h - cap_h + 0.008, w, cap_h - 0.008, cp, role="caption"))
     fh = h - cap_h
     if have:

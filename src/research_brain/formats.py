@@ -502,7 +502,7 @@ register(
     "Only when the user asks for a diagram (or picks Diagram), or when the answer is a structure prose can't make "
     "clear: many connected parts with branches, loops or groups. Not for a simple list of steps, not as decoration, "
     "and not in an answer that explains it well in words. At most ONE per answer unless the user asks for several "
-    "(never one per section), none that restates a list, table or text already in the answer, and none when the "
+    "or for slides that need them (never one per section), none that restates a list, table or text already in the answer, and none when the "
     "user asked for another format (a chart, a table, slides, a page, code, a summary) and not for a diagram. "
     "Never for a physical system (apparatus, a device, energy levels): that is a ```svg drawing.",
     "Write JSON: \"nodes\" [{\"id\", \"label\", optional \"sub\", \"group\"}], \"edges\" [{\"from\", \"to\", optional "
@@ -534,13 +534,17 @@ SVG_CRAFT = (
     "a thin leader line, and give the quantities the papers give (lengths, voltages, pressures, energies, with "
     "units). Format: <svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 W H\"> about 900 wide, white "
     "background, 1.5 to 2 px dark strokes, pale fills that tell materials apart and ONE accent colour for the beam "
-    "or whatever the answer is about, <text>/<tspan> with Unicode for maths, labels of 13 to 15 px, nothing "
+    "or whatever the answer is about, labels of 13 to 15 px, nothing "
     "overlapping or cut off at the edge. Panels (a), (b), (c) only when each shows something different: the side "
-    "view, a cross-section, the potential along the axis.")
+    "view, a cross-section, the potential along the axis. " + "MATHS in a label is LaTeX between dollar signs, inside "
+    "the <text>: \"Anode ($+V_d$)\", \"$\\dot m_i$\", \"$n_e \\approx 10^{17}\\,\\mathrm{m^{-3}}$\"; the app "
+    "typesets it. Never write a subscript as V_d or a power as 10^17 outside dollar signs.")
 SVG_RICH = (
     "Draw the thing itself, each part as the shape it has, placed where it sits; never named boxes joined by arrows. "
-    "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 W H\">, white bg, <text>/<tspan> math, wavy photons, panels.")
-SVG_LITE = "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 640 320\">, white bg, shapes, <text> math."
+    "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 W H\">, white bg, maths in <text> as $LaTeX$ "
+    "(\"Anode ($+V_d$)\": the app typesets it), wavy photons, panels.")
+SVG_LITE = ("<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 640 320\">, white bg, shapes, <text> labels, "
+            "maths in them as $LaTeX$ (\"$V_d$\").")
 SVG_EXAMPLE = ""
 register(
     "svg",
@@ -700,7 +704,7 @@ SLIDES_RICH = (
     '(a figure across the whole slide); "quote" (quote, by); "closing" (title, subtitle). Slide text may use LaTeX: '
     '$...$ inside a line, and $$...$$ as a point of its own for a displayed equation. Cite sources with "cite": '
     '"[[note-id]] p. 3". Draw the charts or diagrams the talk needs before the slides block and refer to them by '
-    "number (charts for the numbers; at most one diagram, unless the user asks for more). The app adds an agenda, "
+    "number: as many as the talk needs (SLIDE_FIGURES says how). The app adds an agenda, "
     "references and a closing slide when a deck needs them. "
     'Talks: when the request is a 12-minute conference talk, a program review or a lightning talk, set "skeleton" '
     'on the outline: "conference-12" (9 to 12 content slides; beats in order: question and why it matters, what '
@@ -717,6 +721,18 @@ SLIDES_RICH = (
     '(title, options: the columns, up to 8; criteria: the rows, up to 10; cells: one list per criterion with one '
     'entry per option; optional "emphasis": an option name or number; "caption"): a cell is "yes", "no", '
     '"partial", "" or at most three words; never type tick or cross characters. Use "table" for numbers.')
+# The owner, 2026-12-15: "the ai slides make should also be able to make accurate and quality figures and diagrams
+# that are inserted into the slide". A slides request got no drawing guidance at all (a diagram request gets SVG_CRAFT),
+# and was told to draw at most one diagram. It goes with every slides request now (app/intent.py hint).
+SLIDE_FIGURES = (
+    "FIGURES FOR THE SLIDES: draw every figure a figure slide shows, before the ```slides block, each as good as a "
+    "figure in a paper. A ```chart for numbers: real values from the papers, cited in the text after it; values read "
+    "off a published plot say so in the subtitle (\"approx., read from Fig. 3 of [[note-id]]\"); numbers from general "
+    "knowledge say so; never invent data. A ```svg drawing for anything physical (a device, an apparatus, a mechanism, "
+    "particle paths, energy levels): " + SVG_CRAFT + " A ```diagram for a process or a structure. Made for a slide: one "
+    "message per figure, few words, labels large enough to read across a room (15 px or more in a drawing 900 wide), "
+    "every label inside the drawing and clear of lines and other labels. When a paper in the library has the figure "
+    "itself, show it (\"Fig. 3 in [[note-id]]\") rather than redrawing it.")
 SLIDES_EXAMPLE_RICH = (
     '{"title": "Breathing-mode suppression by flow pulsing", "slides": ['
     '{"layout": "title", "title": "Pulsing the anode flow tames the breathing mode", "subtitle": "Group meeting, '

@@ -866,6 +866,7 @@
       } catch { /* no such scale */ }
     }
     let svg = await view.toSVG();
+    if (window.RBFigures && window.RBFigures.mathSvg) svg = await window.RBFigures.mathSvg(svg);  // its maths typeset
     const check = view._rbCheck || null;  // what the figure check could not repair (static/figures.js)
     view.finalize();
     // a word the spec doesn't hold (an axis titled by Vega itself, "Count"): replaced on the drawing

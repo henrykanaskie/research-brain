@@ -491,6 +491,11 @@ def hint(question: str, tier: str = "rich", found: dict | None = None) -> str:
         from . import formats
         return (f"\n\n({lead}. Answer with one figure and a short caption; no other format. {AVOID[kind]} "
                 f"For a drawing: {formats.SVG_CRAFT})")
+    if kind == "slides" and tier != "lite":  # the figures the slides show are made as carefully as the slides
+        from . import formats
+        lead = (f"The user chose {WHAT[kind]} for this answer in the app" if d.get("chosen") else f"The user wants {WHAT[kind]}")
+        return (f"\n\n({lead}: answer with a ```slides block, and before it the figures its figure slides show. "
+                f"{AVOID[kind]} {formats.SLIDE_FIGURES})")
     if d.get("chosen"):  # picked in the app: stated as an instruction, not a guess
         if tier != "lite":
             return (f"\n\n(The user chose {WHAT[kind]} for this answer in the app. Answer with one ```{BLOCK[kind]} "

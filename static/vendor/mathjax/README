@@ -1,0 +1,2 @@
+MathJax 3.2.2 (npm mathjax@3.2.2, es5/tex-svg-full.js; tarball sha1 c754d7b46a679d7f3fa03543d6b8bf124ddf9f6b).
+Used by static/figmath.js to typeset the maths in figures as SVG paths. Apache-2.0 (LICENSE).
