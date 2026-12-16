@@ -21,6 +21,7 @@ def voice(tmp_path, monkeypatch):
     from research_brain import voice as v
     v._state.update(state="", progress=0.0, error="", step="")
     v._dstate.update(state="", progress=0.0, error="", step="")
+    monkeypatch.setattr(v, "apple_gpu", lambda: False)  # (the tests below that are about a Mac's graphics chip say so)
     return v
 
 
@@ -170,3 +171,51 @@ def test_what_the_voice_packages_need_is_pinned_in_time(monkeypatch, tmp_path):
         monkeypatch.setattr(voice.subprocess, "run", lambda *a, h=helptext, **k: types.SimpleNamespace(stdout=h))
         cmd = voice._pip_command(voice.HEAR_PACKAGES)
         assert cmd[1:4] == ["-m", "pip", "install"] and ("--uploaded-prior-to" in cmd) is pinned and cmd[-2:] == voice.HEAR_PACKAGES
+
+
+def test_on_apple_silicon_dictation_is_the_large_model_on_the_graphics_chip(voice, monkeypatch):
+    """The owner, 2026-12-15: "the speech to text is really extremely bad" (base.en), and of a 1.6 GB model "that is
+    too big". On a Mac with Apple silicon accurate dictation is Whisper large-v3-turbo in a 4-bit copy (464 MB), run
+    by mlx-whisper without the 570 MB of torch it names and never loads for this."""
+    monkeypatch.setattr(voice, "apple_gpu", lambda: True)
+    assert voice.dictation_status()["size_mb"] < 1000
+    calls = []
+    monkeypatch.setattr(voice, "_make_env", lambda step: (calls.append("env"), _env(voice)))
+    monkeypatch.setattr(voice, "_pip", lambda pk, step, label, p: calls.append(("pip", tuple(pk))))
+    monkeypatch.setattr(voice, "_fetch_gpu_model", lambda: (calls.append("fetch"), (voice.root() / "whisper-gpu").mkdir()))
+    monkeypatch.setattr(voice, "_fetch_whisper", lambda model: calls.append(("small", model)))
+    voice._install_dictation()
+    assert calls[0] == "env" and calls[-1] == "fetch" and not any(c[0] == "small" for c in calls if isinstance(c, tuple))
+    pips = [c[1] for c in calls if isinstance(c, tuple) and c[0] == "pip"]
+    assert pips[0] == ("mlx-whisper==0.4.3", "--no-deps")           # alone: its torch is never fetched
+    assert not any(p.startswith(("torch", "faster-whisper")) for p in pips[1])
+    assert all("==" in p for p in pips[1]) and any(p.startswith("mlx==") for p in pips[1])
+    assert voice.dictate_ready() and voice.dictate_model() == "large-v3-turbo" and voice._dstate["state"] == "ready"
+    req = voice.stt_request("1", "/tmp/a.wav", voice.dictate_model(), "Terms: Hall thrusters.", accurate=True)
+    assert req["gpu"] == str(voice.root() / "whisper-gpu") and req["prompt"] == "Terms: Hall thrusters."
+    assert "gpu" not in voice.stt_request("2", "/tmp/a.wav")           # voice mode's hearing is as it was
+
+
+def test_small_en_set_up_before_is_used_on_apple_silicon_until_the_large_model_is(voice, monkeypatch):
+    monkeypatch.setattr(voice, "apple_gpu", lambda: True)
+    _env(voice, ".ok-whisper", ".ok-dictate")
+    assert voice.dictate_model() == "small.en" and not voice.dictate_ready()   # works, and the better one is offered
+    (voice.root() / "whisper-gpu").mkdir()
+    (voice.root() / ".ok-dictate-gpu").write_text("x")
+    assert voice.dictate_ready() and voice.dictate_model() == "large-v3-turbo"
+
+
+def test_opening_the_microphone_to_dictate_loads_the_model(voice, monkeypatch):
+    monkeypatch.setattr(voice, "apple_gpu", lambda: True)
+    heard = []
+    monkeypatch.setattr(voice.worker, "hear", lambda wav, model="base.en", prompt="", accurate=False: heard.append((len(wav), model)) or "")
+    voice.warm_dictation()
+    assert heard == []  # not set up: nothing to load
+    _env(voice, ".ok-dictate-gpu")
+    (voice.root() / "whisper-gpu").mkdir()
+    voice.warm_dictation()
+    import threading
+    for t in threading.enumerate():
+        if t.name == "rb-dictation-warm":
+            t.join(5)
+    assert heard and heard[0][1] == "large-v3-turbo" and heard[0][0] > 15000   # half a second of silence, as a WAV

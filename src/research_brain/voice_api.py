@@ -107,7 +107,7 @@ def install(app: FastAPI, *, store, index) -> None:
     @app.post("/api/voice/install", status_code=202)
     def api_voice_install(part: str = "voice"):
         """Set up the natural voice (voice.py): one-time, about 330 MB, in the background. part=dictation sets up
-        accurate dictation instead (Whisper small.en, about 480 MB, without the voice)."""
+        accurate dictation instead (without the voice: Whisper large-v3-turbo on a Mac with Apple silicon, small.en elsewhere)."""
         from . import voice as voice_mod
         if part not in ("voice", "dictation"):
             raise HTTPException(400, "part is voice or dictation")
@@ -124,9 +124,12 @@ def install(app: FastAPI, *, store, index) -> None:
         return voice_mod.status()
 
     @app.post("/api/voice/warm")
-    def api_voice_warm():
+    def api_voice_warm(purpose: str = "voice"):
         from . import voice as voice_mod
-        voice_mod.warm()
+        if purpose == "dictate":
+            voice_mod.warm_dictation()   # the microphone was opened to dictate: its model loads now
+        else:
+            voice_mod.warm()
         return {"ok": True}
 
     @app.put("/api/voice/settings")

@@ -24,6 +24,7 @@ import hashlib
 import json
 import os
 import shutil
+import platform
 import subprocess
 import sys
 import tempfile
@@ -50,6 +51,19 @@ NOT_NEWER = "2026-11-27T00:00:00Z"
 WHISPER_MODEL = "base.en"  # about 140 MB; transcribes a few seconds of speech in under half a second
 DICTATE_MODEL = "small.en"  # about 480 MB; a few times slower than base.en on a CPU, clearly more accurate
 DICTATE_SIZE_MB = 600       # its download plus the environment, when the voice isn't set up
+# On a Mac with Apple silicon, dictation runs Whisper large-v3-turbo on the graphics chip (mlx-whisper), in a 4-bit
+# copy. Measured on an M2 Max against the same clips (2026-12-15): as accurate as the full 1.6 GB model, more so
+# than small.en, at 0.4 s for ten seconds of speech where small.en takes 1.9 s and the same model on the processor
+# 5.7 s. The owner had base.en ("really extremely bad") and would not have 1.6 GB ("that is too big").
+GPU_MODEL = "large-v3-turbo"
+GPU_REPO = "mlx-community/whisper-large-v3-turbo-q4"   # 464 MB
+# mlx-whisper names torch among what it needs, and uses it only to convert models (its torch_whisper.py): 570 MB
+# that dictation never loads. So it is installed alone, then what it does use.
+GPU_PACKAGES = ["mlx-whisper==0.4.3", "--no-deps"]
+GPU_NEEDS = ["mlx==0.32.5", "numpy==2.5.5", "tqdm==4.70.1", "more-itertools==11.2.1", "tiktoken==0.14.0",
+             "huggingface_hub==2.5.0", "numba==0.68.1", "scipy==1.18.1", "soundfile==0.14.0"]
+GPU_SIZE_MB = 470
+GPU_SOFTWARE_MB = 500   # mostly mlx (250), numba and scipy
 PROMPT_BEFORE_CHARS = 200   # the text already in the box that a phrase continues
 PROMPT_VOCAB_CHARS = 600    # words from the library (Whisper reads at most about 224 tokens of prompt)
 DEFAULT_VOICE = "af_heart"
@@ -93,14 +107,30 @@ def whisper_software() -> bool:
     return _python().exists() and ((root() / ".ok-whisper").exists() or (root() / ".ok-hear").exists())
 
 
-def dictate_ready() -> bool:
-    """Accurate dictation is set up: the environment, Whisper and its small.en model."""
+def apple_gpu() -> bool:
+    """A Mac with Apple silicon: dictation's model runs on its graphics chip."""
+    return sys.platform == "darwin" and platform.machine() == "arm64"
+
+
+def gpu_ready() -> bool:
+    return apple_gpu() and _python().exists() and (root() / ".ok-dictate-gpu").exists() and (root() / "whisper-gpu").is_dir()
+
+
+def small_ready() -> bool:
     return whisper_software() and (root() / ".ok-dictate").exists() and (root() / "whisper").is_dir()
 
 
+def dictate_ready() -> bool:
+    """Accurate dictation is set up: on Apple silicon the large model on the graphics chip, elsewhere small.en."""
+    return gpu_ready() if apple_gpu() else small_ready()
+
+
 def dictate_model() -> str:
-    """The model dictation uses now: small.en once it's set up, else voice mode's base.en, else "" (none)."""
-    if dictate_ready():
+    """The model dictation uses now: the accurate one once it's set up (on Apple silicon large-v3-turbo; small.en
+    elsewhere, and there too until the large one is fetched), else voice mode's base.en, else "" (none)."""
+    if gpu_ready():
+        return GPU_MODEL
+    if small_ready():
         return DICTATE_MODEL
     if hear_ready():
         return WHISPER_MODEL
@@ -112,7 +142,10 @@ def dictation_status() -> dict:
     if not st["state"]:
         st["state"] = "ready" if dictate_ready() else "missing"
     st["model"] = dictate_model()
-    st["size_mb"] = DICTATE_SIZE_MB if not whisper_software() else 480
+    if apple_gpu():
+        st["size_mb"] = GPU_SIZE_MB + GPU_SOFTWARE_MB
+    else:
+        st["size_mb"] = DICTATE_SIZE_MB if not whisper_software() else 480
     return st
 
 
@@ -278,6 +311,13 @@ def _fetch_whisper(model: str) -> None:
     _sub([str(_python()), "-c", code, str(root() / "whisper"), model], 3600)
 
 
+def _fetch_gpu_model() -> None:
+    """Download dictation's model for the graphics chip into voice/whisper-gpu (from Hugging Face)."""
+    code = ("import sys; from huggingface_hub import snapshot_download; "
+            "snapshot_download(sys.argv[2], local_dir=sys.argv[1])")
+    _sub([str(_python()), "-c", code, str(root() / "whisper-gpu"), GPU_REPO], 3600)
+
+
 def _job(sid: str, name: str, fn) -> None:
     """A setup is listed with its time and a Stop while it runs (app/cancel.py job())."""
     from . import cancel
@@ -292,12 +332,19 @@ def _install_dictation() -> None:
         root().mkdir(parents=True, exist_ok=True)
         if not _python().exists():
             _make_env(step)
-        if not whisper_software():
-            _pip(HEAR_PACKAGES + ["soundfile==0.14.0"], step, "Installing the listening software", 0.15)
-            (root() / ".ok-whisper").write_text(time.strftime("%Y-%m-%d"), encoding="utf-8")
-        step("Downloading the dictation model (about 480 MB)", 0.35)
-        _fetch_whisper(DICTATE_MODEL)
-        (root() / ".ok-dictate").write_text(time.strftime("%Y-%m-%d"), encoding="utf-8")
+        if apple_gpu():
+            _pip(GPU_PACKAGES, step, "Installing the listening software", 0.1)
+            _pip(GPU_NEEDS, step, "Installing the listening software", 0.15)
+            step(f"Downloading the dictation model (about {GPU_SIZE_MB} MB)", 0.35)
+            _fetch_gpu_model()
+            (root() / ".ok-dictate-gpu").write_text(time.strftime("%Y-%m-%d"), encoding="utf-8")
+        else:
+            if not whisper_software():
+                _pip(HEAR_PACKAGES + ["soundfile==0.14.0"], step, "Installing the listening software", 0.15)
+                (root() / ".ok-whisper").write_text(time.strftime("%Y-%m-%d"), encoding="utf-8")
+            step("Downloading the dictation model (about 480 MB)", 0.35)
+            _fetch_whisper(DICTATE_MODEL)
+            (root() / ".ok-dictate").write_text(time.strftime("%Y-%m-%d"), encoding="utf-8")
         worker.stop()  # the next phrase starts a worker that knows the new model
         _dstate.update(state="ready", progress=1.0, step="", error="")
     except subprocess.CalledProcessError as e:
@@ -449,6 +496,8 @@ def stt_request(rid: str, wav_path: str, model: str = WHISPER_MODEL, prompt: str
     """One transcription request for the worker. Voice mode: fast (greedy, no prompt). Dictation (accurate):
     beam search, Whisper's voice activity filter, and the prompt (library words, then the text it continues)."""
     req = {"id": rid, "op": "stt", "wav": wav_path, "whisper": str(root() / "whisper"), "model": model}
+    if model == GPU_MODEL:
+        req["gpu"] = str(root() / "whisper-gpu")
     if accurate:
         req.update(beam=5, vad=True, condition=True, prompt=str(prompt or "")[:1000])
     return req
@@ -482,6 +531,28 @@ def speak(text: str, voice: str | None = None, speed: float = 1.0) -> bytes:
     if v not in VOICES:  # a built-in voice is chosen but the natural one was asked for: same kind of voice
         v = "am_michael" if gender(v) == "male" else DEFAULT_VOICE
     return worker.speak(text, v, max(0.6, min(1.6, float(speed or 1.0))))
+
+
+def warm_dictation() -> None:
+    """Load dictation's model in the background as the microphone opens: the large model takes about ten seconds
+    to load, and the first phrase waited that long. Half a second of silence is transcribed, to nothing."""
+    if not gpu_ready():
+        return
+    import io
+    import wave
+    buf = io.BytesIO()
+    with wave.open(buf, "wb") as w:
+        w.setnchannels(1)
+        w.setsampwidth(2)
+        w.setframerate(16000)
+        w.writeframes(b"\0\0" * 8000)
+
+    def go():
+        try:
+            worker.hear(buf.getvalue(), GPU_MODEL, "", accurate=True)
+        except Exception as e:
+            print(f"[research_brain] dictation warm-up: {e!r}")
+    threading.Thread(target=go, daemon=True, name="rb-dictation-warm").start()
 
 
 def warm() -> None:

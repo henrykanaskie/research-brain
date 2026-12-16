@@ -699,12 +699,12 @@
 
   // ====================================================================== dictation (the chat's mic, static/app.js)
   // The same microphone and pause detection as voice mode, but nothing is sent to the AI: each phrase (ended by a
-  // pause of about 0.8 s) goes to Whisper on this computer (POST /api/voice/stt?purpose=dictate: small.en once set
+  // pause of about 0.8 s) goes to Whisper on this computer (POST /api/voice/stt?purpose=dictate: the accurate model once set
   // up, else base.en, with beam search and a prompt of your library's words and the text it continues) and its
   // words are handed to onText in order, as you speak. stop() hands over what you were still saying.
   const dictate = {
     on: false, chain: Promise.resolve(), pending: 0, cb: null,
-    /** whisper: accurate (small.en) | basic (base.en, voice mode's) | '' (not set up) */
+    /** whisper: accurate (large-v3-turbo on Apple silicon, small.en elsewhere) | basic (base.en, voice mode's) | '' (not set up) */
     get level() { const d = neural.dictation || {}; return d.state === 'ready' ? 'accurate' : canHear() ? 'basic' : ''; },
     get setup() { return neural.dictation || { state: 'missing' }; },
     refresh: refreshVoice,
@@ -714,6 +714,7 @@
       const err = await Promise.race([mic.open(), new Promise((r) => setTimeout(() => r('timeout'), 12000))]);
       if (err) { mic.close(); return err; }
       this.on = true;
+      if (this.level === 'accurate') api('POST', '/api/voice/warm?purpose=dictate', {}).catch(() => {});  // its model loads while you draw breath
       mic.onStart = () => this.cb.onState && this.cb.onState('hearing');
       mic.onNothing = () => this.cb.onState && this.cb.onState(this.pending ? 'writing' : 'listening');
       mic.onUtter = (wav) => this.phrase(wav);
@@ -758,7 +759,7 @@
       else if (!this.pending && this.cb.onState) this.cb.onState('done');
       return this.chain;
     },
-    /** Set up accurate dictation (Whisper small.en, on this computer); onDone(status) when it has finished. */
+    /** Set up accurate dictation (app/voice.py, on this computer); onDone(status) when it has finished. */
     async install(onDone) {
       try { neural = await api('POST', '/api/voice/install?part=dictation', {}); } catch (e) { toast(e.message || 'Couldn’t start the setup', 'error'); return; }
       toast('Setting up accurate dictation on this computer (about ' + ((neural.dictation || {}).size_mb || 600) + ' MB). You can keep working.', 'info', { ms: 6000 });

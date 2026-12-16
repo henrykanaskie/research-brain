@@ -18,7 +18,7 @@
 
   let on = false, rec = null, base = '', stopT = 0, whisper = false;
   const wv = () => (window.__rbVoice && window.__rbVoice.dictate) || null;
-  const idleTitle = () => (wv() && wv().level ? `Dictate your question (Whisper ${wv().level === 'accurate' ? 'small' : 'base'}, on this computer)` : 'Dictate your question');
+  const idleTitle = () => (wv() && wv().level ? `Dictate your question (Whisper ${wv().setup.model || (wv().level === 'accurate' ? 'small.en' : 'base.en')}, on this computer)` : 'Dictate your question');
   const setOn = (v) => { on = v; mic.classList.toggle('on', v); mic.setAttribute('aria-pressed', String(v)); mic.title = v ? 'Stop dictating (Esc)' : idleTitle(); };
   const fit = () => ta.dispatchEvent(new Event('input'));
 
