@@ -173,11 +173,15 @@ def test_manim_elevate_endpoint(tmp_path: Path):
     assert "elevated" in data["code"]
 
 
-def test_server_manim_render_wiring():
+def test_server_manim_render_wiring(monkeypatch, tmp_path):
     """Verify server.app wires root_of=lambda: store.root without TypeError."""
-    from research_brain import server as srv
+    # a server of its own, as every other test gets one (tests/rb_app.py). It used whichever research_brain.server
+    # an earlier test file had left imported, whose sign-in module was not always the one the test client takes
+    # its token from: 401, once, on a Windows runner.
+    import rb_app
+    srv = rb_app.load_server(monkeypatch, tmp_path)
     client = TestClient(srv.app)
-    with patch.object(manim_api, "detect_env", return_value={"ready": False, "has_manim": False, "has_ffmpeg": False, "has_latex": False}):
+    with patch.object(srv.manim_api, "detect_env", return_value={"ready": False, "has_manim": False, "has_ffmpeg": False, "has_latex": False}):
         r = client.post("/api/manim/render", json={"code": VALID_SCENE, "quality": "low"})
         assert r.status_code == 200
         assert r.json().get("not_installed") is True
