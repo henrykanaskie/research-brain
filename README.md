@@ -250,7 +250,7 @@ Send what you did, what happened, a screenshot, your version and the end of the 
 <details>
 <summary>Where to find your version and the log</summary>
 
-- **Version:** Settings (the gear) › Library settings › Library tab, or `research-brain --version` in Terminal.
+- **Version:** Settings (the gear) › Library settings › About, or `research-brain --version` in Terminal.
 - **Log** (send the last 50 lines or so):
   - Windows: paste `%APPDATA%\research_brain` into File Explorer's address bar, open `app.log`.
   - Mac: Finder › Go › Go to Folder…, paste `~/Library/Application Support/research_brain/app.log`.
@@ -478,7 +478,7 @@ When there's a new version, an **Update** button appears at the top of the windo
 then **Update now**: research brain downloads it, closes, and opens again by itself, usually within a minute.
 **Later** hides the button until the version after that.
 
-Your version is in Settings › Checks, with **Check now** and a **Copy** button for problem reports.
+Your version is in Settings › About, with **Check now** and a **Copy** button for problem reports.
 
 <details>
 <summary>More about updating</summary>
@@ -564,7 +564,7 @@ own documentation says how to remove them. `uv cache clean` frees the installer'
 
 The zip keeps the Mac installer double-clickable, which single files downloaded in a browser don't. It holds the
 installers, the app, the Chrome extension, this README and *READ ME FIRST.txt*. With the GitHub command line:
-`gh release download v2.8.21 --pattern "research-brain-installer-*"`.
+`gh release download v3.0.0 --pattern "research-brain-installer-*"`.
 
 A message you can send: *"In the shared folder, download research-brain-installer-….zip. Unzip it (Windows:
 right-click › Extract All; Mac: double-click it), open the folder it makes, and double-click
@@ -741,7 +741,7 @@ text + PDF**; the extension's main button then saves both.
 
 ## How metadata is found
 
-Citation details come from **identifiers first, scraping second** (`app/metadata.py`). Whenever a paper is added
+Citation details come from **identifiers first, scraping second** (`src/research_brain/metadata.py`). Whenever a paper is added
 (PDF, DOI/arXiv/title, the browser extension, a URL, Zotero), the app looks up its authoritative record in the
 background and the panel updates by itself (it waits up to 3 s, so usually the first view is already right):
 

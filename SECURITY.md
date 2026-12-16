@@ -38,7 +38,7 @@ This page explains what we defend against, how, and what is still up to you.
 | Supply chain | A compromised new release of a Python package | Pinned, tested versions (`constraints.txt`); vendored front-end code; no CDNs |
 | A swapped update | Someone who controls the network, a mirror, the shared update folder or the release's files puts another program where the update should be | Every release's `latest.json` is signed (Ed25519); the app installs only what a key it ships has signed, and only files with the SHA-256 that signed file gives them |
 
-## The local server (app/security.py)
+## The local server (src/research_brain/security.py)
 
 The app has no password to type, but a request from this computer must carry the local access token (see
 [The local access token](#the-local-access-token-applocalauthpy)), which only your account can read.
@@ -70,7 +70,7 @@ Every request passes these checks before any endpoint runs:
   no `Sec-Fetch-*` headers, so they work as before. They still need a correct Host and a JSON body.
 - The Swagger page (`/api/docs`) is off: it loads scripts from a CDN. `API.md` documents every endpoint.
 
-## The local access token (app/localauth.py)
+## The local access token (src/research_brain/localauth.py)
 
 Every program and every account on a computer can reach `127.0.0.1`. The checks above keep other websites out;
 the token keeps out everything on the computer that isn't yours.
@@ -95,7 +95,7 @@ the token keeps out everything on the computer that isn't yours.
   server to open research brain in your default browser itself (`POST /api/local/unlock`). The server runs as
   you, so the window opens in your session; the answer to whoever pressed the button holds nothing. It opens at
   most one window every 5 seconds and 6 in ten minutes, and other websites can't press it (the Origin check).
-- **What answers without the token** is a short list in `app/localauth.py` (`PUBLIC`), each with its reason: the
+- **What answers without the token** is a short list in `src/research_brain/localauth.py` (`PUBLIC`), each with its reason: the
   app's own code and artwork under `/static/` and the web manifest (the same in every install; the refused page
   and the sealed frames need them), `/enter`, the unlock button, the extension's code-for-key trade,
   `GET /api/status` and `GET /api/heartbeat` (the launcher, the installer and an older version's update script
@@ -113,7 +113,7 @@ the token keeps out everything on the computer that isn't yours.
   the short page once (it was started by the older version, which knows no token): quit and open research brain
   again. The extension must be reloaded and connected once.
 
-## Phones and tablets: device pairing (app/pairing.py, app/mobile_api.py)
+## Phones and tablets: device pairing (src/research_brain/pairing.py, src/research_brain/mobile_api.py)
 
 With `RB_HOST` or `RB_ALLOWED_HOSTS` (docs/mobile-capture.md) other devices can reach the server. None of them
 gets anything until it is paired; this computer itself never needs pairing.
@@ -222,7 +222,7 @@ same-origin GET requests with a relative image URL; exported reading-list sites 
 
 ## Imported files and URLs
 
-- **Metadata API requests** go through `app/urlfetch.fetch`: https only; the host must be in the resolver's fixed
+- **Metadata API requests** go through `src/research_brain/urlfetch.fetch`: https only; the host must be in the resolver's fixed
   list (every redirect hop is checked against it, so a redirect elsewhere is refused, not followed); the name
   must resolve to public addresses only and the connection is pinned to a checked address (no DNS rebinding);
   `Accept-Encoding: identity` (compressed answers refused), at most 4 MB and 25 s per answer. XML (arXiv) with a
@@ -231,7 +231,7 @@ same-origin GET requests with a relative image URL; exported reading-list sites 
   Answers are cached as data in `.index/metadata_cache.json`; fields are stripped of markup before they are
   stored, and the interface renders them as text.
 
-- **PDFs** are parsed in a separate, short-lived process (app/pdftext.py) with a time limit
+- **PDFs** are parsed in a separate, short-lived process (src/research_brain/pdftext.py) with a time limit
   (`RB_PDF_TIMEOUT`, 120 s), a CPU limit of the same length plus 5 s, and a memory limit
   (`RB_PDF_MAX_MEM_MB`, 2048). A PDF that hangs the parser or inflates into gigabytes only kills that
   process, and the import fails with a message. A file larger than 1024 MB (`RB_PDF_MAX_FILE_MB`) is
@@ -253,7 +253,7 @@ same-origin GET requests with a relative image URL; exported reading-list sites 
 - **Note and topic files** (Markdown with YAML properties, maybe edited elsewhere): YAML is loaded with
   the safe loader, at most 1 MB, and refused if its aliases expand into too much data or refer to
   themselves. A refused file shows a warning and is never overwritten.
-- **Import by URL** (`/api/import/url`, the extension's "Annotate this PDF"; app/urlfetch.py):
+- **Import by URL** (`/api/import/url`, the extension's "Annotate this PDF"; src/research_brain/urlfetch.py):
   - only `http`/`https` on ports 80, 443, 8080 or 8443; no user names or passwords in the URL;
   - the host name is resolved once per hop and every address must be public (not loopback, private,
     link-local, CGNAT, multicast or reserved). The connection then goes to one of exactly those
@@ -271,17 +271,17 @@ same-origin GET requests with a relative image URL; exported reading-list sites 
   characters are stripped and every field is capped. The server downloads nothing for it (no PDF, no page): the
   text comes from the page the user is looking at, read in their own browser session; their credentials never
   reach research_brain.
-- **Vault zip import** (app/vaultzip.py) refuses absolute paths, `..`, symlinks and zip bombs (entry
+- **Vault zip import** (src/research_brain/vaultzip.py) refuses absolute paths, `..`, symlinks and zip bombs (entry
   count, sizes and compression ratio are capped). An encrypted export (below) is decrypted into a temp file
   first, and that zip then goes through exactly the same checks.
 - **Citation styles** (`.csl` files you add in Library settings › Citations, or drop into `<vault>/styles/`;
-  app/cite.py): parsed with `defusedxml` with DTDs, entity declarations and external references forbidden (so no
+  src/research_brain/cite.py): parsed with `defusedxml` with DTDs, entity declarations and external references forbidden (so no
   XXE file reads and no "billion laughs"), at most 1 MB, and only a CSL `<style>` root is accepted; citeproc-py's
   own parser then runs with network access off. A style file is data, never code: it can only change how
   citations look. Formatted output is reduced to a few inline tags (`i b em strong sup sub span br` inside
   `div.csl-entry`) before it reaches the page or the clipboard. Style ids are file stems from a fixed folder, so a
   style name can't point elsewhere.
-- **Auto-updating .bib files** (app/cite_api.py): each auto-export writes exactly one file, chosen by you: an
+- **Auto-updating .bib files** (src/research_brain/cite_api.py): each auto-export writes exactly one file, chosen by you: an
   absolute `*.bib` path without `..` whose folder already exists, outside the app's program folder and the
   library's internal folders. Symbolic links are refused (checked when added and again before every write), and
   an existing file is only replaced if research brain wrote it (it starts with `% Written by research brain`), so
@@ -299,13 +299,13 @@ browser would ignore, so `java⇥script:` is refused too. KaTeX runs with `trust
 source URLs. The Content-Security-Policy is the second layer: even if a bug let markup through, inline
 scripts and event handlers would not run.
 
-## AI agents (app/agents/)
+## AI agents (src/research_brain/agents/)
 
 research_brain uses whichever AI tool the user already has: an agent CLI they are signed in to, or a
 model server on this computer. It never uses an API key and has no model access of its own. The same
 rule applies to every backend: **the model gets no tools at all**. Answers are text only; no shell,
-files, web, browser or MCP. Each adapter (`app/agents/<name>.py`) follows the rules in
-`app/agents/base.py`.
+files, web, browser or MCP. Each adapter (`src/research_brain/agents/<name>.py`) follows the rules in
+`src/research_brain/agents/base.py`.
 
 **Opt-in exception 1: web search, in any chat.** If the user turns on *Settings › Library settings ›
 Permissions › Web search with the globe*, the globe on a question may give Claude Code exactly two
@@ -332,12 +332,12 @@ to the *What was sent to AI* log (purpose `general-web` or `chat-web`).
   with the globe on, under the same rules.
 
 **Opt-in exception 2: an AI's own web search in Normal mode.** The app's mode (*Settings › Permissions › Antigravity's own
-Google search*, which asks before it is switched on) is "secure" by default. "Normal" adds one thing (`app/agents/policy.py`): for a globe answer, Antigravity's agent file
+Google search*, which asks before it is switched on) is "secure" by default. "Normal" adds one thing (`src/research_brain/agents/policy.py`): for a globe answer, Antigravity's agent file
 allows its `search_web` tool and nothing else changes. Antigravity cannot list a run's tools up front, so
 every step is checked as it happens: any other tool, a sub-agent or more than 20 searches kills the process
 group. `read_url` stays denied, so a query can reach only Google, which already has the prompt. Every other
 agent has no web tool of its own in either mode; with the globe on, the app itself searches published papers
-(`app/litsearch.py`). The table is in [docs/agents.md](docs/agents.md#security-mode-secure-and-normal).
+(`src/research_brain/litsearch.py`). The table is in [docs/agents.md](docs/agents.md#security-mode-secure-and-normal).
 
 Critiques, Research mode, summaries, card extraction and everything else never get a web tool. The two
 exceptions that run code are under [Videos](#videos-appmanim_apipy-appagent_videopy).
@@ -364,7 +364,7 @@ The rules every adapter follows:
   no Authorization header.
 
 **Research mode without tools.** Claude keeps its MCP-based Research path (below). Every other agent
-uses the app-driven loop in `app/agents/research.py`: the model replies with one small JSON object
+uses the app-driven loop in `src/research_brain/agents/research.py`: the model replies with one small JSON object
 (`search`, `read`, `citations`, `similar`, `memory`, `remember` or `answer`); the app parses it (it is
 never executed), checks it with the same argument validation as the MCP tools (`agent.validate_args`),
 runs the same read-only tool code, and sends the result back in the next prompt. Unknown actions or
@@ -378,7 +378,7 @@ Code to Anthropic, Codex CLI to OpenAI, Antigravity to Google, Copilot CLI to Gi
 Cursor to the provider the user set up), plus whatever the CLI itself reports (see each tool's own
 privacy terms). Ollama and local OpenAI-compatible servers keep everything on this computer.
 
-## Videos (app/manim_api.py, app/agent_video.py)
+## Videos (src/research_brain/manim_api.py, src/research_brain/agent_video.py)
 
 These are the two places where something an AI wrote is run on this computer. Neither happens on its own:
 each needs a click, and the second also a switch that is off by default.
@@ -455,7 +455,7 @@ allowed hosts. Claude Code's own settings, skills and plugins folders are readab
 folders are readable, which with a Manim Python made from a large Python install (such as Anaconda) is that
 whole install. The sandbox is as good as the runtime's version of it.
 
-## Claude (app/claude_cli.py, app/agent.py, app/agent_mcp.py)
+## Claude (src/research_brain/claude_cli.py, src/research_brain/agent.py, src/research_brain/agent_mcp.py)
 
 research_brain reaches Claude only through your own `claude` CLI, on your subscription. There is no API
 key and no other model access.
@@ -546,7 +546,7 @@ folded into a summary.
 - The id is pinned by the public `key` in the manifest, so the server can accept exactly this extension.
   (Reloading after this change gives the extension a new id once; its server setting resets to the default.)
 
-## Privacy of your own ideas (app/privacy.py)
+## Privacy of your own ideas (src/research_brain/privacy.py)
 
 *"What if I don't want my novel ideas getting out?"* Your library leaves this computer in exactly two ways:
 through the **AI agent** you picked (a CLI such as Claude Code, Codex or Antigravity talks to its provider's cloud;
@@ -581,7 +581,7 @@ lock on private nodes.
 - Sent as before: shareable papers, fragments, summaries and notes that the question needs, and what you type.
 
 **The choke point.** Context builders filter first, but the guarantee is one check in the agents layer
-(`app/agents/__init__.py` → `privacy.check_send`): every backend's `ask`, `ask_stream`, `ask_parts` and
+(`src/research_brain/agents/__init__.py` → `privacy.check_send`): every backend's `ask`, `ask_stream`, `ask_parts` and
 `stream_parts` is wrapped when it is registered, every turn of the app-driven Research loop goes through it,
 and so do the Claude native Research path's context and each tool result. Before anything is sent it scrubs
 links to private notes, then refuses the call (*"This includes private notes …, so nothing was sent"*) if a
@@ -607,7 +607,7 @@ with links to the items; `GET /api/privacy/log` returns it.
 (Library settings › Export library, `research-brain export`) is a **full backup and includes everything,
 private items too**: keep it as private as the library itself. BibTeX/RIS/CSL-JSON exports and auto-updating
 `.bib` files are for your own writing and still include private papers' bibliographic records.
-The **backup** (Library settings › Backup, `app/snapshots.py`) is a full, **unencrypted** copy of the library,
+The **backup** (Library settings › Backup, `src/research_brain/snapshots.py`) is a full, **unencrypted** copy of the library,
 private items, PDFs, note versions and the AI's memory included, in the one folder you chose
 (`<folder>/research brain backups/`). It goes nowhere else and is never uploaded by the app; if that folder is in
 a synced or shared location, whoever can read the folder can read the library. It holds no keys or tokens (they
@@ -615,7 +615,7 @@ are not in the library). A backup never follows a link out of the library, never
 only writes into a new, empty folder.
 
 **What a library export holds, and the optional passphrase.** Before an export the app (and the command line)
-says what goes into the file, in words that come from one place (`export_warning` in app/vaultzip.py): your
+says what goes into the file, in words that come from one place (`export_warning` in src/research_brain/vaultzip.py): your
 papers, notes, questions and highlights, the private ones too; your PDFs unless you leave them out; the text
 read from your papers; photos and images in notes; your regions; your chats with the AI and its memory; review
 history and cards; and the record of what was sent to the AI. **Not in the file:** your keys for the paper
@@ -624,7 +624,7 @@ folder (`settings.json`, `local-token`), outside every library, and the exporter
 if a papers folder was pointed at that folder. Without a passphrase the file is a plain zip that anyone who
 gets it can read.
 
-With a passphrase the zip is encrypted (app/vaultcrypt.py) and the file is named `.rbvault`:
+With a passphrase the zip is encrypted (src/research_brain/vaultcrypt.py) and the file is named `.rbvault`:
 
 - **Key:** scrypt (n = 2^17, r = 8, p = 1, a random 16-byte salt) over the passphrase (Unicode NFC, UTF-8),
   giving a 256-bit key. The numbers are stored in the header so they can be raised later; on reading they are
@@ -652,7 +652,7 @@ A private paper's identifiers (DOI, arXiv id) are still used for metadata lookup
 as Semantic Scholar recommendation seeds. Search, similarity and the graph are local and keep working on
 private items. Anyone who can run programs as you can read the vault (see below).
 
-## Updates (app/updates.py, app/update_run.py)
+## Updates (src/research_brain/updates.py, src/research_brain/update_run.py)
 
 - **Where from.** The newest release's `latest.json` from the fixed GitHub repository
   (`github.com/henrykanaskie/research-brain`, https), unless you set an update source yourself with
@@ -669,10 +669,10 @@ private items. Anyone who can run programs as you can read the vault (see below)
 - **Signed releases.** The release workflow writes the SHA-256 of every file of the release into `latest.json` and
   signs that file's bytes with an Ed25519 key (`latest.json.sig`, beside it). The private key is a secret of the
   GitHub repository that only the release workflow reads, and the owner's copy; it is in no file of the repository.
-  The public keys the app accepts are in `app/update_keys.py`, inside the app: no setting, environment variable or
+  The public keys the app accepts are in `src/research_brain/update_keys.py`, inside the app: no setting, environment variable or
   file in the data folder adds one. Before anything is installed, from the Update button and from
   `research-brain update` alike, the app
-  1. checks that `latest.json` is signed by one of those keys (`app/ed25519.py`: Ed25519 as in RFC 8032, in plain
+  1. checks that `latest.json` is signed by one of those keys (`src/research_brain/ed25519.py`: Ed25519 as in RFC 8032, in plain
      Python, tested against the RFC's vectors and against the `cryptography` package), then
   2. copies or downloads the wheel and `constraints.txt` into the data folder's `update/` and checks each against
      its SHA-256 from the signed file, and installs from those checked copies.
@@ -715,7 +715,7 @@ private items. Anyone who can run programs as you can read the vault (see below)
   - *Someone who has the signing key, or can change the release workflow.* They can sign. Changing the key:
     docs/releasing.md, "The update signing key".
 - **The voice's packages** (Settings, voice and dictation) are four exact versions; what those need in turn differs
-  by computer, so it is pinned in time: nothing published after the date in `app/voice.py` (`NOT_NEWER`) is
+  by computer, so it is pinned in time: nothing published after the date in `src/research_brain/voice.py` (`NOT_NEWER`) is
   installed (uv's `--exclude-newer`; pip's `--uploaded-prior-to` from pip 26). The voice and Whisper models
   themselves are checked against SHA-256 values in the app.
 - **An update that is cut short.** The installed version is moved aside whole before the installer runs and moved back
@@ -728,7 +728,7 @@ private items. Anyone who can run programs as you can read the vault (see below)
 ## What goes over the network
 
 **Offline** (Settings, Permissions; or `RB_OFFLINE=1`) turns off every request in this list that research
-brain itself sends: each caller asks one gate first (`app/netgate.py`), and with Offline on nothing is sent and
+brain itself sends: each caller asks one gate first (`src/research_brain/netgate.py`), and with Offline on nothing is sent and
 the feature says so or goes on with what is on this computer. Two things are not covered, because they are not
 the app's own requests: your AI agent's provider (what you ask it still goes to its service, with any web search
 it does; use a model on this computer to send nothing), and the OneDrive sign-in window. `RB_METADATA=0` is the
@@ -738,24 +738,24 @@ older switch: it turns the paper lookups off, not the rest.
   Discover, or the region queue refreshes. Set `S2_API_KEY` if you have one. Semantic Scholar also gets the ids
   of a region's papers (not private ones) as recommendation seeds, and a paper's id for its references and the
   papers that cite it.
-- **OpenAlex** (`api.openalex.org`; `app/openalex.py`, `app/scout.py`): a paper's DOI or arXiv id (free copy,
+- **OpenAlex** (`api.openalex.org`; `src/research_brain/openalex.py`, `src/research_brain/scout.py`): a paper's DOI or arXiv id (free copy,
   open access state, citation counts), and search words (Scout, Find papers, deep research, novelty checks,
   "look up published papers" in a chat). Your OpenAlex key, if you set one, goes along as `api_key`.
-- **Unpaywall** (`api.unpaywall.org`; `app/acquire.py`): a paper's DOI and the contact email you set, to find a
+- **Unpaywall** (`api.unpaywall.org`; `src/research_brain/acquire.py`): a paper's DOI and the contact email you set, to find a
   free copy. The copy is then downloaded from where Unpaywall, OpenAlex or arXiv says it is (a publisher or
-  repository page; the checks of `app/urlfetch.py` apply: https or http, public addresses only).
-- **Scout** (`app/scout.py`): for a question whose reach you set to Scout, about once a day, its key words go to
+  repository page; the checks of `src/research_brain/urlfetch.py` apply: https or http, public addresses only).
+- **Scout** (`src/research_brain/scout.py`): for a question whose reach you set to Scout, about once a day, its key words go to
   OpenAlex and arXiv. No AI, and never a question that is private or library only.
-- **Find papers, deep research and Thorough or Exhaustive novelty checks** (`app/finder.py`, `app/deepsearch.py`,
-  `app/novelty.py`): the searches you saw before starting go to OpenAlex, arXiv and Semantic Scholar; the
+- **Find papers, deep research and Thorough or Exhaustive novelty checks** (`src/research_brain/finder.py`, `src/research_brain/deepsearch.py`,
+  `src/research_brain/novelty.py`): the searches you saw before starting go to OpenAlex, arXiv and Semantic Scholar; the
   references and citing papers of what was found are fetched from Semantic Scholar and OpenAlex; free copies of
   the most relevant papers are downloaded to be read. A private note is checked against your library only.
-- **A paper's page at its publisher** (`app/paperlink.py`), when you drop a link that carries no DOI: the page
+- **A paper's page at its publisher** (`src/research_brain/paperlink.py`), when you drop a link that carries no DOI: the page
   is fetched once to read its citation tags.
 - **GitHub** (`github.com`, `api.github.com`), for updates: see [Updates](#updates) above.
 - **The voice and Python downloads**, once each when you first use reading aloud or run code
-  (`app/voice.py`, `app/pyrun.py`): fixed files, checked against their SHA-256.
-- **Metadata lookups** (`app/metadata.py`, when a paper is added or you click Refresh metadata): only these
+  (`src/research_brain/voice.py`, `src/research_brain/pyrun.py`): fixed files, checked against their SHA-256.
+- **Metadata lookups** (`src/research_brain/metadata.py`, when a paper is added or you click Refresh metadata): only these
   hosts, over https: `api.crossref.org`, `doi.org` (and the registration agencies it redirects to:
   `data.crossref.org`, `api.datacite.org`, `data.datacite.org`), `export.arxiv.org`, `eutils.ncbi.nlm.nih.gov`,
   `openlibrary.org`, `www.osti.gov`, `ntrs.nasa.gov`, `api.semanticscholar.org`. What is sent: the identifier
@@ -770,12 +770,12 @@ older switch: it turns the paper lookups off, not the rest.
   Google for Antigravity, GitHub for Copilot, ...): the paper text and notes needed for the question you asked,
   never private items ([Privacy of your own ideas](#privacy-of-your-own-ideas-appprivacypy)); each send is
   listed in `state/ai_log.jsonl`. Nothing, if you use Ollama or another local model server.
-  **Suggest ideas** (idea cards, `app/cards.py`) sends only the paper's own text and abstract, never your
+  **Suggest ideas** (idea cards, `src/research_brain/cards.py`) sends only the paper's own text and abstract, never your
   notes, summaries, cards or questions, and never a paper marked private (logged as `card-extraction`).
 - **Hugging Face**, once: the embedding model download (`sentence-transformers`), unless `RB_EMBEDDER=tfidf`.
 - **The URL you import**, when you use "Annotate this PDF" / import by URL, or drop a link on the window.
 - **OneDrive or SharePoint, in research brain's own window only**, when you drop a link to a file in your
-  OneDrive (`app/cloudfetch.py`). The window opens that OneDrive site in a separate web view (hidden unless it has
+  OneDrive (`src/research_brain/cloudfetch.py`). The window opens that OneDrive site in a separate web view (hidden unless it has
   to show you Microsoft's sign-in, or your organization's) and downloads only the dropped file from it, with a
   `fetch` on that site, so it carries the site's own cookies. Your password and second step go to Microsoft's and
   your organization's pages, never to research brain; the sign-in is kept, like a browser's, with the window's
@@ -791,7 +791,7 @@ older switch: it turns the paper lookups off, not the rest.
 package on every platform (versions, not file hashes: see [Updates](#updates-appupdatespy-appupdate_runpy)), and `run.sh` installs with it (falling back to the ranges only if a pin has no build for your
 Python or OS). All front-end code (KaTeX, marked, force-graph, PDF.js, fonts) is vendored in
 `static/vendor/` at fixed versions. The `mcp` SDK is only used with `RB_AGENT_MCP_SDK=1`. Citation formatting uses
-`citeproc-py` (with `lxml`) and `defusedxml`; the CSL styles and the en-US locale are vendored in `app/csl/`
+`citeproc-py` (with `lxml`) and `defusedxml`; the CSL styles and the en-US locale are vendored in `src/research_brain/csl/`
 (CC BY-SA 3.0), so formatting never downloads anything.
 
 ## What is still up to you (limitations)

@@ -4,14 +4,14 @@ research_brain can use an AI agent CLI you already have and are signed in to, so
 Whichever one you pick, research_brain runs it **with no tools**. The model gets the text of your question and
 the passages from your library, and it answers in text. It can't run commands, open files, browse the web
 or start MCP servers. Research mode works the same way: the model replies with small JSON actions and
-research_brain runs them against your library itself (`app/agents/research.py`).
+research_brain runs them against your library itself (`src/research_brain/agents/research.py`).
 
 There are two modes, **secure** (the default) and **normal**; see [Security mode](#security-mode-secure-and-normal).
 Everything on this page describes secure mode unless it says otherwise. Normal mode adds one thing, an AI's own
 web search where it was checked to come alone (today: Antigravity), and loosens nothing else.
 
-This page covers the CLI adapters in `app/agents/` (`codex.py`, `antigravity.py`, `copilot.py`, `opencode.py`,
-`qwen.py`, `cursor.py`, all built on `_cli.py`). Claude Code is in `app/claude_cli.py`. Ollama and
+This page covers the CLI adapters in `src/research_brain/agents/` (`codex.py`, `antigravity.py`, `copilot.py`, `opencode.py`,
+`qwen.py`, `cursor.py`, all built on `_cli.py`). Claude Code is in `src/research_brain/claude_cli.py`. Ollama and
 OpenAI-compatible local servers are in `ollama.py` and `openai_local.py`.
 
 ## What every adapter does
@@ -38,7 +38,7 @@ OpenAI-compatible local servers are in `ollama.py` and `openai_local.py`.
 
 ## Finding the programs
 
-One finder, `app/programs.py`, answers "where is this program" for every adapter and tool. At startup it asks the
+One finder, `src/research_brain/programs.py`, answers "where is this program" for every adapter and tool. At startup it asks the
 user's login shell for its PATH and adds those folders to the app's own, so the app sees what Terminal sees
 (started from the Dock it would otherwise have four system folders). A path chosen by hand in **Library settings
 › Checks › Setup check** wins over everything; `RB_<ID>_BIN` still works. The Setup check lists each program with
@@ -49,8 +49,8 @@ CLI, that the fault is likely the app's: the check runs inside the lockdown, whi
 ## Security mode: secure and normal
 
 One choice for the whole app, in **Library settings › Permissions › What the AI may do**
-(`app/agents/policy.py`, `PUT /api/agents/mode`). The panel shows it as one of three switches, beside web search
-with the globe (the privacy setting `web_search`) and Agent Video Studio (`app/agent_video.py`): **Barebones** is
+(`src/research_brain/agents/policy.py`, `PUT /api/agents/mode`). The panel shows it as one of three switches, beside web search
+with the globe (the privacy setting `web_search`) and Agent Video Studio (`src/research_brain/agent_video.py`): **Barebones** is
 none of them, **Advanced** all three, **Custom** any mix. The preset is read off the switches; it is not a
 setting of its own, so each switch keeps its one home on the server. "Antigravity's own Google search" in the
 panel is normal mode below; switching it on asks first. Pressing the globe while web search is off asks once
@@ -60,7 +60,7 @@ and switches it on for a yes (`static/aimode.js`).
 nothing changed: the same command lines, files, environment and guards. The model only writes text. Its own web
 search exists only where the app can read the run's tool list before the model is asked (Claude Code:
 `WebSearch` and `WebFetch`, checked on every run). With any other AI the globe makes research_brain itself
-search published papers (`app/litsearch.py`) and the model keeps no tool.
+search published papers (`src/research_brain/litsearch.py`) and the model keeps no tool.
 
 **Normal** is secure, plus an AI's **own web search** where a check with the real CLI showed that the search tool
 comes alone and that every step is reported while it runs. Today the table has one such row:
@@ -79,7 +79,7 @@ sees, never a file read, changed or sent. A backend gets a row only after the ch
 mock model server, planted user folder). Codex has none because its web search exists only inside code mode,
 which runs local JavaScript.
 
-The one exception is not a mode and not a chat: **Agent Video Studio** (`app/agent_video.py`), a separate opt-in
+The one exception is not a mode and not a chat: **Agent Video Studio** (`src/research_brain/agent_video.py`), a separate opt-in
 switch that is off by default. There the agent does get a shell and file tools, in a scratch folder inside an OS
 sandbox (Claude Code inside Anthropic's sandbox runtime on macOS and Linux; on Windows Claude Code has no sandbox
 and is not confined, which the page states). It uses none of the adapters on this page. See
@@ -109,7 +109,7 @@ words while it runs, and the answer keeps a line listing them. Antigravity's sea
 redirect links named for the site (`vertexaisearch.cloud.google.com/grounding-api-redirect/...`); such a link is
 shown under that name marked "(search result)", never as the page's address, and research_brain does not open the
 links of such an answer: an On deck card comes only from a DOI or arXiv id written in the answer and found in
-the registry (`app/ownweb.py`).
+the registry (`src/research_brain/ownweb.py`).
 
 **How the mode is stored and changed.** `ai_mode` in the app's own `settings.json` (the app data folder), never in
 a library: a library can be imported, restored or synced, so no file in it may say what the AI is allowed to do.
@@ -152,7 +152,7 @@ research brain sends every AI the same kinds of request, but not every model can
 A capable model gets the app's full brief for charts, diagrams, slides and pages; a small one does better with a
 short brief, and with a page the app builds from a short description. Which one a model gets used to be decided
 by one question, "is it a model server on this computer". It is now decided per model, from a small check
-(`app/capability.py`).
+(`src/research_brain/capability.py`).
 
 **What the check sends.** Three short requests with fixed, made-up content, and a fourth with a small made-up
 picture when the AI can be handed one:
@@ -189,7 +189,7 @@ AI, saved model and saved address, on this computer. `formats.tier_for(agent)` r
   A part that failed later in a check counts as "cannot".
 
 Three things stay tied to "runs on this computer", whatever a check found: a local model's pages are still built
-by the app from a JSON page spec (`LOCAL_WRITES_PAGES` in `app/capability.py`: the check cannot run a page, and
+by the app from a JSON page spec (`LOCAL_WRITES_PAGES` in `src/research_brain/capability.py`: the check cannot run a page, and
 the full page brief has not been tried with a local model), its makes stay at the quick reading level (it reads
 slowly), and it writes to memory only when you turned that on.
 

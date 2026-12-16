@@ -4,7 +4,7 @@ Local FastAPI server on http://127.0.0.1:8765. Frontend is static files in `stat
 served at `/` (index.html, app.js, style.css). All JSON. Errors: HTTP 4xx/5xx with
 `{"detail": "<message>"}`.
 
-Every request first passes the checks in app/security.py (SECURITY.md has the reasons):
+Every request first passes the checks in src/research_brain/security.py (SECURITY.md has the reasons):
 - `Host` must be `127.0.0.1`, `localhost`, `[::1]` (any port), `RB_HOST` or `RB_ALLOWED_HOSTS`, else **421**.
 - An `Origin`, if sent, must be this app (same host and port) or the research_brain extension, else **403**.
   Browser requests with `Sec-Fetch-Site: cross-site`/`same-site` and no Origin get **403** unless they are
@@ -57,7 +57,7 @@ Every request first passes the checks in app/security.py (SECURITY.md has the re
 
 ## Endpoints
 
-Every request from this computer carries the local access token (app/localauth.py; SECURITY.md): the header
+Every request from this computer carries the local access token (src/research_brain/localauth.py; SECURITY.md): the header
 `X-RB-Token: <contents of local-token in the data folder>` from a program, or the cookie a browser gets at
 `GET /enter?t=<ticket>&next=<path>` (the address `research-brain link` prints). Without it: `401`. Public:
 `/static/*`, `/manifest.webmanifest`, `/enter`, `POST /api/local/unlock {next}` (the server opens the app in the
@@ -86,14 +86,14 @@ own origin, trades a one-time code from `POST /api/pair/start` for its key, sent
   device, Obsidian, the app itself), the answer is `409 {code: "stale_note", detail, fields, theirs: {field:
   text on disk}, revs, updated}` and nothing is saved. With `"force": true` the save goes through and what was
   on disk is kept as a version first. Without `base_revs` a save is not checked (as before).
-- Versions of a note's text (`app/versions.py`; the newest 20 per note, in `<library>/.versions/`):
+- Versions of a note's text (`src/research_brain/versions.py`; the newest 20 per note, in `<library>/.versions/`):
   `GET /api/notes/{id}/versions` → `{versions: [{id, at, why, title, chars, words, preview}], keep}`;
   `GET /api/notes/{id}/versions/{vid}` → `{id, at, why, title, body, tags}`;
   `POST /api/notes/{id}/versions/{vid}/restore` → Note (its title, text and tags from that version; what was
   there is kept as a version first); `POST /api/notes/{id}/versions` body `{fields: {body?, title?, ...}}` →
   `201 {id}` keeps text that was never saved as a version.
 - `GET /api/offline` → `{offline, env, covers: [...], not_covered}`; `PUT /api/offline` body `{"on": bool}` → the
-  same. With Offline on, the app sends no request to the internet (`app/netgate.py`; the AI you chose is
+  same. With Offline on, the app sends no request to the internet (`src/research_brain/netgate.py`; the AI you chose is
   separate), and the endpoints that need one answer 503 or go on with what is on this computer.
 - `DELETE /api/notes/{id}` → `{"ok": true}` (moved to `vault/.trash/`). With `?pdf=keep` the PDF moves to
   `<papers folder>/Removed from library/` (`"pdf": "kept", "path"`), with `?pdf=trash` to the computer's Trash
@@ -121,9 +121,9 @@ own origin, trades a one-time code from `POST /api/pair/start` for its key, sent
   finds DOI/arXiv id, enriches from Semantic Scholar when possible. Returns existing note
   with `"duplicate": true` if same DOI/arXiv/s2_id already in library. With none of those matching, a paper
   without a PDF whose title is the PDF's (four words or more, one such paper, no clashing DOI) gets it
-  (`"duplicate": true, "title_match": true`); folders of papers you follow do the same (app/pdfmerge.py).
+  (`"duplicate": true, "title_match": true`); folders of papers you follow do the same (src/research_brain/pdfmerge.py).
 - `POST /api/import/lookup` body `{"query": "DOI | arXiv id | any link to the paper | title"}` → Note (201).
-  A link to a paper on its publisher's site, paywalled or not, is turned into its DOI first (app/paperlink.py):
+  A link to a paper on its publisher's site, paywalled or not, is turned into its DOI first (src/research_brain/paperlink.py):
   a DOI or arXiv id in the link, an Elsevier PII through Crossref, volume / issue / page (AIP, Oxford) through
   OpenAlex, the page's citation tags when the site lets apps read it, or the title the link spells out
   (ResearchGate, Cambridge) matched on Crossref. A link nothing can be found from is a 404 saying so (IEEE Xplore
@@ -135,7 +135,7 @@ own origin, trades a one-time code from `POST /api/pair/start` for its key, sent
 - `POST /api/notes/{a}/take-pdf` `{"from": b}` → Note `a` with `merged`: paper `a` (no PDF) gets paper `b`'s PDF
   and text, blank fields filled from `b`; `b`'s highlights, links, [[wikilinks]], regions, question evidence,
   idea cards, chats, AI summary and review state move to `a`; then `b` goes to the trash. 409 if `a` has a
-  PDF, 400 if either isn't a paper or `b` has no PDF (app/pdfmerge.py).
+  PDF, 400 if either isn't a paper or `b` has no PDF (src/research_brain/pdfmerge.py).
 - `GET /pdf/{id}` → the PDF file (inline).
 
 ### Claude (local `claude -p` CLI; each call can take 10–90 s — show a spinner)
@@ -147,7 +147,7 @@ own origin, trades a one-time code from `POST /api/pair/start` for its key, sent
   `{"answer": "markdown (cites notes as [[note-id]] or [[note-id]] p. N)", "sources": [{"id","title","score"}],
    "passages": [{"id","title","page","src","text","score","pdf"}]}` — see "Passage retrieval" below.
 
-### Mimicking an old slide deck (app/slides_mimic.py, app/slides_gantt.py)
+### Mimicking an old slide deck (src/research_brain/slides_mimic.py, src/research_brain/slides_gantt.py)
 - `POST /api/slides/templates?mimic=1` (multipart `file`, a .pptx or .potx) adds the deck to the slide templates
   without making it the default; the answer has `mimic`: what was read (`slides`, the count of each kind,
   `shared_titles`). The deck is read by the app itself, never by an AI: no macro is run, no outside link followed.
@@ -164,7 +164,7 @@ own origin, trades a one-time code from `POST /api/pair/start` for its key, sent
 - In a `timeline` slide, events with `"date"` (or `"start"`) and `"end"` are drawn as a gantt chart (optional
   `"row"`); a table column of High, Medium, Low is coloured by level.
 
-### AI agents (app/agents; any AI tool on this computer, never an API key)
+### AI agents (src/research_brain/agents; any AI tool on this computer, never an API key)
 - `GET /api/status` → `{"claude": {"available", "path", "detail"}, "agent": {"id", "name", "kind",
   "available", "version", "path", "signed_in", "note"}, "embedder", "notes", "vault"}`. `claude` keeps its
   old shape but now describes the **active** agent, whichever it is.
@@ -181,14 +181,14 @@ own origin, trades a one-time code from `POST /api/pair/start` for its key, sent
   Saved as `agent` (plus `agent_models` / `agent_urls`) in the settings file. `model: ""` / `url: ""`
   go back to the default. 404 unknown id; 400 for a URL that isn't on this computer (loopback only).
 - `GET /api/agents/mode` → `{"mode": "secure"|"normal", "modes": ["secure", "normal"], "normal_adds": [id]}`.
-  What the AI may do (app/agents/policy.py, docs/agents.md "Security mode"). `secure` (the default) is the
+  What the AI may do (src/research_brain/agents/policy.py, docs/agents.md "Security mode"). `secure` (the default) is the
   lockdown with nothing changed; `normal` adds an AI's own web search for the agents in `normal_adds` (today
   `antigravity`), only for an answer asked with `web: true`. Saved as `ai_mode` in the app's settings file, never
   in a library; anything but the exact word `normal` there reads as `secure`.
 - `PUT /api/agents/mode` body `{"mode": "secure"|"normal"}` → the same object. 400 for any other value (nothing
   changes). The only way the mode is changed.
 - `GET /api/agents/capability[?id=]` (the active agent when left out) → what that AI's model can do here
-  (`app/capability.py`, docs/agents.md "What each model can do"): `{"id", "name", "model", "tier": "rich"|"lite",
+  (`src/research_brain/capability.py`, docs/agents.md "What each model can do"): `{"id", "name", "model", "tier": "rich"|"lite",
   "page": "rich"|"lite", "source": "check"|"known", "can": {"brief", "json", "page", "context", "images": true |
   false | null}, "lines": [{"key", "ok": true|false|null, "text"}], "summary", "checked": ISO time or "",
   "requests", "seconds", "running": {"step", "of", "label"} | null, "error", "busy"?, "make": {"choices": {"" |
@@ -352,7 +352,7 @@ to cite as `[[note-id]] p. N`.
   whose parent) with a PDF it is a link to `/viewer/<id>#page=N` opening in a new tab.
 
 ## ADDED: Linked papers (link + text, no PDF file)
-The extension's default **Save to research_brain (link + text)**. Logic in `app/storage_api.py`, page side in
+The extension's default **Save to research_brain (link + text)**. Logic in `src/research_brain/storage_api.py`, page side in
 `extension/extract.js`.
 - `POST /api/import/linked` JSON `{"url", "title"?, "authors"?: [str], "doi"?, "arxiv"?, "year"?: int|str, "venue"?,
   "abstract"?, "text"?, "kind"?: "html"|"pdf", "references"?: [str], "pdf_url"?}` → 201 Note (`type: "paper"`,
@@ -483,7 +483,7 @@ reads it with `fetch` + `ReadableStream`, re-renders markdown and KaTeX at most 
 trailing `$…` stays plain text until it closes), and falls back to the plain endpoint if streaming fails for a
 reason other than Claude itself.
 
-### Stopping an answer (app/cancel.py)
+### Stopping an answer (src/research_brain/cancel.py)
 `POST /api/chat/stream`, `/api/general/stream` and `/api/research/stream` (and `POST /api/blocks/repair`) take
 an optional `X-RB-Stream: <id>` header. `POST /api/stream/cancel` body `{"id": str}` → `{"stopped": bool}` stops
 that answer (false: not running yet; it then starts stopped if it comes within a minute). The page dropping the
@@ -493,7 +493,7 @@ sent Claude's stream-json interrupt instead and is kept for the next question), 
 what came back before the stop. The page's Stop button (and Esc in the chat box) aborts its request and sends
 the cancel; the answer so far stays in the chat, saved with `"stopped": true`.
 
-### How much a make reads first (app/intent.py make_level, app/makelevel.py)
+### How much a make reads first (src/research_brain/intent.py make_level, src/research_brain/makelevel.py)
 A request that makes something (`make`, a /slash, or asked for in words) on `POST /api/chat/stream` or
 `/api/general/stream` gets a level from its words, the scope and the optional `mode` (the mode bar: `quick`,
 `research`, `novelty`, `deep`; quick means choose): `quick` (as before), `reading` (`make_passages` instead of
@@ -510,7 +510,7 @@ same question again with `reads` or `views` and the history before that question
 It replaces the answer in place and leaves a note on it (`notes`: "Read page 2 of Khakoo"); it is never a message
 of yours. The markers are never in an answer (`done`, saved chats, history). Conversations saved by older versions
 with the follow-up as a user message ("Here is what you asked to read: ...") are tidied on load, save and in a
-request's `history` (app/chats.py `tidy`).
+request's `history` (src/research_brain/chats.py `tidy`).
 
 ## ADDED: Reading status, topics and reading queues
 
@@ -532,11 +532,11 @@ and a body of `- [[note-id]]` lines (the ordered members). Dismissals and snooze
 - `POST /api/topics/{slug}/notes` body `{"ids": [id]}` → Topic. Fragments and unknown ids are a 400.
 - `DELETE /api/topics/{slug}/notes/{id}` → Topic.
 - `POST /api/notes/{id}/check-details` → `{changed, reasons, fields, skipped?}`: a paper whose title or authors look
-  wrong is checked against its first page by the AI (app/details.py); only what is printed there is used. Also part
+  wrong is checked against its first page by the AI (src/research_brain/details.py); only what is printed there is used. Also part
   of `refresh-metadata` (as `details`).
 - `POST /api/papers/check-details` → `{queued}`: every paper that looks wrong, one at a time in the background.
 - `GET /api/notes/{id}/duplicates` → `{items: [{id, title, authors, year, venue, doi, arxiv, has_pdf}]}`: papers that
-  look like the same one (app/duplicates.py: title with math and punctuation set aside, authors in any order, year
+  look like the same one (src/research_brain/duplicates.py: title with math and punctuation set aside, authors in any order, year
   within one), not those you said aren't.
 - `POST /api/notes/{id}/merge-duplicate` body `{"from": id}` → the paper, with `merged` (and `merged.set_aside` when
   both had a PDF: this one's stays, the other goes to Removed from library/, or stays in your folder, unfollowed).
@@ -549,7 +549,7 @@ and a body of `- [[note-id]]` lines (the ordered members). Dismissals and snooze
   is a 400.
 - `POST /api/regions/changes/preview` body `{"changes": [...]}` → `{changes}`: each change resolved (papers by title,
   whether it makes a new region) or the reason it can't be done. Changes the chat proposes in a ```` ```rb-regions ````
-  block (app/region_edit.py): `move` (`ids`, `to`, optional `from`), `add`, `remove` (`from`), `rename` (`region`,
+  block (src/research_brain/region_edit.py): `move` (`ids`, `to`, optional `from`), `add`, `remove` (`from`), `rename` (`region`,
   `to`), `main` (`ids`, `region`). Regions by name; a new name makes one. Subsections: `subsections` (`region`,
   `subsections: [{name, ids}]`, replaces that region's), `subadd` (`ids`, `to`, optional `region`; a new name makes
   one), `subremove` (`ids`, `from`), `subrename` (`subsection`, `to`), `subdelete` (`subsection`). Any region on the
@@ -558,7 +558,7 @@ and a body of `- [[note-id]]` lines (the ordered members). Dismissals and snooze
   touched main region and the subsections are put aside first.
 - `POST /api/regions/changes/undo` body `{"token": "..."}` → `{ok}`.
 - `GET /api/subsections` → `[{"id","name","members","at"}]`: named groups of papers inside regions, kept only in
-  `<library>/state/subsections.json` (app/subsections.py). `POST /api/subsections` body `{"name","ids"}` makes one;
+  `<library>/state/subsections.json` (src/research_brain/subsections.py). `POST /api/subsections` body `{"name","ids"}` makes one;
   `PATCH /api/subsections/{id}` body `{"name"}` renames it; `DELETE /api/subsections/{id}`; `POST
   /api/subsections/{id}/notes` and `/remove` body `{"ids"}` add and take out papers. On the map one belongs to the
   region holding most of its papers: `/api/graph` lists them as `subsections: [{sub, id, name, region, size}]`, and a
@@ -587,7 +587,7 @@ Queue (never more than 5 items per response; page with `offset`):
 - `GET /api/queue?offset=0&limit=5` → `{"items": [Item + "topic": {"slug","name"}|null], "total", "offset", "limit", "topics", "note"}`:
   round-robin across topics' queues; with no topics, the library's to-read papers, newest first.
 
-Python (for agents / the library map), `app/topics.py`: `list_topics(store)`, `topic_detail(store, slug)`,
+Python (for agents / the library map), `src/research_brain/topics.py`: `list_topics(store)`, `topic_detail(store, slug)`,
 `topics_for(store, note_id)`, `papers_by_status(store, status, topic=None)`, `local_queue(store, idx, slug)`,
 `queue(store, idx, embedder, slug)`, `global_queue(store, idx, embedder)`.
 
@@ -612,7 +612,7 @@ SECURITY.md for the flags and the init-event tool guard).
   - `RB_FAKE_CLAUDE=1`: a deterministic fake trail (seed, `search` with two queries, `read_pages` or `read_note`)
     through the real tools, then a fixed answer citing the top passage.
   - **Any agent other than Claude** (or `RB_RESEARCH_LOOP=universal`): the same events and `done` shape, from the
-    app-driven loop in `app/agents/research.py`. The model gets no tools; each turn it replies with one JSON
+    app-driven loop in `src/research_brain/agents/research.py`. The model gets no tools; each turn it replies with one JSON
     object, which the app validates and runs with the same tool code:
     `{"action":"search","queries":[≤4]}` (or `"query"`), `{"action":"read","id","pages"?:[first,last]}` (pages →
     `read_pages`, ≤3; without → `read_note`), `{"action":"citations","id","direction"?}`, `{"action":"similar","id"}`,
@@ -622,7 +622,7 @@ SECURITY.md for the flags and the init-event tool guard).
     `"malformed"` (replies couldn't be read twice). In those cases the same agent writes the best answer from what
     was gathered, with no tools. Refused actions show as `error` steps and are reported back to the model.
 - `POST /api/agent/tools/{name}` body `{"args": {...}}`, header `X-RB-Agent-Token` → `{"text","is_error"}`.
-  Used only by `app/agent_mcp.py` during a run. The token is per request (403 otherwise), loopback clients
+  Used only by `src/research_brain/agent_mcp.py` during a run. The token is per request (403 otherwise), loopback clients
   only. Tools: `search {queries: [≤4], k?}`, `search_notes {query, limit?}`, `read_note {id}`,
   `read_pages {id, start, end?}` (≤3 pages), `citations {id, direction: out|in|both}`, `similar {id, n?}`,
   `recent {n?}`, `list_topics {}`, `topic_papers {topic}` (when topics exist), `memory_map {}`,
@@ -662,7 +662,7 @@ Used by the Chrome extension's annotate mode (`extension/annotate.js`). No Claud
   was already in the library, `"existing": true` when it already had a PDF and nothing was downloaded). A link to a
   paper's page rather than its PDF (a publisher's, often paywalled) adds the paper it is, as `/api/import/lookup`
   does with a link, and a free copy is looked for. The server
-  downloads the PDF itself (`app/urlfetch.py`): http/https only, ports 80/443/8080/8443, no credentials in the URL,
+  downloads the PDF itself (`src/research_brain/urlfetch.py`): http/https only, ports 80/443/8080/8443, no credentials in the URL,
   every hop's host must resolve only to public addresses (loopback, private, link-local, CGNAT, reserved and
   IPv4-mapped forms are refused with 403), at most 3 redirects (502 beyond), at most 100 MB (`RB_URL_IMPORT_MAX_MB`;
   413), and the body must start with `%PDF` (415). Then it dedupes (DOI, arXiv id from the URL or text, S2 id) and
@@ -670,11 +670,11 @@ Used by the Chrome extension's annotate mode (`extension/annotate.js`). No Claud
   A OneDrive or SharePoint link shared with "Anyone with the link" is fetched from its download address
   (`?download=1`; personal OneDrive through `api.onedrive.com/v1.0/shares/u!<link>/root/content`). A link to a
   file in your own OneDrive needs your sign-in, so it gets 422 with a message saying to drop it on research brain's
-  own window, which downloads it with your OneDrive sign-in and adds it with `/api/import/pdf` (`app/cloudfetch.py`).
+  own window, which downloads it with your OneDrive sign-in and adds it with `/api/import/pdf` (`src/research_brain/cloudfetch.py`).
 
 ## ADDED: Library, profiles and storage
-Logic in `app/paths.py`, `app/profiles.py`, `app/migrate.py`, `app/acquire.py`, `app/vaultzip.py`; endpoints in
-`app/storage_api.py`. Background: [docs/storage-and-distribution.md](docs/storage-and-distribution.md).
+Logic in `src/research_brain/paths.py`, `src/research_brain/profiles.py`, `src/research_brain/migrate.py`, `src/research_brain/acquire.py`, `src/research_brain/vaultzip.py`; endpoints in
+`src/research_brain/storage_api.py`. Background: [docs/storage-and-distribution.md](docs/storage-and-distribution.md).
 - `GET /api/library` → `{"version", "schema", "app_schema", "vault", "profile", "pinned", "legacy", "source",
   "notices": [str], "data_dir", "supervised", "move_legacy_pending"}`. `profile` is `""` and `pinned` true when the
   server was started with `RB_VAULT`/`--vault`. `legacy`: the library is the pre-0.6 `./vault` in the app folder.
@@ -697,7 +697,7 @@ Logic in `app/paths.py`, `app/profiles.py`, `app/migrate.py`, `app/acquire.py`, 
 - Paper imports by DOI / arXiv id / title / S2 id (`/api/import/lookup`, `/api/import/s2`) start a background
   open-access PDF search when the paper has no PDF (`RB_ACQUIRE=0` or `auto_open_access: false` turns it off):
   arXiv, Semantic Scholar `openAccessPdf`, then Unpaywall by DOI (needs `unpaywall_email`). Downloads use
-  `app/urlfetch.download_pdf` (SSRF-guarded), ≤ `RB_OA_MAX_MB` (60) each, ≤ `RB_OA_DEADLINE` (90 s) per paper. The
+  `src/research_brain/urlfetch.download_pdf` (SSRF-guarded), ≤ `RB_OA_MAX_MB` (60) each, ≤ `RB_OA_DEADLINE` (90 s) per paper. The
   response of the import never waits for it; when a PDF arrives, `/api/events` sends `notes-changed`.
 - `GET /api/notes/{id}/acquire` → `{"state": "none"|"running"|"found"|"not-found"|"duplicate"|"has-pdf", "at",
   "source"?, "url"?, "sha256"?, "same_as"?, "tried"?: [{"source","url","error"}], "message"?, "has_pdf"}`
@@ -738,7 +738,7 @@ Logic in `app/paths.py`, `app/profiles.py`, `app/migrate.py`, `app/acquire.py`, 
 - Every vault has `state/meta.json` `{"schema", "app_version", "created", "migrations": [...]}`. On start, older
   schemas are migrated after a zip backup to `vault/backups/`; a newer schema stops the server with a message.
 
-## ADDED: Backup (app/snapshots.py, app/backup_api.py)
+## ADDED: Backup (src/research_brain/snapshots.py, src/research_brain/backup_api.py)
 A full copy of the library (PDFs, state, note versions) in a folder the user chose, deduplicated by SHA-256, one
 snapshot a day while the app runs. Settings live in `vault/state/backup.json`.
 - `GET /api/backup` → `{"choice": "set"|"off"|"later"|null, "destination", "ask" (show the first-run question),
@@ -764,7 +764,7 @@ snapshot a day while the app runs. Settings live in `vault/state/backup.json`.
 - CLI: `research-brain backup` also runs this backup when a folder is set; `research-brain restore --from DIR
   --into NEWDIR [--snapshot ID] [--list]`.
 
-## ADDED: Text recognition for scanned PDFs (app/ocr.py, app/ocr_api.py)
+## ADDED: Text recognition for scanned PDFs (src/research_brain/ocr.py, src/research_brain/ocr_api.py)
 A PDF whose pages have no usable text (no text layer, or a broken one) can have its text recognised on this
 computer: macOS Vision, Windows.Media.Ocr, or Tesseract when it is on the PATH. No network call is made and nothing
 goes to an AI. Off unless turned on (settings.json `ocr_auto`, `ocr_languages`). The recognised pages are kept in
@@ -781,7 +781,7 @@ quote check read them; the PDF is never rewritten.
   text), "unread", "engine", "engine_name", "why", "auto", "job": {"state": "queued"|"running"|"done"|"cancelled"|
   "error", "done", "total", "page", "error"} | null}`.
 - `POST /api/ocr/paper/{id}` → 202, the same state; recognises the missing pages in the background, one page at a
-  time in a limited child process (the limits of app/pdftext.py). 400: no recogniser, no PDF, or nothing missing.
+  time in a limited child process (the limits of src/research_brain/pdftext.py). 400: no recogniser, no PDF, or nothing missing.
 - `DELETE /api/ocr/paper/{id}` → stops; pages already recognised are kept and never recognised again.
 - A citation check entry (`citecheck.cites[]`) that could not be confirmed against recognised text carries
   `"ocr": "yes"|"low"`.
@@ -790,9 +790,9 @@ quote check read them; the PDF is never rewritten.
 
 ## ADDED: Tables and equations of a paper's PDF
 Tables as rows and columns and displayed equations as pictures, read from the PDF's own geometry on this computer
-(`app/pdflayout.py`, `app/pdftables.py`, `app/pdfequations.py`, `app/pdfitems.py`, endpoints in
-`app/pdfitems_api.py`, the page in `static/pdfitems.js`). Read in a limited child process (the limits of
-app/pdftext.py), kept in `vault/text/<id>.items.json` (`{"v","pdf": {"size","sig"},"pages","no_text","items",
+(`src/research_brain/pdflayout.py`, `src/research_brain/pdftables.py`, `src/research_brain/pdfequations.py`, `src/research_brain/pdfitems.py`, endpoints in
+`src/research_brain/pdfitems_api.py`, the page in `static/pdfitems.js`). Read in a limited child process (the limits of
+src/research_brain/pdftext.py), kept in `vault/text/<id>.items.json` (`{"v","pdf": {"size","sig"},"pages","no_text","items",
 "images": {item id: PNG, base64}}`), made again when the PDF is another one, and moved to the trash with the paper.
 Nothing goes to an AI or the internet. In the paper's stored text each displayed equation's run of characters is
 replaced by its anchor, `[Eq. (7), p. 4]` (`[Eq. #2, p. 4]`: the page's second equation without a number);
@@ -809,8 +809,8 @@ replaced by its anchor, `[Eq. (7), p. 4]` (`[Eq. #2, p. 4]`: the page's second e
   PDF if nothing is kept yet. 404 when the paper has none.
 
 ## ADDED: Folders of papers, cloud folders and disk space
-Folders you already keep PDFs in, linked where they are (`app/linked.py`, endpoints in `app/linked_api.py`);
-online-only PDFs and running out of space (`app/diskspace.py`). Files in linked folders are never moved, renamed,
+Folders you already keep PDFs in, linked where they are (`src/research_brain/linked.py`, endpoints in `src/research_brain/linked_api.py`);
+online-only PDFs and running out of space (`src/research_brain/diskspace.py`). Files in linked folders are never moved, renamed,
 changed or deleted.
 - `GET /api/linked-folders` → `{"folders": [{"id", "path", "name", "papers", "there", "cloud", "added", "job"}]}`.
   `there`: the folder is reachable now; `cloud`: `"OneDrive"`, `"iCloud Drive"`, ... or `""`; `job`: a running check.
@@ -843,7 +843,7 @@ changed or deleted.
   that fails because the disk is full → 507 `{"detail", "disk_full": true}`. `GET /api/notes/{id}/acquire` can
   answer `"state": "no-space"` with a `"message"`.
 
-## ADDED: Paper metadata (identifiers first; app/metadata.py)
+## ADDED: Paper metadata (identifiers first; src/research_brain/metadata.py)
 
 ```
 POST /api/notes/{id}/refresh-metadata  {"keep_edits": true, "title_search": true}   (body optional)
@@ -875,8 +875,8 @@ POST /api/notes/{id}/refresh-metadata  {"keep_edits": true, "title_search": true
   finds nothing, the resolver above is asked.
 
 ## ADDED: Citing (CSL formatting, citation keys, .bib/RIS/CSL-JSON, auto-export)
-Logic in `app/cite.py` (CSL records, keys, citeproc-py formatting) and `app/bibexport.py` (BibTeX, BibLaTeX, RIS,
-CSL-JSON); endpoints in `app/cite_api.py`. Frontend: `static/cite.js` (picker `cite.pick` on **Alt+C**, the panel's
+Logic in `src/research_brain/cite.py` (CSL records, keys, citeproc-py formatting) and `src/research_brain/bibexport.py` (BibTeX, BibLaTeX, RIS,
+CSL-JSON); endpoints in `src/research_brain/cite_api.py`. Frontend: `static/cite.js` (picker `cite.pick` on **Alt+C**, the panel's
 Cite menu, topic tools, Library settings › Citations) and `extension/cite.js` (the popup's Cite tab).
 - **Record:** `cite.csl_for(note)` = the note's `csl` property (CSL-JSON, written by the metadata resolvers or by
   hand; normalised) or, without one, a CSL item built from `title`, `authors` ("First Last" / "Last, First"),
@@ -903,7 +903,7 @@ Cite menu, topic tools, Library settings › Citations) and `extension/cite.js` 
 - `POST /api/cite/keys` body `{ids?|topic?|note?}` → `{"keys": {id: key}, "ids", "latex": "\\cite{a,b}", "pandoc":
   "[@a; @b]"}` (keys are saved). `PUT /api/cite/keys/{id}` body `{"citekey"}` → `{"id","citekey"}`; keys match
   `[A-Za-z0-9_:.+/-]{1,100}` (400); 409 when another note already owns it.
-- `GET /api/cite/search?q=&limit=&unconfirmed=` → papers only `[{"id","title","year","authors" (≤3),"more_authors","venue","citekey","meta"}]`. `meta` says where the details came from (app/provenance.py, read from `meta_source`, `meta_checked` and the fields you edited): `{"state": verified | zotero | page | pdf | unconfirmed, "label", "source", "source_name", "checked", "edited", "tip", "lookup"}`. `unconfirmed=1` lists only the papers no registry confirmed (page, pdf, unconfirmed), by title, up to 200. Exports and formatted bibliographies carry none of this.
+- `GET /api/cite/search?q=&limit=&unconfirmed=` → papers only `[{"id","title","year","authors" (≤3),"more_authors","venue","citekey","meta"}]`. `meta` says where the details came from (src/research_brain/provenance.py, read from `meta_source`, `meta_checked` and the fields you edited): `{"state": verified | zotero | page | pdf | unconfirmed, "label", "source", "source_name", "checked", "edited", "tip", "lookup"}`. `unconfirmed=1` lists only the papers no registry confirmed (page, pdf, unconfirmed), by title, up to 200. Exports and formatted bibliographies carry none of this.
 - `GET /api/cite/provenance` → `{"verified","zotero","page","pdf","unconfirmed","papers","unconfirmed_total"}`: how many papers are in each state
   (the library's full-text search, recent papers for an empty q; `citekey` is the key it has or would get).
 - `GET /api/cite/settings` → `{"style", "copy": "formatted"|"citekey"}`; `PUT` the same (partial; 400 unknown style or
@@ -924,7 +924,7 @@ Cite menu, topic tools, Library settings › Citations) and `extension/cite.js` 
   absolute, `*.bib`, no `..`, its folder exists, not a symlink, not in the app's folder or the library's internal
   folders, and new/empty or starting with `% Written by research brain`.
 
-## ADDED: Privacy (app/privacy.py, app/privacy_api.py)
+## ADDED: Privacy (src/research_brain/privacy.py, src/research_brain/privacy_api.py)
 An item is **private** if its frontmatter says `private: true`, or its type is in the library's
 `private_by_default` set (default `["note", "question"]`; "note" = a standalone note, no parent) and it doesn't
 say `private: false`. A fragment or note whose parent is private is private. Private items are never sent to an
@@ -950,8 +950,8 @@ AI agent and are left out of exports by default; search and similarity are unaff
 
 
 ## ADDED: Idea cards (claims, equations, quantities, methods)
-Logic in `app/cards.py` (storage, extraction, quote check, links, search) and `app/units.py` (pint); endpoints in
-`app/cards_api.py`; UI in `static/cards.js`. Cards are machine-suggested until the user confirms them; confirmed and
+Logic in `src/research_brain/cards.py` (storage, extraction, quote check, links, search) and `src/research_brain/units.py` (pint); endpoints in
+`src/research_brain/cards_api.py`; UI in `static/cards.js`. Cards are machine-suggested until the user confirms them; confirmed and
 edited cards are the user's knowledge (the only ones chat and Research see).
 
 ```json
@@ -975,7 +975,7 @@ conflict, score, text, status, href, value_text}]` + `conflicts` (count).
   "extractions", "default_private": bool, "max_ai": 25}`. 404 unknown, 400 not a paper.
 - `POST /api/papers/{id}/cards` body `{kind, text?, latex?, quantity?, locator?: {quote, page?, section?}, private?}` →
   201 Card (origin `user`, status `confirmed`; `private` defaults to true when standalone notes are private by
-  default, app/privacy.py). A quote found in the paper is marked `verified` and gets its page. 400 for a bad kind, a
+  default, src/research_brain/privacy.py). A quote found in the paper is marked `verified` and gets its page. 400 for a bad kind, a
   quantity without a numeric value, or empty text.
 - `PATCH /api/cards/{card_id}` body: any of `kind, text, latex, quantity, locator, status, private` → Card. Changing
   an AI card's content makes it `edited`; `status` confirms (`confirmed`), rejects (`rejected`) or restores
@@ -1032,12 +1032,12 @@ when neither gives one. Other cards are linked within the same kind when their e
 ≥ 0.78 (sentence-transformers; `RB_CARD_LINK_ST`) or ≥ 0.5 (TF-IDF; `RB_CARD_LINK_TFIDF`), at most 6 per card, or when
 two equations have the same normalised LaTeX. Rejected cards take no part.
 
-## ADDED: Open questions (app/questions.py, app/questions_api.py)
+## ADDED: Open questions (src/research_brain/questions.py, src/research_brain/questions_api.py)
 
 A question is a note with `"type": "question"`: create, edit and delete it with the notes API
 (`POST /api/notes {"type": "question", "title", "body"?}`, `PUT /api/notes/{id} {title?, body?, answer?,
 question_status?}`, `DELETE /api/notes/{id}`). New questions start `question_status: "open"` and private
-(app/privacy.py). The body is what the question means in more detail (the matcher uses title + body + tags);
+(src/research_brain/privacy.py). The body is what the question means in more detail (the matcher uses title + body + tags);
 `answer` is a wikilink field like summary and body. Deleting a question moves its evidence file to `.trash/`.
 
 Evidence (the user's decisions) is stored in `vault/state/questions/<question id>.json`:
@@ -1048,7 +1048,7 @@ Evidence (the user's decisions) is stored in `vault/state/questions/<question id
   "id": "3f2a9c01b7de",                       // stable: sha1 of key
   "key": "passage:<note>:<page>:<section>:<text hash>" | "note:<id>" | "paper:<id>" | "card:<card id>",
   "kind": "passage" | "note" | "paper" | "card",   // passage = paper text; paper = its abstract or your summary;
-                                              // note = a note or fragment; card = an idea card (app/cards.py)
+                                              // note = a note or fragment; card = an idea card (src/research_brain/cards.py)
   "ref": {"note": "paper-or-note-id", "page"?: 3, "section"?: "3.2", "card"?: "c_1234abcd", "parent"?: "paper-id"},
   "score": 0.29,                              // cosine similarity in the passage index's space
   "found_at": "ISO8601",
@@ -1100,10 +1100,10 @@ any note save or delete (`Store.listen`), any live event (`notes-changed`, `card
 poll (30 s, `RB_QUESTIONS_POLL`); it skips a question when neither it, the library, the cards, the settings nor
 the date changed. Only open questions are scanned in the background. `RB_QUESTIONS_MATCH=0` turns it off.
 
-## ADDED: Find papers and On deck (app/finder.py, app/finder_api.py)
+## ADDED: Find papers and On deck (src/research_brain/finder.py, src/research_brain/finder_api.py)
 
 A one-shot AI search for a topic. The agent runs the same locked-down loop as a question's agent search
-(app/agent_scout.py, with "read" and "propose" also taking a list); its proposals wait On deck for review.
+(src/research_brain/agent_scout.py, with "read" and "propose" also taking a list); its proposals wait On deck for review.
 State: `vault/state/finder.json`.
 
 | Method | Path | Body | Returns |
@@ -1117,9 +1117,9 @@ Adding a paper uses `POST /api/import/lookup` with its DOI, `arXiv:<id>` or titl
 
 A web-search answer's papers go On deck too (`from_answer`): those it names by DOI or arXiv id, and those it
 links on a publisher's site without one (ScienceDirect, AIP, Oxford, ResearchGate and other paywalled pages),
-found from the link by app/paperlink.py. A free copy is looked for for each, at once.
+found from the link by src/research_brain/paperlink.py. A free copy is looked for for each, at once.
 
-## ADDED: Through your library (app/libraryget.py)
+## ADDED: Through your library (src/research_brain/libraryget.py)
 
 `library_proxy` in `GET/PUT /api/settings`: your library's sign-in link (https, ending in `url=` or holding
 `{url}`; 400 otherwise; "" removes it).
@@ -1129,7 +1129,7 @@ found from the link by app/paperlink.py. A free copy is looked for for each, at 
 | POST | `/api/notes/{id}/library-access` | `{url, watching, minutes}`: the paper's DOI (else its link) through your library's sign-in, for the browser to open; 409 with no library link set. While no PDF is attached, Downloads (`RB_DOWNLOADS` overrides) is watched for 10 minutes: the first new PDF with the paper's DOI or whole title on its first pages is copied in and attached (`notes-changed` with `reason: "library-pdf"`); others are left alone |
 | GET | `/api/notes/{id}/library-access` | `{watching, attached}` |
 
-## ADDED: Novelty check (app/novelty.py, app/novelty_api.py)
+## ADDED: Novelty check (src/research_brain/novelty.py, src/research_brain/novelty_api.py)
 
 How many papers already did something like an idea, and how close they came. In the app it is a mode of
 Ask (Quick, Research, Novelty): what you type is the idea, and the answer card shows the preview, then the report.
@@ -1141,17 +1141,17 @@ and labels them. A private note is checked against the library only. State: `vau
 | Method | Path | Body | Returns |
 |---|---|---|---|
 | POST | `/api/novelty/plan` | `{text, note_id?, use_ai?, kind?, depth?}` (no `note_id`: the typed idea) | the preview: `{title, idea, parts: [{name, text}], queries, planned_by_ai, online, online_why, ai, ai_why, typed, from_selection}`; nothing goes to a paper index |
-| POST | `/api/novelty` | `{text, note_id?, parts, queries, use_ai?, kind?, depth?}` | 202 `{run}`; runs in the background (queries are dropped when the note is private). `kind`: `novelty` (an idea) or `topic` (Deep research: a report on a topic). `depth`: `quick` (the one-pass check), `thorough` or `exhaustive` (app/deepsearch.py: every index, every abstract screened by the AI, searches added in the field's words, citations followed until saturation, the most relevant papers read in full) |
+| POST | `/api/novelty` | `{text, note_id?, parts, queries, use_ai?, kind?, depth?}` | 202 `{run}`; runs in the background (queries are dropped when the note is private). `kind`: `novelty` (an idea) or `topic` (Deep research: a report on a topic). `depth`: `quick` (the one-pass check), `thorough` or `exhaustive` (src/research_brain/deepsearch.py: every index, every abstract screened by the AI, searches added in the field's words, citations followed until saturation, the most relevant papers read in full) |
 | GET | `/api/novelty?note_id=` | | `{runs, running}`: the note's checks, newest first |
 | GET | `/api/novelty/runs/{id}` | | a run: `status` (running, done, error), `stage`, `counts` {close, partial, background, examined, via_citations, in_library, new, compared}, `years`, `verdict`, `uncovered`, `papers` (each with `band`, `parts` levels 0 to 2 per part, `why`, `via`, `cited_by_seeds`, `cites_seeds`, `library_id`, `new`) | A deep run also has `kind`, `depth`, `report` (Markdown citing papers as [P3], a topic's), `coverage` {searches: [{query, source, found, new, error, stage}], refined, rounds: [{round, seeds, found, new_relevant}], saturated, funnel {found, from_searches, from_citations, screened_by_ai, screened_locally, relevant, high, read_in_full, abstract_only}, read, unread: [{title, why}], errors}, and each paper its `handle`, `rel`, `aspects`, `note` (from its full text) and `read_from`; while running, `round`, `screened`, `relevant`, `read`.
-| GET | `/api/novelty/runs/{id}/record?format=` | | a deep run's record for a methods section (app/runrecord.py), every number read from the stored run. No `format`: `{record, methods, flow: [{stage, step, n, note}], flow_markdown}`; `md` (the paragraph, the flow table, citation rounds, screening passes, every search), `json` (the record, the flow and the paragraph) or `csv` (one row per search: stage, query, source, sent_at_utc, asked, returned, taken, new_records, error) as a file. A number the run did not keep (a run made before records were kept) is `null`, "not recorded" in the prose, and named in `record.not_recorded`. 400 for a quick check, 409 while it runs. The run keeps for it: `record` {app_version, screening {by_ai, model {agent, agent_id, model}, local, local_floor}, limits, filters {since, by_source}}, and in `coverage`: each search's `at` (UTC), `asked`, `taken`; `records` {library, searches, citations, dropped}; `screens` [{stage, at, screened, by_ai, locally, kept, excluded}]; each round's `at` and `records`; `full_text` {sought, not_retrieved}; `funnel.excluded`, `funnel.excluded_by_ai`, `funnel.not_screened` |
+| GET | `/api/novelty/runs/{id}/record?format=` | | a deep run's record for a methods section (src/research_brain/runrecord.py), every number read from the stored run. No `format`: `{record, methods, flow: [{stage, step, n, note}], flow_markdown}`; `md` (the paragraph, the flow table, citation rounds, screening passes, every search), `json` (the record, the flow and the paragraph) or `csv` (one row per search: stage, query, source, sent_at_utc, asked, returned, taken, new_records, error) as a file. A number the run did not keep (a run made before records were kept) is `null`, "not recorded" in the prose, and named in `record.not_recorded`. 400 for a quick check, 409 while it runs. The run keeps for it: `record` {app_version, screening {by_ai, model {agent, agent_id, model}, local, local_floor}, limits, filters {since, by_source}}, and in `coverage`: each search's `at` (UTC), `asked`, `taken`; `records` {library, searches, citations, dropped}; `screens` [{stage, at, screened, by_ai, locally, kept, excluded}]; each round's `at` and `records`; `full_text` {sought, not_retrieved}; `funnel.excluded`, `funnel.excluded_by_ai`, `funnel.not_screened` |
 | POST | `/api/novelty/runs/{id}/stop` | | `{stopping}`: a deep run stops searching and writes up what it gathered (`stopped: true` on the run) |
 | DELETE | `/api/novelty/runs/{id}` | | forgets it |
 
 A finished check is announced on `GET /api/events` as `novelty-done` `{id, note_id, title, status, error, counts}`.
 A chat message keeps its check as `novelty` (the run id) in `/api/chats`.
 
-## ADDED: Phones and tablets (app/pairing.py, app/mobile_api.py)
+## ADDED: Phones and tablets (src/research_brain/pairing.py, src/research_brain/mobile_api.py)
 
 Any request that isn't from this computer needs a paired device's token (cookie `rb_device`, or
 `Authorization: Bearer <token>` for the iOS Shortcut); otherwise `401`. See SECURITY.md, "Phones and tablets".
@@ -1180,7 +1180,7 @@ Paired devices get `403 Available on your computer` from: `/api/pair/*`, `/api/d
 writes to `/api/profiles*`, `/api/settings`, `/api/agents/active`, `/api/agents/mode`, `/api/privacy/settings`, `/api/linked-folders*`,
 `/api/papers-folder*`, `/api/lookup-keys`.
 
-## ADDED: Writing and importing notes (app/noteimport.py, static/notes-editor.js, static/noteimport.js)
+## ADDED: Writing and importing notes (src/research_brain/noteimport.py, static/notes-editor.js, static/noteimport.js)
 
 - `POST /api/notes/convert-html` `{html}` → `{markdown}`: formatted text pasted into a note (Google Docs, Word,
   Apple Notes, Notion, web pages) as Markdown: headings, bold/italic/strike/`==highlight==`, links (http, https,
@@ -1206,13 +1206,13 @@ writes to `/api/profiles*`, `/api/settings`, `/api/agents/active`, `/api/agents/
   Cmd/Ctrl+B, I; Cmd/Ctrl+Shift+H highlight, Cmd/Ctrl+Shift+X checkbox. The note body has a formatting bar.
   Checkboxes tick in the reading view.
 
-## ADDED: The chat opens on the conversation just left, or on a new one (app/chats.py put_away)
+## ADDED: The chat opens on the conversation just left, or on a new one (src/research_brain/chats.py put_away)
 - `POST /api/chats/{key}/put-away` → `{"key": "<key>~<stamp>"}` (`""` when there was nothing to keep): the
   conversation under `key` becomes an earlier one (Past chats), whole and with the time it was last used, and `key`
   starts empty. The page calls it when the chat is opened on a conversation last used more than an hour ago; one
   used since then goes on. A paper's conversation is never put away.
 
-## ADDED: Continue on your phone (app/chats.py handoff)
+## ADDED: Continue on your phone (src/research_brain/chats.py handoff)
 - `POST /api/chats/{key}/handoff` body `{"messages": [...], "title"}` (the chat's messages, as `PUT /api/chats/{key}`
   takes them; empty = the saved conversation) → `{"text", "messages", "left_out", "condensed"}`: the conversation
   written out as one prompt to paste into any AI app (what it was about, the paper's abstract and your summary for
@@ -1225,7 +1225,7 @@ writes to `/api/profiles*`, `/api/settings`, `/api/agents/active`, `/api/agents/
 - Frontend: the phone button in the chat header and the command "Continue on your phone" (static/app.js
   `continueOnPhone`).
 
-## ADDED: Updates (app/updates.py, app/updates_api.py)
+## ADDED: Updates (src/research_brain/updates.py, src/research_brain/updates_api.py)
 
 - `GET /api/update?force=false` → `{"current", "latest", "newer", "notes", "url", "published", "checked", "enabled",
   "system", "can_install", "reason", "installing", "result"}`. Asks the update source (the public GitHub release,
@@ -1273,7 +1273,7 @@ writes to `/api/profiles*`, `/api/settings`, `/api/agents/active`, `/api/agents/
 - `/api/graph` `similar` entries with `"tree": true` join every section's papers into one maximum spanning tree
   (by distinctive similarity); the map always shows them while similarity lines are on.
 
-## ADDED: Weekly memory (app/weeks.py, app/weeks_api.py, static/weeks.js)
+## ADDED: Weekly memory (src/research_brain/weeks.py, src/research_brain/weeks_api.py, static/weeks.js)
 
 An option, off until `PUT /api/weeks/settings {"on": true}` (the switch in the Memory view). While off nothing is
 logged and no request adds a week to a prompt. A week is `YYYY-Www` (ISO, Monday to Sunday, this computer's time).

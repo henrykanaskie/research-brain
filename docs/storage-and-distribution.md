@@ -50,7 +50,7 @@ profiles/
   thesis/                   another profile, same layout
 ```
 
-**Which library a run opens** (`app/paths.py`; the first match wins):
+**Which library a run opens** (`src/research_brain/paths.py`; the first match wins):
 
 1. `--vault DIR` or `RB_VAULT`. This pins one folder, and profile switching is turned off.
 2. `--profile NAME` or `RB_PROFILE`.
@@ -91,15 +91,15 @@ A paper is **three plain files that share one id** (for example `attention-is-al
 
 - **The papers folder**, as `<id>.pdf`: `<documents>/PDFs` unless you chose another folder in Library settings ›
   Papers folder (`state/papers.json`). Every way of adding a PDF (file, URL, extension, Zotero, a free copy found
-  online) stores it here, after checking the disk has room for it (`app/diskspace.py`).
-- **One of your folders of papers** (`app/linked.py`, `state/linked.json`): folders you already keep PDFs in, such
+  online) stores it here, after checking the disk has room for it (`src/research_brain/diskspace.py`).
+- **One of your folders of papers** (`src/research_brain/linked.py`, `state/linked.json`): folders you already keep PDFs in, such
   as one in OneDrive. The file stays where it is under its own name; research brain records the folder and the path
   inside it, and never moves, renames, changes or deletes it. Each folder becomes a region (a file in Topics). The folders are checked
   at start, every 10 minutes and on Check now: new PDFs are added, moved ones are followed (same name and size),
   and a deleted paper's file is left in place and remembered so it isn't added back.
 
 **Online-only files.** Either place can be in OneDrive, iCloud Drive or Dropbox with its space freed up. A PDF is
-then downloaded only when you open it: nothing reads an online-only file in the background (`app/acquire.py`
+then downloaded only when you open it: nothing reads an online-only file in the background (`src/research_brain/acquire.py`
 `cloud_only`: macOS `SF_DATALESS`, Windows recall-on-access attributes). A PDF in a folder of papers that is
 online only is downloaded, read for its text, and sent straight back to online only (`diskspace.give_back`: Windows
 unpinned; macOS `evictUbiquitousItemAtURL`, then checked), one at a time, so only its text stays. Read PDFs that
@@ -152,7 +152,7 @@ nothing is replaced silently.
 
 There are two routes. Neither ever uses your password, cookies or institutional login on the server.
 
-### a) Open access, automatically (`app/acquire.py`)
+### a) Open access, automatically (`src/research_brain/acquire.py`)
 
 After a paper is added by DOI, arXiv id, title or a Semantic Scholar id, a background thread looks for
 a legal free copy. It never blocks the add, and at most two run at once. Candidates are tried in order:
@@ -163,7 +163,7 @@ a legal free copy. It never blocks the add, and at most two run at once. Candida
    identify themselves, so this step runs only after you enter a **contact email** in
    *Settings › Library settings* (or set `RB_UNPAYWALL_EMAIL`). The email goes only to Unpaywall.
 
-Every download goes through `app/urlfetch.download_pdf`, the same SSRF-guarded fetcher the URL import
+Every download goes through `src/research_brain/urlfetch.download_pdf`, the same SSRF-guarded fetcher the URL import
 uses:
 
 - http and https only;
@@ -218,7 +218,7 @@ works because the request is then same-origin.
   and the server only listens on 127.0.0.1.
 - A password on a localhost app guards nothing the OS login doesn't already guard. Anyone who can use
   your computer account can read the files directly anyway. FileVault (disk encryption) plus the
-  screen lock are the real protection. `app/security.py` sets the vault to mode 0700 and new files to
+  screen lock are the real protection. `src/research_brain/security.py` sets the vault to mode 0700 and new files to
   0600.
 - A login screen would add a forgotten-password failure mode and session expiry, and gain nothing in
   return.
@@ -252,7 +252,7 @@ works because the request is then same-origin.
   several machines**. Don't open the same library on two machines at once, because the files would
   conflict. This isn't the default.
 
-## 5. Library format version and migrations (`app/migrate.py`)
+## 5. Library format version and migrations (`src/research_brain/migrate.py`)
 
 `state/meta.json` records the library's format version (`schema`), the app version that last opened
 it, and a history of migrations. On every start, before anything reads the vault:
@@ -294,7 +294,7 @@ New migrations are added to `MIGRATIONS` and must be idempotent.
 
 ## 7. Distribution
 
-**Package.** `pyproject.toml` builds a normal wheel named `research-brain`. The `app/` source folder
+**Package.** `pyproject.toml` builds a normal wheel named `research-brain`. The `src/research_brain/` source folder
 is installed as the `research_brain` package, with `static/`, `extension/` and `scripts/` inside it.
 It installs the `research-brain` command:
 
@@ -337,7 +337,7 @@ app doesn't check for updates itself). See [releasing.md](releasing.md).
   the folder that `research-brain where` prints, copied somewhere stable first. Updates are manual: copy
   the new folder over the old one and click reload.
 - *Chrome Web Store, unlisted* (recommended once more than a handful of people use it): it updates
-  automatically, and the id is stable, which `app/security.py` pins. *Design only:* it needs a
+  automatically, and the id is stable, which `src/research_brain/security.py` pins. *Design only:* it needs a
   developer account and a review.
 - *Version sync:* the extension's `manifest.json` version is released together with the app. The
   extension only uses endpoints the app keeps stable (`/api/status`, `/api/match`, `/api/fragments`,
@@ -360,16 +360,16 @@ when the tool is missing. **Everything else works without it:**
 
 | Piece | File |
 | --- | --- |
-| Data folder, profile resolution, settings file, legacy `./vault`, safe move, storage log | `app/paths.py` |
-| Profiles: list, create, select | `app/profiles.py` |
-| Format version and migrations with backup | `app/migrate.py` |
-| Open-access PDF search and download, sha256 index | `app/acquire.py` |
-| Whole-library zip export and import | `app/vaultzip.py` |
-| HTTP endpoints for all of the above, PDF bytes from the extension | `app/storage_api.py` |
-| `research-brain` command and restart supervisor | `app/cli.py`, `pyproject.toml`, `install.sh` |
+| Data folder, profile resolution, settings file, legacy `./vault`, safe move, storage log | `src/research_brain/paths.py` |
+| Profiles: list, create, select | `src/research_brain/profiles.py` |
+| Format version and migrations with backup | `src/research_brain/migrate.py` |
+| Open-access PDF search and download, sha256 index | `src/research_brain/acquire.py` |
+| Whole-library zip export and import | `src/research_brain/vaultzip.py` |
+| HTTP endpoints for all of the above, PDF bytes from the extension | `src/research_brain/storage_api.py` |
+| `research-brain` command and restart supervisor | `src/research_brain/cli.py`, `pyproject.toml`, `install.sh` |
 | Library settings dialog, profile label, UI state sync | `static/settings.js` |
 | "Save PDF to research_brain" | `extension/clip.js`, `extension/clip.html`, `extension/grab_pdf.js` |
-| Linked papers: `POST /api/import/linked`, `?keep_pdf=0` / `?note=` on PDF bytes, save mode | `app/storage_api.py` |
+| Linked papers: `POST /api/import/linked`, `?keep_pdf=0` / `?note=` on PDF bytes, save mode | `src/research_brain/storage_api.py` |
 | "Save to research_brain (link + text)": metadata and article text from the page | `extension/extract.js`, `extension/clip.js` |
-| Section markers → passages with section labels; citations into the article | `app/chunks.py`, `app/server.py`, `static/app.js` |
+| Section markers → passages with section labels; citations into the article | `src/research_brain/chunks.py`, `src/research_brain/server.py`, `static/app.js` |
 | Tests | `tests/test_storage.py`, `tests/test_linked.py`, `tests/e2e/test_linked_e2e.py`, `tests/e2e/test_extension_e2e.py` |

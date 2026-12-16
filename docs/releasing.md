@@ -1,18 +1,18 @@
 # Releasing and rolling out updates
 
-Releases are versioned (`vX.Y.Z`, from `__version__` in `app/__init__.py`) and published by
+Releases are versioned (`vX.Y.Z`, from `__version__` in `src/research_brain/__init__.py`) and published by
 `.github/workflows/release.yml`. People can install and update from a shared folder, so nobody needs
 access to the private GitHub repository.
 
 ## Publish a release
 
-1. Bump `__version__` in `app/__init__.py` (and `version` in `extension/manifest.json` if the extension
+1. Bump `__version__` in `src/research_brain/__init__.py` (and `version` in `extension/manifest.json` if the extension
    changed). Use a new minor version when the library format changes (`SCHEMA_VERSION` in
-   `app/migrate.py`).
+   `src/research_brain/migrate.py`).
 2. Commit, then tag and push:
 
    ```bash
-   git tag v0.8.0 && git push origin main v0.8.0
+   git tag v3.0.0 && git push origin main v3.0.0
    ```
 
 3. The workflow runs the full test suite on Linux, Windows and macOS, and drives the installed app on Windows
@@ -69,8 +69,8 @@ open (sooner again after a check that failed), and when there's a newer version 
 data folder's `update/`, starts a small installer on its own and quits; the installer waits for research brain to
 stop, reinstalls with whatever installed it, and starts it again. The window stays open, says what's happening
 and reloads on the new version, which says "Updated to X" (or shows what went wrong, with the end of
-`update/update.log`). Settings › Checks shows the version, Check now and the same button. Details:
-`app/updates.py`, `app/updates_api.py`, `static/updates.js`. So publishing a release is all it takes:
+`update/update.log`). Settings › About shows the version, Check now and the same button. Details:
+`src/research_brain/updates.py`, `src/research_brain/updates_api.py`, `static/updates.js`. So publishing a release is all it takes:
 the zip is only for first installs.
 
 The browser extension isn't updated this way (it's loaded unpacked): when it changes, say so in the notes.
@@ -103,9 +103,9 @@ Every release is signed so that the app can tell an update was published by this
   computer that only installs.
 - **What the workflow does.** `python scripts/sign_release.py dist` writes the SHA-256 of every file in `dist/` into
   `latest.json` and signs it into `latest.json.sig`; `python scripts/sign_release.py --verify dist` then checks the
-  folder with the keys in `app/update_keys.py`, the way the app will. A missing secret, or a secret that doesn't
+  folder with the keys in `src/research_brain/update_keys.py`, the way the app will. A missing secret, or a secret that doesn't
   match a shipped key, fails the release before anything is published.
-- **The public keys** are in `app/update_keys.py`. The app accepts a release signed by any key in that list.
+- **The public keys** are in `src/research_brain/update_keys.py`. The app accepts a release signed by any key in that list.
 
 **Replacing the key** (planned, or because the old one may have leaked). Apps only learn a new key from an update
 signed with a key they already accept, so it takes two releases:
@@ -113,7 +113,7 @@ signed with a key they already accept, so it takes two releases:
 1. Make the new key, outside the repository:
    `python scripts/sign_release.py --new-key ~/.config/research-brain-signing/update-signing-key-2.pem`
    It prints the public key.
-2. Add that public key to `KEYS` in `app/update_keys.py`, after the old one, and release. This release is still
+2. Add that public key to `KEYS` in `src/research_brain/update_keys.py`, after the old one, and release. This release is still
    signed with the old key; everyone who installs it now accepts both.
 3. Switch the secrets: `gh secret set UPDATE_SIGNING_KEY < update-signing-key-2.pem`, and keep the old key as
    `gh secret set UPDATE_SIGNING_KEY_OLD < update-signing-key.pem`. Releases now carry both signatures, so an app
@@ -131,7 +131,7 @@ in `KEYS`, and tell people to run the new installer once.
 
 **Testing.** `tests/fake_releases.py` signs its made-up releases with a key of the tests' own (`tests/signing.py`)
 and writes that key into the builds it makes, which is why the update jobs in CI can update between them. The app
-as released holds only the keys in `app/update_keys.py` (`tests/test_update_signing.py` checks).
+as released holds only the keys in `src/research_brain/update_keys.py` (`tests/test_update_signing.py` checks).
 
 ## Signing the app itself (not done)
 
@@ -143,7 +143,7 @@ won't use a terminal.
 ## How updating from the app works
 
 `POST /api/update/install` (the Update button) downloads the release, tries it out beside the installed one with uv, and
-only then stops research brain. `app/update_run.py` installs it and starts research brain again, run by the Python
+only then stops research brain. `src/research_brain/update_run.py` installs it and starts research brain again, run by the Python
 underneath research brain's own. It waits for (and after 25 s ends) anything
 still run from the folder being replaced, tries again when a file was in use, puts the old version back if the new one
 doesn't run or doesn't answer within two minutes, and opens the window again if it was open (on a Mac the window stays
