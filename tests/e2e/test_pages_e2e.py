@@ -989,3 +989,22 @@ def test_polish_sends_a_picture_of_the_page_as_it_stands_and_swaps_in_the_better
     page.locator("#chat-log .md-visual-page .hx-swap", has_text="Show original").click()
     expect(_frame(page).locator("h1")).to_have_text("Sound page")
     assert page.errors == []
+
+
+def test_a_page_stays_drawn_when_an_earlier_message_is_drawn_again(page):
+    """(the owner, 2026-12-15: a page "built fine but now it's just a white screen".) When a message above a page was
+    built again (its figure polished or swapped, read aloud), every kept message after it was moved in the document.
+    A moved frame is loaded again by the browser, and its page is sent only once, so the frame stayed empty."""
+    page.evaluate("""(md) => {
+      const S = window.__rb.S;
+      S.chat = [{ role: 'user', content: 'First' }, { role: 'assistant', content: 'An earlier answer.' },
+                { role: 'user', content: 'Make me a page' }, { role: 'assistant', content: md }];
+      window.__rb.renderChat();
+    }""", "Here is a page:\n\n```page\n" + PROBE + "\n```\n")
+    f = _frame(page)
+    f.locator("#b").click()
+    expect(f.locator("#b")).to_have_text("Count: 1")
+    page.evaluate("""() => { const S = window.__rb.S; S.chat[1] = { role: 'assistant', content: 'An earlier answer, changed.' }; window.__rb.renderChat(); }""")
+    expect(page.locator("#chat-log .msg.assistant").first).to_contain_text("changed")
+    page.wait_for_timeout(1200)  # a frame that was moved has loaded again by now
+    expect(f.locator("#b")).to_have_text("Count: 1")  # the same page, still running: not an empty frame

@@ -8518,8 +8518,12 @@
   }
   /** Make parent's children exactly `kids`, moving or adding only what differs (kept nodes stay put). */
   function reconcileKids(parent, kids) {
+    // a node that is going away is taken out before the kept ones after it are looked at: putting a kept node in
+    // front of it would move it, and a moved frame (an interactive page) is loaded again by the browser, empty
+    const keep = new Set(kids);
     let cur = parent.firstChild;
     for (const k of kids) {
+      while (cur && !keep.has(cur)) { const nx = cur.nextSibling; cur.remove(); cur = nx; }
       if (k === cur) { cur = cur.nextSibling; continue; }
       parent.insertBefore(k, cur);
     }
