@@ -237,3 +237,25 @@ def test_asked_for_a_diagram_and_given_steps_the_ai_is_asked_for_it(ctx, server)
     expect(log.locator(".hx-chip")).to_have_count(1)
     chip.click()
     assert page.evaluate("window.__asked") == ["Show that as a diagram."]
+
+
+def test_a_drawn_figure_is_polished_automatically_after_its_answer(ctx, server):
+    """(the owner, 2026-12-15: a slide's figure had "a lot of components overlapping": is it "still iterating"?) With
+    "Polish figures automatically" on, a figure the AI drew as SVG was never looked at: the step waited for a drawing
+    inside the figure's box, and an SVG figure is shown as a picture, so after six seconds it was passed over."""
+    svg = ('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 300 120"><rect width="300" height="120" fill="#fff"/>'
+           '<text x="20" y="60" font-size="16">Drift</text><text x="24" y="62" font-size="16">Speed</text></svg>')
+    better = svg.replace('x="24" y="62"', 'x="120" y="60"')
+    page = ctx.new_page()
+    page.add_init_script(STUB.replace("auto: false", "auto: true").replace(json.dumps(POLISHED) + ", lang: 'chart'", json.dumps(better) + ", lang: 'svg'"))
+    page.goto(server["base"] + "/")
+    page.wait_for_function("window.__rb && window.__rb.S && window.RBHarness && window.RBFigures")
+    page.evaluate("document.querySelector('#btn-chat').click()")
+    page.evaluate("(a) => { const rb = window.__rb; rb.S.chat = [{ role: 'user', content: 'q' }, { role: 'assistant', content: a }]; rb.renderChat(); }",
+                  "A figure:\n\n```svg\n" + svg + "\n```\n")
+    expect(page.locator("#chat-log .md-visual-svg .md-visual-fig img")).to_be_visible()
+    page.evaluate("window.dispatchEvent(new CustomEvent('rb:ai-done'))")
+    page.wait_for_function("window.__polished.length === 1", timeout=12000)
+    assert page.evaluate("window.__polished[0]") == {"lang": "svg", "png": "data:image/png;base64,"}
+    page.wait_for_function("(b) => window.__rb.S.chat[1].content.includes(b)", arg='x="120" y="60"')
+    expect(page.locator("#chat-log .md-visual-svg .hx-swap")).to_have_text("Show original")

@@ -197,8 +197,11 @@
     for (const box of $$('.md-visual', last)) {
       const src = srcOf(box);
       if (langOf(box) === 'page' || !POLISHABLE.has(langOf(box)) || !src || pairOf(src)) continue;
-      for (let i = 0; i < 20 && !box.querySelector('.md-visual-fig svg'); i++) await new Promise((r) => setTimeout(r, 300));
-      if (box.isConnected && box.querySelector('.md-visual-fig svg')) await polish(box, { auto: true });
+      // drawn: a chart or a diagram is a drawing in its box, a figure the AI drew as SVG is shown as a picture of it
+      // (static/visuals.js). Only the drawing was waited for, so an SVG figure was never polished by itself.
+      const drawn = '.md-visual-fig svg, .md-visual-fig img';
+      for (let i = 0; i < 20 && !box.querySelector(drawn); i++) await new Promise((r) => setTimeout(r, 300));
+      if (box.isConnected && box.querySelector(drawn)) await polish(box, { auto: true });
     }
   });
 
