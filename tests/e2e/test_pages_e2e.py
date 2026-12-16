@@ -805,9 +805,11 @@ def test_close_of_open_larger_can_be_pressed_in_the_mac_window(engine, srv):
                         " const m = JSON.parse(s); if (m.keep_clear) window.__kept = m.keep_clear; } } } };")
     p = ctx.new_page()
     p.goto(srv.base + "/?app=mac")
-    p.wait_for_function("window.__rb && window.__rb.S && window.__kept.length > 0")
+    p.wait_for_function("window.__rb && window.__rb.S && window.RBBlocks && window.RBBlocks.get('page') && window.__kept.length > 0")
     p.locator("#btn-chat").click()
     _answer(p, "```page\n" + PROBE + "\n```")
+    expect(_frame(p).locator("#b")).to_be_visible()
+    p.wait_for_function("document.querySelector('#chat-log iframe.pg-frame').getBoundingClientRect().height > 600")
     inside = """(sel) => { const r = document.querySelector(sel).getBoundingClientRect(), x = r.left + r.width / 2, y = r.top + r.height / 2;
       return { y, kept: window.__kept.some(([l, t, w, h]) => x >= l && x <= l + w && y >= t && y <= t + h) }; }"""
     assert p.evaluate(inside, "#btn-chat")["kept"]            # a header button is a button

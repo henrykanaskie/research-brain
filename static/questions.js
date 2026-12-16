@@ -119,7 +119,7 @@
   document.head.appendChild(style);
 
   // ====================================================================== state
-  const Q = { evidence: new Map(), focus: null, total: 0, list: null, busy: new Set() };
+  const Q = { evidence: new Map(), focus: null, total: 0, list: null, busy: new Set(), noteDraft: new Map(), noteTimers: new Map() };
 
   // ====================================================================== panel
   function statusRow(n) {
@@ -319,10 +319,19 @@
       kids.push(v === 'dismissed' ? h('details', { class: 'oq-grp', 'data-v': v }, h('summary', null, head), rows) : h('div', { class: 'oq-grp', 'data-v': v }, head, rows));
     }
     if (ev.items.length) kids.push(h('div', { class: 'oq-keys', text: 'On a piece of evidence: S supports, A against, R related, D dismiss; ↑ ↓ to move.' }));
+    const wasNote = !focusId && keepFocus && document.activeElement && document.activeElement.classList && document.activeElement.classList.contains('oq-note');
+    const selStart = wasNote ? document.activeElement.selectionStart : null;
+    const selEnd = wasNote ? document.activeElement.selectionEnd : null;
     const prev = keepFocus && document.activeElement && document.activeElement.closest && document.activeElement.closest('.oq-ev');
     const prevId = focusId || (prev && prev.dataset.eid);
     body.replaceChildren(...kids);
-    if (prevId) { const r = $(`.oq-ev[data-eid="${CSS.escape(prevId)}"]`, body); if (r) r.focus({ preventScroll: false }); }
+    if (prevId) {
+      const r = $(`.oq-ev[data-eid="${CSS.escape(prevId)}"]`, body);
+      if (wasNote && r) {
+        const inp = $('.oq-note', r);
+        if (inp) { inp.focus({ preventScroll: false }); if (selStart != null) inp.setSelectionRange(selStart, selEnd); }
+      } else if (r) r.focus({ preventScroll: false });
+    }
   }
 
   function evRow(qid, it) {
@@ -345,11 +354,28 @@
       title: it.verdict === v ? `Marked ${label.toLowerCase()}. Click to put it back under To triage.` : `${label} (${key})`,
       onclick: (e) => { e.stopPropagation(); triage(qid, it.id, it.verdict === v ? 'new' : v); },
     }, label, h('kbd', { text: key })));
-    const note = h('input', { class: 'oq-note', type: 'text', maxlength: 2000, placeholder: it.verdict === 'new' ? 'Why, in a few words' : 'Your note on this', 'aria-label': 'Your note on this evidence', value: it.user_note || '' });
-    note.value = it.user_note || '';
-    let noteT = null;
-    note.addEventListener('input', () => { clearTimeout(noteT); noteT = setTimeout(() => saveNote(qid, it.id, note.value), 700); });
-    note.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); clearTimeout(noteT); saveNote(qid, it.id, note.value); note.closest('.oq-ev').focus(); } });
+    const draftKey = `${qid}:${it.id}`;
+    const noteVal = Q.noteDraft.has(draftKey) ? Q.noteDraft.get(draftKey) : (it.user_note || '');
+    const note = h('input', { class: 'oq-note', type: 'text', maxlength: 2000, placeholder: it.verdict === 'new' ? 'Why, in a few words' : 'Your note on this', 'aria-label': 'Your note on this evidence', value: noteVal });
+    note.value = noteVal;
+    const scheduleNote = () => {
+      Q.noteDraft.set(draftKey, note.value);
+      it.user_note = note.value;
+      clearTimeout(Q.noteTimers.get(draftKey));
+      Q.noteTimers.set(draftKey, setTimeout(() => { Q.noteTimers.delete(draftKey); saveNote(qid, it.id, note.value); }, 700));
+    };
+    note.addEventListener('input', scheduleNote);
+    note.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        Q.noteDraft.set(draftKey, note.value);
+        it.user_note = note.value;
+        clearTimeout(Q.noteTimers.get(draftKey));
+        Q.noteTimers.delete(draftKey);
+        saveNote(qid, it.id, note.value);
+        note.closest('.oq-ev').focus();
+      }
+    });
     const row = h('div', { class: `oq-ev v-${it.verdict}`, tabindex: 0, 'data-eid': it.id, 'data-kind': it.kind, role: 'group',
       'aria-label': `${KIND[it.kind] || 'Evidence'} from ${src.title || ''}` },
       h('div', { class: 'oq-src' },
@@ -453,7 +479,9 @@
     try {
       const r = await api('PUT', `/api/questions/${enc(qid)}/evidence/${enc(eid)}`, { verdict });
       ev.counts = r.counts;
+      const draft = Q.noteDraft.get(`${qid}:${eid}`);
       Object.assign(it, r.item);
+      if (draft !== undefined) it.user_note = draft;
       drawEvidence(qid, { keepFocus: true }); // keep whatever row has focus now (the user may have moved on)
       refreshBadge(0);
       if (rb.refreshGraph) setTimeout(rb.refreshGraph, 600); // kept evidence draws question links
@@ -465,10 +493,14 @@
   }
 
   async function saveNote(qid, eid, text) {
+    const draftKey = `${qid}:${eid}`;
     try {
       const r = await api('PUT', `/api/questions/${enc(qid)}/evidence/${enc(eid)}`, { user_note: text });
       const ev = Q.evidence.get(qid); const it = ev && ev.items.find((x) => x.id === eid);
-      if (it) it.user_note = r.item.user_note;
+      if (Q.noteDraft.get(draftKey) === text) {
+        Q.noteDraft.delete(draftKey);
+        if (it) it.user_note = r.item.user_note;
+      }
     } catch (e) { toastErr(e, 'Could not save your note'); }
   }
 
