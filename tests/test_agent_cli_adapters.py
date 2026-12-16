@@ -367,7 +367,10 @@ def _alive(pid: int | None) -> bool:
         with open(f"/proc/{pid}/stat") as f:
             return f.read().split(")")[-1].split()[0] != "Z"
     except OSError:
-        return True
+        # on Linux, no entry means it was reaped between kill(0) and here: gone (this said "alive", and the
+        # assertion's message then showed "no /proc entry" for it, on GitHub, 2026-12-15); with no /proc at all
+        # (macOS) kill(0) is the answer
+        return not os.path.isdir("/proc/self")
 
 
 def _has(argv: list[str], flag: str, value: str | None) -> bool:
