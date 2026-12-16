@@ -2815,21 +2815,23 @@
 
   let measureCtx = null;
   const NF = 13, NL = 17, SF = 11.5, SL = 15;  // label and subtitle font sizes and line heights
-  /* The scientific anatomy (the Paper, Presentation and Minimal looks, static/looks.js "anatomy"), after journal
+  /* The scientific anatomy (the Paper and Minimal looks, static/looks.js "anatomy"), after journal
    * practice for schematics (scratchpad notes: Nature, IEEE, Cell; ISO 5807 shapes): one sans in a regular weight,
    * one thin line weight for boxes and connectors, square corners, white boxes with a dark outline, small filled
    * arrowheads, straight or orthogonal connectors with square corners, groups as a thin frame or a light band with a
    * plain label, edge labels as plain text on a knockout, emphasis by a heavier line (one muted accent at most), no
-   * icons, shadows or tints, equal box widths, compact spacing, variables in italics. Expressive keeps the earlier
-   * look. Sizes are px at the diagram's natural size (about 7 to 8 pt when exported at a journal column's width). */
-  // Each look its own anatomy, told apart at a glance: Presentation large medium-weight type, firmer lines, tinted
-  // group bands and one accent; Paper small Arial in black, hairlines, dashed group frames, tight; Minimal grey
-  // hairlines, no fills, thin solid frames, its one accent only on the emphasised step.
+   * icons, shadows or tints, equal box widths, compact spacing, variables in italics. Sizes are px at the diagram's
+   * natural size (about 7 to 8 pt when exported at a journal column's width).
+   * Presentation and Expressive keep the coloured anatomy: tinted cards, each group in its own colour, rounded
+   * corners. Presentation had this one too from 2.7.0 (white boxes with a black outline, grey group bands), and the
+   * owner's diagrams lost their colour with it ("this is visually unappealing", "they used to be very good",
+   * 2026-12-15): it is for a paper, not for a talk. Expressive adds icons, a filled key step, and its own heavy
+   * type (the charts' Expressive face), so the two are still told apart at a glance. */
+  // Paper small Arial in black, hairlines, dashed group frames, tight; Minimal grey hairlines, no fills, thin solid
+  // frames, its one accent only on the emphasised step.
   const SCI = {
     paper: { label: [11.5, 400], sub: [10.5, 400], edge: [10.5, 400], group: [11, 500], line: 0.9, emph: 1.8, arrow: 6,
       band: false, accent: false, space: 0.72, font: 'Arial, Helvetica, sans-serif', ink: '#000000' },
-    presentation: { label: [15, 500], sub: [12.5, 400], edge: [12.5, 400], group: [13, 500], line: 1.5, emph: 2.6,
-      arrow: 9.5, band: true, accent: true, accentFill: 0.12, space: 1, font: FONT },
     minimal: { label: [12.5, 400], sub: [11, 400], edge: [11, 400], group: [11.5, 400], line: 0.75, emph: 1.6, arrow: 6,
       band: false, frame: 'dotted', accent: true, accentFill: 0, space: 0.85, font: FONT, ink: '#4A4E52' },
   };
@@ -2846,9 +2848,11 @@
   const SMALLEST_TEXT = 11, READ_MIN = 10 / SMALLEST_TEXT;
   // the type a diagram is measured in: its style's font and text size (static/figedit.js), set at the start of each
   // part that measures (each runs without a break, so two diagrams drawn at once never mix theirs)
-  const TXT0 = { font: FONT, k: 1, sci: null };
+  const TXT0 = { font: FONT, k: 1, sci: null, w: 600, lead: 1 };
+  // (Expressive's face as CHART_LOOKS has it, quoted to sit inside an SVG attribute)
+  const XP_FONT = "'Avenir Next', Avenir, 'Segoe UI', system-ui, sans-serif";
   let TXT = TXT0;
-  const txtOf = (d) => (d && (d._font || d._fk || d._sci) ? { font: d._font || FONT, k: d._fk || 1, sci: d._sci ? SCI[d._sci] : null } : TXT0);
+  const txtOf = (d) => (d && (d._font || d._fk || d._sci) ? { font: d._font || FONT, k: d._fk || 1, sci: d._sci ? SCI[d._sci] : null, w: d._heavy ? 800 : 600, lead: d._heavy ? 1.1 : 1 } : TXT0);
   function measure(text, size, weight) {
     measureCtx = measureCtx || document.createElement('canvas').getContext('2d');
     measureCtx.font = `${weight || 400} ${size}px ${TXT.font}`;
@@ -2864,6 +2868,7 @@
   }
   function wrap(text, max, size = NF, weight = 600, lh = NL) {
     if (TXT.k !== 1) { size = +(size * TXT.k).toFixed(2); lh = +(lh * TXT.k).toFixed(2); max *= TXT.k; }
+    if (TXT.lead !== 1) lh = +(lh * TXT.lead).toFixed(2);  // Expressive's face stands taller in its line: more leading
     const lines = [];
     for (const para of String(text == null ? '' : text).split(/\n|<br\s*\/?>/i)) {
       let cur = '';
@@ -2951,7 +2956,7 @@
     const compact = narrow === 'compact';
     const S = TXT.sci;  // the scientific anatomy: regular weight, tighter padding
     const max = (shape === 'diamond' ? 130 : compact ? 112 : narrow ? 128 : 176) * (S ? Math.max(1, S.label[0] / 13) : 1);
-    const tl = S ? wrap(n._label, max, S.label[0], S.label[1], Math.round(S.label[0] * 1.3)) : wrap(n._label, max, NF, 600, NL);
+    const tl = S ? wrap(n._label, max, S.label[0], S.label[1], Math.round(S.label[0] * 1.3)) : wrap(n._label, max, NF, TXT.w, NL);
     const sl = n._sub ? (S ? wrap(n._sub, Math.max(max, tl.width), S.sub[0], S.sub[1], Math.round(S.sub[0] * 1.3)) : wrap(n._sub, Math.max(max, tl.width), SF, 400, SL)) : null;
     const textW = Math.max(tl.width, sl ? sl.width : 0), textH = tl.height + (sl ? sl.height + (S ? 2 : 3) : 0);
     let w = S ? Math.max(compact ? 84 : 100, textW + (compact ? 20 : 24) + iconW) : Math.max(compact ? 96 : 118, textW + (compact ? 26 : 32) + iconW);
@@ -3144,7 +3149,8 @@
     const shadow = `<filter id="rb-shadow" x="-10%" y="-10%" width="120%" height="130%"><feDropShadow dx="0" dy="1" stdDeviation="1.2" flood-color="#000" flood-opacity="0.08"/></filter>`;
     const arrow = (id, c) => `<marker id="${id}" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7.5" markerHeight="7.5" orient="auto-start-reverse"><path d="M1,1.2 L9,5 L1,8.8 Q2.6,5 1,1.2 z" fill="${c}"/></marker>`;
     return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" role="img">${title ? `<title>${esc(title)}</title>` : ''}`
-      + `<defs>${t.flat ? '' : shadow}${arrow('rb-arrow', t.ink2)}${arrow('rb-arrow-em', t.cat[1])}</defs>${inner}</svg>`;
+      + `<defs>${t.flat ? '' : shadow}${arrow('rb-arrow', t.ink2)}${arrow('rb-arrow-em', t.cat[1])}</defs>`
+      + `${t.wash ? `<rect width="${W}" height="${H}" rx="10" fill="${t.wash}"/>` : ''}${inner}</svg>`;
   }
   function edgeAttrs(src, t) {
     const em = src.style === 'emphasis' || src.style === 'bold' || src.emphasis;
@@ -3406,9 +3412,10 @@
     const st = FE ? FE.drawStyle(raw) : null;  // its look (static/looks.js) and its own edits
     // its maths typeset (static/figmath.js): in the answer, saved, and on a slide
     const typeset = async (r) => (window.RBFigMath && window.RBFigMath.has(r.svg) ? { ...r, svg: await window.RBFigMath.svg(r.svg) } : r);
-    if (!st) return typeset(await diagramText0(raw, t, room, T));
+    // Expressive is the look that sets nothing (static/looks.js): no style at all, or one that names it
+    if (!st) return typeset(await diagramText0(raw, { ...t, _dopts: { _xp: true } }, room, T));
     raw = FE.restyleDiagram(FE.bare(raw), st);
-    const r = await diagramText0(raw, { ...FE.theme(t, st), _dopts: FE.diagramOpts(st) }, room, T);
+    const r = await diagramText0(raw, { ...FE.theme(t, st), _dopts: { ...FE.diagramOpts(st), _xp: st.look === 'expressive' } }, room, T);
     return typeset({ ...r, svg: FE.finishSvg(r.svg, st) });
   }
   /** How many times the connectors of a laid-out diagram cross each other (two edges' segments cutting through one
@@ -3496,6 +3503,11 @@
     const d = enrich(d0);
     if (t._dopts) Object.assign(d, t._dopts);
     if (t.icons === false) for (const n of d.nodes) n._icon = null;  // no decorative icons (static/looks.js)
+    if (d._xp) {  // Expressive: the type face and the wash its charts have (CHART_LOOKS), heavy labels
+      d._heavy = true;
+      if (!d._font) d._font = XP_FONT;
+      t = { ...t, font: d._font, wash: t.dark ? '#1B1830' : CHART_LOOKS.expressive.bg };
+    }
     if (sciOf(t)) {  // the scientific anatomy (SCI above), in its look's type unless the user chose one
       d._sci = t.sci; for (const n of d.nodes) n._icon = null;
       if (!d._font && sciOf(t).font) d._font = sciOf(t).font;

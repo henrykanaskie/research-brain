@@ -78,7 +78,7 @@ def _rects(svg):
 
 
 @pytest.mark.parametrize("engine", ["chromium", "webkit"])
-@pytest.mark.parametrize("look", ["paper", "presentation", "minimal"])
+@pytest.mark.parametrize("look", ["paper", "minimal"])  # (Presentation is for a talk: in colour, test_figure_looks_e2e)
 def test_professional_looks_draw_diagrams_by_scientific_practice(srv, engine, look):
     svg, seq = _draw(srv, engine, look)
     assert 'scale(0.9)"><path' not in svg, "decorative icons in a professional look"

@@ -174,6 +174,31 @@ def test_the_looks_differ_measurably_not_only_in_hue(page):
         assert ex["maxWeight"] >= 800 and pa["maxWeight"] <= 700, (c["id"], ex["maxWeight"], pa["maxWeight"])
 
 
+def test_a_diagram_for_a_talk_is_in_colour(page):
+    """The owner, 2026-12-15: "the visuals like figures and slides have gotten very visually unappealing ... They
+    used to be very good". From 2.7.0 a diagram in Presentation (the default) was drawn as Paper's is: white boxes
+    with a black outline and grey bands for its groups. A talk's diagram has tinted cards and a colour for each
+    group; Paper and Minimal stay without colour."""
+    case = next(c for c in CASES if c["id"] == "flowchart-diagram")
+    fills = """() => { const svg = [...document.querySelectorAll('#chat-log .msg.assistant')].pop().querySelector('.md-visual-fig svg');
+      const hues = new Set(); let tinted = 0, boxes = 0;
+      for (const e of svg.querySelectorAll('[data-node]')) {
+        const m = /rgba?\\(([\\d.]+),\\s*([\\d.]+),\\s*([\\d.]+)/.exec(getComputedStyle(e).fill || ''); if (!m) continue;
+        boxes++;
+        const [r, g, b] = [+m[1], +m[2], +m[3]];
+        if (Math.max(r, g, b) - Math.min(r, g, b) > 8) { tinted++; hues.add(r > b ? 'warm' : 'cool'); }
+      }
+      return { boxes, tinted, hues: [...hues].sort() }; }"""
+    _draw(page, "presentation", [case])
+    got = page.evaluate(fills)
+    assert got["boxes"] >= 4 and got["tinted"] >= got["boxes"] - 1, got   # cards are tinted, not white
+    assert got["hues"] == ["cool", "warm"], got                           # and its two groups differ in colour
+    for look in ("paper", "minimal"):
+        _draw(page, look, [case])
+        got = page.evaluate(fills)
+        assert got["boxes"] >= 4 and got["tinted"] <= 1, (look, got)      # (at most the one emphasised step)
+
+
 def test_the_ais_hard_coded_styling_never_survives_a_look(page):
     case = next(c for c in CASES if c["id"] == "multipanel-vegalite")
     for look in LOOKS:

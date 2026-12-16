@@ -33,8 +33,8 @@
  *   Saying so in the chat      "make it look more professional", "paper style from now on": POST /api/looks/detect
  *                              (no AI), and the last answer's creations (or the default) restyle in place.
  *
- * Diagrams in Presentation, Paper and Minimal also get the scientific anatomy (static/figures.js SCI: journal
- * practice for schematics); Expressive keeps the earlier one. What each look does: figures get a base style the Edit figure style builds on (drawStyle: a figure's own edits
+ * Diagrams in Paper and Minimal also get the scientific anatomy (static/figures.js SCI: journal practice for
+ * schematics); Presentation and Expressive keep the coloured one (tinted cards, a colour for each group). What each look does: figures get a base style the Edit figure style builds on (drawStyle: a figure's own edits
  * win over it), pages get CSS after the page kit (pageCSS), Python plots get matplotlib settings (mplLook), slides a
  * theme within the look (the server: app/slides_design.py theme_for).
  */
@@ -44,7 +44,7 @@
   const DEFAULT = 'presentation';
   const LOOKS = {
     presentation: { name: 'Presentation', about: 'For a talk: large type, a bold key line, light gridlines',
-      fig: { flat: true, icons: false, radius: 2, emph: 'quiet', anatomy: 'presentation' } },
+      fig: { flat: true, icons: false, radius: 6, emph: 'quiet' } },
     paper: { name: 'Paper', about: 'Journal figure: column width, small type, ticks out, thin lines',
       fig: { flat: true, icons: false, radius: 0, emph: 'quiet', palette: 'print', grid: 'none', frame: 'L', fillMode: 'outline', anatomy: 'paper' } },
     minimal: { name: 'Minimal', about: 'No chrome: no axis lines or gridlines, light type',
