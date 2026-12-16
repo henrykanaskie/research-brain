@@ -526,6 +526,22 @@ def delete_search(store, sid: str) -> None:
         _save(store, data)
 
 
+def clear(store) -> int:
+    """Clear the queue in one go: every paper still on deck is dismissed (kept, so it isn't proposed again and can be
+    put back) and every finished search is forgotten. A search still running stays. How many papers were dismissed."""
+    with _lock:
+        data = load(store)
+        notes = store.all()
+        n = 0
+        for i in data["items"]:
+            if i["status"] == "deck" and not in_library(i, notes):
+                i["status"], i["decided_at"] = "dismissed", now_iso()
+                n += 1
+        data["searches"] = [s for s in data["searches"] if s["id"] in RUNNING]
+        _save(store, data)
+    return n
+
+
 def in_library(item: dict, notes: list[dict]) -> str:
     """The library paper this one became (after Add to library), if any."""
     p = item.get("paper") or {}

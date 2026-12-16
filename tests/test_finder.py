@@ -144,3 +144,41 @@ def test_paywalled_papers_get_a_free_copy_and_a_note(server):
     assert body.count(finder.NOTE_HEAD) == 1 and "accepted manuscript" in body
     assert c.post(f"/api/finder/items/{item['id']}/added", json={"note_id": "nope"}).status_code == 404
 
+
+
+def test_the_queue_is_cleared_in_one_go(server):
+    """Clear all: every paper on deck is dismissed (kept, so it isn't proposed again and can be put back), every
+    finished search is forgotten, and a paper you added stays yours."""
+    srv, c = server
+    from research_brain import finder
+    found = [paper("First proposal", "one", doi="10.1/one"), paper("Second proposal", "two", doi="10.1/two"),
+             paper("Third proposal", "three", doi="10.1/three")]
+    fb = Recorder(replies=['{"action": "search", "queries": ["x"]}', '{"action": "read", "papers": ["P1", "P2", "P3"]}',
+                           '{"action": "propose", "papers": [{"paper": "P1", "why": "a"}, {"paper": "P2", "why": "b"},'
+                           ' {"paper": "P3", "why": "c"}]}', '{"action": "done"}'])
+    finder.start(srv.store, "three proposals", backend=fb, sources=fake_sources(found, []), cites=lambda p, d: [], wait=True)
+    finder.start(srv.store, "nothing found", backend=Recorder(replies=['{"action": "done"}']),
+                 sources=fake_sources([], []), cites=lambda p, d: [], wait=True)
+    c.post("/api/notes", json={"type": "paper", "title": "Third proposal", "doi": "10.1/three"})  # added to the library
+    v = c.get("/api/finder").json()
+    assert len(v["searches"]) == 2 and v["deck"] == 2
+    r = c.post("/api/finder/clear")
+    assert r.status_code == 200 and r.json() == {"dismissed": 2, "deck": 0}
+    v = c.get("/api/finder").json()
+    assert v["searches"] == [] and v["deck"] == 0
+    by = {i["title"]: i for i in v["items"]}
+    assert by["First proposal"]["status"] == by["Second proposal"]["status"] == "dismissed"
+    assert by["Third proposal"]["status"] == "deck" and by["Third proposal"]["library_id"]  # yours: not dismissed
+    # one put back is on deck again, though its search is gone
+    assert c.put(f"/api/finder/items/{by['First proposal']['id']}", json={"status": "deck"}).json()["deck"] == 1
+    # a search still running is left alone
+    finder.RUNNING.add("still-going")
+    try:
+        data = finder.load(srv.store)
+        data["searches"].append({"id": "still-going", "topic": "slow one", "status": "running", "started_at": finder.now_iso()})
+        finder._save(srv.store, data)
+        assert c.post("/api/finder/clear").json()["dismissed"] == 1
+        assert [s["id"] for s in c.get("/api/finder").json()["searches"]] == ["still-going"]
+    finally:
+        finder.RUNNING.discard("still-going")
+    assert c.post("/api/finder/clear").json() == {"dismissed": 0, "deck": 0}  # nothing left: still fine

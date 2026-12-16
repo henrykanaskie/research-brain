@@ -40,6 +40,8 @@
   .fp-note { font-size: 12px; color: var(--ink-3); margin: 6px 0 0; line-height: 1.5; }
   .fp-deck-h { display: flex; align-items: baseline; gap: 10px; margin: 26px 0 4px; font: 600 14px var(--sans); color: var(--ink); }
   .fp-deck-h .n { font-weight: 400; color: var(--ink-2); font-variant-numeric: tabular-nums; }
+  .fp-deck-h .sp { flex: 1; }
+  .fp-deck-h .btn { height: 22px; font-size: 12px; font-weight: 400; }
   .fp-search { margin-top: 18px; }
   .fp-search-h { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; border-bottom: 1px solid var(--rule); padding-bottom: 4px; }
   .fp-search-h .fp-topic { font: italic 16px/1.3 var(--display, var(--serif)); color: var(--ink); }
@@ -176,7 +178,18 @@
     if (!box) return;
     const d = F.data;
     if (!d) { box.replaceChildren(h('div', { class: 'fp-empty', text: 'Loading' })); return; }
-    const kids = [h('div', { class: 'fp-deck-h' }, 'On deck', h('span', { class: 'n', text: d.deck ? `${d.deck} to review` : '' }))];
+    // the whole queue in one click: the papers go to Dismissed (below, where any can be put back), the searches go
+    const clearable = d.deck || d.searches.some((s) => !s.running);
+    const clear = clearable ? h('button', { class: 'btn btn-text fp-clear', type: 'button', text: 'Clear all',
+      title: 'Dismiss every paper on deck and forget the finished searches. Dismissed papers stay listed below and can be put back.',
+      onclick: async () => {
+        try {
+          const r = await api('POST', '/api/finder/clear');
+          toast(r.dismissed ? `Cleared: ${r.dismissed} paper${r.dismissed === 1 ? '' : 's'} dismissed. They are under Dismissed if you want one back.` : 'Cleared.', 'ok');
+          await refresh();
+        } catch (e) { toastErr(e, 'Could not clear the queue'); }
+      } }) : null;
+    const kids = [h('div', { class: 'fp-deck-h' }, 'On deck', h('span', { class: 'n', text: d.deck ? `${d.deck} to review` : '' }), h('span', { class: 'sp' }), clear)];
     if (!d.searches.length) kids.push(h('div', { class: 'fp-empty', text: 'Nothing yet. Search for a topic above; the papers your agent finds wait here until you add or dismiss them.' }));
     const bySearch = new Map();
     for (const it of d.items) { if (!bySearch.has(it.search)) bySearch.set(it.search, []); bySearch.get(it.search).push(it); }
@@ -186,6 +199,10 @@
       if (!items.length && s.status === 'done' && (bySearch.get(s.id) || []).length) continue; // all reviewed: tidy away
       kids.push(searchBlock(s, items));
     }
+    // put back on deck after its search was forgotten or cleared: still shown, under no search
+    const known = new Set(d.searches.map((s) => s.id));
+    const loose = d.items.filter((i) => i.status === 'deck' && !i.library_id && !known.has(i.search));
+    if (loose.length) kids.push(h('section', { class: 'fp-search fp-loose' }, h('div', { class: 'fp-search-h' }, h('span', { class: 'fp-topic', text: 'Put back on deck' })), ...loose.map((it) => paperRow(it))));
     if (dismissed.length) {
       kids.push(h('details', { class: 'fp-dismissed' }, h('summary', { text: `Dismissed (${dismissed.length})` }), dismissed.map((it) => paperRow(it))));
     }

@@ -6,6 +6,7 @@
                                           search (background), tied to the open question it's about
     PUT    /api/finder/items/{id}         {status: deck|dismissed}
     DELETE /api/finder/searches/{id}      forget a search and the papers still on deck from it
+    POST   /api/finder/clear              clear the queue: dismiss every paper on deck, forget every finished search
     POST   /api/finder/items/{id}/added   {note_id}: you added it; its free copy's note goes into the paper's
                                           body and that copy is downloaded as its PDF (background)
 
@@ -115,3 +116,8 @@ def api_finder_delete(sid: str):
     except KeyError:
         raise HTTPException(404, "No such search")
     return {"ok": True}
+
+
+@router.post("/api/finder/clear")
+def api_finder_clear():
+    return {"dismissed": finder.clear(ctx.store), "deck": finder.view(ctx.store)["deck"]}
