@@ -151,12 +151,21 @@ def _stopped() -> None:
 
 
 def _shut(conn) -> None:
-    """End `conn` from another thread: a read that is waiting on a site that sends nothing fails at once."""
+    """End `conn` from another thread: a read that is waiting on a site that sends nothing fails at once.
+    shutdown wakes a waiting read on Linux and macOS; on Windows only closing the socket does (closesocket cancels
+    the read). Elsewhere it is not closed here: its number could be handed to another file before the read ends."""
+    sock = conn.sock
+    if sock is None:
+        return
     try:
-        if conn.sock is not None:
-            conn.sock.shutdown(socket.SHUT_RDWR)
+        sock.shutdown(socket.SHUT_RDWR)
     except OSError:
         pass
+    if os.name == "nt":
+        try:
+            sock.close()
+        except OSError:
+            pass
 
 
 def _answer(conn) -> "_Response":
