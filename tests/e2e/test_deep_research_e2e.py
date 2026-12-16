@@ -104,6 +104,12 @@ def test_deep_research_from_the_mode_menu_to_a_report_you_can_add_papers_from(ct
     pop = page.locator(".nv-pop")
     expect(pop).to_be_visible()
     expect(pop).to_contain_text("Breathing mode paper 2")
+    # the chat still gliding to its place (a scroll) keeps the paper beside its citation: it closed on any scroll,
+    # so on a slow machine it was gone before its links could be used
+    top = pop.bounding_box()["y"]
+    page.evaluate("() => { const l = document.querySelector('#chat-log'); l.style.paddingBottom = '300px'; l.scrollTop += 30; }")
+    expect(pop).to_be_visible()
+    page.wait_for_function("(t) => Math.abs(document.querySelector('.nv-pop').getBoundingClientRect().top - (t - 30)) < 2", arg=top)
     expect(pop.get_by_role("link", name="Open")).to_have_attribute("href", "https://doi.org/10.1/bm2")
     pop.get_by_role("button", name="Add to library").click()
     expect(pop.get_by_role("button", name="In your library")).to_be_visible()

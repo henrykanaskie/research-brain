@@ -519,17 +519,27 @@
     if (again) return;
     const el = h('div', { class: 'nv-pop', role: 'dialog', 'aria-label': p.title, tabindex: '-1' }, paperRow(p, []));
     document.body.append(el);
+    btn.setAttribute('aria-expanded', 'true');
+    pop = { el, btn };
+    placePop();
+    el.focus({ preventScroll: true });
+  }
+  function placePop() {
+    const { el, btn } = pop;
     const r = btn.getBoundingClientRect(), w = el.offsetWidth;
     el.style.left = `${Math.max(12, Math.min(window.innerWidth - w - 12, r.left - 20))}px`;
     const below = r.bottom + 6, hgt = el.offsetHeight;
     el.style.top = `${below + hgt < window.innerHeight - 8 ? below : Math.max(8, r.top - hgt - 6)}px`;
-    btn.setAttribute('aria-expanded', 'true');
-    pop = { el, btn };
-    el.focus({ preventScroll: true });
   }
   document.addEventListener('pointerdown', (e) => { if (pop && !pop.el.contains(e.target) && e.target !== pop.btn) closePop(); }, true);
   document.addEventListener('keydown', (e) => { if (pop && e.key === 'Escape') { e.stopPropagation(); const b = pop.btn; closePop(); b.focus(); } }, true);
-  window.addEventListener('scroll', (e) => { if (pop && !pop.el.contains(e.target)) closePop(); }, true);
+  // a scroll moves the citation: its paper stays beside it, and goes once the citation is out of view. (It closed on
+  // any scroll, so one opened while the chat was still gliding to its place was gone at once.)
+  window.addEventListener('scroll', (e) => {
+    if (!pop || pop.el.contains(e.target)) return;
+    const box = pop.btn.closest('#chat-log, .nv-sheet'), r = pop.btn.getBoundingClientRect(), b = box ? box.getBoundingClientRect() : { top: 0, bottom: window.innerHeight };
+    if (!pop.btn.isConnected || r.bottom < b.top || r.top > b.bottom) closePop(); else placePop();
+  }, true);
 
   async function fetchRun(id) {
     if (fetchRun.busy.has(id)) return;
