@@ -250,6 +250,32 @@ def test_enter_sends_at_once_in_a_long_conversation(ctx, server):
     assert page.evaluate("document.querySelectorAll('#chat-log > [data-mi]').length") == 82
 
 
+def test_the_library_changing_never_makes_the_next_question_draw_the_conversation_again(ctx, server):
+    """Why the test above failed now and then (154 ms on a Mac, 2026-12-17): the library came in after the chat was
+    drawn (or a paper was added while you read), every message drawn so far counted as changed, and the next thing
+    to draw them was your question: all 80 again before it showed. They are drawn again when the library changes,
+    and sending keeps every one of them."""
+    page = _bursty_chat(ctx, server)
+    long = "## Breathing mode\n\nIt oscillates at $10$ to $30$ kHz.\n\n| A | B |\n|---|---|\n| 1 | 2 |\n\n"
+    msgs = []
+    for k in range(40):
+        msgs += [{"role": "user", "content": f"Question {k}?"}, {"role": "assistant", "content": long}]
+    page.wait_for_function("window.__rb.S.nodes.size > 0")
+    page.evaluate("(m) => { window.__rb.S.chat = m; window.__rb.renderChat(); }", msgs)
+    was = page.evaluate("window.__rb.S.nodes.size")
+    req = urllib.request.Request(server["base"] + "/api/notes", method="POST", headers={"Content-Type": "application/json"},
+                                 data=json.dumps({"type": "note", "title": "Added while reading", "body": "A new note."}).encode())
+    urllib.request.urlopen(req, timeout=30).close()
+    page.evaluate("window.__rb.refreshGraph()")
+    page.wait_for_function("(n) => window.__rb.S.nodes.size > n", arg=was)
+    page.evaluate("window.__drawn = [...document.querySelectorAll('#chat-log > [data-mi]')]")
+    assert page.evaluate("window.__drawn.length") == 80
+    page.locator("#chat-input").fill("One more question")
+    page.keyboard.press("Enter")
+    expect(page.locator("#chat-log .msg.user .msg-body", has_text="One more question")).to_be_visible()
+    assert page.evaluate("window.__drawn.filter((e) => e.isConnected).length") == 80   # none of them drawn again
+
+
 def test_a_streamed_table_or_equation_never_appears_then_vanishes(ctx, server):
     """The Windows "answer got shorter while being written" flake (v2.4.0, v2.5.0; reproduced 14 of 40 runs on a
     windows-latest runner at v2.5.0, 0 of 45 now): a half-written table was drawn as a one-row table, then dropped

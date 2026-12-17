@@ -8560,10 +8560,18 @@
   // (its blocks are kept rendered by their text, mdCacheMap: those with such a citation are rendered again too).
   // The same for the line naming private notes that were not sent (static/privacy.js): drawn before the library
   // was in, it said how many but named none (its sig changes with S.nodes.size, so it is built again)
+  // And whenever the library has more or fewer notes than the messages were drawn with (every message's sig has
+  // S.nodes.size): drawn again here, as the library changes. Left to the next draw, that was your next question:
+  // sending it drew the whole conversation again first (150 ms with 80 messages on a Mac, a second on a slow
+  // computer), which is what test_enter_sends_at_once_in_a_long_conversation caught whenever the library came in
+  // after the chat was drawn.
+  let chatDrawnNodes = -1;
   window.addEventListener('rb:graph', () => {
     const log = $('#chat-log');
-    if (!log || !log.querySelector('.cite.unresolved, .msg-withheld[data-missing]')) return;
-    for (const [k, v] of mdCacheMap) if (v.includes('cite unresolved')) mdCacheMap.delete(k);
+    if (!log) return;
+    const stale = !!log.querySelector('.cite.unresolved, .msg-withheld[data-missing]');
+    if (!stale && (S.nodes.size === chatDrawnNodes || !S.chat.length)) return;
+    if (stale) for (const [k, v] of mdCacheMap) if (v.includes('cite unresolved')) mdCacheMap.delete(k);
     if (!S.chatBusy) renderChat();  // (an answer being written is drawn again as it finishes)
   });
   let chatEpoch = 0;
@@ -8589,6 +8597,7 @@
     while (cur) { const nx = cur.nextSibling; cur.remove(); cur = nx; }
   }
   function renderChat() {
+    chatDrawnNodes = S.nodes.size;
     const kids = [];
     if (S.chatSummarised && S.chat.length) kids.push(h('div', { class: 'chat-earlier', text: 'Earlier messages in this conversation are kept as a short summary, which goes along with your questions.' }));
     if (!S.chat.length && S.chatGeneral) {
