@@ -21,6 +21,10 @@
  * Left alone: streams (an answer has its own Stop and timer in the chat), requests a caller already named
  * (X-RB-Stream), and the few with a screen of their own (QUIET). A row is not added while an upload's own row
  * (static/app.js task) is showing. Loads before every script that asks the app for something.
+ *
+ * Several at once are one notice, not a pile of them (the owner, 2026-12-16: "they were just all on the screen and
+ * it looked like a bug"): "Working on 3 things" with the longest time, and a click opens the list, each row with its
+ * own time and Stop. One alone is shown as itself.
  */
 (() => {
   'use strict';
@@ -76,9 +80,43 @@
   const rows = new Set();
   let tick = null;
   const clock = (ms) => { const s = Math.floor(ms / 1000); return s < 60 ? `${s} s` : `${Math.floor(s / 60)} min ${String(s % 60).padStart(2, '0')} s`; };
+  // the rows' home in the strip: a summary (shown for two or more) and the list of rows under it
+  let group = null, sum = null, sumName = null, sumTime = null, list = null, open = false;
+  function home(host) {
+    if (group && group.parentNode === host) return list;
+    group = document.createElement('div'); group.className = 'slow-group';
+    sum = document.createElement('button'); sum.type = 'button'; sum.className = 'slow-sum'; sum.hidden = true;
+    sum.setAttribute('aria-controls', 'slow-list');
+    const spin = document.createElement('span'); spin.className = 'spin';
+    sumName = document.createElement('span'); sumName.className = 't-name';
+    sumTime = document.createElement('span'); sumTime.className = 't-state';
+    const chev = document.createElement('span'); chev.className = 'slow-chev'; chev.setAttribute('aria-hidden', 'true');
+    sum.append(spin, sumName, sumTime, chev);
+    sum.addEventListener('click', () => { open = !open; layout(); });
+    list = document.createElement('div'); list.className = 'slow-list'; list.id = 'slow-list';
+    group.append(sum, list);
+    host.appendChild(group);
+    return list;
+  }
+  /** One row: itself. Two or more: the summary, and the rows only while it is open. */
+  function layout() {
+    if (!group) return;
+    const n = list.children.length;
+    if (n < 2) open = false;
+    group.classList.toggle('many', n > 1);
+    group.classList.toggle('open', open);
+    sum.hidden = n < 2;
+    sum.setAttribute('aria-expanded', String(open));
+    sum.title = open ? 'Hide the list' : 'Show what is running, each with its own Stop';
+    sumName.textContent = `Working on ${n} things`;
+    list.hidden = n > 1 && !open;
+    if (!n) { group.remove(); group = null; }
+  }
   function paint() {
     const now = Date.now();
-    for (const r of rows) if (r.time) r.time.textContent = clock(now - r.t0);
+    let first = now;
+    for (const r of rows) if (r.time) { r.time.textContent = clock(now - r.t0); first = Math.min(first, r.t0); }
+    if (sumTime) sumTime.textContent = clock(now - first);
     if (!rows.size && tick) { clearInterval(tick); tick = null; }
   }
   function show(r) {
@@ -101,7 +139,8 @@
     }
     el.title = r.job ? `${r.name}: running in the background.` : r.ai ? `${r.name}: waiting for your AI. It gives up by itself after about four minutes.` : r.name;
     r.el = el;
-    host.appendChild(el);
+    home(host).appendChild(el);
+    layout(); paint();
     if (!tick) tick = setInterval(paint, 1000);
   }
   function hide(r) {
@@ -109,6 +148,7 @@
     clearTimeout(r.timer);
     if (r.el) r.el.remove();
     rows.delete(r);
+    layout();
     paint();
   }
 

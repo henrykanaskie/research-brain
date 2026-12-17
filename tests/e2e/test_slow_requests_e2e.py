@@ -7,13 +7,16 @@ stuck or not".
   page's wait ends with "Stopped.", the row goes;
 - a download from a link is stopped on the server the same way;
 - any other one that changes something has the row and the time, and no Stop (the server would finish it);
-- one that only reads has a Stop; a quick request never shows a row; a stream is left to the chat.
+- one that only reads has a Stop; a quick request never shows a row; a stream is left to the chat;
+- several at once are one notice ("Working on 3 things", the longest time) whose list opens on a click: each row
+  with its own time and Stop. The owner, 2026-12-16: "they were just all on the screen and it looked like a bug".
 
-Run:  python -m pytest -q tests/e2e/test_slow_requests_e2e.py
+Run:  python -m pytest -q tests/e2e/test_slow_requests_e2e.py   (RB_E2E_SHOTS=<dir> saves screenshots)
 """
 from __future__ import annotations
 
 import json
+import os
 import re
 
 import pytest
@@ -21,6 +24,7 @@ import pytest
 pytest.importorskip("playwright.sync_api")
 from playwright.sync_api import expect  # noqa: E402
 
+SHOTS = os.environ.get("RB_E2E_SHOTS")
 ASK = """([path, method]) => { window.__got = window.__got || {};
   fetch(path, { method, headers: { 'Content-Type': 'application/json' }, body: method === 'GET' ? undefined : '{}' })
     .then((r) => r.text()).then((t) => { window.__got[path] = 'answered: ' + t; }, (e) => { window.__got[path] = e.name + ': ' + e.message; }); }"""
@@ -70,13 +74,29 @@ def test_a_slow_request_shows_its_time_and_stops_on_the_server(ctx, server):
     # changes something and is not the AI's: the row and the time, no Stop
     page.evaluate(ASK, ["/api/import/lookup", "POST"])
     imp = page.locator("#tasks .task.slow[data-path='/api/import/lookup']")
-    expect(imp).to_be_visible(timeout=6000)
+    # two at once: one notice that counts them, with the longest time; the rows are in its list, closed until asked
+    many = page.locator("#tasks .slow-sum")
+    expect(many).to_be_visible(timeout=6000)
+    expect(many.locator(".t-name")).to_have_text("Working on 2 things")
+    expect(many).to_have_attribute("aria-expanded", "false")
+    expect(rows).to_have_count(2)
+    expect(row).to_be_hidden()
+    expect(imp).to_be_hidden()
+    assert int(many.locator(".t-state").inner_text().split()[0]) >= int(first.split()[0])   # the longest-running one's
+    assert page.locator("#tasks > *").count() == 1                                          # one thing on the screen
+    many.click()
+    expect(many).to_have_attribute("aria-expanded", "true")
+    expect(row).to_be_visible()
+    expect(imp).to_be_visible()
+    box, a, b = many.bounding_box(), row.bounding_box(), imp.bounding_box()
+    assert a["y"] >= box["y"] + box["height"] - 1 and b["y"] >= a["y"] + a["height"] - 1    # a list under it, in order
     expect(imp.locator(".t-name")).to_have_text("Looking it up")
     assert imp.locator(".t-stop").count() == 0 and seen["/api/import/lookup"] == ""
     # a download from a link: the server stops it too, so it is named and has a Stop
     page.evaluate(ASK, ["/api/import/url", "POST"])
     dl = page.locator("#tasks .task.slow[data-path='/api/import/url']")
-    expect(dl).to_be_visible(timeout=6000)
+    expect(dl).to_be_visible(timeout=6000)                   # the list stays open as more start
+    expect(many.locator(".t-name")).to_have_text("Working on 3 things")
     expect(dl.locator(".t-name")).to_have_text("Downloading")
     dl.get_by_role("button", name="Stop").click()
     page.wait_for_function("window.__got['/api/import/url'] === 'AbortError: Stopped.'")
@@ -99,6 +119,7 @@ def test_a_slow_request_shows_its_time_and_stops_on_the_server(ctx, server):
     page.wait_for_function("true")
     assert cancelled == [seen["/api/blocks/polish"]], (cancelled, seen)
     expect(imp).to_be_visible()                              # the other one is still running, and says so
+    expect(many).to_be_hidden()                              # alone again: shown as itself, no list
 
     # a request the page itself gives up on (its own signal) is stopped on the server too
     page.evaluate("""() => { window.__ctl = new AbortController();
@@ -141,7 +162,16 @@ def test_a_background_job_has_a_row_with_its_time_and_a_stop(ctx, server):
     # the server says another started (the `jobs` event of the live stream carries the whole list)
     page.evaluate("window.__rbSlow.jobs([{id: 'zot-1', name: 'Importing from Zotero', seconds: 80}, {id: 'find-1', name: 'Finding papers', seconds: 0}])")
     expect(page.locator("#tasks .task.slow")).to_have_count(2)
+    many = page.locator("#tasks .slow-sum")
+    expect(many.locator(".t-name")).to_have_text("Working on 2 things")
+    assert re.fullmatch(r"1 min \d\d s", many.locator(".t-state").inner_text())   # the longest-running job's time
+    expect(row).to_be_hidden()
+    if SHOTS:
+        page.screenshot(path=f"{SHOTS}/working-closed.png", clip={"x": 300, "y": 0, "width": 800, "height": 260})
+    many.click()
     expect(page.locator("#tasks .task.slow[data-path='job:find-1'] .t-name")).to_have_text("Finding papers")
+    if SHOTS:
+        page.screenshot(path=f"{SHOTS}/working-open.png", clip={"x": 300, "y": 0, "width": 800, "height": 260})
     # Stop: the server is told which job; the row stays, its Stop spent, until the server says the job is over
     row.get_by_role("button", name="Stop").click()
     page.wait_for_timeout(300)
@@ -151,5 +181,8 @@ def test_a_background_job_has_a_row_with_its_time_and_a_stop(ctx, server):
     page.evaluate("window.__rbSlow.jobs([{id: 'find-1', name: 'Finding papers', seconds: 3}])")
     expect(row).to_have_count(0)
     expect(page.locator("#tasks .task.slow")).to_have_count(1)
+    expect(many).to_be_hidden()
+    expect(page.locator("#tasks .task.slow[data-path='job:find-1']")).to_be_visible()
     page.evaluate("window.__rbSlow.jobs([])")
     expect(page.locator("#tasks .task.slow")).to_have_count(0)
+    expect(page.locator("#tasks > *")).to_have_count(0)

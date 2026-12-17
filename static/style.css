@@ -645,6 +645,20 @@ body.panel-open .chat { right: var(--panel-w); }
 .tasks:has(.task.slow) { z-index: 1200; }
 .task.slow { min-width: 260px; }
 .task .t-stop { margin-left: 4px; }
+/* several things running at once are one notice with a list that opens (static/slow.js), not a pile of notices */
+.slow-group { pointer-events: auto; display: flex; flex-direction: column; align-items: stretch; gap: 6px; }
+.slow-sum { display: flex; align-items: center; gap: 10px; min-width: 260px; padding: 7px 12px; background: var(--sheet); border: 1px solid var(--rule); color: var(--ink); font: 12.5px var(--sans); text-align: left; cursor: pointer; }
+.slow-sum[hidden] { display: none; }
+.slow-sum:hover { border-color: color-mix(in srgb, var(--ink) 35%, var(--rule)); }
+.slow-sum:focus-visible { outline: 2px solid var(--machine); outline-offset: 2px; }
+.slow-sum .t-state { color: var(--ink-2); margin-left: auto; font-variant-numeric: tabular-nums; }
+.slow-chev { width: 7px; height: 7px; margin: -3px 2px 0 2px; border-right: 1.5px solid var(--ink-2); border-bottom: 1.5px solid var(--ink-2); transform: rotate(45deg); transition: transform .12s; }
+.slow-group.open .slow-chev { transform: rotate(-135deg); margin-top: 3px; }
+.slow-list { display: flex; flex-direction: column; gap: 6px; }
+.slow-list[hidden] { display: none; }
+.slow-group.many .slow-list { gap: 0; margin-top: -6px; max-height: min(50vh, 320px); overflow-y: auto; border: 1px solid var(--rule); border-top: 0; background: var(--sheet); box-shadow: var(--elev-shadow); }
+.slow-group.many .slow-list .task { border: 0; border-top: 1px solid var(--rule); min-width: 0; }
+.slow-group.many .slow-list .task .spin { visibility: hidden; }
 
 .toasts { position: fixed; left: 16px; bottom: 16px; z-index: 80; display: flex; flex-direction: column; gap: 6px; align-items: flex-start; max-width: min(440px, calc(100vw - 32px)); }
 .toast { display: flex; gap: 12px; align-items: center; font-size: 13px; line-height: 1.45; background: var(--sheet); border: 1px solid var(--rule); border-left: 2px solid var(--ink-2); padding: 9px 12px; cursor: pointer; animation: toastIn .15s ease-out; }
