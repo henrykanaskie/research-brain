@@ -238,6 +238,8 @@ research brain fills in the authors, year and journal, and looks for a free lega
 - Right-click a region's name to **make it a subsection of** another region: its papers join that region, grouped
   under its name. Focus that region and right-click the subsection's name to take it out again (it becomes a region of
   its own) or delete it. **Undo** puts either back.
+- **Pin a part of the chat:** right-click it › **Pin this part**. It is listed above the chat from then on: click it
+  there to be brought back to it, × to unpin.
 - Ask the chat to change your regions ("move the krypton papers into Cross sections") and it shows the changes with
   **Apply**. Nothing changes until you click, and **Undo** puts them back.
 - **Ask › Library** answers from all your papers, **Regions…** from the regions you pick, and **General** is the agent

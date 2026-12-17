@@ -150,6 +150,9 @@ def _clean(m: dict) -> dict | None:
         rows = re_.get("rows")  # what was applied, shown as it was
         if isinstance(rows, list) and all(isinstance(r, dict) for r in rows) and len(json.dumps(rows)) <= 20000:
             out["regionEdit"]["rows"] = rows[:40]
+    pin = m.get("pin")  # a part of it you pinned in the chat (static/app.js paintChatMarks): which block
+    if isinstance(pin, dict) and isinstance(pin.get("b"), int) and not isinstance(pin["b"], bool) and 0 <= pin["b"] <= 5000:
+        out["pin"] = {"b": pin["b"]}
     if isinstance(m.get("citecheck"), dict) and m["role"] == "assistant":  # citations that could not be confirmed
         from .citecheck import clean_check
         check = clean_check(m["citecheck"])

@@ -392,3 +392,11 @@ def test_a_conversation_left_a_while_ago_is_put_away_as_it_was(client, server):
     # nothing to put away, and an earlier conversation is not put away again
     assert client.post("/api/chats/library/put-away").json() == {"key": ""}
     assert client.post(f"/api/chats/{kept}/put-away").status_code == 400
+
+
+def test_a_pinned_part_of_a_message_is_kept_with_the_conversation():
+    from research_brain import chats
+    keep = chats._clean({"role": "assistant", "content": "An answer.", "pin": {"b": 4, "x": "no"}})
+    assert keep["pin"] == {"b": 4}
+    for bad in ({"b": -1}, {"b": "4"}, {"b": True}, {"b": 10 ** 9}, "yes", None):
+        assert "pin" not in chats._clean({"role": "user", "content": "A question.", "pin": bad})

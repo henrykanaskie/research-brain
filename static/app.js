@@ -7387,12 +7387,13 @@
     const eq = MC && !f ? MC.eqOf(e.target) : null;
     const eqItems = eq && MC.texOf(eq) ? [MC.copyText ? menuItem('Copy equation as text', null, () => MC.copyText(eq)) : null,
       menuItem('Copy equation as LaTeX', null, () => MC.copyTex(eq)), menuItem('Copy equation for Word', null, () => MC.copyWord(eq))].filter(Boolean) : [];
-    if (!text.trim() && !eqItems.length) return;
+    const marks = chatMarkItems(e);  // a part of the chat: pin it
+    if (!text.trim() && !eqItems.length && !marks.length) return;
     e.preventDefault();
     closeNodeMenu();
     const nov = window.__rbNovelty && text.trim() && !e.target.closest('#chat-input');  // static/novelty.js: into Ask, Novelty mode
     showMenu('', [text.trim() ? menuItem('Copy', null, () => { copyText(text).then((ok) => toast(ok ? 'Copied' : 'Could not copy: press Cmd+C (Ctrl+C) instead', ok ? 'ok' : 'info')); }) : null,
-      ...eqItems, nov ? menuItem('Check novelty', null, () => window.__rbNovelty.compose(text)) : null], e);
+      ...eqItems, nov ? menuItem('Check novelty', null, () => window.__rbNovelty.compose(text)) : null, ...marks], e);
   });
 
   // "Link to…": the next dot you click is linked to this one
@@ -8298,6 +8299,7 @@
       ...(m.regionEdit ? { regionEdit: m.regionEdit } : {}),  // Apply or Dismiss on its region changes (static/regionedit.js)
       ...(m.deep ? { deep: m.deep } : {}),  // a deep research run it suggests (deepOffer)
       ...(m.citecheck ? { citecheck: m.citecheck } : {}),  // citations that could not be confirmed (static/citecheck.js)
+      ...(m.pin ? { pin: { b: m.pin.b | 0 } } : {}),  // a part of it you pinned (paintChatMarks)
       ...(m.cut ? { cut: true } : {}), ...(m.stopped ? { stopped: true } : {}), ...((m.notes || []).length ? { notes: m.notes } : {}), ...(m.withheld ? { withheld: m.withheld } : {}), ...(m.week ? { week: m.week } : {}), ...(m.weeks ? { weeks: m.weeks } : {}),
       ...((m.images || []).length || m.imagesDropped ? { imagesDropped: (m.images || []).length || m.imagesDropped } : {}) }));
   // images aren't kept with a saved conversation (only how many there were): "[2 images attached]"
@@ -8730,9 +8732,73 @@
     else if (chatPinning) chatScroll(keepTop);  // gliding to your message: it carries on from where it is
     else { chatScroll(keepTop); chatTop = keepTop; chatHold(anchor); }  // scrolled up to read: stay there
     chatJumpShow();
+    paintChatMarks();
     applyClaude($('#chat'));
     paintSendButton();
     applyClaude($('#chat'));
+  }
+  // ---------- pins: a part of the conversation you pinned (right-click it), one click away above the chat ----------
+  // A message keeps `pin: {b}`: the block of it you right-clicked (0: its start). Saved with the conversation
+  // (keepable, app/chats.py _clean). Not to be confused with chatPinning above, which holds your new question in view.
+  const chatMarks = h('div', { id: 'chat-pins', class: 'chat-pins', role: 'group', 'aria-label': 'Pinned parts of this conversation' });
+  chatMarks.hidden = true;
+  chatLog.insertAdjacentElement('beforebegin', chatMarks);
+  const ICO_PIN = '<svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 9.5v5"/><path d="M5.2 2h5.6l-.9 4 2.1 3.5H4l2.1-3.5z"/></svg>';
+  /** the pinned part of message i as it is drawn: the block, else the message */
+  function chatMarkEl(i) {
+    const m = S.chat[i], el = chatLog.querySelector(`:scope > [data-mi="${i}"]`);
+    if (!m || !m.pin || !el) return null;
+    const body = el.querySelector('.msg-body');
+    return (body && body.children[m.pin.b]) || el;
+  }
+  function paintChatMarks() {
+    for (const el of $$('[data-pinned]', chatLog)) delete el.dataset.pinned;
+    const kids = [];
+    S.chat.forEach((m, i) => {
+      const t = m.pin ? chatMarkEl(i) : null;
+      if (!t) return;
+      t.dataset.pinned = '1';
+      const words = (t.textContent || m.content || '').replace(/\s+/g, ' ').trim();
+      const go = h('button', { type: 'button', class: 'chat-pin-go', title: `Go to this pinned part: ${truncate(words, 160)}`, onclick: () => chatGoMark(i) });
+      go.innerHTML = ICO_PIN;
+      go.append(h('span', { text: truncate(words, 46) || 'Pinned' }));
+      kids.push(h('span', { class: 'chat-pin' }, go,
+        h('button', { type: 'button', class: 'chat-pin-x', text: '×', title: 'Unpin', 'aria-label': `Unpin: ${truncate(words, 60)}`, onclick: () => chatSetMark(i, null) })));
+    });
+    chatMarks.replaceChildren(...kids);
+    chatMarks.hidden = !kids.length;
+  }
+  /** Bring the pinned part to the top of the chat, and stay there (a running answer goes on below). */
+  function chatGoMark(i) {
+    const t = chatMarkEl(i);
+    if (!t) return;
+    chatUser(); chatFollow = false;
+    chatLog.scrollTop = Math.max(0, t.getBoundingClientRect().top - chatLog.getBoundingClientRect().top + chatLog.scrollTop - 14);
+    chatTop = chatLog.scrollTop;
+    chatJumpShow();
+    t.classList.remove('pin-flash'); void t.offsetWidth; t.classList.add('pin-flash');
+    setTimeout(() => t.classList.remove('pin-flash'), 1400);
+  }
+  function chatSetMark(i, pin) {
+    const m = S.chat[i];
+    if (!m) return;
+    if (pin) m.pin = pin; else delete m.pin;
+    persistChat();
+    renderChat();
+  }
+  /** Right-click in a finished message: pin that part of it, move its pin there, or unpin. */
+  function chatMarkItems(e) {
+    const el = e.target.closest && e.target.closest('#chat-log > [data-mi]');
+    const i = el ? Number(el.dataset.mi) : NaN, m = S.chat[i];
+    if (!m || m.pending) return [];
+    const body = el.querySelector('.msg-body');
+    let k = body && body.contains(e.target) ? e.target : null;
+    while (k && k.parentElement !== body) k = k.parentElement;
+    const b = k ? Math.max(0, [...body.children].indexOf(k)) : 0;
+    if (!m.pin) return [menuItem('Pin this part', 'one click brings you back to it', () => chatSetMark(i, { b }))];
+    const items = [menuItem('Unpin', null, () => chatSetMark(i, null))];
+    if (m.pin.b !== b) items.unshift(menuItem('Move the pin here', null, () => chatSetMark(i, { b })));
+    return items;
   }
   /** While an answer is written the send button is Stop (the same place and size, a square); Enter in the box
    *  still queues what you typed. Without a way to stop (an older flow), it stays the queue button. */
