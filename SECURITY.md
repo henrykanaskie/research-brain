@@ -180,12 +180,14 @@ gets anything until it is paired; this computer itself never needs pairing.
   `GET /api/lookup-keys` shows its last 4 characters only. None of it is in the library, so a library zip or a
   backup of the library carries no keys or tokens. Your Claude (or other AI) sign-in stays in that CLI's own
   folder; research brain never reads it, and drops `ANTHROPIC_API_KEY` from the CLI's environment.
-- **Claude Code's logs** (`src/research_brain/cclogs.py`). To split your plan's use between research brain
-  and other use in the AI usage popover, the server reads Claude Code's own logs on this computer
-  (`~/.claude/projects/**/*.jsonl`, files changed in the last 8 days) while Claude Code is your agent. From each
-  logged answer it takes the token counts and the time and keeps them in memory only; no text of a conversation
-  and no folder name is kept, nothing is written there, and nothing of it leaves the computer. Set
-  `RB_CLAUDE_LOGS=` (empty) to turn it off: the popover then gives research brain's part as a ceiling.
+- **Your agent's own logs** (`src/research_brain/cclogs.py`). To split your plan's use between research brain
+  and other use in the AI usage popover, the server reads the logs your agent keeps on this computer, while that
+  agent is the one in use: Claude Code's (`~/.claude/projects/**/*.jsonl`) and Codex's
+  (`~/.codex/sessions/**/*.jsonl`), files changed in the last 8 days. From each logged answer it takes the token
+  counts and the time and keeps them in memory only; no text of a conversation and no folder name is kept,
+  nothing is written there, and nothing of it leaves the computer. Set `RB_CLAUDE_LOGS=` or `RB_CODEX_LOGS=`
+  (empty) to turn one off: the popover then gives research brain's part as a ceiling, as it does for agents
+  whose logs can't be read this way (Antigravity, Copilot and the others).
 - Every id that becomes a file name (notes, PDFs, extracted text, topics, memory findings, export
   selections) must match `[a-z0-9][a-z0-9-]*`, so `../` can't reach outside the vault. Memory writes
   only go to fixed file names inside `vault/memory/`.
