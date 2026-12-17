@@ -77,6 +77,8 @@ def _size(page, tokens, window=200000, **kw):
 
 def test_notice_review_compact_divider_and_undo(page, srv):
     _conversation(page, 6)
+    # a part of an older answer pinned in the chat (right-click › Pin this part): one you come back to
+    page.evaluate("() => { window.__rb.S.chat[3].pin = { b: 0 }; window.__rb.renderChat(); }")
     notice = page.locator(".cmp-notice")
     _size(page, 100_000)
     expect(notice).to_be_hidden()  # half of what it can hold: nothing to say
@@ -97,6 +99,11 @@ def test_notice_review_compact_divider_and_undo(page, srv):
     expect(ta).not_to_have_value("")  # the AI's draft (the fake answers with its stock text)
     msgs = card.locator(".cmp-msg")
     expect(msgs).to_have_count(6)  # 12 messages, the last 3 exchanges stay: 6 older ones
+    # the pinned one is kept word for word without being asked (it was summarised away: "a message that I was coming
+    # back to and had pinned was compacted"); the others are not
+    expect(msgs.nth(3).locator("input")).to_be_checked()
+    expect(msgs.nth(3).locator(".cmp-role")).to_contain_text("pinned")
+    expect(msgs.nth(2).locator("input")).not_to_be_checked()
     ta.fill("- E2E-SUMMARY: the ratio rises with voltage.")
     msgs.first.locator("input").check()
     expect(card.locator(".cmp-size")).to_contain_text("becomes about")
@@ -109,8 +116,17 @@ def test_notice_review_compact_divider_and_undo(page, srv):
     loc = json.load(urllib.request.urlopen(urllib.request.Request(
         srv.base + "/api/chats/library/compact/locate", method="POST", headers={"Content-Type": "application/json"},
         data=json.dumps({"history": page.evaluate("window.__rb.chatHistory()")}).encode())))
-    assert loc["compacted"] == 6 and loc["pinned"] == [0] and loc["summary"].startswith("- E2E-SUMMARY")
+    assert loc["compacted"] == 6 and loc["pinned"] == [0, 3] and loc["summary"].startswith("- E2E-SUMMARY")
     expect(notice).to_contain_text("now summarised")
+    # pinned after compacting (right-click › Pin this part, above the divider): sent word for word again
+    page.locator("#chat-log .msg").nth(5).locator(".msg-body").click(button="right")
+    page.locator(".node-menu .menu-item", has_text="Pin this part").click()
+    expect(page.locator("#chat-pins .chat-pin")).to_have_count(2)
+    page.wait_for_timeout(400)
+    loc = json.load(urllib.request.urlopen(urllib.request.Request(
+        srv.base + "/api/chats/library/compact/locate", method="POST", headers={"Content-Type": "application/json"},
+        data=json.dumps({"history": page.evaluate("window.__rb.chatHistory()")}).encode())))
+    assert loc["pinned"] == [0, 3, 5] and loc["can_undo"]
     notice.get_by_role("button", name="Undo").click()
     expect(page.locator("#chat-log .cmp-divider")).to_have_count(0)
     expect(page.locator("#chat-log .msg")).to_have_count(12)

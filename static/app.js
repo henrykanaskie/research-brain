@@ -8785,6 +8785,12 @@
     if (pin) m.pin = pin; else delete m.pin;
     persistChat();
     renderChat();
+    // above the divider of a compacted conversation (static/compact.js) the AI has only the summary of it: a
+    // message you pin there is sent word for word again
+    if (pin && window.__rbCompact && window.__rbCompact.dividerAt() > 0) {
+      const { history, msgs } = chatHistory(true), index = msgs.indexOf(m);
+      if (index >= 0) api('POST', `/api/chats/${encodeURIComponent(chatKey())}/compact/keep`, { history, index }).catch((e) => console.warn('could not keep the pinned message for the AI', e));
+    }
   }
   /** Right-click in a finished message: pin that part of it, move its pin there, or unpin. */
   function chatMarkItems(e) {

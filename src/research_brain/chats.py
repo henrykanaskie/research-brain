@@ -5,7 +5,8 @@ One file per conversation in <library>/state/chats/<key>.json, where the key say
 
 Kept small on purpose:
 - only the last KEEP messages are stored in full (and each is cut to MSG_CHARS); older ones are folded into
-  a short running summary (the question, and the start of the answer), at most SUMMARY_CHARS;
+  a short running summary (the question, and the start of the answer), at most SUMMARY_CHARS. A message with a
+  part you pinned is never folded: it stays in full, with the question or answer it belongs to;
 - the summary goes to the agent with the recent messages, so a long conversation keeps its thread without
   resending everything (app/budget.py still trims the recent messages);
 - all conversations together stay under TOTAL_CHARS and MAX_THREADS: the least recently used go first.
@@ -276,7 +277,8 @@ def summary_for(store, key: str | None) -> str:
 
 
 def save(store, key: str, messages: list, title: str = "") -> dict:
-    """Store a conversation: the last KEEP messages in full, older ones folded into its summary."""
+    """Store a conversation: the last KEEP messages in full, older ones folded into its summary (all but those
+    with a part you pinned)."""
     key = valid_key(key)
     with _lock:
         cur = load(store, key)
@@ -292,8 +294,17 @@ def save(store, key: str, messages: list, title: str = "") -> dict:
             cut = len(msgs) - KEEP
             if msgs[cut]["role"] == "assistant":  # don't split a question from its answer
                 cut += 1
-            summary = fold(summary, msgs[:cut])
-            msgs = msgs[cut:]
+            # a part you pinned (static/app.js paintChatMarks) is one you come back to: its message stays word for
+            # word, with the question or answer it belongs to, however long the conversation gets
+            old, stay = msgs[:cut], set()
+            for i, m in enumerate(old):
+                if m.get("pin"):
+                    stay.add(i)
+                    mate = i - 1 if m["role"] == "assistant" else i + 1
+                    if 0 <= mate < len(old) and old[mate]["role"] != m["role"]:
+                        stay.add(mate)
+            summary = fold(summary, [m for i, m in enumerate(old) if i not in stay])
+            msgs = [m for i, m in enumerate(old) if i in stay] + msgs[cut:]
         d = {"key": key, "title": (title or cur["title"])[:300], "summary": summary, "messages": msgs,
              "updated": time.time()}
         if cur.get("compaction"):  # the summary you reviewed for the AI (app/compaction.py) stays with the chat

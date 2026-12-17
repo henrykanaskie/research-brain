@@ -400,3 +400,31 @@ def test_a_pinned_part_of_a_message_is_kept_with_the_conversation():
     assert keep["pin"] == {"b": 4}
     for bad in ({"b": -1}, {"b": "4"}, {"b": True}, {"b": 10 ** 9}, "yes", None):
         assert "pin" not in chats._clean({"role": "user", "content": "A question.", "pin": bad})
+
+
+def test_a_message_with_a_pinned_part_is_never_folded_into_the_summary(client, server):
+    """A long conversation keeps its last KEEP messages and folds the older ones into a summary. A message you
+    pinned a part of stays in full, with the question it answers, however far the conversation goes on; unpinned,
+    it is folded like any other."""
+    from research_brain import chats
+    store = server.store
+    msgs = []
+    for i in range(40):
+        msgs += [{"role": "user", "content": f"question {i}"}, {"role": "assistant", "content": f"answer {i} " + "x" * 50}]
+    msgs[5]["pin"] = {"b": 2}                       # answer 2
+    msgs[10]["pin"] = {"b": 0}                      # question 5
+    d = chats.save(store, "library", msgs)
+    kept = [m["content"].split(" x")[0] for m in d["messages"]]
+    assert kept[:4] == ["question 2", "answer 2", "question 5", "answer 5"] and kept[4] == "question 20"
+    assert len(d["messages"]) == chats.KEEP + 4 and d["messages"][1]["pin"] == {"b": 2}
+    assert "question 1" in d["summary"] and "question 2\n" not in d["summary"] + "\n" and "question 5\n" not in d["summary"] + "\n"
+    # it goes on: still there, and only what is not pinned is folded
+    more = d["messages"] + [{"role": "user", "content": "question 40"}, {"role": "assistant", "content": "answer 40"}]
+    d = chats.save(store, "library", more)
+    kept = [m["content"].split(" x")[0] for m in d["messages"]]
+    assert kept[:5] == ["question 2", "answer 2", "question 5", "answer 5", "question 21"] and len(kept) == chats.KEEP + 4
+    # unpinned: folded with the rest the next time
+    back = [{k: v for k, v in m.items() if k != "pin"} for m in d["messages"]]
+    d = chats.save(store, "library", back)
+    assert len(d["messages"]) == chats.KEEP and d["messages"][0]["content"].startswith("question 21")
+    chats.save(store, "library", [])

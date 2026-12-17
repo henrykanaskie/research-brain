@@ -5999,6 +5999,31 @@ def api_compact(key: str, body: CompactIn):
     return {"ok": True, "compacted": compaction_mod.locate(hist, comp), "can_undo": True}
 
 
+class CompactKeepIn(BaseModel):
+    history: list[dict] = []
+    index: int
+
+
+@app.post("/api/chats/{key}/compact/keep")
+def api_compact_keep(key: str, body: CompactKeepIn):
+    """A message you pinned a part of in the chat, already summarised by this conversation's compaction: from now on
+    it is sent word for word again, with the summary. Nothing to do for one that is not summarised."""
+    from . import chat_session
+    key = _chat_call(chats_mod.valid_key, key)
+    hist = [h for h in body.history if isinstance(h, dict) and h.get("role") in ("user", "assistant")]
+    comp = chats_mod.compaction(store, key)
+    if not comp or not 0 <= body.index < compaction_mod.locate(hist, comp):
+        return {"kept": False}
+    h = hist[body.index]
+    f = compaction_mod.fp(str(h.get("role", "")), str(h.get("content", "")))
+    pins = [p for p in comp.get("pinned") or [] if isinstance(p, dict)]
+    if all(p.get("fp") != f for p in pins):
+        pins.append({"fp": f, "role": h["role"], "content": str(h.get("content", ""))})
+        chats_mod.set_compaction(store, key, {**comp, "pinned": pins}, keep_prev=False)  # Undo stays as it was
+        chat_session.drop(key)
+    return {"kept": True}
+
+
 @app.post("/api/chats/{key}/compact/undo")
 def api_compact_undo(key: str):
     """Put the conversation back as it was before the last compaction (until a message has used it)."""

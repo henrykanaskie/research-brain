@@ -210,7 +210,7 @@
   /** Review and compact. With {question, opts}, the question that was held back is sent afterwards. */
   async function review({ question = '', opts = {}, required = null } = {}) {
     if (rb.chatBusy()) { toast(`Wait for ${AI()} to finish first.`, 'info'); return; }
-    const key = rb.chatKey(), history = rb.chatHistory();
+    const key = rb.chatKey(), { history, msgs: shown } = rb.chatHistory(true);
     const putBack = () => { if (question) { const ta = $('#chat-input'); if (ta && !ta.value.trim()) { ta.value = question; ta.dispatchEvent(new Event('input')); } } };
     const status = el('p', { class: 'cmp-p cmp-status', text: `${AI()} is drafting a summary of the older messages…` });
     const intro = required
@@ -253,9 +253,12 @@
       for (const m of msgs) {
         const id = `cmp-pin-${m.i}`;
         const cb = el('input', { type: 'checkbox', id });
+        // a message with a part you pinned in the chat is one you come back to: kept word for word unless you untick it
+        const mine = !!(shown[m.i] && shown[m.i].pin);
+        if (mine) { cb.checked = true; picks.add(m.i); }
         cb.addEventListener('change', () => { if (cb.checked) picks.add(m.i); else picks.delete(m.i); paintSize(); });
         list.append(el('label', { class: 'cmp-msg', for: id }, cb,
-          el('span', { class: 'cmp-role', text: m.role === 'user' ? 'You' : AI() }), el('span', { class: 'cmp-prev', text: m.preview })));
+          el('span', { class: 'cmp-role', text: (m.role === 'user' ? 'You' : AI()) + (mine ? ' · pinned' : '') }), el('span', { class: 'cmp-prev', text: m.preview })));
       }
     }
     function paintSize() {

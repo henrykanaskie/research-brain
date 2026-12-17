@@ -183,3 +183,25 @@ def test_locate_says_how_full_the_conversation_is_and_whether_it_can_be_compacte
         assert after["status"]["tokens"] < longer["status"]["tokens"]
     finally:
         agents.unregister(agent.id)
+
+
+def test_a_message_pinned_after_compacting_is_sent_word_for_word_again(live, monkeypatch):
+    """A message above the divider is summarised for the AI. Pin a part of it in the chat and it is sent word for
+    word again with the summary; Undo is as it was, and a message that is not summarised needs nothing."""
+    srv, c, _ = live
+    hist = _history(5)
+    c.post("/api/chats/library/compact", json={"history": hist, "summary": "- the summary", "covers": 4})
+    assert c.post("/api/chats/library/compact/keep", json={"history": hist, "index": 7}).json() == {"kept": False}
+    assert c.post("/api/chats/library/compact/keep", json={"history": hist, "index": 99}).json() == {"kept": False}
+    assert not srv.chats_mod.compaction(srv.store, "library")["pinned"]
+    for _ in range(2):  # twice: kept once
+        assert c.post("/api/chats/library/compact/keep", json={"history": hist, "index": 3}).json() == {"kept": True}
+    comp = srv.chats_mod.compaction(srv.store, "library")
+    assert [p["content"] for p in comp["pinned"]] == [hist[3]["content"]]
+    block = srv.compaction_mod.summary_block(comp)
+    assert "- the summary" in block and "OLDANS-1" in block and "OLDANS-0" not in block
+    loc = c.post("/api/chats/library/compact/locate", json={"history": hist}).json()
+    assert loc["compacted"] == 4 and loc["pinned"] == [3] and loc["can_undo"]
+    assert c.post("/api/chats/library/compact/undo").json() == {"ok": True}
+    assert srv.chats_mod.compaction(srv.store, "library") is None
+    assert c.post("/api/chats/none-such-key!/compact/keep", json={"history": hist, "index": 3}).status_code in (400, 404)
