@@ -34,6 +34,9 @@ other use Y%" (the owner, 2026-12-17: "it says that most of my usage has been fr
 from outside the app", with Claude Code running beside the app all week: every sample then has other use in it,
 tokens per 1% came out several times too small, and research brain's part was cut off at the whole of the window).
 When the bound is no smaller than the window's use it says nothing, and the app says so instead of "other use 0%".
+With Claude Code there is more to go on: its own logs on this computer hold what it used outside research brain
+(app/cclogs.py), in the same tokens, so the window's use is split between the two in that proportion ("about X%,
+other use about Y%", with both token counts), still never above the ceiling.
 Readings are whole percents, so a sample counts the rise as one step more than read (never a bound too high).
 
 State lives in plan_usage.json in the app's data folder (app/paths.py): snapshots survive a restart, are shown
@@ -45,6 +48,8 @@ import json
 import threading
 import time
 from pathlib import Path
+
+from . import cclogs
 
 STATE_FILE = "plan_usage.json"
 DEFAULT_BUFFER = 0.10
@@ -171,6 +176,7 @@ def reset_for_tests() -> None:
         _seen_rate.clear()
         _last_poll.clear()
         _polling.clear()
+    cclogs.reset_for_tests()
 
 
 def _settings() -> dict:
@@ -613,6 +619,8 @@ def status(provider: str) -> dict:
     if out["local"]:
         out["note"] = "No limit: it runs on this computer."
         return out
+    if provider == "claude":
+        cclogs.refresh_async(_tokens_of)  # in the background: this answer uses the last finished read
     with _lock:
         st = _load()
         snaps = st["snapshots"].get(provider) or {}
@@ -650,6 +658,15 @@ def status(provider: str) -> dict:
                         row["share_max"] = round(most, 4)
                     else:
                         row["share_unknown"] = True
+            # Claude Code's own logs say what it used on this computer outside research brain (app/cclogs.py), in
+            # the same tokens: the window's use split between the two in that proportion, and never more than the
+            # ceiling above. Use that is not on this computer is in neither, so both are "about".
+            outside = cclogs.tokens_since(win_start) if provider == "claude" else None
+            if outside and mine > 0 and "share" not in row:
+                part = row["used"] * mine / (mine + outside)
+                row["share"] = round(min(part, row.pop("share_max", part)), 4)
+                row.pop("share_unknown", None)
+                row["cc_tokens"] = round(outside)
             else:
                 lim_map, lim_unit = _limits(provider)
                 lim_amt = float(lim_map.get(w) or 0)

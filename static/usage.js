@@ -95,6 +95,12 @@
     const who = a.name || 'AI';
     const line = (text, title) => el('div', { class: 'up-win-meta up-part', text, title });
     const shared = `Your plan is shared with everything else on your ${who} account (${who} in other apps, on the web, on other computers). `;
+    // Claude Code's own logs on this computer say what it used outside research brain (app/cclogs.py): a real split
+    if (w.share != null && w.cc_tokens > 0) return el('div', { class: 'up-part-two' },
+      line(`Research brain: about ${pctOf(w.share)}% · other use of your plan: about ${pctOf(Math.max(0, w.used - w.share))}%`,
+        shared + `Split by tokens: research brain's own, and what ${who} logged on this computer outside research brain. Use that isn't on this computer (the web, a phone, another computer) is in neither count; with any, research brain's part is smaller still.`),
+      el('div', { class: 'up-win-meta up-part-tok', text: `Research brain ${fmt(w.rb_tokens || 0)} tokens · ${who} on this computer ${fmt(w.cc_tokens)}`,
+        title: `Read from ${who}'s own logs on this computer: token counts and times only. Nothing leaves this computer.` }));
     if (w.share != null) return line(`Research brain: about ${pctOf(w.share)}% · other use of your plan: ${pctOf(Math.max(0, w.used - w.share))}%`,
       shared + 'Research brain counts only its own input and output; the rest is other use.');
     if (w.share_max != null) {

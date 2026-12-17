@@ -153,6 +153,29 @@ def test_research_brains_part_of_the_plan_is_a_ceiling_or_its_tokens_never_a_gue
     assert "reports only the total" in five.get_attribute("title")
     expect(week).to_have_text("Research brain: 4.8M tokens of this · not known in percent")
     assert "other use of your plan: 0%" not in pop.inner_text() and "calibrating" not in pop.inner_text()
+    # with Claude Code's own logs on this computer read (app/cclogs.py, tests/test_cclogs.py), a real split
+    page.unroute("**/api/plan-usage")
+
+    def patch2(d):
+        for a in d.get("agents") or []:
+            for w in a.get("windows") or []:
+                for k in ("share", "share_max", "share_unknown", "rb_tokens"):
+                    w.pop(k, None)
+                if w["window"] == "seven_day":
+                    w.update(used=0.09, share=0.016, rb_tokens=4_771_498, cc_tokens=22_099_014)
+        return d
+    page.route("**/api/plan-usage", lambda r: r.fulfill(response=(resp := r.fetch()), json=patch2(resp.json())))
+    page.reload()
+    page.wait_for_function("window.__rb && window.__rb.S && window.__rbUsage")
+    page.locator("#btn-usage").click()
+    week = page.locator("#usage-pop .up-win").nth(1)
+    expect(week.locator(".up-part")).to_have_text("Research brain: about 2% · other use of your plan: about 7%")
+    expect(week.locator(".up-part-tok")).to_have_text("Research brain 4.8M tokens · Claude on this computer 22.1M")
+    assert "Nothing leaves this computer" in week.locator(".up-part-tok").get_attribute("title")
+    # the open popover keeps asking for the plan: stop answering for it before the page goes (an answer cut off
+    # as the page closed raised in Playwright's listener and held up the next test's page)
+    page.unroute_all(behavior="ignoreErrors")
+    page.close()
 
 
 def _plan(page):
