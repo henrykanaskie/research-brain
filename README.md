@@ -240,6 +240,9 @@ research brain fills in the authors, year and journal, and looks for a free lega
   its own) or delete it. **Undo** puts either back.
 - **Pin a part of the chat:** right-click it › **Pin this part**. It is listed above the chat from then on: click it
   there to be brought back to it, × to unpin.
+- **An old slide deck to mimic** (.pptx or .potx): drop it on the question box or pick it with the paperclip. One
+  that is in OneDrive or SharePoint: paste its link into the question box, or drag it there from OneDrive in your
+  browser. The app downloads it with your OneDrive sign-in, asking for it the first time.
 - Ask the chat to change your regions ("move the krypton papers into Cross sections") and it shows the changes with
   **Apply**. Nothing changes until you click, and **Undo** puts them back.
 - **Ask › Library** answers from all your papers, **Regions…** from the regions you pick, and **General** is the agent

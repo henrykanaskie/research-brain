@@ -241,7 +241,8 @@ def _on_message(header: _Header, body: str) -> None:
     if msg.get("dropped"):  # files or folders dropped on the page (static/live.js droppedPaths): where they are
         _dropped(header, str(msg["dropped"])[:64], msg.get("names"))
     if isinstance(msg.get("cloud"), dict) and header.cloud is not None:  # a OneDrive link dropped (app/cloudfetch.py)
-        header.cloud.handle(str(msg["cloud"].get("id") or ""), str(msg["cloud"].get("url") or ""))
+        header.cloud.handle(str(msg["cloud"].get("id") or ""), str(msg["cloud"].get("url") or ""),
+                            str(msg["cloud"].get("kind") or "pdf"))
     if "dictate" in msg:  # the chat's mic button (static/app.js): macOS dictation into the focused field
         _dictate(bool(msg["dictate"]))
     if "unsaved" in msg:

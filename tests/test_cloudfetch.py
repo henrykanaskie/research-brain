@@ -203,3 +203,57 @@ def test_multipart_is_a_file_upload():
     boundary = ctype.split("boundary=")[1]
     assert body.startswith(f"--{boundary}\r\n".encode()) and body.endswith(f"\r\n--{boundary}--\r\n".encode())
     assert b'filename="a _b_.pdf"' in body and b"\r\n\r\n%PDF-x\r\n" in body
+
+
+DECK = f"{T}/:p:/r/personal/ann_contoso_edu/_layouts/15/Doc.aspx?sourcedoc=%7B0A1B2C3D-0000-1111-2222-333344445555%7D&file=Old%20review.pptx&action=edit"
+PPTX = b"PK\x03\x04" + b"deck bytes " * 40
+
+
+def test_a_powerpoint_file_is_downloaded_as_a_deck_to_mimic(window, monkeypatch):
+    """A .pptx in OneDrive comes the same way as a PDF (the owner, 2026-12-17: "i should also be able to input a
+    .pptx from a cloud location like onedrive"): told by its name or its sharing link (/:p:/), downloaded in the
+    signed-in window, checked to be a PowerPoint file, and handed over as an old deck to mimic."""
+    open_in_browser = cf.parse(DECK)   # an Office file open in the browser names itself: by its id, not a share
+    assert (open_in_browser.unique_id, open_in_browser.name, open_in_browser.share, open_in_browser.site) == (
+        "0A1B2C3D-0000-1111-2222-333344445555", "Old review.pptx", False, "/personal/ann_contoso_edu")
+    assert cf.downloads(open_in_browser) == [
+        f"{T}/personal/ann_contoso_edu/_layouts/15/download.aspx?UniqueId=0A1B2C3D-0000-1111-2222-333344445555"]
+    assert cf.is_deck(DECK) and cf.is_deck(f"{T}/personal/ann_contoso_edu/Documents/Decks/old.potx")
+    assert cf.is_deck(f"{T}/:p:/g/personal/ann_contoso_edu/EabcDEF?e=x1Y2")
+    assert not cf.is_deck(LINK) and not cf.is_deck(f"{T}/:b:/g/personal/ann_contoso_edu/EabcDEF?e=x1Y2")
+    assert not cf.is_deck("https://evil.example/old.pptx")
+
+    window["win"] = FakeWindow([DECK], pdf=PPTX)
+    seen = []
+    real = window["win"].evaluate_js
+    window["win"].evaluate_js = lambda js: (seen.append(js), real(js))[1]
+    name, data = cf.Fetcher("http://127.0.0.1:1", None).fetch(DECK, kind="deck")
+    assert (name, data) == ("Old review.pptx", PPTX)
+    script = next(j for j in seen if j.startswith("(function (urls, max)"))
+    assert "b[0] === 0x50" in script and "not a deck" in script and "ISFILE" not in script and "%PDF" not in script
+    # a PDF link asked for as a deck, and a deck link asked for as a paper, are refused by name before any window
+    f = cf.Fetcher("http://127.0.0.1:1", None)
+    with pytest.raises(cf.CloudError, match="isn't a PowerPoint file"):
+        f.fetch(LINK, kind="deck")
+    with pytest.raises(cf.CloudError, match="isn't a PDF"):
+        f.fetch(DECK)
+    # what came down is not a PowerPoint file after all (a share link says nothing of the file)
+    share = f"{T}/:p:/g/personal/ann_contoso_edu/EabcDEF?e=x1Y2"
+    window["win"] = FakeWindow([share], fail="not a deck")
+    with pytest.raises(cf.CloudError, match="isn't a PowerPoint file"):
+        f.fetch(share, kind="deck")
+    window["win"] = FakeWindow([share], pdf=b"%PDF-1.4 a paper")
+    with pytest.raises(cf.CloudError, match="incomplete"):
+        f.fetch(share, kind="deck")
+    window["win"] = FakeWindow([share], pdf=PPTX)
+    assert f.fetch(share, kind="deck")[0] == "OneDrive deck.pptx"
+    # the page gets the template the app made of it; a paper is still a paper
+    window["win"] = FakeWindow([DECK], pdf=PPTX)
+    monkeypatch.setattr(cf, "import_deck", lambda server, name, data: {"id": "t1", "name": name[:-5]})
+    monkeypatch.setattr(cf, "import_pdf", lambda server, name, data: {"id": "p1", "title": name})
+    got = []
+    f = cf.Fetcher("http://127.0.0.1:1", got.append)
+    f._run("c1", DECK, "deck")
+    assert got == [{"cloud": "c1", "note": {"id": "t1", "name": "Old review"}}]
+    body, ctype = cf._multipart("Old review.pptx", PPTX, "application/vnd.openxmlformats-officedocument.presentationml.presentation")
+    assert b'filename="Old review.pptx"' in body and b"presentationml" in body and PPTX in body

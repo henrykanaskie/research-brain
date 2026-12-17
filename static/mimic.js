@@ -1,5 +1,7 @@
 /* research_brain: an old slide deck to mimic, given with a question in the chat. Drop a PowerPoint file (.pptx or
- * .potx) on the question box, or pick it with the paperclip (static/chatimg.js hands it here): it is added to your
+ * .potx) on the question box, or pick it with the paperclip (static/chatimg.js hands it here), or give its link in
+ * OneDrive or SharePoint (drop the link on the question box, or paste it there: giveLink, downloaded by research
+ * brain's own window with your OneDrive sign-in, app/cloudfetch.py): it is added to your
  * slide templates (never made the default), read on this computer (app/slides_mimic.py), and shown as a chip
  * "Mimic: name" above the question. Make switches to Slides. The next question carries the deck's id (static/app.js
  * sendChat, `mimic`): the AI is told the kinds of its slides and their order, and the new deck is drawn in its look.
@@ -121,6 +123,46 @@
     ta.focus();
   }
 
+  /** Whether a link is to a PowerPoint file in OneDrive or SharePoint: by the file's name, or a sharing link made
+   *  for one (/:p:/). The same test as app/cloudfetch.py is_deck. */
+  function isDeckLink(url) {
+    let u;
+    try { u = new URL(String(url || '').trim()); } catch { return false; }
+    if (u.protocol !== 'https:' || !/\.sharepoint(-mil)?\.(com|us|cn|de)$/i.test(u.hostname)) return false;
+    if (/^\/:p:\/[a-z]\//i.test(u.pathname)) return true;
+    let path = u.pathname;
+    try { path = decodeURIComponent(path); } catch { /* as it is */ }
+    return [path, u.searchParams.get('file') || '', u.searchParams.get('id') || ''].some((s) => /\.(pptx|potx)$/i.test(s));
+  }
+  /** A PowerPoint file in OneDrive, by its link: downloaded with your OneDrive sign-in in research brain's own
+   *  window (the first time it asks you to sign in), then as if you had dropped the file. */
+  async function giveLink(url) {
+    const live = window.__rbLive;
+    if (!live || !live.cloudFetch) {
+      toast('A deck in OneDrive can be fetched from its link only in the research brain app. Here, download it from OneDrive and drop the file.', 'info', { ms: 9000 });
+      return;
+    }
+    const mine = ++seq;
+    let named = '';
+    try { const u = new URL(url); named = (u.searchParams.get('file') || decodeURIComponent(u.pathname).split('/').pop() || ''); } catch { named = ''; }
+    deck = { pending: true, name: /\.(pptx|potx)$/i.test(named) ? named.replace(/\.(pptx|potx)$/i, '') : 'the deck from OneDrive' };
+    paint();
+    try {
+      const t = await live.cloudFetch(url, () => { if (mine === seq) toast('Sign in to OneDrive in the window that opened.', 'info', { ms: 9000 }); }, 'deck');
+      if (!t || !t.id) throw new Error('That deck could not be downloaded from OneDrive');
+      if (mine !== seq) return;
+      deck = { id: t.id, name: t.name, info: t.mimic || null, share: !!(t.mimic && t.mimic.share) };
+      if (window.__rbMake && window.__rbMake.set) window.__rbMake.set('slides');
+      toast(`“${t.name}” will be mimicked by the next slides you ask for.`, 'ok');
+    } catch (e) {
+      if (mine !== seq) return;
+      deck = null;
+      toast(e.message || 'That deck could not be downloaded from OneDrive', 'error', { ms: 9000 });
+    }
+    paint();
+    ta.focus();
+  }
+
   /** A deck already in your templates (by id), as the one to mimic. */
   async function use(id) {
     const mine = ++seq;
@@ -136,7 +178,7 @@
   function clear() { seq++; deck = null; paint(); }
 
   window.__rbMimic = {
-    isDeck, give, use, clear,
+    isDeck, give, use, clear, isDeckLink, giveLink,
     busy: () => !!(deck && deck.pending),
     get: () => (deck && !deck.pending ? { id: deck.id, name: deck.name, share: !!deck.share } : null),
     /** The id of the deck the question being sent mimics ('' for none); the chip goes, and Make is Slides. */

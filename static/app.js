@@ -10142,6 +10142,9 @@
    *  asking for it the first time (app/cloudfetch.py); anything else the server downloads (/api/import/url). */
   async function dropLink(url) {
     const live = window.__rbLive;
+    // a PowerPoint file in OneDrive is an old deck to mimic, given to the chat (static/mimic.js), never a paper
+    const Mi = window.__rbMimic;
+    if (Mi && Mi.isDeckLink && Mi.isDeckLink(url)) { if ($('#chat').hidden) openChat(); Mi.giveLink(url); return; }
     const work = /^https:\/\/[^/?#]+\.sharepoint(-mil)?\.(com|us|cn|de)(\/|$)/i.test(url);
     const share = work && /^https:\/\/[^/]+\/:[a-z]:\/[a-z]\//i.test(url);
     const seq0 = openSeq;

@@ -216,3 +216,74 @@ def test_mimic_an_old_deck_from_a_decks_look_gallery(ctx, server):
     page.wait_for_function("""() => { const last = [...document.querySelectorAll('#chat-log .msg.assistant')].pop();
       return [...last.querySelectorAll('.md-visual-slides .sl-th')].every((x) => x.querySelector('img')); }""")
     _clean(page, server)
+
+
+CLOUD = """([b64]) => {
+  window.__asked = [];
+  window.__rbLive.cloudFetch = async (url, onSignin, kind) => {
+    window.__asked.push([url, kind]);
+    onSignin();
+    const bin = atob(b64), bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    const fd = new FormData();
+    fd.append('file', new File([bytes], 'Old review.pptx'), 'Old review.pptx');
+    const r = await fetch('/api/slides/templates?mimic=1', { method: 'POST', body: fd });
+    return r.json();
+  };
+}"""
+DECK_LINK = ("https://contoso-my.sharepoint.com/:p:/r/personal/ann_contoso_edu/_layouts/15/Doc.aspx"
+             "?sourcedoc=%7B0A1B2C3D-0000-1111-2222-333344445555%7D&file=Old%20review.pptx&action=edit")
+PASTE = """(text) => { const dt = new DataTransfer(); dt.setData('text/plain', text);
+  const ta = document.querySelector('#chat-input'); ta.focus();
+  return ta.dispatchEvent(new ClipboardEvent('paste', { bubbles: true, cancelable: true, clipboardData: dt })); }"""
+
+
+def test_a_deck_in_onedrive_is_given_by_its_link_pasted_or_dropped(ctx, server):
+    """The owner, 2026-12-17: "i should also be able to input a .pptx from a cloud location like onedrive". A file
+    in OneDrive on the web can only be handed over as its link: pasted into the question box, or dropped on it, the
+    link of a PowerPoint file is the deck to mimic. research brain's own window downloads it with your OneDrive
+    sign-in (app/cloudfetch.py, tests/test_cloudfetch.py; stood in for here) and it is as if the file was dropped.
+    Any other pasted text is text; in a browser, which can't download it, it says what to do instead."""
+    page = _open(ctx, server)
+    _clean(page, server)
+    chip = page.locator(".cmp-mimic")
+    assert page.evaluate("""() => { const M = window.__rbMimic; return [
+      M.isDeckLink('https://contoso-my.sharepoint.com/personal/a/Documents/Decks/Old%20review.pptx?web=1'),
+      M.isDeckLink('https://contoso-my.sharepoint.com/:p:/g/personal/a/EabcDEF?e=x1'),
+      M.isDeckLink('https://contoso-my.sharepoint.com/personal/a/_layouts/15/onedrive.aspx?id=%2Fpersonal%2Fa%2FDocuments%2Fold.potx'),
+      M.isDeckLink('https://contoso-my.sharepoint.com/:b:/g/personal/a/EabcDEF?e=x1'),
+      M.isDeckLink('https://contoso-my.sharepoint.com/personal/a/Documents/paper.pdf'),
+      M.isDeckLink('https://evil.example/x.pptx'), M.isDeckLink('see https://contoso-my.sharepoint.com/a.pptx'), M.isDeckLink('')]; }"""
+                         ) == [True, True, True, False, False, False, False, False]
+
+    # a browser has no window of research brain's to download with: it says so, and nothing is pasted as a deck
+    assert page.evaluate(PASTE, DECK_LINK) is False       # taken: not pasted as text
+    expect(page.locator("#toasts .toast").last).to_contain_text("only in the research brain app")
+    expect(chip).to_be_hidden()
+
+    page.evaluate(CLOUD, [base64.b64encode(F.build()).decode()])
+    assert page.evaluate(PASTE, "A sentence about https://contoso-my.sharepoint.com/a.pptx and more") is True   # text: left alone
+    assert page.evaluate("window.__asked") == []
+    page.evaluate(PASTE, DECK_LINK)
+    expect(chip.locator(".cmp-mimic-name")).to_have_text("Mimic: Old review", timeout=15000)
+    assert page.evaluate("window.__asked") == [[DECK_LINK, "deck"]]
+    assert page.evaluate("window.__rbMake.get()") == "slides"
+    assert page.locator("#chat-input").input_value() == ""           # the link itself is not in the question
+    expect(page.locator("#toasts")).to_contain_text("Sign in to OneDrive in the window that opened")
+
+    # dropped on the question box (a file dragged out of OneDrive on the web arrives as its link)
+    chip.locator(".cmp-mimic-x").click()
+    expect(chip).to_be_hidden()
+    page.evaluate("""(url) => { const dt = new DataTransfer(); dt.setData('text/uri-list', url); dt.setData('text/plain', url);
+      const form = document.querySelector('#chat-form');
+      for (const type of ['dragenter', 'dragover', 'drop'])
+        form.dispatchEvent(new DragEvent(type, { bubbles: true, cancelable: true, dataTransfer: dt })); }""", DECK_LINK)
+    expect(chip.locator(".cmp-mimic-name")).to_have_text("Mimic: Old review", timeout=15000)
+    assert len(page.evaluate("window.__asked")) == 2
+    # and it failing says why, with no chip left
+    chip.locator(".cmp-mimic-x").click()
+    page.evaluate("() => { window.__rbLive.cloudFetch = async () => { throw new Error('OneDrive says this account can’t open that file. Is it shared with you?'); }; }")
+    page.evaluate(PASTE, DECK_LINK)
+    expect(page.locator("#toasts")).to_contain_text("Is it shared with you?")
+    expect(chip).to_be_hidden()
+    _clean(page, server)

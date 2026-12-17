@@ -14,6 +14,11 @@ Microsoft except the window, which only loads OneDrive's own pages and downloads
 parse() reads a link (pure, tested in tests/test_cloudfetch.py); Fetcher does the window part, used by
 app/macwindow.py and app/winwindow.py. A share link made for "Anyone with the link" needs no sign-in:
 the server tries anonymous_url() first (app/server.py /api/import/url).
+
+A PowerPoint file (.pptx, .potx) comes the same way, as an old deck to mimic (the owner, 2026-12-17: "i should also
+be able to input a .pptx from a cloud location like onedrive"): its link dropped on the chat's question box, or
+pasted there (static/mimic.js giveLink). The window downloads it and hands it to /api/slides/templates?mimic=1 as
+if you had dropped the file: kind "deck" below. is_deck() says which links those are.
 """
 from __future__ import annotations
 
@@ -35,6 +40,15 @@ CONSUMER = ("onedrive.live.com", "1drv.ms", "onedrive.cloud.microsoft", "photos.
 MAX_BYTES = 300 << 20       # what /api/import/pdf takes (RB_MAX_UPLOAD_MB's default)
 SIGN_IN_SECONDS = 300       # how long the sign-in window waits for you
 CHUNK = 3 << 20             # bytes per hop out of the web view (as base64, 4 MB)
+DECK_EXTS = (".pptx", ".potx")
+# what is downloaded: how the page tells it is that (in the OneDrive page, on the bytes `b` and their first 1024
+# as `head`), what it is called, and the name it gets when the link gives none
+KINDS = {
+    "pdf": {"is": "head.indexOf('%PDF') >= 0", "why": "not a PDF", "exts": (".pdf",), "a": "a PDF",
+            "name": "OneDrive paper.pdf"},
+    "deck": {"is": "b[0] === 0x50 && b[1] === 0x4B && b[2] === 3 && b[3] === 4", "why": "not a deck", "exts": DECK_EXTS,
+             "a": "a PowerPoint file (.pptx or .potx)", "name": "OneDrive deck.pptx"},
+}
 
 
 class CloudError(Exception):
@@ -51,6 +65,7 @@ class Link:
     unique_id: str = ""  # the file's id ({guid}), when the link names it that way
     share: bool = False  # a sharing link (/:b:/g/...), which the site resolves itself
     name: str = ""     # the file's name, when the link says
+    kind_hint: str = ""  # a sharing link's letter (/:p:/ a PowerPoint file, /:b:/ a PDF or another file)
 
 
 def host_of(url: str) -> str:
@@ -63,6 +78,12 @@ def host_of(url: str) -> str:
 def is_cloud(url: str) -> bool:
     h = host_of(url)
     return bool(h) and (h.endswith(SHAREPOINT) or h in CONSUMER or h.endswith(".onedrive.live.com"))
+
+
+def is_deck(url: str) -> bool:
+    """Whether the link is to a PowerPoint file: by its name, or a sharing link made for one (/:p:/)."""
+    link = parse(url)
+    return bool(link) and (link.name.lower().endswith(DECK_EXTS) or link.kind_hint == "p")
 
 
 def _site(path: str) -> str:
@@ -86,8 +107,15 @@ def parse(url: str) -> Link | None:
     raw = unquote(parts.path)
     link = Link(url=url, host=host, kind="sharepoint")
     if re.match(r"^/:[a-z]:/[a-z]/", parts.path, re.I):  # a sharing link: /:b:/g/personal/u/<token>?e=...
-        link.share = True
         link.site = _site(re.sub(r"^/:[a-z]:/[a-z]", "", raw, flags=re.I))
+        # an Office file open in the browser has the same start and names the file itself:
+        # /:p:/r/personal/u/_layouts/15/Doc.aspx?sourcedoc={guid}&file=Deck.pptx
+        guid = (q.get("sourcedoc") or q.get("uniqueid") or "").strip("{}")
+        if re.fullmatch(r"[0-9a-fA-F-]{32,36}", guid):
+            link.unique_id, link.name = guid, q.get("file", "")
+            return link
+        link.share = True
+        link.kind_hint = parts.path[2:3].lower()  # /:p:/ PowerPoint, /:b:/ a PDF or another file
         return link
     ident = q.get("id", "")
     if ident.startswith("/"):  # onedrive.aspx?id=/personal/u/Documents/x.pdf, AllItems.aspx?id=..., /my?id=...
@@ -163,7 +191,7 @@ _FETCH_JS = r"""(function (urls, max) {
         const b = new Uint8Array(await r.arrayBuffer());
         if (b.length > max) { window.__rbCF = { state: 'failed', why: 'too big' }; return; }
         const head = String.fromCharCode.apply(null, b.subarray(0, 1024));
-        if (head.indexOf('%PDF') < 0) { why = 'not a PDF'; continue; }
+        if (!(ISFILE)) { why = 'NOTWHY'; continue; }
         const cd = r.headers.get('content-disposition') || '';
         const m = cd.match(/filename\*=UTF-8''([^;]+)/i) || cd.match(/filename="?([^";]+)"?/i);
         let name = '';
@@ -189,18 +217,28 @@ def _signing_in(host: str, site_host: str) -> bool:
     return bool(host) and host != site_host
 
 
-def _multipart(name: str, data: bytes) -> tuple[bytes, str]:
+def _multipart(name: str, data: bytes, ctype: str = "application/pdf") -> tuple[bytes, str]:
     boundary = "rb" + uuid.uuid4().hex
     safe = re.sub(r'["\r\n\\]', "_", name) or "paper.pdf"
     head = (f"--{boundary}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"{safe}\"\r\n"
-            "Content-Type: application/pdf\r\n\r\n").encode()
+            f"Content-Type: {ctype}\r\n\r\n").encode()
     return head + data + f"\r\n--{boundary}--\r\n".encode(), f"multipart/form-data; boundary={boundary}"
 
 
 def import_pdf(server: str, name: str, data: bytes) -> dict:
     """Hand the PDF to research brain as a dropped file (/api/import/pdf): the paper, as the page would get it."""
-    body, ctype = _multipart(name, data)
-    req = urllib.request.Request(server.rstrip("/") + "/api/import/pdf", data=body, method="POST",
+    return _hand_over(server, "/api/import/pdf", *_multipart(name, data))
+
+
+def import_deck(server: str, name: str, data: bytes) -> dict:
+    """Hand the PowerPoint file to research brain as an old deck to mimic, as if dropped on the question box
+    (/api/slides/templates?mimic=1): the template, as the page would get it."""
+    return _hand_over(server, "/api/slides/templates?mimic=1", *_multipart(
+        name, data, "application/vnd.openxmlformats-officedocument.presentationml.presentation"))
+
+
+def _hand_over(server: str, path: str, body: bytes, ctype: str) -> dict:
+    req = urllib.request.Request(server.rstrip("/") + path, data=body, method="POST",
                                  headers=localauth.headers({"Content-Type": ctype}))
     try:
         with urllib.request.urlopen(req, timeout=600) as r:
@@ -226,14 +264,16 @@ class Fetcher:
         self.reply = reply
         self.lock = threading.Lock()
 
-    def handle(self, msg_id: str, url: str) -> None:
-        threading.Thread(target=self._run, args=(str(msg_id)[:64], str(url)[:4000]), daemon=True).start()
+    def handle(self, msg_id: str, url: str, kind: str = "pdf") -> None:
+        kind = kind if kind in KINDS else "pdf"
+        threading.Thread(target=self._run, args=(str(msg_id)[:64], str(url)[:4000], kind), daemon=True).start()
 
-    def _run(self, msg_id: str, url: str) -> None:
+    def _run(self, msg_id: str, url: str, kind: str = "pdf") -> None:
         with self.lock:
             try:
-                name, data = self.fetch(url, on_signin=lambda: self.reply({"cloud": msg_id, "signin": True}))
-                out = {"cloud": msg_id, "note": import_pdf(self.server, name, data)}
+                name, data = self.fetch(url, on_signin=lambda: self.reply({"cloud": msg_id, "signin": True}), kind=kind)
+                # "note": what research brain made of it (the paper, or for a deck its template)
+                out = {"cloud": msg_id, "note": (import_deck if kind == "deck" else import_pdf)(self.server, name, data)}
             except CloudError as e:
                 out = {"cloud": msg_id, "error": str(e)}
             except Exception as e:  # never lose the window over it; say why in app.log
@@ -244,17 +284,23 @@ class Fetcher:
             except Exception as e:
                 print(f"[research_brain] OneDrive download reply: {e!r}", file=sys.stderr)
 
-    def fetch(self, url: str, on_signin=lambda: None) -> tuple[str, bytes]:
+    def fetch(self, url: str, on_signin=lambda: None, kind: str = "pdf") -> tuple[str, bytes]:
+        k = KINDS[kind]
         link = parse(url)
         if link is None:
             raise CloudError("That isn't a link to a file in OneDrive.")
         if link.kind == "consumer":
+            if kind == "deck":
+                raise CloudError("A personal OneDrive file can't be downloaded from its link. In OneDrive, Download "
+                                 "it and drop the file here.")
             raise CloudError("A personal OneDrive file can't be downloaded from its link. In OneDrive, Download "
                              "it and drop the PDF here, or share it with Anyone with the link and drop that.")
         urls = downloads(link)
         if not urls:
-            raise CloudError("That's a folder or a page in OneDrive, not a file. Drag a PDF.")
-        if link.name and not link.name.lower().endswith(".pdf"):
+            raise CloudError(f"That's a folder or a page in OneDrive, not a file. Drag {k['a']}.")
+        if link.name and not link.name.lower().endswith(k["exts"]):
+            if kind == "deck":
+                raise CloudError(f"“{link.name}” isn't a PowerPoint file. An old deck to mimic has to be .pptx or .potx.")
             raise CloudError(f"“{link.name}” isn't a PDF. Only PDFs can be added.")
         import webview
         win = webview.create_window("Sign in to OneDrive", start_page(link), width=520, height=720, hidden=True)
@@ -262,7 +308,7 @@ class Fetcher:
         win.events.closed += closed.set
         try:
             self._signed_in(win, link, closed, on_signin)
-            return self._download(win, link, urls, closed)
+            return self._download(win, link, urls, closed, kind)
         finally:
             if not closed.is_set():
                 try:
@@ -297,8 +343,10 @@ class Fetcher:
                     on_signin()
             time.sleep(0.4)
 
-    def _download(self, win, link: Link, urls: list[str], closed: threading.Event) -> tuple[str, bytes]:
-        win.evaluate_js(_FETCH_JS.replace("URLS, MAX", f"{json.dumps(urls)}, {MAX_BYTES}"))
+    def _download(self, win, link: Link, urls: list[str], closed: threading.Event, kind: str = "pdf") -> tuple[str, bytes]:
+        k = KINDS[kind]
+        win.evaluate_js(_FETCH_JS.replace("ISFILE", k["is"]).replace("NOTWHY", k["why"])
+                        .replace("URLS, MAX", f"{json.dumps(urls)}, {MAX_BYTES}"))
         end = time.monotonic() + 600
         while True:
             if closed.is_set():
@@ -314,9 +362,12 @@ class Fetcher:
             if st.get("state") == "failed":
                 why = st.get("why", "")
                 if why == "too big":
-                    raise CloudError(f"That PDF is larger than {MAX_BYTES >> 20} MB.")
+                    raise CloudError(f"That file is larger than {MAX_BYTES >> 20} MB." if kind == "deck"
+                                     else f"That PDF is larger than {MAX_BYTES >> 20} MB.")
                 if why == "not a PDF":
                     raise CloudError("That file isn't a PDF. Only PDFs can be added.")
+                if why == "not a deck":
+                    raise CloudError("That file isn't a PowerPoint file. An old deck to mimic has to be .pptx or .potx.")
                 if why in ("HTTP 401", "HTTP 403"):
                     raise CloudError("OneDrive says this account can't open that file. Is it shared with you?")
                 if why == "HTTP 404":
@@ -328,9 +379,10 @@ class Fetcher:
         for i in range(0, size, CHUNK):
             parts.append(base64.b64decode(win.evaluate_js(_CHUNK_JS % (i, CHUNK)) or ""))
         data = b"".join(parts)
-        if len(data) != size or b"%PDF" not in data[:1024]:
+        whole = data[:4] == b"PK\x03\x04" if kind == "deck" else b"%PDF" in data[:1024]
+        if len(data) != size or not whole:
             raise CloudError("The download from OneDrive came out incomplete. Drop it again.")
-        name = st.get("name") or link.name or "OneDrive paper.pdf"
-        if not name.lower().endswith(".pdf"):
-            name += ".pdf"
+        name = st.get("name") or link.name or k["name"]
+        if not name.lower().endswith(k["exts"]):
+            name += k["exts"][0]
         return name, data

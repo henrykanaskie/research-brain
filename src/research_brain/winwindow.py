@@ -640,7 +640,8 @@ def _on_message(page: _Page, msg) -> None:
         except Exception as e:
             print(f"[research_brain] voice typing: {e!r}", file=sys.stderr)
     if isinstance(msg.get("cloud"), dict) and page.cloud is not None:  # a OneDrive link dropped (app/cloudfetch.py)
-        page.cloud.handle(str(msg["cloud"].get("id") or ""), str(msg["cloud"].get("url") or ""))
+        page.cloud.handle(str(msg["cloud"].get("id") or ""), str(msg["cloud"].get("url") or ""),
+                            str(msg["cloud"].get("kind") or "pdf"))
     if msg.get("close") and page.win is not None:  # the page's dialog said close: now it may
         page.may_close = True
         win = page.win

@@ -225,6 +225,9 @@
   function fromClipboard(e) {
     const dt = e.clipboardData;
     if (!dt) return;
+    // a link to a PowerPoint file in OneDrive, pasted by itself: the deck to mimic, not text (static/mimic.js)
+    const M = window.__rbMimic, pasted = (dt.getData('text/plain') || '').trim();
+    if (M && M.isDeckLink && !/\s/.test(pasted) && M.isDeckLink(pasted)) { e.preventDefault(); M.giveLink(pasted); return; }
     const ok = (t) => TYPES.includes(t) || t === 'application/pdf';
     const files = [...(dt.items || [])].filter((i) => i.kind === 'file' && ok(i.type)).map((i) => i.getAsFile()).filter(Boolean);
     if (!files.length && dt.files && dt.files.length) files.push(...[...dt.files].filter((f) => ok(f.type)));
@@ -248,8 +251,18 @@
     const o = overlay(); if (o) o.hidden = true;
   });
   form.addEventListener('dragleave', (e) => { if (!hasFiles(e)) return; e.stopPropagation(); if (--depth <= 0) { depth = 0; box.classList.remove('drop'); } });
+  // a file dragged out of OneDrive on the web arrives as its link: a PowerPoint file's is the deck to mimic
+  const linkOf = (e) => {
+    const dt = e.dataTransfer;
+    if (!dt || hasFiles(e)) return '';
+    const u = ((dt.getData('text/uri-list') || '').split(/\r?\n/).find((l) => l && !l.startsWith('#')) || dt.getData('text/plain') || '').trim();
+    const M = window.__rbMimic;
+    return M && M.isDeckLink && M.isDeckLink(u) ? u : '';
+  };
   form.addEventListener('drop', (e) => {
     depth = 0; box.classList.remove('drop');
+    const deckLink = linkOf(e);
+    if (deckLink) { e.preventDefault(); e.stopPropagation(); window.__rbMimic.giveLink(deckLink); ta.focus(); return; }
     if (!hasFiles(e)) return;
     e.preventDefault();
     e.stopPropagation();  // not the map's "import these PDFs" drop

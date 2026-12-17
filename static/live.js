@@ -321,11 +321,12 @@
   // window opened. Only in the Mac and Windows windows (cloudFetch is missing in a browser).
   const cloudWaits = new Map();
   let cloudSeq = 0;
-  function cloudFetch(url, onSignin) {
+  // kind 'deck': a PowerPoint file, taken as an old deck to mimic (resolves to its template; static/mimic.js giveLink)
+  function cloudFetch(url, onSignin, kind = 'pdf') {
     const id = `c${Date.now()}-${++cloudSeq}`;
     return new Promise((resolve, reject) => {
       cloudWaits.set(id, { resolve, reject, onSignin });
-      if (!post({ cloud: { id, url } })) { cloudWaits.delete(id); resolve(null); }
+      if (!post({ cloud: { id, url, kind } })) { cloudWaits.delete(id); resolve(null); }
     });
   }
   window.__rbCloud = (m) => {
