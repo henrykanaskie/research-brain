@@ -1008,3 +1008,15 @@ def test_a_page_stays_drawn_when_an_earlier_message_is_drawn_again(page):
     expect(page.locator("#chat-log .msg.assistant").first).to_contain_text("changed")
     page.wait_for_timeout(1200)  # a frame that was moved has loaded again by now
     expect(f.locator("#b")).to_have_text("Count: 1")  # the same page, still running: not an empty frame
+    # nor when the library changes (a paper added while the page is open, the library coming in after the chat):
+    # the other messages are drawn again then, the page's is left as it is. (The Windows release build of v3.0.5,
+    # 2026-12-17: the library came in during the wait above and the page started again at Count: 0.)
+    was = page.evaluate("window.__rb.S.nodes.size")
+    first = page.evaluate("window.__first = document.querySelector('#chat-log .msg.assistant'), 1")
+    page.evaluate("""() => fetch('/api/notes', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ type: 'note', title: 'Added while the page is open', body: 'A new note.' }) }).then(() => window.__rb.refreshGraph())""")
+    page.wait_for_function("(n) => window.__rb.S.nodes.size > n", arg=was)
+    page.wait_for_function("!window.__first.isConnected")     # the earlier answer was drawn again for the library
+    page.wait_for_timeout(1200)
+    expect(f.locator("#b")).to_have_text("Count: 1")
+    assert first == 1

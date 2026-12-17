@@ -8571,7 +8571,14 @@
     if (!log) return;
     const stale = !!log.querySelector('.cite.unresolved, .msg-withheld[data-missing]');
     if (!stale && (S.nodes.size === chatDrawnNodes || !S.chat.length)) return;
-    if (stale) for (const [k, v] of mdCacheMap) if (v.includes('cite unresolved')) mdCacheMap.delete(k);
+    if (stale) {
+      for (const [k, v] of mdCacheMap) if (v.includes('cite unresolved')) mdCacheMap.delete(k);
+      // those messages are built again whatever their sig says (one with a page keeps its sig as the library changes)
+      for (const x of log.querySelectorAll('.cite.unresolved, .msg-withheld[data-missing]')) {
+        const el = x.closest('[data-mi]'), m = el && S.chat[Number(el.dataset.mi)];
+        if (m) chatCache.delete(m);
+      }
+    }
     if (!S.chatBusy) renderChat();  // (an answer being written is drawn again as it finishes)
   });
   let chatEpoch = 0;
@@ -8580,7 +8587,10 @@
     const V = window.__rbVoice;
     let body;
     try { body = JSON.stringify(m); } catch { return ''; }
-    return [chatEpoch, i, ai(), S.nodes.size, V && V.isReading(m) ? 1 : 0, V && V.canSpeak && V.canSpeak() ? 1 : 0,
+    // a message with an interactive page is not drawn again because the library changed: its frame would be
+    // loaded again and what you had done in the page lost (test_pages_e2e: Count: 1 back to Count: 0)
+    const lib = /^```page\b/m.test(m.content || '') ? '' : S.nodes.size;
+    return [chatEpoch, i, ai(), lib, V && V.isReading(m) ? 1 : 0, V && V.canSpeak && V.canSpeak() ? 1 : 0,
       window.__rbRegionEdit ? 1 : 0, window.RBCopy ? 1 : 0, S.chatGeneral ? 1 : 0, S.chatPaper ? S.chatPaper.id : '', body].join('\u0001');
   }
   /** Make parent's children exactly `kids`, moving or adding only what differs (kept nodes stay put). */
