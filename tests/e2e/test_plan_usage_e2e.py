@@ -137,12 +137,12 @@ def test_research_brains_part_of_the_plan_is_a_ceiling_or_its_tokens_never_a_gue
                     w.update(used=0.09, share_unknown=True, rb_tokens=4_771_498)
         return d
 
+    # the plan as the server gives it, changed, and answered at once: asking the server from inside the answer
+    # (route.fetch) while the open popover asked again raised "Route is already handled" on Windows (v3.0.5's build)
     page = ctx.new_page()
-
-    def route(r):
-        resp = r.fetch()
-        r.fulfill(response=resp, json=patch(resp.json()))
-    page.route("**/api/plan-usage", route)
+    real = page.request.get(server["base"] + "/api/plan-usage").json()
+    shown = patch(json.loads(json.dumps(real)))
+    page.route("**/api/plan-usage", lambda r: r.fulfill(json=shown))
     page.goto(server["base"] + "/")
     page.wait_for_function("window.__rb && window.__rb.S && window.__rbUsage")
     page.locator("#btn-usage").click()
@@ -153,9 +153,12 @@ def test_research_brains_part_of_the_plan_is_a_ceiling_or_its_tokens_never_a_gue
     assert "reports only the total" in five.get_attribute("title")
     expect(week).to_have_text("Research brain: 4.8M tokens of this · not known in percent")
     assert "other use of your plan: 0%" not in pop.inner_text() and "calibrating" not in pop.inner_text()
-    # with Claude Code's own logs on this computer read (app/cclogs.py, tests/test_cclogs.py), a real split
-    page.unroute("**/api/plan-usage")
+    # the open popover keeps asking for the plan: stop answering for it before the page goes (an answer cut off
+    # as the page closed raised in Playwright's listener and held up the next page)
+    page.unroute_all(behavior="ignoreErrors")
+    page.close()
 
+    # with the agent's own logs on this computer read (app/cclogs.py, tests/test_cclogs.py), a real split
     def patch2(d):
         for a in d.get("agents") or []:
             for w in a.get("windows") or []:
@@ -164,16 +167,17 @@ def test_research_brains_part_of_the_plan_is_a_ceiling_or_its_tokens_never_a_gue
                 if w["window"] == "seven_day":
                     w.update(used=0.09, share=0.016, rb_tokens=4_771_498, cc_tokens=22_099_014)
         return d
-    page.route("**/api/plan-usage", lambda r: r.fulfill(response=(resp := r.fetch()), json=patch2(resp.json())))
-    page.reload()
+
+    shown2 = patch2(json.loads(json.dumps(real)))
+    page = ctx.new_page()
+    page.route("**/api/plan-usage", lambda r: r.fulfill(json=shown2))
+    page.goto(server["base"] + "/")
     page.wait_for_function("window.__rb && window.__rb.S && window.__rbUsage")
     page.locator("#btn-usage").click()
     week = page.locator("#usage-pop .up-win").nth(1)
     expect(week.locator(".up-part")).to_have_text("Research brain: about 2% · other use of your plan: about 7%")
     expect(week.locator(".up-part-tok")).to_have_text("Research brain 4.8M tokens · Claude on this computer 22.1M")
     assert "Nothing leaves this computer" in week.locator(".up-part-tok").get_attribute("title")
-    # the open popover keeps asking for the plan: stop answering for it before the page goes (an answer cut off
-    # as the page closed raised in Playwright's listener and held up the next test's page)
     page.unroute_all(behavior="ignoreErrors")
     page.close()
 
