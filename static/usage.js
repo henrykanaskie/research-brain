@@ -88,6 +88,25 @@
     return h ? `resets in ${h} h ${m} min` : `resets in ${m} min`;
   };
   const money = (x) => (x >= 10 ? `$${x.toFixed(0)}` : `$${x.toFixed(2)}`);
+  /** Research brain's part of a window the agent reports for your whole plan (app/planlimits.py). It knows its own
+   *  tokens; what they are in percent it can only bound from above, so it says "at most", and says so when even
+   *  that can't be told (it used to say "about X% · other use 0%" with other use all around it). */
+  function partLine(w, a) {
+    const who = a.name || 'AI';
+    const line = (text, title) => el('div', { class: 'up-win-meta up-part', text, title });
+    const shared = `Your plan is shared with everything else on your ${who} account (${who} in other apps, on the web, on other computers). `;
+    if (w.share != null) return line(`Research brain: about ${pctOf(w.share)}% · other use of your plan: ${pctOf(Math.max(0, w.used - w.share))}%`,
+      shared + 'Research brain counts only its own input and output; the rest is other use.');
+    if (w.share_max != null) {
+      const most = Math.max(1, Math.ceil(w.share_max * 100 - 1e-9)), all = pctOf(w.used);
+      return line(most >= all ? `Research brain: ${fmt(w.rb_tokens || 0)} tokens of this · not known in percent`
+        : `Research brain: at most about ${most}% · other use of your plan: at least ${all - most}%`,
+        shared + `${who} reports only the total. Research brain knows its own tokens, and from how the total rose while it worked, the most they can be. Its real part is that or less.`);
+    }
+    if (w.rb_tokens > 0) return line(`Research brain: ${fmt(w.rb_tokens)} tokens of this · not known in percent`,
+      shared + `${who} reports only the total, and research brain can't tell yet how much of it its own tokens are.`);
+    return null;
+  }
   /** The button: a ring filled to the 5-hour session's share, with its percent inside (the number people watch);
    *  without a session reading, the most-used window. It turns red when ANY window (the week too) is in the buffer. */
   function ring() {
@@ -207,10 +226,7 @@
         el('div', { class: 'up-win-top' }, el('span', { text: w.label }), el('b', { text: `${w.kind === 'estimate' ? '~' : ''}${p}%` })),
         el('div', { class: 'up-meter', role: 'img', 'aria-label': `${p}% of the ${w.label.toLowerCase()} used` }, fill),
         el('div', { class: 'up-win-meta', text: when, title: w.source || '' }),
-        w.share != null ? el('div', { class: 'up-win-meta', text: `Research brain: about ${pctOf(w.share)}% · other use of your plan: ${pctOf(Math.max(0, w.used - w.share))}%`,
-          title: `Your plan is shared with everything else on your ${a.name || 'AI'} account. Research brain counts only its own input and output; the rest is other use.` })
-          : (w.rb_tokens > 0 ? el('div', { class: 'up-win-meta', text: `Research brain: ${fmt(w.rb_tokens)} tokens in this window · calibrating share`,
-            title: `Research brain counts its own tokens and calibrates its share of your ${a.name || 'AI'} plan once usage rises.` }) : null)));
+        partLine(w, a)));
     }
     if (a.spend) {
       out.push(el('div', { class: 'up-win' }, el('div', { class: 'up-win-top' }, el('span', { text: 'Spent' }),

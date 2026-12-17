@@ -1,6 +1,6 @@
 """How much of the AI plan is left (app/planlimits.py): Claude Code's rate_limit_event (the real shape, recorded
 from Claude Code 2.1.333) becomes the 5-hour and weekly windows; readings survive a restart, are marked stale,
-and go once their window resets; consecutive readings calibrate research brain's share; an API key's cost is
+and go once their window resets; consecutive readings bound research brain's part of them from above; an API key's cost is
 spend; an agent that reports nothing gets an estimate from the plan you picked; local models have no limit.
 The buffer holds back AI requests near the end of a window (409 usage_buffer, before a stream starts too) until
 you choose to keep going, which lasts until that window resets; a window that is used up is never asked about."""
@@ -71,13 +71,16 @@ def test_claude_code_readings_become_windows_that_persist_go_stale_and_expire(pl
         claude_cli.parse_stream_line(junk, {})
 
 
-def test_consecutive_readings_calibrate_research_brains_share(pl):
+def test_consecutive_readings_bound_research_brains_part_from_above(pl):
     for i, u in enumerate((0.10, 0.12, 0.14, 0.16)):
         pl.observe(rate_event(u, sid=f"r{i}"), "claude")
         pl.observe(result_event(10_000, sid=f"r{i}"), "claude")
     w = {x["window"]: x for x in pl.status("claude")["windows"]}["five_hour"]
-    assert w["tokens_per_pct"] == 5000  # 10,000 tokens per 2%
-    assert w["share"] == pytest.approx(0.08, abs=0.001)  # 40,000 tokens of its own: about 8% of the session
+    # 30,000 tokens while the session rose 6% as read (under 7% in truth): at least 4,286 tokens are 1%
+    assert w["tokens_per_pct"] == 4286
+    # its 40,000 tokens are 8% of the session in truth: "at most about 9.3%", never under the truth, never "about"
+    assert w["share_max"] == pytest.approx(0.0933, abs=0.001) and w["share_max"] >= 0.08
+    assert "share" not in w and w["rb_tokens"] == 40_000
     assert pl.status("claude")["spend"] is None  # a subscription: nothing paid per request
 
 

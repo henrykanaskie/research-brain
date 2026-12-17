@@ -13,8 +13,8 @@ Where the numbers come from, best first (each window is labelled with its source
   estimate   The agent reports nothing (Copilot, other CLIs): you pick your plan in Settings › AI usage
              and research brain counts what it sent and received against an assumed limit you can edit. It
              only sees its own requests, so the real figure is higher if you use the same plan elsewhere.
-             With Claude, consecutive real readings calibrate how many tokens are about 1% of a window
-             (median of the samples), which gives research brain's share of the real session.
+             With Claude, consecutive real readings bound how many tokens are 1% of a window, which bounds
+             research brain's part of the real session from above: see "research brain's part" below.
   spend      Claude Code with an API key reports no limits but does report what each request cost (USD):
              today's and this week's spend are shown instead.
   local      Ollama and other servers on this computer: no limit.
@@ -24,6 +24,17 @@ POST …/stream in app/server.py before a stream starts), when a window's latest
 100% - buffer and you haven't chosen to keep going for that window until it resets, UsageBufferError is
 raised; the server answers 409 {code: "usage_buffer", …} and the page asks (static/usagegate.js). A window
 the agent reports as reached ("rejected") isn't asked about: it says when it resets.
+
+Research brain's part of a reported window. The agent reports the whole plan's use; research brain knows only its
+own tokens. Between two readings of a window, research brain's tokens divided by the rise is tokens per 1% only if
+nothing else used the plan meanwhile; anything else (Claude Code, claude.ai, another computer) adds to the rise, so
+each such sample is a LOWER bound on tokens per 1%, and research brain's tokens divided by the largest of them is an
+UPPER bound on its part. It is shown as that: "at most about X%, other use at least Y%". It was shown as "about X%,
+other use Y%" (the owner, 2026-12-17: "it says that most of my usage has been from the app and that none of it is
+from outside the app", with Claude Code running beside the app all week: every sample then has other use in it,
+tokens per 1% came out several times too small, and research brain's part was cut off at the whole of the window).
+When the bound is no smaller than the window's use it says nothing, and the app says so instead of "other use 0%".
+Readings are whole percents, so a sample counts the rise as one step more than read (never a bound too high).
 
 State lives in plan_usage.json in the app's data folder (app/paths.py): snapshots survive a restart, are shown
 with the time they were read ("as of 2:15 pm"), and are dropped once their window has reset.
@@ -134,6 +145,8 @@ def _load() -> dict:
             st = {}
         for k in ("snapshots", "acks", "calib", "pending", "spend"):
             st.setdefault(k, {} if k != "spend" else [])
+        if st.get("calib_v") != CALIB_V:  # samples taken another way (not rounded down): they can be too high
+            st["calib"], st["span"], st["calib_v"] = {}, {}, CALIB_V
         _state = st
     return _state
 
@@ -261,10 +274,20 @@ def observe(ev, provider: str = "claude") -> None:
         print(f"[research_brain] plan usage: couldn't read an event: {e!r}")
 
 
+CALIB_V = 2
+
+
 def _upper(samples: list) -> float:
-    """The 90th percentile of the calibration samples (tokens per 1% of a window): see summary()."""
-    xs = sorted(float(x) for x in samples)
-    return xs[min(len(xs) - 1, int(round(0.9 * (len(xs) - 1))))]
+    """Tokens per 1% of a window, as far as the samples say: the largest. Each is a lower bound (see "research
+    brain's part" at the top), so the largest is the closest, and no sample is too high (_sample)."""
+    return max(float(x) for x in samples)
+
+
+def _sample(toks: float, rise: float) -> float:
+    """Tokens per 1% from `toks` of research brain's between two readings `rise` apart (a fraction of the window).
+    Readings are whole percents: the true rise is under one step more than read, so that step is added and the
+    sample is never above the truth (a rise read as 1% after 1.9% made tokens per 1% look twice what it was)."""
+    return round(toks / (rise * 100 + 1), 1)
 
 
 def _record(provider: str, window: str, used: float, resets_at: float | None, status: str, source: str) -> None:
@@ -277,17 +300,33 @@ def _record(provider: str, window: str, used: float, resets_at: float | None, st
         prev and resets_at and prev.get("resets_at")
         and abs(float(prev["resets_at"]) - float(resets_at)) < 600
     )
+    # the same from the window's first reading to this one: a longer stretch, where one step of rounding matters less
+    span = _load().setdefault("span", {}).setdefault(provider, {})
     if same_win:
         rise = used - float(prev.get("used") or 0)
         if rise > 0.0:
+            cal = _load()["calib"].setdefault(provider, {}).setdefault(window, [])
             toks = float(pend.get(window) or 0)
             if toks > 0:
-                cal = _load()["calib"].setdefault(provider, {}).setdefault(window, [])
-                cal.append(round(toks / (rise * 100), 1))
-                del cal[:-40]
+                cal.append(_sample(toks, rise))
+            sp = span.get(window) or {}
+            whole = used - float(sp.get("used0") or used)
+            if whole > rise and float(sp.get("toks") or 0) > 0:
+                cal.append(_sample(float(sp["toks"]), whole))
+            # the best one is kept however many follow it: it is the closest, and later ones are never better
+            if len(cal) > 40:
+                best = max(cal)
+                del cal[:-39]
+                if best not in cal:
+                    cal.insert(0, best)
             pend[window] = 0
+        # a window first read before spans were kept, or a reading lower than the last (the agent corrected it):
+        # counted from this reading on, or the stretch would look shorter than the tokens used in it
+        if window not in span or rise < 0:
+            span[window] = {"used0": used, "toks": 0.0}
     else:
         pend[window] = 0
+        span[window] = {"used0": used, "toks": 0.0}
     snaps[window] = {"used": round(used, 4), "resets_at": resets_at, "status": status or "allowed",
                      "as_of": now, "source": source}
 
@@ -354,8 +393,11 @@ def _result_event(ev: dict, provider: str) -> None:
         st = _load()
         if toks > 0:
             pend = st["pending"].setdefault(provider, {})
+            span = st.setdefault("span", {}).setdefault(provider, {})
             for w in (st["snapshots"].get(provider) or {}):
                 pend[w] = float(pend.get(w) or 0) + toks
+                if w in span:
+                    span[w]["toks"] = float(span[w].get("toks") or 0) + toks
             log = st.setdefault("tokens", {}).setdefault(provider, [])
             log.append([round(time.time()), round(toks)])
             cutoff = time.time() - 8 * 86400
@@ -592,23 +634,27 @@ def status(provider: str) -> dict:
             cal = (st["calib"].get(provider) or {}).get(w) or []
             win_start = (float(s["resets_at"]) - length) if s.get("resets_at") else (now - length)
             mine = _rb_tokens_since(provider, win_start)
+            if mine > 0:
+                row["rb_tokens"] = round(mine)
             if mine <= 0:
                 row["share"] = 0.0
             elif len(cal) >= 1:
-                # Each sample is a lower bound: anything else using the same plan between two readings (Claude
-                # Code, claude.ai, Antigravity IDE, Codex CLI) adds to the rise, so it makes tokens per 1% look
-                # smaller. The 90th percentile is the cleanest reading.
+                # Each sample is a lower bound on tokens per 1%: anything else using the same plan between two
+                # readings (Claude Code, claude.ai, Antigravity IDE, Codex CLI) adds to the rise. So this is the
+                # most research brain's part can be, not what it is; at the whole of the window it says nothing.
                 per_pct = _upper(cal)
                 if per_pct > 0:
-                    row["share"] = round(min(row["used"], mine / per_pct / 100.0), 4)
+                    most = mine / per_pct / 100.0
                     row["tokens_per_pct"] = round(per_pct)
+                    if most < row["used"]:
+                        row["share_max"] = round(most, 4)
+                    else:
+                        row["share_unknown"] = True
             else:
                 lim_map, lim_unit = _limits(provider)
                 lim_amt = float(lim_map.get(w) or 0)
                 if lim_unit == "tokens" and lim_amt > 0:
                     row["share"] = round(min(row["used"], mine / lim_amt), 4)
-                else:
-                    row["rb_tokens"] = round(mine)
             out["windows"].append(row)
     if not out["windows"]:  # nothing reported: an estimate from your plan, if it has a limit
         lim, unit = _limits(provider)

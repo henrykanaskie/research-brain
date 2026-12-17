@@ -121,6 +121,40 @@ def test_the_ring_shows_the_5_hour_session_even_when_the_week_is_higher(ctx, ser
     assert "40% of your Claude 5-hour session" in title and "is at 97%" in title, title
 
 
+def test_research_brains_part_of_the_plan_is_a_ceiling_or_its_tokens_never_a_guess(ctx, server):
+    """The owner, 2026-12-17: "it says that most of my usage has been from the app and that none of it is from
+    outside the app". The agent reports the whole plan's use, and research brain can't tell its own part of it from
+    other use of the same plan: it says the most its part can be and the least the rest is, or only its tokens
+    (app/planlimits.py, tests/test_plan_share.py). Never "about 9% · other use 0%"."""
+    def patch(d):
+        for a in d.get("agents") or []:
+            for w in a.get("windows") or []:
+                for k in ("share", "share_max", "share_unknown", "rb_tokens"):
+                    w.pop(k, None)
+                if w["window"] == "five_hour":
+                    w.update(used=0.40, share_max=0.0418, rb_tokens=745_129)
+                elif w["window"] == "seven_day":
+                    w.update(used=0.09, share_unknown=True, rb_tokens=4_771_498)
+        return d
+
+    page = ctx.new_page()
+
+    def route(r):
+        resp = r.fetch()
+        r.fulfill(response=resp, json=patch(resp.json()))
+    page.route("**/api/plan-usage", route)
+    page.goto(server["base"] + "/")
+    page.wait_for_function("window.__rb && window.__rb.S && window.__rbUsage")
+    page.locator("#btn-usage").click()
+    pop = page.locator("#usage-pop")
+    expect(pop).to_be_visible()
+    five, week = pop.locator(".up-win").first.locator(".up-part"), pop.locator(".up-win").nth(1).locator(".up-part")
+    expect(five).to_have_text("Research brain: at most about 5% · other use of your plan: at least 35%")
+    assert "reports only the total" in five.get_attribute("title")
+    expect(week).to_have_text("Research brain: 4.8M tokens of this · not known in percent")
+    assert "other use of your plan: 0%" not in pop.inner_text() and "calibrating" not in pop.inner_text()
+
+
 def _plan(page):
     return page.evaluate("fetch('/api/plan-usage').then(r => r.json())")
 
