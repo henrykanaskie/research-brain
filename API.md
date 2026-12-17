@@ -553,7 +553,10 @@ and a body of `- [[note-id]]` lines (the ordered members). Dismissals and snooze
   `to`), `main` (`ids`, `region`). Regions by name; a new name makes one. Subsections: `subsections` (`region`,
   `subsections: [{name, ids}]`, replaces that region's), `subadd` (`ids`, `to`, optional `region`; a new name makes
   one), `subremove` (`ids`, `from`), `subrename` (`subsection`, `to`), `subdelete` (`subsection`). Any region on the
-  map can have subsections, also one found by similarity.
+  map can have subsections, also one found by similarity. A whole region: `nest` (`region`, `to`: its papers join
+  `to` in a subsection under its name, and the region itself goes), `unnest` (`subsection`, optional `region`: the
+  subsection becomes a region of its own and its papers leave the region it was in). The map's right-click menus on
+  a region's name and a subsection's name use these.
 - `POST /api/regions/changes/apply` body `{"changes": [...]}` → `{token, done, skipped}`. Every region file, each
   touched main region and the subsections are put aside first.
 - `POST /api/regions/changes/undo` body `{"token": "..."}` → `{ok}`.

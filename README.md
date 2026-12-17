@@ -235,6 +235,9 @@ research brain fills in the authors, year and journal, and looks for a free lega
   whole library.
 - Right-click a dot to **Move to region** (it leaves the one it's in), take it out of one, or, for a paper in several,
   choose its **main region**, the one it's drawn in.
+- Right-click a region's name to **make it a subsection of** another region: its papers join that region, grouped
+  under its name. Focus that region and right-click the subsection's name to take it out again (it becomes a region of
+  its own) or delete it. **Undo** puts either back.
 - Ask the chat to change your regions ("move the krypton papers into Cross sections") and it shows the changes with
   **Apply**. Nothing changes until you click, and **Undo** puts them back.
 - **Ask › Library** answers from all your papers, **Regions…** from the regions you pick, and **General** is the agent

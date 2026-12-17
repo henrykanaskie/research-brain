@@ -63,6 +63,8 @@
     else if (c.op === 'subremove') head = `Take ${what} out of the subsection ${q(c.from)}`;
     else if (c.op === 'subrename') head = `Rename the subsection ${q(c.subsection)} to ${q(c.to)}`;
     else if (c.op === 'subdelete') head = `Take away the subsection ${q(c.subsection)} (its papers stay)`;
+    else if (c.op === 'nest') head = `Make ${q(c.region)} a subsection of ${q(c.to)} (${what})`;
+    else if (c.op === 'unnest') head = `Make the subsection ${q(c.subsection)} a region of its own (${what})`;
     else head = c.op;
     const kids = [h('div', {}, h('span', { class: 're-op', text: head }),
       c.new ? h('span', { class: 're-new', text: c.op === 'subadd' ? '  a new subsection' : '  a new region' }) : null)];

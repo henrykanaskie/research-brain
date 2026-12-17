@@ -427,6 +427,64 @@ def test_the_chat_structures_a_region_into_subsections_and_undo_puts_them_back(s
     assert not p["changes"][0]["problem"]
 
 
+def test_a_region_put_in_another_becomes_its_subsection_and_comes_back_out_as_a_region(server):
+    """A whole region into another: its papers join that region in a subsection under its name, and the region
+    itself goes. The subsection taken out again is a region of its own, and its papers leave the one it was in.
+    Each is one change, undone in one step. A region the map found (not kept) can be either end."""
+    srv, c = server
+    kr, ha = _krypton_and_hall(c)
+    names = lambda: {t["name"]: t for t in c.get("/api/topics").json()}
+    members = lambda name: c.get(f"/api/topics/{names()[name]['slug']}").json()["members"]
+    inner = c.post("/api/subsections", json={"name": "Breathing mode", "ids": ha[:2]}).json()
+    bad = c.post("/api/regions/changes/preview", json={"changes": [
+        {"op": "nest", "region": "Hall thrusters", "to": "Hall thrusters"},
+        {"op": "nest", "region": "No such", "to": "Krypton models"},
+        {"op": "nest", "region": "Hall thrusters", "to": "No such"},
+        {"op": "unnest", "subsection": "No such"}]}).json()["changes"]
+    assert all(r["problem"] for r in bad)
+    r = c.post("/api/regions/changes/apply", json={"changes": [
+        {"op": "nest", "region": "Hall thrusters", "to": "Krypton models"}]}).json()
+    assert r["done"][0]["ids"] == ha and not r["skipped"]
+    assert set(names()) == {"Krypton models"} and members("Krypton models") == kr + ha
+    subs = {x["name"]: x for x in c.get("/api/subsections").json()}
+    assert subs["Hall thrusters"]["members"] == ha and subs["Breathing mode"]["id"] == inner["id"]
+    g = c.get("/api/graph").json()
+    node = {n["id"]: n for n in g["nodes"]}
+    assert len({node[i]["cluster"] for i in kr + ha}) == 1 and node[kr[0]]["cluster"] >= 0
+    assert {x["name"]: x["region"] for x in g["subsections"]} == {
+        "Hall thrusters": node[kr[0]]["cluster"], "Breathing mode": node[kr[0]]["cluster"]}
+    # undone in one step: the region is back with its papers, the subsection made for it is gone
+    c.post("/api/regions/changes/undo", json={"token": r["token"]})
+    assert set(names()) == {"Krypton models", "Hall thrusters"} and members("Krypton models") == kr
+    assert members("Hall thrusters") == ha and [x["name"] for x in c.get("/api/subsections").json()] == ["Breathing mode"]
+    # in again, then out: a region of its own once more
+    c.post("/api/regions/changes/apply", json={"changes": [{"op": "nest", "region": "Hall thrusters", "to": "Krypton models"}]})
+    p = c.post("/api/regions/changes/preview", json={"changes": [
+        {"op": "unnest", "subsection": "Hall thrusters", "region": "Krypton models"}]}).json()["changes"][0]
+    assert not p["problem"] and p["ids"] == ha and p["new"] is True and p["region"] == "Krypton models"
+    r = c.post("/api/regions/changes/apply", json={"changes": [
+        {"op": "unnest", "subsection": "Hall thrusters", "region": "Krypton models"}]}).json()
+    assert members("Hall thrusters") == ha and members("Krypton models") == kr
+    assert [x["name"] for x in c.get("/api/subsections").json()] == ["Breathing mode"]
+    node = {n["id"]: n for n in c.get("/api/graph").json()["nodes"]}
+    assert {node[i]["cluster"] for i in ha}.isdisjoint({node[i]["cluster"] for i in kr})
+    # a subsection can't come out under the name of a region there already is
+    c.post("/api/subsections", json={"name": "Krypton models", "ids": kr[:2]})
+    p = c.post("/api/regions/changes/preview", json={"changes": [{"op": "unnest", "subsection": "Krypton models"}]}).json()
+    assert "already a region" in p["changes"][0]["problem"]
+    # a region the map found, not kept, into a kept one and the other way
+    c.delete(f"/api/topics/{names()['Hall thrusters']['slug']}")
+    g = c.get("/api/graph").json()
+    found = next(x for x in g["clusters"] if not x.get("topic") and any(n["cluster"] == x["id"] for n in g["nodes"] if n["id"] in ha))
+    drawn = [n["id"] for n in g["nodes"] if n["cluster"] == found["id"] and n["type"] != "fragment"]
+    r = c.post("/api/regions/changes/apply", json={"changes": [
+        {"op": "nest", "region": "Krypton models", "to": found["label"]}]}).json()
+    assert set(names()) == {found["label"]} and set(members(found["label"])) == set(drawn) | set(kr)
+    assert next(x for x in c.get("/api/subsections").json() if x["name"] == "Krypton models")["members"][:2] == kr[:2]
+    c.post("/api/regions/changes/undo", json={"token": r["token"]})
+    assert set(names()) == {"Krypton models"}
+
+
 def test_every_chat_asked_to_sort_a_region_gets_its_papers(server):
     """Organize with AI once went to the General chat, which got only the question ("I can't see the contents of
     the region"). The library chat, the General chat and Research all get the regions, their papers and their

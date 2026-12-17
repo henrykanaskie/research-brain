@@ -293,3 +293,64 @@ def test_drag_a_paper_into_a_subsection_or_another_region_and_it_belongs_there(c
         assert abs(after[k][0] - x0) + abs(after[k][1] - y0) < 12, (k, before, after)
     topics = {t["name"]: t for t in api(server, "GET", "/api/topics")}
     assert topics["Xenon models"]["count"] == 8 and topics["Hall transport"]["count"] == 3
+
+
+def test_right_click_a_regions_name_to_make_it_a_subsection_and_a_subsections_name_to_take_it_out(ctx, server):
+    """A region's name on the map answers a right-click: the whole region goes into another one, where it is a
+    subsection under its name. That subsection's name answers one too: it comes out as a region of its own. Undo
+    puts each back."""
+    clear_vault(server)
+    kr = [api(server, "POST", "/api/notes", {"type": "paper", "title": f"Argon collisional radiative model {i}",
+                                             "abstract": "collisional radiative model argon emission"})["id"] for i in range(8)]
+    ha = [api(server, "POST", "/api/notes", {"type": "paper", "title": f"Hall thruster breathing mode {i}",
+                                             "abstract": "hall thruster breathing oscillation discharge"})["id"] for i in range(4)]
+    api(server, "POST", "/api/topics", {"name": "Argon models", "members": kr})
+    api(server, "POST", "/api/topics", {"name": "Ion thrusters", "members": ha})
+    page = open_app(ctx, server)
+    page.wait_for_function("window.__rb.S.nodes.size >= 12 && (window.__rb.S.regionLabels || []).length >= 2")
+    page.wait_for_timeout(1500)
+    mine = ("Argon models", "Ion thrusters")  # the server is shared: other tests' regions are still there, empty
+    regions = lambda: sorted(t["name"] for t in api(server, "GET", "/api/topics") if t["name"] in mine)
+    subs = lambda: sorted(x["name"] for x in api(server, "GET", "/api/subsections") if x["name"] in mine)
+
+    def right_click_region(name):
+        at = page.evaluate("""(name) => { const rb = window.__rb, r = rb.S.regionLabels.find((x) => x.label === name), b = r.box;
+            const p = rb.fg.graph2ScreenCoords((b[0] + b[2]) / 2, (b[1] + b[3]) / 2); return [p.x, p.y]; }""", name)
+        g = page.locator("#graph").bounding_box()
+        page.mouse.click(g["x"] + at[0], g["y"] + at[1], button="right")
+
+    right_click_region("Ion thrusters")
+    menu = page.locator(".node-menu")
+    expect(menu.locator(".menu-label").first).to_have_text("Ion thrusters")
+    expect(menu.locator(".menu-label", has_text="Make it a subsection of")).to_be_visible()
+    menu.locator(".menu-item", has_text="Argon models").click()
+    page.wait_for_function("(window.__rb.S.subsections || []).some((x) => x.name === 'Ion thrusters')")
+    assert regions() == ["Argon models"] and subs() == ["Ion thrusters"]
+    cid = page.evaluate(f"window.__rb.S.nodes.get('{kr[0]}').cluster")
+    assert page.evaluate(f"window.__rb.S.nodes.get('{ha[0]}').cluster") == cid
+
+    # undo: two regions again; redo: one, with the subsection
+    page.evaluate("window.RB.undo.undo()")
+    page.wait_for_function("!(window.__rb.S.subsections || []).some((x) => x.name === 'Ion thrusters')")
+    assert regions() == ["Argon models", "Ion thrusters"] and subs() == []
+    page.evaluate("window.RB.undo.redo()")
+    page.wait_for_function("(window.__rb.S.subsections || []).some((x) => x.name === 'Ion thrusters')")
+    assert regions() == ["Argon models"]
+
+    # the subsection's name (its region focused): out again, a region of its own
+    cid = page.evaluate(f"window.__rb.S.nodes.get('{kr[0]}').cluster")
+    page.evaluate(f"window.__rb.focusRegion({cid})")
+    page.wait_for_function("(window.__rb.S.subShown || []).includes('Ion thrusters')")
+    page.wait_for_timeout(1500)  # the zoom to it has finished
+    box = page.evaluate("""() => { const rb = window.__rb, x = rb.S.subsections.find((y) => y.name === 'Ion thrusters');
+        return rb.S.subBoxes.find((b) => b.sub === x.sub).box; }""")
+    g = page.locator("#graph").bounding_box()
+    page.mouse.click(g["x"] + (box[0] + box[2]) / 2, g["y"] + (box[1] + box[3]) / 2, button="right")
+    expect(menu.locator(".menu-label").first).to_have_text("Ion thrusters")
+    expect(menu.locator(".menu-item", has_text="Delete subsection")).to_be_visible()
+    menu.locator(".menu-item", has_text="Take out of Argon models").click()
+    page.wait_for_function("!(window.__rb.S.subsections || []).some((x) => x.name === 'Ion thrusters')")
+    assert regions() == ["Argon models", "Ion thrusters"] and subs() == []
+    members = lambda name: api(server, "GET", "/api/topics/" + next(t["slug"] for t in api(server, "GET", "/api/topics") if t["name"] == name))["members"]
+    assert members("Ion thrusters") == ha and members("Argon models") == kr
+    assert not page.errors, page.errors

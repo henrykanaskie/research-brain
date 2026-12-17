@@ -25,6 +25,13 @@ Subsections (app/subsections.py: named groups of papers inside a region, kept on
     {"op": "subrename", "subsection": "Old", "to": "New", "region": "Region"}
     {"op": "subdelete", "subsection": "Sub", "region": "Region"}
 Any region on the map can have subsections, also one the map found by similarity that isn't kept yet.
+
+A whole region into another, and back out (the map's right-click menus, static/app.js regionMenu and subMenu):
+    {"op": "nest",   "region": "Region", "to": "Other region"}   its papers join the other region as a subsection
+                                                                 under its name; the region itself goes
+    {"op": "unnest", "subsection": "Sub", "region": "Region"}    the subsection becomes a region of its own, under
+                                                                 its name; its papers leave the region it was in
+Either region may be one the map found by similarity: it is kept first, as the move needs it.
 """
 from __future__ import annotations
 
@@ -41,8 +48,10 @@ from pydantic import BaseModel
 from . import subsections as SUB
 from . import topics as T
 
-OPS = ("move", "add", "remove", "rename", "main", "subsections", "subadd", "subremove", "subrename", "subdelete")
-SUB_OPS = OPS[5:]
+OPS = ("move", "add", "remove", "rename", "main", "subsections", "subadd", "subremove", "subrename", "subdelete",
+       "nest", "unnest")
+SUB_OPS = OPS[5:10]
+NEST_OPS = OPS[10:]
 MAX_CHANGES = 40
 MAX_IDS = 400
 
@@ -63,7 +72,10 @@ INSTRUCTION = (
     "{\"op\":\"subadd\",\"ids\":[...],\"to\":\"Sub\",\"region\":\"Region\"} (a new name makes one), "
     "{\"op\":\"subremove\",\"ids\":[...],\"from\":\"Sub\",\"region\":\"Region\"}, "
     "{\"op\":\"subrename\",\"subsection\":\"Old\",\"to\":\"New\",\"region\":\"Region\"}, "
-    "{\"op\":\"subdelete\",\"subsection\":\"Sub\",\"region\":\"Region\"}. Moving papers between regions "
+    "{\"op\":\"subdelete\",\"subsection\":\"Sub\",\"region\":\"Region\"}. A whole region made a subsection of "
+    "another: {\"op\":\"nest\",\"region\":\"Region\",\"to\":\"Other region\"} (its papers join the other region, in a "
+    "subsection under its name); a subsection made a region of its own: "
+    "{\"op\":\"unnest\",\"subsection\":\"Sub\",\"region\":\"Region\"}. Moving papers between regions "
     "(move, add, remove, main) works on regions marked kept; subsections work on every region. "
     "Use region names exactly as REGIONS lists them (a new name makes a new region) and note ids exactly as listed; never invent ids. Nothing changes until the student clicks "
     "Apply, so don't say it's done. Never output this block when they didn't ask for a change.")
@@ -268,6 +280,92 @@ def _check_sub(store, c: dict, r: dict, regions: list[dict], subs: list[dict]) -
             r["problem"] = "no new name"
 
 
+def _live(store, ids) -> list[str]:
+    """Those of `ids` that are papers or notes in the library still, in order."""
+    out = []
+    for i in ids:
+        try:
+            if store.get(i).get("type") != "fragment" and i not in out:
+                out.append(i)
+        except (KeyError, ValueError):
+            pass
+    return out
+
+
+def _members(store, tops: dict, regions: list[dict], name: str) -> list[str] | None:
+    """The papers of the region called `name`: a kept region's own, else those the map draws in it. None: no such."""
+    t = tops.get(name.casefold())
+    if t:
+        return _live(store, T.get_topic(store, t["slug"])["members"])
+    reg = _region_named(regions, name)
+    return _live(store, reg.get("members", [])) if reg else None
+
+
+def _check_nest(store, c: dict, r: dict, tops: dict, regions: list[dict], subs: list[dict]) -> None:
+    if r["op"] == "nest":
+        frm, to = _name(c.get("region") or c.get("from")), _name(c.get("to"))
+        r.update(region=frm, to=to)
+        mem = _members(store, tops, regions, frm) if frm else None
+        there = _members(store, tops, regions, to) if to else None
+        if not frm or not to:
+            r["problem"] = "no region named" if not frm else "no region to put it in"
+        elif mem is None:
+            r["problem"] = f"there is no region called “{frm}”"
+        elif there is None:
+            r["problem"] = f"there is no region called “{to}”"
+        elif frm.casefold() == to.casefold():
+            r["problem"] = "a region can't be a subsection of itself"
+        elif not mem:
+            r["problem"] = f"“{frm}” has no papers to bring"
+        else:
+            r["ids"], r["papers"] = mem, _papers(store, mem)
+            if to.casefold() not in tops:  # a region the map found: kept first, with these papers
+                r["keeps"] = there
+            found = _sub_named(subs, regions, frm[:SUB.MAX_NAME], to)  # one of that name there already: they join it
+            if found and any(x["id"] == found["id"] for x in (_region_named(regions, to) or {}).get("subs", [])):
+                r["sid"] = found["id"]
+        return
+    nm, region = _name(c.get("subsection") or c.get("from"))[:SUB.MAX_NAME], _name(c.get("region"))
+    r.update(subsection=nm, region=region)
+    found = _sub_named(subs, regions, nm, region) if nm else None
+    if not found:
+        r["problem"] = f"there is no subsection called “{nm}”" if nm else "no subsection named"
+        return
+    ids = _live(store, found["members"])
+    home = next((g for g in regions if any(x["id"] == found["id"] for x in g.get("subs", []))), None)
+    r.update(sid=found["id"], ids=ids, papers=_papers(store, ids), new=True,
+             region=(home or {}).get("name") or region)
+    if not ids:
+        r["problem"] = f"“{nm}” has no papers"
+    elif nm.casefold() in tops:
+        r["problem"] = f"there is already a region called “{nm}”: rename one of them first"
+
+
+def _apply_nest(store, r: dict, made: dict[str, str]) -> None:
+    """One region into another, or a subsection out as a region. Called with T._lock held."""
+    tops, ids = _topics(store), r["ids"]
+
+    def settle(slug: str) -> None:  # still in another region: drawn where it was sent
+        for i in ids:
+            _set_main(store, i, slug if len(T.topics_for(store, i)) > 1 else None)
+    if r["op"] == "nest":
+        there = tops.get(r["to"].casefold())  # a region the map found is kept first, with its papers
+        to = there["slug"] if there else T.create_topic(store, r["to"], members=r.get("keeps") or [])["slug"]
+        T.add_notes(store, to, ids)
+        old = tops.get(r["region"].casefold())
+        if old:
+            T.delete_topic(store, old["slug"])
+        settle(to)
+        _apply_sub(store, {"op": "subadd", "to": r["region"][:SUB.MAX_NAME], "ids": ids, "sid": r.get("sid")}, made)
+        return
+    slug = T.create_topic(store, r["subsection"], members=ids)["slug"]
+    home = tops.get((r.get("region") or "").casefold())
+    if home:
+        T.remove_notes(store, home["slug"], ids)
+    settle(slug)
+    _apply_sub(store, {"op": "subdelete", "sid": r["sid"]}, made)
+
+
 def check(store, changes: list[dict], regions: list[dict] | None = None) -> list[dict]:
     """Each change, resolved: {op, ids, papers: [{id, title}], to, from, region, new (makes a region), problem}."""
     if not isinstance(changes, list) or not changes:
@@ -286,6 +384,10 @@ def check(store, changes: list[dict], regions: list[dict] | None = None) -> list
             continue
         if op in SUB_OPS:
             _check_sub(store, c, r, regions, subs)
+            out.append(r)
+            continue
+        if op in NEST_OPS:
+            _check_nest(store, c, r, tops, regions, subs)
             out.append(r)
             continue
         if op == "rename":
@@ -398,6 +500,10 @@ def apply(store, changes: list[dict]) -> dict:
         for r in todo:
             if r["op"] in SUB_OPS:
                 _apply_sub(store, r, made)
+                done.append(r)
+                continue
+            if r["op"] in NEST_OPS:
+                _apply_nest(store, r, made)
                 done.append(r)
                 continue
             tops = _topics(store)

@@ -3871,7 +3871,14 @@
         // the click a frame later, and just after it opens that can be late: never what you typed after clicking)
         if (S.search && S.search.trim() && S.search === S.searchAtPress) { const i = $('#search-input'); i.value = ''; S.search = ''; updateSearch(); }
       })
-      .onBackgroundRightClick((e) => { const t = e && textNodeAt(e.clientX, e.clientY); if (t) nodeMenu(t, e); else backgroundMenu(e); })
+      .onBackgroundRightClick((e) => {
+        const t = e && textNodeAt(e.clientX, e.clientY);
+        if (t) { nodeMenu(t, e); return; }
+        const sh = subHit(e), sub = sh && (S.subsections || []).find((x) => x.sub === sh.sub);  // a subsection's name
+        if (sub) { subMenu(sub, e); return; }
+        const r = sh ? null : labelHit(e);  // a region's name
+        if (r) regionMenu(r, e); else backgroundMenu(e);
+      })
       // region tags are drawn over the traces, so a click on a tag is the tag's, even with a trace beneath it
       .onLinkClick((l, e) => { if (!regionTagClick(e)) onLinkClick((e && lineAt(e.clientX, e.clientY)) || l, e); })
       .onRenderFramePre((ctx, k) => {
@@ -7105,6 +7112,56 @@
     if (z) items.push(menuItem('Import from Zotero…', null, () => z.click()));
     items.push(h('div', { class: 'menu-sep' }), menuItem('Fit the map to the window', null, () => refitView()));
     showMenu('Add here', items, e);
+  }
+
+  /** One change to the regions as a whole (app/region_edit.py: a region into another, a subsection out as a region),
+   *  on the undo list. */
+  async function regionChange(change, done, label) {
+    const post = (path, body) => api('POST', path, body);
+    const after = async () => { await refreshGraph(); window.dispatchEvent(new CustomEvent('rb:topics-changed', { detail: {} })); };
+    try {
+      let r = await post('/api/regions/changes/apply', { changes: [change] });
+      toast(done, 'ok');
+      undoable({ label,
+        undo: async () => { await post('/api/regions/changes/undo', { token: r.token }); await after(); },
+        redo: async () => { r = await post('/api/regions/changes/apply', { changes: [change] }); await after(); } });
+      await after();
+    } catch (err) { toastErr(err, 'Could not change the regions'); }
+  }
+  /** Right-click a region's name: put the whole region in another one, where it becomes a subsection. */
+  function regionMenu(r, e) {
+    closeNodeMenu();
+    const c = (S.clusters || []).find((x) => x.id === r.cid);
+    if (!c || !c.label) { backgroundMenu(e); return; }
+    const name = regionName(c.label);
+    const focused = S.focusCluster === c.id;
+    const items = [
+      menuItem(focused ? 'Show all regions' : 'Focus this region', null, () => (focused ? unfocusRegion() : focusRegion(c.id))),
+      menuItem('Subsections…', null, () => { if (S.focusCluster !== c.id) focusRegion(c.id); regionSubsections(c.id); })];
+    const others = (S.clusters || []).filter((x) => x.id !== c.id && x.label).sort((a, b) => a.label.localeCompare(b.label));
+    if (others.length) {
+      items.push(h('div', { class: 'menu-sep' }), h('div', { class: 'menu-label', text: 'Make it a subsection of' }),
+        ...others.slice(0, 40).map((o) => menuItem(truncate(regionName(o.label), 44), `${o.count != null ? o.count : o.size} papers`, () => {
+          if (S.focusCluster === c.id) unfocusRegion(false);
+          regionChange({ op: 'nest', region: c.label, to: o.label },
+            `${name} is a subsection of ${regionName(o.label)} now.`, `put ${name} in ${regionName(o.label)}`);
+        })));
+    }
+    showMenu(truncate(name, 60), items, e);
+  }
+  /** Right-click a subsection's name (its region is focused): take it out of the region, change it, or delete it. */
+  function subMenu(x, e) {
+    closeNodeMenu();
+    if (x.rest) { backgroundMenu(e); return; }  // "Not in a subsection" is no subsection
+    const c = (S.clusters || []).find((y) => y.id === x.region);
+    const name = regionName(x.name), reg = c ? regionName(c.label) : 'its region';
+    const items = [];
+    if (c) items.push(menuItem(`Take out of ${truncate(reg, 36)}`, 'it becomes a region of its own',
+      () => regionChange({ op: 'unnest', subsection: x.name, region: c.label }, `${name} is a region of its own now.`, `took ${name} out of ${reg}`)));
+    if (c) items.push(menuItem('Rename or change its papers…', null, () => editSubsection(c.id, x)));
+    items.push(menuItem('Delete subsection', `its papers stay in ${truncate(reg, 30)}`,
+      () => regionChange({ op: 'subdelete', subsection: x.name, region: c ? c.label : '' }, `Took away the subsection ${name}.`, `deleted the subsection ${name}`)));
+    showMenu(truncate(name, 60), items, e);
   }
 
   function nodeMenu(n, e) {
