@@ -6,8 +6,10 @@
  * The log shows small copies; the images themselves aren't kept with the conversation, only how many there were.
  * A PDF goes the same three ways (the owner, 2026-12-15: "i also need to be able to upload a pdf to a chat, not just
  * images"). It is read for this chat only and never joins the library: the server reads its text and holds it
- * (POST /api/chat/file, app/chatfiles.py), and a chip with its name sits above the question. Unlike an image, the
- * chip stays for the questions after it too, until you take it off or start a new chat.
+ * (POST /api/chat/file, app/chatfiles.py), and a chip with its name sits above the question. Sent, the chip leaves
+ * the box with your message and is shown on it (the owner, 2026-12-17: "it stays in the chat box when it should
+ * disappear with the message when it's sent"). Unlike an image, the PDF still goes with the questions after it,
+ * until you take it off (the × on its chip, on your message) or start a new chat.
  * Loads after static/chatui.js, which builds the composer.
  */
 (() => {
@@ -25,7 +27,8 @@
   const TYPES = ['image/png', 'image/jpeg', 'image/gif', 'image/webp'];
   let items = [];   // { id, media_type, data (base64), thumb (data URL), name } or { id, pending: true, name }
   let seq = 0;
-  // PDFs given to this chat: { key, id (the server's), name, pages, scanned } or { key, pending: true, name }
+  // PDFs given to this chat: { key, id (the server's), name, pages, scanned, sent } or { key, pending: true, name }.
+  // sent: a question has gone with it, so its chip is on that message now and no longer above the question
   const MAX_DOCS = 3;
   let docs = [];
   const isPdf = (f) => !!f && (f.type === 'application/pdf' || /\.pdf$/i.test(f.name || ''));
@@ -57,7 +60,8 @@
 
   function paint() {
     tray.replaceChildren();
-    for (const d of docs) {
+    const waiting = docs.filter((d) => !d.sent);
+    for (const d of waiting) {
       const chip = document.createElement('div');
       chip.className = 'cmp-doc' + (d.pending ? ' pending' : '') + (d.scanned ? ' scanned' : '');
       chip.dataset.name = d.name;
@@ -66,7 +70,7 @@
       meta.textContent = d.pending ? 'Reading…' : d.scanned ? 'no readable text' : `PDF, ${d.pages} page${d.pages === 1 ? '' : 's'}`;
       chip.title = d.pending ? `Reading ${d.name}` : d.scanned
         ? `${d.name}: no text could be read from it (a scan with no text layer). Add it to your library to have it read as a scan.`
-        : `${d.name}: read for this chat only, not added to your library. It goes with every question until you take it off.`;
+        : `${d.name}: read for this chat only, not added to your library. It goes with your question, and the ones after it until you take it off.`;
       const x = document.createElement('button');
       x.type = 'button'; x.className = 'cmp-img-x'; x.textContent = '×';
       x.title = 'Take this PDF off'; x.setAttribute('aria-label', `Take ${d.name} off`);
@@ -95,8 +99,8 @@
       cell.appendChild(x);
       tray.appendChild(cell);
     }
-    tray.hidden = !items.length && !docs.length;
-    box.classList.toggle('has-images', items.length + docs.length > 0);
+    tray.hidden = !items.length && !waiting.length;
+    box.classList.toggle('has-images', items.length + waiting.length > 0);
   }
   function dropDoc(d) {
     docs = docs.filter((y) => y !== d);
@@ -269,7 +273,13 @@
   };
   window.__rbChatFiles = {
     busy: () => docs.some((d) => d.pending),
-    /** The PDFs that go with a question: [{id, name}]. They stay for the next question too. */
-    list: () => docs.filter((d) => d.id).map((d) => ({ id: d.id, name: d.name })),
+    /** The PDFs that go with a question: [{id, name, sent}]. They go with the next question too. */
+    list: () => docs.filter((d) => d.id).map((d) => ({ id: d.id, name: d.name, sent: !!d.sent })),
+    /** A question went with them: their chips leave the box (they are shown on the message). */
+    sent() { for (const d of docs) if (d.id) d.sent = true; paint(); },
+    /** Whether this PDF still goes with your questions. */
+    held: (id) => docs.some((d) => d.id === id),
+    /** Take one off (the × on its chip on your message). */
+    drop(id) { const d = docs.find((y) => y.id === id); if (d) dropDoc(d); },
   };
 })();

@@ -1804,7 +1804,11 @@ html .mk-item[aria-checked="true"] svg, html .mk-chip-lbl svg { color: var(--red
 .cmp-images .cmp-doc.pending { animation: cmpPulse 1s ease-in-out infinite alternate; }
 .cmp-images .cmp-doc.scanned .cmp-doc-meta { color: var(--accent, #B3261E); }
 .msg-files { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
-.msg-file { font: 12px/1.3 var(--sans); color: var(--ink-2); border: 1px solid var(--rule); border-radius: 6px; padding: 3px 8px; max-width: 260px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.msg-file { display: inline-flex; align-items: center; gap: 4px; font: 12px/1.3 var(--sans); color: var(--ink-2); border: 1px solid var(--rule); border-radius: 6px; padding: 3px 8px; max-width: 260px; }
+.msg-file-name { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.msg-file-x { flex: none; margin: -2px -4px -2px 0; padding: 0 4px; border: 0; background: none; color: var(--ink-2); font: 14px/1 var(--sans); cursor: pointer; border-radius: 4px; }
+.msg-file-x:hover { color: var(--red); }
+.msg-file-x:focus-visible { outline: 2px solid var(--machine); outline-offset: 1px; }
 .chat-v2 .cmp-left .cmp-clip { width: 32px; height: 32px; border-radius: 8px; flex: none; color: var(--ink-2); }
 /* an old slide deck to mimic (static/mimic.js): its chip above the question, and what the chip opens */
 .composer .cmp-mimic { position: relative; padding: 2px 0 8px; }

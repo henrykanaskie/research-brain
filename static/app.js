@@ -8640,7 +8640,13 @@
         kids.push(h('div', { class: 'msg user' }, h('div', { class: 'msg-role', text: m.sel ? `You · selection on p. ${m.sel.page}` : 'You' }),
           m.sel ? h('div', { class: 'msg-sel', text: m.sel.text }) : null,
           (m.images || []).length ? h('div', { class: 'msg-images' }, m.images.map((src, k) => h('img', { src, alt: `Image ${k + 1} you attached`, loading: 'lazy' }))) : null,
-          (m.files || []).length ? h('div', { class: 'msg-files' }, m.files.map((name) => h('span', { class: 'msg-file', text: name, title: 'A PDF you gave this chat (read for the chat, not added to your library)' }))) : null,
+          (m.files || []).length ? h('div', { class: 'msg-files' }, m.files.map((name, k) => {
+            const id = (m.fileIds || [])[k], F = window.__rbChatFiles, on = !!(id && F && F.held(id));
+            return h('span', { class: 'msg-file' + (on ? ' on' : ''), title: on ? 'A PDF you gave this chat (read for the chat, not added to your library). It goes with your later questions too, until you take it off.' : 'A PDF you gave this chat (read for the chat, not added to your library)' },
+              h('span', { class: 'msg-file-name', text: name }),
+              on ? h('button', { type: 'button', class: 'msg-file-x', text: '×', title: 'Take this PDF off: later questions go without it', 'aria-label': `Take ${name} off`,
+                onclick: () => { F.drop(id); m.fileIds = m.fileIds.map((x) => (x === id ? '' : x)); renderChat(); } }) : null);
+          })) : null,
           (m.imagesDropped && !(m.images || []).length) ? h('div', { class: 'msg-images-note', text: imagesNote(m.imagesDropped) }) : null,
           h('div', { class: 'msg-body md', html: renderMD(m.content) }),
           m.make && window.__rbMake ? h('div', { class: 'msg-make', text: `asked for ${window.__rbMake.article(m.make)}` }) : null));
@@ -9099,7 +9105,10 @@
     const history = round ? chatHistory(false, at - 1) : chatHistory();
     // shown in the log as small copies; what goes to the agent is the full image (sent once, not kept)
     const docs = window.__rbChatFiles ? window.__rbChatFiles.list() : [];  // PDFs given to this chat (static/chatimg.js)
-    const userMsg = round ? asked : { role: 'user', content: question, ...(docs.length ? { files: docs.map((d) => d.name) } : {}), ...(images.length ? { images: images.map((im) => im.thumb) } : {}), ...(make ? { make } : {}), ...(mimic ? { mimic } : {}), ...(wkSent ? { weeks: wkSent.keys } : {}) };
+    // those this question is the first to carry: shown on it, and their chips leave the question box with it
+    const fresh = round ? [] : docs.filter((d) => !d.sent);
+    if (fresh.length) window.__rbChatFiles.sent();
+    const userMsg = round ? asked : { role: 'user', content: question, ...(fresh.length ? { files: fresh.map((d) => d.name), fileIds: fresh.map((d) => d.id) } : {}), ...(images.length ? { images: images.map((im) => im.thumb) } : {}), ...(make ? { make } : {}), ...(mimic ? { mimic } : {}), ...(wkSent ? { weeks: wkSent.keys } : {}) };
     const before = round ? { content: round.content, sources: round.sources, passages: round.passages } : null;
     const pending = round || { role: 'assistant', pending: true, start: Date.now(), web: !!(S.chatWeb && S.webAllowed && (S.chatGeneral || !($('#btn-chat-web') || {}).hidden)) };  // the globe, in any scope where it shows
     // a second look the AI asked for may search the web (General, when Settings allow it: app/libctx.py [[web:]])

@@ -102,7 +102,9 @@ ANSWERED = """(q) => { const c = window.__rb.S.chat, a = c[c.length - 1], u = c[
 def test_a_pdf_goes_with_a_chat_and_stays_for_the_next_question(ctx, server):
     """The owner, 2026-12-15: "i also need to be able to upload a pdf to a chat, not just images". The paperclip
     takes a PDF: a chip with its name and page count, sent with the question and with the one after it, shown on
-    your message, never added to the library; its x takes it off."""
+    your message, never added to the library; its x takes it off. And 2026-12-17: "when i send a pdf, it stays in
+    the chat box when it should disappear with the message when it's sent": sent, the chip is on the message and
+    the box is empty; the x on the message's chip takes the PDF off."""
     page = _open_chat(ctx, server)
     notes = len(json.loads(urllib.request.urlopen(server["base"] + "/api/graph", timeout=30).read())["nodes"])
     sent = []
@@ -116,19 +118,26 @@ def test_a_pdf_goes_with_a_chat_and_stays_for_the_next_question(ctx, server):
     page.locator("#chat-input").fill("What mobility do they measure?")
     page.keyboard.press("Enter")
     log = page.locator("#chat-log")
-    expect(log.locator(".msg.user .msg-file")).to_have_text("nozzle.pdf")
+    sent_chip = log.locator(".msg.user .msg-file")
+    expect(sent_chip).to_have_count(1)
+    expect(sent_chip.locator(".msg-file-name")).to_have_text("nozzle.pdf")
+    # it left the question box with the message
+    expect(page.locator(".cmp-images")).to_be_hidden()
+    expect(page.locator(".cmp-images .cmp-doc")).to_have_count(0)
     expect(log.locator(".msg.assistant").last).to_contain_text("fake Claude", timeout=20_000)
     fid = sent[-1]["files"]
     assert len(fid) == 1 and "images" not in sent[-1]
-    # the chip is still there, and the next question carries the same file
-    expect(chip).to_have_count(1)
+    # the next question carries the same file, and the box stays empty; the chip is on the first message only
     page.locator("#chat-input").fill("And at what field?")
     page.keyboard.press("Enter")
     page.wait_for_function(ANSWERED, arg="And at what field?")
     assert sent[-1]["files"] == fid
-    # taken off: the next question goes without it
-    chip.locator(".cmp-img-x").click()
     expect(page.locator(".cmp-images")).to_be_hidden()
+    expect(sent_chip).to_have_count(1)
+    # taken off (the x on the message's chip): the next question goes without it, and the chip has no x any more
+    sent_chip.locator(".msg-file-x").click()
+    expect(sent_chip.locator(".msg-file-x")).to_have_count(0)
+    expect(sent_chip.locator(".msg-file-name")).to_have_text("nozzle.pdf")
     page.locator("#chat-input").fill("What about the breathing mode?")
     page.keyboard.press("Enter")
     page.wait_for_function(ANSWERED, arg="What about the breathing mode?")
