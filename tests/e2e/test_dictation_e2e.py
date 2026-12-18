@@ -71,6 +71,19 @@ def test_without_whisper_the_mic_offers_to_set_it_up(ctx, server):
     assert page.evaluate("window.__rbVoice.dictate.started") == 0  # no Whisper yet: nothing recorded by it
 
 
+def test_with_only_voice_modes_whisper_the_mic_dictates_and_offers_the_accurate_model(ctx, server):
+    """The owner, 2026-12-17: "i don't see the dictation improvement". Their computer had voice mode's base.en, and
+    the larger model was offered only with no Whisper at all, so it was never offered there."""
+    page = _open(ctx, server)
+    page.evaluate("sessionStorage.removeItem('rb.dictateOffer'); window.__fakeDictate('basic')")
+    page.locator("#btn-chat-mic").click()
+    page.wait_for_function("window.__rbVoice.dictate.started === 1")  # it dictates with what it has
+    offer = page.get_by_role("button", name="Set up accurate dictation (600 MB)")
+    expect(offer).to_be_visible()
+    offer.click()
+    page.wait_for_function("window.__installed === true")
+
+
 def test_sending_while_dictating_keeps_what_you_were_still_saying(ctx, server):
     """Enter while Whisper is still writing out your last words: they go with the question, not into the
     emptied box afterwards (nor dropped)."""

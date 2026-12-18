@@ -76,9 +76,10 @@
 
   async function start() {
     ta.focus();
-    if (wv() && wv().level) {
-      if (await startWhisper()) return;
-    } else offerAccurate();
+    // the accurate model is offered until it is set up: with voice mode's base.en already there too (it was offered
+    // only with no Whisper at all, so a computer that had the natural voice never got the larger model)
+    offerAccurate();
+    if (wv() && wv().level && await startWhisper()) return;
     if (native()) {
       if (!live() || !live().native({ dictate: true })) return;
       setOn(true);
