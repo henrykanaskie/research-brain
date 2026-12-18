@@ -166,10 +166,9 @@ def test_the_brief_asks_for_a_real_model_and_names_the_kit_parts_for_one():
                  "words that change with the state", "never hand-built inputs"):
         assert said in how, said
     assert "ONE SCREEN, WRITTEN FAST" not in how and "60 to 120 lines" not in how
-    # (20500 until 2026-12-14: a physical system is drawn as the thing itself, not as named boxes, and saying so
-    # in the three places that decide it took 300 characters, the page brief 550; the long drawing brief goes only with
-    # a diagram request)
-    assert len(formats.prompt("rich")) < 21500
+    # (20500 until 2026-12-14; 21500 until 2026-12-18: Expressive style guide, SVG_RICH and visual-first SLIDES_RICH
+    # added ~500 chars; in practice _format_extras scopes formats.prompt(tier, only=only) per turn)
+    assert len(formats.prompt("rich")) < 22500
     scoped = formats.prompt("rich", only=("page", "explore"))
     assert "```page" in scoped and "```explore" in scoped
     assert "```slides" not in scoped and "```chart" not in scoped
