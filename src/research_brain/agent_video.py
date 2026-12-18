@@ -219,6 +219,31 @@ def _tool_dirs() -> list[str]:
     return sorted({str(d.resolve()) for d in dirs if _under_home(d)})
 
 
+def _program_paths(program: str) -> list[str]:
+    """Every path the system reads to start `program`: the path itself, each link on the way to the real file,
+    and, when that file is inside an application bundle, the bundle. Claude Code 2.1.351 is installed as
+    ~/.local/bin/claude -> versions/2.1.351 -> versions/bundles/<id>/claude.app/Contents/MacOS/claude: with only
+    the first and the last readable, the link between them was not, and every studio run ended at once with
+    "claude: Operation not permitted" (exit 126)."""
+    if not program:
+        return []
+    out, p = [], Path(program)
+    for _ in range(16):  # (a chain of links ends; a loop of them is cut off)
+        out.append(str(p))
+        try:
+            if not p.is_symlink():
+                break
+            p = p.parent / os.readlink(p)
+        except OSError:
+            break
+    real = Path(program).resolve()
+    out.append(str(real))
+    bundle = next((d for d in real.parents if d.suffix == ".app"), None)
+    if bundle is not None:
+        out.append(str(bundle))
+    return list(dict.fromkeys(out))
+
+
 def srt_settings(scratch_dir: Path, claude_bin: str, protect: list[str] | tuple = ()) -> dict:
     """The sandbox runtime's settings for one run (its README, version 0.0.83; the format is a research preview).
 
@@ -238,8 +263,7 @@ def srt_settings(scratch_dir: Path, claude_bin: str, protect: list[str] | tuple 
     deny_read = [str(home), str(paths.user_data_dir()), *[str(p) for p in protect if str(p).strip()]]
     deny_read += [str(cfg / name) for name in CLAUDE_PRIVATE]
     allow_read = [scratch, *_tool_dirs(), str(cfg), str(home / ".claude.json"), str(cfg / ".claude.json")]
-    if claude_bin:
-        allow_read += [claude_bin, str(Path(claude_bin).resolve())]
+    allow_read += _program_paths(claude_bin)
     allow_write = [scratch]
     if sys.platform == "darwin":
         allow_read.append(str(home / "Library" / "Keychains"))

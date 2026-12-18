@@ -176,3 +176,27 @@ def test_only_the_adapters_and_the_video_studio_start_a_model_cli():
     assert found == set(OUTSIDE_THE_GUARD_LAYER), (
         f"These modules start a model CLI outside app/agents and app/claude_cli.py: {sorted(found)}. Route the call "
         "through the adapters, or add the module to OUTSIDE_THE_GUARD_LAYER with its reason and to SECURITY.md.")
+
+
+def test_every_link_on_the_way_to_the_claude_program_is_readable(tmp_path):
+    """Claude Code is installed as bin/claude -> versions/N -> versions/bundles/<id>/claude.app/Contents/MacOS/claude.
+    With only the first and the last readable in the sandbox, every studio run ended at once with
+    "claude: Operation not permitted" (exit 126)."""
+    from research_brain import agent_video
+    real = tmp_path / "versions" / "bundles" / "2.1.351@x" / "claude.app" / "Contents" / "MacOS" / "claude"
+    real.parent.mkdir(parents=True)
+    real.write_text("#!/bin/sh\n", encoding="utf-8")
+    mid = tmp_path / "versions" / "2.1.351"
+    try:
+        mid.symlink_to(Path("bundles") / "2.1.351@x" / "claude.app" / "Contents" / "MacOS" / "claude")
+        (tmp_path / "bin").mkdir()
+        first = tmp_path / "bin" / "claude"
+        first.symlink_to(mid)
+    except OSError:
+        pytest.skip("no symbolic links here")
+    got = agent_video._program_paths(str(first))
+    assert got[0] == str(first) and str(mid) in got and str(real.resolve()) in got
+    assert str(real.resolve().parents[2]) in got  # the bundle: claude.app
+    allow = agent_video.srt_settings(tmp_path / "scratch", str(first), [])["filesystem"]["allowRead"]
+    assert set(got) <= set(allow)
+    assert agent_video._program_paths("") == []
