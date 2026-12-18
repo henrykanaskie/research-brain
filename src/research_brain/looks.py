@@ -94,20 +94,33 @@ def slide_theme(look: str | None, auto_key: str) -> str:
 
 
 # ---------------------------------------------------------------- what the AI is told
-_PLAIN = ("Keep what you write understated and professional: no glows, neon, gradients, drop shadows, emoji or "
-          "decorative icons, no dark hero banners or glass effects; plain headings (no uppercase kickers), thin rules, "
-          "restrained colour (the app's palette), flat shapes and generous white space.")
+_PLAIN = ("Keep UI chrome, charts, diagrams and slides understated and professional: no glows, neon, gradients, drop "
+          "shadows, emoji or decorative icons, no dark hero banners or glass effects; plain headings (no uppercase "
+          "kickers), thin rules, restrained colour (the app's palette), flat shapes and generous white space. "
+          "(This restraint does NOT restrict custom ```svg scientific illustrations or figures, which may use "
+          "gradients, shading, hatching, depth, and rich colour coding whenever they make the physical system clearer.)")
 # what the app draws, the same in every style: said so the AI never describes or picks colours of its own
 _PALETTE = (" In every style the app draws a chart's series in one tested colour-blind-safe palette, with a dash and a "
             "marker for each series, so they also tell apart in greyscale.")
 _GUIDE = {
-    "presentation": "The user's style for creations is Presentation (clean, professional, for a talk or a report). " + _PLAIN,
+    "presentation": ("The user's style for creations is Presentation (clean, bold, high-contrast graphics for a talk or "
+                     "report). " + _PLAIN),
     "paper": ("The user's style for creations is Paper (for a journal paper or thesis). " + _PLAIN
               + " Figures are drawn as journal figures: small regular type, black axes with ticks out, thin lines, no "
-                "gridlines, on white."),
+                "gridlines, on white; custom ```svg figures follow a crisp Nature/Science/APS technical plate "
+                "aesthetic with fine precise linework and disciplined academic colour coding."),
     "minimal": ("The user's style for creations is Minimal: no chrome (no axis lines, ticks or gridlines), light type and "
-                "grey hairline diagrams. " + _PLAIN),
-    "expressive": "The user's style for creations is Expressive: a livelier look is welcome, but stay readable and accurate.",
+                "grey hairline diagrams. " + _PLAIN
+                + " Custom ```svg figures follow Swiss/Tufte restraint: hairline geometry, generous negative space, and "
+                  "muted neutrals with at most one deliberate focal colour."),
+    "expressive": ("The user's style for creations is Expressive (visually artistic, editorial scientific illustration "
+                   "in the vein of Scientific American, Quanta Magazine, or a museum exhibit). Make figures and slide "
+                   "visuals genuinely artistic and visually striking, never bland or clinical: use rich multi-stop "
+                   "<linearGradient> and <radialGradient> lighting and atmospheric depth, subtle soft <filter> glows "
+                   "or drop shadows where physically evocative, sculpted 3D shading, fine texture (hatching, stippling, "
+                   "translucent layers, luminous particles/ribbons), expressive colour harmony (deep indigos, luminous "
+                   "cyans, warm ambers/corals, softly tinted editorial backdrops), and bold editorial typography, "
+                   "while staying 100% physically accurate and readable."),
 }
 
 
@@ -118,9 +131,9 @@ def prompt(look: str | None = None) -> str:
     k = valid(look) or (p["look"] if p else current())
     return ("\nSTYLE: " + _GUIDE[k] + _PALETTE + _project_line(p) + " The app restyles charts, diagrams, pages and slides itself, so never add "
             "styling (colours, fonts, sizes, \"rbStyle\") to a chart or diagram block unless the user asks for a specific "
-            "colour or font. Write an ```svg figure only for what a chart or diagram block can't draw (an energy-level "
-            "scheme, a geometry sketch): a viewBox about 600 wide, text 13 or larger with no font-family (the app sets "
-            "it), thin black lines and at most two colours, every label at least 8 px clear of lines and other labels.")
+            "colour or font. For ```svg figures, leave font-family unset (so the app sets crisp type) and keep every "
+            "label well clear of lines and other labels; follow the figure brief for canvas size, detail, shading and "
+            "colour richness.")
 
 
 def _project_line(p: dict | None) -> str:
@@ -138,7 +151,9 @@ def _project_line(p: dict | None) -> str:
 
 # ---------------------------------------------------------------- "make it look more professional"
 _LOOK_WORDS: tuple[tuple[str, str], ...] = (  # the first that matches wins: the specific looks first
-    ("expressive", r"more (?:colou?rful|vibrant|expressive|playful|fun|lively|eye-?catching)|flashier|expressive (?:look|style)"
+    ("expressive", r"more (?:colou?rful|vibrant|expressive|artistic|editorial|cinematic|dramatic|playful|fun|lively|eye-?catching)|"
+                   r"visually artistic|artistic (?:look|style|figures?)|editorial (?:look|style)|"
+                   r"(?:scientific american|quanta) (?:look|style)|flashier|expressive (?:look|style)"
                    r"|(?:go|switch) back to the (?:old|original|colou?rful) (?:look|style)"),
     ("minimal", r"minimal(?:ist)?\b|monochrome|black(?: and |-|&)white|gr[ae]yscale|less colou?r(?:ful)?|fewer colou?rs|one colou?r"),
     ("paper", r"paper[- ]style|(?:for|like|in) an? (?:journal|paper|publication|manuscript|thesis|dissertation|article)"

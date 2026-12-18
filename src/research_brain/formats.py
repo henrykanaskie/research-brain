@@ -69,14 +69,15 @@ ARTIFACT_CRAFT = (
     "Do NOT apply any brevity or conciseness limit to the artifact, figure, or diagram block itself — invest full "
     "detail, intricacy, and real interactivity inside the block; keep only the surrounding chat prose brief. "
     "BEFORE emitting the block, do a visual editor's polish pass on your own design: "
-    "(1) Hierarchy: state the key finding in the title and conditions in the subtitle; use one deliberate accent on the "
-    "focal result and calm muted tones for supporting structure. "
+    "(1) Hierarchy: state the key finding in the title and conditions in the subtitle; use deliberate colour coding "
+    "so the focal phenomenon stands out clearly against supporting structure. "
     "(2) Clearance & layout: give generous margins, balanced proportions, and explicit bounds/viewBox so no label, "
     "tick, arrow, or callout ever overlaps, crowds, or clips at an edge; for ```page/```explore, fit cleanly at chat "
     "width with zero horizontal overflow. "
     "(3) Precision: include units on every axis, slider, and readout, use tabular numbers and clean Unicode/KaTeX math "
     "notation, sensible significant figures, and direct labels instead of a legend when there are <=4 series. "
-    "(4) Clean signal: strip decorative clutter, redundant legends, and filler labels so every element earns its space.")
+    "(4) Purposeful richness: strip filler labels and redundant legends, but NEVER strip genuine physical detail, "
+    "gradients, shading, sub-panels, or technical annotations from custom ```svg scientific figures.")
 
 
 def prompt(tier: str = "rich", only=None) -> str:
@@ -510,7 +511,7 @@ register(
     "clear: many connected parts with branches, loops or groups. Not for a simple list of steps, not as decoration, "
     "and not in an answer that explains it well in words. At most ONE per answer unless the user asks for several "
     "or for slides that need them (never one per section), none that restates a list, table or text already in the answer, and none when the "
-    "user asked for another format (a chart, a table, slides, a page, code, a summary) and not for a diagram. "
+    "user asked for another format (a chart, a table, a page, code, a summary) and not for a diagram. "
     "Never for a physical system (apparatus, a device, energy levels): that is a ```svg drawing.",
     "Write JSON: \"nodes\" [{\"id\", \"label\", optional \"sub\", \"group\"}], \"edges\" [{\"from\", \"to\", optional "
     "\"label\", \"style\": \"dashed\"}], optional \"groups\" [{\"id\", \"label\"}]. The app lays it out and styles it. "
@@ -554,23 +555,46 @@ SVG_CRAFT = (
 # curves on a 600 px canvas: nothing read how much the figure should hold, and every standing rule says tidy and
 # spare. Goes after the brief when the request says so (app/intent.py DETAIL_WORDS), and outranks it.
 FIGURE_INTRICATE = (
-    "THE USER ASKED FOR AN INTRICATE, RICHLY DETAILED FIGURE, and that outranks every instruction to keep a figure "
-    "simple, spare or short: a plain figure is the wrong answer here. Plan it as the centrepiece illustration of a "
-    "review article or a textbook chapter, then draw all of it: a canvas about 1400 wide and as tall as it needs; "
-    "one large main drawing with the system in real detail (many drawn parts, each shaped, shaded and layered: "
-    "<defs> gradients, glows, hatching, clip paths, repeated elements drawn out one by one, not hinted at), and "
-    "around it three or more coordinated panels or insets that each add something (a zoom into the part that "
-    "matters, the same thing along one axis, energy levels or the potential, what changes with energy or time, a "
-    "small plot of the quantity that results), tied to the main drawing by leader lines or matching colours. A "
-    "full palette of five or more colours with a key; every part labelled; the equations that govern each region, "
-    "typeset; the papers' numbers with units on the drawing; arrows, wavefronts and paths that show the process "
-    "step by step, numbered. Several hundred lines of SVG are right: do not shorten the block. It must still be "
-    "correct and legible: check every coordinate so nothing overlaps or leaves the viewBox, and keep the prose "
-    "around the figure short.")
+    "THE USER ASKED FOR AN ADVANCED, INTRICATE, RICHLY DETAILED FIGURE, and that outranks every instruction to keep a "
+    "figure simple, spare, flat, two-colour or short: a plain or schematic-box figure is the WRONG answer here. Build "
+    "it as the centrepiece illustration of a Nature/Science review article or graduate textbook chapter, with real "
+    "visual engineering: "
+    "(1) Canvas & layout: use a generous viewBox (about 1400 wide and 850 to 1100 tall, e.g. viewBox=\"0 0 1400 920\") "
+    "with crisp panel cards, bold panel letters (a), (b), (c), (d), and balanced whitespace. "
+    "(2) Structured <defs>: define named <linearGradient> and <radialGradient> fills for 3D depth (metallic housings, "
+    "glass optics, glowing plasma/fields, shaded spheres, potential wells), <pattern> hatching for cross-sections and "
+    "walls, colour-matched <marker> arrowheads, soft <filter> glows/drop-shadows where physically meaningful, and "
+    "<clipPath> for cutaways and zoomed insets. "
+    "(3) Layered <g> geometry: draw the main hero system in genuine geometric detail using curved <path> Beziers, arcs, "
+    "polygons, coils, flanges, lenses, shells, meshes and cutaways (NEVER plain labelled rectangles). Overlay the real "
+    "physics: smooth field lines, streamlines, particle trajectories, wavy photons, density contours, shaded regions "
+    "and wavefronts, with repeated elements drawn out individually. "
+    "(4) Coordinated multi-panel structure: surround or pair the main drawing with 2 to 4 coordinated sub-panels or "
+    "zoomed insets (e.g. a magnified micro-physics inset linked by a dashed zoom cone, an axial potential or density "
+    "profile aligned to the main drawing, a quantitative mini-plot with real axes, tick marks and smoothly sampled "
+    "curves of 20+ points, or an energy-level / regime diagram), tied together by matching colours and leader lines. "
+    "(5) Technical annotation: use a coherent 5+ colour palette with a compact key; label every part cleanly with thin "
+    "leader lines; include numbered process steps, real grounded numbers with units from the papers, and typeset "
+    "$LaTeX$ governing equations for each region. "
+    "(6) Completeness & legibility: write the full, complete SVG (typically 250 to 500+ lines; never abbreviate or "
+    "shorten the block), verify coordinates so zero labels overlap lines or clip outside the viewBox, and keep the "
+    "surrounding chat prose brief.")
+FIGURE_ARTISTIC = (
+    "ARTISTIC / EXPRESSIVE VISUAL DIRECTION (outranks plain/flat defaults): treat this as an editorial scientific "
+    "illustration for Scientific American, Quanta Magazine, or a museum exhibit, NOT a bland textbook wireframe. "
+    "Give the canvas genuine atmosphere and craft: a softly tinted editorial or deep-contrast backdrop (radial or "
+    "diagonal <linearGradient> wash), sculpted 3D form via multi-stop gradients and specular highlights, soft "
+    "<filter> glows on energetic phenomena (plasma, beams, photons, fields, hot zones) and subtle drop shadows on "
+    "floating cards/insets, tactile visual detail (translucent layered glass/shells, curved field ribbons, fine "
+    "stippling or hatching, luminous particle trails), a cohesive art-directed colour palette (e.g. deep indigo, "
+    "luminous cyan, warm amber, coral, soft ivory) with strong figure-ground contrast, and expressive composition "
+    "where the eye flows naturally across the focal phenomenon, while keeping every physical relationship, number, "
+    "unit and $LaTeX$ equation 100% accurate and crisp.")
 SVG_RICH = (
-    "Draw the thing itself, each part as the shape it has, placed where it sits; never named boxes joined by arrows. "
-    "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 W H\">, white bg, maths in <text> as $LaTeX$ "
-    "(\"Anode ($+V_d$)\": the app typesets it), wavy photons, panels.")
+    "Draw the thing itself as a publication-grade scientific illustration, each part as the shape it has, placed where "
+    "it sits; never named boxes joined by arrows. <svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 W H\"> "
+    "(1000 to 1400 wide), white bg, <defs> gradients/shading/hatching/markers for real depth, wavy photons, coordinated "
+    "multi-panel insets and mini-plots where helpful, maths in <text> as $LaTeX$ (\"Anode ($+V_d$)\": the app typesets it).")
 SVG_LITE = ("<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 640 320\">, white bg, shapes, <text> labels, "
             "maths in them as $LaTeX$ (\"$V_d$\").")
 SVG_EXAMPLE = ""
@@ -734,8 +758,11 @@ SLIDES_RICH = (
     'makes the figure its evidence; "figure_layout": "full" | "takeaway" | "assertion" | "callouts" picks one; "image" '
     '(a figure across the whole slide); "quote" (quote, by); "closing" (title, subtitle). Slide text may use LaTeX: '
     '$...$ inside a line, and $$...$$ as a point of its own for a displayed equation. Cite sources with "cite": '
-    '"[[note-id]] p. 3". Draw the charts or diagrams the talk needs before the slides block and refer to them by '
-    "number: as many as the talk needs (SLIDE_FIGURES says how). The app adds an agenda, "
+    '"[[note-id]] p. 3". VISUAL-FIRST DECKS: do NOT build a text-only or bullet-only deck. Draw bespoke, '
+    'publication-grade figures (```svg scientific illustrations/schematics for physical systems, mechanisms or '
+    'architectures, ```chart for quantitative data, ```diagram for workflows) BEFORE the ```slides block and embed '
+    'them on "figure" slides by number (typically 2 to 4 figures for a full deck, or 1 to 2 for a short deck; '
+    'SLIDE_FIGURES says how). The app adds an agenda, '
     "references and a closing slide when a deck needs them. "
     'Talks: when the request is a 12-minute conference talk, a program review or a lightning talk, set "skeleton" '
     'on the outline: "conference-12" (9 to 12 content slides; beats in order: question and why it matters, what '
@@ -756,14 +783,26 @@ SLIDES_RICH = (
 # that are inserted into the slide". A slides request got no drawing guidance at all (a diagram request gets SVG_CRAFT),
 # and was told to draw at most one diagram. It goes with every slides request now (app/intent.py hint).
 SLIDE_FIGURES = (
-    "FIGURES FOR THE SLIDES: draw every figure a figure slide shows, before the ```slides block, each as good as a "
-    "figure in a paper. A ```chart for numbers: real values from the papers, cited in the text after it; values read "
-    "off a published plot say so in the subtitle (\"approx., read from Fig. 3 of [[note-id]]\"); numbers from general "
-    "knowledge say so; never invent data. A ```svg drawing for anything physical (a device, an apparatus, a mechanism, "
-    "particle paths, energy levels): " + SVG_CRAFT + " A ```diagram for a process or a structure. Made for a slide: one "
-    "message per figure, few words, labels large enough to read across a room (15 px or more in a drawing 900 wide), "
-    "every label inside the drawing and clear of lines and other labels. When a paper in the library has the figure "
-    "itself, show it (\"Fig. 3 in [[note-id]]\") rather than redrawing it.")
+    "ADVANCED FIGURES FOR THE SLIDES: a great talk is visual, not a wall of bullet slides. Before the ```slides block, "
+    "draw the figures the deck needs (typically 2 to 4 bespoke figures for a full deck, or at least 1 for a single-topic "
+    "deck), and put each on a \"figure\" slide by number (\"figure\": 1, 2, ...). Make every figure as strong as a "
+    "Nature/Science review or plenary-talk graphic: "
+    "(1) Use ```svg for anything physical, geometric, conceptual, or mechanistic (apparatus, cutaways, devices, "
+    "particle/field dynamics, energy levels, multi-panel mechanisms, side-by-side comparisons): " + SVG_CRAFT + " "
+    "Invest real craft in each ```svg: use a wide 16:9-friendly viewBox (e.g. 1200x680 or 1400x780), structured "
+    "<defs> gradients, shading, hatching, markers and clipPaths for depth, layered real geometry (never plain boxes "
+    "with arrows), coordinated insets or aligned mini-plots where they sharpen the point, grounded numbers with units, "
+    "and typeset $LaTeX$ equations. "
+    "(2) Use ```chart for quantitative data plots: real values from the papers, cited in the text after it; values read "
+    "off a published plot say so in the subtitle (\"approx., read from Fig. 3 of [[note-id]]\"); never invent data. "
+    "(3) Use ```diagram for abstract workflows, algorithms or pipelines. "
+    "(4) Slide legibility & style: match the user's active Style (bold and crisp in Presentation, fine journal plate "
+    "in Paper, restrained Swiss hairlines in Minimal, and richly artistic editorial illustrations with atmospheric "
+    "gradients, lighting and depth in Expressive). Keep every label crisp and large enough to read across a room "
+    "(14 to 16 px or larger on a 1200 to 1400 wide canvas), inside the viewBox, and well clear of lines and other labels. "
+    "(5) When a paper in the library already has the exact empirical figure and the user did not ask you to draw custom "
+    "figures, you may also reference it (\"Fig. 3 in [[note-id]]\"), while still drawing custom ```svg/```chart "
+    "figures for the concepts, mechanisms and comparisons the talk explains.")
 SLIDES_EXAMPLE_RICH = (
     '{"title": "Breathing-mode suppression by flow pulsing", "slides": ['
     '{"layout": "title", "title": "Pulsing the anode flow tames the breathing mode", "subtitle": "Group meeting, '

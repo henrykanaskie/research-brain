@@ -98,7 +98,7 @@ SIGNS: list[tuple[str, int, str]] = [
 # "what would be a good figure for this slide?"), so a request that named no diagram, chart or apparatus was an
 # ordinary answer: no brief for the drawing, and the two-line svg rule was all the AI had to go on.
 _FIG_ADJ = (r"(?:(?!(?:of|a|an|the|in|on|for|to|and|or|is|are|was|that|this|these|those|with|about|from|my|your|our|"
-            r"it)\b)[\w-]+\s+){0,3}?")
+            r"it)\b)[\w-]+,?\s+){0,5}?")
 _FIG_NOUN = r"(?:figures?|illustrations?|drawings?|pictures?|graphics?|infographics?|visuals?|sketch(?:es)?)\b"
 _FIG_A = r"(?:a|an|some|another|one|two|three|four|a few|a couple of|several|\d+)\s+"
 FIGURE_ASKED = re.compile(
@@ -112,11 +112,20 @@ FIGURE_ASKED = re.compile(
 # How much the figure should hold, when the user says ("a really intricate figure", "much more detailed", "too
 # simple"): the brief below (FIGURE_INTRICATE) goes with the request, and outranks the tidy defaults.
 DETAIL_WORDS = re.compile(
-    r"\b(intricate|elaborate|detailed|(?:more|much|lots? of|full of|great|fine|rich in) detail|rich(?:er|ly)?|"
-    r"complex|comprehensive|in[- ]depth|thorough|sophisticated|ambitious|impressive|stunning|beautiful|gorgeous|fancy|"
-    r"illustrative|publication[- ](?:quality|ready)|high[- ]quality|textbook[- ](?:quality|style)|"
-    r"(?:too|so|very|overly|really) (?:simple|simplistic|plain|basic|boring|bare|sparse|minimal|empty)|"
-    r"(?:less|not so|not as) (?:simple|simplistic|plain|basic|boring|bare|sparse|minimal))\b", re.I)
+    r"\b(intricate|advanced|artistic|elaborate|detailed|(?:more|much|lots? of|full of|great|fine|rich in) detail|in full detail|"
+    r"as detailed as possible|high[- ]detail|high[- ]end|finely|rich(?:er|ly)?|complex|comprehensive|in[- ]depth|"
+    r"thorough|sophisticated|ambitious|impressive|stunning|beautiful|gorgeous|fancy|illustrative|technical|layered|"
+    r"cut-?away|exploded|zoomed|inset|annotated|dense|exhaustive|next[- ]level|masterpiece|professional|polished|"
+    r"editorial|cinematic|dramatic|vivid|vibrant|aesthetic|stylized|stylised|painterly|museum|artwork|"
+    r"scientific american|quanta|"
+    r"multi[- ]panel|(?:publication|journal|nature|science|textbook)[- ](?:quality|grade|ready|style)|high[- ]quality|"
+    r"(?:too|so|very|overly|really) (?:simple|simplistic|plain|basic|boring|bare|sparse|minimal|empty|bland)|"
+    r"(?:less|not so|not as) (?:simple|simplistic|plain|basic|boring|bare|sparse|minimal|bland))\b", re.I)
+ARTISTIC_WORDS = re.compile(
+    r"\b(artistic|visually artistic|editorial|scientific american|quanta|museum|cinematic|dramatic|painterly|"
+    r"expressive|aesthetic|stylized|stylised|stunning|gorgeous|beautiful|eye[- ]catching|vivid|vibrant|artwork|"
+    r"(?:too|so|very|overly|really) (?:bland|dry|sterile|clinical|boring)|"
+    r"(?:less|not so|not as) (?:bland|dry|sterile|clinical|boring))\b", re.I)
 # The user is unhappy with what was just drawn, or wants it drawn another way
 CORRECTION = re.compile(
     r"\b(not (?:quite |really |exactly |at all )?what i|i (?:wanted|meant|was (?:looking|hoping|asking) for|asked for)|"
@@ -230,6 +239,9 @@ def diagram_rule(question: str, found: dict | None) -> tuple[str, int | None]:
     if asked == "many":
         return "", None
     kind = (found or {}).get("kind")
+    if kind == "slides" and (found or {}).get("chosen"):
+        # a slide deck draws its own figures (svg, chart, diagram) before the slides block: never forbid them
+        return "", None
     if asked == "figure" and kind and kind != "diagram":  # "make a figure of the yields": the figure is the chart
         asked = ""
     if asked:  # asked for one: the prompt says one, the answer keeps what it drew
@@ -277,6 +289,8 @@ def scores(question: str) -> dict[str, int]:
         out[kind] += w * min(len(hits), 2)
     if FIGURE_ASKED.search(low):  # "a figure", "an illustration": a drawing, unless the words say it is of numbers
         out["diagram"] += 3
+        if is_schematic(low) or ARTISTIC_WORDS.search(low):  # physical apparatus or artistic figure: never a plain chart
+            out["diagram"] += 3
     if _numbers(low) >= 3:  # data to show or to compute with
         out["chart"] += 1
         out["python"] += 1
@@ -528,21 +542,41 @@ def hint(question: str, tier: str = "rich", found: dict | None = None) -> str:
                 "draw(s, p), autoplay: true}) driving a crisp animated <canvas> (rb.canvas) or SVG of the paper's actual "
                 "mechanism, equations and numbers, with 4 to 6 named stages, synchronized narration/equations and 2 to 3 "
                 "interactive sliders.)")
-    # asked for by name ("a really intricate figure"), or of the figure just drawn: how much it should hold
+    # asked for by name ("a really intricate figure", "advanced figures", "artistic"), or Expressive style in force
+    q_str = str(question or "")
+    active_look = ""
+    if tier != "lite":
+        try:
+            from . import looks
+            active_look = looks.in_force()
+        except Exception:
+            active_look = ""
+    want_artistic = tier != "lite" and (active_look == "expressive" or bool(ARTISTIC_WORDS.search(q_str)))
+    want_rich = tier != "lite" and (bool(DETAIL_WORDS.search(q_str)) or active_look == "expressive")
+    fig_turn = (kind in ("diagram", "slides") or alt == "diagram"
+                or (kind == "chart" and (FIGURE_ASKED.search(q_str) or want_artistic)))
     rich = ""
-    if kind == "diagram" and tier != "lite" and DETAIL_WORDS.search(str(question or "")):
+    if fig_turn and (want_rich or want_artistic):
         from . import formats
-        rich = " " + formats.FIGURE_INTRICATE
+        if want_rich:
+            rich += " " + formats.FIGURE_INTRICATE
+        if want_artistic:
+            rich += " " + formats.FIGURE_ARTISTIC
     if kind == "diagram" and not alt and tier != "lite" and is_schematic(question):
         from . import formats
         lead = ("The user chose a figure for this answer in the app." if d.get("figure") else
                 "The user chose a diagram/schematic for this answer in the app." if d.get("chosen") else "The user wants a scientific schematic.")
         return (f"\n\n({lead} For physical apparatus, geometry, optics, orbits or multi-panel scientific figures, "
-                "answer with one clean ```svg block (valid XML with xmlns, explicit viewBox, white background, pure "
+                "answer with one clean ```svg block (valid XML with xmlns, explicit viewBox, explicit background, pure "
                 "SVG <text>/<tspan> math labels and clear spacing), plus a short caption; use ```diagram only if it "
                 f"is purely a box-and-arrow workflow. {formats.SVG_CRAFT}{rich})")
     if alt:  # two formats fit about equally: name both, the model picks the one that serves the request
         if tier != "lite":
+            if "diagram" in (kind, alt):
+                from . import formats
+                return (f"\n\n(The user wants a figure ({WHAT[kind]} or {WHAT[alt]}): answer with one ```svg, "
+                        f"```{BLOCK[kind]} or ```{BLOCK[alt]} block, whichever serves the request best, plus a short "
+                        f"caption. For a physical or conceptual illustration, use ```svg: {formats.SVG_CRAFT}{rich})")
             return (f"\n\n(The user wants {WHAT[kind]} or {WHAT[alt]}, whichever serves the request better: answer "
                     f"with one ```{BLOCK[kind]} or ```{BLOCK[alt]} block, plus a short caption.{rich})")
         return (f"\n\nFORMAT FOR THIS ANSWER: the user wants {WHAT[kind]} or {WHAT[alt]}. Choose the one that fits "
@@ -555,7 +589,7 @@ def hint(question: str, tier: str = "rich", found: dict | None = None) -> str:
                 "The user chose a diagram for this answer in the app" if d.get("chosen") else
                 "The user is not happy with the figure in your last answer and says what they want instead: draw it "
                 "again, as a new figure and not as an explanation in words" if d.get("again") else
-                "The user wants a figure" if FIGURE_ASKED.search(str(question or "")) else "The user wants a diagram")
+                "The user wants a figure" if FIGURE_ASKED.search(q_str) else "The user wants a diagram")
         from . import formats
         return (f"\n\n({lead}. Answer with one figure and a short caption; no other format. {AVOID[kind]} "
                 f"For a drawing: {formats.SVG_CRAFT}{rich})")
@@ -563,17 +597,21 @@ def hint(question: str, tier: str = "rich", found: dict | None = None) -> str:
         from . import formats
         lead = (f"The user chose {WHAT[kind]} for this answer in the app" if d.get("chosen") else f"The user wants {WHAT[kind]}")
         return (f"\n\n({lead}: answer with a ```slides block, and before it the figures its figure slides show. "
-                f"{AVOID[kind]} {formats.SLIDE_FIGURES})")
+                f"{AVOID[kind]} {formats.SLIDE_FIGURES}{rich})")
     if d.get("chosen"):  # picked in the app: stated as an instruction, not a guess
         if tier != "lite":
+            extra_svg = (f" If an advanced multi-panel scientific illustration or annotated schematic+plot serves the "
+                         f"request better than a standard chart, use a ```svg block instead.{rich}") if (kind == "chart" and rich) else ""
             return (f"\n\n(The user chose {WHAT[kind]} for this answer in the app. Answer with one ```{BLOCK[kind]} "
-                    f"block, plus a short caption; no other format. {AVOID[kind]})")
+                    f"block, plus a short caption; no other format. {AVOID[kind]}{extra_svg})")
         return (f"\n\nFORMAT FOR THIS ANSWER (the user chose it): {WHAT[kind]}. Write exactly one ```{BLOCK[kind]} "
                 f"block, with one sentence before it, and nothing in any other format. {AVOID[kind]} Fill this "
                 f"template with the real content (more rows, nodes or slides as needed):\n{_template(kind, d['subject'])}")
     if tier != "lite":
+        extra_svg = (f" If an advanced multi-panel scientific illustration or annotated schematic+plot serves the "
+                     f"request better than a standard chart, use a ```svg block instead.{rich}") if (kind == "chart" and rich) else ""
         return (f"\n\n(The user wants {WHAT[kind]}: answer with a ```{BLOCK[kind]} block, plus a short caption. "
-                f"{AVOID[kind]})")
+                f"{AVOID[kind]}{extra_svg})")
     return (f"\n\nFORMAT FOR THIS ANSWER: the user wants {WHAT[kind]}. Write exactly one ```{BLOCK[kind]} block, with "
             f"one sentence before it. {AVOID[kind]} Fill this template with the real content (more rows, nodes or "
             f"slides as needed):\n{_template(kind, d['subject'])}")

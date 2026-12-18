@@ -89,3 +89,66 @@ def test_polishing_a_drawing_keeps_its_detail():
     svg = formats.polish_instruction("svg")
     assert "none is removed to make it simpler" in svg and "FEWER" not in svg
     assert "FEWER" in formats.polish_instruction("chart")  # a chart is still pared down
+
+
+def test_looks_prompt_does_not_cap_svg_figures():
+    from research_brain import looks
+    for k in looks.LOOKS:
+        p = looks.prompt(k)
+        assert "viewBox about 600 wide" not in p
+        assert "at most two colours" not in p
+        assert "Write an ```svg figure only for what a chart or diagram block can't draw" not in p
+
+
+@pytest.mark.parametrize("q", [
+    "make an advanced figure of the Hall thruster ionization zone",
+    "draw a multi-panel cutaway figure of the spectrometer",
+    "make a journal-quality figure showing how electron energy changes across the sheath",
+])
+def test_advanced_figure_requests_always_get_intricate_svg_guidance(q):
+    h = intent.hint(q, "rich")
+    assert "```svg" in h and formats.FIGURE_INTRICATE in h
+    assert "—" not in h and "–" not in h
+
+
+def test_slides_get_advanced_figure_guidance_and_no_diagram_ban():
+    from research_brain import server
+    # chosen slides: never told "not a diagram", always gets SLIDE_FIGURES
+    extra = {}
+    out = server._routed("flow pulsing in Hall thrusters", "CTX", extra, make="slides")
+    assert extra.get("intent") == "slides"
+    assert "not a diagram" not in out
+    assert formats.SLIDE_FIGURES in out
+    assert extra.get("_diagrams") == (None, "slides")
+    # asking for advanced/intricate figures in slides also includes FIGURE_INTRICATE
+    extra2 = {}
+    out2 = server._routed("make slides on Hall thrusters with advanced figures", "CTX", extra2, make="")
+    assert extra2.get("intent") == "slides"
+    assert "not a diagram" not in out2
+    assert formats.SLIDE_FIGURES in out2
+    assert formats.FIGURE_INTRICATE in out2
+    assert "—" not in out2 and "–" not in out2
+
+
+def test_expressive_style_and_artistic_requests_trigger_artistic_guidance(monkeypatch):
+    from research_brain import looks
+    # Expressive style in Settings automatically makes figures and slides artistic + intricate
+    monkeypatch.setattr(looks, "in_force", lambda: "expressive")
+    fig_h = intent.hint("draw a figure of the electron gun", "rich")
+    assert formats.FIGURE_ARTISTIC in fig_h and formats.FIGURE_INTRICATE in fig_h
+    assert "—" not in fig_h and "–" not in fig_h
+    slide_h = intent.hint("flow pulsing", "rich", intent.forced("flow pulsing", "slides"))
+    assert formats.FIGURE_ARTISTIC in slide_h and formats.FIGURE_INTRICATE in slide_h
+    assert "—" not in slide_h and "–" not in slide_h
+    # Even in Presentation style, asking for a visually artistic figure (including comma-separated adjectives) triggers both
+    monkeypatch.setattr(looks, "in_force", lambda: "presentation")
+    for q in ("make a visually artistic figure of the plasma sheath",
+              "make a visually artistic, advanced figure of the Hall thruster"):
+        d = intent.detect(q)
+        assert d and d["kind"] == "diagram", (q, d)
+        art_h = intent.hint(q, "rich", d)
+        assert formats.FIGURE_ARTISTIC in art_h and formats.FIGURE_INTRICATE in art_h
+        assert "—" not in art_h and "–" not in art_h
+    # Chat style phrase "make it more artistic" routes to expressive
+    assert looks.request("make it more artistic") == {"look": "expressive", "scope": "this"}
+    assert "Scientific American" in looks.prompt("expressive")

@@ -748,9 +748,13 @@
       surface: (c) => (c.s < 0.2 ? hsl(0, 0, 1) : hsl(c.h, c.s * 0.5, 0.97)) },
     minimal: { font: '"Helvetica Neue",Helvetica,Arial,sans-serif', css: 'text{font-weight:400}', line: 0.6, square: true,
       ink: (c) => hsl(0, 0, Math.min(0.62, 0.22 + c.l * 0.5)), surface: () => hsl(0, 0, 1) },
-    expressive: { font: '"Avenir Next",Avenir,"Segoe UI",system-ui,sans-serif', css: 'text{font-weight:600}', line: 1.45, round: 8,
-      ink: (c) => (c.s < 0.2 ? c : hsl(c.h, Math.min(1, c.s * 1.3 + 0.1), Math.min(c.l, 0.5))),
-      surface: (c) => (c.s < 0.2 ? c : hsl(c.h, Math.min(1, c.s * 1.4 + 0.15), Math.max(0.86, c.l - 0.05))) },
+    expressive: { font: '"Avenir Next",Avenir,"Segoe UI",system-ui,sans-serif', css: 'text{font-weight:600}', line: 1.45, round: 10, canvasGrad: true,
+      ink: (c) => (c.s < 0.2
+        ? (c.l < 0.45 ? hsl(246, 0.45, Math.max(0.16, c.l * 1.05)) : hsl(244, 0.22, c.l))
+        : hsl(c.h, Math.min(1, c.s * 1.35 + 0.12), Math.min(c.l, 0.48))),
+      surface: (c) => (c.s < 0.2
+        ? hsl(250, 0.48, Math.max(0.94, Math.min(0.985, c.l)))
+        : hsl(c.h, Math.min(1, c.s * 1.45 + 0.16), Math.max(0.84, c.l - 0.06))) },
   };
   const NAMED = { black: '#000000', white: '#ffffff', gray: '#808080', grey: '#808080', red: '#ff0000', blue: '#0000ff', green: '#008000',
     orange: '#ffa500', purple: '#800080', navy: '#000080', teal: '#008080', silver: '#c0c0c0', lightgray: '#d3d3d3', lightgrey: '#d3d3d3',
@@ -804,10 +808,37 @@
     const decl = (text) => text.replace(/(^|[;{\s])(fill|stroke|stop-color|color|flood-color)\s*:\s*([^;}!]+)/gi,
       (m, pre, prop, val) => `${pre}${prop}:${lookColor(L, val.trim(), /^stroke$/i.test(prop))}`)
       .replace(/(^|[;{\s])stroke-width\s*:\s*([\d.]+)(px)?/gi, (m, pre, w, px) => `${pre}stroke-width:${Math.max(0.5, +(w * (L.line || 1)).toFixed(2))}${px || ''}`);
+    const NS = 'http://www.w3.org/2000/svg';
+    const vb = (root.getAttribute('viewBox') || '').split(/[\s,]+/).map(Number);
+    const hasVb = vb.length === 4 && vb.every(Number.isFinite) && vb[2] > 0 && vb[3] > 0;
+    let expDefs = false, expBgSet = false;
+    const ensureExpDefs = () => {
+      if (expDefs) return;
+      expDefs = true;
+      const frag = new DOMParser().parseFromString(
+        `<svg xmlns="${NS}"><defs data-rb-look-defs="expressive">`
+        + '<linearGradient id="rb-exp-bg" x1="0%" y1="0%" x2="100%" y2="100%">'
+        + '<stop offset="0%" stop-color="#F4F1FF"/><stop offset="55%" stop-color="#FAF8FF"/><stop offset="100%" stop-color="#FFF5EC"/>'
+        + '</linearGradient>'
+        + '<filter id="rb-exp-sh" x="-8%" y="-8%" width="118%" height="122%">'
+        + '<feDropShadow dx="0" dy="3" stdDeviation="4" flood-color="#2B2168" flood-opacity="0.12"/>'
+        + '</filter></defs></svg>',
+        'image/svg+xml'
+      ).documentElement.firstChild;
+      root.appendChild(doc.importNode(frag, true));
+    };
+    const isCanvasRect = (el) => {
+      if (el.parentNode !== root) return false;
+      const rx = parseFloat(el.getAttribute('x') || 0), ry = parseFloat(el.getAttribute('y') || 0);
+      const rw = parseFloat(el.getAttribute('width')), rh = parseFloat(el.getAttribute('height'));
+      const fullPct = el.getAttribute('width') === '100%' && el.getAttribute('height') === '100%';
+      return fullPct || (hasVb && Math.abs(rx - vb[0]) <= 2 && Math.abs(ry - vb[1]) <= 2 && rw >= vb[2] * 0.96 && rh >= vb[3] * 0.96);
+    };
     for (const el of root.querySelectorAll('*')) {
       const tag = el.nodeName.toLowerCase();
       if (tag === 'style') { if (!el.hasAttribute('data-rb-look')) el.textContent = decl(el.textContent || ''); continue; }
-      if (el.hasAttribute('data-rb-bg')) continue;  // the user's own background (Edit figure)
+      if (el.hasAttribute('data-rb-bg') || el.closest('[data-rb-look-defs]')) continue;  // the user's own background (Edit figure)
+      const origFill = el.getAttribute('fill');
       if (L.ink) for (const p of PAINTS) if (el.hasAttribute(p)) el.setAttribute(p, lookColor(L, el.getAttribute(p), p === 'stroke'));
       if (el.hasAttribute('style')) el.setAttribute('style', decl(el.getAttribute('style')));
       if (L.line) {
@@ -819,9 +850,33 @@
       if (tag === 'rect') {
         if (L.square) { el.removeAttribute('rx'); el.removeAttribute('ry'); }
         const w = parseFloat(el.getAttribute('width')), h = parseFloat(el.getAttribute('height'));
-        // a panel or a box gets round corners, never the sheet the drawing lies on or a thin bar
-        if (L.round && !el.hasAttribute('rx') && Math.min(w, h) >= 24 && !(parseFloat(el.getAttribute('x') || 0) === 0 && parseFloat(el.getAttribute('y') || 0) === 0)) el.setAttribute('rx', String(Math.min(L.round, Math.min(w, h) / 4)));
+        if (L.canvasGrad && !(st && st.bg) && !expBgSet && isCanvasRect(el)) {
+          const c = readColor(origFill);
+          if (c && c.s < 0.2 && c.l > 0.9) {
+            ensureExpDefs();
+            el.setAttribute('fill', 'url(#rb-exp-bg)');
+            expBgSet = true;
+            continue;
+          }
+        }
+        // a panel or a box gets round corners (and subtle depth in Expressive), never the sheet the drawing lies on or a thin bar
+        if (L.round && Math.min(w, h) >= 24 && !isCanvasRect(el) && !(parseFloat(el.getAttribute('x') || 0) === 0 && parseFloat(el.getAttribute('y') || 0) === 0)) {
+          if (!el.hasAttribute('rx')) el.setAttribute('rx', String(Math.min(L.round, Math.min(w, h) / 4)));
+          if (L.canvasGrad && Math.min(w, h) >= 48 && !el.hasAttribute('filter') && el.getAttribute('fill') && el.getAttribute('fill') !== 'none') {
+            ensureExpDefs();
+            el.setAttribute('filter', 'url(#rb-exp-sh)');
+          }
+        }
       }
+    }
+    if (L.canvasGrad && !(st && st.bg) && !expBgSet && hasVb) {
+      ensureExpDefs();
+      const bg = doc.createElementNS(NS, 'rect');
+      bg.setAttribute('x', String(vb[0])); bg.setAttribute('y', String(vb[1]));
+      bg.setAttribute('width', String(vb[2])); bg.setAttribute('height', String(vb[3]));
+      bg.setAttribute('fill', 'url(#rb-exp-bg)');
+      const after = [...root.children].find((c) => !/^(style|defs|title|desc)$/i.test(c.nodeName));
+      root.insertBefore(bg, after || null);
     }
     if (sheet) { const holder = new DOMParser().parseFromString(`<svg xmlns="http://www.w3.org/2000/svg">${sheet}</svg>`, 'image/svg+xml').documentElement.firstChild; root.insertBefore(doc.importNode(holder, true), root.firstChild); }
     return new XMLSerializer().serializeToString(root);

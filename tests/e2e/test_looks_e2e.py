@@ -219,7 +219,10 @@ def test_each_style_redraws_a_drawing_and_not_only_its_type(ctx, server):
     }""", DRAWING)
     for look, m in made.items():
         assert m["bad"] == 0, look
-        assert m["sheet"].lower() == "#ffffff", (look, m["sheet"])  # the sheet it lies on stays white
+        if look == "expressive":
+            assert m["sheet"] == "url(#rb-exp-bg)", (look, m["sheet"])
+        else:
+            assert m["sheet"].lower() == "#ffffff", (look, m["sheet"])  # the sheet it lies on stays white
     assert len({m["text"] for m in made.values()}) == 4  # no two styles give the same picture
     pres, paper, mini, expr = (made[k] for k in ("presentation", "paper", "minimal", "expressive"))
     # Presentation: the drawing as it was made

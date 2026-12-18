@@ -3481,10 +3481,10 @@ CHAT_EXTRAS = (
     "\n\nFIGURES: draw one when the user asks for it, or when the answer can't be clear without it. For numbers "
     "use a ```chart block; for a flowchart, pipeline, mechanism or architecture the user asks to see, a ```diagram "
     "block (both below): the app designs them properly. At most ONE diagram per answer unless the user asks for "
-    "several: never one per section, never one that restates a list, table or text already in the answer, and none "
-    "when the user asked for another format (a chart, a table, slides, a page, code, a summary). Use ```mermaid "
+    "several or for slides that need them: never one per section, never one that restates a list, table or text already in the answer, and none "
+    "when the user asked for another format (a chart, a table, a page, code, a summary). Use ```mermaid "
     "only for a sequenceDiagram, mindmap or pie (labels in double quotes, short and plain). For a custom "
-    "illustration use a ```svg block (self-contained, viewBox set, no scripts or links). Code in other languages (Python, Vega, Chart.js) is shown as code, not drawn.")
+    "illustration or scientific schematic use a ```svg block (self-contained, viewBox set, no scripts or links). Code in other languages (Python, Vega, Chart.js) is shown as code, not drawn.")
 # Memory (app/memory.py about.md): what the AI may keep about the user. Sent only when it may (_remember_allowed).
 REMEMBER_RULE = (
     "\n\nIf the user tells you something lasting about themselves or their "
@@ -3543,7 +3543,11 @@ def _format_extras(body) -> str:
     only = None
     try:
         q, mk = getattr(body, "question", ""), getattr(body, "make", "")
-        hit = intent.forced(q, mk) or intent.detect(q) or intent.figure_again(q, getattr(body, "history", None))
+        hit = (intent.forced(q, mk)
+               or (intent.forced(q, "slides") if intent.slides_asked(q) else None)
+               or intent.forced(q, intent.asked(q))
+               or intent.detect(q)
+               or intent.figure_again(q, getattr(body, "history", None)))
         kind = (hit or {}).get("kind") or ""
         scoped = {
             "page": ("page", "explore"),
@@ -3551,13 +3555,17 @@ def _format_extras(body) -> str:
             "chart": ("page", "python", "chart", "explore") if net_on else ("chart", "explore"),
             "diagram": ("page", "svg", "diagram") if net_on else ("diagram", "svg"),
             "svg": ("page", "svg", "diagram") if net_on else ("svg", "diagram"),
-            "slides": ("slides", "chart", "diagram", "svg"),
+            "slides": ("slides", "svg", "chart", "diagram"),
             "python": ("python", "page", "chart") if net_on else ("python", "chart"),
             "manim": ("page", "manim"),
         }
         only = scoped.get(kind)
         if only and kind == "diagram" and ((hit or {}).get("figure") or intent.FIGURE_ASKED.search(str(q or ""))):
             only += ("chart",)  # "a figure" of numbers is a chart
+        if only and kind == "chart" and ((hit or {}).get("alt") == "diagram"
+                                         or intent.FIGURE_ASKED.search(str(q or ""))
+                                         or intent.DETAIL_WORDS.search(str(q or ""))):
+            only += ("svg",)  # an advanced/annotated figure may be drawn as a multi-panel svg
     except Exception:
         only = None
     net = formats.PAGE_NET if net_on else ""
@@ -3623,7 +3631,9 @@ def _make_level(body, scope: str) -> dict:
     "line"}. quick for a turn that makes nothing, and for a round of an answer (it keeps what it was sent)."""
     from . import formats, intent
     q = str(getattr(body, "question", "") or "")
-    kind = intent.make_kind(getattr(body, "make", "")) or ("slides" if intent.slides_asked(q) else intent.asked(q))
+    kind = (intent.make_kind(getattr(body, "make", ""))
+            or ("slides" if intent.slides_asked(q) else intent.asked(q))
+            or ("diagram" if intent.FIGURE_ASKED.search(q) else ""))
     if not kind or _round_of(body):
         return {"level": "quick", "rule": "none", "kind": kind, "line": ""}
     hist = getattr(body, "history", None) or []
