@@ -204,7 +204,10 @@
     const loose = d.items.filter((i) => i.status === 'deck' && !i.library_id && !known.has(i.search));
     if (loose.length) kids.push(h('section', { class: 'fp-search fp-loose' }, h('div', { class: 'fp-search-h' }, h('span', { class: 'fp-topic', text: 'Put back on deck' })), ...loose.map((it) => paperRow(it))));
     if (dismissed.length) {
-      kids.push(h('details', { class: 'fp-dismissed' }, h('summary', { text: `Dismissed (${dismissed.length})` }), dismissed.map((it) => paperRow(it))));
+      // open stays open: the deck is drawn again whenever the queue is read (a search ending, the window coming
+      // back, a paper put back), and the list you had opened shut itself under the pointer
+      const was = box.querySelector('details.fp-dismissed');
+      kids.push(h('details', { class: 'fp-dismissed', open: !!(was && was.open) || null }, h('summary', { text: `Dismissed (${dismissed.length})` }), dismissed.map((it) => paperRow(it))));
     }
     box.replaceChildren(...kids);
   }

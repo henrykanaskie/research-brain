@@ -62,6 +62,11 @@ def test_clear_all_empties_the_queue_and_a_paper_can_be_put_back(ctx, server):
     gone = deck.locator("details.fp-dismissed")
     expect(gone.locator("summary")).to_have_text("Dismissed (3)")
     gone.locator("summary").click()
+    # the list stays open when the queue is read and drawn again (it shut itself, and the button under the
+    # pointer was gone: the release build of 3.0.7 failed here)
+    page.evaluate("window.__rbFinder.refresh()")
+    expect(deck.locator("details.fp-dismissed[open] .fp-paper")).to_have_count(3)
+    gone = deck.locator("details.fp-dismissed")
     gone.locator(".fp-paper", has_text="Proposed paper 2").locator("button", has_text="Put back on deck").click()
     back = deck.locator(".fp-loose .fp-paper")
     expect(back).to_have_count(1)
