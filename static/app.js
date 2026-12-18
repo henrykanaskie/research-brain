@@ -6002,8 +6002,11 @@
     }
     if (seq !== openSeq) return;
     indexNote(note);
-    S.cur = note;
-    S.patch = {};
+    // the note already open, read again (clicked in a list while it was open): what was changed while it was being
+    // read is kept and saved. It was thrown away, so a status chosen in that moment silently went back.
+    const mine = S.cur && S.cur.id === note.id ? S.patch : {};
+    S.cur = Object.assign(note, mine);
+    S.patch = mine;
     S.saveErr = null;
     renderPanel();
     emit('panel', { id: note.id, type: note.type || 'note' });
