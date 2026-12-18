@@ -734,17 +734,23 @@ from . import chatfiles  # noqa: E402
 
 @app.post("/api/chat/file")
 async def api_chat_file(file: UploadFile = File(...)):
-    """A PDF for this chat only: its text is read and held in memory, the upload is deleted, nothing joins the
-    library. Returns {id, name, pages, chars, scanned}."""
+    """A PDF for this chat only: its text and bytes are held in memory (so vision agents also see its pages), the
+    upload is deleted, nothing joins the library. Returns {id, name, pages, chars, scanned}."""
     tmp = await _save_upload(file)
+    pdf_bytes = None
     try:
         try:
             text, _title = await run_in_threadpool(extract, tmp, 200)
         except Exception as e:  # noqa: BLE001 (whatever the parser says, in words)
             raise HTTPException(400, f"That PDF couldn't be read: {why_unreadable(tmp, e)}")
+        try:
+            if tmp.stat().st_size <= chatfiles.MAX_PDF_BYTES:
+                pdf_bytes = tmp.read_bytes()
+        except OSError:
+            pdf_bytes = None
     finally:
         shutil.rmtree(tmp.parent, ignore_errors=True)
-    return chatfiles.add(file.filename or "", text)
+    return chatfiles.add(file.filename or "", text, pdf_bytes=pdf_bytes)
 
 
 @app.delete("/api/chat/file/{fid}")
@@ -3803,36 +3809,63 @@ def _vision_pdf(nid: str):
 
 
 def _vision(body, extra: dict, first: int = 1, papers: list[dict] | None = None) -> dict:
-    """Pictures of the pages, figures and tables the question names (app/pdfvision.py), or their text for an AI
-    that can't see; extra["views"] lists them for the answer's footer."""
+    """Pictures of attached chat PDFs (app/chatfiles.py) and library paper pages/figures/tables (app/pdfvision.py),
+    or their text for an AI that can't see; extra["views"] lists them for the answer's footer."""
     from . import pdfvision
-    none = {"images": [], "views": [], "note": ""}
-    explicit = [v for v in (getattr(body, "views", None) or []) if isinstance(v, dict)][:pdfvision.MAX_REFS]
-    if not explicit and not pdfvision.refs(body.question, getattr(body, "page", None)):
-        return none
+    out = {"images": [], "views": [], "note": ""}
     agent = _ai_agent()
     sees = bool(agent is not None and getattr(agent, "reads_images", False))
-    try:
-        papers = _vision_papers(body, extra, agent) if papers is None else papers
-        want = [{"paper": str(v.get("paper") or ""), "kind": str(v.get("kind") or "page"), "n": int(v.get("n") or 0)}
-                for v in explicit if str(v.get("kind")) in ("page", "figure", "table") and int(v.get("n") or 0) > 0]
-        vis = pdfvision.gather(body.question, papers, _vision_pdf, sees, page=getattr(body, "page", None),
-                               explicit=want or None, first=first)
-    except Exception as e:  # pictures are never worth a failed answer
-        print(f"[research_brain] pdfvision: {e!r}")
-        return none
-    if vis["views"]:
-        extra["views"] = vis["views"]
-    return vis
+    # 1. Uploaded chat PDFs: always visually inspect pages alongside the text layer when the AI can see images
+    file_ids = [i for i in (getattr(body, "files", None) or []) if str(i).strip()]
+    if file_ids and sees:
+        try:
+            cfiles = chatfiles.take(file_ids)
+            fvis = chatfiles.render_images(cfiles, body.question, first=first)
+            if fvis["images"]:
+                out["images"].extend(fvis["images"])
+                out["views"].extend(fvis["views"])
+                out["note"] += fvis["note"]
+        except Exception as e:  # pictures are never worth a failed answer
+            print(f"[research_brain] chatfiles vision: {e!r}")
+    # 2. Library papers: explicit refs, or automatic visual pages when chatting about/with a specific paper
+    explicit = [v for v in (getattr(body, "views", None) or []) if isinstance(v, dict)][:pdfvision.MAX_REFS]
+    has_ref = bool(explicit or pdfvision.refs(body.question, getattr(body, "page", None)))
+    auto_paper = bool(getattr(body, "paper", None) or getattr(body, "attach", None) or getattr(body, "page", None))
+    if has_ref or (auto_paper and sees and not out["images"]):
+        try:
+            papers = _vision_papers(body, extra, agent) if papers is None else papers
+            want = [{"paper": str(v.get("paper") or ""), "kind": str(v.get("kind") or "page"), "n": int(v.get("n") or 0)}
+                    for v in explicit if str(v.get("kind")) in ("page", "figure", "table") and int(v.get("n") or 0) > 0]
+            vis = pdfvision.gather(body.question, papers, _vision_pdf, sees, page=getattr(body, "page", None),
+                                   explicit=want or None, first=first + len(out["images"]),
+                                   auto=auto_paper and not out["images"])
+            if vis["images"]:
+                out["images"].extend(vis["images"])
+            if vis["views"]:
+                out["views"].extend(vis["views"])
+            if vis["note"]:
+                out["note"] += vis["note"]
+        except Exception as e:  # pictures are never worth a failed answer
+            print(f"[research_brain] pdfvision: {e!r}")
+    if out["views"]:
+        extra["views"] = out["views"]
+    return out
 
 
 def _vision_wanted(body) -> bool:
-    """Will this question send pictures of library pages (so it can't go through a text-only live session)?"""
+    """Will this question send pictures of uploaded PDFs or library pages (so it can't go through a text-only live session)?"""
     from . import pdfvision
     agent = _ai_agent()
     if agent is None or not getattr(agent, "reads_images", False):
         return False
-    return bool(getattr(body, "views", None)) or bool(pdfvision.refs(body.question, getattr(body, "page", None)))
+    if any(chatfiles.get(i) and chatfiles.get(i).get("pdf") for i in (getattr(body, "files", None) or [])):
+        return True
+    if getattr(body, "views", None) or pdfvision.refs(body.question, getattr(body, "page", None)):
+        return True
+    pid = getattr(body, "paper", None)
+    if pid and _vision_pdf(pid):
+        return True
+    return any(_vision_pdf(a) for a in (getattr(body, "attach", None) or []))
 
 
 def _show_instruction() -> str:
@@ -5550,7 +5583,7 @@ def _general_vision_papers(body, extra: dict) -> list[dict]:
     it names by title or by author and year (app/pdfvision.py named) or as library context resolves them (part of
     a title, a described paper). Only papers the AI may see."""
     from . import pdfvision
-    if not (getattr(body, "views", None) or pdfvision.refs(body.question)):
+    if not (getattr(body, "views", None) or getattr(body, "attach", None) or pdfvision.refs(body.question)):
         return []
     agent = _ai_agent()
     vis = _ai_visible(index()["by_id"])

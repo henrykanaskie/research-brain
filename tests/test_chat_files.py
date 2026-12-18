@@ -107,3 +107,21 @@ def test_a_file_no_longer_held_and_other_refusals_are_said(client):
     sent.clear()
     assert c.post("/api/general/stream", json={"question": "What is this?", "files": [blank["id"]]}).status_code == 200
     assert "No text could be read from this PDF" in sent[-1][1]
+
+
+def test_uploaded_chat_pdf_also_sends_visual_page_images(client):
+    srv, c, sent = client
+    slides_pdf = _pdf([[f"Slide {i}: Hall thruster visual"] for i in range(1, 9)])
+    f = _give(c, slides_pdf, "my_slides.pdf")
+    assert f["pages"] == 8
+    # General question about the uploaded slides PDF sends rendered page images alongside the text layer
+    r = c.post("/api/general/stream", json={"question": "Review my slides", "files": [f["id"]]})
+    assert r.status_code == 200, r.text
+    assert "saw 6 images" in r.text  # MAX_IMAGES = 6 sampled across the 8 slides
+    assert "ATTACHED PDF PAGES, SHOWN AS IMAGES" in sent[-1][1]
+    # Asking about specific slides renders those exact slide pages
+    sent.clear()
+    r2 = c.post("/api/chat/stream", json={"question": "Check slide 3 and slide 7", "files": [f["id"]]})
+    assert r2.status_code == 200, r2.text
+    assert "saw 2 images" in r2.text
+    assert "p. 3 of “my_slides.pdf”" in sent[-1][1] and "p. 7 of “my_slides.pdf”" in sent[-1][1]

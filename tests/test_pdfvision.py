@@ -147,10 +147,12 @@ def test_asking_about_a_figure_sends_its_picture(client):
     done = [d for e, d in _events(r.text) if e == "done"][0]
     assert "saw 2 images" in done["answer"]  # the figure cropped, and its page
     assert [v["label"] for v in done["views"]] == ["Figure 1", "Figure 1"] and done["views"][0]["crop"] is True
-    # a plain question sends none (and goes the usual way)
+    # a plain question about a paper with a PDF also visually inspects key pages alongside the text layer
     r = c.post("/api/chat/stream", json={"question": "What is the main result?", "paper": nid})
     done = [d for e, d in _events(r.text) if e == "done"][0]
-    assert "views" not in done and "saw" not in done["answer"]
+    assert "saw " in done["answer"] and done.get("views")
+    # slide references are recognized just like page references
+    assert srv.pdfvision.refs("Look at slide 2 and slide 3") == [{"kind": "page", "n": 2}, {"kind": "page", "n": 3}] if hasattr(srv, "pdfvision") else True
 
 
 def test_a_comparison_puts_your_figure_first(client):

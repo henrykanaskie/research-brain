@@ -31,12 +31,12 @@ PAGE_TEXT = 3500        # characters of a page's text for an AI that can't see i
 _NUM = r"(\d{1,3})(?:\s*\(?([a-h])\)?)?(?![\d.,]\d)"
 _FIG_RE = re.compile(r"\b(?:fig(?:ure)?s?|figs)\.?\s*" + _NUM, re.I)
 _TAB_RE = re.compile(r"\b(?:tables?|tabs?\.)\s*" + _NUM, re.I)
-_PAGE_RE = re.compile(r"\b(?:pages?|pg\.?|pp?\.)\s*(\d{1,4})\b", re.I)
-_THIS_RE = re.compile(r"\b(?:this|the current|the open|that)\s+(page|figure|fig\.?|plot|graph|table|diagram|panel)\b", re.I)
+_PAGE_RE = re.compile(r"\b(?:slides?|pages?|pg\.?|pp?\.)\s*(\d{1,4})\b", re.I)
+_THIS_RE = re.compile(r"\b(?:this|the current|the open|that)\s+(page|slide|figure|fig\.?|plot|graph|table|diagram|panel)\b", re.I)
 COMPARE_RE = re.compile(r"\b(reproduc\w*|replicat\w*|recreat\w*|compar\w*|match\w*|look(?:s)? like|same as|"
                         r"differ\w*|faithful\w*|accurate\w*|how close|how well|check (?:it|your|the) )", re.I)
 # the AI asking to see something it wasn't shown: [[show: <paper title or id> p. 5]] or [[show: <paper> figure 2]]
-SHOW_RE = re.compile(r"\[\[show:\s*([^\[\]\n]{1,200}?)\s*(?:,\s*|\s+)(p\.?|page|fig(?:ure)?\.?|table)\s*(\d{1,4})\s*\]\]", re.I)
+SHOW_RE = re.compile(r"\[\[show:\s*([^\[\]\n]{1,200}?)\s*(?:,\s*|\s+)(p\.?|page|slide|fig(?:ure)?\.?|table)\s*(\d{1,4})\s*\]\]", re.I)
 
 
 def refs(question: str, page: int | None = None) -> list[dict]:
@@ -330,18 +330,88 @@ def _ordinal(n: int) -> str:
     return f"{n}{'th' if 10 <= n % 100 <= 20 else {1: 'st', 2: 'nd', 3: 'rd'}.get(n % 10, 'th')}"
 
 
+def auto_pages(pdf: Path, current_page: int | None = None, limit: int = MAX_IMAGES) -> list[int]:
+    """0-indexed pages to visually attach for a paper/slide PDF when the question did not name specific pages:
+    starts with the open viewer page (if any), then all pages if short (<= limit), else page 1 + figure-bearing
+    pages (likely_pages) + evenly-spaced pages up to `limit`."""
+    total = page_count(pdf)
+    if total <= 0 or limit <= 0:
+        return []
+    out: list[int] = []
+    if current_page and 1 <= int(current_page) <= total:
+        out.append(int(current_page) - 1)
+    if total <= limit:
+        for i in range(total):
+            if i not in out:
+                out.append(i)
+        return out[:limit]
+    if 0 not in out:
+        out.append(0)
+    try:
+        for i in likely_pages(pdf, limit=limit):
+            if 0 <= i < total and i not in out:
+                out.append(i)
+                if len(out) >= limit:
+                    return out[:limit]
+    except Exception:  # noqa: BLE001
+        pass
+    # Fill remaining slots evenly across the PDF so slide decks & multi-page papers get broad visual coverage
+    if len(out) < limit and limit > 1:
+        for k in range(limit):
+            idx = round(k * (total - 1) / (limit - 1))
+            if idx not in out:
+                out.append(idx)
+                if len(out) >= limit:
+                    break
+    return out[:limit]
+
+
 def gather(question: str, papers: list[dict], pdf_of, sees: bool, page: int | None = None,
-           explicit: list[dict] | None = None, room: int = MAX_IMAGES, first: int = 1) -> dict:
+           explicit: list[dict] | None = None, room: int = MAX_IMAGES, first: int = 1,
+           auto: bool = False) -> dict:
     """The pictures (or, for an AI that can't see, the text) of what the question points at.
 
     papers: candidate papers in order of preference [{"id", "title"}] (the paper being asked about first, then the
     sources found for the question). pdf_of(id) -> Path of its PDF or None. explicit: what the AI asked to see
-    ([{"paper", "kind", "n"}], from [[show: ...]]). Returns {"images": [(media type, base64)], "views": [{paper,
-    title, page, label, crop}], "note": text for the AI}. Nothing found: empty lists and "".
+    ([{"paper", "kind", "n"}], from [[show: ...]]). When `auto` is True and `sees` is True and no specific page/figure
+    was named, automatically renders key pages of the primary paper so the AI sees visuals alongside the text layer.
+    Returns {"images": [(media type, base64)], "views": [{paper, title, page, label, crop}], "note": text for the AI}.
+    Nothing found: empty lists and "".
     """
     wanted = [dict(r) for r in (explicit or [])] or [dict(r) for r in refs(question, page)]
     out = {"images": [], "views": [], "note": ""}
-    if not wanted or not papers or room <= 0:
+    if not papers or room <= 0:
+        return out
+    if not wanted:
+        if not (auto and sees):
+            return out
+        p = papers[0]
+        pdf = pdf_of(p["id"])
+        if not pdf:
+            return out
+        try:
+            idxs = auto_pages(pdf, page, limit=min(room, MAX_IMAGES))
+        except Exception as e:  # noqa: BLE001
+            print(f"[research_brain] pdfvision auto: {p['id']}: {e!r}")
+            return out
+        if not idxs:
+            return out
+        title = p.get("title") or p["id"]
+        lines = []
+        for j in idxs:
+            try:
+                png = render(pdf, j, None)
+            except Exception as e:  # noqa: BLE001
+                print(f"[research_brain] pdfvision render: {e!r}")
+                continue
+            out["images"].append(("image/png", base64.b64encode(png).decode("ascii")))
+            out["views"].append({"paper": p["id"], "title": title, "page": j + 1, "label": f"p. {j + 1}", "crop": False})
+            lines.append(f"- Image {first + len(out['images']) - 1}: p. {j + 1} of “{title}”.")
+        if not out["images"]:
+            return out
+        head = ("PAGES FROM THE PAPER'S PDF, ATTACHED AS IMAGES (the app drew these pages from the PDF alongside the "
+                "text layer; look closely at the visuals, slides, figures, charts, layout and labels, not just the text):")
+        out["note"] = "\n\n" + head + "\n" + "\n".join(lines)
         return out
     lines: list[str] = []
     texts: list[str] = []
@@ -431,7 +501,7 @@ def show_requests(answer: str, papers: list[dict]) -> list[dict]:
     out = []
     for m in SHOW_RE.finditer(str(answer or "")):
         name, what, n = m.group(1).strip().strip("“”\"'"), m.group(2).lower(), int(m.group(3))
-        kind = "page" if what.startswith("p") else ("table" if what.startswith("t") else "figure")
+        kind = "page" if what.startswith(("p", "s")) else ("table" if what.startswith("t") else "figure")
         key = re.sub(r"\W+", " ", name.lower()).strip()
         pick = None
         for p in papers:
