@@ -27,18 +27,20 @@
     return n;
   };
 
-  let deck = null;  // { id, name, info (what was read: counts), share } or { pending: true, name }
+  let deck = null;  // { id, name, info (what was read: counts), share, file } or { pending: true, name }
   let seq = 0;
 
   const row = el('div', { class: 'cmp-mimic', hidden: '' });
   const name = el('button', { type: 'button', class: 'cmp-mimic-name', 'aria-haspopup': 'true', 'aria-expanded': 'false' });
+  const readBtn = el('button', { type: 'button', class: 'cmp-mimic-read', text: 'Read slides, figures & notes',
+    title: 'Attach this PowerPoint to ask about its slide text, embedded figures, and speaker notes instead of mimicking its layout' });
   const x = el('button', { type: 'button', class: 'cmp-mimic-x', text: '×' });
   const what = el('p', { class: 'cmp-mimic-what' });
   const share = el('input', { type: 'checkbox', id: 'cmp-mimic-share' });
   const menu = el('div', { class: 'cmp-mimic-menu', role: 'group', 'aria-label': 'The deck to mimic', hidden: '' }, what,
     el('label', { class: 'cmp-mimic-share', for: 'cmp-mimic-share' }, share, el('span', { text: 'Also share its slide titles and table headings' })),
     el('p', { class: 'cmp-mimic-note', text: 'Off: the AI is told only the kinds of slide and their order. The file stays on this computer, with your slide templates.' }));
-  row.append(el('span', { class: 'cmp-mimic-chip' }, name, x), menu);
+  row.append(el('span', { class: 'cmp-mimic-chip' }, name, readBtn, x), menu);
   box.insertBefore(row, box.firstChild);
 
   const SAY = { title: 'title', outline: 'outline', section: 'section', bullets: 'slide of points', 'two-column': 'two-column slide',
@@ -64,6 +66,7 @@
     name.textContent = deck.pending ? `Reading ${deck.name}…` : `Mimic: ${deck.name}`;
     name.title = deck.pending ? 'Reading the deck on this computer' : 'What was read from this deck, and what the AI is told';
     name.disabled = !!deck.pending;
+    readBtn.hidden = !!deck.pending || !deck.file;
     x.title = 'Do not mimic this deck';
     x.setAttribute('aria-label', `Do not mimic ${deck.name}`);
     what.textContent = described(deck.info);
@@ -78,6 +81,15 @@
   });
   x.addEventListener('mousedown', (e) => e.preventDefault());
   x.addEventListener('click', () => { clear(); ta.focus(); });
+  readBtn.addEventListener('mousedown', (e) => e.preventDefault());
+  readBtn.addEventListener('click', () => {
+    const f = deck && deck.file;
+    if (!f || !window.__rbChatFiles || !window.__rbChatFiles.add) return;
+    clear();
+    if (window.__rbMake && window.__rbMake.get && window.__rbMake.get() === 'slides') window.__rbMake.set('');
+    window.__rbChatFiles.add([f]);
+    ta.focus();
+  });
   // Esc closes what the chip opened, and only that (not the chat behind it)
   document.addEventListener('keydown', (e) => {
     if (e.key !== 'Escape' || menu.hidden) return;
@@ -111,7 +123,7 @@
       try { t = await res.json(); } catch { t = null; }
       if (!res.ok || !t) throw new Error((t && typeof t.detail === 'string' && t.detail) || 'That deck could not be read');
       if (mine !== seq) return;  // removed, or another deck given, while this one was read
-      deck = { id: t.id, name: t.name, info: t.mimic || null, share: !!(t.mimic && t.mimic.share) };
+      deck = { id: t.id, name: t.name, info: t.mimic || null, share: !!(t.mimic && t.mimic.share), file };
       if (window.__rbMake && window.__rbMake.set) window.__rbMake.set('slides');  // giving a deck counts as picking Slides
       toast(`“${t.name}” will be mimicked by the next slides you ask for.`, 'ok');
     } catch (e) {
@@ -151,7 +163,7 @@
       const t = await live.cloudFetch(url, () => { if (mine === seq) toast('Sign in to OneDrive in the window that opened.', 'info', { ms: 9000 }); }, 'deck');
       if (!t || !t.id) throw new Error('That deck could not be downloaded from OneDrive');
       if (mine !== seq) return;
-      deck = { id: t.id, name: t.name, info: t.mimic || null, share: !!(t.mimic && t.mimic.share) };
+      deck = { id: t.id, name: t.name, info: t.mimic || null, share: !!(t.mimic && t.mimic.share), file };
       if (window.__rbMake && window.__rbMake.set) window.__rbMake.set('slides');
       toast(`“${t.name}” will be mimicked by the next slides you ask for.`, 'ok');
     } catch (e) {

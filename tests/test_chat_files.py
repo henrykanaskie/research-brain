@@ -111,17 +111,73 @@ def test_a_file_no_longer_held_and_other_refusals_are_said(client):
 
 def test_uploaded_chat_pdf_also_sends_visual_page_images(client):
     srv, c, sent = client
-    slides_pdf = _pdf([[f"Slide {i}: Hall thruster visual"] for i in range(1, 9)])
+    slides_pdf = _pdf([[f"Slide {i}: Hall thruster visual"] for i in range(1, 13)])
     f = _give(c, slides_pdf, "my_slides.pdf")
-    assert f["pages"] == 8
+    assert f["pages"] == 12
     # General question about the uploaded slides PDF sends rendered page images alongside the text layer
     r = c.post("/api/general/stream", json={"question": "Review my slides", "files": [f["id"]]})
     assert r.status_code == 200, r.text
-    assert "saw 6 images" in r.text  # MAX_IMAGES = 6 sampled across the 8 slides
-    assert "ATTACHED PDF PAGES, SHOWN AS IMAGES" in sent[-1][1]
+    assert "saw 10 images" in r.text  # MAX_IMAGES = 10 sampled across the 12 slides
+    assert "ATTACHED FILE VISUALS, SHOWN AS IMAGES" in sent[-1][1]
     # Asking about specific slides renders those exact slide pages
     sent.clear()
     r2 = c.post("/api/chat/stream", json={"question": "Check slide 3 and slide 7", "files": [f["id"]]})
     assert r2.status_code == 200, r2.text
     assert "saw 2 images" in r2.text
     assert "p. 3 of “my_slides.pdf”" in sent[-1][1] and "p. 7 of “my_slides.pdf”" in sent[-1][1]
+
+
+def _pptx_with_figures_and_notes() -> bytes:
+    from PIL import Image
+    from pptx import Presentation
+    from pptx.util import Inches
+
+    def _png(color):
+        b = io.BytesIO()
+        Image.new("RGB", (240, 160), color).save(b, format="PNG")
+        b.seek(0)
+        return b
+
+    prs = Presentation()
+    logo_bytes = _png((10, 20, 30)).getvalue()
+    for i, (title, note, fig_color) in enumerate([
+        ("Hall Thruster Overview", "Mention the 20 kHz breathing mode in our talk.", (31, 111, 191)),
+        ("Ionization Zone", "Highlight electron temperature peaking at 28 eV.", (192, 57, 43)),
+        ("Plume Divergence", "Discuss cathode coupling and efficiency.", None),
+        ("Summary", "Wrap up with next steps.", (40, 140, 80)),
+    ], start=1):
+        sl = prs.slides.add_slide(prs.slide_layouts[5])
+        sl.shapes.title.text = title
+        # Repeating logo on all 4 slides (should be filtered out as a template logo!)
+        sl.shapes.add_picture(io.BytesIO(logo_bytes), Inches(0.2), Inches(0.2), width=Inches(0.8))
+        if fig_color is not None:
+            sl.shapes.add_picture(_png(fig_color), Inches(1.5), Inches(1.5), width=Inches(4.0))
+        sl.notes_slide.notes_text_frame.text = note
+    out = io.BytesIO()
+    prs.save(out)
+    return out.getvalue()
+
+
+def test_uploaded_pptx_reads_slides_speaker_notes_and_figures(client):
+    srv, c, sent = client
+    raw = _pptx_with_figures_and_notes()
+    r = c.post("/api/chat/file", files={"file": ("seminar.pptx", raw, "application/vnd.openxmlformats-officedocument.presentationml.presentation")})
+    assert r.status_code == 200, r.text
+    f = r.json()
+    assert f["kind"] == "pptx" and f["pages"] == 4 and f["figures"] == 3 and f["scanned"] is False
+    # General question gets all 3 real figures (repeating 4-slide logo filtered out) + full text & speaker notes
+    sent.clear()
+    r1 = c.post("/api/general/stream", json={"question": "Review my slides and speaker notes", "files": [f["id"]]})
+    assert r1.status_code == 200, r1.text
+    assert "saw 3 images" in r1.text
+    ctx = sent[-1][1]
+    assert "ATTACHED PRESENTATION: seminar.pptx, 4 slides, 3 figures" in ctx
+    assert "Mention the 20 kHz breathing mode in our talk." in ctx
+    assert "Highlight electron temperature peaking at 28 eV." in ctx
+    assert "Figure on slide 1 of “seminar.pptx”" in ctx and "Figure on slide 2 of “seminar.pptx”" in ctx
+    # Asking about slide 2 specifically sends only slide 2's figure
+    sent.clear()
+    r2 = c.post("/api/chat/stream", json={"question": "Look closely at slide 2", "files": [f["id"]]})
+    assert r2.status_code == 200, r2.text
+    assert "saw 1 image" in r2.text
+    assert "Figure on slide 2 of “seminar.pptx”" in sent[-1][1]

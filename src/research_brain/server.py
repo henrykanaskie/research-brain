@@ -684,14 +684,14 @@ class ChatIn(_HistoryIn):
 
 # ---------------------------------------------------------------- images in a chat (pasted, dropped or attached)
 IMAGE_TYPES = ("image/png", "image/jpeg", "image/gif", "image/webp")
-IMAGE_MAX = 5
+IMAGE_MAX = 10
 IMAGE_MAX_BYTES = 5 * 1024 * 1024
 IMAGE_NOTE = ("\n\nThe user attached {n} image{s} to this QUESTION (shown with it). Look at {them} closely and use "
               "what {they} show{v} in your answer; say so if something in {them} is unreadable.")
 
 
 def _chat_images(images) -> list[tuple[str, str]]:
-    """[(media type, base64)] from a request's images, checked: at most 5, PNG, JPEG, GIF or WebP, each at most
+    """[(media type, base64)] from a request's images, checked: at most 10, PNG, JPEG, GIF or WebP, each at most
     5 MB once decoded, and really that format (its first bytes). Raises 400 otherwise."""
     import base64
     import binascii
@@ -734,11 +734,19 @@ from . import chatfiles  # noqa: E402
 
 @app.post("/api/chat/file")
 async def api_chat_file(file: UploadFile = File(...)):
-    """A PDF for this chat only: its text and bytes are held in memory (so vision agents also see its pages), the
-    upload is deleted, nothing joins the library. Returns {id, name, pages, chars, scanned}."""
-    tmp = await _save_upload(file)
+    """A PDF or PowerPoint (.pptx/.potx) for this chat only: its text, speaker notes, and visuals/figures are held
+    in memory (so vision agents also see them), the upload is deleted, nothing joins the library."""
+    fname = file.filename or ""
+    is_pptx = Path(fname).suffix.lower() in (".pptx", ".potx")
+    tmp = await _save_upload(file, allow_pptx=is_pptx)
     pdf_bytes = None
     try:
+        if is_pptx:
+            try:
+                text, slides_count, figures = await run_in_threadpool(chatfiles.extract_pptx, tmp)
+            except Exception as e:  # noqa: BLE001
+                raise HTTPException(400, f"That PowerPoint file couldn't be read: {e}")
+            return chatfiles.add_pptx(fname, text, slides_count, figures)
         try:
             text, _title = await run_in_threadpool(extract, tmp, 200)
         except Exception as e:  # noqa: BLE001 (whatever the parser says, in words)
@@ -750,7 +758,7 @@ async def api_chat_file(file: UploadFile = File(...)):
             pdf_bytes = None
     finally:
         shutil.rmtree(tmp.parent, ignore_errors=True)
-    return chatfiles.add(file.filename or "", text, pdf_bytes=pdf_bytes)
+    return chatfiles.add(fname, text, pdf_bytes=pdf_bytes)
 
 
 @app.delete("/api/chat/file/{fid}")
@@ -2348,9 +2356,9 @@ def api_search(q: str = "", limit: int = 20, fragments: bool = False):
 
 
 # ---------------------------------------------------------------- import
-async def _save_upload(file: UploadFile) -> Path:
+async def _save_upload(file: UploadFile, allow_pptx: bool = False) -> Path:
     tmpdir = Path(tempfile.mkdtemp(prefix="rb_upload_"))
-    dest = tmpdir / "upload.pdf"
+    dest = tmpdir / ("upload.pptx" if allow_pptx else "upload.pdf")
     size = 0
     try:
         diskspace.ensure_room(Path(store.pdf_dir), getattr(file, "size", None) or 0)
@@ -2358,13 +2366,18 @@ async def _save_upload(file: UploadFile) -> Path:
             while chunk := await file.read(1 << 20):
                 size += len(chunk)
                 if size > MAX_PDF_MB << 20:
-                    raise HTTPException(413, f"PDF is larger than {MAX_PDF_MB} MB")
+                    raise HTTPException(413, f"File is larger than {MAX_PDF_MB} MB")
                 f.write(chunk)
     except BaseException:  # too big, no room, the disk filled up mid-way: no half upload left behind
         shutil.rmtree(tmpdir, ignore_errors=True)
         raise
     with dest.open("rb") as f:
-        if f.read(1024).find(b"%PDF") == -1:
+        head = f.read(1024)
+        if allow_pptx:
+            if not head.startswith(b"PK\x03\x04"):
+                shutil.rmtree(tmpdir, ignore_errors=True)
+                raise HTTPException(400, "That file isn't a PowerPoint (.pptx) file")
+        elif head.find(b"%PDF") == -1:
             shutil.rmtree(tmpdir, ignore_errors=True)
             raise HTTPException(400, "That file isn't a PDF")
     return dest
@@ -3858,7 +3871,8 @@ def _vision_wanted(body) -> bool:
     agent = _ai_agent()
     if agent is None or not getattr(agent, "reads_images", False):
         return False
-    if any(chatfiles.get(i) and chatfiles.get(i).get("pdf") for i in (getattr(body, "files", None) or [])):
+    if any(chatfiles.get(i) and (chatfiles.get(i).get("pdf") or chatfiles.get(i).get("figures"))
+           for i in (getattr(body, "files", None) or [])):
         return True
     if getattr(body, "views", None) or pdfvision.refs(body.question, getattr(body, "page", None)):
         return True

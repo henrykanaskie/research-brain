@@ -1818,7 +1818,9 @@ html .mk-item[aria-checked="true"] svg, html .mk-chip-lbl svg { color: var(--red
 .cmp-mimic .cmp-mimic-name::after { content: "\25BE"; margin-left: 6px; color: var(--ink-2); }
 .cmp-mimic.pending .cmp-mimic-name { color: var(--ink-2); cursor: default; animation: cmpPulse 1s ease-in-out infinite alternate; }
 .cmp-mimic.pending .cmp-mimic-name::after { content: ""; margin: 0; }
-.cmp-mimic .cmp-mimic-x { width: 26px; height: 26px; padding: 0; border: 0; background: none; color: var(--ink-2); font: 15px/1 var(--sans); cursor: pointer; border-radius: 0 8px 8px 0; }
+.cmp-mimic .cmp-mimic-read { flex: none; padding: 5px 8px; border: 0; border-left: 1px solid var(--rule); background: none; color: var(--ink-2); font: 500 12px/1.2 var(--sans); cursor: pointer; white-space: nowrap; }
+.cmp-mimic .cmp-mimic-read:hover { color: var(--ink); background: color-mix(in srgb, var(--ink) 7%, transparent); }
+.cmp-mimic .cmp-mimic-x { width: 26px; height: 26px; padding: 0; border: 0; border-left: 1px solid var(--rule); background: none; color: var(--ink-2); font: 15px/1 var(--sans); cursor: pointer; border-radius: 0 8px 8px 0; }
 .cmp-mimic .cmp-mimic-x:hover, .cmp-mimic .cmp-mimic-name:hover { color: var(--ink); background: color-mix(in srgb, var(--ink) 7%, transparent); }
 .cmp-mimic .cmp-mimic-name:focus-visible, .cmp-mimic .cmp-mimic-x:focus-visible { outline: 2px solid var(--ink-2); outline-offset: 1px; }
 .cmp-mimic .cmp-mimic-menu { margin-top: 6px; padding: 10px 12px; border: 1px solid var(--rule); border-radius: 8px; background: var(--sheet); max-width: 520px;

@@ -23,7 +23,7 @@
   const box = $('.composer', form) || form;
   const left = $('.cmp-left', form);
 
-  const MAX = 5, LONG = 1568, THUMB = 240, MAX_BYTES = 5 * 1024 * 1024;
+  const MAX = 10, LONG = 1568, THUMB = 240, MAX_BYTES = 5 * 1024 * 1024;
   const TYPES = ['image/png', 'image/jpeg', 'image/gif', 'image/webp'];
   let items = [];   // { id, media_type, data (base64), thumb (data URL), name } or { id, pending: true, name }
   let seq = 0;
@@ -67,7 +67,10 @@
       chip.dataset.name = d.name;
       const nm = document.createElement('span'); nm.className = 'cmp-doc-name'; nm.textContent = d.name;
       const meta = document.createElement('span'); meta.className = 'cmp-doc-meta';
-      meta.textContent = d.pending ? 'Reading…' : d.scanned ? 'no readable text' : `PDF, ${d.pages} page${d.pages === 1 ? '' : 's'}`;
+      meta.textContent = d.pending ? 'Reading…' : d.scanned ? 'no readable text'
+        : d.kind === 'pptx'
+          ? `PPTX, ${d.pages} slide${d.pages === 1 ? '' : 's'}${d.figures ? `, ${d.figures} figure${d.figures === 1 ? '' : 's'}` : ''}`
+          : `PDF, ${d.pages} page${d.pages === 1 ? '' : 's'}`;
       chip.title = d.pending ? `Reading ${d.name}` : d.scanned
         ? `${d.name}: no text could be read from it (a scan with no text layer). Add it to your library to have it read as a scan.`
         : `${d.name}: read for this chat only, not added to your library. It goes with your question, and the ones after it until you take it off.`;
@@ -122,7 +125,7 @@
         const out = await r.json().catch(() => ({}));
         if (!r.ok) throw new Error(out.detail || 'That PDF couldn’t be read');
         if (!docs.includes(d)) { fetch(`/api/chat/file/${encodeURIComponent(out.id)}`, { method: 'DELETE' }).catch(() => {}); return; }  // taken off meanwhile
-        Object.assign(d, { id: out.id, name: out.name, pages: out.pages, scanned: !!out.scanned, pending: false });
+        Object.assign(d, { id: out.id, kind: out.kind || 'pdf', name: out.name, pages: out.pages, figures: out.figures || 0, scanned: !!out.scanned, pending: false });
         if (out.scanned) toast(`No text could be read from ${out.name}: it looks like a scan. Add it to your library to have it read as a scan.`, 'info', { ms: 9000 });
       } catch (e) {
         docs = docs.filter((y) => y !== d);
@@ -286,7 +289,9 @@
   };
   window.__rbChatFiles = {
     busy: () => docs.some((d) => d.pending),
-    /** The PDFs that go with a question: [{id, name, sent}]. They go with the next question too. */
+    /** Attach PDFs or PowerPoint files (.pptx/.potx) to read slides, figures and speaker notes in this chat. */
+    add: (files) => addDocs(Array.isArray(files) ? files : [files]),
+    /** The files that go with a question: [{id, name, sent}]. They go with the next question too. */
     list: () => docs.filter((d) => d.id).map((d) => ({ id: d.id, name: d.name, sent: !!d.sent })),
     /** A question went with them: their chips leave the box (they are shown on the message). */
     sent() { for (const d of docs) if (d.id) d.sent = true; paint(); },

@@ -115,7 +115,7 @@ def test_claude_web_call_with_images_sends_both(monkeypatch):
 
 
 @pytest.mark.parametrize("images, why", [
-    ([{"media_type": "image/png", "data": PNG}] * 6, "at most 5"),
+    ([{"media_type": "image/png", "data": PNG}] * 11, "at most 10"),
     ([{"media_type": "image/tiff", "data": PNG}], "PNG, JPEG, GIF or WebP"),
     ([{"media_type": "image/jpeg", "data": PNG}], "isn't the kind of file"),
     ([{"media_type": "image/png", "data": "not base64!!"}], "couldn't be read"),
