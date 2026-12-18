@@ -459,7 +459,8 @@ def ask_images_stream(instruction: str, images: list[tuple[str, str]], system: s
     session has nothing else. Raises ClaudeError."""
     allowed = [t for t in (tools or []) if t in WEB_TOOLS]
     if os.environ.get("RB_FAKE_CLAUDE"):
-        if "FAKE-ANSWER:" in (instruction or "") or "FAKE-HEADINGS" in (instruction or ""):
+        if ("FAKE-ANSWER:" in (instruction or "") or "FAKE-HEADINGS" in (instruction or "")) and (
+                "PAGES AND FIGURES FROM THE LIBRARY, ATTACHED AS IMAGES" not in (instruction or "")):
             text = _fake(instruction, instruction)
         else:
             n = len(images)
