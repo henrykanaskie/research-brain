@@ -7,6 +7,8 @@ Run:  python -m pytest -q tests/e2e/test_dictation_e2e.py
 """
 from __future__ import annotations
 
+import re
+
 import pytest
 
 pytest.importorskip("playwright.sync_api")
@@ -110,3 +112,15 @@ def test_sending_while_dictating_keeps_what_you_were_still_saying(ctx, server):
     expect(ta).to_have_value("")  # nothing lands in the box afterwards
     assert page.evaluate("window.__rbVoice.dictate.stopped") == 1
     expect(page.locator("#btn-chat-mic")).to_have_attribute("aria-pressed", "false")
+
+
+def test_with_the_accurate_model_set_up_the_mic_says_so_once(ctx, server):
+    """The owner, 2026-12-18, with the larger model installed and in use: "i still don't see where i can get the
+    better dictation". Nothing on the screen said it was on."""
+    page = _open(ctx, server)
+    page.evaluate("sessionStorage.removeItem('rb.dictateOffer'); window.__fakeDictate('accurate')")
+    page.locator("#btn-chat-mic").click()
+    said = page.locator(".toast", has_text="Accurate dictation is on: Whisper")
+    expect(said).to_be_visible()
+    expect(page.get_by_role("button", name=re.compile("Set up accurate dictation"))).to_have_count(0)
+    page.keyboard.press("Escape")

@@ -67,8 +67,11 @@
 
   function offerAccurate() {
     const d = wv();
-    if (!d || d.level === 'accurate' || d.setup.state === 'installing') return;
+    if (!d || d.setup.state === 'installing') return;
     try { if (sessionStorage.getItem('rb.dictateOffer') === '1') return; sessionStorage.setItem('rb.dictateOffer', '1'); } catch { /* ok */ }
+    // set up already: said once, since nothing else on the screen shows it (the owner, 2026-12-18, with the larger
+    // model installed and in use: "i still don't see where i can get the better dictation")
+    if (d.level === 'accurate') { toast(`Accurate dictation is on: Whisper ${d.setup.model || 'small.en'}, run on this computer.`, 'info', { ms: 6000 }); return; }
     toast(d.level ? 'Dictation makes fewer mistakes with the larger Whisper model, run on this computer.'
       : 'For accurate dictation (Whisper, run on this computer: nothing you say leaves it), set it up once.', 'info',
     { ms: 12000, action: { label: `Set up accurate dictation (${d.setup.size_mb || 600} MB)`, fn: () => d.install(() => { mic.title = idleTitle(); }) } });
