@@ -46,7 +46,10 @@ class PdfError(ValueError):
 def _limits():  # runs in the child between fork and exec
     try:
         import resource
-        cpu = int(TIMEOUT) + 5
+        # the kernel's own stop, should this program die before its deadline does the stopping. Processor time is
+        # counted on every core at once: a recogniser on four cores uses the 120 s in 30, and was killed on a slow
+        # computer well inside its time (a virtual Mac with no graphics chip). So it is the time on every core.
+        cpu = (int(TIMEOUT) + 5) * max(1, os.cpu_count() or 1)
         resource.setrlimit(resource.RLIMIT_CPU, (cpu, cpu))
         if sys.platform.startswith("linux") and MAX_MEM_MB > 0:
             mem = MAX_MEM_MB << 20
