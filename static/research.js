@@ -32,6 +32,8 @@
   .rs-trail > summary::-webkit-details-marker { display: none; }
   .rs-trail > summary::before { content: ''; width: 0; height: 0; border: 4px solid transparent; border-left: 5px solid var(--ink-2); transform: translateY(1px); }
   .rs-trail[open] > summary::before { transform: rotate(90deg) translateX(1px); }
+  .rs-saying { font-size: 12.5px; color: var(--ink-2); margin: 0 0 6px; }
+  .rs-saying:empty { display: none; }
   .rs-steps { list-style: none; margin: 4px 0 0; padding: 0 0 0 2px; display: flex; flex-direction: column; gap: 3px; }
   .rs-step { display: grid; grid-template-columns: 14px 1fr auto; gap: 6px; align-items: baseline; line-height: 1.4; }
   .rs-step .mk { width: 6px; height: 6px; border-radius: 50%; border: 1px solid var(--machine); transform: translateY(-1px); }
@@ -177,7 +179,7 @@
       if (!el) { rb.renderChat(); return; }
       rb.paintLiveMD(el, text);  // only the block being written; scrolled up to read: what you read stays put
     }, { reveal: true });
-    let text = '';
+    let text = '', answering = false;
     try {
       const r = await stream({ question, history, fast: f === undefined ? R.fast : !!f }, (ev, d) => {
         if (ev === 'step') {
@@ -185,16 +187,20 @@
           if (i === -1) msg.steps.push(d); else msg.steps[i] = d;
           paintTrail(msg);
         } else if (ev === 'delta') {
-          const first = !text;
           text += d.text;
-          if (first) { msg.live = ' '; rb.renderChat(); }
+          // A line the agent writes before a step ("I'll look for the breathing mode measurements") is what it is
+          // doing, not the start of the answer: it was written into the answer, then wiped when the step began
+          // (the owner, 2026-12-17: "the ai starts responding but then cuts off and gives another response").
+          // What is written shows as the answer once it is more than such a line; until then, under the steps.
+          if (!answering && !isAnswer(text)) { paintSaying(msg, text); return; }
+          if (!answering) { answering = true; msg.saying = ''; msg.live = ' '; rb.renderChat(); }
           live.push(text);
         } else if (ev === 'reset') {
-          text = ''; msg.live = ''; live.cancel(); rb.renderChat();
+          text = ''; answering = false; msg.live = ''; live.cancel(); rb.renderChat();
         }
       }, ctl && ctl.signal);
       await live.drain();
-      Object.assign(msg, { pending: false, live: '', content: r.answer || text, sources: r.sources || [], passages: r.passages || [],
+      Object.assign(msg, { pending: false, live: '', saying: '', content: r.answer || text, sources: r.sources || [], passages: r.passages || [],
         ...(r.citecheck ? { citecheck: r.citecheck } : {}),  // static/citecheck.js marks what could not be confirmed
         steps: r.steps || msg.steps, timing: r.timing || {}, ended: r.ended, elapsed: Date.now() - msg.start });
     } catch (e) {
@@ -243,6 +249,16 @@
     d.append(sum, h('ol', { class: 'rs-steps' }, (m.steps || []).map(stepRow)));
     return d;
   }
+  /** More than a line said before a step: a second paragraph, a heading, a list or a table, or longer than a line is. */
+  const isAnswer = (t) => t.length > 240 || /\n\s*\n\s*\S|^\s*(#{1,6}\s|[-*]\s|\d+\.\s|\|)/m.test(t);
+  /** What the agent says it is doing, under its steps while it researches (not kept once it has answered). */
+  function paintSaying(m, text) {
+    m.saying = text.trim();
+    const els = document.querySelectorAll('#chat-log .rs-saying');
+    const el = els[els.length - 1];
+    if (!el || !m.pending) { rb.renderChat(); return; }
+    el.textContent = m.saying;
+  }
   function paintTrail(m) {
     const els = document.querySelectorAll('#chat-log .rs-trail');
     const el = els[els.length - 1];
@@ -268,6 +284,7 @@
         rb.thinkMark ? rb.thinkMark({ mode: 'research' }) : null);
       return h('div', { class: 'msg assistant' }, h('div', { class: 'machine streaming', 'aria-live': 'polite' },
         hd, trail(m),
+        m.live ? null : h('div', { class: 'rs-saying', text: m.saying || '' }),
         m.live ? h('div', { class: 'msg-body md rs-live', html: rb.partialMD(m.live) }) : null));
     }
     const src = (m.sources || []).length ? h('details', { class: 'sources' },
