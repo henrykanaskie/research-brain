@@ -163,7 +163,7 @@
       const t = await live.cloudFetch(url, () => { if (mine === seq) toast('Sign in to OneDrive in the window that opened.', 'info', { ms: 9000 }); }, 'deck');
       if (!t || !t.id) throw new Error('That deck could not be downloaded from OneDrive');
       if (mine !== seq) return;
-      deck = { id: t.id, name: t.name, info: t.mimic || null, share: !!(t.mimic && t.mimic.share), file };
+      deck = { id: t.id, name: t.name, info: t.mimic || null, share: !!(t.mimic && t.mimic.share) };
       if (window.__rbMake && window.__rbMake.set) window.__rbMake.set('slides');
       toast(`“${t.name}” will be mimicked by the next slides you ask for.`, 'ok');
     } catch (e) {
