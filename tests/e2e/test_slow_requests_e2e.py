@@ -186,3 +186,33 @@ def test_a_background_job_has_a_row_with_its_time_and_a_stop(ctx, server):
     page.evaluate("window.__rbSlow.jobs([])")
     expect(page.locator("#tasks .task.slow")).to_have_count(0)
     expect(page.locator("#tasks > *")).to_have_count(0)
+
+
+def test_stop_in_the_notice_leaves_the_chat_open(ctx, server):
+    """The owner, 2026-12-18: "i clikced stop on one hanging process and the ai window closed". The notice at the
+    top was not one of the places a click may land without closing the chat (static/app.js), so its Stop, and
+    opening its list, closed the chat beside it."""
+    held = []
+    page = ctx.new_page()
+    page.route(re.compile(r"/api/(blocks/polish|topics/auto-sort)$"), lambda r: held.append(r))  # never answered
+    page.route("**/api/stream/cancel", lambda r: r.fulfill(content_type="application/json", body='{"stopped": true}'))
+    page.goto(server["base"] + "/")
+    page.wait_for_function("window.__rb && window.__rb.S && window.__rbSlow")
+    page.evaluate("window.__rb.openChat()")
+    chat = page.locator("#chat")
+    expect(chat).to_be_visible()
+    page.evaluate(ASK, ["/api/blocks/polish", "POST"])
+    page.evaluate(ASK, ["/api/topics/auto-sort", "POST"])
+    summary = page.locator("#tasks .slow-sum")
+    expect(summary).to_be_visible(timeout=8000)
+    summary.click()                                   # opening the list
+    expect(chat).to_be_visible()
+    rows = page.locator("#tasks .task.slow", has_text=re.compile(r"^(Polishing|Sorting)"))  # the two asked for here
+    expect(rows).to_have_count(2)
+    rows.first.locator(".t-stop").click()             # Stop on one of them
+    expect(rows).to_have_count(1)
+    expect(chat).to_be_visible()
+    rows.first.locator(".t-stop").click()             # the last one: the notice goes, the chat stays
+    expect(rows).to_have_count(0)
+    page.wait_for_timeout(300)
+    expect(chat).to_be_visible()

@@ -9520,7 +9520,7 @@
   // chat) doesn't count, nor does the top bar (its menus and search work alongside the chat), nor the dialogs,
   // menus and messages the chat itself opens.
   {
-    const KEEP = '#chat, #panel, #explain, .reopen-tab, #topbar, #btn-chat, #modal, .modal, [role="dialog"], [role="menu"], .menu, .node-menu, .toast, #toasts, .mm, .rbk-ov, .rbk-sheet, .fp-sheet, .mc-bar, .ug-ov, .win-caption';  // .mc-bar: copying an equation (static/mathcopy.js); .win-caption: the Windows window's own minimise, maximise and close (static/live.js)
+    const KEEP = '#chat, #panel, #explain, .reopen-tab, #topbar, #tasks, #btn-chat, #modal, .modal, [role="dialog"], [role="menu"], .menu, .node-menu, .toast, #toasts, .mm, .rbk-ov, .rbk-sheet, .fp-sheet, .mc-bar, .ug-ov, .win-caption';  // .mc-bar: copying an equation (static/mathcopy.js); .win-caption: the Windows window's own minimise, maximise and close (static/live.js)
     let down = null;
     document.addEventListener('pointerdown', (e) => {
       down = $('#chat').hidden || e.button !== 0 || (e.target.closest && e.target.closest(KEEP)) ? null : { x: e.clientX, y: e.clientY };
