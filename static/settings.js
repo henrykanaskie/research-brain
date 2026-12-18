@@ -904,11 +904,13 @@
       const u = cur.usage || {};
       const days = u.by_day || [];
       // Output: what the AI wrote (the main number); Input: what you typed (app/budget.py usage, as in static/usage.js)
-      const typedOf = (x) => (x && x.typed) || 0;
-      const max = Math.max(1, ...days.map((d) => typedOf(d) + (d.received || 0)));
-      const bars = el('div', { class: 'ls-usage', role: 'img', 'aria-label': `About ${fmtTok(u.received || 0)} output and ${fmtTok(typedOf(u))} input you typed in the last 7 days` });
+      // input: what you typed; output: everything else research brain used your plan for (static/usage.js)
+      const typedOf = (x) => (x && (x.input != null ? x.input : x.typed)) || 0;
+      const outOf = (x) => (x && (x.output != null ? x.output : Math.max(0, (x.total || 0) - (x.typed || 0)))) || 0;
+      const max = Math.max(1, ...days.map((d) => typedOf(d) + outOf(d)));
+      const bars = el('div', { class: 'ls-usage', role: 'img', 'aria-label': `About ${fmtTok(outOf(u))} output and ${fmtTok(typedOf(u))} input you typed in the last 7 days` });
       for (const d of days) {
-        const typed = typedOf(d), got = d.received || 0, all = typed + got;
+        const typed = typedOf(d), got = outOf(d), all = typed + got;
         const pct = Math.max(4, Math.round((all / max) * 100));
         const wd = new Date(d.day + 'T12:00:00').toLocaleDateString(undefined, { weekday: 'short' });
         const stack = el('div', { class: 'stack' + (all ? '' : ' zero'), style: `height:${all ? `calc((100% - 16px) * ${pct / 100})` : '1px'}` },
@@ -916,13 +918,13 @@
           typed ? el('div', { class: 'bar', style: `flex:${typed}` }) : null);
         bars.append(el('div', { class: 'b', title: `${d.day}: about ${fmtTok(got)} output, ${fmtTok(typed)} input` }, stack, el('div', { class: 'd', text: wd })));
       }
-      const top = (u.by_purpose || []).slice().sort((a, b) => (b.received || 0) - (a.received || 0)).slice(0, 3).map((p) => `${(window.__rbUsage && window.__rbUsage.purposeName) ? window.__rbUsage.purposeName(p.purpose) : (PURPOSE[p.purpose] || p.purpose)} ${fmtTok(p.received || 0)} output`).join(' · ');
-      const key = el('div', { class: 'ls-usage-key' }, el('span', { class: 'k rcv' }), document.createTextNode(' Output (what the AI wrote) '),
+      const top = (u.by_purpose || []).slice().sort((a, b) => outOf(b) - outOf(a)).slice(0, 3).map((p) => `${(window.__rbUsage && window.__rbUsage.purposeName) ? window.__rbUsage.purposeName(p.purpose) : (PURPOSE[p.purpose] || p.purpose)} ${fmtTok(outOf(p))} output`).join(' · ');
+      const key = el('div', { class: 'ls-usage-key' }, el('span', { class: 'k rcv' }), document.createTextNode(' Output (everything else research brain used your plan for) '),
         el('span', { class: 'k' }), document.createTextNode(' Input (what you typed)'));
       box.append(el('div', { class: 'ls-h', text: 'Last 7 days', style: 'margin-top:12px' }), bars, key,
-        el('div', { class: 'ls-usage-sum' }, document.createTextNode(`About ${fmtTok(u.received || 0)} output and ${fmtTok(typedOf(u))} input in ${u.requests || 0} request${u.requests === 1 ? '' : 's'}`),
+        el('div', { class: 'ls-usage-sum' }, document.createTextNode(`About ${fmtTok(outOf(u))} output and ${fmtTok(typedOf(u))} input in ${u.requests || 0} request${u.requests === 1 ? '' : 's'}`),
           top ? el('span', { class: 'm', text: ` · ${top}` }) : null),
-        el('p', { class: 'ls-p', text: 'An estimate in tokens (characters ÷ 4). Output is what the AI wrote back; input is what you typed (your questions, follow-ups and text you pasted in). The papers and notes research brain sends along with your questions aren’t counted here, but they do use your plan.' + (u.untyped ? ' Older requests didn’t record what you typed, so they show no input.' : '') }));
+        el('p', { class: 'ls-p', text: (u.reported ? 'Counted in tokens as your agent reports them: the count your plan goes by.' : 'An estimate in tokens (characters ÷ 4): your agent reported no token counts.') + ' Input is what you typed (your questions, follow-ups and text you pasted in). Output is everything else research brain used your plan for: the papers, notes and conversation it sent along, and what the AI wrote back.' + (u.untyped ? ' Older requests didn’t record what you typed, so they show no input.' : '') }));
     }
     api('/api/ai-usage').then((d) => { cur = d; paint(); }).catch((e) => box.replaceChildren(el('p', { class: 'ls-p', text: `Couldn’t load AI usage: ${e.message}` })));
     return head;

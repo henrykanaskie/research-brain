@@ -3,7 +3,7 @@
  * what the agent wrote back: today's output (what the AI wrote, the big number) and input (what you typed), each of the last 7 days (stacked: input, output), the features that used the
  * most, and research brain's last AI request (when and what for, from the AI log: a meter that rises while research
  * brain sat idle can be told apart from other use of the plan at a glance). The buffer (ask before the last N% of a
- * window, 0 to 50, 0 off) is set right under the sentence that states it (PUT /api/plan-usage/settings). The numbers are estimates in tokens (characters ÷ 4) from the AI logs, which hold sizes only,
+ * window, 0 to 50, 0 off) is set right under the sentence that states it (PUT /api/plan-usage/settings). The numbers are tokens as the agent reported them (app/budget.py with_plan), or estimates (characters ÷ 4) from the AI logs where it reported none; the logs hold sizes only,
  * never content (GET /api/ai-usage, app/budget.py usage()). The level itself is chosen in Library settings ›
  * AI usage. Refreshed when it opens, after each chat answer (rb:ai-done, static/app.js), every
  * 2 minutes while it's open and when the window comes back to the front; a new day is never shown as the last one.
@@ -261,13 +261,15 @@
     return loading;
   }
 
-  // Two numbers: Output, what the AI wrote back (the main one), and Input, what you typed (your question, a
-  // follow-up, text you pasted in). Type "i want a diagram of this" and Input goes up by its few tokens; the answer
-  // you get back adds to Output. What research brain sends along (papers, notes, the conversation so far) isn't
-  // either number: the API still reports it as `context` (GET /api/ai-usage, app/budget.py usage)
+  // Two numbers, and together they are what research brain used of your plan (the owner, 2026-12-17: "everything
+  // that a user types is input. Every thing that research brain uses the plan for is output"). Input: what you
+  // typed (your question, a follow-up, text you pasted in). Output: everything else, which is what research brain
+  // sent along (papers, notes, the conversation so far) and what the AI wrote back. Both are on the count the plan
+  // above goes by, the agent's own, so "Research brain N tokens" there and these agree (app/budget.py with_plan).
   const TIP = { input: 'Input: what you typed (your questions and follow-ups, and text you pasted in)',
-    output: 'Output: what the AI wrote back to you' };
-  const typedOf = (x) => (x && x.typed) || 0;
+    output: 'Output: everything else research brain used your plan for (the papers, notes and conversation it sent along, and what the AI wrote back)' };
+  const typedOf = (x) => (x && (x.input != null ? x.input : x.typed)) || 0;
+  const outOf = (x) => (x && (x.output != null ? x.output : Math.max(0, (x.total || 0) - (x.typed || 0)))) || 0;
   function stat(label, n, cls, tip) {
     return el('div', { class: 'up-stat' + (cls ? ' ' + cls : ''), title: tip || '' }, el('span', { class: 'up-n', text: fmt(n) }), el('span', { class: 'up-l', text: label }));
   }
@@ -280,14 +282,14 @@
     const u = data.usage || {}, t = u.today || {};
     pop.append(lastLine(u.last));
     pop.append(el('div', { class: 'up-sec', text: 'Today' }),
-      el('div', { class: 'up-stats' }, stat('output', t.received, 'rcv main', TIP.output), stat('input', typedOf(t), '', TIP.input)));
+      el('div', { class: 'up-stats' }, stat('output', outOf(t), 'rcv main', TIP.output), stat('input', typedOf(t), '', TIP.input)));
     // the last 7 days, stacked: input (what you typed) at the bottom, output on top
     const days = u.by_day || [];
-    const max = Math.max(1, ...days.map((d) => typedOf(d) + (d.received || 0)));
+    const max = Math.max(1, ...days.map((d) => typedOf(d) + outOf(d)));
     const chart = el('div', { class: 'up-chart', role: 'img',
-      'aria-label': `Last 7 days: about ${fmt(u.received)} output and ${fmt(typedOf(u))} input you typed` });
+      'aria-label': `Last 7 days: about ${fmt(outOf(u))} output and ${fmt(typedOf(u))} input you typed` });
     for (const d of days) {
-      const typed = typedOf(d), got = d.received || 0, all = typed + got;
+      const typed = typedOf(d), got = outOf(d), all = typed + got;
       const col = el('div', { class: 'up-col', title: `${new Date(d.day + 'T12:00:00').toLocaleDateString(undefined, { weekday: 'long', month: 'short', day: 'numeric' })}: about ${fmt(got)} output, ${fmt(typed)} input` });
       const stack = el('div', { class: 'up-stack' + (all ? '' : ' zero') });
       stack.style.height = all ? `${Math.max(4, Math.round((all / max) * 100))}%` : '1px';
@@ -300,20 +302,20 @@
     pop.append(el('div', { class: 'up-sec' }, 'Last 7 days', el('span', { class: 'up-key' },
       el('span', { class: 'k rcv' }), el('span', { text: 'Output', title: TIP.output }),
       el('span', { class: 'k' }), el('span', { text: 'Input', title: TIP.input }))), chart,
-      el('div', { class: 'up-sum', text: `About ${fmt(u.received)} output and ${fmt(typedOf(u))} input in ${u.requests || 0} request${u.requests === 1 ? '' : 's'}` }));
-    const top = (u.by_purpose || []).filter((p) => typedOf(p) + (p.received || 0) > 0)
-      .sort((a, b) => (b.received || 0) - (a.received || 0)).slice(0, 4);
+      el('div', { class: 'up-sum', text: `About ${fmt(outOf(u))} output and ${fmt(typedOf(u))} input in ${u.requests || 0} request${u.requests === 1 ? '' : 's'}` }));
+    const top = (u.by_purpose || []).filter((p) => typedOf(p) + outOf(p) > 0)
+      .sort((a, b) => outOf(b) - outOf(a)).slice(0, 4);
     if (top.length) {
       pop.append(el('div', { class: 'up-sec', text: 'Most used' }), el('ul', { class: 'up-list' }, top.map((p) =>
         el('li', {}, el('span', { class: 'nm', text: purposeName(p.purpose) }),
           el('span', { class: 'v', title: `${TIP.output}; ${TIP.input}`,
-            text: `${fmt(p.received)} output · ${fmt(typedOf(p))} input` })))));
+            text: `${fmt(outOf(p))} output · ${fmt(typedOf(p))} input` })))));
     }
     const S = window.__rbSettings;
     pop.append(el('div', { class: 'up-level' }, el('span', { text: `Level: ${LEVEL[data.level] || data.level || '—'}` }),
       S && S.open ? el('button', { type: 'button', class: 'btn btn-text btn-sm', text: 'Change in Settings',
         onclick: () => { close(false); S.open('usage'); } }) : null),
-      el('p', { class: 'up-p', text: 'Estimated as characters ÷ 4. The papers and notes research brain sends along with your questions aren’t counted here, but they do use your plan.' }));
+      el('p', { class: 'up-p', text: u.reported ? 'Counted in tokens as your agent reports them: the count your plan goes by. Input and output together are what research brain used of it.' : 'Estimated as characters ÷ 4 (your agent reported no token counts). Input and output together are what research brain used.' }));
   }
 
   function place() {

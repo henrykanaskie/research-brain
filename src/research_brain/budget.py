@@ -451,3 +451,33 @@ def usage(entries: list[dict], days: int = 7, replies: list[dict] | None = None)
                     "and images aren't counted."
                     + (" Older requests didn't record what you typed: they count as context."
                        if tot["untyped"] else "")}
+
+
+def with_plan(u: dict, real_by_day: dict[str, int] | None) -> dict:
+    """usage() with the two numbers the usage panel shows. The owner, 2026-12-17: "everything that a user types is
+    input. Every thing that research brain uses the plan for is output", and the plan's own count must agree with
+    them. So `input` is what you typed, and `output` is everything else research brain used the plan for: what it
+    sent along and what the AI wrote back. `plan` (input + output) is the day's tokens as the agent itself reported
+    them (app/planlimits.py, the count a plan window's "Research brain N tokens" is made of) where it reported any,
+    else the estimate. A feature's part of the week is the week's count split by the features' estimates."""
+    real_by_day = real_by_day or {}
+
+    def put(row: dict, plan: int) -> dict:
+        typed = min(int(row.get("typed", 0)), plan)
+        row.update(plan=plan, input=typed, output=plan - typed)
+        return row
+
+    week = 0
+    for d in u.get("by_day") or []:
+        plan = int(real_by_day.get(d["day"]) or 0) or int(d.get("total", 0))
+        put(d, plan)
+        week += plan
+    days = u.get("by_day") or []
+    put(u["today"], days[-1]["plan"] if days else int(u["today"].get("total", 0)))
+    est = int(u.get("total", 0))
+    k = week / est if est > 0 else 1.0
+    for p in u.get("by_purpose") or []:
+        put(p, round(int(p.get("total", 0)) * k))
+    put(u, week)
+    u["reported"] = any(int(real_by_day.get(d["day"]) or 0) > 0 for d in days)
+    return u

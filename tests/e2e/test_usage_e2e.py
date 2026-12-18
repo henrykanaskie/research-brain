@@ -35,6 +35,12 @@ def test_usage_popover_shows_input_and_output(ctx, server):
     assert u["today"]["typed"] == round(len("What causes the breathing mode?") / 4), u["today"]
     assert u["today"]["context"] == u["today"]["tokens"] - u["today"]["typed"] > 0
     assert u["today"]["total"] == u["today"]["typed"] + u["today"]["context"] + u["today"]["received"]
+    # the two numbers shown: input is what was typed, output everything else research brain used the plan for, and
+    # together they are the day's count (the owner, 2026-12-17: "Every thing that research brain uses the plan for
+    # is output"; the output shown was only what the AI wrote, so the plan's count never agreed with it)
+    assert u["today"]["input"] == u["today"]["typed"] and u["today"]["input"] + u["today"]["output"] == u["today"]["plan"] > 0
+    assert u["today"]["output"] >= u["today"]["context"] if not u["reported"] else u["today"]["output"] > 0
+    assert sum(d["plan"] for d in u["by_day"]) == u["plan"] == u["input"] + u["output"]
 
     btn = page.locator("#btn-usage")
     expect(btn).to_be_visible()
@@ -49,6 +55,10 @@ def test_usage_popover_shows_input_and_output(ctx, server):
     expect(typed).to_have_text(str(u["today"]["typed"]))
     assert "what you typed" in pop.locator(".up-stat", has_text="input").get_attribute("title")
     expect(got).not_to_have_text("0")
+    assert "sent along" in pop.locator(".up-stat.main", has_text="output").get_attribute("title")
+    fmt = "(n) => (n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : n >= 1000 ? `${(n / 1000).toFixed(n >= 10000 ? 0 : 1)}k` : String(n))"
+    now = page.evaluate("fetch('/api/ai-usage').then(r => r.json())")["usage"]["today"]
+    expect(got).to_have_text(page.evaluate(f"({fmt})({now['output']})"))
     # both sizes read in one look at the popover as it is now: it draws itself again when fresh numbers arrive, and
     # a number found before that and measured after it was no longer in the page ("nan > 16", the Linux job of the
     # v2.11.21 release run)
@@ -70,5 +80,5 @@ def test_usage_popover_shows_input_and_output(ctx, server):
     expect(page.locator("#ls-ai-usage")).to_be_visible()
     expect(page.locator(".ls-usage-sum")).to_contain_text("output")
     expect(page.locator(".ls-usage-sum")).not_to_contain_text("context")
-    expect(page.locator(".ls-usage-key")).to_have_text("Output (what the AI wrote)  Input (what you typed)")
+    expect(page.locator(".ls-usage-key")).to_have_text("Output (everything else research brain used your plan for)  Input (what you typed)")
     expect(page.locator(".ls-usage .bar.rcv").first).to_be_attached()

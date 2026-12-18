@@ -85,7 +85,9 @@ def pick_folder_command(prompt: str) -> list[str] | None:
 
 
 def _usage(days: int = 7) -> dict:
-    return budget.usage(privacy.read_log(5000), days=days, replies=privacy.read_replies(5000))
+    # input and output as the usage panel shows them, on the plan's own count (app/budget.py with_plan)
+    return budget.with_plan(budget.usage(privacy.read_log(5000), days=days, replies=privacy.read_replies(5000)),
+                            planlimits.rb_tokens_by_day())
 
 
 def install(app: FastAPI, *, store, root_of, fulltext, pick_folder_cmd=None) -> None:

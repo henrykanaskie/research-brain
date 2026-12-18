@@ -1032,3 +1032,27 @@ def test_settings_are_told_the_local_models_window(fake_ollama):
     _FakeOllama.show = {"model_info": {"llama.context_length": 8192}}
     fake_ollama._limits.clear()
     assert agents.describe(fake_ollama)["context"]["window"] == 8192 and compaction.window_for(fake_ollama) == 8192
+
+
+def test_input_and_output_are_on_the_plans_own_count():
+    """The owner, 2026-12-17: "everything that a user types is input. Every thing that research brain uses the plan
+    for is output", and the plan's "Research brain N tokens" must agree. A day the agent reported tokens for is
+    counted in those; a day it reported none for keeps the estimate; a feature's part is the week's count split."""
+    import datetime as dt
+    from research_brain import budget
+    now = dt.datetime.now().astimezone()
+    today, yday = now.date().isoformat(), (now - dt.timedelta(days=1)).date().isoformat()
+    at = lambda d: (now - dt.timedelta(days=d)).replace(hour=12).isoformat()  # noqa: E731
+    sent = [{"at": at(0), "chars": 4000, "typed_chars": 40, "purpose": "chat"},
+            {"at": at(1), "chars": 8000, "typed_chars": 80, "purpose": "research"}]
+    got = [{"at": at(0), "chars": 400, "purpose": "chat"}, {"at": at(1), "chars": 800, "purpose": "research"}]
+    u = budget.with_plan(budget.usage(sent, days=7, replies=got), {today: 5000})
+    assert u["reported"] is True
+    assert (u["today"]["input"], u["today"]["output"], u["today"]["plan"]) == (10, 4990, 5000)   # as the agent reported
+    y = next(d for d in u["by_day"] if d["day"] == yday)
+    assert (y["input"], y["output"]) == (20, 2180)                                               # the estimate: 2000 sent + 200 back
+    assert u["plan"] == 5000 + 2200 == u["input"] + u["output"] and u["input"] == 30
+    parts = {p["purpose"]: p for p in u["by_purpose"]}
+    assert abs(sum(p["plan"] for p in parts.values()) - u["plan"]) <= 2
+    none = budget.with_plan(budget.usage(sent, days=7, replies=got), {})
+    assert none["reported"] is False and none["today"]["output"] == 1000 - 10 + 100

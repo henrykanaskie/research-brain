@@ -527,6 +527,20 @@ def _rb_tokens_since(provider: str, since: float) -> float:
     return float(sum(t for at, t in rows if at >= since))
 
 
+def rb_tokens_by_day() -> dict[str, int]:
+    """Research brain's own plan tokens as its agents reported them, per day on this computer ("2026-12-17"),
+    every agent together: the tokens a plan window's "Research brain N tokens" is made of."""
+    import datetime as dt
+    out: dict[str, int] = {}
+    with _lock:
+        logs = list((_load().get("tokens") or {}).values())
+    for rows in logs:
+        for at, t in rows or []:
+            day = dt.datetime.fromtimestamp(float(at)).astimezone().date().isoformat()
+            out[day] = out.get(day, 0) + int(t)
+    return out
+
+
 def _pollable(provider: str) -> bool:
     try:
         from . import agents
