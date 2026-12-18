@@ -93,6 +93,35 @@ SIGNS: list[tuple[str, int, str]] = [
     ("chart", 1, r"\b(visual(?:ly)?|visuali[sz]e|picture|show (?:me )?(?:how|what))\b"),
 ]
 
+# A figure asked for outright, in the user's own word for it ("make this into a really intricate figure", "draw me a
+# picture of the sphere", "I want an illustration of the gun"). "figure" alone is no sign ("Figure 3 shows...",
+# "what would be a good figure for this slide?"), so a request that named no diagram, chart or apparatus was an
+# ordinary answer: no brief for the drawing, and the two-line svg rule was all the AI had to go on.
+_FIG_ADJ = (r"(?:(?!(?:of|a|an|the|in|on|for|to|and|or|is|are|was|that|this|these|those|with|about|from|my|your|our|"
+            r"it)\b)[\w-]+\s+){0,3}?")
+_FIG_NOUN = r"(?:figures?|illustrations?|drawings?|pictures?|graphics?|infographics?|visuals?|sketch(?:es)?)\b"
+_FIG_A = r"(?:a|an|some|another|one|two|three|four|a few|a couple of|several|\d+)\s+"
+FIGURE_ASKED = re.compile(
+    r"(?:\b(?:make|draw|create|generate|sketch|design|produce|prepare|render|build|redo|redraw)\s+(?:me\s+|us\s+)?"
+    r"(?:up\s+)?|\b(?:give|show|get)\s+(?:me|us)\s+|\b(?:i|we)(?:'d|\u2019d| would)?\s+(?:like|love|want|wanted|need)\s+"
+    r"(?:to (?:see|have|get)\s+)?|\b(?:can|could|may)\s+(?:i|we)\s+(?:have|get|see)\s+|\b(?:as|into|with)\s+)"
+    + _FIG_A + _FIG_ADJ + _FIG_NOUN +
+    r"|^(?:please\s+)?(?:a|an|one|another)\s+" + _FIG_ADJ + _FIG_NOUN + r"\s+(?:of|for|showing|comparing|with|about|on|that|to)\b",
+    re.I)
+
+# How much the figure should hold, when the user says ("a really intricate figure", "much more detailed", "too
+# simple"): the brief below (FIGURE_INTRICATE) goes with the request, and outranks the tidy defaults.
+DETAIL_WORDS = re.compile(
+    r"\b(intricate|elaborate|detailed|(?:more|much|lots? of|full of|great|fine|rich in) detail|rich(?:er|ly)?|"
+    r"complex|comprehensive|in[- ]depth|thorough|sophisticated|ambitious|impressive|stunning|beautiful|gorgeous|fancy|"
+    r"illustrative|publication[- ](?:quality|ready)|high[- ]quality|textbook[- ](?:quality|style)|"
+    r"(?:too|so|very|overly|really) (?:simple|simplistic|plain|basic|boring|bare|sparse|minimal|empty)|"
+    r"(?:less|not so|not as) (?:simple|simplistic|plain|basic|boring|bare|sparse|minimal))\b", re.I)
+# The user is unhappy with what was just drawn, or wants it drawn another way
+CORRECTION = re.compile(
+    r"\b(not (?:quite |really |exactly |at all )?what i|i (?:wanted|meant|was (?:looking|hoping|asking) for|asked for)|"
+    r"try again|do it again|once more|redo|redraw|draw it|another (?:try|go|version|one)|start over)\b", re.I)
+
 # with data in the request (three numbers or more), a wish to see it is a chart
 SEE_DATA = re.compile(r"\b(see|look at|looks? like|plotted|picture|visual(?:ly|i[sz]e)?|side by side|breakdown|"
                       r"together|compar(?:e|ing|ison)|where it (?:peaks|drops|rises)|diverge|jumps? out|spot)\b", re.I)
@@ -148,6 +177,25 @@ OTHER_FORMAT = re.compile(r"\b(tables?|summar(?:y|ies|i[sz]e)|overview|outline|l
 # A request to make something ("make a summary", "create a table", "put together an overview")
 MAKE_VERB = re.compile(r"^\s*(?:(?:can|could|would) you\s+|please\s+)?(make|create|build|produce|prepare|write|draft|"
                        r"generate|put together|compile|give me|i (?:want|need)|i'?d like)\b", re.I)
+
+
+DRAWN_BLOCK = re.compile(r"```[ \t]*(svg|diagram|mermaid)\b", re.I)
+
+
+def figure_again(question: str, history: list[dict] | None) -> dict | None:
+    """What detect() would return when the last answer drew a figure and this message, not a question, says it was
+    not what was wanted or how it should be instead ("not quite what I was looking for, I wanted a very illustrative
+    example of the sphere", "much more detailed", "too simple"): the figure is drawn again. Such a message names
+    no figure, so it used to be answered in words."""
+    q = " ".join(str(question or "").split())
+    if not q or len(q) > 600 or q.endswith("?") or EXPLAIN.match(q) or NEG.search(q):
+        return None
+    last = next((h for h in reversed(history or []) if isinstance(h, dict) and h.get("role") == "assistant"), None)
+    if not (last and DRAWN_BLOCK.search(str(last.get("content") or ""))):
+        return None
+    if not (CORRECTION.search(q) or DETAIL_WORDS.search(q)):
+        return None
+    return {"kind": "diagram", "subject": subject(q), "alt": None, "again": True}
 
 
 def diagrams_asked(question: str) -> str:
@@ -227,6 +275,8 @@ def scores(question: str) -> dict[str, int]:
         # sign of an analysis than "fit" alone
         hits = {m.group(0) for m in re.finditer(pat, low)}
         out[kind] += w * min(len(hits), 2)
+    if FIGURE_ASKED.search(low):  # "a figure", "an illustration": a drawing, unless the words say it is of numbers
+        out["diagram"] += 3
     if _numbers(low) >= 3:  # data to show or to compute with
         out["chart"] += 1
         out["python"] += 1
@@ -330,8 +380,12 @@ AVOID = {
 
 # ---------------------------------------------------------------- the user's own choice (the composer's Make picker)
 # Names the page may send for a format, including the composer's slash commands ("/page", "/py").
+# Figure in the Make menu (/figure): a drawing of the thing itself. It is made on the diagram's path, whose brief
+# already tells a drawing from boxes and arrows, and is told it is a figure (forced() below, hint()).
+FIGURE_MAKES = frozenset({"figure", "drawing", "illustration", "svg"})
 MAKE_ALIASES = {"chart": "chart", "plot": "chart", "graph": "chart", "diagram": "diagram", "flowchart": "diagram",
-                "flow": "diagram", "page": "page", "interactive": "page", "explainer": "page", "slides": "slides",
+                "flow": "diagram", "figure": "diagram", "drawing": "diagram", "illustration": "diagram",
+                "svg": "diagram", "page": "page", "interactive": "page", "explainer": "page", "slides": "slides",
                 "deck": "slides", "slide": "slides", "python": "python", "py": "python", "code": "python",
                 "manim": "manim", "video": "manim", "animation": "manim"}
 
@@ -431,7 +485,10 @@ def forced(question: str, make: str | None) -> dict | None:
     if not kind:
         return None
     q = " ".join(str(question or "").split())
-    return {"kind": kind, "subject": subject(q) if q else "Figure", "alt": None, "chosen": True}
+    out = {"kind": kind, "subject": subject(q) if q else "Figure", "alt": None, "chosen": True}
+    if str(make or "").strip().lower().lstrip("/") in FIGURE_MAKES:
+        out["figure"] = True
+    return out
 
 
 # Physical / scientific schematics that need free-form geometry (```svg) rather than a box-and-arrow graph (```diagram)
@@ -471,26 +528,37 @@ def hint(question: str, tier: str = "rich", found: dict | None = None) -> str:
                 "draw(s, p), autoplay: true}) driving a crisp animated <canvas> (rb.canvas) or SVG of the paper's actual "
                 "mechanism, equations and numbers, with 4 to 6 named stages, synchronized narration/equations and 2 to 3 "
                 "interactive sliders.)")
+    # asked for by name ("a really intricate figure"), or of the figure just drawn: how much it should hold
+    rich = ""
+    if kind == "diagram" and tier != "lite" and DETAIL_WORDS.search(str(question or "")):
+        from . import formats
+        rich = " " + formats.FIGURE_INTRICATE
     if kind == "diagram" and not alt and tier != "lite" and is_schematic(question):
         from . import formats
-        lead = "The user chose a diagram/schematic for this answer in the app." if d.get("chosen") else "The user wants a scientific schematic."
+        lead = ("The user chose a figure for this answer in the app." if d.get("figure") else
+                "The user chose a diagram/schematic for this answer in the app." if d.get("chosen") else "The user wants a scientific schematic.")
         return (f"\n\n({lead} For physical apparatus, geometry, optics, orbits or multi-panel scientific figures, "
                 "answer with one clean ```svg block (valid XML with xmlns, explicit viewBox, white background, pure "
                 "SVG <text>/<tspan> math labels and clear spacing), plus a short caption; use ```diagram only if it "
-                f"is purely a box-and-arrow workflow. {formats.SVG_CRAFT})")
+                f"is purely a box-and-arrow workflow. {formats.SVG_CRAFT}{rich})")
     if alt:  # two formats fit about equally: name both, the model picks the one that serves the request
         if tier != "lite":
             return (f"\n\n(The user wants {WHAT[kind]} or {WHAT[alt]}, whichever serves the request better: answer "
-                    f"with one ```{BLOCK[kind]} or ```{BLOCK[alt]} block, plus a short caption.)")
+                    f"with one ```{BLOCK[kind]} or ```{BLOCK[alt]} block, plus a short caption.{rich})")
         return (f"\n\nFORMAT FOR THIS ANSWER: the user wants {WHAT[kind]} or {WHAT[alt]}. Choose the one that fits "
                 f"the request and write exactly one block of it, with one sentence before it. If {WHAT[kind]}: "
                 f"{AVOID[kind]} Template:\n{_template(kind, d['subject'])}\nIf {WHAT[alt]}: {AVOID[alt]} "
                 f"Template:\n{_template(alt, d['subject'])}")
     if kind == "diagram" and tier != "lite":  # a drawing of the thing, or boxes and arrows: the model can tell which
-        lead = "The user chose a diagram for this answer in the app" if d.get("chosen") else "The user wants a diagram"
+        lead = ("The user chose a figure for this answer in the app: a drawing of the thing itself in one ```svg "
+                "block (a ```chart block instead only if what they ask for is a plot of numbers)" if d.get("figure") else
+                "The user chose a diagram for this answer in the app" if d.get("chosen") else
+                "The user is not happy with the figure in your last answer and says what they want instead: draw it "
+                "again, as a new figure and not as an explanation in words" if d.get("again") else
+                "The user wants a figure" if FIGURE_ASKED.search(str(question or "")) else "The user wants a diagram")
         from . import formats
         return (f"\n\n({lead}. Answer with one figure and a short caption; no other format. {AVOID[kind]} "
-                f"For a drawing: {formats.SVG_CRAFT})")
+                f"For a drawing: {formats.SVG_CRAFT}{rich})")
     if kind == "slides" and tier != "lite":  # the figures the slides show are made as carefully as the slides
         from . import formats
         lead = (f"The user chose {WHAT[kind]} for this answer in the app" if d.get("chosen") else f"The user wants {WHAT[kind]}")
@@ -539,6 +607,8 @@ def wants_formats(question: str, make: str | None = None, history: list[dict] | 
     if NEG.search(q) and not MAKING.search(NEG.sub(" ", q)):
         return False  # "no diagram, just explain"
     if MAKING.search(q) or detect(q):
+        return True
+    if figure_again(q, history):
         return True
     last = next((h for h in reversed(history or []) if isinstance(h, dict) and h.get("role") == "assistant"), None)
     return bool(last and FIGURE_BLOCK.search(str(last.get("content") or "")) and REFERS_BACK.search(q))

@@ -392,8 +392,8 @@ POLISH_CHECK = {
            "(1) is every label crisp, readable, and well clear of lines, arcs, arrows, and boxes "
            "(nothing clipped at the viewBox edge or overlapping)? (2) are math symbols and super/subscripts rendered "
            "cleanly with Unicode and <tspan>? (3) are panels aligned on a clean grid with generous whitespace, "
-           "consistent stroke weights, strong figure-ground contrast, and muted scientific colours with one focal "
-           "accent? (4) remove any clutter or redundant text.",
+           "consistent stroke weights, strong figure-ground contrast, and colours that mean the same thing "
+           "everywhere? (4) is anything drawn or said twice?",
 }
 
 
@@ -411,8 +411,15 @@ def polish_instruction(lang: str, tier: str = "rich") -> str:
                 "a screenshot of their own work, and fix what you see: " + PAGE_LOOK + " Keep what the page is about, "
                 "its model, numbers and facts, and every control that works. Do not shrink it or cut features.\n"
                 + PAGE_EDITS + (f"\nWhat this block is: {rules}" if rules else ""))
-    return ("The picture shows how the app drew a ```" + lang + " block you wrote (BLOCK, below). Edit it the way a "
-            "journal's figure editor would: clarity first, and an improved figure usually has FEWER elements, not more. "
+    # a drawing is corrected, never pared down: its detail is what was asked for (the owner, 2026-12-17: figures
+    # "have become really boring and overly simplistic"), and this pass runs on every new figure by itself
+    how = ("Correct it the way its illustrator would on seeing the proof: fix what is wrong in the picture and keep "
+           "everything else. Its detail is wanted: every part, panel, inset, colour, gradient, equation and "
+           "annotation stays, and none is removed to make it simpler. "
+           if lang == "svg" else
+           "Edit it the way a journal's figure editor would: clarity first, and an improved figure usually has FEWER "
+           "elements, not more. ")
+    return ("The picture shows how the app drew a ```" + lang + " block you wrote (BLOCK, below). " + how
             + check + " Keep every number, name and fact in the block (never invent or drop data). If it is already "
             "clear, return it unchanged. Reply with ONLY the block, one fenced ```" + lang + " block, nothing before "
             "or after it." + (f"\nWhat this block is: {rules}" if rules else ""))
@@ -533,12 +540,33 @@ SVG_CRAFT = (
     "schematic: if that is what you are drawing, draw it again as the object. Label each part once, beside it, with "
     "a thin leader line, and give the quantities the papers give (lengths, voltages, pressures, energies, with "
     "units). Format: <svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 W H\"> about 900 wide, white "
-    "background, 1.5 to 2 px dark strokes, pale fills that tell materials apart and ONE accent colour for the beam "
-    "or whatever the answer is about, labels of 13 to 15 px, nothing "
+    "background, 1.5 to 2 px dark strokes, a colour for each kind of thing (materials, particles, waves, fields) kept "
+    "the same across the figure, the strongest on what the answer is about, gradients or shading where they give "
+    "form (a sphere, a cloud, a glow, a potential well), labels of 13 to 15 px, nothing "
     "overlapping or cut off at the edge. Panels (a), (b), (c) only when each shows something different: the side "
-    "view, a cross-section, the potential along the axis. " + "MATHS in a label is LaTeX between dollar signs, inside "
+    "view, a cross-section, the potential along the axis. It is a figure to teach from, not a sketch: show what "
+    "happens as well as what is there (the wave or path through it, a zoomed inset of the part that matters, the "
+    "key relation as an equation, the paper's numbers on the parts). " + "MATHS in a label is LaTeX between dollar signs, inside "
     "the <text>: \"Anode ($+V_d$)\", \"$\\dot m_i$\", \"$n_e \\approx 10^{17}\\,\\mathrm{m^{-3}}$\"; the app "
     "typesets it. Never write a subscript as V_d or a power as 10^17 outside dollar signs.")
+# The owner, 2026-12-17: "my figures, while okay, have become really boring and overly simplistic. It's impossible
+# to ask for an intricate figure". Asked for "a really intricate figure", the answer drew flat circles and two
+# curves on a 600 px canvas: nothing read how much the figure should hold, and every standing rule says tidy and
+# spare. Goes after the brief when the request says so (app/intent.py DETAIL_WORDS), and outranks it.
+FIGURE_INTRICATE = (
+    "THE USER ASKED FOR AN INTRICATE, RICHLY DETAILED FIGURE, and that outranks every instruction to keep a figure "
+    "simple, spare or short: a plain figure is the wrong answer here. Plan it as the centrepiece illustration of a "
+    "review article or a textbook chapter, then draw all of it: a canvas about 1400 wide and as tall as it needs; "
+    "one large main drawing with the system in real detail (many drawn parts, each shaped, shaded and layered: "
+    "<defs> gradients, glows, hatching, clip paths, repeated elements drawn out one by one, not hinted at), and "
+    "around it three or more coordinated panels or insets that each add something (a zoom into the part that "
+    "matters, the same thing along one axis, energy levels or the potential, what changes with energy or time, a "
+    "small plot of the quantity that results), tied to the main drawing by leader lines or matching colours. A "
+    "full palette of five or more colours with a key; every part labelled; the equations that govern each region, "
+    "typeset; the papers' numbers with units on the drawing; arrows, wavefronts and paths that show the process "
+    "step by step, numbered. Several hundred lines of SVG are right: do not shorten the block. It must still be "
+    "correct and legible: check every coordinate so nothing overlaps or leaves the viewBox, and keep the prose "
+    "around the figure short.")
 SVG_RICH = (
     "Draw the thing itself, each part as the shape it has, placed where it sits; never named boxes joined by arrows. "
     "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 W H\">, white bg, maths in <text> as $LaTeX$ "

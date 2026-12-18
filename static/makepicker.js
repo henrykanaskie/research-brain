@@ -1,13 +1,13 @@
 /* research_brain: choose what the AI makes for the next question (the composer's "Make" control).
  *
  * Answer (the default) leaves it to the question: a normal reply, or whatever app/intent.py reads from it. Picking
- * Chart, Diagram, Interactive page, Slides or Python sends `make` with the question, so the server tells the AI that
+ * Chart, Figure, Diagram, Interactive page, Slides or Python sends `make` with the question, so the server tells the AI that
  * format whichever agent you use (app/intent.py forced(): the strongest hint, a filled template for local models),
  * and if the answer still comes back as prose the matching "Make a chart" / "Show as ..." chip is highlighted
  * (static/harness.js reads the answer's intent).
  *   - the button in the composer's left bar opens a small menu (arrow keys, Enter, Esc); a choice shows as
  *     "Making: Chart" with an x to go back to a normal answer;
- *   - typing /chart, /diagram, /page, /slides or /python at the start of the question picks it (a slash menu lists
+ *   - typing /chart, /figure, /diagram, /page, /slides or /python at the start of the question picks it (a slash menu lists
  *     them as you type "/");
  *   - after a question is sent it goes back to Answer, unless "Keep for the next questions" is ticked;
  *   - the command palette has "Make a chart" and the others;
@@ -26,6 +26,8 @@
       icon: svg('<path d="M4 5.5h12M4 9.5h12M4 13.5h7"/>') },
     { id: 'chart', label: 'Chart', about: 'A chart of data, to save as SVG or PNG', art: 'a chart',
       icon: svg('<path d="M3.5 16.5h13"/><path d="M6 13.5v-4M10 13.5v-8M14 13.5v-6"/>') },
+    { id: 'figure', label: 'Figure', about: 'A drawing of the thing itself: an apparatus, a mechanism, a geometry', art: 'a figure',
+      icon: svg('<circle cx="8" cy="9" r="4.5"/><path d="M11.2 12.2 16.5 16.5"/><path d="M3 16.5h6"/>') },
     { id: 'diagram', label: 'Diagram', about: 'A flowchart, pipeline or mechanism the app lays out', art: 'a diagram',
       icon: svg('<rect x="3" y="3.5" width="5.5" height="4" rx="1"/><rect x="11.5" y="12.5" width="5.5" height="4" rx="1"/><path d="M5.75 7.5v4.5a1 1 0 0 0 1 1h4.75"/>') },
     { id: 'page', label: 'Interactive page', short: 'Page', about: 'An explainer, simulation or small tool with controls', art: 'an interactive page',
@@ -38,9 +40,10 @@
       icon: svg('<rect x="3" y="4.5" width="14" height="11" rx="2"/><path d="M8.5 7.8 13 10l-4.5 2.2z" fill="currentColor" stroke="none"/>') },
   ];
   const ALIAS = { chart: 'chart', plot: 'chart', graph: 'chart', diagram: 'diagram', flow: 'diagram', flowchart: 'diagram',
+    figure: 'figure', drawing: 'figure', illustration: 'figure', svg: 'figure',
     page: 'page', interactive: 'page', explainer: 'page', slides: 'slides', deck: 'slides', slide: 'slides',
     python: 'python', py: 'python', code: 'python', manim: 'manim', video: 'manim', animation: 'manim' };
-  const SLASH = ['chart', 'diagram', 'page', 'slides', 'python', 'manim'];
+  const SLASH = ['chart', 'figure', 'diagram', 'page', 'slides', 'python', 'manim'];
   const MAKE_ICON = svg('<path d="M10 3v3M10 14v3M3 10h3M14 10h3M5.2 5.2l2 2M12.8 12.8l2 2M5.2 14.8l2-2M12.8 7.2l2-2"/>');
   const kindOf = (id) => KINDS.find((k) => k.id === id) || KINDS[0];
   const LS = { get(k, d) { try { const v = localStorage.getItem('rb.make.' + k); return v == null ? d : JSON.parse(v); } catch { return d; } },
@@ -91,7 +94,7 @@
     const k = kindOf(cur);
     btn.classList.toggle('on', !!cur);
     btn.innerHTML = cur ? `${k.icon}<span class="mk-lbl">${k.short || k.label}</span>` : `${MAKE_ICON}<span class="mk-lbl">Make</span>`;
-    btn.title = cur ? `Making ${k.art} with the next question (click to choose another)` : 'Choose what the AI makes: an answer, a chart, a diagram, a page, slides or Python';
+    btn.title = cur ? `Making ${k.art} with the next question (click to choose another)` : 'Choose what the AI makes: an answer, a chart, a figure, a diagram, a page, slides or Python';
     btn.setAttribute('aria-label', cur ? `Making ${k.art}. Choose what to make` : 'Choose what the AI makes');
     if (chip) {  // above the question: what the next answer will be, with an x back to a normal answer
       chip.hidden = !cur;

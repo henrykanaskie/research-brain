@@ -126,7 +126,7 @@ def test_the_make_menu_says_what_the_chosen_model_can_do(ctx, server, browser):
 
     # a capable AI: the menu as it always was, nothing added
     menu = _menu(page)
-    expect(menu.locator(".mk-item")).to_have_count(7)
+    expect(menu.locator(".mk-item")).to_have_count(8)
     page.wait_for_timeout(400)
     expect(menu.locator(".mk-note")).to_have_count(0)
     expect(menu.locator(".mk-line")).to_have_count(0)
@@ -147,7 +147,7 @@ def test_the_make_menu_says_what_the_chosen_model_can_do(ctx, server, browser):
         expect(item.locator(".mk-note")).to_contain_text(words)
     for kind in ("", "python"):
         expect(menu.locator(f'.mk-item[data-make="{kind}"] .mk-note')).to_have_count(0)
-    expect(menu.locator(".mk-item")).to_have_count(7)
+    expect(menu.locator(".mk-item")).to_have_count(8)
     expect(menu.locator(".mk-item[disabled], .mk-item[aria-disabled='true']")).to_have_count(0)  # nothing turned off
     expect(menu.locator('.mk-line[data-line="images"]')).to_have_text("This model does not read pictures you attach.")
     assert menu.locator("[title]").count() == 0                                               # never the plain tooltip

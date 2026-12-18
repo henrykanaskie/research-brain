@@ -77,9 +77,9 @@ def test_pick_with_the_keyboard_send_and_it_resets(ctx, server):
     page.keyboard.press("Enter")
     menu = page.locator(".mk-menu")
     expect(menu).to_be_visible()
-    expect(menu.locator(".mk-item")).to_have_count(7)
+    expect(menu.locator(".mk-item")).to_have_count(8)
     expect(menu.locator(".mk-item").first).to_be_focused()  # Answer, the current choice
-    for kind, name in (("chart", "Chart"), ("diagram", "Diagram"), ("page", "Interactive page"), ("slides", "Slides"), ("python", "Python")):
+    for kind, name in (("chart", "Chart"), ("figure", "Figure"), ("diagram", "Diagram"), ("page", "Interactive page"), ("slides", "Slides"), ("python", "Python")):
         expect(menu.locator(f".mk-item[data-make='{kind}'] .mk-name")).to_contain_text(name)
     page.keyboard.press("ArrowDown")
     expect(menu.locator(".mk-item[data-make='chart']")).to_be_focused()
@@ -176,17 +176,23 @@ def test_slash_commands(ctx, server):
     # arrows choose in the slash menu
     ta.fill("")
     ta.press_sequentially("/")
-    expect(slash.locator(".mk-sl")).to_have_count(6)
+    expect(slash.locator(".mk-sl")).to_have_count(7)
     ta.press("ArrowDown")
     ta.press("Enter")
-    assert page.evaluate("window.__rbMake.get()") == "diagram"
+    assert page.evaluate("window.__rbMake.get()") == "figure"
+    # "/figure " with the question after it, and it goes with the question as the choice
+    page.evaluate("window.__rbMake.set('')")
+    ta.fill("")
+    ta.press_sequentially("/figure the sphere")
+    assert page.evaluate("window.__rbMake.get()") == "figure" and ta.input_value() == "the sphere"
+    expect(page.locator("#chat-form .mk-chip")).to_have_text("Making: Figure")
     page.evaluate("window.__rbMake.set('')")
 
 
 def test_palette_commands(ctx, server):
     page = _open(ctx, server)
     ids = page.evaluate("window.RB.commands.list().map((c) => c.id).filter((i) => i.startsWith('chat.make.'))")
-    assert sorted(ids) == ["chat.make.chart", "chat.make.diagram", "chat.make.manim", "chat.make.page", "chat.make.python", "chat.make.slides"]
+    assert sorted(ids) == ["chat.make.chart", "chat.make.diagram", "chat.make.figure", "chat.make.manim", "chat.make.page", "chat.make.python", "chat.make.slides"]
     page.evaluate("window.RB.commands.run('chat.make.slides')")
     expect(page.locator("#btn-chat-make")).to_contain_text("Slides")
     page.evaluate("window.__rbMake.set('')")

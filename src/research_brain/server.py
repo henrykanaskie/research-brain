@@ -3543,7 +3543,7 @@ def _format_extras(body) -> str:
     only = None
     try:
         q, mk = getattr(body, "question", ""), getattr(body, "make", "")
-        hit = intent.forced(q, mk) or intent.detect(q)
+        hit = intent.forced(q, mk) or intent.detect(q) or intent.figure_again(q, getattr(body, "history", None))
         kind = (hit or {}).get("kind") or ""
         scoped = {
             "page": ("page", "explore"),
@@ -3556,13 +3556,15 @@ def _format_extras(body) -> str:
             "manim": ("page", "manim"),
         }
         only = scoped.get(kind)
+        if only and kind == "diagram" and ((hit or {}).get("figure") or intent.FIGURE_ASKED.search(str(q or ""))):
+            only += ("chart",)  # "a figure" of numbers is a chart
     except Exception:
         only = None
     net = formats.PAGE_NET if net_on else ""
     return CHAT_EXTRAS + remember + formats.prompt(tier, only=only) + net
 
 
-def _routed(question: str, context: str, extra: dict, make: str = "", mimic: str = "", weeks=None) -> str:
+def _routed(question: str, context: str, extra: dict, make: str = "", mimic: str = "", weeks=None, history=None) -> str:
     """The question's context with this turn's format hint after the question (app/intent.py): when the user
     clearly asks for a chart, a diagram, a page, slides or code, the model is told which block, with a template for
     small local models. It goes with the question (the last part of the context), so a live session sends it with
@@ -3588,7 +3590,8 @@ def _routed(question: str, context: str, extra: dict, make: str = "", mimic: str
     if os.environ.get("RB_NO_INTENT") and not chosen:  # benchmarks: the same answers without the hint
         return context
     try:
-        found = chosen or intent.detect(question)
+        # (the figure of the last answer, drawn again: "not what I was looking for, I wanted...")
+        found = chosen or intent.detect(question) or intent.figure_again(question, history)
         # at most one diagram per answer, none when another format was asked for (unless a diagram was): said after
         # the question, and checked on the finished answer (_chat_out, formats.limit_diagrams)
         note, keep = intent.diagram_rule(question, found)
@@ -3935,7 +3938,7 @@ def api_chat(body: ChatIn):
     instruction, context, extra = _chat_prompt(body)
     instruction += _show_instruction()
     extra["_thread"] = _memory_conversation(body.thread or "library", body.history)
-    context = _routed(body.question, _with_files(context, extra, body.files), extra, body.make, body.mimic, (body.weeks, body.weeks_ok))
+    context = _routed(body.question, _with_files(context, extra, body.files), extra, body.make, body.mimic, (body.weeks, body.weeks_ok), body.history)
     mine = len(images)
     vis = _vision(body, extra, first=mine + 1)
     context += vis["note"]
@@ -5613,7 +5616,7 @@ def api_general_stream(body: GeneralIn, request: Request):
         extra["_web_ok"] = True
     note += _more_note(body, web=web_ok)
     note += _extras(body)
-    context = _routed(q, _memory_block() + _with_files(context, extra, body.files), extra, body.make, body.mimic, (body.weeks, body.weeks_ok))
+    context = _routed(q, _memory_block() + _with_files(context, extra, body.files), extra, body.make, body.mimic, (body.weeks, body.weeks_ok), body.history)
     extra["_thread"] = _memory_conversation("general", body.history)
     conv = _conv_status("general", body.history, note + context, q)
     if conv["over_hard"] and body.history and not body.long_ok:  # app/compaction.py: never silently past what the AI holds
@@ -5853,7 +5856,7 @@ def api_chat_stream(body: ChatIn, request: Request):
         extra["_read_round"] = True  # it has researched: no second look after it (a deep research offer stays)
     instruction += _show_instruction()
     extra["_thread"] = _memory_conversation(body.thread or "library", body.history)
-    context = _routed(body.question, _with_files(context, extra, body.files), extra, body.make, body.mimic, (body.weeks, body.weeks_ok))
+    context = _routed(body.question, _with_files(context, extra, body.files), extra, body.make, body.mimic, (body.weeks, body.weeks_ok), body.history)
     if no_web:  # no web search of its own: research brain searches published papers instead (app/litsearch.py)
         from . import litsearch
         no_web, context = litsearch.apply(body.question, body.history, _ai_agent(), context, extra, no_web)
