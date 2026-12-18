@@ -178,6 +178,7 @@ def test_only_the_adapters_and_the_video_studio_start_a_model_cli():
         "through the adapters, or add the module to OUTSIDE_THE_GUARD_LAYER with its reason and to SECURITY.md.")
 
 
+@pytest.mark.skipif(os.name != "posix", reason="the sandbox is on macOS and Linux only (claude_sandboxed)")
 def test_every_link_on_the_way_to_the_claude_program_is_readable(tmp_path):
     """Claude Code is installed as bin/claude -> versions/N -> versions/bundles/<id>/claude.app/Contents/MacOS/claude.
     With only the first and the last readable in the sandbox, every studio run ended at once with
