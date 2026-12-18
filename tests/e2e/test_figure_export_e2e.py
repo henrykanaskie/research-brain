@@ -307,10 +307,21 @@ def test_a_saved_figure_keeps_its_arrowheads_and_its_typeset_maths(pages):
     assert saved and not page.evaluate(STRUCT, saved)
     assert "<marker" not in saved and "marker-end=\"url(" not in saved, "an arrowhead is still a marker"
     assert "$" not in saved and "\\frac" not in saved, "maths saved as its TeX"
+    # the words and the maths text can show are still text (the owner, 2026-12-18: "the figure export is bad now,
+    # the text should still be text"): one <text> with the subscript a smaller <tspan>; only the fraction is outlines
+    label = page.evaluate("""(svg) => { const d = new DOMParser().parseFromString(svg, 'image/svg+xml');
+      const t = [...d.querySelectorAll('text')].find((x) => x.textContent.includes('Anode'));
+      return t ? { text: t.textContent.replace(/\u200b/g, ''), subs: [...t.querySelectorAll('tspan')].map((s) => [s.textContent, s.getAttribute('dy'), s.getAttribute('font-size')]),
+                   anchor: t.getAttribute('text-anchor') || getComputedStyle(t).textAnchor, outlines: d.querySelectorAll('.rb-math-label').length } : null; }""", saved)
+    assert label and label["text"] == "Anode (+Vd)", label
+    assert label["subs"][0][0] == "d" and float(str(label["subs"][0][1]).replace("px", "")) > 0 and float(str(label["subs"][0][2]).replace("px", "")) < 14, label
+    assert label["outlines"] == 1, label  # the fraction, and nothing else
 
     def picture(svg):
         blank.set_viewport_size({"width": 820, "height": 420})
         blank.set_content("<body style='margin:0;background:#fff'>" + svg.replace("<svg ", "<svg style='width:800px;height:400px' ", 1) + "</body>")
+        # the arrowheads are what is compared: the labels are text in the file and typeset in the answer
+        blank.evaluate("document.querySelectorAll('svg text, svg .rb-math-label').forEach((e) => e.remove())")
         return np.asarray(_png(blank.screenshot()), dtype=np.int16)
 
     # beside the drawing in the answer (the browser's own markers), and the same with no arrowheads at all.

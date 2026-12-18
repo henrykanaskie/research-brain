@@ -87,7 +87,7 @@
       const img = fig && fig.querySelector('img');
       const X = window.RBFigExport;
       let file = '';
-      if (X) { try { file = await X.figureSvg('svg', src, fig); } catch { /* fallback below */ } }
+      if (X) { try { file = await X.figureSvg('svg', src, fig, { picture: true }); } catch { /* fallback below */ } }
       if (!file) file = (window.RBVisuals && window.RBVisuals.cleanSvg) ? window.RBVisuals.cleanSvg(src) : src;
       const head = (/<svg[^>]*>/i.exec(file) || [''])[0];
       const dim = (a) => +((new RegExp(`\\b${a}="([\\d.]+)`, 'i').exec(head) || [])[1] || 0);
@@ -103,7 +103,7 @@
     const X = window.RBFigExport;
     if (X) {
       try {
-        const file = await X.figureSvg(lang === 'mermaid' ? 'mermaid' : lang === 'svg' ? 'svg' : 'live', src, box.querySelector('.md-visual-fig'));
+        const file = await X.figureSvg(lang === 'mermaid' ? 'mermaid' : lang === 'svg' ? 'svg' : 'live', src, box.querySelector('.md-visual-fig'), { picture: true });
         const head = /<svg[^>]*>/.exec(file)[0], dim = (a) => +((new RegExp(`\\b${a}="([\\d.]+)`).exec(head) || [])[1] || 0);
         return await svgPng(file, dim('width') || r.width || 600, dim('height') || r.height || 400, 2);
       } catch { /* the drawing as it is, below */ }

@@ -405,12 +405,15 @@
   }
 
   /** the figure as a file, drawn in the light (paper) colours whatever the app's theme: what a paper or a slide is */
-  async function figureSvg(kind, src, fig) {
+  async function figureSvg(kind, src, fig, opts = {}) {
     const F = window.RBFigures, V = window.RBVisuals, FE = window.RBFigEdit;
     if (kind === 'mermaid' && V && V.mermaidSvg) return standalone(await V.mermaidSvg(src, { light: true }), { kind });
     if (kind === 'svg') {
-      // its maths typeset, as the figure in the answer has it (static/figmath.js)
+      // a file keeps its labels as text, maths included, so they can be edited where it is opened; a picture
+      // (opts.picture: the one the AI looks at) has its maths typeset as the answer has it (static/figmath.js)
       const drawn = FE && FE.svgSource ? FE.svgSource(src) : src;
+      const M = window.RBFigMath;
+      if (!opts.picture && M && M.text) return standalone(M.has(drawn) ? await M.text(drawn) : drawn, { kind });
       return standalone(F && F.mathSvg ? await F.mathSvg(drawn) : drawn, { kind });
     }
     if (kind === 'chart' && F && F.paperChartSvg) return standalone(await F.paperChartSvg(src), { kind });

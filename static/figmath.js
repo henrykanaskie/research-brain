@@ -239,5 +239,101 @@
     return typesetIn(await load(), el);
   }
 
-  window.RBFigMath = { has: (s) => hasMath(s) && /<text\b/i.test(String(s)), svg, inPlace, load, _pieces: pieces };
+  // ---------------------------------------------------------------- maths as text, for a file you go on to edit
+  // The owner, 2026-12-18, of a saved figure whose maths had become outlines: "the figure export is bad now, the
+  // text should still be text". In a file (Save image as SVG, Edit figure's SVG) a label keeps its <text>, in its
+  // own font and place, and its maths is written into it: symbols as their characters ("σ", "≈", "→"), a
+  // subscript or superscript as a smaller <tspan> moved down or up by dy (which PowerPoint, Keynote, Illustrator,
+  // Inkscape and Figma all read), so every word and symbol can still be selected and changed. Only a label with a
+  // formula one line of text cannot show (a fraction, a root, a sum with limits, a script inside a script) is
+  // typeset as outlines, as in the answer.
+  const STRUCT = /\\(?:[dtc]?frac|sqrt|sum|i*int|oint|prod|binom|begin|overline|overbrace|underbrace|overset|underset|stackrel|substack|lim)(?![A-Za-z])/;
+  /** One formula as runs of text [{s, shift: 0 | 1 (raised) | -1 (lowered)}], or null when text cannot show it. */
+  function runs(tex) {
+    const T = window.RBTitle;
+    if (!T || !T.mathText || STRUCT.test(tex)) return null;
+    const plain = (t) => { const v = T.mathText(t); return /[\^_]/.test(v) ? null : v; };
+    const out = [];
+    let base = '', i = 0, depth = 0;
+    const flush = () => {
+      if (!base) return true;
+      const v = plain(base);
+      base = '';
+      if (v == null) return false;
+      if (v) out.push({ s: v, shift: 0 });
+      return true;
+    };
+    while (i < tex.length) {
+      const ch = tex[i];
+      if (ch === '\\') { const m = /^\\([A-Za-z]+|.)?/.exec(tex.slice(i)); base += m[0]; i += m[0].length; continue; }
+      if (ch === '{') depth++; else if (ch === '}') depth--;
+      if ((ch === '^' || ch === '_') && depth === 0) {
+        if (!flush()) return null;
+        let j = i + 1, a;
+        while (tex[j] === ' ') j++;
+        if (tex[j] === '{') {
+          let d = 1, k = j + 1;
+          while (k < tex.length && d) { if (tex[k] === '{') d++; else if (tex[k] === '}') d--; k++; }
+          a = tex.slice(j + 1, k - 1); j = k;
+        } else if (tex[j] === '\\') { const m = /^\\([A-Za-z]+|.)?/.exec(tex.slice(j)); a = m[0]; j += m[0].length; }
+        else { a = tex[j] || ''; j++; }
+        if (/[\^_]/.test(a.replace(/\\[\^_]/g, ''))) return null;  // a script inside a script
+        const v = plain(a);
+        if (v == null) return null;
+        if (v) out.push({ s: v, shift: ch === '^' ? 1 : -1 });
+        i = j;
+        continue;
+      }
+      base += ch; i++;
+    }
+    return flush() ? out : null;
+  }
+  /** Write the maths of every label that text can show into its <text>; how many labels were changed. */
+  function textIn(root) {
+    let n = 0;
+    for (const label of [...root.querySelectorAll('text')]) {
+      if (!hasMath(label.textContent)) continue;
+      const nodes = [];
+      const walk = root.ownerDocument.createTreeWalker(label, 4 /* text nodes */);
+      for (let t = walk.nextNode(); t; t = walk.nextNode()) if (hasMath(t.nodeValue)) nodes.push(t);
+      const plans = nodes.map((t) => pieces(t.nodeValue).map((p) => (p.math ? { ...p, runs: runs(p.s) } : p)));
+      if (!nodes.length || plans.some((ps) => ps.some((p) => p.math && !p.runs))) continue;  // typeset as outlines
+      nodes.forEach((t, k) => {
+        const doc = t.ownerDocument, fs = px(styleOf(t.parentNode, 'font-size'), 16) || 16;
+        const frag = doc.createDocumentFragment();
+        let back = 0;  // what the next piece has to move by to be on the line again
+        const put = (str, shift) => {
+          if (!str) return;
+          const dy = (shift > 0 ? -0.38 : shift < 0 ? 0.22 : 0) * fs;
+          if (!shift && !back) { frag.append(doc.createTextNode(str)); return; }
+          const span = doc.createElementNS(NS, 'tspan');
+          span.setAttribute('dy', (dy + back).toFixed(2));
+          if (shift) span.setAttribute('font-size', (0.7 * fs).toFixed(2));
+          span.textContent = str;
+          frag.append(span);
+          back = -dy;
+        };
+        for (const p of plans[k]) {
+          if (p.math) for (const r of p.runs) put(r.s, r.shift);
+          else put(p.s, 0);
+        }
+        if (back) put('\u200b', 0);  // the label goes on after this node: back on its line
+        t.replaceWith(frag);
+      });
+      n++;
+    }
+    return n;
+  }
+  /** The SVG source for a file: its maths as text where text can show it, typeset as outlines where it cannot. */
+  async function text(src) {
+    const s = String(src || '');
+    if (!hasMath(s)) return s;
+    const doc = new DOMParser().parseFromString(s, 'image/svg+xml');
+    const root = doc.documentElement;
+    if (!root || root.localName !== 'svg' || doc.querySelector('parsererror')) return svg(s);
+    const out = textIn(root) ? new XMLSerializer().serializeToString(root) : s;
+    return hasMath(out) ? svg(out) : out;
+  }
+
+  window.RBFigMath = { has: (s) => hasMath(s) && /<text\b/i.test(String(s)), svg, text, inPlace, load, _pieces: pieces, _runs: runs };
 })();

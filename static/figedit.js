@@ -2017,7 +2017,13 @@
       const name = fileBase();
       const dpi = st.dpi || 600;
       try {
-        if (kind === 'svg') { await window.RBBlocks.saveFile(name + '.svg', 'image/svg+xml', physicalSvg(last, st)); return; }
+        if (kind === 'svg') {
+          // a drawing's labels stay text in the file, maths included (static/figmath.js text)
+          const M = window.RBFigMath;
+          const file = last.plain && M && M.text && M.has(last.plain) ? { ...last, svg: withNs(await M.text(last.plain)) } : last;
+          await window.RBBlocks.saveFile(name + '.svg', 'image/svg+xml', physicalSvg(file, st));
+          return;
+        }
         if (kind === 'pdf') {
           // vector: lines and words as they are (selectable, sharp at any zoom), fonts embedded (app/figpdf.py)
           const ps = printSize(last, st);
