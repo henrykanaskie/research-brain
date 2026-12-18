@@ -24,6 +24,10 @@ from pathlib import Path
 
 KEEP = 40
 MSG_CHARS = 40_000  # a long answer is kept whole (the agent rereads it when you go on)
+# A cut never lands inside something the AI made (a ```page, ```svg, ```chart... block): the message is kept to the
+# end of that block, up to this. A page of 43 thousand characters was saved without the end of its script, and
+# shown again it was "This page has an error: a script on the page threw an error as it ran".
+BLOCK_MSG_CHARS = 400_000
 SUMMARY_CHARS = 4000
 TOTAL_CHARS = 3_000_000
 MAX_THREADS = 150
@@ -35,6 +39,26 @@ _lock = threading.Lock()
 
 class ChatError(ValueError):
     pass
+
+
+_FENCE = re.compile(r"^[ \t]*```", re.M)
+
+
+def cut_text(text: str) -> str:
+    """A message as it is saved: whole up to MSG_CHARS, and past that cut at a word, but never inside a fenced
+    block (it is kept to the block's closing fence; a block that would pass BLOCK_MSG_CHARS is left out whole,
+    since half a page or half a figure draws as an error)."""
+    if len(text) <= MSG_CHARS:
+        return text
+    fences = [m.start() for m in _FENCE.finditer(text)]
+    inside = [f for f in fences if f < MSG_CHARS]
+    if len(inside) % 2 == 0:  # the cut is in prose
+        return text[:MSG_CHARS].rsplit(" ", 1)[0] + " […]"
+    closing = next((f for f in fences if f >= MSG_CHARS), None)
+    end = len(text) if closing is None else text.find("\n", closing) + 1 or len(text)
+    if end <= BLOCK_MSG_CHARS:
+        return text[:end] + cut_text(text[end:])  # what follows the block is cut the same way
+    return text[:inside[-1]].rstrip() + "\n\n[…]"
 
 
 def _dir(store) -> Path:
@@ -124,7 +148,7 @@ def _clean(m: dict) -> dict | None:
         text = strip_markers(text)
     if not text.strip():
         return None
-    out = {"role": m["role"], "content": text if len(text) <= MSG_CHARS else text[:MSG_CHARS].rsplit(" ", 1)[0] + " […]"}
+    out = {"role": m["role"], "content": cut_text(text)}
     if isinstance(m.get("sources"), list):  # just what the answer cited: ids and titles, not the passages
         out["sources"] = [{"id": str(s.get("id", ""))[:200], "title": str(s.get("title", ""))[:300]}
                           for s in m["sources"][:12] if isinstance(s, dict) and s.get("id")]

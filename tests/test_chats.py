@@ -428,3 +428,27 @@ def test_a_message_with_a_pinned_part_is_never_folded_into_the_summary(client, s
     d = chats.save(store, "library", back)
     assert len(d["messages"]) == chats.KEEP and d["messages"][0]["content"].startswith("question 21")
     chats.save(store, "library", [])
+
+
+def test_a_long_answer_is_never_cut_inside_what_the_ai_made():
+    """A page of 43 thousand characters was saved without the end of its script (every message was cut at 40
+    thousand), and shown again it was "This page has an error: a script on the page threw an error as it ran"."""
+    from research_brain import chats
+    page = "<script>\n" + "const a = 1; // filler line of the page's code\n" * 1000 + "</script>"
+    assert len(page) > chats.MSG_CHARS
+    text = f"A live explainer.\n\n```page\n{page}\n```\n\nDrag the slider."
+    assert chats.cut_text(text) == text  # the block ends past the cut: kept to its closing fence, and the rest fits
+    tail = "word " * 20000
+    got = chats.cut_text(text + "\n\n" + tail)
+    assert got.startswith(f"A live explainer.\n\n```page\n{page}\n```\n") and got.endswith(" […]") and tail not in got
+    # prose is cut as before
+    prose = "word " * 20000
+    got = chats.cut_text(prose)
+    assert len(got) <= chats.MSG_CHARS + 5 and got.endswith(" […]")
+    # a block that could never be kept is left out whole, not halved
+    huge = "```page\n" + "x" * (chats.BLOCK_MSG_CHARS + 10) + "\n```"
+    got = chats.cut_text("Before.\n\n" + huge)
+    assert got == "Before.\n\n[…]"
+    # a block still being written (no closing fence) is kept as far as it goes
+    open_block = "Intro.\n\n```svg\n" + "<circle/>\n" * 5000
+    assert chats.cut_text(open_block) == open_block
