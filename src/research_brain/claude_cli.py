@@ -459,10 +459,13 @@ def ask_images_stream(instruction: str, images: list[tuple[str, str]], system: s
     session has nothing else. Raises ClaudeError."""
     allowed = [t for t in (tools or []) if t in WEB_TOOLS]
     if os.environ.get("RB_FAKE_CLAUDE"):
-        n = len(images)
-        text = (f"**(fake Claude)** saw {n} image{'s' if n != 1 else ''}"
-                f" ({', '.join(mt for mt, _ in images)}). Prompt was {len(instruction)} characters."
-                + (f" Web tools: {', '.join(allowed)}." if allowed else ""))
+        if "FAKE-ANSWER:" in (instruction or "") or "FAKE-HEADINGS" in (instruction or ""):
+            text = _fake(instruction, instruction)
+        else:
+            n = len(images)
+            text = (f"**(fake Claude)** saw {n} image{'s' if n != 1 else ''}"
+                    f" ({', '.join(mt for mt, _ in images)}). Prompt was {len(instruction)} characters."
+                    + (f" Web tools: {', '.join(allowed)}." if allowed else ""))
         step = max(1, len(text) // 4)
         for i in range(0, len(text), step):
             time.sleep(float(os.environ.get("RB_FAKE_STREAM_DELAY", "0.02")))
