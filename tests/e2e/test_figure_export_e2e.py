@@ -275,3 +275,54 @@ def test_a_saved_mermaid_drawing_or_diagram_looks_like_the_one_on_screen(pages):
     page, blank = pages
     far = _same_drawing(page, blank)
     assert not far, json.dumps(far, indent=1)
+
+
+# arrows of every kind a drawing has them (a marker at the end, at both ends turned round, at a polyline's corners,
+# inherited from a group, in the line's own colour, cut off at its box), with maths in two labels
+ARROWS = r"""<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 200">
+<defs><marker id="arrow" markerWidth="10" markerHeight="7" refX="9" refY="3.5" orient="auto"><polygon points="0 0, 10 3.5, 0 7" fill="#333"/></marker>
+<marker id="a2" viewBox="0 0 10 10" refX="5" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M 0 0 L 10 5 L 0 10 z" fill="context-stroke"/></marker>
+<marker id="big" markerWidth="4" markerHeight="4" refX="2" refY="2" markerUnits="userSpaceOnUse" orient="45"><circle cx="2" cy="2" r="5" fill="orange"/></marker></defs>
+<rect x="20" y="60" width="100" height="50" fill="#eef" stroke="#333"/>
+<text x="70" y="90" text-anchor="middle" font-size="14">Anode ($+V_d$)</text>
+<line x1="120" y1="85" x2="260" y2="85" stroke="#333" stroke-width="2" marker-end="url(#arrow)"/>
+<g transform="translate(300 20) rotate(20)" stroke="#080" fill="none" marker-mid="url(#arrow)" marker-end="url(#big)"><polyline points="0,0 40,30 0,60 40,90"/></g>
+<path d="M 260 150 C 200 180 150 180 120 150" fill="none" stroke="#c00" stroke-width="2" marker-end="url(#a2)" marker-start="url(#a2)"/>
+<text x="190" y="75" text-anchor="middle" font-size="12">$\dot m = \frac{I}{e}$</text>
+</svg>"""
+
+
+def test_a_saved_figure_keeps_its_arrowheads_and_its_typeset_maths(pages):
+    """The owner, 2026-12-17: "when copying a figure svg, the arrows don't copy over, they become just lines. And
+    the equations aren't typeset either". PowerPoint, Keynote and Figma don't draw an SVG <marker>, and Save image
+    saved an SVG figure's maths as its TeX. Saved, the arrowheads are shapes of their own, drawn where the browser
+    draws the markers, and the maths is typeset as in the answer."""
+    pytest.importorskip("PIL")
+    import numpy as np
+    page, blank = pages
+    box = _render(page, [{"lang": "svg", "src": ARROWS}], "light").nth(0)
+    _wait(page, "(() => { const i = document.querySelector('#chat-log .msg.assistant:last-child .md-visual-fig img'); return i && decodeURIComponent(i.src).includes('rb-math-label'); })()")
+    shown = page.evaluate("decodeURIComponent(document.querySelector('#chat-log .msg.assistant:last-child .md-visual-fig img').src.split(',')[1])")
+    saved = _save_svg(page, box)
+    assert saved and not page.evaluate(STRUCT, saved)
+    assert "<marker" not in saved and "marker-end=\"url(" not in saved, "an arrowhead is still a marker"
+    assert "$" not in saved and "\\frac" not in saved, "maths saved as its TeX"
+
+    def picture(svg):
+        blank.set_viewport_size({"width": 820, "height": 420})
+        blank.set_content("<body style='margin:0;background:#fff'>" + svg.replace("<svg ", "<svg style='width:800px;height:400px' ", 1) + "</body>")
+        return np.asarray(_png(blank.screenshot()), dtype=np.int16)
+
+    # beside the drawing in the answer (the browser's own markers), and the same with no arrowheads at all.
+    # (WebKit paints a "context-stroke" marker black; the saved one has the line's colour, so darkness is compared
+    # only where both have ink or neither has.)
+    import re
+    ink = lambda a: a < 200  # noqa: E731
+    with_heads, ours = ink(picture(shown)), ink(picture(saved))
+    without = ink(picture(re.sub(r'\smarker-(start|mid|end)="[^"]*"', "", shown)))
+    heads = int((with_heads & ~without).sum())
+    assert heads > 300, "the drawing in the answer has no arrowheads to compare"
+    missing = int((with_heads & ~without & ~ours).sum())
+    extra = int((ours & ~with_heads).sum())
+    assert missing < heads * 0.08, f"{missing} of {heads} arrowhead pixels are not in the saved figure"
+    assert extra < heads * 0.08 + 60, f"{extra} pixels of ink the drawing in the answer doesn't have"

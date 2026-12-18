@@ -832,9 +832,11 @@
   async function renderFig(lang, src) {
     const P = F();
     if (lang === 'svg') {
-      const svg = svgSource(src);
+      // its maths typeset, as in the answer (static/figmath.js); `plain` has the words as they were written
+      const plain = svgSource(src);
+      const svg = P && P.mathSvg ? await P.mathSvg(plain) : plain;
       const sz = svgSize(svg);
-      return { svg: withNs(svg), w: sz.w, h: sz.h, series: [], kind: 'svg', inert: true };
+      return { svg: withNs(svg), plain, w: sz.w, h: sz.h, series: [], kind: 'svg', inert: true };
     }
     if (lang === 'mermaid') {
       // (as it is saved: in the paper colours, on the journal's column when one is chosen and it has no size of its own)
@@ -1788,7 +1790,7 @@
     function buildWords() {
       // the words as your AI wrote them, each with what it now reads (from a drawing without the word changes)
       const orig = (async () => {
-        try { const r = await renderFig(lang, withStyle(lang, base, { ...st, text: undefined })); origSeries = r.series || null; return wordsOf(r.svg); } catch { return wordsOf(last.svg); }
+        try { const r = await renderFig(lang, withStyle(lang, base, { ...st, text: undefined })); origSeries = r.series || null; return wordsOf(r.plain || r.svg); } catch { return wordsOf(last.plain || last.svg); }
       })();
       orig.then((list) => {
         words = list;

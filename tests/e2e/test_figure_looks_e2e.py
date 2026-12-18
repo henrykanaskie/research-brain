@@ -46,6 +46,9 @@ FEATURES = r"""(svg) => {
   const weights = texts.map((t) => parseInt(getComputedStyle(t).fontWeight, 10) || 400);
   const strokes = [], colours = new Set();
   for (const e of svg.querySelectorAll('path, line, rect, circle, polygon, polyline')) {
+    // (an arrowhead nothing uses is not drawn, and a saved figure leaves it out)
+    const mk = e.closest('marker');
+    if (mk && !svg.querySelector(['start', 'mid', 'end'].map((k) => `[marker-${k}*="#${mk.id}"]`).join(','))) continue;
     const cs = getComputedStyle(e);
     if (cs.stroke && cs.stroke !== 'none' && parseFloat(cs.strokeWidth) > 0 && rgb(cs.stroke)) strokes.push(parseFloat(cs.strokeWidth));
     for (const c of [cs.fill, cs.stroke]) { const a = rgb(c); if (a && Math.max(...a) - Math.min(...a) > 24) colours.add(hex(a)); }

@@ -11,6 +11,7 @@
  *     anchors), as the browser worked it out, so CSS variables and currentColor are resolved, and the drawing's own
  *     <style> is then dropped (an editor applies it differently, or not at all);
  *   - HTML labels become SVG <text>, line by line where the browser broke them, with a label's background kept;
+ *   - arrowheads (<marker>, which PowerPoint, Keynote, Word and Figma leave out) become shapes of their own;
  *   - ids are made unique (two figures in one document no longer share "arrowhead"), and every url(#id) and href
  *     follows; anything pointing outside the file is dropped;
  *   - it has xmlns, a viewBox and a width and height of its own, and the background asked for.
@@ -257,6 +258,117 @@
     }
   }
 
+  /** Arrowheads as shapes of their own. A <marker> is drawn by browsers only: PowerPoint, Keynote, Word and Figma
+   *  leave it out, so every arrow of a saved or pasted figure came out as a plain line. Each marker a line uses is
+   *  drawn where the browser draws it (at the line's start, end and corners, turned along it, sized by its stroke),
+   *  as a copy of the marker's own shapes after the line, and the line no longer asks for a marker. A marker in
+   *  the middle of a curved path stays a marker (its corners aren't read here). */
+  const MARKED = ['marker-start', 'marker-mid', 'marker-end'];
+  function bakeMarkers(svg) {
+    if (!svg.querySelector('marker')) return;
+    const ref = (v) => {
+      const m = /url\(\s*["']?[^#)"']*#([^)"']+)["']?\s*\)/.exec(v || '');
+      const e = m && svg.querySelector('#' + CSS.escape(m[1]));
+      return e && e.localName === 'marker' ? e : null;
+    };
+    const deg = (a, b) => Math.atan2(b.y - a.y, b.x - a.x) * 180 / Math.PI;
+    const f = (n) => +n.toFixed(3);
+    /** what a shape of the marker is painted with: its own colours, or the line's ("context-stroke") */
+    const painted = (from, to, marker, lineStyle) => {
+      const cs = getComputedStyle(from);
+      let css = '';
+      for (const p of [...INHERITED, ...Object.keys(OWN)]) {
+        let v = cs.getPropertyValue(p);
+        if (p === 'fill' || p === 'stroke') {
+          let raw = '';
+          for (let n = from; n && n !== marker.parentNode && !raw; n = n.parentNode) raw = (n.style && n.style.getPropertyValue(p)) || n.getAttribute(p) || '';
+          const ctx = /context-(stroke|fill)/.exec(raw) || /context-(stroke|fill)/.exec(v);
+          if (ctx) v = lineStyle.getPropertyValue(ctx[1]);
+        }
+        if (v) css += `${p}:${v};`;
+      }
+      to.setAttribute('style', css);
+    };
+    const head = (marker, at, angle, isStart, line, lineStyle) => {
+      const orient = marker.getAttribute('orient') || '0';
+      const turn = orient === 'auto' ? angle : orient === 'auto-start-reverse' ? angle + (isStart ? 180 : 0) : num(orient);
+      const k = marker.getAttribute('markerUnits') === 'userSpaceOnUse' ? 1 : num(lineStyle.strokeWidth);
+      const mw = marker.markerWidth.baseVal.value, mh = marker.markerHeight.baseVal.value;
+      const vb = marker.viewBox.baseVal && marker.viewBox.baseVal.width > 0 && marker.viewBox.baseVal.height > 0 ? marker.viewBox.baseVal : null;
+      if (!(k > 0) || !(mw > 0) || !(mh > 0)) return null;
+      // the marker's own units to the line's: its viewBox fitted into its width and height, as a picture is
+      let sx = 1, sy = 1, left = 0, top = 0;
+      if (vb) {
+        const par = marker.getAttribute('preserveAspectRatio') || 'xMidYMid meet';
+        sx = mw / vb.width; sy = mh / vb.height;
+        if (!/none/.test(par)) sx = sy = /slice/.test(par) ? Math.max(sx, sy) : Math.min(sx, sy);
+        const spare = (room, m) => (/Min/.test(m) ? 0 : /Max/.test(m) ? room : room / 2);
+        left = vb.x - spare(mw - vb.width * sx, (/x(Min|Mid|Max)/.exec(par) || ['xMid'])[0]) / sx;
+        top = vb.y - spare(mh - vb.height * sy, (/Y(Min|Mid|Max)/.exec(par) || ['YMid'])[0]) / sy;
+      }
+      const g = document.createElementNS(SVGNS, 'g');
+      g.setAttribute('transform', `translate(${f(at.x)} ${f(at.y)}) rotate(${f(turn)}) scale(${+(k * sx).toFixed(5)} ${+(k * sy).toFixed(5)}) translate(${f(-marker.refX.baseVal.value)} ${f(-marker.refY.baseVal.value)})`);
+      for (const c of marker.children) {
+        if (SKIP.has(c.localName)) continue;
+        const copy = c.cloneNode(true);
+        const from = [c, ...c.querySelectorAll('*')], to = [copy, ...copy.querySelectorAll('*')];
+        from.forEach((e, i) => { to[i].removeAttribute('id'); painted(e, to[i], marker, lineStyle); });
+        g.appendChild(copy);
+      }
+      return { g, box: { x: left, y: top, w: mw / sx, h: mh / sy }, clip: getComputedStyle(marker).overflow !== 'visible' };
+    };
+    for (const line of [...svg.querySelectorAll('path, line, polyline, polygon')]) {
+      if (line.closest('defs, marker, clipPath, mask, pattern, symbol')) continue;
+      const cs = getComputedStyle(line);
+      const [ms, mm, me] = MARKED.map((p) => ref(cs.getPropertyValue(p)));
+      if (!ms && !mm && !me) continue;
+      let len = 0;
+      try { len = line.getTotalLength(); } catch { /* not drawn */ }
+      if (!(len > 0)) continue;
+      const step = Math.min(len / 2, 0.05), P = (d) => line.getPointAtLength(d);
+      const heads = [];
+      if (ms) heads.push(head(ms, P(0), deg(P(0), P(step)), true, line, cs));
+      const corners = mm && line.points ? [...line.points] : null;
+      if (corners) {
+        if (line.localName === 'polygon') corners.push(corners[0]);
+        for (let i = 1; i < corners.length - 1; i++) {
+          const a = deg(corners[i - 1], corners[i]) * Math.PI / 180, b = deg(corners[i], corners[i + 1]) * Math.PI / 180;
+          heads.push(head(mm, corners[i], Math.atan2(Math.sin(a) + Math.sin(b), Math.cos(a) + Math.cos(b)) * 180 / Math.PI, false, line, cs));
+        }
+      }
+      if (me) heads.push(head(me, P(len), deg(P(len - step), P(len)), false, line, cs));
+      const all = document.createElementNS(SVGNS, 'g');
+      if (line.getAttribute('transform')) all.setAttribute('transform', line.getAttribute('transform'));
+      if (cs.opacity !== '1') all.setAttribute('opacity', cs.opacity);
+      line.after(all);
+      for (const hd of heads) {
+        if (!hd) continue;
+        all.appendChild(hd.g);
+        // a shape reaching past its marker's box is cut off there, as the browser cuts it
+        let b = null;
+        try { b = hd.g.getBBox(); } catch { /* nothing to measure */ }
+        const t = 0.01 * Math.max(hd.box.w, hd.box.h);
+        if (hd.clip && b && (b.x < hd.box.x - t || b.y < hd.box.y - t || b.x + b.width > hd.box.x + hd.box.w + t || b.y + b.height > hd.box.y + hd.box.h + t)) {
+          const cp = document.createElementNS(SVGNS, 'clipPath'), r = document.createElementNS(SVGNS, 'rect');
+          cp.id = 'rb-arrow-clip-' + (++seq);
+          r.setAttribute('x', f(hd.box.x)); r.setAttribute('y', f(hd.box.y)); r.setAttribute('width', f(hd.box.w)); r.setAttribute('height', f(hd.box.h));
+          cp.appendChild(r); all.insertBefore(cp, hd.g);
+          hd.g.setAttribute('clip-path', `url(#${cp.id})`);
+        }
+      }
+      if (!all.querySelector('g')) all.remove();
+      MARKED.forEach((p, i) => { if ([ms, corners, me][i]) { line.removeAttribute(p); line.style.setProperty(p, 'none'); } });
+    }
+    // a marker nothing asks for any more is left out of the file
+    const left = new Set();
+    for (const e of svg.querySelectorAll('path, line, polyline, polygon')) {
+      if (e.closest('marker')) continue;
+      const cs = getComputedStyle(e);
+      for (const p of MARKED) { const m = ref(cs.getPropertyValue(p)); if (m) left.add(m); }
+    }
+    for (const m of [...svg.querySelectorAll('marker')]) if (!left.has(m)) m.remove();
+  }
+
   function standalone(input, opts = {}) {
     const svg = toElement(input);
     const { host, root } = sandbox();
@@ -270,6 +382,7 @@
       svg.setAttribute('height', String(+s.h.toFixed(2)));
       for (const sc of svg.querySelectorAll('script')) sc.remove();
       labelsToText(svg);
+      bakeMarkers(svg);
       inlineStyles(svg);
       uniqueIds(svg);
       keepSpaces(svg);
@@ -295,7 +408,11 @@
   async function figureSvg(kind, src, fig) {
     const F = window.RBFigures, V = window.RBVisuals, FE = window.RBFigEdit;
     if (kind === 'mermaid' && V && V.mermaidSvg) return standalone(await V.mermaidSvg(src, { light: true }), { kind });
-    if (kind === 'svg') return standalone(FE && FE.svgSource ? FE.svgSource(src) : src, { kind });
+    if (kind === 'svg') {
+      // its maths typeset, as the figure in the answer has it (static/figmath.js)
+      const drawn = FE && FE.svgSource ? FE.svgSource(src) : src;
+      return standalone(F && F.mathSvg ? await F.mathSvg(drawn) : drawn, { kind });
+    }
     if (kind === 'chart' && F && F.paperChartSvg) return standalone(await F.paperChartSvg(src), { kind });
     if (kind === 'diagram' && F && F.paperDiagram) return standalone((await F.paperDiagram(src, fig)).svg, { kind });
     const live = fig && fig.querySelector('svg');
