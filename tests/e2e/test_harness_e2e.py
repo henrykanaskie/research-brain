@@ -110,6 +110,9 @@ def test_a_table_steps_and_a_python_plot_become_figures(ctx, server):
     # the chart went in right after its table, where the button was: not at the end of the answer
     src = _content(page)
     assert src.index("| I2 |") < src.index("```chart") < src.index("The reduction goes like this"), src
+    # the first chart is drawn after its box appears (Vega, async) and pushes this button down about 300 px: clicked
+    # before that, on a slow runner the click landed where the button had been
+    expect(log.locator(".md-visual-chart svg").first).to_be_attached(timeout=20000)
     log.locator(".hx-chip", has_text="Show as chart").click()
     # the conversion is done when the answer holds its second chart block; drawing it (Vega, async) comes after,
     # and on a busy WebKit runner that took longer than expect's default 5 s
