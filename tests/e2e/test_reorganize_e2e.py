@@ -215,3 +215,27 @@ def test_imported_folders_sorted_by_content_or_only_into_existing_topics(server,
     assert set(after) == set(before)  # no new topic
     first = sorted(before)[0]
     assert after[first] == before[first] + 1
+
+
+def test_a_failed_ai_grouping_shows_the_real_error(server, browser):
+    """When the AI fails, the plan's note gives the agent's own error, not just that the groups are a fallback."""
+    base = server["base"]
+    ids = [_call(base, "POST", "/api/notes", {"type": "paper", "title": f"Probe paper {i}", "abstract": "probe"})["id"]
+           for i in range(2)]
+    why = "Claude CLI isn't logged in. Open Terminal, run `claude`, and log in with your Claude account."
+    plan = {"by": "regions", "why": why, "ids": ids, "replace": [], "removed": [], "unplaced": [],
+            "groups": [{"name": "Probes", "ids": ids, "count": 2, "topic": None,
+                        "papers": [{"id": i, "title": i} for i in ids]}]}
+    page = browser.new_page(viewport={"width": 1400, "height": 900}, bypass_csp=True)
+    page.set_default_timeout(15_000)
+    page.route("**/api/topics/reorganize/plan", lambda r: r.fulfill(json=plan))
+    page.goto(base + "/")
+    page.wait_for_function("window.__rb && window.__rb.S.nodes.size >= 2")
+    page.locator("#btn-reorganize").click()
+    card = page.locator(".bk-card[aria-label='Reorganize regions']")
+    card.locator(".bk-item input").last.check()
+    card.get_by_role("button", name="Suggest regions").click()
+    expect(card).to_contain_text(f"these groups come from text similarity. What went wrong: {why}")
+    if os.environ.get("RB_E2E_SHOTS"):
+        page.screenshot(path=f"{os.environ['RB_E2E_SHOTS']}/reorganize-error.png")
+    page.close()

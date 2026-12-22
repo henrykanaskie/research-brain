@@ -1247,9 +1247,11 @@ writes to `/api/profiles*`, `/api/settings`, `/api/agents/active`, `/api/agents/
 - `POST /api/topics/auto-sort` also takes `{"folder": "<linked folder id>"}`: every paper in that folder of papers;
   `"count": n` asks for exactly n topics in all (0: the AI decides); `"existing_only": true` sorts only into the
   topics you have (never a new one; 400 with none), and the answer adds `"unplaced"`: how many fit none.
+- Both `auto-sort` and `reorganize/plan` answer `"why"`: with `"by": "regions"`, the AI's own error (or that its reply
+  couldn't be used); otherwise `""`.
 - `POST /api/topics/reorganize/plan` also takes `"count": n` (exactly n topics; ignored with `names`).
 - `POST /api/topics/reorganize/plan` body `{"topics": [slug], "unsorted"?, "ids"?, "names"?: [section]}` →
-  `{"by": "ai"|"regions", "ids", "replace", "removed": [topic name], "unplaced": [{id, title}],
+  `{"by": "ai"|"regions", "why", "ids", "replace", "removed": [topic name], "unplaced": [{id, title}],
   "groups": [{"name", "ids", "count", "topic": slug|null, "papers": [{id, title}]}]}`. Nothing changes yet. The AI
   groups the papers in those topics (and, with `unsorted`, the papers in no topic) by content, ignoring how they're
   filed now; with `names` (one per item, or split on new lines and `;`) only those sections are used, exactly as

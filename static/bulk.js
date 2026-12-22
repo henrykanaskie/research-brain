@@ -112,7 +112,8 @@
   function sortedText(r, sc) {
     if (!r.sorted) return r.note || (sc && sc.existing_only ? 'None of them fit your existing regions.' : '');
     const list = (r.topics || []).map((t) => `${t.name} (${t.count}${t.new ? ', new' : ''})`).join(', ');
-    return `Sorted into ${plural(r.topics.length, 'region')}${r.by === 'regions' ? ' by similarity (no AI answer)' : ''}: ${list}.`
+    return `Sorted into ${plural(r.topics.length, 'region')}${r.by === 'regions' ? ' by text similarity' : ''}: ${list}.`
+      + (r.why ? ` Your AI couldn’t sort them: ${r.why}` : '')
       + (r.unplaced ? ` ${plural(r.unplaced, 'paper')} fit none of your regions and have none.` : '');
   }
 
@@ -529,7 +530,7 @@
         h('div', { class: 'bk-ghead' }, inp, h('span', { class: 'n', text: String(g.count) }), h('span', { class: 'why', text: g.topic ? 'joins your region' : 'new region' })),
         g.papers.length ? h('details', null, h('summary', { text: 'Papers' }), h('ul', null, g.papers.map((p) => h('li', { title: p.title, text: p.title })))) : null)));
       const bits = [];
-      if (plan.by === 'regions') bits.push(h('p', { class: 'bk-note', text: 'Your AI didn’t give a usable answer, so these groups come from text similarity.' }));
+      if (plan.by === 'regions') bits.push(h('p', { class: 'bk-note', text: `Your AI couldn’t group the papers, so these groups come from text similarity. What went wrong: ${plan.why}` }));
       if (plan.unplaced.length) bits.push(h('details', { class: 'bk-note' }, h('summary', { text: `${plural(plan.unplaced.length, 'paper')} fit none of these and will have no region` }),
         h('ul', null, plan.unplaced.map((p) => h('li', { text: p.title })))));
       if (plan.removed.length) bits.push(h('p', { class: 'bk-note', text: `Left empty, so they go to the trash: ${plan.removed.join(', ')}.` }));

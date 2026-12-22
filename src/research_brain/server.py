@@ -6455,6 +6455,11 @@ def _region_groups(ids: list[str]) -> list[tuple[str, list[str]]]:
     return list(buckets.items())
 
 
+def _sort_failure(e: Exception) -> str:
+    """Why the AI's grouping wasn't used, in the words the agent gave (an expired sign-in, a usage limit, ...)."""
+    return str(e.detail if isinstance(e, HTTPException) else e)
+
+
 def _parse_sort(text: str, allowed: set) -> list[tuple[str, list[str]]]:
     m = re.search(r"\{.*\}", text or "", re.S)
     if not m:
@@ -6485,7 +6490,7 @@ def api_topics_auto_sort(body: SortTopicsIn):
         return {"topics": [], "sorted": 0, "by": "", "note": "Nothing to sort (it takes at least two papers)."}
     existing = {t["name"].casefold(): t for t in topics_mod.list_topics(store)}
     count = max(0, min(40, body.count))
-    groups, by = [], "ai"
+    groups, by, why = [], "ai", ""
     if body.existing_only:
         if not existing:
             raise HTTPException(400, "You have no regions yet to sort them into.")
@@ -6508,11 +6513,11 @@ def api_topics_auto_sort(body: SortTopicsIn):
         instruction = SORT_INSTRUCTION + _count_rule(count, " in all (existing topics you reuse count toward them)")
         groups = _parse_sort(_ask(instruction, context, "topic sorting", sources=ids), set(ids))
         if not groups:
-            raise ValueError("no usable answer")
+            raise ValueError("The AI replied, but not with a list of groups that could be used. Try again.")
     except (HTTPException, ValueError) as e:
         # no agent, or an answer that couldn't be used: the map's regions (local text similarity) instead
-        print(f"[research_brain] AI topic sorting fell back to regions: {e!r}")
-        by = "regions"
+        print(f"[research_brain] AI topic sorting fell back to regions: {e!r}", flush=True)
+        by, why = "regions", _sort_failure(e)
         groups = _region_groups(ids)
     out, placed = [], 0
     for name, members in groups:
@@ -6530,7 +6535,7 @@ def api_topics_auto_sort(body: SortTopicsIn):
             continue
         placed += len(members)
         out.append({"name": name, "slug": slug, "count": len(members), "new": new})
-    return {"topics": out, "sorted": placed, "by": by}
+    return {"topics": out, "sorted": placed, "by": by, "why": why}
 
 
 # ---------------------------------------------------------------- reorganizing topics
@@ -6598,7 +6603,7 @@ def api_topics_reorganize_plan(body: ReorgPlanIn):
         raise HTTPException(400, "Choose at least two papers to reorganize (a region with papers in it, or the papers "
                                  "with no topic).")
     names = _clean_names(body.names)
-    by = "ai"
+    by, why = "ai", ""
     if names:
         context = "SECTIONS:\n" + "\n".join(f"- {n}" for n in names) + "\n\nPAPERS:\n\n" + _sort_rows(ids, by_id)
         text = _ask(REORG_NAMED_INSTRUCTION, context, "topic sorting", sources=ids)
@@ -6618,10 +6623,10 @@ def api_topics_reorganize_plan(body: ReorgPlanIn):
             instruction = REORG_INSTRUCTION + _count_rule(max(0, min(40, body.count)))
             groups = _parse_sort(_ask(instruction, context, "topic sorting", sources=ids), set(ids))
             if not groups:
-                raise ValueError("no usable answer")
+                raise ValueError("The AI replied, but not with a list of groups that could be used. Try again.")
         except (HTTPException, ValueError) as e:
-            print(f"[research_brain] AI reorganizing fell back to regions: {e!r}")
-            by, groups = "regions", _region_groups(ids)
+            print(f"[research_brain] AI reorganizing fell back to regions: {e!r}", flush=True)
+            by, why, groups = "regions", _sort_failure(e), _region_groups(ids)
     placed = {m for _, mem in groups for m in mem}
     unplaced = [i for i in ids if i not in placed]
     by_name = {t["name"].casefold(): t for t in all_topics}
@@ -6631,7 +6636,7 @@ def api_topics_reorganize_plan(body: ReorgPlanIn):
     removed = [known[s]["name"] for s in replace  # replaced topics that would be left empty, and go
                if known[s]["name"].casefold() not in group_names
                and not [m for m in members.get(s, []) if m in everything and m not in pool]]
-    return {"by": by, "ids": ids, "replace": replace, "removed": removed,
+    return {"by": by, "why": why, "ids": ids, "replace": replace, "removed": removed,
             "unplaced": [{"id": i, "title": by_id[i]["title"]} for i in unplaced],
             "groups": [{"name": n, "ids": mem, "count": len(mem), "topic": (by_name.get(n.casefold()) or {}).get("slug"),
                         "papers": [{"id": m, "title": by_id[m]["title"]} for m in mem]} for n, mem in groups]}

@@ -73,6 +73,27 @@ def test_ai_sorts_imported_papers_into_topics_or_falls_back_to_regions(client, s
     monkeypatch.setattr(server, "_ask", lambda *a, **k: "I can't do JSON today")
     r = client.post("/api/topics/auto-sort", json={"ids": more}).json()
     assert r["by"] == "regions" and r["sorted"] == 3 and r["topics"]
+    assert "not with a list of groups" in r["why"]
+
+
+def test_when_the_ai_fails_sorting_and_reorganizing_say_why(client, server, monkeypatch):
+    """The agent's own error (here an expired sign-in) comes back with the text-similarity groups, not a vague note;
+    with a good answer there is no reason to give."""
+    from research_brain.agents.base import AgentError
+    ids, a, b = library(client)
+    msg = "Claude CLI isn't logged in. Open Terminal, run `claude`, and log in with your Claude account."
+
+    def fail(*args, **kw):
+        raise AgentError(msg)
+    monkeypatch.setattr(server.agents, "ask_parts", fail)
+    plan = client.post("/api/topics/reorganize/plan", json={"topics": [a, b]}).json()
+    assert plan["by"] == "regions" and plan["groups"] and plan["why"] == msg
+    r = client.post("/api/topics/auto-sort", json={"ids": ids}).json()
+    assert r["by"] == "regions" and r["sorted"] == 4 and r["why"] == msg
+
+    monkeypatch.setattr(server.agents, "ask_parts", lambda *x, **k: json.dumps({"topics": [{"name": "All", "ids": ids}]}))
+    plan = client.post("/api/topics/reorganize/plan", json={"ids": ids}).json()
+    assert plan["by"] == "ai" and plan["why"] == ""
 
 
 def test_sorting_a_folder_by_content_and_asking_for_a_number_of_topics(client, server, monkeypatch):

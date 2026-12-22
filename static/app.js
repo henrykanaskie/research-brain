@@ -10041,6 +10041,7 @@
           const r = await api('POST', '/api/topics/auto-sort', { unsorted: true });
           if (!r.sorted) toast(r.note || 'Every paper is already in a region.', 'info');
           else toast(`Sorted ${r.sorted} paper${r.sorted === 1 ? '' : 's'} into ${r.topics.length} region${r.topics.length === 1 ? '' : 's'}${r.by === 'regions' ? ' by similarity' : ''}: ${r.topics.map((x) => x.name).join(', ')}`, 'ok');
+          if (r.why) toast(`Your AI couldn’t sort the papers, so they were sorted by text similarity. What went wrong: ${r.why}`, 'error');
           refreshGraph();
           window.dispatchEvent(new CustomEvent('rb:topics-changed'));
         } catch (e) { toastErr(e, 'Could not sort the papers'); }
