@@ -13,7 +13,8 @@ Every caller checks here first, right before the request leaves: Semantic Schola
 app/deepsearch.py, POST /api/import/url), Crossref, DataCite, PubMed, Open Library, OSTI, NTRS and doi.org
 (app/metadata.py), the paper search in place of web search (app/litsearch.py: OpenAlex, arXiv, Crossref),
 publisher pages (app/paperlink.py), update checks and downloads (app/updates.py), the voice,
-Python and embedding model downloads (app/voice.py, app/pyrun.py, app/embed.py). With Offline on none of them
+Python and embedding model downloads (app/voice.py, app/pyrun.py, app/embed.py), installing Manim and LaTeX
+(app/manim_api.py). With Offline on none of them
 is sent, and what needed it says so or goes on with what is on this computer.
 
 NOT covered, on purpose: the AI you chose in Settings (Claude, another provider, or a model on this computer).
@@ -34,7 +35,8 @@ COVERS = ("Paper lookups: Semantic Scholar, OpenAlex, Crossref, DataCite, arXiv,
           "Scout, Find papers, deep research and novelty checks looking for published papers, and the paper search an AI without web search gets",
           "Related papers, references and citation counts",
           "Checking for and downloading updates",
-          "Downloading the voice, Python and search models")
+          "Downloading the voice, Python and search models",
+          "Installing Manim and LaTeX")
 NOT_COVERED = "The AI you chose in Settings: what you ask it still goes to its service, with any web search it does."
 
 

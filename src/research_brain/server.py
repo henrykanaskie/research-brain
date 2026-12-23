@@ -615,13 +615,21 @@ agents_api.install(app, store=store, root_of=_root, fulltext=_fulltext,
                    pick_folder_cmd=lambda prompt: pick_folder_command(prompt))
 refexplorer.install(app, store=store, root_of=_root, fulltext=_fulltext_needed)
 programs_api.install(app)   # Setup check: where each program was found (app/programs.py)
+def _private_folders() -> list[str]:
+    """What a sandboxed script or agent must not read, wherever it is kept: documents, papers, linked folders."""
+    return [str(store.docs), str(store.pdf_dir), *[str(f["path"]) for f in store.links.folders()]]
+
+
 manim_api.install(
     app,
     root_of=lambda: store.root,
+    protect_of=_private_folders,
     ask=lambda i, c, p, src: _ask(i, c, p, src),
     ai_agent=_ai_agent,
     system_prompt="You are a 3Blue1Brown-level Manim animation director and scientific explainer.",
 )
+
+
 def _video_paper(nid: str) -> dict | None:
     try:
         note = store.get(nid)
@@ -634,8 +642,7 @@ def _video_paper(nid: str) -> dict | None:
 
 
 agent_video.install(app, root_of=lambda: store.root, paper_of=_video_paper,
-                    # what a sandboxed agent must not read, wherever it is kept: documents, papers, linked folders
-                    protect_of=lambda: [str(store.docs), str(store.pdf_dir), *[str(f["path"]) for f in store.links.folders()]])
+                    protect_of=_private_folders)
 
 
 class _HistoryIn(BaseModel):

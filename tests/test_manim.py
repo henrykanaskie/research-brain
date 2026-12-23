@@ -4,6 +4,7 @@ from __future__ import annotations
 from pathlib import Path
 from unittest.mock import patch
 
+import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
@@ -185,3 +186,133 @@ def test_server_manim_render_wiring(monkeypatch, tmp_path):
         r = client.post("/api/manim/render", json={"code": VALID_SCENE, "quality": "low"})
         assert r.status_code == 200
         assert r.json().get("not_installed") is True
+
+
+# ---------------------------------------------------------------- past the filter, and what holds a script then
+@pytest.mark.parametrize("line", [
+    "import random\nrandom._os.system('id')", "import statistics\nstatistics.sys.modules", "g = getattr\ng(1, 'real')",
+    "from random import _os", "from statistics import sys", "from operator import attrgetter",
+    "import operator\noperator.attrgetter('x')", "x = __builtins__", "import numpy as np\nnp.ctypeslib.load_library('c', '/')",
+])
+def test_the_filter_refuses_the_ways_around_it(line):
+    _, errs = manim_api.check_script(f"{line}\n{VALID_SCENE}")
+    assert errs and all("Blocked" in e for e in errs)
+
+
+def test_the_filter_leaves_ordinary_scripts_alone():
+    code = """from manim import *
+class S(MovingCameraScene):
+    def __init__(self, **kw):
+        super().__init__(**kw)
+        self._speed = 2
+    def construct(self):
+        dir = RIGHT
+        input = Square()
+        self._draw(input, dir)
+    def _draw(self, m, d):
+        self.play(m.animate.shift(d * self._speed))
+if __name__ == "__main__":
+    pass
+"""
+    assert manim_api.check_script(code) == ("S", [])
+
+
+def test_a_render_runs_in_the_sandbox(tmp_path, monkeypatch):
+    """The command render_scene starts goes through renderbox.wrap, with the library and the folders outside it closed."""
+    seen = {}
+
+    def wrap(cmd, work, readable, private):
+        seen.update(cmd=cmd, work=work, readable=readable, private=[str(p) for p in private])
+        return [manim_api.sys.executable, "-c", "raise SystemExit('stopped')"]
+    monkeypatch.setattr(manim_api.renderbox, "wrap", wrap)
+    monkeypatch.setattr(manim_api, "detect_env", lambda: {"ready": True, "manim_cmd": ["/opt/x/bin/manim"], "ffmpeg_exe": "",
+                                                          "latex_bin_dir": "/opt/tex/bin/arm", "has_latex": True})
+    r = manim_api.render_scene(VALID_SCENE, "low", tmp_path / "vault", private=["/papers"])
+    assert not r["ok"] and "stopped" in r["error"]
+    assert seen["cmd"][0] == "/opt/x/bin/manim" and str(tmp_path / "vault") in seen["private"] and "/papers" in seen["private"]
+    assert str(manim_api.paths.user_data_dir()) in seen["private"]
+    if manim_api.os.name != "nt":
+        assert [Path(p).name for p in seen["readable"]] == ["tex", "x"]
+
+
+def test_the_tools_never_open_the_home_folder(tmp_path, monkeypatch):
+    home = tmp_path / "home"
+    (home / "bin").mkdir(parents=True)
+    monkeypatch.setattr(manim_api.Path, "home", classmethod(lambda c: home))
+    env = {"manim_cmd": [str(home / "bin" / "manim")], "ffmpeg_exe": str(home / "bin" / "ffmpeg"), "latex_bin_dir": str(home / "bin")}
+    assert manim_api._tool_dirs(env) == [str((home / "bin").resolve())]
+
+
+@pytest.mark.skipif(manim_api.renderbox.kind() == "", reason="no sandbox on this computer")
+def test_the_sandbox_holds_a_hostile_program(tmp_path, monkeypatch):
+    """The real sandbox: the work folder works; the home folder, the library, other folders and the network don't."""
+    import socket
+    import subprocess
+    home, vault, work = tmp_path / "home", tmp_path / "vault", tmp_path / "work"
+    for d in (home, vault, work):
+        d.mkdir()
+        (d / "f.txt").write_text(d.name)
+    monkeypatch.setattr(manim_api.renderbox.Path, "home", classmethod(lambda c: home))
+    listener = socket.create_server(("127.0.0.1", 0))
+    prog = f"""
+import socket
+def t(f):
+    try: f(); print('yes', end=' ')
+    except OSError: print('no', end=' ')
+t(lambda: open({str(work / 'f.txt')!r}).read())
+t(lambda: open({str(work / 'new.txt')!r}, 'w').write('x'))
+t(lambda: open({str(home / 'f.txt')!r}).read())
+t(lambda: open({str(vault / 'f.txt')!r}).read())
+t(lambda: open({str(tmp_path / 'out.txt')!r}, 'w').write('x'))
+t(lambda: socket.create_connection(('127.0.0.1', {listener.getsockname()[1]}), 3))
+"""
+    py = Path(manim_api.sys.executable)
+    cmd = manim_api.renderbox.wrap([str(py), "-c", prog], work, [manim_api.sys.prefix, manim_api.sys.base_prefix], [vault])
+    r = subprocess.run(cmd, capture_output=True, text=True, timeout=60, cwd=work, env={"PATH": "/usr/bin:/bin", "HOME": str(work)})
+    listener.close()
+    assert r.stdout.split() == ["yes", "yes", "no", "no", "no", "no"], r.stderr
+    assert (work / "new.txt").exists() and not (tmp_path / "out.txt").exists()
+
+
+# ---------------------------------------------------------------- installing Manim and LaTeX
+def test_offline_installs_nothing(monkeypatch):
+    monkeypatch.setenv("RB_OFFLINE", "1")
+    for name in ("run", "Popen"):
+        monkeypatch.setattr(manim_api.subprocess, name, lambda *a, **k: pytest.fail("a program was started"))
+    monkeypatch.setattr(manim_api.urllib.request, "urlopen", lambda *a, **k: pytest.fail("a request was sent"))
+    manim_api._run_install_worker()
+    manim_api._run_latex_install_worker()
+    assert "Offline is on" in manim_api._install_state["error"] and "Offline is on" in manim_api._latex_state["error"]
+
+
+def test_manim_is_installed_at_fixed_versions_and_hashes():
+    lines = manim_api.MANIM_REQUIREMENTS.read_text(encoding="utf-8").splitlines()
+    reqs = [ln for ln in lines if ln and not ln.startswith(("#", " "))]
+    assert any(r.startswith("manim==") for r in reqs) and any(r.startswith("imageio-ffmpeg==") for r in reqs)
+    assert all("==" in r and r.endswith("\\") for r in reqs)  # a version, and hashes on the lines after it
+
+
+def test_a_tinytex_that_is_not_the_expected_file_is_not_unpacked(tmp_path, monkeypatch):
+    import io
+
+    class Resp(io.BytesIO):
+        headers = {}
+    monkeypatch.delenv("RB_OFFLINE", raising=False)
+    monkeypatch.setattr(manim_api.netgate, "check", lambda what="": None)
+    monkeypatch.setattr(manim_api, "managed_tinytex_dir", lambda: tmp_path / "tinytex")
+    monkeypatch.setattr(manim_api.urllib.request, "urlopen", lambda req, timeout=0: Resp(b"something else"))
+    monkeypatch.setattr(manim_api, "_safe_extract_tar", lambda *a: pytest.fail("unpacked"))
+    monkeypatch.setattr(manim_api, "_safe_extract_zip", lambda *a: pytest.fail("unpacked"))
+    manim_api._run_latex_install_worker()
+    assert "not the file" in manim_api._latex_state["error"] and not (tmp_path / "tinytex").exists()
+
+
+def test_an_archive_cannot_write_beside_its_folder(tmp_path):
+    import zipfile
+    dest = tmp_path / "extracted"
+    dest.mkdir()
+    with zipfile.ZipFile(tmp_path / "a.zip", "w") as z:
+        z.writestr("../extracted-evil/x.txt", "x")
+    with pytest.raises(RuntimeError, match="Unsafe"):
+        manim_api._safe_extract_zip(tmp_path / "a.zip", dest)
+    assert not (tmp_path / "extracted-evil").exists()
