@@ -163,9 +163,11 @@ def test_keys_the_extensions_key_and_the_local_token_are_never_in_an_export(dirs
     (data / "paper.pdf").write_bytes(b"%PDF-1.4 a paper kept beside the settings")
     (lib / "state").mkdir(exist_ok=True)
     (lib / "state" / "papers.json").write_text(json.dumps({"folder": str(data)}), encoding="utf-8")
+    (data / "settings.json.corrupt-20261223-101112").write_bytes((data / "settings.json").read_bytes())  # set aside, same keys
     from research_brain import vaultzip
     rels = {rel for _p, rel in vaultzip.iter_files(lib)}
     assert "PDFs/paper.pdf" in rels
+    assert not any("settings.json" in r for r in rels)
     assert not {"PDFs/settings.json", "PDFs/local-token", "PDFs/storage.log"} & rels
     out = dirs / "wide.zip"
     vaultzip.export_zip(lib, out)

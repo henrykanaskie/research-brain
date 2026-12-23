@@ -122,7 +122,9 @@ def iter_files(vault: Path, include_pdfs: bool = True):
                 # whole library is state/chats/library.json, and it belongs in the export
                 if top == "state" and f in LOCAL_STATE and Path(root) == base:
                     continue
-                if f in DATA_FILES and os.path.normcase(str(p.resolve())) in private:
+                # (a damaged one that was set aside, settings.json.corrupt-<time>, holds the same keys: fsio.set_aside)
+                own = f.split(".corrupt-")[0]
+                if own in DATA_FILES and os.path.normcase(str(p.resolve().with_name(own))) in private:
                     continue
                 yield p, f"{top}/{p.relative_to(base).as_posix()}"
 

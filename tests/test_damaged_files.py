@@ -43,6 +43,20 @@ def test_a_good_or_missing_file_is_left_alone(data):
     assert fsio.load_json(f) == {"a": 1} and [p.name for p in data.iterdir()] == ["a.json"]
 
 
+def test_a_good_file_saved_meanwhile_is_not_set_aside(data, monkeypatch):
+    """Two threads read the same damaged file: the second one finds what the first has saved since, and leaves it."""
+    from research_brain import fsio
+    f = data / "a.json"
+    f.write_text('{"a": 1}', encoding="utf-8")
+    real, reads = fsio.read_text, []
+
+    def read_text(path, **kw):
+        reads.append(1)
+        return TORN if len(reads) == 1 else real(path, **kw)
+    monkeypatch.setattr(fsio, "read_text", read_text)
+    assert fsio.load_json(f) == {"a": 1} and not kept(data, "a.json")
+
+
 def test_a_damaged_file_that_cannot_be_moved_stops_the_save(data, monkeypatch):
     from research_brain import fsio, paths
     f = data / "settings.json"

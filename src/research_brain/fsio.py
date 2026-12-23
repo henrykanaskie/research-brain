@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 import os
 import sys
+import threading
 import time
 from pathlib import Path
 
@@ -105,6 +106,9 @@ def _read_once(path, encoding: str = "utf-8") -> str:
     return long(path).read_text(encoding=encoding)
 
 
+_ASIDE = threading.Lock()
+
+
 def set_aside(path):
     """A file that should hold JSON and doesn't (a hand edit, a sync conflict, a disk fault) is renamed to
     <name>.corrupt-<time> beside it, before something saves a new one over it: what is still readable in it can be
@@ -139,8 +143,17 @@ def load_json(path, kind=dict):
         return kind()
     except ValueError:
         pass
-    if set_aside(path) is None and long(path).exists():
-        raise OSError(f"{Path(path).name} is damaged and could not be moved aside")
+    with _ASIDE:  # another thread may have set it aside and saved a good one since: look again
+        try:
+            data = json.loads(read_text(path))
+            if isinstance(data, kind):
+                return data
+        except FileNotFoundError:
+            return kind()
+        except ValueError:
+            pass
+        if set_aside(path) is None and long(path).exists():
+            raise OSError(f"{Path(path).name} is damaged and could not be moved aside")
     return kind()
 
 
