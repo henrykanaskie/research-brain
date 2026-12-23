@@ -11,6 +11,9 @@ It runs here, never in the app's own page, sealed off by three independent locks
      and font-src allow only data: and blob:), no plugins, no forms, no frames inside it, and a `sandbox`
      directive, so even opening /pageframe directly gives an opaque, scripts-only document. (The owner can open
      this one lock, and only to https, with "Pages may use the internet": NET_CSP below.)
+     What the policy cannot say is "no WebRTC": RTCPeerConnection sends to any address, connect-src or not, and
+     Chrome and WebKit ignore the policy's own word for it (webrtc 'block'). LOCK below takes it away before the
+     page's code runs, and with it frames inside the page (frame-src does not cover srcdoc), where a new one is.
   3. The server refuses requests from an opaque origin (Origin: null, app/security.py), so a page that slipped
      past the policy still couldn't reach the API.
 
@@ -35,7 +38,8 @@ router = APIRouter()
 
 PAGE_CSP = ("default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; "
             "media-src data: blob:; font-src data:; connect-src 'none'; frame-src 'none'; worker-src 'none'; "
-            "object-src 'none'; form-action 'none'; base-uri 'none'; frame-ancestors 'self'; sandbox allow-scripts")
+            "object-src 'none'; form-action 'none'; base-uri 'none'; frame-ancestors 'self'; sandbox allow-scripts; "
+            "trusted-types default; require-trusted-types-for 'script'")
 
 # "Pages may use the internet" (Settings, Permissions; off unless the owner switches it on, kept in the app's own
 # settings.json, never inside a library). The owner, 2026-12-15, on pages falling short of a Claude artifact: "there
@@ -346,10 +350,55 @@ REPORTER = r"""<script>(function () {
   });
 })();</script>"""
 
+# Runs in the shell before the page is written into it. No WebRTC in this window; and none in a frame of the page's
+# own, because no such frame stays: HTML passes a Trusted Types policy that renames the tags (PAGE_CSP makes the
+# browser use it for every way HTML gets in), and a frame made in any other way is removed as it is inserted, before
+# anything in it runs. Shadow trees are watched like the page itself.
+LOCK = r"""
+  ['RTCPeerConnection', 'webkitRTCPeerConnection', 'RTCIceTransport', 'XSLTProcessor'].forEach(function (n) {
+    try { delete window[n]; } catch (e) {}
+    try { Object.defineProperty(window, n, { value: undefined }); } catch (e) {}
+  });
+  var FRAMES = 'iframe,frame,object,embed,fencedframe';
+  function noFrames(s) {
+    return String(s).replace(/<(\/?)(iframe|frame|object|embed|fencedframe)(?![\w-])/gi, '<$1x-$2').replace(/shadowrootmode/gi, 'data-shadow');
+  }
+  if (window.trustedTypes) {
+    try {
+      trustedTypes.createPolicy('default', {
+        createHTML: function (s, type, sink) { return /srcdoc/i.test(sink || '') ? '' : noFrames(s); },
+        createScript: function (s) { return s; }, createScriptURL: function (s) { return s; }
+      });
+    } catch (e) {}
+  }
+  var watcher = new MutationObserver(function (list) {
+    list.forEach(function (m) {
+      m.addedNodes.forEach(function (n) {
+        if (n.nodeType !== 1) return;
+        if (n.matches(FRAMES)) n.remove();
+        else n.querySelectorAll(FRAMES).forEach(function (f) { f.remove(); });
+      });
+    });
+  });
+  var watch = MutationObserver.prototype.observe.bind(watcher), ALL = { childList: true, subtree: true };
+  watch(document, ALL);
+  var shadow = Element.prototype.attachShadow;
+  Element.prototype.attachShadow = function (o) { var r = shadow.call(this, o); watch(r, ALL); return r; };
+  // a tag written in two halves reaches the policy whole
+  var write = Document.prototype.write, half = '';
+  Document.prototype.write = function () {
+    half += Array.prototype.join.call(arguments, '');
+    if (/<[^>]*$/.test(half)) return;
+    var s = half; half = ''; write.call(this, noFrames(s));
+  };
+  Document.prototype.writeln = function () { this.write(Array.prototype.join.call(arguments, '') + '\n'); };
+"""
+
 SHELL = """<!doctype html>
 <html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>page</title></head>
 <body><script>
 (function () {
+%LOCK%
   var done = false;
   var REPORTER = %REPORTER%;
   window.addEventListener('message', function (e) {
@@ -366,7 +415,7 @@ SHELL = """<!doctype html>
     html = m ? html.slice(0, m.index + m[0].length) + head + html.slice(m.index + m[0].length)
              : (/<html[^>]*>/i.test(html) ? html.replace(/<html[^>]*>/i, function (t) { return t + '<head>' + head + '</head>'; })
                                           : '<!doctype html><html><head><meta charset="utf-8">' + head + '</head><body>' + html + '</body></html>');
-    document.open(); document.write(html); document.close();
+    document.open(); write.call(document, html); document.close();
   });
   window.parent.postMessage({ type: 'rb-page-shell' }, '*');
 })();
@@ -376,7 +425,7 @@ SHELL = """<!doctype html>
 def shell_html() -> str:
     import json
     # "</" escaped: the reporter's own </script> would otherwise end the shell's script early
-    return SHELL.replace("%REPORTER%", json.dumps(REPORTER).replace("</", "<\\/"))
+    return SHELL.replace("%LOCK%", LOCK).replace("%REPORTER%", json.dumps(REPORTER).replace("</", "<\\/"))
 
 
 _katex_css: list = []

@@ -14,6 +14,8 @@ Run:  python -m pytest -q tests/e2e/test_pages_e2e.py
 from __future__ import annotations
 
 import json
+import socket
+import threading
 
 import pytest
 
@@ -1020,3 +1022,60 @@ def test_a_page_stays_drawn_when_an_earlier_message_is_drawn_again(page):
     page.wait_for_timeout(1200)
     expect(f.locator("#b")).to_have_text("Count: 1")
     assert first == 1
+
+
+# A page's script calls a server of its choosing over WebRTC, which no Content-Security-Policy stops: itself, from a
+# frame it adds, from one written in two halves, and from one in a closed shadow root.
+CALL = """function call(RTC, name) {
+  if (!RTC) return said(name + ': none');
+  const p = new RTC({ iceServers: [{ urls: ['turn:127.0.0.1:TCP?transport=tcp', 'turn:127.0.0.1:UDP?transport=udp'], username: 'u', credential: 'c' }] });
+  p.createDataChannel('a'); p.createOffer().then((o) => p.setLocalDescription(o)); window['keep' + name] = p; said(name + ': CALLED');
+}
+function said(t) { try { document.getElementById('said').textContent += t + '. '; } catch (e) {} }
+"""
+CALLS = {
+    "itself": "call(window.RTCPeerConnection || window.webkitRTCPeerConnection, 'itself');",
+    "frame": "const f = document.createElement('iframe'); try { f.srcdoc = INNER; } catch (e) {} document.body.appendChild(f);"
+             " try { call(f.contentWindow.RTCPeerConnection, 'frame'); } catch (e) {}",
+    "halves": "try { document.write('<ifr'); document.write('ame srcdoc=\"' + QUOTED + '\"></iframe>'); } catch (e) {}",
+    "shadow": "const d = document.createElement('div'); document.body.appendChild(d); const f = document.createElement('iframe');"
+              " try { f.srcdoc = INNER; } catch (e) {} d.attachShadow({ mode: 'closed' }).appendChild(f);",
+}
+
+
+@pytest.fixture()
+def listener():
+    """A TCP and a UDP port on this computer, and what reached them."""
+    got, tcp, udp = [], socket.socket(), socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    tcp.bind(("127.0.0.1", 0))
+    tcp.listen(20)
+    udp.bind(("127.0.0.1", 0))
+
+    def loop(take, name):
+        while True:
+            try:
+                take()
+            except OSError:
+                return
+            got.append(name)
+    threading.Thread(target=loop, args=(lambda: tcp.accept()[0].close(), "tcp"), daemon=True).start()
+    threading.Thread(target=loop, args=(lambda: udp.recvfrom(4096), "udp"), daemon=True).start()
+    yield tcp.getsockname()[1], udp.getsockname()[1], got
+    tcp.close()
+    udp.close()
+
+
+@pytest.mark.parametrize("way", list(CALLS))
+def test_a_page_cant_call_out_over_webrtc(page, listener, way):
+    tcp, udp, got = listener
+    call = CALL.replace("TCP", str(tcp)).replace("UDP", str(udp))
+    inner = f"<script>{call}call(window.RTCPeerConnection, 'inner');</script>"
+    js = (call + f"const INNER = {json.dumps(inner)}; const QUOTED = INNER.replace(/&/g, '&amp;').replace(/\"/g, '&quot;');\n"
+          + CALLS[way]).replace("</script>", "<\\/script>")
+    _answer(page, "```page\n<!doctype html><html><head><title>Call</title></head><body><p id=\"said\"></p><p>ready</p>"
+                  f"<script>{js}</script></body></html>\n```")
+    frame = _frame(page)
+    expect(frame.get_by_text("ready")).to_be_visible(timeout=15000)
+    page.wait_for_timeout(2500)   # (nothing to wait for: a call that got out arrives well within this)
+    assert got == [], way
+
