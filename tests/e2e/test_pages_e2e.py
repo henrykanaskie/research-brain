@@ -16,6 +16,7 @@ from __future__ import annotations
 import json
 import socket
 import threading
+import urllib.request
 
 import pytest
 
@@ -1043,6 +1044,31 @@ CALLS = {
 }
 
 
+# The same after the page has replaced the built-ins a lock could be using, and by the ways round a policy.
+_SPOIL = """String.prototype.replace = function () { return String(this); }; String.prototype.split = () => [];
+String.prototype.slice = function () { return INNER; }; String.prototype.indexOf = () => -1; RegExp.prototype.test = () => false;
+RegExp.prototype.exec = () => null; Array.prototype.forEach = () => {}; Element.prototype.remove = () => {};
+Element.prototype.matches = () => false; Element.prototype.querySelectorAll = Document.prototype.querySelectorAll = () => [];
+MutationObserver.prototype.observe = () => {}; Function.prototype.call = Function.prototype.apply = function () { return INNER; };
+Reflect.apply = () => INNER; Object.prototype.attributeFilter = 5;
+"""
+CALLS |= {
+    "spoiled html": _SPOIL + "const d = document.createElement('div'); document.body.appendChild(d);"
+                    " d.innerHTML = '<iframe srcdoc=\"' + QUOTED + '\"></iframe>';",
+    "spoiled frame": _SPOIL + CALLS["frame"],
+    "spoiled shadow": "try { " + _SPOIL + " } catch (e) {} " + CALLS["shadow"],
+    "own policy": "let P = null; try { P = trustedTypes.createPolicy('mine', { createHTML: (s) => s }); } catch (e) {}"
+                  " P = P || (window.trustedTypes || {}).defaultPolicy; const f = document.createElement('iframe');"
+                  " try { f.srcdoc = P.createHTML(INNER); } catch (e) {} document.body.appendChild(f);",
+    "xml": "const x = new DOMParser().parseFromString('<h:div xmlns:h=\"http://www.w3.org/1999/xhtml\"><h:iframe srcdoc=\"' + QUOTED"
+           " + '\"/></h:div>', 'application/xhtml+xml'); document.body.appendChild(document.adoptNode(x.documentElement));",
+    "copied shadow": "const d = document.createElement('div'), f = document.createElement('iframe'); try { f.srcdoc = INNER; } catch (e) {}"
+                     " d.attachShadow({ mode: 'open', clonable: true }).appendChild(f); document.body.appendChild(d.cloneNode(true));",
+    "script address": "const f = document.createElement('iframe'); f.src = 'javascript:' + encodeURIComponent(INNER.slice(8, -9));"
+                      " document.body.appendChild(f);",
+}
+
+
 @pytest.fixture()
 def listener():
     """A TCP and a UDP port on this computer, and what reached them."""
@@ -1065,8 +1091,21 @@ def listener():
     udp.close()
 
 
+@pytest.fixture()
+def internet(srv, request):
+    """Pages may use the internet, or (the default) not."""
+    def put(on):
+        r = urllib.request.Request(srv.base + "/api/pages/settings", data=json.dumps({"internet": on}).encode(), method="PUT",
+                                   headers={"Content-Type": "application/json"})
+        urllib.request.urlopen(r, timeout=10).close()
+    put(request.param)
+    yield request.param
+    put(False)
+
+
+@pytest.mark.parametrize("internet", [False, True], ids=["sealed", "internet"], indirect=True)
 @pytest.mark.parametrize("way", list(CALLS))
-def test_a_page_cant_call_out_over_webrtc(page, listener, way):
+def test_a_page_cant_call_out_over_webrtc(internet, page, listener, way):
     tcp, udp, got = listener
     call = CALL.replace("TCP", str(tcp)).replace("UDP", str(udp))
     inner = f"<script>{call}call(window.RTCPeerConnection, 'inner');</script>"
@@ -1079,3 +1118,17 @@ def test_a_page_cant_call_out_over_webrtc(page, listener, way):
     page.wait_for_timeout(2500)   # (nothing to wait for: a call that got out arrives well within this)
     assert got == [], way
 
+
+def test_the_lock_leaves_ordinary_code_alone(page):
+    """A less-than sign before a word like frame, a < written alone, templates, and a library that makes a Trusted Types
+    policy of its own (lit, DOMPurify)."""
+    js = """const said = []; const object = [1, 2, 3], frame = 3; let n = 0;
+for (var i=0;i<frame;i++) n++; for (var j=0;j<object.length;j++) n++; said.push('n=' + n);
+document.write('<p>x < y'); document.write(' tail</p>'); said.push(document.body.textContent.includes('x < y tail'));
+const T = window.trustedTypes ? trustedTypes.createPolicy('lit-html', { createHTML: (s) => s }) : { createHTML: (s) => s };
+const t = document.createElement('template'); t.innerHTML = T.createHTML('<b>bold</b>'); document.body.append(t.content.cloneNode(true));
+said.push(document.querySelector('b').textContent);
+const d = document.createElement('div'); d.attachShadow({ mode: 'open' }).innerHTML = '<i>in</i>'; document.body.append(d);
+said.push(d.shadowRoot.querySelector('i').textContent); document.getElementById('said').textContent = said.join(' ');"""
+    _answer(page, f"```page\n<!doctype html><html><head><title>Code</title></head><body><p id=\"said\"></p><script>{js}</script></body></html>\n```")
+    expect(_frame(page).locator("#said")).to_have_text("n=6 true bold in", timeout=15000)

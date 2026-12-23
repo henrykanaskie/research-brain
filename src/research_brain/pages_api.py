@@ -53,7 +53,7 @@ SETTING_NET = "page_internet"
 NET_CSP = ("default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval' https: blob:; style-src 'unsafe-inline' https:; "
            "img-src data: blob: https:; media-src data: blob: https:; font-src data: https:; connect-src https:; "
            "frame-src 'none'; worker-src blob:; object-src 'none'; form-action 'none'; base-uri 'none'; "
-           "frame-ancestors 'self'; sandbox allow-scripts")
+           "frame-ancestors 'self'; sandbox allow-scripts; trusted-types default; require-trusted-types-for 'script'")
 
 
 def net_allowed() -> bool:
@@ -359,39 +359,83 @@ LOCK = r"""
     try { delete window[n]; } catch (e) {}
     try { Object.defineProperty(window, n, { value: undefined }); } catch (e) {}
   });
-  var FRAMES = 'iframe,frame,object,embed,fencedframe';
+  // The page can replace every built-in (String.prototype.replace, Element.prototype.remove, ...), so what runs after
+  // it has started uses only what is saved here, own properties and indexes: nothing it could have changed.
+  var call = Reflect.apply, Str = String, bare = Object.create, sliceOf = Str.prototype.slice, find = Str.prototype.indexOf;
+  var all = Document.prototype.querySelectorAll, allIn = DocumentFragment.prototype.querySelectorAll, drop = Element.prototype.remove;
+  var Watcher = MutationObserver, observe = Watcher.prototype.observe, shadow = Element.prototype.attachShadow;
+  var write = Document.prototype.write;
+  var FRAMES = 'iframe,frame,object,embed,fencedframe', LOWER = bare(null), BAD = bare(null), k;
+  for (k = 0; k < 26; k++) LOWER['ABCDEFGHIJKLMNOPQRSTUVWXYZ'[k]] = 'abcdefghijklmnopqrstuvwxyz'[k];
+  FRAMES.split(',').concat('!entity').forEach(function (n) { BAD[n] = true; });
+  function lower(c) { return LOWER[c] || c; }
+  function space(c) { return c === ' ' || c === '\n' || c === '\t' || c === '\r' || c === '\f'; }
+  // The HTML with every frame's tag renamed (<iframe> to <x-iframe>, also <h:iframe> in XML), entities that could
+  // hold one, and shadow roots written as HTML. Only a whole tag name counts: i<frame; in a script stays as it is.
   function noFrames(s) {
-    return String(s).replace(/<(\/?)(iframe|frame|object|embed|fencedframe)(?![\w-])/gi, '<$1x-$2').replace(/shadowrootmode/gi, 'data-shadow');
+    s = '' + s;
+    var out = '', from = 0, i = call(find, s, ['<']), templates = false, j, c, name;
+    for (; i >= 0; i = call(find, s, ['<', i + 1])) {
+      j = i + (s[i + 1] === '/' ? 2 : 1); name = '';
+      for (var e = j; e < s.length && !space(c = s[e]) && c !== '/' && c !== '>' && c !== '<'; e++) name = c === ':' ? '' : name + lower(c);
+      if (BAD[name]) { out += call(sliceOf, s, [from, j]) + 'x-'; from = j; }
+      if (name === 'template') templates = true;
+    }
+    s = out + call(sliceOf, s, [from]);
+    if (!templates) return s;
+    var WORD = 'shadowrootmode';
+    for (out = '', from = 0, i = 0, j = 0; i < s.length; i++) {
+      j = lower(s[i]) === WORD[j] ? j + 1 : (lower(s[i]) === 's' ? 1 : 0);
+      if (j === WORD.length) {
+        j = 0; c = s[i - WORD.length];
+        if (space(c) || c === '/' || c === '"' || c === "'") { out += call(sliceOf, s, [from, i - WORD.length + 1]) + 'x-'; from = i - WORD.length + 1; }
+      }
+    }
+    return out + call(sliceOf, s, [from]);
   }
   if (window.trustedTypes) {
     try {
       trustedTypes.createPolicy('default', {
-        createHTML: function (s, type, sink) { return /srcdoc/i.test(sink || '') ? '' : noFrames(s); },
+        createHTML: function (s, type, sink) { return sink === 'HTMLIFrameElement srcdoc' ? '' : noFrames(s); },
         createScript: function (s) { return s; }, createScriptURL: function (s) { return s; }
       });
+      // Nobody else gets a policy, whose HTML would pass unread. A library that makes one (lit, DOMPurify) gets its
+      // own functions back: they return text, which the policy above then reads.
+      var F = TrustedTypePolicyFactory.prototype;
+      Object.defineProperty(F, 'defaultPolicy', { value: null });
+      Object.defineProperty(F, 'createPolicy', { value: function (name, rules) {
+        rules = rules || {};
+        function rule(n) { return function () { return call(rules[n], null, arguments); }; }
+        return { name: name, createHTML: rule('createHTML'), createScript: rule('createScript'), createScriptURL: rule('createScriptURL') };
+      } });
     } catch (e) {}
   }
-  var watcher = new MutationObserver(function (list) {
-    list.forEach(function (m) {
-      m.addedNodes.forEach(function (n) {
-        if (n.nodeType !== 1) return;
-        if (n.matches(FRAMES)) n.remove();
-        else n.querySelectorAll(FRAMES).forEach(function (f) { f.remove(); });
-      });
-    });
-  });
-  var watch = MutationObserver.prototype.observe.bind(watcher), ALL = { childList: true, subtree: true };
-  watch(document, ALL);
-  var shadow = Element.prototype.attachShadow;
-  Element.prototype.attachShadow = function (o) { var r = shadow.call(this, o); watch(r, ALL); return r; };
-  // a tag written in two halves reaches the policy whole
-  var write = Document.prototype.write, half = '';
-  Document.prototype.write = function () {
-    half += Array.prototype.join.call(arguments, '');
-    if (/<[^>]*$/.test(half)) return;
-    var s = half; half = ''; write.call(this, noFrames(s));
+  // frames made in any other way (createElement) are removed as they are inserted, in the page and its shadow trees
+  function watch(root, query) {
+    function sweep() { for (var found = call(query, root, [FRAMES]), n = 0; found[n]; n++) call(drop, found[n], []); }
+    var how = bare(null); how.childList = how.subtree = true;
+    call(observe, new Watcher(sweep), [root, how]);
+  }
+  watch(document, all);
+  Element.prototype.attachShadow = function (o) {
+    var how = bare(null); how.mode = o.mode;   // (never clonable: a copy would be a tree nobody watches)
+    if (o.delegatesFocus) how.delegatesFocus = true;
+    if (o.slotAssignment) how.slotAssignment = o.slotAssignment;
+    var r = call(shadow, this, [how]); watch(r, allIn); return r;
   };
-  Document.prototype.writeln = function () { this.write(Array.prototype.join.call(arguments, '') + '\n'); };
+  // a tag written in two halves reaches the policy whole
+  var half = '';
+  function whole(doc, parts, end) {
+    var s = half, i, n;
+    for (i = 0; i < parts.length; i++) s += parts[i];
+    s += end; half = '';
+    for (i = -1, n = call(find, s, ['<']); n >= 0; n = call(find, s, ['<', n + 1])) i = n;
+    var c = i < 0 ? '>' : lower(s[i + 1] || 'a');   // (a < b is text: no tag starts there)
+    if ((c >= 'a' && c <= 'z' || c === '/' || c === '!') && call(find, s, ['>', i]) < 0) { half = s; return; }
+    call(write, doc, [noFrames(s)]);
+  }
+  Document.prototype.write = function () { whole(this, arguments, ''); };
+  Document.prototype.writeln = function () { whole(this, arguments, '\n'); };
 """
 
 SHELL = """<!doctype html>
@@ -415,7 +459,7 @@ SHELL = """<!doctype html>
     html = m ? html.slice(0, m.index + m[0].length) + head + html.slice(m.index + m[0].length)
              : (/<html[^>]*>/i.test(html) ? html.replace(/<html[^>]*>/i, function (t) { return t + '<head>' + head + '</head>'; })
                                           : '<!doctype html><html><head><meta charset="utf-8">' + head + '</head><body>' + html + '</body></html>');
-    document.open(); write.call(document, html); document.close();
+    document.open(); call(write, document, [html]); document.close();
   });
   window.parent.postMessage({ type: 'rb-page-shell' }, '*');
 })();
