@@ -257,11 +257,11 @@ def test_papers_named_in_a_web_answer_go_on_deck(client, server):
 
 def test_choose_folder_uses_the_computers_own_dialog(client, server, monkeypatch, tmp_path):
     """The folder chooser runs the computer's own dialog (osascript on a Mac), handles cancel and a computer
-    without one, and a paired phone can never open it."""
+    without one, and the browser extension can never open it."""
     import subprocess
     import sys
-    from research_brain import pairing
-    assert any(rx.match("/api/pick-folder") for rx, _ in pairing.COMPUTER_ONLY)
+    from research_brain import extkeys
+    assert not extkeys.allowed("/api/pick-folder", "POST")
     if sys.platform == "darwin":
         cmd = server.pick_folder_command('Pick "this"')
         assert cmd[0] == "/usr/bin/osascript" and "choose folder" in cmd[-1] and '"Pick \'this\'"' in cmd[-1]

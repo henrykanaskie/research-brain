@@ -5,10 +5,11 @@ served at `/` (index.html, app.js, style.css). All JSON. Errors: HTTP 4xx/5xx wi
 `{"detail": "<message>"}`.
 
 Every request first passes the checks in src/research_brain/security.py (SECURITY.md has the reasons):
-- `Host` must be `127.0.0.1`, `localhost`, `[::1]` (any port), `RB_HOST` or `RB_ALLOWED_HOSTS`, else **421**.
+- `Host` must be `127.0.0.1`, `localhost`, `[::1]` (any port), else **421**; the request must come from
+  this computer, else **403**.
 - An `Origin`, if sent, must be this app (same host and port) or the research_brain extension, else **403**.
   Browser requests with `Sec-Fetch-Site: cross-site`/`same-site` and no Origin get **403** unless they are
-  top-level navigations. Clients that send neither header (curl, iOS Shortcuts) are fine.
+  top-level navigations. Clients that send neither header (curl, scripts) are fine.
 - POST/PUT/PATCH/DELETE bodies must be `application/json` (or `multipart/form-data` on the PDF uploads,
   `application/pdf` / `application/zip` on the raw-body imports), else **415**.
 - Bodies over `RB_MAX_JSON_MB` (16) or uploads over `RB_MAX_UPLOAD_MB` (300) get **413**.
@@ -61,8 +62,8 @@ Every request from this computer carries the local access token (src/research_br
 `X-RB-Token: <contents of local-token in the data folder>` from a program, or the cookie a browser gets at
 `GET /enter?t=<ticket>&next=<path>` (the address `research-brain link` prints). Without it: `401`. Public:
 `/static/*`, `/manifest.webmanifest`, `/enter`, `POST /api/local/unlock {next}` (the server opens the app in the
-owner's browser), `POST /api/extension/connect {code}` → `201 {device, token}` (the browser extension, from its
-own origin, trades a one-time code from `POST /api/pair/start` for its key, sent as `Authorization: Bearer`),
+owner's browser), `POST /api/extension/connect {code}` → `201 {key, token}` (the browser extension, from its
+own origin, trades a one-time code from `POST /api/extension/code` for its key, sent as `Authorization: Bearer`),
 `GET /api/heartbeat`, and `GET /api/status`, which answers only `{"running": true}` without the token.
 `POST /api/extension/open {next}` → `{url}`: a one-time `/enter` address for a tab (the extension's key only).
 
@@ -721,7 +722,7 @@ Logic in `src/research_brain/paths.py`, `src/research_brain/profiles.py`, `src/r
   "need","free","free_text","need_text","room","warning"}`: sizes only (nothing is opened), whether there is room,
   and `warning`: the text shown before an export, `{"title","contains","pdfs","readable","not_included",
   "passphrase","no_passphrase","encrypted_ext"}` (what the file holds, that anyone who has it can read it unless a
-  passphrase is set, and what is not in it: paper-database keys, paired phones, the local access token).
+  passphrase is set, and what is not in it: paper-database keys, the browser extension's key, the local access token).
 - `POST /api/vault/passphrase` `{"passphrase"}` (1 to 1024 characters) → 201 `{"id","expires_in": 120}`. Holds the
   passphrase in memory only, under a random id that works once, for the next export or import. This computer
   only. The passphrase is never sent in a URL.
@@ -1154,34 +1155,21 @@ and labels them. A private note is checked against the library only. State: `vau
 A finished check is announced on `GET /api/events` as `novelty-done` `{id, note_id, title, status, error, counts}`.
 A chat message keeps its check as `novelty` (the run id) in `/api/chats`.
 
-## ADDED: Phones and tablets (src/research_brain/pairing.py, src/research_brain/mobile_api.py)
+## ADDED: The browser extension's key (src/research_brain/extkeys.py, src/research_brain/localauth_api.py)
 
-Any request that isn't from this computer needs a paired device's token (cookie `rb_device`, or
-`Authorization: Bearer <token>` for the iOS Shortcut); otherwise `401`. See SECURITY.md, "Phones and tablets".
+| Method | Path | What |
+| --- | --- | --- |
+| POST | `/api/extension/code` | `201 {code, expires_in}`: a one-time connect code (10 min) |
+| POST | `/api/extension/connect` | `{code}` → `201 {key: {id, name, created, last_seen}, token}`: the extension's key, only for the extension's own origin; `400`/`410` bad or used code, `429` too many tries |
+| GET | `/api/extension/keys` | `{keys: [{id, name, created, last_seen}]}`: the connected browsers |
+| DELETE | `/api/extension/keys/{id}` | revoke one |
 
-| Method | Path | Who | What |
-| --- | --- | --- | --- |
-| GET | `/api/device` | any | `{local, device: {id, name} \| null}`: this computer, or which paired device is asking |
-| POST | `/api/pair/start` | computer | `{code, expires_in, urls: [{url, label, pair_url, secure}]}`: a one-time code (10 min) and the addresses a phone can open (`secure: false` for plain http, where pairing is refused) |
-| DELETE | `/api/pair/codes` | computer | cancel unused codes |
-| POST | `/api/pair/claim` | unpaired device | `{code, name}` → `201 {device}` and the `rb_device` cookie (HttpOnly, SameSite=Strict, Secure, 30 days from its last use); `403` over plain http across a network (pairing needs https), `400`/`410` bad or used code, `429` too many tries |
-| POST | `/api/device/forget` | paired device | unpair itself |
-| GET | `/api/devices` | computer | `{devices: [{id, name, created, last_seen, ua, kind}]}` (`kind`: `cookie` a phone, `token` the iOS Shortcut, `extension` the browser extension) |
-| POST | `/api/devices/token` | computer | `{name}` → `{device, token}`: a Bearer token for the iOS Shortcut, shown once |
-| PATCH | `/api/devices/{id}` | computer | `{name}` rename |
-| DELETE | `/api/devices/{id}` | computer | revoke |
-| POST | `/api/capture/photo?title=&note=` | any allowed | raw `image/jpeg`, `image/png` or `image/webp` body (≤ 25 MB) → `201 {id, title, attachment}`: a note tagged `photo` showing the photo |
-| GET | `/attachments/{name}` | any allowed | an attached photo |
-| GET | `/pair` | unpaired device | the pairing page (reads `?code=`) |
-| GET | `/share?title=&text=&url=` | any allowed | Web Share Target: the app opens on its Add screen with the shared link or text |
-| GET | `/manifest.webmanifest`, `/sw.js` | any | web app manifest; service worker (caches `/static/` only) |
+The key may use the methods and paths in `EXTENSION_OK` (`src/research_brain/extkeys.py`) and gets `403` from every
+other one, including any added later: an endpoint the extension needs goes in that list. A request that isn't from this
+computer gets `403` whatever it carries (SECURITY.md, "This computer only").
 
-Paired devices get `403 Available on your computer` from: `/api/pair/*`, `/api/devices*`, `/api/cite/auto-exports*`,
-`/api/vault/export|import|passphrase`, `/api/library/move-legacy`, `/api/zotero/*`, `/api/export`, `/api/backfill/*`,
-`/api/pick-folder`, `/api/documents-folder/reveal`, `/api/papers/scan|trash-copies|import-files`,
-`/api/update/install`, `/api/quit`, `/api/pyrun/install`, `/api/voice/install`, `/api/slides/open`, and
-writes to `/api/profiles*`, `/api/settings`, `/api/agents/active`, `/api/agents/mode`, `/api/privacy/settings`, `/api/linked-folders*`,
-`/api/papers-folder*`, `/api/lookup-keys`.
+Also: `GET /attachments/{name}` (an image in a note), `GET /manifest.webmanifest` and `GET /sw.js` (the web app's
+manifest and its service worker, which caches `/static/` only).
 
 ## ADDED: Writing and importing notes (src/research_brain/noteimport.py, static/notes-editor.js, static/noteimport.js)
 

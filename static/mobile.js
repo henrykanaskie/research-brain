@@ -1,19 +1,13 @@
-/* research brain on phones and tablets (and any window 900px wide or less).
+/* research brain in a narrow window (900px wide or less) and on a touch screen.
  *
- * The same app, rearranged for a thumb: a bottom tab bar (Library, Graph, Add, Review, Ask), a list-first
+ * The same app, rearranged: a bottom tab bar (Library, Graph, Add, Review, Ask), a list-first
  * library with search, status and topic filters and quick to-read triage, notes in a full-height sheet that
- * swipes down to close, a capture screen for links, quick notes, photos and PDFs, and the phone's share
- * sheet (Web Share Target, /share) feeding it. The graph stays: pinch and drag as before; tap a dot to
- * select it, tap it again (or Open) to read it.
+ * swipes down to close, a capture screen for links, quick notes and PDFs. The graph stays: pinch and drag as
+ * before; tap a dot to select it, tap it again (or Open) to read it. PDFs open in the browser's own PDF viewer
+ * instead of the desktop viewer.
  *
- * Lite mode: when this page isn't running on the computer that hosts research brain (a paired phone,
- * see app/pairing.py), things that only make sense there say "Available on your computer": Zotero import,
- * export, auto-updating .bib files, the advanced Library settings sections. PDFs open in the device's own
- * PDF viewer instead of the desktop viewer.
- *
- * Also here: "Phones and tablets" in Library settings (pairing with a QR code, paired devices, revoke),
- * the service worker registration (static/sw.js: app shell only, never notes), and a gestures sheet in
- * place of keyboard shortcuts on touch screens. Desktop layout above 900px is untouched.
+ * Also here: the service worker registration (static/sw.js: app shell only, never notes), and a gestures sheet
+ * in place of keyboard shortcuts on touch screens. Desktop layout above 900px is untouched.
  * Depends on window.__rb (static/app.js); loaded last.
  */
 (() => {
@@ -33,8 +27,7 @@
   const small = window.matchMedia('(max-width: 900px)');
   const coarse = window.matchMedia('(pointer: coarse)');
   const fine = window.matchMedia('(pointer: fine)');
-  const M = { on: false, tab: LS.get('tab', 'library'), filter: LS.get('filter', 'all'), topic: null, topics: null,
-    local: true, device: null, sel: null, built: false, prevTab: 'library' };
+  const M = { on: false, tab: LS.get('tab', 'library'), filter: LS.get('filter', 'all'), topic: null, topics: null, sel: null, built: false, prevTab: 'library' };
 
   // ====================================================================== icons (hairline, 20px)
   const ICON = {
@@ -53,15 +46,6 @@
     s.innerHTML = ICON[name];
     return s;
   };
-
-  // ====================================================================== device: this computer or a paired phone
-  async function loadDevice() {
-    try {
-      const d = await api('GET', '/api/device');
-      M.local = !!d.local; M.device = d.device || null;
-    } catch { M.local = true; }
-    body.classList.toggle('rb-remote', !M.local);
-  }
 
   function syncTouch() {
     const touch = coarse.matches || (!fine.matches && ('ontouchstart' in window || navigator.maxTouchPoints > 0));
@@ -347,15 +331,15 @@
   }
   const byTitle = (a, b) => (a.title || '').localeCompare(b.title || '');
 
-  // ====================================================================== capture (Add tab and the share sheet)
-  let shareBox, linkIn, linkBtn, noteIn, noteBtn, photoIn;
+  // ====================================================================== capture (Add tab)
+  let linkIn, linkBtn, noteIn, noteBtn;
   function buildCapture() {
     linkIn = h('input', { type: 'text', id: 'm-link', inputmode: 'url', autocomplete: 'off', spellcheck: false, enterkeyhint: 'done',
       placeholder: 'https://…, 10.1063/…, 2106.09685 or a title', 'aria-label': 'Link, DOI, arXiv id or title' });
     linkBtn = h('button', { type: 'submit', class: 'btn btn-primary', text: 'Save to read' });
     const linkForm = h('form', { class: 'm-cap', autocomplete: 'off' },
       h('label', { for: 'm-link', class: 'm-cap-h', text: 'A paper or a page' }),
-      h('p', { class: 'm-cap-p', text: 'Saved as to read. Papers with a DOI or arXiv id get their details looked up on your computer.' }),
+      h('p', { class: 'm-cap-p', text: 'Saved as to read. Papers with a DOI or arXiv id get their details looked up.' }),
       linkIn, linkBtn);
     linkForm.addEventListener('submit', (e) => { e.preventDefault(); saveLink(); });
     noteIn = h('textarea', { id: 'm-note', rows: 4, placeholder: 'An idea, a question, a thing to check', 'aria-label': 'Quick note' });
@@ -363,25 +347,18 @@
     const noteForm = h('form', { class: 'm-cap', autocomplete: 'off' },
       h('label', { for: 'm-note', class: 'm-cap-h mine-h', text: 'A quick note' }), noteIn, noteBtn);
     noteForm.addEventListener('submit', (e) => { e.preventDefault(); saveNote(); });
-    photoIn = h('input', { type: 'file', accept: 'image/*', capture: 'environment', hidden: true, id: 'm-photo-in' });
-    photoIn.addEventListener('change', () => { const f = photoIn.files && photoIn.files[0]; photoIn.value = ''; if (f) savePhoto(f); });
     const more = h('div', { class: 'm-cap m-cap-more' },
-      h('button', { type: 'button', class: 'm-cap-item', onclick: () => photoIn.click() },
-        h('span', { class: 'm-cap-t', text: 'Photo of a whiteboard or page' }), h('span', { class: 'm-cap-s', text: 'Saved as a note with the photo attached' })),
       h('button', { type: 'button', class: 'm-cap-item', onclick: () => rb.pickPdf() },
         h('span', { class: 'm-cap-t', text: 'Import a PDF' }), h('span', { class: 'm-cap-s', text: 'From Files or Downloads' })),
       $('#btn-new-question') ? h('button', { type: 'button', class: 'm-cap-item', onclick: () => $('#btn-new-question').click() },
         h('span', { class: 'm-cap-t', text: 'A new open question' }), h('span', { class: 'm-cap-s', text: 'It collects evidence as your library grows' })) : null,
-      h('button', { type: 'button', class: 'm-cap-item computer-only', onclick: () => { const b = $('#btn-zotero'); if (b) b.click(); } },
-        h('span', { class: 'm-cap-t', text: 'Import from Zotero' }), h('span', { class: 'm-cap-s', text: 'Papers, notes and highlights' })),
-      photoIn);
-    shareBox = h('div', { class: 'm-shared', hidden: true });
+      h('button', { type: 'button', class: 'm-cap-item', onclick: () => { const b = $('#btn-zotero'); if (b) b.click(); } },
+        h('span', { class: 'm-cap-t', text: 'Import from Zotero' }), h('span', { class: 'm-cap-s', text: 'Papers, notes and highlights' })));
     return h('section', { class: 'm-view m-add', id: 'm-add', 'aria-label': 'Add', hidden: true },
-      h('div', { class: 'm-scroll' }, h('div', { class: 'm-add-col' }, shareBox, linkForm, noteForm, more)));
+      h('div', { class: 'm-scroll' }, h('div', { class: 'm-add-col' }, linkForm, noteForm, more)));
   }
 
   const URL_RE = /\bhttps?:\/\/[^\s<>"']+/i;
-  let shared = null;
 
   async function saveLink() {
     const q = linkIn.value.trim();
@@ -393,13 +370,12 @@
       catch (e) {
         const url = (URL_RE.exec(q) || [])[0];
         if (!url) throw e;
-        // no identifier the lookup could resolve (or the computer is offline): keep the link to read later
-        note = await api('POST', '/api/notes', { type: 'paper', title: (shared && shared.title) || titleFromUrl(url), url, status: 'to-read',
-          saved_because: shared && shared.text && !URL_RE.test(shared.text) ? shared.text.slice(0, 300) : '' });
+        // no identifier the lookup could resolve (or this computer is offline): keep the link to read later
+        note = await api('POST', '/api/notes', { type: 'paper', title: titleFromUrl(url), url, status: 'to-read' });
       }
       if (note && !note.duplicate && !note.status) { try { await api('PUT', `/api/notes/${encodeURIComponent(note.id)}`, { status: 'to-read' }); } catch { /* keep going */ } }
       toast(note.duplicate ? `Already in your library: “${rb.truncate(window.RBTitle.text(note.title), 60)}”` : `Saved to read: “${rb.truncate(window.RBTitle.text(note.title), 60)}”`, 'ok');
-      linkIn.value = ''; clearShared();
+      linkIn.value = '';
       await rb.refreshGraph();
       rb.openNote(note.id);
     } catch (e) { toastErr(e, 'Could not save it'); }
@@ -416,68 +392,19 @@
     const [first, ...rest] = text.split('\n');
     try {
       const n = await api('POST', '/api/notes', { type: 'note', title: rb.truncate(first, 120), body: rest.join('\n').trim() || (first.length > 120 ? text : '') });
-      noteIn.value = ''; clearShared();
+      noteIn.value = '';
       toast('Note saved', 'ok', { ms: 2000 });
       await rb.refreshGraph();
       rb.openNote(n.id);
     } catch (e) { toastErr(e, 'Could not save the note'); }
     finally { done(noteBtn, 'Save note'); }
   }
-  async function shrink(file) {
-    // re-encode big photos (and HEIC) as JPEG, at most 2400 px on the long side
-    try {
-      if (!window.createImageBitmap) return file;
-      const bmp = await createImageBitmap(file);
-      const k = Math.min(1, 2400 / Math.max(bmp.width, bmp.height));
-      if (k === 1 && /^image\/(jpeg|png|webp)$/.test(file.type) && file.size < 6e6) return file;
-      const c = document.createElement('canvas'); c.width = Math.round(bmp.width * k); c.height = Math.round(bmp.height * k);
-      c.getContext('2d').drawImage(bmp, 0, 0, c.width, c.height);
-      return await new Promise((res) => c.toBlob((b) => res(b || file), 'image/jpeg', 0.86));
-    } catch { return file; }
-  }
-  async function savePhoto(file) {
-    const title = (await rb.promptDialog('Title for this photo', { value: 'Whiteboard', okLabel: 'Save' })) || 'Photo';
-    const t = toast('Saving the photo…', 'info', { ms: 60000 });
-    try {
-      const blob = await shrink(file);
-      const r = await fetch(`/api/capture/photo?title=${encodeURIComponent(title)}`, { method: 'POST', headers: { 'Content-Type': blob.type || 'image/jpeg' }, body: blob });
-      const d = await r.json().catch(() => ({}));
-      if (!r.ok) throw new Error(d.detail || `HTTP ${r.status}`);
-      if (t && t.remove) t.remove();
-      toast('Photo saved as a note', 'ok', { ms: 2000 });
-      await rb.refreshGraph();
-      rb.openNote(d.id);
-    } catch (e) { if (t && t.remove) t.remove(); toastErr(e, 'Could not save the photo'); }
-  }
   function busy(b, label) { b.disabled = true; b.dataset.l = b.textContent; b.replaceChildren(h('span', { class: 'spin' }), label); }
   function done(b, label) { b.disabled = false; b.textContent = label; }
 
-  function showShared(p) {
-    shared = p;
-    const url = p.url || (URL_RE.exec(p.text || '') || [])[0] || '';
-    shareBox.hidden = false;
-    shareBox.replaceChildren(h('div', { class: 'm-shared-h', text: 'Shared with research brain' }),
-      p.title ? h('div', { class: 'm-shared-t', text: p.title }) : null,
-      url ? h('div', { class: 'm-shared-u ident', text: url }) : null);
-    if (url) linkIn.value = url;
-    else if (p.text) noteIn.value = (p.title ? p.title + '\n' : '') + p.text;
-  }
-  function clearShared() { shared = null; if (shareBox) { shareBox.hidden = true; shareBox.replaceChildren(); } }
-
-  function readShareTarget() {
-    const u = new URL(location.href);
-    const tab = u.searchParams.get('tab');
-    if (u.pathname === '/share') {
-      const p = { title: (u.searchParams.get('title') || '').slice(0, 300), text: (u.searchParams.get('text') || '').slice(0, 4000), url: (u.searchParams.get('url') || '').slice(0, 2000) };
-      history.replaceState(null, '', '/');
-      if (M.on) { setTab('add'); showShared(p); }
-      else {  // a wide window: the Add menu with the link filled in
-        const link = p.url || (URL_RE.exec(p.text) || [])[0] || p.title;
-        rb.openMenu('#btn-add-menu', '#add-menu');
-        const i = $('#lookup-input'); if (i) { i.value = link; i.select(); }
-      }
-      return;
-    }
+  /** /?tab=add or ?tab=review (the installed app's shortcuts): that tab. */
+  function readTab() {
+    const tab = new URL(location.href).searchParams.get('tab');
     if (tab && M.on && TABS.some(([t]) => t === tab)) { history.replaceState(null, '', '/'); setTab(tab); }
   }
 
@@ -509,8 +436,8 @@
     S.backgroundClickHook = () => { if (M.on && M.sel) { M.sel = null; peek.hidden = true; S.selected = S.cur ? S.cur.id : null; rb.kick(300); return true; } return false; };
   }
 
-  // ====================================================================== lite: desktop-only things
-  // PDFs open in the device's own viewer (the desktop viewer needs a mouse and a wide window)
+  // ====================================================================== PDFs in a narrow window
+  // PDFs open in the browser's own viewer (the desktop viewer needs a mouse and a wide window)
   document.addEventListener('click', (e) => {
     if (!M.on) return;
     const a = e.target.closest && e.target.closest('a[href^="/viewer/"]');
@@ -521,21 +448,11 @@
     window.open(`/pdf/${m[1]}${m[2] ? '#page=' + m[2] : ''}`, '_blank', 'noopener');
   }, true);
 
-  // Library settings: sections that change this computer say so on a paired device
-  const COMPUTER_ONLY_SECTIONS = /^(Library|Profiles|Library profiles|Citations|Open-access PDFs|Backup|Export and import|Keep UI state|Where your library|Import|AI agent)/i;
+  // Library settings open at their top, with the title in view
   new MutationObserver(() => {
     const dlg = document.getElementById('library-settings');
     if (!dlg || dlg.__m) return;
     dlg.__m = true;
-    if (!M.local) {
-      for (const sec of $$('.ls-sec', dlg)) {
-        const head = $('.ls-h', sec);
-        if (!head || sec.id === 'ls-devices' || !COMPUTER_ONLY_SECTIONS.test(head.textContent.trim())) continue;
-        sec.classList.add('m-computer-only');
-        sec.append(h('p', { class: 'm-elsewhere', text: 'Available on your computer.' }));
-      }
-    }
-    // the card opens at its top, with the title in view
     const card = $('.ls-card', dlg); if (card) requestAnimationFrame(() => { card.scrollTop = 0; });
   }).observe(body, { childList: true });
 
@@ -546,8 +463,6 @@
       ['Library', 'Search, filter by status or region, and triage what to read next.'],
       ['Graph', 'Pinch to zoom and drag to move. Tap a dot to select it; tap it again to open it.'],
       ['Notes', 'A note opens as a sheet. Drag its top edge down to close it.'],
-      ['Share', 'Share a link from any app to research brain to save it to read.'],
-      ['Install', 'Add research brain to your home screen to open it like an app.'],
     ];
     const wrap = h('div', { class: 'modal m-tips', role: 'presentation' },
       h('div', { class: 'modal-card', role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': 'm-tips-t' },
@@ -562,109 +477,6 @@
       'Tips', h('span', { class: 'menu-hint', text: 'gestures for touch screens' }));
     const sc = $('#btn-shortcuts'); if (sc) sc.after(item);
   }
-
-  // ====================================================================== Library settings: phones and tablets
-  const ago = (iso) => { try { return rb.ago(iso); } catch { return iso || ''; } };
-  function settingsSection(say) {
-    const sec = h('section', { class: 'ls-sec', id: 'ls-devices' }, h('div', { class: 'ls-h', text: 'Phones and tablets' }));
-    if (!M.local) {
-      sec.append(h('p', { class: 'ls-p', text: `This device${M.device ? ` (${M.device.name})` : ''} is paired with your computer. Unpair it to stop it opening your library.` }),
-        h('div', { class: 'ls-row' }, h('button', { type: 'button', class: 'btn', text: 'Unpair this device', onclick: async () => {
-          const ok = await rb.confirmDialog('Unpair this device?', 'It stops opening your library until you pair it again from your computer.', 'Unpair');
-          if (!ok) return;
-          try { await api('POST', '/api/device/forget'); location.reload(); } catch (e) { say(e.message, true); }
-        } })));
-      return sec;
-    }
-    const list = h('ul', { class: 'ls-profiles m-devs' });
-    const pairBox = h('div', { class: 'm-pair', hidden: true });
-    const pairBtn = h('button', { type: 'button', class: 'btn', text: 'Pair a phone' });
-    const tokBtn = h('button', { type: 'button', class: 'btn btn-text', text: 'Token for the iOS Shortcut' });
-    const extBtn = h('button', { type: 'button', class: 'btn btn-text', text: 'Connect the browser extension' });
-    let timer = null;
-    sec.append(h('p', { class: 'ls-p', text: 'Open your library on your phone over Tailscale. A paired phone can read, search, review, ask and save new things; it can’t change this computer’s settings. Nothing is cached on the phone.' }),
-      list, h('div', { class: 'ls-row' }, pairBtn, tokBtn, extBtn), pairBox);
-    // The browser extension gets its own key the same way a phone does: a one-time code, typed into its popup.
-    extBtn.addEventListener('click', async () => {
-      clearInterval(timer);
-      let d;
-      try { d = await api('POST', '/api/pair/start'); } catch (e) { say(e.message, true); return; }
-      pairBox.hidden = false;
-      const code = h('div', { class: 'ls-path m-ext-code', text: d.code });
-      pairBox.replaceChildren(h('div', { class: 'm-pair-side' },
-        h('p', { class: 'ls-p', text: 'In your browser, click the research brain button in the toolbar and paste this code where it asks for one. It works once, for 10 minutes. The extension then appears in the list above as Browser extension; Revoke stops it.' }),
-        code, h('div', { class: 'ls-row' },
-          h('button', { type: 'button', class: 'btn btn-sm', text: 'Copy', onclick: async () => { try { await navigator.clipboard.writeText(code.textContent); say('Copied.'); } catch { say('Select the code and copy it.', true); } } }),
-          h('button', { type: 'button', class: 'btn btn-sm btn-text', text: 'Done', onclick: async () => {
-            pairBox.hidden = true; pairBox.replaceChildren(); try { await api('DELETE', '/api/pair/codes'); } catch { /* fine */ } loadDevs();
-          } }))));
-      const poll = setInterval(() => { if (!pairBox.isConnected || pairBox.hidden) { clearInterval(poll); return; } loadDevs(); }, 4000);
-    });
-    tokBtn.addEventListener('click', async () => {
-      let d;
-      try { d = await api('POST', '/api/devices/token', { name: 'iOS Shortcut' }); } catch (e) { say(e.message, true); return; }
-      pairBox.hidden = false;
-      const code = h('div', { class: 'ls-path', text: `Bearer ${d.token}` });
-      pairBox.replaceChildren(h('div', { class: 'm-pair-side' },
-        h('p', { class: 'ls-p', text: 'In the Shortcut’s Get Contents of URL action, add a header named Authorization with this value. It is shown only now; revoke “iOS Shortcut” below to stop it.' }),
-        code, h('div', { class: 'ls-row' },
-          h('button', { type: 'button', class: 'btn btn-sm', text: 'Copy', onclick: async () => { try { await navigator.clipboard.writeText(code.textContent); say('Copied.'); } catch { say('Select the text and copy it.', true); } } }),
-          h('button', { type: 'button', class: 'btn btn-sm btn-text', text: 'Done', onclick: () => { pairBox.hidden = true; pairBox.replaceChildren(); } }))));
-      loadDevs();
-    });
-    const loadDevs = async () => {
-      let d;
-      try { d = await api('GET', '/api/devices'); } catch (e) { list.replaceChildren(h('li', { class: 'n', text: e.message })); return; }
-      list.replaceChildren(...(d.devices.length ? d.devices.map((x) => h('li', {},
-        h('span', { class: 'nm', text: x.name }), h('span', { class: 'n', text: `last used ${ago(x.last_seen)}` }), h('span', { class: 'grow' }),
-        h('button', { type: 'button', class: 'btn btn-danger btn-sm', text: 'Revoke', onclick: async () => {
-          const ok = await rb.confirmDialog(`Revoke ${x.name}?`, 'It stops opening your library at once. You can pair it again later.', 'Revoke');
-          if (!ok) return;
-          try { await api('DELETE', `/api/devices/${encodeURIComponent(x.id)}`); say(`${x.name} can no longer open your library.`); loadDevs(); }
-          catch (e) { say(e.message, true); }
-        } }))) : [h('li', { class: 'n', text: 'No paired devices.' })]));
-    };
-    loadDevs();
-    pairBtn.addEventListener('click', async () => {
-      clearInterval(timer);
-      let d;
-      try { d = await api('POST', '/api/pair/start'); } catch (e) { say(e.message, true); return; }
-      pairBox.hidden = false;
-      if (!d.urls.length) {
-        pairBox.replaceChildren(h('p', { class: 'ls-p', text: 'Your computer isn’t reachable from other devices yet. Start research brain with RB_HOST set to your Tailscale address, or put it behind `tailscale serve` and list the name in RB_ALLOWED_HOSTS. See docs/mobile-capture.md.' }));
-        return;
-      }
-      const qr = h('div', { class: 'm-qr', role: 'img', 'aria-label': 'QR code for pairing' });
-      const link = h('div', { class: 'ls-path m-pair-url' });
-      const left = h('span', { class: 'tnum' });
-      const plain = h('p', { class: 'ls-p m-pair-plain', hidden: true, text: 'This address is plain http, and a phone can only pair over https: put https in front of research brain with `tailscale serve --bg 8765` (docs/mobile-capture.md), list its name in RB_ALLOWED_HOSTS, then pair at the https address.' });
-      const pick = h('select', { 'aria-label': 'Address the phone uses' }, d.urls.map((u, i) => h('option', { value: String(i), text: `${u.url}  (${u.label})` })));
-      const draw = () => {
-        const u = d.urls[Number(pick.value) || 0];
-        try { qr.innerHTML = window.RBQR.svg(window.RBQR.encode(u.pair_url), { quiet: 3 }); } catch { qr.textContent = 'QR code unavailable'; }
-        link.textContent = u.pair_url;
-        plain.hidden = u.secure !== false;
-      };
-      pick.addEventListener('change', draw);
-      const t0 = Date.now();
-      const tick = () => {
-        const s = Math.max(0, d.expires_in - Math.round((Date.now() - t0) / 1000));
-        left.textContent = s ? `Expires in ${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}. Works once.` : 'Expired. Make a new code.';
-        if (!s) { clearInterval(timer); qr.classList.add('expired'); }
-      };
-      pairBox.replaceChildren(qr, h('div', { class: 'm-pair-side' },
-        h('p', { class: 'ls-p', text: 'Scan with the phone’s camera, then tap Pair this phone.' }),
-        d.urls.length > 1 ? pick : null, link, plain, h('p', { class: 'ls-p' }, left),
-        h('div', { class: 'ls-row' }, h('button', { type: 'button', class: 'btn btn-sm', text: 'Done', onclick: async () => {
-          clearInterval(timer); pairBox.hidden = true; try { await api('DELETE', '/api/pair/codes'); } catch { /* fine */ } loadDevs();
-        } }))));
-      draw(); tick(); timer = setInterval(() => { tick(); if (!pairBox.isConnected) clearInterval(timer); }, 1000);
-      // refresh the list while the code is up, so the new phone shows when it pairs
-      const poll = setInterval(() => { if (!pairBox.isConnected || pairBox.hidden) { clearInterval(poll); return; } loadDevs(); }, 4000);
-    });
-    return sec;
-  }
-  window.__rbPair = { settingsSection };
 
   // ====================================================================== review badge on the tab
   function syncReviewBadge() {
@@ -683,11 +495,10 @@
   coarse.addEventListener && coarse.addEventListener('change', syncTouch);
   small.addEventListener && small.addEventListener('change', syncShell);
   wireTips();
-  const boot = async () => {
-    await loadDevice();
+  const boot = () => {
     syncShell();
     wireGraphBackground();
-    readShareTarget();
+    readTab();
     const rn = $('#btn-review .review-n');
     if (rn) new MutationObserver(syncReviewBadge).observe(rn, { childList: true, characterData: true, subtree: true });
     syncReviewBadge();

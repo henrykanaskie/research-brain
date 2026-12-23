@@ -325,7 +325,7 @@
     }
     modeSec.append(el('p', { class: 'ls-p', text: 'The research_brain browser extension reads the page you are looking at, in your own browser session, one paper per click. research_brain never uses your logins.' }));
 
-    // Browser extension setup + one-time connect code (replaces burying it under Phone pairing)
+    // Browser extension setup + one-time connect code, and the browsers connected with one
     // the folder the app keeps the extension in (app/extension_sync.py): shown, and opened in Finder or Explorer
     const extPath = el('code', { id: 'ls-ext-folder', style: 'overflow-wrap:anywhere;user-select:text;-webkit-user-select:text', text: '…' });
     const extShow = el('button', { type: 'button', class: 'btn btn-text btn-sm', id: 'ls-ext-show', text: 'Show folder' });
@@ -343,7 +343,7 @@
     extBtn.addEventListener('click', async () => {
       extBtn.disabled = true;
       try {
-        const d = await api('/api/pair/start', { method: 'POST' });
+        const d = await api('/api/extension/code', { method: 'POST' });
         const codeEl = el('code', { class: 'ls-path', text: d.code, style: 'font-weight:600;letter-spacing:.08em;padding:4px 10px' });
         extCodeBox.hidden = false;
         extCodeBox.replaceChildren(
@@ -357,7 +357,22 @@
       } catch (e) { say(e.message || 'Could not make a connect code.', true); }
       finally { extBtn.disabled = false; }
     });
-    extSec.append(el('div', { class: 'ls-row' }, extBtn), extCodeBox);
+    const extList = el('ul', { class: 'ls-profiles', id: 'ls-ext-keys' });
+    const loadExt = async () => {
+      let d;
+      try { d = await api('/api/extension/keys'); } catch (e) { extList.replaceChildren(el('li', { class: 'n', text: e.message })); return; }
+      extList.replaceChildren(...d.keys.map((x) => el('li', {},
+        el('span', { class: 'nm', text: x.name }), el('span', { class: 'n', text: x.last_seen ? `last used ${window.__rb.ago(x.last_seen)}` : '' }), el('span', { class: 'grow' }),
+        el('button', { type: 'button', class: 'btn btn-danger btn-sm', text: 'Revoke', onclick: async () => {
+          if (!await window.__rb.confirmDialog('Revoke this browser?', 'Its extension stops reaching your library at once. You can connect it again with a new code.', 'Revoke')) return;
+          try { await api(`/api/extension/keys/${encodeURIComponent(x.id)}`, { method: 'DELETE' }); say('That browser can no longer reach your library.'); loadExt(); }
+          catch (e) { say(e.message, true); }
+        } }))));
+    };
+    loadExt();
+    // while a code is up, the list is read again so the browser shows when it connects
+    const extPoll = setInterval(() => { if (!extSec.isConnected) clearInterval(extPoll); else if (!extCodeBox.hidden) loadExt(); }, 4000);
+    extSec.append(el('div', { class: 'ls-row' }, extBtn), extCodeBox, extList);
 
     // Export / import
     const withPdfs = el('input', { type: 'checkbox' }); withPdfs.checked = true;
@@ -403,8 +418,6 @@
     const ocrSec = window.__rbOcr ? window.__rbOcr.settingsSection(say) : null;
     // Open questions (static/questions.js): matching threshold and the daily cap
     const qSec = window.__rbQuestions ? window.__rbQuestions.settingsSection(say) : null;
-    // Phones and tablets (static/mobile.js): pair a phone with a QR code, paired devices, revoke
-    const pairSec = window.__rbPair ? window.__rbPair.settingsSection(say) : null;
     // Version and updates (static/updates.js): the version, Check now, Update now
     const aboutSec = window.__rbUpdates ? window.__rbUpdates.settingsSection(say) : null;
     // Setup check (static/setupcheck.js): every program the app starts, where it was found, Check again, Locate
@@ -440,8 +453,8 @@
       { id: 'checks', name: 'Checks', secs: [aiCheckSec, setupSec] },
       { id: 'about', name: 'About', secs: [aboutSec] },
     ].map((t) => ({ ...t, secs: t.secs.filter(Boolean) })).filter((t) => t.secs.length);
-    const FOCUS_TAB = { backup: 'library', creations: 'creations', style: 'creations', tutorials: 'help', devices: 'devices', about: 'about', setup: 'checks', checks: 'checks', profiles: 'library', papers: 'library', agent: 'ai', usage: 'usage', permissions: 'privacy', privacy: 'privacy', offline: 'privacy', questions: 'library', lookup: 'papers', library: 'papers', scans: 'papers', citations: 'citations' };
-    const FOCUS_SEC = { backup: bkSec, tutorials: tutSec, devices: pairSec, about: aboutSec, setup: setupSec, profiles: profSec, papers: papSec, agent: agentSec, usage: usageSec, permissions: permSec, questions: qSec, privacy: privSec, offline: offSec, lookup: keySec, library: libSecAccess, scans: ocrSec, citations: citeSec };
+    const FOCUS_TAB = { backup: 'library', creations: 'creations', style: 'creations', tutorials: 'help', extension: 'papers', about: 'about', setup: 'checks', checks: 'checks', profiles: 'library', papers: 'library', agent: 'ai', usage: 'usage', permissions: 'privacy', privacy: 'privacy', offline: 'privacy', questions: 'library', lookup: 'papers', library: 'papers', scans: 'papers', citations: 'citations' };
+    const FOCUS_SEC = { backup: bkSec, tutorials: tutSec, extension: extSec, about: aboutSec, setup: setupSec, profiles: profSec, papers: papSec, agent: agentSec, usage: usageSec, permissions: permSec, questions: qSec, privacy: privSec, offline: offSec, lookup: keySec, library: libSecAccess, scans: ocrSec, citations: citeSec };
     let cur = FOCUS_TAB[focus] || (() => { try { return localStorage.getItem('rb.settings-tab'); } catch { return null; } })();
     if (!TABS.some((t) => t.id === cur)) cur = TABS[0].id;
     const tabBtns = TABS.map((t) => el('button', { type: 'button', class: 'ls-tab', role: 'tab', 'data-tab': t.id,

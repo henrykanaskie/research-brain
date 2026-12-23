@@ -426,7 +426,7 @@ def test_zip_round_trip_with_and_without_pdfs_and_photo_attachments(tmp_path):
     assert res["manifest"]["format"] == "research_brain-vault"
     with pytest.raises(vaultzip.ZipImportError, match="isn't empty"):
         vaultzip.import_zip(tmp_path / "lib.zip", tmp_path / "new")
-    # photos captured on a phone live in vault/attachments/
+    # images in notes live in vault/attachments/
     v = tmp_path / "photos"
     _vault(v)
     (v / "attachments").mkdir()

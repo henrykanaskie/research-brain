@@ -3,7 +3,7 @@
  * POST /api/regions/place-new (app/placing.py) looks at the papers added since it last looked, once each: one that
  * clearly belongs in a region is put there, and this says so (Undo, or Move to another region); one that could go in
  * a few is asked about here (its likely regions, any other, or Leave it). Asked when new papers reach the map, a few
- * seconds after the app opens (papers added from the phone or the browser extension meanwhile), and every few
+ * seconds after the app opens (papers added from the browser extension meanwhile), and every few
  * minutes (a paper is looked at once its abstract or text is in).
  */
 (() => {

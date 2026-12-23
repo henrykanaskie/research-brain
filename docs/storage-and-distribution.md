@@ -300,7 +300,7 @@ It installs the `research-brain` command:
 
 ```
 research-brain                    start the app and open the browser (same as `serve`)
-research-brain serve --port 8765 [--profile NAME | --vault DIR] [--no-open] [--host H]
+research-brain serve --port 8765 [--profile NAME | --vault DIR] [--no-open]
 research-brain --version
 research-brain where              data folder, library, extension folder, settings file
 research-brain profiles [list | create NAME [--path DIR] | use NAME]

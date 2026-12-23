@@ -1,8 +1,6 @@
 """Security regressions found in the 2026-12 review (SECURITY.md):
 
-- a paired phone or tablet must not reach files or programs on the computer (linked folders, adding PDFs by path,
-  moving the papers folder, installing an update, quitting, opening PowerPoint, the paper-database keys);
-- the per-user data folder (settings.json with keys and device token hashes, app.log) is private even when an
+- the per-user data folder (settings.json with keys, app.log) is private even when an
   older version or the installer made it world-readable;
 - updates are downloaded over https only, redirects included, and a version string is exactly a version;
 - a prompt handed to an agent CLI on its command line can never be parsed as an option.
@@ -15,69 +13,6 @@ import sys
 from pathlib import Path
 
 import pytest
-
-from rb_app import load_server, purge_app
-
-PHONE = ("100.101.102.7", 51000)
-NAME = "my-mac.tail1234.ts.net"
-
-
-@pytest.fixture()
-def devices(tmp_path, monkeypatch):
-    server = load_server(monkeypatch, tmp_path, RB_DATA_DIR=tmp_path / "data", RB_MEMORY_WATCH="0", RB_WATCH="0",
-                         RB_ALLOWED_HOSTS=NAME)
-    from fastapi.testclient import TestClient
-    laptop = TestClient(server.app)
-    phone = TestClient(server.app, base_url=f"https://{NAME}", client=PHONE)
-    code = laptop.post("/api/pair/start").json()["code"]
-    assert phone.post("/api/pair/claim", json={"code": code, "name": "phone"}).status_code == 201
-    yield laptop, phone, server
-    purge_app()
-
-
-def test_paired_device_cannot_reach_files_or_programs_on_the_computer(devices, tmp_path):
-    laptop, phone, server = devices
-    outside = tmp_path / "home-folder"
-    outside.mkdir()
-    (outside / "secret.pdf").write_bytes(b"%PDF-1.4\n% a private PDF elsewhere on the computer\n")
-    folder = {"path": str(outside)}
-    assert phone.post("/api/linked-folders/preview", json=folder).status_code == 403
-    assert phone.post("/api/linked-folders", json=folder).status_code == 403
-    assert phone.post("/api/papers/scan", json={"folder": str(outside)}).status_code == 403
-    assert phone.post("/api/papers/import-files", json={"paths": [str(outside / "secret.pdf")]}).status_code == 403
-    assert phone.post("/api/papers/trash-copies", json={"paths": [str(outside / "secret.pdf")]}).status_code == 403
-    assert phone.put("/api/papers-folder", json={"folder": str(outside)}).status_code == 403
-    assert phone.post("/api/papers-folder/plan", json={"folder": str(outside)}).status_code == 403
-    assert phone.put("/api/lookup-keys", json={"service": "s2", "key": "abcdefgh1234"}).status_code == 403
-    assert phone.post("/api/documents-folder/reveal").status_code == 403
-    # nothing happened, and reading is still fine
-    assert laptop.get("/api/linked-folders").json()["folders"] == []
-    assert phone.get("/api/linked-folders").status_code == 200
-    assert phone.get("/api/papers-folder").status_code == 200
-    assert phone.get("/api/lookup-keys").status_code == 200
-    assert not server.store.all()
-    assert (outside / "secret.pdf").exists()
-    # the computer itself still can
-    assert laptop.post("/api/linked-folders/preview", json=folder).status_code == 200
-
-
-@pytest.mark.parametrize("method,path", [
-    ("POST", "/api/update/install"), ("POST", "/api/quit"), ("POST", "/api/pyrun/install"),
-    ("POST", "/api/voice/install"), ("POST", "/api/slides/open"), ("DELETE", "/api/linked-folders/abc"),
-    ("POST", "/api/linked-folders/abc/check"), ("PUT", "/api/papers-folder/online-only"),
-    ("POST", "/api/papers-folder/reveal")])
-def test_computer_only_paths(method, path):
-    from research_brain import pairing
-    assert pairing.computer_only(path, method)
-
-
-def test_computer_only_leaves_the_phone_its_reads():
-    from research_brain import pairing
-    for path in ("/api/linked-folders", "/api/papers-folder", "/api/lookup-keys", "/api/update", "/api/graph",
-                 "/api/notes/abc", "/api/settings"):
-        assert not pairing.computer_only(path, "GET"), path
-    assert not pairing.computer_only("/api/capture/photo", "POST")
-    assert not pairing.computer_only("/api/notes", "POST")
 
 
 @pytest.mark.skipif(os.name != "posix", reason="POSIX permissions")

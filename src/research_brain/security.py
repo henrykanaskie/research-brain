@@ -5,8 +5,8 @@ can reach, so every request passes these checks before any endpoint runs:
 
 1. Host allowlist (DNS rebinding). A page on evil.example can point its DNS name at 127.0.0.1; the
    browser then treats our server as evil.example (same origin, no CORS needed). The Host header still
-   says evil.example, so we refuse any Host that isn't 127.0.0.1, localhost, [::1] or RB_HOST
-   (plus RB_ALLOWED_HOSTS, comma separated). Applies to every path, static files included.
+   says evil.example, so we refuse any Host that isn't 127.0.0.1, localhost or [::1].
+   Applies to every path, static files included.
 2. Origin. A request that carries an Origin must come from this app's own origin (scheme://<allowed
    host>:<our port>) or from the research_brain Chrome extension (its pinned id; RB_EXTENSION_IDS adds
    more). Other localhost ports are other apps and are refused.
@@ -26,9 +26,12 @@ can reach, so every request passes these checks before any endpoint runs:
 7. The local access token (app/localauth.py). A request from this computer that passed 1 to 5 must also carry
    the token only the owner's account can read (a header for programs, an HttpOnly SameSite=Strict cookie for
    browsers the app opened, the extension's own key), or it gets 401; the few paths that answer without it are
-   listed there with their reasons. Requests from other devices carry a paired device's cookie instead (app/pairing.py).
+   listed there with their reasons.
+8. This computer only. The server binds to 127.0.0.1, and a request that still comes from elsewhere (a proxy or
+   tunnel on this computer that passes other devices' requests on, a server started by hand on another address) is
+   refused with 403 whatever it carries: no other device can sign in.
 
-Clients without a browser (the iOS Shortcut, curl, the agent's MCP bridge) send no Origin and no
+Clients without a browser (scripts, curl, the agent's MCP bridge) send no Origin and no
 Sec-Fetch-* headers, so they pass 2 and 3; they still need a valid Host, a JSON body, and 7.
 
 harden_process() sets a private umask (new files 0600, folders 0700) and makes the vault folder 0700.
@@ -37,6 +40,7 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import ipaddress
 import json
 import os
 import re
@@ -52,7 +56,6 @@ UPLOAD_PATHS = re.compile(r"^/api/(import/pdf|chat/file|notes/[^/]+/pdf|import/n
 RAW_BODY_PATHS = {
     "/api/import/pdf-bytes": (("application/pdf",), "RB_MAX_UPLOAD_MB", 300),
     "/api/vault/import": (("application/zip", "application/x-zip-compressed"), "RB_MAX_IMPORT_MB", 50 * 1024),
-    "/api/capture/photo": (("image/jpeg", "image/png", "image/webp"), "RB_MAX_PHOTO_MB", 25),  # app/mobile_api.py
     "/api/notes/image": (("image/jpeg", "image/png", "image/webp", "image/gif"), "RB_MAX_PHOTO_MB", 25),  # a figure in a note
     "/api/voice/stt": (("audio/wav", "audio/x-wav", "audio/wave"), "RB_MAX_VOICE_MB", 12),  # voice mode: what you said
 }
@@ -65,6 +68,23 @@ DEFAULT_EXTENSION_ID = "jjgkmeojpgkgonllpcgmoldlmbckaaia"
 
 def _env_list(name: str) -> list[str]:
     return [x.strip().lower() for x in os.environ.get(name, "").split(",") if x.strip()]
+
+
+# What a proxy or tunnel adds when it passes on a request that came from somewhere else
+PROXY_HEADERS = ("x-forwarded-for", "forwarded", "x-real-ip", "x-forwarded-host", "tailscale-user-login",
+                 "tailscale-user-name")
+
+
+def on_this_computer(scope, headers: dict) -> bool:
+    """True when the request comes from this computer itself, not through a proxy or tunnel."""
+    client = (scope.get("client") or ("", 0))[0]
+    if client == "testclient":  # Starlette's in-process TestClient (never a real socket)
+        return True
+    try:
+        peer = ipaddress.ip_address((client or "").split("%")[0])
+    except ValueError:
+        return False
+    return peer.is_loopback and not any(h in headers for h in PROXY_HEADERS)
 
 
 def extension_id_from_key(key_b64: str) -> str:
@@ -120,15 +140,9 @@ def split_authority(value: str) -> tuple[str, int | None] | None:
 
 
 class Policy:
-    """Which hosts, ports and extension ids are this app. Read from the environment once."""
+    """Which ports and extension ids are this app. Read from the environment once."""
 
     def __init__(self):
-        rb_host = _norm_host(os.environ.get("RB_HOST", ""))
-        hosts = set(LOOPBACK)
-        if rb_host and rb_host not in ("0.0.0.0", "::", "*"):
-            hosts.add(rb_host)
-        hosts.update(_norm_host(h) for h in _env_list("RB_ALLOWED_HOSTS"))
-        self.hosts = frozenset(h for h in hosts if h)
         self.extension_ids = frozenset({_manifest_extension_id(), *_env_list("RB_EXTENSION_IDS")})
         try:
             self.port = int(os.environ.get("RB_PORT", "8765"))
@@ -144,7 +158,7 @@ class Policy:
         return self.max_upload if UPLOAD_PATHS.match(path) else self.max_json
 
     def host_ok(self, host: str, testclient: bool = False) -> bool:
-        return host in self.hosts or (testclient and host == "testserver")
+        return host in LOOPBACK or (testclient and host == "testserver")
 
     def origin_ok(self, origin: str, server_port: int | None, testclient: bool = False) -> bool:
         m = re.fullmatch(r"chrome-extension://([a-p]{32})", origin or "")
@@ -158,9 +172,6 @@ class Policy:
             return False
         port = auth[1] if auth[1] is not None else (443 if m.group(1) == "https" else 80)
         if testclient:
-            return True
-        # `tailscale serve` (docs/mobile-capture.md) puts https on 443 in front of the app for a non-loopback name
-        if m.group(1) == "https" and port == 443 and auth[0] not in LOOPBACK:
             return True
         return port in {p for p in (server_port, self.port) if p}
 
@@ -251,11 +262,9 @@ class SecurityMiddleware:
         if refusal:
             if scope["type"] == "websocket":
                 return await send({"type": "websocket.close", "code": 1008})
-            if len(refusal) == 3 and refusal[2] in ("html", "locked"):
-                from . import localauth, pairing
-                # an unpaired device opening a page (app/pairing.py), or a browser on this computer that research
-                # brain didn't open (app/localauth.py)
-                body = pairing.unpaired_page() if refusal[2] == "html" else localauth.locked_page()
+            if len(refusal) == 3 and refusal[2] == "locked":
+                from . import localauth
+                body = localauth.locked_page()  # a browser that research brain didn't open (app/localauth.py)
                 headers = [(b"content-type", b"text/html; charset=utf-8"), (b"content-length", str(len(body)).encode()),
                            (b"cache-control", b"no-store"), (b"content-security-policy", csp().encode())]
                 await send({"type": "http.response.start", "status": refusal[0], "headers": headers + COMMON_HEADERS})
@@ -271,7 +280,7 @@ class SecurityMiddleware:
         limit = self.policy.limit_for(scope.get("path", ""))
         seen = 0
         started = False
-        renew = self.renewals(scope)  # cookies that last 30 days from their last use (app/localauth.py, app/pairing.py)
+        renew = self.renewals(scope)  # a cookie that lasts 30 days from its last use (app/localauth.py)
 
         async def counted_receive():
             nonlocal seen
@@ -307,22 +316,17 @@ class SecurityMiddleware:
                 await send({"type": "http.response.body", "body": body})
 
     def renewals(self, scope) -> list[str]:
-        """Set-Cookie values that push a credential's 30 days on from this use: the local browser's cookie when it
-        loads the app's page, a paired phone's about once an hour (app/pairing.py decides)."""
+        """Set-Cookie values that push the browser cookie's 30 days on from this use: when it loads the app's page."""
         try:
             if scope.get("rb_auth") == "cookie" and scope.get("path") == "/" and scope.get("method") == "GET":
                 from . import localauth
                 return [localauth.set_cookie_header((scope.get("server") or (None, None))[1])]
-            if scope.get("rb_device_cookie"):
-                from . import pairing
-                c = pairing.renewal(scope["rb_device_cookie"])
-                return [c] if c else []
         except Exception:  # never fail a request over a renewal
             pass
         return []
 
     def check(self, scope) -> tuple | None:
-        """(status, reason[, "html"|"locked"|"json"]) to refuse the request, or None."""
+        """(status, reason[, "locked"|"json"]) to refuse the request, or None."""
         headers = {}
         for k, v in scope.get("headers") or []:
             headers.setdefault(k.decode("latin-1").lower(), v.decode("latin-1"))
@@ -335,21 +339,8 @@ class SecurityMiddleware:
         origin = headers.get("origin")
         method = scope.get("method", "GET").upper()
         path = scope.get("path", "")
-        # Device pairing (app/pairing.py): anything that isn't this computer needs a paired device's token.
-        from . import pairing
-        local = pairing.is_local(scope, headers)
-        if not local:
-            if not pairing.UNPAIRED_OK.match(path):
-                device = pairing.device_for(headers)
-                if device is not None and pairing.cookie_token(headers) and pairing.secure_scope(scope, headers):
-                    scope["rb_device_cookie"] = (device["id"], pairing.cookie_token(headers))  # renewed while in use
-                if device is None:
-                    page = (method in ("GET", "HEAD") and not path.startswith(("/api/", "/pdf/", "/attachments/"))
-                            and headers.get("sec-fetch-dest", "document") in ("document", ""))
-                    return (401, "Pair this device from your computer: Library settings, Phones and tablets.",
-                            "html" if page else "json")
-                if pairing.computer_only(path, method):
-                    return 403, "Available on your computer: this changes the computer, not your library."
+        if not on_this_computer(scope, headers):
+            return 403, "research brain answers only the computer it runs on."
         # The Python sandbox (app/pyrun.py, static/runcode/) has an opaque origin ("null") on purpose, so it can't
         # reach the app's API; it may only read Pyodide's public files, with GET or HEAD, from this one path.
         if PYODIDE_FILES.match(path) and method in ("GET", "HEAD") and origin in (None, "null"):
@@ -382,11 +373,9 @@ class SecurityMiddleware:
                 if clen.strip().isdigit() and int(clen) > limit:
                     return 413, f"Request body is larger than {limit // MB} MB"
         # The local access token (app/localauth.py): a request from this computer that passed everything above must
-        # also prove it comes from the owner's own programs or browser. Other devices proved themselves by pairing.
-        if local:
-            from . import localauth
-            return localauth.check(scope, headers, method, path)
-        return None
+        # also prove it comes from the owner's own programs or browser.
+        from . import localauth
+        return localauth.check(scope, headers, method, path)
 
 
 def install(app) -> None:
@@ -400,7 +389,7 @@ def harden_process(vault: Path | None = None) -> None:
     if os.name != "posix" or os.environ.get("RB_KEEP_UMASK") == "1":
         return
     os.umask(0o077)
-    # The per-user data folder holds settings.json (paper-database keys, paired devices' token hashes), app.log,
+    # The per-user data folder holds settings.json (paper-database keys, the extension's key hash), app.log,
     # update.log and the default library. An older version, the installer or the launcher (which writes app.log
     # before this process starts) may have made it with the usual 0755/0644, readable by other accounts on Linux.
     try:

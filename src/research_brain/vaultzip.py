@@ -7,7 +7,7 @@ plus research_brain-export.json (app version, schema, counts). Derived or dispos
 This is a full backup: private notes (app/privacy.py) are included, and so are state/privacy.json and the AI
 audit log (state/ai_log.jsonl). Only reading-list exports (app/export.py) leave private notes out.
 What is never in it: the per-user data folder's own files (settings.json with the paper-database keys and the
-paired phones' token hashes, the local access token, the logs). They are outside every library, and _private_files
+browser extension's key hash, the local access token, the logs). They are outside every library, and _private_files
 keeps them out even when a papers folder was pointed at that folder. export_warning() is the one text that says
 all this to the person before an export (the app and the command line both show it). With a passphrase the zip
 is encrypted (app/vaultcrypt.py); the import decrypts it to a temp file first and then imports the zip as usual.
@@ -63,7 +63,7 @@ def _now() -> str:
 
 
 # ---------------------------------------------------------------- export
-# the per-user data folder's own files (app/paths.py, app/apikeys.py, app/pairing.py): keys, token hashes, the
+# the per-user data folder's own files (app/paths.py, app/apikeys.py, app/extkeys.py): keys, key hashes, the
 # local access token, logs. Never part of a library, so never part of an export.
 DATA_FILES = ("settings.json", "local-token", "storage.log", "app.log")
 
@@ -89,7 +89,7 @@ def export_warning(include_pdfs: bool = True) -> dict:
         "contains": "In the file: " + contains,
         "pdfs": "" if include_pdfs else "Your PDFs are left out.",
         "readable": "Anyone who gets this file can read all of it, unless you set a passphrase.",
-        "not_included": "Not in the file: your keys for the paper databases, the phones you paired, and this "
+        "not_included": "Not in the file: your keys for the paper databases, the browser extension's, and this "
                         "computer's access token. They stay on this computer.",
         "passphrase": "A passphrase encrypts the file. It cannot be recovered if you forget it: without it the "
                       "file cannot be opened.",

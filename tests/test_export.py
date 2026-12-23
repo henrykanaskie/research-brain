@@ -152,16 +152,16 @@ def test_export_all_is_self_contained_and_includes_pdfs(lib):
     assert not (again / "pdfs").exists()
 
 
-def test_rb_host_origin_is_allowed(tmp_path, monkeypatch):
-    """With RB_HOST set to e.g. a Tailscale IP, the app opened at that address can still save;
-    other origins (and other hosts) are still rejected; no Origin header (iOS Shortcuts) is allowed."""
+def test_only_this_computers_origins_are_allowed(tmp_path, monkeypatch):
+    """The app's own pages can save; other origins, another address of this computer among them, are rejected even
+    with RB_HOST left set from an older version; no Origin header (a script) is allowed."""
     server = load_server(monkeypatch, tmp_path, RB_HOST="100.101.102.103")
     from fastapi.testclient import TestClient
     c = TestClient(server.app)
     body = {"type": "note", "title": "x"}
-    assert c.post("/api/notes", json=body, headers={"Origin": "http://100.101.102.103:8765"}).status_code == 201
-    assert c.post("/api/notes", json=body, headers={"Origin": "http://100.101.102.1030:8765"}).status_code == 403
-    assert c.post("/api/notes", json=body, headers={"Origin": "http://100.101.102.103.evil.com"}).status_code == 403
+    assert c.post("/api/notes", json=body, headers={"Origin": "http://127.0.0.1:8765"}).status_code == 201
+    assert c.post("/api/notes", json=body, headers={"Origin": "http://100.101.102.103:8765"}).status_code == 403
+    assert c.post("/api/notes", json=body, headers={"Origin": "http://127.0.0.1.evil.com"}).status_code == 403
     assert c.post("/api/notes", json=body, headers={"Origin": "https://evil.example"}).status_code == 403
-    assert c.post("/api/clip", json={"quote": "from a phone", "page_title": "Phone inbox"}).status_code == 201
+    assert c.post("/api/clip", json={"quote": "from a script", "page_title": "Inbox"}).status_code == 201
     purge_app()

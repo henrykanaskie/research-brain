@@ -1,9 +1,8 @@
 """The local access token in real browsers (Chromium and WebKit, the engine of the Mac window): a browser that
 research brain didn't open is refused; the launcher's one-time address signs it in and the whole app works (pages,
-API, the event stream, PDFs); the refused page's button makes the server open the owner's browser; and a phone
-that tries to pair over plain http is told what to do instead.
+API, the event stream, PDFs); the refused page's button makes the server open the owner's browser.
 
-RB_E2E_SHOTS=<dir> saves screenshots of the refused page and the pairing refusal.
+RB_E2E_SHOTS=<dir> saves screenshots of the refused page.
 """
 from __future__ import annotations
 
@@ -170,36 +169,3 @@ def test_programs_without_the_token_are_refused_and_with_it_answered(srv):
     assert "vault" in json.loads(get("/api/status")[1])
     if os.name == "posix":
         assert (Path(srv.data_dir) / "local-token").stat().st_mode & 0o077 == 0
-
-
-def test_a_phone_is_told_why_it_cannot_pair_over_plain_http(engine, srv):
-    """The pairing page on a phone that came over plain http (through a proxy that isn't https): the refusal in
-    words, no cookie, and the same code still pairs it over https."""
-    req = urllib.request.Request(srv.base + "/api/pair/start", method="POST", data=b"{}", headers={"Content-Type": "application/json"})
-    with urllib.request.urlopen(req, timeout=30) as r:
-        code = json.load(r)["code"]
-    phone = engine.new_context(viewport={"width": 390, "height": 760}, extra_http_headers={"X-Forwarded-For": "100.101.102.7"})
-    phone.clear_cookies()
-    phone.set_default_timeout(TIMEOUT)
-    p = phone.new_page()
-    assert p.goto(srv.base + "/").status == 401
-    expect(p.locator("h1")).to_have_text("Pair this device from your computer")
-    p.goto(f"{srv.base}/pair?code={code}")
-    p.fill("#name", "Plain phone")
-    p.locator("#go").click()
-    expect(p.locator("#msg")).to_contain_text("Pairing over plain http is refused")
-    expect(p.locator("#msg")).to_contain_text("tailscale serve")
-    box, view = p.locator("#msg").bounding_box(), p.viewport_size
-    assert box["x"] >= 0 and box["x"] + box["width"] <= view["width"] + 1    # the message fits the phone
-    shot(p, f"pairing-refused-{engine.browser_type.name}")
-    assert not [k for k in phone.cookies() if k["name"] == "rb_device"]
-    assert p.evaluate("fetch('/api/graph').then(r => r.status)") == 401
-    phone.close()
-    # the code was not used up: over https (as `tailscale serve` delivers it) the phone pairs
-    secure = engine.new_context(extra_http_headers={"X-Forwarded-For": "100.101.102.7", "X-Forwarded-Proto": "https"})
-    secure.clear_cookies()
-    r = secure.request.post(srv.base + "/api/pair/claim", data={"code": code, "name": "Secure phone"})
-    assert r.status == 201
-    cookie = r.headers["set-cookie"]
-    assert "Secure" in cookie and "HttpOnly" in cookie and "SameSite=Strict" in cookie and "Max-Age=2592000" in cookie
-    secure.close()

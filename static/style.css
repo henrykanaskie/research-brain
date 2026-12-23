@@ -912,7 +912,7 @@ body.panel-open.chat-open .legend-count { display: none; }
 html .ls-card .modal-actions { position: static; flex: none; background: var(--sheet); margin: 0; padding: 12px 22px; border-top: 1px solid var(--rule); }
 
 /* =====================================================================
-   Phones and tablets (900px and narrower). Built by static/mobile.js:
+   Narrow windows (900px and narrower). Built by static/mobile.js:
    a bottom tab bar, a list-first library, notes as a sheet, capture.
    Same tokens and type as the desktop; only the arrangement changes.
    ===================================================================== */
@@ -923,23 +923,8 @@ html .ls-card .modal-actions { position: static; flex: none; background: var(--s
 .rb-touch .float-tooltip-kap, .rb-touch .hint:has(> kbd), .rb-touch .rbk-chord, .rb-touch .le-foot { display: none !important; }
 #btn-tips { display: none; }
 .rb-touch #btn-tips { display: flex; }
-/* lite: things that only work on the computer that runs research brain */
-.rb-remote .computer-only, .rb-remote #btn-zotero, .rb-remote #btn-export { display: none !important; }
-.m-computer-only > :not(.ls-h):not(.m-elsewhere) { display: none !important; }
-.m-elsewhere { font: italic 14px/1.5 var(--display); color: var(--ink-2); margin: 2px 0 0; font-variation-settings: "opsz" 16; }
-
 /* things mobile.js adds, hidden on wide screens */
 .m-tabs, .m-view, .m-peek, .m-title, .m-grab { display: none; }
-
-/* pairing (Library settings, Phones and tablets) */
-.m-pair { display: flex; gap: 18px; align-items: flex-start; margin-top: 12px; flex-wrap: wrap; }
-.m-qr { width: 176px; height: 176px; flex: none; border: 1px solid var(--rule); background: #fff; padding: 0; }
-.m-qr svg { display: block; width: 100%; height: 100%; }
-.m-qr.expired { opacity: .2; }
-.m-pair-side { flex: 1; min-width: 200px; }
-.m-pair-side select { height: 30px; max-width: 100%; border: 1px solid var(--rule); border-radius: var(--r); background: var(--sheet); color: var(--ink); font: 12.5px var(--sans); margin-bottom: 8px; }
-.m-pair-url { margin: 6px 0; }
-.m-devs .n { font-variant-numeric: tabular-nums; }
 
 /* gestures sheet */
 .m-tips .modal-card { width: min(460px, 100%); }
@@ -1055,11 +1040,6 @@ html .ls-card .modal-actions { position: static; flex: none; background: var(--s
   .m-cap-item:active .m-cap-t { color: var(--red); }
   .m-cap-t { font: 500 16px/1.3 var(--sans); color: var(--ink); }
   .m-cap-s { font-size: 13.5px; color: var(--ink-2); }
-  .m-shared { margin-top: 16px; padding: 12px 14px; background: var(--sheet); border-left: 2px solid var(--machine); }
-  .m-shared-h { font-size: 12.5px; color: var(--ink-2); }
-  .m-shared-t { font: 17px/1.35 var(--serif); margin-top: 4px; }
-  .m-shared-u { color: var(--ink-2); margin-top: 4px; overflow-wrap: anywhere; }
-
   /* ---- graph: the selected dot's card ---- */
   .m-peek { display: flex; position: fixed; left: 12px; right: 12px; bottom: calc(var(--tabbar-h) + var(--safe-b) + 12px); z-index: 19;
     align-items: center; gap: 14px; padding: 12px 12px 12px 16px; background: var(--sheet); border: 1px solid var(--rule);

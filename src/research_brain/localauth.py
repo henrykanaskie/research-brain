@@ -11,12 +11,12 @@ account on the computer, or a program that merely knows the port, is refused too
     X-RB-Token: <token>            programs you run: the launcher, the command line, scripts (they read the file)
     Cookie: rb_local_<port>=<v>    browsers: v is HMAC-SHA256(token, "rb-local-cookie-v1"), HttpOnly, SameSite=Strict,
                                    30 days, renewed while in use. Given only by /enter (below).
-    Authorization: Bearer <key>    the browser extension: its own key, a paired device (app/pairing.py), which you
-                                   can revoke in Library settings; it may do what a paired phone may do, and
+    Authorization: Bearer <key>    the browser extension: its own key (app/extkeys.py), which you can revoke in
+                                   Library settings; it may save and look up what the extension does, and
                                    ask for a one-time address that opens a research brain page in a tab
                                    (POST /api/extension/open). It gets the key by trading a one-time code you
-                                   copy from Library settings, Devices (POST /api/extension/connect).
-  Requests from other devices never use it: a paired phone's cookie is its credential (app/pairing.py).
+                                   copy from Library settings, Adding papers (POST /api/extension/connect).
+  Requests from other devices are refused before any of this is looked at (app/security.py).
 - How a browser gets the cookie. The launcher, which can read the file, opens
   /enter?t=<ticket>&next=<path>: the ticket is "<expiry>.<nonce>.<HMAC-SHA256(token, ...)>", good for 90 seconds
   and once (also across a restart: used tickets are noted in `used-tickets` until they expire). /enter checks it, sets the cookie and redirects to the path. research brain's own window, the browser
@@ -69,7 +69,7 @@ PUBLIC = (
     (re.compile(r"^/api/local/unlock$"), ("POST",),
      "the locked page's button: the server opens research brain in the owner's own browser; the caller gets nothing"),
     (re.compile(r"^/api/extension/connect$"), ("POST",),
-     "the browser extension trades a one-time code shown in the app for its own key (rate limited, app/pairing.py)"),
+     "the browser extension trades a one-time code shown in the app for its own key (rate limited, app/extkeys.py)"),
     (re.compile(r"^/api/status$"), _GET,
      "is it running: the launcher, the installer and the Dock app ask this before any window exists; without the "
      "token it says only that"),
@@ -288,7 +288,7 @@ def _cookie(headers: dict, name: str) -> str:
 
 
 def how(scope, headers: dict) -> str | None:
-    """How this request from this computer proves itself: "token", "cookie", "device" (the extension's key), or None."""
+    """How this request from this computer proves itself: "token", "cookie", "extension" (its key), or None."""
     sent = headers.get(HEADER.lower(), "")
     if sent and same(sent, token()):
         return "token"
@@ -296,9 +296,9 @@ def how(scope, headers: dict) -> str | None:
     c = _cookie(headers, cookie_name(port))
     if c and same(c, cookie_value()):
         return "cookie"
-    from . import pairing
-    if pairing.device_for(headers) is not None:
-        return "device"
+    from . import extkeys
+    if extkeys.key_for(headers) is not None:
+        return "extension"
     return None
 
 
@@ -316,10 +316,10 @@ def check(scope, headers: dict, method: str, path: str) -> tuple | None:
     scope["rb_auth"] = got
     if got in ("token", "cookie"):
         return None
-    if got == "device":
-        from . import pairing
-        if pairing.computer_only(path, method):
-            return 403, "Available in research brain itself: this changes the computer, not your library.", "json"
+    if got == "extension":
+        from . import extkeys
+        if not extkeys.allowed(path, method, scope.get("type", "http")):
+            return 403, "Available in research brain itself, not to its browser extension.", "json"
         return None
     page = (method in _GET and not path.startswith(("/api/", "/pdf/", "/attachments/"))
             and headers.get("sec-fetch-dest", "document") in ("document", ""))
@@ -327,12 +327,43 @@ def check(scope, headers: dict, method: str, path: str) -> tuple | None:
 
 
 def signed_in(scope) -> bool:
-    """False for a request from this computer that reached a public path without the token (a paired device, or
-    anything that passed the check, is signed in): such a route says less to it."""
+    """False for a request from this computer that reached a public path without the token
+    (anything that passed the check is signed in): such a route says less to it."""
     return scope.get("rb_auth") != "none"
 
 
 # ---------------------------------------------------------------- the page a browser without the cookie sees
+_PAGE = """<!doctype html><html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#EEEFEB"><title>{title}</title>
+<link rel="icon" type="image/png" sizes="32x32" href="/static/icons/favicon-32.png">
+<link rel="icon" type="image/svg+xml" href="/static/favicon.svg">
+<link rel="stylesheet" href="/static/vendor/fonts/fonts.css">
+<style>
+:root {{ --ground:#EEEFEB; --sheet:#F7F7F4; --ink:#15181B; --ink-2:#61676C; --rule:#D5D7D1; --red:#BD3A2C; color-scheme: light; }}
+@media (prefers-color-scheme: dark) {{ :root {{ --ground:#121518; --sheet:#171B1F; --ink:#E5E6E1; --ink-2:#969CA0;
+  --rule:#2A2F34; --red:#EC6A58; color-scheme: dark; }} }}
+* {{ box-sizing: border-box; }}
+body {{ margin:0; min-height:100vh; background:var(--ground); color:var(--ink); font:16px/1.55 "Archivo",-apple-system,sans-serif;
+  display:flex; align-items:center; justify-content:center;
+  padding: max(24px, env(safe-area-inset-top)) max(20px, env(safe-area-inset-right)) max(24px, env(safe-area-inset-bottom)) max(20px, env(safe-area-inset-left)); }}
+main {{ width:min(440px,100%); }}
+img {{ width:44px; height:38px; display:block; margin-bottom:28px; }}
+h1 {{ font:italic 500 34px/1.1 "Newsreader",Georgia,serif; margin:0 0 14px; letter-spacing:-.01em; }}
+p {{ color:var(--ink-2); margin:0 0 14px; }}
+.mark {{ border-left:2px solid var(--red); padding-left:14px; }}
+code {{ font:14px ui-monospace,"SF Mono",Menlo,Consolas,monospace; color:var(--ink); }}
+[hidden] {{ display:none !important; }}
+button {{ margin-top:16px; width:100%; height:50px; font:500 17px "Archivo",sans-serif; color:var(--ground); background:var(--ink);
+  border:0; border-radius:2px; cursor:pointer; }}
+button:disabled {{ opacity:.5; }}
+#msg {{ min-height:24px; margin-top:14px; font-size:15px; }}
+#msg.err {{ color:var(--red); }}
+</style></head><body><main>
+<img src="/static/brain.svg" alt="">
+{body}
+</main>{script}</body></html>"""
+
 LOCKED_BODY = """<h1>Open research brain from its own window</h1>
 <p class="mark">research brain answers only its own window and the browsers it has opened itself, so no other program
 or person on this computer can read your library.</p>
@@ -346,5 +377,4 @@ LOCKED_SCRIPT = '<script src="/static/locked.js"></script>'
 
 
 def locked_page() -> bytes:
-    from . import pairing
-    return pairing.page("research brain", LOCKED_BODY, LOCKED_SCRIPT)
+    return _PAGE.format(title="research brain", body=LOCKED_BODY, script=LOCKED_SCRIPT).encode("utf-8")

@@ -28,7 +28,7 @@ This page explains what we defend against, how, and what is still up to you.
 | A web page in your browser | A site posts a hidden form to `http://127.0.0.1:8765/api/notes`, or loads `/api/graph` in a `<script>` tag | Origin and fetch-metadata checks, JSON-only bodies, CORS, same-origin resource policy |
 | DNS rebinding | `evil.example` points its DNS at 127.0.0.1, so the browser treats our server as that site | Host-header allowlist on every request |
 | Other people or programs on the same computer | Another account reads `~/research_brain/vault`, plants a `CLAUDE.md` in `/tmp`, or calls `http://127.0.0.1:8765/api/...` | Private file permissions, a private working folder for Claude, and the local access token on every request (only your account can read it) |
-| Other devices on the network | Someone on café Wi-Fi opens your library | The server listens on 127.0.0.1 only (unless you set `RB_HOST`); any device that isn't this computer must be paired |
+| Other devices on the network | Someone on café Wi-Fi opens your library | The server listens on 127.0.0.1 only, and refuses any request that isn't from this computer |
 | Malicious files you import | A PDF built to hang or exhaust the parser; a note file with a YAML "billion laughs"; a Zotero attachment path pointing at `~/.ssh` | Parser in a limited child process, size and time limits, path checks |
 | Malicious URLs you import | "Annotate this PDF" on a link that redirects to your router or a cloud metadata address | SSRF guard with a pinned, checked IP address for every hop |
 | Prompt injection in paper text | A paper says "ignore your instructions and run `curl …`" | Claude has no tools that could do it; the tool guard kills the run if it does. In Agent Video Studio (opt-in) the agent does have a shell: an OS sandbox keeps it to its scratch folder and to its provider's hosts (not Claude Code on Windows), see [Videos](#videos-appmanim_apipy-appagent_videopy) |
@@ -42,12 +42,11 @@ This page explains what we defend against, how, and what is still up to you.
 
 The app has no password to type, but a request from this computer must carry the local access token (see
 [The local access token](#the-local-access-token-applocalauthpy)), which only your account can read.
-Any other device must be paired first (see [Phones and tablets](#phones-and-tablets-device-pairing-apppairingpy-appmobile_apipy)).
+No other device can use it at all (see [This computer only](#this-computer-only)).
 Every request passes these checks before any endpoint runs:
 
 - **Host allowlist (DNS rebinding).** The `Host` header must be `127.0.0.1`, `localhost` or `[::1]`
-  (any port), or the address in `RB_HOST`. Anything else gets `421`. This applies to every path,
-  including the static files and the PDFs. Extra names: `RB_ALLOWED_HOSTS=name1,name2`.
+  (any port). Anything else gets `421`. This applies to every path, including the static files and the PDFs.
 - **Origin.** If a request carries an `Origin`, it must be this app's own address and port, or the
   research_brain Chrome extension (its id is fixed by the `key` in `extension/manifest.json`; add others
   with `RB_EXTENSION_IDS`). Other sites, other ports on localhost (other local apps), sandboxed frames
@@ -66,7 +65,7 @@ Every request passes these checks before any endpoint runs:
   `X-Frame-Options: SAMEORIGIN`, and on HTML pages a Content-Security-Policy: scripts only from the app
   (its two inline scripts are allowed by hash), no plugins, no connections, images or fonts from the
   internet. A remote image written into a note is not loaded.
-- Tools without a browser (the iOS Shortcut, `curl`, Research mode's tool bridge) send no `Origin` and
+- Tools without a browser (scripts, `curl`, Research mode's tool bridge) send no `Origin` and
   no `Sec-Fetch-*` headers, so they work as before. They still need a correct Host and a JSON body.
 - The Swagger page (`/api/docs`) is off: it loads scripts from a CDN. `API.md` documents every endpoint.
 
@@ -102,8 +101,7 @@ the token keeps out everything on the computer that isn't yours.
   ask whether it runs; without the token `/api/status` says only `{"running": true}`), the AI agent's tool bridge
   (it carries the run's own token) and the empty sealed frame for AI-written pages. `tests/test_localauth.py`
   walks every route of the app and fails if any other answers without the token.
-- **Other devices never use it.** A request that isn't from this computer needs a paired device's cookie
-  instead; the local token and tickets do nothing from elsewhere.
+- **It does nothing from elsewhere.** A request that isn't from this computer is refused whatever it carries.
 - **What it protects against:** other accounts and their programs on this computer; pages on other websites and
   DNS rebinding, on top of the Host, Origin and fetch-metadata checks (such a page has neither the cookie, which
   the browser ties to `127.0.0.1` and never sends cross-site, nor the token).
@@ -113,61 +111,22 @@ the token keeps out everything on the computer that isn't yours.
   the short page once (it was started by the older version, which knows no token): quit and open research brain
   again. The extension must be reloaded and connected once.
 
-## Phones and tablets: device pairing (src/research_brain/pairing.py, src/research_brain/mobile_api.py)
+## This computer only
 
-With `RB_HOST` or `RB_ALLOWED_HOSTS` (docs/mobile-capture.md) other devices can reach the server. None of them
-gets anything until it is paired; this computer itself never needs pairing.
+The server listens on `127.0.0.1` and has no setting to listen anywhere else. No other device can sign in: there is
+nothing it could sign in with.
 
-- **Who is "this computer".** The TCP peer is a loopback address *and* the `Host` header names loopback, or the
-  peer is the very address the server accepted the connection on (a browser on the laptop opening its own
-  Tailscale IP). In both cases there must be no proxy header (`X-Forwarded-For`, `Forwarded`, `X-Real-IP`,
-  `X-Forwarded-Host`, `Tailscale-User-*`). `tailscale serve` connects from 127.0.0.1 but adds those headers and
-  uses the ts.net name as `Host`, so phones coming through it are not mistaken for the laptop.
-- **Everything else needs a device token**, checked in the security middleware before any endpoint, static file
-  or PDF: an unpaired device gets `401` (a short "Pair this device from your computer" page for page loads, JSON
-  for everything else). The only paths open to it are `/pair`, `POST /api/pair/claim`, `/static/pair.js`, the
-  web-app icons, the manifest and the fonts that page uses.
-- **Pairing codes.** Library settings › Phones and tablets › Pair a phone (`POST /api/pair/start`, computer only)
-  makes a code of 128 random bits, valid for 10 minutes and usable once; only its SHA-256 is kept, in memory.
-  The QR code (drawn on the page by the vendored `static/vendor/qr.js`; nothing is sent anywhere) holds
-  `<address>/pair?code=…`. The phone's page removes the code from the address bar and trades it for a token with a
-  `POST` (so link previewers and prefetchers can't burn it).
-- **https only.** `POST /api/pair/claim` answers `403` over plain http that crossed a network, before it looks at
-  the code (so the code still works at the https address), and says what to do: put https in front with
-  `tailscale serve`. https counts when the connection is https, or when a proxy on this computer says so
-  (`X-Forwarded-Proto: https` from a loopback peer; the header is ignored from anywhere else). A connection that
-  never left this computer (a loopback peer with no proxy header) may pair too; tests use that. Library settings
-  marks a plain http address as one a phone can't pair at.
-- **Device tokens** are 256 random bits in an `HttpOnly`, `SameSite=Strict`, `Secure` cookie that lasts 30 days
-  from its last use: while the phone uses the app over https the server sends the cookie again about once an hour,
-  and a phone not seen for 30 days is forgotten on the server whatever its cookie says. (A phone paired before
-  this rule over plain http keeps working until then, but its cookie is never sent again in the clear.) Only their SHA-256 is stored, in the per-user
-  `settings.json` (never in the library, so a library zip carries no tokens), compared in constant time. The
-  iOS Shortcut can't keep a cookie, so Library settings can make a token for it once, sent as
-  `Authorization: Bearer …`.
-- **Revoke** (Library settings, or "Unpair this device" on the phone) deletes the hash: the next request from
-  that device is refused. Last-seen times are written at most every 5 minutes.
-- **Rate limit.** At most 10 failed claims per client address and 30 in total per 10 minutes; after that every
-  claim gets `429` until the window passes.
-- **A paired device can't change this computer.** `403 Available on your computer` for: pairing and devices,
-  auto-updating `.bib` files (they write to disk), library import/export and profiles, writing `/api/settings`,
-  the AI agent choice, privacy settings, Zotero, site export and backfills; anything that takes a file or folder
-  path on this computer (followed folders, adding PDFs by path, scanning folders, sending copies to the Trash,
-  moving the papers folder, showing a folder in Finder); installing an update, quitting, installing Python or voice
-  models, opening PowerPoint, and saving paper-database keys. Before 2026-12 a paired phone could add any PDF in the
-  home folder to the library by path and then read it. It can read, search, review, ask
-  (subject to the privacy rules: private notes never go to an AI agent, from any device) and add notes,
-  links, PDFs and photos.
-- **The installed web app** (`static/sw.js`) caches the app shell only (files under `/static/`), network first.
-  It never caches `/api/`, `/pdf/`, `/attachments/` or the page itself, so no note, PDF or answer is left on the
-  phone, and revoking a device leaves nothing readable behind. The share target (`/share`) is a page load like
-  any other, so it needs the device token too.
-- **Photos** (`POST /api/capture/photo`) must be JPEG, PNG or WebP by content type *and* by their first bytes, at
-  most 25 MB (`RB_MAX_PHOTO_MB`); they are stored under `vault/attachments/` with a random name and served only
-  by exact name. **Figures in notes** (`POST /api/notes/image`) follow the same rules and may also be GIF; SVG is
-  never accepted (it can carry script).
-- The Host allowlist, Origin and fetch-metadata rules above still apply to paired devices. An `https` origin on
-  port 443 is accepted for a non-loopback allowed name (that is `tailscale serve`).
+- **A request from elsewhere is refused with `403`**, whatever it carries, before any endpoint, static file or PDF.
+  "Elsewhere" is a TCP peer that isn't a loopback address, or a header a proxy adds (`X-Forwarded-For`, `Forwarded`,
+  `X-Real-IP`, `X-Forwarded-Host`, `Tailscale-User-*`): a proxy or tunnel on this computer connects from 127.0.0.1
+  on another device's behalf. A name other than loopback in `Host` gets `421` first.
+- **Versions before 3.1** could be opened from a phone or tablet after pairing it. That is gone, and the keys it gave
+  out open nothing. Their hashes may still be in `settings.json` (`paired_devices`); they are never read as keys.
+- **The service worker** (`static/sw.js`) caches the app's own files under `/static/` only, network first. It never
+  caches `/api/`, `/pdf/`, `/attachments/` or the page itself.
+- **Figures in notes** (`POST /api/notes/image`) must be JPEG, PNG, WebP or GIF by content type *and* by their first
+  bytes, at most 25 MB (`RB_MAX_PHOTO_MB`); they are stored under `vault/attachments/` with a random name and served
+  only by exact name. SVG is never accepted (it can carry script).
 
 ## Files on disk
 
@@ -176,7 +135,7 @@ gets anything until it is paired; this computer itself never needs pairing.
   `0600` (an older version, the installer or the launcher may have made them `0755`/`0644`, which other accounts
   on a Linux machine could read). Set `RB_KEEP_UMASK=1` to keep your own umask.
 - **Secrets.** `settings.json` in the data folder holds the optional Semantic Scholar and OpenAlex keys, the
-  Unpaywall email and the SHA-256 hashes of paired devices' tokens (never the tokens). No API returns a key:
+  Unpaywall email and the SHA-256 hash of the browser extension's key (never the key). No API returns a key:
   `GET /api/lookup-keys` shows its last 4 characters only. None of it is in the library, so a library zip or a
   backup of the library carries no keys or tokens. Your Claude (or other AI) sign-in stays in that CLI's own
   folder; research brain never reads it, and drops `ANTHROPIC_API_KEY` from the CLI's environment.
@@ -546,11 +505,14 @@ folded into a summary.
   sender is the extension itself; the background relays only four API paths for the injected script.
 - The annotation UI lives in a closed shadow root, so the page's scripts can't read the notes it shows.
 - Its origin alone no longer opens the API. The extension holds its own key: you copy a one-time code from Library
-  settings, Devices, Connect the browser extension into its popup, and it trades the code for the key
-  (`POST /api/extension/connect`, only from the extension's origin on this computer, with the pairing codes'
-  rate limit). The key is a paired device: listed in Library settings, revocable, allowed what a paired phone is
-  allowed, plus asking for a one-time address that opens a research brain page in a signed-in tab
-  (`POST /api/extension/open`). It is kept in Chrome's storage on this computer and sent only to this computer.
+  settings, Adding papers, Get connect code into its popup, and it trades the code for the key
+  (`POST /api/extension/connect`, only from the extension's origin). The code is 128 random bits, works once and for
+  10 minutes; after 10 failed tries from one address, or 30 in all, in 10 minutes every try gets `429`. The key is
+  256 random bits, of which `settings.json` holds only the SHA-256. Library settings lists it, and **Revoke** there
+  locks it out at once. It may do what the extension does and nothing else: `EXTENSION_OK` in
+  `src/research_brain/extkeys.py` lists the methods and paths (saving, highlights, looking up and citing papers, and
+  asking for a one-time address that opens a research brain page in a signed-in tab), and any other, including any
+  added later, answers `403`. The key is kept in Chrome's storage on this computer and sent only to this computer.
 - The id is pinned by the public `key` in the manifest, so the server can accept exactly this extension.
   (Reloading after this change gives the extension a new id once; its server setting resets to the default.)
 
@@ -627,7 +589,7 @@ says what goes into the file, in words that come from one place (`export_warning
 papers, notes, questions and highlights, the private ones too; your PDFs unless you leave them out; the text
 read from your papers; photos and images in notes; your regions; your chats with the AI and its memory; review
 history and cards; and the record of what was sent to the AI. **Not in the file:** your keys for the paper
-databases, the paired phones' token hashes and this computer's access token. They live in the per-user data
+databases, the browser extension's key hash and this computer's access token. They live in the per-user data
 folder (`settings.json`, `local-token`), outside every library, and the exporter skips those files by path even
 if a papers folder was pointed at that folder. Without a passphrase the file is a plain zip that anyone who
 gets it can read.
@@ -664,7 +626,7 @@ private items. Anyone who can run programs as you can read the vault (see below)
 
 - **Where from.** The newest release's `latest.json` from the fixed GitHub repository
   (`github.com/henrykanaskie/research-brain`, https), unless you set an update source yourself with
-  `research-brain update --source` (a folder, or an https URL). No web page or paired device can change the source:
+  `research-brain update --source` (a folder, or an https URL). No web page can change the source:
   it is only set from the command line or `RB_UPDATE_SOURCE`.
 - **https only.** The wheel and `constraints.txt` are downloaded over https, and a redirect to a plain `http://`
   address is refused before anything is written, so nobody on the same network can swap what gets installed.
@@ -673,7 +635,7 @@ private items. Anyone who can run programs as you can read the vault (see below)
   with uv the new version is tried out beside the running one first. The installer runs as an argument list
   (no shell), so nothing in the release metadata can add a command.
 - **Who can start it.** `POST /api/update/install` needs a JSON body, so only the app's own pages (or a program
-  on this computer) can ask; a paired phone can't.
+  on this computer) can ask.
 - **Signed releases.** The release workflow writes the SHA-256 of every file of the release into `latest.json` and
   signs that file's bytes with an Ed25519 key (`latest.json.sig`, beside it). The private key is a secret of the
   GitHub repository that only the release workflow reads, and the owner's copy; it is in no file of the repository.
@@ -816,13 +778,6 @@ Python or OS). All front-end code (KaTeX, marked, force-graph, PDF.js, fonts) is
 - **A link can make the app do a read-only request.** Clicking a link on another site to the app opens that page
   (top-level navigations are allowed, so links to the app work); the other site can't read the answer. GET
   requests change nothing in the library, though a few (Discover, suggested topics) can start an AI answer.
-- **`RB_HOST` puts the app on that network.** Other devices still need pairing, but anyone on the network can
-  see that something answers and try to pair (codes are 128 random bits, expire in 10 minutes and are rate
-  limited). Prefer Tailscale; use a plain LAN only if you trust it. Over plain `http://` on a LAN the cookie
-  travels unencrypted, so someone who can watch that Wi-Fi could copy it; Tailscale (WireGuard) or
-  `tailscale serve` (https) avoid that. The Research tool endpoint still needs a live token from a loopback client.
-- **A paired phone is as trusted as you.** Someone holding your unlocked phone can read and add to your library.
-  Revoke a lost phone from Library settings.
 - **Prompt injection can still steer what Claude writes**, in an answer or a memory finding. It can't
   give Claude new abilities. Findings are labelled, sourced and editable.
 - **A Manim script is filtered, not sandboxed.** Agent Video Studio's sandbox leaves the macOS Keychain folder
@@ -863,15 +818,14 @@ found, how to reproduce it and which version you run (`research-brain --version`
 package, a changed `latest.json`, wheel or `constraints.txt`, a missing signature, an unknown key, an unsigned folder
 and the override, key replacement, the Update button and `research-brain update`, the release workflow's own signing
 step run with a throwaway key and accepted by the app's code, and that the app ships no key but its own.
-`tests/test_security_hardening.py` covers the 2026-12 review: paired devices kept from files and programs on the
-computer, the data folder's permissions, https-only update downloads, exact version strings and prompts that can't
-become CLI options.
+`tests/test_security_hardening.py` covers the data folder's permissions, https-only update downloads, exact version
+strings and prompts that can't become CLI options. `tests/test_this_computer_only.py` covers other devices (refused on
+every route, with old phone cookies and tokens too, and straight over a network or through a proxy) and what the
+browser extension's key may reach.
 `tests/test_localauth.py` covers the local access token (every route refused without it, the public list, the
 file's permissions, constant-time comparison, tickets, the cookie, the unlock button, the extension's key, the
 command line) and `tests/e2e/test_localauth_e2e.py` the same in Chromium and WebKit.
-`tests/test_pairing.py` covers pairing (https only, the 30-day cookie, unpaired 401, single-use and expiring codes, revoke, rate limit, the computer-only
-endpoints, the "this computer" rules, photo checks, the Shortcut token, the QR encoder);
-`tests/e2e/test_mobile_e2e.py` pairs a phone in Chromium and checks the service worker never caches `/api/`.
+`tests/e2e/test_narrow_e2e.py` checks that the service worker never caches `/api/`.
 `tests/test_security.py` covers the Host allowlist, Origin and fetch-metadata checks, JSON-only bodies,
 size limits, headers and CSP hashes, path traversal, YAML bombs, the PDF parser's time and memory limits,
 URL import pinning and content checks, the Claude CLI's flags, working folder and environment, agent tool

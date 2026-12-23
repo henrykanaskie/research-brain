@@ -283,32 +283,6 @@ def test_another_site_or_another_host_cannot_change_the_mode(live):
     assert r.status_code == 200 and r.json()["mode"] == "secure"
 
 
-def test_a_paired_phone_can_read_the_mode_but_not_change_it(tmp_path, monkeypatch):
-    """The mode is a setting of this computer: a paired device (a phone over the tailnet) may see it and gets
-    403 when it tries to change it, like for the choice of AI; an unpaired device gets nothing at all."""
-    name = "my-mac.tail1234.ts.net"
-    server = load_server(monkeypatch, tmp_path, RB_DATA_DIR=tmp_path / "data", RB_MEMORY_WATCH="0", RB_WATCH="0",
-                         RB_ALLOWED_HOSTS=name)
-    try:
-        from fastapi.testclient import TestClient
-        laptop = TestClient(server.app)
-        phone = TestClient(server.app, base_url=f"https://{name}", client=("100.101.102.7", 51000))
-        assert phone.get("/api/agents/mode").status_code == 401
-        assert phone.put("/api/agents/mode", json={"mode": "normal"}).status_code == 401
-        code = laptop.post("/api/pair/start").json()["code"]
-        assert phone.post("/api/pair/claim", json={"code": code, "name": "Test phone"}).status_code == 201
-        assert phone.get("/api/agents/mode").json()["mode"] == "secure"
-        r = phone.put("/api/agents/mode", json={"mode": "normal"})
-        assert r.status_code == 403 and "on your computer" in r.text
-        assert laptop.get("/api/agents/mode").json()["mode"] == "secure"
-        assert laptop.put("/api/agents/mode", json={"mode": "normal"}).json()["mode"] == "normal"
-        assert phone.get("/api/agents/mode").json()["mode"] == "normal"
-        assert phone.put("/api/agents/mode", json={"mode": "secure"}).status_code == 403   # not even back
-        assert laptop.get("/api/agents/mode").json()["mode"] == "normal"
-    finally:
-        purge_app()
-
-
 # ---------------------------------------------------------------- the server's web paths, in each mode
 def _sse(text):
     out = []

@@ -16,10 +16,10 @@ research_brain must be running for it to work. After updating research_brain, pr
 extension's card in `chrome://extensions`.
 
 **Connect it once.** research_brain answers only programs it knows, so the extension needs its own key. In
-research_brain, open Library settings, Devices, and choose **Connect the browser extension**; it shows a one-time
+research_brain, open Library settings, Adding papers, and choose **Get connect code**; it shows a one-time
 code (10 minutes). Click the extension's button in the toolbar and paste the code where it asks. The key is kept
 in Chrome's storage on this computer and sent only to research_brain on this computer; the extension is listed in
-Library settings, Devices as "Browser extension", where **Revoke** stops it. Pages the extension opens in a tab
+Library settings, Adding papers as "Browser extension", where **Revoke** stops it. Pages the extension opens in a tab
 (the PDF viewer, a note) go through a one-time address that signs that tab in. If Chrome is already signed in to
 research_brain (you use it in a Chrome tab), the extension works without the code.
 

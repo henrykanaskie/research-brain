@@ -18,15 +18,15 @@ def _shapes(svg: str) -> list[str]:
 
 
 def _pages() -> dict[str, str]:
-    from research_brain import pairing
+    from research_brain import localauth
     pages = {p.name: p.read_text(encoding="utf-8") for p in STATIC.glob("*.html")}
-    pages["pairing"] = pairing._PAGE
+    pages["locked"] = localauth.locked_page().decode()
     return pages
 
 
 def test_every_page_links_the_svg_and_png_icons():
     pages = _pages()
-    assert {"index.html", "viewer.html", "pairing"} <= set(pages)
+    assert {"index.html", "viewer.html", "locked"} <= set(pages)
     for name, html in pages.items():
         assert '<link rel="icon" type="image/svg+xml" href="/static/favicon.svg">' in html, name
         assert '<link rel="icon" type="image/png" sizes="32x32" href="/static/icons/favicon-32.png">' in html, name
@@ -64,7 +64,7 @@ def test_png_fallback_is_a_32px_image():
     assert struct.unpack(">II", data[16:24]) == (32, 32)
 
 
-def test_unpaired_devices_may_load_the_tab_icon():
-    from research_brain import pairing
-    assert pairing.UNPAIRED_OK.match("/static/favicon.svg")
-    assert pairing.UNPAIRED_OK.match("/static/icons/favicon-32.png")
+def test_the_locked_page_may_load_the_tab_icon():
+    from research_brain import localauth
+    assert localauth.is_public("/static/favicon.svg", "GET")
+    assert localauth.is_public("/static/icons/favicon-32.png", "GET")

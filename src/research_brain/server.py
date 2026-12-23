@@ -138,15 +138,8 @@ app = FastAPI(title="research_brain", docs_url=None, redoc_url=None, lifespan=_l
 app.state.on_event = _on_life
 
 # ---------------------------------------------------------------- security
-# RB_HOST (opt-in, see docs/mobile-capture.md): when bound to a specific address such as a Tailscale IP,
-# pages served from that address are this app too. Wildcard binds (0.0.0.0) add nothing.
-_RB_HOST = os.environ.get("RB_HOST", "").strip()
-_HOST_ALT = "|" + re.escape(_RB_HOST) if _RB_HOST and _RB_HOST not in ("0.0.0.0", "::", "127.0.0.1", "localhost") else ""
-# names listed in RB_ALLOWED_HOSTS (a Tailscale MagicDNS name, for a paired phone) are this app's pages too
-_HOST_ALT += "".join("|" + re.escape(h.strip().lower()) for h in os.environ.get("RB_ALLOWED_HOSTS", "").split(",") if h.strip())
 # (app/security.py's middleware runs first and is stricter: this app's own port and the pinned extension id only)
-ALLOWED_ORIGIN_RE = re.compile(r"^(chrome-extension://[a-z0-9]+|https?://(127\.0\.0\.1|localhost|\[::1\]" + _HOST_ALT
-                               + r")(:\d+)?)$")
+ALLOWED_ORIGIN_RE = re.compile(r"^(chrome-extension://[a-z0-9]+|https?://(127\.0\.0\.1|localhost|\[::1\])(:\d+)?)$")
 
 
 @app.middleware("http")
@@ -7343,9 +7336,9 @@ cite_api.install(app, store=store, vault=VAULT, watcher=_watcher,
 from . import cards_api  # noqa: E402
 cards_api.install(app, store=store, embedder=embedder, publish=event_bus.publish, article_url=article_url)
 
-# ---------------------------------------------------------------- phones: pairing, web app, share target (app/mobile_api.py)
-from . import mobile_api  # noqa: E402
-mobile_api.install(app, store=store, static=STATIC, port=PORT, publish=event_bus.publish)
+# ---------------------------------------------------------------- the web app's manifest, images in notes (app/webapp_api.py)
+from . import webapp_api  # noqa: E402
+webapp_api.install(app, store=store, static=STATIC)
 
 
 # ---------------------------------------------------------------- interactive pages' sealed frame (app/pages_api.py)

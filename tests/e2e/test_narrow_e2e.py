@@ -1,10 +1,8 @@
-"""Phones and tablets (static/mobile.js, the 900px-and-narrower CSS in static/style.css), the installable web app
-(static/sw.js, /share) and device pairing in a real browser (app/pairing.py).
+"""A narrow window and a touch screen (static/mobile.js, the 900px-and-narrower CSS in static/style.css), and the
+service worker (static/sw.js).
 
-The phone is Playwright's iPhone 14 and Pixel 7 descriptors (touch, small viewport, mobile user agent) and an
-iPad-sized touch viewport. Pairing uses a second host name, phone.test, mapped to 127.0.0.1 inside Chromium: the
-server sees a loopback peer but a non-loopback Host, which is exactly what a phone behind `tailscale serve` looks
-like, so it must pair first.
+The browser is Playwright's iPhone 14 and Pixel 7 descriptors (touch, small viewport, mobile user agent) and an
+iPad-sized touch viewport.
 """
 from __future__ import annotations
 
@@ -24,7 +22,6 @@ except ImportError:  # pragma: no cover
     pytest.skip("playwright is not installed", allow_module_level=True)
 
 TIMEOUT = 15_000
-PHONE_HOST = "phone.test"
 
 
 def call(base, method, path, body=None):
@@ -37,7 +34,7 @@ def call(base, method, path, body=None):
 @pytest.fixture(scope="module")
 def server(tmp_path_factory):
     vault = tmp_path_factory.mktemp("mvault")
-    env = {"RB_ALLOWED_HOSTS": PHONE_HOST, "RB_WATCH": "0", "RB_MEMORY_WATCH": "0"}
+    env = {"RB_WATCH": "0", "RB_MEMORY_WATCH": "0"}
     with run_server(vault, env=env, log_path=vault.parent / "mserver.log") as srv:
         base = srv.base
         ids = []
@@ -50,7 +47,7 @@ def server(tmp_path_factory):
                                                   "abstract": "We study the mode. " * 20})
             ids.append(n["id"])
         call(base, "POST", "/api/notes", {"type": "note", "title": "Questions for Thursday", "body": "Ask about probe data."})
-        yield {"base": base, "port": srv.port, "ids": ids, "phone": f"http://{PHONE_HOST}:{srv.port}"}
+        yield {"base": base, "port": srv.port, "ids": ids}
 
 
 @pytest.fixture(scope="module")
@@ -61,7 +58,7 @@ def pw():
 
 @pytest.fixture(scope="module")
 def browser(pw):
-    kw = {"headless": not os.environ.get("RB_E2E_HEADED"), "args": [f"--host-resolver-rules=MAP {PHONE_HOST} 127.0.0.1"]}
+    kw = {"headless": not os.environ.get("RB_E2E_HEADED")}
     try:
         b = pw.chromium.launch(**kw)
     except PWError as e:
@@ -82,7 +79,7 @@ def context(browser, pw, server, device=None, **kw):
 
     def route(r):
         u = r.request.url
-        if u.startswith((server["base"], server["phone"], "data:", "blob:")):
+        if u.startswith((server["base"], "data:", "blob:")):
             r.continue_()
         else:
             external.append(u)
@@ -229,13 +226,11 @@ def _touch_targets_and_no_keyboard_ui(page, device):
     expect(page.locator(".m-tips")).to_contain_text("Tap a dot to select it")
 
 
-def test_share_target_saves_a_link(browser, pw, server):
+def test_add_tab_saves_a_link_and_a_note(browser, pw, server):
     c = context(browser, pw, server, "iPhone 14")
-    page = open_app(c, server, "/share?title=Sheath%20article&text=&url=https%3A%2F%2Fexample.org%2Farticles%2Fsheath-physics")
+    page = open_app(c, server, "/?tab=add")  # the installed app's Capture shortcut
     expect(page.locator("#m-add")).to_be_visible()
-    expect(page.locator(".m-shared")).to_contain_text("Sheath article")
-    expect(page.locator("#m-link")).to_have_value("https://example.org/articles/sheath-physics")
-    assert page.evaluate("location.pathname") == "/"  # the shared data is out of the address bar
+    page.fill("#m-link", "https://example.org/articles/sheath-physics")
     page.locator(".m-cap button[type=submit]", has_text="Save to read").tap()
     expect(page.locator("#panel")).to_be_visible(timeout=30_000)
     nodes = call(server["base"], "GET", "/api/graph")["nodes"]
@@ -325,49 +320,6 @@ def test_service_worker_caches_only_the_app_shell(browser, pw, server):
     assert all(u.startswith("/static/") for u in urls), urls
     assert not [u for u in urls if u.startswith(("/api/", "/pdf/", "/attachments/")) or u == "/"], urls
     manifest = page.evaluate("fetch('/manifest.webmanifest').then(r => r.json())")
-    assert manifest["share_target"]["action"] == "/share"
+    assert "share_target" not in manifest
     assert {i["sizes"] for i in manifest["icons"]} >= {"192x192", "512x512"}
     c.close()
-
-
-def test_pairing_a_phone(browser, pw, server):
-    phone = context(browser, pw, server, "iPhone 14")
-    p = phone.new_page()
-    # unpaired: a friendly page, no app, no data
-    r = p.goto(server["phone"] + "/")
-    assert r.status == 401
-    expect(p.locator("h1")).to_have_text("Pair this device from your computer")
-    assert p.evaluate("fetch('/api/graph').then(r => r.status)") == 401
-    # the computer makes a one-time pairing code via the local API
-    assert call(server["base"], "GET", "/api/devices")["devices"] == []
-    started = call(server["base"], "POST", "/api/pair/start", {})
-    url = f"{server['phone']}/pair?code={started['code']}"
-    # the phone opens it and pairs
-    p.goto(url)
-    p.fill("#name", "Test iPhone")
-    p.locator("#go").tap()
-    p.wait_for_url(server["phone"] + "/")
-    p.wait_for_function("window.__rbMobile && document.querySelectorAll('.m-row').length > 0")
-    assert p.evaluate("document.body.classList.contains('rb-remote')")
-    # the code works once
-    other = context(browser, pw, server, "Pixel 7")
-    o = other.new_page()
-    o.goto(url)
-    o.locator("#go").tap()
-    expect(o.locator("#msg")).to_contain_text("expired or was already used")
-    assert o.evaluate("fetch('/api/graph').then(r => r.status)") == 401
-    # lite: computer-only things are hidden or refused on the phone
-    assert p.evaluate("fetch('/api/pair/start', {method: 'POST'}).then(r => r.status)") == 403
-    assert p.evaluate("fetch('/api/devices').then(r => r.status)") == 403
-    expect(p.locator("#btn-zotero")).to_be_hidden()
-    # revoke from the computer: the phone is locked out at once
-    devs = call(server["base"], "GET", "/api/devices")["devices"]
-    assert len(devs) == 1 and devs[0]["name"] == "Test iPhone"
-    call(server["base"], "DELETE", f"/api/devices/{devs[0]['id']}")
-    assert call(server["base"], "GET", "/api/devices")["devices"] == []
-    r = p.goto(server["phone"] + "/")
-    assert r.status == 401
-    # this computer never needed any of it
-    assert call(server["base"], "GET", "/api/device")["local"] is True
-    for c in (phone, other):
-        c.close()

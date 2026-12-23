@@ -472,7 +472,7 @@ def _start_server(out: Path, code: Path, wrapper: Path, arm: str, port: int):
         sys.exit("use a port other than 8765 (the app you use every day)")
     log = (out / f"server-{arm}.log").open("w", encoding="utf-8")
     py = os.environ.get("EVAL_PYTHON") or sys.executable
-    proc = subprocess.Popen([py, "-m", "research_brain.cli", "serve", "--host", "127.0.0.1", "--port", str(port), "--no-open"],
+    proc = subprocess.Popen([py, "-m", "research_brain.cli", "serve", "--port", str(port), "--no-open"],
                             cwd=str(code), env=_server_env(out, wrapper, arm, port), stdout=log, stderr=subprocess.STDOUT,
                             start_new_session=True)
     for _ in range(240):

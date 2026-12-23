@@ -5,7 +5,7 @@
  * and PDF waited for a free one, and it stayed blank (or never opened). Here one tab (the leader, chosen with a Web
  * Lock) holds the stream and passes every event on to the others over a BroadcastChannel; when it closes, another
  * tab takes over and opens the stream again. A browser without Web Locks or BroadcastChannel (or a page that isn't
- * a secure context, such as a phone over the local network) opens a stream per tab, as before.
+ * a secure context) opens a stream per tab, as before.
  *
  *   RBEvents.on(type, fn)    fn(event) for each `type` event; event.data is the JSON text the server sent
  *   RBEvents.onLive(fn)      fn() each time the stream connects (its `hello`), or at once in a tab that joins

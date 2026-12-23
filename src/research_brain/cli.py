@@ -4,7 +4,7 @@
     research-brain open                  open it like an app: starts it if needed, stops after its windows close
     research-brain link                    print a one-time address that opens it in any browser on this computer
     research-brain install-app [--remove] add it to the Dock/Launchpad (macOS), Start menu or app menu
-    research-brain serve [--host H] [--port P] [--vault DIR | --profile NAME] [--no-open]
+    research-brain serve [--port P] [--vault DIR | --profile NAME] [--no-open]
     research-brain --version
     research-brain where                 print the data folder and the library this would use
     research-brain profiles              list profiles
@@ -41,10 +41,13 @@ from pathlib import Path
 from . import __version__, localauth, paths
 
 
+HOST = "127.0.0.1"  # the only address the server listens on: this computer
+
+
 def _port_in_use(host: str, port: int) -> bool:
     with socket.socket() as s:
         s.settimeout(0.5)
-        return s.connect_ex((host if host not in ("0.0.0.0", "::", "") else "127.0.0.1", port)) == 0
+        return s.connect_ex((host, port)) == 0
 
 
 def _claude_hint() -> None:
@@ -89,7 +92,7 @@ def _quiet_child() -> dict:
 
 
 def cmd_serve(a) -> int:
-    host, port = a.host, a.port
+    port = a.port
     if a.vault:
         os.environ["RB_VAULT"] = str(Path(a.vault).expanduser().resolve())
     if a.profile:
@@ -97,16 +100,13 @@ def cmd_serve(a) -> int:
             print(f"Invalid profile name {a.profile!r}", file=sys.stderr)
             return 2
         os.environ["RB_PROFILE"] = a.profile
-    local = "127.0.0.1" if host in ("0.0.0.0", "::", "") else host
-    url = f"http://{local}:{port}"
-    if _port_in_use(host, port):
+    url = f"http://{HOST}:{port}"
+    if _port_in_use(HOST, port):
         print(f"Port {port} is already in use; research_brain may already be running: {url}")
         if not a.no_open:
             webbrowser.open(localauth.entry_url(url))
         return 0
     _claude_hint()
-    if host not in ("127.0.0.1", "localhost"):
-        print(f"Warning: listening on {host}: other devices on that network can reach the app, with no password.")
     restart_file = Path(tempfile.mkdtemp(prefix="rb_sup_")) / "restart.json"
     first = True
     child: subprocess.Popen | None = None
@@ -132,7 +132,7 @@ def cmd_serve(a) -> int:
             env = dict(os.environ, RB_RESTART_FILE=str(restart_file), RB_PORT=str(port))
             if getattr(a, "quit_when_closed", False):
                 env.setdefault("RB_IDLE_EXIT", "180")
-            args = [sys.executable, "-m", "uvicorn", "research_brain.server:app", "--host", host, "--port", str(port),
+            args = [sys.executable, "-m", "uvicorn", "research_brain.server:app", "--host", HOST, "--port", str(port),
                     "--log-level", a.log_level,
                     # a request still running when it stops (an AI answer being written) is given 5 s, not for ever: Quit
                     # and an update (app/update_run.py waits for this process) would otherwise wait on it
@@ -153,7 +153,7 @@ def cmd_serve(a) -> int:
             if req.get("profile"):  # the app selected a profile in settings.json; let that win
                 os.environ.pop("RB_PROFILE", None)
             for _ in range(40):  # wait for the port to be free again
-                if not _port_in_use(host, port):
+                if not _port_in_use(HOST, port):
                     break
                 time.sleep(0.25)
             print("Restarting research_brain…")
@@ -352,8 +352,7 @@ def cmd_import(a) -> int:
 def cmd_link(a) -> int:
     """A one-time address (good for 90 seconds) that signs a browser on this computer in: research brain answers
     only browsers it opened itself (app/localauth.py), and this is how you open it in one of your choosing."""
-    host = "127.0.0.1" if a.host in ("0.0.0.0", "::", "") else a.host
-    print(localauth.entry_url(f"http://{host}:{a.port}", a.path))
+    print(localauth.entry_url(f"http://{HOST}:{a.port}", a.path))
     return 0
 
 
@@ -449,7 +448,6 @@ def build_parser() -> argparse.ArgumentParser:
         g.add_argument("--profile", help="use this profile")
 
     s = sub.add_parser("serve", help="start the app (default)")
-    s.add_argument("--host", default=os.environ.get("RB_HOST", "127.0.0.1"))
     s.add_argument("--port", type=int, default=int(os.environ.get("RB_PORT", "8765")))
     s.add_argument("--no-open", action="store_true", default=bool(os.environ.get("RB_NO_OPEN")),
                    help="don't open a browser tab")
@@ -466,7 +464,6 @@ def build_parser() -> argparse.ArgumentParser:
     o.set_defaults(fn=launcher.cmd_open)
 
     ln = sub.add_parser("link", help="print a one-time address that opens research brain in any browser on this computer")
-    ln.add_argument("--host", default=os.environ.get("RB_HOST", "127.0.0.1"))
     ln.add_argument("--port", type=int, default=int(os.environ.get("RB_PORT", "8765")))
     ln.add_argument("--path", default="/", help="the page to land on")
     ln.set_defaults(fn=cmd_link)

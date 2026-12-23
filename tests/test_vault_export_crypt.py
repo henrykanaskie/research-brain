@@ -1,7 +1,7 @@
 """The library export's warning and its optional passphrase (app/vaultcrypt.py, app/vaultzip.py, the
 /api/vault endpoints in app/storage_api.py, `research-brain export --encrypt`).
 
-What is checked: the warning says what is really in the file and what is not; keys, paired-device token hashes
+What is checked: the warning says what is really in the file and what is not; keys, the browser extension's key hash
 and the local access token never get into an export; an encrypted export goes round through the real endpoints;
 a wrong passphrase, a cut file, a changed byte, swapped or removed chunks and out-of-range header numbers are all
 refused and leave nothing behind; a plain zip still imports as before; the passphrase is never in a URL or a log.
@@ -29,7 +29,7 @@ sys.path.insert(0, str(ROOT))
 PASS = "correct horse battery staple é"
 ZIP = {"Content-Type": "application/zip"}
 S2_KEY, OA_KEY = "s2-SECRET-KEY-7f3a91", "openalex-SECRET-KEY-55c2e0"
-TOKEN_HASH, LOCAL_TOKEN = "paired-device-HASH-9ab4d1c7", "local-access-TOKEN-e81f02aa"
+TOKEN_HASH, LOCAL_TOKEN = "extension-key-HASH-9ab4d1c7", "local-access-TOKEN-e81f02aa"
 SECRETS = (S2_KEY, OA_KEY, TOKEN_HASH, LOCAL_TOKEN)
 
 
@@ -96,7 +96,7 @@ def test_warning_comes_from_the_server_and_says_what_is_true(dirs, monkeypatch):
         assert word in w["contains"], word
     assert "topic" not in json.dumps(w).lower()  # the app says "region"
     assert "Anyone who gets this file can read all of it" in w["readable"] and "passphrase" in w["readable"]
-    assert "keys for the paper databases" in w["not_included"] and "paired" in w["not_included"]
+    assert "keys for the paper databases" in w["not_included"] and "browser extension" in w["not_included"]
     assert "access token" in w["not_included"]
     assert "cannot be recovered" in w["passphrase"]
     assert "read by anyone" in w["no_passphrase"]
@@ -135,12 +135,12 @@ def _zip_holds(data: bytes, needles) -> list[str]:
     return found
 
 
-def test_keys_paired_devices_and_the_local_token_are_never_in_an_export(dirs, monkeypatch):
+def test_keys_the_extensions_key_and_the_local_token_are_never_in_an_export(dirs, monkeypatch):
     data = dirs / "data"
     data.mkdir()
     (data / "settings.json").write_text(json.dumps({
         "s2_api_key": S2_KEY, "openalex_api_key": OA_KEY,
-        "paired_devices": [{"id": "d1", "name": "Phone", "token_hash": TOKEN_HASH}]}), encoding="utf-8")
+        "paired_devices": [{"id": "d1", "name": "Browser extension", "kind": "extension", "hash": TOKEN_HASH}]}), encoding="utf-8")
     (data / "local-token").write_text(LOCAL_TOKEN, encoding="utf-8")
     c, _ = client(monkeypatch)  # the library at its default place: <data>/profiles/default
     from research_brain import paths

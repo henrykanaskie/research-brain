@@ -785,11 +785,7 @@ def _pass_take(pid: str) -> str | None:
 
 @router.post("/api/vault/passphrase", status_code=201)
 async def vault_passphrase(request: Request):
-    """{"passphrase"} -> {"id", "expires_in"}. The body is read by hand so a refused one is never echoed back.
-    This computer only, like the export and import it is for (app/pairing.py)."""
-    from . import pairing
-    if not pairing.is_local(request.scope, {k.lower(): v for k, v in request.headers.items()}):
-        raise HTTPException(403, "Available on your computer: this changes the computer, not your library.")
+    """{"passphrase"} -> {"id", "expires_in"}. The body is read by hand so a refused one is never echoed back."""
     try:
         body = await request.json()
     except ValueError:

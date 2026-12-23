@@ -189,7 +189,7 @@ def env(tmp_path_factory):
         ctx.route("**/*", route)
         # research brain answers only programs it knows (app/localauth.py): before it is connected the extension is
         # refused and its popup asks for a code; connect it the way a person does, with the one-time code the app
-        # shows in Library settings, Devices (asked for here as the app's page asks: POST /api/pair/start).
+        # shows in Library settings, Adding papers (asked for here as the app's page asks: POST /api/extension/code).
         ext_id = sw.url.split("/")[2]
         ctx.clear_cookies()  # a Chrome that never opened research brain (the app runs in its own window)
         assert sw.evaluate(f"fetch({json.dumps(base)} + '/api/search?q=x').then(r => r.status)") == 401
@@ -200,7 +200,7 @@ def env(tmp_path_factory):
         pop.fill("#connectIn", "not-the-code")
         pop.click("#connectBtn")
         expect(pop.locator("#connectMsg")).to_contain_text("expired or was already used")
-        req = urllib.request.Request(base + "/api/pair/start", method="POST", data=b"{}",
+        req = urllib.request.Request(base + "/api/extension/code", method="POST", data=b"{}",
                                      headers={"Content-Type": "application/json"})
         with urllib.request.urlopen(req, timeout=30) as r:
             code = json.load(r)["code"]
@@ -225,8 +225,8 @@ def env(tmp_path_factory):
             postJson = async () => ({ url: base + '/enter?t=abc', opened_in_app: true });
             try { const p = await appPage(base, '/#note=x'); return [p.inApp, p.url]; } finally { postJson = real; } }""", base) == [True, base + "/enter?t=abc"]
         pop.close()
-        with urllib.request.urlopen(base + "/api/devices", timeout=30) as r:
-            assert [(d["name"], d["kind"]) for d in json.load(r)["devices"]] == [("Browser extension", "extension")]
+        with urllib.request.urlopen(base + "/api/extension/keys", timeout=30) as r:
+            assert [d["name"] for d in json.load(r)["keys"]] == ["Browser extension"]
         yield {"ctx": ctx, "sw": sw, "base": base, "site": site, "ext_id": sw.url.split("/")[2], "external": external,
                "vault": vault}
 

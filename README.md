@@ -705,8 +705,8 @@ other tool shows up. With web search on, your own writing goes along only after 
 2. Click **Load unpacked** and pick the `extension/` folder.
 3. Pin it from the puzzle-piece menu.
 
-research brain must be open for it to work. Connect it once: in research brain, **Library settings › Devices ›
-Connect the browser extension** shows a code; click the extension's button and paste it. (After an update that
+research brain must be open for it to work. Connect it once: in research brain, **Library settings › Adding
+papers › Get connect code** shows a code; click the extension's button and paste it. (After an update that
 asks for this, also press the reload arrow on the extension's card in `chrome://extensions`.)
 
 | To | Do |
@@ -852,7 +852,7 @@ have the AI look too.
 - Before an export the app says what the file holds: all your notes, PDFs, chats and AI memory, private notes
   too. Anyone who gets the file can read it, unless you set a passphrase: then the file is encrypted (`.rbvault`)
   and the import asks for the passphrase. A forgotten passphrase cannot be recovered. Your keys for the paper
-  databases and your paired phones are never in the file.
+  databases and the browser extension's are never in the file.
 - `research-brain backup --schedule` takes a nightly snapshot of your notes (needs Git).
 
 ## Backup
@@ -898,12 +898,6 @@ and send. Private items are left out.
 - Styles: APS (default), AIP, IEEE, AIAA, Nature, APA and Chicago. Add others from
   [zotero.org/styles](https://www.zotero.org/styles) in **Library settings › Citations**.
 - **Auto-updating .bib files** (same place) keep a `.bib` in your thesis folder up to date.
-
-## On your phone
-
-Open research brain on a phone or tablet over Tailscale, after pairing it in **Library settings › Phones and
-tablets**. Pairing needs an `https://` address (`tailscale serve`); a phone stays paired for 30 days after it
-last used the app. Setup: [docs/mobile-capture.md](docs/mobile-capture.md).
 
 ## In a browser of your choice
 

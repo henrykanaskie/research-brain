@@ -22,8 +22,6 @@ from rb_app import load_server, purge_app
 
 ROOT = Path(__file__).resolve().parents[1]
 EXT_ORIGIN = "chrome-extension://jjgkmeojpgkgonllpcgmoldlmbckaaia"
-PHONE = ("100.101.102.7", 51000)
-NAME = "my-mac.tail1234.ts.net"
 
 # The whole list of what answers without the token. A new entry in localauth.PUBLIC must be added here too, with
 # its reason there: that is the point of this list.
@@ -43,8 +41,7 @@ EXPECTED_PUBLIC = {
 
 @pytest.fixture()
 def env(tmp_path, monkeypatch):
-    server = load_server(monkeypatch, tmp_path, RB_DATA_DIR=tmp_path / "data", RB_MEMORY_WATCH="0", RB_WATCH="0",
-                         RB_ALLOWED_HOSTS=NAME)
+    server = load_server(monkeypatch, tmp_path, RB_DATA_DIR=tmp_path / "data", RB_MEMORY_WATCH="0", RB_WATCH="0")
     from fastapi.testclient import TestClient
     owner = TestClient(server.app)
     stranger = TestClient(server.app)
@@ -117,7 +114,7 @@ def test_library_content_is_refused_without_the_token(env):
     owner, stranger, server, localauth = env
     owner.post("/api/notes", json={"type": "note", "title": "Secret plan", "body": "the body"})
     for path in ("/api/notes", "/api/search?q=secret", "/api/graph", "/api/events", "/pdf/x", "/attachments/a.png",
-                 "/viewer/x", "/api/vault/export", "/api/settings", "/api/backup", "/sw.js", "/pair"):
+                 "/viewer/x", "/api/vault/export", "/api/settings", "/api/backup", "/sw.js", "/api/extension/keys"):
         r = stranger.get(path)
         assert r.status_code == 401, path
         assert "Secret plan" not in r.text
@@ -342,30 +339,14 @@ def test_other_websites_stay_out_even_with_a_signed_in_browser(env):
     assert c.get("/api/library").status_code == 401
 
 
-# ---------------------------------------------------------------- phones, the extension, the command line
-def test_a_paired_phone_needs_no_local_token_and_the_token_is_no_use_from_elsewhere(env):
-    owner, stranger, server, localauth = env
-    from fastapi.testclient import TestClient
-    phone = TestClient(server.app, base_url=f"https://{NAME}", client=PHONE)
-    assert phone.get("/api/graph").status_code == 401
-    # the local token doesn't open the app from another device: that takes pairing
-    assert phone.get("/api/graph", headers={"X-RB-Token": localauth.token()}).status_code == 401
-    assert phone.get("/enter", params={"t": localauth.make_ticket()}, follow_redirects=False).status_code == 401
-    code = owner.post("/api/pair/start").json()["code"]
-    assert phone.post("/api/pair/claim", json={"code": code, "name": "Phone"}).status_code == 201
-    assert phone.get("/api/graph").status_code == 200           # its pairing cookie is its credential
-    assert "vault" in phone.get("/api/status").json()
-    assert phone.get("/api/vault/export").status_code == 403    # and it is still a phone
-
-
+# ---------------------------------------------------------------- the extension, the command line
 def test_the_extension_trades_a_code_for_its_own_key(env):
     """The extension's origin alone no longer opens the API. It trades a one-time code from Library settings for a
-    key, listed with the paired devices; with it the API answers what a paired device may ask, it can get a
-    one-time address to open a page in a tab, and revoking it locks it out."""
+    key, listed there; with it the API answers what the extension asks, it can get a one-time address to open a page in a tab, and revoking it locks it out."""
     owner, stranger, server, localauth = env
     ext = {"Origin": EXT_ORIGIN}
     assert stranger.get("/api/search?q=x", headers=ext).status_code == 401
-    code = owner.post("/api/pair/start").json()["code"]
+    code = owner.post("/api/extension/code").json()["code"]
     # only the extension's origin may trade a code; a refused try doesn't use the code up
     assert stranger.post("/api/extension/connect", json={"code": code}).status_code == 403
     assert stranger.post("/api/extension/connect", json={"code": code}, headers={"Origin": "http://testserver"}).status_code == 403
@@ -379,7 +360,7 @@ def test_the_extension_trades_a_code_for_its_own_key(env):
     assert stranger.get("/api/search?q=x", headers=auth).status_code == 200
     assert "vault" in stranger.get("/api/status", headers=auth).json()
     assert stranger.post("/api/clip", json={"url": "https://example.org/a", "title": "A", "quote": "q"}, headers=auth).status_code in (200, 201)
-    assert stranger.post("/api/pair/start", headers=auth).status_code == 403       # not the computer's own things
+    assert stranger.post("/api/extension/code", headers=auth).status_code == 403       # not the computer's own things
     assert stranger.get("/api/vault/export", headers=auth).status_code == 403
     # the extension learns the version the app carries and the folder it is kept in (its popup says when it is
     # behind, extension/clip.js); it cannot have that folder opened on the computer
@@ -387,8 +368,8 @@ def test_the_extension_trades_a_code_for_its_own_key(env):
     st = stranger.get("/api/status", headers=auth).json()
     assert st["extension"] == {"version": extension_sync.version(), "folder": str(extension_sync.folder())} and st["extension"]["version"]
     assert stranger.post("/api/extension/reveal", headers=auth).status_code == 403
-    devs = owner.get("/api/devices").json()["devices"]
-    assert [(d["name"], d["kind"]) for d in devs] == [("Browser extension", "extension")]
+    keys = owner.get("/api/extension/keys").json()["keys"]
+    assert [d["name"] for d in keys] == ["Browser extension"] and "hash" not in keys[0]
     import json as _json
     from research_brain import paths
     assert key not in _json.dumps(paths.load_settings())  # only its hash is kept
@@ -413,12 +394,8 @@ def test_the_extension_trades_a_code_for_its_own_key(env):
     assert stranger.post("/api/extension/open", json={"next": "/viewer/n1"}, headers=auth).json()["opened_in_app"] is False
     server._desktop_seen[0] = 0.0
     assert stranger.post("/api/extension/open", json={}, headers=ext).status_code == 401
-    # a phone's key, used on this computer, can't make such an address
-    tok = owner.post("/api/devices/token", json={"name": "Shortcut"}).json()["token"]
-    assert stranger.post("/api/extension/open", json={}, headers={"Authorization": f"Bearer {tok}"}).status_code == 403
     # revoked: locked out at once
-    ext_id = next(d["id"] for d in owner.get("/api/devices").json()["devices"] if d["kind"] == "extension")
-    assert owner.delete(f"/api/devices/{ext_id}").status_code == 200
+    assert owner.delete(f"/api/extension/keys/{keys[0]['id']}").status_code == 200
     assert stranger.get("/api/search?q=x", headers=auth).status_code == 401
 
 
@@ -469,7 +446,7 @@ def test_the_launcher_and_scripts_send_the_token(tmp_path, monkeypatch):
     assert "property tokenPath : " + launcher._as_str(tmp_path / "data" / "local-token") in src
     run_sh = (ROOT / "run.sh").read_text(encoding="utf-8")
     # both places run.sh opens the app go through open_app: the app's own window, else a browser signed in by `link`
-    assert run_sh.count("-m research_brain.cli link") == 1 and run_sh.count("|| open_app ") + run_sh.count("        open_app ") == 2 and 'open "http://' not in run_sh
+    assert run_sh.count("-m research_brain.cli link") == 1 and run_sh.count("|| open_app\n") + run_sh.count("        open_app\n") == 2 and 'open "http://' not in run_sh
     purge_app()
 
 

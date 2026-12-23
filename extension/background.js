@@ -27,7 +27,7 @@ async function server() {
 // This browser's key (app/localauth.py): research brain answers only programs it knows. The popup trades a one-time
 // code from Library settings for the key (clip.js); every request carries it. Kept in Chrome's storage on this computer.
 const KEY = "rb_key";
-const NOT_CONNECTED = "This browser isn't connected to research brain yet. Click the research brain button in the toolbar and paste the code from Library settings, Devices.";
+const NOT_CONNECTED = "This browser isn't connected to research brain yet. Click the research brain button in the toolbar and paste the code from Library settings, Adding papers.";
 async function authHeaders(h = {}) {
   try { const o = await chrome.storage.local.get(KEY); if (o[KEY]) h.Authorization = "Bearer " + o[KEY]; } catch { }
   return h;
