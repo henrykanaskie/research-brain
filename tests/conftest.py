@@ -30,6 +30,9 @@ os.environ.setdefault("RB_LEGACY_VAULT", os.path.join(os.environ["RB_DATA_DIR"],
 # Never start an AI program the owner has installed and signed in to (app/programs.py): the finder does not look
 # for these. A test that needs one names a stand-in by its environment variable, or clears this and sets PATH.
 os.environ.setdefault("RB_HIDE_PROGRAMS", "claude,agy,codex,copilot,opencode,qwen,cursor-agent")
+# Nor the owner's Ollama, which is found by its address, not as a program: port 1 is closed on every computer. A test
+# that needs one starts a stand-in server and names it in settings or in this variable.
+os.environ.setdefault("RB_OLLAMA_URL", "http://127.0.0.1:1")
 # The work folders of AI runs (app/claude_cli.py) go under the test data folder, not into the owner's cache.
 os.environ.setdefault("RB_CLAUDE_WORKDIR", os.path.join(os.path.realpath(os.environ["RB_DATA_DIR"]), "work"))
 
