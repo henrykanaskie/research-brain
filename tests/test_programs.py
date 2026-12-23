@@ -74,7 +74,7 @@ def test_startup_files_that_print_do_not_break_the_answer(desktop, tmp_path):
 @pytest.mark.parametrize("body, said", [("sleep 30", "did not answer"), ("exit 3", "gave no PATH")])
 def test_a_shell_that_hangs_or_fails_costs_only_its_folders(desktop, tmp_path, monkeypatch, body, said):
     desktop(body)
-    monkeypatch.setattr(programs, "SHELL_TIMEOUT", 1.0)
+    monkeypatch.setattr(programs, "SHELL_TIMEOUT", 1.0 if body.startswith("sleep") else 30.0)  # (a busy computer)
     local = tmp_path / "localbin"
     tool = _program(local, "rbtool")
     monkeypatch.setattr(procs, "install_dirs", lambda: [local])

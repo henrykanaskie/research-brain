@@ -1243,7 +1243,7 @@ def _real(bid: str) -> str | None:
         path = b.find()
     if path and getattr(b, "min_version", ""):  # too old for the lockdown: the app says so instead (detect)
         from research_brain.agents import _cli
-        ok, ver = _cli.version_of(path, b.version_args)
+        ok, ver = _cli.version_of(path, b.version_args, timeout=90)  # as long as _help below waits
         if ok and b.too_old(ver):
             pytest.skip(f"{bid} {ver.splitlines()[0]} is older than {b.min_version}, which research brain needs")
     return path

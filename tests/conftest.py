@@ -27,6 +27,10 @@ os.environ.setdefault("RB_DETAILS_AUTO", "0")
 # Never read or write the real per-user data folder (settings.json, profiles, storage.log) from tests.
 os.environ.setdefault("RB_DATA_DIR", tempfile.mkdtemp(prefix="rb-test-data-"))
 os.environ.setdefault("RB_LEGACY_VAULT", os.path.join(os.environ["RB_DATA_DIR"], "no-legacy-vault"))
+# The stand-in AI and the small embedder, as in CI (.github/workflows/tests.yml): what this computer has set up decides
+# nothing. A test of the real choice clears them (rb_app.load_server(fake=False)).
+os.environ.setdefault("RB_FAKE_CLAUDE", "1")
+os.environ.setdefault("RB_EMBEDDER", "tfidf")
 # Never start an AI program the owner has installed and signed in to (app/programs.py): the finder does not look
 # for these. A test that needs one names a stand-in by its environment variable, or clears this and sets PATH.
 os.environ.setdefault("RB_HIDE_PROGRAMS", "claude,agy,codex,copilot,opencode,qwen,cursor-agent")
