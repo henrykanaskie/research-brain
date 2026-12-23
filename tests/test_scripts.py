@@ -1,5 +1,6 @@
 """Shell scripts: vault_backup.sh logic (run for real on a temp vault), install_launchd.sh in dry-run
 mode, run.sh/launchd syntax, and the plist templates parse as XML property lists."""
+import json
 import os
 import plistlib
 import shutil
@@ -128,6 +129,47 @@ def test_backup_missing_vault_fails_and_nested_vault_gets_its_own_repo(tmp_path)
     assert r.returncode == 0, r.stderr
     assert (vault / ".git").is_dir()
     assert _git(vault, "rev-parse", "--show-toplevel").strip() == str(vault.resolve())
+
+
+@needs_git
+def test_backup_finds_the_library_and_its_documents_as_the_app_does(tmp_path):
+    """With no folder named, the library the app opens is saved, and so is its documents folder kept elsewhere: from
+    a checkout, and from an installed copy (paths.py beside scripts/)."""
+    data, vault, docs = tmp_path / "data", tmp_path / "Lab" / "vault", tmp_path / "Documents" / "research brain"
+    for d in (data, vault / "state", docs / "Notes"):
+        d.mkdir(parents=True)
+    (data / "settings.json").write_text(json.dumps({"active_profile": "lab", "profile_paths": {"lab": str(vault)}}))
+    (vault / "state" / "library.json").write_text(json.dumps({"documents": str(docs)}))
+    (docs / "Notes" / "idea.md").write_text("mine")
+    installed = tmp_path / "site-packages" / "research_brain"
+    (installed / "scripts").mkdir(parents=True)
+    shutil.copy(BACKUP, installed / "scripts")
+    shutil.copy(ROOT / "src" / "research_brain" / "paths.py", installed)
+    env = _env(tmp_path, RB_DATA_DIR=str(data))
+    env.pop("RB_PROFILE", None)
+    for n, script in enumerate((BACKUP, installed / "scripts" / BACKUP.name), 1):
+        (docs / "Notes" / f"{n}.md").write_text("more")
+        r = subprocess.run(["bash", str(script)], capture_output=True, text=True, env=env)
+        assert r.returncode == 0, r.stderr
+        assert f"Notes/{n}.md" in _git(docs, "ls-files") and "state/library.json" in _git(vault, "ls-files")
+
+
+def test_the_scripts_stop_when_they_cannot_find_the_library(tmp_path):
+    """No guess at a folder: nothing saved, nothing installed, and it says so."""
+    lost = tmp_path / "repo" / "scripts"
+    lost.mkdir(parents=True)
+    shutil.copy(BACKUP, lost)
+    shutil.copy(INSTALL, lost)
+    vault = tmp_path / "vault"
+    vault.mkdir()
+    env = _env(tmp_path, RB_LAUNCHD_DRY_RUN="1")
+    for args in ([str(lost / BACKUP.name)], [str(lost / BACKUP.name), str(vault)]):
+        r = subprocess.run(["bash", *args], capture_output=True, text=True, env=env)
+        assert r.returncode != 0 and "Nothing was saved" in r.stderr, args
+    assert not (vault / ".git").exists()
+    r = subprocess.run(["bash", str(lost / INSTALL.name)], capture_output=True, text=True, env=env)
+    assert r.returncode != 0 and "Nothing was installed" in r.stderr
+    assert not (tmp_path / "home" / "Library").exists() and not (tmp_path / "repo" / "vault").exists()
 
 
 def test_install_launchd_dry_run(tmp_path):

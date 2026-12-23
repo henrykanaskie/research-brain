@@ -14,10 +14,15 @@
 set -euo pipefail
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
-default_vault() {  # same resolution as the app (app/paths.py is standard-library only)
-  python3 "$HERE/../app/paths.py" 2>/dev/null || python3 "$HERE/../paths.py" 2>/dev/null || echo "$HERE/../vault"
+# The app's own answer to where things are: paths.py, standard-library only (in a checkout, or beside scripts/ in an
+# installed copy). Not finding it, or an error from it, stops the script: a snapshot of the wrong folder looks like one.
+PATHS="$HERE/../src/research_brain/paths.py"
+[ -f "$PATHS" ] || PATHS="$HERE/../paths.py"
+ask_paths() {
+  python3 "$PATHS" "$@" || { echo "vault_backup: couldn't ask $PATHS where the library is. Nothing was saved." >&2; return 1; }
 }
-VAULT="${1:-${RB_VAULT:-$(default_vault)}}"
+VAULT="${1:-${RB_VAULT:-}}"
+if [ -z "$VAULT" ]; then VAULT="$(ask_paths)"; fi
 AUTHOR_NAME="research_brain"
 AUTHOR_EMAIL="research_brain@localhost"
 
@@ -59,9 +64,9 @@ snap() {  # snapshot one folder into its own repository (DIR/.git), even inside 
   )
 }
 
-snap "$VAULT"
 # your papers, notes, questions and highlights, when they live in their own folder (~/Documents/research brain)
-DOCS="$(python3 "$HERE/../app/paths.py" --documents "$VAULT" 2>/dev/null || python3 "$HERE/../paths.py" --documents "$VAULT" 2>/dev/null || true)"
+DOCS="$(ask_paths --documents "$VAULT")"
+snap "$VAULT"
 if [ -n "$DOCS" ] && [ -d "$DOCS" ] && [ "$(cd "$DOCS" && pwd -P)" != "$(cd "$VAULT" && pwd -P)" ]; then
   snap "$DOCS"
 fi

@@ -14,7 +14,7 @@ REPO="$(cd "$(dirname "$0")/.." && pwd)"
 TEMPLATES="$REPO/scripts/launchd"
 AGENTS="$HOME/Library/LaunchAgents"
 DOMAIN="gui/$(id -u)"
-VAULT="${RB_VAULT:-$(python3 "$REPO/app/paths.py" 2>/dev/null || echo "$REPO/vault")}"
+VAULT="${RB_VAULT:-}"
 MODE=install
 WANT_SERVER=1
 WANT_BACKUP=1
@@ -64,6 +64,13 @@ if [ "$MODE" = uninstall ]; then
   exit 0
 fi
 
+if [ -z "$VAULT" ]; then  # the library the app opens now, by its own answer
+  VAULT="$(python3 "$REPO/src/research_brain/paths.py")" || VAULT=""
+  if [ -z "$VAULT" ]; then
+    echo "install_launchd: couldn't find out which library to use. Nothing was installed: name it with --vault DIR." >&2
+    exit 1
+  fi
+fi
 mkdir -p "$AGENTS" "$HOME/Library/Logs"
 VAULT="$(mkdir -p "$VAULT" && cd "$VAULT" && pwd)"
 chmod +x "$REPO/run.sh" "$REPO/scripts/vault_backup.sh"
