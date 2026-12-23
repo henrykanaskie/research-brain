@@ -164,7 +164,9 @@ AI answers are treated as untrusted, since text in a paper can steer them.
   no network at all, and a server that refuses an opaque origin. No policy covers WebRTC (Chrome and WebKit both let
   a sealed page send to any address with it), so it is taken away before the page's code runs, and a page can hold no
   frame of its own, where it would be back (`LOCK` in `src/research_brain/pages_api.py`; tried in both engines by
-  `tests/e2e/test_pages_e2e.py`). One setting, off by default, opens the network
+  `tests/e2e/test_pages_e2e.py`). Unlike the policy, that lock is code in the page's own window: it uses only what it
+  saved before the page started, and the browser's Trusted Types hand it all HTML; a browser without those (Safari
+  before 26) has the weaker half of it. One setting, off by default, opens the network
   half of that: *Settings, Permissions, Interactive pages may use the internet*. With it on a page may load
   libraries and data over https (never http, so nothing on this computer or your network), and the AI is told it
   may. The frame stays sealed from the app, your library and your files. What you accept by switching it on: a
@@ -356,8 +358,8 @@ each needs a click, and the second also a switch that is off by default.
 **Render video (Manim).** An answer may contain a ```manim block, a Python script. Nothing runs when it
 arrives. *Render video* (`POST /api/manim/render`) first parses it: an import outside a short list (manim,
 numpy, scipy, math and a few pure standard-library modules) or a call to `open`, `eval`, `exec`, `getattr`,
-`__import__` and similar, an underscore attribute such as `random._os` or `__globals__`, or a module reached through
-another one, refuses the script. It then runs in a fresh temporary folder with a stripped environment (its own
+`__import__` and similar, an underscore attribute such as `random._os` or `__globals__`, a part of Manim that is not
+for drawing, or a known way from one module to another (`statistics.sys`), refuses the script. It then runs in a fresh temporary folder with a stripped environment (its own
 `HOME`, no variables of yours), its own process group and a time limit. That check is a filter, and a script
 crafted to get past it (for example by text in an untrusted paper that steered the answer) meets the operating
 system's sandbox (`src/research_brain/renderbox.py`): it can write only in its temporary folder, cannot read your home

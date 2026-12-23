@@ -193,6 +193,8 @@ def test_server_manim_render_wiring(monkeypatch, tmp_path):
     "import random\nrandom._os.system('id')", "import statistics\nstatistics.sys.modules", "g = getattr\ng(1, 'real')",
     "from random import _os", "from statistics import sys", "from operator import attrgetter",
     "import operator\noperator.attrgetter('x')", "x = __builtins__", "import numpy as np\nnp.ctypeslib.load_library('c', '/')",
+    "from manim.utils.file_ops import sp", "import manim.utils.file_ops as f\nf.sp.run(['id'])", "import numpy.f2py",
+    "import manim\nmanim.utils.file_ops.sp.run(['id'])", "from manim import config\nfrom manim._config import utils",
 ])
 def test_the_filter_refuses_the_ways_around_it(line):
     _, errs = manim_api.check_script(f"{line}\n{VALID_SCENE}")
@@ -201,6 +203,10 @@ def test_the_filter_refuses_the_ways_around_it(line):
 
 def test_the_filter_leaves_ordinary_scripts_alone():
     code = """from manim import *
+from manim.utils.color import BLUE_A
+from manim.utils.rate_functions import ease_in_sine
+import numpy.linalg as la
+from scipy.integrate import odeint
 class S(MovingCameraScene):
     def __init__(self, **kw):
         super().__init__(**kw)

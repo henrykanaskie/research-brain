@@ -77,8 +77,23 @@ BLOCKED_NAMES = BLOCKED_CALLS - {"input", "dir", "type", "vars", "open", "compil
 # modules (and their doors) that the allowed ones carry as attributes: statistics.sys, operator.attrgetter
 BLOCKED_ATTRS = frozenset({
     "os", "sys", "subprocess", "shutil", "socket", "ctypes", "ctypeslib", "importlib", "builtins", "codecs",
-    "pathlib", "attrgetter", "methodcaller",
+    "pathlib", "attrgetter", "methodcaller", "Path", "copyfile", "inspect", "platform", "tempfile", "threading", "pickle",
+    # Manim's, numpy's and scipy's own that run programs or load code (manim.utils.file_ops has subprocess as sp)
+    "sp", "file_ops", "commands", "module_ops", "tex_file_writing", "scene_file_writer", "docbuild", "plugins", "cli",
+    "f2py", "testing", "datasets", "tofile", "fromfile", "memmap", "load",
 })
+
+# parts of Manim a script may import by path; the rest is Manim's own machinery ("from manim import *" has the shapes)
+MANIM_PARTS = ("manim.animation", "manim.mobject", "manim.constants", "manim.utils.color", "manim.utils.rate_functions",
+               "manim.utils.space_ops", "manim.utils.bezier", "manim.utils.paths", "manim.utils.tex", "manim.utils.tex_templates")
+
+
+def _module_ok(name: str) -> bool:
+    parts = (name or "").split(".")
+    if parts[0] not in SAFE_MODULES or any(p.startswith("_") or p in BLOCKED_ATTRS for p in parts):
+        return False
+    return parts[0] != "manim" or len(parts) == 1 or any(name == m or name.startswith(m + ".") for m in MANIM_PARTS)
+
 
 SCENE_BASES = frozenset({
     "Scene", "ThreeDScene", "MovingCameraScene", "ZoomedScene",
@@ -293,12 +308,10 @@ def check_script(code: str, preferred_scene: str = "") -> tuple[str, list[str]]:
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
             for alias in node.names:
-                top = (alias.name or "").split(".")[0]
-                if top not in SAFE_MODULES:
+                if not _module_ok(alias.name):
                     errors.append(f"Blocked import '{alias.name}' (only manim, numpy, scipy, math, and safe stdlib are allowed).")
         elif isinstance(node, ast.ImportFrom):
-            top = (node.module or "").split(".")[0]
-            if node.level > 0 or top not in SAFE_MODULES:
+            if node.level > 0 or not _module_ok(node.module):
                 errors.append(f"Blocked import from '{node.module or '.'}'.")
             for alias in node.names:
                 if alias.name.startswith("_") or alias.name in BLOCKED_ATTRS:
