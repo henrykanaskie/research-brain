@@ -71,7 +71,7 @@ def set_online_only(store, on: bool) -> dict:
     already there (Windows; on a Mac, Finder's Free up space does that)."""
     from . import diskspace
     with _lock:
-        cfg = _config(store.root)
+        cfg = fsio.load_json(_state(store.root) / CONFIG)
         cfg["online_only"] = bool(on)
         _write_json(_state(store.root) / CONFIG, cfg)
     freed = bool(on) and diskspace.keep_online_only(Path(store.pdf_dir), recursive=True)
@@ -204,7 +204,7 @@ def move_folder(store, new: str) -> dict:
             for p in removed.glob("*.pdf"):
                 if not (dest / REMOVED / p.name).exists():
                     shutil.move(str(p), dest / REMOVED / p.name)
-        _write_json(_state(store.root) / CONFIG, {**_config(store.root), "folder": "" if dest == default else str(dest)})
+        _write_json(_state(store.root) / CONFIG, {**fsio.load_json(_state(store.root) / CONFIG), "folder": "" if dest == default else str(dest)})
         store.pdf_dir = dest
         try:  # an emptied default folder can go; a chosen one stays
             if old.resolve() == default:

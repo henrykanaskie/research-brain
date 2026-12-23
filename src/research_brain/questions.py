@@ -167,16 +167,10 @@ class Unreadable(RuntimeError):
 def load(store, qid: str) -> dict:
     p = _path(store, qid)
     try:
-        data = json.loads(fsio.read_text(p))
-    except FileNotFoundError:
-        data = {}
-    except ValueError:  # not JSON (edited by hand, or damaged): start over, as before
-        data = {}
+        data = fsio.load_json(p)  # (not JSON, edited by hand or damaged: set aside, and start over)
     except OSError as e:
         raise Unreadable(f"Couldn't read the evidence for this question just now ({e.strerror or e}). "
                          "Another program may have the file open: try again in a moment.") from e
-    if not isinstance(data, dict):
-        data = {}
     items = [i for i in (data.get("items") or []) if isinstance(i, dict) and i.get("id") and i.get("key")]
     for i in items:
         if i.get("verdict") not in VERDICTS:

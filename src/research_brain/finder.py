@@ -85,10 +85,8 @@ def _path(store) -> Path:
 
 def load(store) -> dict:
     try:
-        data = json.loads(_path(store).read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        data = {}
-    if not isinstance(data, dict):
+        data = fsio.load_json(_path(store))
+    except OSError:
         data = {}
     data["searches"] = [s for s in (data.get("searches") or []) if isinstance(s, dict) and s.get("id")]
     items = [i for i in (data.get("items") or []) if isinstance(i, dict) and i.get("id") and i.get("key")]

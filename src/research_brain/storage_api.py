@@ -42,7 +42,7 @@ from pydantic import BaseModel
 from starlette.background import BackgroundTask
 from starlette.requests import ClientDisconnect
 
-from . import __version__, acquire, looks, metadata, migrate, paths, profiles, scholar, vaultcrypt, vaultzip
+from . import __version__, acquire, fsio, looks, metadata, migrate, paths, profiles, scholar, vaultcrypt, vaultzip
 
 UPLOAD_MAX_MB = int(os.environ.get("RB_UPLOAD_MAX_MB", "150"))
 UI_STATE_MAX = 256 * 1024
@@ -142,9 +142,8 @@ def _ui_path() -> Path:
 
 def _ui_load() -> dict:
     try:
-        d = json.loads(_ui_path().read_text(encoding="utf-8"))
-        return d if isinstance(d, dict) else {}
-    except (OSError, ValueError):
+        return fsio.load_json(_ui_path())
+    except OSError:
         return {}
 
 

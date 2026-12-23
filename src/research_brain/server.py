@@ -2811,10 +2811,11 @@ def _import_linked(path: Path, fid: str, rel: str, size: int) -> tuple[str, str,
             else:
                 nid, how = _create_paper({"title": guess, "doi": ids["doi"], "arxiv": ids["arxiv"]})["id"], "added"
             store.links.link(nid, fid, rel, size)
-        n = store.get(nid)
-        n["source"] = "pdf"
-        store.write_text(nid, text, note=n)
-        store.save(n)
+        with store.lock:  # (a lookup of the paper's details may finish meanwhile: neither writes over the other)
+            n = store.get(nid)
+            n["source"] = "pdf"
+            store.write_text(nid, text, note=n)
+            store.save(n)
         if dup:
             _resolve_meta(nid, ids)
         else:
@@ -2859,12 +2860,13 @@ def _read_linked_now(nid: str, give_back: bool = True) -> bool:
         info: dict = {}
         text, _ = extract(path, info=info)
         ids = _pdf_ids(text, info)
-        n = store.get(nid)
-        for k in ("doi", "arxiv"):
-            if not n.get(k) and ids[k]:
-                n[k] = ids[k]
-        store.write_text(nid, text, note=n)
-        store.save(n)
+        with store.lock:  # (as in _import_linked)
+            n = store.get(nid)
+            for k in ("doi", "arxiv"):
+                if not n.get(k) and ids[k]:
+                    n[k] = ids[k]
+            store.write_text(nid, text, note=n)
+            store.save(n)
         if ids["doi"] or ids["arxiv"]:
             _resolve_meta(nid, ids, fresh=True)
         event_bus.publish({"type": "notes-changed", "ids": [nid]})

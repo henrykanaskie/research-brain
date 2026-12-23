@@ -149,9 +149,9 @@ def settings() -> dict:
         d = _state_dir()
         if d is not None:
             try:
-                raw = json.loads((d / SETTINGS_FILE).read_text(encoding="utf-8"))
-                data = raw if isinstance(raw, dict) else {}
-            except (OSError, ValueError):
+                from . import fsio
+                data = fsio.load_json(d / SETTINGS_FILE)
+            except OSError:
                 data = {}
         out = {"private_by_default": list(DEFAULTS["private_by_default"]),
                "private_ok_for_local_ai": bool(DEFAULTS["private_ok_for_local_ai"]),

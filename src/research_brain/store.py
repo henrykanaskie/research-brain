@@ -107,7 +107,8 @@ def set_private(note: dict, value: Any) -> None:
 
 
 class FrontmatterError(ValueError):
-    """A note file's YAML frontmatter can't be parsed (hand-edited); writing it back would erase it."""
+    """A note file's YAML frontmatter can't be parsed (hand-edited), and writing it back would erase it; or a save
+    would make it too large to be read again."""
 
 
 MAX_FRONTMATTER_BYTES = 1 << 20  # 1 MB of YAML is far beyond any real note (long critiques included)
@@ -424,6 +425,10 @@ class Store:
             return yaml.dump({k: v}, Dumper=NoAliasDumper, sort_keys=False, allow_unicode=True, width=1000,
                              default_flow_style=None if compact else False)
         front = "".join(one(k, v) for k, v in meta.items())
+        if len(front) > MAX_FRONTMATTER_BYTES:  # load_frontmatter would refuse it: the note could be saved and never opened
+            raise FrontmatterError(f"This note's properties (its summary, questions and answers and so on) would be larger than "
+                                   f"{MAX_FRONTMATTER_BYTES >> 20} MB, and the note could not be opened again. It was not saved: "
+                                   "shorten the text, or put it in the note's body.")
         body = note.get("body", "") or ""
         return f"---\n{front}---\n{body}\n"
 
@@ -722,12 +727,10 @@ class Store:
 
     def load_json(self, name: str) -> dict:
         p = self._json_path(name)
-        if p.exists():
-            try:
-                return json.loads(fsio.read_text(p))  # retried while Windows has it locked (an empty {} here would be saved over it)
-            except (json.JSONDecodeError, OSError):
-                return {}
-        return {}
+        try:
+            return fsio.load_json(p)  # retried while Windows has it locked, and set aside when damaged (an empty {} here would be saved over it)
+        except OSError:
+            return {}
 
     def save_json(self, name: str, data: dict) -> None:
         with self.lock:

@@ -82,10 +82,9 @@ def _dir() -> Path | None:
 
 def _read_json(p: Path) -> dict:
     try:
-        d = json.loads(fsio.read_text(p))
-    except (OSError, ValueError):
+        return fsio.load_json(p)
+    except OSError:
         return {}
-    return d if isinstance(d, dict) else {}
 
 
 def _write_json(p: Path, d: dict) -> None:

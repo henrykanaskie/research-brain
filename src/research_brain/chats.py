@@ -280,8 +280,10 @@ def _tidy_summary(summary: str) -> str:
 def load(store, key: str) -> dict:
     p = _path(store, key)
     try:
-        d = json.loads(p.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+        d = fsio.load_json(p)
+    except OSError:
+        d = {}
+    if not d:
         return {"key": key, "title": "", "summary": "", "messages": [], "updated": 0}
     msgs = [c for c in (_clean(m) for m in tidy(d.get("messages") or [])) if c]
     out = {"key": key, "title": str(d.get("title") or ""), "summary": _tidy_summary(str(d.get("summary") or "")),
@@ -364,9 +366,8 @@ def set_compaction(store, key: str, comp: dict | None, keep_prev: bool = True) -
     key = valid_key(key)
     with _lock:
         p = _path(store, key)
-        try:
-            d = json.loads(p.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
+        d = fsio.load_json(p) if p.exists() else {}
+        if not d:
             d = {"key": key, "title": "", "summary": "", "messages": [], "updated": time.time()}
         old = d.get("compaction") if isinstance(d.get("compaction"), dict) else None
         if comp is None:

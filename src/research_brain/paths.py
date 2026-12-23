@@ -86,8 +86,12 @@ def settings_path() -> Path:
 
 def load_settings(strict: bool = False) -> dict:
     """settings.json ({} when it's missing or not JSON). Read with delete sharing and retried on Windows (fsio), so
-    a save in progress never makes it look empty. strict: an unreadable file raises instead of reading as {} (a
-    save must not write {} plus its change over settings it merely couldn't open for a moment)."""
+    a save in progress never makes it look empty. strict (what a save reads first): a file that can't be opened just
+    now raises instead of reading as {}, and one that isn't JSON is set aside (fsio.set_aside), so that a save never
+    writes {} plus its change over settings that are still there."""
+    if strict:
+        from . import fsio
+        return fsio.load_json(settings_path())
     try:
         from . import fsio  # (paths.py is also loaded on its own, outside the package: then a plain read)
         read = fsio.read_text
@@ -97,13 +101,7 @@ def load_settings(strict: bool = False) -> dict:
     try:
         data = json.loads(read(settings_path()))
         return data if isinstance(data, dict) else {}
-    except FileNotFoundError:
-        return {}
-    except ValueError:
-        return {}
-    except OSError:
-        if strict:
-            raise
+    except (OSError, ValueError):
         return {}
 
 
@@ -438,7 +436,7 @@ def move_legacy_vault() -> Path:
     return dst
 
 
-if __name__ == "__main__":  # used by scripts/vault_backup.sh:  python3 app/paths.py [--documents VAULT]
+if __name__ == "__main__":  # used by scripts/vault_backup.sh:  python3 src/research_brain/paths.py [--documents VAULT]
     if len(sys.argv) == 3 and sys.argv[1] == "--documents":
         print(documents_dir(Path(sys.argv[2])))
     else:

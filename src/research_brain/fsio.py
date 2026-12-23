@@ -7,9 +7,11 @@ os.replace never waits.
 """
 from __future__ import annotations
 
+import json
 import os
 import sys
 import time
+from pathlib import Path
 
 WINDOWS = sys.platform == "win32"
 _NT = os.name == "nt"  # really on Windows (WINDOWS above is the retry behaviour, which tests switch on elsewhere)
@@ -101,6 +103,45 @@ def _read_once(path, encoding: str = "utf-8") -> str:
     if _NT:  # delete sharing (read_bytes); universal newlines, as Path.read_text gives
         return read_bytes(path).decode(encoding).replace("\r\n", "\n").replace("\r", "\n")
     return long(path).read_text(encoding=encoding)
+
+
+def set_aside(path):
+    """A file that should hold JSON and doesn't (a hand edit, a sync conflict, a disk fault) is renamed to
+    <name>.corrupt-<time> beside it, before something saves a new one over it: what is still readable in it can be
+    copied back. Returns the new path, or None when the file is gone or can't be renamed (then nothing may save over
+    it). It is said in storage.log and on the server's output."""
+    p = Path(path)
+    kept = p.with_name(f"{p.name}.corrupt-{time.strftime('%Y%m%d-%H%M%S')}")
+    n = 1
+    while kept.exists():
+        n += 1
+        kept = p.with_name(f"{p.name}.corrupt-{time.strftime('%Y%m%d-%H%M%S')}-{n}")
+    try:
+        replace(p, kept)
+    except OSError:
+        return None
+    msg = f"{p.name} was damaged and could not be read. It is kept as {kept}, and a new one is started"
+    print(f"[research_brain] {msg}", file=sys.stderr)
+    from . import paths
+    paths.log(msg)
+    return kept
+
+
+def load_json(path, kind=dict):
+    """What a JSON file of the library holds, for a reader whose caller may save it again: `kind()` when the file
+    is missing. A damaged one, or one holding something other than a `kind`, is set aside first (set_aside), so that
+    save can't replace it. One that can't be opened just now raises OSError."""
+    try:
+        data = json.loads(read_text(path))
+        if isinstance(data, kind):
+            return data
+    except FileNotFoundError:
+        return kind()
+    except ValueError:
+        pass
+    if set_aside(path) is None and long(path).exists():
+        raise OSError(f"{Path(path).name} is damaged and could not be moved aside")
+    return kind()
 
 
 def read_text(path, attempts: int = 20, wait: float = 0.1, encoding: str = "utf-8") -> str:

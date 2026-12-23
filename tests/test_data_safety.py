@@ -530,3 +530,52 @@ def test_the_ai_tool_proposes_and_the_api_keeps_or_discards(client, srv):
     assert client.get("/api/memory/pending").json()["pending"] == []
     assert "4.2 eV" in srv.agent_tools.call("memory_search", {"query": "krypton temperature"}, run)
     assert client.post("/api/memory/pending/p-0000000000/accept", json={}).status_code == 404
+
+
+# ---------------------------------------------------------------- reading a linked PDF, and very long properties
+def test_details_found_while_a_linked_pdf_is_read_are_kept(srv, tmp_path, monkeypatch):
+    """The text of a linked PDF is being written when a lookup finishes and saves the paper's title and authors: both
+    stay, whichever is first."""
+    import threading
+    folder = tmp_path / "Papers"
+    folder.mkdir()
+    pdf = folder / "scan.pdf"
+    pdf.write_bytes(b"%PDF-1.4 stand-in")
+    fid = srv.store.links.add_folder(folder, {})["id"]
+    monkeypatch.setattr(srv, "extract", lambda path, info=None: ("[[page 1]]\nSome text of the paper", ""))
+    monkeypatch.setattr(srv, "_resolve_meta", lambda *a, **k: None)
+    monkeypatch.setattr(srv.details_mod, "later", lambda nid: None)
+    real, lookups = srv.store.write_text, []
+
+    def write_text(nid, text, note=None):  # the lookup answers right here, between the read of the note and its save
+        t = threading.Thread(target=lambda: srv.store.update(nid, {"title": "Looked up", "authors": ["Ada Physicist"]}))
+        t.start()
+        t.join(0.5)
+        lookups.append(t)
+        return real(nid, text, note=note)
+    monkeypatch.setattr(srv.store, "write_text", write_text)
+    nid, how, _ = srv._import_linked(pdf, fid, "scan.pdf", pdf.stat().st_size)
+    for t in lookups:
+        t.join(10)
+    assert how == "added" and len(lookups) == 1
+    n = srv.store.get(nid)
+    assert n["title"] == "Looked up" and n["authors"] == ["Ada Physicist"] and n["source"] == "pdf"
+
+    lookups.clear()
+    srv.store.update(nid, {"title": "scan", "authors": []})
+    assert srv._read_linked_now(nid)
+    for t in lookups:
+        t.join(10)
+    assert lookups and srv.store.get(nid)["title"] == "Looked up"
+
+
+def test_properties_too_large_to_read_back_are_not_saved(client, srv):
+    """A note whose properties pass the reader's limit could be saved and then never opened: the save is refused, the
+    note stays as it was, and the reason is said."""
+    n = srv.store.create({"type": "note", "title": "Long", "body": "mine"})
+    r = client.put(f"/api/notes/{n['id']}", json={"summary": "x" * 1_300_000})
+    assert r.status_code == 409 and "larger than 1 MB" in r.text
+    kept = srv.store.get(n["id"])
+    assert kept["body"] == "mine" and not kept.get("summary")
+    assert client.put(f"/api/notes/{n['id']}", json={"summary": "x" * 900_000}).status_code == 200
+    assert len(srv.store.get(n["id"])["summary"]) == 900_000

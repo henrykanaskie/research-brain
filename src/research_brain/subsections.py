@@ -44,11 +44,11 @@ def clean_name(name) -> str:
 
 def load(store) -> list[dict]:
     try:
-        raw = json.loads(path(store).read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+        raw = fsio.load_json(path(store), list)
+    except OSError:
         return []
     out, seen = [], set()
-    for r in raw if isinstance(raw, list) else []:
+    for r in raw:
         if not isinstance(r, dict):
             continue
         sid, name = str(r.get("id") or ""), clean_name(r.get("name"))

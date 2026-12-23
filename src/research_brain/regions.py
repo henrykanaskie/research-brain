@@ -44,11 +44,11 @@ AI_FILE = "region_ai_names.json"
 
 def _load(store, name: str = "region_names.json") -> list[dict]:
     try:
-        raw = json.loads(_file(store, name).read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+        raw = fsio.load_json(_file(store, name), list)
+    except OSError:
         return []
     out = []
-    for r in raw if isinstance(raw, list) else []:
+    for r in raw:
         if isinstance(r, dict) and isinstance(r.get("members"), list) and str(r.get("name") or "").strip():
             out.append({"members": [str(m) for m in r["members"]], "name": str(r["name"])[:MAX_NAME],
                         "at": r.get("at") or 0, **({"own": True} if r.get("own") else {})})

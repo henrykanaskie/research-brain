@@ -30,7 +30,6 @@ their PDFs.
 from __future__ import annotations
 
 import datetime as dt
-import json
 import os
 import sys
 import threading
@@ -78,11 +77,9 @@ class Links:
                 d: dict = {}
                 if stamp is not None:
                     try:
-                        d = json.loads(self.path.read_text(encoding="utf-8"))
-                    except (OSError, ValueError):
+                        d = fsio.load_json(self.path)
+                    except OSError:
                         d = {}
-                if not isinstance(d, dict):
-                    d = {}
                 d.setdefault("folders", [])
                 d.setdefault("files", {})
                 d.setdefault("ignored", {})

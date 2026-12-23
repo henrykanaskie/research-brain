@@ -186,9 +186,8 @@ def config_path(vault) -> Path:
 
 def load_config(vault) -> dict:
     try:
-        d = json.loads(fsio.read_text(config_path(vault)))
-        return d if isinstance(d, dict) else {}
-    except (OSError, ValueError):
+        return fsio.load_json(config_path(vault))
+    except OSError:
         return {}
 
 
