@@ -179,12 +179,10 @@ Right-click inside a PDF (Chrome's PDF viewer) and choose **Add this PDF to rese
 to a PDF and choose **Add linked PDF to research brain**. The paper opens in research brain's viewer, and the
 toolbar icon shows ✓ (or ! with the reason in its tooltip).
 
-- A PDF on this computer (`file:///…`, e.g. opened from Downloads on Windows) is read by research brain from its
-  path, through `/api/papers/import-files`; the extension never reads the file, so it doesn't need *Allow access
-  to file URLs*. research brain only reads PDFs inside your user folder this way; for one elsewhere (another
-  drive), drag it onto the research brain window.
 - A web PDF is downloaded in the tab with your own access (as **Save PDF**). If that's refused, usually a link to
   another site, research brain downloads it itself (`/api/import/url`), which works for open-access PDFs.
+
+For a PDF on this computer, drag the file onto the research brain window: the extension can't read your files.
 
 The items show on URLs that look like PDFs (`.pdf`, `/pdf/`, `/epdf/`, `/pdfdirect/`). For a PDF at any other
 address, use the popup: it detects the PDF from the page itself.

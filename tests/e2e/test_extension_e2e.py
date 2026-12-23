@@ -520,8 +520,8 @@ def test_popup_for_page_and_quick_clip(env):
 def test_pdf_tabs_and_local_pdfs_open_in_the_viewer(env):
     """A PDF tab: the popup's Annotate imports it (/api/import/url, mocked) and opens the viewer, whose selection
     toolbar matches the extension's and H saves a highlight. The right-click "Add this PDF to research brain" on a
-    web PDF downloads it in the tab, adds it and opens the viewer; on a file:/// PDF research brain reads it from
-    its path (the extension never reads the file) and the original stays where it is."""
+    web PDF downloads it in the tab, adds it and opens the viewer; a file:/// PDF is not sent anywhere, and the
+    popup and the toolbar icon say to drag it onto research brain's window."""
     ctx, site = env["ctx"], env["site"]
     # the paper the (mocked) import resolves to: imported through the normal upload endpoint
     import requests
@@ -589,28 +589,27 @@ def test_pdf_tabs_and_local_pdfs_open_in_the_viewer(env):
     tab.close()
     viewer.close()
 
-    # a file:/// PDF (one opened from Downloads); the name has a character Windows' code page can't spell, as
-    # real paper titles do
-    home_dir = Path.home() / f"rb-ext-test-{os.getpid()}"
-    home_dir.mkdir(exist_ok=True)
-    try:
-        f = home_dir / "Konopliv T∗e local zqf.pdf"
-        f.write_bytes(_pdf_bytes("Local file zqf electron temperature"))
-        url = f.as_uri()
-        tab = ctx.new_page()
-        tab.goto(env["base"] + "/")  # any tab: the PDF's own tab is the browser's viewer, not needed here
-        tid = tab_id(env, env["base"] + "/")
-        with ctx.expect_page() as newp:
-            env["sw"].evaluate(f"chrome.tabs.get({tid}).then(t => addPdf({json.dumps(url)}, t))")
-        viewer = newp.value
-        viewer.wait_for_url(re.compile(re.escape(env["base"]) + r"/viewer/"))
-        nid = viewer.url.rsplit("/", 1)[1]
-        assert "zqf" in json.dumps(api(env, "GET", f"/api/notes/{nid}"))
-        assert f.exists()  # the original stays where it is
-        tab.close()
-        viewer.close()
-    finally:
-        shutil.rmtree(home_dir, ignore_errors=True)
+    # a file:/// PDF (one opened from Downloads)
+    before = len(api(env, "GET", "/api/graph")["nodes"])
+    tab = ctx.new_page()
+    tab.goto(env["base"] + "/")
+    tid = tab_id(env, env["base"] + "/")
+    env["sw"].evaluate(f"chrome.tabs.get({tid}).then(t => addPdf('file:///Users/me/Downloads/a%20b.pdf', t))")
+    for _ in range(40):
+        said = env["sw"].evaluate(f"chrome.action.getTitle({{tabId: {tid}}})")
+        if "Drag a PDF" in said:
+            break
+        tab.wait_for_timeout(250)
+    assert "Drag a PDF on this computer onto the research brain window" in said
+    pop = ctx.new_page()
+    pop.goto(f"chrome-extension://{env['ext_id']}/clip.html?tab={tid}")
+    expect(pop.locator("#annotateBtn")).to_be_visible()
+    pop.evaluate("st.ctx = { pdf: true, url: 'file:///Users/me/Downloads/a%20b.pdf', title: 'a b.pdf' }; showHome()")
+    expect(pop.locator("#annotateBtn")).to_be_disabled()
+    expect(pop.locator("#annotateHint")).to_contain_text("Drag the file onto the research brain window")
+    assert len(api(env, "GET", "/api/graph")["nodes"]) == before
+    pop.close()
+    tab.close()
 
 
 def _note_by_url(env, url):

@@ -80,13 +80,12 @@ async function callServer(path, method = "GET", body = null) {
 }
 
 /* ── context menu quick clip (unchanged flow) ─────── */
-// Right-click a PDF (Chrome's PDF viewer, a PDF opened from your computer, or a link to one) to add it.
+// Right-click a web PDF (Chrome's PDF viewer, or a link to one) to add it.
 const MENU_PDF_PAGE = "rb-add-pdf";
 const MENU_PDF_LINK = "rb-add-pdf-link";
 const PDF_PATTERNS = [
   "*://*/*.pdf", "*://*/*.pdf?*", "*://*/*.pdf#*", "*://*/*.PDF", "*://*/*.PDF?*",
   "*://*/*/pdf/*", "*://*/*/epdf/*", "*://*/*/pdfdirect/*", "*://*/*/pdfft*",  // publishers' PDF routes
-  "file:///*.pdf", "file:///*.PDF",
 ];
 function createMenus() {
   chrome.contextMenus.removeAll(() => {
@@ -342,17 +341,10 @@ chrome.tabs.onUpdated.addListener(async (tabId, info, tab) => {
 chrome.tabs.onRemoved.addListener((tabId) => autoDone.delete(tabId));
 
 /* ── "Add this PDF to research brain" (right-click) ───────────────────────────────────────────────────
-   A PDF on this computer (file:///…, e.g. opened from Downloads) is read by research brain from its path:
-   the extension never reads the file, so it needs no "Allow access to file URLs". A web PDF is downloaded in
-   the tab, with your own access (as "Save PDF"); if the site won't allow that (a link to another site),
-   research brain downloads it itself, which works for open-access PDFs. Then the paper opens in its viewer. */
-function fileUrlToPath(url) {
-  const u = new URL(url);
-  let p = decodeURIComponent(u.pathname);
-  if (/^\/[A-Za-z]:\//.test(p)) p = p.slice(1).replace(/\//g, "\\");  // Windows: /C:/Users/… -> C:\Users\…
-  else if (u.host) p = `\\\\${u.host}${p.replace(/\//g, "\\")}`;   // a network share: file://server/share/…
-  return p;
-}
+   A web PDF is downloaded in the tab, with your own access (as "Save PDF"); if the site won't allow that (a link
+   to another site), research brain downloads it itself, which works for open-access PDFs. Then the paper opens in
+   its viewer. A PDF on this computer (file:///…) is dragged onto research brain's window: the extension may not
+   read your files, and its key may not make research brain read one by its path. */
 async function flag(tab, ok, msg) {
   const tabId = tab && tab.id;
   try {
@@ -374,18 +366,7 @@ async function addPdf(url, tab) {
   try {
     if (!url) throw new Error("No PDF here.");
     let id = "", viewer = "";
-    if (/^file:/i.test(url)) {
-      const r = await postJson(base, "/api/papers/import-files", { paths: [fileUrlToPath(url)] });
-      const hit = (r.added || [])[0] || (r.duplicates || [])[0];
-      if (!hit) {
-        if ((r.followed || []).length) throw new Error("That PDF is in a folder you follow, so it's already in your library.");
-        const err = ((r.failed || [])[0] || {}).error || "";
-        throw new Error(/home folder/.test(err)
-          ? "research brain only reads PDFs inside your user folder by itself. Drag this file onto the research brain window instead."
-          : err || "research brain couldn't add that file.");
-      }
-      id = hit.note;
-    } else if (/^https?:/i.test(url)) {
+    if (/^https?:/i.test(url)) {
       let n = null, got = null;
       // in the tab first: your own access. A link to another site usually refuses that; then the server tries.
       if (tab && tab.id != null) { try { got = await grabInTab(tab.id, url); } catch { got = null; } }
@@ -395,7 +376,7 @@ async function addPdf(url, tab) {
       if (!n) n = await postJson(base, "/api/import/url", { url });  // the server downloads it (open access)
       id = n.id; viewer = n.viewer || "";
     } else {
-      throw new Error("Only web PDFs and PDFs on this computer can be added.");
+      throw new Error("Only web PDFs can be added from here. Drag a PDF on this computer onto the research brain window.");
     }
     await chrome.tabs.create({ url: await appUrl(base, viewer || `/viewer/${encodeURIComponent(id)}`), index: tab ? tab.index + 1 : undefined });
     flag(tab, true, "added to your library");

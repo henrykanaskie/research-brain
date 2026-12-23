@@ -16,7 +16,7 @@ What you can switch on, from least to most reach (each is off by default, and ea
 | --- | --- | --- |
 | 1 | *Web search with the globe* (Settings, Permissions; the globe asks the first time), then the globe on a question | Claude Code: `WebSearch` and `WebFetch`, in any chat (General, library, region, paper) |
 | 2 | *What the AI may do: Normal* (AI agent) | Antigravity's own `search_web` for a globe answer; nothing else |
-| 3 | *Render video* on a ```manim block in an answer | The script the AI wrote runs on this computer after a check of what it imports and calls; it is not sandboxed |
+| 3 | *Render video* on a ```manim block in an answer | The script the AI wrote runs on this computer, after a check of what it imports and calls, inside the operating system's sandbox: on a Mac always, on Linux where bubblewrap is installed, on Windows not |
 | 4 | *Agent Video Studio* (Make menu, "Allow CLI tools in a sandboxed scratch folder") | The agent gets a shell and file tools, inside an OS sandbox held to one scratch folder. **Claude Code on Windows is the exception: no sandbox exists there, and the agent is not confined** |
 
 This page explains what we defend against, how, and what is still up to you.
@@ -31,7 +31,7 @@ This page explains what we defend against, how, and what is still up to you.
 | Other devices on the network | Someone on café Wi-Fi opens your library | The server listens on 127.0.0.1 only, and refuses any request that isn't from this computer |
 | Malicious files you import | A PDF built to hang or exhaust the parser; a note file with a YAML "billion laughs"; a Zotero attachment path pointing at `~/.ssh` | Parser in a limited child process, size and time limits, path checks |
 | Malicious URLs you import | "Annotate this PDF" on a link that redirects to your router or a cloud metadata address | SSRF guard with a pinned, checked IP address for every hop |
-| Prompt injection in paper text | A paper says "ignore your instructions and run `curl …`" | Claude has no tools that could do it; the tool guard kills the run if it does. In Agent Video Studio (opt-in) the agent does have a shell: an OS sandbox keeps it to its scratch folder and to its provider's hosts (not Claude Code on Windows), see [Videos](#videos-appmanim_apipy-appagent_videopy) |
+| Prompt injection in paper text | A paper says "ignore your instructions and run `curl …`" | Claude has no tools that could do it; the tool guard kills the run if it does. In Agent Video Studio (opt-in) the agent does have a shell: an OS sandbox keeps it to its scratch folder and to its provider's hosts (not Claude Code on Windows), see [Videos](#videos-srcresearch_brainmanim_apipy-srcresearch_brainagent_videopy) |
 | Prompt injection from the web (a chat with web search on) | A page Claude reads tells it to send something somewhere | Only WebSearch and WebFetch exist in that session. It holds your question, that conversation and only what you attached: published paper text, and your own writing only after you confirmed once |
 | Rendered content (XSS) | A note or Claude's answer contains `[x](javascript:…)` or `<img onerror=…>` | Markdown renderer escapes HTML and checks link schemes; Content-Security-Policy |
 | A malicious browser extension or web page talking to ours | Another extension, or a page, messages the research_brain extension | No `externally_connectable`; sender checks; the server accepts only our extension's id |
@@ -41,7 +41,7 @@ This page explains what we defend against, how, and what is still up to you.
 ## The local server (src/research_brain/security.py)
 
 The app has no password to type, but a request from this computer must carry the local access token (see
-[The local access token](#the-local-access-token-applocalauthpy)), which only your account can read.
+[The local access token](#the-local-access-token-srcresearch_brainlocalauthpy)), which only your account can read.
 No other device can use it at all (see [This computer only](#this-computer-only)).
 Every request passes these checks before any endpoint runs:
 
@@ -161,7 +161,10 @@ nothing it could sign in with.
 AI answers are treated as untrusted, since text in a paper can steer them.
 
 - **Interactive pages** run in a sealed frame: an opaque origin with scripts only, a policy of its own that allows
-  no network at all, and a server that refuses an opaque origin. One setting, off by default, opens the network
+  no network at all, and a server that refuses an opaque origin. No policy covers WebRTC (Chrome and WebKit both let
+  a sealed page send to any address with it), so it is taken away before the page's code runs, and a page can hold no
+  frame of its own, where it would be back (`LOCK` in `src/research_brain/pages_api.py`; tried in both engines by
+  `tests/e2e/test_pages_e2e.py`). One setting, off by default, opens the network
   half of that: *Settings, Permissions, Interactive pages may use the internet*. With it on a page may load
   libraries and data over https (never http, so nothing on this computer or your network), and the AI is told it
   may. The frame stays sealed from the app, your library and your files. What you accept by switching it on: a
@@ -307,7 +310,7 @@ agent has no web tool of its own in either mode; with the globe on, the app itse
 (`src/research_brain/litsearch.py`). The table is in [docs/agents.md](docs/agents.md#security-mode-secure-and-normal).
 
 Critiques, Research mode, summaries, card extraction and everything else never get a web tool. The two
-exceptions that run code are under [Videos](#videos-appmanim_apipy-appagent_videopy).
+exceptions that run code are under [Videos](#videos-srcresearch_brainmanim_apipy-srcresearch_brainagent_videopy).
 
 The rules every adapter follows:
 
@@ -353,14 +356,21 @@ each needs a click, and the second also a switch that is off by default.
 **Render video (Manim).** An answer may contain a ```manim block, a Python script. Nothing runs when it
 arrives. *Render video* (`POST /api/manim/render`) first parses it: an import outside a short list (manim,
 numpy, scipy, math and a few pure standard-library modules) or a call to `open`, `eval`, `exec`, `getattr`,
-`__import__` and similar, or a dunder attribute such as `__globals__`, refuses the script. It then runs in a
-fresh temporary folder with a stripped environment (its own `HOME`, no variables of yours), its own process
-group and a time limit. **This check is a filter, not a sandbox.** The script runs as an ordinary Python
-process under your account, and numpy and Manim, which it may import, can read and write files by path. A
-script crafted to get past the filter (for example by text in an untrusted paper that steered the answer)
-would have your file access. Read the script before rendering one that came from an answer about a paper
-you don't trust. Manim itself is installed on request into its own folder in the data folder (PyPI, and
-TinyTeX from GitHub).
+`__import__` and similar, an underscore attribute such as `random._os` or `__globals__`, or a module reached through
+another one, refuses the script. It then runs in a fresh temporary folder with a stripped environment (its own
+`HOME`, no variables of yours), its own process group and a time limit. That check is a filter, and a script
+crafted to get past it (for example by text in an untrusted paper that steered the answer) meets the operating
+system's sandbox (`src/research_brain/renderbox.py`): it can write only in its temporary folder, cannot read your home
+folder, the library, its documents, papers and linked folders or the app's data folder (only the folders of Manim, its
+Python, ffmpeg and LaTeX), has no network, and cannot open an app or send another one an Apple event. On a Mac that is
+Seatbelt, which is always there. On Linux it is bubblewrap, when `bwrap` is installed. **On Windows, and on Linux
+without bubblewrap, there is only the filter**: read the script before rendering one that came from an answer about a
+paper you don't trust (`sandbox` in `GET /api/manim/status` says which it is).
+
+Manim is installed on request into its own folder in the data folder: from PyPI at the versions and file hashes in
+`src/research_brain/manim-requirements.txt`, and TinyTeX, one fixed release from GitHub, checked against its SHA-256.
+The LaTeX packages Manim needs then come from TeX Live's servers through its own `tlmgr`, and on a Mac without them
+Cairo and Pango come from Homebrew. Neither install starts while Offline is on.
 
 **Agent Video Studio.** Off by default (`agent_video_studio` in the app's own settings, never in a library),
 and every video needs a click. The active CLI agent (Claude Code, Codex or Antigravity) runs in a fresh
@@ -659,11 +669,10 @@ private items. Anyone who can run programs as you can read the vault (see below)
   or one signed by a key the app doesn't know. It never allows a `latest.json` that names a key the app ships but
   doesn't match the signature, or a file that doesn't match a hash `latest.json` lists. With it on, whoever can
   write to your update source decides what is installed, as before signing.
-- **Going back.** When a new version doesn't start, the previous one is put back. Its wheel is taken from
-  `update/` when it is there: the app keeps the wheel it was last updated from, and before an update from GitHub
-  fetches this version's wheel from its own signed release and checks it. When neither is there (a first update
-  from a folder or address of your own, no internet at that moment, or a version from before signing) it is
-  installed from that version's GitHub release over https, unchecked.
+- **Going back.** Every version is unpacked into its own folder (`app/versions/` in the data folder), and
+  `app/current.json` names the one that runs. The new version is unpacked, given its packages and started once for a
+  check while the old one still runs; only then does `current.json` change. When the new version doesn't answer,
+  `current.json` is pointed back at the previous one, which was never touched: nothing is downloaded or reinstalled.
 - **A specific version** (`research-brain update --to X.Y.Z`) is installed from that release's own signed
   `latest.json`; a version that has none is refused unless the override is on.
 - **What the signature does not cover.**
@@ -673,9 +682,8 @@ private items. Anyone who can run programs as you can read the vault (see below)
     installer from the project's GitHub releases page, or from someone you trust.
   - *The other packages.* The packages research brain needs come from PyPI at the exact versions in
     `constraints.txt`, which is one of the signed, hash-checked files, so the versions can't be changed on the
-    way. The files of those versions are not hash-checked: `uv tool install`, which installs the app, ignores
-    hashes in a constraints file, and pip refuses the app's own wheel as soon as one line has a hash (both tried,
-    2026-12). PyPI doesn't let a published file be replaced, so this leaves PyPI itself, or a mirror you
+    way. The files of those versions are not hash-checked: the list is of versions, for every platform, and
+    has no hashes. PyPI doesn't let a published file be replaced, so this leaves PyPI itself, or a mirror you
     configured, serving a different file for a pinned version.
   - *uv.* The installers get one exact uv (`UV_VERSION` in `install.sh`, `$UvVersion` in `install.ps1`) from its
     GitHub release and run its installer script only when it has the SHA-256 written in the installer. On macOS
@@ -688,12 +696,10 @@ private items. Anyone who can run programs as you can read the vault (see below)
   by computer, so it is pinned in time: nothing published after the date in `src/research_brain/voice.py` (`NOT_NEWER`) is
   installed (uv's `--exclude-newer`; pip's `--uploaded-prior-to` from pip 26). The voice and Whisper models
   themselves are checked against SHA-256 values in the app.
-- **An update that is cut short.** The installed version is moved aside whole before the installer runs and moved back
-  if the update doesn't finish (`docs/releasing.md`, "An update that is cut short"). What does that when the updating
-  process is gone runs the same `update/update_run.py`, as you, from your own data folder: a guard process, on Windows
-  a RunOnce entry of your account that exists only while an update runs, on a Mac a line in the app's own script. None
-  of it downloads or installs anything, and none of it changes where updates come from or what is checked before one
-  is installed. Whoever can write to your data folder could already run programs as you.
+- **An update that is cut short.** One cut off while it downloads or unpacks changes nothing: the installed version is
+  still the one `current.json` names. The switch itself is one file replaced whole. The small program that restarts
+  research brain (`update/update_run.py`, a copy of the app's own, run as you from your data folder) downloads and
+  installs nothing. Whoever can write to your data folder could already run programs as you.
 
 ## What goes over the network
 
@@ -722,9 +728,11 @@ older switch: it turns the paper lookups off, not the rest.
   the most relevant papers are downloaded to be read. A private note is checked against your library only.
 - **A paper's page at its publisher** (`src/research_brain/paperlink.py`), when you drop a link that carries no DOI: the page
   is fetched once to read its citation tags.
-- **GitHub** (`github.com`, `api.github.com`), for updates: see [Updates](#updates) above.
+- **GitHub** (`github.com`, `api.github.com`), for updates: see [Updates](#updates-srcresearch_brainupdatespy-srcresearch_brainupdate_runpy) above.
 - **The voice and Python downloads**, once each when you first use reading aloud or run code
   (`src/research_brain/voice.py`, `src/research_brain/pyrun.py`): fixed files, checked against their SHA-256.
+- **Manim and LaTeX**, when you press Install (`src/research_brain/manim_api.py`): PyPI, GitHub, TeX Live and, on a Mac,
+  Homebrew; see [Videos](#videos-srcresearch_brainmanim_apipy-srcresearch_brainagent_videopy).
 - **Metadata lookups** (`src/research_brain/metadata.py`, when a paper is added or you click Refresh metadata): only these
   hosts, over https: `api.crossref.org`, `doi.org` (and the registration agencies it redirects to:
   `data.crossref.org`, `api.datacite.org`, `data.datacite.org`), `export.arxiv.org`, `eutils.ncbi.nlm.nih.gov`,
@@ -738,7 +746,7 @@ older switch: it turns the paper lookups off, not the rest.
   itself.
 - **Your AI agent's provider**, through the CLI you picked (Anthropic for Claude Code, OpenAI for Codex,
   Google for Antigravity, GitHub for Copilot, ...): the paper text and notes needed for the question you asked,
-  never private items ([Privacy of your own ideas](#privacy-of-your-own-ideas-appprivacypy)); each send is
+  never private items ([Privacy of your own ideas](#privacy-of-your-own-ideas-srcresearch_brainprivacypy)); each send is
   listed in `state/ai_log.jsonl`. Nothing, if you use Ollama or another local model server.
   **Suggest ideas** (idea cards, `src/research_brain/cards.py`) sends only the paper's own text and abstract, never your
   notes, summaries, cards or questions, and never a paper marked private (logged as `card-extraction`).
@@ -758,7 +766,7 @@ older switch: it turns the paper lookups off, not the rest.
 ## Dependencies
 
 `requirements.txt` gives the ranges; `constraints.txt` pins the exact, tested version of every runtime
-package on every platform (versions, not file hashes: see [Updates](#updates-appupdatespy-appupdate_runpy)), and `run.sh` installs with it (falling back to the ranges only if a pin has no build for your
+package on every platform (versions, not file hashes: see [Updates](#updates-srcresearch_brainupdatespy-srcresearch_brainupdate_runpy)), and `run.sh` installs with it (falling back to the ranges only if a pin has no build for your
 Python or OS). All front-end code (KaTeX, marked, force-graph, PDF.js, fonts) is vendored in
 `static/vendor/` at fixed versions. The `mcp` SDK is only used with `RB_AGENT_MCP_SDK=1`. Citation formatting uses
 `citeproc-py` (with `lxml`) and `defusedxml`; the CSL styles and the en-US locale are vendored in `src/research_brain/csl/`
@@ -770,7 +778,7 @@ Python or OS). All front-end code (KaTeX, marked, force-graph, PDF.js, fonts) is
   you from *other* accounts, not from software you run yourself (including other browser extensions with
   broad host permissions, which can read any local page).
 - **The access token is a file your own programs can read.** Other accounts on the computer are refused (see
-  [The local access token](#the-local-access-token-applocalauthpy)), but any program running as you can read
+  [The local access token](#the-local-access-token-srcresearch_brainlocalauthpy)), but any program running as you can read
   `local-token`, as it can read your library. A browser also sends the access cookie to every port of
   `127.0.0.1`, so another program on this computer that you open at `127.0.0.1` in the same browser sees the
   cookie's value (never the token) and could use the app as you until the token is replaced: delete
@@ -780,9 +788,9 @@ Python or OS). All front-end code (KaTeX, marked, force-graph, PDF.js, fonts) is
   requests change nothing in the library, though a few (Discover, suggested topics) can start an AI answer.
 - **Prompt injection can still steer what Claude writes**, in an answer or a memory finding. It can't
   give Claude new abilities. Findings are labelled, sourced and editable.
-- **A Manim script is filtered, not sandboxed.** Agent Video Studio's sandbox leaves the macOS Keychain folder
-  readable, and on Windows Claude Code has no sandbox at all. See
-  [Videos](#videos-appmanim_apipy-appagent_videopy): read a script before rendering it, and leave the studio
+- **On Windows a Manim script is filtered, not sandboxed**, and Claude Code has no sandbox there at all; on Linux both
+  need bubblewrap. Agent Video Studio's sandbox leaves the macOS Keychain folder readable. See
+  [Videos](#videos-srcresearch_brainmanim_apipy-srcresearch_brainagent_videopy): read a script before rendering it, and leave the studio
   off if you don't need it.
 - **Papers are shareable by default, and lookups don't read the private flag.** That is right for published
   literature and wrong for an internal report dropped in as a PDF: mark such a paper private (the lock in its
@@ -844,7 +852,7 @@ check, the status on Windows, and that only the video leaves the scratch folder.
 refused without it, a private paper refused, the send logged, the environment scrubbed; where `srt` is installed
 it runs a command in the real sandbox and checks that it cannot read or write outside the scratch folder or reach
 another host; and it fails if any other module starts a model CLI outside the adapters. `tests/test_manim.py`
-covers the script filter.
+covers the script filter and, on a Mac, runs a hostile program in the render's sandbox.
 
 
 The exact command line, lockdown method, version verified and remaining risk for each command-line agent (Codex, Antigravity, Copilot, OpenCode, Qwen Code, Cursor) are in [docs/agents.md](docs/agents.md).

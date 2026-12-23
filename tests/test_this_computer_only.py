@@ -9,6 +9,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+from pathlib import Path
 import time
 
 import pytest
@@ -63,6 +64,14 @@ def routes(app) -> set[tuple[str, str]]:
                 out.update((m, prefix + r.path) for m in (getattr(r, "methods", None) or {"GET"}))
     walk(app.routes)
     return out
+
+
+def test_every_endpoint_is_in_the_api_doc(env):
+    norm = lambda t: re.sub(r"\{[^}]*\}", "{}", t)  # noqa: E731
+    doc = norm((Path(__file__).resolve().parents[1] / "API.md").read_text(encoding="utf-8"))
+    missing = sorted(f"{m} {p}" for m, p in routes(env[0].app) if p.startswith("/api/")
+                     and not re.search(re.escape(norm(p)) + r"(?![\w/-])", doc))
+    assert not missing, f"add these to API.md: {missing}"
 
 
 def concrete(path: str) -> str:
@@ -221,7 +230,6 @@ def test_no_way_around_the_list_by_spelling_a_path_differently(path):
 
 def test_what_the_extension_asks_for_works_with_its_key(env):
     """The calls extension/*.js make, start to end; and every /api path named there is in the list."""
-    from pathlib import Path
 
     from research_brain import extkeys, localauth
     _server, _owner, stranger = env
@@ -245,7 +253,7 @@ def test_what_the_extension_asks_for_works_with_its_key(env):
     for f in (Path(__file__).resolve().parents[1] / "extension").glob("*.js"):
         named |= set(re.findall(r"""["'`](/api/[^"'`?]*)""", f.read_text(encoding="utf-8")))
     assert len(named) > 15
-    for p in named - {"/api/papers/import-files"}:  # (the computer's own: a path, not a file)
+    for p in named:
         p = re.sub(r"\$\{[^}]*\}", "x", p)
         assert any(extkeys.allowed(p, m) or localauth.is_public(p, m) for m in ("GET", "POST", "PUT", "PATCH", "DELETE")), p
 

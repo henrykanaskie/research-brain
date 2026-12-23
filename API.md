@@ -1220,11 +1220,11 @@ manifest and its service worker, which caches `/static/` only).
 
 - `GET /api/update?force=false` → `{"current", "latest", "newer", "notes", "url", "published", "checked", "enabled",
   "system", "can_install", "reason", "installing", "result"}`. Asks the update source (the public GitHub release,
-  or `RB_UPDATE_SOURCE`) at most once a day unless `force`. `result` is how the last update from the app went
+  or `RB_UPDATE_SOURCE`) about once an hour unless `force`. `result` is how the last update from the app went
   (`{"ok", "from", "to", "version", "error"?, "log"?}`), until acknowledged. When the newer release isn't signed by the
   project, or was changed since it was signed, `refused` says so, `can_install` is false and `reason` holds the same words.
-- `POST /api/update/install` `{}` → `{"ok", "from", "to"}`: downloads the new version, starts the installer
-  script and stops research brain; the script starts it again. 409 when up to date, already installing, or
+- `POST /api/update/install` `{}` → `{"ok", "from", "to"}`: downloads the new version, unpacks it beside
+  the running one and tries it, then stops research brain; a small program starts the new version. 409 when up to date, already installing, or
   this copy can't update itself (a source checkout: `reason`); 502 when the download fails, or when the release
   isn't signed by a key the app ships or a file doesn't have the SHA-256 its signed `latest.json` gives (the message says
   which; nothing is installed. SECURITY.md, "Updates").
@@ -1315,3 +1315,183 @@ In a chat request (`POST /api/chat`, `/api/chat/stream`, `/api/general/stream`):
   answer) or `{"added": {week, id, label}}`. Both are kept with the conversation (`PUT /api/chats/{key}`), never sent.
 - A question that starts "add to this week: ..." (or "last week") is stored as your entry and answered by the app
   with `"no_ai": true` and `"week": {"added": ...}`; no AI is called. With the option off it is an ordinary question.
+
+## ADDED: Everything else, by area
+
+The paths the sections above don't describe. Bodies are JSON unless it says otherwise.
+
+
+### Videos (src/research_brain/manim_api.py, src/research_brain/agent_video.py)
+
+| Method | Path | What |
+| --- | --- | --- |
+| GET | `/api/manim/status` | What is installed (Manim, LaTeX, ffmpeg), what an install is doing, and `sandbox`: how a render is kept in (`seatbelt`, `bubblewrap` or empty) |
+| POST | `/api/manim/install` | Install Manim into its own folder in the background; 409 while Offline is on |
+| POST | `/api/manim/install-latex` | Install TinyTeX for formulas, the same way |
+| POST | `/api/manim/verify` | `{code}` → whether the script passes the filter, and why not |
+| POST | `/api/manim/render` | `{code, quality, scene, force}` → the video, made on this computer |
+| GET | `/api/manim/video/{vid}.mp4` | A rendered video |
+| POST | `/api/manim/elevate` | `{code, vid, note}` → a better version of a script, from the AI |
+| GET | `/api/video/studio/status` | Whether Agent Video Studio can run and is turned on |
+| PUT | `/api/video/studio/settings` | `{enabled}` |
+| POST | `/api/video/studio/render` | `{prompt, context, paper}` → the AI writes and renders a video (streamed) |
+| POST | `/api/video/studio/cancel` | Stop it |
+
+### Slides (src/research_brain/slides.py)
+
+| Method | Path | What |
+| --- | --- | --- |
+| POST | `/api/slides/preview` | `{src, outline, template, figures, aspects, question}` → the slides as pictures of what the file will hold |
+| POST | `/api/slides/export` | `{src, outline, template, figures, charts}` → the .pptx, as a one-time link |
+| POST | `/api/slides/open` | The same, opened in PowerPoint |
+| POST | `/api/slides/pdf` | The deck as a PDF, or a handout of it (`handout`) |
+| GET | `/api/slides/file/{token}` | The file behind a one-time link |
+| POST | `/api/slides/revise` | `{src, outline, instruction}` → a changed outline, from the AI |
+| POST | `/api/slides/convert` | `{text, messages, make}` → a figure or table already in the chat as a slide, without the AI; `{}` when it needs the AI |
+| POST | `/api/slides/type` | `{text, current}` → fonts and sizes asked for in words, without the AI; `{}` when it is about something else |
+| GET | `/api/slides/style` | The deck style: colours, fonts, footer, logo, templates |
+| PUT | `/api/slides/style` | `{accent, accent2, head, body, footer, default, type}` |
+| GET | `/api/slides/style/logo` | The logo |
+| POST | `/api/slides/style/logo` | multipart `file` |
+| DELETE | `/api/slides/style/logo` | Remove it |
+| PUT | `/api/slides/templates/default` | `{id}` |
+| PUT | `/api/slides/templates/{tid}/name` | `{name}` |
+| DELETE | `/api/slides/templates/{tid}` | Remove a template |
+| GET | `/api/slides/asset/{key}` | A picture or font of a template, for the preview |
+| GET | `/api/slides/paperfig/papers` | `?q=`: papers with a PDF whose figures can be used |
+| GET | `/api/slides/paperfig/{nid}` | The figures found in a paper's PDF |
+| GET | `/api/slides/paperfig/{nid}/image` | A page, or the part in `box`, as a PNG |
+
+### Voice and Python in the page (src/research_brain/voice_api.py)
+
+| Method | Path | What |
+| --- | --- | --- |
+| GET | `/api/voice` | The voices and dictation models: installed, installing, chosen |
+| POST | `/api/voice/install` | Download the natural voice, or with `part=dictation` the dictation model |
+| DELETE | `/api/voice` | Remove the natural voice |
+| PUT | `/api/voice/settings` | `{voice}` |
+| POST | `/api/voice/warm` | Load the voice, ready to speak |
+| POST | `/api/voice/tts` | `{text, voice, speed}` → a sentence as WAV |
+| POST | `/api/voice/say` | `{text}`: spoken by the computer's built-in voice |
+| POST | `/api/voice/stop` | Stop speaking |
+| POST | `/api/voice/stt` | A short WAV recording → `{text}`, transcribed on this computer |
+| GET | `/api/pyrun` | Whether Python for the page (Pyodide) is installed |
+| POST | `/api/pyrun/install` | Download it |
+| DELETE | `/api/pyrun` | Remove it |
+| GET | `/api/pyodide/files/{name}` | One of its files, readable from the sandbox |
+
+### Chat (src/research_brain/server.py, src/research_brain/chats.py)
+
+| Method | Path | What |
+| --- | --- | --- |
+| POST | `/api/chat/file` | multipart `file` (PDF or PowerPoint) for this chat only: nothing joins the library |
+| DELETE | `/api/chat/file/{fid}` | Forget it |
+| POST | `/api/chats/{key}/compact/draft` | `{history}` → a draft summary of the older part, to review |
+| POST | `/api/chats/{key}/compact` | `{history, summary, covers, pinned}`: use the reviewed summary from now on |
+| POST | `/api/chats/{key}/compact/keep` | `{history, index}`: send a summarised message word for word again |
+| POST | `/api/chats/{key}/compact/locate` | `{history}` → where the divider goes, what is kept, whether it can be undone |
+| POST | `/api/chats/{key}/compact/undo` | Undo the last one, until a message has used it |
+| GET | `/api/compact-settings` | When a long conversation is offered for summarising |
+| PUT | `/api/compact-settings` | `{level}` |
+| GET | `/api/blocks/polish` | Whether figures the AI draws are improved by a second pass |
+| PUT | `/api/blocks/polish` | `{auto}` |
+| POST | `/api/blocks/polish` | `{lang, src, image, auto}` → the improved figure |
+| GET | `/api/looks` | The looks figures can have, and the one in use |
+| POST | `/api/looks/detect` | `{text}` → `{look, scope}` when a message only asks for a different look, else `{}` |
+
+### Memory about you
+
+| Method | Path | What |
+| --- | --- | --- |
+| GET | `/api/memory/about` | What the AI remembers about you, and whether it is on |
+| POST | `/api/memory/about` | `{text}`: add something |
+| PUT | `/api/memory/about/{item_id}` | `{text}` |
+| DELETE | `/api/memory/about/{item_id}` | Forget it |
+| PUT | `/api/memory/about-on` | `{on}` |
+| PUT | `/api/memory/about-local` | `{on}`: whether models on this computer may add to it |
+
+### AI use, plans and programs (src/research_brain/agents_api.py, src/research_brain/programs_api.py)
+
+| Method | Path | What |
+| --- | --- | --- |
+| GET | `/api/ai-usage` | How much the AI features may use |
+| PUT | `/api/ai-usage` | `{level, light_model_small_jobs, answer_depth}` |
+| GET | `/api/plan-usage` | How much of the AI plan is left |
+| POST | `/api/plan-usage/refresh` | Ask again now |
+| POST | `/api/plan-usage/continue` | `{provider, window, resets_at}`: go on although the plan is nearly used up |
+| PUT | `/api/plan-usage/settings` | `{buffer, provider, plan, limits}` |
+| GET | `/api/lookup-keys` | Which paper services have a key of yours (never the key) |
+| PUT | `/api/lookup-keys` | `{service, key}` |
+| GET | `/api/programs` | The programs research brain looks for, and where each was found |
+| POST | `/api/programs/refresh` | Look again |
+| PUT | `/api/programs/{name}` | `{path}`: use this one (empty: find it) |
+| POST | `/api/programs/pick-file` | Choose a file in the system's dialog → its path |
+| POST | `/api/pick-folder` | `{prompt}` → a folder chosen in the system's dialog |
+| POST | `/api/locate` | `{items}` → where passages are in the PDFs |
+
+### Papers and notes
+
+| Method | Path | What |
+| --- | --- | --- |
+| GET | `/api/notes/{nid}/access` | Whether the paper is free to read online, and where |
+| GET | `/api/notes/{nid}/ai-summary` | The saved AI summary |
+| POST | `/api/notes/{nid}/ai-summary` | Make it |
+| POST | `/api/notes/{nid}/ai-summary/stream` | Make it, streamed |
+| DELETE | `/api/notes/{nid}/ai-summary` | Remove it |
+| POST | `/api/notes/{nid}/citation-context` | `{authors, year, title, doi, max_hits}` → where the paper cites that reference |
+| POST | `/api/notes/{nid}/focus` | `{question, topic, text, k}` → the passages that matter for it (local search, no AI) |
+| POST | `/api/notes/{nid}/unmention` | `{target}`: remove the `[[links]]` to it from this note |
+| POST | `/api/notes/{nid}/write` | Help with a draft, from the `sources` you tick; `dry: true` is the preview |
+| GET | `/api/references/foundations` | `?region=`: papers outside the library that yours cite most |
+| GET | `/api/references/lineage` | The references of a paper, and the papers that cite it |
+| POST | `/api/import/bookmark` | One bookmark of a browser's export, as a paper |
+| POST | `/api/papers/import-files` | Add PDFs of this computer; the originals stay |
+| POST | `/api/papers/scan` | `{folder, recursive}` → which PDFs in it are already in the library |
+| POST | `/api/papers/trash-copies` | `{paths, mode}`: copies identical to a library PDF go to the Trash |
+| POST | `/api/papers-folder/plan` | `{folder}` → what moving the papers folder there would do |
+| POST | `/api/papers-folder/reveal` | Show it in Finder or Explorer |
+| GET | `/api/documents-folder` | Where papers, notes, questions and highlights are, as files |
+| POST | `/api/documents-folder/reveal` | Show it |
+| PUT | `/api/zotero/folder` | `{folder}`: the Zotero data folder to use |
+
+### Questions, topics and searches
+
+| Method | Path | What |
+| --- | --- | --- |
+| POST | `/api/questions/{qid}/agent-search` | Start an agent's search for published papers |
+| PUT | `/api/questions/{qid}/reach` | `{reach}`: `private`, `library`, `scout` or `agent` |
+| POST | `/api/questions/{qid}/scout` | Search published papers now (reach `scout`) |
+| POST | `/api/questions/{qid}/directions` | Research directions from the kept evidence; `dry: true` is the preview |
+| POST | `/api/topics/{slug}/directions` | The same from a topic |
+| POST | `/api/novelty/runs/{rid}/resume` | Go on with an interrupted check |
+| POST | `/api/finder/clear` | Empty the list of found papers |
+| POST | `/api/finder/items/{iid}/added` | `{note_id}`: this one is in the library now |
+| POST | `/api/links/ai-connect/jobs/{jid}/stop` | Stop a connection analysis |
+| POST | `/api/links/ai-connect/jobs/{jid}/undo` | Remove the links it made |
+| POST | `/api/regions/name` | `{region, name, reset}` |
+| POST | `/api/regions/place-new` | Put new papers into the regions there are |
+| POST | `/api/subsections/{sid}/remove` | `{name, ids}` |
+
+### The app itself
+
+| Method | Path | What |
+| --- | --- | --- |
+| GET | `/api/jobs` | What is running in the background |
+| POST | `/api/quit` | `{}`: stop research brain |
+| GET | `/api/update/state` | How far an update is |
+| POST | `/api/update/cancel` | `{}`: stop one that is still downloading; 409 once the installer has started |
+| POST | `/api/extension/reveal` | Show the browser extension's folder |
+| GET | `/api/pages/settings` | Whether pages the AI makes may use the internet |
+| PUT | `/api/pages/settings` | `{internet}` |
+| GET | `/api/pagekit/katex.css` | KaTeX's stylesheet with its fonts inside, for those pages |
+| POST | `/api/save-file` | `{name, mime, data, text}` → a one-time link to download it |
+| GET | `/api/save-file/{token}` | The file |
+| GET | `/api/save-file/{token}/status` | Whether its download has started |
+| POST | `/api/figures/pdf` | `{svg, width_pt, height_pt, title}` → the figure as a vector PDF; 422 when it can't be drawn |
+| POST | `/api/figures/eps` | The same as an EPS |
+| GET | `/api/viewers` | Which papers are open in a viewer tab |
+| POST | `/api/viewers/hello` | `{tab, paper, focused}`: a viewer is open |
+| POST | `/api/viewers/bye` | `{tab}`: it closed |
+| POST | `/api/viewers/goto` | `{paper, hash, n}` → `{reused, tab}`: show a passage in the tab that is open |
+| POST | `/api/viewers/went` | `{tab, n}`: the tab followed |
+| POST | `/api/viewers/select` | `{paper, show}`: select that paper in the app |

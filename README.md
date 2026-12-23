@@ -825,7 +825,7 @@ shareable.
 - Click the lock in a note's header to switch one item, or change the defaults in **Library settings › Privacy**.
 - **What was sent to AI** in the same place logs every request (never the content).
 
-Details: [SECURITY.md](SECURITY.md#privacy-of-your-own-ideas-appprivacypy).
+Details: [SECURITY.md](SECURITY.md#privacy-of-your-own-ideas-srcresearch_brainprivacypy).
 
 ## Idea cards
 
@@ -906,7 +906,7 @@ the computer can't read your library. If you type `http://127.0.0.1:8765` into a
 offers to open research brain in your default browser; for any other browser, run `research-brain link` and paste
 the address it prints (it works once, for 90 seconds). Scripts send the contents of the file `local-token` in the
 data folder (`research-brain where` shows the folder) as the header `X-RB-Token`. Details:
-[SECURITY.md](SECURITY.md#the-local-access-token-applocalauthpy).
+[SECURITY.md](SECURITY.md#the-local-access-token-srcresearch_brainlocalauthpy).
 
 ## Obsidian
 

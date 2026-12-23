@@ -143,36 +143,19 @@ won't use a terminal.
 ## How updating from the app works
 
 `POST /api/update/install` (the Update button) downloads the release, tries it out beside the installed one with uv, and
-only then stops research brain. `src/research_brain/update_run.py` installs it and starts research brain again, run by the Python
-underneath research brain's own. It waits for (and after 25 s ends) anything
-still run from the folder being replaced, tries again when a file was in use, puts the old version back if the new one
-doesn't run or doesn't answer within two minutes, and opens the window again if it was open (on a Mac the window stays
-open and reloads). `update/updating.json` names
+only then switches to it: each version is a folder of its own (`app/versions/`), its packages are in `app/runtimes/`
+(shared by versions with the same `constraints.txt`), and `app/current.json` names the one that runs
+(`src/research_brain/slots.py`). `src/research_brain/update_run.py`, run by the Python underneath research brain's own,
+waits for the old version to stop (and ends what is left of it), starts the new one, and points `current.json` back at
+the old one, and starts that, if the new one doesn't answer within 30 seconds. `update/updating.json` names
 its process, so an update that died blocks nothing. `update/update.log` in the data folder says what happened, and
-`window.log` what went wrong with the Windows window. A release is published only after `tests/windows_update.py` and
-`tests/windows_speed.py` pass on Windows Server and Windows 11 (the windows-update job), and `tests/mac_update.py` on Apple Silicon and Intel
-Macs (mac-update: it presses the button in the app's own window).
+`window.log` what went wrong with the Windows window. A release is published only after the slot install (`slot-install-smoke`) and the Windows
+installer (`windows-installer`) jobs pass; `tests/windows_update.py`, `tests/windows_speed.py` and `tests/mac_update.py`
+press the button on a real computer and are not part of CI.
 
 ### An update that is cut short
 
-The installer takes the installed version away before it puts the new one in, so an update cut off in the middle (the
-power goes, the computer is shut down, an antivirus ends the installer) used to leave nothing that starts. Now, for an
-install made with uv (what the installers make):
-
-- Before the installer runs, the folder of the installed version is moved aside whole (one rename, to
-  `research-brain-kept` beside uv's folder of tools) and stays there until the new version has started and answered.
-  Putting it back is throwing away what is in its place and moving the folder back: no network, nothing reinstalled.
-  The same is done when the new version doesn't install or doesn't start.
-- A second small process (the guard) waits for the updating process. If that one goes before it has finished, the
-  guard puts the kept version back and opens research brain, which says "The update to X was interrupted ... so
-  research brain put Y back as it was".
-- After a power cut nothing of the update runs. On Windows a RunOnce entry (there only while an update runs) does the
-  same at the next sign-in; on a Mac the app does it when it is clicked (a line in the app's own script, added to an
-  app made by an older version the first time the new version starts). A version that does start settles what nothing
-  undid.
-- `update/stage.json` says how far an update got. The tests end an update at a known stage: they write the stage's name
-  to `update/hold` before pressing Update, and the updater waits there (`tests/windows_update.py`, `tests/mac_update.py`,
-  `tests/test_update_cut_short.py`).
-
-Not covered: `research-brain update` in a terminal (it runs the installer directly), pipx and private-virtualenv
-installs (updated in place, as before), and Linux after a power cut (the guard covers an installer that was ended).
+Nothing of the installed version is moved or changed, so an update cut off while it downloads, unpacks or installs
+packages leaves the old version as it was, and the next try starts again. `current.json` is replaced in one step, last.
+If the computer goes off after that and before the new version has answered, the new version (which passed its startup
+check) is the one that starts next.
