@@ -66,10 +66,11 @@ def downloads() -> Path:
 
 
 def is_it(n: dict, text: str) -> bool:
-    """Is this PDF's text this paper? Its DOI printed on the first pages, or its whole title there."""
+    """Is this PDF's text this paper? Its DOI printed on page 1, or its whole title on the first pages. Not a DOI
+    further in: that is as likely another paper's reference to this one."""
     head = (text or "")[:20000]
     d = clean_doi(n.get("doi") or "")
-    if d and d in head.lower():
+    if d and d in head.split("[[page 2]]")[0].lower():
         return True
     t = norm_title(n.get("title") or "")
     return len(t.split()) >= 4 and t in norm_title(head)

@@ -25,15 +25,13 @@ that failed (no internet) is tried again within minutes and never forgets a rele
 RB_UPDATE_CHECK=0 turns it off.
 
 Installing from the app (POST /api/update/install): the wheel and constraints.txt are downloaded first,
-into the data folder's `update/`, and with uv the new version is tried out beside this one (try_out): one that can't
-be installed or doesn't start is found out while this one still runs. Then app/update_run.py
-is started on its own and research brain stops. It waits for research brain's processes to end (Windows can't replace a
-running research-brain.exe, and nothing should run from a half-replaced install), reinstalls with whatever
-installed this one (uv, pipx or the private virtualenv from install.sh), and starts research brain again, or puts the
-version it had back when the new one doesn't run.
+into the data folder's `update/`, and the new version is unpacked into a folder of its own beside this one (app/slots.py)
+and started once as a check: one that can't be installed or doesn't start is found out while this one still runs. Then
+app/update_run.py is started on its own and research brain stops. It waits for research brain's processes to end, starts
+the new version, and goes back to the one it had when the new one doesn't answer.
 While it runs, `update/updating.json` exists (with the installer's process: one that died, with the computer
 switched off in the middle, say, is seen to have died and blocks nothing), and `research-brain open` (app/launcher.py) waits for it
-instead of starting the old, half-replaced copy. The next start reads how it went (`last_result`).
+instead of starting another copy. The next start reads how it went (`last_result`).
 `research-brain update` does the same from a terminal. A source checkout is told to `git pull` instead.
 """
 from __future__ import annotations
@@ -710,13 +708,21 @@ def prepare(info: dict) -> dict:
     cons.unlink(missing_ok=True)
     src = info.get("constraints") or ""
     folder = info.get("source") or ""
+    # the versions the release was tested with: a release that lists the file isn't installed without it
+    listed = bool((info.get("sha256") or {}).get("constraints.txt"))
     try:
         if src.startswith("https://"):
             _download(src, cons)
         elif folder and (Path(folder) / "constraints.txt").is_file():
             shutil.copyfile(Path(folder) / "constraints.txt", cons)
-    except UpdateError:
+    except (UpdateError, OSError) as e:
         cons.unlink(missing_ok=True)
+        if listed or isinstance(e, Cancelled):
+            local.unlink(missing_ok=True)
+            raise e if isinstance(e, UpdateError) else UpdateError(f"Couldn't read the update's constraints.txt ({e}).") from e
+    if listed and not cons.is_file():
+        local.unlink(missing_ok=True)
+        raise UpdateError("The update's constraints.txt is missing, so it can't be checked. Nothing was installed.")
     if cons.is_file():
         try:
             check_hash(cons, info, "constraints.txt")

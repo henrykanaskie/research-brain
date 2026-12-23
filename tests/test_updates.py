@@ -192,6 +192,22 @@ def test_prepare_downloads_into_the_update_folder(upd, tmp_path, monkeypatch):
     assert Path(local["wheel"]).is_file() and (upd.update_dir() / "constraints.txt").is_file()
 
 
+@pytest.mark.parametrize("answer", ["error", "missing", "other"])
+def test_a_release_is_not_installed_without_its_constraints(upd, tmp_path, monkeypatch, answer):
+    """latest.json lists constraints.txt: when it can't be had, or isn't the listed file, nothing is installed."""
+    lab = _folder(tmp_path)
+    whl = (lab / "research_brain-9.0.0-py3-none-any.whl").read_bytes()
+    info = {**json.loads((lab / "latest.json").read_text()), "wheel": "https://example.org/research_brain-9.0.0-py3-none-any.whl",
+            "signed": True, "constraints": "" if answer == "missing" else "https://example.org/constraints.txt"}
+    assert info["sha256"]["constraints.txt"]
+    monkeypatch.setattr(upd, "refusal", lambda info: "")
+    monkeypatch.setattr(upd.requests, "get", lambda url, **kw: _Resp(200, body=whl) if url.endswith(".whl") else (
+        _Resp(200, body=b"evil==1") if answer == "other" else _Resp(503)))
+    with pytest.raises(upd.UpdateError):
+        upd.prepare(info)
+    assert not list(upd.update_dir().glob("*.whl")) and not (upd.update_dir() / "constraints.txt").exists()
+
+
 def test_an_update_that_died_blocks_nothing(upd, monkeypatch):
     d = upd.update_dir()
     d.mkdir(parents=True, exist_ok=True)

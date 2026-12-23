@@ -28,6 +28,8 @@ def test_the_library_link():
     assert libraryget.is_it({"title": n["title"]}, "TUTORIAL: PHYSICS AND MODELING OF HALL THRUSTERS\nJ.-P. Boeuf")
     assert not libraryget.is_it(n, "A different paper about tokamaks")
     assert not libraryget.is_it({"title": "Hall"}, "Hall")  # a title too short to tell
+    citing = "[[page 1]]\nA different paper about tokamaks\n\n[[page 2]]\nReferences: [3] doi: 10.1063/1.4972269"
+    assert not libraryget.is_it(n, citing)  # it cites this paper, it isn't this paper
 
 
 def test_its_pdf_is_found_in_downloads_and_attached(client, tmp_path, monkeypatch):
