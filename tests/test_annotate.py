@@ -181,6 +181,19 @@ def test_import_url_downloads_and_dedupes(env, web):
     assert len([x for x in server.store.all() if x["type"] == "paper"]) == 1
 
 
+def test_a_bookmark_to_a_pdf_downloads_it(env, web):
+    """A bookmark whose link is a PDF with no DOI or arXiv id in it: the PDF is added; again, the same paper."""
+    c, server = env
+    web["routes"]["https://lab.example.org/files/sheath.pdf"] = FakeResp(200, _pdf())
+    r = c.post("/api/import/bookmark", json={"url": "https://lab.example.org/files/sheath.pdf", "title": "Sheath notes"})
+    assert r.status_code == 201, r.text
+    out = r.json()
+    assert out["kind"] == "pdf" and not out["duplicate"]
+    assert c.get(f"/pdf/{out['id']}").content.startswith(b"%PDF")
+    again = c.post("/api/import/bookmark", json={"url": "https://lab.example.org/files/sheath.pdf", "title": "x"}).json()
+    assert again["id"] == out["id"] and again["duplicate"]
+
+
 def test_import_url_onedrive_share_link_and_private_file(env, web):
     """A SharePoint link shared with Anyone downloads from its download address (?download=1); a link to your own
     OneDrive file, which needs a sign-in, says to drop it on the app's window (app/cloudfetch.py)."""

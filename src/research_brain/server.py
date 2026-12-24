@@ -7175,8 +7175,8 @@ def api_memory_delete(entry_id: str):
 
 # ---------------------------------------------------------------- browser extension: web annotations + PDF-by-URL (fragments_api.py)
 from . import cloudfetch, fragments_api, urlfetch  # noqa: E402, F401
-from .fragments_api import (FRAG_COLORS, FRAGMENT_NOTE_MAX, FragmentRestoreIn, _citation, _frag_color,  # noqa: E402, F401
-                            _page_key, _paper_ref, urlsplit_path)
+from .fragments_api import (FRAG_COLORS, FRAGMENT_NOTE_MAX, FragmentRestoreIn, ImportUrlIn, _citation,  # noqa: E402, F401
+                            _frag_color, _page_key, _paper_ref, urlsplit_path)
 
 
 def _fragments_changed(parent: str, fid: str) -> None:
@@ -7187,7 +7187,7 @@ def _fragments_changed(parent: str, fid: str) -> None:
         print(f"[research_brain] couldn't publish a highlight change: {e!r}")
 
 
-api_restore_fragment = fragments_api.install(
+api_restore_fragment, api_import_url = fragments_api.install(
     app, store=store, get_note=_get, with_extras=_with_extras, match_url=_match_url,
     engagement=_engagement, eng_lock=_eng_lock, eng_rev=_eng_rev, fragments_changed=_fragments_changed,
     add_by_link_or_query=_add_by_link_or_query, same_file=_same_file, store_pdf=_store_pdf,
