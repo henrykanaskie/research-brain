@@ -260,6 +260,7 @@ def test_the_sandbox_holds_a_hostile_program(tmp_path, monkeypatch):
         (d / "f.txt").write_text(d.name)
     monkeypatch.setattr(manim_api.renderbox.Path, "home", classmethod(lambda c: home))
     listener = socket.create_server(("127.0.0.1", 0))
+    outside = Path(__file__).with_name("written-by-the-sandbox.txt")
     prog = f"""
 import socket
 def t(f):
@@ -269,15 +270,18 @@ t(lambda: open({str(work / 'f.txt')!r}).read())
 t(lambda: open({str(work / 'new.txt')!r}, 'w').write('x'))
 t(lambda: open({str(home / 'f.txt')!r}).read())
 t(lambda: open({str(vault / 'f.txt')!r}).read())
-t(lambda: open({str(tmp_path / 'out.txt')!r}, 'w').write('x'))
+t(lambda: open({str(outside)!r}, 'w').write('x'))
 t(lambda: socket.create_connection(('127.0.0.1', {listener.getsockname()[1]}), 3))
+try: open({str(tmp_path / 'out.txt')!r}, 'w').write('x')
+except OSError: pass
 """
     py = Path(manim_api.sys.executable)
     cmd = manim_api.renderbox.wrap([str(py), "-c", prog], work, [manim_api.sys.prefix, manim_api.sys.base_prefix], [vault])
     r = subprocess.run(cmd, capture_output=True, text=True, timeout=60, cwd=work, env={"PATH": "/usr/bin:/bin", "HOME": str(work)})
     listener.close()
     assert r.stdout.split() == ["yes", "yes", "no", "no", "no", "no"], r.stderr
-    assert (work / "new.txt").exists() and not (tmp_path / "out.txt").exists()
+    # (bubblewrap gives the program a /tmp of its own to throw away: writing there may work, and never arrives here)
+    assert (work / "new.txt").exists() and not (tmp_path / "out.txt").exists() and not outside.exists()
 
 
 # ---------------------------------------------------------------- installing Manim and LaTeX
