@@ -71,6 +71,17 @@ def test_claude_code_readings_become_windows_that_persist_go_stale_and_expire(pl
         claude_cli.parse_stream_line(junk, {})
 
 
+def test_a_reset_window_asks_a_pollable_agent_for_a_new_reading(pl, monkeypatch):
+    """Outside the tests, a window that has reset starts a fresh reading in the background."""
+    asked = []
+    monkeypatch.setattr(pl, "_pollable", lambda provider: True)
+    monkeypatch.setattr(pl, "refresh_async", lambda provider, force=False: asked.append((provider, force)))
+    pl.observe(rate_event(0.5, r5=time.time() - 5), "claude")
+    monkeypatch.delenv("PYTEST_CURRENT_TEST", raising=False)
+    assert [x["window"] for x in pl.status("claude")["windows"]] == ["seven_day"]
+    assert asked == [("claude", True)]
+
+
 def test_consecutive_readings_bound_research_brains_part_from_above(pl):
     for i, u in enumerate((0.10, 0.12, 0.14, 0.16)):
         pl.observe(rate_event(u, sid=f"r{i}"), "claude")
