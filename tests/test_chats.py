@@ -315,6 +315,18 @@ def test_continue_on_phone_writes_one_prompt_without_private_notes_and_condenses
     assert "Answer 39." in d["text"] and "Earlier in the conversation" in d["text"]
 
 
+def test_continue_on_phone_names_no_private_paper_or_region(client, server):
+    """What the conversation was about is said first: a private paper's title, abstract and summary aren't, nor the
+    name of a region that holds only private items, nor a private source of an answer."""
+    pid = client.post("/api/notes", json={"type": "paper", "title": "Zebra title", "abstract": "Zebra abstract.", "summary": "Zebra summary.",
+                                          "authors": ["Zebra Author"], "private": True}).json()["id"]
+    slug = client.post("/api/topics", json={"name": "Zebra region", "members": [pid]}).json()["slug"]
+    msgs = [{"role": "user", "content": "Why?"}, {"role": "assistant", "content": "So.", "sources": [{"id": pid, "title": "Source"}]}]
+    for key, about in ((f"paper-{pid}", "its details are private"), (f"topics-{slug}", "some of my regions"), ("library", "my research library")):
+        text = client.post(f"/api/chats/{key}/handoff", json={"messages": msgs}).json()["text"]
+        assert about in text and "zebra" not in text.lower(), key
+
+
 def test_what_was_asked_for_is_kept_with_the_answer(tmp_path):
     """The format a question asked for (app/intent.py) is saved with its answer, so "Show as chart" is still offered
     after a restart; anything else in that field is dropped."""
