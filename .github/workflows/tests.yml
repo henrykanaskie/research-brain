@@ -5,7 +5,7 @@ name: tests
 #   E2E smoke (skipped when e2e-full runs), and a clean slot-install smoke test.
 # - Tier 2 (release tags v*.*.*, nightly schedule, manual dispatch, ~9-10 min): sharded Playwright E2E suite
 #   (5 Linux Chromium+WebKit + 4 Windows Chromium), sharded macOS + Python 3.10 platform tests, the tests that need
-#   real programs (AI command lines, LibreOffice, the sandbox) on Linux, and Windows slot-installer smoke test.
+#   real programs (AI command lines, LibreOffice, a text recogniser, the sandbox) on Linux, and Windows slot-installer smoke test.
 on:
   push:
     branches: ["**"]
@@ -243,7 +243,7 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r requirements.txt -r requirements-dev.txt scikit-learn==1.10.0 soundfile==0.14.0 -c constraints.txt
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends bubblewrap socat ripgrep libreoffice-impress
+          sudo apt-get install -y --no-install-recommends bubblewrap socat ripgrep libreoffice-impress tesseract-ocr
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0  # Ubuntu stops bubblewrap without it
           node --version
           sudo npm install --global --ignore-scripts @openai/codex@0.180.0 @qwen-code/qwen-code@0.33.1 \
@@ -257,7 +257,7 @@ jobs:
         run: |
           python -m pytest -q -k "not antigravity" -rfEs -p no:cacheprovider \
             tests/test_agent_cli_adapters.py tests/test_agent_video_sandbox.py tests/test_textvec.py \
-            tests/test_voice.py tests/test_slide_template_fidelity.py | tee real-tools.txt
+            tests/test_voice.py tests/test_slide_template_fidelity.py tests/test_manim.py tests/test_ocr.py | tee real-tools.txt
           ! grep '^SKIPPED' real-tools.txt
 
   windows-installer:

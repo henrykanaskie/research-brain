@@ -370,7 +370,7 @@ def s_slides_panels(browser, server, theme):
     page = s_slides(browser, server, theme)
     box = page.locator("#chat-log .md-visual-slides")
     if not box.locator(".sl-exportbtn").count():
-        pytest.skip("this copy of the app has no Export menu")
+        pytest.fail("the app has no Export menu")
     box.locator(".sl-talkbtn").click()
     expect(box.locator(".sl-talk")).to_be_visible()
     box.locator(".sl-exportbtn").click()
@@ -392,7 +392,7 @@ def s_slides_paperfig(browser, server, theme):
     box.locator(".sl-th").nth(1).click()
     expect(box.locator(".sl-th").nth(1)).to_have_class(re.compile(r"\bon\b"))
     if not box.locator(".sl-pfrow").count():
-        pytest.skip("this copy of the app has no paper figures on slides")
+        pytest.fail("the app has no paper figures on slides")
     expect(box.locator(".sl-pfrow button")).to_have_count(2)
     return page
 
@@ -402,7 +402,7 @@ def s_slides_presenter(browser, server, theme):
     page = s_slides(browser, server, theme)
     box = page.locator("#chat-log .md-visual-slides")
     if not box.locator(".sl-presbtn").count():
-        pytest.skip("this copy of the app has no presenter view")
+        pytest.fail("the app has no presenter view")
     page.evaluate("window.open = () => null")
     box.locator(".sl-presbtn").click()
     expect(page.locator(".sl-pv")).to_be_visible()
@@ -423,7 +423,7 @@ def s_settings_backup(browser, server, theme):
         _call(server["base"], "PUT", "/api/backup", {"destination": str(drive)})
     except urllib.error.HTTPError as e:
         if e.code == 404:
-            pytest.skip("this copy of the app has no backup section")
+            pytest.fail("the app has no backup section")
         raise
     page = _app(browser, server, theme)
     page.evaluate("window.__rbSettings.open('backup')")
@@ -443,7 +443,7 @@ def s_settings_project(browser, server, theme, locked=False):
     page.evaluate("window.__rbSettings.open('creations')")
     row = page.locator("#ls-creations .lk-proj-row")
     if not page.locator("#ls-creations").count() or not row.count():
-        pytest.skip("this copy of the app has no project style")
+        pytest.fail("the app has no project style")
     expect(row.locator(".lk-proj-unlock" if locked else ".lk-proj-use")).to_be_visible()
     row.scroll_into_view_if_needed()
     return page
@@ -474,7 +474,7 @@ def s_paper_items(browser, server, theme):
             server["tables"] = json.load(r)["id"]
     page = _app(browser, server, theme)
     if not page.evaluate("!!window.__rbPdfItems"):
-        pytest.skip("this copy of the app has no Tables and equations")
+        pytest.fail("the app has no Tables and equations")
     page.evaluate("(id) => window.__rb.openNote(id)", server["tables"])
     sec = page.locator("#panel #pi-sec")
     sec.locator("summary").click()
@@ -494,13 +494,13 @@ def s_deep_run(browser, server, theme):
                         "rounds": [], "read": [], "unread": []}}
     page = _app(browser, server, theme)
     if not page.evaluate("!!(window.__rbNovelty && window.__rbNovelty.openRun)"):
-        pytest.skip("this copy of the app has no deep research report")
+        pytest.fail("the app has no deep research report")
     page.route("**/api/novelty/runs/align1", lambda r: r.fulfill(json={**run, "running": False, "tokens": 0}))
     page.evaluate("window.__rbNovelty.openRun('align1')")
     cov = page.locator(".nv-sheet details.nv-cov")
     cov.locator("summary").click()
     if not cov.locator(".nv-rec").count():
-        pytest.skip("this copy of the app has no methods record")
+        pytest.fail("the app has no methods record")
     cov.locator(".nv-rec").scroll_into_view_if_needed()
     return page
 
@@ -514,11 +514,11 @@ def s_cite(browser, server, theme):
             server["typed"] = json.load(r)["id"]
     page = _app(browser, server, theme)
     if not page.evaluate("!!(window.__rbCite && window.__rbCite.open)"):
-        pytest.skip("this copy of the app has no Cite list")
+        pytest.fail("the app has no Cite list")
     page.evaluate("window.__rbCite.open()")
     expect(page.locator("#cite-picker .ct-list li[data-id]").first).to_be_visible()
     if not page.locator("#cite-picker .ct-find").count():
-        pytest.skip("this copy of the app's Cite list has no Unconfirmed filter")
+        pytest.fail("the Cite list has no Unconfirmed filter")
     expect(page.locator("#cite-picker .ct-list li[data-meta='unconfirmed'] .ct-look").first).to_be_visible()
     return page
 

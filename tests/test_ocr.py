@@ -448,8 +448,6 @@ def _real_engine() -> str:
             os.environ["RB_OCR_ENGINE"] = saved
 
 
-@pytest.mark.xfail(sys.platform == "win32", strict=False,
-                   reason="the Windows.Media.Ocr path was written without a Windows computer to try it on; XPASS means it works")
 def test_the_real_recogniser_reads_a_scanned_two_column_page(tmp_path, monkeypatch):
     engine = _real_engine()
     if not engine:
