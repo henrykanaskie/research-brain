@@ -119,6 +119,12 @@ def test_template_zip_bomb_is_refused_before_unpacking(scratch):
     with pytest.raises(slides.OutlineError, match="unpacks to too much"):
         slides.add_template("bomb.pptx", raw)
     assert slides.add_template("fine.pptx", _pptx_bomb(1))["id"]  # an ordinary template still goes in
+    many = io.BytesIO()
+    with zipfile.ZipFile(many, "w") as zf:
+        for i in range(20_001):
+            zf.writestr(str(i), "")
+    with pytest.raises(slides.OutlineError, match="too many parts"):
+        slides.add_template("many.pptx", many.getvalue())
 
 
 # ---------------------------------------------------------------- response headers
