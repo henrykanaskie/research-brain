@@ -3,6 +3,11 @@ indexes, Semantic Scholar's recommendations and the AI get nothing of it. No net
 from __future__ import annotations
 
 import json
+import threading
+import time
+from concurrent.futures import ThreadPoolExecutor
+
+import pytest
 
 from test_deepsearch import AI, ON, TOPIC_B, TOPIC_T, cites, read, sources
 from test_questions import Recorder, add_question, fake_sources, matcher, paper, server  # noqa: F401
@@ -158,3 +163,116 @@ def test_connections_leave_out_a_paper_made_private_between_batches(server, monk
     job = {"ids": ids, "links": [], "linked": 0, "checked": 0, "done_batches": 0}
     connect_api._work(job)
     assert len(asked) > 1 and not any("quokka" in x for x in asked[1:])
+
+
+# ---------------------------------------------------------------- a note made private while its check runs, or before a resume
+def _wait(c, rid, s=30):
+    t0 = time.monotonic()
+    while time.monotonic() - t0 < s:
+        run = c.get(f"/api/novelty/runs/{rid}").json()
+        if run["status"] != "running":
+            return run
+        time.sleep(0.05)
+    raise AssertionError("the check didn't finish")
+
+
+@pytest.fixture()
+def indexes(server, monkeypatch):
+    """The paper indexes, the full texts and the AI of the API, all fakes: `sent` lists what each was asked."""
+    from research_brain import novelty_api
+    sent, ai = [], AI()
+    monkeypatch.setattr(novelty_api.metadata, "enabled", lambda: True)
+    note = lambda what, fn: lambda *a, **kw: sent.append(what) or fn(*a, **kw)
+    monkeypatch.setattr(novelty_api.ctx, "sources", {k: note("search", f) for k, f in sources([]).items()})
+    monkeypatch.setattr(novelty_api.ctx, "cites", note("citations", cites([])))
+    monkeypatch.setattr(novelty_api.ctx, "read", note("full text", read))
+    monkeypatch.setattr(novelty_api.ctx, "agent", lambda: Recorder())
+    monkeypatch.setattr(novelty_api.ctx, "ask", note("AI", lambda i, x, purpose="", srcs=None: ai(i, x)))
+    return sent
+
+
+def _idea(c):
+    q = add_question(c)
+    _private(c, q["id"], False)
+    return q["id"]
+
+
+@pytest.mark.parametrize("why", ["private", "lookups off"])
+def test_resume_asks_the_paper_indexes_nothing_once_the_note_may_not_go_online(server, monkeypatch, indexes, why):
+    srv, c = server
+    from research_brain import novelty_api
+    qid = _idea(c)
+    with monkeypatch.context() as m:
+        rid = _interrupted(srv, m, "screen", note_id=qid, ask=AI())
+    if why == "private":
+        _private(c, qid)
+    else:
+        monkeypatch.setattr(novelty_api.metadata, "enabled", lambda: False)
+    r = c.post(f"/api/novelty/runs/{rid}/resume")
+    assert r.status_code == 202 and r.json()["online"] is False
+    run = _wait(c, rid)
+    assert run["status"] == "done", run["error"]
+    # nothing at all of a private note; with lookups off the AI still reads what was found
+    assert not {"search", "citations"} & set(indexes) and ("AI" in indexes) == (why != "private"), indexes
+
+
+@pytest.mark.parametrize("depth", ["quick", "thorough"])
+@pytest.mark.parametrize("at", ["search", "citations", "AI"])
+def test_a_note_made_private_while_its_check_runs_sends_nothing_more(server, monkeypatch, indexes, depth, at):
+    """The note is marked private during the first search, citation lookup or AI request: what was already on its
+    way is done, nothing after it is sent, and the check ends with what it has and says why."""
+    srv, c = server
+    from research_brain import novelty_api
+    qid = _idea(c)
+    lock, sent_after = threading.Lock(), []
+    state = {"private": False}
+
+    def watch(what, fn):
+        def go(*a, **kw):
+            with lock:
+                if state["private"] and kw.get("online", True):  # online=False: a full text from the library only
+                    sent_after.append(what)
+                elif what == at:
+                    _private(c, qid)
+                    state["private"] = True
+            return fn(*a, **kw)
+        return go
+    cx = novelty_api.ctx
+    monkeypatch.setattr(cx, "sources", {k: watch("search", f) for k, f in cx.sources.items()})
+    for name, what in (("cites", "citations"), ("read", "full text"), ("ask", "AI")):
+        monkeypatch.setattr(cx, name, watch(what, getattr(cx, name)))
+    from research_brain import deepsearch, novelty
+    monkeypatch.setattr(deepsearch, "NET_WORKERS", 1)
+    monkeypatch.setattr(novelty, "ThreadPoolExecutor", lambda max_workers: ThreadPoolExecutor(max_workers=1))
+    r = c.post("/api/novelty", json={"note_id": qid, "parts": PARTS, "queries": ["breathing mode", "hall thruster"], "depth": depth})
+    run = _wait(c, r.json()["run"]["id"])
+    assert state["private"] and sent_after == []
+    assert run["status"] == "done" and any("private" in e for e in run["errors"]), run
+
+
+def test_a_question_made_private_during_its_searches_is_not_sent_again(server):
+    srv, c = server
+    from research_brain import questions as Q
+    qid, mctx = add_question(c)["id"], matcher(srv).ctx
+
+    def first(fn):
+        def go(*a, **kw):
+            _private(c, qid)
+            return fn(*a, **kw)
+        return go
+    # Scout: private while the first index answers, so the second isn't asked
+    c.put(f"/api/questions/{qid}/reach", json={"reach": "scout"})
+    calls = []
+    out = Q.scout_scan(mctx, qid, sources={"a": first(lambda q, since: calls.append("a") or []), "b": lambda q, since: calls.append("b") or []})
+    assert calls == ["a"] and "private" in out["error"]
+    # the AI's search: private while it answers, so its search isn't sent and it isn't asked again
+    _private(c, qid, False)
+    c.put(f"/api/questions/{qid}/reach", json={"reach": "agent"})
+
+    class Slow(Recorder):
+        def ask_stream(self, prompt, **kw):
+            _private(c, qid)
+            yield from super().ask_stream(prompt, **kw)
+    fb, calls = Slow(replies=['{"action": "search", "queries": ["x"]}'] * 9), []
+    out = Q.agent_scan(mctx, qid, backend=fb, sources=fake_sources([], calls))
+    assert len(fb.prompts) == 1 and calls == [] and "private" in out["error"]

@@ -731,7 +731,9 @@ older switch: it turns the paper lookups off, not the rest.
 - **Find papers, deep research and Thorough or Exhaustive novelty checks** (`src/research_brain/finder.py`, `src/research_brain/deepsearch.py`,
   `src/research_brain/novelty.py`): the searches you saw before starting go to OpenAlex, arXiv and Semantic Scholar; the
   references and citing papers of what was found are fetched from Semantic Scholar and OpenAlex; free copies of
-  the most relevant papers are downloaded to be read. A private note is checked against your library only.
+  the most relevant papers are downloaded to be read. A private note is checked against your library only. Whether
+  the note is private is asked again before every request, so one marked private while its check runs, or before an
+  interrupted check is resumed, sends nothing more.
 - **A paper's page at its publisher** (`src/research_brain/paperlink.py`), when you drop a link that carries no DOI: the page
   is fetched once to read its citation tags.
 - **GitHub** (`github.com`, `api.github.com`), for updates: see [Updates](#updates-srcresearch_brainupdatespy-srcresearch_brainupdate_runpy) above.

@@ -36,6 +36,7 @@ def test_check_finds_close_work_follows_citations_compares_runs_and_ai_labels_wi
     srv, c = server
     from research_brain import novelty
     q = add_question(c)
+    c.post(f"/api/notes/{q['id']}/privacy", json={"private": False})  # a private note's check never goes online
     calls, ccalls = [], []
     kw = dict(note_id=q["id"], title=IDEA_T, idea=IDEA_B,
               parts=[{"name": "Problem", "text": "protein residue contact map prediction"},

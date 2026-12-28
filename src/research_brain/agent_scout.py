@@ -53,10 +53,16 @@ SYSTEM = (
     "Write math as $...$ and escape every LaTeX backslash as \\\\ inside JSON.")
 
 
-class Tools:
-    """The agent's actions, against OpenAlex and arXiv. Papers get short handles (P1, P2, ...)."""
+class Withdrawn(Exception):
+    """What the search is about may not leave the computer any more (its question was made private)."""
 
-    def __init__(self, since: dt.date, sources=None, cites=None, max_proposals: int = MAX_PROPOSALS):
+
+class Tools:
+    """The agent's actions, against OpenAlex and arXiv. Papers get short handles (P1, P2, ...). still(): whether the
+    subject may still be sent out, asked before every request."""
+
+    def __init__(self, since: dt.date, sources=None, cites=None, max_proposals: int = MAX_PROPOSALS, still=None):
+        self.still = still or (lambda: True)
         self.since = since
         self.max_proposals = max_proposals
         self.sources = sources or scout.SOURCES
@@ -65,6 +71,10 @@ class Tools:
         self.by_key: dict[str, str] = {}
         self.read: set[str] = set()
         self.proposals: list[dict] = []
+
+    def check(self) -> None:
+        if not self.still():
+            raise Withdrawn()
 
     def _handle(self, p: dict) -> str:
         for k in scout.paper_keys(p):
@@ -91,6 +101,7 @@ class Tools:
         for q in queries:
             found, errs = [], []
             for name, fn in self.sources.items():
+                self.check()
                 try:
                     found += fn(q, self.since)[:SEARCH_RESULTS]
                 except Exception:
@@ -123,6 +134,7 @@ class Tools:
         p = self.papers[h]
         if not (p.get("doi") or p.get("arxiv")):
             raise ValueError(f"{h} has no DOI or arXiv id, so its citations can't be looked up")
+        self.check()
         got = self.cites(p, direction)
         hs = [self._handle(x) for x in got if x.get("title")][:10]
         label = "cites" if direction == "references" else "is cited by"
@@ -197,11 +209,12 @@ def _each(fn, args: list[tuple]) -> list[str]:
 def run(backend, question: dict, *, since: dt.date, avoid: list[str] = (), sources=None, cites=None,
         max_turns: int | None = None, clock=time.monotonic, system: str = SYSTEM,
         max_proposals: int = MAX_PROPOSALS, labels: tuple[str, str] = ("QUESTION", "WHAT THEY MEAN"),
-        purpose: str = "question agent search") -> dict:
+        purpose: str = "question agent search", still=None) -> dict:
     """One agent search for a question (or, from app/finder.py, a topic). Returns {proposals, turns, lookups,
-    note, chars_sent, stopped}. "read" and "propose" also take a list ("papers"), so one turn can cover several."""
+    note, chars_sent, stopped}. "read" and "propose" also take a list ("papers"), so one turn can cover several.
+    still(): whether the question may still be sent out; once it says no, nothing more is ("stopped": "private")."""
     from .agents.research import _call
-    tools = Tools(since, sources, cites, max_proposals)
+    tools = Tools(since, sources, cites, max_proposals, still)
     max_turns = max_turns or (budget.get("research_steps") + 2)
     context = (f"{labels[0]}: {question.get('title') or ''}\n"
                f"{labels[1]}: {(question.get('body') or '').strip() or '(no description)'}\n"
@@ -213,6 +226,9 @@ def run(backend, question: dict, *, since: dt.date, avoid: list[str] = (), sourc
     t0 = clock()
     cancel = threading.Event()
     while turns < max_turns:
+        if not tools.still():
+            stopped = "private"
+            break
         if clock() - t0 > TIME_BUDGET:
             stopped = "time"
             break
@@ -256,6 +272,9 @@ def run(backend, question: dict, *, since: dt.date, avoid: list[str] = (), sourc
             else:
                 raise ValueError(f"unknown action {kind[:20]!r}")
             lookups += kind != "propose"
+        except Withdrawn:
+            stopped = "private"
+            break
         except (ValueError, KeyError, openalex.OpenAlexError) as e:
             result = f"Not done: {e}"
         cap = budget.get("research_result_chars")

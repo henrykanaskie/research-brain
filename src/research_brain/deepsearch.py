@@ -171,9 +171,9 @@ def citations(p: dict, direction: str, limit: int = 60) -> list[dict]:
     return [_as_paper(w) for w in rows if w.get("display_name")]
 
 
-def fetch_text(p: dict, store=None) -> tuple[str, str]:
-    """(full text, where it came from) of paper p, or ("", why not). Your library's own text first, else a free
-    legal copy downloaded through app/urlfetch and parsed in the PDF sandbox."""
+def fetch_text(p: dict, store=None, online: bool = True) -> tuple[str, str]:
+    """(full text, where it came from) of paper p, or ("", why not). Your library's own text first, else, when the
+    run is online, a free legal copy downloaded through app/urlfetch and parsed in the PDF sandbox."""
     if p.get("library_id") and store is not None:
         try:
             t = store.text_path(p["library_id"]).read_text(encoding="utf-8")
@@ -181,6 +181,8 @@ def fetch_text(p: dict, store=None) -> tuple[str, str]:
                 return t, "your library"
         except (OSError, KeyError, ValueError):
             pass
+    if not online:
+        return "", "your library has no text of it, and this check stays in your library"
     from . import acquire, freecopy, urlfetch
     try:
         from .metadata import contact_email
@@ -209,11 +211,12 @@ def fetch_text(p: dict, store=None) -> tuple[str, str]:
 
 # ---------------------------------------------------------------- the run
 class Search:
-    """One deep search. pool: the novelty run's _Pool (papers, one entry each whatever found them)."""
+    """One deep search. pool: the novelty run's _Pool (papers, one entry each whatever found them). online: True,
+    False or a function asked before every request (a note can be marked private while its run works)."""
 
     def __init__(self, *, topic: str, aspects: list[dict], queries: list[str], depth: dict, pool, published,
                  ask=None, sim=None, rel_floor: float = 0.14, sources=None, cites=None, read=None,
-                 progress=None, stopped=None, online: bool = True, checkpoint=None, resume: dict | None = None):
+                 progress=None, stopped=None, online=True, checkpoint=None, resume: dict | None = None):
         self.topic, self.aspects, self.queries, self.d = topic, aspects, list(queries), depth
         self.pool, self.published, self.ask = pool, published, ask
         self.sim = sim or (lambda text, texts: scout.similarity(text, texts))
@@ -223,7 +226,7 @@ class Search:
         self.read = read or fetch_text
         self.progress = progress or (lambda **kw: None)
         self.stopped = stopped or (lambda: False)
-        self.online = online
+        self._online = online if callable(online) else (lambda: online)
         self._checkpoint = checkpoint
         self._resume = resume
         self.log = {"searches": [], "rounds": [], "refined": [], "saturated": False, "errors": [],
@@ -236,6 +239,10 @@ class Search:
         self.scores: dict[int, float] = {}
         self.expanded: set[int] = set()
         self.sent = 0
+
+    @property
+    def online(self) -> bool:
+        return bool(self._online())
 
     # ---- helpers
     def _err(self, e: str):
@@ -289,13 +296,15 @@ class Search:
 
         def one(job):
             q, name, fn = job
+            if not self.online:
+                return None
             at = _now()
             try:
                 return q, name, _call(fn, q, SINCE, limit=self.d["per_query"]) or [], "", at
             except Exception as e:  # offline, rate limited: the other searches may still work
                 return q, name, [], f"{name}: {str(e)[:120] or e.__class__.__name__}", at
         with ThreadPoolExecutor(max_workers=NET_WORKERS) as ex:
-            for q, name, found, err, at in ex.map(one, jobs):
+            for q, name, found, err, at in filter(None, ex.map(one, jobs)):  # None: never sent
                 self._err(err)
                 n_new = 0
                 taken = found[:self.d["per_query"]]
@@ -397,10 +406,10 @@ class Search:
 
     # ---- 4. citations, round after round
     def snowball(self):
-        if not self.online:
-            return
         for rnd in range(1, self.d["rounds"] + 1):
             self._check()
+            if not self.online:
+                break
             seeds = [p for p in sorted(self.pool.shareable(self.relevant()), key=self._rank)
                      if id(p) not in self.expanded and (p.get("doi") or p.get("arxiv") or p.get("openalex"))][:self.d["seeds"]]
             if not seeds:
@@ -414,7 +423,7 @@ class Search:
 
             def fetch(job):
                 p, d, n = job
-                if self.stopped():
+                if self.stopped() or not self.online:
                     return p, d, [], ""
                 try:
                     return p, d, (_call(self.cites, p, d, limit=n) or [])[:n], ""
@@ -459,7 +468,7 @@ class Search:
             if self.stopped():
                 return p, "", "stopped"
             try:
-                t, where = _call(self.read, p, store=store)
+                t, where = _call(self.read, p, store=store, online=self.online)
             except Exception as e:
                 t, where = "", f"couldn't read it ({e.__class__.__name__})"
             return p, t or "", where

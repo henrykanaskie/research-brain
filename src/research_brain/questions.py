@@ -604,6 +604,19 @@ def scan(ctx: Context, qid: str, notes: list[dict] | None = None, settings: dict
 
 
 # ---------------------------------------------------------------- the scout (questions whose reach is "scout")
+NOW_PRIVATE = "This question is private now, so nothing more was sent."
+
+
+def _may_search(store, qid: str, reaches: tuple | None = None) -> bool:
+    """Whether the question may be searched outside at this moment: asked before every request, because it can be
+    made private while a search works."""
+    from . import scout
+    try:
+        return scout.reach(store.get(qid)) in (reaches or scout.SCOUTING)
+    except KeyError:
+        return False
+
+
 def scout_scan(ctx: Context, qid: str, notes: list[dict] | None = None, settings: dict | None = None,
                sources: dict | None = None) -> dict:
     """Search published papers for a scouting question now (app/scout.py). Returns {added, query, error}.
@@ -628,6 +641,9 @@ def scout_scan(ctx: Context, qid: str, notes: list[dict] | None = None, settings
             pass
     found, errors = [], []
     for name, fn in (sources or scout.SOURCES).items():
+        if not _may_search(ctx.store, qid):
+            errors.append(NOW_PRIVATE)
+            break
         try:
             found += fn(query, since)
         except Exception as e:  # offline, rate limited, a bad answer: the other source may still work
@@ -728,8 +744,9 @@ def agent_scan(ctx: Context, qid: str, backend=None, sources=None, cites=None, s
         backend = backend or agents.active()
         r = agent_scout.run(backend, {"title": q.get("title"), "body": q.get("body")}, since=since, avoid=avoid,
                             sources=sources, cites=cites,
-                            purpose="weekly agent search" if scheduled else "question agent search")
-        err = ""
+                            purpose="weekly agent search" if scheduled else "question agent search",
+                            still=lambda: _may_search(ctx.store, qid, ("agent",)))
+        err = NOW_PRIVATE if r["stopped"] == "private" else ""
     except Exception as e:  # no agent, signed out, a privacy refusal: say so on the question, retry tomorrow
         r, err = {"proposals": [], "turns": 0, "lookups": 0, "chars_sent": 0, "note": ""}, str(e)[:300] or e.__class__.__name__
     in_lib = scout.library_keys(ctx.store.all())

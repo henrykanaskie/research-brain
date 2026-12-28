@@ -74,7 +74,15 @@ def _access(n: dict | None) -> dict:
 
 
 def _asker(nid: str, purpose: str):
-    return lambda instruction, context: ctx.ask(instruction, context, purpose, [nid] if nid else None)
+    """ask(instruction, context) for a run. Whether the AI may read the note is asked again at every request: it can
+    be marked private, or another AI chosen, while a run works."""
+    def ask(instruction, context):
+        if nid:
+            acc = _access(_note(nid))
+            if not acc["ai"]:
+                raise novelty.NoveltyError(acc["ai_why"])
+        return ctx.ask(instruction, context, purpose, [nid] if nid else None)
+    return ask
 
 
 def _subject(note_id: str, text: str) -> tuple[dict | None, str, str]:
@@ -233,6 +241,7 @@ def api_novelty_resume(rid: str):
             ctx.store, rid,
             ask=_asker(nid, _purpose(r.get("kind") or "novelty", r.get("depth") or "thorough")) if use_ai else None,
             sim=_sim(), on_done=_announce, sources=ctx.sources, cites=ctx.cites, read=ctx.read,
+            online=acc["online"],
         )
     except novelty.NoveltyError as e:
         raise HTTPException(409, str(e))

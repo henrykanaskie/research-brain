@@ -19,7 +19,9 @@ note. It runs in the background (a minute or two) and writes a report:
 
 The report never says "novel": it says how many papers were examined and what was found, from abstracts only.
 
-Privacy: a private note (app/privacy.py) is checked against your library only; nothing leaves the computer.
+Privacy: a private note (app/privacy.py) is checked against your library only; nothing leaves the computer. That is
+asked again before every request (_shareable), so a note marked private while its check runs, or before an
+interrupted one is resumed, sends nothing more.
 Otherwise only the search words you saw go to OpenAlex and arXiv, and the idea plus the abstracts found go to
 your AI agent (through agents.ask_parts: the privacy guard and the AI log, as every AI feature). Typed text
 is treated like a question typed into Ask: the privacy guard refuses it if it repeats a private note.
@@ -287,6 +289,24 @@ def plan(title: str, text: str, ask=None, kind: str = "novelty", deep: bool = Fa
 
 
 # ---------------------------------------------------------------- running a check
+def _shareable(store, r: dict) -> bool:
+    """Whether the note a run is about may leave the computer at this moment (True for an idea typed in Ask). A
+    note that can't be read, or was deleted, may not."""
+    if not r.get("note_id"):
+        return True
+    from . import privacy
+    try:
+        return not privacy.is_private(store.get(r["note_id"]))
+    except Exception:
+        return False
+
+
+def _went_offline(store, r: dict) -> str:
+    """Why a run that started online finished with your library only, for its list of problems."""
+    return ("Online lookups are turned off, so the rest was checked against your library only." if _shareable(store, r)
+            else "This note is private now, so nothing more was sent and the rest was checked against your library only.")
+
+
 def start(store, *, note_id: str, title: str, idea: str, parts, queries, online: bool, ask=None, sources=None,
           cites=None, sim=None, family: str = "tfidf", wait: bool = False, on_done=None, kind: str = "novelty",
           depth: str = "quick", read=None, model: dict | None = None) -> dict:
@@ -421,6 +441,7 @@ def run(store, rid: str, *, ask=None, sources=None, cites=None, sim=None) -> dic
     sources = sources if sources is not None else scout.SOURCES
     cites = cites or agent_scout._citations
     sim = sim or (lambda text, texts: scout.similarity(text, texts))
+    online = lambda: bool(r["online"]) and _shareable(store, r)  # noqa: E731  (asked before every request)
     fam = "tfidf" if (r.get("family") or "tfidf") == "tfidf" else "dense"
     f_rel, f_close = RELATED[fam], CLOSE[fam]
     parts = r["parts"]
@@ -431,11 +452,13 @@ def run(store, rid: str, *, ask=None, sources=None, cites=None, sim=None) -> dic
     pool, published = _library_pool(store, r)
 
     # 2. the paper indexes
-    if r["online"]:
+    if online():
         jobs = [(q, name, fn) for q in r["queries"] for name, fn in sources.items()]
 
         def one(job):
             q, name, fn = job
+            if not online():
+                return [], ""
             try:
                 return fn(q, SINCE)[:PER_QUERY], ""
             except Exception as e:  # offline, rate limited: the other searches may still work
@@ -462,7 +485,7 @@ def run(store, rid: str, *, ask=None, sources=None, cites=None, sim=None) -> dic
     score_new()
 
     # 3. citations of the closest published hits
-    if r["online"]:
+    if online():
         seeds = sorted((p for p in pool.shareable(pool.items) if "search" in p["via"] and (p.get("doi") or p.get("arxiv"))),
                        key=lambda p: -scores[id(p)][0])[:SEEDS]
         seeds = [p for p in seeds if scores[id(p)][0] >= f_rel] or seeds[:3]
@@ -470,6 +493,8 @@ def run(store, rid: str, *, ask=None, sources=None, cites=None, sim=None) -> dic
 
         def fetch(job):
             p, d = job
+            if not online():
+                return p, d, [], ""
             try:
                 return p, d, cites(p, d) or [], ""
             except Exception as e:
@@ -547,6 +572,8 @@ def run(store, rid: str, *, ask=None, sources=None, cites=None, sim=None) -> dic
             uncovered = str(obj.get("uncovered") or "").strip()[:1200]
 
     # 6. the report
+    if r["online"] and not online():
+        errors.append(_went_offline(store, r))
     prev = next((x for x in load(store)["runs"] if x["id"] != rid and x.get("note_id") == r["note_id"]
                  and x.get("status") == "done" and x.get("online") == r["online"]), None) if r["note_id"] else None
     before = {k for x in (prev or {}).get("papers") or [] for k in scout.paper_keys(x)}
@@ -567,7 +594,7 @@ def run(store, rid: str, *, ask=None, sources=None, cites=None, sim=None) -> dic
     counts.update({"examined": len(pool.items), "via_citations": sum(1 for p in kept if p["via"] == ["citations"]),
                    "in_library": sum(1 for p in kept if p.get("library_id") and p["band"] in ("close", "partial")),
                    "new": sum(1 for p in papers if p["new"]), "compared": bool(prev)})
-    if r["online"] and not any("search" in p["via"] for p in pool.items) and errors:
+    if online() and not any("search" in p["via"] for p in pool.items) and errors:
         _update(store, rid, status="error", finished_at=now_iso(), errors=errors, stage="done",
                 error="The paper indexes didn't answer (" + "; ".join(errors[:3]) + "). Check your connection and try again.")
         return get(store, rid)
@@ -633,8 +660,9 @@ def stop(rid: str) -> bool:
 
 
 def resume(store, rid: str, *, ask=None, sim=None, on_done=None, wait: bool = False,
-           sources=None, cites=None, read=None) -> dict:
-    """Resume an interrupted deep run from its last saved phase checkpoint."""
+           sources=None, cites=None, read=None, online: bool = True) -> dict:
+    """Resume an interrupted deep run from its last saved phase checkpoint. online: whether it may go online now (it
+    does only if it also started online)."""
     r = get(store, rid)
     if r is None:
         raise KeyError(rid)
@@ -648,7 +676,8 @@ def resume(store, rid: str, *, ask=None, sim=None, on_done=None, wait: bool = Fa
 
     def work():
         try:
-            run_deep(store, rid, ask=ask, sim=sim, sources=sources, cites=cites, read=read, resume=snap)
+            run_deep(store, rid, ask=ask, sim=sim, sources=sources, cites=cites, read=read, resume=snap,
+                     online=online)
         except Exception as e:
             _update(store, rid, status="error", finished_at=now_iso(), error=str(e)[:400] or e.__class__.__name__)
         finally:
@@ -667,7 +696,7 @@ def resume(store, rid: str, *, ask=None, sim=None, on_done=None, wait: bool = Fa
 
 
 def run_deep(store, rid: str, *, ask=None, sources=None, cites=None, sim=None, read=None,
-             resume: dict | None = None) -> dict:
+             resume: dict | None = None, online: bool = True) -> dict:
     """A Thorough or Exhaustive run (app/deepsearch.py): Deep research's report, or a deep novelty check."""
     from . import deepsearch
     r = get(store, rid)
@@ -680,6 +709,7 @@ def run_deep(store, rid: str, *, ask=None, sources=None, cites=None, sim=None, r
     parts = r["parts"]
     topic = joined(r["title"], r["idea"])
     pool, published = _library_pool(store, r)
+    may_ask = lambda: bool(online and r["online"]) and _shareable(store, r)  # noqa: E731  (asked before every request)
     srch = None
 
     def progress(**kw):
@@ -694,7 +724,7 @@ def run_deep(store, rid: str, *, ask=None, sources=None, cites=None, sim=None, r
 
     srch = deepsearch.Search(topic=topic, aspects=parts, queries=r["queries"], depth=d, pool=pool, published=published,
                              ask=ask, sim=sim, rel_floor=f_rel, sources=sources, cites=cites, read=read,
-                             progress=progress, stopped=lambda: rid in STOP, online=r["online"],
+                             progress=progress, stopped=lambda: rid in STOP, online=may_ask,
                              checkpoint=lambda snap: _save_ckpt(store, rid, snap), resume=resume)
     stopped = False
     try:
@@ -705,7 +735,7 @@ def run_deep(store, rid: str, *, ask=None, sources=None, cites=None, sim=None, r
     srch.ask = None  # whatever is left unscreened (stopped, or over the budget) is screened on this computer
     srch.screen(0, "what was left, on this computer")
     srch.ask = ask
-    if r["online"] and not any("search" in (p.get("via") or []) for p in pool.items) and srch.log["errors"]:
+    if may_ask() and not any("search" in (p.get("via") or []) for p in pool.items) and srch.log["errors"]:
         _update(store, rid, status="error", finished_at=now_iso(), errors=srch.log["errors"], stage="done",
                 coverage=srch.coverage(), chars_sent=srch.sent,
                 error="The paper indexes didn't answer (" + "; ".join(srch.log["errors"][:3]) + "). Check your connection and try again.")
@@ -715,6 +745,8 @@ def run_deep(store, rid: str, *, ask=None, sources=None, cites=None, sim=None, r
         p["handle"] = f"P{i + 1}"
         p["score"] = round(srch.scores.get(id(p), 0.0), 3)
     errors = srch.log["errors"]
+    if r["online"] and not may_ask():
+        errors.append(_went_offline(store, r))
     visible = pool.shareable(rel)
 
     if r["kind"] == "topic":
