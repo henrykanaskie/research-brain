@@ -437,3 +437,16 @@ def test_a_note_named_like_a_deleted_private_one_is_private(server):  # noqa: F8
     assert c.get(f"/api/notes/{_add(c, type='note', title='Another plan')}").json()["private"] is False
     c.delete(f"/api/notes/{new}")
     assert c.get(f"/api/notes/{_add(c, type='note', title='Quokka plan', private=False)}").json()["private"] is False
+
+
+def test_a_library_tool_result_is_checked_before_the_model_reads_it(server):  # noqa: F811
+    """A shareable note may hold a private note's words, or a link to it, which no choice of items leaves out."""
+    srv, c = server
+    idea = "Pulse the anode at half the breathing mode so that the quokka plume locks to the drive and stays narrow for hours"
+    secret = _add(c, type="note", title="Quokka drive", body=idea, private=True)
+    copied = _add(c, type="note", title="Meeting", body=f"We said: {idea}.", private=False)
+    links = _add(c, type="note", title="Agenda", body=f"First [[{secret}]], then lunch.", private=False)
+    run = srv.agent_mod.open_run("q")
+    assert srv.agent_tools.call("read_note", {"id": copied}, run).startswith("Withheld: this result included private notes")
+    out = srv.agent_tools.call("read_note", {"id": links}, run)
+    assert "First [[a private note]], then lunch." in out and "quokka" not in out.lower()
