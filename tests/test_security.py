@@ -400,6 +400,13 @@ def test_urlfetch_refuses_odd_addresses_and_a_file_that_is_no_pdf(monkeypatch):
     assert len(opened) == 4 + 3
 
 
+def test_downloads_check_the_sites_certificate_and_its_name():
+    import ssl
+    from research_brain import urlfetch
+    tls = urlfetch._tls_context()  # also the one the Python and voice downloads use
+    assert tls.verify_mode == ssl.CERT_REQUIRED and tls.check_hostname
+
+
 def test_urlfetch_real_open_pins_ip_and_keeps_host_header(monkeypatch):
     """The real _open against a local server: it connects to the given address, sends the URL's host name
     as Host, no proxy, identity encoding; and the peer check refuses non-public peers."""
