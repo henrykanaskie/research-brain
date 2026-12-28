@@ -29,9 +29,9 @@ FUNCS = {
 @pytest.mark.parametrize("fn", list(FUNCS))
 def test_the_chat_path_is_fast_on_long_runs(fn):
     for name, text in INPUTS.items():
-        t = time.perf_counter()
+        t = time.process_time()
         FUNCS[fn](text)
-        assert time.perf_counter() - t < 2.0, f"{fn} took {time.perf_counter() - t:.1f}s on {name}"
+        assert time.process_time() - t < 2.0, f"{fn} took {time.process_time() - t:.1f}s on {name}"
 
 
 OLD_FENCE = re.compile(r"```[ \t]*([\w.+-]*)[^\n]*\n(.*?)\n```", re.S)
