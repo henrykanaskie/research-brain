@@ -30,7 +30,7 @@ import time
 import zipfile
 from pathlib import Path
 
-from . import fsio, paths
+from . import fsio, netgate, paths
 
 NO_WINDOW = 0x08000000 if os.name == "nt" else 0
 _SAFE_VER = re.compile(r"^[0-9A-Za-z][0-9A-Za-z._+-]{0,63}$")
@@ -265,6 +265,7 @@ def ensure_runtime(dhash: str, wheel_path: Path, constraints_path: Path | None =
     py = runtime_python(dhash)
     if py.is_file():
         return rdir
+    netgate.check("what the new version needs")  # (an update from a folder has downloaded nothing before this)
     runtimes_dir().mkdir(parents=True, exist_ok=True)
     reqs = extract_requires_from_wheel(wheel_path, embeddings=embeddings)
     tmp = Path(tempfile.mkdtemp(prefix=f".env-{dhash}.", dir=str(runtimes_dir())))

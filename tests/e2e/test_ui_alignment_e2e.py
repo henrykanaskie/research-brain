@@ -456,10 +456,7 @@ def s_settings_project_locked(browser, server, theme):
 def s_paper_items(browser, server, theme):
     """A paper whose PDF has a table, with its Tables and equations section open (static/pdfitems.js)."""
     if "tables" not in server:
-        try:
-            import pdfitems_fixture
-        except ImportError:
-            pytest.skip("no fixture for a paper with a table")
+        import pdfitems_fixture
         pdf = server["vault"].parent / "tables.pdf"
         try:
             pdfitems_fixture.make_booktabs(pdf)

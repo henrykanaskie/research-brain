@@ -496,7 +496,7 @@ def test_merge_rules_source_priority_zotero_data_and_your_edits(tmp_path):
 
 def test_cite_reads_the_record(tmp_path):
     """The citations side (app/cite.py csl_for) uses the stored record."""
-    cite = pytest.importorskip("research_brain.cite")
+    from research_brain import cite
     from research_brain import metadata as md
     st = MiniStore(tmp_path)
     n = st.create({"type": "paper", "title": "x", "doi": "10.1103/PhysRevE.101.063204"})

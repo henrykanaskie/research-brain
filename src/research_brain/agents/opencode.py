@@ -35,6 +35,7 @@ import os
 from pathlib import Path
 
 from . import register
+from .. import netgate
 from ._cli import CliBackend, Invocation, env_without, json_line, tool_guard, write_private
 from .base import run_process
 
@@ -97,8 +98,10 @@ class OpenCodeBackend(CliBackend):
     def _env(self, workdir: Path, config: Path) -> dict:
         cfg_home = workdir / "cfg"
         (cfg_home / "opencode").mkdir(parents=True, exist_ok=True, mode=0o700)
+        # its list of models comes from the internet each time; with Offline on it uses the one it came with
+        quiet = {"OPENCODE_DISABLE_MODELS_FETCH": "1"} if netgate.offline() else {}
         return env_without(prefixes=("OPENCODE_",), force={
-            **ENV_FORCE, "OPENCODE_CONFIG": str(config), "OPENCODE_CONFIG_DIR": str(cfg_home / "opencode"),
+            **ENV_FORCE, **quiet, "OPENCODE_CONFIG": str(config), "OPENCODE_CONFIG_DIR": str(cfg_home / "opencode"),
             "XDG_CONFIG_HOME": str(cfg_home)})
 
     def command(self, path: str, prompt: str, system: str, model: str | None, workdir: Path) -> Invocation:

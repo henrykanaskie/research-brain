@@ -721,8 +721,9 @@ private items. Anyone who can run programs as you can read the vault (see below)
     docs/releasing.md, "The update signing key".
 - **The voice's packages** (Settings, voice and dictation) are four exact versions; what those need in turn differs
   by computer, so it is pinned in time: nothing published after the date in `src/research_brain/voice.py` (`NOT_NEWER`) is
-  installed (uv's `--exclude-newer`; pip's `--uploaded-prior-to` from pip 26). The voice and Whisper models
-  themselves are checked against SHA-256 values in the app.
+  installed (uv's `--exclude-newer`; pip's `--uploaded-prior-to` from pip 26). The voice's own two files
+  are checked against SHA-256 values in the app; the listening models (Whisper) come from Hugging Face over https with no such
+  check. They are data, not programs.
 - **An update that is cut short.** One cut off while it downloads or unpacks changes nothing: the installed version is
   still the one `current.json` names. The switch itself is one file replaced whole. The small program that restarts
   research brain (`update/update_run.py`, a copy of the app's own, run as you from your data folder) downloads and
@@ -762,8 +763,9 @@ older switch: it turns the paper lookups off, not the rest.
 - **A paper's page at its publisher** (`src/research_brain/paperlink.py`), when you drop a link that carries no DOI, or an
   answer from the web or a paper lookup links to one: the page is fetched once to read its citation tags.
 - **GitHub** (`github.com`), for updates, with no account or sign-in: see [Updates](#updates-srcresearch_brainupdatespy-srcresearch_brainupdate_runpy) above.
-- **The voice and Python downloads**, once each when you first use reading aloud or run code
-  (`src/research_brain/voice.py`, `src/research_brain/pyrun.py`): fixed files, checked against their SHA-256.
+- **The voice, dictation and Python downloads**, once each when you set up reading aloud or dictation, or first run code
+  (`src/research_brain/voice.py`, `src/research_brain/pyrun.py`): packages from PyPI (and Python itself, by uv, where it is missing), the
+  voice from GitHub, the listening model from Hugging Face, and Pyodide. The voice and Pyodide files are checked against their SHA-256.
 - **Manim and LaTeX**, when you press Install (`src/research_brain/manim_api.py`): PyPI, GitHub, TeX Live and, on a Mac,
   Homebrew; see [Videos](#videos-srcresearch_brainmanim_apipy-srcresearch_brainagent_videopy).
 - **Metadata lookups** (`src/research_brain/metadata.py`, when a paper is added or you click Refresh metadata): only these

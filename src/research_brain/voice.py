@@ -269,9 +269,10 @@ def _stopped() -> None:
 
 def _sub(cmd: list[str], timeout: float) -> None:
     """Run one step of the setup to its end (an error when it fails, like subprocess.run(check=True)). A Stop
-    kills it with its children."""
-    from . import cancel, procs
+    kills it with its children. Every step can download (uv fetches Python itself), so none starts with Offline on."""
+    from . import cancel, netgate, procs
     _stopped()
+    netgate.check("the voice setup")
     p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, **procs.popen_kwargs())
     cancel.track(p)
     try:
@@ -286,8 +287,6 @@ def _sub(cmd: list[str], timeout: float) -> None:
 
 def _pip(packages, step, label: str, progress: float) -> None:
     step(label, progress)
-    from . import netgate
-    netgate.check(label)  # Offline is on: nothing is downloaded
     _sub(_pip_command(packages), 1200)
 
 
@@ -365,8 +364,6 @@ def _install() -> None:
         # hearing (an older setup could only speak): Whisper's software, added to the same environment
         if not (d / ".ok-hear").exists():
             _step("Installing the listening software", 0.08)
-            from . import netgate
-            netgate.check("the listening software")
             _sub(_pip_command(HEAR_PACKAGES), 1200)
             (d / ".ok-whisper").write_text(time.strftime("%Y-%m-%d"), encoding="utf-8")
         total = sum(s for _, s in FILES.values())

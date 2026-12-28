@@ -704,7 +704,7 @@ def prepare(info: dict) -> dict:
 def stage(info: dict) -> dict:
     """Unpack the verified wheel into an immutable version slot, build a new runtime only if deps changed,
     and smoke-test it — all while the current app stays running. Returns {"version", "deps_hash"}."""
-    from . import slots
+    from . import netgate, slots
     cons = Path(info["constraints_file"]) if info.get("constraints_file") else None
     if _progress:
         _progress["step"] = "try"
@@ -713,7 +713,7 @@ def stage(info: dict) -> dict:
                                   uv_bin=find_program("uv"), uv_python=uv_python(), embeddings=_has_embeddings())
     except slots.Cancelled as e:
         raise Cancelled(str(e)) from e
-    except slots.SlotError as e:
+    except (slots.SlotError, netgate.Offline) as e:
         raise UpdateError(str(e)) from e
 
 
