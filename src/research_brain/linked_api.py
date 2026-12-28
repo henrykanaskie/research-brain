@@ -282,7 +282,8 @@ def _run(job: dict) -> None:
         known = {x["rel"] for x in mine.values()}
         new = [x for x in files if x["rel"] not in known and x["rel"] not in ignored]
         job["missing"] = len(gone)
-        # moved: a PDF that left its place and one with the same name and size that appeared elsewhere
+        # moved: a PDF that left its place and one with the same name and size that appeared elsewhere (one with another
+        # name is known by what is in it, when it is read below)
         by_key = {(Path(x["rel"]).name.casefold(), x.get("size")): nid for nid, x in gone.items()}
         rest = []
         for x in new:
@@ -290,13 +291,8 @@ def _run(job: dict) -> None:
             if nid is None:
                 rest.append(x)
                 continue
-            old_topic = linked.topic_for(folder, gone[nid]["rel"])
             store.links.link(nid, fid, x["rel"], x["size"])
-            new_topic = linked.topic_for(folder, x["rel"])
-            if new_topic.casefold() != old_topic.casefold():
-                _leave_topic(nid, old_topic)
-                if new_topic:
-                    ctx.file_in_topic(nid, new_topic)
+            _change_topic(nid, linked.topic_for(folder, gone[nid]["rel"]), linked.topic_for(folder, x["rel"]))
             job["moved"] += 1
             job["missing"] -= 1
             changed.append(nid)
@@ -322,13 +318,18 @@ def _run(job: dict) -> None:
                 break
             try:
                 diskspace.ensure_room(Path(store.text_dir), 2 << 20, "the text of this PDF")
+                places = dict(store.links.data()["files"])
                 nid, how, _held = ctx.import_one(fsio.long(root / x["rel"]), fid, x["rel"], x["size"])  # past 260 characters too
-                topic = linked.topic_for(folder, x["rel"])
-                if topic:
-                    ctx.file_in_topic(nid, topic)
                 if how.endswith("_unread"):  # online only: added from its name, read when first opened
                     how = how[:-len("_unread")]
                     job["unread"] += 1
+                old = places.get(nid) if how == "linked" else None  # its file, renamed, or moved from another folder of yours
+                was = store.links.folder(old["f"]) if old else None
+                topic, old_topic = linked.topic_for(folder, x["rel"]), linked.topic_for(was, old["rel"]) if was else ""
+                if was:
+                    how = "moved"
+                    job["missing"] -= nid in gone
+                _change_topic(nid, old_topic, topic)
                 job[how] += 1
                 changed.append(nid)
             except diskspace.DiskFull as e:
@@ -375,6 +376,15 @@ def _wait_for_room(job: dict, folder: dict) -> bool:
         job["paused_s"] += time.time() - t0
         job["state"], job["message"] = "running", ""
     return not job.get("stop")
+
+
+def _change_topic(nid: str, old: str, new: str) -> None:
+    """Out of the region named after the folder its file was in, into the new folder's."""
+    if new.casefold() == old.casefold():
+        return
+    _leave_topic(nid, old)
+    if new:
+        ctx.file_in_topic(nid, new)
 
 
 def _leave_topic(nid: str, name: str) -> None:

@@ -561,6 +561,15 @@ Privacy (they are stored in the library, `state/privacy.json`, so they survive a
 the library), or one item with the lock in its header (`POST /api/notes/{id}/privacy`). The graph shows a
 lock on private nodes.
 
+**What comes from a private item is private too**, until you unlock it:
+
+- The file of a private paper in a folder you follow, renamed or moved (also to another folder you follow, or added by hand
+  once it is gone from its place), is still that paper: it is known by its bytes, or by the whole text read from it. A file
+  renamed and changed at once becomes a paper of its own, private when it repeats two 8-word runs of a private paper whose
+  file is gone. Two cases can't be told: a changed and renamed scan with no text, and a changed and renamed file that is
+  online only while there is no room to read it (it is added from its name).
+- A paper you deleted while it was private, and that is added again under the same id (its title and year), is private.
+
 **What is sent to an AI provider, and what isn't.**
 
 - Never sent (with one exception you choose each time: writing out your own scan or handwriting sends those pages
@@ -583,7 +592,7 @@ lock on private nodes.
 - Deleted while private: the library remembers the ids and titles that were private when last seen
   (`state/private_seen.json`), also when a file is moved away while the app is closed. So earlier answers, findings and
   links about a deleted item stay out as well. It counts as shareable once an item with its id is in the library again and
-  is shareable: the item restored and unlocked, or a new one given the same id. Its text is not remembered: words of
+  is shareable: the item restored and unlocked, or a new note given the same id. Its text is not remembered: words of
   it that you copied into a shareable note can no longer be recognised once it is gone. What was deleted before
   the app kept this list isn't known.
 - The agent's library tools (search, search titles, read a note or its pages, citations, similar notes,

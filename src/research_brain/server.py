@@ -484,7 +484,7 @@ def _same_title(a: str, b: str) -> bool:
 
 
 def _paper_fields(meta: dict) -> dict:
-    return {k: meta.get(k) for k in ("title", "authors", "year", "venue", "doi", "arxiv", "s2_id", "url", "abstract")
+    return {k: meta.get(k) for k in ("title", "authors", "year", "venue", "doi", "arxiv", "s2_id", "url", "abstract", "private")
             if meta.get(k) not in (None, "", [])}
 
 
@@ -2748,6 +2748,7 @@ def _import_pdf_tmp(tmp: Path, filename: str, quick: bool = False) -> dict:
     # other's paper for the moment it had no PDF yet, and a similar title made the second "the PDF of" the first
     with _PDF_ADD_LOCK:
         dup = store.find_duplicate(meta.get("doi", ""), meta.get("arxiv", ""), meta.get("s2_id", ""))
+        dup = dup or pdfmerge.lost_pdf(store, papers_mod._sha(tmp), text)
         titled = None if dup else pdfmerge.matching_paper(store, [meta["title"], guess], meta)
         if dup or titled:
             dup = dup or titled
@@ -2797,9 +2798,18 @@ def _import_linked(path: Path, fid: str, rel: str, size: int) -> tuple[str, str,
             text, meta_title = extract(path, info=info)
         except Exception as e:
             raise ValueError(f"couldn't read it: {why_unreadable(path, e)}")
-        owner = PdfHashes(store).owner(sha256_file(path))
+        sha = sha256_file(path)
+        owner = PdfHashes(store).owner(sha)
         if owner:
             return owner, "duplicate", 0
+        with _PDF_ADD_LOCK:
+            moved = pdfmerge.lost_pdf(store, sha, text)
+            if moved:  # a file you renamed or moved: the paper it was, with its notes, highlights and lock
+                nid = moved["id"]
+                store.links.link(nid, fid, rel, size)
+                PdfHashes(store).put(nid, path, sha)
+                store.save(store.get(nid), touch=False)  # it has its PDF again
+                return nid, "linked", 0
         ids = _pdf_ids(text, info)
         guessed = guess_title(text)
         guess = meta_title or guessed or Path(rel).stem.replace("_", " ")
@@ -2812,8 +2822,11 @@ def _import_linked(path: Path, fid: str, rel: str, size: int) -> tuple[str, str,
             if dup:
                 nid, how = dup["id"], "linked"
             else:
-                nid, how = _create_paper({"title": guess, "doi": ids["doi"], "arxiv": ids["arxiv"]})["id"], "added"
+                # changed and renamed at once: a new paper, private when it copies a private one whose file is gone
+                private = set(privacy.find_leaks(text)) & set(store.links.lost()) or None
+                nid, how = _create_paper({"title": guess, "doi": ids["doi"], "arxiv": ids["arxiv"], "private": private and True})["id"], "added"
             store.links.link(nid, fid, rel, size)
+            PdfHashes(store).put(nid, path, sha)
         with store.lock:  # (a lookup of the paper's details may finish meanwhile: neither writes over the other)
             n = store.get(nid)
             n["source"] = "pdf"
@@ -2901,6 +2914,8 @@ def _import_linked_unread(path: Path, fid: str, rel: str, size: int) -> tuple[st
     dup = store.find_duplicate(ids["doi"], ids["arxiv"], "") if (ids["doi"] or ids["arxiv"]) else None
     if dup and dup["has_pdf"]:
         return dup["id"], "duplicate"
+    if not dup:  # it can't be read to compare it: a file of the very same size that left its place is this one, renamed
+        dup = max(map(store.get, store.links.lost(size) if size else ()), key=privacy.is_private, default=None)
     if dup:
         nid, how = dup["id"], "linked"
     else:

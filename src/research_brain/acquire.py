@@ -115,7 +115,8 @@ class PdfHashes:
     """sha256 of every pdfs/<id>.pdf, cached in .index/pdf_hashes.json (derived: rebuilt from the files,
     re-hashing only files whose size or mtime changed). An online-only file (a papers folder in OneDrive or
     iCloud Drive with its space freed up) is never read here: it keeps the hash it had, or has none yet, so
-    checking an import for duplicates doesn't download the whole library."""
+    checking an import for duplicates doesn't download the whole library. A paper whose PDF is gone from its place
+    keeps its hash too, so the file is known when it turns up under another name (lost)."""
 
     _locks: dict = {}           # one lock per index file, shared by every instance (each import makes its own)
     _locks_guard = threading.Lock()
@@ -166,9 +167,21 @@ class PdfHashes:
                     except OSError:
                         continue
                     changed = True
-            if changed or set(new) != set(old):
-                self._save(new)
+            gone = {k: v for k, v in old.items() if k not in new and isinstance(v, list) and len(v) == 3 and self.store.exists(k)}
+            if changed or new.keys() | gone.keys() != old.keys():
+                self._save({**gone, **new})
             return {k: v[2] for k, v in new.items()}
+
+    def put(self, nid: str, p: Path, sha: str) -> None:
+        """Remember a hash that was just read (an online-only file isn't here to be read again)."""
+        with self.lock:
+            s = p.stat()
+            self._save({**self._load(), nid: [s.st_size, s.st_mtime_ns, sha]})
+
+    def lost(self, sha: str) -> list[str]:
+        """The papers whose PDF had this sha256 and isn't in its place any more."""
+        here = self.refresh()
+        return [k for k, v in self._load().items() if k not in here and v[2] == sha]
 
     def owner(self, sha: str, exclude: str = "") -> str:
         """The note whose stored PDF has this sha256, or ""."""

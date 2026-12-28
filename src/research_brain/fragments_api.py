@@ -10,7 +10,8 @@ from urllib.parse import unquote, urlsplit
 from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel
 
-from . import cloudfetch, metadata, netgate, paperlink, privacy, scholar, urlfetch
+from . import cloudfetch, metadata, netgate, paperlink, pdfmerge, privacy, scholar, urlfetch
+from .acquire import sha256_file
 from .pdftext import extract, guess_title, why_unreadable
 
 FRAG_COLORS = ("", "yellow", "green", "blue", "purple")  # "" = the default red
@@ -238,6 +239,7 @@ def install(app: FastAPI, *, store, get_note, with_extras, match_url, engagement
             why = why_unreadable(tmp, e)
             shutil.rmtree(tmp.parent, ignore_errors=True)
             raise HTTPException(400, f"Couldn't read that PDF: {why}")
+        have = have or pdfmerge.lost_pdf(store, sha256_file(tmp), text)
         if have:
             store_pdf(have["id"], tmp, text)
             return _viewer_out(have["id"], duplicate=True)

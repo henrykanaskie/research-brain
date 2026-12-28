@@ -310,3 +310,110 @@ def test_suggested_names_leave_out_private_papers(client, tmp_path, monkeypatch)
 
     r = client.post("/api/linked-folders/suggest-names", json={"path": str(root / "Secret plans")})
     assert r.status_code == 403 and "private" in r.json()["detail"] and not seen
+
+
+# ---------------------------------------------------------------- a private paper's file under another name
+TEXT = [f"The okapi idea number {i} concerns alpha{i} heating of beta{i} cathodes" for i in range(30)]
+
+
+def _private_paper(client, root, lines=TEXT):
+    """A followed folder with one private paper, that has a highlight: (check(), the paper's id, its PDF's path)."""
+    p = root / "Reports" / "internal.pdf"
+    p.parent.mkdir(parents=True)
+    p.write_bytes(make_pdf("Zorilla cathode report", "\n".join(lines)))
+    r = client.post("/api/linked-folders", json={"path": str(root)}).json()
+    assert _wait(client, r["job"])["added"] == 1
+    nid = next(n["id"] for n in client.get("/api/graph").json()["nodes"] if n["type"] == "paper")
+    client.post(f"/api/notes/{nid}/privacy", json={"private": True})
+    client.post("/api/notes", json={"type": "fragment", "parent": nid, "quote": "okapi", "body": "mine"})
+    return lambda: _wait(client, client.post(f"/api/linked-folders/{r['folder']['id']}/check").json()["job"]), nid, p
+
+
+def _papers(client) -> dict[str, bool]:
+    return {n["id"]: client.get(f"/api/notes/{n['id']}").json()["private"] for n in client.get("/api/graph").json()["nodes"] if n["type"] == "paper"}
+
+
+def test_a_renamed_file_is_still_the_same_paper(client, tmp_path):
+    """Renamed, moved to another subfolder under another name, and copied with the first one deleted: known by its
+    content, so its notes, highlights and lock stay."""
+    from research_brain import server
+    check, nid, p = _private_paper(client, tmp_path / "Papers")
+    for new in ("Reports/internal report v2.pdf", "Archive/2026/final.pdf"):
+        to = tmp_path / "Papers" / new
+        to.parent.mkdir(parents=True, exist_ok=True)
+        p = p.rename(to)
+        job = check()
+        assert (job["moved"], job["added"], job["missing"]) == (1, 0, 0), job
+        assert _papers(client) == {nid: True}
+        n = client.get(f"/api/notes/{nid}").json()
+        assert n["has_pdf"] and [f["body"] for f in n["fragments"]] == ["mine"]
+        assert server.store.pdf_path(nid) == p
+    assert _topic_members(client, "2026") == {nid} and _topic_members(client, "Reports") == set()
+    copy = p.with_name("a copy.pdf")
+    copy.write_bytes(p.read_bytes())
+    assert check()["duplicate"] == 1
+    p.unlink()
+    assert check()["moved"] == 1 and _papers(client) == {nid: True}
+
+
+def test_a_scan_or_a_file_from_before_hashes_were_kept_is_known_too(client, tmp_path):
+    from research_brain import server
+    check, nid, p = _private_paper(client, tmp_path / "Papers", lines=[])  # next to no text: known by its bytes
+    p = p.rename(p.with_name("scan.pdf"))
+    assert check()["moved"] == 1 and _papers(client) == {nid: True}
+    server.store.delete(nid)
+    p.write_bytes(make_pdf("Zorilla second report", "\n".join(TEXT)))
+    (p.parent / "b.pdf").write_bytes(p.read_bytes())
+    p.unlink()
+    assert check()["added"] == 1
+    nid = next(iter(_papers(client)))
+    client.post(f"/api/notes/{nid}/privacy", json={"private": True})
+    (server.store.index_dir / "pdf_hashes.json").unlink()  # known by its text
+    (p.parent / "b.pdf").rename(p.parent / "c.pdf")
+    assert check()["moved"] == 1 and _papers(client) == {nid: True}
+
+
+def test_a_private_papers_file_in_another_place_keeps_its_lock(client, tmp_path):
+    """Moved to another folder you follow; its folder no longer followed and the file added by hand."""
+    check, nid, p = _private_paper(client, tmp_path / "Papers")
+    other = tmp_path / "Other"
+    other.mkdir()
+    p = p.rename(other / "moved.pdf")
+    r = client.post("/api/linked-folders", json={"path": str(other)}).json()
+    assert _wait(client, r["job"])["moved"] == 1 and _papers(client) == {nid: True}
+    client.delete(f"/api/linked-folders/{r['folder']['id']}")
+    up = client.post("/api/import/pdf?quick=1", files={"file": ("again.pdf", p.read_bytes(), "application/pdf")}).json()
+    assert up["id"] == nid and up["has_pdf"] and _papers(client) == {nid: True}
+
+
+def test_a_file_renamed_and_changed_at_once_is_a_private_paper(client, tmp_path):
+    """Its content is another one, so it is a paper of its own; it copies the private one, so it is private too."""
+    check, nid, p = _private_paper(client, tmp_path / "Papers")
+    p.unlink()
+    p.with_name("v3.pdf").write_bytes(make_pdf("Another name altogether", "\n".join(TEXT[:25] + ["a new last line"])))
+    p.with_name("other.pdf").write_bytes(make_pdf("A published paper", "Something else entirely about plasma sheaths."))
+    assert check()["added"] == 2
+    got = _papers(client)
+    assert got.pop(nid) is True and sorted(got.values()) == [False, True]
+
+
+def test_an_online_only_file_renamed_with_no_room_to_read_it_is_the_same_paper(client, tmp_path, monkeypatch):
+    from research_brain import acquire, diskspace
+    check, nid, p = _private_paper(client, tmp_path / "Papers")
+    p.rename(p.with_name("renamed.pdf"))
+    monkeypatch.setattr(acquire, "cloud_only", lambda st: True)
+    real = diskspace.ensure_room
+
+    def full(folder, need, what=""):
+        if what == "this PDF":
+            raise diskspace.DiskFull("no room")
+        return real(folder, need, what)
+    monkeypatch.setattr(diskspace, "ensure_room", full)
+    assert check()["moved"] == 1 and _papers(client) == {nid: True}
+
+
+def test_a_deleted_private_paper_whose_file_is_renamed_comes_back_private(client, tmp_path):
+    check, nid, p = _private_paper(client, tmp_path / "Papers")
+    assert client.delete(f"/api/notes/{nid}").status_code == 200
+    p.rename(p.with_name("renamed.pdf"))
+    assert check()["added"] == 1 and _papers(client) == {nid: True}

@@ -22,7 +22,7 @@ from its file name and waits; it's read when there's room (the next check), or a
 
 Keeping up. The folders are checked when the app starts, every few minutes while it runs, and on Check now:
 a PDF dropped into one is added (to its folder's topic; a new subfolder gets a topic named after it), and a PDF
-moved to another folder keeps its paper and moves to that folder's topic. A PDF deleted from the folder leaves
+renamed or moved to another folder keeps its paper (known by its content) and moves to that folder's topic. A PDF deleted from the folder leaves
 its paper, notes and highlights in the library, without the PDF. Deleting a paper in research brain leaves its
 PDF in your folder and remembers not to add it again. Removing a folder from the list keeps its papers, without
 their PDFs.
@@ -177,6 +177,11 @@ class Links:
                     lst.append(x["rel"])
             if x:
                 self.save(d)
+
+    def lost(self, size: int = 0) -> list[str]:
+        """The papers whose linked PDF isn't in its place now (of this size, when given)."""
+        files = self.data()["files"]
+        return [nid for nid, p in self.linked_ids().items() if (not size or files[nid].get("size") == size) and not p.is_file()]
 
     def relink(self, nid: str, fid: str, rel: str, size: int = 0) -> bool:
         """Take back unlink(ignore=True) (a deleted paper brought back, app/server.py api_restore_note): the file is

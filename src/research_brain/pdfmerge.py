@@ -29,7 +29,7 @@ from pathlib import Path
 from fastapi import HTTPException
 from pydantic import BaseModel, ConfigDict, Field
 
-from . import applog, fsio
+from . import applog, fsio, privacy
 
 
 class TakeIn(BaseModel):
@@ -107,6 +107,25 @@ def matching_paper(store, titles: list[str], ids: dict | None = None) -> dict | 
         if len(found) > 1:
             return None  # two papers with that title: not sure which one it is
     return found[0] if found else None
+
+
+def lost_pdf(store, sha: str, text: str) -> dict | None:
+    """The paper this very PDF belongs to when its file isn't where it was: renamed or moved in or between your folders,
+    a folder followed again, a PDF put back. Known by its bytes, else by the whole text read from it (what was read
+    before hashes were kept). Two of them: the private one, so its lock is not lost."""
+    from .acquire import PdfHashes
+    ids = PdfHashes(store).lost(sha)
+    raw = text.encode("utf-8") if len(text.split()) >= 20 else b""  # (a scan with next to no text could be any scan)
+    if not ids and raw:
+        for n in store.all():
+            p = store.text_path(n["id"])
+            try:
+                if n.get("type") == "paper" and not _has_pdf(store, n) and p.stat().st_size == len(raw) and p.read_bytes() == raw:
+                    ids.append(n["id"])
+            except OSError:
+                continue
+    found = [n for n in map(store.get, ids) if n.get("type") == "paper"]
+    return max(found, key=privacy.is_private, default=None)
 
 
 def install(app, *, store, with_extras, wiki, eng_lock, eng_rev, publish=None):

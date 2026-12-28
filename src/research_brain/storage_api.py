@@ -42,7 +42,7 @@ from pydantic import BaseModel
 from starlette.background import BackgroundTask
 from starlette.requests import ClientDisconnect
 
-from . import __version__, acquire, applog, fsio, looks, metadata, migrate, paths, profiles, scholar, vaultcrypt, vaultzip
+from . import __version__, acquire, applog, fsio, looks, metadata, migrate, paths, pdfmerge, profiles, scholar, vaultcrypt, vaultzip
 
 UPLOAD_MAX_MB = int(os.environ.get("RB_UPLOAD_MAX_MB", "150"))
 UI_STATE_MAX = 256 * 1024
@@ -453,6 +453,7 @@ def _ingest(tmp: Path, source_url: str, doi: str, title: str, keep_pdf: bool = T
     have = ctx.match_url(source_url) if source_url else None
     if not have and (ids["doi"] or ids["arxiv"]):
         have = store.find_duplicate(ids["doi"], ids["arxiv"], "")
+    have = have or pdfmerge.lost_pdf(store, sha, text)
     if have:
         if have["has_pdf"]:
             return _viewer(have["id"], duplicate=True, existing=True)

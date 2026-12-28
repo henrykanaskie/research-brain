@@ -296,6 +296,14 @@ def private_ids() -> frozenset:
     return frozenset(_fresh_index().get("private") or ())
 
 
+def was_private(store, nid: str) -> bool:
+    """Whether a new item of this id takes the place of one that was private when it was deleted (see _rebuild)."""
+    try:
+        return store is _store and nid in _load_seen()
+    except OSError:  # can't tell: private until you say otherwise
+        return True
+
+
 def gone_titles() -> list[str]:
     """The titles of private items that are in the library no more (see _rebuild)."""
     idx = _fresh_index()
