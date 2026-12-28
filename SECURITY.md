@@ -584,7 +584,8 @@ see private items. Cloud CLIs never do. The library map and memory stay private-
 
 **The audit log.** Every send is one line in `state/ai_log.jsonl`: time, agent, model, purpose (chat,
 critique, research, research tool, …), the library ids named in the prompt (private ones flagged, which can
-only happen under the local-model exception) and the size in characters. **No content.** It is rotated at 5 MB
+only happen under the local-model exception, or when you send a scan of yours to be written out) and the size of
+the text in characters. Papers whose pages go along as pictures are named too. **No content.** It is rotated at 5 MB
 (the previous file is kept as `ai_log.1.jsonl`). Library settings › Privacy › *What was sent to AI* shows it,
 with links to the items; `GET /api/privacy/log` returns it.
 

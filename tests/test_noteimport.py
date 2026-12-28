@@ -208,6 +208,50 @@ def test_transcribe_with_a_backend_that_cant_read_images(client, srv, monkeypatc
     assert r.status_code == 400 and "can't read images" in r.json()["detail"]
 
 
+def test_writing_out_a_scan_goes_the_way_of_every_send(client, srv, monkeypatch):
+    """You said yes to this note's pages and its title: they go, logged with the size of the text (never the bytes of
+    the pictures). Text of another private note is still refused, and the plan's buffer holds it back like any send."""
+    from research_brain import planlimits
+
+    class Eyes:
+        name, id, kind, reads_images = "Some CLI", "eyes", "cli", True
+        sent: list = []
+
+        def ask_images(self, prompt, images, system="", **kw):
+            self.sent.append(prompt)
+            return "- written out"
+    monkeypatch.setattr(srv, "_ai_agent", lambda: Eyes())
+    log = lambda: [e for e in client.get("/api/privacy/log").json()["entries"] if e["purpose"] == "transcribe"]  # noqa: E731
+
+    def scan(title):
+        r = client.post("/api/import/handwritten", files=[("files", ("a.jpg", _tiny_jpeg(), "image/jpeg"))], data={"title": title})
+        return r.json()["id"]
+
+    def write_out(nid):
+        return client.post(f"/api/notes/{nid}/transcribe", json={"send_private": True})
+
+    nid = scan("Lab notebook")
+    assert write_out(nid).status_code == 200 and "Lab notebook" in Eyes.sent[-1]
+    entry, = log()
+    assert entry["items"] == entry["private_items"] == [nid] and entry["chars"] == len(Eyes.sent[-1])
+
+    words = ("cathode erosion plume divergence measured argon krypton magnet coil anode sputter yield channel wall "
+             "breathing oscillation probe sweep ionization thermal")
+    own = scan(words)  # its own title, long enough for the check to know it: the pages go, by your consent
+    assert write_out(own).status_code == 200
+    copied = "secret " + words.replace("argon", "xenon")
+    client.post("/api/notes", json={"type": "note", "title": "Another note", "body": copied})
+    n = len(Eyes.sent)
+    r = write_out(scan(copied))
+    assert r.status_code == 403 and "nothing was sent" in r.json()["detail"], r.text
+    assert len(Eyes.sent) == n and len(log()) == 2
+
+    monkeypatch.setattr(planlimits, "check", lambda provider: {"code": "usage_buffer", "message": "nearly used up"})
+    r = write_out(nid)
+    assert r.status_code == 409 and r.json()["code"] == "usage_buffer"
+    assert len(Eyes.sent) == n and len(log()) == 2
+
+
 def test_note_image_upload_and_serving(client):
     png = b"\x89PNG\r\n\x1a\n" + b"\x00" * 40
     r = client.post("/api/notes/image?name=Figure 2.png", content=png, headers={"Content-Type": "image/png"})

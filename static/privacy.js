@@ -101,6 +101,13 @@
   // ---------------------------------------------------------------- Library settings section
   const KIND_LABEL = { note: 'Notes (including notes on a paper)', question: 'Open questions', paper: 'Papers', fragment: 'Highlights' };
 
+  /** How big a send was: its text, and the pictures that went with it (writing out a scan always sends its pages). */
+  function sendSize(e) {
+    const text = `${Math.round((e.chars || 0) / 100) / 10}k chars`;
+    if (e.pictures) return `${text}, ${e.pictures} picture${e.pictures === 1 ? '' : 's'}`;
+    return e.purpose === 'transcribe' ? `${text}, and pictures of the pages` : text;
+  }
+
   function settingsSection(say) {
     const sec = el('section', { class: 'ls-sec', id: 'ls-privacy' },
       el('div', { class: 'ls-h', text: 'Privacy' }),
@@ -164,7 +171,7 @@
         const when = new Date(e.at);
         return el('tr', null, el('td', { text: isNaN(when) ? e.at : when.toLocaleString() }),
           el('td', { text: (e.agent_name || e.agent) + (e.model ? ` (${e.model})` : '') }), el('td', { text: e.purpose }), items,
-          el('td', { text: `${Math.round((e.chars || 0) / 100) / 10}k chars` }));
+          el('td', { text: sendSize(e) }));
       });
       logBox.replaceChildren(el('table', { class: 'pv-log' },
         el('thead', null, el('tr', null, ...['When', 'Agent', 'For', 'Items', 'Size'].map((t) => el('th', { text: t })))),

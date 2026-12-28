@@ -2638,11 +2638,12 @@ def api_transcribe(nid: str, body: TranscribeIn | None = None):
     if not getattr(agent, "reads_images", False):
         raise HTTPException(400, f"{agent.name} can't read images here. The scan is kept as it is; to write it out, "
                                  "choose Claude Code or a local vision model in Settings → AI.")
-    privacy.log_send(agent, "transcribe", [nid], sum(len(p) for p in pngs))
     try:
-        md = noteimport.transcribe(agent, pngs, hint=note["title"])
+        md = noteimport.transcribe(agent, pngs, hint=note["title"], note_id=nid)
     except noteimport.ImportError_ as e:
         raise HTTPException(400, str(e))
+    except privacy.PrivacyError as e:  # the title holds another private note's text
+        raise HTTPException(403, str(e))
     except agents.AgentError as e:
         raise HTTPException(502, str(e))
     if not md.strip():
@@ -3871,6 +3872,13 @@ def _vision(body, extra: dict, first: int = 1, papers: list[dict] | None = None)
     return out
 
 
+def _sent_whole(extra: dict) -> list[str]:
+    """For "What was sent to AI": the paper asked about, and the library papers whose pages went along (as pictures,
+    or their text for an AI that can't see). Their notes name them by title only, so the log can't find them itself."""
+    ids = [extra.get("paper")] + [v.get("paper") for v in extra.get("views") or []]
+    return list(dict.fromkeys(i for i in ids if i))
+
+
 def _vision_wanted(body) -> bool:
     """Will this question send pictures of uploaded PDFs or library pages (so it can't go through a text-only live session)?"""
     from . import pdfvision
@@ -4012,11 +4020,11 @@ def api_chat(body: ChatIn):
         try:
             answer = "".join(agents.stream_images(instruction + _extras(body) + note,
                                                   _memory_block() + context, images, SYSTEM, purpose="chat",
-                                                  typed=_typed(body))).strip()
+                                                  sources=_sent_whole(extra), typed=_typed(body))).strip()
         except AI_ERRORS as e:
             raise HTTPException(502, str(e))
         return _chat_out(answer, extra)
-    answer = _ask(instruction + _extras(body), _memory_block() + context, "chat", typed=_typed(body))
+    answer = _ask(instruction + _extras(body), _memory_block() + context, "chat", _sent_whole(extra), typed=_typed(body))
     return _chat_out(answer, extra)
 
 
@@ -5721,10 +5729,10 @@ def api_general_stream(body: GeneralIn, request: Request):
             img_note = (_image_note(mine) if mine else "") + (OWN_FIGURE_NOTE if body.own_figure and mine else "")
             return _sse(_images_sse(instruction + img_note, context, images,
                                     lambda text: _chat_out(no_web + text, {"web": False, **extra}), "general",
-                                    typed=_typed(body)), request)
+                                    _sent_whole(extra), typed=_typed(body)), request)
         return _sse(_with_conversation(conv, _made_sse(lvl, body, context, lambda ctx: _claude_sse(
             instruction, ctx, lambda text: _chat_out(no_web + text, {"web": False, **extra}), "general",
-            typed=_typed(body), **_make_kw(extra)))), request)
+            _sent_whole(extra), typed=_typed(body), **_make_kw(extra)))), request)
     if not privacy.settings().get("web_search"):
         raise HTTPException(403, "Web search is off. Turn it on in Settings › Library settings › Permissions.")
     agent = _ai_agent()
@@ -5742,7 +5750,7 @@ def api_general_stream(body: GeneralIn, request: Request):
     img_note = ((_image_note(mine) if mine else "") + (OWN_FIGURE_NOTE if body.own_figure and mine else "")) if images else ""
     try:  # the same privacy check and "What was sent to AI" log as every other call
         instruction, context = agents.guard_send(agent, "general-web", GENERAL_WEB_INSTRUCTION + note + img_note, context,
-                                                 typed=_typed(body))
+                                                 sources=_sent_whole(extra), typed=_typed(body))
     except privacy.PrivacyError as e:
         raise HTTPException(403, str(e))
 
@@ -5828,7 +5836,7 @@ def _own_web_answer(agent, body, instruction: str, context: str, images, extra: 
                 f"{'were' if n != 1 else 'was'} not used. Turn the globe off to ask about {'them' if n != 1 else 'it'}.*\n\n")
     try:
         instruction, context = agents.guard_send(agent, purpose, instruction + ownweb.NOTE, context, typed=_typed(body),
-                                                 sources=extra.get("paper") and [extra["paper"]],
+                                                 sources=_sent_whole(extra),
                                                  approve=lambda c: [agents.join_parts(*c)])
     except privacy.PrivacyError as e:
         raise HTTPException(403, str(e))
@@ -5861,7 +5869,7 @@ def _library_web_sse(body, instruction: str, context: str, images, extra: dict):
     agent = _ai_agent()
     try:
         instruction, context = agents.guard_send(agent, "chat-web", instruction, context, typed=_typed(body),
-                                                 sources=extra.get("paper") and [extra["paper"]])
+                                                 sources=_sent_whole(extra))
     except privacy.PrivacyError as e:
         raise HTTPException(403, str(e))
     extra = {**extra, "web": True}
@@ -5952,14 +5960,14 @@ def api_chat_stream(body: ChatIn, request: Request):
         note = (_image_note(mine) if mine else "") + (OWN_FIGURE_NOTE if body.own_figure and mine else "")
         return _sse(_images_sse(instruction + _extras(body) + note,
                                 _memory_block() + context, images, lambda text: _chat_out(no_web + text, extra),
-                                "chat", extra.get("paper") and [extra["paper"]], typed=_typed(body)), request)
+                                "chat", _sent_whole(extra), typed=_typed(body)), request)
     finish = lambda text: _chat_out(no_web + text, extra)  # noqa: E731
     make_kw = _make_kw(extra)  # a page is written at its own effort, which a live session (one effort) can't change
     if live_ok and not make_kw:
         return _sse(_with_conversation(conv, _live_sse(body, instruction + _extras(body), _memory_block() + context, finish)),
                     request)
     return _sse(_with_conversation(conv, _made_sse(lvl, body, _memory_block() + context, lambda ctx: _claude_sse(
-        instruction + _extras(body), ctx, finish, "chat", typed=_typed(body), **make_kw))), request)
+        instruction + _extras(body), ctx, finish, "chat", _sent_whole(extra), typed=_typed(body), **make_kw))), request)
 
 
 # ---------------------------------------------------------------- live chat sessions (app/chat_session.py)

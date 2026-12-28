@@ -1191,7 +1191,8 @@ manifest and its service worker, which caches `/static/` only).
 - `GET /api/notes/{id}/scan` → `{pages}`; `GET /api/notes/{id}/scan/{page}.png` (from 1) → a page as a picture.
 - `POST /api/notes/{id}/transcribe` `{send_private?}` → Note: the active AI writes the scan out as Markdown, added
   under the note's text; the scan stays. 403 for a private note (notes are private by default) unless
-  `send_private` is true; 400 when the note has no scan or the AI can't read images (`reads_images` in
+  `send_private` is true, or when its title holds another private note's text; 409 as for any AI request held back by
+  the plan's buffer; 400 when the note has no scan or the AI can't read images (`reads_images` in
   `/api/status` `agent`: Claude Code, Ollama and local OpenAI-compatible servers, with a vision model).
 - Editor keys (every Markdown field you write in, not the chat box): Tab / Shift+Tab nest and un-nest list items
   and never leave the field (Esc, then Tab, does); Enter continues a list, an empty item un-nests or ends it;

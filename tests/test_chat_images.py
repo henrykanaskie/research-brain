@@ -143,3 +143,24 @@ def test_saved_conversations_keep_only_how_many_images(client):
     assert r.status_code == 200
     msgs = c.get("/api/chats/library").json()["messages"]
     assert msgs[0].get("imagesDropped") == 2 and "images" not in msgs[0]
+
+
+@pytest.mark.parametrize("url, web", [("/api/chat", False), ("/api/chat/stream", False), ("/api/chat/stream", True),
+                                      ("/api/general/stream", False), ("/api/general/stream", True)])
+def test_papers_whose_pages_go_as_pictures_are_in_the_send_log(client, monkeypatch, url, web):
+    """A page of a library paper sent as a picture is that paper sent: "What was sent to AI" names it."""
+    srv, c = client
+    nid = add_note(c, title="Mass spectra of argon clusters", abstract="Cluster sizes.")
+    srv.privacy.save_settings(web_search=True, web_with_attachments=True)
+    shown = {"images": [("image/png", PNG)], "note": "", "views": [
+        {"paper": nid, "title": "Breathing mode", "page": 1, "label": "p. 1", "crop": False},
+        {"paper": "", "title": "an uploaded file", "page": 1, "label": "p. 1", "crop": False}]}
+
+    def vision(body, extra, first=1, papers=None):
+        extra["views"] = shown["views"]
+        return shown
+    monkeypatch.setattr(srv, "_vision", vision)
+    r = c.post(url, json={"question": "And what of zebrafish?", "web": web})
+    assert r.status_code == 200 and "event: error" not in r.text, r.text
+    entry = srv.privacy.read_log(1)[0]
+    assert nid in entry["items"] and "" not in entry["items"]

@@ -781,15 +781,21 @@ TRANSCRIBE_SYSTEM = (
     "with a line holding only ---.")
 
 
-def transcribe(backend, pngs: list[bytes], hint: str = "") -> str:
-    """The pages written out as Markdown by `backend`, which must read images (Backend.reads_images)."""
+def transcribe(backend, pngs: list[bytes], hint: str = "", note_id: str = "") -> str:
+    """The pages written out as Markdown by `backend`, which must read images (Backend.reads_images). The request
+    goes the way of every send (agents.guard_send: the plan's buffer, the privacy check, the log). You agreed to send
+    this note, so its own title may go; a title that holds another private note's text is refused."""
+    from . import agents, privacy
     if not getattr(backend, "reads_images", False):
         raise ImportError_(f"{backend.name} can't read images here. Keep the scan as it is, or choose Claude Code "
                            "or a local vision model in Settings → AI.")
     n = len(pngs)
+    if privacy.find_leaks(hint) == [note_id]:  # so long that the check would take it for the note's text: the pages say it
+        hint = ""
     prompt = (f"Transcribe these {n} page{'s' if n != 1 else ''} of handwritten notes." if n
               else "Transcribe these notes.") + (f" They're titled “{hint}”." if hint else "")
     images = [("image/png", base64.b64encode(p).decode("ascii")) for p in pngs]
+    (prompt,) = agents.guard_send(backend, "transcribe", prompt, sources=[note_id] if note_id else None)
     md = backend.ask_images(prompt, images, system=TRANSCRIBE_SYSTEM)
     md = re.sub(r"\A```(?:markdown|md)?\s*\n(.*)\n```\s*\Z", r"\1", (md or "").strip(), flags=re.S)
     return tidy(md)
