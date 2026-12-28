@@ -338,9 +338,9 @@ def s_chart(browser, server, theme):
     return page
 
 
-def s_slides(browser, server, theme, width=640):
+def s_slides(browser, server, theme, width=640, before=None):
     """A deck in an answer: its toolbar (the count, the look, Text, then Revise, Present and Download)."""
-    page = _chat(_app(browser, server, theme), width=width)
+    page = _chat(_app(browser, server, theme, before=before), width=width)
     deck = {"title": "Talk", "slides": [{"layout": "title", "title": "A talk"}, {"layout": "bullets", "title": "Points", "bullets": ["One", "Two"]}]}
     page.evaluate("""(a) => { const rb = window.__rb;
       rb.S.chat = [{ role: 'user', content: 'Make slides for my conference talk' }, { role: 'assistant', content: a, sources: [], passages: [] }];
@@ -557,6 +557,27 @@ def test_rows_line_up(browser, server, state, theme):
             if bad:
                 wrong[name] = bad
         assert not wrong, f"{browser.engine}, {theme}: " + json.dumps(wrong, indent=1, ensure_ascii=False)
+    finally:
+        page.context.close()
+
+
+def test_a_deck_stays_drawn_when_the_library_comes_in(browser, server):
+    """A deck drawn before the library was in was built again once it was: its toolbar and slides went away while it
+    was drawn once more (test_rows_line_up, on a busy computer: "the row is not on the page"), with what was open."""
+    held = []
+    page = s_slides(browser, server, "light", before=lambda p: p.route("**/api/graph", lambda r: held.append(r)))
+    try:
+        assert page.evaluate("window.__rb.S.nodes.size") == 0
+        page.evaluate("window.__row = document.querySelector('#chat-log .md-visual-slides .sl-bar'), 1")
+        for _ in range(100):
+            if held:
+                break
+            page.wait_for_timeout(100)
+        held[0].continue_()
+        page.unroute("**/api/graph")
+        page.wait_for_function("window.__rb.S.nodes.size > 0")
+        page.wait_for_timeout(300)
+        assert page.evaluate("window.__row.isConnected"), "the deck was drawn again"
     finally:
         page.context.close()
 

@@ -8602,7 +8602,7 @@
     }
   });
   let chatEpoch = 0;
-  const holdsPage = (m) => /^```page\b/m.test(m.content || '');
+  const holdsPage = (m) => /^```(?:page|slides)\b/m.test(m.content || '');
   /** What a finished answer's head shows: the AI's name, and Read aloud when this computer can. */
   function headSig(m) {
     const V = window.__rbVoice;
@@ -8612,8 +8612,8 @@
     if (m.pending || m.mode === 'novelty' || m.novelty) return '';
     let body;
     try { body = JSON.stringify(m); } catch { return ''; }
-    // a message with an interactive page is not drawn again because the library changed, or its head did (headSig):
-    // its frame would be loaded again and what you had done in the page lost (test_pages_e2e: Count: 1 back to Count: 0)
+    // a message with an interactive page or a deck is not drawn again because the library changed, or its head did (headSig):
+    // its frame would be loaded again and what you had done in it lost (test_pages_e2e: Count: 1 back to Count: 0)
     const around = holdsPage(m) ? '' : [S.nodes.size, headSig(m)].join('\u0001');
     return [chatEpoch, i, around,
       window.__rbRegionEdit ? 1 : 0, window.RBCopy ? 1 : 0, S.chatGeneral ? 1 : 0, S.chatPaper ? S.chatPaper.id : '', body].join('\u0001');
@@ -8762,7 +8762,7 @@
       const hit = sig && chatCache.get(m);
       if (hit && hit.sig === sig) {
         const head = headSig(m), old = hit.head !== head && hit.el.querySelector('.machine-head');
-        if (old) { old.replaceWith(answerHead(m)); hit.head = head; }  // (a message with a page: only its head is new)
+        if (old) { old.replaceWith(answerHead(m)); hit.head = head; }  // (a message with a page or a deck: only its head is new)
         hit.el.dataset.mi = String(i); kids.push(hit.el); return;
       }
       const at = kids.length;
