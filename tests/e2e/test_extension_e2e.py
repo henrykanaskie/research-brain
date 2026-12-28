@@ -1,4 +1,4 @@
-"""The Chrome extension, loaded unpacked into real Chrome (headless=new), against a real research_brain
+"""The Chrome extension, loaded unpacked into Chromium (headless=new), against a real research_brain
 server (fake Claude, TF-IDF, temp vault) and a local "paper" page.
 
 Covers annotate mode on an HTML page (select → toolbar → Highlight / Highlight + note with LaTeX → save;
@@ -7,8 +7,9 @@ reload → highlights re-anchor, also after the page text shifts), the side list
 viewer tab, whose toolbar matches the extension's).
 
 Run:   python -m pytest -q tests/e2e/test_extension_e2e.py
-Needs: Playwright + a Chrome that can load extensions (system Chrome at /usr/bin/google-chrome, or
-       RB_E2E_CHROME). Skipped when extensions can't be loaded. RB_E2E_SHOTS=<dir> saves screenshots.
+Needs: Playwright's own Chromium (python -m playwright install chromium), or another one named by
+       RB_E2E_CHROME. Not Google Chrome: it ignores --load-extension. Skipped only when that browser isn't
+       installed; one that can't load the extension is a failure. RB_E2E_SHOTS=<dir> saves screenshots.
 """
 from __future__ import annotations
 
@@ -38,14 +39,6 @@ except ImportError:  # pragma: no cover
 
 TIMEOUT = 15_000
 SHOTS = os.environ.get("RB_E2E_SHOTS")
-
-
-def _chrome():
-    for p in (os.environ.get("RB_E2E_CHROME"), "/usr/bin/google-chrome", "/usr/bin/chromium",
-              "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"):
-        if p and Path(p).exists():
-            return p
-    return None
 
 
 def shot(page, name, **kw):
@@ -156,24 +149,17 @@ def env(tmp_path_factory):
 
         pw = sync_playwright().start()
         stack.callback(pw.stop)
-        # a system Chrome, else Playwright's own Chromium (Windows CI has no Chrome at the paths above)
-        exe = _chrome() or (pw.chromium.executable_path if Path(pw.chromium.executable_path).exists() else None)
-        if not exe:
-            pytest.skip("no Chrome that can load extensions (set RB_E2E_CHROME, or python -m playwright install chromium)")
+        exe = os.environ.get("RB_E2E_CHROME") or pw.chromium.executable_path
+        if not Path(exe).exists():
+            pytest.skip(f"no browser at {exe} (python -m playwright install chromium)")
         profile = str(tmp / "profile")
-        try:
-            ctx = pw.chromium.launch_persistent_context(
-                profile, executable_path=exe, headless=False,
-                ignore_default_args=["--disable-extensions"], viewport={"width": 1280, "height": 860},
-                args=["--headless=new", f"--disable-extensions-except={ext}", f"--load-extension={ext}", "--no-sandbox"])
-        except Exception as e:  # pragma: no cover
-            pytest.skip(f"Chrome couldn't load the unpacked extension here: {e}")
+        ctx = pw.chromium.launch_persistent_context(
+            profile, executable_path=exe, headless=False,
+            ignore_default_args=["--disable-extensions"], viewport={"width": 1280, "height": 860},
+            args=["--headless=new", f"--disable-extensions-except={ext}", f"--load-extension={ext}", "--no-sandbox"])
         ctx._rb_profile = profile
         stack.callback(_close_context, ctx)
-        try:
-            sw = ctx.service_workers[0] if ctx.service_workers else ctx.wait_for_event("serviceworker", timeout=10_000)
-        except Exception as e:  # pragma: no cover
-            pytest.skip(f"Chrome couldn't load the unpacked extension here: {e}")
+        sw = ctx.service_workers[0] if ctx.service_workers else ctx.wait_for_event("serviceworker", timeout=TIMEOUT)
         ctx.set_default_timeout(TIMEOUT)
         sw.evaluate(f"chrome.storage.local.set({{server: {json.dumps(base)}}})")
         external = []
