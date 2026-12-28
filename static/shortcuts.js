@@ -297,7 +297,7 @@
     ]],
     ['Reading and thinking', [
       ['Saving', 'Everything saves by itself a moment after you stop typing. Save (or the Save key) saves at once. If a save fails, the panel says so and keeps your text, and research brain asks before you leave that note or close the window.', ['note.save']],
-      ['Private by default', 'Your notes, questions and highlights stay on this computer: no AI reads them until you click the lock in a note’s header to share it. Papers are shareable.', []],
+      ['Private by default', 'Your notes, questions and highlights stay on this computer: no AI reads them until you click the lock in a note’s header to share it. Papers are shareable, with the summary and notes you write in their own panel.', []],
       ['Your summary', 'Two or three sentences in your own words. Then ask {AI} to critique it against the paper.', ['note.summary', 'note.critique']],
       ['Fragments', 'A quote, equation or passage with your note on it. Add one in the panel, or highlight in the viewer.', ['note.fragment', 'note.viewer']],
       ['Links', 'Use the Links box near the top of the panel, or right-click a dot on the map. Type [[ in any text to mention a note. Your links are red on the graph.', ['note.link']],
@@ -481,7 +481,7 @@
       actions: [{ label: 'Cite a paper', run: cmd('cite.pick') }, { label: 'Set up a .bib file', run: settings('citations') }] },
     { ch: 'Use it', sel: '#btn-view-menu', title: 'Clip from the browser', text: 'The Chrome extension saves papers and clips passages from any page while research brain is open.', keys: ['extension.clip'],
       actions: [] },
-    { ch: 'Use it', sel: '#btn-view-menu', title: 'Private by default', text: 'Your notes, questions and highlights stay on this computer: no AI reads them until you click the lock in a note’s header. Library settings › Permissions shows everything that was sent.', keys: [],
+    { ch: 'Use it', sel: '#btn-view-menu', title: 'Private by default', text: 'Your notes, questions and highlights stay on this computer: no AI reads them until you click the lock in a note’s header. What you write in a paper’s own panel goes with the paper. Library settings › Permissions shows everything that was sent.', keys: [],
       actions: [{ label: 'See privacy settings', run: settings('privacy') }] },
     { ch: 'Use it', sel: '#btn-view-menu', title: 'You’re set up', text: 'The routine from here: add papers as you find them, write a summary for each one you read, ask when you’re stuck, and do Review when it shows a count. Find any action by name in the command palette, press ? for every shortcut, and Settings › Tutorials has both tours again.', keys: ['general.palette', 'general.shortcuts', 'help.guide'] },
   ];

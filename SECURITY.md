@@ -561,8 +561,11 @@ Three smaller ways are not the library itself, but can carry words of it:
 ### What is private
 
 - An item is private if its file says `private: true`, or if its type is private by default and it doesn't say `private: false`.
-- Out of the box everything you write is private: **notes** (including notes on a paper, and those you wrote in Zotero),
-  **open questions** and **highlights** (fragments). **Papers** are shareable.
+- Out of the box what you write as an item of its own is private: **notes** (also those attached to a paper, and those you
+  wrote in Zotero), **open questions** and **highlights** (fragments). **Papers** are shareable.
+- **Your summary** and the **Notes** box in a paper's own panel are part of the paper. They go to the AI with it, and are
+  private when the paper is. The page says so above the Notes box when an AI is connected, and the line under an answer says
+  when they went along. To keep a thought here, lock the paper or write a separate note.
 - A fragment or note attached to a private parent is private too, whatever it says itself.
 - The check fails closed: if the library can't be read to tell what's private, every note counts as private and no prompt is sent.
 - A library saved with the first defaults (questions and standalone notes only) is upgraded to these.
@@ -622,7 +625,8 @@ This holds until you unlock it. The few cases that can't be told are under *Limi
 - a Markdown link to its file (`[text](note.md)`, also with `%20` in it, as a reference, or as an `obsidian://` address).
 - A web address is left alone.
 
-**Sent as before:** shareable papers, fragments, summaries and notes that the question needs, and what you type.
+**Sent as before:** the shareable papers that the question needs (with your summary and notes in their panel), the notes,
+questions and highlights you marked shareable, and what you type.
 
 ### Made private, or deleted, later
 

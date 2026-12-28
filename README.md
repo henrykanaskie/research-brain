@@ -819,8 +819,9 @@ shows a summary and the graph refreshes.
 
 ## Private notes (your own ideas stay on your computer)
 
-Everything you write is **private** by default: notes, open questions and highlights. Papers themselves are
-shareable.
+Notes, open questions and highlights are **private** by default. Papers are shareable, and what you write in a
+paper's own panel (**Your summary** and **Notes**) goes with the paper: lock the paper, or write a separate note, to keep
+it on your computer.
 
 - Private items never go to an AI and are left out of exports; search and the map still use them.
 - Click the lock in a note's header to switch one item, or change the defaults in **Library settings › Privacy**.

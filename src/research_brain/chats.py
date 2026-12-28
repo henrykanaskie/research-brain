@@ -262,6 +262,11 @@ def _clean(m: dict) -> dict | None:
     if isinstance(wh, dict) and m["role"] == "assistant" and isinstance(wh.get("n"), int) and 0 <= wh["n"] <= 100000:
         out["withheld"] = {"n": wh["n"], "ids": [str(i)[:200] for i in (wh.get("ids") or [])[:5] if isinstance(i, str)]
                            if isinstance(wh.get("ids"), list) else []}
+    sent = m.get("sent")  # what of yours went with the papers (app/private_notice.py went_along): shown, never sent
+    if isinstance(sent, dict) and m["role"] == "assistant":
+        notes = [str(i)[:200] for i in sent["notes"][:200] if isinstance(i, str)] if isinstance(sent.get("notes"), list) else []
+        if notes or sent.get("private") is True:
+            out["sent"] = {**({"notes": notes} if notes else {}), **({"private": True} if sent.get("private") is True else {})}
     if m["role"] == "assistant" and isinstance(m.get("left_out"), int) and 0 < m["left_out"] <= 100000:  # see left_out: shown, never sent
         out["left_out"] = int(m["left_out"])
     wk = m.get("week")  # the weekly memory that went along (app/weeks_api.py): shown under the answer, never sent

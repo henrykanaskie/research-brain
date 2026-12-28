@@ -1729,7 +1729,7 @@ function loadThread() {
 function saveThread() {
   // a question whose answer failed isn't kept: "Try again" asks it afresh
   const keep = ASK.thread.filter((m, i, a) => !m.pending && !m.error && !(m.role === "user" && a[i + 1] && a[i + 1].error)).slice(-THREAD_MAX)
-    .map((m) => ({ role: m.role, content: m.content, ...(m.sel ? { sel: m.sel } : {}), ...(m.sources ? { sources: m.sources } : {}), ...(m.views ? { views: m.views } : {}), ...(m.citecheck ? { citecheck: m.citecheck } : {}) }));
+    .map((m) => ({ role: m.role, content: m.content, ...(m.sel ? { sel: m.sel } : {}), ...(m.sources ? { sources: m.sources } : {}), ...(m.views ? { views: m.views } : {}), ...(m.sent ? { sent: m.sent } : {}), ...(m.citecheck ? { citecheck: m.citecheck } : {}) }));
   try { keep.length ? localStorage.setItem(THREAD_KEY(), JSON.stringify(keep)) : localStorage.removeItem(THREAD_KEY()); } catch { }
 }
 window.addEventListener("storage", (e) => { if (e.key === THREAD_KEY() && !ASK.busy) { ASK.thread = loadThread(); renderAsk(); } });
@@ -1909,9 +1909,9 @@ function renderAsk() {
   if (!ASK.thread.length) {
     const blocked = ASK.ok === false;
     askLog.innerHTML = `<div class="ask-empty">
-      <p>${blocked ? esc(ASK.why) : `Ask ${esc(ASK.ai)} anything about <i>${esc(window.RBTitle && S.note ? window.RBTitle.text(S.note.title) : S.note && S.note.title || "this paper")}</i>. It reads the paper and your shareable notes on it, and knows which page you're on.`}</p>
+      <p>${blocked ? esc(ASK.why) : `Ask ${esc(ASK.ai)} anything about <i>${esc(window.RBTitle && S.note ? window.RBTitle.text(S.note.title) : S.note && S.note.title || "this paper")}</i>. It reads the paper, with your summary and notes on it, and knows which page you're on.`}</p>
       ${blocked ? "" : EXAMPLES.map((q) => `<button type="button" data-q="${esc(q)}">${esc(q)}</button>`).join("")}
-      ${blocked ? "" : `<p class="why">Select a passage and choose <b>Ask</b> to ask about just that part. Papers you marked private are never sent.</p>`}
+      ${blocked ? "" : `<p class="why">Select a passage and choose <b>Ask</b> to ask about just that part. Private notes and highlights are left out.</p>`}
     </div>`;
   } else {
     const html = ASK.thread.map((m, i) => {
@@ -2057,7 +2057,7 @@ async function send(question, sel = ASK.sel) {
     const page = sel ? sel.page : (S.pages.length ? S.current : null);
     const r = await streamChat({ question, history, paper: ID, include_related: ASK.related, page, selection: sel ? sel.text : null },
       (t) => { pending.live = t; if (!raf) raf = requestAnimationFrame(paint); });
-    Object.assign(pending, { pending: false, content: r.answer || pending.live || "", sources: r.sources || [], ...((r.views || []).length ? { views: r.views } : {}), ...(r.citecheck ? { citecheck: r.citecheck } : {}) });
+    Object.assign(pending, { pending: false, content: r.answer || pending.live || "", sources: r.sources || [], ...((r.views || []).length ? { views: r.views } : {}), ...(r.sent ? { sent: r.sent } : {}), ...(r.citecheck ? { citecheck: r.citecheck } : {}) });
     delete pending.live;
   } catch (e) {
     Object.assign(pending, { pending: false, error: true, content: e.message || String(e), question, sel, ...(e.offline ? { offline: true } : {}) });

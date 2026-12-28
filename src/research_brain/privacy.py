@@ -8,9 +8,10 @@ What is private
 ---------------
     is_private(item)   `private: true` in the item (frontmatter), or the item's type is in the library's
                        "private by default" set and it has no explicit `private: false`. Defaults:
-                       {"question", "note", "fragment"}: everything you write (notes, including ones on a
-                       paper, questions, highlights) is private until you mark it shareable; papers (published
-                       work) are shareable. A fragment or note attached to a private parent is private too (the
+                       {"question", "note", "fragment"}: what you write as an item of its own (notes, also
+                       ones attached to a paper, questions, highlights) is private until you mark it shareable;
+                       papers (published work) are shareable, with what you write in their own panel (Your summary,
+                       Notes): that belongs to the paper, goes with it, and is private when the paper is. A fragment or note attached to a private parent is private too (the
                        parent wins over the child's own `private: false`). If the check itself can't be made
                        (the library couldn't be read), everything counts as private and nothing is sent.
     allow_ai(item, agent)   False for a private item, unless the agent is a local model server

@@ -173,3 +173,27 @@ def test_what_is_a_match_decided_on_this_computer(monkeypatch):
     assert pn.matches("Summarise my notes on turbulence", idx, None, ["p1"]) == {"n": 0, "ids": [], "own": True}
     assert pn.matches("Summarise my notes on turbulence", idx, None, ["open"]) is None  # a note of theirs was sent
     assert pn.matches("Help with my project on turbulence", idx, None) is None  # their own work, not their notes
+
+
+def test_the_page_is_told_when_what_you_wrote_on_a_paper_went_with_it(server):  # noqa: F811
+    """Your summary and the Notes box belong to the paper and go with it. The page is told so, and the AI isn't told that
+    your notes are private when it has them."""
+    from research_brain import chats
+    srv, c = server
+    paper, _idea, _secret = _library(c)
+    c.put(f"/api/notes/{paper['id']}", json={"body": "The numbat remark of mine on this paper.", "summary": ""})
+    bare = c.post("/api/notes", json={"type": "paper", "title": "Sourdough hydration", "abstract": "Bread flour and water."}).json()
+    fb = _use(srv, FakeBackend(script=["An answer."] * 9))
+    try:
+        for url, more in (("/api/chat/stream", {"paper": paper["id"]}), ("/api/chat/stream", {}), ("/api/general/stream", {"attach": [paper["id"]]})):
+            d = _ask(c, "What did I write in my notes on the Hall thruster oscillations?", url=url, **more)
+            assert "numbat remark" in fb.prompts[-1], (url, more)
+            assert d["sent"] == {"notes": [paper["id"]]}, (url, more)
+            assert "They have notes that are marked private" not in fb.prompts[-1]  # NOTICE_NONE
+        kept = chats._clean({"role": "assistant", "content": "It is.", "sent": {**d["sent"], "x": 1}})
+        assert kept["sent"] == {"notes": [paper["id"]]}
+        d = _ask(c, "How much water?", url="/api/chat/stream", paper=bare["id"])
+        assert "sent" not in d and "numbat remark" not in fb.prompts[-1]
+    finally:
+        from research_brain import agents
+        agents.unregister(fb.id)

@@ -22,7 +22,7 @@ What counts as a match (any of these, for a private note, question or paper; hig
               ("my notes", "my report", "what I wrote");
 and when the user asks for their notes in so many words ("my notes", "what I wrote": _NOTES_RE, narrower than
 the list above, so "help with my homework" or "in our lab" says nothing), nothing above matched, and no note of
-theirs was sent, the AI is told their notes are private and that it cannot know whether any is about the question
+theirs was sent (nor what they wrote in a paper's own panel, which goes with the paper), the AI is told their notes are private and that it cannot know whether any is about the question
 (NOTICE_NONE; the count shown to the user is then 0: "your notes are private").
 
 What the AI's provider can learn from the notice: that this user has private notes close to a question the user
@@ -84,7 +84,22 @@ def _norm(s: str) -> str:
     return " ".join(privacy.words(s or ""))
 
 
-def matches(question: str, idx: dict, embedder, sent_ids=()) -> dict | None:
+def went_along(context: str, by_id: dict, agent) -> dict:
+    """What the page says went to the AI with an answer beside the papers (the response field "sent", static/privacy.js):
+    {"notes": the papers whose notes or summary of yours are in the context, "private": True when the AI may read private
+    items}. What you write in a paper's own panel belongs to the paper and goes with it."""
+    said, notes = None, []
+    for i in privacy.mentioned_ids(context, limit=2000):
+        n = by_id.get(i) or {}
+        mine = [" ".join(str(n.get(k) or "").split())[:60] for k in ("summary", "body")] if n.get("type") == "paper" else []
+        if any(mine):
+            said = said or " ".join(context.split())
+            if any(m and m in said for m in mine):
+                notes.append(i)
+    return {**({"notes": notes[:200]} if notes else {}), **({"private": True} if privacy.local_exception(agent) else {})}
+
+
+def matches(question: str, idx: dict, embedder, sent_ids=(), sent_notes=()) -> dict | None:
     """{"n": how many private notes match, "ids": the first few, "own": the question refers to the user's own
     writing}, or None when there is nothing to say. Runs on this computer; the result's ids never go to an AI."""
     by_id = idx.get("by_id") or {}
@@ -113,19 +128,25 @@ def matches(question: str, idx: dict, embedder, sent_ids=()) -> dict | None:
     if found:
         order = sorted(found, key=lambda i: -found[i])
         return {"n": len(order), "ids": order[:MAX_IDS], "own": own}
-    if _NOTES_RE.search(question or "") and not any(by_id.get(i, {}).get("type") not in (None, "paper") for i in sent_ids):
+    if _NOTES_RE.search(question or "") and not sent_notes and not any(by_id.get(i, {}).get("type") not in (None, "paper") for i in sent_ids):
         return {"n": 0, "ids": [], "own": True}  # "my notes", none sent, and the user's notes are private
     return None
 
 
 def apply(context: str, question: str, extra: dict, idx_fn, embedder, agent) -> str:
     """The context with the notice after it when private notes that match were withheld from this agent, and
-    extra["withheld"] for the page. Unchanged otherwise, and on any failure."""
+    extra["withheld"] for the page, with extra["sent"] (went_along). Unchanged otherwise, and on any failure."""
     try:
         extra.pop("withheld", None)
-        if agent is None or privacy.local_exception(agent):
-            return context  # no AI, or one that reads private notes: it has them
-        got = matches(question, idx_fn(), embedder, [s.get("id") for s in extra.get("sources") or []])
+        extra.pop("sent", None)
+        if agent is None:
+            return context
+        if sent := went_along(context, idx_fn().get("by_id") or {}, agent):
+            extra["sent"] = sent
+        if privacy.local_exception(agent):
+            return context  # one that reads private notes: it has them
+        got = matches(question, idx_fn(), embedder, [s.get("id") for s in extra.get("sources") or []],
+                      (extra.get("sent") or {}).get("notes") or ())
         if not got:
             return context
         extra["withheld"] = {"n": got["n"], "ids": got["ids"]}

@@ -75,7 +75,7 @@
     b.setAttribute('aria-pressed', on ? 'true' : 'false');
     b.title = on
       ? `Private${inherited ? (n.type === 'fragment' || n.parent ? ' (its parent is private)' : ' by default for this type') : ''}: never sent to an AI agent and left out of exports. Click to make it shareable.`
-      : 'Shareable: the AI features can read it and exports include it. Click to make it private.';
+      : `Shareable: the AI features can read it${n.type === 'paper' ? ', with your summary and notes on it,' : ''} and exports include it. Click to make it private.`;
   }
 
   async function toggle() {
@@ -99,7 +99,7 @@
   hook();
 
   // ---------------------------------------------------------------- Library settings section
-  const KIND_LABEL = { note: 'Notes (including notes on a paper)', question: 'Open questions', paper: 'Papers', fragment: 'Highlights' };
+  const KIND_LABEL = { note: 'Notes', question: 'Open questions', paper: 'Papers', fragment: 'Highlights' };
 
   /** How big a send was: its text, and the pictures that went with it (writing out a scan always sends its pages). */
   function sendSize(e) {
@@ -117,6 +117,7 @@
     const counts = el('p', { class: 'ls-p' });
     const logBox = el('div', { class: 'pv-log-wrap' });
     sec.append(el('div', { class: 'ls-p', text: 'Private by default (an item can still be marked either way):' }), kindsBox,
+      el('p', { class: 'ls-p', id: 'pv-paper-notes', text: 'Your summary and notes in a paper’s own panel belong to the paper. They go to the AI with it, unless the paper is private.' }),
       el('label', { class: 'ls-check' }, local, el('span', { text: 'Let a local model server (Ollama, LM Studio, … on this computer) read private items. Cloud agents never do.' })),
       counts, el('div', { class: 'ls-h', text: 'What was sent to AI' }),
       el('p', { class: 'ls-p', text: 'Every request to an AI agent, newest first: when, which agent and model, what for, which items, and how big. The log holds ids only, never content (state/ai_log.jsonl in your library).' }),
@@ -190,18 +191,21 @@
     const w = m && m.withheld && typeof m.withheld === 'object' ? m.withheld : null;
     const nodes = R && R.S && R.S.nodes;
     const seen = new Set();
+    const sent = m && m.sent && typeof m.sent === 'object' ? m.sent : {};
+    const noted = new Set(Array.isArray(sent.notes) ? sent.notes : []);  // papers your own notes went along with
     let papers = 0, fragments = 0, notes = 0;
-    for (const s of [...(m && m.sources || []), ...(m && m.passages || [])]) {
+    for (const s of [...(m && m.sources || []), ...(m && m.passages || []), ...[...noted].map((id) => ({ id }))]) {
       const id = s && s.id;
       if (!id || seen.has(id)) continue;
       seen.add(id);
-      const t = (nodes && nodes.get(id) && nodes.get(id).type) || '';
+      const t = noted.has(id) ? 'paper' : (nodes && nodes.get(id) && nodes.get(id).type) || '';
       if (t === 'paper') papers++;
       else if (t === 'fragment') fragments++;
       else notes++;
     }
     const sentParts = [];
-    if (papers) sentParts.push(`${papers} ${papers === 1 ? 'paper' : 'papers'}`);
+    const them = `with your notes on ${noted.size === 1 ? 'it' : 'them'}`;
+    if (papers) sentParts.push(`${papers} ${papers === 1 ? 'paper' : 'papers'}${!noted.size ? '' : noted.size === papers ? ` ${them}` : ` (${noted.size} ${them})`}`);
     if (fragments) sentParts.push(`${fragments} ${fragments === 1 ? 'fragment' : 'fragments'}`);
     if (notes) sentParts.push(`${notes} ${notes === 1 ? 'note' : 'notes'}`);
     const sentSummary = sentParts.length ? `Sent: ${sentParts.join(', ')}` : (R && R.S && R.S.chatGeneral ? 'Library not sent' : '');
@@ -222,9 +226,12 @@
     }
     if (!sentSummary) return null;
     const lockIco = '<svg width="11" height="11" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" aria-hidden="true"><rect x="3" y="6.2" width="8" height="5.8" rx="1.5"/><path d="M5 6.2V4.5a2 2 0 0 1 4 0v1.7"/></svg>';
-    return el('div', { class: 'msg-privacy', title: `What was sent to ${who} for this answer. Private notes are never sent unless you unlock them.` },
-      el('span', { class: 'priv-ic', html: lockIco }),
-      el('span', { text: `${sentSummary} · Private notes stayed local` }));
+    // said only where it is true and tells you something: you have private items, the AI may not read them, and nothing
+    // you wrote on a paper went along
+    const kept = papers + fragments + notes > 0 && !noted.size && !sent.private && nodes && [...nodes.values()].some((n) => n.private);
+    return el('div', { class: 'msg-privacy', title: `What was sent to ${who} for this answer. Your summary and notes on a paper go along with it, unless the paper is private.` },
+      kept ? el('span', { class: 'priv-ic', html: lockIco }) : null,
+      el('span', { text: `${sentSummary}${kept ? ' · Private notes not sent' : ''}` }));
   }
 
   /** Under an answer the AI wrote without some of the earlier ones (app/chats.py left_out; the message's `left_out`). */

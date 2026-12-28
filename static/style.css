@@ -332,6 +332,7 @@ body.resizing, body.resizing * { cursor: col-resize !important; user-select: non
 .sec-title { font: 600 13px var(--sans); color: var(--ink); }
 .sec-title .n { color: var(--ink-2); font-weight: 400; margin-left: 6px; font-variant-numeric: tabular-nums; }
 .hint { font-size: 12px; color: var(--ink-2); }
+.goes-along { margin: 0 0 8px; line-height: 1.45; }
 
 details.disclose > summary { cursor: pointer; list-style: none; display: inline-flex; align-items: baseline; gap: 6px; }
 details.disclose > summary::-webkit-details-marker { display: none; }

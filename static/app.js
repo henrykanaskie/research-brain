@@ -1192,6 +1192,7 @@
 
   /** Disable/enable every Claude-dependent control, keeping a hover tooltip explaining why. */
   function applyClaude(root = document) {
+    for (const el of $$('.with-ai', root)) el.hidden = !S.claudeOK;
     for (const b of $$('.needs-claude', root)) {
       const extraOff = b.dataset.off === '1'; // a local reason (e.g. empty summary)
       const off = !S.claudeOK || extraOff || b.classList.contains('busy');
@@ -6403,7 +6404,7 @@
       }
     }
     if (n.type === 'paper') {
-      acts.unshift(h('button', { class: 'btn btn-ask-paper needs-claude', 'data-act': 'ask-paper', title: `Talk with ${ai()} about this paper: it reads the paper and your notes on it`, onclick: () => chatAboutPaper(n.id) }, 'Ask about this paper'));
+      acts.unshift(h('button', { class: 'btn btn-ask-paper needs-claude', 'data-act': 'ask-paper', title: `Talk with ${ai()} about this paper: it reads the paper, with your summary and notes on it`, onclick: () => chatAboutPaper(n.id) }, 'Ask about this paper'));
     }
     if (n.type === 'paper') {
       const src = { crossref: 'Crossref', datacite: 'DataCite', arxiv: 'arXiv', pubmed: 'PubMed', openlibrary: 'Open Library', osti: 'OSTI', ntrs: 'NASA NTRS', 'translation-server': 'Zotero translation-server', s2: 'Semantic Scholar', page: 'the article page', zotero: 'Zotero' }[n.meta_source] || '';
@@ -6709,7 +6710,9 @@
       queueSave({ body: next });
       set('preview');
     });
-    const sec = section(title, null, head(h('div', { class: 'spacer' })), head(h('div', { class: 'seg', role: 'group' }, bEdit, bPrev)), editWrap, prev);
+    // what you write in a paper's own panel goes with the paper: said where you write it, when an AI can read it
+    const goes = n.type === 'paper' && !n.private ? h('p', { class: 'hint goes-along with-ai', hidden: !S.claudeOK, text: `${AI()} can read your summary and notes here along with the paper. To keep them on this computer, lock the paper or write a separate private note.` }) : null;
+    const sec = section(title, null, head(h('div', { class: 'spacer' })), head(h('div', { class: 'seg', role: 'group' }, bEdit, bPrev)), goes, editWrap, prev);
     set(mode);
     setTimeout(() => { if (!editWrap.hidden) autosizeBody(); }, 0);
     return sec;
@@ -8285,7 +8288,7 @@
     const keep = thread.filter((m, i, a) => !m.pending && !m.error && !m.failed && !(a[i + 1] && a[i + 1].error)).slice(-PAPER_THREAD_MAX)
       .map((m) => ({ role: m.role, content: m.content, ...(m.sel ? { sel: m.sel } : {}), ...(m.sources ? { sources: m.sources } : {}), ...(m.views ? { views: m.views } : {}), ...(m.given ? { given: m.given } : {}),
         ...(m.regionEdit ? { regionEdit: m.regionEdit } : {}), ...(m.citecheck ? { citecheck: m.citecheck } : {}),
-        ...(m.cut ? { cut: true } : {}), ...(m.stopped ? { stopped: true } : {}), ...((m.notes || []).length ? { notes: m.notes } : {}), ...(m.withheld ? { withheld: m.withheld } : {}), ...(m.left_out ? { left_out: m.left_out } : {}), ...(m.week ? { week: m.week } : {}), ...(m.weeks ? { weeks: m.weeks } : {}),
+        ...(m.cut ? { cut: true } : {}), ...(m.stopped ? { stopped: true } : {}), ...((m.notes || []).length ? { notes: m.notes } : {}), ...(m.withheld ? { withheld: m.withheld } : {}), ...(m.sent ? { sent: m.sent } : {}), ...(m.left_out ? { left_out: m.left_out } : {}), ...(m.week ? { week: m.week } : {}), ...(m.weeks ? { weeks: m.weeks } : {}),
         ...((m.images || []).length || m.imagesDropped ? { imagesDropped: (m.images || []).length || m.imagesDropped } : {}) }));  // images: only how many
     try { keep.length ? localStorage.setItem(`rb.paperChat.${id}`, JSON.stringify(keep)) : localStorage.removeItem(`rb.paperChat.${id}`); } catch { /* storage unavailable */ }
   }
@@ -8314,7 +8317,7 @@
       ...(m.deep ? { deep: m.deep } : {}),  // a deep research run it suggests (deepOffer)
       ...(m.citecheck ? { citecheck: m.citecheck } : {}),  // citations that could not be confirmed (static/citecheck.js)
       ...(m.pin ? { pin: { b: m.pin.b | 0 } } : {}),  // a part of it you pinned (paintChatMarks)
-      ...(m.cut ? { cut: true } : {}), ...(m.stopped ? { stopped: true } : {}), ...((m.notes || []).length ? { notes: m.notes } : {}), ...(m.withheld ? { withheld: m.withheld } : {}), ...(m.left_out ? { left_out: m.left_out } : {}), ...(m.week ? { week: m.week } : {}), ...(m.weeks ? { weeks: m.weeks } : {}),
+      ...(m.cut ? { cut: true } : {}), ...(m.stopped ? { stopped: true } : {}), ...((m.notes || []).length ? { notes: m.notes } : {}), ...(m.withheld ? { withheld: m.withheld } : {}), ...(m.sent ? { sent: m.sent } : {}), ...(m.left_out ? { left_out: m.left_out } : {}), ...(m.week ? { week: m.week } : {}), ...(m.weeks ? { weeks: m.weeks } : {}),
       ...((m.images || []).length || m.imagesDropped ? { imagesDropped: (m.images || []).length || m.imagesDropped } : {}) }));
   // images aren't kept with a saved conversation (only how many there were): "[2 images attached]"
   function imagesNote(n) { return `${n} image${n === 1 ? '' : 's'} attached`; }
@@ -8682,7 +8685,7 @@
         'How does this compare with what I wrote in my summary?',
       ];
       kids.push(h('div', { class: 'chat-empty' },
-        `${AI()} reads this paper (and your notes on it) and answers with page citations. Your private notes are never included.`,
+        `${AI()} reads this paper, with your summary and notes on it, and answers with page citations. Private notes and highlights are left out.`,
         examples.map((x) => h('button', { type: 'button', class: 'ex', text: x, onclick: () => { const ta = $('#chat-input'); ta.value = x; ta.dispatchEvent(new Event('input')); ta.focus(); } }))));
     } else if (!S.chat.length) {
       const examples = [
@@ -9245,7 +9248,7 @@
         ...(r.papers && (r.papers.items || []).length ? { papers: r.papers.items } : {}),
         ...(r.intent ? { intent: r.intent } : {}), ...((r.views || []).length ? { views: r.views } : {}), ...(!keep && r.given ? { given: r.given } : {}),
         ...(r.more && r.more.deep ? { deep: r.more.deep } : {}),
-        ...(!keep && r.withheld ? { withheld: r.withheld } : {}), ...(!keep && r.left_out ? { left_out: r.left_out } : {}), ...(!keep && r.week ? { week: r.week } : {}),
+        ...(!keep && r.withheld ? { withheld: r.withheld } : {}), ...(!keep && r.sent ? { sent: r.sent } : {}), ...(!keep && r.left_out ? { left_out: r.left_out } : {}), ...(!keep && r.week ? { week: r.week } : {}),
         ...(!keep && (r.notes || []).length ? { notes: [...(pending.notes || []), ...r.notes].slice(0, 6) } : {}),  // papers searched in place of web search (app/litsearch.py)  // private notes that matched and were not sent (static/privacy.js)
         ...(!keep && r.citecheck ? { citecheck: r.citecheck } : {}) });  // (static/citecheck.js) what was asked for (app/intent.py): static/harness.js offers it if missing
       if (!r.cut) {
@@ -10097,7 +10100,7 @@
     CMD.register({ id: 'chat.aboutPaper', title: 'Ask about this paper', group: 'Note',
       when: () => !!(S.cur && S.cur.type === 'paper'),
       aliases: ['talk about paper', 'chat with paper', 'discuss', 'explain this paper', 'question this paper'],
-      description: 'Opens a conversation about the open paper only: the agent reads the paper and your notes on it.',
+      description: 'Opens a conversation about the open paper only: the agent reads the paper, with your summary and notes on it.',
       run: () => chatAboutPaper(S.cur.id) });
     CMD.register({ id: 'chat.handoff', title: 'Continue on your phone', group: 'Research',
       when: () => keepable(S.chat).length > 0,
