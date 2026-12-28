@@ -312,6 +312,7 @@ class Library:
         self.shared_question = self.note(type="question", title=f"Why does the {SUBJECT} {ok('question')} happen?",
                                          body=SUBJECT, private=False, reach="agent")
         self.cards = [self.card(self.open_paper, word("card"), private), self.card(self.paper, word("papercard"), private)]
+        self.card(self.paper, word("plaincard"), False)  # not marked itself: its paper is what is private
         self.region = self.region_of(f"Region {ok('region')}", [self.open_paper, self.open_two, self.open_note, self.paper, self.mine])
         self.hidden_region = self.region_of(f"Region {word('region')}", [self.paper, self.mine])
         self.get("/api/graph")
@@ -837,7 +838,7 @@ def lock_one(lib: Library, what: str, private: bool = True) -> set[str]:
     r = lib.c.request("PATCH" if what == "card" else "POST", url, json={"private": private})
     assert r.status_code == 200, r.text
     return {word(w) for w in {
-        "card": "card", "paper": "papertitle abstract author venue papersummary file fulltext quote papercard finding pending answered",
+        "card": "card", "paper": "papertitle abstract author venue papersummary file fulltext quote papercard plaincard finding pending answered",
         "note": "notetitle tag summary body photo caption alias property", "highlight": "hltitle hlnote", "question": "question qbody answer",
         "linked": "linked linkedtext"}[what].split()}
 

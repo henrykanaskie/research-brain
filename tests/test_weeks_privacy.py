@@ -117,6 +117,27 @@ def test_what_a_hosted_ai_is_given_of_a_week(server, monkeypatch):  # noqa: F811
     _clean(block, ids)
 
 
+def test_a_private_item_named_with_one_word_stays_out_of_a_week_also_once_deleted(server, monkeypatch):  # noqa: F811
+    """One word is no title to look for in running text ("Notes" would match everything): the line itself says whose
+    it is, and the rest of the week still goes."""
+    srv, c = server
+    weeks = _clock(monkeypatch, 2026, 12, 9, 12, 0)
+    weeks.save_settings(on=True)
+    for title, private in (("Pangolins", True), ("Mounts", False)):
+        nid = c.post("/api/notes", json={"type": "note", "title": title, "body": "Short.", "private": private}).json()["id"]
+        _dated(srv, nid, "2026-12-08T10:00:00")
+        gone = nid if private else gone
+    assert "Pangolins" in str(c.get(f"/api/weeks/{WEEK}").json()["lines"])
+    for delete in (False, True):
+        if delete:
+            monkeypatch.setattr(weeks, "_now", lambda: dt.datetime(2027, 1, 20, 12, 0))
+            c.get(f"/api/weeks/{WEEK}")  # (the week is over: kept as it was)
+            c.delete(f"/api/notes/{gone}")
+            assert "Pangolins" in str(c.get(f"/api/weeks/{WEEK}").json()["lines"])
+        block, _info = weeks.for_ai([WEEK], FakeBackend())
+        assert "Mounts" in block and "Pangolins" not in block and weeks.PRIVATE_NOTE in block
+
+
 def test_a_model_on_this_computer_you_allowed_private_notes_gets_them_but_never_a_locked_entry(server, monkeypatch):  # noqa: F811
     srv, c = server
     weeks, ids, e = _week(srv, c, monkeypatch)
