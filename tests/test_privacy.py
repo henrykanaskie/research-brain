@@ -519,6 +519,15 @@ def test_ai_paths_refuse_or_filter_private(server):
         agents.unregister(fb.id)
 
 
+def test_a_slides_source_line_names_no_private_item(server):
+    """The line under a slide names the papers it cites; a slide file is shown to others, so a private one is "a note"."""
+    srv, c = server
+    paper, idea, secret = _library(c)
+    label = srv.slides_mod.ctx.cite_label
+    assert label(f"[[{paper['id']}]] p. 3") == "Hall thruster oscillations, p. 3"
+    assert label(f"[[{idea['id']}]]") == "a note" and label(f"[[{secret['id']}]] p. 3") == "a note, p. 3"
+
+
 def test_research_and_tools_never_see_private(server):
     """Research never sends private notes (reading one looks like a missing note); every agent tool leaves
     them out and remember refuses private sources or copied private text."""
