@@ -28,13 +28,13 @@ import sqlite3
 import tempfile
 import threading
 import time
-import traceback
 import unicodedata
 import uuid
 from contextlib import contextmanager
 from html.parser import HTMLParser
 from pathlib import Path
 
+from . import applog
 from .pdftext import extract
 from .scholar import ARXIV_URL_RE, clean_doi
 
@@ -927,7 +927,7 @@ def start_import(store, collection_key: str | None, include_pdfs: bool, include_
                         try:
                             on_item(r["id"], r["result"])
                         except Exception as e:
-                            print(f"[research_brain] after-import hook for {r['id']} failed: {e!r}")
+                            print(f"[research_brain] after-import hook for {r['id']} failed: {applog.why(e)}")
                     job[r["result"]] += 1
                     job["fragments"] += r["fragments"]
                     job["pdfs"] += int(r["pdf"])
@@ -941,14 +941,14 @@ def start_import(store, collection_key: str | None, include_pdfs: bool, include_
                         raise
                     if len(job["errors"]) < 50:
                         job["errors"].append(f"{it['title'][:120]}: {e}")
-                    traceback.print_exc()
+                    print(f"[research_brain] a Zotero item wasn't imported: {applog.why(e)}")
                 job["done"] += 1
             job["state"] = "done"
         except Exception as e:
             from .diskspace import FULL_MESSAGE, DiskFull, is_disk_full
             job["state"] = "error"
             job["message"] = str(e) if isinstance(e, DiskFull) else FULL_MESSAGE if is_disk_full(e) else str(e)
-            traceback.print_exc()
+            print(f"[research_brain] the Zotero import stopped: {applog.why(e)}")
         finally:
             job["current"] = ""
 

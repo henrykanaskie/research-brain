@@ -164,3 +164,4 @@ def test_papers_whose_pages_go_as_pictures_are_in_the_send_log(client, monkeypat
     assert r.status_code == 200 and "event: error" not in r.text, r.text
     entry = srv.privacy.read_log(1)[0]
     assert nid in entry["items"] and "" not in entry["items"]
+    assert entry["pictures"] == 1  # and how many pictures went

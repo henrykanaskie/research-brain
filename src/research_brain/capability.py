@@ -400,7 +400,7 @@ def _ask(b, prompt: str) -> str:
 
 def _ask_image(b, prompt: str) -> str:
     from . import agents
-    (prompt,) = agents.guard_send(b, "model check", prompt)
+    (prompt,) = agents.guard_send(b, "model check", prompt, pictures=1)
     return b.ask_images(prompt, [image_png()], system=SYSTEM, timeout=TIMEOUT)
 
 

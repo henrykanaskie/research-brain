@@ -46,7 +46,7 @@ import threading
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-from . import fsio, scout
+from . import applog, fsio, scout
 
 MAX_PARTS = 5
 MAX_QUERIES = 5
@@ -357,7 +357,7 @@ def start(store, *, note_id: str, title: str, idea: str, parts, queries, online:
             try:
                 on_done(get(store, rid) or {"id": rid})
             except Exception as e:
-                print(f"[research_brain] novelty: couldn't announce the finished check: {e!r}")
+                print(f"[research_brain] novelty: couldn't announce the finished check: {applog.why(e)}")
     if wait:
         work()
     else:
@@ -618,7 +618,7 @@ def _report_check(text: str, papers: list[dict]) -> dict:
         from . import citecheck
         return citecheck.check_report(text, citecheck.paper_texts(papers)) if text else {}
     except Exception as e:  # noqa: BLE001  (a report is never lost to its check)
-        print(f"[research_brain] report check: {e!r}")
+        print(f"[research_brain] report check: {applog.why(e)}")
         return {}
 
 
@@ -687,7 +687,7 @@ def resume(store, rid: str, *, ask=None, sim=None, on_done=None, wait: bool = Fa
                 try:
                     on_done(get(store, rid) or {"id": rid})
                 except Exception as e:
-                    print(f"[research_brain] novelty: couldn't announce the resumed check: {e!r}")
+                    print(f"[research_brain] novelty: couldn't announce the resumed check: {applog.why(e)}")
     if wait:
         work()
     else:

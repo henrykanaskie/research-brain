@@ -42,7 +42,7 @@ from pydantic import BaseModel
 from starlette.background import BackgroundTask
 from starlette.requests import ClientDisconnect
 
-from . import __version__, acquire, fsio, looks, metadata, migrate, paths, profiles, scholar, vaultcrypt, vaultzip
+from . import __version__, acquire, applog, fsio, looks, metadata, migrate, paths, profiles, scholar, vaultcrypt, vaultzip
 
 UPLOAD_MAX_MB = int(os.environ.get("RB_UPLOAD_MAX_MB", "150"))
 UI_STATE_MAX = 256 * 1024
@@ -280,7 +280,7 @@ def on_paper_added(nid: str, meta: dict | None = None) -> bool:
             return False
         return acquire.schedule(ctx.store, nid, meta, email=s["unpaywall_email"], hashes=ctx.hashes, on_done=_acquired)
     except Exception as e:
-        print(f"[research_brain] open-access lookup not started for {nid}: {e!r}")
+        print(f"[research_brain] open-access lookup not started for {nid}: {applog.why(e)}")
         return False
 
 
@@ -625,7 +625,7 @@ def on_linked_added(nid: str, meta: dict | None = None) -> bool:
             return False
         return on_paper_added(nid, meta)
     except Exception as e:
-        print(f"[research_brain] open-access lookup for linked paper {nid} skipped: {e!r}")
+        print(f"[research_brain] open-access lookup for linked paper {nid} skipped: {applog.why(e)}")
         return False
 
 

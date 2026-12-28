@@ -29,7 +29,7 @@ Functions other modules (the Research agent, the library map) can call without t
 """
 from __future__ import annotations
 
-from . import fsio
+from . import applog, fsio
 
 import datetime as dt
 import hashlib
@@ -617,7 +617,7 @@ def kick_refresh(store, idx_fn, embedder, slug: str) -> bool:
             except KeyError:
                 pass  # topic deleted meanwhile
             except Exception as e:
-                print(f"[research_brain] recommendations for topic {slug} failed: {e!r}")
+                print(f"[research_brain] recommendations for topic {slug} failed: {applog.why(e)}")
             finally:
                 with _run_lock:
                     _running.pop(slug, None)

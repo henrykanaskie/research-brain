@@ -257,3 +257,13 @@ def test_a_powerpoint_file_is_downloaded_as_a_deck_to_mimic(window, monkeypatch)
     assert got == [{"cloud": "c1", "note": {"id": "t1", "name": "Old review"}}]
     body, ctype = cf._multipart("Old review.pptx", PPTX, "application/vnd.openxmlformats-officedocument.presentationml.presentation")
     assert b'filename="Old review.pptx"' in body and b"presentationml" in body and PPTX in body
+
+
+def test_with_offline_on_no_onedrive_window_opens(monkeypatch):
+    """A OneDrive link dropped with Offline on: nothing goes to Microsoft, and you're told why."""
+    from research_brain import netgate
+    monkeypatch.setitem(sys.modules, "webview", None)  # opening a window would fail with an ImportError
+    monkeypatch.setenv("RB_OFFLINE", "1")
+    with pytest.raises(cf.CloudError, match="Offline"):
+        cf.Fetcher("http://127.0.0.1:1", None).fetch(LINK)
+    assert netgate.offline()

@@ -19,7 +19,7 @@ import secrets
 import threading
 from pathlib import Path
 
-from . import budget
+from . import applog, budget
 
 MAX_FILES = 3          # with one question
 KEEP = 12              # files remembered at once (the oldest is forgotten)
@@ -270,7 +270,7 @@ def _render_page(f: dict, idx: int) -> bytes | None:
         renders[idx] = png
         return png
     except Exception as e:  # noqa: BLE001
-        print(f"[research_brain] chatfiles render p.{idx + 1}: {e!r}")
+        print(f"[research_brain] chatfiles render p.{idx + 1}: {applog.why(e)}")
         return None
 
 

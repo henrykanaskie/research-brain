@@ -41,14 +41,16 @@ def register(backend: Backend) -> Backend:
 # copied private text refuses the call (PrivacyError, an AgentError) and the send is written to the audit
 # log. Callers that know more (the purpose, e.g. "chat") call guard_send first; the wrapper then sees the
 # same, already approved, text and neither checks nor logs it twice.
-def guard_send(backend: Backend, purpose: str, *parts: str, sources=None, approve=(), typed: int = 0) -> list[str]:
-    """typed: characters of the send that you typed (the question box), for AI usage's Input; 0 otherwise."""
+def guard_send(backend: Backend, purpose: str, *parts: str, sources=None, approve=(), typed: int = 0,
+               pictures: int = 0) -> list[str]:
+    """typed: characters of the send that you typed (the question box), for AI usage's Input; 0 otherwise.
+    pictures: how many go along with the text, for the send log (they can't be checked for private words)."""
     from .. import planlimits, privacy
     if purpose and purpose != "other":  # what the answer to this send is for (counted by the backend's wrapper)
         _purpose.p = (purpose, time.monotonic())
     # the plan's buffer (app/planlimits.py): nearly used up and not yet OK'd -> UsageBufferError (HTTP 409)
     planlimits.gate(getattr(backend, "id", ""))
-    return privacy.check_send(backend, purpose, list(parts), sources=sources, approve=approve, typed=typed)
+    return privacy.check_send(backend, purpose, list(parts), sources=sources, approve=approve, typed=typed, pictures=pictures)
 
 
 # ---------------------------------------------------------------- what comes back (AI usage, app/budget.py)
@@ -166,7 +168,7 @@ def _guard_backend(b: Backend) -> None:
         @functools.wraps(fn)
         def ask_images(prompt, images, *a, **kw):
             p = _take_purpose()
-            (prompt,) = guard_send(b, "other", prompt)
+            (prompt,) = guard_send(b, "other", prompt, pictures=len(images))
             return _counted_call(b, fn, prompt, images, *a, purpose=p, **kw)
         return ask_images
 
@@ -174,7 +176,7 @@ def _guard_backend(b: Backend) -> None:
         @functools.wraps(fn)
         def stream_images(prompt, images, *a, **kw):
             p = _take_purpose()
-            (prompt,) = guard_send(b, "other", prompt)
+            (prompt,) = guard_send(b, "other", prompt, pictures=len(images))
             return _counted_stream(b, iter(fn(prompt, images, *a, **kw)), p)
         return stream_images
 
@@ -503,7 +505,7 @@ def stream_images(instruction: str, context: str, images: list[tuple[str, str]],
     if not getattr(b, "reads_images", False):
         raise AgentError(f"Your AI agent ({b.name}) can't read images; switch to Claude, or a local vision model.")
     instruction, context = guard_send(b, purpose, instruction, context, sources=sources,
-                                      approve=lambda c: [join_parts(*c)], typed=typed)
+                                      approve=lambda c: [join_parts(*c)], typed=typed, pictures=len(images))
     prompt = join_parts(instruction, context)
     if hasattr(b, "stream_images"):
         yield from b.stream_images(prompt, images, system=system, heartbeat=heartbeat, **answer_kw(b, purpose))

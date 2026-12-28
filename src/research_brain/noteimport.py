@@ -795,7 +795,8 @@ def transcribe(backend, pngs: list[bytes], hint: str = "", note_id: str = "") ->
     prompt = (f"Transcribe these {n} page{'s' if n != 1 else ''} of handwritten notes." if n
               else "Transcribe these notes.") + (f" They're titled “{hint}”." if hint else "")
     images = [("image/png", base64.b64encode(p).decode("ascii")) for p in pngs]
-    (prompt,) = agents.guard_send(backend, "transcribe", prompt, sources=[note_id] if note_id else None)
+    (prompt,) = agents.guard_send(backend, "transcribe", prompt, sources=[note_id] if note_id else None,
+                                  pictures=len(images))
     md = backend.ask_images(prompt, images, system=TRANSCRIBE_SYSTEM)
     md = re.sub(r"\A```(?:markdown|md)?\s*\n(.*)\n```\s*\Z", r"\1", (md or "").strip(), flags=re.S)
     return tidy(md)

@@ -28,6 +28,8 @@ import threading
 import time
 from pathlib import Path
 
+from . import applog
+
 SCHEMA_VERSION = 1
 FTS_COLUMNS = ("title", "summary", "body", "quote", "abstract", "tags", "authors")
 # bm25 column weights, in FTS_COLUMNS order: a hit in the title counts most, then tags/authors
@@ -161,11 +163,11 @@ class MetaIndex:
                         self.rebuilds += 1
                         continue
                     if attempt >= 1:
-                        print(f"[research_brain] metadata index unavailable ({e!r}); reading note files directly")
+                        print(f"[research_brain] metadata index unavailable ({applog.why(e)}); reading note files directly")
                         self.ok = False
                         return
                     if self.path.exists():
-                        print(f"[research_brain] rebuilding {self.path.name} ({e})")
+                        print(f"[research_brain] rebuilding {self.path.name} ({applog.why(e)})")
                     self._delete_files()
                     if self.path.exists():  # Windows: another connection holds it open, so empty it in place
                         self._reset_in_place()
@@ -191,7 +193,7 @@ class MetaIndex:
 
     def _recover(self, err: Exception) -> None:
         """A query failed mid-run (file deleted or corrupted underneath us): rebuild from the files."""
-        print(f"[research_brain] metadata index error ({err!r}); rebuilding")
+        print(f"[research_brain] metadata index error ({applog.why(err)}); rebuilding")
         with self.lock:
             self._close()
             self._delete_files()
@@ -351,7 +353,7 @@ class MetaIndex:
         except (KeyError, OSError, UnicodeDecodeError):
             return None
         except Exception as e:  # one unreadable hand-edited file must not take down the whole library
-            print(f"[research_brain] skipping note {nid}: {e!r}")
+            print(f"[research_brain] skipping note {nid}: {applog.why(e)}")
             return None
 
     # ------------------------------------------------------------ hooks from Store

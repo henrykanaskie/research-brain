@@ -29,7 +29,7 @@ from pathlib import Path
 from fastapi import HTTPException
 from pydantic import BaseModel, ConfigDict, Field
 
-from . import fsio
+from . import applog, fsio
 
 
 class TakeIn(BaseModel):
@@ -274,7 +274,7 @@ def _safe(fn, default):
     try:
         return fn()
     except Exception as e:  # one side table that can't be updated must not stop the merge
-        print(f"[research_brain] PDF merge: {getattr(fn, '__name__', 'step')} failed: {e!r}")
+        print(f"[research_brain] PDF merge: {getattr(fn, '__name__', 'step')} failed: {applog.why(e)}")
         return default
 
 
@@ -289,7 +289,7 @@ def _move_hash(store, b_id: str, a_id: str) -> None:
                 d[a_id] = d.pop(b_id)
                 h._save(d)
     except Exception as e:
-        print(f"[research_brain] PDF merge: hash index not updated ({e!r}); it is rebuilt from the files")
+        print(f"[research_brain] PDF merge: hash index not updated ({applog.why(e)}); it is rebuilt from the files")
 
 
 _WIKI_RE = re.compile(r"\[\[([^\[\]\n|]+?)(?:\|([^\[\]\n]*))?\]\]")

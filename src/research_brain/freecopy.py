@@ -22,7 +22,7 @@ from __future__ import annotations
 
 import requests
 
-from . import openalex, scout
+from . import applog, openalex, scout
 
 VERSIONS = {"publishedVersion": "published", "acceptedVersion": "accepted", "submittedVersion": "preprint"}
 RANK = {"published": 0, "accepted": 1, "unknown": 2, "preprint": 3}
@@ -108,7 +108,7 @@ def find(p: dict, email: str = "", sources=None) -> dict | None:
             except (openalex.OpenAlexError, requests.RequestException, ValueError, KeyError):
                 continue
             except Exception as e:  # one source failing never stops the others
-                print(f"[research_brain] free copy lookup ({getattr(fn, '__name__', fn)}) failed: {e!r}")
+                print(f"[research_brain] free copy lookup ({getattr(fn, '__name__', fn)}) failed: {applog.why(e)}")
                 continue
             if any(c["version"] == "published" for c in found):
                 break  # nothing beats the published version

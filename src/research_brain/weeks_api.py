@@ -22,7 +22,7 @@ from __future__ import annotations
 from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel
 
-from . import weeks
+from . import applog, weeks
 
 router = APIRouter()
 _agent_fn = None
@@ -222,7 +222,7 @@ def status_changed(old: dict, note: dict) -> None:
         if note.get("question_status") != old.get("question_status") and note.get("question_status") == "answered":
             weeks.log("status", note["id"], to="answered")
     except Exception as e:
-        print(f"[research_brain] weekly memory: {e!r}")
+        print(f"[research_brain] weekly memory: {applog.why(e)}")
 
 
 def asked(extra: dict, answer: str = "") -> None:
@@ -238,7 +238,7 @@ def asked(extra: dict, answer: str = "") -> None:
         weeks.log("asked", str(extra.get("_thread") or extra.get("paper") or "library"), text=q,
                   make=kind if kind in weeks.MAKES and "```" in (answer or "") else "")
     except Exception as e:  # never worth a failed answer
-        print(f"[research_brain] weekly memory: {e!r}")
+        print(f"[research_brain] weekly memory: {applog.why(e)}")
 
 
 def route(question: str, make: str, given, extra: dict, agent) -> str:

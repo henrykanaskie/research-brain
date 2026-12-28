@@ -28,6 +28,8 @@ import sys
 import threading
 from pathlib import Path
 
+from . import applog
+
 VERSION = 1
 MAX_PAGES = 80           # as many pages as the stored text holds (app/pdftext.extract)
 MAX_ITEMS = 400          # tables and equations kept for one paper
@@ -245,7 +247,7 @@ def get(store, nid: str, build: bool = True, stop=None) -> dict | None:
         try:
             save(store, nid, d)
         except OSError as e:
-            print(f"[research_brain] tables and equations of {nid} were not kept: {e!r}")
+            print(f"[research_brain] tables and equations of {nid} were not kept: {applog.why(e)}")
         return d
 
 

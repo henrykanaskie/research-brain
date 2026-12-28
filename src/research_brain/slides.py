@@ -70,7 +70,7 @@ from pathlib import Path
 from fastapi import APIRouter, File, HTTPException, Response, UploadFile
 from pydantic import BaseModel
 
-from . import paths
+from . import applog, paths
 
 router = APIRouter()
 
@@ -1889,7 +1889,7 @@ def _draw(slide, prims: list[dict], sw: int, sh: int, figs: dict) -> list:
                     _chart_made(figs, pr.get("figure"))
                     blob = None
                 except Exception as e:  # noqa: BLE001 (the picture instead: the deck is still made)
-                    print(f"[research_brain] slides: figure {pr.get('figure')} stays a picture: {e!r}")
+                    print(f"[research_brain] slides: figure {pr.get('figure')} stays a picture: {applog.why(e)}")
             if blob is not None:
                 pic = _fit_picture(slide, blob, (X(pr["x"]), Y(pr["y"]), X(pr["w"]), Y(pr["h"])))
                 if str(pr.get("figure")).isdigit():
@@ -2002,7 +2002,7 @@ def chart_models(charts: dict | None) -> tuple[dict, dict]:
             why[str(k)] = str(e)
         except Exception as e:  # noqa: BLE001 (a block the reader trips on: its picture)
             why[str(k)] = "a chart the app could not read"
-            print(f"[research_brain] slides: chart {k} was not read for PowerPoint: {e!r}")
+            print(f"[research_brain] slides: chart {k} was not read for PowerPoint: {applog.why(e)}")
     return models, why
 
 
@@ -2189,7 +2189,7 @@ def _embed_fonts(prs, key: str, brand: bool = False) -> str:
         head, body = getattr(prs, "_rb_scheme", None) or (t["head"][0], t["body"][0])
         Fo.scheme(prs, head, body)
     except Exception as e:
-        print(f"[research_brain] slides: the theme's font scheme was not set: {e!r}")
+        print(f"[research_brain] slides: the theme's font scheme was not set: {applog.why(e)}")
     used: dict = {}
     try:
         used = Fo.faces_used(prs)
@@ -2198,7 +2198,7 @@ def _embed_fonts(prs, key: str, brand: bool = False) -> str:
         Fo.describe(prs)
         Fo.embed(prs, used)
     except Exception as e:  # the deck is still made, with the fonts named: the page says they are not in the file
-        print(f"[research_brain] slides: fonts were not embedded: {e!r}")
+        print(f"[research_brain] slides: fonts were not embedded: {applog.why(e)}")
     try:
         return Fo.export_note(Fo.not_embedded(prs, used or None))
     except Exception:
@@ -2776,7 +2776,7 @@ def template_deck(outline: dict, which: str, figs: dict, label, typ: dict | None
                     _chart_made(figs, n_fig)
                     blob = None
                 except Exception as e:  # noqa: BLE001 (the picture instead)
-                    print(f"[research_brain] slides: figure {n_fig} stays a picture: {e!r}")
+                    print(f"[research_brain] slides: figure {n_fig} stays a picture: {applog.why(e)}")
             if blob is not None:
                 placed = None
                 if pic_ph is not None:
@@ -2945,7 +2945,7 @@ def with_paper_figures(outline: dict) -> tuple[dict, dict]:
         from . import slides_paperfig as Pf
         return Pf.resolve(library(), outline)
     except Exception as e:  # noqa: BLE001 (the deck is still made: the slide keeps its "Insert" frame)
-        print(f"[research_brain] slides: paper figures were not placed: {e!r}")
+        print(f"[research_brain] slides: paper figures were not placed: {applog.why(e)}")
         return outline, {}
 
 
@@ -2959,7 +2959,7 @@ def _paper_pictures(info: dict) -> dict:
         try:
             png = Pf.image(store, f["note"], f["page"], f["box"], Pf.CROP_SIDE)
         except Exception as e:  # noqa: BLE001
-            print(f"[research_brain] slides: the figure of {f.get('note')} was not drawn: {e!r}")
+            print(f"[research_brain] slides: the figure of {f.get('note')} was not drawn: {applog.why(e)}")
             png = None
         if png:
             out[str(k)] = "data:image/png;base64," + base64.b64encode(png).decode("ascii")

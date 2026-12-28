@@ -27,6 +27,8 @@ import threading
 import time
 from pathlib import Path
 
+from . import applog
+
 try:
     import fcntl
 except ImportError:  # pragma: no cover (Windows)
@@ -604,7 +606,7 @@ class Memory:
                         self.refresh_core(k, build)
                         pending = None
                 except Exception as e:  # never kill the thread
-                    print(f"[research_brain] memory map refresh failed: {e!r}")
+                    print(f"[research_brain] memory map refresh failed: {applog.why(e)}")
         self._thread = threading.Thread(target=loop, daemon=True, name="rb-memory")
         self._thread.start()
 
@@ -751,7 +753,7 @@ def topics_snapshot(store, notes: list[dict]) -> dict | None:
             if rows or queue:
                 return {"topics": rows, "queue": queue}
         except Exception as e:
-            print(f"[research_brain] topics snapshot failed: {e!r}")
+            print(f"[research_brain] topics snapshot failed: {applog.why(e)}")
     # fallback: frontmatter fields `topics` (list) and `reading` / `reading_status` / `status`
     by_topic: dict[str, list[str]] = {}
     queue = []

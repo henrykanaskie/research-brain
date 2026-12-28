@@ -228,7 +228,7 @@ class Layout:
             if nid in found:
                 if p not in self._warned:
                     self._warned.add(p)
-                    print(f"[research_brain] {p} has the same id as {found[nid][2]} ({nid}); using the first. "
+                    print(f"[research_brain] two files have the id {nid}; using the first. "
                           "Remove the id: line from a copy to make it a note of its own.")
                 continue
             found[nid] = (*st, p)

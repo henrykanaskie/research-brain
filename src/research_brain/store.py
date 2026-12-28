@@ -28,7 +28,7 @@ from typing import Any
 
 import yaml
 
-from . import fsio
+from . import applog, fsio
 
 FIELDS_DEFAULTS: dict[str, Any] = {
     "type": "note",
@@ -219,7 +219,7 @@ class Store:
             from .meta import MetaIndex
             self.meta = MetaIndex(self)
         except Exception as e:
-            print(f"[research_brain] metadata index disabled: {e!r}")
+            print(f"[research_brain] metadata index disabled: {applog.why(e)}")
 
     @property
     def notes_dir(self) -> Path:
@@ -502,7 +502,7 @@ class Store:
             try:
                 fn(kind, nid)
             except Exception as e:
-                print(f"[research_brain] store listener failed: {e!r}")
+                print(f"[research_brain] store listener failed: {applog.why(e)}")
 
     def count(self) -> int:
         """How many notes there are, without copying them all (asked every 30 s)."""
@@ -526,7 +526,7 @@ class Store:
             except (KeyError, OSError, UnicodeDecodeError, AttributeError):
                 continue
             except Exception as e:  # one unreadable hand-edited file must not take down the whole library
-                print(f"[research_brain] skipping {p}: {e!r}")
+                print(f"[research_brain] skipping {nid}: {applog.why(e)}")
                 continue
         return out
 

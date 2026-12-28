@@ -24,7 +24,7 @@ import time
 import urllib.request
 import webbrowser
 
-from . import __version__, localauth, paths, serverwatch
+from . import __version__, applog, localauth, paths, serverwatch
 
 APP_NAME = "research brain"
 MIC_REASON = ("research brain listens in voice mode, so you can talk with the AI hands-free. What you say is "
@@ -279,7 +279,7 @@ def _dropped(header: _Header, drop_id: str, names) -> None:
         from webview.dom import _dnd_state
         paths = _drop_paths(_dnd_state["paths"], names)
     except Exception as e:
-        print(f"[research_brain] dropped files: {e!r}", file=sys.stderr)
+        print(f"[research_brain] dropped files: {applog.why(e)}", file=sys.stderr)
         paths = []
     win = header.win
     if win is None:
@@ -418,7 +418,7 @@ def run(url: str, start) -> int:
         from webview.dom import _dnd_state
         _dnd_state["num_listeners"] = max(1, int(_dnd_state.get("num_listeners") or 0))
     except Exception as e:
-        print(f"[research_brain] drop paths: {e!r}", file=sys.stderr)
+        print(f"[research_brain] drop paths: {applog.why(e)}", file=sys.stderr)
     header = _Header()
     # text_select: pywebview otherwise adds "body { user-select: none }" to every page, and nothing in the
     # window (answers, notes, papers) could be selected and copied

@@ -33,7 +33,7 @@ import threading
 
 MESSAGE = "Offline is on (Settings, Permissions), so research brain sent nothing to the internet."
 COVERS = ("Paper lookups: Semantic Scholar, OpenAlex, Crossref, DataCite, arXiv, PubMed, Open Library, OSTI, NTRS",
-          "Free copies and PDF downloads: Unpaywall, arXiv, publisher and repository pages, a PDF from a link",
+          "Free copies and PDF downloads: Unpaywall, arXiv, publisher and repository pages, a PDF from a link, OneDrive too",
           "Scout, Find papers, deep research and novelty checks looking for published papers, and the paper search an AI without web search gets",
           "Related papers, references and citation counts",
           "Checking for and downloading updates",

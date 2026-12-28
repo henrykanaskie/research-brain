@@ -718,9 +718,9 @@ private items. Anyone who can run programs as you can read the vault (see below)
 
 **Offline** (Settings, Permissions; or `RB_OFFLINE=1`) turns off every request in this list that research
 brain itself sends: each caller asks one gate first (`src/research_brain/netgate.py`), and with Offline on nothing is sent and
-the feature says so or goes on with what is on this computer. Two things are not covered, because they are not
-the app's own requests: your AI agent's provider (what you ask it still goes to its service, with any web search
-it does; use a model on this computer to send nothing), and the OneDrive sign-in window. `RB_METADATA=0` is the
+the feature says so or goes on with what is on this computer. One thing is not covered, because it is not
+the app's own request: your AI agent's provider (what you ask it still goes to its service, with any web search
+it does; use a model on this computer to send nothing). `RB_METADATA=0` is the
 older switch: it turns the paper lookups off, not the rest.
 
 - **Semantic Scholar, arXiv, Crossref**: DOIs, arXiv ids and titles, when you add a paper, open

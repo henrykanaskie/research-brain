@@ -25,13 +25,14 @@ import json
 import re
 import threading
 import time
-import traceback
 import uuid
 from pathlib import Path
 
 import numpy as np
 from fastapi import HTTPException
 from pydantic import BaseModel
+
+from . import applog
 
 PER_PAPER = 4        # candidate partners per paper
 BATCH = 60           # pairs per question to the agent
@@ -298,7 +299,7 @@ def _save_cache(d: dict) -> None:
         from . import fsio as _fsio  # Windows: retried while a scanner or sync client holds the file
         _fsio.replace(tmp, p)
     except OSError as e:
-        print(f"[research_brain] couldn't save {CACHE}: {e!r}")
+        print(f"[research_brain] couldn't save {CACHE}: {applog.why(e)}")
 
 
 def _key(a: str, b: str) -> str:
@@ -440,7 +441,7 @@ def _run(job: dict) -> None:
         except HTTPException as e:
             job["state"], job["message"] = "error", str(e.detail)
         except Exception as e:
-            traceback.print_exc()
+            print(f"[research_brain] looking for connections stopped: {applog.why(e)}")
             job["state"], job["message"] = "error", str(e)[:300]
 
 

@@ -32,7 +32,7 @@ import urllib.request
 import uuid
 from dataclasses import dataclass
 
-from . import localauth
+from . import applog, netgate, localauth
 from urllib.parse import parse_qs, quote, unquote, urlencode, urlsplit, urlunsplit
 
 SHAREPOINT = (".sharepoint.com", ".sharepoint.us", ".sharepoint-mil.us", ".sharepoint.cn", ".sharepoint.de")
@@ -277,18 +277,20 @@ class Fetcher:
             except CloudError as e:
                 out = {"cloud": msg_id, "error": str(e)}
             except Exception as e:  # never lose the window over it; say why in app.log
-                print(f"[research_brain] OneDrive download: {e!r}", file=sys.stderr)
+                print(f"[research_brain] OneDrive download: {applog.why(e)}", file=sys.stderr)
                 out = {"cloud": msg_id, "error": f"Couldn't download it from OneDrive ({type(e).__name__})."}
             try:
                 self.reply(out)
             except Exception as e:
-                print(f"[research_brain] OneDrive download reply: {e!r}", file=sys.stderr)
+                print(f"[research_brain] OneDrive download reply: {applog.why(e)}", file=sys.stderr)
 
     def fetch(self, url: str, on_signin=lambda: None, kind: str = "pdf") -> tuple[str, bytes]:
         k = KINDS[kind]
         link = parse(url)
         if link is None:
             raise CloudError("That isn't a link to a file in OneDrive.")
+        if not netgate.allowed():
+            raise CloudError(netgate.MESSAGE)
         if link.kind == "consumer":
             if kind == "deck":
                 raise CloudError("A personal OneDrive file can't be downloaded from its link. In OneDrive, Download "

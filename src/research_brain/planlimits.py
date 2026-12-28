@@ -50,7 +50,7 @@ import threading
 import time
 from pathlib import Path
 
-from . import cclogs, netgate
+from . import applog, cclogs, netgate
 
 STATE_FILE = "plan_usage.json"
 DEFAULT_BUFFER = 0.10
@@ -167,7 +167,7 @@ def _save() -> None:
         from . import fsio as _fsio  # Windows: retried while a scanner or sync client holds the file
         _fsio.replace(tmp, p)
     except OSError as e:
-        print(f"[research_brain] couldn't save plan usage: {e!r}")
+        print(f"[research_brain] couldn't save plan usage: {applog.why(e)}")
 
 
 def reset_for_tests() -> None:
@@ -278,7 +278,7 @@ def observe(ev, provider: str = "claude") -> None:
         elif provider == "codex":
             _codex_event(ev)
     except Exception as e:  # reading usage must never break an answer
-        print(f"[research_brain] plan usage: couldn't read an event: {e!r}")
+        print(f"[research_brain] plan usage: couldn't read an event: {applog.why(e)}")
 
 
 CALIB_V = 2
@@ -587,7 +587,7 @@ def refresh(provider: str, force: bool = False) -> bool:
             _save()
             return True
     except Exception as e:
-        print(f"[research_brain] plan usage: couldn't poll {provider}: {e!r}")
+        print(f"[research_brain] plan usage: couldn't poll {provider}: {applog.why(e)}")
         return False
     finally:
         with _lock:

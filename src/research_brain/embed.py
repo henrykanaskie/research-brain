@@ -7,7 +7,7 @@ changed notes are re-embedded.
 """
 from __future__ import annotations
 
-from . import fsio
+from . import applog, fsio
 
 import hashlib
 import json
@@ -100,7 +100,7 @@ class Embedder:
         except Exception as e:  # e.g. model download failed offline: degrade instead of breaking the app
             if self.kind == "tfidf":
                 raise
-            print(f"[research_brain] embedding model unavailable ({e!r}); falling back to TF-IDF")
+            print(f"[research_brain] embedding model unavailable ({applog.why(e)}); falling back to TF-IDF")
             self.kind = "tfidf"
             return self._matrix(docs)
 

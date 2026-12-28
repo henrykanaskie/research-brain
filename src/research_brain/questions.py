@@ -34,7 +34,7 @@ neither it, the library, the cards, the settings nor the day changed since its l
 """
 from __future__ import annotations
 
-from . import fsio
+from . import applog, fsio
 
 import datetime as dt
 import hashlib
@@ -214,7 +214,7 @@ def drop(store, qid: str) -> None:
             try:
                 shutil.move(str(p), dest)  # a trash on another disk
             except OSError as e:
-                print(f"[research_brain] couldn't move the evidence of {qid} to the trash: {e!r}")
+                print(f"[research_brain] couldn't move the evidence of {qid} to the trash: {applog.why(e)}")
         REV[0] += 1
 
 
@@ -478,7 +478,7 @@ def find_candidates(ctx: Context, q: dict, notes: list[dict] | None = None) -> l
     try:
         hits = ctx.chunk_index.search(text, k=CANDIDATES, per_note=PER_SOURCE + 1, notes=notes)
     except Exception as e:
-        print(f"[research_brain] question matching: passage search failed: {e!r}")
+        print(f"[research_brain] question matching: passage search failed: {applog.why(e)}")
         hits = []
     for p in hits:
         n = by_id.get(p["id"])
@@ -535,7 +535,7 @@ def find_candidates(ctx: Context, q: dict, notes: list[dict] | None = None) -> l
                             ref.update(parent=n.get("parent") or "", page=n.get("page"))
                         add({"kind": kind, "ref": ref, "score": s, "text": t, "title": n["title"]})
     except Exception as e:
-        print(f"[research_brain] question matching: note similarity failed: {e!r}")
+        print(f"[research_brain] question matching: note similarity failed: {applog.why(e)}")
 
     # 3) idea cards (app/cards.py), if that feature is installed
     cands = _card_search(text, 10)
@@ -796,7 +796,7 @@ def start_agent_search(ctx: Context, qid: str, scheduled: bool = False) -> bool:
         try:
             agent_scan(ctx, qid, scheduled=scheduled)
         except Exception as e:
-            print(f"[research_brain] agent search failed: {e!r}")
+            print(f"[research_brain] agent search failed: {applog.why(e)}")
         finally:
             AGENT_RUNNING.discard(qid)
             REV[0] += 1
@@ -1001,7 +1001,7 @@ class Matcher:
                 self.run_all(force=force)
             except Exception as e:
                 self.last_error = repr(e)
-                print(f"[research_brain] question matching failed: {e!r}")
+                print(f"[research_brain] question matching failed: {applog.why(e)}")
             finally:
                 with self._tlock:
                     if not self._due:

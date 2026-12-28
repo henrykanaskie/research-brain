@@ -12,6 +12,7 @@ from pathlib import Path
 from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel
 
+from . import applog
 from . import agents, budget, cancel as cancel_mod, formats, fsio, paths as _paths, privacy
 
 POLISH_LANGS = {"chart", "diagram", "mermaid", "svg", "page"}
@@ -75,7 +76,7 @@ def install(app: FastAPI, *, store, ai_agent, system_prompt: str, ai_errors: tup
                 tmp.write_text(json.dumps(d, ensure_ascii=False), encoding="utf-8")
                 fsio.replace(tmp, p)
             except OSError as e:
-                print(f"[research_brain] couldn't save a block repair: {e!r}")
+                print(f"[research_brain] couldn't save a block repair: {applog.why(e)}")
 
     def _polish_setting() -> dict:
         agent = ai_agent()

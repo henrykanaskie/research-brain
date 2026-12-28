@@ -16,6 +16,8 @@ import threading
 import time
 from pathlib import Path
 
+from . import applog
+
 DEBOUNCE = 0.3
 KEEPALIVE = 20.0
 
@@ -65,7 +67,7 @@ class EventBus:
             try:
                 fn(event)
             except Exception as e:
-                print(f"[research_brain] event listener failed: {e!r}")
+                print(f"[research_brain] event listener failed: {applog.why(e)}")
         for loop, q in subs:
             try:
                 loop.call_soon_threadsafe(_put_nowait, q, event)
@@ -193,4 +195,4 @@ class VaultWatcher:
                 self.on_change(outside)
             self.bus.publish({"type": "notes-changed", "ids": outside, "at": time.time()})
         except Exception as e:
-            print(f"[research_brain] live update failed: {e!r}")
+            print(f"[research_brain] live update failed: {applog.why(e)}")

@@ -27,7 +27,7 @@ from types import SimpleNamespace
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 
-from . import ocr, paths
+from . import applog, ocr, paths
 from .store import now_iso
 
 router = APIRouter()
@@ -151,7 +151,7 @@ class Recogniser:
                 if note.get("type") == "paper" and note.get("has_pdf") and self.consider(note["id"]):
                     n += 1
         except Exception as e:  # noqa: BLE001
-            print(f"[research_brain] text recognition: looking for scans failed: {e!r}")
+            print(f"[research_brain] text recognition: looking for scans failed: {applog.why(e)}")
         return n
 
     def _online_only(self, nid: str) -> bool:
@@ -242,7 +242,7 @@ class Recogniser:
                 if ocr.write_merged(store, nid, total_pages):
                     store.save(store.get(nid), touch=False)  # the library's index sees the new text
             except Exception as e:  # noqa: BLE001
-                print(f"[research_brain] text recognition: the text of {nid} could not be stored: {e!r}")
+                print(f"[research_brain] text recognition: the text of {nid} could not be stored: {applog.why(e)}")
         with self.lock:
             j["state"] = "cancelled" if stopped else "done"
 
@@ -331,7 +331,7 @@ def _status(nid: str) -> dict:
                 s = ocr.state(ctx.store, nid)
                 s.pop("stale", None)
         except Exception as e:  # noqa: BLE001
-            print(f"[research_brain] text recognition: {e!r}")
+            print(f"[research_brain] text recognition: {applog.why(e)}")
     info = _engine_info()
     return {"id": nid, **s, "engine": info["engine"], "engine_name": info["engine_name"], "why": info["why"],
             "auto": auto_on(), "job": job}

@@ -43,7 +43,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from urllib.parse import quote, urlencode
 
-from . import urlfetch
+from . import applog, urlfetch
 
 MAX_WORDS = 8            # search words sent
 MAX_QUERY_CHARS = 120
@@ -525,7 +525,7 @@ def apply(question: str, history, agent, context: str, extra: dict, prior: str =
     try:
         fb = fallback(question, history, getattr(agent, "name", "") if agent else "")
     except Exception as e:  # noqa: BLE001  (never worth a failed answer: it answers as before)
-        print(f"[research_brain] paper search in place of web search: {e!r}")
+        print(f"[research_brain] paper search in place of web search: {applog.why(e)}")
         return prior, context
     lead = fb["lead"] or prior
     if "read images" in (prior or ""):  # it can't see your images either: still said, with how many

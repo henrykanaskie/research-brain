@@ -234,6 +234,7 @@ def test_writing_out_a_scan_goes_the_way_of_every_send(client, srv, monkeypatch)
     assert write_out(nid).status_code == 200 and "Lab notebook" in Eyes.sent[-1]
     entry, = log()
     assert entry["items"] == entry["private_items"] == [nid] and entry["chars"] == len(Eyes.sent[-1])
+    assert entry["pictures"] == 1
 
     words = ("cathode erosion plume divergence measured argon krypton magnet coil anode sputter yield channel wall "
              "breathing oscillation probe sweep ionization thermal")

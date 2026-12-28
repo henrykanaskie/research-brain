@@ -21,6 +21,8 @@ from __future__ import annotations
 import json
 import re
 
+from . import applog
+
 KINDS = ("manim", "slides", "page", "python", "diagram", "chart")  # also the order that breaks a tie
 
 # (kind, weight, pattern). Weights: 5 an explicit request for that format, 3 a strong sign, 2 a usual sign, 1 a hint.
@@ -463,7 +465,7 @@ def asked(question: str) -> str:
     try:
         r = _asked_rules()
     except Exception as e:  # the answer is ordinary without the list
-        print(f"[research_brain] asked.json: {e!r}")
+        print(f"[research_brain] asked.json: {applog.why(e)}")
         return ""
     if len(" ".join(raw.split())) > r["max"]:
         return ""

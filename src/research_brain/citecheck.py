@@ -22,7 +22,7 @@ from __future__ import annotations
 
 import re
 
-from . import chunks, locate
+from . import applog, chunks, locate
 from .cards import PaperText, _norm
 
 SP = "[  ]"
@@ -435,6 +435,6 @@ def for_answer(answer: str, passages, by_id, fulltext) -> dict:
         res = check_answer(answer, passages if isinstance(passages, list) else [], resolve=resolve, fulltext=fulltext)
         mark_recognised(res)
     except Exception as e:  # noqa: BLE001
-        print(f"[research_brain] citation check: {e!r}")
+        print(f"[research_brain] citation check: {applog.why(e)}")
         return {}
     return {"citecheck": res} if res else {}

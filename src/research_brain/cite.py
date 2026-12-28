@@ -19,7 +19,7 @@ DTDs, entities and network access refused (see load_user_style / SECURITY.md).
 """
 from __future__ import annotations
 
-from . import fsio
+from . import applog, fsio
 
 import html
 import re
@@ -468,7 +468,7 @@ def ensure_keys(store, ids: list[str], notes: list[dict] | None = None) -> dict[
                         continue
                     set_citekey(store, nid, k)
                 except (KeyError, OSError) as e:
-                    print(f"[research_brain] couldn't save the citation key of {nid}: {e!r}")
+                    print(f"[research_brain] couldn't save the citation key of {nid}: {applog.why(e)}")
             out[nid] = k
         return out
 

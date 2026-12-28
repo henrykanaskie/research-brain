@@ -23,6 +23,8 @@ import io
 import re
 from pathlib import Path
 
+from . import applog
+
 MAX_IMAGES = 4          # pictures the app attaches to one question (each costs usage)
 LONG_SIDE = 1400        # pixels on a picture's long side
 MAX_REFS = 3            # pages, figures or tables looked up for one question
@@ -392,7 +394,7 @@ def gather(question: str, papers: list[dict], pdf_of, sees: bool, page: int | No
         try:
             idxs = auto_pages(pdf, page, limit=min(room, MAX_IMAGES))
         except Exception as e:  # noqa: BLE001
-            print(f"[research_brain] pdfvision auto: {p['id']}: {e!r}")
+            print(f"[research_brain] pdfvision auto: {p['id']}: {applog.why(e)}")
             return out
         if not idxs:
             return out
@@ -402,7 +404,7 @@ def gather(question: str, papers: list[dict], pdf_of, sees: bool, page: int | No
             try:
                 png = render(pdf, j, None)
             except Exception as e:  # noqa: BLE001
-                print(f"[research_brain] pdfvision render: {e!r}")
+                print(f"[research_brain] pdfvision render: {applog.why(e)}")
                 continue
             out["images"].append(("image/png", base64.b64encode(png).decode("ascii")))
             out["views"].append({"paper": p["id"], "title": title, "page": j + 1, "label": f"p. {j + 1}", "crop": False})
@@ -425,7 +427,7 @@ def gather(question: str, papers: list[dict], pdf_of, sees: bool, page: int | No
             try:
                 loc = _locate(pdf, r, page)
             except Exception as e:  # noqa: BLE001  (a damaged PDF: the next candidate)
-                print(f"[research_brain] pdfvision: {p['id']}: {e!r}")
+                print(f"[research_brain] pdfvision: {p['id']}: {applog.why(e)}")
                 continue
             if loc:
                 hit = (p, pdf, loc)
@@ -451,7 +453,7 @@ def gather(question: str, papers: list[dict], pdf_of, sees: bool, page: int | No
                 try:
                     png = render(pdf, j, box)
                 except Exception as e:  # noqa: BLE001
-                    print(f"[research_brain] pdfvision render: {e!r}")
+                    print(f"[research_brain] pdfvision render: {applog.why(e)}")
                     continue
                 out["images"].append(("image/png", base64.b64encode(png).decode("ascii")))
                 desc = (f"{label} of “{title}”, cropped from p. {j + 1}" if what == "crop"

@@ -39,7 +39,7 @@ from pathlib import Path
 
 import numpy as np
 
-from . import fsio
+from . import applog, fsio
 from . import units
 
 KINDS = ("claim", "equation", "quantity", "method")
@@ -443,7 +443,7 @@ class CardStore:
         except FileNotFoundError:
             return {"paper": pid, "cards": [], "extractions": []}
         except (OSError, ValueError) as e:
-            print(f"[research_brain] can't read {p.name}: {e!r}")
+            print(f"[research_brain] can't read {p.name}: {applog.why(e)}")
             return {"paper": pid, "cards": [], "extractions": [], "_unreadable": True}
         if not isinstance(data, dict):
             data = {"cards": data if isinstance(data, list) else []}
@@ -1046,7 +1046,7 @@ class CardIndex:
             try:
                 return self._dense(cards, texts), "dense"
             except Exception as e:
-                print(f"[research_brain] card embedding failed ({e!r}); using TF-IDF")
+                print(f"[research_brain] card embedding failed ({applog.why(e)}); using TF-IDF")
         from .textvec import TfidfVectorizer
         vec = TfidfVectorizer(stop_words="english", sublinear_tf=True, ngram_range=(1, 2), min_df=1)
         try:
@@ -1113,7 +1113,7 @@ class CardIndex:
                 fused[i] += 1.0 / (RRF_K + 1 + r)
                 hit[i] = True
         except Exception as e:
-            print(f"[research_brain] card search (dense) failed: {e!r}")
+            print(f"[research_brain] card search (dense) failed: {applog.why(e)}")
         bm = ChunkIndex._build_bm25(docs)
         if bm:
             vec, w = bm

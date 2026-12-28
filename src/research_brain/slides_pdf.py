@@ -28,6 +28,7 @@ import re
 import threading
 from functools import lru_cache
 
+from . import applog
 from . import slides_fonts as Fo
 from . import slides_math as Mx
 
@@ -779,7 +780,7 @@ class Drawer:
             try:
                 self.prim(p)
             except Exception as e:  # noqa: BLE001 (one shape that can't be drawn never loses the page)
-                print(f"[research_brain] slide PDF: a {p.get('type')} was left out: {e!r}")
+                print(f"[research_brain] slide PDF: a {p.get('type')} was left out: {applog.why(e)}")
 
     def Y(self, y: float) -> float:
         return self.H - y

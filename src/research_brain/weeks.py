@@ -33,7 +33,7 @@ import secrets
 import threading
 from pathlib import Path
 
-from . import fsio
+from . import applog, fsio
 
 WEEK_RE = re.compile(r"^(\d{4})-W(\d{2})$")
 # "add to this week: we moved the probe" (or "last week"), at the start of a chat question: stored, no AI call
@@ -266,7 +266,7 @@ def log(kind: str, id: str = "", **more) -> bool:
                 f.write(line)
         return True
     except Exception as e:  # a log line is never worth a failed request
-        print(f"[research_brain] weekly memory log: {e!r}")
+        print(f"[research_brain] weekly memory log: {applog.why(e)}")
         return False
 
 
@@ -322,7 +322,7 @@ def _by_id() -> dict:
         try:
             return _index_fn() or {}
         except Exception as e:
-            print(f"[research_brain] weekly memory: the library could not be read: {e!r}")
+            print(f"[research_brain] weekly memory: the library could not be read: {applog.why(e)}")
     try:
         return {n["id"]: n for n in _store.all()}
     except Exception:
@@ -422,7 +422,7 @@ def gather(key: str, by_id: dict | None = None) -> list[dict]:
             lines.append(_line("run", str(r["id"]), "Research", f"{what}: “{' '.join(str(r.get('title') or 'an idea').split())[:140]}”",
                                r.get("started_at") or "", nid if nid in by_id else "", own=1))
     except Exception as e:
-        print(f"[research_brain] weekly memory: runs: {e!r}")
+        print(f"[research_brain] weekly memory: runs: {applog.why(e)}")
     try:
         items = (_store.load_json("review.json") or {}).get("items") or {}
         k = sum(1 for it in items.values() if isinstance(it, dict)
@@ -430,7 +430,7 @@ def gather(key: str, by_id: dict | None = None) -> list[dict]:
         if k:
             lines.append(_line("reviews", "week", "Review", f"Reviewed {k} card{'' if k == 1 else 's'}", ""))
     except Exception as e:
-        print(f"[research_brain] weekly memory: reviews: {e!r}")
+        print(f"[research_brain] weekly memory: reviews: {applog.why(e)}")
     order = {g: i for i, g in enumerate(GROUPS)}
     lines.sort(key=lambda ln: (order.get(ln["group"], 99), str(ln.get("at") or ""), ln["id"]))
     return lines

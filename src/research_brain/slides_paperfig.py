@@ -36,6 +36,8 @@ import sys
 import threading
 from pathlib import Path
 
+from . import applog
+
 VERSION = 1
 MAX_PAGES = 80
 MAX_FIGURES = 60
@@ -385,7 +387,7 @@ def get(store, nid: str, stop=None) -> dict | None:
         try:
             _save(store, nid, d)
         except OSError as e:
-            print(f"[research_brain] the figures of {nid} were not kept: {e!r}")
+            print(f"[research_brain] the figures of {nid} were not kept: {applog.why(e)}")
         return d
 
 

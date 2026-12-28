@@ -32,6 +32,8 @@ import time
 from datetime import datetime
 from pathlib import Path
 
+from . import applog
+
 KEEP = 8 * 86400       # as long as the longest window, and a day
 EVERY = 60.0           # read again at most this often
 
@@ -183,7 +185,7 @@ def refresh_async(provider: str, tokens_of) -> None:
         try:
             scan(provider, tokens_of)
         except Exception as e:  # reading usage must never break anything
-            print(f"[research_brain] {provider}'s logs couldn't be read: {e!r}")
+            print(f"[research_brain] {provider}'s logs couldn't be read: {applog.why(e)}")
         finally:
             with _lock:
                 _st(provider)["running"] = False

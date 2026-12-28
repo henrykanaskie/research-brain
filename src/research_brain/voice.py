@@ -33,7 +33,7 @@ import time
 import urllib.request
 from pathlib import Path
 
-from . import paths
+from . import applog, paths
 
 MODEL_BASE = "https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.0/"
 FILES = {  # name: (sha256, size in bytes)
@@ -543,7 +543,7 @@ def warm_dictation() -> None:
         try:
             worker.hear(buf.getvalue(), GPU_MODEL, "", accurate=True)
         except Exception as e:
-            print(f"[research_brain] dictation warm-up: {e!r}")
+            print(f"[research_brain] dictation warm-up: {applog.why(e)}")
     threading.Thread(target=go, daemon=True, name="rb-dictation-warm").start()
 
 
@@ -561,5 +561,5 @@ def warm() -> None:
                 worker.proc.stdin.flush()                                               # not at the first sentence
                 worker.proc.stdout.readline()
         except Exception as e:
-            print(f"[research_brain] voice warm-up: {e!r}")
+            print(f"[research_brain] voice warm-up: {applog.why(e)}")
     threading.Thread(target=go, daemon=True, name="rb-voice-warm").start()

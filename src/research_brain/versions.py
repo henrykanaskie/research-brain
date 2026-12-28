@@ -27,7 +27,7 @@ import re
 import shutil
 from pathlib import Path
 
-from . import fsio
+from . import applog, fsio
 
 KEEP = 20          # versions kept per note
 GAP = 300          # seconds between automatic versions of one note
@@ -100,7 +100,7 @@ def before_save(store, note: dict, path) -> None:
         keep(store, note["id"], raw)
     except Exception as e:  # never in the way of a save
         if not isinstance(e, FileNotFoundError):
-            print(f"[research_brain] couldn't keep a version of {note.get('id')}: {e!r}")
+            print(f"[research_brain] couldn't keep a version of {note.get('id')}: {applog.why(e)}")
 
 
 def keep_current(store, nid: str, why: str) -> str | None:

@@ -35,6 +35,8 @@ import time
 from contextlib import contextmanager
 from contextvars import ContextVar
 
+from . import applog
+
 _lock = threading.Lock()
 _streams: dict[str, "Stream"] = {}
 _early: dict[str, float] = {}  # id -> when: cancelled before the stream began
@@ -209,7 +211,7 @@ def _run(fn) -> None:
     try:
         fn()
     except Exception as e:  # a hook never stops the others
-        print(f"[research_brain] stopping an answer: {e!r}")
+        print(f"[research_brain] stopping an answer: {applog.why(e)}")
 
 
 def stop(st: Stream) -> None:

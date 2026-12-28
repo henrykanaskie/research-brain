@@ -5751,7 +5751,7 @@ def api_general_stream(body: GeneralIn, request: Request):
     img_note = ((_image_note(mine) if mine else "") + (OWN_FIGURE_NOTE if body.own_figure and mine else "")) if images else ""
     try:  # the same privacy check and "What was sent to AI" log as every other call
         instruction, context = agents.guard_send(agent, "general-web", GENERAL_WEB_INSTRUCTION + note + img_note, context,
-                                                 sources=_sent_whole(extra), typed=_typed(body))
+                                                 sources=_sent_whole(extra), typed=_typed(body), pictures=len(images))
     except privacy.PrivacyError as e:
         raise HTTPException(403, str(e))
 
@@ -5870,7 +5870,7 @@ def _library_web_sse(body, instruction: str, context: str, images, extra: dict):
     agent = _ai_agent()
     try:
         instruction, context = agents.guard_send(agent, "chat-web", instruction, context, typed=_typed(body),
-                                                 sources=_sent_whole(extra))
+                                                 sources=_sent_whole(extra), pictures=len(images or []))
     except privacy.PrivacyError as e:
         raise HTTPException(403, str(e))
     extra = {**extra, "web": True}

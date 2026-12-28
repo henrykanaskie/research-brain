@@ -39,7 +39,7 @@ import threading
 import time
 import webbrowser
 
-from . import __version__, localauth, paths, serverwatch
+from . import __version__, applog, localauth, paths, serverwatch
 from .macwindow import APP_NAME, HEADER_H, LOADING, _quit_server, _status
 
 WEBVIEW2_KEY = "{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}"  # the Evergreen WebView2 Runtime's EdgeUpdate client
@@ -739,7 +739,7 @@ def _dropped(sender, args, drop_id: str) -> None:
     try:
         paths = _dropped_paths(args.get_AdditionalObjects())
     except Exception as e:
-        print(f"[research_brain] dropped files: {e!r}", file=sys.stderr)
+        print(f"[research_brain] dropped files: {applog.why(e)}", file=sys.stderr)
         paths = []
     sender.CoreWebView2.PostWebMessageAsJson(json.dumps({"rb": {"dropped": drop_id, "paths": paths}}))
 

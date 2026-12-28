@@ -77,10 +77,20 @@ def test_errors_are_logged_by_kind_and_place():
     assert applog.why(HTTPException(409, SECRET)) == "HTTPException (409)"
 
 
-@pytest.mark.parametrize("name", ["server", "finder", "metadata", "details", "citations", "cards_api", "regions",
-                                  "regions_api", "linked_api"])
-def test_these_files_never_print_an_errors_own_text(name):
+# what you typed in a terminal answers you there; and an error of the window itself (its title bar, the taskbar) has
+# nothing of yours in it, except for files dropped on it
+ANSWERS_YOU = {"cli.py", "launcher.py", "update_run.py"}
+WINDOW = {"macwindow.py", "winwindow.py"}
+
+
+def test_no_file_prints_an_errors_own_text():
     """An error's text can hold the query, link, file or note title it was about."""
-    src = (SRC / f"{name}.py").read_text(encoding="utf-8")
-    bad = [ln.strip() for ln in src.splitlines() if "print(" in ln and re.search(r"\{e(!r)?\}", ln)]
-    assert not bad and "traceback.print_exc" not in src, bad
+    bad = []
+    for f in sorted(SRC.rglob("*.py")):
+        if f.name in ANSWERS_YOU:
+            continue
+        for i, ln in enumerate(f.read_text(encoding="utf-8").splitlines(), 1):
+            if (f.name not in WINDOW or "drop" in ln) and (
+                    "print(" in ln and re.search(r"\{(e|err|exc|p)(!r)?\}", ln) or "traceback.print_exc" in ln):
+                bad.append(f"{f.name}:{i} {ln.strip()}")
+    assert not bad, "\n".join(bad)

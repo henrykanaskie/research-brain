@@ -24,6 +24,8 @@ from __future__ import annotations
 
 import re
 
+from . import applog
+
 REDIRECT_HOSTS = ("vertexaisearch.cloud.google.com",)
 MARK = "search result"
 NOTE = (" Your search tool returns redirect links named for the site, not the pages' own addresses: link a result "
@@ -113,7 +115,7 @@ def cards(store, question: str, answer: str):
         from . import finder
         return finder.from_answer(store, question, answer, resolve_link=lambda u: {})
     except Exception as e:  # noqa: BLE001  (cards are an extra: never worth a failed answer)
-        print(f"[research_brain] papers from the web answer: {e!r}")
+        print(f"[research_brain] papers from the web answer: {applog.why(e)}")
         return None
 
 
@@ -159,5 +161,5 @@ def stream(agent, instruction: str, context: str, system: str, finish, *, heartb
     except agents.AgentError as e:
         yield live.sse("error", {"detail": str(e)})
     except Exception as e:  # noqa: BLE001  (never leave the page waiting on a silent stream)
-        print(f"[research_brain] web answer failed: {e!r}")
+        print(f"[research_brain] web answer failed: {applog.why(e)}")
         yield live.sse("error", {"detail": f"Streaming failed: {e}"})

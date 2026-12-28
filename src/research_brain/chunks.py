@@ -15,7 +15,7 @@ second even for a large library). Only notes whose key changed are re-chunked an
 """
 from __future__ import annotations
 
-from . import fsio
+from . import applog, fsio
 
 import hashlib
 import json
@@ -562,7 +562,7 @@ class ChunkIndex:
                 try:
                     self._save()
                 except OSError as e:
-                    print(f"[research_brain] couldn't save passage index: {e!r}")
+                    print(f"[research_brain] couldn't save passage index: {applog.why(e)}")
 
     # ---- lexical side of hybrid retrieval
     @staticmethod
@@ -618,7 +618,7 @@ class ChunkIndex:
         except Exception as e:  # e.g. embedding model unavailable offline
             if self.embedder.kind == "tfidf":
                 raise
-            print(f"[research_brain] passage embedding failed ({e!r}); falling back to TF-IDF")
+            print(f"[research_brain] passage embedding failed ({applog.why(e)}); falling back to TF-IDF")
             self.embedder.kind = "tfidf"
             self._refresh_safe(universe)
         # ranked with the other spelling of any abbreviation added (expand_query); the absolute cosine reported as

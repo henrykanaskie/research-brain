@@ -31,6 +31,8 @@ import re
 from pathlib import Path
 from statistics import median
 
+from . import applog
+
 VERSION = 3
 MAX_SLIDES_READ = 200
 MAX_SHAPES = 300
@@ -550,7 +552,7 @@ def profile(tid: str) -> dict | None:
     try:
         got = read(p)
     except Exception as e:  # noqa: BLE001 (a deck that can't be profiled is still a template)
-        print(f"[research_brain] slides: the old deck could not be read for its structure: {e!r}")
+        print(f"[research_brain] slides: the old deck could not be read for its structure: {applog.why(e)}")
         return None
     got["file"] = stamp
     try:
@@ -940,7 +942,7 @@ def stamp(slide, taken: list[dict], kind: str) -> None:
                 tree.remove(el)
                 tree.insert(2, el)
         except Exception as e:  # noqa: BLE001 (a deck without its logo rather than no deck)
-            print(f"[research_brain] slides: the old deck's logo was not put on a slide: {e!r}")
+            print(f"[research_brain] slides: the old deck's logo was not put on a slide: {applog.why(e)}")
 
 
 def place(prof: dict | None, layout, title_ph, bodies: list) -> None:

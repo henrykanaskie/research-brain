@@ -42,7 +42,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-from . import scout
+from . import applog, scout
 
 DEPTHS = {
     "thorough": {"label": "Thorough", "per_query": 50, "refine": 10, "rounds": 3, "seeds": 12, "refs": 60,
@@ -561,7 +561,7 @@ class Search:
             try:
                 self._checkpoint(self.snapshot(step))
             except Exception as e:
-                print(f"[research_brain] deepsearch checkpoint ({step}): {e!r}")
+                print(f"[research_brain] deepsearch checkpoint ({step}): {applog.why(e)}")
 
     # ---- all of it
     def gather(self, store=None):

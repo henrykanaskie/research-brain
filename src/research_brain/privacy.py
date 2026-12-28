@@ -71,6 +71,8 @@ import time
 import unicodedata
 from pathlib import Path
 
+from . import applog
+
 SETTINGS_FILE = "privacy.json"
 LOG_FILE = "ai_log.jsonl"
 REPLY_FILE = "ai_replies.jsonl"
@@ -502,7 +504,7 @@ def _private_cards(private_notes: set) -> list[dict] | None:
         return [c for c in cards.card_store().all_cards()
                 if c.get("private") or str(c.get("paper") or "") in private_notes]
     except Exception as e:
-        print(f"[research_brain] privacy: couldn't read the idea cards: {e!r}")
+        print(f"[research_brain] privacy: couldn't read the idea cards: {applog.why(e)}")
         return None
 
 
@@ -512,7 +514,7 @@ def _rebuild(key) -> None:
     try:
         notes = list(_store.all())
     except Exception as e:  # fail closed: with no way to tell what's private, nothing goes to an AI
-        print(f"[research_brain] privacy index failed: {e!r}")
+        print(f"[research_brain] privacy index failed: {applog.why(e)}")
         notes, failed = [], True
     kinds_set = set(settings()["private_by_default"])
     by_id = {n["id"]: n for n in notes if isinstance(n, dict) and n.get("id")}
@@ -723,7 +725,8 @@ def _log_path() -> Path | None:
     return None if d is None else d / LOG_FILE
 
 
-def log_send(agent, purpose: str, item_ids, n_chars: int, library_list=None, typed_chars: int = 0) -> dict | None:
+def log_send(agent, purpose: str, item_ids, n_chars: int, library_list=None, typed_chars: int = 0,
+             pictures: int = 0) -> dict | None:
     """Append one line to vault/state/ai_log.jsonl (no content). Never raises. `library_list`: the papers named
     only in the library list (titles, app/libctx.py catalog), kept apart from the items whose text was sent.
     `typed_chars`: how much of the send is what you typed (your question, a follow-up, text you pasted into the box);
@@ -745,6 +748,8 @@ def log_send(agent, purpose: str, item_ids, n_chars: int, library_list=None, typ
              "kind": str(getattr(agent, "kind", "") or ""), "model": model, "purpose": str(purpose or "other")[:40],
              "items": ids, "private_items": [i for i in ids if is_private_id(i)], "chars": int(n_chars or 0),
              "typed_chars": max(0, min(int(typed_chars or 0), int(n_chars or 0)))}
+    if pictures:
+        entry["pictures"] = int(pictures)
     lib = list(dict.fromkeys(str(i) for i in (library_list or []) if i and str(i) not in ids))[:2000]
     if library_list is not None:
         entry["library_list"] = lib
@@ -762,7 +767,7 @@ def log_send(agent, purpose: str, item_ids, n_chars: int, library_list=None, typ
             with os.fdopen(fd, "a", encoding="utf-8", newline="\n") as f:
                 f.write(line)
     except OSError as e:
-        print(f"[research_brain] couldn't write the AI log: {e!r}")
+        print(f"[research_brain] couldn't write the AI log: {applog.why(e)}")
         return None
     return entry
 
@@ -784,7 +789,7 @@ def _append(p: Path, entry: dict) -> bool:
             with os.fdopen(fd, "a", encoding="utf-8", newline="\n") as f:
                 f.write(line)
     except OSError as e:
-        print(f"[research_brain] couldn't write {p.name}: {e!r}")
+        print(f"[research_brain] couldn't write {p.name}: {applog.why(e)}")
         return False
     return True
 
@@ -859,7 +864,7 @@ def _akey(agent, text: str, index_key) -> tuple:
     return (getattr(agent, "id", None), hash(text), len(text), index_key)
 
 
-def check_send(agent, purpose: str, parts, *, sources=None, approve=(), typed: int = 0) -> list[str]:
+def check_send(agent, purpose: str, parts, *, sources=None, approve=(), typed: int = 0, pictures: int = 0) -> list[str]:
     """What the agents layer calls before anything reaches a model: scrub each of `parts` (the outgoing
     strings), guard them, log the send, and remember the strings it approved, plus `approve` (strings, or a
     function of the scrubbed parts returning the exact strings a nested call will see), so the backend's
@@ -888,7 +893,7 @@ def check_send(agent, purpose: str, parts, *, sources=None, approve=(), typed: i
         joined = "\n".join(clean)
         listed, rest = split_library_list(joined)
         log_send(agent, purpose, list(sources or []) + mentioned_ids(rest), len(joined),
-                 library_list=mentioned_ids(listed, limit=2000) if listed else None, typed_chars=typed)
+                 library_list=mentioned_ids(listed, limit=2000) if listed else None, typed_chars=typed, pictures=pictures)
     extra = approve(clean) if callable(approve) else approve
     with _lock:
         for s in list(clean) + list(extra or ()):

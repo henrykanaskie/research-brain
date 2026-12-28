@@ -34,7 +34,7 @@ from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import Response
 from pydantic import BaseModel
 
-from . import bibexport, cite, fsio, paths, provenance
+from . import applog, bibexport, cite, fsio, paths, provenance
 
 router = APIRouter()
 ctx = SimpleNamespace(store=None, vault=None, note_refs=None, exporter=None)
@@ -544,7 +544,7 @@ class AutoExporter:
                     if any(x.get("busy") for x in done):  # a file couldn't be written just now: try again soon
                         self._last_sig = None
             except Exception as e:  # never let the thread die
-                print(f"[research_brain] auto-export failed: {e!r}")
+                print(f"[research_brain] auto-export failed: {applog.why(e)}")
 
     def run_all(self) -> list[dict]:
         exports = _load_exports(self.vault)

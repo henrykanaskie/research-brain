@@ -34,7 +34,7 @@ import time
 from pathlib import Path
 from typing import Callable
 
-from . import fsio
+from . import applog, fsio
 from . import netgate
 from . import urlfetch
 
@@ -347,7 +347,7 @@ def schedule(store, nid: str, meta: dict | None = None, **kw) -> bool:
             with _sem, cancel.job(f"pdf-{nid}", "Looking for a free PDF"):
                 acquire(store, nid, meta, **kw)
         except Exception as e:
-            print(f"[research_brain] open-access PDF for {nid} skipped: {e!r}")
+            print(f"[research_brain] open-access PDF for {nid} skipped: {applog.why(e)}")
         finally:
             with _lock:
                 _running.discard(nid)
