@@ -200,6 +200,17 @@ def paper_keys(p: dict) -> list[str]:
     return ks
 
 
+def shareable(papers: list[dict], notes: list[dict]) -> list[dict]:
+    """The papers of `papers` that may be named to an AI or a paper index now: not one the library (`notes`, as it
+    is at this moment) holds as private, nor one from the library (library_id) that is no longer in it."""
+    from . import privacy
+    hidden = [n for n in notes if n.get("type") == "paper" and privacy.is_private(n)]
+    keys = library_keys(hidden)
+    known = {n["id"] for n in notes} - {n["id"] for n in hidden}
+    return [p for p in papers if (not p.get("library_id") or p["library_id"] in known)
+            and not any(k in keys for k in paper_keys(p))]
+
+
 def ev_key(p: dict) -> str:
     return "external:" + paper_keys(p)[0] if paper_keys(p) else ""
 

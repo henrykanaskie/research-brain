@@ -720,7 +720,8 @@ def agent_scan(ctx: Context, qid: str, backend=None, sources=None, cites=None, s
     if not ok:
         return {"added": [], "error": why}
     data = load(ctx.store, qid)
-    avoid = [i.get("title") or "" for i in data["items"] if i.get("kind") == "external"]
+    seen = [{**(i.get("ref") or {}), "title": i.get("title") or ""} for i in data["items"] if i.get("kind") == "external"]
+    avoid = [p["title"] for p in scout.shareable(seen, ctx.store.all())]
     since = dt.date.today() - dt.timedelta(days=scout.LOOKBACK_DAYS)
     stamp = now_iso()
     try:

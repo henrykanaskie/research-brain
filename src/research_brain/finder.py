@@ -157,7 +157,8 @@ def run(store, sid: str, *, backend=None, sources=None, cites=None, copies=None)
         raise KeyError(sid)
     years = SINCE.get(row.get("since") or "any")
     since = dt.date.today() - dt.timedelta(days=365 * years) if years else dt.date(1900, 1, 1)
-    avoid = [i.get("title") or "" for i in data["items"] if i.get("status") == "dismissed"][-30:]
+    gone = [{**(i.get("paper") or {}), "title": i.get("title") or ""} for i in data["items"] if i.get("status") == "dismissed"]
+    avoid = [p["title"] for p in scout.shareable(gone, store.all())][-30:]
     try:
         backend = backend or agents.active()
         r = agent_scout.run(backend, {"title": row["topic"], "body": row.get("detail") or ""}, since=since, avoid=avoid,

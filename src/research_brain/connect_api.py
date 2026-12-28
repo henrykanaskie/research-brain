@@ -393,6 +393,18 @@ def parse(text: str, allowed: set) -> list[dict]:
     return out
 
 
+def _still_visible(pairs: list[tuple[str, str, float]]) -> list[tuple[str, str, float]]:
+    """The pairs whose two papers the AI may read now: one can be marked private while the batches run."""
+    notes = {}
+    for i in {x for a, b, _ in pairs for x in (a, b)}:
+        try:
+            notes[i] = ctx.store.get(i)
+        except KeyError:  # deleted meanwhile
+            continue
+    seen = ctx.visible(notes)
+    return [p for p in pairs if p[0] in seen and p[1] in seen]
+
+
 def _context(by_id: dict, pairs: list[tuple[str, str, float]]) -> tuple[str, list[str]]:
     papers = list(dict.fromkeys(x for a, b, _ in pairs for x in (a, b)))
     room = max(200, min(1200, 60000 // max(1, len(papers))))
@@ -451,6 +463,10 @@ def _work(job: dict) -> None:
     for batch in batches:
         if _stopped(job):
             break
+        batch = _still_visible(batch)
+        if not batch:
+            job["done_batches"] += 1
+            continue
         context, papers = _context(by_id, batch)
         try:
             found = parse(ctx.ask(INSTRUCTION, context, "connection analysis", papers), set(papers))
