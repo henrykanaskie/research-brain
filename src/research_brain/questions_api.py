@@ -30,7 +30,7 @@ ctx = SimpleNamespace(store=None, matcher=None, index=None, passage_links=None, 
 
 def install(app, *, store, chunk_index, embedder, index_fn, event_bus=None, passage_links=None, ask=None):
     """index_fn() -> the server's note index ({ids, m, by_id}); passage_links(row, by_id) adds article links;
-    ask(instruction, context) -> text from the active AI agent (used only when the privacy check allows)."""
+    ask(instruction, context, purpose, sources) -> text from the active AI agent (used only when the privacy check allows)."""
     ctx.store, ctx.index, ctx.passage_links, ctx.ask = store, index_fn, passage_links, ask
     ctx.matcher = Q.Matcher(Q.Context(store, chunk_index, embedder, index_fn))
     store.listen(ctx.matcher.on_store)
@@ -307,7 +307,8 @@ def api_question_directions(qid: str, body: DirectionsIn):
         raise HTTPException(403, "Nothing is left to send: every source is private or unticked.")
     if ctx.ask is None:
         raise HTTPException(503, "No AI agent is set up")
-    text = ctx.ask(instr, context, purpose="research directions", sources=[s["note"] for s in used if s.get("note")])
+    text = ctx.ask(instr, context, purpose="research directions",
+                   sources=[qid] + [s["note"] for s in used if s.get("note")])
     run = {"at": D.now(), "text": text, "used": len(used), "left_out": len(left), "focus": body.focus.strip()[:300],
            "answer_included": bool(extra)}
     return {**pv, "run": run, "runs": D.save_run(ctx.store, f"question:{qid}", run)}
@@ -352,4 +353,6 @@ def api_question_summarize(qid: str):
         blocks.append(f"### [[{ref.get('note', '')}]]{where} ({i['verdict']})\n{i.get('snippet', '')}{note}")
     context = (f"QUESTION: {q['title']}\n{q.get('body') or ''}\n\nUSER'S CURRENT ANSWER:\n{q.get('answer') or '(none yet)'}"
                f"\n\n---\nEVIDENCE:\n\n" + "\n\n".join(blocks))
-    return {"text": ctx.ask(SUMMARY_INSTRUCTION, context), "used": len(kept), "left_out": left_out}
+    text = ctx.ask(SUMMARY_INSTRUCTION, context, purpose="question summary",
+                   sources=[qid] + [i["ref"]["note"] for i in kept[:30] if (i.get("ref") or {}).get("note")])
+    return {"text": text, "used": len(kept), "left_out": left_out}

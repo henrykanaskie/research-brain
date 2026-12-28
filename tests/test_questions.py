@@ -444,6 +444,11 @@ def test_privacy_question_never_reaches_an_agent(server):
         r = c.post(f"/api/questions/{q['id']}/summarize")
         assert r.status_code == 200 and r.json()["text"] == "Two pieces support it.", r.text
         assert Q_TITLE in fb.prompts[-1]
+        sent = srv.privacy.read_log(1)[0]  # the send log names the question and the papers of its evidence
+        assert sent["purpose"] == "question summary" and sent["items"][0] == q["id"] and len(sent["items"]) > 1
+        assert c.post(f"/api/questions/{q['id']}/directions", json={}).status_code == 200  # and so for its directions
+        sent = srv.privacy.read_log(1)[0]
+        assert sent["purpose"] == "research directions" and sent["items"][0] == q["id"] and len(sent["items"]) > 1
         assert FX["notes"]["idea_te"]["body"][:60] not in fb.prompts[-1]  # evidence from a private note stays out
     finally:
         agents.unregister(fb.id)
