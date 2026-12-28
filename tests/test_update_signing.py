@@ -268,6 +268,27 @@ def test_the_app_says_why_and_installs_nothing(client, tmp_path, monkeypatch):  
     assert r.status_code == 200 and started and started[0]["wheel"] == str(upd.update_dir() / WHEEL)
 
 
+def test_an_older_or_the_same_version_is_never_installed(client, tmp_path, monkeypatch, capsys):  # noqa: F811
+    """A signed release that isn't newer (an old one put back in the update's place) is turned down by the button
+    and by `research-brain update`, before anything of it is copied."""
+    upd = _arm(monkeypatch, tmp_path)
+    from research_brain import cli, slots, updates_api
+    monkeypatch.setattr(upd, "how_installed", lambda: "slot")
+    monkeypatch.setattr(updates_api.ctx, "stop", None)
+    did = []
+    monkeypatch.setattr(upd, "stage", lambda info: did.append("tried out") or {"version": info["version"], "deps_hash": "aabbccddeeff"})
+    monkeypatch.setattr(upd, "start_install", lambda info, **k: did.append("installed") or {"from": upd.__version__, "to": info["version"]})
+    monkeypatch.setattr(slots, "activate", lambda *a: did.append("switched"))
+    for version in (upd.__version__, "0.0.1"):
+        upd.set_source(str(_release(tmp_path, signing.TEST_KEY, version=version, name=f"lab {version}")))
+        assert upd.fetch()["signed"] and client.get("/api/update?force=true").json()["newer"] is False
+        r = client.post("/api/update/install", json={})
+        assert r.status_code == 409 and "up to date" in r.json()["detail"], version
+        capsys.readouterr()
+        assert cli.main(["update"]) == 0 and "up to date" in capsys.readouterr().out
+        assert not did and _untouched(upd), version
+
+
 def test_research_brain_update_checks_before_it_installs(upd, tmp_path, monkeypatch, capsys):
     """`research-brain update`: the same checks, then staging runs on the checked copies in the data folder."""
     from research_brain import cli, slots
