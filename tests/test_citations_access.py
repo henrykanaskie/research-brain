@@ -128,7 +128,7 @@ def test_citations_point_at_their_sentence_or_a_rough_stretch(client):
 def test_recommendations_use_the_semantic_scholar_key_saved_in_settings(client, monkeypatch):
     from research_brain import apikeys, netgate, scholar
     monkeypatch.delenv("S2_API_KEY", raising=False)
-    monkeypatch.setattr(netgate, "allowed", lambda: True)
+    monkeypatch.setattr(netgate, "lookups_on", lambda: True)
     apikeys.save("s2", "saved-key-1234")
     sent = []
 

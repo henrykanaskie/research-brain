@@ -41,9 +41,10 @@ def client(tmp_path, monkeypatch):
     sent = []
     real = srv.agents.guard_send   # everything sent to an AI passes this (the privacy check)
 
-    def guard(b, purpose, instruction, context, **kw):
-        sent.append((instruction, context))
-        return real(b, purpose, instruction, context, **kw)
+    def guard(b, purpose, *parts, **kw):
+        if len(parts) == 2:  # (instruction, context); the backend's own wrapper checks the two joined once more
+            sent.append(parts)
+        return real(b, purpose, *parts, **kw)
     monkeypatch.setattr(srv.agents, "guard_send", guard)
     return srv, c, sent
 

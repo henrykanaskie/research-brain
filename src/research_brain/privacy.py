@@ -300,7 +300,7 @@ def local_exception(agent) -> bool:
 def on_this_computer(agent) -> bool:
     """Whether the agent's model runs here, so that nothing asked of it leaves (Backend.runs_here)."""
     try:
-        return getattr(agent, "kind", "") == "local-server" and agent.runs_here()
+        return getattr(agent, "kind", "") == "local-server" and getattr(agent, "runs_here", lambda: True)()
     except Exception:  # can't tell
         return False
 
