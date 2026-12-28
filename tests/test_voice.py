@@ -238,3 +238,42 @@ def test_what_is_read_aloud_is_not_on_a_command_line(tmp_path, monkeypatch):
     argv, stdin = json.loads(out.read_text())
     assert "unpublished" not in " ".join(argv) and argv[-2:] == ["-f", "-"]
     assert stdin == "-v My unpublished idea: \u00e9lectrons"
+
+
+def test_recordings_and_speech_wait_in_a_private_folder(voice, tmp_path, monkeypatch):
+    """What you said and what is read to you go between the app and its voice worker as files: in a new folder only you
+    can open, never under a name another account could guess in a shared one, and gone afterwards, also on an error."""
+    import os
+    import stat
+    import tempfile
+    from pathlib import Path
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
+    seen, answer = [], {"ok": True, "text": "hello"}
+
+    class Proc:
+        def poll(self):
+            return None
+
+        def write(self, line):
+            req = json.loads(line)
+            p = Path(req.get("wav") or req["out"])
+            assert p.parent.parent == tmp_path and (os.name == "nt" or stat.S_IMODE(p.parent.stat().st_mode) == 0o700)
+            assert str(os.getpid()) not in p.parent.name
+            seen.append(p.read_bytes() if "wav" in req else p.write_bytes(b"speech"))
+
+        def flush(self):
+            pass
+
+        def readline(self):
+            return json.dumps(answer)
+    p = Proc()
+    p.stdin = p.stdout = p
+    w = voice._Worker()
+    w.proc = p
+    assert w.hear(b"recording") == "hello" and seen == [b"recording"]
+    assert w.speak("Hi", "af_heart") == b"speech"
+    answer.update(ok=False, error="no")
+    for call in (lambda: w.hear(b"recording"), lambda: w.speak("Hi", "af_heart")):
+        with pytest.raises(RuntimeError, match="no"):
+            call()
+    assert not list(tmp_path.glob("rb-*"))

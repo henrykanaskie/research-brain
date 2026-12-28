@@ -416,6 +416,11 @@ def _install() -> None:
 
 
 # ---------------------------------------------------------------- speaking
+def _sound_folder() -> tempfile.TemporaryDirectory:
+    """A new folder only this user can open, for one recording or one spoken sentence; deleted when it is done with."""
+    return tempfile.TemporaryDirectory(prefix="rb-voice-", ignore_cleanup_errors=True)
+
+
 class _Worker:
     def __init__(self):
         self.proc = None
@@ -434,51 +439,38 @@ class _Worker:
             self.stop()
             raise RuntimeError("The voice didn't start")
 
+    def _ask(self, req: dict) -> dict:
+        """One request to the worker and its answer (the lock is held)."""
+        try:
+            self.proc.stdin.write(json.dumps(req) + "\n")
+            self.proc.stdin.flush()
+            line = self.proc.stdout.readline()
+        except (BrokenPipeError, OSError):
+            line = ""
+        if not line:
+            self.stop()
+            raise RuntimeError("The voice stopped. Try again.")
+        return json.loads(line)
+
     def speak(self, text: str, voice: str, speed: float = 1.0) -> bytes:
-        with self.lock:
+        with self.lock, _sound_folder() as folder:
             if self.proc is None or self.proc.poll() is not None:
                 self._start()
             self.n += 1
-            out = Path(tempfile.gettempdir()) / f"rb-voice-{os.getpid()}-{self.n}.wav"
-            req = {"id": str(self.n), "text": text, "voice": voice, "speed": speed, "out": str(out)}
-            try:
-                self.proc.stdin.write(json.dumps(req) + "\n")
-                self.proc.stdin.flush()
-                line = self.proc.stdout.readline()
-            except (BrokenPipeError, OSError):
-                self.stop()
-                raise RuntimeError("The voice stopped. Try again.")
-            if not line:
-                self.stop()
-                raise RuntimeError("The voice stopped. Try again.")
-            ans = json.loads(line)
+            out = Path(folder) / "voice.wav"
+            ans = self._ask({"id": str(self.n), "text": text, "voice": voice, "speed": speed, "out": str(out)})
             if not ans.get("ok"):
                 raise RuntimeError(ans.get("error") or "The voice couldn't say that")
-            try:
-                return out.read_bytes()
-            finally:
-                out.unlink(missing_ok=True)
+            return out.read_bytes()
 
     def hear(self, wav: bytes, model: str = WHISPER_MODEL, prompt: str = "", accurate: bool = False) -> str:
-        with self.lock:
+        with self.lock, _sound_folder() as folder:
             if self.proc is None or self.proc.poll() is not None:
                 self._start()
             self.n += 1
-            src = Path(tempfile.gettempdir()) / f"rb-hear-{os.getpid()}-{self.n}.wav"
+            src = Path(folder) / "hear.wav"
             src.write_bytes(wav)
-            try:
-                self.proc.stdin.write(json.dumps(stt_request(str(self.n), str(src), model, prompt, accurate)) + "\n")
-                self.proc.stdin.flush()
-                line = self.proc.stdout.readline()
-            except (BrokenPipeError, OSError):
-                self.stop()
-                raise RuntimeError("The voice stopped. Try again.")
-            finally:
-                src.unlink(missing_ok=True)
-            if not line:
-                self.stop()
-                raise RuntimeError("The voice stopped. Try again.")
-            ans = json.loads(line)
+            ans = self._ask(stt_request(str(self.n), str(src), model, prompt, accurate))
             if not ans.get("ok"):
                 raise RuntimeError(ans.get("error") or "Couldn't make out what was said")
             return ans.get("text") or ""
