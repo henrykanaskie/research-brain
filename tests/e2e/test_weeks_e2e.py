@@ -19,6 +19,7 @@ import base64
 import datetime as dt
 import json
 import os
+import re
 import sys
 import urllib.request
 from pathlib import Path
@@ -309,6 +310,42 @@ def test_a_week_shows_what_was_done_and_each_line_opens_what_it_names(ctx, serve
     sec.locator(f'.wk-line[data-id="chat:paper-{ids["paper"]}"] .wk-open').click()
     expect(page.locator(".mm")).to_have_count(0)
     expect(page.locator("#chat-input")).to_be_visible()
+    page.wait_for_function("(id) => window.__rb.chatKey() === 'paper-' + id", arg=ids["paper"])
+
+
+@pytest.mark.parametrize("answer", ["/api/weeks", "/api/memory/pending"])
+def test_a_line_pressed_as_the_view_is_drawn_again_still_opens(ctx, server, answer):
+    """The view opens with what it showed last and is drawn again when the server answers (the week, then the rest
+    of Memory). An answer that comes between the press and the release of a click took the pressed line away, and
+    the click was lost: the view stayed open."""
+    _api(server, "PUT", "/api/weeks/settings", {"on": True})
+    ids = _seed(server)
+    page = _open(ctx, server)
+    page.wait_for_function("(id) => window.__rb.S.nodes.get(id)", arg=ids["paper"])
+    line = _week(page).locator(f'.wk-line[data-id="chat:paper-{ids["paper"]}"] .wk-open')
+    expect(line).to_be_visible()
+    page.wait_for_load_state("networkidle")
+    page.evaluate("window.__rbMemory.close()")
+    held = []
+    url = re.compile(re.escape(answer) + "$")
+    page.route(url, lambda r: held.append(r))
+    _week(page)
+    expect(line).to_be_visible()  # as it was last time, before the answer
+    for _ in range(100):
+        if held:
+            break
+        page.wait_for_timeout(50)
+    assert held, "the view asked for nothing"
+    line.scroll_into_view_if_needed()
+    page.wait_for_timeout(300)  # (the view fades in)
+    line.hover()
+    page.mouse.down()
+    with page.expect_response(url) as got:
+        held[0].continue_()
+    got.value.finished()
+    page.wait_for_timeout(300)  # the page has the answer, the button is still down
+    page.mouse.up()
+    expect(page.locator(".mm")).to_have_count(0)
     page.wait_for_function("(id) => window.__rb.chatKey() === 'paper-' + id", arg=ids["paper"])
 
 

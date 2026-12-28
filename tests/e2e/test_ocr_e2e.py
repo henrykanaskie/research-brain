@@ -59,6 +59,20 @@ def srv(tmp_path_factory):
         yield s
 
 
+@pytest.fixture()
+def slow_second_page(srv):
+    """Page 2 takes until it is stopped: with 0.7 s for it, a busy machine finished it before Stop was clicked."""
+    spec = srv.root / "fake-ocr.json"
+    was = spec.read_text()
+    slow = json.loads(was)
+    slow["pages"]["2"]["delay"] = 600
+    spec.write_text(json.dumps(slow))
+    yield
+    for nid in _call(srv.base, "GET", "/api/ocr")["running"]:  # (a test that failed before its Stop)
+        _call(srv.base, "DELETE", f"/api/ocr/paper/{nid}")
+    spec.write_text(was)
+
+
 @pytest.fixture(scope="module")
 def bare(tmp_path_factory):
     """A computer with no recogniser."""
@@ -206,7 +220,7 @@ def test_a_scanned_paper_offers_recognise_text_and_then_says_what_was_recognised
 
 
 @pytest.mark.parametrize("engine", ENGINES)
-def test_stop_keeps_the_pages_read_and_offers_the_rest(srv, engine):
+def test_stop_keeps_the_pages_read_and_offers_the_rest(srv, slow_second_page, engine):
     nid = _paper(srv, srv.root, f"stop-{engine}.pdf", f"Stopped scan for {engine}")
     with sync_playwright() as pw:
         b, page = _open(pw, engine, srv)
@@ -222,6 +236,51 @@ def test_stop_keeps_the_pages_read_and_offers_the_rest(srv, engine):
         expect(page.locator("#ocr-line")).to_contain_text("The text of p. 1 was read")
         expect(page.locator("#ocr-line")).to_contain_text("One page still has no text")
         assert _call(srv.base, "GET", f"/api/ocr/paper/{nid}")["missing"] == [2]
+        assert not page.errors, page.errors
+        b.close()
+
+
+@pytest.mark.parametrize("engine", ENGINES)
+def test_stop_pressed_as_the_progress_changes_still_stops(srv, slow_second_page, engine):
+    """The line is drawn again every 700 ms while pages are read. Drawn again between the press and the release of
+    a click on Stop, it took the pressed button away, and the click was lost."""
+    nid = _paper(srv, srv.root, f"press-{engine}.pdf", f"Pressed scan for {engine}")
+    with sync_playwright() as pw:
+        b, page = _open(pw, engine, srv)
+        page.evaluate("(id) => window.__rb.openNote(id)", nid)
+        page.locator("#ocr-line [data-act=ocr-start]").click()
+        expect(page.locator("#ocr-line")).to_contain_text("Page 2 of 2", timeout=30000)
+        page.wait_for_load_state("networkidle")  # (its page drawn again with the text of page 1)
+        page.locator("#ocr-line [data-act=ocr-stop]").hover()
+        page.mouse.down()
+        with page.expect_response(lambda r: r.url.endswith(f"/api/ocr/paper/{nid}")):
+            pass  # the next answer comes while the button is down
+        page.wait_for_timeout(200)
+        page.mouse.up()
+        expect(page.locator("#ocr-line [data-act=ocr-start]")).to_have_text("Recognise the rest", timeout=15000)
+        assert _call(srv.base, "GET", f"/api/ocr/paper/{nid}")["missing"] == [2]
+        assert not page.errors, page.errors
+        b.close()
+
+
+@pytest.mark.parametrize("engine", ENGINES)
+def test_a_button_pressed_as_the_papers_page_is_drawn_again_still_works(srv, engine):
+    """The whole page of a paper is drawn again when the paper changed (its text was recognised). The same as Stop
+    above, for every button on it."""
+    nid = _paper(srv, srv.root, f"redraw-{engine}.pdf", f"Redrawn paper for {engine}")
+    with sync_playwright() as pw:
+        b, page = _open(pw, engine, srv)
+        page.evaluate("(id) => window.__rb.openNote(id)", nid)
+        ask = page.get_by_role("button", name="Ask about this paper")
+        expect(ask).to_be_visible()
+        page.wait_for_load_state("networkidle")
+        ask.hover()
+        page.mouse.down()
+        with page.expect_response(lambda r: r.url.endswith(f"/api/notes/{nid}")):
+            page.evaluate("() => { window.__rb.reloadCur(); }")
+        page.wait_for_timeout(300)  # the page has the answer, the button is still down
+        page.mouse.up()
+        page.wait_for_function("(id) => window.__rb.chatKey() === 'paper-' + id", arg=nid, timeout=5000)
         assert not page.errors, page.errors
         b.close()
 

@@ -83,6 +83,7 @@
     catch (e) { toastErr(e, "Couldn't load memory"); data = data || { core: '', findings: [], summary: [] }; }
     try { about = await api('GET', '/api/memory/about'); } catch { /* keep what we have */ }
     try { waiting = (await api('GET', '/api/memory/pending')).pending || []; } catch { /* keep what we have */ }
+    await RB.pressEnd();
     paint();
     badge();
   }

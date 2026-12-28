@@ -6021,6 +6021,7 @@
     if (seq !== openSeq || !S.cur || S.cur.id !== id) return;
     try {
       const note = await api('GET', `/api/notes/${encodeURIComponent(id)}`);
+      await window.RB.pressEnd();
       if (seq !== openSeq || !S.cur || S.cur.id !== id) return;
       indexNote(note);
       const top = pbody.scrollTop;

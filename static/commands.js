@@ -44,6 +44,19 @@
   const aiText = (RB.aiText = (s) => String(s || '').replace(/(^|[.!?:]\s+)\{AI\}|\{AI\}/g, (m, start) => (start !== undefined ? start + AIName() : aiName())));
   if (RB.commands) return;
 
+  // A view drawn again between the press and the release of a click takes the pressed button away, and the browser
+  // drops the click. So a view that draws itself again because the server answered (not because of something you
+  // did) awaits this first: it resolves at once, or when the button now held down is up and its click is done.
+  let pressed = false, afterPress = [];
+  RB.pressEnd = () => (pressed ? new Promise((r) => afterPress.push(r)) : Promise.resolve());
+  const released = () => {
+    pressed = false;
+    if (afterPress.length) setTimeout(() => { const go = afterPress; afterPress = []; for (const r of go) r(); }, 0);
+  };
+  window.addEventListener('pointerdown', (e) => { if (e.button === 0) pressed = true; }, true);
+  for (const ev of ['pointerup', 'pointercancel', 'contextmenu']) window.addEventListener(ev, released, true);
+  window.addEventListener('blur', released);  // (not captured: a field losing the focus is not the window losing it)
+
   const isMac = /Mac|iPhone|iPad|iPod/.test(navigator.platform || navigator.userAgent || '');
   const CHORD_MS = 800;
   const GROUPS = ['General', 'Navigate', 'Library', 'Note', 'Graph', 'Review', 'Research', 'Viewer', 'Extension'];

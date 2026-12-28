@@ -184,6 +184,7 @@
         else w = null;
       } else if (s.on) w = await api('GET', `/api/weeks/${encodeURIComponent(key)}`);
     } catch (e) { why = (e && e.message) || 'Your weekly memory could not be read.'; }
+    await window.RB.pressEnd();
     if (mine !== asked) return;
     st = s; wk = w; failed = why;
     if (why) toast(why, 'error');

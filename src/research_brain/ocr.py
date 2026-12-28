@@ -606,22 +606,23 @@ def _winocr(img, langs: list[str]) -> list[dict]:
 
 def _fake(pdf: Path, page: int) -> dict:
     """The stand-in recogniser of the tests: RB_OCR_FAKE names a JSON file {"pages": {"2": "the text" or
-    {"text", "conf"} or {"lines": [...]}}, "delay": seconds a page takes, "log": a file that gets one line per page
-    recognised}. A page not listed reads "Recognised words of page N."."""
+    {"text", "conf"} or {"lines": [...]}}, "delay": seconds a page takes (a page can have
+    its own "delay"), "log": a file that gets one line per page recognised}. A page not listed reads "Recognised words of page N."."""
     spec: dict = {}
     try:
         spec = json.loads(Path(os.environ["RB_OCR_FAKE"]).read_text(encoding="utf-8"))
     except (KeyError, OSError, ValueError):
         pass
-    if spec.get("delay"):
-        time.sleep(float(spec["delay"]))
+    got = (spec.get("pages") or {}).get(str(page), f"Recognised words of page {page}.")
+    delay = (got.get("delay") if isinstance(got, dict) else None) or spec.get("delay")
+    if delay:
+        time.sleep(float(delay))
     if spec.get("log"):
         with open(spec["log"], "a", encoding="utf-8") as f:
             f.write(f"{page}\n")
     total = _count(pdf)
     if not 1 <= page <= total:
         raise OcrError(f"the PDF has no page {page}")
-    got = (spec.get("pages") or {}).get(str(page), f"Recognised words of page {page}.")
     if isinstance(got, dict) and got.get("error"):
         raise OcrError(str(got["error"]))
     if isinstance(got, dict) and "lines" in got:

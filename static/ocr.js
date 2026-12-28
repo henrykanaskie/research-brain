@@ -72,7 +72,11 @@
     const again = (ms) => { clearTimeout(timer); timer = setTimeout(load, ms); };
     async function load() {
       if (!line.isConnected) return;
-      try { paint(await call('GET', url(n.id))); } catch { /* the line stays as it is */ }
+      try {
+        const st = await call('GET', url(n.id));
+        await window.RB.pressEnd();  // (this comes round every 700 ms while it runs, and Stop is on the line)
+        paint(st);
+      } catch { /* the line stays as it is */ }
     }
     async function act(method, btn) {
       btn.disabled = true;
