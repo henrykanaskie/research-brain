@@ -44,7 +44,8 @@ The choke point
                    academic words such as "paper", "propose", "method", "results" don't count) are never
                    indexed, so shared stock phrases ("in this paper we propose a novel method …") don't
                    trigger it. A fragment's quote from a
-                   shareable paper is the paper's text, not the user's, and is not fingerprinted.
+                   shareable paper is the paper's text, not the user's, and is not fingerprinted. Words of a shareable
+                   paper that a private note, highlight or idea card quotes are the paper's too: see _unpublished().
     scrub(text)   replaces [[links]] to private notes (by id or title) with "[[a private note]]", so a shareable
                    note that links to a private idea doesn't reveal its title or id. The agents layer scrubs
                    before it guards.
@@ -63,7 +64,9 @@ Nothing here imports numpy or the web stack.
 from __future__ import annotations
 
 import datetime as dt
+import functools
 import html
+import itertools
 import json
 import os
 import re
@@ -92,6 +95,7 @@ DEFAULTS = {"private_by_default": list(DEFAULT_PRIVATE), "private_ok_for_local_a
 KNOWN_KINDS = ("note", "question", "paper", "fragment")
 SHINGLE = 8
 MIN_MATCHES = 2
+MAX_EXPLAIN = 40            # shareable papers looked in for the words of one match, see _unpublished()
 MAX_NAMES = 20              # names remembered for links to one private item
 RECHECK_SECONDS = 2.0       # how often the full library signature is re-read when nothing else changed
 REDACTED = "[[a private note]]"
@@ -718,13 +722,70 @@ def _rebuild(key) -> None:
                     all_links.setdefault(name, i)
     _index = {"key": key, "cheap": _cheap_key(), "private": frozenset(private), "shingles": shingles,
               "bare": frozenset(bare), "titles": titles, "links": links, "all_links": all_links, "all_ids": frozenset(by_id), "by_id": by_id,
+              "cards": {str(c.get("id") or ""): c for c in cards_found}, "documents": {},
               "types": {str(n.get("type") or "note") for n in by_id.values()}, "failed": failed}
 
 
 # ---------------------------------------------------------------- the check
-def find_leaks(text: str, min_matches: int = MIN_MATCHES) -> list[str]:
+def _document(idx: dict, pid: str) -> frozenset:
+    """The indexed shingles that stand in the document of a paper: its title, its abstract and the text read from its pages,
+    not what you wrote about it. Kept until the index is made again or the text is another one."""
+    path, version = _fulltext_file(pid)
+    hit = idx["documents"].get(pid)
+    if hit and hit[0] == version:
+        return hit[1]
+    n = idx["by_id"][pid]
+    out: set[int] = set()
+    parts = [str(n.get("title") or ""), str(n.get("abstract") or "")]
+    try:
+        if path is not None:
+            parts.append(_LINK_SPAN_RE.sub(" ", path.read_text(encoding="utf-8", errors="ignore")))  # without its [[page 3]]
+    except OSError as e:  # its words count as private ones then
+        print(f"[research_brain] privacy: couldn't read the text of a paper: {type(e).__name__}")
+        version = None
+    for part in parts:
+        out.update(h for h in _shingle_hashes(_counted(part), False) if h in idx["shingles"])
+    idx["documents"][pid] = (version, frozenset(out))
+    return idx["documents"][pid][1]
+
+
+def _unpublished(idx: dict, owner: str, hits: list, named) -> list:
+    """The matches ([(place, shingle, weight)]) of a private item that are its own words, and not those of a shareable
+    paper it quotes: a sentence that stands in the paper is published, and the paper may go to an AI, with or without the
+    note. Only papers that can explain a match are read: the item's own paper, those it links to or cites, and those
+    `named()` in what is being sent.
+    Nothing excuses the text of a private paper, nor what hangs on one, also not a shareable copy of it: papers are
+    shareable until you lock them, so such a copy is more likely one you forgot than one you chose to share."""
+    by_id, private = idx["by_id"], idx["private"]
+    n = by_id.get(owner) or idx["cards"].get(owner) or {}
+    parent = str(n.get("parent") or n.get("paper") or "")
+    if n.get("type") == "paper" or (parent in private and (by_id.get(parent) or {}).get("type", "paper") == "paper"):
+        return hits
+    own = [parent, *(n.get("links") or []), *(n.get("cites") or []),
+           *sorted(named_ids("\n".join(s for k in (*TEXT_FIELDS, "quote", "text") for s in _strings(n.get(k)))))]
+    papers = (i for ids in (lambda: own, named) for i in ids()
+              if i not in private and (by_id.get(i) or {}).get("type") == "paper")
+    for pid in itertools.islice(dict.fromkeys(papers), MAX_EXPLAIN):
+        published = _document(idx, pid)
+        hits = [x for x in hits if x[1] not in published]
+        if not hits:
+            break
+    return hits
+
+
+def _copied(hits: list) -> float:
+    """How many of an item's matches don't overlap, by weight."""
+    end, n = 0, 0.0
+    for i, _h, weight in hits:
+        if i >= end:
+            end, n = i + SHINGLE, n + weight
+    return n
+
+
+def find_leaks(text: str, min_matches: int = MIN_MATCHES, *, sources=()) -> list[str]:
     """Ids of private items whose id or text appears in `text` (empty = clean). `min_matches`: how many
-    non-overlapping 8-word shingles of one item count as a copy (memory's short findings use 1)."""
+    non-overlapping 8-word shingles of one item count as a copy (memory's short findings use 1). `sources`: ids of
+    items the caller knows are in the text; what a private item quotes of a paper is looked for there too."""
     idx = _fresh_index()
     private = idx.get("private")
     if not text or not private:
@@ -748,20 +809,23 @@ def find_leaks(text: str, min_matches: int = MIN_MATCHES) -> list[str]:
     sh = idx["shingles"]
     if sh:
         ws = _counted(text)
-        last: dict[str, int] = {}
-        count: dict[str, float] = {}
+        hits: dict[str, list] = {}
         n = SHINGLE
         for i in range(len(ws) - n + 1):
-            owners = sh.get(hash(tuple(ws[i:i + n])))
+            h = hash(tuple(ws[i:i + n]))
+            owners = sh.get(h)
             if owners is None:
                 continue
             weight = 0.5 if sum(len(w) == 1 and w > "z" for w in ws[i:i + n]) > n // 2 else 1  # Chinese, Japanese: see words()
             for owner in owners if isinstance(owners, tuple) else (owners,):
-                if i >= last.get(owner, -n):
-                    last[owner] = i + n
-                    count[owner] = count.get(owner, 0) + weight
-                    if count[owner] >= min_matches:
-                        found[owner] = None
+                hits.setdefault(owner, []).append((i, h, weight))
+
+        @functools.cache
+        def named() -> list[str]:
+            return [*(sources or ()), *mentioned_ids(split_library_list(text)[1])]
+        for owner, own in hits.items():
+            if owner not in found and _copied(own) >= min_matches and _copied(_unpublished(idx, owner, own, named)) >= min_matches:
+                found[owner] = None
     return list(found)
 
 
@@ -773,13 +837,13 @@ def _agent_label(agent) -> str:
 
 def guard_prompt(text: str, agent, *, sources=None) -> None:
     """Refuse (raise PrivacyError) if any private item's text or id is in `text`. `sources`: ids the caller
-    knows went into the text (only used in the message). No-op for the local-AI exception."""
+    knows went into the text (see find_leaks). No-op for the local-AI exception."""
     if local_exception(agent):
         return
     if _fresh_index().get("failed"):
         raise PrivacyError(f"research brain couldn't check which of your notes are private just now, so nothing was "
                            f"sent to {_agent_label(agent)}. Try again in a moment; if it keeps happening, restart research brain.")
-    leaks = find_leaks(text or "")
+    leaks = find_leaks(text or "", sources=sources)
     if not leaks:
         return
     titles = []

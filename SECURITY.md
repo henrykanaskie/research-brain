@@ -654,6 +654,15 @@ Context builders filter first, but the guarantee is one check in the agents laye
   or private text appears.
 - **How text is matched.** By hashed 8-word shingles of every private item, refreshed whenever the library or the settings
   change. Two non-overlapping matching shingles from one item (16+ copied words) is a leak.
+- **What a paper says is not yours.** Words that stand in the document of a shareable paper (its title, its abstract, and the
+  text read or recognised from its pages) don't count as copied from a private note, highlight or idea card that quotes them.
+  So a quote in a private note doesn't stop the AI from reading the paper. What you wrote beside the quote counts as before.
+  - Only papers that can explain a match are looked in, 40 at most: the note's own paper, those it links to or cites, and
+    those named in what is being sent. A match that none of them explains counts.
+  - What you wrote yourself never makes words published: not a shareable note, nor your notes and summary on a paper.
+  - The text of a **private paper**, and of its highlights, notes and cards, always counts, also when a shareable paper holds
+    the same text. Papers are shareable until you lock them, so a second copy is more likely one you forgot than one you
+    chose to share. The refusal names the private paper: unlock it, or join the two copies and unlock the one that is left.
 - **Changed text.** Both sides are first brought to one normal form (`tests/test_privacy_changed_text.py`). So a passage is
   still known after line wrapping, broken words, ligatures, accents written either way, emphasis, TeX or HTML around or
   inside it, `%20` and `\u0020` for a space, Cyrillic letters that look like Latin ones, and numbers put in or left out (line

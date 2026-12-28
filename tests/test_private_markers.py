@@ -303,7 +303,12 @@ class Library:
         for n in ("leveller", "brightener"):
             self.note(type="paper", title=f"{plating} {n}", abstract=f"{plating}, the {n}.", private=False)
         self.plating = self.item(type="paper", title=f"{plating} {word('cluster')}", abstract=f"{plating}. {word('cluster')} {word('cluster')}")
-        self.items = [self.paper, self.mine, self.highlight, self.quote, self.question, self.plating]
+        # sentences of a shareable paper, quoted in a private note and in what you said about a highlight, with private
+        # words beside them: the paper is still read to the AI, the private words are not
+        said = f"{SUBJECT} is measured again here. " * 3
+        self.quoting = self.item(title=f"{SUBJECT} {word('quotingtitle')}", parent=self.open_two, body=f"> {said}\n\n{word('beside')} {SUBJECT}")
+        self.remark = self.item(type="fragment", parent=self.open_two, title="Highlight", quote=SUBJECT, body=f"{said} {word('remark')}")
+        self.items = [self.paper, self.mine, self.highlight, self.quote, self.question, self.plating, self.quoting, self.remark]
         self.shared_question = self.note(type="question", title=f"Why does the {SUBJECT} {ok('question')} happen?",
                                          body=SUBJECT, private=False, reach="agent")
         self.cards = [self.card(self.open_paper, word("card"), private), self.card(self.paper, word("papercard"), private)]
