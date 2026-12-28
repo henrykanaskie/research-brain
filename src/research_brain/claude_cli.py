@@ -107,7 +107,6 @@ def sweep_workdirs(now: float | None = None) -> int:
 
 
 _workdir = _make_workdir()
-_strict_flags_ok: bool | None = None  # learned at first call: does this CLI accept our extra flags?
 
 
 class ClaudeError(RuntimeError):
@@ -179,9 +178,16 @@ def effort_flags(effort: str | None) -> list[str]:
     return ["--effort", effort] if effort in EFFORTS else []
 
 
+_UNKNOWN_FLAG = ("unknown option", "unknown argument", "unexpected argument")
+
+
 def _error(last_err: str) -> ClaudeError:
     """Turn the CLI's stderr/output into a readable error (shared by ask and ask_stream)."""
     low = last_err.lower()
+    if any(s in low for s in _UNKNOWN_FLAG):  # an older CLI without a switch of the lockdown: refused, never run without it
+        return ClaudeError("This Claude Code is too old for research brain: it lacks a switch that keeps it from using "
+                           "tools and settings on your computer. Open Terminal and run `claude update`, then try "
+                           f"again. (It said: {last_err[:200]})")
     if "login" in low or "auth" in low or "/login" in low:
         return ClaudeError("Claude CLI isn't logged in. Open Terminal, run `claude`, and log in with your Claude account. "
                            f"(CLI said: {last_err[:300]})")
@@ -248,9 +254,7 @@ def check_init(ev: dict, allowed: set[str] | frozenset[str] = frozenset(), serve
 
 
 # ---------------------------------------------------------------- streaming
-_stream_strict_ok: bool | None = None  # like _strict_flags_ok, for the stream-json command line
 WEB_TOOLS = ("WebSearch", "WebFetch")  # the only built-in tools a call may ever be given (General chats, opt-in)
-_UNKNOWN_FLAG = ("unknown option", "unknown argument", "unexpected argument")
 
 
 def _fake_stream(instruction: str, context: str):
@@ -352,10 +356,9 @@ def ask_stream(instruction: str, context: str = "", system: str = "", heartbeat:
     no saved session, empty working directory), same timeout and error messages (raises ClaudeError).
     With `heartbeat`, yields "" whenever no text has arrived for that many seconds (lets an HTTP stream
     send keep-alives). `effort`: the CLI's --effort for this answer (a chat answer: app/budget.py answer_effort).
-    If an older CLI rejects the extra flags, retries with only `--tools ""`;
-    it never falls back to a call with tools enabled, and the init-event guard (no tools at all) applies
-    to both command lines."""
-    global _stream_strict_ok
+    `tools` is the one narrow exception (web search in General chats): exactly those built-in tools from
+    WEB_TOOLS, pre-approved, and the init guard checks the session has nothing else.
+    There is one command line: a CLI too old for one of its switches is refused (see _error)."""
     if os.environ.get("RB_FAKE_CLAUDE"):
         yield from _fake_stream(instruction, context)
         return
@@ -365,62 +368,32 @@ def ask_stream(instruction: str, context: str = "", system: str = "", heartbeat:
     base = [path, "-p", prompt_arg(instruction), "--output-format", "stream-json", "--verbose"]
     if model or MODEL:
         base += ["--model", model or MODEL]
-    if tools:  # a narrow exception (web search in General chats): exactly these built-in tools, pre-approved,
-        # and the init guard checks the session has nothing else; there is no fallback to a looser command
-        allowed = [t for t in tools if t in WEB_TOOLS]
-        cmd = base + ["--include-partial-messages", "--tools", ",".join(allowed), "--allowedTools", *allowed,
-                      "--disallowedTools", "mcp__*", *DYNAMIC_DENY, "--strict-mcp-config", *NO_DYNAMIC,
-                      "--permission-mode", "dontAsk", "--no-session-persistence", "--disable-slash-commands",
-                      "--setting-sources", ""] + effort_flags(effort) + (["--system-prompt", system] if system else [])
-        state: dict = {"allowed": frozenset(allowed)}
-        got_text = False
-        with _sema:
-            for piece in _run_stream(cmd, context, _env(), state, heartbeat):
-                if piece:
-                    got_text = True
-                yield piece
-        if state.get("ok") and not state.get("error"):
-            if not got_text and not state.get("emitted"):
-                raise ClaudeError("Claude CLI error: the answer was empty")
-            return
-        raise _error(state.get("error") or state.get("stderr") or f"exit code {state.get('code')}")
-    strict = ["--include-partial-messages", "--tools", "", "--disallowedTools", "mcp__*", *DYNAMIC_DENY,
-              "--strict-mcp-config", *NO_DYNAMIC, "--permission-mode", "dontAsk", "--no-session-persistence",
-              "--disable-slash-commands", "--setting-sources", ""]  # no skills, settings, hooks or CLAUDE.md
-    strict += effort_flags(effort)  # (the fallback for an older CLI goes without it, at the CLI's default)
+    allowed = [t for t in (tools or []) if t in WEB_TOOLS]
+    cmd = base + ["--include-partial-messages", "--tools", ",".join(allowed), *(["--allowedTools", *allowed] if allowed else []),
+                  "--disallowedTools", "mcp__*", *DYNAMIC_DENY, "--strict-mcp-config", *NO_DYNAMIC,
+                  "--permission-mode", "dontAsk", "--no-session-persistence", "--disable-slash-commands",
+                  "--setting-sources", ""] + effort_flags(effort)  # no skills, settings, hooks or CLAUDE.md
     if system:
-        strict += ["--system-prompt", system]
-    minimal = base + ["--tools", ""]
-    attempts = [base + strict, minimal] if _stream_strict_ok is not False else [minimal]
-    env = _env()
+        cmd += ["--system-prompt", system]
+    state: dict = {"allowed": frozenset(allowed)} if allowed else {}
+    got_text = False
     with _sema:
-        for i, cmd in enumerate(attempts):
-            stdin = f"{system}\n\n{context}" if (cmd is minimal and system) else context
-            state: dict = {}
-            got_text = False
-            for piece in _run_stream(cmd, stdin, env, state, heartbeat):
-                if piece:
-                    got_text = True
-                yield piece
-            if state.get("ok") and not state.get("error"):
-                if i == 0 and len(attempts) == 2:
-                    _stream_strict_ok = True
-                if not got_text and not state.get("emitted"):
-                    raise ClaudeError("Claude CLI error: the answer was empty")
-                return
-            last_err = state.get("error") or state.get("stderr") or f"exit code {state.get('code')}"
-            unknown_flag = any(s in last_err.lower() for s in _UNKNOWN_FLAG)
-            if i == 0 and len(attempts) == 2 and unknown_flag and not got_text:
-                _stream_strict_ok = False
-                continue
-            raise _error(last_err)
+        for piece in _run_stream(cmd, context, _env(), state, heartbeat):
+            if piece:
+                got_text = True
+            yield piece
+    if state.get("ok") and not state.get("error"):
+        if not got_text and not state.get("emitted"):
+            raise ClaudeError("Claude CLI error: the answer was empty")
+        return
+    raise _error(state.get("error") or state.get("stderr") or f"exit code {state.get('code')}")
 
 
 def ask_images(instruction: str, images: list[tuple[str, str]], system: str = "", model: str | None = None,
                effort: str | None = None) -> str:
     """One call with images ([(media type, base64)]) and text in a single user message, sent as stream-json on
     stdin. The same lockdown as ask_stream (no tools, no MCP, no settings, no session, empty folder) and the
-    same init-event tool guard; there is no fallback command line, so an older CLI just fails."""
+    same init-event tool guard."""
     if os.environ.get("RB_FAKE_CLAUDE"):
         return (f"# (fake Claude) transcription\n\n- read {len(images)} image(s)\n    - nested point\n"
                 "- [ ] a box\n\n$$E = mc^2$$")

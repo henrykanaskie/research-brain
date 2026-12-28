@@ -143,7 +143,6 @@ def fake_cli(tmp_path, monkeypatch):
     monkeypatch.delenv("RB_FAKE_CLAUDE", raising=False)
     monkeypatch.setenv("FAKE_OUT", str(out))
     from research_brain import claude_cli
-    monkeypatch.setattr(claude_cli, "_stream_strict_ok", None)
     return lambda: json.loads(out.read_text(encoding="utf-8"))["argv"]
 
 

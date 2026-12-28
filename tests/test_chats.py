@@ -167,7 +167,6 @@ def test_web_calls_get_exactly_the_web_tools(monkeypatch):
     with pytest.raises(claude_cli.ToolGuardError):
         claude_cli.check_init({"tools": ["WebSearch", "Bash"]}, seen["allowed"])
     # and an ordinary call still has no tools at all
-    claude_cli._stream_strict_ok = None
     list(claude_cli.ask_stream("i", "c"))
     assert seen["cmd"][seen["cmd"].index("--tools") + 1] == "" and seen["allowed"] is None
 
