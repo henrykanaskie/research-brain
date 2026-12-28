@@ -501,6 +501,92 @@ def test_a_claude_code_without_the_lockdown_switches_is_refused(tmp_path, monkey
             assert flag in argv
 
 
+# every way the app starts Claude Code: the function that writes the command line -> (a call, its built-in tools)
+CLAUDE_STARTS = {
+    "claude_cli.ask_stream": (lambda c, d: list(c.ask_stream("q", "ctx", "sys", model="m", effort="low")), ""),
+    "claude_cli.ask_images": (lambda c, d: c.ask_images("q", [("image/png", "")], "sys", "m", "low"), ""),
+    "claude_cli.ask_images_stream": (lambda c, d: list(c.ask_images_stream("q", [("image/png", "")], "sys", "m")), ""),
+    "claude_cli.agent_command": (lambda c, d: list(c.run_agent("q", "ctx", "sys", {}, ["mcp__rb__search"])), ""),
+    "chat_session.LiveSession.__init__": (lambda c, d: _live_session(), ""),
+    "agent_video._build_cmd": (lambda c, d: _studio_start(d), "Bash,Read,Write,Edit,Glob,Grep"),
+}
+# the same calls with the globe on: the two web tools and no other, whatever is asked for
+CLAUDE_WEB = {
+    "claude_cli.ask_stream": lambda c: list(c.ask_stream("q", tools=["WebSearch", "Bash", "WebFetch"])),
+    "claude_cli.ask_images_stream": lambda c: list(c.ask_images_stream("q", [], tools=["WebSearch", "Bash", "WebFetch"])),
+}
+DENIED = ["mcp__claude-in-chrome__*", "mcp__Claude_in_Chrome__*", "mcp__Claude_Browser__*", "mcp__computer-use__*", "mcp__ide__*"]
+# switches that open nothing; any other one a command line gains has to be judged here first
+HARMLESS = {"-p", "--input-format", "--output-format", "--verbose", "--include-partial-messages", "--model", "--effort",
+            "--system-prompt", "--max-turns"}
+
+
+def _live_session():
+    from research_brain import chat_session
+    return chat_session.LiveSession("t", "claude", "m", "sys")
+
+
+def _studio_start(folder):
+    from research_brain import agent_video
+    cmd, env, _ = agent_video._build_cmd("claude", "claude", "m", folder, "brief")
+    subprocess.Popen(cmd, env=env)
+
+
+def _switches(argv) -> dict:
+    out: dict = {}
+    for a in argv[1:]:
+        if a.startswith("-"):
+            assert a not in out, f"{a} is given twice"
+            out[a] = []
+        else:
+            out[list(out)[-1]].append(a)
+    return out
+
+
+def test_every_way_claude_is_started_has_the_whole_lockdown(tmp_path, monkeypatch):
+    """Each command line of Claude Code has every switch of SECURITY.md's table with its exact value, and no switch
+    nobody judged. The list above is held to the source, so a new way to start Claude can't be left out of it."""
+    import ast
+    from research_brain import agent_video, claude_cli
+    src = Path(claude_cli.__file__).parent
+    found = set()
+    for name in ("claude_cli", "chat_session", "agent_video"):  # (test_agent_video_sandbox.py: no other module starts one)
+        tree = ast.parse((src / f"{name}.py").read_text(encoding="utf-8"))
+        scopes = [("", tree)] + [(n.name + ".", n) for n in tree.body if isinstance(n, ast.ClassDef)]
+        for prefix, scope in scopes:
+            for f in scope.body:
+                if isinstance(f, ast.FunctionDef) and any(isinstance(n, ast.Constant) and n.value == "-p" for n in ast.walk(f)):
+                    found.add(f"{name}.{prefix}{f.name}")
+    assert found == set(CLAUDE_STARTS), "a way to start Claude Code that this test doesn't check"
+
+    starts = []
+
+    def start(cmd, *a, **k):
+        starts.append(list(cmd))
+        raise OSError("not started")
+    monkeypatch.delenv("RB_FAKE_CLAUDE", raising=False)
+    monkeypatch.setattr(claude_cli, "find_claude", lambda: "claude")
+    monkeypatch.setattr(agent_video, "claude_sandboxed", lambda: False)
+    monkeypatch.setattr(subprocess, "Popen", start)
+    calls = [(n, call, tools) for n, (call, tools) in CLAUDE_STARTS.items()]
+    calls += [(n, lambda c, d, call=call: call(c), "WebSearch,WebFetch") for n, call in CLAUDE_WEB.items()]
+    for name, call, tools in calls:
+        starts.clear()
+        with pytest.raises((claude_cli.ClaudeError, RuntimeError, OSError)):
+            call(claude_cli, tmp_path)
+        assert len(starts) == 1, name
+        got = _switches(starts[0])
+        want = {"--tools": [tools], "--permission-mode": ["dontAsk"], "--setting-sources": [""], "--strict-mcp-config": [],
+                "--no-chrome": [], "--disable-slash-commands": [], "--no-session-persistence": [],
+                "--disallowedTools": ["mcp__*", *DENIED]}
+        if tools:
+            want["--allowedTools"] = tools.split(",")
+        if name == "claude_cli.agent_command":  # Research: the app's own library tools, and only those
+            want.update({"--allowedTools": ["mcp__rb__search"], "--disallowedTools": DENIED})
+            assert Path(got.pop("--mcp-config")[0]).name == "mcp.json"
+        assert {k: v for k, v in got.items() if k not in HARMLESS} == want, name
+
+
 # ---------------------------------------------------------------- agent tool input
 def test_agent_tool_input_is_validated(tmp_path):
     """Agent tool arguments are checked (types, sizes, unknown keys) before a tool runs; over HTTP a bad call is
