@@ -209,9 +209,11 @@ def test_saving_a_hostile_svg_loads_and_runs_nothing(page, srv):
     expect(answer.locator(".md-visual-fig img")).to_be_attached()
     src = page.evaluate("() => document.querySelector('#chat .md-visual-svg .md-visual-code, #chat .md-visual .md-visual-code')?.textContent")
     assert src and "<svg" in src
+    src = src.replace("</svg>", '<a href="data:text/html,x"><text x="9" y="90">link</text></a></svg>')  # a page in a link
     out = page.evaluate("(s) => window.RBFigExport.figureSvg('svg', s)", src)
     _clean(page)
     low = out.lower()
+    assert ">link<" in low and "data:text" not in low, out
     assert "<script" not in low and "onload" not in low and "onerror" not in low and EVIL not in low, out
 
 
