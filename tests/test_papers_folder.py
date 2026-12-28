@@ -43,12 +43,14 @@ def test_same_file_is_never_stored_twice(client, home):
     (h / "Downloads" / "other.pdf").write_bytes(_pdf("Something else"))
     r = client.post("/api/papers/trash-copies", json={"paths": [str(h / "Downloads" / "other.pdf")]}).json()
     assert r["refused"] and (h / "Downloads" / "other.pdf").exists()
-    # nor is a copy that is not in your home folder touched
+    # nor is a copy that is not in your home folder touched, or a file from there taken by its path
     away = h.parent / "a disk" / "sheath.pdf"
     away.parent.mkdir()
     away.write_bytes(pdf)
     r = client.post("/api/papers/trash-copies", json={"paths": [str(away)]}).json()
     assert r["refused"] == [str(away)] and away.exists()
+    r = client.post("/api/papers/import-files", json={"paths": [str(away)], "mode": "copy"}).json()
+    assert [f["error"] for f in r["failed"]] == ["not a PDF in your home folder"], r
 
 
 def test_move_the_papers_folder(client, home, tmp_path):
