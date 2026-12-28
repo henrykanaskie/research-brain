@@ -55,8 +55,8 @@ Every request passes these checks before any endpoint runs:
   `same-site` is refused unless it is a top-level navigation (you clicking a link to the app). This stops
   `<img>`, `<script>` and `no-cors` reads, which carry no Origin.
 - **Body type.** Anything that changes data (POST, PUT, PATCH, DELETE with a body) must be
-  `application/json`, or `multipart/form-data` on the two PDF upload endpoints, or the one fixed type of
-  a raw-body endpoint (`application/pdf`, `application/zip`). `text/plain` and form-encoded bodies,
+  `application/json`, or `multipart/form-data` on the seven upload endpoints (`UPLOAD_PATHS`: PDFs, a file for a chat, notes
+  to import, handwriting, a slide template, a logo), or the one fixed type of a raw-body endpoint (a PDF, a zip, a picture, a sound). `text/plain` and form-encoded bodies,
   which a web page can send without a CORS preflight, get `415`.
 - **Body size.** JSON at most 16 MB (`RB_MAX_JSON_MB`), uploads at most 300 MB (`RB_MAX_UPLOAD_MB`).
   `Content-Length` is checked first; bodies without one are counted as they arrive.
@@ -514,6 +514,9 @@ folded into a summary.
 - Permissions: `activeTab`, `scripting`, `storage`, `contextMenus`, and host access to
   `127.0.0.1:8765` / `localhost:8765` only. No content scripts: `annotate.js` is injected only when you
   click the toolbar button or press the shortcut.
+- **"Open PDFs in research brain"** (off by default) needs more, and Chrome asks you first: access to all sites. While
+  it is on, the extension checks the type of each page you open (`document.contentType`), and a PDF is read in
+  its tab and sent to research brain on this computer. **Save PDF** does the same once, for the tab you are on, when you click it.
 - Saving an article as link + text injects `extract.js` into the tab you are on, only when you click the button. It
   reads that page's metadata and text and fetches nothing; the popup sends the result only to this computer.
 - The popup's Cite tab only reads the current tab's URL (to pick `\cite` on Overleaf, formatted text on Google
@@ -535,11 +538,17 @@ folded into a summary.
 
 ## Privacy of your own ideas (src/research_brain/privacy.py)
 
-*"What if I don't want my novel ideas getting out?"* Your library leaves this computer in exactly two ways:
+*"What if I don't want my novel ideas getting out?"* What you wrote leaves this computer in two ways:
 through the **AI agent** you picked (a CLI such as Claude Code, Codex or Antigravity talks to its provider's cloud;
 a model that runs in Ollama or LM Studio here doesn't; an Ollama cloud model does) and through **exports you make**. GitHub never sees the vault: the code is on
 GitHub, your library lives in your data folder. research_brain lets you mark items **private**, and then they
 take neither way out.
+
+Three smaller ways are not the library itself, but can carry words of it. **Searches**: a web search with the globe and
+the paper lookups send words of your question or a paper's title. **Pages the AI makes**: with "Pages may use the
+internet" on (off by default) a page can send what it holds, and one you save as a file keeps that right outside the app. **Your own
+programs**: a library, papers folder or backup inside OneDrive, iCloud Drive or Dropbox is uploaded whole by that
+program, private items too, and a browser that syncs its history syncs the titles of the pages you opened here.
 
 **What is private.** An item is private if its file says `private: true`, or its type is private by default
 and it doesn't say `private: false`. Out of the box everything you write is private: **notes** (including
@@ -553,7 +562,8 @@ lock on private nodes.
 
 **What is sent to an AI provider, and what isn't.**
 
-- Never sent: a private item's title, id, summary, notes, quote, properties or its own full text, in chat,
+- Never sent (with one exception you choose each time: writing out your own scan or handwriting sends those pages
+  and the note's title): a private item's title, id, summary, notes, quote, properties or its own full text, in chat,
   streaming chat, critique, explain-a-link, review checks, Research mode (both Claude's native path and the
   app-driven loop for other agents), the Research pre-search, or the library map and saved findings that
   Research reads. Critique, explain and review checks on a private item answer **403** with a plain message
@@ -600,6 +610,10 @@ with links to the items; `GET /api/privacy/log` returns it.
 private items too**: keep it as private as the library itself. BibTeX/RIS/CSL-JSON exports and auto-updating
 `.bib` files are for your own writing and still include private papers' bibliographic records. The Ideas view's
 **Export CSV** holds all your idea cards, private ones too, and says beside the button how many of those are in it.
+**Git snapshots**, if you set them up (`scripts/vault_backup.sh`, a nightly job), keep every version of every note in the
+library's `.git` folder: a note you deleted or made private later is still in its history. They use your own git
+settings and hooks, and go nowhere unless you add a remote and push.
+
 The **backup** (Library settings › Backup, `src/research_brain/snapshots.py`) is a full, **unencrypted** copy of the library,
 private items, PDFs, note versions and the AI's memory included, in the one folder you chose
 (`<folder>/research brain backups/`). It goes nowhere else and is never uploaded by the app; if that folder is in
@@ -734,16 +748,19 @@ older switch: it turns the paper lookups off, not the rest.
 - **Unpaywall** (`api.unpaywall.org`; `src/research_brain/acquire.py`): a paper's DOI and the contact email you set, to find a
   free copy. The copy is then downloaded from where Unpaywall, OpenAlex or arXiv says it is (a publisher or
   repository page; the checks of `src/research_brain/urlfetch.py` apply: https or http, public addresses only).
+- **Agent reach** (`src/research_brain/agent_scout.py`), only for a question you set to it: once a week the question's title and text go
+  to your AI agent, and the searches it writes go to OpenAlex, arXiv and the citation indexes. Never for a
+  private question.
 - **Scout** (`src/research_brain/scout.py`): for a question whose reach you set to Scout, about once a day, its key words go to
   OpenAlex and arXiv. No AI, and never a question that is private or library only.
 - **Find papers, deep research and Thorough or Exhaustive novelty checks** (`src/research_brain/finder.py`, `src/research_brain/deepsearch.py`,
-  `src/research_brain/novelty.py`): the searches you saw before starting go to OpenAlex, arXiv and Semantic Scholar; the
+  `src/research_brain/novelty.py`): the searches you saw before starting, and more that your AI writes from what it found, go to OpenAlex, arXiv and Semantic Scholar; the
   references and citing papers of what was found are fetched from Semantic Scholar and OpenAlex; free copies of
   the most relevant papers are downloaded to be read. A private note is checked against your library only. Whether
   the note is private is asked again before every request, so one marked private while its check runs, or before an
   interrupted check is resumed, sends nothing more.
-- **A paper's page at its publisher** (`src/research_brain/paperlink.py`), when you drop a link that carries no DOI: the page
-  is fetched once to read its citation tags.
+- **A paper's page at its publisher** (`src/research_brain/paperlink.py`), when you drop a link that carries no DOI, or an
+  answer from the web or a paper lookup links to one: the page is fetched once to read its citation tags.
 - **GitHub** (`github.com`), for updates, with no account or sign-in: see [Updates](#updates-srcresearch_brainupdatespy-srcresearch_brainupdate_runpy) above.
 - **The voice and Python downloads**, once each when you first use reading aloud or run code
   (`src/research_brain/voice.py`, `src/research_brain/pyrun.py`): fixed files, checked against their SHA-256.
@@ -766,18 +783,28 @@ older switch: it turns the paper lookups off, not the rest.
   listed in `state/ai_log.jsonl`. Nothing, if the model runs on this computer (Ollama, LM Studio); an Ollama cloud model sends to ollama.com.
   **Suggest ideas** (idea cards, `src/research_brain/cards.py`) sends only the paper's own text and abstract, never your
   notes, summaries, cards or questions, and never a paper marked private (logged as `card-extraction`).
+  Three things ask it without a press: **region names** (titles of a group's shareable papers and notes, when the map
+  finds a group with no name; `RB_REGION_AI=0` turns it off), the check of a paper's details after you add it, and the
+  weekly search above. And how much of your plan is used, or whether you are signed in, is asked of the provider
+  by its own program, with nothing of yours in the question.
 - **Hugging Face**, once: the embedding model download (`sentence-transformers`), unless `RB_EMBEDDER=tfidf`. A
   program of its own fetches it; in the app and in the voice's worker the model libraries only read files that are here.
 - **The URL you import**, when you use "Annotate this PDF" / import by URL, or drop a link on the window.
-- **OneDrive or SharePoint, in research brain's own window only**, when you drop a link to a file in your
-  OneDrive (`src/research_brain/cloudfetch.py`). The window opens that OneDrive site in a separate web view (hidden unless it has
+- **OneDrive or SharePoint**, when you drop a link to a file there (`src/research_brain/cloudfetch.py`). A shared link is first asked for at
+  `api.onedrive.com`, without a sign-in. If that doesn't give the file, and only in research brain's own window, the window opens that OneDrive site in a separate web view (hidden unless it has
   to show you Microsoft's sign-in, or your organization's) and downloads only the dropped file from it, with a
   `fetch` on that site, so it carries the site's own cookies. Your password and second step go to Microsoft's and
   your organization's pages, never to research brain; the sign-in is kept, like a browser's, with the window's
   other data in `<data dir>/window`. Messages from that web view to research brain are ignored (Windows), and it
   gets no message channel at all (Mac). The bytes must start with `%PDF` and are at most 300 MB, then go to
   `/api/import/pdf` like a dropped file.
-- Nothing else. The interface loads no CDN, font or analytics URL (`tests/test_offline.py` and the
+- **Your university's sign-in**, when you press "Through your library": your browser opens the address you set with
+  the paper's DOI or link in it, under your name there, for a private paper too.
+- **What your browser or system does itself.** Dictation without the local listening model is heard by your system (Apple or
+  Microsoft, depending on its settings) or, in Chrome, by Google. Chrome's "Enhanced spell check", if you turned it on, sends
+  what you type to Google. On Windows the app's window is Microsoft's WebView2, with its own crash reports and
+  SmartScreen. Links open their site.
+- Nothing else: the app has no telemetry. The interface loads no CDN, font or analytics URL (`tests/test_offline.py` and the
   browser tests fail if it tries).
 
 ## Dependencies

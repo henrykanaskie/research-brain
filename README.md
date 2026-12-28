@@ -657,9 +657,9 @@ write the summary or notes, **C** critique, **Alt+C** cite papers, **Shift+L** l
 ## What the AI can and can't do
 
 - It reads only the text research brain sends it. It can't browse, open files, run code or reach the internet.
-- Private notes are never sent (see [Private notes](#private-notes-your-own-ideas-stay-on-your-computer)).
-- **Web search** is the one exception: off by default, allowed in **Library settings › Permissions**, and only
-  in a General chat with Claude Code.
+- Private notes are never sent, except the pages of a scan you ask it to write out (see [Private notes](#private-notes-your-own-ideas-stay-on-your-computer)).
+- **Web search** is the one exception: off by default, allowed in **Library settings › Permissions**, and then only for
+  a question you turn the globe on for, in any chat, with Claude Code (or Antigravity's own search in Normal mode).
 - With another AI (a model on your computer, Codex, Copilot), turning on the globe searches **published papers
   only**: research brain itself sends the question's key words (nothing from your library, never anything private,
   no key or e-mail address) to OpenAlex, arXiv and Crossref, and gives the AI the titles and abstracts it found.
