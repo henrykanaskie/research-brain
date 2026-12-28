@@ -5,6 +5,8 @@ Run:  python -m pytest -q tests/e2e/test_region_names_e2e.py
 """
 from __future__ import annotations
 
+import os
+
 import pytest
 
 pytest.importorskip("playwright.sync_api")
@@ -90,7 +92,15 @@ def test_a_name_made_from_private_titles_says_so_and_can_be_let_out(ctx, server)
     page.locator("#btn-topics").click()
     page.locator(".td-topic .t-name", has_text="uokka").click()
     said = page.locator("#td-name-hidden")
-    expect(said).to_contain_text("a hosted AI isn’t told it")
+    expect(said).to_contain_text("a hosted AI isn’t told it, nor the region’s description")
+    # what would be sent with Suggest directions: neither is in it, and it says so
+    page.locator("#td-directions").click()
+    sent = page.locator(".dr-body")
+    expect(sent).to_contain_text("Never sent (5)")  # the four notes, and the name with the description
+    expect(sent).to_contain_text("The region’s name and description · the name may come from private titles")
+    if os.environ.get("RB_E2E_SHOTS"):
+        page.screenshot(path=os.path.join(os.environ["RB_E2E_SHOTS"], "directions-name-hidden.png"))
+    page.get_by_role("button", name="Cancel", exact=True).click()
     said.get_by_role("button", name="Let AI use this name").click()
     expect(said).to_have_count(0)
     assert api(server, "GET", f"/api/topics/{slug}")["name_hidden"] is False

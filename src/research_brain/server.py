@@ -6384,7 +6384,8 @@ class TopicDirectionsIn(BaseModel):
 @app.post("/api/topics/{slug}/directions")
 def api_topic_directions(slug: str, body: TopicDirectionsIn):
     """Research directions from a topic's papers and notes (app/directions.py): private ones never go, and
-    dry=true returns exactly what would be sent (the topic's name and description, and each source)."""
+    dry=true returns exactly what would be sent (the topic's name and description if the AI may be told them,
+    `name_sent`, and each source)."""
     from . import directions as D
     try:
         t = topics_mod.get_topic(store, slug)
@@ -6395,11 +6396,11 @@ def api_topic_directions(slug: str, body: TopicDirectionsIn):
     sources = D.topic_sources(t, by_id, lambda n: privacy.allow_ai(n, agent))
     if not sources:
         raise HTTPException(400, "This region has no papers or notes yet.")
-    name = topics_mod.name_for_ai(t, _ai_visible(by_id)) or "(no name)"
-    head = f"RESEARCH TOPIC: {name}\n{t.get('description') or ''}"
+    name = topics_mod.name_for_ai(t, _ai_visible(by_id))  # its description tells what is in it as well: neither, or both
+    head = f"RESEARCH TOPIC: {name}\n{t.get('description') or ''}" if name else "RESEARCH TOPIC: (no name)\n"
     context, used, left = D.build(head, sources, set(body.exclude))
     instr = D.instruction("research topic", body.focus)
-    pv = D.preview(context, used, left, instr)
+    pv = {**D.preview(context, used, left, instr), "name_sent": bool(name)}
     if body.dry:
         return {**pv, "runs": D.runs(store, f"topic:{slug}")}
     if not used:

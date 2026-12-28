@@ -81,8 +81,9 @@
       const used = new Set(pv.used.map((s) => s.id));
       const all = [...pv.used, ...pv.left_out.filter((s) => s.why === 'you unticked it' || s.why.startsWith('over '))];
       rows.push(h('div', { class: 'dr-h', text: `Goes to the AI (${pv.used.length})` }));
-      rows.push(h('div', { class: 'dr-src' }, h('label', null, h('input', { type: 'checkbox', checked: true, disabled: true }),
-        h('span', { class: 't', text: kind === 'question' ? 'The question’s title and description' : 'The region’s name and description' }))),
+      const named = pv.name_sent !== false;  // a region's name can come from private titles: then neither goes
+      rows.push(...(named ? [h('div', { class: 'dr-src' }, h('label', null, h('input', { type: 'checkbox', checked: true, disabled: true }),
+        h('span', { class: 't', text: kind === 'question' ? 'The question’s title and description' : 'The region’s name and description' })))] : []),
         ...all.map((s) => {
           const box = h('input', { type: 'checkbox', 'aria-label': s.title });
           box.checked = used.has(s.id);
@@ -91,8 +92,9 @@
             h('span', { class: 'k', text: [s.verdict, s.kind, used.has(s.id) ? '' : s.why].filter(Boolean).join(' · ') })));
         }));
       const kept = pv.left_out.filter((s) => s.why !== 'you unticked it' && !s.why.startsWith('over '));
-      if (kept.length) {
-        rows.push(h('div', { class: 'dr-h', text: `Never sent (${kept.length})` }),
+      if (kept.length || !named) {
+        rows.push(h('div', { class: 'dr-h', text: `Never sent (${kept.length + (named ? 0 : 1)})` }),
+          named ? '' : h('div', { class: 'dr-src' }, h('span', { class: 'off t', text: 'The region’s name and description · the name may come from private titles' })),
           ...kept.map((s) => h('div', { class: 'dr-src' }, h('span', { class: 'off t', text: `${s.title} · ${s.why}` }))));
       }
       const opts = [focus];

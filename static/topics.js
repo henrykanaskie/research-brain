@@ -513,8 +513,8 @@
       catch (e) { toastErr(e); }
     } });
     const share = d.name_hidden ? h('div', { class: 'td-note', id: 'td-name-hidden' },
-      'The app made this name, and its words may come from private titles, so a hosted AI isn’t told it. ',
-      h('button', { class: 'btn btn-text btn-sm', type: 'button', text: 'Let AI use this name', onclick: async (e) => {
+      'The app made this name, and its words may come from private titles, so a hosted AI isn’t told it, nor the region’s description. ',
+      h('button', { class: 'btn btn-text btn-sm', type: 'button', text: 'Let AI use this name', title: 'The description goes with it when you suggest directions', onclick: async (e) => {
         e.currentTarget.disabled = true;
         try { await api('PATCH', `/api/topics/${enc(slug)}`, { name: d.name }); share.remove(); }
         catch (err) { e.target.disabled = false; toastErr(err); }

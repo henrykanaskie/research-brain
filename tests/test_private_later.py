@@ -150,8 +150,14 @@ def test_a_region_keeps_that_its_name_came_from_private_titles(server, how):  # 
     assert "krypton plume" in told and "quokka" not in told
     # the region says so, and once you say it may be used it is a name like any other
     assert c.get(f"/api/topics/{t['slug']}").json()["name_hidden"]
+    # what you wrote of it says what is in it too: it stays with the name
+    c.patch(f"/api/topics/{t['slug']}", json={"description": "Where the wolverine coating belongs"})
+    assert "wolverine" not in _told_of_regions(srv, c, fb).lower()
+    assert c.post(f"/api/topics/{t['slug']}/directions", json={"dry": True}).json()["name_sent"] is False
     assert not c.patch(f"/api/topics/{t['slug']}", json={"name": t["name"]}).json()["name_hidden"]
-    assert t["name"].lower() in _told_of_regions(srv, c, fb).lower()
+    told = _told_of_regions(srv, c, fb).lower()
+    assert t["name"].lower() in told and "wolverine" in told
+    assert c.post(f"/api/topics/{t['slug']}/directions", json={"dry": True}).json()["name_sent"] is True
 
 
 def test_a_name_you_write_is_yours_even_if_the_map_uses_it_too(server):  # noqa: F811
