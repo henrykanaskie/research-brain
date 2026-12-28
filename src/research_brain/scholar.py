@@ -248,8 +248,9 @@ def _candidates(items: list[dict], key: str) -> list[dict]:
     return out
 
 
-def discover(paper_id: str) -> dict:
-    """References, citing papers, and recommendations for an S2 paper id (or DOI:/ARXIV: id)."""
+def discover(paper_id: str, recommend: bool = True) -> dict:
+    """References, citing papers, and recommendations for an S2 paper id (or DOI:/ARXIV: id). recommend=False
+    asks for no recommendations: a private paper is never a recommendation seed (SECURITY.md)."""
     res: dict[str, list] = {"references": [], "citations": [], "recommended": []}
     errors = []
     for kind, key in (("references", "citedPaper"), ("citations", "citingPaper")):
@@ -261,12 +262,13 @@ def discover(paper_id: str) -> dict:
                 errors.append(f"{kind}: HTTP {r.status_code}")
         except ScholarError as e:
             errors.append(str(e))
-    try:
-        r = _get(f"{S2_REC}/papers/forpaper/{quote(paper_id, safe=':/.')}", {"fields": LIST_FIELDS, "limit": 30})
-        if r.status_code == 200:
-            res["recommended"] = _candidates((r.json() or {}).get("recommendedPapers") or [], "")
-    except ScholarError as e:
-        errors.append(str(e))
+    if recommend:
+        try:
+            r = _get(f"{S2_REC}/papers/forpaper/{quote(paper_id, safe=':/.')}", {"fields": LIST_FIELDS, "limit": 30})
+            if r.status_code == 200:
+                res["recommended"] = _candidates((r.json() or {}).get("recommendedPapers") or [], "")
+        except ScholarError as e:
+            errors.append(str(e))
     for k in res:
         res[k].sort(key=lambda d: -(d.get("citationCount") or 0))
     if errors and not any(res.values()):

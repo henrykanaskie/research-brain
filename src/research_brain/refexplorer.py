@@ -297,7 +297,7 @@ def _default_fetch(*, doi: str = "", arxiv: str = "", s2_id: str = "", openalex_
     key = s2_id or (f"DOI:{doi}" if doi else f"ARXIV:{arxiv}" if arxiv else "")
     if key:
         try:
-            res = scholar.discover(key)
+            res = scholar.discover(key, recommend=False)
             return {"references": res.get("references") or [], "citations": res.get("citations") or [], "source": "s2"}
         except scholar.ScholarError as e:
             if err_oa:

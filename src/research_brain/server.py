@@ -3195,8 +3195,9 @@ def api_discover(nid: str):
         except scholar.ScholarError:
             pass
     res, why = None, None
+    private = privacy.is_private(n)
     try:
-        res = scholar.discover(key)
+        res = scholar.discover(key, recommend=False) if private else scholar.discover(key)
         res["source"] = "s2"
     except scholar.ScholarError as e:
         why = e
@@ -3213,6 +3214,9 @@ def api_discover(nid: str):
                 raise HTTPException(503, f"{why} OpenAlex didn't answer either: {e}")
     if res is None:
         raise HTTPException(503, str(why))
+    if private:
+        res["note"] = " ".join(x for x in (res.get("note"), "This paper is private, so Semantic Scholar wasn't asked "
+                                           "for recommendations from it.") if x)
     lib = store.all()
     by_s2 = {x["s2_id"]: x["id"] for x in lib if x["s2_id"]}
     by_doi = {x["doi"].lower(): x["id"] for x in lib if x["doi"]}
