@@ -587,8 +587,11 @@ lock on private nodes.
   instead of calling the agent. Chat and Research simply don't retrieve private items: retrieval runs over
   the shareable part of the library only. A region that holds only private items, or held only those when you emptied it, isn't named to an
   AI either (one you just made, with nothing in it yet, is; so is one emptied by editing its file in another program, or before the
-  app kept what a region held last), and an automatic region name made from a private title is sent as "no name". A name you gave a region
-  that also holds a shareable item is sent.
+  app kept what a region held last). A name the app made for a region or subsection, or a model on this computer that may read
+  private items, is sent only when it is in the title of an item that may be sent; otherwise the AI is told "no name", or
+  nothing of it. That stays so when you keep the region, put a paper in it, sort or reorganize, until you write a name yourself
+  or press "Let AI use this name" in the region. Regions saved before the app noted who made their name count as named by you.
+  A name you gave a region that also holds a shareable item is sent.
 - Made private later: what was already sent stays with the AI's provider; the app can't take it back. From then on
   an earlier answer that cites the item, or was given it to be written (its sources, the idea cards, and what else the text it was given names; the list of the whole library doesn't count), is
   left out of the conversation the AI is sent (chat, Research, a compaction), and a line under the new answer says how many

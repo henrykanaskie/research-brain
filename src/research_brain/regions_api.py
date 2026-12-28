@@ -188,7 +188,9 @@ def install(app: FastAPI, *, store, index, embedder, graph_data, get_note, with_
             name = " ".join(body.name.split())[:regions_mod.MAX_NAME]
             papers = list(members)
             try:
-                t = topics_mod.create_topic(store, name, members=papers)
+                # kept under the name the map gave it, it is still the app's name; another one you wrote
+                kept = c.get("automatic") and name.casefold() == " ".join(c["label"].split()).casefold()
+                t = topics_mod.create_topic(store, name, members=papers, automatic=bool(kept))
             except topics_mod.TopicError:
                 same = next((t for t in topics_mod.list_topics(store, {}) if t["name"].casefold() == name.casefold()), None)
                 if same is None:

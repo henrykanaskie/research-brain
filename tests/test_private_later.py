@@ -6,6 +6,7 @@ The fixture and the recording AI are tests/test_privacy.py's.
 """
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 import pytest
@@ -88,6 +89,97 @@ def test_a_region_named_after_a_private_title_has_no_name_for_the_ai(server):  #
     assert name_for_ai(auto, ["Krypton plume"]) == ""
     assert name_for_ai(auto, ["A quokka thruster study"]) == "Quokka Thruster"
     assert name_for_ai({**auto, "name_source": "custom"}, ["Krypton plume"]) == "Quokka Thruster"
+
+
+def _told_of_regions(srv, c, fb) -> str:
+    """Everything a hosted AI is given that names regions."""
+    n = len(fb.prompts)
+    slugs = [t["slug"] for t in c.get("/api/topics").json()]
+    ids = [i for i, x in srv.index()["by_id"].items() if x["type"] == "paper"]
+    c.post("/api/chat/stream", json={"question": "Sort my krypton papers into regions", "history": []})
+    c.post("/api/chat/stream", json={"question": "What is in these regions?", "history": [], "topics": slugs})
+    c.post("/api/topics/auto-sort", json={"ids": ids, "existing_only": True})
+    c.post("/api/topics/reorganize/plan", json={"ids": ids})
+    for s in slugs:
+        c.post(f"/api/topics/{s}/directions", json={})
+    run = srv.agent_mod.open_run("q")
+    talk = [{"role": "user", "content": "Which is best?"}, {"role": "assistant", "content": "The first."}]
+    hand = c.post(f"/api/chats/topics-{'+'.join(slugs)}/handoff", json={"messages": talk}).json()["text"]
+    assert len(fb.prompts) >= n + 4 + len(slugs), [p[:60] for p in fb.prompts[n:]]
+    return "\n".join([*fb.prompts[n:], srv.agent_tools.call("list_topics", {}, run), srv._build_core(), hand])
+
+
+def _named_on_the_map_by_private_titles(srv, c) -> tuple[dict, list[str]]:
+    """The region the map made of shareable papers and private notes, whose automatic name is in the private titles only."""
+    ids = [_add(c, title=f"Krypton plume {w}", abstract=f"{t}. " * 4) for w, t in
+           (("density", "cathode erosion lifetime of the barium emitter"), ("width", "barium emitter lifetime and cathode erosion"),
+            ("shape", "cathode lifetime set by barium emitter erosion"))]
+    for w in ("Sourdough hydration", "Flour protein", "Bread crumb structure"):
+        _add(c, title=w, abstract=f"{w} bread flour. " * 4)
+    for w in ("one", "two", "three", "four"):
+        _add(c, type="note", title=f"Quokka emitter {w}", body="cathode erosion lifetime barium emitter quokka " * 4, private=True)
+    [r] = [r for r in srv._graph_data()["clusters"] if "quokka" in r["label"].lower()]
+    assert r["name_source"] == "auto"
+    return r, ids
+
+
+@pytest.mark.parametrize("how", ["moved on the map", "kept", "sorted without a usable answer", "reorganized", "made a subsection and back"])
+def test_a_region_keeps_that_its_name_came_from_private_titles(server, how):  # noqa: F811
+    srv, c = server
+    fb = _use(srv, FakeBackend(script=["No idea."] * 60))
+    r, ids = _named_on_the_map_by_private_titles(srv, c)
+    everything = [n["id"] for n in srv._graph_data()["nodes"] if n["cluster"] == r["id"]]
+    apply = lambda *changes: c.post("/api/regions/changes/apply", json={"changes": list(changes)}).json()
+    if how == "moved on the map":
+        c.post("/api/topics", json={"name": r["label"][:1].upper() + r["label"][1:], "members": everything})
+    elif how == "kept":
+        c.post("/api/regions/name", json={"region": r["id"], "name": r["label"]})
+    elif how == "sorted without a usable answer":
+        c.post("/api/topics/auto-sort", json={"ids": ids})
+    elif how == "reorganized":
+        c.post("/api/topics/reorganize", json={"groups": [{"name": r["label"], "ids": ids}]})
+    else:
+        c.post("/api/regions/name", json={"region": r["id"], "name": r["label"]})
+        big = c.post("/api/topics", json={"name": "Shared region", "members": [_add(c, title="Sourdough", abstract="Bread flour.")]}).json()
+        apply({"op": "nest", "region": r["label"], "to": big["name"]})
+        assert "quokka" in str(c.get("/api/subsections").json()).lower()
+        assert "quokka" not in _told_of_regions(srv, c, fb).lower()
+        apply({"op": "unnest", "subsection": r["label"], "region": big["name"]})
+    [t] = [t for t in c.get("/api/topics").json() if "quokka" in t["name"].lower()]
+    told = _told_of_regions(srv, c, fb).lower()
+    assert "krypton plume" in told and "quokka" not in told
+    # the region says so, and once you say it may be used it is a name like any other
+    assert c.get(f"/api/topics/{t['slug']}").json()["name_hidden"]
+    assert not c.patch(f"/api/topics/{t['slug']}", json={"name": t["name"]}).json()["name_hidden"]
+    assert t["name"].lower() in _told_of_regions(srv, c, fb).lower()
+
+
+def test_a_name_you_write_is_yours_even_if_the_map_uses_it_too(server):  # noqa: F811
+    srv, c = server
+    fb = _use(srv, FakeBackend(script=["No idea."] * 60))
+    r, ids = _named_on_the_map_by_private_titles(srv, c)
+    c.post("/api/topics", json={"name": r["label"], "members": ids, "written": True})
+    assert r["label"].lower() in _told_of_regions(srv, c, fb).lower()
+
+
+@pytest.mark.parametrize("how", ["sorted", "changed in the chat"])
+def test_a_name_from_an_ai_that_read_private_items_is_not_told_to_a_hosted_one(server, how):  # noqa: F811
+    srv, c = server
+    ids = [_add(c, **p) for p in PAPERS]
+    secret = _add(c, title="Quokka", private=True)
+    c.put("/api/privacy/settings", json={"private_ok_for_local_ai": True})
+    change = {"changes": [{"op": "move", "ids": ids, "to": "Quokka plumes"}]}
+    fb = _use(srv, FakeBackend("plocal", kind="local-server", script=[
+        json.dumps({"topics": [{"name": "Quokka plumes", "ids": ids + [secret]}]}) if how == "sorted" else
+        f"Done.\n```rb-regions\n{json.dumps(change)}\n```"]))
+    if how == "sorted":
+        c.post("/api/topics/auto-sort", json={"ids": [*ids, secret]})
+    else:
+        c.post("/api/chat/stream", json={"question": "Sort my krypton papers into regions", "history": []})
+        c.post("/api/regions/changes/apply", json=change)
+    assert fb.prompts and "Quokka plumes" in [t["name"] for t in c.get("/api/topics").json()]
+    told = _told_of_regions(srv, c, _use(srv, FakeBackend(script=["No idea."] * 60)))
+    assert "Krypton plume" in told and "Quokka" not in told
 
 
 def test_the_library_map_an_ai_reads_follows_the_lock_at_once(server):  # noqa: F811

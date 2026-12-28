@@ -4,6 +4,7 @@ They live in <library>/state/subsections.json, never as files or folders in your
 papers to anything: a subsection is a name and a set of papers.
 
     [{"id": "s-1a2b3c4d", "name": "Line ratios", "members": ["note-id", ...], "at": 1764000000.0}]
+One whose name the app made, and no person, also has "automatic": true (app/regions.py name_for_ai).
 
 On the map (app/server.py `_subclusters`) a subsection belongs to the region that holds most of its papers, and its
 papers there are laid out together inside the region, in place of the automatic sub-groups. A paper of it that the
@@ -56,7 +57,8 @@ def load(store) -> list[dict]:
             continue
         seen.add(sid)
         mem = list(dict.fromkeys(str(m) for m in r["members"] if m))
-        out.append({"id": sid, "name": name, "members": mem, "at": r.get("at") or 0})
+        out.append({"id": sid, "name": name, "members": mem, "at": r.get("at") or 0,
+                    **({"automatic": True} if r.get("automatic") else {})})
     return out
 
 
@@ -120,6 +122,7 @@ def rename(store, sid: str, name: str) -> dict:
         items = load(store)
         r = _find(items, sid)
         r["name"] = name
+        r.pop("automatic", None)
         save(store, items)
     return r
 

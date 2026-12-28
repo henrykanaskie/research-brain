@@ -664,8 +664,8 @@ def build_core(graph: dict, notes: list[dict], topics: dict | None = None, max_b
     """The library map as Markdown. graph = the /api/graph payload (nodes with cluster, mass, opens,
     degree, has_pdf; clusters with labels); notes = full notes (for updated/created dates).
     topics (optional) = {"topics": [{"name", "ids"}], "queue": [ids]}. Deterministic."""
+    from . import topics as T
     from .regions import name_for_ai
-    from .topics import has_visible
     nodes = {n["id"]: n for n in graph.get("nodes", [])}
     full = {n["id"]: n for n in notes}
     tops = [n for n in nodes.values() if n["type"] != "fragment"]
@@ -711,11 +711,11 @@ def build_core(graph: dict, notes: list[dict], topics: dict | None = None, max_b
         if topics and topics.get("topics"):
             L.append("## Topics")
             for t in sorted(topics["topics"], key=lambda t: (-len(t.get("ids") or []), str(t.get("name")))):
-                if not has_visible(t, nodes):
+                if not (name := T.name_for_ai(t, nodes)):
                     continue
                 ids = [i for i in t.get("ids") or [] if i in nodes]
                 head = rank([nodes[i] for i in ids])[:3]
-                L.append(f"- {_short(str(t.get('name')), 40)} ({len(ids)}): " + ", ".join(f"[[{n['id']}]]" for n in head))
+                L.append(f"- {_short(name, 40)} ({len(ids)}): " + ", ".join(f"[[{n['id']}]]" for n in head))
             L.append("")
         recent = sorted((full[i] for i in full if i in nodes and nodes[i]["type"] != "fragment"),
                         key=lambda n: (n.get("updated") or "", n["id"]), reverse=True)[:recent_n]
@@ -775,7 +775,8 @@ def topics_snapshot(store, notes: list[dict]) -> dict | None:
                     full = _topics.get_topic(store, t["slug"])
                 except Exception:
                     continue
-                rows.append({"name": t.get("name") or t["slug"], "slug": t["slug"], "ids": full["members"], "held": full["held"]})
+                rows.append({"name": t.get("name") or t["slug"], "slug": t["slug"], "ids": full["members"], "held": full["held"],
+                             "automatic": full["automatic"]})
             queue = []
             for st in ("reading", "to-read"):
                 try:

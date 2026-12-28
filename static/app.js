@@ -9420,7 +9420,7 @@
     const msgs = keepable(S.chat);
     if (!msgs.length) { toast('Ask something first: there’s nothing to continue yet.', 'info'); return; }
     let r;
-    try { r = await api('POST', `/api/chats/${encodeURIComponent(chatKey())}/handoff`, { messages: msgs, title: chatTitle() }); }
+    try { r = await api('POST', `/api/chats/${encodeURIComponent(chatKey())}/handoff`, { messages: msgs }); }
     catch (e) { toastErr(e, 'Could not write out the conversation'); return; }
     const notes = [];
     if (r.left_out) notes.push(`${r.left_out === 1 ? 'One message quotes' : `${r.left_out} messages quote`} a private note, so ${r.left_out === 1 ? 'it’s' : 'they’re'} left out.`);

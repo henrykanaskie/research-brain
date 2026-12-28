@@ -16,6 +16,11 @@ A region's name, in order:
      background from paper titles, never private ones), e.g. "Collisional-Radiative Models";
   4. its automatic name (its most distinctive phrase, from the titles on this computer).
 
+A name the app made (an automatic one, or one by a model on this computer that may read private items) can hold words of
+private titles. It stays the app's name when the region is kept (`automatic` in the topic file) until a person writes or
+confirms one, and an AI is told it only through name_for_ai. Which names the app made is remembered in
+state/region_made_names.json, so it holds whichever way a region is made of one.
+
 Renaming a region renames its topic. Older versions let the two differ: the region's name wins, and its topic takes it
 the next time the map is worked out (unify()), if the topic's papers really are the region's.
 """
@@ -41,6 +46,8 @@ def _file(store, name: str = "region_names.json") -> Path:
 
 
 AI_FILE = "region_ai_names.json"
+MADE_FILE = "region_made_names.json"
+MAX_MADE = 5000
 
 
 def _load(store, name: str = "region_names.json") -> list[dict]:
@@ -101,7 +108,7 @@ def _topics(store) -> list[dict]:
             t = T._read(store, slug)
         except (KeyError, OSError, UnicodeDecodeError):
             continue
-        out.append({"slug": slug, "name": t["name"], "members": set(t["members"])})
+        out.append({"slug": slug, "name": t["name"], "automatic": t["automatic"], "members": set(t["members"])})
     return out
 
 
@@ -121,19 +128,51 @@ def _best(groups: dict[int, set], cands: list[set], measure=_jaccard) -> dict[in
     return out
 
 
-def name_for_ai(cluster: dict, titles) -> str:
-    """The region's name as an AI may be told it, `titles` being those of its notes that the AI may see: "" for an
-    automatic name that is in none of them, because then its words come from a private note's title."""
-    name = cluster.get("label") or ""
-    if cluster.get("name_source") != "auto":
+def name_for_ai(r: dict, titles) -> str:
+    """The name of a region (one on the map, a topic or a subsection) as an AI may be told it, `titles` being those of its
+    notes that the AI may see: "" for a name the app made that is in none of them, because then its words can come from
+    a private note's title."""
+    name = r.get("label") or r.get("name") or ""
+    if not r.get("automatic", r.get("name_source") == "auto"):
         return name
-    words = " ".join(re.findall(r"\w+", name.lower()))
-    return name if any(words in " ".join(re.findall(r"\w+", t.lower())) for t in titles) else ""
+    plain = lambda s: f" {' '.join(re.findall(r'[^\W_]+', s.lower()))} "
+    return name if any(plain(name) in plain(t) for t in titles) else ""
+
+
+def _made_key(name: str) -> str:
+    return " ".join(str(name or "").split()).casefold()[:MAX_NAME]
+
+
+def remember_made(store, names) -> None:
+    """Names the app made, and no person: a region called one of them has an automatic name (made_by_app)."""
+    with _lock:
+        have = fsio.load_json(_file(store, MADE_FILE), list)
+        new = [k for k in dict.fromkeys(map(_made_key, names)) if k and k not in set(have)]
+        if new:
+            p = _file(store, MADE_FILE)
+            tmp = p.with_suffix(".json.tmp")
+            tmp.write_text(json.dumps((have + new)[-MAX_MADE:], ensure_ascii=False, indent=1), encoding="utf-8")
+            fsio.replace(tmp, p)
+
+
+def remember_made_by_ai(store, names, agent) -> None:
+    """The same for names an AI gave, if it may read private items: one that may not has named only what it saw."""
+    from . import privacy
+    if privacy.local_exception(agent) and privacy.private_ids():
+        yours = {_made_key(t["name"]) for t in _topics(store) if not t["automatic"]}  # it named one you have
+        remember_made(store, [n for n in names if _made_key(n) not in yours])
+
+
+def made_by_app(store, name: str) -> bool:
+    try:
+        return _made_key(name) in fsio.load_json(_file(store, MADE_FILE), list)
+    except OSError:  # can't tell: the app's until you say otherwise
+        return True
 
 
 def apply(store, clusters: list[dict], members: dict[int, list[str]], papers: set | None = None) -> list[dict]:
     """New cluster dicts with their names: label (what to show), auto_label, name_source
-    ("custom" | "topic" | "ai" | "auto"), and topic {slug, name} when a topic has the same papers.
+    ("custom" | "topic" | "ai" | "auto"), whether the app made that name (automatic, see name_for_ai), and topic {slug, name} when a topic has the same papers.
     With `papers` (the ids of the library's papers), `count` is the number of papers drawn in that region: not its
     notes, not a paper shared with another region and drawn there, not a deleted note still listed in the topic."""
     groups = {c["id"]: set(members.get(c["id"], [])) for c in clusters}
@@ -177,7 +216,9 @@ def apply(store, clusters: list[dict], members: dict[int, list[str]], papers: se
             d["label"], d["name_source"] = ai[by_ai[c["id"]]]["name"], "ai"
         else:
             d["name_source"] = "auto"
+        d["automatic"] = t["automatic"] if d["name_source"] == "topic" else d["name_source"] == "auto"
         out.append(d)
+    remember_made(store, [d["label"] for d in out if d["name_source"] == "auto"])
     return out
 
 

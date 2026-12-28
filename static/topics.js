@@ -204,7 +204,7 @@
       input.value = '';
       try {
         let slug = o.t && o.t.slug, name = o.t && o.t.name;
-        if (o.create) { const t = await api('POST', '/api/topics', { name: o.create, members: [n.id] }); slug = t.slug; name = t.name; }
+        if (o.create) { const t = await api('POST', '/api/topics', { name: o.create, members: [n.id], written: true }); slug = t.slug; name = t.name; }
         else await api('POST', `/api/topics/${enc(slug)}/notes`, { ids: [n.id] });
         mine = [...mine, { slug, name }].sort((a, b) => a.name.localeCompare(b.name));
         if (S.cur && S.cur.id === n.id) S.cur.topics = mine;
@@ -419,7 +419,7 @@
       const name = nameIn.value.trim();
       if (!name) { nameIn.focus(); return; }
       try {
-        const t = await api('POST', '/api/topics', { name });
+        const t = await api('POST', '/api/topics', { name, written: true });
         T.sets.set(t.slug, new Set());
         T.view = t.slug; render();
       } catch (e) { toastErr(e, 'Could not create the region'); }
@@ -512,8 +512,15 @@
       try { await api('DELETE', `/api/topics/${enc(slug)}`); T.sets.delete(slug); if (graphTopic() === slug) showOnGraph(null); T.view = null; render(); if (S.cur) rb.reloadCur(); }
       catch (e) { toastErr(e); }
     } });
+    const share = d.name_hidden ? h('div', { class: 'td-note', id: 'td-name-hidden' },
+      'The app made this name, and its words may come from private titles, so a hosted AI isn’t told it. ',
+      h('button', { class: 'btn btn-text btn-sm', type: 'button', text: 'Let AI use this name', onclick: async (e) => {
+        e.currentTarget.disabled = true;
+        try { await api('PATCH', `/api/topics/${enc(slug)}`, { name: d.name }); share.remove(); }
+        catch (err) { e.target.disabled = false; toastErr(err); }
+      } })) : null;
     return [
-      h('h2', null, nameIn), desc,
+      h('h2', null, nameIn), ...(share ? [share] : []), desc,
       h('div', { class: 'td-tools' }, showBtn,
         rb.chatAboutTopics ? h('button', { class: 'btn btn-sm needs-claude', type: 'button', text: 'Ask about this region',
           title: 'The AI agent reads every paper in this region and answers with citations',

@@ -845,13 +845,23 @@ def delete_all(lib: Library) -> None:
 
 def remake(lib: Library) -> None:
     """Every private item becomes another one, or part of one, the ways the app has for it: its file is renamed, it is
-    joined with a shareable paper, saved as one, imported, and the regions that held only private items are emptied."""
+    joined with a shareable paper, saved as one, imported, and the regions that held only private items are emptied. A region named after one is kept."""
     c = lib.c
 
     def post(url, /, **body):
         r = c.post(url, json=body)
         assert r.status_code < 300, (url, r.text)
         return r.json()
+    # a region the map names after private titles becomes one of yours: papers sorted without a usable answer from the
+    # AI, then one put into it on the map
+    glaze = "Celadon glaze kiln firing temperature."
+    pots = [lib.note(type="paper", title=t, abstract=f"{glaze} " * 4, private=False) for t in ("Stoneware colours", "Iron in porcelain", "Slow cooling")]
+    mine = [lib.note(title=f"Crackled {word('mapped')} {i}", body=f"celadon glaze kiln firing {i} " * 4) for i in ("one", "two", "three", "four")]
+    sorted_into = post("/api/topics/auto-sort", ids=pots)["topics"]
+    assert [word("mapped") in t["name"].lower() for t in sorted_into] == [True], sorted_into
+    assert c.delete(f"/api/topics/{sorted_into[0]['slug']}").status_code == 200
+    [found] = [r for r in lib.get("/api/graph").json()["clusters"] if word("mapped") in r["label"].lower()]
+    post("/api/topics", name=found["label"], members=[*pots, *mine, lib.open_two])
     papers = {n["id"] for n in lib.store.all()}
     (lib.folder / "linked.pdf").rename(lib.folder / "renamed.pdf")
     post(f"/api/linked-folders/{lib.store.links.folders()[0]['id']}/check")

@@ -97,6 +97,8 @@ def wants_regions(question: str) -> bool:
     return bool(ASKS_RE.search(q) or (WEAK_RE.search(q) and LIBRARY_RE.search(q)))
 
 
+_BLOCK_RE = re.compile(r"```rb-regions[^\n]*\n(.*?)```", re.S | re.I)
+
 # the regions on the map, as app/server.py finds them: [{name, kept, members, subs: [{id, name, members}]}]
 _MAP: list = [None]
 
@@ -115,6 +117,7 @@ def context(store, by_id: dict, question: str, room: int = 24000, regions: list[
     regions = map_regions() if regions is None else regions
     words = {w for w in re.findall(r"[a-z0-9]{4,}", (question or "").lower())}
     score = lambda nid: -len(words & set(re.findall(r"[a-z0-9]{4,}", (by_id[nid].get("title") or "").lower())))
+    titles = lambda ids: [by_id[m].get("title") or "" for m in ids]
     lines, seen = ["REGIONS (the student's regions on the map, with their papers):"], set()
     used = [0]
 
@@ -135,14 +138,14 @@ def context(store, by_id: dict, question: str, room: int = 24000, regions: list[
             continue
         shown.add(str(r.get("name") or "").casefold())
         kept = "kept" if r.get("kept") else "found by the map, not kept"
-        name = regions_mod.name_for_ai({"label": r["name"], "name_source": r.get("source")}, [by_id[m].get("title") or "" for m in mem])
+        name = regions_mod.name_for_ai(r, titles(mem))
         lines.append(f"\n## {name or '(no name)'} ({len(mem)}, {kept})")
         inside = set()
         for sub in r.get("subs", []):
             sm = [m for m in sub.get("members", []) if m in by_id]
             if not sm:
                 continue
-            lines.append(f"### subsection: {sub['name']} ({len(sm)})")
+            lines.append(f"### subsection: {regions_mod.name_for_ai(sub, titles(sm)) or '(no name)'} ({len(sm)})")
             inside.update(sm)
             rows(sm)
         rest = [m for m in mem if m not in inside]
@@ -156,10 +159,10 @@ def context(store, by_id: dict, question: str, room: int = 24000, regions: list[
             t = T.get_topic(store, t["slug"])
         except (KeyError, T.TopicError):
             continue
-        if not T.has_visible(t, by_id):  # it holds only private notes: its name says what they are
+        if not T.has_visible(t, by_id):  # it holds only private notes
             continue
         mem = [m for m in t["members"] if m in by_id]
-        lines.append(f"\n## {t['name']} ({len(mem)}, kept)")
+        lines.append(f"\n## {T.name_for_ai(t, by_id) or '(no name)'} ({len(mem)}, kept)")
         rows(mem)
     loose = [i for i, n in by_id.items() if i not in seen and n.get("type") in ("paper", "note", "question")]
     if loose:
@@ -346,6 +349,22 @@ def _check_nest(store, c: dict, r: dict, tops: dict, regions: list[dict], subs: 
         r["problem"] = f"there is already a region called “{nm}”: rename one of them first"
 
 
+def remember_names(store, text: str, agent) -> None:
+    """The names an answer's changes propose, when the AI that wrote it may read private items: they can hold words of
+    them, so they are not a person's (app/regions.py remember_made_by_ai)."""
+    names = []
+    for block in _BLOCK_RE.findall(text or ""):
+        try:
+            changes = json.loads(block).get("changes") or []
+        except (ValueError, AttributeError):
+            continue
+        for c in changes if isinstance(changes, list) else []:
+            if isinstance(c, dict):
+                names += [c.get("to"), *(s.get("name") for s in c.get("subsections") or [] if isinstance(s, dict))]
+    if names:
+        regions_mod.remember_made_by_ai(store, [n for n in names if isinstance(n, str)], agent)
+
+
 def _apply_nest(store, r: dict, made: dict[str, str]) -> None:
     """One region into another, or a subsection out as a region. Called with T._lock held."""
     tops, ids = _topics(store), r["ids"]
@@ -361,9 +380,11 @@ def _apply_nest(store, r: dict, made: dict[str, str]) -> None:
         if old:
             T.delete_topic(store, old["slug"])
         settle(to)
-        _apply_sub(store, {"op": "subadd", "to": r["region"][:SUB.MAX_NAME], "ids": ids, "sid": r.get("sid")}, made)
+        _apply_sub(store, {"op": "subadd", "to": r["region"][:SUB.MAX_NAME], "ids": ids, "sid": r.get("sid"),
+                           "automatic": old["automatic"] if old else regions_mod.made_by_app(store, r["region"])}, made)
         return
-    slug = T.create_topic(store, r["subsection"], members=ids)["slug"]
+    sub = next((x for x in SUB.load(store) if x["id"] == r["sid"]), {})
+    slug = T.create_topic(store, r["subsection"], members=ids, automatic=bool(sub.get("automatic")))["slug"]
     home = tops.get((r.get("region") or "").casefold())
     if home:
         T.remove_notes(store, home["slug"], ids)
@@ -466,13 +487,18 @@ def _apply_sub(store, r: dict, made: dict[str, str]) -> None:
     """One subsection change. made: name (casefolded) -> id of the subsections this Apply made, so a later change can
     add to one made by an earlier one."""
     op = r["op"]
+
+    def new(name: str, ids: list[str], automatic: bool | None = None) -> dict:
+        automatic = regions_mod.made_by_app(store, name) if automatic is None else automatic
+        return {"id": SUB.new_id(), "name": name, "members": list(ids), "at": dt.datetime.now().timestamp(),
+                **({"automatic": True} if automatic else {})}
     with SUB._lock:
         items = SUB.load(store)
         by_id = {x["id"]: x for x in items}
         if op == "subsections":
             items = [x for x in items if x["id"] not in set(r.get("replace_ids", []))]
             for x in r["subsections"]:
-                nx = {"id": SUB.new_id(), "name": x["name"], "members": list(x["ids"]), "at": dt.datetime.now().timestamp()}
+                nx = new(x["name"], x["ids"])
                 items.append(nx)
                 made[x["name"].casefold()] = nx["id"]
         elif op == "subadd":
@@ -480,14 +506,14 @@ def _apply_sub(store, r: dict, made: dict[str, str]) -> None:
             if sid in by_id:
                 by_id[sid]["members"] = list(dict.fromkeys(by_id[sid]["members"] + r["ids"]))
             else:
-                nx = {"id": SUB.new_id(), "name": r["to"], "members": list(r["ids"]), "at": dt.datetime.now().timestamp()}
+                nx = new(r["to"], r["ids"], r.get("automatic"))
                 items.append(nx)
                 made[r["to"].casefold()] = nx["id"]
         elif op == "subremove" and r.get("sid") in by_id:
             gone = set(r["ids"])
             by_id[r["sid"]]["members"] = [m for m in by_id[r["sid"]]["members"] if m not in gone]
         elif op == "subrename" and r.get("sid") in by_id:
-            by_id[r["sid"]]["name"] = r["to"]
+            by_id[r["sid"]].update(name=r["to"], automatic=regions_mod.made_by_app(store, r["to"]))
         elif op == "subdelete":
             items = [x for x in items if x["id"] != r.get("sid")]
         SUB.save(store, items)
@@ -522,7 +548,8 @@ def apply(store, changes: list[dict]) -> dict:
                 return made["slug"]
             op, ids = r["op"], r.get("ids", [])
             if op == "rename":
-                T.update_topic(store, tops[r["region"].casefold()]["slug"], name=r["to"])
+                T.update_topic(store, tops[r["region"].casefold()]["slug"], name=r["to"],
+                               automatic=regions_mod.made_by_app(store, r["to"]))
             elif op in ("move", "add"):
                 to = slug_for(r["to"])
                 T.add_notes(store, to, ids)

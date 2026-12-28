@@ -573,9 +573,9 @@ def _paper_line(n: dict) -> str:
     return f"\"{n.get('title') or 'Untitled'}\"" + (f" ({', '.join(bits)})" if bits else "") + (f", {ident}" if ident else "")
 
 
-def handoff(store, key: str, messages: list, title: str = "") -> dict:
+def handoff(store, key: str, messages: list) -> dict:
     """The conversation as a prompt to paste into another AI: {text, messages, left_out, condensed}."""
-    from . import privacy
+    from . import privacy, topics
     key = valid_key(key)
     base = key.split("~")[0]
     msgs = [c for c in (_clean(m) for m in tidy(messages or [])) if c]
@@ -614,7 +614,9 @@ def handoff(store, key: str, messages: list, title: str = "") -> dict:
         if shareable(n) and n.get("summary") and clean_text(n["summary"]):
             about += "\n\nMy own summary of it:\n" + clean_text(n["summary"])
     elif base.startswith("topics-"):
-        about = f"The papers in my regions: {title or base[7:].replace('+', ', ')}."
+        named = {t["slug"]: t["name"] for t in topics.nameable(store, {n["id"]: n for n in store.all() if shareable(n)})}
+        names = [named[s] for s in base[7:].split("+") if s in named]
+        about = f"The papers in my regions: {', '.join(names)}." if names else "The papers in some of my regions."
     else:
         about = "The papers and notes in my research library."
 

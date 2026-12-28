@@ -72,3 +72,25 @@ def test_a_suggested_region_says_so_and_keep_makes_it_one_of_yours(ctx, server):
     expect(bar.locator("#rf-keep")).to_be_hidden()
     expect(bar.locator(".rf-name")).to_have_text(name)
     assert name in [r["name"] for r in api(server, "GET", "/api/topics")]  # (clear_vault keeps regions from other tests)
+
+
+def test_a_name_made_from_private_titles_says_so_and_can_be_let_out(ctx, server):
+    clear_vault(server)
+    for i in ("one", "two", "three", "four"):
+        api(server, "POST", "/api/notes", {"type": "note", "title": f"Quokka paste {i}", "body": "cathode quokka paste " * 9, "private": True})
+    paper = api(server, "POST", "/api/notes", {"type": "paper", "title": "Bread flour", "abstract": "Bread is baked from flour."})["id"]
+    page = open_app(ctx, server)
+    page.wait_for_function("(window.__rb.S.clusters || []).some((c) => !c.topic && /quokka/i.test(c.label))")
+    c = page.evaluate("(window.__rb.S.clusters || []).find((c) => /quokka/i.test(c.label))")
+    page.evaluate("(cid) => window.__rb.focusRegion(cid)", c["id"])
+    page.locator("#rf-keep").click()
+    page.wait_for_function("(window.__rb.S.clusters || []).some((c) => c.topic && /quokka/i.test(c.label))")
+    [slug] = [t["slug"] for t in api(server, "GET", "/api/topics") if "quokka" in t["name"].lower()]
+    api(server, "POST", f"/api/topics/{slug}/notes", {"ids": [paper]})
+    page.locator("#btn-topics").click()
+    page.locator(".td-topic .t-name", has_text="uokka").click()
+    said = page.locator("#td-name-hidden")
+    expect(said).to_contain_text("a hosted AI isn’t told it")
+    said.get_by_role("button", name="Let AI use this name").click()
+    expect(said).to_have_count(0)
+    assert api(server, "GET", f"/api/topics/{slug}")["name_hidden"] is False

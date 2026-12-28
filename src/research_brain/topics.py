@@ -9,6 +9,7 @@ Obsidian, and included in the vault snapshot:
     created: 2026-11-09T10:00:00-08:00
     dismissed:                     # recommendations the user said no to (fed to S2 as negatives)
     - {s2_id: abc123, title: Some paper, at: '2026-11-09T10:05:00-08:00'}
+    automatic: Hall thruster erosion   # the app made this name, no person: it can hold words of private titles
     snoozed: {abc123: '2026-11-23T10:05:00-08:00', 'note:my-paper-2020': '...'}   # "Not now", 14 days
     ---
     - [[magnetic-shielding-of-a-hall-thruster-2014]]
@@ -130,6 +131,8 @@ def _read(store, slug: str) -> dict:
         "description": str(meta.get("description") or ""),
         "created": created.isoformat() if isinstance(created, (dt.date, dt.datetime)) else str(created or ""),
         "members": members,
+        # (the name itself: renamed by hand in the file, it is yours)
+        "automatic": bool(meta.get("automatic")) and str(meta["automatic"]) == str(meta.get("name") or slug),
         "held": [str(m) for m in meta.get("held") or []] if not members and isinstance(meta.get("held"), list) else [],
         "dismissed": [{"s2_id": str(d.get("s2_id") or ""), "title": str(d.get("title") or ""),
                        "at": str(d.get("at") or "")} for d in dismissed],
@@ -141,6 +144,8 @@ def _write(store, t: dict) -> None:
     now = _now()
     snoozed = {k: v for k, v in (t.get("snoozed") or {}).items() if (_parse_time(v) or now) > now}
     meta = {"name": t["name"], "description": t.get("description") or "", "created": t.get("created") or now_iso()}
+    if t.get("automatic"):
+        meta["automatic"] = t["name"]
     if t.get("dismissed"):
         meta["dismissed"] = t["dismissed"]
     if snoozed:
@@ -190,22 +195,30 @@ def list_topics(store, by_id: dict | None = None) -> list[dict]:
             continue
         live = [m for m in t["members"] if m in by_id]
         out.append({"slug": slug, "name": t["name"], "description": t["description"], "created": t["created"],
-                    "count": len(live), "counts": _counts(live, by_id)})
+                    "automatic": t["automatic"], "count": len(live), "counts": _counts(live, by_id)})
     out.sort(key=lambda t: t["name"].casefold())
     return out
 
 
 def nameable(store, visible) -> list[dict]:
     """The regions whose names an AI may be told, as list_topics gives them. `visible`: the notes it may see, by id."""
-    return [t for t in list_topics(store) if has_visible(get_topic(store, t["slug"]), visible)]
+    return [t for t in list_topics(store) if name_for_ai(get_topic(store, t["slug"]), visible)]
 
 
 def has_visible(t: dict, visible) -> bool:
-    """Whether a region (get_topic, or a row of memory.topics_snapshot) may be named to an AI that sees the notes in
-    `visible`. A name says what is in the region, so one that holds only private notes, or held only those when it was
-    emptied, is not named; one that never held anything is."""
+    """Whether a region (get_topic, or a row of memory.topics_snapshot) holds, or held when it was emptied, something in
+    `visible`. One that never held anything counts too."""
     notes = t.get("members") or t.get("ids") or t.get("held")
     return not notes or any(m in visible for m in notes)
+
+
+def name_for_ai(t: dict, visible) -> str:
+    """The name of a region (as for has_visible) as an AI that sees the notes in `visible` may be told it, else "". A name
+    says what is in the region, so one that holds only private notes is not named, and a name the app made only when it
+    is in a title the AI sees (regions.name_for_ai)."""
+    from . import regions
+    notes = t.get("members") or t.get("ids") or t.get("held") or []
+    return regions.name_for_ai(t, [visible[m]["title"] for m in notes if m in visible]) if has_visible(t, visible) else ""
 
 
 def get_topic(store, slug: str) -> dict:
@@ -213,7 +226,11 @@ def get_topic(store, slug: str) -> dict:
         return _read(store, slug)
 
 
-def create_topic(store, name: str, description: str = "", members: list[str] | None = None) -> dict:
+def create_topic(store, name: str, description: str = "", members: list[str] | None = None,
+                 automatic: bool | None = None) -> dict:
+    """`automatic`: whether the app made the name, False when a person wrote it. Not said: whether it is a name the app
+    has made (app/regions.py made_by_app), so that no way of making a region can forget to say it."""
+    from . import regions
     name = " ".join((name or "").split())[:120]
     if not name:
         raise TopicError("Give the region a name")
@@ -226,12 +243,14 @@ def create_topic(store, name: str, description: str = "", members: list[str] | N
             slug, i = f"{base}-{i}", i + 1
         valid = _valid_members(store, members or [])
         t = {"slug": slug, "name": name, "description": " ".join((description or "").split())[:500],
-             "created": now_iso(), "members": valid, "dismissed": [], "snoozed": {}}
+             "created": now_iso(), "members": valid,
+             "automatic": regions.made_by_app(store, name) if automatic is None else automatic, "dismissed": [], "snoozed": {}}
         _write(store, t)
         return _read(store, slug)
 
 
-def update_topic(store, slug: str, name: str | None = None, description: str | None = None) -> dict:
+def update_topic(store, slug: str, name: str | None = None, description: str | None = None, automatic: bool = False) -> dict:
+    """`automatic`: whether the app made the new name. By default a person wrote it, or confirmed the one it has."""
     with _lock:
         t = _read(store, slug)
         if name is not None:
@@ -240,7 +259,7 @@ def update_topic(store, slug: str, name: str | None = None, description: str | N
                 raise TopicError("Give the region a name")
             if any(x["slug"] != slug and x["name"].casefold() == name.casefold() for x in list_topics(store, {})):
                 raise TopicError(f"There is already a region called “{name}”")
-            t["name"] = name
+            t["name"], t["automatic"] = name, automatic
         if description is not None:
             t["description"] = " ".join(description.split())[:500]
         _write(store, t)
@@ -323,8 +342,11 @@ def topic_detail(store, slug: str) -> dict:
     for s in STATUS_ORDER:
         items = [_brief(by_id[m]) for m in live if (by_id[m].get("status") or "") == s]
         groups.append({"status": s, "label": STATUS_LABEL[s], "count": len(items), "items": items})
+    from . import privacy
+    seen = {i: n for i, n in by_id.items() if not privacy.is_private_id(i)}
+    hidden = has_visible(t, seen) and not name_for_ai(t, seen)  # not told to a hosted AI until you say it may be
     return {"slug": slug, "name": t["name"], "description": t["description"], "created": t["created"],
-            "count": len(live), "counts": _counts(live, by_id), "members": live, "groups": groups,
+            "count": len(live), "counts": _counts(live, by_id), "members": live, "groups": groups, "name_hidden": hidden,
             "dismissed": len(t["dismissed"])}
 
 

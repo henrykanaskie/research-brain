@@ -3491,13 +3491,12 @@ def api_chat_thread_save(key: str, body: ChatThreadIn):
 
 class ChatHandoffIn(BaseModel):
     messages: list[dict] = []
-    title: str = ""
 
 
 @app.post("/api/chats/{key}/handoff")
 def api_chat_handoff(key: str, body: ChatHandoffIn):
     """Continue on your phone: the conversation as one prompt to paste into another AI (app/chats.py)."""
-    return _chat_call(chats_mod.handoff, store, key, body.messages, body.title)
+    return _chat_call(chats_mod.handoff, store, key, body.messages)
 
 
 @app.post("/api/chats/{key}/put-away")
@@ -4003,6 +4002,7 @@ def _chat_out(text: str, extra: dict) -> dict:
     text = libctx.strip_markers(text)  # a request the patterns above couldn't use is still never shown
     weeks_api.asked(extra, text)  # the weekly memory's log, only while that option is on (app/weeks.py)
     clean, saved = _take_memory(text, extra.pop("_thread", None))
+    region_edit.remember_names(store, clean, _ai_agent())
     clean = formats.promote_blocks(clean, extra.get("intent"))  # a ```json chart spec is drawn as the chart it is
     clean = _limit_diagrams(clean, extra)
     question = extra.pop("_question", "")
@@ -4128,8 +4128,8 @@ def _topic_scope(idx: dict, slugs: list[str]) -> tuple[set, list[str], str]:
             t = topics_mod.get_topic(store, slug)
         except (KeyError, topics_mod.TopicError):
             continue
-        if topics_mod.has_visible(t, by_id):
-            names.append(t["name"])
+        if name := topics_mod.name_for_ai(t, by_id):
+            names.append(name)
         members += [m for m in t["members"] if m in by_id and m not in members]
     allowed = set(members) | {i for i, n in by_id.items() if _root(n) in set(members)}
     rows, room = [], TOPIC_OVERVIEW_CHARS
@@ -6335,6 +6335,7 @@ class TopicIn(BaseModel):
     name: str
     description: str = ""
     members: list[str] = []
+    written: bool = False  # you typed the name (else it is the app's own when it is one the app has made)
 
 
 class TopicPatch(BaseModel):
@@ -6394,7 +6395,8 @@ def api_topic_directions(slug: str, body: TopicDirectionsIn):
     sources = D.topic_sources(t, by_id, lambda n: privacy.allow_ai(n, agent))
     if not sources:
         raise HTTPException(400, "This region has no papers or notes yet.")
-    head = f"RESEARCH TOPIC: {t['name']}\n{t.get('description') or ''}"
+    name = topics_mod.name_for_ai(t, _ai_visible(by_id)) or "(no name)"
+    head = f"RESEARCH TOPIC: {name}\n{t.get('description') or ''}"
     context, used, left = D.build(head, sources, set(body.exclude))
     instr = D.instruction("research topic", body.focus)
     pv = D.preview(context, used, left, instr)
@@ -6409,7 +6411,8 @@ def api_topic_directions(slug: str, body: TopicDirectionsIn):
 
 @app.post("/api/topics", status_code=201)
 def api_topic_create(body: TopicIn):
-    t = _topic_call(topics_mod.create_topic, store, body.name, body.description, body.members)
+    t = _topic_call(topics_mod.create_topic, store, body.name, body.description, body.members,
+                    False if body.written else None)
     return _topic_call(topics_mod.topic_detail, store, t["slug"])
 
 
@@ -6561,6 +6564,7 @@ def api_topics_auto_sort(body: SortTopicsIn):
         groups = _parse_sort(_ask(instruction, context, "topic sorting", sources=ids), set(ids))
         if not groups:
             raise ValueError("The AI replied, but not with a list of groups that could be used. Try again.")
+        regions_mod.remember_made_by_ai(store, [n for n, _ in groups], _ai_agent())
     except (HTTPException, ValueError) as e:
         # no agent, or an answer that couldn't be used: the map's regions (local text similarity) instead
         print(f"[research_brain] AI topic sorting fell back to regions: {applog.why(e)}", flush=True)
@@ -6671,6 +6675,7 @@ def api_topics_reorganize_plan(body: ReorgPlanIn):
             groups = _parse_sort(_ask(instruction, context, "topic sorting", sources=ids), set(ids))
             if not groups:
                 raise ValueError("The AI replied, but not with a list of groups that could be used. Try again.")
+            regions_mod.remember_made_by_ai(store, [n for n, _ in groups], _ai_agent())
         except (HTTPException, ValueError) as e:
             print(f"[research_brain] AI reorganizing fell back to regions: {applog.why(e)}", flush=True)
             by, why, groups = "regions", _sort_failure(e), _region_groups(ids)
@@ -7061,6 +7066,7 @@ def _research_sse(body: ResearchIn, gather: str = ""):
             s["status"] = "done"
             yield live.sse("step", s)
             answer = "".join(parts).strip()
+        region_edit.remember_names(store, answer, backend)
         if native and not fake:  # Claude Code's own loop isn't one of the agents layer's counted calls
             privacy.log_reply(backend, len(answer), "research")
         timing["total_ms"] = agent_mod.now_ms(t0)
@@ -7371,9 +7377,10 @@ def _map_regions() -> list[dict]:
         if n.get("sub", -1) >= 0:
             in_sub.setdefault(n["sub"], []).append(n["id"])
     subs: dict[int, list[dict]] = {}
+    made = {s["id"] for s in subsections_mod.load(store) if s.get("automatic")}
     for x in g.get("subsections", []):
-        subs.setdefault(x["region"], []).append({"id": x["id"], "name": x["name"], "members": in_sub.get(x["sub"], [])})
-    return [{"name": c["label"], "source": c.get("name_source"), "kept": bool(c.get("topic")), "members": mem.get(c["id"], []),
+        subs.setdefault(x["region"], []).append({"id": x["id"], "name": x["name"], "automatic": x["id"] in made, "members": in_sub.get(x["sub"], [])})
+    return [{"name": c["label"], "automatic": c.get("automatic"), "kept": bool(c.get("topic")), "members": mem.get(c["id"], []),
              "subs": subs.get(c["id"], [])} for c in g["clusters"] if c.get("label")]
 
 
