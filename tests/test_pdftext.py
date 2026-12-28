@@ -251,6 +251,17 @@ def test_memory_is_still_watched_when_the_first_way_is_missing(tmp_path, monkeyp
     assert not Path(str(pdf) + ".survived").exists()
 
 
+@pytest.mark.skipif(os.name != "posix", reason="a limit of the Unix kernel")
+def test_the_child_has_a_processor_limit_of_its_own(tmp_path):
+    """The kernel's own stop, should research brain end before its deadline does the stopping."""
+    script, pdf = _script(tmp_path, "says.py", "import resource, sys\n"
+                          "open(sys.argv[1] + '.limit', 'w').write(str(resource.getrlimit(resource.RLIMIT_CPU)[0]))\n")
+    with pytest.raises(pdftext.PdfError):    # it gives no text back
+        pdftext._extract_in_child(script, pdf)
+    limit = int(Path(str(pdf) + ".limit").read_text())
+    assert pdftext.TIMEOUT < limit <= (pdftext.TIMEOUT + 5) * (os.cpu_count() or 1)
+
+
 def test_a_child_that_never_finishes_hits_the_time_limit(tmp_path, monkeypatch):
     script, pdf = _script(tmp_path, "spins.py", SPINS)
     monkeypatch.setattr(pdftext, "TIMEOUT", 1.5)

@@ -217,6 +217,10 @@ def test_an_unsigned_folder_is_refused_unless_the_override_is_on(upd, tmp_path, 
     assert not upd.allow_unsigned()
     monkeypatch.delenv("RB_ALLOW_UNSIGNED_UPDATES")
     assert main(["update", "--allow-unsigned", "off"]) == 0 and not upd.allow_unsigned()
+    for written in (False, "false", "no", 0, 1):   # settings.json edited by hand: only true turns it on
+        upd.paths.save_settings({"allow_unsigned_updates": written})
+        assert not upd.allow_unsigned(), written
+    upd.paths.save_settings({"allow_unsigned_updates": None})
     # an unsigned release that lists hashes is still held to them
     info = json.loads((lab / "latest.json").read_text())
     info["sha256"] = {WHEEL: "0" * 64}

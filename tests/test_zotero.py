@@ -591,3 +591,21 @@ def test_a_paper_imported_with_its_notes_in_its_body_keeps_them_there(env):
 if __name__ == "__main__":
     out = build_zotero(Path(sys.argv[1]).expanduser())
     print(f"Fake Zotero library written to {out}")
+
+
+def test_a_stored_file_is_taken_only_from_its_own_folder(tmp_path):
+    """A path in Zotero's database (a group library's come from other people) can't lead to a file beside the
+    attachment's folder, by dots or by a folder whose name begins the same."""
+    from research_brain import zotero
+    for folder in ("KEY1", "KEY1-other", "KEY2"):
+        (tmp_path / "storage" / folder).mkdir(parents=True)
+        (tmp_path / "storage" / folder / "a.pdf").write_bytes(b"%PDF-1.4")
+    assert zotero._resolve_attachment(tmp_path, "KEY1", 1, "storage:a.pdf")
+    for path in ("storage:../KEY1-other/a.pdf", "storage:../KEY2/a.pdf", f"storage:{tmp_path}/storage/KEY2/a.pdf"):
+        assert zotero._resolve_attachment(tmp_path, "KEY1", 1, path) is None, path
+    # a linked file may be anywhere, so it has to be a PDF by what is in it, not only by its name
+    real, other = tmp_path / "linked.pdf", tmp_path / "notes.pdf"
+    real.write_bytes(b"%PDF-1.4")
+    other.write_text("a text file by another name")
+    assert zotero._resolve_attachment(tmp_path, "KEY1", 2, str(real)) == real.resolve()
+    assert zotero._resolve_attachment(tmp_path, "KEY1", 2, str(other)) is None
