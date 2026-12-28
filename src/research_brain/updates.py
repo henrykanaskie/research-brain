@@ -710,10 +710,11 @@ def stage(info: dict) -> dict:
         _progress["step"] = "try"
     try:
         return slots.stage_update(Path(info["wheel"]), info["version"], cons,
-                                  uv_bin=find_program("uv"), uv_python=uv_python(), embeddings=_has_embeddings())
+                                  uv_bin=find_program("uv"), uv_python=uv_python(), embeddings=_has_embeddings(),
+                                  offline=netgate.MESSAGE if netgate.offline() else "")
     except slots.Cancelled as e:
         raise Cancelled(str(e)) from e
-    except (slots.SlotError, netgate.Offline) as e:
+    except slots.SlotError as e:
         raise UpdateError(str(e)) from e
 
 

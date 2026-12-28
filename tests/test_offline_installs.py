@@ -1,5 +1,6 @@
 """With Offline on, no setup or update starts a program that downloads (app/netgate.py). The programs here are stand-ins
 that write down that they ran."""
+import re
 import zipfile
 from types import SimpleNamespace
 
@@ -45,16 +46,17 @@ def test_no_voice_setup_step_starts(started, monkeypatch, have, gpu, part):
 
 
 def test_an_update_from_a_folder_downloads_no_software(tmp_path, monkeypatch):
-    from research_brain import netgate, slots
+    from research_brain import netgate, slots, updates
     monkeypatch.setenv("RB_DATA_DIR", str(tmp_path / "data"))
     monkeypatch.setenv("RB_OFFLINE", "1")
     ran = []
     monkeypatch.setattr(slots, "_run", lambda cmd, **kw: ran.append(cmd) or SimpleNamespace(returncode=1, stdout="", stderr=""))
     whl = tmp_path / "research_brain-9.9.9-py3-none-any.whl"
     with zipfile.ZipFile(whl, "w") as z:
+        z.writestr("research_brain/__init__.py", "")
         z.writestr("research_brain-9.9.9.dist-info/METADATA", "Name: research-brain\nVersion: 9.9.9\nRequires-Dist: requests\n")
-    with pytest.raises(netgate.Offline):
-        slots.ensure_runtime(slots.deps_hash(None), whl, uv_bin="uv")
+    with pytest.raises(updates.UpdateError, match=re.escape(netgate.MESSAGE)):
+        updates.stage({"wheel": str(whl), "version": "9.9.9"})
     assert ran == []
 
 

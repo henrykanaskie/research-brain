@@ -30,7 +30,7 @@ import time
 import zipfile
 from pathlib import Path
 
-from . import fsio, netgate, paths
+from . import fsio, paths  # (the installers unpack only these beside this file)
 
 NO_WINDOW = 0x08000000 if os.name == "nt" else 0
 _SAFE_VER = re.compile(r"^[0-9A-Za-z][0-9A-Za-z._+-]{0,63}$")
@@ -259,13 +259,15 @@ def extract_requires_from_wheel(wheel_path: Path, *, embeddings: bool = False) -
 
 
 def ensure_runtime(dhash: str, wheel_path: Path, constraints_path: Path | None = None, *,
-                   uv_bin: str | None = None, uv_python: str = "3.12", embeddings: bool = False) -> Path:
-    """Ensure runtimes/env-<dhash>/ exists with all third-party deps installed. Reuses existing env in 0 ms."""
+                   uv_bin: str | None = None, uv_python: str = "3.12", embeddings: bool = False, offline: str = "") -> Path:
+    """Ensure runtimes/env-<dhash>/ exists with all third-party deps installed. Reuses existing env in 0 ms.
+    offline: why nothing may be downloaded; a new env is then refused with it."""
     rdir = runtime_dir(dhash)
     py = runtime_python(dhash)
     if py.is_file():
         return rdir
-    netgate.check("what the new version needs")  # (an update from a folder has downloaded nothing before this)
+    if offline:
+        raise SlotError(offline)
     runtimes_dir().mkdir(parents=True, exist_ok=True)
     reqs = extract_requires_from_wheel(wheel_path, embeddings=embeddings)
     tmp = Path(tempfile.mkdtemp(prefix=f".env-{dhash}.", dir=str(runtimes_dir())))
@@ -326,7 +328,7 @@ def smoke_check(version: str, dhash: str, timeout: float = 60.0) -> None:
 
 
 def stage_update(wheel_path: Path, version: str, constraints_path: Path | None = None, *,
-                 uv_bin: str | None = None, uv_python: str = "3.12", embeddings: bool = False) -> dict:
+                 uv_bin: str | None = None, uv_python: str = "3.12", embeddings: bool = False, offline: str = "") -> dict:
     """Stage (unpack + ensure runtime + smoke-test) a verified release while the current app stays running.
     Returns {"version", "deps_hash"}. On failure, cleans up the staged slot and raises SlotError."""
     cur = read_current()
@@ -340,7 +342,7 @@ def stage_update(wheel_path: Path, version: str, constraints_path: Path | None =
     already_had_version = version_dir(version).is_dir()
     try:
         extract_wheel(wheel_path, version)
-        ensure_runtime(dhash, wheel_path, constraints_path, uv_bin=uv_bin, uv_python=uv_python, embeddings=embeddings)
+        ensure_runtime(dhash, wheel_path, constraints_path, uv_bin=uv_bin, uv_python=uv_python, embeddings=embeddings, offline=offline)
         smoke_check(version, dhash)
     except BaseException:
         if not already_had_version:
