@@ -271,3 +271,33 @@ def test_scrolled_up_while_it_writes_the_log_stays_put_when_it_finishes(page_in,
     assert abs(now - mark) <= 3, (where, mark, now)
     gap = p.evaluate(f"(() => {{ const l = document.querySelector('{log}'); return l.scrollHeight - l.scrollTop - l.clientHeight; }})()")
     assert gap > 200, gap  # not pulled down to the end
+
+
+def test_a_finished_answer_in_the_viewer_is_not_drawn_again_with_the_next_one(page_in, srv):
+    """Reading under a diagram of an earlier answer, its lower edge still in view, while the next answer finishes:
+    the whole log was drawn again, the diagram went back to its one-line placeholder until it was drawn once more,
+    and the text under it jumped up by the diagram's height and down again. Measured with nothing drawn until the
+    test says so, so the time between the two is as long as on the busiest computer."""
+    p = page_in(f"/viewer/{srv.paper['id']}")
+    ask, log, blocks = _ask_viewer, "#askLog", "#askLog .am.ai .txt > *"
+    ask(p, LONG)
+    _until(p, f"document.querySelectorAll('{blocks}').length > 10 && !document.querySelector('.txt.live') && document.querySelector('{log} .md-visual-fig svg')")
+    p.wait_for_timeout(300)
+    p.fill("#askInput", ask_for(LONG))
+    p.click("#askSend")
+    _until(p, "document.querySelector('.txt.live')")
+    p.evaluate(f"""() => {{ const l = document.querySelector('{log}'), f = l.querySelector('.md-visual-mermaid');
+      l.dispatchEvent(new WheelEvent('wheel', {{ deltaY: -1 }}));
+      l.scrollTop += f.getBoundingClientRect().bottom - l.getBoundingClientRect().top - 2;
+      const spec = window.RBBlocks.get('diagram'), draw = spec.draw, gate = new Promise((r) => {{ window.__letDraw = r; }});
+      spec.draw = (...a) => gate.then(() => draw(...a)); }}""")
+    top = f"""() => [...document.querySelectorAll('{blocks}')].find((x) => x.textContent.startsWith('More text 0')).getBoundingClientRect().top"""
+    was = p.evaluate(top)
+    assert p.evaluate("!!document.querySelector('.txt.live')"), "the second answer finished before it could be read under"
+    _until(p, "!document.querySelector('.txt.live')")
+    p.wait_for_timeout(300)
+    waiting = p.evaluate(top)
+    p.evaluate("window.__letDraw()")
+    expect(p.locator(f"{log} .md-visual-mermaid .md-visual-fig svg")).to_have_count(2, timeout=30_000)
+    p.wait_for_timeout(500)
+    assert abs(waiting - was) <= 3 and abs(p.evaluate(top) - was) <= 3, (was, waiting, p.evaluate(top))
