@@ -1,6 +1,6 @@
 """GitHub Copilot CLI (`copilot`, npm @github/copilot), on the user's GitHub Copilot sign-in.
 
-Verified against GitHub Copilot CLI 1.0.109 (2026-11-10) by running the real CLI against a local mock
+Verified against GitHub Copilot CLI 1.0.109 (2026-11-10) and 1.0.129 (2026-12-28) by running the real CLI against a local mock
 model server (its BYOK mode) with a planted ~/.copilot (an MCP server, personal hooks, a skill,
 copilot-instructions.md) and reading the requests: with the lockdown below the model is offered no tools
 (by default it gets bash, view, create, edit, grep, glob, task, sql, skill, web docs, ...; read-only shell
@@ -83,7 +83,7 @@ class CopilotBackend(CliBackend):
                  "Copilot plan with a small monthly allowance.")
     bin_names = ("copilot",)
     bin_env = "RB_COPILOT_BIN"
-    verified_version = "1.0.109"
+    verified_version = "1.0.129"
     min_version = "1.0.109"  # --disable-client-telemetry and --trust-folder: not in 1.0.40, for one
     update_hint = "Update it: open Terminal and run `copilot update` (or `npm i -g @github/copilot`)."
     install_hint = "Install it with `npm i -g @github/copilot` (or `brew install copilot-cli`), then run `copilot` and `/login`."

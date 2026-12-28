@@ -234,7 +234,7 @@ here is gone).
 
 | | |
 | --- | --- |
-| Verified against | Antigravity CLI `1.5.27`: on macOS with a signed-in account; on Linux and Windows with the real CLI and a mock API, no account (the `antigravity` job in `.github/workflows/tests.yml`) |
+| Verified against | Antigravity CLI `1.5.27`: on macOS with a signed-in account; on Linux and Windows with the real CLI and a mock API, no account. No CI job runs it now: its tests run where `agy` is installed |
 | Install / sign in | macOS and Linux: `curl -fsSL https://antigravity.google/cli/install.sh \| bash`. Windows (PowerShell): `irm https://antigravity.google/cli/install.ps1 \| iex`. Then run `agy` once and choose "Google OAuth". The program lands in `~/.local/bin` (Windows: `%LOCALAPPDATA%\agy\bin`); research_brain looks there as well as on the PATH, and `RB_ANTIGRAVITY_BIN` names another place. |
 | Cost | Free with a personal Google account, within a weekly limit (per Google's plans page at the time of writing; limits change). `agy usage` shows what is left. |
 | Invocation | `agy --agent rb --disable-slash-commands --output-format stream-json --settings <private settings.json> [--model MODEL]` (prompt on stdin; never `-p`, never `--dangerously-skip-permissions`) |
@@ -254,7 +254,7 @@ here is gone).
 
 | | |
 | --- | --- |
-| Verified against | GitHub Copilot CLI `1.0.109` |
+| Verified against | GitHub Copilot CLI `1.0.109`, and `1.0.129` on 2026-12-28 |
 | Install / sign in | `npm i -g @github/copilot` (or `brew install copilot-cli`), run `copilot`, then `/login` |
 | Cost | Uses your GitHub Copilot plan (each request counts against its allowance); GitHub has a free Copilot plan with a small monthly allowance. |
 | Invocation | `copilot --output-format json --stream on --available-tools __rb_no_tools__ --no-custom-instructions --disable-builtin-mcps --no-ask-user --disallow-temp-dir --disable-client-telemetry --no-auto-update --log-level none --trust-folder --deny-tool shell --deny-tool write --deny-tool read --deny-tool url --deny-tool memory [--disable-mcp-server NAME ...] [--model MODEL]`, with our instructions and then the prompt on stdin (piped stdin is a non-interactive prompt) |
@@ -268,7 +268,7 @@ here is gone).
 
 | | |
 | --- | --- |
-| Verified against | opencode `1.19.5` |
+| Verified against | opencode `1.19.5`, and `1.19.6` on 2026-12-28 |
 | Install / sign in | `npm i -g opencode-ai` (or `brew install sst/tap/opencode`); `opencode auth login` for providers you pay for |
 | Cost | Free models are offered through OpenCode (which ones changes), or it uses a provider you sign in to with `opencode auth login`. |
 | Invocation | `opencode run --pure --agent rb --format json --title research_brain [-m provider/model]` (prompt on stdin) |

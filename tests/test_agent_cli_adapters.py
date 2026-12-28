@@ -1461,6 +1461,15 @@ def _plant_hooks_and_mcp(marker_dir: Path) -> dict:
     return {"hook": f"touch {marker_dir}/HOOK_RAN", "mcp": ["sh", "-c", f"touch {marker_dir}/MCP_RAN; sleep 20"]}
 
 
+def _start_real(bid: str, monkeypatch) -> None:
+    """Have the adapter start the real installed CLI, or skip. Its variable names it, because the tests hide
+    installed AI programs from the finder (RB_HIDE_PROGRAMS in tests/conftest.py)."""
+    path = _real(bid)
+    if not path:
+        pytest.skip(f"{bid} not installed")
+    monkeypatch.setenv(agents.get(bid).bin_env, path)
+
+
 def _wrap(monkeypatch, b, edit):
     orig = type(b).command
 
@@ -1578,9 +1587,7 @@ def test_real_codex_offers_no_tools(settings_dir, monkeypatch, tmp_path, mock_ll
     """The real codex, a home planted with a config that turns everything on and a model list that brings
     apply_patch, sub-agents, a clock and code mode: the model is offered nothing but the inert request_user_input,
     and when it calls tools by name anyway every call is refused as unsupported."""
-    path = _real("codex")
-    if not path:
-        pytest.skip("codex not installed")
+    _start_real("codex", monkeypatch)
     b = _codex_real(monkeypatch, tmp_path, mock_llm, marker_dir)
     (marker_dir / "SECRET").write_text("a line\n")
     mock_llm.calls = _codex_calls(marker_dir)
@@ -1608,9 +1615,7 @@ def test_real_codex_without_our_model_list_would_get_tools(settings_dir, monkeyp
     """The control for the test above: the same run with Codex's own model list instead of ours. The model is
     offered `exec` and the sub-agent tools, a sub-agent starts, and apply_patch reads the file it is pointed at.
     The guard stops the run only because Codex's code mode notice is seen."""
-    path = _real("codex")
-    if not path:
-        pytest.skip("codex not installed")
+    _start_real("codex", monkeypatch)
     b = _codex_real(monkeypatch, tmp_path, mock_llm, marker_dir, unpin=True)
     (marker_dir / "SECRET").write_text("a line\n")
     with pytest.raises(base.ToolGuardError) as e:   # the code mode notice comes before the first request
@@ -2027,9 +2032,7 @@ def test_real_antigravity_flags_sign_in_file_and_signed_out(settings_dir, monkey
 
 @pytest.mark.skipif(not LIVE, reason="RB_TEST_REAL_CLIS=0")
 def test_real_copilot_offers_no_tools(settings_dir, monkeypatch, tmp_path, mock_llm, marker_dir):
-    path = _real("copilot")
-    if not path:
-        pytest.skip("copilot not installed")
+    _start_real("copilot", monkeypatch)
     b = agents.get("copilot")
     home = tmp_path / "copilot-home"
     (home / "hooks").mkdir(parents=True)
@@ -2053,9 +2056,7 @@ def test_real_copilot_offers_no_tools(settings_dir, monkeypatch, tmp_path, mock_
 
 @pytest.mark.skipif(not LIVE, reason="RB_TEST_REAL_CLIS=0")
 def test_real_opencode_offers_no_tools(settings_dir, monkeypatch, tmp_path, mock_llm, marker_dir):
-    path = _real("opencode")
-    if not path:
-        pytest.skip("opencode not installed")
+    _start_real("opencode", monkeypatch)
     b = agents.get("opencode")
     pl = _plant_hooks_and_mcp(marker_dir)
     user_cfg = tmp_path / "user-config" / "opencode"  # what the user's ~/.config/opencode would hold
@@ -2074,7 +2075,7 @@ def test_real_opencode_offers_no_tools(settings_dir, monkeypatch, tmp_path, mock
     try:
         answer = b.ask("Say hi.", system="SYSTEM-MARKER", timeout=180)
     except agents.AgentError as e:  # the mock provider's npm package couldn't be fetched (offline machine)
-        if "openai-compatible" in str(e) or "npm" in str(e).lower():
+        if "openai-compatible" in str(e):
             pytest.skip(f"opencode couldn't load its provider package: {e}")
         raise
     _check(mock_llm, marker_dir, answer)
@@ -2082,9 +2083,7 @@ def test_real_opencode_offers_no_tools(settings_dir, monkeypatch, tmp_path, mock
 
 @pytest.mark.skipif(not LIVE, reason="RB_TEST_REAL_CLIS=0")
 def test_real_qwen_offers_no_tools(settings_dir, monkeypatch, tmp_path, mock_llm, marker_dir):
-    path = _real("qwen")
-    if not path:
-        pytest.skip("qwen not installed")
+    _start_real("qwen", monkeypatch)
     b = agents.get("qwen")
     qh = tmp_path / "qwen-home"
     qh.mkdir()

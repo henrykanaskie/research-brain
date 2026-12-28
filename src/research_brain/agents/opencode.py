@@ -1,7 +1,7 @@
 """OpenCode (`opencode`, npm opencode-ai), with whatever provider the user signed in to (`opencode auth
 login`) or OpenCode's own free models.
 
-Verified against opencode 1.19.5 (2026-11-10) by running the real CLI against a local mock model server
+Verified against opencode 1.19.5 (2026-11-10) and 1.19.6 (2026-12-28) by running the real CLI against a local mock model server
 with a planted user config (an MCP server, a global AGENTS.md) and a project AGENTS.md, and reading the
 requests: with the lockdown below the model is offered no tools ("Available tools: ." when it tries one;
 by default it gets bash, edit, read, write, grep, glob, webfetch, task, skill, todowrite), no MCP server
@@ -82,7 +82,7 @@ class OpenCodeBackend(CliBackend):
     bin_names = ("opencode",)
     bin_env = "RB_OPENCODE_BIN"
     extra_paths = ("~/.opencode/bin/opencode",)
-    verified_version = "1.19.5"
+    verified_version = "1.19.6"
     install_hint = "Install it with `npm i -g opencode-ai` (or `brew install sst/tap/opencode`)."
     signin_hint = "Free models need no sign-in; for others run `opencode auth login` in Terminal."
     test_config: dict | None = None  # tests only
