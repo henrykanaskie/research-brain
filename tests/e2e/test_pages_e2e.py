@@ -1025,6 +1025,32 @@ def test_a_page_stays_drawn_when_an_earlier_message_is_drawn_again(page):
     assert first == 1
 
 
+def test_a_page_stays_as_you_left_it_when_the_name_of_the_ai_comes_in(page):
+    """The app asks which AI you use as it starts. When the answer came after a remembered page was drawn, the next
+    redraw of the chat built the page's message again for the name above it, and the page started over."""
+    held = []
+    page.route("**/api/status", lambda r: held.append(r))
+    page.reload()
+    page.errors.clear()  # (WebKit reports the requests a reload cuts off as errors of the page it left)
+    page.wait_for_function("window.__rb && window.__rb.S && window.RBBlocks && window.RBBlocks.get('page')")
+    page.locator("#btn-chat").click()
+    _answer(page, "Here is a page:\n\n```page\n" + PROBE + "\n```\n")
+    f = _frame(page)
+    f.locator("#b").click()
+    expect(f.locator("#b")).to_have_text("Count: 1")
+    head = page.locator("#chat-log .msg.assistant .machine-head > span").first
+    was = head.text_content()
+    for r in held:
+        r.continue_()
+    page.unroute("**/api/status")
+    page.wait_for_function("(was) => window.RB.aiName() !== was", arg=was)
+    page.evaluate("window.__rb.renderChat()")
+    expect(head).to_have_text(page.evaluate("window.RB.aiName()"))  # the name is there
+    page.wait_for_timeout(1200)  # a frame that was drawn again has loaded by now
+    expect(f.locator("#b")).to_have_text("Count: 1")
+    assert page.errors == []
+
+
 # A page's script calls a server of its choosing over WebRTC, which no Content-Security-Policy stops: itself, from a
 # frame it adds, from one written in two halves, and from one in a closed shadow root.
 CALL = """function call(RTC, name) {

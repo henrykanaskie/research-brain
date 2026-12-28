@@ -8602,15 +8602,20 @@
     }
   });
   let chatEpoch = 0;
+  const holdsPage = (m) => /^```page\b/m.test(m.content || '');
+  /** What a finished answer's head shows: the AI's name, and Read aloud when this computer can. */
+  function headSig(m) {
+    const V = window.__rbVoice;
+    return [ai(), V && V.isReading(m) ? 1 : 0, V && V.canSpeak && V.canSpeak() ? 1 : 0].join('\u0001');
+  }
   function chatSig(m, i) {
     if (m.pending || m.mode === 'novelty' || m.novelty) return '';
-    const V = window.__rbVoice;
     let body;
     try { body = JSON.stringify(m); } catch { return ''; }
-    // a message with an interactive page is not drawn again because the library changed: its frame would be
-    // loaded again and what you had done in the page lost (test_pages_e2e: Count: 1 back to Count: 0)
-    const lib = /^```page\b/m.test(m.content || '') ? '' : S.nodes.size;
-    return [chatEpoch, i, ai(), lib, V && V.isReading(m) ? 1 : 0, V && V.canSpeak && V.canSpeak() ? 1 : 0,
+    // a message with an interactive page is not drawn again because the library changed, or its head did (headSig):
+    // its frame would be loaded again and what you had done in the page lost (test_pages_e2e: Count: 1 back to Count: 0)
+    const around = holdsPage(m) ? '' : [S.nodes.size, headSig(m)].join('\u0001');
+    return [chatEpoch, i, around,
       window.__rbRegionEdit ? 1 : 0, window.RBCopy ? 1 : 0, S.chatGeneral ? 1 : 0, S.chatPaper ? S.chatPaper.id : '', body].join('\u0001');
   }
   /** Make parent's children exactly `kids`, moving or adding only what differs (kept nodes stay put). */
@@ -8625,6 +8630,25 @@
       parent.insertBefore(k, cur);
     }
     while (cur) { const nx = cur.nextSibling; cur.remove(); cur = nx; }
+  }
+  /** The head of a finished answer: the AI's name, Read aloud and Copy. */
+  function answerHead(m) {
+    const ICO_COPY = '<svg width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" aria-hidden="true"><rect x="6.5" y="6.5" width="10" height="10" rx="2"/><path d="M13.5 6.5V5a1.5 1.5 0 0 0-1.5-1.5H5A1.5 1.5 0 0 0 3.5 5v7A1.5 1.5 0 0 0 5 13.5h1.5"/></svg>';
+    const ICO_OK = '<svg width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.5 10.5l3.5 3.5 7.5-8"/></svg>';
+    // the whole answer in one click, labelled so it's plain to see (static/codeblocks.js; it used to be a faint icon)
+    const copyBtn = window.RBCopy ? window.RBCopy.button(() => noRegionBlock(noMemoryTag(m.content || '')).trim(), { cls: 'msg-act msg-copy' })
+      : h('button', { class: 'btn btn-icon msg-act msg-copy', type: 'button', html: ICO_COPY, title: 'Copy this answer (as Markdown)', 'aria-label': 'Copy',
+        onclick: () => copyText(noRegionBlock(m.content || '').trim()).then((ok) => {
+          copyBtn.innerHTML = ok ? ICO_OK : ICO_COPY; copyBtn.title = ok ? 'Copied' : 'Could not copy'; copyBtn.classList.toggle('done', ok);
+          setTimeout(() => { copyBtn.innerHTML = ICO_COPY; copyBtn.title = 'Copy this answer (as Markdown)'; copyBtn.classList.remove('done'); }, 1600);
+        }) });
+    const V = window.__rbVoice;
+    const reading = V && V.isReading(m);
+    const readBtn = V && V.canSpeak() ? h('button', { class: 'btn btn-icon msg-act msg-read' + (reading ? ' on' : ''), type: 'button', title: reading ? 'Stop reading' : 'Read aloud (beta)', 'aria-label': reading ? 'Stop reading' : 'Read aloud (beta)',
+      html: reading ? '<svg width="16" height="16" viewBox="0 0 20 20" aria-hidden="true"><rect x="5.5" y="5.5" width="9" height="9" rx="1.5" fill="currentColor"/></svg>'
+        : '<svg width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.5 8v4h3l4 3.5v-11l-4 3.5z"/><path d="M13.5 7.5a3.5 3.5 0 0 1 0 5M15.5 5a7 7 0 0 1 0 10"/></svg>',
+      onclick: () => V.readAloud(m) }) : null;
+    return h('div', { class: 'machine-head' }, h('span', { text: ai() }), readBtn, copyBtn);
   }
   function renderChat() {
     chatDrawnNodes = S.nodes.size;
@@ -8716,27 +8740,12 @@
             h('summary', { class: 'lbl' }, 'Sources ', h('span', { class: 'psg-count', text: String(m.sources.length) })),
             list);
         }
-        const ICO_COPY = '<svg width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" aria-hidden="true"><rect x="6.5" y="6.5" width="10" height="10" rx="2"/><path d="M13.5 6.5V5a1.5 1.5 0 0 0-1.5-1.5H5A1.5 1.5 0 0 0 3.5 5v7A1.5 1.5 0 0 0 5 13.5h1.5"/></svg>';
-        const ICO_OK = '<svg width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.5 10.5l3.5 3.5 7.5-8"/></svg>';
-        // the whole answer in one click, labelled so it's plain to see (static/codeblocks.js; it used to be a faint icon)
-        const copyBtn = window.RBCopy ? window.RBCopy.button(() => noRegionBlock(noMemoryTag(m.content || '')).trim(), { cls: 'msg-act msg-copy' })
-          : h('button', { class: 'btn btn-icon msg-act msg-copy', type: 'button', html: ICO_COPY, title: 'Copy this answer (as Markdown)', 'aria-label': 'Copy',
-            onclick: () => copyText(noRegionBlock(m.content || '').trim()).then((ok) => {
-              copyBtn.innerHTML = ok ? ICO_OK : ICO_COPY; copyBtn.title = ok ? 'Copied' : 'Could not copy'; copyBtn.classList.toggle('done', ok);
-              setTimeout(() => { copyBtn.innerHTML = ICO_COPY; copyBtn.title = 'Copy this answer (as Markdown)'; copyBtn.classList.remove('done'); }, 1600);
-            }) });
-        const V = window.__rbVoice;
-        const reading = V && V.isReading(m);
-        const readBtn = V && V.canSpeak() ? h('button', { class: 'btn btn-icon msg-act msg-read' + (reading ? ' on' : ''), type: 'button', title: reading ? 'Stop reading' : 'Read aloud (beta)', 'aria-label': reading ? 'Stop reading' : 'Read aloud (beta)',
-          html: reading ? '<svg width="16" height="16" viewBox="0 0 20 20" aria-hidden="true"><rect x="5.5" y="5.5" width="9" height="9" rx="1.5" fill="currentColor"/></svg>'
-            : '<svg width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.5 8v4h3l4 3.5v-11l-4 3.5z"/><path d="M13.5 7.5a3.5 3.5 0 0 1 0 5M15.5 5a7 7 0 0 1 0 10"/></svg>',
-          onclick: () => V.readAloud(m) }) : null;
         const privEl = window.__rbPrivacy && window.__rbPrivacy.withheldLine ? window.__rbPrivacy.withheldLine(m) : null;
         const psgEl = chatPassages(m);
         const metaItems = [src, psgEl, privEl].filter(Boolean);
         const metaBar = metaItems.length ? h('div', { class: 'msg-meta-bar' }, ...metaItems) : null;
         kids.push(h('div', { class: 'msg assistant' + (m.stopped ? ' stopped' : ''), 'data-intent': m.intent || null }, h('div', { class: 'machine' },
-          h('div', { class: 'machine-head' }, h('span', { text: ai() }), readBtn, copyBtn),
+          answerHead(m),
           askNotes(m),
           h('div', { class: 'msg-body md', html: renderAnswerMD(noRegionBlock(noMemoryTag(noAskMarkers(m.content)))) }),
           m.stopped ? h('div', { class: 'msg-stopped', text: 'Stopped' }) : null,
@@ -8751,10 +8760,14 @@
       if (i === compactAt && i > 0) kids.push(window.__rbCompact.divider());
       const sig = chatSig(m, i);
       const hit = sig && chatCache.get(m);
-      if (hit && hit.sig === sig) { hit.el.dataset.mi = String(i); kids.push(hit.el); return; }
+      if (hit && hit.sig === sig) {
+        const head = headSig(m), old = hit.head !== head && hit.el.querySelector('.machine-head');
+        if (old) { old.replaceWith(answerHead(m)); hit.head = head; }  // (a message with a page: only its head is new)
+        hit.el.dataset.mi = String(i); kids.push(hit.el); return;
+      }
       const at = kids.length;
       build(m, i);
-      if (kids[at]) { kids[at].dataset.mi = String(i); fresh.push(kids[at]); if (sig) chatCache.set(m, { sig, el: kids[at] }); }
+      if (kids[at]) { kids[at].dataset.mi = String(i); fresh.push(kids[at]); if (sig) chatCache.set(m, { sig, head: headSig(m), el: kids[at] }); }
     });
     S.chatQueue.forEach((q, i) => kids.push(h('div', { class: 'msg user queued' },
       h('div', { class: 'msg-queued' }, h('span', { class: 'lbl', text: i ? `Queued (${i + 1})` : `Queued: sends when ${ai()} finishes` }),
