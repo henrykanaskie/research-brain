@@ -37,6 +37,8 @@
 .md-visual .md-visual-busy{display:flex;align-items:center;gap:8px;height:22px;padding:0;font:500 13px/22px var(--sans,system-ui,sans-serif);color:var(--ink-2,#61676C);white-space:nowrap;overflow:hidden}
 .md-visual.md-visual-drawing{border-color:transparent;background:none;padding:0}
 .md-visual.md-visual-drawing .md-visual-fig{justify-content:flex-start}
+/* a deck fits any width: its toolbar folds once the width is known, and no scrollbar may come and go before that */
+.md-visual-slides .md-visual-fig{overflow-x:clip}
 .md-visual.md-visual-drawing .md-visual-tools,.md-visual.md-visual-drawing>:not(.md-visual-fig){display:none}
 .mvp-t{overflow:hidden;text-overflow:ellipsis}
 .md-visual-pending .mvp-n{color:var(--ink-3,#8A8F93);font-weight:400}
