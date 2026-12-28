@@ -5,6 +5,9 @@ answer as newline-delimited JSON. The request never carries a `tools` field; a r
 tool calls anyway is refused (ToolGuardError). Loopback addresses only (app/agents/localhttp.py).
 Address: settings `agent_urls.ollama`, else RB_OLLAMA_URL, else OLLAMA_HOST if it is loopback.
 
+Its cloud models come through the same address and run on ollama.com: runs_here() is False for them, so they are
+treated like any hosted AI (app/privacy.py), and the default model is one on this computer when there is one.
+
 The context window: Ollama cuts a prompt longer than the window it loaded the model with, silently and from
 the front. Every request therefore carries `options.num_ctx`, sized to the prompt plus room for the answer,
 never above the model's own limit (/api/show) or the memory ceiling (settings `local_ctx_max`, else
@@ -65,7 +68,17 @@ class OllamaBackend(Backend):
     def models(self, timeout: float = 5) -> list[str]:
         data = get_json(self.base_url() + "/api/tags", timeout=timeout)
         rows = data.get("models") if isinstance(data, dict) else None
-        return [str(m.get("name") or m.get("model")) for m in rows or [] if isinstance(m, dict) and (m.get("name") or m.get("model"))]
+        names = [(bool(m.get("remote_host")), str(m.get("name") or m.get("model"))) for m in rows or []
+                 if isinstance(m, dict) and (m.get("name") or m.get("model"))]
+        return [n for _, n in sorted(names, key=lambda x: x[0])]  # the ones on this computer first
+
+    def runs_here(self) -> bool:
+        """False for a cloud model, and when Ollama can't be asked about the model."""
+        try:
+            model = self.model()
+        except AgentError:
+            return False
+        return not model.endswith((":cloud", "-cloud")) and self.limits(model).get("remote") is False
 
     def model(self) -> str:
         chosen = model_for(self.id)
@@ -109,6 +122,9 @@ class OllamaBackend(Backend):
                              note="Ollama is running but has no models. Download one, e.g. `ollama pull llama3.1`.")
         chosen = model_for(self.id)
         note = f"Model: {chosen or names[0]}." + ("" if not chosen or chosen in names else " (not installed)")
+        if not self.runs_here():
+            note += (" It runs on ollama.com, not on this computer: what you ask is sent there, and private items are left out "
+                     "as for any hosted AI.")
         return Detection(True, version=version, path=self.base_url(), signed_in=True, note=note)
 
     _limits: dict = {}
@@ -140,8 +156,8 @@ class OllamaBackend(Backend):
         return CTX_MAX
 
     def limits(self, model: str) -> dict:
-        """{"context_length": the model's own limit or 0, "num_ctx": the window its Modelfile sets or 0}, from
-        /api/show (kept per server and model; an unknown model or an old server gives zeros)."""
+        """{"context_length": the model's own limit or 0, "num_ctx": the window its Modelfile sets or 0, "remote":
+        whether another computer runs it (absent when Ollama didn't answer)}, from /api/show (kept per server and model; an unknown model or an old server gives zeros)."""
         key = (self.base_url(), model)
         hit = self._limits.get(key)
         if hit:
@@ -152,6 +168,7 @@ class OllamaBackend(Backend):
         except AgentError:
             return out  # not kept: asked again next time
         if isinstance(data, dict):
+            out["remote"] = bool(data.get("remote_host"))
             for k, v in (data.get("model_info") or {}).items():
                 if str(k).endswith(".context_length") and isinstance(v, int):
                     out["context_length"] = v

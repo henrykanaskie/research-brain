@@ -291,9 +291,16 @@ def private_ids() -> frozenset:
 
 
 def local_exception(agent) -> bool:
-    """True when this agent may see private items: a local model server, with the setting on."""
-    return bool(agent is not None and getattr(agent, "kind", "") == "local-server"
-                and settings()["private_ok_for_local_ai"])
+    """True when this agent may see private items: a model that runs on this computer, with the setting on."""
+    return settings()["private_ok_for_local_ai"] and on_this_computer(agent)
+
+
+def on_this_computer(agent) -> bool:
+    """Whether the agent's model runs here, so that nothing asked of it leaves (Backend.runs_here)."""
+    try:
+        return getattr(agent, "kind", "") == "local-server" and agent.runs_here()
+    except Exception:  # can't tell
+        return False
 
 
 def allow_ai(item, agent) -> bool:

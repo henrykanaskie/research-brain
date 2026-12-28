@@ -645,8 +645,9 @@ def _names_private(text: str, titles: list[str]) -> bool:
 
 
 def hosted(agent) -> bool:
-    """Anything but a model server on this computer."""
-    return getattr(agent, "kind", "") != "local-server"
+    """Anything but a model that runs on this computer."""
+    from . import privacy
+    return not privacy.on_this_computer(agent)
 
 
 def for_ai(keys, agent, by_id: dict | None = None) -> tuple[str, dict]:

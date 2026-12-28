@@ -78,6 +78,11 @@ class Backend:
     def detect(self) -> Detection:
         raise NotImplementedError
 
+    def runs_here(self) -> bool:
+        """Whether the chosen model itself runs on this computer, so that nothing asked of it leaves (a server here
+        can pass a request on: Ollama's cloud models)."""
+        return self.kind == "local-server"
+
     def ask(self, prompt: str, *, system: str = "", timeout: float = 180) -> str:
         """The whole answer as text. Default: collect ask_stream()."""
         return "".join(self.ask_stream(prompt, system=system, timeout=timeout)).strip()

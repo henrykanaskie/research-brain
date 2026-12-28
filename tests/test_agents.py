@@ -815,8 +815,11 @@ class _FakeOllama(_Fake):
     first_delay = 0.0
 
     loaded: list = []  # /api/ps: the models in memory
+    tags: list = []   # /api/tags, when not the usual two
 
     def do_GET(self):
+        if self.path == "/api/tags" and type(self).tags:
+            return self._send(200, {"models": type(self).tags})
         if self.path == "/api/tags" and type(self).tags_delay:
             time.sleep(type(self).tags_delay)
         if self.path == "/api/ps":
@@ -845,7 +848,7 @@ def fake_ollama(data_dir, monkeypatch):
     _FakeOllama.seen = []
     _FakeOllama.show = {"model_info": {"llama.context_length": 131072}, "parameters": 'stop "<|eot_id|>"'}
     _FakeOllama.count, _FakeOllama.tags_delay, _FakeOllama.first_delay = None, 0.0, 0.0
-    _FakeOllama.loaded = []
+    _FakeOllama.loaded, _FakeOllama.tags = [], []
     httpd = ThreadingHTTPServer(("127.0.0.1", 0), _FakeOllama)
     threading.Thread(target=httpd.serve_forever, daemon=True).start()
     b = agents.get("ollama")
@@ -1056,3 +1059,38 @@ def test_input_and_output_are_on_the_plans_own_count():
     assert abs(sum(p["plan"] for p in parts.values()) - u["plan"]) <= 2
     none = budget.with_plan(budget.usage(sent, days=7, replies=got), {})
     assert none["reported"] is False and none["today"]["output"] == 1000 - 10 + 100
+
+
+# ---------------------------------------------------------------- Ollama's cloud models
+CLOUD = {"name": "gpt-oss:120b-cloud", "remote_model": "gpt-oss:120b", "remote_host": "https://ollama.com:443"}
+
+
+def test_an_ollama_cloud_model_is_not_on_this_computer(fake_ollama, monkeypatch):
+    """Ollama serves its cloud models at the same local address and passes what they are asked on to ollama.com. So
+    "Let a local model server read private items" doesn't count for them, under whatever name they were saved."""
+    from research_brain import agents, privacy, weeks
+    ol = agents.get("ollama")
+    monkeypatch.setattr(privacy, "settings", lambda: {"private_ok_for_local_ai": True})
+
+    agents.set_active("ollama", model="llama3.1:8b")
+    assert privacy.local_exception(ol) and not weeks.hosted(ol)
+
+    agents.set_active("ollama", model="gpt-oss:120b-cloud")
+    assert not privacy.local_exception(ol) and weeks.hosted(ol)
+    assert "ollama.com" in ol.detect().note
+
+    agents.set_active("ollama", model="my-own-name")  # a copy of a cloud model: only the server can tell
+    _FakeOllama.show = {"remote_model": "gpt-oss:120b", "remote_host": "https://ollama.com:443"}
+    assert not privacy.local_exception(ol) and weeks.hosted(ol)
+
+    monkeypatch.setattr("research_brain.agents.ollama.post_json", lambda *a, **k: (_ for _ in ()).throw(agents.AgentError("busy")))
+    agents.set_active("ollama", model="not-asked-about-yet")  # can't tell: private items stay here
+    assert not privacy.local_exception(ol)
+
+
+def test_ollamas_default_is_a_model_on_this_computer(fake_ollama):
+    from research_brain import agents
+    _FakeOllama.tags = [CLOUD, {"name": "qwen2.5:7b"}]
+    agents.set_active("ollama", model="")
+    ol = agents.get("ollama")
+    assert ol.models() == ["qwen2.5:7b", "gpt-oss:120b-cloud"] and ol.model() == "qwen2.5:7b"

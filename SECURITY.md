@@ -349,7 +349,11 @@ paper text, summaries, notes, passages or lookup results needed for that one req
 the recent conversation. A CLI agent sends that to its own provider under the user's account (Claude
 Code to Anthropic, Codex CLI to OpenAI, Antigravity to Google, Copilot CLI to GitHub, OpenCode and
 Cursor to the provider the user set up), plus whatever the CLI itself reports (see each tool's own
-privacy terms). Ollama and local OpenAI-compatible servers keep everything on this computer.
+privacy terms). A model that runs in Ollama or another OpenAI-compatible server here keeps everything on this
+computer. **Ollama's cloud models don't**: they come through the same local address and run on ollama.com, so they
+are treated like any hosted agent (private items stay out, whatever the local-model setting says), and Settings says
+so beside the model. Any other server you point research brain at can pass requests on too, and the app can't see
+that: turn the setting on only for a server you know runs the model itself.
 
 ## Videos (src/research_brain/manim_api.py, src/research_brain/agent_video.py)
 
@@ -533,7 +537,7 @@ folded into a summary.
 
 *"What if I don't want my novel ideas getting out?"* Your library leaves this computer in exactly two ways:
 through the **AI agent** you picked (a CLI such as Claude Code, Codex or Antigravity talks to its provider's cloud;
-Ollama or LM Studio don't) and through **exports you make**. GitHub never sees the vault: the code is on
+a model that runs in Ollama or LM Studio here doesn't; an Ollama cloud model does) and through **exports you make**. GitHub never sees the vault: the code is on
 GitHub, your library lives in your data folder. research_brain lets you mark items **private**, and then they
 take neither way out.
 
@@ -580,8 +584,8 @@ so shared boilerplate doesn't trip it. The check takes a few milliseconds for a 
 2,000 private items.
 
 **Local models.** Library settings › Privacy › "Let a local model server read private items" (off by
-default) lets a backend of kind `local-server` (Ollama, LM Studio, an OpenAI-compatible server on 127.0.0.1)
-see private items. Cloud CLIs never do. The library map and memory stay private-free either way.
+default) lets a model that runs on this computer (`Backend.runs_here`: Ollama, LM Studio, an OpenAI-compatible
+server on 127.0.0.1) see private items. Cloud CLIs and Ollama's cloud models never do. The library map and memory stay private-free either way.
 
 **The audit log.** Every send is one line in `state/ai_log.jsonl`: time, agent, model, purpose (chat,
 critique, research, research tool, …), the library ids named in the prompt (private ones flagged, which can
@@ -759,7 +763,7 @@ older switch: it turns the paper lookups off, not the rest.
 - **Your AI agent's provider**, through the CLI you picked (Anthropic for Claude Code, OpenAI for Codex,
   Google for Antigravity, GitHub for Copilot, ...): the paper text and notes needed for the question you asked,
   never private items ([Privacy of your own ideas](#privacy-of-your-own-ideas-srcresearch_brainprivacypy)); each send is
-  listed in `state/ai_log.jsonl`. Nothing, if you use Ollama or another local model server.
+  listed in `state/ai_log.jsonl`. Nothing, if the model runs on this computer (Ollama, LM Studio); an Ollama cloud model sends to ollama.com.
   **Suggest ideas** (idea cards, `src/research_brain/cards.py`) sends only the paper's own text and abstract, never your
   notes, summaries, cards or questions, and never a paper marked private (logged as `card-extraction`).
 - **Hugging Face**, once: the embedding model download (`sentence-transformers`), unless `RB_EMBEDDER=tfidf`.
