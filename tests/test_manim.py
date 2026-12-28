@@ -349,6 +349,33 @@ def test_the_mac_sandbox_lets_a_script_ask_no_other_program(tmp_path):
     assert dict(zip(["fonts", *refused], r.stdout.split(), strict=True)) == {"fonts": "0", **dict.fromkeys(refused, "1")}, r.stderr
 
 
+def test_a_render_that_takes_too_long_is_stopped_with_all_it_started(tmp_path, monkeypatch):
+    from test_agent_cli_adapters import _alive
+    started = tmp_path / "pid"
+    script = ("import subprocess, sys, time\n"
+              "c = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)'])\n"
+              f"open({str(started)!r}, 'w').write(f'{{c.pid}}.')\ntime.sleep(60)\n")
+    monkeypatch.setattr(manim_api.renderbox, "wrap", lambda *a: [manim_api.sys.executable, "-c", script])
+    monkeypatch.setattr(manim_api, "detect_env", lambda: {"ready": True, "manim_cmd": ["manim"], "ffmpeg_exe": "",
+                                                          "latex_bin_dir": "", "has_latex": False})
+    real = manim_api.subprocess.Popen.communicate
+
+    def communicate(self, *a, timeout=None, **k):  # the limit, once the script and what it started are running
+        until = manim_api.time.monotonic() + 30
+        while timeout and not (started.exists() and "." in started.read_text()) and manim_api.time.monotonic() < until:
+            manim_api.time.sleep(0.05)
+        return real(self, *a, timeout=timeout, **k)
+    monkeypatch.setattr(manim_api.subprocess.Popen, "communicate", communicate)
+    monkeypatch.setitem(manim_api.QUALITY_FLAGS, "low", (*manim_api.QUALITY_FLAGS["low"][:2], 1))
+    r = manim_api.render_scene(VALID_SCENE, "low", tmp_path / "vault")
+    assert not r["ok"] and "timed out after 1s" in r["error"]
+    until = manim_api.time.monotonic() + 10
+    child = int(started.read_text().rstrip("."))
+    while _alive(child) and manim_api.time.monotonic() < until:
+        manim_api.time.sleep(0.05)
+    assert not _alive(child)
+
+
 # ---------------------------------------------------------------- installing Manim and LaTeX
 def test_offline_installs_nothing(monkeypatch):
     monkeypatch.setenv("RB_OFFLINE", "1")
