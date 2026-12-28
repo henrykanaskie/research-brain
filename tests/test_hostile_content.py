@@ -4,6 +4,7 @@ the response headers that keep SVG documents and link host names from leaking. E
 that worked before its fix. The e2e side (hostile AI answers in a real browser) is tests/e2e/test_hostile_content_e2e.py."""
 from __future__ import annotations
 
+import base64
 import io
 import json
 import os
@@ -141,6 +142,49 @@ def test_template_zip_bomb_is_refused_before_unpacking(scratch):
             zf.writestr(str(i), "")
     with pytest.raises(slides.OutlineError, match="too many parts"):
         slides.add_template("many.pptx", many.getvalue())
+
+
+# ---------------------------------------------------------------- size limits
+def test_every_place_that_takes_a_file_has_its_limit(tmp_path, monkeypatch):
+    """Each place that reads a file from outside looks at its size on its own, whichever of them it comes through. The
+    limits are lowered here to 1 KB; under them the same file is taken."""
+    from research_brain import figpdf, noteimport, savefile_api, security, slides, store
+    raw = {p: mb for p, (_types, _env, mb) in security.RAW_BODY_PATHS.items()}
+    assert raw == {"/api/import/pdf-bytes": 300, "/api/vault/import": 50 * 1024, "/api/notes/image": 25, "/api/voice/stt": 12}
+    big, small = "a" * 1500, "a" * 500
+    note = tmp_path / "note.md"
+
+    def zipped(text):
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
+            z.writestr("one.md", text)
+        return buf.getvalue()
+
+    def on_disk(text):
+        note.write_text(text)
+        return noteimport.notes_from_file("note.md", note)[0]
+
+    def saved(text):
+        savefile_api._files.clear()
+        return savefile_api.save_file(savefile_api.SaveIn(name="a.svg", mime="image/svg+xml", text=text))
+    places = [(noteimport, "MAX_FILE", "a note", lambda t: noteimport.one_note("a.md", t.encode())),
+              (noteimport, "MAX_FILE", "a note on disk", on_disk),
+              (noteimport, "MAX_FILE", "a note in a zip", lambda t: noteimport.notes_from_file("a.zip", zipped(t))[0]),
+              (noteimport, "MAX_ZIP_TOTAL", "a zip's notes", lambda t: noteimport.notes_from_file("a.zip", zipped(t))[0]),
+              (savefile_api, "MAX_FILE", "a file to save", saved),
+              (figpdf, "MAX_SVG", "a drawing", lambda t: figpdf._root_of(f"<svg>{t}</svg>").tag),
+              (store, "MAX_FRONTMATTER_BYTES", "a note's properties",
+               lambda t: store.Store._dump(store.Store, {"id": "a", "title": t})),
+              (slides, "MAX_FIGURE", "a slide's figure", lambda t: slides._decode_figure(
+                  "data:image/png;base64," + base64.b64encode(b"\x89PNG" + t.encode()).decode()))]
+    for module, name, what, take in places:
+        with monkeypatch.context() as m:
+            m.setattr(module, name, 1000)
+            assert take(small), what
+            try:
+                assert not take(big), f"{what} over the limit was taken"
+            except (noteimport.ImportError_, savefile_api.HTTPException, ValueError, store.FrontmatterError) as e:
+                assert "larg" in f"{e} {getattr(e, 'detail', '')}" or "bigger" in str(e), (what, e)
 
 
 # ---------------------------------------------------------------- XML from outside

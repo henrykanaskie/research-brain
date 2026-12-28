@@ -118,6 +118,28 @@ def test_a_paper_made_private_while_others_are_screened_or_read_is_not_next(serv
     assert 1 <= len(seen) <= (2 if step == "read" else 1)  # (two papers are fetched at a time)
 
 
+def test_a_paper_made_private_while_an_idea_is_judged_is_in_no_request_after(server, monkeypatch):
+    """An idea is compared with 25 papers at a time, and the verdict is asked for with the close ones of all of them."""
+    srv, c = server
+    from research_brain import deepsearch, novelty
+    monkeypatch.setattr(deepsearch, "AI_WORKERS", 1)
+    ids = {f"quokka{i}x": _paper(c, f"Breathing mode quokka{i}x draft", "Hall thruster breathing mode oscillations, internal.", f"10.1/q{i}")
+           for i in range(30)}
+    ai, asked = AI(), []
+
+    def ask(instr, ctx):
+        if "PARTS:" in ctx:
+            asked.append({w for w in ids if w in ctx})
+            if len(asked) == 1:  # the first 25 are out: all but one of the papers are made private now
+                for w in set(ids) - {min(asked[0])}:
+                    _private(c, ids[w])
+        return ai(instr, ctx)
+    r = novelty.start(srv.store, note_id="", title=TOPIC_T, idea=TOPIC_B, kind="novelty", depth="thorough", parts=PARTS,
+                      queries=["hall thruster breathing mode"], online=True, ask=ask, sources=sources([]), cites=cites([]), read=read, wait=True)
+    assert novelty.get(srv.store, r["id"])["status"] == "done"
+    assert len(asked[0]) > 1 and len(asked) > 2 and set().union(*asked[1:]) <= {min(asked[0])}
+
+
 def _interrupted(srv, monkeypatch, step, **kw):
     """A deep run cut off right after `step` was saved: (its id, everything it asked for so far, forgotten)."""
     from research_brain import novelty
