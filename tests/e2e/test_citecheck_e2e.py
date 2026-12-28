@@ -288,3 +288,29 @@ def test_a_citation_is_a_small_raised_number_at_the_end_of_what_it_cites(ctx, se
     if SHOTS:
         page.screenshot(path=f"{SHOTS}/cite-number.png")
     assert not page.errors, page.errors
+
+
+@pytest.mark.parametrize("where", ["bottom", "top"])
+def test_why_a_quote_is_unverified_never_covers_the_question_box(ctx, server, paper, where):
+    """The note opened wherever the window had room under the words. With the words near the bottom of the log that
+    was over the question box, which then could not be clicked."""
+    pid = paper["id"]
+    page = _open_chat(ctx, server)
+    filler = "\n\n".join(f"Paragraph {i}: the ions leave the channel." for i in range(30))
+    msg = _send(page, f'{filler}\n\nThe paper states "the quokka resonance vanished entirely under argon" [[{pid}]] p. 9.\n\n{filler}')
+    quote = msg.locator(".quote-unverified")
+    expect(quote).to_be_attached()
+    # the words at the very bottom (or top) of what the log shows, where scrolling can leave them
+    quote.evaluate("""(q, where) => { const l = document.querySelector('#chat-log');
+      l.dispatchEvent(new WheelEvent('wheel', { deltaY: -1 }));
+      const a = l.getBoundingClientRect(), b = q.getBoundingClientRect();
+      l.scrollTop += where === 'bottom' ? b.bottom - a.bottom + 4 : b.top - a.top - 4; }""", where)
+    page.wait_for_timeout(300)
+    quote.click()
+    why = page.locator(".cc-pop")
+    expect(why).to_be_visible()
+    box, qbox, form, log = (x.bounding_box() for x in (why, quote, page.locator("#chat-input"), page.locator("#chat-log")))
+    assert box["y"] >= log["y"] and box["y"] + box["height"] <= form["y"], (box, form)
+    assert box["y"] >= qbox["y"] + qbox["height"] or box["y"] + box["height"] <= qbox["y"], (box, qbox)
+    page.locator("#chat-input").click(timeout=5000)
+    expect(why).to_have_count(0)

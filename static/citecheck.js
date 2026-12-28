@@ -87,10 +87,12 @@
     if (refocus && popFor && popFor.isConnected) popFor.focus();
     pop = popFor = null;
   }
+  /** Under the words, or over them when there is no room for it under them in the log: never on the question box. */
   function place() {
     const r = popFor.getBoundingClientRect(), w = pop.offsetWidth, h = pop.offsetHeight;
+    const log = popFor.closest('#chat-log, #askLog'), end = log ? log.getBoundingClientRect().bottom : window.innerHeight - 8;
     const left = Math.max(8, Math.min(r.left, window.innerWidth - w - 8));
-    const top = r.bottom + 6 + h > window.innerHeight - 8 && r.top - 6 - h > 8 ? r.top - 6 - h : r.bottom + 6;
+    const top = r.bottom + 6 + h > end && r.top - 6 - h > 8 ? Math.min(r.top, end) - 6 - h : r.bottom + 6;
     pop.style.left = `${left}px`;
     pop.style.top = `${top}px`;
   }
