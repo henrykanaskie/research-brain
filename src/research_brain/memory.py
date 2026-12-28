@@ -587,7 +587,7 @@ class Memory:
                 key, build = self.watched
                 self.refresh_core(key(), build)
             except Exception as e:
-                print(f"[research_brain] memory map failed: {e!r}")
+                print(f"[research_brain] memory map failed: {applog.why(e)}")
                 return ""
         return self.read("core.md")
 
