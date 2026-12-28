@@ -84,6 +84,40 @@ def test_a_deep_run_names_no_private_library_paper_to_the_ai_or_the_citation_ind
     assert cited and not any("quokka" in t or "wombat" in t for t, *_ in cited)
 
 
+@pytest.mark.parametrize("step", ["screened", "read", "noted"])
+def test_a_paper_made_private_while_others_are_screened_or_read_is_not_next(server, monkeypatch, step):
+    """The papers of a run go to the AI, and their free copies are fetched, a few at a time: each few are looked at
+    again when their turn comes."""
+    srv, c = server
+    from research_brain import deepsearch, novelty
+    for name, value in (("BATCH", 1), ("READ_BATCH", 1), ("AI_WORKERS", 1), ("NET_WORKERS", 1)):
+        monkeypatch.setattr(deepsearch, name, value)
+    names = ["quokka", "wombat", "numbat", "possum", "bilby"]
+    ids = {w: _paper(c, f"Breathing mode {w} draft", "Hall thruster breathing mode oscillations, internal.", f"10.1/{w}") for w in names}
+    ai, seen = AI(), []
+
+    def turn(text):
+        new = [w for w in names if w in text and w not in seen]
+        if new and not seen:  # the first one's turn: the others are made private now
+            for w in set(names) - set(new):
+                _private(c, ids[w])
+        seen.extend(new)
+
+    def ask(instr, ctx):
+        if step == ("noted" if "FULL TEXT" in instr else "screened"):
+            turn(ctx)
+        return ai(instr, ctx)
+
+    def fetch(p, store=None):
+        if step == "read" and p.get("library_id"):
+            turn(p["title"])
+        return read(p)
+    r = novelty.start(srv.store, note_id="", title=TOPIC_T, idea=TOPIC_B, kind="topic", depth="thorough", parts=PARTS,
+                      queries=["hall thruster breathing mode"], online=True, ask=ask, sources=sources([]), cites=cites([]), read=fetch, wait=True)
+    assert novelty.get(srv.store, r["id"])["status"] == "done"
+    assert 1 <= len(seen) <= (2 if step == "read" else 1)  # (two papers are fetched at a time)
+
+
 def _interrupted(srv, monkeypatch, step, **kw):
     """A deep run cut off right after `step` was saved: (its id, everything it asked for so far, forgotten)."""
     from research_brain import novelty
