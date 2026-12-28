@@ -45,7 +45,7 @@ import subprocess
 import threading
 import time
 
-from . import cancel, claude_cli
+from . import cancel, chats, claude_cli
 
 # Claude Code writes the conversation to the API's prompt cache for an hour (usage: ephemeral_1h): a session kept
 # that long answers a question after a break from the cache; closed sooner, the next question rebuilt it uncached
@@ -189,11 +189,12 @@ def _effort_now() -> str | None:
         return None
 
 
-class _Base:
+class _Base(chats.Told):
     counts_reply = True  # the server counts the answer (privacy.log_reply); GenericSession's backend wrapper does
     effort = None  # the answer depth's effort the session was started at (LiveSession), None for one that has none
 
     def __init__(self, key: str, agent_id: str, model: str, system: str):
+        super().__init__()
         self.key, self.agent_id, self.model, self.system, self.system_h = key, agent_id, model, system, _h(system)
         self.size = 0  # characters of conversation the agent is holding (what a turn costs it to read)
         self.tokens_held = 0  # the same in tokens, when the agent reports it (Claude's result event)
@@ -580,11 +581,12 @@ def session_for(key: str, backend, model: str, system: str, history_questions: l
         _reap_locked()
         s = _live.get(key)
         if (s is not None and s.matches(aid, model, system, history_questions) and not s.lock.locked()
-                and (limit is None or held(s) <= limit)):
+                and not s.knows_private(backend) and (limit is None or held(s) <= limit)):
             s.used = time.monotonic()
             return s
         if s is not None:
             why = ("it had ended" if s.dead else "it was still busy with a turn" if s.lock.locked()
+                   else "it was told about something that is private now" if s.knows_private(backend)
                    else "it was over its limit" if limit is not None and held(s) > limit
                    else "the conversation or the AI's settings changed")
             print(f"[research_brain] live chat: a new session for this conversation ({why})", flush=True)

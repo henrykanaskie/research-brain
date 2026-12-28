@@ -6209,7 +6209,9 @@ def _live_sse(body, instruction: str, context: str, finish):
         yield live.sse("meta", {"library": library, "live": True, "turn": sess.turns + 1})
 
         def guard(text: str) -> str:  # scrub, private-text check, the send log (raises PrivacyError)
-            return agents.guard_send(agent, "chat", text, typed=_typed(body))[0]
+            sent = agents.guard_send(agent, "chat", text, typed=_typed(body))[0]
+            sess.tell(sent)
+            return sent
         chat_session.commit(sess, body.question, asked=not follow_up)
         local = getattr(agent, "kind", "") == "local-server"  # says what it is waiting for (_waiting_status)
         said = ""
@@ -6939,6 +6941,7 @@ def _research_sse(body: ResearchIn, gather: str = ""):
         yield live.sse("step", steps[0])
         names = agent_tools.available()
         backend = agents.active()
+        run.tell(privacy.scrub(context, backend))
         native = getattr(backend, "native_research", False) and os.environ.get("RB_RESEARCH_LOOP") != "universal"
         fake = bool(os.environ.get("RB_FAKE_CLAUDE")) and native
         if fake:
@@ -6960,6 +6963,9 @@ def _research_sse(body: ResearchIn, gather: str = ""):
             if cancel_mod.cancelled():  # Stop (app/cancel.py): no more rounds, no finishing call
                 break
             t = ev["type"]
+            if t != "delta" and run.knows_private(backend):  # every further step would send all of it again
+                raise privacy.PrivacyError("Something this research had read was made private, so it was stopped. "
+                                           "Ask again to go on without it.")
             if t == "tick":
                 if _time.monotonic() - last_beat > STREAM_HEARTBEAT:
                     last_beat = _time.monotonic()

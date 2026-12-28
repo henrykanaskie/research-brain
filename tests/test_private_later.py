@@ -117,3 +117,42 @@ def test_an_answer_about_a_paper_made_private_leaves_the_conversation(server):  
     for text in ask_all():
         assert "quokka" not in text and "width" in text.lower()
     assert srv.compaction_mod.locate(past, srv.chats_mod.compaction(srv.store, "general")) == 2
+
+
+def test_a_live_chat_starts_again_once_something_it_was_told_is_private(server, monkeypatch):  # noqa: F811
+    """A live chat holds all that was said in it. Asked again, a new one is started, without what is private now."""
+    srv, c = server
+    monkeypatch.setenv("RB_LIVE_CHAT", "1")
+    fb = _use(srv, FakeBackend())
+    ids = [_add(c, **p) for p in PAPERS]
+    later = _add(c, title="Quokka plume", abstract="The krypton plume is quokka shaped.")
+
+    def ask(q: str, *before: str) -> str:
+        history = [m for b in before for m in ({"role": "user", "content": b}, {"role": "assistant", "content": "An answer."})]
+        c.post("/api/chat/stream", json={"question": q, "history": history, "thread": "library"})
+        return fb.prompts[-1]
+    first, more = "How wide is the krypton plume?", "And why?"
+    assert "quokka" in ask(first).lower()
+    assert "=== YOU ===\nAn answer." in ask(more, first), "the live chat goes on"
+    _hide(c, later)
+    again = ask("Go on", first, more)
+    assert "quokka" not in again.lower() and first in again and ids[0] in again
+
+
+def test_research_stops_when_something_it_read_is_made_private(server):  # noqa: F811
+    """Each step sends all it has read so far again."""
+    srv, c = server
+    [_add(c, **p) for p in PAPERS]
+    later = _add(c, title="Quokka plume", abstract="The krypton plume is quokka shaped.")
+
+    class Slow(FakeBackend):
+        def ask_stream(self, prompt, *, system="", timeout=180):
+            yield from super().ask_stream(prompt, system=system, timeout=timeout)
+            if len(self.prompts) == 1:
+                _hide(c, later)
+    fb = _use(srv, Slow(script=['{"action": "search", "query": "krypton"}'] * 9))
+    events = _sse(c.post("/api/research/stream", json={"question": "How wide is the krypton plume?"}).text)
+    assert "quokka" in fb.prompts[0].lower() and len(fb.prompts) == 1
+    assert events[-1][0] == "error" and "was made private" in events[-1][1]["detail"]
+    c.post("/api/research/stream", json={"question": "How wide is the krypton plume?"})
+    assert len(fb.prompts) > 1 and all("quokka" not in p.lower() for p in fb.prompts[1:])

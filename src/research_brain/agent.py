@@ -26,6 +26,7 @@ import time
 from pathlib import Path
 
 from . import claude_cli
+from .chats import Told
 from .chunks import passage_where
 from .memory import MemoryError, fmt_sources, for_ai
 from .topics import has_visible
@@ -100,10 +101,11 @@ def _pages_label(start: int, end: int) -> str:
 
 
 # ---------------------------------------------------------------- the run registry
-class Run:
+class Run(Told):
     """One Research request: its token, what its tools returned (passages for the page), its trail."""
 
     def __init__(self, question: str):
+        super().__init__()
         self.token = secrets.token_urlsafe(24)
         self.question = question
         self.lock = threading.Lock()
@@ -248,6 +250,7 @@ class Tools:
         fn = getattr(self, "t_" + name)
         run.calls += 1
         out = self._private_check(fn(run=run, **args))
+        run.tell(out)
         with run.lock:
             run.tool_log.append(f"### tool {name}({_short(str(args), 160)})\n{out[:2500]}")
         return out

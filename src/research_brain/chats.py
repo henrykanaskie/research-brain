@@ -139,6 +139,23 @@ def tidy_history(history: list) -> list:
     return out
 
 
+class Told:
+    """What an AI that is sent the same conversation again and again has been told of: a live chat (app/chat_session.py)
+    or a Research run (app/agent.py). Once one of those items is private, neither may go on."""
+    def __init__(self):
+        self.told: set = set()  # ids of library items
+
+    def tell(self, text: str) -> None:
+        """`text` went to the agent, already without its links to private items."""
+        from . import privacy
+        self.told.update(privacy.mentioned_ids(text, limit=100_000))
+
+    def knows_private(self, agent) -> bool:
+        """Whether it was told of an item that is private now, so it can't go on: it holds all that was said."""
+        from . import privacy
+        return not privacy.local_exception(agent) and not self.told.isdisjoint(privacy.private_ids())
+
+
 LEFT_OUT = "(Left out here: this answer was about something that is private now.)"
 
 
