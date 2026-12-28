@@ -1,12 +1,11 @@
 """Paper metadata + citation graph from Semantic Scholar (free API), with arXiv and
 Crossref fallbacks for metadata when Semantic Scholar is rate-limited or misses.
 
-Set S2_API_KEY in the environment if you have a (free) Semantic Scholar key; without
+Save a (free) Semantic Scholar key in Settings, or set S2_API_KEY (app/apikeys.py); without
 one, requests share a public rate limit and may occasionally return 429 (we retry).
 """
 from __future__ import annotations
 
-import os
 import re
 import time
 import xml.etree.ElementTree as ET
@@ -320,7 +319,8 @@ def recommend_for_papers(positive: list[str], negative: list[str] | None = None,
         return []
     if not netgate.allowed():
         raise ScholarError(netgate.MESSAGE)
-    headers = dict(UA, **({"x-api-key": os.environ["S2_API_KEY"]} if os.environ.get("S2_API_KEY") else {}))
+    key = apikeys.get("s2")
+    headers = dict(UA, **({"x-api-key": key} if key else {}))
     body = {"positivePaperIds": positive, "negativePaperIds": [n for n in dict.fromkeys(negative or []) if n][:100]}
     r = None
     for attempt in range(3):

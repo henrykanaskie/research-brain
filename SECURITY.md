@@ -717,7 +717,7 @@ it does; use a model on this computer to send nothing), and the OneDrive sign-in
 older switch: it turns the paper lookups off, not the rest.
 
 - **Semantic Scholar, arXiv, Crossref**: DOIs, arXiv ids and titles, when you add a paper, open
-  Discover, or the region queue refreshes. Set `S2_API_KEY` if you have one. Semantic Scholar also gets the ids
+  Discover, or the region queue refreshes. A Semantic Scholar key saved in Settings (or `S2_API_KEY`) goes along. Semantic Scholar also gets the ids
   of a region's papers (not private ones) as recommendation seeds, and a paper's id for its references and the
   papers that cite it.
 - **OpenAlex** (`api.openalex.org`; `src/research_brain/openalex.py`, `src/research_brain/scout.py`): a paper's DOI or arXiv id (free copy,

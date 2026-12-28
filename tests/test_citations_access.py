@@ -123,3 +123,20 @@ def test_citations_point_at_their_sentence_or_a_rough_stretch(client):
         {"id": n["id"], "page": 2, "claim": "It oscillates at 10-30 kHz"}, {"id": "missing", "page": 1, "claim": "x"}]}).json()
     assert out["items"][0]["quote"] == "The breathing mode oscillates at 10-30 kHz." and out["items"][0]["pdf"] == n["id"]
     assert out["items"][1] is None
+
+
+def test_recommendations_use_the_semantic_scholar_key_saved_in_settings(client, monkeypatch):
+    from research_brain import apikeys, netgate, scholar
+    monkeypatch.delenv("S2_API_KEY", raising=False)
+    monkeypatch.setattr(netgate, "allowed", lambda: True)
+    apikeys.save("s2", "saved-key-1234")
+    sent = []
+
+    class R:
+        status_code = 200
+
+        def json(self):
+            return {"recommendedPapers": []}
+    monkeypatch.setattr(scholar.requests, "post", lambda url, headers=None, **kw: sent.append(headers) or R())
+    scholar.recommend_for_papers(["DOI:10.1/a"])
+    assert sent[0].get("x-api-key") == "saved-key-1234"
