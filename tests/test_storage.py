@@ -387,6 +387,9 @@ def test_pdf_bytes_from_the_extension(dirs, monkeypatch):
     h = {"Content-Type": "application/pdf"}
     assert c.post("/api/import/pdf-bytes", content=make_pdf(), headers=h).status_code == 413
     monkeypatch.setattr(server.storage_api, "UPLOAD_MAX_MB", 150)
+    with monkeypatch.context() as m:  # and a PDF picked in the page
+        m.setattr(server, "MAX_PDF_MB", 0)
+        assert c.post("/api/import/pdf", files={"file": ("a.pdf", make_pdf(), "application/pdf")}).status_code == 413
     bad = c.post("/api/import/pdf-bytes", content=make_pdf(), headers={**h, "Origin": "https://evil.example"})
     assert bad.status_code == 403
     ok = c.post("/api/import/pdf-bytes?source_url=file:///etc/passwd", content=make_pdf("Plain"),

@@ -145,10 +145,11 @@ def test_template_zip_bomb_is_refused_before_unpacking(scratch):
 
 
 # ---------------------------------------------------------------- size limits
-def test_every_place_that_takes_a_file_has_its_limit(tmp_path, monkeypatch):
+def test_every_place_that_takes_a_file_has_its_limit(scratch, tmp_path, monkeypatch):
     """Each place that reads a file from outside looks at its size on its own, whichever of them it comes through. The
     limits are lowered here to 1 KB; under them the same file is taken."""
-    from research_brain import figpdf, noteimport, savefile_api, security, slides, store
+    from types import SimpleNamespace
+    from research_brain import figpdf, noteimport, savefile_api, security, slides, store, zotero
     raw = {p: mb for p, (_types, _env, mb) in security.RAW_BODY_PATHS.items()}
     assert raw == {"/api/import/pdf-bytes": 300, "/api/vault/import": 50 * 1024, "/api/notes/image": 25, "/api/voice/stt": 12}
     big, small = "a" * 1500, "a" * 500
@@ -185,6 +186,24 @@ def test_every_place_that_takes_a_file_has_its_limit(tmp_path, monkeypatch):
                 assert not take(big), f"{what} over the limit was taken"
             except (noteimport.ImportError_, savefile_api.HTTPException, ValueError, store.FrontmatterError) as e:
                 assert "larg" in f"{e} {getattr(e, 'detail', '')}" or "bigger" in str(e), (what, e)
+    monkeypatch.setattr(savefile_api, "MAX_TOTAL", 1000)  # (and what waits to be fetched, of all of them)
+    savefile_api._files.clear()
+    for _ in range(3):
+        savefile_api.save_file(savefile_api.SaveIn(name="a.svg", mime="image/svg+xml", text=small))
+    assert len(savefile_api._files) == 2
+    for name, take in (("MAX_TEMPLATE", lambda raw: slides.add_template("a.pptx", raw)), ("MAX_LOGO", slides.set_logo)):
+        with monkeypatch.context() as m:
+            m.setattr(slides, name, 1000)
+            for raw, says in ((big, "too large"), (small, "isn't a")):  # (under it, it is read: and is neither)
+                with pytest.raises(slides.OutlineError, match=says):
+                    take(raw.encode())
+    monkeypatch.setattr(zotero, "MAX_PDF_BYTES", 1000)
+    kept = []
+    taker = SimpleNamespace(put_pdf=lambda nid, src, copy: kept.append(src.name), write_text=lambda nid, text: None)
+    for name, text in (("big", big), ("small", small)):
+        (tmp_path / f"{name}.pdf").write_text("%PDF-1.4\n" + text)
+        zotero._copy_pdf(taker, "a", tmp_path / f"{name}.pdf")
+    assert kept == ["small.pdf"]
 
 
 # ---------------------------------------------------------------- XML from outside

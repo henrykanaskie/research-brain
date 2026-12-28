@@ -314,6 +314,7 @@ def test_a_normal_pdf_parses_under_the_limits_with_its_page_and_text_caps(tmp_pa
 def test_a_file_past_the_size_limit_is_refused_before_it_is_parsed(tmp_path, monkeypatch):
     """RB_PDF_MAX_FILE_MB: no child is started and nothing is parsed in-process for a file that large, and the
     reason is said in plain words (also by why_unreadable, which is what the import shows)."""
+    from research_brain import pdfitems, slides_paperfig
     big = tmp_path / "big.pdf"
     with open(big, "wb") as f:
         f.write(_pages_pdf(1))
@@ -329,6 +330,9 @@ def test_a_file_past_the_size_limit_is_refused_before_it_is_parsed(tmp_path, mon
         with pytest.raises(pdftext.PdfError, match="3 MB, larger than the 2 MB") as e:
             pdftext.extract(big)
         assert pdftext.why_unreadable(big, e.value) == str(e.value)
+        for read in (pdfitems.extract, slides_paperfig.locate, lambda p: slides_paperfig.crop(p, 1)):  # the other two that start one
+            with pytest.raises(pdftext.PdfError, match="too large to read"):
+                read(big)
     monkeypatch.undo()
     monkeypatch.setattr(pdftext, "MAX_FILE_MB", 4)  # under the limit it is read
     assert "marker P1L1." in pdftext.extract(big)[0]
