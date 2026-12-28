@@ -245,6 +245,16 @@ def parse_findings(raw: str) -> tuple[list[dict], list[str]]:
     return entries, summary
 
 
+def for_ai(rows: list[dict], agent) -> list[dict]:
+    """Of the rows search() found, those this AI may read: none that cites a private item or copies its text. An
+    earlier finding, rolled into the summary, has its sources in its text."""
+    from . import privacy
+    if privacy.local_exception(agent):
+        return rows
+    said = [f"{r['text']} {r.get('sources') or ''}" for r in rows]
+    return [r for r, t in zip(rows, said) if privacy.scrub(t) == t and not privacy.find_leaks(t)]
+
+
 def dump_findings(entries: list[dict], summary: list[str]) -> str:
     parts = [FINDINGS_HEAD]
     for e in entries:
@@ -272,6 +282,8 @@ class Memory:
         self.page_count = page_count or (lambda nid: None)
         self._lock = threading.RLock()
         self._core_key = None
+        self._core_lock = threading.RLock()
+        self.watched = None  # (key(), build()): what core.md is made of (app/server.py), for core()
         self._thread = None
         self._stop = threading.Event()
         self.ensure_layout()
@@ -432,7 +444,7 @@ class Memory:
         """Over the size cap: fold the oldest entries into one-line summaries."""
         while len(entries) > 1 and len(dump_findings(entries, summary).encode()) > FINDINGS_MAX_BYTES:
             old = entries.pop(0)
-            summary.append(f"{old['date'][:7]}: {_short(old['text'], 110)} ({fmt_sources(old['sources'][:2])})")
+            summary.append(f"{old['date'][:7]}: {_short(old['text'], 110)} ({fmt_sources(old['sources'])})")
             summary = summary[-SUMMARY_MAX_LINES:]
         return entries, summary
 
@@ -546,7 +558,7 @@ class Memory:
         if not words:
             return []
         out = []
-        for line in self.read("core.md").splitlines():
+        for line in self.core().splitlines():
             if line.startswith("- ") or line.startswith("### "):
                 low = line.lower()
                 s = sum(1 for w in words if w in low)
@@ -567,17 +579,30 @@ class Memory:
         return out[:limit]
 
     # ---- core.md
+    def core(self) -> str:
+        """core.md as an AI may read it now: worked out again first when the library, or what is private in it, has
+        changed since. "" when that fails: the old one may name what has been made private."""
+        if self.watched:
+            try:
+                key, build = self.watched
+                self.refresh_core(key(), build)
+            except Exception as e:
+                print(f"[research_brain] memory map failed: {e!r}")
+                return ""
+        return self.read("core.md")
+
     def refresh_core(self, key, build) -> bool:
         """Regenerate core.md if the library changed (key differs). build() -> markdown.
         Writes only when the content changed. Returns True when the file was rewritten."""
-        if key == self._core_key and (self.root / "core.md").exists():
-            return False
-        text = build()
-        self._core_key = key
-        if text != self.read("core.md"):
-            self._write("core.md", text)
-            return True
-        return False
+        with self._core_lock:
+            if key == self._core_key and (self.root / "core.md").exists():
+                return False
+            text = build()
+            changed = text != self.read("core.md")
+            if changed:
+                self._write("core.md", text)
+            self._core_key = key
+            return changed
 
     def start_watch(self, key_fn, build, interval: float = 2.0, debounce: float = 3.0) -> None:
         """Background regeneration: poll key_fn() every `interval` s; rebuild once it has been

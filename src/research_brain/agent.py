@@ -27,7 +27,7 @@ from pathlib import Path
 
 from . import claude_cli
 from .chunks import passage_where
-from .memory import MemoryError, fmt_sources
+from .memory import MemoryError, fmt_sources, for_ai
 from .topics import has_visible
 
 EXCERPT = 600
@@ -446,15 +446,10 @@ class Tools:
         return "\n".join(f"[[{i}]] {_short(by_id[i]['title'], 90)}" for i in (hit.get("ids") or [])[:30] if i in by_id) or "No notes."
 
     def t_memory_map(self, run: Run) -> str:
-        return self.lib.memory.read("core.md") or "The memory map hasn't been generated yet."
+        return self.lib.memory.core() or "The memory map hasn't been generated yet."
 
     def t_memory_search(self, run: Run, query: str = "") -> str:
-        from . import privacy
-        priv = privacy.private_ids()
-        rows = self.lib.memory.search(query, 10)
-        if priv and not privacy.local_exception(self._agent()):  # findings that cite or copy a private note
-            rows = [r for r in rows if not (set(re.findall(r"\[\[([a-z0-9][a-z0-9-]*)\]\]", r.get("sources") or ""))
-                                            & priv) and not privacy.find_leaks(r.get("text") or "")]
+        rows = for_ai(self.lib.memory.search(query, 10), self._agent())
         if not rows:
             return "Nothing in memory matches."
         return "\n".join(f"({r['where']}{', ' + r['date'] if r.get('date') else ''}) {r['text']}"

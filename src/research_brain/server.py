@@ -6738,6 +6738,9 @@ def _refresh_core() -> None:
         print(f"[research_brain] memory map failed: {applog.why(e)}")
 
 
+memory.watched = (_memory_key, _build_core)
+
+
 @_on_life("startup")
 def _start_memory():
     if os.environ.get("RB_MEMORY_WATCH", "1") != "0":
@@ -6852,15 +6855,8 @@ def _research_seed(q: str, history: list[dict], run) -> tuple[str, list[dict]]:
         hits = []
     run.add_passages(hits)
     ids = list(dict.fromkeys(p["id"] for p in hits))
-    if not memory.read("core.md"):
-        _refresh_core()
-    mem_map = agent_mod.relevant_map(memory.read("core.md"), ids, q)
-    finds = memory.search(q, 6)
-    finds = [f for f in finds if f["where"] != "map"]
-    priv = privacy.private_ids()
-    if priv and not privacy.local_exception(_ai_agent()):  # findings that cite or copy a private note
-        finds = [f for f in finds if not ({m[0] for m in WIKILINK_RE.findall(f.get("sources") or "")} & priv)
-                 and not privacy.find_leaks(f.get("text") or "")]
+    mem_map = agent_mod.relevant_map(memory.core(), ids, q)
+    finds = memory_mod.for_ai([f for f in memory.search(q, 6) if f["where"] != "map"], _ai_agent())
     hist = "\n".join(f"{h.get('role', 'user').upper()}: {str(h.get('content', ''))}" for h in budget.trim_history(history))
     parts = ["PRE-SEARCHED PASSAGES (hybrid search for the question; each heading is how to cite it):\n\n"
              + ("\n\n".join(agent_tools.fmt_passage(p) for p in hits) or "(none matched)")]
