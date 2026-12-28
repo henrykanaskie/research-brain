@@ -4,8 +4,8 @@ name: tests
 # - Tier 1 (every push & PR, ~6-7 min): sharded unit/API suite on Linux (2) & Windows (3), curated Chromium
 #   E2E smoke (skipped when e2e-full runs), and a clean slot-install smoke test.
 # - Tier 2 (release tags v*.*.*, nightly schedule, manual dispatch, ~9-10 min): sharded Playwright E2E suite
-#   (5 Linux Chromium+WebKit + 4 Windows Chromium), sharded macOS + Python 3.10 platform tests, and Windows
-#   slot-installer smoke test.
+#   (5 Linux Chromium+WebKit + 4 Windows Chromium), sharded macOS + Python 3.10 platform tests, the tests that need
+#   real programs (AI command lines, LibreOffice, the sandbox) on Linux, and Windows slot-installer smoke test.
 on:
   push:
     branches: ["**"]
@@ -222,6 +222,43 @@ jobs:
         run: |
           FILES=$(python -c 'import glob, os; fs=sorted(glob.glob("tests/test_*.py")); s, n = int(os.environ["SHARD"]), int(os.environ["SHARDS"]); print(" ".join(f for i, f in enumerate(fs) if i % n == s))')
           python -m pytest -q $FILES -m "not timing" -n auto --dist loadfile -rfEs -p no:cacheprovider
+
+  # The tests that skip where a program is missing, on a machine that has them all: a skip here is a failure.
+  # agy is not installed here: its tests run only where someone has it.
+  real-tools:
+    if: startsWith(github.ref, 'refs/tags/') || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065  # v5.6.0
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: |
+            pyproject.toml
+            constraints.txt
+      - name: Install dependencies and the real programs
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt -r requirements-dev.txt scikit-learn==1.10.0 soundfile==0.14.0 -c constraints.txt
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends bubblewrap socat ripgrep libreoffice-impress
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0  # Ubuntu stops bubblewrap without it
+          node --version
+          sudo npm install --global --ignore-scripts @openai/codex@0.180.0 @qwen-code/qwen-code@0.33.1 \
+            opencode-ai@1.19.6 @github/copilot@1.0.129 @anthropic-ai/sandbox-runtime@0.0.84
+          sudo npm rebuild --global opencode-ai  # its install script puts its program in place
+      - name: Run the tests that need them (no account, a mock model on this machine)
+        env:
+          RB_FAKE_CLAUDE: "1"
+          RB_EMBEDDER: tfidf
+        shell: bash
+        run: |
+          python -m pytest -q -k "not antigravity" -rfEs -p no:cacheprovider \
+            tests/test_agent_cli_adapters.py tests/test_agent_video_sandbox.py tests/test_textvec.py \
+            tests/test_voice.py tests/test_slide_template_fidelity.py | tee real-tools.txt
+          ! grep '^SKIPPED' real-tools.txt
 
   windows-installer:
     if: startsWith(github.ref, 'refs/tags/') || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'

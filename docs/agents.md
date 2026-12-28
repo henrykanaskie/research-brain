@@ -145,6 +145,8 @@ example by dropping Copilot's hook switch or Qwen's tool exclusions, and the che
 - Against the **real CLIs** when they are installed (skipped otherwise; set `RB_TEST_REAL_CLIS=0` to skip
   them). These check that every flag we rely on still appears in `--help` (`codex features list` too), and
   they run the mock-server checks above. A CLI update that drops or renames a switch fails these tests.
+  The nightly and release CI installs Codex, Copilot, OpenCode and Qwen Code at fixed versions on Linux and runs
+  them (the `real-tools` job of `.github/workflows/tests.yml`); there a skipped test is a failure.
 
 ## What each model can do: the check
 
@@ -321,4 +323,5 @@ Turn it on with `RB_EXPERIMENTAL_AGENTS=cursor`. Until then it shows as not avai
 2. Run its tests: `python3 -m pytest -q tests/test_agent_cli_adapters.py`. The `test_real_*` tests run the
    installed CLI against the mock model server with a planted config. If a flag disappeared, the `--help`
    test names it.
-3. Update `verified_version` in the adapter and the table above.
+3. Update `verified_version` in the adapter, the table above and the version the `real-tools` job installs
+   (`.github/workflows/tests.yml`).
