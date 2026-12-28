@@ -56,8 +56,8 @@ NET_CSP = ("default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval' https: 
            "frame-ancestors 'self'; sandbox allow-scripts; trusted-types default; require-trusted-types-for 'script'")
 
 
-def net_allowed() -> bool:
-    """True only when the owner switched "Pages may use the internet" on."""
+def net_setting() -> bool:
+    """The owner's choice, "Pages may use the internet"."""
     try:
         from . import paths
         return paths.load_settings().get(SETTING_NET) is True
@@ -65,10 +65,16 @@ def net_allowed() -> bool:
         return False
 
 
+def net_allowed() -> bool:
+    """True only when the owner switched "Pages may use the internet" on and Offline is off (app/netgate.py)."""
+    from . import netgate
+    return net_setting() and netgate.allowed()
+
+
 def set_net(on: bool) -> bool:
     from . import paths
     paths.save_settings({SETTING_NET: True if on else None})
-    return net_allowed()
+    return net_setting()
 
 
 # What runs before the page itself: errors and size go to the parent (with its token), nothing else
@@ -510,7 +516,7 @@ class PageSettingsIn(BaseModel):
 
 @router.get("/api/pages/settings")
 def page_settings():
-    return {"internet": net_allowed()}
+    return {"internet": net_setting()}
 
 
 @router.put("/api/pages/settings")

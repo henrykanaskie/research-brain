@@ -181,7 +181,7 @@ def test_the_brief_asks_for_a_real_model_and_names_the_kit_parts_for_one():
     assert "rb.run" not in lite["how"] and "JSON page spec" in lite["how"] and lite["example"].lstrip().startswith("{")
 
 
-def test_pages_use_the_internet_only_when_the_owner_switched_it_on(server):
+def test_pages_use_the_internet_only_when_the_owner_switched_it_on(server, monkeypatch):
     """The owner, 2026-12-15: a setting to "have full features, and assume the same risk". Off (the default), nothing
     changes: the frame is sealed even when asked for the open one. On, the frame may load over https only; it is still
     an opaque, scripts-only sandbox that cannot load from the app or this computer; and the AI is told it may."""
@@ -214,6 +214,14 @@ def test_pages_use_the_internet_only_when_the_owner_switched_it_on(server):
     assert "MAY USE THE INTERNET" in diag_extras and "```page" in diag_extras
     body.question, body.make = "Make me an interactive page about drift tubes", "page"
     assert "MAY USE THE INTERNET" not in formats.prompt("rich")  # never in the rules everyone gets
+
+    # Offline stops these pages too; the choice itself is kept for when Offline goes off again
+    with monkeypatch.context() as m:
+        m.setenv("RB_OFFLINE", "1")
+        assert c.get("/pageframe?net=1").headers["content-security-policy"] == pages_api.PAGE_CSP
+        assert "MAY USE THE INTERNET" not in srv._extras(body)
+        assert c.get("/api/pages/settings").json() == {"internet": True}
+    assert c.get("/pageframe?net=1").headers["content-security-policy"] == pages_api.NET_CSP
 
     assert c.put("/api/pages/settings", json={"internet": False}).json() == {"internet": False}
     assert c.get("/pageframe?net=1").headers["content-security-policy"] == pages_api.PAGE_CSP

@@ -50,7 +50,7 @@ import threading
 import time
 from pathlib import Path
 
-from . import cclogs
+from . import cclogs, netgate
 
 STATE_FILE = "plan_usage.json"
 DEFAULT_BUFFER = 0.10
@@ -552,8 +552,9 @@ def _pollable(provider: str) -> bool:
 
 
 def refresh(provider: str, force: bool = False) -> bool:
-    """Poll live usage from a CLI that reports quota via a subcommand (e.g. `agy usage`). Returns True if updated."""
-    if not provider or provider in LOCAL:
+    """Poll live usage from a CLI that reports quota via a subcommand (e.g. `agy usage`). Returns True if updated.
+    With Offline on nothing is asked (the CLI asks its service): what was last heard stays."""
+    if not provider or provider in LOCAL or netgate.offline():
         return False
     from . import agents
     b = agents.get(provider)

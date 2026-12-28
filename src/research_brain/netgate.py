@@ -14,8 +14,9 @@ app/deepsearch.py, POST /api/import/url), Crossref, DataCite, PubMed, Open Libra
 (app/metadata.py), the paper search in place of web search (app/litsearch.py: OpenAlex, arXiv, Crossref),
 publisher pages (app/paperlink.py), update checks and downloads (app/updates.py), the voice,
 Python and embedding model downloads (app/voice.py, app/pyrun.py, app/embed.py), installing Manim and LaTeX
-(app/manim_api.py). With Offline on none of them
-is sent, and what needed it says so or goes on with what is on this computer.
+(app/manim_api.py), asking Antigravity's program for the plan's usage and the sign-in, which asks Google
+(app/planlimits.py, app/agents/antigravity.py), and the network of the pages an AI made (app/pages_api.py).
+With Offline on none of them is sent, and what needed it says so or goes on with what is on this computer.
 
 NOT covered, on purpose: the AI you chose in Settings (Claude, another provider, or a model on this computer).
 Questions you ask still go to it, and a web search you allowed is done by that AI's own service. Requests to
@@ -36,7 +37,9 @@ COVERS = ("Paper lookups: Semantic Scholar, OpenAlex, Crossref, DataCite, arXiv,
           "Related papers, references and citation counts",
           "Checking for and downloading updates",
           "Downloading the voice, Python and search models",
-          "Installing Manim and LaTeX")
+          "Installing Manim and LaTeX",
+          "Asking Google how much of your Antigravity plan is used and whether you are signed in",
+          "Libraries and data that creations load from the internet, if you allowed that")
 NOT_COVERED = "The AI you chose in Settings: what you ask it still goes to its service, with any web search it does."
 
 

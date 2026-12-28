@@ -565,7 +565,12 @@ class AntigravityBackend(CliBackend):
     # ------------------------------------------------------------ sign-in and models
     def signed_in(self, path: str) -> tuple[bool | None, str]:
         """`agy models` asks Google for the account's models: no model is called, it answers in about a second
-        and fails with "Please sign in" when there is no sign-in. Its list is kept for models()."""
+        and fails with "Please sign in" when there is no sign-in. Its list is kept for models().
+        Not asked while Offline is on (app/netgate.py): the sign-in is then unknown, and the agent stays usable."""
+        from .. import netgate
+        if netgate.offline():
+            return None, ("Offline is on (Settings, Permissions), so the sign-in wasn't checked: that asks Google. "
+                          + self.signin_hint)
         wd = private_workdir("antigravity_check_")
         try:
             code, out, err = run_process([path, "models"], timeout=25, cwd=wd, env=self._env(wd))

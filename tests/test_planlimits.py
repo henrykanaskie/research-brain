@@ -270,6 +270,28 @@ def test_antigravity_usage_output_parsing_and_refresh(pl, monkeypatch):
     assert wins["claude_gpt_seven_day"]["label"] == "Claude & GPT · Weekly"
 
 
+def test_offline_asks_no_service_about_the_plan_or_the_sign_in(pl, monkeypatch):
+    """With Offline on, neither `agy usage` nor `agy models` is started (both ask Google); with it off, both are."""
+    from research_brain import agents
+    b = agents.get("antigravity")
+    ran = []
+
+    def run_process(cmd, **kw):
+        ran.append(cmd[1])
+        return 0, "gemini-x\tGemini X\n" if cmd[1] == "models" else "Gemini Models\tWeekly Limit Remaining\t67%\t\n", ""
+    monkeypatch.setattr(b, "find", lambda: "/usr/local/bin/agy")
+    monkeypatch.setitem(type(b).signed_in.__globals__, "run_process", run_process)
+    monkeypatch.setenv("RB_OFFLINE", "1")
+    assert pl.refresh("antigravity", force=True) is False
+    pl.refresh_async("antigravity", force=True)
+    signed, note = b.signed_in("/usr/local/bin/agy")
+    assert ran == [] and signed is None and "Offline is on" in note
+    monkeypatch.setenv("RB_OFFLINE", "0")
+    assert pl.refresh("antigravity", force=True) is True
+    assert b.signed_in("/usr/local/bin/agy") == (True, "")
+    assert ran == ["usage", "models"]
+
+
 def test_generic_cli_usage_events_for_opencode(pl):
     pl.observe({
         "type": "step_finish",
