@@ -263,6 +263,8 @@ def api_patch_card(cid: str, body: CardPatch):
 
 @router.delete("/api/cards/{cid}")
 def api_delete_card(cid: str):
+    if pv := _privacy():
+        pv.private_ids()  # as in api_delete_note
     try:
         pid = cards.card_store().delete(cid)
     except KeyError:

@@ -241,10 +241,17 @@ def test_a_deleted_private_card_stays_private(server):  # noqa: F811
     srv, c = server
     pid = _add(c, **PAPERS[0])
     cid = c.post(f"/api/papers/{pid}/cards", json={"kind": "claim", "text": "The krypton plume is quokka shaped.", "private": True}).json()["id"]
-    assert srv.privacy.is_private_id(cid)
     c.delete(f"/api/cards/{cid}")
     srv.privacy.refresh()
     assert srv.privacy.is_private_id(cid)
+
+
+def test_a_private_note_deleted_at_once_stays_private(server):  # noqa: F811
+    """Nothing asked which items are private between its making and its end."""
+    srv, c = server
+    nid = _add(c, type="note", title="Quokka valve", body="x", private=True)
+    c.delete(f"/api/notes/{nid}")
+    assert srv.privacy.scrub("on [[Quokka valve]]") == "on [[a private note]]"
 
 
 LINKS = ["[[Quoll cathode]]", "[[quoll cathode#Shape|this]]", "[[Second quoll]]", "[[quoll file]]", "[[Notes/quoll file.md]]",

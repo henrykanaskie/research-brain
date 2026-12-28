@@ -562,16 +562,14 @@ def _cards_sig() -> str:
         return ""
 
 
-def _private_cards(private_notes: set) -> tuple[list[dict], set] | None:
-    """(the idea cards that are private, the ids of all cards); None if the cards couldn't be read (then the check fails
-    closed)."""
+def _private_cards(private_notes: set) -> list[dict] | None:
+    """Idea cards that are private; None if the cards couldn't be read (then the check fails closed)."""
     from . import cards
     if getattr(cards, "_cs", None) is None:  # no idea cards here (not set up): nothing to check
-        return [], set()
+        return []
     try:
-        every = cards.card_store().all_cards()
-        return ([c for c in every if c.get("private") or str(c.get("paper") or "") in private_notes],
-                {str(c.get("id") or "") for c in every})
+        return [c for c in cards.card_store().all_cards()
+                if c.get("private") or str(c.get("paper") or "") in private_notes]
     except Exception as e:
         print(f"[research_brain] privacy: couldn't read the idea cards: {applog.why(e)}")
         return None
@@ -652,7 +650,7 @@ def _rebuild(key) -> None:
             [tk] + [x for x in _link_names(n, stems.get(nid, "")) + seen.get(nid, []) if x]))[:MAX_NAMES]
     # private idea cards (written by hand, or on a private paper) are fingerprinted too, so the guard
     # backs up the cards module's own filters
-    cards_found, card_ids = _private_cards(private | set(gone)) or (None, set())
+    cards_found = _private_cards(private | set(gone))
     if cards_found is None:
         failed, cards_found = True, []
     for c in cards_found:
@@ -665,7 +663,9 @@ def _rebuild(key) -> None:
             index(h, cid)
         names[cid] = []
         bare.add(cid)
-    names.update({i: v for i, v in seen.items() if i not in by_id and i not in card_ids})
+    from . import cards
+    known = by_id.keys() | (cards.card_store().ids() if getattr(cards, "_cs", None) is not None else set())
+    names.update({i: v for i, v in seen.items() if i not in known})
     if names != seen and not failed:
         _save_seen(names)
     for i, own_names in names.items():

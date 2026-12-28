@@ -1872,6 +1872,7 @@ def api_delete_note(nid: str, pdf: str = ""):
     counts, where a kept PDF went, which file in one of your own folders of papers was its PDF). Not when its PDF
     went to the computer's Trash (the app can't take a file back out of it)."""
     note = _get(nid)
+    privacy.private_ids()  # one that was never looked at while it was private is remembered as private too
     kids = store.children(nid)
     gone = {nid, *(k["id"] for k in kids)}
     info = {"id": nid, "type": note["type"], "links": [x for x in note["links"] if store.exists(x)], "children": [],

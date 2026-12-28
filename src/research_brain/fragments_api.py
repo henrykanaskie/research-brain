@@ -10,7 +10,7 @@ from urllib.parse import unquote, urlsplit
 from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel
 
-from . import cloudfetch, metadata, netgate, paperlink, scholar, urlfetch
+from . import cloudfetch, metadata, netgate, paperlink, privacy, scholar, urlfetch
 from .pdftext import extract, guess_title, why_unreadable
 
 FRAG_COLORS = ("", "yellow", "green", "blue", "purple")  # "" = the default red
@@ -151,6 +151,7 @@ def install(app: FastAPI, *, store, get_note, with_extras, match_url, engagement
     def api_delete_fragment(fid: str):
         """Delete a highlight: its file goes to the library's trash, as any deleted note. Returns a token that
         POST /api/fragments/restore uses to put the very same file back (Undo), with its id, links and properties."""
+        privacy.private_ids()  # as in api_delete_note
         with store.lock:
             f = _fragment(fid)
             linked = [x for x in f["links"] if store.exists(x)]

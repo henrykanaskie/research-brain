@@ -516,6 +516,9 @@ class CardStore:
             self._ids, self._ids_sig = m, sig
         return self._ids
 
+    def ids(self) -> set[str]:
+        return set(self._id_map())
+
     def find(self, cid: str) -> tuple[str, dict]:
         if not ID_RE.fullmatch(cid or ""):
             raise KeyError(cid)
