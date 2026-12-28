@@ -722,7 +722,8 @@ older switch: it turns the paper lookups off, not the rest.
   papers that cite it.
 - **OpenAlex** (`api.openalex.org`; `src/research_brain/openalex.py`, `src/research_brain/scout.py`): a paper's DOI or arXiv id (free copy,
   open access state, citation counts), and search words (Scout, Find papers, deep research, novelty checks,
-  "look up published papers" in a chat). Your OpenAlex key, if you set one, goes along as `api_key`.
+  "look up published papers" in a chat). A search an AI wrote is checked first, and one with copied text of a private
+  item in it, or a private title the AI could have read, is not sent. Your OpenAlex key, if you set one, goes along as `api_key`.
 - **Unpaywall** (`api.unpaywall.org`; `src/research_brain/acquire.py`): a paper's DOI and the contact email you set, to find a
   free copy. The copy is then downloaded from where Unpaywall, OpenAlex or arXiv says it is (a publisher or
   repository page; the checks of `src/research_brain/urlfetch.py` apply: https or http, public addresses only).

@@ -59,9 +59,11 @@ class Withdrawn(Exception):
 
 class Tools:
     """The agent's actions, against OpenAlex and arXiv. Papers get short handles (P1, P2, ...). still(): whether the
-    subject may still be sent out, asked before every request."""
+    subject may still be sent out, asked before every request. private(query): whether a search has private words."""
 
-    def __init__(self, since: dt.date, sources=None, cites=None, max_proposals: int = MAX_PROPOSALS, still=None):
+    def __init__(self, since: dt.date, sources=None, cites=None, max_proposals: int = MAX_PROPOSALS, still=None,
+                 private=None):
+        self.private = private or (lambda query: False)
         self.still = still or (lambda: True)
         self.since = since
         self.max_proposals = max_proposals
@@ -99,6 +101,9 @@ class Tools:
             raise ValueError('give "queries": ["...", "..."]')
         out = []
         for q in queries:
+            if self.private(q):
+                out.append(f"## {q}\n(not sent: it has words from a private note; word it without them)")
+                continue
             found, errs = [], []
             for name, fn in self.sources.items():
                 self.check()
@@ -213,8 +218,11 @@ def run(backend, question: dict, *, since: dt.date, avoid: list[str] = (), sourc
     """One agent search for a question (or, from app/finder.py, a topic). Returns {proposals, turns, lookups,
     note, chars_sent, stopped}. "read" and "propose" also take a list ("papers"), so one turn can cover several.
     still(): whether the question may still be sent out; once it says no, nothing more is ("stopped": "private")."""
+    from . import litsearch
     from .agents.research import _call
-    tools = Tools(since, sources, cites, max_proposals, still)
+    prompt = ""
+    tools = Tools(since, sources, cites, max_proposals, still,
+                  private=lambda q: litsearch.ai_search_private(q, backend, given=prompt))
     max_turns = max_turns or (budget.get("research_steps") + 2)
     context = (f"{labels[0]}: {question.get('title') or ''}\n"
                f"{labels[1]}: {(question.get('body') or '').strip() or '(no description)'}\n"

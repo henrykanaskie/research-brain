@@ -290,3 +290,75 @@ def test_a_question_made_private_during_its_searches_is_not_sent_again(server):
     fb, calls = Slow(replies=['{"action": "search", "queries": ["x"]}'] * 9), []
     out = Q.agent_scan(mctx, qid, backend=fb, sources=fake_sources([], calls))
     assert len(fb.prompts) == 1 and calls == [] and "private" in out["error"]
+
+
+# ---------------------------------------------------------------- searches an AI writes
+SECRET_T = "Quokka plume resonance"
+COPIED = "anomalous wombat transport saturates once numbat collisions exceed ambipolar losses"
+
+
+@pytest.fixture()
+def local_ai(server):
+    """A private note, and a model on this computer that may read private items (the setting is on)."""
+    srv, c = server
+    from research_brain import privacy
+    c.post("/api/notes", json={"type": "note", "title": SECRET_T, "body": f"My idea: {COPIED}."})
+    privacy.save_settings(private_ok_for_local_ai=True)
+
+    def make(kind="local-server", replies=()):
+        fb = Recorder(replies=replies)
+        fb.kind = kind
+        return fb
+    return make
+
+
+def test_a_search_an_ai_writes_is_checked_for_private_words(server, local_ai):
+    """A model that may read private items can put their words in a search: a private title or eight copied words
+    stop it. Words it was given by you may go (a private note of yours may well be called like your topic), and
+    an AI that never reads private items isn't stopped by a title it can't have seen."""
+    from research_brain.litsearch import ai_search_private as private
+    local, cloud = local_ai(), local_ai("cli")
+    assert private("quokka plume resonance thrusters", local) and private(COPIED, local) and private(COPIED, cloud)
+    assert not private("hall thruster plume", local)
+    assert not private("quokka plume resonance thrusters", local, given="TOPIC: Quokka plume resonance in thrusters")
+    assert not private("quokka plume resonance thrusters", cloud)
+    assert private("quokka plume resonance thrusters")  # which AI isn't known: checked
+
+
+def test_papers_an_ai_looks_up_in_a_chat_are_searched_without_private_words(server, local_ai, monkeypatch):
+    srv, c = server
+    from research_brain import scout
+    sent = []
+    monkeypatch.setattr(scout, "search_openalex", lambda q, since, limit=25: sent.append(q) or [])
+    monkeypatch.setattr(scout, "search_arxiv", lambda q, since, limit=25: sent.append(q) or [])
+    fb = local_ai()
+    monkeypatch.setattr(srv, "_ai_agent", lambda: fb)
+    out = srv._papers_block(["quokka plume resonance", "hall thruster plume"], {})
+    assert set(sent) == {"hall thruster plume"} and "WASN'T SENT" in out and "quokka plume resonance" in out
+    sent.clear()
+    assert "WASN'T SENT" in srv._papers_block([COPIED], {}) and sent == []
+
+
+def test_agent_searches_and_find_papers_send_no_private_words(server, local_ai):
+    srv, c = server
+    from research_brain import finder
+    calls = []
+    fb = local_ai(replies=['{"action": "search", "queries": ["quokka plume resonance", "thruster plume modes"]}', '{"action": "done"}'])
+    finder.start(srv.store, "plume modes of thrusters", backend=fb, sources=fake_sources([], calls), wait=True)
+    assert [x[0] for x in calls] == ["thruster plume modes"] and "not sent" in fb.prompts[1]
+
+
+def test_deep_searches_own_words_are_checked_too(server, local_ai):
+    srv, c = server
+    from research_brain import novelty
+
+    class Leaky(AI):
+        def __call__(self, instr, ctx):
+            return json.dumps({"queries": [SECRET_T, "ionization oscillation"]}) if "Propose new searches" in instr else super().__call__(instr, ctx)
+    calls = []
+    r = novelty.start(srv.store, note_id="", title=TOPIC_T, idea=TOPIC_B, kind="topic", depth="thorough", parts=PARTS,
+                      queries=["hall thruster breathing mode"], online=True, ask=Leaky(), sources=sources(calls),
+                      cites=cites([]), read=read, wait=True)
+    run = novelty.get(srv.store, r["id"])
+    assert {q for q, _ in calls} == {"hall thruster breathing mode", "ionization oscillation"}
+    assert run["coverage"]["refined"] == ["ionization oscillation"] and any("private" in e for e in run["errors"])

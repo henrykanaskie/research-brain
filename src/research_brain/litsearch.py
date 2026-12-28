@@ -163,14 +163,30 @@ def private_in(query: str, question: str = "") -> bool:
         return True
     if not idx.get("private"):
         return False
-    if privacy.copies_private(query) or (question and privacy.copies_private(question)):
-        return True
-    low = " " + " ".join(_WORD_RE.findall(query.casefold())) + " "
+    return bool(privacy.copies_private(query) or (question and privacy.copies_private(question)) or _titles_in(query, idx))
+
+
+def _titles_in(text: str, idx: dict) -> set[str]:
+    """The titles of private notes (two words or more) written in `text`."""
+    low = " " + " ".join(_WORD_RE.findall((text or "").casefold())) + " "
+    out = set()
     for title in (idx.get("titles") or {}):
         tw = _WORD_RE.findall(title)
         if len(tw) >= 2 and len(" ".join(tw)) >= 8 and (" " + " ".join(tw) + " ") in low:
-            return True
-    return False
+            out.add(title)
+    return out
+
+
+def ai_search_private(query: str, agent=None, given: str = "") -> bool:
+    """Whether a search an AI wrote carries anything private, so it isn't sent: the one check for every search the
+    app runs for an AI (chats, Find papers, a question's agent search, deep research). agent: which AI wrote it. One
+    that may not read private items was never shown a private title, so only copied text counts; with agent None,
+    or a local model that may read them, titles count as well, except those in `given`, the text it was asked with."""
+    from . import privacy
+    if agent is not None and not privacy.local_exception(agent):
+        return bool(privacy.copies_private(query))
+    idx = privacy._fresh_index()
+    return bool(idx.get("failed") or privacy.copies_private(query) or _titles_in(query, idx) - _titles_in(given, idx))
 
 
 # ---------------------------------------------------------------- cleaning untrusted text

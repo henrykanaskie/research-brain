@@ -393,12 +393,16 @@ class Search:
         except Exception as e:
             self._err(f"AI search words: {str(e)[:120] or e.__class__.__name__}")
             return
+        from .litsearch import ai_search_private
         seen = {q.lower() for q in self.queries}
         new = []
         for q in obj.get("queries") or []:
             q = " ".join(str(q or "").split())[:200]
             if len(q) >= 3 and q.lower() not in seen:
                 seen.add(q.lower())
+                if ai_search_private(q, given=ctx):
+                    self._err("A search the AI wrote has words from a private note, so it wasn't sent.")
+                    continue
                 new.append(q)
         new = new[:self.d["refine"]]
         self.log["refined"] = new
