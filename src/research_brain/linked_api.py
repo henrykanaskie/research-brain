@@ -21,7 +21,7 @@ from pathlib import Path
 from fastapi import HTTPException
 from pydantic import BaseModel
 
-from . import diskspace, fsio, linked, topics as topics_mod
+from . import agents, diskspace, fsio, linked, privacy, topics as topics_mod
 
 CHECK_EVERY = 600   # seconds between checks of every folder while the app runs
 FIRST_CHECK = 20    # seconds after the app starts before the first of them
@@ -92,10 +92,15 @@ def install(app, *, store, import_one, file_in_topic, ask, publish, read_later=N
         root = _valid(body.path)
         files = linked.scan(root)
         by_dir: dict[str, list[str]] = {}
+        hidden = _private_files()
         for x in files:
-            by_dir.setdefault(x["dir"], []).append(Path(x["rel"]).stem)
-        if not by_dir:
+            if not hidden(x):
+                by_dir.setdefault(x["dir"], []).append(Path(x["rel"]).stem)
+        if not files:
             return {"names": {}}
+        if not by_dir:
+            raise HTTPException(403, "Every paper in this folder is private, so there is nothing your AI may read. "
+                                     "The folder names are used instead; you can still edit them.")
         rows = []
         for d, stems in by_dir.items():
             label = d or root.name
@@ -183,6 +188,28 @@ def install(app, *, store, import_one, file_in_topic, ask, publish, read_later=N
     def _stop_keep_up():
         if _keep["stop"] is not None:
             _keep["stop"].set()
+
+
+def _private_files():
+    """(a file of linked.scan) -> True for a PDF that is a private paper in the library, whose name must not go to the
+    AI: the same size as that paper's PDF (this very file, or the copy the library took; nothing is opened, so
+    nothing online-only is downloaded), or its title in the file name (another print of it)."""
+    agent = agents.active()
+    sizes, titles = set(), set()
+    for n in ctx.store.all():
+        if n["type"] != "paper" or privacy.allow_ai(n, agent):
+            continue
+        titles.add(" ".join(privacy.words((n.get("title") or "").replace("_", " "))))
+        try:
+            sizes.add(ctx.store.pdf_path(n["id"]).stat().st_size)
+        except OSError:
+            pass  # no PDF, or its folder isn't there now
+    titles.discard("")
+
+    def hidden(x: dict) -> bool:
+        name = " ".join(privacy.words(Path(x["rel"]).stem.replace("_", " ")))
+        return x["size"] in sizes or any(t == name or (t.count(" ") >= 2 and f" {t} " in f" {name} ") for t in titles)
+    return hidden
 
 
 def _valid(path: str) -> Path:

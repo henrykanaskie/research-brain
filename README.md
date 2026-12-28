@@ -302,8 +302,8 @@ research brain links to each PDF where it is, and never moves, renames, changes 
 
 Each folder becomes a region named after it (*Research/Plasma/Sheaths/x.pdf* goes in *Sheaths*). Before anything
 is added you see every folder with its PDF count and region name: change a name, clear it to leave that folder out
-of regions, or **Suggest names with AI** (it sends your AI the folder and file names only). Two folders given the
-same name share a region, and a name you already use joins that region.
+of regions, or **Suggest names with AI** (it sends your AI the folder and file names only, without your private
+papers). Two folders given the same name share a region, and a name you already use joins that region.
 </details>
 
 <details>

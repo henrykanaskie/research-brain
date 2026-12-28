@@ -824,7 +824,8 @@ changed or deleted.
   the name it will get (the deepest folder's name unless `names` says otherwise; `""` = no topic). 400 for a path
   that isn't a folder, or one that is or holds research brain's own folders.
 - `POST /api/linked-folders/suggest-names` body `{"path"}` → `{"names": {dir: name}}` from the AI agent, given the
-  folder names and up to 15 file names per folder (never the PDFs). 502 when no usable answer.
+  folder names and up to 15 file names per folder (never the PDFs, and never the name of a paper that is private in
+  the library or of a folder that holds only such papers; 403 when that is all there is). 502 when no usable answer.
 - `POST /api/linked-folders` body `{"path", "names": {dir: name}}` → 201 `{"folder", "job"}`: adds the folder and
   starts importing. 400 when it overlaps a folder already added.
 - `POST /api/linked-folders/{id}/check` → `{"job"}`: add new PDFs, follow moved ones. Also runs at start and every

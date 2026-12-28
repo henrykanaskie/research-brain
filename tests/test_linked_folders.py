@@ -276,3 +276,37 @@ def test_the_question_matcher_stays_stopped_when_a_note_changes_after_the_app_st
     with TestClient(server.app):  # the app started again: it matches again
         assert len(running()) == len(before) + 1
     matcher._thread.join(5)
+
+
+def test_suggested_names_leave_out_private_papers(client, tmp_path, monkeypatch):
+    """A PDF that is a private paper in the library (this very file, a copy of it, or its title) is not named to the
+    AI, nor is a folder that holds nothing else; with only private papers there is nothing to ask."""
+    from research_brain import linked_api, server
+    root = tmp_path / "Papers"
+    files = _tree(root)
+    (root / "Secret plans").mkdir()
+    (root / "Secret plans/patent-draft.pdf").write_bytes(make_pdf("Our patent draft on a new cathode", "Unpublished."))
+    (root / "Atomic/Smith 2024 - Argon metastable quenching.pdf").write_bytes(make_pdf("Another print of it", "Other bytes."))
+
+    def private(**fields):
+        return server.store.create({"type": "paper", "private": True, **fields})["id"]
+    linked = private(title="Patent draft")
+    fid = server.store.links.add_folder(root / "Secret plans", {})["id"]
+    server.store.links.link(linked, fid, "patent-draft.pdf", 1)
+    copied = private(title="Named otherwise here")
+    server.store.pdf_dir.mkdir(parents=True, exist_ok=True)
+    (server.store.pdf_dir / f"{copied}.pdf").write_bytes(files["Plasma/Sheaths/debye.pdf"])
+    private(title="Argon metastable quenching")
+
+    seen = []
+    monkeypatch.setattr(linked_api.ctx, "ask", lambda i, c, p: seen.append(c) or '{"names": {"Atomic": "Atomic data"}}')
+    r = client.post("/api/linked-folders/suggest-names", json={"path": str(root)})
+    assert r.json() == {"names": {"Atomic": "Atomic data"}}
+    sent = seen.pop()
+    for name in ("Secret plans", "patent", "debye", "quenching"):
+        assert name not in sent, sent
+    assert "bohm" in sent and "cross" in sent and "loose" in sent
+    assert 'FOLDER "Plasma/Sheaths" (1 PDFs)' in sent  # and the number doesn't count them
+
+    r = client.post("/api/linked-folders/suggest-names", json={"path": str(root / "Secret plans")})
+    assert r.status_code == 403 and "private" in r.json()["detail"] and not seen
