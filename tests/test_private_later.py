@@ -252,6 +252,7 @@ def test_a_private_note_deleted_at_once_stays_private(server):  # noqa: F811
     nid = _add(c, type="note", title="Quokka valve", body="x", private=True)
     c.delete(f"/api/notes/{nid}")
     assert srv.privacy.scrub("on [[Quokka valve]]") == "on [[a private note]]"
+    assert srv.weeks_api.weeks._ask_private("Worked on the quokka valve"), "a line of the weekly memory that names it"
 
 
 LINKS = ["[[Quoll cathode]]", "[[quoll cathode#Shape|this]]", "[[Second quoll]]", "[[quoll file]]", "[[Notes/quoll file.md]]",
@@ -267,7 +268,7 @@ def test_any_link_to_a_private_note_is_taken_out(server, tmp_path, link):  # noq
     fb = _use(srv, FakeBackend())
     nid = _add(c, type="note", title="Secret plan", body="Not for others.", private=True)
     path = srv.store.note_path(nid)
-    path.write_text(path.read_text(encoding="utf-8").replace("---\n", "---\naliases:\n  - Quoll cathode\nalias: Second quoll, Other\n", 1), encoding="utf-8")
+    path.write_text(path.read_text(encoding="utf-8").replace("---\n", "---\naliases:\n  - Quoll cathode\nalias: Second quoll, Other\n", 1), encoding="utf-8", newline="\n")
     path.rename(path.with_name("quoll file.md"))
     srv.store.layout.forget(nid)
     srv.privacy.refresh()
