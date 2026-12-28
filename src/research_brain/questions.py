@@ -259,6 +259,16 @@ def source_allowed(n: dict | None, agent=None) -> bool:
         return False
 
 
+def evidence_allowed(item: dict, by_id: dict) -> bool:
+    """May this piece of evidence go to the AI agent? A published paper is public, unless the library holds it as
+    private; anything else goes by the note it comes from."""
+    if item.get("kind") != "external":
+        return source_allowed(by_id.get((item.get("ref") or {}).get("note") or ""))
+    from . import agents, privacy, scout
+    paper = {**(item.get("ref") or {}), "title": item.get("title") or ""}
+    return privacy.local_exception(agents.active()) or bool(scout.shareable([paper], list(by_id.values())))
+
+
 # ---------------------------------------------------------------- matching (local only)
 _LINK_RE = re.compile(r"\[\[([^\[\]\n|]+?)(?:\|([^\[\]\n]*))?\]\]")
 

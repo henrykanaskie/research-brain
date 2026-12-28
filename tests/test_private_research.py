@@ -362,3 +362,44 @@ def test_deep_searches_own_words_are_checked_too(server, local_ai):
     run = novelty.get(srv.store, r["id"])
     assert {q for q, _ in calls} == {"hall thruster breathing mode", "ionization oscillation"}
     assert run["coverage"]["refined"] == ["ionization oscillation"] and any("private" in e for e in run["errors"])
+
+
+def test_kept_evidence_on_a_paper_you_made_private_stays_out_of_summaries_and_directions(server, monkeypatch):
+    """A published paper kept as evidence, then added to the library and marked private: neither its title nor the
+    note written on it goes to the AI, however its arXiv id is written."""
+    srv, c = server
+    from research_brain import questions as Q
+    q = add_question(c)
+    c.post(f"/api/notes/{q['id']}/privacy", json={"private": False})
+    kept = [("Quokka draft on breathing modes", "2101.00001v2"), ("Open paper on breathing modes", "2101.00002")]
+    data = Q.load(srv.store, q["id"])
+    data["items"] = [{"id": f"e{i}", "key": f"external:arxiv:{a}", "kind": "external", "title": t, "verdict": "supports",
+                      "ref": {"arxiv": a}, "paper": {"title": t, "authors": ["A. Author"], "year": 2021}, "score": 0.5,
+                      "snippet": f"Abstract of {t}.", "user_note": f"My remark on {t}.", "found_at": "2026-01-01"}
+                     for i, (t, a) in enumerate(kept)]
+    Q._save(srv.store, q["id"], data)
+    n = c.post("/api/notes", json={"type": "paper", "title": "Renamed in my library", "arxiv": "2101.00001v1"}).json()
+    _private(c, n["id"])
+    from research_brain import agents
+    fb = Recorder(replies=["Summary.", "Directions."])
+    agents.register(fb)
+    monkeypatch.setattr(agents, "active", lambda: fb)
+    r = c.post(f"/api/questions/{q['id']}/summarize")
+    assert r.status_code == 200 and (r.json()["used"], r.json()["left_out"]) == (1, 1), r.text
+    d = c.post(f"/api/questions/{q['id']}/directions", json={}).json()
+    assert d["run"]["used"] == 1 and d["run"]["left_out"] == 1
+    assert len(fb.prompts) == 2 and all("Open paper on breathing modes" in p and "Quokka" not in p for p in fb.prompts)
+    agents.unregister(fb.id)
+
+
+def test_a_region_sends_no_recommendation_seed_when_the_privacy_check_fails(server, monkeypatch):
+    srv, c = server
+    from research_brain import privacy, topics
+    by_id = {"a": {"id": "a", "type": "paper", "title": "Draft", "doi": "10.1/a"}}
+    t = {"members": ["a"], "dismissed": []}
+    assert topics._positives_negatives(t, by_id)[0]
+
+    def broken():
+        raise OSError("the index can't be read")
+    monkeypatch.setattr(privacy, "private_ids", broken)
+    assert topics._positives_negatives(t, by_id) == ([], [])

@@ -293,7 +293,7 @@ def api_question_directions(qid: str, body: DirectionsIn):
         raise HTTPException(403, why)
     data = Q.load(ctx.store, qid)
     by_id = {n["id"]: n for n in ctx.store.all()}
-    sources = D.question_sources(q, data, by_id, Q.source_allowed)
+    sources = D.question_sources(q, data, by_id, Q.evidence_allowed)
     if not sources:
         raise HTTPException(400, "Keep some evidence first (supports, against or related): directions are built from it.")
     head = f"OPEN QUESTION: {q['title']}\n{q.get('body') or ''}"
@@ -334,8 +334,7 @@ def api_question_summarize(qid: str):
         raise HTTPException(400, "Keep some evidence first (supports, against or related), then summarise it")
     # evidence from private notes (your own notes are private by default) stays out of the prompt
     by_id = {n["id"]: n for n in ctx.store.all()}
-    # published papers the scout found are public: they may always go
-    shareable = [i for i in kept if i.get("kind") == "external" or Q.source_allowed(by_id.get((i.get("ref") or {}).get("note") or ""))]
+    shareable = [i for i in kept if Q.evidence_allowed(i, by_id)]
     left_out = len(kept) - len(shareable)
     if not shareable:
         raise HTTPException(403, "All the evidence you kept comes from private notes, so there is nothing an AI agent may read.")

@@ -55,17 +55,17 @@ def question_sources(q: dict, data: dict, by_id: dict, allowed) -> list[dict]:
         if i.get("verdict") not in KEPT:
             continue
         ref = i.get("ref") or {}
+        ok = allowed(i, by_id)
         note = f"\nTheir note on it: {i['user_note']}" if i.get("user_note") else ""
         if i.get("kind") == "external":
             p = i.get("paper") or {}
             head = (f"{i.get('title', '')} ({', '.join((p.get('authors') or [])[:2])} {p.get('year') or ''}; "
                     f"{ref.get('doi') or ref.get('url') or ''}; not in their library)")
             out.append({"id": i["id"], "note": "", "title": i.get("title") or "", "kind": "published paper", "verdict": i["verdict"],
-                        "allowed": True, "why": "", "block": f"### {head} ({i['verdict']})\nAbstract: {(i.get('snippet') or '')[:snip]}{note}"})
+                        "allowed": ok, "why": "" if ok else "private", "block": f"### {head} ({i['verdict']})\nAbstract: {(i.get('snippet') or '')[:snip]}{note}"})
             continue
         nid = ref.get("note") or ""
         n = by_id.get(nid)
-        ok = bool(n) and allowed(n)
         where = f" p. {ref['page']}" if ref.get("page") else ""
         out.append({"id": i["id"], "note": nid, "title": (n or {}).get("title") or i.get("title") or nid, "kind": i.get("kind"),
                     "verdict": i["verdict"], "allowed": ok, "why": "" if ok else "private",

@@ -194,7 +194,7 @@ def paper_keys(p: dict) -> list[str]:
     if p.get("doi"):
         ks.append("doi:" + p["doi"].lower())
     if p.get("arxiv"):
-        ks.append("arxiv:" + p["arxiv"].lower())
+        ks.append("arxiv:" + re.sub(r"v\d+$", "", p["arxiv"].lower()))
     if p.get("title"):
         ks.append("t:" + _norm_title(p["title"]))
     return ks

@@ -439,8 +439,8 @@ def _positives_negatives(t: dict, by_id: dict) -> tuple[list[str], list[str]]:
     try:  # a paper marked private (app/privacy.py) isn't sent to Semantic Scholar as a recommendation seed
         from . import privacy
         priv = privacy.private_ids()
-    except Exception:
-        priv = frozenset()
+    except Exception:  # can't tell which are private: none is sent
+        priv = frozenset(t["members"])
     live = [by_id[m] for m in t["members"] if m in by_id and by_id[m]["type"] == "paper" and m not in priv]
     pos = [s2_key(n) for n in live if s2_key(n) and n.get("status") != "not-relevant"][-MAX_POSITIVES:]
     neg = [s2_key(n) for n in live if s2_key(n) and n.get("status") == "not-relevant"]
