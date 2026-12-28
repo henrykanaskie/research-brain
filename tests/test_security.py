@@ -247,7 +247,7 @@ def test_path_traversal_is_refused(live):
 
 # ---------------------------------------------------------------- untrusted note files (YAML)
 def test_untrusted_note_files_and_pdf_uploads(app_env):
-    """A YAML bomb, a self-referencing alias or a huge note file is reported as a YAML error quickly and never
+    """A YAML bomb, a self-referencing alias, a huge note file or one that asks for code to run is reported as a YAML error quickly and never
     rewritten; plain aliases from older versions still load and are written back without aliases; a broken PDF
     upload is parsed or refused, never a server error."""
     c, server = app_env
@@ -258,11 +258,14 @@ def test_untrusted_note_files_and_pdf_uploads(app_env):
     huge = "---\ntitle: huge\nabstract: " + "a" * (1 << 21) + "\n---\n"
     (Path(server.VAULT) / "Notes" / "huge.md").write_text(huge)
     t = time.monotonic()
-    for nid in ("bomb", "loop", "huge"):
+    ran = Path(server.VAULT) / "ran"
+    (Path(server.VAULT) / "Notes" / "code.md").write_text(
+        f"---\ntitle: code\nx: !!python/object/apply:os.mkdir [{json.dumps(str(ran))}]\n---\n")
+    for nid in ("bomb", "loop", "huge", "code"):
         r = c.get(f"/api/notes/{nid}")
         assert r.status_code == 200 and r.json().get("_yaml_error"), nid
         assert c.put(f"/api/notes/{nid}", json={"summary": "x"}).status_code == 409  # never rewritten
-    assert c.get("/api/graph").status_code == 200
+    assert c.get("/api/graph").status_code == 200 and not ran.exists()
     assert time.monotonic() - t < 10
 
     (Path(server.VAULT) / "Notes" / "old.md").write_text(
