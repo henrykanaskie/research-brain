@@ -433,6 +433,7 @@ class _Worker:
                                       str(root() / "voices-v1.0.bin")],
                                      stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
                                      text=True, encoding="utf-8", errors="replace", bufsize=1,
+                                     env={**os.environ, "HF_HUB_OFFLINE": "1"},  # its models are here: it asks no site
                                      creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
         first = self.proc.stdout.readline()
         if not first or not json.loads(first).get("ready"):

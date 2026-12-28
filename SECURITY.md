@@ -766,7 +766,8 @@ older switch: it turns the paper lookups off, not the rest.
   listed in `state/ai_log.jsonl`. Nothing, if the model runs on this computer (Ollama, LM Studio); an Ollama cloud model sends to ollama.com.
   **Suggest ideas** (idea cards, `src/research_brain/cards.py`) sends only the paper's own text and abstract, never your
   notes, summaries, cards or questions, and never a paper marked private (logged as `card-extraction`).
-- **Hugging Face**, once: the embedding model download (`sentence-transformers`), unless `RB_EMBEDDER=tfidf`.
+- **Hugging Face**, once: the embedding model download (`sentence-transformers`), unless `RB_EMBEDDER=tfidf`. A
+  program of its own fetches it; in the app and in the voice's worker the model libraries only read files that are here.
 - **The URL you import**, when you use "Annotate this PDF" / import by URL, or drop a link on the window.
 - **OneDrive or SharePoint, in research brain's own window only**, when you drop a link to a file in your
   OneDrive (`src/research_brain/cloudfetch.py`). The window opens that OneDrive site in a separate web view (hidden unless it has

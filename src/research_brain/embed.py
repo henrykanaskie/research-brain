@@ -12,6 +12,8 @@ from . import applog, fsio
 import hashlib
 import json
 import os
+import subprocess
+import sys
 import threading
 from pathlib import Path
 
@@ -20,6 +22,31 @@ import numpy as np
 MODEL_NAME = os.environ.get("RB_EMBED_MODEL", "sentence-transformers/all-MiniLM-L6-v2")
 CHUNK_CHARS = 900       # MiniLM truncates at 256 tokens (~1000 chars); embed chunks and mean-pool
 MAX_CHUNKS = 8
+
+
+def _library():
+    """The model library, working from the files on this computer only. It asks its site something at every start
+    otherwise, and it reads HF_HUB_OFFLINE once, when it is imported."""
+    before = os.environ.get("HF_HUB_OFFLINE")
+    os.environ["HF_HUB_OFFLINE"] = "1"
+    try:
+        from sentence_transformers import SentenceTransformer
+    finally:
+        if before is None:
+            del os.environ["HF_HUB_OFFLINE"]
+        else:
+            os.environ["HF_HUB_OFFLINE"] = before
+    return SentenceTransformer
+
+
+def _download() -> None:
+    """Fetch the model once (about 90 MB, from Hugging Face), in a program of its own that ends afterwards."""
+    from . import netgate
+    netgate.check("the model that compares notes")
+    subprocess.run([sys.executable, "-c", "import sys; from sentence_transformers import SentenceTransformer; "
+                    "SentenceTransformer(sys.argv[1])", MODEL_NAME],
+                   check=True, capture_output=True, stdin=subprocess.DEVNULL, timeout=1800,
+                   creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
 
 
 def note_text(note: dict, fulltext: str = "") -> str:
@@ -58,7 +85,7 @@ class Embedder:
         self._tfidf = None
         if os.environ.get("RB_EMBEDDER", "auto") != "tfidf":
             try:
-                from sentence_transformers import SentenceTransformer  # noqa: F401
+                _library()
                 self.kind = f"sentence-transformers:{MODEL_NAME.split('/')[-1]}"
             except Exception:
                 self.kind = "tfidf"
@@ -73,11 +100,12 @@ class Embedder:
     # ---- sentence-transformers path ----
     def _load_model(self):
         if self.model is None:
-            from sentence_transformers import SentenceTransformer
-            from . import netgate
-            if netgate.offline():  # Offline is on: use the model already on this computer, download nothing
-                os.environ["HF_HUB_OFFLINE"] = "1"
-            self.model = SentenceTransformer(MODEL_NAME)
+            SentenceTransformer = _library()
+            try:
+                self.model = SentenceTransformer(MODEL_NAME)
+            except Exception:  # not on this computer yet
+                _download()
+                self.model = SentenceTransformer(MODEL_NAME)
         return self.model
 
     def _embed_text(self, text: str) -> np.ndarray:
