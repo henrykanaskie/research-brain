@@ -43,6 +43,12 @@ def test_same_file_is_never_stored_twice(client, home):
     (h / "Downloads" / "other.pdf").write_bytes(_pdf("Something else"))
     r = client.post("/api/papers/trash-copies", json={"paths": [str(h / "Downloads" / "other.pdf")]}).json()
     assert r["refused"] and (h / "Downloads" / "other.pdf").exists()
+    # nor is a copy that is not in your home folder touched
+    away = h.parent / "a disk" / "sheath.pdf"
+    away.parent.mkdir()
+    away.write_bytes(pdf)
+    r = client.post("/api/papers/trash-copies", json={"paths": [str(away)]}).json()
+    assert r["refused"] == [str(away)] and away.exists()
 
 
 def test_move_the_papers_folder(client, home, tmp_path):
@@ -59,6 +65,9 @@ def test_move_the_papers_folder(client, home, tmp_path):
     assert r["moved"] == 1 and r["folder"] == str(dest.resolve()) and not r["default"]
     assert (dest / f"{a['id']}.pdf").is_file() and server.store.pdf_path(a["id"]).parent == dest.resolve()
     assert client.get(f"/api/notes/{a['id']}").json()["has_pdf"]
+    # the library's own PDF is no copy to send to the Trash
+    own = str(dest / f"{a['id']}.pdf")
+    assert client.post("/api/papers/trash-copies", json={"paths": [own]}).json()["refused"] == [own] and trashed == []
     # the choice survives a restart: a new Store reads it
     from research_brain.store import Store
     assert Store(server.store.root).pdf_dir == dest.resolve()
