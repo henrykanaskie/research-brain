@@ -6307,7 +6307,7 @@
             h('button', { class: 'linklike', type: 'button', text: `“${truncate(tt(o.title), 90)}”`, onclick: () => openNote(o.id, { center: true }) }),
             where ? h('span', { class: 'dup-where', text: ` (${where})` }) : null),
           h('div', { class: 'dup-acts' },
-            h('button', { class: 'btn btn-sm', type: 'button', text: n.private || o.private ? 'Merge into this one, private' : 'Merge into this one',
+            h('button', { class: 'btn btn-sm', type: 'button', text: n.private || o.private ? 'Merge (stays private)' : 'Merge into this one',
               title: (o.has_pdf && n.has_pdf ? 'One paper from the two: this one keeps its PDF, the other PDF is put aside. Highlights, notes, links and regions come along.'
                 : 'One paper from the two: highlights, notes, links and regions come along.')
                 + (n.private || o.private ? ' One of them is private, so the paper will be private.' : ''),
