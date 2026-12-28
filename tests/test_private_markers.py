@@ -687,7 +687,7 @@ WHY_NOT_CALLED = {
         DELETE /api/notes/{nid}/link/{target}; POST /api/notes/{nid}/versions/{vid}/restore; DELETE /api/novelty/runs/{rid}
         POST /api/novelty/runs/{rid}/stop; POST /api/papers/trash-copies; POST /api/regions/changes/undo; DELETE /api/slides/style/logo
         DELETE /api/slides/templates/{tid}; POST /api/stream/cancel; DELETE /api/subsections/{sid}; POST /api/subsections/{sid}/remove
-        POST /api/topics/reorganize/undo; DELETE /api/topics/{slug}; DELETE /api/topics/{slug}/notes/{nid}; POST /api/topics/{slug}/queue/dismiss
+        POST /api/topics/reorganize/undo; DELETE /api/topics/{slug}; POST /api/topics/{slug}/queue/dismiss
         POST /api/topics/{slug}/queue/snooze; POST /api/video/studio/cancel; DELETE /api/weeks/activity; DELETE /api/weeks/{key}/entries/{eid}
         POST /api/weeks/{key}/lines/remove; POST /api/weeks/{key}/restore; POST /api/chats/{key}/compact/undo""",
     "saves a setting": """
@@ -700,13 +700,13 @@ WHY_NOT_CALLED = {
         PATCH /api/cards/{cid}; POST /api/chat/file; POST /api/chats/{key}/compact; POST /api/chats/{key}/compact/keep; POST /api/chats/{key}/compact/locate
         POST /api/chats/{key}/put-away; POST /api/cite/auto-exports; POST /api/cite/format; POST /api/cite/keys; PUT /api/cite/keys/{nid}
         PUT /api/finder/items/{iid}; POST /api/finder/items/{iid}/added; PATCH /api/fragments/{fid}; POST /api/linked-folders/preview
-        POST /api/linked-folders/{fid}/check; POST /api/links/ai-connect/legacy; POST /api/links/ai/keep; POST /api/locate; PUT /api/memory/about/{item_id}
+        POST /api/links/ai-connect/legacy; POST /api/links/ai/keep; POST /api/locate; PUT /api/memory/about/{item_id}
         PUT /api/memory/findings/{entry_id}; POST /api/memory/pending/{pid}/accept; POST /api/notes/convert-html; POST /api/notes/{nid}/focus
-        POST /api/notes/{nid}/link; PUT /api/notes/{nid}/main-region; POST /api/notes/{nid}/merge-duplicate; POST /api/notes/{nid}/not-duplicate
-        POST /api/notes/{nid}/opened; POST /api/notes/{nid}/park; POST /api/notes/{nid}/region; POST /api/notes/{nid}/take-pdf
+        POST /api/notes/{nid}/link; PUT /api/notes/{nid}/main-region; POST /api/notes/{nid}/not-duplicate
+        POST /api/notes/{nid}/opened; POST /api/notes/{nid}/park
         POST /api/notes/{nid}/unmention; POST /api/notes/{nid}/versions; POST /api/papers-folder/plan; POST /api/papers/import-files; POST /api/papers/scan
-        POST /api/papers/{pid}/cards/confirm-all; POST /api/questions/{qid}/seen; POST /api/regions/changes/apply; POST /api/regions/changes/preview
-        POST /api/regions/name; POST /api/review/{item_id}/grade; PATCH /api/subsections/{sid}; POST /api/subsections/{sid}/notes; POST /api/topics/reorganize
+        POST /api/papers/{pid}/cards/confirm-all; POST /api/questions/{qid}/seen; POST /api/regions/changes/preview
+        POST /api/regions/name; POST /api/review/{item_id}/grade; PATCH /api/subsections/{sid}; POST /api/subsections/{sid}/notes
         PATCH /api/topics/{slug}; POST /api/topics/{slug}/notes; POST /api/viewers/bye; POST /api/viewers/goto; POST /api/viewers/hello
         POST /api/viewers/select; POST /api/viewers/went; POST /api/weeks/chat-add; PUT /api/weeks/{key}/entries/{eid}; PUT /api/weeks/{key}/lines
         POST /api/zotero/import""",
@@ -791,6 +791,9 @@ def test_private_items_are_in_nothing_that_is_sent(app, tmp_path, capfd):
     sweep(lib)
     assert not unexpected(rec) and not rec.refused
     assert not outside(lib, "".join(capfd.readouterr()))
+    remake(lib)
+    use_everything(lib, rec)
+    assert not unexpected(rec) and not rec.refused
     # ... and all of it did run
     table = [(re.compile(re.sub(r"\\\{[^}]+\\\}", "[^/]+", re.escape(p)) + ("/.*" if p == "/static" else "") + "$"), p, m)
              for p, m, _ in routes(srv.app)]
@@ -837,6 +840,38 @@ def delete_all(lib: Library) -> None:
     for nid in lib.items:
         if nid not in (lib.mine, lib.quote):  # (a paper's highlight goes with it)
             assert lib.c.delete(f"/api/notes/{nid}").status_code == 200, nid
+    settle(lib)
+
+
+def remake(lib: Library) -> None:
+    """Every private item becomes another one, or part of one, the ways the app has for it: its file is renamed, it is
+    joined with a shareable paper, saved as one, imported, and the regions that held only private items are emptied."""
+    c = lib.c
+
+    def post(url, /, **body):
+        r = c.post(url, json=body)
+        assert r.status_code < 300, (url, r.text)
+        return r.json()
+    papers = {n["id"] for n in lib.store.all()}
+    (lib.folder / "linked.pdf").rename(lib.folder / "renamed.pdf")
+    post(f"/api/linked-folders/{lib.store.links.folders()[0]['id']}/check")
+    settle(lib)
+    assert {n["id"] for n in lib.store.all()} == papers
+    held = {how: lib.region_of(f"Region {word('emptied')} {how}", [lib.paper if how == "sorted" else lib.mine]) for how in ("out", "moved", "applied", "sorted")}
+    assert c.delete(f"/api/topics/{held['out']}/notes/{lib.mine}").status_code == 200
+    post(f"/api/notes/{lib.mine}/region", to=lib.region, out_of=[held["moved"]])
+    post("/api/regions/changes/apply", changes=[{"op": "move", "ids": [lib.mine], "from": f"Region {word('emptied')} applied", "to": f"Region {ok('region')}"}])
+    post("/api/topics/reorganize", groups=[{"name": f"Region {word('emptied')} sorted", "ids": []}, {"name": "Plumes again", "ids": [lib.open_paper, lib.paper]}],
+         replace=[held["sorted"]])
+    assert {how: lib.srv.topics_mod.get_topic(lib.store, s)["members"] for how, s in held.items()} == {how: [] for how in held}
+    for how, gone in (("merge-duplicate", lib.plating), ("take-pdf", lib.paper)):
+        made = lib.note(type="paper", title=f"{SUBJECT}, joined by {how}", private=False)
+        post(f"/api/notes/{made}/{how}", **{"from": gone})
+    text = f"---\nprivate: yes\n---\n# {SUBJECT} {word('imported')}\n\n{SUBJECT} {word('importedbody')} is told here."
+    assert c.post("/api/import/notes", files={"files": ("b.md", text.encode(), "text/markdown")}).json()["created"]
+    # (private as notes are by default; its title is looked up like that of any private paper with no identifier, see unexpected)
+    page = lib.note(title=f"{SUBJECT} page", body=f"{SUBJECT} {word('pagebody')}", url="https://example.org/mine")
+    assert post("/api/import/linked", url="https://example.org/mine", title="A page", text="The plume.")["id"] == page
     settle(lib)
 
 
