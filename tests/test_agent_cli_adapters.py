@@ -1193,6 +1193,22 @@ def test_each_sign_of_a_tool_stops_the_run_on_its_own(bid, event):
         agents.get(bid).parse(json.dumps(event), {})
 
 
+@pytest.mark.parametrize("bid, state, event", [
+    ("qwen", {}, {"type": "assistant", "message": {"content": [{"type": "text", "text": "Hello"}]}}),
+    ("qwen", {"init": True}, {"type": "assistant", "message": {"content": [{"type": "tool_use", "name": "edit"}]}}),
+    ("qwen", {"init": True}, {"type": "user", "message": {"content": [{"type": "tool_result", "content": "x"}]}}),
+    ("antigravity", {}, {"event": "init", "init": {"agent": "default", "permission_mode": "strict", "tools": []}}),
+], ids=["an answer before the tool list", "a tool after it", "a tool's result", "another agent than ours"])
+def test_a_run_that_is_not_what_was_started_is_stopped(bid, state, event):
+    with pytest.raises(agents.ToolGuardError):
+        agents.get(bid).parse(json.dumps(event), state)
+
+
+def test_qwens_own_exit_for_a_tool_call_is_said_as_one():
+    with pytest.raises(agents.ToolGuardError):  # (55: --max-tool-calls 0 was reached)
+        agents.get("qwen").finish({}, 55, "")
+
+
 def test_timeout_or_closing_the_stream_kills_the_process_group(fake):
     """A CLI running past the timeout is killed with its children and the error says it took longer than the
     limit. The consumer going away (client disconnected) closes the generator: the CLI's group is killed."""

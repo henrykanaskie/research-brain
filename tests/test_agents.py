@@ -358,7 +358,9 @@ class _Fake(BaseHTTPRequestHandler):
         if self.path == "/v1/chat/completions":
             chunks = [{"choices": [{"delta": {"content": c}}]} for c in ("Hi ", "from ", "LM")]
             if "TOOLS PLEASE" in body["messages"][-1]["content"]:
-                chunks = [{"choices": [{"delta": {"tool_calls": [{"id": "1"}]}, "finish_reason": "tool_calls"}]}]
+                chunks = [{"choices": [{"delta": {"tool_calls": [{"id": "1"}]}}]}]
+            if "ENDS FOR A TOOL" in body["messages"][-1]["content"]:
+                chunks = [{"choices": [{"delta": {"content": "Hi"}, "finish_reason": "tool_calls"}]}]
             if "OLD TOOLS" in body["messages"][-1]["content"]:   # the older name for the same thing
                 chunks = [{"choices": [{"delta": {"function_call": {"name": "x"}}}]}]
             sse = "".join(f"data: {json.dumps(c)}\n\n" for c in chunks) + "data: [DONE]\n\n"
@@ -404,7 +406,7 @@ def test_local_servers_detect_list_models_and_stream_without_tools(data_dir, fak
     assert path == "/v1/chat/completions" and body["model"] == "local-model" and body["stream"]
     assert "tools" not in body and "functions" not in body and "tool_choice" not in body
     assert not any(k.lower() == "authorization" for k in headers)
-    for asked in ("TOOLS PLEASE", "OLD TOOLS"):
+    for asked in ("TOOLS PLEASE", "OLD TOOLS", "ENDS FOR A TOOL"):
         with pytest.raises(agents.ToolGuardError):
             list(b.ask_stream(asked))
 
