@@ -665,7 +665,7 @@ def build_core(graph: dict, notes: list[dict], topics: dict | None = None, max_b
     degree, has_pdf; clusters with labels); notes = full notes (for updated/created dates).
     topics (optional) = {"topics": [{"name", "ids"}], "queue": [ids]}. Deterministic."""
     from . import topics as T
-    from .regions import name_for_ai
+    from .regions import name_for_ai, named_from
     nodes = {n["id"]: n for n in graph.get("nodes", [])}
     full = {n["id"]: n for n in notes}
     tops = [n for n in nodes.values() if n["type"] != "fragment"]
@@ -693,14 +693,14 @@ def build_core(graph: dict, notes: list[dict], topics: dict | None = None, max_b
             members = rank([n for n in tops if n.get("cluster") == c["id"]])
             if not members:
                 continue
-            L.append(f"### {name_for_ai(c, [n['title'] for n in members]) or 'Unnamed region'} ({len(members)} notes)")
+            L.append(f"### {name_for_ai(c, [named_from(full.get(n['id'], n)) for n in members]) or 'Unnamed region'} ({len(members)} notes)")
             L += [_fmt_note(n, frag_count, title_len) for n in members[:per_region]]
             if len(members) > per_region:
                 L.append(f"- and {len(members) - per_region} more")
         if len(clusters) > len(shown_regions):
             rest = clusters[len(shown_regions):]
             L.append(f"- {len(rest)} smaller regions: " + ", ".join(
-                _short(name_for_ai(c, [n["title"] for n in tops if n.get("cluster") == c["id"]]) or "unnamed", 30) for c in rest[:10]))
+                _short(name_for_ai(c, [named_from(full.get(n["id"], n)) for n in tops if n.get("cluster") == c["id"]]) or "unnamed", 30) for c in rest[:10]))
         loose = rank([n for n in tops if n.get("cluster", -1) == -1])
         if loose:
             L.append(f"### Not in a region ({len(loose)} notes)")
@@ -711,7 +711,7 @@ def build_core(graph: dict, notes: list[dict], topics: dict | None = None, max_b
         if topics and topics.get("topics"):
             L.append("## Topics")
             for t in sorted(topics["topics"], key=lambda t: (-len(t.get("ids") or []), str(t.get("name")))):
-                if not (name := T.name_for_ai(t, nodes)):
+                if not (name := T.name_for_ai(t, {**nodes, **full})):
                     continue
                 ids = [i for i in t.get("ids") or [] if i in nodes]
                 head = rank([nodes[i] for i in ids])[:3]

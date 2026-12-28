@@ -117,7 +117,7 @@ def context(store, by_id: dict, question: str, room: int = 24000, regions: list[
     regions = map_regions() if regions is None else regions
     words = {w for w in re.findall(r"[a-z0-9]{4,}", (question or "").lower())}
     score = lambda nid: -len(words & set(re.findall(r"[a-z0-9]{4,}", (by_id[nid].get("title") or "").lower())))
-    titles = lambda ids: [by_id[m].get("title") or "" for m in ids]
+    texts = lambda ids: [regions_mod.named_from(by_id[m]) for m in ids]
     lines, seen = ["REGIONS (the student's regions on the map, with their papers):"], set()
     used = [0]
 
@@ -138,14 +138,14 @@ def context(store, by_id: dict, question: str, room: int = 24000, regions: list[
             continue
         shown.add(str(r.get("name") or "").casefold())
         kept = "kept" if r.get("kept") else "found by the map, not kept"
-        name = regions_mod.name_for_ai(r, titles(mem))
+        name = regions_mod.name_for_ai(r, texts(mem))
         lines.append(f"\n## {name or '(no name)'} ({len(mem)}, {kept})")
         inside = set()
         for sub in r.get("subs", []):
             sm = [m for m in sub.get("members", []) if m in by_id]
             if not sm:
                 continue
-            lines.append(f"### subsection: {regions_mod.name_for_ai(sub, titles(sm)) or '(no name)'} ({len(sm)})")
+            lines.append(f"### subsection: {regions_mod.name_for_ai(sub, texts(sm)) or '(no name)'} ({len(sm)})")
             inside.update(sm)
             rows(sm)
         rest = [m for m in mem if m not in inside]

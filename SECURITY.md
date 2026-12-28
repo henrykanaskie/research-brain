@@ -612,8 +612,8 @@ This holds until you unlock it. The few cases that can't be told are under *Limi
 
 - A region that holds only private items, or held only those when you emptied it, isn't named to an AI.
 - One you just made, with nothing in it yet, is named.
-- A name the app made (see above) is sent only when it is in the title of an item that may be sent. Otherwise the AI is told
-  "no name", or nothing of it.
+- A name the app made (see above) is sent only when each of its words is in the title, tags or summary of an item
+  in it that may be sent. Otherwise the AI is told "no name", or nothing of it.
 - A name you gave a region that also holds a shareable item is sent.
 
 **Links to a private note** inside a shareable note are sent, and exported, as `[[a private note]]`:

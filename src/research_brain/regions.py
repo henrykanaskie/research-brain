@@ -128,15 +128,20 @@ def _best(groups: dict[int, set], cands: list[set], measure=_jaccard) -> dict[in
     return out
 
 
-def name_for_ai(r: dict, titles) -> str:
-    """The name of a region (one on the map, a topic or a subsection) as an AI may be told it, `titles` being those of its
-    notes that the AI may see: "" for a name the app made that is in none of them, because then its words can come from
-    a private note's title."""
+def named_from(n: dict) -> str:
+    """The text of a note that an automatic region name is made from (app/server.py _cluster_names)."""
+    return f"{n.get('title') or ''} {' '.join(n.get('tags') or [])} {n.get('summary') or ''}"
+
+
+def name_for_ai(r: dict, texts) -> str:
+    """The name of a region (one on the map, a topic or a subsection) as an AI may be told it, `texts` being those of its
+    notes that the AI may see (named_from): "" for a name the app made with a word that is in none of them, because then
+    it can come from a private note. The words need not stand together: a name can join words of several titles."""
     name = r.get("label") or r.get("name") or ""
     if not r.get("automatic", r.get("name_source") == "auto"):
         return name
-    plain = lambda s: f" {' '.join(re.findall(r'[^\W_]+', s.lower()))} "
-    return name if any(plain(name) in plain(t) for t in titles) else ""
+    words = lambda s: set(re.findall(r"[^\W_]+", s.lower()))
+    return name if words(name) <= words(" ".join(texts)) else ""
 
 
 def _made_key(name: str) -> str:

@@ -162,6 +162,26 @@ def test_a_name_you_write_is_yours_even_if_the_map_uses_it_too(server):  # noqa:
     assert r["label"].lower() in _told_of_regions(srv, c, fb).lower()
 
 
+def test_a_region_of_shareable_papers_only_keeps_its_name_for_the_ai(server):  # noqa: F811
+    """Also when the name stands in no title: the map takes it from the papers' tags and summaries too."""
+    srv, c = server
+    fb = _use(srv, FakeBackend(script=["No idea."] * 60))
+    for w in ("density", "width", "shape"):
+        _add(c, title=f"Erosion of the cathode: {w}", abstract="cathode erosion lifetime barium emitter. " * 4)
+    for w in ("Sourdough", "Rye", "Crumb"):
+        _add(c, title=w, tags=["bread baking"], abstract="Flour and water in the oven. " * 4)
+    names = {r["label"]: [n["id"] for n in srv._graph_data()["nodes"] if n["cluster"] == r["id"]] for r in srv._graph_data()["clusters"]}
+    assert set(names) == {"Erosion", "Bread Baking"}  # (no title has the second)
+    c.post("/api/chat/stream", json={"question": "Sort my papers into regions", "history": []})
+    for told in (fb.prompts[-1], srv._build_core()):  # as the map found them
+        assert all(name in told for name in names), told
+    for name, ids in names.items():  # as regions of yours
+        assert not c.post("/api/topics", json={"name": name, "members": ids}).json()["name_hidden"]
+    _told_of_regions(srv, c, fb)
+    sorting = [p for p in fb.prompts if p.startswith(("EXISTING TOPICS", "CURRENT TOPICS"))]
+    assert len(sorting) == 2 and all(name in p.split("PAPERS:")[0] for name in names for p in sorting), sorting
+
+
 @pytest.mark.parametrize("how", ["sorted", "changed in the chat"])
 def test_a_name_from_an_ai_that_read_private_items_is_not_told_to_a_hosted_one(server, how):  # noqa: F811
     srv, c = server

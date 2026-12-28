@@ -214,11 +214,11 @@ def has_visible(t: dict, visible) -> bool:
 
 def name_for_ai(t: dict, visible) -> str:
     """The name of a region (as for has_visible) as an AI that sees the notes in `visible` may be told it, else "". A name
-    says what is in the region, so one that holds only private notes is not named, and a name the app made only when it
-    is in a title the AI sees (regions.name_for_ai)."""
+    says what is in the region, so one that holds only private notes is not named, and a name the app made only when
+    all its words are in what the AI may see of them (regions.name_for_ai)."""
     from . import regions
     notes = t.get("members") or t.get("ids") or t.get("held") or []
-    return regions.name_for_ai(t, [visible[m]["title"] for m in notes if m in visible]) if has_visible(t, visible) else ""
+    return regions.name_for_ai(t, [regions.named_from(visible[m]) for m in notes if m in visible]) if has_visible(t, visible) else ""
 
 
 def get_topic(store, slug: str) -> dict:
