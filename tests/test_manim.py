@@ -261,6 +261,29 @@ def test_the_status_says_in_words_when_nothing_holds_a_script(monkeypatch, platf
     assert (says in note and "read your files" in note) if says else note == ""
 
 
+def test_the_linux_sandbox_gives_a_script_its_own_folder_and_nothing_else(tmp_path, monkeypatch):
+    """bubblewrap's command line, read without running it: no network, the disk read-only, an empty folder in place of the
+    home folder, the library and the sockets, the tools read-only, and one folder that can be written."""
+    box = manim_api.renderbox
+    home, vault, tools, work = (tmp_path / d for d in ("home", "vault", "tools", "work"))
+    for d in (home, vault, tools, work):
+        d.mkdir()
+    monkeypatch.setattr(box, "kind", lambda: "bubblewrap")
+    monkeypatch.setattr(box, "_bwrap", lambda: "/usr/bin/bwrap")
+    monkeypatch.setattr(box.Path, "home", classmethod(lambda c: home))
+    line = box.wrap(["manim", "x.py"], work, [tools], [vault])
+    args = line[:line.index("--")]
+    assert line[len(args) + 1:] == ["manim", "x.py"] and args[0] == "/usr/bin/bwrap" and "--unshare-all" in args
+    assert not [a for a in args if a.startswith("--share")]
+    mounts = [(a, args[i + 1]) for i, a in enumerate(args) if a in ("--tmpfs", "--bind", "--bind-try", "--dev-bind", "--ro-bind", "--ro-bind-try")]
+    home, vault, tools, work = (str(d.resolve()) for d in (home, vault, tools, work))
+    assert [m for m in mounts if m[0] != "--tmpfs"] == [("--ro-bind", "/"), ("--ro-bind-try", "/run/current-system"),
+                                                        ("--ro-bind-try", tools), ("--bind", work)]
+    assert {p for a, p in mounts if a == "--tmpfs"} == {"/tmp", "/run", home, vault}
+    order = [p for _, p in mounts]  # what comes later covers what came before: the empty folders first, then the tools and its own
+    assert order[0] == "/" and max(order.index(home), order.index(vault), order.index("/tmp")) < min(order.index(tools), order.index(work))
+
+
 @pytest.mark.skipif(manim_api.renderbox.kind() == "", reason="no sandbox on this computer")
 def test_the_sandbox_holds_a_hostile_program(tmp_path, monkeypatch):
     """The real sandbox: the work folder works; the home folder, the library, other folders and the network don't."""
