@@ -6,6 +6,7 @@ The fixture and the recording AI are tests/test_privacy.py's.
 """
 from __future__ import annotations
 
+import pytest
 from test_privacy import FakeBackend, _sse, _use, server  # noqa: F401  (server is a fixture)
 
 PAPERS = [{"type": "paper", "title": f"Krypton plume {w}", "abstract": f"The plume {w} was measured."} for w in ("density", "width")]
@@ -178,3 +179,67 @@ def test_a_private_idea_card_kept_as_evidence_is_not_sent(server):  # noqa: F811
     assert len(fb.prompts) == 2
     for text in fb.prompts:
         assert "plume is dense" in text and "plume is quokka" not in text.replace("Is the krypton plume quokka", "")
+
+
+def _gone(srv, c, how: str, nid: str) -> None:
+    if how == "deleted here":
+        assert c.delete(f"/api/notes/{nid}").status_code == 200
+    else:  # its file is taken away by another program, while the app is closed
+        path = srv.store.note_path(nid)
+        path.rename(srv.store.root.parent / f"{nid}.md")
+        srv.store.layout.forget(nid)
+        srv.privacy.configure(srv.store)
+
+
+@pytest.mark.parametrize("how", ["deleted here", "file removed"])
+def test_a_private_item_stays_private_when_it_is_gone(server, monkeypatch, how):  # noqa: F811
+    """Answers, findings, live chats and links about it are still there after it. So the library remembers which ids and
+    titles were private."""
+    srv, c = server
+    monkeypatch.setenv("RB_LIVE_CHAT", "1")
+    fb = _use(srv, FakeBackend(script=["It is an answer."] * 30))
+    [_add(c, **p) for p in PAPERS]
+    later = _add(c, title="Krypton quokka", abstract="The krypton plume is quokka shaped.")
+    linked = _add(c, type="note", title="Krypton notes", body="The krypton plume builds on [[Krypton quokka]].", private=False)
+    srv.memory.remember("The krypton plume is quokka shaped.", [later])
+    c.post("/api/chat/stream", json={"question": "How wide is the krypton plume?", "history": [], "thread": "library"})
+    assert "quokka" in fb.prompts[-1].lower()
+    _hide(c, later)
+    srv.privacy.private_ids()
+    _gone(srv, c, how, later)
+    past = [{"role": "user", "content": "How wide is the krypton plume?"}, {"role": "assistant", "content": f"It is quokka shaped [[{later}]]."}]
+    n = len(fb.prompts)
+    c.post("/api/chat/stream", json={"question": "Why?", "history": past, "thread": "library"})
+    c.post("/api/chat", json={"question": "Why?", "history": past})
+    c.post("/api/general/stream", json={"question": "Why?", "history": past, "attach": [linked]})
+    c.post("/api/research/stream", json={"question": "krypton plume shape?", "history": past})
+    assert len(fb.prompts) >= n + 4 and any("builds on [[a private note]]" in p for p in fb.prompts[n:])
+    for text in fb.prompts[n:]:
+        assert "quokka" not in text.lower()
+
+
+def test_a_deleted_private_item_can_come_back(server):  # noqa: F811
+    """Restored it is as private as it was; made shareable, or with an item of its id that is shareable, it is not private."""
+    srv, c = server
+    nid = _add(c, title="Krypton quokka", abstract="Quokka shaped.", private=True)
+    cut = "A line about [[Krypton quokka]]"
+    assert srv.privacy.is_private_id(nid)
+    undo = c.delete(f"/api/notes/{nid}").json()
+    assert srv.privacy.is_private_id(nid) and "a private note" in srv.privacy.scrub(cut)
+    assert c.get("/api/privacy").json()["counts"] == {"private": 0, "total": 0}
+    assert c.post("/api/notes/restore", json=undo["restore"]).status_code == 201
+    assert c.get(f"/api/notes/{nid}").json()["private"] and "a private note" in srv.privacy.scrub(cut)
+    c.post(f"/api/notes/{nid}/privacy", json={"private": False})
+    assert not srv.privacy.is_private_id(nid) and srv.privacy.scrub(cut) == cut
+    c.delete(f"/api/notes/{nid}")
+    assert not srv.privacy.is_private_id(nid) and srv.privacy.scrub(cut) == cut
+
+
+def test_a_deleted_private_card_stays_private(server):  # noqa: F811
+    srv, c = server
+    pid = _add(c, **PAPERS[0])
+    cid = c.post(f"/api/papers/{pid}/cards", json={"kind": "claim", "text": "The krypton plume is quokka shaped.", "private": True}).json()["id"]
+    assert srv.privacy.is_private_id(cid)
+    c.delete(f"/api/cards/{cid}")
+    srv.privacy.refresh()
+    assert srv.privacy.is_private_id(cid)

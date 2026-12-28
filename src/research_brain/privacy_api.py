@@ -42,13 +42,13 @@ def install(app, *, store, with_extras, publish=None) -> None:
 
 
 def _summary() -> dict:
-    priv = privacy.private_ids()
+    priv = privacy.private_ids()  # also idea cards, and what is deleted (app/privacy.py)
     try:
-        total = len(ctx.store.all())
+        ids = [n["id"] for n in ctx.store.all()]
     except Exception:
-        total = 0
+        ids = []
     return {"settings": privacy.settings(), "kinds": privacy.kinds(),
-            "counts": {"private": len(priv), "total": total}}
+            "counts": {"private": sum(i in priv for i in ids), "total": len(ids)}}
 
 
 @router.get("/api/privacy")

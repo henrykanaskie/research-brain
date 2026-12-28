@@ -632,6 +632,7 @@ def _private_titles(by_id: dict | None = None) -> list[str]:
             t = _norm((by_id.get(nid) or {}).get("title") or "")
             if len(t.strip()) >= 8 and " " in t.strip():
                 out.add(t)
+        out |= {t for t in map(_norm, privacy.gone_titles()) if len(t.strip()) >= 8 and " " in t.strip()}
         return sorted(out)
     except Exception:
         return []
@@ -668,7 +669,7 @@ def for_ai(keys, agent, by_id: dict | None = None) -> tuple[str, dict]:
         if not ref:
             return False
         if ref not in by_id:  # deleted since the week was frozen: what was true then
-            return bool(ln.get("priv"))
+            return bool(ln.get("priv")) or privacy.is_private_id(ref)
         return privacy.is_private_id(ref) or not privacy.allow_ai(by_id[ref], agent)
 
     blocks, used, kept_out = [], [], 0

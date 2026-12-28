@@ -76,6 +76,7 @@ from . import applog
 SETTINGS_FILE = "privacy.json"
 LOG_FILE = "ai_log.jsonl"
 REPLY_FILE = "ai_replies.jsonl"
+SEEN_FILE = "private_seen.json"  # what was private when last seen: {id: the names links use for it}, see _rebuild()
 LOG_MAX_BYTES = int(os.environ.get("RB_AI_LOG_MAX_BYTES", str(5 * 1024 * 1024)))
 DEFAULT_PRIVATE = ("fragment", "note", "question")
 OLD_DEFAULT_PRIVATE = ["note", "question"]  # before "defaults": 2: attached notes and highlights were shareable
@@ -292,6 +293,13 @@ def private_ids() -> frozenset:
     return frozenset(_fresh_index().get("private") or ())
 
 
+def gone_titles() -> list[str]:
+    """The titles of private items that are in the library no more (see _rebuild)."""
+    idx = _fresh_index()
+    by_id = idx.get("by_id") or {}
+    return [t for t, i in (idx.get("titles") or {}).items() if i not in by_id]
+
+
 def local_exception(agent) -> bool:
     """True when this agent may see private items: a model that runs on this computer, with the setting on."""
     return settings()["private_ok_for_local_ai"] and on_this_computer(agent)
@@ -451,7 +459,8 @@ def _fulltext_file(nid: str):
 def _cheap_key():
     s = _store
     meta = getattr(s, "meta", None)
-    return (getattr(s, "rev", 0), getattr(meta, "gen", None), _settings_rev)
+    from . import cards
+    return (getattr(s, "rev", 0), getattr(meta, "gen", None), _settings_rev, getattr(getattr(cards, "_cs", None), "rev", 0))
 
 
 def _fresh_index() -> dict:
@@ -495,20 +504,40 @@ def _cards_sig() -> str:
         return ""
 
 
-def _private_cards(private_notes: set) -> list[dict] | None:
-    """Idea cards that are private; None if the cards couldn't be read (then the check fails closed)."""
+def _private_cards(private_notes: set) -> tuple[list[dict], set] | None:
+    """(the idea cards that are private, the ids of all cards); None if the cards couldn't be read (then the check fails
+    closed)."""
     from . import cards
     if getattr(cards, "_cs", None) is None:  # no idea cards here (not set up): nothing to check
-        return []
+        return [], set()
     try:
-        return [c for c in cards.card_store().all_cards()
-                if c.get("private") or str(c.get("paper") or "") in private_notes]
+        every = cards.card_store().all_cards()
+        return ([c for c in every if c.get("private") or str(c.get("paper") or "") in private_notes],
+                {str(c.get("id") or "") for c in every})
     except Exception as e:
         print(f"[research_brain] privacy: couldn't read the idea cards: {applog.why(e)}")
         return None
 
 
+def _load_seen() -> dict[str, list[str]]:
+    from . import fsio
+    d = _state_dir()
+    data = fsio.load_json(d / SEEN_FILE) if d is not None else {}
+    return {i: [str(t) for t in v] for i, v in data.items() if isinstance(v, list)}
+
+
+def _save_seen(seen: dict) -> None:
+    from .paths import write_json_atomic
+    try:
+        write_json_atomic(_state_dir() / SEEN_FILE, seen)
+    except OSError as e:
+        print(f"[research_brain] privacy: couldn't write {SEEN_FILE}: {type(e).__name__}")
+
+
 def _rebuild(key) -> None:
+    """What is private now, and what was when it was last seen and is in the library no more (deleted here, or its file
+    moved away, also while the app was closed): earlier answers, findings and links about it are still there. It stops
+    counting once an item with its id is there again and shareable. Its words are not kept, only its id and title."""
     global _index
     failed = False
     try:
@@ -518,7 +547,13 @@ def _rebuild(key) -> None:
         notes, failed = [], True
     kinds_set = set(settings()["private_by_default"])
     by_id = {n["id"]: n for n in notes if isinstance(n, dict) and n.get("id")}
-    private = {i for i, n in by_id.items() if _compute(n, by_id, kinds_set)}
+    try:
+        seen = _load_seen()
+    except OSError as e:
+        print(f"[research_brain] privacy: couldn't read {SEEN_FILE}: {type(e).__name__}")
+        seen, failed = {}, True
+    gone = {i: {"id": i, "private": True} for i in seen if i not in by_id}  # what hangs on one of them stays private too
+    private = {i for i, n in by_id.items() if _compute(n, {**gone, **by_id}, kinds_set)}
     shingles: dict[int, str | tuple] = {}  # hash -> the item's id, or a tuple of ids when several hold the words
 
     def index(h: int, owner: str) -> None:
@@ -527,6 +562,7 @@ def _rebuild(key) -> None:
             shingles[h] = (had if isinstance(had, tuple) else (had,)) + (owner,)
     bare: set[str] = set()
     titles: dict[str, str] = {}
+    names: dict[str, list[str]] = {}  # to be remembered, see _load_seen
     keep: dict = {}
     for nid in sorted(private):
         n = by_id[nid]
@@ -549,14 +585,11 @@ def _rebuild(key) -> None:
         keep[nid] = (ck, hs)
         for h in hs:
             index(h, nid)
-        if nid.count("-") >= 2:
-            bare.add(nid)
         tk = _title_key(n.get("title") or "")
-        if tk and n.get("type") != "fragment":
-            titles.setdefault(tk, nid)
+        names[nid] = [tk] if tk and n.get("type") != "fragment" else []
     # private idea cards (written by hand, or on a private paper) are fingerprinted too, so the guard
     # backs up the cards module's own filters
-    cards_found = _private_cards(private)
+    cards_found, card_ids = _private_cards(private | set(gone)) or (None, set())
     if cards_found is None:
         failed, cards_found = True, []
     for c in cards_found:
@@ -567,8 +600,17 @@ def _rebuild(key) -> None:
         hs = frozenset(_shingle_hashes(words(txt), True))
         for h in hs:
             index(h, cid)
-        private.add(cid)
+        names[cid] = []
         bare.add(cid)
+    names.update({i: v for i, v in seen.items() if i not in by_id and i not in card_ids})
+    if names != seen and not failed:
+        _save_seen(names)
+    for i, own_names in names.items():
+        private.add(i)
+        if i.count("-") >= 2:
+            bare.add(i)
+        for tk in own_names:
+            titles.setdefault(tk, i)
     _item_cache.clear()
     _item_cache.update(keep)
     # a shareable item's title that equals a private one's: links by that title are not private

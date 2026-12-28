@@ -576,6 +576,12 @@ lock on private nodes.
   and the library map is written again before an AI reads it. The text for your phone, which you read and paste
   yourself, keeps the answer and takes out the link. An answer that used the item
   without citing it can't be recognised: start a new chat if that matters.
+- Deleted while private: the library remembers the ids and titles that were private when last seen
+  (`state/private_seen.json`), also when a file is moved away while the app is closed. So earlier answers, findings and
+  links about a deleted item stay out as well. It counts as shareable once an item with its id is in the library again and
+  is shareable: the item restored and unlocked, or a new one given the same id. Its text is not remembered: words of
+  it that you copied into a shareable note can no longer be recognised once it is gone. What was deleted before
+  the app kept this list isn't known.
 - The agent's library tools (search, search titles, read a note or its pages, citations, similar notes,
   recent notes, topics, memory search) never return private items; a private id looks like a missing one.
   Every tool result is checked again before the model reads it, and withheld if it still carries private text.
