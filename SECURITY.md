@@ -205,7 +205,8 @@ same-origin GET requests with a relative image URL; exported reading-list sites 
   stored, and the interface renders them as text.
 
 - **PDFs** are parsed in a separate, short-lived process (src/research_brain/pdftext.py) with a time limit
-  (`RB_PDF_TIMEOUT`, 120 s), a CPU limit of the same length plus 5 s, and a memory limit
+  (`RB_PDF_TIMEOUT`, 120 s), a limit on processor time (the same time plus 5 s; on macOS and Linux that much
+  for every core the computer has, since the system adds up what all cores did), and a memory limit
   (`RB_PDF_MAX_MEM_MB`, 2048). A PDF that hangs the parser or inflates into gigabytes only kills that
   process, and the import fails with a message. A file larger than 1024 MB (`RB_PDF_MAX_FILE_MB`) is
   refused before it is parsed (uploads are already held to 300 MB; this covers files added by path). At
