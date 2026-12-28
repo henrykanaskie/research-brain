@@ -219,3 +219,22 @@ def test_opening_the_microphone_to_dictate_loads_the_model(voice, monkeypatch):
         if t.name == "rb-dictation-warm":
             t.join(5)
     assert heard and heard[0][1] == "large-v3-turbo" and heard[0][0] > 15000   # half a second of silence, as a WAV
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="a script stands in for the Mac's `say`")
+def test_what_is_read_aloud_is_not_on_a_command_line(tmp_path, monkeypatch):
+    """The Mac's `say` gets the text on stdin: a command line can be read by every account on the computer."""
+    from fastapi.testclient import TestClient
+    out = tmp_path / "said.json"
+    exe = tmp_path / "say"
+    exe.write_text(f"#!{sys.executable}\nimport json, sys\n"
+                   f"json.dump([sys.argv[1:], sys.stdin.buffer.read().decode('utf-8')], open({str(out)!r}, 'w'))\n")
+    exe.chmod(0o755)
+    srv = load_server(monkeypatch, tmp_path)
+    from research_brain import voice_api
+    monkeypatch.setattr(voice_api, "_say_path", lambda: str(exe))
+    with TestClient(srv.app) as c:
+        assert c.post("/api/voice/say", json={"text": "-v My unpublished  idea: \u00e9lectrons"}).json() == {"ok": True}
+    argv, stdin = json.loads(out.read_text())
+    assert "unpublished" not in " ".join(argv) and argv[-2:] == ["-f", "-"]
+    assert stdin == "-v My unpublished idea: \u00e9lectrons"

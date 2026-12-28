@@ -182,11 +182,12 @@ def install(app: FastAPI, *, store, index) -> None:
         with _say_lock:
             if _say_proc[0] is not None and _say_proc[0].poll() is None:
                 _say_proc[0].kill()
-            p = subprocess.Popen([exe, "-r", "190", "--", text], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+            # the text on stdin, never as an argument: every account on the computer can read a command line (ps)
+            p = subprocess.Popen([exe, "-r", "190", "-f", "-"], stdin=subprocess.PIPE, stdout=subprocess.DEVNULL,
                                  stderr=subprocess.DEVNULL)
             _say_proc[0] = p
         try:
-            p.wait(timeout=120)
+            p.communicate(text.encode("utf-8"), timeout=120)
         except subprocess.TimeoutExpired:
             p.kill()
         return {"ok": True}
