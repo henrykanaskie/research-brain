@@ -242,3 +242,27 @@ def test_mac_webkit_really_exposes_the_channel_to_sandboxed_frames():  # pragma:
     srv.shutdown()
     win.close()
     assert sorted(got) == [("frame", False), ("main", True)], got
+
+
+# ---------------------------------------------------------------- the pages
+def test_every_part_of_the_pages_escapes_the_same_markup():
+    """Each script writes text into HTML through an esc() of its own: every one turns <, >, & and " into text."""
+    import re
+    import shutil
+    import subprocess
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("no node to run the pages' scripts")
+    files = [p for d in ("static", "extension") for p in sorted((ROOT / d).rglob("*")) if p.suffix in (".js", ".html")
+             and "vendor" not in p.parts]
+    found = {}
+    for p in files:
+        text = p.read_text(encoding="utf-8")
+        own = [m.group(1) for m in re.finditer(r"^\s*((?:const esc = \(s\) =>|function esc\(s\)) .*)$", text, re.M)]
+        found.update({f"{p.name} {i}": line for i, line in enumerate(own)})
+    assert len(found) >= 11
+    script = "const out = {};\n" + "\n".join(f"{{ {line}\nout[{json.dumps(name)}] = esc('<img title=\"x\">&'); }}" for name, line in found.items())
+    r = subprocess.run([node, "-e", script + "\nconsole.log(JSON.stringify(out))"], capture_output=True, text=True,
+                       encoding="utf-8", timeout=60)
+    assert r.returncode == 0, r.stderr
+    assert json.loads(r.stdout) == dict.fromkeys(found, "&lt;img title=&quot;x&quot;&gt;&amp;")

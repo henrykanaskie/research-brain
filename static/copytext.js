@@ -21,7 +21,6 @@
   }
   function setMode(v) { try { localStorage.setItem(KEY, JSON.stringify(v === 'latex' ? 'latex' : 'readable')); } catch { /* fine */ } }
   const mathText = (tex) => (window.RBTitle && window.RBTitle.mathText ? window.RBTitle.mathText(tex) : String(tex));
-  const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 
   // ---------------------------------------------------------------- Markdown to readable text
   const VISUAL = { chart: 'Chart', 'vega-lite': 'Chart', vegalite: 'Chart', vega: 'Chart', diagram: 'Diagram', mermaid: 'Diagram',
