@@ -407,10 +407,11 @@ def test_a_claude_session_with_any_other_tool_is_stopped_at_its_first_event(tmp_
     job = _finished(client)
     assert "WebFetch" in job["error"] and job["url"] == "", job
 
-    ok = json.dumps({"type": "system", "subtype": "init", "tools": ["Bash", "Edit", "Glob", "Grep", "Read", "Write"]})
-    assert agent_video._guard_stopped("claude", ok) == ""
-    assert "didn't report" in agent_video._guard_stopped("claude", json.dumps({"type": "system", "subtype": "init"}))
-    assert agent_video._guard_stopped("codex", json.dumps(init)) == ""  # Codex and Antigravity have their own sandbox
+    # Codex and Antigravity have their own sandbox: what they print is not held to Claude's tools
+    monkeypatch.setattr(agent_video.agents_mod, "active", lambda: type("B", (), {"id": "codex", "name": "Codex CLI"})())
+    (tmp_path / "fake_cli.py").write_text(f"import json, pathlib\nprint(json.dumps({init!r}), flush=True)\n" + MP4, encoding="utf-8")
+    assert client.post("/api/video/studio/render", json={"prompt": "x"}).status_code == 200
+    assert _finished(client)["error"] == ""
 
 
 def test_a_render_passes_the_privacy_check_and_gets_what_the_check_returned(tmp_path, monkeypatch):

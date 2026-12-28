@@ -13,8 +13,8 @@ Security model:
     see srt_settings): it and every command it starts can write only in the scratch folder, cannot read the
     user's home folder, the library, its documents, papers and linked folders or the app's data folder, and
     reach only Anthropic's API and sign-in hosts. If the sandbox cannot start there is no render
-    (sandbox_missing); nothing falls back to running outside it. The session's tools are checked on its first
-    event (claude_cli.check_init), and the environment is a short allowlist (_claude_env).
+    (sandbox_missing); nothing falls back to running outside it. The session is held to its tools
+    (claude_cli.ToolGuard), and the environment is a short allowlist (_claude_env).
   - Claude on native Windows: there is no supported sandbox. The run is NOT confined (status "sandboxed": false)
     and the page says so in plain words; the same command line and environment otherwise.
   - Codex uses --sandbox workspace-write --cd <scratch>. Antigravity sets allowNonWorkspaceAccess=False,
@@ -662,25 +662,6 @@ def _last_write(scratch_dir: Path) -> float:
     return latest
 
 
-def _guard_stopped(backend_id: str, raw: str) -> str:
-    """Why a Claude session must be stopped at its first event ("" when it is fine): the tools it reports are not
-    exactly the studio's (claude_cli.check_init, the check every other Claude call gets)."""
-    s = raw.strip()
-    if backend_id != "claude" or not s.startswith("{"):
-        return ""
-    try:
-        ev = json.loads(s)
-    except ValueError:
-        return ""
-    if not isinstance(ev, dict) or ev.get("type") != "system" or ev.get("subtype") != "init":
-        return ""
-    try:
-        claude_cli.check_init(ev, allowed=frozenset(CLAUDE_TOOLS))
-    except claude_cli.ToolGuardError as e:
-        return str(e)
-    return ""
-
-
 def _run_studio_job(root: Path, backend_id: str, bin_path: str, model: str, prompt: str, brief_text: str,
                     paper: dict | None = None, protect: list[str] | tuple = ()) -> None:
     """brief_text and the paper's text are what studio_render checked and logged (agents.guard_send)."""
@@ -751,12 +732,15 @@ def _run_studio_job(root: Path, backend_id: str, bin_path: str, model: str, prom
         wd = threading.Thread(target=_watchdog, daemon=True)
         wd.start()
 
+        guard = claude_cli.ToolGuard(CLAUDE_TOOLS)
         if proc.stdout is not None:
             for line in proc.stdout:
                 heard = time.monotonic()
-                guard = _guard_stopped(backend_id, line)
-                if guard:
-                    stopped = guard
+                try:
+                    if backend_id == "claude":  # (Codex and Antigravity have their own sandbox)
+                        guard.check(claude_cli.event_of(line))
+                except claude_cli.ToolGuardError as e:
+                    stopped = str(e)
                     _kill_proc(proc)
                     break
                 msg, stg = _summarize_stream_line(line)

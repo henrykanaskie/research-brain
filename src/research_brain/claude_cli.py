@@ -6,11 +6,12 @@ all tools disabled, custom system prompt, no saved session, run from an empty
 directory so no CLAUDE.md or project settings get pulled in.
 
 Tool guard: every call runs with --output-format stream-json, whose first event (`system`/`init`)
-lists the tools the session really has. check_init() compares that list with what the call is
-allowed (nothing for ask/ask_stream; only our mcp__rb__* tools for run_agent). Anything extra, or
-no init event before output, and the process is killed and ToolGuardError raised. This matters
-because some integrations (e.g. "claude-in-chrome", source "dynamic") attach to a session even
-with --strict-mcp-config.
+lists the tools the session really has. ToolGuard compares that list with what the call is
+allowed (nothing for ask/ask_stream; only our mcp__rb__* tools for run_agent). Anything extra, no
+init event before output, or a call to any other tool, and the process is killed and ToolGuardError
+raised. The live chat (chat_session.py) and Agent Video Studio (agent_video.py) hold their sessions
+to it too. This matters because some integrations (e.g. "claude-in-chrome", source "dynamic") attach
+to a session even with --strict-mcp-config.
 """
 from __future__ import annotations
 
@@ -253,6 +254,30 @@ def check_init(ev: dict, allowed: set[str] | frozenset[str] = frozenset(), serve
                                  "Check the server log and try again.")
 
 
+class ToolGuard:
+    """One Claude session, held to the tools in `allowed`: check() sees each event in the order it was printed and
+    raises ToolGuardError on a tool list with any other tool, on output before that list, and on a call to any other
+    tool. Whoever reads the session kills it then."""
+
+    def __init__(self, allowed=frozenset()):
+        self.allowed = frozenset(allowed)
+        self.listed = False  # the session's tool list came, and was right
+
+    def check(self, ev: dict) -> None:
+        t = ev.get("type")
+        if t == "system" and ev.get("subtype") == "init":
+            check_init(ev, self.allowed)
+            self.listed = True
+        answered = t == "result" and not ev.get("is_error") and ev.get("subtype") in (None, "success")
+        if (answered or t in ("stream_event", "assistant", "user")) and not self.listed:
+            raise ToolGuardError("Stopped Claude: it produced output before reporting its tools, so research_brain "
+                                 "couldn't check them. Update Claude Code (`claude update`) and try again.")
+        said = (ev.get("message") or {}).get("content") if t == "assistant" else [(ev.get("event") or {}).get("content_block")]
+        for c in said if isinstance(said, list) else []:
+            if isinstance(c, dict) and c.get("type") == "tool_use" and c.get("name") not in self.allowed:
+                raise ToolGuardError(f"Stopped Claude: it tried to call {c.get('name')}, which research_brain doesn't allow.")
+
+
 # ---------------------------------------------------------------- streaming
 WEB_TOOLS = ("WebSearch", "WebFetch")  # the only built-in tools a call may ever be given (General chats, opt-in)
 
@@ -288,6 +313,15 @@ class Phase(str):
         return self
 
 
+def event_of(line: str) -> dict:
+    """The event on one line of Claude's stream-json output ({} for a line that isn't one)."""
+    try:
+        ev = json.loads(line)
+    except (json.JSONDecodeError, TypeError):
+        return {}
+    return ev if isinstance(ev, dict) else {}
+
+
 def parse_stream_line(line: str, state: dict) -> str:
     """One line of `claude -p --output-format stream-json --verbose --include-partial-messages` output.
     Returns the new text it contributes ("" for none) and updates `state`:
@@ -299,20 +333,12 @@ def parse_stream_line(line: str, state: dict) -> str:
       {"type":"result","subtype":"success","is_error":false,"result":"full text"}
     A failed run (bad model, auth, limits) sends an assistant message with model "<synthetic>" holding
     the error text, then a result with is_error true. Lines that aren't JSON are ignored."""
-    try:
-        ev = json.loads(line)
-    except (json.JSONDecodeError, TypeError):
-        return ""
-    if not isinstance(ev, dict):
+    ev = event_of(line)
+    if not ev:
         return ""
     _plan_usage(ev)
     t = ev.get("type")
     emitted = state.setdefault("emitted", "")
-    if t == "system" and ev.get("subtype") == "init":
-        state["init"] = ev
-        return ""
-    if t in ("stream_event", "assistant", "user") and "init" not in state:
-        state["no_init"] = True  # output before the tool list: the guard fails closed
     if t == "stream_event":
         e = ev.get("event") or {}
         if e.get("type") == "content_block_start" and (e.get("content_block") or {}).get("type") == "thinking":
@@ -545,6 +571,7 @@ def _run_stream(cmd: list[str], stdin: str, env: dict, state: dict, heartbeat: f
     timer = threading.Thread(target=watch, daemon=True)
     timer.cancel = stop_watch.set
     timer.start()
+    guard = ToolGuard(state.get("allowed", ()))
     try:
         while True:
             try:
@@ -555,18 +582,12 @@ def _run_stream(cmd: list[str], stdin: str, env: dict, state: dict, heartbeat: f
             if line is None:
                 break
             activity[0] = time.monotonic()
-            piece = parse_stream_line(line, state)
-            if "init" in state and not state.get("guarded"):
-                state["guarded"] = True
-                try:
-                    check_init(state["init"], state.get("allowed", frozenset()))
-                except ToolGuardError:
-                    _kill(proc)
-                    raise
-            if state.get("no_init"):
+            try:
+                guard.check(event_of(line))
+            except ToolGuardError:
                 _kill(proc)
-                raise ToolGuardError("Stopped Claude: it produced output before reporting its tools, so "
-                                     "research_brain couldn't check them. Update Claude Code and try again.")
+                raise
+            piece = parse_stream_line(line, state)
             if piece:
                 yield piece
             elif heartbeat and state.pop("phase", None) == "thinking":
@@ -615,7 +636,7 @@ def _kill(proc) -> None:
 #                              Claude Code 2.1: an unlisted tool call returns "Permission ... denied")
 #   --disable-slash-commands --setting-sources ""   no skills, no user/project settings or hooks
 #   --no-session-persistence, --max-turns N, empty working directory
-# and then check_init() on the init event: any tool outside `allowed` kills the run before turn 1.
+# and then ToolGuard on every event: any tool outside `allowed` in the init event kills the run before turn 1.
 AGENT_SERVER = "rb"
 AGENT_PREFIX = f"mcp__{AGENT_SERVER}__"
 AGENT_MODEL = os.environ.get("RB_AGENT_MODEL", "").strip()
@@ -725,7 +746,7 @@ def _agent_events(proc, context: str, allowed: frozenset, budget: float, grace: 
         w.start()
     t0 = time.monotonic()
     hard_stop = t0 + TIMEOUT
-    inited = False
+    guard = ToolGuard(allowed)
     tool_calls = 0
     turns = 0
     msg_text = ""          # text streamed in the current assistant message
@@ -749,29 +770,19 @@ def _agent_events(proc, context: str, allowed: frozenset, budget: float, grace: 
             continue
         if line is None:
             break
+        ev = event_of(line)
         try:
-            ev = json.loads(line)
-        except (json.JSONDecodeError, TypeError):
-            continue
-        if not isinstance(ev, dict):
-            continue
+            guard.check(ev)
+        except ToolGuardError:
+            _kill(proc)
+            raise
         _plan_usage(ev)
         t = ev.get("type")
         if t == "system" and ev.get("subtype") == "init":
-            try:
-                check_init(ev, allowed)
-            except ToolGuardError:
-                _kill(proc)
-                raise
-            inited = True
             tools = list(ev.get("tools") or [])
             st = {str(m.get("name")): m.get("status") for m in ev.get("mcp_servers") or [] if isinstance(m, dict)}
             yield {"type": "init", "tools": tools, "server_ok": st.get(AGENT_SERVER) == "connected" and bool(tools)}
             continue
-        if t in ("stream_event", "assistant", "user") and not inited:
-            _kill(proc)
-            raise ToolGuardError("Stopped Claude: it produced output before reporting its tools, so research_brain "
-                                 "couldn't check them. Update Claude Code (`claude update`) and try again.")
         if t == "stream_event":
             e = ev.get("event") or {}
             et = e.get("type")
@@ -797,12 +808,8 @@ def _agent_events(proc, context: str, allowed: frozenset, budget: float, grace: 
                 if not isinstance(c, dict):
                     continue
                 if c.get("type") == "tool_use":
-                    name = str(c.get("name") or "")
-                    if name not in allowed:  # can't happen after check_init; fail closed anyway
-                        _kill(proc)
-                        raise ToolGuardError(f"Stopped Claude: it tried to call {name}, which research_brain doesn't allow.")
                     tool_calls += 1
-                    yield {"type": "tool_use", "id": c.get("id"), "name": name, "input": c.get("input") or {}}
+                    yield {"type": "tool_use", "id": c.get("id"), "name": str(c.get("name")), "input": c.get("input") or {}}
                 elif c.get("type") == "text" and c.get("text"):
                     last_text = c["text"]
             continue
@@ -829,7 +836,7 @@ def _agent_events(proc, context: str, allowed: frozenset, budget: float, grace: 
         proc.wait(timeout=10)
     except subprocess.TimeoutExpired:
         _kill(proc)
-    if not inited and reason != "budget":
+    if not guard.listed and reason != "budget":
         workers[2].join(timeout=5)  # what it said may still be on its way when the process has ended
         err = "".join(err_buf).strip()
         raise _error(error or err or f"exit code {proc.returncode}")

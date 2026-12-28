@@ -282,7 +282,7 @@ class LiveSession(_Base):
         self.proc._rb_group = True
         self.lines: queue.Queue = queue.Queue()
         self.err: list[str] = []
-        self.init_ok = False
+        self.guard = claude_cli.ToolGuard()  # nothing allowed; the session's own, since each turn may print its tool list
         self._write = threading.Lock()  # a turn's message and an interrupt (another thread) never interleave
         self.interrupted = False  # this turn was stopped: read on to its `result`, keep the session
         self.interrupts = 0
@@ -329,7 +329,7 @@ class LiveSession(_Base):
         # it has marked the answer stopped, and one that runs late (the turn over, the next question being
         # answered) used to interrupt that next answer
         unhook = cancel.on_cancel(lambda: self.interrupt(over))
-        state: dict = {"init": True} if self.init_ok else {}
+        state: dict = {}
         got = False
         # stopped only after a silence of claude_cli.TIMEOUT, or past MAX_TIME in all (a long page takes minutes)
         started = time.monotonic()
@@ -356,19 +356,10 @@ class LiveSession(_Base):
                         if got:
                             raise claude_cli.ClaudeError("Claude stopped in the middle of the answer.")
                         raise SessionError("the live session ended: " + "".join(self.err)[-300:].strip())
-                    try:
-                        ev = json.loads(raw)
-                    except ValueError:
-                        continue
-                    if isinstance(ev, dict) and ev.get("type") == "system" and ev.get("subtype") == "init":
-                        claude_cli.check_init(ev, frozenset())  # ToolGuardError: no tools, ever
-                        self.init_ok = True
+                    ev = claude_cli.event_of(raw)
+                    self.guard.check(ev)  # ToolGuardError: no tools, ever
                     piece = claude_cli.parse_stream_line(raw, state)
-                    if state.get("no_init") and not self.init_ok:
-                        raise claude_cli.ToolGuardError(
-                            "Stopped Claude: it produced output before reporting its tools, so research_brain "
-                            "couldn't check them. Update Claude Code and try again.")
-                    if isinstance(ev, dict) and ev.get("type") == "result" and self.interrupted:
+                    if ev.get("type") == "result" and self.interrupted:
                         finished = True  # the stopped turn is over (an interrupted turn's result may say error)
                         self.size += len(message) + len(state.get("emitted", ""))
                         self._note_usage(ev)
@@ -380,7 +371,7 @@ class LiveSession(_Base):
                         yield piece
                     elif heartbeat and state.pop("phase", None) == "thinking":
                         yield claude_cli.Phase("thinking")  # it began to think: the chat says so
-                    if isinstance(ev, dict) and ev.get("type") == "result":
+                    if ev.get("type") == "result":
                         if state.get("error"):
                             if not got:
                                 raise SessionError(state["error"])

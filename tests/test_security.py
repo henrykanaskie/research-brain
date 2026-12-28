@@ -590,13 +590,13 @@ HARMLESS = {"-p", "--input-format", "--output-format", "--verbose", "--include-p
 
 def _live_session():
     from research_brain import chat_session
-    return chat_session.LiveSession("t", "claude", "m", "sys")
+    return list(chat_session.LiveSession("t", "claude", "m", "sys").turn("q"))
 
 
 def _studio_start(folder):
-    from research_brain import agent_video
-    cmd, env, _ = agent_video._build_cmd("claude", "claude", "m", folder, "brief")
-    subprocess.Popen(cmd, env=env)
+    from research_brain import agent_video, claude_cli
+    agent_video._run_studio_job(folder, "claude", claude_cli.find_claude(), "m", "q", "brief")
+    raise RuntimeError(agent_video._job["error"])
 
 
 def _switches(argv) -> dict:
@@ -652,6 +652,55 @@ def test_every_way_claude_is_started_has_the_whole_lockdown(tmp_path, monkeypatc
             want.update({"--allowedTools": ["mcp__rb__search"], "--disallowedTools": DENIED})
             assert Path(got.pop("--mcp-config")[0]).name == "mcp.json"
         assert {k: v for k, v in got.items() if k not in HARMLESS} == want, name
+
+
+# a Claude Code that reports a tool too many, answers before its tool list, or calls a tool it did not report
+LOOSE_CLI = r'''#!{py}
+import json, os, sys, time
+def out(**ev):
+    print(json.dumps(ev), flush=True)
+def flag(name):
+    a = sys.argv + ["--"]
+    i = a.index(name) + 1 if name in a else len(a) - 1
+    return a[i:next(k for k in range(i, len(a)) if a[k].startswith("--"))]
+what = {what!r}
+open({pid!r}, "w").write(str(os.getpid()))
+tools = flag("--allowedTools")
+other = "WebFetch" if "Bash" in tools else "Bash"
+if what != "early":
+    out(type="system", subtype="init", tools=tools + [other] * (what == "listed"), mcp_servers=[])
+if what == "called":
+    out(type="assistant", message={{"content": [{{"type": "tool_use", "id": "1", "name": other, "input": {{}}}}]}})
+out(type="stream_event", event={{"type": "content_block_delta", "delta": {{"type": "text_delta", "text": "hello"}}}})
+out(type="result", subtype="success", result="hello")
+time.sleep(20)
+'''
+
+
+@pytest.mark.parametrize("what, why", [("listed", r"doesn't allow \((Bash|WebFetch)\)"), ("early", "before reporting its tools"),
+                                       ("called", r"tried to call (Bash|WebFetch)")])
+def test_every_way_claude_is_started_has_the_tool_guard(tmp_path, monkeypatch, what, why):
+    """However Claude Code is started, a session with a tool too many, one that answers before its tool list and one
+    that calls a tool outside the set is killed, and nothing it said is an answer."""
+    from research_brain import agent_video, claude_cli
+    from test_agent_cli_adapters import _alive
+    exe, pid = tmp_path / "claude", tmp_path / "pid"
+    exe.write_text(LOOSE_CLI.format(py=sys.executable, what=what, pid=str(pid)))
+    exe.chmod(0o755)
+    monkeypatch.setenv("RB_CLAUDE_BIN", str(exe))
+    monkeypatch.delenv("RB_FAKE_CLAUDE", raising=False)
+    monkeypatch.setattr(agent_video, "claude_sandboxed", lambda: False)
+    monkeypatch.setattr(agent_video, "_studio_tmp_base", lambda: tmp_path)
+    calls = [(n, call) for n, (call, _) in CLAUDE_STARTS.items()]
+    calls += [(n + " with the globe", lambda c, d, call=call: call(c)) for n, call in CLAUDE_WEB.items()]
+    for name, call in calls:
+        with pytest.raises((claude_cli.ToolGuardError, RuntimeError)) as stopped:
+            pytest.fail(f"{name} answered: {call(claude_cli, tmp_path)}")
+        assert re.search(why, str(stopped.value)), (name, str(stopped.value))
+        until = time.monotonic() + 10
+        while _alive(int(pid.read_text())) and time.monotonic() < until:
+            time.sleep(0.05)
+        assert not _alive(int(pid.read_text())), f"{name}: still running"
 
 
 # ---------------------------------------------------------------- agent tool input
