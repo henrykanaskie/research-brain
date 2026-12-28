@@ -565,6 +565,20 @@ def test_research_and_tools_never_see_private(server):
         agents.unregister(fb.id)
 
 
+def test_nothing_of_a_private_item_goes_into_memory_whichever_way(server):
+    """What an AI proposes, a finding kept as it is, and a line about you: memory goes along to the AI later."""
+    srv, c = server
+    paper, idea, secret = _library(c)
+    copied, mem = " ".join(IDEA.split()[:20]) + ".", srv.memory
+    for call in (lambda: mem.propose(copied, [paper["id"]]), lambda: mem.propose("Pulsing helps.", [secret["id"]]),
+                 lambda: mem.remember(copied, [paper["id"]]), lambda: mem.remember("Pulsing helps.", [secret["id"]]),
+                 lambda: mem.add_about(copied)):
+        with pytest.raises(ValueError, match="private note"):
+            call()
+    assert mem.findings()[0] == [] and mem.pending() == [] and mem.about()["items"] == []
+    assert mem.remember("Pulsing helps.", [paper["id"]]) and mem.add_about("I work on thrusters.")
+
+
 def test_local_ai_exception(server):
     """With the local-AI exception on, a local server may get private notes (off by default), and the log
     says so."""
