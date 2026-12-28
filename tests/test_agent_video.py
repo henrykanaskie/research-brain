@@ -402,6 +402,7 @@ def test_a_claude_session_with_any_other_tool_is_stopped_at_its_first_event(tmp_
                      f"print(json.dumps({init!r}), flush=True)\n" + MP4 + "time.sleep(30)\n")
     monkeypatch.setattr(agent_video.agents_mod, "active", lambda: type("B", (), {"id": "claude", "name": "Claude Code"})())
     monkeypatch.setattr(agent_video, "sandbox_missing", lambda: [])
+    monkeypatch.setattr(agent_video, "sandbox_blocked", lambda: "")
     assert client.post("/api/video/studio/render", json={"prompt": "x"}).status_code == 200
     job = _finished(client)
     assert "WebFetch" in job["error"] and job["url"] == "", job

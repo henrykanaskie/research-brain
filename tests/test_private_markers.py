@@ -261,6 +261,9 @@ class Library:
     it they are shareable, to be made private later (hide())."""
 
     def __init__(self, srv, c, tmp_path, private: bool):
+        # what the app leaves in the temporary folder is looked at too (outside). Set here and not in the fixture:
+        # pytest makes its own capture file in between, and Windows keeps that one locked.
+        tempfile.tempdir = str(tmp_path / "temp")
         self.srv, self.c, self.store, self.tmp = srv, c, srv.store, tmp_path
         self.private = private
         # shareable items, whose words must be seen
@@ -391,7 +394,7 @@ def settle(lib, seconds: float = 20) -> None:
 def app(tmp_path, monkeypatch):
     """A fresh app with the stand-ins in place: (srv, client, rec)."""
     (tmp_path / "temp").mkdir()
-    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path / "temp"))  # what is left there is looked at too (outside)
+    monkeypatch.setattr(tempfile, "tempdir", tempfile.tempdir)  # Library changes it: put back after the test
     srv = load_server(monkeypatch, tmp_path, fake_claude=False, RB_DATA_DIR=tmp_path / "data", RB_MEMORY_WATCH="0", RB_WATCH="0",
                       RB_AUTO_EXPORT="0", RB_METADATA="1", RB_ACQUIRE="1", RB_LIVE_CHAT=None, RB_REGION_AI="1", RB_UPDATE_CHECK="1", RB_AGENT=None, RB_FAKE_STREAM_DELAY="0")
     from fastapi.testclient import TestClient
@@ -465,6 +468,7 @@ def app(tmp_path, monkeypatch):
     monkeypatch.setattr(agent_video, "subprocess", type("subprocess", (), {**vars(__import__("subprocess")), "Popen": VideoProcess}))
     monkeypatch.setattr(agent_video, "_find_cli_binary", lambda bid: "/fake/" + bid)
     monkeypatch.setattr(agent_video, "sandbox_missing", lambda: [])
+    monkeypatch.setattr(agent_video, "sandbox_blocked", lambda: "")
     before = agents.get("claude")
     agents.register(stand_in(rec))
     with TestClient(srv.app) as client:
@@ -779,7 +783,7 @@ def outside(lib: Library, printed: str) -> dict[str, str]:
     return {k: sorted(set(PRIVATE_RE.findall(t.lower()))) for k, t in texts.items() if PRIVATE_RE.search(t.lower())}
 
 
-def test_private_items_are_in_nothing_that_is_sent(capfd, app, tmp_path):  # capfd first: its own file is not in the app's temp folder
+def test_private_items_are_in_nothing_that_is_sent(app, tmp_path, capfd):
     srv, c, rec = app
     lib = Library(srv, c, tmp_path, private=True)
     rec.net.clear()  # (a linked paper is looked up when it comes in, before it is made private)
