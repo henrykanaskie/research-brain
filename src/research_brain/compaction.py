@@ -170,6 +170,12 @@ def draft_context(history: list[dict], comp: dict | None, n: int, max_chars: int
     return text
 
 
+def pin(h: dict) -> dict:
+    """A message kept word for word, with what it drew on: it is left out once some of that is private."""
+    role, content = str(h.get("role") or "user"), str(h.get("content", ""))
+    return {"fp": fp(role, content), "role": role, "content": content, **{k: h[k] for k in ("sources", "cards") if h.get(k)}}
+
+
 def make(history: list[dict], n: int, summary: str, pinned: list[int], prev: dict | None) -> dict:
     """The compaction to store: covering the first n messages (plus those an earlier compaction covered)."""
     covered = set(_fps(history[:n]))
@@ -182,6 +188,6 @@ def make(history: list[dict], n: int, summary: str, pinned: list[int], prev: dic
             h = history[i]
             f = fp(str(h.get("role", "")), str(h.get("content", "")))
             if f not in have:
-                pins.append({"fp": f, "role": h.get("role", "user"), "content": str(h.get("content", ""))})
+                pins.append(pin(h))
     return {"summary": summary.strip(), "covered": sorted(covered)[:5000], "pinned": pins, "at": time.time(),
             "used": False}

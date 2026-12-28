@@ -165,18 +165,32 @@ def cites_private(text: str, agent=None) -> bool:
     return privacy.scrub(text, agent) != text
 
 
+def drew_on(m: dict) -> list[str]:
+    """The ids of what an answer was given to be written: its sources (as the page sends them, or as they are kept) and
+    idea cards. Whatever it cites, it may tell of any of them."""
+    given = [(s.get("id") or s.get("paper")) if isinstance(s, dict) else s
+             for k in ("sources", "views", "cards") if isinstance(m.get(k), list) for s in m[k]]
+    return [str(i) for i in given if i]
+
+
+def _private_for(m: dict, agent) -> bool:
+    from . import privacy
+    return m.get("role") == "assistant" and (cites_private(str(m.get("content", "")), agent) or (
+        not privacy.local_exception(agent) and any(privacy.is_private_id(i) for i in drew_on(m))))
+
+
 def history_for_ai(history: list, agent) -> list:
-    """The conversation as it may go to an AI: an answer that cites an item you have made private since is replaced by a
-    line that says so. `fp` keeps such a message recognisable to a compaction (app/compaction.py). What you wrote
+    """The conversation as it may go to an AI: an answer that cites or drew on an item you have made private since is
+    replaced by a line that says so. `fp` keeps such a message recognisable to a compaction (app/compaction.py). What you wrote
     yourself stays (links in it are taken out when it is sent, app/privacy.py)."""
     from .compaction import fp
-    return [{**m, "content": LEFT_OUT, "fp": fp("assistant", str(m.get("content", "")))}
-            if m.get("role") == "assistant" and cites_private(str(m.get("content", "")), agent) else m for m in history]
+    return [{"role": "assistant", "content": LEFT_OUT, "fp": fp("assistant", str(m.get("content", "")))}
+            if _private_for(m, agent) else m for m in history]
 
 
 def summary_for_ai(text: str, agent) -> str:
-    """A condensed conversation as it may go to an AI: without the lines that cite something private."""
-    return "\n".join(ln for ln in (text or "").splitlines() if not cites_private(ln, agent))
+    """A condensed conversation as it may go to an AI: without the lines that cite or drew on something private."""
+    return "\n".join(_FROM.sub("", ln) for ln in (text or "").splitlines() if not cites_private(ln, agent))
 
 
 def _clean(m: dict) -> dict | None:
@@ -192,6 +206,8 @@ def _clean(m: dict) -> dict | None:
     if isinstance(m.get("sources"), list):  # just what the answer cited: ids and titles, not the passages
         out["sources"] = [{"id": str(s.get("id", ""))[:200], "title": str(s.get("title", ""))[:300]}
                           for s in m["sources"][:12] if isinstance(s, dict) and s.get("id")]
+    if isinstance(m.get("cards"), list):  # idea cards it was given (server.py _routed)
+        out["cards"] = [str(i) for i in m["cards"][:40] if re.fullmatch(r"c_[0-9a-f]{8}", str(i))]
     if isinstance(m.get("views"), list):  # pages and figures shown to the AI (app/pdfvision.py), for the footer
         out["views"] = [{"paper": str(v.get("paper", ""))[:200], "title": str(v.get("title", ""))[:300],
                          "page": int(v.get("page") or 0), "label": str(v.get("label", ""))[:40], "crop": bool(v.get("crop")),
@@ -279,6 +295,7 @@ def _gist(text: str, n: int) -> str:
 
 
 _CITED = re.compile(r"\[\[([a-z0-9][a-z0-9-]*)\]\]")
+_FROM = re.compile(r" \(from(?: \[\[[^\[\]\n]+\]\])+\)$")  # what a folded answer drew on without citing it (fold): not sent
 
 
 def fold(summary: str, dropped: list[dict]) -> str:
@@ -293,8 +310,10 @@ def fold(summary: str, dropped: list[dict]) -> str:
             q = m["content"]
         else:
             a = _gist(m["content"], 260)
-            # what the answer cites stays on its line, so that it can be left out once one of them is private
+            # what the answer cites and drew on stays on its line, so that it can be left out once one of them is private
             a += "".join(f" [[{i}]]" for i in dict.fromkeys(_CITED.findall(m["content"])) if f"[[{i}]]" not in a)
+            rest = [i for i in dict.fromkeys(drew_on(m)) if f"[[{i}]]" not in a]
+            a += f" (from{''.join(f' [[{i}]]' for i in rest)})" if rest else ""
             lines.append(f"- Q: {_gist(q, 220)} → A: {a}" if q is not None else f"- A: {a}")
             q = None
     if q is not None:
@@ -545,7 +564,7 @@ def handoff(store, key: str, messages: list, title: str = "") -> dict:
         msgs, summary = saved["messages"], saved["summary"]
     if not msgs:
         raise ChatError("There's nothing in this conversation yet.")
-    summary = "\n".join(ln for ln in (summary or "").splitlines() if ln.strip() and not privacy.copies_private(ln))
+    summary = "\n".join(_FROM.sub("", ln) for ln in (summary or "").splitlines() if ln.strip() and not privacy.copies_private(ln))
 
     def get(nid):
         try:

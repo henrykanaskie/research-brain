@@ -3604,9 +3604,12 @@ def _routed(question: str, context: str, extra: dict, make: str = "", mimic: str
     clearly asks for a chart, a diagram, a page, slides or code, the model is told which block, with a template for
     small local models. It goes with the question (the last part of the context), so a live session sends it with
     the question and the cached beginning of the conversation stays the same. extra["intent"] tells _chat_out."""
-    from . import formats, intent, private_notice
+    from . import cards_api, formats, intent, private_notice
     extra["_question"] = question  # _chat_out: slides learn their length and purpose from it
     context = private_notice.apply(context, question, extra, index, embedder, _ai_agent())  # matching private notes were withheld
+    cards = cards_api.given(context)
+    if cards:  # each has a lock of its own: the page sends them with the answer from then on (app/chats.py drew_on)
+        extra["cards"] = sorted(cards)
     mimic_note = ""
     try:  # an old deck to mimic (given in the composer, or named in the question) counts as picking Slides
         from . import slides_mimic
@@ -6103,7 +6106,7 @@ def api_compact_keep(key: str, body: CompactKeepIn):
     f = compaction_mod.fp(str(h.get("role", "")), str(h.get("content", "")))
     pins = [p for p in comp.get("pinned") or [] if isinstance(p, dict)]
     if all(p.get("fp") != f for p in pins):
-        pins.append({"fp": f, "role": h["role"], "content": str(h.get("content", ""))})
+        pins.append(compaction_mod.pin(h))
         chats_mod.set_compaction(store, key, {**comp, "pinned": pins}, keep_prev=False)  # Undo stays as it was
         chat_session.drop(key)
     return {"kept": True}
@@ -7050,6 +7053,7 @@ def _research_sse(body: ResearchIn, gather: str = ""):
         from . import citecheck
         yield live.sse("done", {"answer": answer, "sources": _research_sources(run, answer), "passages": passages,
                                 "steps": steps, "timing": timing, "ended": ended["reason"], "mode": "research",
+                                **({"cards": cards} if (cards := sorted(i for i in run.told if i.startswith("c_"))) else {}),
                                 **citecheck.for_answer(answer, run.passages, lambda: index()["by_id"], _fulltext)})
     except AI_ERRORS as e:
         yield live.sse("error", {"detail": str(e), "guard": isinstance(e, GUARD_ERRORS)})

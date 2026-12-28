@@ -8282,7 +8282,7 @@
   function savePaperThread(id, thread) {
     S.chatThreads[id] = thread;
     const keep = thread.filter((m, i, a) => !m.pending && !m.error && !m.failed && !(a[i + 1] && a[i + 1].error)).slice(-PAPER_THREAD_MAX)
-      .map((m) => ({ role: m.role, content: m.content, ...(m.sel ? { sel: m.sel } : {}), ...(m.sources ? { sources: m.sources } : {}), ...(m.views ? { views: m.views } : {}),
+      .map((m) => ({ role: m.role, content: m.content, ...(m.sel ? { sel: m.sel } : {}), ...(m.sources ? { sources: m.sources } : {}), ...(m.views ? { views: m.views } : {}), ...(m.cards ? { cards: m.cards } : {}),
         ...(m.regionEdit ? { regionEdit: m.regionEdit } : {}), ...(m.citecheck ? { citecheck: m.citecheck } : {}),
         ...(m.cut ? { cut: true } : {}), ...(m.stopped ? { stopped: true } : {}), ...((m.notes || []).length ? { notes: m.notes } : {}), ...(m.withheld ? { withheld: m.withheld } : {}), ...(m.week ? { week: m.week } : {}), ...(m.weeks ? { weeks: m.weeks } : {}),
         ...((m.images || []).length || m.imagesDropped ? { imagesDropped: (m.images || []).length || m.imagesDropped } : {}) }));  // images: only how many
@@ -8308,7 +8308,7 @@
   // a novelty check (static/novelty.js) is kept once it has started: its run id brings the report back
   const keepable = (thread) => thread.filter((m, i, a) => !m.pending && !m.error && !m.failed && !(a[i + 1] && a[i + 1].error) && m.mode !== 'research'
       && !(m.mode === 'novelty' && !m.novelty) && !(m.role === 'user' && a[i + 1] && a[i + 1].mode === 'novelty' && !a[i + 1].novelty))
-    .map((m) => ({ role: m.role, content: m.content, ...(m.sel ? { sel: m.sel } : {}), ...(m.sources ? { sources: m.sources } : {}), ...(m.views ? { views: m.views } : {}), ...(m.novelty ? { novelty: m.novelty } : {}), ...(m.intent ? { intent: m.intent } : {}), ...(m.make ? { make: m.make } : {}),
+    .map((m) => ({ role: m.role, content: m.content, ...(m.sel ? { sel: m.sel } : {}), ...(m.sources ? { sources: m.sources } : {}), ...(m.views ? { views: m.views } : {}), ...(m.cards ? { cards: m.cards } : {}), ...(m.novelty ? { novelty: m.novelty } : {}), ...(m.intent ? { intent: m.intent } : {}), ...(m.make ? { make: m.make } : {}),
       ...(m.regionEdit ? { regionEdit: m.regionEdit } : {}),  // Apply or Dismiss on its region changes (static/regionedit.js)
       ...(m.deep ? { deep: m.deep } : {}),  // a deep research run it suggests (deepOffer)
       ...(m.citecheck ? { citecheck: m.citecheck } : {}),  // citations that could not be confirmed (static/citecheck.js)
@@ -9024,6 +9024,14 @@
       list);
   }
 
+  /** The ids of what an answer was given to be written. They go along with the conversation, to this computer's server only:
+   *  once one of them is private, the AI is not sent the answer any more (app/chats.py drew_on). */
+  function drewOn(m) {
+    if (m.role !== 'assistant') return {};
+    const ids = [...new Set([...(m.sources || []), ...(m.passages || [])].map((s) => s.id).concat((m.views || []).map((v) => v.paper), m.cards || []).filter(Boolean))];
+    return ids.length ? { sources: ids } : {};
+  }
+
   /** The conversation as the agent is sent it (each message as it is fingerprinted for compacting,
    *  app/compaction.py). With refs, also the chat messages they come from, in the same order. */
   function chatHistory(refs = false, upto = S.chat.length) {
@@ -9040,7 +9048,7 @@
       // region changes it proposed and you turned down (static/regionedit.js): not proposed again
       const re = (m.regionEdit || {}).state;
       if (re === 'dismissed' || re === 'undone') content += `\n[the user ${re} these region changes: don't propose them again unless asked]`;
-      return { role: m.role, content };
+      return { role: m.role, content, ...drewOn(m) };
     });
     return refs ? { history, msgs } : history;
   }
@@ -9234,7 +9242,7 @@
         sources: keep ? before.sources || [] : r.sources || [], passages: keep ? before.passages || [] : r.passages || [],
         ...((r.remembered || []).length ? { remembered: r.remembered } : {}), ...(r.cut ? { cut: true } : {}), ...(r.stopped ? { stopped: true } : {}),
         ...(r.papers && (r.papers.items || []).length ? { papers: r.papers.items } : {}),
-        ...(r.intent ? { intent: r.intent } : {}), ...((r.views || []).length ? { views: r.views } : {}),
+        ...(r.intent ? { intent: r.intent } : {}), ...((r.views || []).length ? { views: r.views } : {}), ...(!keep && r.cards ? { cards: r.cards } : {}),
         ...(r.more && r.more.deep ? { deep: r.more.deep } : {}),
         ...(!keep && r.withheld ? { withheld: r.withheld } : {}), ...(!keep && r.week ? { week: r.week } : {}),
         ...(!keep && (r.notes || []).length ? { notes: [...(pending.notes || []), ...r.notes].slice(0, 6) } : {}),  // papers searched in place of web search (app/litsearch.py)  // private notes that matched and were not sent (static/privacy.js)
@@ -10383,7 +10391,7 @@
     h, api, toast, toastErr, latex, mdEl, ago, fmtDate, truncate, kick, closeMenus, flushSave, reloadCur, nodeRadius, applyClaude, loadStatus,
     setNodeFilter(fn) { S.nodeFilter = typeof fn === 'function' ? fn : null; kick(400); },
     setHidden(set) { S.hidden = set && set.size ? set : null; S.focusCache = null; configureLinkForce(); kick(400); },
-    chatHistory, chatKey, chatBusy: () => !!S.chatBusy, stoppable, stopChat,
+    chatHistory, drewOn, chatKey, chatBusy: () => !!S.chatBusy, stoppable, stopChat,
     chooseSection, intoSection, renderChat, chatFollowing: () => chatFollow, usageHeld, usageNote, paintLive, paintLiveMD, chatKeep, chatSent, partialMD, streamRenderer, chatPassages, apiStream, openChat, sendChat,
     // where you're reading in the chat (static/mobile.js: kept when the window narrows into the phone layout)
     chatPlace: () => (!$('#chat').hidden && !chatFollow ? (chatLastPlace || chatAnchor()) : null),

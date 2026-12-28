@@ -160,7 +160,7 @@
   async function send(question, { fast: f } = {}) {
     if (S.chatBusy) return;
     if (rb.claudeBlocked && rb.claudeBlocked()) return;
-    const history = S.chat.filter((m) => !m.pending && !m.error && !m.failed).map((m) => ({ role: m.role, content: m.content }));
+    const history = S.chat.filter((m) => !m.pending && !m.error && !m.failed).map((m) => ({ role: m.role, content: m.content, ...rb.drewOn(m) }));
     const userMsg = { role: 'user', content: question };
     const msg = { role: 'assistant', mode: 'research', pending: true, start: Date.now(), steps: [], live: '', question };
     S.chat.push(userMsg, msg);
@@ -200,7 +200,7 @@
         }
       }, ctl && ctl.signal);
       await live.drain();
-      Object.assign(msg, { pending: false, live: '', saying: '', content: r.answer || text, sources: r.sources || [], passages: r.passages || [],
+      Object.assign(msg, { pending: false, live: '', saying: '', content: r.answer || text, sources: r.sources || [], passages: r.passages || [], ...(r.cards ? { cards: r.cards } : {}),
         ...(r.citecheck ? { citecheck: r.citecheck } : {}),  // static/citecheck.js marks what could not be confirmed
         steps: r.steps || msg.steps, timing: r.timing || {}, ended: r.ended, elapsed: Date.now() - msg.start });
     } catch (e) {

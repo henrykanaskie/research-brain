@@ -572,11 +572,12 @@ lock on private nodes.
   AI either, and an automatic region name made from a private title is sent as "no name". A name you gave a region
   that also holds a shareable item is sent.
 - Made private later: what was already sent stays with the AI's provider; the app can't take it back. From then on
-  an earlier answer that cites the item is left out of the conversation the AI is sent (chat, Research, a compaction),
+  an earlier answer that cites the item, or was given it to be written (its sources, and the idea cards it was given), is left out of the conversation the AI is sent (chat, Research, a compaction),
   a live chat or a Research run that was told of the item, or of an idea card with a lock of its own, starts again or stops,
   and the library map is written again before an AI reads it. The text for your phone, which you read and paste
-  yourself, keeps the answer and takes out the link. An answer that used the item
-  without citing it can't be recognised: start a new chat if that matters.
+  yourself, keeps the answer and takes out the link. A summary you
+  reviewed when you compacted a chat loses the lines that cite the item, but a line that tells of it without a citation
+  can't be recognised: undo the compaction or start a new chat if that matters.
 - Deleted while private: the library remembers the ids and titles that were private when last seen
   (`state/private_seen.json`), also when a file is moved away while the app is closed. So earlier answers, findings and
   links about a deleted item stay out as well. It counts as shareable once an item with its id is in the library again and

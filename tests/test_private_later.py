@@ -311,3 +311,46 @@ def test_a_lock_on_one_idea_card_reaches_what_was_told_of_it(server, monkeypatch
     events = _sse(c.post("/api/research/stream", json={"question": "How wide is the krypton plume?"}).text)
     assert "plume is quokka shaped" in fb.prompts[1] and len(fb.prompts) == 2
     assert events[-1][0] == "error" and "was made private" in events[-1][1]["detail"]
+
+
+def test_an_answer_that_drew_on_a_private_item_without_citing_it_is_left_out(server):  # noqa: F811
+    """Its sources say what it was given (static/app.js sends their ids with the conversation), an idea card too."""
+    srv, c = server
+    fb = _use(srv, FakeBackend(script=['{"action": "answer", "text": "Yes."}'] * 40))
+    ids = [_add(c, **p) for p in PAPERS]
+    card = c.post(f"/api/papers/{ids[1]}/cards", json={"kind": "claim", "text": "The krypton plume is wide.", "private": False}).json()["id"]
+    got = c.post("/api/chat", json={"question": "How wide is the krypton plume?", "history": []}).json()
+    assert got["cards"] == [card]
+    done = _sse(c.post("/api/research/stream", json={"question": "How wide is the krypton plume?"}).text)[-1][1]
+    assert "cards" not in done, "none was given to it"
+
+    def talk(sources: list, **kw) -> list[dict]:
+        return [m for i in range(30) for m in ({"role": "user", "content": f"Question {i}?"}, {
+            "role": "assistant", "content": f"It is {'quokka shaped' if not i else 'plain'}.", **({"sources": sources, **kw} if not i else {})})]
+    for told, private in ((talk([ids[1], ids[0]]), ids[0]), (talk([ids[1]], cards=[card]), card)):
+        fb.prompts.clear()
+        stored = [{**m, **({"sources": [{"id": i, "title": "It"} for i in m["sources"]]} if "sources" in m else {})} for m in told]
+        c.put("/api/chats/library", json={"messages": stored})  # its first turns are folded into the summary
+        assert srv.chats_mod.load(srv.store, "library")["summary"].count("quokka") == 1
+        c.put("/api/chats/general", json={"messages": stored[:4]})
+        assert c.get("/api/chats/general").json()["messages"][1].get("cards") == told[1].get("cards")
+        c.post("/api/chats/general/compact", json={"history": told[:12], "covers": 2, "pinned": [1], "summary": "- Something."})
+
+        def ask_all() -> list[str]:
+            fb.prompts.clear()
+            c.post("/api/chat", json={"question": "Why?", "history": told[:4]})
+            c.post("/api/chat", json={"question": "Why?", "history": told[2:6], "thread": "library"})
+            c.post("/api/chat", json={"question": "Why?", "history": told[:12], "thread": "general"})
+            c.post("/api/research/stream", json={"question": "Why?", "history": told[:4]})
+            c.post("/api/chats/topics-x/compact/draft", json={"history": told[:20]})
+            assert len(fb.prompts) == 5
+            return list(fb.prompts)
+        before = ask_all()
+        assert all("quokka shaped" in t for t in before) and not any(card in t for t in before)
+        _hide(c, private) if private != card else c.patch(f"/api/cards/{card}", json={"private": True})
+        assert all("quokka" not in t and "plain" in t for t in ask_all())
+        out = srv.chats_mod.history_for_ai(told[:4], srv._ai_agent())
+        assert out[1]["fp"] == srv.compaction_mod.fp("assistant", told[1]["content"]) and srv.chats_mod.history_for_ai(out, srv._ai_agent()) == out
+        c.delete("/api/chats/library")
+        c.delete("/api/chats/general")
+        srv.store.update(ids[0], {"private": False})
