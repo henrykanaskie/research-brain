@@ -284,3 +284,17 @@ def test_note_image_upload_and_serving(client):
     assert svg.status_code == 415
     wrong = client.post("/api/notes/image", content=png, headers={"Content-Type": "text/plain"})
     assert wrong.status_code in (400, 415)
+
+
+def test_a_picture_over_the_limit_is_refused_twice(client, monkeypatch):
+    """25 MB at most: refused by its stated size before it is read, and by its real size where it is saved."""
+    from research_brain import security, webapp_api
+    assert security.RAW_BODY_PATHS["/api/notes/image"][2] == 25 and webapp_api.MAX_PHOTO == 25 << 20
+    png = b"\x89PNG\r\n\x1a\n" + b"\x00" * (1 << 20)
+    monkeypatch.setenv("RB_MAX_PHOTO_MB", "1")
+    r = client.post("/api/notes/image", content=png, headers={"Content-Type": "image/png"})
+    assert r.status_code == 413
+    monkeypatch.delenv("RB_MAX_PHOTO_MB")
+    monkeypatch.setattr(webapp_api, "MAX_PHOTO", 1 << 20)
+    r = client.post("/api/notes/image", content=png, headers={"Content-Type": "image/png"})
+    assert r.status_code == 413 and r.json()["detail"] == "The image is too large"
