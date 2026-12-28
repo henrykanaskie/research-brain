@@ -574,7 +574,8 @@ lock on private nodes.
   the page's address becomes a paper like any other.
 - Two papers joined into one (a duplicate, or a paper and its PDF) make a private paper when either was private, by its lock or
   by its type's default. The button says so.
-- A paper you deleted while it was private, and that is added again under the same id (its title and year), is private.
+- An item you deleted while it was private, and that is added again under the same id (made from its title), is private. That
+  includes a new note of the same name: its version history still holds the private one's text.
 
 **What is sent to an AI provider, and what isn't.**
 
@@ -598,7 +599,7 @@ lock on private nodes.
 - Deleted while private: the library remembers the ids and titles that were private when last seen
   (`state/private_seen.json`), also when a file is moved away while the app is closed. So earlier answers, findings and
   links about a deleted item stay out as well. It counts as shareable once an item with its id is in the library again and
-  is shareable: the item restored and unlocked, or a new note given the same id. Its text is not remembered: words of
+  is shareable: the item restored, or added again, and unlocked. Its text is not remembered: words of
   it that you copied into a shareable note can no longer be recognised once it is gone. What was deleted before
   the app kept this list isn't known.
 - The agent's library tools (search, search titles, read a note or its pages, citations, similar notes,

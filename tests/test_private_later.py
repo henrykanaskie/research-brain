@@ -419,3 +419,21 @@ def test_you_are_told_when_earlier_answers_were_left_out(server):  # noqa: F811
     assert told() == [1] * 4
     c.put("/api/chats/library", json={"messages": [{"role": "user", "content": "Why?"}, {"role": "assistant", "content": "Yes.", "left_out": 1}]})
     assert c.get("/api/chats/library").json()["messages"][1]["left_out"] == 1
+
+
+def test_a_note_named_like_a_deleted_private_one_is_private(server):  # noqa: F811
+    """Its version history still offers the private one's text. Saying that it may be shared is followed."""
+    srv, c = server
+    c.put("/api/privacy/settings", json={"private_by_default": []})
+    old = _add(c, type="note", title="Quokka plan", body="The okapi idea.", private=True)
+    c.put(f"/api/notes/{old}", json={"body": "The okapi idea, second text."})
+    assert c.delete(f"/api/notes/{old}").status_code == 200
+    new = _add(c, type="note", title="Quokka plan")
+    assert new == old
+    kept = [v for v in c.get(f"/api/notes/{new}/versions").json()["versions"] if "okapi" in str(c.get(f"/api/notes/{new}/versions/{v['id']}").json())]
+    assert kept and c.post(f"/api/notes/{new}/versions/{kept[0]['id']}/restore").status_code == 200
+    n = c.get(f"/api/notes/{new}").json()
+    assert "okapi" in n["body"] and n["private"] is True
+    assert c.get(f"/api/notes/{_add(c, type='note', title='Another plan')}").json()["private"] is False
+    c.delete(f"/api/notes/{new}")
+    assert c.get(f"/api/notes/{_add(c, type='note', title='Quokka plan', private=False)}").json()["private"] is False

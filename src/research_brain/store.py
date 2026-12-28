@@ -575,9 +575,10 @@ class Store:
                 note["id"] = self.new_id(base[:90])
             else:
                 note["id"] = self.new_id(note["title"], note.get("year") if note["type"] == "paper" else None)
-            if note["type"] == "paper" and fields.get("private") is None:
+            if fields.get("private") is None:
                 from . import privacy
-                if privacy.was_private(self, note["id"]):  # deleted while private, and here again (its file renamed, a sync)
+                if privacy.was_private(self, note["id"]):  # deleted while private, and here again (its file renamed, a
+                    # sync), or a note of the same name, whose version history holds the private one's text
                     set_private(note, True)
             note["created"] = now_iso()
             # reserve the file immediately so concurrent creates don't collide
