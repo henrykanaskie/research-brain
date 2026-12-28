@@ -78,3 +78,42 @@ def test_an_earlier_finding_from_a_paper_made_private_stays_out(server, monkeypa
     run = srv.agent_mod.open_run("q")
     for text in (fb.prompts[-1], srv.agent_tools.call("memory_search", {"query": "krypton plume wide or quokka"}, run)):
         assert "is wide" in text and "quokka shaped" not in text
+
+
+def _talked(ids: list[str], turns: int = 5) -> list[dict]:
+    """A conversation whose first answer was drawn from ids[0], and says "quokka shaped", and the others from ids[1]."""
+    out = []
+    for i in range(turns):
+        out += [{"role": "user", "content": f"Question {i}?"},
+                {"role": "assistant", "content": f"It is quokka shaped. {'Then a long answer. ' * 20} [[{ids[0]}]] p. 1" if not i
+                 else f"The width is {i} mm [[{ids[1]}]]."}]
+    return out
+
+
+def test_an_answer_about_a_paper_made_private_leaves_the_conversation(server):  # noqa: F811
+    """Everything that sends an earlier conversation: chats, Research, a compaction and its draft, the folded summary."""
+    srv, c = server
+    fb = _use(srv, FakeBackend(script=['{"action": "answer", "text": "Yes."}'] * 30))
+    ids = [_add(c, **p) for p in PAPERS]
+    past = _talked(ids)
+    c.put("/api/chats/library", json={"messages": _talked(ids, 30)})  # its first turns are folded into the summary
+    assert "quokka" in c.get("/api/chats/library").json()["summary"]
+
+    def ask_all() -> list[str]:
+        fb.prompts.clear()
+        c.post("/api/chat", json={"question": "Why?", "history": past})
+        c.post("/api/chat", json={"question": "Why?", "history": past[2:], "thread": "library"})
+        c.post("/api/general/stream", json={"question": "Why?", "history": past})
+        c.post("/api/research/stream", json={"question": "Why?", "history": past})
+        c.post("/api/chats/general/compact/draft", json={"history": past})
+        c.post("/api/chat", json={"question": "Why?", "history": past, "thread": "general"})
+        assert len(fb.prompts) == 6
+        return list(fb.prompts)
+
+    c.post("/api/chats/general/compact", json={"history": past, "covers": 2, "pinned": [1],
+                                               "summary": f"- It is quokka shaped [[{ids[0]}]]\n- The width was given [[{ids[1]}]]"})
+    assert all("quokka shaped" in t for t in ask_all())
+    _hide(c, ids[0])
+    for text in ask_all():
+        assert "quokka" not in text and "width" in text.lower()
+    assert srv.compaction_mod.locate(past, srv.chats_mod.compaction(srv.store, "general")) == 2

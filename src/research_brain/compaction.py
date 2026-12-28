@@ -50,7 +50,7 @@ def fp(role: str, content: str) -> str:
 
 
 def _fps(history: list[dict]) -> list[str]:
-    return [fp(str(h.get("role", "")), str(h.get("content", ""))) for h in history]
+    return [h.get("fp") or fp(str(h.get("role", "")), str(h.get("content", ""))) for h in history]
 
 
 # ---------------------------------------------------------------- settings
@@ -127,22 +127,24 @@ def _for_ai(content) -> str:
     return tables_brief(str(content))
 
 
-def summary_block(comp: dict) -> str:
-    """The summary and the messages you kept word for word, as the condensed earlier conversation."""
-    out = str(comp.get("summary") or "").strip()
-    kept = [p for p in comp.get("pinned") or [] if isinstance(p, dict) and p.get("content")]
+def summary_block(comp: dict, agent=None) -> str:
+    """The summary and the messages you kept word for word, as the condensed earlier conversation: without what cites
+    an item that is private now."""
+    from . import chats
+    out = chats.summary_for_ai(str(comp.get("summary") or ""), agent).strip()
+    kept = chats.history_for_ai([p for p in comp.get("pinned") or [] if isinstance(p, dict) and p.get("content")], agent)
     if kept:
         out += "\n\n(Kept word for word, as they were said:)\n" + "\n\n".join(
             f"{str(p.get('role', 'user')).upper()}: {_for_ai(p['content'])}" for p in kept)
     return out
 
 
-def conversation(history: list[dict], comp: dict | None) -> tuple[str | None, list[dict], int]:
+def conversation(history: list[dict], comp: dict | None, agent=None) -> tuple[str | None, list[dict], int]:
     """(the condensed earlier conversation or None, the messages to send after it, how many are covered)."""
     upto = locate(history, comp)
     if not upto:
         return None, list(history or []), 0
-    return summary_block(comp), list(history[upto:]), upto
+    return summary_block(comp, agent), list(history[upto:]), upto
 
 
 def split_for_draft(history: list[dict]) -> int:
@@ -155,11 +157,11 @@ def split_for_draft(history: list[dict]) -> int:
     return n
 
 
-def draft_context(history: list[dict], comp: dict | None, n: int, max_chars: int = DRAFT_MAX_CHARS) -> str:
+def draft_context(history: list[dict], comp: dict | None, n: int, max_chars: int = DRAFT_MAX_CHARS, agent=None) -> str:
     """What the AI is given to summarise: an earlier summary (if the conversation was compacted before), then
     the messages after it up to `n`."""
     done = locate(history, comp)
-    head = f"EARLIER SUMMARY (of what came before):\n{summary_block(comp)}\n\n" if done and comp else ""
+    head = f"EARLIER SUMMARY (of what came before):\n{summary_block(comp, agent)}\n\n" if done and comp else ""
     msgs = history[done:n] if done < n else []
     body = "\n\n".join(f"{str(h.get('role', 'user')).upper()}: {_for_ai(h.get('content', ''))}" for h in msgs)
     text = head + "EARLIER CONVERSATION:\n" + body

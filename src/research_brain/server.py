@@ -653,7 +653,7 @@ class _HistoryIn(BaseModel):
     @field_validator("history", check_fields=False)
     @classmethod
     def _tidy_history(cls, v):
-        return chats_mod.tidy_history(v or [])
+        return chats_mod.history_for_ai(chats_mod.tidy_history(v or []), _ai_agent())
 
 
 class ChatIn(_HistoryIn):
@@ -5987,9 +5987,9 @@ def _conversation(key: str | None, history: list[dict]) -> tuple[str, list[dict]
     """(the condensed earlier conversation, the messages to send after it, how many leading messages that covers):
     your reviewed compaction where there is one, else the stored summary of folded messages and all of history."""
     comp = chats_mod.compaction(store, key) if key else None
-    block, recent, upto = compaction_mod.conversation(list(history or []), comp)
+    block, recent, upto = compaction_mod.conversation(list(history or []), comp, _ai_agent())
     if block is None:
-        return chats_mod.summary_for(store, key), list(history or []), 0
+        return chats_mod.summary_for_ai(chats_mod.summary_for(store, key), _ai_agent()), list(history or []), 0
     return block, recent, upto
 
 
@@ -6045,7 +6045,8 @@ def api_compact_draft(key: str, body: CompactDraftIn):
         raise HTTPException(400, f"Nothing older to compact yet: the last {compaction_mod.KEEP_EXCHANGES} exchanges always stay in full.")
     agent = _ai_agent()
     window = compaction_mod.window_for(agent, None)
-    context = compaction_mod.draft_context(hist, comp, n, min(compaction_mod.DRAFT_MAX_CHARS, int(window * 4 * 0.6)))
+    context = compaction_mod.draft_context(chats_mod.history_for_ai(hist, agent), comp, n,
+                                           min(compaction_mod.DRAFT_MAX_CHARS, int(window * 4 * 0.6)), agent)
     try:
         text = agents.ask_parts(compaction_mod.INSTRUCTION, context, SYSTEM, purpose="chat compact")
     except privacy.PrivacyError as e:

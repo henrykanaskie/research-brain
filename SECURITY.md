@@ -571,6 +571,11 @@ lock on private nodes.
   the shareable part of the library only. A region that holds only private items isn't named to an
   AI either, and an automatic region name made from a private title is sent as "no name". A name you gave a region
   that also holds a shareable item is sent.
+- Made private later: what was already sent stays with the AI's provider; the app can't take it back. From then on
+  an earlier answer that cites the item is left out of the conversation the AI is sent (chat, Research, a compaction),
+  and the library map is written again before an AI reads it. The text for your phone, which you read and paste
+  yourself, keeps the answer and takes out the link. An answer that used the item
+  without citing it can't be recognised: start a new chat if that matters.
 - The agent's library tools (search, search titles, read a note or its pages, citations, similar notes,
   recent notes, topics, memory search) never return private items; a private id looks like a missing one.
   Every tool result is checked again before the model reads it, and withheld if it still carries private text.

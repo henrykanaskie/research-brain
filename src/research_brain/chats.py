@@ -139,6 +139,29 @@ def tidy_history(history: list) -> list:
     return out
 
 
+LEFT_OUT = "(Left out here: this answer was about something that is private now.)"
+
+
+def cites_private(text: str, agent=None) -> bool:
+    """Whether a text links to an item that this AI may not be told about."""
+    from . import privacy
+    return privacy.scrub(text, agent) != text
+
+
+def history_for_ai(history: list, agent) -> list:
+    """The conversation as it may go to an AI: an answer that cites an item you have made private since is replaced by a
+    line that says so. `fp` keeps such a message recognisable to a compaction (app/compaction.py). What you wrote
+    yourself stays (links in it are taken out when it is sent, app/privacy.py)."""
+    from .compaction import fp
+    return [{**m, "content": LEFT_OUT, "fp": fp("assistant", str(m.get("content", "")))}
+            if m.get("role") == "assistant" and cites_private(str(m.get("content", "")), agent) else m for m in history]
+
+
+def summary_for_ai(text: str, agent) -> str:
+    """A condensed conversation as it may go to an AI: without the lines that cite something private."""
+    return "\n".join(ln for ln in (text or "").splitlines() if not cites_private(ln, agent))
+
+
 def _clean(m: dict) -> dict | None:
     if not isinstance(m, dict) or m.get("role") not in ("user", "assistant"):
         return None
@@ -238,6 +261,9 @@ def _gist(text: str, n: int) -> str:
     return (cut[:end + 1] if end > n * 0.5 else cut.rsplit(" ", 1)[0]) + " …"
 
 
+_CITED = re.compile(r"\[\[([a-z0-9][a-z0-9-]*)\]\]")
+
+
 def fold(summary: str, dropped: list[dict]) -> str:
     """The running summary with `dropped` (oldest first) added: each question and the start of its answer.
     The oldest lines go first when it is over SUMMARY_CHARS."""
@@ -250,6 +276,8 @@ def fold(summary: str, dropped: list[dict]) -> str:
             q = m["content"]
         else:
             a = _gist(m["content"], 260)
+            # what the answer cites stays on its line, so that it can be left out once one of them is private
+            a += "".join(f" [[{i}]]" for i in dict.fromkeys(_CITED.findall(m["content"])) if f"[[{i}]]" not in a)
             lines.append(f"- Q: {_gist(q, 220)} → A: {a}" if q is not None else f"- A: {a}")
             q = None
     if q is not None:
