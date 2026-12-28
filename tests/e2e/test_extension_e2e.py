@@ -199,8 +199,9 @@ def env(tmp_path_factory):
         opened = sw.evaluate(f"appUrl({json.dumps(base)}, '/#note=x')")
         assert opened.startswith(base + "/enter?t=")
         tab = ctx.new_page()
+        tab.add_init_script("window.__cameTo = location.href")  # (the app takes #note=x out of the address once it has read it)
         tab.goto(opened)
-        tab.wait_for_url(base + "/#note=x")
+        assert tab.evaluate("window.__cameTo") == base + "/#note=x"
         assert tab.evaluate("fetch('/api/library').then(r => r.status)") == 200
         tab.close()
         # with research brain's own window open, a note the extension opens is shown there and no tab is made (the
