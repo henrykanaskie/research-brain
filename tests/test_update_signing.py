@@ -268,6 +268,20 @@ def test_the_app_says_why_and_installs_nothing(client, tmp_path, monkeypatch):  
     assert r.status_code == 200 and started and started[0]["wheel"] == str(upd.update_dir() / WHEEL)
 
 
+def test_a_signed_release_whose_file_is_not_a_research_brain_package_is_not_prepared(upd, tmp_path):
+    for wheel, body, says in (("evil-9.0.0-py3-none-any.whl", b"PK\x03\x04", "Unexpected file name"),
+                              (WHEEL, b"<html>not found</html>", "damaged")):
+        lab = _release(tmp_path)
+        (lab / wheel).write_bytes(body)
+        latest = json.loads((lab / "latest.json").read_text(encoding="utf-8"))
+        (lab / "latest.json").write_text(json.dumps({**latest, "wheel": wheel}), encoding="utf-8")
+        signing.sign(lab)
+        upd.set_source(str(lab))
+        with pytest.raises(upd.UpdateError, match=says):
+            upd.prepare(upd.fetch())
+        assert _untouched(upd), wheel
+
+
 def test_an_older_or_the_same_version_is_never_installed(client, tmp_path, monkeypatch, capsys):  # noqa: F811
     """A signed release that isn't newer (an old one put back in the update's place) is turned down by the button
     and by `research-brain update`, before anything of it is copied."""
