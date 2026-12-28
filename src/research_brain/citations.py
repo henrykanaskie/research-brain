@@ -18,7 +18,7 @@ import threading
 import time
 import uuid
 
-from . import fsio
+from . import applog, fsio
 from . import scholar
 from .store import now_iso
 
@@ -161,7 +161,7 @@ def schedule(store, nid: str) -> None:
         try:
             link_paper(store, nid, incoming=True)
         except Exception as e:  # offline, rate-limited, note deleted meanwhile...
-            print(f"[research_brain] citation links for {nid} skipped: {e}")
+            print(f"[research_brain] citation links for {nid} skipped: {applog.why(e)}")
     threading.Thread(target=run, daemon=True, name=f"cites-{nid}").start()
 
 

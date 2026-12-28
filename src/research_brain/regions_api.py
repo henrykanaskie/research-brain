@@ -10,7 +10,7 @@ from pathlib import Path
 from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel
 
-from . import placing, regions as regions_mod, scholar, subsections as subsections_mod, topics as topics_mod
+from . import applog, placing, regions as regions_mod, scholar, subsections as subsections_mod, topics as topics_mod
 
 
 class TopicPatch(BaseModel):
@@ -132,7 +132,7 @@ def install(app: FastAPI, *, store, index, embedder, graph_data, get_note, with_
                         made = topics_mod.create_topic(store, name, members=mem)
                         out.append({"name": made["name"], "slug": made["slug"], "count": len(mem), "new": True})
                 except topics_mod.TopicError as e:
-                    print(f"[research_brain] couldn't file papers under {name!r}: {e}")
+                    print(f"[research_brain] couldn't file {len(mem)} papers under a region: {applog.why(e)}")
             deleted = []
             for s in replace:
                 if s in used:

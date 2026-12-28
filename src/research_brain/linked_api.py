@@ -14,14 +14,13 @@ import json
 import re
 import threading
 import time
-import traceback
 import uuid
 from pathlib import Path
 
 from fastapi import HTTPException
 from pydantic import BaseModel
 
-from . import agents, diskspace, fsio, linked, privacy, topics as topics_mod
+from . import agents, applog, diskspace, fsio, linked, privacy, topics as topics_mod
 
 CHECK_EVERY = 600   # seconds between checks of every folder while the app runs
 FIRST_CHECK = 20    # seconds after the app starts before the first of them
@@ -341,7 +340,7 @@ def _run(job: dict) -> None:
                     return
                 if len(job["failed"]) < 50:
                     job["failed"].append(f"{x['rel']}: {str(e)[:200]}")
-                traceback.print_exc()
+                print(f"[research_brain] a PDF in a followed folder wasn't added: {applog.why(e)}")
             job["done"] += 1
             if len(changed) >= 20:
                 _publish(changed)
@@ -349,7 +348,7 @@ def _run(job: dict) -> None:
         job["state"] = "stopped" if job.get("stop") else "done"
     except Exception as e:
         job["state"], job["message"] = "error", str(e)[:300]
-        traceback.print_exc()
+        print(f"[research_brain] the check of a followed folder stopped: {applog.why(e)}")
     finally:
         job["current"] = ""
         _publish(changed)
@@ -397,7 +396,7 @@ def _keep_up(stop: threading.Event) -> None:
         try:
             for f in ctx.store.links.folders():
                 start(f["id"], auto=True)
-        except Exception:
-            traceback.print_exc()
+        except Exception as e:
+            print(f"[research_brain] the regular check of your folders: {applog.why(e)}")
         if stop.wait(CHECK_EVERY):
             return

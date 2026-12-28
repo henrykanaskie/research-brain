@@ -36,7 +36,7 @@ import threading
 from pathlib import Path
 
 from . import fsio
-from . import agent_scout, budget, paperlink, scout
+from . import agent_scout, applog, budget, paperlink, scout
 
 MAX_PROPOSALS = 10
 MAX_SEARCHES = 50        # older finished searches (and their dismissed papers' rows) are trimmed beyond this
@@ -139,7 +139,7 @@ def start(store, topic: str, detail: str = "", since: str = "any", *, backend=No
             try:
                 on_done(next((s for s in load(store)["searches"] if s["id"] == sid), {"id": sid}))
             except Exception as e:
-                print(f"[research_brain] finder: couldn't announce the finished search: {e!r}")
+                print(f"[research_brain] finder: couldn't announce the finished search: {applog.why(e)}")
     if wait:
         work()
     else:
@@ -321,7 +321,7 @@ def _linked_ids(text: str, have: list[tuple[str, str]], resolve_link, where: dic
         try:
             return resolve_link(u) or {}
         except Exception as e:
-            print(f"[research_brain] finder: couldn't read the link {u[:80]}: {e!r}")
+            print(f"[research_brain] finder: couldn't read a link: {applog.why(e)}")
             return {}
     seen = {(k, v.lower()) for k, v in have}
     out = []
@@ -438,7 +438,7 @@ def from_answer(store, question: str, text: str, *, lookup=None, copies=None, wa
         try:
             return lookup(*kv)
         except Exception as e:
-            print(f"[research_brain] finder: couldn't look up {kv[0]} {kv[1]}: {e!r}")
+            print(f"[research_brain] finder: couldn't look up a paper by {kv[0]}: {applog.why(e)}")
             return None
     with ThreadPoolExecutor(max_workers=6) as ex:
         found = [(kv, p) for kv, p in zip(ids, ex.map(one, ids)) if p and p.get("title")]

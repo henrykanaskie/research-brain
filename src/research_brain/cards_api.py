@@ -24,7 +24,7 @@ from fastapi import APIRouter, HTTPException
 from fastapi.responses import Response
 from pydantic import BaseModel
 
-from . import cards, units
+from . import applog, cards, units
 
 router = APIRouter()
 ctx = SimpleNamespace(store=None, publish=None, article_url=None, keys=(None, {}))
@@ -91,7 +91,7 @@ def _keys() -> dict:
             from . import cite
             ctx.keys = (sig, {i: k for i, (k, _) in cite.assign_keys(ctx.store.all()).items()})
         except Exception as e:
-            print(f"[research_brain] citation keys for cards failed: {e!r}")
+            print(f"[research_brain] citation keys for cards failed: {applog.why(e)}")
             ctx.keys = (sig, {})
     return ctx.keys[1]
 
@@ -155,7 +155,7 @@ def _link_maps():
     try:
         lks = cards.links()
     except Exception as e:  # linking must never break listing
-        print(f"[research_brain] card links failed: {e!r}")
+        print(f"[research_brain] card links failed: {applog.why(e)}")
         lks = []
     by: dict[str, list] = {}
     for ln in lks:
@@ -352,7 +352,7 @@ def api_extract(pid: str):
         except agents.AgentError as e:
             cards.jobs.update(job["id"], state="error", message=str(e), finished=time.time())
         except Exception as e:  # never leave a job running forever
-            print(f"[research_brain] card extraction failed: {e!r}")
+            print(f"[research_brain] card extraction failed: {applog.why(e)}")
             cards.jobs.update(job["id"], state="error", message=f"Suggesting ideas failed: {e}", finished=time.time())
 
     threading.Thread(target=work, daemon=True, name=f"cards-{pid[:20]}").start()
@@ -462,7 +462,7 @@ def graph_extras() -> tuple[dict, list]:
                 "a": ln["a"], "b": ln["b"]} for ln in cards.links()]
         return counts, lks
     except Exception as e:
-        print(f"[research_brain] cards for the graph failed: {e!r}")
+        print(f"[research_brain] cards for the graph failed: {applog.why(e)}")
         return {}, []
 
 
@@ -479,7 +479,7 @@ def for_ai(query: str, agent, k: int = 8, kind: str = "") -> list[dict]:
     try:
         rows = cards.search(query, k=k * 3, confirmed_only=True, kind=kind or None)
     except Exception as e:
-        print(f"[research_brain] cards search failed: {e!r}")
+        print(f"[research_brain] cards search failed: {applog.why(e)}")
         return []
     pv = _privacy()
     out = []

@@ -186,7 +186,7 @@ def unify(store, groups: dict[int, set], custom: list[dict], by_custom: dict, to
                 if inside < 0.8:
                     raise T.TopicError("only partly the same papers")
                 T.update_topic(store, t["slug"], name=c["name"])
-                print(f"[research_brain] the topic {t['name']!r} is now called {c['name']!r}, as its region on the map is")
+                print("[research_brain] a region took the name it has on the map")
                 t["name"] = c["name"]
             except (T.TopicError, KeyError, OSError):
                 if not c.get("own"):

@@ -40,6 +40,8 @@ import unicodedata
 
 from fastapi import HTTPException
 
+from . import applog
+
 PAGE_CHARS = 9000
 PAGES = 3
 GENERIC = re.compile(r"^\W*(accepted )?(manuscript|article|paper|preprint|untitled( paper)?|draft|document|title|"
@@ -276,7 +278,7 @@ def check(nid: str, use_ai: bool = True) -> dict:
                         m["doi"] = old
                         store.save(m, touch=False)
         except Exception as e:  # offline: the AI may still read the pages
-            print(f"[research_brain] details: lookup of {fixed} failed: {e!r}")
+            print(f"[research_brain] details: lookup of the corrected DOI of {nid} failed: {applog.why(e)}")
     # 3. the AI reads the first pages
     asked = False
     if suspect(store.get(nid)) and use_ai:
@@ -302,7 +304,7 @@ def check(nid: str, use_ai: bool = True) -> dict:
                 try:
                     ctx.refresh(nid)
                 except Exception as e:  # offline: what the page says still goes in below
-                    print(f"[research_brain] details: lookup by {ids} failed: {e!r}")
+                    print(f"[research_brain] details: lookup of {nid} by {', '.join(ids)} failed: {applog.why(e)}")
             fields.update(ids)
         _apply(nid, found, fields)
     return _done(nid, reasons, fields, ai=asked)
@@ -368,7 +370,7 @@ def check_quietly(nid: str, ai: bool = True) -> None:
         if ai_ok or not ai or not suspect(ctx.store.get(nid)) or r.get("skipped"):
             _remember(nid)
     except Exception as e:  # never in the way of an import
-        print(f"[research_brain] details check skipped for {nid}: {e!r}")
+        print(f"[research_brain] details check skipped for {nid}: {applog.why(e)}")
 
 
 def check_library(delay: float = 0, ai: bool = False) -> dict:
@@ -468,7 +470,7 @@ def install(app, *, store, ask, may_send, refresh, publish=None, ready=None):
                 # no AI: nobody asked for anything yet (the PDF's own details and the DOI only)
                 print(f"[research_brain] details: {check_library(delay=0, ai=False)['queued']} papers to check")
             except Exception as e:
-                print(f"[research_brain] details: library check didn't start: {e!r}")
+                print(f"[research_brain] details: library check didn't start: {applog.why(e)}")
         t = threading.Timer(STARTUP_DELAY, _start)
         t.daemon = True
         t.start()

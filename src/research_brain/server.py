@@ -32,7 +32,7 @@ from starlette.concurrency import run_in_threadpool
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, field_validator
 
-from . import access as access_mod, agents, papers as papers_mod, pdfmerge, budget, citations, claude_cli, diskspace, metadata, openalex, scholar, security
+from . import access as access_mod, agents, applog, papers as papers_mod, pdfmerge, budget, citations, claude_cli, diskspace, metadata, openalex, scholar, security
 from .chunks import ChunkIndex, passage_where
 from .embed import Embedder, note_text
 from .meta import one_look
@@ -87,7 +87,7 @@ def _sync_extension() -> None:
     try:
         extension_sync.sync()
     except OSError as e:
-        print(f"[research_brain] the extension folder could not be brought up to date: {e}", file=sys.stderr)
+        print(f"[research_brain] the extension folder could not be brought up to date: {applog.why(e)}", file=sys.stderr)
 
 
 async def _lifespan(_app):
@@ -473,7 +473,7 @@ def _with_extras(note: dict) -> dict:
         from . import topics as _topics
         note["topics"] = _topics.topics_for(store, note["id"]) if note["type"] != "fragment" else []
     except Exception as e:
-        print(f"[research_brain] topics unavailable: {e!r}")
+        print(f"[research_brain] topics unavailable: {applog.why(e)}")
         note["topics"] = []
     return note
 
@@ -819,7 +819,7 @@ def _images_sse(instruction: str, context: str, images, finish, purpose: str, so
     except HTTPException as e:
         yield live.sse("error", {"detail": str(e.detail)})
     except Exception as e:  # never leave the page waiting on a silent stream
-        print(f"[research_brain] streaming with images failed: {e!r}")
+        print(f"[research_brain] streaming with images failed: {applog.why(e)}")
         yield live.sse("error", {"detail": f"Streaming failed: {e}"})
 
 
@@ -1386,7 +1386,7 @@ class _RegionNamer:
             from . import fsio as _fsio
             _fsio.replace(tmp, p)
         except OSError as e:
-            print(f"[research_brain] couldn't save the region names asked about: {e!r}")
+            print(f"[research_brain] couldn't save the region names asked about: {applog.why(e)}")
 
     def maybe(self, clusters: list[dict], members: dict[int, list[str]], by_id: dict) -> None:
         if os.environ.get("RB_REGION_AI", "1") == "0" or not metadata.enabled():
@@ -1437,7 +1437,7 @@ class _RegionNamer:
                 regions_mod.save_ai_names(store, named)
                 event_bus.publish({"type": "notes-changed", "ids": [], "reason": "region-names"})
         except Exception as e:  # no agent, signed out, a privacy refusal: the automatic names stay
-            print(f"[research_brain] AI region names skipped: {e!r}")
+            print(f"[research_brain] AI region names skipped: {applog.why(e)}")
         finally:
             with self.lock:
                 self.running = False
@@ -1910,7 +1910,7 @@ def api_delete_note(nid: str, pdf: str = ""):
         if new:
             info["cards"] = new[-1]
     except Exception as e:
-        print(f"[research_brain] couldn't move the cards of {nid} to the trash: {e!r}")
+        print(f"[research_brain] couldn't move the cards of {nid} to the trash: {applog.why(e)}")
     with _eng_lock:  # a later note that reuses this id must not inherit its open count
         data = _engagement()
         if gone & set(data):
@@ -1922,7 +1922,7 @@ def api_delete_note(nid: str, pdf: str = ""):
             (dest / "restore.json").write_text(json.dumps(info), encoding="utf-8")
             out["restore"] = {"token": dest.name}
         except OSError as e:
-            print(f"[research_brain] no undo for the deleted {nid}: {e!r}")
+            print(f"[research_brain] no undo for the deleted {nid}: {applog.why(e)}")
     return out
 
 
@@ -2056,7 +2056,7 @@ def api_restore_note(body: NoteRestoreIn):
                     and not cards_file.is_symlink():
                 _cards.card_store().restore(nid, cards_file)
         except Exception as e:
-            print(f"[research_brain] couldn't bring back the cards of {nid}: {e!r}")
+            print(f"[research_brain] couldn't bring back the cards of {nid}: {applog.why(e)}")
         try:  # a question's evidence (app/questions.py moved it to the trash when the question went)
             name = str(info.get("evidence") or "")
             ev = store.trash_dir / name
@@ -2068,7 +2068,7 @@ def api_restore_note(body: NoteRestoreIn):
                     shutil.move(str(ev), str(to))
                     questions_mod.REV[0] += 1
         except Exception as e:
-            print(f"[research_brain] couldn't bring back the evidence of {nid}: {e!r}")
+            print(f"[research_brain] couldn't bring back the evidence of {nid}: {applog.why(e)}")
         if isinstance(info.get("ai_summary"), str) and info["ai_summary"]:
             try:
                 sp = ai_summary_mod._path(store.root, nid)
@@ -2873,7 +2873,7 @@ def _read_linked_now(nid: str, give_back: bool = True) -> bool:
         event_bus.publish({"type": "notes-changed", "ids": [nid]})
         return True
     except Exception as e:
-        print(f"[research_brain] couldn't read the linked PDF of {nid}: {e!r}")
+        print(f"[research_brain] couldn't read the linked PDF of {nid}: {applog.why(e)}")
         return False
     finally:
         if was_cloud and give_back and not diskspace.give_back(path):
@@ -2979,7 +2979,7 @@ def _attach_downloaded(nid: str, path: Path) -> None:
         text, _ = extract(tmp, info={})
     except Exception as e:
         shutil.rmtree(tmpdir, ignore_errors=True)
-        print(f"[research_brain] couldn't attach {path.name}: {e!r}")
+        print(f"[research_brain] couldn't attach a downloaded PDF to {nid}: {applog.why(e)}")
         return
     if store.pdf_path(nid).exists():
         shutil.rmtree(tmpdir, ignore_errors=True)
@@ -3050,7 +3050,7 @@ def _link_query(q: str) -> tuple[str, dict]:
     try:
         found = paperlink.find(url)
     except Exception as e:  # a lookup going wrong must not break adding a paper
-        print(f"[research_brain] reading the link {url[:80]!r} failed: {e!r}")
+        print(f"[research_brain] reading a link failed: {applog.why(e)}")
         found = {}
     return (paperlink.as_query(found) or url), found
 
@@ -3107,7 +3107,7 @@ def _resolve_query(q: str) -> dict | None:
     try:
         res = metadata.resolver_for(store).resolve(ids, url=q if q.startswith("http") else "", title=title)
     except Exception as e:
-        print(f"[research_brain] metadata lookup for {q[:80]!r} failed: {e!r}")
+        print(f"[research_brain] looking up what was typed failed ({'by title' if title else ', '.join(ids) or 'link'}): {applog.why(e)}")
         return None
     return res if res and res.get("csl") else None
 
@@ -3355,7 +3355,7 @@ def _critique_digest(n: dict, text: str, cap: int) -> str:
             room -= len(block)
             picked.append(block)
     except Exception as e:
-        print(f"[research_brain] critique passage search failed: {e!r}")
+        print(f"[research_brain] critique passage search failed: {applog.why(e)}")
     return ("THE PAPER IS LONG, SO THIS IS ITS OPENING, THE PASSAGES CLOSEST TO THE SUMMARY, AND ITS END "
             "(page markers [[page N]] kept). If a judgement needs a part you can't see, say so.\n\n"
             f"OPENING:\n{head}\n\n[…]\n\nPASSAGES CLOSEST TO THE SUMMARY:\n\n" + "\n\n".join(picked)
@@ -3611,11 +3611,11 @@ def _routed(question: str, context: str, extra: dict, make: str = "", mimic: str
         from . import slides_mimic
         make, mimic_note = slides_mimic.route(question, make, mimic, extra, formats.tier_for(_ai_agent()))
     except Exception as e:
-        print(f"[research_brain] mimic a deck: {e!r}")
+        print(f"[research_brain] mimic a deck: {applog.why(e)}")
     try:  # weeks of the weekly memory this request carries (app/weeks_api.py): the work log, before the format hint
         context += weeks_api.route(question, make, weeks, extra, _ai_agent())
     except Exception as e:
-        print(f"[research_brain] weekly memory: {e!r}")
+        print(f"[research_brain] weekly memory: {applog.why(e)}")
     chosen = intent.forced(question, make)  # picked in the composer (static/makepicker.js): it wins over the guess
     if not chosen and intent.slides_asked(question):  # "make this chart into a slide": as good as picking Slides
         chosen = intent.forced(question, "slides")
@@ -3641,7 +3641,7 @@ def _routed(question: str, context: str, extra: dict, make: str = "", mimic: str
         reuse = intent.SLIDES_REUSE if found["kind"] == "slides" and intent.REFERS_BACK.search(question) else ""
         return context + intent.hint(question, formats.tier_for(_ai_agent()), found) + reuse + (mimic_note if found["kind"] == "slides" else "") + note
     except Exception as e:  # a hint is never worth a failed answer
-        print(f"[research_brain] intent hint: {e!r}")
+        print(f"[research_brain] intent hint: {applog.why(e)}")
         return context
 
 
@@ -3789,7 +3789,7 @@ def _take_memory(text: str, thread: str | None = None) -> tuple[str, list[str]]:
                     except memory_mod.MemoryError:
                         continue
         except Exception as e:
-            print(f"[research_brain] couldn't remember that: {e!r}")
+            print(f"[research_brain] couldn't remember that: {applog.why(e)}")
     return clean, saved
 
 
@@ -3846,7 +3846,7 @@ def _vision(body, extra: dict, first: int = 1, papers: list[dict] | None = None)
                 out["views"].extend(fvis["views"])
                 out["note"] += fvis["note"]
         except Exception as e:  # pictures are never worth a failed answer
-            print(f"[research_brain] chatfiles vision: {e!r}")
+            print(f"[research_brain] chatfiles vision: {applog.why(e)}")
     # 2. Library papers: explicit refs, or automatic visual pages when chatting about/with a specific paper
     explicit = [v for v in (getattr(body, "views", None) or []) if isinstance(v, dict)][:pdfvision.MAX_REFS]
     has_ref = bool(explicit or pdfvision.refs(body.question, getattr(body, "page", None)))
@@ -3866,7 +3866,7 @@ def _vision(body, extra: dict, first: int = 1, papers: list[dict] | None = None)
             if vis["note"]:
                 out["note"] += vis["note"]
         except Exception as e:  # pictures are never worth a failed answer
-            print(f"[research_brain] pdfvision: {e!r}")
+            print(f"[research_brain] pdfvision: {applog.why(e)}")
     if out["views"]:
         extra["views"] = out["views"]
     return out
@@ -3916,7 +3916,7 @@ def _limit_diagrams(text: str, extra: dict) -> str:
                   f"(keeps {limit[0]}{', picked ' + limit[1] if limit[1] else ''})")
         return out
     except Exception as e:  # never worth a failed answer
-        print(f"[research_brain] diagram limit: {e!r}")
+        print(f"[research_brain] diagram limit: {applog.why(e)}")
         return text
 
 
@@ -3953,7 +3953,7 @@ def _chat_out(text: str, extra: dict) -> dict:
             if cards:
                 extra["papers"] = cards
         except Exception as e:  # noqa: BLE001
-            print(f"[research_brain] papers from the answer: {e!r}")
+            print(f"[research_brain] papers from the answer: {applog.why(e)}")
     if libctx.READ_RE.search(text or ""):  # the AI asked to read library text: the page asks again with it, once
         if not read_round:
             try:
@@ -3961,7 +3961,7 @@ def _chat_out(text: str, extra: dict) -> dict:
                 if reads:
                     extra["read"] = reads
             except Exception as e:  # noqa: BLE001
-                print(f"[research_brain] read requests: {e!r}")
+                print(f"[research_brain] read requests: {applog.why(e)}")
         text = libctx.strip(text)
     if pdfvision.SHOW_RE.search(text or ""):  # the AI asked to see a page or figure: the page asks again with it
         cands = ([{"id": extra["paper"], "title": ""}] if extra.get("paper") else []) + \
@@ -3974,7 +3974,7 @@ def _chat_out(text: str, extra: dict) -> dict:
                 cands = [{"id": k, "title": vis[k].get("title") or ""}
                          for k in pdfvision.named(" ".join(m.group(1) for m in pdfvision.SHOW_RE.finditer(text)), items, 3)]
             except Exception as e:  # noqa: BLE001
-                print(f"[research_brain] pdfvision show: {e!r}")
+                print(f"[research_brain] pdfvision show: {applog.why(e)}")
         show = pdfvision.show_requests(text, cands)
         if show:
             extra["show"] = show
@@ -3992,7 +3992,7 @@ def _chat_out(text: str, extra: dict) -> dict:
             clean = slides_mod.annotate_answer(clean, question)
             clean = slides_mimic.annotate(clean, mimicked)  # the deck is drawn in the old deck's look
         except Exception as e:
-            print(f"[research_brain] slides from the question: {e!r}")
+            print(f"[research_brain] slides from the question: {applog.why(e)}")
     fitted = agents.take_notice()  # a small local model's window: what was left out of the prompt to fit it
     if fitted:
         clean = f"{clean}\n\n*{fitted}*"
@@ -4205,7 +4205,7 @@ def api_write(nid: str, body: WriteIn):
             _chunk_index._refresh_safe(store.all())
             hits = _chunk_index.search(query, k=budget.get("chat_passages"), per_note=3, notes=allowed)
         except Exception as e:
-            print(f"[research_brain] passage search failed: {e!r}")
+            print(f"[research_brain] passage search failed: {applog.why(e)}")
     for p in hits:
         where = f" p. {p['page']}" if p.get("page") else ""
         blocks.append(f"### [[{p['id']}]]{where}\n{(p.get('text') or '')[:900]}")
@@ -4362,7 +4362,7 @@ def _chat_context(idx: dict, q: str, history: list[dict], summary: str = "", all
         if public_only:
             hits = [p for p in hits if p["src"] in ("text", "abstract")]
     except Exception as e:  # passage index trouble must not break chat: whole notes still work
-        print(f"[research_brain] passage search failed: {e!r}")
+        print(f"[research_brain] passage search failed: {applog.why(e)}")
         hits = []
     named = [i for i in (named or []) if i in by_id]
     full_parts: list[str] = []
@@ -4373,7 +4373,7 @@ def _chat_context(idx: dict, q: str, history: list[dict], summary: str = "", all
             if public_only:
                 own = [p for p in own if p["src"] in ("text", "abstract")]
         except Exception as e:  # noqa: BLE001
-            print(f"[research_brain] passages of the named papers failed: {e!r}")
+            print(f"[research_brain] passages of the named papers failed: {applog.why(e)}")
             own = []
         seen = {(p["id"], p.get("page"), p["text"][:80]) for p in own}
         hits = own + [p for p in hits if (p["id"], p.get("page"), p["text"][:80]) not in seen]
@@ -4439,7 +4439,7 @@ def _chat_context(idx: dict, q: str, history: list[dict], summary: str = "", all
     except LookupError:
         pass
     except Exception as e:
-        print(f"[research_brain] idea cards for chat failed: {e!r}")
+        print(f"[research_brain] idea cards for chat failed: {applog.why(e)}")
     context = ("\n\n---\n".join(parts) + (f"\n\n---\nEARLIER CONVERSATION:\n{hist}" if hist else "")
                + f"\n\n---\nQUESTION: {q}")
     score: dict[str, float] = {}
@@ -4575,7 +4575,7 @@ def _described_paper(text: str, papers: list[dict]) -> list[str]:
     try:
         ranked = _chunk_index.papers_for(text, notes=[by[p["id"]] for p in papers if p["id"] in by], k=3)
     except Exception as e:  # noqa: BLE001
-        print(f"[research_brain] described paper: {e!r}")
+        print(f"[research_brain] described paper: {applog.why(e)}")
         return []
     allowed = {p["id"] for p in papers}
     ranked = [r for r in ranked or [] if r.get("id") in allowed]
@@ -4597,7 +4597,7 @@ def _strong_papers(q: str, history: list[dict], vis: dict) -> list[str]:
         hits = _chunk_index.search(f"{prev}\n{q}".strip(), k=12, per_note=1,
                                    notes=[n for n in vis.values() if n.get("type") in ("paper", "fragment")])
     except Exception as e:  # noqa: BLE001
-        print(f"[research_brain] library search for the general chat failed: {e!r}")
+        print(f"[research_brain] library search for the general chat failed: {applog.why(e)}")
         return []
     out = []
     for h in hits:
@@ -4666,7 +4666,7 @@ def _more_block(body, vis: dict, allowed: set | None = None) -> str:
         try:
             hits = [p for p in _chunk_index.search(words, k=8, per_note=2, notes=list(scope.values())) if p["id"] in scope]
         except Exception as e:  # noqa: BLE001
-            print(f"[research_brain] library search for the AI: {e!r}")
+            print(f"[research_brain] library search for the AI: {applog.why(e)}")
             hits = []
         hits = _relevant(hits)
         if not hits:
@@ -4707,7 +4707,7 @@ def _papers_block(queries: list[str], vis: dict) -> str:
         try:
             return fn(q, datetime.date(1900, 1, 1), limit=8) or []
         except Exception as e:  # noqa: BLE001  (offline, rate limited)
-            print(f"[research_brain] paper lookup for the AI ({getattr(fn, '__name__', fn)}): {e!r}")
+            print(f"[research_brain] paper lookup for the AI ({getattr(fn, '__name__', fn)}): {applog.why(e)}")
             return []
     with ThreadPoolExecutor(max_workers=4) as ex:
         lists = list(ex.map(one, jobs))
@@ -4893,7 +4893,7 @@ def _paper_chat_context(idx: dict, pid: str, q: str, history: list[dict], includ
         try:
             hits = [p for p in _chunk_index.search(query, k=k, per_note=k, notes=[paper]) if p["id"] == pid]
         except Exception as e:
-            print(f"[research_brain] passage search failed: {e!r}")
+            print(f"[research_brain] passage search failed: {applog.why(e)}")
         blocks = []
         for p in hits:
             block = f"### [[{pid}]]{passage_where(p)}\n{p['text']}"
@@ -4927,7 +4927,7 @@ def _paper_chat_context(idx: dict, pid: str, q: str, history: list[dict], includ
             rel_hits = [p for p in _chunk_index.search(query, k=8, per_note=2, notes=[by_id[r] for r in related])
                         if p["id"] in related]
         except Exception as e:
-            print(f"[research_brain] related passage search failed: {e!r}")
+            print(f"[research_brain] related passage search failed: {applog.why(e)}")
         blocks = []
         for p in rel_hits:
             n = by_id[p["id"]]
@@ -4993,7 +4993,7 @@ def _safe(fn):
     try:
         fn()
     except Exception as e:
-        print(f"[research_brain] background indexing failed: {e!r}")
+        print(f"[research_brain] background indexing failed: {applog.why(e)}")
 
 
 # ---------------------------------------------------------------- Zotero import
@@ -5257,7 +5257,7 @@ def _sse(gen, request: Request | None = None) -> StreamingResponse:
                 try:
                     gen.close()
                 except Exception as e:  # noqa: BLE001
-                    print(f"[research_brain] closing a stopped answer: {e!r}")
+                    print(f"[research_brain] closing a stopped answer: {applog.why(e)}")
             cancel_mod.end(st)
 
     def steps():
@@ -5419,7 +5419,7 @@ def _claude_sse(instruction: str, context: str, finish, purpose: str = "ask", so
     except HTTPException as e:
         yield live.sse("error", {"detail": str(e.detail)})
     except Exception as e:  # never leave the page waiting on a silent stream
-        print(f"[research_brain] streaming failed: {e!r}")
+        print(f"[research_brain] streaming failed: {applog.why(e)}")
         yield live.sse("error", {"detail": f"Streaming failed: {e}"})
 
 
@@ -5794,12 +5794,12 @@ def api_general_stream(body: GeneralIn, request: Request):
                 from . import finder as finder_mod
                 papers = finder_mod.from_answer(store, q, answer)
             except Exception as e:
-                print(f"[research_brain] papers from the web answer: {e!r}")
+                print(f"[research_brain] papers from the web answer: {applog.why(e)}")
             yield live.sse("done", {"answer": answer, "web": True, **extra, **({"papers": papers} if papers else {})})
         except AI_ERRORS as e:
             yield live.sse("error", {"detail": str(e)})
         except Exception as e:
-            print(f"[research_brain] web answer failed: {e!r}")
+            print(f"[research_brain] web answer failed: {applog.why(e)}")
             yield live.sse("error", {"detail": f"Streaming failed: {e}"})
         finally:
             if not counted and parts:  # stopped mid-answer: AI usage counts what came back before the stop
@@ -5901,7 +5901,7 @@ def _library_web_sse(body, instruction: str, context: str, images, extra: dict):
         except AI_ERRORS as e:
             yield live.sse("error", {"detail": str(e)})
         except Exception as e:
-            print(f"[research_brain] web answer in a library chat failed: {e!r}")
+            print(f"[research_brain] web answer in a library chat failed: {applog.why(e)}")
             yield live.sse("error", {"detail": f"Streaming failed: {e}"})
         finally:
             if not counted and parts:  # stopped mid-answer: AI usage counts what came back before the stop
@@ -6193,7 +6193,7 @@ def _live_sse(body, instruction: str, context: str, finish):
         sess = chat_session.session_for(key, agent, agents.model_for(agent.id) + "@" + agents.url_for(agent.id), SYSTEM,
                                         asked, _session_limit(agent, key))
     except chat_session.SessionError as e:
-        print(f"[research_brain] live chat unavailable, answering the usual way: {e}")
+        print(f"[research_brain] live chat unavailable, answering the usual way: {applog.why(e)}")
         yield from _claude_sse(instruction, context, finish, "chat", typed=_typed(body))
         return
     if not sess.lock.acquire(blocking=False):  # the same thread asked twice at once (another window)
@@ -6226,7 +6226,7 @@ def _live_sse(body, instruction: str, context: str, finish):
                     else:
                         yield ": keep-alive\n\n"
         except chat_session.SessionError as e:  # nothing of the answer yet: the usual way, with everything
-            print(f"[research_brain] live chat session failed, answering the usual way: {e}")
+            print(f"[research_brain] live chat session failed, answering the usual way: {applog.why(e)}")
             chat_session.drop(key)
             yield from _claude_sse(instruction, context, finish, "chat", typed=_typed(body))
             return
@@ -6246,7 +6246,7 @@ def _live_sse(body, instruction: str, context: str, finish):
         yield live.sse("error", {"detail": str(e.detail)})
     except Exception as e:  # never leave the page waiting on a silent stream
         chat_session.drop(key)
-        print(f"[research_brain] live chat failed: {e!r}")
+        print(f"[research_brain] live chat failed: {applog.why(e)}")
         yield live.sse("error", {"detail": f"Streaming failed: {e}"})
     finally:
         if not counted and parts:  # stopped or gone mid-answer: AI usage counts what came back
@@ -6538,7 +6538,7 @@ def api_topics_auto_sort(body: SortTopicsIn):
             raise ValueError("The AI replied, but not with a list of groups that could be used. Try again.")
     except (HTTPException, ValueError) as e:
         # no agent, or an answer that couldn't be used: the map's regions (local text similarity) instead
-        print(f"[research_brain] AI topic sorting fell back to regions: {e!r}", flush=True)
+        print(f"[research_brain] AI topic sorting fell back to regions: {applog.why(e)}", flush=True)
         by, why = "regions", _sort_failure(e)
         groups = _region_groups(ids)
     out, placed = [], 0
@@ -6553,7 +6553,7 @@ def api_topics_auto_sort(body: SortTopicsIn):
                 existing[name.casefold()] = made
                 slug, new = made["slug"], True
         except topics_mod.TopicError as e:
-            print(f"[research_brain] couldn't file papers under {name!r}: {e}")
+            print(f"[research_brain] couldn't file {len(members)} papers under a region: {applog.why(e)}")
             continue
         placed += len(members)
         out.append({"name": name, "slug": slug, "count": len(members), "new": new})
@@ -6647,7 +6647,7 @@ def api_topics_reorganize_plan(body: ReorgPlanIn):
             if not groups:
                 raise ValueError("The AI replied, but not with a list of groups that could be used. Try again.")
         except (HTTPException, ValueError) as e:
-            print(f"[research_brain] AI reorganizing fell back to regions: {e!r}", flush=True)
+            print(f"[research_brain] AI reorganizing fell back to regions: {applog.why(e)}", flush=True)
             by, why, groups = "regions", _sort_failure(e), _region_groups(ids)
     placed = {m for _, mem in groups for m in mem}
     unplaced = [i for i in ids if i not in placed]
@@ -6712,7 +6712,7 @@ def _memory_topics() -> dict | None:
     try:
         return memory_mod.topics_snapshot(store, list(index()["by_id"].values()))
     except Exception as e:
-        print(f"[research_brain] topics for memory failed: {e!r}")
+        print(f"[research_brain] topics for memory failed: {applog.why(e)}")
         return None
 
 
@@ -6733,7 +6733,7 @@ def _refresh_core() -> None:
     try:
         memory.refresh_core(_memory_key(), _build_core)
     except Exception as e:
-        print(f"[research_brain] memory map failed: {e!r}")
+        print(f"[research_brain] memory map failed: {applog.why(e)}")
 
 
 @_on_life("startup")
@@ -6846,7 +6846,7 @@ def _research_seed(q: str, history: list[dict], run) -> tuple[str, list[dict]]:
     try:
         hits = agent_tools._passage_rows(_Lib.passages(query, budget.get("research_seed"), 2))
     except Exception as e:
-        print(f"[research_brain] research pre-seed failed: {e!r}")
+        print(f"[research_brain] research pre-seed failed: {applog.why(e)}")
         hits = []
     run.add_passages(hits)
     ids = list(dict.fromkeys(p["id"] for p in hits))
@@ -7051,7 +7051,7 @@ def _research_sse(body: ResearchIn, gather: str = ""):
     except HTTPException as e:
         yield live.sse("error", {"detail": str(e.detail)})
     except Exception as e:  # never leave the page waiting on a silent stream
-        print(f"[research_brain] research failed: {e!r}")
+        print(f"[research_brain] research failed: {applog.why(e)}")
         yield live.sse("error", {"detail": f"Research failed: {e}"})
     finally:
         agent_mod.close_run(run)
@@ -7204,7 +7204,7 @@ def _fragments_changed(parent: str, fid: str) -> None:
     try:
         event_bus.publish({"type": "fragments-changed", "parent": parent, "ids": [fid]})
     except Exception as e:
-        print(f"[research_brain] couldn't publish a highlight change: {e!r}")
+        print(f"[research_brain] couldn't publish a highlight change: {applog.why(e)}")
 
 
 api_restore_fragment, api_import_url = fragments_api.install(
@@ -7296,7 +7296,7 @@ def _match_question(text: str) -> dict | None:
             return None
         return {"id": qid, "title": idx["by_id"][qid]["title"], "score": round(score, 3)}
     except Exception as e:
-        print(f"[research_brain] question match for a paper search failed: {e!r}")
+        print(f"[research_brain] question match for a paper search failed: {applog.why(e)}")
         return None
 
 

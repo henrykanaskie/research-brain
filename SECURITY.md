@@ -154,7 +154,8 @@ nothing it could sign in with.
   real `.pdf` files that start with `%PDF`. Zotero itself is never modified (the app reads a copy of its
   database).
 - No note content is logged. The server log (`~/Library/Logs/research_brain.log` with the login agent)
-  holds only start-up messages and errors. There is no telemetry and no analytics.
+  holds only start-up messages and errors: what kind of error and where in the code, not what you typed, dropped or
+  named. An item is named there by its id, which is made from its title. There is no telemetry and no analytics.
 
 ### Untrusted content (answers steered by a paper, templates, library zips)
 

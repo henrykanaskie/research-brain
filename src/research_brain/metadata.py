@@ -52,7 +52,7 @@ from pathlib import Path
 from typing import Any, Callable
 from urllib.parse import quote, urlencode, urlsplit, unquote
 
-from . import fsio
+from . import applog, fsio
 from . import urlfetch
 
 # ---------------------------------------------------------------------------------------------- settings
@@ -1601,7 +1601,7 @@ class _Worker:
                     job["publish"]({"type": "notes-changed", "ids": [nid], "reason": "metadata",
                                     "source": out.get("source") or ""})
             except Exception as e:
-                print(f"[research_brain] metadata lookup for {nid} failed: {e!r}")
+                print(f"[research_brain] metadata lookup for {nid} failed: {applog.why(e)}")
             finally:
                 with self.cv:
                     self.pending.pop(nid, None)
@@ -1624,7 +1624,7 @@ def schedule(store, nid: str, *, wait: float = 0.0, publish=None, **kw) -> bool:
         ev = _worker.submit(store, nid, publish, kw)
         return ev.wait(wait) if wait > 0 else False
     except Exception as e:
-        print(f"[research_brain] metadata lookup for {nid} not started: {e!r}")
+        print(f"[research_brain] metadata lookup for {nid} not started: {applog.why(e)}")
         return False
 
 
