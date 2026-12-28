@@ -8284,7 +8284,7 @@
     const keep = thread.filter((m, i, a) => !m.pending && !m.error && !m.failed && !(a[i + 1] && a[i + 1].error)).slice(-PAPER_THREAD_MAX)
       .map((m) => ({ role: m.role, content: m.content, ...(m.sel ? { sel: m.sel } : {}), ...(m.sources ? { sources: m.sources } : {}), ...(m.views ? { views: m.views } : {}), ...(m.cards ? { cards: m.cards } : {}),
         ...(m.regionEdit ? { regionEdit: m.regionEdit } : {}), ...(m.citecheck ? { citecheck: m.citecheck } : {}),
-        ...(m.cut ? { cut: true } : {}), ...(m.stopped ? { stopped: true } : {}), ...((m.notes || []).length ? { notes: m.notes } : {}), ...(m.withheld ? { withheld: m.withheld } : {}), ...(m.week ? { week: m.week } : {}), ...(m.weeks ? { weeks: m.weeks } : {}),
+        ...(m.cut ? { cut: true } : {}), ...(m.stopped ? { stopped: true } : {}), ...((m.notes || []).length ? { notes: m.notes } : {}), ...(m.withheld ? { withheld: m.withheld } : {}), ...(m.left_out ? { left_out: m.left_out } : {}), ...(m.week ? { week: m.week } : {}), ...(m.weeks ? { weeks: m.weeks } : {}),
         ...((m.images || []).length || m.imagesDropped ? { imagesDropped: (m.images || []).length || m.imagesDropped } : {}) }));  // images: only how many
     try { keep.length ? localStorage.setItem(`rb.paperChat.${id}`, JSON.stringify(keep)) : localStorage.removeItem(`rb.paperChat.${id}`); } catch { /* storage unavailable */ }
   }
@@ -8313,7 +8313,7 @@
       ...(m.deep ? { deep: m.deep } : {}),  // a deep research run it suggests (deepOffer)
       ...(m.citecheck ? { citecheck: m.citecheck } : {}),  // citations that could not be confirmed (static/citecheck.js)
       ...(m.pin ? { pin: { b: m.pin.b | 0 } } : {}),  // a part of it you pinned (paintChatMarks)
-      ...(m.cut ? { cut: true } : {}), ...(m.stopped ? { stopped: true } : {}), ...((m.notes || []).length ? { notes: m.notes } : {}), ...(m.withheld ? { withheld: m.withheld } : {}), ...(m.week ? { week: m.week } : {}), ...(m.weeks ? { weeks: m.weeks } : {}),
+      ...(m.cut ? { cut: true } : {}), ...(m.stopped ? { stopped: true } : {}), ...((m.notes || []).length ? { notes: m.notes } : {}), ...(m.withheld ? { withheld: m.withheld } : {}), ...(m.left_out ? { left_out: m.left_out } : {}), ...(m.week ? { week: m.week } : {}), ...(m.weeks ? { weeks: m.weeks } : {}),
       ...((m.images || []).length || m.imagesDropped ? { imagesDropped: (m.images || []).length || m.imagesDropped } : {}) }));
   // images aren't kept with a saved conversation (only how many there were): "[2 images attached]"
   function imagesNote(n) { return `${n} image${n === 1 ? '' : 's'} attached`; }
@@ -8749,7 +8749,7 @@
           askNotes(m),
           h('div', { class: 'msg-body md', html: renderAnswerMD(noRegionBlock(noMemoryTag(noAskMarkers(m.content)))) }),
           m.stopped ? h('div', { class: 'msg-stopped', text: 'Stopped' }) : null,
-          window.__rbRegionEdit ? window.__rbRegionEdit.card(m) : null, metaBar, window.__rbWeeks ? window.__rbWeeks.footer(m) : null, window.__rbVision ? window.__rbVision.footer(m) : null, chatPapers(m), gradedHelpBar(m, i), deepOffer(m),
+          window.__rbRegionEdit ? window.__rbRegionEdit.card(m) : null, metaBar, window.__rbPrivacy ? window.__rbPrivacy.leftOutLine(m) : null, window.__rbWeeks ? window.__rbWeeks.footer(m) : null, window.__rbVision ? window.__rbVision.footer(m) : null, chatPapers(m), gradedHelpBar(m, i), deepOffer(m),
           (m.remembered || []).length ? h('div', { class: 'msg-remembered', title: 'Saved to Memory › About you, which every chat uses. Edit or delete it there.' },
             h('span', { class: 'lbl', text: 'Remembered' }), ' ', m.remembered.join(' '), ' ',
             h('button', { class: 'btn btn-text btn-sm', type: 'button', text: 'Memory', onclick: () => { const mm = window.__rbMemory; if (mm && mm.open) mm.open(); } })) : null)));
@@ -9244,7 +9244,7 @@
         ...(r.papers && (r.papers.items || []).length ? { papers: r.papers.items } : {}),
         ...(r.intent ? { intent: r.intent } : {}), ...((r.views || []).length ? { views: r.views } : {}), ...(!keep && r.cards ? { cards: r.cards } : {}),
         ...(r.more && r.more.deep ? { deep: r.more.deep } : {}),
-        ...(!keep && r.withheld ? { withheld: r.withheld } : {}), ...(!keep && r.week ? { week: r.week } : {}),
+        ...(!keep && r.withheld ? { withheld: r.withheld } : {}), ...(!keep && r.left_out ? { left_out: r.left_out } : {}), ...(!keep && r.week ? { week: r.week } : {}),
         ...(!keep && (r.notes || []).length ? { notes: [...(pending.notes || []), ...r.notes].slice(0, 6) } : {}),  // papers searched in place of web search (app/litsearch.py)  // private notes that matched and were not sent (static/privacy.js)
         ...(!keep && r.citecheck ? { citecheck: r.citecheck } : {}) });  // (static/citecheck.js) what was asked for (app/intent.py): static/harness.js offers it if missing
       if (!r.cut) {

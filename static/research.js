@@ -200,7 +200,7 @@
         }
       }, ctl && ctl.signal);
       await live.drain();
-      Object.assign(msg, { pending: false, live: '', saying: '', content: r.answer || text, sources: r.sources || [], passages: r.passages || [], ...(r.cards ? { cards: r.cards } : {}),
+      Object.assign(msg, { pending: false, live: '', saying: '', content: r.answer || text, sources: r.sources || [], passages: r.passages || [], ...(r.cards ? { cards: r.cards } : {}), ...(r.left_out ? { left_out: r.left_out } : {}),
         ...(r.citecheck ? { citecheck: r.citecheck } : {}),  // static/citecheck.js marks what could not be confirmed
         steps: r.steps || msg.steps, timing: r.timing || {}, ended: r.ended, elapsed: Date.now() - msg.start });
     } catch (e) {
@@ -299,7 +299,7 @@
       // region changes it proposes: a card with Apply (static/regionedit.js), not the JSON
       h('div', { class: 'msg-body md', html: renderMD(window.__rbRegionEdit ? window.__rbRegionEdit.strip(m.content) : m.content) }),
       m.stopped ? h('div', { class: 'msg-stopped', text: 'Stopped' }) : null,
-      window.__rbRegionEdit ? window.__rbRegionEdit.card(m) : null, src, rb.chatPassages(m)));
+      window.__rbRegionEdit ? window.__rbRegionEdit.card(m) : null, src, rb.chatPassages(m), window.__rbPrivacy ? window.__rbPrivacy.leftOutLine(m) : null));
   }
   function retry(i) {
     const m = S.chat[i];

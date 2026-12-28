@@ -134,6 +134,39 @@ def test_the_answer_says_which_private_notes_were_not_sent(ctx, server):
     assert [e for e in errors if "access control checks" not in e] == []  # (WebKit: a request the reload cut short)
 
 
+def test_the_answer_says_when_earlier_answers_were_left_out(ctx, server):
+    """A chat about a paper that is made private later: one line under the next answer, and it stays with the chat."""
+    _post(server, "/api/chats/library", {}, method="DELETE")
+    paper = _post(server, "/api/notes", {"type": "paper", "title": "Numbat plume", "abstract": "The numbat plume was measured."})
+    page = ctx.new_page()
+    page.goto(server["base"] + "/")
+    page.wait_for_function("window.__rb && window.__rb.S && window.__rb.S.nodes.size && window.__rbPrivacy")
+    page.evaluate("localStorage.setItem('rb.chatMode', JSON.stringify('quick'))")
+    page.locator("#btn-chat").click()
+    answers = page.locator("#chat-log .msg.assistant .msg-body.md:not(.chat-live)")
+
+    def ask(q: str, md: str, n: int):
+        page.locator("#chat-input").fill(_ask(q, md))
+        page.locator("#btn-chat-send").click()
+        expect(answers).to_have_count(n, timeout=20000)
+        expect(answers.last).to_contain_text(md, timeout=20000)
+        return page.locator("#chat-log .msg.assistant").last.locator(".msg-left-out")
+    expect(ask("How wide is the numbat plume?", "It is wide.", 1)).to_have_count(0)  # (it does not cite the paper)
+    expect(ask("And why?", "Because.", 2)).to_have_count(0)
+    _post(server, f"/api/notes/{paper['id']}/privacy", {"private": True})
+    line = ask("Go on.", "More.", 3)
+    said = "2 earlier answers were left out of what "
+    expect(line).to_contain_text(said)
+    expect(line).to_contain_text("they drew on something that is private now.")
+    if SHOTS:
+        page.screenshot(path=os.path.join(SHOTS, f"left-out-{ctx.browser.browser_type.name}.png"))
+    page.wait_for_timeout(1200)
+    page.reload()
+    page.wait_for_function("window.__rb && window.__rb.S && window.__rbPrivacy")
+    page.locator("#btn-chat").click()
+    expect(page.locator("#chat-log .msg-left-out")).to_have_count(1, timeout=20000)
+
+
 def test_the_send_log_says_when_pictures_went(ctx, server):
     """Library settings > Privacy > What was sent to AI: the size of the text, and the pictures beside it."""
     row = {"at": "2026-12-28T10:00:00+00:00", "agent_name": "Claude Code", "model": "", "items": [], "chars": 1200}

@@ -227,5 +227,14 @@
       el('span', { text: `${sentSummary} · Private notes stayed local` }));
   }
 
-  window.__rbPrivacy = { settingsSection, renderLock, withheldLine };
+  /** Under an answer the AI wrote without some of the earlier ones (app/chats.py left_out; the message's `left_out`). */
+  function leftOutLine(m) {
+    const n = Number(m && m.left_out) || 0, who = window.RB && window.RB.aiName ? window.RB.aiName() : 'the AI';
+    if (!n) return null;
+    return el('div', { class: 'msg-remembered msg-left-out' }, el('span', { class: 'lbl', text: 'Not shared' }), ' ',
+      n === 1 ? `1 earlier answer was left out of what ${who} was sent: it drew on something that is private now.`
+        : `${n} earlier answers were left out of what ${who} was sent: they drew on something that is private now.`);
+  }
+
+  window.__rbPrivacy = { settingsSection, renderLock, withheldLine, leftOutLine };
 })();

@@ -188,6 +188,12 @@ def history_for_ai(history: list, agent) -> list:
             if _private_for(m, agent) else m for m in history]
 
 
+def left_out(history: list) -> dict:
+    """How many answers history_for_ai left out, for the page to say so ({} when none)."""
+    n = sum(m.get("content") == LEFT_OUT for m in history or [])
+    return {"left_out": n} if n else {}
+
+
 def summary_for_ai(text: str, agent) -> str:
     """A condensed conversation as it may go to an AI: without the lines that cite or drew on something private."""
     return "\n".join(_FROM.sub("", ln) for ln in (text or "").splitlines() if not cites_private(ln, agent))
@@ -243,6 +249,8 @@ def _clean(m: dict) -> dict | None:
     if isinstance(wh, dict) and m["role"] == "assistant" and isinstance(wh.get("n"), int) and 0 <= wh["n"] <= 100000:
         out["withheld"] = {"n": wh["n"], "ids": [str(i)[:200] for i in (wh.get("ids") or [])[:5] if isinstance(i, str)]
                            if isinstance(wh.get("ids"), list) else []}
+    if m["role"] == "assistant" and isinstance(m.get("left_out"), int) and 0 < m["left_out"] <= 100000:  # see left_out: shown, never sent
+        out["left_out"] = int(m["left_out"])
     wk = m.get("week")  # the weekly memory that went along (app/weeks_api.py): shown under the answer, never sent
     if isinstance(wk, dict) and m["role"] == "assistant":
         keep_wk = {}

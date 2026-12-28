@@ -354,3 +354,20 @@ def test_an_answer_that_drew_on_a_private_item_without_citing_it_is_left_out(ser
         c.delete("/api/chats/library")
         c.delete("/api/chats/general")
         srv.store.update(ids[0], {"private": False})
+
+
+def test_you_are_told_when_earlier_answers_were_left_out(server):  # noqa: F811
+    srv, c = server
+    _use(srv, FakeBackend(script=['{"action": "answer", "text": "Yes."}'] * 9))
+    ids = [_add(c, **p) for p in PAPERS]
+    past = _talked(ids)
+
+    def told() -> list:
+        body = {"question": "Why?", "history": past}
+        out = [c.post("/api/chat", json=body).json()]
+        return [x.get("left_out") for x in out + [_sse(c.post(f"/api/{u}/stream", json=body).text)[-1][1] for u in ("chat", "general", "research")]]
+    assert told() == [None] * 4
+    _hide(c, ids[0])
+    assert told() == [1] * 4
+    c.put("/api/chats/library", json={"messages": [{"role": "user", "content": "Why?"}, {"role": "assistant", "content": "Yes.", "left_out": 1}]})
+    assert c.get("/api/chats/library").json()["messages"][1]["left_out"] == 1

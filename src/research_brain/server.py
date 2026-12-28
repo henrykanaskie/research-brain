@@ -3607,6 +3607,7 @@ def _routed(question: str, context: str, extra: dict, make: str = "", mimic: str
     from . import cards_api, formats, intent, private_notice
     extra["_question"] = question  # _chat_out: slides learn their length and purpose from it
     context = private_notice.apply(context, question, extra, index, embedder, _ai_agent())  # matching private notes were withheld
+    extra.update(chats_mod.left_out(history))  # earlier answers it was not sent: the page says so (static/privacy.js)
     cards = cards_api.given(context)
     if cards:  # each has a lock of its own: the page sends them with the answer from then on (app/chats.py drew_on)
         extra["cards"] = sorted(cards)
@@ -7052,7 +7053,7 @@ def _research_sse(body: ResearchIn, gather: str = ""):
         passages = sorted(run.passages, key=lambda p: (p["id"] not in cited,))[:16]
         from . import citecheck
         yield live.sse("done", {"answer": answer, "sources": _research_sources(run, answer), "passages": passages,
-                                "steps": steps, "timing": timing, "ended": ended["reason"], "mode": "research",
+                                "steps": steps, "timing": timing, "ended": ended["reason"], "mode": "research", **chats_mod.left_out(body.history),
                                 **({"cards": cards} if (cards := sorted(i for i in run.told if i.startswith("c_"))) else {}),
                                 **citecheck.for_answer(answer, run.passages, lambda: index()["by_id"], _fulltext)})
     except AI_ERRORS as e:
