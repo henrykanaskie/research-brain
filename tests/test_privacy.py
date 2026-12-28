@@ -288,8 +288,10 @@ def test_audit_log_and_rotation(lib, monkeypatch):
     monkeypatch.setattr(P, "LOG_MAX_BYTES", 600)
     for i in range(10):
         P.log_send(b, f"p{i}", [paper["id"]], i)
-    assert (s.root / "state" / "ai_log.1.jsonl").exists()
-    assert (s.root / "state" / "ai_log.jsonl").stat().st_size <= 600
+        assert P.log_reply(b, 10 + i)
+    for name in ("ai_log", "ai_replies"):  # what was sent, and how much came back
+        assert (s.root / "state" / f"{name}.1.jsonl").exists(), name
+        assert (s.root / "state" / f"{name}.jsonl").stat().st_size <= 600, name
     got = P.read_log(5)
     assert [x["purpose"] for x in got] == ["p9", "p8", "p7", "p6", "p5"]
 
