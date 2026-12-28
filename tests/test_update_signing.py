@@ -506,3 +506,35 @@ def test_install_sh_installs_nothing_when_a_file_is_not_the_one_latest_json_desc
     v = re.search(r'UV_VERSION="(\d+\.\d+\.\d+)"', s).group(1)
     assert re.search(r'UV_INSTALLER_SHA256="[0-9a-f]{64}"', s) and f'$UvVersion = "{v}"' in ps and re.search(r'\$UvInstallerSha256 = "[0-9a-f]{64}"', ps)
     assert "astral.sh/uv/install" not in s + ps and "| sh" not in s and "| iex" not in ps  # nothing piped into a shell unchecked
+
+
+def test_the_installers_run_uvs_installer_only_when_it_is_the_one_they_name(tmp_path):
+    """install.sh, run with a download that is another file: it is not run. With the file it names, it is."""
+    lab = _release(tmp_path, signing.TEST_KEY, name="lab")
+    home, binx, ran = tmp_path / "home", tmp_path / "bin", tmp_path / "ran"
+    home.mkdir(); binx.mkdir()
+    script = f"touch '{ran}'\n"
+    (tmp_path / "served").write_text(script)
+    fakes = {"curl": f'while [ "$1" != -o ]; do shift; done; cp "{tmp_path / "served"}" "$2"'}  # what the network gives
+    fakes.update({p: "exit 1" for p in ("python3", "python3.10", "python3.11", "python3.12", "python3.13")})  # it ends after uv
+    for name, body in fakes.items():
+        (binx / name).write_text(f"#!/bin/bash\n{body}\n")
+        (binx / name).chmod(0o755)
+    env = {"HOME": str(home), "PATH": f"{binx}:/usr/bin:/bin", "RB_NO_DESKTOP": "1", "TMPDIR": str(tmp_path)}
+    if shutil.which("uv", path=env["PATH"]):
+        pytest.skip("uv is installed for the whole system: the installer gets none")
+    text = (ROOT / "install.sh").read_text(encoding="utf-8")
+
+    def install(sh):
+        (lab / "install.sh").write_text(sh, encoding="utf-8")
+        return subprocess.run(["bash", str(lab / "install.sh")], cwd=lab, env=env, capture_output=True, text=True, timeout=60)
+    r = install(text)
+    assert "Installing uv" in r.stdout and "Couldn't install uv" in r.stdout and not ran.exists(), r
+    import hashlib
+    import re
+    install(re.sub(r'(?<=UV_INSTALLER_SHA256=")[0-9a-f]{64}', hashlib.sha256(script.encode()).hexdigest(), text))
+    assert ran.exists()
+    # Windows' installer can't be run here: what it downloads is run in one place, inside the comparison
+    ps = (ROOT / "install.ps1").read_text(encoding="utf-8")
+    assert ps.count("-File $UvPs1") == 1 and re.search(
+        r"if \(\(Get-FileHash -Algorithm SHA256 -LiteralPath \$UvPs1\)\.Hash -eq \$UvInstallerSha256\) \{\s*\n[^\n}]*-File \$UvPs1", ps)
