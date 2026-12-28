@@ -144,6 +144,10 @@ def test_found_papers_that_are_private_in_the_library_are_not_named_to_the_ai(se
         fb = Recorder(replies=['{"action": "done"}'])
         go(fb)
         assert found[1]["title"] in fb.prompts[0] and "Quokka" not in fb.prompts[0]
+    # nor may it go along as the question's evidence (in its summary and its directions)
+    by_id = {n["id"]: n for n in srv.store.all()}
+    may = {e["title"]: Q.evidence_allowed(e, by_id) for e in Q.load(srv.store, q["id"])["items"]}
+    assert may == {found[0]["title"]: False, found[1]["title"]: True}
 
 
 def test_connections_leave_out_a_paper_made_private_between_batches(server, monkeypatch):
