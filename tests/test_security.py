@@ -178,6 +178,8 @@ def test_security_headers_csp_and_revalidation(live):
             assert f"'sha256-{digest}'" in csp["script-src"], page
     j = requests.get(live.base + "/api/status", timeout=10)
     assert j.headers["X-Content-Type-Options"] == "nosniff" and "Content-Security-Policy" not in j.headers
+    for page in ("/docs", "/redoc"):  # FastAPI's own pages, which load scripts from a CDN
+        assert requests.get(live.base + page, timeout=10).status_code == 404, page
 
     for path in ("/", "/static/app.js", "/static/style.css"):
         status, headers, _ = raw_request(live.port, f"GET {path} HTTP/1.1\nHost: 127.0.0.1:{live.port}\nConnection: close\n")
