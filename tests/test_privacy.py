@@ -283,6 +283,42 @@ def test_backend_wrapper_is_the_choke_point(lib):
         agents.unregister("wrapped")
 
 
+def test_the_text_sent_with_pictures_is_checked_and_logged_once(lib):
+    """The calls that take pictures were wrapped only to count their answers, so the text beside the pictures went
+    out unchecked when a caller used the backend itself, as writing out handwriting did."""
+    s, P = lib
+    from research_brain import agents
+    s.create({"type": "note", "title": "Idea", "body": IDEA})
+    P.refresh()
+
+    class Sees(FakeBackend):
+        reads_images = True
+
+        def ask_images(self, prompt, images, *, system="", timeout=180):
+            self.prompts.append(prompt)
+            return "An answer."
+
+    class SeesStreaming(Sees):
+        def stream_images(self, prompt, images, *, system="", heartbeat=None):
+            self.prompts.append(prompt)
+            yield "An answer."
+    pic = [("image/png", "aGk=")]
+    for fb in (Sees("sees"), SeesStreaming("seesstream")):
+        agents.register(fb)
+        try:
+            with pytest.raises(P.PrivacyError):
+                fb.ask_images("Describe these. " + IDEA, pic)
+            if hasattr(fb, "stream_images"):
+                with pytest.raises(P.PrivacyError):
+                    list(fb.stream_images("Describe these. " + IDEA, pic))
+            assert fb.prompts == []
+            before = len(P.read_log(50))
+            assert "".join(agents.stream_images("What is this?", "A plot.", pic, backend=fb, purpose="chat")) == "An answer."
+            assert [e["purpose"] for e in P.read_log(50)][:len(P.read_log(50)) - before] == ["chat"]
+        finally:
+            agents.unregister(fb.id)
+
+
 # ---------------------------------------------------------------- the server
 @pytest.fixture()
 def server(tmp_path, monkeypatch):

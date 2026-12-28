@@ -36,7 +36,7 @@ def register(backend: Backend) -> Backend:
 
 
 # ---------------------------------------------------------------- the privacy choke point (app/privacy.py)
-# Every backend's ask / ask_stream / ask_parts / stream_parts is wrapped when it is registered, so nothing
+# Every backend's ask / ask_stream / ask_parts / stream_parts / ask_images / stream_images is wrapped when it is registered, so nothing
 # reaches a model without privacy.check_send: [[links]] to private notes are scrubbed, any private id or
 # copied private text refuses the call (PrivacyError, an AgentError) and the send is written to the audit
 # log. Callers that know more (the purpose, e.g. "chat") call guard_send first; the wrapper then sees the
@@ -162,16 +162,20 @@ def _guard_backend(b: Backend) -> None:
             return _counted_stream(b, iter(fn(instruction, context, system, *a, **kw)), p)
         return parts
 
-    def wrap_images(fn):  # not a text send (the privacy check is the caller's), but its answer counts
+    def wrap_images(fn):  # the text is checked like any other; the pictures can't be (they are what you attached)
         @functools.wraps(fn)
         def ask_images(prompt, images, *a, **kw):
-            return _counted_call(b, fn, prompt, images, *a, purpose=_take_purpose(), **kw)
+            p = _take_purpose()
+            (prompt,) = guard_send(b, "other", prompt)
+            return _counted_call(b, fn, prompt, images, *a, purpose=p, **kw)
         return ask_images
 
     def wrap_stream_images(fn):
         @functools.wraps(fn)
         def stream_images(prompt, images, *a, **kw):
-            return _counted_stream(b, iter(fn(prompt, images, *a, **kw)), _take_purpose())
+            p = _take_purpose()
+            (prompt,) = guard_send(b, "other", prompt)
+            return _counted_stream(b, iter(fn(prompt, images, *a, **kw)), p)
         return stream_images
 
     for name, wrap in (("ask", wrap_plain), ("ask_stream", wrap_stream), ("ask_web_stream", wrap_stream),
@@ -498,7 +502,8 @@ def stream_images(instruction: str, context: str, images: list[tuple[str, str]],
     b = backend or active()
     if not getattr(b, "reads_images", False):
         raise AgentError(f"Your AI agent ({b.name}) can't read images; switch to Claude, or a local vision model.")
-    instruction, context = guard_send(b, purpose, instruction, context, sources=sources, typed=typed)
+    instruction, context = guard_send(b, purpose, instruction, context, sources=sources,
+                                      approve=lambda c: [join_parts(*c)], typed=typed)
     prompt = join_parts(instruction, context)
     if hasattr(b, "stream_images"):
         yield from b.stream_images(prompt, images, system=system, heartbeat=heartbeat, **answer_kw(b, purpose))

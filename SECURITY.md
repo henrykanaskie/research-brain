@@ -563,8 +563,9 @@ lock on private nodes.
 - Sent as before: shareable papers, fragments, summaries and notes that the question needs, and what you type.
 
 **The choke point.** Context builders filter first, but the guarantee is one check in the agents layer
-(`src/research_brain/agents/__init__.py` → `privacy.check_send`): every backend's `ask`, `ask_stream`, `ask_parts` and
-`stream_parts` is wrapped when it is registered, every turn of the app-driven Research loop goes through it,
+(`src/research_brain/agents/__init__.py` → `privacy.check_send`): every backend's `ask`, `ask_stream`, `ask_parts`,
+`stream_parts`, `ask_images` and `stream_images` is wrapped when it is registered (the text is checked; pictures cannot
+be, and neither are the app's own fixed instructions), every turn of the app-driven Research loop goes through it,
 and so do the Claude native Research path's context and each tool result. Before anything is sent it scrubs
 links to private notes, then refuses the call (*"This includes private notes …, so nothing was sent"*) if a
 private id appears (inside `[[…]]`, or bare when it has three or more hyphenated parts) or private text appears.
