@@ -646,3 +646,14 @@ def test_refresh_endpoint_and_disabled_means_no_requests(app_env, net, monkeypat
     assert server.metadata.schedule(server.store, n["id"], wait=1) is False
     assert c.post(f"/api/notes/{n['id']}/refresh-metadata").status_code == 503
     assert len(net.calls) == n0, net.calls[n0:]
+
+
+def test_an_arxiv_feed_that_declares_its_own_entities_is_not_parsed():
+    """Wherever the declaration stands: a long comment before it changes nothing."""
+    from research_brain.metadata import csl_from_arxiv
+    feed = ('<feed xmlns="http://www.w3.org/2005/Atom"><entry><id>http://arxiv.org/abs/1706.03762v1</id>'
+            '<title>{}</title></entry></feed>')
+    assert csl_from_arxiv(feed.format("Attention"))[0]["title"] == "Attention"
+    declared = '<!DOCTYPE feed [<!ENTITY t "Attention">]>'
+    for before in ("", f"<!--{'x' * 9000}-->"):
+        assert csl_from_arxiv(before + declared + feed.format("&t;")) is None

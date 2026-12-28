@@ -820,7 +820,7 @@ ATOM = {"a": "http://www.w3.org/2005/Atom", "arxiv": "http://arxiv.org/schemas/a
 
 
 def _safe_xml(text: str):
-    if re.search(r"<!(DOCTYPE|ENTITY)", text[:4000], re.I):
+    if re.search(r"<!(DOCTYPE|ENTITY)", text, re.I):
         raise MetaError("refusing XML with a DOCTYPE/ENTITY declaration")
     return ET.fromstring(text)
 
