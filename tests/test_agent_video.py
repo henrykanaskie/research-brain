@@ -65,8 +65,11 @@ def test_build_cmd_isolation_flags(tmp_path, monkeypatch):
             settings_file = scratch / agent_video.SRT_SETTINGS
             assert cmd[:5] == ["/opt/sandbox/bin/srt", "--settings", str(settings_file), "--", "/usr/bin/claude"]
             s = json.loads(settings_file.read_text(encoding="utf-8"))
-            assert s["network"]["allowedDomains"] == ["api.anthropic.com", "claude.ai", "platform.claude.com"]
+            # nothing but these: a setting that is added (sockets, Apple events, a weaker sandbox) would open more
+            assert set(s) == {"network", "filesystem"}
+            assert s["network"] == {"allowedDomains": ["api.anthropic.com", "claude.ai", "platform.claude.com"], "deniedDomains": []}
             fs = s["filesystem"]
+            assert set(fs) == {"denyRead", "allowRead", "allowWrite", "denyWrite"}
             home = str(Path.home())
             assert home in fs["denyRead"] and "/lib/vault" in fs["denyRead"] and "/lib/papers" in fs["denyRead"]
             assert str(paths.user_data_dir()) in fs["denyRead"]  # the access token and settings
@@ -87,17 +90,18 @@ def test_build_cmd_isolation_flags(tmp_path, monkeypatch):
             settings_file = scratch / ".rb-studio-settings.json"
             assert settings_file.exists()
             s = json.loads(settings_file.read_text(encoding="utf-8"))
-            assert s["allowNonWorkspaceAccess"] is False
-            assert s["enableTerminalSandbox"] is True
-            assert s["disableSlashCommands"] is True
+            assert s == {"toolPermission": "auto", "allowNonWorkspaceAccess": False, "enableTerminalSandbox": True,
+                         "permissions": {"deny": ["read_url(*)", "execute_url(*)", "mcp(*)"], "allow": [], "ask": []},
+                         "disableSlashCommands": True, "notifications": False}
             assert str(scratch) in env["HOME"]
         elif bid == "codex":
             assert "--ephemeral" in cmd
             assert "--ignore-user-config" in cmd
             assert "--ignore-rules" in cmd
-            assert "--sandbox" in cmd
-            assert "workspace-write" in cmd
-            assert str(scratch) in cmd
+            assert cmd[cmd.index("--sandbox") + 1] == "workspace-write" and cmd[cmd.index("--cd") + 1] == str(scratch)
+            assert {cmd[i + 1] for i, a in enumerate(cmd) if a == "-c"} == {
+                'approval_policy="never"', 'web_search="disabled"', "mcp_servers={}", 'history.persistence="none"',
+                "analytics.enabled=false", "feedback.enabled=false", "check_for_update_on_startup=false"}
             assert "OPENAI_API_KEY" not in env
 
 
