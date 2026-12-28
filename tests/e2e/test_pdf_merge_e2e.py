@@ -132,3 +132,23 @@ def test_joining_a_private_paper_says_that_the_result_is_private(ctx, server):
     expect(page.locator("#toasts .toast", has_text="has its PDF now")).to_be_visible(timeout=TIMEOUT)
     assert api(server, "GET", f"/api/notes/{a['id']}")["private"] is True
     assert not page.errors, page.errors
+
+
+def test_directions_saved_as_a_note_are_a_private_note(ctx, server):
+    """As the button says, also when new notes are shareable in this library."""
+    clear_vault(server)
+    q = api(server, "POST", "/api/notes", {"type": "question", "title": "Why do sheaths form?", "private": False})
+    before = api(server, "GET", "/api/privacy")["settings"]["private_by_default"]
+    api(server, "PUT", "/api/privacy/settings", {"private_by_default": []})
+    try:
+        page = open_app(ctx, server)
+        run = {"at": "2026-01-02T03:04:05Z", "text": "Measure the quokka gap.", "used": 1, "focus": ""}
+        page.route("**/directions", lambda r: r.fulfill(json={"used": [], "left_out": [], "tokens": 0, "level": "normal", "runs": [run]}))
+        page.evaluate("(id) => window.__rbDirections.open('question', id, 'Why do sheaths form?')", q["id"])
+        page.locator(".dr-runs button").first.click()
+        page.get_by_role("button", name="Save as a note").click()
+        expect(page.locator("#toasts .toast", has_text="Saved as a private note.")).to_be_visible(timeout=TIMEOUT)
+    finally:
+        api(server, "PUT", "/api/privacy/settings", {"private_by_default": before})
+    n = next(n for n in api(server, "GET", "/api/graph")["nodes"] if n["title"].startswith("Directions:"))
+    assert api(server, "GET", f"/api/notes/{n['id']}")["private"] is True

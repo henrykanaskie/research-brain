@@ -4,7 +4,7 @@
  *      usage level's limit), the approximate size, and options: what you want directions about, and (for a
  *      question) whether your current answer goes too (off by default);
  *   2. "Send to <agent>": the answer, with citations that open the passage (the page's MutationObserver
- *      pins them), "Save as a note" (a private note, like any note you write) and the last few runs.
+ *      pins them), "Save as a note" (a private note, also when your notes are shareable) and the last few runs.
  * Needs window.__rb (h, api, renderMD, toast).
  */
 (() => {
@@ -114,7 +114,7 @@
         save.disabled = true;
         try {
           const link = kind === 'question' ? `\n\nFor [[${id}]].` : '';
-          const n = await api('POST', '/api/notes', { type: 'note', title: `Directions: ${truncate(title || '', 80)}`,
+          const n = await api('POST', '/api/notes', { type: 'note', private: true, title: `Directions: ${truncate(title || '', 80)}`,
             body: `${run.text}${link}\n\n*Suggested by ${agentName} on ${new Date(run.at).toLocaleDateString()} from ${run.used} sources${run.focus ? `, about: ${run.focus}` : ''}.*` });
           toast('Saved as a private note.', 'ok', { action: { label: 'Open', fn: () => { busy = false; close(); rb.openNote(n.id, { center: true }); } } });
           rb.refreshGraph();
