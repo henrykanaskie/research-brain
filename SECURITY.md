@@ -569,7 +569,10 @@ and so do the Claude native Research path's context and each tool result. Before
 links to private notes, then refuses the call (*"This includes private notes …, so nothing was sent"*) if a
 private id appears (inside `[[…]]`, or bare when it has three or more hyphenated parts) or private text appears.
 Text is matched with hashed 8-word shingles of every private item, refreshed whenever the library or the
-settings change: two non-overlapping matching shingles from one item (16+ copied words) is a leak. Shingles
+settings change: two non-overlapping matching shingles from one item (16+ copied words) is a leak. Both sides are first
+brought to one normal form, so a passage is still known after line wrapping, broken words, ligatures, accents
+written either way, emphasis or TeX around it, and in Chinese or Japanese, where each character counts as half a
+word (`tests/test_privacy_changed_text.py`). Shingles
 made of stop words and generic academic words ("in this paper we propose a novel method") are not indexed,
 so shared boilerplate doesn't trip it. The check takes a few milliseconds for a 50,000-character prompt against
 2,000 private items.

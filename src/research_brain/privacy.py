@@ -37,7 +37,7 @@ The choke point
                    at least three hyphen-separated parts (a bare one-word id such as "plasma" would match
                    ordinary prose);
           text     every private item's text (title, summary, notes, properties, quote, its own full text)
-                   is normalised (lower case, words only) and cut into overlapping 8-word shingles, which are
+                   is normalised (words(): one form for wrapped, hyphenated, accented or marked-up text) and cut into overlapping 8-word shingles, which are
                    hashed. The outgoing text is shingled the same way; two or more NON-overlapping matching
                    shingles from the same private item (so at least 16 copied words, or two separate 8-word
                    runs) is a leak. Shingles with fewer than 4 specific words (stop words and generic
@@ -68,6 +68,7 @@ import os
 import re
 import threading
 import time
+import unicodedata
 from pathlib import Path
 
 SETTINGS_FILE = "privacy.json"
@@ -86,7 +87,6 @@ DEFAULTS = {"private_by_default": list(DEFAULT_PRIVATE), "private_ok_for_local_a
 KNOWN_KINDS = ("note", "question", "paper", "fragment")
 SHINGLE = 8
 MIN_MATCHES = 2
-FULLTEXT_CHARS = 200_000    # of a private item's own extracted text (text/<id>.txt) that is fingerprinted
 RECHECK_SECONDS = 2.0       # how often the full library signature is re-read when nothing else changed
 REDACTED = "[[a private note]]"
 
@@ -313,7 +313,26 @@ def filter_for_ai(items, agent) -> list:
 
 
 # ---------------------------------------------------------------- fingerprints
-_WORD_RE = re.compile(r"\w+", re.U)
+# A private text is compared with an outgoing one in one normal form, made by words(): the same passage goes through a
+# PDF's columns, an editor, TeX or a JSON string on its way, and none of that may make it look like another text.
+#   - compatibility forms and accents (NFKD, combining marks dropped): ligatures, full-width letters, an accented letter
+#     written as one character or as two;
+#   - characters with no width (soft hyphens, zero-width spaces, direction marks): dropped;
+#   - a word broken at the end of a line (also after a quote mark, also with the line break turned into a space): joined;
+#   - TeX commands: dropped, their arguments kept;
+#   - _ is not a letter (emphasis, subscripts), and "a" and "i" are the only words of one letter (not list labels, nor
+#     the T and e of T_e and $T_{e}$).
+# Chinese and Japanese are written without spaces, so there each character counts as a word; such a match weighs half
+# (find_leaks), because eight characters say less than eight words.
+_CJK = "\u3041-\u30ff\u3400-\u4dbf\u4e00-\u9fff\U00020000-\U000323af"
+_ASCII_WORD_RE = re.compile(r"[a-z0-9]{2,}|(?<![a-z0-9])[ai](?![a-z0-9])")
+_WORD_RE = re.compile(rf"[{_CJK}]|[^\W_{_CJK}]{{2,}}|(?<![^\W_])[ai](?![^\W_])")
+_MARKS_RE = re.compile("[\u0300-\u036f\u0483-\u0487\u0591-\u05bd\u064b-\u065f\u3099\u309a\u1ab0-\u1aff\u1dc0-\u1dff\u20d0-\u20ff\ufe00-\ufe2f]")
+_NO_WIDTH_RE = re.compile("\u00ad\\s*|[\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2064\ufeff]")
+_BROKEN_RE = re.compile(r"(?<=[^\W\d_])[-\u2010]\s+(?:>\s*)*(?=[^\W\d_])")
+_TEX_ACCENT_RE = re.compile(r"\\['\"`^~=.]\{?([a-z])\}?")
+_TEX_NEWLINE_RE = re.compile(r"\\n(?!(?:abla|u|e|eq|eg|ot|otin|ewline|onumber|oindent|ormalsize|ewcommand)(?![a-z]))")
+_TEX_COMMAND_RE = re.compile(r"\\[a-z]+")
 _LINK_RE = re.compile(r"\[\[([^\[\]\n|]+?)(?:\|([^\[\]\n]*))?\]\]")
 # Starts only at the beginning of a run: without the lookbehind a long unbroken run (a pasted protein or DNA
 # sequence, a hash) was retried from every character, quadratic: 18 s on 50 kb, holding the GIL, so the whole
@@ -334,7 +353,16 @@ TEXT_FIELDS = ("title", "summary", "body", "abstract", "saved_because", "locator
 
 
 def words(text: str) -> list[str]:
-    return _WORD_RE.findall((text or "").lower())
+    """The words of `text` in the normal form both sides of the check are compared in (see above)."""
+    text = (text or "").lower()
+    plain = text.isascii()
+    if not plain:
+        text = _MARKS_RE.sub("", unicodedata.normalize("NFKD", _NO_WIDTH_RE.sub("", text)))
+    if "- " in text or "-\n" in text or "-\r" in text or not plain:
+        text = _BROKEN_RE.sub("", text)
+    if "\\" in text:
+        text = _TEX_COMMAND_RE.sub(" ", _TEX_NEWLINE_RE.sub(" ", _TEX_ACCENT_RE.sub(r"\1", text)))
+    return (_ASCII_WORD_RE if plain else _WORD_RE).findall(text)
 
 
 def _shingle_hashes(ws: list[str], index_side: bool) -> list[int]:
@@ -356,7 +384,31 @@ def _shingle_hashes(ws: list[str], index_side: bool) -> list[int]:
 
 
 def _title_key(s: str) -> str:
-    return re.sub(r"\s+", " ", (s or "").strip()).casefold()
+    return re.sub(r"\s+", " ", unicodedata.normalize("NFKC", s or "").strip()).casefold()
+
+
+def _linked_private(idx: dict, target: str) -> str | None:
+    """The private item a [[target]] names, by id or title, in any form a link takes: with a heading or a block
+    ([[note#heading]], [[note#^block]]), a folder, or the file's name (Obsidian writes all of these)."""
+    t = (target or "").strip()
+    bare = t.split("#", 1)[0].strip()
+    for c in dict.fromkeys((t, bare, re.sub(r"(?i)\.md$", "", bare.rsplit("/", 1)[-1]).strip())):
+        if c and c.lower() in idx["private"]:
+            return c.lower()
+        if c and (hit := idx["titles"].get(_title_key(c))):
+            return hit
+    return None
+
+
+def _strings(v) -> list[str]:
+    """Every text in a property's value, however deep it sits in lists and maps."""
+    if isinstance(v, str):
+        return [v]
+    if isinstance(v, dict):
+        v = v.values()
+    elif not isinstance(v, (list, tuple)):
+        return []
+    return [s for x in v for s in _strings(x)]
 
 
 def _item_text(n: dict, parent_private: bool) -> str:
@@ -366,11 +418,7 @@ def _item_text(n: dict, parent_private: bool) -> str:
         parts.append(str(n.get("quote") or ""))
     ex = n.get("_extra")
     if isinstance(ex, dict):  # properties other features (or Obsidian) add: idea cards, questions, ...
-        for v in ex.values():
-            if isinstance(v, str):
-                parts.append(v)
-            elif isinstance(v, list):
-                parts += [x for x in v if isinstance(x, str)]
+        parts += _strings(ex)
     # [[links]] are left out: a link names ANOTHER note (its id is that note's title in slug form), so its
     # words are not this item's text; links to private notes are checked separately, by id and title
     return _LINK_SPAN_RE.sub(" ", "\n".join(p for p in parts if p))
@@ -389,7 +437,7 @@ def _fulltext_of(nid: str) -> tuple[str, int]:
         return "", 0
     try:
         with open(p, encoding="utf-8", errors="ignore") as f:
-            return f.read(FULLTEXT_CHARS), st.st_mtime_ns
+            return f.read(), st.st_mtime_ns  # all of it (an import keeps 4 million characters at most)
     except OSError:
         return "", 0
 
@@ -465,7 +513,12 @@ def _rebuild(key) -> None:
     kinds_set = set(settings()["private_by_default"])
     by_id = {n["id"]: n for n in notes if isinstance(n, dict) and n.get("id")}
     private = {i for i, n in by_id.items() if _compute(n, by_id, kinds_set)}
-    shingles: dict[int, str] = {}
+    shingles: dict[int, str | tuple] = {}  # hash -> the item's id, or a tuple of ids when several hold the words
+
+    def index(h: int, owner: str) -> None:
+        had = shingles.setdefault(h, owner)
+        if had != owner and (had if isinstance(had, tuple) else (had,))[-1] != owner:
+            shingles[h] = (had if isinstance(had, tuple) else (had,)) + (owner,)
     bare: set[str] = set()
     titles: dict[str, str] = {}
     keep: dict = {}
@@ -473,19 +526,19 @@ def _rebuild(key) -> None:
         n = by_id[nid]
         parent_private = str(n.get("parent") or "") in private
         own_text, mtime = _fulltext_of(nid) if n.get("has_text") or n.get("type") == "paper" else ("", 0)
-        ck = (n.get("updated"), mtime, parent_private, len(n.get("body") or ""), n.get("title"))
+        item_text = _item_text(n, parent_private)
+        ck = (hash(item_text), mtime, len(own_text))  # by the words themselves: other programs don't touch `updated`
         hit = _item_cache.get(nid)
         if hit and hit[0] == ck:
             hs = hit[1]
         else:
-            ws = words(_item_text(n, parent_private))
-            hs = set(_shingle_hashes(ws, True))
+            hs = set(_shingle_hashes(words(item_text), True))
             if own_text:
                 hs.update(_shingle_hashes(words(own_text), True))
             hs = frozenset(hs)
         keep[nid] = (ck, hs)
         for h in hs:
-            shingles.setdefault(h, nid)
+            index(h, nid)
         if nid.count("-") >= 2:
             bare.add(nid)
         tk = _title_key(n.get("title") or "")
@@ -503,7 +556,7 @@ def _rebuild(key) -> None:
         txt = " ".join(str(x) for x in (c.get("text"), c.get("latex"), (c.get("quantity") or {}).get("conditions")) if x)
         hs = frozenset(_shingle_hashes(words(txt), True))
         for h in hs:
-            shingles.setdefault(h, cid)
+            index(h, cid)
         private.add(cid)
         bare.add(cid)
     _item_cache.clear()
@@ -545,14 +598,9 @@ def find_leaks(text: str, min_matches: int = MIN_MATCHES) -> list[str]:
     found: dict[str, None] = {}
     if "[[" in text:
         for m in _LINK_RE.finditer(text):
-            t = m.group(1).strip()
-            tl = t.lower()
-            if tl in private:
-                found[tl] = None
-            else:
-                hit = idx["titles"].get(_title_key(t))
-                if hit:
-                    found[hit] = None
+            hit = _linked_private(idx, m.group(1))
+            if hit:
+                found[hit] = None
     low = text.lower()
     if idx["bare"]:
         for tok in set(_BARE_ID_RE.findall(low)):
@@ -560,20 +608,21 @@ def find_leaks(text: str, min_matches: int = MIN_MATCHES) -> list[str]:
                 found[tok] = None
     sh = idx["shingles"]
     if sh:
-        ws = _WORD_RE.findall(low)
+        ws = words(text)
         last: dict[str, int] = {}
-        count: dict[str, int] = {}
+        count: dict[str, float] = {}
         n = SHINGLE
         for i in range(len(ws) - n + 1):
-            owner = sh.get(hash(tuple(ws[i:i + n])))
-            if owner is None:
+            owners = sh.get(hash(tuple(ws[i:i + n])))
+            if owners is None:
                 continue
-            if i >= last.get(owner, -n):
-                last[owner] = i + n
-                c = count.get(owner, 0) + 1
-                count[owner] = c
-                if c >= min_matches:
-                    found[owner] = None
+            weight = 0.5 if sum(len(w) == 1 and w > "z" for w in ws[i:i + n]) > n // 2 else 1  # Chinese, Japanese: see words()
+            for owner in owners if isinstance(owners, tuple) else (owners,):
+                if i >= last.get(owner, -n):
+                    last[owner] = i + n
+                    count[owner] = count.get(owner, 0) + weight
+                    if count[owner] >= min_matches:
+                        found[owner] = None
     return list(found)
 
 
@@ -625,10 +674,7 @@ def scrub(text: str, agent=None) -> str:
         return text
 
     def sub(m):
-        t = m.group(1).strip()
-        if t.lower() in private or idx["titles"].get(_title_key(t)):
-            return REDACTED
-        return m.group(0)
+        return REDACTED if _linked_private(idx, m.group(1)) else m.group(0)
     return _LINK_RE.sub(sub, text)
 
 
@@ -797,12 +843,12 @@ def read_log(limit: int = 200) -> list[dict]:
 
 
 # ---------------------------------------------------------------- the agents layer's entry point
-_approved: dict[tuple, float] = {}
+_approved: dict[tuple, float] = {}  # what was let through -> until when; the key holds the index it was checked with
 APPROVE_TTL = 5.0
 
 
-def _akey(agent, text: str) -> tuple:
-    return (getattr(agent, "id", None), hash(text), len(text))
+def _akey(agent, text: str, index_key) -> tuple:
+    return (getattr(agent, "id", None), hash(text), len(text), index_key)
 
 
 def check_send(agent, purpose: str, parts, *, sources=None, approve=(), typed: int = 0) -> list[str]:
@@ -820,9 +866,10 @@ def check_send(agent, purpose: str, parts, *, sources=None, approve=(), typed: i
         return parts
     now = time.monotonic()
     with _lock:
+        ikey = _fresh_index().get("key")  # an item made private since then ends every approval
         for k in [k for k, t in _approved.items() if t < now]:
             _approved.pop(k, None)
-        ok = [bool(p) and _akey(agent, p) in _approved for p in parts]
+        ok = [bool(p) and _akey(agent, p, ikey) in _approved for p in parts]
     longest = max(range(len(parts)), key=lambda i: len(parts[i]))
     if all(o or not p for o, p in zip(ok, parts)):
         return parts
@@ -838,6 +885,6 @@ def check_send(agent, purpose: str, parts, *, sources=None, approve=(), typed: i
     with _lock:
         for s in list(clean) + list(extra or ()):
             if s:
-                _approved[_akey(agent, s)] = now + APPROVE_TTL
+                _approved[_akey(agent, s, ikey)] = now + APPROVE_TTL
     return clean
 
