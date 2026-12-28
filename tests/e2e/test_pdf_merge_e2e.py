@@ -113,3 +113,22 @@ def test_use_a_pdf_already_in_your_library(ctx, server):
     expect(page.locator("#pdf-merge-picker li[data-id]")).to_have_count(1)
     _join(page, server, a, b, hl, pick=b)
     assert not page.errors, page.errors
+
+
+def test_joining_a_private_paper_says_that_the_result_is_private(ctx, server):
+    a, b, _hl = _two_papers(server)
+    api(server, "POST", f"/api/notes/{b['id']}/privacy", {"private": True})
+    twin = {"type": "paper", "title": "Kinetic simulations of plasma sheath formation", "authors": ["Kenta Kajita"], "year": 2024}
+    twin = api(server, "POST", "/api/notes", {**twin, "private": True})
+    page = open_app(ctx, server)
+    page.evaluate("(id) => window.__rb.openNote(id)", a["id"])
+    expect(page.locator(".dup-box", has_text="Looks like the same paper").get_by_role("button", name="Merge into this one, private")).to_be_visible()
+    page.evaluate("(id) => window.__rb.openNote(id)", b["id"])
+    page.locator("#panel [data-act='pdf-of']").click()
+    page.locator("#pdf-merge-picker li[data-id='%s']" % a["id"]).click()
+    expect(page.locator("#modal-text")).to_contain_text("One of them is private, so the paper will be private.")
+    expect(page.locator("#modal-ok")).to_have_text("Join them, private")
+    page.locator("#modal-ok").click()
+    expect(page.locator("#toasts .toast", has_text="has its PDF now")).to_be_visible(timeout=TIMEOUT)
+    assert api(server, "GET", f"/api/notes/{a['id']}")["private"] is True
+    assert not page.errors, page.errors
