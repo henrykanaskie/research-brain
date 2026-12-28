@@ -282,10 +282,10 @@ here is gone).
 
 | | |
 | --- | --- |
-| Verified against | Qwen Code `0.27.2` |
+| Verified against | Qwen Code `0.27.2`, and `0.33.1` on 2026-12-28 |
 | Install / sign in | `npm i -g @qwen-code/qwen-code`, run `qwen` and set up authentication |
 | Cost | Its free Qwen OAuth tier ended in April 2026; needs a Qwen/Alibaba Cloud plan or an API key set up in Qwen Code. |
-| Invocation | `qwen --output-format stream-json --include-partial-messages --safe-mode --chat-recording false --exclude-tools <all ~70 built-in tool names> --max-tool-calls 0 --max-session-turns 1 --approval-mode default --allowed-mcp-server-names __rb_no_mcp__ --extensions none --system-prompt <ours> [-m MODEL]` (prompt on stdin) |
+| Invocation | `qwen --output-format stream-json --include-partial-messages --safe-mode --chat-recording false --exclude-tools <all ~80 built-in tool names> --max-tool-calls 0 --max-session-turns 1 --approval-mode default --allowed-mcp-server-names __rb_no_mcp__ --extensions none --system-prompt <ours> [-m MODEL]` (prompt on stdin) |
 | How tools are removed | `--safe-mode` turns off hooks, extensions, skills, MCP servers and `QWEN.md`, and keeps your settings so your sign-in still works (`--bare` would drop the sign-in too). Safe mode ignores `--core-tools`, so every built-in tool is excluded by name. `--max-tool-calls 0` makes the CLI abort at the first tool call. |
 | Tool guard | The `init` event lists the session's tools and MCP servers, and both must be empty. Any `tool_use` block or tool result kills the process group. A tool added in a later release and missing from the exclusion list is caught by the `init` check (fail closed) until the list is updated. |
 | Env | Forced: `QWEN_TELEMETRY_ENABLED=false`, `QWEN_USAGE_STATISTICS_ENABLED=false` (otherwise it contacts a RUM endpoint), `QWEN_CODE_DISABLE_CRON`/`_LSP`/`_WORKFLOWS`/`_ARTIFACT`, `QWEN_DISABLE_AUTO_TITLE`. Other `QWEN_*` variables are dropped, except `QWEN_HOME`, `QWEN_API_KEY`, `QWEN_MODEL`, `QWEN_BASE_URL` and `QWEN_DEFAULT_AUTH_TYPE`. |

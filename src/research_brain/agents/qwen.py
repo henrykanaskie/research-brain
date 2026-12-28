@@ -1,6 +1,6 @@
 """Qwen Code (`qwen`, npm @qwen-code/qwen-code), with the auth the user configured in Qwen Code.
 
-Verified against Qwen Code 0.27.2 (2026-11-10) by running the real CLI against a local mock model server
+Verified against Qwen Code 0.27.2 (2026-11-10) and 0.33.1 (2026-12-28) by running the real CLI against a local mock model server
 with a planted ~/.qwen (MCP server, hooks, QWEN.md) plus QWEN.md/AGENTS.md in the working folder, and
 reading the requests: with the lockdown below the model is offered no tools, no MCP server starts, no
 hook runs, no context file is loaded and the system prompt is ours. Its stream-json `init` event lists
@@ -35,15 +35,17 @@ from . import register
 from ._cli import CliBackend, Invocation, env_without, json_line, tool_guard
 from .base import ToolGuardError, combine
 
-# packages/core ToolNames in 0.27.2 (mod-worker.js), plus the omni media tools that appear when enabled.
+# packages/core ToolNames in 0.33.1 (mod-worker.js), plus the omni media tools that appear when enabled.
 TOOL_NAMES = (
     "exec", "edit", "write_file", "read_file", "zoom_image", "grep_search", "glob", "run_shell_command", "todo_write",
     "save_memory", "manage_memory", "search_memory", "agent", "skill", "exit_plan_mode", "enter_plan_mode",
-    "web_fetch", "web_search", "image_gen", "list_directory", "lsp", "ask_user_question", "cron_create", "cron_list",
-    "cron_delete", "autofix_pr", "loop_wakeup", "create_sub_session", "list_agents", "task_stop", "task_create",
+    "web_fetch", "web_search", "image_gen", "video_gen", "list_directory", "lsp", "ask_user_question",
+    "ask_user_question_async", "wait_for_user_input", "cron_create", "cron_list", "cron_delete", "autofix_pr",
+    "loop_wakeup", "create_sub_session", "list_sub_sessions", "wait_sub_sessions", "list_agents",
+    "get_context_remaining", "prune_tool_result", "task_stop", "task_create",
     "task_update", "task_list", "team_create", "team_delete", "team_plan_approval", "request_shutdown",
     "send_message", "structured_output", "monitor", "notebook_edit", "tool_call", "tool_search",
-    "read_mcp_resource", "advisor", "enter_worktree", "exit_worktree", "workflow", "artifact", "record_artifact",
+    "read_mcp_resource", "mcp_events", "subscribe_mcp_event", "advisor", "enter_worktree", "exit_worktree", "workflow", "artifact", "record_artifact",
     "record_source", "report_findings", "get_goal", "update_goal", "propose_goal", "display_image",
     "omni_downsample_image", "omni_downscale_video", "omni_downsample_audio", "omni_extract_keyframes",
     "omni_extract_audio", "omni_clip_video", "omni_convert_image", "omni_transcribe_audio", "omni_clip_image",
@@ -67,7 +69,7 @@ class QwenBackend(CliBackend):
                  "set up in Qwen Code.")
     bin_names = ("qwen",)
     bin_env = "RB_QWEN_BIN"
-    verified_version = "0.27.2"
+    verified_version = "0.33.1"
     install_hint = "Install it with `npm i -g @qwen-code/qwen-code`, then run `qwen` once to set up sign-in."
     signin_hint = "Open Terminal, run `qwen` and set up authentication (/auth)."
 
