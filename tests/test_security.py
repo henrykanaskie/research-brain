@@ -351,6 +351,15 @@ def test_urlfetch_checks_addresses_types_and_time(monkeypatch):
             urlfetch.download_pdf("https://example.com/a.pdf")
         assert e.value.status == 415, headers
 
+    # a lookup's fixed hosts are asked over https only, whatever the answer sends it on to
+    asked = []
+    monkeypatch.setattr(urlfetch, "_request", lambda url, *a, **k: asked.append(url) or _Resp(
+        302, headers={"Location": "http://api.example.org/b"}))
+    for url in ("http://api.example.org/a", "https://api.example.org/a"):
+        with pytest.raises(urlfetch.FetchError, match="https only"):
+            urlfetch.fetch(url, allowed_hosts=("api.example.org",))
+    assert asked == ["https://api.example.org/a"]
+
     class Slow(_Resp):
         def iter_content(self, n):
             for _ in range(100):
@@ -423,6 +432,7 @@ def test_claude_cli_is_locked_down_in_a_private_folder(tmp_path, monkeypatch):
     monkeypatch.setenv("FAKE_OUT", str(out))
     monkeypatch.setenv("NODE_OPTIONS", "--require /tmp/evil.js")
     monkeypatch.setenv("RB_AGENT_DEV_TOKEN", "secret-dev-token")
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "a-paid-key")   # (your sign-in is used, never a key you pay by)
     assert claude_cli.ask("q", "ctx") == "hello"
     got = json.loads(out.read_text(encoding="utf-8"))
     argv = got["argv"]

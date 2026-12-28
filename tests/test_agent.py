@@ -346,6 +346,18 @@ def test_agent_tools_need_the_token_and_no_origin(srv):
     assert r.status_code == 403
 
 
+def test_only_a_runs_own_token_opens_the_tools():
+    from research_brain import agent
+    run = agent.open_run("q")
+    try:
+        assert agent.run_for(run.token) is run
+        for token in ("", "nope", run.token[:-1], run.token + "x"):
+            assert agent.run_for(token) is None, token
+    finally:
+        agent.close_run(run)
+    assert agent.run_for(run.token) is None
+
+
 def test_research_tools_never_reach_outside_the_library(srv):
     """The AI's Research tools only see the library: files beside it, above it or in its own state folders, a
     private note, and paths or URLs passed as note ids never come back, whatever the arguments. (The AI programs

@@ -339,6 +339,11 @@ class _Fake(BaseHTTPRequestHandler):
             return self._send(200, {"version": "0.9.0"})
         if self.path == "/v1/models":
             return self._send(200, {"object": "list", "data": [{"id": "local-model"}]})
+        if self.path == "/moved":
+            self.send_response(302)
+            self.send_header("Location", "/v1/models")
+            self.send_header("Content-Length", "0")
+            return self.end_headers()
         self._send(404, {"error": "nope"})
 
     def do_POST(self):
@@ -354,6 +359,8 @@ class _Fake(BaseHTTPRequestHandler):
             chunks = [{"choices": [{"delta": {"content": c}}]} for c in ("Hi ", "from ", "LM")]
             if "TOOLS PLEASE" in body["messages"][-1]["content"]:
                 chunks = [{"choices": [{"delta": {"tool_calls": [{"id": "1"}]}, "finish_reason": "tool_calls"}]}]
+            if "OLD TOOLS" in body["messages"][-1]["content"]:   # the older name for the same thing
+                chunks = [{"choices": [{"delta": {"function_call": {"name": "x"}}}]}]
             sse = "".join(f"data: {json.dumps(c)}\n\n" for c in chunks) + "data: [DONE]\n\n"
             return self._send(200, sse.encode(), "text/event-stream")
         self._send(404, {"error": "nope"})
@@ -397,8 +404,21 @@ def test_local_servers_detect_list_models_and_stream_without_tools(data_dir, fak
     assert path == "/v1/chat/completions" and body["model"] == "local-model" and body["stream"]
     assert "tools" not in body and "functions" not in body and "tool_choice" not in body
     assert not any(k.lower() == "authorization" for k in headers)
-    with pytest.raises(agents.ToolGuardError):
-        list(b.ask_stream("TOOLS PLEASE"))
+    for asked in ("TOOLS PLEASE", "OLD TOOLS"):
+        with pytest.raises(agents.ToolGuardError):
+            list(b.ask_stream(asked))
+
+
+def test_a_local_server_is_checked_at_every_request_and_leads_nowhere_else(data_dir, fake_http):
+    """The address is checked again when it is used, not only when it is saved (settings.json can be edited), and a
+    server on this computer cannot pass a request on to another address."""
+    from research_brain import agents
+    from research_brain.agents import localhttp
+    assert localhttp.get_json(fake_http + "/v1/models")["data"]
+    with pytest.raises(agents.AgentError, match="redirect"):
+        localhttp.get_json(fake_http + "/moved")
+    with pytest.raises(agents.AgentError, match="on this computer"):
+        localhttp.get_json("http://models.example.org:11434/api/tags")
 
 
 def test_local_servers_refuse_non_loopback_and_report_a_server_that_is_down(data_dir):

@@ -406,6 +406,14 @@ def test_cli_adapters_registered_and_report_a_missing_binary(settings_dir, monke
 
 
 # ---------------------------------------------------------------- command line, env, cwd, streaming
+@pytest.mark.parametrize("name", ["NODE_OPTIONS", "NODE_PATH", "ELECTRON_RUN_AS_NODE", "PYTHONSTARTUP", "PYTHONPATH",
+                                  "LD_PRELOAD", "DYLD_INSERT_LIBRARIES", "BASH_ENV", "ENV"])
+def test_nothing_that_loads_code_into_a_program_goes_along(monkeypatch, name):
+    """(Asked of clean_env itself: with some of these set, this computer's own programs would not start.)"""
+    monkeypatch.setenv(name, "/tmp/planted")
+    assert name not in base.clean_env()
+
+
 @pytest.mark.parametrize("bid", IDS)
 def test_lockdown_command_env_and_cwd(fake, bid):
     """Each CLI is started with every lockdown flag and no auto-approve one, the prompt on stdin (argv for
@@ -454,6 +462,9 @@ def test_lockdown_command_env_and_cwd(fake, bid):
                "qwen": lambda: argv[argv.index("--system-prompt") + 1],
                "cursor": lambda: argv[-1]}[bid]()
     assert "SYSTEM-MARKER" in sysmark
+    if bid == "cursor":
+        denied = json.loads(r["files"][".cursor/cli.json"])["permissions"]
+        assert denied == {"allow": [], "deny": ["Shell(*)", "Read(**)", "Write(**)", "WebFetch(*)", "Mcp(*:*)"]}
 
 
 def test_codex_specifics_and_sign_in_detection(fake, settings_dir):
@@ -885,6 +896,11 @@ def test_antigravity_web_search_needs_normal_mode_and_is_the_one_tool(fake, monk
                                                                     "subagent_info": {"name": "x"}}})):
         with pytest.raises(agents.ToolGuardError):
             b.parse(bad, dict(ok))
+    many = dict(ok)
+    for i in range(ag.WEB_MAX_SEARCHES):
+        assert b.parse(step(tool_name="search_web", step_index=i), many) == ""
+    with pytest.raises(agents.ToolGuardError, match="searched more than"):   # an answer that never stops searching
+        b.parse(step(tool_name="search_web", step_index=ag.WEB_MAX_SEARCHES), many)
     with pytest.raises(agents.ToolGuardError, match="before the run reported"):
         b.parse(step(tool_name="search_web"), {"web": True})          # no first event yet
     with pytest.raises(agents.ToolGuardError, match="never allows"):
@@ -1157,6 +1173,24 @@ def test_tool_event_kills_process_group(fake, bid):
         time.sleep(0.05)
     assert not _alive(r["pid"]) and not _alive(r["child"]), (_proc(r["pid"]), _proc(r["child"]))  # the whole process group
     assert not Path(r["cwd"]).exists()
+
+
+@pytest.mark.parametrize("bid, event", [
+    ("copilot", {"type": "hook.start", "data": {"hookType": "preToolUse"}}),
+    ("copilot", {"type": "subagent.started", "data": {}}),
+    ("copilot", {"type": "assistant.tool_call_delta", "data": {}}),
+    ("copilot", {"type": "assistant.message", "data": {"toolRequests": [{"name": "bash"}]}}),
+    ("copilot", {"type": "session.mcp_server_status_changed", "data": {"serverName": "x", "status": "connected"}}),
+    ("opencode", {"type": "message.part.updated", "part": {"type": "tool", "tool": "bash"}}),
+    ("qwen", {"type": "system", "subtype": "init", "tools": [], "mcp_servers": [{"name": "planted"}]}),
+    ("qwen", {"type": "system", "subtype": "init"}),
+    ("cursor", {"type": "assistant", "tool_call": {"readToolCall": {}}}),
+], ids=lambda v: v if isinstance(v, str) else v["type"])
+def test_each_sign_of_a_tool_stops_the_run_on_its_own(bid, event):
+    """A CLI tells of a tool, a hook, a sub-agent or an MCP server in more than one kind of event: any one of them
+    is enough."""
+    with pytest.raises(agents.ToolGuardError):
+        agents.get(bid).parse(json.dumps(event), {})
 
 
 def test_timeout_or_closing_the_stream_kills_the_process_group(fake):
