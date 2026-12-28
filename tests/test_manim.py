@@ -282,6 +282,9 @@ def test_the_linux_sandbox_gives_a_script_its_own_folder_and_nothing_else(tmp_pa
     assert [m for m in mounts if m[0] != "--tmpfs"] == [("--ro-bind", "/"), ("--ro-bind-try", "/run/current-system"),
                                                         ("--ro-bind-try", tools), ("--bind", work)]
     assert {p for a, p in mounts if a == "--tmpfs"} == {"/tmp", "/run", home, vault}
+    # and no option that isn't known here: one that is added could give a script more than it has
+    assert {a for a in args[1:] if a.startswith("--")} - {a for a, _ in mounts} == {"--unshare-all", "--die-with-parent", "--new-session",
+                                                                                    "--dev", "--proc", "--chdir"}
     order = [p for _, p in mounts]  # what comes later covers what came before: the empty folders first, then the tools and its own
     assert order[0] == "/" and max(order.index(home), order.index(vault), order.index("/tmp")) < min(order.index(tools), order.index(work))
 
@@ -321,6 +324,29 @@ except OSError: pass
     assert r.stdout.split() == ["yes", "yes", "no", "no", "no", "no"], r.stderr
     # (bubblewrap gives the program a /tmp of its own to throw away: writing there may work, and never arrives here)
     assert (work / "new.txt").exists() and not (tmp_path / "out.txt").exists() and not escaped
+
+
+@pytest.mark.skipif(manim_api.renderbox.kind() != "seatbelt", reason="the sandbox of macOS")
+def test_the_mac_sandbox_lets_a_script_ask_no_other_program(tmp_path):
+    """Asked from inside the real sandbox (macOS answers what it would allow, nothing is done): no Apple event, no app
+    started or link opened, no hardware, no network, and no service but the ones for fonts and names."""
+    import subprocess
+    ask = """if 1:
+        import ctypes, os, sys
+        check = ctypes.CDLL(None).sandbox_check  # 0 allowed, 1 refused, -1 no such operation
+        check.argtypes = [ctypes.c_int, ctypes.c_char_p, ctypes.c_int]
+        for line in sys.argv[1:]:
+            op, _, service = line.partition(" ")
+            print(check(os.getpid(), op.encode(), 2, ctypes.c_char_p(service.encode())) if service else check(os.getpid(), op.encode(), 0))
+    """
+    refused = ["appleevent-send", "lsopen", "job-creation", "mach-register", "iokit-open-user-client", "system-socket",
+               "network-outbound", "network-bind", "mach-lookup com.apple.pasteboard.1", "mach-lookup com.apple.SecurityServer",
+               "mach-lookup com.apple.coreservices.launchservicesd", "mach-lookup com.apple.windowserver.active",
+               "mach-lookup any.other.service"]
+    cmd = manim_api.renderbox.wrap([manim_api.sys.executable, "-c", ask, "mach-lookup com.apple.fonts", *refused], tmp_path,
+                                   [manim_api.sys.prefix, manim_api.sys.base_prefix])
+    r = subprocess.run(cmd, capture_output=True, text=True, timeout=60, cwd=tmp_path)
+    assert dict(zip(["fonts", *refused], r.stdout.split(), strict=True)) == {"fonts": "0", **dict.fromkeys(refused, "1")}, r.stderr
 
 
 # ---------------------------------------------------------------- installing Manim and LaTeX
