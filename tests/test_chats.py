@@ -320,8 +320,10 @@ def test_continue_on_phone_names_no_private_paper_or_region(client, server):
     name of a region that holds only private items, nor a private source of an answer."""
     pid = client.post("/api/notes", json={"type": "paper", "title": "Zebra title", "abstract": "Zebra abstract.", "summary": "Zebra summary.",
                                           "authors": ["Zebra Author"], "private": True}).json()["id"]
+    client.post("/api/notes", json={"type": "note", "title": "Zebracorn", "body": "An idea.", "private": True})
     slug = client.post("/api/topics", json={"name": "Zebra region", "members": [pid]}).json()["slug"]
-    msgs = [{"role": "user", "content": "Why?"}, {"role": "assistant", "content": "So.", "sources": [{"id": pid, "title": "Source"}]}]
+    msgs = [{"role": "user", "content": "Why?"},
+            {"role": "assistant", "content": "So, see [[Zebracorn]].", "sources": [{"id": pid, "title": "Source"}]}]
     for key, about in ((f"paper-{pid}", "its details are private"), (f"topics-{slug}", "some of my regions"), ("library", "my research library")):
         text = client.post(f"/api/chats/{key}/handoff", json={"messages": msgs}).json()["text"]
         assert about in text and "zebra" not in text.lower(), key
