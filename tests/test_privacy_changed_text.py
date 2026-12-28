@@ -195,3 +195,27 @@ def test_what_the_check_does_not_know(lib):  # noqa: F811
                           "gives off tells you how many electrons come out, so you can tell bounced ions from eroded atoms.")
     assert not refused(P, "Le bombardement du collimateur en graphite sacrificiel par des ions xénon modulés révèle une "
                           "signature de fluorescence caractéristique dont l'amplitude suit l'émission secondaire.")
+
+
+def test_a_private_paper_whose_text_cannot_be_read_stops_every_send(lib, monkeypatch):  # noqa: F811
+    """Its words can't be told apart then, and the check fails closed, as it does when the notes can't be read. A
+    paper with no text file is not such a case."""
+    from pathlib import Path
+    s, P = lib
+    n = s.create({"type": "paper", "title": "Internal report", "private": True})
+    P.refresh()
+    assert not refused(P, "A harmless question.")
+    s.text_path(n["id"]).parent.mkdir(parents=True, exist_ok=True)
+    s.text_path(n["id"]).write_text(IDEA, encoding="utf-8")
+    real = Path.read_text
+
+    def read_text(self, *a, **kw):
+        if self.parent.name == "text":
+            raise PermissionError(13, "held by another program")
+        return real(self, *a, **kw)
+    with monkeypatch.context() as m:
+        m.setattr(Path, "read_text", read_text)
+        P.refresh()
+        assert refused(P, "A harmless question.")
+    monkeypatch.setattr(P, "RECHECK_SECONDS", 0)  # the next look, a moment later, with nothing changed in the library
+    assert not refused(P, "A harmless question.") and refused(P, IDEA)

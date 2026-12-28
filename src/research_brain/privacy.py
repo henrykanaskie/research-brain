@@ -427,19 +427,16 @@ def _item_text(n: dict, parent_private: bool) -> str:
 _LINK_SPAN_RE = re.compile(r"\[\[[^\[\]\n]*\]\]")
 
 
-def _fulltext_of(nid: str) -> tuple[str, int]:
+def _fulltext_file(nid: str):
+    """(path, version) of an item's own extracted text (text/<id>.txt), or (None, 0)."""
     if _store is None:
-        return "", 0
+        return None, 0
     try:
         p = _store.text_path(nid)
         st = p.stat()
+        return p, (st.st_mtime_ns, st.st_size)
     except (KeyError, OSError):
-        return "", 0
-    try:
-        with open(p, encoding="utf-8", errors="ignore") as f:
-            return f.read(), st.st_mtime_ns  # all of it (an import keeps 4 million characters at most)
-    except OSError:
-        return "", 0
+        return None, 0
 
 
 def _cheap_key():
@@ -464,7 +461,7 @@ def _fresh_index() -> dict:
             sig = None
         _checked_at = now
         key = (sig, _settings_rev, _cards_sig())
-        if _index and _index.get("key") == key:
+        if _index and _index.get("key") == key and not _index.get("failed"):  # a failed reading is tried again
             _index["cheap"] = _cheap_key()
             return _index
         _rebuild(key)
@@ -525,16 +522,20 @@ def _rebuild(key) -> None:
     for nid in sorted(private):
         n = by_id[nid]
         parent_private = str(n.get("parent") or "") in private
-        own_text, mtime = _fulltext_of(nid) if n.get("has_text") or n.get("type") == "paper" else ("", 0)
+        own, version = _fulltext_file(nid) if n.get("has_text") or n.get("type") == "paper" else (None, 0)
         item_text = _item_text(n, parent_private)
-        ck = (hash(item_text), mtime, len(own_text))  # by the words themselves: other programs don't touch `updated`
+        ck = (hash(item_text), version)  # by the words themselves: other programs don't touch `updated`
         hit = _item_cache.get(nid)
         if hit and hit[0] == ck:
             hs = hit[1]
         else:
             hs = set(_shingle_hashes(words(item_text), True))
-            if own_text:
-                hs.update(_shingle_hashes(words(own_text), True))
+            if own is not None:  # all of it (an import keeps 4 million characters at most)
+                try:
+                    hs.update(_shingle_hashes(words(own.read_text(encoding="utf-8", errors="ignore")), True))
+                except OSError as e:  # fail closed: its words can't be told apart just now
+                    print(f"[research_brain] privacy: couldn't read the text of a private item: {type(e).__name__}")
+                    failed, ck = True, None
             hs = frozenset(hs)
         keep[nid] = (ck, hs)
         for h in hs:
