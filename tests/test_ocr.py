@@ -471,6 +471,23 @@ def test_the_real_recogniser_reads_a_scanned_two_column_page(tmp_path, monkeypat
     assert "below threshold resonances the measured ratios depart from theory by nearly forty percent" in text
 
 
+@pytest.mark.skipif(os.name == "nt", reason="the stand-in Tesseract is a script with a #! line")
+def test_tesseract_is_started_from_the_limited_child(tmp_path, monkeypatch):
+    """The page is read in a program of its own, outside the package, so the app finds Tesseract and hands it over.
+    (On Linux it is the only recogniser, and every scanned page failed.)"""
+    from research_brain import ocr, programs
+    exe = tmp_path / "tesseract"
+    head = "level page_num block_num par_num line_num word_num left top width height conf text".split()
+    row = lambda *v: "\\t".join(map(str, v))  # noqa: E731
+    exe.write_text('#!/bin/sh\nif [ "$1" = "--list-langs" ]; then printf "langs\\neng\\n"; exit; fi\n'
+                   f'printf "{row(*head)}\\n{row(5, 1, 1, 1, 1, 1, 100, 100, 200, 40, 96, "xenon")}\\n"\n')
+    exe.chmod(0o755)
+    monkeypatch.setattr(programs, "find", lambda name, *a, **k: str(exe) if name == "tesseract" else "")
+    monkeypatch.delenv("RB_OCR_ENGINE", raising=False)
+    got = ocr.recognise_page(make_scanned_pdf(tmp_path / "scan.pdf"), 1, "tesseract", ["en"])
+    assert got["text"].strip() == "xenon" and got["engine"] == "tesseract"
+
+
 def test_ink_the_recogniser_left_out_is_found_and_figures_are_not():
     """macOS 27's recogniser leaves out a lone word on a paragraph's last line: what it left is found (and read again
     on its own, ocr._vision). A figure, a rule across the page and a speck of dust are not places to read."""

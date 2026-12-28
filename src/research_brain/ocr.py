@@ -562,9 +562,7 @@ def _system_langs() -> list[str]:
         return []
 
 
-def _tesseract(img, langs: list[str]) -> list[dict]:
-    from . import programs
-    exe = programs.find("tesseract")
+def _tesseract(img, langs: list[str], exe: str) -> list[dict]:
     if not exe:
         raise OcrError("Tesseract is not installed")
     try:
@@ -634,11 +632,11 @@ def _fake(pdf: Path, page: int) -> dict:
     return {**res, "pages": total}
 
 
-def page_inprocess(pdf: Path, page: int, engine: str, langs: list[str]) -> dict:
-    """recognise_page() without the child process: {"text", "conf", "lines", "pages"}."""
+def page_inprocess(pdf: Path, page: int, engine: str, langs: list[str], exe: str = "") -> dict:
+    """recognise_page() without the child process: {"text", "conf", "lines", "pages"}. exe: where Tesseract is."""
     if engine == "fake":
         return _fake(pdf, page)
-    read = {"vision": _vision, "tesseract": _tesseract, "winocr": _winocr}.get(engine)
+    read = {"vision": _vision, "tesseract": lambda i, ls: _tesseract(i, ls, exe), "winocr": _winocr}.get(engine)
     if read is None:
         raise OcrError("no text recogniser is available on this computer")
     img, total = _render(pdf, page)
@@ -649,20 +647,21 @@ def recognise_page(pdf: Path, page: int, engine: str = "", langs: list[str] | No
     """One page of a PDF (from 1), recognised on this computer: {"text", "conf" (0 to 1, or None), "lines",
     "pages" (in the PDF), "low", "engine"}. Runs in a limited child process (app/pdftext.run_limited); `stop`, a
     threading.Event, ends it early. Raises OcrError (the recogniser) or pdftext.PdfError (the limits, stopped)."""
-    from . import pdftext
+    from . import pdftext, programs
     engine = engine or pick()
     if not engine:
         raise OcrError("no text recogniser is available on this computer")
     langs = clean_languages(langs or [])
+    exe = programs.find("tesseract") if engine == "tesseract" else ""  # the child has no package to look it up with
     if os.environ.get("RB_PDF_INPROCESS") == "1":
-        out = page_inprocess(Path(pdf), page, engine, langs)
+        out = page_inprocess(Path(pdf), page, engine, langs, exe)
     else:
         try:
-            answer = pdftext.run_limited(Path(__file__).resolve(), [str(pdf), str(page), engine, json.dumps(langs)], stop)
+            answer = pdftext.run_limited(Path(__file__).resolve(), [str(pdf), str(page), engine, json.dumps(langs), exe], stop)
         except pdftext.NoChild:
             answer = None
         if answer is None:
-            out = page_inprocess(Path(pdf), page, engine, langs)
+            out = page_inprocess(Path(pdf), page, engine, langs, exe)
         else:
             try:
                 out = json.loads(answer.decode("utf-8"))
@@ -783,7 +782,7 @@ if __name__ == "__main__":  # the child process started by recognise_page()
     except ValueError:
         pass
     try:
-        _out = page_inprocess(Path(sys.argv[1]), int(sys.argv[2]), sys.argv[3], json.loads(sys.argv[4]) if len(sys.argv) > 4 else [])
+        _out = page_inprocess(Path(sys.argv[1]), int(sys.argv[2]), sys.argv[3], json.loads(sys.argv[4]), sys.argv[5])
     except OcrError as _e:
         _out = {"error": str(_e)}
     _answer = json.dumps(_out, ensure_ascii=False).encode("utf-8", "replace")
