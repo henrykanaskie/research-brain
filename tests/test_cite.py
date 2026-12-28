@@ -310,7 +310,8 @@ def test_format_endpoint_settings_and_user_styles(server, tmp_path):
            '<link href="http://www.zotero.org/styles/apa" rel="independent-parent"/></info></style>')
     r = client.post("/api/cite/styles", json={"filename": "dep.csl", "content": dep})
     assert r.status_code == 400 and "dependent" in r.json()["detail"]
-    assert client.post("/api/cite/styles", json={"filename": "big.csl", "content": "<a>" + "x" * (1 << 20) + "</a>"}).status_code == 400
+    r = client.post("/api/cite/styles", json={"filename": "big.csl", "content": "<a>" + "x" * (1 << 20) + "</a>"})
+    assert r.status_code == 400 and "larger than 1 MB" in r.text
     assert not (srv.VAULT / "styles" / "xxe.csl").exists()
     # a broken file dropped into the folder by hand is listed with an error, never crashes the list
     (srv.VAULT / "styles" / "broken.csl").write_text("<style")

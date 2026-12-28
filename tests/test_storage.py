@@ -449,7 +449,7 @@ def _zip(path, entries, symlink=None):
     return path
 
 
-def test_zip_import_refuses_slip_symlinks_and_bombs_and_unwraps_a_folder(tmp_path):
+def test_zip_import_refuses_slip_symlinks_and_bombs_and_unwraps_a_folder(tmp_path, monkeypatch):
     """Import refuses entries that escape the target (zip slip), symbolic links, archives with no library in
     them and zip bombs; a library wrapped in one folder is unwrapped, skipping caches and code."""
     from research_brain import vaultzip
@@ -473,6 +473,14 @@ def test_zip_import_refuses_slip_symlinks_and_bombs_and_unwraps_a_folder(tmp_pat
         z.writestr("pdfs/big.pdf", b"\0" * (5 << 20))
     with pytest.raises(vaultzip.ZipImportError, match="zip bomb"):
         vaultzip.import_zip(tmp_path / "bomb.zip", tmp_path / "t4")
+    plain = _zip(tmp_path / "p.zip", [("notes/a.md", "x"), ("pdfs/b.pdf", "y" * 100)])
+    for limit, value, says in (("MAX_ENTRIES", 1, "more than 1 entries"), ("MAX_FILE", 99, "pdfs/b.pdf is larger than 0 MB"),
+                               ("MAX_TOTAL", 100, "unpacks to more")):
+        with monkeypatch.context() as m:
+            m.setattr(vaultzip, limit, value)
+            with pytest.raises(vaultzip.ZipImportError, match=says):
+                vaultzip.import_zip(plain, tmp_path / "t5")
+    assert vaultzip.import_zip(plain, tmp_path / "t5") and vaultzip.MAX_ENTRIES <= 200_000 and vaultzip.MAX_FILE <= 1 << 30
 
 
 def test_zip_api_export_and_import_into_new_profile(dirs, monkeypatch):
