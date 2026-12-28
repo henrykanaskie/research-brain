@@ -99,7 +99,7 @@
         again(700);
       } else {
         const left = miss.length || st.unread;
-        const failed = st.job && st.job.state === 'error' ? ` It stopped: ${st.job.error}.` : '';
+        const failed = st.job && st.job.state === 'error' ? ` It stopped: ${st.job.error}.${left && st.engine ? ' You can try again.' : ''}` : '';
         if (read.length) {
           kids.push(say(el('b', { text: 'Recognised text. ' }),
             `The text of ${pages(read)} was read from the scanned page${read.length === 1 ? '' : 's'} on this computer and may contain errors.`,

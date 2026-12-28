@@ -241,6 +241,34 @@ def test_stop_keeps_the_pages_read_and_offers_the_rest(srv, slow_second_page, en
 
 
 @pytest.mark.parametrize("engine", ENGINES)
+def test_a_page_the_recogniser_refused_can_be_tried_again(srv, engine):
+    """The recogniser can fail on a page it reads a moment later (macOS, on a busy computer). The line says what went
+    wrong and that you can try again, and trying again reads the rest."""
+    spec = srv.root / "fake-ocr.json"
+    was = spec.read_text()
+    bad = json.loads(was)
+    bad["pages"]["2"] = {"error": "macOS could not read this page"}
+    spec.write_text(json.dumps(bad))
+    try:
+        nid = _paper(srv, srv.root, f"refused-{engine}.pdf", f"Refused scan for {engine}")
+        with sync_playwright() as pw:
+            b, page = _open(pw, engine, srv)
+            page.evaluate("(id) => window.__rb.openNote(id)", nid)
+            page.locator("#ocr-line [data-act=ocr-start]").click()
+            line = page.locator("#ocr-line")
+            expect(line).to_contain_text("It stopped: macOS could not read this page. You can try again.", timeout=30000)
+            expect(line).to_contain_text("The text of p. 1 was read")
+            spec.write_text(was)
+            page.locator("#ocr-line [data-act=ocr-start]", has_text="Recognise the rest").click()
+            expect(line).to_contain_text("pp. 1 to 2", timeout=30000)
+            expect(line).not_to_contain_text("It stopped")
+            assert not page.errors, page.errors
+            b.close()
+    finally:
+        spec.write_text(was)
+
+
+@pytest.mark.parametrize("engine", ENGINES)
 def test_stop_pressed_as_the_progress_changes_still_stops(srv, slow_second_page, engine):
     """The line is drawn again every 700 ms while pages are read. Drawn again between the press and the release of
     a click on Stop, it took the pressed button away, and the click was lost."""
