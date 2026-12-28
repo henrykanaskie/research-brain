@@ -103,7 +103,6 @@ def fake_cli(tmp_path, monkeypatch):
     monkeypatch.setenv("RB_CLAUDE_BIN", str(exe))
     monkeypatch.delenv("RB_FAKE_CLAUDE", raising=False)
     monkeypatch.setenv("FAKE_ARGS", str(tmp_path / "args.json"))
-    monkeypatch.setattr(claude_cli, "_stream_strict_ok", None)
     return tmp_path
 
 

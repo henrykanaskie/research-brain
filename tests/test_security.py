@@ -423,7 +423,6 @@ def test_claude_cli_is_locked_down_in_a_private_folder(tmp_path, monkeypatch):
     monkeypatch.setenv("FAKE_OUT", str(out))
     monkeypatch.setenv("NODE_OPTIONS", "--require /tmp/evil.js")
     monkeypatch.setenv("RB_AGENT_DEV_TOKEN", "secret-dev-token")
-    monkeypatch.setattr(claude_cli, "_stream_strict_ok", None)
     assert claude_cli.ask("q", "ctx") == "hello"
     got = json.loads(out.read_text(encoding="utf-8"))
     argv = got["argv"]
@@ -453,6 +452,43 @@ def test_claude_cli_is_locked_down_in_a_private_folder(tmp_path, monkeypatch):
     base = claude_cli._private_base()
     if all(not (d.stat().st_mode & 0o022) for d in tmp_path.resolve().parents):
         assert base is not None and stat.S_IMODE(base.stat().st_mode) == 0o700
+
+
+OLD_CLI = r'''#!{py}
+import json, os, sys
+with open(os.environ["FAKE_OUT"], "a") as f:
+    f.write(json.dumps(sys.argv[1:]) + "\n")
+if "--setting-sources" in sys.argv:
+    sys.exit("error: unknown option '--setting-sources'")
+print(json.dumps({{"type": "system", "subtype": "init", "tools": [], "mcp_servers": []}}), flush=True)
+print(json.dumps({{"type": "result", "subtype": "success", "result": "answered without the lockdown"}}), flush=True)
+'''
+
+
+def test_a_claude_code_without_the_lockdown_switches_is_refused(tmp_path, monkeypatch):
+    """A Claude Code too old for a lockdown switch gets no question at all with fewer switches: every call says it
+    is too old and how to update, and each start had the whole lockdown."""
+    from research_brain import claude_cli
+    exe = tmp_path / "claude"
+    exe.write_text(OLD_CLI.format(py=sys.executable))
+    exe.chmod(0o755)
+    out = tmp_path / "out.jsonl"
+    monkeypatch.setenv("RB_CLAUDE_BIN", str(exe))
+    monkeypatch.delenv("RB_FAKE_CLAUDE", raising=False)
+    monkeypatch.setenv("FAKE_OUT", str(out))
+    calls = [lambda: claude_cli.ask("q", "ctx", "sys"), lambda: claude_cli.ask("q", "ctx", "sys"),
+             lambda: list(claude_cli.ask_stream("q", tools=["WebSearch"])),
+             lambda: claude_cli.ask_images("q", [("image/png", "")]),
+             lambda: list(claude_cli.ask_images_stream("q", [("image/png", "")])),
+             lambda: list(claude_cli.run_agent("q", "ctx", "sys", {"mcpServers": {}}, ["mcp__rb__search"]))]
+    for call in calls:
+        with pytest.raises(claude_cli.ClaudeError, match=r"too old.*claude update"):
+            call()
+    runs = [json.loads(line) for line in out.read_text(encoding="utf-8").splitlines()]
+    assert len(runs) == len(calls)
+    for argv in runs:
+        for flag in ("--setting-sources", "--strict-mcp-config", "--no-session-persistence", "--disallowedTools"):
+            assert flag in argv
 
 
 # ---------------------------------------------------------------- agent tool input
