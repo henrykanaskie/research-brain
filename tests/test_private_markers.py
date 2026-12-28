@@ -779,7 +779,7 @@ def outside(lib: Library, printed: str) -> dict[str, str]:
     return {k: sorted(set(PRIVATE_RE.findall(t.lower()))) for k, t in texts.items() if PRIVATE_RE.search(t.lower())}
 
 
-def test_private_items_are_in_nothing_that_is_sent(app, tmp_path, capfd):
+def test_private_items_are_in_nothing_that_is_sent(capfd, app, tmp_path):  # capfd first: its own file is not in the app's temp folder
     srv, c, rec = app
     lib = Library(srv, c, tmp_path, private=True)
     rec.net.clear()  # (a linked paper is looked up when it comes in, before it is made private)
