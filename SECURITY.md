@@ -653,6 +653,15 @@ Context builders filter first, but the guarantee is one check in the agents laye
   wrapped when it is registered. Every turn of the app-driven Research loop goes through it, and so do the Claude native
   Research path's context and each tool result.
 - **What it doesn't check.** Pictures cannot be checked, and the app's own fixed instructions are not.
+- **Notes on a PDF.** What you typed, drew or marked on a paper's PDF in another program is kept in the file as annotations.
+  The pictures of a paper's pages, figures and tables made for the AI are drawn without them, and so is the picture that a
+  scan's text is recognised from. The viewer shows them as before.
+  - A few papers keep something of their own that way: the filled-in fields of a form, or a stamp the publisher added. The
+    AI doesn't see those in the picture.
+  - Notes that a program has drawn into the page itself (often called flattening) can't be told from the paper, and are sent.
+  - A PDF you attach to a chat, and a scan or handwriting you ask to have written out, are sent as they look, with what you
+    wrote on them: there you hand over the file itself.
+  - Text recognised from a scan before this keeps what was read then. Lock the paper if that holds notes of yours.
 - **What it does.** Before anything is sent it scrubs links to private notes. Then it refuses the call (*"This includes private
   notes …, so nothing was sent"*) if a private id appears (inside `[[…]]`, or bare when it has three or more hyphenated parts)
   or private text appears.

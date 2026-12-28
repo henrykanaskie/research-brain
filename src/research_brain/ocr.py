@@ -360,7 +360,7 @@ def _render(pdf: Path, page: int):
         try:
             w, h = pg.get_size()
             scale = min(DPI / 72, LONG_SIDE / max(w, h, 1))
-            img = pg.render(scale=scale).to_pil()
+            img = pg.render(scale=scale, draw_annots=False).to_pil()  # the page itself: not what you wrote on it (app/pdfvision.py)
         finally:
             pg.close()
     finally:

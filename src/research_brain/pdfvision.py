@@ -13,7 +13,8 @@ instead, and is told so, so it never says it "can't see the library".
 
 Pages are drawn with pdfium (pypdfium2, already what the app reads PDFs with), so it works the same on every
 system. Pictures are capped at LONG_SIDE pixels on their long side (what vision models read best; more only costs
-usage) and cached by the PDF's path, size and date, the page and the crop.
+usage) and cached by the PDF's path, size and date, the page and the crop. They are drawn without the PDF's
+annotations: what you typed, drew or marked on the paper in another program is yours and not the paper's.
 """
 from __future__ import annotations
 
@@ -257,7 +258,7 @@ def render(pdf: Path, i: int, crop=None, long_side: int = LONG_SIDE) -> bytes:
     """Page i (from 0), or the `crop` box of it (PDF points: left, bottom, right, top), as a PNG at most
     `long_side` pixels on its long side. Cached on disk. IndexError past the last page."""
     st = Path(pdf).stat()
-    key = hashlib.sha1(f"{Path(pdf).resolve()}|{st.st_size}|{st.st_mtime_ns}|{i}|{crop}|{long_side}".encode()).hexdigest()
+    key = hashlib.sha1(f"{Path(pdf).resolve()}|{st.st_size}|{st.st_mtime_ns}|{i}|{crop}|{long_side}|no annotations".encode()).hexdigest()
     path = _cache_dir() / f"{key}.png"
     if path.is_file():
         return path.read_bytes()
@@ -275,7 +276,7 @@ def render(pdf: Path, i: int, crop=None, long_side: int = LONG_SIDE) -> bytes:
             else:
                 w, h, margins = W, H, (0, 0, 0, 0)
             scale = min(4.0, long_side / max(w, h))
-            img = page.render(scale=scale, crop=margins).to_pil()
+            img = page.render(scale=scale, crop=margins, draw_annots=False).to_pil()
         finally:
             page.close()
     finally:
@@ -583,7 +584,7 @@ def figure_blocks(pdf: Path, i: int, dpi: float = 60) -> list[tuple]:
         page = doc[i]
         try:
             W, H = page.get_size()
-            g = np.asarray(page.render(scale=dpi / 72, grayscale=True).to_pil().convert("L"), dtype=np.uint8)
+            g = np.asarray(page.render(scale=dpi / 72, grayscale=True, draw_annots=False).to_pil().convert("L"), dtype=np.uint8)
         finally:
             page.close()
     finally:

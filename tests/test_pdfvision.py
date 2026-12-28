@@ -241,3 +241,70 @@ def test_the_general_chat_shows_a_named_papers_figure(client):
     # what the AI asked to see, by the paper's name, in the general chat
     out = srv._chat_out("I need it.\n[[show: Flow pulsing in Hall thrusters figure 1]]", {"web": False})
     assert out["show"] == [{"paper": nid, "kind": "figure", "n": 1}]
+
+
+# ---------------------------------------------------------------- what you wrote on the PDF in another program
+def _write_on(path, out):
+    """The PDF with a typed margin note, a pen stroke, a highlight and a stamp on every page, as other programs keep
+    them: annotations with their own drawing, beside the page and not in it."""
+    from pypdf import PdfReader, PdfWriter
+    from pypdf.generic import ArrayObject, DictionaryObject, FloatObject, NameObject, NumberObject, StreamObject
+    w = PdfWriter(clone_from=PdfReader(str(path)))
+    for page in w.pages:
+        notes = ArrayObject()
+        for kind, y in (("FreeText", 690), ("Ink", 500), ("Highlight", 430), ("Stamp", 390)):
+            draw = StreamObject()
+            draw._data = b"0.8 0 0 rg 0 0 180 30 re f"
+            draw.update({NameObject("/Type"): NameObject("/XObject"), NameObject("/Subtype"): NameObject("/Form"),
+                         NameObject("/BBox"): ArrayObject([FloatObject(x) for x in (0, 0, 180, 30)])})
+            notes.append(w._add_object(DictionaryObject({
+                NameObject("/Type"): NameObject("/Annot"), NameObject("/Subtype"): NameObject("/" + kind), NameObject("/F"): NumberObject(4),
+                NameObject("/Rect"): ArrayObject([FloatObject(x) for x in (90, y, 270, y + 30)]),
+                NameObject("/AP"): DictionaryObject({NameObject("/N"): w._add_object(draw)})})))
+        page[NameObject("/Annots")] = notes
+    w.write(str(out))
+    return out
+
+
+def _pixels(png: bytes):
+    from PIL import Image
+    return Image.open(io.BytesIO(png)).convert("RGB").tobytes()
+
+
+def test_what_you_wrote_on_a_pdf_is_not_in_the_pictures_for_the_ai(V, tmp_path):
+    from research_brain import noteimport, ocr
+    clean = make_paper(tmp_path / "clean.pdf")
+    marked = _write_on(clean, tmp_path / "marked.pdf")
+    # the notes are there to be drawn: what you are shown has them
+    assert _pixels(noteimport.pdf_page_png(marked, 1)) != _pixels(noteimport.pdf_page_png(clean, 1))
+    box = V.find(clean, "figure", 1)[2]
+    assert V.find(marked, "figure", 1)[2] == box
+    for page, crop in ((0, None), (1, None), (1, box), (2, None)):
+        assert _pixels(V.render(marked, page, crop)) == _pixels(V.render(clean, page, crop)), (page, crop)
+    assert V.figure_blocks(marked, 1) == V.figure_blocks(clean, 1)
+    # nor in the picture a scan's text is read from: that text goes to the AI as the paper's
+    assert ocr._render(marked, 2)[0].tobytes() == ocr._render(clean, 2)[0].tobytes()
+
+
+def test_a_chat_about_a_paper_sends_its_pages_without_what_you_wrote_on_them(client, tmp_path, monkeypatch):
+    import base64
+    from research_brain import pdfvision
+    srv, c, nid = client
+    clean = tmp_path / "paper.pdf"
+    r = c.post(f"/api/notes/{nid}/pdf", files={"file": ("m.pdf", _write_on(clean, tmp_path / "m.pdf").read_bytes(), "application/pdf")})
+    assert r.status_code == 200, r.text
+    got = []
+    stream = srv.agents.stream_images
+
+    def seen(instruction, context, images, *a, **kw):
+        got.extend(images)
+        return stream(instruction, context, images, *a, **kw)
+    monkeypatch.setattr(srv.agents, "stream_images", seen)
+    for q in ("What does Figure 1 show?", "What is in Table 1?", "What is on page 1?", "What is the main result?"):
+        got.clear()
+        r = c.post("/api/chat/stream", json={"question": q, "paper": nid})
+        done = [d for e, d in _events(r.text) if e == "done"][0]
+        assert got and len(got) == len(done["views"]), q
+        plain = {_pixels(pdfvision.render(clean, p, None)) for p in range(3)} | {
+            _pixels(pdfvision.render(clean, f[0], f[2])) for f in (pdfvision.find(clean, "figure", 1), pdfvision.find(clean, "table", 1))}
+        assert all(_pixels(base64.b64decode(d)) in plain for _type, d in got), q
