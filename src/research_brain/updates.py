@@ -72,9 +72,7 @@ def enabled() -> bool:
     if os.environ.get("RB_UPDATE_CHECK", "").strip() == "0":
         return False
     from . import netgate
-    if not netgate.allowed():  # Offline is on (Settings): no update check leaves this computer
-        return False
-    return os.environ.get("RB_METADATA", "").strip() != "0"  # the test suite and offline use
+    return netgate.allowed()  # Offline is on (Settings): no update check leaves this computer
 
 
 def source() -> str:

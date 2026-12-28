@@ -68,7 +68,7 @@ def _unpaywall(doi: str, email: str) -> dict | None:
     """Unpaywall's record for `doi` (fixed host, JSON only), or None."""
     import requests
     from urllib.parse import quote
-    if not netgate.allowed():
+    if not netgate.lookups_on():
         return None
     try:
         r = requests.get(UNPAYWALL + quote(doi, safe="/"), params={"email": email}, timeout=(8, 20),

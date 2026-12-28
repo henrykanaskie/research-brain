@@ -1389,7 +1389,8 @@ class _RegionNamer:
             print(f"[research_brain] couldn't save the region names asked about: {applog.why(e)}")
 
     def maybe(self, clusters: list[dict], members: dict[int, list[str]], by_id: dict) -> None:
-        if os.environ.get("RB_REGION_AI", "1") == "0" or not metadata.enabled():
+        from . import netgate
+        if os.environ.get("RB_REGION_AI", "1") == "0" or netgate.offline():
             return
         private = privacy.private_ids()
         todo = []

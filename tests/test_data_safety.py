@@ -19,6 +19,7 @@ import datetime as dt
 import io
 import json
 import os
+import threading
 import tracemalloc
 import zipfile
 
@@ -361,6 +362,41 @@ def test_rb_metadata_0_still_turns_lookups_off_but_is_not_offline(monkeypatch, t
     monkeypatch.delenv("RB_OFFLINE", raising=False)
     monkeypatch.setenv("RB_METADATA", "0")
     assert not metadata.enabled() and not netgate.lookups_on() and netgate.allowed() and not netgate.offline()
+
+
+def test_rb_metadata_0_turns_off_the_paper_lookups_and_nothing_else(net, srv, monkeypatch):
+    """No Semantic Scholar, arXiv, Crossref, OpenAlex or Unpaywall request leaves; update checks and the AI's names for
+    regions have switches of their own (RB_UPDATE_CHECK, RB_REGION_AI)."""
+    from research_brain import acquire, openalex, scholar, updates
+    monkeypatch.setenv("RB_METADATA", "0")
+    for call in (lambda: scholar.lookup("10.1103/PhysRevLett.1.1"), lambda: scholar.lookup("Sheath formation at a wall"),
+                 lambda: scholar.references("DOI:10.1/x"), lambda: scholar.discover("DOI:10.1/x"),
+                 lambda: scholar.recommend_for_papers(["DOI:10.1/x"]), lambda: openalex._get("/works/doi:10.1/x")):
+        try:
+            call()
+        except (scholar.ScholarError, openalex.OpenAlexError) as e:
+            assert "turned off" in str(e) and "Offline" not in str(e)
+    assert acquire._unpaywall("10.1/x", "a@b.org") is None
+    assert net.calls == []
+    assert updates.enabled()
+    monkeypatch.setenv("RB_UPDATE_CHECK", "0")
+    assert not updates.enabled()
+
+    # the AI's names for regions: asked for, unless their own switch or Offline is on
+    ids = [srv.store.create({"type": "paper", "title": t}) for t in ("Krypton cross sections", "Xenon cross sections")]
+    by_id = {n["id"]: n for n in ids}
+
+    def named(**env):
+        for k, v in {"RB_REGION_AI": "1", "RB_OFFLINE": "0", **env}.items():
+            monkeypatch.setenv(k, v)
+        namer, asked = srv._RegionNamer(), []
+        namer._run = lambda todo, by_id: asked.append(len(todo))
+        namer.maybe([{"id": 0, "label": "cross sections", "size": 2, "name_source": "auto"}], {0: list(by_id)}, by_id)
+        for t in threading.enumerate():
+            if t.name == "rb-region-names":
+                t.join(10)
+        return asked == [1]
+    assert named() and not named(RB_REGION_AI="0") and not named(RB_OFFLINE="1")
 
 
 def test_offline_setting_over_http_and_the_endpoints_it_stops(srv, client, net):

@@ -2,8 +2,9 @@
 
     offline()        Offline is on (Settings > Permissions, settings.json "offline": true; or RB_OFFLINE=1)
     allowed()        research brain may send a request out now
-    lookups_on()     online paper lookups are on: allowed(), and RB_METADATA is not 0 (the older off switch,
-                     which app/metadata.enabled() answers with)
+    lookups_on()     online paper lookups are on: allowed(), and RB_METADATA is not 0 (the older off switch, for the
+                     lookups and nothing else, which app/metadata.enabled() answers with)
+    no_lookups()     why they are off, for an error message
     check(what)      raises Offline (an OSError) when it may not; callers that have their own error type raise
                      that with MESSAGE instead
     status()         {"offline", "env", "covers", "not_covered"} for Settings
@@ -89,6 +90,10 @@ def allowed() -> bool:
 
 def lookups_on() -> bool:
     return os.environ.get("RB_METADATA", "1") != "0" and allowed()
+
+
+def no_lookups() -> str:
+    return MESSAGE if offline() else "Online paper lookups are turned off (RB_METADATA=0)."
 
 
 def check(what: str = "") -> None:

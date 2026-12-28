@@ -401,6 +401,7 @@ def test_recommend_for_papers_request_shape(server, monkeypatch):
     def post(url, params=None, json=None, headers=None, timeout=None):
         seen.update(url=url, params=params, json=json)
         return R()
+    monkeypatch.setenv("RB_METADATA", "1")
     monkeypatch.setattr(server.scholar.requests, "post", post)
     out = server.scholar.recommend_for_papers(["P1", "P1", "P2"], ["N1"], limit=10)
     assert seen["url"] == "https://api.semanticscholar.org/recommendations/v1/papers"

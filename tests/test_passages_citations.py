@@ -285,6 +285,7 @@ def test_import_links_in_background_and_backoff(server, client, monkeypatch):
     # the Semantic Scholar client itself: busy answers are retried with backoff, a dead connection is retried
     # once and then reported as unreachable, and steady rate limiting is reported as such
     import requests
+    monkeypatch.setenv("RB_METADATA", "1")  # its requests are replaced below
     sch = server.scholar
     waits = []
     monkeypatch.setattr(sch.time, "sleep", lambda s: waits.append(s))

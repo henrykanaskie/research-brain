@@ -171,7 +171,7 @@ def test_a_linked_folders_own_check_adds_papers_without_the_ai(tmp_path, monkeyp
 
 # ---------------------------------------------------------------- region names and figure fixes: once, ever
 def test_region_names_are_asked_for_once_even_after_a_restart(tmp_path, monkeypatch):
-    srv = load_server(monkeypatch, tmp_path, fake_claude=False, RB_METADATA="1", RB_MEMORY_WATCH="0", RB_WATCH="0")
+    srv = load_server(monkeypatch, tmp_path, fake_claude=False, RB_REGION_AI="1", RB_MEMORY_WATCH="0", RB_WATCH="0")
     by_id = {}
     for t in ("Krypton cross sections", "Xenon cross sections"):
         n = srv.store.create({"type": "paper", "title": t})
@@ -305,7 +305,7 @@ def test_region_names_run_on_a_machine_that_just_started(tmp_path, monkeypatch):
     """time.monotonic() counts from boot: a namer that had never run kept last = 0.0, so on a machine booted
     under MIN_GAP (10 min) ago it read as "ran moments ago" and named nothing (every CI runner, a laptop just
     restarted)."""
-    srv = load_server(monkeypatch, tmp_path, fake_claude=False, RB_METADATA="1", RB_MEMORY_WATCH="0", RB_WATCH="0")
+    srv = load_server(monkeypatch, tmp_path, fake_claude=False, RB_REGION_AI="1", RB_MEMORY_WATCH="0", RB_WATCH="0")
     namer = srv._RegionNamer()
     ids = [srv.store.create({"type": "paper", "title": t})["id"] for t in ("Neon cross sections", "Argon cross sections")]
     by_id = {i: srv.store.get(i) for i in ids}

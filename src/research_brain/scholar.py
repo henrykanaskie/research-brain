@@ -77,8 +77,8 @@ def find_ids_in_text(text: str) -> dict:
 
 
 def _get(url: str, params: dict | None = None, timeout: int = 20) -> requests.Response:
-    if not netgate.allowed():  # Offline is on: nothing is sent
-        raise ScholarError(netgate.MESSAGE)
+    if not netgate.lookups_on():  # Offline or RB_METADATA=0: nothing is sent
+        raise ScholarError(netgate.no_lookups())
     headers = dict(UA)
     key = apikeys.get("s2") if "semanticscholar" in url else ""
     if key:
@@ -319,8 +319,8 @@ def recommend_for_papers(positive: list[str], negative: list[str] | None = None,
     positive = [p for p in dict.fromkeys(positive or []) if p][:100]
     if not positive:
         return []
-    if not netgate.allowed():
-        raise ScholarError(netgate.MESSAGE)
+    if not netgate.lookups_on():
+        raise ScholarError(netgate.no_lookups())
     key = apikeys.get("s2")
     headers = dict(UA, **({"x-api-key": key} if key else {}))
     body = {"positivePaperIds": positive, "negativePaperIds": [n for n in dict.fromkeys(negative or []) if n][:100]}
