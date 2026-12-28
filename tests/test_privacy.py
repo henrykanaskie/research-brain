@@ -111,6 +111,44 @@ def test_defaults_inheritance_settings_upgrade_and_failing_closed(lib, monkeypat
         P.guard_prompt("Anything at all", cloud)
 
 
+def test_nothing_is_sent_while_what_was_private_cannot_be_read(lib, monkeypatch):
+    """The list of private items that are gone (deleted, or their file moved away): when it can't be read, no item
+    can be told apart from one that was on it."""
+    s, P = lib
+    P.guard_prompt("Anything at all", FakeBackend("c", "cli"))
+    real = P._load_seen
+    monkeypatch.setattr(P, "_load_seen", lambda: (_ for _ in ()).throw(OSError("disk went away")))
+    P.refresh()
+    with pytest.raises(P.PrivacyError):
+        P.guard_prompt("Anything at all", FakeBackend("c", "cli"))
+    monkeypatch.setattr(P, "_load_seen", real)
+    P.refresh()
+    P.guard_prompt("Anything at all", FakeBackend("c", "cli"))
+
+
+def test_what_hangs_on_a_private_paper_stays_private_when_its_file_is_gone(lib):
+    s, P = lib
+    paper = s.create({"type": "paper", "title": "Quokka paper", "private": True})["id"]
+    mark = s.create({"type": "fragment", "parent": paper, "quote": "q", "title": "f", "private": False})["id"]
+    P.refresh()
+    assert {paper, mark} <= P.private_ids()
+    s.note_path(paper).unlink()
+    s.layout.forget(paper)
+    P.refresh()
+    assert {paper, mark} <= P.private_ids()
+
+
+def test_words_deep_in_a_notes_properties_are_known(lib):
+    """Obsidian and its plugins keep text in lists and maps in the front matter."""
+    s, P = lib
+    path = s.note_path(s.create({"type": "note", "title": "Plan", "body": "See above."})["id"])
+    path.write_text(path.read_text(encoding="utf-8").replace("---\n", f"---\nreview:\n  steps:\n    - text: {IDEA}\n", 1),
+                    encoding="utf-8", newline="\n")
+    P.refresh()
+    with pytest.raises(P.PrivacyError):
+        P.guard_prompt("Is this right? " + IDEA, FakeBackend("c", "cli"))
+
+
 def test_allow_ai_local_exception_and_private_idea_cards(lib):
     """Private notes are kept from every AI and filtered out of lists; with the local-AI exception on they
     may go to a local server only. Private idea cards are fingerprinted by the guard too, not only filtered
@@ -317,6 +355,44 @@ def test_the_text_sent_with_pictures_is_checked_and_logged_once(lib):
             assert [e["purpose"] for e in P.read_log(50)][:len(P.read_log(50)) - before] == ["chat"]
         finally:
             agents.unregister(fb.id)
+
+
+def test_every_way_to_ask_an_agent_checks_every_part_of_the_text(lib):
+    """The check sits on the agent itself, whichever call a feature makes and whether the private words are in the
+    instruction or in the material beside it."""
+    s, P = lib
+    from research_brain import agents
+    s.create({"type": "note", "title": "Idea", "body": IDEA})
+    P.refresh()
+
+    class Full(FakeBackend):   # (none of its calls goes through another, which would be checked in its place)
+        def _get(self, text):
+            self.prompts.append(text)
+            return "An answer."
+
+        def ask(self, prompt, **kw):
+            return self._get(prompt)
+
+        def ask_web_stream(self, prompt, **kw):
+            yield self._get(prompt)
+
+        def ask_parts(self, instruction, context="", system="", **kw):
+            return self._get(instruction + context)
+
+        def stream_parts(self, instruction, context="", system="", **kw):
+            yield self._get(instruction + context)
+    fb = Full("full")
+    agents.register(fb)
+    try:
+        for call, words in ((fb.ask, [IDEA]), (fb.ask_stream, [IDEA]), (fb.ask_web_stream, [IDEA]),
+                            (fb.ask_parts, [IDEA, "x"]), (fb.ask_parts, ["x", IDEA]),
+                            (fb.stream_parts, [IDEA, "x"]), (fb.stream_parts, ["x", IDEA])):
+            with pytest.raises(P.PrivacyError):
+                "".join(call(*words))
+        assert fb.prompts == []
+        assert "".join(fb.stream_parts("Explain.", "A published result.")) == "An answer."
+    finally:
+        agents.unregister(fb.id)
 
 
 # ---------------------------------------------------------------- the server

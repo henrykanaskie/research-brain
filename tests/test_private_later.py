@@ -83,10 +83,33 @@ def test_a_region_emptied_of_its_private_notes_is_still_not_named(server, how): 
         assert "Quokka region" in told()
 
 
+def test_the_text_for_another_ai_names_no_private_paper_an_answer_drew_on(server):  # noqa: F811
+    """Continue on your phone: also when the answer itself says nothing of the paper, and in the short form of what came
+    earlier, which is kept beside the messages."""
+    from research_brain import chats
+    srv, c = server
+    open_, hidden = (_add(c, title=f"Krypton {w}", abstract=f"The plume is {w} shaped.") for w in ("cone", "quokka"))
+    talk = [{"role": "user", "content": "How wide?"}, {"role": "assistant", "content": "Two metres.", "sources": [{"id": open_}, {"id": hidden}]}]
+    chats.save(srv.store, "library", talk)
+    chats._write(srv.store, "library", {**chats.load(srv.store, "library"), "summary": f"- You asked about cones.\n- See [[{hidden}]]."})
+    hand = lambda: c.post("/api/chats/library/handoff", json={"messages": talk}).json()["text"]
+    assert "Krypton quokka" in hand() and hidden in hand()
+    _hide(c, hidden)
+    assert "Krypton cone" in hand() and "asked about cones" in hand() and "quokka" not in hand().lower()
+
+
+def test_a_region_is_counted_for_the_ai_without_its_private_notes(server):  # noqa: F811
+    srv, c = server
+    ids = [_add(c, title="Krypton cone"), _add(c, title="Krypton quokka", private=True)]
+    c.post("/api/topics", json={"name": "Plumes", "members": ids, "written": True})
+    assert srv.agent_tools.call("list_topics", {}, srv.agent_mod.open_run("q")) == "Plumes (1 notes)"
+
+
 def test_a_region_named_after_a_private_title_has_no_name_for_the_ai(server):  # noqa: F811
     from research_brain.regions import name_for_ai
     auto = {"label": "Quokka Thruster", "name_source": "auto"}
     assert name_for_ai(auto, ["Krypton plume"]) == ""
+    assert name_for_ai(auto, ["A quokka study"]) == "", "one of its words may still be from a private note"
     assert name_for_ai(auto, ["A quokka thruster study"]) == "Quokka Thruster"
     assert name_for_ai({**auto, "name_source": "custom"}, ["Krypton plume"]) == "Quokka Thruster"
 
@@ -123,7 +146,8 @@ def _named_on_the_map_by_private_titles(srv, c) -> tuple[dict, list[str]]:
     return r, ids
 
 
-@pytest.mark.parametrize("how", ["moved on the map", "kept", "sorted without a usable answer", "reorganized", "made a subsection and back"])
+@pytest.mark.parametrize("how", ["moved on the map", "kept", "sorted without a usable answer", "reorganized", "renamed to it",
+                                 "made a subsection and back"])
 def test_a_region_keeps_that_its_name_came_from_private_titles(server, how):  # noqa: F811
     srv, c = server
     fb = _use(srv, FakeBackend(script=["No idea."] * 60))
@@ -138,6 +162,13 @@ def test_a_region_keeps_that_its_name_came_from_private_titles(server, how):  # 
         c.post("/api/topics/auto-sort", json={"ids": ids})
     elif how == "reorganized":
         c.post("/api/topics/reorganize", json={"groups": [{"name": r["label"], "ids": ids}]})
+    elif how == "renamed to it":
+        c.post("/api/topics", json={"name": "Plumes", "members": ids})
+        apply({"op": "subsections", "region": "Plumes", "subsections": [{"name": "Part", "ids": ids[:2]}]},
+              {"op": "rename", "region": "Plumes", "to": r["label"]})
+        apply({"op": "subrename", "region": r["label"], "subsection": "Part", "to": r["label"]})
+        [sub] = srv.subsections_mod.load(srv.store)
+        assert sub["name"] == r["label"] and sub["automatic"], sub
     else:
         c.post("/api/regions/name", json={"region": r["id"], "name": r["label"]})
         big = c.post("/api/topics", json={"name": "Shared region", "members": [_add(c, title="Sourdough", abstract="Bread flour.")]}).json()
@@ -222,6 +253,19 @@ def test_the_library_map_an_ai_reads_follows_the_lock_at_once(server):  # noqa: 
     run = srv.agent_mod.open_run("q")
     for text in (fb.prompts[-1], srv.agent_tools.call("memory_map", {}, run), srv.agent_tools.call("memory_search", {"query": "krypton plume"}, run)):
         assert "density" in text.lower() and "quokka" not in text.lower()
+
+
+def test_no_finding_is_kept_from_a_private_paper(server):  # noqa: F811
+    """What the AI proposed is checked again when you keep it: its paper can have been made private in between."""
+    from research_brain import memory
+    srv, c = server
+    open_, hidden = _add(c, title="Krypton cone"), _add(c, title="Krypton quokka")
+    waiting = srv.memory.propose("The plume leaves the thruster as a cone.", [hidden])
+    _hide(c, hidden)
+    for keep in (lambda: srv.memory.accept(waiting["id"]), lambda: srv.memory.remember("The plume is a cone.", [open_, hidden])):
+        with pytest.raises(memory.MemoryError, match="private"):
+            keep()
+    assert srv.memory.findings()[0] == []
 
 
 def test_an_earlier_finding_from_a_paper_made_private_stays_out(server, monkeypatch):  # noqa: F811
@@ -436,6 +480,7 @@ def test_any_link_to_a_private_note_is_taken_out(server, tmp_path, link):  # noq
     c.post("/api/general/stream", json={"question": "krypton plume?", "attach": [shared]})
     assert "a private note" in fb.prompts[-1] and "quoll" not in fb.prompts[-1].lower() and keep in fb.prompts[-1]
     assert srv.privacy.find_leaks(link) == [nid]
+    assert "a private note" in srv.privacy.scrub(link), "also when it is the only link in the text"
     out = c.post("/api/export", json={"ids": [shared]}).json()["path"]
     pages = "".join(p.read_text(encoding="utf-8").lower() for p in Path(out).rglob("*") if p.suffix in (".html", ".md", ".json"))
     assert "krypton plume" in pages and "quoll" not in pages and "secret" not in pages

@@ -3,6 +3,8 @@ are never moved, copied, changed or deleted, and the library follows new, moved 
 import time
 from pathlib import Path
 
+import pytest
+
 from test_api import client, make_pdf  # noqa: F401  (fixture)
 
 
@@ -398,9 +400,34 @@ def test_a_file_renamed_and_changed_at_once_is_a_private_paper(client, tmp_path)
 
 
 def test_an_online_only_file_renamed_with_no_room_to_read_it_is_the_same_paper(client, tmp_path, monkeypatch):
-    from research_brain import acquire, diskspace
     check, nid, p = _private_paper(client, tmp_path / "Papers")
     p.rename(p.with_name("renamed.pdf"))
+    _online_only_with_no_room(monkeypatch)
+    assert check()["moved"] == 1 and _papers(client) == {nid: True}
+
+
+@pytest.mark.parametrize("which", [0, 1])
+def test_an_unread_file_that_can_be_either_of_two_papers_is_the_private_one(client, tmp_path, monkeypatch, which):
+    """Two files of one size left their places: the new one can't be read to tell which it is."""
+    from research_brain import server
+    root = tmp_path / "Papers"
+    root.mkdir()
+    pdfs = [make_pdf(f"A paper of its own {i}", f"Plasma sheaths, part {i}, in a wall of its own.") for i in range(2)]
+    for name, raw in zip(("a.pdf", "b.pdf"), pdfs):
+        (root / name).write_bytes(raw.ljust(max(map(len, pdfs)), b"\n"))
+    r = client.post("/api/linked-folders", json={"path": str(root)}).json()
+    assert _wait(client, r["job"])["added"] == 2
+    nid = list(server.store.links.linked_ids())[which]
+    client.post(f"/api/notes/{nid}/privacy", json={"private": True})
+    (root / "a.pdf").rename(root / "renamed.pdf")
+    (root / "b.pdf").unlink()
+    _online_only_with_no_room(monkeypatch)
+    _wait(client, client.post(f"/api/linked-folders/{r['folder']['id']}/check").json()["job"])
+    assert server.store.links.linked_ids()[nid].name == "renamed.pdf"
+
+
+def _online_only_with_no_room(monkeypatch):
+    from research_brain import acquire, diskspace
     monkeypatch.setattr(acquire, "cloud_only", lambda st: True)
     real = diskspace.ensure_room
 
@@ -409,7 +436,6 @@ def test_an_online_only_file_renamed_with_no_room_to_read_it_is_the_same_paper(c
             raise diskspace.DiskFull("no room")
         return real(folder, need, what)
     monkeypatch.setattr(diskspace, "ensure_room", full)
-    assert check()["moved"] == 1 and _papers(client) == {nid: True}
 
 
 def test_a_deleted_private_paper_whose_file_is_renamed_comes_back_private(client, tmp_path):
