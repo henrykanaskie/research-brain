@@ -259,11 +259,22 @@ def source_allowed(n: dict | None, agent=None) -> bool:
         return False
 
 
+def _card_allowed(cid: str) -> bool:
+    from . import agents, cards, privacy
+    try:
+        _, card = cards.card_store().find(cid)
+    except KeyError:  # deleted since
+        return False
+    return not card.get("private") or privacy.local_exception(agents.active())
+
+
 def evidence_allowed(item: dict, by_id: dict) -> bool:
     """May this piece of evidence go to the AI agent? A published paper is public, unless the library holds it as
-    private; anything else goes by the note it comes from."""
+    private; anything else goes by the note it comes from, and an idea card by its own lock too."""
     if item.get("kind") != "external":
-        return source_allowed(by_id.get((item.get("ref") or {}).get("note") or ""))
+        ref = item.get("ref") or {}
+        return (item.get("kind") != "card" or _card_allowed(str(ref.get("card") or ""))) \
+            and source_allowed(by_id.get(ref.get("note") or ""))
     from . import agents, privacy, scout
     paper = {**(item.get("ref") or {}), "title": item.get("title") or ""}
     return privacy.local_exception(agents.active()) or bool(scout.shareable([paper], list(by_id.values())))

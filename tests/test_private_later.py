@@ -156,3 +156,25 @@ def test_research_stops_when_something_it_read_is_made_private(server):  # noqa:
     assert events[-1][0] == "error" and "was made private" in events[-1][1]["detail"]
     c.post("/api/research/stream", json={"question": "How wide is the krypton plume?"})
     assert len(fb.prompts) > 1 and all("quokka" not in p.lower() for p in fb.prompts[1:])
+
+
+def test_a_private_idea_card_kept_as_evidence_is_not_sent(server):  # noqa: F811
+    """A card has a lock of its own: on a shareable paper it may still be private."""
+    from research_brain import questions as Q
+    srv, c = server
+    fb = _use(srv, FakeBackend(script=["{}"] * 9))
+    ids = [_add(c, **p) for p in PAPERS]
+    q = c.post("/api/notes", json={"type": "question", "title": "Is the krypton plume quokka shaped or dense?", "private": False}).json()["id"]
+    cards = [c.post(f"/api/papers/{pid}/cards", json={"kind": "claim", "text": text, "private": private}).json()["id"]
+             for pid, text, private in zip(ids, ("The krypton plume is quokka shaped.", "The krypton plume is dense."), (True, False))]
+    c.post(f"/api/questions/{q}/rescan")
+    data = Q.load(srv.store, q)
+    kept = {i["ref"]["card"]: i for i in data["items"] if i["kind"] == "card"}
+    assert set(cards) <= set(kept)
+    for i in data["items"]:
+        assert c.put(f"/api/questions/{q}/evidence/{i['id']}", json={"verdict": "supports"}).status_code == 200
+    assert c.post(f"/api/questions/{q}/summarize").json()["left_out"] == 1
+    c.post(f"/api/questions/{q}/directions", json={})
+    assert len(fb.prompts) == 2
+    for text in fb.prompts:
+        assert "plume is dense" in text and "plume is quokka" not in text.replace("Is the krypton plume quokka", "")
