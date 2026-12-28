@@ -152,6 +152,19 @@ def test_the_worker_starts_without_the_voice_installed(tmp_path):
     assert lines[1]["id"] == "1" and lines[1]["ok"] is False  # no model here: an error answer, not a crash
 
 
+def test_the_voice_asks_no_site_when_it_starts(monkeypatch):
+    from research_brain import voice
+    seen = {}
+
+    def started(cmd, **kw):
+        seen.update(kw)
+        raise OSError("not in a test")
+    monkeypatch.setattr(voice.subprocess, "Popen", started)
+    with pytest.raises(OSError):
+        voice._Worker()._start()
+    assert seen["env"]["HF_HUB_OFFLINE"] == "1"
+
+
 def test_what_the_voice_packages_need_is_pinned_in_time(monkeypatch, tmp_path):
     """The four packages are exact versions, and what they bring along is nothing published after NOT_NEWER: with uv,
     and with a pip that can; an older pip installs as before."""
