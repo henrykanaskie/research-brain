@@ -6,7 +6,9 @@ No network, no real AI.
 from __future__ import annotations
 
 import textwrap
+import time
 import unicodedata
+import urllib.parse
 
 import pytest
 
@@ -53,6 +55,20 @@ CHANGES = {
     "LaTeX emphasis": lambda t: " ".join(rf"\textit{{{w}}}" if i % 5 == 0 else w for i, w in enumerate(t.split())),
     "newlines written as \\n": lambda t: textwrap.fill(t, 40).replace("\n", "\\n"),
     "capitals": str.upper,
+    "HTML emphasis": lambda t: " ".join(f"<em>{w}</em>" if i % 5 == 0 else w for i, w in enumerate(t.split())),
+    "HTML link and span": lambda t: " ".join(f'<a href="https://example.org/{i}" class=x>{w[:2]}<b>{w[2:]}</b></a>' if i % 5 == 0 else w for i, w in enumerate(t.split())),
+    "HTML line breaks": lambda t: textwrap.fill(t, 40).replace("\n", "<br/>"),
+    "HTML spaces": lambda t: t.replace(" ", "&nbsp;"),
+    "HTML shown as text": lambda t: " ".join(f"&lt;em&gt;{w}&lt;/em&gt;" if i % 5 == 0 else w for i, w in enumerate(t.split())),
+    "citation numbers": lambda t: " ".join(w + (" [12, 14]" if i % 6 == 5 else "") for i, w in enumerate(t.split())),
+    "footnote numbers": lambda t: " ".join(w + ("<sup>3</sup>" if i % 6 == 5 else "") for i, w in enumerate(t.split())),
+    "line numbers": lambda t: "\n".join(f"{i + 12} {ln}" for i, ln in enumerate(textwrap.wrap(t, 50))),
+    "timestamps": lambda t: "\n".join(f"[00:{i + 10}:07.5] {ln}" for i, ln in enumerate(textwrap.wrap(t, 50))),
+    "an address": urllib.parse.quote,
+    "a form": urllib.parse.quote_plus,
+    "JSON escapes": lambda t: t.replace(" ", "\\u0020"),
+    "TeX break points": lambda t: " ".join(w[:4] + r"\-" + w[4:] if len(w) > 6 else w for w in t.split()),
+    "Cyrillic look-alikes": lambda t: t.translate(str.maketrans("aeopcyxB", "\u0430\u0435\u043e\u0440\u0441\u0443\u0445\u0412")),
 }
 
 
@@ -195,6 +211,29 @@ def test_what_the_check_does_not_know(lib):  # noqa: F811
                           "gives off tells you how many electrons come out, so you can tell bounced ions from eroded atoms.")
     assert not refused(P, "Le bombardement du collimateur en graphite sacrificiel par des ions xénon modulés révèle une "
                           "signature de fluorescence caractéristique dont l'amplitude suit l'émission secondaire.")
+
+
+@pytest.mark.parametrize("change", [
+    lambda t: t.replace(" ", ""), " ".join, lambda t: " ".join(w + ("x" if i % 7 == 6 else "") for i, w in enumerate(t.split())),
+    lambda t: " ".join(w + (" (Smith et al., 2020)" if i % 6 == 5 else "") for i, w in enumerate(t.split())),
+    lambda t: "\n".join(f"{ln}    other words of the next column" for ln in textwrap.wrap(t, 40)),
+    lambda t: t.replace("o", "\u03bf")], ids=["no spaces", "spaced letters", "typos", "names and years", "two columns", "Greek letters"])
+def test_what_securitys_limits_name_is_still_so(lib, change):  # noqa: F811
+    """SECURITY.md lists these as not known. One that is caught some day is taken off the list there."""
+    s, P = lib
+    s.create({"type": "note", "title": "Collimator idea", "body": IDEA})
+    P.refresh()
+    assert not refused(P, change(IDEA))
+
+
+@pytest.mark.parametrize("text", ["<a " + "b " * 60_000, "<a b=" * 20_000, "&" * 100_000, "%2" * 50_000, "[a](" * 25_000, "[a]:" * 25_000, "[" * 100_000, "](" * 50_000])
+def test_the_check_is_quick_on_any_text(lib, text):  # noqa: F811
+    s, P = lib
+    s.create({"type": "note", "title": "Collimator idea", "body": IDEA})
+    P.refresh()
+    t0 = time.process_time()
+    P.guard_prompt(P.scrub(text), FakeBackend())
+    assert time.process_time() - t0 < 2
 
 
 def test_a_private_paper_whose_text_cannot_be_read_stops_every_send(lib, monkeypatch):  # noqa: F811

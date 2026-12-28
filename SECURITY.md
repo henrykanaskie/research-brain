@@ -604,7 +604,8 @@ private id appears (inside `[[…]]`, or bare when it has three or more hyphenat
 Text is matched with hashed 8-word shingles of every private item, refreshed whenever the library or the
 settings change: two non-overlapping matching shingles from one item (16+ copied words) is a leak. Both sides are first
 brought to one normal form, so a passage is still known after line wrapping, broken words, ligatures, accents
-written either way, emphasis or TeX around it, and in Chinese or Japanese, where each character counts as half a
+written either way, emphasis, TeX or HTML around or inside it, `%20` and `\u0020` for a space, Cyrillic letters that look
+like Latin ones, and numbers put in or left out (line numbers, times, `[12]`), and in Chinese or Japanese, where each character counts as half a
 word (`tests/test_privacy_changed_text.py`). Shingles
 made of stop words and generic academic words ("in this paper we propose a novel method") are not indexed,
 so shared boilerplate doesn't trip it. The check takes a few milliseconds for a 50,000-character prompt against
@@ -671,7 +672,10 @@ With a passphrase the zip is encrypted (src/research_brain/vaultcrypt.py) and th
   told apart, so the message says "Wrong passphrase, or the file is damaged"; no profile and no temp file is left.
 
 **Limits.** The guard is a backstop for copying, not for paraphrase: if you retype a private idea in your
-own words into a shareable note, that note is shareable. Fewer than 16 copied words (or one 8-word run) pass.
+own words into a shareable note, that note is shareable. Fewer than 16 copied words (or one 8-word run) pass; numbers don't count as words.
+A copy is not recognised either when nowhere in it 8 words in a row are left as they were: words run together or spelled
+out letter by letter, a typo or a name and year every few words, two columns read across, letters
+from another alphabet than Latin or Cyrillic put in for Latin ones, a translation.
 A private paper's identifiers (DOI, arXiv id) are still used for metadata lookups (public records), though not
 as Semantic Scholar recommendation seeds. Search, similarity and the graph are local and keep working on
 private items. Anyone who can run programs as you can read the vault (see below).

@@ -340,6 +340,9 @@ def filter_for_ai(items, agent) -> list:
 #   - characters with no width (soft hyphens, zero-width spaces, direction marks): dropped;
 #   - a word broken at the end of a line (also after a quote mark, also with the line break turned into a space): joined;
 #   - TeX commands: dropped, their arguments kept;
+#   - HTML tags and entities, an address's %20 and JSON's \\u0020: read as what they stand for;
+#   - Cyrillic letters that look like Latin ones: the Latin ones;
+#   - numbers (line numbers, times, citation numbers like [12]): not counted, see _counted();
 #   - _ is not a letter (emphasis, subscripts), and "a" and "i" are the only words of one letter (not list labels, nor
 #     the T and e of T_e and $T_{e}$).
 # Chinese and Japanese are written without spaces, so there each character counts as a word; such a match weighs half
@@ -352,6 +355,11 @@ _NO_WIDTH_RE = re.compile("\u00ad\\s*|[\u061c\u180e\u200b-\u200f\u202a-\u202e\u2
 _BROKEN_RE = re.compile(r"(?<=[^\W\d_])[-\u2010]\s+(?:>\s*)*(?=[^\W\d_])")
 _TEX_ACCENT_RE = re.compile(r"\\['\"`^~=.]\{?([a-z])\}?")
 _TEX_NEWLINE_RE = re.compile(r"\\n(?!(?:abla|u|e|eq|eg|ot|otin|ewline|onumber|oindent|ormalsize|ewcommand)(?![a-z]))")
+_TAG_RE = re.compile(r"</?([a-z][a-z0-9]*)(?:\s+[a-z][a-z:-]*(?:=(?:\"[^\"<>]*\"|'[^'<>]*'|[^\s\"'<>]+))?)*\s*/?>")
+_IN_WORD_TAGS = frozenset("a b code del em font i ins mark s small span strong sub u wbr".split())  # one can stand inside a word
+_PERCENT_RE = re.compile(r"(?:%[0-9A-Fa-f]{2})+")
+_JSON_RE = re.compile(r"\\u([0-9A-Fa-f]{4})")
+_LOOKALIKES = str.maketrans("\u0430\u0432\u0435\u043a\u043c\u043d\u043e\u0440\u0441\u0442\u0443\u0445\u0455\u0456\u0458\u04bb\u0501\u051b\u051d", "abekmhopctyxsijhdqw")
 _TEX_COMMAND_RE = re.compile(r"\\[a-z]+")
 _LINK_RE = re.compile(r"\[\[([^\[\]\n|]+?)(?:\|([^\[\]\n]*))?\]\]")
 # Starts only at the beginning of a run: without the lookbehind a long unbroken run (a pasted protein or DNA
@@ -374,15 +382,29 @@ TEXT_FIELDS = ("title", "summary", "body", "abstract", "saved_because", "locator
 
 def words(text: str) -> list[str]:
     """The words of `text` in the normal form both sides of the check are compared in (see above)."""
-    text = (text or "").lower()
+    text = text or ""
+    if "%" in text:
+        text = _PERCENT_RE.sub(lambda m: unquote(m.group(0)), text)
+    if "\\u" in text:
+        text = _JSON_RE.sub(lambda m: chr(int(m.group(1), 16)), text)
+    if "&" in text:
+        text = html.unescape(text)
+    text = text.lower()
+    if "<" in text:
+        text = _TAG_RE.sub(lambda m: "" if m.group(1) in _IN_WORD_TAGS else " ", text)
     plain = text.isascii()
     if not plain:
-        text = _MARKS_RE.sub("", unicodedata.normalize("NFKD", _NO_WIDTH_RE.sub("", text)))
+        text = _MARKS_RE.sub("", unicodedata.normalize("NFKD", _NO_WIDTH_RE.sub("", text))).translate(_LOOKALIKES)
     if "- " in text or "-\n" in text or "-\r" in text or not plain:
         text = _BROKEN_RE.sub("", text)
     if "\\" in text:
-        text = _TEX_COMMAND_RE.sub(" ", _TEX_NEWLINE_RE.sub(" ", _TEX_ACCENT_RE.sub(r"\1", text)))
+        text = _TEX_COMMAND_RE.sub(" ", _TEX_NEWLINE_RE.sub(" ", _TEX_ACCENT_RE.sub(r"\1", text.replace("\\-", ""))))
     return (_ASCII_WORD_RE if plain else _WORD_RE).findall(text)
+
+
+def _counted(text: str) -> list[str]:
+    """The words a copy is known by: not the numbers, which text gets and loses on its way (line numbers, times, [12])."""
+    return [w for w in words(text) if not w.isdigit()]
 
 
 def _shingle_hashes(ws: list[str], index_side: bool) -> list[int]:
@@ -391,7 +413,7 @@ def _shingle_hashes(ws: list[str], index_side: bool) -> list[int]:
         return []
     out = []
     if index_side:
-        stop = [w in STOP or w.isdigit() for w in ws]
+        stop = [w in STOP for w in ws]
         run = sum(stop[:n])
         for i in range(len(ws) - n + 1):
             if i:
@@ -609,10 +631,10 @@ def _rebuild(key) -> None:
         if hit and hit[0] == ck:
             hs = hit[1]
         else:
-            hs = set(_shingle_hashes(words(item_text), True))
+            hs = set(_shingle_hashes(_counted(item_text), True))
             if own is not None:  # all of it (an import keeps 4 million characters at most)
                 try:
-                    hs.update(_shingle_hashes(words(own.read_text(encoding="utf-8", errors="ignore")), True))
+                    hs.update(_shingle_hashes(_counted(own.read_text(encoding="utf-8", errors="ignore")), True))
                 except OSError as e:  # fail closed: its words can't be told apart just now
                     print(f"[research_brain] privacy: couldn't read the text of a private item: {type(e).__name__}")
                     failed, ck = True, None
@@ -634,7 +656,7 @@ def _rebuild(key) -> None:
         if not cid:
             continue
         txt = " ".join(str(x) for x in (c.get("text"), c.get("latex"), (c.get("quantity") or {}).get("conditions")) if x)
-        hs = frozenset(_shingle_hashes(words(txt), True))
+        hs = frozenset(_shingle_hashes(_counted(txt), True))
         for h in hs:
             index(h, cid)
         names[cid] = []
@@ -670,7 +692,7 @@ def _rebuild(key) -> None:
             au = n.get("authors")
             au = " ".join(str(a) for a in au) if isinstance(au, list) else str(au or "")
             for part in (n.get("title") or "", au):
-                ws = words(part)
+                ws = _counted(part)
                 if len(ws) >= SHINGLE:
                     public.update(_shingle_hashes(ws, False))
         if public:
@@ -706,7 +728,7 @@ def find_leaks(text: str, min_matches: int = MIN_MATCHES) -> list[str]:
                 found[tok] = None
     sh = idx["shingles"]
     if sh:
-        ws = words(text)
+        ws = _counted(text)
         last: dict[str, int] = {}
         count: dict[str, float] = {}
         n = SHINGLE
