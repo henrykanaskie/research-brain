@@ -985,3 +985,28 @@ def test_an_item_made_private_during_a_run_is_in_nothing_sent_after(app, tmp_pat
         assert not unexpected(rec) and not rec.refused, url
         lock(lib, False)
         rec.ai.clear(), rec.net.clear()
+
+
+# ---------------------------------------------------------------- the check itself, on Claude Code's own ways out
+def test_claude_codes_own_ways_out_are_checked_and_logged(app, monkeypatch):
+    """A web answer, Research, and the answer that ends a Research cut short start Claude Code themselves, not
+    through the agent's wrapper: each checks its text for private words first, and stands in the log."""
+    srv, c, rec = app
+    from research_brain import agents, claude_cli
+    agents.register(claude_of(rec))
+    agents.set_active("claude")
+    c.put("/api/privacy/settings", json={"web_search": True, "web_with_attachments": True})
+    c.post("/api/notes", json={"type": "paper", "title": "Plume study", "abstract": ABSTRACT})
+    idea = "a pulsed cathode keeper driven by a triangular wave doubles the anomalous electron transport at low flow"
+    c.post("/api/notes", json={"type": "note", "private": True, "title": "Idea", "body": idea})
+    copied = [{"role": "user", "content": idea}, {"role": "assistant", "content": "Yes."}]
+    monkeypatch.setattr(claude_cli, "run_agent", lambda instruction, context, *a, **kw: iter(
+        [{"type": "end", "reason": "budget", "text": rec.prompt("run_agent", context) and "", "turns": 1, "tool_calls": 0}]))
+    for url, more, sends in (("/api/general/stream", {"web": True}, 1), ("/api/chat/stream", {"web": True}, 1),
+                             ("/api/research/stream", {}, 2)):
+        rec.ai.clear()
+        r = c.post(url, json={"question": "Is that new?", "history": copied, **more})
+        assert "This includes private notes" in r.text and rec.ai == [], url
+        before = len(srv.privacy.read_log(200))
+        assert "event: done" in c.post(url, json={"question": "How does a plume oscillate?", "history": [], **more}).text
+        assert len(rec.ai) == sends == len(srv.privacy.read_log(200)) - before, url
