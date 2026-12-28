@@ -45,6 +45,7 @@ from pathlib import Path
 from fastapi import HTTPException
 from pydantic import BaseModel
 
+from . import regions as regions_mod
 from . import subsections as SUB
 from . import topics as T
 
@@ -134,7 +135,8 @@ def context(store, by_id: dict, question: str, room: int = 24000, regions: list[
             continue
         shown.add(str(r.get("name") or "").casefold())
         kept = "kept" if r.get("kept") else "found by the map, not kept"
-        lines.append(f"\n## {r['name']} ({len(mem)}, {kept})")
+        name = regions_mod.name_for_ai({"label": r["name"], "name_source": r.get("source")}, [by_id[m].get("title") or "" for m in mem])
+        lines.append(f"\n## {name or '(no name)'} ({len(mem)}, {kept})")
         inside = set()
         for sub in r.get("subs", []):
             sm = [m for m in sub.get("members", []) if m in by_id]
@@ -151,9 +153,12 @@ def context(store, by_id: dict, question: str, room: int = 24000, regions: list[
         if t["name"].casefold() in shown:
             continue
         try:
-            mem = [m for m in T.get_topic(store, t["slug"])["members"] if m in by_id]
+            every = T.get_topic(store, t["slug"])["members"]
         except (KeyError, T.TopicError):
             continue
+        if not T.has_visible(every, by_id):  # it holds only private notes: its name says what they are
+            continue
+        mem = [m for m in every if m in by_id]
         lines.append(f"\n## {t['name']} ({len(mem)}, kept)")
         rows(mem)
     loose = [i for i, n in by_id.items() if i not in seen and n.get("type") in ("paper", "note", "question")]

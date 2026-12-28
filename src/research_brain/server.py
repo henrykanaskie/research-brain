@@ -4108,7 +4108,8 @@ def _topic_scope(idx: dict, slugs: list[str]) -> tuple[set, list[str], str]:
             t = topics_mod.get_topic(store, slug)
         except (KeyError, topics_mod.TopicError):
             continue
-        names.append(t["name"])
+        if topics_mod.has_visible(t["members"], by_id):
+            names.append(t["name"])
         members += [m for m in t["members"] if m in by_id and m not in members]
     allowed = set(members) | {i for i, n in by_id.items() if _root(n) in set(members)}
     rows, room = [], TOPIC_OVERVIEW_CHARS
@@ -6517,7 +6518,7 @@ def api_topics_auto_sort(body: SortTopicsIn):
     if body.existing_only:
         if not existing:
             raise HTTPException(400, "You have no regions yet to sort them into.")
-        context = "EXISTING TOPICS:\n" + "\n".join(f"- {t['name']}" for t in existing.values()) \
+        context = "EXISTING TOPICS:\n" + "\n".join(f"- {t['name']}" for t in topics_mod.nameable(store, by_id)) \
             + "\n\nPAPERS:\n\n" + _sort_rows(ids, by_id)
         found = _parse_sort(_ask(SORT_EXISTING_INSTRUCTION, context, "topic sorting", sources=ids), set(ids))
         groups = [(existing[n.casefold()]["name"], mem) for n, mem in found if n.casefold() in existing]
@@ -6531,7 +6532,7 @@ def api_topics_auto_sort(body: SortTopicsIn):
         placed = sum(len(m) for _, m in groups)
         return {"topics": out, "sorted": placed, "by": "ai", "unplaced": len(ids) - placed}
     try:
-        context = ("EXISTING TOPICS: " + ("; ".join(t["name"] for t in existing.values()) or "(none)")
+        context = ("EXISTING TOPICS: " + ("; ".join(t["name"] for t in topics_mod.nameable(store, by_id)) or "(none)")
                    + "\n\nPAPERS:\n\n" + _sort_rows(ids, by_id))
         instruction = SORT_INSTRUCTION + _count_rule(count, " in all (existing topics you reuse count toward them)")
         groups = _parse_sort(_ask(instruction, context, "topic sorting", sources=ids), set(ids))
@@ -6641,7 +6642,7 @@ def api_topics_reorganize_plan(body: ReorgPlanIn):
         groups = list(got.items())
     else:
         try:
-            context = ("CURRENT TOPICS: " + ("; ".join(t["name"] for t in all_topics) or "(none)")
+            context = ("CURRENT TOPICS: " + ("; ".join(t["name"] for t in topics_mod.nameable(store, by_id)) or "(none)")
                        + "\n\nPAPERS:\n\n" + _sort_rows(ids, by_id))
             instruction = REORG_INSTRUCTION + _count_rule(max(0, min(40, body.count)))
             groups = _parse_sort(_ask(instruction, context, "topic sorting", sources=ids), set(ids))
@@ -7348,7 +7349,7 @@ def _map_regions() -> list[dict]:
     subs: dict[int, list[dict]] = {}
     for x in g.get("subsections", []):
         subs.setdefault(x["region"], []).append({"id": x["id"], "name": x["name"], "members": in_sub.get(x["sub"], [])})
-    return [{"name": c["label"], "kept": bool(c.get("topic")), "members": mem.get(c["id"], []),
+    return [{"name": c["label"], "source": c.get("name_source"), "kept": bool(c.get("topic")), "members": mem.get(c["id"], []),
              "subs": subs.get(c["id"], [])} for c in g["clusters"] if c.get("label")]
 
 

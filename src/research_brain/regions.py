@@ -24,6 +24,7 @@ from __future__ import annotations
 from . import fsio
 
 import json
+import re
 import threading
 import time
 from pathlib import Path
@@ -118,6 +119,16 @@ def _best(groups: dict[int, set], cands: list[set], measure=_jaccard) -> dict[in
         used_c.add(k)
         out[cid] = k
     return out
+
+
+def name_for_ai(cluster: dict, titles) -> str:
+    """The region's name as an AI may be told it, `titles` being those of its notes that the AI may see: "" for an
+    automatic name that is in none of them, because then its words come from a private note's title."""
+    name = cluster.get("label") or ""
+    if cluster.get("name_source") != "auto":
+        return name
+    words = " ".join(re.findall(r"\w+", name.lower()))
+    return name if any(words in " ".join(re.findall(r"\w+", t.lower())) for t in titles) else ""
 
 
 def apply(store, clusters: list[dict], members: dict[int, list[str]], papers: set | None = None) -> list[dict]:

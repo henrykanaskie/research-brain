@@ -639,6 +639,8 @@ def build_core(graph: dict, notes: list[dict], topics: dict | None = None, max_b
     """The library map as Markdown. graph = the /api/graph payload (nodes with cluster, mass, opens,
     degree, has_pdf; clusters with labels); notes = full notes (for updated/created dates).
     topics (optional) = {"topics": [{"name", "ids"}], "queue": [ids]}. Deterministic."""
+    from .regions import name_for_ai
+    from .topics import has_visible
     nodes = {n["id"]: n for n in graph.get("nodes", [])}
     full = {n["id"]: n for n in notes}
     tops = [n for n in nodes.values() if n["type"] != "fragment"]
@@ -657,20 +659,23 @@ def build_core(graph: dict, notes: list[dict], topics: dict | None = None, max_b
              f"Last library change: {latest or 'none'}.",
              f"{len(papers)} papers ({len(with_pdf)} with PDFs), {len(tops) - len(papers)} notes, "
              f"{sum(frag_count.values())} fragments.", ""]
-        clusters = sorted(graph.get("clusters", []), key=lambda c: (-c.get("size", 0), c.get("id", 0)))
+        # `nodes` holds what an AI may see: a region of private notes only is left out, its name too
+        here = {n.get("cluster") for n in tops}
+        clusters = sorted((c for c in graph.get("clusters", []) if c["id"] in here), key=lambda c: (-c.get("size", 0), c.get("id", 0)))
         L.append("## Regions")
         shown_regions = clusters if extra_regions else clusters[:12]
         for c in shown_regions:
             members = rank([n for n in tops if n.get("cluster") == c["id"]])
             if not members:
                 continue
-            L.append(f"### {c.get('label') or 'Unnamed region'} ({len(members)} notes)")
+            L.append(f"### {name_for_ai(c, [n['title'] for n in members]) or 'Unnamed region'} ({len(members)} notes)")
             L += [_fmt_note(n, frag_count, title_len) for n in members[:per_region]]
             if len(members) > per_region:
                 L.append(f"- and {len(members) - per_region} more")
         if len(clusters) > len(shown_regions):
             rest = clusters[len(shown_regions):]
-            L.append(f"- {len(rest)} smaller regions: " + ", ".join(_short(c.get("label") or "", 30) for c in rest[:10]))
+            L.append(f"- {len(rest)} smaller regions: " + ", ".join(
+                _short(name_for_ai(c, [n["title"] for n in tops if n.get("cluster") == c["id"]]) or "unnamed", 30) for c in rest[:10]))
         loose = rank([n for n in tops if n.get("cluster", -1) == -1])
         if loose:
             L.append(f"### Not in a region ({len(loose)} notes)")
@@ -681,6 +686,8 @@ def build_core(graph: dict, notes: list[dict], topics: dict | None = None, max_b
         if topics and topics.get("topics"):
             L.append("## Topics")
             for t in sorted(topics["topics"], key=lambda t: (-len(t.get("ids") or []), str(t.get("name")))):
+                if not has_visible(t.get("ids"), nodes):
+                    continue
                 ids = [i for i in t.get("ids") or [] if i in nodes]
                 head = rank([nodes[i] for i in ids])[:3]
                 L.append(f"- {_short(str(t.get('name')), 40)} ({len(ids)}): " + ", ".join(f"[[{n['id']}]]" for n in head))

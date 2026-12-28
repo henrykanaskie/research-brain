@@ -188,6 +188,17 @@ def list_topics(store, by_id: dict | None = None) -> list[dict]:
     return out
 
 
+def nameable(store, visible) -> list[dict]:
+    """The regions whose names an AI may be told, as list_topics gives them. `visible`: the notes it may see, by id. A
+    name says what is in the region, so one that holds only private notes is left out; one with no notes yet stays."""
+    return [t for t in list_topics(store) if has_visible(get_topic(store, t["slug"])["members"], visible)]
+
+
+def has_visible(members, visible) -> bool:
+    """Whether a region of these members may be named to an AI that sees the notes in `visible`."""
+    return not members or any(m in visible for m in members)
+
+
 def get_topic(store, slug: str) -> dict:
     with _lock:
         return _read(store, slug)

@@ -28,6 +28,7 @@ from pathlib import Path
 from . import claude_cli
 from .chunks import passage_where
 from .memory import MemoryError, fmt_sources
+from .topics import has_visible
 
 EXCERPT = 600
 PAGE_CHARS = 3500
@@ -428,17 +429,18 @@ class Tools:
 
     def t_list_topics(self, run: Run) -> str:
         t = self.lib.topics() or {}
-        rows = t.get("topics") or []
+        visible = self._by_id()
+        rows = [x for x in t.get("topics") or [] if has_visible(x.get("ids"), visible)]
         if not rows:
             return "No topics."
-        visible = self._by_id()
         return "\n".join(f"{x.get('name')} ({len([i for i in x.get('ids') or [] if i in visible])} notes)"
                          for x in rows[:40])
 
     def t_topic_papers(self, run: Run, topic: str = "") -> str:
         t = self.lib.topics() or {}
         by_id = self._by_id()
-        hit = next((x for x in t.get("topics") or [] if str(x.get("name", "")).lower() == str(topic).lower()), None)
+        hit = next((x for x in t.get("topics") or [] if str(x.get("name", "")).lower() == str(topic).lower()
+                    and has_visible(x.get("ids"), by_id)), None)
         if not hit:
             return f"No topic called '{topic}'. Use list_topics."
         return "\n".join(f"[[{i}]] {_short(by_id[i]['title'], 90)}" for i in (hit.get("ids") or [])[:30] if i in by_id) or "No notes."
