@@ -260,6 +260,9 @@ def test_translation_server_for_a_url_without_identifiers(net, tmp_path):
     assert c["page"] == "905870401" and c["author"] == [{"family": "Helander", "given": "Per"}]
     assert c["editor"] == [{"family": "Editor", "given": "Anne"}]
     assert net.local_calls == [(1969, "/web", url.encode())]  # only the URL is sent, to 127.0.0.1
+    # nor is it handed a page that isn't on the public web, which it would fetch
+    for inside in ("http://127.0.0.1:8080/x", "http://192.168.1.1/", "http://printer.local/", "file:///etc/passwd"):
+        assert r.translation_server(inside) is None and len(net.local_calls) == 1, inside
     # several items on the page (300) -> not used; a server that isn't running is not asked again for a while
     r2 = md.Resolver(md.Cache(None), md.RateLimiter({}, default=0), email="", ts_port=1969)
     net.local = (300, {"url": url, "session": "x", "items": {"1": {"title": "a"}}})
