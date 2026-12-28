@@ -75,8 +75,7 @@ the zip is only for first installs.
 
 The browser extension isn't updated this way (it's loaded unpacked): when it changes, say so in the notes.
 
-For admins, `research-brain update` installs the newest release from GitHub (it needs a `GITHUB_TOKEN`
-or the `gh` command signed in while the repository is private), or from a folder of release files with
+For admins, `research-brain update` installs the newest release from GitHub, or from a folder of release files with
 `research-brain update --source <folder>`; `--to X.Y.Z` installs a specific version.
 
 ## Installers

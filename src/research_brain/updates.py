@@ -16,8 +16,7 @@ The app looks for that file in its *update source*, in this order:
 1. RB_UPDATE_SOURCE, or the "update_source" setting: a folder (a shared drive, OneDrive, Box, a network
    share: anything synced to disk) holding latest.json and the wheels, or an https URL of a latest.json.
 2. Otherwise the GitHub repository's latest release. The repository is public, so anyone can read
-   `releases/latest/download/latest.json` with no account; a GITHUB_TOKEN (or `gh` signed in) is only
-   a fallback, through the API.
+   `releases/latest/download/latest.json` with no account, and no sign-in is looked for or sent.
 
 The app asks each time it's opened, and about every hour while it stays open (what it heard is kept in the data
 folder; GET /api/update, app/updates_api.py), and shows "Update" in the top bar when there's a newer version. A check
@@ -225,18 +224,6 @@ def _from_folder(folder: Path) -> dict | None:
     return info
 
 
-def _github_token() -> str:
-    tok = os.environ.get("GITHUB_TOKEN") or os.environ.get("GH_TOKEN") or ""
-    if tok or not shutil.which("gh"):
-        return tok
-    try:
-        out = subprocess.run(["gh", "auth", "token"], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=5,
-                             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
-        return out.stdout.strip() if out.returncode == 0 else ""
-    except (OSError, subprocess.SubprocessError):
-        return ""
-
-
 LATEST_URL = f"https://github.com/{REPO}/releases/latest/download/latest.json"
 
 
@@ -267,24 +254,7 @@ def _from_github(version: str = "") -> dict | None:
             info.update(constraints=release_file(v, "constraints.txt"), source="github",
                         url=f"https://github.com/{REPO}/releases/tag/v{v}")
             return info
-    return None if version else _from_github_api()
-
-
-def _from_github_api() -> dict | None:
-    tok = _github_token()
-    if not tok:
-        return None  # a private repo answers 404 without one: don't bother asking
-    h = {"Accept": "application/vnd.github+json", "Authorization": f"Bearer {tok}", "X-GitHub-Api-Version": "2022-11-28"}
-    r = requests.get(f"https://api.github.com/repos/{REPO}/releases/latest", headers=h, timeout=6)
-    if r.status_code != 200:
-        return None
-    rel = r.json()
-    wheel = next((a for a in rel.get("assets") or [] if a.get("name", "").endswith(".whl")), None)
-    return {"version": (rel.get("tag_name") or "").lstrip("v"), "notes": rel.get("body") or "",
-            "published": rel.get("published_at") or "", "url": rel.get("html_url") or "",
-            # the API's asset URL needs the token, so the installer uses the tag instead
-            "wheel": "", "tag": rel.get("tag_name") or "", "has_wheel": bool(wheel), "source": "github",
-            "signed": False, "unsigned": "This release's signed latest.json couldn't be read, so it can't be checked."}
+    return None
 
 
 def fetch() -> dict | None:

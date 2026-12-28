@@ -344,11 +344,11 @@ def test_a_release_from_github_or_an_address_is_checked_the_same_way(upd, tmp_pa
     (rel / "latest.json.sig").unlink()
     assert "isn't signed" in upd.refusal(upd.fetch())
     monkeypatch.delenv("RB_UPDATE_SOURCE")
-    # seen only through the GitHub API (a token, no latest.json): nothing to check, so not installed
-    monkeypatch.setattr(upd, "_from_github", lambda: upd._from_github_api())
-    monkeypatch.setattr(upd, "_github_token", lambda: "t")
-    monkeypatch.setattr(upd.requests, "get", lambda url, **k: _Resp(200, {"tag_name": "v9.0.0", "assets": [{"name": WHEEL}]}))
-    assert "couldn't be read" in upd.refusal(upd.fetch())
+    # GitHub without a readable latest.json: no release, and nobody's GitHub sign-in is looked for or sent
+    monkeypatch.setenv("GITHUB_TOKEN", "t")
+    asked = []
+    monkeypatch.setattr(upd.requests, "get", lambda url, **k: asked.append((url, k.get("headers"))) or _Resp(404))
+    assert upd.fetch() is None and asked == [(upd.LATEST_URL, None)]
 
 
 def _workflow_step(name: str) -> dict:

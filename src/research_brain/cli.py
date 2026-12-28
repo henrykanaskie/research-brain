@@ -400,7 +400,7 @@ def cmd_update(a) -> int:
     if not info:
         src = updates.source()
         print("Couldn't find a release. " + (f"Nothing readable at {src}." if src else
-              "Set a shared update folder with: research-brain update --source <folder>, or sign in with `gh auth login`."),
+              "Check the internet connection, or set a shared update folder with: research-brain update --source <folder>"),
               file=sys.stderr)
         return 1
     print(f"Installed: {__version__}   Latest: {info['version']}")

@@ -740,7 +740,7 @@ older switch: it turns the paper lookups off, not the rest.
   interrupted check is resumed, sends nothing more.
 - **A paper's page at its publisher** (`src/research_brain/paperlink.py`), when you drop a link that carries no DOI: the page
   is fetched once to read its citation tags.
-- **GitHub** (`github.com`, `api.github.com`), for updates: see [Updates](#updates-srcresearch_brainupdatespy-srcresearch_brainupdate_runpy) above.
+- **GitHub** (`github.com`), for updates, with no account or sign-in: see [Updates](#updates-srcresearch_brainupdatespy-srcresearch_brainupdate_runpy) above.
 - **The voice and Python downloads**, once each when you first use reading aloud or run code
   (`src/research_brain/voice.py`, `src/research_brain/pyrun.py`): fixed files, checked against their SHA-256.
 - **Manim and LaTeX**, when you press Install (`src/research_brain/manim_api.py`): PyPI, GitHub, TeX Live and, on a Mac,
