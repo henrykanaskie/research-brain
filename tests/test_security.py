@@ -372,6 +372,29 @@ def test_urlfetch_checks_addresses_types_and_time(monkeypatch):
     assert e.value.status == 504
 
 
+def test_urlfetch_refuses_odd_addresses_and_a_file_that_is_no_pdf(monkeypatch):
+    """No unusual port and no name or password in the address; at most three redirects; and what arrives must be a PDF
+    of at most the size limit, whatever the site says of it."""
+    from research_brain import urlfetch
+    monkeypatch.setattr(urlfetch, "resolve", lambda h: ["93.184.216.34"])
+    opened = []
+
+    def site(resp):
+        monkeypatch.setattr(urlfetch, "_open", lambda url, addr=None: opened.append(url) or resp)
+    site(_Resp())
+    for url, says in (("https://example.com:22/a.pdf", "ports"), ("https://me:pw@example.com/a.pdf", "username or password")):
+        with pytest.raises(urlfetch.FetchError, match=says):
+            urlfetch.download_pdf(url)
+    assert not opened
+    for resp, says in ((_Resp(302, headers={"Location": "/again"}), "Too many redirects"),
+                       (_Resp(body=b"<html>sign in</html>"), "isn't a PDF"), (_Resp(body=b"x" * 5000), "isn't a PDF"),
+                       (_Resp(body=b"%PDF-1.4" + b"0" * (2 << 20)), "larger than 1 MB")):
+        site(resp)
+        with pytest.raises(urlfetch.FetchError, match=says):
+            urlfetch.download_pdf("https://example.com/a.pdf", max_bytes=1 << 20)
+    assert len(opened) == 4 + 3
+
+
 def test_urlfetch_real_open_pins_ip_and_keeps_host_header(monkeypatch):
     """The real _open against a local server: it connects to the given address, sends the URL's host name
     as Host, no proxy, identity encoding; and the peer check refuses non-public peers."""
