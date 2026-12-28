@@ -320,20 +320,20 @@ def test_an_answer_that_drew_on_a_private_item_without_citing_it_is_left_out(ser
     ids = [_add(c, **p) for p in PAPERS]
     card = c.post(f"/api/papers/{ids[1]}/cards", json={"kind": "claim", "text": "The krypton plume is wide.", "private": False}).json()["id"]
     got = c.post("/api/chat", json={"question": "How wide is the krypton plume?", "history": []}).json()
-    assert got["cards"] == [card]
+    assert set(got["given"]) == {card, *ids}
     done = _sse(c.post("/api/research/stream", json={"question": "How wide is the krypton plume?"}).text)[-1][1]
-    assert "cards" not in done, "none was given to it"
+    assert set(done["given"]) == set(ids), "the card was not given to it"
 
     def talk(sources: list, **kw) -> list[dict]:
         return [m for i in range(30) for m in ({"role": "user", "content": f"Question {i}?"}, {
             "role": "assistant", "content": f"It is {'quokka shaped' if not i else 'plain'}.", **({"sources": sources, **kw} if not i else {})})]
-    for told, private in ((talk([ids[1], ids[0]]), ids[0]), (talk([ids[1]], cards=[card]), card)):
+    for told, private in ((talk([ids[1], ids[0]]), ids[0]), (talk([ids[1]], given=[card]), card)):
         fb.prompts.clear()
         stored = [{**m, **({"sources": [{"id": i, "title": "It"} for i in m["sources"]]} if "sources" in m else {})} for m in told]
         c.put("/api/chats/library", json={"messages": stored})  # its first turns are folded into the summary
         assert srv.chats_mod.load(srv.store, "library")["summary"].count("quokka") == 1
         c.put("/api/chats/general", json={"messages": stored[:4]})
-        assert c.get("/api/chats/general").json()["messages"][1].get("cards") == told[1].get("cards")
+        assert c.get("/api/chats/general").json()["messages"][1].get("given") == told[1].get("given")
         c.post("/api/chats/general/compact", json={"history": told[:12], "covers": 2, "pinned": [1], "summary": "- Something."})
 
         def ask_all() -> list[str]:

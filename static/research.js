@@ -200,7 +200,7 @@
         }
       }, ctl && ctl.signal);
       await live.drain();
-      Object.assign(msg, { pending: false, live: '', saying: '', content: r.answer || text, sources: r.sources || [], passages: r.passages || [], ...(r.cards ? { cards: r.cards } : {}), ...(r.left_out ? { left_out: r.left_out } : {}),
+      Object.assign(msg, { pending: false, live: '', saying: '', content: r.answer || text, sources: r.sources || [], passages: r.passages || [], ...(r.given ? { given: r.given } : {}), ...(r.left_out ? { left_out: r.left_out } : {}),
         ...(r.citecheck ? { citecheck: r.citecheck } : {}),  // static/citecheck.js marks what could not be confirmed
         steps: r.steps || msg.steps, timing: r.timing || {}, ended: r.ended, elapsed: Date.now() - msg.start });
     } catch (e) {

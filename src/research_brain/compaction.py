@@ -173,7 +173,7 @@ def draft_context(history: list[dict], comp: dict | None, n: int, max_chars: int
 def pin(h: dict) -> dict:
     """A message kept word for word, with what it drew on: it is left out once some of that is private."""
     role, content = str(h.get("role") or "user"), str(h.get("content", ""))
-    return {"fp": fp(role, content), "role": role, "content": content, **{k: h[k] for k in ("sources", "cards") if h.get(k)}}
+    return {"fp": fp(role, content), "role": role, "content": content, **{k: h[k] for k in ("sources", "given") if h.get(k)}}
 
 
 def make(history: list[dict], n: int, summary: str, pinned: list[int], prev: dict | None) -> dict:

@@ -572,7 +572,7 @@ lock on private nodes.
   AI either, and an automatic region name made from a private title is sent as "no name". A name you gave a region
   that also holds a shareable item is sent.
 - Made private later: what was already sent stays with the AI's provider; the app can't take it back. From then on
-  an earlier answer that cites the item, or was given it to be written (its sources, and the idea cards it was given), is
+  an earlier answer that cites the item, or was given it to be written (its sources, the idea cards, and what else the text it was given names; the list of the whole library doesn't count), is
   left out of the conversation the AI is sent (chat, Research, a compaction), and a line under the new answer says how many
   were. A live chat or a Research run that was told of the item, or of an idea card with a lock of its own, starts again
   or stops, and the library map is written again before an AI reads it. The text for your phone, which you read and paste

@@ -148,7 +148,7 @@ class Told:
     def tell(self, text: str) -> None:
         """`text` went to the agent, already without its links to private items."""
         from . import cards_api, privacy
-        self.told.update(privacy.mentioned_ids(text, limit=100_000), cards_api.given(text))
+        self.told.update(privacy.named_ids(text), cards_api.given(text))
 
     def knows_private(self, agent) -> bool:
         """Whether it was told of an item that is private now, so it can't go on: it holds all that was said."""
@@ -167,9 +167,9 @@ def cites_private(text: str, agent=None) -> bool:
 
 def drew_on(m: dict) -> list[str]:
     """The ids of what an answer was given to be written: its sources (as the page sends them, or as they are kept) and
-    idea cards. Whatever it cites, it may tell of any of them."""
+    whatever else the text it was given named (`given`, see given_with). Whatever it cites, it may tell of any of them."""
     given = [(s.get("id") or s.get("paper")) if isinstance(s, dict) else s
-             for k in ("sources", "views", "cards") if isinstance(m.get(k), list) for s in m[k]]
+             for k in ("sources", "views", "given") if isinstance(m.get(k), list) for s in m[k]]
     return [str(i) for i in given if i]
 
 
@@ -186,6 +186,19 @@ def history_for_ai(history: list, agent) -> list:
     from .compaction import fp
     return [{"role": "assistant", "content": LEFT_OUT, "fp": fp("assistant", str(m.get("content", "")))}
             if _private_for(m, agent) else m for m in history]
+
+
+def given_with(context: str) -> dict:
+    """{"given": the items and idea cards named in what a question is sent with}, for the page to keep with the answer and
+    send back (drew_on). Not those of the library list, which names every paper, nor of the conversation so far."""
+    from . import cards_api, privacy
+    text = privacy.split_library_list(context)[1]
+    at = text.find("EARLIER CONVERSATION:\n")
+    if at >= 0:
+        end = text.find("\n\n---\n", at)
+        text = text[:at] + (text[end:] if end >= 0 else "")
+    ids = sorted(privacy.named_ids(text) | cards_api.given(text))
+    return {"given": ids} if ids else {}
 
 
 def left_out(history: list) -> dict:
@@ -212,8 +225,8 @@ def _clean(m: dict) -> dict | None:
     if isinstance(m.get("sources"), list):  # just what the answer cited: ids and titles, not the passages
         out["sources"] = [{"id": str(s.get("id", ""))[:200], "title": str(s.get("title", ""))[:300]}
                           for s in m["sources"][:12] if isinstance(s, dict) and s.get("id")]
-    if isinstance(m.get("cards"), list):  # idea cards it was given (server.py _routed)
-        out["cards"] = [str(i) for i in m["cards"][:40] if re.fullmatch(r"c_[0-9a-f]{8}", str(i))]
+    if isinstance(m.get("given"), list):  # what else it was told of (given_with)
+        out["given"] = [str(i)[:200] for i in m["given"][:2000]]
     if isinstance(m.get("views"), list):  # pages and figures shown to the AI (app/pdfvision.py), for the footer
         out["views"] = [{"paper": str(v.get("paper", ""))[:200], "title": str(v.get("title", ""))[:300],
                          "page": int(v.get("page") or 0), "label": str(v.get("label", ""))[:40], "crop": bool(v.get("crop")),
@@ -326,7 +339,7 @@ def fold(summary: str, dropped: list[dict]) -> str:
             q = None
     if q is not None:
         lines.append(f"- Q: {_gist(q, 220)}")
-    while lines and sum(len(ln) + 1 for ln in lines) > SUMMARY_CHARS:
+    while lines and sum(len(_FROM.sub("", ln)) + 1 for ln in lines) > SUMMARY_CHARS:
         lines.pop(0)
     return "\n".join(lines)
 

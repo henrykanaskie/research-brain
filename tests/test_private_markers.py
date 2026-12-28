@@ -280,8 +280,14 @@ class Library:
         self.upload(self.paper, word("file") + ".pdf", pdf(word("fulltext"), f"{word('fulltext')} {SUBJECT}"))
         image = self.c.post(f"/api/notes/image?name={word('photo')}.png", content=PNG, headers={"Content-Type": "image/png"}).json()
         self.mine = self.item(title=f"{SUBJECT} {word('notetitle')}", tags=[word("tag")], summary=f"{SUBJECT} {word('summary')}",
-                              body=f"{SUBJECT} {word('body')} [[{self.open_paper}]]\n\n{image.get('markdown', '')} {word('caption')}",
-                              aliases=[word("alias")], myproperty=word("property"))
+                              body=f"{SUBJECT} {word('body')} [[{self.open_paper}]]\n\n{image.get('markdown', '')} {word('caption')}")
+        # properties of its own, as Obsidian writes them (the app's API takes none)
+        path = self.store.note_path(self.mine)
+        path.write_text(path.read_text(encoding="utf-8").replace("---\n", f"---\naliases:\n  - {word('alias')}\nmyproperty: {word('property')}\n", 1),
+                        encoding="utf-8", newline="\n")
+        assert word("alias") in str(self.store.get(self.mine))
+        # links to it in the shareable note: by its alias, and as Markdown to its file
+        self.c.put(f"/api/notes/{self.open_note}", json={"body": f"{SUBJECT} {ok('body')}, see [[{word('alias')}#Part|this]] and [this]({self.mine}.md)"})
         self.highlight = self.item(type="fragment", parent=self.open_paper, title=f"{SUBJECT} {word('hltitle')}",
                                    quote=f"{SUBJECT} is in the text.", body=f"{SUBJECT} {word('hlnote')}")
         self.quote = self.item(type="fragment", parent=self.paper, title="Highlight", quote=f"{SUBJECT} {word('quote')}")
@@ -807,6 +813,29 @@ def lock(lib: Library, private: bool = True) -> None:
         assert lib.c.patch(f"/api/cards/{cid}", json={"private": private}).status_code == 200
 
 
+def lock_one(lib: Library, what: str, private: bool = True) -> set[str]:
+    """One planted item is made private (or shareable again); the names of the words that are private with it."""
+    ids = {"card": lib.cards[0], "paper": lib.paper, "note": lib.mine, "highlight": lib.highlight, "question": lib.question, "linked": lib.linked}
+    url = f"/api/cards/{ids[what]}" if what == "card" else f"/api/notes/{ids[what]}/privacy"
+    r = lib.c.request("PATCH" if what == "card" else "POST", url, json={"private": private})
+    assert r.status_code == 200, r.text
+    return {word(w) for w in {
+        "card": "card", "paper": "papertitle abstract author venue papersummary file fulltext quote papercard finding pending answered",
+        "note": "notetitle tag summary body photo caption alias property", "highlight": "hltitle hlnote", "question": "question qbody answer",
+        "linked": "linked linkedtext"}[what].split()}
+
+
+def delete_all(lib: Library) -> None:
+    """Every planted item goes: through the app, and one by another program."""
+    for cid in lib.cards:
+        assert lib.c.delete(f"/api/cards/{cid}").status_code == 200
+    lib.store.note_path(lib.mine).unlink()
+    for nid in lib.items:
+        if nid not in (lib.mine, lib.quote):  # (a paper's highlight goes with it)
+            assert lib.c.delete(f"/api/notes/{nid}").status_code == 200, nid
+    settle(lib)
+
+
 def shareable_library(app, tmp_path) -> Library:
     srv, c, rec = app
     lib = Library(srv, c, tmp_path, private=False)
@@ -825,6 +854,39 @@ def test_an_item_made_private_later_is_in_nothing_sent_after(app, tmp_path):
     rec.ai.clear(), rec.net.clear()
     use_everything(lib, rec)
     assert not unexpected(rec) and not rec.refused
+    delete_all(lib)  # what was said about them is still there
+    rec.ai.clear(), rec.net.clear()
+    use_everything(lib, rec)
+    assert not unexpected(rec) and not rec.refused
+
+
+@pytest.mark.parametrize("what", ["card", "paper", "note", "highlight", "question", "linked"])
+def test_one_item_made_private_during_a_run_is_in_nothing_sent_after(app, tmp_path, what):
+    """The others stay shareable, so only what knows this one item stops or leaves it out."""
+    _srv, c, rec = app
+    lib = shareable_library(app, tmp_path)
+    rec.known, rec.second = lib.open_paper, lib.open_two
+    rec.cites = ""  # (its answers say what they were given, and cite nothing)
+    ask = f"What drives the {SUBJECT} frequency?"
+    for url in ("/api/chat/stream", "/api/research/stream"):
+        rec.turn, sent, words = 0, [], set()
+
+        def flip():
+            words.update(lock_one(lib, what))
+            sent.append(len(rec.ai))
+        rec.during = flip
+        got = c.post(url, json={"question": ask, "thread": "library"}).text
+        settle(lib, 40)
+        done = next((json.loads(e.split("data: ", 1)[1]) for e in got.split("\n\n") if e.startswith("event: done")), {})
+        c.post("/api/chat/stream", json={"question": "And why?", "thread": "library", "history": [
+            {"role": "user", "content": ask}, {"role": "assistant", "content": done.get("answer") or "It does.", "given": done.get("given", []),
+                                               "sources": [s["id"] for s in done.get("sources", []) + done.get("passages", [])]}]})
+        after = {w for _how, text in rec.ai[sent[0]:] for w in PRIVATE_RE.findall(text.lower())}
+        assert len(rec.ai) > sent[0] and not rec.refused, url
+        assert after & words == set(), url
+        assert after or what != "card", "the others are still sent"
+        lock_one(lib, what, False)
+        rec.ai.clear()
 
 
 def test_an_item_made_private_during_a_run_is_in_nothing_sent_after(app, tmp_path):

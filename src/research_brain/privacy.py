@@ -434,29 +434,33 @@ _MD_LINK_RE = re.compile(r"\[[^\[\]\n]*\]\(([^()\n]*(?:\([^()\n]*\)[^()\n]*)*)\)
 _MD_TITLE_RE = re.compile(r"(?<=\S)\s+(?:\"[^\"\n]*\"|'[^'\n]*')\s*$")
 
 
-def _linked_private(idx: dict, target: str) -> str | None:
-    """The private item a [[target]] names, by id, title, alias or file name, in any form a link takes: with a heading or
+def _linked(target: str, ids, links: dict) -> str | None:
+    """Which of the items (`ids`, and `links`: what else they are called) a [[target]] names, by id, title, alias or file name, in any form a link takes: with a heading or
     a block ([[note#heading]], [[note#^block]]), a folder, the file's name (Obsidian writes all of these), %20 for a space,
     and the \\ before the | of a link in a table."""
     t = (target or "").strip().rstrip("\\").strip()
     for t in dict.fromkeys((t, unquote(t), html.unescape(t))):
         bare = t.split("#", 1)[0].strip()
         for c in dict.fromkeys((t, bare, re.sub(r"(?i)\.md$", "", bare.rsplit("/", 1)[-1]).strip())):
-            if c and c.lower() in idx["private"]:
+            if c and c.lower() in ids:
                 return c.lower()
-            if c and (hit := idx["links"].get(_title_key(c))):
+            if c and (hit := links.get(_title_key(c))):
                 return hit
     return None
 
 
-def _md_private(idx: dict, m: re.Match) -> str | None:
-    """The private item a Markdown link (_MD_LINK_RE) goes to; a web address goes to none."""
+def _linked_private(idx: dict, target: str) -> str | None:
+    return _linked(target, idx["private"], idx["links"])
+
+
+def _md_target(m: re.Match) -> str:
+    """What a Markdown link (_MD_LINK_RE) goes to, as a [[target]]; a web address goes to nothing here."""
     t = _MD_TITLE_RE.sub("", (m.group(1) or m.group(2) or "").strip()).strip("<>")
     if t.lower().startswith("obsidian:"):
         t = (parse_qs(urlsplit(t).query).get("file") or [""])[0]
     elif re.match(r"(?i)(?!file:)[a-z][a-z0-9+.-]*://|mailto:", t):
-        return None
-    return _linked_private(idx, t)
+        return ""
+    return t
 
 
 def _link_names(n: dict, stem: str) -> list[str]:
@@ -697,8 +701,14 @@ def _rebuild(key) -> None:
                     public.update(_shingle_hashes(ws, False))
         if public:
             shingles = {h: o for h, o in shingles.items() if h not in public}
+    all_links: dict[str, str] = {}
+    for i, n in by_id.items():
+        if n.get("type") != "fragment":
+            for name in (_title_key(n.get("title") or ""), *_link_names(n, stems.get(i, ""))):
+                if name:
+                    all_links.setdefault(name, i)
     _index = {"key": key, "cheap": _cheap_key(), "private": frozenset(private), "shingles": shingles,
-              "bare": frozenset(bare), "titles": titles, "links": links, "all_ids": frozenset(by_id), "by_id": by_id,
+              "bare": frozenset(bare), "titles": titles, "links": links, "all_links": all_links, "all_ids": frozenset(by_id), "by_id": by_id,
               "types": {str(n.get("type") or "note") for n in by_id.values()}, "failed": failed}
 
 
@@ -718,7 +728,7 @@ def find_leaks(text: str, min_matches: int = MIN_MATCHES) -> list[str]:
                 found[hit] = None
     if "](" in text or "]:" in text:
         for m in _MD_LINK_RE.finditer(text):
-            hit = _md_private(idx, m)
+            hit = _linked_private(idx, _md_target(m))
             if hit:
                 found[hit] = None
     low = text.lower()
@@ -797,7 +807,7 @@ def scrub(text: str, agent=None) -> str:
         return REDACTED if _linked_private(idx, m.group(1)) else m.group(0)
 
     def md(m):
-        if not _md_private(idx, m):
+        if not _linked_private(idx, _md_target(m)):
             return m.group(0)
         return REDACTED if m.group(2) is None else m.group(0)[:m.start(2) - m.start()] + "a private note"
     return _MD_LINK_RE.sub(md, _LINK_RE.sub(sub, text))
@@ -832,6 +842,15 @@ def mentioned_ids(text: str, limit: int = 200) -> list[str]:
             if len(out) >= limit:
                 break
     return list(out)
+
+
+def named_ids(text: str) -> set[str]:
+    """Library ids that any link in the text names, whatever form it has: what one who reads it has been told of."""
+    idx = _fresh_index()
+    if not text or not idx.get("all_ids"):
+        return set()
+    targets = {m.group(1) for m in _LINK_RE.finditer(text)} | {_md_target(m) for m in _MD_LINK_RE.finditer(text)}
+    return {i for t in targets if t and (i := _linked(t, idx["all_ids"], idx["all_links"]))}
 
 
 # ---------------------------------------------------------------- audit log
