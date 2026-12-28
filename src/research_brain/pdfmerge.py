@@ -12,7 +12,8 @@ leaves both papers with nothing lost):
                   (app/linked.py) stays where it is and is now `a`'s file (followed as before, never added again)
     the text      text/<b>.txt is copied to text/<a>.txt; the PDF's hash moves too (app/acquire.py PdfHashes)
     the fields    `a` keeps its own; blank ones are filled from `b` (authors, year, DOI, abstract...), tags
-                  joined, `b`'s notes added under `a`'s, its reading status kept when `a` was only "to read"
+                  joined, `b`'s notes added under `a`'s, its reading status kept when `a` was only "to read";
+                  private when either of them was
     attached      `b`'s highlights and notes, links (yours, citations, AI connections), [[wikilinks]] to it,
                   regions, open-question evidence, idea cards, chats, AI summary, review schedule, open count
 Then `b` goes to the library's .trash like any deleted note.
@@ -146,7 +147,7 @@ def install(app, *, store, with_extras, wiki, eng_lock, eng_rev, publish=None):
                 continue
             rows.append({"id": o["id"], "title": o.get("title") or o["id"], "authors": list(o.get("authors") or [])[:4],
                          "year": o.get("year"), "venue": o.get("venue") or "", "doi": o.get("doi") or "",
-                         "has_pdf": want_pdf, "score": round(title_score(n.get("title") or "", o.get("title") or ""), 3)})
+                         "has_pdf": want_pdf, "private": privacy.is_private(o), "score": round(title_score(n.get("title") or "", o.get("title") or ""), 3)})
         rows.sort(key=lambda r: (-r["score"], (r["title"] or "").casefold()))
         return {"has_pdf": not want_pdf, "items": rows[:max(1, min(limit, 200))]}
 
@@ -192,6 +193,8 @@ def merge(a_id: str, b_id: str, duplicate: bool = False) -> dict:
             raise HTTPException(409, f"“{a['title']}” already has a PDF. Remove it first, or keep both papers.")
         if not b_has and not duplicate:
             raise HTTPException(400, f"“{b['title']}” has no PDF to give")
+        private = privacy.is_private(a) or privacy.is_private(b)
+        privacy.private_ids()  # b is remembered as private when it goes (as in api_delete_note)
         before = _safe(ctx.wiki, None)  # [[wikilinks]] as they resolve now (b still there)
 
         set_aside = None
@@ -239,7 +242,7 @@ def merge(a_id: str, b_id: str, duplicate: bool = False) -> dict:
         extra = dict(a.get("_extra") or {})
         for k, v in (b.get("_extra") or {}).items():  # other properties (a citation key...) a doesn't have
             extra.setdefault(k, v)
-        if (b.get("_extra") or {}).get("private") is True:  # b was private: so is the paper it becomes
+        if private:  # either of them: so is the paper they become, whatever its type's default or the other one says
             extra["private"] = True
         a["_extra"] = extra
         if b_has or a_has:

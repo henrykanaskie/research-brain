@@ -3,6 +3,8 @@ are joined (POST /api/notes/{a}/take-pdf), and a PDF imported later whose title 
 goes to that paper by itself."""
 import time
 
+import pytest
+
 from test_api import client, make_pdf  # noqa: F401  (fixture)
 
 TITLE = "Ion acoustic instabilities in magnetized plasma sheaths"
@@ -202,3 +204,24 @@ def test_titles_with_other_numbers_are_other_papers(client):
     with ThreadPoolExecutor(8) as ex:
         out = list(ex.map(lambda i: _import(client, make_pdf(f"Parallel import number {i} of cross sections", f"marker zq{i}x"), f"p{i}.pdf"), range(8)))
     assert len({o["id"] for o in out}) == 8
+
+
+@pytest.mark.parametrize("how", ["merge-duplicate", "take-pdf"])
+@pytest.mark.parametrize("a_says, b_says, by_default, private", [
+    (None, True, False, True),    # the one that goes is locked
+    (False, None, True, True),    # ... private by its type's default
+    (None, False, True, True),    # the one that stays is: what the other one says doesn't unlock it
+    (False, False, True, False), (None, None, False, False)])
+def test_a_paper_made_of_a_private_one_is_private(client, how, a_says, b_says, by_default, private):
+    if by_default:
+        client.put("/api/privacy/settings", json={"private_by_default": ["note", "question", "fragment", "paper"]})
+    b = _import(client, make_pdf("Draft manuscript sheath instability notes", "The ion acoustic wave grows near the wall."))["id"]
+    a = client.post("/api/notes", json={"type": "paper", "title": TITLE, "private": a_says}).json()["id"]
+    client.post(f"/api/notes/{b}/privacy", json={"private": b_says})
+    client.put(f"/api/notes/{b}", json={"body": "My own idea about the wave."})
+    row = next(r for r in client.get(f"/api/notes/{a}/pdf-matches").json()["items"] if r["id"] == b)
+    assert row["private"] is (b_says is not False and (b_says or by_default))  # the button says what will happen
+    r = client.post(f"/api/notes/{a}/{how}", json={"from": b})
+    assert r.status_code == 200, r.text
+    n = client.get(f"/api/notes/{a}").json()
+    assert "My own idea" in n["body"] and n["private"] is private

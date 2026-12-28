@@ -23,7 +23,7 @@ import unicodedata
 from fastapi import HTTPException
 from pydantic import BaseModel, ConfigDict, Field
 
-from . import fsio
+from . import fsio, privacy
 
 TITLE_MIN = 0.92
 _lock = threading.Lock()
@@ -140,7 +140,7 @@ def _row(store, o: dict) -> dict:
         has_pdf = False
     return {"id": o["id"], "title": o.get("title") or o["id"], "authors": list(o.get("authors") or [])[:4],
             "year": o.get("year"), "venue": o.get("venue") or "", "doi": o.get("doi") or "", "arxiv": o.get("arxiv") or "",
-            "has_pdf": bool(has_pdf)}
+            "has_pdf": bool(has_pdf), "private": privacy.is_private(o)}
 
 
 class MergeIn(BaseModel):

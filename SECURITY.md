@@ -568,6 +568,8 @@ lock on private nodes.
   renamed and changed at once becomes a paper of its own, private when it repeats two 8-word runs of a private paper whose
   file is gone. Two cases can't be told: a changed and renamed scan with no text, and a changed and renamed file that is
   online only while there is no room to read it (it is added from its name).
+- Two papers joined into one (a duplicate, or a paper and its PDF) make a private paper when either was private, by its lock or
+  by its type's default. The button says so.
 - A paper you deleted while it was private, and that is added again under the same id (its title and year), is private.
 
 **What is sent to an AI provider, and what isn't.**

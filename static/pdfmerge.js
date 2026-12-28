@@ -93,8 +93,9 @@
       const [a, b] = hasPdf ? [p, n] : [n, p];
       closePicker();
       const text = `${shortName(a)} gets this PDF. The separate copy, “${clip(b.title || b.id, 70)}”, is removed: its highlights, notes, links and regions move over to ${shortName(a)}.\n\n`
-        + `${shortName(a)} keeps its own title and details; blank ones are filled in from the copy.`;
-      const ok = await R.confirmDialog(`Join them into one paper?`, text, 'Join them');
+        + `${shortName(a)} keeps its own title and details; blank ones are filled in from the copy.`
+        + (a.private || b.private ? `\n\nOne of them is private, so the paper will be private.` : '');
+      const ok = await R.confirmDialog(`Join them into one paper?`, text, a.private || b.private ? 'Join them, private' : 'Join them');
       if (ok !== true) return;
       try {
         const r = await R.api('POST', `/api/notes/${enc(a.id)}/take-pdf`, { from: b.id });
