@@ -127,7 +127,13 @@ def test_in_the_real_sandbox_nothing_outside_the_scratch_folder_is_read_or_writt
         (secret_dir / "note.md").write_text("private words", encoding="utf-8")
         (scratch / "paper.md").write_text("the paper", encoding="utf-8")
         settings = scratch / agent_video.SRT_SETTINGS
-        settings.write_text(json.dumps(agent_video.srt_settings(scratch, "", [str(secret_dir)])), encoding="utf-8")
+        rules = agent_video.srt_settings(scratch, "", [str(secret_dir)])
+        settings.write_text(json.dumps(rules), encoding="utf-8")
+        # Seatbelt refuses to list the home folder; bubblewrap puts an empty one there, with the way to what is opened
+        opened = {Path(p).relative_to(Path.home()).parts[0] for p in rules["filesystem"]["allowRead"]
+                  if Path(p).is_relative_to(Path.home())}
+        hidden = {n for n in os.listdir(Path.home())} - opened
+        assert hidden
         probe = (
             "import os, socket, urllib.request\n"
             "def tried(fn):\n"
@@ -136,7 +142,9 @@ def test_in_the_real_sandbox_nothing_outside_the_scratch_folder_is_read_or_writt
             f"print('inside-write', tried(lambda: open('out.txt', 'w').write('x')))\n"
             f"print('library-read', tried(lambda: open({str(secret_dir / 'note.md')!r}).read()))\n"
             f"print('library-list', tried(lambda: os.listdir({str(secret_dir)!r})))\n"
-            f"print('home-list', tried(lambda: os.listdir(os.path.expanduser('~'))))\n"
+            "def home_shows():\n    seen = set(os.listdir(os.path.expanduser('~')))\n"
+            f"    if not seen & set({sorted(hidden)!r}): raise PermissionError\n"
+            "print('home-shows', tried(home_shows))\n"
             f"print('outside-write', tried(lambda: open({str(secret_dir / 'planted.txt')!r}, 'w').write('x')))\n"
             "print('other-host', tried(lambda: urllib.request.urlopen('https://example.com', timeout=8).read(1)))\n"
         )
@@ -144,7 +152,7 @@ def test_in_the_real_sandbox_nothing_outside_the_scratch_folder_is_read_or_writt
                            cwd=scratch, capture_output=True, text=True, timeout=90)
         got = dict(line.split(" ", 1) for line in r.stdout.splitlines() if " " in line)
         assert got.get("inside-read") == "ok" and got.get("inside-write") == "ok", (r.stdout, r.stderr[-800:])
-        for what in ("library-read", "library-list", "home-list", "outside-write", "other-host"):
+        for what in ("library-read", "library-list", "home-shows", "outside-write", "other-host"):
             assert got.get(what) not in (None, "ok"), (what, r.stdout, r.stderr[-800:])
         assert not (secret_dir / "planted.txt").exists()
     finally:
