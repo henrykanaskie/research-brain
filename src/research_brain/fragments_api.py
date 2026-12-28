@@ -202,12 +202,12 @@ def install(app: FastAPI, *, store, get_note, with_extras, match_url, engagement
     @app.post("/api/import/url", status_code=201)
     def api_import_url(body: ImportUrlIn):
         url = (body.url or "").strip()
+        if not netgate.allowed():  # first: check_url looks the host name up, which is a request too
+            raise HTTPException(503, netgate.MESSAGE)
         try:
             urlfetch.check_url(url)
         except urlfetch.FetchError as e:
             raise HTTPException(e.status, str(e))
-        if not netgate.allowed():
-            raise HTTPException(503, netgate.MESSAGE)
         have = match_url(url)
         if have and have["has_pdf"]:
             return _viewer_out(have["id"], existing=True, duplicate=True)

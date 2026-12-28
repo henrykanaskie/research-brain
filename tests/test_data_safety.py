@@ -328,6 +328,33 @@ def test_with_offline_on_no_caller_reaches_the_network(net, monkeypatch, tmp_pat
     assert netgate.status()["offline"] and netgate.status()["env"] and not netgate.allowed()
 
 
+def test_with_offline_on_no_host_name_is_looked_up(srv, client, net, monkeypatch):
+    """Finding a host's address is a request too (to the DNS server): a link to import and a page for the local
+    translation server are not resolved with Offline on, and are with it off."""
+    from research_brain import metadata, urlfetch
+    asked: list[str] = []
+    monkeypatch.setattr(urlfetch, "resolve", lambda host: asked.append(host) or ["93.184.216.34"])
+    monkeypatch.setattr(urlfetch, "fetch_local", net("urlfetch.fetch_local"))
+
+    def both():
+        asked.clear()
+        r = None
+        for call in (lambda: client.post("/api/import/url", json={"url": "https://papers.example.org/a.pdf"}),
+                     lambda: metadata.Resolver(ts_port=1969).resolve(url="https://pages.example.org/a")):
+            try:
+                got = call()
+                r = r or got
+            except AssertionError:  # the request after the lookup, with Offline off
+                pass
+        return r, sorted(set(asked))
+
+    assert both()[1] == ["pages.example.org", "papers.example.org"]
+    client.put("/api/offline", json={"on": True})
+    net.calls.clear()
+    r, looked_up = both()
+    assert r.status_code == 503 and looked_up == [] and net.calls == []
+
+
 def test_rb_metadata_0_still_turns_lookups_off_but_is_not_offline(monkeypatch, tmp_path):
     from research_brain import metadata, netgate
     monkeypatch.setenv("RB_DATA_DIR", str(tmp_path / "data"))

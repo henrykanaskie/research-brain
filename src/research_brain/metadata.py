@@ -1252,6 +1252,7 @@ class Resolver:
         port = self.ts_port
         if not port or not url or time.monotonic() < self._ts_down_until:
             return None
+        _online_or_raise()  # looking the host name up is a request too, and that server would fetch the page
         try:
             urlfetch.check_url(url)  # only public pages are handed to it
         except urlfetch.FetchError:
