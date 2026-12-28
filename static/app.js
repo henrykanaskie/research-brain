@@ -8583,7 +8583,14 @@
         if (m) chatCache.delete(m);
       }
     }
-    if (!S.chatBusy) renderChat();  // (an answer being written is drawn again as it finishes)
+    if (!S.chatBusy) { renderChat(); return; }
+    // an answer being written: only its paragraphs with such a citation are drawn again, now and not as it finishes
+    for (const el of $$('.chat-live, .rs-live', log)) {
+      const live = el.closest('[data-mi]'), m = live && S.chat[Number(live.dataset.mi)];
+      if (!m || !m.live || !el.querySelector('.cite.unresolved')) continue;
+      for (const b of el.__md || []) if (b.nodes.some((n) => n.nodeType === 1 && (n.matches('.cite.unresolved') || n.querySelector('.cite.unresolved')))) b.src = null;
+      paintLiveMD(el, noRegionBlock(noMemoryTag(noAskMarkers(m.live))));
+    }
   });
   let chatEpoch = 0;
   function chatSig(m, i) {

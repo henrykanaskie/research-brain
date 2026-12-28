@@ -25,7 +25,7 @@ import urllib.request
 import pytest
 
 pytest.importorskip("playwright.sync_api")
-from playwright.sync_api import sync_playwright  # noqa: E402
+from playwright.sync_api import expect, sync_playwright  # noqa: E402
 
 from rb_testserver import run_server  # noqa: E402
 
@@ -117,7 +117,7 @@ def srv(tmp_path_factory):
         yield s
 
 
-def _page(pw, srv, engine, stream=None, answer=ANSWER, width=1300, chat_w=None, reduce=False):
+def _page(pw, srv, engine, stream=None, answer=ANSWER, width=1300, chat_w=None, reduce=False, hold_library=False):
     try:
         b = getattr(pw, engine).launch()
     except Exception as e:  # noqa: BLE001
@@ -127,8 +127,13 @@ def _page(pw, srv, engine, stream=None, answer=ANSWER, width=1300, chat_w=None, 
     srv.sign_in(ctx)
     page = ctx.new_page()
     page.add_init_script(f"window.__answer = {json.dumps(answer)}; window.__stream = {json.dumps(stream or {})};" + FAKE)
+    if hold_library:  # the library (/api/graph) is not in until the test calls __letLibrary()
+        page.add_init_script("""(() => { const f = window.fetch; const gate = new Promise((r) => { window.__letLibrary = r; });
+          window.fetch = (u, o) => (String(u).split('?')[0].endsWith('/api/graph') ? gate.then(() => f(u, o)) : f(u, o)); })()""")
     page.goto(srv.base + "/")
     page.wait_for_function("window.__rb && window.__rb.S && window.katex")
+    if not hold_library:  # what an answer cites is known: a note's title, not its id
+        page.wait_for_function("window.__rb.S.nodes.has('hall-thrusters')")
     page.evaluate("localStorage.setItem('rb.chatMode', JSON.stringify('quick'))")
     page.locator("#btn-chat").click()
     if chat_w:  # the chat at that width, as after dragging its edge
@@ -442,6 +447,32 @@ def test_with_reduced_motion_nothing_fades_or_turns(srv, engine):
     assert max(r["anims"] for r in f) == 0, "something in the chat was animating with reduced motion"
     # the answer itself arrives the same way: a few words at a time, all of it there at the end
     assert sum(1 for a, c in zip(live, live[1:]) if c["len"] > a["len"]) >= 25 and text > 900
+
+
+@pytest.mark.parametrize("engine", ["chromium", "webkit"])
+def test_a_citation_written_before_the_library_is_in_gets_its_title_once_it_is(srv, engine):
+    """A question asked quickly: its answer is being written while the library is still loading. A citation in it
+    showed the note's id, as a note not made yet, for as long as the answer was written, and changed into the title
+    only when the answer ended or was stopped. It gets its title as soon as the library is in."""
+    answer = "The frequency was measured [[hall-thrusters]] and it follows from the length of the channel in the end."
+    with sync_playwright() as pw:
+        b, page = _page(pw, srv, engine, stream={"stall": answer.index("length"), "step": 5}, answer=answer, hold_library=True)
+        page.locator("#chat-input").fill("Compare the papers")
+        page.keyboard.press("Enter")
+        live = page.locator("#chat-log .chat-live")
+        expect(live).to_contain_text("it follows from the")
+        expect(live.locator(".cite.unresolved")).to_have_count(1)
+        assert not page.evaluate("window.__rb.S.nodes.size")
+        page.evaluate("window.__letLibrary()")
+        expect(live.locator(".cite[data-open=hall-thrusters]")).to_have_count(1)
+        expect(live.locator(".cite.unresolved")).to_have_count(0)
+        shown = " ".join(live.text_content().split())
+        assert shown == "The frequency was measured Hall thrusters and it follows from the", shown
+        page.keyboard.press("Escape")
+        page.wait_for_function("() => !window.__rb.S.chatBusy")
+        kept = page.locator("#chat-log .msg.assistant .msg-body").last.text_content()
+        b.close()
+        assert " ".join(kept.split()) == shown
 
 
 @pytest.mark.parametrize("engine", ["chromium", "webkit"])
