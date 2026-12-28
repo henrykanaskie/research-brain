@@ -2511,18 +2511,20 @@ async def api_import_notes(files: list[UploadFile] = File(...), topic: str = For
             uploads.remove(up)
         found += got
         skipped += skip
-    have = {_note_key(n["title"], n.get("body") or "") for n in store.all() if n["type"] == "note"}
+    have = {_note_key(n["title"], n.get("body") or ""): n for n in store.all() if n["type"] == "note"}
     created = []
     for n in found:
         key = _note_key(n["title"], n["body"])
         if key in have:
+            if n.get("private") and privacy.explicit_flag(have[key]) is None:  # the file says so, the note here says nothing
+                store.update(have[key]["id"], {"private": True})
             skipped.append({"name": n["name"], "why": "already in your library"})
             continue
         if not n["body"].strip() and not n["title"].strip():
             skipped.append({"name": n["name"], "why": "empty"})
             continue
-        have.add(key)
-        note = store.create({"type": "note", "title": n["title"], "body": n["body"], "tags": n["tags"]})
+        note = have[key] = store.create({"type": "note", "title": n["title"], "body": n["body"], "tags": n["tags"],
+                                         "private": n.get("private") or None})
         if topic:
             _file_in_topic(note["id"], topic)
         created.append({"id": note["id"], "title": note["title"]})

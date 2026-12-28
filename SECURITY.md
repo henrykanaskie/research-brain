@@ -568,6 +568,8 @@ lock on private nodes.
   renamed and changed at once becomes a paper of its own, private when it repeats two 8-word runs of a private paper whose
   file is gone. Two cases can't be told: a changed and renamed scan with no text, and a changed and renamed file that is
   online only while there is no room to read it (it is added from its name).
+- A note you import (`.md`, `.txt`, or a zip of them) whose file says `private: true` (or `yes`) is private, whatever new notes
+  are. A `private: false` in an imported file is not followed: the note is as private as any new one.
 - Two papers joined into one (a duplicate, or a paper and its PDF) make a private paper when either was private, by its lock or
   by its type's default. The button says so.
 - A paper you deleted while it was private, and that is added again under the same id (its title and year), is private.

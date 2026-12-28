@@ -151,6 +151,25 @@ def test_import_notes_creates_and_skips_duplicates(client):
     assert again["created"] == [] and again["skipped"][0]["why"] == "already in your library"
 
 
+@pytest.mark.parametrize("front, private", [("private: true", True), ("private: yes", True), ("private: 'on'  # mine", True), ("private: false", False),
+                                            ("private: yes\ntitle: a: b: c", True), ("private: no\ntitle: a: b: c", False), ("tags: [private]", False)])
+def test_a_file_that_says_it_is_private_makes_a_private_note(client, front, private):
+    """Alone or in a zip, though new notes are shareable here; a note already here that says nothing itself is private then too."""
+    client.put("/api/privacy/settings", json={"private_by_default": ["question"]})
+    here = client.post("/api/notes", json={"type": "note", "title": "Here", "body": "The same text."}).json()["id"]
+    text = f"---\n{front}\n---\n"
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as z:
+        z.writestr("vault/zipped.md", text + "# Zipped\n\nOne idea.")
+        z.writestr("vault/here.md", text + "# Here\n\nThe same text.")
+    files = [("files", ("a.md", (text + "Another idea.").encode(), "text/markdown")), ("files", ("v.zip", buf.getvalue(), "application/zip"))]
+    out = client.post("/api/import/notes", files=files).json()
+    made = [c["id"] for c in out["created"] if c["title"].lower() != "here"]
+    assert len(made) == 2 and [client.get(f"/api/notes/{i}").json()["private"] for i in made] == [private] * 2
+    if "a: b" not in front:  # (one that can't be read keeps its front matter as text, so it is another note)
+        assert client.get(f"/api/notes/{here}").json()["private"] is private
+
+
 def _tiny_jpeg() -> bytes:
     pil = pytest.importorskip("PIL.Image")  # comes with reportlab (requirements-dev)
     b = io.BytesIO()

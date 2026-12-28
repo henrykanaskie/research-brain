@@ -2,7 +2,7 @@
 
     html_to_markdown(html)      formatted text (Google Docs, Word, Apple Notes, Notion, OneNote, web pages)
     docx_to_markdown(bytes)     a Word file (Google Docs downloads as one)
-    text_note(name, text)       a .md / .txt file: {title, body, tags}, frontmatter and a first heading read
+    text_note(name, text)       a .md / .txt file: {title, body, tags, private?}, frontmatter and a first heading read
     notes_from_file(name, data) any of those, or a .zip of them (an Obsidian vault, a Notion export): note dicts
     images_to_pdf(jpegs, dest)  photos of handwritten pages, one PDF, a page each
     pdf_pages_png(path)         a PDF's pages as PNG images, for an AI that reads handwriting
@@ -25,6 +25,8 @@ from html.parser import HTMLParser
 from pathlib import Path, PurePosixPath
 
 import yaml
+
+from . import privacy
 
 TEXT_EXT = {".md", ".markdown", ".mdown", ".txt", ".text"}
 HTML_EXT = {".html", ".htm"}
@@ -591,17 +593,21 @@ def clean_title(name: str) -> str:
 
 
 def text_note(name: str, text: str) -> dict:
-    """A Markdown or plain-text file as {title, body, tags}. YAML frontmatter (Obsidian, Bear, Logseq exports)
-    gives the title and tags; else a first-line "# Heading" becomes the title; else the file name."""
+    """A Markdown or plain-text file as {title, body, tags, private?}. YAML frontmatter (Obsidian, Bear, Logseq exports)
+    gives the title and tags; else a first-line "# Heading" becomes the title; else the file name. private: the
+    frontmatter says so (as app/privacy.py reads it), also when the rest of it can't be read."""
     text = text.lstrip("﻿").replace("\r\n", "\n").replace("\r", "\n")
-    title, tags = "", []
+    title, tags, private = "", [], False
     m = re.match(r"---\n(.*?)\n---[ \t]*(?:\n|$)", text, re.S)
     if m:
         try:
             fm = yaml.safe_load(m.group(1))
         except yaml.YAMLError:
             fm = None
+            line = re.search(r"^private:\s*(.*)$", m.group(1), re.M)
+            private = bool(line) and privacy.explicit_flag({"private": line[1].split("#")[0].strip(" \t\"'")}) is not False
         if isinstance(fm, dict):
+            private = privacy.explicit_flag(fm) is True
             text = text[m.end():]
             t = fm.get("title")
             title = str(t).strip() if isinstance(t, (str, int, float)) else ""
@@ -617,7 +623,8 @@ def text_note(name: str, text: str) -> dict:
             body = body[h.end():].lstrip("\n")
     if not title:
         title = clean_title(name)
-    return {"title": title[:300], "body": body.rstrip() + ("\n" if body.strip() else ""), "tags": tags[:30]}
+    return {"title": title[:300], "body": body.rstrip() + ("\n" if body.strip() else ""), "tags": tags[:30],
+            **({"private": True} if private else {})}
 
 
 def _decode(data: bytes) -> str:
