@@ -9,7 +9,7 @@ import pytest
 
 @pytest.fixture()
 def started(tmp_path, monkeypatch):
-    """The commands that were started, with Offline on."""
+    """The commands that were started and the addresses that were asked, with Offline on."""
     monkeypatch.setenv("RB_DATA_DIR", str(tmp_path / "data"))
     monkeypatch.setenv("RB_VOICE_DIR", str(tmp_path / "voice"))
     monkeypatch.setenv("RB_OFFLINE", "1")
@@ -25,6 +25,11 @@ def started(tmp_path, monkeypatch):
             return b"", b""
     from research_brain import voice
     monkeypatch.setattr(voice, "subprocess", SimpleNamespace(**{**vars(voice.subprocess), "Popen": Popen}))
+
+    def urlopen(req, **kw):
+        ran.append(req.full_url)
+        raise OSError("no request leaves a test")
+    monkeypatch.setattr(voice.urllib.request, "urlopen", urlopen)
     return ran
 
 

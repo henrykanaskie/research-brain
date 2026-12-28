@@ -270,6 +270,7 @@ def _callers(tmp_path):
         ("metadata.Resolver.http", lambda: metadata.Resolver().http("https://api.crossref.org/works/10.1/x")),
         ("paperlink._page", lambda: paperlink._page("https://journals.aps.org/pre/abstract/x")),
         ("updates.fetch", updates.fetch),
+        ("updates.fetch_version", lambda: updates.fetch_version("9.0.0")),
         ("updates._download", lambda: updates._download("https://github.com/x/y.whl", tmp_path / "y.whl")),
         ("pyrun._fetch", lambda: pyrun._fetch("https://cdn.jsdelivr.net/x", tmp_path / "x.bin", "0" * 64)),
     ]
