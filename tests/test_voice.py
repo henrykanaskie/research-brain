@@ -277,3 +277,19 @@ def test_recordings_and_speech_wait_in_a_private_folder(voice, tmp_path, monkeyp
         with pytest.raises(RuntimeError, match="no"):
             call()
     assert not list(tmp_path.glob("rb-*"))
+
+
+def test_a_voice_file_that_is_not_the_one_expected_is_not_kept(voice, monkeypatch):
+    """What was downloaded is held to the SHA-256 in the app: another file stops the setup and leaves nothing."""
+    import hashlib
+    import io
+    _env(voice, ".ok-hear", ".ok-whisper", ".ok-speak")
+    monkeypatch.setattr(voice, "_sub", lambda *a, **k: None)
+    monkeypatch.setattr(voice.urllib.request, "urlopen", lambda *a, **k: io.BytesIO(b"a voice"))
+    monkeypatch.setattr(voice, "FILES", {"voices-v1.0.bin": (hashlib.sha256(b"another file").hexdigest(), 7)})
+    voice._install()
+    assert voice._state["state"] == "error" and "checksum" in voice._state["error"]
+    assert not list(voice.root().glob("voices*")) and not (voice.root() / ".ok").exists()
+    monkeypatch.setattr(voice, "FILES", {"voices-v1.0.bin": (hashlib.sha256(b"a voice").hexdigest(), 7)})
+    voice._install()
+    assert (voice.root() / "voices-v1.0.bin").read_bytes() == b"a voice" and (voice.root() / ".ok").exists(), voice._state
