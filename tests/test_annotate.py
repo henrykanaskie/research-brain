@@ -397,3 +397,59 @@ def test_extension_manifest_permissions_are_minimal():
     from research_brain.security import extension_id_from_key, Policy
     assert extension_id_from_key(m["key"]) in Policy().extension_ids
 
+
+
+def test_the_extensions_background_answers_only_its_own_pages_and_asks_only_listed_paths():
+    """background.js itself, run in Node with a stand-in for Chrome: a message from anywhere but this extension gets
+    no answer, a parked selection goes only to the tab it came from, only the listed paths are asked for, only a
+    page of research brain opens, and a server setting that is not this computer is passed over."""
+    import shutil
+    import subprocess
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("no node to run the extension's background script")
+    out = subprocess.run([node, "-e", r"""
+      let heard = null, stored = {}; const asked = [], opened = [];
+      const quiet = { addListener() {} };
+      const any = () => new Proxy(function () {}, { get: (_t, k) => (k === 'addListener' ? () => {} : k === 'then' ? undefined : any()), apply: () => undefined });
+      global.chrome = new Proxy({
+        runtime: { id: 'us', onMessage: { addListener: (f) => { heard = f; } }, onInstalled: quiet, onStartup: quiet, getURL: (p) => p },
+        storage: { local: { get: async () => stored, set: async () => {} }, onChanged: quiet },
+        tabs: { create: async (t) => { opened.push(t.url); }, sendMessage: async () => {}, query: async () => [], onUpdated: quiet, onRemoved: quiet },
+      }, { get: (t, k) => (k in t ? t[k] : any()) });
+      global.fetch = async (url, o) => { asked.push([o && o.method, String(url)]); return { ok: true, status: 200, json: async () => ({}) }; };
+      (0, eval)(require('fs').readFileSync(process.argv[1], 'utf8'));
+      const say = (msg, from = {}) => new Promise((done) => {
+        if (heard(msg, { id: 'us', ...from }, done) !== true) done('no answer');
+      });
+      (async () => {
+        const out = {}, tab = (id) => ({ tab: { id, index: 0 } });
+        out.stranger = [await say({ type: 'rb-api', path: '/api/status' }, { id: 'another extension' }), asked.length];
+        const { token } = await say({ type: 'rb-note-open', data: 'my words' }, tab(1));
+        out.notes = [await say({ type: 'rb-note-get', token }, tab(2)), await say({ type: 'rb-note-event', token, event: 'saved' }, tab(2)),
+          await say({ type: 'rb-note-get', token }, tab(1))];
+        for (const path of ['/api/notes', '/api/status/x', '/api/statusx', '/api/fragments/../notes', '/api/vault/export', '//example.org/api/status'])
+          out[path] = (await say({ type: 'rb-api', path })).error;
+        out.refused = asked.length;
+        await say({ type: 'rb-api', path: '/api/clip', method: 'DELETE' });
+        await say({ type: 'rb-api', path: '/api/fragments/f1', method: 'DELETE' });
+        for (const server of ['http://example.org', 'http://127.0.0.1.example.org:8765', 'https://localhost:8765', 'http://localhost:9000'])
+          { stored = { server }; await say({ type: 'rb-api', path: '/api/status' }); }
+        stored = {}; out.asked = asked.splice(0);
+        out.open = [await say({ type: 'rb-open', path: '@example.org/' }), await say({ type: 'rb-open', path: '/enter?t=1' }), await say({ type: 'rb-open', path: '/viewer/p1' })];
+        out.opened = opened;
+        console.log(JSON.stringify(out));
+      })();
+    """, str(EXT / "background.js")], capture_output=True, text=True, encoding="utf-8", timeout=60)
+    assert out.returncode == 0, out.stderr
+    got = json.loads(out.stdout)
+    assert got["stranger"] == ["no answer", 0]
+    assert got["notes"] == [{"ok": False}, {"ok": False}, {"ok": True, "data": "my words"}]
+    assert {k: v for k, v in got.items() if k.startswith("/")} == dict.fromkeys(
+        ("/api/notes", "/api/status/x", "/api/statusx", "/api/fragments/../notes", "/api/vault/export", "//example.org/api/status"),
+        "Not allowed")
+    assert got["refused"] == 0
+    ours = "http://127.0.0.1:8765"
+    assert got["asked"] == [["GET", f"{ours}/api/clip"], ["DELETE", f"{ours}/api/fragments/f1"],
+                            *[["GET", f"{ours}/api/status"]] * 3, ["GET", "http://localhost:9000/api/status"]]
+    assert got["open"] == [{"ok": False}, {"ok": False}, {"ok": True}] and got["opened"] == [f"{ours}/viewer/p1"]

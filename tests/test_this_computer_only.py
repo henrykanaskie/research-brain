@@ -275,3 +275,7 @@ def test_codes_work_once_expire_and_cannot_be_guessed_in_bulk(env, monkeypatch):
     for _ in range(extkeys.FAIL_PER_CLIENT):
         assert connect("wrong").status_code == 400
     assert connect(owner.post("/api/extension/code").json()["code"]).status_code == 429
+    # and in all: wrong codes sent from many addresses use up one count
+    now = extkeys.time.monotonic()
+    extkeys._fails[:] = [(now, f"address {i}") for i in range(extkeys.FAIL_TOTAL)]
+    assert connect(owner.post("/api/extension/code").json()["code"]).status_code == 429
