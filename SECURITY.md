@@ -567,7 +567,7 @@ lock on private nodes.
   once it is gone from its place), is still that paper: it is known by its bytes, or by the whole text read from it. A file
   renamed and changed at once becomes a paper of its own, private when it repeats two 8-word runs of a private paper whose
   file is gone. Two cases can't be told: a changed and renamed scan with no text, and a changed and renamed file that is
-  online only while there is no room to read it (it is added from its name).
+  online only while there is no room to read it (it is added from its name; one that was only renamed is known by its size).
 - A note you import (`.md`, `.txt`, or a zip of them) whose file says `private: true` (or `yes`) is private, whatever new notes
   are. A `private: false` in an imported file is not followed: the note is as private as any new one.
 - A note about a web page that becomes a paper when you save that page stays private if you wrote in it. One that holds only
@@ -586,7 +586,8 @@ lock on private nodes.
   Research reads. Critique, explain and review checks on a private item answer **403** with a plain message
   instead of calling the agent. Chat and Research simply don't retrieve private items: retrieval runs over
   the shareable part of the library only. A region that holds only private items, or held only those when you emptied it, isn't named to an
-  AI either (one you just made, with nothing in it yet, is), and an automatic region name made from a private title is sent as "no name". A name you gave a region
+  AI either (one you just made, with nothing in it yet, is; so is one emptied by editing its file in another program, or before the
+  app kept what a region held last), and an automatic region name made from a private title is sent as "no name". A name you gave a region
   that also holds a shareable item is sent.
 - Made private later: what was already sent stays with the AI's provider; the app can't take it back. From then on
   an earlier answer that cites the item, or was given it to be written (its sources, the idea cards, and what else the text it was given names; the list of the whole library doesn't count), is
