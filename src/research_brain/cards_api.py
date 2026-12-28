@@ -505,6 +505,18 @@ def has_known() -> bool:
         return False
 
 
+_GIVEN_RE = re.compile(r"^\[\[([^\[\]\n]+)\]\].* \(\w+, (?:the user's own card|confirmed by the user)\)$", re.M)
+
+
+def given(text: str) -> set[str]:
+    """The ids of the cards that fmt_for_ai put into `text`, as it was sent (without its links to private notes): a card
+    has a lock of its own, so what was told of it has to be known by the card and not only by its paper."""
+    from . import privacy
+    papers = {m.group(1) for m in _GIVEN_RE.finditer(text or "")}
+    return {c["id"] for pid in papers for c in cards.card_store().cards(pid)
+            if privacy.scrub(c.get("text") or c.get("latex") or "") in text}
+
+
 def fmt_for_ai(c: dict, titles: dict) -> str:
     where = cards.where(c)
     head = f"[[{c['paper']}]]" + (f" {where}" if where and where != "abstract" else "")

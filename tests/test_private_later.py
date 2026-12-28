@@ -277,3 +277,37 @@ def test_any_link_to_a_private_note_is_taken_out(server, tmp_path, link):  # noq
     srv.store.layout.forget(nid)
     srv.privacy.refresh()
     assert srv.privacy.find_leaks(link) == [nid], "also once it is deleted"
+
+
+def test_a_lock_on_one_idea_card_reaches_what_was_told_of_it(server, monkeypatch):  # noqa: F811
+    """A live chat and a Research run that were given a card, on a paper that stays shareable."""
+    srv, c = server
+    monkeypatch.setenv("RB_LIVE_CHAT", "1")
+    ids = [_add(c, **p) for p in PAPERS]
+    cards = [c.post(f"/api/papers/{ids[0]}/cards", json={"kind": "claim", "text": f"The krypton plume is {w}, see [[{ids[1]}]].", "private": False}).json()["id"]
+             for w in ("quokka shaped", "dense")]
+    fb = _use(srv, FakeBackend())
+
+    def ask(q: str, *before: str) -> str:
+        history = [m for b in before for m in ({"role": "user", "content": b}, {"role": "assistant", "content": "An answer."})]
+        c.post("/api/chat/stream", json={"question": q, "history": history, "thread": "library"})
+        return fb.prompts[-1]
+
+    def lock(private: bool) -> None:
+        assert c.patch(f"/api/cards/{cards[0]}", json={"private": private}).status_code == 200
+    first, more = "How is the krypton plume shaped?", "And why?"
+    assert "plume is quokka shaped" in ask(first) and "plume is quokka shaped" in ask(more, first)
+    lock(True)
+    again = ask("How dense is the krypton plume?", first, more)
+    assert "quokka" not in again and "plume is dense" in again
+    lock(False)
+
+    class Slow(FakeBackend):
+        def ask_stream(self, prompt, *, system="", timeout=180):
+            yield from super().ask_stream(prompt, system=system, timeout=timeout)
+            if len(self.prompts) == 2:
+                lock(True)
+    fb = _use(srv, Slow(script=['{"action": "cards", "query": "krypton plume"}', '{"action": "search", "query": "krypton"}'] * 5))
+    events = _sse(c.post("/api/research/stream", json={"question": "How wide is the krypton plume?"}).text)
+    assert "plume is quokka shaped" in fb.prompts[1] and len(fb.prompts) == 2
+    assert events[-1][0] == "error" and "was made private" in events[-1][1]["detail"]
