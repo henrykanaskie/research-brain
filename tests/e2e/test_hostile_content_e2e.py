@@ -226,3 +226,28 @@ def test_a_hostile_page_stays_in_its_sealed_frame(page, srv):
     # sandbox holds, which seals it from the app's origin, its windows and its navigation, not from the network
     _clean(page, network=page.mode == "csp")
     assert page.url.startswith(srv.base)
+
+
+def test_a_stored_address_that_is_no_web_address_opens_nothing(page, srv):
+    """The address a paper was saved with, and that of a paper found for a question, come from outside: only http(s)
+    ones become links."""
+    script = "javascript:window.__pwned='link'"
+    made = page.evaluate("""async (url) => { const add = (b) => fetch('/api/notes', { method: 'POST', body: JSON.stringify(b),
+        headers: { 'Content-Type': 'application/json' } }).then((r) => r.json());
+      return [await add({ type: 'paper', title: 'A saved article', url }), await add({ type: 'question', title: 'Why is it so?' })]; }""", script)
+    assert made[0]["url"] == script
+    item = {"id": "e1", "kind": "external", "title": "A found paper", "verdict": "new", "new": True, "where": "", "href": script, "snippet": "x",
+            "source": {"id": "", "title": "A found paper", "type": "paper", "authors": [], "exists": False, "external": True}}
+
+    def evidence(route):
+        got = route.fetch()
+        route.fulfill(response=got, json={**got.json(), "items": [item], "counts": {"new": 1, "total": 1, "untriaged": 1}})
+    page.route("**/api/questions/*/evidence", evidence)
+    page.reload()
+    page.wait_for_function("window.__rb && window.__rb.S.nodes.size >= 3")
+    page.evaluate("(id) => window.__rb.openNote(id)", made[0]["id"])
+    expect(page.locator("#panel")).to_contain_text("Edited just now")
+    assert page.evaluate("[...document.querySelectorAll('#panel a')].map((a) => a.href).filter((u) => /^javascript/i.test(u))") == []
+    page.evaluate("(id) => { window.__opened = []; window.open = (u) => { window.__opened.push(u); }; window.__rb.openNote(id); }", made[1]["id"])
+    page.locator("#oq-evidence .oq-open").first.click()
+    assert page.evaluate("window.__opened") == [] and page.evaluate("window.__pwned") is None

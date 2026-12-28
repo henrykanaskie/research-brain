@@ -31,6 +31,7 @@ def _pdf() -> bytes:
             c.linkAbsolute("4 Results", "results", (72, 686, 260, 702))
             c.drawString(72, 660, "https://example.org/data")
             c.linkURL("https://example.org/data", (72, 656, 220, 672))
+            c.linkURL("javascript:window.__pwned=1", (72, 626, 220, 642))
         if p == 5:
             c.drawString(72, 300, "4 Results. The measured drift velocity rises with the reduced field.")
             c.bookmarkPage("results", fit="XYZ", left=72, top=320)
@@ -62,7 +63,7 @@ def _open(ctx, server, paper):
 def test_a_section_link_goes_there_and_a_web_link_opens_in_a_new_tab(ctx, server, paper):
     page = _open(ctx, server, paper)
     links = page.locator(".page .linkLayer a")
-    expect(links).to_have_count(2)
+    expect(links).to_have_count(2)  # (the third, which would run a script, is no link)
     # each link lies over its own words on the page
     place = page.evaluate("""() => {
       const out = {};
