@@ -179,24 +179,39 @@ def pytest_collection_modifyitems(config, items):
             item.add_marker(pytest.mark.timeout(TIMEOUT, method="thread"))
 
 
+def app_mods() -> dict:
+    return {k: v for k, v in sys.modules.items() if k == "research_brain" or k.startswith("research_brain.")}
+
+
+def restore_app_mods(before: dict) -> None:
+    """Put the app's modules back as app_mods() gave them. A module is also an attribute of its package, and `from
+    research_brain import agents` reads that one: left there, a discarded module came back without its adapters."""
+    def attrs(mods):
+        return [(mods.get(k.rpartition(".")[0]), k.rpartition(".")[2], m) for k, m in mods.items() if "." in k]
+    for package, name, mod in attrs(app_mods()):
+        if getattr(package, name, None) is mod:
+            delattr(package, name)
+    for k in app_mods():
+        del sys.modules[k]
+    sys.modules.update(before)
+    for package, name, mod in attrs(before):
+        if package is not None:
+            setattr(package, name, mod)
+
+
 @pytest.fixture(scope="module", autouse=True)
 def _app_modules_restored():
     """Some test files import a fresh app (they purge app.* from sys.modules to read new settings). Put the app
     modules back as they were after each file, so a later file in the same process (tests run in parallel
     workers in any order) keeps the modules it imported: an emptied registry of AI adapters made the adapter
     tests fail only when they ran after such a file."""
-    def app_mods():
-        return {k: v for k, v in sys.modules.items() if k == "research_brain" or k.startswith("research_brain.")}
     before = app_mods()
     yield
     last = sys.modules.get("research_brain.server")
     if last is not None and last is not before.get("research_brain.server"):
         import rb_app
         rb_app.close_app(last)  # the file's last server: its background threads end with the file (tests/rb_app.py)
-    for k in app_mods():
-        if k not in before:
-            del sys.modules[k]
-    sys.modules.update(before)
+    restore_app_mods(before)
 
 
 @pytest.hookimpl(hookwrapper=True)
