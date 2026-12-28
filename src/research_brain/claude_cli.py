@@ -720,8 +720,9 @@ def _agent_events(proc, context: str, allowed: frozenset, budget: float, grace: 
         except (OSError, ValueError):
             pass
 
-    for f in (feed, pump, drain_err):
-        threading.Thread(target=f, daemon=True).start()
+    workers = [threading.Thread(target=f, daemon=True) for f in (feed, pump, drain_err)]
+    for w in workers:
+        w.start()
     t0 = time.monotonic()
     hard_stop = t0 + TIMEOUT
     inited = False
@@ -829,6 +830,7 @@ def _agent_events(proc, context: str, allowed: frozenset, budget: float, grace: 
     except subprocess.TimeoutExpired:
         _kill(proc)
     if not inited and reason != "budget":
+        workers[2].join(timeout=5)  # what it said may still be on its way when the process has ended
         err = "".join(err_buf).strip()
         raise _error(error or err or f"exit code {proc.returncode}")
     if error and reason == "done" and not final_text:

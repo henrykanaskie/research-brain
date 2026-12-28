@@ -536,6 +536,38 @@ def test_a_claude_code_without_the_lockdown_switches_is_refused(tmp_path, monkey
             assert flag in argv
 
 
+def test_what_a_claude_that_would_not_start_said_is_waited_for(tmp_path, monkeypatch):
+    """Research tells you why Claude didn't start also when its words arrive a moment after its end."""
+    from research_brain import claude_cli
+    exe = tmp_path / "claude"
+    exe.write_text(f"#!{sys.executable}\nimport sys\n"
+                   "sys.exit(\"error: unknown option '--setting-sources'\")\n")
+    exe.chmod(0o755)
+    monkeypatch.setenv("RB_CLAUDE_BIN", str(exe))
+    monkeypatch.delenv("RB_FAKE_CLAUDE", raising=False)
+    real = claude_cli.subprocess.Popen
+
+    class Slow:
+        def __init__(self, pipe):
+            self.pipe = pipe
+
+        def read(self):
+            said = self.pipe.read()
+            time.sleep(0.5)  # the thread that reads it gets its turn late
+            return said
+
+        def close(self):
+            self.pipe.close()
+
+    def popen(*a, **k):
+        proc = real(*a, **k)
+        proc.stderr = Slow(proc.stderr)
+        return proc
+    monkeypatch.setattr(claude_cli.subprocess, "Popen", popen)
+    with pytest.raises(claude_cli.ClaudeError, match=r"too old.*claude update"):
+        list(claude_cli.run_agent("q", "ctx", "sys", {"mcpServers": {}}, ["mcp__rb__search"]))
+
+
 # every way the app starts Claude Code: the function that writes the command line -> (a call, its built-in tools)
 CLAUDE_STARTS = {
     "claude_cli.ask_stream": (lambda c, d: list(c.ask_stream("q", "ctx", "sys", model="m", effort="low")), ""),
