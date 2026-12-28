@@ -132,3 +132,22 @@ def test_the_answer_says_which_private_notes_were_not_sent(ctx, server):
     kept.first.locator("button", has_text=TITLE).click()
     page.wait_for_function("(id) => window.__rb.S.selected === id || document.body.innerText.includes('Wombat lattice')", arg=note["id"])
     assert [e for e in errors if "access control checks" not in e] == []  # (WebKit: a request the reload cut short)
+
+
+def test_the_send_log_says_when_pictures_went(ctx, server):
+    """Library settings > Privacy > What was sent to AI: the size of the text, and the pictures beside it."""
+    row = {"at": "2026-12-28T10:00:00+00:00", "agent_name": "Claude Code", "model": "", "items": [], "chars": 1200}
+    page = ctx.new_page()
+    page.route("**/api/privacy/log*", lambda r: r.fulfill(json={"titles": {}, "entries": [
+        {**row, "purpose": "transcribe", "chars": 80, "pictures": 3}, {**row, "purpose": "transcribe", "chars": 80},
+        {**row, "purpose": "chat", "pictures": 1}, {**row, "purpose": "chat"}]}))
+    page.goto(server["base"] + "/")
+    page.wait_for_function("window.__rbSettings && window.__rbPrivacy")
+    page.evaluate("window.__rbSettings.open()")
+    page.locator("#library-settings .ls-search").fill("sent to AI")
+    sizes = page.locator(".pv-log tbody tr td:last-child")
+    expect(sizes).to_have_text(["0.1k chars, 3 pictures", "0.1k chars, and pictures of the pages", "1.2k chars, 1 picture",
+                                "1.2k chars"])
+    if SHOTS:
+        sizes.first.scroll_into_view_if_needed()
+        page.screenshot(path=os.path.join(SHOTS, f"send-log-{ctx.browser.browser_type.name}.png"))
