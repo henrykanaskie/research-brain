@@ -58,7 +58,7 @@ citations refer to; properties that are empty are left out.
 - **Editing properties in Obsidian is safe.** Obsidian rewrites the frontmatter in its own style
   (block lists, different quoting, empty values for nulls, unquoted dates). The app reads all of these
   identically; `tests/test_obsidian.py` checks this, including Obsidian's unquoted date-time values.
-- **Extra properties you add** (`aliases`, `cssclasses`, your own fields) are ignored by the app but
+- **Extra properties you add** (`aliases`, `cssclasses`, your own fields) are ignored by the app (a link by an alias is still known when it names a private note) but
   preserved: when the app saves a note it writes them back unchanged.
 - **Creating notes in Obsidian** works, with any file name: a new file in `Notes/` shows up in the app as a
   note (its id comes from the file name, and is written into the file the next time the app saves it).

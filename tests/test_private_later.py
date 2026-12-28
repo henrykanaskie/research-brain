@@ -6,6 +6,8 @@ The fixture and the recording AI are tests/test_privacy.py's.
 """
 from __future__ import annotations
 
+from pathlib import Path
+
 import pytest
 from test_privacy import FakeBackend, _sse, _use, server  # noqa: F401  (server is a fixture)
 
@@ -243,3 +245,35 @@ def test_a_deleted_private_card_stays_private(server):  # noqa: F811
     c.delete(f"/api/cards/{cid}")
     srv.privacy.refresh()
     assert srv.privacy.is_private_id(cid)
+
+
+LINKS = ["[[Quoll cathode]]", "[[quoll cathode#Shape|this]]", "[[Second quoll]]", "[[quoll file]]", "[[Notes/quoll file.md]]",
+         "| [[Quoll cathode\\|this]] |", "[a quoll](secret-plan.md)", "[a quoll](secret-plan)", "[a quoll](<Secret plan.md>)",
+         "[a quoll](Secret%20plan.md#Shape)", "[a quoll](../Notes/quoll%20file.md \"quoll\")", "[a quoll](Quoll%20cathode.md)",
+         "[a quoll](obsidian://open?vault=Lab&file=Notes%2Fquoll%20file)", "[1]: quoll%20file.md"]
+
+
+@pytest.mark.parametrize("link", LINKS)
+def test_any_link_to_a_private_note_is_taken_out(server, tmp_path, link):  # noqa: F811
+    """By an alias (Obsidian's front matter), by its file's name, and written as a Markdown link."""
+    srv, c = server
+    fb = _use(srv, FakeBackend())
+    nid = _add(c, type="note", title="Secret plan", body="Not for others.", private=True)
+    path = srv.store.note_path(nid)
+    path.write_text(path.read_text(encoding="utf-8").replace("---\n", "---\naliases:\n  - Quoll cathode\nalias: Second quoll, Other\n", 1), encoding="utf-8")
+    path.rename(path.with_name("quoll file.md"))
+    srv.store.layout.forget(nid)
+    srv.privacy.refresh()
+    assert srv.privacy.is_private_id(nid), srv.store.layout.names()
+    keep = "[a site](https://example.org/a.md) and [other](krypton-plume.md) and [[Krypton plume]] and f[x](t)"
+    shared = _add(c, type="paper", title="Krypton plume", summary=f"Krypton plume, see\n{link}\nand {keep}.", private=False)
+    c.post("/api/general/stream", json={"question": "krypton plume?", "attach": [shared]})
+    assert "a private note" in fb.prompts[-1] and "quoll" not in fb.prompts[-1].lower() and keep in fb.prompts[-1]
+    assert srv.privacy.find_leaks(link) == [nid]
+    out = c.post("/api/export", json={"ids": [shared]}).json()["path"]
+    pages = "".join(p.read_text(encoding="utf-8").lower() for p in Path(out).rglob("*") if p.suffix in (".html", ".md", ".json"))
+    assert "krypton plume" in pages and "quoll" not in pages and "secret" not in pages
+    path.with_name("quoll file.md").unlink()
+    srv.store.layout.forget(nid)
+    srv.privacy.refresh()
+    assert srv.privacy.find_leaks(link) == [nid], "also once it is deleted"

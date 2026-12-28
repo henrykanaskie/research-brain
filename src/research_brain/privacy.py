@@ -63,6 +63,7 @@ Nothing here imports numpy or the web stack.
 from __future__ import annotations
 
 import datetime as dt
+import html
 import json
 import os
 import re
@@ -70,6 +71,7 @@ import threading
 import time
 import unicodedata
 from pathlib import Path
+from urllib.parse import parse_qs, unquote, urlsplit
 
 from . import applog
 
@@ -90,6 +92,7 @@ DEFAULTS = {"private_by_default": list(DEFAULT_PRIVATE), "private_ok_for_local_a
 KNOWN_KINDS = ("note", "question", "paper", "fragment")
 SHINGLE = 8
 MIN_MATCHES = 2
+MAX_NAMES = 20              # names remembered for links to one private item
 RECHECK_SECONDS = 2.0       # how often the full library signature is re-read when nothing else changed
 REDACTED = "[[a private note]]"
 
@@ -404,17 +407,46 @@ def _title_key(s: str) -> str:
     return re.sub(r"\s+", " ", unicodedata.normalize("NFKC", s or "").strip()).casefold()
 
 
+# [text](target), [text](<target with spaces> "title"), and a [label]: target line further down
+_MD_LINK_RE = re.compile(r"\[[^\[\]\n]*\]\(([^()\n]*(?:\([^()\n]*\)[^()\n]*)*)\)|\[[^\[\]\n]+\]:[ \t]*(<[^<>\n]+>|[^\s<>]+)")
+_MD_TITLE_RE = re.compile(r"(?<=\S)\s+(?:\"[^\"\n]*\"|'[^'\n]*')\s*$")
+
+
 def _linked_private(idx: dict, target: str) -> str | None:
-    """The private item a [[target]] names, by id or title, in any form a link takes: with a heading or a block
-    ([[note#heading]], [[note#^block]]), a folder, or the file's name (Obsidian writes all of these)."""
-    t = (target or "").strip()
-    bare = t.split("#", 1)[0].strip()
-    for c in dict.fromkeys((t, bare, re.sub(r"(?i)\.md$", "", bare.rsplit("/", 1)[-1]).strip())):
-        if c and c.lower() in idx["private"]:
-            return c.lower()
-        if c and (hit := idx["titles"].get(_title_key(c))):
-            return hit
+    """The private item a [[target]] names, by id, title, alias or file name, in any form a link takes: with a heading or
+    a block ([[note#heading]], [[note#^block]]), a folder, the file's name (Obsidian writes all of these), %20 for a space,
+    and the \\ before the | of a link in a table."""
+    t = (target or "").strip().rstrip("\\").strip()
+    for t in dict.fromkeys((t, unquote(t), html.unescape(t))):
+        bare = t.split("#", 1)[0].strip()
+        for c in dict.fromkeys((t, bare, re.sub(r"(?i)\.md$", "", bare.rsplit("/", 1)[-1]).strip())):
+            if c and c.lower() in idx["private"]:
+                return c.lower()
+            if c and (hit := idx["links"].get(_title_key(c))):
+                return hit
     return None
+
+
+def _md_private(idx: dict, m: re.Match) -> str | None:
+    """The private item a Markdown link (_MD_LINK_RE) goes to; a web address goes to none."""
+    t = _MD_TITLE_RE.sub("", (m.group(1) or m.group(2) or "").strip()).strip("<>")
+    if t.lower().startswith("obsidian:"):
+        t = (parse_qs(urlsplit(t).query).get("file") or [""])[0]
+    elif re.match(r"(?i)(?!file:)[a-z][a-z0-9+.-]*://|mailto:", t):
+        return None
+    return _linked_private(idx, t)
+
+
+def _link_names(n: dict, stem: str) -> list[str]:
+    """What else a [[link]] can call a note than its id and title: its file's name, and its aliases (Obsidian)."""
+    ex = n.get("_extra")
+    ex = ex if isinstance(ex, dict) else {}
+    out = [stem]
+    for k, v in ex.items():
+        if str(k).lower() in ("alias", "aliases"):
+            for a in _strings(v):
+                out += [a, *a.split(",")]  # one line of front matter can hold several
+    return [_title_key(x) for x in out]
 
 
 def _strings(v) -> list[str]:
@@ -562,8 +594,11 @@ def _rebuild(key) -> None:
             shingles[h] = (had if isinstance(had, tuple) else (had,)) + (owner,)
     bare: set[str] = set()
     titles: dict[str, str] = {}
+    links: dict[str, str] = {}  # titles, and every other name a link can use
     names: dict[str, list[str]] = {}  # to be remembered, see _load_seen
     keep: dict = {}
+    layout = getattr(_store, "layout", None)
+    stems = layout.names() if layout is not None else {}
     for nid in sorted(private):
         n = by_id[nid]
         parent_private = str(n.get("parent") or "") in private
@@ -586,7 +621,9 @@ def _rebuild(key) -> None:
         for h in hs:
             index(h, nid)
         tk = _title_key(n.get("title") or "")
-        names[nid] = [tk] if tk and n.get("type") != "fragment" else []
+        # its title first; then what else links call it, and what they called it before (someone's link may still)
+        names[nid] = [] if n.get("type") == "fragment" else list(dict.fromkeys(
+            [tk] + [x for x in _link_names(n, stems.get(nid, "")) + seen.get(nid, []) if x]))[:MAX_NAMES]
     # private idea cards (written by hand, or on a private paper) are fingerprinted too, so the guard
     # backs up the cards module's own filters
     cards_found, card_ids = _private_cards(private | set(gone)) or (None, set())
@@ -609,14 +646,18 @@ def _rebuild(key) -> None:
         private.add(i)
         if i.count("-") >= 2:
             bare.add(i)
-        for tk in own_names:
-            titles.setdefault(tk, i)
+        for k, name in enumerate(own_names):
+            if name:
+                links.setdefault(name, i)
+                if not k:
+                    titles.setdefault(name, i)
     _item_cache.clear()
     _item_cache.update(keep)
     # a shareable item's title that equals a private one's: links by that title are not private
     for i, n in by_id.items():
         if i not in private and n.get("type") != "fragment":
             titles.pop(_title_key(n.get("title") or ""), None)
+            links.pop(_title_key(n.get("title") or ""), None)
     # ...and its words aren't either: a thesis and its journal version (or a preprint and the paper) share a title,
     # and the shareable one is named in every library chat's paper list. Its title's shingles matched the private
     # one's, so every library and region question was refused. Text that is also a shareable item's title or
@@ -635,7 +676,7 @@ def _rebuild(key) -> None:
         if public:
             shingles = {h: o for h, o in shingles.items() if h not in public}
     _index = {"key": key, "cheap": _cheap_key(), "private": frozenset(private), "shingles": shingles,
-              "bare": frozenset(bare), "titles": titles, "all_ids": frozenset(by_id), "by_id": by_id,
+              "bare": frozenset(bare), "titles": titles, "links": links, "all_ids": frozenset(by_id), "by_id": by_id,
               "types": {str(n.get("type") or "note") for n in by_id.values()}, "failed": failed}
 
 
@@ -651,6 +692,11 @@ def find_leaks(text: str, min_matches: int = MIN_MATCHES) -> list[str]:
     if "[[" in text:
         for m in _LINK_RE.finditer(text):
             hit = _linked_private(idx, m.group(1))
+            if hit:
+                found[hit] = None
+    if "](" in text or "]:" in text:
+        for m in _MD_LINK_RE.finditer(text):
+            hit = _md_private(idx, m)
             if hit:
                 found[hit] = None
     low = text.lower()
@@ -717,8 +763,8 @@ def hide_ids(text: str) -> str:
 
 
 def scrub(text: str, agent=None) -> str:
-    """[[links]] to private notes (by id or title) become "[[a private note]]"."""
-    if not text or "[[" not in text or local_exception(agent):
+    """Links to private notes ([[id]], [[title]], [text](file.md), see _linked_private) become "[[a private note]]"."""
+    if not text or not ("[[" in text or "](" in text or "]:" in text) or local_exception(agent):
         return text
     idx = _fresh_index()
     private = idx.get("private")
@@ -727,7 +773,12 @@ def scrub(text: str, agent=None) -> str:
 
     def sub(m):
         return REDACTED if _linked_private(idx, m.group(1)) else m.group(0)
-    return _LINK_RE.sub(sub, text)
+
+    def md(m):
+        if not _md_private(idx, m):
+            return m.group(0)
+        return REDACTED if m.group(2) is None else m.group(0)[:m.start(2) - m.start()] + "a private note"
+    return _MD_LINK_RE.sub(md, _LINK_RE.sub(sub, text))
 
 
 def copies_private(text: str) -> list[str]:

@@ -587,7 +587,9 @@ lock on private nodes.
   Every tool result is checked again before the model reads it, and withheld if it still carries private text.
 - Memory: `remember` refuses a finding that cites a private note or copies 8+ words of one, and the library map
   (`memory/core.md`) leaves private items out.
-- A `[[link]]` to a private note inside a shareable note is sent as `[[a private note]]`.
+- A link to a private note inside a shareable note is sent, and exported, as `[[a private note]]`: a `[[link]]` by id, title,
+  alias (Obsidian's `aliases`) or file name, with a heading, a block or a label, and a Markdown link to its file
+  (`[text](note.md)`, also with `%20` in it, as a reference, or as an `obsidian://` address). A web address is left alone.
 - Sent as before: shareable papers, fragments, summaries and notes that the question needs, and what you type.
 
 **The choke point.** Context builders filter first, but the guarantee is one check in the agents layer
