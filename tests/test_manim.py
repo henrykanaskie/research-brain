@@ -224,17 +224,19 @@ if __name__ == "__main__":
 
 
 def test_a_render_runs_in_the_sandbox(tmp_path, monkeypatch):
-    """The command render_scene starts goes through renderbox.wrap, with the library and the folders outside it closed."""
+    """The command render_scene starts goes through renderbox.wrap, with the library and the folders outside it closed,
+    and gets none of the variables of the program that started research brain."""
     seen = {}
 
     def wrap(cmd, work, readable, private):
         seen.update(cmd=cmd, work=work, readable=readable, private=[str(p) for p in private])
-        return [manim_api.sys.executable, "-c", "raise SystemExit('stopped')"]
+        return [manim_api.sys.executable, "-c", "import os; raise SystemExit('stopped ' + os.environ.get('MY_KEY', 'clean'))"]
+    monkeypatch.setenv("MY_KEY", "secret")
     monkeypatch.setattr(manim_api.renderbox, "wrap", wrap)
     monkeypatch.setattr(manim_api, "detect_env", lambda: {"ready": True, "manim_cmd": ["/opt/x/bin/manim"], "ffmpeg_exe": "",
                                                           "latex_bin_dir": "/opt/tex/bin/arm", "has_latex": True})
     r = manim_api.render_scene(VALID_SCENE, "low", tmp_path / "vault", private=["/papers"])
-    assert not r["ok"] and "stopped" in r["error"]
+    assert not r["ok"] and "stopped clean" in r["error"]
     assert seen["cmd"][0] == "/opt/x/bin/manim" and str(tmp_path / "vault") in seen["private"] and "/papers" in seen["private"]
     assert str(manim_api.paths.user_data_dir()) in seen["private"]
     if manim_api.os.name != "nt":
@@ -353,11 +355,15 @@ def test_a_tinytex_that_is_not_the_expected_file_is_not_unpacked(tmp_path, monke
 
 
 def test_an_archive_cannot_write_beside_its_folder(tmp_path):
+    import tarfile
     import zipfile
     dest = tmp_path / "extracted"
     dest.mkdir()
     with zipfile.ZipFile(tmp_path / "a.zip", "w") as z:
         z.writestr("../extracted-evil/x.txt", "x")
-    with pytest.raises(RuntimeError, match="Unsafe"):
-        manim_api._safe_extract_zip(tmp_path / "a.zip", dest)
+    with tarfile.open(tmp_path / "a.tar", "w") as t:
+        t.addfile(tarfile.TarInfo("../extracted-evil/x.txt"))
+    for unpack, name in ((manim_api._safe_extract_zip, "a.zip"), (manim_api._safe_extract_tar, "a.tar")):
+        with pytest.raises(RuntimeError, match="Unsafe"):
+            unpack(tmp_path / name, dest)
     assert not (tmp_path / "extracted-evil").exists()
