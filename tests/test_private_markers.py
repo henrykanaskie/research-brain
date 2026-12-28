@@ -655,6 +655,10 @@ def use_everything(lib: Library, rec: Recorder) -> None:
                           ("/api/general/stream", {"question": ask, "attach": [nid]}), (f"/api/papers/{nid}/cards/extract", {}),
                           (f"/api/notes/{nid}/refresh-metadata", {}), (f"/api/notes/{nid}/acquire", {}), (f"/api/notes/{nid}/check-details", {}), ("/api/video/studio/render", {"prompt": "A video", "paper": nid})):
             post(url, **body)
+    # the same, as a second look at what an answer asked to read, search and see: in a paper's chat, the library's and one of its own
+    look = {"reads": [{"paper": lib.paper, "page": 1}], "searches": [SUBJECT], "views": [{"paper": lib.paper, "kind": "page", "n": 1}]}
+    for url, body in (("/api/chat/stream", {"paper": P, "thread": f"paper-{P}"}), ("/api/chat/stream", {"thread": "library"}), ("/api/general/stream", {})):
+        post(url, question=ask, **look, **body)
     settle(lib)
 
 
