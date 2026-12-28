@@ -335,7 +335,7 @@
   }
 
   // ====================================================================== the Ideas view
-  const IV = { view: null, kind: 'quantity', q: '', quantity: '', status: '', rows: [], quantities: [], sort: null, dir: 1, t: null };
+  const IV = { view: null, kind: 'quantity', q: '', quantity: '', status: '', rows: [], quantities: [], priv: 0, sort: null, dir: 1, t: null };
 
   function ivParams() {
     const p = new URLSearchParams();
@@ -348,8 +348,8 @@
   async function ivLoad() {
     try {
       const r = await api('GET', '/api/cards?' + ivParams().toString());
-      IV.rows = r.cards || []; IV.quantities = r.quantities || [];
-    } catch (e) { toastErr(e, "Couldn't load ideas"); IV.rows = []; }
+      IV.rows = r.cards || []; IV.quantities = r.quantities || []; IV.priv = r.private || 0;
+    } catch (e) { toastErr(e, "Couldn't load ideas"); IV.rows = []; IV.priv = 0; }
     ivPaint();
   }
   function ivOpen(opts = {}) {
@@ -388,6 +388,7 @@
   function ivPaint() {
     if (!IV.view) return;
     const head = h('div', { class: 'iv-head' }, h('h1', { text: 'Ideas' }), h('div', { class: 'spacer' }),
+      IV.priv ? h('span', { class: 'hint', text: `The export includes ${IV.priv} private card${IV.priv === 1 ? '' : 's'}` }) : null,
       h('a', { class: 'btn btn-sm', 'data-act': 'ideas-csv', href: '/api/cards/export.csv?' + ivParams().toString(), download: '', text: 'Export CSV' }),
       h('button', { type: 'button', class: 'btn btn-sm', text: 'Close', title: 'Close (Esc)', onclick: ivClose }));
     const lede = h('p', { class: 'iv-lede', text: 'Claims, equations, measured quantities and methods from your papers. Suggested cards came from the AI, each with a quote found in its paper; confirmed and edited ones are yours. Values are converted to SI for comparison; a badge marks a value that disagrees with another paper under comparable conditions.' });

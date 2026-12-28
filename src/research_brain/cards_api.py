@@ -384,10 +384,17 @@ def _query(kind: str, q: str, quantity: str, status: str, paper: str, limit: int
                         statuses=sts or [s for s in cards.STATUSES if s != "rejected"], paper=paper or None)
 
 
+def _card_private(c: dict, by_id: dict) -> bool:
+    """A card is private by its own mark, or because its paper is."""
+    return bool(c.get("private")) or paper_private(by_id[c["paper"]])
+
+
 @router.get("/api/cards")
 def api_cards(kind: str = "", q: str = "", quantity: str = "", status: str = "", paper: str = "", limit: int = 500):
-    rows = _query(kind, q, quantity, status, paper, limit)
+    rows = _query(kind, q, quantity, status, paper, MAX_LIMIT)
     by_id = _notes()
+    private = sum(1 for c in rows if c["paper"] in by_id and _card_private(c, by_id))  # in export.csv of the same query
+    rows = rows[:max(1, min(limit or 500, MAX_LIMIT))]
     links_by, by_card = _link_maps()
     out = [card_out(c, by_id, links_by, by_card) for c in rows if c["paper"] in by_id]
     if not q.strip():  # a stable order for browsing: paper, then the card's place in it
@@ -398,7 +405,7 @@ def api_cards(kind: str = "", q: str = "", quantity: str = "", status: str = "",
             nm = cards.concept(c["quantity"]) or (c["quantity"].get("name") or "").lower()
             if nm:
                 names[nm] = names.get(nm, 0) + 1
-    return {"cards": out, "total": len(out),
+    return {"cards": out, "total": len(out), "private": private,
             "quantities": [{"name": k, "count": v} for k, v in sorted(names.items(), key=lambda x: (-x[1], x[0]))][:60]}
 
 
@@ -427,7 +434,7 @@ def api_cards_csv(kind: str = "", q: str = "", quantity: str = "", status: str =
     w = csv.writer(buf)
     w.writerow(CSV_COLUMNS)
     for c in rows:
-        if c["paper"] not in by_id or (c.get("private") and not include_private):
+        if c["paper"] not in by_id or (not include_private and _card_private(c, by_id)):
             continue
         o = card_out(c, by_id, links_by, by_card)
         qd = c.get("quantity") or {}

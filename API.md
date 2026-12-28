@@ -992,14 +992,15 @@ conflict, score, text, status, href, value_text}]` + `conflicts` (count).
   cards, 429 two extractions already running, 503 no agent available ("You can still add cards by hand.").
 - `GET /api/cards/jobs/{job_id}` → `Job = {"id", "paper", "state": "running"|"done"|"error", "done", "total", "added",
   "dropped", "duplicates", "errors", "message", "agent", "started", "finished", "cards": [ids]}`.
-- `GET /api/cards?kind=&q=&quantity=&status=&paper=&limit=` → `{"cards": [Card+], "total", "quantities": [{name,
-  count}]}`. Local only: `q` ranks by reciprocal-rank fusion of the embedding (or TF-IDF) and BM25 over the card text,
+- `GET /api/cards?kind=&q=&quantity=&status=&paper=&limit=` → `{"cards": [Card+], "total", "private", "quantities":
+  [{name, count}]}`; `private`: how many private cards `export.csv` with the same parameters holds. Local only: `q` ranks by reciprocal-rank fusion of the embedding (or TF-IDF) and BM25 over the card text,
   quantity, conditions, quote and paper title, keeping cards that match either; `quantity` keeps quantity cards of
   that quantity ("electron temperature", "T_e", "Te"); `status` = `all` (default: all but rejected), `known`
   (confirmed + edited) or a comma list. Without `q`, ordered by paper title then creation.
 - `GET /api/cards/export.csv?…` (same parameters) → `text/csv` attachment with columns `kind, name, symbol, value,
   uncertainty, unit, canonical_value, canonical_uncertainty, canonical_unit, conditions, text, latex, paper, citekey,
-  year, where, quote, status, origin, conflicts, card_id`. Text cells starting with `= + - @` are prefixed with `'`.
+  year, where, quote, status, origin, conflicts, card_id`. All your cards, private ones too, unless
+  `include_private=false`; the Ideas view says how many beside the link. Text cells starting with `= + - @` are prefixed with `'`.
 - `GET /api/cards/links` → `{"links": [{a, b, a_paper, b_paper, kind, score, conflict}]}` (derived, cached in
   `.index/card_links.json`, rebuilt when a cards file changes).
 - `GET /api/graph`: paper nodes gain `"cards"` (cards that aren't rejected) and the response gains

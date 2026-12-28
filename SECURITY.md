@@ -593,7 +593,8 @@ with links to the items; `GET /api/privacy/log` returns it.
 (no page, no fragment, no title in a link) unless you tick *Include private notes*. The library export
 (Library settings › Export library, `research-brain export`) is a **full backup and includes everything,
 private items too**: keep it as private as the library itself. BibTeX/RIS/CSL-JSON exports and auto-updating
-`.bib` files are for your own writing and still include private papers' bibliographic records.
+`.bib` files are for your own writing and still include private papers' bibliographic records. The Ideas view's
+**Export CSV** holds all your idea cards, private ones too, and says beside the button how many of those are in it.
 The **backup** (Library settings › Backup, `src/research_brain/snapshots.py`) is a full, **unencrypted** copy of the library,
 private items, PDFs, note versions and the AI's memory included, in the one folder you chose
 (`<folder>/research brain backups/`). It goes nowhere else and is never uploaded by the app; if that folder is in

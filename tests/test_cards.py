@@ -439,6 +439,17 @@ def test_cross_paper_links_graph_search_and_csv(server):
     rows = list(csv.DictReader(io.StringIO(c.get("/api/cards/export.csv", params={"kind": "claim"}).text)))
     assert any(row["text"].startswith("'=") for row in rows)
 
+    # how many private cards the same export holds (a private card, and any card on a private paper), however few are
+    # listed; include_private=false leaves both kinds out
+    rows = lambda **kw: list(csv.DictReader(io.StringIO(c.get("/api/cards/export.csv", params=kw).text)))  # noqa: E731
+    count = lambda **kw: c.get("/api/cards", params=kw).json()["private"]  # noqa: E731
+    everything, had = len(rows()), count()
+    pid = c.post("/api/notes", json={"type": "paper", "title": "Unpublished plume note", "private": True}).json()["id"]
+    for private in (True, False):
+        c.post(f"/api/papers/{pid}/cards", json={"kind": "method", "text": f"A method {private}", "private": private})
+    assert count(kind="method") == 2 and count() == count(limit=1) == had + 2
+    assert len(rows()) == everything + 2 and len(rows(include_private="false")) == everything + 2 - count()
+
     # rejecting a card removes its links (derived data follows the files)
     c.patch(f"/api/cards/{tq['id']}", json={"status": "rejected"})
     g = c.get("/api/graph").json()
