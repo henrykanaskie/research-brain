@@ -127,6 +127,39 @@ def test_template_zip_bomb_is_refused_before_unpacking(scratch):
         slides.add_template("many.pptx", many.getvalue())
 
 
+# ---------------------------------------------------------------- XML from outside
+def test_xml_that_declares_entities_reads_no_file_and_grows_no_text(tmp_path, monkeypatch):
+    """A drawing, a Word file, a paper index's answer and a template's part are XML someone else wrote: an entity in
+    one neither brings in a file of this computer nor multiplies its own text. (The registries' answers and citation
+    styles have the same test in test_metadata.py, test_litsearch.py and test_cite.py.)"""
+    import datetime
+    from types import SimpleNamespace
+    from research_brain import figpdf, noteimport, scout, slides
+    (tmp_path / "secret.txt").write_text("TOPSECRET")
+    asked = SimpleNamespace(content=b"", raise_for_status=lambda: None)
+    monkeypatch.setattr(scout.requests, "get", lambda *a, **k: asked)
+
+    def arxiv(text):
+        asked.content = text.encode()
+        return [r["title"] for r in scout.search_arxiv("plume", datetime.date(1900, 1, 1))]
+    atom = '<feed xmlns="http://www.w3.org/2005/Atom"><entry><id>http://arxiv.org/abs/2401.00001v1</id>' \
+           "<published>2024-01-01T00:00:00Z</published><title>T%s</title></entry></feed>"
+    readers = [  # (the DOCTYPE is cut from a drawing first: written so that the cut leaves one)
+        (lambda x: "".join(figpdf._root_of(x.replace("<!DOCTYPE", "<!DOC<!DOCTYPE z>TYPE")).itertext()), "<svg>T%s</svg>"),
+        (lambda x: "".join(noteimport._xml(x.encode()).itertext()), "<a>T%s</a>"),
+        (arxiv, atom),
+        (lambda x: "".join(slides._safe_xml(x.encode()).itertext()), "<a>T%s</a>")]
+    for read, doc in readers:
+        assert "T" in str(read(doc % "")), doc
+        for entity in ('"GROWN"', f'SYSTEM "{(tmp_path / "secret.txt").as_uri()}"'):
+            try:
+                got = str(read(f"<!DOCTYPE a [<!ENTITY e {entity}>]>" + doc % "&e;"))
+            except Exception as e:  # noqa: BLE001  (refused: each reader's caller says so)
+                assert "ntit" in f"{type(e).__name__} {e}", (doc, repr(e))
+                continue
+            assert "GROWN" not in got and "TOPSECRET" not in got, doc
+
+
 # ---------------------------------------------------------------- response headers
 def test_svg_documents_get_the_policy_and_link_hosts_are_not_prefetched(tmp_path, monkeypatch):
     """An SVG (or XML) document opened on its own runs its scripts like a page: it gets the app's policy too.
