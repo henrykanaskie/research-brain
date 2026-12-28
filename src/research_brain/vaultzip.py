@@ -249,7 +249,8 @@ def plan(zf: zipfile.ZipFile) -> tuple[list[tuple[zipfile.ZipInfo, PurePosixPath
     for info, rel in files:
         if rel.as_posix() == MANIFEST:
             try:
-                manifest = json.loads(zf.read(info)[:100_000])
+                with zf.open(info) as f:  # (no more of it is unpacked, however large it is)
+                    manifest = json.loads(f.read(100_000))
             except ValueError:
                 manifest = {}
             continue

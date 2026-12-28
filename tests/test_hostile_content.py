@@ -98,6 +98,22 @@ def test_library_zip_of_many_small_well_compressed_entries_is_refused(tmp_path):
     assert not (tmp_path / "t").exists() or _files(tmp_path / "t") == []
 
 
+def test_a_library_zips_own_description_is_read_only_so_far(tmp_path):
+    """Its manifest was unpacked whole, into memory, before any size was looked at."""
+    import tracemalloc
+    from research_brain import vaultzip
+    z = tmp_path / "library.zip"
+    with zipfile.ZipFile(z, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr("Notes/a.md", "---\nid: a\n---\nx\n")
+        zf.writestr(vaultzip.MANIFEST, b" " * (64 << 20))
+    tracemalloc.start()
+    try:
+        assert vaultzip.import_zip(z, tmp_path / "t")["manifest"] == {}
+        assert tracemalloc.get_traced_memory()[1] < 16 << 20
+    finally:
+        tracemalloc.stop()
+
+
 # ---------------------------------------------------------------- PowerPoint templates
 def _pptx_bomb(part_mb: int) -> bytes:
     from pptx import Presentation
