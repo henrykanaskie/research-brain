@@ -852,7 +852,7 @@ changed or deleted.
 ```
 POST /api/notes/{id}/refresh-metadata  {"keep_edits": true, "title_search": true}   (body optional)
   -> Note + {"metadata": {"found": bool, "source": "crossref"|..., "changed": bool, "errors": [str]}}
-     400 for a fragment, 404 unknown id, 503 when RB_METADATA=0. Blocks until done (a few seconds).
+     400 for anything but a paper, 404 unknown id, 503 when RB_METADATA=0. Blocks until done (a few seconds).
 ```
 
 - Every import (`/api/import/pdf`, `/lookup`, `/s2`, `/url`, `/pdf-bytes`, `/linked`, `/api/clip` creating a paper,

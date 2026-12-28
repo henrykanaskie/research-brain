@@ -1532,8 +1532,8 @@ def refresh(store, nid: str, *, ids: dict | None = None, page: dict | None = Non
         n = store.get(nid)
     except KeyError:
         return {"found": False, "source": "", "changed": False, "errors": ["no such note"]}
-    if n.get("type") == "fragment":
-        return {"found": False, "source": "", "changed": False, "errors": ["fragments have no metadata"]}
+    if n.get("type") != "paper":  # your own words: the title is never looked up, no record is written over them
+        return {"found": False, "source": "", "changed": False, "errors": ["only papers have metadata"]}
     if not force and n.get("meta_checked") and n.get("csl") and not fresh:
         try:
             age = dt.datetime.now().astimezone() - dt.datetime.fromisoformat(n["meta_checked"])

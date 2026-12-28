@@ -2258,13 +2258,13 @@ def api_refresh_metadata(nid: str, body: RefreshMetaIn | None = None):
     replace its metadata with the authoritative record. Blocks until done (a few seconds)."""
     body = body or RefreshMetaIn()
     n = _get(nid)
-    if n["type"] == "fragment":
-        raise HTTPException(400, "Fragments have no bibliographic metadata; refresh the paper instead")
+    if n["type"] != "paper":  # notes, questions and highlights are your own words: their title is never looked up
+        raise HTTPException(400, "Only papers have details to look up")
     if not metadata.enabled():
         raise HTTPException(503, "Metadata lookups are turned off (RB_METADATA=0)")
     res = metadata.refresh(store, nid, force=True, keep_edits=body.keep_edits, title_search=body.title_search)
     checked = None
-    if n["type"] == "paper" and details_mod.suspect(store.get(nid)):  # still looks wrong: what page 1 says
+    if details_mod.suspect(store.get(nid)):  # still looks wrong: what page 1 says
         try:
             checked = details_mod.check(nid)
         except HTTPException as e:  # no AI set up, or it failed: the lookup's result stands

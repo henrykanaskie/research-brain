@@ -602,6 +602,23 @@ def test_pdf_import_resolves_in_the_background_with_a_live_event(app_env, net):
     assert {"type": "notes-changed", "ids": [nid], "reason": "metadata", "source": "crossref"} in events
 
 
+def test_only_a_papers_title_is_looked_up(app_env, net):
+    """Notes, questions and highlights are your own words: neither the endpoint nor a lookup in the background sends
+    their title anywhere, or writes a record over them."""
+    c, server, _ = app_env
+    n0 = len(net.calls)
+    for kind in ("note", "question", "fragment"):
+        fields = {"type": kind, "title": "My unpublished idea about sheath collapse"}
+        if kind == "fragment":
+            fields["parent"] = server.store.create({"type": "paper", "title": "p"})["id"]
+        nid = server.store.create(fields)["id"]
+        assert c.post(f"/api/notes/{nid}/refresh-metadata").status_code == 400, kind
+        res = server.metadata.refresh(server.store, nid, force=True)
+        assert res["found"] is False and res["changed"] is False, kind
+        assert server.store.get(nid)["title"] == "My unpublished idea about sheath collapse"
+    assert len(net.calls) == n0, net.calls[n0:]
+
+
 def test_refresh_endpoint_and_disabled_means_no_requests(app_env, net, monkeypatch):
     """The refresh endpoint updates a paper from Crossref and publishes an event, refuses fragments (400) and
     unknown ids (404), and says when nothing is found; with RB_METADATA=0 nothing is scheduled or fetched and
