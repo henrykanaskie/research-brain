@@ -706,7 +706,7 @@ def test_every_way_claude_is_started_has_the_tool_guard(tmp_path, monkeypatch, w
 # ---------------------------------------------------------------- agent tool input
 def test_agent_tool_input_is_validated(tmp_path):
     """Agent tool arguments are checked (types, sizes, unknown keys) before a tool runs; over HTTP a bad call is
-    a tool error, a good one works, and no token is a 403."""
+    a tool error, a good one works, and no token or a wrong one is a 403."""
     from research_brain import agent
     assert agent.validate_args("search", {"queries": ["a", "b"], "k": "3"}) == {"queries": ["a", "b"], "k": 3}
     bad = [("search", {"queries": ["x"] * 9}), ("search", {"queries": ["x" * 5000]}), ("search", {"cmd": "rm"}),
@@ -726,8 +726,8 @@ def test_agent_tool_input_is_validated(tmp_path):
         assert r.json()["is_error"] and "Tool error" in r.json()["text"]
         r = requests.post(srv.base + "/api/agent/tools/recent", json={"args": {"n": 3}}, headers=h, timeout=10)
         assert not r.json()["is_error"]
-        r = requests.post(srv.base + "/api/agent/tools/recent", json={"args": {}}, timeout=10)
-        assert r.status_code == 403  # no token
+        for h in ({}, {"X-RB-Agent-Token": "another"}):  # no token, and one the app never gave out
+            assert requests.post(srv.base + "/api/agent/tools/recent", json={"args": {}}, headers=h, timeout=10).status_code == 403
 
 
 # ---------------------------------------------------------------- XSS in the markdown renderer
