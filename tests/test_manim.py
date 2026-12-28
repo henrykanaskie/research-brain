@@ -316,9 +316,11 @@ except OSError: pass
     cmd = manim_api.renderbox.wrap([str(py), "-c", prog], work, [manim_api.sys.prefix, manim_api.sys.base_prefix], [vault])
     r = subprocess.run(cmd, capture_output=True, text=True, timeout=60, cwd=work, env={"PATH": "/usr/bin:/bin", "HOME": str(work)})
     listener.close()
+    escaped = outside.exists()
+    outside.unlink(missing_ok=True)  # (left there, it failed every later run too)
     assert r.stdout.split() == ["yes", "yes", "no", "no", "no", "no"], r.stderr
     # (bubblewrap gives the program a /tmp of its own to throw away: writing there may work, and never arrives here)
-    assert (work / "new.txt").exists() and not (tmp_path / "out.txt").exists() and not outside.exists()
+    assert (work / "new.txt").exists() and not (tmp_path / "out.txt").exists() and not escaped
 
 
 # ---------------------------------------------------------------- installing Manim and LaTeX
