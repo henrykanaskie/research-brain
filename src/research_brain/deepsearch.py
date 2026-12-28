@@ -322,6 +322,7 @@ class Search:
     def screen(self, budget_left: int, label: str = "") -> int:
         """Screen papers not yet screened, closest first, up to budget_left with the AI; the rest by local score.
         label: which pass this is, for the run record."""
+        self._score()  # a check that stays in your library has had no search, which is what scores what it finds
         todo = sorted((p for p in self.pool.items if "rel" not in p), key=lambda p: -self.scores.get(id(p), 0.0))
         local_before = self.log["screened_locally"]
         ai_todo = self.pool.shareable(todo)[:budget_left] if self.ask else []

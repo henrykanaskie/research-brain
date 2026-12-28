@@ -250,6 +250,20 @@ def test_a_note_made_private_while_its_check_runs_sends_nothing_more(server, mon
     assert run["status"] == "done" and any("private" in e for e in run["errors"]), run
 
 
+def test_a_private_notes_deep_check_looks_up_no_free_copies(server, monkeypatch):
+    """Full texts come from the library only: which papers are close to a private note is not told to anyone."""
+    srv, c = server
+    from research_brain import freecopy, novelty
+    _paper(c, TOPIC_T + ", a review", TOPIC_B, "10.1/rev")
+    asked = []
+    monkeypatch.setattr(freecopy, "find", lambda p, *a, **kw: asked.append(p["title"]))
+    q = add_question(c)
+    r = novelty.start(srv.store, note_id=q["id"], title=TOPIC_T, idea=TOPIC_B, depth="thorough", parts=PARTS, queries=[],
+                      online=False, wait=True)
+    run = novelty.get(srv.store, r["id"])
+    assert run["status"] == "done" and run["counts"]["relevant"] >= 1 and asked == []
+
+
 def test_a_question_made_private_during_its_searches_is_not_sent_again(server):
     srv, c = server
     from research_brain import questions as Q
