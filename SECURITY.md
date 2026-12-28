@@ -570,6 +570,8 @@ lock on private nodes.
   online only while there is no room to read it (it is added from its name).
 - A note you import (`.md`, `.txt`, or a zip of them) whose file says `private: true` (or `yes`) is private, whatever new notes
   are. A `private: false` in an imported file is not followed: the note is as private as any new one.
+- A note about a web page that becomes a paper when you save that page stays private if you wrote in it. One that holds only
+  the page's address becomes a paper like any other.
 - Two papers joined into one (a duplicate, or a paper and its PDF) make a private paper when either was private, by its lock or
   by its type's default. The button says so.
 - A paper you deleted while it was private, and that is added again under the same id (its title and year), is private.

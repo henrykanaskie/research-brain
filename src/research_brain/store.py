@@ -93,6 +93,17 @@ def normalize_selector(v: Any) -> dict | None:
     return out
 
 
+def make_paper(note: dict) -> None:
+    """A note about a web page becomes that page's paper. Notes are private by default and papers are not, so one you
+    wrote in stays private; one with only the page's address in it (POST /api/clip) says nothing of yours."""
+    from . import privacy
+    if note["type"] != "note":
+        return
+    if (note.get("body") or "").strip() not in ("", f"Source: {note.get('url')}") and privacy.is_private(note):
+        set_private(note, True)
+    note["type"] = "paper"
+
+
 def set_private(note: dict, value: Any) -> None:
     """Write the note's `private` property (app/privacy.py): True or False, or None to remove it (the
     type's default applies again). Kept with the other extra properties, so older versions keep it."""

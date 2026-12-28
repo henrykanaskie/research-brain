@@ -189,6 +189,18 @@ def test_import_linked_turns_a_web_source_note_into_the_paper(env):
     assert [f["id"] for f in n["fragments"]] == [clip["fragment"]["id"]]
 
 
+@pytest.mark.parametrize("body, private", [("", False), ("My own quokka idea about this page.", True)])
+def test_a_note_you_wrote_in_stays_private_as_a_paper(env, body, private):
+    c, server, _ = env
+    src = c.post("/api/clip", json={"quote": "breathing mode", "url": HALL_URL, "page_title": "Breathing"}).json()["parent"]
+    if body:
+        c.put(f"/api/notes/{src['id']}", json={"body": body})
+    assert c.get(f"/api/notes/{src['id']}").json()["private"] is True  # as notes are by default
+    n = c.post("/api/import/linked", json=dict(ARTICLE, doi="")).json()
+    assert n["id"] == src["id"] and n["type"] == "paper"
+    assert c.get(f"/api/notes/{n['id']}").json()["private"] is private
+
+
 def test_no_pdf_download_for_linked_papers_unless_asked(env, monkeypatch):
     c, server, _ = env
     sa = server.storage_api

@@ -43,6 +43,7 @@ from starlette.background import BackgroundTask
 from starlette.requests import ClientDisconnect
 
 from . import __version__, acquire, applog, fsio, looks, metadata, migrate, paths, pdfmerge, profiles, scholar, vaultcrypt, vaultzip
+from .store import make_paper
 
 UPLOAD_MAX_MB = int(os.environ.get("RB_UPLOAD_MAX_MB", "150"))
 UI_STATE_MAX = 256 * 1024
@@ -390,8 +391,7 @@ def _link_text(nid: str, text: str, url: str = "") -> bool:
         if not n["has_pdf"]:
             wrote = store.write_text(nid, text, note=n)
             n["source"] = "linked"
-            if n["type"] == "note":
-                n["type"] = "paper"
+            make_paper(n)
         if url and not n["url"]:
             n["url"] = url
         store.save(n)
@@ -679,8 +679,7 @@ def _import_linked(body: LinkedIn) -> dict:
         wrote = False
         with store.lock:
             n = store.get(nid)
-            if n["type"] == "note":
-                n["type"] = "paper"  # a source note made by clipping this page becomes the paper
+            make_paper(n)  # a source note made by clipping this page becomes the paper
             for k, v in page.items():  # fill what the library entry lacks; never overwrite the user's edits
                 if v not in (None, "", []) and not n.get(k):
                     n[k] = v
