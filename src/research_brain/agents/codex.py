@@ -41,8 +41,9 @@ gets Codex's built-in defaults, which have no tools either.
   Tool guard: every --json item that is not agent_message / reasoning / error (command_execution,
   file_change, mcp_tool_call, collab_tool_call, web_search, ...) kills the process group (ToolGuardError),
   and so does Codex's own notice that code mode is in use (it would mean our model list was not used).
-  `--json` does not report every call (a refused apply_patch, a started sub-agent and a failed `exec` print
-  nothing), so the guard is the second layer, not the first.
+  Up to 0.176 `--json` does not report every call (a refused apply_patch, a started sub-agent and a failed
+  `exec` print nothing), so the guard is the second layer, not the first. 0.180 (checked 2026-12-28 with the
+  mock server) reports each one as a `tool_call` item, refused ones too, and the guard stops the run there.
 
 Residual risk: Codex still adds the user's own global ~/.codex/AGENTS.md to the prompt (there is no switch
 for it in 0.167); it can steer the answer but cannot add tools. OPENAI_API_KEY / CODEX_API_KEY are not
@@ -121,7 +122,7 @@ class CodexBackend(CliBackend):
     cost_note = "Uses your ChatGPT plan (sign in with ChatGPT); counts against that plan's Codex limits."
     bin_names = ("codex",)
     bin_env = "RB_CODEX_BIN"
-    verified_version = "0.167.1"
+    verified_version = "0.180.0"
     install_hint = "Install it with `npm i -g @openai/codex` (or `brew install codex`), then run `codex` once to sign in."
     signin_hint = "Open Terminal, run `codex` and sign in with ChatGPT."
 

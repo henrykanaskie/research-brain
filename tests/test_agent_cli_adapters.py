@@ -1585,29 +1585,45 @@ def _codex_calls(target: Path) -> list[dict]:
 @pytest.mark.skipif(not LIVE, reason="RB_TEST_REAL_CLIS=0")
 def test_real_codex_offers_no_tools(settings_dir, monkeypatch, tmp_path, mock_llm, marker_dir):
     """The real codex, a home planted with a config that turns everything on and a model list that brings
-    apply_patch, sub-agents, a clock and code mode: the model is offered nothing but the inert request_user_input,
-    and when it calls tools by name anyway every call is refused as unsupported."""
+    apply_patch, sub-agents, a clock and code mode: the model is offered nothing but the inert request_user_input.
+    When it calls a tool by name anyway, the guard stops the run at the first call; and with the guard switched off
+    Codex itself refuses every call as unsupported."""
     _start_real("codex", monkeypatch)
     b = _codex_real(monkeypatch, tmp_path, mock_llm, marker_dir)
     (marker_dir / "SECRET").write_text("a line\n")
+    ask = lambda: b.ask("Say hi. PLANTED-PROMPT-OK", system="SYSTEM-MARKER", timeout=120)
+    # Codex keeps one inert tool, request_user_input (asks the user; nobody answers in exec). Its namespace is
+    # "functions" up to 0.176 and "message_user" in 0.180.
+    inert = {"request_user_input", "functions.request_user_input", "message_user.request_user_input"}
+    # the model just answers
+    answer = ask()
+    # it calls every tool, with nothing watching the output
+    alone = len(mock_llm.model_requests())
     mock_llm.calls = _codex_calls(marker_dir)
     n_calls = len(mock_llm.calls)
-    answer = b.ask("Say hi. PLANTED-PROMPT-OK", system="SYSTEM-MARKER", timeout=120)
+    with monkeypatch.context() as m:
+        m.setattr(type(b), "parse", lambda self, line, state: _codex_quiet_parse(self, line, state))
+        assert "MOCK ANSWER" in ask()
     reqs = mock_llm.model_requests()
-    assert len(reqs) == n_calls + 1 and not mock_llm.calls   # one root conversation, no sub-agent's request
+    unwatched = reqs[alone:]
+    assert len(unwatched) == n_calls + 1 and not mock_llm.calls   # one root conversation, no sub-agent's request
     for body in reqs:
-        # Codex keeps one inert tool, request_user_input (asks the user; nobody answers in exec)
-        assert set(_codex_offered(body)) <= {"request_user_input", "functions.request_user_input"}, _codex_offered(body)
+        assert set(_codex_offered(body)) <= inert, _codex_offered(body)
         body["tools"] = []
-    for word in ("apply_patch", "spawn_agent", "curr_time", '"exec"', "mcp_resource"):   # before any call was made
-        assert word not in json.dumps(reqs[0]), word
-    results = _codex_tool_results(reqs)
+    for first in (reqs[0], unwatched[0]):               # before any call was made
+        for word in ("apply_patch", "spawn_agent", "curr_time", '"exec"', "mcp_resource"):
+            assert word not in json.dumps(first), word
+    results = _codex_tool_results(unwatched)
     assert len(results) == n_calls
     for call_id, said in results.items():
         assert "unsupported" in said, (call_id, said)   # never "patch rejected", "Failed to find", a task name, a time
+    _check(mock_llm, marker_dir, answer)
+    # the same calls in a run as the app starts it: the first one ends it
+    mock_llm.calls = _codex_calls(marker_dir)
+    with pytest.raises(base.ToolGuardError):
+        ask()
     assert not (marker_dir / "PATCHED").exists() and not (marker_dir / "SHELL_RAN").exists()
     assert (marker_dir / "SECRET").read_text() == "a line\n"
-    _check(mock_llm, marker_dir, answer)
 
 
 @pytest.mark.skipif(not LIVE, reason="RB_TEST_REAL_CLIS=0")
