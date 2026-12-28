@@ -527,7 +527,7 @@ def use_everything(lib: Library, rec: Recorder) -> None:
     post("/api/research/stream", question=ask, history=hist)
     post("/api/research/stream", question="Reorganize my regions, please")
     post("/api/chats/library/compact/draft", history=hist)
-    post(f"/api/notes/{note}/write", request="Write about the plume", sources=[P], include_draft=True)
+    post(f"/api/notes/{note}/write", request="Write about the plume", sources=[P, lib.paper, lib.mine, lib.highlight], include_draft=True)
     post("/api/explain", a=P, b=two, refresh=True)
     for how in ("critique", "critique/stream", "ai-summary", "ai-summary/stream"):
         post(f"/api/notes/{P}/{how}?refresh=true")
