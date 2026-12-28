@@ -399,6 +399,33 @@ def test_extension_manifest_permissions_are_minimal():
 
 
 
+def test_the_extensions_popup_talks_to_no_other_computer():
+    """clip.js itself, run in Node with stand-ins for Chrome and the page: a stored address that isn't this computer's
+    is passed over."""
+    import shutil
+    import subprocess
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("no node to run the extension's popup script")
+    out = subprocess.run([node, "-e", r"""
+      let stored = {};
+      const any = () => new Proxy(function () {}, { get: (_t, k) => (k === 'then' ? undefined : k === Symbol.iterator ? [][k].bind([]) : k === Symbol.toPrimitive ? () => '' : any()), apply: () => any() });
+      global.window = global.document = any(); global.location = { search: '' };
+      global.chrome = new Proxy({ storage: { local: { get: async () => stored } } }, { get: (t, k) => t[k] || any() });
+      global.fetch = async () => { throw new Error('nothing answers'); };
+      (0, eval)(require('fs').readFileSync(process.argv[1], 'utf8') + ';globalThis.popupServer = getServer;');
+      (async () => {
+        const out = [];
+        for (const server of ['http://example.org', 'http://127.0.0.1.example.org:8765', 'https://localhost:8765', 'http://localhost:9000/', undefined])
+          { stored = { server }; out.push(await popupServer()); }
+        console.log(JSON.stringify(out)); process.exit(0);
+      })();
+    """, str(EXT / "clip.js")], capture_output=True, text=True, encoding="utf-8", timeout=60)
+    assert out.returncode == 0, out.stderr
+    ours = "http://127.0.0.1:8765"
+    assert json.loads(out.stdout.splitlines()[-1]) == [ours, ours, ours, "http://localhost:9000", ours]
+
+
 def test_the_extensions_background_answers_only_its_own_pages_and_asks_only_listed_paths():
     """background.js itself, run in Node with a stand-in for Chrome: a message from anywhere but this extension gets
     no answer, a parked selection goes only to the tab it came from, only the listed paths are asked for, only a
