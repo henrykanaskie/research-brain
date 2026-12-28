@@ -801,7 +801,7 @@ shows a summary and the graph refreshes.
 | From Zotero | Becomes |
 | --- | --- |
 | Regular item (article, preprint, thesis…) | A paper: title, authors in order, year, DOI, arXiv id (from the URL, Extra or a `10.48550/arXiv.*` DOI), URL, abstract, venue, tags |
-| Child notes | The paper's notes (HTML converted to Markdown) |
+| Child notes | Notes of yours on the paper, under its **Fragments** (HTML converted to Markdown). They are private like your other notes, until you unlock one or make notes shareable in Library settings › Privacy |
 | PDF attachment | Copied into `PDFs/` in your documents folder, with text extracted for the AI |
 | Highlights and comments | Fragments under the paper: the highlighted text is the quote, your comment is the note, and the page is filled in (`p. <page label>`) |
 </details>
@@ -810,8 +810,9 @@ shows a summary and the graph refreshes.
 <summary>Re-importing, sync and where Zotero is found</summary>
 
 - **Zotero is never modified.** The app copies `zotero.sqlite` (and its `-wal` file) to a temp folder and reads the copy, so Zotero can stay open.
-- **Safe to run again.** Each note remembers its Zotero key (`zotero_key`). Papers you already have, matched by DOI, arXiv id or exact title, are not duplicated. They get a PDF if they had none, highlights they don't have yet (matched by quoted text), and any blank metadata filled in. Your own summary and notes are never overwritten.
-- **Highlights stay in sync.** On a re-import, a highlight whose text, comment or page you changed in Zotero updates its fragment, and a highlight you deleted in Zotero moves its fragment to `vault/.trash/`. If you've edited a fragment in research_brain since it was imported, it is never changed or removed; the summary lists it as "kept (edited)".
+- **Safe to run again.** Each note remembers its Zotero key (`zotero_key`). Papers you already have, matched by DOI, arXiv id or exact title, are not duplicated. They get a PDF if they had none, highlights and notes they don't have yet (matched by their text), and any blank metadata filled in. Your own summary and notes are never overwritten.
+- **Highlights and notes stay in sync.** On a re-import, a highlight or note whose text, comment or page you changed in Zotero updates its fragment, and one you deleted in Zotero moves its fragment to `vault/.trash/`. If you've edited a fragment in research_brain since it was imported, it is never changed or removed; the summary lists it as "kept (edited)".
+- **Papers imported before notes were kept apart** have their Zotero notes in the paper's own notes, and those stay there. The AI may read them unless the paper is private.
 - It doesn't call Semantic Scholar, so a few hundred papers import in seconds. Items in Zotero's trash and standalone notes are skipped.
 - The library is found at `~/Zotero`, or at a custom data directory set in Zotero's preferences. If yours lives somewhere else, start the app with `export RB_ZOTERO_DIR=/path/to/Zotero`.
 </details>

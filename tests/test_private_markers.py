@@ -17,6 +17,7 @@ import json
 import random
 import re
 import socket
+import sqlite3
 import tempfile
 import threading
 import time
@@ -27,6 +28,7 @@ import pytest
 
 from rb_app import load_server, purge_app
 from test_localauth import routes
+from test_zotero import build_zotero
 
 ROOT = Path(__file__).resolve().parent.parent
 SRC = ROOT / "src" / "research_brain"
@@ -708,8 +710,7 @@ WHY_NOT_CALLED = {
         POST /api/papers/{pid}/cards/confirm-all; POST /api/questions/{qid}/seen; POST /api/regions/changes/preview
         POST /api/regions/name; POST /api/review/{item_id}/grade; PATCH /api/subsections/{sid}; POST /api/subsections/{sid}/notes
         PATCH /api/topics/{slug}; POST /api/topics/{slug}/notes; POST /api/viewers/bye; POST /api/viewers/goto; POST /api/viewers/hello
-        POST /api/viewers/select; POST /api/viewers/went; POST /api/weeks/chat-add; PUT /api/weeks/{key}/entries/{eid}; PUT /api/weeks/{key}/lines
-        POST /api/zotero/import""",
+        POST /api/viewers/select; POST /api/viewers/went; POST /api/weeks/chat-add; PUT /api/weeks/{key}/entries/{eid}; PUT /api/weeks/{key}/lines""",
 }
 NOT_CALLED = {r.strip() for rows in WHY_NOT_CALLED.values() for r in re.split(r"[;\n]", rows) if r.strip()}
 PURPOSES_NOT_SEEN = {"voice": "dictation is a model on this computer (app/voice.py); it is given the names of your regions"}
@@ -879,6 +880,19 @@ def remake(lib: Library) -> None:
         post(f"/api/notes/{made}/{how}", **{"from": gone})
     text = f"---\nprivate: yes\n---\n# {SUBJECT} {word('imported')}\n\n{SUBJECT} {word('importedbody')} is told here."
     assert c.post("/api/import/notes", files={"files": ("b.md", text.encode(), "text/markdown")}).json()["created"]
+    # a note of yours in Zotero on a paper that is shareable here
+    zotero = build_zotero(lib.tmp / "zotero")
+    db = sqlite3.connect(zotero / "zotero.sqlite")
+    db.execute("UPDATE itemNotes SET note = ?, parentItemID = (SELECT itemID FROM items WHERE key = 'HALL2016') WHERE itemID = "
+               "(SELECT itemID FROM items WHERE key = 'ATTNNOT0')", (f"<p>{SUBJECT} {word('zotero')} is my own idea.</p>",))
+    db.execute("UPDATE itemDataValues SET value = ? WHERE value = '10.1063/1.4945558'", ("10.5555/" + ok("doi"),))
+    db.commit()
+    db.close()
+    assert c.put("/api/zotero/folder", json={"folder": str(zotero)}).status_code == 200
+    job = post("/api/zotero/import", collection_key="COLHALL1")["job_id"]
+    while lib.get(f"/api/zotero/jobs/{job}").json()["state"] == "running":
+        time.sleep(0.05)
+    assert word("zotero") in str(lib.get(f"/api/notes/{lib.open_paper}").json())
     # (private as notes are by default; its title is looked up like that of any private paper with no identifier, see unexpected)
     page = lib.note(title=f"{SUBJECT} page", body=f"{SUBJECT} {word('pagebody')}", url="https://example.org/mine")
     assert post("/api/import/linked", url="https://example.org/mine", title="A page", text="The plume.")["id"] == page

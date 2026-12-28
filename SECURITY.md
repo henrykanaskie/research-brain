@@ -553,7 +553,8 @@ program, private items too, and a browser that syncs its history syncs the title
 
 **What is private.** An item is private if its file says `private: true`, or its type is private by default
 and it doesn't say `private: false`. Out of the box everything you write is private: **notes** (including
-notes on a paper), **open questions** and **highlights** (fragments); **papers** are shareable. A fragment or
+notes on a paper, and those you wrote in Zotero; a paper imported before those were kept apart has them in its own text, so
+they are as shareable as that paper), **open questions** and **highlights** (fragments); **papers** are shareable. A fragment or
 note attached to a private parent is private too, whatever it says itself. The check fails closed: if the
 library can't be read to tell what's private, every note counts as private and no prompt is sent. A library
 saved with the first defaults (questions and standalone notes only) is upgraded to these. Change the defaults in Library settings ›

@@ -9,7 +9,8 @@ folder and the copy is opened read-only. PDFs are copied into the vault.
 
 Mapping:
     regular item          -> paper note (title, creators, year, DOI, url, abstract, venue, arXiv id, tags)
-    child notes (HTML)    -> the paper's body, converted to simple Markdown
+    child notes (HTML)    -> fragments under the paper with no quote (body = the note as simple Markdown). They are what
+                             you wrote, so they are private like your other notes, and never part of the paper's body
     PDF annotations       -> fragments under the paper (quote = highlighted text, body = comment,
                              locator = "p. <pageLabel>", page = pageIndex + 1)
     citation key          -> the paper's `citekey` (Zotero 7's field, "Citation Key:" in Extra, or Better
@@ -348,19 +349,20 @@ def _attachments(conn, tables, zdir: Path, items, excluded) -> tuple[dict[int, l
     return out, parent_of
 
 
-def _notes(conn, tables, items, excluded) -> dict[int, list[str]]:
-    out: dict[int, list[str]] = {}
+def _notes(conn, tables, items, excluded) -> dict[int, list[dict]]:
+    """Your notes on each item, in the shape _annotations gives a highlight's comment."""
+    out: dict[int, list[dict]] = {}
     if "itemNotes" not in tables:
         return out
     types = _type_names(conn, tables)
     note_type = next((k for k, v in types.items() if v == "note"), None)
-    for r in conn.execute("SELECT n.itemID, n.parentItemID, n.note, i.itemTypeID FROM itemNotes n "
+    for r in conn.execute("SELECT n.itemID, i.key, n.parentItemID, n.note, i.itemTypeID FROM itemNotes n "
                           "JOIN items i ON i.itemID = n.itemID ORDER BY i.dateAdded, n.itemID"):
         if r["itemTypeID"] != note_type or r["itemID"] in excluded or r["parentItemID"] not in items:
             continue
-        md = html_to_markdown(r["note"] or "")
-        if md:
-            out.setdefault(r["parentItemID"], []).append(md)
+        md = html_to_markdown(r["note"] or "").strip()
+        out.setdefault(r["parentItemID"], []).append(
+            {"key": r["key"], "note": True, "quote": "", "comment": md, "page_label": "", "page": None, "empty": not md})
     return out
 
 
@@ -656,9 +658,12 @@ def _norm_quote(t: str) -> str:
 
 def _frag_title(a: dict) -> str:
     words = (a["quote"] or a["comment"]).split()
+    if a.get("note"):  # a note's first line, without its Markdown
+        first = next((x for x in a["comment"].splitlines() if x.strip()), "")
+        words = re.sub(r"^\s*(#+|>|-|\d+\.)\s|[*_`]|\[(?=[^\]]*\]\()|\]\([^)]*\)", "", first).split()
     if words:
         return " ".join(words[:8]) + ("…" if len(words) > 8 else "")
-    return f"p. {a['page_label']}" if a["page_label"] else "Highlight"
+    return f"p. {a['page_label']}" if a["page_label"] else "Note" if a.get("note") else "Highlight"
 
 
 class _Library:
@@ -742,15 +747,16 @@ def _add_fragments(store, lib: _Library, nid: str, anns: list[dict]) -> int:
             continue
         frag = store.create({"type": "fragment", "parent": nid, "quote": a["quote"], "body": a["comment"],
                              "locator": _locator(a), "page": a["page"], "title": _frag_title(a),
-                             "zotero_key": a["key"], "zotero_annotation": a["key"],
+                             "zotero_key": a["key"], ("zotero_note" if a.get("note") else "zotero_annotation"): a["key"],
                              "zotero_hash": import_hash(a["quote"], a["comment"])})
         lib.add(frag)
         added += 1
     return added
 
 
-def _sync_fragments(store, nid: str, anns: list[dict]) -> dict:
-    """Bring fragments imported from Zotero annotations in line with Zotero (re-import):
+def _sync_fragments(store, nid: str, anns: list[dict], highlights: bool = True) -> dict:
+    """Bring fragments imported from Zotero annotations and notes in line with Zotero (re-import), without `highlights`
+    the notes only:
       - quote / comment / page changed in Zotero -> updated, unless the user edited the fragment since
         import (then only the page is refreshed and it is reported as kept)
       - annotation deleted in Zotero -> fragment moved to the trash, unless the user edited it since
@@ -759,10 +765,11 @@ def _sync_fragments(store, nid: str, anns: list[dict]) -> dict:
     out = {"updated": 0, "removed": 0, "kept": []}
     live = {a["key"]: a for a in anns}
     for f in store.children(nid):
+        note = bool(f.get("zotero_note"))
         key = f.get("zotero_annotation") or f.get("zotero_key") or ""
-        if not key:
+        if not key or not (note or highlights):
             continue
-        legacy = not f.get("zotero_annotation")  # imported before sync existed: no fingerprint stored
+        legacy = not (note or f.get("zotero_annotation"))  # imported before sync existed: no fingerprint stored
         a = live.get(key)
         if legacy and a is not None and f["body"].strip() == a["comment"] and _norm_quote(f["quote"]) == _norm_quote(a["quote"]):
             # unchanged since import, so we can adopt it: store the fingerprint for next time
@@ -788,7 +795,7 @@ def _sync_fragments(store, nid: str, anns: list[dict]) -> dict:
             if not edited or f["locator"] in ("", _locator(a)) or re.fullmatch(r"p\. \S+", f["locator"] or ""):
                 fields["locator"] = _locator(a)
         if text_changed and not edited:
-            old_auto = _frag_title({"quote": f["quote"], "comment": f["body"], "page_label": ""})
+            old_auto = _frag_title({"quote": f["quote"], "comment": f["body"], "page_label": "", "note": note})
             fields.update(quote=a["quote"], body=a["comment"], zotero_hash=import_hash(a["quote"], a["comment"]))
             if f["title"] == old_auto or f["title"].startswith("p. "):
                 fields["title"] = _frag_title(a)
@@ -801,13 +808,13 @@ def _sync_fragments(store, nid: str, anns: list[dict]) -> dict:
 
 
 def import_item(store, lib: _Library, it: dict, include_pdfs: bool, include_annotations: bool) -> dict:
-    """Create or update one paper. Returns {"result": created|updated|skipped, "fragments": n, "pdf": bool}."""
+    """Create or update one paper. Returns {"result": created|updated|skipped, "fragments": n, "notes": n, "pdf": bool}."""
     nid = lib.find(it)
     changed, pdf_added = False, False
     if nid is None:
         fields = {"type": "paper", "title": it["title"], "authors": it["authors"], "year": it["year"],
                   "venue": it["venue"], "doi": it["doi"], "arxiv": it["arxiv"], "url": it["url"],
-                  "abstract": it["abstract"], "tags": it["tags"], "body": "\n\n".join(it["notes"]),
+                  "abstract": it["abstract"], "tags": it["tags"],
                   "zotero_key": it["key"], "meta_source": "zotero"}  # Zotero's metadata: never overwritten (app/metadata.py)
         note = store.create({k: v for k, v in fields.items() if v not in (None, "", [])})
         lib.add(note)
@@ -815,7 +822,7 @@ def import_item(store, lib: _Library, it: dict, include_pdfs: bool, include_anno
     else:
         note = store.get(nid)
         result = "skipped"
-        # fill in only what's missing; never touch the user's summary, or a body they've written
+        # fill in only what's missing; never touch the user's summary or body
         fill = {}
         for k in ("doi", "arxiv", "url", "abstract", "venue"):
             if not note[k] and it[k]:
@@ -826,8 +833,6 @@ def import_item(store, lib: _Library, it: dict, include_pdfs: bool, include_anno
             fill["authors"] = it["authors"]
         if not note["zotero_key"]:
             fill["zotero_key"] = it["key"]
-        if not note["body"].strip() and it["notes"] and note["type"] != "fragment":
-            fill["body"] = "\n\n".join(it["notes"])
         new_tags = [t for t in it["tags"] if t.lower() not in {x.lower() for x in note["tags"]}]
         if new_tags:
             fill["tags"] = note["tags"] + new_tags
@@ -844,12 +849,16 @@ def import_item(store, lib: _Library, it: dict, include_pdfs: bool, include_anno
     if include_pdfs and it["pdf"] and not store.pdf_path(nid).exists():
         pdf_added = _copy_pdf(store, nid, it["pdf"])
     sync = {"updated": 0, "removed": 0, "kept": []}
-    if include_annotations and result != "created":
-        sync = _sync_fragments(store, nid, it["annotations"])
+    if result != "created":
+        sync = _sync_fragments(store, nid, it["notes"] + (it["annotations"] if include_annotations else []), include_annotations)
+    # imported before your notes were kept apart, a paper holds them in its body: one that is still there word for word
+    # isn't added a second time
+    body = f"\n\n{store.get(nid)['body'].strip()}\n\n"
+    notes = _add_fragments(store, lib, nid, [a for a in it["notes"] if f"\n\n{a['comment']}\n\n" not in body])
     frags = _add_fragments(store, lib, nid, it["annotations"]) if include_annotations else 0
-    if result != "created" and (changed or pdf_added or frags or sync["updated"] or sync["removed"]):
+    if result != "created" and (changed or pdf_added or frags or notes or sync["updated"] or sync["removed"]):
         result = "updated"
-    return {"result": result, "fragments": frags, "pdf": pdf_added, "id": nid,
+    return {"result": result, "fragments": frags, "notes": notes, "pdf": pdf_added, "id": nid,
             "highlights_updated": sync["updated"], "highlights_removed": sync["removed"], "kept": sync["kept"]}
 
 
@@ -865,7 +874,7 @@ def running_job() -> str | None:
 
 def public_job(job: dict) -> dict:
     return {k: job[k] for k in ("id", "state", "done", "total", "created", "updated", "skipped", "fragments",
-                                "pdfs", "errors", "current", "message", "library_id", "highlights_updated",
+                                "notes", "pdfs", "errors", "current", "message", "library_id", "highlights_updated",
                                 "highlights_removed", "highlights_kept", "kept")}
 
 
@@ -899,7 +908,7 @@ def start_import(store, collection_key: str | None, include_pdfs: bool, include_
             raise KeyError(collection_key)
         items = [it for it in items if it["id"] in col["item_ids"]]
     job = {"id": uuid.uuid4().hex[:12], "state": "running", "done": 0, "total": len(items), "created": 0,
-           "updated": 0, "skipped": 0, "fragments": 0, "pdfs": 0, "errors": [], "current": "", "message": "",
+           "updated": 0, "skipped": 0, "fragments": 0, "notes": 0, "pdfs": 0, "errors": [], "current": "", "message": "",
            "library_id": library_id, "highlights_updated": 0, "highlights_removed": 0, "highlights_kept": 0,
            "kept": []}
     with _jobs_lock:
@@ -930,6 +939,7 @@ def start_import(store, collection_key: str | None, include_pdfs: bool, include_
                             print(f"[research_brain] after-import hook for {r['id']} failed: {applog.why(e)}")
                     job[r["result"]] += 1
                     job["fragments"] += r["fragments"]
+                    job["notes"] += r["notes"]
                     job["pdfs"] += int(r["pdf"])
                     job["highlights_updated"] += r["highlights_updated"]
                     job["highlights_removed"] += r["highlights_removed"]

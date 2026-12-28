@@ -288,6 +288,10 @@ def env(tmp_path, monkeypatch, zdir):
     return TestClient(server.app), server
 
 
+def child_notes(store, nid: str) -> list[dict]:
+    return [f for f in store.children(nid) if f["zotero_note"]]
+
+
 def run_import(client, **body) -> dict:
     payload = {"collection_key": None, "include_pdfs": True, "include_annotations": True, **body}
     r = client.post("/api/zotero/import", json=payload)
@@ -335,7 +339,7 @@ def test_import_everything_with_fragments_then_reimport(env, zdir):
     job = run_import(client)
     assert job["state"] == "done", job
     assert (job["done"], job["total"], job["created"], job["updated"], job["skipped"]) == (5, 5, 5, 0, 0)
-    assert job["errors"] == [] and job["fragments"] == 4 and job["pdfs"] == 2
+    assert job["errors"] == [] and job["fragments"] == 4 and job["notes"] == 3 and job["pdfs"] == 2
     assert _tree_hash(zdir) == before  # Zotero's files are untouched
 
     p = papers(server)
@@ -345,14 +349,17 @@ def test_import_everything_with_fragments_then_reimport(env, zdir):
     assert attn["year"] == 2017 and attn["arxiv"] == "1706.03762"
     assert attn["venue"] == "Advances in Neural Information Processing Systems"
     assert attn["tags"] == ["attention", "transformers"] and attn["summary"] == ""
-    assert "## Reading notes" in attn["body"] and "**recurrence**" in attn["body"]
-    assert "- Multi-head" in attn["body"] and "*sinusoidal*" in attn["body"]
-    assert "[the illustrated version](https://jalammar.github.io/illustrated-transformer/)" in attn["body"]
+    [mine] = child_notes(server.store, attn["id"])  # a note of yours is under the paper, not in its body
+    assert attn["body"] == "" and mine["title"] == "Reading notes" and mine["zotero_key"] == "ATTNNOT0"
+    assert "## Reading notes" in mine["body"] and "**recurrence**" in mine["body"]
+    assert "- Multi-head" in mine["body"] and "*sinusoidal*" in mine["body"]
+    assert "[the illustrated version](https://jalammar.github.io/illustrated-transformer/)" in mine["body"]
     hall = p["HALL2016"]
     assert hall["doi"] == "10.1063/1.4945558" and hall["year"] == 2016 and hall["venue"] == "Physics of Plasmas"
     pinn = p["PINN2019"]
     assert pinn["arxiv"] == "1901.01234" and pinn["authors"] == ["Maziar Raissi", "PESPL Consortium"]
-    assert pinn["body"] == "Child note one.\n\n1. first\n2. second"
+    assert pinn["body"] == ""
+    assert [(n["title"], n["body"]) for n in child_notes(server.store, pinn["id"])] == [("Child note one.", "Child note one."), ("first", "1. first\n2. second")]
     assert p["CRM2021"]["arxiv"] == "2105.00001" and p["CRM2021"]["venue"] == "Oregon State University"
     assert p["BOOKSEC1"]["venue"] == "Principles of Plasma Diagnostics" and not p["BOOKSEC1"]["has_pdf"]
     assert not any("Deleted" in n["title"] or n["title"] == "Standalone note" for n in server.store.all())
@@ -369,7 +376,8 @@ def test_import_everything_with_fragments_then_reimport(env, zdir):
     # annotations become fragments under their paper
     attn = papers(server)["ATTN2017"]
     note = client.get(f"/api/notes/{attn['id']}").json()
-    frags = note["fragments"]
+    frags = [f for f in note["fragments"] if f["id"] != mine["id"]]
+    assert len(note["fragments"]) == 4  # your note is on the paper's page with them
     assert [f["page"] for f in frags] == [1, 4, 5]  # ink annotation without comment skipped
     assert frags[0]["quote"].startswith("We propose a new simple network") and frags[0]["body"] == "The core claim."
     assert frags[0]["locator"] == "p. 1"
@@ -382,7 +390,7 @@ def test_import_everything_with_fragments_then_reimport(env, zdir):
     hf = server.store.children(hall["id"])
     assert hf[0]["locator"] == "p. ii" and hf[0]["page"] == 2  # page label vs page index
     g = client.get("/api/graph").json()
-    assert sum(1 for l in g["links"] if l["kind"] == "part") == 4
+    assert sum(1 for l in g["links"] if l["kind"] == "part") == 7  # and three notes
 
     # the HTML to Markdown conversion used for notes
     from research_brain.zotero import html_to_markdown
@@ -416,11 +424,11 @@ def test_dedupe_preserves_user_work(env):
     assert len(s.children(mine["id"])) == 1
     a = s.get(by_title["id"])
     assert a["has_pdf"] and a["zotero_key"] == "ATTN2017" and a["tags"][0] == "mine"
-    assert "Reading notes" in a["body"]  # body was empty, so the Zotero note fills it
-    quotes = [f["quote"] for f in s.children(a["id"])]
+    assert a["body"] == "" and ["Reading notes" in n["body"] for n in child_notes(s, a["id"])] == [True]
+    quotes = [f["quote"] for f in s.children(a["id"]) if not f["zotero_note"]]
     assert len(quotes) == 3 and quotes.count(quotes[0]) == 1  # the already-clipped highlight isn't duplicated
     p = s.get(by_arx["id"])
-    assert p["zotero_key"] == "PINN2019" and p["body"].startswith("Child note one.")
+    assert p["zotero_key"] == "PINN2019" and p["body"] == "" and len(child_notes(s, p["id"])) == 2
     assert len([n for n in s.all() if n["type"] == "paper"]) == 5
     # PDF already present is not replaced
     s.pdf_path(mine["id"]).write_bytes(b"%PDF-1.4 user's own copy")
@@ -496,7 +504,7 @@ def test_annotation_sync_on_reimport(env, zdir):
     run_import(client)
     s = server.store
     attn = papers(server)["ATTN2017"]
-    frags = {f["zotero_annotation"]: f for f in s.children(attn["id"])}
+    frags = {f["zotero_annotation"]: f for f in s.children(attn["id"]) if not f["zotero_note"]}
     assert set(frags) == {"ANNA0001", "ANNA0002", "ANNA0003"} and all(f["zotero_hash"] for f in frags.values())
     # the user edits one fragment's note in research_brain (it must then never be changed or removed)
     s.update(frags["ANNA0003"]["id"], {"body": "Compare with linear attention later. My own thought: Performer."})
@@ -527,6 +535,57 @@ def test_annotation_sync_on_reimport(env, zdir):
     job = run_import(client)
     assert s.get(now["ANNA0001"]["id"])["body"] == "My rewrite."
     assert any(k["id"] == now["ANNA0001"]["id"] for k in job["kept"])
+
+
+def test_your_notes_in_zotero_are_private_like_the_notes_you_write(env):
+    client, server = env
+    from research_brain import privacy
+    run_import(client)
+    s = server.store
+    attn = papers(server)["ATTN2017"]
+    [note] = child_notes(s, attn["id"])
+    assert not privacy.is_private_id(attn["id"]) and privacy.is_private_id(note["id"])
+    # they follow the setting for notes, not the one for highlights
+    client.put("/api/privacy/settings", json={"private_by_default": ["note"]})
+    assert [f["id"] for f in s.children(attn["id"]) if privacy.is_private_id(f["id"])] == [note["id"]]
+    client.put("/api/privacy/settings", json={"private_by_default": ["fragment"]})
+    assert not privacy.is_private_id(note["id"]) and len([f for f in s.children(attn["id"]) if privacy.is_private_id(f["id"])]) == 3
+
+
+def test_your_notes_stay_in_step_with_zotero_and_keep_what_you_change_here(env, zdir):
+    client, server = env
+    s = server.store
+    run_import(client, include_annotations=False)
+    pinn, attn = papers(server)["PINN2019"], papers(server)["ATTN2017"]
+    assert [f["zotero_note"] for f in s.children(attn["id"])] == ["ATTNNOT0"]  # notes come in without the highlights
+    run_import(client)
+    highlights = len(s.children(attn["id"])) - 1
+    assert highlights == 3
+    one, two = child_notes(s, pinn["id"])
+    s.update(two["id"], {"body": "My rewrite."})
+
+    by_key = "itemID = (SELECT itemID FROM items WHERE key = ?)"
+    _zedit(zdir, f"UPDATE itemNotes SET note = ? WHERE {by_key}", "<p>Child note one, revised.</p>", one["zotero_key"])
+    _zedit(zdir, f"UPDATE itemNotes SET note = ? WHERE {by_key}", "<p>Changed there too.</p>", two["zotero_key"])
+    job = run_import(client, include_annotations=False)
+    assert (job["notes"], job["highlights_updated"], job["highlights_removed"], job["highlights_kept"]) == (0, 1, 0, 1), job
+    assert {n["id"]: (n["title"], n["body"]) for n in child_notes(s, pinn["id"])} == {
+        one["id"]: ("Child note one, revised.", "Child note one, revised."), two["id"]: (two["title"], "My rewrite.")}
+    assert len(s.children(attn["id"])) == highlights + 1  # left alone when they aren't asked for
+    for n in (one, two):
+        _zedit(zdir, f"DELETE FROM itemNotes WHERE {by_key}", n["zotero_key"])
+    job = run_import(client)
+    assert (job["highlights_removed"], job["highlights_kept"]) == (1, 1), job
+    assert [n["id"] for n in child_notes(s, pinn["id"])] == [two["id"]]
+
+
+def test_a_paper_imported_with_its_notes_in_its_body_keeps_them_there(env):
+    client, server = env
+    s = server.store
+    old = s.create({"type": "paper", "title": "PINNs", "arxiv": "1901.01234", "zotero_key": "PINN2019", "body": "Child note one.\n\nMine."})
+    run_import(client)
+    assert s.get(old["id"])["body"] == "Child note one.\n\nMine."
+    assert [n["body"] for n in child_notes(s, old["id"])] == ["1. first\n2. second"]
 
 
 if __name__ == "__main__":

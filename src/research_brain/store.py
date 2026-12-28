@@ -55,6 +55,7 @@ FIELDS_DEFAULTS: dict[str, Any] = {
     "page": None,
     "zotero_key": "",
     "zotero_annotation": "",  # fragments imported from a Zotero annotation: its key (for re-import sync)
+    "zotero_note": "",        # the same for a note of yours on the paper in Zotero (it counts as a note: app/privacy.py)
     "zotero_hash": "",        # hash of the fragment's body as last imported (edited since -> never auto-removed)
     "status": "",             # reading status (STATUSES); "" = none set. New papers start as "to-read"
     "saved_because": "",      # the user's one-line "why I kept this"
@@ -386,7 +387,7 @@ class Store:
             except (TypeError, ValueError):
                 note[k] = None
         for k in ("title", "venue", "doi", "arxiv", "s2_id", "url", "abstract", "summary", "created", "updated",
-                  "parent", "quote", "locator", "zotero_key", "status", "saved_because", "meta_source", "meta_checked",
+                  "parent", "quote", "locator", "zotero_key", "zotero_note", "status", "saved_because", "meta_source", "meta_checked",
                   "question_status", "answer", "last_seen"):
             v = note[k]
             # Obsidian's Date & time properties are written unquoted, so YAML reads them as dates;

@@ -253,7 +253,8 @@ def _own(item: dict, kinds_set: set) -> bool:
     flag = explicit_flag(item)
     if flag is not None:
         return flag
-    return str(item.get("type") or "note").lower() in kinds_set
+    # a note of yours from Zotero hangs on its paper as a fragment, but it is a note, not a highlight
+    return ("note" if item.get("zotero_note") else str(item.get("type") or "note").lower()) in kinds_set
 
 
 def _compute(item: dict, by_id: dict, kinds_set: set, depth: int = 0) -> bool:

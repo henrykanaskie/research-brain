@@ -345,13 +345,14 @@
     const parts = [`Added ${plural(j.created, 'paper')}`];
     if (j.updated) parts.push(`updated ${j.updated.toLocaleString()}`);
     if (j.fragments) parts.push(plural(j.fragments, 'highlight'));
-    if (!j.created && !j.updated && !j.fragments) return 'Everything was already in your library.';
+    if (j.notes) parts.push(plural(j.notes, 'note'));
+    if (!j.created && !j.updated && !j.fragments && !j.notes) return 'Everything was already in your library.';
     return parts.join(', ') + '.';
   }
-  /** Re-import sync of highlights: "2 highlights updated, 1 removed (deleted in Zotero), 1 kept (edited)." */
+  /** Re-import sync of highlights and notes: "2 highlights or notes updated from Zotero, 1 removed (deleted in Zotero), 1 kept (edited)." */
   function syncText(j) {
     const parts = [];
-    if (j.highlights_updated) parts.push(`${plural(j.highlights_updated, 'highlight')} updated from Zotero`);
+    if (j.highlights_updated) parts.push(`${j.highlights_updated === 1 ? '1 highlight or note' : `${j.highlights_updated.toLocaleString()} highlights or notes`} updated from Zotero`);
     if (j.highlights_removed) parts.push(`${j.highlights_removed.toLocaleString()} removed (deleted in Zotero, moved to the trash)`);
     if (j.highlights_kept) parts.push(`${j.highlights_kept.toLocaleString()} kept (edited)`);
     if (!parts.length) return '';
