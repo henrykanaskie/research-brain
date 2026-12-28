@@ -711,7 +711,7 @@ def build_core(graph: dict, notes: list[dict], topics: dict | None = None, max_b
         if topics and topics.get("topics"):
             L.append("## Topics")
             for t in sorted(topics["topics"], key=lambda t: (-len(t.get("ids") or []), str(t.get("name")))):
-                if not has_visible(t.get("ids"), nodes):
+                if not has_visible(t, nodes):
                     continue
                 ids = [i for i in t.get("ids") or [] if i in nodes]
                 head = rank([nodes[i] for i in ids])[:3]
@@ -772,10 +772,10 @@ def topics_snapshot(store, notes: list[dict]) -> dict | None:
             rows = []
             for t in _topics.list_topics(store):
                 try:
-                    members = list(_topics.get_topic(store, t["slug"]).get("members") or [])
+                    full = _topics.get_topic(store, t["slug"])
                 except Exception:
-                    members = []
-                rows.append({"name": t.get("name") or t["slug"], "slug": t["slug"], "ids": members})
+                    continue
+                rows.append({"name": t.get("name") or t["slug"], "slug": t["slug"], "ids": full["members"], "held": full["held"]})
             queue = []
             for st in ("reading", "to-read"):
                 try:

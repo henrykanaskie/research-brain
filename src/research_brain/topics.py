@@ -14,6 +14,8 @@ Obsidian, and included in the vault snapshot:
     - [[magnetic-shielding-of-a-hall-thruster-2014]]
     - [[erosion-measurements-2019]]
 
+A region that was emptied keeps `held`, what it held last, in its front matter: its name still says what that was.
+
 The body is the ordered member list (one `- [[note-id]]` per line). Membership, dismissals and
 snoozes are the user's decisions and live only here (never in .index, which is derived and safe
 to delete). Derived caches live in .index: refs-cache.json (Semantic Scholar references per paper,
@@ -128,6 +130,7 @@ def _read(store, slug: str) -> dict:
         "description": str(meta.get("description") or ""),
         "created": created.isoformat() if isinstance(created, (dt.date, dt.datetime)) else str(created or ""),
         "members": members,
+        "held": [str(m) for m in meta.get("held") or []] if not members and isinstance(meta.get("held"), list) else [],
         "dismissed": [{"s2_id": str(d.get("s2_id") or ""), "title": str(d.get("title") or ""),
                        "at": str(d.get("at") or "")} for d in dismissed],
         "snoozed": {str(k): str(v) for k, v in snoozed.items() if v},
@@ -142,6 +145,10 @@ def _write(store, t: dict) -> None:
         meta["dismissed"] = t["dismissed"]
     if snoozed:
         meta["snoozed"] = snoozed
+    if not t["members"] and _path(store, t["slug"]).exists():  # emptied (see has_visible)
+        before = _read(store, t["slug"])
+        if held := before["members"] or before["held"]:
+            meta["held"] = held
     front = yaml.dump(meta, Dumper=NoAliasDumper, sort_keys=False, allow_unicode=True, width=1000)
     body = "".join(f"- [[{m}]]\n" for m in t["members"])
     p = _path(store, t["slug"])
@@ -189,14 +196,16 @@ def list_topics(store, by_id: dict | None = None) -> list[dict]:
 
 
 def nameable(store, visible) -> list[dict]:
-    """The regions whose names an AI may be told, as list_topics gives them. `visible`: the notes it may see, by id. A
-    name says what is in the region, so one that holds only private notes is left out; one with no notes yet stays."""
-    return [t for t in list_topics(store) if has_visible(get_topic(store, t["slug"])["members"], visible)]
+    """The regions whose names an AI may be told, as list_topics gives them. `visible`: the notes it may see, by id."""
+    return [t for t in list_topics(store) if has_visible(get_topic(store, t["slug"]), visible)]
 
 
-def has_visible(members, visible) -> bool:
-    """Whether a region of these members may be named to an AI that sees the notes in `visible`."""
-    return not members or any(m in visible for m in members)
+def has_visible(t: dict, visible) -> bool:
+    """Whether a region (get_topic, or a row of memory.topics_snapshot) may be named to an AI that sees the notes in
+    `visible`. A name says what is in the region, so one that holds only private notes, or held only those when it was
+    emptied, is not named; one that never held anything is."""
+    notes = t.get("members") or t.get("ids") or t.get("held")
+    return not notes or any(m in visible for m in notes)
 
 
 def get_topic(store, slug: str) -> dict:

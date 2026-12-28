@@ -153,12 +153,12 @@ def context(store, by_id: dict, question: str, room: int = 24000, regions: list[
         if t["name"].casefold() in shown:
             continue
         try:
-            every = T.get_topic(store, t["slug"])["members"]
+            t = T.get_topic(store, t["slug"])
         except (KeyError, T.TopicError):
             continue
-        if not T.has_visible(every, by_id):  # it holds only private notes: its name says what they are
+        if not T.has_visible(t, by_id):  # it holds only private notes: its name says what they are
             continue
-        mem = [m for m in every if m in by_id]
+        mem = [m for m in t["members"] if m in by_id]
         lines.append(f"\n## {t['name']} ({len(mem)}, kept)")
         rows(mem)
     loose = [i for i, n in by_id.items() if i not in seen and n.get("type") in ("paper", "note", "question")]

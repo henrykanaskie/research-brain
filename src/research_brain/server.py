@@ -2451,8 +2451,8 @@ def _file_in_topic(nid: str, name: str) -> str:
         return next((t for t in topics_mod.list_topics(store) if t["name"].casefold() == name.casefold()), None)
     have = find()
     if not have:
-        try:
-            have = topics_mod.create_topic(store, name)
+        try:  # with the note in it from the start: an empty one may be named to an AI
+            return topics_mod.create_topic(store, name, members=[nid])["slug"]
         except topics_mod.TopicError:  # made a moment ago by a parallel import
             have = find()
     if not have:
@@ -4128,7 +4128,7 @@ def _topic_scope(idx: dict, slugs: list[str]) -> tuple[set, list[str], str]:
             t = topics_mod.get_topic(store, slug)
         except (KeyError, topics_mod.TopicError):
             continue
-        if topics_mod.has_visible(t["members"], by_id):
+        if topics_mod.has_visible(t, by_id):
             names.append(t["name"])
         members += [m for m in t["members"] if m in by_id and m not in members]
     allowed = set(members) | {i for i, n in by_id.items() if _root(n) in set(members)}

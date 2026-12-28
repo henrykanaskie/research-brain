@@ -42,6 +42,46 @@ def test_a_region_of_private_papers_only_is_not_named_to_the_ai(server):  # noqa
         assert "Empty region" in text
 
 
+def _emptied(c, how: str, slug: str, nid: str) -> None:
+    """The one note of the region called Quokka region leaves it."""
+    apply = lambda *changes: c.post("/api/regions/changes/apply", json={"changes": list(changes)})
+    r = {"taken out": lambda: c.delete(f"/api/topics/{slug}/notes/{nid}"),
+         "moved by hand": lambda: c.post(f"/api/notes/{nid}/region", json={"to": "shared-region", "out_of": [slug]}),
+         "moved from the chat": lambda: apply({"op": "move", "ids": [nid], "to": "Shared region"}),
+         "split": lambda: apply({"op": "move", "ids": [nid], "from": "Quokka region", "to": "Quokka part"}),
+         "reorganized": lambda: c.post("/api/topics/reorganize", json={"groups": [{"name": "Quokka region", "ids": []}, {"name": "Shared region", "ids": [nid]}],
+                                                                       "replace": [slug]}),
+         "merged with another paper": lambda: c.post(f"/api/notes/{_add(c, title='Zq10')}/merge-duplicate", json={"from": nid}),
+         "renamed after": lambda: (c.delete(f"/api/topics/{slug}/notes/{nid}"), c.patch(f"/api/topics/{slug}", json={"name": "Quokka two"}))[1]}[how]()
+    assert r.status_code == 200, r.text
+
+
+@pytest.mark.parametrize("how", ["taken out", "moved by hand", "moved from the chat", "split", "reorganized", "merged with another paper", "renamed after"])
+def test_a_region_emptied_of_its_private_notes_is_still_not_named(server, how):  # noqa: F811
+    srv, c = server
+    fb = _use(srv, FakeBackend(script=['{"topics": []}'] * 9))
+    ids = [_add(c, title=f"Krypton plume {w}", abstract=f"The krypton plume {w}.") for w in ("density", "width")]
+    secret = _add(c, title="Zq9", private=True)
+    c.post("/api/topics", json={"name": "Shared region", "members": ids})
+    made = c.post("/api/topics", json={"name": "Quokka region", "members": [secret]}).json()["slug"]
+    once = c.post("/api/topics", json={"name": "Once shared", "members": [ids[0]]}).json()["slug"]
+    c.delete(f"/api/topics/{once}/notes/{ids[0]}")
+    _emptied(c, how, made, secret)
+
+    def told() -> str:
+        at = len(fb.prompts)
+        c.post("/api/topics/auto-sort", json={"ids": ids})
+        c.post("/api/topics/reorganize/plan", json={"ids": ids})
+        c.post("/api/chat/stream", json={"question": "Sort my krypton papers into regions", "history": []})
+        assert len(fb.prompts) == at + 3
+        return "\n".join([*fb.prompts[at:], srv.agent_tools.call("list_topics", {}, srv.agent_mod.open_run("q")), srv._build_core()])
+    text = told()
+    assert "Once shared" in text and "Shared region" in text and "Quokka" not in text
+    if how == "taken out":  # until you say otherwise
+        c.post(f"/api/notes/{secret}/privacy", json={"private": False})
+        assert "Quokka region" in told()
+
+
 def test_a_region_named_after_a_private_title_has_no_name_for_the_ai(server):  # noqa: F811
     from research_brain.regions import name_for_ai
     auto = {"label": "Quokka Thruster", "name_source": "auto"}

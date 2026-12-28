@@ -582,8 +582,8 @@ lock on private nodes.
   app-driven loop for other agents), the Research pre-search, or the library map and saved findings that
   Research reads. Critique, explain and review checks on a private item answer **403** with a plain message
   instead of calling the agent. Chat and Research simply don't retrieve private items: retrieval runs over
-  the shareable part of the library only. A region that holds only private items isn't named to an
-  AI either, and an automatic region name made from a private title is sent as "no name". A name you gave a region
+  the shareable part of the library only. A region that holds only private items, or held only those when you emptied it, isn't named to an
+  AI either (one you just made, with nothing in it yet, is), and an automatic region name made from a private title is sent as "no name". A name you gave a region
   that also holds a shareable item is sent.
 - Made private later: what was already sent stays with the AI's provider; the app can't take it back. From then on
   an earlier answer that cites the item, or was given it to be written (its sources, the idea cards, and what else the text it was given names; the list of the whole library doesn't count), is

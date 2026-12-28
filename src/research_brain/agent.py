@@ -433,7 +433,7 @@ class Tools:
     def t_list_topics(self, run: Run) -> str:
         t = self.lib.topics() or {}
         visible = self._by_id()
-        rows = [x for x in t.get("topics") or [] if has_visible(x.get("ids"), visible)]
+        rows = [x for x in t.get("topics") or [] if has_visible(x, visible)]
         if not rows:
             return "No topics."
         return "\n".join(f"{x.get('name')} ({len([i for i in x.get('ids') or [] if i in visible])} notes)"
@@ -443,7 +443,7 @@ class Tools:
         t = self.lib.topics() or {}
         by_id = self._by_id()
         hit = next((x for x in t.get("topics") or [] if str(x.get("name", "")).lower() == str(topic).lower()
-                    and has_visible(x.get("ids"), by_id)), None)
+                    and has_visible(x, by_id)), None)
         if not hit:
             return f"No topic called '{topic}'. Use list_topics."
         return "\n".join(f"[[{i}]] {_short(by_id[i]['title'], 90)}" for i in (hit.get("ids") or [])[:30] if i in by_id) or "No notes."
