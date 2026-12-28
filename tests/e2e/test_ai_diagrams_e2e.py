@@ -273,6 +273,45 @@ def test_scrolled_up_while_it_writes_the_log_stays_put_when_it_finishes(page_in,
     assert gap > 200, gap  # not pulled down to the end
 
 
+@pytest.mark.parametrize("at", ["middle", "end"])
+@pytest.mark.parametrize("where", ["main", "viewer"])
+def test_a_diagram_drawn_late_does_not_move_what_you_are_reading(page_in, srv, where, at):
+    """In a finished answer, reading under a diagram that is still being drawn (a busy computer
+    takes seconds over it): when it is drawn it grows by hundreds of pixels, and what you read stays where it was."""
+    if where == "main":
+        _put(srv.base, "/api/chats/library", {"messages": []})
+        p = page_in("/")
+        _until(p, "window.__rb && window.__rb.S")
+        ask, log, blocks = _ask_main, "#chat-log", "#chat-log .msg.assistant .msg-body > *"
+    else:
+        p = page_in(f"/viewer/{srv.paper['id']}")
+        ask, log, blocks = _ask_viewer, "#askLog", "#askLog .am.ai .txt > *"
+    # nothing is drawn until the test calls __letDraw()
+    p.evaluate("""() => { const spec = window.RBBlocks.get('diagram'), draw = spec.draw, gate = new Promise((r) => { window.__letDraw = r; });
+      spec.draw = (...a) => gate.then(() => draw(...a)); }""")
+    ask(p, LONG + "\n\nThe last lines of the answer." * (20 if at == "middle" else 0))
+    _until(p, f"document.querySelectorAll('{blocks}').length > 10 && !document.querySelector('.chat-live, .txt.live')")
+    _until(p, f"document.querySelector('{log} .md-visual-drawing')")
+    p.wait_for_timeout(3000)  # longer than any wait for drawings after an answer
+    # you scroll to the lines under it: past them there is more to read, or they are the end of the answer
+    p.evaluate(f"""() => {{ const l = document.querySelector('{log}');
+      const el = [...document.querySelectorAll('{blocks}')].find((x) => x.textContent.startsWith('More text 1'));
+      l.dispatchEvent(new WheelEvent('wheel', {{ deltaY: -1 }}));
+      l.scrollTop += el.getBoundingClientRect().top - l.getBoundingClientRect().top - 40; }}""")
+    p.wait_for_timeout(500)
+    reading = f"""() => {{ const l = document.querySelector('{log}').getBoundingClientRect();
+      const el = [...document.querySelectorAll('{blocks}')].find((x) => x.textContent.startsWith('More text 1'));
+      return [el.getBoundingClientRect().top - l.top, l.height, document.querySelector('{log} .md-visual-mermaid').getBoundingClientRect().height]; }}"""
+    was, height, fig = p.evaluate(reading)
+    assert 0 < was < height and fig < 60, (was, height, fig)
+    p.evaluate("window.__letDraw()")
+    expect(p.locator(f"{log} .md-visual-mermaid .md-visual-fig svg")).to_be_attached(timeout=30_000)
+    p.wait_for_timeout(500)
+    now, _, fig = p.evaluate(reading)
+    assert fig > 200, fig
+    assert abs(now - was) <= 3, (where, at, was, now)
+
+
 def test_a_finished_answer_in_the_viewer_is_not_drawn_again_with_the_next_one(page_in, srv):
     """Reading under a diagram of an earlier answer, its lower edge still in view, while the next answer finishes:
     the whole log was drawn again, the diagram went back to its one-line placeholder until it was drawn once more,

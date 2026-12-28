@@ -7910,13 +7910,22 @@
     const d = el.getBoundingClientRect().top - chatLog.getBoundingClientRect().top - a.off;
     if (Math.abs(d) >= 1) { chatScroll(chatLog.scrollTop + d); chatTop = chatLog.scrollTop; }
   }
+  // A figure that begins above the view and is drawn only now (chatHold waits 2.5 s for the drawings of a redraw, and
+  // none is on when you scroll in an answer still being drawn): the log moves by as much as the figure grew, so the
+  // lines under it stay where they are.
+  chatLog.addEventListener('rb:figure-resized', (e) => {
+    if (chatSettle || figHold || e.target.getBoundingClientRect().top >= chatLog.getBoundingClientRect().top) return;
+    chatScroll(chatLog.scrollTop + e.detail.now - e.detail.was);
+    chatTop = chatLog.scrollTop;
+  });
   function chatHold(a) {
     if (!a || chatFollow) return;
     chatToAnchor(a);
     const until = performance.now() + 2500;  // drawings finish within that
     const hold = (chatSettle = { a });
     const tick = () => {
-      if (chatSettle !== hold || chatFollow || performance.now() > until) return;
+      if (chatSettle !== hold) return;
+      if (chatFollow || performance.now() > until) { chatSettle = null; return; }
       chatToAnchor(a);
       requestAnimationFrame(tick);
     };

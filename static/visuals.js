@@ -275,8 +275,20 @@
     if (window.RBFigEdit) window.RBFigEdit.attach(box, kind);
     // Style (static/looks.js): Presentation, Paper, Minimal or Expressive for this one, or for everything
     if (window.RBLooks) window.RBLooks.attach(box, kind);
+    if (sizes) sizes.observe(box);
     return box;
   }
+  // A figure's box changed height (it was drawn, however long that took): said on the box with how much, so the log
+  // it stands in can keep what you are reading in place (static/app.js).
+  const heights = new WeakMap();
+  const sizes = window.ResizeObserver ? new ResizeObserver((entries) => {
+    for (const { target } of entries) {
+      const was = heights.get(target), now = target.offsetHeight;
+      if (!now) continue;  // not shown (a closed chat): it has the same height when it is shown again
+      heights.set(target, now);
+      if (was && was !== now) target.dispatchEvent(new CustomEvent('rb:figure-resized', { bubbles: true, detail: { was, now } }));
+    }
+  }) : null;
 
   /** mermaid fits its drawing to the chat's width however wide it is: a sequence of five actors came out with 4 px
    *  words. Shrunk no further than its smallest words stay readable (10 px); past that it keeps that size and the
