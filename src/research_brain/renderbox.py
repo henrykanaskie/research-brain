@@ -71,6 +71,20 @@ def kind() -> str:
     return "bubblewrap" if _bwrap() else ""
 
 
+def missing_note() -> str:
+    """What the page says beside Render when nothing holds the script ("" when something does)."""
+    if kind():
+        return ""
+    if sys.platform.startswith("linux"):
+        why = ("bubblewrap is installed, but this system does not let it start (on Ubuntu, AppArmor stops it)."
+               if programs.find("bwrap") else "Installing bubblewrap adds one (sudo apt install bubblewrap).")
+    else:
+        why = "Windows has none the app can use." if sys.platform == "win32" else ""
+    return ("There is no sandbox around the script on this computer: it is checked first, but one that gets past the check "
+            f"can read your files and reach the internet. {why} Read a script before you render it if it came from a paper "
+            "you don't trust.").replace("  ", " ")
+
+
 def _real(paths) -> list[str]:
     return list(dict.fromkeys(str(Path(p).resolve()) for p in paths if str(p).strip()))
 

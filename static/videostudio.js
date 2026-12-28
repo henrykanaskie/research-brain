@@ -290,20 +290,23 @@
     optTitle.textContent = opt[0];
     optSub.textContent = opt[1];
     const missing = Array.isArray(state.sandbox_missing) ? state.sandbox_missing : [];
+    const blocked = state.sandbox_blocked || '';   // installed, and this Linux does not let it start
 
     const job = state.job || {};
     const running = !!job.running;
-    runBtn.disabled = running || !state.enabled || !state.supported || missing.length > 0;
+    runBtn.disabled = running || !state.enabled || !state.supported || missing.length > 0 || !!blocked;
     runBtn.textContent = running ? 'Rendering...' : 'Generate video';
     cancelBtn.hidden = !running;
     bgBtn.hidden = !running;
-    recheckBtn.hidden = running || (state.supported && !missing.length);
+    recheckBtn.hidden = running || (state.supported && !missing.length && !blocked);
     locateBtn.hidden = running || !missing.some((m) => /sandbox runtime/.test(m));
 
     if (!state.supported) {
       statusEl.textContent = 'Switch to Claude Code, Antigravity, or Codex CLI in the top bar.';
     } else if (missing.length && !running) {
       statusEl.textContent = `Claude Code runs here only inside a sandbox. Install ${missing.join(' and ')}, then press Check again. Installed already? Locate points at it.`;
+    } else if (blocked && !running) {
+      statusEl.textContent = `Claude Code runs here only inside a sandbox. ${blocked}`;
     } else if (running) {
       statusEl.textContent = `${progress(job).text} (${clock(job.elapsed)})`;
     } else if (job.done && job.url) {

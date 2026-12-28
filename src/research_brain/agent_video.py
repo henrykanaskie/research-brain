@@ -185,7 +185,36 @@ def sandbox_missing() -> list[str]:
     return [_INSTALL[n] for n in need if not _which(n)]
 
 
+_sandbox_started: set[str] = set()  # the sandbox runtimes seen starting (a failure is tried again: it can be put right)
+
+
+def sandbox_blocked() -> str:
+    """Why the sandbox, all of it installed, does not start on this Linux ("" when it does): Ubuntu's AppArmor stops
+    bubblewrap in its default settings."""
+    if not (sys.platform.startswith("linux") and claude_sandboxed()) or sandbox_missing():
+        return ""
+    srt = _which("srt")
+    if srt in _sandbox_started:
+        return ""
+    with tempfile.TemporaryDirectory(prefix="rb_srt_") as d:
+        rules = Path(d) / SRT_SETTINGS
+        rules.write_text(json.dumps(srt_settings(Path(d), "")), encoding="utf-8")
+        try:
+            run = subprocess.run([srt, "--settings", str(rules), "--", "true"], cwd=d, env=_claude_env(Path(d)),
+                                 stdin=subprocess.DEVNULL, capture_output=True, timeout=20)
+            if run.returncode == 0:
+                _sandbox_started.add(srt)
+                return ""
+            said = run.stderr.decode("utf-8", "replace").strip().splitlines()
+        except (OSError, subprocess.SubprocessError) as e:
+            said = [type(e).__name__]
+    return ("The sandbox is installed, but this system does not let it start"
+            + (f" ({said[-1][:160]})" if said else "") + ". On Ubuntu, AppArmor stops it.")
+
+
 def _sandbox_error(missing: list[str]) -> str:
+    if not missing:
+        return f"Agent Video Studio runs Claude Code only inside a sandbox. {sandbox_blocked()} Nothing was run."
     return ("Agent Video Studio runs Claude Code only inside a sandbox, and this computer is missing "
             + " and ".join(missing) + ". Install it, then press Generate again. Nothing was run.")
 
@@ -293,6 +322,9 @@ def _claude_env(scratch_dir: Path) -> dict[str, str]:
         "PYTHONUTF8": "1",
     })
     env.setdefault("PATH", "/usr/bin:/bin")
+    node = _which("node")  # srt is a node program: its interpreter must be findable from the short PATH
+    if node:
+        env["PATH"] = os.pathsep.join([str(Path(node).parent), env["PATH"]])
     return env
 
 
@@ -420,9 +452,6 @@ def _build_cmd(backend_id: str, bin_path: str, model: str, scratch_dir: Path, br
             # always --settings: with no file srt would start on its defaults, which must never happen silently
             cmd = [_which("srt"), "--settings", str(settings_path), "--", *cmd]
         env = _claude_env(scratch_dir)
-        node = _which("node")  # srt is a node program: its interpreter must be findable from the short PATH
-        if node:
-            env["PATH"] = os.pathsep.join([str(Path(node).parent), env["PATH"]])
         return cmd, env, ""
 
     if backend_id == "antigravity":
@@ -830,6 +859,7 @@ def current_status() -> dict:
         # False only for Claude on Windows, which has no sandbox: the page then says the agent is not confined
         "sandboxed": not (bid == "claude" and not claude_sandboxed()),
         "sandbox_missing": sandbox_missing() if bid == "claude" else [],
+        "sandbox_blocked": sandbox_blocked() if bid == "claude" else "",
         "supported_backends": list(SUPPORTED_BACKENDS),
         "model": model,
         "job": job_copy,
@@ -882,7 +912,7 @@ def install(app, root_of, paper_of=None, protect_of=None) -> None:
         if not bin_path:
             raise HTTPException(400, f"{active.name} CLI was not found on this machine.")
 
-        if active.id == "claude" and sandbox_missing():  # no sandbox, no render: never outside one where one exists
+        if active.id == "claude" and (sandbox_missing() or sandbox_blocked()):  # no sandbox, no render: never outside one where one exists
             raise HTTPException(400, _sandbox_error(sandbox_missing()))
 
         paper = None

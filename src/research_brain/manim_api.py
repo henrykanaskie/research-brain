@@ -282,6 +282,7 @@ def detect_env() -> dict:
         "latex_install_log": linst["log"],
         "latex_install_error": linst["error"],
         "sandbox": renderbox.kind(),  # what holds a script while it runs ("" on a computer with none)
+        "sandbox_note": renderbox.missing_note(),
     }
 
 

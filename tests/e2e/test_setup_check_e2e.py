@@ -127,6 +127,32 @@ def test_video_studio_offers_check_again_and_locate_when_the_sandbox_is_missing(
     expect(sheet.get_by_role("button", name="Locate…")).to_be_hidden()
 
 
+def test_the_page_says_when_no_sandbox_can_hold_a_video_script(ctx, server, tmp_path):
+    """On Linux and Windows a script or an agent may have nothing around it: said before it is started."""
+    note = ("There is no sandbox around the script on this computer: it is checked first, but one that gets past the check can "
+            "read your files and reach the internet. Installing bubblewrap adds one (sudo apt install bubblewrap).")
+    blocked = "The sandbox is installed, but this system does not let it start (bwrap: Permission denied). On Ubuntu, AppArmor stops it."
+    ctx.route("**/api/manim/status", lambda r: r.fulfill(json={"ready": True, "has_latex": True, "sandbox": "", "sandbox_note": note}))
+    ctx.route("**/api/video/studio/status", lambda r: r.fulfill(json={
+        "enabled": True, "active_agent": "claude", "active_name": "Claude Code", "supported": True, "sandboxed": True,
+        "sandbox_missing": [], "sandbox_blocked": blocked, "supported_backends": ["claude"], "model": "opus",
+        "job": {"running": False, "done": False, "stage": "", "elapsed": 0, "error": "", "log": [], "url": "", "vid": ""}}))
+    page = ctx.new_page()
+    page.goto(server["base"])
+    page.wait_for_function("!!window.__rbVideoStudio && !!window.RBBlocks && !!window.RBBlocks.get('manim')")
+    page.evaluate("""() => { const d = document.createElement('div'); d.id = 'probe';
+      d.style.cssText = 'position:fixed;top:120px;left:120px;width:640px;z-index:50';
+      d.append(window.RBBlocks.get('manim').draw('class Fall(Scene):\\n    pass')); document.body.append(d); }""")
+    expect(page.locator("#probe")).to_contain_text(note)
+    page.locator("#probe").screenshot(path=str(tmp_path / "manim.png"))
+    page.evaluate("window.__rbVideoStudio.open('A bouncing ball')")
+    sheet = page.get_by_role("dialog", name="Agent Video Studio")
+    expect(sheet).to_contain_text(blocked)
+    sheet.screenshot(path=str(tmp_path / "studio.png"))
+    expect(sheet.get_by_role("button", name="Generate video")).to_be_disabled()
+    expect(sheet.get_by_role("button", name="Check again")).to_be_visible()
+
+
 def test_the_page_asks_for_the_list_of_ais_once_as_it_opens(ctx, server):
     """The list of AIs takes seconds (each AI's program is started). The model picker, the AI menu and Directions
     each asked for it as the page opened and each held one of the browser's six connections until it came, so

@@ -249,6 +249,18 @@ def test_the_tools_never_open_the_home_folder(tmp_path, monkeypatch):
     assert manim_api._tool_dirs(env) == [str((home / "bin").resolve())]
 
 
+@pytest.mark.parametrize("platform, bwrap, says", [
+    ("win32", "", "Windows"), ("linux", "", "bubblewrap"), ("linux", "/usr/bin/bwrap", "does not let it start"), ("darwin", "", "")])
+def test_the_status_says_in_words_when_nothing_holds_a_script(monkeypatch, platform, bwrap, says):
+    box = manim_api.renderbox
+    monkeypatch.setattr(box.sys, "platform", platform)
+    monkeypatch.setattr(box.programs, "find", lambda name, *a, **k: bwrap)
+    monkeypatch.setattr(box, "_bwrap_works", lambda exe: False)
+    monkeypatch.setattr(box.os, "access", lambda *a: True)
+    note = box.missing_note()
+    assert (says in note and "read your files" in note) if says else note == ""
+
+
 @pytest.mark.skipif(manim_api.renderbox.kind() == "", reason="no sandbox on this computer")
 def test_the_sandbox_holds_a_hostile_program(tmp_path, monkeypatch):
     """The real sandbox: the work folder works; the home folder, the library, other folders and the network don't."""

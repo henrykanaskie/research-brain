@@ -246,13 +246,22 @@ jobs:
           pip install -r requirements.txt -r requirements-dev.txt scikit-learn==1.10.0 soundfile==0.14.0 -c constraints.txt
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends bubblewrap socat ripgrep libreoffice-impress tesseract-ocr
-          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0  # Ubuntu stops bubblewrap without it
-          # and its own profile for bwrap keeps the sandbox runtime from starting a second namespace inside the first
-          sudo apparmor_parser -R /etc/apparmor.d/bwrap-userns-restrict
           node --version
           sudo npm install --global --ignore-scripts @openai/codex@0.180.0 @qwen-code/qwen-code@0.33.1 \
             opencode-ai@1.19.6 @github/copilot@1.0.129 @anthropic-ai/sandbox-runtime@0.0.84
           sudo npm rebuild --global opencode-ai  # its install script puts its program in place
+      - name: With Ubuntu's own settings the app says the sandbox can't start, then let it start
+        run: |
+          PYTHONPATH=src python -c "
+          from research_brain import agent_video as a, renderbox as r
+          print('render:', r.kind(), r.missing_note()); print('studio:', a.sandbox_missing(), a.sandbox_blocked())
+          assert not a.sandbox_missing() and 'does not let it start' in a.sandbox_blocked()"
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0  # Ubuntu stops bubblewrap without it
+          # and its own profile for bwrap keeps the sandbox runtime from starting a second namespace inside the first
+          sudo apparmor_parser -R /etc/apparmor.d/bwrap-userns-restrict
+          PYTHONPATH=src python -c "
+          from research_brain import agent_video as a, renderbox as r
+          assert r.kind() == 'bubblewrap' and a.sandbox_blocked() == '', a.sandbox_blocked()"
       - name: Run the tests that need them (no account, a mock model on this machine)
         env:
           RB_FAKE_CLAUDE: "1"

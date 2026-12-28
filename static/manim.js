@@ -327,6 +327,8 @@
           lLog ? el('div', { class: 'mn-setup-log', text: lLog, title: lLog }) : null));
       }
 
+      if (ready && status.sandbox_note) bodyKids.push(el('div', { class: 'mn-setup' }, el('div', { class: 'mn-setup-text', text: status.sandbox_note })));
+
       if (verifyRes) {
         if (verifyRes.ok && verifyRes.verified) {
           bodyKids.push(el('div', { class: 'mn-ver ok' },

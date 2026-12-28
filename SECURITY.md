@@ -372,7 +372,8 @@ folder, the library, its documents, papers and linked folders or the app's data 
 Python, ffmpeg and LaTeX), has no network, and cannot open an app or send another one an Apple event. On a Mac that is
 Seatbelt, which is always there. On Linux it is bubblewrap, when `bwrap` is installed. **On Windows, and on Linux
 without bubblewrap, there is only the filter**: read the script before rendering one that came from an answer about a
-paper you don't trust (`sandbox` in `GET /api/manim/status` says which it is).
+paper you don't trust. The box with the Render button says when there is no sandbox, and why (`sandbox_note` in
+`GET /api/manim/status`). Agent Video Studio does not run Claude Code at all on a Linux whose sandbox can't start.
 
 Manim is installed on request into its own folder in the data folder: from PyPI at the versions and file hashes in
 `src/research_brain/manim-requirements.txt`, and TinyTeX, one fixed release from GitHub, checked against its SHA-256.

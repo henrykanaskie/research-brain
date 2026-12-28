@@ -311,6 +311,26 @@ def test_without_the_sandbox_there_is_no_render(tmp_path, monkeypatch):
     assert st["job"]["running"] is False and st["sandboxed"] is True and st["sandbox_missing"]
 
 
+@pytest.mark.skipif(os.name == "nt", reason="the stand-in sandbox is a script with a #! line")
+def test_a_sandbox_that_is_installed_and_cannot_start_is_said_before_a_render(tmp_path, monkeypatch):
+    """Ubuntu installs bubblewrap and stops it from starting (AppArmor): everything is there, and a render would end
+    in an error of the sandbox's own."""
+    client = _studio(tmp_path, monkeypatch, MP4)
+    monkeypatch.setattr(agent_video.agents_mod, "active", lambda: type("B", (), {"id": "claude", "name": "Claude Code"})())
+    monkeypatch.setattr(agent_video, "claude_sandboxed", lambda: True)
+    monkeypatch.setattr(agent_video.sys, "platform", "linux")
+    srt = tmp_path / "srt"
+    srt.write_text("#!/bin/sh\necho 'bwrap: setting up uid map: Permission denied' >&2; exit 1\n", encoding="utf-8")
+    srt.chmod(0o755)
+    monkeypatch.setattr(agent_video, "_which", lambda name: str(srt))
+    st = client.get("/api/video/studio/status").json()
+    assert st["sandbox_missing"] == [] and "does not let it start" in st["sandbox_blocked"], st
+    r = client.post("/api/video/studio/render", json={"prompt": "x"})
+    assert r.status_code == 400 and "does not let it start" in r.json()["detail"] and "Nothing was run" in r.json()["detail"]
+    srt.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")  # the system was changed: Check again finds it
+    assert client.get("/api/video/studio/status").json()["sandbox_blocked"] == ""
+
+
 def test_the_claude_command_cannot_be_built_without_the_sandbox(tmp_path, monkeypatch):
     monkeypatch.setattr(agent_video, "claude_sandboxed", lambda: True)
     monkeypatch.setattr(agent_video, "_which", lambda name: "")
