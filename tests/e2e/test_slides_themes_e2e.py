@@ -117,8 +117,7 @@ def test_the_menu_names_the_theme_the_app_chose_and_a_short_deck_is_filled_out(e
       rb.renderChat(); }""", answer)
     box = page.locator("#chat-log .msg.assistant .md-visual-slides")
     first = box.locator(".sl-look")
-    if page.evaluate("() => { const d = window.__rbSlidesDefault; return !!d; }"):
-        pytest.skip("this server holds a default template")
+    assert not page.evaluate("!!window.__rbSlidesDefault")  # (a default template would choose the look)
     expect(first).to_contain_text("chosen for a thesis or committee review")
     titles = box.locator(".sl-th")
     expect(titles).to_have_count(7)  # title, outline, the three, key takeaways, closing

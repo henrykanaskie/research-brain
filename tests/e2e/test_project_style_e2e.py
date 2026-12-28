@@ -375,9 +375,7 @@ def test_the_project_style_follows_to_a_second_browser_through_the_library(page,
             other.wait_for_timeout(150)
         page.evaluate("() => document.dispatchEvent(new Event('visibilitychange'))")
         _wait(page, "window.RBLooks.current() === 'paper'")
-        # the settings mirror (static/settings.js) leaves it in the library: "projStyle" is one of the keys it keeps
-        if "figTarget|projStyle" not in (Path(__file__).parents[2] / "static" / "settings.js").read_text(encoding="utf-8"):
-            pytest.skip("static/settings.js SYNC has no projStyle yet: the mirror takes it out of the library on the next load")
+        # the settings mirror (static/settings.js) leaves it in the library
         other.wait_for_timeout(4000)
         assert _server_project(srv) == dict(want, look="paper")
     finally:

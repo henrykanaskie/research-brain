@@ -186,7 +186,9 @@ jobs:
         shell: bash
         run: |
           FILES=$(python -c 'import glob, os; fs=sorted(glob.glob("tests/e2e/test_*.py")); s, n = int(os.environ["SHARD"]), int(os.environ["SHARDS"]); print(" ".join(f for i, f in enumerate(fs) if i % n == s))')
-          python -m pytest -q $FILES -m "not timing" -n 2 --dist loadfile -rfEs -p no:cacheprovider
+          python -m pytest -q $FILES -m "not timing" -n 2 --dist loadfile -rfEs -p no:cacheprovider | tee e2e.txt
+          # everything is installed on Linux: a browser that didn't start is a failure there, not a skip
+          [ "${{ runner.os }}" != "Linux" ] || ! grep -E '^SKIPPED.*(Playwright|not installed|no connection|no (webkit|chromium|browser))' e2e.txt
 
   platforms:
     if: startsWith(github.ref, 'refs/tags/') || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'

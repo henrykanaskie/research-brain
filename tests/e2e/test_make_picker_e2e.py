@@ -202,8 +202,7 @@ def test_research_mode_researches_then_makes_a_picked_format(ctx, server):
     page = _open(ctx, server)
     _ensure_note(page, server)
     res = page.locator(".cmp-bar .rs-seg button", has_text=re.compile(r"^Research"))
-    if not res.count():
-        pytest.skip("no Research mode in this composer")
+    expect(res).to_have_count(1)
     page.locator("#btn-chat-mode").click()
     res.click()
     page.evaluate("window.__rbMake.set('chart')")
