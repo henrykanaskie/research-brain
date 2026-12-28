@@ -522,7 +522,8 @@ def test_install_sh_installs_nothing_when_a_file_is_not_the_one_latest_json_desc
     assert "astral.sh/uv/install" not in s + ps and "| sh" not in s and "| iex" not in ps  # nothing piped into a shell unchecked
 
 
-def test_the_installers_run_uvs_installer_only_when_it_is_the_one_they_name(tmp_path):
+@pytest.mark.skipif(os.name == "nt", reason="bash installer; Windows' own is the next test")
+def test_install_sh_runs_uvs_installer_only_when_it_is_the_one_it_names(tmp_path):
     """install.sh, run with a download that is another file: it is not run. With the file it names, it is."""
     lab = _release(tmp_path, signing.TEST_KEY, name="lab")
     home, binx, ran = tmp_path / "home", tmp_path / "bin", tmp_path / "ran"
@@ -544,11 +545,30 @@ def test_the_installers_run_uvs_installer_only_when_it_is_the_one_they_name(tmp_
         return subprocess.run(["bash", str(lab / "install.sh")], cwd=lab, env=env, capture_output=True, text=True, timeout=60)
     r = install(text)
     assert "Installing uv" in r.stdout and "Couldn't install uv" in r.stdout and not ran.exists(), r
-    import hashlib
     import re
     install(re.sub(r'(?<=UV_INSTALLER_SHA256=")[0-9a-f]{64}', hashlib.sha256(script.encode()).hexdigest(), text))
     assert ran.exists()
-    # Windows' installer can't be run here: what it downloads is run in one place, inside the comparison
-    ps = (ROOT / "install.ps1").read_text(encoding="utf-8")
-    assert ps.count("-File $UvPs1") == 1 and re.search(
-        r"if \(\(Get-FileHash -Algorithm SHA256 -LiteralPath \$UvPs1\)\.Hash -eq \$UvInstallerSha256\) \{\s*\n[^\n}]*-File \$UvPs1", ps)
+
+
+@pytest.mark.skipif(os.name != "nt", reason="PowerShell installer")
+def test_install_ps1_runs_uvs_installer_only_when_it_is_the_one_it_names(tmp_path):
+    """The same for install.ps1, run as far as uv: Python and the app come after that."""
+    import re
+    ran, served = tmp_path / "ran", tmp_path / "served.ps1"
+    served.write_text(f"New-Item -ItemType File -Path '{ran}'", encoding="utf-8")
+    text = (ROOT / "install.ps1").read_text(encoding="utf-8")
+    until_uv = text[:text.index("\n$Arch = ")]
+    network = f"function Invoke-WebRequest {{ param([switch]$UseBasicParsing, $Uri, $OutFile) Copy-Item '{served}' $OutFile }}\n"
+    system = os.path.join(os.environ["SystemRoot"], "System32")
+    env = {**os.environ, "PATH": f"{system};{system}\\WindowsPowerShell\\v1.0", "RB_SOURCE": str(tmp_path / "app.whl"),
+           "USERPROFILE": str(tmp_path / "home")}
+    env.pop("RB_NO_UV", None)
+
+    def install(ps):
+        (tmp_path / "install.ps1").write_text(network + ps, encoding="utf-8")
+        return subprocess.run(["powershell", "-ExecutionPolicy", "ByPass", "-NoProfile", "-File", str(tmp_path / "install.ps1")],
+                              cwd=tmp_path, env=env, capture_output=True, text=True, timeout=100)
+    r = install(until_uv)
+    assert r.returncode == 0 and "Installing uv" in r.stdout and not ran.exists(), r
+    r = install(re.sub(r'(?<=UvInstallerSha256 = ")[0-9a-f]{64}', hashlib.sha256(served.read_bytes()).hexdigest(), until_uv))
+    assert ran.exists(), r
