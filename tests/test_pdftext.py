@@ -262,6 +262,16 @@ def test_the_child_has_a_processor_limit_of_its_own(tmp_path):
     assert pdftext.TIMEOUT < limit <= (pdftext.TIMEOUT + 5) * (os.cpu_count() or 1)
 
 
+@pytest.mark.skipif(os.name != "posix", reason="a limit of the Unix kernel")
+def test_on_linux_the_child_has_a_memory_limit_of_its_own(monkeypatch):
+    import resource
+    asked = {}
+    monkeypatch.setattr(resource, "setrlimit", lambda what, limit: asked.update({what: limit}))
+    monkeypatch.setattr(pdftext.sys, "platform", "linux")
+    pdftext._limits()
+    assert asked[resource.RLIMIT_AS] == (pdftext.MAX_MEM_MB << 20,) * 2
+
+
 def test_a_child_that_never_finishes_hits_the_time_limit(tmp_path, monkeypatch):
     script, pdf = _script(tmp_path, "spins.py", SPINS)
     monkeypatch.setattr(pdftext, "TIMEOUT", 1.5)
