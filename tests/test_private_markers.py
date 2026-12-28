@@ -201,7 +201,7 @@ class FakeSocket:
 
 def record_network(rec: Recorder, monkeypatch) -> None:
     """One seam per HTTP library, each the lowest the library goes through: requests, http.client (urllib.request and
-    app/urlfetch.py are built on it), and under both the socket itself, which no request may reach."""
+    app/urlfetch.py are built on it), and under both the socket itself, which reaches this computer only."""
     import http.client
 
     import requests
@@ -228,7 +228,11 @@ def record_network(rec: Recorder, monkeypatch) -> None:
         return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.216.34", 443))]
     monkeypatch.setattr(socket, "getaddrinfo", lookup)
 
+    real = socket.socket.connect
+
     def refused(self, address):
+        if isinstance(address, tuple) and address[0] in ("127.0.0.1", "::1"):  # asyncio's own wake-up pair on Windows
+            return real(self, address)
         rec.net.append(("socket", str(address)))
         raise OSError("no network in this test")
     monkeypatch.setattr(socket.socket, "connect", refused, raising=False)
@@ -385,7 +389,8 @@ def app(tmp_path, monkeypatch):
     srv = load_server(monkeypatch, tmp_path, fake_claude=False, RB_DATA_DIR=tmp_path / "data", RB_MEMORY_WATCH="0", RB_WATCH="0",
                       RB_AUTO_EXPORT="0", RB_METADATA="1", RB_ACQUIRE="1", RB_LIVE_CHAT=None, RB_REGION_AI="1", RB_UPDATE_CHECK="1", RB_AGENT=None, RB_FAKE_STREAM_DELAY="0")
     from fastapi.testclient import TestClient
-    from research_brain import agent_video, agents, chat_session, citations, claude_cli, deepsearch, litsearch, metadata
+    from research_brain import agent_video, agents, chat_session, citations, claude_cli, deepsearch, litsearch, metadata, programs
+    assert not [n for n in ("claude", "agy", "codex", "copilot", "opencode", "qwen", "cursor-agent") if programs.find(n)], "a real AI could be started"
     rec = Recorder()
     record_network(rec, monkeypatch)
     monkeypatch.setattr(citations, "_sleep", lambda s: None)
@@ -729,6 +734,18 @@ def purposes_in_code() -> set[str]:
 
 
 # ---------------------------------------------------------------- the tests
+def test_a_test_here_reaches_this_computer_only(monkeypatch):
+    """asyncio wakes its loop over a connection to 127.0.0.1 on Windows, so that is let through."""
+    listener = socket.create_server(("127.0.0.1", 0))
+    rec = Recorder()
+    record_network(rec, monkeypatch)
+    with listener, socket.socket() as near, socket.socket() as far:
+        near.connect(listener.getsockname())
+        assert not rec.net
+        with pytest.raises(OSError, match="no network"):
+            far.connect(("192.0.2.1", 80))
+
+
 def unexpected(rec: Recorder) -> dict[str, set[str]]:
     """The private words that were sent, but for the looking up of a private paper's own record: SECURITY.md says that its
     DOI is sent for it, or the title of one that has no identifier, and that its page's address may go to the
@@ -782,7 +799,7 @@ def lock(lib: Library, private: bool = True) -> None:
     path = lib.store.note_path(lib.mine)
     text = path.read_text(encoding="utf-8")
     assert was in text
-    path.write_text(text.replace(was, now), encoding="utf-8")
+    path.write_text(text.replace(was, now), encoding="utf-8", newline="\n")
     for nid in lib.items:
         if nid != lib.mine:
             assert lib.c.post(f"/api/notes/{nid}/privacy", json={"private": private}).status_code == 200
