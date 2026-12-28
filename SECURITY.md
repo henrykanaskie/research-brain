@@ -539,138 +539,180 @@ folded into a summary.
 
 ## Privacy of your own ideas (src/research_brain/privacy.py)
 
-*"What if I don't want my novel ideas getting out?"* What you wrote leaves this computer in two ways:
-through the **AI agent** you picked (a CLI such as Claude Code, Codex or Antigravity talks to its provider's cloud;
-a model that runs in Ollama or LM Studio here doesn't; an Ollama cloud model does) and through **exports you make**. GitHub never sees the vault: the code is on
-GitHub, your library lives in your data folder. research_brain lets you mark items **private**, and then they
-take neither way out.
+*"What if I don't want my novel ideas getting out?"* You mark items **private**: they
+go to no AI provider, and into no export but the full copies named under *Exports and backups*.
 
-Three smaller ways are not the library itself, but can carry words of it. **Searches**: a web search with the globe and
-the paper lookups send words of your question or a paper's title. **Pages the AI makes**: with "Pages may use the
-internet" on (off by default) a page can send what it holds, and one you save as a file keeps that right outside the app. **Your own
-programs**: a library, papers folder or backup inside OneDrive, iCloud Drive or Dropbox is uploaded whole by that
-program, private items too, and a browser that syncs its history syncs the titles of the pages you opened here.
+What you wrote can leave this computer in two main ways:
 
-**What is private.** An item is private if its file says `private: true`, or its type is private by default
-and it doesn't say `private: false`. Out of the box everything you write is private: **notes** (including
-notes on a paper, and those you wrote in Zotero; a paper imported before those were kept apart has them in its own text, so
-they are as shareable as that paper), **open questions** and **highlights** (fragments); **papers** are shareable. A fragment or
-note attached to a private parent is private too, whatever it says itself. The check fails closed: if the
-library can't be read to tell what's private, every note counts as private and no prompt is sent. A library
-saved with the first defaults (questions and standalone notes only) is upgraded to these. Change the defaults in Library settings ›
-Privacy (they are stored in the library, `state/privacy.json`, so they survive a browser change and move with
-the library), or one item with the lock in its header (`POST /api/notes/{id}/privacy`). The graph shows a
-lock on private nodes.
+- **The AI agent you picked.** A CLI such as Claude Code, Codex or Antigravity talks to its provider's cloud, and so does an
+  Ollama cloud model. A model that runs in Ollama or LM Studio here doesn't.
+- **Exports you make.**
 
-**What comes from a private item is private too**, until you unlock it:
+GitHub never sees the vault: the code is on GitHub, your library lives in your data folder.
 
-- The file of a private paper in a folder you follow, renamed or moved (also to another folder you follow, or added by hand
-  once it is gone from its place), is still that paper: it is known by its bytes, or by the whole text read from it. A file
-  renamed and changed at once becomes a paper of its own, private when it repeats two 8-word runs of a private paper whose
-  file is gone. Two cases can't be told: a changed and renamed scan with no text, and a changed and renamed file that is
-  online only while there is no room to read it (it is added from its name; one that was only renamed is known by its size).
-- A note you import (`.md`, `.txt`, or a zip of them) whose file says `private: true` (or `yes`) is private, whatever new notes
-  are. A `private: false` in an imported file is not followed: the note is as private as any new one.
-- A note about a web page that becomes a paper when you save that page stays private if you wrote in it. One that holds only
-  the page's address becomes a paper like any other.
-- Two papers joined into one (a duplicate, or a paper and its PDF) make a private paper when either was private, by its lock or
-  by its type's default. The button says so.
-- An item you deleted while it was private, and that is added again under the same id (made from its title), is private. That
-  includes a new note of the same name: its version history still holds the private one's text.
+Three smaller ways are not the library itself, but can carry words of it:
 
-**What is sent to an AI provider, and what isn't.**
+- **Searches.** A web search with the globe and the paper lookups send words of your question or a paper's title.
+- **Pages the AI makes.** With "Pages may use the internet" on (off by default) a page can send what it holds, and one you
+  save as a file keeps that right outside the app.
+- **Your own programs.** A library, papers folder or backup inside OneDrive, iCloud Drive or Dropbox is uploaded whole by that
+  program, private items too. A browser that syncs its history syncs the titles of the pages you opened here.
 
-- Never sent (with one exception you choose each time: writing out your own scan or handwriting sends those pages
-  and the note's title): a private item's title, id, summary, notes, quote, properties or its own full text, in chat,
-  streaming chat, critique, explain-a-link, review checks, Research mode (both Claude's native path and the
-  app-driven loop for other agents), the Research pre-search, or the library map and saved findings that
-  Research reads. Critique, explain and review checks on a private item answer **403** with a plain message
-  instead of calling the agent. Chat and Research simply don't retrieve private items: retrieval runs over
-  the shareable part of the library only. A region that holds only private items, or held only those when you emptied it, isn't named to an
-  AI either (one you just made, with nothing in it yet, is; so is one emptied by editing its file in another program, or before the
-  app kept what a region held last). A name the app made for a region or subsection, or a model on this computer that may read
-  private items, is sent only when it is in the title of an item that may be sent; otherwise the AI is told "no name", or
-  nothing of it. That stays so when you keep the region, put a paper in it, sort or reorganize, until you write a name yourself
-  or press "Let AI use this name" in the region. Regions saved before the app noted who made their name count as named by you.
-  A name you gave a region that also holds a shareable item is sent.
-- Made private later: what was already sent stays with the AI's provider; the app can't take it back. From then on
-  an earlier answer that cites the item, or was given it to be written (its sources, the idea cards, and what else the text it was given names; the list of the whole library doesn't count), is
-  left out of the conversation the AI is sent (chat, Research, a compaction), and a line under the new answer says how many
-  were. A live chat or a Research run that was told of the item, or of an idea card with a lock of its own, starts again
-  or stops, and the library map is written again before an AI reads it. The text for your phone, which you read and paste
-  yourself, keeps the answer and takes out the link. A summary you reviewed when you compacted a chat loses the lines
-  that cite the item, but a line that tells of it without a citation can't be recognised, and neither can a later
-  answer that only repeats an earlier one: start a new chat if that matters.
-- Deleted while private: the library remembers the ids and titles that were private when last seen
-  (`state/private_seen.json`), also when a file is moved away while the app is closed. So earlier answers, findings and
-  links about a deleted item stay out as well. It counts as shareable once an item with its id is in the library again and
-  is shareable: the item restored, or added again, and unlocked. Its text is not remembered: words of
-  it that you copied into a shareable note can no longer be recognised once it is gone. What was deleted before
-  the app kept this list isn't known.
-- The agent's library tools (search, search titles, read a note or its pages, citations, similar notes,
-  recent notes, topics, memory search) never return private items; a private id looks like a missing one.
-  Every tool result is checked again before the model reads it, and withheld if it still carries private text.
+### What is private
+
+- An item is private if its file says `private: true`, or if its type is private by default and it doesn't say `private: false`.
+- Out of the box everything you write is private: **notes** (including notes on a paper, and those you wrote in Zotero),
+  **open questions** and **highlights** (fragments). **Papers** are shareable.
+- A fragment or note attached to a private parent is private too, whatever it says itself.
+- The check fails closed: if the library can't be read to tell what's private, every note counts as private and no prompt is sent.
+- A library saved with the first defaults (questions and standalone notes only) is upgraded to these.
+- Change the defaults in Library settings › Privacy. They are stored in the library (`state/privacy.json`), so they survive a
+  browser change and move with the library.
+- Change one item with the lock in its header (`POST /api/notes/{id}/privacy`). The graph shows a lock on private nodes.
+
+### What comes from a private item is private too
+
+This holds until you unlock it. The few cases that can't be told are under *Limits*.
+
+- **A private paper's file in a folder you follow**, renamed or moved, is still that paper. So it is when it moves to another
+  folder you follow, or when you add it by hand once it is gone from its place. It is known by its bytes, or by the whole
+  text read from it.
+- **A file renamed and changed at once** becomes a paper of its own. It is private when it repeats two 8-word runs of a
+  private paper whose file is gone.
+- **An imported note** (`.md`, `.txt`, or a zip of them) whose file says `private: true` (or `yes`) is private, whatever new
+  notes are. A `private: false` in an imported file is not followed: the note is as private as any new one.
+- **A note about a web page** that becomes a paper when you save that page stays private if you wrote in it. One that holds
+  only the page's address becomes a paper like any other.
+- **Two papers joined into one** (a duplicate, or a paper and its PDF) make a private paper when either was private, by its
+  lock or by its type's default. The button says so.
+- **An item you deleted while it was private**, and that is added again under the same id (made from its title), is private.
+  That includes a new note of the same name: its version history still holds the private one's text.
+- **A name the app made** for a region or a subsection can hold words of private titles, so it stays the app's name when you
+  keep the region, put a paper in it, sort or reorganize. The same goes for a name given by a model on this computer that may
+  read private items. It becomes yours when you write a name, or press "Let AI use this name" in the region.
+
+### What is sent to an AI provider, and what isn't
+
+**Never sent:**
+
+- A private item's title, id, summary, notes, quote, properties or its own full text. This holds in chat, streaming chat,
+  critique, explain-a-link, review checks, the Research pre-search, the library map and saved findings that Research
+  reads, and Research mode (both Claude's native path and the app-driven loop for other agents).
+- There is one exception, which you choose each time: writing out your own scan or handwriting sends those pages and the
+  note's title.
+- Critique, explain and review checks on a private item answer **403** with a plain message instead of calling the agent.
+- Chat and Research don't retrieve private items: retrieval runs over the shareable part of the library only.
+- The agent's library tools (search, search titles, read a note or its pages, citations, similar notes, recent notes, topics,
+  memory search) never return private items. A private id looks like a missing one. Every tool result is checked again before
+  the model reads it, and withheld if it still carries private text.
 - Memory: `remember` refuses a finding that cites a private note or copies 8+ words of one, and the library map
   (`memory/core.md`) leaves private items out.
-- A link to a private note inside a shareable note is sent, and exported, as `[[a private note]]`: a `[[link]]` by id, title,
-  alias (Obsidian's `aliases`) or file name, with a heading, a block or a label, and a Markdown link to its file
-  (`[text](note.md)`, also with `%20` in it, as a reference, or as an `obsidian://` address). A web address is left alone.
-- Sent as before: shareable papers, fragments, summaries and notes that the question needs, and what you type.
 
-**The choke point.** Context builders filter first, but the guarantee is one check in the agents layer
-(`src/research_brain/agents/__init__.py` → `privacy.check_send`): every backend's `ask`, `ask_stream`, `ask_parts`,
-`stream_parts`, `ask_images` and `stream_images` is wrapped when it is registered (the text is checked; pictures cannot
-be, and neither are the app's own fixed instructions), every turn of the app-driven Research loop goes through it,
-and so do the Claude native Research path's context and each tool result. Before anything is sent it scrubs
-links to private notes, then refuses the call (*"This includes private notes …, so nothing was sent"*) if a
-private id appears (inside `[[…]]`, or bare when it has three or more hyphenated parts) or private text appears.
-Text is matched with hashed 8-word shingles of every private item, refreshed whenever the library or the
-settings change: two non-overlapping matching shingles from one item (16+ copied words) is a leak. Both sides are first
-brought to one normal form, so a passage is still known after line wrapping, broken words, ligatures, accents
-written either way, emphasis, TeX or HTML around or inside it, `%20` and `\u0020` for a space, Cyrillic letters that look
-like Latin ones, and numbers put in or left out (line numbers, times, `[12]`), and in Chinese or Japanese, where each character counts as half a
-word (`tests/test_privacy_changed_text.py`). Shingles
-made of stop words and generic academic words ("in this paper we propose a novel method") are not indexed,
-so shared boilerplate doesn't trip it. The check takes a few milliseconds for a 50,000-character prompt against
-2,000 private items.
+**Region names:**
 
-**Local models.** Library settings › Privacy › "Let a local model server read private items" (off by
-default) lets a model that runs on this computer (`Backend.runs_here`: Ollama, LM Studio, an OpenAI-compatible
-server on 127.0.0.1) see private items. Cloud CLIs and Ollama's cloud models never do. The library map and memory stay private-free either way.
+- A region that holds only private items, or held only those when you emptied it, isn't named to an AI.
+- One you just made, with nothing in it yet, is named.
+- A name the app made (see above) is sent only when it is in the title of an item that may be sent. Otherwise the AI is told
+  "no name", or nothing of it.
+- A name you gave a region that also holds a shareable item is sent.
 
-**The audit log.** Every send is one line in `state/ai_log.jsonl`: time, agent, model, purpose (chat,
-critique, research, research tool, …), the library ids named in the prompt (private ones flagged, which can
-only happen under the local-model exception, or when you send a scan of yours to be written out) and the size of
-the text in characters. Papers whose pages go along as pictures are named too. **No content.** It is rotated at 5 MB
-(the previous file is kept as `ai_log.1.jsonl`). Library settings › Privacy › *What was sent to AI* shows it,
-with links to the items; `GET /api/privacy/log` returns it.
+**Links to a private note** inside a shareable note are sent, and exported, as `[[a private note]]`:
 
-**Exports and backups.** Reading-list exports (`POST /api/export`, View › Export) leave private items out
-(no page, no fragment, no title in a link) unless you tick *Include private notes*. The library export
-(Library settings › Export library, `research-brain export`) is a **full backup and includes everything,
-private items too**: keep it as private as the library itself. BibTeX/RIS/CSL-JSON exports and auto-updating
-`.bib` files are for your own writing and still include private papers' bibliographic records. The Ideas view's
-**Export CSV** holds all your idea cards, private ones too, and says beside the button how many of those are in it.
-**Git snapshots**, if you set them up (`scripts/vault_backup.sh`, a nightly job), keep every version of every note in the
-library's `.git` folder: a note you deleted or made private later is still in its history. They use your own git
-settings and hooks, and go nowhere unless you add a remote and push.
+- a `[[link]]` by id, title, alias (Obsidian's `aliases`) or file name, with a heading, a block or a label;
+- a Markdown link to its file (`[text](note.md)`, also with `%20` in it, as a reference, or as an `obsidian://` address).
+- A web address is left alone.
 
-The **backup** (Library settings › Backup, `src/research_brain/snapshots.py`) is a full, **unencrypted** copy of the library,
-private items, PDFs, note versions and the AI's memory included, in the one folder you chose
-(`<folder>/research brain backups/`). It goes nowhere else and is never uploaded by the app; if that folder is in
-a synced or shared location, whoever can read the folder can read the library. It holds no keys or tokens (they
-are not in the library). A backup never follows a link out of the library, never writes inside it, and a restore
-only writes into a new, empty folder.
+**Sent as before:** shareable papers, fragments, summaries and notes that the question needs, and what you type.
 
-**What a library export holds, and the optional passphrase.** Before an export the app (and the command line)
-says what goes into the file, in words that come from one place (`export_warning` in src/research_brain/vaultzip.py): your
-papers, notes, questions and highlights, the private ones too; your PDFs unless you leave them out; the text
-read from your papers; photos and images in notes; your regions; your chats with the AI and its memory; review
-history and cards; and the record of what was sent to the AI. **Not in the file:** your keys for the paper
-databases, the browser extension's key hash and this computer's access token. They live in the per-user data
-folder (`settings.json`, `local-token`), outside every library, and the exporter skips those files by path even
-if a papers folder was pointed at that folder. Without a passphrase the file is a plain zip that anyone who
-gets it can read.
+### Made private, or deleted, later
+
+- What was already sent stays with the AI's provider; the app can't take it back.
+- From then on an earlier answer that cites the item, or was given it to be written, is left out of the conversation the AI is
+  sent (chat, Research, a compaction). What it was given is its sources, the idea cards, and what else the text it was given
+  names; the list of the whole library doesn't count. A line under the new answer says how many were left out.
+- A live chat or a Research run that was told of the item, or of an idea card with a lock of its own, starts again or stops.
+- The library map is written again before an AI reads it.
+- The text for your phone, which you read and paste yourself, keeps the answer and takes out the link.
+- A summary you reviewed when you compacted a chat loses the lines that cite the item.
+- **Deleted while private:** the library remembers the ids and titles that were private when last seen
+  (`state/private_seen.json`), also when a file is moved away while the app is closed. So earlier answers, findings and links
+  about a deleted item stay out as well.
+- A deleted item counts as shareable once an item with its id is in the library again and is shareable: the item restored, or
+  added again, and unlocked.
+
+### The choke point
+
+Context builders filter first, but the guarantee is one check in the agents layer (`src/research_brain/agents/__init__.py` →
+`privacy.check_send`).
+
+- **Where it sits.** Every backend's `ask`, `ask_stream`, `ask_parts`, `stream_parts`, `ask_images` and `stream_images` is
+  wrapped when it is registered. Every turn of the app-driven Research loop goes through it, and so do the Claude native
+  Research path's context and each tool result.
+- **What it doesn't check.** Pictures cannot be checked, and the app's own fixed instructions are not.
+- **What it does.** Before anything is sent it scrubs links to private notes. Then it refuses the call (*"This includes private
+  notes …, so nothing was sent"*) if a private id appears (inside `[[…]]`, or bare when it has three or more hyphenated parts)
+  or private text appears.
+- **How text is matched.** By hashed 8-word shingles of every private item, refreshed whenever the library or the settings
+  change. Two non-overlapping matching shingles from one item (16+ copied words) is a leak.
+- **Changed text.** Both sides are first brought to one normal form (`tests/test_privacy_changed_text.py`). So a passage is
+  still known after line wrapping, broken words, ligatures, accents written either way, emphasis, TeX or HTML around or
+  inside it, `%20` and `\u0020` for a space, Cyrillic letters that look like Latin ones, and numbers put in or left out (line
+  numbers, times, `[12]`). In Chinese or Japanese each character counts as half a word.
+- **Stock phrases.** Shingles made of stop words and generic academic words ("in this paper we propose a novel method") are
+  not indexed, so shared boilerplate doesn't trip it.
+- **Speed.** Checking a 50,000-character prompt against 2,000 private items took 5 milliseconds when measured, and up to about
+  30 on a busy computer.
+
+### Local models
+
+- Library settings › Privacy › "Let a local model server read private items" (off by default) lets a model that runs on this
+  computer see private items (`Backend.runs_here`: Ollama, LM Studio, an OpenAI-compatible server on 127.0.0.1).
+- Cloud CLIs and Ollama's cloud models never do.
+- The library map and memory leave private items out either way.
+
+### The audit log
+
+- Every send is one line in `state/ai_log.jsonl`: time, agent, model, purpose (chat, critique, research, research tool, …),
+  the library ids named in the prompt, and the size of the text in characters. **No content.**
+- Private ids are flagged. They can only be there under the local-model exception, or when you send a scan of yours to be
+  written out.
+- Papers whose pages go along as pictures are named too.
+- It is rotated at 5 MB (the previous file is kept as `ai_log.1.jsonl`).
+- Library settings › Privacy › *What was sent to AI* shows it, with links to the items; `GET /api/privacy/log` returns it.
+
+### Exports and backups
+
+- **Reading-list exports** (`POST /api/export`, View › Export) leave private items out (no page, no fragment, no title in a
+  link) unless you tick *Include private notes*.
+- **The library export** (Library settings › Export library, `research-brain export`) is a **full backup and includes
+  everything, private items too**: keep it as private as the library itself.
+- **BibTeX/RIS/CSL-JSON exports and auto-updating `.bib` files** are for your own writing and still include private papers'
+  bibliographic records.
+- **The Ideas view's Export CSV** holds all your idea cards, private ones too, and says beside the button how many of those are
+  in it.
+- **Git snapshots**, if you set them up (`scripts/vault_backup.sh`, a nightly job), keep every version of every note in the
+  library's `.git` folder: a note you deleted or made private later is still in its history. They use your own git settings
+  and hooks, and go nowhere unless you add a remote and push.
+- **The backup** (Library settings › Backup, `src/research_brain/snapshots.py`) is a full, **unencrypted** copy of the library,
+  private items, PDFs, note versions and the AI's memory included, in the one folder you chose
+  (`<folder>/research brain backups/`).
+  - It goes nowhere else and is never uploaded by the app. If that folder is in a synced or shared location, whoever can read
+    the folder can read the library.
+  - It holds no keys or tokens (they are not in the library).
+  - It never follows a link out of the library and never writes inside it. A restore only writes into a new, empty folder.
+
+### What a library export holds, and the optional passphrase
+
+Before an export the app (and the command line) says what goes into the file, in words that come from one place
+(`export_warning` in src/research_brain/vaultzip.py).
+
+- **In the file:** your papers, notes, questions and highlights, the private ones too; your PDFs unless you leave them out;
+  the text read from your papers; photos and images in notes; your regions; your chats with the AI and its memory; review
+  history and cards; and the record of what was sent to the AI.
+- **Not in the file:** your keys for the paper databases, the browser extension's key hash and this computer's access token.
+  They live in the per-user data folder (`settings.json`, `local-token`), outside every library, and the exporter skips those
+  files by path even if a papers folder was pointed at that folder.
+- **Without a passphrase** the file is a plain zip that anyone who gets it can read.
 
 With a passphrase the zip is encrypted (src/research_brain/vaultcrypt.py) and the file is named `.rbvault`:
 
@@ -694,14 +736,39 @@ With a passphrase the zip is encrypted (src/research_brain/vaultcrypt.py) and th
   read from standard input), never given as an argument. A wrong passphrase and a damaged first chunk cannot be
   told apart, so the message says "Wrong passphrase, or the file is damaged"; no profile and no temp file is left.
 
-**Limits.** The guard is a backstop for copying, not for paraphrase: if you retype a private idea in your
-own words into a shareable note, that note is shareable. Fewer than 16 copied words (or one 8-word run) pass; numbers don't count as words.
-A copy is not recognised either when nowhere in it 8 words in a row are left as they were: words run together or spelled
-out letter by letter, a typo or a name and year every few words, two columns read across, letters
-from another alphabet than Latin or Cyrillic put in for Latin ones, a translation.
-A private paper's identifiers (DOI, arXiv id) are still used for metadata lookups (public records), though not
-as Semantic Scholar recommendation seeds. Search, similarity and the graph are local and keep working on
-private items. Anyone who can run programs as you can read the vault (see below).
+### Limits
+
+**Copied and retold text**
+
+- The guard is a backstop for copying, not for paraphrase: if you retype a private idea in your own words into a shareable
+  note, that note is shareable.
+- Fewer than 16 copied words (or one 8-word run) pass; numbers don't count as words.
+- A copy is not recognised either when nowhere in it 8 words in a row are left as they were: words run together or spelled out
+  letter by letter, a typo or a name and year every few words, two columns read across, letters from another alphabet than
+  Latin or Cyrillic put in for Latin ones, a translation.
+- A line in a compacted summary that tells of a private item without citing it can't be recognised, and neither can a later
+  answer that only repeats an earlier one. Start a new chat if that matters.
+- Nor can a saved finding that tells of a private item in other words and cites only shareable ones.
+- The text of a deleted item is not remembered: words of it that you copied into a shareable note can no longer be recognised
+  once it is gone.
+
+**What the app can't know**
+
+- A changed and renamed scan with no text is not known to be the private paper it was.
+- Nor is a changed and renamed file that is online only while there is no room to read it: it is added from its name. One that
+  was only renamed is known by its size.
+- What was deleted before the app kept a list of what was private isn't known.
+- A region emptied by editing its file in another program, or before the app kept what a region held last, is named to an AI.
+- A region saved before the app noted who made its name counts as named by you. Rename it if its name says too much.
+- A paper imported from Zotero before your notes were kept apart has them in its own text, so they are as shareable as that
+  paper. Lock the paper, or move them to a note of yours.
+
+**What still uses private items**
+
+- A private paper's identifiers (DOI, arXiv id) are still used for metadata lookups (public records), though not as Semantic
+  Scholar recommendation seeds.
+- Search, similarity and the graph are local and keep working on private items.
+- Anyone who can run programs as you can read the vault (see below).
 
 ## Updates (src/research_brain/updates.py, src/research_brain/update_run.py)
 
