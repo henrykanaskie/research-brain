@@ -346,6 +346,8 @@ def cmd_import(a) -> int:
     paths.log(f"imported {a.file} into profile {a.profile}")
     print(f"Imported {res['notes']} notes into profile {a.profile} ({target}). "
           f"Open it with: research-brain profiles use {a.profile}")
+    if res["skipped_count"]:
+        print(f"Left out ({res['skipped_count']}): " + ", ".join(res["skipped"]))
     return 0
 
 

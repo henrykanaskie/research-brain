@@ -45,7 +45,7 @@ NOTE_DIRS = (*TYPE_DIRS.values(), "notes")
 # PDFs): meaningless on another one, and never taken from a zip, since a zip from someone else could otherwise
 # point them anywhere (move the documents into a folder it chose, sweep ~ into the next export, serve /etc files)
 LOCAL_STATE = ("papers.json", "library.json", "linked.json")
-SKIP_DIRS = {".index", ".trash", "exports", "backups", ".git"}
+SKIP_DIRS = {".index", ".trash", ".git"}  # (the app's own exports/ and backups/ are not in EXPORT_DIRS; such a folder in Notes/ is yours)
 MAX_ENTRIES = int(os.environ.get("RB_IMPORT_MAX_ENTRIES", "200000"))
 MAX_TOTAL = int(os.environ.get("RB_IMPORT_MAX_GB", "50")) << 30
 MAX_FILE = int(os.environ.get("RB_IMPORT_MAX_FILE_MB", "1024")) << 20
@@ -112,7 +112,7 @@ def iter_files(vault: Path, include_pdfs: bool = True):
         if not base.is_dir():
             continue
         for root, dirs, files in os.walk(base):
-            dirs[:] = sorted(d for d in dirs if d not in SKIP_DIRS and not d.startswith(".")
+            dirs[:] = sorted(d for d in dirs if not d.startswith(".")
                              and not (top == PDFS_DIR and d == REMOVED))
             for f in sorted(files):
                 p = Path(root) / f

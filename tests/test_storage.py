@@ -629,6 +629,24 @@ def test_pdf_hash_index_survives_imports_at_the_same_time(tmp_path, monkeypatch)
     assert len(acquire.PdfHashes(store).refresh()) == 30
 
 
+def test_your_own_folders_come_back_from_a_zip_whatever_they_are_called(tmp_path, monkeypatch):
+    """A folder of yours in Notes/ or PDFs/ may be called what the app calls its own at the top of the library."""
+    from research_brain import vaultzip
+    monkeypatch.setenv("RB_DATA_DIR", str(tmp_path / "data"))
+    vault = tmp_path / "vault"
+    yours = ["Notes/a.md", "Notes/exports/b.md", "Notes/Lab/Backups/c.md", "PDFs/backups/d.pdf"]
+    for rel in (*yours, "exports/made.zip", "backups/old.zip", "Notes/.git/hooks/post-checkout"):
+        (vault / rel).parent.mkdir(parents=True, exist_ok=True)
+        (vault / rel).write_text(f"---\nid: {Path(rel).stem}\n---\nx\n")
+    vaultzip.export_zip(vault, tmp_path / "l.zip")
+    assert sorted(set(zipfile.ZipFile(tmp_path / "l.zip").namelist()) - {vaultzip.MANIFEST}) == sorted(yours)
+    assert vaultzip.import_zip(tmp_path / "l.zip", tmp_path / "new")["skipped"] == []
+    with zipfile.ZipFile(tmp_path / "l.zip", "a") as z:
+        z.writestr("Notes/.Git/hooks/post-checkout", "run me")
+        z.writestr("backups/old.zip", "x")
+    assert vaultzip.import_zip(tmp_path / "l.zip", tmp_path / "again")["skipped"] == ["Notes/.Git/hooks/post-checkout", "backups/old.zip"]
+
+
 def test_the_chat_about_the_whole_library_comes_back_from_a_zip(tmp_path, monkeypatch):
     """It is state/chats/library.json: only state/library.json itself, this computer's own, stays out."""
     from research_brain import vaultzip

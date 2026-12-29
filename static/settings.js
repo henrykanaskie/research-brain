@@ -1205,7 +1205,7 @@
           }
           say(`Importing ${f.name}…`);
           const r = await api(url, { method: 'POST', headers: { 'Content-Type': 'application/zip' }, body: f });
-          say(`Imported ${r.notes} ${r.notes === 1 ? 'note' : 'notes'} into profile “${name}”. Switch to it under Profiles.`);
+          say(`Imported ${r.notes} ${r.notes === 1 ? 'note' : 'notes'} into profile “${name}”. Switch to it under Profiles.${r.skipped_count ? ` ${r.skipped_count} ${r.skipped_count === 1 ? 'file was' : 'files were'} left out: ${r.skipped.slice(0, 5).join(', ')}${r.skipped_count > 5 ? ' and more' : ''}.` : ''}`);
           if (open) openSettings('profiles');
           return;
         } catch (e) {
