@@ -1415,10 +1415,9 @@ def test_a_good_page_cut_off_in_its_start_comes_back_with_one_click(page, srv):
         _answer(page, "nothing")
         page.wait_for_function("(localStorage.getItem('rbpage.starting') || '{}') === '{}'")
         _answer(page, md)
-        page.wait_for_function("(localStorage.getItem('rbpage.starting') || '').length > 5")
-        mark = page.evaluate("localStorage.getItem('rbpage.starting')")
+        key = page.evaluate("(src) => window.RBBlocks.hang.hashOf(src)", GOOD)
+        page.wait_for_function("(k) => k in JSON.parse(localStorage.getItem('rbpage.starting') || '{}')", arg=key)
         page.wait_for_function("localStorage.getItem('rbpage.starting') === '{}'")
-        key = next(iter(json.loads(mark)))
         page.evaluate("(k) => localStorage.setItem('rbpage.starting', JSON.stringify({ [k]: Date.now() - 60000 }))", key)
     cut_off()
     p = _window(page.context, srv)
@@ -1439,10 +1438,24 @@ def test_a_good_page_cut_off_in_its_start_comes_back_with_one_click(page, srv):
     p.wait_for_function("localStorage.getItem('rbpage.starting') === '{}'")
 
 
+MARKS_WRITTEN = """(() => { if (window.top !== window) return; const set = Storage.prototype.setItem; window.__marked = [];
+  Storage.prototype.setItem = function (k, v) { if (k === 'rbpage.starting') window.__marked.push(...Object.keys(JSON.parse(v))); return set.call(this, k, v); }; })();"""
+
+
 def test_the_preview_of_a_page_being_written_leaves_no_mark(page):
-    _answer(page, "```page\n<!doctype html>", pending=True)
-    _write(page, "```page\n" + "<!doctype html><html><body><h1>Title</h1>" + "<p>words of the page</p>" * 20)
-    _write(page, "```page\n" + "<!doctype html><html><body><h1>Title</h1>" + "<p>words of the page</p>" * 24)
+    """(Other things in the window may be marked meanwhile, and are done with: the chat kept from the test before, whose
+    page starts as the window opens.)"""
+    page.add_init_script(MARKS_WRITTEN)
+    page.reload()
+    page.wait_for_function("window.__rb && window.__rb.S && window.RBBlocks && window.RBBlocks.get('page')")
+    page.locator("#btn-chat").click()
+    so_far = ["<!doctype html>"] + ["<!doctype html><html><body><h1>Title</h1>" + "<p>words of the page</p>" * n for n in (20, 24, 60)]
+    _answer(page, "```page\n" + so_far[0], pending=True)
+    for src in so_far[1:]:
+        _write(page, "```page\n" + src)
     expect(page.locator(".pg-live-frame")).to_have_count(1)
     page.wait_for_timeout(1500)
-    assert page.evaluate("localStorage.getItem('rbpage.starting')") is None
+    marked = page.evaluate("""(srcs) => { const H = window.RBBlocks.hang, mine = new Set(srcs.flatMap((s) => [s, '```page\\n' + s])
+      .flatMap((s) => [H.hashOf(s), H.keyOf('page', s), H.keyOf('text', s)])); return window.__marked.filter((h) => mine.has(h)); }""", so_far)
+    assert marked == []
+    page.wait_for_function("(localStorage.getItem('rbpage.starting') || '{}') === '{}'")
