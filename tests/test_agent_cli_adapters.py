@@ -1212,10 +1212,10 @@ def test_nothing_a_paper_says_changes_how_the_program_is_started(fake, bid, monk
         r = _rec(record)
         assert r["child"] is None and not Path(r["cwd"]).exists()
 
-        def same(v: str) -> str:   # what was given, and the run's own folder, taken out
+        def same(v: str) -> str:   # what was given, and the name of the run's own folder, taken out
             for given in (f"S1 {text}", f"Q1 {text}", f"S1 {text}".replace("\n---\n", "\n ---\n")):  # (Antigravity's: no second divider)
                 v = v.replace(given, "TEXT").replace(json.dumps(given)[1:-1], "TEXT").replace(json.dumps(given, ensure_ascii=False)[1:-1], "TEXT")
-            return re.sub(r"(/private)?" + re.escape(r["cwd"].removeprefix("/private")), "HERE", v)
+            return v.replace(Path(r["cwd"]).name, "HERE")   # (only its name: the path around it has four spellings on Windows)
         seen = json.dumps([r["argv"], r["stdin"], r["files"]], ensure_ascii=False)
         assert json.dumps(f"Q1 {text}", ensure_ascii=False)[1:-1] in seen or json.dumps(json.dumps(f"Q1 {text}", ensure_ascii=False)[1:-1], ensure_ascii=False)[1:-1] in seen
         return ([same(a) for a in r["argv"]], same(r["stdin"]), {k: same(v) for k, v in r["files"].items()},
