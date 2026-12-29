@@ -709,6 +709,16 @@ def test_every_way_claude_is_started_has_the_tool_guard(tmp_path, monkeypatch, w
         assert not _alive(int(pid.read_text())), f"{name}: still running"
 
 
+def test_the_library_tools_start_without_what_the_folder_or_the_environment_adds(tmp_path):
+    """The program that answers Claude's library tools: a json.py in the folder it starts in, or on PYTHONPATH, isn't run."""
+    from research_brain import agent
+    (tmp_path / "json.py").write_text("print('planted'); raise SystemExit(3)")
+    s = agent.mcp_config("http://127.0.0.1:9", "t", ["search"])["mcpServers"]["rb"]
+    r = subprocess.run([s["command"], *s["args"]], input="", capture_output=True, text=True, timeout=60, cwd=tmp_path,
+                       env={**os.environ, **s["env"], "PYTHONPATH": str(tmp_path)})
+    assert "planted" not in r.stdout and r.returncode == 0, r.stderr
+
+
 def test_the_studio_leaves_no_agent_running_when_something_goes_wrong(tmp_path, monkeypatch):
     from research_brain import agent_video, claude_cli
     from test_agent_cli_adapters import _alive

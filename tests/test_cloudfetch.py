@@ -36,6 +36,7 @@ def test_parse_onedrive_links():
     assert cf.parse("http://contoso-my.sharepoint.com/x.pdf") is None  # only https
     assert cf.parse("https://evil.example/contoso.sharepoint.com/x.pdf") is None
     assert cf.is_cloud(f"{T}/anything") and not cf.is_cloud("https://sharepoint.com.evil.example/x")
+    assert not cf.is_cloud("https://evilsharepoint.com/x") and cf.parse("https://evilsharepoint.com/x.pdf") is None
 
 
 def test_downloads_and_anonymous_url():

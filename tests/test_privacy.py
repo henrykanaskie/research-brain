@@ -128,6 +128,19 @@ def test_nothing_is_sent_while_what_was_private_cannot_be_read(lib, monkeypatch)
     P.guard_prompt("Anything at all", FakeBackend("c", "cli"))
 
 
+def test_nothing_is_sent_while_the_idea_cards_cannot_be_read(lib, monkeypatch):
+    """One of them may be private, and what it says couldn't be told apart from the rest."""
+    from research_brain import cards
+    s, P = lib
+    broken = type("Cards", (), {"all_cards": lambda self: (_ for _ in ()).throw(OSError("disk went away")),
+                              "ids": lambda self: set()})()
+    monkeypatch.setattr(cards, "_cs", broken)
+    monkeypatch.setattr(cards, "card_store", lambda: broken)
+    P.refresh()
+    with pytest.raises(P.PrivacyError):
+        P.guard_prompt("Anything at all", FakeBackend("c", "cli"))
+
+
 def test_what_hangs_on_a_private_paper_stays_private_when_its_file_is_gone(lib):
     s, P = lib
     paper = s.create({"type": "paper", "title": "Quokka paper", "private": True})["id"]
