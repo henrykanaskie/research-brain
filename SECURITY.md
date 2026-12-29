@@ -171,7 +171,8 @@ AI answers are treated as untrusted, since text in a paper can steer them.
   server it names (a `preconnect` link, a move to another address that is then refused), which no policy stops
   either, so a name of its choosing can get out, one server name at a time. No request follows. One setting, off by default, opens the network
   half of that: *Settings, Permissions, Interactive pages may use the internet*. With it on a page may load
-  libraries and data over https (never http, so nothing on this computer or your network), and the AI is told it
+  libraries and data over https (never http, so nothing on this computer or your network unless it answers over https,
+  as a router's own page may), and the AI is told it
   may. The frame stays sealed from the app, your library and your files. What you accept by switching it on: a
   page is code an AI wrote, and it could send what is written in it, which may quote your papers, to a server on
   the internet.
@@ -187,8 +188,9 @@ AI answers are treated as untrusted, since text in a paper can steer them.
 - **Library zips** never import `state/library.json`, `state/papers.json` or `state/linked.json` (where the
   documents, papers and linked folders are): a zip can't point the library at folders it chooses. A linked
   paper's file must stay inside its linked folder. A library's privacy settings (`state/privacy.json`: what is private
-  by default, web search and the one-time confirmation that your own writing may go along with it) do come with a zip,
-  so that you can move your own library: when they allow more than a new library's, the import says what. The whole archive's compression ratio is checked once it
+  by default, web search, whether an AI on this computer reads private items) do come with a zip,
+  so that you can move your own library: when they allow more than a new library's, the import says what. The one-time
+  confirmation that your own writing may go along with a web search does not come along: the app asks again. The whole archive's compression ratio is checked once it
   unpacks to more than 64 MB. (Restoring your own backup therefore asks you to add linked folders again.)
 - **PowerPoint templates** are checked before unpacking: at most 150 MB per part, 400 MB in total, 20,000 parts.
 - **The extension's annotate mode** ignores events a page script makes (`isTrusted`), so a page can't save text
@@ -225,9 +227,10 @@ same-origin GET requests with a relative image URL; exported reading-list sites 
 
   The time limit by the clock applies everywhere. These limits protect against runaway files only: time,
   memory, size. They are **not a sandbox**. The child process still runs as you, with your access to your
-  files and the network, so a PDF that took over the parser could do what you can do. The limits also
-  cover reading a PDF's text at import, not every later use: drawing a page (a scan, a page shown to the
-  AI) and writing an annotated copy open the stored PDF in the app's own process.
+  files and the network, so a PDF that took over the parser could do what you can do. The limits
+  cover reading a PDF's text and drawing its pages (a scan, a page shown to the AI, a figure on a slide), not every
+  use: counting pages, finding a caption, looking for figures on a scanned page and writing an annotated copy open
+  the stored PDF in the app's own process.
 - **Note and topic files** (Markdown with YAML properties, maybe edited elsewhere): YAML is loaded with
   the safe loader, at most 1 MB, and refused if its aliases expand into too much data or refer to
   themselves, or if it holds a value that does not exist (30 February). A file whose properties are refused, or that is

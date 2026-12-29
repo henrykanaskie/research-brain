@@ -513,7 +513,7 @@ def test_an_import_says_what_the_librarys_own_settings_allow(dirs, monkeypatch):
     note = ("Notes/a.md", "---\nid: a\n---\nx")
     wide = {"private_by_default": ["paper"], "web_search": True, "web_with_attachments": True, "private_ok_for_local_ai": True}
     all_of_it = ["the AI may read new notes and questions and highlights of yours unless you mark them private",
-                 "the AI may search the web", "your own writing may go along with a web search without asking you first",
+                 "the AI may search the web",
                  "an AI on this computer may read private items"]
     for i, (settings, says) in enumerate([(wide, all_of_it), ({"web_search": True}, all_of_it[1:2]), (None, []), ([1], []),
                                           ({"private_by_default": ["note", "question"]}, [])]):
@@ -523,8 +523,8 @@ def test_an_import_says_what_the_librarys_own_settings_allow(dirs, monkeypatch):
     lib = dirs / "data" / "profiles" / "p0"
     monkeypatch.setattr(privacy, "_store", type("S", (), {"root": lib}))
     monkeypatch.setattr(privacy, "_settings_cache", None)
-    got = privacy.settings()  # as they were in the library: nothing is changed for you
-    assert got["web_search"] and got["web_with_attachments"] and got["private_by_default"] == ["paper"]
+    got = privacy.settings()  # as they were in the library, but for a yes that only the person asking can give
+    assert got["web_search"] and got["private_by_default"] == ["paper"] and not got["web_with_attachments"]
     r = _cli("import", str(dirs / "0.zip"), "--profile", "cli", env={"RB_DATA_DIR": str(dirs / "data")})
     assert r.returncode == 0 and "Settings that came with this library: the AI may read" in r.stdout, r.stdout + r.stderr
 

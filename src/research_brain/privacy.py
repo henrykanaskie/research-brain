@@ -188,6 +188,18 @@ def _settings_from(data: dict) -> dict:
     return out
 
 
+def confirm_again(state: Path) -> None:
+    """Takes "my own writing may go along with a web search" out of a library that comes from a file: the app asks each
+    person that once, and whoever said yes there may be someone else. The rest of its settings stay."""
+    p = state / SETTINGS_FILE
+    try:
+        data = json.loads(p.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return
+    if isinstance(data, dict) and data.pop("web_with_attachments", None):
+        p.write_text(json.dumps(data, indent=1), encoding="utf-8")
+
+
 def more_open(state: Path) -> list[str]:
     """What the privacy.json in a library's state folder allows beyond a new library's settings, in plain words: told
     when a library comes from a file, since the person who opened it to all this may be someone else."""
@@ -200,7 +212,6 @@ def more_open(state: Path) -> list[str]:
     shared = [words[k] for k in ("note", "question", "fragment") if k not in s["private_by_default"]]
     return ([f"the AI may read new {' and '.join(shared)} of yours unless you mark them private"] if shared else []) + [
         said for key, said in (("web_search", "the AI may search the web"),
-                               ("web_with_attachments", "your own writing may go along with a web search without asking you first"),
                                ("private_ok_for_local_ai", "an AI on this computer may read private items")) if s[key]]
 
 

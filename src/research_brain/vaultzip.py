@@ -313,6 +313,7 @@ def import_zip(src: Path, target: Path) -> dict:
     target = Path(target)
     if target.exists() and any(target.iterdir()):
         raise ZipImportError(f"{target} isn't empty; import into a new profile instead", 409)
+    from .privacy import confirm_again, more_open
     try:
         zf = zipfile.ZipFile(src)
     except (zipfile.BadZipFile, NotImplementedError, ValueError, OverflowError, struct.error):  # (each for a list of
@@ -355,6 +356,7 @@ def import_zip(src: Path, target: Path) -> dict:
                 written += 1
             for name in LOCAL_STATE:  # and whatever else this disk opens under one of these names
                 (tmp / "state" / name).unlink(missing_ok=True)
+            confirm_again(tmp / "state")
             if target.exists():
                 target.rmdir()
             from . import fsio as _fsio  # Windows: retried while a scanner or sync client holds the file
@@ -363,7 +365,6 @@ def import_zip(src: Path, target: Path) -> dict:
             shutil.rmtree(tmp, ignore_errors=True)
             raise
     _documents_out(target)
-    from .privacy import more_open
     from .profiles import _count_notes
     notes = _count_notes(target)
     return {"files": written, "notes": notes, "skipped": skipped[:50], "skipped_count": len(skipped),
