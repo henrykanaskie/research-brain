@@ -245,6 +245,9 @@ def test_an_import_says_what_was_left_out_and_what_the_library_allows(engine, sr
             msg = page.locator("#library-settings .ls-msg")
             expect(msg).to_contain_text("1 file was left out: tools/run.sh", timeout=20000)
             expect(msg).to_contain_text("Settings that came with it: the AI may search the web. Change them in")
+            box = msg.locator(".dup-box")  # not a part of the small grey line: the box the app asks you to look at
+            expect(box).to_contain_text("the AI may search the web")
+            expect(box).to_be_in_viewport()
             expect(page.locator("#library-settings")).to_contain_text(f"theirs-{engine}")
             _shot(page, f"import-says-{engine}")
         finally:

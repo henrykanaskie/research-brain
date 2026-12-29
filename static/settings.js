@@ -85,6 +85,7 @@
   .ls-usage-sum { font: 12.5px/1.5 var(--sans); color: var(--ink); font-variant-numeric: tabular-nums; }
   .ls-usage-sum .m { color: var(--ink-2); }
   .ls-msg.err { color: var(--red); }
+  .ls-msg .dup-box { color: var(--ink); }
   .rb-profile-tag { margin-left: 8px; font: 500 11.5px/1 var(--sans); color: var(--ink-2); border: 1px solid var(--rule);
     border-radius: 3px; padding: 3px 6px; cursor: pointer; background: transparent; }
   .rb-profile-tag:hover { color: var(--ink); }
@@ -201,7 +202,11 @@
     } catch (e) { toast(`Couldn’t load settings. ${e.message}`, 'error'); return; }
     LIB = lib; renderTag();
     const msg = el('div', { class: 'ls-msg', role: 'status' });
-    const say = (t, err) => { msg.textContent = t; msg.classList.toggle('err', !!err); };
+    const say = (t, err, notice) => {  // `notice`: something to look at and not only to know, in a box of its own
+      msg.replaceChildren(t, ...(notice ? [el('div', { class: 'dup-box', text: notice })] : []));
+      msg.classList.toggle('err', !!err);
+      if (notice) msg.scrollIntoView({ block: 'center' });
+    };
 
     // Library
     const libSec = el('section', { class: 'ls-sec' },
@@ -1207,8 +1212,9 @@
           say(`Importing ${f.name}…`);
           const r = await api(url, { method: 'POST', headers: { 'Content-Type': 'application/zip' }, body: f });
           // (Settings opened again, with the new profile in the list: said there, the old line is gone with the old window)
-          const tell = (open && await openSettings('profiles')) || say;
-          tell(`Imported ${r.notes} ${r.notes === 1 ? 'note' : 'notes'} into profile “${name}”. Switch to it under Profiles.${r.skipped_count ? ` ${r.skipped_count} ${r.skipped_count === 1 ? 'file was' : 'files were'} left out: ${r.skipped.slice(0, 5).join(', ')}${r.skipped_count > 5 ? ' and more' : ''}.` : ''}${(r.allows || []).length ? ` Settings that came with it: ${r.allows.join('; ')}. Change them in Library settings, Permissions, after switching to it.` : ''}`);
+          const allows = (r.allows || []).length ? `Settings that came with it: ${r.allows.join('; ')}. Change them in Library settings, Permissions, after switching to it.` : '';
+          const tell = ((open || allows) && await openSettings('profiles')) || say;
+          tell(`Imported ${r.notes} ${r.notes === 1 ? 'note' : 'notes'} into profile “${name}”. Switch to it under Profiles.${r.skipped_count ? ` ${r.skipped_count} ${r.skipped_count === 1 ? 'file was' : 'files were'} left out: ${r.skipped.slice(0, 5).join(', ')}${r.skipped_count > 5 ? ' and more' : ''}.` : ''}`, false, allows);
           return;
         } catch (e) {
           say(`Import failed. ${e.message}`, true);
