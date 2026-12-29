@@ -529,6 +529,55 @@ def test_an_import_says_what_the_librarys_own_settings_allow(dirs, monkeypatch):
     assert r.returncode == 0 and "Settings that came with this library: the AI may read" in r.stdout, r.stdout + r.stderr
 
 
+def test_a_library_zip_brings_what_you_made_and_nothing_that_points_somewhere(dirs, monkeypatch):
+    """Only the files of state/ named in vaultzip.STATE_FILES and STATE_DIRS come in. One left off a list of what to
+    leave out, state/backup.json, had the whole library copied to a folder that the zip chose."""
+    from research_brain import snapshots, vaultzip, weeks
+    c, server = load_server(monkeypatch, vault=dirs / "v")
+    yours = ["meta.json", "review.json", "engagement.json", "ui.json", "privacy.json", "private_seen.json", "region_names.json",
+             "region_ai_names.json", "region_made_names.json", "region-names-asked.json", "subsections.json", "placed.json",
+             "not_duplicates.json", "details-checked.json", "block-repairs.json", "acquire.json", "access.json",
+             "ref-explorer-cache.json", "finder.json", "novelty.json", "novelty-ckpt/0123456789ab.json", "ai_log.jsonl",
+             "ai_log.1.jsonl", "ai_replies.jsonl", "ai_replies.1.jsonl", "chats/library.json", "chats/paper-a.json",
+             "questions/q.json", "ai-summaries/a.json", "weeks/settings.json", "weeks/activity.jsonl",
+             "weeks/activity.1.jsonl", "weeks/2026-W50.json", "review.json.corrupt-20260101-120000"]
+    not_yours = ["backup.json", "Backup.JSON", "papers.json", "library.json", "linked.json", "made-later.json", "run.sh",
+                 "chats/run.sh", "chats/deep/x.json", "weeks/other.json", "backup.json.corrupt-20260101-120000"]
+    out = dirs / "chosen by the zip"
+    texts = {"backup.json": json.dumps({"choice": "set", "destination": str(out)}), "meta.json": '{"schema": 1}',
+             "weeks/settings.json": '{"on": true, "hosted_ok": true}'}
+    z = _zip(dirs / "l.zip", [("Notes/a.md", "---\nid: a\n---\nx")] + [(f"state/{n}", texts.get(n, "{}")) for n in yours + not_yours])
+    lib = dirs / "new"
+    res = vaultzip.import_zip(z, lib)
+    assert {p.relative_to(lib / "state").as_posix() for p in (lib / "state").rglob("*") if p.is_file()} - {"library.json"} == set(yours)
+    assert res["skipped"] == [f"state/{n}" for n in not_yours]
+    assert snapshots.next_run(snapshots.load_config(lib)) is None and not out.exists()
+    monkeypatch.setattr(weeks, "_store", type("S", (), {"root": lib}))  # still kept, but sent to an AI only once you say so
+    assert weeks.settings() == {"on": True, "hosted_ok": False}
+
+
+def test_an_export_leaves_out_what_an_import_would_and_your_own_library_moves_whole(tmp_path):
+    from research_brain import vaultzip
+    v = tmp_path / "v"
+    _vault(v)
+    (v / "state" / "backup.json").write_text('{"choice": "set", "destination": "/Volumes/Backup"}')
+    vaultzip.export_zip(v, tmp_path / "l.zip")
+    assert "state/backup.json" not in zipfile.ZipFile(tmp_path / "l.zip").namelist()
+    assert vaultzip.import_zip(tmp_path / "l.zip", tmp_path / "new")["skipped"] == []
+
+
+def test_an_import_says_which_questions_search_by_themselves(tmp_path):
+    """A question's reach (Scout, Agent) is in its file and starts searches once a day or a week without a click."""
+    from research_brain import vaultzip
+    def q(name, *props):
+        return f"Questions/{name}.md", "\n".join(["---", f"id: {name}", "type: question", *props, "---", "why?"])
+    z = _zip(tmp_path / "l.zip", [q("a", "reach: agent", "private: false"), q("b", "reach: scout", "private: false"),
+                                  q("c", "reach: agent"), q("d", "reach: library", "private: false"),
+                                  q("e", "reach: agent", "private: false", "question_status: answered"), q("f", "reach: [")])
+    assert vaultzip.import_zip(z, tmp_path / "new")["allows"] == [
+        "2 questions look for published papers by themselves, 1 of them with your AI (each question's reach says so)"]
+
+
 def test_a_library_zip_that_cannot_be_unpacked_says_which_file_and_leaves_nothing(dirs, monkeypatch):
     """A password, a damaged file, an unknown packing, a name too long for this disk, a file where a folder should be: each
     was a bare server error, and left an empty profile whose name was then taken."""

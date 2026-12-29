@@ -16,7 +16,8 @@ Import: only into a NEW, EMPTY vault (a new profile), never on top of an existin
 be overwritten. Every entry is checked before anything is written:
 - no absolute paths, drive letters, ".." (with either slash), NUL bytes, or symlinks (zip-slip);
 - the resolved destination must stay inside the target folder;
-- only known top-level folders are extracted (others are skipped and reported);
+- only known top-level folders are extracted, and of state/ only the files named in STATE_FILES and STATE_DIRS
+  (others are skipped and reported);
 - caps on entry count, per-file and total uncompressed size, and compression ratio (zip bombs).
 A zip whose files all sit under one top folder (e.g. "vault/notes/...") is accepted too, and so is a zip
 from before the readable layout (notes/, pdfs/, topics/): the library is upgraded when it is first opened
@@ -27,6 +28,7 @@ from __future__ import annotations
 import datetime as dt
 import json
 import os
+import re
 import shutil
 import stat
 import struct
@@ -44,9 +46,26 @@ EXPORT_DIRS = (*DOC_DIRS, *APP_DIRS)
 TOP_DIRS = (*EXPORT_DIRS, *LEGACY_DIRS)
 NOTE_DIRS = (*TYPE_DIRS.values(), "notes")
 # where this computer keeps things (absolute paths: the papers folder, the documents folder, linked folders of
-# PDFs): meaningless on another one, and never taken from a zip, since a zip from someone else could otherwise
-# point them anywhere (move the documents into a folder it chose, sweep ~ into the next export, serve /etc files)
-LOCAL_STATE = ("papers.json", "library.json", "linked.json")
+# PDFs, the folder for backups): meaningless on another one, so not exported
+LOCAL_STATE = ("papers.json", "library.json", "linked.json", "backup.json")
+# What a zip may bring into state/: what you made or decided, and what was found for it. Anything else stays out and is
+# named, LOCAL_STATE first of all: a zip from someone else could point those folders anywhere (move the documents
+# into a folder it chose, back the whole library up to one, sweep ~ into the next export, serve /etc files). A new file
+# of the app in state/ belongs on this list only when it points at no place, starts nothing and allows nothing.
+STATE_FILES = frozenset((
+    "meta.json",                                            # the library's format
+    "review.json", "engagement.json",                       # your reading and reviews
+    "ui.json",                                              # how the pages look
+    "privacy.json",                                         # what is private by default (see confirm_again, more_open)
+    "private_seen.json",                                    # what was private (keeps more private, never less)
+    "region_names.json", "region_ai_names.json", "region_made_names.json", "region-names-asked.json",
+    "subsections.json", "placed.json",                      # your regions
+    "not_duplicates.json", "details-checked.json", "block-repairs.json",  # decided or done once
+    "acquire.json", "access.json", "ref-explorer-cache.json",  # what was found online for your papers
+    "finder.json", "novelty.json",                          # searches and research runs, finished or cut off: none goes on by itself
+    "ai_log.jsonl", "ai_log.1.jsonl", "ai_replies.jsonl", "ai_replies.1.jsonl"))  # what was sent to an AI
+STATE_DIRS = {"chats": r".+\.json", "questions": r".+\.json", "ai-summaries": r".+\.json", "novelty-ckpt": r".+\.json",
+              "weeks": r"settings\.json|activity(?:\.1)?\.jsonl|\d{4}-W\d\d\.json"}  # {folder: the names in it}
 SKIP_DIRS = {".index", ".trash", ".git"}  # (the app's own exports/ and backups/ are not in EXPORT_DIRS; such a folder in Notes/ is yours)
 MAX_ENTRIES = int(os.environ.get("RB_IMPORT_MAX_ENTRIES", "200000"))
 MAX_TOTAL = int(os.environ.get("RB_IMPORT_MAX_GB", "50")) << 30
@@ -226,6 +245,15 @@ def _safe_name(name: str) -> PurePosixPath:
     return PurePosixPath(name)
 
 
+def _state_comes_in(parts: tuple[str, ...]) -> bool:
+    """Whether a zip may bring this file of state/ (`parts` after "state"). The names are compared exactly, so another
+    spelling that a disk would open as one of the others is not on the list either."""
+    name = parts[-1].split(".corrupt-")[0]  # (one that was set aside, fsio.set_aside: nothing reads it but you)
+    if len(parts) == 1:
+        return name in STATE_FILES
+    return len(parts) == 2 and re.fullmatch(STATE_DIRS.get(parts[0], r"(?!)"), name) is not None
+
+
 def _on_disk(name: str) -> str:
     """The name as a Mac's or a Windows disk tells files apart: Library.JSON and "library.json." are library.json."""
     return name.casefold().rstrip(". ")
@@ -288,7 +316,7 @@ def plan(zf: zipfile.ZipFile) -> tuple[list[tuple[zipfile.ZipInfo, PurePosixPath
         if len(rel.parts) < 2 or rel.parts[0] not in TOP_DIRS or any(_on_disk(p) in SKIP_DIRS for p in rel.parts):
             skipped.append(info.filename)
             continue
-        if rel.parts[0] == "state" and len(rel.parts) == 2 and _on_disk(rel.name) in LOCAL_STATE:
+        if rel.parts[0] == "state" and not _state_comes_in(rel.parts[1:]):
             skipped.append(info.filename)
             continue
         if info.file_size > MAX_FILE:
@@ -354,8 +382,6 @@ def import_zip(src: Path, target: Path) -> dict:
                            else "is damaged in the zip, or packed in a way research brain can't read")
                     raise ZipImportError(f"{_shown(info.filename)} {why}. Nothing was imported.") from e
                 written += 1
-            for name in LOCAL_STATE:  # and whatever else this disk opens under one of these names
-                (tmp / "state" / name).unlink(missing_ok=True)
             confirm_again(tmp / "state")
             if target.exists():
                 target.rmdir()
@@ -368,7 +394,42 @@ def import_zip(src: Path, target: Path) -> dict:
     from .profiles import _count_notes
     notes = _count_notes(target)
     return {"files": written, "notes": notes, "skipped": skipped[:50], "skipped_count": len(skipped),
-            "manifest": manifest, "path": str(target), "allows": more_open(target / "state")}
+            "manifest": manifest, "path": str(target), "allows": more_open(target / "state") + _searches(target)}
+
+
+def _searches(target: Path) -> list[str]:
+    """What an imported library's questions do without a click, in plain words: one whose reach is Scout or Agent looks
+    for published papers once a day, and with your AI once a week (app/questions.py scout_due)."""
+    import yaml
+
+    from . import paths
+    from .privacy import explicit_flag, settings_in
+    from .scout import SCOUTING
+    from .store import load_frontmatter
+    docs = paths.documents_dir(target)
+    hidden = "question" in settings_in(target / "state")["private_by_default"]
+    found = []
+    for d in {docs / name for name in TYPE_DIRS.values()} | {target / "notes"}:
+        for p in d.rglob("*.md") if d.is_dir() else ():
+            text = p.read_text(encoding="utf-8", errors="replace")
+            front = text[4:text.find("\n---", 3)] if text.startswith("---\n") else ""
+            if "reach" not in front:
+                continue
+            try:
+                q = load_frontmatter(front)
+            except yaml.YAMLError:  # (a question that can't be read counts as private)
+                continue
+            if not isinstance(q, dict) or q.get("type") != "question" or (q.get("question_status") or "open") != "open":
+                continue
+            flag = explicit_flag(q)
+            if str(q.get("reach")).strip().lower() in SCOUTING and not (hidden if flag is None else flag):
+                found.append(str(q["reach"]).strip().lower())
+    if not found:
+        return []
+    n, ai = len(found), found.count("agent")
+    return [(f"{n} questions look for published papers by themselves" if n > 1 else "1 question looks for published papers by itself")
+            + (f", {ai} of them with your AI" if ai and n > 1 else ", with your AI" if ai else "")
+            + (" (each question's reach says so)" if n > 1 else " (its reach says so)")]
 
 
 def _documents_out(target: Path) -> None:

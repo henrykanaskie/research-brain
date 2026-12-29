@@ -189,25 +189,31 @@ def _settings_from(data: dict) -> dict:
 
 
 def confirm_again(state: Path) -> None:
-    """Takes "my own writing may go along with a web search" out of a library that comes from a file: the app asks each
-    person that once, and whoever said yes there may be someone else. The rest of its settings stay."""
-    p = state / SETTINGS_FILE
+    """Takes "my own writing may go along with a web search" and "send my weeks to the AI without asking" out of a
+    library that comes from a file: the app asks each person that once, and whoever said yes there may be someone else.
+    The rest of its settings stay."""
+    for p, answer in ((state / SETTINGS_FILE, "web_with_attachments"), (state / "weeks" / "settings.json", "hosted_ok")):
+        try:
+            data = json.loads(p.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        if isinstance(data, dict) and data.pop(answer, None):
+            p.write_text(json.dumps(data, indent=1), encoding="utf-8")
+
+
+def settings_in(state: Path) -> dict:
+    """The settings in a library's state folder, for one that is not the library in use."""
     try:
-        data = json.loads(p.read_text(encoding="utf-8"))
+        data = json.loads((state / SETTINGS_FILE).read_text(encoding="utf-8"))
     except (OSError, ValueError):
-        return
-    if isinstance(data, dict) and data.pop("web_with_attachments", None):
-        p.write_text(json.dumps(data, indent=1), encoding="utf-8")
+        data = {}
+    return _settings_from(data if isinstance(data, dict) else {})
 
 
 def more_open(state: Path) -> list[str]:
     """What the privacy.json in a library's state folder allows beyond a new library's settings, in plain words: told
     when a library comes from a file, since the person who opened it to all this may be someone else."""
-    try:
-        data = json.loads((state / SETTINGS_FILE).read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return []
-    s = _settings_from(data if isinstance(data, dict) else {})
+    s = settings_in(state)
     words = {"note": "notes", "question": "questions", "fragment": "highlights"}
     shared = [words[k] for k in ("note", "question", "fragment") if k not in s["private_by_default"]]
     return ([f"the AI may read new {' and '.join(shared)} of yours unless you mark them private"] if shared else []) + [

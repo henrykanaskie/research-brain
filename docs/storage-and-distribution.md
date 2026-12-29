@@ -282,7 +282,8 @@ New migrations are added to `MIGRATIONS` and must be idempotent.
   checked entry by entry before anything is written:
   - no absolute paths, drive letters, backslashes, `..` or symlinks (zip-slip);
   - every resolved path must stay inside the target folder;
-  - only the known top-level folders are extracted;
+  - only the known top-level folders are extracted, and of `state/` only what is yours: where this computer keeps
+    things (the papers folder, linked folders, the backup folder) is chosen again;
   - entry count, file size, total size and compression ratio are capped (zip bombs).
 
   Then the library is migrated if needed, and you can switch to it.

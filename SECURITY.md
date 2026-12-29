@@ -185,13 +185,25 @@ AI answers are treated as untrusted, since text in a paper can steer them.
   sandboxed ```page block can't use it to open a URL in the default browser.
 - **Responses** send `X-DNS-Prefetch-Control: off` (a link's host name can't leak data to a DNS server without
   a click), and SVG and XML documents get the same Content-Security-Policy as HTML.
-- **Library zips** never import `state/library.json`, `state/papers.json` or `state/linked.json` (where the
-  documents, papers and linked folders are): a zip can't point the library at folders it chooses. A linked
+- **Library zips** bring into `state/` only the files on a list (`STATE_FILES` and `STATE_DIRS` in
+  `src/research_brain/vaultzip.py`): what you made or decided (chats, evidence, reviews, regions, research runs, weeks)
+  and what was found for it. Everything else stays out and is named after the import, first of all the files that
+  say where things are: `state/library.json`, `state/papers.json`, `state/linked.json` and `state/backup.json` (the
+  documents, papers and linked folders, and the folder the library is backed up to). So a zip can't point the library
+  or its backups at a folder it chooses. A linked
   paper's file must stay inside its linked folder. A library's privacy settings (`state/privacy.json`: what is private
   by default, web search, whether an AI on this computer reads private items) do come with a zip,
   so that you can move your own library: when they allow more than a new library's, the import says what. The one-time
-  confirmation that your own writing may go along with a web search does not come along: the app asks again. The whole archive's compression ratio is checked once it
-  unpacks to more than 64 MB. (Restoring your own backup therefore asks you to add linked folders again.)
+  confirmation that your own writing may go along with a web search does not come along, nor the one that your weeks may go to
+  the AI without asking: the app asks again. What a zip does bring that acts without a click is a question's reach: one set to
+  Scout or Agent looks for published papers once a day, and with your AI once a week. The import says how many there are.
+  Nothing else in a zip starts by itself but the pages in its chats (above): research runs that were cut off, videos and
+  code wait for a click, and jobs, automatic .bib files, slide templates and citation styles are not in a zip. The whole
+  archive's compression ratio is checked once it unpacks to more than 64 MB. (After importing your own library you choose the
+  backup folder and add linked folders again.)
+- **A library folder from someone else, opened as it is** (a profile made with the path of an existing library, a synced or
+  shared folder) is not checked like a zip: its `state/` is used as it stands, with the folders it names for documents,
+  papers, linked PDFs and backups. Open only a folder you trust that way, or ask for a library zip.
 - **PowerPoint templates** are checked before unpacking: at most 150 MB per part, 400 MB in total, 20,000 parts.
 - **The extension's annotate mode** ignores events a page script makes (`isTrusted`), so a page can't save text
   of its choosing as your highlight.
