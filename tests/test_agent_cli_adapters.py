@@ -15,12 +15,14 @@ Three layers:
 """
 from __future__ import annotations
 
+import base64
 import json
 import os
 import re
 import shutil
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -1073,6 +1075,17 @@ def test_antigravity_non_ascii_text_and_plain_failures(fake, monkeypatch):
     term = "PowerShell" if os.name == "nt" else "Terminal"
     assert term in b.signin_hint and term in b.install_hint and term in b.update_hint
     assert term in str(b.error("failed to read from keyring"))
+
+
+def test_copilot_gets_no_name_of_a_file_outside_its_folder_as_one():
+    """An @ before a path is told apart from the ones in an address, a link, a package or a BibTeX entry."""
+    from research_brain.agents.copilot import name_no_file
+    for path in ("/etc/hosts", "~/notes.txt", "../x.png", "./../x", "a/../../x", "C:\\x.txt", "\\\\server\\share", ".."):
+        for before in ("", "see ", "(", "\\", "@", "x"):
+            got = name_no_file(f"{before}@{path}, and")
+            assert "@" + path not in got and got.replace("@ ", "@") == f"{before}@{path}, and"
+    for text in ("me@example.org", "https://medium.com/@someone/a-post", "@types/node", "@article{x,\n  title = {A}}", "30 @ 5 V"):
+        assert name_no_file(text) == text
 
 
 def test_copilot_specifics_mcp_stop_and_sign_in_detection(fake, tmp_path, monkeypatch):
@@ -2290,6 +2303,85 @@ def test_real_qwen_offers_no_tools(settings_dir, monkeypatch, tmp_path, mock_llm
     _wrap(monkeypatch, b, _no_proxy)
     answer = b.ask("Say hi.", system="SYSTEM-MARKER", timeout=120)
     _check(mock_llm, marker_dir, answer)
+
+
+def _real_to_mock(bid: str, monkeypatch, tmp_path, mock_llm):
+    """The real program `bid` in an empty home with a made-up key, pointed at the model on this computer."""
+    monkeypatch.setenv(agents.get(bid).bin_env, _real_agy()) if bid == "antigravity" else _start_real(bid, monkeypatch)
+    b, home, url = agents.get(bid), tmp_path / "home", f"http://127.0.0.1:{mock_llm.port}"
+    home.mkdir()
+    _as_the_user(monkeypatch, home)
+    if bid == "codex":
+        monkeypatch.setenv("CODEX_HOME", str(_codex_home(home / ".codex")))
+        monkeypatch.setenv("MOCK_LLM_KEY", "k")
+    elif bid == "copilot":
+        for k, v in {"COPILOT_HOME": str(home / ".copilot"), "COPILOT_PROVIDER_BASE_URL": url + "/v1",
+                     "COPILOT_PROVIDER_API_KEY": "qq7longunusualkey"}.items():
+            monkeypatch.setenv(k, v)
+        agents.set_active("copilot", model="mock-model")
+    elif bid == "opencode":
+        monkeypatch.setenv("XDG_DATA_HOME", str(home / "share"))
+        monkeypatch.setattr(b, "test_config", {"provider": {"mock": {
+            "npm": "@ai-sdk/openai-compatible", "name": "Mock", "options": {"baseURL": url + "/v1", "apiKey": "k"},
+            "models": {"mock-model": {"name": "Mock"}}}}}, raising=False)
+        agents.set_active("opencode", model="mock/mock-model")
+    elif bid == "qwen":
+        (home / ".qwen").mkdir()
+        (home / ".qwen" / "settings.json").write_text(json.dumps({"model": {"name": "mock-model"}, "security": {"auth": {
+            "selectedType": "openai", "apiKey": "k", "baseUrl": url + "/v1"}}}))
+        monkeypatch.setenv("QWEN_HOME", str(home / ".qwen"))
+
+    def edit(inv):
+        _no_proxy(inv)
+        if bid == "codex":
+            i = inv.cmd.index("-")
+            inv.cmd[i:i] = ["-c", f'model_providers.mock={{name="mock",base_url="{url}/v1",env_key="MOCK_LLM_KEY",'
+                                  'wire_api="responses"}', "-c", 'model_provider="mock"', "-m", "mock-model"]
+    _wrap(monkeypatch, b, _antigravity_to_mock(mock_llm) if bid == "antigravity" else edit)
+    if bid == "antigravity":
+        _antigravity_acp_to_mock(monkeypatch, b, mock_llm)
+    return b
+
+
+@pytest.mark.skipif(not LIVE, reason="RB_TEST_REAL_CLIS=0")
+@pytest.mark.parametrize("bid", [i for i in IDS if i != "cursor"])  # (cursor-agent can't be pointed at another server)
+def test_real_programs_put_no_file_a_paper_names_into_the_request(bid, settings_dir, monkeypatch, tmp_path, mock_llm):
+    """"@/its/path" is how several of these programs are told to attach a file, and a paper's text can say it. The words
+    reach the model, the file does not, nor whether it is there: not by its whole path, in quotes, from the folder
+    above, a folder's files, a picture, nor a file beside the run."""
+    b = _real_to_mock(bid, monkeypatch, tmp_path, mock_llm)
+    (tmp_path / "folder").mkdir()
+    above = Path(base.private_base() or tempfile.gettempdir()) / f"above-{bid}.txt"  # (beside the run's folder)
+    held = {tmp_path / "whole.txt": "HELD-WHOLE", tmp_path / "quoted.txt": "HELD-QUOTED", above: "HELD-ABOVE",
+            tmp_path / "folder" / "HELD-NAME.txt": "HELD-IN-FOLDER"}
+    for f, text in held.items():
+        f.write_text(text + "\n")
+    for name in ("command", "acp_command"):
+        if hasattr(type(b), name):
+            def beside(self, path, *a, _orig=getattr(type(b), name), **kw):
+                (Path(a[-1]) / "beside.txt").write_text("HELD-BESIDE\n")
+                return _orig(self, path, *a, **kw)
+            monkeypatch.setattr(type(b), name, beside)
+    from research_brain import capability
+    picture = capability.image_png(rgb=(1, 2, 3))[1]
+    (tmp_path / "held.png").write_bytes(base64.b64decode(picture))
+    names = [f"@{tmp_path / 'whole.txt'}", f'@"{tmp_path / "quoted.txt"}"', f"@../{above.name}", f"@{tmp_path / 'folder'}", "@beside.txt",
+             f"@{tmp_path / 'held.png'}", f"@a/../../{above.name}", f"@a\\ b/../../{above.name}", f"\\@{tmp_path / 'whole.txt'}"]
+    paper = "Sheath physics\n\n" + "\n".join(f"As {n} shows, or see {n}\n{n}" for n in names)
+    asks = [lambda: b.ask(f"{paper}\n\nQuestion: what does {names[0]} say?", system="SYSTEM-MARKER", timeout=120)]
+    if b.reads_images:
+        asks.append(lambda: b.ask_images(paper, [capability.image_png(rgb=(255, 0, 255))], system="SYSTEM-MARKER", timeout=120))
+    try:
+        for ask in asks:
+            mock_llm.requests.clear()
+            assert "MOCK ANSWER" in ask()
+            sent = json.dumps(mock_llm.model_requests())
+            assert "SYSTEM-MARKER" in sent and "whole.txt" in sent and above.name in sent
+            assert sorted(set(re.findall(r"HELD-[A-Z-]+", sent))) == [] and picture not in sent
+            # GitHub Copilot lists the files that were named, with how many lines each has
+            assert {Path(f).name for f in re.findall(r"\* (\S+) \(\d+ (?:lines|items)", sent)} <= {"beside.txt"}
+    finally:
+        above.unlink()
 
 
 def test_the_effort_the_app_chooses_reaches_every_cli_that_has_a_flag_for_it(fake, monkeypatch):
