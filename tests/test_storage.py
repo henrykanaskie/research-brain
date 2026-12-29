@@ -486,6 +486,53 @@ def test_zip_import_refuses_slip_symlinks_and_bombs_and_unwraps_a_folder(tmp_pat
     assert vaultzip.import_zip(plain, tmp_path / "t5") and vaultzip.MAX_ENTRIES <= 200_000 and vaultzip.MAX_FILE <= 1 << 30
 
 
+def test_a_library_zip_keeps_every_file_whatever_it_is_called(tmp_path):
+    """Two names that are one file on this disk (their case, their Unicode form, or the very same name twice): the second
+    replaced the first without a word. A backslash, which a Mac's or Linux's file name may hold, had the whole library
+    refused, its own export included."""
+    from research_brain import vaultzip
+    pairs = [("Sheath", "sheath"), ("\u00e9lan", "e\u0301lan"), ("Twice", "Twice")]
+    with pytest.warns(UserWarning, match="Duplicate name"):
+        z = _zip(tmp_path / "l.zip", [(f"Notes/{n}.md", f"---\nid: p{i}{j}\n---\nnote {i}{j}")
+                                      for i, pair in enumerate(pairs) for j, n in enumerate(pair)])
+    res = vaultzip.import_zip(z, tmp_path / "new")
+    assert res["files"] == res["notes"] == 6 and res["skipped"] == []
+    assert sorted(p.read_text().split()[-1] for p in (tmp_path / "new" / "Notes").glob("*.md")) == ["00", "01", "10", "11", "20", "21"]
+    if os.name != "nt":
+        (tmp_path / "new" / "Notes" / "either\\or.md").write_text("---\nid: eo\n---\nmine")
+        vaultzip.export_zip(tmp_path / "new", tmp_path / "again.zip")
+        assert vaultzip.import_zip(tmp_path / "again.zip", tmp_path / "moved")["notes"] == 7
+        assert (tmp_path / "moved" / "Notes" / "either\\or.md").read_text().endswith("mine")
+
+
+def test_a_library_zip_that_cannot_be_unpacked_says_which_file_and_leaves_nothing(dirs, monkeypatch):
+    """A password, a damaged file, an unknown packing, a name too long for this disk, a file where a folder should be: each
+    was a bare server error, and left an empty profile whose name was then taken."""
+    from research_brain import vaultzip
+    c, server = load_server(monkeypatch, vault=dirs / "v")
+    good = _zip(dirs / "good.zip", [("Notes/a.md", "x" * 50), (vaultzip.MANIFEST, "[1]")]).read_bytes()
+
+    def bytes_at(offsets):  # {offset in the file's local header, in the list at the end: value}
+        raw = bytearray(good)
+        for sig, off, value in offsets:
+            k = raw.find(sig)
+            raw[k + off] = value
+        return bytes(raw)
+    here, there = b"PK\x03\x04", b"PK\x01\x02"
+    bad = {"password": (bytes_at([(here, 6, 1), (there, 8, 1)]), "password"),
+           "damaged": (good.replace(b"xxxxx", b"xxyxx", 1), "damaged"),
+           "unknown packing": (bytes_at([(here, 8, 97), (there, 10, 97)]), "damaged"),
+           "newer zip": (bytes_at([(there, 6, 99)]), "isn't a zip archive"),
+           "long name": (_zip(dirs / "long.zip", [("Notes/a.md", "x"), (f"Notes/{'n' * 300}.md", "x")]).read_bytes(), "can't be saved"),
+           "file and folder": (_zip(dirs / "f.zip", [("Notes/a.md", "x"), ("Notes/b", "x"), ("Notes/b/c.md", "x")]).read_bytes(), "Notes/b/c.md")}
+    for what, (raw, says) in bad.items():
+        r = c.post("/api/vault/import?profile=moved", content=raw, headers={"Content-Type": "application/zip"})
+        assert r.status_code == 400 and says in r.json()["detail"], (what, r.text)
+        assert list((dirs / "data" / "profiles").glob("*moved*")) == [], what
+    r = c.post("/api/vault/import?profile=moved", content=good, headers={"Content-Type": "application/zip"})
+    assert r.status_code == 201 and r.json()["manifest"] == {}, r.text
+
+
 def test_zip_api_export_and_import_into_new_profile(dirs, monkeypatch):
     c, server = load_server(monkeypatch, vault=dirs / "v")
     c.post("/api/notes", json={"title": "My idea", "type": "note"})

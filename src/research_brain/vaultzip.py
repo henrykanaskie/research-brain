@@ -14,7 +14,7 @@ is encrypted (app/vaultcrypt.py); the import decrypts it to a temp file first an
 
 Import: only into a NEW, EMPTY vault (a new profile), never on top of an existing library, so nothing can
 be overwritten. Every entry is checked before anything is written:
-- no absolute paths, drive letters, backslashes, "..", NUL bytes, or symlinks (zip-slip);
+- no absolute paths, drive letters, ".." (with either slash), NUL bytes, or symlinks (zip-slip);
 - the resolved destination must stay inside the target folder;
 - only known top-level folders are extracted (others are skipped and reported);
 - caps on entry count, per-file and total uncompressed size, and compression ratio (zip bombs).
@@ -29,10 +29,12 @@ import json
 import os
 import shutil
 import stat
+import struct
+import unicodedata
 import zipfile
 from pathlib import Path, PurePosixPath
 
-from . import __version__, vaultcrypt
+from . import __version__, diskspace, vaultcrypt
 from .layout import DOC_DIRS, PDFS_DIR, TYPE_DIRS
 
 MANIFEST = "research_brain-export.json"
@@ -212,14 +214,16 @@ def export_zip(vault: Path, dest: Path, include_pdfs: bool = True, include_onlin
 
 # ---------------------------------------------------------------- import
 def _safe_name(name: str) -> PurePosixPath:
-    if not name or "\x00" in name or "\\" in name:
+    if not name or "\x00" in name:
         raise ZipImportError(f"Unsafe path in the zip: {name!r}")
-    if name.startswith("/") or (len(name) > 1 and name[1] == ":"):
+    # judged as Windows reads it too, but a backslash is an ordinary character in the name of a file of a Mac or Linux:
+    # refusing it kept such a library from being moved at all
+    slashed = name.replace("\\", "/")
+    if slashed.startswith("/") or slashed[1:2] == ":":
         raise ZipImportError(f"Absolute path in the zip: {name!r}")
-    p = PurePosixPath(name)
-    if any(part in ("..", "") for part in p.parts if part != ".") or ".." in p.parts:
+    if ".." in PurePosixPath(slashed).parts:
         raise ZipImportError(f"Path escapes the folder: {name!r}")
-    return PurePosixPath(*[x for x in p.parts if x != "."])
+    return PurePosixPath(name)
 
 
 def _on_disk(name: str) -> str:
@@ -229,6 +233,27 @@ def _on_disk(name: str) -> str:
 
 def _is_symlink(info: zipfile.ZipInfo) -> bool:
     return info.create_system == 3 and stat.S_ISLNK(info.external_attr >> 16)
+
+
+def _shown(name: str) -> str:
+    return name if len(name) <= 120 else name[:120] + "..."
+
+
+def _new_file(dest: Path, numbers: dict[str, int]):
+    """`dest`, open for writing. Where this disk has a file of that name already ("Sheath.md" beside "sheath.md" from a
+    Linux library, the same name twice) the next one is "sheath 2.md": it used to replace the first without a word."""
+    key = unicodedata.normalize("NFC", str(dest)).casefold()
+    i, path = numbers.get(key, 1), dest
+    while True:
+        if i > 1:
+            path = dest.with_name(f"{dest.stem} {i}{dest.suffix}")
+        try:
+            f = open(path, "xb")
+        except (FileExistsError, IsADirectoryError):
+            i += 1
+            continue
+        numbers[key] = i
+        return f
 
 
 def plan(zf: zipfile.ZipFile) -> tuple[list[tuple[zipfile.ZipInfo, PurePosixPath]], list[str], dict]:
@@ -255,8 +280,9 @@ def plan(zf: zipfile.ZipFile) -> tuple[list[tuple[zipfile.ZipInfo, PurePosixPath
         if rel.as_posix() == MANIFEST:
             try:
                 with zf.open(info) as f:  # (no more of it is unpacked, however large it is)
-                    manifest = json.loads(f.read(100_000))
-            except ValueError:
+                    got = json.loads(f.read(100_000))
+                    manifest = got if isinstance(got, dict) else {}
+            except Exception:  # noqa: BLE001  (unreadable in any way: it only describes the library)
                 manifest = {}
             continue
         if len(rel.parts) < 2 or rel.parts[0] not in TOP_DIRS or any(_on_disk(p) in SKIP_DIRS for p in rel.parts):
@@ -289,34 +315,48 @@ def import_zip(src: Path, target: Path) -> dict:
         raise ZipImportError(f"{target} isn't empty; import into a new profile instead", 409)
     try:
         zf = zipfile.ZipFile(src)
-    except zipfile.BadZipFile:
-        raise ZipImportError("That file isn't a zip archive")
+    except (zipfile.BadZipFile, NotImplementedError, ValueError, OverflowError, struct.error):  # (each for a list of
+        raise ZipImportError("That file isn't a zip archive, or it is damaged")                 # files broken its way)
     with zf:
         keep, skipped, manifest = plan(zf)
-        target.mkdir(parents=True, exist_ok=True)
         root = target.resolve()
         tmp = root.with_name(f".{root.name}.importing")
         if tmp.exists():
             shutil.rmtree(tmp)
         tmp.mkdir(parents=True)
+        tmp = tmp.resolve()
+        numbers: dict[str, int] = {}
         try:
             written = 0
             for info, rel in keep:
-                dest = (tmp / Path(*rel.parts)).resolve()
-                if tmp.resolve() not in dest.parents:
-                    raise ZipImportError(f"Path escapes the folder: {info.filename!r}")
-                dest.parent.mkdir(parents=True, exist_ok=True)
-                with zf.open(info) as r, open(dest, "wb") as w:
-                    n = 0
-                    while chunk := r.read(1 << 20):
-                        n += len(chunk)
-                        if n > info.file_size or n > MAX_FILE:  # header lied about the size
-                            raise ZipImportError(f"{info.filename} is larger than its header says", 413)
-                        w.write(chunk)
+                try:
+                    dest = (tmp / Path(*rel.parts)).resolve()
+                    if tmp not in dest.parents:
+                        raise ZipImportError(f"Path escapes the folder: {info.filename!r}")
+                    dest.parent.mkdir(parents=True, exist_ok=True)
+                    with zf.open(info) as r, _new_file(dest, numbers) as w:
+                        n = 0
+                        while chunk := r.read(1 << 20):
+                            n += len(chunk)
+                            if n > info.file_size or n > MAX_FILE:  # header lied about the size
+                                raise ZipImportError(f"{info.filename} is larger than its header says", 413)
+                            w.write(chunk)
+                except ZipImportError:
+                    raise
+                except OSError as e:  # (a name longer than this disk takes; a full disk is said by the app itself)
+                    if diskspace.is_disk_full(e):
+                        raise
+                    raise ZipImportError(f"{_shown(info.filename)} can't be saved on this computer ({e.strerror or e}). "
+                                         "Nothing was imported.") from e
+                except Exception as e:  # what zipfile and its decompressors raise, each its own kind
+                    why = ("is protected with a password, which research brain can't ask for" if info.flag_bits & 1
+                           else "is damaged in the zip, or packed in a way research brain can't read")
+                    raise ZipImportError(f"{_shown(info.filename)} {why}. Nothing was imported.") from e
                 written += 1
             for name in LOCAL_STATE:  # and whatever else this disk opens under one of these names
                 (tmp / "state" / name).unlink(missing_ok=True)
-            target.rmdir()
+            if target.exists():
+                target.rmdir()
             from . import fsio as _fsio  # Windows: retried while a scanner or sync client holds the file
             _fsio.replace(tmp, target)
         except BaseException:
