@@ -1164,7 +1164,7 @@ def test_a_page_cant_call_out_over_webrtc(internet, page, listener, way):
     assert got == [], way
 
 
-# Every other way a web page has to send something: all of these at once, then those that move the page away, one by one.
+# Every other way a web page has to send something: all of these at once, then those that move the page away or open a window, one by one.
 AT_ONCE = """
 const url = (n) => U + n, add = (tag, props, where) => { const e = document.createElement(tag); Object.assign(e, props); (where || document.body).appendChild(e); return e; };
 const html = (s) => { const d = document.createElement('div'); document.body.appendChild(d); d.innerHTML = s; };
@@ -1185,7 +1185,6 @@ const WAYS = {
   dataworker: () => { new Worker('data:text/javascript,' + encodeURIComponent(worker('dataworker'))); },
   sharedworker: () => { new SharedWorker('data:text/javascript,' + encodeURIComponent(worker('sharedworker'))); },
   serviceworker: (u) => navigator.serviceWorker.register(u), worklet: (u) => new AudioContext().audioWorklet.addModule(u),
-  popup: (u) => { window.open(u); }, blanklink: (u) => add('a', { href: u, target: '_blank' }).click(), blankform: (u) => add('form', { action: u, target: '_blank' }).submit(),
 };
 for (const n in WAYS) { try { Promise.resolve(WAYS[n](url(n))).catch(() => {}); } catch (e) {} }
 html('tried them all');
@@ -1195,6 +1194,9 @@ MOVES = {
     "a refresh": "const m = document.createElement('meta'); m.httpEquiv = 'refresh'; m.content = '0;url=' + U + 'refresh'; document.head.appendChild(m);",
     "a link": "const a = document.createElement('a'); a.href = U + 'link'; document.body.appendChild(a); a.click();",
     "a form": "const f = document.createElement('form'); f.action = U + 'form'; f.method = 'post'; document.body.appendChild(f); f.submit();",
+    "a new window": "window.open(U + 'popup');",   # (each on its own: a page behind a new window stops drawing, and so loading)
+    "a link to a new window": "const a = document.createElement('a'); a.href = U + 'blanklink'; a.target = '_blank'; document.body.appendChild(a); a.click();",
+    "a form to a new window": "const f = document.createElement('form'); f.action = U + 'blankform'; f.target = '_blank'; document.body.appendChild(f); f.submit();",
     "a blob": "location.href = URL.createObjectURL(new Blob(['<script>new Image().src = \"' + U + 'blob\";</' + 'script>'], { type: 'text/html' }));",
 }
 
@@ -1220,7 +1222,10 @@ def web():
 
         def log_message(self, *a):
             pass
-    s = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+
+    class Server(http.server.ThreadingHTTPServer):
+        request_queue_size = 128   # (5 by default: thirty connections at once, and some were turned away)
+    s = Server(("127.0.0.1", 0), Handler)
     threading.Thread(target=s.serve_forever, daemon=True).start()
     yield s.server_address[1], asked, pages
     s.shutdown()
@@ -1236,7 +1241,7 @@ def test_what_the_next_test_tries_works_in_a_page_that_is_not_sealed(engine, web
     port, asked, pages = web
     at_once = {"fetch", "keepalive", "xhr", "socket", "events", "beacon", "image", "srcset", "poster", "video", "css", "cssimport", "font",
                "script", "module", "sheet", "preload", "modulepreload", "frame", "object", "embed", "svgimage", "svgfilter",
-               "blobworker", "dataworker", "sharedworker", "popup", "blanklink", "blankform"}
+               "blobworker", "dataworker", "sharedworker"}
     for name, js in {"at once": AT_ONCE, **MOVES}.items():
         asked.clear()
         pages["/plain"] = "<!doctype html><html><head></head><body>" + _sends(web, js) + "</body></html>"
