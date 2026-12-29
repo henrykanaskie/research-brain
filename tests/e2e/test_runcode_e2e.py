@@ -45,6 +45,41 @@ try:
     print('REACHED', r.status)
 except Exception as e:
     print('BLOCKED')"""
+# every way a worker has to send something, and what Python has of its own; U is a web server on this computer
+OUT = """import js
+from pyodide.code import run_js
+U = 'http://127.0.0.1:%d/'
+WAYS = {
+ 'fetch': "fetch(U + 'fetch', { mode: 'no-cors' })", 'keepalive': "fetch(U + 'keepalive', { mode: 'no-cors', method: 'POST', body: 'x', keepalive: true })",
+ 'xhr': "new Promise((ok, no) => { const x = new XMLHttpRequest(); x.open('GET', U + 'xhr'); x.onload = ok; x.onerror = no; x.send(); })",
+ 'socket': "new Promise((ok, no) => { const w = new WebSocket(U.replace('http', 'ws') + 'socket'); w.onopen = ok; w.onerror = no; })",
+ 'events': "new Promise((ok, no) => { const e = new EventSource(U + 'events'); e.onopen = ok; e.onerror = no; })",
+ 'script': "importScripts(U + 'script')", 'module': "import(U + 'module')", 'font': "new FontFace('f', 'url(' + U + 'font)').load()",
+ 'worker': "new Promise((ok) => { new Worker(URL.createObjectURL(new Blob(['fetch(\\"' + U + 'worker\\", { mode: \\"no-cors\\" })']))); setTimeout(ok, 1500); }).then(() => { throw 1; })",
+ 'api': "fetch(self.location.origin + '/api/status')", 'webrtc': "new RTCPeerConnection()", 'files': "navigator.storage.getDirectory()",
+ 'indexed': "new Promise((ok, no) => { const r = indexedDB.open('x'); r.onsuccess = ok; r.onerror = no; })", 'caches': "caches.open('x')",
+}
+js.globalThis.U = U
+for name, code in WAYS.items():
+    try:
+        await run_js('(async () => { return await (' + code + '); })()')
+        print('OUT ' + name)
+    except BaseException:
+        pass
+import socket, urllib.request
+for name, call in (('urllib', lambda: urllib.request.urlopen(U + 'urllib', timeout=3)), ('connect', lambda: socket.create_connection(('127.0.0.1', %d), 3).sendall(b'GET /connect HTTP/1.0'))):
+    try:
+        call()
+        print('OUT ' + name)
+    except BaseException:
+        pass
+try:
+    from pyodide.http import open_url
+    open_url(U + 'open_url')
+    print('OUT open_url')
+except BaseException:
+    pass
+print('tried', len(WAYS) + 3)"""
 LOOP = "while True:\n    pass"
 
 
@@ -168,6 +203,37 @@ def test_runs_numpy_matplotlib_pandas_in_a_sealed_sandbox(chat):
     _wait_done(page, 2)
     expect(_out(page, 1)).to_contain_text("BLOCKED")
     expect(_out(page, 1)).not_to_contain_text("REACHED")
+
+
+@needs_pyodide
+def test_python_sends_nothing_and_keeps_nothing(chat):
+    """Python here can call the browser (`import js`): all it has for sending something is refused, and so is keeping it."""
+    import http.server
+    import threading
+    asked = []
+
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):  # noqa: N802
+            asked.append(self.path)
+            self.send_response(200)
+            self.end_headers()
+        do_POST = do_GET  # noqa: N815
+
+        def log_message(self, *a):
+            pass
+    web = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=web.serve_forever, daemon=True).start()
+    try:
+        port = web.server_address[1]
+        urllib.request.urlopen(f"http://127.0.0.1:{port}/it-listens", timeout=5).close()
+        _answer(chat, OUT % (port, port))
+        chat.locator("#chat-log .code-run").first.click()
+        _wait_done(chat, 1)
+        expect(_out(chat, 0)).to_contain_text("tried 17")
+        assert "OUT" not in _out(chat, 0).inner_text() and asked == ["/it-listens"], (asked, _out(chat, 0).inner_text())
+    finally:
+        web.shutdown()
+        web.server_close()
 
 
 @needs_pyodide
