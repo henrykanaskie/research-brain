@@ -642,7 +642,7 @@
       const sp = el('span', { class: `sl-math${s.d ? ' d' : ''}`, role: 'img', 'aria-label': s.p || s.m });
       let drawn = false;
       if (window.katex) {
-        try { window.katex.render(s.m, sp, { displayMode: !!s.d, throwOnError: true, output: 'html', strict: 'ignore' }); drawn = true; } catch (e) { drawn = false; }
+        try { window.katex.render(s.m, sp, { displayMode: !!s.d, throwOnError: true, output: 'html', strict: 'ignore', maxExpand: window.LatexEditor ? window.LatexEditor.maxExpand(s.m) : 100 }); drawn = true; } catch (e) { drawn = false; }
       }
       if (!drawn) { sp.classList.add('plain'); sp.textContent = s.p || s.m; }
       node.append(sp);
@@ -1037,15 +1037,16 @@
   let templatesP = null;
   const templates = (fresh) => { if (fresh || !templatesP) templatesP = api('GET', '/api/slides/templates').catch(() => ({ templates: [], default: '', themes: [] })); return templatesP; };
 
-  async function draw(src) {
+  async function ready(src) {
     injectCSS();
     let d;
     const fonts = fontsReady();  // loading while the server lays the deck out
     try { d = await api('POST', '/api/slides/preview', { src }); }
     catch (e) { throw new Error(e.message.replace(/^These slides can.t be read: /, '')); }  // shown, and sent to the AI to fix
     await Promise.all([fonts, symbolsReady(d.prims)]);  // the slides are drawn in their own fonts, never a stand-in first
-    return build(d, src);
+    return d;
   }
+  const draw = (src, ctx) => build(ctx.got, src);
 
   // the slide being edited, by the block's text: an edit is saved into the answer, and when the chat draws that
   // answer again the new box opens the same slide
@@ -2670,7 +2671,7 @@
     return sec;
   }
 
-  B().register('slides', { label: 'set of slides', draw });
+  B().register('slides', { label: 'set of slides', ready: (src) => ready(src), draw: (src, ctx) => draw(src, ctx) });
   // drawn from elsewhere (the PDF viewer, the presentation view): the slides' styles come with them
   window.RBSlides = { fontsReady, drawSlide: (...a) => { injectCSS(); return drawSlide(...a); },
     drawPrims: (...a) => { injectCSS(); return drawPrims(...a); }, textToItems, itemsToText, templatesSection,

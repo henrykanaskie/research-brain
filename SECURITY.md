@@ -185,6 +185,13 @@ AI answers are treated as untrusted, since text in a paper can steer them.
   a page counts as alive once it has answered for two seconds, so one that hangs later, by a timer or when you use
   it, starts again the next time its chat is opened. Pages that were starting at the same moment as one
   that hung stay off too, and so does one that was starting when the app was ended by force: one click starts them.
+- **A drawing can hang the app** in the same way, since charts, diagrams, SVG figures, formulas and Markdown are worked out in
+  the app's own thread. What is known to grow past any end is limited first: an SVG that repeats its own parts more than
+  100,000 times in all, a Gantt chart's ticks and days left out, a chart's ticks and counted-out rows, the macros of a
+  formula. For the rest there is the same mark as for pages (`hang` in `static/blocks.js`): it is made just before a block is
+  drawn and taken away once it is on the screen, so one that never got there waits for a click the next time (as does one
+  that was half drawn beside it). The limit
+  of that: an SVG far down a chat is painted when you scroll to it, which can be after its mark is gone.
 - **Nothing in a chat goes to the AI because it is opened.** A block that can't be drawn, a page that fails as it starts, the
   look at a finished page and the polish of a figure are sent by themselves only for an answer just written in that window,
   once, and never for what the AI gave back. Any other block shows its error and a *Fix it* button. The server

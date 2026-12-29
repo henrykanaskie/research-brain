@@ -8055,7 +8055,7 @@
     let html = mdCacheMap.get(src);
     if (html === undefined) {
       html = renderMD(src);
-      mdCacheMap.set(src, html);
+      if (!html.includes('class="le-held"')) mdCacheMap.set(src, html);  // (one waiting for its click is asked for anew)
       if (mdCacheMap.size > 600) mdCacheMap.delete(mdCacheMap.keys().next().value);
     }
     return html;
@@ -8066,7 +8066,7 @@
    *  <script>, <style>, <textarea>, a comment) that runs until its closing tag. The same replacements, in the same
    *  order, as the renderer, so a block that is closed here is closed there. */
   function mdOpen(prose) {
-    let s = prose.replace(/(`+)(?!`)([\s\S]*?[^`])\1(?!`)/g, '');
+    let s = window.LatexEditor.codeSpans(prose, () => '');
     if (s.includes('`')) return true;
     s = s.replace(/\$\$([\s\S]+?)\$\$/g, '');
     if (s.includes('$$')) return true;

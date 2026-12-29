@@ -3,12 +3,13 @@
 answer just written in this window are fixed by themselves, once. Fake AI, no network."""
 import base64
 import json
+import time
 import urllib.request
 
 import pytest
 
 playwright_api = pytest.importorskip("playwright.sync_api")
-from playwright.sync_api import expect, sync_playwright  # noqa: E402
+from playwright.sync_api import TimeoutError as PlaywrightTimeoutError, expect, sync_playwright  # noqa: E402
 
 from rb_testserver import run_server  # noqa: E402
 
@@ -47,6 +48,8 @@ def engine(request):
 def page(engine, srv):
     ctx = engine.new_context(viewport={"width": 1300, "height": 900}, service_workers="block", bypass_csp=True)
     ctx.set_default_timeout(20_000)
+    # (every test here has the same server, which would give a new window the chat of the test before)
+    ctx.route("**/api/chats/*", lambda r: r.fulfill(json={"messages": []}) if r.request.method == "GET" else r.continue_())
     p = ctx.new_page()
     p.asked = []
 
@@ -138,9 +141,138 @@ def test_an_explorer_block_draws_and_follows_its_slider(page):
         "curves": [{"label": "length", "expr": "exp(-n/T)"}], "readout": [{"label": "twice T", "expr": "2*T"}]}))]))
     box = page.locator("#chat-log .md-visual")
     expect(box.locator(".rb-exp-svg path").first).to_be_attached()
-    before = box.locator(".rb-exp-svg path").first.get_attribute("d")
     expect(box.locator(".rb-exp-ro b")).to_have_text("4")
-    box.locator("input[type=range]").evaluate("(e) => { e.value = '5'; e.dispatchEvent(new Event('input', { bubbles: true })); }")
-    expect(box.locator(".rb-exp-ro b")).to_have_text("10")
-    assert box.locator(".rb-exp-svg path").first.get_attribute("d") != before
+    # (dragged and read at once: a chat just opened is drawn once more when the look of its figures has loaded)
+    before, reads, after = box.evaluate("""(b) => { const line = () => b.querySelector('.rb-exp-svg path').getAttribute('d'), was = line(), e = b.querySelector('input[type=range]');
+      e.value = '5'; e.dispatchEvent(new Event('input', { bubbles: true })); return [was, b.querySelector('.rb-exp-ro b').textContent, line()]; }""")
+    assert reads == "10" and after != before
     assert page.asked == []
+
+
+# ---------------------------------------------------------------- drawings that never end
+def _uses(depth, times):
+    groups = "".join(f'<g id="a{i}">' + f'<use href="#a{i - 1}"/>' * times + "</g>" for i in range(1, depth))
+    return ('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><defs><g id="a0"><rect width="9" height="9"/></g>'
+            f'{groups}</defs><use href="#a{depth - 1}"/></svg>')
+
+
+MARKERS = ('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><style>.w { marker-mid: url(#m9) }</style><defs>' + "".join(
+    f'<marker id="m{i}" markerWidth="9" markerHeight="9"><path d="M0 0{" L1 1 L0 0" * 10}" marker-mid="url(#m{i - 1})"/></marker>'
+    for i in range(1, 10)) + '</defs><path class="w" d="M0 0 L1 1 L2 2 L3 3"/></svg>')
+GANTT = "gantt\ndateFormat YYYY-MM-DD\n{}\naxisFormat %Y-%m-%d\nsection A\nT :a1, {}, {}"
+VL = {"$schema": "https://vega.github.io/schema/vega-lite/v6.json", "mark": "line",
+      "encoding": {"x": {"field": "x", "type": "quantitative"}, "y": {"field": "x", "type": "quantitative"}}}
+ENDLESS = {   # a few hundred characters each, and each froze the window for minutes or for good; what it says now
+    "gantt ticks": (_blocks([("mermaid", GANTT.format("tickInterval 1millisecond", "0001-01-01", "9999-12-31"))]), ""),
+    "gantt excludes": (_blocks([("mermaid", GANTT.format("excludes weekends", "0001-01-01", "3000000d"))]), "Couldn’t draw this diagram"),
+    "use": (_blocks([("svg", _uses(9, 10))]), "repeats its own parts"),
+    "markers": (_blocks([("svg", MARKERS)]), "repeats its own parts"),
+    "style sheet": (_blocks([("svg", _uses(2, 2).replace("<defs>", "<style>" + "a " * 200_000 + "</style><defs>"))]), ""),
+    "chain": (_blocks([("svg", _uses(20_000, 1))]), ""),
+    "ticks": (_blocks([("chart", json.dumps({**VL, "data": {"values": [{"x": 0}, {"x": 1e9}]}, "encoding": {
+        **VL["encoding"], "x": {"field": "x", "type": "quantitative", "axis": {"tickCount": 1e8}}}}))]), ""),
+    "sequence": (_blocks([("chart", json.dumps({**VL, "data": {"sequence": {"start": 0, "stop": 1e10, "as": "x"}}}))]), "more than a million rows"),
+    "macros": ("$$\\def\\a{" + "x" * 8000 + "}" + "\\a" * 900 + "$$", ""),
+    "doubling": ("$$\\def\\a{xxxxxxxx}" + "\\edef\\a{\\a\\a}" * 40 + "\\a$$", ""),
+}
+
+
+@pytest.mark.parametrize("what", list(ENDLESS))
+def test_a_small_block_that_asks_for_too_much_does_not_freeze_the_app(page, what):
+    md, says = ENDLESS[what]
+    _show(page, md + "\n\nEND")
+    log = page.locator("#chat-log .msg.assistant")
+    expect(log).to_contain_text("END", timeout=15_000)
+    expect(log.locator(".md-visual-wait")).to_have_count(0, timeout=15_000)
+    if says:
+        expect(log.locator(".md-visual-err")).to_contain_text(says)
+    elif what in ("gantt ticks", "ticks"):
+        expect(log.locator(".md-visual-fig svg").first).to_be_attached()
+    assert log.get_attribute("class", timeout=8000)   # the app still answers
+
+
+def test_ordinary_figures_keep_what_they_ask_for(page):
+    """A Gantt chart's weekly ticks and days left out, an SVG that uses its parts again, macros in a formula."""
+    svg = ('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><style>path { marker-end: url(#tip) }</style><defs>'
+           '<marker id="tip" markerWidth="4" markerHeight="4"><path d="M0 0L4 2L0 4z"/></marker><g id="cell"><rect width="4" height="4"/></g></defs>'
+           + "".join(f'<use href="#cell" x="{5 * i}"/><path d="M0 {i}L50 {i}"/>' for i in range(20)) + "</svg>")
+    _show(page, _blocks([("mermaid", GANTT.format("tickInterval 1week\nexcludes weekends", "2026-01-05", "40d")), ("svg", svg)])
+          + "\n\n$$\\newcommand{\\vb}[1]{\\mathbf{#1}} \\vb{E} = -\\nabla\\phi$$")
+    expect(page.locator("#chat-log .md-visual-svg img")).to_be_visible()
+    gantt = page.locator("#chat-log .md-visual-mermaid .md-visual-fig svg")
+    expect(gantt).to_be_visible()
+    days = gantt.locator(".grid .tick text").all_text_contents()
+    assert 7 <= len(days) <= 9 and "2026-01-11" in days, days
+    assert page.locator("#chat-log .katex-error, #chat-log .md-visual-err").count() == 0
+
+
+HANGS = {   # how each kind is made to hang here (whatever makes one hang, the caps above can't know them all)
+    "chart": ("chart", json.dumps({"kind": "bar", "data": [{"k": "A", "v": 5}], "x": "k", "y": "v"}), "window.RBBlocks.get('chart').draw = LOOP"),
+    "diagram": ("diagram", '{"nodes": [{"id": "a", "label": "A"}, {"id": "b", "label": "B"}], "edges": [{"from": "a", "to": "b"}]}',
+                "window.RBBlocks.get('diagram').draw = LOOP"),
+    "explore": ("explore", '{"params": [], "x": {"id": "x", "min": 0, "max": 1}, "curves": [{"label": "a", "expr": "x"}]}',
+                "window.RBBlocks.get('explore').draw = LOOP"),
+    "mermaid": ("mermaid", "pie\n \"a\" : 3\n \"b\" : 5", "window.mermaid = { initialize() {}, parse: async () => true, render: LOOP }"),
+    "text": (None, "**Long.** $x^2$ " + "words and " * 120, "window.katex.renderToString = LOOP"),
+}
+
+
+@pytest.mark.parametrize("kind", list(HANGS))
+def test_a_drawing_that_hung_the_app_waits_for_a_click(page, srv, kind):
+    lang, src, breaks = HANGS[kind]
+    md = f"```{lang}\n{src}\n```" if lang else src
+    deck = "```slides\n" + json.dumps({"title": "Talk", "slides": [{"title": "One", "bullets": ["a"]}]}) + "\n```\n\n"
+    page.route("**/api/slides/preview", lambda r: None)   # still waiting for the server when the other one hangs
+    p = page.context.new_page()
+    p.set_default_timeout(20_000)
+    p.goto(srv.base + "/static/icons/favicon-32.png")
+    page.evaluate(breaks.replace("LOOP", "() => { localStorage.setItem('hung', '1'); for (;;) {} }") + "; 0")   # (a function given back would be called)
+    page.evaluate("(md) => { setTimeout(() => { const rb = window.__rb; rb.S.chat = [{ role: 'user', content: 'q' }, { role: 'assistant', content: md }]; rb.renderChat(); }, 50); }", deck + md)
+    for _ in range(300):
+        if p.evaluate("localStorage.getItem('hung')"):
+            break
+        time.sleep(0.1)
+    time.sleep(2.1)   # (a younger mark is a window at it right now)
+    with pytest.raises(PlaywrightTimeoutError):   # it does hang
+        page.locator("#chat").get_attribute("id", timeout=1000)
+    _open(p, srv)
+    other = "```svg\n" + _uses(2, 2) + "\n```"
+    _show(p, deck + md + "\n\n" + other)
+    off = p.locator("#chat-log .md-visual-held, #chat-log .le-held")
+    expect(off).to_have_count(1)
+    expect(off).to_contain_text("did not finish drawing last time")
+    expect(p.locator("#chat-log .md-visual-slides .sl-slide").first).to_be_attached()
+    if lang:   # (the text held whole: the figure in it is among what it shows as written)
+        expect(p.locator("#chat-log .md-visual-svg img")).to_be_visible()
+    off.get_by_role("button", name="Draw it").click()
+    drawn = p.locator("#chat-log .katex" if not lang else f"#chat-log .md-visual-{lang} .md-visual-fig svg").first
+    expect(drawn).to_be_visible()
+    expect(off).to_have_count(0)
+    p.wait_for_function("(k) => !(k in JSON.parse(localStorage.getItem('rbpage.starting') || '{}'))",
+                        arg=p.evaluate("([l, s]) => window.RBBlocks.hang.keyOf(l, s)", [lang or "text", src]))
+    q = p.context.new_page()   # it did end: drawn by itself again
+    _open(q, srv)
+    _show(q, md)
+    expect(q.locator("#chat-log .katex" if not lang else "#chat-log .md-visual-fig svg").first).to_be_visible()
+
+
+def _no_marks(p):
+    for _ in range(100):
+        if p.evaluate("(localStorage.getItem('rbpage.starting') || '{}')") == "{}":
+            return
+        p.wait_for_timeout(100)
+    raise AssertionError(p.evaluate("localStorage.getItem('rbpage.starting')"))
+
+
+def test_drawings_that_end_leave_no_mark(page, srv):
+    every = _blocks([(k, s) for k, s, _ in HANGS.values() if k] + [("svg", _uses(2, 3))] * 2 + list(BROKEN.items())) + "\n\n" + HANGS["text"][1]
+    for _ in range(3):
+        _show(page, every)
+    expect(page.locator("#chat-log .md-visual-wait")).to_have_count(0, timeout=30_000)
+    _no_marks(page)
+    _show(page, every + " again")
+    page.reload()   # in the middle of it
+    page.wait_for_function("window.__rb && window.__rb.S && window.RBBlocks && window.RBBlocks.get('page')")
+    _show(page, every + " again")
+    expect(page.locator("#chat-log .md-visual-wait")).to_have_count(0, timeout=30_000)
+    assert page.locator("#chat-log .md-visual-held, #chat-log .le-held, #chat-log .pg-off").count() == 0

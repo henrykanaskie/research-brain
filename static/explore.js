@@ -206,7 +206,7 @@
       if (spec.equation) {
         const eq = document.createElement('span'); eq.className = 'rb-exp-eq';
         if (window.katex && window.katex.render) {
-          try { window.katex.render(spec.equation, eq, { throwOnError: false }); } catch { eq.textContent = spec.equation; }
+          try { window.katex.render(spec.equation, eq, { throwOnError: false, maxExpand: window.LatexEditor ? window.LatexEditor.maxExpand(spec.equation) : 100 }); } catch { eq.textContent = spec.equation; }
         } else eq.textContent = spec.equation;
         hd.append(eq);
       }

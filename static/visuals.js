@@ -171,9 +171,23 @@
     // "1. Fit", "- check" or "# Step" came out as "Unsupported markdown: list". Those starts are escaped
     // (mermaidSafe); if that error still shows in the drawing, draw it again with the markers left out.
     if (st) code = FE.mermaidSource(code, st, { dark: theme === 'dark' });
+    code = await ganttInReach(mm, code);
     let svg = await render(mm, code);
     if (/Unsupported markdown/i.test(svg)) svg = await render(mm, mermaidSafe(code, true));
     return st ? FE.finishSvg(svg, st) : svg;
+  }
+  /** A Gantt chart kept to what can be drawn. More than 2000 dates along it (a tick a day over ten years) and its
+   *  tickInterval is taken out: Mermaid then picks the ticks itself, as it does when none is given. Days left out
+   *  (excludes) are counted one by one, so over more than 200 years that is refused. Neither came to an end. */
+  const TICK_MS = { millisecond: 1, second: 1e3, minute: 6e4, hour: 36e5, day: 864e5, week: 6048e5, month: 2592e6 };
+  async function ganttInReach(mm, code) {
+    if (!/^\s*gantt\b/m.test(code) || !/^[ \t]*(tickInterval|excludes)\b/im.test(code)) return code;
+    const m = /^[ \t]*tickInterval[ \t]+(\d+)[ \t]*(millisecond|second|minute|hour|day|week|month)/im.exec(code);
+    const without = (word) => code.replace(new RegExp(`^[ \\t]*${word}\\b.*$`, 'gim'), '');
+    let from = Infinity, to = -Infinity;
+    try { for (const t of (await mm.mermaidAPI.getDiagramFromText(without('(?:tickInterval|excludes)'))).db.getTasks()) { from = Math.min(from, +t.startTime); to = Math.max(to, +t.endTime); } } catch { return code; }
+    if (/^[ \t]*excludes\b/im.test(code) && to - from > 200 * 366 * 864e5) throw new Error('its tasks span more than 200 years, too many to leave out days one by one (excludes)');
+    return m && (to - from) / (Math.max(1, +m[1]) * TICK_MS[m[2].toLowerCase()]) > 2000 ? without('tickInterval') : code;
   }
   function mermaidSafe(src, strip) {
     const START = String.raw`(^|[\[("'|{]|\n|<br\s*/?>)([ \t]*)`;
@@ -347,26 +361,42 @@
     B().repaired(lang, src, fixed);
   }
 
+  /** The mark that a block is being drawn (static/blocks.js hang): taken away by the function this gives back. */
+  const H = () => (B() && B().hang) || { keyOf: () => '', held: () => false, begin: () => () => {}, painted: (done) => done(), allow() {} };
+  /** A block whose last drawing never ended: not drawn again by itself. go: draws it, because you asked. */
+  function heldBox(pre, kind, src, go) {
+    const box = visualBox(kind, src, (fig, t) => {
+      t.save.hidden = true;
+      fig.replaceChildren(el('div', { class: 'md-visual-err md-visual-held', role: 'status',
+        text: 'This figure did not finish drawing last time, so it was not drawn again by itself. It may stop the app from answering.' },
+      el('button', { type: 'button', text: 'Draw it', onclick: () => go(box) })));
+    });
+    pre.replaceWith(box);
+  }
+
+  let line = Promise.resolve();  // Mermaid draws one at a time: each is marked when its turn comes
+  const inLine = (fn) => { const p = line.then(fn); line = p.catch(() => {}); return p; };
   const cache = new Map();  // theme + source -> {svg} | {err} | Promise
   function drawMermaid(pre, src) {
     // (the default look and the journal the figures are for change the drawing)
     const key = (darkTheme() ? 'd' : 'l') + (window.RBLooks ? window.RBLooks.current() + JSON.stringify(window.RBLooks.target ? window.RBLooks.target() : null) : '') + '\u0000' + src;
     pre.replaceWith(visualBox('mermaid', src, (fig, t) => {
       // once drawn: readable in the chat, then on its journal's column and checked (static/figures.js mermaidDrawn)
-      const ok = (svg, s) => { busy(fig, false); fig.innerHTML = svg; requestAnimationFrame(() => { readableMermaid(fig);
+      const ok = (svg, s) => { H().painted(H().begin(H().keyOf('mermaid', src))); busy(fig, false); fig.innerHTML = svg; requestAnimationFrame(() => { readableMermaid(fig);
         if (window.RBFigures && window.RBFigures.mermaidDrawn) window.RBFigures.mermaidDrawn(fig, s || src); }); };
+      const make = (s) => inLine(async () => { await loadMermaid(); const done = H().begin(H().keyOf('mermaid', src)); try { return await mermaidSvg(s); } finally { done(); } });
       const fail = (e) => {
         const why = (e && e.message) || String(e);
         mend('mermaid', src, why, fig, t, 'diagram', {
           fail: (fix) => failed(fig, t, 'Couldn’t draw this diagram: its code has a mistake. Here is the code instead.', why, fix),
-          draw: async (fixed) => ok(await mermaidSvg(fixed), fixed),
+          draw: async (fixed) => ok(await make(fixed), fixed),
         });
       };
       let v = cache.get(key);
       if (v && !(v instanceof Promise)) { if (v.err) fail(v.err); else ok(v.svg); return; }
       busy(fig, 'Drawing diagram…');
       if (!v) {
-        v = mermaidSvg(src).then((svg) => ({ svg }), (err) => ({ err }));
+        v = make(src).then((svg) => ({ svg }), (err) => ({ err }));
         cache.set(key, v);
         v.then((r) => cache.set(key, r));
       }
@@ -393,9 +423,18 @@
       busy(fig, spec.lang === 'diagram' ? 'Drawing diagram…' : spec.lang === 'slides' ? 'Building slides…' : `Building ${spec.label}…`);
       // each figure is drawn in a task of its own (not a microtask of the redraw that placed it): an answer that
       // finished with a chart and a diagram drew both, and the whole answer, in one long frame
-      const attempt = (s) => new Promise((r) => setTimeout(r, 0)).then(() => spec.draw(s, { dark: darkTheme(), lang: spec.lang }));
-      const show = (node, s) => { t.src = s; busy(fig, false); fig.replaceChildren(node); t.code.firstChild.textContent = s; };
-      attempt(src).then((node) => show(node, src), (e) => {
+      // (a page has a watch of its own; what a kind has to fetch first is there before the mark is made, so one that
+      // hangs leaves no mark on those that were only waiting for a library or the server)
+      const key = H().keyOf(...(opts.orig ? [opts.orig.lang, opts.orig.src] : [spec.lang, src]));
+      const attempt = async (s) => {
+        await new Promise((r) => setTimeout(r, 0));
+        let got;
+        if (spec.ready) { got = await spec.ready(s); await new Promise((r) => setTimeout(r, 0)); }
+        const done = spec.lang === 'page' ? () => {} : H().begin(key);
+        try { return { node: await spec.draw(s, { dark: darkTheme(), lang: spec.lang, got }), done }; } catch (e) { done(); throw e; }
+      };
+      const show = ({ node, done }, s) => { t.src = s; busy(fig, false); fig.replaceChildren(node); t.code.firstChild.textContent = s; H().painted(done); };
+      attempt(src).then((got) => show(got, src), (e) => {
         // read from a Mermaid block (static/figures.js fromMermaid) and it didn't work out: Mermaid draws the original
         if (opts.fallback) { opts.fallback(box); return; }
         const why = (e && e.message) || String(e);
@@ -425,12 +464,53 @@
     }
     return s;
   }
+  /** How many parts a browser draws for an SVG: each one as often as it is used. A <use> of a group of ten <use>s of a group
+   *  of ten ... is a few hundred characters and a billion parts; a marker is drawn at every point of its line, and
+   *  patterns, masks and clips hold drawings of their own. */
+  const MAX_PARTS = 100000, TOO_MANY = 'it repeats its own parts too many times to be drawn';
+  function svgParts(doc) {
+    const byId = new Map(), known = new Map(), open = new Set();
+    for (const e of doc.querySelectorAll('[id]')) if (!byId.has(e.id)) byId.set(e.id, e);
+    if (!byId.size) return 0;
+    // a style sheet's rules that name another part: which elements they are for, asked of the browser
+    const rules = [];
+    for (const st of doc.querySelectorAll('style')) for (const r of st.textContent.split('}')) {
+      const [body, sel] = r.split('{').reverse();   // (the last two: what is before them is an @media around the rule)
+      if (sel && body.includes('url(') && rules.length < 200) rules.push([sel.trim(), body]);
+    }
+    const POINTS = /marker(?:-start|-mid|-end)?/;
+    const count = (e) => {
+      if (known.has(e)) return known.get(e);
+      if (open.has(e)) return 0;   // (one that holds itself: a browser leaves it out)
+      open.add(e);
+      let n = 1;
+      const add = (id, times = 1) => { const x = byId.get(id); if (x) n += times * count(x); };
+      const named = (text, prop) => {
+        for (const m of text.matchAll(/url\(\s*["']?#([^"')\s]+)/g)) add(m[1], POINTS.test(prop) ? ((e.getAttribute('d') || e.getAttribute('points') || '').match(/-?[\d.]+/g) || []).length / 2 + 2 : 1);
+      };
+      for (const a of e.attributes) {
+        if (a.localName === 'href' && a.value.trim()[0] === '#') add(a.value.trim().slice(1));
+        else if (a.value.includes('url(')) for (const one of a.name === 'style' ? a.value.split(';') : [`${a.name}:${a.value}`]) named(one, one.slice(0, one.indexOf(':')));
+      }
+      for (const [sel, body] of rules) {
+        let on = false;
+        try { on = e.matches(sel); } catch { /* not one a browser reads */ }
+        if (on) for (const one of body.split(';')) named(one, one.slice(0, one.indexOf(':')));
+      }
+      for (const c of e.children) n += count(c);
+      open.delete(e);
+      known.set(e, n);
+      return n;
+    };
+    return count(doc.documentElement);
+  }
   function parseSvgError(src) {
     try {
       const doc = new DOMParser().parseFromString(src, 'image/svg+xml');
       const err = doc.querySelector('parsererror');
       if (err) return (err.textContent || 'invalid SVG XML').trim().split('\n')[0].slice(0, 200);
       if (!doc.documentElement || doc.documentElement.nodeName.toLowerCase() !== 'svg') return 'root element is not <svg>';
+      if (svgParts(doc) > MAX_PARTS) return TOO_MANY;
       return '';
     } catch (e) {
       return (e && e.message) || 'invalid SVG XML';
@@ -443,7 +523,10 @@
         const err = parseSvgError(shown);
         if (err) return err;
         busy(fig, false);
-        const img = el('img', { src: 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(shown), alt: 'Figure' });
+        const done = H().begin(H().keyOf('svg', src));
+        const img = el('img', { alt: 'Figure' });
+        img.onload = () => H().painted(done); img.onerror = done;
+        img.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(shown);
         fig.replaceChildren(img);
         t.code.firstChild.textContent = raw;
         // its maths typeset (static/figmath.js): the picture is replaced once that is done, and slides, Save image
@@ -460,7 +543,7 @@
       if (!err) return;
       if (B() && B().justWrote(src)) busy(fig, 'Fixing the figure…');
       mend('svg', src, err, fig, t, 'figure', {
-        fail: (fix) => failed(fig, t, 'Couldn’t draw this figure: its SVG has a syntax error. Here is the code instead.', err, fix),
+        fail: (fix) => failed(fig, t, `Couldn’t draw this figure: ${err === TOO_MANY ? err : 'its SVG has a syntax error'}. Here is the code instead.`, err, fix),
         draw: async (fixed) => { const e2 = show(fixed); if (e2) throw new Error(e2); },
       });
     }));
@@ -472,30 +555,38 @@
     const CODE_SEL = codeSel();
     const sel = String(containers || '*').split(',').map((c) => CODE_SEL.split(', ').map((x) => c.trim() + ' ' + x).join(', ')).join(', ');
     for (const code of root.querySelectorAll(sel)) {
-      const pre = code.parentElement, src = code.textContent.trim();
-      if (!src || !pre.parentElement) continue;
-      const spec = B() && B().get(langOf(code));
-      if (spec && !/^(mermaid|svg)$/.test(spec.lang)) { drawRegistered(pre, spec, src); continue; }
-      // a Mermaid flowchart, xychart or timeline is drawn by the app's own renderers (static/figures.js): one family
-      // of figures, laid out properly, and a sloppy block still reads; anything else stays Mermaid's
-      const conv = code.classList.contains('language-mermaid') && window.RBFigures && window.RBFigures.fromMermaid(src);
-      if (conv && window.RBFigEdit) conv.src = window.RBFigEdit.carry('mermaid', conv.lang, src, conv.src);
-      const cspec = conv && B() && B().get(conv.lang);
-      if (cspec) {
-        drawRegistered(pre, cspec, conv.src, { cls: 'md-visual-mermaid', orig: { lang: 'mermaid', src }, fallback: (box) => {
-          const p2 = el('pre', {}, el('code', { class: 'language-mermaid', text: src }));
-          box.replaceWith(p2);
-          drawMermaid(p2, src);
-        } });
-        continue;
-      }
-      if (code.classList.contains('language-svg')) {
-        if (!/^(?:<\?xml[^>]*>\s*|<!--[\s\S]*?-->\s*)*<svg[\s>]/i.test(src)) continue;
-        drawSvg(pre, src);
-        continue;
-      }
-      drawMermaid(pre, src);
+      if (code.parentElement.parentElement) drawOne(code.parentElement, code);
     }
+  }
+  function drawOne(pre, code) {
+    const src = code.textContent.trim();
+    if (!src) return;
+    const spec = B() && B().get(langOf(code));
+    const mermaid = code.classList.contains('language-mermaid'), svg = code.classList.contains('language-svg');
+    if (svg && !/^(?:<\?xml[^>]*>\s*|<!--[\s\S]*?-->\s*)*<svg[\s>]/i.test(src)) return;
+    const kind = svg ? 'svg' : spec && !mermaid ? spec.lang : 'mermaid', key = H().keyOf(kind, src);
+    if (kind !== 'page' && H().held(key)) {
+      heldBox(pre, kind, src, (box) => { H().allow(key); box.replaceWith(pre); drawOne(pre, code); });
+      return;
+    }
+    if (svg) { drawSvg(pre, src); return; }
+    if (spec && !mermaid) { drawRegistered(pre, spec, src); return; }
+    // a Mermaid flowchart, xychart or timeline is drawn by the app's own renderers (static/figures.js): one family
+    // of figures, laid out properly, and a sloppy block still reads; anything else stays Mermaid's
+    const done = H().begin(key);
+    const conv = window.RBFigures && window.RBFigures.fromMermaid(src);
+    done();
+    if (conv && window.RBFigEdit) conv.src = window.RBFigEdit.carry('mermaid', conv.lang, src, conv.src);
+    const cspec = conv && B() && B().get(conv.lang);
+    if (cspec) {
+      drawRegistered(pre, cspec, conv.src, { cls: 'md-visual-mermaid', orig: { lang: 'mermaid', src }, fallback: (box) => {
+        const p2 = el('pre', {}, el('code', { class: 'language-mermaid', text: src }));
+        box.replaceWith(p2);
+        drawMermaid(p2, src);
+      } });
+      return;
+    }
+    drawMermaid(pre, src);
   }
   /** What a block being written says: "Drawing diagram…", "Building chart…". */
   function pendingLabel(code) {

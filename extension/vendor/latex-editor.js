@@ -145,10 +145,14 @@
   const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const unesc = (s) => String(s == null ? '' : s).replace(/&(amp|lt|gt|quot|#39);/g, (m, k) => ({ amp: '&', lt: '<', gt: '>', quot: '"', '#39': "'" }[k]));
 
+  /** How many macros a formula may expand (KaTeX's own limit is 1000, however long each is): fewer when it defines long ones,
+   *  and a handful with \edef, which can double itself at every step. */
+  const maxExpand = (src) => (/\\[ex]def\b/.test(src) ? 12 : /\\(def|gdef|let|(re)?newcommand|providecommand)\b/.test(src) ? Math.min(1000, Math.ceil(500000 / src.length)) : 1000);
+
   function tex(src, display) {
     if (window.katex) {
       try {
-        return window.katex.renderToString(src, { displayMode: !!display, throwOnError: false, errorColor: ERR_COLOR, strict: 'ignore', trust: false, output: 'htmlAndMathml' });
+        return window.katex.renderToString(src, { displayMode: !!display, throwOnError: false, errorColor: ERR_COLOR, strict: 'ignore', trust: false, output: 'htmlAndMathml', maxExpand: maxExpand(src) });
       } catch (e) { /* fall through */ }
     }
     return `<span class="le-err" style="color:${ERR_COLOR}">${esc(display ? '$$' + src + '$$' : '$' + src + '$')}</span>`;
@@ -252,11 +256,56 @@
     return md;
   }
 
+  /** The text with each code span given to `fn`: a run of backticks to the next run of just as many. In one pass: the regular
+   *  expression that did this read on to the end of the text from every backtick that has no partner. */
+  function codeSpans(s, fn) {
+    const at = new Map();   // length -> where the runs of it start
+    for (const m of s.matchAll(/`+/g)) { const n = m[0].length; if (!at.has(n)) at.set(n, []); at.get(n).push(m.index); }
+    const upTo = new Map();
+    const next = (n, from) => { const runs = at.get(n); if (!runs) return -1; let i = upTo.get(n) || 0; while (i < runs.length && runs[i] < from) i++; upTo.set(n, i); return i < runs.length ? runs[i] : -1; };
+    let out = '', done = 0;
+    for (let i = s.indexOf('`'); i >= 0; i = s.indexOf('`', i)) {
+      let end = i;
+      while (s[end] === '`') end++;
+      // (a run with no partner may still open one with fewer of its backticks)
+      for (let n = end - i; n > 0; n--) {
+        const close = next(n, end);
+        if (close < 0) continue;
+        out += s.slice(done, end - n) + fn(s.slice(end - n, close + n));
+        done = end = close + n;
+        break;
+      }
+      i = end;
+    }
+    return out + s.slice(done);
+  }
+
+  /** A long text is marked while it is worked out (static/blocks.js hang): one that never came to an end last time
+   *  is shown as it was written, with a button. */
+  function render(src, opts) {
+    const H = window.RBBlocks && window.RBBlocks.hang, text = String(src == null ? '' : src);
+    if (!H || text.length < 1000) return draw(text, opts);
+    const key = H.keyOf('text', text);
+    if (H.held(key)) return heldText(text);
+    const done = H.begin(key);
+    try { return draw(text, opts); } finally { done(); }
+  }
+  const heldText = (text) => '<div class="le-held"><p>This text did not finish drawing last time, so it is shown as it was written. Drawing it may stop the app from answering. '
+    + `<button type="button" class="le-draw">Draw it</button></p><pre>${esc(text)}</pre></div>`;
+  document.addEventListener('click', (e) => {
+    const b = e.target && e.target.closest && e.target.closest('.le-held .le-draw');
+    if (!b) return;
+    const box = b.closest('.le-held'), at = box.parentElement, text = box.querySelector('pre').textContent;
+    window.RBBlocks.hang.allow(window.RBBlocks.hang.keyOf('text', text));
+    box.outerHTML = render(text);
+    if (window.RBVisuals) window.RBVisuals.draw(at);
+  });
+
   /**
    * Markdown with math. Code spans/blocks are shielded; $$…$$, \[…\], \(…\) and $…$ become KaTeX
    * placeholders before marked runs. `transform(s, put)` may add more placeholders (put(html) -> token).
    */
-  function render(src, opts) {
+  function draw(src, opts) {
     opts = opts || {};
     src = String(src == null ? '' : src);
     if (!src.trim()) return '';
@@ -275,7 +324,7 @@
         const text = cut ? body.split('\n').map((l) => l.replace(new RegExp(`^ {0,${cut}}`), '')).join('\n') : body;
         return `${pre}\n${indent}${put(codeBlock(text, info))}\n`;
       });
-    s = s.replace(/(`+)(?!`)([\s\S]*?[^`])\1(?!`)/g, (m) => hide(m));
+    s = codeSpans(s, hide);
     s = s.replace(/\$\$([\s\S]+?)\$\$/g, (m, t) => put(tex(t.trim(), true)));
     s = s.replace(/\\\[([\s\S]+?)\\\]/g, (m, t) => put(tex(t.trim(), true)));
     s = s.replace(/\\\(([\s\S]+?)\\\)/g, (m, t) => put(tex(t.trim(), false)));
@@ -849,5 +898,5 @@
     return ctl;
   }
 
-  window.LatexEditor = { attach, render, commands: CMDS, tabs: TABS, version: '1.0.0' };
+  window.LatexEditor = { attach, render, codeSpans, maxExpand, commands: CMDS, tabs: TABS, version: '1.0.0' };
 })();

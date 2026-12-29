@@ -165,7 +165,7 @@
     s.replace(MATH, (m, a, b, c, at) => {
       out += esc(s.slice(last, at));
       try {
-        out += window.katex.renderToString(a || b || c, { displayMode: false, throwOnError: true, strict: 'ignore', trust: false, output: 'html' });
+        out += window.katex.renderToString(a || b || c, { displayMode: false, throwOnError: true, strict: 'ignore', trust: false, output: 'html', maxExpand: window.LatexEditor ? window.LatexEditor.maxExpand(a || b || c) : 100 });
       } catch { out += esc(mathText(a || b || c)); }
       last = at + m.length;
       return m;

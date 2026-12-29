@@ -2043,6 +2043,16 @@
       }
     }
   }
+  /** What a chart asks for by a number and not by its data is kept to what can be drawn: ticks (a hundred million of them never
+   *  came to an end), and rows counted out by a sequence. */
+  function withinReach(o) {
+    if (!o || typeof o !== 'object') return;
+    if (typeof o.tickCount === 'number' && o.tickCount > 500) o.tickCount = 500;
+    if (typeof o.maxbins === 'number' && o.maxbins > 5000) o.maxbins = 5000;
+    if (typeof o.steps === 'number' && o.steps > 5000) o.steps = 5000;
+    if (typeof o.stop === 'number' && (o.stop - (o.start || 0)) / (o.step || 1) > 1e6) throw new Error('its sequence has more than a million rows');
+    for (const k in o) if (!(k === 'values' && Array.isArray(o[k]))) withinReach(o[k]);
+  }
   /** Vega's loader for a chart: it loads nothing and opens nothing. A chart is written by the AI, which text in a
    *  paper can steer: a data or lookup URL could read this app's own API (/api/...), an image mark could beacon to
    *  the internet, and an `href` encoding would send a click, with whatever the chart holds in its URL, to any
@@ -2526,6 +2536,7 @@
       v.vl = lookMarks(v.vl, L, tt, own);
       if (st) v.vl = FE.restyleVL(v.vl, st, tt);
       const cfg = lookConfig(chartConfig(tt), L, tt);
+      withinReach(v.vl);
       return { vl: v.vl, cfg: st ? FE.vegaConfig(cfg, st, tt) : cfg };
     };
     const draw = async (b) => {
@@ -4436,6 +4447,7 @@
 
   B.register('chart', {
     label: 'chart',
+    ready: loadVega,
     async draw(src, ctx) {
       const spec = parseJSON(src, 'chart');
       checkChart(spec);
@@ -4525,6 +4537,7 @@
 
   B.register('diagram', {
     label: 'diagram',
+    ready: loadElk,
     async draw(src, ctx) {
       const r = await diagramText(src, theme(!!(ctx && ctx.dark)), roomWidth(), { venue: true });
       const box = document.createElement('div');

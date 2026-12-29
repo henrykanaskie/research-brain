@@ -10,6 +10,7 @@
  *   RBBlocks.register('chart', {
  *     label: 'chart',                           // "Writing a chart (12 lines so far). It is drawn when the answer is finished."
  *     draw(src, ctx) -> Element | Promise<Element>   // throws (or rejects) with a readable message when src is wrong
+ *     ready: (src) => Promise                 // optional: fetches what draw needs before it begins (ctx.got)
  *     save: [{ label: 'Save SVG', run(src, figEl) }] // optional buttons under it, besides Show code
  *   });
  *
@@ -47,6 +48,53 @@
     const s = flat(src);
     return !!s && (written.some((t) => t.includes('\n' + s)) || !!(opts && opts.mended && mended.has(s)));
   }
+
+  // ---- a drawing that hangs. Everything is drawn in the app's own thread, so one that never ends stops the whole app, and
+  // did again each time its chat was opened. No code here can run while it does, so it is told by what is left behind: a
+  // mark in the browser's storage from just before a block is drawn until it is on the screen. A mark that is still
+  // there the next time means it never got that far: the block then waits for a click (static/visuals.js, and render in
+  // static/latex-editor.js for the text itself). Pages, which run on after they are drawn, use the same marks with
+  // a watch of their own (static/pages.js).
+  const MARKS = 'rbpage.starting';   // {hash of what is drawn: when that began}
+  const hashOf = (s) => {  // (cyrb53: tells pages apart, guards nothing)
+    let a = 0xdeadbeef, b = 0x41c6ce57;
+    for (let i = 0; i < s.length; i++) { const c = s.charCodeAt(i); a = Math.imul(a ^ c, 2654435761); b = Math.imul(b ^ c, 1597334677); }
+    a = Math.imul(a ^ (a >>> 16), 2246822507) ^ Math.imul(b ^ (b >>> 13), 3266489909);
+    b = Math.imul(b ^ (b >>> 16), 2246822507) ^ Math.imul(a ^ (a >>> 13), 3266489909);
+    return ((b >>> 0) * 0x200000 + (a >>> 11)).toString(36);
+  };
+  const readMarks = () => { try { return JSON.parse(localStorage.getItem(MARKS)) || {}; } catch { return {}; } };
+  const mark = (h, at) => {  // at 0: taken away
+    const m = readMarks();
+    if (at) m[h] = at; else if (h in m) delete m[h]; else return;
+    const newest = Object.entries(m).sort((x, y) => y[1] - x[1]).slice(0, 200);
+    try { localStorage.setItem(MARKS, JSON.stringify(Object.fromEntries(newest))); } catch { /* storage blocked: everything is drawn */ }
+  };
+  const ageOf = (h) => { const at = readMarks()[h]; return at ? Math.abs(Date.now() - at) : 0; };
+  const drawing = new Map(), allowed = new Set();  // hash -> how many this window is drawing now; those you pressed Draw it for
+  const keyOf = (lang, src) => hashOf(norm(lang) + '\u0000' + src);
+  /** Whether its last drawing never ended. (A mark of the last two seconds is another window's, at it right now.) */
+  const held = (h) => !allowed.has(h) && !drawing.get(h) && ageOf(h) > 2000;
+  /** Marks a drawing as begun; the function it gives back says it is done. */
+  function begin(h) {
+    drawing.set(h, (drawing.get(h) || 0) + 1);
+    mark(h, Date.now());
+    let over = false;
+    return () => {
+      if (over) return;
+      over = true;
+      const n = drawing.get(h) - 1;
+      if (n > 0) drawing.set(h, n); else { drawing.delete(h); mark(h, 0); }
+    };
+  }
+  /** done() once what was just put in the page has been painted (in a window out of sight, a moment later). */
+  function painted(done) {
+    requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(done, 0)));
+    setTimeout(done, 1500);
+  }
+  // a window that closes while it draws was not stuck
+  window.addEventListener('pagehide', () => { for (const h of drawing.keys()) mark(h, 0); });
+  const hang = { hashOf, mark, ageOf, keyOf, held, begin, painted, allow: (h) => { allowed.add(h); } };
 
   const asked = new Map();  // lang + source -> Promise<fixed source | ''>
   const inflight = new Set();  // repairs being asked for: the chat's Stop ends them (stopRepairs)
@@ -141,5 +189,5 @@
     }
   }
 
-  window.RBBlocks = { register, get, langs, wrote, justWrote, repair, repaired, saveFile, stopRepairs };
+  window.RBBlocks = { register, get, langs, wrote, justWrote, repair, repaired, saveFile, stopRepairs, hang };
 })();

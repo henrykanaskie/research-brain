@@ -190,24 +190,10 @@
   // app, and did again each time its chat was opened. No code here can run while it does, so it is told by what is
   // left behind: a mark is kept in the browser's storage from the moment a page is handed to its frame until it
   // has answered for ALIVE_MS. A mark that is still there at a later start means it never got that far.
-  const MARKS = 'rbpage.starting';   // {hash of the page: when it was started}
+  // The marks are kept by static/blocks.js (hang), for every kind of block that is drawn.
   const ALIVE_MS = 2000, START_MS = 6000;  // (a start is over, one way or the other, after START_MS)
   const starting = new Map();  // hash -> the tokens of this window's frames that are starting it
-  const hashOf = (s) => {  // (cyrb53: tells pages apart, guards nothing)
-    let a = 0xdeadbeef, b = 0x41c6ce57;
-    for (let i = 0; i < s.length; i++) { const c = s.charCodeAt(i); a = Math.imul(a ^ c, 2654435761); b = Math.imul(b ^ c, 1597334677); }
-    a = Math.imul(a ^ (a >>> 16), 2246822507) ^ Math.imul(b ^ (b >>> 13), 3266489909);
-    b = Math.imul(b ^ (b >>> 16), 2246822507) ^ Math.imul(a ^ (a >>> 13), 3266489909);
-    return ((b >>> 0) * 0x200000 + (a >>> 11)).toString(36);
-  };
-  const readMarks = () => { try { return JSON.parse(localStorage.getItem(MARKS)) || {}; } catch { return {}; } };
-  const mark = (h, at) => {  // at 0: taken away
-    const m = readMarks();
-    if (at) m[h] = at; else delete m[h];
-    const newest = Object.entries(m).sort((x, y) => y[1] - x[1]).slice(0, 200);
-    try { localStorage.setItem(MARKS, JSON.stringify(Object.fromEntries(newest))); } catch { /* storage blocked: every page starts */ }
-  };
-  const ageOf = (h) => { const at = readMarks()[h]; return at ? Math.abs(Date.now() - at) : 0; };
+  const { hashOf, mark, ageOf } = window.RBBlocks.hang;
   function watchStart(t, f) {
     const h = hashOf(f.src), mine = starting.get(h) || new Set();
     starting.set(h, mine.add(t));
