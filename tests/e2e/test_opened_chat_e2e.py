@@ -129,3 +129,18 @@ def test_the_server_refuses_what_a_picture_asks_for(page, srv):
     with page.expect_response(lambda r: "/api/status?picture" in r.url) as got:
         page.evaluate("() => { const i = new Image(); i.src = '/api/status?picture'; document.body.append(i); }")
     assert got.value.status == 403
+
+
+def test_an_explorer_block_draws_and_follows_its_slider(page):
+    """It was drawn as "Couldn't draw this": its draw waited for a place to draw in, which no block is given."""
+    _show(page, _blocks([("explore", json.dumps({"title": "Debye length", "equation": "\\lambda_D", "params": [
+        {"id": "T", "label": "Te", "min": 1, "max": 9, "step": 1, "value": 2, "unit": "eV"}], "x": {"id": "n", "label": "n", "min": 1, "max": 10},
+        "curves": [{"label": "length", "expr": "exp(-n/T)"}], "readout": [{"label": "twice T", "expr": "2*T"}]}))]))
+    box = page.locator("#chat-log .md-visual")
+    expect(box.locator(".rb-exp-svg path").first).to_be_attached()
+    before = box.locator(".rb-exp-svg path").first.get_attribute("d")
+    expect(box.locator(".rb-exp-ro b")).to_have_text("4")
+    box.locator("input[type=range]").evaluate("(e) => { e.value = '5'; e.dispatchEvent(new Event('input', { bubbles: true })); }")
+    expect(box.locator(".rb-exp-ro b")).to_have_text("10")
+    assert box.locator(".rb-exp-svg path").first.get_attribute("d") != before
+    assert page.asked == []

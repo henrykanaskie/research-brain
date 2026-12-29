@@ -366,7 +366,8 @@
   }
 
   if (window.RBBlocks && window.RBBlocks.register) {
-    window.RBBlocks.register('explore', { label: 'Building interactive explorer', draw });
+    window.RBBlocks.register('explore', { label: 'interactive explorer',
+      draw: (src) => { const box = document.createElement('div'); draw(src, box); return box; } });
   }
   window.RBExplore = { compile, validate, draw };
 })();
