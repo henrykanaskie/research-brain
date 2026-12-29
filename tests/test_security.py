@@ -433,6 +433,8 @@ def test_claude_cli_is_locked_down_in_a_private_folder(tmp_path, monkeypatch):
     env = got["env"]
     assert "NODE_OPTIONS" not in env and "RB_AGENT_DEV_TOKEN" not in env and "ANTHROPIC_API_KEY" not in env
     assert env["ENABLE_CLAUDEAI_MCP_SERVERS"] == "false" and env["DISABLE_TELEMETRY"] == "1"
+    # "@/a/path" in a paper is Claude Code's own way of attaching that file to the message: switched off
+    assert env["CLAUDE_CODE_DISABLE_FILE_MENTIONS"] == "1"
     # the working directory is private and no folder above it is writable by other users,
     # so nobody can plant a CLAUDE.md the CLI would pick up from a parent folder (e.g. /tmp/CLAUDE.md)
     cwd = Path(got["cwd"])
@@ -549,10 +551,11 @@ def test_every_way_claude_is_started_has_the_whole_lockdown(tmp_path, monkeypatc
                     found.add(f"{name}.{prefix}{f.name}")
     assert found == set(CLAUDE_STARTS), "a way to start Claude Code that this test doesn't check"
 
-    starts = []
+    starts, envs = [], []
 
     def start(cmd, *a, **k):
         starts.append(list(cmd))
+        envs.append(k["env"])
         raise OSError("not started")
     monkeypatch.delenv("RB_FAKE_CLAUDE", raising=False)
     monkeypatch.setattr(claude_cli, "find_claude", lambda: "claude")
@@ -565,6 +568,7 @@ def test_every_way_claude_is_started_has_the_whole_lockdown(tmp_path, monkeypatc
         with pytest.raises((claude_cli.ClaudeError, RuntimeError, OSError)):
             call(claude_cli, tmp_path)
         assert len(starts) == 1, name
+        assert {k: envs[-1].get(k) for k in claude_cli.ENV_FORCE} == claude_cli.ENV_FORCE, name
         got = _switches(starts[0])
         want = {"--tools": [tools], "--permission-mode": ["dontAsk"], "--setting-sources": [""], "--strict-mcp-config": [],
                 "--no-chrome": [], "--disable-slash-commands": [], "--no-session-persistence": [],

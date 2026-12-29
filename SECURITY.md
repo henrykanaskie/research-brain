@@ -466,7 +466,8 @@ changes. Cursor CLI, which takes its prompt on the command line, gets the same t
 
 The CLI's environment drops `ANTHROPIC_API_KEY` (so your subscription is used), `NODE_OPTIONS` and
 `NODE_PATH` (which could load code into the CLI) and the app's own `RB_AGENT_*` values, and sets
-`ENABLE_CLAUDEAI_MCP_SERVERS=false` (no claude.ai connectors) and
+`ENABLE_CLAUDEAI_MCP_SERVERS=false` (no claude.ai connectors), `CLAUDE_CODE_DISABLE_FILE_MENTIONS=1` (an `@/path` in
+a paper's text attaches no file; Claude Code knows this switch from 2.1.299 on) and
 `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1`, `DISABLE_TELEMETRY=1`, `DISABLE_ERROR_REPORTING=1`.
 
 **Reading handwriting** (`POST /api/notes/{id}/transcribe`) uses the same flags, with the page pictures and the
