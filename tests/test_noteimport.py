@@ -118,7 +118,7 @@ def test_zip_reads_note_files_and_skips_the_rest():
     assert sorted(n["title"] for n in notes) == ["A", "B", "Page"]
     page = next(n for n in notes if n["title"] == "Page")
     assert page["body"] == "gamma\n"  # the heading that repeats the title is dropped
-    assert skipped == []
+    assert skipped == [{"name": "Vault/pic.png", "why": "not a kind of file research brain reads as notes", "count": 1}]  # said, not dropped
 
 
 def test_one_odd_note_does_not_stop_the_others_of_an_export():
@@ -470,3 +470,29 @@ def test_the_pages_of_one_pdf_are_drawn_together(tmp_path, monkeypatch):
     assert [v["page"] for v in out["views"]] == [1, 2, 4, 5, 6]
     with pytest.raises(pdftext.PdfError):
         ni.pdf_pages_png(tmp_path / "x.pdf")
+
+
+def test_what_a_zip_holds_besides_notes_is_counted(monkeypatch):
+    """Pictures, PDFs and paths that lead out of the zip were left out without a word. They are counted, by kind, in a
+    line each; the system's own hidden files are not yours to miss."""
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as z:
+        z.writestr("Notes/a.md", "A")
+        for i in range(300):
+            z.writestr(f"Notes/pic{i}.png", "x")
+        z.writestr("paper.PDF", "x")
+        z.writestr("LICENSE", "x")
+        z.writestr("../out.md", "x")
+        z.writestr("Notes/../../two.md", "x")
+        z.writestr("__MACOSX/Notes/._a.md", "x")
+        z.writestr(".DS_Store", "x")
+    notes, skipped = ni.notes_from_file("v.zip", buf.getvalue())
+    assert [n["name"] for n in notes] == ["Notes/a.md"]
+    assert skipped == [
+        {"name": "Notes/pic0.png and 301 more", "why": "not a kind of file research brain reads as notes", "count": 302},
+        {"name": "../out.md and 1 more", "why": "its path leads out of the zip", "count": 2}]
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as z:
+        z.writestr("one.png", "x")
+    assert ni.notes_from_file("v.zip", buf.getvalue()) == ([], [
+        {"name": "one.png", "why": "not a kind of file research brain reads as notes", "count": 1}])

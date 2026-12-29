@@ -1190,7 +1190,8 @@ manifest and its service worker, which caches `/static/` only).
   `201 {url, markdown}`: a figure stored in `vault/attachments/`, served at `/attachments/{name}`. The page turns
   HEIC and other photos into JPEG first.
 - `POST /api/import/notes` multipart `files` (one or more) + optional `topic` → `201 {created: [{id, title}],
-  skipped: [{name, why}]}`. Reads `.md/.markdown/.txt` (YAML frontmatter `title`/`tags`, else a first `# Heading`,
+  skipped: [{name, why, count?}]}` (`count`: a line that stands for that many files of a zip, which aren't notes or whose
+  path leads out of it). Reads `.md/.markdown/.txt` (YAML frontmatter `title`/`tags`, else a first `# Heading`,
   else the file name), `.html/.htm`, `.docx`, and `.zip` files of them (hidden folders and `__MACOSX` skipped;
   at most 2000 notes and 200 MB unpacked). A note with the same title and text as one you have is skipped.
 - `POST /api/import/handwritten` multipart `files` (one PDF, or JPEG photos: one PDF page each, in the order sent)

@@ -141,11 +141,12 @@
   function renderResult(created, skipped, extra) {
     idle();
     const body = $('.ni-body', root);
+    const left = skipped.reduce((n, s) => n + (s.count || 1), 0);  // (one line can stand for many files of a zip)
     const head = created.length ? `Imported ${plural(created.length, 'note')}.` : 'Nothing was imported.';
     body.innerHTML = `<p class="ni-result">${esc(head)}</p>
       ${extra ? `<p class="ni-tip">${esc(extra)}</p>` : ''}
       ${created.length ? `<ul class="ni-list">${created.slice(0, 300).map((c) => `<li><button type="button" data-id="${esc(c.id)}">${esc(c.title)}</button></li>`).join('')}</ul>` : ''}
-      ${skipped.length ? `<details class="ni-skip" ${created.length ? '' : 'open'}><summary>${esc(plural(skipped.length, 'file'))} left out</summary>
+      ${skipped.length ? `<details class="ni-skip" ${created.length ? '' : 'open'}><summary>${esc(plural(left, 'file'))} left out</summary>
         <ul>${skipped.slice(0, 200).map((s) => `<li>${esc(s.name)}: ${esc(s.why)}</li>`).join('')}</ul></details>` : ''}
       <div class="ni-row" style="margin-top:14px"><button class="btn ni-more" type="button">Import more</button></div>`;
     body.querySelectorAll('.ni-list button').forEach((b) => b.addEventListener('click', () => { close(); rb().openNote && rb().openNote(b.dataset.id, { center: true }); }));

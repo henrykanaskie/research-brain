@@ -708,7 +708,8 @@ def notes_from_file(name: str, data) -> tuple[list[dict], list[dict]]:
     """(notes, skipped) from one uploaded file; a .zip gives every note file inside it (folders become tags
     only through their own frontmatter; nothing outside the zip is touched). `data`: the file's bytes, or the
     path of the file on disk (an upload, app/uploads.py): a zip is then read from the disk one note at a time,
-    and a single file is read only when it is within the size a note may have."""
+    and a single file is read only when it is within the size a note may have. What a zip holds besides notes is in
+    `skipped` as one row a kind, with its `count`."""
     on_disk = not isinstance(data, (bytes, bytearray))
     if PurePosixPath(name.lower()).suffix != ".zip":
         try:
@@ -725,12 +726,19 @@ def notes_from_file(name: str, data) -> tuple[list[dict], list[dict]]:
     except zipfile.BadZipFile:
         return [], [{"name": name, "why": "not a zip file that can be opened"}]
     notes, skipped, total = [], [], 0
+    others: dict[str, list[str]] = {}  # why -> the files left out for it: hundreds of pictures are one line
     for info in z.infolist():
         n = info.filename
         parts = PurePosixPath(n).parts
-        if info.is_dir() or not parts or any(p.startswith(".") or p == "__MACOSX" for p in parts):
+        if info.is_dir() or not parts:
+            continue
+        if ".." in parts:
+            others.setdefault("its path leads out of the zip", []).append(n)
+            continue
+        if any(p.startswith(".") or p == "__MACOSX" for p in parts):  # (the system's and the editor's own files)
             continue
         if PurePosixPath(n.lower()).suffix not in NOTE_EXT:
+            others.setdefault("not a kind of file research brain reads as notes", []).append(n)
             continue
         if len(notes) >= MAX_ZIP_NOTES:
             skipped.append({"name": n, "why": f"more than {MAX_ZIP_NOTES} notes in one zip"})
@@ -744,6 +752,7 @@ def notes_from_file(name: str, data) -> tuple[list[dict], list[dict]]:
             total += max(0, len(notes[-1]["body"]) - info.file_size)  # (one that grew counts for what it became)
         except Exception as e:  # noqa: BLE001  (one damaged file: the others still come in)
             skipped.append({"name": n, "why": "protected with a password" if info.flag_bits & 1 else _why(e)})
+    skipped += [{"name": f[0] + (f" and {len(f) - 1} more" if len(f) > 1 else ""), "why": why, "count": len(f)} for why, f in others.items()]
     if not notes and not skipped:
         skipped.append({"name": name, "why": "no .md, .txt, .html or .docx files inside"})
     return notes, skipped
