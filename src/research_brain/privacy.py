@@ -1072,6 +1072,9 @@ def _akey(agent, text: str, index_key) -> tuple:
     return (getattr(agent, "id", None), hash(text), len(text), index_key)
 
 
+_UNSENDABLE = re.compile("[\x00\ud800-\udfff]")  # a zero byte, half a surrogate pair: no command line or file takes them
+
+
 def check_send(agent, purpose: str, parts, *, sources=None, approve=(), typed: int = 0, pictures: int = 0) -> list[str]:
     """What the agents layer calls before anything reaches a model: scrub each of `parts` (the outgoing
     strings), guard them, log the send, and remember the strings it approved, plus `approve` (strings, or a
@@ -1082,7 +1085,7 @@ def check_send(agent, purpose: str, parts, *, sources=None, approve=(), typed: i
     same send: only its other (short, e.g. a fixed instruction) parts are checked, and it isn't logged again. A
     caller that names its purpose is a request of its own and is always logged when anything in it is new (two
     figures polished one after the other share their long instruction, and both are requests)."""
-    parts = [p if isinstance(p, str) else "" for p in parts]
+    parts = [_UNSENDABLE.sub("", p) if isinstance(p, str) else "" for p in parts]
     if not configured() or not any(parts):
         return parts
     now = time.monotonic()
