@@ -151,7 +151,8 @@ def test_a_long_or_hostile_web_page_becomes_a_note_in_time():
     pages = {"paragraphs": "<p>x</p>" * n, "bold": "<p><b>x</b></p>" * n, "links": "<p><a href='https://x.y'>x</a></p>" * n,
              "a cell": "<table><tr><td>" + "<b>x</b> " * n + "</td></tr></table>", "comments": "x" + "<!--" * n,
              "conditions": "x" + "<![if" * n, "lists in lists": "<ul><li>x" * 5000, "a deep item": '<li aria-level="99999999">x',
-             "a deep Word item": '<p style="mso-list:l0 level99999999 lfo1">x</p>', "never closed": "<b>" * n + "x" + "</i>" * n}
+             "a deep Word item": '<p style="mso-list:l0 level99999999 lfo1">x</p>', "never closed": "<b>" * n + "x" + "</i>" * n,
+             "a tag begun": "x" + "<a b=" * n, "an end begun": "x" + "</a " * n, "data begun": "x" + "<![CDATA[" * n}
     for what, page in pages.items():
         for convert in (ni.html_to_markdown, zotero.html_to_markdown):
             start = time.process_time()

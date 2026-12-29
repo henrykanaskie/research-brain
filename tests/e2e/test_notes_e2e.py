@@ -132,11 +132,10 @@ def test_paste_google_docs_and_an_image(ctx, server):
 
 
 def _png() -> bytes:
-    from research_brain.noteimport import _png as enc
-    import numpy as np
-    a = np.zeros((20, 30, 3), dtype=np.uint8)
-    a[:, :, 0] = 200
-    return enc(a)
+    from PIL import Image
+    b = io.BytesIO()
+    Image.new("RGB", (30, 20), (200, 0, 0)).save(b, "PNG")
+    return b.getvalue()
 
 
 def _jpeg() -> bytes:

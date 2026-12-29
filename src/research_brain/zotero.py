@@ -36,6 +36,7 @@ from html.parser import HTMLParser
 from pathlib import Path
 
 from . import applog
+from .htmltext import closed
 from .noteimport import MAX_LEVEL, _tail
 from .pdftext import extract
 from .scholar import ARXIV_URL_RE, clean_doi
@@ -613,7 +614,7 @@ def html_to_markdown(src: str) -> str:
         return html.unescape(src).strip()
     p = _MD()
     try:
-        p.feed(src)
+        p.feed(closed(src))
         p.close()
     except Exception:
         return re.sub(r"<[^>]+>", " ", html.unescape(src)).strip()

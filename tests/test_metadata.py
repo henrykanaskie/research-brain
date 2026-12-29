@@ -321,6 +321,10 @@ def test_normalisation_of_names_titles_dates_types_and_identifiers():
         "Drift of $\\nabla B$ and $\\beta$ & more"
     assert clean_markup('<math><semantics><mi>x</mi><annotation encoding="application/x-tex">x^2</annotation></semantics></math>') == "$x^2$"
     assert clean_markup("<mml:math><mml:mi>T</mml:mi><mml:mi>e</mml:mi></mml:math> scaling") == "Te scaling"
+    assert clean_markup("Order at T <Tc, for n< 3") == "Order at T <Tc, for n< 3"  # a sign, not a tag that never ends
+    start = time.process_time()  # (Python before 3.12.11 took minutes over each of these)
+    assert all("x" in clean_markup("x" + s * 100_000) for s in ("<!--", "<a b=", "<![CDATA["))
+    assert time.process_time() - start < 10
     assert clean_markup("eBay and iPhone and LaTeX") == "eBay and iPhone and LaTeX"  # never re-cased
     assert clean_abstract("<jats:title>Abstract</jats:title><jats:p>One.</jats:p><jats:p>Two.</jats:p>") == "One.\n\nTwo."
     from research_brain import metadata as md

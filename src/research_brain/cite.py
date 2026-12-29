@@ -20,6 +20,7 @@ DTDs, entities and network access refused (see load_user_style / SECURITY.md).
 from __future__ import annotations
 
 from . import applog, fsio
+from .htmltext import words
 
 import html
 import re
@@ -724,7 +725,7 @@ class _Sanitizer(HTMLParser):
 
 def sanitize_html(s: str) -> str:
     p = _Sanitizer()
-    p.feed(str(s))
+    p.feed(words(str(s)))
     p.close()
     return p.result()
 

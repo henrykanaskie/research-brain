@@ -25,6 +25,7 @@ from pathlib import Path, PurePosixPath
 import yaml
 
 from . import privacy
+from .htmltext import closed
 from .store import load_frontmatter
 
 TEXT_EXT = {".md", ".markdown", ".mdown", ".txt", ".text"}
@@ -62,15 +63,6 @@ def _tail(buf: list[str], enough) -> str:
     while buf and not enough(got):
         got = buf.pop() + got
     return got
-
-
-def _cut_comments(src: str) -> str:
-    """Without its <!-- comments -->; one that never ends stays."""
-    out, i = [], 0
-    while (a := src.find("<!--", i)) >= 0 and (b := src.find("-->", a + 4)) >= 0:
-        out.append(src[i:a])
-        i = b + 3
-    return "".join(out) + src[i:]
 
 
 class ImportError_(ValueError):
@@ -380,8 +372,7 @@ def html_to_markdown(src: str) -> str:
     (nested <ul>s, Google Docs' aria-level, Word's mso-list paragraphs), checkboxes, quotes, code, tables."""
     if not src or not src.strip():
         return ""
-    src = _cut_comments(src)  # Word's <!--[if !supportLists]--> and friends
-    src = re.sub(r"<!\[(?:if|endif)[^\]<]*\]>", "", src)
+    src = closed(src)  # (without Word's <!--[if !supportLists]--> and friends too)
     if "<" not in src:
         return html_mod.unescape(src).strip()
     p = _HTML()

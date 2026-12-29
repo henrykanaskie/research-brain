@@ -54,6 +54,7 @@ from urllib.parse import quote, urlencode, urlsplit, unquote
 
 from . import applog, fsio
 from . import urlfetch
+from .htmltext import words
 
 # ---------------------------------------------------------------------------------------------- settings
 CACHE_DAYS = float(os.environ.get("RB_METADATA_CACHE_DAYS", "30"))
@@ -287,7 +288,7 @@ def clean_markup(s: str, keep_paragraphs: bool = False) -> str:
     if "<" in s or "&" in s:
         p = _Markup()
         try:
-            p.feed(s)
+            p.feed(words(s))
             p.close()
             s = "".join(p.out)
         except Exception:
