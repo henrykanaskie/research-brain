@@ -228,7 +228,7 @@
       rendering = true;
       render();
       try {
-        const fixed = await window.RBBlocks.repair('manim', before, msg, card);
+        const fixed = await window.RBBlocks.repair('manim', before, msg, card, true);
         if (fixed && fixed !== before) {
           code = fixed;
           window.RBBlocks.repaired('manim', before, fixed, card);

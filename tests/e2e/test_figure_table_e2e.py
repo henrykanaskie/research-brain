@@ -378,7 +378,7 @@ def test_the_ai_is_asked_only_for_the_mapping_and_sees_three_sample_rows(page):
         page.unroute("**/api/blocks/repair")
     assert len(asked) == 1
     body = asked[0]
-    assert set(body) == {"lang", "src", "error"} and body["lang"] == "chart"
+    assert set(body) == {"lang", "src", "error", "asked"} and body["lang"] == "chart" and body["asked"] is True
     sent = json.loads(body["src"])
     assert sent["asked"] == "beta against alpha for each arm"
     assert [c["name"] for c in sent["table"]["columns"]] == ["step", "alpha", "beta", "arm"]

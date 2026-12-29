@@ -19,6 +19,7 @@
 .md-visual-fig{display:flex;justify-content:center;overflow-x:auto}
 .md-visual-fig svg,.md-visual-fig img{max-width:100%;height:auto;display:block}
 .md-visual-svg .md-visual-fig img{background:#fff;border-radius:2px}
+.md-visual-err button{font:inherit;color:inherit;background:none;border:1px solid currentColor;border-radius:3px;padding:2px 8px;margin-left:8px;cursor:pointer}
 .md-visual-tools{display:flex;justify-content:flex-end;gap:2px;margin-top:4px}
 .md-visual-tools button,.md-visual-tools .btn.btn-sm{font:500 12px/1.4 var(--sans,system-ui,sans-serif)!important;color:var(--ink-2,#61676C);background:none;border:0;height:auto!important;min-height:0!important;padding:3px 7px!important;cursor:pointer;border-radius:6px;letter-spacing:0}
 .md-visual-tools button:hover{background:color-mix(in srgb,var(--ink,#15181B) 6%,transparent)}
@@ -324,6 +325,28 @@
       el('span', { class: 'mvp-dots', 'aria-hidden': 'true' }, el('i'), el('i'), el('i')), el('span', { class: 'mvp-t', text })));
   }
 
+  /** A block that couldn't be drawn says why, with its code open under it. fix: what its Fix it button does. */
+  function failed(fig, t, text, why, fix) {
+    busy(fig, false);
+    fig.replaceChildren(el('div', { class: 'md-visual-err', title: why || '', text }));
+    if (fix) fig.firstChild.append(el('button', { type: 'button', text: 'Fix it', title: 'Ask the AI to fix it', onclick: fix }));
+    t.code.hidden = false; t.show.textContent = 'Hide code'; t.save.hidden = true;
+  }
+  /** What happens when a block can't be drawn: one of an answer just written here is sent to the AI by itself, once;
+   *  any other shows its error and Fix it (static/blocks.js repair). fail(fix) shows the error; draw(fixed) draws the
+   *  corrected block, and throws or rejects when that can't be drawn either: it is not sent again by itself. */
+  async function mend(lang, src, why, fig, t, what, { fail, draw }, byYou) {
+    if (t.saves === undefined) t.saves = !t.save.hidden;
+    if (byYou) { t.code.hidden = true; t.show.textContent = 'Show code'; busy(fig, `Fixing the ${what}…`); }
+    const fixed = B() ? await B().repair(lang, src, why, fig, byYou) : '';
+    if (!fixed) { fail(fixed === null ? () => mend(lang, src, why, fig, t, what, { fail, draw }, true) : null); return; }
+    busy(fig, `Fixing the ${what}…`);
+    try { await draw(fixed); } catch { fail(null); return; }
+    if (t.saves) t.save.hidden = false;
+    t.code.firstChild.textContent = fixed;
+    B().repaired(lang, src, fixed);
+  }
+
   const cache = new Map();  // theme + source -> {svg} | {err} | Promise
   function drawMermaid(pre, src) {
     // (the default look and the journal the figures are for change the drawing)
@@ -333,10 +356,11 @@
       const ok = (svg, s) => { busy(fig, false); fig.innerHTML = svg; requestAnimationFrame(() => { readableMermaid(fig);
         if (window.RBFigures && window.RBFigures.mermaidDrawn) window.RBFigures.mermaidDrawn(fig, s || src); }); };
       const fail = (e) => {
-        busy(fig, false);
-        fig.replaceChildren(el('div', { class: 'md-visual-err', title: (e && e.message) || '',
-          text: 'Couldn’t draw this diagram: its code has a mistake. Here is the code instead.' }));
-        t.code.hidden = false; t.show.textContent = 'Hide code'; t.save.hidden = true;
+        const why = (e && e.message) || String(e);
+        mend('mermaid', src, why, fig, t, 'diagram', {
+          fail: (fix) => failed(fig, t, 'Couldn’t draw this diagram: its code has a mistake. Here is the code instead.', why, fix),
+          draw: async (fixed) => ok(await mermaidSvg(fixed), fixed),
+        });
       };
       let v = cache.get(key);
       if (v && !(v instanceof Promise)) { if (v.err) fail(v.err); else ok(v.svg); return; }
@@ -346,12 +370,7 @@
         cache.set(key, v);
         v.then((r) => cache.set(key, r));
       }
-      v.then(async (r) => {
-        if (!r.err) { ok(r.svg); return; }
-        const fixed = B() ? await B().repair('mermaid', src, (r.err && r.err.message) || String(r.err), fig) : '';
-        if (!fixed) { fail(r.err); return; }
-        mermaidSvg(fixed).then((svg) => { ok(svg, fixed); t.code.firstChild.textContent = fixed; B().repaired('mermaid', src, fixed); }, () => fail(r.err));
-      });
+      v.then((r) => { if (r.err) fail(r.err); else ok(r.svg); });
     }));
   }
 
@@ -363,8 +382,7 @@
     const extra = B() ? B().langs().filter((l) => /^[a-z0-9_-]+$/.test(l)).map((l) => `pre > code.language-${l}`) : [];
     return ['pre > code.language-mermaid', 'pre > code.language-svg', ...extra].join(', ');
   }
-  /** A registered block drawn in the usual box; when it can't be drawn, the AI is asked once for a corrected
-   *  block (static/blocks.js repair) and that is drawn instead, else the error and the code show. */
+  /** A registered block drawn in the usual box; when it can't be drawn, see mend. */
   function drawRegistered(pre, spec, src, opts = {}) {
     const box = visualBox(spec.lang, src, (fig, t) => {
       for (const s of spec.save || []) {
@@ -377,19 +395,14 @@
       // finished with a chart and a diagram drew both, and the whole answer, in one long frame
       const attempt = (s) => new Promise((r) => setTimeout(r, 0)).then(() => spec.draw(s, { dark: darkTheme(), lang: spec.lang }));
       const show = (node, s) => { t.src = s; busy(fig, false); fig.replaceChildren(node); t.code.firstChild.textContent = s; };
-      const fail = (e) => {
-        busy(fig, false);
-        fig.replaceChildren(el('div', { class: 'md-visual-err', title: (e && e.message) || '',
-          text: `Couldn’t draw this ${spec.label}: ${(e && e.message) || 'its description has a mistake'}. Here is its code instead.` }));
-        t.code.hidden = false; t.show.textContent = 'Hide code'; t.save.hidden = true;
-      };
-      attempt(src).then((node) => show(node, src), async (e) => {
+      attempt(src).then((node) => show(node, src), (e) => {
         // read from a Mermaid block (static/figures.js fromMermaid) and it didn't work out: Mermaid draws the original
         if (opts.fallback) { opts.fallback(box); return; }
-        const fixed = B() ? await B().repair(spec.lang, src, (e && e.message) || String(e), fig) : '';
-        if (!fixed) { fail(e); return; }
-        busy(fig, `Fixing the ${spec.label}…`);
-        attempt(fixed).then((node) => { show(node, fixed); B().repaired(spec.lang, src, fixed); }, () => fail(e));
+        const why = (e && e.message) || String(e);
+        mend(spec.lang, src, why, fig, t, spec.label, {
+          fail: (fix) => failed(fig, t, `Couldn’t draw this ${spec.label}: ${why || 'its description has a mistake'}. Here is its code instead.`, why, fix),
+          draw: async (fixed) => show(await attempt(fixed), fixed),
+        });
       });
     });
     if (opts.cls) box.classList.add(opts.cls);
@@ -443,22 +456,13 @@
         }
         return '';
       };
-      const fail = (why) => {
-        busy(fig, false);
-        fig.replaceChildren(el('div', { class: 'md-visual-err', title: why || '',
-          text: 'Couldn’t draw this figure: its SVG has a syntax error. Here is the code instead.' }));
-        t.code.hidden = false; t.show.textContent = 'Hide code'; t.save.hidden = true;
-      };
       const err = show(src);
       if (!err) return;
-      if (!B()) { fail(err); return; }
-      busy(fig, 'Fixing the figure…');
-      B().repair('svg', src, err, fig).then((fixed) => {
-        if (!fixed) { fail(err); return; }
-        const err2 = show(fixed);
-        if (err2) fail(err2);
-        else B().repaired('svg', src, fixed);
-      }, () => fail(err));
+      if (B() && B().justWrote(src)) busy(fig, 'Fixing the figure…');
+      mend('svg', src, err, fig, t, 'figure', {
+        fail: (fix) => failed(fig, t, 'Couldn’t draw this figure: its SVG has a syntax error. Here is the code instead.', err, fix),
+        draw: async (fixed) => { const e2 = show(fixed); if (e2) throw new Error(e2); },
+      });
     }));
   }
 

@@ -149,6 +149,7 @@
     }
     if (buf.trim()) handle(buf);
     if (!done) throw new Error('The research stream ended early');
+    if (window.RBBlocks) window.RBBlocks.wrote(done.answer || done.text || '');  // (its blocks may be fixed without a click)
     return done;
   }
 

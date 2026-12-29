@@ -66,14 +66,16 @@ def engine(request):
         b.close()
 
 
-def _answer(page, md, pending=False):
-    page.evaluate("""([md, pending]) => {
+def _answer(page, md, pending=False, written=False):
+    """written: the answer was just written in this window, as one that comes in is (static/blocks.js wrote)."""
+    page.evaluate("""([md, pending, written]) => {
+      if (written) window.RBBlocks.wrote(md);
       const S = window.__rb.S;
       S.chatBusy = pending;  // as while an answer is written: the library arriving meanwhile doesn't draw the chat anew
       S.chat = [{ role: 'user', content: 'Make me a page' },
                 pending ? { role: 'assistant', pending: true, live: md, start: Date.now() } : { role: 'assistant', content: md }];
       window.__rb.renderChat();
-    }""", [md, pending])
+    }""", [md, pending, written])
 
 
 @pytest.fixture()
@@ -150,7 +152,7 @@ def test_a_page_that_fails_is_fixed_and_the_answer_keeps_the_fix(page):
         asked.append(json.loads(route.request.post_data))
         route.fulfill(status=200, content_type="application/json", body=json.dumps({"src": FIXED}))
     page.route("**/api/blocks/repair", repair)
-    _answer(page, "Try this:\n\n```page\n" + BROKEN + "\n```\n")
+    _answer(page, "Try this:\n\n```page\n" + BROKEN + "\n```\n", written=True)
     expect(_frame(page).locator("#ok")).to_have_text("fixed page")
     assert len(asked) == 1 and asked[0]["lang"] == "page" and asked[0]["src"].strip() == BROKEN
     # Chromium (and so Windows' WebView2) passes the real error; WebKit (the Mac window) hides a sealed frame's
@@ -166,7 +168,7 @@ def test_a_page_that_fails_is_fixed_and_the_answer_keeps_the_fix(page):
 
 def test_a_page_that_cant_be_fixed_says_so(page):
     page.route("**/api/blocks/repair", lambda r: r.fulfill(status=200, content_type="application/json", body='{"src": ""}'))
-    _answer(page, "```page\n" + BROKEN + "\n```")
+    _answer(page, "```page\n" + BROKEN + "\n```", written=True)
     err = page.locator("#chat-log .pg-err")
     expect(err).to_contain_text("This page has an error")
     expect(err).to_contain_text("undefinedFn" if page.engine == "chromium" else "find and fix the mistake")
@@ -176,7 +178,7 @@ def test_a_page_that_cant_be_fixed_says_so(page):
 def test_a_page_from_the_internet_is_refused_before_it_runs(page):
     asked = []
     page.route("**/api/blocks/repair", lambda r: (asked.append(1), r.fulfill(status=200, content_type="application/json", body='{"src": ""}')))
-    _answer(page, '```page\n<html><body><script src="https://cdn.example.com/x.js"></script></body></html>\n```')
+    _answer(page, '```page\n<html><body><script src="https://cdn.example.com/x.js"></script></body></html>\n```', written=True)
     expect(page.locator("#chat-log .md-visual-err")).to_contain_text("loads a file from the internet")
     expect(page.locator("#chat-log iframe.pg-frame")).to_have_count(0)
     assert asked == [1]  # the agent was asked to rewrite it inline
@@ -286,7 +288,7 @@ def test_a_spec_with_a_broken_piece_still_shows_and_the_ai_is_asked_to_fix_it(pa
                                                    r.fulfill(json={"src": ""})))
     _answer(page, '```page\n{"title": "Sheath", "params": [{"id": "electron temp", "label": "Te", "min": 0, "max": 50, "value": 5, '
                   '"unit": "eV", "log": true}], "outputs": [{"id": "v", "label": "Floating potential", "expr": "-k_B*electron temp/e*1.6e-19"},'
-                  ' {"id": "w", "label": "Broken", "expr": "v*zz"}], "equations": [{"tex": "\\lambda_D"}]}\n```')
+                  ' {"id": "w", "label": "Broken", "expr": "v*zz"}], "equations": [{"tex": "\\lambda_D"}]}\n```', written=True)
     f = _frame(page)
     expect(f.locator("h1")).to_have_text("Sheath")
     expect(f.locator("rb-stat")).to_have_count(1)  # the good result, not the broken one
@@ -360,7 +362,7 @@ def test_a_spec_built_in_part_shows_no_red_banner_when_its_fix_fails(page):
     _answer(page, '```page\n{"title": "Rivers", "params": [{"id": "x", "label": "Month", "min": 1, "max": 6, "value": 5}],'
                   ' "outputs": [{"id": "elbe", "label": "Elbe", "expr": "data.Elbe[x-1]", "unit": "m3/s"},'
                   ' {"id": "w", "label": "Broken", "expr": "elbe*zz"}],'
-                  ' "data": {"columns": ["Elbe", "Oder"], "rows": [[120, 90], [135, 95], [210, 160], [380, 290], [520, 410], [470, 460]]}}\n```')
+                  ' "data": {"columns": ["Elbe", "Oder"], "rows": [[120, 90], [135, 95], [210, 160], [380, 290], [520, 410], [470, 460]]}}\n```', written=True)
     f = _frame(page)
     expect(f.locator("rb-stat").first).to_contain_text("520")  # data.Elbe[x-1] read the table
     expect(f.locator("details.quiet-note")).to_have_count(1)
@@ -921,14 +923,14 @@ def test_a_new_answers_page_is_looked_over_once_and_what_is_wrong_goes_to_the_ai
     page.route("**/api/blocks/repair", repair)
 
     # a page with nothing wrong: looked at, nothing asked
-    _answer(page, "```page\n" + SOUND + "\n```")
+    _answer(page, "```page\n" + SOUND + "\n```", written=True)
     expect(_frame(page).locator("h1")).to_have_text("Sound page")
     found = page.evaluate("document.querySelector('#chat-log .pg-wrap').__rbLook()")
     assert found == [] and asked == [], (found, asked)
     assert page.locator("#chat-log .pg-twin").count() == 0   # the copy is gone
 
     # an old page (nobody asked for a look) is left alone: the look runs for an answer that has just been written
-    _answer(page, "```page\n" + FAULTY + "\n```")
+    _answer(page, "```page\n" + FAULTY + "\n```", written=True)
     expect(_frame(page).locator("h1")).to_have_text("Decay")
     page.wait_for_timeout(1200)
     assert asked == []

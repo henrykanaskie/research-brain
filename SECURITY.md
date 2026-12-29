@@ -183,6 +183,11 @@ AI answers are treated as untrusted, since text in a paper can steer them.
   a page counts as alive once it has answered for two seconds, so one that hangs later, by a timer or when you use
   it, starts again the next time its chat is opened. Pages that were starting at the same moment as one
   that hung stay off too, and so does one that was starting when the app was ended by force: one click starts them.
+- **Nothing in a chat goes to the AI because it is opened.** A block that can't be drawn, a page that fails as it starts, the
+  look at a finished page and the polish of a figure are sent by themselves only for an answer just written in that window,
+  once, and never for what the AI gave back. Any other block shows its error and a *Fix it* button. The server
+  holds the pages to it: at most 12 such requests in 10 minutes without a click (`BY_ITSELF` in
+  `src/research_brain/blocks_api.py`).
 - **Charts** (Vega-Lite) get a sealed loader: they load nothing (no data URLs, no `lookup` sources) and their
   marks link nowhere (`href` encodings are refused), so a chart can't send data out on a click or fetch the
   app's own API.

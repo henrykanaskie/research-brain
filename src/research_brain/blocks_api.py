@@ -3,10 +3,12 @@ from __future__ import annotations
 
 import base64
 import binascii
+import collections
 import hashlib
 import json
 import re
 import threading
+import time
 from pathlib import Path
 
 from fastapi import FastAPI, HTTPException
@@ -18,12 +20,16 @@ from . import agents, budget, cancel as cancel_mod, formats, fsio, paths as _pat
 POLISH_LANGS = {"chart", "diagram", "mermaid", "svg", "page"}
 REPAIRS_FILE = "block-repairs.json"
 REPAIRS_KEEP = 300
+# What the pages may send to the AI with no click (a block to fix, a figure to polish): so many in so long. An answer
+# has a few blocks; more than this is a fault in the app or an answer made to spend your plan. Clicks are not counted.
+BY_ITSELF, BY_ITSELF_S = 12, 600
 
 
 class BlockRepairIn(BaseModel):
     lang: str
     src: str
     error: str = ""
+    asked: bool = False   # you pressed Fix it; else the app asks by itself, for an answer it has just shown being written
 
 
 class BlockPolishIn(BaseModel):
@@ -42,6 +48,18 @@ def install(app: FastAPI, *, store, ai_agent, system_prompt: str, ai_errors: tup
     """Mount /api/blocks/polish and /api/blocks/repair routes on `app`."""
     repairs_lock = threading.Lock()
     repairs_state: dict = {"cache": None, "at": None, "failed": set()}
+
+    by_itself: collections.deque = collections.deque()
+
+    def _too_many() -> bool:
+        with repairs_lock:
+            now = time.monotonic()
+            while by_itself and now - by_itself[0] > BY_ITSELF_S:
+                by_itself.popleft()
+            if len(by_itself) >= BY_ITSELF:
+                return True
+            by_itself.append(now)
+            return False
 
     def _repairs_path() -> Path:
         return Path(store.root) / "state" / REPAIRS_FILE
@@ -113,6 +131,8 @@ def install(app: FastAPI, *, store, ai_agent, system_prompt: str, ai_errors: tup
             raise HTTPException(400, "The picture isn't valid")
         if not raw.startswith(b"\x89PNG") or len(raw) > 6_000_000:
             raise HTTPException(400, "The picture must be a PNG under 6 MB")
+        if body.auto and _too_many():
+            raise HTTPException(409, "Many figures were polished by themselves in the last minutes. Press Polish for this one.")
         context = f"BLOCK:\n```{lang}\n{src}\n```"
         try:
             text = "".join(agents.stream_images(formats.polish_instruction(lang, formats.tier_for(agent)), context,
@@ -150,6 +170,8 @@ def install(app: FastAPI, *, store, ai_agent, system_prompt: str, ai_errors: tup
             return {"src": done[key], "cached": True}
         if key in repairs_state["failed"]:
             return {"src": "", "error": "Couldn't fix it a moment ago."}
+        if not body.asked and _too_many():
+            return {"src": "", "held": True, "error": "Many blocks were sent to be fixed in the last minutes. Press Fix it for this one."}
         context = f"BLOCK:\n```{lang}\n{src}\n```\n\nERROR (from the app that draws it):\n{(body.error or 'it could not be drawn')[:2000]}"
         # stoppable like every named request (server._stoppable_request): a stopped repair is not a failed one
         try:

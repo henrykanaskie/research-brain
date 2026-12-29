@@ -15,8 +15,9 @@
  * which part, the code so far behind a disclosure) and, once enough has arrived, the page so far in the same kind
  * of sealed frame WITHOUT any of the page's own scripts (liveCard, below): its heading, controls and tiles appear
  * as they are written, and the working page takes its place when the answer is finished.
- * An error while the page starts is sent to the AI once to be fixed (static/blocks.js repair), and the fixed
- * page replaces it in the answer; a later error (after you click something) shows with a Fix it button.
+ * An error while a page of an answer just written starts is sent to the AI once to be fixed (static/blocks.js repair),
+ * and the fixed page replaces it in the answer; any other error (a page of an older chat, the fixed page, or after you
+ * click something) shows with a Fix it button.
  * A page that never came to life the last time it was started (an endless loop, which freezes the app with it) is not
  * started again by itself: its block says so and has a button (see "a page that hangs", below).
  * Registered with static/blocks.js; drawn by static/visuals.js.
@@ -32,6 +33,7 @@
 .pg-err[hidden]{display:none}
 .pg-note{margin:6px 0 2px;font:12.5px/1.4 var(--sans,system-ui,sans-serif);color:var(--ink-2,#61676C)}
 .pg-note[hidden]{display:none}
+.pg-note button{font:inherit;color:inherit;background:none;border:1px solid currentColor;border-radius:3px;padding:2px 8px;margin-left:8px;cursor:pointer}
 .pg-err.pg-off{color:var(--ink-2,#61676C);background:none;border:1px solid var(--rule,#D5D7D1)}
 .pg-err button{font:inherit;color:inherit;background:none;border:1px solid currentColor;border-radius:3px;padding:2px 8px;cursor:pointer;flex:none}
 .pg-big{position:fixed;inset:0;z-index:2100;display:flex;flex-direction:column;background:rgba(0,0,0,.45)}
@@ -407,12 +409,16 @@
     wrap.__rbPage = st;
 
     const codeEl = () => { const box = wrap.closest('.md-visual'); return box && box.querySelector('.md-visual-code code'); };
-    async function fix(message) {
+    /** byYou: you pressed Fix it. By itself only for a page of an answer just written here. */
+    async function fix(message, byYou) {
       const B = window.RBBlocks;
       if (!B || st.tried.has(st.src)) return false;
-      st.tried.add(st.src);
+      if (!byYou && !B.justWrote(st.src)) { offer(message); return false; }
+      const asking = st.src;
+      st.tried.add(asking);
       if (!st.quiet) { err.hidden = false; err.replaceChildren(el('span', { text: 'Fixing the page…' })); }
-      const fixed = await B.repair('page', st.src, message, wrap);
+      const fixed = await B.repair('page', st.src, message, wrap, byYou);
+      if (fixed === null) { st.tried.delete(asking); offer(message); return false; }
       let ok = '';
       try { ok = fixed ? check(fixed) : ''; } catch { try { ok = fixed && isSpec(fixed) ? check(fixed, true) : ''; } catch { ok = ''; } }
       if (!ok) { if (st.quiet) err.hidden = true; else showError(message, false); return false; }
@@ -427,8 +433,15 @@
     function showError(message, canFix) {
       err.hidden = false;
       const kids = [el('span', { text: `This page has an error: ${message}` })];
-      if (canFix) kids.push(el('button', { type: 'button', text: 'Fix it', title: 'Ask the AI to fix this page', onclick: () => fix(message) }));
+      if (canFix) kids.push(el('button', { type: 'button', text: 'Fix it', title: 'Ask the AI to fix this page', onclick: () => fix(message, true) }));
       err.replaceChildren(...kids);
+    }
+    /** Not sent to the AI by itself: Fix it. A page that works but for a part of it says so quietly. */
+    function offer(message) {
+      if (!st.quiet) { showError(message, true); return; }
+      note.hidden = false;
+      note.replaceChildren(el('span', { text: 'Some parts of this page couldn’t be built.' }), el('button', { type: 'button', text: 'Fix it', title: 'Ask the AI to fix this page',
+        onclick: async () => { note.textContent = 'Fixing the page…'; await fix(message, true); if (note.textContent === 'Fixing the page…') note.hidden = true; } }));
     }
     /** Its last start never ended (`age`: how long ago it was): not started by itself. One another window began just
      *  now may still end well, so that one is waited for. */
@@ -481,7 +494,7 @@
     // by the look itself (its sliders are moved in the copy).
     wrap.__rbLook = () => st.look || (st.look = new Promise((resolve) => {
       const shown = wrap.querySelector('.pg-frame');
-      if (!shown || !err.hidden || st.tried.has(st.src)) { resolve(null); return; }
+      if (!shown || !err.hidden || st.tried.has(st.src) || !window.RBBlocks.justWrote(st.src)) { resolve(null); return; }
       const src = st.src;
       let over = false;
       const twin = frame(src, {
@@ -495,9 +508,9 @@
         wrap.__rbFound = findings || [];
         if (!findings || !findings.length || st.src !== src || !wrap.isConnected) { resolve(findings || []); return; }
         st.quiet = true;   // (the page works: nothing red beside it while the AI improves it)
-        note.hidden = false;
+        note.hidden = false; note.textContent = 'Looking the page over and improving it…';
         const ok = await fix(`The page runs, but looking at it as it is drawn found ${findings.length === 1 ? 'this' : 'these'}: ${findings.map((f, i) => `(${i + 1}) ${f}`).join('; ')}. Fix ${findings.length === 1 ? 'it' : 'them'} and return the whole page; keep everything else as it is.`);
-        note.hidden = true;
+        if (!note.querySelector('button')) note.hidden = true;
         wrap.__rbImproved = ok;
         resolve(findings);
       };
@@ -509,7 +522,7 @@
     }));
     wrap.__rbReload = () => { st.loadedAt = 0; load(true); };
     load();
-    const note = el('div', { class: 'pg-note', hidden: true, role: 'status', text: 'Looking the page over and improving it…' });
+    const note = el('div', { class: 'pg-note', hidden: true, role: 'status' });
     wrap.append(err, note);
     if (later) setTimeout(() => fix(later), 0);
     return wrap;

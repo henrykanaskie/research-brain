@@ -4241,7 +4241,7 @@
     const { src, error } = mappingRequest(tb, ask, again);
     let d;
     try {
-      const r = await fetch('/api/blocks/repair', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ lang: 'chart', src, error }), ...(signal ? { signal } : {}) });
+      const r = await fetch('/api/blocks/repair', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ lang: 'chart', src, error, asked: true }), ...(signal ? { signal } : {}) });
       if (!r.ok) { let why = ''; try { why = (await r.json()).detail || ''; } catch { /* no reason given */ } return { error: why || 'Your AI could not be asked.' }; }
       d = await r.json();
     } catch { return { error: 'Your AI could not be reached.' }; }

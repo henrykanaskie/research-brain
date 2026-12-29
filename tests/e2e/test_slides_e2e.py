@@ -30,12 +30,14 @@ OUTLINE = {"title": "Breathing mode", "slides": [
 ANSWER = f"A figure first:\n\n```svg\n{SVG}\n```\n\nAnd the slides:\n\n```slides\n{json.dumps(OUTLINE, indent=2)}\n```\n"
 
 
-def _open(ctx, server, answer):
+def _open(ctx, server, answer, written=False):
     page = ctx.new_page()
     page.goto(server["base"] + "/")
     page.wait_for_function("window.__rb && window.__rb.S && window.RBBlocks && window.RBBlocks.get('slides')")
     page.locator("#btn-chat").click()
     expect(page.locator("#chat")).to_be_visible()
+    if written:  # just now, in this window (static/blocks.js)
+        page.evaluate("(a) => window.RBBlocks.wrote(a)", answer)
     page.evaluate("""(a) => { const rb = window.__rb;
       rb.S.chat = [{ role: 'user', content: 'Slides please' }, { role: 'assistant', content: a, sources: [], passages: [] }];
       rb.renderChat(); }""", answer)
@@ -129,7 +131,7 @@ def test_a_broken_outline_is_fixed_by_the_ai_and_kept(ctx, server):
     page = None
     broken = '{"slides": [{"layout": "title", "title": "Oops"},]'  # unclosed
     ctx.route("**/api/blocks/repair", repair)
-    page = _open(ctx, server, f"Here:\n\n```slides\n{broken}\n```\n")
+    page = _open(ctx, server, f"Here:\n\n```slides\n{broken}\n```\n", written=True)
     box = page.locator("#chat-log .msg.assistant .md-visual-slides")
     expect(box.locator(".sl-th")).to_have_count(2)
     expect(box.locator(".sl-th").first).to_contain_text("Fixed by the AI")

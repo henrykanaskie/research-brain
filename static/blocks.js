@@ -17,10 +17,12 @@
  * placeholder while the answer is being written); static/latex-editor.js leaves registered blocks alone (not
  * shown as code); static/codeblocks.js doesn't add its code header to them.
  *
- * Repair: when draw() fails, the block's source and the error go once to POST /api/blocks/repair, which asks
- * the user's AI agent for a corrected block; if that draws, it replaces the block in the answer (the event
- * rb:block-repaired {lang, before, after} lets the chat save the fixed answer). Nothing is sent when no AI is
- * connected, and a repair is never asked twice for the same source.
+ * Repair: when draw() fails, the block's source and the error go to POST /api/blocks/repair, which asks the user's
+ * AI agent for a corrected block; if that draws, it replaces the block in the answer (the event rb:block-repaired
+ * {lang, before, after} lets the chat save the fixed answer). By itself that happens only for a block of an answer that
+ * was just written in this window (wrote), and once: never for the corrected block, and never because a chat was
+ * opened, which may be a long one or have come with someone's library. Every other block shows its error and a Fix it
+ * button. Nothing is sent when no AI is connected.
  */
 (() => {
   'use strict';
@@ -34,28 +36,43 @@
   const get = (lang) => reg.get(norm(lang)) || null;
   const langs = () => [...reg.keys()];
 
+  // the answers written in this window since it was opened (static/app.js apiStream and the other places an answer
+  // comes in), and what the AI made of their blocks when it fixed them by itself
+  const written = [], mended = new Set();
+  const flat = (s) => String(s || '').replace(/\r\n?/g, '\n').replace(/^[ \t]+/gm, '').trim();
+  function wrote(text) { if (/```|~~~/.test(text || '')) { written.push(flat(text)); if (written.length > 40) written.shift(); } }
+  /** Whether this block is of an answer that was just written here: only then may the app ask the AI about it without
+   *  a click. {mended: true}: also what came of such a block when it was fixed. */
+  function justWrote(src, opts) {
+    const s = flat(src);
+    return !!s && (written.some((t) => t.includes('\n' + s)) || !!(opts && opts.mended && mended.has(s)));
+  }
+
   const asked = new Map();  // lang + source -> Promise<fixed source | ''>
-  /** A corrected block from the user's AI agent ('' when it can't be had). Asked at most once per source. */
   const inflight = new Set();  // repairs being asked for: the chat's Stop ends them (stopRepairs)
-  function repair(lang, src, error, where) {
+  /** A corrected block from the user's AI agent: '' when it was asked and has none, null when it was not asked (then
+   *  the block offers Fix it). byYou: you pressed Fix it. Asked at most once per source. */
+  function repair(lang, src, error, where, byYou) {
     // an answer you stopped isn't repaired: what it has is what was written before the stop
-    if (where && where.closest && where.closest('.msg.stopped')) return Promise.resolve('');
+    if (!byYou && (!justWrote(src) || (where && where.closest && where.closest('.msg.stopped')))) return Promise.resolve(null);
     const key = norm(lang) + '\u0000' + src;
     if (asked.has(key)) return asked.get(key);
     const ctl = window.AbortController ? new AbortController() : null;
     const p = (async () => {
       try {
         const opt = { method: 'POST', headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ lang: norm(lang), src: String(src).slice(0, 60000), error: String(error || '').slice(0, 2000) }) };
+          body: JSON.stringify({ lang: norm(lang), src: String(src).slice(0, 60000), error: String(error || '').slice(0, 2000), asked: !!byYou }) };
         // (static/slow.js names the request: aborting it, here or with its own Stop, stops the AI on the server too)
         if (ctl) { opt.signal = ctl.signal; inflight.add(ctl); }
         const r = await fetch('/api/blocks/repair', opt);
         if (!r.ok) return '';
         const d = await r.json();
-        if (d && d.stopped) { asked.delete(key); return ''; }
+        if (d && (d.stopped || d.held)) { asked.delete(key); return null; }  // (held: too many by themselves lately)
         const fixed = String((d && d.src) || '').trim();
-        return fixed && fixed !== String(src).trim() ? fixed : '';
-      } catch { if (ctl && ctl.signal.aborted) asked.delete(key); return ''; }
+        if (!fixed || fixed === String(src).trim()) return '';
+        if (!byYou) mended.add(flat(fixed));
+        return fixed;
+      } catch { if (ctl && ctl.signal.aborted) { asked.delete(key); return null; } return ''; }
       finally { if (ctl) inflight.delete(ctl); }
     })();
     asked.set(key, p);
@@ -124,5 +141,5 @@
     }
   }
 
-  window.RBBlocks = { register, get, langs, repair, repaired, saveFile, stopRepairs };
+  window.RBBlocks = { register, get, langs, wrote, justWrote, repair, repaired, saveFile, stopRepairs };
 })();

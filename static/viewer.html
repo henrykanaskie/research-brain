@@ -2029,6 +2029,7 @@ async function streamChat(body, onDelta) {
   }
   if (buf.trim()) handle(buf);
   if (!done) throw new Error("The answer stopped early. Try again.");
+  if (window.RBBlocks) window.RBBlocks.wrote(done.answer || text);  // (its blocks may be fixed without a click)
   return done;
 }
 

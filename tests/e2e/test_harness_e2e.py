@@ -254,7 +254,7 @@ def test_a_drawn_figure_is_polished_automatically_after_its_answer(ctx, server):
     page.goto(server["base"] + "/")
     page.wait_for_function("window.__rb && window.__rb.S && window.RBHarness && window.RBFigures")
     page.evaluate("document.querySelector('#btn-chat').click()")
-    page.evaluate("(a) => { const rb = window.__rb; rb.S.chat = [{ role: 'user', content: 'q' }, { role: 'assistant', content: a }]; rb.renderChat(); }",
+    page.evaluate("(a) => { const rb = window.__rb; rb.S.chat = [{ role: 'user', content: 'q' }, { role: 'assistant', content: a }]; window.RBBlocks.wrote(a); rb.renderChat(); }",
                   "A figure:\n\n```svg\n" + svg + "\n```\n")
     expect(page.locator("#chat-log .md-visual-svg .md-visual-fig img")).to_be_visible()
     page.evaluate("window.dispatchEvent(new CustomEvent('rb:ai-done'))")

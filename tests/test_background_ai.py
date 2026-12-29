@@ -314,3 +314,16 @@ def test_region_names_run_on_a_machine_that_just_started(tmp_path, monkeypatch):
     monkeypatch.setattr(srv.time, "monotonic", lambda: 5.0)  # booted 5 s ago
     namer.maybe([{"id": 0, "label": "cross sections", "size": 2, "name_source": "auto"}], {0: ids}, by_id)
     assert started == ["rb-region-names"]
+
+
+def test_blocks_the_pages_send_by_themselves_are_counted_and_your_clicks_are_not(fake):
+    """A page that asked without end (it did, once: hundreds of requests in seconds) is stopped by the server too."""
+    srv, c, fb = fake
+    fb.script.extend([f"```chart\n{FIXED}\n```"] * 13)
+    n = len(fb.prompts)
+    got = [c.post("/api/blocks/repair", json={"lang": "chart", "src": '{"mark": "a%d"}' % i, "error": "x"}).json() for i in range(30)]
+    assert len(fb.prompts) - n == 12
+    assert [bool(g.get("held")) for g in got] == [False] * 12 + [True] * 18
+    assert c.post("/api/blocks/repair", json={"lang": "chart", "src": '{"mark": "a0"}', "error": "x"}).json()["src"] == FIXED  # kept
+    clicked = c.post("/api/blocks/repair", json={"lang": "chart", "src": '{"mark": "a29"}', "error": "x", "asked": True}).json()
+    assert clicked["src"] == FIXED

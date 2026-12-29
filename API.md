@@ -486,6 +486,11 @@ reads it with `fetch` + `ReadableStream`, re-renders markdown and KaTeX at most 
 trailing `$…` stays plain text until it closes), and falls back to the plain endpoint if streaming fails for a
 reason other than Claude itself.
 
+### Blocks that can't be drawn (src/research_brain/blocks_api.py)
+`POST /api/blocks/repair` body `{"lang","src","error","asked"}` → `{"src"}` (`""` when the AI had nothing usable; `cached` when
+it was fixed before). `asked`: you pressed Fix it. Without it at most 12 in 10 minutes reach the AI, together with
+the `auto` ones of `POST /api/blocks/polish`: past that the answer is `{"src": "", "held": true, "error"}` (409 for polish).
+
 ### Stopping an answer (src/research_brain/cancel.py)
 `POST /api/chat/stream`, `/api/general/stream` and `/api/research/stream` (and `POST /api/blocks/repair`) take
 an optional `X-RB-Stream: <id>` header. `POST /api/stream/cancel` body `{"id": str}` → `{"stopped": bool}` stops

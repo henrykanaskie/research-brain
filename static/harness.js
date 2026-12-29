@@ -178,7 +178,9 @@
     }
   }
 
-  // after an answer is written: its figures polished once, when the setting is on
+  // after an answer is written: its figures polished once, when the setting is on. Only blocks written in this window
+  // (static/blocks.js justWrote): the last answer on the screen may be another one, of a chat opened meanwhile
+  const written = (box, src) => !!(window.RBBlocks && window.RBBlocks.justWrote(box._rbOrig ? box._rbOrig.src : src, { mended: true }));
   window.addEventListener('rb:ai-done', async () => {
     const s = setting || await loadSetting();
     if (!s || !s.auto) return;
@@ -192,11 +194,11 @@
     await Promise.all($$('.pg-wrap', last).map((w) => (w.__rbLook ? w.__rbLook() : null)));
     for (const box of $$('.md-visual-page', last)) {
       const src = srcOf(box);
-      if (src && !pairOf(src) && box.querySelector('.pg-frame')) await polish(box, { auto: true });
+      if (src && written(box, src) && !pairOf(src) && box.querySelector('.pg-frame')) await polish(box, { auto: true });
     }
     for (const box of $$('.md-visual', last)) {
       const src = srcOf(box);
-      if (langOf(box) === 'page' || !POLISHABLE.has(langOf(box)) || !src || pairOf(src)) continue;
+      if (langOf(box) === 'page' || !POLISHABLE.has(langOf(box)) || !src || !written(box, src) || pairOf(src)) continue;
       // drawn: a chart or a diagram is a drawing in its box, a figure the AI drew as SVG is shown as a picture of it
       // (static/visuals.js). Only the drawing was waited for, so an SVG figure was never polished by itself.
       const drawn = '.md-visual-fig svg, .md-visual-fig img';

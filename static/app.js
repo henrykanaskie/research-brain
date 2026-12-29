@@ -251,8 +251,11 @@
     }
     if (buf.trim()) handle(buf);
     if (!done) throw new Error('The stream ended early');
+    wroteHere(done);
     return done;
   }
+  /** An answer has just been written here: its blocks may be fixed by the AI without a click (static/blocks.js). */
+  const wroteHere = (r) => { if (window.RBBlocks) window.RBBlocks.wrote((r && (r.answer || r.text)) || ''); };
   // ---------- citations that point at the sentence ----------
   /** A citation like "[[paper]] p. 6" in a finished answer gets the sentence on that page that best supports
    *  the claim it ends (POST /api/locate: local text matching, no AI). Clicking it opens the PDF at that
@@ -6592,6 +6595,7 @@
         op.live = '';
         refresh();
         r = await api('POST', `${path}${fresh ? '?refresh=true' : ''}`);
+        wroteHere(r);
       }
       aiSums.set(id, r);
       if (r.cached) toast("The paper hasn't changed since this summary was written, so it is shown again. Nothing was sent.", 'info',
@@ -9249,6 +9253,7 @@
           pending.live = '';
           renderChat();
           r = await api('POST', '/api/chat', { question, history, ...scope, ...(make ? { make } : {}), ...(docs.length ? { files: docs.map((d) => d.id) } : {}), ...(images.length ? { images: images.map((im) => ({ media_type: im.media_type, data: im.data })) } : {}) });
+          wroteHere(r);
         }
       }
       delete pending.live;
