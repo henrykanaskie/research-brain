@@ -52,8 +52,6 @@ async function appPage(base, path) {
 
 // Paths annotate.js / note.html may call. Everything else is refused here.
 const ALLOWED_API = [
-  /^\/api\/status$/,
-  /^\/api\/match\?url=/,
   /^\/api\/fragments\?url=/,
   /^\/api\/clip$/,
   /^\/api\/fragments\/restore$/,          // undo a deleted highlight

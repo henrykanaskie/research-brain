@@ -1165,7 +1165,7 @@ def test_viewer_ask_names_your_ai_survives_slow_answers_and_says_when_research_b
         sw = env["sw"]
         sw.evaluate(f"chrome.storage.local.set({{server: {json.dumps(srv.base)}}})")
         try:
-            got = sw.evaluate("callServer('/api/status')")
+            got = sw.evaluate("callServer('/api/fragments?url=x')")
         finally:
             sw.evaluate(f"chrome.storage.local.set({{server: {json.dumps(env['base'])}}})")
         assert got["ok"] is False and got["offline"] and "research brain isn't open" in got["error"], got

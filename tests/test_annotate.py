@@ -455,13 +455,13 @@ def test_the_extensions_background_answers_only_its_own_pages_and_asks_only_list
         const { token } = await say({ type: 'rb-note-open', data: 'my words' }, tab(1));
         out.notes = [await say({ type: 'rb-note-get', token }, tab(2)), await say({ type: 'rb-note-event', token, event: 'saved' }, tab(2)),
           await say({ type: 'rb-note-get', token }, tab(1))];
-        for (const path of ['/api/notes', '/api/status/x', '/api/statusx', '/api/fragments/../notes', '/api/vault/export', '//example.org/api/status'])
+        for (const path of ['/api/notes', '/api/status', '/api/match?url=x', '/api/status/x', '/api/statusx', '/api/fragments/../notes', '/api/vault/export', '//example.org/api/status'])
           out[path] = (await say({ type: 'rb-api', path })).error;
         out.refused = asked.length;
         await say({ type: 'rb-api', path: '/api/clip', method: 'DELETE' });
         await say({ type: 'rb-api', path: '/api/fragments/f1', method: 'DELETE' });
         for (const server of ['http://example.org', 'http://127.0.0.1.example.org:8765', 'https://localhost:8765', 'http://localhost:9000'])
-          { stored = { server }; await say({ type: 'rb-api', path: '/api/status' }); }
+          { stored = { server }; await say({ type: 'rb-api', path: '/api/fragments?url=x' }); }
         stored = {}; out.asked = asked.splice(0);
         out.open = [await say({ type: 'rb-open', path: '@example.org/' }), await say({ type: 'rb-open', path: '/enter?t=1' }), await say({ type: 'rb-open', path: '/viewer/p1' })];
         out.opened = opened; out.level = level;
@@ -474,10 +474,10 @@ def test_the_extensions_background_answers_only_its_own_pages_and_asks_only_list
     assert got["level"] == "TRUSTED_CONTEXTS"  # no script in a page reads the storage the key is in
     assert got["notes"] == [{"ok": False}, {"ok": False}, {"ok": True, "data": "my words"}]
     assert {k: v for k, v in got.items() if k.startswith("/")} == dict.fromkeys(
-        ("/api/notes", "/api/status/x", "/api/statusx", "/api/fragments/../notes", "/api/vault/export", "//example.org/api/status"),
+        ("/api/notes", "/api/status", "/api/match?url=x", "/api/status/x", "/api/statusx", "/api/fragments/../notes", "/api/vault/export", "//example.org/api/status"),
         "Not allowed")
     assert got["refused"] == 0
     ours = "http://127.0.0.1:8765"
     assert got["asked"] == [["GET", f"{ours}/api/clip"], ["DELETE", f"{ours}/api/fragments/f1"],
-                            *[["GET", f"{ours}/api/status"]] * 3, ["GET", "http://localhost:9000/api/status"]]
+                            *[["GET", f"{ours}/api/fragments?url=x"]] * 3, ["GET", "http://localhost:9000/api/fragments?url=x"]]
     assert got["open"] == [{"ok": False}, {"ok": False}, {"ok": True}] and got["opened"] == [f"{ours}/viewer/p1"]

@@ -29,8 +29,8 @@ research_brain (you use it in a Chrome tab), the extension works without the cod
   that talks to research_brain's AI endpoints (chat, research, critique, explain).
 - **It sends data only to research_brain on this computer** (`http://127.0.0.1:8765` by default).
   The server address setting accepts only `127.0.0.1` or `localhost`. All requests go through
-  `background.js`, which allows only these paths: `/api/status`, `/api/match`, `/api/fragments`,
-  `/api/clip` (the popup also uses `/api/search`, `/api/import/url`, `/api/import/pdf-bytes`,
+  `background.js`, which allows only these paths: `/api/fragments` and `/api/clip` (the popup also uses
+  `/api/status`, `/api/match`, `/api/search`, `/api/import/url`, `/api/import/pdf-bytes`,
   `/api/import/linked`, `/api/import/linked/prefs` and, for the Cite tab, `/api/cite/search`, `/api/cite/styles`,
   `/api/cite/settings`, `/api/cite/keys` and `/api/cite/format`).
 - **It loads nothing from the internet.** KaTeX, the LaTeX editor, marked and the fonts are bundled
