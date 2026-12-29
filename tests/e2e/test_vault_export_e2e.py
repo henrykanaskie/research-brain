@@ -58,6 +58,13 @@ def _profiles(srv):
     return {p["name"]: p for p in json.load(urllib.request.urlopen(srv.base + "/api/profiles"))["profiles"]}
 
 
+def _launch(pw, engine):
+    try:
+        return getattr(pw, engine).launch()
+    except Exception as e:  # noqa: BLE001
+        pytest.skip(f"no {engine} for Playwright: {str(e).splitlines()[0]}")
+
+
 def _theme(page, mode):
     page.evaluate("(m) => { document.documentElement.dataset.theme = m; }", mode)
     page.wait_for_timeout(150)
@@ -66,10 +73,7 @@ def _theme(page, mode):
 @pytest.mark.parametrize("engine", ENGINES)
 def test_export_with_a_passphrase_and_import_it_back(engine, srv, tmp_path):
     with sync_playwright() as pw:
-        try:
-            b = getattr(pw, engine).launch()
-        except Exception as e:  # noqa: BLE001
-            pytest.skip(f"no {engine} for Playwright: {str(e).splitlines()[0]}")
+        b = _launch(pw, engine)
         try:
             page = b.new_context(viewport={"width": 1400, "height": 900}, service_workers="block",
                                  accept_downloads=True).new_page()
@@ -227,7 +231,7 @@ def test_an_import_says_what_was_left_out_and_what_the_library_allows(engine, sr
         z.writestr("tools/run.sh", "x")
         z.writestr("state/privacy.json", json.dumps({"web_search": True, "web_with_attachments": True}))
     with sync_playwright() as pw:
-        b = getattr(pw, engine).launch()
+        b = _launch(pw, engine)
         try:
             page = b.new_context(viewport={"width": 1400, "height": 900}, service_workers="block").new_page()
             page.goto(srv.base + "/")
