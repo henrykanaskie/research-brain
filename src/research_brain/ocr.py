@@ -448,6 +448,9 @@ def _vision(img, langs: list[str]) -> list[dict]:
     from PIL import Image
     g: dict = {}
     objc.loadBundle("Vision", g, bundle_path="/System/Library/Frameworks/Vision.framework")
+    # (loaded this way, a method does not say that its last argument is where the error goes: without this it is dropped)
+    objc.registerMetaDataForSelector(b"VNImageRequestHandler", b"performRequests:error:",
+                                     {"arguments": {3: {"type_modifier": b"o", "null_accepted": True}}})
 
     def read(im) -> list[dict]:
         buf = io.BytesIO()
@@ -468,9 +471,10 @@ def _vision(img, langs: list[str]) -> list[dict]:
         # stops with "NSInvalidArgumentException - key does not exist", which no page survived
         handler = g["VNImageRequestHandler"].alloc().initWithData_options_(NSData.dataWithBytes_length_(raw, len(raw)),
                                                                            NSDictionary.dictionary())
-        done = handler.performRequests_error_([req], None)
-        if not (done[0] if isinstance(done, tuple) else done):
-            raise OcrError("macOS could not read this page")
+        done, why = handler.performRequests_error_([req], None)
+        if not done:
+            reason = " ".join(str(why.localizedDescription() if why else "no reason given").split())
+            raise OcrError(f"macOS could not read this page: {reason[:240]}")
         out = []
         for o in req.results() or []:
             cands = o.topCandidates_(1)

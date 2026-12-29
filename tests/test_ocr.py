@@ -448,6 +448,21 @@ def _real_engine() -> str:
             os.environ["RB_OCR_ENGINE"] = saved
 
 
+@pytest.mark.skipif(sys.platform != "darwin", reason="macOS's recogniser")
+def test_a_page_macos_refuses_is_told_with_its_reason():
+    pytest.importorskip("objc")
+    from research_brain import ocr
+
+    class NoPicture:   # what the recogniser is given can't be read as a picture: it refuses, as it does when its model fails
+        def save(self, buf, format):
+            buf.write(b"not a picture")
+    with pytest.raises(ocr.OcrError) as e:
+        ocr._vision(NoPicture(), ["en"])
+    said = str(e.value)
+    assert said.startswith("macOS could not read this page: "), said
+    assert len(said) > len("macOS could not read this page: ") + 5 and "\n" not in said, said
+
+
 def test_the_real_recogniser_reads_a_scanned_two_column_page(tmp_path, monkeypatch):
     engine = _real_engine()
     if not engine:
