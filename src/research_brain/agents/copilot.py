@@ -28,6 +28,8 @@ instructions are loaded.
       COPILOT_TELEMETRY_DISABLED=true, COPILOT_DISABLE_LOGIN_SHELL_ENV=1 (no `bash -l` to read the
       profile); COPILOT_ALLOW_ALL / COPILOT_ASSISTED_APPROVAL and other approval/skill/instruction
       variables are dropped. Never --allow-all / --yolo / --allow-tool.
+  A file named in the text ("@/its/path") would be attached with no tool asked for, and no switch stops it:
+  name_no_file() puts a space after such an @.
   Tool guard: assistant.tool_call_delta, any tool.* / subagent.* / hook.* event, a message with
   toolRequests, or an MCP server in any state but "disabled" kills the process group (ToolGuardError).
 
@@ -40,6 +42,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 from pathlib import Path
 
 from . import register
@@ -73,6 +76,16 @@ def configured_mcp_servers(home: Path | None = None) -> list[str]:
         return []
     servers = data.get("mcpServers") if isinstance(data, dict) else None
     return [str(k) for k in servers][:200] if isinstance(servers, dict) else []
+
+
+def name_no_file(text: str) -> str:
+    """`text` with a space after an @ that could name a file outside the run's own folder. This CLI attaches what
+    "@/its/path" names (a picture whole, of any other file that it is there and how long), a paper's text can say
+    that, and there is no switch for it (1.0.129). Addresses, @names and links stay as they are."""
+    def word(m) -> str:
+        w = m[0]
+        return w.replace("@", "@ ") if ".." in w else re.sub(r"@(?=[/~\\]|[A-Za-z]:)", "@ ", w)
+    return re.sub(r"\S+", word, text)
 
 
 class CopilotBackend(CliBackend):
@@ -117,7 +130,7 @@ class CopilotBackend(CliBackend):
         if model:
             cmd += ["--model", model]
         env = env_without(names=ENV_DROP, force=ENV_FORCE)
-        return Invocation(cmd, combine(prompt, system), env)
+        return Invocation(cmd, name_no_file(combine(prompt, system)), env)
 
     def parse(self, line: str, state: dict) -> str:
         ev = json_line(line)
