@@ -306,12 +306,14 @@ def test_bulk_import_a_folder_and_bookmarks(ctx, server, tmp_path):
     bm.write_text("""<!DOCTYPE NETSCAPE-Bookmark-file-1><DL><p>
       <DT><H3>Bookmarks bar</H3><DL><p>
         <DT><H3>Plasma reading</H3><DL><p>
-          <DT><A HREF="https://arxiv.org/abs/2101.00001">An arXiv paper</A>
+          <DT><A HREF=" https://arxiv.org/abs/2101.00001 ">An arXiv paper</A>
+          <DT><A HREF="JavaScript:alert(1)">A script</A><DT><A HREF="file:///etc/hosts">A file</A>
           <DT><A HREF="https://news.example.com/story">A news story</A>
         </DL><p>
       </DL><p></DL>""", encoding="utf-8")
     page.set_input_files("#bulk-bookmarks-input", str(bm))
     expect(dlg).to_contain_text("2 bookmarks in 1 folder. 1 look like papers")
+    expect(dlg).to_contain_text("2 more are not web pages and left out")  # and never offered: a script, a file
     expect(dlg.locator(".bk-folder")).to_contain_text("Plasma reading")
     boxes = dlg.locator(".bk-item input")
     assert boxes.nth(0).is_checked() and not boxes.nth(1).is_checked()

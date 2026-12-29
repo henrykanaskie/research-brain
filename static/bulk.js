@@ -219,18 +219,23 @@
 
   const PAPERISH = /(arxiv\.org\/(abs|pdf)\/|doi\.org\/10\.|\/doi\/(abs\/|full\/|pdf\/)?10\.|10\.\d{4,9}\/|\.pdf($|[?#])|semanticscholar\.org\/paper|openreview\.net\/(forum|pdf)|ncbi\.nlm\.nih\.gov\/pmc|biorxiv\.org\/content|sciencedirect\.com\/science\/article|ieeexplore\.ieee\.org\/(abstract\/)?document|link\.springer\.com\/(article|chapter)|nature\.com\/articles|journals\.aps\.org|pubs\.aip\.org|iopscience\.iop\.org\/article|arc\.aiaa\.org\/doi)/i;
 
-  /** Netscape bookmark HTML -> [{folder: "A / B", links: [{url, title}]}] (every browser exports this). */
+  /** Netscape bookmark HTML -> [{folder: "A / B", links: [{url, title}]}] (every browser exports this).
+   *  Its `other` counts the bookmarks that aren't web pages (a file, a browser's own page, a script): left out. */
   function parseBookmarks(html) {
     const doc = new DOMParser().parseFromString(html, 'text/html');
     const out = new Map();
+    let other = 0;
     const walk = (dl, path) => {
       for (const dt of Array.from(dl.children)) {
         if (dt.tagName !== 'DT') continue;
         const a = dt.querySelector(':scope > a'), h3 = dt.querySelector(':scope > h3');
-        if (a && /^https?:/i.test(a.getAttribute('href') || '')) {
+        const url = ((a && a.getAttribute('href')) || '').trim();
+        if (/^https?:/i.test(url)) {
           const key = path.join(' / ') || 'Bookmarks';
           if (!out.has(key)) out.set(key, []);
-          out.get(key).push({ url: a.getAttribute('href'), title: (a.textContent || '').trim() });
+          out.get(key).push({ url, title: (a.textContent || '').trim() });
+        } else if (a) {
+          other++;
         } else if (h3) {
           const sub = dt.querySelector(':scope > dl') || (dt.nextElementSibling && dt.nextElementSibling.tagName === 'DL' ? dt.nextElementSibling : null);
           if (sub) walk(sub, [...path, (h3.textContent || '').trim()]);
@@ -241,13 +246,14 @@
     if (!top) throw new Error('That isn’t a bookmarks export (no bookmark list in it).');
     walk(top, []);
     // the browser's own top folders ("Bookmarks bar") aren't topics: drop the first level when it's one of them
-    return [...out.entries()].map(([folder, links]) => ({ folder: folder.replace(/^(bookmarks bar|bookmarks toolbar|bookmarks menu|other bookmarks|favorites bar|favourites)( \/ )?/i, '') || folder, links }));
+    const groups = [...out.entries()].map(([folder, links]) => ({ folder: folder.replace(/^(bookmarks bar|bookmarks toolbar|bookmarks menu|other bookmarks|favorites bar|favourites)( \/ )?/i, '') || folder, links }));
+    return Object.assign(groups, { other });
   }
 
   function bookmarksDialog(groups) {
     const total = groups.reduce((s, g) => s + g.links.length, 0);
     const papers = groups.reduce((s, g) => s + g.links.filter((l) => PAPERISH.test(l.url)).length, 0);
-    const d = dialog('Import bookmarks', `${total} bookmark${total === 1 ? '' : 's'} in ${groups.length} folder${groups.length === 1 ? '' : 's'}. ${papers} look like papers and are ticked. Each folder becomes a region. Links with a DOI or arXiv id are added from their records; links to PDFs are downloaded.`);
+    const d = dialog('Import bookmarks', `${total} bookmark${total === 1 ? '' : 's'} in ${groups.length} folder${groups.length === 1 ? '' : 's'}. ${papers} look like papers and are ticked. Each folder becomes a region. Links with a DOI or arXiv id are added from their records; links to PDFs are downloaded.${groups.other ? ` ${groups.other} more ${groups.other === 1 ? 'is' : 'are'} not web pages and left out.` : ''}`);
     const rows = [];
     const list = h('div', { class: 'bk-list' });
     for (const g of groups) {
