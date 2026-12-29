@@ -72,7 +72,7 @@ def _prefs_data_dir() -> Path | None:
                 continue
             m = re.search(r'user_pref\("extensions\.zotero\.dataDir",\s*"((?:[^"\\]|\\.)*)"\);', txt)
             if m:
-                d = Path(m.group(1).encode().decode("unicode_escape")).expanduser()
+                d = Path(re.sub(r"\\(.)", r"\1", m.group(1))).expanduser()  # (\\ and \"; letters are plain UTF-8)
                 if (d / "zotero.sqlite").exists():
                     return d
     return None
@@ -858,7 +858,8 @@ def import_item(store, lib: _Library, it: dict, include_pdfs: bool, include_anno
     frags = _add_fragments(store, lib, nid, it["annotations"]) if include_annotations else 0
     if result != "created" and (changed or pdf_added or frags or notes or sync["updated"] or sync["removed"]):
         result = "updated"
-    return {"result": result, "fragments": frags, "notes": notes, "pdf": pdf_added, "id": nid,
+    lost = include_pdfs and it["has_pdf_attachment"] and not store.pdf_path(nid).exists()
+    return {"result": result, "fragments": frags, "notes": notes, "pdf": pdf_added, "pdf_missing": lost, "id": nid,
             "highlights_updated": sync["updated"], "highlights_removed": sync["removed"], "kept": sync["kept"]}
 
 
@@ -875,7 +876,7 @@ def running_job() -> str | None:
 def public_job(job: dict) -> dict:
     return {k: job[k] for k in ("id", "state", "done", "total", "created", "updated", "skipped", "fragments",
                                 "notes", "pdfs", "errors", "current", "message", "library_id", "highlights_updated",
-                                "highlights_removed", "highlights_kept", "kept")}
+                                "highlights_removed", "highlights_kept", "kept", "pdfs_missing")}
 
 
 def get_job(job_id: str) -> dict | None:
@@ -910,7 +911,7 @@ def start_import(store, collection_key: str | None, include_pdfs: bool, include_
     job = {"id": uuid.uuid4().hex[:12], "state": "running", "done": 0, "total": len(items), "created": 0,
            "updated": 0, "skipped": 0, "fragments": 0, "notes": 0, "pdfs": 0, "errors": [], "current": "", "message": "",
            "library_id": library_id, "highlights_updated": 0, "highlights_removed": 0, "highlights_kept": 0,
-           "kept": []}
+           "kept": [], "pdfs_missing": 0}
     with _jobs_lock:
         if any(j["state"] == "running" for j in JOBS.values()):
             raise RuntimeError("A Zotero import is already running")
@@ -941,6 +942,7 @@ def start_import(store, collection_key: str | None, include_pdfs: bool, include_
                     job["fragments"] += r["fragments"]
                     job["notes"] += r["notes"]
                     job["pdfs"] += int(r["pdf"])
+                    job["pdfs_missing"] += int(r["pdf_missing"])
                     job["highlights_updated"] += r["highlights_updated"]
                     job["highlights_removed"] += r["highlights_removed"]
                     job["highlights_kept"] += len(r["kept"])

@@ -406,6 +406,35 @@ def test_import_everything_with_fragments_then_reimport(env, zdir):
     assert len(server.store.all()) == n1
 
 
+def test_a_pdf_zotero_has_and_the_import_could_not_take_is_counted(env, zdir):
+    """Linked by a path inside Zotero's own base folder, or not synced to this computer: the paper came in without its
+    PDF and nothing said so."""
+    client, _ = env
+    db = sqlite3.connect(zdir / "zotero.sqlite")
+    db.execute("UPDATE itemAttachments SET linkMode = 2, path = 'attachments:../x.pdf' "
+               "WHERE itemID = (SELECT min(itemID) FROM itemAttachments WHERE path LIKE 'storage:%')")
+    db.commit()
+    db.close()
+    job = run_import(client)
+    # (the other is the one whose file isn't in Zotero's storage folder)
+    assert (job["created"], job["pdfs"], job["pdfs_missing"], job["errors"]) == (5, 1, 2, [])
+
+
+def test_zoteros_folder_is_found_whatever_letters_and_marks_it_has(tmp_path, monkeypatch):
+    from research_brain import zotero
+    monkeypatch.setattr(Path, "home", lambda: tmp_path)
+    monkeypatch.setenv("APPDATA", str(tmp_path / "none"))
+    prof = tmp_path / ".zotero/zotero/a.default"
+    prof.mkdir(parents=True)
+    for name in ("Forschung für später", "文献", "plain"):
+        d = tmp_path / name
+        d.mkdir()
+        (d / "zotero.sqlite").write_bytes(b"")
+        shown = str(d).replace("\\", "\\\\")
+        (prof / "prefs.js").write_text(f'user_pref("extensions.zotero.dataDir", "{shown}");\n', encoding="utf-8")
+        assert zotero._prefs_data_dir() == d
+
+
 def test_dedupe_preserves_user_work(env):
     client, server = env
     s = server.store

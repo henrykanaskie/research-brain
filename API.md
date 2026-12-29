@@ -314,7 +314,9 @@ Fragments imported from a Zotero annotation also store `"zotero_annotation"` (th
   already running.
 - `GET /api/zotero/jobs/{id}` → `{"id","state": "running"|"done"|"error","done","total","created","updated","skipped",
    "fragments","pdfs","errors": [str],"current": "title","message": str,"library_id": int|null,
-   "highlights_updated": int,"highlights_removed": int,"highlights_kept": int,"kept": [{"id","title"}]}`.
+   "highlights_updated": int,"highlights_removed": int,"highlights_kept": int,"kept": [{"id","title"}],"pdfs_missing": int}`. `pdfs_missing` counts
+   papers whose PDF in Zotero couldn't be copied: not downloaded here, or linked by a path that leads nowhere or
+   not to a PDF.
 - **Annotation sync on re-import.** For a paper that's already in the library, fragments that came from Zotero
   annotations are compared with Zotero: a changed highlight text, comment or page updates the fragment
   (`highlights_updated`), and a deleted annotation moves the fragment to `vault/.trash/` (`highlights_removed`)

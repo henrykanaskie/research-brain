@@ -365,6 +365,7 @@
     const extra = [];
     if (j.skipped) extra.push(`${plural(j.skipped, 'paper')} already up to date`);
     if (j.pdfs) extra.push(`${plural(j.pdfs, 'PDF')} copied`);
+    if (j.pdfs_missing) extra.push(`${plural(j.pdfs_missing, 'PDF')} not found on this computer (sync them in Zotero, or add them here)`);
     const errs = j.errors || [];
     setSub(errs.length ? 'Finished, with some problems.' : 'Finished.');
     const sync = syncText(j);
