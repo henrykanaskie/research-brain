@@ -16,6 +16,8 @@ account on the computer, or a program that merely knows the port, is refused too
                                    ask for a one-time address that opens a research brain page in a tab
                                    (POST /api/extension/open). It gets the key by trading a one-time code you
                                    copy from Library settings, Adding papers (POST /api/extension/connect).
+                                   In a browser that holds the cookie the extension works without the key, and
+                                   may do no more than with it (_from_extension).
   Requests from other devices are refused before any of this is looked at (app/security.py).
 - How a browser gets the cookie. The launcher, which can read the file, opens
   /enter?t=<ticket>&next=<path>: the ticket is "<expiry>.<nonce>.<HMAC-SHA256(token, ...)>", good for 90 seconds
@@ -287,15 +289,25 @@ def _cookie(headers: dict, name: str) -> str:
     return ""
 
 
+def _from_extension(headers: dict) -> bool:
+    """A browser extension's own request. Chrome sends this browser's cookie with it, so in a browser that is signed
+    in the extension works without its key, but it may still do only what the key may (app/extkeys.py). A write names
+    the extension in Origin; a read says it came from no site and is not a page being opened, which no page of the
+    app and no typed address says."""
+    return (headers.get("origin", "").startswith("chrome-extension://")
+            or (headers.get("sec-fetch-site") == "none" and headers.get("sec-fetch-mode") == "cors"))
+
+
 def how(scope, headers: dict) -> str | None:
-    """How this request from this computer proves itself: "token", "cookie", "extension" (its key), or None."""
+    """How this request from this computer proves itself: "token", "cookie", "extension" (its key, or
+    the cookie of the browser it runs in), or None."""
     sent = headers.get(HEADER.lower(), "")
     if sent and same(sent, token()):
         return "token"
     port = (scope.get("server") or (None, None))[1]
     c = _cookie(headers, cookie_name(port))
     if c and same(c, cookie_value()):
-        return "cookie"
+        return "extension" if _from_extension(headers) else "cookie"
     from . import extkeys
     if extkeys.key_for(headers) is not None:
         return "extension"

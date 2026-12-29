@@ -534,7 +534,9 @@ folded into a summary.
   locks it out at once. It may do what the extension does and nothing else: `EXTENSION_OK` in
   `src/research_brain/extkeys.py` lists the methods and paths (saving, highlights, looking up and citing papers, and
   asking for a one-time address that opens a research brain page in a signed-in tab), and any other, including any
-  added later, answers `403`. The key is kept in Chrome's storage on this computer and sent only to this computer.
+  added later, answers `403`. In a Chrome that is itself signed in to research brain (you use it in a tab there) the
+  extension works without the key, held to the same list; there Revoke alone does not stop it: remove the extension
+  in Chrome. The key is kept in Chrome's storage on this computer and sent only to this computer.
 - The id is pinned by the public `key` in the manifest, so the server can accept exactly this extension.
   (Reloading after this change gives the extension a new id once; its server setting resets to the default.)
 

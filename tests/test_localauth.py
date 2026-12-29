@@ -488,6 +488,18 @@ def test_the_extension_trades_a_code_for_its_own_key(env):
     assert stranger.post("/api/extension/open", json={"next": "/viewer/n1"}, headers=auth).json()["opened_in_app"] is False
     server._desktop_seen[0] = 0.0
     assert stranger.post("/api/extension/open", json={}, headers=ext).status_code == 401
+    # in a browser that is signed in the extension works without its key, since Chrome sends the cookie with its
+    # requests, and may do no more than with it. (Chrome names the extension in Origin on a write; a read says
+    # Sec-Fetch-Site: none and mode cors, which no page of the app and no typed address does.)
+    signed = {"Cookie": f"{localauth.cookie_name(80)}={localauth.cookie_value()}"}
+    read = {"Sec-Fetch-Site": "none", "Sec-Fetch-Mode": "cors", **signed}
+    assert stranger.get("/api/search?q=x", headers=read).status_code == 200
+    assert stranger.post("/api/extension/open", json={}, headers={**ext, **signed}).status_code == 200
+    assert stranger.post("/api/extension/code", headers={**ext, **signed}).status_code == 403
+    assert stranger.get("/api/settings", headers=read).status_code == 403
+    assert stranger.get("/api/settings", headers={**signed, "Sec-Fetch-Site": "same-origin", "Sec-Fetch-Mode": "cors"}).status_code == 200
+    assert stranger.get("/", headers={**signed, "Sec-Fetch-Site": "none", "Sec-Fetch-Mode": "navigate"}).status_code == 200
+    stranger.cookies.clear()  # (the page renews its cookie)
     # revoked: locked out at once
     assert owner.delete(f"/api/extension/keys/{keys[0]['id']}").status_code == 200
     assert stranger.get("/api/search?q=x", headers=auth).status_code == 401
