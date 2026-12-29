@@ -786,13 +786,12 @@ def pdf_page_png(path: Path, i: int, long_side: int = 1400) -> bytes:
 
 def pdf_pages_png(path: Path, max_pages: int = 20, long_side: int = 1600) -> list[bytes]:
     """The first pages of a PDF as PNGs about `long_side` pixels on their long side (enough to read handwriting)."""
-    out = []
-    try:
-        while len(out) < max_pages:
-            out.append(pdf_page_png(path, len(out), long_side))
-    except IndexError:
-        pass
-    return out
+    from .pdftext import PdfError
+    from .slides_paperfig import crops
+    drawn = crops(path, range(1, max_pages + 1), long_side=long_side, scale=4.0)
+    if why := next((p for _n, p in drawn if isinstance(p, str)), ""):  # (never the notes with a page left out)
+        raise PdfError(why)
+    return [p for _n, p in drawn if p is not None]
 
 
 TRANSCRIBE_SYSTEM = (

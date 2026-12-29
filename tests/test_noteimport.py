@@ -434,3 +434,39 @@ def test_a_picture_over_the_limit_is_refused_twice(client, monkeypatch):
     monkeypatch.setattr(webapp_api, "MAX_PHOTO", 1 << 20)
     r = client.post("/api/notes/image", content=png, headers={"Content-Type": "image/png"})
     assert r.status_code == 413 and r.json()["detail"] == "The image is too large"
+
+
+def test_the_pages_of_one_pdf_are_drawn_together(tmp_path, monkeypatch):
+    """Twenty pages took twenty processes, each opening the file again. One draws them all, hands over what it has when
+    half its time is up and the next goes on from there; a page that can't be drawn takes no other with it."""
+    import pypdfium2 as pdfium
+
+    from research_brain import chatfiles, pdftext, slides_paperfig
+    doc = pdfium.PdfDocument.new()
+    for i in range(6):
+        doc.new_page(300 + i, 400).close()
+    doc.save(tmp_path / "x.pdf")
+    raw = (tmp_path / "x.pdf").read_bytes()
+    started, real = [], pdftext.run_limited
+    monkeypatch.setattr(pdftext, "run_limited", lambda *a, **k: started.append(a[1]) or real(*a, **k))
+    pages = ni.pdf_pages_png(tmp_path / "x.pdf")
+    assert len(pages) == 6 and len(set(pages)) == 6 and len(started) == 1
+    assert pages[4] == ni.pdf_page_png(tmp_path / "x.pdf", 4, 1600) and len(started) == 2
+    out = chatfiles.render_images([{"name": "x.pdf", "pdf": raw, "pages": 6}], "what is this?", room=5)
+    assert len(out["images"]) == 5 and len(started) == 3
+    # its time is up after each page: another goes on
+    started.clear()
+    monkeypatch.setattr(pdftext, "TIMEOUT", 60)
+    monkeypatch.setattr(slides_paperfig, "ENOUGH", 0.0)
+    assert ni.pdf_pages_png(tmp_path / "x.pdf") == pages and len(started) == 6
+    monkeypatch.undo()
+    # one page can't be drawn: a chat shows the others, a transcription says so instead of leaving it out
+    draw = slides_paperfig._layout_mod().crop_png
+    fake = type("L", (), {"open_pdf": staticmethod(slides_paperfig._layout_mod().open_pdf),
+                          "crop_png": staticmethod(lambda page, *a, **k: 1 / 0 if page.get_size()[0] == 302 else draw(page, *a, **k))})
+    monkeypatch.setattr(slides_paperfig, "_layout_mod", lambda: fake)
+    monkeypatch.setenv("RB_PDF_INPROCESS", "1")
+    out = chatfiles.render_images([{"name": "x.pdf", "pdf": raw, "pages": 6}], "what is this?", room=6)
+    assert [v["page"] for v in out["views"]] == [1, 2, 4, 5, 6]
+    with pytest.raises(pdftext.PdfError):
+        ni.pdf_pages_png(tmp_path / "x.pdf")

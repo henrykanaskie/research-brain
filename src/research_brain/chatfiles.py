@@ -239,23 +239,33 @@ def _pick_pages(total: int, question: str, limit: int) -> list[int]:
 
 
 def _render_page(f: dict, idx: int) -> bytes | None:
-    """0-indexed page `idx` of an attached PDF as a PNG, drawn in the limited child process and kept on the file entry."""
+    return _render_pages(f, [idx]).get(idx)
+
+
+def _render_pages(f: dict, idxs: list[int]) -> dict[int, bytes]:
+    """0-indexed pages `idxs` of an attached PDF as PNGs, those that can be drawn, drawn together in the limited child
+    process and kept on the file entry."""
     renders = f.setdefault("renders", {})
-    if idx in renders:
-        return renders[idx]
+    todo = [i for i in idxs if i not in renders]
     pdf_bytes = f.get("pdf")
-    if not pdf_bytes:
-        return None
+    if not pdf_bytes or not todo:
+        return renders
     try:
-        from .slides_paperfig import crop
+        from .slides_paperfig import crops
         with tempfile.TemporaryDirectory(prefix="rb_chat_pdf_") as d:
             path = Path(d) / "attached.pdf"
             path.write_bytes(pdf_bytes)
-            renders[idx] = crop(path, idx + 1, long_side=LONG_SIDE, scale=2.5)
-        return renders[idx]
+            for n, png in crops(path, [i + 1 for i in todo], long_side=LONG_SIDE, scale=2.5):
+                if isinstance(png, bytes):
+                    renders[n - 1] = png
+                elif png:
+                    print(f"[research_brain] chatfiles render p.{n}: it can't be drawn")
     except Exception as e:  # noqa: BLE001
-        print(f"[research_brain] chatfiles render p.{idx + 1}: {applog.why(e)}")
-        return None
+        print(f"[research_brain] chatfiles render p.{', '.join(str(i + 1) for i in todo)}: {applog.why(e)}")
+        if len(todo) > 1:  # one of them ended the process: the others alone
+            for i in todo:
+                _render_page(f, i)
+    return renders
 
 
 def render_images(files: list[dict], question: str, first: int = 1, room: int = MAX_IMAGES) -> dict:
@@ -314,10 +324,11 @@ def render_images(files: list[dict], question: str, first: int = 1, room: int = 
         total = f.get("pages") or _pdf_page_count(f.get("pdf"))
         idxs = _pick_pages(total, question, budget_here)
         shown = 0
+        pages = _render_pages(f, idxs[:room - len(out["images"])])
         for idx in idxs:
             if len(out["images"]) >= room:
                 break
-            png = _render_page(f, idx)
+            png = pages.get(idx)
             if not png:
                 continue
             out["images"].append(("image/png", base64.b64encode(png).decode("ascii")))

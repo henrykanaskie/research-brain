@@ -34,6 +34,7 @@ import os
 import re
 import sys
 import threading
+import time
 from pathlib import Path
 
 VERSION = 1
@@ -246,21 +247,48 @@ def locate_inprocess(pdf: Path, max_pages: int = MAX_PAGES) -> dict:
     return {"pages": total, "sizes": sizes, "figures": sorted(best.values(), key=order)[:MAX_FIGURES]}
 
 
-def crop_inprocess(pdf: Path, page_no: int, box, long_side: int, scale: float = 6.0, marks: bool = True) -> bytes:
-    lay = _layout_mod()
+ENOUGH = 0.5  # the part of its time after which a child begins no further page: what it drew is not lost
+
+
+def crops_inprocess(pdf: Path, page_nos: list[int], box=None, long_side: int = CROP_SIDE, scale: float = 6.0,
+                    marks: bool = True, seconds: float | None = None) -> list[tuple[int, bytes | str | None]]:
+    """(page, its PNG, or why it can't be drawn, or None past the last page) for each page, until `seconds` are up."""
+    lay, began, out = _layout_mod(), time.monotonic(), []
     doc = lay.open_pdf(pdf)
     try:
-        if not 1 <= page_no <= len(doc):
-            raise IndexError(page_no)
-        page = doc[page_no - 1]
-        try:
-            W, H = page.get_size()
-            b = tuple(box) if box else (0.0, 0.0, W, H)
-            return lay.crop_png(page, b, scale=scale, long_side=long_side, marks=marks)
-        finally:
-            page.close()
+        for n in page_nos:
+            if not 1 <= n <= len(doc):
+                out.append((n, None))
+                continue
+            if out and seconds is not None and time.monotonic() - began >= seconds:
+                break
+            try:
+                page = doc[n - 1]
+                try:
+                    W, H = page.get_size()
+                    b = tuple(box) if box else (0.0, 0.0, W, H)
+                    out.append((n, lay.crop_png(page, b, scale=scale, long_side=long_side, marks=marks)))
+                finally:
+                    page.close()
+            except Exception as e:  # noqa: BLE001  (one page can't be drawn: the others can)
+                out.append((n, f"{type(e).__name__}: {e}"[:200]))
     finally:
         doc.close()
+    return out
+
+
+def crop_inprocess(pdf: Path, page_no: int, box, long_side: int, scale: float = 6.0, marks: bool = True) -> bytes:
+    return _one(crops_inprocess(pdf, [page_no], box, long_side, scale, marks))
+
+
+def _one(drawn: list[tuple[int, bytes | str | None]]) -> bytes:
+    from . import pdftext
+    ((n, got),) = drawn
+    if got is None:
+        raise IndexError(n)
+    if isinstance(got, str):
+        raise pdftext.PdfError(got)
+    return got
 
 
 def _child(args: list[str], stop=None) -> dict:
@@ -303,21 +331,32 @@ def locate(pdf: Path, max_pages: int = MAX_PAGES, stop=None) -> dict:
 def crop(pdf: Path, page_no: int, box=None, long_side: int = CROP_SIDE, stop=None, scale: float = 6.0, marks: bool = True) -> bytes:
     """A PNG of `box` of page `page_no` (from 1), or of the whole page, at most `scale` pixels a point: drawn in the
     limited child process. Without `marks`, what was written on the PDF is left out. IndexError past the last page."""
+    return _one(crops(pdf, [page_no], box, long_side, stop, scale, marks))
+
+
+def crops(pdf: Path, page_nos, box=None, long_side: int = CROP_SIDE, stop=None, scale: float = 6.0,
+          marks: bool = True) -> list[tuple[int, bytes | str | None]]:
+    """The same for several pages, as crops_inprocess gives them: one child draws as many as it has the time for (its
+    limits are those of crop), and another goes on from there."""
     from . import pdftext
     _check_size(pdf)
-    if os.environ.get("RB_PDF_INPROCESS") == "1":
-        return crop_inprocess(Path(pdf), page_no, box, long_side, scale, marks)
+    todo, out = list(dict.fromkeys(int(n) for n in page_nos)), []
     how = {"box": [float(v) for v in box] if box else None, "long_side": int(long_side), "scale": scale, "marks": marks}
-    try:
-        out = _child(["crop", str(pdf), str(int(page_no)), json.dumps(how)], stop)
-    except pdftext.NoChild:
-        return crop_inprocess(Path(pdf), page_no, box, long_side, scale, marks)
-    if out.get("no_page"):
-        raise IndexError(page_no)
-    try:
-        return base64.b64decode(out["png"], validate=True)
-    except (KeyError, ValueError):
-        raise pdftext.PdfError("the PDF reader gave no picture")
+    if os.environ.get("RB_PDF_INPROCESS") == "1":
+        return crops_inprocess(Path(pdf), todo, **how)
+    while todo:
+        try:
+            got = _child(["crop", str(pdf), json.dumps(todo), json.dumps({**how, "seconds": ENOUGH * pdftext.TIMEOUT})], stop)
+        except pdftext.NoChild:
+            return out + crops_inprocess(Path(pdf), todo, **how)
+        try:
+            drawn = [(int(n), base64.b64decode(p["png"], validate=True) if p and "png" in p else p and str(p["error"])) for n, p in got["pages"]]
+        except (KeyError, TypeError, ValueError):
+            raise pdftext.PdfError("the PDF reader gave no picture")
+        if not drawn or [n for n, _p in drawn] != todo[:len(drawn)]:
+            raise pdftext.PdfError("the PDF reader gave no picture")
+        out, todo = out + drawn, todo[len(drawn):]
+    return out
 
 
 # ---------------------------------------------------------------- kept beside the paper's text
@@ -637,7 +676,7 @@ def resolve(store, outline: dict) -> tuple[dict, dict]:
     return out, info
 
 
-if __name__ == "__main__":  # the child process started by locate() and crop()
+if __name__ == "__main__":  # the child process started by locate() and crops()
     try:
         sys.path[:0] = [p for p in json.loads(os.environ.get("RB_PDF_SYS_PATH", "[]")) if isinstance(p, str)]
     except ValueError:
@@ -646,10 +685,8 @@ if __name__ == "__main__":  # the child process started by locate() and crop()
         if sys.argv[1] == "locate":
             _out = locate_inprocess(Path(sys.argv[2]), int(sys.argv[3]) if len(sys.argv) > 3 else MAX_PAGES)
         elif sys.argv[1] == "crop":
-            try:
-                _out = {"png": base64.b64encode(crop_inprocess(Path(sys.argv[2]), int(sys.argv[3]), **json.loads(sys.argv[4]))).decode("ascii")}
-            except IndexError:
-                _out = {"no_page": True}
+            _out = {"pages": [(_n, {"png": base64.b64encode(_p).decode("ascii")} if isinstance(_p, bytes) else _p and {"error": _p})
+                              for _n, _p in crops_inprocess(Path(sys.argv[2]), json.loads(sys.argv[3]), **json.loads(sys.argv[4]))]}
         else:
             _out = {"error": "unknown request"}
     except Exception as _e:  # noqa: BLE001
