@@ -133,7 +133,7 @@ def split_authority(value: str) -> tuple[str, int | None] | None:
         host, port_s = v, ""
     port = None
     if port_s:
-        if not port_s.isdigit() or len(port_s) > 5:
+        if not re.fullmatch(r"[0-9]{1,5}", port_s):
             return None
         port = int(port_s)
     return _norm_host(host), port

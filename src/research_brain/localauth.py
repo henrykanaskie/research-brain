@@ -195,7 +195,7 @@ def make_ticket() -> str:
 def redeem(ticket: str) -> bool:
     """True once for a ticket made with this computer's token that hasn't expired."""
     parts = (ticket or "").split(".")
-    if len(parts) != 3 or len(ticket) > 200 or not parts[0].isdigit():
+    if len(parts) != 3 or len(ticket) > 200 or not re.fullmatch(r"[0-9]+", parts[0]):
         return False
     exp, nonce, sig = int(parts[0]), parts[1], parts[2]
     if not same(sig, _sign(token(), exp, nonce)):

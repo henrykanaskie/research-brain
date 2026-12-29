@@ -181,6 +181,23 @@ def test_only_the_exact_public_path_answers_without_the_token(env, path):
     assert said.status_code == 401 and "vault" not in said.text
 
 
+def test_odd_digits_in_a_host_an_origin_or_a_ticket_are_refused_like_any_other_junk(env):
+    """"\u00b2" is a digit to str.isdigit() and not to int(): a Host, an Origin or a sign-in ticket with one was
+    answered by an error page and a page of traceback in the log, to anyone, token or not."""
+    owner, stranger, server, localauth = env
+    from research_brain.security import SecurityMiddleware, split_authority
+    assert split_authority("127.0.0.1:\u00b2") is None and split_authority("127.0.0.1:\u0663") is None
+    assert split_authority("127.0.0.1:8765") == ("127.0.0.1", 8765)
+    mw = SecurityMiddleware(server.app)
+    for name, value, status in (("host", "127.0.0.1:\u00b2", 421), ("origin", "http://127.0.0.1:\u00b2", 403)):
+        scope = _scope("/api/library", "GET")
+        scope["headers"] = [(k, v) for k, v in scope["headers"] if k != name.encode()]
+        scope["headers"] += [(name.encode(), value.encode("latin-1")), (b"x-rb-token", localauth.token().encode())]
+        assert mw.check(scope)[0] == status, name
+    for ticket in ("\u00b2.a.b", "\u0663.a.b"):
+        assert stranger.get("/enter", params={"t": ticket}, follow_redirects=False).status_code == 401, ticket
+
+
 def test_library_content_is_refused_without_the_token(env):
     """Notes, search, the event stream, PDFs, attachments and the page itself: 401 for a stranger, JSON for the API
     and a short page saying how to open the app for a browser; what that page needs stays reachable."""
