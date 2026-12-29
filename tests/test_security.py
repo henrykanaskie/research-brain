@@ -1069,7 +1069,7 @@ def test_work_folders_left_by_runs_that_were_cut_off_are_removed_and_nothing_els
 
 # ---------------------------------------------------------------- what showing something may ask for
 SHOWS = {"/static": "image", "/attachments/{name}": "image", "/api/notes/{nid}/scan/{page}.png": "image",
-         "/api/pdfitems/{nid}/image/{name}": "image", "/api/slides/asset/{key}": "image", "/api/slides/style/logo": "image",
+         "/api/pdfitems/{nid}/image/{name}": "image", "/api/slides/asset/{key}": "image font", "/api/slides/style/logo": "image",
          "/api/slides/paperfig/{nid}/image": "image", "/api/manim/video/{vid}.mp4": "video",
          "/api/pyodide/files/{name}": "script"}   # (the Python sandbox's own files, whatever asks)
 
@@ -1095,7 +1095,7 @@ def test_a_picture_in_an_answer_gets_a_picture_and_no_other_route_answers_it(tmp
                             "scheme": "http", "headers": [(b"host", b"testserver"), (b"sec-fetch-site", b"same-origin"),
                                                           (b"sec-fetch-dest", dest.encode())]})
             refused = bool(got and "can't be used as" in got[1])
-            if path in SHOWS and dest == SHOWS[path]:
+            if dest in SHOWS.get(path, "").split():
                 assert not refused, (path, dest)
             elif path not in ("/static", "/api/pyodide/files/{name}"):
                 assert refused, f"{path} answers a request made by showing a {dest}"

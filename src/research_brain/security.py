@@ -72,7 +72,8 @@ SHOWABLE = (
     (re.compile(r"/attachments/[^/]+"), {"image"}),                       # a picture in a note
     (re.compile(r"/api/notes/[^/]+/scan/[^/]+\.png"), {"image"}),        # a page of handwriting
     (re.compile(r"/api/pdfitems/[^/]+/image/[^/]+"), {"image"}),          # a figure or table kept from a PDF
-    (re.compile(r"/api/slides/(?:asset/[^/]+|style/logo|paperfig/[^/]+/image)"), {"image"}),
+    (re.compile(r"/api/slides/asset/[^/]+"), {"image", "font"}),          # a deck template's pictures and its fonts
+    (re.compile(r"/api/slides/(?:style/logo|paperfig/[^/]+/image)"), {"image"}),
     (re.compile(r"/api/manim/video/[^/]+\.mp4"), {"video"}),
 )
 
