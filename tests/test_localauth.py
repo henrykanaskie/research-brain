@@ -231,6 +231,10 @@ def test_status_says_only_that_it_runs_without_the_token(env):
     full = owner.get("/api/status").json()
     assert "vault" in full and "notes" in full
     assert stranger.get("/api/heartbeat").json().keys() == {"ok", "idle_exit"}
+    # nor does a stranger say that the app's own window is open: a note the extension opens then went to that window,
+    # which was not there, and to no tab
+    assert stranger.get("/api/heartbeat?desktop=1").status_code == 200 and not server.desktop_active()
+    assert owner.get("/api/heartbeat?desktop=1").status_code == 200 and server.desktop_active()
 
 
 # ---------------------------------------------------------------- the token itself

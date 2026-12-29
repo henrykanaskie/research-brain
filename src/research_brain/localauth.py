@@ -309,8 +309,7 @@ MESSAGE = ("Open research brain from its own window (its icon in the Dock, Launc
 def check(scope, headers: dict, method: str, path: str) -> tuple | None:
     """A request from this computer: None to let it pass, else (status, reason, "locked" | "json")."""
     if is_public(path, method):
-        if path in ("/api/status", "/enter"):  # public, but they say or do more for a request that proves itself
-            scope["rb_auth"] = how(scope, headers) or "none"
+        scope["rb_auth"] = how(scope, headers) or "none"  # some say or do more for a request that proves itself
         return None
     got = how(scope, headers)
     scope["rb_auth"] = got

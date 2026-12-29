@@ -1555,8 +1555,8 @@ def desktop_active() -> bool:
 
 
 @app.get("/api/heartbeat")
-def api_heartbeat(desktop: int = 0):
-    if desktop:
+def api_heartbeat(request: Request, desktop: int = 0):
+    if desktop and localauth.signed_in(request.scope):
         _desktop_seen[0] = time.monotonic()
     return {"ok": True, "idle_exit": IDLE_EXIT}
 
