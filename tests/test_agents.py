@@ -406,6 +406,19 @@ def test_local_servers_detect_list_models_and_stream_without_tools(data_dir, fak
     assert path == "/v1/chat/completions" and body["model"] == "local-model" and body["stream"]
     assert "tools" not in body and "functions" not in body and "tool_choice" not in body
     assert not any(k.lower() == "authorization" for k in headers)
+    # whatever a paper says, the request to either server differs only in the words
+    from test_agent_cli_adapters import HOSTILE_TEXT
+    for bid, address in (("ollama", fake_http), ("openai-local", fake_http)):
+        agents.set_active(bid, url=address)
+        shapes = []
+        for text in ("plain", *HOSTILE_TEXT.values()):
+            before = len(_Fake.seen)
+            list(agents.get(bid).ask_stream(f"Q1 {text}", system=f"S1 {text}"))
+            path, body, _ = _Fake.seen[-1]
+            assert [m["role"] for m in body["messages"]] == ["system", "user"]
+            assert body["messages"][0].pop("content") == f"S1 {text}" and body["messages"][1].pop("content") == f"Q1 {text}"
+            shapes.append((path, body, [p for p, _b, _h in _Fake.seen[before:]]))
+        assert all(s == shapes[0] for s in shapes), (bid, shapes)
     for asked in ("TOOLS PLEASE", "OLD TOOLS", "ENDS FOR A TOOL"):
         with pytest.raises(agents.ToolGuardError):
             list(b.ask_stream(asked))
