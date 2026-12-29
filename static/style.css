@@ -1700,6 +1700,10 @@ html .mk-item[aria-checked="true"] svg, html .mk-chip-lbl svg { color: var(--red
   text-decoration-color: var(--rule); text-underline-offset: 2px; }
 .dup-box .linklike:hover { text-decoration-color: var(--ink-2); }
 .dup-where { color: var(--ink-2); }
+/* the same box for a file whose properties can't be read (static/app.js unreadableNote) */
+.unreadable { margin-bottom: 12px; }
+.unreadable .file { color: var(--ink-2); overflow-wrap: anywhere; user-select: text; }
+.unreadable + .title-wrap .title-view:hover { background: none; }
 .dup-acts { display: flex; gap: 8px; margin-top: 8px; }
 
 /* ---------- Chat: "Jump to latest" (static/app.js chatJump): shown when you've scrolled up from the answer.

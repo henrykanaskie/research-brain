@@ -529,7 +529,9 @@ and a body of `- [[note-id]]` lines (the ordered members). Dismissals and snooze
 - `POST /api/topics` body `{"name", "description"?, "members"?: [id]}` → Topic (201). 400 on an empty or duplicate name.
 - `GET /api/topics/{slug}` → `{"slug","name","description","created","count","counts","members": [id],
   "groups": [{"status","label","count","items": [{"id","title","type","year","authors","status","saved_because","s2_id"}]}],
-  "dismissed": int}`; groups in the order To read, Reading, Later, Read, Not relevant, No status.
+  "dismissed": int, "unreadable": why its properties can't be read or "", "file": its path, only then}`; groups in the
+  order To read, Reading, Later, Read, Not relevant, No status. A note whose properties can't be read has `_yaml_error`
+  (why) and `file` in the same way; saving either is refused (409, 400).
 - `PATCH /api/topics/{slug}` body `{"name"?, "description"?}` → Topic (the slug never changes).
 - `DELETE /api/topics/{slug}` → `{"ok": true}` (file moved to `.trash`; papers untouched).
 - `POST /api/topics/{slug}/notes` body `{"ids": [id]}` → Topic. Fragments and unknown ids are a 400.

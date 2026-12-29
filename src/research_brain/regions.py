@@ -108,7 +108,7 @@ def _topics(store) -> list[dict]:
             t = T._read(store, slug)
         except (KeyError, OSError, UnicodeDecodeError):
             continue
-        out.append({"slug": slug, "name": t["name"], "automatic": t["automatic"], "members": set(t["members"])})
+        out.append({"slug": slug, "name": t["name"], "automatic": t["automatic"], "unreadable": t["unreadable"], "members": set(t["members"])})
     return out
 
 
@@ -136,7 +136,10 @@ def named_from(n: dict) -> str:
 def name_for_ai(r: dict, texts) -> str:
     """The name of a region (one on the map, a topic or a subsection) as an AI may be told it, `texts` being those of its
     notes that the AI may see (named_from): "" for a name the app made with a word that is in none of them, because then
-    it can come from a private note. The words need not stand together: a name can join words of several titles."""
+    it can come from a private note. The words need not stand together: a name can join words of several titles. "" too
+    for a topic whose file can't be read: who made its name is in the part that can't be."""
+    if r.get("unreadable"):
+        return ""
     name = r.get("label") or r.get("name") or ""
     if not r.get("automatic", r.get("name_source") == "auto"):
         return name
@@ -222,6 +225,8 @@ def apply(store, clusters: list[dict], members: dict[int, list[str]], papers: se
         else:
             d["name_source"] = "auto"
         d["automatic"] = t["automatic"] if d["name_source"] == "topic" else d["name_source"] == "auto"
+        if d["name_source"] == "topic" and t["unreadable"]:
+            d["unreadable"] = t["unreadable"]
         out.append(d)
     remember_made(store, [d["label"] for d in out if d["name_source"] == "auto"])
     return out

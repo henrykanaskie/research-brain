@@ -652,6 +652,8 @@ This holds until you unlock it. The few cases that can't be told are under *Limi
 - A name the app made (see above) is sent only when each of its words is in the title, tags or summary of an item
   in it that may be sent. Otherwise the AI is told "no name", or nothing of it.
 - A name you gave a region that also holds a shareable item is sent.
+- A region whose file can't be read is told as "no name", without its description: whether you or the app named it is in
+  the part that can't be read. The page says so when you open it, and never saves over the file.
 - The description you wrote for a region goes to the AI with **Suggest directions**, which shows it before anything is sent.
   It goes with the name: a region whose name the AI isn't told keeps its description here too.
 

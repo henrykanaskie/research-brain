@@ -181,6 +181,14 @@ def load_frontmatter(text: str):
         raise yaml.YAMLError(str(e)) from None
 
 
+def yaml_why(e: yaml.YAMLError) -> str:
+    """What is wrong with the properties of a note or region file and, where it is known, on which line of the file."""
+    at, what = getattr(e, "problem_mark", None), getattr(e, "problem", None)
+    if at and what:
+        return f"{what} on line {at.line + 2}"  # (counted from 0, after the line of dashes)
+    return str(e).splitlines()[0] if str(e) else "invalid YAML"
+
+
 def now_iso() -> str:
     return dt.datetime.now().astimezone().isoformat(timespec="seconds")
 
@@ -376,7 +384,7 @@ class Store:
                     meta = loaded if isinstance(loaded, dict) else {}
                 except yaml.YAMLError as e:
                     meta = {}
-                    yaml_error = str(e).splitlines()[0] if str(e) else "invalid YAML"
+                    yaml_error = yaml_why(e)
                 body = raw[end + 5:]
         note = {k: (list(v) if isinstance(v, list) else v) for k, v in FIELDS_DEFAULTS.items()}
         for k in FIELDS_DEFAULTS:

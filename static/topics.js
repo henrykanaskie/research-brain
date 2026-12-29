@@ -150,7 +150,7 @@
   }
 
   function setStatus(v) {
-    if (!S.cur) return;
+    if (!S.cur || S.cur._yaml_error) return;
     rb.queueSave({ status: v });
     const node = S.nodes.get(S.cur.id); if (node) { node.status = v; rb.kick(300); }  // the dot shows read / unread
     const row = $('#status-row'); if (row && row.__redraw) row.__redraw();
@@ -250,7 +250,7 @@
 
   // ====================================================================== park for later
   function parkForLater() {
-    if (!S.cur || S.cur.type === 'fragment' || $('#panel').hidden) { toast('Open a paper first, then park it for later.'); return; }
+    if (!S.cur || S.cur.type === 'fragment' || S.cur._yaml_error || $('#panel').hidden) { toast('Open a paper first, then park it for later.'); return; }
     setStatus('later');
     const inp = $('#saved-because');
     if (inp) { inp.focus(); inp.select(); }
@@ -467,7 +467,8 @@
     const d = await loadSet(slug);
     dHead.replaceChildren(h('button', { class: 'td-crumb', text: 'Regions', title: 'Back to all regions', onclick: () => { T.view = null; render(); } }),
       h('span', { class: 'td-here', text: '/' }), h('div', { class: 'spacer' }), closeBtn());
-    const nameIn = h('input', { type: 'text', 'aria-label': 'Region name', spellcheck: true });
+    const broken = !!d.unreadable;  // its file can't be read, so nothing of it can be saved (app/topics.py _write)
+    const nameIn = h('input', { type: 'text', 'aria-label': 'Region name', spellcheck: true, readonly: broken });
     nameIn.value = d.name;
     const saveName = async () => {
       const v = nameIn.value.trim();
@@ -497,7 +498,7 @@
         h('button', { class: 'g-open', onclick: () => rb.openNote(it.id, { center: true }) }, it.title,
           it.saved_because ? h('span', { class: 'g-why', text: it.saved_because }) : null),
         it.year ? h('span', { class: 'g-year', text: String(it.year) }) : null,
-        h('button', { class: 'g-x', title: 'Remove from this region', 'aria-label': `Remove ${it.title} from this region`, text: '×', onclick: async () => {
+        broken ? null : h('button', { class: 'g-x', title: 'Remove from this region', 'aria-label': `Remove ${it.title} from this region`, text: '×', onclick: async () => {
           try { await api('DELETE', `/api/topics/${enc(slug)}/notes/${enc(it.id)}`); T.sets.get(slug) && T.sets.get(slug).delete(it.id); loadTopics(); render({ keepScroll: true }); if (S.cur && S.cur.id === it.id) rb.reloadCur(); }
           catch (e) { toastErr(e); }
         } })));
@@ -520,25 +521,25 @@
         catch (err) { e.target.disabled = false; toastErr(err); }
       } })) : null;
     return [
-      h('h2', null, nameIn), ...(share ? [share] : []), desc,
+      ...(broken ? [rb.unreadableNote(d.unreadable, d.file)] : []), h('h2', null, nameIn), ...(share ? [share] : []), ...(broken ? [] : [desc]),
       h('div', { class: 'td-tools' }, showBtn,
         rb.chatAboutTopics ? h('button', { class: 'btn btn-sm needs-claude', type: 'button', text: 'Ask about this region',
           title: 'The AI agent reads every paper in this region and answers with citations',
           onclick: () => rb.chatAboutTopics([{ slug, name: d.name }]) }) : null,
-        refreshBtn, ...(window.__rbCite ? window.__rbCite.topicTools(slug) : []),
+        ...(broken ? [] : [refreshBtn]), ...(window.__rbCite ? window.__rbCite.topicTools(slug) : []),
         window.__rbRefExplorer ? h('button', { class: 'btn btn-text btn-sm', type: 'button', text: 'Missing foundations', id: 'td-foundations',
           title: 'Find external papers cited most often across this region',
           onclick: () => window.__rbRefExplorer.openFoundations(slug) }) : null,
         h('button', { class: 'btn btn-text btn-sm', type: 'button', text: 'Suggest directions…', id: 'td-directions',
           title: 'Ask your AI agent for gaps, hypotheses and experiments from this region’s papers. You see exactly what would be sent first; private notes never go.',
           onclick: () => window.__rbDirections && window.__rbDirections.open('topic', slug, ((T.list || []).find((x) => x.slug === slug) || {}).name || slug) }),
-        h('button', { class: 'btn btn-text btn-sm', type: 'button', text: 'Split up…',
+        broken ? null : h('button', { class: 'btn btn-text btn-sm', type: 'button', text: 'Split up…',
           title: 'Let your AI break this region into smaller regions by what its papers are about, or into regions you name',
           onclick: () => window.__rbBulk && window.__rbBulk.reorganize({ topics: [slug] }) })),
-      qb,
+      ...(broken ? [] : [qb]),
       h('div', { class: 'td-sec' },
         h('div', { class: 'sec-head' }, h('span', { class: 'sec-title' }, 'Papers', h('span', { class: 'n', text: String(d.count) }))),
-        groups.length ? groups : h('div', { class: 'td-empty', text: 'No papers yet. Open a paper and add it under Regions, just below its title.' })),
+        groups.length || broken ? groups : h('div', { class: 'td-empty', text: 'No papers yet. Open a paper and add it under Regions, just below its title.' })),
       h('div', { class: 'td-danger' }, del),
     ];
   }

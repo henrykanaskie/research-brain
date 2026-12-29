@@ -776,7 +776,7 @@ def topics_snapshot(store, notes: list[dict]) -> dict | None:
                 except Exception:
                     continue
                 rows.append({"name": t.get("name") or t["slug"], "slug": t["slug"], "ids": full["members"], "held": full["held"],
-                             "automatic": full["automatic"]})
+                             "automatic": full["automatic"], "unreadable": full["unreadable"]})
             queue = []
             for st in ("reading", "to-read"):
                 try:

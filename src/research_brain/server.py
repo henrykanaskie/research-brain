@@ -452,6 +452,8 @@ def _with_extras(note: dict) -> dict:
     note = dict(note)
     note["private"] = privacy.is_private(note)   # effective: its own flag, its type's default or its parent
     note["private_explicit"] = explicit          # what the note itself says (None = the default applies)
+    if note.get("_yaml_error"):  # shown, not editable here: the page says where to mend it
+        note["file"] = str(store.note_path(note["id"]))
     note["revs"] = safety_api.versions.revs(note)  # what a save says it started from (app/versions.py: stale saves)
     note["similar"] = [{"id": j, "title": by_id[j]["title"], "type": by_id[j]["type"], "score": round(s, 4)}
                        for j, s in idx["neighbours"].get(note["id"], []) if j in by_id]
@@ -7383,7 +7385,7 @@ def _map_regions() -> list[dict]:
     made = {s["id"] for s in subsections_mod.load(store) if s.get("automatic")}
     for x in g.get("subsections", []):
         subs.setdefault(x["region"], []).append({"id": x["id"], "name": x["name"], "automatic": x["id"] in made, "members": in_sub.get(x["sub"], [])})
-    return [{"name": c["label"], "automatic": c.get("automatic"), "kept": bool(c.get("topic")), "members": mem.get(c["id"], []),
+    return [{"name": c["label"], "automatic": c.get("automatic"), "unreadable": c.get("unreadable"), "kept": bool(c.get("topic")), "members": mem.get(c["id"], []),
              "subs": subs.get(c["id"], [])} for c in g["clusters"] if c.get("label")]
 
 

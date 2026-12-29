@@ -46,7 +46,7 @@ from pathlib import Path
 import numpy as np
 import yaml
 
-from .store import STATUSES, NoAliasDumper, load_frontmatter, now_iso, slugify
+from .store import STATUSES, NoAliasDumper, load_frontmatter, now_iso, slugify, yaml_why
 
 STATUS_ORDER = ("to-read", "reading", "later", "read", "not-relevant", "")
 STATUS_LABEL = {"to-read": "To read", "reading": "Reading", "later": "Later", "read": "Read",
@@ -121,7 +121,7 @@ def _read(store, slug: str) -> dict:
                 loaded = load_frontmatter(raw[4:end + 1])
                 meta = loaded if isinstance(loaded, dict) else {}
             except yaml.YAMLError as e:
-                unreadable = str(e).splitlines()[0]
+                unreadable = yaml_why(e)
             body = raw[end + 5:]
     members: list[str] = []
     for line in body.splitlines():
@@ -133,7 +133,8 @@ def _read(store, slug: str) -> dict:
     created = meta.get("created")
     return {
         "slug": slug,
-        "unreadable": unreadable,  # why its properties can't be read: it is shown, and never saved over (_write)
+        # why its properties can't be read: it is shown, never saved over (_write), and named to no AI (regions.name_for_ai)
+        "unreadable": unreadable,
         "name": str(meta.get("name") or slug),
         "description": str(meta.get("description") or ""),
         "created": created.isoformat() if isinstance(created, (dt.date, dt.datetime)) else str(created or ""),
@@ -354,8 +355,9 @@ def topic_detail(store, slug: str) -> dict:
         groups.append({"status": s, "label": STATUS_LABEL[s], "count": len(items), "items": items})
     from . import privacy
     seen = {i: n for i, n in by_id.items() if not privacy.is_private_id(i)}
-    hidden = has_visible(t, seen) and not name_for_ai(t, seen)  # not told to a hosted AI until you say it may be
-    return {"slug": slug, "name": t["name"], "description": t["description"], "created": t["created"],
+    broken = {"unreadable": t["unreadable"], "file": str(_path(store, slug))} if t["unreadable"] else {"unreadable": ""}
+    hidden = not broken["unreadable"] and has_visible(t, seen) and not name_for_ai(t, seen)  # not told to a hosted AI until you say it may be
+    return {"slug": slug, **broken, "name": t["name"], "description": t["description"], "created": t["created"],
             "count": len(live), "counts": _counts(live, by_id), "members": live, "groups": groups, "name_hidden": hidden,
             "dismissed": len(t["dismissed"])}
 

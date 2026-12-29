@@ -6113,7 +6113,7 @@
   }
 
   function queueSave(fields) {
-    if (!S.cur) return;
+    if (!S.cur || S.cur._yaml_error) return;  // (it can't be saved: see renderUnreadable)
     Object.assign(S.patch, fields);
     Object.assign(S.cur, fields);
     // local graph update for title/tags so labels stay in sync immediately
@@ -6240,6 +6240,7 @@
     typeEl.replaceChildren(h('span', { class: 'tdot ' + (n.type || 'note') }), custom ? custom.label : n.type === 'paper' ? 'Paper' : n.type === 'fragment' ? 'Fragment' : 'Note',
       ...(n.type === 'paper' && n.source === 'linked' && !n.has_pdf ? [h('span', { class: 'kind-link', title: 'Linked article: the link, full text and metadata are saved, not the PDF file', html: LINK_SVG })] : []));
     setSaveInd('', '');
+    if (n._yaml_error) { pbody.replaceChildren(...renderUnreadable(n)); pbody.scrollTop = 0; return; }
     const kids = custom ? custom.render(n) : n.type === 'fragment' ? renderFragmentView(n) : renderNoteView(n);
     pbody.replaceChildren(...kids);
     pbody.scrollTop = 0;
@@ -6248,6 +6249,18 @@
     if (document.fonts && document.fonts.status !== 'loaded') document.fonts.ready.then(() => $$('textarea.title-input', pbody).forEach(autosize));
     applyClaude(pbody);
     for (const fn of S.panelHooks || []) { try { fn(n, pbody); } catch (e) { console.error(e); } } // static/topics.js etc.
+  }
+
+  /** The line at the top of a note, paper or region whose file has properties that can't be read (app/store.py
+   *  _yaml_error, app/topics.py unreadable): saving it would erase them, so it is shown and not edited here. */
+  const unreadableNote = (why, file) => h('div', { class: 'dup-box unreadable', role: 'note' },
+    `Its properties can’t be read (${why}), so it can’t be changed here. To mend it, open its file in a text editor: `, h('span', { class: 'file', text: file }));
+  function renderUnreadable(n) {
+    return [unreadableNote(n._yaml_error, n.file),
+      h('div', { class: 'title-wrap' }, h('div', { class: 'title-view', text: n.title })),
+      n.has_pdf ? h('div', { class: 'actions' }, h('a', { class: 'btn', href: `/viewer/${encodeURIComponent(n.id)}`, target: '_blank', rel: 'noopener' }, 'Open in viewer')) : null,
+      section('Notes', null, n.body ? mdEl(n.body) : h('div', { class: 'empty-list', text: 'Nothing is written in it.' })),
+      (n.fragments || []).length ? renderFragments(n) : null, renderBacklinks(n), renderDanger(n)].filter(Boolean);
   }
 
   function titleField(n) {
@@ -10406,7 +10419,7 @@
     queueSave, centerOn, closePanel, persistChat,
     // static/questions.js: a note type with its own panel ({label, render(note) -> nodes}) and the parts it reuses
     registerRenderer(type, r) { (S.renderers || (S.renderers = {}))[type] = r; if (S.cur && S.cur.type === type && !panel.hidden) renderPanel(); },
-    titleField, section, renderTags, renderBacklinks, renderLinked, renderDanger, renderMD, autosize, renderPanel,
+    titleField, unreadableNote, section, renderTags, renderBacklinks, renderLinked, renderDanger, renderMD, autosize, renderPanel,
     // static/shortcuts.js (keyboard commands, palette actions, tour)
     openMenu, addById, openChat, closeChat, closeExplain, focusRegion, unfocusRegion, newNote, runCritique, updateSearch, setShowSim, setLines, linkDrawn, linkNotes, unlinkNotes, moveToRegion, offerCreate,
     pickPdf: () => $('#pdf-input').click(),

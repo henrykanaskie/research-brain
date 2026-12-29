@@ -309,6 +309,7 @@ def test_an_odd_note_or_region_file_is_shown_and_takes_nothing_else_with_it(app_
         n = c.get(f"/api/notes/{f'odd-{i}'}").json()
         assert n["body"] == "body" and why in n.get("_yaml_error", "") and bool(why) == ("_yaml_error" in n), what
         assert privacy.is_private(server.store.get(f"odd-{i}")) == bool(why), what
+        assert n.get("file") == (str(file) if why else None), what
         r = c.put(f"/api/notes/{f'odd-{i}'}", json={"summary": "mine"})
         assert r.status_code == (409 if why else 200), what
         if why:
@@ -328,6 +329,41 @@ def test_an_odd_note_or_region_file_is_shown_and_takes_nothing_else_with_it(app_
     assert c.get(f"/api/notes/{good}").json()["body"] == "Fine."
     emoji = server.store.get("odd-0")
     assert emoji["title"] == "Plasma \U0001f680" and "\U0001f680" in server.store.note_path("odd-0").read_text(encoding="utf-8")
+
+
+def test_a_region_whose_file_cant_be_read_is_told_to_no_ai(app_env):
+    """Whether its name is yours or one the app made from private titles is in the part that can't be read, so it is told
+    to no AI, whatever is in the region, while its papers may still go. The page is told why, and which file it is."""
+    from research_brain import memory, region_edit
+    c, server = app_env
+    assert c.put("/api/privacy/settings", json={"private_by_default": []}).status_code == 200
+    ids = [c.post("/api/notes", json={"type": "note", "title": f"Sheath {i}", "body": "Fine."}).json()["id"] for i in range(3)]
+    file = Path(server.VAULT) / "Topics" / "zebra-merger.md"
+    members = "".join(f"- [[{i}]]\n" for i in ids)
+    by_id = {n["id"]: n for n in server.store.all()}
+
+    named = lambda: c.post("/api/topics/zebra-merger/directions", json={"dry": True}).json()["name_sent"]  # and its description
+
+    def told():
+        yield "the chat's regions", region_edit.context(server.store, by_id, "?", regions=server._map_regions())
+        yield "the regions kept", region_edit.context(server.store, by_id, "?", regions=[])
+        yield "the library map", memory.build_core(server._graph_data(), list(by_id.values()), memory.topics_snapshot(server.store, list(by_id.values())))
+        yield "carrying on elsewhere", c.post("/api/chats/topics-zebra-merger/handoff", json={"messages": [
+            {"role": "user", "content": "Why?"}, {"role": "assistant", "content": "So."}]}).json()["text"]
+
+    file.write_text(f"---\nname: Zebra merger\n---\n{members}", encoding="utf-8")
+    for where, text in told():
+        assert "zebra" in text.lower() and "Sheath 0" in text or where == "carrying on elsewhere" and "Zebra" in text, where
+    assert named()
+    d = c.get("/api/topics/zebra-merger").json()
+    assert not d["unreadable"] and "file" not in d
+    file.write_text(f"---\nname: Zebra merger\ndescription: buy: them\n---\n{members}", encoding="utf-8")
+    for where, text in told():
+        assert "zebra" not in text.lower(), (where, text[:600])
+        assert "Sheath 0" in text or where == "carrying on elsewhere", where
+    assert not named()
+    d = c.get("/api/topics/zebra-merger").json()
+    assert d["unreadable"] == "mapping values are not allowed here on line 3" and d["file"] == str(file) and d["members"] == ids
 
 
 # ---------------------------------------------------------------- untrusted PDFs
