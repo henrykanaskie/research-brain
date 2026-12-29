@@ -82,7 +82,7 @@ def raw_request(port: int, head: str, body: bytes = b"") -> tuple[int, dict, byt
 # ---------------------------------------------------------------- DNS rebinding: the Host allowlist
 HOSTS = [("127.0.0.1:{port}", True), ("localhost:{port}", True), ("[::1]:{port}", True), ("LOCALHOST.:{port}", True),
          ("evil.example:{port}", False), ("evil.example", False), ("127.0.0.1.evil.example:{port}", False),
-         ("localhost@evil.example", False), ("", False), ("192.168.1.5:{port}", False)]
+         ("localhost@evil.example", False), ("evillocalhost:{port}", False), ("evil.localhost:{port}", False), ("", False), ("192.168.1.5:{port}", False)]
 
 
 def test_host_header_allowlist(live):
@@ -667,10 +667,14 @@ what = {what!r}
 open({pid!r}, "w").write(str(os.getpid()))
 tools = flag("--allowedTools")
 other = "WebFetch" if "Bash" in tools else "Bash"
-if what != "early":
+if what not in ("early", "result"):
     out(type="system", subtype="init", tools=tools + [other] * (what == "listed"), mcp_servers=[])
-if what == "called":
-    out(type="assistant", message={{"content": [{{"type": "tool_use", "id": "1", "name": other, "input": {{}}}}]}})
+if what == "garbled":
+    out(type="assistant", message="hello", event="hello")
+if what == "result":
+    out(type="result", subtype="success", result="hello")
+if what.startswith("called"):
+    out(type="assistant", message={{"content": [{{"type": "tool_use" if what == "called" else "server_tool_use", "id": "1", "name": other, "input": {{}}}}]}})
 out(type="stream_event", event={{"type": "content_block_delta", "delta": {{"type": "text_delta", "text": "hello"}}}})
 out(type="result", subtype="success", result="hello")
 time.sleep(20)
@@ -678,10 +682,12 @@ time.sleep(20)
 
 
 @pytest.mark.parametrize("what, why", [("listed", r"doesn't allow \((Bash|WebFetch)\)"), ("early", "before reporting its tools"),
-                                       ("called", r"tried to call (Bash|WebFetch)")])
+                                       ("result", "before reporting its tools"), ("garbled", "couldn't read"),
+                                       ("called", r"tried to call (Bash|WebFetch)"),
+                                       ("called on the server", r"tried to call (Bash|WebFetch)")])
 def test_every_way_claude_is_started_has_the_tool_guard(tmp_path, monkeypatch, what, why):
-    """However Claude Code is started, a session with a tool too many, one that answers before its tool list and one
-    that calls a tool outside the set is killed, and nothing it said is an answer."""
+    """However Claude Code is started, a session with a tool too many, one that answers before its tool list, one
+    that calls a tool outside the set and one whose events can't be read is killed, and nothing it said is an answer."""
     from research_brain import agent_video, claude_cli
     from test_agent_cli_adapters import _alive
     exe, pid = tmp_path / "claude", tmp_path / "pid"
@@ -701,6 +707,25 @@ def test_every_way_claude_is_started_has_the_tool_guard(tmp_path, monkeypatch, w
         while _alive(int(pid.read_text())) and time.monotonic() < until:
             time.sleep(0.05)
         assert not _alive(int(pid.read_text())), f"{name}: still running"
+
+
+def test_the_studio_leaves_no_agent_running_when_something_goes_wrong(tmp_path, monkeypatch):
+    from research_brain import agent_video, claude_cli
+    from test_agent_cli_adapters import _alive
+    exe, pid = tmp_path / "claude", tmp_path / "pid"
+    exe.write_text(LOOSE_CLI.format(py=sys.executable, what="fine", pid=str(pid)))
+    exe.chmod(0o755)
+    monkeypatch.setenv("RB_CLAUDE_BIN", str(exe))
+    monkeypatch.delenv("RB_FAKE_CLAUDE", raising=False)
+    monkeypatch.setattr(agent_video, "claude_sandboxed", lambda: False)
+    monkeypatch.setattr(agent_video, "_studio_tmp_base", lambda: tmp_path)
+    monkeypatch.setattr(agent_video, "_summarize_stream_line", lambda line: 1 / 0)
+    with pytest.raises(RuntimeError, match="division"):
+        CLAUDE_STARTS["agent_video._build_cmd"][0](claude_cli, tmp_path)
+    until = time.monotonic() + 10
+    while _alive(int(pid.read_text())) and time.monotonic() < until:
+        time.sleep(0.05)
+    assert not _alive(int(pid.read_text()))
 
 
 # ---------------------------------------------------------------- agent tool input

@@ -36,7 +36,6 @@ import os
 import platform
 import re
 import shutil
-import signal
 import subprocess
 import sys
 import tarfile
@@ -51,7 +50,7 @@ from fastapi import APIRouter, HTTPException
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
 
-from . import fsio, netgate, paths, programs, renderbox
+from . import fsio, netgate, paths, procs, programs, renderbox
 
 QUALITY_FLAGS = {
     "low": ("-ql", "480p15", 180),
@@ -621,19 +620,6 @@ def _prepare_ffmpeg_shim(ffmpeg_exe: str, bin_dir: Path) -> None:
             os.symlink(src, dst)
 
 
-def _kill_proc_group(proc: subprocess.Popen) -> None:
-    try:
-        if sys.platform != "win32":
-            os.killpg(os.getpgid(proc.pid), signal.SIGKILL)
-        else:
-            proc.kill()
-    except Exception:
-        try:
-            proc.kill()
-        except Exception:
-            pass
-
-
 def _clean_error(stderr: str, stdout: str) -> tuple[str, bool]:
     text = (stderr or stdout or "").strip()
     latex_issue = bool(re.search(r"latex|pdflatex|xelatex|dvisvgm|MathTex|Tex\b", text, re.I))
@@ -703,8 +689,8 @@ def render_scene(code: str, quality: str, vault_root: Path, *, scene: str = "", 
         }
 
     t0 = time.monotonic()
-    with tempfile.TemporaryDirectory(prefix="rb-manim-") as td:
-        tpath = Path(td)
+    tpath = Path(tempfile.mkdtemp(prefix="rb-manim-"))
+    try:
         scene_py = tpath / "scene.py"
         scene_py.write_text(code, encoding="utf-8")
         media_dir = tpath / "media"
@@ -743,14 +729,17 @@ def render_scene(code: str, quality: str, vault_root: Path, *, scene: str = "", 
             scene_name,
         ]
         cmd = renderbox.wrap(cmd, tpath, _tool_dirs(env_info), [paths.user_data_dir(), vault_root, *private])
-        kw: dict = {"cwd": str(tpath), "env": run_env, "stdout": subprocess.PIPE, "stderr": subprocess.PIPE, "text": True}
-        if sys.platform != "win32":
-            kw["start_new_session"] = True
+        kw: dict = {"cwd": str(tpath), "env": run_env, "stdout": subprocess.PIPE, "stderr": subprocess.PIPE, "text": True,
+                    **procs.popen_kwargs()}
         proc = subprocess.Popen(cmd, **kw)
         try:
             stdout, stderr = proc.communicate(timeout=timeout_s)
         except subprocess.TimeoutExpired:
-            _kill_proc_group(proc)
+            procs.kill_tree(proc)
+            try:
+                proc.communicate(timeout=5)
+            except subprocess.TimeoutExpired:  # (its output is of no use now)
+                pass
             return {"ok": False, "error": f"Render timed out after {timeout_s}s. Try Preview (480p) or a shorter animation."}
 
         if proc.returncode != 0:
@@ -784,6 +773,8 @@ def render_scene(code: str, quality: str, vault_root: Path, *, scene: str = "", 
             "size_bytes": out_mp4.stat().st_size,
             "cached": False,
         }
+    finally:
+        fsio.remove_tree(tpath)  # (on Windows a program just stopped holds its folder for a moment)
 
 
 class RenderRequest(BaseModel):

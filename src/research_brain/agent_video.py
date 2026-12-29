@@ -31,7 +31,6 @@ import json
 import os
 import re
 import shutil
-import signal
 import subprocess
 import sys
 import tempfile
@@ -43,7 +42,7 @@ from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 
 from . import agents as agents_mod
-from . import budget, claude_cli, fsio, manim_api, paths, privacy
+from . import budget, claude_cli, fsio, manim_api, paths, privacy, procs
 from .agents import antigravity as agy_mod
 
 SETTING_KEY = "agent_video_studio"
@@ -586,21 +585,6 @@ def _summarize_stream_line(raw: str) -> tuple[str | None, str | None]:
     return None, None
 
 
-def _kill_proc(proc: subprocess.Popen | None) -> None:
-    if proc is None:
-        return
-    try:
-        if os.name == "nt":
-            proc.terminate()
-        else:
-            os.killpg(os.getpgid(proc.pid), signal.SIGKILL)
-    except Exception:
-        try:
-            proc.kill()
-        except Exception:
-            pass
-
-
 def _find_output_video(scratch_dir: Path) -> Path | None:
     """Locate ./output.mp4 or the newest non-empty .mp4/.webm generated in scratch_dir."""
     preferred = scratch_dir / "output.mp4"
@@ -673,6 +657,7 @@ def _run_studio_job(root: Path, backend_id: str, bin_path: str, model: str, prom
         pass
 
     t0 = time.monotonic()
+    proc = None
     with _job_lock:
         _job["scratch"] = str(scratch_dir)
     try:
@@ -692,11 +677,9 @@ def _run_studio_job(root: Path, backend_id: str, bin_path: str, model: str, prom
             "encoding": "utf-8",
             "errors": "replace",
             "bufsize": 1,
+            **procs.popen_kwargs(),
         }
-        if os.name != "nt":
-            popen_kw["start_new_session"] = True
-
-        proc = subprocess.Popen(cmd, **popen_kw)
+        proc = subprocess.Popen(procs.resolve(cmd), **popen_kw)
         with _job_lock:
             _active_proc = proc
 
@@ -716,7 +699,7 @@ def _run_studio_job(root: Path, backend_id: str, bin_path: str, model: str, prom
             while proc.poll() is None:
                 now = time.monotonic()
                 if _job_cancel.is_set():
-                    _kill_proc(proc)
+                    procs.kill_tree(proc)
                     return
                 if now - t0 > MAX_RUNTIME:
                     stopped = f"Stopped after {MAX_RUNTIME // 60} minutes without a finished video."
@@ -725,7 +708,7 @@ def _run_studio_job(root: Path, backend_id: str, bin_path: str, model: str, prom
                     if time.time() - _last_write(scratch_dir) > STALL_TIMEOUT:
                         stopped = f"The agent stalled: no output and no file written for {STALL_TIMEOUT // 60} minutes."
                 if stopped:
-                    _kill_proc(proc)
+                    procs.kill_tree(proc)
                     return
                 time.sleep(0.25)
 
@@ -741,7 +724,7 @@ def _run_studio_job(root: Path, backend_id: str, bin_path: str, model: str, prom
                         guard.check(claude_cli.event_of(line))
                 except claude_cli.ToolGuardError as e:
                     stopped = str(e)
-                    _kill_proc(proc)
+                    procs.kill_tree(proc)
                     break
                 msg, stg = _summarize_stream_line(line)
                 if msg or stg:
@@ -812,6 +795,8 @@ def _run_studio_job(root: Path, backend_id: str, bin_path: str, model: str, prom
     finally:
         # its work folder is gone before the job says it has ended (it said so first, and the folder was still
         # there for whoever looked at once); on Windows a process just stopped holds its folder for a moment
+        if proc is not None:  # (still going when something here went wrong)
+            procs.kill_tree(proc)
         fsio.remove_tree(scratch_dir)
         with _job_lock:
             _job["running"] = False
@@ -955,7 +940,8 @@ def install(app, root_of, paper_of=None, protect_of=None) -> None:
         _job_cancel.set()
         with _job_lock:
             proc = _active_proc
-        _kill_proc(proc)
+        if proc is not None:
+            procs.kill_tree(proc)
         return current_status()
 
     app.include_router(router)

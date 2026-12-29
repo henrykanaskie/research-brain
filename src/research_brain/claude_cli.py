@@ -272,9 +272,13 @@ class ToolGuard:
         if (answered or t in ("stream_event", "assistant", "user")) and not self.listed:
             raise ToolGuardError("Stopped Claude: it produced output before reporting its tools, so research_brain "
                                  "couldn't check them. Update Claude Code (`claude update`) and try again.")
-        said = (ev.get("message") or {}).get("content") if t == "assistant" else [(ev.get("event") or {}).get("content_block")]
+        told = ev.get("message" if t == "assistant" else "event") or {}
+        if not isinstance(told, dict):
+            raise ToolGuardError("Stopped Claude: research_brain couldn't read what it said, so it couldn't check its "
+                                 "tools. Update research brain, or Claude Code (`claude update`), and try again.")
+        said = told.get("content") if t == "assistant" else [told.get("content_block")]
         for c in said if isinstance(said, list) else []:
-            if isinstance(c, dict) and c.get("type") == "tool_use" and c.get("name") not in self.allowed:
+            if isinstance(c, dict) and c.get("type") in ("tool_use", "server_tool_use") and c.get("name") not in self.allowed:
                 raise ToolGuardError(f"Stopped Claude: it tried to call {c.get('name')}, which research_brain doesn't allow.")
 
 
