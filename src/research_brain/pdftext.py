@@ -723,13 +723,30 @@ def guess_abstract(text: str) -> str:
     return ""
 
 
+def _ran_short() -> bool:
+    """Whether this child came near the memory Linux lets it have. Past that the kernel refuses it more, and what then
+    fails can be anything (a text page that won't load, a module that can't be read in), not only a MemoryError."""
+    try:
+        import resource
+        limit = resource.getrlimit(resource.RLIMIT_AS)[0]
+        peak = int(re.search(r"VmPeak:\s*(\d+)", Path("/proc/self/status").read_text())[1]) << 10
+        return limit != resource.RLIM_INFINITY and peak > limit // 2
+    except (ImportError, OSError, TypeError):  # not Linux
+        return False
+
+
 if __name__ == "__main__":  # the child process started by extract()
     try:
         sys.path[:0] = [p for p in json.loads(os.environ.get("RB_PDF_SYS_PATH", "[]")) if isinstance(p, str)]
     except ValueError:
         pass
     _info: dict = {}
-    _text, _title = extract_inprocess(Path(sys.argv[1]), int(sys.argv[2]) if len(sys.argv) > 2 else 80, _info)
+    try:
+        _text, _title = extract_inprocess(Path(sys.argv[1]), int(sys.argv[2]) if len(sys.argv) > 2 else 80, _info)
+    except Exception as _e:
+        if _ran_short():
+            raise MemoryError(f"{type(_e).__name__}: {_e}") from _e
+        raise
     # bytes, not sys.stdout: on Windows a piped stdout uses the locale code page (cp1252), which can't encode
     # characters papers are full of (∗, ≈, Greek letters) and the import failed with UnicodeEncodeError.
     # extract() decodes UTF-8.

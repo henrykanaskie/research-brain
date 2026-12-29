@@ -433,9 +433,26 @@ def test_a_hostile_pdf_is_read_or_refused_in_words(what, raw, why, tmp_path, mon
     if not why:
         assert "Sheath physics" in pdftext.extract(p)[0]
         return
+    error = None
     try:
         assert "Sheath" not in pdftext.extract(p)[0]
         said = why if what == "a drawing that draws itself" else ""  # (Linux's reader may stop the loop itself: nothing drawn)
     except Exception as e:  # noqa: BLE001
-        said = pdftext.why_unreadable(p, e)
-    assert why in said
+        error, said = e, pdftext.why_unreadable(p, e)
+    assert why in said, repr(error)
+
+
+@pytest.mark.skipif(not sys.platform.startswith("linux"), reason="Linux limits memory in the kernel (RLIMIT_AS)")
+def test_whatever_fails_first_when_linux_gives_no_more_memory_is_told_as_that(tmp_path, monkeypatch):
+    """Not every failure at the limit is a MemoryError: such a PDF was called damaged, "download it again"."""
+    from research_brain import pdftext
+    child = tmp_path / "child.py"
+    child.write_text(Path(pdftext.__file__).read_text(encoding="utf-8").replace(
+        'if __name__ == "__main__":', "def extract_inprocess(path, *_a):\n    held = bytearray(int(path.stem) << 20)\n"
+        "    raise ImportError('failed to map segment')\n\n\nif __name__ == \"__main__\":", 1), encoding="utf-8")
+    monkeypatch.setattr(pdftext, "MAX_MEM_MB", 700)
+    with pytest.raises(pdftext.PdfLimit):
+        pdftext._extract_in_child(child, tmp_path / "500.pdf")
+    with pytest.raises(pdftext.PdfError, match="failed to map") as e:
+        pdftext._extract_in_child(child, tmp_path / "1.pdf")
+    assert not isinstance(e.value, pdftext.PdfLimit)
