@@ -436,12 +436,12 @@ def test_the_extensions_background_answers_only_its_own_pages_and_asks_only_list
     if not node:
         pytest.skip("no node to run the extension's background script")
     out = subprocess.run([node, "-e", r"""
-      let heard = null, stored = {}; const asked = [], opened = [];
+      let heard = null, stored = {}, level = null; const asked = [], opened = [];
       const quiet = { addListener() {} };
       const any = () => new Proxy(function () {}, { get: (_t, k) => (k === 'addListener' ? () => {} : k === 'then' ? undefined : any()), apply: () => undefined });
       global.chrome = new Proxy({
         runtime: { id: 'us', onMessage: { addListener: (f) => { heard = f; } }, onInstalled: quiet, onStartup: quiet, getURL: (p) => p },
-        storage: { local: { get: async () => stored, set: async () => {} }, onChanged: quiet },
+        storage: { local: { get: async () => stored, set: async () => {}, setAccessLevel: async (o) => { level = o.accessLevel; } }, onChanged: quiet },
         tabs: { create: async (t) => { opened.push(t.url); }, sendMessage: async () => {}, query: async () => [], onUpdated: quiet, onRemoved: quiet },
       }, { get: (t, k) => (k in t ? t[k] : any()) });
       global.fetch = async (url, o) => { asked.push([o && o.method, String(url)]); return { ok: true, status: 200, json: async () => ({}) }; };
@@ -464,13 +464,14 @@ def test_the_extensions_background_answers_only_its_own_pages_and_asks_only_list
           { stored = { server }; await say({ type: 'rb-api', path: '/api/status' }); }
         stored = {}; out.asked = asked.splice(0);
         out.open = [await say({ type: 'rb-open', path: '@example.org/' }), await say({ type: 'rb-open', path: '/enter?t=1' }), await say({ type: 'rb-open', path: '/viewer/p1' })];
-        out.opened = opened;
+        out.opened = opened; out.level = level;
         console.log(JSON.stringify(out));
       })();
     """, str(EXT / "background.js")], capture_output=True, text=True, encoding="utf-8", timeout=60)
     assert out.returncode == 0, out.stderr
     got = json.loads(out.stdout)
     assert got["stranger"] == ["no answer", 0]
+    assert got["level"] == "TRUSTED_CONTEXTS"  # no script in a page reads the storage the key is in
     assert got["notes"] == [{"ok": False}, {"ok": False}, {"ok": True, "data": "my words"}]
     assert {k: v for k, v in got.items() if k.startswith("/")} == dict.fromkeys(
         ("/api/notes", "/api/status/x", "/api/statusx", "/api/fragments/../notes", "/api/vault/export", "//example.org/api/status"),

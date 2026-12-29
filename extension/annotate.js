@@ -402,7 +402,7 @@ button{font:inherit;color:inherit}
       else if (act === "del") deleteFrags([f]);
     });
 
-    try { chrome.storage.local.get("rb_side_open", (o) => { if (o && o.rb_side_open) setSide(true, false); }); } catch { }
+    try { chrome.runtime.sendMessage({ type: "rb-side" }, (o) => { if (!chrome.runtime.lastError && o && o.open) setSide(true, false); }); } catch { }
   }
   function say(msg, err = false) {
     toast.textContent = msg; toast.className = "toast show" + (err ? " err" : "");  // (also clears an Undo button)
@@ -414,7 +414,7 @@ button{font:inherit;color:inherit}
     S.sideOpen = open;
     side.querySelector(".panel").hidden = !open;
     side.querySelector(".tab").setAttribute("aria-expanded", String(open));
-    if (persist) try { chrome.storage.local.set({ rb_side_open: open }); } catch { }
+    if (persist) try { chrome.runtime.sendMessage({ type: "rb-side", open }); } catch { }
   }
   function docOrder(a, b) {
     const ra = S.ranges.get(a.id), rb = S.ranges.get(b.id);

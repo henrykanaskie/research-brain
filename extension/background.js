@@ -15,6 +15,10 @@ const PENDING_KEY = "rb_pending_clip";
 const DEFAULT_SERVER = "http://127.0.0.1:8765";
 const LOCAL_RE = /^http:\/\/(127\.0\.0\.1|localhost)(:\d+)?$/;
 
+// The key is in this storage, and a script put into a page runs in that page's process: only the extension's own
+// pages and this file may read it.
+chrome.storage.local.setAccessLevel({ accessLevel: "TRUSTED_CONTEXTS" });
+
 /* ── settings ─────────────────────────────────────── */
 async function server() {
   try {
@@ -235,6 +239,9 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         if (!tab) [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
         return toggleAnnotate(tab, msg.on);
       }
+      case "rb-side":  // annotate.js: is the list at the side open? With `open`, remember it.
+        if (typeof msg.open === "boolean") await chrome.storage.local.set({ rb_side_open: msg.open });
+        return { open: !!(await chrome.storage.local.get("rb_side_open")).rb_side_open };
       case "rb-note-open": {  // annotate.js parks the selection for the note iframe
         const token = crypto.randomUUID();
         pendingNotes.set(token, { tabId, data: msg.data, ts: Date.now() });

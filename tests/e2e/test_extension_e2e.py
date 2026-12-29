@@ -22,6 +22,7 @@ import re
 import shutil
 import signal
 import threading
+import time
 import urllib.request
 from pathlib import Path
 
@@ -153,11 +154,15 @@ def env(tmp_path_factory):
         if not Path(exe).exists():
             pytest.skip(f"no browser at {exe} (python -m playwright install chromium)")
         profile = str(tmp / "profile")
-        ctx = pw.chromium.launch_persistent_context(
-            profile, executable_path=exe, headless=False,
-            ignore_default_args=["--disable-extensions"], viewport={"width": 1280, "height": 860},
-            args=["--headless=new", f"--disable-extensions-except={ext}", f"--load-extension={ext}", "--no-sandbox"])
-        ctx._rb_profile = profile
+
+        def launch(profile, extensions):
+            c = pw.chromium.launch_persistent_context(
+                profile, executable_path=exe, headless=False,
+                ignore_default_args=["--disable-extensions"], viewport={"width": 1280, "height": 860},
+                args=["--headless=new", f"--disable-extensions-except={extensions}", f"--load-extension={extensions}", "--no-sandbox"])
+            c._rb_profile = profile
+            return c
+        ctx = launch(profile, ext)
         stack.callback(_close_context, ctx)
         sw = ctx.service_workers[0] if ctx.service_workers else ctx.wait_for_event("serviceworker", timeout=TIMEOUT)
         ctx.set_default_timeout(TIMEOUT)
@@ -215,7 +220,7 @@ def env(tmp_path_factory):
         with urllib.request.urlopen(base + "/api/extension/keys", timeout=30) as r:
             assert [d["name"] for d in json.load(r)["keys"]] == ["Browser extension"]
         yield {"ctx": ctx, "sw": sw, "base": base, "site": site, "ext_id": sw.url.split("/")[2], "external": external,
-               "vault": vault}
+               "vault": vault, "launch": launch}
 
 
 def _close_context(ctx, timeout=20.0):
@@ -1292,3 +1297,112 @@ def test_the_popup_says_when_research_brain_has_a_newer_extension(env):
     pop = popup()
     expect(pop.locator("#outdated")).to_be_hidden()
     pop.wait_for_function("async () => !('reloadedFor' in await chrome.storage.local.get('reloadedFor'))")
+
+
+def in_page_world(env, tid, body):
+    """The result of an async function run where annotate.js runs, in tab `tid` (iso() waits for no promise)."""
+    return env["sw"].evaluate(
+        f"chrome.scripting.executeScript({{target: {{tabId: {tid}}}, func: async () => {{ {body} }}}}).then(r => r[0].result)")
+
+
+def test_the_key_is_out_of_reach_of_everything_that_runs_in_a_page(env):
+    """The scripts put into a page share its process, so the extension's storage, with the key in it, answers only
+    the extension's own pages. The one thing annotate.js remembered there, whether the list at the side is open, goes
+    through the background, which still remembers it."""
+    ctx, site, sw = env["ctx"], env["site"], env["sw"]
+    url = site.base + "/key.html"
+    site.html("/key.html", HOSTILE_HTML)
+    page = ctx.new_page()
+    page.goto(url)
+    tid = annotate(env, url)
+    key = sw.evaluate("chrome.storage.local.get('rb_key').then(o => o.rb_key)")
+    assert len(key) > 30
+    for area in ("local", "session"):
+        got = in_page_world(env, tid, f"try {{ return JSON.stringify(await chrome.storage.{area}.get(null)); }} catch (e) {{ return 'refused: ' + e.message; }}")
+        assert got.startswith("refused") and key not in got, (area, got)
+    page.locator("#rb-annotate-host .tab").click()
+    expect(page.locator("#rb-annotate-host .panel")).to_be_visible()
+    page.reload()
+    annotate(env, url)
+    expect(page.locator("#rb-annotate-host .panel")).to_be_visible()  # remembered
+    page.locator("#rb-annotate-host .tab").click()
+    expect(page.locator("#rb-annotate-host .panel")).to_be_hidden()
+    page.reload()
+    annotate(env, url)
+    expect(page.locator("#rb-annotate-host .tab")).to_be_visible()
+    page.wait_for_timeout(500)
+    assert page.locator("#rb-annotate-host .panel").is_hidden()
+    # nothing in the page itself holds the key, nor the address of the note's frame
+    drag_select(page, "#h1")
+    page.keyboard.press("n")
+    expect(page.locator("#rb-annotate-host .note")).to_be_visible()
+    seen = page.evaluate("""() => JSON.stringify([document.documentElement.outerHTML, Object.keys(window), {...localStorage}, document.cookie,
+        window.length, performance.getEntries().map((e) => e.name)])""")
+    assert key not in seen and "chrome-extension://" not in seen and "note.html" not in seen
+    page.close()
+
+
+def test_a_page_and_another_extension_get_no_answer_from_this_one(env, tmp_path):
+    """What a hostile page can try: Chrome's own messaging, postMessage in every shape the extension's own messages
+    have, a frame around the extension's pages. And another extension, which knows this one's fixed id."""
+    ctx, site, sw, base, ours = env["ctx"], env["site"], env["sw"], env["base"], env["ext_id"]
+    url = site.base + "/messages.html"
+    site.html("/messages.html", HOSTILE_HTML)
+    page = ctx.new_page()
+    page.goto(url)
+    annotate(env, url)
+    drag_select(page, "#h1")
+    page.keyboard.press("n")  # a note is open, so there is something to answer about
+    expect(page.locator("#rb-annotate-host .note")).to_be_visible()
+    before = api(env, "GET", "/api/library")
+    notes = lambda: sw.evaluate("[...pendingNotes.values()].map(p => p.data)")
+    parked = notes()
+    kinds = ["rb-api", "rb-toggle-annotate", "rb-note-open", "rb-note-get", "rb-note-event", "rb-open", "rb-close-window", "rb-side"]
+    heard = page.evaluate("""async (kinds) => {
+        const heard = []; addEventListener('message', (e) => { if (!e.data || !e.data.mine) heard.push(e.data); });
+        for (const type of kinds) for (const extra of [{}, { path: '/api/status' }, { path: '/api/clip', method: 'POST', body: { quote: 'PLANTED-zqx', url: 'https://example.org' } }, { event: 'saved', token: 'x' }]) {
+            const m = { mine: true, type, ...extra };
+            postMessage(m, '*'); postMessage(JSON.stringify(m), location.origin);
+            document.dispatchEvent(new CustomEvent(type, { detail: m }));
+        }
+        await new Promise((r) => setTimeout(r, 600));
+        return [heard.filter((h) => typeof h !== 'string'), !!(window.chrome && chrome.runtime && chrome.runtime.sendMessage)];
+    }""", kinds)
+    assert heard == [[], False]
+    assert notes() == parked and page.locator("#rb-annotate-host .note").is_visible()
+    # its pages in a frame of the page's own: Chrome gives the page none of them
+    page.evaluate("""(id) => { for (const p of ['clip.html', 'note.html', 'manifest.json', 'background.js']) {
+        const f = document.createElement('iframe'); f.src = `chrome-extension://${id}/${p}`; document.body.appendChild(f); } }""", ours)
+    page.wait_for_timeout(800)
+    framed = [f for f in page.frames if f != page.main_frame and f.url.startswith(f"chrome-extension://{ours}/") and "#" not in f.url]
+    assert [f.url for f in framed if f.evaluate("typeof chrome !== 'undefined' && !!(chrome.runtime && chrome.runtime.id)")] == []
+    assert api(env, "GET", "/api/library") == before
+    page.close()
+
+    # another extension, in a browser of its own with this one
+    other = tmp_path / "other"
+    other.mkdir()
+    (other / "manifest.json").write_text(json.dumps({"manifest_version": 3, "name": "Other", "version": "1.0",
+                                                     "background": {"service_worker": "sw.js"}, "permissions": ["storage"]}), encoding="utf-8")
+    (other / "sw.js").write_text("// nothing", encoding="utf-8")
+    two = env["launch"](str(tmp_path / "profile"), f"{ROOT / 'extension'},{other}")
+    try:
+        deadline = time.monotonic() + 30
+        while len(two.service_workers) < 2 and time.monotonic() < deadline:
+            two.pages[0].wait_for_timeout(100)
+        workers = {w.url.split("/")[2]: w for w in two.service_workers}
+        assert ours in workers and len(workers) == 2, list(workers)
+        stranger = next(w for i, w in workers.items() if i != ours)
+        for kind in kinds:
+            said = stranger.evaluate("""([id, type]) => new Promise((done) => chrome.runtime.sendMessage(id,
+                { type, path: '/api/status', data: 'x' }, (r) => done([r === undefined ? null : r, (chrome.runtime.lastError || {}).message || ''])))""", [ours, kind])
+            assert said[0] is None and "Could not establish connection" in said[1], (kind, said)
+        port = stranger.evaluate("""(id) => new Promise((done) => { const p = chrome.runtime.connect(id);
+            p.onDisconnect.addListener(() => done((chrome.runtime.lastError || {}).message || 'closed')); })""", ours)
+        assert "Could not establish connection" in port
+        # nor does research brain answer it, or any origin but this extension's
+        answers = stranger.evaluate("""(base) => Promise.all(['/api/status', '/api/library'].map((p) =>
+            fetch(base + p, { method: 'GET' }).then((r) => r.text(), (e) => 'refused')))""", base)
+        assert answers == ["refused", "refused"], answers
+    finally:
+        _close_context(two)
