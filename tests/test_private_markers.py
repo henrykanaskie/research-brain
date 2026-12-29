@@ -461,7 +461,7 @@ def app(tmp_path, monkeypatch):
 
     class VideoProcess:
         """The video studio's agent: what it is started with, told, and finds in its folder."""
-        pid, returncode = 0, 0
+        pid, returncode = 2 ** 30, 0  # (no program has this one; stopping number 0 stops whoever asks)
 
         def __init__(self, cmd, cwd="", **kw):
             files = [p.read_text(encoding="utf-8", errors="replace") for p in Path(cwd).rglob("*") if p.is_file()]
