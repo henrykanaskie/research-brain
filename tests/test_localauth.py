@@ -124,6 +124,7 @@ def test_every_route_and_method_refuses_a_wrong_origin_and_a_wrong_host_over_a_r
     unknown extension's, another port's or an empty one, or another site's Host (DNS rebinding). The number of pairs
     tried is the number of pairs the app has."""
     import http.client
+    import socket
 
     from rb_testserver import run_server
     server = load_server(monkeypatch, tmp_path, RB_DATA_DIR=tmp_path / "table", RB_MEMORY_WATCH="0", RB_WATCH="0")
@@ -159,6 +160,23 @@ def test_every_route_and_method_refuses_a_wrong_origin_and_a_wrong_host_over_a_r
                 assert ask(method, url, Host=host.format(port=srv.port), X_RB_Token=srv.token) == 421, (method, path, host)
         assert ask("GET", "/api/library", Host=own, X_RB_Token=srv.token) == 200  # it was there all along
         conn.close()
+        # requests no browser and no program of ours writes: each refused, none answered with an error page
+        host, token = f"Host: {own}\r\n", f"X-RB-Token: {srv.token}\r\n"
+        for want, first, headers in (
+                (421, "GET /api/library", token),                                          # no Host at all
+                (421, "GET /api/library", f"Host: evil.example\r\n{host}{token}"),          # two, the other site's first
+                (421, "GET /api/library", f"Host: 127.0.0.1:\u00b2\r\n{token}"),
+                (403, "GET /api/library", f"{host}{token}Origin: https://evil.example\r\nOrigin: http://{own}\r\n"),
+                (403, "GET /api/library", f"{host}{token}X-Forwarded-For:\r\n"),
+                (401, "GET /api/library", f"{host}X-RB-Token: \u00ff\r\n"),
+                (401, "GET /api/library", f"{host}Authorization: Bearer \u00ff\r\n"),
+                (401, "GET //api/library", host), (401, "TRACE /api/library", host), (401, "OPTIONS /api/library", host),
+                (400, "get /api/library", host), (404, "GET /static/%2e%2e/api/library", host), (404, "GET /static/%00", host),
+                (401, "GET /enter?t=%C2%B2.a.b", host), (401, "GET /api/status%0a", host)):
+            with socket.create_connection(("127.0.0.1", srv.port), timeout=20) as s:
+                s.sendall(f"{first} HTTP/1.1\r\n{headers}Connection: close\r\n\r\n".encode("latin-1"))
+                line = s.makefile("rb").readline().decode("latin-1")
+            assert line.split()[1] == str(want), (first, headers.replace(srv.token, "<token>"), line)
     assert tried == len(pairs) > 300
     assert open_bare == EXPECTED_PUBLIC and open_origin == OPEN_TO_ORIGIN
 
