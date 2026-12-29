@@ -45,7 +45,7 @@ import subprocess
 import threading
 import time
 
-from . import cancel, chats, claude_cli
+from . import cancel, chats, claude_cli, procs
 
 # Claude Code writes the conversation to the API's prompt cache for an hour (usage: ephemeral_1h): a session kept
 # that long answers a question after a break from the cache; closed sooner, the next question rebuilt it uncached
@@ -271,7 +271,6 @@ class LiveSession(_Base):
         cmd += claude_cli.effort_flags(self.effort)
         if system:
             cmd += ["--system-prompt", system]
-        from . import procs
         try:
             self.proc = subprocess.Popen(procs.resolve(cmd), stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                          stderr=subprocess.PIPE, text=True, encoding="utf-8", errors="replace",
@@ -279,7 +278,6 @@ class LiveSession(_Base):
                                          **procs.popen_kwargs())
         except (procs.UnsafeCommand, OSError) as e:
             raise SessionError(f"Couldn't start claude: {e}")
-        self.proc._rb_group = True
         self.lines: queue.Queue = queue.Queue()
         self.err: list[str] = []
         self.guard = claude_cli.ToolGuard()  # nothing allowed; the session's own, since each turn may print its tool list
@@ -472,7 +470,7 @@ class LiveSession(_Base):
                 p.stdin.close()
             except (OSError, ValueError):
                 pass
-            claude_cli._kill(p)
+            procs.kill_tree(p)
             try:
                 p.wait(timeout=3)  # reaped: no zombie left behind
             except (subprocess.TimeoutExpired, OSError):

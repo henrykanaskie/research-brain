@@ -28,14 +28,12 @@ remembered for a minute, and the stream starts stopped.
 """
 from __future__ import annotations
 
-import os
-import signal
 import threading
 import time
 from contextlib import contextmanager
 from contextvars import ContextVar
 
-from . import applog
+from . import applog, procs
 
 _lock = threading.Lock()
 _streams: dict[str, "Stream"] = {}
@@ -159,16 +157,7 @@ def kill(proc) -> None:
             return
     except Exception:
         return
-    if os.name == "posix":
-        try:
-            os.killpg(proc.pid, signal.SIGKILL)
-        except (OSError, ProcessLookupError):
-            pass
-    try:
-        from . import procs
-        procs.kill_tree(proc)
-    except Exception:
-        pass
+    procs.kill_tree(proc)
     try:
         proc.wait(timeout=3)
     except Exception:

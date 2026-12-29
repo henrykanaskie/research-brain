@@ -27,6 +27,8 @@ import threading
 import time
 from pathlib import Path
 
+from . import procs
+
 TIMEOUT = int(os.environ.get("RB_CLAUDE_TIMEOUT", "240"))  # stopped after this long with NO output at all
 # ...and after this long in all, however much it is still writing (a rich page or a long answer takes minutes:
 # a 240 s cap on the whole answer cut off exactly the best ones)
@@ -511,7 +513,6 @@ def ask_images_stream(instruction: str, images: list[tuple[str, str]], system: s
 
 def _run_stream(cmd: list[str], stdin: str, env: dict, state: dict, heartbeat: float | None):
     """Run one stream-json CLI process, yielding text deltas. Sets state ok/code/stderr/error."""
-    from . import procs
     try:
         proc = subprocess.Popen(procs.resolve(cmd), stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                                 text=True, encoding="utf-8", errors="replace", cwd=_workdir, env=env, bufsize=1,
@@ -520,7 +521,6 @@ def _run_stream(cmd: list[str], stdin: str, env: dict, state: dict, heartbeat: f
         raise ClaudeError(str(e))
     except OSError as e:
         raise ClaudeError(f"Couldn't start claude: {e}")
-    proc._rb_group = True
     from . import cancel
     cancel.track(proc)  # the answer it is for was stopped (Stop, Esc): killed then (app/cancel.py)
     lines: queue.Queue = queue.Queue()
@@ -589,7 +589,7 @@ def _run_stream(cmd: list[str], stdin: str, env: dict, state: dict, heartbeat: f
             try:
                 guard.check(event_of(line))
             except ToolGuardError:
-                _kill(proc)
+                procs.kill_tree(proc)
                 raise
             piece = parse_stream_line(line, state)
             if piece:
@@ -615,17 +615,6 @@ def _run_stream(cmd: list[str], stdin: str, env: dict, state: dict, heartbeat: f
                 proc.wait(timeout=5)
             except subprocess.TimeoutExpired:
                 pass
-
-
-def _kill(proc) -> None:
-    """Kill a CLI process and, when it leads its own process group, its children (the MCP server)."""
-    from . import procs
-    if os.name == "posix" and getattr(proc, "_rb_group", False):
-        try:
-            os.killpg(proc.pid, 9)
-        except (OSError, ProcessLookupError):
-            pass
-    procs.kill_tree(proc)
 
 
 # ---------------------------------------------------------------- agent (Research mode)
@@ -693,21 +682,19 @@ def run_agent(instruction: str, context: str, system: str, mcp_config: dict, all
     env = _env()
     with _sema:
         try:
-            from . import procs
             proc = subprocess.Popen(procs.resolve(cmd), stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                     stderr=subprocess.PIPE, text=True, encoding="utf-8", errors="replace",
                                     cwd=cfg_dir, env=env, bufsize=1, **procs.popen_kwargs())
         except (OSError, ValueError) as e:  # ValueError: procs.UnsafeCommand
             shutil.rmtree(cfg_dir, ignore_errors=True)
             raise ClaudeError(f"Couldn't start claude: {e}")
-        proc._rb_group = True
         from . import cancel
         cancel.track(proc)  # Research stopped (Stop, Esc): killed then (app/cancel.py)
         try:
             yield from _agent_events(proc, context, allowed_set, budget, grace)
         finally:
             if proc.poll() is None:
-                _kill(proc)
+                procs.kill_tree(proc)
                 try:
                     proc.wait(timeout=5)
                 except subprocess.TimeoutExpired:
@@ -765,7 +752,7 @@ def _agent_events(proc, context: str, allowed: frozenset, budget: float, grace: 
         deadline = min(hard_stop, t0 + budget + (grace if writing_answer else 0))
         if now >= deadline:
             reason = "budget"
-            _kill(proc)
+            procs.kill_tree(proc)
             break
         try:
             line = lines.get(timeout=min(1.0, max(0.05, deadline - now)))
@@ -778,7 +765,7 @@ def _agent_events(proc, context: str, allowed: frozenset, budget: float, grace: 
         try:
             guard.check(ev)
         except ToolGuardError:
-            _kill(proc)
+            procs.kill_tree(proc)
             raise
         _plan_usage(ev)
         t = ev.get("type")
@@ -839,7 +826,7 @@ def _agent_events(proc, context: str, allowed: frozenset, budget: float, grace: 
     try:
         proc.wait(timeout=10)
     except subprocess.TimeoutExpired:
-        _kill(proc)
+        procs.kill_tree(proc)
     if not guard.listed and reason != "budget":
         workers[2].join(timeout=5)  # what it said may still be on its way when the process has ended
         err = "".join(err_buf).strip()

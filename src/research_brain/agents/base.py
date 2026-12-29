@@ -33,7 +33,6 @@ from __future__ import annotations
 from .. import fsio
 import os
 import queue
-import signal
 import subprocess
 import tempfile
 import threading
@@ -204,13 +203,6 @@ def _popen(cmd: list[str], cwd: Path | str | None, env: dict | None) -> subproce
 def kill_group(proc: subprocess.Popen) -> None:
     """Kill the process and everything it started (it leads its own session/process group)."""
     from .. import procs
-    if proc.poll() is not None and os.name != "posix":
-        return
-    if os.name == "posix":
-        try:
-            os.killpg(proc.pid, signal.SIGKILL)  # the group may outlive its leader: kill it either way
-        except (OSError, ProcessLookupError):
-            pass
     procs.kill_tree(proc)
     try:
         proc.wait(timeout=5)

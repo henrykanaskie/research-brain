@@ -144,6 +144,21 @@ def test_backup_snapshot(tmp_path):
     assert "a.md" in tracked and ".gitignore" in tracked and not any(t.startswith("pdfs/") for t in tracked)
 
 
+@pytest.mark.skipif(os.name == "nt", reason="Windows forgets who started a program once that one has ended")
+def test_kill_tree_stops_what_a_program_that_has_ended_left_running():
+    from research_brain import procs
+    from test_agent_cli_adapters import _alive
+    p = subprocess.Popen([sys.executable, "-c", "import subprocess, sys; print(subprocess.Popen([sys.executable, '-c', "
+                          "'import time; time.sleep(60)'], stdout=2).pid)"], stdout=subprocess.PIPE, **procs.popen_kwargs())
+    child = int(p.communicate(timeout=30)[0])
+    assert p.returncode == 0 and _alive(child)
+    procs.kill_tree(p)
+    until = time.monotonic() + 10
+    while _alive(child) and time.monotonic() < until:
+        time.sleep(0.05)
+    assert not _alive(child)
+
+
 def test_kill_tree_stops_a_process():
     """kill_tree ends a child started with popen_kwargs."""
     from research_brain import procs

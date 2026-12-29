@@ -130,8 +130,9 @@ def popen_kwargs() -> dict:
 
 
 def kill_tree(proc: subprocess.Popen) -> None:
-    """Stop the process and everything it started. Never raises."""
-    if proc.poll() is not None:
+    """Stop the process and everything it started. Never raises. What a process that has ended by itself left running
+    is stopped too, but not on Windows, which can't tell what it was."""
+    if WINDOWS and proc.poll() is not None:
         return
     try:
         if WINDOWS:
