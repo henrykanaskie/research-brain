@@ -279,7 +279,8 @@ same-origin GET requests with a relative image URL; exported reading-list sites 
 - **Citation styles** (`.csl` files you add in Library settings › Citations, or drop into `<vault>/styles/`;
   src/research_brain/cite.py): parsed with `defusedxml` with DTDs, entity declarations and external references forbidden (so no
   XXE file reads and no "billion laughs"), at most 1 MB, and only a CSL `<style>` root is accepted; citeproc-py's
-  own parser then runs with network access off. A style file is data, never code: it can only change how
+  own parser then runs with network access off. A style whose macros call each other so often that formatting one reference
+  would not finish is refused, and a slow style keeps no other waiting. A style file is data, never code: it can only change how
   citations look. Formatted output is reduced to a few inline tags (`i b em strong sup sub span br` inside
   `div.csl-entry`) before it reaches the page or the clipboard. Style ids are file stems from a fixed folder, so a
   style name can't point elsewhere.

@@ -322,6 +322,51 @@ def test_format_endpoint_settings_and_user_styles(server, tmp_path):
     assert client.delete("/api/cite/styles/apa").status_code == 404
 
 
+def _csl(macros: str) -> bytes:
+    use = '<layout><text macro="top"/></layout>'
+    return ('<style xmlns="http://purl.org/net/xbiblio/csl" class="in-text" version="1.0"><info><title>T</title><id>t</id>'
+            f"<updated>2020-01-01T00:00:00+00:00</updated></info>{macros}<citation>{use}</citation>"
+            f"<bibliography>{use}</bibliography></style>").encode()
+
+
+def test_a_style_whose_macros_multiply_is_refused_and_keeps_no_other_waiting(tmp_path):
+    """Forty macros that each call the one before twice are 5 KB and a trillion steps: citeproc-py never finished, and
+    held the lock every other style waits for until the app was restarted."""
+    import threading
+    doubling = '<macro name="m0"><text variable="title"/></macro>' + "".join(
+        f'<macro name="m{i}"><group><text macro="m{i - 1}"/><text macro="m{i - 1}"/></group></macro>' for i in range(1, 40))
+    item = [{"id": "a", "type": "book", "title": "Sheaths"}]
+    (tmp_path / "styles").mkdir()
+    for name, raw, says in (("doubling", _csl(doubling + '<macro name="top"><text macro="m39"/></macro>'), "too many times"),
+                            ("itself", _csl('<macro name="top"><group><text macro="top"/></group></macro>'), "uses itself")):
+        (tmp_path / "styles" / f"{name}.csl").write_bytes(raw)   # as one dropped into the folder
+        got = []
+
+        def run():
+            try:
+                cite.format_items(item, f"user:{name}", vault=tmp_path)
+            except cite.StyleError as e:
+                got.append(str(e))
+        t = threading.Thread(target=run, daemon=True)
+        t.start()
+        t.join(10)
+        assert got and says in got[0], f"{name}: {'still formatting after 10 s' if t.is_alive() else got}"
+        with pytest.raises(cite.StyleError, match=says):
+            cite.save_user_style(tmp_path, "new.csl", raw)
+        assert next(s for s in cite.list_styles(tmp_path) if s["id"] == f"user:{name}")["error"]
+    # a style that is busy formatting keeps the others going
+    busy = cite.get_style("ieee")[2]
+    with busy:
+        done = []
+        t = threading.Thread(target=lambda: done.append(cite.format_items(item, "nature")), daemon=True)
+        t.start()
+        t.join(20)
+        assert done and "Sheaths" in done[0]["text"]
+    small = '<macro name="m0"><text variable="title"/></macro><macro name="top"><group><text macro="m0"/><text macro="m0"/></group></macro>'
+    assert cite.save_user_style(tmp_path, "small.csl", _csl(small))["error"] == ""
+    assert "Sheaths" in cite.format_items(item, "user:small", vault=tmp_path)["text"]
+
+
 def test_note_and_topic_scopes(server):
     """Keys, exports and formatting take a note (the papers it links, a fragment through its paper), a topic,
     or the whole library; a missing scope or unknown topic is refused; citation search finds papers."""

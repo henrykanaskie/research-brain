@@ -26,7 +26,6 @@ import html
 import re
 import threading
 import unicodedata
-import warnings
 from html.parser import HTMLParser
 from pathlib import Path
 from typing import Any
@@ -479,8 +478,41 @@ class StyleError(ValueError):
     """A style can't be read, or citeproc-py can't format with it."""
 
 
-_style_cache: dict[tuple, Any] = {}
-_fmt_lock = threading.RLock()  # citeproc style objects keep the formatter on themselves: one at a time
+_style_cache: dict[tuple, Any] = {}   # file, its time and size -> (style, info, its lock)
+_cache_lock = threading.Lock()
+# What formatting one reference may take, counted by _style_work: a second or two. Chicago, the largest of the styles
+# that come with the app, takes 120,000.
+MAX_STYLE_WORK = 4_000_000
+
+
+def _style_work(root) -> int:
+    """What one reference costs at most: every part of the style counted as often as it is used, a macro at each place
+    that calls it, one branch of a choice, and a part inside others once more for each of them (citeproc-py looks at a
+    group's contents before it writes it). Macros that call macros twice each double at every step: a few KB could keep
+    citeproc-py busy for years. StyleError for a macro that calls itself."""
+    macros = {m.get("name"): m for m in root if str(m.tag).endswith("}macro")}
+    known: dict[str, tuple[int, int]] = {}
+    open_: set[str] = set()
+
+    def cost(el) -> tuple[int, int]:   # (parts, work)
+        parts = [cost(c) for c in el]
+        name = el.get("macro")
+        if name in macros:
+            if name in open_:
+                raise StyleError(f"This style has a macro that uses itself ({name[:60]}).")
+            if name not in known:
+                open_.add(name)
+                known[name] = cost(macros[name])
+                open_.discard(name)
+            parts.append(known[name])
+        if str(el.tag).endswith("}choose"):
+            parts = [max(parts, default=(0, 0))]
+        size = 1 + sum(len(v) for v in el.attrib.values()) // 100 + sum(p[0] for p in parts)
+        return size, size + sum(p[1] for p in parts)
+    try:
+        return sum(cost(el)[1] for el in root if not str(el.tag).endswith("}macro"))
+    except RecursionError:
+        raise StyleError("This style is nested too deeply.") from None
 
 
 def _style_info(raw: bytes) -> dict:
@@ -489,6 +521,8 @@ def _style_info(raw: bytes) -> dict:
     ns = {"cs": "http://purl.org/net/xbiblio/csl"}
     if root.tag != "{http://purl.org/net/xbiblio/csl}style":
         raise StyleError("This isn't a CSL style (the root element must be <style> in the CSL namespace).")
+    if _style_work(root) > MAX_STYLE_WORK:
+        raise StyleError("This style's macros call each other too many times: formatting one reference would not finish.")
     title = root.findtext("cs:info/cs:title", default="", namespaces=ns).strip()
     short = root.findtext("cs:info/cs:title-short", default="", namespaces=ns).strip()
     parent = root.find("cs:info/cs:link[@rel='independent-parent']", ns)
@@ -605,30 +639,32 @@ def _load_style(raw: bytes, label: str):
     _patch_locales()
     import io
     try:
-        with warnings.catch_warnings():
-            warnings.simplefilter("ignore")
-            return CitationStylesStyle(io.BytesIO(raw), locale="en-US", validate=False)
+        return CitationStylesStyle(io.BytesIO(raw), locale="en-US", validate=False)
     except Exception as e:
         raise StyleError(f"citeproc-py can't read the style {label}: {e}") from None
 
 
 def get_style(sid: str, vault: Path | None = None):
+    """(style, info, lock): citeproc style objects keep the formatter on themselves, so a style formats one list at a
+    time. Each has its own lock: a slow one keeps no other waiting."""
     files = _style_files(vault)
     if sid not in files:
         raise KeyError(sid)
     p, _ = files[sid]
     st = p.stat()
     ck = (str(p), st.st_mtime_ns, st.st_size)
-    with _fmt_lock:
-        if ck not in _style_cache:
-            raw = p.read_bytes()
-            info = _style_info(raw)
-            if info["dependent"]:
-                raise StyleError("This is a dependent style. Add its independent parent style instead.")
-            if len(_style_cache) > 32:
-                _style_cache.clear()
-            _style_cache[ck] = (_load_style(raw, sid), info)
-        return _style_cache[ck]
+    with _cache_lock:
+        if ck in _style_cache:
+            return _style_cache[ck]
+    raw = p.read_bytes()
+    info = _style_info(raw)
+    if info["dependent"]:
+        raise StyleError("This is a dependent style. Add its independent parent style instead.")
+    loaded = (_load_style(raw, sid), info, threading.Lock())
+    with _cache_lock:
+        if len(_style_cache) > 32:
+            _style_cache.clear()
+        return _style_cache.setdefault(ck, loaded)
 
 
 # ---------------------------------------------------------------------------------------------- formatting
@@ -743,13 +779,12 @@ def format_items(items: list[dict], style: str = DEFAULT_STYLE, mode: str = "bib
         raise ValueError('mode must be "citation" or "bibliography"')
     if not items:
         return {"html": "", "text": "", "entries": [], "style": style}
-    sty, info = get_style(style, vault)
+    sty, info, lock = get_style(style, vault)
     from citeproc import Citation, CitationItem, CitationStylesBibliography, formatter
     from citeproc.source.json import CiteProcJSON
     data = [for_citeproc(it) for it in items]
     ids = [d["id"].lower() for d in data]
-    with _fmt_lock, warnings.catch_warnings():
-        warnings.simplefilter("ignore")
+    with lock:
         try:
             src = CiteProcJSON(data)
             bib = CitationStylesBibliography(sty, src, formatter.html)
