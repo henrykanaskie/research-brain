@@ -30,6 +30,7 @@ MAX_IMAGES = 10        # visual page/figure images attached per turn for uploade
 LONG_SIDE = 1200       # pixels on the long side for rendered chat PDF pages / PPTX figures
 MAX_PPTX_SLIDES = 200
 MAX_PPTX_FIGURES = 40
+MAX_FIGURE_PIXELS = 60_000_000  # a picture in a deck is drawn small for the AI; a file of a few KB can say it is far larger
 
 _lock = threading.Lock()
 _files: dict[str, dict] = {}   # id -> {name, text, pages, pdf, renders}
@@ -102,6 +103,8 @@ def _normalize_picture(blob: bytes) -> str | None:
         w, h = im.size
         if max(w, h) < 48 or w * h < 2000:  # skip tiny decorative icons/bullets
             return None
+        if w * h > MAX_FIGURE_PIXELS:
+            return None
         if max(w, h) > LONG_SIDE:
             scale = LONG_SIDE / float(max(w, h))
             im = im.resize((max(1, round(w * scale)), max(1, round(h * scale))), Image.LANCZOS)
@@ -119,7 +122,9 @@ def extract_pptx(path: Path) -> tuple[str, int, list[dict]]:
     notes, slide_count, figures=[{slide, alt, media_type, b64}]). Repeated template logos (>=3 slides) are filtered out."""
     from pptx import Presentation
     from pptx.enum.shapes import MSO_SHAPE_TYPE
+    from .slides import _check_unpacked
 
+    _check_unpacked(path, "it")
     prs = Presentation(str(path))
     slides = list(prs.slides)[:MAX_PPTX_SLIDES]
     raw_figs: list[dict] = []

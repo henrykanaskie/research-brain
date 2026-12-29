@@ -187,6 +187,50 @@ def test_template_zip_bomb_is_refused_before_unpacking(scratch):
         slides.add_template("many.pptx", many.getvalue())
 
 
+def _deck(slide_xml_mb: int = 0, picture: tuple = ()) -> bytes:
+    from PIL import Image
+    from pptx import Presentation
+    prs, buf, out = Presentation(), io.BytesIO(), io.BytesIO()
+    slide = prs.slides.add_slide(prs.slide_layouts[5])
+    slide.shapes.title.text = "Sheath potential"
+    if picture:
+        pic = io.BytesIO()
+        Image.new("1", picture).save(pic, format="PNG")
+        slide.shapes.add_picture(io.BytesIO(pic.getvalue()), 0, 0, 100, 100)
+    prs.save(buf)
+    line = b"<a:p><a:r><a:t>x</a:t></a:r></a:p>"
+    with zipfile.ZipFile(io.BytesIO(buf.getvalue())) as src, zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as zf:
+        for i in src.infolist():
+            data = src.read(i.filename)
+            if i.filename == "ppt/slides/slide1.xml":
+                data = data.replace(b"</p:txBody>", line * ((slide_xml_mb << 20) // len(line)) + b"</p:txBody>", 1)
+            zf.writestr(i.filename, data)
+    return out.getvalue()
+
+
+def test_a_deck_given_to_a_chat_is_held_to_what_a_template_is(tmp_path, monkeypatch):
+    """A deck of 0.3 MB unpacked to 100 MB of XML, and took over 2 GB of memory as it was read."""
+    import pptx
+    from rb_app import load_server
+    from starlette.testclient import TestClient
+    server = load_server(monkeypatch, tmp_path)
+    opened = []
+    real = pptx.Presentation
+    monkeypatch.setattr(pptx, "Presentation", lambda *a: (opened.append(1), real(*a))[1])
+    with TestClient(server.app) as c:
+        def give(raw):
+            return c.post("/api/chat/file", files={"file": ("talk.pptx", raw, "application/octet-stream")})
+        for raw in (_deck(slide_xml_mb=80), _pptx_bomb(200)):
+            assert len(raw) < 1 << 20
+            opened.clear()
+            r = give(raw)
+            assert r.status_code == 400 and "unpacks to too much data" in r.json()["detail"], r.text[:200]
+            assert opened == []   # refused before anything of it is read
+        d = give(_deck(picture=(400, 300))).json()
+        assert d["pages"] == 1 and d["figures"] == 1 and d["chars"] > 10
+        assert give(_deck(picture=(20_000, 8_000))).json()["figures"] == 0   # 160 million pixels in a few KB: left out
+
+
 # ---------------------------------------------------------------- size limits
 def test_every_place_that_takes_a_file_has_its_limit(scratch, tmp_path, monkeypatch):
     """Each place that reads a file from outside looks at its size on its own, whichever of them it comes through. The

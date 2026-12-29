@@ -211,7 +211,8 @@ AI answers are treated as untrusted, since text in a paper can steer them.
 - **A library folder from someone else, opened as it is** (a profile made with the path of an existing library, a synced or
   shared folder) is not checked like a zip: its `state/` is used as it stands, with the folders it names for documents,
   papers, linked PDFs and backups. Open only a folder you trust that way, or ask for a library zip.
-- **PowerPoint templates** are checked before unpacking: at most 150 MB per part, 400 MB in total, 20,000 parts.
+- **PowerPoint files** (a template, a deck given to a chat) are checked before unpacking: at most 150 MB per part, 400 MB in
+  total, 60 MB of XML, 20,000 parts.
 - **The extension's annotate mode** ignores events a page script makes (`isTrusted`), so a page can't save text
   of its choosing as your highlight.
 

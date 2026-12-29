@@ -848,21 +848,26 @@ def potx_to_pptx(raw: bytes) -> bytes:
 
 MAX_TEMPLATE_UNPACKED = 400 * 1024 * 1024  # all of a template's parts together, unpacked
 MAX_TEMPLATE_PART = 150 * 1024 * 1024       # one part (a picture, a font, a video), unpacked
+MAX_TEMPLATE_XML = 60 * 1024 * 1024         # its XML together: read as a tree, it takes some 25 times that in memory
 
 
-def _check_unpacked(raw: bytes) -> None:
+def _check_unpacked(raw, what: str = "that template") -> None:
     """A zip bomb is refused before anything is unpacked: the sizes its entries declare are checked (zipfile stops
     reading an entry at its declared size, so they can't lie larger). A 0.4 MB file whose slide pointed at a 400 MB
-    part used to take nearly 1 GB of memory as it was read; at the 60 MB upload cap, the whole server."""
+    part used to take nearly 1 GB of memory as it was read; at the 60 MB upload cap, the whole server. raw: its bytes or
+    its path. Every PowerPoint file from outside passes here first (a template, a deck given to a chat)."""
     import zipfile
     try:
-        infos = zipfile.ZipFile(io.BytesIO(raw)).infolist()
+        with zipfile.ZipFile(io.BytesIO(raw) if isinstance(raw, bytes) else raw) as z:
+            infos = z.infolist()
     except zipfile.BadZipFile:
         raise OutlineError("that isn't a PowerPoint file (.pptx or .potx)")
     if len(infos) > 20000:
-        raise OutlineError("that template has too many parts")
-    if any(i.file_size > MAX_TEMPLATE_PART for i in infos) or sum(i.file_size for i in infos) > MAX_TEMPLATE_UNPACKED:
-        raise OutlineError("that template unpacks to too much data (it may be damaged or built to crash the app)")
+        raise OutlineError(f"{what} has too many parts")
+    xml = sum(i.file_size for i in infos if i.filename.lower().endswith((".xml", ".rels")))
+    if any(i.file_size > MAX_TEMPLATE_PART for i in infos) or sum(i.file_size for i in infos) > MAX_TEMPLATE_UNPACKED \
+            or xml > MAX_TEMPLATE_XML:
+        raise OutlineError(f"{what} unpacks to too much data (it may be damaged or built to crash the app)")
 
 
 def add_template(name: str, raw: bytes, mimic: bool = False) -> dict:
