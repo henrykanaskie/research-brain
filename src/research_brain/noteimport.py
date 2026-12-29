@@ -36,7 +36,7 @@ MAX_FILE = 20 << 20          # one note file
 MAX_ZIP_TOTAL = 200 << 20    # everything unpacked from one zip
 MAX_ZIP_NOTES = 2000
 IND = "    "                 # one list level, like the editor (static/notes-editor.js)
-MAX_LEVEL = 20               # lists nested deeper are written at this level
+MAX_LEVEL = 20               # lists and quotes nested deeper are written at this level
 MAX_OPEN = 500               # inline elements open at once, past which another one is only its text
 
 
@@ -67,6 +67,24 @@ def _tail(buf: list[str], enough) -> str:
 
 class ImportError_(ValueError):
     """A file that can't be imported, with a plain-language reason."""
+
+
+def _room(read: int) -> int:
+    """How much Markdown may be written from `read` characters. Indents, quote marks, padded tables and links used many
+    times write more than was read, but never this much more in a document somebody wrote."""
+    return min(MAX_FILE, (1 << 20) + 8 * read)
+
+
+def _table(rows: list[list[str]], room: int) -> list[str]:
+    """The lines of a Markdown table, every row as wide as the widest."""
+    w = max(len(r) for r in rows)
+    if 3 * w * len(rows) > room:
+        raise ImportError_(TOO_MUCH)
+    rows = [r + [""] * (w - len(r)) for r in rows]
+    return ["| " + " | ".join(rows[0]) + " |", "|" + "---|" * w] + ["| " + " | ".join(r) + " |" for r in rows[1:]]
+
+
+TOO_MUCH = "it would become far more text than the file holds"
 
 
 # ---------------------------------------------------------------- HTML -> Markdown
@@ -104,8 +122,9 @@ def _closing(mark: str) -> str:
 class _HTML(HTMLParser):
     """A small DOM-free converter: a stack of open inline marks and lists, writing Markdown as it goes."""
 
-    def __init__(self):
+    def __init__(self, room: int):
         super().__init__(convert_charrefs=True)
+        self.room = room                 # how much more may be written
         self.out: list[str] = []
         self.lists: list[list] = []      # [kind 'ul'|'ol', counter, depth]
         self.marks: list[tuple[str, str]] = []  # (tag, markdown mark or "") for every open inline element
@@ -136,6 +155,9 @@ class _HTML(HTMLParser):
         self.out += [text[:last], text[last:] + "\n" * max(0, n - have)]
 
     def _emit(self, s: str):
+        self.room -= len(s)
+        if self.room < 0:
+            raise ImportError_(TOO_MUCH)
         if self.cell is not None:
             self.cell.append(s)
         else:
@@ -147,7 +169,7 @@ class _HTML(HTMLParser):
         return next((p for p in reversed(self.out) if p), "\n").endswith("\n")
 
     def _quote_prefix(self) -> str:
-        return "> " * self.quote
+        return "> " * min(self.quote, MAX_LEVEL)
 
     def _list_item(self, ordered: bool, level: int, start: int | None = None):
         self._nl(1 if self.lists or self.word_list else 2)
@@ -310,11 +332,7 @@ class _HTML(HTMLParser):
             rows = [r for r in self.table if r]
             self.table = None
             if rows:
-                w = max(len(r) for r in rows)
-                rows = [r + [""] * (w - len(r)) for r in rows]
-                lines = ["| " + " | ".join(rows[0]) + " |", "|" + "---|" * w]
-                lines += ["| " + " | ".join(r) + " |" for r in rows[1:]]
-                self._emit("\n".join(lines))
+                self._emit("\n".join(_table(rows, self.room)))
             self._nl(2)
             return
         # inline marks: close the innermost open element with this tag (and anything opened inside it)
@@ -369,13 +387,14 @@ class _HTML(HTMLParser):
 
 def html_to_markdown(src: str) -> str:
     """Formatted text as Markdown: headings, bold/italic/strike/highlight, links, nested and numbered lists
-    (nested <ul>s, Google Docs' aria-level, Word's mso-list paragraphs), checkboxes, quotes, code, tables."""
+    (nested <ul>s, Google Docs' aria-level, Word's mso-list paragraphs), checkboxes, quotes, code, tables. A page
+    that would become far more text than it holds (_room) is its plain text."""
     if not src or not src.strip():
         return ""
     src = closed(src)  # (without Word's <!--[if !supportLists]--> and friends too)
     if "<" not in src:
         return html_mod.unescape(src).strip()
-    p = _HTML()
+    p = _HTML(_room(len(src)))
     try:
         p.feed(src)
         p.close()
@@ -476,6 +495,15 @@ def docx_to_markdown(data: bytes) -> tuple[str, str]:
     except Exception:
         pass
 
+    room = _room(len(data) + z.getinfo("word/document.xml").file_size)
+
+    def link(inner: str, href: str) -> str:  # (one address in the file, written out for every link that uses it)
+        nonlocal room
+        room -= len(href)
+        if room < 0:
+            raise ImportError_(TOO_MUCH)
+        return f"[{inner}]({href})"
+
     def runs(p) -> str:
         out = []
         for el in p:
@@ -484,7 +512,7 @@ def docx_to_markdown(data: bytes) -> tuple[str, str]:
             elif el.tag == W + "hyperlink":
                 inner = "".join(run(r) for r in el.iter(W + "r"))
                 href = rels.get(el.get(R + "id") or "", "")
-                out.append(f"[{inner}]({href})" if inner.strip() and href.startswith(("http://", "https://", "mailto:")) else inner)
+                out.append(link(inner, href) if inner.strip() and href.startswith(("http://", "https://", "mailto:")) else inner)
             elif el.tag in (W + "ins", W + "smartTag", W + "sdt", W + "sdtContent", W + "fldSimple"):
                 out.append(runs(el) if el.tag != W + "sdt" else runs(el.find(W + "sdtContent") if el.find(W + "sdtContent") is not None else el))
         return "".join(out)
@@ -529,9 +557,9 @@ def docx_to_markdown(data: bytes) -> tuple[str, str]:
                              for tc in tr.findall(W + "tc")])
             rows = [r for r in rows if any(c for c in r)]
             if rows:
-                w = max(len(r) for r in rows)
-                rows = [r + [""] * (w - len(r)) for r in rows]
-                lines += ["", "| " + " | ".join(rows[0]) + " |", "|" + "---|" * w] + ["| " + " | ".join(r) + " |" for r in rows[1:]] + [""]
+                table = _table(rows, room)
+                room -= sum(map(len, table))
+                lines += ["", *table, ""]
             continue
         if el.tag != W + "p":
             continue
@@ -713,6 +741,7 @@ def notes_from_file(name: str, data) -> tuple[list[dict], list[dict]]:
             continue
         try:
             notes.append(one_note(n, _read_member(z, n, MAX_FILE)))
+            total += max(0, len(notes[-1]["body"]) - info.file_size)  # (one that grew counts for what it became)
         except Exception as e:  # noqa: BLE001  (one damaged file: the others still come in)
             skipped.append({"name": n, "why": "protected with a password" if info.flag_bits & 1 else _why(e)})
     if not notes and not skipped:

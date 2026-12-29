@@ -160,6 +160,47 @@ def test_a_long_or_hostile_web_page_becomes_a_note_in_time():
             assert "x" in md and len(md) < 2_000_000 and time.process_time() - start < 10, (what, convert.__module__)
 
 
+def test_a_small_file_never_becomes_a_huge_note(tmp_path):
+    """Quotes within quotes, a table with one wide row, a list that counts from a number thousands of digits long, a link
+    used by every word: each wrote far more than it read (200 KB became a note of 288 million characters)."""
+    from research_brain import zotero
+    n = 2_000
+    pages = {"quotes in quotes": "<blockquote>x" * n, "quoted lines": "<blockquote>" * n + "<p>x" * n,
+             "a wide row": "<table><tr>" + "<td>x</td>" * n + "</tr>" + "<tr><td>x</td></tr>" * n + "</table>",
+             "a long number": f"<ol start={'9' * 4000}>" + "<li>x" * n, "a deep line": "<ul>" * n + "x" + "<br>" * n * 10}
+    for what, page in pages.items():
+        for convert in (ni.html_to_markdown, zotero.html_to_markdown):
+            md = convert(page)
+            assert "x" in md and len(md) < (1 << 20) + 8 * len(page), (what, convert.__module__, len(md))
+    row = "<w:tr>{}</w:tr>"
+    cell = "<w:tc><w:p><w:r><w:t>x</w:t></w:r></w:p></w:tc>"
+    with pytest.raises(ni.ImportError_, match="far more text than"):
+        ni.docx_to_markdown(_docx("<w:tbl>" + row.format(cell * n) + row.format(cell) * n + "</w:tbl>"))
+    long = _docx('<w:p>' + '<w:hyperlink r:id="a" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">'
+                 '<w:r><w:t>x</w:t></w:r></w:hyperlink>' * n + '</w:p>')
+    buf = io.BytesIO(long)
+    with zipfile.ZipFile(buf, "a") as z:
+        z.writestr("word/_rels/document.xml.rels", '<R><r Id="a" TargetMode="External" Target="https://x.org/' + "y" * 100_000 + '"/></R>')
+    with pytest.raises(ni.ImportError_, match="far more text than"):
+        ni.docx_to_markdown(buf.getvalue())
+
+
+def test_the_notes_of_one_zip_are_counted_as_they_are_written(monkeypatch):
+    monkeypatch.setattr(ni, "MAX_ZIP_TOTAL", 30_000)
+    page = "<blockquote>" * 20 + "<p>x" * 100
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as z:
+        for i in range(9):
+            z.writestr(f"{i}.html", page)
+    notes, skipped = ni.notes_from_file("l.zip", buf.getvalue())
+    assert sum(len(n["body"]) for n in notes) < 35_000 and skipped and {s["why"] for s in skipped} == {"too big"}
+
+
+def test_a_table_and_a_quote_of_an_ordinary_size_are_written_whole():
+    md = ni.html_to_markdown("<table><tr><td>a<td></td></tr><tr>" + "<td>x</td>" * 30 + "</tr></table>" + "<blockquote>" * 3 + "deep")
+    assert md.splitlines()[0].count("|") == 31 and "> > > deep" in md
+
+
 # ---------------------------------------------------------------- endpoints
 @pytest.fixture()
 def srv(tmp_path, monkeypatch):

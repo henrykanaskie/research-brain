@@ -529,7 +529,7 @@ class _MD(HTMLParser):
         self.out.append(stripped + "\n" * max(0, n - have) if stripped.strip() else text)
 
     def _prefix(self) -> str:
-        return "> " * self.quote
+        return "> " * min(self.quote, MAX_LEVEL)
 
     def handle_starttag(self, tag, attrs):
         a = dict(attrs)
