@@ -5,6 +5,7 @@ Run:  .venv/bin/python -m pytest -q tests/test_noteimport.py
 """
 import io
 import sys
+import time
 import zipfile
 from pathlib import Path
 
@@ -117,6 +118,44 @@ def test_zip_reads_note_files_and_skips_the_rest():
     page = next(n for n in notes if n["title"] == "Page")
     assert page["body"] == "gamma\n"  # the heading that repeats the title is dropped
     assert skipped == []
+
+
+def test_one_odd_note_does_not_stop_the_others_of_an_export():
+    """`tags: 2024`, a date that does not exist, a damaged or locked file: each ended the import of the whole zip with a
+    server error, so nothing of it came in."""
+    buf = io.BytesIO()
+    odd = {"tags: 2024": ["2024"], "tags: 2024-01-02": ["2024-01-02"], "tags: [a, 5]": ["a", "5"], "tags: true": ["True"]}
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
+        for i, front in enumerate([*odd, "date: 2024-02-30", "x: " + "[" * 5000, "x: " + "9" * 5000]):
+            z.writestr(f"{i}.md", f"---\ntitle: N{i}\n{front}\n---\nbody {i}")
+        z.writestr("damaged.md", "hello hello hello hello")
+        z.writestr("deep.docx", _docx("<w:p>" + "<w:ins>" * 5000 + "</w:ins>" * 5000 + "</w:p>"))
+        z.writestr("level.docx", _docx('<w:p><w:pPr><w:numPr><w:ilvl w:val="99999999999"/></w:numPr></w:pPr></w:p>' + _p("kept")))
+    raw = bytearray(buf.getvalue())
+    k = raw.find(b"damaged.md") + 10
+    raw[k:k + 5] = b"\xff" * 5
+    notes, skipped = ni.notes_from_file("vault.zip", bytes(raw))
+    assert [n["tags"] for n in notes[:4]] == list(odd.values())
+    assert all(f"body {i}" in n["body"] for i, n in enumerate(notes[:7])) and notes[7]["body"] == "kept\n" and len(notes) == 8
+    assert [s["name"] for s in skipped] == ["damaged.md", "deep.docx"] and all("can't read" in s["why"] for s in skipped)
+    assert ni.notes_from_file("one.docx", _docx("<w:p>" + "<w:ins>" * 5000 + "</w:ins>" * 5000 + "</w:p>"))[1]
+
+
+@pytest.mark.timeout(60)
+def test_a_long_or_hostile_web_page_becomes_a_note_in_time():
+    """Every paragraph joined the whole note so far, a comment that never ends was looked for from each of its starts, and
+    a list item "at level 99999999" was indented that far: minutes to hours, and gigabytes. Zotero's notes the same way."""
+    from research_brain import zotero
+    n = 100_000
+    pages = {"paragraphs": "<p>x</p>" * n, "bold": "<p><b>x</b></p>" * n, "links": "<p><a href='https://x.y'>x</a></p>" * n,
+             "a cell": "<table><tr><td>" + "<b>x</b> " * n + "</td></tr></table>", "comments": "x" + "<!--" * n,
+             "conditions": "x" + "<![if" * n, "lists in lists": "<ul><li>x" * 5000, "a deep item": '<li aria-level="99999999">x',
+             "a deep Word item": '<p style="mso-list:l0 level99999999 lfo1">x</p>', "never closed": "<b>" * n + "x" + "</i>" * n}
+    for what, page in pages.items():
+        for convert in (ni.html_to_markdown, zotero.html_to_markdown):
+            start = time.process_time()
+            md = convert(page)
+            assert "x" in md and len(md) < 2_000_000 and time.process_time() - start < 10, (what, convert.__module__)
 
 
 # ---------------------------------------------------------------- endpoints

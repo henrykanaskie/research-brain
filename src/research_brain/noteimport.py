@@ -27,6 +27,7 @@ from pathlib import Path, PurePosixPath
 import yaml
 
 from . import privacy
+from .store import load_frontmatter
 
 TEXT_EXT = {".md", ".markdown", ".mdown", ".txt", ".text"}
 HTML_EXT = {".html", ".htm"}
@@ -36,6 +37,8 @@ MAX_FILE = 20 << 20          # one note file
 MAX_ZIP_TOTAL = 200 << 20    # everything unpacked from one zip
 MAX_ZIP_NOTES = 2000
 IND = "    "                 # one list level, like the editor (static/notes-editor.js)
+MAX_LEVEL = 20               # lists nested deeper are written at this level
+MAX_OPEN = 500               # inline elements open at once, past which another one is only its text
 
 
 
@@ -52,6 +55,24 @@ def _after_bullet(raw: str) -> bool:
         end = len(raw) - 1
         return _BULLET_LINE.fullmatch(raw, raw.rfind("\n", 0, end) + 1, end) is not None
     return False
+
+
+def _tail(buf: list[str], enough) -> str:
+    """Takes pieces off the end of `buf` until enough(what was taken), or all of them. What came just before is all a
+    converter ever asks about: joining the whole note for it made a long page take hours."""
+    got = ""
+    while buf and not enough(got):
+        got = buf.pop() + got
+    return got
+
+
+def _cut_comments(src: str) -> str:
+    """Without its <!-- comments -->; one that never ends stays."""
+    out, i = [], 0
+    while (a := src.find("<!--", i)) >= 0 and (b := src.find("-->", a + 4)) >= 0:
+        out.append(src[i:a])
+        i = b + 3
+    return "".join(out) + src[i:]
 
 
 class ImportError_(ValueError):
@@ -109,22 +130,20 @@ class _HTML(HTMLParser):
         self.li_level: list[int] = []    # aria-level of open Google Docs list items
 
     # -- output helpers
-    def _text(self) -> str:
-        return "".join(self.out)
-
     def _nl(self, n: int = 2):
         if self.cell is not None:
             return
-        raw = self._text()
+        raw = _tail(self.out, lambda t: "\n" in t[:-1] and t.strip())  # (its last line whole)
         # right after a bullet ("- ", "1. ", "> - [ ] "): a <p> inside an <li> starts the item's text, not a new block
         if _after_bullet(raw):
+            self.out.append(raw)
             return
         text = raw.rstrip(" \t")
         if not text.strip():
-            self.out = []
             return
         have = len(text) - len(text.rstrip("\n"))
-        self.out = [text + "\n" * max(0, n - have)]
+        last = text.rstrip("\n").rfind("\n") + 1  # (a piece of its own: the next look back takes no more than that)
+        self.out += [text[:last], text[last:] + "\n" * max(0, n - have)]
 
     def _emit(self, s: str):
         if self.cell is not None:
@@ -134,9 +153,8 @@ class _HTML(HTMLParser):
 
     def _at_line_start(self) -> bool:
         if self.cell is not None:
-            return not "".join(self.cell).strip()
-        t = self._text()
-        return not t or t.endswith("\n")
+            return not any(p.strip() for p in self.cell)
+        return next((p for p in reversed(self.out) if p), "\n").endswith("\n")
 
     def _quote_prefix(self) -> str:
         return "> " * self.quote
@@ -144,7 +162,7 @@ class _HTML(HTMLParser):
     def _list_item(self, ordered: bool, level: int, start: int | None = None):
         self._nl(1 if self.lists or self.word_list else 2)
         bullet = f"{start or 1}. " if ordered else "- "
-        self._emit(self._quote_prefix() + IND * max(0, level) + bullet)
+        self._emit(self._quote_prefix() + IND * max(0, min(level, MAX_LEVEL)) + bullet)
 
     # -- parser callbacks
     def handle_starttag(self, tag, attrs):
@@ -210,7 +228,7 @@ class _HTML(HTMLParser):
             if self.cell is not None:
                 self._emit(" ")
             else:
-                self._emit("\n" + self._quote_prefix() + (IND * (len(self.lists)) if self.lists else ""))
+                self._emit("\n" + self._quote_prefix() + IND * min(len(self.lists), MAX_LEVEL))
             return
         if tag == "input" and a.get("type", "").lower() == "checkbox":
             self._emit("[x] " if "checked" in a else "[ ] ")
@@ -222,6 +240,8 @@ class _HTML(HTMLParser):
                 self._emit(f"![{alt}]({src})")
             elif alt:
                 self._emit(alt)
+            return
+        if len(self.marks) >= MAX_OPEN:
             return
         mark = ""
         if tag in ("strong", "b"):
@@ -259,14 +279,13 @@ class _HTML(HTMLParser):
             return
         buf = self.cell if self.cell is not None else self.out
         # an emphasis that wraps nothing, or only spaces, is dropped; trailing spaces move outside the mark
-        text = "".join(buf)
+        text = _tail(buf, lambda t: len(t) >= len(mark) and t.strip(" "))
         if text.endswith(mark):
-            del buf[:]
-            buf.append(text[: -len(mark)])
+            if len(text) > len(mark):
+                buf.append(text[: -len(mark)])
             return
         stripped = text.rstrip(" ")
         trail = text[len(stripped):]
-        del buf[:]
         buf.append(stripped + _closing(mark))
         buf.append(trail)
 
@@ -315,13 +334,10 @@ class _HTML(HTMLParser):
                     if t == "a":
                         href = self.href.pop() if self.href else ""
                         if href:
-                            text = "".join(self.cell if self.cell is not None else self.out)
-                            if text.endswith("["):  # a link around nothing
-                                buf = self.cell if self.cell is not None else self.out
-                                del buf[:]
-                                buf.append(text[:-1])
-                            else:
-                                self._emit(f"]({href})")
+                            text = _tail(self.cell if self.cell is not None else self.out, bool)
+                            text = text[:-1] if text.endswith("[") else f"{text}]({href})"  # ("[": a link around nothing)
+                            if text:
+                                self._emit(text)
                     else:
                         self._close_mark(m)
                 del self.marks[i:]
@@ -345,18 +361,19 @@ class _HTML(HTMLParser):
         if self.word_list is not None and getattr(self, "_pending_word", False):
             self._pending_word = False
             lvl, ordered = self.word_list
-            self._emit(self._quote_prefix() + IND * lvl + ("1. " if ordered else "- "))
+            self._emit(self._quote_prefix() + IND * min(lvl, MAX_LEVEL) + ("1. " if ordered else "- "))
         if self.pre:
             self._emit(data)
             return
         data = re.sub(r"[ \t\r\n\f\v ]+", " ", data)
-        if self._at_line_start() or "".join(self.cell if self.cell is not None else self.out[-1:]).endswith((" ", "\n", "- ", ". ")):
+        last = "".join(self.out[-1:]) if self.cell is None else next((p for p in reversed(self.cell) if p), "")
+        if self._at_line_start() or last.endswith((" ", "\n")):
             data = data.lstrip(" ")
         if not data:
             return
-        if self.cell is None and self._text().endswith("\n"):
+        if self.cell is None and self.out and self._at_line_start():
             # a second paragraph inside a list item stays in the item: indented under its bullet
-            data = self._quote_prefix() + (IND * len(self.lists) if self.lists else "") + data
+            data = self._quote_prefix() + IND * min(len(self.lists), MAX_LEVEL) + data
         self._emit(data)
 
 
@@ -365,8 +382,8 @@ def html_to_markdown(src: str) -> str:
     (nested <ul>s, Google Docs' aria-level, Word's mso-list paragraphs), checkboxes, quotes, code, tables."""
     if not src or not src.strip():
         return ""
-    src = re.sub(r"<!--.*?-->", "", src, flags=re.S)  # Word's <!--[if !supportLists]--> and friends
-    src = re.sub(r"<!\[(?:if|endif)[^\]]*\]>", "", src)
+    src = _cut_comments(src)  # Word's <!--[if !supportLists]--> and friends
+    src = re.sub(r"<!\[(?:if|endif)[^\]<]*\]>", "", src)
     if "<" not in src:
         return html_mod.unescape(src).strip()
     p = _HTML()
@@ -555,7 +572,7 @@ def docx_to_markdown(data: bytes) -> tuple[str, str]:
         elif m:
             lines += ["", "#" * min(6, int(m.group(1)) + (0 if title else 0)) + " " + text, ""]
         elif num_id is not None or style.lower().startswith("list"):
-            lvl = ilvl or 0
+            lvl = min(ilvl or 0, MAX_LEVEL)
             kind = fmt.get(num_id or "", {}).get(lvl, "bullet")
             ordered = kind not in ("bullet", "none", "")
             for k in [k for k in counters if k[0] == num_id and k[1] > lvl]:
@@ -601,7 +618,7 @@ def text_note(name: str, text: str) -> dict:
     m = re.match(r"---\n(.*?)\n---[ \t]*(?:\n|$)", text, re.S)
     if m:
         try:
-            fm = yaml.safe_load(m.group(1))
+            fm = load_frontmatter(m.group(1))
         except yaml.YAMLError:
             fm = None
             line = re.search(r"^private:\s*(.*)$", m.group(1), re.M)
@@ -614,6 +631,8 @@ def text_note(name: str, text: str) -> dict:
             raw = fm.get("tags") or fm.get("tag") or []
             if isinstance(raw, str):
                 raw = re.split(r"[,\s]+", raw)
+            elif not isinstance(raw, (list, dict)):  # tags: 2024
+                raw = [raw]
             tags = [str(x).strip().lstrip("#") for x in raw if isinstance(x, (str, int)) and str(x).strip()]
     body = text.strip("\n")
     if not title:
@@ -664,6 +683,10 @@ def one_note(name: str, data: bytes) -> dict:
     return out
 
 
+def _why(e: Exception) -> str:
+    return str(e) if isinstance(e, ImportError_) else "damaged, or written in a way research brain can't read"
+
+
 def notes_from_file(name: str, data) -> tuple[list[dict], list[dict]]:
     """(notes, skipped) from one uploaded file; a .zip gives every note file inside it (folders become tags
     only through their own frontmatter; nothing outside the zip is touched). `data`: the file's bytes, or the
@@ -678,8 +701,8 @@ def notes_from_file(name: str, data) -> tuple[list[dict], list[dict]]:
                 with open(data, "rb") as f:
                     data = f.read(MAX_FILE + 1)
             return [one_note(name, data)], []
-        except ImportError_ as e:
-            return [], [{"name": name, "why": str(e)}]
+        except Exception as e:  # noqa: BLE001
+            return [], [{"name": name, "why": _why(e)}]
     try:
         z = zipfile.ZipFile(str(data) if on_disk else io.BytesIO(data))
     except zipfile.BadZipFile:
@@ -701,8 +724,8 @@ def notes_from_file(name: str, data) -> tuple[list[dict], list[dict]]:
             continue
         try:
             notes.append(one_note(n, _read_member(z, n, MAX_FILE)))
-        except (ImportError_, zipfile.BadZipFile, OSError, RuntimeError) as e:  # RuntimeError: encrypted member
-            skipped.append({"name": n, "why": str(e) or "couldn't be read"})
+        except Exception as e:  # noqa: BLE001  (one damaged file: the others still come in)
+            skipped.append({"name": n, "why": "protected with a password" if info.flag_bits & 1 else _why(e)})
     if not notes and not skipped:
         skipped.append({"name": name, "why": "no .md, .txt, .html or .docx files inside"})
     return notes, skipped

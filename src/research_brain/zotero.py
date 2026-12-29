@@ -36,6 +36,7 @@ from html.parser import HTMLParser
 from pathlib import Path
 
 from . import applog
+from .noteimport import MAX_LEVEL, _tail
 from .pdftext import extract
 from .scholar import ARXIV_URL_RE, clean_doi
 
@@ -521,11 +522,10 @@ class _MD(HTMLParser):
         self.pre = 0
 
     def _nl(self, n: int = 2):
-        text = "".join(self.out)
+        text = _tail(self.out, str.strip)
         stripped = text.rstrip(" ")
         have = len(stripped) - len(stripped.rstrip("\n"))
-        if stripped.strip():
-            self.out = [stripped + "\n" * max(0, n - have)]
+        self.out.append(stripped + "\n" * max(0, n - have) if stripped.strip() else text)
 
     def _prefix(self) -> str:
         return "> " * self.quote
@@ -537,7 +537,7 @@ class _MD(HTMLParser):
             self.lists.append([tag, 0])
         elif tag == "li":
             self._nl(1)
-            indent = "  " * (len(self.lists) - 1)
+            indent = "  " * (min(len(self.lists), MAX_LEVEL) - 1)
             if self.lists and self.lists[-1][0] == "ol":
                 self.lists[-1][1] += 1
                 bullet = f"{self.lists[-1][1]}. "
@@ -595,7 +595,7 @@ class _MD(HTMLParser):
             self.out.append(data)
             return
         data = re.sub(r"\s+", " ", data)
-        sofar = "".join(self.out)
+        sofar = next((p for p in reversed(self.out) if p), "")
         at_line_start = not sofar or sofar.endswith("\n")
         if at_line_start or sofar.endswith(" "):
             data = data.lstrip()
