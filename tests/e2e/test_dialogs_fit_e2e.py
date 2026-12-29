@@ -134,3 +134,24 @@ def test_top_bar_menus_fit_a_short_window(page):
     page.locator("#btn-add-menu").click()
     menu = page.locator("#add-menu")
     _fits(page, menu, [menu.locator("#btn-zotero")], "add-menu")
+
+
+def test_a_pdf_link_on_this_computer_or_a_private_network_is_not_ticked(page):
+    """The app never downloads from such an address (urlfetch.py), so the import of one only failed. It says why instead.
+    One whose DOI is in the link is added from its record, without a download."""
+    local = ["http://127.0.0.1:8000/a.pdf", "http://localhost/a.pdf", "http://192.168.1.4/a.pdf", "http://10.0.0.2/a.pdf",
+             "http://172.20.1.1/a.pdf", "http://2130706433/a.pdf", "http://[::1]/a.pdf", "http://[fd00::1]/a.pdf", "http://nas/a.pdf",
+             "http://nas.local/a.pdf"]
+    public = ["https://example.org/a.pdf", "https://172.217.1.1/a.pdf", "https://10.example.org/a.pdf",
+              "http://192.168.1.4/doi/10.1063/5.0001234.pdf"]
+    bm = "<DL><p>" + "".join(f'<DT><A HREF="{u}">{u}</A>' for u in local + public) + "</DL>"
+    page.evaluate("(bm) => window.__rbBulk.bookmarksDialog(window.__rbBulk.parseBookmarks(bm))", bm)
+    card = page.locator(".bk-card[aria-label='Import bookmarks']")
+    expect(card).to_contain_text("4 look like papers")
+    expect(card).to_contain_text("10 PDFs are on this computer or a private network")
+    for u in local + public:
+        row = card.locator(f'.bk-item[title="{u}"]')
+        assert row.locator("input").is_checked() == (u in public), u
+        assert ("private network" in row.locator(".why").inner_text()) == (u in local), u
+    _fits(page, card, [card.get_by_role("button", name="Import ticked")], "bookmarks-local")
+    card.get_by_role("button", name="Cancel").click()

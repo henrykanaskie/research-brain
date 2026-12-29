@@ -219,6 +219,17 @@
 
   const PAPERISH = /(arxiv\.org\/(abs|pdf)\/|doi\.org\/10\.|\/doi\/(abs\/|full\/|pdf\/)?10\.|10\.\d{4,9}\/|\.pdf($|[?#])|semanticscholar\.org\/paper|openreview\.net\/(forum|pdf)|ncbi\.nlm\.nih\.gov\/pmc|biorxiv\.org\/content|sciencedirect\.com\/science\/article|ieeexplore\.ieee\.org\/(abstract\/)?document|link\.springer\.com\/(article|chapter)|nature\.com\/articles|journals\.aps\.org|pubs\.aip\.org|iopscience\.iop\.org\/article|arc\.aiaa\.org\/doi)/i;
 
+  /** A PDF on this computer or a private network, which the server never downloads (app/urlfetch.py; it also knows what
+   *  a public name leads to). A link with a DOI in it is added from its record instead. */
+  function localPdf(url) {
+    if (/10\.\d{4,9}\//.test(url)) return false;
+    let host;
+    try { host = new URL(url).hostname; } catch { return false; }  // (it writes every form of an address in one way)
+    return /^(0|10|127|169\.254|192\.168|172\.(1[6-9]|2\d|3[01])|100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7]))\.[\d.]+$/.test(host)
+      || /^\[(::|f[cde])/.test(host) || /^[^.[]+$/.test(host) || /\.(localhost|local|internal|lan)$/.test(host);
+  }
+  const looksPaper = (l) => PAPERISH.test(l.url) && !localPdf(l.url);
+
   /** Netscape bookmark HTML -> [{folder: "A / B", links: [{url, title}]}] (every browser exports this).
    *  Its `other` counts the bookmarks that aren't web pages (a file, a browser's own page, a script): left out. */
   function parseBookmarks(html) {
@@ -252,17 +263,18 @@
 
   function bookmarksDialog(groups) {
     const total = groups.reduce((s, g) => s + g.links.length, 0);
-    const papers = groups.reduce((s, g) => s + g.links.filter((l) => PAPERISH.test(l.url)).length, 0);
-    const d = dialog('Import bookmarks', `${total} bookmark${total === 1 ? '' : 's'} in ${groups.length} folder${groups.length === 1 ? '' : 's'}. ${papers} look like papers and are ticked. Each folder becomes a region. Links with a DOI or arXiv id are added from their records; links to PDFs are downloaded.${groups.other ? ` ${groups.other} more ${groups.other === 1 ? 'is' : 'are'} not web pages and left out.` : ''}`);
+    const papers = groups.reduce((s, g) => s + g.links.filter(looksPaper).length, 0);
+    const local = groups.reduce((s, g) => s + g.links.filter((l) => PAPERISH.test(l.url) && localPdf(l.url)).length, 0);
+    const d = dialog('Import bookmarks', `${total} bookmark${total === 1 ? '' : 's'} in ${groups.length} folder${groups.length === 1 ? '' : 's'}. ${papers} look like papers and are ticked. Each folder becomes a region. Links with a DOI or arXiv id are added from their records; links to PDFs are downloaded.${groups.other ? ` ${groups.other} more ${groups.other === 1 ? 'is' : 'are'} not web pages and left out.` : ''}${local ? ` ${local} PDF${local === 1 ? ' is' : 's are'} on this computer or a private network, which nothing is downloaded from, and not ticked: add ${local === 1 ? 'it' : 'them'} as ${local === 1 ? 'a file' : 'files'}.` : ''}`);
     const rows = [];
     const list = h('div', { class: 'bk-list' });
     for (const g of groups) {
       const items = g.links.map((l) => {
         const box = h('input', { type: 'checkbox', 'aria-label': l.title || l.url });
-        box.checked = PAPERISH.test(l.url);
+        box.checked = looksPaper(l);
         rows.push({ box, link: l, topic: g.folder });
         return h('label', { class: 'bk-item', title: l.url }, box, h('span', { class: 't', text: l.title || l.url }),
-          h('span', { class: 'why', text: (() => { try { return new URL(l.url).hostname.replace(/^www\./, ''); } catch { return ''; } })() }));
+          h('span', { class: 'why', text: PAPERISH.test(l.url) && localPdf(l.url) ? 'private network' : (() => { try { return new URL(l.url).hostname.replace(/^www\./, ''); } catch { return ''; } })() }));
       });
       const all = h('input', { type: 'checkbox', 'aria-label': `All in ${g.folder}` });
       const mine = rows.slice(rows.length - items.length);
