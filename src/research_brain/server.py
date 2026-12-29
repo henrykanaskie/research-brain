@@ -149,7 +149,7 @@ async def origin_guard(request: Request, call_next):
     origin = request.headers.get("origin")
     # the Python sandbox (opaque origin "null") reads Pyodide's public files, GET or HEAD only (app/security.py)
     sandbox_file = (origin == "null" and request.method in ("GET", "HEAD")
-                    and security.PYODIDE_FILES.match(request.url.path) is not None)
+                    and security.PYODIDE_FILES.fullmatch(request.url.path) is not None)
     if origin and not sandbox_file and not ALLOWED_ORIGIN_RE.match(origin):
         return JSONResponse({"detail": f"Origin {origin} not allowed"}, status_code=403)
     with one_look():  # the notes folder is looked at once per request (app/meta.py)

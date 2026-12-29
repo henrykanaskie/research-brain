@@ -276,7 +276,7 @@ def browser_url(url: str, base: str) -> str:
 
 # ---------------------------------------------------------------- the check (called by app/security.py)
 def is_public(path: str, method: str) -> bool:
-    return any(rx.match(path) and method in methods for rx, methods, _why in PUBLIC)
+    return any(rx.fullmatch(path) and method in methods for rx, methods, _why in PUBLIC)
 
 
 def _cookie(headers: dict, name: str) -> str:

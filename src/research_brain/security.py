@@ -155,7 +155,7 @@ class Policy:
         raw = RAW_BODY_PATHS.get(path)
         if raw:
             return int(float(os.environ.get(raw[1], str(raw[2]))) * MB)
-        return self.max_upload if UPLOAD_PATHS.match(path) else self.max_json
+        return self.max_upload if UPLOAD_PATHS.fullmatch(path) else self.max_json
 
     def host_ok(self, host: str, testclient: bool = False) -> bool:
         return host in LOOPBACK or (testclient and host == "testserver")
@@ -343,7 +343,7 @@ class SecurityMiddleware:
             return 403, "research brain answers only the computer it runs on."
         # The Python sandbox (app/pyrun.py, static/runcode/) has an opaque origin ("null") on purpose, so it can't
         # reach the app's API; it may only read Pyodide's public files, with GET or HEAD, from this one path.
-        if PYODIDE_FILES.match(path) and method in ("GET", "HEAD") and origin in (None, "null"):
+        if PYODIDE_FILES.fullmatch(path) and method in ("GET", "HEAD") and origin in (None, "null"):
             return None
         if origin is not None:
             if not self.policy.origin_ok(origin, server[1], testclient):
@@ -360,7 +360,7 @@ class SecurityMiddleware:
             has_body = (clen.strip() not in ("", "0")) or "chunked" in headers.get("transfer-encoding", "").lower()
             if has_body:
                 ctype = headers.get("content-type", "").split(";")[0].strip().lower()
-                upload = UPLOAD_PATHS.match(path)
+                upload = UPLOAD_PATHS.fullmatch(path)
                 raw = RAW_BODY_PATHS.get(path)
                 if raw:
                     if ctype not in raw[0]:

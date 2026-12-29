@@ -108,6 +108,79 @@ def test_every_route_needs_the_token_except_the_listed_public_ones(env):
     assert stranger.get("/api/library", headers={"X-RB-Token": localauth.token()}).status_code == 200
 
 
+UNKNOWN_EXTENSION = "chrome-extension://" + "a" * 32
+# What is refused on every route and method, whatever else the request carries. {port} is the server's own.
+WRONG_ORIGINS = ("https://evil.example", "null", UNKNOWN_EXTENSION, "http://127.0.0.1:1", "")
+WRONG_HOSTS = ("evil.example:{port}", "127.0.0.1.evil.example", "")
+# The one place an Origin that isn't ours is let in, with its reason: (path, method, origin)
+OPEN_TO_ORIGIN = {
+    ("/api/pyodide/files/{name}", m, "null") for m in ("GET", "HEAD")  # the sealed Python frame reads its public runtime
+}
+
+
+def test_every_route_and_method_refuses_a_wrong_origin_and_a_wrong_host_over_a_real_socket(tmp_path, monkeypatch):
+    """The app's own route table, asked of a real server with raw headers, so nothing tidies them on the way: every
+    route and method with no token, and with the right token but another website's Origin, a sandboxed frame's, an
+    unknown extension's, another port's or an empty one, or another site's Host (DNS rebinding). The number of pairs
+    tried is the number of pairs the app has."""
+    import http.client
+
+    from rb_testserver import run_server
+    server = load_server(monkeypatch, tmp_path, RB_DATA_DIR=tmp_path / "table", RB_MEMORY_WATCH="0", RB_WATCH="0")
+    pairs = sorted({(path, m) for path, methods, _ in routes(server.app) for m in methods})
+    purge_app()
+    tried, open_bare, open_origin = 0, set(), set()
+    with run_server(tmp_path / "live", env={"RB_DATA_DIR": str(tmp_path / "data"), "RB_WATCH": "0"}) as srv:
+        own = f"127.0.0.1:{srv.port}"
+        conn = http.client.HTTPConnection("127.0.0.1", srv.port, timeout=20)
+
+        def ask(method, url, **headers) -> int:
+            conn.putrequest(method, url, skip_host=True, skip_accept_encoding=True)
+            for k, v in headers.items():
+                conn.putheader(k.replace("_", "-"), v)
+            conn.endheaders()
+            r = conn.getresponse()
+            r.read()
+            return r.status
+
+        for path, method in pairs:
+            url = _concrete(path)
+            tried += 1
+            if (path, method) in EXPECTED_PUBLIC:
+                open_bare.add((path, method))
+            else:
+                assert ask(method, url, Host=own) == 401, (method, path)
+            for origin in WRONG_ORIGINS:
+                if (path, method, origin) in OPEN_TO_ORIGIN:
+                    open_origin.add((path, method, origin))
+                    continue
+                assert ask(method, url, Host=own, X_RB_Token=srv.token, Origin=origin) == 403, (method, path, origin)
+            for host in WRONG_HOSTS:
+                assert ask(method, url, Host=host.format(port=srv.port), X_RB_Token=srv.token) == 421, (method, path, host)
+        assert ask("GET", "/api/library", Host=own, X_RB_Token=srv.token) == 200  # it was there all along
+        conn.close()
+    assert tried == len(pairs) > 300
+    assert open_bare == EXPECTED_PUBLIC and open_origin == OPEN_TO_ORIGIN
+
+
+# Other ways to write a public path. Only the path itself, exactly, answers without the token.
+@pytest.mark.parametrize("path", ["/api/status", "/api/heartbeat", "/enter", "/pageframe", "/manifest.webmanifest",
+                                  "/api/local/unlock", "/api/extension/connect"])
+def test_only_the_exact_public_path_answers_without_the_token(env, path):
+    """A path is public only when it is one of the listed ones to the last character: one that merely reaches the same
+    route needs the token like any other, and then the status tells a stranger nothing about the library."""
+    owner, stranger, server, localauth = env
+    from research_brain.security import SecurityMiddleware
+    mw = SecurityMiddleware(server.app)
+    for other in (path + "\n", path + "\r", path + "\n\n", path + " ", path + "\x00", path + "/", path + ";x", "/" + path,
+                  path.upper(), path + "/../../api/library"):
+        for method in ("GET", "HEAD", "POST"):
+            got = mw.check(_scope(other, method))
+            assert got and got[0] == 401, (method, other)
+    said = stranger.get("/api/status%0a")
+    assert said.status_code == 401 and "vault" not in said.text
+
+
 def test_library_content_is_refused_without_the_token(env):
     """Notes, search, the event stream, PDFs, attachments and the page itself: 401 for a stranger, JSON for the API
     and a short page saying how to open the app for a browser; what that page needs stays reachable."""
