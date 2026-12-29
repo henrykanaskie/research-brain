@@ -32,10 +32,14 @@ def _files(folder: Path) -> list[str]:
 
 
 # ---------------------------------------------------------------- library zips
-def test_library_zip_cannot_point_the_library_at_folders_it_chooses(scratch):
+@pytest.mark.parametrize("spelled", ["library.json", "Library.JSON", "library.json.", "library.json::$DATA"])
+def test_library_zip_cannot_point_the_library_at_folders_it_chooses(scratch, spelled):
     """state/library.json, state/papers.json and state/linked.json hold absolute paths on this computer. Taken from
     a zip, they moved the imported documents (and a planted script) into a folder of the zip's choosing, made the
-    next export sweep the user's home folder, and turned a paper's PDF into /etc/passwd."""
+    next export sweep the user's home folder, and turned a paper's PDF into /etc/passwd. On a Mac's or a Windows disk
+    another spelling opens the same file."""
+    def named(what):
+        return "state/" + spelled.replace("library", what).replace("Library", what.capitalize())
     from research_brain import linked, papers, paths, vaultzip
     outside, home = scratch / "outside_target", scratch / "fakehome"
     (home / "Documents").mkdir(parents=True)
@@ -44,9 +48,9 @@ def test_library_zip_cannot_point_the_library_at_folders_it_chooses(scratch):
     with zipfile.ZipFile(z, "w") as zf:
         zf.writestr("Notes/a.md", "---\nid: abc\ntitle: A\n---\nhi\n")
         zf.writestr("Notes/payload.sh", "#!/bin/sh\necho pwned\n")
-        zf.writestr("state/library.json", json.dumps({"documents": str(outside)}))
-        zf.writestr("state/papers.json", json.dumps({"folder": str(home)}))
-        zf.writestr("state/linked.json", json.dumps({
+        zf.writestr(named("library"), json.dumps({"documents": str(outside)}))
+        zf.writestr(named("papers"), json.dumps({"folder": str(home)}))
+        zf.writestr(named("linked"), json.dumps({
             "folders": [{"id": "f1", "path": "/", "names": {}}],
             "files": {"paperx": {"f": "f1", "rel": "etc/../../etc/passwd"}}, "ignored": {}}))
     target = scratch / "profile"
@@ -55,8 +59,8 @@ def test_library_zip_cannot_point_the_library_at_folders_it_chooses(scratch):
     for name in ("library.json", "papers.json", "linked.json"):
         assert not (target / "state" / name).exists() or name == "library.json" and \
             json.loads((target / "state" / name).read_text()).get("documents") != str(outside)
-    assert set(res.get("skipped", [])) >= {"state/library.json", "state/papers.json", "state/linked.json"} \
-        or res.get("skipped_count", 0) >= 3
+    if ":" not in spelled:
+        assert set(res["skipped"]) == {named("library"), named("papers"), named("linked")}
     assert paths.documents_dir(target) != outside
     assert Path(papers.folder_for(target)) != home
     out = scratch / "export.zip"
@@ -64,6 +68,20 @@ def test_library_zip_cannot_point_the_library_at_folders_it_chooses(scratch):
     names = zipfile.ZipFile(out).namelist()
     assert not any("tax-return" in n for n in names), names
     assert linked.Links(target).path_of("paperx") is None
+
+
+def test_a_file_of_a_library_zip_lands_in_its_folder_whatever_its_name_says(scratch, monkeypatch):
+    """The second check, of the place itself: on Windows "Notes/D:/x.md" is a harmless name and another drive."""
+    from research_brain import vaultzip
+    z = scratch / "hostile.zip"
+    with zipfile.ZipFile(z, "w") as zf:
+        zf.writestr("Notes/a.md", "---\nid: abc\ntitle: A\n---\nhi\n")
+        zf.writestr("Notes/D:/x.md" if os.name == "nt" else "Notes/../../x.md", "x")
+    if os.name != "nt":
+        monkeypatch.setattr(vaultzip, "_safe_name", vaultzip.PurePosixPath)
+    with pytest.raises(vaultzip.ZipImportError, match="escapes the folder"):
+        vaultzip.import_zip(z, scratch / "profile")
+    assert _files(scratch) == ["hostile.zip"]
 
 
 def test_linked_files_stay_inside_their_folder(tmp_path):
@@ -113,6 +131,31 @@ def test_a_library_zips_own_description_is_read_only_so_far(tmp_path):
         assert tracemalloc.get_traced_memory()[1] < 16 << 20
     finally:
         tracemalloc.stop()
+
+
+# ---------------------------------------------------------------- a script in the sandbox
+@pytest.mark.skipif(sys.platform != "darwin", reason="the sandbox of macOS")
+def test_the_mac_sandbox_lets_a_script_ask_no_other_program(tmp_path):
+    """Asked from inside the real sandbox (macOS answers what it would allow, nothing is done): no Apple event, no app
+    started or link opened, no hardware, no network, and no service but the ones for fonts and names."""
+    import subprocess
+    from research_brain import renderbox
+    ask = """if 1:
+        import ctypes, os, sys
+        check = ctypes.CDLL(None).sandbox_check  # 0 allowed, 1 refused, -1 no such operation
+        check.argtypes = [ctypes.c_int, ctypes.c_char_p, ctypes.c_int]
+        for line in sys.argv[1:]:
+            op, _, service = line.partition(" ")
+            print(check(os.getpid(), op.encode(), 2, ctypes.c_char_p(service.encode())) if service else check(os.getpid(), op.encode(), 0))
+    """
+    refused = ["appleevent-send", "lsopen", "job-creation", "mach-register", "iokit-open-user-client", "system-socket",
+               "network-outbound", "network-bind", "mach-lookup com.apple.pasteboard.1", "mach-lookup com.apple.SecurityServer",
+               "mach-lookup com.apple.coreservices.launchservicesd", "mach-lookup com.apple.windowserver.active",
+               "mach-lookup any.other.service"]
+    cmd = renderbox.wrap([sys.executable, "-c", ask, "mach-lookup com.apple.fonts", *refused], tmp_path,
+                                   [sys.prefix, sys.base_prefix])
+    r = subprocess.run(cmd, capture_output=True, text=True, timeout=60, cwd=tmp_path)
+    assert dict(zip(["fonts", *refused], r.stdout.split(), strict=True)) == {"fonts": "0", **dict.fromkeys(refused, "1")}, r.stderr
 
 
 # ---------------------------------------------------------------- PowerPoint templates

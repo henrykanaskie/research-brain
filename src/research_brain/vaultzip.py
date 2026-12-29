@@ -222,6 +222,11 @@ def _safe_name(name: str) -> PurePosixPath:
     return PurePosixPath(*[x for x in p.parts if x != "."])
 
 
+def _on_disk(name: str) -> str:
+    """The name as a Mac's or a Windows disk tells files apart: Library.JSON and "library.json." are library.json."""
+    return name.casefold().rstrip(". ")
+
+
 def _is_symlink(info: zipfile.ZipInfo) -> bool:
     return info.create_system == 3 and stat.S_ISLNK(info.external_attr >> 16)
 
@@ -254,10 +259,10 @@ def plan(zf: zipfile.ZipFile) -> tuple[list[tuple[zipfile.ZipInfo, PurePosixPath
             except ValueError:
                 manifest = {}
             continue
-        if len(rel.parts) < 2 or rel.parts[0] not in TOP_DIRS or any(p in SKIP_DIRS for p in rel.parts):
+        if len(rel.parts) < 2 or rel.parts[0] not in TOP_DIRS or any(_on_disk(p) in SKIP_DIRS for p in rel.parts):
             skipped.append(info.filename)
             continue
-        if rel.parts[0] == "state" and rel.name in LOCAL_STATE:
+        if rel.parts[0] == "state" and len(rel.parts) == 2 and _on_disk(rel.name) in LOCAL_STATE:
             skipped.append(info.filename)
             continue
         if info.file_size > MAX_FILE:
@@ -309,6 +314,8 @@ def import_zip(src: Path, target: Path) -> dict:
                             raise ZipImportError(f"{info.filename} is larger than its header says", 413)
                         w.write(chunk)
                 written += 1
+            for name in LOCAL_STATE:  # and whatever else this disk opens under one of these names
+                (tmp / "state" / name).unlink(missing_ok=True)
             target.rmdir()
             from . import fsio as _fsio  # Windows: retried while a scanner or sync client holds the file
             _fsio.replace(tmp, target)

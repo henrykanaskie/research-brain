@@ -627,3 +627,16 @@ def test_pdf_hash_index_survives_imports_at_the_same_time(tmp_path, monkeypatch)
     for t in threads: t.join()
     assert not errors, errors
     assert len(acquire.PdfHashes(store).refresh()) == 30
+
+
+def test_the_chat_about_the_whole_library_comes_back_from_a_zip(tmp_path, monkeypatch):
+    """It is state/chats/library.json: only state/library.json itself, this computer's own, stays out."""
+    from research_brain import vaultzip
+    monkeypatch.setenv("RB_DATA_DIR", str(tmp_path / "data"))
+    vault = tmp_path / "vault"
+    for rel in ("Notes/a.md", "state/chats/library.json", "state/library.json"):
+        (vault / rel).parent.mkdir(parents=True, exist_ok=True)
+        (vault / rel).write_text("---\nid: a\n---\nx\n" if rel.endswith(".md") else '{"turns": 7}')
+    vaultzip.export_zip(vault, tmp_path / "l.zip")
+    assert vaultzip.import_zip(tmp_path / "l.zip", tmp_path / "new")["skipped"] == []
+    assert (tmp_path / "new/state/chats/library.json").read_text() == '{"turns": 7}'

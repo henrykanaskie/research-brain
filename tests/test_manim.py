@@ -326,29 +326,6 @@ except OSError: pass
     assert (work / "new.txt").exists() and not (tmp_path / "out.txt").exists() and not escaped
 
 
-@pytest.mark.skipif(manim_api.renderbox.kind() != "seatbelt", reason="the sandbox of macOS")
-def test_the_mac_sandbox_lets_a_script_ask_no_other_program(tmp_path):
-    """Asked from inside the real sandbox (macOS answers what it would allow, nothing is done): no Apple event, no app
-    started or link opened, no hardware, no network, and no service but the ones for fonts and names."""
-    import subprocess
-    ask = """if 1:
-        import ctypes, os, sys
-        check = ctypes.CDLL(None).sandbox_check  # 0 allowed, 1 refused, -1 no such operation
-        check.argtypes = [ctypes.c_int, ctypes.c_char_p, ctypes.c_int]
-        for line in sys.argv[1:]:
-            op, _, service = line.partition(" ")
-            print(check(os.getpid(), op.encode(), 2, ctypes.c_char_p(service.encode())) if service else check(os.getpid(), op.encode(), 0))
-    """
-    refused = ["appleevent-send", "lsopen", "job-creation", "mach-register", "iokit-open-user-client", "system-socket",
-               "network-outbound", "network-bind", "mach-lookup com.apple.pasteboard.1", "mach-lookup com.apple.SecurityServer",
-               "mach-lookup com.apple.coreservices.launchservicesd", "mach-lookup com.apple.windowserver.active",
-               "mach-lookup any.other.service"]
-    cmd = manim_api.renderbox.wrap([manim_api.sys.executable, "-c", ask, "mach-lookup com.apple.fonts", *refused], tmp_path,
-                                   [manim_api.sys.prefix, manim_api.sys.base_prefix])
-    r = subprocess.run(cmd, capture_output=True, text=True, timeout=60, cwd=tmp_path)
-    assert dict(zip(["fonts", *refused], r.stdout.split(), strict=True)) == {"fonts": "0", **dict.fromkeys(refused, "1")}, r.stderr
-
-
 def test_a_render_that_takes_too_long_is_stopped_with_all_it_started(tmp_path, monkeypatch):
     from test_agent_cli_adapters import _alive
     started = tmp_path / "pid"
