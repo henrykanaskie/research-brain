@@ -1108,6 +1108,8 @@ def test_an_ollama_cloud_model_is_not_on_this_computer(fake_ollama, monkeypatch)
     monkeypatch.setattr("research_brain.agents.ollama.post_json", lambda *a, **k: (_ for _ in ()).throw(agents.AgentError("busy")))
     agents.set_active("ollama", model="not-asked-about-yet")  # can't tell: private items stay here
     assert not privacy.local_exception(ol)
+    monkeypatch.setattr(type(ol), "runs_here", lambda self: 1 / 0)
+    assert not privacy.local_exception(ol)
 
 
 def test_ollamas_default_is_a_model_on_this_computer(fake_ollama):

@@ -121,7 +121,9 @@ def test_nothing_is_sent_while_what_was_private_cannot_be_read(lib, monkeypatch)
     P.refresh()
     with pytest.raises(P.PrivacyError):
         P.guard_prompt("Anything at all", FakeBackend("c", "cli"))
+    assert P.was_private(s, "any-id")  # a new item that takes the place of an old one starts private too
     monkeypatch.setattr(P, "_load_seen", real)
+    assert not P.was_private(s, "any-id")
     P.refresh()
     P.guard_prompt("Anything at all", FakeBackend("c", "cli"))
 

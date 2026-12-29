@@ -363,11 +363,15 @@ def _web(monkeypatch, upd, folders: dict):
 def test_a_release_from_github_or_an_address_is_checked_the_same_way(upd, tmp_path, monkeypatch):
     rel = _release(tmp_path, signing.TEST_KEY)
     base = "https://github.com/henrykanaskie/research-brain/releases/"
-    asked = _web(monkeypatch, upd, {base + "latest/download/": rel, base + "download/v9.0.0/": rel, "https://lab.example/rb/": rel})
+    folders = {base + "latest/download/": rel, base + "download/v9.0.0/": rel, "https://lab.example/rb/": rel}
+    asked = _web(monkeypatch, upd, folders)
     info = upd.fetch()
     assert info["signed"] is True and asked == [upd.LATEST_URL, upd.LATEST_URL + ".sig"]
     local = upd.prepare(info)
     assert Path(local["wheel"]).read_bytes() == (rel / WHEEL).read_bytes()
+    # one release asked for by its number, and another (signed too) in its place
+    monkeypatch.setitem(folders, base + "download/v8.0.0/", rel)
+    assert upd._from_github("9.0.0")["version"] == "9.0.0" and upd._from_github("8.0.0") is None
     # the wheel changed on the way
     shutil.rmtree(upd.update_dir())
     good = (rel / WHEEL).read_bytes()

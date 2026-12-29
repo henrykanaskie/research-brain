@@ -209,8 +209,9 @@ def test_a_scanned_paper_offers_recognise_text_and_then_says_what_was_recognised
         # the note changed, so its page is drawn again (static/live.js): the line is there from the first moment of
         # the new page, not hidden until the server answers again (it went away and came back, and Windows caught it)
         assert page.evaluate("async () => { await window.__rb.reloadCur(); const l = document.querySelector('#ocr-line'); return !l.hidden && l.textContent.includes('Recognised text.'); }")
-        box = line.bounding_box()
-        assert box["x"] >= 0 and box["x"] + box["width"] <= 1400
+        # measured in the page, in one step: the page may be drawn again between finding the line and measuring it
+        left, right = page.evaluate("() => { const b = document.querySelector('#ocr-line').getBoundingClientRect(); return [b.left, b.right]; }")
+        assert 0 <= left < right <= 1400
         _shot(page, f"ocr-paper-recognised-{engine}")
         st = _call(srv.base, "GET", f"/api/ocr/paper/{nid}")
         assert st["recognised"] == [1, 2] and st["low"] == [2]

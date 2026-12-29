@@ -381,6 +381,28 @@ def test_cache_serves_repeats_and_expires_and_rate_limiter_spaces_requests_per_h
 
 
 # ---------------------------------------------------------------------------------------------- SSRF guard
+def test_an_answer_that_keeps_trickling_in_is_cut_off(monkeypatch):
+    """Each piece comes in time, but the whole takes longer than the lookup may."""
+    from research_brain import urlfetch
+    now = [0.0]
+    monkeypatch.setattr(urlfetch.time, "monotonic", lambda: now[0])
+
+    class Slow:
+        status_code, headers = 200, {}
+
+        def iter_content(self, n):
+            for _ in range(1000):
+                now[0] += 1
+                yield b"x"
+
+        def close(self):
+            pass
+    monkeypatch.setattr(urlfetch, "_request_local", lambda *a: Slow())
+    with pytest.raises(urlfetch.FetchError, match="took too long"):
+        urlfetch.fetch_local(1969, "/web", total_timeout=20)
+    assert now[0] == 21
+
+
 def test_only_allowed_hosts_public_addresses_and_plain_small_answers(net, resolver, monkeypatch):
     """Compressed or oversized answers are refused; redirects to other hosts aren't followed; every request goes
     over https to an allowed API host; a private address is refused before connecting; the local fetch only
