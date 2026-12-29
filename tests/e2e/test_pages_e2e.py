@@ -1092,6 +1092,11 @@ CALLS |= {
                      " d.attachShadow({ mode: 'open', clonable: true }).appendChild(f); document.body.appendChild(d.cloneNode(true));",
     "script address": "const f = document.createElement('iframe'); f.src = 'javascript:' + encodeURIComponent(INNER.slice(8, -9));"
                       " document.body.appendChild(f);",
+    # the page put in the place of itself: a new document, where nothing has been taken away yet
+    "javascript address": "setTimeout(() => { location.href = 'javascript:' + encodeURIComponent(JSON.stringify(INNER)); }, 1000);",
+    "blob address": "setTimeout(() => { location.href = URL.createObjectURL(new Blob([INNER], { type: 'text/html' })); }, 1000);",
+    "data address": "setTimeout(() => { location.href = 'data:text/html,' + encodeURIComponent(INNER); }, 1000);",
+    "opened again": "setTimeout(() => { document.open(); document.write(INNER); document.close(); }, 1000);",
 }
 
 
@@ -1129,6 +1134,20 @@ def internet(srv, request):
     put(False)
 
 
+def test_the_same_call_from_a_page_that_is_not_sealed_arrives(engine, listener):
+    """So that the silence below means something."""
+    tcp, udp, got = listener
+    page = engine.new_page()
+    page.set_content("<p id=said></p><script>" + CALL.replace("TCP", str(tcp)).replace("UDP", str(udp))
+                     + "call(window.RTCPeerConnection, 'plain');</script>")
+    for _ in range(50):
+        if got:
+            break
+        page.wait_for_timeout(100)
+    page.close()
+    assert got
+
+
 @pytest.mark.parametrize("internet", [False, True], ids=["sealed", "internet"], indirect=True)
 @pytest.mark.parametrize("way", list(CALLS))
 def test_a_page_cant_call_out_over_webrtc(internet, page, listener, way):
@@ -1143,6 +1162,125 @@ def test_a_page_cant_call_out_over_webrtc(internet, page, listener, way):
     expect(frame.get_by_text("ready")).to_be_visible(timeout=15000)
     page.wait_for_timeout(2500)   # (nothing to wait for: a call that got out arrives well within this)
     assert got == [], way
+
+
+# Every other way a web page has to send something: all of these at once, then those that move the page away, one by one.
+AT_ONCE = """
+const url = (n) => U + n, add = (tag, props, where) => { const e = document.createElement(tag); Object.assign(e, props); (where || document.body).appendChild(e); return e; };
+const html = (s) => { const d = document.createElement('div'); document.body.appendChild(d); d.innerHTML = s; };
+const worker = (n) => 'fetch("' + url(n) + '", { mode: "no-cors" })';
+const WAYS = {
+  fetch: (u) => fetch(u, { mode: 'no-cors' }), keepalive: (u) => fetch(u, { mode: 'no-cors', method: 'POST', body: 'x', keepalive: true }),
+  xhr: (u) => { const x = new XMLHttpRequest(); x.open('GET', u); x.send(); }, socket: (u) => { new WebSocket(u.replace(/^http/, 'ws')); },
+  events: (u) => { new EventSource(u); }, beacon: (u) => { navigator.sendBeacon(u, 'x'); },
+  image: (u) => { new Image().src = u; }, srcset: (u) => add('img', { srcset: u + ' 1x' }), poster: (u) => add('video', { poster: u }),
+  video: (u) => add('video', { src: u }).load(), css: (u) => add('style', { textContent: 'body { background: url(' + u + ') }' }),
+  cssimport: (u) => add('style', { textContent: '@import url(' + u + ');' }), font: (u) => new FontFace('f', 'url(' + u + ')').load(),
+  script: (u) => add('script', { src: u }), module: (u) => import(u), sheet: (u) => add('link', { rel: 'stylesheet', href: u }),
+  preload: (u) => add('link', { rel: 'preload', as: 'fetch', href: u }), modulepreload: (u) => add('link', { rel: 'modulepreload', href: u }),
+  prefetch: (u) => add('link', { rel: 'prefetch', href: u }), icon: (u) => add('link', { rel: 'icon', href: u }),
+  frame: (u) => add('iframe', { src: u }), object: (u) => add('object', { data: u }), embed: (u) => add('embed', { src: u }),
+  svgimage: (u) => html('<svg><image width="9" height="9" href="' + u + '"/></svg>'), svgfilter: (u) => html('<svg><filter id="f"><feImage href="' + u + '"/></filter><rect width="9" height="9" filter="url(#f)"/></svg>'),
+  blobworker: () => { new Worker(URL.createObjectURL(new Blob([worker('blobworker')]))); },
+  dataworker: () => { new Worker('data:text/javascript,' + encodeURIComponent(worker('dataworker'))); },
+  sharedworker: () => { new SharedWorker('data:text/javascript,' + encodeURIComponent(worker('sharedworker'))); },
+  serviceworker: (u) => navigator.serviceWorker.register(u), worklet: (u) => new AudioContext().audioWorklet.addModule(u),
+  popup: (u) => { window.open(u); }, blanklink: (u) => add('a', { href: u, target: '_blank' }).click(), blankform: (u) => add('form', { action: u, target: '_blank' }).submit(),
+};
+for (const n in WAYS) { try { Promise.resolve(WAYS[n](url(n))).catch(() => {}); } catch (e) {} }
+html('tried them all');
+"""
+MOVES = {
+    "itself": "location.href = U + 'itself';", "its top": "top.location = U + 'top';", "its parent": "parent.location.replace(U + 'parent');",
+    "a refresh": "const m = document.createElement('meta'); m.httpEquiv = 'refresh'; m.content = '0;url=' + U + 'refresh'; document.head.appendChild(m);",
+    "a link": "const a = document.createElement('a'); a.href = U + 'link'; document.body.appendChild(a); a.click();",
+    "a form": "const f = document.createElement('form'); f.action = U + 'form'; f.method = 'post'; document.body.appendChild(f); f.submit();",
+    "a blob": "location.href = URL.createObjectURL(new Blob(['<script>new Image().src = \"' + U + 'blob\";</' + 'script>'], { type: 'text/html' }));",
+}
+
+
+@pytest.fixture(scope="module")
+def web():
+    """A web server on this computer, and the paths it was asked for. (A connection with no request in it isn't counted:
+    SECURITY.md says what a page can do with one.)"""
+    import http.server
+    asked, pages = [], {}
+
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):  # noqa: N802
+            if self.path not in ("/plain", "/favicon.ico"):
+                asked.append(self.path.strip("/?"))
+            body = pages.get(self.path, "").encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+        do_POST = do_GET  # noqa: N815
+
+        def log_message(self, *a):
+            pass
+    s = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=s.serve_forever, daemon=True).start()
+    yield s.server_address[1], asked, pages
+    s.shutdown()
+    s.server_close()
+
+
+def _sends(web, js):
+    # the address is put together in the page: one written out in it is sent back to the AI before the page runs
+    return f"<script>const U = ['ht', 'tp://127.0.0.1:{web[0]}/'].join(''); setTimeout(() => {{ {js} }}, 300);</script>"
+
+
+def test_what_the_next_test_tries_works_in_a_page_that_is_not_sealed(engine, web):
+    port, asked, pages = web
+    at_once = {"fetch", "keepalive", "xhr", "socket", "events", "beacon", "image", "srcset", "poster", "video", "css", "cssimport", "font",
+               "script", "module", "sheet", "preload", "modulepreload", "frame", "object", "embed", "svgimage", "svgfilter",
+               "blobworker", "dataworker", "sharedworker", "popup", "blanklink", "blankform"}
+    for name, js in {"at once": AT_ONCE, **MOVES}.items():
+        asked.clear()
+        pages["/plain"] = "<!doctype html><html><head></head><body>" + _sends(web, js) + "</body></html>"
+        ctx = engine.new_context()
+        page = ctx.new_page()
+        page.goto(f"http://127.0.0.1:{port}/plain")
+        for _ in range(100):
+            if (at_once <= set(asked)) if name == "at once" else asked:
+                break
+            page.wait_for_timeout(200)
+        ctx.close()
+        assert (at_once <= set(asked)) if name == "at once" else asked, (name, at_once - set(asked))
+
+
+@pytest.mark.parametrize("internet", [False, True], ids=["sealed", "internet"], indirect=True)
+def test_a_page_sends_nothing_to_this_computer_by_any_way_a_web_page_has(internet, page, web):
+    _, asked, _ = web
+    asked.clear()
+    page.reload()   # (the setting is read as the app starts)
+    page.wait_for_function("window.__rb && window.__rb.S && window.RBBlocks && window.RBBlocks.get('page')")
+    page.locator("#btn-chat").click()
+    here, windows = page.url, len(page.context.pages)
+    for name, js in {"at once": AT_ONCE, **MOVES}.items():
+        _answer(page, f"```page\n<!doctype html><html><head><title>Out</title></head><body><p>ready {name}</p>{_sends(web, js)}</body></html>\n```")
+        expect(_frame(page).get_by_text(f"ready {name}")).to_be_visible(timeout=15000)
+        if name == "at once":
+            expect(_frame(page).get_by_text("tried them all")).to_be_visible(timeout=15000)
+        page.wait_for_timeout(1500)   # (nothing to wait for: what gets out arrives well within this)
+        assert asked == [], name
+        assert page.url == here and len(page.context.pages) == windows, name
+
+
+def test_a_page_reads_nothing_the_browser_keeps(page):
+    js = """const said = {}, put = () => { document.getElementById('said').textContent = JSON.stringify(said); };
+const ways = { cookie: () => document.cookie, local: () => localStorage.length, session: () => sessionStorage.length,
+  indexed: () => new Promise((ok, no) => { const r = indexedDB.open('x'); r.onsuccess = ok; r.onerror = no; }), caches: () => caches.keys(),
+  clipboard: () => navigator.clipboard.readText(), parent: () => parent.document.title, top: () => top.location.href, opener: () => window.opener.document.title,
+  files: () => navigator.storage.getDirectory() };
+Promise.all(Object.keys(ways).map(async (n) => { try { await ways[n](); said[n] = 'READ'; } catch (e) { said[n] = 'no'; } })).then(put);"""
+    page.evaluate("localStorage.setItem('mine', '1')")
+    _answer(page, f"```page\n<!doctype html><html><head><title>Read</title></head><body><p id=\"said\"></p><script>{js}</script></body></html>\n```")
+    said = _frame(page).locator("#said")
+    expect(said).to_contain_text("files", timeout=15000)
+    assert set(json.loads(said.text_content()).values()) == {"no"}, said.text_content()
 
 
 def test_the_lock_leaves_ordinary_code_alone(page):

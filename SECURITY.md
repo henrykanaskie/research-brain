@@ -167,7 +167,9 @@ AI answers are treated as untrusted, since text in a paper can steer them.
   frame of its own, where it would be back (`LOCK` in `src/research_brain/pages_api.py`; tried in both engines by
   `tests/e2e/test_pages_e2e.py`). Unlike the policy, that lock is code in the page's own window: it uses only what it
   saved before the page started, and the browser's Trusted Types hand it all HTML; a browser without those (Safari
-  before 26) has the weaker half of it. One setting, off by default, opens the network
+  before 26) has the weaker half of it. What is left open: a page can make the browser open an empty connection to a
+  server it names (a `preconnect` link, a move to another address that is then refused), which no policy stops
+  either, so a name of its choosing can get out, one server name at a time. No request follows. One setting, off by default, opens the network
   half of that: *Settings, Permissions, Interactive pages may use the internet*. With it on a page may load
   libraries and data over https (never http, so nothing on this computer or your network), and the AI is told it
   may. The frame stays sealed from the app, your library and your files. What you accept by switching it on: a

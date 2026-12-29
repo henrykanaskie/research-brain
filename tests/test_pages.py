@@ -42,7 +42,7 @@ def test_the_frame_has_its_own_sealed_policy(server):
     # the app's own pages keep the app's policy (nothing loosened there)
     app_csp = c.get("/").headers["content-security-policy"]
     assert "'unsafe-inline'" not in app_csp.split("script-src", 1)[1].split(";", 1)[0]
-    assert "frame-src 'self' blob:" in app_csp
+    assert "frame-src 'self';" in app_csp
 
 
 def test_requests_from_a_sandboxed_page_are_refused(server):

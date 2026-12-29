@@ -228,7 +228,7 @@ def csp() -> str:
             "font-src 'self' data:; "
             "connect-src 'self'; "
             "worker-src 'self' blob:; "
-            "frame-src 'self' blob:; "
+            "frame-src 'self'; "  # (no blob: a sealed page could move itself to one, a new page without its LOCK)
             "object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'self'")
 
 
