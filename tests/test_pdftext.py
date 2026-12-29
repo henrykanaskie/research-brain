@@ -442,8 +442,8 @@ def test_a_hostile_pdf_is_read_or_refused_in_words(what, raw, why, tmp_path, mon
     assert why in said, repr(error)
 
 
-@pytest.mark.skipif(not sys.platform.startswith("linux"), reason="Linux limits memory in the kernel (RLIMIT_AS)")
-def test_whatever_fails_first_when_linux_gives_no_more_memory_is_told_as_that(tmp_path, monkeypatch):
+@pytest.mark.skipif(sys.platform == "darwin", reason="a Mac refuses no memory: the parent ends the child")
+def test_whatever_fails_first_when_no_more_memory_is_given_is_told_as_that(tmp_path, monkeypatch):
     """Not every failure at the limit is a MemoryError: such a PDF was called damaged, "download it again"."""
     from research_brain import pdftext
     child = tmp_path / "child.py"

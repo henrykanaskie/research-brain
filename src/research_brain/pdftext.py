@@ -105,8 +105,9 @@ def _ps_mem(pid: int) -> int | None:
         return None
 
 
-def _win_mem(handle: int) -> int | None:
-    """What a Windows process has committed (or holds in memory, if that is more), in bytes."""
+def _win_mem(handle: int, peak: bool = False) -> int | None:
+    """What a Windows process has committed (or holds in memory, if that is more), in bytes. `peak`: the most it ever
+    did, which can be read after it ended too."""
     try:
         import ctypes
         from ctypes import wintypes
@@ -126,6 +127,8 @@ def _win_mem(handle: int) -> int | None:
         c.cb = ctypes.sizeof(c)
         if not fn(handle, ctypes.byref(c), c.cb):
             return None
+        if peak:
+            return max(int(c.PeakWorkingSetSize), int(c.PeakPagefileUsage))
         return max(int(c.WorkingSetSize), int(c.PagefileUsage), int(c.PrivateUsage))
     except Exception:
         return None
@@ -326,7 +329,9 @@ def run_limited(script: Path, args: list[str], stop=None) -> bytes:
         # or crashed (an NTSTATUS exit code), as the parser does when an allocation is refused
         died = proc.returncode < 0 or (os.name == "nt" and (proc.returncode in _WIN_OUT_OF_QUOTA
                                                             or proc.returncode >= 0x80000000))
-        if died or "MemoryError" in tail[0]:
+        # refused more memory, anything can fail first (a lock, a module): on Linux the child says so itself (_ran_short)
+        short = os.name == "nt" and MAX_MEM_MB > 0 and (_win_mem(int(proc._handle), peak=True) or 0) > MAX_MEM_MB << 19
+        if died or short or "MemoryError" in tail[0]:
             # how it ended, for the log: the person is told "time or memory", and the two could not be told apart
             # from a crash when the Mac build machine's reader was killed once in the 2.11.23 release
             import logging
