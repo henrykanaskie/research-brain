@@ -1303,3 +1303,111 @@ const d = document.createElement('div'); d.attachShadow({ mode: 'open' }).innerH
 said.push(d.shadowRoot.querySelector('i').textContent); document.getElementById('said').textContent = said.join(' ');"""
     _answer(page, f"```page\n<!doctype html><html><head><title>Code</title></head><body><p id=\"said\"></p><script>{js}</script></body></html>\n```")
     expect(_frame(page).locator("#said")).to_have_text("n=6 true bold in", timeout=15000)
+
+
+# ---------------------------------------------------------------- a page that never comes to life
+LOOP = "<!doctype html><html><body><p>before</p><script>while (true) {}</script></body></html>"
+GOOD = "<!doctype html><html><body><p id=ok>works</p></body></html>"
+STOPPED = "#chat-log .pg-off"
+
+
+def _window(ctx, srv):
+    """Another window of the app in the same browser: what one that hung left behind is there, as after a restart."""
+    p = ctx.new_page()
+    p.goto(srv.base + "/")
+    p.wait_for_function("window.__rb && window.__rb.S && window.RBBlocks && window.RBBlocks.get('page')")
+    if not p.locator("#chat").is_visible():
+        p.locator("#btn-chat").click()
+    return p
+
+
+def _marks(page):
+    return page.evaluate("Object.keys(JSON.parse(localStorage.getItem('rbpage.starting') || '{}')).length")
+
+
+def test_a_page_that_hung_the_app_is_not_started_again_by_itself(page, srv):
+    """A page with an endless loop froze the whole window, and again each time its chat was opened."""
+    _answer(page, "```page\n" + LOOP + "\n```\n\nand\n\n```page\n" + GOOD.replace("works", "other") + "\n```")
+    with pytest.raises(Exception, match="Timeout"):  # (it does hang: the app is frozen, whatever the test asks)
+        page.locator("#chat-log .nothing-of-this-name").wait_for(timeout=7000)
+        page.locator("#chat").get_attribute("id", timeout=3000)
+    p = _window(page.context, srv)
+    _answer(p, "```page\n" + LOOP + "\n```\n\n```page\n" + GOOD + "\n```")
+    expect(p.locator(STOPPED)).to_contain_text("did not finish starting", timeout=10_000)
+    expect(p.locator(STOPPED).get_by_role("button")).to_have_text("Start it")
+    expect(_frame(p).locator("#ok")).to_have_text("works")  # another page starts as ever
+    assert p.locator("#chat-log iframe.pg-frame").count() == 1
+    p.locator("#chat-log .md-visual-page").first.get_by_role("button", name="Record video").click()
+    expect(p.locator(".toast").last).to_contain_text("Start the page first")
+    # the chat drawn again, and opened again in a window of its own: still not started
+    _answer(p, "Again:\n\n```page\n" + LOOP + "\n```")
+    expect(p.locator(STOPPED)).to_be_visible()
+    q = _window(page.context, srv)
+    _answer(q, "```page\n" + LOOP + "\n```")
+    expect(q.locator(STOPPED)).to_be_visible(timeout=10_000)
+    q.locator(STOPPED).get_by_role("button").click()  # started because you asked: it hangs again
+    with pytest.raises(Exception, match="Timeout"):
+        q.locator("#chat-log .nothing-of-this-name").wait_for(timeout=1000)
+        q.locator("#chat").get_attribute("id", timeout=2000)
+
+
+def test_a_good_page_starts_by_itself_every_time(page, srv):
+    """Drawn again at once, several on one answer, in two windows at the same moment, and after a reload in the middle
+    of its start."""
+    two = "```page\n" + GOOD + "\n```\n\n```page\n" + GOOD.replace("works", "other") + "\n```\n\n```page\n" + GOOD + "\n```"
+    other = _window(page.context, srv)
+    for _ in range(3):
+        _answer(page, two)
+    expect(page.locator("#chat-log iframe.pg-frame")).to_have_count(3)
+    page.wait_for_function("Object.keys(JSON.parse(localStorage.getItem('rbpage.starting') || '{}')).length === 2")
+    _answer(other, two)
+    expect(_frame(other, 2).locator("#ok")).to_have_text("works", timeout=12_000)
+    assert other.locator(STOPPED).count() == 0
+    page.wait_for_function("!localStorage.getItem('rbpage.starting') || localStorage.getItem('rbpage.starting') === '{}'")
+    _answer(page, "```page\n" + GOOD.replace("works", "third") + "\n```")
+    expect(_frame(page).locator("#ok")).to_have_text("third")
+    assert _marks(page) == 1
+    page.reload()
+    page.wait_for_function("window.__rb && window.__rb.S && window.RBBlocks && window.RBBlocks.get('page')")
+    assert _marks(page) == 0
+
+
+def test_a_good_page_cut_off_in_its_start_comes_back_with_one_click(page, srv):
+    """The app ended by force while a page was starting leaves its mark: one click, and it starts by itself again.
+    The larger view is a start of its own and does the same."""
+    md = "```page\n" + GOOD + "\n```"
+    def cut_off():
+        _answer(page, "nothing")
+        page.wait_for_function("(localStorage.getItem('rbpage.starting') || '{}') === '{}'")
+        _answer(page, md)
+        page.wait_for_function("(localStorage.getItem('rbpage.starting') || '').length > 5")
+        mark = page.evaluate("localStorage.getItem('rbpage.starting')")
+        page.wait_for_function("localStorage.getItem('rbpage.starting') === '{}'")
+        key = next(iter(json.loads(mark)))
+        page.evaluate("(k) => localStorage.setItem('rbpage.starting', JSON.stringify({ [k]: Date.now() - 60000 }))", key)
+    cut_off()
+    p = _window(page.context, srv)
+    _answer(p, md)
+    p.locator(STOPPED).get_by_role("button").click()
+    expect(_frame(p).locator("#ok")).to_have_text("works")
+    expect(p.locator(STOPPED)).to_have_count(0)
+    p.wait_for_function("localStorage.getItem('rbpage.starting') === '{}'")
+    _answer(p, "Again:\n\n" + md)
+    expect(_frame(p).locator("#ok")).to_have_text("works")
+    p.wait_for_function("localStorage.getItem('rbpage.starting') === '{}'")
+    cut_off()
+    p = _window(page.context, srv)
+    _answer(p, md)
+    expect(p.locator(STOPPED)).to_be_visible()
+    p.locator("#chat-log .md-visual-page").get_by_role("button", name="Open larger").click()
+    expect(p.frame_locator(".pg-big iframe.pg-frame").locator("#ok")).to_have_text("works")
+    p.wait_for_function("localStorage.getItem('rbpage.starting') === '{}'")
+
+
+def test_the_preview_of_a_page_being_written_leaves_no_mark(page):
+    _answer(page, "```page\n<!doctype html>", pending=True)
+    _write(page, "```page\n" + "<!doctype html><html><body><h1>Title</h1>" + "<p>words of the page</p>" * 20)
+    _write(page, "```page\n" + "<!doctype html><html><body><h1>Title</h1>" + "<p>words of the page</p>" * 24)
+    expect(page.locator(".pg-live-frame")).to_have_count(1)
+    page.wait_for_timeout(1500)
+    assert page.evaluate("localStorage.getItem('rbpage.starting')") is None

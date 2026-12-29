@@ -17,6 +17,8 @@
  * as they are written, and the working page takes its place when the answer is finished.
  * An error while the page starts is sent to the AI once to be fixed (static/blocks.js repair), and the fixed
  * page replaces it in the answer; a later error (after you click something) shows with a Fix it button.
+ * A page that never came to life the last time it was started (an endless loop, which freezes the app with it) is not
+ * started again by itself: its block says so and has a button (see "a page that hangs", below).
  * Registered with static/blocks.js; drawn by static/visuals.js.
  */
 (() => {
@@ -30,6 +32,7 @@
 .pg-err[hidden]{display:none}
 .pg-note{margin:6px 0 2px;font:12.5px/1.4 var(--sans,system-ui,sans-serif);color:var(--ink-2,#61676C)}
 .pg-note[hidden]{display:none}
+.pg-err.pg-off{color:var(--ink-2,#61676C);background:none;border:1px solid var(--rule,#D5D7D1)}
 .pg-err button{font:inherit;color:inherit;background:none;border:1px solid currentColor;border-radius:3px;padding:2px 8px;cursor:pointer;flex:none}
 .pg-big{position:fixed;inset:0;z-index:2100;display:flex;flex-direction:column;background:rgba(0,0,0,.45)}
 .pg-big-card{margin:28px;flex:1;display:flex;flex-direction:column;min-height:0;background:var(--sheet,#F7F7F4);border:1px solid var(--rule,#D5D7D1);border-radius:6px;overflow:hidden;box-shadow:0 10px 40px rgba(0,0,0,.25)}
@@ -181,6 +184,51 @@
       + ':where(button,input,select,textarea){font:inherit}</style>';
   }
 
+  // ---------- a page that hangs. A sealed frame runs in the app's own thread, so an endless loop in a page stops the whole
+  // app, and did again each time its chat was opened. No code here can run while it does, so it is told by what is
+  // left behind: a mark is kept in the browser's storage from the moment a page is handed to its frame until it
+  // has answered for ALIVE_MS. A mark that is still there at a later start means it never got that far.
+  const MARKS = 'rbpage.starting';   // {hash of the page: when it was started}
+  const ALIVE_MS = 2000, START_MS = 6000;  // (a start is over, one way or the other, after START_MS)
+  const starting = new Map();  // hash -> the tokens of this window's frames that are starting it
+  const hashOf = (s) => {  // (cyrb53: tells pages apart, guards nothing)
+    let a = 0xdeadbeef, b = 0x41c6ce57;
+    for (let i = 0; i < s.length; i++) { const c = s.charCodeAt(i); a = Math.imul(a ^ c, 2654435761); b = Math.imul(b ^ c, 1597334677); }
+    a = Math.imul(a ^ (a >>> 16), 2246822507) ^ Math.imul(b ^ (b >>> 13), 3266489909);
+    b = Math.imul(b ^ (b >>> 16), 2246822507) ^ Math.imul(a ^ (a >>> 13), 3266489909);
+    return ((b >>> 0) * 0x200000 + (a >>> 11)).toString(36);
+  };
+  const readMarks = () => { try { return JSON.parse(localStorage.getItem(MARKS)) || {}; } catch { return {}; } };
+  const mark = (h, at) => {  // at 0: taken away
+    const m = readMarks();
+    if (at) m[h] = at; else delete m[h];
+    const newest = Object.entries(m).sort((x, y) => y[1] - x[1]).slice(0, 200);
+    try { localStorage.setItem(MARKS, JSON.stringify(Object.fromEntries(newest))); } catch { /* storage blocked: every page starts */ }
+  };
+  const ageOf = (h) => { const at = readMarks()[h]; return at ? Math.abs(Date.now() - at) : 0; };
+  function watchStart(t, f) {
+    const h = hashOf(f.src), mine = starting.get(h) || new Set();
+    starting.set(h, mine.add(t));
+    mark(h, Date.now());
+    let first = 0;
+    const over = () => {
+      clearInterval(timer); f.onAlive = null;
+      mine.delete(t);
+    };
+    const timer = setInterval(() => {
+      // drawn again or closed meanwhile, and this window still runs: it did not hang
+      if (!f.iframe.isConnected) { over(); if (!mine.size) mark(h, 0); return; }
+      const win = f.iframe.contentWindow;
+      if (win) win.postMessage({ type: 'rb-page-ping', token: t }, '*');
+    }, 500);
+    f.onAlive = () => {
+      if (!first) first = performance.now();
+      else if (performance.now() - first >= ALIVE_MS) { over(); mark(h, 0); }
+    };
+  }
+  // a window that closes in the middle of a start was not stuck
+  window.addEventListener('pagehide', () => { for (const [h, mine] of starting) if (mine.size && ageOf(h) < START_MS) mark(h, 0); });
+
   // ---------- frames and the messages they send (one listener for all of them)
   const frames = new Map();  // token -> {iframe, src, onHeight, onError, onReady}
   const token = () => {
@@ -199,6 +247,7 @@
         (f.prep ? f.prep(t) : prepare(f.src)).then((p) => {
           // the frame may have been redrawn while the kit was being put together: send only to one still there
           const win = f.iframe.isConnected ? (f.iframe.contentWindow || src) : null;
+          if (win && f.starts) watchStart(t, f);
           if (win) win.postMessage({ type: 'rb-page-load', html: p.html, kit: p.kit, token: t, theme: themeCSS(), inspect: f.inspect === true }, '*');
         }, (err) => f.onError && f.onError(String(err && err.message || err)));
       }
@@ -209,6 +258,7 @@
     if (d.type === 'rb-page-height' && Number.isFinite(d.height)) f.onHeight && f.onHeight(Math.max(40, Math.min(d.height, 20000)));
     else if (d.type === 'rb-page-error') f.onError && f.onError(String(d.message || 'error').slice(0, 500));
     else if (d.type === 'rb-page-ready') f.onReady && f.onReady();
+    else if (d.type === 'rb-page-alive') f.onAlive && f.onAlive();
     else if (d.type === 'rb-page-escape') f.onEscape && f.onEscape();
     else if (d.type === 'rb-page-picture') { const w = f.onPicture; f.onPicture = null; if (w) w(typeof d.image === 'string' && d.image.startsWith('data:image/png;base64,') ? d.image : '', String(d.message || '')); }
     else if (d.type === 'rb-page-inspect') f.onInspect && f.onInspect((Array.isArray(d.findings) ? d.findings : []).filter((x) => typeof x === 'string' && x.trim()).slice(0, 8).map((x) => x.slice(0, 300)));
@@ -216,7 +266,8 @@
     else if (d.type === 'rb-page-rec-done') f.onRecDone && f.onRecDone(d);
     else if (d.type === 'rb-page-rec-err') f.onRecErr && f.onRecErr(String(d.message || 'Recording failed'));
   });
-  /** A sealed frame running src. hooks: onHeight(px), onError(msg), onReady(). Returns the iframe. */
+  /** A sealed frame running src. hooks: onHeight(px), onError(msg), onReady(); starts: true for a page you see, whose
+   *  start is watched (watchStart). Returns the iframe. */
   function frame(src, hooks = {}) {
     const t = token();
     const iframe = el('iframe', { class: 'pg-frame', sandbox: 'allow-scripts', src: NET ? '/pageframe?net=1' : '/pageframe', title: titleOf(src) || 'Interactive page',
@@ -308,7 +359,7 @@
   function openLarger(src) {
     if (bigClose) bigClose();
     injectCSS();
-    const ifr = frame(src, { onEscape: () => close() });
+    const ifr = frame(src, { starts: true, onEscape: () => close() });
     ifr.style.height = '100%';
     const close = () => { sheet.remove(); window.removeEventListener('keydown', onKey, true); bigClose = null; };
     const onKey = (e) => { if (e.key === 'Escape') { e.preventDefault(); e.stopImmediatePropagation(); close(); } };
@@ -379,8 +430,26 @@
       if (canFix) kids.push(el('button', { type: 'button', text: 'Fix it', title: 'Ask the AI to fix this page', onclick: () => fix(message) }));
       err.replaceChildren(...kids);
     }
-    function load() {
+    /** Its last start never ended (`age`: how long ago it was): not started by itself. One another window began just
+     *  now may still end well, so that one is waited for. */
+    function holdBack(age) {
+      const wait = START_MS - age;
+      const off = el('div', { class: 'pg-err pg-off', role: 'status' }, el('span', { text: wait > 0 ? 'Starting…'
+        : 'This page did not finish starting last time, so it was not started again by itself. It may stop the app from answering.' }));
+      if (wait > 0) setTimeout(() => { if (off.isConnected) load(); }, wait);
+      else off.append(el('button', { type: 'button', text: 'Start it', onclick: () => load(true) }));
+      show(off);
+    }
+    const show = (now) => {
+      const old = wrap.querySelector('.pg-frame:not(.pg-twin), .pg-off');
+      if (old) old.replaceWith(now); else wrap.prepend(now);
+    };
+    /** asked: you pressed Start it or Reload. */
+    function load(asked) {
+      const h = hashOf(st.src), age = ageOf(h), mine = starting.get(h);
+      if (!asked && age && !(mine && mine.size && age < START_MS)) { holdBack(age); return; }
       const ifr = frame(st.src, {
+        starts: true,
         // as tall as the page, so it never scrolls inside itself (with a thick scrollbar on Windows): long pages
         // (5000 px) were stopped at 2400 and scrolled in their own frame; the chat scrolls instead
         onHeight: (h) => { ifr.style.height = `${Math.min(h, 20000)}px`; },
@@ -401,8 +470,7 @@
       const h0 = liveHeight();
       if (h0) ifr.style.minHeight = `${h0}px`;
       err.hidden = true;
-      const old = wrap.querySelector('.pg-frame:not(.pg-twin)');
-      if (old) old.replaceWith(ifr); else wrap.prepend(ifr);
+      show(ifr);
     }
     // A look at the page as it is drawn, once, for a page in an answer that has just been written (the owner,
     // 2026-12-15, on pages: "it really isn't super outstanding right now"; the AI writes a page without ever seeing
@@ -439,7 +507,7 @@
       twin.setAttribute('aria-hidden', 'true'); twin.tabIndex = -1; twin.classList.add('pg-twin');
       wrap.append(twin);
     }));
-    wrap.__rbReload = () => { st.loadedAt = 0; load(); };
+    wrap.__rbReload = () => { st.loadedAt = 0; load(true); };
     load();
     const note = el('div', { class: 'pg-note', hidden: true, role: 'status', text: 'Looking the page over and improving it…' });
     wrap.append(err, note);
@@ -614,6 +682,7 @@
       { label: 'Record video', run: (src, fig, btn) => {
         const ifr = fig && fig.querySelector('iframe.pg-frame');
         if (ifr) toggleRecord(ifr, current(src, fig), btn);
+        else if (window.__rb && window.__rb.toast) window.__rb.toast('Start the page first, then record it.');
       } },
       { label: 'Save as .html', run: (src, fig) => saveHtml(current(src, fig)) },
       { label: 'Reload', run: (src, fig) => { const w = fig && fig.querySelector('.pg-wrap'); if (w && w.__rbReload) w.__rbReload(); } },

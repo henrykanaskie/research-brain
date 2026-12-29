@@ -317,6 +317,7 @@ REPORTER = r"""<script>(function () {
   window.addEventListener('message', function (e) {
     if (e.source !== window.parent || !e.data || e.data.token !== T) return;
     if (e.data.type === 'rb-page-shoot') { shoot(); return; }
+    if (e.data.type === 'rb-page-ping') { post({ type: 'rb-page-alive' }); return; }  // (it is not stuck: static/pages.js)
     if (e.data.type === 'rb-page-rec-start') {
       if (rec && rec.state === 'recording') return;
       var c = bestCanvas();

@@ -176,6 +176,13 @@ AI answers are treated as untrusted, since text in a paper can steer them.
   may. The frame stays sealed from the app, your library and your files. What you accept by switching it on: a
   page is code an AI wrote, and it could send what is written in it, which may quote your papers, to a server on
   the internet.
+  **A page can hang the app.** A page starts by itself when its answer is shown, also in a chat that came with someone's
+  library, and its code runs in the app's own thread: an endless loop stops the whole window until you end the
+  app. It does not happen twice by itself: a page that did not come to life the last time it was started stays off,
+  and its block says so and has a button to start it (`static/pages.js`, a mark in the browser's storage). The limit of that:
+  a page counts as alive once it has answered for two seconds, so one that hangs later, by a timer or when you use
+  it, starts again the next time its chat is opened. Pages that were starting at the same moment as one
+  that hung stay off too, and so does one that was starting when the app was ended by force: one click starts them.
 - **Charts** (Vega-Lite) get a sealed loader: they load nothing (no data URLs, no `lookup` sources) and their
   marks link nowhere (`href` encodings are refused), so a chart can't send data out on a click or fetch the
   app's own API.
