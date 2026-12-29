@@ -147,9 +147,6 @@ def _child_mem(proc) -> int | None:
 
 # ---- Windows: a Job Object holds the child to its memory and CPU time, and ends it with the job
 _JOB_LIMIT_PROCESS_TIME, _JOB_LIMIT_PROCESS_MEMORY, _JOB_LIMIT_KILL_ON_CLOSE = 0x2, 0x100, 0x2000
-# The exit code of a process ended at its job's time limit: STATUS_QUOTA_EXCEEDED (0xC0000044) is what Windows
-# gives (seen on Windows Server 2025 and Windows 11 Arm); its documentation names ERROR_NOT_ENOUGH_QUOTA (1816).
-_WIN_OUT_OF_QUOTA = (0xC0000044, 1816)
 
 
 def _win_job(handle: int):
@@ -325,10 +322,9 @@ def run_limited(script: Path, args: list[str], stop=None) -> bytes:
         raise PdfLimit("the PDF parser ran out of time or memory")
     if proc.returncode != 0:
         tail = (stderr or b"").decode("utf-8", "replace").strip().splitlines()[-1:] or [f"exit {proc.returncode}"]
-        # killed by a signal (the CPU or memory limit, a crash); on Windows ended by the job at its time limit,
-        # or crashed (an NTSTATUS exit code), as the parser does when an allocation is refused
-        died = proc.returncode < 0 or (os.name == "nt" and (proc.returncode in _WIN_OUT_OF_QUOTA
-                                                            or proc.returncode >= 0x80000000))
+        # a Python error ends it with 1. Anything else is the system or a library ending it: a signal (the CPU or memory
+        # limit, a crash), the job's time limit on Windows, or the C library refused memory (127 on Linux)
+        died = proc.returncode != 1
         # refused more memory, anything can fail first (a lock, a module): on Linux the child says so itself (_ran_short)
         short = os.name == "nt" and MAX_MEM_MB > 0 and (_win_mem(int(proc._handle), peak=True) or 0) > MAX_MEM_MB << 19
         if died or short or "MemoryError" in tail[0]:

@@ -383,7 +383,9 @@ def test_windows_job_object_ends_a_child_at_its_cpu_time_and_with_the_job(tmp_pa
         job = pdftext._win_job(int(proc._handle))
         assert job
         code = proc.wait(timeout=30)
-        assert code in pdftext._WIN_OUT_OF_QUOTA, f"ended with exit code {code} ({code:#x}), not one read as out of time"
+        # STATUS_QUOTA_EXCEEDED is what Windows gives (Server 2025, Windows 11 Arm); its documentation names
+        # ERROR_NOT_ENOUGH_QUOTA (1816)
+        assert code in (0xC0000044, 1816), f"ended with exit code {code} ({code:#x}), not one read as out of time"
     finally:
         proc.kill()
         if job:
@@ -440,6 +442,16 @@ def test_a_hostile_pdf_is_read_or_refused_in_words(what, raw, why, tmp_path, mon
     except Exception as e:  # noqa: BLE001
         error, said = e, pdftext.why_unreadable(p, e)
     assert why in said, repr(error)
+
+
+def test_a_child_that_a_library_ended_ran_out_and_one_with_an_error_did_not(tmp_path):
+    """glibc ends a program it can't get memory for with exit code 127, and no error of Python's."""
+    child = tmp_path / "child.py"
+    for code, limit in ((127, True), (3, True), (1, False)):
+        child.write_text(f"import os, sys\nprint('cannot allocate memory for thread-local data: ABORT', file=sys.stderr, flush=True)\nos._exit({code})", encoding="utf-8")
+        with pytest.raises(pdftext.PdfError) as e:
+            pdftext._extract_in_child(child, tmp_path / "x.pdf")
+        assert isinstance(e.value, pdftext.PdfLimit) is limit, code
 
 
 @pytest.mark.skipif(sys.platform == "darwin", reason="a Mac refuses no memory: the parent ends the child")
