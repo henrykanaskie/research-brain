@@ -473,7 +473,7 @@ def test_claude_cli_is_locked_down_in_a_private_folder(tmp_path, monkeypatch):
     argv = got["argv"]
     assert argv[argv.index("--setting-sources") + 1] == ""  # no user/project settings, hooks or CLAUDE.md
     assert argv[argv.index("--tools") + 1] == ""
-    for flag in ("--disable-slash-commands", "--strict-mcp-config", "--no-chrome", "--no-session-persistence"):
+    for flag in ("--disable-slash-commands", "--strict-mcp-config", "--no-chrome", "--restricted", "--no-session-persistence"):
         assert flag in argv
     env = got["env"]
     assert "NODE_OPTIONS" not in env and "RB_AGENT_DEV_TOKEN" not in env and "ANTHROPIC_API_KEY" not in env
@@ -653,7 +653,7 @@ def test_every_way_claude_is_started_has_the_whole_lockdown(tmp_path, monkeypatc
             assert {k: envs[-1].get(k) for k in claude_cli.ENV_FORCE} == claude_cli.ENV_FORCE, name
             got = _switches(starts[0])
             want = {"--tools": [tools], "--permission-mode": ["dontAsk"], "--setting-sources": [""], "--strict-mcp-config": [],
-                    "--no-chrome": [], "--disable-slash-commands": [], "--no-session-persistence": [],
+                    "--no-chrome": [], "--restricted": [], "--disable-slash-commands": [], "--no-session-persistence": [],
                     "--disallowedTools": ["mcp__*", *DENIED]}
             if tools:
                 want["--allowedTools"] = tools.split(",")

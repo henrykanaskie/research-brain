@@ -248,8 +248,8 @@ jobs:
           sudo apt-get install -y --no-install-recommends bubblewrap socat ripgrep libreoffice-impress tesseract-ocr
           node --version
           sudo npm install --global --ignore-scripts @openai/codex@0.180.0 @qwen-code/qwen-code@0.33.1 \
-            opencode-ai@1.19.6 @github/copilot@1.0.129 @anthropic-ai/sandbox-runtime@0.0.84
-          sudo npm rebuild --global opencode-ai  # its install script puts its program in place
+            opencode-ai@1.19.6 @github/copilot@1.0.129 @anthropic-ai/sandbox-runtime@0.0.84 @anthropic-ai/claude-code@2.1.355
+          sudo npm rebuild --global opencode-ai @anthropic-ai/claude-code  # their install scripts put the program in place
       - name: With Ubuntu's own settings the app says the sandbox can't start, then let it start
         run: |
           PYTHONPATH=src python -c "

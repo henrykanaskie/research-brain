@@ -235,7 +235,9 @@ class ToolGuardError(ClaudeError):
 # call. --no-chrome turns the Chrome one off; the deny list is the second layer; check_init the third.
 DYNAMIC_DENY = ("mcp__claude-in-chrome__*", "mcp__Claude_in_Chrome__*", "mcp__Claude_Browser__*",
                 "mcp__computer-use__*", "mcp__ide__*")
-NO_DYNAMIC = ["--no-chrome"]
+# --restricted (Claude Code 2.1.248 on, an older one is refused) keeps it to the files of the empty folder it runs in: the
+# second lock, after CLAUDE_CODE_DISABLE_FILE_MENTIONS (2.1.299 on), on a file that a paper's text names with an @.
+NO_DYNAMIC = ["--no-chrome", "--restricted"]
 
 
 def check_init(ev: dict, allowed: set[str] | frozenset[str] = frozenset(), server: str | None = None) -> None:

@@ -44,7 +44,7 @@ FAKE_CLI = textwrap.dedent('''\
 ''')
 
 # what every call of the Claude CLI without tools must carry (app/claude_cli.py ask_stream, app/chat_session.py)
-LOCKDOWN_FLAGS = ("--strict-mcp-config", "--no-chrome", "--no-session-persistence", "--disable-slash-commands")
+LOCKDOWN_FLAGS = ("--strict-mcp-config", "--no-chrome", "--restricted", "--no-session-persistence", "--disable-slash-commands")
 LOCKDOWN_VALUES = {"--tools": "", "--setting-sources": "", "--permission-mode": "dontAsk"}
 DENIED = ("mcp__*", "mcp__claude-in-chrome__*", "mcp__Claude_in_Chrome__*", "mcp__Claude_Browser__*",
           "mcp__computer-use__*", "mcp__ide__*")
@@ -103,7 +103,7 @@ def test_a_page_is_asked_for_at_medium_effort_with_the_same_lockdown(cli):
     from research_brain import claude_cli
     srv, c, calls = cli
     # the lists here are the ones the code passes: a change to either shows up in this test
-    assert claude_cli.DYNAMIC_DENY == DENIED[1:] and claude_cli.NO_DYNAMIC == ["--no-chrome"]
+    assert claude_cli.DYNAMIC_DENY == DENIED[1:] and claude_cli.NO_DYNAMIC == ["--no-chrome", "--restricted"]
     r = c.post("/api/chat/stream", json={"question": "Walk me through heat in a duct", "history": [],
                                          "thread": "library", "make": "page"})
     assert r.status_code == 200, r.text
