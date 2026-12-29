@@ -446,6 +446,7 @@ Every call (critique, Quick answers, explanations, recall checks and Research) r
 | `--tools ""` | no built-in tools (no Bash, Read, Write, Edit, WebFetch, WebSearch, …) |
 | `--strict-mcp-config` | no MCP servers from your user or project settings |
 | `--no-chrome` | the Claude in Chrome integration stays off |
+| `--restricted` | an `@/path` in a paper's text can't bring in a file from outside the empty folder Claude runs in, and no tool that runs commands is there unless it is named. Claude Code knows it from 2.1.248 on; an older one is refused |
 | `--disallowedTools mcp__claude-in-chrome__* …` | integrations that attach themselves are denied by name |
 | `--permission-mode dontAsk` | any tool that isn't pre-approved is denied, never prompted |
 | `--setting-sources ""` | no user, project or local settings: no hooks, no plugins from settings, **no CLAUDE.md** |

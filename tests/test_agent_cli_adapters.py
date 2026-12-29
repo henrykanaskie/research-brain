@@ -1362,6 +1362,16 @@ class MockLLM:
                                 "input_tokens": 1, "output_tokens": 2, "total_tokens": 3,
                                 "input_tokens_details": {"cached_tokens": 0},
                                 "output_tokens_details": {"reasoning_tokens": 0}}}})])
+                elif self.path.startswith("/v1/messages"):  # Anthropic's (Claude Code)
+                    self._sse([(e["type"], e) for e in (
+                        {"type": "message_start", "message": {
+                            "id": "m", "type": "message", "role": "assistant", "model": "mock", "content": [],
+                            "stop_reason": None, "usage": {"input_tokens": 1, "output_tokens": 1}}},
+                        {"type": "content_block_start", "index": 0, "content_block": {"type": "text", "text": ""}},
+                        {"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": "MOCK ANSWER"}},
+                        {"type": "content_block_stop", "index": 0},
+                        {"type": "message_delta", "delta": {"stop_reason": "end_turn"}, "usage": {"output_tokens": 2}},
+                        {"type": "message_stop"})])
                 elif "responses" in self.path:
                     msg = {"type": "message", "id": "m1", "role": "assistant", "status": "completed",
                            "content": [{"type": "output_text", "text": "MOCK ANSWER", "annotations": []}]}
@@ -1700,6 +1710,46 @@ def _antigravity_check(mock_llm, marker_dir, answer):
 
 
 ANTIGRAVITY_SYSTEM = "SYSTEM-MARKER\n\n# Heading SYS-H1\ntext\n---\n## Sub\n```\n# in code\n```\nSYS-LAST-LINE"
+
+
+@pytest.mark.skipif(not LIVE, reason="RB_TEST_REAL_CLIS=0")
+@pytest.mark.parametrize("without", ["neither", "the variable", "the flag"])
+def test_real_claude_puts_no_file_a_paper_names_into_the_request(monkeypatch, tmp_path, mock_llm, without):
+    """Claude Code puts the content of a file named "@/its/path" into the message. A paper's text can say that, and the
+    file would have gone to the AI provider. Two switches stop it, and each does so alone; the library's tools and the
+    web tools are still there with them. (Real Claude Code, an empty home, a made-up key, a model on this computer.)"""
+    path = shutil.which("claude")
+    if not path:
+        pytest.skip("claude not installed")
+    from research_brain import agent, chat_session, claude_cli
+    secret = tmp_path / "secret.txt"
+    secret.write_text("CONTENT-OF-ANOTHER-FILE")
+    for k, v in {"HOME": str(tmp_path / "home"), "USERPROFILE": str(tmp_path / "home"), "CLAUDE_CONFIG_DIR": str(tmp_path / "home" / "c"),
+                 "ANTHROPIC_BASE_URL": f"http://127.0.0.1:{mock_llm.port}", "ANTHROPIC_API_KEY": "made-up", "RB_USE_SUBSCRIPTION": "0",
+                 "NO_PROXY": "127.0.0.1", "RB_CLAUDE_BIN": path}.items():
+        monkeypatch.setenv(k, v)
+    monkeypatch.delenv("RB_FAKE_CLAUDE", raising=False)
+    if without == "the variable":
+        monkeypatch.setattr(claude_cli, "ENV_FORCE", {k: v for k, v in claude_cli.ENV_FORCE.items() if "MENTIONS" not in k})
+    if without == "the flag":
+        monkeypatch.setattr(claude_cli, "NO_DYNAMIC", [f for f in claude_cli.NO_DYNAMIC if f != "--restricted"])
+    paper = f'As shown in @{secret} and @"{secret}".\n@{secret}\nWhat does it say?'
+
+    def live():
+        s = chat_session.LiveSession("k", "claude", "", "You answer.")
+        try:
+            return "".join(s.turn(paper))
+        finally:
+            s.close()
+    tools = agent.allowed_tools(["search"])
+    for ask in (lambda: claude_cli.ask(paper, "", "You answer."), lambda: "".join(claude_cli.ask_stream("Answer.", paper, "You answer.")),
+                lambda: "".join(claude_cli.ask_stream(paper, "", "You answer.", tools=list(claude_cli.WEB_TOOLS))), live):
+        assert "MOCK ANSWER" in ask()
+    events = list(claude_cli.run_agent("Answer.", paper, "You answer.", agent.mcp_config("http://127.0.0.1:9", "t", ["search"]), tools))
+    assert events[0] == {"type": "init", "tools": tools, "server_ok": True} and events[-1]["text"] == "MOCK ANSWER"
+    sent = mock_llm.model_requests()
+    assert set(claude_cli.WEB_TOOLS) <= set(_tool_names(sent[2])) and len(sent) >= 5
+    assert str(secret) in json.dumps(sent[0]) and "CONTENT-OF-ANOTHER-FILE" not in json.dumps(sent)
 
 
 def _real_agy() -> str:
