@@ -6,6 +6,7 @@ from __future__ import annotations
 import json
 import subprocess
 import sys
+import zlib
 from pathlib import Path
 
 import research_brain.pdftext as pdftext
@@ -396,3 +397,45 @@ def test_windows_job_object_ends_a_child_at_its_cpu_time_and_with_the_job(tmp_pa
         proc.wait(timeout=30)  # it ended with the job (Windows reports exit code 0 for a child ended this way)
     finally:
         proc.kill()
+
+
+def _raw_pdf(catalog=b"", page=b"", box=b"0 0 612 792", content=b"BT /F1 14 Tf 50 700 Td (Sheath physics) Tj ET", filters=b"", count=b"1", start=b""):
+    objs = [b"<</Type/Catalog/Pages 2 0 R" + catalog + b">>", b"<</Type/Pages/Kids[3 0 R]/Count " + count + b">>",
+            b"<</Type/Page/Parent 2 0 R/MediaBox[" + box + b"]/Contents 4 0 R/Resources<</Font<</F1 5 0 R>>/XObject<</X 6 0 R>>>>" + page + b">>",
+            b"<</Length %d%s>>stream\n%s\nendstream" % (len(content), filters, content), b"<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>",
+            b"<</Type/XObject/Subtype/Form/BBox[0 0 9 9]/Resources<</XObject<</X 6 0 R>>>>/Length 11>>stream\n/X Do /X Do\nendstream"]
+    out, at = b"%PDF-1.5\n", []
+    for n, o in enumerate(objs, 1):
+        at.append(len(out))
+        out += b"%d 0 obj\n%s\nendobj\n" % (n, o)
+    table = b"xref\n0 7\n0000000000 65535 f \n" + b"".join(b"%010d 00000 n \n" % a for a in at)
+    return out + table + b"trailer<</Size 7/Root 1 0 R>>\nstartxref\n" + start + b"%d\n%%%%EOF" % len(out)
+
+
+@pytest.mark.parametrize("what, raw, why", [
+    ("javascript", _raw_pdf(catalog=b"/OpenAction<</S/JavaScript/JS(app.alert(1))>>"), ""),
+    ("launch", _raw_pdf(catalog=b"/OpenAction<</S/Launch/F(/bin/sh)>>"), ""),
+    ("a page miles wide", _raw_pdf(box=b"0 0 2147483647 2147483647"), ""),
+    ("no page box", _raw_pdf(box=b"0 0 0 0"), ""),
+    ("a wrong table", _raw_pdf(start=b"9"), ""),
+    ("a page count that lies", _raw_pdf(count=b"999999999"), ""),
+    ("packed text without end", _raw_pdf(content=zlib.compress(b"BT /F1 9 Tf 1 1 Td (aaaaaaaaaaaaaaaa) Tj ET\n" * 1_500_000), filters=b"/Filter/FlateDecode"), "more time or memory"),
+    ("a drawing that draws itself", _raw_pdf(content=b"/X Do"), "more time or memory"),
+    ("cut short", _raw_pdf()[:300], "damaged or cut short"),
+], ids=lambda v: v if isinstance(v, str) and " " in v or v in ("javascript", "launch") else "")
+def test_a_hostile_pdf_is_read_or_refused_in_words(what, raw, why, tmp_path, monkeypatch):
+    """Read with nothing in it run, or refused within the limits with the reason."""
+    from research_brain import pdftext
+    monkeypatch.setattr(pdftext, "TIMEOUT", 30.0)
+    monkeypatch.setattr(pdftext, "MAX_MEM_MB", 700)
+    p = tmp_path / "x.pdf"
+    p.write_bytes(raw)
+    if not why:
+        assert "Sheath physics" in pdftext.extract(p)[0]
+        return
+    try:
+        assert "Sheath" not in pdftext.extract(p)[0]
+        said = why if what == "a drawing that draws itself" else ""  # (Linux's reader may stop the loop itself: nothing drawn)
+    except Exception as e:  # noqa: BLE001
+        said = pdftext.why_unreadable(p, e)
+    assert why in said

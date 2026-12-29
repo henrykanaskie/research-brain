@@ -80,6 +80,48 @@ def test_no_macro_comes_along_and_a_template_with_no_masters_is_refused(data_dir
     assert S.list_templates() == before
 
 
+def test_a_template_that_points_outside_itself_reads_and_calls_nothing(data_dir, tmp_path):
+    """An XML entity naming a file or an address, entities that multiply, and a picture linked to an address."""
+    import socket
+
+    from research_brain import slides as S
+    secret = tmp_path / "secret.txt"
+    secret.write_text("PRIVATE")
+    listen = socket.socket()
+    listen.bind(("127.0.0.1", 0))
+    listen.listen(5)
+    listen.settimeout(0.3)
+    url = b"http://127.0.0.1:%d/x" % listen.getsockname()[1]
+    many = b"".join(b'<!ENTITY %c "%s">' % (98 + i, b"&%c;" % (97 + i) * 10) for i in range(9))
+    kinds = {"file": (b'<!ENTITY x SYSTEM "' + secret.as_uri().encode() + b'">', b"&x;"), "address": (b'<!ENTITY x SYSTEM "' + url + b'">', b"&x;"),
+             "many": (b'<!ENTITY a "aaaaaaaaaa">' + many, b"&j;")}
+    plain = io.BytesIO()
+    Presentation().save(plain)
+    for part in ("ppt/slideMasters/slideMaster1.xml", "ppt/theme/theme1.xml", "ppt/presentation.xml", "[Content_Types].xml", "linked"):
+        for entity, use in kinds.values():
+            out = io.BytesIO()
+            with zipfile.ZipFile(plain) as z, zipfile.ZipFile(out, "w") as to:
+                for n in z.namelist():
+                    data = z.read(n)
+                    if n == part:
+                        i = data.find(b"?>") + 2
+                        data = data[:i] + b"<!DOCTYPE a [" + entity + b"]>" + data[i:].replace(b' name="', b' name="' + use, 1)
+                    elif part == "linked" and n == "ppt/slideMasters/_rels/slideMaster1.xml.rels":
+                        data = data.replace(b"</Relationships>", b'<Relationship Id="rId99" TargetMode="External" Target="' + url + b'" Type="http://'
+                                            b'schemas.openxmlformats.org/officeDocument/2006/relationships/image"/></Relationships>')
+                    to.writestr(n, data)
+            try:
+                t = S.add_template("odd.pptx", out.getvalue())
+                data, _ = S.export({"title": "T", "slides": [{"layout": "title", "title": "Hi"}]}, t["id"], {})
+            except S.OutlineError:
+                continue
+            with zipfile.ZipFile(io.BytesIO(data)) as z:
+                assert not any(b"PRIVATE" in z.read(n) for n in z.namelist()) and sum(i.file_size for i in z.infolist()) < 5_000_000, part
+    with pytest.raises(TimeoutError):
+        listen.accept()
+    listen.close()
+
+
 def test_rename_a_template(data_dir):
     from research_brain import slides as S
     t = S.add_template("Lab.pptx", _template())
