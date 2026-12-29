@@ -745,8 +745,9 @@ Logic in `src/research_brain/paths.py`, `src/research_brain/profiles.py`, `src/r
   application/zip` either way. An encrypted export without `pass_id` → 400 "This export is protected with a
   passphrase"; a wrong passphrase → 400 "Wrong passphrase, or the file is damaged"; in both cases nothing is
   created. Decrypted first into a temp file, then imported as a zip with every check below. → 201 `{"profile","files",
-  "notes","skipped","skipped_count","manifest","path","allows"}` (`allows`: what the library's own privacy settings
-  allow beyond a new library's, and how many of its questions search by themselves, in words). Always into a NEW profile (409 if it exists). Refused before
+  "notes","skipped","skipped_count","manifest","path","allows","remembers"}` (`allows`: what the library's own privacy settings
+  allow beyond a new library's, and how many of its questions search by themselves, in words; `remembers`: how many lines its memory
+  tells the AI about its user and how many findings it holds, in words, `""` for none). Always into a NEW profile (409 if it exists). Refused before
   anything is written: absolute paths, drive letters, `..`, symlinks (400), no `notes/*.md` (400), entry
   count, per-file/total size and compression-ratio caps (413). A file that can't be unpacked (a password, damage, a name
   too long for this disk) → 400 naming it, and nothing is kept. Two names that are one file here: the second is saved

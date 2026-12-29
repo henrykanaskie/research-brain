@@ -1215,8 +1215,10 @@
           const r = await api(url, { method: 'POST', headers: { 'Content-Type': 'application/zip' }, body: f });
           // (Settings opened again, with the new profile in the list: said there, the old line is gone with the old window)
           const allows = (r.allows || []).length ? `Settings that came with it: ${r.allows.join('; ')}. Change them in Library settings, Permissions, after switching to it.` : '';
-          const tell = ((open || allows) && await openSettings('profiles')) || say;
-          tell(`Imported ${r.notes} ${r.notes === 1 ? 'note' : 'notes'} into profile “${name}”. Switch to it under Profiles.${r.skipped_count ? ` ${r.skipped_count} ${r.skipped_count === 1 ? 'file was' : 'files were'} left out: ${r.skipped.slice(0, 5).join(', ')}${r.skipped_count > 5 ? ' and more' : ''}.` : ''}`, false, allows);
+          const remembers = r.remembers ? `Memory that came with it: ${r.remembers}. Read and delete it in Memory, above the chat, after switching to it.` : '';
+          const notice = [allows, remembers].filter(Boolean).join(' ');
+          const tell = ((open || notice) && await openSettings('profiles')) || say;
+          tell(`Imported ${r.notes} ${r.notes === 1 ? 'note' : 'notes'} into profile “${name}”. Switch to it under Profiles.${r.skipped_count ? ` ${r.skipped_count} ${r.skipped_count === 1 ? 'file was' : 'files were'} left out: ${r.skipped.slice(0, 5).join(', ')}${r.skipped_count > 5 ? ' and more' : ''}.` : ''}`, false, notice);
           return;
         } catch (e) {
           say(`Import failed. ${e.message}`, true);

@@ -345,7 +345,7 @@ class Memory:
 
     def read(self, name: str) -> str:
         try:
-            return self._path(name).read_text(encoding="utf-8")
+            return self._path(name).read_text(encoding="utf-8", errors="replace")
         except OSError:
             return ""
 

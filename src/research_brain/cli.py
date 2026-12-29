@@ -351,6 +351,9 @@ def cmd_import(a) -> int:
     if res["allows"]:
         print("Settings that came with this library: " + "; ".join(res["allows"])
               + ". Change them in Settings, Library settings, Permissions, after switching to it.")
+    if res["remembers"]:
+        print(f"Memory that came with this library: {res['remembers']}. Read and delete it in Memory, above the chat, "
+              "after switching to it.")
     return 0
 
 

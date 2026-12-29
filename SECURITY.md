@@ -211,6 +211,8 @@ AI answers are treated as untrusted, since text in a paper can steer them.
   confirmation that your own writing may go along with a web search does not come along, nor the one that your weeks may go to
   the AI without asking: the app asks again. What a zip does bring that acts without a click is a question's reach: one set to
   Scout or Agent looks for published papers once a day, and with your AI once a week. The import says how many there are.
+  A library's memory comes along too (`memory/about.md`: what the AI remembers about its user, sent with every question;
+  `memory/findings.md`): the import says how many lines and where to read and delete them.
   Nothing else in a zip starts by itself but the pages in its chats (above): research runs that were cut off, videos and
   code wait for a click, and jobs, automatic .bib files, slide templates and citation styles are not in a zip. The whole
   archive's compression ratio is checked once it unpacks to more than 64 MB. (After importing your own library you choose the

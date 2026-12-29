@@ -231,6 +231,7 @@ def test_an_import_says_what_was_left_out_and_what_the_library_allows(engine, si
         z.writestr("Notes/a.md", "---\nid: a\n---\nx")
         z.writestr("tools/run.sh", "x")
         z.writestr("state/privacy.json", json.dumps({"web_search": True, "web_with_attachments": True}))
+        z.writestr("memory/about.md", "# About you\n\n- [a-01234567] 2026-01-01 The user likes xenon.\n")
     name = f"theirs-{engine}-{size[0]}"
     with sync_playwright() as pw:
         b = _launch(pw, engine)
@@ -249,6 +250,7 @@ def test_an_import_says_what_was_left_out_and_what_the_library_allows(engine, si
             expect(msg).to_contain_text("Settings that came with it: the AI may search the web. Change them in")
             box = msg.locator(".dup-box")  # not a part of the small grey line: the box the app asks you to look at
             expect(box).to_contain_text("the AI may search the web")
+            expect(box).to_contain_text("Memory that came with it: 1 line about its user, which the AI gets with every question")
             page.wait_for_timeout(1500)   # Settings has gone to Profiles, and its lists have come in
             expect(box).to_be_in_viewport(ratio=1)
             hid = box.evaluate("""(e) => { const r = e.getBoundingClientRect();

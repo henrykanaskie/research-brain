@@ -394,7 +394,22 @@ def import_zip(src: Path, target: Path) -> dict:
     from .profiles import _count_notes
     notes = _count_notes(target)
     return {"files": written, "notes": notes, "skipped": skipped[:50], "skipped_count": len(skipped),
-            "manifest": manifest, "path": str(target), "allows": more_open(target / "state") + _searches(target)}
+            "manifest": manifest, "path": str(target), "allows": more_open(target / "state") + _searches(target),
+            "remembers": _remembers(target)}
+
+
+def _remembers(target: Path) -> str:
+    """What an imported library's memory (app/memory.py) tells the AI about its user, in plain words, "" when nothing:
+    your own, when it is your library; with someone else's, lines about you that you never wrote."""
+    from .memory import Memory
+    if not (target / "memory").is_dir():
+        return ""
+    mem = Memory(target / "memory")
+    about, (findings, summary) = mem.about(), mem.findings()
+    n, m = len(about["items"]) if about["on"] else 0, len(findings) + len(summary)
+    said = ([f"{n} {'lines' if n > 1 else 'line'} about its user, which the AI gets with every question as what it knows "
+             "about you"] if n else []) + ([f"{m} {'findings' if m > 1 else 'finding'} the AI can look up"] if m else [])
+    return " and ".join(said)
 
 
 def _searches(target: Path) -> list[str]:
