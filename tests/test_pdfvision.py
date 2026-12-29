@@ -308,3 +308,34 @@ def test_a_chat_about_a_paper_sends_its_pages_without_what_you_wrote_on_them(cli
         plain = {_pixels(pdfvision.render(clean, p, None)) for p in range(3)} | {
             _pixels(pdfvision.render(clean, f[0], f[2])) for f in (pdfvision.find(clean, "figure", 1), pdfvision.find(clean, "table", 1))}
         assert all(_pixels(base64.b64decode(d)) in plain for _type, d in got), q
+
+
+def test_a_huge_page_is_looked_over_as_a_small_picture(V, tmp_path, monkeypatch):
+    """The look for figures on a scan draws the page in the app's own process: a page metres wide, which a small file can
+    ask for, is drawn no larger than any other, and what is on it is still found in its place."""
+    import pypdfium2 as pdfium
+    seen, real = [], pdfium.PdfPage.render
+
+    def render(self, *a, **k):
+        bitmap = real(self, *a, **k)
+        seen.append((bitmap.width, bitmap.height))
+        return bitmap
+    monkeypatch.setattr(pdfium.PdfPage, "render", render)
+    boxes = []
+    for k in (1, 10):  # an ordinary page, and the same ten times as wide and tall
+        doc = pdfium.PdfDocument.new()
+        page = doc.new_page(600 * k, 800 * k)
+        for x, y, w, h in ((100, 300, 300, 8), (100, 300, 8, 300), (100, 592, 300, 8), (392, 300, 8, 300)):  # a frame
+            r = pdfium.PdfObject(pdfium.raw.FPDFPageObj_CreateNewRect(x * k, y * k, w * k, h * k), pdf=doc)
+            pdfium.raw.FPDFPageObj_SetFillColor(r, 0, 0, 0, 255)
+            pdfium.raw.FPDFPath_SetDrawMode(r, 1, 0)
+            page.insert_obj(r)
+        page.gen_content()
+        page.close()
+        doc.save(tmp_path / f"{k}.pdf")
+        (box,) = V.figure_blocks(tmp_path / f"{k}.pdf", 0)
+        boxes.append([v / k for v in box])
+    small, large = seen
+    assert max(small) < V.LONG_SIDE and V.LONG_SIDE - 2 <= max(large) <= V.LONG_SIDE + 2, seen
+    assert boxes[1] == pytest.approx(boxes[0], abs=8), boxes
+    assert boxes[0] == pytest.approx([100, 300, 400, 600], abs=8)
