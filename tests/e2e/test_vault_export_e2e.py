@@ -222,33 +222,39 @@ def test_export_with_a_passphrase_and_import_it_back(engine, srv, tmp_path):
             b.close()
 
 
+@pytest.mark.parametrize("size", [(1300, 844), (390, 844)], ids=["wide", "narrow"])
 @pytest.mark.parametrize("engine", ENGINES)
-def test_an_import_says_what_was_left_out_and_what_the_library_allows(engine, srv, tmp_path):
+def test_an_import_says_what_was_left_out_and_what_the_library_allows(engine, size, srv, tmp_path):
     """Settings is opened again after an import, for the new profile: what the import had to say went with the old window."""
     lib = tmp_path / "theirs.zip"
     with zipfile.ZipFile(lib, "w") as z:
         z.writestr("Notes/a.md", "---\nid: a\n---\nx")
         z.writestr("tools/run.sh", "x")
         z.writestr("state/privacy.json", json.dumps({"web_search": True, "web_with_attachments": True}))
+    name = f"theirs-{engine}-{size[0]}"
     with sync_playwright() as pw:
         b = _launch(pw, engine)
         try:
-            page = b.new_context(viewport={"width": 1400, "height": 900}, service_workers="block").new_page()
+            page = b.new_context(viewport={"width": size[0], "height": size[1]}, service_workers="block").new_page()
             page.goto(srv.base + "/")
             page.wait_for_function("window.__rb && window.__rb.openNote && window.__rbSettings")
             page.evaluate("window.__rbSettings.open('profiles')")
             with page.expect_file_chooser() as fc:
                 _press(page.get_by_role("button", name="Import a library file…"))
             fc.value.set_files(str(lib))
-            page.locator(".rb-prompt input").fill(f"theirs-{engine}")
+            page.locator(".rb-prompt input").fill(name)
             page.keyboard.press("Enter")
             msg = page.locator("#library-settings .ls-msg")
             expect(msg).to_contain_text("1 file was left out: tools/run.sh", timeout=20000)
             expect(msg).to_contain_text("Settings that came with it: the AI may search the web. Change them in")
             box = msg.locator(".dup-box")  # not a part of the small grey line: the box the app asks you to look at
             expect(box).to_contain_text("the AI may search the web")
-            expect(box).to_be_in_viewport()
-            expect(page.locator("#library-settings")).to_contain_text(f"theirs-{engine}")
-            _shot(page, f"import-says-{engine}")
+            page.wait_for_timeout(1500)   # Settings has gone to Profiles, and its lists have come in
+            expect(box).to_be_in_viewport(ratio=1)
+            hid = box.evaluate("""(e) => { const r = e.getBoundingClientRect();
+              return [[r.left + 4, r.top + 4], [r.right - 4, r.bottom - 4]].filter(([x, y]) => !e.contains(document.elementFromPoint(x, y))).length; }""")
+            assert hid == 0, "something of Settings is over the notice"
+            expect(page.locator("#library-settings")).to_contain_text(name)
+            _shot(page, f"import-says-{engine}-{size[0]}")
         finally:
             b.close()

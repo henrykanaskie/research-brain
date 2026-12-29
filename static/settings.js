@@ -70,7 +70,9 @@
   .ls-profiles .n { color: var(--ink-3); font-size: 12px; }
   .ls-profiles .cur { color: var(--red); font-size: 11.5px; }
   .ls-profiles .grow { flex: 1; }
-  .ls-msg { font: 12.5px/1.5 var(--sans); color: var(--ink-2); margin-top: 8px; }
+  /* what just happened, above the Done button and outside what scrolls: in view wherever you are in Settings */
+  .ls-msg { flex: none; max-height: 40vh; overflow-y: auto; padding: 8px 22px; border-top: 1px solid var(--rule); font: 12.5px/1.5 var(--sans); color: var(--ink-2); }
+  .ls-msg:empty { display: none; }
   .ls-usage { display: grid; grid-template-columns: repeat(7, 1fr); gap: 6px; align-items: end; height: 76px; margin: 10px 0 4px; }
   .ls-usage .b { display: flex; flex-direction: column; justify-content: flex-end; align-items: stretch; height: 100%; gap: 3px; }
   .ls-usage .stack { display: flex; flex-direction: column; min-height: 1px; border-radius: 1px 1px 0 0; overflow: hidden; }
@@ -205,7 +207,6 @@
     const say = (t, err, notice) => {  // `notice`: something to look at and not only to know, in a box of its own
       msg.replaceChildren(t, ...(notice ? [el('div', { class: 'dup-box', text: notice })] : []));
       msg.classList.toggle('err', !!err);
-      if (notice) msg.scrollIntoView({ block: 'center' });
     };
 
     // Library
@@ -468,7 +469,7 @@
     const empty = el('p', { class: 'ls-empty', hidden: true });
     const panel = el('div', { class: 'ls-panel', id: 'ls-panel', role: 'tabpanel' }, ...TABS.flatMap((t) => t.secs), empty);
     const tabsRow = el('div', { class: 'ls-tabs', role: 'tablist', 'aria-label': 'Settings sections', 'aria-orientation': 'vertical' }, ...tabBtns);
-    const main = el('div', { class: 'ls-main' }, panel, msg);
+    const main = el('div', { class: 'ls-main' }, panel);
     function show(id) {
       cur = id;
       try { localStorage.setItem('rb.settings-tab', id); } catch { /* fine */ }
@@ -508,6 +509,7 @@
       el('div', { class: 'ls-top' },
         el('div', { class: 'ls-titlebar' }, el('div', { class: 'modal-title', id: 'ls-title', text: 'Library settings' }), search)),
       el('div', { class: 'ls-body' }, tabsRow, main),
+      msg,
       el('div', { class: 'modal-actions' }, done));
     const wrap = el('div', { class: 'modal', id: 'library-settings' }, card);
     wrap.addEventListener('mousedown', (e) => { if (e.target === wrap) close(); });
