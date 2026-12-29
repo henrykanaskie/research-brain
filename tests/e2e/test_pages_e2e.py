@@ -69,6 +69,7 @@ def engine(request):
 def _answer(page, md, pending=False):
     page.evaluate("""([md, pending]) => {
       const S = window.__rb.S;
+      S.chatBusy = pending;  // as while an answer is written: the library arriving meanwhile doesn't draw the chat anew
       S.chat = [{ role: 'user', content: 'Make me a page' },
                 pending ? { role: 'assistant', pending: true, live: md, start: Date.now() } : { role: 'assistant', content: md }];
       window.__rb.renderChat();
@@ -790,6 +791,7 @@ def test_the_wait_says_the_page_is_being_planned(page):
     """Before the first word of a page the server says what is happening (app/makefast.py), and the chat shows it."""
     page.evaluate("""() => {
       const S = window.__rb.S;
+      S.chatBusy = true;
       S.chat = [{ role: 'user', content: 'Make me a page' }, { role: 'assistant', pending: true, start: Date.now() }];
       window.__rb.renderChat();
       window.dispatchEvent(new CustomEvent('rb:stream-status', { detail: { text: 'Planning the page…' } }));

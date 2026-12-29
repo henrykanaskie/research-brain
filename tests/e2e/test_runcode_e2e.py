@@ -176,11 +176,11 @@ def test_run_shows_on_finished_python_blocks_only(chat):
     expect(heads.nth(0).locator(".code-run")).to_have_text("Run")
     expect(heads.nth(2).locator(".code-run")).to_have_count(0)  # bash
     # an answer still being written has no Run (half the code would run)
-    page.evaluate("""() => { const S = window.__rb.S; S.chat.push({role:'user', content:'q2'}, {role:'assistant', pending: true, live: '```python\\nprint(3)\\n```'});
+    page.evaluate("""() => { const S = window.__rb.S; S.chatBusy = true; S.chat.push({role:'user', content:'q2'}, {role:'assistant', pending: true, live: '```python\\nprint(3)\\n```'});
       window.__rb.renderChat(); }""")
     page.wait_for_timeout(200)
     assert page.evaluate("document.querySelectorAll('#chat-log .chat-live .code-run').length") == 0
-    page.evaluate("() => { window.__rb.S.chat.pop(); window.__rb.renderChat(); }")
+    page.evaluate("() => { window.__rb.S.chat.pop(); window.__rb.S.chatBusy = false; window.__rb.renderChat(); }")
 
 
 needs_pyodide = pytest.mark.skipif(not _cdn_ok(), reason="no connection to the Pyodide CDN to fetch Python's files")

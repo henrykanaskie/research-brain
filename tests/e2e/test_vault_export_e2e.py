@@ -240,7 +240,7 @@ def test_an_import_says_what_was_left_out_and_what_the_library_allows(engine, sr
             page.keyboard.press("Enter")
             msg = page.locator("#library-settings .ls-msg")
             expect(msg).to_contain_text("1 file was left out: tools/run.sh", timeout=20000)
-            expect(msg).to_contain_text("Settings that came with it: the AI may search the web; your own writing may go along")
+            expect(msg).to_contain_text("Settings that came with it: the AI may search the web. Change them in")
             expect(page.locator("#library-settings")).to_contain_text(f"theirs-{engine}")
             _shot(page, f"import-says-{engine}")
         finally:
