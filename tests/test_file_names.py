@@ -23,6 +23,16 @@ def test_titles_become_tidy_file_names(title, want):
     assert "  " not in tidy_name(title) and "--" not in tidy_name(title)
 
 
+@pytest.mark.parametrize("letter", ["量", "अ", "😀", "é", "x"])
+def test_a_note_in_any_script_has_a_name_every_system_can_save(letter, tmp_path):
+    """90 characters of Chinese are 270 bytes, and Linux takes 255: such a note could not be saved there."""
+    from research_brain.layout import note_name
+    for note in ({"title": letter * 300}, {"type": "paper", "title": letter * 300, "year": 2024}):
+        name = note_name(note)
+        assert name.startswith(letter * 50) and len(f".{name} 12.md.tmp".encode()) <= 255
+        assert note.get("type") != "paper" or name.endswith(" (2024)")
+
+
 def test_the_save_endpoint_and_slides_use_it(data_dir):
     assert _safe_name("Results: run 2.png") == "Results run 2.png"
     from research_brain import slides as S

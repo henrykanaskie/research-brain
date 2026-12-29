@@ -44,15 +44,19 @@ NAME_MAX = 90
 # two names apart), on every computer: a library in OneDrive or Dropbox is opened on Windows too. Past it Windows can't
 # open the file unless long paths are switched on, which they aren't on a new PC: research brain then didn't start.
 PATH_MAX = 245
+# On Linux a name is at most 255 bytes, and a Chinese or Hindi letter takes three: a long title could not be saved at all.
+NAME_BYTES = 235
 
 
 def safe_name(text: str, max_len: int = NAME_MAX) -> str:
     """A title as a file name on every system: no / \\ : * ? " < > | # ^ [ ], no control characters,
-    no leading or trailing dots and spaces, at most max_len characters (cut at a word)."""
+    no leading or trailing dots and spaces, at most max_len characters (cut at a word), and in bytes at most NAME_BYTES,
+    less what max_len leaves free for a year."""
     s = _BAD.sub(" ", str(text or ""))
     s = re.sub(r"\s+", " ", s).strip(" .")
     if len(s) > max_len:
         s = s[:max_len].rsplit(" ", 1)[0].rstrip(" .") or s[:max_len].rstrip(" .")
+    s = s.encode("utf-8", "replace")[:NAME_BYTES - (NAME_MAX - max_len)].decode("utf-8", "ignore").rstrip(" .")
     if not s or _RESERVED.match(s):
         s = (s + " note").strip() if s else "Untitled"
     return s
