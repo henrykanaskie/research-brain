@@ -4,6 +4,7 @@ photos (kept as they are, and written out by the AI), and figures put into a not
 Run:  .venv/bin/python -m pytest -q tests/test_noteimport.py
 """
 import io
+import os
 import sys
 import time
 import zipfile
@@ -271,6 +272,36 @@ def test_a_scan_made_to_stall_the_app_is_refused_and_a_huge_page_is_drawn_small(
     r = client.post("/api/import/handwritten", files=[("files", ("x.pdf", (tmp_path / "wide.pdf").read_bytes(), "application/pdf"))])
     assert r.status_code == 400 and "more time or memory" in r.json()["detail"]
     assert len(client.get("/api/graph").json()["nodes"]) == before
+
+
+def test_every_picture_of_a_page_is_drawn_within_the_limits(client, tmp_path, monkeypatch):
+    """A scan's page, a page of a PDF attached to a chat and a paper's page for the AI were drawn in the app itself: a PDF
+    made for it could hold the whole app up. A page that takes too long is now a page that can't be shown."""
+    import pypdfium2 as pdfium
+
+    from research_brain import chatfiles, pdftext, pdfvision, slides_paperfig
+    doc = pdfium.PdfDocument.new()
+    for _ in range(3):
+        doc.new_page(300, 400).close()
+    doc.save(tmp_path / "x.pdf")
+    raw = (tmp_path / "x.pdf").read_bytes()
+    n = client.post("/api/import/handwritten", files=[("files", ("x.pdf", raw, "application/pdf"))]).json()
+    page = f"/api/notes/{n['id']}/scan/"
+    assert client.get(page + "3.png").content[:4] == b"\x89PNG" and client.get(page + "4.png").status_code == 404
+    assert len(ni.pdf_pages_png(tmp_path / "x.pdf")) == 3 and len(ni.pdf_pages_png(tmp_path / "x.pdf", 2)) == 2
+
+    def ways():
+        return (client.get(page + "1.png").content[:4], chatfiles._render_page({"pdf": raw}, 0), pdfvision.render(tmp_path / "x.pdf", 0))
+    assert all(w and w[:4] == b"\x89PNG" for w in ways())
+    stall = tmp_path / "stall.py"
+    stall.write_text("import time\ntime.sleep(60)\n")
+    monkeypatch.setattr(slides_paperfig, "__file__", str(stall))
+    monkeypatch.setattr(pdftext, "TIMEOUT", 0.5)
+    os.utime(tmp_path / "x.pdf", (1, 1))  # (another file to the pictures kept on disk)
+    assert client.get(page + "1.png").status_code == 400
+    assert chatfiles._render_page({"pdf": raw}, 0) is None
+    with pytest.raises(pdftext.PdfError, match="took longer"):
+        pdfvision.render(tmp_path / "x.pdf", 0)
 
 
 def test_transcribe_refuses_without_scan(client):

@@ -18,9 +18,7 @@ import html as html_mod
 import io
 import os
 import re
-import struct
 import zipfile
-import zlib
 from html.parser import HTMLParser
 from pathlib import Path, PurePosixPath
 
@@ -760,46 +758,21 @@ def images_to_pdf(jpegs: list, dest: Path) -> int:
         pdf.close()
 
 
-def _png(rgb) -> bytes:
-    """A numpy HxWx3 uint8 array as PNG (no image library needed)."""
-    h, w = rgb.shape[:2]
-    raw = b"".join(b"\x00" + rgb[y].tobytes() for y in range(h))
-    chunk = lambda t, d: struct.pack(">I", len(d)) + t + d + struct.pack(">I", zlib.crc32(t + d) & 0xFFFFFFFF)  # noqa: E731
-    return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0))
-            + chunk(b"IDAT", zlib.compress(raw, 6)) + chunk(b"IEND", b""))
-
-
-def _page_png(pdf, i: int, long_side: int) -> bytes:
-    page = pdf[i]
-    w, h = page.get_size()
-    scale = min(4.0, long_side / max(w, h, 1))  # (a poster too: a page may say it is a mile wide)
-    arr = page.render(scale=scale, rev_byteorder=True).to_numpy()
-    if arr.ndim == 2:  # grey
-        import numpy as np
-        arr = np.repeat(arr[:, :, None], 3, axis=2)
-    return _png(arr[:, :, :3].copy())
+def pdf_page_png(path: Path, i: int, long_side: int = 1400) -> bytes:
+    """Page i (from 0) as a PNG, drawn in the limited child process; IndexError past the last page."""
+    from .slides_paperfig import crop
+    return crop(path, i + 1, long_side=long_side, scale=4.0)
 
 
 def pdf_pages_png(path: Path, max_pages: int = 20, long_side: int = 1600) -> list[bytes]:
     """The first pages of a PDF as PNGs about `long_side` pixels on their long side (enough to read handwriting)."""
-    import pypdfium2 as pdfium
-    pdf = pdfium.PdfDocument(str(path))
+    out = []
     try:
-        return [_page_png(pdf, i, long_side) for i in range(min(len(pdf), max_pages))]
-    finally:
-        pdf.close()
-
-
-def pdf_page_png(path: Path, i: int, long_side: int = 1400) -> bytes:
-    """Page i (from 0) as a PNG; IndexError past the last page."""
-    import pypdfium2 as pdfium
-    pdf = pdfium.PdfDocument(str(path))
-    try:
-        if not 0 <= i < len(pdf):
-            raise IndexError(i)
-        return _page_png(pdf, i, long_side)
-    finally:
-        pdf.close()
+        while len(out) < max_pages:
+            out.append(pdf_page_png(path, len(out), long_side))
+    except IndexError:
+        pass
+    return out
 
 
 TRANSCRIBE_SYSTEM = (

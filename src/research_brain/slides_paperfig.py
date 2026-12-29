@@ -246,7 +246,7 @@ def locate_inprocess(pdf: Path, max_pages: int = MAX_PAGES) -> dict:
     return {"pages": total, "sizes": sizes, "figures": sorted(best.values(), key=order)[:MAX_FIGURES]}
 
 
-def crop_inprocess(pdf: Path, page_no: int, box, long_side: int) -> bytes:
+def crop_inprocess(pdf: Path, page_no: int, box, long_side: int, scale: float = 6.0, marks: bool = True) -> bytes:
     lay = _layout_mod()
     doc = lay.open_pdf(pdf)
     try:
@@ -256,7 +256,7 @@ def crop_inprocess(pdf: Path, page_no: int, box, long_side: int) -> bytes:
         try:
             W, H = page.get_size()
             b = tuple(box) if box else (0.0, 0.0, W, H)
-            return lay.crop_png(page, b, scale=6.0, long_side=long_side)
+            return lay.crop_png(page, b, scale=scale, long_side=long_side, marks=marks)
         finally:
             page.close()
     finally:
@@ -300,17 +300,20 @@ def locate(pdf: Path, max_pages: int = MAX_PAGES, stop=None) -> dict:
     return out
 
 
-def crop(pdf: Path, page_no: int, box=None, long_side: int = CROP_SIDE, stop=None) -> bytes:
-    """A PNG of `box` of page `page_no` (from 1), or of the whole page: drawn in the limited child process."""
+def crop(pdf: Path, page_no: int, box=None, long_side: int = CROP_SIDE, stop=None, scale: float = 6.0, marks: bool = True) -> bytes:
+    """A PNG of `box` of page `page_no` (from 1), or of the whole page, at most `scale` pixels a point: drawn in the
+    limited child process. Without `marks`, what was written on the PDF is left out. IndexError past the last page."""
     from . import pdftext
     _check_size(pdf)
     if os.environ.get("RB_PDF_INPROCESS") == "1":
-        return crop_inprocess(Path(pdf), page_no, box, long_side)
-    args = ["crop", str(pdf), str(int(page_no)), str(int(long_side))] + ([repr(float(v)) for v in box] if box else [])
+        return crop_inprocess(Path(pdf), page_no, box, long_side, scale, marks)
+    how = {"box": [float(v) for v in box] if box else None, "long_side": int(long_side), "scale": scale, "marks": marks}
     try:
-        out = _child(args, stop)
+        out = _child(["crop", str(pdf), str(int(page_no)), json.dumps(how)], stop)
     except pdftext.NoChild:
-        return crop_inprocess(Path(pdf), page_no, box, long_side)
+        return crop_inprocess(Path(pdf), page_no, box, long_side, scale, marks)
+    if out.get("no_page"):
+        raise IndexError(page_no)
     try:
         return base64.b64decode(out["png"], validate=True)
     except (KeyError, ValueError):
@@ -643,8 +646,10 @@ if __name__ == "__main__":  # the child process started by locate() and crop()
         if sys.argv[1] == "locate":
             _out = locate_inprocess(Path(sys.argv[2]), int(sys.argv[3]) if len(sys.argv) > 3 else MAX_PAGES)
         elif sys.argv[1] == "crop":
-            _box = [float(v) for v in sys.argv[5:9]] if len(sys.argv) >= 9 else None
-            _out = {"png": base64.b64encode(crop_inprocess(Path(sys.argv[2]), int(sys.argv[3]), _box, int(sys.argv[4]))).decode("ascii")}
+            try:
+                _out = {"png": base64.b64encode(crop_inprocess(Path(sys.argv[2]), int(sys.argv[3]), **json.loads(sys.argv[4]))).decode("ascii")}
+            except IndexError:
+                _out = {"no_page": True}
         else:
             _out = {"error": "unknown request"}
     except Exception as _e:  # noqa: BLE001

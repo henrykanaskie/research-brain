@@ -20,7 +20,6 @@ from __future__ import annotations
 
 import base64
 import hashlib
-import io
 import re
 from pathlib import Path
 
@@ -262,30 +261,8 @@ def render(pdf: Path, i: int, crop=None, long_side: int = LONG_SIDE) -> bytes:
     path = _cache_dir() / f"{key}.png"
     if path.is_file():
         return path.read_bytes()
-    doc = _open(pdf)
-    try:
-        if not 0 <= i < len(doc):
-            raise IndexError(i)
-        page = doc[i]
-        try:
-            W, H = page.get_size()
-            if crop:
-                l, b, r, t = crop
-                w, h = max(1.0, r - l), max(1.0, t - b)
-                margins = (l, b, W - r, H - t)
-            else:
-                w, h, margins = W, H, (0, 0, 0, 0)
-            scale = min(4.0, long_side / max(w, h))
-            img = page.render(scale=scale, crop=margins, draw_annots=False).to_pil()
-        finally:
-            page.close()
-    finally:
-        doc.close()
-    if img.mode not in ("RGB", "L"):
-        img = img.convert("RGB")
-    buf = io.BytesIO()
-    img.save(buf, format="PNG", optimize=True)
-    data = buf.getvalue()
+    from .slides_paperfig import crop as draw  # (in the limited child process)
+    data = draw(pdf, i + 1, crop, long_side, scale=4.0, marks=False)
     try:
         tmp = path.with_suffix(".tmp")
         tmp.write_bytes(data)

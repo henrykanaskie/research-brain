@@ -16,6 +16,7 @@ import hashlib
 import io
 import re
 import secrets
+import tempfile
 import threading
 from pathlib import Path
 
@@ -238,7 +239,7 @@ def _pick_pages(total: int, question: str, limit: int) -> list[int]:
 
 
 def _render_page(f: dict, idx: int) -> bytes | None:
-    """Render 0-indexed page `idx` of an attached PDF as PNG bytes, cached on the file entry."""
+    """0-indexed page `idx` of an attached PDF as a PNG, drawn in the limited child process and kept on the file entry."""
     renders = f.setdefault("renders", {})
     if idx in renders:
         return renders[idx]
@@ -246,29 +247,12 @@ def _render_page(f: dict, idx: int) -> bytes | None:
     if not pdf_bytes:
         return None
     try:
-        import pypdfium2 as pdfium
-        doc = pdfium.PdfDocument(pdf_bytes)
-        try:
-            if not (0 <= idx < len(doc)):
-                return None
-            page = doc[idx]
-            try:
-                w, h = page.get_size()
-                scale = min(2.5, LONG_SIDE / max(w, h, 1.0))
-                bm = page.render(scale=scale)
-                try:
-                    im = bm.to_pil()
-                    buf = io.BytesIO()
-                    im.save(buf, format="PNG", optimize=True)
-                    png = buf.getvalue()
-                finally:
-                    bm.close()
-            finally:
-                page.close()
-        finally:
-            doc.close()
-        renders[idx] = png
-        return png
+        from .slides_paperfig import crop
+        with tempfile.TemporaryDirectory(prefix="rb_chat_pdf_") as d:
+            path = Path(d) / "attached.pdf"
+            path.write_bytes(pdf_bytes)
+            renders[idx] = crop(path, idx + 1, long_side=LONG_SIDE, scale=2.5)
+        return renders[idx]
     except Exception as e:  # noqa: BLE001
         print(f"[research_brain] chatfiles render p.{idx + 1}: {applog.why(e)}")
         return None

@@ -311,15 +311,15 @@ def layout(page) -> Layout:
     return L
 
 
-def crop_png(page, box, scale: float = 4.0, long_side: int = 2600, pad: float = 0.0) -> bytes:
+def crop_png(page, box, scale: float = 4.0, long_side: int = 2600, pad: float = 0.0, marks: bool = True) -> bytes:
     """The `box` of the page as a PNG, drawn from the PDF at `scale` pixels a point (never more than `long_side`
-    pixels on its long side)."""
+    pixels on its long side); without `marks`, what was written or marked on the PDF is left out."""
     W, H = page.get_size()
     l, b, r, t = box
     l, b, r, t = max(0.0, l - pad), max(0.0, b - pad), min(W, r + pad), min(H, t + pad)
     w, h = max(1.0, r - l), max(1.0, t - b)
     scale = min(scale, long_side / max(w, h))
-    img = page.render(scale=scale, crop=(l, b, W - r, H - t)).to_pil()
+    img = page.render(scale=scale, crop=(l, b, W - r, H - t), draw_annots=marks).to_pil()
     if img.mode not in ("RGB", "L"):
         img = img.convert("RGB")
     buf = io.BytesIO()
