@@ -584,7 +584,7 @@ def figure_blocks(pdf: Path, i: int, dpi: float = 60) -> list[tuple]:
         page = doc[i]
         try:
             W, H = page.get_size()
-            g = np.asarray(page.render(scale=dpi / 72, grayscale=True, draw_annots=False).to_pil().convert("L"), dtype=np.uint8)
+            g = np.asarray(page.render(scale=min(dpi / 72, LONG_SIDE / max(W, H, 1)), grayscale=True, draw_annots=False).to_pil().convert("L"), dtype=np.uint8)
         finally:
             page.close()
     finally:

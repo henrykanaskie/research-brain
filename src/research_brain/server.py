@@ -36,7 +36,7 @@ from . import access as access_mod, agents, applog, papers as papers_mod, pdfmer
 from .chunks import ChunkIndex, passage_where
 from .embed import Embedder, note_text
 from .meta import one_look
-from .pdftext import extract, guess_title, why_unreadable
+from .pdftext import PdfLimit, extract, guess_title, why_unreadable
 from . import placing
 from . import programs_api
 from . import safety_api
@@ -2562,7 +2562,9 @@ async def api_import_handwritten(files: list[UploadFile] = File(...), title: str
         try:
             text, _ = await run_in_threadpool(extract, dest)
         except Exception as e:
-            try:  # a scan has no text layer: fine, as long as it opens as a PDF
+            try:  # a scan has no text layer: fine, as long as it opens as a PDF, and its pages can be read within the limits
+                if isinstance(e, PdfLimit):
+                    raise
                 import pypdfium2 as _pdfium
                 _pdfium.PdfDocument(str(dest)).close()
                 text = ""

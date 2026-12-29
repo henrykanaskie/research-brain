@@ -254,7 +254,7 @@ def _render_page(f: dict, idx: int) -> bytes | None:
             page = doc[idx]
             try:
                 w, h = page.get_size()
-                scale = min(2.5, max(0.5, LONG_SIDE / max(w, h, 1.0)))
+                scale = min(2.5, LONG_SIDE / max(w, h, 1.0))
                 bm = page.render(scale=scale)
                 try:
                     im = bm.to_pil()

@@ -249,6 +249,30 @@ def test_handwritten_pdf_scan_without_text(client, tmp_path):
     assert bad.status_code == 400
 
 
+def test_a_scan_made_to_stall_the_app_is_refused_and_a_huge_page_is_drawn_small(client, tmp_path, monkeypatch):
+    """A PDF whose text could not be read within the limits was taken for a scan with no text: opening the note then drew
+    it in the app itself, with no limit (a 1 MB file took 2 GB and three minutes). A page said to be a mile wide was drawn at
+    half its size, whatever that came to."""
+    import pypdfium2 as pdfium
+
+    from research_brain import pdftext
+    wide = pdfium.PdfDocument.new()
+    wide.new_page(14_400, 14_400).close()
+    wide.save(tmp_path / "wide.pdf")
+    n = client.post("/api/import/handwritten", files=[("files", ("wide.pdf", (tmp_path / "wide.pdf").read_bytes(), "application/pdf"))]).json()
+    png = client.get(f"/api/notes/{n['id']}/scan/1.png").content
+    assert max(int.from_bytes(png[16:20], "big"), int.from_bytes(png[20:24], "big")) == 1400
+
+    stall = tmp_path / "stall.py"
+    stall.write_text("import time\ntime.sleep(60)\n")
+    monkeypatch.setattr(pdftext, "__file__", str(stall))
+    monkeypatch.setattr(pdftext, "TIMEOUT", 0.5)
+    before = len(client.get("/api/graph").json()["nodes"])
+    r = client.post("/api/import/handwritten", files=[("files", ("x.pdf", (tmp_path / "wide.pdf").read_bytes(), "application/pdf"))])
+    assert r.status_code == 400 and "more time or memory" in r.json()["detail"]
+    assert len(client.get("/api/graph").json()["nodes"]) == before
+
+
 def test_transcribe_refuses_without_scan(client):
     nid = client.post("/api/notes", json={"type": "note", "title": "t"}).json()["id"]
     assert client.post(f"/api/notes/{nid}/transcribe").status_code == 400

@@ -43,6 +43,10 @@ class PdfError(ValueError):
     """The PDF couldn't be read safely (parser crashed, ran out of time or memory)."""
 
 
+class PdfLimit(PdfError):
+    """Reading it took more time or memory than one PDF gets."""
+
+
 def _limits():  # runs in the child between fork and exec
     try:
         import resource
@@ -296,7 +300,7 @@ def run_limited(script: Path, args: list[str], stop=None) -> bytes:
                     proc.kill()
                     stdout, stderr = proc.communicate()
                     if late:
-                        raise PdfError(f"reading it took longer than {int(TIMEOUT)} s")
+                        raise PdfLimit(f"reading it took longer than {int(TIMEOUT)} s")
                     if stopped:
                         raise PdfError("stopped")
                     break
@@ -315,7 +319,7 @@ def run_limited(script: Path, args: list[str], stop=None) -> bytes:
             except OSError:
                 pass
     if over:
-        raise PdfError("the PDF parser ran out of time or memory")
+        raise PdfLimit("the PDF parser ran out of time or memory")
     if proc.returncode != 0:
         tail = (stderr or b"").decode("utf-8", "replace").strip().splitlines()[-1:] or [f"exit {proc.returncode}"]
         # killed by a signal (the CPU or memory limit, a crash); on Windows ended by the job at its time limit,
@@ -328,7 +332,7 @@ def run_limited(script: Path, args: list[str], stop=None) -> bytes:
             import logging
             logging.getLogger(__name__).warning("the limited child ended with %s (a negative number is the signal that "
                                                 "killed it); its last line: %s", proc.returncode, tail[0][:300])
-            raise PdfError("the PDF parser ran out of time or memory")
+            raise PdfLimit("the PDF parser ran out of time or memory")
         if "not been decrypted" in tail[0] or "password" in tail[0].lower():
             raise PdfError("it needs a password. Open it, save a copy without one (print to PDF), and add that")
         raise PdfError(tail[0][:200])
@@ -360,6 +364,8 @@ def why_unreadable(path: Path, error: BaseException | str = "") -> str:
         if head[:2] == b"PK":
             return "it isn't really a PDF: it's a zip file (or a Word or similar document) with a .pdf name"
         return "it isn't really a PDF: the file holds something else under a .pdf name"
+    if isinstance(error, PdfLimit):
+        return "reading it takes more time or memory than one PDF may have (it may be damaged, or made to crash the app)"
     msg = f"{type(error).__name__}: {error}".lower() if isinstance(error, BaseException) else str(error).lower()
     if "password" in msg or "decrypt" in msg or "encrypt" in msg:
         return "it's locked with a password; open it, save an unlocked copy and add that"

@@ -772,7 +772,7 @@ def _png(rgb) -> bytes:
 def _page_png(pdf, i: int, long_side: int) -> bytes:
     page = pdf[i]
     w, h = page.get_size()
-    scale = max(0.5, min(4.0, long_side / max(w, h, 1)))
+    scale = min(4.0, long_side / max(w, h, 1))  # (a poster too: a page may say it is a mile wide)
     arr = page.render(scale=scale, rev_byteorder=True).to_numpy()
     if arr.ndim == 2:  # grey
         import numpy as np
