@@ -105,3 +105,27 @@ def test_an_answer_just_written_is_fixed_once_and_what_the_ai_gave_is_not_sent_a
     page.wait_for_timeout(2500)
     assert sorted(a["lang"] for a in page.asked) == ["chart", "page"], [a["lang"] for a in page.asked]
     assert not any(a["asked"] for a in page.asked)
+
+
+def test_a_picture_in_an_answer_asks_the_app_for_nothing_but_pictures(page, srv):
+    """A picture is asked for as soon as it is shown: one with the address of a search or an export did that."""
+    sent = []
+    page.on("request", lambda r: sent.append(r.url.replace(srv.base, "")) if "/api/" in r.url or "/attachments/" in r.url else None)
+    _show(page, "![one](/api/references/lineage?doi=10.1/secret) ![two](/static/../api/vault/export) ![three](/%61pi/vault/export)"
+                " ![mine](/attachments/none.png) done")
+    expect(page.locator("#chat-log .msg.assistant").last).to_contain_text("done")
+    page.wait_for_timeout(700)
+    assert not [u for u in sent if "lineage" in u or "vault" in u], sent
+    assert any("/attachments/none.png" in u for u in sent)
+    assert page.locator("#chat-log .msg.assistant img").count() == 1
+    # and the server says no by itself, whatever makes the picture, in both engines
+    tried = page.evaluate("""async () => { const seen = [];
+      for (const u of ['/api/status', '/static/icons/favicon-32.png']) seen.push(await new Promise((r) => { const i = new Image(); i.onload = () => r('shown'); i.onerror = () => r('no'); i.src = u + '?x=1'; }));
+      return seen; }""")
+    assert tried == ["no", "shown"]
+
+
+def test_the_server_refuses_what_a_picture_asks_for(page, srv):
+    with page.expect_response(lambda r: "/api/status?picture" in r.url) as got:
+        page.evaluate("() => { const i = new Image(); i.src = '/api/status?picture'; document.body.append(i); }")
+    assert got.value.status == 403

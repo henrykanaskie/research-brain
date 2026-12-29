@@ -1065,3 +1065,38 @@ def test_work_folders_left_by_runs_that_were_cut_off_are_removed_and_nothing_els
     assert not any(p.exists() for p in left) and all(p.exists() for p in kept)
     assert (base / "claude").is_dir() and (base / "video_studio").is_dir() and (base / "note_ab12cd34").is_file()
     assert (outside / "keep.txt").read_text() == "the owner's"      # a link in a work folder is removed, not followed
+
+
+# ---------------------------------------------------------------- what showing something may ask for
+SHOWS = {"/static": "image", "/attachments/{name}": "image", "/api/notes/{nid}/scan/{page}.png": "image",
+         "/api/pdfitems/{nid}/image/{name}": "image", "/api/slides/asset/{key}": "image", "/api/slides/style/logo": "image",
+         "/api/slides/paperfig/{nid}/image": "image", "/api/manim/video/{vid}.mp4": "video",
+         "/api/pyodide/files/{name}": "script"}   # (the Python sandbox's own files, whatever asks)
+
+
+def test_a_picture_in_an_answer_gets_a_picture_and_no_other_route_answers_it(tmp_path, monkeypatch):
+    """![x](/api/references/lineage?doi=...) looked the DOI up on the internet as soon as it was shown, and
+    ![x](/api/vault/export) packed the whole library. Every route of the app is tried here: a new one is refused until it
+    is listed as one that serves something to show."""
+    import re
+
+    from research_brain import security
+    from test_localauth import routes
+    server = load_server(monkeypatch, tmp_path)
+    mw = security.SecurityMiddleware(server.app)
+    seen = set()
+    for path, methods, _kind in routes(server.app):
+        if "GET" not in methods:
+            continue
+        seen.add(path)
+        at = re.sub(r"\{[^}]+\}", "x", path) + ("/app.js" if path == "/static" else "")
+        for dest in ("image", "audio", "video", "track", "object", "embed", "style", "font", "script"):
+            got = mw.check({"type": "http", "method": "GET", "path": at, "client": ("testclient", 5000), "server": ("testserver", 80),
+                            "scheme": "http", "headers": [(b"host", b"testserver"), (b"sec-fetch-site", b"same-origin"),
+                                                          (b"sec-fetch-dest", dest.encode())]})
+            refused = bool(got and "can't be used as" in got[1])
+            if path in SHOWS and dest == SHOWS[path]:
+                assert not refused, (path, dest)
+            elif path not in ("/static", "/api/pyodide/files/{name}"):
+                assert refused, f"{path} answers a request made by showing a {dest}"
+    assert set(SHOWS) <= seen and len(seen) > 120

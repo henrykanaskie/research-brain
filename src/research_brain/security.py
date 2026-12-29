@@ -61,6 +61,21 @@ RAW_BODY_PATHS = {
 }
 MB = 1 << 20
 
+# What a page loads just by showing something: a picture, a sound, a style. An answer or a note can hold a picture with
+# any address, so such a request gets only what is there to be shown this way, and every other route refuses it
+# (tests/test_security.py goes through the app's own list of routes). A browser without Sec-Fetch-Dest (Safari before
+# 16.4) isn't held by this; there static/latex-editor.js leaves out pictures from other addresses of the app.
+SHOWN = {"image", "audio", "video", "track", "object", "embed", "style", "font", "script", "xslt",
+         "audioworklet", "paintworklet"}
+SHOWABLE = (
+    (re.compile(r"/static/.+"), SHOWN),
+    (re.compile(r"/attachments/[^/]+"), {"image"}),                       # a picture in a note
+    (re.compile(r"/api/notes/[^/]+/scan/[^/]+\.png"), {"image"}),        # a page of handwriting
+    (re.compile(r"/api/pdfitems/[^/]+/image/[^/]+"), {"image"}),          # a figure or table kept from a PDF
+    (re.compile(r"/api/slides/(?:asset/[^/]+|style/logo|paperfig/[^/]+/image)"), {"image"}),
+    (re.compile(r"/api/manim/video/[^/]+\.mp4"), {"video"}),
+)
+
 # The pinned id of the research_brain extension: derived from the public "key" in extension/manifest.json
 # (Chrome computes the same id from it, wherever the unpacked folder lives). Fallback if the file is missing.
 DEFAULT_EXTENSION_ID = "jjgkmeojpgkgonllpcgmoldlmbckaaia"
@@ -355,6 +370,9 @@ class SecurityMiddleware:
                               and headers.get("sec-fetch-dest", "document") in ("document", ""))
                 if not navigation:
                     return 403, "Cross-site requests are not allowed"
+        dest = headers.get("sec-fetch-dest", "").lower()
+        if dest in SHOWN and not any(rx.fullmatch(path) and dest in kinds for rx, kinds in SHOWABLE):
+            return 403, f"This address can't be used as {'an' if dest[0] in 'aeiou' else 'a'} {dest}"
         if method not in SAFE_METHODS:
             clen = headers.get("content-length", "")
             has_body = (clen.strip() not in ("", "0")) or "chunked" in headers.get("transfer-encoding", "").lower()

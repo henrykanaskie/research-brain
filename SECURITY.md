@@ -53,7 +53,9 @@ Every request passes these checks before any endpoint runs:
   (`Origin: null`) and other extensions get `403`, also for reads and CORS preflights.
 - **Fetch metadata.** A browser request without an Origin that says `Sec-Fetch-Site: cross-site` or
   `same-site` is refused unless it is a top-level navigation (you clicking a link to the app). This stops
-  `<img>`, `<script>` and `no-cors` reads, which carry no Origin.
+  `<img>`, `<script>` and `no-cors` reads, which carry no Origin. The app's own pages are held to it too: a request made
+  by showing something (`Sec-Fetch-Dest: image`, a sound, a style, a script) gets only the files that are there for it
+  (`SHOWABLE`), so a picture in an answer can't make the app search, export or look anything up.
 - **Body type.** Anything that changes data (POST, PUT, PATCH, DELETE with a body) must be
   `application/json`, or `multipart/form-data` on the seven upload endpoints (`UPLOAD_PATHS`: PDFs, a file for a chat, notes
   to import, handwriting, a slide template, a logo), or the one fixed type of a raw-body endpoint (a PDF, a zip, a picture, a sound). `text/plain` and form-encoded bodies,
@@ -221,8 +223,7 @@ AI answers are treated as untrusted, since text in a paper can steer them.
 - **The extension's annotate mode** ignores events a page script makes (`isTrusted`), so a page can't save text
   of its choosing as your highlight.
 
-Known limits: an ordinary link in an answer still goes where it says when you click it; a note can make
-same-origin GET requests with a relative image URL; exported reading-list sites have no CSP.
+Known limits: an ordinary link in an answer still goes where it says when you click it; exported reading-list sites have no CSP.
 
 ## Imported files and URLs
 

@@ -9,7 +9,8 @@ Every request first passes the checks in src/research_brain/security.py (SECURIT
   this computer, else **403**.
 - An `Origin`, if sent, must be this app (same host and port) or the research_brain extension, else **403**.
   Browser requests with `Sec-Fetch-Site: cross-site`/`same-site` and no Origin get **403** unless they are
-  top-level navigations. Clients that send neither header (curl, scripts) are fine.
+  top-level navigations. One that says it is for showing something (`Sec-Fetch-Dest: image`, `video`, `style`, ...)
+  gets **403** except on the routes in `SHOWABLE` (src/research_brain/security.py). Clients that send neither header (curl, scripts) are fine.
 - POST/PUT/PATCH/DELETE bodies must be `application/json` (or `multipart/form-data` on the PDF uploads,
   `application/pdf` / `application/zip` on the raw-body imports), else **415**.
 - Bodies over `RB_MAX_JSON_MB` (16) or uploads over `RB_MAX_UPLOAD_MB` (300) get **413**.

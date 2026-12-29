@@ -165,6 +165,13 @@
     return s; // relative: /path, #frag, ./x, x.html
   }
 
+  /** Whether an address may be a picture's: one of the app's own only when it serves pictures. A picture is asked for as
+   *  soon as it is shown, and the app's other addresses do things (app/security.py SHOWABLE refuses them too). */
+  const PICTURES = /^\/(attachments|static)\/|^\/api\/(notes\/[^/]+\/scan|pdfitems\/[^/]+\/image|slides\/(asset|style\/logo|paperfig))\b/;
+  function picture(href) {
+    try { const u = new URL(href, location.href); return u.origin !== location.origin || !/^http/.test(u.protocol) || PICTURES.test(u.pathname); } catch { return false; }
+  }
+
   // ---- code blocks: a header with the language and a Copy button (static/codeblocks.js copies the code exactly),
   // and the code coloured by highlight.js (static/vendor/highlight). The same text always draws the same HTML, so a
   // streaming answer's finished blocks are left as they are (static/app.js patchLive compares them).
@@ -237,7 +244,7 @@
         image(href, title, text) {
           if (href && typeof href === 'object') { title = href.title; text = href.text; href = href.href; }
           const u = safeUrl(unesc(href));
-          if (!u) return esc(text || '');
+          if (!u || !picture(u)) return esc(text || '');
           return `<img src="${esc(u)}" alt="${esc(unesc(text || ''))}" style="max-width:100%">`;
         },
       },
