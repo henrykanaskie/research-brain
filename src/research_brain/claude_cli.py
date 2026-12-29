@@ -202,9 +202,11 @@ def _error(last_err: str) -> ClaudeError:
 # Environment variables that could load code into the CLI or change what it may do; never passed on.
 # (RB_AGENT_* too: the MCP bridge gets its URL and token from the generated --mcp-config only.)
 ENV_DROP = ("NODE_OPTIONS", "NODE_PATH", "ELECTRON_RUN_AS_NODE")
-# Set on every call: no claude.ai connectors (MCP servers from your account), no telemetry/autoupdate traffic.
-ENV_FORCE = {"ENABLE_CLAUDEAI_MCP_SERVERS": "false", "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1",
-             "DISABLE_TELEMETRY": "1", "DISABLE_ERROR_REPORTING": "1", "DISABLE_AUTOUPDATER": "1"}
+# Set on every call: no claude.ai connectors (MCP servers from your account), no file put into the message because a
+# paper's text says "@/its/path" (Claude Code attaches what an @ mention names), no telemetry/autoupdate traffic.
+ENV_FORCE = {"ENABLE_CLAUDEAI_MCP_SERVERS": "false", "CLAUDE_CODE_DISABLE_FILE_MENTIONS": "1",
+             "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1", "DISABLE_TELEMETRY": "1", "DISABLE_ERROR_REPORTING": "1",
+             "DISABLE_AUTOUPDATER": "1"}
 
 
 def _env() -> dict:

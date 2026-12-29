@@ -478,6 +478,8 @@ def test_claude_cli_is_locked_down_in_a_private_folder(tmp_path, monkeypatch):
     env = got["env"]
     assert "NODE_OPTIONS" not in env and "RB_AGENT_DEV_TOKEN" not in env and "ANTHROPIC_API_KEY" not in env
     assert env["ENABLE_CLAUDEAI_MCP_SERVERS"] == "false" and env["DISABLE_TELEMETRY"] == "1"
+    # "@/a/path" in a paper is Claude Code's own way of attaching that file to the message: switched off
+    assert env["CLAUDE_CODE_DISABLE_FILE_MENTIONS"] == "1"
     # the working directory is private and no folder above it is writable by other users,
     # so nobody can plant a CLAUDE.md the CLI would pick up from a parent folder (e.g. /tmp/CLAUDE.md)
     cwd = Path(got["cwd"])
@@ -568,19 +570,20 @@ def test_what_a_claude_that_would_not_start_said_is_waited_for(tmp_path, monkeyp
         list(claude_cli.run_agent("q", "ctx", "sys", {"mcpServers": {}}, ["mcp__rb__search"]))
 
 
+SAID = {"q": "q", "ctx": "ctx", "sys": "sys"}  # what those calls say
 # every way the app starts Claude Code: the function that writes the command line -> (a call, its built-in tools)
 CLAUDE_STARTS = {
-    "claude_cli.ask_stream": (lambda c, d: list(c.ask_stream("q", "ctx", "sys", model="m", effort="low")), ""),
-    "claude_cli.ask_images": (lambda c, d: c.ask_images("q", [("image/png", "")], "sys", "m", "low"), ""),
-    "claude_cli.ask_images_stream": (lambda c, d: list(c.ask_images_stream("q", [("image/png", "")], "sys", "m")), ""),
-    "claude_cli.agent_command": (lambda c, d: list(c.run_agent("q", "ctx", "sys", {}, ["mcp__rb__search"])), ""),
+    "claude_cli.ask_stream": (lambda c, d: list(c.ask_stream(SAID["q"], SAID["ctx"], SAID["sys"], model="m", effort="low")), ""),
+    "claude_cli.ask_images": (lambda c, d: c.ask_images(SAID["q"], [("image/png", "")], SAID["sys"], "m", "low"), ""),
+    "claude_cli.ask_images_stream": (lambda c, d: list(c.ask_images_stream(SAID["q"], [("image/png", "")], SAID["sys"], "m")), ""),
+    "claude_cli.agent_command": (lambda c, d: list(c.run_agent(SAID["q"], SAID["ctx"], SAID["sys"], {}, ["mcp__rb__search"])), ""),
     "chat_session.LiveSession.__init__": (lambda c, d: _live_session(), ""),
     "agent_video._build_cmd": (lambda c, d: _studio_start(d), "Bash,Read,Write,Edit,Glob,Grep"),
 }
 # the same calls with the globe on: the two web tools and no other, whatever is asked for
 CLAUDE_WEB = {
-    "claude_cli.ask_stream": lambda c: list(c.ask_stream("q", tools=["WebSearch", "Bash", "WebFetch"])),
-    "claude_cli.ask_images_stream": lambda c: list(c.ask_images_stream("q", [], tools=["WebSearch", "Bash", "WebFetch"])),
+    "claude_cli.ask_stream": lambda c: list(c.ask_stream(SAID["q"], tools=["WebSearch", "Bash", "WebFetch"])),
+    "claude_cli.ask_images_stream": lambda c: list(c.ask_images_stream(SAID["q"], [], tools=["WebSearch", "Bash", "WebFetch"])),
 }
 DENIED = ["mcp__claude-in-chrome__*", "mcp__Claude_in_Chrome__*", "mcp__Claude_Browser__*", "mcp__computer-use__*", "mcp__ide__*"]
 # switches that open nothing; any other one a command line gains has to be judged here first
@@ -590,12 +593,12 @@ HARMLESS = {"-p", "--input-format", "--output-format", "--verbose", "--include-p
 
 def _live_session():
     from research_brain import chat_session
-    return list(chat_session.LiveSession("t", "claude", "m", "sys").turn("q"))
+    return list(chat_session.LiveSession("t", "claude", "m", SAID["sys"]).turn(SAID["q"]))
 
 
 def _studio_start(folder):
     from research_brain import agent_video, claude_cli
-    agent_video._run_studio_job(folder, "claude", claude_cli.find_claude(), "m", "q", "brief")
+    agent_video._run_studio_job(folder, "claude", claude_cli.find_claude(), "m", SAID["q"], SAID["ctx"])
     raise RuntimeError(agent_video._job["error"])
 
 
@@ -626,10 +629,11 @@ def test_every_way_claude_is_started_has_the_whole_lockdown(tmp_path, monkeypatc
                     found.add(f"{name}.{prefix}{f.name}")
     assert found == set(CLAUDE_STARTS), "a way to start Claude Code that this test doesn't check"
 
-    starts = []
+    starts, envs = [], []
 
     def start(cmd, *a, **k):
         starts.append(list(cmd))
+        envs.append(k["env"])
         raise OSError("not started")
     monkeypatch.delenv("RB_FAKE_CLAUDE", raising=False)
     monkeypatch.setattr(claude_cli, "find_claude", lambda: "claude")
@@ -637,21 +641,26 @@ def test_every_way_claude_is_started_has_the_whole_lockdown(tmp_path, monkeypatc
     monkeypatch.setattr(subprocess, "Popen", start)
     calls = [(n, call, tools) for n, (call, tools) in CLAUDE_STARTS.items()]
     calls += [(n, lambda c, d, call=call: call(c), "WebSearch,WebFetch") for n, call in CLAUDE_WEB.items()]
-    for name, call, tools in calls:
-        starts.clear()
-        with pytest.raises((claude_cli.ClaudeError, RuntimeError, OSError)):
-            call(claude_cli, tmp_path)
-        assert len(starts) == 1, name
-        got = _switches(starts[0])
-        want = {"--tools": [tools], "--permission-mode": ["dontAsk"], "--setting-sources": [""], "--strict-mcp-config": [],
-                "--no-chrome": [], "--disable-slash-commands": [], "--no-session-persistence": [],
-                "--disallowedTools": ["mcp__*", *DENIED]}
-        if tools:
-            want["--allowedTools"] = tools.split(",")
-        if name == "claude_cli.agent_command":  # Research: the app's own library tools, and only those
-            want.update({"--allowedTools": ["mcp__rb__search"], "--disallowedTools": DENIED})
-            assert Path(got.pop("--mcp-config")[0]).name == "mcp.json"
-        assert {k: v for k, v in got.items() if k not in HARMLESS} == want, name
+    from test_agent_cli_adapters import HOSTILE_TEXT
+    for text in ("", *HOSTILE_TEXT.values()):  # the same whatever a paper, a note or an earlier answer says
+        for part, before in (("q", ""), ("ctx", ""), ("sys", "sys ")):
+            monkeypatch.setitem(SAID, part, before + (text or part))
+        for name, call, tools in calls:
+            starts.clear()
+            with pytest.raises((claude_cli.ClaudeError, RuntimeError, OSError)):
+                call(claude_cli, tmp_path)
+            assert len(starts) == 1, name
+            assert {k: envs[-1].get(k) for k in claude_cli.ENV_FORCE} == claude_cli.ENV_FORCE, name
+            got = _switches(starts[0])
+            want = {"--tools": [tools], "--permission-mode": ["dontAsk"], "--setting-sources": [""], "--strict-mcp-config": [],
+                    "--no-chrome": [], "--disable-slash-commands": [], "--no-session-persistence": [],
+                    "--disallowedTools": ["mcp__*", *DENIED]}
+            if tools:
+                want["--allowedTools"] = tools.split(",")
+            if name == "claude_cli.agent_command":  # Research: the app's own library tools, and only those
+                want.update({"--allowedTools": ["mcp__rb__search"], "--disallowedTools": DENIED})
+                assert Path(got.pop("--mcp-config")[0]).name == "mcp.json"
+            assert {k: v for k, v in got.items() if k not in HARMLESS} == want, name
 
 
 # a Claude Code that reports a tool too many, answers before its tool list, or calls a tool it did not report
