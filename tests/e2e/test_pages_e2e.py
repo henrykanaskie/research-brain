@@ -1168,6 +1168,39 @@ def test_a_page_cant_call_out_over_webrtc(internet, page, listener, way):
     assert got == [], way
 
 
+def test_a_page_keeps_no_frame_without_trusted_types_either(engine, srv):
+    """In a browser without Trusted Types (Safari before 26) the lock's watcher is what takes a page's own frames away, and
+    with them the WebRTC of a window the lock never ran in. The page's policy is off here, so only the lock can do it."""
+    ctx = engine.new_context(viewport={"width": 1300, "height": 900}, service_workers="block")
+    ctx.set_default_timeout(15_000)
+    ctx.add_init_script("try { delete window.trustedTypes; } catch (e) {} Object.defineProperty(window, 'trustedTypes', { value: undefined });")
+    p = ctx.new_page()
+
+    def older(route):   # (the policy as such a browser reads it: the words it doesn't know left out)
+        r = route.fetch()
+        csp = r.headers["content-security-policy"].replace("trusted-types default; require-trusted-types-for 'script'", "")
+        assert "trusted-types" not in csp
+        route.fulfill(response=r, headers={**r.headers, "content-security-policy": csp})
+    p.route("**/pageframe*", older)
+    p.goto(srv.base + "/")
+    p.wait_for_function("window.__rb && window.__rb.S && window.RBBlocks && window.RBBlocks.get('page')")
+    p.locator("#btn-chat").click()
+    js = """const said = [], tick = () => new Promise((r) => setTimeout(r, 50));
+const F = 'iframe,frame,object,embed,fencedframe', root = document.createElement('div'); document.body.append(root);
+const tree = document.createElement('div'); document.body.append(tree); const sh = tree.attachShadow({ mode: 'open' });
+(async () => { await tick(); said.push('types=' + typeof window.trustedTypes, 'inpage=' + document.querySelectorAll(F).length);
+  root.innerHTML = '<p><iframe></iframe></p>'; await tick(); said.push('html=' + root.querySelectorAll(F).length);
+  root.append(document.createElement('iframe'), document.createElement('object')); await tick(); said.push('made=' + root.querySelectorAll(F).length);
+  sh.innerHTML = '<div><embed></div>'; sh.append(document.createElement('iframe')); await tick(); said.push('shadow=' + sh.querySelectorAll(F).length);
+  said.push('windows=' + window.length, 'rtc=' + typeof window.RTCPeerConnection);
+  document.getElementById('said').textContent = said.join(' '); })();"""
+    _answer(p, f"```page\n<!doctype html><html><head><title>Frames</title></head><body><p id=\"said\"></p><iframe></iframe><script>{js}</script></body></html>\n```")
+    try:
+        expect(_frame(p).locator("#said")).to_have_text("types=undefined inpage=0 html=0 made=0 shadow=0 windows=0 rtc=undefined", timeout=15000)
+    finally:
+        ctx.close()
+
+
 # Every other way a web page has to send something: all of these at once, then those that move the page away or open a window, one by one.
 AT_ONCE = """
 const url = (n) => U + n, add = (tag, props, where) => { const e = document.createElement(tag); Object.assign(e, props); (where || document.body).appendChild(e); return e; };

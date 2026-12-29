@@ -202,6 +202,24 @@ def test_a_chart_loads_nothing_and_its_marks_link_nowhere(page, srv):
     _clean(page)
 
 
+def test_the_loader_of_a_drawn_chart_loads_nothing_and_opens_nothing(page, srv):
+    """Asked itself, on the chart as it stands: the checks before it (static/figures.js checkSpec, the href that is taken
+    out) keep most specs from ever reaching it, so nothing noticed when it was a plain loader."""
+    answer = _ask(page, srv, "\n\n".join([fence("chart", json.dumps({"kind": "bar", "data": [{"k": "A", "v": 5}, {"k": "B", "v": 8}],
+                                                                     "x": "k", "y": "v"})), "END-OF-ANSWER"]))
+    expect(answer.locator(".md-visual-chart svg").first).to_be_attached(timeout=30_000)
+    said = page.evaluate("""async () => {
+      const view = [...document.querySelectorAll('#chat-log .md-visual-chart *')].map((e) => e._rbView).find(Boolean);
+      const l = view.loader(), ask = (p) => p.then(() => 'yes', () => 'no'), out = {};
+      out.api = await ask(l.load('/api/status')); out.site = await ask(l.load('https://attacker.test/x.json'));
+      out.link = await ask(l.sanitize('https://attacker.test/?q=1', { context: 'href' }));
+      out.own = await ask(l.sanitize('/api/vault/export', { context: 'image' }));
+      out.picture = await ask(l.sanitize('data:image/png;base64,AA', { context: 'image' }));
+      return out; }""")
+    assert said == {"api": "no", "site": "no", "link": "no", "own": "no", "picture": "yes"}
+    _clean(page)
+
+
 def test_saving_a_hostile_svg_loads_and_runs_nothing(page, srv):
     """An ```svg block is shown as an <img> (inert); saving it (SVG, PNG) puts it into the page to measure it. That
     copy is made inert first, and the saved file keeps no script, handler or remote reference."""
