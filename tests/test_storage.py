@@ -505,6 +505,30 @@ def test_a_library_zip_keeps_every_file_whatever_it_is_called(tmp_path):
         assert (tmp_path / "moved" / "Notes" / "either\\or.md").read_text().endswith("mine")
 
 
+def test_an_import_says_what_the_librarys_own_settings_allow(dirs, monkeypatch):
+    """The settings in state/privacy.json come with a library, so your own can be moved. From someone else they had web
+    search on, already confirmed, and nothing private by default, without a word about it."""
+    from research_brain import privacy, vaultzip
+    c, server = load_server(monkeypatch, vault=dirs / "v")
+    note = ("Notes/a.md", "---\nid: a\n---\nx")
+    wide = {"private_by_default": ["paper"], "web_search": True, "web_with_attachments": True, "private_ok_for_local_ai": True}
+    all_of_it = ["the AI may read new notes and questions and highlights of yours unless you mark them private",
+                 "the AI may search the web", "your own writing may go along with a web search without asking you first",
+                 "an AI on this computer may read private items"]
+    for i, (settings, says) in enumerate([(wide, all_of_it), ({"web_search": True}, all_of_it[1:2]), (None, []), ([1], []),
+                                          ({"private_by_default": ["note", "question"]}, [])]):
+        z = _zip(dirs / f"{i}.zip", [note] + ([("state/privacy.json", json.dumps(settings))] if settings else []))
+        r = c.post(f"/api/vault/import?profile=p{i}", content=z.read_bytes(), headers={"Content-Type": "application/zip"})
+        assert r.json()["allows"] == says, settings
+    lib = dirs / "data" / "profiles" / "p0"
+    monkeypatch.setattr(privacy, "_store", type("S", (), {"root": lib}))
+    monkeypatch.setattr(privacy, "_settings_cache", None)
+    got = privacy.settings()  # as they were in the library: nothing is changed for you
+    assert got["web_search"] and got["web_with_attachments"] and got["private_by_default"] == ["paper"]
+    r = _cli("import", str(dirs / "0.zip"), "--profile", "cli", env={"RB_DATA_DIR": str(dirs / "data")})
+    assert r.returncode == 0 and "Settings that came with this library: the AI may read" in r.stdout, r.stdout + r.stderr
+
+
 def test_a_library_zip_that_cannot_be_unpacked_says_which_file_and_leaves_nothing(dirs, monkeypatch):
     """A password, a damaged file, an unknown packing, a name too long for this disk, a file where a folder should be: each
     was a bare server error, and left an empty profile whose name was then taken."""

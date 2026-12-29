@@ -363,10 +363,11 @@ def import_zip(src: Path, target: Path) -> dict:
             shutil.rmtree(tmp, ignore_errors=True)
             raise
     _documents_out(target)
+    from .privacy import more_open
     from .profiles import _count_notes
     notes = _count_notes(target)
     return {"files": written, "notes": notes, "skipped": skipped[:50], "skipped_count": len(skipped),
-            "manifest": manifest, "path": str(target)}
+            "manifest": manifest, "path": str(target), "allows": more_open(target / "state")}
 
 
 def _documents_out(target: Path) -> None:

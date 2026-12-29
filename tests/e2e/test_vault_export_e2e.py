@@ -216,3 +216,32 @@ def test_export_with_a_passphrase_and_import_it_back(engine, srv, tmp_path):
             assert not errors, errors
         finally:
             b.close()
+
+
+@pytest.mark.parametrize("engine", ENGINES)
+def test_an_import_says_what_was_left_out_and_what_the_library_allows(engine, srv, tmp_path):
+    """Settings is opened again after an import, for the new profile: what the import had to say went with the old window."""
+    lib = tmp_path / "theirs.zip"
+    with zipfile.ZipFile(lib, "w") as z:
+        z.writestr("Notes/a.md", "---\nid: a\n---\nx")
+        z.writestr("tools/run.sh", "x")
+        z.writestr("state/privacy.json", json.dumps({"web_search": True, "web_with_attachments": True}))
+    with sync_playwright() as pw:
+        b = getattr(pw, engine).launch()
+        try:
+            page = b.new_context(viewport={"width": 1400, "height": 900}, service_workers="block").new_page()
+            page.goto(srv.base + "/")
+            page.wait_for_function("window.__rb && window.__rb.openNote && window.__rbSettings")
+            page.evaluate("window.__rbSettings.open('profiles')")
+            with page.expect_file_chooser() as fc:
+                _press(page.get_by_role("button", name="Import a library file…"))
+            fc.value.set_files(str(lib))
+            page.locator(".rb-prompt input").fill(f"theirs-{engine}")
+            page.keyboard.press("Enter")
+            msg = page.locator("#library-settings .ls-msg")
+            expect(msg).to_contain_text("1 file was left out: tools/run.sh", timeout=20000)
+            expect(msg).to_contain_text("Settings that came with it: the AI may search the web; your own writing may go along")
+            expect(page.locator("#library-settings")).to_contain_text(f"theirs-{engine}")
+            _shot(page, f"import-says-{engine}")
+        finally:
+            b.close()

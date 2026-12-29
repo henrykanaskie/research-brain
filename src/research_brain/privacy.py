@@ -164,22 +164,44 @@ def settings() -> dict:
                 data = fsio.load_json(d / SETTINGS_FILE)
             except OSError:
                 data = {}
-        out = {"private_by_default": list(DEFAULTS["private_by_default"]),
-               "private_ok_for_local_ai": bool(DEFAULTS["private_ok_for_local_ai"]),
-               "web_search": bool(DEFAULTS["web_search"])}
-        if isinstance(data.get("web_search"), bool):
-            out["web_search"] = data["web_search"]
-        out["web_with_attachments"] = bool(data.get("web_with_attachments", False))
-        kinds = data.get("private_by_default")
-        if isinstance(kinds, list):
-            kinds = sorted({str(k).strip().lower() for k in kinds if str(k).strip()})
-            # saved with the first defaults and never changed since: those were the defaults, not a choice
-            if not (kinds == OLD_DEFAULT_PRIVATE and data.get("defaults") is None):
-                out["private_by_default"] = kinds
-        if isinstance(data.get("private_ok_for_local_ai"), bool):
-            out["private_ok_for_local_ai"] = data["private_ok_for_local_ai"]
+        out = _settings_from(data)
         _settings_cache = out
         return dict(out, private_by_default=list(out["private_by_default"]))
+
+
+def _settings_from(data: dict) -> dict:
+    """What a privacy.json holds, defaults filled in."""
+    out = {"private_by_default": list(DEFAULTS["private_by_default"]),
+           "private_ok_for_local_ai": bool(DEFAULTS["private_ok_for_local_ai"]),
+           "web_search": bool(DEFAULTS["web_search"])}
+    if isinstance(data.get("web_search"), bool):
+        out["web_search"] = data["web_search"]
+    out["web_with_attachments"] = bool(data.get("web_with_attachments", False))
+    kinds = data.get("private_by_default")
+    if isinstance(kinds, list):
+        kinds = sorted({str(k).strip().lower() for k in kinds if str(k).strip()})
+        # saved with the first defaults and never changed since: those were the defaults, not a choice
+        if not (kinds == OLD_DEFAULT_PRIVATE and data.get("defaults") is None):
+            out["private_by_default"] = kinds
+    if isinstance(data.get("private_ok_for_local_ai"), bool):
+        out["private_ok_for_local_ai"] = data["private_ok_for_local_ai"]
+    return out
+
+
+def more_open(state: Path) -> list[str]:
+    """What the privacy.json in a library's state folder allows beyond a new library's settings, in plain words: told
+    when a library comes from a file, since the person who opened it to all this may be someone else."""
+    try:
+        data = json.loads((state / SETTINGS_FILE).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return []
+    s = _settings_from(data if isinstance(data, dict) else {})
+    words = {"note": "notes", "question": "questions", "fragment": "highlights"}
+    shared = [words[k] for k in ("note", "question", "fragment") if k not in s["private_by_default"]]
+    return ([f"the AI may read new {' and '.join(shared)} of yours unless you mark them private"] if shared else []) + [
+        said for key, said in (("web_search", "the AI may search the web"),
+                               ("web_with_attachments", "your own writing may go along with a web search without asking you first"),
+                               ("private_ok_for_local_ai", "an AI on this computer may read private items")) if s[key]]
 
 
 def save_settings(private_by_default=None, private_ok_for_local_ai=None, web_search=None, web_with_attachments=None) -> dict:

@@ -184,7 +184,9 @@ AI answers are treated as untrusted, since text in a paper can steer them.
   a click), and SVG and XML documents get the same Content-Security-Policy as HTML.
 - **Library zips** never import `state/library.json`, `state/papers.json` or `state/linked.json` (where the
   documents, papers and linked folders are): a zip can't point the library at folders it chooses. A linked
-  paper's file must stay inside its linked folder. The whole archive's compression ratio is checked once it
+  paper's file must stay inside its linked folder. A library's privacy settings (`state/privacy.json`: what is private
+  by default, web search and the one-time confirmation that your own writing may go along with it) do come with a zip,
+  so that you can move your own library: when they allow more than a new library's, the import says what. The whole archive's compression ratio is checked once it
   unpacks to more than 64 MB. (Restoring your own backup therefore asks you to add linked folders again.)
 - **PowerPoint templates** are checked before unpacking: at most 150 MB per part, 400 MB in total, 20,000 parts.
 - **The extension's annotate mode** ignores events a page script makes (`isTrusted`), so a page can't save text

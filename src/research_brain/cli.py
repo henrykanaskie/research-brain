@@ -348,6 +348,9 @@ def cmd_import(a) -> int:
           f"Open it with: research-brain profiles use {a.profile}")
     if res["skipped_count"]:
         print(f"Left out ({res['skipped_count']}): " + ", ".join(res["skipped"]))
+    if res["allows"]:
+        print("Settings that came with this library: " + "; ".join(res["allows"])
+              + ". Change them in Settings, Library settings, Permissions, after switching to it.")
     return 0
 
 
