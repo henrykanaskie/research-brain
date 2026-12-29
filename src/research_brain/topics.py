@@ -104,7 +104,13 @@ def _read(store, slug: str) -> dict:
     p = _path(store, slug)
     if not p.exists():
         raise KeyError(slug)
-    raw = p.read_text(encoding="utf-8").replace("\r\n", "\n")
+    unreadable = ""
+    try:
+        raw = p.read_text(encoding="utf-8")
+    except UnicodeDecodeError:
+        from .noteimport import _decode
+        raw, unreadable = _decode(p.read_bytes()), "not saved as UTF-8"
+    raw = raw.replace("\r\n", "\n")
     meta, body = {}, raw
     if raw.startswith("---\n"):
         end = raw.find("\n---\n", 3)
@@ -114,8 +120,8 @@ def _read(store, slug: str) -> dict:
             try:
                 loaded = load_frontmatter(raw[4:end + 1])
                 meta = loaded if isinstance(loaded, dict) else {}
-            except yaml.YAMLError:
-                meta = {}
+            except yaml.YAMLError as e:
+                unreadable = str(e).splitlines()[0]
             body = raw[end + 5:]
     members: list[str] = []
     for line in body.splitlines():
@@ -127,6 +133,7 @@ def _read(store, slug: str) -> dict:
     created = meta.get("created")
     return {
         "slug": slug,
+        "unreadable": unreadable,  # why its properties can't be read: it is shown, and never saved over (_write)
         "name": str(meta.get("name") or slug),
         "description": str(meta.get("description") or ""),
         "created": created.isoformat() if isinstance(created, (dt.date, dt.datetime)) else str(created or ""),
@@ -141,6 +148,9 @@ def _read(store, slug: str) -> dict:
 
 
 def _write(store, t: dict) -> None:
+    if t.get("unreadable"):
+        raise TopicError(f"The region file {t['slug']}.md can't be read ({t['unreadable']}). Fix it in a text editor; "
+                         "saving now would erase what it says.")
     now = _now()
     snoozed = {k: v for k, v in (t.get("snoozed") or {}).items() if (_parse_time(v) or now) > now}
     meta = {"name": t["name"], "description": t.get("description") or "", "created": t.get("created") or now_iso()}
@@ -191,7 +201,7 @@ def list_topics(store, by_id: dict | None = None) -> list[dict]:
     for slug in _all_slugs(store):
         try:
             t = _read(store, slug)
-        except (KeyError, OSError, UnicodeDecodeError):
+        except (KeyError, OSError):
             continue
         live = [m for m in t["members"] if m in by_id]
         out.append({"slug": slug, "name": t["name"], "description": t["description"], "created": t["created"],
@@ -325,7 +335,7 @@ def topics_for(store, nid: str) -> list[dict]:
     for slug in _all_slugs(store):
         try:
             t = _read(store, slug)
-        except (KeyError, OSError, UnicodeDecodeError):
+        except (KeyError, OSError):
             continue
         if nid in t["members"]:
             out.append({"slug": slug, "name": t["name"]})
@@ -814,7 +824,7 @@ def suggest_from_regions(store, regions: list[dict]) -> list[dict]:
     for slug in _all_slugs(store):
         try:
             existing.append(set(_read(store, slug)["members"]))
-        except (KeyError, OSError, UnicodeDecodeError):
+        except (KeyError, OSError):
             continue
     out = []
     for r in regions:

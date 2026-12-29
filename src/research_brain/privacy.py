@@ -255,6 +255,8 @@ def explicit_flag(item: dict) -> bool | None:
 
 def _own(item: dict, kinds_set: set) -> bool:
     """Private by the item's own flag or type default, ignoring its parent."""
+    if item.get("_yaml_error"):  # its properties can't be read, so nor can whether you marked it private
+        return True
     flag = explicit_flag(item)
     if flag is not None:
         return flag

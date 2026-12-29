@@ -347,10 +347,8 @@ class MetaIndex:
 
     def _parse_file(self, nid: str) -> dict | None:
         try:
-            from . import fsio
-            raw = fsio.read_text(self.store.note_path(nid))  # a save swapping it in on Windows: retried, not skipped
-            return self.store._parse(nid, raw)
-        except (KeyError, OSError, UnicodeDecodeError):
+            return self.store.read_file(nid, self.store.note_path(nid))
+        except (KeyError, OSError):
             return None
         except Exception as e:  # one unreadable hand-edited file must not take down the whole library
             print(f"[research_brain] skipping note {nid}: {applog.why(e)}")

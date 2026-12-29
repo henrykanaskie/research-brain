@@ -281,6 +281,55 @@ def test_untrusted_note_files_and_pdf_uploads(app_env):
     assert r.status_code in (201, 400)  # parsed (pdfium is lenient) or refused; never a server error
 
 
+ODD_NOTES = {  # front matter -> what is said of a file that can't be saved over ("" = an ordinary note)
+    "emoji written as JSON does": (b'title: "Plasma \\ud83d\\ude80"', ""), "half an emoji": (b'title: T\ntags: ["\\ud83d"]\nx: "\\udc00"', ""),
+    "a year with too many digits": (b"title: T\nyear: 99999999999999999999", ""), "an endless year": (b"title: T\nyear: .inf", ""),
+    "not a number": (b"title: T\nscore: [.nan, {a: -.inf}]", ""), "binary": (b"title: T\nicon: !!binary aGVsbG8=", ""),
+    "a set": (b"title: T\nkinds: !!set {b, a}", ""), "a date in a critique": (b"title: T\ncritique: {text: Good, at: 2024-01-01}", ""),
+    "30 February": (b"title: T\ndate: 2024-02-30", "day is out of range"), "5,000 digits": (b"title: T\nx: " + b"9" * 5000, "digits"),
+    "5,000 brackets": (b"title: T\nx: " + b"[" * 5000 + b"]" * 5000, "nested too deep"),
+    "Windows-1252": ("title: Café".encode("cp1252"), "UTF-8"), "UTF-16": (None, "UTF-8")}
+
+
+def test_an_odd_note_or_region_file_is_shown_and_takes_nothing_else_with_it(app_env):
+    """One file with a value JSON or the index can't hold made every page of the library fail, and one with a date that
+    does not exist, or not saved as UTF-8, was left out without a word. Each is listed; one whose properties can't be
+    read counts as private and is never saved over."""
+    from research_brain import privacy
+    c, server = app_env
+    good = c.post("/api/notes", json={"type": "note", "title": "Sheath", "body": "Fine."}).json()["id"]
+    assert c.put("/api/privacy/settings", json={"private_by_default": []}).status_code == 200
+    folder, regions = Path(server.VAULT) / "Notes", Path(server.VAULT) / "Topics"
+    for i, (what, (front, why)) in enumerate(ODD_NOTES.items()):
+        text = "---\ntitle: T\n---\nbody\n".encode("utf-16") if front is None else b"---\n" + front + b"\n---\nbody\n"
+        file = folder / f"odd {i}.md"
+        file.write_bytes(text)
+        listed = c.get("/api/graph")
+        assert listed.status_code == 200 and {good, f"odd-{i}"} <= {n["id"] for n in listed.json()["nodes"]}, what
+        n = c.get(f"/api/notes/{f'odd-{i}'}").json()
+        assert n["body"] == "body" and why in n.get("_yaml_error", "") and bool(why) == ("_yaml_error" in n), what
+        assert privacy.is_private(server.store.get(f"odd-{i}")) == bool(why), what
+        r = c.put(f"/api/notes/{f'odd-{i}'}", json={"summary": "mine"})
+        assert r.status_code == (409 if why else 200), what
+        if why:
+            assert "text editor" in r.json()["detail"] and file.read_bytes() == text, what
+        # the same in a region's file
+        file = regions / f"region-{i}.md"
+        text = text.replace(b"title: T", b"name: Mine").replace(b"body", f"- [[{good}]]".encode()) if front is not None \
+            else f"---\nname: Mine\n---\n- [[{good}]]\n".encode("utf-16")
+        file.write_bytes(text)
+        assert f"region-{i}" in {t["slug"] for t in c.get("/api/topics").json()}, what
+        assert c.get(f"/api/topics/region-{i}").json()["members"] == [good], what
+        r = c.patch(f"/api/topics/region-{i}", json={"description": "new"})
+        assert r.status_code == (400 if why else 200), (what, r.text)
+        if why:
+            assert "text editor" in r.json()["detail"] and file.read_bytes() == text, what
+        file.unlink()
+    assert c.get(f"/api/notes/{good}").json()["body"] == "Fine."
+    emoji = server.store.get("odd-0")
+    assert emoji["title"] == "Plasma \U0001f680" and "\U0001f680" in server.store.note_path("odd-0").read_text(encoding="utf-8")
+
+
 # ---------------------------------------------------------------- untrusted PDFs
 def test_pdf_parser_runs_in_a_limited_child(tmp_path, monkeypatch):
     """PDF text comes from a child process that is killed at its time limit (and, on Linux, its memory limit)."""

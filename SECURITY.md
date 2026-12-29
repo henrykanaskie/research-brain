@@ -226,7 +226,9 @@ same-origin GET requests with a relative image URL; exported reading-list sites 
   AI) and writing an annotated copy open the stored PDF in the app's own process.
 - **Note and topic files** (Markdown with YAML properties, maybe edited elsewhere): YAML is loaded with
   the safe loader, at most 1 MB, and refused if its aliases expand into too much data or refer to
-  themselves. A refused file shows a warning and is never overwritten.
+  themselves, or if it holds a value that does not exist (30 February). A file whose properties are refused, or that is
+  not saved as UTF-8, stays in the list, counts as private, says why when you try to change it, and is never
+  overwritten. A value the app can't pass on as it is (a set, a number that is not one) is read as text or a list.
 - **Import by URL** (`/api/import/url`, the extension's "Annotate this PDF"; src/research_brain/urlfetch.py):
   - only `http`/`https` on ports 80, 443, 8080 or 8443; no user names or passwords in the URL;
   - the host name is resolved once per hop and every address must be public (not loopback, private,

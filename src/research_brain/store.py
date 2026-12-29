@@ -16,8 +16,10 @@ Notes are plain Markdown, so nothing is ever locked inside the app.
 """
 from __future__ import annotations
 
+import base64
 import datetime as dt
 import json
+import math
 import os
 import re
 import shutil
@@ -163,13 +165,20 @@ class NoAliasDumper(yaml.SafeDumper):
 def load_frontmatter(text: str):
     """yaml.safe_load for note and topic frontmatter, with limits. Raises yaml.YAMLError for a file over
     1 MB, or whose aliases (&a / *a) would blow up when copied ("billion laughs") or refer to themselves.
-    Plain aliases are fine: older versions wrote `critique: &id001 ...` / `critiques: [*id001]`."""
+    Plain aliases are fine: older versions wrote `critique: &id001 ...` / `critiques: [*id001]`.
+    A value YAML itself can't make (30 February, a number of 5,000 digits, brackets 1,000 deep) raises it too, and
+    what comes back holds only what JSON can say (_plain): one odd note must not stop the whole library's answer."""
     if len(text) > MAX_FRONTMATTER_BYTES:
         raise yaml.YAMLError(f"frontmatter is larger than {MAX_FRONTMATTER_BYTES >> 20} MB")
-    data = yaml.safe_load(text)
-    if "*" in text and _expanded_size(data, {}, set()) > MAX_FRONTMATTER_NODES:
-        raise yaml.YAMLError("frontmatter expands to too much data (nested YAML aliases)")
-    return data
+    try:
+        data = yaml.safe_load(text)
+        if "*" in text and _expanded_size(data, {}, set()) > MAX_FRONTMATTER_NODES:
+            raise yaml.YAMLError("frontmatter expands to too much data (nested YAML aliases)")
+        return _plain(data)
+    except RecursionError:
+        raise yaml.YAMLError("frontmatter is nested too deep") from None
+    except ValueError as e:
+        raise yaml.YAMLError(str(e)) from None
 
 
 def now_iso() -> str:
@@ -192,13 +201,24 @@ WINDOWS_RESERVED = frozenset({"con", "prn", "aux", "nul", *(f"com{i}" for i in r
 
 
 def _plain(v):
-    """YAML values → JSON-safe ones (dates become ISO strings), recursively."""
+    """YAML values → JSON-safe ones, recursively: dates become ISO strings, sets lists, !!binary its base64 text, .nan
+    and .inf those words, and "\\ud83d\\ude00" (an emoji as JSON writes it) the character it stands for."""
     if isinstance(v, (dt.date, dt.datetime)):
         return v.isoformat()
     if isinstance(v, dict):
         return {str(k): _plain(x) for k, x in v.items()}
     if isinstance(v, (list, tuple)):
         return [_plain(x) for x in v]
+    if isinstance(v, (set, frozenset)):
+        return sorted((_plain(x) for x in v), key=str)
+    if isinstance(v, bytes):
+        return base64.b64encode(v).decode("ascii")
+    if isinstance(v, float) and not math.isfinite(v):
+        return ".nan" if v != v else ".inf" if v > 0 else "-.inf"
+    if isinstance(v, int):
+        str(v)  # (ValueError for a number too long to be written out)
+    if isinstance(v, str) and not v.isascii():
+        return v.encode("utf-16", "surrogatepass").decode("utf-16", "replace")
     return v
 
 
@@ -333,9 +353,17 @@ class Store:
         return True
 
     # ---------- read/write ----------
-    def _parse(self, nid: str, raw: str) -> dict:
+    def read_file(self, nid: str, path: Path) -> dict:
+        """The note in the file at `path`. One that isn't UTF-8 (an old Windows editor, another program) is shown as
+        well as it can be read and never saved over, like one whose properties can't be read."""
+        try:
+            return self._parse(nid, fsio.read_text(path))  # retries a Windows sharing violation (a save swapping it in)
+        except UnicodeDecodeError:
+            from .noteimport import _decode
+            return self._parse(nid, _decode(fsio.read_bytes(path)), "not saved as UTF-8")
+
+    def _parse(self, nid: str, raw: str, yaml_error: str = "") -> dict:
         meta: dict = {}
-        yaml_error = ""
         body = raw
         raw = raw.replace("\r\n", "\n")
         if raw.startswith("---\n"):
@@ -358,7 +386,7 @@ class Store:
         note["body"] = body.rstrip("\n")
         # properties we don't know (added in Obsidian or another tool) ride along untouched and are
         # written back on save, so editing a note here never deletes them
-        note["_extra"] = {str(k): _plain(v) for k, v in meta.items()
+        note["_extra"] = {str(k): v for k, v in meta.items()
                           if k not in FIELDS_DEFAULTS and k not in ("id", "body") and not str(k).startswith("_")}
         # normalise types (files may be hand-edited, e.g. in Obsidian: `tags: foo`, `authors: 5`, `links: [a, null]`)
         for k in ("authors", "tags", "links", "cites"):
@@ -371,7 +399,7 @@ class Store:
         if not isinstance(note["critique"], dict):
             note["critique"] = None
         note["selector"] = normalize_selector(note.get("selector"))
-        note["csl"] = _plain(note["csl"]) if isinstance(note.get("csl"), dict) and note["csl"] else None
+        note["csl"] = note["csl"] if isinstance(note.get("csl"), dict) and note["csl"] else None
         hist = note["critiques"] if isinstance(note["critiques"], list) else []
         hist = [c for c in hist if isinstance(c, dict) and c.get("text")]
         # migrate: a note written before critique history has only `critique`; it becomes the first entry
@@ -384,6 +412,8 @@ class Store:
         for k in ("year", "page"):
             try:
                 note[k] = int(note[k]) if note[k] not in (None, "") else None
+                if note[k] is not None and abs(note[k]) >= 1 << 63:  # (more than the library's index can hold)
+                    note[k] = None
             except (TypeError, ValueError):
                 note[k] = None
         for k in ("title", "venue", "doi", "arxiv", "s2_id", "url", "abstract", "summary", "created", "updated",
@@ -447,7 +477,7 @@ class Store:
     def get(self, nid: str) -> dict:
         path = self.note_path(nid)
         try:
-            return self._parse(nid, fsio.read_text(path))  # retries a Windows sharing violation (a save swapping it in)
+            return self.read_file(nid, path)
         except FileNotFoundError:
             pass
         # Not where it was: a save may be renaming it right now (a new title moves the file). Wait for any
@@ -455,7 +485,7 @@ class Store:
         with self.lock:
             path = self.note_path(nid)
             try:
-                return self._parse(nid, fsio.read_text(path))  # retries a Windows sharing violation (a save swapping it in)
+                return self.read_file(nid, path)
             except FileNotFoundError:
                 raise KeyError(nid) from None
 
@@ -534,8 +564,8 @@ class Store:
         for nid in sorted(self.layout.scan()):
             p = self.layout.path(nid)
             try:
-                out.append(self._parse(nid, fsio.read_text(p)))
-            except (KeyError, OSError, UnicodeDecodeError, AttributeError):
+                out.append(self.read_file(nid, p))
+            except (KeyError, OSError, AttributeError):
                 continue
             except Exception as e:  # one unreadable hand-edited file must not take down the whole library
                 print(f"[research_brain] skipping {nid}: {applog.why(e)}")
