@@ -836,16 +836,12 @@ def potx_to_pptx(raw: bytes) -> bytes:
     out = io.BytesIO()
     with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as zout:
         for item in zin.infolist():
-            if item.filename.lower().endswith("vbaproject.bin"):
-                continue  # macros never come along (the decks made from it have none)
             data = zin.read(item.filename)
             if item.filename == "[Content_Types].xml":
                 for m in (POTX_MAIN, *OTHER_MAINS):
                     data = data.replace(m, PPTX_MAIN)
             elif item.filename == "_rels/.rels" and thmx:
                 data = data.replace(b"theme/theme/themeManager.xml", b"theme/presentation.xml")
-            elif item.filename.endswith(".rels") and b"vbaProject" in data:
-                data = re.sub(rb"<Relationship [^>]*vbaProject[^>]*/>", b"", data)
             zout.writestr(item.filename, data)
     return out.getvalue()
 
@@ -880,6 +876,7 @@ def add_template(name: str, raw: bytes, mimic: bool = False) -> dict:
     raw = potx_to_pptx(raw)
     try:
         prs = _open(io.BytesIO(raw))
+        layouts = [l.name for l in prs.slide_layouts]
     except Exception as e:  # python-pptx raises several kinds for a broken or non-pptx file
         raise OutlineError(f"PowerPoint couldn't be read from that file ({type(e).__name__})")
     tid = _tid(name)
@@ -889,7 +886,7 @@ def add_template(name: str, raw: bytes, mimic: bool = False) -> dict:
     _save_names(names)
     if not default_id() and not mimic:
         paths.save_settings({"slides_template": tid})
-    out = {"id": tid, "name": names[tid], "size": len(raw), "layouts": [l.name for l in prs.slide_layouts]}
+    out = {"id": tid, "name": names[tid], "size": len(raw), "layouts": layouts}
     if mimic:
         from . import slides_mimic as Mi
         out["mimic"] = Mi.summary(tid)
@@ -1145,7 +1142,11 @@ def _brand_prims(planned: list[dict], decks: list, t: dict, style: dict, logo: d
 
 def _open(src=None):
     from pptx import Presentation
-    return Presentation(src)
+    prs = Presentation(src)
+    # macros never come along, whatever their part is called: with nothing leading to it, it isn't written
+    for rid in [k for k, r in prs.part.rels.items() if r.reltype.lower().endswith("/vbaproject")]:
+        prs.part.rels.pop(rid)
+    return prs
 
 
 def _builtin():

@@ -43,6 +43,43 @@ def test_a_potx_becomes_a_template_python_pptx_can_open(data_dir):
     assert t["name"] == "Group look" and S.default_id() == t["id"]
 
 
+def test_no_macro_comes_along_and_a_template_with_no_masters_is_refused(data_dir):
+    """The macro part was known by its usual file name: under another, or in a file called an ordinary .pptx, it was copied
+    into every deck made. A file whose masters are missing ended in a server error, and stayed among the templates."""
+    from research_brain import slides as S
+    plain = io.BytesIO()
+    Presentation().save(plain)
+
+    def made(change, *extra):
+        out = io.BytesIO()
+        with zipfile.ZipFile(plain) as z, zipfile.ZipFile(out, "w") as to:
+            for n in z.namelist():
+                data = change(n, z.read(n))
+                if data is not None:
+                    to.writestr(n, data)
+            for n, data in extra:
+                to.writestr(n, data)
+        return out.getvalue()
+
+    for part, close in (("vbaProject.bin", b"/>"), ("notes.bin", b"></Relationship>")):
+        for kind in (b"ms-powerpoint.presentation.macroEnabled.main+xml", b"openxmlformats-officedocument.presentationml.presentation.main+xml"):
+            def change(n, data):
+                if n == "[Content_Types].xml":
+                    return data.replace(b"openxmlformats-officedocument.presentationml.presentation.main+xml", kind)
+                if n == "ppt/_rels/presentation.xml.rels":
+                    rel = b'<Relationship Id="rId98" Type="http://schemas.microsoft.com/office/2006/relationships/vbaProject" Target="%s"' % part.encode()
+                    return data.replace(b"</Relationships>", rel + close + b"</Relationships>")
+                return data
+            t = S.add_template("macros.pptm", made(change, (f"ppt/{part}", b"MACRO")))
+            data, _ = S.export({"title": "T", "slides": [{"layout": "title", "title": "Hi"}]}, t["id"], {})
+            with zipfile.ZipFile(io.BytesIO(data)) as z:
+                assert not any(b"MACRO" in z.read(n) or b"vbaProject" in z.read(n) for n in z.namelist() if n.endswith((".rels", ".bin")))
+    before = S.list_templates()
+    with pytest.raises(S.OutlineError, match="couldn't be read"):
+        S.add_template("empty.pptx", made(lambda n, data: None if "slideMaster" in n else data))
+    assert S.list_templates() == before
+
+
 def test_rename_a_template(data_dir):
     from research_brain import slides as S
     t = S.add_template("Lab.pptx", _template())
