@@ -883,3 +883,83 @@ def test_when_the_file_that_says_where_your_folders_are_is_gone_they_are_still_f
     again = Store(lib)
     assert [n["id"] for n in again.all()] == [nid] and again.pdf_dir == pdfs and again.docs == docs
     assert json.loads(f.read_bytes()) == json.loads(was) and f"{name} was gone" in " ".join(fsio.NOTICES)
+
+
+# ---------------------------------------------------------------- what iCloud has taken off the computer (macOS 11 to 13)
+def _evict(f):
+    """As iCloud does before macOS 14: a small hidden file stands where the file was. Returns what brings it back."""
+    away = f.with_name("." + f.name + ".icloud")
+    f.rename(away)
+    return lambda: away.rename(f)
+
+
+@pytest.mark.parametrize("start", [False, True])
+def test_a_note_that_icloud_has_taken_off_the_computer_stays_with_its_lock_and_its_words(client, srv, monkeypatch, start):
+    """It went from the library unsaid, and its words were not looked for in what is sent."""
+    nid, f = _locked_paper(client, srv, monkeypatch)
+    part = client.post("/api/notes", json={"type": "fragment", "parent": nid, "title": "p. 1", "quote": "a highlight of it"}).json()["id"]
+    back = [_evict(f), _evict(srv.store.note_path(part))]
+    s = srv.store
+    if start:
+        s = type(s)(s.root)
+        assert not s.layout.unsure
+    assert sorted(n["id"] for n in s.all()) == sorted([nid, part]) and s.exists(nid)
+    with pytest.raises(OSError):
+        s.get(nid)
+    if not start:
+        with pytest.raises(srv.privacy.PrivacyError):
+            srv.privacy.guard_prompt(f"What about this: {WHOLE}", None)
+        assert srv.privacy.is_private_id(nid) and f.name in notices(client)
+        assert client.get(f"/api/notes/{nid}").status_code == 503 and client.put(f"/api/notes/{nid}", json={"body": "x"}).status_code == 503
+    assert s.create({"type": "paper", "title": "Emitter quenching", "year": 1996})["id"] != nid and not f.exists()  # no other file of its name
+    for b in back:
+        b()
+    assert len(s.all()) == 3 and s.get(nid)["body"] == WHOLE and s.exists(part)
+    assert start or f.name not in notices(client)
+
+
+def test_a_region_a_card_or_a_state_file_that_icloud_has_taken_off_the_computer_is_not_a_missing_one(client, srv, monkeypatch):
+    from research_brain import fsio
+    slug, f = _region(client, srv)
+    monkeypatch.setattr(srv.privacy, "RECHECK_SECONDS", 0.0)
+    paper = client.post("/api/notes", json={"type": "paper", "title": "Walls"}).json()["id"]
+    client.post(f"/api/papers/{paper}/cards", json={"kind": "claim", "text": "A segmented nozzle", "private": True})
+    cards = srv.store.root / "cards" / f"{paper}.json"
+    back = [_evict(f), _evict(cards)]
+    assert client.get("/api/topics").json() == [] and "“Plasma walls” can't be opened just now" in notices(client)
+    assert client.post("/api/topics", json={"name": "plasma walls"}).status_code == 503 and not f.exists()
+    with pytest.raises(srv.privacy.PrivacyError, match="idea cards just now"):
+        srv.privacy.guard_prompt("What is a plasma?", None)
+    assert client.post(f"/api/papers/{paper}/cards", json={"kind": "claim", "text": "Another"}).status_code >= 400 and not cards.exists()
+    for b in back:
+        b()
+    srv.privacy.guard_prompt("What is a plasma?", None)
+    assert len(client.get("/api/topics").json()) == 1 and "just now" not in notices(client)
+    p = srv.store.root / "state" / "own.json"
+    p.write_text("{}")
+    back = _evict(p)
+    with pytest.raises(OSError):
+        fsio.load_json(p)
+    with pytest.raises(OSError):
+        fsio.write_atomic(p, "{}")
+    back()
+    assert fsio.load_json(p) == {}
+
+
+@pytest.mark.parametrize("start", [False, True])
+def test_a_note_deleted_by_hand_goes_from_the_list_while_another_can_not_be_opened(client, srv, held, start):
+    ids = [client.post("/api/notes", json={"type": "note", "title": t}).json()["id"] for t in ("Grid", "Wall", "Twin", "Twin")]
+    s, files = srv.store, [srv.store.note_path(i) for i in ids]
+    held.add(files[0].name)
+    files[0].write_text(files[0].read_text(encoding="utf-8") + "more\n", encoding="utf-8")
+    if start:
+        s = type(s)(s.root)
+    assert len(s.all()) == 4 and s.layout.unread == [files[0]]
+    files[1].unlink()
+    assert sorted(n["id"] for n in s.all()) == sorted([ids[0], *ids[2:]]) and not s.exists(ids[1])
+    held.add(files[2].name)  # two have this name: after a start which one it is can't be told
+    if start:
+        s = type(s)(s.root)
+        s.all()
+        files[3].unlink()
+        assert {ids[2], ids[3]} <= {n["id"] for n in s.all()}

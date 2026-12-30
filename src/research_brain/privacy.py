@@ -218,7 +218,7 @@ def _read_settings() -> dict:
         return _settings_from({})
     from . import fsio
     p = d / SETTINGS_FILE
-    there = p.exists()
+    there = p.exists() or fsio.evicted(p)
     if not there and _had(d, SETTINGS_FILE):
         raise FileNotFoundError(errno.ENOENT, "it is not there any more", str(p))
     data = fsio.load_json(p)

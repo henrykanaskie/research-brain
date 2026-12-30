@@ -254,14 +254,31 @@ def update_json(path, change, indent=None) -> None:
     write_atomic(path, json.dumps(data, ensure_ascii=False, indent=indent))
 
 
+def evicted(path) -> bool:
+    """Whether iCloud has taken a file off this computer as macOS 11 to 13 do: .Name.md.icloud, a few words of its own, stands
+    where Name.md was. (Since macOS 14 the file keeps its name, and reading it downloads it.)"""
+    p = Path(path)
+    return os.path.exists(p.with_name(f".{p.name}.icloud"))
+
+
+def real_name(name: str) -> str:
+    """The name of the file that a name in a folder stands for (evicted)."""
+    return name[1:-7] if name.startswith(".") and name.endswith(".icloud") else name
+
+
 def read_text(path, attempts: int = 20, wait: float = 0.1, encoding: str = "utf-8") -> str:
     """Read a file another thread or program may be replacing this instant. On Windows, opening a file while
     it is swapped in (os.replace) or held by a scanner or sync client fails with a sharing violation for a
     few milliseconds: retry for up to about two seconds, like replace. The file is opened with delete sharing
-    (read_bytes), so reading it never blocks a save. A missing file raises at once."""
+    (read_bytes), so reading it never blocks a save. A missing file raises at once; one that iCloud has taken off this
+    computer (evicted) is not missing, it can't be opened just now."""
     for i in range(attempts):
         try:
             return _read_once(path, encoding)
+        except FileNotFoundError:
+            if evicted(path):
+                raise OSError(errno.EBUSY, "it is not downloaded", str(path)) from None
+            raise
         except PermissionError:
             if not WINDOWS or i == attempts - 1:
                 raise

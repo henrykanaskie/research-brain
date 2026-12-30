@@ -263,7 +263,10 @@ class Store:
         self.index_dir = self.root / ".index"
         last = last_known(self.index_dir)
         self.layout.ensure({n["type"] for n in last})
-        self.layout.last_names = {note_name(n): n["id"] for n in last if n["type"] != "fragment"}
+        names = {n["id"]: note_name(n) for n in last}
+        for n in last:  # ("" for a name that two of them have)
+            name = f"{names.get(n['parent'])}/{names[n['id']]}" if n["type"] == "fragment" else names[n["id"]]
+            self.layout.last_names[name] = "" if name in self.layout.last_names else n["id"]
         from .papers import folder_for  # <documents>/PDFs, or the papers folder chosen in settings (app/papers.py)
         self.pdf_dir = folder_for(self.root)
         from .linked import Links  # PDFs kept where they are, in your own folders of papers (app/linked.py)

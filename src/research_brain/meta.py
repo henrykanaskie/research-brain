@@ -54,14 +54,15 @@ def one_look():
 
 
 def last_known(index_dir: Path) -> list[dict]:
-    """{id, type, title, year} of the notes as the index on the disk last had them, before it is brought up to date."""
+    """{id, type, title, year, parent, quote} of the notes as the index on the disk last had them, before it is brought up to date."""
     p = Path(index_dir) / "meta.sqlite"
     if not p.is_file():
         return []
     try:
         with contextlib.closing(sqlite3.connect(p, timeout=10)) as conn:
-            return [dict(zip(("id", "type", "title", "year"), r)) for r in conn.execute("SELECT id, type, title, year FROM notes")]
-    except sqlite3.Error:
+            rows = conn.execute("SELECT id, type, title, year, parent, CASE type WHEN 'fragment' THEN data END FROM notes")
+            return [{**dict(zip(("id", "type", "title", "year", "parent"), r)), "quote": json.loads(r[5] or "{}").get("quote")} for r in rows]
+    except (sqlite3.Error, ValueError):
         return []
 
 
@@ -294,14 +295,14 @@ class MetaIndex:
                     known = {k: v for k, v in self.stat.items() if k in only}
                 else:
                     known = self.stat
-                changed = [nid for nid, st in disk.items() if known.get(nid) != st]
+                changed = [nid for nid, st in disk.items() if known.get(nid) != st and nid not in self.store.layout.held]
                 removed = [nid for nid in known if nid not in disk]
-                # a file that can't be opened just now may be any of the notes that are missing: they stay as last read, with
-                # their lock, until it can (Store.get says so)
+                # a file that can't be opened just now is of a note that stays as last read, with its lock, until it can
+                # (Store.get says so). When which note that is can't be told, all that are missing stay
                 lay = self.store.layout
                 if lay.gone:  # and so do those of a folder that is gone, until it is back or a new one is made (Layout.ensure)
                     removed = [i for i in removed if i not in self.notes or lay.type_dir(self.notes[i]["type"]) not in lay.gone]
-                removed = [] if lay.unread else self._confirm_missing(removed, len(known))
+                removed = [] if lay.unsure else self._confirm_missing(removed, len(known))
                 puts = []
                 for nid in changed:
                     try:

@@ -104,7 +104,7 @@ def unread(store) -> list[str]:
     """What to tell you of regions that can't be read (as of the last look)."""
     d = topics_dir(store)
     return [said for p, said in list(_unread.items()) if (p == d and not (d.exists() and os.access(d, os.R_OK | os.X_OK)))
-            or (p.parent == d and os.path.lexists(p))]
+            or (p.parent == d and (os.path.lexists(p) or fsio.evicted(p)))]
 
 
 def _path(store, slug: str) -> Path:
@@ -215,7 +215,7 @@ def _all_slugs(store) -> list[str]:
             _unread[d] = f"The folder {d} can't be opened just now, so your regions are not shown. Another program may be using it."
         return []
     _unread.pop(d, None)
-    return sorted(m.group(1) for n in names if (m := re.fullmatch(r"([a-z0-9][a-z0-9-]*)\.md", n)))
+    return sorted(m.group(1) for n in names if (m := re.fullmatch(r"([a-z0-9][a-z0-9-]*)\.md", fsio.real_name(n))))
 
 
 def _taken(store, name: str, but: str = "") -> bool:
@@ -306,7 +306,7 @@ def create_topic(store, name: str, description: str = "", members: list[str] | N
             raise TopicError(f"There is already a region called “{name}”")
         base = slugify(name, 50)
         slug, i = base, 2
-        while _path(store, slug).exists():
+        while _path(store, slug).exists() or fsio.evicted(_path(store, slug)):
             slug, i = f"{base}-{i}", i + 1
         valid = _valid_members(store, members or [])
         t = {"slug": slug, "name": name, "description": " ".join((description or "").split())[:500],

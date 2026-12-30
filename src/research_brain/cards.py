@@ -491,7 +491,7 @@ class CardStore:
 
     def papers(self) -> list[str]:
         try:
-            names = sorted(e.name for e in os.scandir(self.dir) if e.name.endswith(".json") and e.is_file())
+            names = sorted({fsio.real_name(e.name) for e in os.scandir(self.dir) if fsio.real_name(e.name).endswith(".json") and e.is_file()})
         except FileNotFoundError:
             return []
         out = []
@@ -505,7 +505,7 @@ class CardStore:
         parts = []
         try:
             for e in sorted(os.scandir(self.dir), key=lambda e: e.name):
-                if e.name.endswith(".json"):
+                if fsio.real_name(e.name).endswith(".json"):
                     st = e.stat()
                     parts.append(f"{e.name}:{st.st_mtime_ns}:{st.st_size}")
         except FileNotFoundError:

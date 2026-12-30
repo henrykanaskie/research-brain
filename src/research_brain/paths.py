@@ -517,8 +517,8 @@ def put_back_places(vault: Path) -> None:
         return
     for name in (LIBRARY_CONFIG, "papers.json"):
         p = Path(vault) / "state" / name
-        if isinstance(kept.get(name), dict) and not os.path.lexists(p):
-            from . import fsio
+        from . import fsio
+        if isinstance(kept.get(name), dict) and not os.path.lexists(p) and not fsio.evicted(p):
             write_json_atomic(p, kept[name])
             said = f"{p} was gone. It says {SAYS[name]}, and was written again as it was."
             log(said)

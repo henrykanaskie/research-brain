@@ -29,6 +29,8 @@ import threading
 import time
 from pathlib import Path
 
+from . import fsio
+
 TYPE_DIRS = {"paper": "Papers", "note": "Notes", "question": "Questions", "fragment": "Highlights"}
 TOPICS_DIR = "Topics"
 _SETTLE_NS = 2_000_000_000  # a folder changed within this long may change again without its mtime moving
@@ -114,9 +116,11 @@ class Layout:
         self._dirs: dict[str, int] = {}  # every folder scanned -> its mtime (a file added, removed or renamed changes it)
         self._listing: dict[str, tuple[int, list[str], list[str]]] = {}  # folder -> (mtime, .md files, subfolders)
         self.unread: list[Path] = []  # files, and folders, the last scan could not open
+        self.held: set[str] = set()  # the notes whose files are among them
+        self.unsure = False  # whether something in unread may be any note: a folder, or a file of which that can't be told
         self.gone: list[Path] = []  # the type folders that held notes and are not there any more
         self.had: set[str] = set()  # the type folders that hold notes
-        self.last_names: dict[str, str] = {}  # file name -> id of the notes as the index last had them (app/store.py)
+        self.last_names: dict[str, str] = {}  # file name (_file_name) -> id of the notes as the index last had them (app/store.py)
         self.copies: list[tuple[Path, Path]] = []  # (a file with the id of a note that has its own, that note's file)
 
     def type_dir(self, typ: str) -> Path:
@@ -128,7 +132,7 @@ class Layout:
         library starts afresh."""
         away = {n for t, n in TYPE_DIRS.items() if t in held and not os.path.isdir(self.docs / n)}
         if away and (any(os.path.islink(self.docs / n) for n in away)
-                     or any(next((self.docs / n).rglob("*.md"), None) for n in set(TYPE_DIRS.values()) - away)):
+                     or any(next((self.docs / n).rglob("*.md*"), None) for n in set(TYPE_DIRS.values()) - away)):  # (or .Name.md.icloud)
             self.had = {str(self.docs / n) for n in away}
         else:
             away = set()
@@ -138,8 +142,9 @@ class Layout:
 
     # ---------------------------------------------------------------- reading the disk
     def _walk(self, dirs: dict[str, int], unread: list[Path], gone: list[Path]):
-        """(path, stat) of every note file under the type folders; records each folder's mtime in `dirs`, what can't be opened
-        in `unread` (which notes are in it is not known then), and a type folder that held notes and is not there in `gone`.
+        """(path, stat) of every note file under the type folders, None for the stat of one that is not to be had just now;
+        records each folder's mtime in `dirs`, a folder that can't be opened in `unread` (which notes are in it is not known
+        then), and a type folder that held notes and is not there in `gone`.
         A folder whose mtime hasn't moved isn't listed again: its files (and subfolders) are as last time,
         and only their stat is taken, to see edits."""
         with self.lock:
@@ -191,6 +196,8 @@ class Layout:
                 files, subs = [], []
                 for e in entries:
                     if e.name.startswith("."):
+                        if (name := fsio.real_name(e.name)) != e.name and name.endswith(".md"):
+                            files.append(os.path.join(d, name))
                         continue
                     try:
                         if e.is_dir(follow_symlinks=False):
@@ -199,18 +206,20 @@ class Layout:
                             files.append(e.path)
                     except OSError:
                         continue
+                files = list(dict.fromkeys(files))
             new_listing[d] = (m, files, subs)
             for f in files:
                 try:
                     st = os.stat(f)
                 except FileNotFoundError:
+                    if fsio.evicted(f):
+                        yield f, None
                     continue
                 except PermissionError as e:  # (asking about a file takes leave to enter its folder, no more)
                     closed(d, e)
                     break
                 except OSError:
-                    unread.append(Path(f))
-                    continue
+                    st = None
                 yield f, st
             stack.extend(reversed(subs))
         with self.lock:
@@ -233,6 +242,10 @@ class Layout:
             except OSError:
                 continue
         return files, subs
+
+    def _file_name(self, p: Path) -> str:
+        """What last_names has a note's file under: its name, and a highlight's with its paper's (Store.__init__)."""
+        return f"{p.parent.name}/{p.stem}" if self.type_dir("fragment") in p.parents else p.stem
 
     def _dirs_changed(self) -> bool:
         """Whether a file was added, removed or renamed since the last scan (any scanned folder's mtime moved)."""
@@ -258,22 +271,26 @@ class Layout:
         copies: list[tuple[str, Path]] = []
         unread: list[Path] = []
         gone: list[Path] = []
+        shut: set[Path] = set()
+        by_name: list[Path] = []
         with self.lock:
             old, known = dict(self._info), dict(self._by_id)
         dirs: dict[str, int] = {}
         for ps, s in self._walk(dirs, unread, gone):
-            st = (s.st_mtime_ns, s.st_size)
             hit = old.get(ps)
-            seen = st
+            seen = st = (s.st_mtime_ns, s.st_size) if s else (0, 0)
             p = hit[3] if hit else Path(ps)
             try:
-                nid = hit[2] if hit and hit[:2] == st else read_id(p)
+                nid = hit[2] if hit and hit[:2] == st else read_id(p) if s else None
             except FileNotFoundError:
                 continue
-            except OSError:  # not for now (iCloud downloading it, a save mid-way): the same note as before
-                unread.append(p)
+            except OSError:  # not for now (iCloud downloading it, a save mid-way)
+                s = None
+            if s is None:  # the same note as before
+                shut.add(p)
                 if not hit:
-                    continue  # which note it is is not known: it gets no id made up from its name
+                    by_name.append(p)
+                    continue
                 nid, seen = hit[2], hit[:2]  # (looked at again by the next scan)
             if not nid and hit:
                 nid = hit[2]
@@ -290,10 +307,16 @@ class Layout:
                     continue
                 copies.append((nid, first))
             found[nid] = (*st, p)
+        unsure = bool(unread)
+        for p in by_name:  # not opened since the start: the note of that name, if there was one; else it may be any note
+            if (nid := self.last_names.get(self._file_name(p))) and nid not in found:
+                found[nid] = (0, 0, p)
+            else:
+                unsure = True
         for p, m, sz in unnamed:  # made outside the app: an id from the file name
             base = slugify(p.stem)
             nid, i = base, 2
-            if (was := self.last_names.get(p.stem)) and was not in found and _wiped(p):  # the note it was (Store.read_file)
+            if (was := self.last_names.get(self._file_name(p))) and was not in found and _wiped(p):  # the note it was (Store.read_file)
                 nid = was
             while nid in found:
                 nid, i = f"{base}-{i}", i + 1
@@ -303,8 +326,10 @@ class Layout:
             self._by_id = {nid: v[2] for nid, v in found.items()}
             self._info = info
             self._dirs = dirs
-            self.unread, self.gone = unread, gone
-            files = [str(i[3]) for i in info.values()] + [str(p) for p in (*unread, *gone)]
+            self.unsure = unsure
+            self.unread, self.gone = [*unread, *sorted(shut)], gone
+            self.held = {nid for nid, v in found.items() if v[2] in shut} if shut else set()
+            files = [str(i[3]) for i in info.values()] + [str(p) for p in (*self.unread, *gone)]
             top = len(str(self.docs)) + 1
             self.had = {str(self.docs / name) for name in {f[top:].split(os.sep, 1)[0] for f in files}}
             self.copies = [(p, found[nid][2]) for nid, p in copies]
@@ -315,7 +340,7 @@ class Layout:
         app) looks at the disk again."""
         with self.lock:
             p = self._by_id.get(nid)
-        if p is not None and os.path.exists(p):  # (Path.exists raises for a file in a folder that can't be opened)
+        if p is not None and (os.path.exists(p) or fsio.evicted(p)):  # (Path.exists raises for a file in a folder that can't be opened)
             return p
         if p is not None or self._dirs_changed():  # moved, or something was added: look again
             self.scan()
@@ -328,7 +353,7 @@ class Layout:
         saving, which then knows where the file is or that it's a new note."""
         with self.lock:
             p = self._by_id.get(nid)
-        if p is None or os.path.exists(p):
+        if p is None or os.path.exists(p) or fsio.evicted(p):
             return p
         self.scan()  # moved or renamed outside the app since
         with self.lock:
@@ -404,7 +429,7 @@ class Layout:
         if len(name) > room:
             name = safe_name(name, max(room, 16))
         cand, i = folder / f"{name}.md", 2
-        while cand.exists() and not (current is not None and _same(cand, current)):
+        while (cand.exists() or fsio.evicted(cand)) and not (current is not None and _same(cand, current)):
             cand, i = folder / f"{name} {i}.md", i + 1
         return cand
 
@@ -417,15 +442,13 @@ class Layout:
         if not src.is_dir():
             return
         if not dst.exists() or _same(src, dst):
-            from . import fsio as _fsio
-            _fsio.replace(src, dst)
+            fsio.replace(src, dst)
         else:  # both exist: move the files across, never overwriting
             for p in sorted(src.glob("*.md")):
                 t, i = dst / p.name, 2
                 while t.exists():
                     t, i = dst / f"{p.stem} {i}.md", i + 1
-                from . import fsio as _fsio
-                _fsio.replace(p, t)
+                fsio.replace(p, t)
             try:
                 src.rmdir()
             except OSError:
