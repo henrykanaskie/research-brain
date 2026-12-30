@@ -254,3 +254,55 @@ def test_a_library_with_a_record_nobody_can_read_opens(lib):
         assert lib.told("something new")
     with lib.open() as lib.srv:
         assert not lib.told("something new")
+
+
+def test_a_link_is_in_both_notes_or_in_neither(lib):
+    def prepare():
+        return [lib.ask("POST", "/api/notes", {"type": "note", "title": t})["id"] for t in ("One", "Two")]
+
+    def check(ids):
+        a, b = (lib.ask("GET", f"/api/notes/{i}")["links"] for i in ids)
+        assert (a, b) in ((["two"], ["one"]), ([], []))
+    lib.at_each_step(prepare, STEP, lambda ids: ("POST", f"/api/notes/{ids[0]}/link", {"target": ids[1]}), check)
+
+    def linked():
+        ids = prepare()
+        lib.ask("POST", f"/api/notes/{ids[0]}/link", {"target": ids[1]})
+        return ids
+    shutil.rmtree(lib.vault)
+    shutil.rmtree(lib.tmp / "seed")
+    lib.at_each_step(linked, STEP, lambda ids: ("DELETE", f"/api/notes/{ids[0]}/link/{ids[1]}"), check)
+
+
+def test_a_paper_left_without_the_pdf_it_was_added_from_is_said(lib):
+    pdf = make_pdf("How fast ions enter the sheath of a plasma", "They enter it at the Bohm speed or faster.")
+    without = 0
+    for n in range(1, 30):
+        shutil.rmtree(lib.vault, ignore_errors=True)
+        with lib.open() as lib.srv:
+            lib.arm.write_text(json.dumps({"at": STEP, "nth": n}), encoding="utf-8")
+            try:
+                lib.add_pdf(pdf)
+                break
+            except OSError:
+                pass
+            finally:
+                lib.arm.unlink()
+        with lib.open() as lib.srv:
+            notes = [x for x in lib.ask("GET", "/api/graph")["nodes"] if x["type"] == "paper"]
+            if notes and not lib.ask("GET", "/api/notes/" + notes[0]["id"])["has_pdf"]:
+                without += 1
+                told = [t for t in lib.ask("GET", "/api/status")["told"] if "without it: add the PDF again" in t["text"]]
+                assert told and told[0]["note"] == notes[0]["id"], n
+    assert without
+
+
+def test_what_a_stopped_write_left_beside_a_note_goes_after_a_day(lib):
+    (lib.vault / "Notes").mkdir(parents=True)
+    old, new, mine = (lib.vault / "Notes" / n for n in (".One.md.tmp", ".Two.md.tmp", "Mine.md.tmp"))
+    for p in (old, new, mine):
+        p.write_text("half", encoding="utf-8")
+    os.utime(old, (1, 1))
+    os.utime(mine, (1, 1))
+    with lib.open() as lib.srv:
+        assert not old.exists() and new.exists() and mine.exists()

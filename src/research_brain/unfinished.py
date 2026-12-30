@@ -1,7 +1,7 @@
 """Work that takes several files, and the app stopping in the middle of it (a crash, the power, a forced quit).
 
 Every single file is written whole or not at all (app/fsio.py). A deleted paper is its note, its PDF, its text, its
-highlights, the links to it and its idea cards; merging two papers, renaming one that others link to, changing regions
+highlights, the links to it and its idea cards; a link is in both notes; a new paper is its note and its PDF; merging two papers, renaming one that others link to, changing regions
 and moving the papers folder are as many. Each says what it is about to do in <library>/state/unfinished.json before its
 first file changes (doing), and strikes it out after the last one. What is still there at the next start was cut short:
 finish() does it again from its beginning, which each of them can take, or puts it back as it was, and says so in the
@@ -13,9 +13,11 @@ stays here, or the work stays here, is finished or undone by the next start, and
 from __future__ import annotations
 
 import json
+import time
 from contextlib import contextmanager
 
 from . import applog, fsio
+from .layout import TYPE_DIRS
 
 FILE = "unfinished.json"
 
@@ -87,8 +89,21 @@ def _done(store, key: str) -> None:
         print(f"[research_brain] {FILE} could not be written: {applog.why(e)}")
 
 
+def _sweep(store) -> None:
+    """What a note's write left beside it when the app was stopped before the swap (fsio.write_atomic's own name for it),
+    after a day: the note is the one from before, whole."""
+    for name in TYPE_DIRS.values():
+        for p in (store.docs / name).rglob(".*.md.tmp"):
+            try:
+                if time.time() - p.stat().st_mtime > 86400:
+                    p.unlink()
+            except OSError:
+                continue
+
+
 def finish(store, ways: dict) -> None:
     """At the start: ways[op](**what) finishes one kind of work and returns what to tell (or "")."""
+    _sweep(store)
     try:
         jobs = fsio.load_json(_path(store))
     except OSError:

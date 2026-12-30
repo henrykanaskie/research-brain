@@ -2859,8 +2859,9 @@ def _import_pdf_tmp(tmp: Path, filename: str, quick: bool = False) -> dict:
             else:
                 shutil.rmtree(tmp.parent, ignore_errors=True)
         else:
-            note = _create_paper(meta)  # the resolver runs in the background (this endpoint is async: no waiting)
-            _store_pdf(note["id"], tmp, text)
+            with unfinished.doing(store, "import", title=meta["title"], doi=meta.get("doi") or "", arxiv=meta.get("arxiv") or ""):
+                note = _create_paper(meta)  # the resolver runs in the background (this endpoint is async: no waiting)
+                _store_pdf(note["id"], tmp, text)
     if dup:
         _resolve_meta(dup["id"], meta)
         out = _with_extras(store.get(dup["id"]))
@@ -7623,6 +7624,21 @@ def _finish_rename(nid: str, old: str) -> str:
     return f"{STOPPED}renaming “{old}” to “{note['title']}”. The links to it in your other notes say the new title now."
 
 
+def _finish_link(a: str, b: str, on: bool) -> str:
+    if store.exists(a) and store.exists(b):
+        (store.link if on else store.unlink)(a, b)
+    return ""  # both notes say it now, or neither does: nothing to do for anybody
+
+
+def _finish_import(title: str, doi: str, arxiv: str) -> str:
+    """The PDF was in a folder of the app's own that a restart empties: only its owner can add it again."""
+    note = store.find_duplicate(doi, arxiv) or next((n for n in store.all() if n["type"] == "paper" and n["title"] == title), None)
+    if note and note["has_pdf"]:
+        return ""
+    return fsio.Notice(f"{STOPPED}adding the PDF of “{title}”. " + ("The paper is in your library without it" if note else
+                       "It is not in your library") + ": add the PDF again.", note=note["id"] if note else "")
+
+
 def _finish_merge(a_id: str, b_id: str, title: str) -> str:
     if store.exists(b_id):
         pdfmerge.merge(a_id, b_id, duplicate=True)
@@ -7643,7 +7659,7 @@ def _finish_papers_folder(to: str) -> str:
 
 
 unfinished.finish(store, {"delete": _finish_delete, "restore": _finish_restore, "rename": _finish_rename,
-                          "merge": _finish_merge, "regions": _finish_regions, "papers folder": _finish_papers_folder})
+                          "merge": _finish_merge, "link": _finish_link, "import": _finish_import, "regions": _finish_regions, "papers folder": _finish_papers_folder})
 
 
 app.mount("/static", StaticFiles(directory=STATIC), name="static")

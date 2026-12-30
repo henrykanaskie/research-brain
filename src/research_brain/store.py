@@ -29,7 +29,7 @@ from typing import Any
 
 import yaml
 
-from . import applog, fsio
+from . import applog, fsio, unfinished
 
 FIELDS_DEFAULTS: dict[str, Any] = {
     "type": "note",
@@ -781,23 +781,27 @@ class Store:
             raise ValueError("Cannot link a note to itself")
         with self.lock:
             na, nb = self.get(a), self.get(b)
-            if b not in na["links"]:
-                na["links"].append(b)
-                self.save(na)
-            if a not in nb["links"]:
-                nb["links"].append(a)
-                self.save(nb)
+            with unfinished.doing(self, "link", a=a, b=b, on=True) as job:
+                if b not in na["links"]:
+                    na["links"].append(b)
+                    self.save(na)
+                job.half = True
+                if a not in nb["links"]:
+                    nb["links"].append(a)
+                    self.save(nb)
             return self.get(a)
 
     def unlink(self, a: str, b: str) -> dict:
         with self.lock:
             na = self.get(a)
-            na["links"] = [x for x in na["links"] if x != b]
-            self.save(na)
-            if self.exists(b):
-                nb = self.get(b)
-                nb["links"] = [x for x in nb["links"] if x != a]
-                self.save(nb)
+            with unfinished.doing(self, "link", a=a, b=b, on=False) as job:
+                na["links"] = [x for x in na["links"] if x != b]
+                self.save(na)
+                job.half = True
+                if self.exists(b):
+                    nb = self.get(b)
+                    nb["links"] = [x for x in nb["links"] if x != a]
+                    self.save(nb)
             return self.get(a)
 
     def find_duplicate(self, doi: str = "", arxiv: str = "", s2_id: str = "") -> dict | None:
