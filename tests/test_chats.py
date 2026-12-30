@@ -67,6 +67,18 @@ def test_a_conversation_is_remembered_older_turns_condensed_and_past_chats_kept(
     assert "general~lx3k9a01" not in {t["key"] for t in client.get("/api/chats").json()}
 
 
+def test_an_old_question_is_condensed_once_however_often_the_chat_is_saved(client, server):
+    """An open window sends its whole conversation with every save. Every message past the newest KEEP was added to the
+    summary again each time, and soon the summary was a few of them over and over, and the first ones were gone."""
+    from research_brain import chats
+    msgs = [{"role": "user" if i % 2 == 0 else "assistant", "content": f"message {i}."} for i in range(chats.KEEP + 4)]
+    for more in range(6):
+        msgs += [{"role": "user", "content": f"later {more}?"}, {"role": "assistant", "content": f"answer {more}!"}]
+        r = client.put("/api/chats/library", json={"messages": msgs}).json()
+    assert len(r["messages"]) == chats.KEEP
+    assert [r["summary"].count(f"Q: message {i}.") for i in range(0, 16, 2)] == [1] * 8, r["summary"]
+
+
 def test_conversation_names_are_checked_and_space_is_capped(client, server, monkeypatch):
     """Bad conversation keys are refused, and only the newest MAX_THREADS conversations are kept."""
     for key in ("../../etc", "Library", "paper-", "topics-a+b+c+d+e+f+g+h+i+j"):

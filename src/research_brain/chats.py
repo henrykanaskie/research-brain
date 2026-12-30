@@ -419,7 +419,12 @@ def save(store, key: str, messages: list, title: str = "") -> dict:
                     mate = i - 1 if m["role"] == "assistant" else i + 1
                     if 0 <= mate < len(old) and old[mate]["role"] != m["role"]:
                         stay.add(mate)
-            summary = fold(summary, [m for i, m in enumerate(old) if i not in stay])
+            # an open window sends the whole conversation with every save: what was folded by an earlier one (no longer in
+            # the file, and before something that is) is in the summary already
+            have = {(m["role"], m["content"]) for m in cur["messages"]}
+            kept = [(m["role"], m["content"]) in have for m in msgs]
+            new_from = len(kept) - kept[::-1].index(True) if True in kept else 0
+            summary = fold(summary, [m for i, m in enumerate(old) if i not in stay and (kept[i] or i >= new_from)])
             msgs = [m for i, m in enumerate(old) if i in stay] + msgs[cut:]
         d = {"key": key, "title": (title or cur["title"])[:300], "summary": summary, "messages": msgs,
              "updated": time.time()}
