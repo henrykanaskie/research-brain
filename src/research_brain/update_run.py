@@ -152,6 +152,11 @@ def end_proc(proc):
         except OSError:
             kill(proc.pid)
     else:
+        try:  # with what it started: `serve` runs the server as a process of its own
+            subprocess.run(["taskkill", "/PID", str(proc.pid), "/T", "/F"], stdin=subprocess.DEVNULL, capture_output=True,
+                           timeout=15, creationflags=NO_WINDOW)
+        except (OSError, subprocess.SubprocessError):
+            pass
         kill(proc.pid)
     try:
         proc.wait(5)

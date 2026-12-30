@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import os
+import socket
 import subprocess
 import sys
 import time
@@ -543,3 +544,26 @@ def test_going_back_waits_for_a_program_that_holds_the_file(monkeypatch, tmp_pat
         update_run.rollback_pointer(job, lambda text: None)
     assert json.loads((tmp_path / "current.json").read_text(encoding="utf-8"))["version"] == "2.9.0"
     assert not (tmp_path / "back.json").exists() and not held
+
+
+def test_a_new_version_that_never_answers_is_ended_with_the_server_it_started(slot_env):
+    """`serve` runs the server as a process of its own: on Windows only `serve` was ended, and the version just rolled
+    back kept the port and went on writing the library."""
+    port = _free_port()
+    server = "import socket, time; s = socket.socket(); s.bind(('127.0.0.1', %d)); s.listen(); time.sleep(60)" % port
+    serve = f"import subprocess, sys; subprocess.Popen([sys.executable, '-c', {server!r}]).wait()"
+    from research_brain import update_run
+    proc = update_run.start_slot([sys.executable, "-c", serve], "", str(slot_env / "app.log"), "", lambda _m: None)
+
+    def held():
+        with socket.socket() as s:
+            return s.connect_ex(("127.0.0.1", port)) == 0
+    end = time.time() + 20
+    while not held() and time.time() < end:
+        time.sleep(0.1)
+    assert held()
+    update_run.end_proc(proc)
+    end = time.time() + 5
+    while held() and time.time() < end:
+        time.sleep(0.1)
+    assert not held()
