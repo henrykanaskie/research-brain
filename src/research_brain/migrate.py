@@ -351,6 +351,7 @@ def _openable(vault: Path, meta: dict | None, target: int) -> None:
 
 def _run(vault: Path, target: int, log) -> dict:
     say = log or (lambda m: print(f"[research_brain] {m}"))
+    paths.put_back_places(vault)
     paths.check(vault)
     vault.mkdir(parents=True, exist_ok=True)
     with _Lock(vault / "state" / ".migrate.lock"):

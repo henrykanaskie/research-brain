@@ -494,6 +494,37 @@ def _holds(folder: Path, names) -> bool:
     return any(os.path.exists(os.path.join(folder, n)) for n in names)
 
 
+PLACES = "places.json"  # <library>/.index/places.json: a copy of the two files that say where your own folders are
+
+
+def keep_places(vault: Path) -> None:
+    """Copy library.json and papers.json into .index, for put_back_places."""
+    copy = Path(vault) / ".index" / PLACES
+    try:
+        now = {n: d for n in (LIBRARY_CONFIG, "papers.json") if (d := read_known(Path(vault) / "state" / n))}
+        if not copy.exists() or read_known(copy) != now:
+            write_json_atomic(copy, now)
+    except OSError as e:
+        log(f"{copy} could not be written: {type(e).__name__}")
+
+
+def put_back_places(vault: Path) -> None:
+    """At a start: when one of the two is gone, it is written again as it was. Without it the default folder would be opened,
+    with none of your notes in it, and recorded as yours."""
+    try:
+        kept = read_known(Path(vault) / ".index" / PLACES)
+    except Unreadable:
+        return
+    for name in (LIBRARY_CONFIG, "papers.json"):
+        p = Path(vault) / "state" / name
+        if isinstance(kept.get(name), dict) and not os.path.lexists(p):
+            from . import fsio
+            write_json_atomic(p, kept[name])
+            said = f"{p} was gone. It says {SAYS[name]}, and was written again as it was."
+            log(said)
+            fsio.NOTICES.append(said)
+
+
 def check(vault: Path) -> None:
     """Raises Unreadable when a file that says where the library's things are can't be read, or a folder it names is not
     there (before anything is opened, or made). A folder that was in use is never empty: the one a drive was mounted on is."""

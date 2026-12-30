@@ -790,3 +790,27 @@ def test_a_folder_that_cannot_be_opened_and_of_which_nothing_is_known_holds_what
     s.meta.gen += 1
     with pytest.raises(srv.privacy.PrivacyError, match="which of your notes are private is not known"):
         srv.privacy.guard_prompt("What is a plasma?", None)
+
+
+@pytest.mark.parametrize("name", ["library.json", "papers.json"])
+def test_when_the_file_that_says_where_your_folders_are_is_gone_they_are_still_found(tmp_path, monkeypatch, name):
+    """The default folder was opened, with none of your notes in it, and recorded as yours, and nothing was said."""
+    monkeypatch.setenv("RB_DATA_DIR", str(tmp_path / "data"))
+    from research_brain import fsio, migrate, papers, paths
+    from research_brain.store import Store
+    monkeypatch.setattr(fsio, "NOTICES", [])
+    lib, docs, pdfs = tmp_path / "vault", tmp_path / "My notes", tmp_path / "My PDFs"
+    monkeypatch.setenv("RB_DOCUMENTS_DIR", str(docs))
+    migrate.run(lib, log=lambda m: None)
+    s = Store(lib)
+    assert not fsio.NOTICES
+    monkeypatch.delenv("RB_DOCUMENTS_DIR")
+    papers.move_folder(s, str(pdfs))
+    nid = s.create({"type": "paper", "title": "Sheaths"})["id"]
+    f = lib / "state" / name
+    was = f.read_bytes()
+    f.unlink()
+    migrate.run(lib, log=lambda m: None)  # a start
+    again = Store(lib)
+    assert [n["id"] for n in again.all()] == [nid] and again.pdf_dir == pdfs and again.docs == docs
+    assert json.loads(f.read_bytes()) == json.loads(was) and f"{name} was gone" in " ".join(fsio.NOTICES)

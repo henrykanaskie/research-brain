@@ -31,6 +31,7 @@ import threading
 from pathlib import Path
 
 from . import fsio, unfinished
+from .paths import keep_places
 
 REMOVED = "Removed from library"
 CONFIG = "papers.json"
@@ -200,6 +201,7 @@ def _move_folder(store, dest: Path) -> dict:
                     fsio.move(p, target)
                     moved.append((p, target))
             _write_json(_state(store.root) / CONFIG, {**fsio.load_json(_state(store.root) / CONFIG), "folder": "" if dest == default else str(dest)})
+            keep_places(store.root)
         except OSError:  # the drive filled up or went away: the ones already there come back, and nothing is left to do
             for p, target in moved:
                 fsio.move(target, p)

@@ -271,6 +271,7 @@ class Store:
         self.trash_dir = self.root / ".trash"
         for d in (self.pdf_dir, self.text_dir, self.index_dir, self.trash_dir):
             d.mkdir(parents=True, exist_ok=True)
+        paths.keep_places(self.root)
         self.layout.scan()
         self.lock = threading.RLock()
         self.rev = 0  # bumped on every write; part of the index signature
