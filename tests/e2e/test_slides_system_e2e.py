@@ -127,6 +127,36 @@ def test_show_all_is_pressed_even_when_the_strip_is_drawn_again_under_the_click(
     assert box.locator(".sl-th").count() >= len(LONG_DECK["slides"]), _strip(page, box)
 
 
+def test_a_slide_opens_even_when_the_strip_is_drawn_again_under_the_click(page):
+    """The same for the slides themselves: a plan that came back while the mouse button was down took the slide away
+    from under it, and it did not open (seen on the Linux build)."""
+    waiting = []
+    box = _show(page, dict(LONG_DECK, template="@lab"))
+    page.wait_for_load_state("networkidle")
+    page.route("**/api/slides/preview", lambda r: waiting.append(r) if r.request.post_data_json.get("outline", {}).get("type") else r.continue_())
+    try:
+        slide = box.locator(".sl-th").nth(1).locator(".sl-slide")
+        slide.scroll_into_view_if_needed()
+        box.get_by_role("button", name="Text", exact=True).click()
+        size = box.locator(".sl-textbox select").first
+        size.select_option(index=2)   # the slides are planned again
+        slide.scroll_into_view_if_needed()
+        page.wait_for_timeout(700)    # (nothing moves any more: the pointer goes where the slide is)
+        assert waiting   # (the plan for the new size; any other is answered at once)
+        old = slide.element_handle()
+        at = slide.bounding_box()
+        page.mouse.move(at["x"] + at["width"] / 2, at["y"] + at["height"] / 2)
+        page.mouse.down()
+        with page.expect_response("**/api/slides/preview"):
+            waiting[-1].continue_()
+        page.wait_for_timeout(500)
+        page.mouse.up()
+        expect(box.locator(".sl-big .sl-slide")).to_be_visible()
+        page.wait_for_function("(e) => !e.isConnected", arg=old)   # and the new plan is on the screen then
+    finally:
+        page.unroute("**/api/slides/preview")
+
+
 def _strip(page, box):
     """For a failure's message: what the strip of slides holds now."""
     return (f"{box.locator('.sl-th').count()} slides in the strip, its buttons {box.locator('.sl-more').all_inner_texts()}, "

@@ -1330,7 +1330,16 @@
     // open after "Show fewer": seen now and then in the builds, on any theme, in both engines)
     const moreBtn = el('button', { type: 'button', class: 'sl-more',
       onclick: () => { allSlides = moreBtn.dataset.all === '1'; rememberAll(cur, allSlides); paintStrip(); } });
+    // nor is it drawn while a mouse button is down on it: a slide taken away between the press and the release of a click
+    // does not open
+    let pressed = false, due = false;
+    strip.addEventListener('pointerdown', () => { pressed = true; });
+    strip.addEventListener('click', () => { pressed = false; }, true);
+    for (const t of ['pointerup', 'pointercancel']) strip.addEventListener(t, () => setTimeout(() => { pressed = false; if (due) paintStrip(); }, 0));
+    strip.addEventListener('pointerleave', () => { pressed = false; if (due) paintStrip(); });
     function paintStrip() {
+      due = pressed;
+      if (due) return;
       const f = drawFigs();
       const n = view.planned.length, at = sel >= 0 ? view.planned.findIndex((q) => comesFrom(q, sel)) : -1;
       if (qOpen >= n) qOpen = -1;
