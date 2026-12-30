@@ -19,7 +19,7 @@ HASH = "aabbccddeeff"
 
 def _put(path: Path, text: str = "x") -> Path:
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(text, encoding="utf-8")
+    path.write_bytes(text.encode())
     return path
 
 
@@ -238,11 +238,11 @@ def test_it_works_on_a_full_disk(installed):
 
 def test_the_command_of_another_install_is_left(installed, another):
     """With what runs it: the app's entry and the nightly backup."""
-    installed.command.write_text(installed.starts(another), encoding="utf-8")
+    _put(installed.command, installed.starts(another))
     timer = _put(installed.home / "config" / "systemd" / "user" / "research-brain-backup.timer")
     r = installed.uninstall()
     assert r.returncode == 0 and not installed.app.exists(), r.stderr
-    assert installed.command.read_text(encoding="utf-8") == installed.starts(another) and os.path.lexists(installed.entry) and timer.exists()
+    assert installed.command.read_bytes().decode() == installed.starts(another) and os.path.lexists(installed.entry) and timer.exists()
     assert str(another.parent) in r.stdout and "opens that one," in r.stdout
 
 
@@ -252,7 +252,7 @@ def test_the_command_goes_back_to_the_install_it_was_taken_from(installed, anoth
     kept.chmod(0o755)
     r = installed.uninstall()
     assert r.returncode == 0 and not installed.app.exists() and not kept.exists(), r.stderr
-    assert installed.command.read_text(encoding="utf-8") == installed.starts(another) and "opens that one again" in r.stdout
+    assert installed.command.read_bytes().decode() == installed.starts(another) and "opens that one again" in r.stdout
     assert (installed.home / "asked").read_text(encoding="utf-8") == f"{another.parent} install-app"  # the entry opens it too
 
 
