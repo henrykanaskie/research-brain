@@ -27,7 +27,7 @@ import threading
 import time
 from pathlib import Path
 
-from . import applog
+from . import applog, fsio
 
 try:
     import fcntl
@@ -308,13 +308,7 @@ class Memory:
         p = self._path(name)
         with self._locked():
             p.parent.mkdir(parents=True, exist_ok=True)
-            tmp = p.with_name(f".{p.name}.{secrets.token_hex(4)}.tmp")
-            with open(tmp, "w", encoding="utf-8", newline="\n") as f:
-                f.write(text)
-                f.flush()
-                os.fsync(f.fileno())
-            from . import fsio as _fsio  # Windows: retried while a scanner or sync client holds the file
-            _fsio.replace(tmp, p)
+            fsio.write_atomic(p, text)
 
     def _locked(self):
         mem = self
@@ -344,10 +338,18 @@ class Memory:
         return _L()
 
     def read(self, name: str) -> str:
+        """What the file holds, "" when there is none. Raises OSError when it is there and can't be opened just now: what is
+        added to "" and saved would take the place of all that is in it."""
+        p = self._path(name)
         try:
-            return self._path(name).read_text(encoding="utf-8", errors="replace")
-        except OSError:
+            return fsio.read_text(p)
+        except FileNotFoundError:
             return ""
+        except UnicodeDecodeError:  # another program's: as well as it can be read, and the file kept as it is
+            text = fsio.read_bytes(p).decode("utf-8", "replace")
+            fsio.set_aside(p)
+            self._write(name, text)
+            return text
 
     # ---- findings
     def findings(self) -> tuple[list[dict], list[str]]:
@@ -364,17 +366,22 @@ class Memory:
                     raise MemoryError(f"{s['id']} has {n} pages, so p. {s['page']} doesn't exist")
         return srcs
 
+    @staticmethod
+    def _private(clean: str, srcs: list[dict] = ()) -> bool:
+        """Whether this comes from a private note (app/privacy.py), which never goes into memory: that goes to the AI."""
+        from . import privacy
+        try:
+            priv = privacy.private_ids()
+            return any(s["id"] in priv for s in srcs) or bool(priv and privacy.copies_private(clean))
+        except Exception as e:
+            print(f"[research_brain] memory: couldn't check for private notes: {applog.why(e)}")
+            raise MemoryError("research brain can't tell just now whether that comes from a private note, so it was not kept") from e
+
     def remember(self, text: str, sources) -> dict:
         """The agent's one write: append a finding. Validates everything first."""
         clean = check_text(text)
         srcs = self._validate_sources(sources)
-        try:  # private notes (app/privacy.py) never go into memory, which later goes to the AI
-            from . import privacy
-            priv = privacy.private_ids()
-            leaked = privacy.copies_private(clean) if priv else []
-        except Exception:
-            priv, leaked = frozenset(), []
-        if leaked or any(s["id"] in priv for s in srcs):
+        if self._private(clean, srcs):
             raise MemoryError("that finding comes from a private note; private notes stay out of memory")
         with self._locked():
             entries, summary = self.findings()
@@ -391,24 +398,15 @@ class Memory:
     def pending(self) -> list[dict]:
         """Findings the AI proposed, oldest first: [{id "p-...", date, sources, text}]. Not in findings.md, not
         searched, never sent to the AI, until accepted."""
-        try:
-            rows = json.loads(self.read("pending.json") or "[]")
-        except ValueError:
-            return []
+        rows = fsio.load_json(self._path("pending.json"), list)
         return [r for r in rows if isinstance(r, dict) and _PENDING_ID_RE.fullmatch(str(r.get("id") or ""))
-                and isinstance(r.get("text"), str) and isinstance(r.get("sources"), list)] if isinstance(rows, list) else []
+                and isinstance(r.get("text"), str) and isinstance(r.get("sources"), list)]
 
     def propose(self, text: str, sources) -> dict:
         """The agent's one write: a finding, checked like remember(), put with the ones waiting for approval."""
         clean = check_text(text)
         srcs = self._validate_sources(sources)
-        try:  # private notes (app/privacy.py) never go into memory, which later goes to the AI
-            from . import privacy
-            priv = privacy.private_ids()
-            leaked = privacy.copies_private(clean) if priv else []
-        except Exception:
-            priv, leaked = frozenset(), []
-        if leaked or any(s["id"] in priv for s in srcs):
+        if self._private(clean, srcs):
             raise MemoryError("that finding comes from a private note; private notes stay out of memory")
         with self._locked():
             waiting = self.pending()
@@ -478,15 +476,18 @@ class Memory:
         """{"on": bool, "items": [{id, date, text}]} (oldest first)."""
         raw = self.read("about.md")
         items = []
+        self._about_own = []  # lines you wrote in the file without its prefix: kept in it, not shown or sent
         for line in raw.splitlines():
             m = _ABOUT_LINE_RE.match(line.strip())
             if m:
                 items.append({"id": m.group(1), "date": m.group(2), "text": m.group(3).strip()})
+            elif line.strip() and line.strip() not in (*ABOUT_HEAD.splitlines(), "<!-- off -->"):
+                self._about_own.append(line)
         return {"on": "<!-- off -->" not in raw, "items": items, "max": ABOUT_MAX, "full": len(items) >= ABOUT_MAX}
 
     def _write_about(self, on: bool, items: list[dict]) -> None:
         body = ABOUT_HEAD + ("" if on else "<!-- off -->\n") + "\n" + "".join(
-            f"- [{i['id']}] {i['date']} {i['text']}\n" for i in items)
+            f"- [{i['id']}] {i['date']} {i['text']}\n" for i in items) + "".join(f"{line}\n" for line in self._about_own)
         self._write("about.md", body)
 
     def add_about(self, text: str, auto: bool = False) -> dict:
@@ -499,14 +500,8 @@ class Memory:
                 raise MemoryError(why)
         if len(clean) > ABOUT_TEXT_MAX:
             clean = clean[:ABOUT_TEXT_MAX].rsplit(" ", 1)[0] + "…"
-        try:  # nothing copied from a private note goes into memory, which goes to the AI
-            from . import privacy
-            if privacy.private_ids() and privacy.copies_private(clean):
-                raise MemoryError("that comes from a private note; private notes stay out of memory")
-        except MemoryError:
-            raise
-        except Exception:
-            pass
+        if self._private(clean):
+            raise MemoryError("that comes from a private note; private notes stay out of memory")
         with self._locked():
             a = self.about()
             if any(_norm(i["text"]) == _norm(clean) or (auto and _similar(i["text"], clean)) for i in a["items"]):
@@ -554,6 +549,11 @@ class Memory:
     # ---- search (read-only tool)
     def search(self, query: str, limit: int = 10) -> list[dict]:
         """Lines of the map and findings that share the most words with the query."""
+        try:
+            entries, summary = self.findings()
+        except OSError as e:  # just now: the answer goes on without them
+            print(f"[research_brain] findings.md can't be read: {applog.why(e)}")
+            entries, summary = [], []
         words = {w for w in re.findall(r"[a-z0-9][a-z0-9_.\-]*", (query or "").lower()) if len(w) > 2}
         if not words:
             return []
@@ -564,7 +564,6 @@ class Memory:
                 s = sum(1 for w in words if w in low)
                 if s:
                     out.append({"score": s, "where": "map", "text": line.lstrip("-# ").strip()})
-        entries, summary = self.findings()
         for e in entries:
             low = (e["text"] + " " + fmt_sources(e["sources"])).lower()
             s = sum(1 for w in words if w in low)
@@ -586,6 +585,7 @@ class Memory:
             try:
                 key, build = self.watched
                 self.refresh_core(key(), build)
+                return self.read("core.md")
             except Exception as e:
                 print(f"[research_brain] memory map failed: {applog.why(e)}")
                 return ""
@@ -598,7 +598,10 @@ class Memory:
             if key == self._core_key and (self.root / "core.md").exists():
                 return False
             text = build()
-            changed = text != self.read("core.md")
+            try:
+                changed = text != self.read("core.md")
+            except OSError:
+                changed = True
             if changed:
                 self._write("core.md", text)
             self._core_key = key

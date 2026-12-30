@@ -249,6 +249,53 @@ def test_linked_folders_stay_as_they_were_while_the_app_runs(srv, tmp_path, monk
     assert len(json.loads(f.read_text(encoding="utf-8"))["folders"]) == 2
 
 
+# ---------------------------------------------------------------- what the AI remembers
+@pytest.mark.parametrize("name", ["about.md", "findings.md", "pending.json"])
+def test_what_is_remembered_is_not_replaced_while_it_cannot_be_read(client, srv, held, name):
+    """It counted as empty: the next line added was all that was left of it."""
+    mem = srv.memory
+    s = client.post("/api/notes", json={"type": "paper", "title": "Sheaths"}).json()["id"]
+    add = {"about.md": lambda t: client.post("/api/memory/about", json={"text": t}).status_code,
+           "findings.md": lambda t: mem.remember(t, [s]), "pending.json": lambda t: mem.propose(t, [s])}[name]
+    page = {"about.md": "/api/memory/about", "findings.md": "/api/memory", "pending.json": "/api/memory/pending"}[name]
+    add("The first line that was kept here")
+    f = mem.root / name
+    before = f.read_bytes()
+    held.add(name)
+    try:
+        assert add("The second line that was kept here") == 503
+    except OSError:
+        pass
+    assert f.read_bytes() == before
+    r = client.get(page)
+    assert r.status_code == 503 and name in r.json()["detail"]
+    assert srv._memory_block() == "" and isinstance(mem.search("sheaths"), list)  # an answer goes on without it
+    held.clear()
+    add("The third line that was kept here")
+    text = f.read_text(encoding="utf-8")
+    assert "The first line" in text and "The third line" in text
+
+
+def test_your_own_lines_in_the_memory_file_are_kept(srv):
+    """A line written in it by hand went at the next change."""
+    mem = srv.memory
+    mem.add_about("I study iodine Hall thrusters")
+    f = mem.root / "about.md"
+    f.write_text(f.read_text(encoding="utf-8") + "My own line, without the prefix\n", encoding="utf-8")
+    mem.add_about("I prefer derivations step by step")
+    mem.set_about_on(False)
+    text = f.read_text(encoding="utf-8")
+    assert text.count("My own line, without the prefix") == 1 and len(mem.about()["items"]) == 2
+
+
+def test_nothing_is_remembered_while_it_is_not_known_what_is_private(srv, monkeypatch):
+    def no(*a):
+        raise RuntimeError("no index")
+    monkeypatch.setattr(srv.privacy, "private_ids", no)
+    with pytest.raises(srv.memory_mod.MemoryError, match="can't tell just now"):
+        srv.memory.add_about("I study iodine Hall thrusters")
+
+
 # ---------------------------------------------------------------- a note's own file
 def test_a_note_whose_file_cannot_be_opened_stays_with_its_lock(client, srv, held, monkeypatch):
     """It went from the library, and with it its lock and what the check of outgoing text knew of it."""

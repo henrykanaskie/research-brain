@@ -80,8 +80,8 @@
   let about = { on: true, items: [] }, aboutEdit = null;
   async function load() {
     try { data = await api('GET', '/api/memory'); }
-    catch (e) { toastErr(e, "Couldn't load memory"); data = data || { core: '', findings: [], summary: [] }; }
-    try { about = await api('GET', '/api/memory/about'); } catch { /* keep what we have */ }
+    catch (e) { data = { core: '', findings: [], summary: [], ...data, error: e.message }; }  // said where the findings are
+    try { about = await api('GET', '/api/memory/about'); } catch (e) { about = { ...about, error: e.message }; }
     try { waiting = (await api('GET', '/api/memory/pending')).pending || []; } catch { /* keep what we have */ }
     await RB.pressEnd();
     paint();
@@ -122,6 +122,9 @@
   }
 
   // ---- About you: what the AI remembers across chats (app/memory.py about.md)
+  /** Said in place of "nothing yet": what is remembered could not be read, which is not that there is none. */
+  const unread = (d) => (d.error ? h('p', { class: 'mm-ab-full', role: 'alert', text: d.error }) : null);
+
   function aboutSection() {
     const items = about.items || [];
     const sw = h('input', { type: 'checkbox', 'aria-label': 'Use what it remembers in chats' });
@@ -157,8 +160,8 @@
       h('div', { class: 'mm-ab-head' }, h('h2', { text: `About you${items.length ? ` (${items.length})` : ''}` }),
         h('label', { class: 'mm-ab-sw' }, sw, ' Use in chats')),
       h('p', { class: 'sub', text: `What ${RB.aiName()} remembers about you and your research across conversations. It adds a short line when you tell it something lasting about yourself (at most one per conversation; never facts about papers, private notes or personal details); every chat gets this list, kept to ${max} short lines. Edit, delete or add your own.` }),
-      full,
-      items.length ? h('ul', { class: 'mm-ab-list' }, items.slice().reverse().map(row)) : h('div', { class: 'mm-empty', text: 'Nothing yet.' }),
+      full, unread(about),
+      items.length || about.error ? h('ul', { class: 'mm-ab-list' }, items.slice().reverse().map(row)) : h('div', { class: 'mm-empty', text: 'Nothing yet.' }),
       add,
       h('label', { class: 'mm-ab-local' }, loc, ' Let AI models running on this computer (Ollama, LM Studio) add to memory too'));
   }
@@ -243,7 +246,7 @@
     const fs = d.findings || [];
     const findSec = h('section', { class: 'mm-sec' }, h('h2', { text: `Findings${fs.length ? ` (${fs.length})` : ''}` }),
       h('p', { class: 'sub', text: 'Added via AI during Research, and kept because you approved them. Each lists the notes it came from.' }),
-      fs.length ? fs.map(finding) : h('div', { class: 'mm-empty', text: `No findings yet. When ${RB.aiName()} finds something worth keeping during Research, it proposes one short, sourced sentence, and it is kept here once you approve it.` }),
+      unread(d), fs.length || d.error ? fs.map(finding) : h('div', { class: 'mm-empty', text: `No findings yet. When ${RB.aiName()} finds something worth keeping during Research, it proposes one short, sourced sentence, and it is kept here once you approve it.` }),
       (d.summary || []).length ? h('div', { class: 'mm-summary' }, h('h2', { text: 'Earlier findings, summarised' }),
         h('ul', {}, d.summary.map((s) => h('li', { html: renderMD(s, { inline: true }) })))) : null);
     const top = view.scrollTop;
