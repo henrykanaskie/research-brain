@@ -14,6 +14,9 @@ from pathlib import Path
 import pytest
 
 from rb_testserver import run_server
+from test_api import make_pdf
+
+pytest.importorskip("reportlab")
 
 
 class Library:
@@ -31,6 +34,15 @@ class Library:
         with urllib.request.urlopen(req, timeout=30) as r:
             return json.load(r)
 
+    def add_pdf(self, pdf):
+        """The PDF added as the file picker does it. Returns the paper's id."""
+        cut = "----a-part-of-the-form"
+        head = f'--{cut}\r\nContent-Disposition: form-data; name="file"; filename="a.pdf"\r\nContent-Type: application/pdf\r\n\r\n'
+        req = urllib.request.Request(self.srv.base + "/api/import/pdf", data=head.encode() + pdf + f"\r\n--{cut}--\r\n".encode(),
+                                     headers={"Content-Type": f"multipart/form-data; boundary={cut}"})
+        with urllib.request.urlopen(req, timeout=60) as r:
+            return json.load(r)["id"]
+
     def killed(self, nth, at, *request, half=False) -> bool:
         """The request, with the server killed just before the nth step that `at` is found in. False: it was done."""
         self.arm.write_text(json.dumps({"at": at, "half": half, "nth": nth}), encoding="utf-8")
@@ -44,6 +56,17 @@ class Library:
             return True
         finally:
             self.arm.unlink()
+
+    def paper(self, title, text, **fields):
+        """A paper with a stored PDF, its text, a highlight and an idea card."""
+        nid = self.add_pdf(make_pdf(title, text))
+        self.ask("PUT", f"/api/notes/{nid}", {"title": title, **fields})
+        self.ask("POST", "/api/notes", {"type": "fragment", "parent": nid, "title": f"of {title}", "quote": text[:30], "page": 1})
+        self.ask("POST", f"/api/papers/{nid}/cards", {"kind": "claim", "text": f"A claim of {title}."})
+        return nid
+
+    def told(self, text):
+        return any(text in n for n in self.ask("GET", "/api/status").get("notices") or [])
 
     def at_each_step(self, prepare, at, request, check, half=False, steps=range(1, 100)):
         """`check(ids)` holds after a kill before each step in turn, each time on the library that prepare() made."""
@@ -94,3 +117,32 @@ def test_a_note_being_renamed_is_there_once_under_one_name(lib, title):
         assert lib.ask("GET", f"/api/notes/{nid}")["title"] in (title, "Plan of the week")
     lib.at_each_step(lambda: lib.ask("POST", "/api/notes", {"type": "note", "title": "Plan of the week", "body": "text"})["id"],
                      "Notes/", lambda nid: ("PUT", f"/api/notes/{nid}", {"title": title}), check)
+
+
+STEP = r"^(write|rename|remove) (?!.*unfinished).*/vault/(?!\.index|\.versions)"  # what the library is made of (the index is made again)
+
+
+def test_an_imported_pdf_is_never_there_unread(lib):
+    """The PDF was stored before its text. Stopped in between, the paper had a PDF nobody had read, and adding the file
+    again said that it is in the library already."""
+    pdf = make_pdf("How fast ions enter the sheath of a plasma", "They enter it at the Bohm speed or faster.")
+
+    for n in range(1, 20):
+        shutil.rmtree(lib.vault, ignore_errors=True)
+        with lib.open() as lib.srv:
+            lib.arm.write_text(json.dumps({"at": STEP, "nth": n}), encoding="utf-8")
+            try:
+                lib.add_pdf(pdf)
+            except OSError:
+                pass
+            else:
+                assert n > 4
+                break
+            finally:
+                lib.arm.unlink()
+        with lib.open() as lib.srv:
+            lib.add_pdf(pdf)
+            notes = lib.files("Papers")
+            assert len(notes) == 1, notes
+            got = lib.ask("GET", "/api/notes/" + lib.add_pdf(pdf))
+            assert got["has_pdf"] and got["has_text"]

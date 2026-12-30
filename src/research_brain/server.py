@@ -2412,11 +2412,18 @@ async def _save_upload(file: UploadFile, allow_pptx: bool = False) -> Path:
 
 
 def _store_pdf(nid: str, tmp_pdf: Path, text: str) -> None:
+    # the text first: a PDF without it, if the app stopped in between, was never read (the same file added again is
+    # "already in your library"). The text of a paper still without its PDF is there when the PDF is added again.
+    had = store.text_path(nid).exists()
+    store.write_text(nid, text)
     try:
         store.put_pdf(nid, tmp_pdf)  # room checked first (app/diskspace.py)
+    except BaseException:
+        if not had:
+            store.text_path(nid).unlink(missing_ok=True)
+        raise
     finally:
         shutil.rmtree(tmp_pdf.parent, ignore_errors=True)
-    store.write_text(nid, text)
 
 
 def _same_file(tmp: Path) -> str | None:
