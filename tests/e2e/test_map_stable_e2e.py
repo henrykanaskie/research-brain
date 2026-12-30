@@ -264,3 +264,19 @@ def test_clean_up_can_be_undone(ctx, server):
     page.wait_for_timeout(1200)
     assert _moved(p0, page.evaluate(POS)) == []
     assert not page.errors
+
+
+def test_fit_shows_a_map_too_large_for_the_usual_smallest_zoom(ctx, server):
+    """Thousands of papers in no region lie on a wide ring: "Fit" stopped at its smallest zoom, on the empty middle."""
+    clear_vault(server)
+    for i in range(6):
+        api(server, "POST", "/api/notes", {"type": "paper", "title": f"Paper number {i}"})
+    page = ctx.new_page()
+    page.goto(server["base"] + "/")
+    page.wait_for_function("() => window.__rb && window.__rb.fg && window.__rb.S.nodes.size >= 6")
+    _settled(page)
+    page.evaluate("""() => { let i = 0; for (const n of window.__rb.S.nodes.values()) {
+        const a = i++ * Math.PI / 3; n.x = n.fx = 9000 * Math.cos(a); n.y = n.fy = 9000 * Math.sin(a); } }""")
+    page.click("#btn-zoom-fit")
+    page.wait_for_function("""() => [...window.__rb.S.nodes.values()].every((n) => {
+        const p = window.__rb.fg.graph2ScreenCoords(n.x, n.y); return p.x > 0 && p.y > 0 && p.x < innerWidth && p.y < innerHeight; })""", timeout=5000)

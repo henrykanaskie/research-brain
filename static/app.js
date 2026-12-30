@@ -5840,11 +5840,15 @@
       }
       return [a, b, c, d + 24 / k];  // and the legend's row along the bottom
     };
-    let kEnd = Math.max(0.12, Math.min(8, (W - 2 * pad) / Math.max(x1 - x0, 1e-6), (H - 2 * pad) / Math.max(y1 - y0, 1e-6)));  // one dot: a sensible zoom
+    // no smaller than 0.12, unless the map is too large to be seen whole at that: thousands of papers in no region
+    const whole = Math.min((W - 2 * pad) / Math.max(x1 - x0, 1e-6), (H - 2 * pad) / Math.max(y1 - y0, 1e-6));
+    const least = Math.max(0.01, Math.min(0.12, whole * 0.9));
+    fg.minZoom(Math.min(fg.minZoom(), least));
+    let kEnd = Math.max(least, Math.min(8, (W - 2 * pad) / Math.max(x1 - x0, 1e-6), (H - 2 * pad) / Math.max(y1 - y0, 1e-6)));  // one dot: a sensible zoom
     let box = span(kEnd);
     for (let i = 0; i < 12; i++) {
       box = span(kEnd);
-      const k = Math.max(0.12, Math.min(kEnd, (W - 2 * pad) / Math.max(box[2] - box[0], 1e-6), (H - 2 * pad) / Math.max(box[3] - box[1], 1e-6)));
+      const k = Math.max(least, Math.min(kEnd, (W - 2 * pad) / Math.max(box[2] - box[0], 1e-6), (H - 2 * pad) / Math.max(box[3] - box[1], 1e-6)));
       if (kEnd - k < 1e-3) break;
       kEnd = k;
     }
