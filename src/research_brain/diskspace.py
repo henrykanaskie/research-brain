@@ -75,15 +75,17 @@ def ensure_room(path: Path, need: int, what: str = "this PDF") -> None:
                    "Short on disk space?), then try again.")
 
 
-def not_saved(e: OSError) -> str:
-    """What a file that could not be written, or read, is to the person who was saving or opening something."""
+def not_saved(e: OSError, typed: bool = True) -> str:
+    """What a file that could not be written, or read, is to the person who was saving or opening something.
+    typed: it was words of theirs, which their window still shows."""
     if isinstance(e, paths.Unreadable):
         return f"This was not done: {e}"
     p = Path(fsio.plain(os.fsdecode(e.filename)))
     folder = _existing(p if p.is_dir() else p.parent)
     if e.errno in (errno.EACCES, errno.EPERM, errno.EROFS) and not (os.access(folder, os.W_OK) and e.errno != errno.EROFS):
-        return (f"This was not saved: research brain may not write in {folder}. It is read-only, or it belongs to someone "
-                "else. What you typed is still in the window: make the folder writable and save again, or copy it.")
+        return (f"This was not {'saved' if typed else 'done'}: research brain may not write in {folder}. It is read-only, or it "
+                "belongs to someone else. " + ("What you typed is still in the window: make the folder writable and save again, "
+                                               "or copy it." if typed else "Make the folder writable, then try again."))
     return (f"This was not done: {p.name} can't be opened just now. Another program may be using it, or your cloud folder "
             "has not downloaded it yet. Nothing in it was changed. Try again in a moment.")
 

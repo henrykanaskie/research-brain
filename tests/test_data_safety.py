@@ -745,6 +745,8 @@ def test_a_library_that_is_read_only_can_be_read_and_says_so_when_something_is_s
     monkeypatch.setattr(srv.fsio, "replace", refused)
     r = client.put(f"/api/notes/{n['id']}", json={"body": "new"})
     assert r.status_code == 503 and "may not write in" in r.json()["detail"] and "still in the window" in r.json()["detail"]
+    for r in (client.delete(f"/api/notes/{n['id']}"), client.post("/api/topics", json={"name": "Lab"})):  # nothing was typed
+        assert r.status_code == 503 and "may not write in" in r.json()["detail"] and "window" not in r.json()["detail"]
     assert client.get(f"/api/notes/{n['id']}").json()["body"] == "old"
 
 

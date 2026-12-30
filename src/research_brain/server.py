@@ -184,7 +184,7 @@ async def _disk_full(request: Request, call_next):
             return JSONResponse({"detail": str(e)}, status_code=503)
         if isinstance(e, OSError) and isinstance(e.filename, (str, bytes)):  # a read-only library, a file that is held
             print(f"[research_brain] {request.method} {request.url.path}: {applog.why(e)}")
-            return JSONResponse({"detail": diskspace.not_saved(e)}, status_code=503)
+            return JSONResponse({"detail": diskspace.not_saved(e, typed=request.method in ("PUT", "PATCH"))}, status_code=503)
         raise
 
 

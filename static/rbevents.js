@@ -9,6 +9,7 @@
  *
  *   RBEvents.on(type, fn)    fn(event) for each `type` event; event.data is the JSON text the server sent
  *   RBEvents.onLive(fn)      fn() each time the stream connects (its `hello`), or at once in a tab that joins
+ *   RBEvents.on('down', fn)  the stream broke off (research brain was closed, or crashed); it is opened again by itself
  *   RBEvents.live            the stream is connected
  *   RBEvents.close()         this tab stops listening (research brain stopped); the other tabs carry on
  *
@@ -44,6 +45,7 @@
     if (!live) return;
     live = false;
     if (leader && chan) chan.postMessage({ t: 'state', live: false });
+    deliver('down', '');
   }
 
   // ---------------------------------------------------------------- the stream (the leader's, or this tab's own)
@@ -103,7 +105,7 @@
       if (m.t === 'ev') { if (!leader) deliver(m.type, m.data); }
       else if (m.t === 'state') {
         if (leader || closed) return;
-        if (m.live && !live) becameLive(); else if (!m.live) live = false;
+        if (m.live && !live) becameLive(); else if (!m.live) setDown();
       } else if (m.t === 'state?') { if (leader) chan.postMessage({ t: 'state', live }); }
       else if (m.t === 'want') { if (leader) (m.types || []).forEach(listen); }
       else if (m.t === 'wants?') { if (!leader && !closed) chan.postMessage({ t: 'want', types: [...handlers.keys()] }); }

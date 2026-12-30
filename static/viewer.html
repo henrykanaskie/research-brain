@@ -1865,7 +1865,7 @@ async function loadAgent() {
     window.RB_AI = ASK.ai;  // RB.aiName() in commands.js
     ASK.ok = !!(st.claude && st.claude.available);
     ASK.why = ASK.ok ? "" : ((st.claude && st.claude.detail) || "No AI agent found on this computer.");
-  } catch { ASK.ok = false; ASK.why = "Couldn't reach research_brain. Is it running?"; }
+  } catch { ASK.ok = false; ASK.why = "research brain is not answering: it was closed, or it stopped. Open it again."; }
   $("#askAgent").textContent = /^your /.test(ASK.ai) ? "AI" : ASK.ai;
   const dot = $("#tabAsk .ag-dot"); dot.className = "ag-dot " + (ASK.ok ? "on" : "off");
   $("#tabAsk").title = ASK.ok ? `Ask ${ASK.ai} about this paper (A)` : ASK.why;

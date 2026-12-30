@@ -151,12 +151,16 @@
     }
     return `Request failed (HTTP ${status})`;
   }
+  const NOT_THERE = 'research brain is not answering: it was closed, or it stopped. Open it again; anything you typed stays in this window';
   async function api(method, path, body) {
     const opt = { method, headers: {} };
     if (body !== undefined) { opt.headers['Content-Type'] = 'application/json'; opt.body = JSON.stringify(body); }
     let res;
     try { res = await fetch(path, opt); }
-    catch (e) { throw new Error('Cannot reach the research_brain server. Is it running?'); }
+    catch (e) {
+      if (S.online && path !== '/api/status') loadStatus();  // the dot says so at once
+      throw new Error(NOT_THERE);
+    }
     let data = null;
     const txt = await res.text();
     if (txt) { try { data = JSON.parse(txt); } catch { data = { detail: txt.slice(0, 400) }; } }
@@ -1082,7 +1086,7 @@
     try {
       res = await fetch('/api/notes/image?name=' + encodeURIComponent(f.name || 'figure'),
         { method: 'POST', headers: { 'Content-Type': f.type || 'application/octet-stream' }, body: f });
-    } catch (e) { toast('Cannot reach the research_brain server. Is it running?', 'error'); throw e; }
+    } catch (e) { toast(NOT_THERE, 'error'); throw e; }
     const data = await res.json().catch(() => ({}));
     if (!res.ok) { toast(errText(data, res.status), 'error'); throw new Error('upload failed'); }
     return data.markdown;
@@ -1188,12 +1192,12 @@
         setThreshold(typeof saved === 'number' ? saved : def, false);
       }
     } catch (e) {
-      S.online = false; S.claudeOK = false; S.claudeWhy = "research brain isn't responding. Close this window and open research brain again.";
+      S.online = false; S.claudeOK = false; S.claudeWhy = NOT_THERE;
       el.className = 'status down';
       const logoEl = $('.status-logo', el);
       if (logoEl) logoEl.remove();
-      $('.status-text', el).textContent = 'Server offline';
-      el.title = 'Cannot reach the research_brain server.\n' + e.message;
+      $('.status-text', el).textContent = 'Not running';
+      el.title = e.message;
     }
     statusSeen();
     applyClaude();
@@ -10603,6 +10607,10 @@
     openFromHash();
     window.addEventListener('hashchange', openFromHash);
     setInterval(loadStatus, 30000);
+    if (window.RBEvents) {  // at once when research brain stops, and when it is there again
+      window.RBEvents.on('down', loadStatus);
+      window.RBEvents.onLive(() => { if (!S.online) loadStatus(); });
+    }
     // refresh when returning to the tab (e.g. after clipping from the browser extension / viewer)
     document.addEventListener('visibilitychange', () => {
       if (document.visibilityState === 'visible') {
