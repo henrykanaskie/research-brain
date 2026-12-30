@@ -2589,6 +2589,26 @@
     const firstAt = (x) => { let a = 0, b = across.length; while (a < b) { const c = (a + b) >> 1; if (across[c].sx < x) a = c + 1; else b = c; } return a; };
     // the zoom from which this box clears the names placed so far and every other dot; past `cap` it can't win, so
     // the count stops there
+    // In a very large library it goes outwards from the dot, over the dots and the names they have so far, and stops where
+    // the boxes are too narrow to matter (every pair took more than a second at 5,000 papers). The answer is the same.
+    let widest = 0;
+    const reach = (b) => Math.max(Math.abs(b[0]), Math.abs(b[2]));
+    if (many) across.forEach((m, i) => { m.at = i; widest = Math.max(widest, m.o); });
+    const nearest = (d, box) => {
+      let minK = 0;
+      const meet = (x, y, b, from) => { const u = overlapUntil(d.x, d.y, box, x, y, b); if (u > from && u > minK) minK = u; };
+      for (const q of placed) meet(q.x, q.y, q.box, q.minK);  // the regions' names
+      const far = reach(box) + widest;
+      for (const step of [-1, 1]) {
+        for (let i = d.at + step; i >= 0 && i < across.length; i += step) {
+          const m = across[i];
+          if (far < minK * Math.abs(m.x - d.x)) break;
+          meet(m.x, m.y, m.box, 0);
+          if (m.name) meet(m.x, m.y, m.name.box, m.name.minK);
+        }
+      }
+      return minK;
+    };
     const near = (d, box, cap = Infinity) => {
       let minK = 0;
       for (const q of placed) { const u = overlapUntil(d.x, d.y, box, q.x, q.y, q.box); if (u > q.minK && u > minK) { minK = u; if (minK > cap) return minK; } }
@@ -2613,10 +2633,11 @@
           for (const t of traces) if (boxesMeet(b, t.box) && traceThrough(t.P, b)) cost += 1;
           if (!best || cost < best.cost) best = { side, box, cost, b };
         });
-        let minK = near(d, best.box);
+        let minK = nearest(d, best.box);
         if (d.n.cluster >= 0 && minK === 0) minK = Math.min(k, plan.titleK * 0.55);
         n.__lab = { text: full, full, w, side: best.side, minK, shown: was && was.shown, a: was && was.a };
-        placed.push({ x: d.x, y: d.y, box: best.box, minK });
+        d.name = { box: best.box, minK };
+        widest = Math.max(widest, reach(best.box));
         if (k >= minK) taken.push(best.b);
         continue;
       }
