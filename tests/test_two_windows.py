@@ -188,7 +188,8 @@ def test_a_save_that_names_another_library_is_refused_and_a_closing_one_is_known
     url = f"/api/notes/{note['id']}"
     for r in (client.put(url, json={"body": "v1", "library": "/elsewhere", "leaving": {}, "kept_as": "a1"}),
               client.put("/api/notes/of-that-one", json={"body": "v1", "library": "/elsewhere", "leaving": {}, "kept_as": "a1"}),
-              client.post("/api/notes", json={"title": "Not here", "library": "/elsewhere"})):
+              client.post("/api/notes", json={"title": "Not here", "library": "/elsewhere"}),
+              client.post(f"{url}/versions", json={"fields": {"body": "that one's"}, "library": "/elsewhere"})):
         assert r.status_code == 409 and "another library open" in r.json()["detail"]
     assert client.get(url).json()["body"].strip() == "v0" and not client.get("/api/kept/a1").json()["saved"]
     stale = {"body": "mine", "base_revs": {"body": "older"}, "leaving": {}, "kept_as": "a2", "library": lib}

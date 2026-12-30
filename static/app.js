@@ -6282,7 +6282,7 @@
   function keepText() {
     const c = S.cur, mine = { ...(S.inflight || {}), ...S.patch };
     const patch = Object.fromEntries(Object.entries(mine).filter(([k]) => k === 'tags' || (c.revs && k in c.revs)));
-Drafts.set('note.' + c.id, Object.keys(patch).length ? { title: c.title, type: c.type, private: c.private, quote: c.quote, patch, revs: c.revs, tagsWas: c.tagsWas } : null);
+    Drafts.set('note.' + c.id, Object.keys(patch).length ? { title: c.title, type: c.type, private: c.private, quote: c.quote, patch, revs: c.revs, tagsWas: c.tagsWas } : null);
   }
   /** What was typed in this note and is not on disk is given up, or has gone somewhere else. */
   function dropText() {

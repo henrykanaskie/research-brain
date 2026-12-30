@@ -104,7 +104,7 @@
     ]);
     if (pick !== 'mine') {  // my text, as a version: giving it up must be undoable, and put off, the window may be closed before it is saved
       const keep = {}; for (const k of fields) keep[k] = mine[k];
-      try { await call('POST', `/api/notes/${encodeURIComponent(note.id)}/versions`, { fields: keep }); }
+      try { await call('POST', `/api/notes/${encodeURIComponent(note.id)}/versions`, { fields: keep, library: rb() && rb().Drafts && rb().Drafts.lib }); }
       catch (e) {
         const r = rb(); if (pick && r && r.toast) r.toast(`Your text couldn’t be kept as a version (${e.message}), so it stays here unsaved.`, 'error', { ms: 10000 });
         return null;

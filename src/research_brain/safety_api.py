@@ -139,10 +139,12 @@ def api_version(nid: str, vid: str):
 
 class KeepIn(BaseModel):
     fields: dict
+    library: str | None = None
 
 
 @router.post("/api/notes/{nid}/versions", status_code=201)
 def api_keep_version(nid: str, body: KeepIn):
+    own_library({"library": body.library})
     _note(nid)
     if sum(len(v) for v in body.fields.values() if isinstance(v, str)) > 4_000_000:
         raise HTTPException(413, "That text is too long to keep as a version")
