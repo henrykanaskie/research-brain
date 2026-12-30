@@ -2799,8 +2799,8 @@ async def api_import_handwritten(files: list[UploadFile] = File(...), title: str
             try:  # a scan has no text layer: fine, as long as it opens as a PDF, and its pages can be read within the limits
                 if isinstance(e, PdfLimit):
                     raise
-                import pypdfium2 as _pdfium
-                _pdfium.PdfDocument(str(dest)).close()
+                from . import pdfvision
+                await run_in_threadpool(pdfvision.page_count, dest)
                 text = ""
             except Exception:
                 raise HTTPException(400, f"Couldn't read that PDF: {why_unreadable(dest, e)}")
@@ -2831,13 +2831,9 @@ def api_scan_info(nid: str):
     p = store.pdf_path(nid)
     if not p.is_file():
         raise HTTPException(404, "No scan")
-    import pypdfium2 as _pdfium
+    from . import pdfvision
     try:
-        doc = _pdfium.PdfDocument(str(p))
-        try:
-            return {"pages": len(doc)}
-        finally:
-            doc.close()
+        return {"pages": pdfvision.page_count(p)}
     except Exception:
         raise HTTPException(400, "The scan couldn't be read")
 

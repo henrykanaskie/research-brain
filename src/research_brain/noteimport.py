@@ -26,6 +26,7 @@ import yaml
 
 from . import privacy
 from .htmltext import closed
+from .pdfone import alone
 from .store import load_frontmatter
 from .textscan import no_tags
 
@@ -766,6 +767,7 @@ def notes_from_file(name: str, data) -> tuple[list[dict], list[dict]]:
 
 
 # ---------------------------------------------------------------- handwriting: photos -> PDF, PDF -> images
+@alone
 def images_to_pdf(jpegs: list, dest: Path) -> int:
     """One PDF page per JPEG photo (the browser turns PNG/HEIC/WebP into JPEG first), each page the photo's
     shape at 150 dpi. Returns the page count. Each photo: its bytes, or the path of its file (read one at a time)."""

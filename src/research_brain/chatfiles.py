@@ -21,6 +21,7 @@ import threading
 from pathlib import Path
 
 from . import applog, budget
+from .pdfone import alone
 
 MAX_FILES = 3          # with one question
 KEEP = 12              # files remembered at once (the oldest is forgotten)
@@ -46,6 +47,7 @@ NOTE = ("\n\nThe user attached {n} file{s} to this conversation (ATTACHED FILE, 
         "{It} {is_} not in their library, so do not cite {it} as a library paper.")
 
 
+@alone
 def _pdf_page_count(pdf_bytes: bytes | None) -> int:
     if not pdf_bytes:
         return 0

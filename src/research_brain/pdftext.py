@@ -32,6 +32,12 @@ import tempfile
 import time
 from pathlib import Path
 
+try:
+    from .pdfone import alone
+except ImportError:  # in the limited child process, which has one thread
+    def alone(fn):
+        return fn
+
 TIMEOUT = float(os.environ.get("RB_PDF_TIMEOUT", "120"))
 MAX_MEM_MB = int(os.environ.get("RB_PDF_MAX_MEM_MB", "2048"))
 MAX_FILE_MB = int(os.environ.get("RB_PDF_MAX_FILE_MB", "1024"))
@@ -407,6 +413,7 @@ def pdf_info(path: Path) -> dict:
     return out
 
 
+@alone
 def extract_inprocess(path: Path, max_pages: int = 80, info: dict | None = None) -> tuple[str, str]:
     """extract() without the child process."""
     if info is not None:

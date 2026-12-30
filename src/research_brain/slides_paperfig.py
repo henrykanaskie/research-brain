@@ -37,6 +37,12 @@ import threading
 import time
 from pathlib import Path
 
+try:
+    from .pdfone import alone
+except ImportError:  # in the limited child process, which has one thread
+    def alone(fn):
+        return fn
+
 VERSION = 1
 MAX_PAGES = 80
 MAX_FIGURES = 60
@@ -213,6 +219,7 @@ def figures_on(L, graphics: list[tuple], page_no: int) -> list[dict]:
     return out
 
 
+@alone
 def locate_inprocess(pdf: Path, max_pages: int = MAX_PAGES) -> dict:
     lay = _layout_mod()
     doc = lay.open_pdf(pdf)
@@ -250,6 +257,7 @@ def locate_inprocess(pdf: Path, max_pages: int = MAX_PAGES) -> dict:
 ENOUGH = 0.5  # the part of its time after which a child begins no further page: what it drew is not lost
 
 
+@alone
 def crops_inprocess(pdf: Path, page_nos: list[int], box=None, long_side: int = CROP_SIDE, scale: float = 6.0,
                     marks: bool = True, seconds: float | None = None) -> list[tuple[int, bytes | str | None]]:
     """(page, its PNG, or why it can't be drawn, or None past the last page) for each page, until `seconds` are up."""

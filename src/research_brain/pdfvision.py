@@ -24,6 +24,7 @@ import re
 from pathlib import Path
 
 from . import applog
+from .pdfone import alone
 
 MAX_IMAGES = 4          # pictures the app attaches to one question (each costs usage)
 LONG_SIDE = 1400        # pixels on a picture's long side
@@ -176,6 +177,7 @@ def _crop_for(page, kind: str, cap) -> tuple | None:
     return (max(0, l - pad), max(0, b - pad), min(W, r + pad), min(H, t + pad))
 
 
+@alone
 def find(pdf: Path, kind: str, n: int, max_pages: int = 80):
     """Where figure or table `n` is: (page index, caption box, crop box or None), from its caption; else the first
     page that mentions it, (index, None, None); else None."""
@@ -202,6 +204,7 @@ def find(pdf: Path, kind: str, n: int, max_pages: int = 80):
         doc.close()
 
 
+@alone
 def page_count(pdf: Path) -> int:
     doc = _open(pdf)
     try:
@@ -210,6 +213,7 @@ def page_count(pdf: Path) -> int:
         doc.close()
 
 
+@alone
 def page_text(pdf: Path, i: int, limit: int = PAGE_TEXT) -> str:
     doc = _open(pdf)
     try:
@@ -226,6 +230,7 @@ def page_text(pdf: Path, i: int, limit: int = PAGE_TEXT) -> str:
         doc.close()
 
 
+@alone
 def caption_text(pdf: Path, i: int, cap, limit: int = 900) -> str:
     """The caption: from its first line down (text under the caption's top, in its column)."""
     doc = _open(pdf)
@@ -253,6 +258,7 @@ def _cache_dir() -> Path:
     return d
 
 
+@alone
 def render(pdf: Path, i: int, crop=None, long_side: int = LONG_SIDE) -> bytes:
     """Page i (from 0), or the `crop` box of it (PDF points: left, bottom, right, top), as a PNG at most
     `long_side` pixels on its long side. Cached on disk. IndexError past the last page."""
@@ -533,6 +539,7 @@ def named(question: str, papers: list[dict], limit: int = 2) -> list[str]:
 
 
 # ---------------------------------------------------------------- scanned PDFs (no text layer)
+@alone
 def has_text(pdf: Path, pages: int = 3) -> bool:
     """Does the PDF have a text layer (in its first pages)? A scan doesn't, so no caption can be found."""
     doc = _open(pdf)
@@ -551,6 +558,7 @@ def has_text(pdf: Path, pages: int = 3) -> bool:
         doc.close()
 
 
+@alone
 def figure_blocks(pdf: Path, i: int, dpi: float = 60) -> list[tuple]:
     """Regions of page i that look like figures, from the picture itself (for a scan): blocks of ink separated by
     blank bands, kept when a block holds one tall run of ink (an axis, a photo, a drawing) where text is a stack of
@@ -623,6 +631,7 @@ def figure_blocks(pdf: Path, i: int, dpi: float = 60) -> list[tuple]:
     return out
 
 
+@alone
 def scanned_figure(pdf: Path, n: int, max_pages: int = 40):
     """Figure n of a scanned PDF, by position: figures are numbered in order, so the n-th figure-like region in
     reading order. (page index, crop box) or None."""
@@ -640,6 +649,7 @@ def scanned_figure(pdf: Path, n: int, max_pages: int = 40):
     return None
 
 
+@alone
 def likely_pages(pdf: Path, limit: int = 2, max_pages: int = 40) -> list[int]:
     """Pages of a scan with figure-like regions (the first `limit`), else its first page."""
     doc = _open(pdf)

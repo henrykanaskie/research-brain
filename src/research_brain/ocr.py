@@ -41,6 +41,12 @@ import time
 import unicodedata
 from pathlib import Path
 
+try:
+    from .pdfone import alone
+except ImportError:  # in the limited child process, which has one thread
+    def alone(fn):
+        return fn
+
 MIN_CHARS = 25      # fewer characters than this on a page: there is no text to speak of (a page number, a stamp)
 MAX_BAD = 0.10      # more than this share of characters that are no characters at all: a broken text layer
 MIN_ALNUM = 0.50    # fewer letters and digits than this share: symbols from a font with no usable mapping
@@ -347,6 +353,7 @@ def clean_languages(value) -> list[str]:
 
 
 # ---------------------------------------------------------------- one page (the child's work)
+@alone
 def _render(pdf: Path, page: int):
     """(the page as a picture, the number of pages)."""
     import pypdfium2 as pdfium
@@ -368,6 +375,7 @@ def _render(pdf: Path, page: int):
     return (img if img.mode in ("RGB", "L") else img.convert("RGB")), total
 
 
+@alone
 def _count(pdf: Path) -> int:
     import pypdfium2 as pdfium
     p = str(pdf)

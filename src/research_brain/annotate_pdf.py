@@ -15,6 +15,8 @@ import io
 import re
 from pathlib import Path
 
+from .pdfone import alone
+
 HIGHLIGHT = "ffd84d"
 ANCHOR = 48   # characters of the start and end used when the whole quote isn't found
 
@@ -72,14 +74,22 @@ def find_range(page_text: str, quote: str) -> tuple[int, int] | None:
     return idx[a], idx[b + len(tail) - 1] + 1
 
 
+@alone
 def annotate(pdf_path, fragments: list[dict], title: str = "") -> tuple[bytes, list[dict]]:
     """(the annotated PDF's bytes, [fragments that couldn't be placed]). fragments: {quote, page, body, title}."""
     import pypdfium2 as pdfium
+    doc = pdfium.PdfDocument(Path(pdf_path).read_bytes() if str(pdf_path).startswith("\\\\?\\") else str(pdf_path))
+    try:
+        return _annotate(doc, pdf_path, fragments, title)
+    finally:
+        doc.close()
+
+
+def _annotate(doc, pdf_path, fragments: list[dict], title: str) -> tuple[bytes, list[dict]]:
     from pypdf import PdfReader, PdfWriter
     from pypdf.annotations import FreeText, Highlight
     from pypdf.generic import ArrayObject, FloatObject, NameObject, TextStringObject
 
-    doc = pdfium.PdfDocument(Path(pdf_path).read_bytes() if str(pdf_path).startswith("\\\\?\\") else str(pdf_path))
     writer = PdfWriter(clone_from=PdfReader(str(pdf_path)))
     missed = []
     texts: dict[int, tuple] = {}
@@ -131,5 +141,4 @@ def annotate(pdf_path, fragments: list[dict], title: str = "") -> tuple[bytes, l
         writer.add_metadata({"/Title": title})
     buf = io.BytesIO()
     writer.write(buf)
-    doc.close()
     return buf.getvalue(), missed

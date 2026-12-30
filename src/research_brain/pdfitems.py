@@ -28,6 +28,12 @@ import sys
 import threading
 from pathlib import Path
 
+try:
+    from .pdfone import alone
+except ImportError:  # in the limited child process, which has one thread
+    def alone(fn):
+        return fn
+
 VERSION = 1
 MAX_PAGES = 80           # as many pages as the stored text holds (app/pdftext.extract)
 MAX_ITEMS = 400          # tables and equations kept for one paper
@@ -73,6 +79,7 @@ def _png(page, lay, box, scale: float, pad: float = 0.0) -> bytes:
     return data
 
 
+@alone
 def extract_inprocess(pdf: Path, max_pages: int = MAX_PAGES) -> dict:
     """The tables and equations of a PDF, without the child process: {"pages", "no_text", "items", "images"}."""
     lay, tables, equations = _siblings()
