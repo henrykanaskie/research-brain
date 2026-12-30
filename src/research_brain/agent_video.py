@@ -46,6 +46,7 @@ from . import budget, claude_cli, fsio, manim_api, paths, privacy, procs, render
 from .agents import antigravity as agy_mod
 
 SETTING_KEY = "agent_video_studio"
+CODEX_KEY = "agent_video_studio_codex"  # turned on while Codex was chosen, so with what it can read said (reads_everything)
 SUPPORTED_BACKENDS = ("claude", "antigravity", "codex")
 # A render is never stopped for taking long, only for having stalled: the agent said nothing and no file in its
 # folder changed for STALL_TIMEOUT seconds. MAX_RUNTIME is the ceiling for one that keeps busy without ever finishing.
@@ -74,18 +75,25 @@ _job: dict = {
 }
 
 
-def is_enabled() -> bool:
-    """True only when the user explicitly opted in via app settings."""
+def reads_everything(backend_id: str) -> bool:
+    """Codex's sandbox (workspace-write) holds what it writes and its internet, not what it reads (tried with its own
+    `codex sandbox`, 0.180)."""
+    return backend_id == "codex"
+
+
+def is_enabled(backend_id: str = "") -> bool:
+    """True only when the user explicitly opted in via app settings; for Codex, having been told what it can read."""
     try:
-        val = paths.load_settings().get(SETTING_KEY)
-        return val is True
+        saved = paths.load_settings()
+        return saved.get(SETTING_KEY) is True and (not reads_everything(backend_id) or saved.get(CODEX_KEY) is True)
     except Exception:
         return False
 
 
-def set_enabled(enabled: bool) -> bool:
-    paths.save_settings({SETTING_KEY: True if enabled else None})
-    return is_enabled()
+def set_enabled(enabled: bool, backend_id: str = "") -> bool:
+    paths.save_settings({SETTING_KEY: True if enabled else None,
+                         **({} if enabled and not reads_everything(backend_id) else {CODEX_KEY: True if enabled else None})})
+    return is_enabled(backend_id)
 
 
 def _studio_tmp_base() -> Path:
@@ -348,10 +356,15 @@ def srt_settings(scratch_dir: Path, claude_bin: str, protect: list[str] | tuple 
     }
 
 
-def _claude_env(scratch_dir: Path) -> dict[str, str]:
+def _short_env(*more: str) -> dict[str, str]:
+    """What a program needs to run, and nothing else of your shell: a token in it is not the agent's."""
     full = _studio_env()
-    keep = CLAUDE_ENV_KEEP + (CLAUDE_ENV_KEEP_WINDOWS if os.name == "nt" else ())
-    env = {k: full[k] for k in keep if full.get(k)}
+    keep = CLAUDE_ENV_KEEP + (CLAUDE_ENV_KEEP_WINDOWS if os.name == "nt" else ()) + more
+    return {k: full[k] for k in keep if full.get(k)}
+
+
+def _claude_env(scratch_dir: Path) -> dict[str, str]:
+    env = _short_env()
     env.update(claude_cli.ENV_FORCE)
     env.update({
         "CLAUDE_CODE_TMPDIR": str(scratch_dir / ".tmp"),  # Claude's own temp files stay in the scratch folder
@@ -495,12 +508,7 @@ def _build_cmd(backend_id: str, bin_path: str, model: str, scratch_dir: Path, br
         return cmd, env, ""
 
     if backend_id == "antigravity":
-        base_env = _studio_env()
-        for k in list(base_env):
-            if k.startswith(("AGY_", "ANTIGRAVITY_")) and k != "AGY_CA_CERT":
-                base_env.pop(k, None)
-        for k in ("GEMINI_API_KEY", "GOOGLE_API_KEY"):
-            base_env.pop(k, None)
+        base_env = _short_env("AGY_CA_CERT")
         # Private home links ONLY the user's OAuth sign-in, blocking user MCP servers/hooks/plugins.
         home_env = agy_mod.private_home(scratch_dir)
         base_env.update(home_env)
@@ -530,9 +538,7 @@ def _build_cmd(backend_id: str, bin_path: str, model: str, scratch_dir: Path, br
         return cmd, base_env, prompt_line + "\n"
 
     if backend_id == "codex":
-        env = _studio_env()
-        for k in ("CODEX_API_KEY", "OPENAI_API_KEY", "OPENAI_BASE_URL"):
-            env.pop(k, None)
+        env = _short_env("CODEX_HOME")
         cmd = [
             bin_path,
             "exec",
@@ -862,12 +868,13 @@ def current_status() -> dict:
     if job_copy["running"] and scratch:
         job_copy["made"] = _made(Path(scratch))
     return {
-        "enabled": is_enabled(),
+        "enabled": is_enabled(bid),
         "active_agent": bid,
         "active_name": bname,
         "supported": supported and bool(bin_path),
         # False only for Claude on Windows, which has no sandbox: the page then says the agent is not confined
         "sandboxed": not (bid == "claude" and not claude_sandboxed()),
+        "reads_everything": reads_everything(bid),
         "sandbox_missing": sandbox_missing() if bid == "claude" else [],
         "sandbox_blocked": sandbox_blocked() if bid == "claude" else "",
         "supported_backends": list(SUPPORTED_BACKENDS),
@@ -898,12 +905,12 @@ def install(app, root_of, paper_of=None, protect_of=None) -> None:
 
     @router.put("/settings")
     def studio_settings(body: StudioSettingsBody):
-        set_enabled(body.enabled)
+        set_enabled(body.enabled, getattr(agents_mod.active(), "id", ""))
         return current_status()
 
     @router.post("/render")
     def studio_render(body: StudioRenderBody):
-        if not is_enabled():
+        if not is_enabled(getattr(agents_mod.active(), "id", "")):
             raise HTTPException(
                 403,
                 "Agent Video Studio is off. Turn it on in the Agent Video Studio window first.",

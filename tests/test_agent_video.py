@@ -549,3 +549,34 @@ def test_a_running_render_says_what_has_been_made_so_far(tmp_path, monkeypatch):
     (scratch / "end").write_text("")
     done = _finished(client)
     assert done["url"].endswith(".mp4") and "made" not in done and "scratch" not in done
+
+
+@pytest.mark.parametrize("bid", ["antigravity", "codex"])
+def test_no_agent_gets_the_shells_secrets(tmp_path, monkeypatch, bid):
+    for k in ("GITHUB_TOKEN", "AWS_SECRET_ACCESS_KEY", "OPENAI_API_KEY", "GEMINI_API_KEY", "MY_OWN_SECRET", "LD_PRELOAD"):
+        monkeypatch.setenv(k, "secret-value")
+    monkeypatch.setenv("CODEX_HOME", "/where/codex/signs/in")
+    _cmd, env, _stdin = agent_video._build_cmd(bid, f"/usr/bin/{bid}", "", tmp_path, "brief")
+    assert "secret-value" not in env.values() and env.get("PATH")
+    assert (env.get("CODEX_HOME") == "/where/codex/signs/in") == (bid == "codex")
+
+
+def test_codex_is_off_until_you_agree_to_what_it_can_read(tmp_path, monkeypatch):
+    """Turned on with Claude Code, whose sandbox hides your files, it was on for Codex too, and said the same of it."""
+    monkeypatch.setattr(paths, "user_data_dir", lambda: tmp_path)
+    now = type("Backend", (), {"id": "claude", "name": "Claude Code"})()
+    monkeypatch.setattr(agent_video.agents_mod, "active", lambda: now)
+    client = _make_app(tmp_path)
+
+    def turn(on):
+        return client.put("/api/video/studio/settings", json={"enabled": on}).json()
+    assert turn(True)["enabled"] and not client.get("/api/video/studio/status").json()["reads_everything"]
+    now.id = "codex"
+    st = client.get("/api/video/studio/status").json()
+    assert st["reads_everything"] and not st["enabled"]
+    assert client.post("/api/video/studio/render", json={"prompt": "A ball"}).status_code == 403
+    assert turn(True)["enabled"]
+    now.id = "claude"
+    assert turn(True)["enabled"] and turn(False)["enabled"] is False
+    now.id = "codex"
+    assert not client.get("/api/video/studio/status").json()["enabled"]

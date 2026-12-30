@@ -109,3 +109,16 @@ def test_with_a_paper_open_the_video_is_about_that_paper(ctx, server):
 
     about.uncheck()  # the same window, a video of your own
     expect(sheet.locator("#vs-prompt")).to_have_value("")
+
+
+def test_with_codex_the_studio_says_that_your_files_can_be_read(ctx, server):
+    state = {**_status(), "enabled": False, "active_agent": "codex", "active_name": "Codex CLI", "sandboxed": True, "reads_everything": True}
+    ctx.route("**/api/video/studio/status", lambda r: r.fulfill(json=state))
+    page = ctx.new_page()
+    page.goto(server["base"])
+    page.wait_for_function("!!window.__rbVideoStudio")
+    page.evaluate("window.__rbVideoStudio.open('A bouncing ball')")
+    sheet = page.get_by_role("dialog", name="Agent Video Studio")
+    expect(sheet).to_contain_text("it can read your whole library, private notes too, and what it reads goes to OpenAI")
+    expect(sheet).not_to_contain_text("cannot read your library")
+    expect(sheet.get_by_role("button", name="Generate video")).to_be_disabled()

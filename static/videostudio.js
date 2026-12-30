@@ -12,7 +12,9 @@
   const OPT_SANDBOXED = ['Allow CLI tools in a sandboxed scratch folder',
     'Runs your CLI agent inside a sandbox held to one temporary folder: it cannot read your library or your other files. The folder is deleted after the MP4 is saved.'];
   const OPT_OPEN = ['Allow CLI tools in a scratch folder (not sandboxed on Windows)',
-    'On Windows, Claude Code has no sandbox. The agent starts in a temporary folder but is not held to it: it can read your files and reach the internet, the same as running Claude yourself. Switch to Codex or Antigravity in the top bar for a sandboxed run.'];
+    'On Windows, Claude Code has no sandbox. The agent starts in a temporary folder but is not held to it: it can read your files and reach the internet, the same as running Claude yourself. Antigravity has a sandbox of its own there.'];
+  const OPT_CODEX = ['Allow CLI tools: Codex can read all your files',
+    'Codex’s own sandbox stops it from changing your files and keeps its commands off the internet, but not from reading: it can read your whole library, private notes too, and what it reads goes to OpenAI. The text of a paper could make it do so. With Claude Code on a Mac or Linux the agent can’t read them.'];
 
   const CSS = `
   .vs-backdrop { position: fixed; inset: 0; z-index: 950; background: color-mix(in srgb, #000 48%, transparent);
@@ -286,7 +288,7 @@
     const name = state.active_name || state.active_agent || 'No CLI';
     badge.textContent = state.model ? `${name} · ${state.model}` : name;
     optChk.checked = !!state.enabled;
-    const opt = state.sandboxed === false ? OPT_OPEN : OPT_SANDBOXED;   // Claude Code on Windows: no sandbox
+    const opt = state.reads_everything ? OPT_CODEX : state.sandboxed === false ? OPT_OPEN : OPT_SANDBOXED;   // Claude Code on Windows: no sandbox
     optTitle.textContent = opt[0];
     optSub.textContent = opt[1];
     const missing = Array.isArray(state.sandbox_missing) ? state.sandbox_missing : [];
