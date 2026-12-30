@@ -541,10 +541,7 @@ def put_away(store, key: str) -> dict:
         raise ChatError("That is already an earlier conversation")
     with _lock:
         p = _path(store, key)
-        try:
-            d = json.loads(p.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            return {"key": ""}
+        d = fsio.load_json(p)  # (one that can't be opened just now stays where it is, and that is said: 503)
         if not d.get("messages"):
             return {"key": ""}
         ms, digits = int(float(d.get("updated") or time.time()) * 1000), "0123456789abcdefghijklmnopqrstuvwxyz"

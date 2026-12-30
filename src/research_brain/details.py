@@ -344,15 +344,12 @@ def _checked() -> dict:
 def _remember(nid: str) -> None:
     from . import fsio
     with _mem_lock:
-        d = _checked()
         try:
-            d[nid] = _sig(ctx.store.get(nid))
+            sig = _sig(ctx.store.get(nid))
         except KeyError:
-            d.pop(nid, None)
-        p = _checked_path()
-        tmp = p.with_suffix(".json.tmp")
-        tmp.write_text(json.dumps(d), encoding="utf-8")
-        fsio.replace(tmp, p)
+            fsio.update_json(_checked_path(), lambda d: d.pop(nid, None))
+        else:
+            fsio.update_json(_checked_path(), lambda d: d.update({nid: sig}))
 
 
 def check_quietly(nid: str, ai: bool = True) -> None:

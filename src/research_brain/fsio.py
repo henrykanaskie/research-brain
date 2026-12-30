@@ -241,6 +241,19 @@ def load_json(path, kind=dict):
     return kind()
 
 
+def update_json(path, change, indent=None) -> None:
+    """change(what the file holds), saved: for notes the app keeps for itself (what it looked up, what it asked). When the
+    file can't be opened just now this one is not noted, and the others in it stay."""
+    try:
+        data = load_json(path)
+    except OSError as e:
+        print(f"[research_brain] {Path(path).name} can't be opened just now, so nothing is noted in it: {type(e).__name__}")
+        return
+    change(data)
+    Path(path).parent.mkdir(parents=True, exist_ok=True)
+    write_atomic(path, json.dumps(data, ensure_ascii=False, indent=indent))
+
+
 def read_text(path, attempts: int = 20, wait: float = 0.1, encoding: str = "utf-8") -> str:
     """Read a file another thread or program may be replacing this instant. On Windows, opening a file while
     it is swapped in (os.replace) or held by a scanner or sync client fails with a sharing violation for a

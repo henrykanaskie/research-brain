@@ -320,3 +320,63 @@ def test_a_note_whose_file_cannot_be_opened_stays_with_its_lock(client, srv, hel
     assert fresh.new_id("Grid erosion") != nid
     held.clear()
     assert "Very secret" in fresh.get(nid)["body"] and [n["id"] for n in fresh.all()] == [nid]
+
+
+# ---------------------------------------------------------------- what the app notes for itself, and conversations
+@pytest.mark.parametrize("name", ["acquire.json", "access.json", "details-checked.json", "asked"])
+def test_what_the_app_noted_stays_while_it_cannot_be_read(client, srv, held, name):
+    from research_brain import access, acquire, details
+    path = {"acquire.json": acquire._status_path(srv.store), "access.json": access._path(srv.store),
+            "details-checked.json": details._checked_path(), "asked": srv._region_namer._asked_path()}[name]
+    path.parent.mkdir(exist_ok=True)
+    path.write_text(json.dumps(["old"] if name == "asked" else {"old": {"state": "x"}}))
+    before = path.read_bytes()
+    nid = client.post("/api/notes", json={"type": "paper", "title": "New"}).json()["id"]
+    note = {"acquire.json": lambda: acquire._record(srv.store, nid, {"state": "y"}),
+            "access.json": lambda: access._save(srv.store, nid, {"state": "y"}),
+            "details-checked.json": lambda: details._remember(nid),
+            "asked": lambda: srv._region_namer._remember([(nid,)])}[name]
+    real = Path.read_text
+    held.add(path.name)
+    with pytest.MonkeyPatch.context() as m:
+        def read(self, *a, **k):
+            if self.name in held:
+                raise OSError(errno.ETIMEDOUT, "Operation timed out", str(self))
+            return real(self, *a, **k)
+        m.setattr(Path, "read_text", read)
+        note()
+    assert path.read_bytes() == before
+    held.clear()
+    note()
+    after = json.loads(path.read_text())
+    assert "old" in after and len(after) == 2
+
+
+def test_a_conversation_that_cannot_be_opened_is_not_taken_for_an_empty_one(client, held):
+    said = [{"role": "user", "content": "hello"}, {"role": "assistant", "content": "yes"}]
+    client.put("/api/chats/library", json={"messages": said, "title": "Mine"})
+    held.add("library.json")
+    with pytest.MonkeyPatch.context() as m:
+        m.setattr(Path, "read_text", lambda self, *a, **k: (_ for _ in ()).throw(OSError(errno.ETIMEDOUT, "x", str(self))))
+        r = client.post("/api/chats/library/put-away")
+    assert r.status_code == 503 and "library.json can't be opened just now" in r.json()["detail"]
+    held.clear()
+    assert client.post("/api/chats/library/put-away").json()["key"].startswith("library~")
+
+
+def test_a_deleted_note_whose_record_cannot_be_opened_is_not_called_gone(client, held):
+    nid = client.post("/api/notes", json={"type": "note", "title": "Plan"}).json()["id"]
+    token = client.delete(f"/api/notes/{nid}").json()["restore"]["token"]
+    held.add("restore.json")
+    with pytest.MonkeyPatch.context() as m:
+        real = Path.read_text
+
+        def read(self, *a, **k):
+            if self.name == "restore.json":
+                raise OSError(errno.ETIMEDOUT, "x", str(self))
+            return real(self, *a, **k)
+        m.setattr(Path, "read_text", read)
+        r = client.post("/api/notes/restore", json={"token": token})
+    assert r.status_code == 503
+    held.clear()
+    assert client.post("/api/notes/restore", json={"token": token}).status_code == 201

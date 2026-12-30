@@ -48,13 +48,8 @@ def _load(store) -> dict:
 
 def _save(store, key: str, rec: dict) -> None:
     with _lock:
-        data = _load(store)
-        data[key] = rec
-        p = _path(store)
-        tmp = p.with_suffix(".json.tmp")
-        tmp.write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8", newline="\n")
         from . import fsio
-        fsio.replace(tmp, p)
+        fsio.update_json(_path(store), lambda data: data.update({key: rec}), indent=1)
 
 
 def _openalex(doi: str) -> dict | None:

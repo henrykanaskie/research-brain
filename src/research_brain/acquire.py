@@ -212,16 +212,7 @@ def status(store, nid: str) -> dict:
 
 def _record(store, nid: str, rec: dict) -> None:
     with store.lock:
-        p = _status_path(store)
-        try:
-            data = json.loads(p.read_text(encoding="utf-8"))
-            data = data if isinstance(data, dict) else {}
-        except (OSError, ValueError):
-            data = {}
-        data[nid] = rec
-        tmp = p.with_suffix(".json.tmp")
-        tmp.write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8", newline="\n")
-        fsio.replace(tmp, p)
+        fsio.update_json(_status_path(store), lambda data: data.update({nid: rec}), indent=1)
 
 
 # ---------------------------------------------------------------- candidates

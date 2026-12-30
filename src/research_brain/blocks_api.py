@@ -69,13 +69,11 @@ def install(app: FastAPI, *, store, ai_agent, system_prompt: str, ai_errors: tup
             p = _repairs_path()
             cur = getattr(cache_host, "_repairs", None) if cache_host is not None else repairs_state["cache"]
             if cur is None or repairs_state["at"] != p:
-                repairs_state["at"] = p
                 try:
-                    got = json.loads(p.read_text(encoding="utf-8"))
-                    cur = got if isinstance(got, dict) else {}
-                except (OSError, ValueError):
-                    cur = {}
-                repairs_state["cache"] = cur
+                    cur = fsio.load_json(p)
+                except OSError:
+                    return {}  # (read again the next time)
+                repairs_state.update(at=p, cache=cur)
                 if cache_host is not None:
                     cache_host._repairs = cur
             return cur
@@ -90,9 +88,7 @@ def install(app: FastAPI, *, store, ai_agent, system_prompt: str, ai_errors: tup
             try:
                 p = _repairs_path()
                 p.parent.mkdir(parents=True, exist_ok=True)
-                tmp = p.with_suffix(".json.tmp")
-                tmp.write_text(json.dumps(d, ensure_ascii=False), encoding="utf-8")
-                fsio.replace(tmp, p)
+                fsio.write_atomic(p, json.dumps(d, ensure_ascii=False))
             except OSError as e:
                 print(f"[research_brain] couldn't save a block repair: {applog.why(e)}")
 

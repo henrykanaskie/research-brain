@@ -1401,10 +1401,9 @@ class _RegionNamer:
     def asked(self) -> set:
         if self._asked is None:
             try:
-                got = json.loads(self._asked_path().read_text(encoding="utf-8"))
-                self._asked = set(got) if isinstance(got, list) else set()
-            except (OSError, ValueError):
-                self._asked = set()
+                self._asked = set(fsio.load_json(self._asked_path(), list))
+            except OSError:
+                return set()  # (read again the next time)
         return self._asked
 
     def _remember(self, keys) -> None:
@@ -1413,10 +1412,7 @@ class _RegionNamer:
         try:
             p = self._asked_path()
             p.parent.mkdir(parents=True, exist_ok=True)
-            tmp = p.with_suffix(".json.tmp")
-            tmp.write_text(json.dumps(sorted(a)[-5000:]), encoding="utf-8")
-            from . import fsio as _fsio
-            _fsio.replace(tmp, p)
+            fsio.write_atomic(p, json.dumps(sorted(a)[-5000:]))
         except OSError as e:
             print(f"[research_brain] couldn't save the region names asked about: {applog.why(e)}")
 
@@ -2062,8 +2058,8 @@ def _restore_note(tok: str, job, again: bool = False) -> dict:
         if not d or meta_file.is_symlink() or not meta_file.is_file():
             raise gone
         try:
-            info = json.loads(meta_file.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
+            info = json.loads(fsio.read_text(meta_file))  # (one that can't be opened just now is not gone: 503)
+        except ValueError:
             raise gone
         nid = str(info.get("id") or "") if isinstance(info, dict) else ""
         # the folder must be this very note's: <id>-<stamp>, so what restore.json says can't point anywhere else
