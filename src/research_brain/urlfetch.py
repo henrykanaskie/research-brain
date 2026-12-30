@@ -198,8 +198,15 @@ class _Response:
 
     def __init__(self, conn, resp, on_close=None):
         self._conn, self._resp, self._on_close = conn, resp, on_close
+        self._late = None
         self.status_code = resp.status
         self.headers = {k: v for k, v in resp.getheaders()}
+
+    def end_at(self, deadline: float) -> None:
+        """Shut the connection then: what frames the answer (the size of a chunk, a trailer) is read to its end in one go."""
+        self._late = threading.Timer(max(0.0, deadline - time.monotonic()), _shut, (self._conn,))
+        self._late.daemon = True
+        self._late.start()
 
     def iter_content(self, n: int):
         while True:  # read1: what has come, so that the caller sees the time also when little comes at once
@@ -210,6 +217,8 @@ class _Response:
 
     def close(self):
         try:
+            if self._late:
+                self._late.cancel()
             if self._on_close:
                 self._on_close()
             self._resp.close()
@@ -298,9 +307,10 @@ def download_pdf(url: str, max_bytes: int | None = None) -> tuple[Path, str]:
             tmpdir = Path(tempfile.mkdtemp(prefix="rb_urlpdf_"))
             dest = tmpdir / "download.pdf"
             size, head = 0, b""
+            getattr(r, "end_at", lambda _t: None)(deadline)
             try:
                 with dest.open("wb") as f:
-                    for chunk in r.iter_content(1 << 16):
+                    for chunk in _in_time(r.iter_content(1 << 16), deadline, f"The download took longer than {int(TOTAL_TIMEOUT)} s"):
                         _stopped()
                         if time.monotonic() > deadline:
                             raise FetchError(f"The download took longer than {int(TOTAL_TIMEOUT)} s", 504)
@@ -314,7 +324,9 @@ def download_pdf(url: str, max_bytes: int | None = None) -> tuple[Path, str]:
                             if len(head) >= 1024 and b"%PDF" not in head:
                                 raise FetchError("That link isn't a PDF", 415)
                         f.write(chunk)
-                _stopped()  # (a connection shut by a Stop reads as the end of the file)
+                _stopped()  # (a connection shut by a Stop, or for the time, reads as the end of the file)
+                if time.monotonic() > deadline:
+                    raise FetchError(f"The download took longer than {int(TOTAL_TIMEOUT)} s", 504)
                 if b"%PDF" not in head:
                     raise FetchError("That link isn't a PDF", 415)
             except BaseException as e:
@@ -376,6 +388,16 @@ def _request(url: str, addr: str, method: str, headers: dict, body: bytes | None
         raise
 
 
+def _in_time(chunks, deadline: float, late: str):
+    """The chunks; a reading that ends because the connection was shut for the time (_Response.end_at) says so."""
+    try:
+        yield from chunks
+    except (OSError, ValueError, http.client.HTTPException):
+        if time.monotonic() > deadline:
+            raise FetchError(late, 504) from None
+        raise
+
+
 def _read_capped(r, max_bytes: int, deadline: float) -> bytes:
     enc = _header(r, "content-encoding").strip().lower()
     if enc and enc != "identity":
@@ -384,14 +406,17 @@ def _read_capped(r, max_bytes: int, deadline: float) -> bytes:
     if clen and clen.isdigit() and int(clen) > max_bytes:
         raise FetchError(f"The response is larger than {max_bytes} bytes", 413)
     out, size = [], 0
-    for chunk in r.iter_content(1 << 15):
+    getattr(r, "end_at", lambda _t: None)(deadline)
+    for chunk in _in_time(r.iter_content(1 << 15), deadline, "The request took too long"):
         if time.monotonic() > deadline:
             raise FetchError("The request took too long", 504)
         size += len(chunk)
         if size > max_bytes:
             raise FetchError(f"The response is larger than {max_bytes} bytes", 413)
         out.append(chunk)
-    _stopped()  # (a connection shut by a Stop reads as the end of the answer)
+    _stopped()  # (a connection shut by a Stop, or for the time, reads as the end of the answer)
+    if time.monotonic() > deadline:
+        raise FetchError("The request took too long", 504)
     return b"".join(out)
 
 

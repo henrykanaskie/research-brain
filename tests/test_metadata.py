@@ -407,7 +407,7 @@ def test_an_answer_that_keeps_trickling_in_is_cut_off(monkeypatch):
     assert now[0] == 21
 
 
-@pytest.mark.parametrize("where", ["headers", "body"])
+@pytest.mark.parametrize("where", ["headers", "body", "chunk size", "trailers"])
 def test_a_site_that_drips_is_given_up_on_time(monkeypatch, where):
     """A byte now and then, from a real connection: a read waited for a whole block, and each byte began its time anew."""
     import socket
@@ -420,7 +420,9 @@ def test_a_site_that_drips_is_given_up_on_time(monkeypatch, where):
     def drip():
         c, _ = lst.accept()
         try:
-            c.sendall(b"HTTP/1.1 200 OK\r\nContent-Length: 1000\r\n" + (b"\r\n" if where == "body" else b"X-Slow: "))
+            c.sendall(b"HTTP/1.1 200 OK\r\n" + {"headers": b"X-Slow: ", "body": b"Content-Length: 1000\r\n\r\n",
+                                               "chunk size": b"Transfer-Encoding: chunked\r\n\r\n5;",
+                                               "trailers": b"Transfer-Encoding: chunked\r\n\r\n2\r\n{}\r\n0\r\nX: "}[where])
             for _ in range(40):
                 time.sleep(0.2)
                 c.sendall(b"x")
