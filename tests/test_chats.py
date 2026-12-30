@@ -523,3 +523,22 @@ def test_the_same_words_said_again_are_a_message_of_their_own():
     got = chats.merge(start + [q("and this?"), a("theirs")], start + [q("yes"), a("two")], seen)
     assert [m["content"] for m in got] == ["yes", "one", "and this?", "theirs", "yes", "two"]
     assert chats.merge(start + [q("yes"), a("two")], start + [q("yes"), a("two")], seen) is None
+
+
+def test_what_each_window_did_to_a_message_is_kept():
+    """A pin in one window took away the one another window had put on another message."""
+    from research_brain import chats
+    def m(role, text, **kw):
+        return {"role": role, "content": text, **kw}
+    start = [m("user", "q1"), m("assistant", "one"), m("user", "q2"), m("assistant", "two")]
+    seen = chats.marks(start)
+    theirs = [start[0], {**start[1], "pin": {"b": 0}}, *start[2:]]
+    mine = [*start[:3], {**start[3], "pin": {"b": 2}}]
+    both = [theirs[0], theirs[1], start[2], mine[3]]
+    assert chats.merge(theirs, mine, seen) == both
+    more = [m("user", "q3"), m("assistant", "three")]
+    assert chats.merge(theirs + more, mine, seen) == both + more
+    assert chats.merge(theirs, mine + more, seen) == both + more
+    assert chats.merge(both, theirs[:1] + start[1:2] + both[2:], chats.marks(both)) is None   # unpinned here: it stays so
+    assert chats.merge(both, start, chats.marks(start)) == both                 # nothing done here: as the other left it
+    assert chats.merge(theirs, mine, [s.split("~")[0] for s in seen]) is None   # a page from before the update: as it was

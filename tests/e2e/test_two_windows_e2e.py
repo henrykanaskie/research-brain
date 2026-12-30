@@ -93,6 +93,28 @@ def test_one_conversation_in_two_windows_keeps_what_both_asked(ctx, server):
     assert not a.errors + b.errors, a.errors + b.errors
 
 
+def test_a_pin_in_each_of_two_windows(ctx, server):
+    _note(server, "Hall thruster pins", "Breathing mode.")
+    said = [{"role": r, "content": c} for r, c in (("user", "q1"), ("assistant", "the first answer"), ("user", "q2"), ("assistant", "the second answer"))]
+    _call(server["base"], "PUT", "/api/chats/library", {"messages": said})
+    a, b = _page(ctx, server), _page(ctx, server)
+    for p in (a, b):
+        _chat(p)
+        expect(p.locator("#chat-log .msg.assistant")).to_have_count(2)
+    for p, text in ((a, "the first answer"), (b, "the second answer")):
+        p.locator("#chat-log .msg.assistant p", has_text=text).click(button="right")
+        p.locator(".node-menu .menu-item", has_text="Pin this part").click()
+        p.wait_for_timeout(600)
+    pins = b.locator("#chat-pins .chat-pin")
+    expect(pins).to_have_count(2)
+    assert b.locator(".toast", has_text="went on in another window").count() == 0  # nothing was said there
+    pins.first.get_by_role("button", name="Unpin").click()
+    expect(pins).to_have_count(1)
+    b.wait_for_timeout(600)
+    assert ["pin" in m for m in _call(server["base"], "GET", "/api/chats/library")[1]["messages"]] == [False, False, False, True]
+    assert not a.errors + b.errors, a.errors + b.errors
+
+
 def test_a_conversation_that_cannot_be_saved_says_so_and_is_not_let_go(ctx, server):
     """A full disk: the window said nothing, and New chat emptied the conversation that Past chats could not take."""
     _note(server, "Hall thruster plumes", "Breathing mode.")

@@ -8463,13 +8463,18 @@
   /** Another window went on with this conversation: what was said there is shown here too, each message once. */
   const sameMsg = (a, b) => a.role === b.role && String(a.content || '').trim() === String(b.content || '').trim();
   function takeMerged(thread, all, sent) {
-    const mine = thread.slice();
-    const next = all.map((m) => { const i = mine.findIndex((x) => sameMsg(x, m)); return i < 0 ? { ...m, passages: [] } : mine.splice(i, 1)[0]; });
+    const mine = thread.slice(), had = mine.length;
+    const next = all.map((m) => {
+      const i = mine.findIndex((x) => sameMsg(x, m));
+      if (i < 0) return { ...m, passages: [] };
+      for (const k of ['pin', 'regionEdit']) if (m[k]) mine[i][k] = m[k]; else delete mine[i][k];  // done to it there (app/chats.py DONE_TO)
+      return mine.splice(i, 1)[0];
+    });
     thread.splice(0, thread.length, ...next, ...mine.filter((m) => !sent.has(m)));  // (one just asked, or never kept)
     if (thread !== S.chat) return;
     if (S.chatPaper) savePaperThread(S.chatPaper.id, S.chat);
     renderChat();
-    toast('This conversation went on in another window. What was said there is here now too.', 'info');
+    if (thread.length > had) toast('This conversation went on in another window. What was said there is here now too.', 'info');
   }
   /** The remembered conversation for a key: this session's copy, else the one kept with the library when it was
    *  used in the last hour (you closed the app and came back: it goes on). One left longer ago is put away in Past

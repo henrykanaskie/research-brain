@@ -393,9 +393,8 @@ def summary_for(store, key: str | None) -> str:
         return ""
 
 
-def marks(messages: list[dict]) -> list[str]:
-    """Each message, short: what a window sends back to say which of the kept messages it has seen (merge). The same words
-    said again are a message of their own."""
+def _names(messages: list[dict]) -> list[str]:
+    """Each message, short. The same words said again are a message of their own."""
     out, times = [], {}
     for m in messages:
         k = hashlib.sha1(f"{m['role']} {m['content']}".encode("utf-8", "replace")).hexdigest()[:12]
@@ -404,19 +403,39 @@ def marks(messages: list[dict]) -> list[str]:
     return out
 
 
+DONE_TO = ("pin", "regionEdit")  # what you do to a message that is there already
+
+
+def _done(m: dict) -> str:
+    return hashlib.sha1(json.dumps([m.get(k) for k in DONE_TO], sort_keys=True).encode()).hexdigest()[:8]
+
+
+def marks(messages: list[dict]) -> list[str]:
+    """Each message, short, and what was done to it: what a window sends back to say which of the kept messages it has seen
+    (merge)."""
+    return [f"{k}~{_done(m)}" for k, m in zip(_names(messages), messages)]
+
+
 def merge(kept: list[dict], mine: list[dict], seen) -> list[dict] | None:
     """Two windows went on with one conversation. `kept`: as the other one saved it; `mine`: as this one has it; `seen`:
     the marks of what this one was last given. None when nothing in `kept` is new to this one. Else both: what the other
-    window said or changed, and what this one did, each after the message it followed."""
-    seen, own, theirs = set(seen), marks(mine), marks(kept)
-    have = set(own)
-    if all(k in seen or k in have for k in theirs):
+    window said, changed or did to a message (a pin), and what this one did, each after the message it followed."""
+    seen, own, theirs = dict(str(s).partition("~")[::2] for s in seen), _names(mine), _names(kept)
+    there = dict(zip(theirs, kept))
+
+    def joined(m: dict, k: str) -> dict:  # what this window did to it, else what the other one did
+        if k not in there or seen.get(k) != _done(m) or _done(there[k]) == _done(m):
+            return m
+        return {**{f: v for f, v in m.items() if f not in DONE_TO}, **{f: there[k][f] for f in DONE_TO if f in there[k]}}
+    both = [joined(m, k) for m, k in zip(mine, own)]
+    have = dict(zip(own, both))
+    if all(k in seen or k in have for k in theirs) and both == mine:
         return None
     stay = [k for k in theirs if k not in seen or k in have]  # (without what this window took out)
-    out = [m for m, k in zip(kept, theirs) if k in stay]
+    out = [have.get(k, there[k]) for k in stay]
     shared = [i for i, k in enumerate(own) if k in stay]
     at = 0
-    for i, (m, k) in enumerate(zip(mine, own)):
+    for i, (m, k) in enumerate(zip(both, own)):
         if k in stay:
             at = stay.index(k) + 1
         elif k not in seen or not shared or i < shared[0]:  # (seen and gone: the other window changed it, or took it out)
